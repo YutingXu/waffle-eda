@@ -147,13 +147,14 @@ test("an incomplete hint is caught by verification and still recorded", () => {
 });
 
 // The rule every caller relies on: whatever an edit changed, whatever it said about it and whatever a listener changed
-// behind it, Undo all the way back gives the first bytes, a state left or reached once has the same bytes whenever Undo,
-// Redo or a branch switch returns to it, and a change made outside stays. A change nobody declared belongs to the last
-// step made before it is found, so only a state first reached over one may hold less than it did. Where everything is
-// declared, by the edit or by the writer itself, every state is exact.
+// behind it, Undo all the way back gives the first bytes, or those of the last release, a state left or reached once has
+// the same bytes whenever Undo, Redo or a branch switch returns to it, and a change made outside stays. A change nobody
+// declared belongs to the last step made before it is found, so only a state first reached over one may hold less than it
+// did. Where everything is declared, by the edit or by the writer itself, every state is exact. What a listener writes
+// after an Undo or Redo is no part of the state it reached: Redo from there leaves it out.
 test("Undo and Redo lose nothing whatever an edit declares", () => {
   globalThis.ATRIUM_UNDO_VERIFY = false;
-  const pick = l => l[rnd(l.length)], count = {undo: 0, redo: 0, branch: 0, outside: 0, said: 0, missed: 0};
+  const pick = l => l[rnd(l.length)], count = {undo: 0, redo: 0, branch: 0, outside: 0, release: 0, followed: 0, said: 0, missed: 0};
   // One change of an object, a list, a field or a definition anywhere, and the hint that names it.
   function write(p) {
     const d = pick(p.documents), it = pick(d.items), def = pick(p.library), k = rnd(9);
@@ -179,6 +180,9 @@ test("Undo and Redo lose nothing whatever an edit declares", () => {
       bytes.set(tip, got); known.add(tip).add(here);
     };
     const say = hint => { U.wrote(hint, p); count.said++; };
+    const undo = () => arrive("undo", history.at(-1), here => U.jump(history, future, here, -1));
+    const redo = () => { const reached = now(); if (rnd(2)) follow(); arrive("redo", future.at(-1), here => { bytes.set(here, reached); U.jump(history, future, here, 1); }); };
+    const follow = () => { say(write(p)); count.followed++; };
     U.mark(p, {}); U.prime();
     let first;
     for (let k = 0; k < 30; k++) {
@@ -189,22 +193,27 @@ test("Undo and Redo lose nothing whatever an edit declares", () => {
       const hint = {right: hints, said: hints.slice(0, -1), short: hints.slice(0, -1), wrong: [{fields: ["title"]}], empty: []}[how];
       U.checkpoint(history, future, before, "e"); (rnd(2) ? U.record : U.recordLater)(p, hint);
       if (!rnd(3)) { const late = write(p); if (careful) say(late); }   // a listener that changes something behind the edit
+      if (!rnd(16)) {   // a release, or one read from disk
+        const read = rnd(2) ? (d.outside++, {doc: d, fields: ["outside"]}) : undefined;
+        U.seal(history, future, read); first = undefined; count.release++; continue;
+      }
       if (!rnd(3)) {
-        arrive("undo", history.at(-1), here => U.jump(history, future, here, -1));
-        if (rnd(2)) arrive("redo", future.at(-1), here => U.jump(history, future, here, 1));
+        undo(); if (history.length && rnd(2)) undo();
+        while (future.length && rnd(2)) redo();
+        if (k < 29 && !rnd(3)) follow();
       }
       if (!rnd(8)) { U.reconcile(p, () => { d.outside++; }, {doc: d}); count.outside++; }
       const branch = !rnd(8) && pick(U.branches().length ? U.branches() : [null]);
       if (branch) { const tip = pick(branch.trees); arrive("branch", tip, here => U.adopt(history, future, here, tip)); }
     }
     const outside = d.outside;
-    while (history.length) arrive("undo", history.at(-1), here => U.jump(history, future, here, -1));
-    while (future.length) arrive("redo", future.at(-1), here => U.jump(history, future, here, 1));
+    while (history.length) undo();
+    while (future.length) redo();
     assert.equal(d.outside, outside, "a change made outside is no step's"); assert.equal(U.stats().mismatch, 0);
     return U.stats().missed;
   }
-  for (let s = 1; s <= 60; s++) { seed = s * 7919; count.missed += sequence(false) > 0; }
-  assert.ok(count.missed > 50 && count.undo > 400 && count.redo > 1500 && count.branch > 100 && count.outside > 100, "the sequences held undeclared changes and went every way: " + json(count));
+  for (let s = 1; s <= 90; s++) { seed = s * 7919; count.missed += sequence(false) > 0; }
+  assert.ok(count.missed > 80 && count.undo > 400 && count.redo > 1500 && count.branch > 100 && count.outside > 100 && count.release > 80 && count.followed > 500, "the sequences held undeclared changes and went every way: " + json(count));
   // What the writer says where it writes it is as good as its caller's declaration: nothing is left to find.
   globalThis.ATRIUM_UNDO_VERIFY = "throw"; const said = count.said;
   for (let s = 1; s <= 30; s++) { seed = s * 104729; assert.equal(sequence(true), 0); }
@@ -212,11 +221,25 @@ test("Undo and Redo lose nothing whatever an edit declares", () => {
 });
 
 // What a writer several commands share changes beyond its caller's own objects, it declares itself: here the caller
-// declares only what it changed with its own hands. Each writer is also run with its declaration taken away, which
-// verification must refuse: that shows the writer went beyond its caller.
+// declares only what it changed with its own hands. The writers are the calls of wrote() in the app's sources: a run must
+// reach each of them, and with that one call silenced verification must refuse a run that reaches it, which shows the
+// writer went beyond its caller.
 test("shared writers declare what they change, in random sequences", () => {
-  for (const m of ["placement", "signals", "component-classes", "rules", "more-rules", "project-rules", "pcb-pours", "polygon-pour", "pcb-draw", "pcb-edit", "wire-edit", "rooms", "component-match", "channels"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-  const E = WafflePCBEdit, D = WafflePCBDraw, R = WaffleProjectRules, S = WaffleSchObjects, C = WaffleSchChannels, P = WafflePolygonPour;
+  const paths = require("../support/app-source-paths.cjs"), declared = new Map();
+  for (const [name, path] of paths.inventoryFrom()) {
+    if (!name.endsWith(".js") || name.endsWith("worker-source.js")) continue;   // (those are bundles of the other files)
+    const n = require("node:fs").readFileSync(paths.appFile(path), "utf8").match(/\.wrote(\?\.)?\(/g)?.length;
+    if (n) declared.set(name, n);
+  }
+  for (const m of ["placement", "signals", "component-classes", "rules", "more-rules", "project-rules", "pcb-pours", "polygon-pour", "pcb-draw", "teardrops", "pcb-edit", "wire-edit", "rooms", "component-match", "channels", "library-panel", "footprint-wizard", "dynamic-symbol"]) require(paths.appFile(m + ".js"));
+  const E = WafflePCBEdit, D = WafflePCBDraw, R = WaffleProjectRules, S = WaffleSchObjects, C = WaffleSchChannels, P = WafflePolygonPour, T = WaffleTeardrops;
+  // Each call by its place in the stack (JavaScriptCore's shell names the function alone), with the runs that reached it.
+  const calls = new Map(); let running = null, silenced = null;
+  const listening = Object.create(U, {wrote: {value(hint, project) {
+    const at = Error().stack.match(/[\w-]+\.js:\d+|^(?!value)\w+@/m)[0];
+    if (running) calls.set(at, (calls.get(at) || new Set()).add(running));
+    if (at !== silenced) U.wrote(hint, project);
+  }}});
   function start() {
     U.reset();
     const p = WaffleParts.example(), [s, b] = ["schematic", "pcb"].map(kind => p.documents.find(d => d.kind === kind)), parts = b.items.filter(i => i.kind === "part");
@@ -230,34 +253,48 @@ test("shared writers declare what they change, in random sequences", () => {
     const child = Waffle.sheet("schematic", "Child"); p.documents.push(child);
     const symbol = {...S.make("sheetsymbol", [508, 508], {name: "U_Child", sheet: child.id}), id: "symbol", entries: [{id: "e", name: "IN", side: "right", offset: 5.08, io: "input"}]}; s.items.push(symbol);
     const at = [symbol.x + symbol.w, symbol.y + 5.08]; s.items.push({id: "wire", kind: "wire", points: [at, [at[0] + 25.4, at[1]]]});
+    // Far from the rest: a footprint with a teardrop on its pad and a mirrored copy on the bottom side, and tracks that own a tuning pattern each.
+    const land = {id: "land", name: "Land", footprint: {name: "Land", pads: [{number: "1", x: 0, y: 0, w: 1.6, h: 1.6, shape: "round"}], shapes: []}}, tail = {id: "tail", kind: "track", points: [[205, 205], [215, 205]], width: .2, layer: "Top", net: "TD"};
+    p.library.push(land); b.items.push(...[205, 235].map(x => ({id: "land" + x, kind: "part", def: "land", ref: "L" + x, value: "", x, y: 205, angle: 0, pinNets: {1: "TD"}})), tail);
+    E.transform(b, p, ["land235"], {mirror: true}); T.apply(b, T.plan(b, defs(), {style: "straight", length: 120, width: 80, clearance: false, scope: "selection", selection: ["tail"]}));
+    const tuned = Array.from({length: 30}, (_, k) => ({id: "tuned" + k, kind: "track", points: [[200, 220 + k], [210, 220 + k]], width: .2, layer: "Top", net: "TUNE" + k}));
+    b.items.push(...tuned); b.lengthTuning = {meanders: tuned.map(t => ({id: "m" + t.id, source: {trackId: t.id}}))};
+    const plug = WaffleDynamicSymbol.place(p, child, [50.8, 50.8]);
     const pick = l => l[rnd(l.length)], master = s.items.find(i => i.kind === "part" && s.channelGroups[0].channels[0].members && Object.values(s.channelGroups[0].channels[0].members).includes(i.id));
     const writers = {
-      transform() { E.transform(b, p, [pick(parts).id], pick([{mirror: true}, {angle: 90}])); return []; },
+      transform() { const part = pick(parts); E.transform(b, p, [part.id], pick([{mirror: true}, {angle: 90}])); return [part]; },
       dimensions() { const part = pick(parts); part.x += 1 + rnd(3); D.syncDimensions(b); return [part]; },
       rules() { R.edit(p, book => { const set = Waffle.clone(R.forBoard(p, b, book)); set.list.find(r => r.type === "clearance").gap += .01; R.setBoard(book, p, b, set); }); return {fields: ["rules"]}; },
       pour() { cut.points[1][1] += .5; P.apply(b, defs(), {project: p}); return {doc: b, items: [cut], fields: ["pcbDrawing"]}; },
       symbol() { S.resizeBox(s, defs(), symbol, "w", symbol.w + 2.54 * (1 + rnd(3))); return {doc: s, items: [symbol]}; },
-      channels() { C.prepareSettle(s); master.value = "v" + rnd(1e6); C.settle(p, s, defs()); return {doc: s, items: [master]}; }
+      channels() { C.prepareSettle(s); master.value = "v" + rnd(1e6); C.settle(p, s, defs()); return {doc: s, items: [master]}; },
+      settle() { const pad = land.footprint.pads[0]; pad.x = pad.x < 0 ? .5 : -.5; const {teardrops, mirrors} = E.settle(b, p); assert.deepEqual([teardrops.length, mirrors.length], [1, 1]); return {library: [land]}; },
+      tuning() { const track = tuned.pop(); Waffle.takeItems(b, new Set([track.id])); Waffle.pruneOrphanMeanders(b, [track.id]); return [track]; },
+      dynamic() { const dyn = plug.def.dynamic, y = plug.part.y + dyn.body[1] + 2.54 * (1 + dyn.pins.length), x = plug.part.x + dyn.body[2], wire = {id: "w" + dyn.pins.length, kind: "wire", points: [[x, y], [x + 25.4, y]]}; child.items.push(wire); WaffleDynamicSymbol.settle(p, child); return {doc: child, items: [wire]}; }
     };
     const history = [], future = []; U.mark(p, {}); U.prime();
     return {p, history, future, writers, run(name) {
-      const before = U.mark(p, {}); let hint = writers[name](); if (Array.isArray(hint)) hint = {doc: b, items: hint};
+      const before = U.mark(p, {}); running = name; let hint = writers[name](); running = null; if (Array.isArray(hint)) hint = {doc: b, items: hint};
       U.checkpoint(history, future, before, name); U.record(p, hint);
     }};
   }
-  const kinds = Object.keys(start().writers), silent = Object.create(U, {wrote: {value() {}}});
-  for (const name of kinds) {
-    globalThis.WaffleUndoStore = silent;
-    try { seed = 5; const t = start(); assert.throws(() => { for (let k = 0; k < 6; k++) t.run(name); }, /did not report/, name + ": goes beyond its caller"); } finally { globalThis.WaffleUndoStore = U; }
-  }
-  for (let round = 1; round <= 6; round++) {
-    seed = round * 7919;
-    const t = start(), states = [json(t.p)];
-    for (let k = 0; k < 24; k++) { t.run(k < kinds.length ? kinds[k] : kinds[rnd(kinds.length)]); states.push(json(t.p)); }
-    assert.equal(U.stats().missed, 0);
-    while (t.history.length) { U.jump(t.history, t.future, U.mark(t.p, {}), -1); assert.ok(json(t.p) === states[t.history.length], "undo to step " + t.history.length); }
-    while (t.future.length) { U.jump(t.history, t.future, U.mark(t.p, {}), 1); assert.ok(json(t.p) === states[t.history.length], "redo to step " + t.history.length); }
-  }
+  globalThis.WaffleUndoStore = listening;
+  try {
+    const kinds = Object.keys(start().writers);
+    for (let round = 1; round <= 6; round++) {
+      seed = round * 7919;
+      const t = start(), states = [json(t.p)];
+      for (let k = 0; k < 32; k++) { t.run(k < kinds.length ? kinds[k] : kinds[rnd(kinds.length)]); states.push(json(t.p)); }
+      assert.equal(U.stats().missed, 0);
+      while (t.history.length) { U.jump(t.history, t.future, U.mark(t.p, {}), -1); assert.ok(json(t.p) === states[t.history.length], "undo to step " + t.history.length); }
+      while (t.future.length) { U.jump(t.history, t.future, U.mark(t.p, {}), 1); assert.ok(json(t.p) === states[t.history.length], "redo to step " + t.history.length); }
+    }
+    if (process.versions?.v8) for (const [name, n] of declared) assert.ok([...calls.keys()].filter(at => at.startsWith(name + ":")).length >= n, name + " declares in " + n + " places: each needs a run here that reaches it");
+    for (const [at, runs] of [...calls]) {
+      silenced = at;
+      assert.throws(() => { for (const name of runs) { seed = 5; const t = start(); for (let k = 0; k < 6; k++) t.run(name); } }, /did not report/, at + ": goes beyond its caller");
+    }
+  } finally { globalThis.WaffleUndoStore = U; }
 });
 
 test("a named object put in place of one the edit does not name is still recorded", () => {

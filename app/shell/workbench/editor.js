@@ -1215,9 +1215,8 @@
   // read: changes read from disk are recorded first (as a change with no step of its own), so Undo stops after them and
   // no later step holds them. Documents and library entries read from disk are recorded as they are installed
   // (folder-project-ui.js install, uninstall: U.reconcile); what is left is the project's own fields (its settings, the
-  // revision list and record), so the record names those and compares nothing else (a whole-project comparison took
-  // about 330 ms on a 72,000-item board).
-  function sealHistory(read=false){if(read&&UNDO?.touch){UNDO.touch(project,[{fields:true}]);UNDO.sync(project);}if(UNDO?.seal)UNDO.seal(history,future);else{history=[];future=[];}lockRevert=null;refresh();}
+  // revision list and record), so the seal names those: what was read asks for no whole-project comparison.
+  function sealHistory(read=false){if(UNDO?.seal)UNDO.seal(history,future,read?[{fields:true}]:undefined);else{history=[];future=[];}lockRevert=null;refresh();}
   function edit(fn,label,touched,scope){
     if(revisionBlocked())return false;
     const {resume}=clearForEdit(touched);

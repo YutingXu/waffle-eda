@@ -43,8 +43,8 @@
 // where it writes it: wrote(hint, project). That joins the hint of the edit under way; from a listener that follows an
 // edit it is recorded at once, behind that edit. A copy, a preview's stand-in or another project is not the
 // journal's: nothing is noted.
-// Undo, Redo, a branch switch and an outside change start from a shadow that equals the live project: the first of
-// them after an edit compares the whole project (compareAll), and what no hint named joins the last step.
+// Undo, Redo, a branch switch, an outside change and a release start from a shadow that equals the live project: the
+// first of them after an edit compares the whole project (compareAll), and what no hint named joins the last step.
 //
 // Outside changes. What somebody else puts into the project (a sheet read late, a file changed on disk) enters
 // through reconcile(), without a step. The steps kept before it still undo and redo what they did and nothing
@@ -234,7 +234,7 @@ globalThis.WaffleUndoStore = (() => {
   const end = () => base + log.length;
   // scope: what pending hints say changed ({docs: Map<doc, Set<item>>, library, fields: Map<doc or
   // null for the project, Set<path>>}); only: the scope of the sync in progress. vs: verification counters.
-  // told: what shared writers said they changed (wrote), until the next record or mark. open: a mark was taken and
+  // told: what shared writers said they changed (wrote), until it is recorded (syncTold, hinted). open: a mark was taken and
   // what follows it is not recorded yet. uncompared: an edit was recorded since the whole project was last compared.
   let scope = null, only = null, editing = 0, told = [], open = false, uncompared = false;
   // library: declared syncs that compared every definition; defs: definitions a declared sync compared.
@@ -1240,10 +1240,15 @@ globalThis.WaffleUndoStore = (() => {
     }
     commit(out);
   }
+  // Records what is waiting, what shared writers said since the last record included.
+  function syncTold(project) {
+    if (told.length) { addScope(told); told = []; }
+    sync(project);
+  }
   // Records whatever the live project holds that no hint named, so that a restore or an outside change starts from
   // what is there. At most once after an edit: repeated Undo compares nothing. here: the mark taken for it.
   function compareAll(here) {
-    sync();
+    syncTold();
     if (!uncompared || !root) return;
     const out = [];
     uncompared = false; vs.full++;
@@ -2272,8 +2277,7 @@ globalThis.WaffleUndoStore = (() => {
   // ---- states ------------------------------------------------------------------------------------
   // A state before an edit (editor snapshot()). Cheap unless a change is still unrecorded.
   function mark(project, meta = {}) {
-    if (told.length) { addScope(told); told = []; }
-    sync(project); open = true;
+    syncTold(project); open = true;
     if (!root) { legacyMade = true; return {project: JSON.stringify(project), ...meta}; }
     return {id: ++seq, pos: end(), current: meta.current, selected: meta.selected, ids: meta.ids, fileSession: meta.fileSession, imports: meta.imports, projectEpoch: meta.projectEpoch, draft: meta.draft, act: liveAct, time: now(), diskEpoch, libraryEpoch:libraryVersion, hash: warm ? rootHash() : null};
   }
@@ -2317,8 +2321,13 @@ globalThis.WaffleUndoStore = (() => {
     for (let i = branches.length - 1; i >= 0; i--) if (branches[i].anchor < base) { const [gone] = branches.splice(i, 1); copper?.drop(branchRecs(gone)); }
   }
   // A point the history does not cross (a release, revision-store.js): every step before it, the redo states and the
-  // alternate branches are forgotten; the current state is where undo stops.
-  function seal(history, future) {
+  // alternate branches are forgotten; the current state is where undo stops. What no hint named is found first: found
+  // later, it would join a step made after the point and be taken back with it.
+  // read (optional): a hint for what was read from disk into the project before this. It is no edit, so it alone does
+  // not ask for the comparison.
+  function seal(history, future, read) {
+    if (read) { const edited = uncompared; hinted(read); sync(); uncompared = edited; }
+    compareAll();
     history.length = 0; future.length = 0;
     const copper = copperHeld();
     while (branches.length) copper.drop(branchRecs(branches.shift()));
