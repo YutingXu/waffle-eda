@@ -287,6 +287,11 @@ async function testpointManager(page) {
   await open(page);
   await otherWindowEdit(page);
   assert.equal(await isOpen(page), true, "another window's edit keeps the Testpoint Manager");
+  // Asked for again in the moment it closes, it opens.
+  assert.equal(await page.evaluate(() => {
+    document.querySelector("dialog.tpm-dialog[open]").close(); WaffleNavHost.act("testpoint-manager");
+    return !!document.querySelector("dialog.tpm-dialog[open]");
+  }), true, "the Testpoint Manager opens while the last one is closing");
   await page.evaluate(() => document.querySelector("dialog.tpm-dialog[open]").close());
   await page.waitForFunction(() => !document.querySelector("dialog.tpm-dialog"));
   await anotherProjectCloses(page, open, isOpen, "the Testpoint Manager");
