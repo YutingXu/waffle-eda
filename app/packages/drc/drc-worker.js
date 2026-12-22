@@ -67,19 +67,19 @@ globalThis.WaffleDRCWorker = (() => {
     // (request.shorts and .unrouted false: the editor takes the board's shorts and un-routed nets from its own connectivity)
     const shorts = request.shorts !== false, unrouted = request.unrouted !== false;
     if (!state || state.shorts !== shorts || state.unrouted !== unrouted) {
-      // One extraction of the board's copper for the certificate store and the pour clearance session.
+      // One extraction of the board's copper for the checks, the certificate store and the pour clearance session.
       const features = state?.features ?? WaffleRules.kit.featureTable();
       boards.set(doc, state = {engine:WaffleDRCOnline.create({budget:request.budget, shorts, unrouted, features}), extras:WaffleDRCFixes.extras(), shorts, unrouted, features});
     }
     const enc = request.enclosure ? enclosureFor(doc, request.enclosure) : null;
-    const {engine, extras} = state, options = {project,checkMode,ordered:true,...(enc ? {enclosure:enc} : null)};
+    const {engine, extras, features} = state, options = {project,checkMode,ordered:true,...(enc ? {enclosure:enc} : null)};
     const online = type => WaffleRules.checkSelected(doc,type,onlineMode);
     const hint = {...changes,project,ordered:true,from:request.from,to:version?.seq,outer:request.outer,
       library:version?.library,pours:version?.pours,floor:version?.floor};
     // (the features hold while the board's inputs outside its objects do: request.outer, its floor, outer,
     // project, parameters and library versions)
-    state.features.key(request.outer);
-    state.features.prune(doc);
+    features.key(request.outer);
+    features.prune(doc);
     if (operation === "certificates") {
       let slice = performance.now();
       for (const _ of engine.buildStore()) {
@@ -109,7 +109,7 @@ globalThis.WaffleDRCWorker = (() => {
       let copper;
       if (request.checkPours && online("clearance")) {
         const session = state.copper ??= WaffleDRCPours.session();
-        const steps = WaffleDRCOnline.pourSteps(session,doc,defs,rules,project,version,changes.reader,state.features);
+        const steps = WaffleDRCOnline.pourSteps(session,doc,defs,rules,project,version,changes.reader,features,engine.order(doc,version?.seq));
         let step = steps.next();
         while (!step.done) step = steps.next();
         copper = step.value;
@@ -120,6 +120,8 @@ globalThis.WaffleDRCWorker = (() => {
         [["violations","serials"],["pours","pourSerials"]],true);
     }
     options.compiled = compiled();
+    // (with online Clearance on, its consumers hold the board's features after this check too)
+    if (request.seedOnline !== false && online("clearance")) options.features = features;
     let pours;
     const result = WaffleDRC.batch(doc,defs,rules,{...options,onPours:rows => {pours=rows;}});
     const selected = Object.keys(WaffleDRCFixes.EXTRA).filter(t => online(t) || WaffleRules.checkSelected(doc,t,options));

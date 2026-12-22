@@ -287,7 +287,7 @@ globalThis.WaffleDRCPours = (() => {
     const zero = !planeReach && !K.needsClearancePairs(CR) &&
       regions.every(r => Array.isArray(r.bounds) && r.bounds.length === 4 && r.bounds.every(Number.isFinite));
     const reach = zero ? 0 : Math.max(planeReach, ...CR.map(K.clearanceMax));
-    const F = zero ? [] : cleared(K, doc, defs);
+    const F = zero ? [] : cleared(K, doc, defs, null, o.features, o.project);
     // Features by box in a coarse grid, so each region visits its neighbourhood only.
     const cell = Math.max(1, reach * 4), fgrid = new Map(), fk = (x, y) => x * 73856093 ^ y * 19349663;
     F.forEach((f, n) => { for (let x = Math.floor(f.box[0] / cell); x <= Math.floor(f.box[2] / cell); x++) for (let y = Math.floor(f.box[1] / cell); y <= Math.floor(f.box[3] / cell); y++) { const k = fk(x, y); let l = fgrid.get(k); if (!l) fgrid.set(k, l = []); l.push(n); } });
@@ -462,12 +462,13 @@ globalThis.WaffleDRCPours = (() => {
       // Everything a run reads is taken when it starts (the regions, the extracted objects, the board
       // order), so its result is the board's at its journal position o.seq even when the board changes
       // while it runs (a refill landing during the run): the next run continues from there. The board
-      // order is the last run's, brought to this position by the summary (the journal says whether the
-      // other objects kept their places), else read from the board.
+      // order is the online engine's at this position (o.order, which the session does not keep), else the
+      // last run's, brought to this position by the summary (the journal says whether the other objects
+      // kept their places), else read from the board.
       const kept = G.WaffleDRCOnline?.boardOrder;
-      let order = null;
-      if (same && S && st.order) { order = st.order; order.follow(S.objects, o.journal.orderedItemChanges?.(doc, st.cursor.seq, id => order.has(id)) ?? null); }
-      else if (kept) order = kept(doc);
+      let order = o.order || null;
+      if (!order && same && S && st.order) { order = st.order; order.follow(S.objects, o.journal.orderedItemChanges?.(doc, st.cursor.seq, id => order.has(id)) ?? null); }
+      else if (!order && kept) order = kept(doc);
       const order0 = order ? null : doc.items.slice();
       let index = order ? order.ranks() : null;
       const itemIndex = id => (index ??= new Map(order0.map((item, k) => [item.id, k]))).get(id) ?? -1;
@@ -601,7 +602,7 @@ globalThis.WaffleDRCPours = (() => {
       // 130 MiB on a 70,000-item board). The next run is then a full one that keeps them, so the index
       // exists from the first edit on and every later edit is re-checked incrementally.
       const read = {source, n: source.length, regions, polygons: board, ties, rules, position: positions};
-      st = st ? {doc, defs, key: o.key, seq: o.seq ?? null, cursor, rulesSig, polySig, reach, planes: planeIds.size > 0, pours: all, order, read, ...next} :
+      st = st ? {doc, defs, key: o.key, seq: o.seq ?? null, cursor, rulesSig, polySig, reach, planes: planeIds.size > 0, pours: all, order: o.order ? null : order, read, ...next} :
         {cold: true, seq: o.seq ?? null, cursor};
       return {...done(checked, mode), objects, ...(why && mode === "full" && {why})};
     }

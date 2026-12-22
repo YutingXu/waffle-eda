@@ -2501,7 +2501,7 @@ globalThis.WaffleRules = (() => {
     // Scope coverage (emptyScopes) reads every extracted list, overlay included: it runs on full runs.
     const coverage=!(options.scopes===false||(options.types||netSet)&&options.scopes!==true);
     const silk=coverage||ORDER.some(t=>active(t)&&readsFeature(t,"silk"));
-    const geo=options.geo??extract(extractDoc,defs,{project:options.project,features:options.features,...((options.padSlots||active("sameNetClearance"))&&{padSlots:true}),...(!silk&&{silk:false})});
+    const geo=options.geo??extract(extractDoc,defs,{project:options.project,features:extractDoc===doc?options.features:undefined,...((options.padSlots||active("sameNetClearance"))&&{padSlots:true}),...(!silk&&{silk:false})});
     // hs-xsignals: Length, Propagation Delay and Matched Lengths/Delays rules scoped to xSignals
     // (InxSignal / InxSignalClass) are checked per xSignal by xsignals.js, not per net.
     // Relative Delay evaluates net- and xSignal-scoped rules together in timing-vision.js so priority claiming holds across both.

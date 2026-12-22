@@ -642,9 +642,11 @@ globalThis.WaffleDRCOnline = (() => {
     // journal: the one this pass reads the board's edits from, for checks that cache on its versions
     // (Current Capacity's PDN currents).
     let journal = null;
-    // (features holds the board's own rows: a pass over a part of it, with its scopeDoc, may hold copies)
+    // The feature table, while online Clearance (the certificate store and the pour checker, which hold it) is on.
+    const shared = doc => types(doc).includes("clearance") ? features : null;
+    // (the table holds the board's own rows: a pass over a part of it, with its scopeDoc, may hold copies)
     const runDrc = (doc, defs, rules, compiled, project, types, extra) =>
-      R().drc(doc, defs, rules, {compiled, project, types, checkMode: "online", limit: LIMIT, journal, ...(!extra?.scopeDoc && {features}), ...extra});
+      R().drc(doc, defs, rules, {compiled, project, types, checkMode: "online", limit: LIMIT, journal, ...(!extra?.scopeDoc && {features: shared(doc)}), ...extra});
     function full(doc, defs, rules, rulesSig, t0, why, at, deps, hint, bounds) {
       const {reader, compiled} = started(doc, defs, rules, hint?.project, storeOf(hint), outsideKey(rulesSig, deps), hint?.compiled);
       const c = hint?.connections ?? connections(doc, defs, hint);
@@ -653,7 +655,7 @@ globalThis.WaffleDRCOnline = (() => {
       const netIndex = R().itemNetIndex?.(doc) ?? null, thermals = new Map();
       const nwTypes = hint?.netWide === false ? [] : activeNetScoped(doc).filter(t => compiled.byType[t]?.length > 0);
       // One extraction for both passes.
-      const geo = extraction(doc, defs, types(doc).concat(nwTypes).filter(t => compiled.byType[t]?.length > 0), hint?.project, features);
+      const geo = extraction(doc, defs, types(doc).concat(nwTypes).filter(t => compiled.byType[t]?.length > 0), hint?.project, shared(doc));
       const r = runDrc(doc, defs, rules, compiled, hint?.project, types(doc), {geo, ...(lazyConn ? {connections: lazyConn} : null), ...(netIndex ? {netIndex} : null), thermalsBy: thermals});
       const nw = nwTypes.length
         ? runDrc(doc, defs, rules, compiled, hint?.project, nwTypes, {geo, ...(lazyConn ? {connections: cachedConn || lazyConn} : null), scopes: false}).violations : [];
@@ -1135,6 +1137,8 @@ globalThis.WaffleDRCOnline = (() => {
       violations:() => state?.violations || [], netWide:() => state?.netWide || [], preview, checkNets,
       types, at:() => state?.at, pending:() => (state?.pending || []).reduce((n, p) => n + p.length, 0),
       wantsStore, buildStore, store:() => state?.certs || null,
+      // The board order at journal position seq, for the pour checker's run at it.
+      order:(doc, seq) => state?.doc === doc && seq != null && state.at === seq ? state.order : null,
       // What the engine keeps of the board, for a test to compare with a fresh engine's: each object's extent.
       extents:() => state?.boxes || null};
   }
@@ -1301,9 +1305,10 @@ globalThis.WaffleDRCOnline = (() => {
 
   // The pour checker reads the journal (the undo store, or a worker's mirror) from its own position:
   // other requests can advance the board in between two clearance checks.
-  function pourSteps(session, doc, defs, rules, project, version, journal, features = null) {
+  // order: the online engine's board order at this version, when it has it (engine.order).
+  function pourSteps(session, doc, defs, rules, project, version, journal, features = null, order = null) {
     if (!session) return WaffleDRCPours.steps(doc,defs,rules,{project});
-    return session.steps(doc,defs,rules,{project,seq:version?.seq,journal,features,
+    return session.steps(doc,defs,rules,{project,seq:version?.seq,journal,features,order,
       key:version ? version.floor + "/" + version.library + "/" + outerPrint(doc,project) : null});
   }
   return {create:online,preview:evaluatePreview,previewTentative,PREVIEW_MAX_ITEMS,extent:itemExtent,signature,snapshots,reachOf,pick,pourSteps,get NET_WIDE() { return netWideSet(); },spliceNetWide,dragItems,dragOverlay,toIdSet,isPourFinding,planeState,planeKeeper,boardOrder};
