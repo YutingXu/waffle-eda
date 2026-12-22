@@ -2737,8 +2737,8 @@ globalThis.Waffle = (() => {
     board.lengthTuning=next.length?{...rest,meanders:next}:rest;
     return {dropped};
   }
-  // Says so of n dropped records: some of their tracks stayed, or (redrawn) the pattern went from their track.
-  const lostMeanders = (n, redrawn) => n ? n + (n === 1 ? " meander" : " meanders") + " can no longer be retuned: " + (redrawn ? (n === 1 ? "its track was" : "their tracks were") + " redrawn."
+  // Says so of n dropped records: some of their tracks stayed, or (changed) the pattern went from their track.
+  const lostMeanders = (n, changed) => n ? n + (n === 1 ? " meander" : " meanders") + " can no longer be retuned: " + (changed ? (n === 1 ? "its track was" : "their tracks were") + " changed."
     : "some of " + (n === 1 ? "its" : "their") + " tracks stayed.") : "";
   /** The same after a plain move. moves: [item id, dx, dy], the whole step of each object that moveItem moved. */
   function moveMeanders(board, moves){
@@ -2774,11 +2774,14 @@ globalThis.Waffle = (() => {
     return way<0?ends.reverse():ends;
   }
   // The same for a pattern of several objects (Altium's), once a or b is no longer an end of one of them: its line, and
-  // the objects that lie on it (kept). Null also when what is left is not one chain. (A ring keeps the line it had.)
-  function chainLine(items, a, b, from, to){
-    const tips=items.flatMap(i=>[i.points[0],i.points.at(-1)]),free=tips.filter((p,k)=>!tips.some((q,j)=>j!==k&&samePoint(p,q)));
-    if([a,b].every(end=>tips.some(p=>samePoint(p,end)))||free.length<2)return {line:[a,b],kept:items};
-    const rest=[...items],points=[free[0]],runs=[];
+  // the objects that lie on it (kept). A pattern with corners of its own has no such line: while whole, its line joins
+  // its two ends. Null also when what is left is not one chain. (A ring keeps the line it had.)
+  function chainLine(items, a, b, from, to, whole){
+    // (Altium's patterns hold tracks of no length: they join nothing, and go with the objects they lie on.)
+    const long=items.filter(i=>i.points.some(p=>!samePoint(p,i.points[0]))),tips=long.flatMap(i=>[i.points[0],i.points.at(-1)]);
+    const free=tips.filter((p,k)=>!tips.some((q,j)=>j!==k&&samePoint(p,q)));
+    if([a,b].every(end=>tips.some(p=>samePoint(p,end)))||!free.length)return {line:[a,b],kept:items};
+    const rest=[...long],points=[free[0]],runs=[];
     while(rest.length){
       const end=points.at(-1),k=rest.findIndex(i=>samePoint(i.points[0],end)||samePoint(i.points.at(-1),end));
       if(k<0)return null;
@@ -2787,7 +2790,13 @@ globalThis.Waffle = (() => {
     }
     const line=meanderLine(points,a,b,from,to),[lo,hi]=line?line.map(p=>points.findIndex(q=>samePoint(p,q))).sort((x,y)=>x-y):[];
     // (An end in the middle of an object leaves no whole objects to replace.)
-    return line&&runs.some(r=>r.lo===lo)&&runs.some(r=>r.hi===hi)?{line,kept:runs.filter(r=>r.lo>=lo&&r.hi<=hi).map(r=>r.item)}:null;
+    if(line&&runs.some(r=>r.lo===lo)&&runs.some(r=>r.hi===hi)){
+      const on=new Set(runs.filter(r=>r.lo>=lo&&r.hi<=hi).map(r=>r.item)),there=points.slice(lo,hi+1);
+      return {line,kept:items.filter(i=>on.has(i)||!long.includes(i)&&there.some(p=>samePoint(p,i.points[0])))};
+    }
+    const ends=[points[0],points.at(-1)],far=(p,q)=>Math.hypot(p[0]-q[0],p[1]-q[1]);
+    if(far(ends[0],a)+far(ends[1],b)>far(ends[0],b)+far(ends[1],a))ends.reverse();
+    return whole&&!samePoint(...ends)?{line:ends,kept:items}:null;
   }
   /** The meander records of a board after an edit: those whose track is gone go with it, and those whose track was moved
    * or routed again at one end take the line their pattern stands on now. A record without its pattern is dropped.
@@ -2806,7 +2815,7 @@ globalThis.Waffle = (() => {
       const L=Math.hypot(b[0]-a[0],b[1]-a[1])||1,at=t=>[a[0]+(b[0]-a[0])*t/L,a[1]+(b[1]-a[1])*t/L],[from,to]=(s.window||[0,L]).map(at);
       const kept=new Set(),lineOf=(k,net,p,q)=>{
         if(s.trackId)return meanderLine(own[k].points,p,q,from,to);
-        const chain=chainLine(own.filter(i=>!pair||i.net===net),p,q,from,to);
+        const chain=chainLine(own.filter(i=>!pair||i.net===net),p,q,from,to,own.length===names(s).length);
         for(const i of chain?.kept||[])kept.add(i.id);
         return chain?.line;
       };

@@ -305,7 +305,7 @@ module.exports = async function run(browser) {
         assert.notDeepEqual(track.points, long); assert.equal(after.steps, start.steps + 1, "one undo step");
         if (name === "the track redrawn") {
           assert.equal(left, undefined);
-          await page.waitForFunction(() => /1 meander can no longer be retuned: its track was redrawn\./.test(document.querySelector("#status").textContent));
+          await page.waitForFunction(() => /1 meander can no longer be retuned: its track was changed\./.test(document.querySelector("#status").textContent));
         } else {
           for (const end of [left[0].source.a, left[0].source.b]) assert.ok(track.points.some(p => Math.hypot(p[0] - end[0], p[1] - end[1]) < 1e-4), end + " on " + JSON.stringify(track.points));
           const plan = await page.evaluate(() => WaffleLength.removeMeanderPlan(WaffleNavHost.doc(), ["m"])), points = plan.modify[0].set.points;
@@ -319,7 +319,7 @@ module.exports = async function run(browser) {
       await open([...ends, line("l", [[12, 20], [14, 20]]), line("t", [[14, 20], [17, 20], [17, 18], [19, 18], [19, 20], [22, 20]]), line("z", [[22, 20], [28, 20]])], ["R1"], "", {lengthTuning: before});
       const start = await state(); await move([10.5, 20]); await page.mouse.down(); await move([14, 16]); await move([22.5, 12]); await page.mouse.up(); await frame();
       const after = await state(); assert.ok(!after.items.some(i => i.id === "t"), "control: the re-route took the tuned track out");
-      assert.equal((await tuning())?.meanders, undefined); assert.match(after.status, /1 meander can no longer be retuned: its track was redrawn\./);
+      assert.equal((await tuning())?.meanders, undefined); assert.match(after.status, /1 meander can no longer be retuned: its track was changed\./);
       await act("undo"); assert.deepEqual((await state()).items, start.items); assert.deepEqual(await tuning(), before);
       await act("redo"); assert.deepEqual((await state()).items, after.items); assert.equal((await tuning())?.meanders, undefined);
     });

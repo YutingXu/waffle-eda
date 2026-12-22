@@ -741,7 +741,7 @@ function makeBoard() {
     track(doc).points = [[3, 17], [55, 17], [55, 20]];
     assert.deepEqual(settle(doc), {gone: 0, dropped: 1});
     assert.equal(L.meanders(doc).length, 0);
-    assert.equal(A.lostMeanders(1, true), "1 meander can no longer be retuned: its track was redrawn.");
+    assert.equal(A.lostMeanders(1, true), "1 meander can no longer be retuned: its track was changed.");
   }
   // A record from an earlier version that no longer fits: Remove says that the copper stays.
   {
@@ -782,6 +782,17 @@ function makeBoard() {
     assert.deepEqual(doc.items.map(i => i.points), [[[3, 17], [16, 20]], [[16, 20], [55, 20]]], "the lead stays as it was routed");
     // Routed again past its first bump: what is left is no chain, so the record goes. Without its first track it is one.
     const cut = altium(); cut.items.splice(1, 3); cut.items[0].points = [[14, 14], [18, 18]]; assert.deepEqual(settle(cut), {gone: 0, dropped: 1});
+    // A track of no length on an end (Altium leaves them) does not stand for that end.
+    for (const at of [[5, 20], [55, 20]]) {
+      const nil = altium(); nil.items.push({...copy(nil.items[0]), id: "nil", points: [at, at]}); nil.lengthTuning.meanders[0].source.itemIds.push("nil");
+      nil.items[0].points[0] = [3, 17]; assert.deepEqual(settle(nil), {gone: 0, dropped: 0});
+      L.applyPlan(nil, L.removeMeanderPlan(nil, null, {defs}));
+      assert.deepEqual(nil.items.filter(i => i.id !== "nil").map(i => i.points), [[[3, 17], [16, 20]], [[16, 20], [55, 20]]]);
+    }
+    // A pattern whose lead turns a corner lies on no line between its ends: while whole, it goes on joining them.
+    const bent = altium(); bent.items[0].points = [[5, 10], [16, 20]]; bent.lengthTuning.meanders[0].source.a = [5, 10]; assert.equal(settle(bent), null);
+    bent.items[0].points[0] = [3, 8]; assert.deepEqual(settle(bent), {gone: 0, dropped: 0});
+    L.applyPlan(bent, L.removeMeanderPlan(bent, null, {defs})); assert.deepEqual(bent.items.map(i => i.points), [[[3, 8], [55, 20]]]);
     const led = altium(); led.items.shift(); assert.deepEqual(settle(led), {gone: 0, dropped: 0}); assert.deepEqual(led.lengthTuning.meanders[0].source.a, [16, 20]);
     const straight = altium(); straight.items.splice(0, 4); assert.deepEqual(settle(straight), {gone: 0, dropped: 1});
     // Broken in the middle with both ends in place, Remove joins the ends again.
