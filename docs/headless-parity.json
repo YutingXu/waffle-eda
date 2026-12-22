@@ -5507,7 +5507,7 @@
     "design"
    ],
    "sources": [
-    "packages/schematic-authoring/multichannel.js menuItem",
+    "packages/schematic-authoring/multichannel-ui.js menuItem",
     "lazy.js"
    ],
    "status": "tool",
@@ -5809,7 +5809,7 @@
     "project"
    ],
    "sources": [
-    "packages/schematic-authoring/multichannel.js menuItem",
+    "packages/schematic-authoring/multichannel-ui.js menuItem",
     "lazy.js"
    ],
    "status": "tool",
@@ -7349,7 +7349,7 @@
     "design"
    ],
    "sources": [
-    "packages/schematic-authoring/multichannel.js menuItem",
+    "packages/schematic-authoring/multichannel-ui.js menuItem",
     "lazy.js"
    ],
    "status": "tool",

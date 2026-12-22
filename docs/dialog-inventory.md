@@ -23,7 +23,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/insights/insights-ui.js | popover | 1 | Insight details |
 | app/packages/library/library-editor.js | shell | 1 | New component |
 | app/packages/library/library-panel.js | factory | 1 | The Symbol and Footprint editor tabs (a non-modal dialog in a document view) |
-| app/packages/schematic-authoring/multichannel.js | modal | 1 | Copy room formats |
+| app/packages/schematic-authoring/multichannel-ui.js | modal | 1 | Copy room formats |
 | app/packages/editor-tools/paste-special.js | modal | 1 | Smart paste |
 | app/packages/pcb-pours/polygon-pour.js | modal | 1 | Polygon pour |
 | app/shell/prefs-theme-i18n/prefs.js | modeless | 1 | Preferences (its Toolbars page is app/shell/workbench/toolbars-page.js, registered by app/shell/workbench/bars.js) |
@@ -78,7 +78,7 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/eco-netlist/eco-view.js | shell | 1 | Sync settings (the change order in a dialog) |
 | app/packages/schematic-authoring/blocks.js | shell | 1 | Layout blocks |
 | app/packages/schematic-authoring/dynamic-symbol.js | shell | 1 | Dynamic connector pins |
-| app/packages/schematic-authoring/multichannel.js | shell | 1 | Multichannel |
+| app/packages/schematic-authoring/multichannel-ui.js | shell | 1 | Multichannel |
 | app/packages/schematic-authoring/parameter-manager.js | shell | 1 | Parameter manager |
 | app/packages/schematic-authoring/sheet-sync.js | shell | 1 | Synchronise sheet entries and ports |
 | app/packages/schematic-authoring/channels.js | shell | 1 | Delete or cut in a linked channel |

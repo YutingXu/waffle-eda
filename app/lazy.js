@@ -238,6 +238,7 @@ globalThis.WaffleLazy = (() => {
     // the board sync. Loaded before a hierarchical project is opened (validatorsFor) and when a
     // sheet symbol appears (watchProject); its menu items and keys are stubbed below.
     WaffleMultichannel: {scripts: ["packages/schematic-authoring/multichannel.js"]},
+    WaffleMultichannelUI: {scripts: ["packages/schematic-authoring/multichannel-ui.js"], deps: ["WaffleMultichannel", "WaffleRooms"]},
     WaffleSchChannels: {scripts: ["packages/schematic-authoring/channels.js"], css: ["packages/schematic-authoring/channels.css"], deps: ["WafflePlacement", "WaffleUIKit", "WaffleMotion", "WaffleSurfaceMotion"]},
     // Assembly variants (variants.js): loaded before a project with variants is opened, and when
     // the editor is idle. variants-ui.js comes with it: the status-bar switcher and the not-fitted
@@ -669,8 +670,9 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleLayerSets"], "layer-sets");
   on(["WaffleDynamicSymbol"], "dynamic-connector", "dynamic-connector-pins");
   register("WaffleGenericPartsUI", {scripts: ["packages/library/generic-parts.js", "packages/library/connector-gen.js", "packages/library/placeholder-parts.js", "packages/library/generic-parts-ui.js", "packages/library/placeholder-ui.js"], css: ["packages/library/generic-parts.css"], deps: ["WaffleLibrary", "WaffleDynamicSymbol", "WaffleSymbolWizard"]}, [..."resistor capacitor polarised electrolytic inductor ferrite diode led crystal fuse testpoint jumper part connector bind placeholder".split(" ").map(a => "generic-" + a), "placeholder-resolve", "dynamic-connector-finalise", "dynamic-connector-add-part"]); // generic parts
-  on(["WaffleRooms"], "room-move", "rooms-fit", "rooms-lock", "rooms-show", "room-delete", "mc-sync", "multichannel");
-  on(["WaffleRooms", "WafflePCBEdit", "WaffleStackup", "WaffleRules", "WaffleConnectivity"], "room-replicate"); // a side change flips parts (pcb-edit.js); a mirror reads the stack; copies keep clearance (rules.js) of copper islands (connectivity.js)
+  on(["WaffleRooms"], "room-move", "rooms-fit", "rooms-lock", "rooms-show", "room-delete");
+  on(["WaffleMultichannelUI"], "mc-sync", "multichannel");
+  on(["WaffleMultichannelUI", "WafflePCBEdit", "WaffleStackup", "WaffleRules", "WaffleConnectivity"], "room-replicate"); // a side change flips parts (pcb-edit.js); a mirror reads the stack; copies keep clearance (rules.js) of copper islands (connectivity.js)
   on(["WaffleSchChannels"], "sch-repeat-channels");
   on(["WaffleECOView", "WaffleRooms"], "eco");
   // Lazy-dispatch audit (round 3, bug 4): every action whose handler reaches a lazy module is
@@ -998,7 +1000,7 @@ globalThis.WaffleLazy = (() => {
         ["footprint-wizard", "IPC footprint wizard…", "Tools", "T F"],
         ["footprint-editor", "New footprint / edit selected footprint…", "Tools", null], ["symbol-editor", "New symbol / edit selected symbol…", "Tools", "T Y"],
         ["library-sources", "Library sources (.atrlib files)…", "Tools", null]].map(([id, t, c, k]) => ["library:" + id, id, t, c, k]),
-      WaffleMultichannel: [["multichannel:multichannel", "multichannel", "Multichannel…", "Project", null], ["multichannel:mc-sync", "mc-sync", "Update board from channels", "Design", "D M U"],
+      WaffleMultichannelUI: [["multichannel:multichannel", "multichannel", "Multichannel…", "Project", null], ["multichannel:mc-sync", "mc-sync", "Update board from channels", "Design", "D M U"],
         ["multichannel:room-replicate", "room-replicate", "Copy room formats (replicate layout)…", "Design", "D M C", "pcb"]],
       WaffleSchChannels: [["channels:repeat", "sch-repeat-channels", "Repeat selection as channels…", "Edit", null, "schematic"],
         ["channels:toggle-collapse", "sch-toggle-channel-collapse", "Stack or expand channels", "View", null, "schematic", "",
@@ -1046,7 +1048,7 @@ globalThis.WaffleLazy = (() => {
         ["tools", "drc-next", "Next violation", {after: "drc-waivers", scope: "pcb"}], ["tools", "drc-prev", "Previous violation", {after: "drc-next", scope: "pcb"}]],
       WafflePalette: [["edit", "goto-object", "Jump to object…", {after: "select-all"}],
         ["edit", "goto-location", "Jump to location…", {after: "goto-object"}]],
-      WaffleMultichannel: [["project", "multichannel", "Multichannel…", {after: "blocks"}], ["design", "mc-sync", "Update board from channels", {separator: true}],
+      WaffleMultichannelUI: [["project", "multichannel", "Multichannel…", {after: "blocks"}], ["design", "mc-sync", "Update board from channels", {separator: true}],
         ["design", "room-replicate", "Rooms: Copy room formats…", {after: "mc-sync", scope: "pcb"}]],
       WaffleSchChannels: [["edit", "sch-repeat-channels", "Repeat as channels…", {after: "duplicate", scope: "schematic"}]],
       WaffleRooms: [["design", "room-move", "Rooms: Move room", {scope: "pcb"}], ["design", "rooms-fit", "Rooms: Fit rooms to components", {after: "room-move", scope: "pcb"}],
