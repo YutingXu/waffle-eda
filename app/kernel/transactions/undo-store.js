@@ -2164,7 +2164,7 @@ globalThis.WaffleUndoStore = (() => {
     return yieldTo(out);
   }
   const elements = r => r.t === "e" ? [r.ref] : r.t === "s" ? [...r.removed, ...r.inserted].map(op => op[1]) : [];
-  const ofLibrary = r => r.t === "s" && !r.node.doc && r.node.path === "library";
+  const inLibrary = r => !r.node?.doc && r.node?.path === "library", ofLibrary = r => r.t === "s" && inLibrary(r);
   // What a record changed, as paths from the project: a field, or elements of a list by id (the list, when one has none).
   function touches(r) {
     if (r.t === "r") return [""];
@@ -2175,20 +2175,50 @@ globalThis.WaffleUndoStore = (() => {
   }
   // Undo and Redo stop at the newest step that changed what an outside change (out) also changed: the step would bring
   // back a value, or take away an object, that is no longer its own. A definition the outside change brings or uses
-  // costs no step: it belongs to the project from now on, so the steps that added or removed it leave it.
+  // (held) belongs to the project from now on: the steps that added or removed it leave it, at no cost, and the ones that
+  // edited it still undo and redo the edit. Where a step knew another object under that id, Undo stops too.
   // Returns how many steps are dropped.
   function yieldTo(out) {
-    const hit = new Set(), over = new Set(), held = new Set(), up = p => p.slice(0, p.lastIndexOf("/"));
+    const hit = new Set(), over = new Set(), held = new Set(), came = new Set(), up = p => p.slice(0, p.lastIndexOf("/"));
     for (const r of out) {
       for (const path of touches(r)) { hit.add(path); for (let p = path; p;) over.add(p = up(p)); }
       for (const e of r.t === "s" ? r.inserted.map(op => op[1]) : elements(r)) {
-        if (ofLibrary(r)) held.add(e?.id);
+        if (ofLibrary(r)) { held.add(e?.id); came.add(e?.id); }
         for (const item of e?.items || [e]) if (item?.kind === "part") held.add(item.def);
       }
     }
-    for (const r of out) if (ofLibrary(r)) for (const op of r.removed) held.delete(op[1]?.id);
+    for (const r of out) if (ofLibrary(r)) for (const op of r.removed) { held.delete(op[1]?.id); came.delete(op[1]?.id); }
+    const other = new Set();   // the records that knew another object under a held id
+    if (held.size) {
+      const library = root.kids.get("library");
+      // What stands under the held ids before a record of the library and after it.
+      const sides = r => (r.t === "e" ? [[r.ref], [r.ref]] : [r.removed, r.inserted].map(ops => ops.map(op => op[1])))
+        .map(list => new Map(list.filter(e => held.has(e?.id)).map(e => [e.id, e])));
+      // defs: the object each held id stands for, followed from now one record at a time (null: none was there, the change
+      // brought one).
+      const follow = (defs, r, dir) => {
+        if (!inLibrary(r)) return defs;
+        const [from, to] = dir > 0 ? sides(r) : sides(r).reverse(), next = new Map(defs);
+        for (const id of [...from.keys(), ...to.keys()]) if (defs.has(id)) {
+          if (defs.get(id) && defs.get(id) !== (from.get(id) || to.get(id))) other.add(r);
+          next.set(id, to.get(id) || from.get(id));
+        }
+        return next;
+      };
+      const along = (defs, recs) => recs.reduce((d, r) => follow(d, r, 1), defs), redo = (F || []).slice().reverse().flatMap(s => s.recs || []);
+      let defs = new Map(library?.refs.filter(e => held.has(e?.id)).map(e => [e.id, came.has(e.id) ? null : e]));
+      along(defs, redo);
+      for (let i = log.length; i >= 0; i--) {
+        for (const br of branches) if (br.anchor === base + i) along(defs, branchRecs(br));
+        if (i) defs = follow(defs, log[i - 1], -1);
+      }
+      for (const r of [log, redo, ...branches.map(branchRecs)].flat()) if (ofLibrary(r)) {
+        const [was, is] = sides(r), own = op => !held.has(op[1]?.id) || was.has(op[1].id) && is.has(op[1].id);
+        if (was.size || is.size) { r.removed = r.removed.filter(own); r.inserted = r.inserted.filter(own); library.shared = true; }
+      }
+    }
     const taken = path => { if (over.has(path)) return true; for (let p = path; p; p = up(p)) if (hit.has(p)) return true; return false; };
-    const clash = r => touches(r).some(path => !(ofLibrary(r) && held.has(path.slice(9))) && taken(path));
+    const clash = r => other.has(r) || touches(r).some(taken);
     const at = log.findLastIndex(clash) + 1, drop = (list, n) => list?.splice(0, n).length || 0;
     let lost = 0;
     if (at) {
@@ -2198,15 +2228,6 @@ globalThis.WaffleUndoStore = (() => {
     // (A redo state further on is reached through the nearer ones, which come last.)
     lost += drop(F, F && F.findLastIndex(s => s.recs?.some(clash)) + 1);
     for (let i = branches.length - 1; i >= 0; i--) if (branchRecs(branches[i]).some(clash)) branches.splice(i, 1);
-    if (held.size) {
-      const library = root.kids.get("library");
-      for (const r of [log, ...(F || []).map(s => s.recs || []), ...branches.map(branchRecs)].flat()) if (ofLibrary(r) && elements(r).some(e => held.has(e?.id))) {
-        const moves = e => library.refs.includes(e) && r.removed.some(op => op[1] === e) && r.inserted.some(op => op[1] === e);
-        const own = op => !held.has(op[1]?.id) || moves(op[1]);
-        [r.removed, r.inserted] = [r.removed.filter(own), r.inserted.filter(own)];
-        library.shared = true;
-      }
-    }
     if (lost) { liveState = null; emit(); }
     return lost;
   }

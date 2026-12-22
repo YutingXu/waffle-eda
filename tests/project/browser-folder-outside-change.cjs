@@ -89,15 +89,19 @@ function folderHost(all) {
 }
 // Undo and Redo of a saved edit take back and make again that edit and nothing else, whatever changed on disk after it:
 // each way an outside change enters the editor, one after the other in one session, against the same project made
-// without the edit. An outside change to what the edit changed ends Undo there, with one notice.
+// without the edit. Nothing that came from outside is part of a later edit either: an edit that does not name what it
+// changes takes it all as its own when the undo store was not told. An outside change to what the edit changed ends Undo
+// there, with one notice.
 async function undoAcross(browser) {
-  const part=(id,def="std-r")=>({kind:"part",id,def,ref:id.toUpperCase(),value:"10k",x:20,y:20,angle:0});
+  // (A place between two nanometers, which the file rounds: read back, it is no change.)
+  const part=(id,def="std-r")=>({kind:"part",id,def,ref:id.toUpperCase(),value:"10k",x:20+1/3,y:20,angle:0});
   const bench=changes=>{
     const p=Waffle.project("Bench supply",[]), [root,board]=p.documents, load=Waffle.sheet("schematic","Load");
     p.id="bench";root.id="root";root.name="Supply";board.id="board";load.id="load";p.documents.push(load);
-    p.library.push(...["std-r","std-c"].map(id=>structuredClone(defs.get(id))));
-    root.items.push(part("r1"),part("r2"),part("r3"));load.items.push(part("c9","std-c"));
-    for(const change of changes) change(p,root);
+    p.library.push(...["std-r","std-c","std-opamp"].map(id=>structuredClone(defs.get(id))));
+    root.items.push(part("r1"),part("r2"),part("r3"));load.items.push(part("c9","std-c"),part("d9","std-opamp"));
+    board.pdn={ac:{vrmL:1.2e-6}};
+    for(const change of changes) change(p,root,board);
     return p;
   };
   const files=changes=>WaffleFormat2Model.fromEditor(bench(changes),{entryDocument:"root"}).files.map(({path,file})=>{
@@ -114,10 +118,11 @@ async function undoAcross(browser) {
     await page.evaluate(()=>{WafflePower.setMode("always");WaffleNavHost.act("open");});
     await page.waitForFunction(()=>WaffleNavHost.folderProject()?.hasPresented("root"),null,{timeout:15000});
     const show=async id=>{await page.evaluate(id=>WaffleNavHost.selectDocument(id),id);await page.waitForFunction(id=>WaffleNavHost.doc().id===id,id);};
-    const what=p=>({name:p.name,documents:p.documents.map(d=>d.id).filter(id=>id!=="board"),items:p.documents.find(d=>d.id==="root").items.map(i=>i.id+"="+i.value)});
+    for(const id of ["board","root"]) await show(id);
+    const what=p=>({name:p.name,documents:p.documents.map(d=>d.id),blocks:(p.layoutBlocks||[]).map(b=>b.name),vrmL:p.documents.find(d=>d.id==="board").pdn.ac.vrmL,items:p.documents.find(d=>d.id==="root").items.map(i=>i.id+"="+i.value)});
     const state=async act=>{
       if(act) await page.evaluate(act=>WaffleNavHost.act(act),act);
-      const {project,library}=await page.evaluate(()=>{const {name,documents,library}=WaffleNavHost.project();return JSON.parse(JSON.stringify({project:{name,documents},library:library.map(d=>d.id)}));});
+      const {project,library}=await page.evaluate(()=>{const {name,documents,layoutBlocks,library}=WaffleNavHost.project();return JSON.parse(JSON.stringify({project:{name,documents,layoutBlocks},library:library.map(d=>d.id)}));});
       for(const d of project.documents) for(const i of d.items) if(i.kind==="part") assert.equal(library.filter(id=>id===i.def).length,1,i.ref+" has its definition once: "+library.join(", "));
       return what(project);
     };
@@ -127,13 +132,15 @@ async function undoAcross(browser) {
       await page.evaluate(()=>WaffleNavHost.act("save-all"));
       await page.waitForFunction(()=>!WaffleNavHost.folderProject().dirty);
     };
-    // (The editor starts to read a turn after the event.)
-    const disk=changes=>page.evaluate(async files=>{outside(files.map(f=>f.path),null,files);await new Promise(done=>setTimeout(done));await WaffleNavHost.folderProject().synchronize([]);},files(changes));
+    // (The editor starts to read a turn after the event. A new layout block is read when an output needs the whole project.)
+    const disk=changes=>page.evaluate(async files=>{outside(files.map(f=>f.path),null,files);await new Promise(done=>setTimeout(done));const folder=WaffleNavHost.folderProject();await folder.synchronize([]);await folder.requireClosure({purpose:"print"});},files(changes));
     const outside={
-      "a sheet read late, using the definition placed":null,
+      "a sheet read late, using the definition placed and one of its own":null,
       "an object and its definition in front":(p,root)=>{p.library.push(structuredClone(defs.get("std-tp")));root.items.unshift(part("tp1","std-tp"));},
       "an object changed":(p,root)=>{root.items.find(i=>i.id==="r2").value="22k";},
       "an object removed":(p,root)=>{root.items=root.items.filter(i=>i.id!=="r3");},
+      "a small value of a board":(p,root,board)=>{board.pdn.ac.vrmL=1e-6;},
+      "a layout block":p=>{p.layoutBlocks=[{format:"waffle-block",version:2,id:"lb1",name:"Block",size:[12,4],items:[],library:[]}];},
       "a project field":p=>{p.name="Bench supply rev B";},
       "a sheet removed":p=>{p.documents=p.documents.filter(d=>d.id!=="load");}
     }, done=[];
@@ -147,6 +154,8 @@ async function undoAcross(browser) {
       assert.deepEqual(await state(),both,name+": it is in the editor");
       assert.deepEqual(await state("undo"),without,name+": Undo takes back the placed part only");
       assert.deepEqual(await state("redo"),both,name+": Redo places it again");
+      await page.evaluate(()=>WaffleNavHost.edit(()=>{WaffleNavHost.docById("root").items[0].value="1M";},"Edit value"));
+      assert.deepEqual(await state("undo"),both,name+": it is no part of the next edit");
       done.push(placed,...(change?[change]:[]));
     }
     console.log("PASS Undo and Redo keep "+Object.keys(outside).join(", "));
@@ -284,7 +293,10 @@ async function removedOutside(browser) {
     await unlist(6);
     await discard.click();
     await page.waitForFunction(()=>!WaffleNavHost.docById("s6"));
-    assert.ok((await settled()).documents.includes("s5"));
+    // (An edit that does not name what it changes would take the sheet that left as its own, and Undo would bring it back.)
+    await page.evaluate(()=>{const h=WaffleNavHost;h.edit(()=>{h.docById("s5").name="Next edit";},"Rename");h.act("undo");});
+    const left=await settled();
+    assert.ok(left.documents.includes("s5") && !left.documents.includes("s6"),"a discarded sheet is no part of the next edit: "+left.documents.join(", "));
     console.log("PASS late edits need fresh removal approval and Keep in Project preserves them");
     assert.deepEqual(errors,[]);
   } finally { await context.close(); }

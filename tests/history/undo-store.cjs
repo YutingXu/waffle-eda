@@ -719,13 +719,14 @@ for (const big of [false, true]) {
   const dangling = p => { const ids = new Set(p.library.map(d => d.id)); return p.documents.flatMap(d => d.items.filter(i => i.kind === "part" && !ids.has(i.def))); };
   const fixture = () => { const p = board(12); for (const i of I(p)) if (i.kind === "part") i.def = "d" + i.x; return Object.assign(p, {layoutBlocks: [{id: "lb1", name: "Block"}], settings: {snap: true, width: 1}}); };
   const samples = new Map(places(fixture()).filter(([, v]) => Array.isArray(v)).map(([path, v]) => [shape(path), json(v[0])]));
-  const seen = {user: new Set(), outside: new Set()}, count = {undo: 0, redo: 0, branch: 0, preview: 0, kept: 0, lost: 0, late: 0, cursor: 0};
+  const seen = {user: new Set(), outside: new Set()}, count = {undo: 0, redo: 0, branch: 0, preview: 0, kept: 0, lost: 0, late: 0, cursor: 0, replaced: 0};
 
   function sequence(seed, steps, many) {
     let uid = 0, clean = null;
     const rnd = n => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >> 8) % n; }, pick = a => a[rnd(a.length)], id = t => t + ++uid;
-    const e = editor(fixture()), p = e.project, log = new Map(), lines = new Map(), foreign = new Set();
-    let line = [];   // the steps applied, oldest first
+    const e = editor(fixture()), p = e.project, log = new Map(), lines = new Map(), foreign = new Set(), gone = new Map();   // gone: how many steps took a definition out
+    let line = [], spot = "";   // the steps applied, oldest first; the place the user worked at last
+    const worked = () => places(p).find(([path]) => path === spot);
     function make(path) {
       const made = JSON.parse(samples.get(shape(path)));
       if (!plain(made)) return made;
@@ -742,9 +743,18 @@ for (const big of [false, true]) {
       if (Array.isArray(v)) {
         if (!byId(v, path)) wrote.push(path);
         const c = rnd(8), ids = byId(v, path), used = who === "outside" && path === "/library";   // (a definition removed outside stays in the window)
-        if (c < 3 || !v.length) v.splice(rnd(3) ? rnd(v.length + 1) : v.length, 0, ...Array.from({length: 1 + (rnd(9) ? rnd(2) : many)}, () => make(path)));
+        if (c < 3 || !v.length) {
+          const come = Array.from({length: 1 + (rnd(9) ? rnd(2) : many)}, () => make(path));
+          // (A definition taken out comes back under its ID when it is placed from the library again.)
+          const back = path === "/library" && rnd(2) && [...gone.keys()].find(k => !v.some(d => d.id === k.slice(9)));
+          if (back) come[0].id = back.slice(9);
+          v.splice(rnd(3) ? rnd(v.length + 1) : v.length, 0, ...come);
+        }
         else if (c < 5) { if (!used && (v.length > 1 || !["/documents", "/library"].includes(path))) { const at = rnd(v.length), [x] = v.splice(at, 1); if (path === "/library" && dangling(p).length) v.splice(at, 0, x); } }
-        else if (c < 6 && ids && path !== "/documents") pick(v).v = id("v");
+        else if (c < 6 && ids && path !== "/documents") {
+          // (The user's edit of a definition puts another object with its ID in its place, WaffleLibrary.replaceDef.)
+          if (path === "/library" && who === "user" && rnd(4)) { const at = rnd(v.length); v[at] = {...v[at], v: id("v")}; count.replaced++; } else pick(v).v = id("v");
+        }
         else if (c < 7 && ids && v.length > 1) { v.push(v.shift()); wrote.push(...v.map(x => path + "/" + x.id)); if (who === "outside") for (const s of log.values()) s.before.orders.delete(path), s.after.orders.delete(path); }
         else owner[key] = [...v];
       } else if (owner && rnd(4) === 0) { owner[key] = {...JSON.parse(json(v)), v: id("v")}; wrote.push(path); }
@@ -790,6 +800,7 @@ for (const big of [false, true]) {
       for (const [k, [was, now]] of moved) {
         if (was === undefined) foreign.add(k.split("/").at(-1));
         const held = now === undefined ? undefined : k.startsWith("/library/") ? was === undefined && k : k.includes("/items/") && JSON.parse(now).def && "/library/" + JSON.parse(now).def;
+        if (held && gone.has(held)) touched.add(held);   // (Undo stops where a step knew another definition with that ID.)
         if (held) { foreign.add(held.slice(9)); for (const s of log.values()) if (s.moved.get(held)?.includes(undefined)) s.moved.delete(held); }
       }
       const newest = (list, paths, key) => list.findLastIndex(s => meet(log.get(s)[key].keys(), paths)) + 1;
@@ -802,11 +813,12 @@ for (const big of [false, true]) {
       return lost;
     }
     const forked = applied => { for (const br of U.branches()) if (!lines.has(br)) lines.set(br, [...applied, ...br.trees.map(t => t.sid)]); };
-    const step = (name, before, wrote) => { e.history.at(-1).sid = name; log.set(name, entry(before, wrote)); };
+    const step = (name, before, wrote) => { e.history.at(-1).sid = name; log.set(name, entry(before, wrote)); for (const [k, [, now]] of log.get(name).moved) if (now === undefined && k.startsWith("/library/")) gone.set(k, (gone.get(k) || 0) + 1); };
     const actions = {
       edit() {
         const before = read(p), wrote = [], name = id("step");
-        e.edit(() => { for (let k = 1 + rnd(3); k > 0; k--) wrote.push(...change("user")); }); U.sync();
+        spot = rnd(3) ? pick(places(p).filter(([path, v]) => rnd(4) === 0 || Array.isArray(v) && byId(v, path)).concat([["/library"]]))[0] : "/library";
+        e.edit(() => { for (let k = 1 + rnd(3); k > 0; k--) wrote.push(...change("user", rnd(3) ? worked() : undefined)); }); U.sync();
         step(name, before, wrote); forked(line); line = [...line, name];
       },
       undo() {
@@ -831,16 +843,19 @@ for (const big of [false, true]) {
       },
       // A sheet read late, with the definition it uses unless the project has it (placed here by a step, say). It only adds.
       late() {
-        const known = [...log.values()].flatMap(s => [...s.moved.keys()].filter(k => k.startsWith("/library/"))), path = rnd(3) && known.length ? pick(known) : "/library/" + id("late");
+        const known = rnd(2) ? [...gone.keys()] : [...log.values()].flatMap(s => [...s.moved.keys()].filter(k => k.startsWith("/library/"))), path = rnd(3) && known.length ? pick(known) : "/library/" + id("late");
         const def = {id: path.slice(9), name: "Late"}, sheet = {...make("/documents"), items: [{id: id("i"), kind: "part", def: def.id}]}, there = p.library.some(d => d.id === def.id), n = U.branches().length;
+        // Whether a step knew another definition with that ID: one taken out and another placed, or one edited or moved.
+        const times = gone.get(path) || 0, steps = [...log.values()].filter(s => s.touched.has(path)).map(s => s.moved.get(path) || []);
+        const other = there ? times > 0 : times > 1 || steps.some(([was, now]) => !was === !now) || steps.filter(([was]) => !was).length > 1;
         const lost = enter({library: [def], structureChanged: true}, () => { p.documents.splice(rnd(p.documents.length + 1), 0, sheet); if (!there) p.library.splice(rnd(p.library.length + 1), 0, def); });
-        // (A step that edited a definition which is gone now cannot be told from an edit of the one that came.)
-        if (there || ![...log.values()].some(s => s.touched.has(path) && s.moved.get(path)?.every(v => v !== undefined))) { assert.equal(lost, 0, "a sheet read late costs no step"); assert.equal(U.branches().length, n, "nor a branch"); count.late++; }
+        if (!other) { assert.equal(lost, 0, "a sheet read late costs no step"); assert.equal(U.branches().length, n, "nor a branch"); count.late++; }
       },
       outside() {
-        const spot = pick(places(p)), doc = p.documents.find(d => (spot[0] + "/").startsWith("/documents/" + d.id + "/"));
-        enter({doc, library: true, structureChanged: true, fields: true}, () => change("outside", spot));
-      }
+        const at = rnd(2) && worked() || pick(places(p)), doc = p.documents.find(d => (at[0] + "/").startsWith("/documents/" + d.id + "/"));
+        enter({doc, library: true, structureChanged: true, fields: true}, () => change("outside", at));
+      },
+      between() { actions.undo(); actions.outside(); actions.redo(); }
     };
     // A reader that asks what changed since a moment is told of every change, or that the store cannot say.
     function cursors() {
@@ -858,15 +873,15 @@ for (const big of [false, true]) {
     }
     let at = 0, action;
     try {
-      for (; at < steps; at++) { action = pick(["edit", "edit", "edit", "edit", "edit", "undo", "undo", "undo", "redo", "redo", "branch", "late", "outside", "outside"]); actions[action](); cursors(); }
+      for (; at < steps; at++) { action = pick(["edit", "edit", "edit", "edit", "edit", "undo", "undo", "redo", "between", "branch", "late", "outside", "outside"]); actions[action](); cursors(); }
       const k = e.history.length, tip = read(p);
       if (k) { e.go(-k); e.go(k); same(read(p), tip, "all the way back and forward again"); }
     } catch (error) { error.message = "after action " + at + " (" + action + ") of a sequence: " + error.message; throw error; }
   }
   globalThis.ATRIUM_UNDO_VERIFY = "throw";
   try {
-    const runs = 60, t = clock();
-    for (let n = 1; n <= runs; n++) sequence(n * 7919, 120, n % 6 ? 2 : 40);
+    const runs = 240, t = clock();
+    for (let n = 1; n <= runs; n++) sequence(n * 7919, n % 4 ? 40 : 120, n % 6 ? 2 : 40);   // (short ones meet more lists no outside change was in yet)
     const every = [...new Set(places(fixture()).map(([path]) => shape(path)))].sort();
     for (const who of ["user", "outside"]) assert.deepEqual(every.filter(x => !seen[who].has(x)), [], who + " changed every list and container of the project");
     for (const [what, n] of Object.entries(count)) assert.ok(n > runs, what + " was exercised: " + json(count));

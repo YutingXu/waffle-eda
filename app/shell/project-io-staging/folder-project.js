@@ -12,10 +12,12 @@ globalThis.WaffleFolderProject = (() => {
   const stopped = () => Object.assign(Error("The folder operation was cancelled."), {name: "AbortError"});
   const clone = value => JSON.parse(JSON.stringify(value));
   const check = signal => { if (signal?.aborted) throw stopped(); };
-  // Whether b is a as a file keeps it: numbers to the file's digits, coordinates to the nanometer, a field that is
-  // undefined as one that is not there, whatever the order of the fields.
+  // Whether b is a as a file keeps it: numbers to the file's digits, a field that is undefined as one that is not
+  // there, whatever the order of the fields. Coordinates are kept to the nanometer (a millionth), but which numbers are
+  // coordinates is not known here: from a micrometer up the difference is rounding, below it a value in SI units may
+  // have changed.
   function same(a, b) {
-    if (typeof a === "number" && typeof b === "number") return a === b || Math.round(a * 1e6) / 1e6 === b || globalThis.Waffle.projectNumber(a) === b;
+    if (typeof a === "number" && typeof b === "number") return a === b || Math.abs(a) >= 1e-3 && Math.round(a * 1e6) / 1e6 === b || globalThis.Waffle.projectNumber(a) === b;
     if (!a || !b || typeof a !== "object" || typeof b !== "object") return a === b;
     if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x,i) => same(x,b[i]));
     return !Array.isArray(b) && Object.keys({...a,...b}).every(key => same(a[key],b[key]));
