@@ -555,6 +555,8 @@ require("../support/async-suite.cjs")(async()=>{
   }
   // A workspace window (the real client): the main window makes each edit, and the design comes back as a new object.
   {
+    // The JavaScriptCore shell has no Web Crypto; every host page has.
+    globalThis.crypto??={randomUUID:WaffleUUID.next};
     require("../../app/shell/project-io-staging/project-window-client.js");
     const C=WaffleProjectWindowClient,copy=p=>JSON.parse(JSON.stringify(p)),saved=["WaffleNavHost","WaffleHost","WaffleLazy"].map(k=>[k,globalThis[k]]);
     const main={project:copy(base),revision:1},board=main.project.documents.find(d=>d.kind==="pcb"),messages=[];

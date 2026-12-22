@@ -110,7 +110,7 @@ console.log("ok - the certificate store and the pour clearance session share one
 
 // In the worker the table is empty while nothing holds features (after a board's first check: the pour checker's
 // first run keeps no index and the certificate store is not built), and has every item's from the next one on.
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   for (const m of ["checks", "drc", "drc-online", "drc-fixes"]) require(appFile(m + ".js"));
   let held;
   globalThis.WaffleRules = {...R, kit: {...R.kit, featureTable: () => held = R.kit.featureTable()}};
@@ -177,4 +177,4 @@ console.log("ok - the certificate store and the pour clearance session share one
     put("x", {width: .23}); await step("an edit after it", "pin v");
   }
   console.log("ok - without a stored layer stack, stacked vias and pads keep their lands on layers only other objects use, and on one first used after the store is built");
-})().catch(error => {console.error(error); process.exitCode = 1;});
+});

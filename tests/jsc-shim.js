@@ -517,7 +517,11 @@ var __shimArgs=typeof scriptArgs!=="undefined"?Array.from(scriptArgs):typeof arg
     for (const k of Object.keys(value)) copy[k] = cloneValue(value[k], seen);
     return copy;
   }
-  G.structuredClone ??= v => cloneValue(v);
+  G.structuredClone ??= (v, {transfer = []} = {}) => {
+    const copy = cloneValue(v);
+    for (const buffer of transfer) buffer.transfer();
+    return copy;
+  };
   // Any unhandled promise rejection fails the test (async test bodies would otherwise pass silently).
   let rejected=null;
   if(typeof setUnhandledRejectionCallback==="function")setUnhandledRejectionCallback((a,b)=>{const e=b??a;if(!rejected){rejected=e;print("SHIM-FAIL "+path.basename(testFile)+": unhandled rejection: "+(e&&e.message)+"\n"+(e&&e.stack||e));}});
