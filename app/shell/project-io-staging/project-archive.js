@@ -114,8 +114,9 @@ globalThis.WaffleProjectArchive = (() => {
     onManifest?.(manifest);
     const checked=await verifier.verify(manifest,async(path,ref)=>{
       signal?.throwIfAborted();
-      if(ref.kind==="source" && original){
-        const binding=indexes.get(ref.bindingPath), row=binding?.inputs.find(r=>r.id===ref.inputId);
+      // Only a record that was read names its originals; an unreadable one's is read from its own path below.
+      if(ref.kind==="source" && original && indexes.has(ref.bindingPath)){
+        const binding=indexes.get(ref.bindingPath), row=binding.inputs.find(r=>r.id===ref.inputId);
         check(row,"Missing authorised retained input: "+path);return remember(path,await original(binding,row));
       }
       const value=await read(path,{signal});

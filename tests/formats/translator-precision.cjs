@@ -5,6 +5,7 @@ for (const file of ["model", "source-file", "sexpr", "format-2-codec", "format-2
   require(require("../support/app-source-paths.cjs").appFile(file + ".js"));
 const cleanup = require("../support/import-worker.cjs")({client:true});
 const C = WaffleTranslatorClient, M = WaffleFormat2Model, F = WaffleFormat2, S = WaffleImportSidecars, R = WaffleImportReports;
+const {exactRows} = require("../support/exact-values.cjs");
 const enc = new TextEncoder(), dec = new TextDecoder(), xml = WaffleSexpr;
 
 // The fixtures are genuine foreign records. The first board rotation has a fractional
@@ -89,7 +90,7 @@ async function nestedFields(source) {
   assert.equal((await emitted([group]))[0],"15.123456789");
 }
 // An import holds the native grid (format-2-model.js quantize) and Altium's exact values come back from its
-// precision rows. A text's lettering box takes its exact size with the text, so the writer still finds them
+// block of them. A text's lettering box takes its exact size with the text, so the writer still finds them
 // equal; an arc track's points stay on its arc where Altium's 2.54 nm grid would move them off it.
 {
   const project = Waffle.project("Grid"), board = project.documents.find(d => d.kind === "pcb");
@@ -98,8 +99,8 @@ async function nestedFields(source) {
   board.items = [{id:"legend", kind:"label", layer:"Silk", text:"Grid", x:1, y:1, size:2.99999908, font:"truetype", family:"Arial",
       sourceTextBox:{text:"Grid", size:2.99999908, width:6.00000128, height:2.73410934, family:"Arial", mode:"frame"}},
     {id:"piece", kind:"track", layer:"Top", width:.2032, points, arc}];
-  const {rows} = M.quantize(project), [legend, piece] = project.documents.find(d => d.kind === "pcb").items;
-  const exact = WaffleTranslatorPrecision.forExport(project, [{precision:{version:1, scopeId:"grid", documents:[board.id], rows}}], "altium");
+  const exactValues = M.quantize(project), [legend, piece] = project.documents.find(d => d.kind === "pcb").items;
+  const exact = WaffleTranslatorPrecision.forExport(project, [{exactValues, precision:{version:1, scopeId:"grid", documents:[board.id], rows:[]}}], "altium");
   const doc = project.documents.find(d => d.id === board.id), text = exact.item(doc, legend);
   assert.equal(text.size, text.sourceTextBox.size, "a text and its lettering box keep one exact size");
   assert.ok(Waffle.pathArc(exact.item(doc, piece)), "an arc track's points still follow its arc");
@@ -110,24 +111,23 @@ async function main() {
   await nestedFields(k);
   const model = {...k.model,documents:[...k.model.documents,...a.model.documents]};
   // Each import holds what its native file holds (format-2-model.js quantize); the exact values it dropped ride
-  // on its provenance to the first save, which records them as its own. Altium's are on its tick grid: the
-  // import keeps the grid, not a row (format-2-model.js gridResidual).
-  assert.ok(k.model.documents.every(d => k.provenance.precision.rows.some(row => row.owner === d.id)));
-  assert.deepEqual({...a.provenance.exactGrid},{unit:"nm",numerator:127,denominator:50});
-  assert.equal(a.provenance.precision.rows.length,0);
-  const native = M.fromEditor({model,provenance:{precision:{rows:[...k.provenance.precision.rows,...a.provenance.precision.rows]}}});
+  // on its provenance in one block, which every save keeps (format-2-units.js exactWriter).
+  const held = {k:exactRows(k.provenance.exactValues),a:exactRows(a.provenance.exactValues)};
+  assert.ok(k.model.documents.every(d => held.k.some(row => row.owner === d.id)));
+  const native = M.fromEditor({model,provenance:{}});
+  assert.deepEqual(native.residuals,[],"the import already holds the native grid");
   const project = reopen(native), [board,sheet] = project.documents;
   const part = board.items.find(i => i.kind === "part"), label = sheet.items.find(i => i.text === "Witness");
   assert.ok(part && label);
-  const proof = native.residuals.find(r => r.id === part.id && r.property === "/angle");
+  const proof = held.k.find(r => r.id === part.id && r.property === "/angle");
   assert.equal(proof.recordKind,"part");assert.equal(proof.nativeValue,12123456789);
   assert.equal(label.x,0.00015);
-  // 59 ticks are 149.86 nm, stored as 150: the grid gives back the tick.
-  assert.equal(native.residuals.some(r=>r.owner===sheet.id && r.id===label.id && r.property==="/at/0"),false);
-  assert.deepEqual(M.exactValue({unit:"nm",value:150},undefined,a.provenance.exactGrid),{unit:"nm",numerator:"7493",denominator:"50"});
+  // 59 ticks are 149.86 nm, stored as 150.
+  const tick = held.a.find(r=>r.owner===sheet.id && r.id===label.id && r.property==="/at/0");
+  assert.deepEqual([tick.unit,tick.nativeValue,tick.numerator,tick.denominator],["nm",150,"7493","50"]);
   const sourceFor = (r,doc,id) => ({scopeId:id,adopted:true,names:r.provenance.files.map(f=>f.name),
     documents:[doc.id],report:JSON.parse(JSON.stringify(r.report)),provenance:{...JSON.parse(JSON.stringify({...r.provenance,files:[]})),
-      files:r.provenance.files.map(f => ({...JSON.parse(JSON.stringify({...f,bytes:undefined})),bytes:new Uint8Array(f.bytes)}))},residuals:native.residuals.filter(row=>row.owner===doc.id)});
+      files:r.provenance.files.map(f => ({...JSON.parse(JSON.stringify({...f,bytes:undefined})),bytes:new Uint8Array(f.bytes)}))}});
   const entries = [sourceFor(k,board,"scope-kicad"),sourceFor(a,sheet,"scope-altium")];
   const saved = await S.prepare(entries), session = {};
   const restored = saved.refs.map(ref=>S.restore(S.parse(saved.files.get(ref.path),ref)));
@@ -151,11 +151,11 @@ async function main() {
   const writtenKiCad=file(await C.export("kicad",project,scope(board)),".kicad_pcb");
   const parsedKiCad=await C.import([input(writtenKiCad.name,writtenKiCad.text)],{translator:"kicad"});
   // A reimport holds the file's nanodegree (format-2-model.js quantize); its residual keeps the exact angle.
-  const angle = r => { const part = r.model.documents[0].items.find(i=>i.kind==="part"), row = r.provenance.precision.rows.find(row=>row.id===part.id&&row.property==="/angle");
+  const angle = r => { const part = r.model.documents[0].items.find(i=>i.kind==="part"), row = exactRows(r.provenance.exactValues).find(row=>row.id===part.id&&row.property==="/angle");
     return [part.angle, row.nativeValue, row.numerator, row.denominator]; };
-  assert.deepEqual(angle(parsedKiCad),[347.876543211,12123456789,"2","5"]);
+  assert.deepEqual(angle(parsedKiCad),[347.876543211,12123456789,"60617283947","5"]);
   const parsed = await C.import([file(out.foreign,".PcbDoc")],{translator:"altium"});
-  assert.deepEqual(angle(parsed),[347.876543211,12123456789,"2","5"]);
+  assert.deepEqual(angle(parsed),[347.876543211,12123456789,"60617283947","5"]);
   const sheetResult = await C.export("kicad",project,scope(sheet));
   const [px,py] = sheetPoint(sheetResult), [ox,oy] = sheetResult.details.offset;
   assert.equal(Math.round((px-ox)*1e6),100);
@@ -188,9 +188,9 @@ async function main() {
   const groups=R.provenance();
   assert.equal(boardFields(await C.export("kicad",working,scope(other,{provenance:groups}))).at[2],"12.123456789");
   const same=groups.find(g=>g.precision?.scopeId==="scope-kicad");
-  const wrongUnit={...same,precision:{...same.precision,rows:same.precision.rows.map(r=>r.property==="/angle"?{...r,unit:"nm"}:r)}};
-  assert.equal(boardFields(await C.export("kicad",working,scope(board,{provenance:[wrongUnit]}))).at[2],"12.123456789");
-  const conflict={precision:{...same.precision,scopeId:"third-import"}};
+  const without={...same,exactValues:undefined};
+  assert.equal(boardFields(await C.export("kicad",working,scope(board,{provenance:[without]}))).at[2],"12.123456789");
+  const conflict={exactValues:same.exactValues,precision:{...same.precision,scopeId:"third-import"}};
   assert.equal(boardFields(await C.export("kicad",working,scope(board,{provenance:[...groups,conflict]}))).at[2],"12.123456789");
   const replacement={...restoredPart,kind:"label",text:"Replacement",size:1,layer:"Silk"};
   const swapped={...board,items:[replacement]};

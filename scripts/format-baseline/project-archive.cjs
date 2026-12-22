@@ -62,7 +62,7 @@ async function translatedInput(q) {
   for(const file of [...model.assets,...model.models])members.set(file.path,file.bytes);
   for(const [path,bytes] of prepared.files)members.set(path,bytes);
   members.set(model.manifestPath,F.serialize(manifest));
-  return {manifestPath:model.manifestPath,read:member=>members.get(member),expectedResiduals:model.residuals,
+  return {manifestPath:model.manifestPath,read:member=>members.get(member),expectedResiduals:model.residuals,expectedExact:input.provenance.exactValues,
     original:tracked?(_binding,row)=>readPinned(q.destination,row):undefined};
 }
 async function verifyArchive(q) {
@@ -84,10 +84,11 @@ async function verifyArchive(q) {
     const reopened=await Z.verifyClosure(installed);
     assert.equal(reopened.version,closure.version);
     let originals=0;
-    const recovered=[];
+    const recovered=[],exact=[];
     for(const binding of reopened.indexes){
-      const rows=S.exportProvenance(S.restore(binding)).precision?.rows || [];
-      for(const row of rows)recovered.push(row);
+      const {precision,exactValues}=S.exportProvenance(S.restore(binding));
+      for(const row of precision?.rows || [])recovered.push(row);
+      if(exactValues)exact.push(exactValues);
       for(const row of binding.inputs){
         const raw=await installed.original(binding,row);
         assert.equal(raw.byteLength,row.byteLength);assert.equal(await S.sha(raw),row.sha256);
@@ -95,8 +96,9 @@ async function verifyArchive(q) {
       }
     }
     if(input.expectedResiduals)assert.deepEqual(recovered,input.expectedResiduals,"The original precision records changed during portable readback.");
+    if("expectedExact" in input)assert.deepEqual(exact,input.expectedExact?[input.expectedExact]:[],"The original exact values changed during portable readback.");
     return {members:expanded.files.size,models:closure.members.filter(m=>m.kind==="model").length,
-      importScopes:reopened.indexes.length,verifiedOriginals:originals,verifiedResiduals:recovered.length,
+      importScopes:reopened.indexes.length,verifiedOriginals:originals,verifiedResiduals:recovered.length,verifiedExact:exact.reduce((n,block)=>n+WaffleFormat2Units.exactCount(block),0),
       zipBytes:archive.bytes.length,deterministic:true,sameVersion:true,nativeReopened:true};
   } finally {fs.rmSync(tmp,{recursive:true,force:true});}
 }

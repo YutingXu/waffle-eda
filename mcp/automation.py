@@ -2734,17 +2734,48 @@ class Automation:
             raise ToolError("Import cancelled before the destination was published.", "cancelled")
 
     def save_import_folder(self, folder, head, provenance, data, files, destination_name=None):
+        from board_runner import ToolLimit
         from project_archive import install
-        payload = {"project": json.loads(data), "report": head["report"],
-                   "provenance": provenance, "sources": files}
-        body = base64.b64encode(json.dumps(payload, ensure_ascii=True, separators=(",", ":")).encode("ascii"))
         modules = ("folder-project-mcp", "format-2-models", "translator-provenance", "revision-store")
-        if any(d.get("pcbDrawing", {}).get("pourSignatures") or d.get("pcbDrawing", {}).get("sourceFill") is True
-               for d in payload["project"]["documents"]):
+        if b'"pourSignatures":' in data or b'"sourceFill":true' in data:
             modules += ("polygon-pour",)
-        converted, result = self.js("folder_project", {"action": "initial"}, body, modules=modules)
+        originals = [base64.b64decode(file["data"]) for file in files]
+        runner = self.runner()
+        timeout, memory = self.limits("folder_project")  # Over all the steps together, for time and memory.
+        memory.steps, deadline = True, time.monotonic() + timeout
+
+        def late():
+            return ToolLimit("The operation exceeded its time limit of %g s and was stopped." % timeout)
+
+        def step(args, body=None):
+            try:
+                self.check_import_cancellation()
+                if (left := deadline - time.monotonic()) <= 0:
+                    raise late()
+            except (ToolError, ToolLimit):  # Given up between two steps: the engine still holds the project.
+                if args["action"] == "initial_next":
+                    runner.headless("folder_project", {"action": "initial_stop"}, modules=modules, timeout=5)
+                raise
+            try:
+                return runner.headless("folder_project", args, body, modules, timeout=left, memory=memory)
+            except ToolLimit:
+                if time.monotonic() < deadline:
+                    raise
+                raise late() from None
+        converted, _ = step({"action": "initial", "report": head["report"], "provenance": provenance, "sources": [
+            {"name": file["name"], "path": file["path"], "sha256": _hash(raw), "byteLength": len(raw)}
+            for file, raw in zip(files, originals)]}, data)
+        members = {}
+        while "manifest" not in converted:
+            converted, pieces = step({"action": "initial_next"})
+            if "parts" in converted:
+                pieces, at = base64.b64decode(pieces), 0
+                for name, length in converted["parts"]:
+                    members.setdefault(name, bytearray()).extend(pieces[at:at + length])
+                    at += length
+        members.update((kept["path"], originals[kept["index"]]) for kept in converted["originals"])
         self.check_import_cancellation()
-        path = install(folder, converted["manifest"], json.loads(result), converted["version"],
+        path = install(folder, converted["manifest"], [{"path": name, "data": data} for name, data in members.items()], converted["version"],
                        destination_name=destination_name, before_publish=self.check_import_cancellation)
         return {"path": str(path), "bytes": converted["bytes"], "sha256": converted["version"],
                 "format": PROJECT_FORMATS["folder"], "retained_inputs": converted["retained_inputs"],
