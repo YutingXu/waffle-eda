@@ -471,11 +471,13 @@ globalThis.WaffleDRCOnline = (() => {
   // board, as it must for a rule that found more than the limit (a full check keeps the first ones it
   // visits, which a check near an edit cannot tell).
   // shorts: false leaves Short-Circuit to the caller, which takes the whole board's shorts from its own
-  // connectivity (drc-view.js): a check of the objects near an edit sees only part of an island.
-  function online({budget = 30, maxDirty = 400, limit: LIMIT = Infinity, shorts = true} = {}) {
+  // connectivity (drc-view.js): a check of the objects near an edit sees only part of an island. unrouted:
+  // false leaves Un-Routed Net to it too (its airwires): the engine's net-wide findings hold none.
+  function online({budget = 30, maxDirty = 400, limit: LIMIT = Infinity, shorts = true, unrouted = true} = {}) {
     let state = null, partMs = 8;
     const types = (doc = state?.doc) => localTypes(doc, shorts);
-    const activeNetScoped = (doc = state?.doc) => netScopedList().filter(t => R().checkSelected(doc, t, onlineMode));
+    const netScoped = () => unrouted ? netScopedList() : netScopedList().filter(t => t !== "unrouted");
+    const activeNetScoped = (doc = state?.doc) => netScoped().filter(t => R().checkSelected(doc, t, onlineMode));
     const ownerBounds = (geometry, doc, id) => WaffleGeometryReceipts.ownerBounds(geometry,
       {documentId:doc.id,instancePath:[],kind:"item",id});
     // The board scan's resolver reads the board's own fields, its stack, the library and the mask and
@@ -679,7 +681,7 @@ globalThis.WaffleDRCOnline = (() => {
       if (changed.has("width")) for (const view of [compiled, state.compiled].filter(Boolean))
         for (const [type, rs] of Object.entries(view.byType)) if (rs.some(r => [r.scopePlan, r.scope2Plan].some(p => p?.dependencies.includes("rule:MinWidth")))) changed.add(type);
       for (const t of changed) if (!SELF.has(t)) return null;
-      const nwSet = new Set(netScopedList()), local = new Set(types()), run = new Set([...changed].filter(t => local.has(t)));
+      const nwSet = new Set(netScoped()), local = new Set(types()), run = new Set([...changed].filter(t => local.has(t)));
       const nwRun = [...changed].filter(t => nwSet.has(t) && R().checkSelected(doc, t, onlineMode));
       let list = state.violations, nwList = state.netWide || [], store = state.certs, fromStore = null;
       if (run.has("clearance") && store && !compiled.diagnostics.some(d => d.type === "clearance")) {
@@ -1054,7 +1056,7 @@ globalThis.WaffleDRCOnline = (() => {
     // batchOptions.reader (else .journal): the journal the engine reads later edits from (as update's hint).
     function seed(doc, defs, rules, violations, at, outer, library, pours, project, batchOptions, geometry, floor) {
       const keep = new Set(types(doc)), local = violations.filter(v => keep.has(v.type));
-      const nwKeep = new Set(netScopedList()), netWide = violations.filter(v => nwKeep.has(v.type));
+      const nwKeep = new Set(netScoped()), netWide = violations.filter(v => nwKeep.has(v.type));
       // A batch can omit online-only checks. The next online pass must check the whole board.
       if (batchOptions?.seedOnline === false || geometry === null || [...keep].some(t => !R().checkSelected(doc, t, batchOptions))) { state = null; return local; }
       const deps = dependencies(doc, defs, rules, {outer, library, pours, project});
@@ -1113,7 +1115,7 @@ globalThis.WaffleDRCOnline = (() => {
       const callOpts = {...nwOpts, project, ...(compiled ? {compiled} : null), ...(netIdx ? {netIndex: netIdx} : null)};
       const r = globalThis.WaffleDRC?.checkNets ? globalThis.WaffleDRC.checkNets(doc, defs, rules, targetNets, callOpts) : R().drc(doc, defs, rules, {...callOpts, netFilter: targetNets, scopes: false});
       if (sameDoc && nwOpts.updateNetWide !== false && r.checkedNets?.length) {
-        const updatedTypes = new Set((nwOpts.types || netScopedList()).filter(t => netWideSet().has(t)));
+        const updatedTypes = new Set((nwOpts.types || netScoped()).filter(t => netWideSet().has(t) && (unrouted || t !== "unrouted")));
         if (updatedTypes.size) state.netWide = spliceNetWide(doc, state.netWide, r.violations, new Set(r.checkedNets), updatedTypes, netIdx, compiled, project);
       }
       return {...r, ...(sameDoc ? {netWide: state.netWide || []} : null)};

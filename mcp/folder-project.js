@@ -97,9 +97,11 @@ globalThis.WaffleMCPFolder = (() => {
     const ref = opened.manifest.members.find(member => member.path === path && member.kind === "import-index");
     if (!ref) throw Error("The project does not reference the selected import binding.");
     // A record the project opened without answers with its note; the readable ones answer with their rules.
-    const I = globalThis.WaffleImportSidecars, data = bytes(body), lost = I.probe(data, ref);
-    if (lost) return {note:I.unreadableNote(lost).text};
-    return {rules:sourceRules(I.parse(data,ref),documentId)};
+    const I = globalThis.WaffleImportSidecars, data = bytes(body);
+    let binding;
+    try { binding = I.parse(data,ref); }
+    catch (error) { return {note:I.unreadableNote(I.unreadable(data,ref,error)).text}; } // silent: probe (the note reports it)
+    return {rules:sourceRules(binding,documentId)};
   }
 
   function project() {
@@ -206,8 +208,9 @@ globalThis.WaffleMCPFolder = (() => {
     if (!opened?.version) throw Error("Verify the saved native project before using its import data.");
     const I = globalThis.WaffleImportSidecars;
     const entries = opened.bindings.map(I.restore).filter(entry => !documentId || entry.documents.includes(documentId));
-    const groups = entries.map(I.exportProvenance);
-    const lacking = I.exportNotes(entries, opened.unreadable, documentId ? new Set([documentId]) : null);
+    const documents = documentId ? new Set([documentId]) : null;
+    const groups = [...entries.map(I.exportProvenance), ...opened.unreadable.map(I.unreadableGroup)];
+    const lacking = I.exportNotes(groups, documents);
     const head = {source_sha256: opened.version, ...(lacking.length && {import_notes: lacking})};
     if (originals) head.originals = entries.flatMap(({index}) => index.inputs.map(input => ({
       kind: "source", path: I.logical(input.sha256), bindingPath: index.ref.path, inputId: input.id,

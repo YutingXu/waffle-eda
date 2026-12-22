@@ -9,7 +9,9 @@
 // list-order and other-document edits), STRICT=1 (a scripted step must not reset the mirror),
 // ORDER=1 (pour findings in the same order), NOPC=1 (leave out Polygon Connect), STACK=1, DBG=1, WHY=1,
 // MANUAL=1 (the persistent client works as the editor does: it names the reply whose findings it holds
-// and fills a partial reply from them, and a Manual DRC re-seeds the engine after every third step).
+// and fills a partial reply from them, and a Manual DRC re-seeds the engine after every third step),
+// UNROUTED=1 (as the editor: the persistent client's requests leave Un-Routed Net to it, and its net-wide
+// findings hold none, and the un-routed nets of the editor's connectivity, as a set, are a fresh worker's).
 const assert = require("node:assert/strict");
 const {Worker} = require("node:worker_threads");
 const {readFileSync} = require("node:fs");
@@ -21,6 +23,8 @@ new Function(readFileSync(resolve(app, "translator-worker-modules.js"), "utf8"))
 for (const file of [...WaffleTranslatorWorkerModules["polygon-pour"], "viastack.js", "rooms.js", "undo-store.js", "finding-table.js", "live-pour-client.js", "diagnostics.js"])
   require(appFileFrom(app, file));
 require(resolve(app, "drc-worker-source.js"));
+const PAGE_UNROUTED = !!process.env.UNROUTED;
+if (PAGE_UNROUTED) for (const file of ["connectivity.js", "connectivity-live.js"]) require(appFileFrom(app, file));
 // The reply also says how the pour check ran, and whether the fix extras kept their indexes ("kept") or built them anew.
 {const before = WaffleDRCWorkerSource; WaffleDRCWorkerSource = WaffleDRCWorkerSource.replace("pours:copper?.violations,", "pours:copper?.violations,pourMode:copper?.mode,extrasMode:state.extrasSeen === extras.state() ? 'kept' : (state.extrasSeen = extras.state(), 'built'),"); if (before === WaffleDRCWorkerSource) throw Error("patch failed");
  if (process.env.WHY) WaffleDRCWorkerSource = WaffleDRCWorkerSource.replace("const copper = same ? P().copperChange?.(st.pours, all) : null;", "const copper = same ? P().copperChange?.(st.pours, all) : null; if (!same && st && !st.cold) console.log('POURFULL', JSON.stringify({doc:st.doc===doc,key:o.key!=null&&st.key===o.key,rules:st.rulesSig===rulesSig,poly:st.polySig===polySig,reach:st.reach===reach,planes:st.planes===planeIds.size>0,ids:ids instanceof Set,local:local(C)})); if (same && !copper) console.log('NOCHANGE');");}
@@ -122,7 +126,8 @@ async function run(client, operation = "online") {
   const version = U.documentVersions(doc, p, true);
   const outer = [version.floor, version.outer, version.project, version.parameters, version.library].join("/");
   const mine = editor && client === persistent, have = mine && operation === "online" ? editor.held?.mark : undefined;
-  let r = await client.check(doc, defs, p, U, () => true, {operation, version, outer, preferences: {}, checkPours: true, seedOnline: true, budget: 30, have});
+  const unrouted = PAGE_UNROUTED && client === persistent ? {unrouted: false} : null;
+  let r = await client.check(doc, defs, p, U, () => true, {operation, version, outer, preferences: {}, checkPours: true, seedOnline: true, budget: 30, have, ...unrouted});
   if (!mine) {assert.ok(!r.partial, "a request that names no reply gets every finding"); return r;}
   // (a reply is whole after the worker's engine started again since the reply the editor holds: a new
   // snapshot of the board, or a whole-board pass, makes every finding anew)
@@ -167,6 +172,15 @@ function compare(label, inc, full) {
   if (pa.join("\n") !== pb.join("\n")) throw Error(label + ": pour findings differ inc vs fresh " + JSON.stringify(diff(pa, pb)));
   if (process.env.DBG) console.log(label.split("\n")[0], "inc.complete", inc.complete, "full.complete", full.complete, "inc.pours", inc.pours?.length, "full.pours", full.pours?.length, "ref", ref.length, "viol", a.length);
   if (pb.join("\n") !== ref.join("\n")) throw Error(label + ": fresh pour findings differ from main-thread verify " + JSON.stringify(diff(pb, ref)));
+  // UNROUTED: the persistent worker keeps no un-routed finding, and the editor's, from its connectivity of the
+  // whole board, are the fresh worker's.
+  if (PAGE_UNROUTED) {
+    if ((inc.netWide || []).some(v => v.type === "unrouted")) throw Error(label + ": the worker kept un-routed findings its request left to the editor");
+    const mine = R.unroutedFindings(doc, defs, current(), WaffleConnectivity.inspect(doc, defs, U, {project: p}), {project: p, limit: Infinity});
+    const ua = list(mine), ub = list((full.netWide || []).filter(v => v.type === "unrouted"));
+    if (ua.join("\n") !== ub.join("\n")) throw Error(label + ": un-routed findings differ " + JSON.stringify(diff(ua, ub)));
+    modes.unrouted = (modes.unrouted || 0) + mine.length;
+  }
 }
 require("../../support/async-suite.cjs")(async () => {
   try {

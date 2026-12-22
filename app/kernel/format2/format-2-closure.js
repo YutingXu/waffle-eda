@@ -124,6 +124,8 @@ globalThis.WaffleFormat2Closure = (() => {
       const ahead = readAhead && ref.kind !== "source" && !ref.optional ?
         pending.slice(index + 1, index + readAhead).filter(next => next.kind !== "source" && !next.optional) : [];
       const input = yield {ref, ahead};
+      // The original an unreadable import record's path names (guessed) may be absent: then it is no member.
+      if (input == null && ref.guessed) continue;
       // An optional member (a revision's chunk pack, or an asset only a revision names) that is missing or damaged is
       // reported with the digest the manifest names: the revisions that read it are unavailable, not the project.
       const present = ref.optional && (input?.bytes ?? input) != null && (ArrayBuffer.isView(input?.bytes ?? input) || (input?.bytes ?? input) instanceof ArrayBuffer);
@@ -167,7 +169,7 @@ globalThis.WaffleFormat2Closure = (() => {
         for (const required of I.dependencies({inputs})) {
           const input = inputs.find(input => input.sha256 === required.sha256);
           if (!input?.id) fail("invalid-member", "The import binding lacks the input " + required.path + ".");
-          enqueue({...required, kind: "source", bindingPath: ref.path, inputId: input.id});
+          enqueue({...required, kind: "source", bindingPath: ref.path, inputId: input.id, ...(input.guessed && {guessed: true})});
         }
       } else {
         const archived = ref.kind === "archived", opaque = ref.kind === "opaque";
@@ -224,6 +226,8 @@ globalThis.WaffleFormat2Closure = (() => {
             prefetched.set(item.path,proveModels && item.kind === "model" ? modelReceipt(item,value) : value);
           }
         }
+        // A reader gives null for an absent guessed original (ref.guessed) and reports every other failure; an optional
+        // member that cannot be read is reported as unavailable (above).
         let value = prefetched.has(ref.path) ? prefetched.get(ref.path) :
           ref.optional ? await Promise.resolve().then(() => read(ref.path, ref, signal)).catch(error => { if (signal?.aborted) throw error; return null; }) :
           await read(ref.path, ref, signal);
