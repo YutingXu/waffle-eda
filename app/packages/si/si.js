@@ -280,7 +280,8 @@ globalThis.WaffleSI = (() => {
       }
     }
     const base = new Int32Array(nb + 1), nf = nc + 1;
-    yield* spans((e, q, c0, c1) => { base[q + 1] += c1 - c0 + 1; });
+    // (|| 0: an edge with an end that is not a number is in no cell)
+    yield* spans((e, q, c0, c1) => { base[q + 1] += c1 - c0 + 1 || 0; });
     let widest = 0;
     for (let q = 0; q < nb; q++) { widest = Math.max(widest, base[q + 1]); base[q + 1] += base[q]; }
     const list = new (V <= 65536 ? Uint16Array : Int32Array)(base[nb]), from = new (widest <= 65535 ? Uint16Array : Int32Array)(nb * nf);

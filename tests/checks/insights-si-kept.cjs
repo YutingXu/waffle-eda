@@ -443,6 +443,8 @@ test("a layer's drawn copper keeps its index while its rings are the same, and r
   f2.points = f2.points.map(([x, y]) => [x, y + .02]);
   const moved = index(); assert.notEqual(moved.drawn, first.drawn, "a moved ring: made again"); reads(moved, "moved");
   f2.net = "P5V"; const named = index(); assert.notEqual(named.drawn, moved.drawn, "another net: made again"); reads(named, "renamed");
+  f2.points = f2.points.slice(0, -1);
+  const cut = index(); assert.notEqual(cut.drawn, named.drawn, "the last ring without its last point: made again"); reads(cut, "cut");
 });
 // ---------------------------------------------------------------- rigid-flex
 // A flex region whose substack has its own copper list: a flex piece takes its reference from the net's whole
