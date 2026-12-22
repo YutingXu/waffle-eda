@@ -14,7 +14,7 @@ module.exports=async function componentMatch(browser){
       const part=(id,ref,x)=>({id,ref,x,y:10,kind:"part",value:"10k",def:"std-r",link:"copied",angle:0,pinNets:{1:"P",2:"GND"}});
       sch.items=[part("s1","R1",20),part("s2","R2",40)];pcb.items=[part("p1","R1",60),part("p2","R2",80)];
       sch.items[0].value="47k";
-      globalThis.matchFixture={p,sch,pcb,reopen(doc){return WaffleECOView.open({project:p,doc,info(){},edit:f=>f()});}};
+      globalThis.matchFixture={p,sch,pcb,reopen(doc){return WaffleECOView.open({project:p,doc,isCurrent:()=>true,info(){},edit:f=>f()});}};
       matchFixture.reopen(sch);
     });
     const dlg=page.locator('[data-tool-surface="eco"]'),rows=dlg.locator(".eco-matches tbody tr");
