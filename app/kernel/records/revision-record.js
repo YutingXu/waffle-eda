@@ -174,14 +174,18 @@ globalThis.WaffleRevisionRecord = (() => {
     return p;
   }
 
-  // Folder projects load snapshots on demand. Output jobs need the working
-  // revision and descriptors regardless of which packs have been read.
-  const snapshotData = Object.freeze(["revisionStore", "revisionAssets", "revisionsUnavailable"]);
+  // The project fields that are not the design. windowData is one window's own: what it found unreadable in its folder,
+  // and bytes waiting for its save. snapshotData adds the frozen copies, which folder projects load on demand; output
+  // jobs need the working revision and descriptors regardless of which packs have been read. history adds the entries.
+  // Whatever compares, shares or proposes a design takes these lists, so a field added here is left out everywhere.
+  const windowData = Object.freeze(["revisionsUnavailable", "revisionAssets"]);
+  const snapshotData = Object.freeze(["revisionStore", ...windowData]);
+  const history = Object.freeze(["revisions", ...snapshotData]);
   function withoutSnapshotData(project) {
     const image = {...project};
     for (const field of snapshotData) delete image[field];
     return image;
   }
 
-  return Object.freeze({LIMIT, STATUS, snapshotData, withoutSnapshotData, working, workingId, draftState, sameState, carryDraft, sameDraft, returnsToDraft, follow, workingCopies, list, find, isDraft, isOpen, locked, releasedIds, newReleases, blocked, allow, commit, refused, message, statusLabel, normalizeLetter, fromLabel, fields, checkDraftId, validate});
+  return Object.freeze({LIMIT, STATUS, windowData, snapshotData, history, withoutSnapshotData, working, workingId, draftState, sameState, carryDraft, sameDraft, returnsToDraft, follow, workingCopies, list, find, isDraft, isOpen, locked, releasedIds, newReleases, blocked, allow, commit, refused, message, statusLabel, normalizeLetter, fromLabel, fields, checkDraftId, validate});
 })();

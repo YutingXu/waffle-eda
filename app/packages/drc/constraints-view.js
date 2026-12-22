@@ -78,8 +78,7 @@ globalThis.WaffleConstraintsView = (() => {
         const doc = board(), set = clone(R().effective(doc, project()));
         const what = fn(set, getModel());
         R().validate(R().normalize(clone(set)));
-        const touched = globalThis.WaffleProjectRules?.touched?.(project()) ?? [{fields: ["rules", "signals"]}];
-        const ok = (owner ? owner.edit : ctx.edit)(() => { R().store(board(), project(), set); }, label || "Edit constraints", touched);
+        const ok = (owner ? owner.edit : ctx.edit)(() => { R().store(board(), project(), set); }, label || "Edit constraints", [{fields: ["rules", "signals"]}]);
         if (ok === false) { say("This project is read-only.", true); return false; }
         say(Array.isArray(what) ? what.join("; ") : what || label);
         return true;

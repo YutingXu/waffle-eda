@@ -127,22 +127,6 @@ globalThis.WaffleFolderProjectUI = (() => {
   }
   // The declaration of an edit that rewrites one owner: a document with all its objects and fields, or a library entry.
   const whole = owner => owner?.items ? [{doc:owner, items:owner.items, fields:true}] : [{library:owner ? [owner] : true}];
-  function updateInPlace(old, replacement) {
-    // Preserve object identities used by Undo and the renderer when the file is reloaded.
-    if (old.items && replacement.items) {
-      const prior = new Map(old.items.map(item => [item.id, item]));
-      replacement.items = replacement.items.map(item => {
-        const prev = prior.get(item.id);
-        if (!prev) return item;
-        for (const key of Object.keys(prev)) if (!(key in item)) delete prev[key];
-        Object.assign(prev, item);
-        return prev;
-      });
-    }
-    for (const key of Object.keys(old)) if (!(key in replacement)) delete old[key];
-    Object.assign(old, replacement);
-    return old;
-  }
   function mergeImported(session,next,host) {
     const project = session.project;
     return atomicEdit(session,() => host.edit(() => {
@@ -152,7 +136,7 @@ globalThis.WaffleFolderProjectUI = (() => {
           project[key] = value.map(row => {
             const prior = byId.get(row.id);
             if (!prior) return row;
-            return JSON.stringify(prior) === JSON.stringify(row) ? prior : updateInPlace(prior,row);
+            return JSON.stringify(prior) === JSON.stringify(row) ? prior : globalThis.WaffleFolderProject.update(prior,row);
           });
         } else if (JSON.stringify(project[key]) !== JSON.stringify(value)) project[key] = value;
       }
@@ -180,7 +164,7 @@ globalThis.WaffleFolderProjectUI = (() => {
         item.src = "data:"+a.assetRef.mediaType+";base64,"+(a.data || globalThis.WaffleFolderDrafts.base64(a.bytes));
         if (!a.proof) delete item.asset;
       }
-      if (i < 0) list.push(next); else updateInPlace(list[i],next);
+      if (i < 0) list.push(next); else globalThis.WaffleFolderProject.update(list[i],next);
     }
     if (separate) project.name += " (Recovered copy)";
   }
@@ -285,14 +269,18 @@ globalThis.WaffleFolderProjectUI = (() => {
     }
     const timing = globalThis.WaffleDiagnostics?.performance?.begin("project","load");
     const U = globalThis.WaffleUndoStore;
-    let session, fileSession, off, subscribed, outcome = "failed";
+    let session, fileSession, off, subscribed, outcome = "failed", lost = 0;
+    // What the folder puts into the project the editor shows enters its undo store as an outside change.
+    function enter(project, apply, changed) {
+      if (ctx.project() === project) lost += U.reconcile(project, apply, changed); else apply();
+    }
     function install({result,old,list,at,project,batch}) {
-      const owner = old || result.owner, mutate = () => {
-        if (old) updateInPlace(old, result.owner); else list.splice(at,0,owner);
+      const owner = old || result.owner, block = result.kind === "block", library = result.kind === "library", mutate = () => {
+        if (old) globalThis.WaffleFolderProject.update(old, result.owner); else list.splice(at,0,owner);
+        if (block) project.layoutBlocks = list;
       };
-      if (!batch && ctx.project() === project) U.reconcile(project, mutate, {doc: old && result.kind !== "library" ? old : null,
-        library: result.kind === "library" && [owner], structureChanged: !old && result.kind !== "library"});
-      else mutate();
+      if (batch) mutate();
+      else enter(project, mutate, block ? {fields:["layoutBlocks"]} : {doc: !library && old || null, library: library && [owner], structureChanged: !old && !library});
       return owner;
     }
     function prepareOwner(owner) {
@@ -312,15 +300,14 @@ globalThis.WaffleFolderProjectUI = (() => {
         holding:() => ctx.session() === session && globalThis.WaffleLeaveProject.holding(ctx.host(),{reason:"activate",settled:true}),
         pendingDownload:fromSave && ctx.host().isDirty(),
         restoreDraft:options => restoreDraft(ctx,options),
-        installDefinitions(project,apply,ids) {
-          if (ctx.project() === project) U.reconcile(project,apply,{library:ids ?? true}); else apply();
-        },
+        installDefinitions:(project,apply,ids) => enter(project,apply,{library:ids ?? true}),
+        installSettings:(project,apply) => enter(project,apply,{fields:true}),
+        lostSteps:() => { const steps = lost; lost = 0; return steps; },
         // Documents removed outside Waffle leave the editor's project as an outside change enters it. When the
         // shown document is one of them, the first open tab left, else the first document, shows instead.
         uninstall(project,apply,ids) {
-          if (ctx.project() !== project) return apply();
-          U.reconcile(project,apply,{structureChanged:true});
-          if (!ids.includes(ctx.current())) return;
+          enter(project,apply,{structureChanged:true});
+          if (ctx.project() !== project || !ids.includes(ctx.current())) return;
           const next = tabs(session,null)[0] || session.documents()[0];
           if (next) ctx.host().selectDocument(next.id);
         },
@@ -519,7 +506,7 @@ globalThis.WaffleFolderProjectUI = (() => {
     });
   }
   function revertOwner(session,id,host) {
-    return session.discardDocument(id,previous => host.edit(Waffle.locks.declared("restored",() => updateInPlace(host.docById(id),previous)),"Don’t Save",() => whole(host.docById(id)),{documents:[id]}));
+    return session.discardDocument(id,previous => host.edit(Waffle.locks.declared("restored",() => globalThis.WaffleFolderProject.update(host.docById(id),previous)),"Don’t Save",() => whole(host.docById(id)),{documents:[id]}));
   }
   function restoreView(session, views) {
     for (const [id, v] of Object.entries(session.localState.cameras || {})) {

@@ -1386,6 +1386,8 @@ globalThis.WaffleFormat2Model = (() => {
       .filter(row => !["document", "library", "layoutBlock", "importIndex", "release"].includes(row.kind));
     const saved = manifest(base);
     if (!snapshot) revisionsModule().checkHistory(saved.project.revisions, project.revisions);
+    // A changed working revision is written with its status, also where the saved one states none and manifest supplied it.
+    if (project.revision?.status && !sameNativeValue(saved.project.revision, project.revision)) delete saved.project.revision?.status;
     const delta = retainedRows(base, metadata(saved.project, saved.revisionPacksOf), metadata(project, revisionPacks, snapshot));
     return {...delta, ...(project.name !== base.header.name ? {header:{...base.header,name:project.name}} : {})};
   }
@@ -1438,6 +1440,9 @@ globalThis.WaffleFormat2Model = (() => {
     const revisions = readRevisions(revisionValues);
     if (revisions.entries.length) project.revisions = revisions.entries;
     if (revisions.unavailable.length) project.revisionsUnavailable = revisions.unavailable;
+    // A working revision that states no status is the open draft. An open draft never shares a stored revision's ID, so
+    // one that does stays as written.
+    if (object(project.revision) && !revisions.entries.some(r => r.id === project.revision.id)) project.revision.status ??= "draft";
     // Projected records use the existing editor model. Its validators need the source
     // compatibility mode, while the single-file interchange stamp remains independent.
     delete project.atriumCompat;

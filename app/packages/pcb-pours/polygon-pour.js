@@ -9145,6 +9145,7 @@ globalThis.WafflePolygonPour=(()=>{
     if (!options.detached && !options.derived) {
       const bases = copperBases(doc, result.signatures, repoured);
       for (const p of doc.items) if (bases.has(p.id)) p.copperBasis = bases.get(p.id);
+      globalThis.WaffleUndoStore?.wrote?.(repourHint(doc, [...bases.keys()]));
     }
     // options.detached (outputCopper): a copy for outputs; the document's regions keep their canvas caches.
     if(!options.detached){noteFailures(doc,result);noteRefills(doc,result,repoured);}

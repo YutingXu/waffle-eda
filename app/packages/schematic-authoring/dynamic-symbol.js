@@ -114,16 +114,15 @@ globalThis.WaffleDynamicSymbol = (() => {
 
   // ------------------------------------------------------------------ settle (editor.js edit())
   // Adds a pin for every wire end on a dynamic body edge, names pins from net labels.
-  // Returns the number of pins added or renamed. library (optional): a list that receives the
-  // definitions changed, for the undo journal.
-  function settle(project, doc, library) {
+  // Returns the number of pins added or renamed.
+  function settle(project, doc) {
     if (doc?.kind !== "schematic" || !project?.library?.some?.(isDynamic)) return 0;
     const dynDefs = new Map(project.library.filter(isDynamic).map(d => [d.id, d]));
     const parts = doc.items.filter(i => i.kind === "part" && dynDefs.has(i.def));
     if (!parts.length) return 0;
     const ends = [];
     for (const w of doc.items) if (w.kind === "wire" && w.points?.length >= 2 && !A()?.isImplicitWire?.(w)) ends.push(w.points[0], w.points.at(-1));
-    const touched = new Set();
+    const touched = new Set(), library = [];
     let changes = 0;
     for (const part of parts) {
       const def = dynDefs.get(part.def), dyn = def.dynamic;
@@ -136,7 +135,7 @@ globalThis.WaffleDynamicSymbol = (() => {
         grow(dyn); touched.add(def); changes++;
       }
     }
-    for (const def of touched) { rebuild(def); library?.push(def); }
+    for (const def of touched) { rebuild(def); library.push(def); }
     // Auto-named pins take the net label of their net.
     const auto = parts.some(part => dynDefs.get(part.def).dynamic.pins.some(p => p.auto));
     if (auto) {
@@ -151,9 +150,10 @@ globalThis.WaffleDynamicSymbol = (() => {
           const n = net.byPin.get(part.id + "/" + pin.number), name = n && !A().isAutoNetName(n, net) ? n : pin.number;
           if (name !== pin.name) { pin.name = name; renamed = true; }
         }
-        if (renamed) { rebuild(def); changes++; library?.push(def); }
+        if (renamed) { rebuild(def); changes++; library.push(def); }
       }
     }
+    globalThis.WaffleUndoStore?.wrote?.({library}, project);
     return changes;
   }
 

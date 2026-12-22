@@ -24,7 +24,7 @@ const {folderHost, snapshot} = require("../support/browser-folder-host.cjs");
 const repo = path.resolve(__dirname, "../..");
 const UNKEPT = "Rev A is marked released, but its frozen copy was not saved: Waffle 0.8.0 to 0.8.6 did not keep it. " +
   "Start a new revision to continue editing.";
-const LIVE = "Leave the live session to release a revision: board revisions are not shared in a session, so the other editors would not have it.";
+const LIVE = "Leave the live session to change board revisions: they are not shared in a session, so the others would not have the change.";
 const GZIP = Buffer.from([0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 2, 255]);
 const packsOf = dir => fs.existsSync(path.join(dir, "assets")) ?
   fs.readdirSync(path.join(dir, "assets")).filter(name => fs.readFileSync(path.join(dir, "assets", name)).subarray(0, 10).equals(GZIP)).sort() : [];

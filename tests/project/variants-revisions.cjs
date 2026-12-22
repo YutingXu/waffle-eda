@@ -845,15 +845,6 @@ require("../support/async-suite.cjs")(async () => {
       assert.equal(q.revisions[0].status, "obsolete");
     }
   }
-  // What the window found unreadable, and bytes waiting for a save, are no proposal's to set (review 2, P1).
-  {
-    require(require("../support/app-source-paths.cjs").appFile("proposal.js"));
-    const P = globalThis.WaffleProposal;
-    for (const field of ["revisionsUnavailable", "revisionAssets"]) {
-      const q = A.clone(p), after = A.clone(p); after[field] = field === "revisionAssets" ? {"assets/x": {mediaType: "image/png", data: ""}} : [{key: "boardRevision.Z", value: {}}];
-      assert.throws(() => P.apply(q, {format: "atrium-ai", version: 2, project: q.name, ops: P.diff(q, after)}), /protected field/, field);
-    }
-  }
   // An edit that releases a revision seals Undo, so a proposal, a merge or a restore that would make one says so in its
   // confirmation first: each finds the letters it releases (fourth review of #577, P3).
   {

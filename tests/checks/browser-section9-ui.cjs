@@ -115,7 +115,7 @@ async function run(browser) {
     assert.equal(cmRes.hasSpacingAdd, true, "Spacing tab has per-net/per-pair add bar");
     assert.ok(cmRes.selectedCells >= 2, "Shift+ArrowDown selects 2-cell range, got " + cmRes.selectedCells);
     assert.equal(cmRes.editsAfterPaste, 1, "Multi-cell paste commits as ONE declared edit");
-    assert.equal(cmRes.declaredFields, true, "Declared edit passes WaffleProjectRules.touched fields");
+    assert.equal(cmRes.declaredFields, true, "The paste declares the rules");
     assert.equal(cmRes.dismissCleaned, true, "Popup click-outside dismissal removes inline <select>");
     assert.equal(cmRes.editsAfterDismiss, 0, "Popup dismissal without change creates 0 spurious edits");
     assert.equal(cmRes.hasInlineSel, true, "Choice cell opens inline <select>");
