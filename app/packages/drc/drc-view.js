@@ -235,7 +235,7 @@ globalThis.WaffleDRCView = (() => {
     const state = checks.get(d), nw = state?.netWide, un = hosted() && state && connectedNow(d, state) ? state.unrouted : null;
     if (!un?.length) return nw;
     const c = state.netWideOnline;
-    if (c?.nw === nw && c.un === un) return c.list;
+    if (c && c.nw === nw && c.un === un) return c.list;
     return (state.netWideOnline = {nw, un, list: (nw || EMPTY).concat(un)}).list;
   }
   function publishNetWide(d, pending = false, a = adapterFor(d)) {

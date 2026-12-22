@@ -2,7 +2,7 @@
 // The analysis dialogs and tools do their job through their real controls (the migration onto the one builder):
 // the VS Code keybinding import honours "Skip bindings that conflict", Component stress's "Only issues" filters
 // its results, the paused Simulate dialog's primary resumes extensions, and the PDN analyser's "Analyse all
-// rails" analyses. Run: node tests/integration-browser.cjs --analysis-dialogs-only
+// rails" analyses. Run: node tests/analysis/browser-analysis-dialogs.cjs
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
@@ -86,3 +86,7 @@ module.exports = async function analysisDialogs(browser) {
     console.log("PASS analysis dialogs: keybinding import skips conflicts, stress filters issues, Simulate resumes extensions, PDN analyses all rails");
   } finally { await page.close(); }
 };
+
+if (require.main === module)
+  require("../support/standalone-chromium.cjs")(() => process.env.CHROME ? {executablePath: process.env.CHROME} : {channel: "chrome"},
+    module.exports, error => { console.error(error); process.exitCode = 1; });
