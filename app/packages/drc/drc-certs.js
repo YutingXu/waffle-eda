@@ -33,9 +33,10 @@ globalThis.WaffleDRCCerts = (() => {
   // Pair flags: exact (its distance stored), dead, and its closest point held (AT), measured with the pair's
   // features the other way round (SWAP), or none found (NO_POINT).
   const EXACT = 1, DEAD = 2, AT = 4, SWAP = 8, NO_POINT = 16;
+  // A column that grows by a quarter, not by doubling: a large board holds a million pairs in each of a dozen.
   class Grow {
     constructor(T, n = 1024) {this.T = T; this.a = new T(n); this.n = 0;}
-    push(v) {if (this.n === this.a.length) {const b = new this.T(this.a.length * 2); b.set(this.a); this.a = b;} this.a[this.n++] = v; return this.n - 1;}
+    push(v) {if (this.n === this.a.length) {const b = new this.T(this.a.length * 1.25 | 0); b.set(this.a); this.a = b;} this.a[this.n++] = v; return this.n - 1;}
     get bytes() {return this.n * this.a.BYTES_PER_ELEMENT;}
   }
   // Hausdorff bound between a feature and its edited copy with the same number of core points: the
