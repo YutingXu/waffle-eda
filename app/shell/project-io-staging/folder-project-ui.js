@@ -407,7 +407,7 @@ globalThis.WaffleFolderProjectUI = (() => {
         }
         if (event === "journal-conflict") reviewJournal(session,ctx).then(resolved => {
           if (resolved && ctx.session() === session) return session.synchronize(detail.paths || [],true);
-        }).catch(error => ctx.info(label(error)));
+        }).catch(error => { if (error.name !== "AbortError" && ctx.session() === session) ctx.info(label(error)); });
       });
       let restoredSplit = false, recoveryChecked = false, explorerQueued = false;
       const checkRecovery = () => {

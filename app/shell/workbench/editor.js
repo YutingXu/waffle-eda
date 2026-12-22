@@ -650,7 +650,7 @@
   function announceChange(detail){globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",detail);}
   // Keep JSON snapshots until the lazy undo store can lift them into shared history.
   let UNDO=globalThis.WaffleUndoStore;const revive=(s,h)=>UNDO?UNDO.rollback(s,h):JSON.parse(s.project);
-  const snapshot=()=>{followJournal();A.locks.begin();const meta={current,selected,ids:[...selectedIds],fileSession,imports:globalThis.WaffleImportReports?.capture(),projectEpoch:activeEntry.projectEpoch,workingId:WaffleRevisionRecord.workingId(project)};
+  const snapshot=()=>{followJournal();A.locks.begin();const meta={current,selected,ids:[...selectedIds],fileSession,imports:globalThis.WaffleImportReports?.capture(),projectEpoch:activeEntry.projectEpoch,draft:WaffleRevisionRecord.draftState(project)};
     if(!(UNDO||=globalThis.WaffleUndoStore))return {project:JSON.stringify(project),...meta};
     const state=UNDO.mark(project,meta);
     // Align the index to the journal before a command caches geometry.
@@ -698,7 +698,7 @@
     // about, it does not happen. Otherwise it is announced as an Open is: a "replace" that is not sameProject, once
     // the project is restored.
     const next=tree||n&&source[source.length-Math.min(Math.abs(n),source.length)],other=!!next&&next.projectEpoch!==activeEntry.projectEpoch;
-    const leavesDraft=next&&!WaffleRevisionRecord.sameDraft(next.workingId,WaffleRevisionRecord.workingId(project));
+    const leavesDraft=next&&!WaffleRevisionRecord.sameDraft(next.draft,project);
     if((other||leavesDraft)&&globalThis.WaffleLeaveProject.unsaved(navHost,{settled:true})){info(globalThis.WaffleI18n.text("Kept the current project.","start"));return;}
     const branch=tree&&!other?{sameProject:true,reason:"branch"}:null;
     if(branch)navEmit("replace",branch);/* a private branch of this project */

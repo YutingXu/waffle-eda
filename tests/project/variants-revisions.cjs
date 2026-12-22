@@ -67,9 +67,7 @@ require("../support/async-suite.cjs")(async () => {
     RV.newFrom(p, null, {date});
     assert.ok(!current() && !tracked(), "a second draft is another one");
     RV.switchTo(p, first.id, {date});
-    assert.ok(current() && tracked(), "the design held is open again");
-    delete p.revision;
-    assert.ok(current() && tracked(), "undoing the start leaves the same design");
+    assert.deepEqual([current(), tracked() !== null], [false, true], "only work held on the draft is current when it is opened again");
     const q = example(), releasing = open(q);
     RV.freeze(q, {date});
     assert.ok(releasing.current(), "a release keeps the draft");
@@ -81,8 +79,13 @@ require("../support/async-suite.cjs")(async () => {
     // Older projects have a working record without an ID.
     const old = example(); old.revision = {letter: "A", status: "draft"};
     const older = open(old);
+    RV.relabel(old, "working", "C");
+    const relabelled = open(old);
     RV.freeze(old, {date});
-    assert.ok(old.revision.id && older.current());
+    RV.setStatus(old, old.revision.id, "obsolete");
+    assert.ok(old.revision.id && older.current() && relabelled.current(), "a label, a release and its status leave the same draft");
+    old.revision = {letter: "D", status: "draft"};
+    assert.ok(!older.current(), "another revision without an ID is another draft");
   }
   // Independent selections at each level. A repeated source shares work, while
   // every physical position retains its own quantity and local designators.

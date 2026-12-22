@@ -1685,7 +1685,7 @@ globalThis.WaffleFolderProject = (() => {
     // (Key order aside: records read back from a manifest and made here list their fields in different orders.)
     const stable = v => JSON.stringify(v ?? null, (k, x) => x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(n => [n, x[n]])) : x);
     const differs = (a, b) => stable(a) !== stable(b);
-    const openHere = () => project.revision && typeof project.revision === "object" && project.revision.id ? project.revision : null;
+    const openHere = () => typeof project.revision === "object" && WaffleRevisionRecord.working(project);
     // This window's open revision is not the one it last saw saved (a draft opened, started or released here, unsaved).
     const unsavedHere = () => !sameState(draftState(project),draftState({id:project.id,revision:savedWorking}));
     // The folder's own copy of a revision (its boardRevision setting and packs in this manifest record), as files: a
@@ -1700,16 +1700,15 @@ globalThis.WaffleFolderProject = (() => {
       return R.decode(store, entry.root).files;
     }
     async function prepareFollow(reader, next, R) {
-      const there = next.project.revision;
+      const there = WaffleRevisionRecord.working(next.project);
       if (closed) throw stopped();
       notify("commit-pending",{}); // (text typed into a field and not committed yet becomes an edit first)
       const here = openHere();
       // (An open draft the folder holds released, or as anything but this draft, is no longer this window's open draft;
       // nor is a design without revisions here once the folder has them. An outside change of the design while this
       // window has its own revision change unsaved is followed too: its documents cannot be merged with the folder's.)
-      const thereId = there && typeof there === "object" ? there.id ?? null : null, same = !unsavedHere() && (here?.id ?? null) === thereId &&
-        (!here || here.status !== "draft" || there.status === "draft");
-      if (same) return null;
+      if (!unsavedHere() && (sameState(draftState(project),draftState(next.project)) ||
+        here?.id && here.status !== "draft" && here.id === WaffleRevisionRecord.workingId(next.project))) return null;
       // Editor drafts are outside the design snapshot. Let them commit or
       // discard on their own revision, without holding a lease while they wait.
       const pending = () => {
@@ -1758,7 +1757,7 @@ globalThis.WaffleFolderProject = (() => {
       }
       if (closed) throw stopped();
       if (pending()) return {held:true};
-      return {R, here: here ? clone(here) : null, there: thereId ? there : null, files, restoring, dropping,
+      return {R, here: here ? clone(here) : null, there, files, restoring, dropping,
         pending, leftOut, local:clone(project.revisions || []), base:clone(savedRevisions)};
     }
     // The watcher often delivers one changed document. Its bytes came in with
@@ -1786,7 +1785,7 @@ globalThis.WaffleFolderProject = (() => {
       for (const value of [...incoming.values()]) if (members.has(value.id)) await prepareRead(stagedReader,value,"disk");
       const disk = next.project.revisions || [], refs = next.revisionPacks || [], packsOf = next.revisionPacksOf || {};
       const read = await readPacks(reader,refs,disk);
-      const target = {id:project.id, revision:there, revisionStore:{...read.store,...heldChunks,...project.revisionStore},
+      const target = {id:project.id, revision:next.project.revision, revisionStore:{...read.store,...heldChunks,...project.revisionStore},
         revisionAssets:{...project.revisionAssets},revisionsUnavailable:next.project.revisionsUnavailable};
       const previous = R.isDraft(savedWorking) && local.some(r => r.id === savedWorking.id) ?
         {record:savedWorking,files:await worker.run("followDesign",{previous:true})} : undefined;
@@ -1952,6 +1951,7 @@ globalThis.WaffleFolderProject = (() => {
             packIndex = packs;
             heldChunks = heldUnsaved = null;
             for (const result of incoming.values()) if (membership.has(result.id)) install(result,true);
+            WaffleRevisionRecord.follow(project);
             outcome.followed = true;
           } else {
             if (merged.list.length) project.revisions = merged.list; else delete project.revisions;

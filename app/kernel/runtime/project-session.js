@@ -7,7 +7,7 @@
 // belongs to a ProjectSession and is released cleanly on dispose().
 if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("../records/revision-record.js");
 globalThis.WaffleProjectSession = (() => {
-  const G = globalThis, {workingId, sameDraft} = G.WaffleRevisionRecord;
+  const G = globalThis, {draftState, sameDraft} = G.WaffleRevisionRecord;
 
   // The name a new project has until the user names it (the starter, New Project, Close Project), in the
   // app's language. untitled(name) is the one test for "still has the default name": a blank name, the
@@ -111,10 +111,10 @@ globalThis.WaffleProjectSession = (() => {
 
   // A draft switch can reuse both the project and its document objects.
   function holdDraft(host, id = host.activeProjectId()) {
-    const held = hold(host, id), expected = workingId(held()?.project);
+    const held = hold(host, id), draft = draftState(held()?.project);
     return () => {
       const owner = held();
-      return owner && sameDraft(workingId(owner.project), expected) ? owner : null;
+      return owner && sameDraft(draft, owner.project) ? owner : null;
     };
   }
 
@@ -141,12 +141,12 @@ globalThis.WaffleProjectSession = (() => {
   // replacement, even if undo restored the same project or edit counter.
   function capture(host, {revision = false, document = false, draft = true} = {}) {
     const id = host.activeProjectId?.(), project = host.project(), folder = host.folderProject?.();
-    const working = workingId(project);
+    const working = draftState(project);
     const epoch = () => host.projectEpoch ? host.projectEpoch() : host.session?.(id)?.projectEpoch;
     const generation = epoch(), stamp = revision && authoredRevision(host);
     const docId = document && host.currentId?.(), doc = document && host.doc?.();
     return () => host.activeProjectId?.() === id && epoch() === generation &&
-      host.project() === project && host.folderProject?.() === folder && (!draft || sameDraft(workingId(project), working)) &&
+      host.project() === project && host.folderProject?.() === folder && (!draft || sameDraft(working, host.project())) &&
       (!revision || authoredRevision(host) === stamp) && (!document || (host.currentId?.() === docId && host.doc?.() === doc));
   }
 

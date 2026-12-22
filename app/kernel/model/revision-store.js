@@ -47,7 +47,7 @@ if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("
 //   validate(p) / gc(p) / packPlan(p, packs) / storeStats(p)
 globalThis.WaffleRevisionStore = (() => {
   const G = globalThis;
-  const {LIMIT, STATUS, working, workingCopies, firstId, list, find, isDraft, isOpen, locked, releasedIds, newReleases, statusLabel, normalizeLetter, fromLabel, fields, checkDraftId, validate} = G.WaffleRevisionRecord;
+  const {LIMIT, STATUS, working, workingCopies, carryDraft, list, find, isDraft, isOpen, locked, releasedIds, newReleases, statusLabel, normalizeLetter, fromLabel, fields, checkDraftId, validate} = G.WaffleRevisionRecord;
   // ASME Y14.35 revision letters: I, O, Q, S, X and Z are skipped (they read as digits).
   const ALPHABET = "ABCDEFGHJKLMNPRTUVWY";
   // Project fields that are history or session state, not design: never in a snapshot, kept as
@@ -442,8 +442,7 @@ globalThis.WaffleRevisionStore = (() => {
   function start(p, {letter, notes, date} = {}) {
     if (working(p) && !working(p).legacy) fail("Revision tracking has started already: this is Rev " + working(p).letter + ".");
     const l = checkLetter(p, letter || (working(p)?.legacy ? working(p).letter : null) || nextLetter(p), "working");
-    p.revision = draftRecord(l, today(date), issuedWith(p, l), notes);
-    firstId(p.revision.id);
+    p.revision = carryDraft(p, draftRecord(l, today(date), issuedWith(p, l), notes));
     return p.revision;
   }
   function setNotes(p, notes) {
@@ -471,12 +470,12 @@ globalThis.WaffleRevisionStore = (() => {
     if (list(p).length >= LIMIT.revisions) fail("A project keeps at most " + LIMIT.revisions + " revisions. Rev " + w.letter + " can't be released.");
     if (opts.notes != null) setNotes(draft, opts.notes);
     const date = today(opts.date);
-    w.id ||= firstId(newId());
+    w.id ||= newId();
     checkDraftId(p, w);
     const design = frozenDesign(draft, date);
     const entry = released({id: w.id, letter: w.letter, date}, opts);
     Object.assign(entry, store(p, design, opts));
-    p.revision = {...design.revision, ...(w.issued ? {issued:w.issued} : {})};
+    p.revision = carryDraft(p, {...design.revision, ...(w.issued ? {issued:w.issued} : {})});
     if (p.revision.notes) entry.notes = p.revision.notes;
     if (w.from) entry.from = w.from;
     if (w.fromId) entry.fromId = w.fromId;
@@ -535,7 +534,7 @@ globalThis.WaffleRevisionStore = (() => {
     if (!isDraft(w)) return null;
     loaded(p);
     const design = designPart(p);
-    design.revision = {...design.revision, id:w.id || firstId(newId())};
+    design.revision = {...design.revision, id:w.id || newId()};
     return addDraft(p, design, opts);
   }
   function addDraft(p, design, opts) {
@@ -651,7 +650,7 @@ globalThis.WaffleRevisionStore = (() => {
     const w = working(p);
     if (!w || w.legacy || !str(label)) return;
     const top = higher(higher(w.issued, w.letter), label);
-    if (top && top.toUpperCase() !== w.letter.toUpperCase() && top !== w.issued) p.revision = {...w, issued: top};
+    if (top && top.toUpperCase() !== w.letter.toUpperCase() && top !== w.issued) p.revision = carryDraft(p, {...w, issued: top});
   }
   // The open draft can be relabelled in one window and annotated in another.
   // Carry only fields changed here onto the folder's record, retaining its lineage.
@@ -796,7 +795,7 @@ globalThis.WaffleRevisionStore = (() => {
     if (isWorkingRef(p, ref)) {
       if (!isDraft(w)) fail("Only a draft's label can change.");
       const l = checkLetter(p, letter, "working");
-      p.revision = {...w, letter: l, ...issuedWith(p, l)};
+      p.revision = carryDraft(p, {...w, letter: l, ...issuedWith(p, l)});
       return p.revision;
     }
     const r = draftOf(p, ref);
@@ -819,7 +818,7 @@ globalThis.WaffleRevisionStore = (() => {
     if (r.status === "draft") fail("Rev " + r.letter + " is a draft. Release it first.");
     const copies = workingCopies(p);
     r.status = status;
-    if (copies.length === 1 && copies[0] === r) p.revision = {...p.revision, status};
+    if (copies.length === 1 && copies[0] === r) p.revision = carryDraft(p, {...p.revision, status});
     return r;
   }
   // The rule every writer keeps (proposals, MCP, the app's save, the folder writer): a frozen revision (released,
