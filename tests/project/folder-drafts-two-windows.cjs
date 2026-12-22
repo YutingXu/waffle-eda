@@ -8,6 +8,7 @@
 //  - a draft saved to the folder stays there unless a saved delete removed it, and no save removes another window's work;
 //  - no design edit is lost: each one (a uniquely named track) is in some draft, until a delete or Undo removes it;
 //  - no two entries share an id, no two live entries share a label;
+//  - every frozen revision passes the strict read a file import makes of it, marked obsolete or not;
 //  - a live session shares one draft: host and guest show the same design, or it is over for both and the guest keeps
 //    an unsaved copy with every edit it showed;
 //  - both windows and the folder agree on the open draft once they have followed and saved;
@@ -397,6 +398,7 @@ async function heldBy(w) {
   for (const r of RV.list(p)) {
     if ((p.revisionsUnavailable || []).some(x => x.id === r.id)) continue;
     out.set(r.id, tagsOf(RV.designOf(p, r.id)));
+    if (r.status !== "draft") for (const status of ["released", "obsolete"]) RV.readSnapshot(p.revisionStore, r.root, p.id, {...r, status});
   }
   return out;
 }

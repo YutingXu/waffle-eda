@@ -1913,6 +1913,8 @@ globalThis.WaffleFolderProject = (() => {
                 notify("commit-pending",{});
                 if (switched.pending()) return;
               }
+              // (A revision kept from here can take another label, which its snapshot names too.)
+              if (!switched && R && !same(project.revisions || [],savedRevisions)) await readRevisions({lease:reader,base:manifestHash});
               if (closed) throw stopped();
               if (before !== editSeq) continue;
               if (!switched && next.edits && !mergeSettings(outcome,next,R,record.sha256,review)) return;

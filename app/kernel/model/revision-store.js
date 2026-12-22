@@ -617,12 +617,14 @@ globalThis.WaffleRevisionStore = (() => {
   function nativeFiles(snap) {
     return {manifestPath: snap.manifestPath, refs: snap.refs, files: [...snap.files].map(([path, bytes]) => ({path, bytes}))};
   }
-  // Changing a snapshot's identity (a concurrent copy or release) writes only its manifest. Its members stay byte-exact.
+  // Changing a snapshot's identity (a concurrent copy, a release, a label) writes only its manifest. Its members stay
+  // byte-exact, and a release keeps the status it was frozen with: marking it obsolete is a change of its entry only.
   function restamp(p, source, entry) {
     const snap = entrySnapshot(p, source), M = model();
-    readDesign(snap, p.id, source, {releasing:!isDraft(entry)});
+    const frozen = working(readDesign(snap, p.id, source, {releasing:!isDraft(entry)}));
+    const {status} = isDraft(source) ? entry : frozen;
     const manifest = M.parse(snap.files.get(snap.manifestPath), {kind:"project"});
-    snap.files.set(snap.manifestPath, G.WaffleFormat2.serialize(M.withRevisionRecord(manifest, revisionRecord(entry))));
+    snap.files.set(snap.manifestPath, G.WaffleFormat2.serialize(M.withRevisionRecord(manifest, revisionRecord({...entry, status}))));
     return Object.assign(entry, storeSnapshot(p, nativeFiles(snap)));
   }
   // sameDesign excludes the revision row. A changed or cleared note is work too.
@@ -744,8 +746,11 @@ globalThis.WaffleRevisionStore = (() => {
       if (normalizeLetter(open?.letter) !== label && !others.revisions.some(x => normalizeLetter(x.letter) === label)) continue;
       replace(i, r, {...r, letter:nextLetter(others)});
     }
-    // A copy must have its own ID in the snapshot as well as the index. fromId describes ancestry, never ownership.
-    for (const {entry} of kept) if (!L.has(entry.id)) restamp(owner, L.get(entry.fromId), entry);
+    // A snapshot names its revision as the index does. fromId describes ancestry, never ownership.
+    for (const {entry} of kept) {
+      const source = L.get(entry.id) || L.get(entry.fromId);
+      if (entry.id !== source.id || entry.letter !== source.letter) restamp(owner, source, entry);
+    }
     return {list: out, kept, dropped, gone};
   }
   function revisionRecord(r) {
