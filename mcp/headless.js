@@ -17,10 +17,11 @@
 (() => {
   const g = globalThis;
   if (typeof g.TextEncoder !== "function") {
+    const scratch = new Uint8Array(3 << 14); // For every short text, as an import encodes hundreds of thousands.
     g.TextEncoder = class TextEncoder {
       get encoding() { return "utf-8"; }
       encode(input = "") {
-        const s = String(input), out = new Uint8Array(s.length * 3);
+        const s = String(input), out = s.length * 3 <= scratch.length ? scratch : new Uint8Array(s.length * 3);
         let n = 0;
         for (let i = 0; i < s.length; i++) {
           let c = s.charCodeAt(i);

@@ -533,12 +533,13 @@ globalThis.WaffleFormat2Model = (() => {
   // text is written here: a library has hundreds of thousands of these values.
   function exactAddress(geometry, exact) {
     const keys = exact.map(({path}) => JSON.stringify(path)), order = keys.map((_, index) => index).sort((a, b) => F.compare(keys[a], keys[b]));
-    let text = "";
+    const parts = [];
     for (const index of order) {
       const {quantity: {numerator, denominator}, unit, native} = exact[index];
-      text += (text ? "," : "") + JSON.stringify(keys[index]) + ':[{"denominator":"' + denominator + '","numerator":"' + numerator + '"},"' + unit + '",' + native + "]";
+      parts.push(parts.length ? "," : '{"fractions":{', JSON.stringify(keys[index]), ':[{"denominator":"', denominator, '","numerator":"', numerator, '"},"', unit, '",', native, "]");
     }
-    return F.sha256(encodeText('{"fractions":{' + text + '},"geometry":' + F.canonical(geometry) + "}"));
+    parts.push('},"geometry":', F.canonical(geometry), "}");
+    return F.sha256(encodeText(parts.join("")));
   }
   function memberRecords(data, definitions, owner, allocate, state, blobs, previous) {
     const records = [];
@@ -1782,6 +1783,9 @@ globalThis.WaffleFormat2Model = (() => {
         onItem: record => { if (record.kind === "polygon") polygons.set(record.id, record); }})} : {path, file});
     }
     for (const [index, definition] of project.library.entries()) {
+      // Where the engine offers it (the MCP host's): what an import leaves behind for a large library is not reused in
+      // time by JavaScriptCore's own collections: one of 1,800 definitions peaked 550 MB higher.
+      if (state.valuesOnly && index % 100 === 99) globalThis.gc?.();
       const path = pathFor("libraries/", definition.name, ".wlib");
       if (seededIds) seededIds.owner = definition.id;
       const file = createLibrary(definition, {state, blobs: project.blobs, allocate});

@@ -147,18 +147,26 @@ globalThis.WaffleFormat2Units = (() => {
       last[sort] = data;
     }
     function define(name) {
-      const path = name.split("/"), prior = last.path;
-      let shared = 0;
-      while (shared < path.length && path[shared] === prior[shared]) shared++;
-      put(shared); put(path.length - shared);
-      for (const segment of path.slice(shared)) {
+      const path = last.path;
+      let shared = 0, at = 0; // Only what follows the segments shared with the last path is split.
+      while (shared < path.length && name.startsWith(path[shared], at)) {
+        const end = at + path[shared].length;
+        if (end < name.length && name[end] !== "/") break;
+        shared++; at = end + 1;
+        if (end === name.length) break;
+      }
+      const rest = at > name.length ? [] : name.slice(at).split("/");
+      path.length = shared;
+      put(shared); put(rest.length);
+      for (const segment of rest) {
+        path.push(segment);
         const word = words.get(segment);
         if (word !== undefined) put(3 + 2 * word);
         else if (/^(?:0|[1-9]\d{0,8})$/.test(segment)) put(2 + 2 * Number(segment));
         else if (/^[0-9a-f]{64}$/.test(segment)) { put(1); room(32); for (let i = 0; i < 64; i += 2) bytes[size++] = parseInt(segment.slice(i, i + 2), 16); }
         else { put(0); words.set(segment, words.size); text(segment, "word"); }
       }
-      last.path = path; names.set(name, names.size);
+      names.set(name, names.size);
     }
     function name(value) { const index = names.get(value); if (index === undefined) { put(0); define(value); } else put(index + 1); }
     function number(value, kind, axis) {

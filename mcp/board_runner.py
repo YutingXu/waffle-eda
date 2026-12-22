@@ -1566,8 +1566,13 @@ def _translate_child():
                     del data, raw
                 return
             if imports:
+                sent = 0
                 while out := _split(context.run((b'{"op":"translated_text"}',), "WaffleHeadless", timeout=timeout))[1]:
                     _write_parts(sys.stdout.buffer, (out.encode("utf-8", "surrogatepass"),))
+                    sent += len(out)
+                    if sent >= 16 << 20:  # The text sent is garbage: reuse its memory for the rest.
+                        sent = 0
+                        context.evaluate("globalThis.gc?.()")
                 return
             success = True
         finally:

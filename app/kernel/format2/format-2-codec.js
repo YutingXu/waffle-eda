@@ -77,6 +77,12 @@ globalThis.WaffleFormat2 = (() => {
   }
   const keyRank = key => key === "kind" ? 0 : key === "formatVersion" ? 1 : key === "id" ? 2 : 3;
   function keyOrder(a, b) { return keyRank(a) - keyRank(b) || compare(a, b); }
+  // An object's keys in their written order. Most records have them in it already, and a sort makes copies.
+  function writtenKeys(value) {
+    const keys = Object.keys(value);
+    for (let i = 1; i < keys.length; i++) if (keyOrder(keys[i - 1], keys[i]) > 0) return keys.sort(keyOrder);
+    return keys;
+  }
   // Text can reach a save with half of a surrogate pair: an importer that decodes damaged UTF-16, a cut by
   // code unit, or a client's JSON escape. UTF-8 cannot hold it, so it is written as U+FFFD rather than
   // refusing the whole save; textRepairs() counts the replacements for the save report.
@@ -94,25 +100,40 @@ globalThis.WaffleFormat2 = (() => {
     }) + '"';
   }
   function canonical(value, depth = 0) {
+    const parts = [];
+    write(value, depth, parts);
+    return parts.join("");
+  }
+  // One list for the whole text: joined or appended at each level, nested text is copied or held again at every depth.
+  function write(value, depth, parts) {
     if (depth > 512) invalid("A format record is nested too deeply.");
-    if (value === null) return "null";
+    if (value === null) { parts.push("null"); return; }
     switch (typeof value) {
-      case "string": return quote(value);
-      case "boolean": return value ? "true" : "false";
+      case "string": parts.push(quote(value)); return;
+      case "boolean": parts.push(value ? "true" : "false"); return;
       case "number":
         if (!Number.isSafeInteger(value)) invalid("Native JSON numbers must be safe integers.");
-        return String(value);
+        parts.push(value || 0);
+        return;
       case "object":
-        // Appended, not joined at each level: a join copies the nested text again at every depth.
         if (Array.isArray(value)) {
-          let text = "[";
-          for (let i = 0; i < value.length; i++) text += (i ? "," : "") + canonical(value[i], depth + 1);
-          return text + "]";
+          parts.push("[");
+          for (let i = 0; i < value.length; i++) {
+            if (i) parts.push(",");
+            write(value[i], depth + 1, parts);
+          }
+          parts.push("]");
+          return;
         }
         if (object(value)) {
-          let text = "";
-          for (const key of Object.keys(value).sort(keyOrder)) text += (text ? "," : "{") + quote(key) + ":" + canonical(value[key], depth + 1);
-          return text ? text + "}" : "{}";
+          let next = "{";
+          for (const key of writtenKeys(value)) {
+            parts.push(next, quote(key), ":");
+            write(value[key], depth + 1, parts);
+            next = ",";
+          }
+          parts.push(next === "{" ? "{}" : "}");
+          return;
         }
     }
     invalid("A native value must be JSON.");
@@ -242,7 +263,7 @@ globalThis.WaffleFormat2 = (() => {
     }
     if (!object(value)) { canonical(value, depth); invalid("A native value must be JSON."); } // canonical names what is wrong with it
     const copy = {};
-    for (const key of Object.keys(value).sort(keyOrder)) {
+    for (const key of writtenKeys(value)) {
       const name = repaired(key), part = asWritten(value[key], depth + 1);
       if (name === "__proto__") Object.defineProperty(copy, name, {value: part, writable: true, enumerable: true, configurable: true});
       else copy[name] = part;
