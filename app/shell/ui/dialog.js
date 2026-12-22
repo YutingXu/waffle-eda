@@ -16,6 +16,8 @@ globalThis.WaffleUI = (() => {
     && !n.closest("[hidden],[inert],[aria-hidden=true],details:not([open]) > :not(summary)");
   const available = n => visible(n) && focusableFromMarkup(n);
   const dialogOptions = new WeakMap();
+  const t = G.WaffleI18n?.define?.({"shell.dialog_left": "“{title}” closed because another project or draft was opened."}) ||
+    ((k, a) => "“" + a.title + "” closed because another project or draft was opened.");
   let id = 0;
 
   function button(node, variant, size) {
@@ -124,8 +126,41 @@ globalThis.WaffleUI = (() => {
       if (!table.caption) labelBy(title, table);
     }
   }
+  // Every dialog belongs to the project and draft in front when it is adopted or opened, and closes when they are left:
+  // the next project has other objects under the same IDs, and a draft keeps even the objects. scope:"app" is for a
+  // dialog that is not about the open project, or that follows it itself.
+  const waits = new WeakSet();
+  function closeWhenLeft(d) {
+    const host = G.WaffleNavHost, options = dialogOptions.get(d);
+    if (options?.scope === "app" || waits.has(d) || !host?.on || !host.session) return;
+    const end = G.WaffleProjectSession.whenLeft(host, () => {
+      waits.delete(d);
+      if (!d.open) return;
+      const title = d.getAttribute("aria-label") || d.querySelector("h1,h2")?.textContent, before = host.lastInfo?.();
+      // Closing takes the focus out of a field, which would commit what was typed there.
+      const types = ["change", "blur", "focusout"], drop = event => event.stopImmediatePropagation();
+      for (const type of types) d.addEventListener(type, drop, true);
+      const active = docOf(d).activeElement;
+      if (d.contains(active)) active.blur();
+      d.close();
+      for (const type of types) d.removeEventListener(type, drop, true);
+      // An action still running reports its own result. The switch reports itself first, and both stay.
+      if (options?.actions?.getAttribute("aria-busy") === "true") return;
+      setTimeout(() => {
+        const said = host.lastInfo?.();
+        host.info?.((said && said !== before ? said + " " : "") + t("shell.dialog_left", {title}));
+      });
+    });
+    waits.add(d);
+    d.addEventListener("close", function closed() {
+      if (d.open) return;
+      d.removeEventListener("close", closed);
+      end();
+      waits.delete(d);
+    });
+  }
   function adoptDialog(d, {title = d.querySelector("h2"), body, actions = footerOf(d), sheet, modeless, formOwner, initialFocus,
-    order = "standard", defaultAction = true} = {}) {
+    order = "standard", defaultAction = true, scope} = {}) {
     d.classList.add("ui-dialog");
     if (sheet) d.classList.add("ui-sheet");
     if (modeless) d.dataset.uiModeless = "";
@@ -147,7 +182,8 @@ globalThis.WaffleUI = (() => {
       event.preventDefault();
       primary.click();
     });
-    dialogOptions.set(d, {actions, initialFocus, defaultAction, formOwner});
+    dialogOptions.set(d, {actions, initialFocus, defaultAction, formOwner, scope});
+    closeWhenLeft(d);
     return d;
   }
 
@@ -163,6 +199,7 @@ globalThis.WaffleUI = (() => {
     const owner = docOf(d) || doc, stack = (modalStacks.get(owner) || []).filter(n => n.open && n.isConnected && !(closing && n === d));
     if (opened && d.open && d.isConnected && !stack.includes(d)) {
       stack.push(d);
+      closeWhenLeft(d);
       const closed = event => {
         if (event.type === "beforetoggle" && event.newState !== "closed") return;
         d.removeEventListener("beforetoggle", closed); d.removeEventListener("close", closed);
@@ -211,11 +248,11 @@ globalThis.WaffleUI = (() => {
   // lost: a failure, or the status it left when it kept the dialog open (resolved false), goes to the app's status
   // line (WaffleNavHost.info); a run that stops on the abort reports nothing. `value` is what `done` resolves for an
   // action (its label by default).
-  // scope:"project" closes the dialog (resolving null) when the project it was opened for is replaced or closed, or
-  // another of its drafts is opened (a draft switch keeps the project and document objects).
+  // The dialog closes, resolving null, when the project or draft it was opened on is left (closeWhenLeft above), unless
+  // it says scope:"app".
   function dialog({title, body = [], actions = [{label:"Close", role:"primary"}], status, footStart = [], initialFocus, className = "",
     label, onClose, sheet = false, size = sheet ? "small" : "medium", frame, badges = [], meta, headActions = [], close, tabs, toolbar,
-    labelWidth, height, form = false, modeless = false, scope = "app", doc: targetDoc = doc} = {}) {
+    labelWidth, height, form = false, modeless = false, scope, doc: targetDoc = doc} = {}) {
     const fail = why => { throw Error(`Dialog "${title}": ${why}.`); };
     const el = (tag, cls, text) => make(targetDoc, tag, cls, text);
     frame ??= tabs || toolbar || size === "large" || size === "workspace" || (body.length === 1 && body[0]?.matches?.(SPLIT)) ? "banded" : "plain";
@@ -483,9 +520,6 @@ globalThis.WaffleUI = (() => {
       return d;
     };
 
-    const host = scope === "project" && G.WaffleNavHost, project = host && G.WaffleProjectSession.command(host, {live: true});
-    const offProject = host && [host.on("replace", detail => { if ((!detail?.sameProject || !project.isCurrent()) && d.open) d.close(); }),
-      host.on("change", () => { if (!project.isCurrent() && d.open) d.close(); })];
     let settle;
     d.done = new Promise(resolve => {
       let settled = false;
@@ -493,7 +527,6 @@ globalThis.WaffleUI = (() => {
         if (settled) return;
         settled = true;
         running?.controller.abort();
-        if (offProject) for (const off of offProject) off();
         resolve(result);
         onClose?.(result);
       };
@@ -508,7 +541,7 @@ globalThis.WaffleUI = (() => {
     // The native open focuses a body start point and scrolls it into view, so a tall dialog does not scroll to
     // its first control first. An action is focused after opening: the action row is sticky and already in view.
     if (initialFocus && !footer.contains(initialFocus)) initialFocus.autofocus = true;
-    openDialog(d, {title:heading, modeless, formOwner:owner, body:banded ? [region] : parts, actions:footer, sheet:size === "small", onClose:settle});
+    openDialog(d, {title:heading, modeless, formOwner:owner, body:banded ? [region] : parts, actions:footer, sheet:size === "small", scope, onClose:settle});
     const opened = targetDoc.activeElement;
     if (!available(initialFocus)) initialFocus = inBody(opened) && available(opened) ? opened : startPoint();
     initialFocus.focus({preventScroll:true});
@@ -717,10 +750,10 @@ globalThis.WaffleUI = (() => {
     return G.WaffleUIKit?.adoptSearch(input) || box;
   }
 
-  function confirm(message, {title = "Confirm", confirmLabel = "Continue", cancelLabel = "Cancel", danger = false, doc: targetDoc = doc} = {}) {
+  function confirm(message, {title = "Confirm", confirmLabel = "Continue", cancelLabel = "Cancel", danger = false, scope, doc: targetDoc = doc} = {}) {
     if (!targetDoc?.body || typeof HTMLDialogElement === "undefined") return Promise.resolve(true);
     const p = targetDoc.createElement("p"); p.textContent = String(message);
-    return dialog({title, doc: targetDoc, body: [p], actions: [
+    return dialog({title, scope, doc: targetDoc, body: [p], actions: [
       {label: cancelLabel, value: false},
       {label: confirmLabel, variant: danger ? "danger" : "primary", primary: !danger, value: true},
     ]}).done.then(ok => ok === true);

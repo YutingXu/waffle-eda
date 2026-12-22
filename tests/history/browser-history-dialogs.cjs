@@ -308,8 +308,8 @@ async function mergeSwitch(page) {
     const h = WaffleNavHost;
     h.edit(() => { h.project().name = "Unsaved edit"; }, "Rename replacement", [{fields:["name"]}]);
   });
-  await confirm.click();
-  await dialog.getByText(/working design changed/).waitFor();
+  await confirm.waitFor({state:"detached"});
+  await dialog.waitFor({state:"detached"});
   assert.deepEqual(await page.evaluate(() => [WaffleNavHost.project().name, WaffleNavHost.isDirty()]), ["Unsaved edit", true]);
   await page.evaluate(() => WaffleNavHost.act("undo"));
   assert.equal(await page.evaluate(() => WaffleNavHost.project().name), "Replacement");

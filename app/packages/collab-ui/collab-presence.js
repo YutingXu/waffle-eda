@@ -391,7 +391,7 @@ globalThis.WaffleCollabPresence = (() => {
   // Every collaboration dialog is a builder dialog (docs/ui-library.md › Dialogs), captions on the 120 px column.
   // collab-dialog marks them: a field in one is no unfinished edit, and a restore check waits for no other dialog.
   // WaffleUIKit loads with this module (lazy.js).
-  const openDialog = options => G.WaffleShell.dialog({className: "collab-dialog", labelWidth: 120, ...options});
+  const openDialog = options => G.WaffleShell.dialog({className: "collab-dialog", labelWidth: 120, scope: "app", ...options});
   // A library button in a dialog's body; run is its onclick.
   const button = (label, run, variant = "secondary", size, title) => G.WaffleUI.nativeButton(label, run, null, title, {variant, size});
   const quiet = (label, run, title) => button(label, run, "quiet", "sm", title);

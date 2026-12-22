@@ -282,8 +282,8 @@ module.exports = async function libraryEditors(browser) {
     });
     assert.deepEqual(outcomes, [[1, 2], [0, 0]]);
 
-    // Saving a second project for Quit parks the first project's tabs. An
-    // earlier Save answer must not apply a detached draft to the second copy.
+    // Saving a second project for Quit parks the first project's tabs. A Save question asked before that
+    // closes, and the parked draft reaches neither copy.
     for (const kind of ["Symbol", "Footprint"]) {
       await page.evaluate(kind => {
         const h = WaffleNavHost, def = h.project().library.find(d => d.symbol && d.footprint);
@@ -297,7 +297,7 @@ module.exports = async function libraryEditors(browser) {
         pending.resume = WaffleDocViews.parkForClose();
         if (!await h.activateProject(h.sessions().find(s => s !== pending.owner).id)) throw Error("Could not activate the copy");
       });
-      await answer("Save");
+      await question.waitFor({state:"detached"});
       assert.deepEqual(await page.evaluate(async () => {
         const h = WaffleNavHost, {owner, tab, def, closing, resume} = pending;
         await closing;
@@ -307,7 +307,7 @@ module.exports = async function libraryEditors(browser) {
         const kept = tab.dialog.open && tab.dialog.isConnected && tab.dialog.unsaved();
         tab.dialog.close();
         return [untouched, kept];
-      }), [true, true], kind + " draft survives a stale Save answer");
+      }), [true, true], kind + " draft survives a stale Save question");
     }
     // Board drafts share the project and component IDs. Hidden edits belong
     // to the working revision, even when Undo would restore the other one.
