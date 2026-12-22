@@ -4,6 +4,7 @@
 // follow the board worker's other net-wide findings, in the connectivity's airwire order, and keep that order
 // across edits elsewhere. The pass runs for Un-Routed Net alone (Short-Circuit off online) and not at all with
 // both off. A Manual DRC shows its own un-routed findings once, and the edit after it the editor's.
+// A drag, and painting a pane, read no copper and publish nothing.
 // Run: node tests/checks/browser-drc-unrouted.js
 const assert = require("node:assert/strict");
 const {pathToFileURL} = require("node:url");
@@ -99,6 +100,7 @@ async function run(browser) {
     assert.deepEqual([...r.unrouted].sort(), [...await batchUnrouted()].sort(), "and its un-routed findings once");
     await refillWindow(page);
     await lateArrivals(page);
+    await quietBoard(page);
     assert.deepEqual(errors, []);
     console.log("PASS online Un-Routed Net from the editor's connectivity: after the other net-wide findings, in order across edits");
   } finally { await page.close(); }
@@ -166,7 +168,9 @@ async function refillWindow(page) {
 // moduleLoaded()). Each time the board's shorts and un-routed nets follow at once, without an edit: the copper
 // the editor's connectivity reads is part of what the pass was due on. Two GND vias joined by a pour; while the
 // verdict is not current the connectivity drops the join ("Net GND between Via and Via"), and once it is current
-// again the finding goes.
+// again the finding goes. The same with the board in an inactive pane, a schematic in the active one: a module
+// that loads paints only the active pane, and a folder project's member read in the background paints none. A
+// member that is ready during a drag is followed once the drag is cancelled.
 async function lateArrivals(page) {
   await page.evaluate(async () => {
     await WaffleLazy.need(["WafflePolygonPour", "WaffleDRC", "WaffleDesignQuery", "WaffleDesignQueryRecord"]);
@@ -175,7 +179,7 @@ async function lateArrivals(page) {
     const board = {...Waffle.sheet("pcb", "Late board"), id: "late-board", outline: [[0, 0], [50, 0], [50, 40], [0, 40]],
       items: [P.make([[1, 1], [30, 1], [30, 30], [1, 30]], {id: "fill", net: "GND", layer: "Top", removeDeadCopper: false}), via("a", 7, 7, "GND"), via("b", 20, 20, "GND"),
         via("c", 40, 35, "SIG"), via("d", 45, 35, "SIG"), {id: "t1", kind: "track", layer: "Top", net: "SIG", width: .2, points: [[40, 35], [45, 35]]}]};
-    p.documents = [board];
+    p.documents = [board, {...Waffle.sheet("schematic", "Late sheet"), id: "late-sheet"}];
     WaffleDRCView.setEnabled(false);
     await h.replaceProject(p, {force: true, dirty: false});
     const b = h.doc(), rules = R.create();
@@ -186,9 +190,9 @@ async function lateArrivals(page) {
   });
   const settle = () => page.waitForFunction(() => WaffleDRCView.status() === null && WaffleChecks.meta("late-board", "drc")?.pending === false && !WafflePolygonPour.live?.busy);
   const unrouted = () => page.evaluate(() => WaffleChecks.violations({doc: "late-board", source: "drc-net"}).map(v => v.raw).filter(v => v.type === "unrouted").map(v => v.title));
-  const fresh = () => page.evaluate(() => { const h = WaffleNavHost, b = h.doc();
+  const fresh = () => page.evaluate(() => { const h = WaffleNavHost, b = h.docById("late-board");
     return WaffleDRC.batch(b, h.defs(), WaffleRules.stored(b, h.project()), {project: h.project(), types: ["unrouted"]}).violations.map(v => v.title); });
-  const edit = width => page.evaluate(width => { const h = WaffleNavHost; h.edit(() => { h.doc().items.find(i => i.id === "t1").width = width; }); }, width);
+  const edit = width => page.evaluate(width => { const h = WaffleNavHost; h.edit(() => { h.docById("late-board").items.find(i => i.id === "t1").width = width; }); }, width);
   const until = async (want, what) => {
     for (let k = 0; k < 100 && JSON.stringify(await unrouted()) !== JSON.stringify(want); k++) await page.waitForTimeout(100);
     assert.deepEqual(await unrouted(), want, what);
@@ -210,17 +214,118 @@ async function lateArrivals(page) {
       const P = WafflePolygonPour, inspect = P.inspectCopper;
       globalThis.WafflePolygonPour = Object.freeze({...P, inspectCopper: (...a) => ({...inspect(...a), state: "pending", regions: []}), contactRegions: () => []});
       window.lateRestore = () => { globalThis.WafflePolygonPour = P; WaffleNavHost.moduleLoaded(); };
+    }],
+    ["a member read in the background, with nothing painted", () => {
+      const h = WaffleNavHost, P = WafflePolygonPour, inspect = P.inspectCopper, folder = h.folderProject, listeners = [];
+      let ready = false;
+      globalThis.WafflePolygonPour = Object.freeze({...P, inspectCopper: (...a) => ready ? inspect(...a) : {...inspect(...a), state: "pending", regions: []},
+        contactRegions: (...a) => ready ? P.contactRegions(...a) : []});
+      const fake = {standalone: true, on(f) { listeners.push(f); return () => {}; }};
+      h.folderProject = () => fake;
+      window.lateRestore = () => { ready = true; for (const f of listeners) f("loaded", {purpose: "idle"}); h.folderProject = folder; };
     }]];
-  for (const [n, [what, take]] of cases.entries()) {
-    await page.evaluate(take);
-    await edit(n % 2 ? .2 : .25);
-    await until(["Net GND between Via and Via"], what + ": until then, the join is not read");
-    await page.evaluate(() => window.lateRestore());
+  const run = async where => {
+    for (const [n, [what, take]] of cases.entries()) {
+      const name = what + where;
+      await page.evaluate(take);
+      await edit(n % 2 ? .2 : .25);
+      await until(["Net GND between Via and Via"], name + ": until then, the join is not read");
+      await page.waitForTimeout(800); // the edit's last paints are over: none of them brings the finding up to date
+      await page.evaluate(() => window.lateRestore());
+      await settle();
+      await until([], name + ": with no edit, the board's un-routed nets follow the copper read now");
+      assert.deepEqual(await fresh(), [], name + ": a fresh full check finds none");
+    }
+  };
+  await run("");
+  const [what, take] = cases.at(-1), at = p => page.evaluate(([x, y]) => { const pane = WaffleNavHost.panes()[0], r = pane.canvas.getBoundingClientRect(), s = pane.view.worldToScreen([x, y]); return [r.left + s[0], r.top + s[1]]; }, p);
+  await page.evaluate(take);
+  await edit(.3);
+  await until(["Net GND between Via and Via"], what + ", during a drag: until then, the join is not read");
+  await page.mouse.move(...await at([40, 35])); await page.mouse.down(); await page.mouse.move(...await at([40, 30]), {steps: 8});
+  assert.ok(await page.evaluate(() => !!WaffleNavHost.drag()?.before), "a via is being dragged");
+  await page.evaluate(() => window.lateRestore());
+  await page.waitForTimeout(300);
+  assert.deepEqual(await unrouted(), ["Net GND between Via and Via"], "nothing changes during the drag");
+  await page.keyboard.press("Escape"); await page.mouse.up();
+  await until([], what + ", during a drag: followed once it is cancelled");
+  await split(page, "late-sheet");
+  await settle();
+  await run(" (the board in an inactive pane)");
+  await page.evaluate(() => WaffleNavHost.act("close-split"));
+  console.log("late arrivals: the rule query module, the pour engine, a folder project's members, painted or not: each followed with no edit, in the active pane and an inactive one");
+}
+
+// A second pane beside the board's, with this document active in it.
+async function split(page, id) {
+  await page.evaluate(id => { WaffleNavHost.act("split-right"); WaffleNavHost.selectDocument(id); }, id);
+  await page.waitForFunction(id => { const panes = WaffleNavHost.panes(); return panes.length === 2 && panes.find(p => p.active)?.docId === id; }, id);
+}
+
+// A frame reads no copper, and neither does a pointer that drags: reading it can sign the whole board. While a via
+// of another net is dragged into the pour that joins two GND vias, the board's findings stay those of the board
+// as last recorded (the pour, read against the moving via, is not current and would join nothing): no net-wide
+// publication until the drop, or at all when the drag is cancelled. Painting the board in an inactive pane reads
+// none either.
+async function quietBoard(page) {
+  await page.evaluate(async () => {
+    const h = WaffleNavHost, P = WafflePolygonPour, p = Waffle.project("Quiet board", []);
+    const via = (id, x, y, net) => ({id, kind: "via", layer: "Multi", net, x, y, diameter: .8, drill: .3});
+    p.documents = [{...Waffle.sheet("pcb", "Quiet board"), id: "quiet-board", outline: [[0, 0], [50, 0], [50, 40], [0, 40]],
+      items: [P.make([[1, 1], [30, 1], [30, 30], [1, 30]], {id: "fill", net: "GND", layer: "Top", removeDeadCopper: false}), via("a", 7, 7, "GND"), via("b", 20, 20, "GND"), via("s", 40, 15, "SIG")]},
+      {...Waffle.sheet("schematic", "Quiet sheet"), id: "quiet-sheet"}];
+    WaffleDRCView.setEnabled(false);
+    await h.replaceProject(p, {force: true, dirty: false});
+    h.edit(() => P.apply(h.doc(), h.defs(), {project: h.project()}));
+    // The design rule view's reads of the copper (not the check of a paused drag's own items), and its net-wide
+    // publications of this board.
+    window.quiet = {reads: 0, published: []};
+    const K = WaffleChecks;
+    globalThis.WafflePolygonPour = Object.freeze({...P, inspectCopper(...a) { const by = new Error().stack; if (/drc-view/.test(by) && !/previewDrag/.test(by)) quiet.reads++; return P.inspectCopper(...a); }});
+    globalThis.WaffleChecks = Object.freeze({...K, publish(scope, source, raw, ...rest) {
+      if (scope === "quiet-board" && source === "drc-net") quiet.published.push((raw || []).filter(v => v.type === "unrouted").length);
+      return K.publish(scope, source, raw, ...rest);
+    }});
+    window.quietRestore = () => { globalThis.WafflePolygonPour = P; globalThis.WaffleChecks = K; };
+    WaffleDRCView.setEnabled(true);
+  });
+  const settle = async () => {
+    for (let k = 0; k < 2; k++) {
+      await page.waitForFunction(() => WaffleDRCView.status() === null && !WafflePolygonPour.live?.busy && WaffleChecks.meta("quiet-board", "drc")?.pending === false);
+      await page.waitForTimeout(400);
+    }
+  };
+  const take = () => page.evaluate(() => { const was = {reads: quiet.reads, published: quiet.published}; quiet.reads = 0; quiet.published = []; return was; });
+  const findings = () => page.evaluate(() => { const h = WaffleNavHost, b = h.docById("quiet-board"), key = v => v.title + "|" + v.id + "|" + v.otherId; return {
+    published: WaffleChecks.violations({doc: "quiet-board", source: "drc-net"}).map(v => v.raw).filter(v => v.type === "unrouted").map(key),
+    fresh: WaffleDRC.batch(b, h.defs(), WaffleRules.stored(b, h.project()) || WaffleRules.defaults(), {project: h.project(), types: ["unrouted"]}).violations.map(key)}; });
+  const at = (x, y) => page.evaluate(([x, y]) => { const p = WaffleNavHost.panes().find(p => p.docId === "quiet-board"), r = p.canvas.getBoundingClientRect(), s = p.view.worldToScreen([x, y]); return [r.left + s[0], r.top + s[1]]; }, [x, y]);
+  const frame = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => done())));
+  await settle();
+  assert.deepEqual(await findings(), {published: [], fresh: []}, "the pour joins the vias");
+  for (const end of ["Escape", "drop"]) {
+    const from = await at(40, 15), to = await at(13.5, 13.5);
+    await page.mouse.move(...from); await page.mouse.down(); await take();
+    for (let k = 1; k <= 40; k++) { await page.mouse.move(from[0] + (to[0] - from[0]) * k / 40, from[1] + (to[1] - from[1]) * k / 40); await frame(); }
+    await page.waitForTimeout(800);
+    assert.ok(await page.evaluate(() => { const v = WaffleNavHost.doc().items.find(i => i.id === "s"); return !!WaffleNavHost.drag()?.before && v.x < 20; }), "the via is being dragged");
+    assert.deepEqual(await take(), {reads: 0, published: []}, "while the via is dragged (" + end + ")");
+    if (end === "Escape") await page.keyboard.press("Escape");
+    await page.mouse.up();
     await settle();
-    await until([], what + ": with no edit, the board's un-routed nets follow the copper read now");
-    assert.deepEqual(await fresh(), [], what + ": a fresh full check finds none");
+    const after = await take(), now = await findings();
+    if (end === "Escape") assert.deepEqual(after.published.filter(n => n), [], "nothing un-routed after a cancelled drag");
+    assert.deepEqual(now.published, now.fresh, "after the " + end + " the findings are a fresh full check's");
   }
-  console.log("late arrivals: the rule query module, the pour engine, a folder project's members: each followed with no edit");
+  await split(page, "quiet-sheet");
+  await settle(); await take();
+  const [x, y] = await at(25, 20);
+  await page.mouse.move(x, y);
+  for (let k = 0; k < 20; k++) { await page.mouse.wheel(0, k % 2 ? 40 : -40); await frame(); }
+  for (let k = 0; k < 20; k++) { await page.evaluate(() => WaffleNavHost.invalidateDocument("quiet-board")); await frame(); await frame(); }
+  assert.deepEqual(await take(), {reads: 0, published: []}, "painting the board in an inactive pane");
+  await page.evaluate(() => { quietRestore(); WaffleNavHost.act("close-split"); });
+  console.log("quiet board: no copper read and nothing published while a via is dragged, nor by painting an inactive pane");
 }
 
 module.exports = run;
