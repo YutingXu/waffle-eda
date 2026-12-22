@@ -2115,7 +2115,18 @@ globalThis.Waffle = (() => {
       if (requested === null || requested === "") return null;
       return requireVariant(project, requested, find(project, requested));
     }
-    return Object.freeze({LIMIT, sameName, checkEntry, validate, list, byName, named, find, current});
+    // variants.js makes the resolved design an output reads. Without it an output of a variant refuses:
+    // the base design is a different product.
+    function outputVariant(project, requested) {
+      const v = current(project, requested);
+      if (v && !globalThis.WaffleVariants) throw Error("Load assembly variants before generating this output.");
+      return v;
+    }
+    function forOutput(project, requested) {
+      outputVariant(project, requested);
+      return globalThis.WaffleVariants?.forOutput(project, requested) ?? project;
+    }
+    return Object.freeze({LIMIT, sameName, checkEntry, validate, list, byName, named, find, current, outputVariant, forOutput});
   })();
   const notebookKinds = new Set(["richtext", "math", "calculation", "widget", "imageMarkup",
     "notesLayer", "sticky", "callout", "reviewItem", "inkStroke"]);

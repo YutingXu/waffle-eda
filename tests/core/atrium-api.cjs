@@ -402,6 +402,7 @@ require("../support/async-suite.cjs")(async()=>{
         globalThis.WaffleQueryFilter ??= filter;
       }};
       assert.ok(api.bom().rows.length);
+      assert.equal(WaffleBOM.prepare(p, {}), undefined, "a report without a query needs nothing more");
       assert.deepEqual(asked, []);
       assert.equal((await api.bom({view:"One resistor"})).lineCount, 1);
       assert.deepEqual(asked, ["WaffleQueryFilter"]);

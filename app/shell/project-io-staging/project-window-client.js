@@ -8,6 +8,8 @@ globalThis.WaffleProjectWindowClient = (() => {
   let writerEpoch, requestedView, refreshing = false, refreshRequests = 0, installed = false;
   const auxiliaries = new Map();
   const pendingEdits = new Set();
+  // Edits the writer has made that the view does not hold yet (submit).
+  const arriving = new Set();
   let auxiliarySnapshot;
   let operations = Promise.resolve();
   // What the Windows list shows (butter-windows-ui.js): the writer, recovery, the local store and
@@ -164,6 +166,7 @@ globalThis.WaffleProjectWindowClient = (() => {
         if (accepted === false || !current()) return false;
         viewed = Object.assign(request, {revision:packet.revision, epoch:packet.epoch});
         if (packet.auxiliary) auxiliarySnapshot = packet.auxiliary;
+        for (const arrived of arriving) arrived();
         if (view) editor.applyViewState?.({...view, ...presence});
         if (status.recovery?.state === "reattaching") setStatus({writer:"ready", recovery:{state:"reattached"}});
         G.WaffleStartPage?.close?.();
@@ -298,13 +301,24 @@ globalThis.WaffleProjectWindowClient = (() => {
     });
   }
 
+  // Settles once the view holds the edit, with whether it is all that changed there ({alone}); false when there was
+  // nothing to send. A recovered writer counts its revisions anew, so what else changed is unknown.
   function submit(before, after, label) {
     const revision = viewed?.revision, document = viewed?.tab, epoch = viewed?.epoch, original = copy(before);
     return submitEdit(async () => {
       const P = await G.WaffleLazy.need("WaffleProposal"), ops = P.diff(original, after);
       if (!ops.length) return false;
       return send("edit", {document, revision, epoch, id:G.crypto.randomUUID(), label, ops});
-    });
+    }).then(receipt => receipt && new Promise(resolve => {
+      const arrived = () => {
+        const same = viewed?.epoch === epoch;
+        if (!viewed?.epoch || same && viewed.revision < receipt.revision) return;
+        arriving.delete(arrived);
+        resolve({alone:same && viewed.revision === receipt.revision});
+      };
+      arriving.add(arrived);
+      arrived();
+    }));
   }
 
   function probeHere(target, keyboard) {
@@ -337,10 +351,11 @@ globalThis.WaffleProjectWindowClient = (() => {
     if (session !== host().folderProject()) throw Error("The project writer is unavailable.");
   }
 
+  // The authored revision that holds the edit, read before anything else can edit.
   async function applyGuarded(session, data, replay) {
     const editor = host(), P = await G.WaffleLazy.need("WaffleProposal");
     await session.requireClosure({purpose:"project"});
-    await editor.afterWorkspaceGesture(() => {
+    return editor.afterWorkspaceGesture(() => {
       checkWriter(session);
       if (!replay && editor.authoredRevision() !== data.revision)
         throw Object.assign(Error("The project changed before the detached edit was applied."), {unchanged:true});
@@ -359,19 +374,20 @@ globalThis.WaffleProjectWindowClient = (() => {
         const original = inverse(data.ops);
         if (!recoveredStructure(P,project,data.ops)) throw error;
         if (original.length) P.inspect({...proposal, ops:original}, project, undefined, 0, replayed);
-        return;
+        return editor.authoredRevision();
       }
       const accepted = P.applyChecked(project, proposal, {...replayed, validate:p => G.Waffle.validate(p, {normalize:false}),
         edit:(change, _, touched, scope) => editor.edit(G.Waffle.locks.declared("checked", change), typeof data.label === "string" ? data.label.slice(0,120) : "Edit in another window", touched, scope)});
       if (!accepted) throw Error("The project writer declined this edit.");
+      return editor.authoredRevision();
     });
   }
 
   async function finishEdit(session, data, replay = false) {
-    await applyGuarded(session, data, replay);
+    const revision = await applyGuarded(session, data, replay);
     await session.flushDrafts({required:true});
     checkWriter(session);
-    const editor = host(), receipt = {id:data.id, revision:editor.authoredRevision(), dirty:editor.isDirty()};
+    const editor = host(), receipt = {id:data.id, revision, dirty:editor.isDirty()};
     await session.setView({workspacePending:null, workspaceEditReceipt:receipt}, {strict:true});
     return receipt;
   }

@@ -177,6 +177,18 @@ async function testToolLiveDesign(browser) {
     await place.click();
     await surface("via-fence").waitFor({state: "detached"});
     assert.deepEqual(await vias(), {a: viasBefore.a, b: viasBefore.b + plannedB}, "after a switch to another board, Place adds the fence to that board");
+    // Once the project it was opened for is no longer in front, the tool closes instead of reading the board that is.
+    const seen = await page.evaluate(async id => {
+      const H = WaffleNavHost, command = WaffleProjectSession.command(H, {live: true}), previews = [];
+      let front = true;
+      await WaffleViaFenceUI.open({...command, isCurrent: () => front, revision: H.revision, selection: () => [], select() {}, preview: p => previews.push(p)}, {mode: "edge"});
+      const open = () => !!document.querySelector('[data-tool-surface="via-fence"]'), opened = open();
+      previews.length = 0;
+      front = false;
+      H.selectDocument(id);
+      return {opened, open: open(), planned: previews.some(Boolean)};
+    }, boardId);
+    assert.deepEqual(seen, {opened: true, open: false, planned: false});
     await page.evaluate(id => { const H = WaffleNavHost; H.selectDocument(id); H.edit(() => { const p = H.project(); p.documents.splice(p.documents.findIndex(d => d.id === "board-b"), 1); }); }, boardId);
     await frames(4);
 

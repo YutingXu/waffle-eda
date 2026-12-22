@@ -308,7 +308,7 @@ globalThis.WaffleFabOutputs = (() => {
   // ignoring case, as Altium plots it. Names without a parameter are plotted as written.
   const specialText=A.projectText;
   function boardFor(project, requested, options) {
-    const source = globalThis.WaffleVariants?.forOutput(project, options?.variant) || project;
+    const source = A.variants.forOutput(project, options?.variant);
     const doc = typeof requested === "string" ? A.findDocument(source, requested, "pcb") :
       source === project ? requested : source.documents.find(d => d.id === requested?.id);
     if (doc?.kind !== "pcb") throw Error("Choose a PCB layout to generate fabrication outputs.");

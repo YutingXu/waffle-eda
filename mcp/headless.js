@@ -615,9 +615,7 @@ globalThis.WaffleHeadless = (() => {
   // a.variant: id or name of an assembly variant; null or "" for the base design; omitted for the
   // project's active variant. Returns the resolved copy the outputs read.
   function variantOf(p, a) {
-    const V = globalThis.WaffleVariants;
-    if (!V) { if (a.variant != null && a.variant !== "") fail("Assembly variants are not available in this build (variants.js)."); return p; }
-    try { return V.forOutput(p, a.variant); } catch (e) { fail(e.message); }
+    try { return Waffle.variants.forOutput(p, a.variant); } catch (e) { fail(e.message); }
   }
   const variantName = p => p.variantApplied?.name ?? Waffle.variants.current(p)?.name ?? null;
 
@@ -626,7 +624,7 @@ globalThis.WaffleHeadless = (() => {
     const B = need("WaffleBOM", "packages/bom/bom.js"), base = project();
     const settings = B.viewSettings(base, {view: a.view, variant: a.variant});
     const p = variantOf(base, settings);
-    const collected = B.collect(p, {source: a.source ?? settings.source, board: boardId(p, a)});
+    const collected = B.collect(p, {source: a.source ?? settings.source, board: boardId(p, a), forBoard: a.board != null});
     if (a.columns) settings.columns = a.columns;
     if (a.group_by) settings.groupBy = a.group_by;
     if (a.sort) settings.sort = {key: a.sort.key, dir: a.sort.descending ? -1 : 1};

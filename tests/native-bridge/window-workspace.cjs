@@ -128,10 +128,25 @@ require("../support/async-suite.cjs")(async () => {
   const mirrorHost = WaffleHost.workspaceWindow;
   const lazy = globalThis.WaffleLazy;
   globalThis.WaffleLazy = {need:async () => ({diff:()=>[{}]})};
-  WaffleHost.workspaceWindow = async request => { submitted = request.value.data; };
-  await client.submit({}, {}, "Edit the displayed snapshot");
-  globalThis.WaffleLazy = lazy;
+  WaffleHost.workspaceWindow = async request => { submitted = request.value.data; return {revision:3}; };
+  assert.deepEqual(await client.submit({}, {}, "Edit the displayed snapshot"),{alone:true},"the view holds the edit already");
   assert.deepEqual([submitted.document,submitted.epoch,submitted.revision],[schematic,"recovered writer",3]);
+  // An edit settles with the refresh that holds it, and says whether another edit came with it.
+  WaffleNavHost.replaceProject = async view => { shown = view.name; };
+  epoch = "recovered writer";
+  for (const [made, settled, alone] of [[5,5,true],[6,8,false]]) {
+    WaffleHost.workspaceWindow = async request => request.operation === "command" ? {revision:made} : mirrorHost(request);
+    let view = null;
+    const sent = client.submit({}, {}, "Edit").then(value => { view = value; });
+    revision = made-1;
+    await client.receive({type:"change",revision});
+    assert.equal(view,null,"a refresh from before the edit does not settle it");
+    revision = settled;
+    await client.receive({type:"change",revision});
+    await sent;
+    assert.deepEqual(view,{alone});
+  }
+  globalThis.WaffleLazy = lazy;
 
   // Refusing or failing a switch must not redirect the next refresh to the rejected tab.
   WaffleHost.workspaceWindow = mirrorHost;
@@ -192,6 +207,24 @@ require("../support/async-suite.cjs")(async () => {
   assert.deepEqual(broadcasts, [], "a project shown in the writer is not published to its windows");
   for (const f of heard.edit || []) f({});
   assert.deepEqual(broadcasts, ["change"], "the writer's edit is");
+  // The receipt of a detached window's edit names the revision that edit made, not a later one: the user can edit in
+  // this window while the edit is written to the recovery store.
+  let authored = 7;
+  WaffleNavHost.authoredRevision = () => authored;
+  WaffleNavHost.project = () => ({id:project,name:"Project",documents:[]});
+  WaffleNavHost.isDirty = () => true;
+  WaffleNavHost.edit = () => { authored++; return true; };
+  WaffleNavHost.afterWorkspaceGesture = action => action();
+  session.requireClosure = async () => {};
+  session.flushDrafts = async () => { authored++; };
+  session.workspaceDocuments = async () => [{id:schematic}];
+  const epochOf = (await WaffleProjectWindowClient.serve({operation:"snapshot",from:secondary,value:{document:schematic}})).epoch;
+  globalThis.WaffleLazy = {need:async () => ({inspect(){}, applyChecked:(p, proposal, {edit}) => edit(() => {}) ? 1 : 0})};
+  globalThis.Waffle = {locks:{declared:(kind, change) => change}};
+  const receipt = await WaffleProjectWindowClient.serve({from:secondary,value:{kind:"edit",
+    data:{id:uuid(50),document:schematic,epoch:epochOf,revision:7,label:"Edit",ops:[{op:"set",target:"library"}]}}});
+  assert.deepEqual([receipt.revision,authored],[8,9]);
+  globalThis.WaffleLazy = lazy;
   // A command from a detached window must not launch its tool in a different project.
   const actions = [];
   let current = session;

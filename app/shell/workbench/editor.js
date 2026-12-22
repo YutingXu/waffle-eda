@@ -1242,7 +1242,8 @@
     project=UNDO?UNDO.reject(before):revive(before);refreshDefs();invalidateViews(doc());refresh();sayLocked(broken);return true;
   }
   const sayReadOnly=()=>info("This Waffle document is read-only.");
-  // A second window's last edit: settles once the refresh that holds it shows, or false when it was refused.
+  // A second window's last edit: settles once the refresh that holds it shows (ProjectWindowClient.submit), or false
+  // when it was refused.
   let submitted=null;
   function applyEdit(fn,label,touched,amending,scope){
     const mirror=mirrorWorkspace();
@@ -1253,8 +1254,8 @@
       finally{project=UNDO?.reject(state)??revive(state);current=state.current;refreshDefs();refresh();}
       if(refused){info(refused.message);return false;}
       if(broken.length){sayLocked(broken);return false;}
-      const shown=new Promise(resolve=>{const off=navHost.on("replace",()=>{off();resolve(true);});});
-      submitted=mirror.submit(project,after,label).then(sent=>sent!==false&&shown,e=>{info(e.message);return false;});return true;
+      submitted=mirror.submit(project,after,label).catch(e=>{info(e.message);return false;});
+      return scope?{shown:submitted}:true;
     }
     const targets=scope?.documents?.length?scope.documents:[current];
     if(folder()&&targets.some(id=>!folder().canEdit(id))){sayReadOnly();return false;}
@@ -3989,7 +3990,7 @@
   startWorkbench();
   extensionHost=({
     project:navHost.project,documentId:navHost.currentId,defs:navHost.defs,revision:navHost.revision,selection:navHost.selection,
-    documentRefs:navHost.documentRefs,folderProject:folder,capture:o=>PS.capture(navHost,o),
+    documentRefs:navHost.documentRefs,folderProject:folder,projectEpoch:navHost.projectEpoch,capture:o=>PS.capture(navHost,o),
     select:ids=>{const have=new Set(doc().items.map(i=>i.id));assignSelection(ids.filter(id=>have.has(id)));inspect();syncTools();draw();},
     edit,amend,editInProgress:()=>!!(drag||pan),afterWorkspaceGesture,info,units:unit,activate:id=>selectDocument(id),
     locate:locateDocumentItem,
