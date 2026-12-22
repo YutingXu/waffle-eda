@@ -698,7 +698,7 @@
     // about, it does not happen. Otherwise it is announced as an Open is: a "replace" that is not sameProject, once
     // the project is restored.
     const next=tree||n&&source[source.length-Math.min(Math.abs(n),source.length)],other=!!next&&next.projectEpoch!==activeEntry.projectEpoch;
-    const leavesDraft=next&&!WaffleRevisionRecord.sameDraft(next.draft,project);
+    const leavesDraft=next&&!WaffleRevisionRecord.returnsToDraft(next.draft,project);
     if((other||leavesDraft)&&globalThis.WaffleLeaveProject.unsaved(navHost,{settled:true})){info(globalThis.WaffleI18n.text("Kept the current project.","start"));return;}
     const branch=tree&&!other?{sameProject:true,reason:"branch"}:null;
     if(branch)navEmit("replace",branch);/* a private branch of this project */

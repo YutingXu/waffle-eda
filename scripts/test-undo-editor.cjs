@@ -134,7 +134,7 @@ const {chromium}=require("playwright-core");
       assert.equal(await startDrag([x,y],[x+4,y+4]),"move");
       if(flip)await act("flip-side");if(cancel)await page.keyboard.press("Escape");await page.mouse.up();
     }
-    // Escape clears selection and must restore the same board, connected copper and persistent router flags.
+    // Escape keeps the selection and must restore the same board, connected copper and persistent router flags.
     const flags=world=>world.evaluate(w=>[w.n,w.pn,Array.from(w.dead.slice(0,w.nPersist))]);
     for (const ids of [["br"],["br","br2"]]) for (const flip of [false,true]) {
       await select(ids);
@@ -143,7 +143,7 @@ const {chromium}=require("playwright-core");
       }), previous=await flags(world);
       await boardDrag(flip,true);
       assert.ok(await snapshot()===before,"cancelling restored the board and copper");
-      assert.deepEqual(await page.evaluate(()=>WaffleNavHost.selection()),[]);
+      assert.deepEqual(await page.evaluate(()=>WaffleNavHost.selection()),ids);
       assert.deepEqual(await flags(world),previous);await world.dispose();
     }
     await select(["br"]);await step("board flip during drag",()=>boardDrag(true,false));

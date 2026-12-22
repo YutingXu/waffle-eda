@@ -61,9 +61,11 @@ require("../support/async-suite.cjs")(async () => {
       const held = PS.holdDraft(host), command = PS.command(host);
       return {host, current: () => { const same = !!held(); assert.equal(command.isCurrent(), same, "an editor and a command agree"); return same; }};
     };
-    const p = example(), {host, current} = open(p);
+    const p = example(), {host, current} = open(p), untracked = WaffleRevisionRecord.draftState(p);
     const first = RV.start(p, {date}), tracked = PS.holdDraft(host);
     assert.ok(current(), "starting revisions opens no other draft");
+    assert.deepEqual([untracked, WaffleRevisionRecord.draftState(p)].map(s => WaffleRevisionRecord.returnsToDraft(s, p)), [false, true],
+      "the design from before the first draft is not that draft's");
     RV.newFrom(p, null, {date});
     assert.ok(!current() && !tracked(), "a second draft is another one");
     RV.switchTo(p, first.id, {date});

@@ -352,7 +352,9 @@ globalThis.WaffleHistoryEdits = (() => {
   function reviewedRestore(host,undo,request){
     const live=globalThis.WaffleCollabLive;
     if(live?.active())live.flush?.();
-    const capture=()=>request.keep&&{history:host.undoSteps().history.slice(),here:undo.mark(request.project,request.mark)};
+    // The kept line is a state of the open project and draft, as the editor's own steps are: a later switch to it asks.
+    const capture=()=>request.keep&&{history:host.undoSteps().history.slice(),here:undo.mark(request.project,
+      {...request.mark,projectEpoch:host.projectEpoch?.(),draft:globalThis.WaffleRevisionRecord.draftState(request.project)})};
     const prior=request.markFirst?capture():null;
     const later=undo.sinceReview(request.baseline);
     if(request.stale?.()||!later||!undo.viewState(request.read))return {cancelled:true};
