@@ -1,11 +1,13 @@
 "use strict";
 // Work belongs to the project and draft it was opened on. Every action of the command inventory (docs/headless-parity.json)
 // and every context-menu entry with a job of its own runs on a board and on a sheet. When a dialog or a tool opens, text
-// is typed into its first field and another draft of the project is opened; the same again with another project. The
-// design that comes to the front stays what it was, whatever closes then and whatever is typed and pressed in what stays
-// open. A dialog that closes says so in the status line. (A dialog may also hold the switch.)
+// is typed into its first field and another draft of the project is opened; the same with another project; and the same
+// with another draft while the dialog's primary action still runs.
+// What opened closes. Only a dialog marked as not about the open project stays. A dialog that closes says so in the
+// status line. The design that comes to the front stays what it was, whatever still runs and whatever is typed and
+// pressed in what stays open. (A dialog may also hold the switch.)
 // browser-drafts-switch.cjs has the same for a draft that another window opens.
-// It takes two minutes: once per merge wave. ROWS=1 prints each row.
+// It takes about three minutes: once per merge wave. ROWS=1 prints each row.
 // Run: node tests/project/browser-work-scope.cjs [pattern of action names]
 const assert = require("node:assert/strict"), path = require("node:path"), {pathToFileURL} = require("node:url");
 const {chromium} = require("../support/playwright.cjs");
@@ -45,6 +47,7 @@ async function open(browser) {
     const drafts = [RV.working(h.project()).id];
     h.edit(() => RV.newFrom(h.project()), "New revision", h.touchedAll);
     drafts.push(RV.working(h.project()).id);
+    const isOpen = s => s.tool ? !!WaffleToolSurface.get(s.tool) : s.d.open;
     const place = () => h.activeProjectId() + " " + RV.working(h.project())?.id;
     const parked = () => drafts.find(id => id !== RV.working(h.project()).id), swap = () => WaffleRevisionsUI.switchDraft({}, parked());
     // A design as a save would write it.
@@ -67,11 +70,13 @@ async function open(browser) {
     // Goes to the other project or draft. False when something holds the switch: a question, or a refusal.
     const leave = async route => {
       const from = place(), before = new Set(document.querySelectorAll("dialog[open]"));
-      let done = false; Promise.resolve(route === "draft" ? swap() : h.activateProject(otherId)).catch(() => {}).then(() => { done = true; });
+      let done = false; Promise.resolve(route === "project" ? h.activateProject(otherId) : swap()).catch(() => {}).then(() => { done = true; });
       const asked = () => [...document.querySelectorAll("dialog[open]")].some(d => !before.has(d));
       for (let i = 0; i < 100 && !done && !asked(); i++) await wait(10);
       return place() !== from;
     };
+    const lines = [], info = h.info;
+    h.info = (...args) => { lines.push(String(args[0])); return info(...args); };
     globalThis.scopeTest = {
       entries(kind) {
         const doc = h.project().documents.find(d => d.kind === kind), out = [];
@@ -91,21 +96,37 @@ async function open(browser) {
         const item = entry && doc.items.findLast(i => i.kind === entry), chosen = item ? [item.id] : doc.items.filter(i => i.kind === "part").slice(0, 3).map(i => i.id);
         h.select(chosen, chosen[0]);
         const before = new Set(surfaces().map(s => s.d)), opened = () => surfaces().filter(s => !before.has(s.d));
+        const closeAll = () => { for (const s of opened().reverse()) s.tool ? WaffleToolSurface.get(s.tool)?.close() : s.d.close(); };
         if (item) this.menu(doc, item).find(b => b.textContent === action).click();
         else Promise.resolve(h.act(action)).catch(() => {});
-        for (let i = 0; i < 40 && !opened().length && (i < 8 || /^Loading/.test(status.textContent)); i++) await wait(15);
+        for (let i = 0; i < 40 && !opened().length && (item || i < 8 || /^Loading/.test(status.textContent)); i++) await wait(15);
         if (!opened().length) return null;
         await wait(40);
-        const all = opened(), names = all.map(s => s.name), faults = [];
-        if (all.length) type(all.at(-1).d);
-        const stored = route === "draft" ? design(parked()) : otherDesign;
+        const all = opened(), names = all.map(s => s.name), faults = [], top = all.at(-1);
+        type(top.d);
+        if (route === "running") {
+          const own = design(), primary = top.d.querySelector("button[data-variant=primary]");
+          if (primary && shown(primary) && top.d.dataset.uiScope !== "app") primary.click();
+          if (!top.d.open || !top.d.querySelector("[aria-busy=true]")) { // Nothing runs on: not a case of this route.
+            await wait(60);
+            closeAll();
+            return {idle: true, names, faults, spent: design() !== own};
+          }
+        }
+        const stored = route === "project" ? otherDesign : design(parked()), from = place(), finished = new Set();
+        // A dialog whose action ends before the switch closes by itself.
+        for (const {d} of all) d.addEventListener("beforetoggle", event => { if (event.newState === "closed" && place() === from) finished.add(d); });
+        lines.length = 0;
         const left = await leave(route);
+        let closed = [];
         if (left) {
-          await wait(20);
-          const at = place(), edits = h.authoredRevision(), said = h.lastInfo();
-          const closed = all.filter(s => s.modal && !s.d.open && !SILENT.test(s.name));
-          this.closed = closed.length;
-          if (closed.length && !/closed because/.test(said)) faults.push("“" + closed.at(-1).name + "” closed without a word: " + said);
+          await wait(route === "running" ? 300 : 20);
+          const at = place(), edits = h.authoredRevision();
+          closed = all.filter(s => s.modal && !s.d.open && !finished.has(s.d) && !SILENT.test(s.name));
+          for (const s of closed) if (!lines.some(line => line.includes("“" + s.name + "” closed because"))) faults.push("“" + s.name + "” closed without a word: " + lines.join(" | "));
+          // An action that had done its work may still report it. One that was stopped leaves no line of work under way.
+          if (closed.length && /…$/.test(h.lastInfo())) faults.push("“" + closed.at(-1).name + "” left the line: " + h.lastInfo());
+          for (const s of all) if (isOpen(s) && s.d.dataset.uiScope !== "app") faults.push("“" + s.name + "” stayed open");
           const same = what => {
             if (place() !== at) return false; // It opened another project or draft, as its button says.
             if (design() === stored && h.authoredRevision() === edits) return true;
@@ -116,7 +137,7 @@ async function open(browser) {
             if (FOLLOWS.test(s.name)) continue;
             type(s.d); document.activeElement?.blur();
             const buttons = [...s.d.querySelectorAll("button")].filter(b => shown(b) && !/cancel|close|export|browse|help|copy|file|import|open|reload|update|install|download/i.test(b.textContent + (b.getAttribute("aria-label") || "") + b.title));
-            buttons.sort((a, b) => b.classList.contains("is-primary") - a.classList.contains("is-primary"));
+            buttons.sort((a, b) => (b.dataset.variant === "primary") - (a.dataset.variant === "primary"));
             let good = same("Typing in “" + s.name + "”");
             for (const b of buttons.slice(0, 6)) {
               if (!good || !shown(b)) continue;
@@ -125,11 +146,11 @@ async function open(browser) {
             }
           }
         }
-        for (const s of surfaces().reverse()) if (!before.has(s.d)) s.tool ? WaffleToolSurface.get(s.tool)?.close() : s.d.close();
+        closeAll();
         await wait(5);
         h.act("escape");
         const home = h.projects().some(p => p.id === ownId) && await h.activateProject(ownId) !== false && h.activeProjectId() === ownId;
-        return {names, left, faults, closed: left ? this.closed : 0, spent: !home || !!faults.length};
+        return {names, left, faults, closed: closed.length, spent: !home || !!faults.length};
       }
     };
   }, [FOLLOWS.source, SILENT.source]);
@@ -137,7 +158,7 @@ async function open(browser) {
 }
 
 async function walk(browser, kind) {
-  const faults = [], count = {opened: 0, closed: 0, held: 0};
+  const faults = [], count = {opened: 0, closed: 0, held: 0, stopped: 0};
   let page = await open(browser);
   const run = async (name, entry, route) => {
     for (let attempt = 0; ; attempt++) {
@@ -155,10 +176,11 @@ async function walk(browser, kind) {
     }
   };
   const rows = [...actions.map(a => a.action).filter(a => !LEAVES.test(a)).map(a => [a]), ...(await page.evaluate(kind => scopeTest.entries(kind), kind))];
-  for (const [name, entry] of rows.filter(([name]) => !only || only.test(name))) for (const route of ["draft", "project"]) {
+  for (const [name, entry] of rows.filter(([name]) => !only || only.test(name))) for (const route of ["draft", "project", "running"]) {
     const row = await run(name, entry, route);
     if (!row) break;
-    count.opened++; count.closed += row.closed || 0; count.held += !row.left;
+    if (row.idle) continue;
+    count.opened++; count.closed += row.closed || 0; count.stopped += route === "running" && !!row.closed; count.held += !row.left;
   }
   await page.close();
   return {faults, count};
@@ -170,7 +192,7 @@ async function walk(browser, kind) {
     const results = await Promise.all(["pcb", "schematic"].map(kind => walk(browser, kind)));
     assert.deepEqual(results.flatMap(r => r.faults), [], "work stays with the project and draft it was opened on");
     // Without these the walk says nothing.
-    if (!only) for (const {count} of results) assert.ok(count.opened > 200 && count.closed > 100, "too few dialogs opened or closed: " + JSON.stringify(count));
+    if (!only) for (const {count} of results) assert.ok(count.opened > 200 && count.closed > 100 && count.stopped > 3, "too few dialogs opened, closed or stopped: " + JSON.stringify(count));
     console.log("browser-work-scope: ok " + JSON.stringify(results.map(r => r.count)));
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

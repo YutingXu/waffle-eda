@@ -128,11 +128,11 @@ globalThis.WaffleUI = (() => {
   }
   // Every dialog belongs to the project and draft in front when it is adopted or opened, and closes when they are left:
   // the next project has other objects under the same IDs, and a draft keeps even the objects. scope:"app" is for a
-  // dialog that is not about the open project, or that follows it itself.
+  // dialog that is not about the open project, or that follows it itself. The mark stays on it as data-ui-scope.
   const waits = new WeakSet();
   function closeWhenLeft(d) {
-    const host = G.WaffleNavHost, options = dialogOptions.get(d);
-    if (options?.scope === "app" || waits.has(d) || !host?.on || !host.session) return;
+    const host = G.WaffleNavHost;
+    if (d.dataset.uiScope === "app" || waits.has(d) || !host?.on || !host.session) return;
     const end = G.WaffleProjectSession.whenLeft(host, () => {
       waits.delete(d);
       if (!d.open) return;
@@ -144,8 +144,7 @@ globalThis.WaffleUI = (() => {
       if (d.contains(active)) active.blur();
       d.close();
       for (const type of types) d.removeEventListener(type, drop, true);
-      // An action still running reports its own result. The switch reports itself first, and both stay.
-      if (options?.actions?.getAttribute("aria-busy") === "true") return;
+      // The switch reports itself first, and both stay. An action stopped here says nothing itself.
       setTimeout(() => {
         const said = host.lastInfo?.();
         host.info?.((said && said !== before ? said + " " : "") + t("shell.dialog_left", {title}));
@@ -164,6 +163,7 @@ globalThis.WaffleUI = (() => {
     d.classList.add("ui-dialog");
     if (sheet) d.classList.add("ui-sheet");
     if (modeless) d.dataset.uiModeless = "";
+    if (scope) d.dataset.uiScope = scope;
     if (title) {
       title.classList.add("ui-dialog-title");
       if (!d.hasAttribute("aria-label") && !d.hasAttribute("aria-labelledby")) labelBy(title, d);
@@ -182,7 +182,7 @@ globalThis.WaffleUI = (() => {
       event.preventDefault();
       primary.click();
     });
-    dialogOptions.set(d, {actions, initialFocus, defaultAction, formOwner, scope});
+    dialogOptions.set(d, {actions, initialFocus, defaultAction, formOwner});
     closeWhenLeft(d);
     return d;
   }
@@ -245,7 +245,7 @@ globalThis.WaffleUI = (() => {
   // the actions that have a run are held (inert) and the action row is aria-busy. The dismiss is never held: it, and
   // Escape, stop the run (its signal aborts) and then do their own work; the actions without a run stay live too.
   // Any close aborts the signal and resolves as that close would. A run that settles after its dialog closed is not
-  // lost: a failure, or the status it left when it kept the dialog open (resolved false), goes to the app's status
+  // lost: a failure, or a status it wrote after the close with false as its result, goes to the app's status
   // line (WaffleNavHost.info); a run that stops on the abort reports nothing. `value` is what `done` resolves for an
   // action (its label by default).
   // The dialog closes, resolving null, when the project or draft it was opened on is left (closeWhenLeft above), unless
@@ -361,11 +361,13 @@ globalThis.WaffleUI = (() => {
       run.held.clear();
       if (running === run || !running?.busy) footer.removeAttribute("aria-busy"); // not when a dismiss's run took over
     };
+    // Only a status written after the stop is a result; the one shown until then told of work that has ended.
+    const abort = run => { run.before = statusText(); run.controller.abort(); };
     const stop = () => {
       const run = running;
       running = null;
       release(run);
-      run.controller.abort();
+      abort(run);
     };
 
     // A lone dismiss in the end group is the primary (Close), unless it names its own variant (a Cancel that stops work).
@@ -393,7 +395,7 @@ globalThis.WaffleUI = (() => {
             run.busy = true;
             for (const a of actions) if (a.run && a !== dismiss) hold(a.button);
             footer.setAttribute("aria-busy", "true");
-            const before = statusText();
+            run.before = statusText();
             try { outcome = await outcome; } catch (error) {
               if (stopped()) return;
               if (d.open) throw error;
@@ -405,7 +407,7 @@ globalThis.WaffleUI = (() => {
               if (d.open && targetDoc.activeElement === targetDoc.body) (b.isConnected ? b : startPoint()).focus({preventScroll:true});
             }
             if (stopped()) return;
-            if (outcome === false && !d.open && statusText() !== before) notice(statusText());
+            if (outcome === false && !d.open && statusText() !== run.before) notice(statusText());
           }
         } finally { if (running === run) running = null; }
         if (outcome === false || !d.open) return;
@@ -526,7 +528,7 @@ globalThis.WaffleUI = (() => {
       settle = () => {
         if (settled) return;
         settled = true;
-        running?.controller.abort();
+        if (running) abort(running);
         resolve(result);
         onClose?.(result);
       };
