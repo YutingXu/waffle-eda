@@ -48,7 +48,7 @@ const sections = {
 
   // Rooms: the placement tool, then fit, lock, move (with the part and the pour inside) and delete.
   async rooms(page) {
-    await need(page, ["WafflePCBDraw", "WaffleRooms"]);
+    await need(page, ["WafflePCBDrawUI", "WaffleRooms"]);
     await pours(page, [["In the room", rect(7, 7, 13, 13)]]);
     await act(page, "room-rect");
     await step(page, "place a room", async () => { await click(page, [5, 5]); await click(page, [20, 25]); });
@@ -69,7 +69,7 @@ const sections = {
 
   // Polygon pours: combine, subtract and slice (pcb-draw.js), each refilling the pours it affects.
   async polygons(page) {
-    await need(page, ["WafflePCBDraw", "WafflePCBEdit", "WaffleRules"]);
+    await need(page, ["WafflePCBDrawUI", "WafflePCBEdit", "WaffleRules"]);
     const ids = await pours(page, [["P1", rect(1, 1, 18, 14)], ["P2", rect(15, 3, 30, 12)], ["P3", rect(2, 18, 38, 28)], ["P4", rect(20, 22, 30, 35)]]);
     await select(page, [ids.P1, ids.P2]);
     await step(page, "combine polygons", () => act(page, "polygon-combine"));
@@ -81,7 +81,7 @@ const sections = {
 
   // A pour cutout: drawn inside a pour, reshaped by a vertex, moved to another layer in Properties.
   async pourCutout(page) {
-    await need(page, ["WafflePCBDraw"]);
+    await need(page, ["WafflePCBDrawUI"]);
     const ids = await pours(page, [["P1", rect(1, 1, 18, 14)]]);
     await act(page, "pcb-pour-cutout");
     await step(page, "place a pour cutout", async () => { await click(page, [3, 11]); await click(page, [6, 11]); await click(page, [6, 13]); await page.keyboard.press("Enter"); });
@@ -97,7 +97,7 @@ const sections = {
 
   // The board shape: the Board Shape section of Properties, the cutout tool and the vertex tool.
   async boardShape(page) {
-    await need(page, ["WafflePCBDraw", "WaffleBoardShapeEditing"]);
+    await need(page, ["WafflePCBDrawUI", "WaffleBoardShapeEditing"]);
     const shape = page.locator("#inspector .bsh-section");
     const openShape = async () => { await select(page, []); if (!await shape.getByLabel("Width (mm)").isVisible()) await page.locator("#inspector").getByText("Board shape", {exact: true}).click(); };
     await step(page, "resize the board", async () => { await openShape(); const f = shape.getByLabel("Width (mm)"); await f.fill("44"); await f.press("Enter"); await page.waitForFunction(() => WaffleNavHost.doc().outline.some(p => p[0] === 44)); });
@@ -234,7 +234,7 @@ const sections = {
 
   // Drawn objects: a free pad placed with its tool, then edited in Properties.
   async drawnObjects(page) {
-    await need(page, ["WafflePCBDraw"]);
+    await need(page, ["WafflePCBDrawUI"]);
     await act(page, "pcb-pad");
     const placed = await step(page, "place a pad", () => click(page, [30, 15]));
     await escape(page);

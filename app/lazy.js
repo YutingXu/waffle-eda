@@ -375,7 +375,8 @@ globalThis.WaffleLazy = (() => {
     WafflePerformanceDiagnostics: {scripts:["shell/problems-diagnostics/performance-diagnostics.js"]},
     WaffleFrameMonitor: {scripts:["shell/canvas-host/frame-monitor.js"], deps:["WafflePerformanceDiagnostics"]},
     WaffleUpdate: {scripts: ["shell/workbench/update-check.js"], css: ["shell/workbench/compat.css"]},
-    WafflePCBDraw: {scripts: ["packages/pcb-editing/pcb-draw.js"], css: ["packages/pcb-editing/pcb-draw.css"], deps: ["WaffleRules", "WaffleDesignators", "WafflePCBText"]},
+    WafflePCBDraw: {scripts: ["packages/pcb-editing/pcb-draw.js"], deps: ["WaffleRules", "WaffleDesignators", "WafflePCBText"]},
+    WafflePCBDrawUI: {scripts: ["packages/pcb-editing/pcb-draw-ui.js"], css: ["packages/pcb-editing/pcb-draw.css"], deps: ["WafflePCBDraw"]},
     // Panelization (Tools › Panelize…): panel documents, panel outputs and order notes.
     WafflePanel: {scripts: ["packages/panelize/panel.js"], css: ["packages/panelize/panel.css"], deps: ["WaffleFabOutputs", "WaffleFabProfiles"]},
     // Panelize dialog, canvas handles and the panel Properties panel (panel.js loads it on first use).
@@ -424,13 +425,13 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleUpdate"], "check-updates");
   on(["WaffleZClearance"], "z-clearance-overlay");
   on(["WaffleTestpointManager"], "testpoint-manager");
-  on(["WafflePCBDraw"], "pcb-pad", "pcb-fill", "pcb-region", "pcb-polygon", "pcb-keepout-track", "pcb-keepout-arc", "pcb-keepout-fill", "pcb-keepout-region",
+  on(["WafflePCBDrawUI"], "pcb-pad", "pcb-fill", "pcb-region", "pcb-polygon", "pcb-keepout-track", "pcb-keepout-arc", "pcb-keepout-fill", "pcb-keepout-region",
     "pcb-line", "pcb-arc-center", "pcb-arc-edge", "pcb-arc-3pt", "pcb-dim-linear", "pcb-dim-aligned", "pcb-dim-radial", "pcb-dim-angular",
     "measure-primitives", "measure-selected", "polygon-pour");
-  on(["WafflePCBDraw", "WafflePolygonPour"], "pcb-pour-cutout");
-  on(["WafflePCBDraw", "WafflePolygonPour", "WafflePCBEdit", "WaffleRules"], "polygon-slice", "polygon-combine", "polygon-subtract");
-  on(["WafflePCBDraw","WaffleBoardShapeEditing"], "board-edit-vertices", "board-cutout-rect", "board-cutout-poly");
-  on(["WafflePCBDraw","WaffleRooms"], "room-rect", "room-poly", "room-edit-vertices");
+  on(["WafflePCBDrawUI", "WafflePolygonPour"], "pcb-pour-cutout");
+  on(["WafflePCBDrawUI", "WafflePolygonPour", "WafflePCBEdit", "WaffleRules"], "polygon-slice", "polygon-combine", "polygon-subtract");
+  on(["WafflePCBDrawUI","WaffleBoardShapeEditing"], "board-edit-vertices", "board-cutout-rect", "board-cutout-poly");
+  on(["WafflePCBDrawUI","WaffleRooms"], "room-rect", "room-poly", "room-edit-vertices");
   on(["WaffleAnnotate"], "annotate", "annotate-quiet", "annotate-force", "annotate-reset");
   on(["WafflePrint"], "print", "export-pdf");
   on(["WaffleCalculationSheet"], "sch-calculation");
@@ -1074,7 +1075,7 @@ globalThis.WaffleLazy = (() => {
     notify = setTimeout(() => { notify = 0; try { globalThis.WaffleNavHost?.moduleLoaded?.(name); } catch (e) { globalThis.console?.error?.(e); } }, 0);
   }
   // The visible board uses these readers for layers, objects, fills and design rules.
-  const BOARD = ["WaffleStackup", "WaffleViaStack", "WafflePolygonPour", "WafflePolygonPourUI", "WaffleRooms", "WaffleRules", "WafflePCBDraw"];
+  const BOARD = ["WaffleStackup", "WaffleViaStack", "WafflePolygonPour", "WafflePolygonPourUI", "WaffleRooms", "WaffleRules", "WafflePCBDraw", "WafflePCBDrawUI"];
   function launchUpdateDue(version) {
     if (!version) return false;
     try {

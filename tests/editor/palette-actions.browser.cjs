@@ -250,8 +250,8 @@ async function check(browser, root) {
     for (const [title,id] of [["Polygon pour","pcb-polygon"],["Polygon pour cutout","pcb-pour-cutout"],["Keepout region","pcb-keepout-region"],["Linear dimension","pcb-dim-linear"]]) {
       const before = await model(), n = await editCount();
       await open(title,boardAnchor); await commit(title);
-      await wait(id => globalThis.WafflePCBDraw?.session?.id === id,id);
-      assert.deepEqual(await page.evaluate(() => WafflePCBDraw.session.pts[0]),boardAnchor);
+      await wait(id => globalThis.WafflePCBDrawUI?.session?.id === id,id);
+      assert.deepEqual(await page.evaluate(() => WafflePCBDrawUI.session.pts[0]),boardAnchor);
       await clickWorld([22,5]); await clickWorld([22,15]);
       if (id !== "pcb-dim-linear") await page.keyboard.press("Enter");
       if (id === "pcb-polygon") await page.locator("dialog[open]").getByRole("button",{name:"Pour",exact:true}).click();

@@ -288,7 +288,7 @@ globalThis.WafflePaletteActions = (() => {
       ["pcb-polygon", "Polygon pour", "Start the copper boundary"], ["pcb-pour-cutout", "Polygon pour cutout", "Start the copper cutout boundary"], ["pcb-keepout-region", "Keepout region", "Start the keepout boundary"],
       ["pcb-dim-linear", "Linear dimension", "Place the first dimension point"]
     ]) out.push(row(id, title, detail, "board " + id.replace(/-/g, " "), async ({context:c}) => {
-      const [D] = await Promise.all([need("WafflePCBDraw"), id === "pcb-pour-cutout" ? need("WafflePolygonPour") : null]);
+      const [D] = await Promise.all([need("WafflePCBDrawUI"), id === "pcb-pour-cutout" ? need("WafflePolygonPour") : null]);
       owner(c); D.startAt(id, c.point, c.net);
     }));
     // These commands use the track or net captured when the palette opened.

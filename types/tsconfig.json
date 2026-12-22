@@ -136,6 +136,7 @@
     "../app/packages/editor-tools/paste-special.js",
     "../app/shared/geometry-graphics/path-record.js",
     "../app/packages/pcb-editing/pcb-draw.js",
+    "../app/packages/pcb-editing/pcb-draw-ui.js",
     "../app/packages/pcb-editing/pcb-edit.js",
     "../app/packages/import-export-altium/pcb-import.js",
     "../app/packages/pcb-editing/pcb-layer-bar.js",

@@ -328,7 +328,7 @@ globalThis.WafflePolygonPourUI=(()=>{
   function command(action, {doc, defs, project, edit, info}, selected, layer) {
     if (action === "repour") return repour(doc, defs, {project}, fn => edit(fn, undefined, () => repourHint(doc)), info);
     const base = {doc, defs, unit: project.units || "mm", edit, info, layer: layer || "Top", options: {project}};
-    const draw = globalThis.WafflePCBDraw;
+    const draw = globalThis.WafflePCBDrawUI;
     if (selected?.kind === "polygon" && !draw?.drawPour) { open({...base, polygon: selected}); return; }
     if (draw?.drawPour()) return;
     if (!doc.outline?.length) { info("Set the board perimeter first."); return; }

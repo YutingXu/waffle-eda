@@ -246,7 +246,7 @@ globalThis.WaffleContextMenu = (() => {
     const targetId = ctx.item?.id || null;
     const go = () => {
       if (!ctx.isCurrent()) return;
-      globalThis.WafflePCBDraw?.setContextTarget?.(targetId);
+      globalThis.WafflePCBDrawUI?.setContextTarget?.(targetId);
       ctx.host.act(action);
     };
     const L = globalThis.WaffleLazy, mods = L?.forAction?.(action, ctx.kind);

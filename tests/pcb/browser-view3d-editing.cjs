@@ -48,7 +48,7 @@ async function session(browser, efficiency, body, init = () => {}) {
     await page.addInitScript(init);
     await page.goto(URL);
     await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
-    await page.evaluate(() => WaffleLazy.need(["WafflePCBEdit", "WaffleStackup", "WafflePastePlan", "WafflePCBDraw", "WaffleCanvasInput", "WaffleCamera", "WaffleAltiumKeys", "WaffleAltiumTools", "Waffle3D", "WaffleView3DEdit"]));
+    await page.evaluate(() => WaffleLazy.need(["WafflePCBEdit", "WaffleStackup", "WafflePastePlan", "WafflePCBDrawUI", "WaffleCanvasInput", "WaffleCamera", "WaffleAltiumKeys", "WaffleAltiumTools", "Waffle3D", "WaffleView3DEdit"]));
     // What the MCP server runs; the app itself does not load it.
     for (const f of ["legacy-command-contract.js", "commands-headless.js"]) await page.addScriptTag({path: appFile(f)});
     const frame = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0))));
