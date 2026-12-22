@@ -54,7 +54,6 @@ MODULES.update({
     "placeholder-parts": _mod("packages/library/placeholder-parts", "generic-parts", "symbol-wizard"),  # placeholders (library-management §14)
     "hdi": _mod("packages/pcb-stackup/hdi", "stackup", "viastack", "rules"),  # hdi-mcp
     "support-placement": _mod("packages/pcb-placement/support-placement", "model", "connectivity", "pcb-edit", "pcb-draw"),  # sync-placement
-    "revision-store": _mod("kernel/model/revision-store", "model", "sha256", "format-2-model", "format-2-upgrades", optional=False),
     "project-selection": _mod("kernel/model/project-selection", "revision-store", optional=False),
     "revisions": _mod("packages/history-diff-merge/revisions", "project-selection", "variants", optional=False),  # board revisions: loaded with every command (read-only gate)
     "rule-groups": _mod("packages/drc/rule-groups", "model", "rules", "rule-sets"),  # parity-coming-soon: board rule sets
@@ -85,7 +84,7 @@ def uses_where(args):
     return "where" in args or any(isinstance(c, dict) and "where" in c for c in args.get("changes") or ())
 BOOL = {"type": "boolean"}
 MM = lambda lo=0, hi=1000, **k: dict({"type": "number", "minimum": lo, "maximum": hi}, **k)  # noqa: E731
-LOCKED = {"type": "boolean", "description": "Also move locked objects (refused by default, as the editor asks first)."}
+LOCKED = {"type": "boolean", "description": "Also move locked objects. Without it they are refused, or left in place and listed as skipped. A locked wire between pins that move together goes with them, listed as followed."}
 SPLIT_WIRE = {"type": "boolean", "default": False, "description": "cut a wire a pin newly lands on, like dropping a part onto a wire"}  # honoured by one two-pin part
 PAGE = {"offset": {"type": "integer", "minimum": 0}, "limit": {"type": "integer", "minimum": 1, "maximum": 200}}
 # Where a part's designator and comment sit: the frame of refAt / valueAt (model.js world()).

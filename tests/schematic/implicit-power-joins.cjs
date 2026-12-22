@@ -5,7 +5,7 @@
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of [
-  "model", "connectivity", "parts", "sch-objects", "hierarchy", "spatial", "placement",
+  "model", "project-session", "connectivity", "parts", "sch-objects", "hierarchy", "spatial", "placement",
   "undo-store", "pcb-appearance", "sch-appearance", "canvas", "nav-common", "crossprobe",
   "paste-plan", "edit-selection", "paste-special", "selection-clipboard",
   "sch-place", "wire-edit", "auto-wire", "sch-author", "sch-similar", "dynamic-symbol", "prefs",
@@ -718,7 +718,7 @@ const TWO_PIN_DEF = (id, name = "PWR", extraPin2 = {electrical: 7, hidden: true}
   assert.ok(gndCompiled);
   for (const instMap of XP.compiledNetMembers(gndCompiled).values()) for (const m of instMap.values()) assert.ok(!m.ids.has(wEp.id) && !m.ids.has(w7.id));
 
-  const mockHost = v => ({doc: () => doc, defs: () => defs, view: () => v, hitAt: () => null, snapAt: p => p, highlight: () => ""});
+  const mockHost = v => ({project: () => project, doc: () => doc, defs: () => defs, view: () => v, hitAt: () => null, snapAt: p => p, highlight: () => ""});
   assert.equal(PA.context(mockHost(makeView(doc, defs)), {kind: "schematic", point: ep}).dangling, false);
   const hidDef = makeDef("def-pal-hidden", [{number: "1", name: "VDD", x: 5.08, y: 0, electrical: 7, hidden: true}], {r: 2.54});
   project.library.push(hidDef); defs.set(hidDef.id, hidDef);

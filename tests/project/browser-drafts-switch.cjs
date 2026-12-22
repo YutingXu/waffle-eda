@@ -11,7 +11,9 @@
 //  - another window opening another draft: this window follows it, keeps its unsaved edits (and notes) as a new parked
 //    draft and says so; its open Board revisions dialog and status chip repaint; nothing is mixed, Undo stops there, and
 //    its save keeps the kept draft, whose label stays in the series; a change saved there clears this window's checks;
-//  - the label series goes on past a deleted draft, and a draft from a deleted draft says so.
+//  - the label series goes on past a deleted draft, and a draft from a deleted draft says so;
+//  - a reviewed merge may release; a script's edit to the released design, or its release proposal (whole, partial, or
+//    with the next draft), is refused alike by the editor and the headless API, with the notice, and nothing is recorded.
 // SCREENS=<folder> saves the dialog in each state there, in the light and dark themes and on a touch screen.
 // Run: node tests/project/browser-drafts-switch.cjs
 const assert = require("node:assert/strict");
@@ -136,7 +138,71 @@ require("../support/async-suite.cjs")(async () => {
       await page.getByRole("button", {name:"Apply merge", exact:true}).click({timeout:5000});
       await dialog.waitFor({state:"detached", timeout:5000}).catch(async e => { throw Error(await status(page) + " / " + e.message); });
       assert.equal(await page.evaluate(() => WaffleRevisionRecord.locked(WaffleNavHost.project())), true);
+      // A script's edit to the released design: the editor and the headless API refuse it alike.
+      const edits = await page.evaluate(async () => {
+        await WaffleLazy.need("WaffleExtensions");
+        const rename = 'const d = await api.documents.active(); return api.transaction(tx => tx.setDocument(d.id, {name:"Late"}));';
+        const editor = await WaffleExtensions.runScript(rename);
+        const headless = WaffleAPI.headless(Waffle.clone(WaffleNavHost.project()), {extension: {id: "script", permissions: WaffleAPI.SCRIPT_PERMISSIONS}});
+        const d = headless.api.documents.active();
+        const answer = ({applied, blocked}) => ({applied, blocked});
+        return {editor: answer(editor.value), headless: answer(headless.api.transaction(tx => tx.setDocument(d.id, {name: "Late"})))};
+      });
+      assert.deepEqual(edits, {editor: {applied: 0, blocked: true}, headless: {applied: 0, blocked: true}});
       await saveAll(page);
+      assert.deepEqual(errors, []);
+    }
+    // The same release submitted as a proposal by a script, not reviewed, alone or with the next draft opened after it:
+    // the editor and the headless API refuse it as they refuse an edit to a released design, {applied:0, blocked:true}
+    // with the read-only notice (tests/project/variants-revisions.cjs holds MCP to it), and nothing is released, recorded
+    // or left unsaved. The revision store keeps exactly the keys it had, without the refused release's chunks (which a
+    // private draft would otherwise keep): with no store yet, and with Rev A released and draft B open, where the
+    // proposal adds its chunks to the store there is. A partial release is refused by the revision checks behind the lock.
+    for (const present of [false, true]) {
+      const {page, errors} = await open(project("proposal-release-" + present).manifest, undefined, false);
+      const result = await page.evaluate(async present => {
+        const h = WaffleNavHost, folder = h.folderProject(), status = document.getElementById("status");
+        const store = await WaffleLazy.need("WaffleRevisionStore");
+        await WaffleLazy.need("WaffleExtensions");
+        if (present) {
+          const files = await folder.designFiles();
+          WaffleRevisionRecord.allow(() => h.edit(() => { store.freeze(h.project(), {files}); store.newFrom(h.project(), null); }, "Release"), h.project());
+        }
+        // All drafted once, against the project as it is before any is refused.
+        const p0 = h.project(), released = Waffle.clone(p0), steps = h.undoSteps().history.length, dirty = folder.dirty || h.isDirty();
+        store.freeze(released, {files: await folder.designFiles()});
+        const andNext = Waffle.clone(released);
+        store.newFrom(andNext, null);
+        const build = q => WaffleProposal.build(p0, q, {allowV1: false, tool: "test", summary: "Release"}).proposal;
+        const release = build(released);
+        const proposals = {release, releaseAndNext: build(andNext), partial: {...release, ops: release.ops.filter(o => o.path?.[0] === "revision")}};
+        const storeOf = p => ({held: Object.hasOwn(p, "revisionStore"), object: p.revisionStore, keys: Object.keys(p.revisionStore || {}).sort().join()});
+        const storeBefore = storeOf(p0), count = (p0.revisions || []).length;
+        const answers = {};
+        for (const [name, proposal] of Object.entries(proposals)) {
+          const notices = [];
+          const headless = WaffleAPI.headless(Waffle.clone(h.project()), {extension: {id: "script", permissions: WaffleAPI.SCRIPT_PERMISSIONS}, info: m => notices.push(m)});
+          let answer;
+          try { answer = await headless.api.proposals.submit(proposal, "Release"); } catch (e) { answer = e.message; }
+          status.textContent = "";
+          const editor = await WaffleExtensions.runScript('return api.proposals.submit(args, "Release");', {args: proposal});
+          answers[name] = {editor: editor.error?.message ?? editor.value, shown: status.textContent, headless: answer, notices,
+            released: WaffleRevisionRecord.locked(headless.project) || (headless.project.revisions || []).length !== count};
+        }
+        const p = h.project(), storeAfter = storeOf(p);
+        return {answers, working: WaffleRevisionRecord.working(p)?.letter ?? null, released: WaffleRevisionRecord.locked(p) || (p.revisions || []).length !== count,
+          storeKeys: storeBefore.keys.split(",").filter(Boolean).length,
+          sameStore: p === p0 && storeAfter.held === storeBefore.held && storeAfter.object === storeBefore.object && storeAfter.keys === storeBefore.keys,
+          steps: h.undoSteps().history.length - steps, dirtyChanged: (folder.dirty || h.isDirty()) !== dirty};
+      }, present);
+      const letter = present ? "B" : "A", READ_ONLY = "Rev " + letter + " is released and read-only. Start a new revision to edit it.";
+      const PARTIAL = "Rev " + letter + " needs its frozen copy. Apply the complete release or use Release revision.";
+      const refused = {editor: {applied: 0, blocked: true}, shown: READ_ONLY, headless: {applied: 0, blocked: true}, notices: [READ_ONLY], released: false};
+      assert.equal(result.storeKeys > 0, present, "the store is there only after Rev A");
+      delete result.storeKeys;
+      assert.deepEqual(result, {answers: {release: refused, releaseAndNext: refused,
+        partial: {editor: PARTIAL, shown: "", headless: PARTIAL, notices: [], released: false}}, working: present ? "B" : null, released: false, sameStore: true, steps: 0, dirtyChanged: false},
+        present ? "store present" : "no store");
       assert.deepEqual(errors, []);
     }
 

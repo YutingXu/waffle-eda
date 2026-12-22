@@ -5,6 +5,7 @@ tests/core/object-locks.cjs has the rule (Waffle.locks in app/kernel/model/model
 
 Run: python3 tests/automation/mcp-locks.py
 """
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -16,8 +17,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests/support"))
-from mcp_stdio import Client, SERVER, close_stdio
-from native_sample import ensure_native_host, read_design, write_design
+from mcp_stdio import Client, HeadlessFixture, SERVER, close_stdio
+from native_sample import ensure_native_host, read_design, revision, write_design
 
 S, P = "sch", "pcb"
 IDF = """.HEADER
@@ -160,6 +161,81 @@ class LockedObjects(unittest.TestCase):
                         elif expected == "deleted":
                             self.assertTrue(any(o.get("op") == "remove" and o.get("target") == "document" for o in ops), text[:400])
 
+    def test_a_locked_wire_that_goes_along_is_listed_as_followed(self):
+        ensure_native_host()
+        with tempfile.TemporaryDirectory() as temp:
+            path, design = Path(temp) / "S.waffle", json.loads(sample_project())
+            sheet = next(d for d in design["documents"] if d["id"] == S)
+            xs = sorted(pin["x"] for pin in next(d for d in design["library"] if d["id"] == "std-r")["symbol"]["pins"])
+            part = {"kind": "part", "def": "std-r", "value": "1k", "y": 25.4, "angle": 0, "pinNets": {}}
+            sheet["items"] = [{**part, "id": "a", "ref": "R1", "x": 25.4}, {**part, "id": "b", "ref": "R2", "x": 60.96}, {**part, "id": "c", "ref": "R3", "x": 60.96, "y": 101.6, "locked": True},
+                              {"id": "w", "kind": "wire", "points": [[25.4 + xs[-1], 25.4], [60.96 + xs[0], 25.4]], "locked": True}]
+            write_design(path, design)
+            server = Server(self, path, ["--allow-write"])
+            # The wire joins the two parts that move, so it goes with them: it is neither skipped nor kept, named or not.
+            for ids, skipped in (["a", "b"], []), (["a", "b", "w"], []), (["a", "b", "c", "w"], ["c"]):
+                for command, args in ("rotate", {"angle": 180}), ("mirror", {"axis": "x"}):
+                    with self.subTest(command=command, ids=ids):
+                        failed, text = server.call("run_command", {"command": command, "args": {"document_id": S, "ids": ids, **args}, "mode": "proposal"})
+                        self.assertFalse(failed, text)
+                        result = json.loads(text)["untrusted_design_text"]
+                        self.assertEqual((result["followed"], result.get("skipped", []), result.get("kept", [])), (["w"], skipped, ["locked objects stay"] if skipped else []), text)
+            changes = [{"component_id": i, "y": 35.56} for i in ("a", "b")]
+            failed, text = server.call("run_command", {"command": "edit_components", "args": {"document_id": S, "changes": changes}, "mode": "proposal"})
+            self.assertFalse(failed, text)
+            self.assertEqual(json.loads(text)["untrusted_design_text"]["followed"], ["w"], text)
+            failed, text = server.call("run_command", {"command": "rotate", "args": {"document_id": S, "ids": ["c"], "include_locked": True}, "mode": "proposal"})
+            self.assertFalse(failed, text)
+            self.assertNotIn("followed", json.loads(text)["untrusted_design_text"])
+
+
+class LockedRevision(HeadlessFixture):
+    """The board revision lock: the gate in automation.py reads WaffleRevisionRecord's decision from the load. A design
+    edit to a released or obsolete revision is refused; the active-variant switch is not. A status this Waffle does not
+    know is refused as invalid unless the project is from a newer Waffle (tests/project/variants-revisions.cjs: locked).
+    tests/core/revision-lock.cjs has the rule; tests/project/variants-revisions.cjs runs apply_proposal on it."""
+    def test_every_status_gets_the_record_decision(self):
+        ensure_native_host()
+        invalid = "the working revision status must be draft, released or obsolete"
+        with tempfile.TemporaryDirectory() as temp:
+            for status, edit, variant in ((None, None, None), ("draft", None, None), ("released", "read-only", None),
+                                          ("obsolete", "read-only", None), ("approved", invalid, invalid)):
+                with self.subTest(status=status):
+                    path, design = Path(temp) / str(status) / "S.waffle", json.loads(sample_project())
+                    if status:
+                        design["revision"] = {"letter": "A", "status": status}
+                    write_design(path, design)
+                    server = Server(self, path)
+                    for (name, args), refusal in (
+                            (("move_component", {"component": "R1", "dx": 2, "dy": 1, "mode": "proposal"}), edit),
+                            (("run_command", {"command": "set_variant", "args": {"variant": None}, "mode": "proposal"}), variant)):
+                        failed, text = server.call(name, args)
+                        self.assertEqual(failed, refusal is not None, text[:400])
+                        if refusal:
+                            self.assertIn(refusal, text)
+
+    def test_a_valid_proposal_to_a_released_design_is_refused_as_read_only(self):
+        """apply_proposal with write, after a real release: a design edit the revision checks accept is refused with
+        read_only_revision and nothing is written (a proposal the checks refuse says why: tests/automation/mcp.py)."""
+        self.start("--allow-write")
+        overrides = [{"check": c, "reason": "lock"} for c in ("drc", "erc", "bom", "variants", "outputs")]
+        self.tool("run_command", {"command": "release_revision", "mode": "write", "source_sha256": revision(self.path),
+                                  "args": {"letter": "D", "overrides": overrides}}, timeout=120)
+        saved, doc = self.path.read_bytes(), read_design(self.path)["documents"][0]
+        # A proposal file for this saved folder (set_revision_status may run on a released design), made a design edit.
+        path = Path(self.tool("run_command", {"command": "set_revision_status", "args": {"revision": "D", "status": "obsolete"}})["proposal_file"])
+        proposal = json.loads(path.read_text())
+        proposal["ops"] = [{"op": "set", "target": "document", "id": doc["id"], "path": ["name"], "before": doc["name"], "after": doc["name"] + " late"}]
+        path.write_text(json.dumps(proposal))
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        planned = self.tool("apply_proposal", {"file": path.name, "mode": "plan"}, timeout=120)
+        self.assertEqual(planned["total"], 1, "a released design can still be reviewed")
+        result = self.request("tools/call", {"name": "apply_proposal", "arguments": {"file": path.name, "mode": "write",
+                              "proposal_sha256": digest, "source_sha256": revision(self.path)}}, 180)["result"]
+        self.assertTrue(result.get("isError"))
+        self.assertEqual(result["structuredContent"]["error"]["code"], "read_only_revision")
+        self.assertIn("Rev D is released and read-only", result["content"][0]["text"])
+        self.assertEqual(self.path.read_bytes(), saved, "nothing was written")
 
 if __name__ == "__main__":
     unittest.main()
