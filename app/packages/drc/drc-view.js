@@ -840,7 +840,7 @@ globalThis.WaffleDRCView = (() => {
   function certsClient() {
     S()?.client?.({id:"drc-certs", key:d => "drc-certs:" + d.id, phase:() => "idle", unrecorded:"sync",
       delay:() => globalThis.WafflePower?.efficient?.() ? 3000 : 400,
-      enabled:() => enabled, docs:() => visibleBoards(), due:d => hosted() ? current(d) && stateFor(d).wantsStore && !stateFor(d).job && !manual && !WaffleUndoStore.isCleanFolder(host.project()) : stateFor(d).engine.wantsStore(),
+      enabled:() => enabled, docs:() => visibleBoards(), due:d => hosted() ? current(d) && stateFor(d).wantsStore && !stateFor(d).job && !manual && !globalThis.WaffleUndoStore?.isCleanFolder?.(host.project()) : stateFor(d).engine.wantsStore(),
       *start(d) {
         const state = stateFor(d);
         if (!hosted()) return yield* state.engine.buildStore(() => certsStamp(d));

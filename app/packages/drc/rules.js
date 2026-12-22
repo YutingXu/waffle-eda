@@ -1792,10 +1792,8 @@ globalThis.WaffleRules = (() => {
   // options.copperOnly: the copper and the holes alone (pour clearance).
   // options.project: the project text resolves its fields in (copper text).
   function extract(doc,defs,options={}){
-    const geo={copper:[],tracks:[],vias:[],holes:[],pads:[],testpoints:[],silk:[],unassigned:0,excluded:0,silkText:0,overlay:0,objects:options.objects??0};
+    const geo={copper:[],tracks:[],vias:[],holes:[],pads:[],testpoints:[],silk:[],unassigned:0,excluded:0,silkText:0,overlay:0,objects:0};
     const physical=options.physical===true, copperOnly=options.copperOnly===true, holesOnly=options.holesOnly===true, noSilk=copperOnly||options.silk===false;
-    // features: a thread's feature table (featureTable below), whose copper, holes and object numbers this reads.
-    const table=options.features;
     const VS=globalThis.WaffleViaStack;let viaKeys=null;
     function stackLayers(kind){
       const read=()=>kind==="via"?VS.keysOf(doc,null,defs):boardLayers(doc);
@@ -1821,7 +1819,6 @@ globalThis.WaffleRules = (() => {
         if(!copperOnly&&!parent&&!slot)geo.tracks.push({...base,item:i,points:pts,width:i.width,at:pts.length>1?mid(pts[0],pts[1]):pts[0]});
         if(!net)geo.unassigned++;
         if(!(i.width>0)||pts.length<2){geo.excluded++;return;}
-        if(table&&!parent)return;
         for(let n=1;n<pts.length;n++)geo.copper.push(feature(base,[pts[n-1],pts[n]],i.width/2));
         if(i.closed&&!A.same(pts[0],pts.at(-1)))geo.copper.push(feature(base,[pts.at(-1),pts[0]],i.width/2));
         return;
@@ -1967,8 +1964,8 @@ globalThis.WaffleRules = (() => {
       if(physical)return;
       for(let n=0;n<pts.length;n++)geo.copper.push(feature(base,[pts[n],pts[(n+1)%pts.length]],r));
     }
-    function add(item){
-      if(holesOnly&&!["via","pad","part"].includes(item.kind))return;
+    for(const item of options.items??doc.items) {
+      if(holesOnly&&!["via","pad","part"].includes(item.kind))continue;
       if(["track","via","pad"].includes(item.kind))copper(item,null,null);
       else if(item.kind==="graphic"&&item.keepout!==true){
         if(SILK.has(item.layer))silk(item,item.layer,item.id,null,"Overlay line ("+layerLabel(item.layer)+")");
@@ -1981,7 +1978,7 @@ globalThis.WaffleRules = (() => {
       else if(item.kind==="part") {
         const fp=A.placedFootprint(defs,item,doc),first=geo.copper.length;
         (fp?.pads||[]).forEach((p,n,pads)=>{if(!holesOnly||p.drill>0)copper({...p,kind:"pad"},item,n,pads.length);});
-        if(holesOnly)return;
+        if(holesOnly)continue;
         // Net-tie bridge copper (net-ties.js) carries the tie's first net, so other nets keep their clearance from it.
         // Other footprint copper of no net is the copper of the part's pad it reaches, directly or through the part's
         // other shapes (an antenna drawn as segments leaving its feed pad, a tab over a pad), as connectivity joins
@@ -2000,15 +1997,6 @@ globalThis.WaffleRules = (() => {
         copperTexts(item);
       }
     }
-    for(const item of options.items??doc.items) {
-      const e=table?.of(doc,defs,item,options.project),copper=geo.copper.length,holes=geo.holes.length;
-      if(e)geo.objects=e.first;
-      add(item);
-      if(!e)continue;
-      geo.copper.length=copper;for(const f of e.copper)geo.copper.push(f);
-      geo.holes.length=holes;for(const f of e.holes)geo.holes.push(f);
-    }
-    if(table)geo.objects=table.objects();
     return geo;
   }
   // Build physical legend ink per board primitive, keeping strokes and contours
@@ -2501,7 +2489,7 @@ globalThis.WaffleRules = (() => {
     // Scope coverage (emptyScopes) reads every extracted list, overlay included: it runs on full runs.
     const coverage=!(options.scopes===false||(options.types||netSet)&&options.scopes!==true);
     const silk=coverage||ORDER.some(t=>active(t)&&readsFeature(t,"silk"));
-    const geo=options.geo??extract(extractDoc,defs,{project:options.project,features:extractDoc===doc?options.features:undefined,...((options.padSlots||active("sameNetClearance"))&&{padSlots:true}),...(!silk&&{silk:false})});
+    const geo=options.geo??extract(extractDoc,defs,{project:options.project,...((options.padSlots||active("sameNetClearance"))&&{padSlots:true}),...(!silk&&{silk:false})});
     // hs-xsignals: Length, Propagation Delay and Matched Lengths/Delays rules scoped to xSignals
     // (InxSignal / InxSignalClass) are checked per xSignal by xsignals.js, not per net.
     // Relative Delay evaluates net- and xSignal-scoped rules together in timing-vision.js so priority claiming holds across both.
@@ -3412,31 +3400,28 @@ globalThis.WaffleRules = (() => {
     return {update,touches,digest};
   }
   // A thread's copper features of a board, made once for its consumers (the certificate store, the pour
-  // clearance session, extract() with {features}): extract()'s copper and holes of one item, with {project,
-  // planeHoles: true, padSlots: true}, kept while the item is the same object (an edit gives a board mirror a
-  // new row) and the board's other inputs are the same (key(k): a change of k, the journal's versions outside
-  // the objects, drops every entry). The features are shared: a consumer reads them and keeps what it derives
-  // elsewhere. Their object numbers (obj, an item's from first on) are unique in the table, not in board order;
-  // they start again before a pair of them (pairKey) could pass a whole number's range.
+  // clearance session): extract()'s copper and holes of one item, with {project, planeHoles: true}, kept
+  // while the item is the same object (an edit gives a board mirror a new row) and the board's other inputs
+  // are the same (key(k): a change of k, the journal's versions outside the objects, drops every entry).
+  // The features are shared: a consumer reads them and keeps what it derives elsewhere.
   function featureTable(){
-    let key,stackKeys={},objects=0;
+    let key,stackKeys={};
     const held=new Map(),NONE=Object.freeze([]);
     return Object.freeze({
-      key(k){if(k!==key||objects>33554432){key=k;held.clear();stackKeys={};objects=0;}},
+      key(k){if(k!==key){key=k;held.clear();stackKeys={};}},
       of(doc,defs,item,project){
         const e=held.get(item.id);
         if(e&&e.row===item)return e;
-        const first=objects,g=extract({...doc,items:[item]},defs,{project,planeHoles:true,padSlots:true,silk:false,stackKeys,objects});
-        objects=g.objects;
-        const n={row:item,first,copper:g.copper.length?g.copper:NONE,holes:g.holes.length?g.holes:NONE};
+        const g=extract({...doc,items:[item]},defs,{project,planeHoles:true,silk:false,stackKeys});
+        const n={row:item,copper:g.copper.length?g.copper:NONE,holes:g.holes.length?g.holes:NONE};
         held.set(item.id,n);
         return n;
       },
       // Entries of items the board no longer has (after many deletes).
       prune(doc){if(held.size<=doc.items.length+1024)return;const ids=new Set(doc.items.map(i=>i.id));for(const id of held.keys())if(!ids.has(id))held.delete(id);},
-      // Every entry, when nothing holds the features (as a new key).
-      release(){held.clear();objects=0;},
-      size:()=>held.size,objects:()=>objects
+      // Every entry, when nothing holds the features.
+      release(){held.clear();},
+      size:()=>held.size
     });
   }
   const kit=Object.freeze({featureTable,membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,thermalTargets,EPS});

@@ -70,7 +70,7 @@ globalThis.WaffleDRCWorker = (() => {
     // (request.shorts and .unrouted false: the editor takes the board's shorts and un-routed nets from its own connectivity)
     const shorts = request.shorts !== false, unrouted = request.unrouted !== false;
     if (!state || state.shorts !== shorts || state.unrouted !== unrouted) {
-      // One extraction of the board's copper for the checks, the certificate store and the pour clearance session.
+      // One extraction of the board's copper for the certificate store and the pour clearance session.
       const features = state?.features ?? WaffleRules.kit.featureTable();
       boards.set(doc, state = {engine:WaffleDRCOnline.create({budget:request.budget, shorts, unrouted, features}), extras:WaffleDRCFixes.extras(), shorts, unrouted, features});
     }
@@ -124,8 +124,6 @@ globalThis.WaffleDRCWorker = (() => {
         [["violations","serials"],["pours","pourSerials"]],true);
     }
     options.compiled = compiled();
-    // (with online Clearance on, its consumers hold the board's features after this check too)
-    if (request.seedOnline !== false && online("clearance")) options.features = features;
     let pours;
     const result = WaffleDRC.batch(doc,defs,rules,{...options,onPours:rows => {pours=rows;}});
     const selected = Object.keys(WaffleDRCFixes.EXTRA).filter(t => online(t) || WaffleRules.checkSelected(doc,t,options));
@@ -133,7 +131,6 @@ globalThis.WaffleDRCWorker = (() => {
     WaffleDRCFixes.augment(result,doc,defs,options,findings);
     const local = engine.seed(doc,defs,rules,result.violations,hint.to,hint.outer,hint.library,hint.pours,project,
       {...options,seedOnline:request.seedOnline,reader:changes.reader,summary:result.rules},undefined,hint.floor);
-    releaseFeatures(state);
     const list = local.filter(v => !Object.hasOwn(WaffleDRCFixes.EXTRA,v.type)).concat(findings.filter(v => online(v.type)));
     return marked(state,request,{result,pours,list,serials:serials(list),pourSerials:serials(pours),seeded:engine.seeded(),wantsStore:engine.wantsStore()},
       [["list","serials"],["pours","pourSerials"]],false);

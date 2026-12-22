@@ -100,12 +100,6 @@ globalThis.WaffleDRCOnline = (() => {
     const touches = v => partIds.has(v.id) || partIds.has(v.otherId) || inDrop(v.at) || inDrop(v.otherAt);
     return {fresh: r.violations.filter(v => touches(v) && !pairWideFinding(v)), runSet: new Set(effective), touches};
   }
-  // The geometry the checks of these types read (rules.js extract), for a caller that runs more than one check
-  // on it. features: a feature table it takes the copper from.
-  function extraction(doc, defs, types, project, features) {
-    const silk = types.some(t => R().RULE_READS?.[t]?.includes("silk") ?? true);
-    return R().kit?.extract?.(doc, defs, {project, features, ...(types.includes("sameNetClearance") && {padSlots: true}), ...(!silk && {silk: false})});
-  }
   const orderPick = (order, wanted, overlayMap, hiddenSet) =>
     order.pick(wanted).filter(i => !hiddenSet?.has(i.id) || overlayMap.has(i.id))
       .map(i => overlayMap.get(i.id) || i).concat([...overlayMap.values()].filter(i => !order.has(i.id)));
@@ -479,8 +473,7 @@ globalThis.WaffleDRCOnline = (() => {
   // shorts: false leaves Short-Circuit to the caller, which takes the whole board's shorts from its own
   // connectivity (drc-view.js): a check of the objects near an edit sees only part of an island. unrouted:
   // false leaves Un-Routed Net to it too (its airwires): the engine's net-wide findings hold none. features:
-  // the thread's feature table (WaffleRules.kit.featureTable) the checks and the certificate store read their
-  // copper from.
+  // the thread's feature table (WaffleRules.kit.featureTable) the certificate store reads its copper from.
   function online({budget = 30, maxDirty = 400, limit: LIMIT = Infinity, shorts = true, unrouted = true, features = null} = {}) {
     let state = null, partMs = 8;
     const types = (doc = state?.doc) => localTypes(doc, shorts);
@@ -642,23 +635,18 @@ globalThis.WaffleDRCOnline = (() => {
     // journal: the one this pass reads the board's edits from, for checks that cache on its versions
     // (Current Capacity's PDN currents).
     let journal = null;
-    // The feature table, while online Clearance (the certificate store and the pour checker, which hold it) is on.
-    const shared = doc => types(doc).includes("clearance") ? features : null;
-    // (the table holds the board's own rows: a pass over a part of it, with its scopeDoc, may hold copies)
     const runDrc = (doc, defs, rules, compiled, project, types, extra) =>
-      R().drc(doc, defs, rules, {compiled, project, types, checkMode: "online", limit: LIMIT, journal, ...(!extra?.scopeDoc && {features: shared(doc)}), ...extra});
+      R().drc(doc, defs, rules, {compiled, project, types, checkMode: "online", limit: LIMIT, journal, ...extra});
     function full(doc, defs, rules, rulesSig, t0, why, at, deps, hint, bounds) {
       const {reader, compiled} = started(doc, defs, rules, hint?.project, storeOf(hint), outsideKey(rulesSig, deps), hint?.compiled);
       const c = hint?.connections ?? connections(doc, defs, hint);
       let cachedConn;
       const lazyConn = c ? () => (cachedConn ??= typeof c === "function" ? c() : c) : undefined;
       const netIndex = R().itemNetIndex?.(doc) ?? null, thermals = new Map();
-      const nwTypes = hint?.netWide === false ? [] : activeNetScoped(doc).filter(t => compiled.byType[t]?.length > 0);
-      // One extraction for both passes.
-      const geo = extraction(doc, defs, types(doc).concat(nwTypes).filter(t => compiled.byType[t]?.length > 0), hint?.project, shared(doc));
-      const r = runDrc(doc, defs, rules, compiled, hint?.project, types(doc), {geo, ...(lazyConn ? {connections: lazyConn} : null), ...(netIndex ? {netIndex} : null), thermalsBy: thermals});
-      const nw = nwTypes.length
-        ? runDrc(doc, defs, rules, compiled, hint?.project, nwTypes, {geo, ...(lazyConn ? {connections: cachedConn || lazyConn} : null), scopes: false}).violations : [];
+      const r = runDrc(doc, defs, rules, compiled, hint?.project, types(doc), {...(lazyConn ? {connections: lazyConn} : null), ...(netIndex ? {netIndex} : null), thermalsBy: thermals});
+      const nwTypes = activeNetScoped(doc).filter(t => compiled.byType[t]?.length > 0);
+      const nw = hint?.netWide !== false && nwTypes.length
+        ? runDrc(doc, defs, rules, compiled, hint?.project, nwTypes, {...(lazyConn ? {connections: cachedConn || lazyConn} : null), scopes: false}).violations : [];
       initState(doc, defs, rules, rulesSig, deps, {
         compiled, reader, issues: compiled.measurementIssues.size, ...indexBoard(doc, bounds), revision: hint?.geometry?.revision, floor: hint?.floor,
         violations: r.violations, netWide: nw, netIndex, reads: R().outsideReads?.(doc, hint?.project) ?? null, at, print: hint ? outerPrint(doc, hint.project) : null,
@@ -1272,7 +1260,8 @@ globalThis.WaffleDRCOnline = (() => {
       : rulesApi.compiled(doc, {rules: rawRules, defs, project});
     if (now() - t0 > budgetMs) return empty(foundChangedIds, true);
     const sub = doc.pcbDrawing?.pours?.length ? {...doc, items: subItems, pcbDrawing: {...doc.pcbDrawing, pours: []}} : {...doc, items: subItems};
-    const geo = extraction(sub, defs, orderedTypes, project);
+    const silk = orderedTypes.some(type => rulesApi.RULE_READS?.[type]?.includes("silk") ?? true);
+    const geo = rulesApi.kit?.extract ? rulesApi.kit.extract(sub, defs, {project, ...(orderedTypes.includes("sameNetClearance") && {padSlots: true}), ...(!silk && {silk: false})}) : undefined;
     const inSearch = p => !!p && searchBoxes.some(b => C.inside(p, b));
     const unit = opts?.unit || "mm", limit = Number.isFinite(opts?.limit) && opts.limit > 0 ? opts.limit : 64;
 
