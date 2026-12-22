@@ -22,7 +22,7 @@ module.exports = async function propertiesKeep(browser) {
     await page.evaluate(async () => {
       // Every module the panel's contents depend on (inspector-host.js selectionInputs): one that loads later builds it again.
       await WaffleLazy.need(["WaffleUndoStore", "WaffleEditSummary", "WafflePCBEdit", "WafflePCBLayerBar", "WaffleComponentClasses", "WafflePCBSelectionInspector", "WaffleViaStack", "WafflePartInspector",
-        "WaffleSupportPlace", "WafflePCBDraw", "WafflePCBText", "WaffleSchObjects", "WaffleLength", "WaffleViaFence", "WaffleDocumentInspector", "WaffleRules", "WaffleStackup", "WaffleSchObjectInspector",
+        "WaffleSupportPlaceUI", "WafflePCBDraw", "WafflePCBText", "WaffleSchObjects", "WaffleLength", "WaffleViaFence", "WaffleDocumentInspector", "WaffleRules", "WaffleStackup", "WaffleSchObjectInspector",
         "WaffleMultichannel", "WaffleLibraryStore", "WaffleGenericPartsUI", "WafflePCBTextInspector"].filter(n => WaffleLazy.modules().includes(n)));
       const h = WaffleNavHost, panel = document.getElementById("inspector");
       // What the panel says: its text, its fields and their values, without the rows other modules add
@@ -155,11 +155,11 @@ module.exports = async function propertiesKeep(browser) {
       same(r, "as one built afresh");
     }
 
-    // A part's placement role names the part it serves (support-placement.js keeps the roles from edit to
+    // A part's placement role names the part it serves (support-placement-ui.js keeps the roles from edit to
     // edit). The served part moves: the panel and the roles stay. It is renamed: both are made again.
     {
       const found = await run(async () => {
-        const h = WaffleNavHost, d = h.doc(); try { await WaffleLazy.need("WaffleSupportPlace"); } catch {}
+        const h = WaffleNavHost, d = h.doc(); try { await WaffleLazy.need("WaffleSupportPlaceUI"); } catch {}
         for (const p of d.items.filter(i => i.kind === "part")) {
           h.select([p.id]); await __quiet(); h.inspect(); await __quiet();
           const text = document.querySelector("#inspector .spc-explain")?.textContent || "";
@@ -175,9 +175,9 @@ module.exports = async function propertiesKeep(browser) {
       // The library component of the served part: a change of its lifecycle leaves the roles standing
       // (the journal names the definition, as it was); a change of its footprint works them out again.
       const library = edit => run(async ([served, edit]) => {
-        const h = WaffleNavHost, o = h.doc().items.find(i => i.id === served), def = h.project().library.find(x => x.id === o.def), before = WaffleSupportPlace.roleStats().worked;
+        const h = WaffleNavHost, o = h.doc().items.find(i => i.id === served), def = h.project().library.find(x => x.id === o.def), before = WaffleSupportPlaceUI.roleStats().worked;
         const out = await __after(() => { if (edit === "state") def.state = def.state === "nrnd" ? "active" : "nrnd"; else def.footprint.pads[0].w += .01; }, [{library: [def]}]);
-        return {...out, worked: WaffleSupportPlace.roleStats().worked - before};
+        return {...out, worked: WaffleSupportPlaceUI.roleStats().worked - before};
       }, [found.served, edit]);
       r = await library("state");
       assert.equal(r.worked, 0, "a lifecycle change of the served part's component leaves the roles standing");
@@ -397,7 +397,7 @@ module.exports = async function propertiesKeep(browser) {
       await page.waitForFunction(() => WaffleKeymap.command("butter.datasheets.reader"));
       const made = await run(async () => {
         const h = WaffleNavHost, d = h.doc(), p = h.project(), parts = d.items.filter(i => i.kind === "part" && !i.unionId && !i.groupId);
-        await WaffleLazy.need(["WaffleSupportPlace", "WaffleSchObjectInspector"].filter(n => WaffleLazy.modules().includes(n)));
+        await WaffleLazy.need(["WaffleSupportPlaceUI", "WaffleSchObjectInspector"].filter(n => WaffleLazy.modules().includes(n)));
         const by = letter => parts.find(i => i.ref?.startsWith(letter)), R = by("R"), C = by("C"), U = by("U");
         const clone = (of, id, ref, x, more = {}) => { const c = {...structuredClone(of), id, ref, x: of.x + x, y: of.y + 6, ...more}; for (const k in c) if (c[k] === undefined) delete c[k]; return c; };
         // A library component with two footprints to choose from, and one with none.
@@ -554,7 +554,7 @@ module.exports = async function propertiesKeep(browser) {
         // The button of the role section opens the placement of the part shown now.
         await over("fp8", "fp9");
         const place = [...panel.querySelectorAll(".spc-section button")].find(b => b.textContent.includes("Place next to its pin"));
-        if (place) { place.click(); await __quiet(); out.placed = h.selection().join(); WaffleSupportPlace.close?.(); await __quiet(); }
+        if (place) { place.click(); await __quiet(); out.placed = h.selection().join(); WaffleSupportPlaceUI.close?.(); await __quiet(); }
         out.back = back.every(Boolean);
         h.select([]); h.flushChrome(); await __quiet();
         return out;

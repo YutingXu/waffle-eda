@@ -1,5 +1,5 @@
-/* Via stack and Via templates (viastack.js): the stack editor's span row, the cross-section drawing, the template
-   tree's splitter. The Fab profiles dialog (fab-profiles.js) shares the second half of this sheet. */
+/* Via stack and Via templates (viastack-ui.js): the stack editor's span row, the cross-section drawing, the template
+   tree's splitter. */
 .vs-span {display:flex;align-items:center;gap:var(--s-8);min-width:0}
 .vs-span > select {flex:1 1 0;min-width:0}
 .vs-arrow {color:var(--muted);flex:none}

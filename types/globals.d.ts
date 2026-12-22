@@ -701,6 +701,7 @@ declare var WaffleAnnotate: WaffleGen<"WaffleAnnotate">; // app/annotate.js
 declare var WaffleAPI: WaffleGen<"WaffleAPI">; // app/atrium-api.js
 declare var WaffleArrange: WaffleGen<"WaffleArrange">; // app/arrange.js
 declare var WaffleAutoplace: WaffleGen<"WaffleAutoplace">; // app/autoplace.js
+declare var WaffleAutoplaceUI: WaffleGen<"WaffleAutoplaceUI">; // app/packages/pcb-placement/autoplace-ui.js
 declare var WaffleAutorouter: WaffleGen<"WaffleAutorouter">; // app/autorouter.js
 declare var WaffleAutorouterV2: WaffleGen<"WaffleAutorouterV2">; // app/autorouter-v2.js
 declare var WaffleAutorouterWorker: WaffleGen<"WaffleAutorouterWorker">; // app/autorouter-worker.js
@@ -943,6 +944,7 @@ declare var WaffleLasso: WaffleGen<"WaffleLasso">; // app/lasso.js
 declare var WaffleLayerSets: WaffleGen<"WaffleLayerSets">; // app/layer-sets.js
 declare var WaffleLazy: WaffleLazyAPI; // app/lazy.js (hand-typed above)
 declare var WaffleLength: WaffleGen<"WaffleLength">; // app/length-tuning.js
+declare var WaffleLengthUI: WaffleGen<"WaffleLengthUI">; // app/packages/pcb-routing/length-tuning-ui.js
 declare var WaffleLibrary: WaffleGen<"WaffleLibrary">; // app/library-panel.js
 declare var WaffleLibraryDiff: WaffleGen<"WaffleLibraryDiff">; // app/library-diff.js
 declare var WaffleLibraryEditor: WaffleGen<"WaffleLibraryEditor">; // app/library-editor.js
@@ -1071,6 +1073,7 @@ declare var WafflePrefs: WaffleGen<"WafflePrefs">; // app/prefs.js
 declare var WafflePrefsControls: WaffleGen<"WafflePrefsControls">; // app/prefs-controls.js
 declare var WafflePrefsStorage: WaffleGen<"WafflePrefsStorage">; // app/prefs-storage.js
 declare var WafflePrint: WaffleGen<"WafflePrint">; // app/print.js
+declare var WafflePrintUI: WaffleGen<"WafflePrintUI">; // app/packages/fab-outputs/print-ui.js
 declare var WafflePrintReport: WaffleGen<"WafflePrintReport">; // app/print-report.js
 declare var WaffleProblemHover: WaffleGen<"WaffleProblemHover">; // app/problem-hover.js
 declare var WaffleProblemMarks: WaffleGen<"WaffleProblemMarks">; // app/problem-marks.js
@@ -1192,6 +1195,7 @@ declare var WaffleSTEPImport: WaffleGen<"WaffleSTEPImport">; // app/step-import.
 declare var WaffleStress: WaffleGen<"WaffleStress">; // app/stress.js
 declare var WaffleStrokeFont: WaffleGen<"WaffleStrokeFont">; // app/stroke-font.js
 declare var WaffleSupportPlace: WaffleGen<"WaffleSupportPlace">; // app/support-placement.js
+declare var WaffleSupportPlaceUI: WaffleGen<"WaffleSupportPlaceUI">; // app/packages/pcb-placement/support-placement-ui.js
 declare var WaffleSwap: WaffleGen<"WaffleSwap">; // app/component-swap.js
 declare var WaffleSymbolEditor: WaffleGen<"WaffleSymbolEditor">; // app/symbol-editor.js
 declare var WaffleSymbols: WaffleGen<"WaffleSymbols">; // app/symbols.js
@@ -1240,6 +1244,7 @@ declare var WaffleVectorize: WaffleGen<"WaffleVectorize">; // app/vectorize.js
 declare var WaffleViaFence: WaffleGen<"WaffleViaFence">; // app/via-fence.js
 declare var WaffleViaFenceUI: WaffleGen<"WaffleViaFenceUI">; // app/via-fence-ui.js
 declare var WaffleViaStack: WaffleGen<"WaffleViaStack">; // app/viastack.js
+declare var WaffleViaStackUI: WaffleGen<"WaffleViaStackUI">; // app/packages/pcb-stackup/viastack-ui.js
 declare var WaffleViaStubs: WaffleGen<"WaffleViaStubs">; // app/via-stubs.js
 declare var WaffleViewConfig: WaffleGen<"WaffleViewConfig">; // app/view-config.js
 declare var WaffleVSCode: WaffleGen<"WaffleVSCode">; // app/vscode-theme.js
