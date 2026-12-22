@@ -650,7 +650,7 @@ globalThis.WaffleHeadless = (() => {
     const B = need("WaffleBOM", "packages/bom/bom.js"), base = project();
     const settings = B.viewSettings(base, {view: a.view, variant: a.variant});
     const p = variantOf(base, settings);
-    const collected = B.collect(p, {source: a.source ?? settings.source, board: boardId(p, a), forBoard: a.board != null});
+    const collected = B.collect(p, {source: a.source ?? settings.source, board: boardId(p, a)});
     if (a.columns) settings.columns = a.columns;
     if (a.group_by) settings.groupBy = a.group_by;
     if (a.sort) settings.sort = {key: a.sort.key, dir: a.sort.descending ? -1 : 1};

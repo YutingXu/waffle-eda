@@ -230,7 +230,8 @@ globalThis.WaffleDynamicSymbol = (() => {
   function headless(project, a = {}) {
     const op = a.op || "list";
     const sheet = () => {
-      const d = a.document_id != null ? project.documents.find(x => x.id === a.document_id || x.name === a.document_id) : project.documents.find(x => x.kind === "schematic");
+      const d = a.document_id == null ? project.documents.find(x => x.kind === "schematic") :
+        Waffle.findDocument(project, a.document_id, "schematic") || Waffle.findDocument(project, a.document_id);
       if (!d) fail("The project has no schematic" + (a.document_id != null ? " " + a.document_id : "") + ".");
       if (d.kind !== "schematic") fail("Choose a schematic document.");
       return d;

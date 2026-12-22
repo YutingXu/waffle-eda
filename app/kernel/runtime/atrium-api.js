@@ -1738,7 +1738,8 @@ globalThis.WaffleAPI = (() => {
         const p = project(), current = capture();
         return then(bom.prepare(p, settings), () => {
           checkRead(current);
-          return toPlain(bom.report(p, settings));
+          // For a script, board names the board the project's BOM is compared with.
+          return toPlain(bom.report(p, {...settings, board: undefined, pair: settings.board}));
         });
       })],
       "drc": [R, runDRC],

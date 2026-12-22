@@ -1268,14 +1268,16 @@ globalThis.WaffleChecks = (() => {
   }
   function collect(p, a, env) {
     const defs = new Map((p.library || []).map(d => [d.id, d])), notes = [], diagnostics = [], out = [];
-    const wantDoc = d => !a.documents?.length || a.documents.includes(d.id) || a.documents.includes(d.name);
+    // One domain takes one kind of document, so a name that a sheet and a board share is settled by it.
+    const domains = a.domains?.length ? a.domains : DOMAINS, kind = domains.length === 1 ? {schematic: "schematic", layout: "pcb"}[domains[0]] : null;
+    const named = (a.documents || []).map(ref => kind && G.Waffle.findDocument(p, ref, kind) || G.Waffle.findDocument(p, ref)), wantDoc = d => !named.length || named.includes(d);
     // A document that names nothing checkable is refused, never reported as "no problems".
-    const unknown = (a.documents || []).filter(id => !p.documents.some(d => (d.kind === "schematic" || d.kind === "pcb") && (d.id === id || d.name === id)));
+    const unknown = (a.documents || []).filter((_, i) => !["schematic", "pcb"].includes(named[i]?.kind));
     if (unknown.length) throw Error("No schematic sheet or PCB layout is called " + unknown.join(", ") + ". list_documents lists the documents with their IDs and kinds.");
     // So is a check id that names no check: a filter that matches nothing would read as a pass.
     const badChecks = unknownChecks(a.checks);
     if (badChecks) throw Error(badChecks);
-    const domains = a.domains?.length ? a.domains : DOMAINS, wantCheck = prefix => !a.checks?.length || a.checks.some(c => c.startsWith(prefix) || prefix.startsWith(c.split(".").slice(0, 2).join(".")) || mergedId(c).startsWith(prefix));
+    const wantCheck = prefix => !a.checks?.length || a.checks.some(c => c.startsWith(prefix) || prefix.startsWith(c.split(".").slice(0, 2).join(".")) || mergedId(c).startsWith(prefix));
     const sheets = p.documents.filter(d => d.kind === "schematic" && wantDoc(d)), boards = p.documents.filter(d => d.kind === "pcb" && wantDoc(d));
     // What ran (Waffle.examined): the engines by their source name and the documents they read.
     const seen = new Set(), ran = new Set(), read = (source, docs) => { ran.add(source); for (const d of docs) seen.add(d); };
