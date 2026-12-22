@@ -233,7 +233,8 @@ const setCheck = (el, checked) => { assert.ok(el, "missing checkbox"); el.checke
   const multi = WafflePCBSelectionInspector.install(host, {
     el: WaffleNavCommon.el, button: WaffleNavCommon.button,
     isBottom: () => false, LABELS: {pad: "Pads"},
-    plural: (n, w) => n + " " + w, guardLocked: () => true, changeSnap() {}
+    plural: (n, w) => n + " " + w, guardLocked: () => true, changeSnap() {},
+    setField: (items, key, value, options) => WafflePCBEdit.setField(host, items, key, value, options)
   });
   const numericOpts = [];
   const prevLazy = globalThis.WaffleLazy;
