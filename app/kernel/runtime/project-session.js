@@ -158,6 +158,7 @@ globalThis.WaffleProjectSession = (() => {
   // Live tools that re-read targets after undo can instead hold the session.
   // whileCurrent(fn, refused) is fn while the command is current; afterwards it changes nothing, says why and returns
   // `refused`. edit is guarded so: a refused edit returns false, as a locked or read-only one does.
+  // editDocument(doc, fields, fn) edits those fields of one document, whichever tab is in front, under its own locks.
   function command(host, {live = false, document = true, edit = host.edit} = {}) {
     const session = live && holdDraft(host);
     const isCurrent = live ? () => {
@@ -169,9 +170,11 @@ globalThis.WaffleProjectSession = (() => {
       host.info?.("The project or document changed.");
       return refused;
     };
+    const guarded = whileCurrent((...args) => edit.apply(host, args), false);
     return {project: host.project(), doc: host.doc(), defs: host.defs?.(), info: host.info, lastInfo: host.lastInfo, isCurrent, whileCurrent,
       authoredRevision: () => authoredRevision(host),
-      edit: whileCurrent((...args) => edit.apply(host, args), false)};
+      edit: guarded,
+      editDocument: (doc, fields, fn) => guarded(fn, undefined, [{doc, items: [], fields}], {documents: [doc.id]})};
   }
 
   function create(project, currentId, o = {}) {
