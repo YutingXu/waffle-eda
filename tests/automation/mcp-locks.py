@@ -11,6 +11,7 @@ from collections import Counter
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -23,9 +24,11 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests/support"))
 from mcp_stdio import Client, SERVER, close_stdio
 from native_sample import authored_files, ensure_native_host, read_design, revision, write_design
-from commands import COMMANDS  # native_sample.py put mcp/ on the path
+from board_runner import jsc_cli_path  # native_sample.py put mcp/ on the path
+from butter_commands import FEATURE_HANDLERS, discover
 
 S, P = "sch", "pcb"
+OWN = "01952010-a000-7000-8000-%012d"  # records the Butter commands link to need IDs of this form
 IDF = """.HEADER
 BOARD_FILE 3.0 "Mechanical" 2026/12/20.00:00:00 1
 Board MM
@@ -55,9 +58,10 @@ def open_fields():
 
 
 class Server(Client):
-    def __init__(self, test, path, flags=()):
+    def __init__(self, test, path, flags=(), **env):
         self.test, self.seq = test, 0
-        self.proc = subprocess.Popen([sys.executable, "-B", str(SERVER), "--project", str(path), *flags], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+        self.proc = subprocess.Popen([sys.executable, "-B", str(SERVER), "--project", str(path), *flags], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1,
+                                     env={**os.environ, **env})
         test.addCleanup(close_stdio, self, 5)
         self.request("initialize", {"protocolVersion": "2025-06-18", "clientInfo": {"name": "LockTest", "version": "1"}, "capabilities": {}})
         self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
@@ -246,15 +250,84 @@ class ReleasedDesign(unittest.TestCase):
         file.write_text(json.dumps(data))
         return self.call(server, "apply_proposal", {"file": file.name, "proposal_sha256": hashlib.sha256(file.read_bytes()).hexdigest()}, "write")
 
-    def servers(self, folder):
+    def butter(self, draft):
+        """Arguments for every Butter edit command that change the draft, once the records they work on are in it."""
+        def run(command, args, mode="write"):
+            result = self.edit(draft, "run_command", {"command": "butter." + command, "args": args}, mode)
+            return {**result, **result.get("untrusted_design_text", {})}
+
+        def table(x, **size):
+            made = {"documentId": sheet, "itemId": run("tables.create", {"documentId": sheet, "x": x, "y": 100, **size})["itemId"]}
+            grid = run("tables.describe", made, None)
+            return made, [row["id"] for row in grid["rows"]], [column["id"] for column in grid["columns"]]
+        project, sheet, part, early, late, label, block, old, definition = (OWN % n for n in range(9))
+        grid, rows, columns = table(100, rows=2, columns=2)
+        cell = {"rowId": rows[0], "columnId": columns[0]}
+        run("tables.edit-cells", dict(grid, cells=[{**cell, "content": {"kind": "literal", "text": "1"}}]))
+        found, _, (column, *_) = table(200)
+        bind = {"queryDocumentId": sheet, "source": "part", "fields": [{"field": "designator", "columnId": column}]}
+        run("tables.bind-query", {**found, **bind})
+        self.edit(draft, "delete_items", {"document_id": sheet, "ids": [early]})
+        run("tables.refresh-query", found)  # marks the row of the part that is gone, for clear-removed
+        self.edit(draft, "delete_items", {"document_id": sheet, "ids": [late]})
+        link = {"sourceId": label, "url": f"waffle://{project}/{part}"}
+        link_id = run("links.create", link)["record"]["id"]
+        pdf = run("datasheets.reference", {"grant": "part"})["reference"]["id"]
+        view = {"name": "Board", "view": {"documentId": P, "viewport": {"pixelWidth": 800, "pixelHeight": 600},
+                "camera": {"center": [10, 5], "scale": 3.5, "referenceScale": 4, "flipped": False, "rotationRadians": 0}}}
+        view_id = run("savedViews.capture", view)["view"]["id"]
+        slide = {"name": "One", "source": {"kind": "savedView", "savedViewId": view_id}}
+        slides = [run("slides.add", slide)["slide"]["id"] for _ in range(2)]
+        query = run("query.save-query", {"name": "Vias", "source": "via"})["record"]["id"]
+        value = {"scope": "item", "documentId": P, "itemId": "b-R1", "path": ["value"]}
+        run("numericFields.set", {"target": value, "source": "= 5 k\u03a9"})
+        width = {"documentId": P, "ids": ["thin"], "width": 0.42}
+        macro = {"documentId": P, "macro": {"format": "waffle-macro", "version": 1, "id": OWN % 20, "alias": "width", "name": "Width", "selectionOnly": False,
+                 "parameters": [], "steps": [{"id": OWN % 21, "command": "butter.macros.set-track-width", "args": width}]}}
+        return {"butter." + name: args for name, args in {
+            "ai.draft": {"documentId": S, "componentId": "s-R2", "field": "value", "value": "9k"},
+            "datasheets.reference": {"grant": "part", "version": "B"}, "datasheets.assign-part": {"id": pdf, "definitionId": definition},
+            "datasheets.annotate": {"id": pdf, "page": 1, "region": [0, 0, 1000000, 1000000], "type": "highlight"},
+            "drop.place-library": {"documentId": S, "definitionId": "std-r", "x": 101.6, "y": 50.8}, "drop.scope-rule": {"documentId": P, "ruleId": "clearance-1", "netId": "GND"},
+            "drop.attach-model": {"documentId": P, "partId": "b-R1", "file": "body.step"}, "drop.import-table": {"documentId": sheet, "tableId": old, "file": "input.csv"},
+            "drop.bind-calculation": {"documentId": sheet, "calculationId": block, "partDocumentId": sheet, "partId": part, "start": 7, "end": 10},
+            "links.create": dict(link, label="Again"), "links.rebind": {"recordId": link_id, "url": f"waffle://{project}/{block}"}, "links.remove": {"recordId": link_id},
+            "links.anchor": {"documentId": sheet, "ownerId": label, "kind": "net"},
+            "macros.run": macro, "macros.run-step": dict(macro, index=0), "macros.set-track-width": width,
+            "macros.place-power-port": {"documentId": S, "ids": ["s-C1"], "pin": "1", "net": "GND"},
+            "numericFields.set": {"target": value, "source": "= 6 k\u03a9"}, "numericFields.clear": {"target": value},
+            "query.save-query": {"name": "Pads", "source": "pad"}, "query.delete-saved": {"id": query},
+            "savedViews.capture": view, "savedViews.rename": {"id": view_id, "name": "Copper"}, "savedViews.remove": {"id": view_id},
+            "slides.add": slide, "slides.update": {"id": slides[0], "notes": "Begin"}, "slides.remove": {"id": slides[0]}, "slides.reorder": {"ids": slides[::-1]},
+            "tables.create": {"documentId": sheet, "x": 100, "y": 200}, "tables.upgrade": {"documentId": sheet, "itemId": old},
+            "tables.edit-cells": dict(grid, cells=[{**cell, "content": {"kind": "literal", "text": "2"}}]), "tables.edit-axis": dict(grid, axis="rows", action="insert"),
+            "tables.configure": dict(grid, banded=True), "tables.merge": dict(grid, **cell, endColumnId=columns[1], action="merge"), "tables.fill": dict(grid, **cell, endRowId=rows[1]),
+            "tables.import": dict(grid, **cell, format="csv", data="3"), "tables.bind-query": {**grid, **bind, "fields": [{"field": "designator", "columnId": columns[0]}]},
+            "tables.refresh-query": found, "tables.clear-removed": found, "tables.unbind-query": found}.items()}
+
+    def servers(self, folder, engine):
         """The sample as the open draft Rev D, with another draft parked and imported copper no read has finished, and the
         same design released."""
         smoke = load("headless_parity", "tests/automation/headless-parity.py").Smoke
         smoke.setUpClass()
         self.addCleanup(smoke.doClassCleanups)
-        path = write_design(folder / "draft" / "S.waffle", read_design(smoke.template / "Sensor.waffle"))
-        shutil.copy(ROOT / "tests/fixtures/kicad/Lab_Amp.kicad_sym", path.parent)
-        draft = Server(self, path, ["--allow-write"])
+        design = read_design(smoke.template / "Sensor.waffle")
+        resistor = next(d for d in design["library"] if d["id"] == "std-r")
+        part = {"kind": "part", "def": "std-r", "value": "1k", "x": 10, "angle": 0, "pinNets": {}}
+        frame = {"kind": "textframe", "x": 6, "w": 40, "h": 16}
+        design["id"], design["library"] = OWN % 0, design["library"] + [dict(resistor, id=OWN % 8)]
+        design["documents"].append({"id": OWN % 1, "kind": "schematic", "name": "Own IDs", "grid": 1.27, "outline": [], "notes": [], "items": [
+            *(dict(part, id=OWN % n, ref=f"R{n}2", y=20 * n) for n in (2, 3, 4)), {"kind": "netlabel", "id": OWN % 5, "text": "VIN", "x": 60, "y": 10},
+            dict(frame, id=OWN % 6, y=100, text="Calc = R22", calculation={"assertions": [], "bindings": [], "languageVersion": 1}),
+            dict(frame, id=OWN % 7, y=130, text="Table", widget={"type": "table", "fallback": {"type": "text", "text": "Table"}, "state": {"columns": [{"id": "a", "title": "A"}], "rows": []}})]})
+        path = write_design(folder / "draft" / "S.waffle", design)
+        for file in "kicad/Lab_Amp.kicad_sym", "butter-acceptance/drop/body.step", "butter-acceptance/drop/input.csv":
+            shutil.copy(ROOT / "tests/fixtures" / file, path.parent)
+        pdf = folder / "Part.pdf"
+        pdf.write_bytes(subprocess.check_output(["node", "-p", 'require("./tests/support/datasheet-pdf.cjs").fixture(1).toString()'], cwd=ROOT))
+        flags = ["--allow-write", "--datasheet-input", f"part={pdf}", *(flag for name in FEATURE_HANDLERS for flag in ("--enable-butter", name))]
+        env = {"XDG_CACHE_HOME": str(folder / "cache"), "LOCALAPPDATA": str(folder / "cache"), **({"ATRIUM_MCP_ENGINE": engine} if engine else {})}
+        draft = Server(self, path, flags, **env)
         draft.path = path
         violation = lambda: self.call(draft, "check", {})[1]["items"][0]["key"]
         self.names = {"<comment>": self.edit(draft, "add_comment", {"component": "R1", "text": "Early"})["comment_id"],
@@ -264,6 +337,7 @@ class ReleasedDesign(unittest.TestCase):
         board["pcbDrawing"] = {"annotations": {}, "sourceFill": "pour"}  # as import-eagle.js leaves a board
         board.pop("sourcePourSignature", None)
         write_design(path, design)
+        butter = self.butter(draft)
         for name, args in (("place_generic_part", {"document_id": S, "family": "resistor", "x": 60.96, "y": 40.64, "value": "1k", "designator": "R9"}),
                            ("run_command", {"command": "variant_edit", "args": {"op": "create", "name": "Lite"}}),
                            ("run_command", {"command": "new_revision", "args": {"letter": "F"}}), (self.MOVE["tool"], self.MOVE["args"]),
@@ -272,45 +346,56 @@ class ReleasedDesign(unittest.TestCase):
         self.names["<violation>"] = violation()
         path = folder / "released" / "S.waffle"
         shutil.copytree(draft.path.parent, path.parent)
-        released = Server(self, path, ["--allow-write"])
+        released = Server(self, path, flags, **env)
         released.path = path
         self.edit(released, "run_command", self.RELEASE["args"])
         for server in draft, released:
             server.files = authored_files(server.path.parent)
-        return draft, released, smoke("cases").cases()
+        return draft, released, smoke("cases").cases(), butter
 
     def test_a_released_design_changes_only_through_a_revision_operation(self):
+        """With the engine this platform ships, and in process, where an edit that awaits something lands after its call."""
         ensure_native_host()
+        for engine in ["", "inprocess"] if jsc_cli_path() else [""]:
+            with self.subTest(engine=engine):
+                self.changes_only_through_a_revision_operation(engine)
+
+    def changes_only_through_a_revision_operation(self, engine):
         with tempfile.TemporaryDirectory() as temp:
-            draft, released, smoke = self.servers(Path(temp))
+            draft, released, smoke, butter = self.servers(Path(temp).resolve(), engine)
             tools = draft.request("tools/list", {})["tools"]
             steps = set(next(t for t in tools if t["name"] == "pipeline")["inputSchema"]["properties"]["steps"]["items"]["properties"]["tool"]["enum"])
             cases = [(name, args) for name, rows in LockedObjects.CASES.items() for args, expected in rows if not expected.startswith("no ")]
             cases += [case for writes in LockedObjects.ELSEWHERE.values() if isinstance(writes, dict) for case in writes.items()]
             cases += [("run_command", {"command": name, "args": args}) for name, args, mode, works in smoke
                       if mode in ("plan", "proposal") and name != "erc" and name not in self.OPERATIONS]
+            cases += [("run_command", {"command": name, "args": args}) for name, args in butter.items()]
+            alone = {name for name, (_, spec) in discover(FEATURE_HANDLERS).items() if spec.get("mcpAdapter")}  # no pipeline takes them
+            if engine:  # the calls that await something; the rest is the same code on either engine
+                cases = [(name, args) for name, args in cases if name in ("query", "run_script") or args.get("command") in butter]
             unmade = [{"command": name, "args": args} for name, args, _, works in smoke if not works]  # may fail: the sample lacks what they need
             base = json.loads(Path(self.edit(released, "run_command", {"command": "set_revision_status", "args": self.OPERATIONS["set_revision_status"]}, "proposal")["proposal_file"]).read_text())["format2_base"]
 
             ways_run, still, ran = Counter(), [self.CHECK], set(self.OPERATIONS)
             for name, args in cases:
                 args = json.loads(re.sub("<[a-z]+>", lambda m: self.names[m[0]], json.dumps(args)))
-                step = {"tool": name, "args": args}
+                step, in_steps = {"tool": name, "args": args}, name in steps and args.get("command") not in alone
                 with self.subTest(tool=name, args=args):
                     code, result = self.call(draft, name, args, "proposal")
                     if code and args in unmade:
                         continue
                     self.assertIsNone(code, result)
                     ran.add(args.get("command"))
+                    self.assertTrue(result["changes"] or args.get("command") not in butter, "a case of butter() changes the draft")
                     if not result["changes"]:
                         self.assertIsNone(self.call(released, name, args, "proposal")[0])
-                        still += [step] if name in steps else []
+                        still += [step] if in_steps else []
                         continue
                     ways = {"proposal": lambda: self.call(released, name, args, "proposal"),
                             "reviewed proposal": lambda: self.apply(released, dict(json.loads(Path(result["proposal_file"]).read_text()), source_sha256=revision(released.path), format2_base=base))}
                     if name != "propose_component_edits":
                         ways["write"] = lambda: self.call(released, name, args, "write")
-                    if name in steps:
+                    if in_steps:
                         ways["pipeline"] = lambda: self.call(released, "pipeline", {"steps": [self.CHECK, step]}, "write")
                         ways["pipeline that releases it"] = lambda: self.call(draft, "pipeline", {"steps": [self.RELEASE, self.CHECK, step]}, "write")
                     for way, run in ways.items():
@@ -320,14 +405,16 @@ class ReleasedDesign(unittest.TestCase):
                             same = [self.restore(server) for server in (draft, released)]
                             self.assertEqual((code, same), ("read_only_revision", [True, True]), str(text)[:400])
                             self.assertIn("Rev D is released and read-only", text)
-            self.assertEqual({name for name, spec in COMMANDS.items() if spec["kind"] == "edit"} - ran, {"diffpair_retrace"},
-                             "a new edit command needs a case in headless-parity.py (the sample has no differential pair)")
+            commands = {c["command"] for c in self.call(draft, "list_commands", {"detail": "full"})[1]["commands"] if c["kind"] == "edit"}
+            if not engine:
+                self.assertEqual(commands - ran, {"diffpair_retrace"},
+                                 "a new edit command needs a case in headless-parity.py, or in butter() here (the sample has no differential pair)")
             # Every tool that only reads, as far as the sample has what it reads, and every edit that found nothing to change.
             still += [{"tool": t["name"], "args": {}} for t in tools if t["annotations"]["readOnlyHint"] and t["name"] in steps and
                       not t["inputSchema"].get("required") and self.call(draft, t["name"], {})[0] is None]
             still.append({"tool": "run_script", "args": {"code": "const found = await api.drc(); return api.items.count()"}})
-            print("released design:", len(cases), "cases,", dict(ways_run), "refused,", len(still), "steps that change nothing", file=sys.stderr)
-            self.assertTrue(ways_run["proposal"] > 90 and ways_run["pipeline that releases it"] > 75 and len(still) > 25, (ways_run, len(still)))
+            print("released design:", engine or "default engine", len(cases), "cases,", dict(ways_run), "refused,", len(still), "steps that change nothing", file=sys.stderr)
+            self.assertTrue(ways_run["proposal"] > (40 if engine else 130) and ways_run["pipeline that releases it"] > (30 if engine else 105) and len(still) > (15 if engine else 25), (ways_run, len(still)))
             was = read_design(draft.path)["documents"]
             for part in still[::2], still[1::2]:  # a pipeline takes 32 steps
                 with self.subTest(changes_nothing=[step["tool"] for step in part]):

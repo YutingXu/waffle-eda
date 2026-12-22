@@ -212,8 +212,9 @@ globalThis.WaffleHeadless = (() => {
   const KIND_NAMES = {pcb: "PCB layout", schematic: "schematic sheet", panel: "panel", drawing: "drawing"};
   const board = (p, id, arg) => documentFor(p, id, "pcb", arg);
   const boardId = (p, a) => a.board == null ? undefined : board(p, a.board, "board").id;
-  // The operation in progress: the working copy it began with, and whether it edits the design.
-  let edit = {start: null, inPlace: false};
+  // The operation in progress: the working copy the last one left, and whether this one edits the design. An edit that
+  // finishes in a promise can land between two operations; it belongs to the one that comes for its result.
+  let edit = {start: null, inPlace: false}, left = {work: null, version: 0};
   function mutable() {
     if (!S.base) fail("Load the saved project first.");
     // dispatch judges an edit of locked objects or of a released design against what it began with: that stays as it was.
@@ -1452,6 +1453,7 @@ globalThis.WaffleHeadless = (() => {
     }
     function complete({command, result, mode}, {ops, file, commit, failure}) {
       if (!current()) return {error:"The design revision changed during this Butter command.", code:"stale_source"};
+      if (failure?.code === "read_only" && WaffleRevisionRecord.locked(p)) return readOnly(p); // a field of a released design
       if (a.pipeline && failure) return {error:failure.message, code:failure.code};
       const head = {result, changes:ops?.length ?? 0};
       if (ops?.length) {
@@ -2272,7 +2274,7 @@ globalThis.WaffleHeadless = (() => {
   // (Waffle.locks) or a released design (WaffleProposal.editsRelease), the working copy is put back and the edit refused.
   function dispatch(fn, args, body, companion) {
     const L = globalThis.Waffle?.locks;
-    edit = {start: S.work, inPlace: false};
+    edit = {start: S.work && left.work, inPlace: false};
     L?.begin();
     if (args.include_locked) L.automatic("asked");
     const out = fn(args, body, companion);
@@ -2284,7 +2286,8 @@ globalThis.WaffleHeadless = (() => {
   }
   function WaffleHeadless(headerText, body, companion) {
     const h = JSON.parse(headerText), fn = OPS[h.op] || fail("Unknown headless operation " + h.op + ".");
-    const before=S.version, out = dispatch(fn, h.args || {}, body, companion);
+    const before=left.version, out = dispatch(fn, h.args || {}, body, companion);
+    left = {work: S.work, version: S.version};
     const [head, raw] = Array.isArray(out) ? out : [out];
     const entries=S.work?.numericExpressions;
     if(h.op!=="numeric_settlement" && before!==S.version && Array.isArray(entries) && entries.length)
