@@ -278,6 +278,35 @@ async function main() {
     move(11);
     await settle("the first edit after Repour All", true);
     assert.equal(workers, 1, "the refill worker stays");
+    const prepared = Object.values(P.live.last.polygons || {}).map(st => st.preparedItems?.full);
+    assert.ok(prepared.length && prepared.every(full => full === "first"), "the refill worker let go of its sessions: " + prepared);
+  }
+
+  // A Repour All of every pour that ends without storing its copper (its commit is refused here): a
+  // Save waits on it alone, with no live refill under way or due, and the live refill it held back
+  // runs when it is over.
+  {
+    const before = commits;
+    holdResult = true;
+    move(12);
+    await until(() => held, "the edit's live refill has its reply held back");
+    let busy = null, saving = null, asked = null;
+    await P.repour(board, defs, {project}, () => {busy = P.live.busy;saving = P.live.pendingSave(board);asked = requests;},
+      message => {
+        if (message !== "Repouring polygon pours…") return;
+        holdResult = false;
+        held(); held = null;
+        // An edit while Repour All fills the board: its live refill waits.
+        move(13);
+      });
+    assert.equal(busy, false, "no live refill is under way or due while Repour All fills the board");
+    assert.ok(saving, "Save waits for Repour All alone");
+    assert.equal(commits, before, "the refused Repour All stored nothing");
+    await until(() => requests > asked, "the live refill Repour All held back runs once it ends without copper");
+    await saving;
+    await settle("a Repour All that stored nothing", true);
+    move(11);
+    await settle("after a Repour All that stored nothing", true);
   }
 
   // Online DRC asks tiles.previewing before it sends an edit to its worker (drc-view.js yields):
