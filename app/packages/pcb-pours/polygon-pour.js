@@ -8931,6 +8931,11 @@ globalThis.WafflePolygonPour=(()=>{
       const up=await driveSlices(currentSteps(doc,defs,options,value=>{basis=value;}),owned);
       if(!up||!owned())return;
       if(up.value&&rev0===H.revision()){info("Polygon pours are up to date");return;}
+      // This run fills every pour. A live refill beside it would fill them all twice, and its commit
+      // would start this run again: the live refill is stopped, none starts until this run is over
+      // (run(); a Save waits for this one: pendingSave), and the refill worker lets go of what it kept
+      // from the copper replaced here.
+      if(!options.only){token.whole=doc;stopRun(live.running?.control);live.client?.cancel();live.client?.release();}
       main+=up.main;rev=H.revision();if(rev!==rev0||H.drag?.()?.before)basis=null;
       info("Repouring polygon pours…");
       let showing=false;try{showing=!!pool&&!!A?.begin?.({doc,ids:options.only||polygons(doc).map(p=>p.id),estimateMs:expectMs(doc),token});}catch{/* display only */}
@@ -8960,6 +8965,7 @@ globalThis.WafflePolygonPour=(()=>{
         const ta=now();let applied=null;
         edit(()=>{applied=apply(doc,currentDefs,{...opts,result,plan:plan.value},ahead.out.publication);});
         if(!applied)return;
+        token.waiting=false;
         restamp(doc,result.stats.reuseSeq);
         const commit=now()-ta,ms=now()-t0;main+=commit;
         // The last Repour All's wall time and CPU (this thread: prepare, reuse checks, finish, signatures, the commit; workers: the solves).
@@ -8974,6 +8980,8 @@ globalThis.WafflePolygonPour=(()=>{
       info("Couldn’t repour polygon pours. " + (e?.message || e));
     }finally{
       if(pooled===token)pooled=null;
+      // A live refill waited, and this run ended without its copper.
+      if(token.waiting)schedule();
       signal?.removeEventListener?.("abort",stop);
       try{A?.end?.(token,{committed:false});}catch{/* display only */}
       wakeSettle();
@@ -10469,6 +10477,7 @@ globalThis.WafflePolygonPour=(()=>{
       return;
     }
     if(live.running){live.again=true;return;}
+    if(pooled?.whole===doc){pooled.waiting=true;return;}
     if(doc?.kind!=="pcb"||!(doc.items||[]).some(i=>i.kind==="polygon")){
       if(specState.handle)cancelDragSpec("abort",false);
       return;
@@ -10997,7 +11006,7 @@ globalThis.WafflePolygonPour=(()=>{
     const H=live.host,project=H?.project?.();
     const owned=()=>live.host===H&&H?.project?.()===project&&project?.documents?.includes(doc);
     const pending=()=>owned()&&(live.running?.doc===doc||liveEnabled()&&
-      (live.timerDoc===doc&&live.timer?.current?.()!==false||live.deferred&&H.doc?.()===doc));
+      (live.timerDoc===doc&&live.timer?.current?.()!==false||live.deferred&&H.doc?.()===doc||pooled?.whole===doc));
     if(doc?.kind!=="pcb"||only&&!only.includes(doc.id)||!pending()||
       !(doc.items||[]).some(i=>i.kind==="polygon"))return null;
     if(live.saving?.doc===doc)return live.saving.promise;

@@ -512,6 +512,7 @@
       try {
         load();
         if (m.type === "reset") reset(m);
+        else if (m.type === "release") area?.sessions.clear();
         else if (m.type === "document") {
           const {fields, drawing} = m;
           incoming = specPending = null;
