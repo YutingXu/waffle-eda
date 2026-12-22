@@ -2,7 +2,9 @@
 // Keep-outs over poured copper (pcb-draw.js keepoutViolations): a poured region's points are made only when read,
 // and a keep-out reads the region's edges near it from the region's rings in place. The findings equal those of
 // the features made whole (the same module with the rings not kept), keep-out by keep-out, for keep-outs across
-// the pours' edges, inside the copper, inside its holes and outside it, on one layer and on every layer.
+// the pours' edges, inside the copper, inside its holes and outside it, on one layer and on every layer; and again
+// after edits of keep-outs, objects, polygons and fills. A check after an edit decodes only copper runs that
+// changed or are near a keep-out, and none of a layer where no keep-out restricts copper.
 // Run: node tests/checks/keepout-poured-copper.cjs
 const assert = require("node:assert/strict");
 const {readFileSync} = require("node:fs");
@@ -15,10 +17,12 @@ for (const m of ["model", "nav-common", "spatial", "undo-store", "pcb-appearance
   require(appFile(m + ".js"));
 require(resolve(root, "tests/pcb/dense-board.js"));
 const P = WafflePolygonPour, lazy = WafflePCBDraw;
-// The same module with the rings not kept: every poured feature made whole, every edge on the edge grid.
-const source = readFileSync(appFile("pcb-draw.js"), "utf8"), marker = "POUR_RINGS.set(f, rings); ";
+// The same module with the rings not kept and no layer skipped: every poured feature made whole, every edge on the edge grid.
+const source = readFileSync(appFile("pcb-draw.js"), "utf8"), marker = "POURED.set(f, copper); ";
+const skipping = "keepoutCopper(i, defs, doc, wanted);";
 assert.ok(source.includes(marker), "pcb-draw.js keeps a poured feature's rings");
-new Function(source.replace(marker, ""))();
+assert.ok(source.includes(skipping), "pcb-draw.js skips the layers no keep-out restricts");
+new Function(source.replace(marker, "").replace(skipping, "keepoutCopper(i, defs, doc);"))();
 const whole = globalThis.WafflePCBDraw;
 globalThis.WafflePCBDraw = lazy;
 assert.notEqual(whole, lazy);
@@ -60,4 +64,46 @@ assert.deepEqual(a, b, "the findings of poured copper read in place equal those 
 // A poured feature made whole on read is the feature made at once.
 const poly = doc.items.find(i => i.id === "top"), [f] = lazy.pourFeatures(doc, poly), [g] = whole.pourFeatures(doc, poly);
 assert.deepEqual(JSON.parse(JSON.stringify(f)), JSON.parse(JSON.stringify(g)));
-console.log("ok - " + a.length + " keep-out findings over " + regions + " poured regions equal those of the features made whole");
+
+// Edits: a keep-out moved, put on another layer, let copper through, added and removed; an object moved; a
+// polygon's outline and clearance changed; each with or without a refill.
+const keeps = () => doc.items.filter(i => lazy.isKeepout(i)), pick = l => l[Math.floor(rnd() * l.length)];
+const shift = (i, d) => {const x = (rnd() - .5) * d, y = (rnd() - .5) * d; if (i.points) i.points = i.points.map(q => [q[0] + x, q[1] + y]); else {i.x += x; i.y += y;}};
+const EDITS = [() => shift(pick(keeps()), 3), () => {pick(keeps()).layer = pick(["Top", "Bottom", "Keep-Out"]);}, () => {pick(keeps()).keepoutRestrictions = pick([undefined, 1, 4]);},
+  () => doc.items.push({...pick(keeps()), id: "new" + doc.items.length}), () => doc.items.splice(doc.items.indexOf(pick(keeps())), 1),
+  () => shift(pick(doc.items.filter(i => i.kind === "via" || i.kind === "part")), 4), () => shift(poly, 1), () => {poly.clearance = pick([.2, .5]);}];
+let total = 0;
+for (let n = 0; n < 48; n++) {
+  EDITS[n % EDITS.length]();
+  if (n % 3) P.apply(doc, defs, {project: p});
+  const rows = found(lazy); total += rows.length;
+  assert.deepEqual(rows, found(whole), "after edit " + n);
+}
+assert.ok(total > 48, "findings over the edits: " + total);
+
+// What a check decodes: the runs of the copper read (their rings), with nothing left cached by the pour module.
+const C = WafflePCBPours, contours = C.contours, decoded = new Set();
+const reading = fn => {
+  decoded.clear();
+  C.contours = r => {for (const run of C.copperRuns(C.copperOf(r))) decoded.add(run); return contours(r);};
+  try {fn();} finally {C.contours = contours;}
+  return decoded.size;
+};
+const runsOf = layer => new Set(doc.pcbDrawing.pours.filter(r => r.layer === layer).flatMap(r => C.copperRuns(C.copperOf(r))));
+doc.items = doc.items.filter(i => !lazy.isKeepout(i));
+const keep = {id: "one", kind: "graphic", layer: "Top", net: "", width: 0, fill: true, closed: true, keepout: true, points: rect(2, 2, 2.4, 2.4)};
+doc.items.push(keep);
+P.apply(doc, defs, {project: p, reuse: false});
+const top = runsOf("Top");
+assert.ok(top.size > 4 && runsOf("Bottom").size, "the copper is held as runs: " + top.size);
+reading(() => found(lazy));
+assert.ok([...decoded].every(run => top.has(run)), "no copper of a layer without a keep-out is read");
+const near = reading(() => found(lazy));
+assert.ok(near < top.size / 2, "a second check reads the runs near the keep-out: " + near + " of " + top.size);
+shift(pick(doc.items.filter(i => i.kind === "via")), .3);
+P.apply(doc, defs, {project: p});
+const changed = [...runsOf("Top")].filter(run => !top.has(run)).length, again = reading(() => found(lazy));
+assert.ok(again <= changed + near, "after a refill, those and the runs it changed: " + again + " (" + changed + " changed)");
+keep.keepoutRestrictions = 1;
+assert.equal(reading(() => found(lazy)), 0, "a keep-out that lets copper through reads none");
+console.log("ok - " + a.length + " keep-out findings over " + regions + " poured regions equal those of the features made whole, and " + total + " over 48 edits; one keep-out reads " + near + " of " + top.size + " runs");

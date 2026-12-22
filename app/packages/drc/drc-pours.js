@@ -58,51 +58,28 @@ globalThis.WaffleDRCPours = (() => {
       }
     };
   };
-  // The ring boxes of a region ([x0, y0, x1, y1] per ring): the pour engine's (kept per run, shared by
-  // every version of an island), else computed here and kept with the region's data.
-  const ringBoxCache = new WeakMap();
-  function ringBoxes(region, rings) {
-    if (P()?.ringBoxes) return P().ringBoxes(region);
-    const held = ringBoxCache.get(region);
-    if (held && held.data === region.data && held.count === region.count) return held.boxes;
-    const boxes = new Float64Array(rings.length * 4);
+  // edgeGrid() for queries inside `area` (boxes) only: the edges whose cells meet the area's cells, in edgeGrid's
+  // order, so every query inside the area visits the same edges in the same order, and the rings they are of (and
+  // the outline, whose first vertex gapTo reads). Its containment test is the same crossing test as edgeBands(),
+  // over the rings that can cross the ray. An online re-check near a few objects reads the rings near them, not the
+  // whole region (copper: geometry.js pouredCopper).
+  function localGrid(copper, cell, area) {
+    const m = new Map(), key = (x, y) => x * 73856093 ^ y * 19349663, at = v => Math.floor(v / cell);
+    const cells = area.map(b => b.map(at)), hits = (x0, y0, x1, y1) => cells.some(c => x0 <= c[2] && x1 >= c[0] && y0 <= c[3] && y1 >= c[1]);
+    const rings = copper.where((x0, y0, x1, y1) => hits(at(x0), at(y0), at(x1), at(y1)), true);
     for (let r = 0; r < rings.length; r++) {
-      const ring = rings[r];
-      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-      for (let i = 0; i < ring.length; i += 2) { const x = ring[i], y = ring[i + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-      boxes[4 * r] = x0; boxes[4 * r + 1] = y0; boxes[4 * r + 2] = x1; boxes[4 * r + 3] = y1;
-    }
-    ringBoxCache.set(region, {data: region.data, count: region.count, boxes});
-    return boxes;
-  }
-  // edgeGrid() for queries inside `area` (boxes) only: the edges whose cells meet the area's cells, in
-  // edgeGrid's order, so every query inside the area visits the same edges in the same order. Its
-  // containment test is the same crossing test as edgeBands(), over the rings that can cross the ray.
-  // An online re-check near a few objects costs the rings near them, not the whole region.
-  function localGrid(rings, boxes, cell, area) {
-    const m = new Map(), key = (x, y) => x * 73856093 ^ y * 19349663;
-    const cells = area.map(b => [Math.floor(b[0] / cell), Math.floor(b[1] / cell), Math.floor(b[2] / cell), Math.floor(b[3] / cell)]);
-    const hits = (x0, y0, x1, y1) => cells.some(c => x0 <= c[2] && x1 >= c[0] && y0 <= c[3] && y1 >= c[1]);
-    for (let r = 0; r < rings.length; r++) {
-      if (!hits(Math.floor(boxes[4 * r] / cell), Math.floor(boxes[4 * r + 1] / cell), Math.floor(boxes[4 * r + 2] / cell), Math.floor(boxes[4 * r + 3] / cell))) continue;
       const ring = rings[r], n = ring.length >> 1;
       for (let i = 0; i < n; i++) {
         const j = (i + 1) % n, x0 = Math.min(ring[2 * i], ring[2 * j]), x1 = Math.max(ring[2 * i], ring[2 * j]), y0 = Math.min(ring[2 * i + 1], ring[2 * j + 1]), y1 = Math.max(ring[2 * i + 1], ring[2 * j + 1]);
-        const cx0 = Math.floor(x0 / cell), cx1 = Math.floor(x1 / cell), cy0 = Math.floor(y0 / cell), cy1 = Math.floor(y1 / cell);
+        const cx0 = at(x0), cx1 = at(x1), cy0 = at(y0), cy1 = at(y1);
         if (!hits(cx0, cy0, cx1, cy1)) continue;
         for (let x = cx0; x <= cx1; x++) for (let y = cy0; y <= cy1; y++) {
           const k = key(x, y); let l = m.get(k); if (!l) m.set(k, l = []); l.push(r, i);
         }
       }
     }
-    const localInside = (x, y) => {
-      let odd = false;
-      for (let r = 0; r < rings.length; r++) {
-        if (boxes[4 * r + 1] <= y && boxes[4 * r + 3] > y && boxes[4 * r + 2] >= x && G.WaffleGeometry.inFlatRing(x, y, rings[r])) odd = !odd;
-      }
-      return odd;
-    };
-    return {inside: localInside, prepare() {}, query: gridQuery(m, cell, key, rings)};
+    const localInside = (x, y) => inside(x, y, copper.where((x0, y0, x1, y1) => y0 <= y && y1 > y && x1 >= x));
+    return {rings, grid: {inside: localInside, prepare() {}, query: gridQuery(m, cell, key, rings)}};
   }
   // The gap between a DRC feature (convex pieces grown by a radius) and the poured region.
   function gapTo(f, rings, grid, need) {
@@ -482,12 +459,12 @@ globalThis.WaffleDRCPours = (() => {
         const near = recs.filter(rec => !(rec.f.box[0] > b[2] + reach || rec.f.box[2] < b[0] - reach || rec.f.box[1] > b[3] + reach || rec.f.box[3] < b[1] - reach));
         // An online re-check reads only the regions near what it re-checks.
         if (!full && !near.length) return false;
-        let rings;
-        try { rings = P().contours(r); } catch { return false; }
-        if (!rings?.length) return false;
+        let copper;
+        try { copper = full ? P().contours(r) : G.WaffleGeometry.pouredCopper(P(), r); } catch { return false; }
+        if (full && !copper?.length) return false;
         if (!near.length) return true;
-        const pour = pourOf(r), grid = full ? edgeGrid(rings, gcell) :
-          localGrid(rings, ringBoxes(r, rings), gcell, near.map(rec => [rec.f.box[0] - reach, rec.f.box[1] - reach, rec.f.box[2] + reach, rec.f.box[3] + reach]));
+        const pour = pourOf(r), {rings, grid} = full ? {rings: copper, grid: edgeGrid(copper, gcell)} :
+          localGrid(copper, gcell, near.map(rec => [rec.f.box[0] - reach, rec.f.box[1] - reach, rec.f.box[2] + reach, rec.f.box[3] + reach]));
         if (full) { yield {region: r, part: true}; grid.prepare(); yield {region: r, part: true}; }
         const order = near.map(rec => { const c = cellsOf(rec.f.box, cell); return {rec, cx: Math.max(c[0], rx0), cy: Math.max(c[1], ry0)}; }).sort(scanOrder);
         let work = 0;

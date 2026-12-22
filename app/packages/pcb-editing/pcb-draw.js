@@ -461,7 +461,7 @@ globalThis.WafflePCBDraw = (() => {
   }
 
   // ------------------------------------------------------------------ measurement geometry
-  const {closestSegments, orient, projectPointOnSegment, inRing:inside, inFlatRing} = globalThis.WaffleGeometry;
+  const {closestSegments, orient, projectPointOnSegment, inRing:inside, inFlatRing, pouredCopper} = globalThis.WaffleGeometry;
   const segPoint = (p, a, b) => dist(p, projectPointOnSegment(p, a, b));
   const segmentsOf = f => {
     const pts = f.pts; if (pts.length === 1) return [[pts[0], pts[0]]];
@@ -470,15 +470,9 @@ globalThis.WafflePCBDraw = (() => {
     for (const h of f.holes || []) for (let k = 0; k < h.length; k++) out.push([h[k], h[(k + 1) % h.length]]);
     return out;
   };
-  // Inside a filled feature: inside its outline and outside its holes (poured copper, read from its rings in place).
-  const within = (p, f) => {
-    const rings = POUR_RINGS.get(f);
-    if (!rings) return f.filled && f.pts.length > 2 && inside(p, f.pts) && !(f.holes || []).some(h => inside(p, h));
-    if (!(rings[0].length >> 1 > 2) || !inFlatRing(p[0], p[1], rings[0])) return false;
-    for (let h = 1; h < rings.length; h++) if (inFlatRing(p[0], p[1], rings[h])) return false;
-    return true;
-  };
-  const firstPoint = f => { const rings = POUR_RINGS.get(f); return rings ? [rings[0][0], rings[0][1]] : f.pts[0]; };
+  // Inside a filled feature: inside its outline and outside its holes (poured copper: POURED).
+  const within = (p, f) => POURED.has(f) ? pouredHolds(POURED.get(f), p) : f.filled && f.pts.length > 2 && inside(p, f.pts) && !(f.holes || []).some(h => inside(p, h));
+  const firstPoint = f => POURED.get(f)?.first.slice() ?? f.pts[0];
   /** Edge-to-edge gap between two features: {d, pa, pb} (pa on a's edge, pb on b's). */
   function featureGap(a, b, edgesOf = segmentsOf) {
     if (within(b.pts[0], a)) return {d: 0, pa: b.pts[0], pb: b.pts[0], overlap: true};
@@ -562,30 +556,31 @@ globalThis.WafflePCBDraw = (() => {
     return layers.map(layer=>padFeature(p,parent,layer)).filter(Boolean);
   }
   /** Copper-style features of a board item (track capsules, pad shapes, filled regions…). */
+  const ringPoints = xy => { const q = []; for (let k = 0; k + 1 < xy.length; k += 2) q.push([xy[k], xy[k + 1]]); return q; };
+  // Whether point p is in poured copper: inside its outline and outside its holes. (Where an edge crosses the
+  // point's level can round a hair past the ring's bounds.)
+  function pouredHolds(copper, [x, y]) {
+    const holds = (x0, y0, x1, y1) => x >= x0 - 1e-6 && x <= x1 + 1e-6 && y >= y0 && y <= y1;
+    return holds(...copper.outline) && copper.where(holds).every((ring, k) => inFlatRing(x, y, ring) === !k);
+  }
   // Poured copper of a polygon (stored regions tagged with its id): outlines with holes, in mm. A region's bounds
   // (featureBox's) are read from its outline at once; its points, and its holes, are made when first read (a
-  // keep-out check reads its rings in place: POUR_RINGS, until either is written).
-  const ringPoints = xy => { const q = []; for (let k = 0; k + 1 < xy.length; k += 2) q.push([xy[k], xy[k + 1]]); return q; };
-  const ringBox = xy => {
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (let k = 0; k + 1 < xy.length; k += 2) { x0 = Math.min(x0, xy[k]); y0 = Math.min(y0, xy[k + 1]); x1 = Math.max(x1, xy[k]); y1 = Math.max(y1, xy[k + 1]); }
-    return [x0, y0, x1, y1];
-  };
-  const POUR_RINGS = new WeakMap();
+  // keep-out check reads its copper in place: POURED, until either is written). wanted(layer): the layers to read.
+  const POURED = new WeakMap();
   const madeOnRead = (f, k, make) => Object.defineProperty(f, k, {enumerable: true, configurable: true,
     get() { const value = make(); Object.defineProperty(f, k, {value, writable: true, enumerable: true, configurable: true}); return value; },
-    set(value) { POUR_RINGS.delete(f); Object.defineProperty(f, k, {value, writable: true, enumerable: true, configurable: true}); }});
-  function pourFeatures(doc, poly) {
-    const C = globalThis.WafflePCBPours?.contours, out = [];
-    if (!C) return out;
+    set(value) { POURED.delete(f); Object.defineProperty(f, k, {value, writable: true, enumerable: true, configurable: true}); }});
+  function pourFeatures(doc, poly, wanted) {
+    const out = [];
+    if (!globalThis.WafflePCBPours) return out;
     for (const r of doc?.pcbDrawing?.pours || []) {
-      if (r.polygon !== poly.id) continue;
-      let rings; try { rings = C(r); } catch { continue; }
-      if (!rings.length) continue;
+      const layer = r.layer || poly.layer;
+      if (r.polygon !== poly.id || wanted && !wanted(layer)) continue;
+      let copper; try { copper = pouredCopper(globalThis.WafflePCBPours, r); } catch { continue; }
       const f = {};
-      madeOnRead(f, "pts", () => ringPoints(rings[0])); madeOnRead(f, "holes", () => rings.slice(1).map(ringPoints));
-      Object.assign(f, {filled: true, r: 0, layers: [r.layer || poly.layer], poured: true, box: ringBox(rings[0])});
-      POUR_RINGS.set(f, rings); out.push(f);
+      madeOnRead(f, "pts", () => ringPoints(copper.where(() => false, true)[0])); madeOnRead(f, "holes", () => copper.where(() => true).slice(1).map(ringPoints));
+      Object.assign(f, {filled: true, r: 0, layers: [layer], poured: true, box: copper.outline});
+      POURED.set(f, copper); out.push(f);
     }
     return out;
   }
@@ -708,14 +703,14 @@ globalThis.WafflePCBDraw = (() => {
   /**
    * The copper of a board item that keep-outs restrict, as keepoutViolations checks it: its features on copper layers,
    * each tagged with its restriction (a Waffle.keepoutBits kind). None for a keep-out, a dimension, artwork off copper,
-   * a cutout or a polygon not poured (a polygon's copper is its pour).
+   * a cutout or a polygon not poured (a polygon's copper is its pour, on the layers wanted(layer) holds for).
    */
-  function keepoutCopper(i, defs, doc) {
+  function keepoutCopper(i, defs, doc, wanted) {
     if (isKeepout(i) || i.dimension || !["track", "via", "pad", "part", "graphic", "polygon"].includes(i.kind)) return [];
     if (i.kind === "graphic" && !isCopper(i.layer) && i.layer !== "Multi") return [];
     if (i.kind === "polygon" && (i.cutout || !(doc.pcbDrawing?.pours || []).some(r => r.polygon === i.id))) return [];
     const restriction = i.kind === "pad" ? i.drill > 0 ? "throughPad" : "smdPad" : i.kind === "via" || i.kind === "track" ? i.kind : "copper", out = [];
-    for (const f of i.kind === "polygon" ? pourFeatures(doc, i) : itemFeatures(i, defs, doc)) {
+    for (const f of i.kind === "polygon" ? pourFeatures(doc, i, wanted) : itemFeatures(i, defs, doc)) {
       if (f.drillOnly || f.layers !== "all" && !f.layers.some(l => isCopper(l) || l === "Multi")) continue;
       f.restriction ??= restriction;
       out.push(f);
@@ -728,7 +723,7 @@ globalThis.WafflePCBDraw = (() => {
   // most keep-outs are nowhere near most of them. Only an edge within touching distance of the keep-out can decide a
   // hit, and when there is a hit the closest pair is among those edges, in the same order.
   function touching(f, x) {
-    const poured = POUR_RINGS.has(f) && !f.edges ? pouredEdgesNear(POUR_RINGS.get(f), x.box, (f.r || 0) + 1e-3) : null;
+    const poured = POURED.has(f) && !f.edges ? pouredEdgesNear(POURED.get(f), x.box, (f.r || 0) + 1e-3) : null;
     if (poured) return poured.length ? featureGap(f, x.f, g => g === f ? poured : edgesOf(g)) : inner(f, x);
     const all = edgesOf(f);
     if (all.length < 64) return featureGap(f, x.f, edgesOf);
@@ -742,30 +737,19 @@ globalThis.WafflePCBDraw = (() => {
     const p = within(x.f.pts[0], f) ? x.f.pts[0] : within(firstPoint(f), x.f) ? firstPoint(f) : null;
     return p && {d: 0, pa: p, pb: p, overlap: true};
   }
-  // A poured feature's edges (segmentsOf's, in its order) whose bounds meet `box` grown by `m`, read from its
-  // rings, as touching() takes them from the edge grid over all of them. Null where that differs or is cheap:
-  // fewer than 64 edges, an outline of fewer than three points, or a coordinate the grid cannot step through.
-  function pouredEdgesNear(rings, box, m) {
-    const q = [box[0] - m, box[1] - m, box[2] + m, box[3] + m], o = rings[0], n = o.length >> 1;
-    if (n < 3 || !(q[0] <= q[2] && q[1] <= q[3]) || !Number.isFinite(q[0] + q[1] + q[2] + q[3])) return null;
-    let count = 0, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const ring of rings) {
-      count += ring.length >> 1;
-      for (let k = 0; k + 1 < ring.length; k += 2) {
-        const x = ring[k], y = ring[k + 1];
-        if (!Number.isFinite(x + y)) return null;
-        if (x < x0) x0 = x; if (y < y0) y0 = y; if (x > x1) x1 = x; if (y > y1) y1 = y;
-      }
-    }
+  // A poured feature's edges (segmentsOf's, in its order) whose bounds meet `box` grown by `m`, read from the rings
+  // near it, as touching() takes them from the edge grid over all of them. Null where that differs or is cheap:
+  // fewer than 64 edges, or bounds the grid cannot step through.
+  function pouredEdgesNear({count, box: all, where}, box, m) {
+    const q = [box[0] - m, box[1] - m, box[2] + m, box[3] + m];
+    if (!(q[0] <= q[2] && q[1] <= q[3]) || !Number.isFinite(q[0] + q[1] + q[2] + q[3])) return null;
     // (edgeGrid scans every edge of a feature with no extent in x or y.)
-    if (count < 64 || !(x1 > x0) || !(y1 > y0)) return null;
-    const out = [], take = (ring, i, j) => {
-      const ax = ring[2 * i], ay = ring[2 * i + 1], bx = ring[2 * j], by = ring[2 * j + 1];
-      if (Math.min(ax, bx) <= q[2] && Math.max(ax, bx) >= q[0] && Math.min(ay, by) <= q[3] && Math.max(ay, by) >= q[1]) out.push([[ax, ay], [bx, by]]);
-    };
-    for (let k = 1; k < n; k++) take(o, k - 1, k);
-    take(o, n - 1, 0);
-    for (let h = 1; h < rings.length; h++) { const ring = rings[h], c = ring.length >> 1; for (let k = 0; k < c; k++) take(ring, k, (k + 1) % c); }
+    if (count < 64 || !(all[2] > all[0]) || !(all[3] > all[1])) return null;
+    const out = [], meets = (x0, y0, x1, y1) => x0 <= q[2] && x1 >= q[0] && y0 <= q[3] && y1 >= q[1];
+    for (const ring of where(meets)) for (let i = 0, n = ring.length >> 1; i < n; i++) {
+      const j = (i + 1) % n, ax = ring[2 * i], ay = ring[2 * i + 1], bx = ring[2 * j], by = ring[2 * j + 1];
+      if (meets(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by))) out.push([[ax, ay], [bx, by]]);
+    }
     return out;
   }
   /**
@@ -810,8 +794,14 @@ globalThis.WafflePCBDraw = (() => {
     const index = keeps.length > 8 && keeps.every(x => indexable(x.box)) &&
       globalThis.WaffleSpatial?.create(keeps, x => x.box);
     const out = [], cap = o.limit ?? 500;
+    // Poured copper is read only on the layers where a keep-out restricts it.
+    const restricted = new Map();
+    const wanted = layer => {
+      if (!restricted.has(layer)) restricted.set(layer, keeps.some(x => layersMeet([layer], x.layers) && A().keepoutBlocks(x.k, "copper")));
+      return restricted.get(layer);
+    };
     for (const i of doc.items) {
-      const fs = keepoutCopper(i, defs, doc);
+      const fs = keepoutCopper(i, defs, doc, wanted);
       if (!fs.length) continue;
       let candidates = keeps;
       if (index && fs.every(f => indexable(boundsOf(f)))) {

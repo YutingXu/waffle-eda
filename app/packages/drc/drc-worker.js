@@ -51,7 +51,10 @@ globalThis.WaffleDRCWorker = (() => {
     parts.reduce((at, a) => (numbers.set(a, at), at + a.length), 0);
     const mark = epoch + "/" + ++marks;
     // (a request that names no reply, such as a Manual DRC's, keeps what the editor may still hold)
-    state.sent = new Map([...(named ? [[request.have, named]] : [...(state.sent || [])].slice(-2)), [mark, numbers]]);
+    const sent = state.sent || new Map();
+    state.sent = new Map([...(named ? [[request.have, named]] : [...sent].slice(-2)), [mark, numbers]]);
+    // A list no longer kept gives its memory back now: this thread's heap does not grow with it, so a collection may be long in coming.
+    for (const [m, list] of sent) if (!state.sent.has(m)) list.buffer.transfer?.(0);
     return {...out, mark, partial:!!known};
   }
   // The features stay between checks for the pour checker's index and the certificate store, and go once neither
