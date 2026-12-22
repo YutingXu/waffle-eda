@@ -1068,16 +1068,25 @@ def placed_footprint_findings(path, source):
 
 
 # A document is found by its ID or name through Waffle.findDocument(project, ref, kind): the ID wins, a name
-# matches in any letter case, and a name that several documents share is refused. A comparison with the name of
-# a listed document (or a table keyed by it) is a lookup of its own. This is a census of the spellings below: a
-# list under another name, or a document handed to a helper that reads its name, is not seen.
-DOCUMENT_LIST = r"(?:\b\w*[dD]ocuments(?:\s*\(\s*\))?|\bdocs|\b\w*[sS]heets|\b\w*[bB]oards|\bdoc(?:ument)?sOf\s*\([^()]*\))(?:\s*\|\|\s*\[\s*\])?[\s)]*"
-DOCUMENT_READ = re.compile(
-    DOCUMENT_LIST + r"\??\.\s*(?:find(?:Last)?(?:Index)?|filter|some|every|map|flatMap|forEach)\s*(?P<call>\()\s*\(?\s*(?P<v>[A-Za-z_$][\w$]*)[^=()]*\)?\s*=>|"
-    r"\bfor\s*(?P<loop>\()\s*(?:const|let|var)\s+(?P<w>[A-Za-z_$][\w$]*)\s+of\s[^;{}]*?" + DOCUMENT_LIST)
-# {0}.name, also inside helper calls: beside an equality, given to a lookup, or the key of a [key, value] pair.
-DOCUMENT_NAME = (r"\b{0}\s*\??\.\s*name\b(?:[\s)]|\|\|\s*(?=\))|\??\.\s*\w+\s*\(\s*\))*[!=]==?|"
-                 r"(?:[!=]==?\s*|\b(?:includes|has|get|indexOf)\s*\(\s*|=>\s*\[\s*)(?:[\w.]*\(\s*)*{0}\s*\??\.\s*name\b")
+# matches in any letter case, and a name that several documents share is refused. Any other lookup by name is a
+# copy of that rule. This follows a list of documents through filter, sort and the like and through the
+# variables that hold it. A callback that picks documents (find, filter, some) may not read a name at all; a loop
+# or a map may not compare one or key a table by it. A document handed to a helper that reads its name,
+# or taken by its index, is not seen.
+DOCUMENT_LIST = re.compile(r"\b(?:\w*[dD]ocuments(?:\s*\(\s*\))?|docs|\w*[sS]heets|\w*[bB]oards|doc(?:ument)?sOf\s*\([^()]*\))(?![\w$(])")
+LIST_END = re.compile(r"(?:\s*(?:\|\||\?\?)\s*\[\s*\])?[\s)\]]*")
+LIST_CALL = re.compile(r"\??\.\s*(\w+)\s*\(")
+LIST_HOLDER = re.compile(r"([\w$]+)\s*=\s*(?:Array\s*\.\s*from\s*\()?[\[(.\s]*(?:[\w$]+\s*(?:\(\s*\))?\s*\??\.\s*)*$")
+LIST_LOOP = re.compile(r"\bfor\s*\(\s*(?:const|let|var)\s+(\{[^{}]*\}|[\w$]+)\s+of\s[^;{}]*$")
+LIST_KEEPS = {"filter", "slice", "sort", "toSorted", "reverse", "toReversed", "concat", "values"}
+LIST_PICKS = {"find", "findLast", "findIndex", "findLastIndex", "filter", "some", "every"}
+LIST_WALKS = {"map", "flatMap", "forEach"}
+CALLBACK = re.compile(r"\s*(?:async\s+)?(?:function\b\s*\w*\s*)?\(?\s*(?P<v>\{[^{}]*\}|[A-Za-z_$][\w$]*)[^=(){]*\)?\s*(?:=>|\{)")
+NAMES_SEARCHED = re.compile(r"\s*\??\.\s*(?:indexOf|lastIndexOf|includes|find(?:Last)?(?:Index)?|some)\s*\(")
+# A name beside an equality, given to a lookup, in an array that is searched, or the key of a pair or a table.
+NAME_COMPARED = (r"{0}(?:[\s)]|(?:\|\||\?\?)\s*(?:\"[^\"]*\"|'[^']*')?\s*(?=\))|\??\.\s*\w+\s*\(\s*\))*[!=]==?|"
+                 r"(?:[!=]==?\s*|\b(?:includes|has|get|indexOf)\s*\(\s*|^\s*\[\s*)(?:[\w.]*\(\s*)*{0}|"
+                 r"\[[^\[\]]*{0}[^\[\]]*\]\s*(?:\??\.\s*(?:includes|indexOf|some)\b|(?:\?\?|\|\|)?=(?!=))")
 # Lines that compare a name for another purpose, or match loosely on purpose.
 DOCUMENT_NAME_READS = {
     # Queries, note fields and mentions match text someone is typing. A name that fits no document or several
@@ -1094,6 +1103,7 @@ DOCUMENT_NAME_READS = {
     "app/shell/project-io-staging/editor-files.js": ("if (folder.documents().some(d => d.id !== id && d.kind === kind",),
     # Did this document's name change since it was read or drawn?
     "app/kernel/model/signals.js": ("hit.items === sheet.items && hit.name === sheet.name",),
+    "app/shell/palette-search/search-index.js": ("ds.name !== d.name + SEP + d.kind",),
     "app/shell/navigation/navigator-panel.js": ("c.doc !== d || c.name !== d.name",),
     "app/shell/workbench/workbench.js": ("if(label.textContent!==doc.name)",),
     # Sheets that are not documents: a drawing's own and a spreadsheet's.
@@ -1102,18 +1112,55 @@ DOCUMENT_NAME_READS = {
 }
 
 
+def listed_documents(source):
+    """(start, end, parameter, method) of every callback and loop body that takes documents from a list."""
+    lists, held = [(m.start(), m.end()) for m in DOCUMENT_LIST.finditer(source)], set()
+    while lists:
+        start, at = lists.pop()
+        loop = LIST_LOOP.search(source, max(0, start - 200), start)
+        if loop:
+            body = end_of(source, source.index("(", loop.start()), ")")
+            body += re.match(r"\s*", source[body:]).end()  # a block, or one statement
+            end = end_of(source, body, "}") if source[body:body + 1] == "{" else source.find(";", body) % (len(source) + 1)
+            yield body, end, loop[1], "for"
+        while True:
+            at = LIST_END.match(source, at).end()
+            call = LIST_CALL.match(source, at)
+            if not call:
+                break
+            end = end_of(source, call.end() - 1, ")")
+            taken = CALLBACK.match(source, call.end(), end)
+            if taken and call[1] in LIST_PICKS | LIST_WALKS:
+                searched = call[1] == "map" and NAMES_SEARCHED.match(source, end)
+                yield taken.end(), end - 1, taken["v"], "find" if searched else call[1]
+            if call[1] not in LIST_KEEPS:
+                break
+            at = end
+        holder = LIST_HOLDER.search(source, max(0, start - 200), start)
+        if holder and not call and re.match(r"[,;}\w]|$", source[at:at + 1]) and (holder.start(), at) not in held:
+            held.add((holder.start(), at))
+            depth, block = 0, at  # to the end of the enclosing block
+            while block < len(source) and depth >= 0:
+                depth += (source[block] in "({[") - (source[block] in ")}]")
+                block += 1
+            uses = re.compile(r"(?<![\w$.])" + re.escape(holder[1]) + r"(?![\w$(])")
+            lists += [(m.start(), m.end()) for m in uses.finditer(source, at, block)]
+
+
 def document_name_findings(path, raw):
     """Offsets of a listed document's name compared outside the owner."""
-    if path == MODEL or not DOCUMENT_READ.search(raw):
+    if path == MODEL or not DOCUMENT_LIST.search(raw):
         return
     allowed, source, hits = DOCUMENT_NAME_READS.get(path, ()), IGNORED.sub(lambda m: blank(m[0]), raw), set()
-    for read in DOCUMENT_READ.finditer(source):
-        start = read.start("call") if read["call"] else read.start("loop")
-        end = end_of(source, start, ")")
-        if read["loop"]:  # the loop's body: a block, or one statement
-            start = end + re.match(r"\s*", source[end:]).end()
-            end = end_of(source, start, "}") if source[start:start + 1] == "{" else source.find(";", start) % (len(source) + 1)
-        for hit in re.finditer(DOCUMENT_NAME.format(re.escape(read["v"] or read["w"])), source[start:end]):
+    for start, end, taken, method in listed_documents(source):
+        if taken.startswith("{"):
+            field = re.search(r"[{,]\s*name\b\s*(?::\s*([\w$]+))?", taken)
+            if not field:
+                continue
+            name = r"(?<![\w$.])" + re.escape(field[1] or "name") + r"\b(?!\s*:)"
+        else:
+            name = r"(?<![\w$.])" + re.escape(taken) + r"\s*\??\.\s*name\b"
+        for hit in re.finditer(name if method in LIST_PICKS else NAME_COMPARED.replace("{0}", name), source[start:end]):
             hits.add(start + hit.start())
     for at in sorted(hits):
         line = raw[raw.rfind("\n", 0, at) + 1:].split("\n", 1)[0]
@@ -1334,11 +1381,14 @@ def controls():
     stackup = "app/packages/pcb-stackup/stackup.js"
     if list(placed_footprint_findings(stackup, "const def = defs?.get?.(p.def);\nif (def?.footprint && !seen.has(def)) {seen.add(def); out.push(def);}")):
         raise SystemExit("single-owner placed footprint control failed: definition editor")
-    asked = 'const doc = Waffle.findDocument(p, a.document_id, "pcb"); const first = p.documents.find(d => d.kind === "pcb" && !d.name);'
-    for copy in ("p.documents.find(d => d.id === ref || d.name === ref);", "(p.documents || []).find(d =>\n  d.kind === kind && (d.name || \"\").toLowerCase() === low\n);",
-                 "docs.filter((d, i) => up(ref) === up(d?.name));", "host.documents().some(x => refs.includes(x.name));",
-                 "for (const d of project.documents) { if (d.name !== ref) continue; use(d); }", "for (const d of docs) if (lower(d.name) === key) return d;",
-                 "const byName = new Map(docsOf(p).map(d => [d.name, d]));"):
+    asked = 'const doc = Waffle.findDocument(p, a.document_id, "pcb"); const used = new Set(p.documents.map(d => d.name)); for (const d of docs) print(d.name);'
+    for copy in ("p.documents.find(d => d.id === ref || d.name === ref);", "(p.documents || []).find(d =>\n  d.kind === kind && (d.name ?? \"\").toLowerCase() === low\n);",
+                 'p.documents.filter(d => d.kind === "pcb").find(function (d) { return same(d.name, ref); });', "host.documents().some(x => refs.includes(x.name));",
+                 "p.documents.find(({id, name: n}) => id === ref || n === ref);", "docs.findIndex((d, i) => [d.id, d.name].includes(ref));",
+                 'const all = project.documents.filter(d => d.kind === "schematic");\nuse(all); scope.map(x => all.find(d => d.id === x) || all.find(d => up(d.name) === up(x)));',
+                 "p.documents.map(d => d.name).indexOf(ref);", "for (const d of project.documents) { if (d.name !== ref) continue; use(d); }",
+                 "for (const {id, name} of docs) if (lower(name) === key) return id;", "const byName = new Map(docsOf(p).map(d => [d.name, d]));",
+                 "for (const d of docs) byName[d.name] = d;"):
         if list(document_name_findings(EDITOR, asked)) or not list(document_name_findings(EDITOR, asked + "\n" + copy)):
             raise SystemExit("single-owner document name control failed: " + copy)
     kit = {
