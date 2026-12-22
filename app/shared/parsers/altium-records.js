@@ -55,7 +55,7 @@ globalThis.WaffleAltiumRecords = (() => {
   const mod = (a, m) => ((a % m) + m) % m;
   const n4 = v => String(Math.round(v * 1e4) / 1e4 + 0);
   const tickMM = t => t * 127 / 50000000;
-  // The tick as an import's source grid (format-2-model.js gridResidual): 127/50 nm.
+  // The tick as an import's source grid (format-2-units.js exactWriter): 127/50 nm.
   const TICK_GRID = Object.freeze({unit: "nm", numerator: 127, denominator: 50});
   const ticks = mm => Math.max(-2147483648, Math.min(2147483647, Math.round((Number(mm) || 0) / TICK)));
   const mil = mm => n4((Number(mm) || 0) / MIL) + "mil";

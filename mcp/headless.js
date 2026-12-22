@@ -1007,8 +1007,14 @@ globalThis.WaffleHeadless = (() => {
     for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
     return {name, path, bytes};
   }
-  function translatedImport(translator, options, body) {
-    const files = JSON.parse(body).map(translationInput);
+  // An import's files, in a call of their own: their text is let go before the import runs.
+  function translateInput(a, body) {
+    S.inputs = JSON.parse(body).map(translationInput);
+    return {};
+  }
+  function translatedImport(translator, options, body, inPieces) {
+    const files = S.inputs || JSON.parse(body).map(translationInput);
+    S.inputs = null;
     if (options.boundSource) {
       const bound = WaffleTranslators.detect(files[0].name, files[0].bytes);
       if (bound?.group !== "design" || translator != null && translator !== bound.id)
@@ -1016,6 +1022,7 @@ globalThis.WaffleHeadless = (() => {
       translator = bound.id;
     }
     const {model, report, provenance} = WaffleTranslators.import(files, {...options, translator});
+    globalThis.gc?.(); // The answer's text is built over what the import left behind (board_runner.py _translate).
     const source = {files: (provenance.files || []).map(({name, path, sha256, documents, library}) => ({name, path, sha256, documents, library}))};
     const head = {name: model.name, documents: [], library: model.library.length,
       notes: provenance.notes || [], report, provenance: source,
@@ -1039,13 +1046,47 @@ globalThis.WaffleHeadless = (() => {
     head.documents = p.documents.map(d => ({id: d.id, kind: d.kind, name: d.name, source: d.sourceName || null,
       items: d.items.length, parts: count(d, "part"),
       ...(d.kind === "pcb" ? {tracks: count(d, "track"), vias: count(d, "via"), pours: count(d, "polygon")} : {wires: count(d, "wire")})}));
-    const saved = JSON.stringify(Waffle.validate(p)) + "\n";
-    if (saved.length > 256 * 1024 * 1024) fail("The imported project is larger than 256 MB.");
-    return [head, saved];
+    Waffle.validate(p);
+    let size = 1;
+    for (const piece of jsonPieces(p, ["documents", "items"])) size += piece.length;
+    if (size > 256 * 1024 * 1024) fail("The imported project is larger than 256 MB.");
+    if (!inPieces) return [head, JSON.stringify(p) + "\n"];
+    S.saved = jsonPieces(p, ["documents", "items"]);
+    return [head, ""];
+  }
+  // JSON.stringify(value) in pieces, cut between the entries of the named list and of the list inside each. Pieces of
+  // about 64 K characters stay short-lived objects for the collector; larger ones would pile up until a full collection.
+  function *jsonPieces(value, [list, ...inner]) {
+    let text = "{", first = true;
+    for (const [key, part] of Object.entries(value)) {
+      const split = key === list && Array.isArray(part), plain = split ? "" : JSON.stringify(part);
+      if (plain === undefined) continue;
+      text += (first ? "" : ",") + JSON.stringify(key) + ":" + (split ? "[" : plain);
+      first = false;
+      if (!split) continue;
+      for (const [i, entry] of part.entries()) {
+        if (i) text += ",";
+        if (inner.length && entry && typeof entry === "object") {
+          yield text;
+          text = "";
+          yield* jsonPieces(entry, inner);
+        } else text += JSON.stringify(entry) ?? "null";
+        if (text.length > 1 << 16) { yield text; text = ""; }
+      }
+      text += "]";
+    }
+    yield text + "}";
+  }
+  // The next piece of the project's text for a host that asked for pieces (args.inPieces), empty after the last. The
+  // whole text is never held here.
+  function translatedText() {
+    const {value, done} = S.saved?.next() || {done: true};
+    if (done) S.saved = null;
+    return [{}, done ? "" : value];
   }
   function translate(a, body, companion) {
     const {translator, options} = a;
-    if (a.direction === "import") return translatedImport(translator, options, body);
+    if (a.direction === "import") return translatedImport(translator, options, body, a.inPieces);
     if (companion) {
       const selected = JSON.parse(companion);
       if (Array.isArray(selected)) {
@@ -1930,7 +1971,7 @@ globalThis.WaffleHeadless = (() => {
     route, autoroute, fanout, replicate_layout: replicateLayout, extract_layout_block: extractLayoutBlock, transplant_layout_block: transplantLayoutBlock, command: editorCommand,
     butter_command:butterCommand, butter_result:butterResult, butter_record:butterRecord,
     ...AUTHOR_OPS, notebook_modules:a=>({names:WaffleNotebook.required([project()],{docId:a.document_id,itemId:a.item_id}).map(row=>row.name)}),
-    list_notebook: listNotebook, notebook_widgets: notebookWidgets, translate, translated_file: translatedFile, render, export_pdf: exportPdf, export_drawing: exportDrawing, drawing_edit: drawingEdit, proposal, save_folder: saveFolder, adopt_revision_store: adoptRevisionStore, commit, commit_butter:commitButter, reset, release, export: exportProject, adopt, apply_proposal:applyProposal, check_proposal: checkProposal};
+    list_notebook: listNotebook, notebook_widgets: notebookWidgets, translate, translate_input: translateInput, translated_text: translatedText, translated_file: translatedFile, render, export_pdf: exportPdf, export_drawing: exportDrawing, drawing_edit: drawingEdit, proposal, save_folder: saveFolder, adopt_revision_store: adoptRevisionStore, commit, commit_butter:commitButter, reset, release, export: exportProject, adopt, apply_proposal:applyProposal, check_proposal: checkProposal};
 
   const calculationReads=new Map();
   let nextCalculation=0;
@@ -2343,6 +2384,10 @@ if (typeof module !== "undefined" && typeof require === "function" && require.ma
       try {
         const {args} = frames(), request = JSON.parse(args[0]);
         for (const file of request.modules) loadMod(file);
+        if (request.args?.direction === "import") {
+          globalThis.WaffleHeadless(JSON.stringify({op: "translate_input"}), args.pop());
+          globalThis.gc?.();
+        }
         const head = globalThis.WaffleHeadless(...args);
         if (request.streamOutput) {
           const {files} = JSON.parse(head);
@@ -2355,7 +2400,14 @@ if (typeof module !== "undefined" && typeof require === "function" && require.ma
             length.writeUInt32LE(bytes.length);
             send([length, bytes]);
           }
-        } else send(head);
+        } else {
+          send(head);
+          if (request.args?.inPieces) for (;;) {
+            const piece = globalThis.WaffleHeadless('{"op":"translated_text"}');
+            if (piece.length === 3) break; // "{}" and its line end, then the piece.
+            send(piece.slice(3));
+          }
+        }
       } catch (error) {
         send([JSON.stringify({error: error.message || String(error)}), NEWLINE]);
         process.exitCode = 1;

@@ -58,7 +58,7 @@ MODULES = ModuleTable({
     "motion": _app("shell/workbench/editor-motion"),
     "proposal": (APP / "kernel/transactions/proposal.js", ("revision-store",), False),
     "format-2-codec": _app("kernel/format2/format-2-codec", "source-file"),
-    "format-2-units": _app("kernel/format2/format-2-units"),
+    "format-2-units": _app("kernel/format2/format-2-units", "base64", "geometry"),
     "format-2-values": _app("kernel/format2/format-2-values", "format-2-units"),
     "design-query-record": _app("kernel/records/design-query-record"),
     "link-record": _app("kernel/records/link-record", "uuid-v7"),
@@ -74,7 +74,7 @@ MODULES = ModuleTable({
     "slides": _app("packages/slides-views/slides", "saved-views", "sch-objects"),
     "canvas-input": _app("shell/canvas-host/canvas-input"),
     "base64": _app("shared/encoding-crypto/base64"),
-    "import-sidecars": _app("packages/translator-worker/import-sidecars", "source-file", "base64"),
+    "import-sidecars": _app("packages/translator-worker/import-sidecars", "source-file", "format-2-units"),
     "format-2-closure": _app("kernel/format2/format-2-closure", "format-2-model", "import-sidecars"),
     "folder-project-mcp": (HERE / "folder-project.js", ("headless", "table-format", "format-2-closure", "format-2-models"), False),
     "collab-crdt": _app("kernel/collab/collab-crdt", "geometry"),
@@ -496,6 +496,8 @@ def _bind(lib):
         # terminates long-running scripts.
         "JSContextGroupSetExecutionTimeLimit": (None, [ref, c.c_double, ref, ref]),
         "JSContextGroupClearExecutionTimeLimit": (None, [ref]),
+        # Private as well: JSGarbageCollect only schedules a collection.
+        "JSSynchronousGarbageCollectForDebugging": (None, [ref]),
     }
     for table, required in ((signatures, True), (optional, False)):
         for name, (ret, args) in table.items():
@@ -525,7 +527,20 @@ MEMORY_MB_MAX = 16384
 
 
 class MemoryLimit(int):
-    """A memory limit in bytes that ATRIUM_MCP_MEMORY_MB sets, so its message says how to raise it."""
+    """A memory limit in bytes that ATRIUM_MCP_MEMORY_MB sets, so its message says how to raise it.
+
+    A call's growth counts from its own start. With `steps` set, the calls that pass this limit are the steps of one
+    operation, and all count from the first."""
+    steps, base = False, None
+
+    @staticmethod
+    def start(memory, now):
+        if not getattr(memory, "steps", False):
+            return now
+        if memory.base is None:
+            memory.base = now
+        return memory.base
+
     def hint(self):
         mb = self >> 20
         return "" if mb >= MEMORY_MB_MAX else (" To allow more, set ATRIUM_MCP_MEMORY_MB (megabytes, now %d, at most %d), for example to %d."
@@ -593,6 +608,21 @@ class JavaScriptCore:
                 self.diagnostics_clock = now  # ctypes must retain the callback until JSGlobalContextRelease.
         finally:
             self.lib.JSValueUnprotect(self.context, install)
+
+    def expose_gc(self):
+        """Give the scripts `gc`, a full collection at once, as Node's --expose-gc does."""
+        collect = getattr(self.lib, "JSSynchronousGarbageCollectForDebugging", None)
+        make_function = getattr(self.lib, "JSObjectMakeFunctionWithCallback", None)
+        if not collect or not make_function:
+            return
+
+        @_JSC_FUNCTION
+        def gc(context, _function, _receiver, _argc, _argv, _exception):
+            collect(context)
+
+        install = self.evaluate("(gc) => { globalThis.gc = () => { gc(); }; }")
+        if self.lib.JSObjectCallAsFunction(self.context, install, None, 1, (c.c_void_p * 1)(make_function(self.context, None, gc)), None):
+            self.gc = gc  # ctypes must retain the callback until JSGlobalContextRelease.
 
     def ensure(self, names):
         for name, path in resolve(names):
@@ -672,7 +702,7 @@ class JavaScriptCore:
         group = self.lib.JSContextGetGroup(self.context) if (timeout or memory) and self.timer and not self.armed else None
         guard, self.stopped, self.stopped_hint = None, None, ""
         if group:
-            started, base = time.monotonic(), _peak_rss()
+            started, base = time.monotonic(), MemoryLimit.start(memory, _peak_rss())
 
             def should_stop(_ctx, _data):
                 if timeout and time.monotonic() - started > timeout:
@@ -820,7 +850,7 @@ class CliWorker:
             line = json.dumps(request, ensure_ascii=True) + "\n"
             self.process.stdin.write(line.encode("ascii"))
             self.process.stdin.flush()
-            started, base = time.monotonic(), (_resident(self.process.pid) if memory else None)
+            started, base = time.monotonic(), (MemoryLimit.start(memory, _resident(self.process.pid)) if memory else None)
             import select
             while True:
                 wait = 0.25
@@ -1210,9 +1240,11 @@ class BoardRunner:
 
     def _translate(self, request, modules, body, timeout, memory, companion, output, cancel_event=None):
         request["streamOutput"] = output is not None
+        if request.get("args", {}).get("direction") == "import":
+            request["args"]["inPieces"] = True  # The child writes the project's text a piece at a time.
         if self.node:
             request["modules"] = [str(path) for name, path in resolve(modules) if name != "headless"]
-            command = [self.node, *_node_sandbox_flags(self.node, memory), str(MODULES["headless"][0]), "--translate"]
+            command = [self.node, "--expose-gc", *_node_sandbox_flags(self.node, memory), str(MODULES["headless"][0]), "--translate"]
         else:
             request.update(modules=modules, timeoutS=timeout, memory=memory, memoryHint=_memory_hint(memory))
             command = [sys.executable, "-I", str(Path(__file__).resolve()), "--translate"]
@@ -1465,7 +1497,15 @@ def _translate_child():
         context = JavaScriptCore(lib, modules)
         try:
             header = json.dumps(request, ensure_ascii=True, separators=(",", ":")).encode("ascii")
-            parts = (header, stream.read(body_size))
+            imports = request.get("args", {}).get("direction") == "import"
+            if imports:
+                context.expose_gc()
+                # The files' text is let go before the import runs (headless.js translateInput).
+                context.run((b'{"op":"translate_input"}', stream.read(body_size)), "WaffleHeadless", timeout=timeout)
+                context.evaluate("globalThis.gc?.()")
+                parts = (header,)
+            else:
+                parts = (header, stream.read(body_size))
             if companion_size:
                 parts += (stream.read(companion_size),)
             out = context.run(parts, "WaffleHeadless", timeout=timeout)
@@ -1480,6 +1520,11 @@ def _translate_child():
                     raw = data.encode("latin-1" if file["binary"] else "utf-8")
                     _write_parts(stream_out, (struct.pack("<I", len(raw)), raw))
                     del data, raw
+                return
+            if imports:
+                while out:
+                    _write_parts(sys.stdout.buffer, (out.encode("utf-8", "surrogatepass"),))
+                    _, out = _split(context.run((b'{"op":"translated_text"}',), "WaffleHeadless", timeout=timeout))
                 return
             success = True
         finally:

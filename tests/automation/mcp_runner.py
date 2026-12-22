@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -367,6 +368,44 @@ class BoardRunnerTests(unittest.TestCase):
             self.assertFalse((resources/"mcp"/"__pycache__").exists())
             self.assertFalse((resources/"native"/"__pycache__").exists())
 
+    def test_new_project_steps_share_one_time_limit(self):
+        # Writing a new project takes several calls. Together they stop at the limit, the cancelled or late project is
+        # not published, and the engine keeps nothing of it.
+        with tempfile.TemporaryDirectory() as temp:
+            server = Server(make_sample(temp))
+            self.addCleanup(server.close)
+            automation, modules = server.automation, ("folder-project-mcp", "templates")
+            _, body = automation.js("folder_project", {"action": "template", "id": "blank", "name": "New"}, modules=modules)
+            runner, folder = automation.runner(), Path(temp) / "out"
+            folder.mkdir()
+            headless, limits, actions = runner.headless, automation.limits("folder_project"), []
+
+            def save(before):
+                def step(op, args=None, *rest, **options):
+                    actions.append(args["action"])
+                    if args["action"].startswith("initial") and args["action"] != "initial_stop":
+                        before()
+                    return headless(op, args, *rest, **options)
+                actions.clear()
+                with patch.object(runner, "headless", side_effect=step):
+                    return automation.save_import_folder(folder, {"report": None}, {}, body.encode("utf-8"), [], "New")
+
+            with patch.object(automation, "limits", return_value=(1, limits[1])):
+                started = time.monotonic()
+                with self.assertRaisesRegex(ToolLimit, "time limit of 1 s"):
+                    save(lambda: time.sleep(0.6))
+                self.assertLess(time.monotonic() - started, 5)
+            self.assertEqual(actions, ["initial", "initial_next", "initial_stop"])
+            token = server.import_cancellation = threading.Event()
+            with self.assertRaisesRegex(ValueError, "cancelled"):
+                save(token.set)
+            self.assertEqual(actions, ["initial", "initial_stop"])
+            server.import_cancellation = None
+            with self.assertRaisesRegex(ValueError, "Start the new project"):
+                headless("folder_project", {"action": "initial_next"}, modules=modules)
+            self.assertEqual(list(folder.iterdir()), [])
+            self.assertTrue(Path(save(lambda: None)["path"]).is_file())
+
     @unittest.skipUnless(shutil.which("node"), "Node is required for worker stdio")
     def test_node_stdio_does_not_require_selectable_pipes(self):
         runner = BoardRunner("node")
@@ -501,6 +540,10 @@ class BoardRunnerTests(unittest.TestCase):
             self.addCleanup(explicit.close)
             self.assertEqual(explicit.backend, "jsc")
             self.assertIsNone(explicit.node)
+            # The engine without Node answers in the same pieces: whole project text, every item in place.
+            in_process = json.loads(explicit.translate("import", "altium", {}, payload, 60, 512 << 20)[1])
+            shape = lambda project: [(d["kind"], [item["kind"] for item in d["items"]]) for d in project["documents"]]
+            self.assertEqual(shape(in_process), shape(project))
             with patch("board_runner._run_child", return_value='{"ok":true,"files":[]}\n') as run_child:
                 explicit._translate({"op": "translate"}, ("model",), b"{}", 10, 2 << 30, None, None)
             self.assertEqual(run_child.call_args.args[0][0], sys.executable)
@@ -632,6 +675,12 @@ class ScriptSandboxTests(unittest.TestCase):
             context.run((b"x",), "Grow", 30, MemoryLimit(200 << 20))
         self.assertIn("set ATRIUM_MCP_MEMORY_MB (megabytes, now 200, at most 16384), for example to 400.", str(raised.exception))
         self.assertEqual(MemoryLimit(16384 << 20).hint(), "")
+        # A call counts its growth from its own start; the steps of one operation all count from the first.
+        limit = MemoryLimit(200 << 20)
+        self.assertEqual([MemoryLimit.start(limit, now) for now in (5, 9)], [5, 9])
+        limit.steps = True
+        self.assertEqual([MemoryLimit.start(limit, now) for now in (5, 9)], [5, 5])
+        self.assertEqual(MemoryLimit.start(200 << 20, 9), 9)
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "Signals.PcbDoc"
             shutil.copy2(ROOT / "tests/fixtures/altium/signals-ascii/Signals.PcbDoc", path)

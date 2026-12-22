@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
-const {reopenAltium}=require("../support/altium-folder.cjs");
+const {reopenAltium}=require("../support/altium-folder.cjs"),{exactRows}=require("../support/exact-values.cjs");
 const end=require("../support/import-worker.cjs")({client:true});
 require(require("../support/app-source-paths.cjs").appFile("pcb-edit.js"));
 const C=WaffleTranslatorClient;
@@ -12,6 +12,12 @@ function received(result) {
   return {model:structuredClone(result.model),report:structuredClone(result.report),
     provenance:{...structuredClone({...result.provenance,files:[]}),files:result.provenance.files.map(f=>
       ({...structuredClone({...f,bytes:undefined}),bytes:new Uint8Array(f.bytes)}))}};
+}
+// A block with one of the board's own values changed: the import's first, one tick on.
+function otherValue(text) {
+  const [row]=exactRows(text), writer=WaffleFormat2Units.exactWriter();
+  writer.add(row.owner,row.id,row.recordKind,row.property,row.nativeValue/1e6+.00000254,"length");
+  return writer.text();
 }
 async function main(){
   const imported=received(await C.import([original],{translator:"altium"}));
@@ -27,10 +33,9 @@ async function main(){
   assert.deepEqual(result.files[0].bytes,original.bytes);
   assert.equal(saved.modelReads,0);
   for(const update of [
-    group=>{group.precision.rows[0].fingerprint="f".repeat(64);},
-    group=>{group.precision.rows[0].unit="untyped";},
-    group=>{group.precision.documents=[];},
-    group=>{group.precision.rows.push({...group.precision.rows[0]});}]) {
+    group=>{group.exactValues=undefined;},
+    group=>{group.exactValues=otherValue(group.exactValues);},
+    group=>{group.precision.documents=[];}]) {
     const group=structuredClone(saved.retained);update(group);
     await assert.rejects(()=>copy(project,[group]),/retained precision/);
   }
@@ -143,7 +148,9 @@ async function pairedRepour() {
   const other=structuredClone(saved.model), island=board(other).pcbDrawing.pours.find(r=>r.source==="altium");
   island.polygon=polygon.id;
   await assert.rejects(()=>copy(other,saved.retained),/pcbDrawing field changed/);
-  const older=reopenAltium(imported,original,undefined,{loadModels:false});
+  const {exactValues,...values}=imported.provenance;
+  assert.ok(exactValues);
+  const older=reopenAltium({...imported,provenance:values},original,undefined,{loadModels:false});
   await assert.rejects(()=>copy(saved.model,older.retained),/retained precision/,
     "a proof from the edited conversion cannot impersonate the source");
   await emptyStoredPolygon(dir);

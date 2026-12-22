@@ -48,23 +48,24 @@ globalThis.WaffleFormat2Values = (() => {
   const NUMBER = "$number", LITERAL = "$literal";
   const jsonObject = v => !!v && typeof v === "object" && !Array.isArray(v);
   const reserved = v => Object.hasOwn(v, NUMBER) || Object.hasOwn(v, LITERAL);
-  const named = (path, property) => path.concat(property);
 
+  // path is the encoder's own list, a step pushed on the way in and popped on the way out: a residual gets a copy.
   function physical(value, kind, path, onResidual) {
-    let result;
-    if (kind === "length") {
-      if (typeof value === "number") {
-        const exact = Math.round(value * U.NM_PER_MM);
-        if (Number.isSafeInteger(exact) && U.mm(exact) === value) return exact || 0;
-      }
-      result = U.length(value);
-    } else result = U.angle(kind === "clockwise" ? -value : value, {signed: kind === "sweep"});
-    if (result.residual && onResidual) onResidual(path, result.residual, kind === "length" ? "nm" : "nanodeg", result.value);
+    if (kind === "length" && typeof value === "number") {
+      const exact = Math.round(value * U.NM_PER_MM);
+      if (Number.isSafeInteger(exact) && U.mm(exact) === value) return exact || 0;
+    }
+    const result = U.quantity(value, kind);
+    if (result.residual && onResidual) onResidual(path.slice(), result.residual, kind === "length" ? "nm" : "nanodeg", result.value, value, kind);
     return result.value;
   }
   function mapArray(value, convert, path) {
-    return value.map((part, index) => Array.isArray(part) ? mapArray(part, convert, named(path, index)) :
-      typeof part === "number" ? convert(part, named(path, index)) : part);
+    return value.map((part, index) => {
+      path.push(index);
+      const result = Array.isArray(part) ? mapArray(part, convert, path) : typeof part === "number" ? convert(part, path) : part;
+      path.pop();
+      return result;
+    });
   }
   const arcShape = v => v.kind === "arc" && Array.isArray(v.c) && typeof v.r === "number";
   function encode(value, key = "", path = [], onResidual, geometry = true, stackup = false) {
@@ -73,7 +74,12 @@ globalThis.WaffleFormat2Values = (() => {
     if (Array.isArray(value)) {
       if (geometry && vectors.has(key)) return mapArray(value, (v, p) => physical(v, "length", p, onResidual), path);
       if (geometry && key === "rotation") return mapArray(value, (v, p) => physical(v, "angle", p, onResidual), path);
-      return value.map((part, index) => encode(part, "", named(path, index), onResidual, geometry, nextStackup));
+      return value.map((part, index) => {
+        path.push(index);
+        const result = encode(part, "", path, onResidual, geometry, nextStackup);
+        path.pop();
+        return result;
+      });
     }
     if (typeof value === "number") {
       if (geometry && lengths.has(key)) return physical(value, "length", path, onResidual);
@@ -88,17 +94,19 @@ globalThis.WaffleFormat2Values = (() => {
     const arc = geometry && arcShape(value) && typeof value.start === "number" && typeof value.end === "number" && typeof value.ccw === "boolean";
     for (const [name, part] of Object.entries(value)) {
       if (part === undefined || arc && (name === "start" || name === "end" || name === "ccw")) continue;
-      result[name] = encode(part, name, named(path, name), onResidual, geometry, nextStackup);
+      path.push(name);
+      result[name] = encode(part, name, path, onResidual, geometry, nextStackup);
+      path.pop();
     }
     if (arc) {
       const direction = value.ccw ? 1 : -1;
       const delta = (direction * (value.end - value.start) % 360 + 360) % 360;
-      result.start = physical(value.start, "angle", named(path, "start"), onResidual);
+      result.start = physical(value.start, "angle", [...path, "start"], onResidual);
       // Equal start and end angles are a full circle, also when they are equal only on the file's nanodegree
       // grid. Altium (the Arc object): "A placed circle is an arc object that spans 360° (i.e. has the same
       // start and end angle)."
       const turn = delta && U.angle(delta, {signed: true}).value ? delta : 360;
-      result.sweep = physical(direction * turn, "sweep", named(path, "sweep"), onResidual);
+      result.sweep = physical(direction * turn, "sweep", [...path, "sweep"], onResidual);
     }
     return reserved(value) ? {[LITERAL]: result} : result;
   }

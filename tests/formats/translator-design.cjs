@@ -183,7 +183,9 @@ for (const name of ["polygon-pour", "format-2-codec", "format-2-units", "format-
 const F = WaffleFormat2, M = WaffleFormat2Model, S = WaffleImportSidecars;
 const converted = M.fromEditor(result, {entryDocument:model.documents[0].id});
 const anotherProjection = M.fromEditor(result, {entryDocument:model.documents[0].id});
-const memberProofs = conversion => conversion.residuals.filter(proof => proof.owner !== model.id);
+// The import's exact values, as its provenance holds them (format-2-units.js exactWriter), with those a conversion adds.
+const {exactRows} = require("../support/exact-values.cjs"), imports = exactRows(result.provenance.exactValues);
+const memberProofs = conversion => [...imports, ...conversion.residuals].filter(proof => proof.owner !== model.id);
 assert.ok(memberProofs(converted).some(proof => proof.recordKind === "shape" && proof.property.startsWith("/footprint/shapes/")));
 assert.deepEqual(memberProofs(anotherProjection), memberProofs(converted),
   "the original source yields identical precision addresses despite fresh native wrapper IDs");

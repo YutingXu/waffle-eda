@@ -21,6 +21,7 @@ const KicadOracle = require("./kicad-oracle.cjs");
 const EagleOracle = require("./eagle-oracle.cjs");
 const {TOL, face, faceRow, segRow, arcRow} = require("./pipeline-rows.cjs");
 const Render = require("./render.cjs");
+const NativeSave = require("../support/native-save.cjs");
 
 const DATE = new Date("2025-01-01T12:00:00Z");
 
@@ -663,19 +664,12 @@ function base64(bytes) {
   for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i, i + 8192));
   return btoa(s);
 }
-function unbase64(text) {
-  if (typeof Buffer === "function" && !Buffer.prototype.dv) return new Uint8Array(Buffer.from(text, "base64"));
-  const raw = atob(text), out = new Uint8Array(raw.length);
-  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
-  return out;
-}
 const utf8 = text => new TextEncoder().encode(text);
 function nativeSave(model, report, provenance, sources) {
   // As mcp/headless.js hands it to the host: provenance carries file identities, not their bytes.
   provenance = {...provenance, files:(provenance.files || []).map(({bytes, ...identity}) => identity)};
-  const body = {project:model, report, provenance, sources:sources.map(s => ({name:s.name, path:s.name, data:base64(s.bytes)}))};
-  const [head, files] = WaffleMCPFolder.run({action:"initial"}, base64(utf8(JSON.stringify(body))));
-  return {manifest:head.manifest, members:new Map(JSON.parse(files).map(f => [f.path, unbase64(f.data)]))};
+  const {head, members} = NativeSave.nativeSave(model, report, provenance, sources.map(({name, bytes}) => ({name, path:name, bytes})));
+  return {manifest:head.manifest, members};
 }
 // A gzip member through the app's own inflater, for hosts without zlib (JavaScriptCore).
 function gunzipWithApp(bytes) {
@@ -1373,8 +1367,8 @@ const SOURCE_MUTATIONS = {
   "pour-outline-stroke":{file:"app/shell/canvas-host/canvas.js", find:"PCB.boardStrokeWidth(i)",
     replace:"(PCB.boardStrokeWidth(i) === 0 ? .18 : PCB.boardStrokeWidth(i))"},
   // Revert the import's quantisation: the import keeps the foreign file's exact numbers, which its first save rounds.
-  "import-unquantized":{file:"app/packages/translator-worker/translator-adapters.js", find:"{rows, witness} = globalThis.WaffleFormat2Model.quantize(p, grid);",
-    replace:"{rows, witness} = {rows:[], witness:null};"},
+  "import-unquantized":{file:"app/packages/translator-worker/translator-adapters.js", find:"exactValues = globalThis.WaffleFormat2Model.quantize(p, grid);",
+    replace:"exactValues = undefined;"},
 };
 function applySourceMutation(name, readText) {
   const m = SOURCE_MUTATIONS[name];

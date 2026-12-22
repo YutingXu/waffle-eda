@@ -59,24 +59,37 @@ globalThis.WaffleImportSidecars = (() => {
   const indexPath = (digest, id) => ".waffle/imports/" + digest + "/bindings-" + id + ".json";
   function string(s) {
     check(!/[\ud800-\udfff]/u.test(s), "Invalid Unicode in import binding.");
+    if (!/["\\\u0000-\u001f\u2028\u2029]/.test(s)) return '"' + s + '"';
     return '"' + s.replace(/["\\\u0000-\u001f\u2028\u2029]/gu, c =>
       c === '"' || c === "\\" ? "\\" + c : "\\u" + c.charCodeAt(0).toString(16).padStart(4,"0")) + '"';
   }
   // Sidecars preserve vendor numeric values exactly as the translator represents them. Native
   // geometry has already been projected into the separate nm/nanodegree document records.
   const leading = ["kind","formatVersion","id"];
+  // The text is joined once, whatever its nesting. write.lines writes a value per line; write.size(v) is the length of
+  // write(v) without building it.
   function canonicalWriter(compare = cachedCompare()) {
-    function write(v) {
-      if (v === null || typeof v === "boolean") return String(v);
-      if (typeof v === "string") return string(v);
-      if (typeof v === "number" && Number.isFinite(v)) return JSON.stringify(v);
-      if (Array.isArray(v)) return "[" + v.map(write).join(",") + "]";
-      check(v && typeof v === "object" && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null),
-        "Unsupported data in retained translator binding.");
-      const keys = Object.keys(v).filter(k=>v[k] !== undefined);
-      return "{" + [...leading.filter(k=>keys.includes(k)), ...keys.filter(k=>!leading.includes(k)).sort(compare)]
-        .map(k=>string(k) + ":" + write(v[k])).join(",") + "}";
+    const rank = k => (leading.indexOf(k) + 4) % 4, order = (a,b) => rank(a) - rank(b) || compare(a,b);
+    function put(emit, v, sorted = true) {
+      if (typeof v === "string") emit(string(v));
+      else if (v === null || typeof v === "boolean" || typeof v === "number" && Number.isFinite(v)) emit(JSON.stringify(v));
+      else if (Array.isArray(v)) {
+        emit("[");
+        for (let i = 0; i < v.length; i++) { if (i) emit(","); put(emit, v[i], sorted); }
+        emit("]");
+      } else {
+        check(v && typeof v === "object" && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null),
+          "Unsupported data in retained translator binding.");
+        let mark = "{";
+        const keys = Object.keys(v);
+        if (sorted) keys.sort(order);
+        for (const k of keys) if (v[k] !== undefined) { emit(mark + string(k) + ":"); put(emit, v[k], sorted); mark = ","; }
+        emit(mark === "{" ? "{}" : "}");
+      }
     }
+    const write = v => { const out = []; put(part => out.push(part), v); return out.join(""); };
+    write.size = v => { let size = 0; put(part => { size += part.length; }, v, false); return size; };
+    write.lines = vs => { const out = []; for (const v of vs) { put(part => out.push(part), v); out.push("\n"); } return out.join(""); };
     return write;
   }
   const canonical = v => canonicalWriter()(v);
@@ -91,18 +104,22 @@ globalThis.WaffleImportSidecars = (() => {
     return decode64(s);
   }
   function smallest(a,b){return JSON.stringify(a).length<=JSON.stringify(b).length?a:b;}
+  let column=new Uint8Array(4096); // The column being encoded, kept so that each trial does not build a list of its bytes.
   function integers(values){
     let best=["a",...values];
     if(values.length<6||!values.every(n=>Number.isSafeInteger(n)&&Math.abs(n)<=MAX_SAFE_STEP))return best;
     function encode(numbers,delta,runs){
-      const bytes=[];
-      function write(n){while(n>=128){bytes.push(n%128+128);n=Math.floor(n/128);}bytes.push(n);}
+      let size=0;
+      function write(n){
+        if(size+10>column.length){const wider=new Uint8Array(column.length*2);wider.set(column);column=wider;}
+        while(n>=128){column[size++]=n%128+128;n=Math.floor(n/128);}column[size++]=n;
+      }
       function signed(n){write(n<0?-2*n-1:2*n);}
       for(let i=0;i<numbers.length;){
         const v=numbers[i++];signed(v);
         if(runs){const start=i;while(i<numbers.length&&numbers[i]===v)i++;write(i-start);}
       }
-      return ["i",values.length,delta+(runs?2:0),to64(Uint8Array.from(bytes))];
+      return ["i",values.length,delta+(runs?2:0),to64(column.subarray(0,size))];
     }
     for(const delta of [0,1]){
       const ns=delta?values.map((v,i)=>i?v-values[i-1]:v):values;
@@ -294,8 +311,8 @@ globalThis.WaffleImportSidecars = (() => {
   }
   // A projection the reader accepts, or the bound it would trip.
   function storedProjection(meta,write,compare){
-    const text=write(meta);
-    if(text.length<8192)return {projection:meta};
+    const plainSize=write.size(meta);
+    if(plainSize<8192)return {projection:meta};
     const {kind,id,names,documents,residuals,...other}=meta;
     const packed={...other};
     if(residuals?.length){
@@ -306,7 +323,7 @@ globalThis.WaffleImportSidecars = (() => {
       else packed.residuals=residuals;
     }
     const result={kind,id,names,documents,table:projectionTable(packed,compare)};
-    if(write(result).length>=text.length)return {projection:meta};
+    if(write.size(result)>=plainSize)return {projection:meta};
     const cells=tableCells(result.table);
     if(cells>MAX_CELLS)return {overflow:cells+" table cells, at most "+MAX_CELLS};
     if(logicalSize(packed)>MAX_INDEX)return {overflow:"more than "+(MAX_INDEX>>20)+" MiB once read"};
@@ -370,6 +387,7 @@ globalThis.WaffleImportSidecars = (() => {
     if (probe) {
       const table = records.at(-1)?.table;
       if (table) { const cells = tableCells(table); limited(cells <= MAX_CELLS, rowLimit(cells)); }
+      checkBlock((table?.values ?? records.at(-1))?.provenance);
       const ref = refFor(header.id,inputs);
       check(!expected || expected.id === ref.id && expected.path === ref.path, "Retained binding does not match its manifest reference.");
       return null;
@@ -379,6 +397,7 @@ globalThis.WaffleImportSidecars = (() => {
       metadata?.kind === "projection" && metadata.id === "projection" && Array.isArray(metadata.documents) && Array.isArray(metadata.names) &&
       metadata.report && typeof metadata.report.translator === "string" && Array.isArray(metadata.report.kinds) &&
       metadata.provenance && !Object.hasOwn(metadata.provenance,"files"), "Invalid retained import projection.");
+    checkBlock(metadata.provenance);
     const ref = refFor(header.id,inputs);
     check(!expected || expected.id === ref.id && expected.path === ref.path, "Retained binding does not match its manifest reference.");
     return {ref,metadata,inputs};
@@ -391,14 +410,21 @@ globalThis.WaffleImportSidecars = (() => {
       "Missing or corrupt retained original " + item.name + " (" + item.sha256 + ").");
     return raw(bytes);
   }
-  // An import whose exact values were left out (omitted) has none: no rows, no grid rule, no witness. Every writer
+  // An import whose exact values were left out (omitted) has none: no block and no rows. Every writer
   // (prepareSteps) and reader (exportProvenance) of an import's exact values takes them from here.
   function exactOf(entry) {
     const {files, precision, ...provenance} = entry.provenance || {};
     if (!entry.omitted) return {provenance, files, precision, lost:false};
-    const {exactGrid, exactWitness, ...rest} = provenance;
-    void exactGrid; void exactWitness;
-    return {provenance:rest, files, precision:undefined, lost:true};
+    return {provenance:inexact(provenance), files, precision:undefined, lost:true};
+  }
+  function inexact({exactValues, ...rest}) { void exactValues; return rest; }
+  // An import's block of exact values (format-2-units.js exactWriter), checked whole against the reader's bounds when it is
+  // written and when it is read. Only an export decodes its values (translator-precision.js). Test builds after 0.8.7
+  // wrote a source grid and hashes instead (exactGrid, exactWitness): such a record is unreadable, never one without values.
+  function checkBlock(provenance) {
+    check(provenance?.exactGrid === undefined && provenance?.exactWitness === undefined,
+      "Its exact source values are in a form that only test builds wrote");
+    if (provenance?.exactValues !== undefined) G.WaffleFormat2Units.exactReader(provenance.exactValues);
   }
   function* prepareSteps(entries, {locate,signal} = {}) {
     const refs=[], files=new Map(), originals=new Map(), notes=[], kept=new Set();
@@ -415,7 +441,7 @@ globalThis.WaffleImportSidecars = (() => {
       const inputs=[], sources=[];
       for (const [order, f] of provided.entries()) {
         signal?.throwIfAborted();
-        const {name,path,sha256,bytes,byteLength, ...metadata} = f;
+        const {name,path,sha256,bytes,byteLength,held, ...metadata} = f; // held: the caller hashed the original and stores it.
         const old = e.index?.inputs[order];
         const row = {kind:"input",id:"input-"+String(order).padStart(6,"0"),name,...(path ? {path} : {}),sha256,
           byteLength:bytes != null ? raw(bytes).length : byteLength ?? old?.byteLength,metadata};
@@ -429,7 +455,7 @@ globalThis.WaffleImportSidecars = (() => {
           if (!row.git || portableCopies.has(f)) files.set(logical(row.sha256),data);
           originals.set(logical(row.sha256),data);
           sources.push(logical(row.sha256));
-        } else check(old && old.sha256 === sha256 && old.byteLength === row.byteLength,"Exact translator input unavailable for " + name + ".");
+        } else check(held || old && old.sha256 === sha256 && old.byteLength === row.byteLength,"Exact translator input unavailable for " + name + ".");
       }
       const meta = {kind:"projection",id:"projection",documents:e.documents,names:e.names,report:e.report,provenance,
         ...(e.binding ? {binding:e.binding} : {}), ...(exactRows.length ? {residuals:exactRows} : {}),
@@ -437,9 +463,11 @@ globalThis.WaffleImportSidecars = (() => {
       const compare = cachedCompare(), write = canonicalWriter(compare);
       // The reader's bounds are kept here, so a project never holds an index it cannot read back.
       const attempt = value => {
+        try { checkBlock(value.provenance); }
+        catch (error) { if (error.code !== LIMIT) throw error; return {overflow:error.message}; }
         const {projection, overflow} = storedProjection(value,write,compare);
         if (overflow) return {overflow};
-        const index = enc.encode([{kind:HEADER_KIND,formatVersion:FORMAT,id},...inputs,projection].map(write).join("\n")+"\n");
+        const index = enc.encode(write.lines([{kind:HEADER_KIND,formatVersion:FORMAT,id},...inputs,projection]));
         return index.length <= MAX_INDEX ? {index} : {overflow:"more than "+(MAX_INDEX>>20)+" MiB"};
       };
       const file = inputs[0].name;
@@ -449,14 +477,13 @@ globalThis.WaffleImportSidecars = (() => {
       for (const row of meta.residuals || []) { const keys = Object.keys(row); shapes.set(keys.sort().join(), keys.length); }
       const least = shapes.size * 3 < (meta.residuals?.length ?? 0) ? meta.residuals.length * [...shapes.values()].reduce((a,b) => Math.min(a,b)) : 0;
       let {index, overflow} = least > MAX_CELLS ? {overflow:least+" table cells or more, at most "+MAX_CELLS} : attempt(meta);
-      if (overflow && (meta.residuals || provenance.exactWitness)) {
-        // Without its exact values the import keeps its report, rules and original; the project rounds to 1 nm. The grid
-        // rule and its witness go too: no value of the import is then exact, as without the rule, and the note counts both.
-        // The witness names its count in its header (format-2-model.js gridWitness), so it is not decoded here.
-        const witnessed = Number(/^w1:(\d{1,9}):/.exec(String(provenance.exactWitness ?? "").slice(0, 13))?.[1] ?? 0);
-        const count = (meta.residuals?.length ?? 0) + witnessed, note = t("import_bindings.exactOmitted",{file,count:String(count),reason:overflow});
-        const {residuals, ...rest} = meta, {exactGrid, exactWitness, ...plain} = provenance;
-        void residuals; void exactGrid; void exactWitness;
+      if (overflow && (meta.residuals || provenance.exactValues)) {
+        // Without its exact values the import keeps its report, rules and original; the project rounds to 1 nm. The note
+        // counts them all, rows and the block's.
+        const held = provenance.exactValues ? G.WaffleFormat2Units.exactCount(provenance.exactValues) : 0;
+        const count = (meta.residuals?.length ?? 0) + held, note = t("import_bindings.exactOmitted",{file,count:String(count),reason:overflow});
+        const {residuals, ...rest} = meta, plain = inexact(provenance);
+        void residuals;
         // The record says so too (omitted), and later outputs from the project repeat it (exportNotes).
         ({index, overflow} = attempt({...rest,provenance:plain,omitted:{exactValues:count},report:{...rest.report,notes:[...(rest.report?.notes || []),note]}}));
         if (!overflow) notes.push(note);
@@ -497,14 +524,13 @@ globalThis.WaffleImportSidecars = (() => {
       report:m.report,provenance:{...m.provenance,files},...(m.binding ? {binding:m.binding} : {}),...(m.residuals ? {residuals:m.residuals} : {}),...(m.ruleRows ? {ruleRows:m.ruleRows} : {}),...(m.omitted ? {omitted:m.omitted} : {})};
   }
   function exportProvenance(entry) {
-    // Until its first draft binds them, an import's residuals are its provenance's precision (translator-adapters.js settle).
+    // Rows come from records of 0.8.7 and earlier; an import's own values ride in its provenance (exactValues).
     const {provenance:exact,files,precision:quantized,lost}=exactOf(entry), provenance=files ? {...exact,files} : exact;
     const rows=lost ? [] : entry.residuals ?? entry.binding?.residuals ?? quantized?.rows ?? [];
     // Exact values left out at import ride on the group as the note every output repeats (exportNotes).
     const lacking=entry.omitted?.exactValues ? {exactNote:t("import_bindings.exportOmitted",{file:entry.names?.[0] ?? entry.scopeId,
       count:String(entry.omitted.exactValues)}),exactDocuments:entry.documents || []} : {};
-    // An import with a source grid has exact values even without rows (format-2-model.js exactValue).
-    if(!rows.length && !provenance.exactGrid)return entry.omitted ? {...provenance,...lacking} : entry.provenance;
+    if(!rows.length && !provenance.exactValues)return entry.omitted ? {...provenance,...lacking} : entry.provenance;
     return {...provenance,...lacking,precision:{version:1,scopeId:entry.scopeId,documents:entry.documents,rows}};
   }
   // An import record the project opened without, as a group that holds only that note.
@@ -524,8 +550,8 @@ globalThis.WaffleImportSidecars = (() => {
           row.recordKind === "label" && row.property.startsWith("/sourceTextBox/") ||
           row.recordKind === "part" && /^\/(?:boardLabels|hiddenBoardLabels)\//.test(row.property)
         ));
-        if (rows.length || group.exactGrid) reduced.precision={version:1,scopeId:scope.scopeId,documents,rows};
-        if (group.exactGrid) Object.assign(reduced,{exactGrid:group.exactGrid,exactWitness:group.exactWitness});
+        if (rows.length || group.exactValues) reduced.precision={version:1,scopeId:scope.scopeId,documents,rows};
+        if (group.exactValues) reduced.exactValues=group.exactValues;
       }
       for (const drawing of Array.isArray(group?.drillDrawings)?group.drillDrawings:[]) {
         if (!drawing || typeof drawing.documentId!=="string" || (documentId && drawing.documentId!==documentId) ||

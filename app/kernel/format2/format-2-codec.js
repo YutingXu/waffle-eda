@@ -102,9 +102,17 @@ globalThis.WaffleFormat2 = (() => {
         if (!Number.isSafeInteger(value)) invalid("Native JSON numbers must be safe integers.");
         return String(value);
       case "object":
-        if (Array.isArray(value)) return "[" + Array.from(value, v => canonical(v, depth + 1)).join(",") + "]";
-        if (object(value)) return "{" + Object.keys(value).sort(keyOrder).map(key =>
-          quote(key) + ":" + canonical(value[key], depth + 1)).join(",") + "}";
+        // Appended, not joined at each level: a join copies the nested text again at every depth.
+        if (Array.isArray(value)) {
+          let text = "[";
+          for (let i = 0; i < value.length; i++) text += (i ? "," : "") + canonical(value[i], depth + 1);
+          return text + "]";
+        }
+        if (object(value)) {
+          let text = "";
+          for (const key of Object.keys(value).sort(keyOrder)) text += (text ? "," : "{") + quote(key) + ":" + canonical(value[key], depth + 1);
+          return text ? text + "}" : "{}";
+        }
     }
     invalid("A native value must be JSON.");
   }
