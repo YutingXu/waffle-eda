@@ -778,6 +778,8 @@ globalThis.WafflePCB = (() => {
     let copperLen=0,hasArc=false;
     for(const it of items){
       if(!Array.isArray(it.points)||it.points.length<2)continue;
+      // (A track of no length, which Altium leaves on a joint or an end, would hide that end.)
+      if(it.points.every(p=>key(p)===key(it.points[0])))continue;
       if(it.arc)hasArc=true;
       for(let i=1;i<it.points.length;i++)copperLen+=Math.hypot(it.points[i][0]-it.points[i-1][0],it.points[i][1]-it.points[i-1][1]);
       for(const p of [it.points[0],it.points[it.points.length-1]]){const k=key(p);deg.set(k,(deg.get(k)||0)+1);if(!pts.has(k))pts.set(k,p);}
