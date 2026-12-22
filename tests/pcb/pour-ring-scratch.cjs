@@ -3,8 +3,9 @@
 // RING_SCRATCH: rounded and offsetRing with `into`). The scratch must give the ring, arc ids and
 // arc table the plain arrays give, for every corner offsetRing makes (round, mitred, the three-point
 // square corner of a sharp turn), for repeated, collinear and reversing vertices, and for rings
-// longer than the scratch's first size (it grows while a ring is written). A ring read from the
-// scratch is a view the next write replaces: each caller copies it before it returns.
+// longer than the scratch's first size (it grows while a ring is written), and for the short rings
+// before and after it grows (their views are kept by length and must follow the longer buffer). A
+// ring read from the scratch is a view the next write replaces: each caller copies it before it returns.
 const assert = require("node:assert/strict");
 for (const name of ["model", "parts", "spatial", "pcb-appearance", "pcb-pours", "board-shape", "polygon-pour"])
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
@@ -34,7 +35,7 @@ function ring(kind) {
 }
 let rings = 0, longest = 0;
 for (let k = 0; k < 400; k++) {
-  const flat = ring(k % 40 === 0 ? "circle" : "star"), d = [.05, .2, .5, 1.3][k % 4], tol = [.0127, .005, .001][k % 3];
+  const flat = ring(k % 40 === 39 ? "circle" : "star"), d = [.05, .2, .5, 1.3][k % 4], tol = [.0127, .005, .001][k % 3];
   for (const withArcs of [false, true]) {
     const plainSink = withArcs ? [] : null, scratchSink = withArcs ? [] : null;
     const plain = I.offsetRing(flat, d, tol, plainSink), scratch = I.offsetRing(flat, d, tol, scratchSink, S);

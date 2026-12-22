@@ -3238,16 +3238,24 @@ globalThis.WafflePolygonPour=(()=>{
   // next ring, so the gather of a pour makes no array a shape. push() as an array's.
   const RING_SCRATCH=(()=>{
     let xy=new Float64Array(4096),ids=new Int32Array(2048),n=0,m=0;
-    // push takes any number of values, as an array's (offsetRing's square corner pushes three points).
-    const out={get length(){return n;},push(){
-      const k=arguments.length;
-      if(n+k>xy.length){const b=new Float64Array(Math.max(2*xy.length,n+k));b.set(xy);xy=b;}
-      for(let i=0;i<k;i++)xy[n++]=arguments[i];
-    }};
-    const av={get length(){return m;},push(id){if(m===ids.length){const b=new Int32Array(2*ids.length);b.set(ids);ids=b;}ids[m++]=id;}};
+    // The views of short rings, by length: most rings are pads and vias of a few sizes. Dropped when a
+    // buffer is replaced by a longer one.
+    const SHORT=512;let plain=new Array(SHORT+1),tagged=new Array(SHORT+1);
+    const grown=(old,b)=>{b.set(old);plain=new Array(SHORT+1);tagged=new Array(SHORT+1);return b;};
+    // push takes one point, no more: short enough to be compiled into its callers.
+    const out={get length(){return n;},push(x,y){if(n===xy.length)xy=grown(xy,new Float64Array(2*n));xy[n++]=x;xy[n++]=y;}};
+    const av={run(id,k){if(m+k>ids.length)ids=grown(ids,new Int32Array(Math.max(2*ids.length,m+k)));const b=ids;let j=m;for(m+=k;j<m;)b[j++]=id;}};
     const pair={out,av};
-    return {take(){n=m=0;return pair;},view(withAv){const v=xy.subarray(0,n);if(withAv)v.av=ids.subarray(0,m);return v;}};
+    // withAv: the ring has an arc id for each vertex (m is n/2).
+    return {take(){n=m=0;return pair;},view(withAv){
+      const kept=withAv?tagged:plain;
+      let v=kept[n];
+      if(!v){v=xy.subarray(0,n);if(withAv)v.av=ids.subarray(0,m);if(n<=SHORT)kept[n]=v;}
+      return v;
+    }};
   })();
+  // The same arc id for the next k vertices of a ring.
+  function tagRun(av,id,k){if(av.run)av.run(id,k);else for(let j=0;j<k;j++)av.push(id);}
   // into: RING_SCRATCH (the ring is a view of it until the next one), else a new array.
   function rounded(core,r,tol,mode,sink,into){
     const n=core.length;
@@ -3274,15 +3282,15 @@ globalThis.WafflePolygonPour=(()=>{
   // One corner of rounded's ring: the arc of radius r about (cx, cy) from angle a0 through sweep.
   function roundedArc(out,av,sink,r,step,outer,cx,cy,a0,sweep){
     const full=sweep>=TAU-1e-9;
-    if(!full){out.push(cx+r*Math.cos(a0),cy+r*Math.sin(a0));if(av)av.push(-1);}
+    if(!full){out.push(cx+r*Math.cos(a0),cy+r*Math.sin(a0));if(av)tagRun(av,-1,1);}
     if(sweep<1e-9)return;
     const before=out.length,R=roundEnvelope(out,cx,cy,r,a0,sweep,step,outer,full,full?256:128);
     if(av){
       const k=(out.length-before)>>1,id=full||k>=2?sink.length/3:-1;
       if(id>=0)sink.push(cx,cy,R);
-      for(let j=0;j<k;j++)av.push(id);
+      tagRun(av,id,k);
     }
-    if(!full){out.push(cx+r*Math.cos(a0+sweep),cy+r*Math.sin(a0+sweep));if(av)av.push(-1);}
+    if(!full){out.push(cx+r*Math.cos(a0+sweep),cy+r*Math.sin(a0+sweep));if(av)tagRun(av,-1,1);}
   }
   function padOnLayer(p,parent,layer){
     const L=WaffleResolvedLand,source=L.geometry(p,layer),via=p.kind==="via";
@@ -3333,7 +3341,7 @@ globalThis.WafflePolygonPour=(()=>{
     const scratch=into?.take();
     /** @type {TaggedRing} */
     const out=scratch?scratch.out:[];
-    const step=roundStep(d,tol,true),av=sink?scratch?scratch.av:[]:null,mark=(id,c)=>{if(av)for(let j=0;j<c;j++)av.push(id);};
+    const step=roundStep(d,tol,true),av=sink?scratch?scratch.av:[]:null,mark=(id,c)=>{if(av)tagRun(av,id,c);};
     const len=new Float64Array(n);
     for(let i=0;i<n;i++){const q=(i+1)%n;len[i]=Math.hypot(pts[2*q]-pts[2*i],pts[2*q+1]-pts[2*i+1]);}
     for(let i=0;i<n;i++){
@@ -3345,7 +3353,7 @@ globalThis.WafflePolygonPour=(()=>{
         // The offset edges cross d*tan(turn/2) before the corner: mitre when that is within half of both edges.
         const t=dot>0?-cr*d/(1+dot):Infinity;
         if(t<=len[p]/2&&t<=len[i]/2){const k=d/(1+dot);out.push(vx+(n1x+n2x)*k,vy+(n1y+n2y)*k);mark(-1,1);}
-        else{out.push(vx+n1x*d,vy+n1y*d,vx,vy,vx+n2x*d,vy+n2y*d);mark(-1,3);}
+        else{out.push(vx+n1x*d,vy+n1y*d);out.push(vx,vy);out.push(vx+n2x*d,vy+n2y*d);mark(-1,3);}
         continue;
       }
       out.push(vx+n1x*d,vy+n1y*d);mark(-1,1);
