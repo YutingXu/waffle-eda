@@ -198,6 +198,41 @@ test("a new publication keeps the rows of the findings it kept", () => {
   } finally { A.pins = pins; U.reset(); }
 });
 
+test("rows over random publications, edits, undone edits and drags equal rows made afresh", () => {
+  const U = WaffleUndoStore, lib = new Map([[r2.id, r2]]);
+  let seed = 41;
+  const r = n => (seed = seed * 48271 % 2147483647) % n;
+  const items = [...Array.from({length:8}, (_, i) => part("p" + i, "R" + i, i * 5, 0, {})), ...Array.from({length:12}, (_, i) => via("v" + i, "A", i * 3, 8))];
+  const b = board(items), project = {library:[r2], documents:[b]};
+  // The findings an engine holds: a publication lists some of them, in any order, and replaces a few by equal
+  // or changed ones; one left out can come back as the same object after its objects moved.
+  const finding = () => { const i = b.items[r(20)], o = b.items[r(20)], v = {id:i.id, type:"clearance", at:[i.x + r(3), i.y], actual:r(9) / 10};
+    if (r(2)) { v.otherId = o.id; if (r(3)) v.otherAt = [o.x, o.y]; } if (!r(6)) delete v.at; return v; };
+  const held = Array.from({length:60}, finding);
+  const bare = rows => rows.map(({v, shapes, live, score, cross}) => ({v, shapes, live, score, cross}));
+  let list = held.slice(), publication = () => 0, carried = 0, back = 0, last = new Map(), before = new Set();
+  U.reset(); U.record(project);
+  try {
+    for (let step = 0; step < 600; step++) {
+      const kind = r(5), i = b.items[r(20)], x = i.x;
+      let preview = null;
+      if (kind < 2) { i.x += 1 + r(4); U.record(project, {doc:b, items:[i]}); if (!r(3)) { i.x = x; U.record(project, {doc:b, items:[i]}); } }
+      else if (kind === 2) { i.x += .5; preview = new Set([i.id]); }
+      if (kind === 3 || r(2)) {
+        for (let n = r(4); n > 0; n--) held[r(60)] = finding();
+        list = held.filter(() => r(10) > 1); if (!r(4)) list.reverse();
+        publication = () => step;
+      }
+      const rows = M.visibleList(b, lib, list, {rev:1, publication, preview});
+      assert.deepEqual(bare(rows), bare(M.visibleList(b, lib, list)), "step " + step);
+      for (const {v, row} of rows) { if (last.get(v) === row) { carried++; if (!before.has(v)) back++; } last.set(v, row); }
+      before = new Set(list);
+      if (preview) { i.x = x; if (r(2)) { list = list.slice(); publication = () => -step; } assert.deepEqual(bare(M.visibleList(b, lib, list, {rev:1, publication})), bare(M.visibleList(b, lib, list)), "dropped drag, step " + step); }
+    }
+  } finally { U.reset(); }
+  assert.ok(carried > 1000 && back > 100, "rows carry over, also those of findings that come back (" + carried + ", " + back + ")");
+});
+
 test("dense cached marker paths draw the same ordered strokes as a fresh immediate overlay", () => {
   for (const mod of ["path-record", "pdf", "print"]) require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));
   const U = globalThis.WaffleUndoStore, items = [], list = [], waived = [];
