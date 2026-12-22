@@ -2,6 +2,7 @@
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+globalThis.ATRIUM_UNDO_VERIFY = false; // It changes things unsignalled on purpose, which a strict run (scripts/test-undo-verified.py) throws.
 for (const name of ["uuid-v7","model","hierarchy","link-record","design-query-record","calculation-records","datasheet-record","links","links-desktop","source-file","format-2-units","format-2-codec","format-2-values","format-2-model",
   "format-2-closure","folder-project-engine","folder-project","undo-store","proposal","butter","butter-links",
   "camera","saved-views","slides","butter-slides"])
