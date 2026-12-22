@@ -66,26 +66,30 @@ globalThis.WaffleImportSidecars = (() => {
   // Sidecars preserve vendor numeric values exactly as the translator represents them. Native
   // geometry has already been projected into the separate nm/nanodegree document records.
   const leading = ["kind","formatVersion","id"];
-  // The text is joined once, whatever its nesting; write.size(v) is its length without building it.
+  // The text is joined once, whatever its nesting. write.lines writes a value per line; write.size(v) is the length of
+  // write(v) without building it.
   function canonicalWriter(compare = cachedCompare()) {
     const rank = k => (leading.indexOf(k) + 4) % 4, order = (a,b) => rank(a) - rank(b) || compare(a,b);
-    function put(emit, v) {
+    function put(emit, v, sorted = true) {
       if (typeof v === "string") emit(string(v));
       else if (v === null || typeof v === "boolean" || typeof v === "number" && Number.isFinite(v)) emit(JSON.stringify(v));
       else if (Array.isArray(v)) {
         emit("[");
-        for (let i = 0; i < v.length; i++) { if (i) emit(","); put(emit, v[i]); }
+        for (let i = 0; i < v.length; i++) { if (i) emit(","); put(emit, v[i], sorted); }
         emit("]");
       } else {
         check(v && typeof v === "object" && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null),
           "Unsupported data in retained translator binding.");
         let mark = "{";
-        for (const k of Object.keys(v).sort(order)) if (v[k] !== undefined) { emit(mark + string(k) + ":"); put(emit, v[k]); mark = ","; }
+        const keys = Object.keys(v);
+        if (sorted) keys.sort(order);
+        for (const k of keys) if (v[k] !== undefined) { emit(mark + string(k) + ":"); put(emit, v[k], sorted); mark = ","; }
         emit(mark === "{" ? "{}" : "}");
       }
     }
     const write = v => { const out = []; put(part => out.push(part), v); return out.join(""); };
-    write.size = v => { let size = 0; put(part => { size += part.length; }, v); return size; };
+    write.size = v => { let size = 0; put(part => { size += part.length; }, v, false); return size; };
+    write.lines = vs => { const out = []; for (const v of vs) { put(part => out.push(part), v); out.push("\n"); } return out.join(""); };
     return write;
   }
   const canonical = v => canonicalWriter()(v);
@@ -458,7 +462,7 @@ globalThis.WaffleImportSidecars = (() => {
         catch (error) { if (error.code !== LIMIT) throw error; return {overflow:error.message}; }
         const {projection, overflow} = storedProjection(value,write,compare);
         if (overflow) return {overflow};
-        const index = enc.encode([{kind:HEADER_KIND,formatVersion:FORMAT,id},...inputs,projection].map(write).join("\n")+"\n");
+        const index = enc.encode(write.lines([{kind:HEADER_KIND,formatVersion:FORMAT,id},...inputs,projection]));
         return index.length <= MAX_INDEX ? {index} : {overflow:"more than "+(MAX_INDEX>>20)+" MiB"};
       };
       const file = inputs[0].name;

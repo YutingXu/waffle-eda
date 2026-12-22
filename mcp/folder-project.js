@@ -229,6 +229,7 @@ globalThis.WaffleMCPFolder = (() => {
   }
   function initialNext() {
     if (!writing) throw Error("Start the new project before taking its next step.");
+    globalThis.gc?.(); // Between steps little is live. The system helper and the Node worker expose it.
     const {value, done} = writing.next();
     if (done) writing = undefined;
     return value;
@@ -241,13 +242,10 @@ globalThis.WaffleMCPFolder = (() => {
       return {...reported, name, path, sha256, byteLength, held: true};
     });
     const documents = project.documents.map(d => d.id);
-    const free = () => globalThis.gc?.(); // The system helper and the Node worker expose it.
     yield [{}];
-    free();
     const converted = M.fromEditor({model: project, provenance}, {encodeModel: G.encode, owned: true});
     project = null;
     yield [{}];
-    free();
     // Each written file goes to the host and is let go before the import record is packed. Only a project with frozen
     // revisions needs them all for its version (projectVersion).
     const written = converted.files.splice(1), revised = M.dependencies(converted.manifest).some(ref => ref.optional);
@@ -277,7 +275,7 @@ globalThis.WaffleMCPFolder = (() => {
       yield* member(path, F.serialize(file));
     }
     for (const {path, bytes} of [...converted.models.splice(0), ...converted.assets.splice(0)]) yield* member(path, bytes);
-    free();
+    yield flush();
     const retained = I.prepareSync([{documents, names: inputs.map(f => f.name), report,
       provenance: {...converted.provenance, files: inputs}, residuals: converted.residuals, binding: {modelDiagnostics: converted.modelDiagnostics}}]);
     for (const [path, bytes] of retained.files) yield* member(path, bytes);

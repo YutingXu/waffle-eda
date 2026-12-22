@@ -1221,6 +1221,8 @@ class BoardRunner:
     def _translate(self, request, modules, body, timeout, memory, companion, output, cancel_event=None):
         request["streamOutput"] = output is not None
         if self.node:
+            if request.get("args", {}).get("direction") == "import":
+                request["args"]["inPieces"] = True
             request["modules"] = [str(path) for name, path in resolve(modules) if name != "headless"]
             command = [self.node, "--expose-gc", *_node_sandbox_flags(self.node, memory), str(MODULES["headless"][0]), "--translate"]
         else:

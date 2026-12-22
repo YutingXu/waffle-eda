@@ -468,11 +468,11 @@ globalThis.WaffleFormat2Model = (() => {
     if (twice > denominator || twice === denominator && whole % 2n !== 0n) return null;
     return {unit, numerator: String(whole * denominator + offset), denominator: proof.denominator};
   }
+  const itemEnvelope = new Set([...SOURCE_ITEM, "id", "kind", "order"]); // What an item record keeps outside its value, or not at all.
   function itemRecord(item, owner, order, state, prior) {
     if (tableItem(item) && Array.isArray(item.widget.state.rows)) fail("A full table needs its guarded native schematic records.");
     if (!item || typeof item.id !== "string" || !item.id || !ITEM_KINDS.has(item.kind)) fail("Invalid editor item identity.");
-    const ignored = new Set([...SOURCE_ITEM, "id", "kind", "order"]);
-    const out = fields(item, ignored);
+    const out = fields(item, itemEnvelope);
     let kind = item.kind;
     if (kind === "offsheet" && out.io === "unspecified") delete out.io;
     if (kind === "imageMarkup") {
@@ -699,11 +699,13 @@ globalThis.WaffleFormat2Model = (() => {
     const sheet = sheetSettings(doc), unverified = new Set(G.WafflePourMarker.read(doc.pcbDrawing));
     let header = typed(doc.kind, doc.id, sheet ? {sheet} : {});
     if (doc.items.some(tableItem)) header = F.withTable(header,true);
-    // An item's record is made as the file takes it, so the document's records are never all held twice.
+    // An item's record is made as the file takes it, so the document's records are never all held twice. A model the
+    // caller gave up (fromEditor options.owned) lets each item go as well.
     function *records() {
       yield settings;
       yield* outside;
       for (const [i,value] of doc.items.entries()) {
+        if (options.state?.owned) doc.items[i] = null;
         const item = value.id ? value : {...value,id:recordId()};
         const rank = validOrder(item.order) ? item.order : order[i];
         if (tableItem(item)) {
@@ -1999,7 +2001,7 @@ globalThis.WaffleFormat2Model = (() => {
       const credit = credits.get(definition.id);
       if (credit) definition.source = credit;
     }
-    const state = {payloads: new Map(), models: new Map(), residuals: [], modelDiagnostics: [], trackResiduals: options.residuals !== false};
+    const state = {payloads: new Map(), models: new Map(), residuals: [], modelDiagnostics: [], trackResiduals: options.residuals !== false, owned: options.owned};
     const result = writeProject(project, options, state);
     // The scope of an import's exact values (translator-adapters.js settle) is not its record's: the values themselves are.
     if (provenance?.precision) {
