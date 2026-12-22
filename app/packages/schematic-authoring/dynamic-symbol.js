@@ -278,7 +278,7 @@ globalThis.WaffleDynamicSymbol = (() => {
     if (doc?.kind !== "schematic") { host.info("Open a schematic sheet to place a dynamic connector."); return; }
     const at = host.pointer?.() || [0, 0];
     let made = null;
-    host.edit(() => { made = place(host.project(), doc, at); }, undefined, () => [{doc, items: [made.part]}, {library: [made.def]}]);
+    if (host.edit(() => { made = place(host.project(), doc, at); }, undefined, () => [{doc, items: [made.part]}, {library: [made.def]}]) === false) return;
     host.select([made.part.id], made.part.id);
     host.info("Placed " + made.part.ref + ". Draw wires to its edge to add pins; Design → Dynamic connector pins… renames, reorders and freezes them.");
   }

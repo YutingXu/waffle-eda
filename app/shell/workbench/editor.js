@@ -6,8 +6,11 @@
   if(matchMedia("(max-width:620px)").matches)document.body.classList.add("hide-left","hide-right");
   const uid=A.id;
   const {el} = WaffleNavCommon;
-  let said="";
-  function info(text) {said=text;const node=$("status");if(node&&node.textContent!==text)node.textContent=text;return text;}
+  let said="",refusedFor="";
+  function info(text) {text=refusedFor||text;said=text;const node=$("status");if(node&&node.textContent!==text)node.textContent=text;return text;}
+  // Why an edit was refused. It stands until the command that made the edit has finished: most commands report what
+  // they did without asking whether it was accepted. Without a text, what was said last is the reason.
+  function refuse(text=said){refusedFor=text;info(text);setTimeout(()=>{refusedFor="";});return false;}
   // i18n: the status text may be shown translated (i18n-dom.js); compare with both.
   const loadingStatus=()=>{const t=$("status")?.textContent;return t==="Loading…"||t===globalThis.WaffleI18n?.text?.("Loading…","status");};
   let project, current, defs, selected=null,tool="select",pending=null,ghostAngle=0,drag=null,pan=null,chain=[],routeNet="",routeWidth=globalThis.WafflePref?.get("pcb.trackWidth",.25)||.25,layer="Top",grid=true,highlight="",hidden=new Set(),refScale=1,showUnrouted=globalThis.WafflePref?.get("pcb.showRatsnest",true)!==false,focusedPart=null,swapFootprint=null;
@@ -610,7 +613,7 @@
         if(source!=="pours")submitEdit(r.mirror,after,r.label);
         assignSelection(r.state.ids||[],r.state.selected);revision++;refreshDefs();refresh();announceChange(SHOWN);return;
       }
-      if(r.project===project){project=revive(r.state);current=r.state.current;assignSelection(r.state.ids||[r.state.selected].filter(Boolean),r.state.selected);revision++;refreshDefs();refresh();revisionBlocked();announceChange(SHOWN);return;}
+      if(r.project===project){project=revive(r.state);current=r.state.current;assignSelection(r.state.ids||[r.state.selected].filter(Boolean),r.state.selected);revision++;refreshDefs();refresh();if(!revisionBlocked()){if(folder()?.canEdit(current)===false)sayReadOnly();else refuse();}announceChange(SHOWN);return;}
       checkpoint0(r.state,r.label);
     }
     const trace=globalThis.__waffleFrameTrace,started=trace?performance.now():0,wasDirty=dirty;
@@ -658,10 +661,10 @@
     return state;
   };
   function revisionBlocked(){
-    if(folderAdoption)return true;
+    if(folderAdoption){refuse();return true;}
     if(!WaffleRevisionRecord.blocked(project))return false;
-    if(globalThis.WaffleRevisions)WaffleRevisions.guard(project);
-    else info(WaffleRevisionRecord.message(project));
+    const R=globalThis.WaffleRevisions;R?.guard(project);
+    refuse(R?R.message(project):WaffleRevisionRecord.message(project));
     return true;
   }
   // revisions: a released revision is read-only. Direct edits (drags, placement) that checkpoint are
@@ -1229,11 +1232,10 @@
   // undo store has loaded, the snapshot's own text has the objects as they were.
   const lockedChanges=(before,hint)=>UNDO?UNDO.lockedChanges(hint):before.project.includes('"locked":true')?A.locks.changes(A.locks.held(JSON.parse(before.project)),project):[];
   const lockBroken=(before,hint)=>A.locks.refused(lockedChanges(before,hint));
-  // Says which locked objects refused an edit, once it is back as it was, and again when the command that made the
-  // edit has finished: most commands report what they did without asking whether it was accepted.
+  // Says which locked objects refused an edit, once it is back as it was.
   function sayLocked(items){
-    if(!pcbEdit||pcbEdit.guardLocked(items.map(i=>i.id)))info(A.locks.message(items));
-    setTimeout(()=>info(A.locks.message(items)));
+    pcbEdit?.guardLocked(items.map(i=>i.id));
+    return refuse(A.locks.message(items));
   }
   // For work that edits the project outside applyEdit (a drag, a placement), before it settles and is recorded:
   // puts it back as it was at `before`, with the reason, when it changed a locked object.
@@ -1241,13 +1243,15 @@
     const broken=lockBroken(before,hint);if(!broken.length)return false;
     project=UNDO?UNDO.reject(before):revive(before);refreshDefs();invalidateViews(doc());refresh();sayLocked(broken);return true;
   }
-  const sayReadOnly=()=>info("This Waffle document is read-only.");
+  const sayReadOnly=()=>refuse("This Waffle document is read-only.");
   // A second window's last edit: what the main window made of it (submitEdit).
   let submitted=null;
   // The receipt of an edit sent to the main window, once it shows here (ProjectWindowClient.submit); false when it was
-  // refused, {unknown} when no answer came. What went wrong is said.
+  // refused, {unknown} when no answer came. What went wrong is said. Null for an edit this window may not make.
   function submitEdit(mirror,after,label){
-    return mirror.submit(project,after,label).then(made=>{if(made.error)info(made.error);return made;},
+    let sent;
+    try{sent=mirror.submit(project,after,label);}catch(error){info(error.message);refuse();return null;}
+    return sent.then(made=>{if(made.error)info(made.error);return made;},
       error=>{info(error.message);return error.unknown?{unknown:true,error:error.message}:false;});
   }
   function applyEdit(fn,label,touched,amending,scope){
@@ -1257,16 +1261,16 @@
       try{fn();broken=lockBroken(state,hintOf(touched,d0,{library:[]}));after=mirror.copyProject(project);}
       catch(error){if(!WaffleRevisionRecord.refused(error))throw error;refused=error;}
       finally{project=UNDO?.reject(state)??revive(state);current=state.current;refreshDefs();refresh();}
-      if(refused){info(refused.message);return false;}
-      if(broken.length){sayLocked(broken);return false;}
+      if(refused)return refuse(refused.message);
+      if(broken.length)return sayLocked(broken);
       submitted=submitEdit(mirror,after,label);
-      return scope?{shown:submitted}:true;
+      return !!submitted&&(scope?{shown:submitted}:true);
     }
     const targets=scope?.documents?.length?scope.documents:[current];
-    if(folder()&&targets.some(id=>!folder().canEdit(id))){sayReadOnly();return false;}
-    if(targets.some(id=>globalThis.WaffleCollabLock?.guard(id)))return false;
+    if(folder()&&targets.some(id=>!folder().canEdit(id)))return sayReadOnly();
+    if(targets.some(id=>globalThis.WaffleCollabLock?.guard(id)))return refuse();
     const live=globalThis.WaffleCollabLive;
-    if(scope&&live?.guardObjects?.(scope.items))return false;
+    if(scope&&live?.guardObjects?.(scope.items))return refuse();
     // The review of an Automatic connection scope after the edit compares with what the Projects panel last drew:
     // an action still owed to it (a script's undo just before) is drawn first.
     if(viewsOwed&&globalThis.WaffleHierarchy?.scopeSetting?.(project)==="automatic")flushChrome();
@@ -1308,7 +1312,7 @@
     globalThis.WaffleGenericDefinitions?.before(project,UNDO);
     try{if(UNDO?.duringEdit)UNDO.duringEdit(apply);else apply();}
     // An edit the revision lock refused (WaffleRevisionRecord.commit) was never authored: it is answered as one refused here.
-    catch(error){const lock=WaffleRevisionRecord.refused(error);project=(error===blocked||lock)&&UNDO?UNDO.reject(before):revive(before);current=before.current;assignSelection(before.ids||[before.selected].filter(Boolean),before.selected);refreshDefs();refresh();if(error===blocked){if(blocked.locked)sayLocked(blocked.locked);return false;}if(lock){info(error.message);return false;}if(!error.quiet)globalThis.WaffleDiagnostics?.failed(error);throw error;}
+    catch(error){const lock=WaffleRevisionRecord.refused(error);project=(error===blocked||lock)&&UNDO?UNDO.reject(before):revive(before);current=before.current;assignSelection(before.ids||[before.selected].filter(Boolean),before.selected);refreshDefs();refresh();if(error===blocked)return blocked.locked?sayLocked(blocked.locked):refuse();if(lock)return refuse(error.message);if(!error.quiet)globalThis.WaffleDiagnostics?.failed(error);throw error;}
     const hint=hintOf(touched,d0,settle,retuned,chExtra);
     if(chExtra.length)A.locks.settled(lockedChanges(before,hint));
     if(amending){if(UNDO)UNDO.fork(future);else future=[];}else checkpoint(before,label,targets);
@@ -3146,7 +3150,6 @@
     checkpoint(before);
     const stands=!lockRevert||!!lockRevert.mirror;
     change({undoRecorded,touched:hint});
-    if(!stands&&folder()?.canEdit(current)===false)sayReadOnly();
     return stands;
   }
   function finalizeDrag(d,cancel){

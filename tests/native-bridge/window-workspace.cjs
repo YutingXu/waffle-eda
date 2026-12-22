@@ -73,6 +73,7 @@ require("../support/async-suite.cjs")(async () => {
     }
     return packet;
   }};
+  globalThis.WaffleLazy = {need:async () => ({diff:() => [{target:"library"}]})};
   require("../../app/shell/project-io-staging/project-window-client.js");
   const client = WaffleProjectWindowClient;
   await client.receive({type:"arrival",tab:schematic});
@@ -127,7 +128,6 @@ require("../support/async-suite.cjs")(async () => {
   let submitted;
   const mirrorHost = WaffleHost.workspaceWindow;
   const lazy = globalThis.WaffleLazy;
-  globalThis.WaffleLazy = {need:async () => ({diff:()=>[{}]})};
   WaffleHost.workspaceWindow = async request => { submitted = request.value.data; return {revision:3,dirty:true}; };
   assert.deepEqual(await client.submit({}, {}, "Edit the displayed snapshot"),{revision:3,dirty:true,held:true,alone:true},"the receipt; the view holds the edit already");
   assert.deepEqual([submitted.document,submitted.epoch,submitted.revision],[schematic,"recovered writer",3]);
@@ -175,7 +175,7 @@ require("../support/async-suite.cjs")(async () => {
   await snapshotAsked;
   await client.receive({type:"writer-unavailable"});
   assert.deepEqual(await orphan,{revision,held:false,alone:false});
-  await assert.rejects(client.submit({}, {}, "Edit without a main window"), error => /writer is unavailable/.test(error.message) && !error.unknown);
+  assert.throws(() => client.submit({}, {}, "Edit without a main window"), error => /writer is unavailable/.test(error.message) && !error.unknown);
   // So does the wait for its answer.
   WaffleHost.workspaceWindow = mirrorHost;
   await client.receive({type:"view",tab:schematic});
@@ -187,7 +187,6 @@ require("../support/async-suite.cjs")(async () => {
   WaffleHost.workspaceWindow = mirrorHost;
   await client.receive({type:"view",tab:schematic});
   WaffleNavHost.info = info;
-  globalThis.WaffleLazy = lazy;
 
   // Refusing or failing a switch must not redirect the next refresh to the rejected tab.
   WaffleHost.workspaceWindow = mirrorHost;

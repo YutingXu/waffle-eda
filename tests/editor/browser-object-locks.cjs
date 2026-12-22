@@ -3,7 +3,9 @@
 // board and on a sheet, unlocked as the control and then with every object locked: whatever the action does to the
 // unlocked objects, the locked ones keep every field a lock holds (Waffle.locks.holds) and the status says why, or
 // take the change when it is only to open fields, as a designator's. Where it changes something, it runs
-// again with every second object locked: it changes nothing, or the unlocked ones in one undo step. Then gestures,
+// again with every second object locked: it changes nothing, or the unlocked ones in one undo step. It runs again where
+// the design takes no edit, on a released revision and in a second window that may not make it: it changes nothing, and
+// the status says why, never that it worked nor that something failed inside. Then gestures,
 // history and the refused edit itself, which starts no check and no pour refill. tests/core/object-locks.cjs has the rule; tests/automation/headless-parity.py the MCP commands.
 const assert = require("node:assert/strict"), path = require("node:path"), {pathToFileURL} = require("node:url"), {isDeepStrictEqual} = require("node:util");
 const {actions} = require("../../docs/headless-parity.json");
@@ -14,8 +16,8 @@ const ACTIONS = actions.filter(a => !/^view state only|^navigation between|^per-
 const UNSAID = new Set(["autoplace-proposal", "diffpair-retrace", "route-retrace"]);
 // With some of the selection locked, these change the rest (polygon-subtract works on one of it, here an unlocked one). Every other action changes nothing.
 const SKIPS = {pcb: new Set(["align-bottom", "align-grid", "align-hcenter", "align-left", "align-right", "align-top", "align-vcenter", "delete", "distribute-h", "distribute-v", "cut", "swap-library", "swap-variant-pick",
-  "flip-side", "make-column", "make-row", "rotate", "rotate-ccw", "rotate-cw", "arrange-board", "autoplace-proposal", "delete-net-copper", "designators-place", "polygon-subtract", "spacing-h-less", "spacing-h-more", "spacing-v-less", "spacing-v-more",
-  "testpoint-manager", "unroute-all", "unroute-component", "unroute-connection"]), schematic: new Set(["align-bottom", "align-hcenter", "align-left", "align-right", "align-top", "align-vcenter", "delete", "distribute-h", "distribute-v",
+  "flip-side", "make-column", "make-row", "rotate", "rotate-ccw", "rotate-cw", "arrange-board", "arrange-room", "autoplace-proposal", "delete-net-copper", "designators-place", "polygon-subtract", "spacing-h-less", "spacing-h-more", "spacing-v-less", "spacing-v-more",
+  "testpoint-manager", "unroute-all", "unroute-component", "unroute-connection", "unroute-room"]), schematic: new Set(["align-bottom", "align-hcenter", "align-left", "align-right", "align-top", "align-vcenter", "delete", "distribute-h", "distribute-v",
   "make-column", "make-row", "mirror-x", "mirror-y", "rotate", "rotate-ccw", "rotate-cw", "align-grid", "cut", "swap-library", "swap-variant-pick", "spacing-h-less", "spacing-h-more", "spacing-v-less", "spacing-v-more"])};
 // The locked wire on the pin of a part that these move follows it (Waffle.locks.AUTOMATIC, attached).
 const FOLLOWS = Object.fromEntries(["spacing-h-more", "spacing-h-less", "align-bottom", "align-hcenter", "align-left", "align-right", "align-vcenter", "distribute-h", "make-column", "make-row", "mirror-x", "mirror-y", "rotate", "rotate-ccw", "rotate-cw"].map(a => [a, ["w1"]]));
@@ -53,7 +55,7 @@ async function open(browser) {
   await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
   await page.evaluate(async defs => {
     const host = WaffleNavHost, status = document.querySelector("#status"), wait = ms => new Promise(done => setTimeout(done, ms));
-    await WaffleLazy.need(["WafflePCBEdit", "WafflePCBDrawUI", "WaffleUndoStore", "WafflePastePlan", "WaffleRouter", "WafflePolygonPour"]);
+    await WaffleLazy.need(["WafflePCBEdit", "WafflePCBDrawUI", "WaffleUndoStore", "WafflePastePlan", "WaffleRouter", "WafflePolygonPour", "WaffleRevisions", "WaffleRevisionsUI", "WaffleProposal"]);
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     // Waits that follow the page's own pace: some rendered frames with the timers between them, and an action's end (or
     // the dialog it opened, or 2 s for a tool that stays).
@@ -78,12 +80,29 @@ async function open(browser) {
         status.textContent = "";
       },
       async openNew(kind, items, locked) {
-        const project = Waffle.project("Locks", defs), doc = project.documents.find(d => d.kind === kind);
+        const project = Waffle.project("Locks", defs), doc = project.documents.find(d => d.kind === kind), refuses = this.refuses;
         doc.grid = kind === "pcb" ? .5 : 1.27;
-        if (kind === "pcb") doc.outline = [[0, 0], [60, 0], [60, 40], [0, 40]];
+        if (kind === "pcb") { doc.outline = [[0, 0], [60, 0], [60, 40], [0, 40]]; doc.rooms = [{id: "room", name: "Room", points: [[2, 2], [50, 2], [50, 28], [2, 28]]}]; }
         doc.items = items.map(i => locked.includes(i.id) ? {...i, locked: true} : {...i});
-        await host.openProject(project); await host.selectDocument(doc.id);
+        project.revision = {letter: "A", status: refuses === "released" ? "released" : "draft", date: "2026-12-20"};
+        if (refuses === "window") await this.showInWindow(project, doc.id);
+        else { await host.openProject(project); await host.selectDocument(doc.id); }
         host.view().restoreCamera({...host.view().camera(), cx: 30, cy: 20, scale: 14}); host.redraw();
+      },
+      // The next projects open where the design takes no edit: "released", or "window", a second window of a main window
+      // that has the project (a stand-in, which counts the edits it is sent).
+      refuses: null, sent: 0, handed: 0,
+      async showInWindow(project, tab) {
+        project.id = "main";
+        const client = await WaffleLazy.need("WaffleProjectWindowClient");
+        globalThis.WaffleHost = {workspaceWindow: async ({operation, value}) => {
+          if (operation === "describe") return {writer: false, project: "main", window: "second", tab};
+          if (operation === "snapshot") return JSON.parse(JSON.stringify({document: tab, revision: 1, epoch: "main", project}));
+          if (value.kind === "tool-action") this.handed++;
+          if (value.kind === "edit") { this.sent++; return {refused: "The stand-in main window takes no edit."}; }
+          return true;
+        }};
+        await client.receive({type: "arrival", tab});
       },
       // What changed since `before` (its items): the ids of changed and removed objects, less the lock itself.
       // held: only changes to the fields a lock holds; otherwise all but what a repour derives.
@@ -95,16 +114,20 @@ async function open(browser) {
       async act(action, kind, items, locked) {
         for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
         await this.open(kind, items, locked);
-        const id = host.doc().id, before = this.items(), steps = host.undoSteps().history.length, edited = edits, idle = () => host.undoSteps().history.length === steps && !document.querySelector("dialog[open]");
+        const failures = () => Object.values(WaffleDiagnostics.failures()).reduce((a, b) => a + b, 0);
+        const id = host.doc().id, before = this.items(), design = JSON.parse(JSON.stringify(host.project())), failed = failures(), sent = this.sent, handed = this.handed, steps = host.undoSteps().history.length, edited = edits, idle = () => host.undoSteps().history.length === steps && !document.querySelector("dialog[open]");
         try {
           await ended(host.act(action));
-          if (idle()) await ended(host.executeKey(action));
+          if (idle() && !(this.refuses && status.textContent)) await ended(host.executeKey(action));
         } catch { /* An action may refuse by throwing; what it did is what counts. */ }
-        const button = [...([...document.querySelectorAll("dialog[open]")].at(-1)?.querySelectorAll("button") || [])].filter(b => !b.disabled && b.offsetParent && b.matches(".primary,[data-variant=primary],[class*=primary]")).at(-1);
+        // (Not the palette's: it runs what it suggests just then, another action.)
+        const button = [...([...document.querySelectorAll("dialog[open]:not(:has(.nav-palette-foot))")].at(-1)?.querySelectorAll("button") || [])].filter(b => !b.disabled && b.offsetParent && b.matches(".primary,[data-variant=primary],[class*=primary]")).at(-1);
         if (button) { button.click(); await frames(6); }
         const dialog = [...document.querySelectorAll("dialog[open]")].at(-1);
         const after = host.docById(id)?.items || [], result = {changed: this.changed(before, after, true), open: this.changed(before, after), said: status.textContent + (dialog ? "\n" + dialog.textContent : ""),
-          steps: host.undoSteps().history.length - steps, edits: edits - edited,
+          steps: host.undoSteps().history.length - steps, edits: edits - edited, failed: failures() - failed, sent: this.sent - sent, handed: this.handed - handed, dialog: !!dialog,
+          // What the project holds now that it did not, in the open document or its library, or elsewhere. (Undo leaves stored revision chunks too.)
+          wrote: WaffleProposal.diff(design, host.project()).filter(o => !/^revision(Store|Assets)$/.test(o.path?.[0])).map(o => (o.target === "item" ? o.document : o.target === "document" && o.op === "set" ? o.id : o.target === "library" ? id : o.target) === id ? "own" : "other"),
           lost: /unlock in Inspector$/.test(status.textContent) && host.undoSteps().history.length === steps && host.selection().length !== items.length};
         if (!locked.length && !dialog && host.currentId() === id && host.undoSteps().history.length === steps && same(this.items(), before)) this.clean = {kind, project: host.project()};
         for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
@@ -120,21 +143,39 @@ async function open(browser) {
 // Every action on one document kind. Returns how many changed the unlocked objects.
 const EDITS = {pcb: ["delete", "cut", "swap-components", "swap-library", "union-create", "designators-place", "testpoint-manager"], schematic: ["delete", "cut", "annotate-reset"]};
 async function everyAction(browser, kind) {
-  const items = ITEMS[kind], all = items.map(i => i.id), some = all.filter((_, k) => k % 2), faults = [], changing = [], skipping = new Set(), openOnly = new Set();
-  let page = await open(browser);
+  const items = ITEMS[kind], all = items.map(i => i.id), some = all.filter((_, k) => k % 2), faults = [], changing = [], skipping = new Set(), openOnly = new Set(), controls = new Map(), counts = {};
+  let page = await open(browser), refuses = null;
   // An action without an answer in 30 s is tried once more in a new page, and is then a fault: it was not tested.
   const run = async (action, locked) => {
     for (let attempt = 0; attempt < 2; attempt++) {
       let timer;
-      try { return await Promise.race([page.evaluate(a => lockTest.act(...a), [action, kind, items, locked]), new Promise((_, no) => { timer = setTimeout(() => no(Error("no answer in 30 s")), 30000); })]); }
+      try { return await Promise.race([page.evaluate(([refuses, ...a]) => { if (lockTest.refuses !== refuses) { lockTest.refuses = refuses; lockTest.clean = null; } return lockTest.act(...a); }, [refuses, action, kind, items, locked]), new Promise((_, no) => { timer = setTimeout(() => no(Error("no answer in 30 s")), 30000); })]); }
       catch (error) { if (attempt) faults.push(action + (locked.length ? " on locked objects: " : ": ") + error.message); await page.close().catch(() => {}); page = await open(browser); }
       finally { clearTimeout(timer); }
     }
     return null;
   };
+  // Where the design takes no edit: an action that edits it (an undo step in the control) changes nothing and says why,
+  // or is handed to the main window; one that asks first (a dialog) does not fail. At least `least` must be refused.
+  async function refusals(mode, least, reason, edits) {
+    let refused = 0; refuses = mode;
+    for (const [action, control] of controls) {
+      const stops = control.steps && edits(control, action);
+      const got = (stops || control.dialog && mode === "released") && await run(action, []);
+      if (!got) continue;
+      if (got.failed) faults.push(action + " (" + mode + ") failed: " + JSON.stringify(got.said));
+      if (!stops || got.handed) continue;
+      refused++;
+      if (got.steps || got.edits || got.sent || got.wrote.length) faults.push(action + " (" + mode + ") edited the design");
+      if (!reason.test(got.said)) faults.push(action + " (" + mode + ") gave no reason: " + JSON.stringify(got.said));
+    }
+    if (refused < least) faults.push("only " + refused + " actions were refused (" + mode + ")");
+    return refused;
+  }
   try {
     for (const action of ACTIONS) {
       const control = await run(action, []);
+      if (control) controls.set(action, control);
       if (!control?.open.length) continue;
       changing.push(action);
       const locked = await run(action, all);
@@ -155,13 +196,15 @@ async function everyAction(browser, kind) {
       if (mixed.changed.length) { skipping.add(action); if (mixed.steps !== 1 || !mixed.undone) faults.push(action + " with some locked made " + mixed.steps + " undo steps" + (mixed.steps === 1 ? ", and undo left changes" : "")); }
       else if (/unlock in Inspector/.test(mixed.said) && (mixed.steps || mixed.edits)) faults.push(action + " with some locked was refused and made " + mixed.steps + " undo steps, " + mixed.edits + " edits");
     }
+    counts.released = await refusals("released", 40, /^Rev A is released and read-only/, (_, action) => action !== "revision-new");
+    counts.window = await refusals("window", 6, /^A detached tab can only change its own document/, control => control.wrote.includes("other"));
   } finally { await page.close(); }
   // The control runs must really edit, or the table says nothing.
   for (const action of EDITS[kind]) if (!changing.includes(action)) faults.push(action + " changed nothing unlocked");
   assert.deepEqual([...openOnly].sort(), OPEN[kind], kind + ": actions that change open fields only");
   for (const action of changing) if (skipping.has(action) !== SKIPS[kind].has(action)) faults.push(action + (skipping.has(action) ? " changed the unlocked objects of a partly locked selection" : " changed nothing of a partly locked selection"));
-  assert.deepEqual(faults, [], kind + ": locked objects hold against every action");
-  return changing.length;
+  assert.deepEqual(faults, [], kind + ": the design holds against every action");
+  return {locked: changing.length, ...counts};
 }
 
 async function journeys(browser) {
@@ -372,23 +415,18 @@ async function journeys(browser) {
       assert.deepEqual(after.items[0], before.items[0], key); assert.equal(key === "side" ? after.items[1].layer : after.items[1].angle, value);
       assert.equal(after.steps, before.steps + 1); assert.equal(await page.evaluate(() => lockTest.status()), "1 object changed (1 locked kept)");
     }
-    // A released revision takes no edit: the status says so and reports no success, with or without a locked part.
-    const released = {...several, "align-grid": () => act("align-grid"), "flip-side": () => act("flip-side")}, releasedSheet = {drag: onSheet.drag, nudge: several.nudge, rotate: onSheet.rotate, "mirror-x": onSheet["mirror-x"], "align-left": several["align-left"]};
-    for (const [kind, items, locks, commands] of [["pcb", ITEMS.pcb.slice(0, 3), "p1", released], ["schematic", sheet, "s3", releasedSheet]]) for (const locked of [[], [locks]]) for (const [name, run] of Object.entries(commands)) {
+    // A gesture in a released revision is put back, and the status says so, with or without a locked part. (everyAction has the commands.)
+    for (const [kind, items, held, move] of [["pcb", ITEMS.pcb.slice(0, 3), "p1", several.drag], ["schematic", sheet, "s3", onSheet.drag]]) for (const locked of [[], [held]]) for (const [name, run] of Object.entries({drag: move, nudge: several.nudge})) {
       const chosen = items.map(i => i.id);
-      await page.evaluate(a => lockTest.openNew(...a), [kind, items, locked]);
-      await page.evaluate(async ids => {
-        const host = WaffleNavHost, project = JSON.parse(JSON.stringify(host.project())), id = host.currentId(), camera = host.view().camera();
-        project.revision = {letter: "A", status: "released", date: "2026-12-20"};
-        await host.openProject(project); await WaffleLazy.need("WaffleRevisions"); await host.selectDocument(id); host.view().restoreCamera(camera);
-        for (let n = 0; n < 8; n++) { host.select(ids, ids[1]); await lockTest.wait(10); }
-        host.canvas().focus(); document.querySelector("#status").textContent = "";
-        const now = Date.now; Date.now = () => now() + 2000; // the notice shows at most every 1.5 s
-      }, chosen);
+      await page.evaluate(async ([kind, items, locked, ids]) => {
+        lockTest.refuses = "released"; await lockTest.openNew(kind, items, locked); lockTest.refuses = null;
+        for (let n = 0; n < 8; n++) { WaffleNavHost.select(ids, ids[1]); await lockTest.wait(10); }
+        WaffleNavHost.canvas().focus(); document.querySelector("#status").textContent = "";
+      }, [kind, items, locked, chosen]);
       const before = await state(); await run(); await page.waitForTimeout(150);
       const after = await state(), label = name + " in a released " + kind + (locked.length ? " with a locked part" : "");
       assert.deepEqual([after.items, after.steps], [before.items, before.steps], label);
-      assert.match(await page.evaluate(() => lockTest.status()), /^Rev A is released and read-only/, label + ": " + await page.evaluate(() => lockTest.status()));
+      assert.match(await page.evaluate(() => lockTest.status()), /^Rev A is released and read-only/, label);
     }
     // A drag says what became of the tracks, a locked one left behind included, beside the count of the locked objects.
     const row = [part("a", "R1", 10, 10, {pinNets: {1: "X", 2: "A"}}), part("b", "R2", 20, 12, {pinNets: {1: "A", 2: "B"}}), part("c", "R3", 32, 15, {pinNets: {1: "B", 2: "Y"}}),
@@ -473,7 +511,7 @@ async function run(browser, {kinds = ["pcb", "schematic"]} = {}) {
   await journeys(browser); await aftermath(browser);
   const edits = {};
   for (const kind of kinds) edits[kind] = await everyAction(browser, kind);
-  console.log("PASS locked objects hold: " + Object.entries(edits).map(([kind, n]) => n + " editing actions on a " + kind).join(", ") + "; drags, undo, redo, unlock and a refused edit");
+  console.log("PASS locked objects hold: " + Object.entries(edits).map(([kind, n]) => n.locked + " editing actions on a " + kind + " (" + n.released + " refused on a released one, " + n.window + " in a second window)").join(", ") + "; drags, undo, redo, unlock and a refused edit");
 }
 
 if (require.main === module) require("../support/standalone-chromium.cjs")({channel: "chrome"}, run, error => { console.error(error); process.exitCode = 1; });

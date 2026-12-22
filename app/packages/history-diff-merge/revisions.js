@@ -72,14 +72,14 @@ globalThis.WaffleRevisions = (() => {
   function message(p) {
     return G.WaffleRevisionRecord.message(p, nextLetter(p));
   }
-  // true: refuse this edit (the working revision is frozen). Notifies at most every 1.5 s (quiet: never).
-  function guard(p, quiet) {
+  // true: refuse this edit (the working revision is frozen). The editor says why (message); the banner draws the eye to
+  // it at most every 1.5 s.
+  function guard(p) {
     if (!G.WaffleRevisionRecord.blocked(p)) return false;
-    if (quiet) return true;
     const now = Date.now();
     if (now - noticeAt > 1500) {
       noticeAt = now;
-      try { if (G.WaffleRevisionsUI?.blocked) G.WaffleRevisionsUI.blocked(p); else G.WaffleNavHost?.info?.(message(p)); } catch { /* notice only */ }
+      try { G.WaffleRevisionsUI?.blocked(); } catch { /* notice only */ }
     }
     return true;
   }

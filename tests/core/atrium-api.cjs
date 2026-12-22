@@ -590,7 +590,7 @@ require("../support/async-suite.cjs")(async()=>{
     // (Its edit is refused, as a second quick edit of the user's own is: it was made on the design before the script's.)
     let userEdits;
     const user=new Promise(resolve=>{userEdits=resolve;});
-    after=()=>{after=()=>{};userEdits(C.submit(project,{...copy(project),name:"User"},"Rename").catch(e=>e.message));};
+    after=()=>{after=()=>{};const mine=copy(project);track(mine,2).width+=1;userEdits(C.submit(project,mine,"Widen").catch(e=>e.message));};
     const [first,open]=await Promise.all([move(0),move(1,()=>user)]);
     assert.deepEqual([await user,first.applied,open.applied,open.stale],["The project changed.",1,0,true]);
     // The edit was made, but something after it failed: it is reported as made, so nobody makes it again.

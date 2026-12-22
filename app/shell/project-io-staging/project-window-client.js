@@ -8,6 +8,7 @@ globalThis.WaffleProjectWindowClient = (() => {
   let writerEpoch, requestedView, refreshing = null, refreshRequests = 0, submits = 0, installed = false;
   const auxiliaries = new Map();
   const pendingEdits = new Set();
+  let proposals; // WaffleProposal, once a view shows: submit answers at once.
   // What this window has asked the writer and has no answer to yet (ask).
   const unanswered = new Set();
   let auxiliarySnapshot;
@@ -39,6 +40,11 @@ globalThis.WaffleProjectWindowClient = (() => {
     operations = result.catch(() => {});
     return result;
   }
+
+  // What a detached window may edit: its own document and the project library.
+  const NOT_OWN = "A detached tab can only change its own document and project library.";
+  const ownChanges = (ops, document) => ops.every(op => op.target === "item" && op.document === document ||
+    op.target === "document" && op.id === document && op.op === "set" || op.target === "library");
 
   function submitEdit(action) {
     const result = serial(action);
@@ -166,6 +172,7 @@ globalThis.WaffleProjectWindowClient = (() => {
     const result = snapshotQueue.catch(() => {}).then(async () => {
       if (!current()) return false;
       const packet = await ask({operation:"snapshot", value:{document:tab}});
+      proposals ??= await G.WaffleLazy.need("WaffleProposal");
       if (!current() || packet.project.id !== identity?.project || packet.document !== tab) return false;
       const editor = host(), view = editor.currentId() === tab ? editor.captureViewState?.() : null;
       const presence = view && {selection:editor.selection(), netHighlight:editor.highlight()};
@@ -321,13 +328,17 @@ globalThis.WaffleProjectWindowClient = (() => {
 
   // The writer's receipt, once the view holds the edit ({held}) or the refresh that should bring it is over: {alone} when
   // nothing else changed there and this window submitted nothing after it. False when there was nothing to send.
-  async function submit(before, after, label) {
-    const {revision, tab:document, epoch} = viewed ?? {}, original = copy(before), turn = ++submits;
-    const receipt = await submitEdit(async () => {
-      if (!epoch) throw Error("The project writer is unavailable.");
-      const P = await G.WaffleLazy.need("WaffleProposal"), ops = P.diff(original, after);
-      return ops.length > 0 && sendEdit({document, revision, epoch, id:G.crypto.randomUUID(), label, ops});
-    });
+  // Throws at once for an edit this window may not make.
+  function submit(before, after, label) {
+    const {revision, tab:document, epoch} = viewed ?? {};
+    if (!epoch) throw Error("The project writer is unavailable.");
+    const ops = proposals.diff(before, after);
+    if (!ownChanges(ops, document)) throw Error(NOT_OWN);
+    return deliver({document, revision, epoch, id:G.crypto.randomUUID(), label, ops}, ++submits);
+  }
+
+  async function deliver(request, turn) {
+    const {epoch} = request, receipt = await submitEdit(async () => request.ops.length > 0 && sendEdit(request));
     if (!receipt) return false;
     const holds = () => viewed?.epoch === epoch && viewed.revision >= receipt.revision;
     // The refresh under way may be from before the edit; the next one is not.
@@ -379,9 +390,7 @@ globalThis.WaffleProjectWindowClient = (() => {
       if (!replay && editor.authoredRevision() !== data.revision)
         throw Object.assign(Error("The project changed before the detached edit was applied."), {unchanged:true});
       const project = editor.project();
-      if (!Array.isArray(data.ops) || data.ops.length === 0 || data.ops.some(op =>
-        !((op.target === "item" && op.document === data.document) || (op.target === "document" && op.id === data.document && op.op === "set") || op.target === "library")))
-        throw Error("A detached tab can only change its own document and project library.");
+      if (!Array.isArray(data.ops) || data.ops.length === 0 || !ownChanges(data.ops, data.document)) throw Error(NOT_OWN);
       const proposal = {format:"atrium-ai", version:2, tool:"workspace-edit", project:project.name,
         document_ids:project.documents.map(row => row.id).sort(), source_sha256:null, ops:data.ops};
       // The tab's own editor already applied these edits, so the designator rules for automation
