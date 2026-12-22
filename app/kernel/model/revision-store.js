@@ -47,7 +47,7 @@ if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("
 //   validate(p) / gc(p) / packPlan(p, packs) / storeStats(p)
 globalThis.WaffleRevisionStore = (() => {
   const G = globalThis;
-  const {LIMIT, STATUS, working, workingCopies, list, find, isDraft, isOpen, locked, releasedIds, newReleases, statusLabel, normalizeLetter, fromLabel, fields, checkDraftId, validate} = G.WaffleRevisionRecord;
+  const {LIMIT, STATUS, working, workingCopies, firstId, list, find, isDraft, isOpen, locked, releasedIds, newReleases, statusLabel, normalizeLetter, fromLabel, fields, checkDraftId, validate} = G.WaffleRevisionRecord;
   // ASME Y14.35 revision letters: I, O, Q, S, X and Z are skipped (they read as digits).
   const ALPHABET = "ABCDEFGHJKLMNPRTUVWY";
   // Project fields that are history or session state, not design: never in a snapshot, kept as
@@ -443,6 +443,7 @@ globalThis.WaffleRevisionStore = (() => {
     if (working(p) && !working(p).legacy) fail("Revision tracking has started already: this is Rev " + working(p).letter + ".");
     const l = checkLetter(p, letter || (working(p)?.legacy ? working(p).letter : null) || nextLetter(p), "working");
     p.revision = draftRecord(l, today(date), issuedWith(p, l), notes);
+    firstId(p.revision.id);
     return p.revision;
   }
   function setNotes(p, notes) {
@@ -470,7 +471,7 @@ globalThis.WaffleRevisionStore = (() => {
     if (list(p).length >= LIMIT.revisions) fail("A project keeps at most " + LIMIT.revisions + " revisions. Rev " + w.letter + " can't be released.");
     if (opts.notes != null) setNotes(draft, opts.notes);
     const date = today(opts.date);
-    w.id ||= newId();
+    w.id ||= firstId(newId());
     checkDraftId(p, w);
     const design = frozenDesign(draft, date);
     const entry = released({id: w.id, letter: w.letter, date}, opts);
@@ -534,7 +535,7 @@ globalThis.WaffleRevisionStore = (() => {
     if (!isDraft(w)) return null;
     loaded(p);
     const design = designPart(p);
-    design.revision = {...design.revision, id:w.id || newId()};
+    design.revision = {...design.revision, id:w.id || firstId(newId())};
     return addDraft(p, design, opts);
   }
   function addDraft(p, design, opts) {
@@ -687,13 +688,17 @@ globalThis.WaffleRevisionStore = (() => {
     const B = key(base), D = key(disk), L = key(local);
     // Switching drafts parks the previously open design even when nothing changed.
     // Compare its snapshot with the saved owners before considering it new work.
+    const dropped = [];
     if (previous?.files) {
-      const parked = L.get(previous.record.id);
-      if (isDraft(parked) && matchesSnapshot(owner,parked,previous.files,previous.record)) L.delete(parked.id);
+      const {record} = previous, parked = L.get(record.id);
+      if (isDraft(parked) && matchesSnapshot(owner,parked,previous.files,record)) {
+        L.delete(parked.id);
+        if (parked.letter !== record.letter && (D.has(record.id) || open?.id === record.id)) dropped.push({what: "relabel", letter: record.letter});
+      }
     }
     const work = (l, b) => !b || l.root !== b.root || b.status === "draft" && l.status !== "draft";
     const what = (l, b) => !l ? "delete" : l.letter !== b?.letter ? "relabel" : "status change";
-    const out = [], kept = [], dropped = [], gone = [], fromHere = new Set();
+    const out = [], kept = [], gone = [], fromHere = new Set();
     const take = (r, local) => { out.push(r); if (local) fromHere.add(r); };
     for (const [id, d] of D) {
       const b = B.get(id), l = L.get(id);

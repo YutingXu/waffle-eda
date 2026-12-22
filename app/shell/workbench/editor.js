@@ -650,7 +650,7 @@
   function announceChange(detail){globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",detail);}
   // Keep JSON snapshots until the lazy undo store can lift them into shared history.
   let UNDO=globalThis.WaffleUndoStore;const revive=(s,h)=>UNDO?UNDO.rollback(s,h):JSON.parse(s.project);
-  const snapshot=()=>{followJournal();A.locks.begin();const meta={current,selected,ids:[...selectedIds],fileSession,imports:globalThis.WaffleImportReports?.capture(),projectEpoch:activeEntry.projectEpoch,workingId:PS.workingId(project)};
+  const snapshot=()=>{followJournal();A.locks.begin();const meta={current,selected,ids:[...selectedIds],fileSession,imports:globalThis.WaffleImportReports?.capture(),projectEpoch:activeEntry.projectEpoch,workingId:WaffleRevisionRecord.workingId(project)};
     if(!(UNDO||=globalThis.WaffleUndoStore))return {project:JSON.stringify(project),...meta};
     const state=UNDO.mark(project,meta);
     // Align the index to the journal before a command caches geometry.
@@ -698,7 +698,7 @@
     // about, it does not happen. Otherwise it is announced as an Open is: a "replace" that is not sameProject, once
     // the project is restored.
     const next=tree||n&&source[source.length-Math.min(Math.abs(n),source.length)],other=!!next&&next.projectEpoch!==activeEntry.projectEpoch;
-    const leavesDraft=next&&next.workingId!==PS.workingId(project);
+    const leavesDraft=next&&!WaffleRevisionRecord.sameDraft(next.workingId,WaffleRevisionRecord.workingId(project));
     if((other||leavesDraft)&&globalThis.WaffleLeaveProject.unsaved(navHost,{settled:true})){info(globalThis.WaffleI18n.text("Kept the current project.","start"));return;}
     const branch=tree&&!other?{sameProject:true,reason:"branch"}:null;
     if(branch)navEmit("replace",branch);/* a private branch of this project */
@@ -3630,7 +3630,7 @@
     selector:()=>{const d=doc(),o=lineOpts();return i=>view.selectable(i,d,o,defs)&&(!pcbEdit||pcbEdit.selectable(i));},project:()=>project,pcb,view:()=>view,canvas:()=>canvas,stage:()=>activePane.stage,
     selection:()=>selectedIds,selectedItems,primary:()=>selected,selectionVersion:()=>selectionVersion,
     select:(ids,primary)=>{assignSelection(ids,primary);inspect();syncTools();draw();},selectable,pruneSelection:()=>{pruneSelection();syncTools();draw();},
-    edit,settle:()=>settle(),field,info,draw,syncChecks,inspect:()=>inspect(),refreshDefs:()=>refreshDefs(true),unit,len:mm=>len(mm),parseLength:t=>U.parse(t,unit()),unitValue:mm=>U.value(mm,unit()),
+    edit,settle:()=>settle(),field,info,lastInfo:()=>said,draw,syncChecks,inspect:()=>inspect(),refreshDefs:()=>refreshDefs(true),unit,len:mm=>len(mm),parseLength:t=>U.parse(t,unit()),unitValue:mm=>U.value(mm,unit()),
     layers:()=>currentLayers(),hiddenLayers:()=>hidden,layerName:l=>WafflePCBAppearance.name(l),revision:()=>revision,drag:()=>drag||pan,hit:p=>view.hit(doc(),defs,p,lineOpts()),
     // (A dropped drag that waits for the router is still one: a turn pressed before the drop waits with it.)
     mode:()=>carrying()&&drag?.kind!=="move"?"hand":drag?.kind==="move"&&!drag.segment?"drag":"select",
@@ -3959,7 +3959,7 @@
     project:navHost.project,documentId:navHost.currentId,defs:navHost.defs,revision:navHost.revision,selection:navHost.selection,
     documentRefs:navHost.documentRefs,folderProject:folder,capture:o=>PS.capture(navHost,o),
     select:ids=>{const have=new Set(doc().items.map(i=>i.id));assignSelection(ids.filter(id=>have.has(id)));inspect();syncTools();draw();},
-    edit,amend,editInProgress:()=>!!(drag||pan),afterWorkspaceGesture,info,units:unit,activate:id=>selectDocument(id),
+    edit,amend,editInProgress:()=>!!(drag||pan),afterWorkspaceGesture,info,lastInfo:navHost.lastInfo,units:unit,activate:id=>selectDocument(id),
     locate:locateDocumentItem,
     runAction:a=>executeKey(a),exportFile:WaffleIO.exportFile,pickFile:WaffleIO.pickFile
   });attachExtensions();

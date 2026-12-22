@@ -27,8 +27,8 @@ const tagsOf = design => new Set((design?.documents || []).flatMap(d => (d.items
 
 function rng(seed) { let s = seed >>> 0 || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
 
-async function folder() {
-  const p = Waffle.project("Two windows");
+async function folder(fields) {
+  const p = Object.assign(Waffle.project("Two windows"),fields);
   const board = p.documents.find(d => d.kind === "pcb");
   board.items.push({id: "base-track", kind: "track", points: [[0, 0], [5, 0]], width: 0.2, layer: "Top", net: ""});
   const m = M.fromEditor(p, {entryDocument: board.id});
@@ -64,8 +64,9 @@ async function window_(storage, name, {lazy = false} = {}) {
       return result;
     }, close() {}};
   }});
-  const w = {name, session, engine, before, undo: [], redo: [], deleted: new Set(), created: new Set(), messages: [], notices: [], seq: 0};
+  const w = {name, session, engine, before, undo: [], redo: [], deleted: new Set(), created: new Set(), messages: [], notices: [], diagnostics: [], seq: 0};
   session.on((event, detail) => {
+    if (event === "diagnostic") w.diagnostics.push(detail.message);
     if (process.env.DEBUG && event === "diagnostic") console.log("DIAG w" + name, detail.message);
     // Where the editor seals Undo: a change read from disk in a project with revisions (folder-project-ui.js outside).
     if (event === "outside" && detail.read) { w.undo = []; w.redo = []; }
@@ -745,6 +746,27 @@ async function scenarios() {
     assert.deepEqual(await savedFiles(two),await savedFiles(one));
     await one.session.close();
   }
+  // The caller of a read reports its failure, once. A read nobody waits for reports its own.
+  {
+    const storage = await folder(), one = await window_(storage,"1"), run = {tags:0,origin:new Map(),step:0};
+    await OPS.newDraft(one); await save(one);
+    const two = await window_(storage,"2"), {session,before} = two;
+    const {id} = session.project.documents.find(d => d.kind === "pcb");
+    await OPS.edit(two,0,run);
+    await OPS.edit(one,0,run); await save(one); await OPS.deliver(two);
+    await OPS.edit(one,0,run); await save(one);
+    before.set("finishRead",() => { throw Error("worker failed"); });
+    await assert.rejects(session.resolveConflict(id,"disk"),/worker failed/);
+    assert.deepEqual(two.diagnostics,[]);
+    const three = await window_(storage,"3");
+    edit(one,p => RV.setNotes(p,"Saved first"),{fields:true}); await save(one);
+    await OPS.edit(three,0,run);
+    three.before.set("manifest",() => { throw Error("manifest unreadable"); });
+    await assert.rejects(three.session.save({all:true}),/save again/);
+    do await new Promise(resolve => setImmediate(resolve)); while (three.session.pendingSync);
+    assert.deepEqual(three.diagnostics,["manifest unreadable"]);
+    await one.session.close();
+  }
   // Neither a failed worker nor a later edit can accept the disk version.
   for (const operation of ["acceptExternal","finishRead","reply:finishRead"]) {
     const storage = await folder(), one = await window_(storage,"1"), run = {tags:0,origin:new Map(),step:0};
@@ -1003,6 +1025,41 @@ async function scenarios() {
     if (change === "notes") assert.equal(kept.notes,"Local note");
     if (change === "rename") assert.equal(RV.designOf(p,kept.id).name,"Local");
     if (change === "board") assert.deepEqual([...tagsOf(RV.designOf(p,kept.id))],["tag-1-1","tag-2-2"]);
+    await one.session.close();
+  }
+  // A draft relabelled and then parked here, unsaved, keeps its saved label when the window follows, and says so. A
+  // draft the other window deleted has no label to keep.
+  for (const change of ["open", "parked", "deleted"]) {
+    const storage = await folder(), one = await window_(storage,"1"), run = {tags:0,origin:new Map(),step:0};
+    await OPS.newDraft(one); await OPS.newDraft(one); await save(one); // A parked, B open
+    const two = await window_(storage,"2");
+    edit(two,p => RV.relabel(p,"working","F"),{fields:true});
+    await OPS.open(two,0);
+    if (change === "open") await OPS.edit(one,0,run);
+    else {
+      const {id} = one.session.project.revision;
+      await OPS.open(one,0);
+      if (change === "deleted") edit(one,p => RV.remove(p,id),{fields:true});
+    }
+    await save(one); await OPS.deliver(two);
+    assert.equal(two.session.dirty,false);
+    assert.deepEqual([RV.working(two.session.project).letter,RV.list(two.session.project).map(r => r.letter)],
+      [change === "open" ? "B" : "A",change === "open" ? ["A"] : change === "parked" ? ["B"] : []]);
+    const said = /Rev B keeps its saved label: the new label here was not saved\./;
+    if (change === "deleted") assert.doesNotMatch(two.messages.at(-1),said); else assert.match(two.messages.at(-1),said);
+    await one.session.close();
+  }
+  // An older project's working record has no ID. Its documents are discarded and read from disk as any others.
+  {
+    const storage = await folder({revision:{letter:"A",status:"draft"}}), one = await window_(storage,"1"), run = {tags:0,origin:new Map(),step:0};
+    const two = await window_(storage,"2"), {session} = two, {id} = session.project.documents.find(d => d.kind === "pcb");
+    assert.equal(session.project.revision.id,undefined);
+    await OPS.edit(two,0,run);
+    assert.ok(await session.discardDocument(id,() => restore(two,two.undo,two.redo)));
+    assert.equal(session.dirty,false);
+    await OPS.edit(one,0,run); await save(one); await OPS.deliver(two);
+    assert.deepEqual([...tagsOf(session.project)],["tag-1-2"]);
+    assert.deepEqual(two.messages,[],"another window's edit is no other draft");
     await one.session.close();
   }
   // A window that only opened a parked draft keeps nothing when it follows (the folder holds that design), and says

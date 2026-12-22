@@ -13,6 +13,14 @@ globalThis.WaffleRevisionRecord = (() => {
     return plain(w) && str(w.letter) && w.letter.trim() ? w : null;
   }
   const isDraft = w => w?.status === "draft" && !w.legacy;
+  // The draft a design is: its working record's ID, which a rename, a save and a release keep. A design under no
+  // revision has none (null). Its first ID (firstId) makes it no other draft: work held from before it still matches.
+  const workingId = p => p?.revision?.id ?? null, firstIds = new Set();
+  function firstId(id) { firstIds.add(id); return id; }
+  const sameDraft = (a, b) => a === b || a === null && firstIds.has(b) || b === null && firstIds.has(a);
+  // A project's open draft as a private draft or a folder keeps it: a release is another state of the same draft.
+  const draftState = p => ({projectId: p.id, workingId: workingId(p), workingStatus: p.revision?.status ?? null});
+  const sameState = (a, b) => ["projectId", "workingId", "workingStatus"].every(key => a[key] === b[key]);
   const list = p => Array.isArray(p?.revisions) ? p.revisions.filter(r => plain(r) && str(r.id) && str(r.letter)) : [];
   const normalizeLetter = letter => String(letter ?? "").replace(/\s+/g, " ").trim().toUpperCase();
   // REV2 can itself be a label. Only try the friendly spelling of Rev 2 after literal lookup.
@@ -157,5 +165,5 @@ globalThis.WaffleRevisionRecord = (() => {
     return image;
   }
 
-  return Object.freeze({LIMIT, STATUS, snapshotData, withoutSnapshotData, working, workingCopies, list, find, isDraft, isOpen, locked, releasedIds, newReleases, blocked, allow, commit, refused, message, statusLabel, normalizeLetter, fromLabel, fields, checkDraftId, validate});
+  return Object.freeze({LIMIT, STATUS, snapshotData, withoutSnapshotData, working, workingId, firstId, sameDraft, draftState, sameState, workingCopies, list, find, isDraft, isOpen, locked, releasedIds, newReleases, blocked, allow, commit, refused, message, statusLabel, normalizeLetter, fromLabel, fields, checkDraftId, validate});
 })();

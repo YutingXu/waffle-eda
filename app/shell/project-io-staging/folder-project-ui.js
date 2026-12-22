@@ -406,7 +406,7 @@ globalThis.WaffleFolderProjectUI = (() => {
           if (field && field !== globalThis.document.body && field.matches?.("input,textarea,select,[contenteditable]")) field.blur();
         }
         if (event === "journal-conflict") reviewJournal(session,ctx).then(resolved => {
-          if (resolved && ctx.session() === session) session.synchronize(detail.paths || [],true);
+          if (resolved && ctx.session() === session) return session.synchronize(detail.paths || [],true);
         }).catch(error => ctx.info(label(error)));
       });
       let restoredSplit = false, recoveryChecked = false, explorerQueued = false;
