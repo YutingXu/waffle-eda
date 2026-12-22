@@ -1,4 +1,4 @@
-/* Length tuning (WaffleLength.open) and its Tab dialog: layout the library does not give. */
+/* Length tuning (length-tuning-ui.js) and its Tab dialog: layout the library does not give. */
 /* The meander pattern's rows in two columns, filled across. */
 .length-pattern {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:var(--s-24)}
 .length-dialog .ui-table small {color:var(--muted)}

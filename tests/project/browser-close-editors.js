@@ -130,7 +130,7 @@ async function parkedProjects(page, answer, start, result) {
     window.parked = h.activeSession();
     await h.activateProject(owner.id);
     window.editSymbol = () => {
-      const ed = WaffleLibrary.openSymbolEditor({currentProject:h.project, edit:h.edit, info:h.info},
+      const ed = WaffleLibraryPanelUI.openSymbolEditor({currentProject:h.project, edit:h.edit, info:h.info},
         owner.project.library.find(d => d.symbol && d.footprint), {asTab:true});
       window.tab = ed.dialog;
       window.draftValue = ed.meta.value + " edited";
@@ -158,7 +158,7 @@ async function parkedProjects(page, answer, start, result) {
   // Two tabs started with the same component. Both saves must survive reopening the folder.
   await page.evaluate(() => {
     const h = WaffleNavHost;
-    const fp = WaffleLibrary.openFootprintEditor({currentProject:h.project, edit:h.edit, info:h.info},
+    const fp = WaffleLibraryPanelUI.openFootprintEditor({currentProject:h.project, edit:h.edit, info:h.info},
       owner.project.library.find(d => d.symbol && d.footprint), {asTab:true});
     fp.change(() => { fp.draft.footprint.name = "Renamed 0603"; });
     window.destination = WaffleBrowserProject.create("Sensor interface.waffle", new Map(), {temporary:false});

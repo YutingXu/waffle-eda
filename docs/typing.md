@@ -132,6 +132,6 @@ Conventions:
 
 ## Not checked yet
 
-Mostly the DOM-heavy UI modules (`editor.js`, `workbench.js`, `shell.js`, `print.js`, `dock.js`,
+Mostly the DOM-heavy UI modules (`editor.js`, `workbench.js`, `shell.js`, `print-ui.js`, `dock.js`,
 `palette.js`...). They build objects incrementally and pass DOM nodes through untyped helpers,
 so most of their reports are false positives until helpers like `el()` are typed.

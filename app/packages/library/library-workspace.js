@@ -28,7 +28,7 @@ globalThis.WaffleLibraryView = (() => {
   }
 
   function mount(box, initial = {}) {
-    const k = K(), el = k.el, host = G.WaffleNavHost, api = G.WaffleLibrary.panelApi();
+    const k = K(), el = k.el, host = G.WaffleNavHost, api = G.WaffleLibraryPanelUI.panelApi();
     const ctx = makeContext(host);
     const S = {
       source: initial.source || "project",
@@ -660,7 +660,7 @@ globalThis.WaffleLibraryView = (() => {
   }
 
   // A project switch closes the tab (WaffleDocViews closes every view on the nav host's "replace").
-  const close = () => G.WaffleDocViews?.close?.(ID);
+  const close = () => G.WaffleDocViews.close(ID);
   G.WaffleNavCommon?.ready?.(host => {
     host.registerAction("library-workspace", () => open());
   });

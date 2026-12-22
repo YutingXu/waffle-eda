@@ -143,7 +143,7 @@ async function run(browser) {
     // 3. Query Builder: mount and verify two-way sync + Rules Editor scopeField focus retention on typing
     const qbRes = await page.evaluate(async () => {
       const h = globalThis.WaffleNavHost;
-      await globalThis.WaffleLazy.need("WaffleQuery");
+      await globalThis.WaffleLazy.need("WaffleQueryView");
       const hostEl = document.createElement("div");
       document.body.append(hostEl);
       let emitted = "";
@@ -165,7 +165,7 @@ async function run(browser) {
       row.append(kind, value);
       hostEl.append(row, preview);
       const rule = {scope: {kind: "query", value: "track where width < 0.2 mm"}};
-      const sf = globalThis.WaffleQuery.scopeField({
+      const sf = globalThis.WaffleQueryView.scopeField({
         row, kind, value, preview, rule, key: "scope",
         scopeQuery: () => "All", project: h.project(), doc: h.doc(), defs: h.defs(),
         working: globalThis.WaffleRules.effective(h.doc(), h.project()), host: h

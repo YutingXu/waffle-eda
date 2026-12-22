@@ -2,7 +2,7 @@
 // Suggested DRC fixes (app/packages/drc/drc-fixes.js): the net-antennae and missing-courtyard checks, and
 // each fix verified by re-running the DRC on the previewed board.
 const assert = require("node:assert/strict");
-for (const m of ["model", "nav-common", "spatial", "connectivity", "pcb-appearance", "altium-rules", "rules", "drc", "pcb-edit", "drc-view", "problem-marks", "drc-markers", "drc-fixes"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "nav-common", "spatial", "connectivity", "pcb-appearance", "altium-rules", "rules", "altium-rule-conversion", "drc", "pcb-edit", "drc-view", "problem-marks", "drc-markers", "drc-fixes"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const F = globalThis.WaffleDRCFixes, R = globalThis.WaffleRules, V = globalThis.WaffleDRCView;
 const cases = [];
 const test = (name, run) => cases.push({name, run});
@@ -102,7 +102,7 @@ test("Altium Net Antennae is retained separately from the native open-track warn
   for (const tolerance of ["0mil", "1000mil"]) {
     const line = source + tolerance;
     b.sourceRules = [line];
-    const adopted = R.replaceWithSource(R.create(), b.sourceRules, b);
+    const adopted = WaffleAltiumRuleConversion.replaceWithSource(R.create(), b.sourceRules, b);
     assert.equal(adopted.converted, 0);
     const [entry] = adopted.report;
     assert.equal(entry.status, "source-only");

@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 for (const name of ["model","sch-objects","hierarchy","board-shape","board-shape-sources","net-intent","signals",
   "altium-rules","altium-ids","pcb-draw","component-classes","query","rules","project-rules","pcb-pours","pcb-import","stackup","source-file","sexpr",
-  "import-eagle","import-link","io","import-rules","translator-table","translator-registry","translator-provenance","format-2-codec","format-2-units","format-2-values","format-2-model","translator-adapters",
+  "import-eagle","import-link","io","altium-rule-conversion","import-rules","translator-table","translator-registry","translator-provenance","format-2-codec","format-2-units","format-2-values","format-2-model","translator-adapters",
   "translators","messages","net-ties","erc","export-eagle","translator-exports"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
 const A = Waffle, T = WaffleTranslators, E = WaffleEagleExport, S = WaffleBoardShape, encoder = new TextEncoder();
 const root = path.join(__dirname,"../fixtures/import");

@@ -1,7 +1,7 @@
 "use strict";
 // Printing tabular and text reports (BOM, Messages, design comparison…) through the same path as
 // File › Print…: the report is laid out as PDF pages (WafflePDF, the app's embedded fonts, the
-// paper sizes of print.js) and handed to WafflePrint.output, which prints them with the system
+// paper sizes of print.js) and handed to WafflePrintUI.output, which prints them with the system
 // print panel (WaffleHost.printPDF) or, in a plain browser, window.print. Lazy (WafflePrintReport).
 //
 // A report:
@@ -215,17 +215,17 @@ globalThis.WafflePrintReport = (() => {
   const resolve = report => typeof report === "function" ? report() : report;
   async function print(report, options = {}) {
     const r = layout(await resolve(report), options);
-    if (!G.WafflePrint?.output) throw Error("Printing is unavailable in this build.");
-    return G.WafflePrint.output(r, r.name);
+    if (!G.WafflePrintUI?.output) throw Error("Printing is unavailable in this build.");
+    return G.WafflePrintUI.output(r, r.name);
   }
 
   // ------------------------------------------------------------ dialog
-  // The same dialog as File › Print… (WafflePrint.dialogControls): page settings on the rail, the pages on the stage,
+  // The same dialog as File › Print… (WafflePrintUI.dialogControls): page settings on the rail, the pages on the stage,
   // the other output, Cancel and the opening command below. Mod+P in it prints.
   const STORE = "atrium.print.report.v1";
   function remembered() { try { return JSON.parse(localStorage.getItem(STORE) || "null") || {}; } catch { return {}; } }
   async function open(ctx = {}, how = {}) {
-    const K = await G.WaffleLazy.need("WaffleUIKit"), P = G.WafflePrint;
+    const K = await G.WaffleLazy.need("WaffleUIKit"), P = G.WafflePrintUI;
     const keep = remembered(), o = {...DEFAULTS, paper: PAPER()[keep.paper] ? keep.paper : DEFAULTS.paper, margin: +keep.margin || DEFAULTS.margin,
       orientation: how.orientation || "auto"};
     const heading = how.mode === "pdf" ? "Export PDF" : "Print";

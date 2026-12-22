@@ -12,7 +12,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "query", "viastack", "rooms", "component-classes", "pcb-pours", "polygon-pour",
-  "net-intent", "signals", "rules", "project-rules", "import-rules", "pcb-text-rich", "pcb-text", "pcb-draw", "zip", "import-link", "source-file", "sch-import", "altium-rules", "pcb-import", "sexpr", "io", "sch-appearance", "altium-export"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
+  "net-intent", "signals", "rules", "altium-rule-conversion", "project-rules", "import-rules", "pcb-text-rich", "pcb-text", "pcb-draw", "zip", "import-link", "source-file", "sch-import", "altium-rules", "pcb-import", "sexpr", "io", "sch-appearance", "altium-export"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const A = Waffle, X = WaffleAltiumExport, R = WaffleRules;
 const near = (a, b, tol = 2e-4) => Math.abs(a - b) <= tol;
 const nearP = (p, q, tol = 2e-4) => near(p[0], q[0], tol) && near(p[1], q[1], tol);
@@ -310,7 +310,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.equal(b2.items.filter(i => i.kind === "graphic" && i.layer === "Keepout" && i.fill).length, 1, "keep-out fill");
   // Rules come back as Altium source rules that convert to the same Waffle rules.
   assert.ok(b2.sourceRules?.length > 5, "rule records");
-  const converted = b2.sourceRules.map(R.fromAltium).filter(x => x.rule).map(x => x.rule);
+  const converted = b2.sourceRules.map(WaffleAltiumRuleConversion.fromAltium).filter(x => x.rule).map(x => x.rule);
   const pw = converted.find(r => r.name === "PowerWidth");
   // Lengths travel in mil to 1/10000 mil (Altium's resolution), so they come back within 2.54 nm.
   assert.deepEqual(pw.scope, WaffleDesignQueryRecord.selector("netclass","Power"));
@@ -523,7 +523,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   const width=decoded.sourceRules.find(line=>WaffleAltiumRules.describe(line).kind==="Width");
   assert.match(width,/TOPLAYER_MINWIDTH=6mil/);
   assert.match(width,/MIDLAYER1_MAXWIDTH=7mil/);
-  const imported=WaffleRules.fromAltium(width,decoded).rule;
+  const imported=WaffleAltiumRuleConversion.fromAltium(width,decoded).rule;
   assert.deepEqual(imported.layers,rule.layers);
   assert.match(imported.scope.source,/DATA/);
 }
@@ -541,14 +541,14 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
     "MINLIMIT=5mil|PREFEREDWIDTH=6mil|MAXLIMIT=20mil|TOPLAYER_MINWIDTH=5mil|MIDLAYER1_MINWIDTH=4mil|MIDLAYER2_MINWIDTH=9mil|MIDLAYER3_MINWIDTH=15mil",
     "RULEKIND=RoutingLayers|NAME=Layers|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|NETSCOPE=AnyNet|LAYERKIND=SameLayer|"+
     "TOP LAYER_V5=TRUE|MID LAYER 1_V5=FALSE|MID LAYER 2_V5=TRUE|BOTTOM LAYER_V5=TRUE"];
-  const before=board.sourceRules.map(line=>WaffleRules.fromAltium(line,board).rule);
+  const before=board.sourceRules.map(line=>WaffleAltiumRuleConversion.fromAltium(line,board).rule);
   assert.deepEqual(before.map(r=>r.layers||r.excluded),[{Top:{widthMin:.127},"Inner 2":{widthMin:.1016}},["Inner 1","Inner 2"]]);
   const file=X.exportBoard(p,board),decoded=WaffleIO.read(file.name,file.bytes).documents[0];
   const [width,layers]=["Width","RoutingLayers"].map(kind=>decoded.sourceRules.find(line=>WaffleAltiumRules.describe(line).kind===kind));
   assert.match(width,/\|MIDLAYER2_MINWIDTH=4mil\|MIDLAYER3_MINWIDTH=15mil/,"MID1 moves to MID2, the dropped MID2 frees no number, MID3 stays");
   assert.doesNotMatch(width,/MIDLAYER1_|9mil/);
   assert.match(layers,/\|MID LAYER 2_V5=FALSE\|BOTTOM/);
-  assert.deepEqual(decoded.sourceRules.map(line=>{const r=WaffleRules.fromAltium(line,decoded).rule;return r.layers||r.excluded;}),before.map(r=>r.layers||r.excluded));
+  assert.deepEqual(decoded.sourceRules.map(line=>{const r=WaffleAltiumRuleConversion.fromAltium(line,decoded).rule;return r.layers||r.excluded;}),before.map(r=>r.layers||r.excluded));
 }
 
 // Retained polygon, pad and layer classes are written back, so a rule scoped to one still has its class.
@@ -565,7 +565,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.match(kept("Test pads")[0]||"",/\|KIND=3\|.*\|M0=U1-1\|/);
   assert.equal(kept("Signal Layers").length,1);
   assert.ok(kept("Power").length<=1,"a net class is written once");
-  const report=b=>WaffleRules.sourceReport(b.sourceRules,b).map(r=>[r.name,r.status,r.reason]);
+  const report=b=>WaffleAltiumRuleConversion.sourceReport(b.sourceRules,b).map(r=>[r.name,r.status,r.reason]);
   assert.deepEqual(report(decoded),report(board));
   // Component classes are written in name order with their members in designator order, wherever they came from.
   board.componentClasses={Zeta:["U10","U2"],Alpha:["R1"]};

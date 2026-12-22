@@ -19,7 +19,7 @@ module.exports = async function commandEdits(browser) {
     page.on("popup", p => p.close().catch(() => {}));
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
     await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
-    await page.evaluate(() => WaffleLazy.need(["WafflePolygonPour", "WafflePCBDraw", "WafflePCBEdit", "WaffleRouter", "WaffleKeymapPresets", "WaffleSchPlace", "WaffleSchObjects", "WaffleSchChannels", "WaffleUndoStore"].filter(n => WaffleLazy.modules().includes(n))));
+    await page.evaluate(() => WaffleLazy.need(["WafflePolygonPour", "WafflePCBDrawUI", "WafflePCBEdit", "WaffleRouter", "WaffleKeymapPresets", "WaffleSchPlace", "WaffleSchObjects", "WaffleSchChannels", "WaffleUndoStore"].filter(n => WaffleLazy.modules().includes(n))));
   };
   const run = (kind, action) => page.evaluate(async ([kind, action]) => {
     const h = WaffleNavHost, K = WaffleKeymap, wait = ms => new Promise(r => setTimeout(r, ms));

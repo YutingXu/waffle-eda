@@ -605,8 +605,8 @@ globalThis.WaffleFolderProject = (() => {
     }
     // The import records this project opens without, told at open (folder-project-ui.js), probed in the worker.
     // readBatch: the records together may pass a host's limit on one read.
-    const probeImportRecords = ({signal} = {}) => savedJob({purpose:"import records",signal},async (reader,job) => {
-      const refs = retainedImportIndexes(), files = await reader.readBatch(refs.map(ref => ref.path),{signal,purpose:"import records"});
+    const probeImportRecords = lease => savedJob({purpose:"import records",lease},async (reader,job) => {
+      const refs = retainedImportIndexes(), files = await reader.readBatch(refs.map(ref => ref.path),{purpose:"import records"});
       return job.run("probeRecords",{records:refs.map((ref,i) => ({ref,file:files[i]}))});
     });
     const verifySavedVersion = ({purpose = "project verification",signal,localSources} = {}) => savedClosure({purpose,signal,localSources,verifyOnly:true});
@@ -953,6 +953,8 @@ globalThis.WaffleFolderProject = (() => {
         try { await synchronize([],true); } finally { followAnyway = false; }
         if (switchedAway) throw Error(switchedAway.pending || "This window's edits could not be kept as a draft, so no copy was made.");
       }
+      // A Save under way is this window's own change: the copy starts from what it wrote.
+      await writeQueue;
       const base = manifestHash, before = editSeq;
       const changes = [...dirty.values()].map(row=>captureChange(row)), attachments = [...staged.values()];
       const settings = name ? {...(sharedEdit?.value ?? projectSettings(project)),name} : sharedEdit?.value, copySidecars = !!sidecarsDirty;

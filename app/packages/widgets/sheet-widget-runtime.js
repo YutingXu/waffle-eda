@@ -145,7 +145,7 @@ globalThis.WaffleSheetWidgetRuntime = (() => {
     if (type==="calculator") await optional("WaffleCalc");
     if (type==="todo") {
       await optional("WaffleMentions");
-      if (item.widget.state.rows.some(r=>r.threadId)) await optional("WaffleReviewComments");
+      if (item.widget.state.rows.some(r=>r.threadId)) await optional("WaffleReviewCommentsUI");
     }
     const fullTable=type==="table" && item.widget.state.tableVersion===1;
     const kinds=fullTable ? G.WaffleTableData?.contentKinds?.(item.widget.state) : null;

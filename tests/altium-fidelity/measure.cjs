@@ -119,7 +119,7 @@ function difference(before, after) {
 
 function ruleCoverage(doc) {
   const records = doc.sourceRules || [];
-  const result = WaffleRules.sourceReport?.(records, doc);
+  const result = WaffleAltiumRuleConversion.sourceReport?.(records, doc);
   if (!result) return null;
   assert.equal(result.length, records.length, "source rule records missing from report");
   const counts = {supported:0, partial:0, "source-only":0};

@@ -75,7 +75,7 @@ async function run(browser) {
     assert.equal(selection.steps.length, 1);
     assert.equal(selection.steps[0].command, "butter.query.search");
     assert.equal(selection.steps[0].select, true);
-    await page.evaluate(() => WaffleQuery.toggle(false));
+    await page.evaluate(() => WaffleQueryView.toggle(false));
 
     const macro = await page.evaluate(async options => {
       const [change, , check] = options.steps;

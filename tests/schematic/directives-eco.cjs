@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 const {load} = require("./support/helpers.cjs");
 const {nativeRoundTrip} = require("../support/native-cad.cjs");
 load(["model", "parts", "design-query-record", "sch-objects", "hierarchy", "signals",
-  "rules", "project-rules", "component-match", "eco", "sch-appearance", "altium-export"]);
+  "rules", "project-rules", "component-match", "eco", "sch-appearance", "altium-rule-conversion", "altium-export"]);
 
 const A = Waffle, SO = WaffleSchObjects, SIG = WaffleSignals, R = WaffleRules, PR = WaffleProjectRules, ECO = WaffleECO;
 const rDef = WaffleParts.catalogue.find(d => d.id === "std-r");

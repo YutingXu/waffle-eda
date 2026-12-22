@@ -460,7 +460,7 @@ globalThis.WaffleNavigatorPanel = (() => {
     }
   }
   function probeCompiledNet(row, modes, hierarchy) {
-    const CP = globalThis.WaffleCrossProbe, Q = globalThis.WaffleQuery, defs = host.defs();
+    const CP = globalThis.WaffleCrossProbe, Q = globalThis.WaffleQueryView, defs = host.defs();
     const members = CP.compiledNetMembers(row.compiled), active = host.doc();
     for (const doc of [active, ...host.project().documents.filter(d => d !== active)]) {
       const member = doc.kind === "schematic" ? memberOn(members, doc.id) : null;
@@ -485,7 +485,7 @@ globalThis.WaffleNavigatorPanel = (() => {
     action?.();
   }
   function probe(r, hierarchy) {
-    const Q = globalThis.WaffleQuery, m = {select:modes.select, zoom:modes.zoom, mask:modes.mask, highlight:false};
+    const Q = globalThis.WaffleQueryView, m = {select:modes.select, zoom:modes.zoom, mask:modes.mask, highlight:false};
     if (!r || r.type === "group") return;
     if (usesWorker() && (dirty || viewRequest || projectLoad || host.drag?.()?.before)) {
       pendingProbe = () => {const row = rows[active]; if (row?.id === r.id) probe(row);};
@@ -587,7 +587,7 @@ globalThis.WaffleNavigatorPanel = (() => {
   // On click: a set of toggles, so chips (the library's static .ui-chip markup).
   function modeButton(k, label, tip) {
     const b = el("button", label, "ui-chip"); b.type = "button"; b.title = tip; b.setAttribute("aria-pressed", String(!!modes[k]));
-    b.onclick = () => {modes[k] = !modes[k]; b.setAttribute("aria-pressed", String(modes[k])); try {globalThis.localStorage?.setItem(MODES_KEY, JSON.stringify(modes));} catch {} if (!modes.mask) globalThis.WaffleQuery?.clear(true);};
+    b.onclick = () => {modes[k] = !modes[k]; b.setAttribute("aria-pressed", String(modes[k])); try {globalThis.localStorage?.setItem(MODES_KEY, JSON.stringify(modes));} catch {} if (!modes.mask) globalThis.WaffleQueryView?.clear(true);};
     return b;
   }
   function build() {
@@ -669,7 +669,7 @@ globalThis.WaffleNavigatorPanel = (() => {
       const invoke = () => {const row = rows[active]; if (row?.type === "group") toggleRow(row); else probe(row);};
       if (r) invoke(); else pendingProbe = invoke;
     }
-    else if (e.key === "Escape") {e.preventDefault(); pendingProbe = probeRequest = null; globalThis.WaffleQuery?.clear(true); host.setHighlight(""); host.canvas()?.focus();}
+    else if (e.key === "Escape") {e.preventDefault(); pendingProbe = probeRequest = null; globalThis.WaffleQueryView?.clear(true); host.setHighlight(""); host.canvas()?.focus();}
     else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {ui.search.focus(); return;}
     else return;
     e.stopPropagation();

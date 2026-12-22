@@ -6,7 +6,7 @@
 const assert = require("node:assert/strict");
 const T = {now: 0};
 globalThis.performance ||= {now: () => T.now};
-for (const f of ["model", "design-query-record", "parts", "net-intent", "signals", "rules", "stackup", "timing-vision", "length-tuning", "constraints", "signals-panel", "keymap", "context-menu", "route-feel"])
+for (const f of ["project-session", "model", "design-query-record", "parts", "net-intent", "signals", "rules", "stackup", "timing-vision", "length-tuning", "constraints", "signals-panel", "keymap", "context-menu", "route-feel"])
   require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const A = Waffle, S = WaffleSignals, R = WaffleRules, K = WaffleConstraints, SP = WaffleSignalsPanel, CM = WaffleContextMenu, RF = WaffleRouteFeel;
 const part = (ref, pinNets, x = 0) => ({id: "p-" + ref, kind: "part", ref, value: "", def: "std-r", x, y: 0, angle: 0, layer: "Top", pinNets});
@@ -54,7 +54,7 @@ const host = p => ({project: () => p, edit: fn => fn(), info: m => { host.said =
 // ---------------------------------------------------------------- the board's context menu
 {
   const {p, b} = project(), h = host(p);
-  const ctx = net => ({kind: "pcb", doc: b, host: h, sel: [], item: {id: "t", kind: "track", net}, net, type: "track"});
+  const ctx = net => ({kind: "pcb", doc: b, host: h, isCurrent: () => true, sel: [], item: {id: "t", kind: "track", net}, net, type: "track"});
   const signalEntries = c => CM.TYPES.track.filter(e => Array.isArray(e) && e[1] === "signals-panel" && (!e[2].kind || e[2].kind === c.kind) && (!e[2].when || e[2].when(c)));
   // DATA_P / DATA_N match by name: the pair is offered (not declared); CLK has no signal: declare one.
   let es = signalEntries(ctx("DATA_P"));

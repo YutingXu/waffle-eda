@@ -5,7 +5,7 @@
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["model", "impedance", "stackup", "altium-stackup", "altium-records", "altium-rules",
-  "design-query-record", "net-intent", "signals", "project-rules", "query-exchange", "rules"]) {
+  "design-query-record", "net-intent", "signals", "project-rules", "query-exchange", "rules", "altium-rule-conversion"]) {
   require(appFile(m + ".js"));
 }
 
@@ -203,7 +203,7 @@ const sample6L = [
     "RULEKIND=Width|NAME=Width_MissingProf|ENABLED=TRUE|NETSCOPE=AnyNet|LAYERKIND=SameLayer|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|PRIORITY=3|MINLIMIT=6mil|MAXLIMIT=20mil|IMPEDANCEPROFILEDRIVEN=TRUE|IMPEDANCEPROFILEID={00000000-0000-0000-0000-000000000000}"
   ].join("\r\n"), "latin1");
   const lines = D.read(rulBytes);
-  const conv = R.replaceWithSource(R.migrate(R.defaults()), lines, board);
+  const conv = WaffleAltiumRuleConversion.replaceWithSource(R.migrate(R.defaults()), lines, board);
   assert.equal(conv.converted, 5);
   const wImp = conv.set.list.find(r => r.name === "Width_Imp");
   assert.equal(wImp.impedanceProfile, GUID_S50, "case-insensitive GUID match links profile");
@@ -247,7 +247,7 @@ const sample6L = [
   assert.equal(parsed4.stackup.layers[3].dielectric, "Core");
   const b4 = Waffle.sheet("pcb", "Sig4");
   b4.stackup = parsed4.stackup;
-  const r4 = R.replaceWithSource(R.migrate(R.defaults()), D.read(Buffer.from(
+  const r4 = WaffleAltiumRuleConversion.replaceWithSource(R.migrate(R.defaults()), D.read(Buffer.from(
     "RULEKIND=Width|NAME=W4|ENABLED=TRUE|NETSCOPE=AnyNet|LAYERKIND=SameLayer|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|PRIORITY=1|MINLIMIT=5mil|MAXLIMIT=10mil|MIDLAYER1_MAXWIDTH=6mil"
   )), b4);
   assert.ok(r4.set.list.find(r => r.name === "W4").layers["Inner 1"], "MIDLAYER1 resolves to Inner 1 when ruleLayers is absent");

@@ -40,7 +40,7 @@ module.exports = async function savedViews(browser) {
       const [board, schematic] = host.project().savedViews.map(view => view.id);
       const prior = {dirty:host.isDirty(), undo:host.undoSteps().history.length};
       const start = performance.now(), applied = (await apply("apply", {id:board})).result, firstApplyMs = performance.now() - start;
-      const {viewport,camera,layers} = host.captureViewState(), selection = host.selection(), filter = WaffleQuery.applied();
+      const {viewport,camera,layers} = host.captureViewState(), selection = host.selection(), filter = WaffleQueryView.applied();
       const warmApplyMs = [];
       for (let n=0; n<8; n++) {
         const start = performance.now();
@@ -49,7 +49,7 @@ module.exports = async function savedViews(browser) {
       }
       await apply("present", {ids:[board,schematic]});
       const next = (await apply("step", {})).result;
-      const moving = {active:host.currentId(), filter: WaffleQuery.applied(), dirty:host.isDirty(), undo:host.undoSteps().history.length};
+      const moving = {active:host.currentId(), filter: WaffleQueryView.applied(), dirty:host.isDirty(), undo:host.undoSteps().history.length};
       await apply("capture", {name:"Local live schematic"});
       const captured = host.project().savedViews.at(-1), undoDelta = host.undoSteps().history.length - moving.undo;
       host.act("undo");
@@ -142,7 +142,7 @@ module.exports = async function savedViews(browser) {
     assert.equal(filters.incompleteDimmed,false);
 
     const point = await page.evaluate(async () => {
-      const host = WaffleNavHost, D = await WaffleLazy.need("WaffleDrawing");
+      const host = WaffleNavHost, [D] = await WaffleLazy.need(["WaffleDrawing", "WaffleDrawingUI"]);
       await host.selectDocument("draw");
       const doc = host.doc(), box = D.contextFor(host.project(),doc);
       const item = doc.drawing.views[0], bounds = WaffleDrawingViews.box(item,box), [x,y] = D.sheetOrigins(doc.drawing)[0];
@@ -162,7 +162,7 @@ module.exports = async function savedViews(browser) {
       await apply("remove",{id:schematic.id});
       const skipped = (await apply("step")).result;
       const reached = (await apply("step")).result;
-      return {captured:captured.selection,restored:WaffleDrawing.selection(),skipped:skipped.status,reached:reached.view.status};
+      return {captured:captured.selection,restored:WaffleDrawingUI.selection(),skipped:skipped.status,reached:reached.view.status};
     });
     assert.deepEqual(drawing,{captured:["view"],restored:["view"],skipped:"missing-view",reached:"ready"});
     assert.deepEqual(errors,[]);

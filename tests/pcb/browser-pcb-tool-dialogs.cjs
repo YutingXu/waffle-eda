@@ -201,7 +201,7 @@ async function test(browser) {
   await section(browser, "Via stack and Via templates", async page => {
     const via = await page.evaluate(async () => {
       const h = WaffleNavHost, v = h.doc().items.find(i => i.kind === "via");
-      h.select([v.id]); await WaffleLazy.need("WaffleViaStack"); h.act("viaStack");
+      h.select([v.id]); await WaffleLazy.need("WaffleViaStackUI"); h.act("viaStack");
       return {id: v.id, net: v.net};
     });
     const stack = page.getByRole("dialog", {name: "Via stack · " + via.net, exact: true});

@@ -341,7 +341,7 @@ globalThis.WaffleDynamicSymbol = (() => {
       try { host.edit(() => { frozen = freeze(host.project(), part.def, {touched}); }, undefined, () => touched); }
       catch (e) { report(e.message); return false; }
       host.info(frozen.name + " is now a normal library symbol.");
-      const L = globalThis.WaffleLibrary;
+      const L = globalThis.WaffleLibraryPanelUI;
       if (L?.openSymbolEditor) queueMicrotask(() => L.openSymbolEditor({info: host.info, currentProject: host.project, edit: host.edit, placeDef: null}, host.project().library.find(x => x.id === frozen.id)));
     }});
     actions.push({label: "Close", role: "primary"});

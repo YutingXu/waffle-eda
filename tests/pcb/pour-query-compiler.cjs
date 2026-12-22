@@ -10,7 +10,7 @@
 const assert = require("node:assert/strict");
 for (const name of ["model", "parts", "spatial", "sch-objects", "hierarchy", "board-shape", "stackup", "impedance",
   "pcb-pours", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes", "design-query-record",
-  "query", "net-intent", "signals", "rules", "viastack", "polygon-pour", "net-ties", "connectivity"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
+  "query", "net-intent", "signals", "rules", "altium-rule-conversion", "viastack", "polygon-pour", "net-ties", "connectivity"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const {board} = require("../support/stitched-ground.cjs");
 
 const P = WafflePolygonPour, C = WaffleConnectivity, compiler = globalThis.WaffleDesignQuery;
@@ -82,7 +82,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(out.pending.sort(), ["pour-gnd"]);
     assert.throws(() => P.outputCopper(d3, f3, {project:p3}), /still loading/, "and never fill under unreadable rules");
     const signed = JSON.stringify(d3.pcbDrawing), committed = [];
-    const r = WaffleRules.adoptSourcePours(d3, p3, f3, () => committed.push(1));
+    const r = WaffleAltiumRuleConversion.adoptSourcePours(d3, p3, f3, () => committed.push(1));
     assert.deepEqual([r, committed.length], [{kept:0, repoured:0}, 1], "accepting source rules commits them but signs nothing yet");
     assert.equal(JSON.stringify(d3.pcbDrawing), signed);
     const settling = P.settle(d3, f3, {project:p3});
@@ -104,7 +104,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(P.state(d4, f4, {project:p4}), "source");
     const gnd = () => JSON.stringify(d4.pcbDrawing.pours.filter(x => x.polygon === "pour-gnd"));
     const kept = gnd();
-    const result = R.adoptSourcePours(d4, p4, f4, () => {
+    const result = WaffleAltiumRuleConversion.adoptSourcePours(d4, p4, f4, () => {
       const set = R.migrate(R.stored(d4, p4));
       for (const x of set.list) if (x.type === "clearance" && x.scope?.source === "object") x.gap = .25;
       R.store(d4, p4, set);

@@ -57,7 +57,7 @@ async function opened(browser) {
   await page.addInitScript(() => globalThis.origin !== "null" && localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs", version:1, values:{"general.efficiency":"always", "general.startPage":"never"}})));
   await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
   await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
-  await page.evaluate(() => WaffleLazy.need(["WafflePolygonPour", "WafflePCBDraw", "WafflePCBEdit", "WafflePalette", "WaffleContextMenu", "WaffleCrossProbe", "WaffleAltiumKeys", "WaffleAltiumTools", "WaffleSelectionMemory"]));
+  await page.evaluate(() => WaffleLazy.need(["WafflePolygonPour", "WafflePCBDrawUI", "WafflePCBEdit", "WafflePalette", "WaffleContextMenu", "WaffleCrossProbe", "WaffleAltiumKeys", "WaffleAltiumTools", "WaffleSelectionMemory"]));
   const setup = async (kind, items, more = []) => {
     await page.evaluate(async a => {
       const p = Waffle.project("Targets", a.defs), d = p.documents.find(x => x.kind === a.kind);

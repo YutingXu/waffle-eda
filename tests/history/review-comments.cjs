@@ -167,7 +167,7 @@ assert.deepEqual(C.pinsFor(project(), project().documents[0], defs), []);
     revision: () => 1, edit: fn => fn(), info() {}, invalidate() {}, canvas: () => null, selection: () => [], tool: () => "select", panes: () => [],
     registerAction(id) { acted.push("register " + id); }, addRenderer() {}, on() {}, zoomTo() {}, selectDocument() {},
     act: a => acted.push("act " + a), executeKey: a => acted.push("key " + a)};
-  const globals = ["document", "Option", "WaffleNavCommon", "WaffleUI", "WaffleUIKit", "WaffleShell", "WaffleReviewComments", "WaffleNoteFields", "WaffleMentions", "__pwned"];
+  const globals = ["document", "Option", "WaffleNavCommon", "WaffleUI", "WaffleUIKit", "WaffleShell", "WaffleReviewComments", "WaffleReviewCommentsUI", "WaffleNoteFields", "WaffleMentions", "__pwned"];
   const saved = globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   try {
     globalThis.document = fakeDocument;
@@ -180,7 +180,8 @@ assert.deepEqual(C.pinsFor(project(), project().documents[0], defs), []);
     load("shell/ui/kit.js");
     globalThis.__pwned = 0;
     load("packages/review/review-comments.js");
-    const UI = globalThis.WaffleReviewComments;
+    load("packages/review/review-comments-ui.js");
+    const UI = globalThis.WaffleReviewCommentsUI;
     attached(host);
     UI.toggle(true);
     UI.focus(thread0.id, true);  // expands the thread: replies, reply box, buttons

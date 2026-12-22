@@ -196,12 +196,12 @@ globalThis.WaffleInspectorHost = (() => {
     }
     const selectionInputs = () => [h.selectionVersion(), h.selected(), h.tool(), h.unit(), h.defs(), h.currentLayers(), G.WafflePCBLayerBar?.otherLayers(h.navHost()), h.layer(), [...h.hidden()].join("\n"),
       JSON.stringify(G.WafflePCBEdit?.filters?.pcb), G.WaffleComponentClasses?.filterValue?.(), G.WaffleComponentClasses?.names?.(h.doc(), h.project()).join("\n"),
-      h.pcbEdit(), G.WafflePCBSelectionInspector, G.WaffleViaStack, G.WafflePartInspector, G.WaffleSupportPlace, G.WafflePCBDraw,
+      h.pcbEdit(), G.WafflePCBSelectionInspector, G.WaffleViaStack, G.WafflePartInspector, G.WaffleSupportPlaceUI, G.WafflePCBDrawUI,
       G.WafflePCBText, G.WaffleSchObjects, G.WaffleLength, G.WaffleViaFence, G.WaffleDocumentInspector, G.WaffleRules, G.WaffleStackup,
       G.WaffleSchObjectInspector, G.WaffleMultichannel, G.WaffleLibraryStore, G.WaffleGenericPartsUI, G.WafflePCBTextInspector];
     function selectionStamp(d) {
       const E = G.WaffleEditSummary;
-      if (!E || !h.pcb() || h.tool() !== "select" || !h.selectedIds().size || G.WafflePCBDraw?.session) return null;
+      if (!E || !h.pcb() || h.tool() !== "select" || !h.selectedIds().size || G.WafflePCBDrawUI?.session) return null;
       const items = h.selectedItems(), tuned = !!d.lengthTuning?.meanders?.length;
       if (items.some(i => i.unionId || i.groupId || tuned && i.kind === "track")) return null;
       const project = h.project(), defs = h.defs(), cursor = E.cursor(d, {project, defs});
@@ -257,7 +257,7 @@ globalThis.WaffleInspectorHost = (() => {
     }
     function showForm(panel, d, same, overviewStamp) {
       const E = G.WaffleEditSummary, project = h.project(), defs = h.defs();
-      if (!E || h.selectedIds().size !== 1 || !h.pcb() || h.tool() !== "select" || G.WafflePCBDraw?.session || project.numericExpressions?.length) return false;
+      if (!E || h.selectedIds().size !== 1 || !h.pcb() || h.tool() !== "select" || G.WafflePCBDrawUI?.session || project.numericExpressions?.length) return false;
       const next = h.selectedItems()[0], list = next && forms.get(next.kind);
       if (!list?.length) return false;
       let inputs = null;
@@ -333,7 +333,7 @@ globalThis.WaffleInspectorHost = (() => {
       if (backgroundInspect && draftInInspector(panel)) { holdInspector(panel); return; }
       held = false;
       const d = h.doc(), selectedIds = h.selectedIds(), project = h.project();
-      const overview = h.pcb() && h.tool() === "select" && !selectedIds.size && !G.WafflePCBDraw?.session;
+      const overview = h.pcb() && h.tool() === "select" && !selectedIds.size && !G.WafflePCBDrawUI?.session;
       const facts = overview && overviewFacts(d), shown = stamp, aside = !shown && overviewAside || null;
       stamp = facts && G.WaffleUndoStore?.trackOverview?.(d, project, aside ? aside.stamp : shown,
         [h.unit(), G.WaffleBoardShape, G.WaffleComponentClasses, G.WaffleRooms,
@@ -387,9 +387,9 @@ globalThis.WaffleInspectorHost = (() => {
       const d = h.doc(), defs = h.defs(), project = h.project();
       const pcb = h.pcb(), pcbEdit = h.pcbEdit(), selectedIds = h.selectedIds();
       if (d.kind === "panel") { G.WafflePanel?.inspect(panel, navHost); return; }
-      if (d.kind === "drawing" && G.WaffleDrawing) { G.WaffleDrawing.inspect(panel, navHost); return; }
+      if (d.kind === "drawing" && G.WaffleDrawingUI) { G.WaffleDrawingUI.inspect(panel, navHost); return; }
       pcbEdit?.filterBar(panel);
-      if (pcb && G.WafflePCBDraw?.inspectTool(panel)) return;
+      if (pcb && G.WafflePCBDrawUI?.inspectTool(panel)) return;
       const fieldSel = h.fieldSel();
       if (fieldSel && d.kind === "schematic" && h.SF()?.inspect(panel, {doc: h.doc, defs: h.defs, edit: (fn, touched) => h.edit(fn, undefined, touched), set: (part, key, v) => navHost.setField([part], key, v, {doc: d}), field, section, row, select: id => { h.choose(id); inspect(); h.syncTools(); h.draw(); }}, fieldSel)) return;
       if (d.kind === "schematic" && selectedIds.size === 1 && G.WaffleReviewNotes?.inspect(panel, item, navHost)) return;
@@ -447,7 +447,7 @@ globalThis.WaffleInspectorHost = (() => {
         };
         let linkedParts = null;
         if (item.kind === "part") {
-          if (pcb && !G.WaffleSupportPlace) G.WaffleLazy?.need?.("WaffleSupportPlace").catch(() => {});
+          if (pcb && !G.WaffleSupportPlaceUI) G.WaffleLazy?.need?.("WaffleSupportPlaceUI").catch(() => {});
           if (!board) row(s, "Symbol", def.name);
           field(s, "Designator", item.ref, v => set("ref", v), {key: "ref"});
           field(s, "Comment", item.value, v => set("value", v), {
@@ -528,7 +528,7 @@ globalThis.WaffleInspectorHost = (() => {
             set("angle", v);
           }, {number: true, numericUnit: "deg", key: "angle", or: 0, period: 360});
         }
-        bound(() => { if (pcb) G.WafflePCBDraw?.inspectItem(s, item); });
+        bound(() => { if (pcb) G.WafflePCBDrawUI?.inspectItem(s, item); });
         bound(() => pcbEdit?.inspectItem(s, item, group));
         if (pcb && item.kind === "track" && d.lengthTuning?.meanders?.length && G.WaffleLength) {
           const meanderId = h.activeMeander?.(d, null, [item]) ?? null;
@@ -538,7 +538,7 @@ globalThis.WaffleInspectorHost = (() => {
           const extend = (inspector, target) => inspector.extend(target, item, def, {pcb, unit: h.unit(), edit: editItem, info: h.info, group, definition: i => defs.get(i.def)});
           if (G.WafflePartInspector) bound(() => extend(G.WafflePartInspector, s));
           else { if (formBuilding) formBuilding.ok = false; G.WaffleLazy?.appendOnLoad("WafflePartInspector", s, extend, h.info); }
-          if (board) last = () => bound(() => G.WaffleSupportPlace?.inspect?.(panel, item));
+          if (board) last = () => bound(() => G.WaffleSupportPlaceUI?.inspect?.(panel, item));
         }
         if (item.kind === "wire" && h.nets().byWire.has(item.id)) row(s, "Connected net", h.nets().byWire.get(item.id));
         if (item.points && ["wire", "track"].includes(item.kind) && !A.pathArc(item)) {

@@ -113,7 +113,7 @@ async function scenario(browser, modern) {
         return member.defs[0].id;
       },componentBytes);
       await page.locator(".lib-row").first().waitFor();
-      await page.evaluate(()=>WaffleLibrary.reveal(fixtureLibrary.defs[0],fixtureLibrary));
+      await page.evaluate(()=>WaffleLibraryPanelUI.reveal(fixtureLibrary.defs[0],fixtureLibrary));
       const row=page.locator('.lib-row[data-def="'+definitionId+'"]');
       const bounds=await page.locator("#canvas").boundingBox();
       const point=await position();

@@ -9,7 +9,7 @@ function load(names) {
   for (const name of names) require(appFile(name + ".js"));
 }
 
-load(["model", "parts", "spatial", "pcb-appearance", "pcb-pours", "board-shape", "polygon-pour"]);
+load(["model", "parts", "spatial", "pcb-appearance", "pcb-pours", "board-shape", "polygon-pour", "polygon-pour-ui"]);
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const PP = WafflePolygonPour, A = Waffle;
 const rect = (x0, y0, x1, y1) => [[x0,y0],[x1,y0],[x1,y1],[x0,y1]];
@@ -599,7 +599,7 @@ async function pooled() {
     let release;
     gate = new Promise(resolve => { release = resolve; });
     const before = json(b.d);
-    const pending = PP.command("repour", {project:b.p, doc:b.d, defs:b.defs, edit:host.edit, info:host.info});
+    const pending = WafflePolygonPourUI.command("repour", {project:b.p, doc:b.d, defs:b.defs, edit:host.edit, info:host.info});
     await until(() => pool.active, "the original draft reached the solver");
     b.p.revision.id = "replacement";
     release(); gate = null;

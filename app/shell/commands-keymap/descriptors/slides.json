@@ -103,7 +103,7 @@
     {
       "id":"export-pdf", "title":"Export slides as PDF", "kind":"output", "outputKind":"slides",
       "modules":{
-        "editor":["WafflePrint","WaffleDrawing","WafflePanel","WaffleCanvasInput","WaffleQuery"],
+        "editor":["WafflePrint","WaffleDrawingUI","WafflePanel","WaffleCanvasInput","WaffleQuery"],
         "mcp":["print","drawing","panel","canvas-input","query","butter-query-service"]
       },
       "properties":{

@@ -21,7 +21,7 @@ module.exports = async function viewsFrame(browser) {
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.locator("#doc-name", {hasText: "Sensor board"}).waitFor();
     await page.evaluate(async () => {
-      await WaffleLazy.need(["WaffleUndoStore", "WaffleEditSummary", "WafflePCBEdit", "WafflePCBDraw", "WaffleDRCView", "WaffleLivePourClient", "WaffleRules"].filter(n => WaffleLazy.modules().includes(n)));
+      await WaffleLazy.need(["WaffleUndoStore", "WaffleEditSummary", "WafflePCBEdit", "WafflePCBDrawUI", "WaffleDRCView", "WaffleLivePourClient", "WaffleRules"].filter(n => WaffleLazy.modules().includes(n)));
       globalThis.__frame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
       globalThis.__frames = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 30))));
       const h = WaffleNavHost, d = h.doc();

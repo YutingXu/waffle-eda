@@ -34,7 +34,7 @@ module.exports = async function panelEdits(browser) {
     page.on("popup", p => p.close().catch(() => {}));
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
     await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
-    await page.evaluate(() => WaffleLazy.need(["WaffleUndoStore", "WafflePolygonPour", "WafflePCBDraw", "WafflePCBEdit", "WaffleRouter", "WaffleRooms", "WaffleAltiumKeys", "WaffleSchPlace", "WaffleSchObjects", "WaffleWireEdit"].filter(n => WaffleLazy.modules().includes(n))));
+    await page.evaluate(() => WaffleLazy.need(["WaffleUndoStore", "WafflePolygonPour", "WafflePCBDrawUI", "WafflePCBEdit", "WaffleRouter", "WaffleRooms", "WaffleAltiumKeys", "WaffleSchPlace", "WaffleSchObjects", "WaffleWireEdit"].filter(n => WaffleLazy.modules().includes(n))));
   };
   const wait = ms => page.waitForTimeout(ms);
   const setup = kind => page.evaluate(async ({kind, DEF, fixture}) => {

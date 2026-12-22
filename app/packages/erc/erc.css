@@ -1,4 +1,4 @@
-/* Messages panel (WaffleMessages) and Project Options → Error Reporting (WaffleERC). */
+/* Messages panel (WaffleMessages) and Project Options → Error Reporting (WaffleERCUI). */
 .msg-panel,.erc-options {
   --msg-fatal:#d9453d;--msg-error:#e2655b;--msg-warning:var(--accent);--msg-info:var(--focus);
   --erc-none:#3f5a3f;--erc-warning:#8a6a22;--erc-error:#94502a;--erc-fatal:#8f2f2f;
@@ -66,7 +66,7 @@
 .msg-col-grip {position:absolute;z-index:1;top:0;bottom:0;right:0;width:6px;cursor:col-resize;touch-action:none}
 .msg-col-grip[hidden] {display:none}
 
-/* Project options (erc.js options): a builder dialog whose body is the library's split manager. The side holds the
+/* Project options (erc-ui.js options): a builder dialog whose body is the library's split manager. The side holds the
    search, the narrow page picker and the pages; the page keeps its settings rows (each with its Reset). */
 .erc-page-picker {display:none;margin:var(--s-8)}
 .erc-nav ul {list-style:none;margin:0;padding:0}

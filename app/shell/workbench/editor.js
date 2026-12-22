@@ -346,7 +346,7 @@
     restoreProjectEntry(next);
     return true;
   }
-  let lengthSession=null,lengthPointer=null,lengthPrefs={style:"accordion"};
+  let lengthSession=null,lengthPointer=null,lengthDialog=null,lengthPrefs={style:"accordion"};
   // PCB interactive router (WaffleRouter / WaffleDiffPair). Schematic wires keep the chain code.
   let fencePreview=null;   // WaffleViaFence preview overlay while the Via Fencing panel is open
   let routeFromNet=null,routeSession=null,routePreview=null,routePointer=null,routeArm=null,routeCornerOverride=null,routeModeOverride=null,routePrefs={},routeWidthSet=false,clickCtrl=false;
@@ -2023,12 +2023,13 @@
     const L=globalThis.WaffleLength;
     if(!L||!meanderId)return;
     const list=(L.meandersOfSelection?.(d,selectedIds,items)||[]).map(id=>L.meanderById(d,id)).filter(Boolean);
-    L.inspector(panel,{doc:d,defs,project,edit,info,len,units:unit(),
+    const build=(ui,target)=>ui.inspector(target,{doc:d,defs,project,edit,info,len,units:unit(),
       ui:{...inspectorHost.ui,actions:(...b)=>{const a=el("div",null,"inspect-actions");a.append(...b);return a;}},
       meanders:list,selectMeander:id=>{activeMeanderId=id;inspect();draw();},
       guard:(ids,label)=>!pcbEdit||pcbEdit.guardLocked(ids,label),
       startRetune:startMeanderRetune,
       select:ids=>{assignSelection(ids);inspect();syncTools();draw();},meanderId});
+    if(globalThis.WaffleLengthUI)build(WaffleLengthUI,panel);else WaffleLazy.appendOnLoad("WaffleLengthUI",panel,build,info);
   }
   function commitLengthPlan(d,plan,label){
     const L=globalThis.WaffleLength;
@@ -2095,10 +2096,14 @@
     catch(e){lengthSession=null;info(e.message);}
   }
   function lengthProperties(pr){
-    const session=lengthSession;
-    WaffleLength.properties(pr,{unit:unit(),info,closed:()=>canvas.focus(),apply(values){
-      if(session!==lengthSession)return;updateTuning(pointer);const r=session.set(values);if(r?.gauge?.text)info(r.gauge.text);draw();
-    }});
+    // The dialog is modal: of several requests while its file loads, only the last opens it, and none once the tuning has ended.
+    const session=lengthSession,request=lengthDialog={};
+    WaffleLazy.need("WaffleLengthUI").then(ui=>{
+      if(request!==lengthDialog||session!==lengthSession)return;
+      ui.properties(pr,{unit:unit(),info,closed:()=>canvas.focus(),apply(values){
+        if(session!==lengthSession)return;updateTuning(pointer);const r=session.set(values);if(r?.gauge?.text)info(r.gauge.text);draw();
+      }});
+    }).catch(e=>info(e.message));
   }
   function prewarmRouter(){if(useRouter()){
     globalThis.WaffleLazy?.need?.("WaffleRouteSuggest").catch(()=>{});
@@ -2609,7 +2614,7 @@
     case "layer-controls":if(!pcb()){info("Layer controls are for board layouts.");break;}executeKey(a);break;
     case "view-config":case "view-2d":case "view-3d":case "view-planning":case "grid-picker":case "grid-custom":case "grid-next":/* integ-grid */executeKey(a);break;
     case "polygon-pour":case "repour":
-      boardCommand(a,"WafflePolygonPour",(p,ctx)=>p.command(a,ctx,active(),isCopperLayer(layer)?layer:firstCopper()||"Top"));break;
+      boardCommand(a,"WafflePolygonPourUI",(p,ctx)=>p.command(a,ctx,active(),isCopperLayer(layer)?layer:firstCopper()||"Top"));break;
     case "via-fence":case "fence-selected":case "fence-edge":case "fence-area":case "fence-return":case "fence-regenerate":case "fence-remove":
       settle();boardCommand(a,"WaffleViaFenceUI",(f,ctx)=>f.command(a,{...ctx,...fenceCtx()}));break;
     case "about":globalThis.WaffleAbout?.about();break;case "licenses":globalThis.WaffleAbout?.licenses();break;
@@ -3800,7 +3805,7 @@
     },
     ownsPane:owner=>!!paneOwner(owner),activatePane(owner){const p=paneOwner(owner);if(!p)return false;activatePane(p);return true;},repaintPane(owner){const p=paneOwner(owner);if(p)paneRepaint(p);},
     editInProgress:()=>!!pan||!!drag||liveTools.some(t=>t.live()),
-    // The contract of a live operation kept by a module (pcb-draw.js, drawing.js): see liveTools.
+    // The contract of a live operation kept by a module (pcb-draw-ui.js, drawing-ui.js): see liveTools.
     addLiveTool:t=>{liveTools.push(t);},liveTool,settle:()=>settle(),
     captureViewState(){
       if(in3D(activePane)||!canvas.clientWidth||!canvas.clientHeight)return null;
