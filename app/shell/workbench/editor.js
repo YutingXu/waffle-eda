@@ -346,7 +346,7 @@
     restoreProjectEntry(next);
     return true;
   }
-  let lengthSession=null,lengthPointer=null,lengthPrefs={style:"accordion"};
+  let lengthSession=null,lengthPointer=null,lengthDialog=null,lengthPrefs={style:"accordion"};
   // PCB interactive router (WaffleRouter / WaffleDiffPair). Schematic wires keep the chain code.
   let fencePreview=null;   // WaffleViaFence preview overlay while the Via Fencing panel is open
   let routeFromNet=null,routeSession=null,routePreview=null,routePointer=null,routeArm=null,routeCornerOverride=null,routeModeOverride=null,routePrefs={},routeWidthSet=false,clickCtrl=false;
@@ -2096,10 +2096,14 @@
     catch(e){lengthSession=null;info(e.message);}
   }
   function lengthProperties(pr){
-    const session=lengthSession;
-    WaffleLazy.need("WaffleLengthUI").then(ui=>ui.properties(pr,{unit:unit(),info,closed:()=>canvas.focus(),apply(values){
-      if(session!==lengthSession)return;updateTuning(pointer);const r=session.set(values);if(r?.gauge?.text)info(r.gauge.text);draw();
-    }})).catch(e=>info(e.message));
+    // The dialog is modal: of several requests while its file loads, only the last opens it, and none once the tuning has ended.
+    const session=lengthSession,request=lengthDialog={};
+    WaffleLazy.need("WaffleLengthUI").then(ui=>{
+      if(request!==lengthDialog||session!==lengthSession)return;
+      ui.properties(pr,{unit:unit(),info,closed:()=>canvas.focus(),apply(values){
+        if(session!==lengthSession)return;updateTuning(pointer);const r=session.set(values);if(r?.gauge?.text)info(r.gauge.text);draw();
+      }});
+    }).catch(e=>info(e.message));
   }
   function prewarmRouter(){if(useRouter()){
     globalThis.WaffleLazy?.need?.("WaffleRouteSuggest").catch(()=>{});
