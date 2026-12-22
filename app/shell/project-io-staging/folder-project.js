@@ -574,11 +574,11 @@ globalThis.WaffleFolderProject = (() => {
             if (localSources && ref.kind === "source") {
               [data] = await reader.read([path],{signal,purpose,optional:!!ref.git});
               if (!data) throw Error("A retained original has no local copy: " + path + ". Use File › Save as Zip and open the extracted project to include the original from Git history.");
-            } else if (ref.kind === "source" && host.folderReadImportSource) {
+            } else if (ref.kind === "source" && host.folderReadImportSource && !ref.guessed) {
               data = await host.folderReadImportSource({grant,lease:reader.lease,bindingPath:ref.bindingPath,inputId:ref.inputId});
               data = {...data,path};
-            } else [data] = await reader.read([path],{signal,purpose});
-            logical?.set(path,data);
+            } else [data] = await reader.read([path],{signal,purpose,optional:!!ref.guessed});
+            if (data != null) logical?.set(path,data);
           }
           return data;
         }
@@ -603,6 +603,11 @@ globalThis.WaffleFolderProject = (() => {
         return {project:result.project,version:result.sha256,manifestPath,members:[...logical.values()]};
       });
     }
+    // The import records this project opens without, told at open (folder-project-ui.js), probed in the worker.
+    const probeImportRecords = ({signal} = {}) => savedJob({purpose:"import records",signal},async (reader,job) => {
+      const refs = retainedImportIndexes(), files = await reader.read(refs.map(ref => ref.path),{signal,purpose:"import records"});
+      return job.run("probeRecords",{records:refs.map((ref,i) => ({ref,file:files[i]}))});
+    });
     const verifySavedVersion = ({purpose = "project verification",signal,localSources} = {}) => savedClosure({purpose,signal,localSources,verifyOnly:true});
     // A browser project's saved closure, verified and packed in the folder worker: {name, bytes, snapshotId}.
     async function archiveSaved({signal,snapshotId} = {}) {
@@ -2254,7 +2259,7 @@ globalThis.WaffleFolderProject = (() => {
     }
     const api = {ensureDocument,activate,focus,presented,record,save,downloadSaved,copyTo,copyStandalone,readLease,stageAttachment,readAsset,readModel,releaseAsset,requireClosure,verifySavedVersion,archiveSaved,metrics,close,setView,setParked,revisionStore,savedOwners,designFiles,
       savedRevisions:() => clone(savedRevisions),
-      importIndexes,hasImportIndexes:() => retainedImportIndexes().length > 0,markSidecarsDirty,discardDocument,reviewRemoved,discardRemoved,restoreMissing,resolveGitOwner,prepareNativeCopy,
+      importIndexes,probeImportRecords,hasImportIndexes:() => retainedImportIndexes().length > 0,markSidecarsDirty,discardDocument,reviewRemoved,discardRemoved,restoreMissing,resolveGitOwner,prepareNativeCopy,
       listDrafts:() => drafts?.list() || Promise.resolve([]),
       workspaceDocuments,
       flushDrafts:({required = false} = {}) => required ? drafts?.checkpoint() ??

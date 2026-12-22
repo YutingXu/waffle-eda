@@ -373,9 +373,105 @@ globalThis.WaffleFormat2Model = (() => {
     if (!state?.trackResiduals) return undefined;
     return (path, quantity, unit, value) => {
       const property = "/" + path.map(part => String(part).replace(/~/g, "~0").replace(/\//g, "~1")).join("/");
+      // A value the import's source grid gives back needs no row (gridReproduces), only its witness.
+      if (state.grid && gridReproduces(state.grid, {unit, nativeValue: value, ...quantity})) return state.witness.add(owner, id, recordKind, property, value);
       state.residuals.push({owner, id, recordKind, property, unit, nativeValue: value, ...quantity,
         fingerprint: residualFingerprint(owner, id, property, value)});
     };
+  }
+  // The grid rule's witness: for each value the grid gives back, a 64-bit hash of its owner, item id, item kind, property and
+  // native value (WaffleGeometry.fnvDjb2: FNV-1a and djb2 lanes), grouped by item. At export the rule applies to a
+  // field only if the hash of its current value is in its item's set: an edited value, a new or pasted item or a
+  // value another build changed keeps its stored value, as a row that no longer matches does. Text: "w1:", the number
+  // of values, ":" and the base64 of [u32 items text bytes][items text: owner \t id \n ...][u32 count per item][u32 lane pairs, sorted].
+  const WITNESS_LIMIT = 64 * 1048576;
+  const witnessHash = (owner, id, kind, property, value) => G.WaffleGeometry.fnvDjb2(owner + "\0" + id + "\0" + kind + "\0" + property + "\0" + value);
+  function gridWitness() {
+    const items = new Map(), keys = [];
+    let lanes = new Uint32Array(1 << 16), slots = new Uint32Array(1 << 15), n = 0;
+    return {
+      add(owner, id, kind, property, value) {
+        const key = owner + "\t" + id;
+        let slot = items.get(key);
+        if (slot === undefined) { slot = keys.length; items.set(key, slot); keys.push(key); }
+        if (2 * n + 2 > lanes.length) { const next = new Uint32Array(lanes.length * 2); next.set(lanes); lanes = next; const s = new Uint32Array(slots.length * 2); s.set(slots); slots = s; }
+        const [a, b] = witnessHash(owner, id, kind, property, value);
+        lanes[2 * n] = a; lanes[2 * n + 1] = b; slots[n++] = slot;
+      },
+      // The witness text, or null past WITNESS_LIMIT (its values then keep their stored nanometres).
+      encode() {
+        const order = Array.from({length: n}, (_, i) => i).sort((i, j) => slots[i] - slots[j] || lanes[2 * i] - lanes[2 * j] || lanes[2 * i + 1] - lanes[2 * j + 1]);
+        const text = encodeText(keys.join("\n")), counts = new Uint32Array(keys.length), pairs = new Uint32Array(2 * n);
+        order.forEach((i, k) => { counts[slots[i]]++; pairs[2 * k] = lanes[2 * i]; pairs[2 * k + 1] = lanes[2 * i + 1]; });
+        const bytes = new Uint8Array(8 + text.length + 4 * counts.length + 4 * pairs.length), view = new DataView(bytes.buffer);
+        view.setUint32(0, text.length, true); bytes.set(text, 4);
+        view.setUint32(4 + text.length, keys.length, true);
+        bytes.set(new Uint8Array(counts.buffer), 8 + text.length);
+        bytes.set(new Uint8Array(pairs.buffer), 8 + text.length + 4 * counts.length);
+        const encoded = "w1:" + n + ":" + G.WaffleBase64.encode(bytes);
+        return encoded.length <= WITNESS_LIMIT ? encoded : null;
+      },
+    };
+  }
+  // How many values a witness text holds, without decoding it; null for one that is not a witness.
+  function witnessCount(text) {
+    const count = typeof text === "string" && text.length <= WITNESS_LIMIT ? /^w1:(\d{1,9}):/.exec(text.slice(0, 13)) : null;
+    return count ? Number(count[1]) : null;
+  }
+  // The witness text read back as a membership test, or null for a missing, oversized or malformed witness.
+  function witnessOf(text) {
+    const values = witnessCount(text);
+    if (values === null) return null;
+    let bytes;
+    try { bytes = G.WaffleBase64.decode(text.slice(text.indexOf(":", 3) + 1)); } catch { return null; } // silent: probe (no witness)
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), size = bytes.byteLength;
+    if (size < 8) return null;
+    const textBytes = view.getUint32(0, true);
+    if (8 + textBytes > size) return null;
+    const count = view.getUint32(4 + textBytes, true), countsAt = 8 + textBytes, pairsAt = countsAt + 4 * count;
+    if (pairsAt > size || (size - pairsAt) % 8) return null;
+    const keys = new TextDecoder().decode(bytes.subarray(4, 4 + textBytes)).split("\n"), index = new Map();
+    if (keys.length !== count) return null;
+    let at = 0;
+    for (let i = 0; i < count; i++) { const c = view.getUint32(countsAt + 4 * i, true); index.set(keys[i], [at, c]); at += c; }
+    if (2 * at !== (size - pairsAt) / 4 || at !== values) return null;
+    const lane = k => view.getUint32(pairsAt + 4 * k, true);
+    return {has(owner, id, kind, property, value) {
+      const range = index.get(owner + "\t" + id);
+      if (!range) return false;
+      const [a, b] = witnessHash(owner, id, kind, property, value);
+      let lo = range[0], hi = range[0] + range[1] - 1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1, x = lane(2 * mid), y = lane(2 * mid + 1);
+        if (x === a && y === b) return true;
+        if (x < a || x === a && y < b) lo = mid + 1; else hi = mid - 1;
+      }
+      return false;
+    }};
+  }
+  // An import may declare its source's grid ({unit, numerator, denominator}: an Altium tick is 127/50 nm). A native
+  // length then stands for the grid point nearest it, where that point rounds back to it: its residual is this.
+  function gridResidual(grid, unit, value) {
+    if (!grid || unit !== grid.unit || !Number.isSafeInteger(value)) return null;
+    const step = BigInt(grid.numerator), per = BigInt(grid.denominator), v = BigInt(value);
+    const scaled = v * per, index = scaled / step, rest = scaled - index * step, twice = 2n * (rest < 0n ? -rest : rest);
+    const k = twice > step || twice === step && index % 2n !== 0n ? index + (rest < 0n ? -1n : 1n) : index;
+    const point = U.length({numerator: String(k * step), denominator: String(per * BigInt(U.NM_PER_MM))});
+    return point.value === value ? point.residual : null;
+  }
+  // A row the grid gives back exactly. A value a floating-point step away from its grid point keeps its row: its
+  // exact value is that double, which an output can round differently from the grid point.
+  function gridReproduces(grid, row) {
+    const point = gridResidual(grid, row.unit, row.nativeValue);
+    return !!point && BigInt(row.numerator) * BigInt(point.denominator) === BigInt(point.numerator) * BigInt(row.denominator);
+  }
+  // The exact value of a native scalar: its own row (restoreResidual), else its import's grid point, else none.
+  function exactValue(current, proof, grid) {
+    const exact = proof && restoreResidual(current, proof);
+    if (exact) return exact;
+    const point = gridResidual(grid, current.unit, current.value);
+    return point && {unit: current.unit, numerator: String(BigInt(current.value) * BigInt(point.denominator) + BigInt(point.numerator)),
+      denominator: point.denominator};
   }
   // The exporter supplies the actual native scalar and the unit of its typed field.
   // The exact fraction is in translated units, before the writer's target transform.
@@ -1874,11 +1970,13 @@ globalThis.WaffleFormat2Model = (() => {
   // and read back as a reopened project reads it, and takes the values the reader gives: lengths on the
   // 1 nm grid, angles on the nanodegree and arcs as start and sweep, by format-2-values.js alone; record
   // IDs of pins and pads; stored copper certified over those values as a save certifies it, so the
-  // import itself makes no pour stale. Returns the exact values the rounding dropped, which the first
-  // save binds as the import's precision residuals (fromEditor).
-  function quantize(project) {
+  // import itself makes no pour stale. Returns the exact values the rounding dropped (rows), but for those the
+  // source grid gives back (gridResidual), which the first save binds as the import's precision residuals (fromEditor),
+  // and the witness of those the grid gives back (gridWitness; null without a grid or past its limit).
+  function quantize(project, grid) {
     assignMissingIds(project);
-    const state = {payloads: new Map(), models: new Map(), residuals: [], modelDiagnostics: [], trackResiduals: true, valuesOnly: true};
+    const state = {payloads: new Map(), models: new Map(), residuals: [], modelDiagnostics: [], trackResiduals: true, valuesOnly: true, grid,
+      witness: grid ? gridWitness() : null};
     const read = readBack(writeProject(project, {}, state));
     const documents = new Map(read.documents.map(doc => [doc.id, doc])), library = new Map(read.library.map(def => [def.id, def]));
     project.documents = project.documents.map(doc => {
@@ -1891,7 +1989,7 @@ globalThis.WaffleFormat2Model = (() => {
     });
     project.library = project.library.map(definition => asRead(definition, library.get(definition.id)));
     for (const key of Object.keys(read)) if (key !== "documents" && key !== "library" && Object.hasOwn(project, key)) project[key] = asRead(project[key], read[key]);
-    return state.residuals;
+    return {rows: state.residuals, witness: state.witness?.encode() ?? null};
   }
   // A quantised import (quantize) hands its precision rows to its first save, as rows of that save's own.
   // A value the save rounds itself has a newer exact value: its own row replaces the import's.
@@ -1957,7 +2055,7 @@ globalThis.WaffleFormat2Model = (() => {
   }
 
   return Object.freeze({checkSavedView, savedViewLimit, checkSlide, slideLimit, optionalProjectField, manifestField, manifestChanges,
-    parse, readOptions, createManifest, withIdMemo, createDocument, createLibrary, createBlock, manifest, releaseDescriptors, revisionPackChunks, stageRevisionPacks, revisionPacksOf, revisionFiles, projectOfFiles, designManifest, withRevisionRecord, restoreResidual,
+    parse, readOptions, createManifest, withIdMemo, createDocument, createLibrary, createBlock, manifest, releaseDescriptors, revisionPackChunks, stageRevisionPacks, revisionPacksOf, revisionFiles, projectOfFiles, designManifest, withRevisionRecord, restoreResidual, gridReproduces, exactValue, witnessOf, witnessCount,
     document, documentWithDependencies, library, block, documentDependencies, ownerDependencies, documentEdits, staleTable, libraryEdits, manifestEdits, dependencies, snapshot, fromEditor, projectVersion, quantize, withPrecision, detachImports,
     assetRef, assetPath, modelRef, modelPath, revisionAssetPaths, pathPool, pathStem, MEDIA});
 })();
