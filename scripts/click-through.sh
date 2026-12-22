@@ -148,7 +148,7 @@ function sig(){
   const state=[...document.querySelectorAll("[aria-pressed],[aria-expanded],[aria-checked]")].map(n=>(n.getAttribute("aria-pressed")||"")+(n.getAttribute("aria-expanded")||"")+(n.getAttribute("aria-checked")||"")).join("");
   const dialogs=[...document.querySelectorAll("dialog[open]")].length+":"+[...document.querySelectorAll("dialog")].length;
   return {st,state,dialogs,body:document.body.className+"|"+document.body.dataset.kind+"|"+document.title,theme:(document.documentElement.dataset.theme||"")+"|"+(document.documentElement.dataset.themeId||""),
-    nodes:document.body.getElementsByTagName("*").length,zoom:document.getElementById("zoom-value")?.textContent,
+    camera3d:JSON.stringify([...(globalThis.Waffle3D?.viewers?.values()||[])].map(v=>v.camera?.())),nodes:document.body.getElementsByTagName("*").length,zoom:document.getElementById("zoom-value")?.textContent,
     panels:[...document.querySelectorAll("[hidden]")].length};
 }
 function cleanup(){
