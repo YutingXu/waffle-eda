@@ -126,7 +126,7 @@ MODULES = ModuleTable({
     "altium-rules": _app("packages/drc/altium-rules", "altium-records"),
     "pcb-appearance": _app("packages/pcb-editing/pcb-appearance", "geometry-curves"),
     "geometry": _app("shared/geometry-graphics/geometry"),
-    "land-contours": _app("kernel/geometry/land-contours", "pcb-appearance", "geometry-curves"),
+    "land-contours": _app("kernel/geometry/land-contours", "geometry", "pcb-appearance", "geometry-curves"),
     # What the edits between two journal positions changed, and the one definition of an object's nets and boxes.
     "edit-summary": _app("kernel/transactions/edit-summary"),
     "geometry-material": _app("kernel/geometry/geometry-material", "geometry-curves", "polygon-pour", "stackup", "viastack", "spatial"),

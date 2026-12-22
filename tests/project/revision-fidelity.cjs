@@ -257,8 +257,8 @@ require("../support/async-suite.cjs")(async () => {
     edited.parameters.Fab = "Vendor B";
     RV.freeze(edited);
     const {proposal} = P.build(project, edited), original = clone(project);
-    const select = proposal.ops.flatMap((op, i) => P.revisionEdit(op) ? [i] : []);
-    assert.throws(() => P.applyChecked(project, proposal, {select, validate:Waffle.validate}), /does not match its frozen copy/);
+    const release = {...proposal, ops: proposal.ops.filter(P.revisionEdit)};
+    assert.throws(() => P.applyChecked(project, release, {validate:Waffle.validate}), /does not match its frozen copy/);
     assert.deepEqual(project, original);
     assert.ok(RV.keepDraft(project, M.revisionFiles(project), {also:[M.revisionFiles(RV.frozenDesign(edited))]}));
   }
@@ -289,7 +289,7 @@ require("../support/async-suite.cjs")(async () => {
     for (const ref of read.members) if (ref.kind !== "import-index" && files.has(ref.path)) assert.ok(held.has(ref.path), directory + ": the snapshot holds " + ref.path);
     if (opaque.size) opaqueSeen.push(directory + " (" + [...opaque.keys()].join(", ") + ")");
     const toApprove = clone(p), draftId = RV.working(p).id;
-    const entry = RV.freeze(p, {date: "2026-12-20", time: 1, files: planned});
+    const entry = RV.freeze(p, {date: "2026-12-20", time: 1, files: planned, checks: [{id: "drc", status: "pass"}]});
     if (draftId) assert.equal(entry.id, draftId, directory + ": release keeps the draft ID");
     // Release approval sees the same editor projection even for members a first save cannot rewrite.
     const release = P.build(toApprove, p).proposal;

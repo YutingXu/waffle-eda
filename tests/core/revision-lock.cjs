@@ -14,9 +14,11 @@ const READ_ONLY = {message: "Rev A is released and read-only. Start a new revisi
 const draft = () => { const p = WaffleParts.example(); S.start(p, {date}); return p; };
 const released = () => { const p = draft(); S.freeze(p, {date}); return p; };
 const track = p => p.documents.find(d => d.kind === "pcb").items.find(i => i.kind === "track");
+const part = p => p.documents.find(d => d.kind === "schematic").items.find(i => i.kind === "part");
 const build = (p, change) => { const after = A.clone(p); change(after); return P.build(p, after, {allowV1: false, tool: "test", summary: "Test"}).proposal; };
 const widen = p => build(p, q => { track(q).width += 0.1; });
-const release = p => build(p, q => S.freeze(q, {date}));
+const checks = [{id: "drc", status: "pass"}];
+const release = p => build(p, q => S.freeze(q, {date, checks}));
 
 test("a released or obsolete working revision is locked; a draft or an untracked design is not", () => {
   const p = WaffleParts.example();
@@ -80,7 +82,7 @@ test("a host tells the lock's refusal from any other error and answers it as its
   // The headless host gives the shape an edit to a released design gets, with the notice once.
   for (const project of [released(), draft()]) {
     const notices = [], h = WaffleAPI.headless(A.clone(project), {info: m => notices.push(m)});
-    const proposal = R.locked(project) ? widen(project) : build(project, q => { S.freeze(q, {date}); S.newFrom(q, null, {date}); });
+    const proposal = R.locked(project) ? widen(project) : build(project, q => { S.freeze(q, {date, checks}); S.newFrom(q, null, {date}); });
     const count = P.applyChecked(h.project, proposal, {validate: A.validate, edit: fn => h.host.edit(fn)});
     assert.deepEqual([count, notices, h.steps, h.project.revisions ?? []], [0, [READ_ONLY.message], [], project.revisions ?? []]);
   }
@@ -119,7 +121,18 @@ test("a proposal that releases the revision is refused unless it is applied as r
   assert.ok(P.applyReviewed(q, proposal, {validate: A.validate, edit: fn => fn()}) > 0);
   assert.deepEqual([R.locked(q), R.working(q).letter], [true, "A"]);
   assert.throws(() => P.applyReviewed(q, widen(q), {validate: A.validate, edit: fn => fn()}), READ_ONLY,
-    "a reviewed edit never crosses a lock that was already there");
+    "a reviewed edit never changes a released design");
+});
+
+test("a released revision is left as reviewed only for a draft of its own; what stands beside its design may change", () => {
+  const reviewed = change => { const p = released(); P.applyReviewed(p, build(p, change), {validate: A.validate, edit: fn => fn()}); return p; };
+  assert.deepEqual(R.working(reviewed(q => S.newFrom(q, null, {date}))).letter, "B");
+  assert.equal(R.working(reviewed(q => S.setStatus(q, "A", "obsolete"))).status, "obsolete");
+  for (const [name, change] of Object.entries({
+    reopened: q => { q.revision.status = "draft"; },
+    "reopened under a new identity": q => { q.revision = {...q.revision, id: A.id(), status: "draft"}; },
+    "no longer tracked": q => { delete q.revision; }}))
+    assert.throws(() => reviewed(change), /read-only/, name);
 });
 
 test("a refused release leaves the stored chunks and assets with exactly the keys they had", () => {
@@ -148,6 +161,108 @@ test("a refused release leaves the stored chunks and assets with exactly the key
     assert.throws(() => R.commit(p, releasing, S.markChunks(p)), /is released and read-only/, name);
     assert.deepEqual(fields(p), before, name + ": the same fields, objects and keys");
   }
+});
+
+// Seeded sequences of every revision operation, run directly and as proposals, held to what a project's revisions promise.
+// Proposals come from an author that knows the project, or from one that sees only some of its revisions and records checks
+// as it likes; they arrive whole, with rows cleared in the review, or as a file with rows missing.
+test("revisions keep their promises through any sequence of operations and proposals", () => {
+  let seed, made = 1;
+  const rnd = n => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return (seed >> 8) % n; }, pick = list => list[rnd(list.length)];
+  const row = (p, draft) => pick(S.list(p).filter(r => draft === undefined || S.isDraft(r) === draft)) || assert.fail("no such revision");
+  let hidden = []; // the revisions the author does not see: the labels it chooses are theirs
+  const label = () => pick(hidden.length ? hidden.map(r => r.letter) : ["A", "B", "C", "D", "E"]);
+  const maybe = () => rnd(3) ? undefined : label();
+  const PASSED = {checks}, FAILED = {checks: [{id: "drc", status: "fail"}]};
+  const excused = reason => ({...FAILED, overrides: [{check: "drc", reason}]});
+  const SOUND = [PASSED, excused("Agreed with the fab.")], POOR = [{}, FAILED, excused(" "), {checks: [null]}, {checks: "passed"}];
+  const record = (entry, careless) => Object.assign(entry, pick(careless && rnd(2) ? POOR : SOUND));
+  const OPS = {
+    edit: p => { assert.ok(!R.locked(p)); part(p).value = made + "k"; track(p).width = made++ / 1e4; },
+    notes: p => S.setNotes(p, "Note " + made++),
+    release: (p, careless) => record(S.freeze(p, {date}), careless),
+    "release a parked draft": (p, careless) => record(S.freezeEntry(p, row(p, true), {date}), careless),
+    next: p => S.newFrom(p, null, {date, letter: maybe()}),
+    "start from": p => S.newFrom(p, row(p), {date, letter: maybe()}),
+    open: p => S.switchTo(p, row(p, true), {date}),
+    delete: p => S.remove(p, row(p, true)),
+    relabel: p => S.relabel(p, pick(["working", ...S.list(p).filter(S.isDraft)]), label()),
+    status: p => { const r = row(p, false); S.setStatus(p, r, r.status === "released" ? "obsolete" : "released"); },
+  };
+  // One operation on a copy, or null when the store refuses it.
+  const after = (p, name, careless) => {
+    const q = A.clone(p);
+    hidden = careless ? S.list(q).filter(() => rnd(2)) : [];
+    if (hidden.length) { q.revisions = q.revisions.filter(r => !hidden.includes(r)); delete q.revision.issued; }
+    try { R.allow(() => OPS[name](q, careless), q); }
+    catch (error) { if (!error.quiet && error.code !== "ERR_ASSERTION") throw error; return null; }
+    if (hidden.length) q.revisions = [...hidden, ...q.revisions];
+    return q;
+  };
+  // Its design as the model knows it, and all of it (the chunks by name).
+  const mark = (p, r) => { const design = r ? S.designOf(p, r) : p; return part(design).value + " " + track(design).width; };
+  const whole = p => S.canon({...p, revisionStore: Object.keys(p.revisionStore || {}).sort()});
+  const frozen = p => S.list(p).filter(r => !S.isDraft(r));
+  const TWICE = "two stored revisions have one label", UNCHECKED = "a release does not say how it passed its checks";
+  const STUCK = "the open draft can never be released";
+  const broken = (before, p) => {
+    const w = S.working(p), out = [], labels = S.list(p).map(r => S.normalizeLetter(r.letter));
+    if (new Set(labels).size < labels.length) out.push(TWICE);
+    for (const r of frozen(before)) { const now = S.list(p).find(x => x.id === r.id); if (!now || mark(p, now) !== mark(before, r)) out.push("a released design changed"); }
+    if (frozen(p).some(r => !SOUND.some(s => S.canon(s) === S.canon({checks: r.checks, overrides: r.overrides})))) out.push(UNCHECKED);
+    if (!R.locked(p)) try { S.freeze(A.clone(p), {date}); } catch { out.push(STUCK); }
+    else {
+      const entry = S.list(p).find(r => r.id === w.id);
+      if (entry?.letter !== w.letter || entry.status !== w.status || mark(p, entry) !== mark(p)) out.push("the open release is not its frozen design");
+    }
+    return out;
+  };
+  const faults = new Map(), tally = {}, count = key => { tally[key] = (tally[key] || 0) + 1; };
+  const walk = s => {
+    seed = s;
+    let p = draft();
+    const trail = [];
+    for (let step = 0; step < 10; step++) {
+      const before = p, careless = !rnd(2), arrives = pick(["direct", "whole", "whole", "part", "file"]), names = [];
+      const choices = [...Object.keys(OPS), "edit", "edit", "release", "next", ...(careless ? ["relabel", "relabel"] : [])];
+      let q = p, found = [];
+      for (let n = arrives === "direct" ? 1 : 1 + rnd(4); n--;) {
+        const name = pick(choices), next = after(q, name, careless && arrives !== "direct");
+        if (next) { q = next; names.push(name); }
+      }
+      if (!names.length) continue;
+      if (arrives === "direct") p = q;
+      else {
+        let {proposal} = P.build(before, q, {allowV1: false}), select;
+        const left = proposal?.ops.flatMap((_, n) => rnd(4) ? [n] : []), cut = left?.length && left.length < proposal.ops.length;
+        if (!proposal || arrives !== "whole" && !cut) continue;
+        const revises = proposal.ops.some(P.revisionEdit);
+        if (arrives === "part") select = left; else if (arrives === "file") proposal = {...proposal, ops: left.map(n => proposal.ops[n])};
+        p = A.clone(before);
+        let applied = true;
+        try { P.applyReviewed(p, proposal, {select, validate: A.validate, edit: fn => fn()}); }
+        catch (error) { applied = false; if (error.constructor !== Error) found.push("a refusal is an internal error: " + error.message); }
+        count(arrives + (revises ? " revisions " : " design ") + (applied ? "applied" : "refused"));
+        if (applied) names.forEach(count);
+        const risks = careless && arrives === "whole" ? broken(before, q) : [];
+        if (risks.length === 1) count(risks[0]); // the one rule this proposal breaks is what refuses it
+        if (!applied && whole(p) !== whole(before)) found.push("a refused proposal left something behind");
+        if (!applied && arrives === "whole" && !careless) found.push("a sound proposal was refused");
+        if (applied && revises && arrives !== "file" && whole(p) !== whole(q)) found.push("a revision change was applied in part");
+      }
+      trail.push(arrives + (careless ? " careless" : "") + " [" + names + "]");
+      found.push(...broken(before, p));
+      for (const what of new Set(found)) { const f = faults.get(what); if (!f || trail.length < f.length) faults.set(what, [...trail]); }
+      if (found.length) { p = before; trail.pop(); }
+    }
+  };
+  // (The ids are seeded too: the chunks of a frozen copy, and so the rows of a proposal, follow them.)
+  A.withRevisionIds("0".repeat(64), () => { for (let s = 1; s <= 160; s++) walk(s); });
+  assert.deepEqual([...faults].map(([what, trail]) => what + ": " + trail.join(" > ")), []);
+  // The walk reached every operation, every way a proposal arrives and every promise an author can break, and the rules let
+  // through what they should.
+  for (const key of [...Object.keys(OPS), TWICE, UNCHECKED, STUCK, "whole revisions applied", "part design applied", "part revisions refused",
+    "file revisions applied", "file revisions refused"]) assert.ok(tally[key] >= 5, key + ": " + tally[key]);
 });
 
 test("a design edit on a draft commits", () => {

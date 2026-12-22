@@ -1236,6 +1236,10 @@ class Server:
         data["format2_base"] = self.folder.proposal_base()
         text = json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
         encoded = text.replace("\n", linesep).encode("utf-8")
+        if self.project.get("revision"):  # the engine judges the edit as it will when the proposal is applied
+            self.automation.sync()
+            self.automation.js("apply_proposal", {"write": True}, encoded, modules=("folder-save-mcp", "pcb-edit", "sch-place"))
+            self.automation.js("reset")
         out = publish_proposal(self.path.parent, self.path.stem + "-", encoded, token=proposal_v1_token, attempts=TMP_MAX)
         return {"proposal_file":str(out),"changes":len(rows),"review":"In Waffle, open Project → AI integration → Review proposal."}
 

@@ -101,7 +101,7 @@ require("../support/async-suite.cjs")(async () => {
       const x = await partX(page);
       const applied = await one.page.evaluate(async () => {
         const ai = await WaffleLazy.need("WaffleAI"), h = WaffleNavHost, p = h.project(), released = Waffle.clone(p);
-        WaffleRevisions.freeze(released, {files:await h.designFiles()});
+        WaffleRevisions.freeze(released, {files:await h.designFiles(), checks:[{id:"drc", status:"pass"}]});
         const {proposal} = WaffleProposal.build(p, released);
         return ai.apply({project:p, currentProject:h.project, edit:h.edit}, proposal);
       });
@@ -171,7 +171,7 @@ require("../support/async-suite.cjs")(async () => {
         }
         // All drafted once, against the project as it is before any is refused.
         const p0 = h.project(), released = Waffle.clone(p0), steps = h.undoSteps().history.length, dirty = folder.dirty || h.isDirty();
-        store.freeze(released, {files: await folder.designFiles()});
+        store.freeze(released, {files: await folder.designFiles(), checks: [{id: "drc", status: "pass"}]});
         const andNext = Waffle.clone(released);
         store.newFrom(andNext, null);
         const build = q => WaffleProposal.build(p0, q, {allowV1: false, tool: "test", summary: "Release"}).proposal;
