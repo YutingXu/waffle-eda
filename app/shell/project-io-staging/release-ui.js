@@ -471,7 +471,7 @@ globalThis.WaffleReleaseUI = (() => {
     }
 
     function fillInspector(entry, out, row, files) {
-      entry.thumb.replaceChildren(P().thumb(out.kind, files, row, {project, out}));
+      entry.thumb.replaceChildren(P().thumb(out.kind, files, row, {project, board: current.set.board, out}));
       const isCamJob = out.kind === "gerber" || out.kind === "gerbers" || out.kind === "drill" || out.kind === "fabrication";
       const camFiles = camPayload(files, isCamJob);
       // The CAM tools act on the whole file list: quiet buttons on its head.

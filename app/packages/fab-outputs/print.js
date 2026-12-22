@@ -1015,14 +1015,15 @@ globalThis.WafflePrint = (() => {
       const B=globalThis.WaffleBOM, N=globalThis.WaffleNetlistText;
       if (!B || !N) throw Error("Attaching the project BOM and netlist requires the BOM and netlist modules.");
       const encode=globalThis.WaffleZip.utf8;
+      const csv=settings=>encode(B.csv(B.report(project,{titleBlock:false,variant:o.variant,...settings})));
+      // An output for one board attaches that board's lists. Any other attaches the project's BOM and every board's netlist.
+      pdf.attach({name:"bom.csv",mime:"text/csv",bytes:csv({board:o.board})});
       const boards=o.board ? [o.board] : N.boards(project).map(b=>b.id);
       if (!boards.length) boards.push(undefined);
       // Multiple independent layouts keep their individual, canonical electrical
       // projections. The first sorted board retains the standard attachment names.
       boards.forEach((board,index)=>{
         const suffix=index ? "-"+(index+1)+"-"+fileName(project.documents.find(d=>d.id===board)).slice(0,-4) : "";
-        const bom=B.report(project,{titleBlock:false,variant:o.variant,board,forBoard:o.forBoard===true});
-        pdf.attach({name:"bom"+suffix+".csv",mime:"text/csv",bytes:encode(B.csv(bom))});
         pdf.attach({name:"netlist"+suffix+".txt",mime:"text/plain",bytes:encode(N.compile(project,{board}).text)});
       });
     }

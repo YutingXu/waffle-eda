@@ -6,8 +6,8 @@
 //   storedZip(bytes)            -> [{name, data}] of a store-only ZIP (WaffleZip writes those)
 //   thumb(kind, files, row, env) -> an element for the card: a Gerber render, a BOM table snippet,
 //                                  a placement plot, the assembly drawing, the first PDF page, a count
-// env: {project, out (the output definition), date}. Never throws: a thumbnail that cannot be drawn
-// becomes a short text.
+// env: {project, board (the ID of the board the job names), out (the output definition)}. Never throws: a
+// thumbnail that cannot be drawn becomes a short text.
 globalThis.WaffleReleasePreview = (() => {
   const str = v => typeof v === "string";
   const text = d => str(d) ? d : d instanceof Uint8Array ? new TextDecoder().decode(d) : String(d ?? "");
@@ -202,11 +202,13 @@ globalThis.WaffleReleasePreview = (() => {
     if (!P?.svg) return null;
     try {
       let page = null;
+      const covered = Waffle.coverage(env.project, env.board == null ? null : Waffle.findDocument(env.project, env.board, "pcb"));
+      const first = kind => env.project.documents.find(d => d.kind === kind && covered.hasDocument(d));
       if (kind === "drawing" && globalThis.WaffleDrawing) {
-        const d = env.project.documents.find(x => x.kind === "drawing");
+        const d = first("drawing");
         if (d) page = WaffleDrawing.build(env.project, {documents: [d.id]}).pages[0];
       } else if (kind === "pdf" && globalThis.WafflePrint) {
-        const d = env.project.documents.find(x => x.kind === "schematic") || env.project.documents.find(x => x.kind === "pcb");
+        const d = first("schematic") || first("pcb");
         if (d) page = WafflePrint.build(env.project, {...(env.out?.options || {}), documents: [d.id], title: env.project.name}).pages[0];
       }
       return page ? P.svg(page.w, page.h, page.list) : null;
@@ -228,7 +230,7 @@ globalThis.WaffleReleasePreview = (() => {
         const f = all.find(x => /\.csv$/i.test(x.name));
         if (f) return table(csvRows(f.data, 40), "First BOM lines");
         if (kind === "bom" && globalThis.WaffleBOM && env.project) {
-          const r = WaffleBOM.report(env.project, env.out?.options?.view ? {view: env.out.options.view} : {});
+          const r = WaffleBOM.report(env.project, {board: env.board, view: env.out?.options?.view});
           return table([r.columns.map(c => c.label), ...r.rows.map(x => x.map(String))], "First BOM lines");
         }
         return snippet(all);

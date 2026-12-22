@@ -40,7 +40,7 @@
 // Documentation
 //   pdf       schematic and board PDF (print.js), when loaded (options passed through)
 //   drawing   drawing documents as vector PDF (drawing.js): drawings (names, comma separated;
-//             empty: every drawing), paper (tile larger sheets at 1:1), name
+//             empty: every drawing the job covers), paper (tile larger sheets at 1:1), name
 //   step      3D model: format step|glb, components, copper, silkscreen, vias, generated
 //   kicad     .kicad_pcb (and .kicad_sch for every sheet with sheets: true)
 // Reports
@@ -407,21 +407,18 @@ globalThis.WaffleOutputJobs = (() => {
   }
   function collectBOM(ctx, project, options) {
     const B = globalThis.WaffleBOM;
-    const sameBoard = project === ctx.project && options.source === "pcb" && options.board === ctx.board?.id;
-    // An unapplied project can still have a variant pinned by a BOM view.
-    if (!sameBoard || (options.variant !== undefined && project.variantApplied === undefined)) return B.collect(project, options);
+    if (project !== ctx.project || options.source !== "pcb" || (options.board ?? options.pair) !== ctx.board?.id) return B.collect(project, options);
     return ctx.pcbBOM ??= B.collect(project, options);
   }
-  // The schematic sheets a job's documents cover: the sheets its named board implements, else every sheet.
-  const sheetsOf = ctx => {
-    const own = ctx.namedBoard && Waffle.boardSheets(ctx.project, ctx.board);
-    return ctx.project.documents.filter(d => d.kind === "schematic" && (!own || own.has(d.id)));
-  };
+  // The documents and parts a job covers: its named board's (Waffle.coverage), else the whole project's.
+  const covered = ctx => ctx.covered ??= Waffle.coverage(ctx.project, ctx.namedBoard ? ctx.board : null);
+  const documentsOf = (ctx, kind) => ctx.project.documents.filter(d => d.kind === kind && covered(ctx).hasDocument(d));
+  // The board a BOM lists when the job names one, else the board the project's BOM is compared with.
+  const bomBoard = ctx => ({[ctx.namedBoard ? "board" : "pair"]: ctx.board?.id});
   function bomInput(ctx, opt) {
     const style = opt.style === "jlc" || opt.style === "pcbway" ? opt.style : "default";
     // Explicit base still overrides a view when forOutput reused the original project.
-    // A job that names its board lists that board's parts, as its pick and place does. With no board named, the BOM is the project's.
-    const settings = {board: ctx.board?.id, forBoard: ctx.namedBoard, variant: opt.variant};
+    const settings = {...bomBoard(ctx), variant: opt.variant};
     if (opt.view) settings.view = opt.view;
     if (opt.source) settings.source = opt.source;
     else if (style !== "default") settings.source = "pcb";
@@ -619,9 +616,9 @@ globalThis.WaffleOutputJobs = (() => {
       return {files: [{name: r.name, data: r.data}], warnings: r.notes || [], summary: (o.format === "glb" ? "glTF" : "STEP") + ", " + (r.stats?.parts ?? 0) + " components"};
     }),
     kicad: translatedBy("kicad", (ctx, opt) => {
-      const files = [], warnings = [];
+      const files = [], warnings = [], sheets = opt.sheets === false ? [] : documentsOf(ctx, "schematic");
       if (ctx.translate) {
-        const docs = [ctx.board, ...(opt.sheets === false ? [] : sheetsOf(ctx))];
+        const docs = [ctx.board, ...sheets];
         // Output jobs publish the primary board and sheet documents with their established names.
         const take = (r, doc) => {
           const primary = jobFiles(r).find(file => file.name === r.details.name);
@@ -646,7 +643,7 @@ globalThis.WaffleOutputJobs = (() => {
       }
       const K = need("WaffleKiCad", "KiCad export (kicad-export.js)"), b = K.exportBoard(ctx.project, ctx.board.id);
       files.push({name: b.name, data: b.content}); warnings.push(...(b.diagnostics || []));
-      if (opt.sheets !== false && globalThis.WaffleKiCadSchematic) for (const d of sheetsOf(ctx)) {
+      if (globalThis.WaffleKiCadSchematic) for (const d of sheets) {
         const s = WaffleKiCadSchematic.exportSheet(ctx.project, d.id);
         let name = s.name;
         while (files.some(f => f.name === name)) name = name.replace(/(\.kicad_sch)$/, "_" + d.id + "$1");
@@ -701,11 +698,8 @@ globalThis.WaffleOutputJobs = (() => {
           ? {name: base + (i ? "-" + (i + 1) : "") + ".pdf", data: x} : {name: x.name || base + ".pdf", data: x.data ?? x.bytes ?? x.content, warnings: x.notes || x.warnings});
         return {files: items.map(x => ({name: x.name, data: x.data})), warnings: items.flatMap(x => x.warnings || []), summary: items.length + " PDF file" + (items.length === 1 ? "" : "s")};
       };
-      const o = {attachments:!!(ctx.preparePDF || globalThis.WaffleNetlistText), ...opt, date: ctx.date, title: ctx.project.name, board: ctx.board?.id, forBoard: ctx.namedBoard, signal: ctx.signal};
-      if (ctx.namedBoard) {
-        const sheets = new Set(sheetsOf(ctx));
-        o.documents = ctx.project.documents.filter(d => d.kind === "pcb" ? d === ctx.board : d.kind !== "schematic" || sheets.has(d)).map(d => d.id);
-      }
+      const o = {attachments:!!(ctx.preparePDF || globalThis.WaffleNetlistText), ...opt, date: ctx.date, title: ctx.project.name, board: covered(ctx).board?.id, signal: ctx.signal};
+      if (ctx.namedBoard) o.documents = ctx.project.documents.filter(covered(ctx).hasDocument).map(d => d.id);
       delete o.name;
       const r = ctx.preparePDF && Pr?.preparePDF ? Pr.preparePDF(ctx.project,o,ctx.pdfProviders) : fn(ctx.project,o);
       return r && typeof r.then === "function" ? {pending: r.then(finish)} : finish(r);
@@ -713,8 +707,10 @@ globalThis.WaffleOutputJobs = (() => {
     drawing(ctx, opt) {
       const DR = globalThis.WaffleDrawing;
       if (!DR) return {files: [], warnings: [], status: "skipped", message: "Drawing output needs the drawing module (drawing.js).", summary: "skipped"};
-      const want = str(opt.drawings) ? opt.drawings.split(",").map(s => s.trim()).filter(Boolean) : Array.isArray(opt.drawings) ? opt.drawings : [];
+      let want = str(opt.drawings) ? opt.drawings.split(",").map(s => s.trim()).filter(Boolean) : Array.isArray(opt.drawings) ? opt.drawings : [];
       if (!ctx.project.documents.some(d => d.kind === "drawing")) return {files: [], warnings: [], status: "skipped", message: "The project has no drawings.", summary: "skipped"};
+      if (!want.length) want = documentsOf(ctx, "drawing").map(d => d.id);
+      if (!want.length) return {files: [], warnings: [], status: "skipped", message: "No drawing shows " + ctx.board.name + ".", summary: "skipped"};
       const r = DR.build(ctx.project, {documents: want, paper: opt.paper || undefined, date: ctx.date});
       const base = opt.name ? expand(opt.name, ctx.vars).replace(/\.pdf$/i, "") : safe(ctx.vars.project) + "-Drawings";
       return {files: [{name: base + ".pdf", data: r.bytes()}], warnings: r.notes, summary: r.pages.length + " page" + (r.pages.length === 1 ? "" : "s") + ", embedded font"};
@@ -732,7 +728,7 @@ globalThis.WaffleOutputJobs = (() => {
     },
     erc(ctx, opt) {
       const ERC = need("WaffleERC", "The electrical rules check (erc.js)");
-      const r = ERC.run(ctx.project, ctx.calculationSnapshot ? {calculationSnapshot: ctx.calculationSnapshot} : undefined);
+      const r = ERC.run(ctx.project, {board: covered(ctx).board?.id, ...(ctx.calculationSnapshot && {calculationSnapshot: ctx.calculationSnapshot})});
       const levels = opt.level === "Warning" ? ["Fatal", "Error", "Warning"] : ["Fatal", "Error"];
       const counted = r.messages.filter(m => m.check !== "summary" && levels.includes(m.class));
       const name = safe(ctx.project.name) + " ERC." + (opt.format === "json" ? "json" : "html");
@@ -749,7 +745,7 @@ globalThis.WaffleOutputJobs = (() => {
   const priceOf = p => { for (const k of PRICE_KEYS) { const v = parseFloat(String(p.params?.[k] ?? "").replace(/[^\d.eE+-]/g, "")); if (Number.isFinite(v) && v >= 0) return v; } return null; };
   GEN.bomcost = (ctx, opt) => {
     const B = need("WaffleBOM", "The bill of materials (bom.js)"), boards = Math.max(1, Math.min(1e6, Number.isInteger(opt.boards) ? opt.boards : 1));
-    const collected = B.collect(ctx.project, {source: opt.source || undefined, board: ctx.board?.id, forBoard: ctx.namedBoard}), rows = B.build(collected, {}).filter(r => !r.dnp);
+    const collected = B.collect(ctx.project, {source: opt.source || undefined, ...bomBoard(ctx)}), rows = B.build(collected, {}).filter(r => !r.dnp);
     const cur = str(opt.currency) ? opt.currency.trim().slice(0, 8) : "", money = v => v == null ? "" : (Math.round(v * 10000) / 10000).toFixed(v < 1 ? 4 : 2);
     let total = 0, priced = 0;
     const lines = rows.map(r => {
@@ -864,16 +860,21 @@ globalThis.WaffleOutputJobs = (() => {
     return {set, ctx, steps, entries: [], report: {job: set.name, preset: !!set.preset, board: ctx.board?.name || null, board_id: ctx.board?.id || null, panel: ctx.panel?.name || null, date: ctx.date.toISOString(),
       revision: ctx.vars.rev, folder: ctx.vars.folder, zip: null, ok: true, failed: [], outputs: [], warnings: [], ms: 0}};
   }
+  // What an output asks for: its own variant, else the one its BOM view pins. undefined follows the active variant.
+  const variantAsked = (project, opt) => opt.variant !== undefined || !opt.view ? opt.variant :
+    globalThis.WaffleBOM?.viewSettings(project, {view: opt.view}).variant;
   function settleStep(run, step, res, ms, err) {
     const {out, label} = step, kind = KINDS[out.kind];
     const row = {id: out.id, kind: out.kind, label, status: "ok", files: [], warnings: [], summary: "", message: "", ms};
     if (out.enabled && out.options.variant !== undefined) row.variantId = out.options.variant;
     if (err) { row.status = "error"; row.message = err.message || String(err); }
     else {
-      row.status = res.status || (res.warnings?.length ? "warning" : "ok");
+      const lost = res.files?.length && kind && out.kind !== "readme" && variantAsked(run.ctx.project, out.options) === undefined && Waffle.variants.lost(run.ctx.project);
+      row.warnings = [...(lost ? [lost] : []), ...(res.warnings || [])];
+      row.status = res.status || (row.warnings.length ? "warning" : "ok");
       if (out.kind === "bom" && res.bom !== undefined) (run.boms ??= new Map()).set(out.id, res.bom);
       if (res.translationReports?.length) row.translationReports = res.translationReports;
-      row.warnings = res.warnings || []; row.summary = res.summary || ""; row.message = res.message || "";
+      row.summary = res.summary || ""; row.message = res.message || "";
       const sub = out.folder != null ? expand(out.folder, run.ctx.vars) : kind?.folder || "";
       for (const f of res.files || []) {
         const path = joinPath(sub, f.name), data = f.data;
@@ -887,19 +888,17 @@ globalThis.WaffleOutputJobs = (() => {
     return row;
   }
   function skip(run, step, why) { return settleStep(run, step, {status: "skipped", message: why, summary: "skipped"}, 0); }
-  // Assembly variants (variants.js): an output's options.variant (id or name; "" or null for the
-  // base design) runs it on that variant; without it outputs follow the project's active variant.
+  // Assembly variants (variants.js): the one place that settles which design an output reads. Every generator gets
+  // a context whose project already is that variant's, so none has to ask which variant is active.
   function variantContext(ctx, opt) {
-    const V = globalThis.WaffleVariants;
-    if (opt.variant === undefined) return ctx;
-    const key = outputVariant(ctx.project, opt.variant);
+    const V = globalThis.WaffleVariants, key = outputVariant(ctx.project, variantAsked(ctx.project, opt));
     if (!V) return ctx;
     if (!ctx.variantContexts) ctx.variantContexts = new Map();
     if (!ctx.variantContexts.has(key)) {
       const project = V.forOutput(ctx.project, key);
       ctx.variantContexts.set(key, project === ctx.project ? ctx : {...ctx, project,
         ...selection(project, {board:ctx.board?.id, panel:ctx.panel?.id}),
-        pcbBOM:null, preparation:null, connections:null, variantContexts:null});
+        covered:null, pcbBOM:null, preparation:null, connections:null, variantContexts:null});
     }
     const scoped = ctx.variantContexts.get(key);
     if (scoped !== ctx) {

@@ -483,7 +483,7 @@ globalThis.WaffleERC = (() => {
     const defs = options.defs || new Map((project.library || []).map(d => [d.id, d]));
     const sheets = (project.documents || []).filter(d => d.kind === "schematic");
     const boards = (project.documents || []).filter(d => d.kind === "pcb");
-    const messages = [];
+    let messages = [];
     const reuse = list => { for (const m of list) messages.push(m.time === now ? m : {...m, time:now}); };
     // Scoped ERC rules of the project rule book (project-rules.js): the first matching rule of a check sets
     // its level for that finding (off drops it); unscoped rules are cfg (the project.erc mirror) as before.
@@ -744,6 +744,8 @@ globalThis.WaffleERC = (() => {
     const cfgSig = options.cache ? JSON.stringify(cfg) + (scoped ? "|" + scoped.sig : "") : "";
     const scope = scopeOf(project, cfg), effective = hier?.effective || (scope === "automatic" ? "global" : scope);
     const localNames = effective === "flat" || effective === "hierarchical" || effective === "strict-hierarchical";
+    // The sheets of a finding that concerns more than the one it is reported on.
+    const across = involved => { const ids = [...new Set(involved.map(c => c.doc.id))]; return ids.length > 1 && {documentIds:ids}; };
     function evaluateMatrix(typed, opts) {
       const types = [...typed.keys()].sort((a, b) => a - b), fallback = fallbacks?.get("ercPinMatrix");
       const suppressed = opts.suppressed || ((c, k) => suppressedBy(c.suppress, "matrix", k));
@@ -764,7 +766,7 @@ globalThis.WaffleERC = (() => {
         if (!CLASS[mode]) { options.onCheck?.("pinMatrix", doc, subject, rule, null); continue; }
         const finding = {class:CLASS[mode], source:"Compiler", check:"matrix", text:opts.describe(a, b, involved),
           document:doc.name, documentId:doc.id, sig:opts.sigOf(a, b, involved), net:opts.netName,
-          objectId:first.i.id, point:pt, time:now};
+          objectId:first.i.id, point:pt, time:now, ...!opts.doc && across(involved)};
         messages.push(finding);
         options.onCheck?.("pinMatrix", doc, subject, rule, finding);
       }
@@ -997,7 +999,7 @@ globalThis.WaffleERC = (() => {
       if (typed.has(IN) && !net.global) {
         const inputs = typed.get(IN).filter(c => !suppressedBy(c.suppress, "noDriver"));
         const drives = activePins.some(c => {const t = pinType(c.pin); return t === undefined || [IO, OUT, OC, HIZ, OE, PWR].includes(t);});
-        if (inputs.length && !drives) {const c = inputs[0]; report("noDriver", c.doc, "Net " + net.name + " has no driving source (" + list(inputs.map(c => "Input pin " + pinText(c))) + ")", c.i, c.pin.at, {sig:"pins:" + inputs.map(x => x.i.id + "/" + x.pin.number).sort().join(","), net:net.name});}
+        if (inputs.length && !drives) {const c = inputs[0]; report("noDriver", c.doc, "Net " + net.name + " has no driving source (" + list(inputs.map(c => "Input pin " + pinText(c))) + ")", c.i, c.pin.at, {sig:"pins:" + inputs.map(x => x.i.id + "/" + x.pin.number).sort().join(","), net:net.name, ...across(inputs)});}
       }
     }
     yield "nets";
@@ -1019,13 +1021,20 @@ globalThis.WaffleERC = (() => {
     for (const issue of scoped?.diagnostics || []) if (!reportedCalculationScopes.has(issue.ruleId))
       messages.push({class:"Error",source:"Compiler",check:"ruleScope",ruleId:issue.ruleId,
         ruleName:issue.ruleName,text:issue.message,documentId:issue.documentId,objectId:issue.objectId,detail:issue,time:now});
+    // The project compiles as a whole. A run for one board reports the findings on the documents it covers.
+    const board = options.board == null ? null : A.findDocument(project, options.board, "pcb");
+    if (options.board != null && !board) throw Error("The project has no board " + options.board + ".");
+    const covered = A.coverage(project, board), byId = new Map(project.documents.map(d => [d.id, d]));
+    const concerns = m => (m.documentIds || [m.documentId]).some(id => !byId.has(id) || covered.hasDocument(byId.get(id)));
+    if (board) messages = messages.filter(concerns);
+    const diagnostics = (scoped?.diagnostics || []).filter(concerns), compiled = sheets.filter(covered.hasDocument).length;
     const order = new Map(sheets.map((s, n) => [s.id, n]));
     const rank = {Fatal:0, Error:1, Warning:2, Info:3};
     messages.sort((a, b) => (order.get(a.documentId) ?? 1e9) - (order.get(b.documentId) ?? 1e9) || rank[a.class] - rank[b.class] || natural.compare(a.text, b.text));
     const counts = {Fatal:0, Error:0, Warning:0, Info:0};
     for (const m of messages) counts[m.class]++;
     const problems = counts.Fatal + counts.Error + counts.Warning;
-    const summary = sheets.length ? "Compiled " + sheets.length + " schematic sheet" + (sheets.length === 1 ? "" : "s") + ": " +
+    const summary = sheets.length ? "Compiled " + compiled + " schematic sheet" + (compiled === 1 ? "" : "s") + ": " +
       (problems ? [[counts.Fatal, "fatal error"], [counts.Error, "error"], [counts.Warning, "warning"]].filter(([n]) => n).map(([n, w]) => n + " " + w + (n === 1 ? "" : "s")).join(", ") : "no errors found (0 errors, 0 warnings)") :
       "The project has no schematic sheets to compile";
     messages.push({class:"Info", source:"Compiler", check:"summary", text:summary, document:project.name || "", time:now});
@@ -1035,7 +1044,7 @@ globalThis.WaffleERC = (() => {
       for (const [doc, entry] of options.entries) options.cache.set(doc, entry);
       options.cache.set(project, {stamp:netStamp, nets:nextNets, byHier});
     }
-    return {messages, counts, summary, complete:!scoped?.diagnostics?.length, diagnostics:scoped?.diagnostics || [], scope, effectiveScope:effective, hierarchy:hier, sheets:sheets.length, graphs, settings:cfg, passed:!counts.Fatal && !counts.Error};
+    return {messages, counts, summary, complete:!diagnostics.length, diagnostics, scope, effectiveScope:effective, hierarchy:hier, sheets:sheets.length, graphs, settings:cfg, passed:!counts.Fatal && !counts.Error};
   }
 
   // The dialog (erc-ui.js) also uses MATRIX_COUNT, ENTRY_IN, PORT_IN, pairKey and hasCalculations.

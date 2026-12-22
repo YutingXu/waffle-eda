@@ -120,19 +120,19 @@ globalThis.WaffleBOM = (() => {
     };
   }
   const sameText = (a, b) => upper(a) === upper(b);
-  // A report groups every schematic sheet, unless options.forBoard limits it to the parts the board
-  // implements (Waffle.boardExpects), as an output package for that board does.
+  // options.board lists that board's parts (Waffle.coverage). Without it a report groups the whole project, and
+  // options.pair names the board it is compared with (Waffle.boardSelection's default when omitted).
   function pick(project, options = {}) {
     const hasParts = d => d.items.some(i => i.kind === "part");
-    const board = options.board == null ? Waffle.boardSelection(project, {}).board || null :
-      Waffle.findDocument(project, options.board, "pcb");
-    if (options.board != null && !board) throw Error("The project has no board " + options.board + ".");
-    const own = options.forBoard && board ? Waffle.boardSheets(project, board) : null;
-    const sheets = project.documents.filter(d => d.kind === "schematic" && (!own || own.has(d.id)));
+    const ref = options.board ?? options.pair;
+    const board = ref == null ? Waffle.boardSelection(project, {}).board || null : Waffle.findDocument(project, ref, "pcb");
+    if (ref != null && !board) throw Error("The project has no board " + ref + ".");
+    const covered = Waffle.coverage(project, options.board == null ? null : board);
+    const sheets = project.documents.filter(d => d.kind === "schematic" && covered.hasDocument(d));
     let source = options.source === "pcb" || options.source === "schematic" ? options.source : null;
     if (!source) source = sheets.some(hasParts) || !board ? "schematic" : "pcb";
     if (source === "pcb" && !board) source = "schematic";
-    return {sheets, board, source};
+    return {sheets, board, source, covered};
   }
   // Gather included and excluded components plus schematic/board differences.
   // Assembly variants (app/variants.js): options.variant names one (id or name; null or "" for the
@@ -153,7 +153,7 @@ globalThis.WaffleBOM = (() => {
     const selected = project.variantApplied;
     const variant = selected ? {id: selected.id, name: selected.name} : null;
     const defs = new Map((project.library || []).map(d => [d.id, d]));
-    const {sheets, board, source} = pick(project, options);
+    const {sheets, board, source, covered} = pick(project, options);
     const parts = (d, list) => {
       if (!d) return [];
       const masked = d.kind === "schematic" ? globalThis.WaffleSchObjects?.maskedIds?.(d, defs) : null;
@@ -171,11 +171,9 @@ globalThis.WaffleBOM = (() => {
     };
     const expected = board && sheets.length ? Waffle.boardExpects(project, board) : null;
     const scope = expected && expected.sheets.size !== sheets.length ? expected.sheets : null;
-    // A BOM for one board also leaves out the parts another board holds when the boards share sheets.
-    const held = options.forBoard && expected ? expected.expects : null;
     for (const sheet of sheets) {
       if (source === "pcb" && scope && !scope.has(sheet.id)) continue;
-      for (const item of parts(sheet, multichannel?.sheetParts(project, sheet, hierarchy))) if (!held || held(item)) sch.push(entry(item, sheet));
+      for (const item of parts(sheet, multichannel?.sheetParts(project, sheet, hierarchy))) if (covered.hasPart(item)) sch.push(entry(item, sheet));
     }
     const brd = parts(board).map(item => entry(item, board));
     const duplicates = [], paired = brd.length && sch.length;
@@ -717,11 +715,12 @@ globalThis.WaffleBOM = (() => {
     if (Array.isArray(project.bomViews) && !project.bomViews.length) delete project.bomViews;
     return before !== views(project).length;
   }
-  // The grid's variant list shows variants that exist: a removed ID shows the active selection, while "" keeps the base design.
+  // The variant the grid shows: the one with this ID, "" for the base design, or the active one when none is chosen.
+  // missing: the variant is gone. An output refuses a removed ID. The grid shows the active selection and says so.
   function viewVariant(project, id) {
-    if (id === "") return "";
-    const V = globalThis.Waffle.variants;
-    return (V.find(project, {id}) || V.current(project))?.id ?? "";
+    if (id === "") return {id, missing: false};
+    const V = globalThis.Waffle.variants, pinned = V.find(project, {id});
+    return {id: (pinned || V.current(project))?.id ?? "", missing: id == null ? !!V.lost(project) : !pinned};
   }
   // Settings for a report: the named view (settings.view), then explicit settings.
   // Views pin variant IDs only ("" is the base design). A pin to a removed variant refuses, as an output's pin does.

@@ -494,6 +494,9 @@ globalThis.WaffleTranslatorExports = (() => {
         const sheet = d?.kind === "schematic" ? d.id : undefined, board = d?.kind === "pcb" ? d.id : options.board;
         const n = WaffleNetlist.extract(p,{source,sheet,board,onPart(ref,doc,item) {
           refSources.set(ref,sourceOf(doc,item)); represented.add(item);
+        },onAway(doc,item) {
+          // Outside this board's netlist, as a sheet it does not implement is.
+          represented.add(item);
         },onDroppedPad(doc,item,reason) {
           fidelity.add("Pin connection","dropped",sourceOf(doc,item),reason);
         }});

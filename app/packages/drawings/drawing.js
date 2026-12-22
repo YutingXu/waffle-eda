@@ -258,11 +258,14 @@ globalThis.WaffleDrawing = (() => {
     const ids = new Set([drawing.board, ...drawing.views.map(v => v.board)]);
     return [...ids].filter(id => id && !boardOf(project, {board:id})).map(id => "The drawing references missing PCB layout " + id + ".");
   }
+  // A drawing without a board of its own shows the project's default one, except in views that hold only text.
   function referencesBoard(project, doc, board) {
-    const D = doc.drawing;
+    const D = doc.drawing, textOnly = v => v?.type === "notes" || v?.type === "revisions";
     return !!D && ((D.board && boardOf(project, D) === board) ||
-      (D.views || []).some(v => (v?.board || !D.board) && boardOf(project, D, v) === board));
+      (D.views || []).some(v => (v?.board || !D.board && !textOnly(v)) && boardOf(project, D, v) === board));
   }
+  // Whether a board's outputs include the drawing: it shows that board, or no board of the project.
+  const shownWith = (project, doc, board) => referencesBoard(project, doc, board) || !boardsOf(project).some(b => referencesBoard(project, doc, b));
 
   // ------------------------------------------------------------------ context (geometry, cache)
   // Board signature: views are rebuilt only when the board or the library changed.
@@ -982,6 +985,6 @@ globalThis.WaffleDrawing = (() => {
   }
 
   return Object.freeze({VERSION, VIEW_TYPES, VIEW_LABELS, TABLE_TYPES, WEIGHTS, STYLES, fin, r4, normalize, validate, create, populate, apply, summary, pages, build, exportPDF, svgPages, exportSVG, svgZipEntries, fileName,
-    contextFor, paintPresentation, drawingOf, drawingData, referencesBoard, boardsOf, boardOf, uniqueName, kindOf, detailScale, safeStem, fitBox, sheetOrigins, locate, objectBox, sheetOfObject,
+    contextFor, paintPresentation, drawingOf, drawingData, referencesBoard, shownWith, boardsOf, boardOf, uniqueName, kindOf, detailScale, safeStem, fitBox, sheetOrigins, locate, objectBox, sheetOfObject,
     drawingLists, listOf, selectionEntries, retainSelection, parseAnchor, syncSheet, tile});
 })();

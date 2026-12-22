@@ -239,7 +239,7 @@ globalThis.WaffleBOMUI = (() => {
     }, true);
 
     function settings() {
-      return {source: state.source, board: state.board, columns: state.columns, groupBy: state.groupBy, sort: state.sort, titleBlock: state.titleBlock,
+      return {source: state.source, pair: state.board, columns: state.columns, groupBy: state.groupBy, sort: state.sort, titleBlock: state.titleBlock,
         filters: state.filters, query: state.query, showDnp: state.showDnp, solutions: state.solutions, view: undefined, name: state.viewName || undefined,
         variant: state.variant};
     }
@@ -302,8 +302,10 @@ globalThis.WaffleBOMUI = (() => {
       const V = globalThis.WaffleVariants, list = V ? V.list(live()) : [];
       variantField.hidden = !list.length;
       variantSelect.replaceChildren(new Option("Base design", ""), ...list.map(v => new Option(v.name, v.id)));
-      state.variant = viewVariant(live(), state.variant);
-      variantSelect.value = state.variant;
+      const {id, missing} = viewVariant(live(), state.variant);
+      state.variant = id;
+      variantSelect.value = id;
+      if (missing) say("The variant chosen here no longer exists. Showing " + (Waffle.variants.find(live(), {id})?.name || "the base design") + ".");
     }
     function paintViews() {
       viewSelect.replaceChildren(new Option("My layout", ""));
@@ -313,7 +315,7 @@ globalThis.WaffleBOMUI = (() => {
     function recollect(layoutChanged = false) {
       if (!d.open || ctx.isCurrent?.() === false) return;
       paintVariants();
-      const next = collect(live(), {source: state.source, board: state.board, variant: state.variant,
+      const next = collect(live(), {source: state.source, pair: state.board, variant: state.variant,
         [previousMismatchOrder]: collected?.mismatches});
       const before = collected?.params;
       layoutChanged ||= !state.columns.length || before?.length !== next.params.length || next.params.some((name, i) => name !== before[i]);
@@ -1305,7 +1307,7 @@ globalThis.WaffleBOMUI = (() => {
     }
 
     sources(); paintViews();
-    variantSelect.onchange = () => { state.variant = variantSelect.value; recollect(); };
+    variantSelect.onchange = () => { state.variant = variantSelect.value; say(""); recollect(); };
     sourceSelect.onchange = () => {
       const v = sourceSelect.value;
       if (v.startsWith("pcb:")) { state.source = "pcb"; state.board = v.slice(4); } else state.source = "schematic";
@@ -1315,6 +1317,7 @@ globalThis.WaffleBOMUI = (() => {
       state.viewName = viewSelect.value;
       Object.assign(state, viewState(state.viewName ? findView(live(), state.viewName) : prefsView()));
       search.value = state.query;
+      say("");
       recollect(true);
     };
     search.oninput = () => {
