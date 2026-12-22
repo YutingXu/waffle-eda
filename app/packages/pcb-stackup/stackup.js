@@ -547,7 +547,7 @@ globalThis.WaffleStackup = (() => {
   }
   const get = (doc, defs, index) => stored(doc) || derive(doc, defs, index);
   const copperOf = stack => stack.layers.filter(isCopper);
-  const copperLayers = (doc, defs) => copperOf(get(doc, defs)).map(l => l.key);
+  const copperLayers = (doc, defs, index) => copperOf(get(doc, defs, index)).map(l => l.key);
   const total = stack => round(sum(stack.layers.map(l => l.thickness)));
   const thickness = (doc, defs, stack = get(doc, defs)) => total(stack);
   function layerDepths(stack) {

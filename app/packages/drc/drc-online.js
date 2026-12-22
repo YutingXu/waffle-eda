@@ -91,12 +91,12 @@ globalThis.WaffleDRCOnline = (() => {
     }
     return R().featuresOf(doc, defs, items);
   }
-  function evaluateLocalRegion({doc, defs, rules, compiled, project, nearBoxes, partIds, items, runTypes, hasDeletion = false, features = null, limit = Infinity}) {
+  function evaluateLocalRegion({doc, defs, rules, compiled, project, nearBoxes, partIds, items, runTypes, stackKeys, hasDeletion = false, features = null, limit = Infinity}) {
     if (!partIds.size || !runTypes.length) return {fresh: [], runSet: new Set(), touches: () => false};
     const kinds = !hasDeletion && R().rulesReadingKinds && items.length ? new Set(items.map(i => i?.kind).filter(Boolean)) : null;
     const effective = R().rulesReadingKinds && (kinds?.size || features) ? R().rulesReadingKinds(runTypes, kinds?.size ? kinds : null, features) : runTypes;
     const drop = regionBoxes(nearBoxes, reachOf(rules)), inDrop = p => !!p && drop.some(b => C.inside(p, b));
-    const r = effective.length ? R().drc({...doc, items}, defs, rules, {compiled, scopeDoc: doc, project, types: effective, checkMode: "online", limit}) : {violations: []};
+    const r = effective.length ? R().drc({...doc, items}, defs, rules, {compiled, scopeDoc: doc, project, types: effective, checkMode: "online", limit, stackKeys}) : {violations: []};
     const touches = v => partIds.has(v.id) || partIds.has(v.otherId) || inDrop(v.at) || inDrop(v.otherAt);
     return {fresh: r.violations.filter(v => touches(v) && !pairWideFinding(v)), runSet: new Set(effective), touches};
   }
@@ -415,11 +415,27 @@ globalThis.WaffleDRCOnline = (() => {
     const getBoardNets = () => (nets ??= P.S.boardNets(doc));
     return formatPlane(P.layers, byLayer, l => P.S.planeNet(doc, defs, l.key, l, {getBoardNets}));
   }
+  const count = (m, k, d) => { const n = (m.get(k) || 0) + d; if (n > 0) m.set(k, n); else m.delete(k); };
+  // The copper layers and footprints the board's objects use, following its edits, for the list of its copper
+  // layers (rules.js boardLayers): every check of a part of the board, the certificate store and the feature table
+  // give a stacked via or pad its lands from this one list.
+  function layerKeeper(doc) {
+    const stackLayers = new Map(), footprintIds = new Map(), K = R().kit;
+    const put = (i, d) => {
+      if (!i) return;
+      for (const l of [i.layer, i.fromLayer, i.toLayer]) { const n = K.copperIndex(l); if (n != null) count(stackLayers, n, d); }
+      if (i.kind === "part") count(footprintIds, i.def, d);
+    };
+    for (const i of doc.items) put(i, 1);
+    return {
+      follow(objects) { for (const o of objects.values()) { put(o.was?.item, -1); if (o.now) put(o.live, 1); } },
+      list: defs => R().boardLayers(doc, defs, {board: doc, defs, stackLayers, footprintIds})
+    };
+  }
   function planeKeeper(doc, defs) {
     const P = planeLayers(doc, defs);
     if (!P) return {follow() {}, text: () => ""};
     const byLayer = new Map(P.layers.map(l => [l.key, new Map()])), carried = new Map();
-    const count = (m, k, d) => { const n = (m.get(k) || 0) + d; if (n > 0) m.set(k, n); else m.delete(k); };
     const put = (i, d) => {
       if (!i) return;
       if (i.net) count(carried, i.net, d);
@@ -472,8 +488,10 @@ globalThis.WaffleDRCOnline = (() => {
   // visits, which a check near an edit cannot tell).
   // shorts: false leaves Short-Circuit to the caller, which takes the whole board's shorts from its own
   // connectivity (drc-view.js): a check of the objects near an edit sees only part of an island. unrouted:
-  // false leaves Un-Routed Net to it too (its airwires): the engine's net-wide findings hold none.
-  function online({budget = 30, maxDirty = 400, limit: LIMIT = Infinity, shorts = true, unrouted = true} = {}) {
+  // false leaves Un-Routed Net to it too (its airwires): the engine's net-wide findings hold none. features:
+  // the thread's feature table (WaffleRules.kit.featureTable) the certificate store reads its copper from, which
+  // takes the board's copper layers from the engine.
+  function online({budget = 30, maxDirty = 400, limit: LIMIT = Infinity, shorts = true, unrouted = true, features = null} = {}) {
     let state = null, partMs = 8;
     const types = (doc = state?.doc) => localTypes(doc, shorts);
     const netScoped = () => unrouted ? netScopedList() : netScopedList().filter(t => t !== "unrouted");
@@ -627,27 +645,30 @@ globalThis.WaffleDRCOnline = (() => {
       }
       return P;
     }
+    // The board's copper layers for a state: kept by layers, listed in stackKeys. A new list is a new state.
+    const layersOf = (doc, defs) => { const layers = layerKeeper(doc); return {layers, stackKeys: {layers: layers.list(defs)}}; };
     const initState = (doc, defs, rules, rulesSig, deps, extra) => {
       const plane = planeKeeper(doc, defs);
+      features?.layers(extra.stackKeys);
       return state = {rulesSig, rulesObj: rules, lib: defs, ...deps, ...extra, certs: null, plane, planeSig: plane.text(), order: boardOrder(doc)};
     };
     // journal: the one this pass reads the board's edits from, for checks that cache on its versions
     // (Current Capacity's PDN currents).
     let journal = null;
     const runDrc = (doc, defs, rules, compiled, project, types, extra) =>
-      R().drc(doc, defs, rules, {compiled, project, types, checkMode: "online", limit: LIMIT, journal, ...extra});
+      R().drc(doc, defs, rules, {compiled, project, types, checkMode: "online", limit: LIMIT, journal, stackKeys: state?.stackKeys, ...extra});
     function full(doc, defs, rules, rulesSig, t0, why, at, deps, hint, bounds) {
       const {reader, compiled} = started(doc, defs, rules, hint?.project, storeOf(hint), outsideKey(rulesSig, deps), hint?.compiled);
       const c = hint?.connections ?? connections(doc, defs, hint);
       let cachedConn;
       const lazyConn = c ? () => (cachedConn ??= typeof c === "function" ? c() : c) : undefined;
-      const netIndex = R().itemNetIndex?.(doc) ?? null, thermals = new Map();
-      const r = runDrc(doc, defs, rules, compiled, hint?.project, types(doc), {...(lazyConn ? {connections: lazyConn} : null), ...(netIndex ? {netIndex} : null), thermalsBy: thermals});
+      const netIndex = R().itemNetIndex?.(doc) ?? null, thermals = new Map(), copperLayers = layersOf(doc, defs), {stackKeys} = copperLayers;
+      const r = runDrc(doc, defs, rules, compiled, hint?.project, types(doc), {stackKeys, ...(lazyConn ? {connections: lazyConn} : null), ...(netIndex ? {netIndex} : null), thermalsBy: thermals});
       const nwTypes = activeNetScoped(doc).filter(t => compiled.byType[t]?.length > 0);
       const nw = hint?.netWide !== false && nwTypes.length
-        ? runDrc(doc, defs, rules, compiled, hint?.project, nwTypes, {...(lazyConn ? {connections: cachedConn || lazyConn} : null), scopes: false}).violations : [];
+        ? runDrc(doc, defs, rules, compiled, hint?.project, nwTypes, {stackKeys, ...(lazyConn ? {connections: cachedConn || lazyConn} : null), scopes: false}).violations : [];
       initState(doc, defs, rules, rulesSig, deps, {
-        compiled, reader, issues: compiled.measurementIssues.size, ...indexBoard(doc, bounds), revision: hint?.geometry?.revision, floor: hint?.floor,
+        compiled, reader, ...copperLayers, issues: compiled.measurementIssues.size, ...indexBoard(doc, bounds), revision: hint?.geometry?.revision, floor: hint?.floor,
         violations: r.violations, netWide: nw, netIndex, reads: R().outsideReads?.(doc, hint?.project) ?? null, at, print: hint ? outerPrint(doc, hint.project) : null,
         thermals: {by: thermals, regions: thermals.state === "current" ? regionsBy(doc) : null, due: {polygons: new Set(), nets: new Set()}, state: thermals.state, geometry: deps.geometry, defs: deps.defs, rulesSig},
         pourRegions: regionsBy(doc),
@@ -762,6 +783,9 @@ globalThis.WaffleDRCOnline = (() => {
       // The objects by id and place, and the plane summary, follow the edits.
       state.order.follow(S.objects, reader.store.orderedItemChanges?.(doc, reader.cursor.seq, id => state.order.has(id)) ?? null);
       state.plane.follow(S.objects, !S.outside || S.outside.pours || state.copper !== deps.copper);
+      // A copper layer first used, or used no more, gives every stacked via and pad of the board another land.
+      state.layers.follow(S.objects);
+      if (String(state.layers.list(defs)) !== String(state.stackKeys.layers)) return rebuild("copper layers changed");
       // The engine has read the journal up to here. A caller's journal that can now place the board
       // takes over from the engine's own (a board first checked before its journal knew it).
       const advance = () => {
@@ -1000,7 +1024,7 @@ globalThis.WaffleDRCOnline = (() => {
         });
         const ev = evaluateLocalRegion({
           doc, defs, rules, compiled: state.compiled, project: hint?.project, nearBoxes: near, partIds: part, items,
-          runTypes: skip ? noClear : local, hasDeletion: [...part].some(id => !changedItems?.get?.(id)), features, limit: LIMIT
+          runTypes: skip ? noClear : local, stackKeys: state.stackKeys, hasDeletion: [...part].some(id => !changedItems?.get?.(id)), features, limit: LIMIT
         });
         // A scope that lacked a measurement here leaves the check incomplete.
         if (state.compiled.measurementIssues.size) return rebuild("rule scope incomplete");
@@ -1073,7 +1097,7 @@ globalThis.WaffleDRCOnline = (() => {
       // (The compile may be one another check already ran, with its own measurement issues: the seed
       // counts none, and the next pass reads them from its own run.)
       initState(doc, defs, rules, rulesSig, deps, {
-        compiled, reader, issues: 0, ...index, violations: local, netWide, netIndex: R().itemNetIndex?.(doc) ?? null,
+        compiled, reader, ...layersOf(doc, defs), issues: 0, ...index, violations: local, netWide, netIndex: R().itemNetIndex?.(doc) ?? null,
         reads: R().outsideReads?.(doc, project) ?? null, at, revision: geometry?.revision, floor, print: outerPrint(doc, project),
         capped: overCap(batchOptions?.summary, doc, Math.min(LIMIT, batchOptions?.limit ?? 2000)), pairs: pairTracks(doc, compiled)
       });
@@ -1094,7 +1118,7 @@ globalThis.WaffleDRCOnline = (() => {
       if (!wantsStore()) return null;
       const C = CERTS(), gone = () => state !== st || st.rulesSig !== sig || JSON.stringify(st.rulesObj) !== sig || (stamp && stamp() !== v0);
       if (!C.supports(st.doc, st.rulesObj, st.project, st.lib)) { st.noCerts = sig; return null; }
-      const it = C.building(st.doc, st.lib, st.rulesObj, {project: st.project});
+      const it = C.building(st.doc, st.lib, st.rulesObj, {project: st.project, features, stackKeys: st.stackKeys});
       let store = null, r;
       for (; !(r = it.next()).done;) { yield; if (gone()) return null; }
       store = r.value; yield;
@@ -1124,6 +1148,8 @@ globalThis.WaffleDRCOnline = (() => {
       violations:() => state?.violations || [], netWide:() => state?.netWide || [], preview, checkNets,
       types, at:() => state?.at, pending:() => (state?.pending || []).reduce((n, p) => n + p.length, 0),
       wantsStore, buildStore, store:() => state?.certs || null,
+      // The board order at journal position seq, for the pour checker's run at it.
+      order:(doc, seq) => state?.doc === doc && seq != null && state.at === seq ? state.order : null,
       // What the engine keeps of the board, for a test to compare with a fresh engine's: each object's extent.
       extents:() => state?.boxes || null};
   }
@@ -1291,9 +1317,10 @@ globalThis.WaffleDRCOnline = (() => {
 
   // The pour checker reads the journal (the undo store, or a worker's mirror) from its own position:
   // other requests can advance the board in between two clearance checks.
-  function pourSteps(session, doc, defs, rules, project, version, journal) {
+  // order: the online engine's board order at this version, when it has it (engine.order).
+  function pourSteps(session, doc, defs, rules, project, version, journal, features = null, order = null) {
     if (!session) return WaffleDRCPours.steps(doc,defs,rules,{project});
-    return session.steps(doc,defs,rules,{project,seq:version?.seq,journal,
+    return session.steps(doc,defs,rules,{project,seq:version?.seq,journal,features,order,
       key:version ? version.floor + "/" + version.library + "/" + outerPrint(doc,project) : null});
   }
   return {create:online,preview:evaluatePreview,previewTentative,PREVIEW_MAX_ITEMS,extent:itemExtent,signature,snapshots,reachOf,pick,pourSteps,get NET_WIDE() { return netWideSet(); },spliceNetWide,dragItems,dragOverlay,toIdSet,isPourFinding,planeState,planeKeeper,boardOrder};

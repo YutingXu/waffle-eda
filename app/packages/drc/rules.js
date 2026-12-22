@@ -1794,11 +1794,8 @@ globalThis.WaffleRules = (() => {
   function extract(doc,defs,options={}){
     const geo={copper:[],tracks:[],vias:[],holes:[],pads:[],testpoints:[],silk:[],unassigned:0,excluded:0,silkText:0,overlay:0,objects:0};
     const physical=options.physical===true, copperOnly=options.copperOnly===true, holesOnly=options.holesOnly===true, noSilk=copperOnly||options.silk===false;
-    const VS=globalThis.WaffleViaStack;let viaKeys=null;
-    function stackLayers(kind){
-      const read=()=>kind==="via"?VS.keysOf(doc,null,defs):boardLayers(doc);
-      return options.stackKeys?(options.stackKeys[kind]??=read()):(viaKeys??=read());
-    }
+    // options.stackKeys: {layers}, the board's copper layers, which the caller keeps (doc may be a part of its board).
+    const VS=globalThis.WaffleViaStack,stackKeys=options.stackKeys??{},stackLayers=()=>stackKeys.layers??=boardLayers(doc,defs);
     const spanName=sp=>sp[0]===sp[1]?layerLabel(sp[0]===0?"Top":sp[0]===127?"Bottom":"Inner "+sp[0]):sp[0]===0&&sp[1]===127?layerLabel("Multi"):layerLabel(sp[0]===0?"Top":"Inner "+sp[0])+"–"+layerLabel(sp[1]===127?"Bottom":"Inner "+sp[1]);
     const stackedPad=i=>i.padStack&&(i.stackMode==="tmb"||i.stackMode==="full");
     function copper(i,parent,slot,padCount){
@@ -1830,7 +1827,7 @@ globalThis.WaffleRules = (() => {
       const fabTP=parent?.padFabTestpoints?.[i.number]??i.fabTestpoint;
       if(!holesOnly&&!copperOnly&&fabTP)geo.testpoints.push({...base,item:fabTP===i.fabTestpoint?i:{...i,fabTestpoint:fabTP}});
       if(i.kind==="via"){
-        const viaStack=i.stackMode&&VS?stackLayers("via"):null;
+        const viaStack=i.stackMode&&VS?stackLayers():null;
         if(!copperOnly&&!parent&&!holesOnly)geo.vias.push({...base,item:i});
         // Via stacks (viastack.js): the ring is checked on the smallest land of the span.
         const land=i.stackMode&&VS?VS.minDiameter(i,viaStack):i.diameter;
@@ -1839,7 +1836,7 @@ globalThis.WaffleRules = (() => {
         if(!net)geo.unassigned++;
         const copperVia=i.drill>0?{...base,bore:i.drill/2}:base;
         if(VS&&(i.stackMode&&i.stackMode!=="simple"||i.backdrill||i.shape&&i.shape!=="round")){
-          for(const layer of stackLayers("via")){
+          for(const layer of stackLayers()){
             const land=VS.padOn(i,layer);if(!(land.diameter>0))continue;
             const idx=copperIndex(layer),g=padCore({w:land.diameter,h:land.diameter,shape:land.shape},center,0);
             if(g)geo.copper.push(feature({...copperVia,span:[idx,idx]},g.core,g.radius));
@@ -1850,7 +1847,7 @@ globalThis.WaffleRules = (() => {
       // The pad's physical drill spans the stack. Each authored land belongs only to its copper layer.
       let lands=named?[i]:[];
       if(named&&stackedPad(i)){
-        const layers=sp[0]===sp[1]?[i.layer]:stackLayers("pad");
+        const layers=sp[0]===sp[1]?[i.layer]:stackLayers();
         lands=layers.map(layer=>{
           return {...WaffleResolvedLand.effective(i,layer),layer};
         });
@@ -2489,7 +2486,7 @@ globalThis.WaffleRules = (() => {
     // Scope coverage (emptyScopes) reads every extracted list, overlay included: it runs on full runs.
     const coverage=!(options.scopes===false||(options.types||netSet)&&options.scopes!==true);
     const silk=coverage||ORDER.some(t=>active(t)&&readsFeature(t,"silk"));
-    const geo=options.geo??extract(extractDoc,defs,{project:options.project,...((options.padSlots||active("sameNetClearance"))&&{padSlots:true}),...(!silk&&{silk:false})});
+    const geo=options.geo??extract(extractDoc,defs,{project:options.project,stackKeys:options.stackKeys,...((options.padSlots||active("sameNetClearance"))&&{padSlots:true}),...(!silk&&{silk:false})});
     // hs-xsignals: Length, Propagation Delay and Matched Lengths/Delays rules scoped to xSignals
     // (InxSignal / InxSignalClass) are checked per xSignal by xsignals.js, not per net.
     // Relative Delay evaluates net- and xSignal-scoped rules together in timing-vision.js so priority claiming holds across both.
@@ -3026,12 +3023,16 @@ globalThis.WaffleRules = (() => {
     return "mm";
   }
   function rememberUnit(u){try{localStorage.setItem("atrium.rules.units",u);}catch{/* storage unavailable */}}
-  function boardLayers(doc){
+  // The board's copper layers, Top to Bottom: its stack's (stored, or derived from its objects, footprints and
+  // pours) and any more its objects are on. index: the layers and footprints of its objects, when a caller keeps
+  // them (drc-online.js layerKeeper), read instead of the objects.
+  function boardLayers(doc,defs,index){
     const s=new Set(["Top","Bottom"]);
     try{
-      for(const n of globalThis.WaffleStackup?.copperLayers?.(doc)||[])if(copperIndex(n)!=null)s.add(n);
+      for(const n of globalThis.WaffleStackup?.copperLayers?.(doc,defs,index)||[])if(copperIndex(n)!=null)s.add(n);
     }catch{/* the stackup module is optional */}
-    for(const i of doc.items){for(const l of [i.layer,i.fromLayer,i.toLayer])if(copperIndex(l)!=null)s.add(l);}
+    if(index){for(const l of index.stackLayers.keys())if(l>0&&l<127)s.add("Inner "+l);}
+    else for(const i of doc.items){for(const l of [i.layer,i.fromLayer,i.toLayer])if(copperIndex(l)!=null)s.add(l);}
     return [...s].sort((a,b)=>copperIndex(a)-copperIndex(b));
   }
 
@@ -3399,7 +3400,34 @@ globalThis.WaffleRules = (() => {
     }
     return {update,touches,digest};
   }
-  const kit=Object.freeze({membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,thermalTargets,EPS});
+  // A thread's copper features of a board, made once for its consumers (the certificate store, the pour
+  // clearance session): extract()'s copper and holes of one item, with {project, planeHoles: true}, kept
+  // while the item is the same object (an edit gives a board mirror a new row) and the board's other inputs
+  // are the same (key(k): a change of k, the journal's versions outside the objects, drops every entry; layers(s):
+  // the board's copper layers as the online engine keeps them, {layers}, which another list replaces, and drops them too).
+  // The features are shared: a consumer reads them and keeps what it derives elsewhere.
+  function featureTable(){
+    let key,stackKeys={};
+    const held=new Map(),NONE=Object.freeze([]);
+    return Object.freeze({
+      key(k){if(k!==key){key=k;held.clear();}},
+      layers(s){if(String(s.layers)!==String(stackKeys.layers))held.clear();stackKeys=s;},
+      of(doc,defs,item,project){
+        const e=held.get(item.id);
+        if(e&&e.row===item)return e;
+        const g=extract(doc,defs,{items:[item],project,planeHoles:true,silk:false,stackKeys});
+        const n={row:item,copper:g.copper.length?g.copper:NONE,holes:g.holes.length?g.holes:NONE};
+        held.set(item.id,n);
+        return n;
+      },
+      // Entries of items the board no longer has (after many deletes).
+      prune(doc){if(held.size<=doc.items.length+1024)return;const ids=new Set(doc.items.map(i=>i.id));for(const id of held.keys())if(!ids.has(id))held.delete(id);},
+      // Every entry, when nothing holds the features.
+      release(){held.clear();},
+      size:()=>held.size
+    });
+  }
+  const kit=Object.freeze({featureTable,membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,thermalTargets,EPS});
   return {kit,defaults,validate,setAside,check,make,placeRule,precedence,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,normalize,effective,drc,shortFindings,unroutedFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,
