@@ -77,11 +77,13 @@ globalThis.WaffleFindingTable = (() => {
   // The table's typed streams, for a postMessage transfer list.
   const buffers = t => [t.shape, t.int, t.num, t.ints, t.nums].map(a => a.buffer);
   // A design rule worker's reply sends its lists of findings as tables (field + "Table"), their streams
-  // transferred: pack(reply, fields) -> the buffers to transfer; unpack(reply) gives the lists back.
-  const TABLED = ["violations", "pours", "list"];
+  // transferred, and transfers the findings' numbers: pack(reply) -> the buffers to transfer; unpack(reply) gives
+  // the lists back.
+  const TABLED = ["violations", "pours", "list"], NUMBERS = ["serials", "pourSerials"];
   function pack(reply) {
     const out = [];
     for (const f of TABLED) if (Array.isArray(reply[f])) { const t = of(reply[f]); reply[f + "Table"] = t; delete reply[f]; out.push(...buffers(t)); }
+    for (const f of NUMBERS) if (reply[f]) out.push(reply[f].buffer);
     return out;
   }
   function unpack(reply) {

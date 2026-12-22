@@ -446,7 +446,57 @@ globalThis.WaffleGeometry = (() => {
     }
     return best;
   }
-  return {...base, simplifyPolyline, polylineLength, polylineDistance, create, createAffine3D, affine3D: createAffine3D()};
+  // ------------------------------------------------------------------ poured copper near a check
+  const flatRingBox = xy => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let k = 0; k + 1 < xy.length; k += 2) { x0 = Math.min(x0, xy[k]); y0 = Math.min(y0, xy[k + 1]); x1 = Math.max(x1, xy[k]); y1 = Math.max(y1, xy[k + 1]); }
+    return [x0, y0, x1, y1];
+  };
+  const unionBox = boxes => {
+    const u = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const b of boxes) { u[0] = Math.min(u[0], b[0]); u[1] = Math.min(u[1], b[1]); u[2] = Math.max(u[2], b[2]); u[3] = Math.max(u[3], b[3]); }
+    return u;
+  };
+  // A stretch of a region's rings: their bounds (box) and each one's (boxes: four numbers a ring), the first one's
+  // first vertex, how many vertices they have, and read(), which gives the rings.
+  function ringPart(read) {
+    const rings = read(), boxes = rings.map(flatRingBox);
+    return {box: unionBox(boxes), boxes: Float64Array.from(boxes.flat()), first: [rings[0][0], rings[0][1]], count: rings.reduce((n, xy) => n + (xy.length >> 1), 0), read};
+  }
+  // The part of each run poured copper is held as (pcb-pours.js, `pours` here). A run never changes and is shared by
+  // every region with the same rings in a row, so a refill leaves only the runs it changed to be read. Its rings are
+  // decoded on each read, and only the pour module's budget keeps them.
+  const RUN_PARTS = new WeakMap();
+  function runPart(pours, run) {
+    let part = RUN_PARTS.get(run);
+    if (!part) {
+      const alone = pours.fromRuns({count: run.n}, [run.id], null, () => run);
+      RUN_PARTS.set(run, part = ringPart(() => { const rings = pours.contours(alone); pours.release([alone], []); return rings; }));
+    }
+    return part;
+  }
+  /**
+   * A poured region for a check near it, which decodes only the copper it reaches: {outline, first, count, box, where}.
+   * outline: the bounds of its outline (the first ring); first: that ring's first vertex; count: its vertices; box: the
+   * bounds of all rings; where(hits, always): the rings, in order, whose bounds hits(x0, y0, x1, y1) holds for (as it
+   * then must for any bounds around those), and the outline in any case with `always`. (A region held as text is one
+   * part, decoded at once.) pours: the pour module (WafflePCBPours).
+   */
+  function pouredCopper(pours, region) {
+    const copper = pours.copperOf(region), read = [];
+    const parts = copper ? pours.copperRuns(copper).map(run => runPart(pours, run)) : [ringPart(() => pours.contours(region))];
+    const where = (hits, always = false) => {
+      const out = [];
+      parts.forEach(({box, boxes: b, read: decode}, j) => {
+        if (!(always && !j) && !hits(...box)) return;
+        for (let k = 0; 4 * k < b.length; k++)
+          if (always && !j && !k || hits(b[4 * k], b[4 * k + 1], b[4 * k + 2], b[4 * k + 3])) out.push((read[j] ??= decode())[k]);
+      });
+      return out;
+    };
+    return {outline: [...parts[0].boxes.subarray(0, 4)], first: parts[0].first, count: parts.reduce((n, p) => n + p.count, 0), box: unionBox(parts.map(p => p.box)), where};
+  }
+  return {...base, simplifyPolyline, polylineLength, polylineDistance, pouredCopper, create, createAffine3D, affine3D: createAffine3D()};
 })();
 
 if (typeof module === "object" && module.exports) module.exports = globalThis.WaffleGeometry;

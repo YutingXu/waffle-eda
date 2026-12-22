@@ -63,4 +63,13 @@ roundTrip([], "empty");
 // A finding's own "__proto__" field (structured clone keeps it as a field).
 roundTrip([JSON.parse('{"type":"width","title":"t","__proto__":{"a":1}}')], "own __proto__ field");
 roundTrip([{type: "width", title: "a ↔ b ↔ c", actual: -0, required: NaN, limit: undefined, at: [1, 2], otherAt: [1, 2, 3], subject: {nets: ["A"]}, warning: true, waived: null}], "odd values");
+// A worker's reply gives its buffers away, the findings' numbers too, and reads the same where it lands.
+{
+  const list = [{type: "width", title: "a"}, {type: "width", title: "b"}], reply = {list, serials: Float64Array.of(4, 9), pours: [], pourSerials: new Float64Array(0), seeded: true};
+  const transfer = T.pack(reply), landed = T.unpack(structuredClone(reply, {transfer}));
+  assert.ok(transfer.every(b => b.detached), "nothing is left in the worker");
+  assert.equal(reply.serials.length, 0, "the numbers are moved, not copied");
+  assert.deepEqual([landed.list, [...landed.serials], landed.pours, landed.pourSerials.length], [list, [4, 9], [], 0]);
+  assert.deepEqual(T.pack({pours: null, pourSerials: null}), [], "a reply without findings gives nothing away");
+}
 console.log("ok - findings read back from their tables equal, with the same Problems rows: " + JSON.stringify(out));
