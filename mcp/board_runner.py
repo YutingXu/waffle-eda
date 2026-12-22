@@ -1264,7 +1264,8 @@ class BoardRunner:
         head = json.dumps(request, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
         parts = (head, body) if companion is None else (head, body, companion)
         response, data = _split(_run_child(command, parts, timeout, task="translation", output=output,
-                                           cancel_event=cancel_event, memory=memory if self.node else None))
+                                           cancel_event=cancel_event, memory=memory if self.node else None,
+                                           guarded=None if self.node else memory))
         if output is None:
             return response, data
         for file in response["files"]:
@@ -1334,8 +1335,19 @@ class TranslationCancelled(ValueError):
     code = "cancelled"
 
 
-def _run_child(command, parts, timeout, task="script", output=None, cancel_event=None, memory=None, env=None):
-    """Run with a hard deadline (and optional RSS limit). Return stdout text, or just its header if files are spooled."""
+def _child_error(text):
+    """The reason a child wrote at the end of an answer it could not finish, or None."""
+    try:
+        reason = json.loads(text[text.rindex('{"error":'):])
+    except ValueError:
+        return None
+    return reason["error"] if set(reason) == {"error"} else None
+
+
+def _run_child(command, parts, timeout, task="script", output=None, cancel_event=None, memory=None, env=None, guarded=None):
+    """Run with a hard deadline (and optional RSS limit). Return stdout text, or just its header if files are spooled.
+
+    `guarded` is the limit a child holds itself to (_memory_guard): its exit status tells of it wherever its answer stopped."""
     process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE if output is None else output, stderr=subprocess.DEVNULL,
                                start_new_session=True, env=env, creationflags=_NO_WINDOW)
 
@@ -1383,19 +1395,23 @@ def _run_child(command, parts, timeout, task="script", output=None, cancel_event
             finished.set()
     if cancel_event is not None and cancel_event.is_set():
         raise TranslationCancelled("Import cancelled before the destination was published.")
-    if oom is not None and oom.is_set():
-        raise ValueError("The %s used more than %d MB of memory and was stopped." % (task, memory >> 20) + _memory_hint(memory))
+    if oom is not None and oom.is_set() or guarded is not None and process.returncode == GUARD_EXIT:
+        limit = memory if guarded is None else guarded
+        raise ValueError("The %s used more than %d MB of memory and was stopped." % (task, limit >> 20) + _memory_hint(limit))
     if output is not None:
         output.seek(0)
         out = output.readline()
     if not out:
         raise ValueError("The %s process stopped unexpectedly (exit status %s)." % (task, process.returncode))
     text = out.decode("utf-8", "surrogatepass")
-    head = json.loads(text.partition("\n")[0])
-    if set(head) == {"error"}:
+    try:
+        head = json.loads(text.partition("\n")[0])
+    except ValueError:  # The first line is sent in pieces too, and the child stopped within it.
+        head = None
+    if head is not None and set(head) == {"error"}:
         raise ValueError(head["error"])
-    if task == "translation" and process.returncode:
-        raise ValueError("The translation process stopped before returning complete results.")
+    if head is None or task == "translation" and process.returncode:
+        raise ValueError(_child_error(text) or "The %s process stopped before returning complete results." % task)
     return text
 
 
@@ -1442,6 +1458,9 @@ def _node_sandbox_flags(node, memory=SCRIPT_MEMORY, allow_child_process=False):
     return flags
 
 
+GUARD_EXIT = 3               # A child's exit status when _memory_guard stopped it.
+
+
 def _memory_guard(limit, task="script", hint=""):
     """Stop this process once its peak resident memory passes `limit` bytes."""
     import resource
@@ -1456,7 +1475,7 @@ def _memory_guard(limit, task="script", hint=""):
             time.sleep(0.05)
             if resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * scale > limit:
                 os.write(1, message)
-                os._exit(3)
+                os._exit(GUARD_EXIT)
     threading.Thread(target=watch, daemon=True).start()
 
 

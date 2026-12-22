@@ -740,6 +740,53 @@ class ScriptSandboxTests(unittest.TestCase):
         self.assertEqual(out[0], str(64 << 20))
         self.assertLess(int(out[1]), 300)
 
+    def test_a_translation_stopped_within_its_first_line_says_why(self):
+        from board_runner import MemoryLimit, _run_child
+
+        def stopped(script, **options):
+            with self.assertRaises(ValueError) as caught:
+                _run_child([sys.executable, "-I", "-c", "import json, os, sys\nsys.path.insert(0, %r)\n" % str(ROOT / "mcp") + script],
+                           (b"{}",), 30, task="translation", **options)
+            return str(caught.exception)
+        piece = "os.write(1, b'{\"report\":{\"rows\":[1,')\n"
+        self.assertEqual(stopped(piece + "os.write(1, json.dumps({'error': 'The \"second\" piece failed.'}).encode()); sys.exit(1)"),
+                         'The "second" piece failed.')
+        incomplete = "The translation process stopped before returning complete results."
+        for rest in ("sys.exit(1)", "os.write(1, b'{\"error\": \"The sec'); sys.exit(1)"):
+            self.assertEqual(stopped(piece + rest), incomplete)
+        # The project's text too, after a whole first line.
+        self.assertEqual(stopped("os.write(1, b'{}\\n{\"documents\":['); os.write(1, b'{\"error\":\"Late.\"}\\n'); sys.exit(1)"), "Late.")
+        # The memory guard's exit status is enough: its own text can be cut or have the rest of a piece after it.
+        for rest in ("from board_runner import _memory_guard\n_memory_guard(1, task='translation')\nimport time; time.sleep(20)",
+                     "os.write(1, b'{\"error\": \"The tr'); os._exit(3)"):
+            self.assertRegex(stopped(piece + rest, guarded=MemoryLimit(64 << 20)),
+                             r"^The translation used more than 64 MB of memory and was stopped\. To allow more, set ATRIUM_MCP_MEMORY_MB")
+
+    def test_import_preview_has_the_size_limit_of_a_save(self):
+        from server import Server
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "Signals.PcbDoc"
+            shutil.copy2(ROOT / "tests/fixtures/altium/signals-ascii/Signals.PcbDoc", path)
+            server = Server(path)
+            self.addCleanup(server.close)
+            automation = server.automation
+            head = {"report": {"translator": "altium", "kinds": [], "modelObjects": []}}
+            limit = path.stat().st_size + 10
+            save = {"paths": [path.name], "mode": "save-as", "destination": "Signals"}
+            with patch.object(automation, "IMPORT_BYTES", limit), patch.object(automation.runner(), "translate") as translate, \
+                    patch.object(automation, "save_import_folder", return_value={"path": "saved"}) as saved:
+                for body in ("x" * (limit + 1), "\u00e9" * (limit // 2 + 1)):
+                    translate.side_effect = lambda *_, **__: (dict(head, folder_provenance={}), body)
+                    for args in ({"paths": [path.name], "mode": "preview"}, save):
+                        with self.assertRaisesRegex(ValueError, "larger than 256 MB"):
+                            automation.tool_import_design(dict(args))
+                saved.assert_not_called()
+                translate.side_effect = lambda *_, **__: (dict(head, folder_provenance={}), "x" * limit)
+                self.assertEqual(automation.tool_import_design({"paths": [path.name], "mode": "preview"})["mode"], "preview")
+            preview = automation.tool_import_design({"paths": [path.name], "mode": "preview"})
+            self.assertIsNone(preview["path"])
+            self.assertTrue(Path(automation.tool_import_design(save)["path"]).exists())
+
     def test_child_processes_are_killed_at_the_deadline(self):
         from board_runner import _run_child
         started = time.monotonic()

@@ -101,4 +101,11 @@ drawn.items = [{kind:"wire", id:"w", points:[[0.00014986, 0.000064], [0.01885, 0
 const sheetValues = M.quantize(witnessed, grid), [imported] = witnessed.documents.find(d => d.kind === "schematic").items;
 assert.notEqual(P.forExport(witnessed, [scope("import", sheetValues, [drawn.id])], "kicad").item(witnessed.documents.find(d => d.kind === "schematic"), imported), imported,
   "an imported wire at 59 ticks does take its tick");
+// A library shape without an id is addressed by the digest of its canonical text, whose keys escape U+2028 as its strings do.
+const shaped = Waffle.project("Shapes"), odd = "a\u2028b";
+shaped.library = [{id:"L", name:"L", footprint:{pads:[], shapes:[{kind:"line", options:{[odd]:{width:1 / 7}}}]}}];
+const [shape] = exactRows(M.quantize(shaped)), {value:nm, residual} = U.length(1 / 7);
+const canonicalShape = WaffleFormat2.canonical({fractions:{[JSON.stringify(["options", odd, "width"])]:[residual, "nm", nm]},
+  geometry:{kind:"line", options:{[odd]:{width:nm}}}});
+assert.equal(shape.property, "/footprint/shapes/" + WaffleFormat2.sha256(new TextEncoder().encode(canonicalShape)) + "/0/options/" + odd + "/width");
 console.log("exact-grid: ok");

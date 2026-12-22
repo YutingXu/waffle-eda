@@ -536,7 +536,7 @@ globalThis.WaffleFormat2Model = (() => {
     const parts = [];
     for (const index of order) {
       const {quantity: {numerator, denominator}, unit, native} = exact[index];
-      parts.push(parts.length ? "," : '{"fractions":{', JSON.stringify(keys[index]), ':[{"denominator":"', denominator, '","numerator":"', numerator, '"},"', unit, '",', native, "]");
+      parts.push(parts.length ? "," : '{"fractions":{', F.canonical(keys[index]), ':[{"denominator":"', denominator, '","numerator":"', numerator, '"},"', unit, '",', native, "]");
     }
     parts.push('},"geometry":', F.canonical(geometry), "}");
     return F.sha256(encodeText(parts.join("")));
