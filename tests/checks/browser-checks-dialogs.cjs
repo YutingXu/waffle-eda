@@ -219,12 +219,14 @@ async function waiving(browser) {
     await confirm.click();
     await list.waitFor({state: "detached"});
     assert.equal((await waivers(page)).length, three, "an outdated confirmation cannot remove waivers");
-    await manage();
-    // An edit refused by the released revision must leave the rows and the refusal in view.
-    await page.evaluate(async () => {
+    // An edit refused by the released revision must leave the rows and the refusal in view. A release keeps the draft's ID.
+    const revision = status => page.evaluate(async status => {
       await WaffleLazy.need("WaffleRevisions");
-      WaffleNavHost.project().revision = {letter: "A", status: "released"};
-    });
+      WaffleNavHost.project().revision = {id: "qa-rev-a", letter: "A", status};
+    }, status);
+    await revision("draft");
+    await manage();
+    await revision("released");
     await removeAll.click();
     await confirm.click();
     assert.match(await list.locator(".ui-dialog-status").textContent(), /read-only/);
