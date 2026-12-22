@@ -43,10 +43,10 @@ if (!isMainThread) {
     for (let u = 1; u <= 4; u++) for (let k = 0; k < 3; k++) quad.symbol.pins.push({number:String(u * 3 + k), name:"P" + k, part:u, x:0, y:k * 2.54, len:2.54, dir:"left", electrical:1});
     q.library.push(quad);
     for (let i = 0; i < 50; i++) for (let u = 1; u <= 4; u++) sheet.items.push({...Waffle.instantiate(q, quad, [u * 20, i * 20]), unit:u, ref:"U" + i});
-    // The worker filters the symbol's 12 pins once for each gate view it builds.
+    // The worker filters the symbol's 12 pins down to a gate's 3 once for each gate view it builds.
     let built = 0;
     const arrays = vm.runInContext("Array.prototype", w), filter = arrays.filter;
-    arrays.filter = function (...a) { if (this.length === 12 && this[0]?.number === "3" && this[11]?.number === "14") built++; return filter.apply(this, a); };
+    arrays.filter = function (...a) { const kept = filter.apply(this, a); if (this.length === 12 && this[0]?.number === "3" && this[11]?.number === "14" && kept.length === 3) built++; return kept; };
     for (const id of [1, 2]) {
       built = 0;
       w.onmessage({data:{id, operation:"translate-export", translator:"kicad", model:q, options:{}}});

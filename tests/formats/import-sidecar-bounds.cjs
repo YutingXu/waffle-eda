@@ -167,6 +167,11 @@ async function main() {
   assert.equal(installed.at(-1).session, "parked");
   assert.ok(parked.refs.some(r=>r.path===again.refs[0].path), "the parked session keeps its own readable import");
   assert.deepEqual(installed.at(-1).lost.map(g => g.exactNote), [S.unreadableGroup(lost).exactNote]);
+  // That save marks the reports loaded, so it tells the record itself when the open-time notice never did, once.
+  const late = [], fresh = {}, save = () => U.sidecarPlan({host:{info:text => late.push(text), fileSession:() => fresh}, prior:[overRef, again.refs[0]], read});
+  await save();
+  await save();
+  assert.equal(late.filter(text => text.includes(overRef.path)).length, 1, "a save before the reports load tells the unreadable record once");
 
   // MCP: an import past the limit says so (notes), counts only the inputs it kept, and later outputs repeat it.
   const mini = Waffle.project("Mini"), board = mini.documents.find(d => d.kind === "pcb");
