@@ -1784,7 +1784,7 @@ globalThis.WaffleFormat2Model = (() => {
     }
     for (const [index, definition] of project.library.entries()) {
       // Where the engine offers it (the MCP host's): what an import leaves behind for its documents and a large library
-      // is not reused in time by JavaScriptCore's own collections: 1,800 definitions peaked 550 MB higher.
+      // is not reused in time by JavaScriptCore's own collections, so a large import would peak far higher.
       if (state.valuesOnly && index % 100 === 0) globalThis.gc?.();
       const path = pathFor("libraries/", definition.name, ".wlib");
       if (seededIds) seededIds.owner = definition.id;
