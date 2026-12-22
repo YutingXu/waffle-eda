@@ -157,7 +157,7 @@ globalThis.WaffleDRCMarkers = (() => {
       for (const id of ch.ids) if (prior.ids.get(id) !== ch.items.get(id)) { valid = false; break; }
       if (valid) { prior.seq = ch.seq; return prior; }
     }
-    const next = {items: doc.items, length: doc.items.length, ids: itemIndex(doc), lists: new WeakMap(), published: new WeakMap(), defs, store, outer, library, seq: ch?.seq};
+    const next = {items: doc.items, length: doc.items.length, ids: itemIndex(doc), lists: new WeakMap(), published: new WeakMap(), found: new WeakMap(), defs, store, outer, library, seq: ch?.seq};
     if (rev != null) boards.set(doc, next);
     return next;
   }
@@ -167,24 +167,29 @@ globalThis.WaffleDRCMarkers = (() => {
       type: v.type, warning: v.warning, waived: v.waived, value: v.delay?.actual ?? v.actual};
   }
   // A new publication is a new list, but the check keeps the finding objects it did not replace
-  // (drc-view.js adopt()). Their rows carry over from the publication before, unless the journal
-  // moved one of their objects since those rows were made. One earlier publication is held for this.
-  const NO_IDS = new Set();
-  function carried(g, doc, publication, wanted) {
-    if (g.recent?.publication !== publication) { g.prior = g.recent; g.recent = {publication, entries: new Map()}; }
-    const prior = g.prior;
-    if (!wanted || !prior?.entries.size) return null;
-    if (prior.carry?.seq === g.seq) return prior.carry.rows;
-    const rows = new Map();
-    for (const e of prior.entries.values()) {
-      if (e.preview === true) continue;
-      const ids = e.seq === g.seq ? NO_IDS : g.store?.recordedChanges(doc, e.seq)?.ids;
-      if (!ids) continue;
-      for (const r of e.rows) if (r && !ids.has(r.id) && !ids.has(r.other) && !e.previewIds?.has(r.id) && !e.previewIds?.has(r.other)) rows.set(r.v, r);
-    }
-    prior.carry = {seq: g.seq, rows};
-    return rows;
+  // (drc-view.js adopt()). Their rows carry over from an earlier publication (g.found: finding ->
+  // {row, seq}, the journal place its row was last known right at), unless the journal moved one of
+  // their objects since. Kept with the findings, so a publication makes only the rows it changed.
+  function carrier(g, doc) {
+    const since = new Map();
+    const moved = seq => { let ids = since.get(seq); if (ids === undefined) since.set(seq, ids = g.store?.recordedChanges(doc, seq)?.ids ?? null); return ids; };
+    return v => {
+      const e = g.found.get(v);
+      if (!e) return null;
+      if (e.seq !== g.seq) {
+        const ids = moved(e.seq);
+        if (!ids || ids.has(e.row.id) || ids.has(e.row.other)) return null;
+        e.seq = g.seq;
+      }
+      return e.row;
+    };
   }
+  // Whether a row still says what its finding does: DRC results can be reordered, replaced, or have
+  // their points edited in place independently of the board. (Read for every finding of a board in
+  // every pass: a point is compared with the row's only where both are there, so no number is boxed.)
+  const samePoint = (p, x, y) => p ? x === p[0] && y === p[1] : x === undefined && y === undefined;
+  const current = (r, v) => r.v === v && r.id === v.id && r.other === v.otherId && samePoint(v.at, r.x, r.y) && samePoint(v.otherAt, r.ox, r.oy) &&
+    r.type === v.type && r.warning === v.warning && r.waived === v.waived && r.value === (v.delay?.actual ?? v.actual);
   // Only live DRC publications carry a snapshot identity. Ad-hoc lists may change entries in place.
   function rowsOf(doc, defs, list, rev, preview, publication = null, pushed = null) {
     if (!list?.length) return null;
@@ -193,30 +198,29 @@ globalThis.WaffleDRCMarkers = (() => {
     const g = geometry(doc, defs, rev), lists = publication ? g.published : g.lists, c = lists.get(list);
     if (publication && c?.publication === publication && c.seq === g.seq && !preview && !c.preview && !pushed?.length) return c;
     const advanced = c && c.seq !== g.seq, changed = advanced ? g.store?.recordedChanges(doc, c.seq) : null;
-    const rows = c && (!advanced || changed?.ids) ? c.rows : [];
+    const rows = c && (!advanced || changed?.ids) ? c.rows : new Array(list.length);
     const previewIds = preview instanceof Set || pushed?.length
       ? new Set([...(preview instanceof Set ? preview : []), ...(pushed || []).map(i => i?.id).filter(Boolean)]) : null;
     const dirty = previewIds || c?.previewIds ? new Set([...(changed?.ids || []), ...(c?.previewIds || []), ...(previewIds || [])]) : changed?.ids;
-    const kept = publication ? carried(g, doc, publication, !c) : null, pushedMap = pushed?.length ? new Map(pushed.filter(i => i?.id).map(i => [i.id, i])) : null;
+    // (a pass without a revision has a board cache of its own, which no later pass reads)
+    const found = publication && rev != null ? g.found : null, carried = found && !c ? carrier(g, doc) : null;
+    const pushedMap = pushed?.length ? new Map(pushed.filter(i => i?.id).map(i => [i.id, i])) : null;
     const ids = pushedMap?.size ? {get: id => pushedMap.get(id) ?? g.ids.get(id)} : g.ids;
     // Each violation still selects its own nearest pad. The transformed footprint
     // is shared only inside this pass, including when a live drag bypasses Undo.
     let partPins;
     for (let k = 0; k < list.length; k++) {
-      const v = list[k], r = kept ? kept.get(v) : rows[k];
+      const v = list[k];
       if (!v || v.type === "unrouted") { rows[k] = null; continue; }
-      // DRC results can be reordered, replaced, or have their points edited in place independently
-      // of the board. Reuse only the actual row at this position with the same shape inputs.
-      if (!r || r.v !== v || r.id !== v.id || r.other !== v.otherId || r.x !== v.at?.[0] || r.y !== v.at?.[1] ||
-          r.ox !== v.otherAt?.[0] || r.oy !== v.otherAt?.[1] || r.type !== v.type || r.warning !== v.warning ||
-          r.waived !== v.waived || r.value !== (v.delay?.actual ?? v.actual) || dirty?.has(v.id) || dirty?.has(v.otherId)) {
-        rows[k] = makeRow(doc, defs, ids, v, partPins ??= new Map());
-      } else if (kept) rows[k] = r;
+      const r = carried ? carried(v) : rows[k];
+      if (r && current(r, v) && !dirty?.has(v.id) && !dirty?.has(v.otherId)) { if (carried) rows[k] = r; continue; }
+      const row = rows[k] = makeRow(doc, defs, ids, v, partPins ??= new Map());
+      // (the row of an object a drag moves stands for this pass alone)
+      if (found && !previewIds?.has(v.id) && !previewIds?.has(v.otherId)) found.set(v, {row, seq: g.seq});
     }
     rows.length = list.length;
     const entry = {rows, seq: g.seq, preview, previewIds, publication};
     lists.set(list, entry);
-    if (publication) g.recent?.entries.set(list, entry);
     return entry;
   }
   const itemGeoSig = i => i.id + ":" + (i.points ? JSON.stringify(i.points) : [i.x, i.y, i.angle, i.w, i.h].join(","));
