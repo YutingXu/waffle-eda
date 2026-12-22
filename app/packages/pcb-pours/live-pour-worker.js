@@ -189,8 +189,10 @@
   // The refill's solve workers. The refill worker prepares and finishes every stale pour; their
   // solves, the long part, go to SOLVERS workers, each solve key homed on one that keeps its solved
   // components between refills (polygon-pour.js stickySolveSource). Without nested workers (or with
-  // too few cores) the pours are solved here one after another.
-  const SOLVERS = 6;
+  // too few cores) the pours are solved here one after another. Each worker adds its heap to the memory
+  // the page shares with its workers. An edit leaves few pours stale, which three solve as soon as six
+  // do; the first refill and a whole-board one gain from more.
+  const SOLVERS = 3;
   // The input shapes whose area sessions the mirror keeps between refills (polygon-pour.js
   // boundSessions). A session holds its pour's prepared shapes and solutions, about 1.2 MiB of heap
   // and buffers per thousand shapes. On the AMC FMC carrier (71,760 objects, 139 pours, 522,000 shapes
