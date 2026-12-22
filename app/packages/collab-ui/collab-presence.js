@@ -766,11 +766,14 @@ globalThis.WaffleCollabPresence = (() => {
       if (R.sameState(session.draft, now) && session.draft.follow === now.follow) return true;
       leaveDraft(session); return false;
     }
-    // Publishes what the project holds and the session does not have yet (onLocal). False when the session is over.
+    // Whether the Undo journal holds something the session does not have. Asked besides the events (commitTimer): a
+    // document read from the folder is in the project before any event tells of it.
+    const unsent = session => G.WaffleUndoStore?.itemEdits?.(session.editProject)?.cursor !== session.editCursor;
+    // Publishes what the project holds and the session does not have yet. False when the session is over.
     function settle() {
       const session = S;
       if (!session?.r || !onDraft(session)) return false;
-      if (commitTimer) commitNow();
+      if (commitTimer || unsent(session)) commitNow();
       return S === session;
     }
     // How a peer's change reaches the project. What the project holds goes to the session first: a patch puts back
@@ -1319,8 +1322,7 @@ globalThis.WaffleCollabPresence = (() => {
         // in contrast, has already emitted replace and detached this listener.
         session.editProject = project; session.editCursor = null;
       }
-      if (!onDraft(session)) return;
-      if (session.editCursor && G.WaffleUndoStore?.itemEdits?.(project)?.cursor === session.editCursor) return;
+      if (!onDraft(session) || session.editCursor && !unsent(session)) return;
       S.objectMotion?.localChange();
       clearTimeout(commitTimer);
       commitTimer = setTimeout(() => { if (S === session) settle(); }, 16);
@@ -1352,11 +1354,14 @@ globalThis.WaffleCollabPresence = (() => {
       const b = session.r.commit(project, {updates: range?.updates, structure: range?.structure, recordUndo, reconcile: locked.size ? reconcile : undefined});
       // A lock rollback may already have advanced the journal inside reconcile.
       rememberCursor(session);
-      if (!b) return;
-      if (b.related?.length) {
-        patchHost(S, b.related);
-      }
-      sendEdits(b); syncHistoryButtons();
+      if (b) { publish(session, b, b.related); syncHistoryButtons(); }
+    }
+    // Sends an edit of this window. touched: what else it changes here. That can bring in another draft, which ends
+    // the session: false, and nothing is sent.
+    function publish(session, b, touched) {
+      if (S === session && touched) patchHost(session, touched);
+      if (S !== session) return false;
+      sendEdits(b); return true;
     }
     // The whole-project comparison at save and before leaving (WaffleCollabCRDT audit): what the
     // journal missed is published and counted in r.stats().repairs. Nothing runs while idle.
@@ -1367,9 +1372,7 @@ globalThis.WaffleCollabPresence = (() => {
       if (!settle() || session.applying || session.editProject !== host.project() || host.drag?.()?.before) return;
       const b = session.r.audit(session.editProject);
       rememberCursor(session);
-      if (!b) return;
-      if (b.related?.length) patchHost(session, b.related);
-      sendEdits(b); syncHistoryButtons();
+      if (b) { publish(session, b, b.related); syncHistoryButtons(); }
     }
     function historyAvailability() {
       if (!S?.r) return null;
@@ -1386,9 +1389,8 @@ globalThis.WaffleCollabPresence = (() => {
       if (!settle()) return true;
       const b = redo ? S.r.redo() : S.r.undo();
       if (!b) { say(redo ? "Nothing of yours to redo" : "Nothing of yours to undo"); return true; }
-      patchHost(S, S.r.touches(b));
+      if (!publish(S, b, S.r.touches(b))) return true;
       host.markUnsaved();
-      sendEdits(b);
       host.info?.(redo ? "Redone (your changes only)" : "Undone (your changes only)");
       return true;
     }
