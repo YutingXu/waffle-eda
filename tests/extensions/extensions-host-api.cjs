@@ -161,14 +161,14 @@ const done=(async()=>{
   // A worker callback can await another host call before sending its operations.
   await X.install(pkg({id:"test.binding",activationEvents:["onCommand:binding.rename"],permissions:["ui:command","write:edits","read:project"]},
     `exports.activate = api => api.commands.register("binding.rename", back => api.transaction("Async rename", async tx => {
-      await api.selection.set([]);
+      await api.selection.get();
       const name = back ? (await api.project.info()).name : "Stale";
-      if (back) await api.selection.set([]);
+      if (back) await api.selection.get();
       tx.setDocument(${JSON.stringify(current)}, {name});
     }));`));
-  const original = project, select = host.select;
+  const original = project, selection = host.selection;
   const other = Waffle.clone(original);
-  host.select = () => { project = project === original ? other : original; };
+  host.selection = () => { project = project === original ? other : original; return []; };
   try {
     assert.equal((await X.execute("binding.rename")).stale, true);
     assert.notEqual(project, original);
@@ -180,7 +180,7 @@ const done=(async()=>{
     assert.notEqual(sheet().name, other.name);
   } finally {
     project = original;
-    host.select = select;
+    host.selection = selection;
     await X.uninstall("test.binding");
   }
   const R1=parts()[0],D1=R1.def;

@@ -1801,6 +1801,11 @@ globalThis.WaffleAPI = (() => {
     }
     // Calls that read a folder project's members on their own, as they need them (a slide reads its source).
     const READS_ON_DEMAND = new Set(["slides.list", "slides.render"]);
+    // A command that outlives its draft still reads, and still has what is its own: its panels, dialogs, status and
+    // menu items, its storage and its files. Every other call changes the design, the view or the selection, or runs a
+    // command that can, and is refused.
+    const OWN = new Set(["commands.register", "ui.showMessage", "ui.setStatus", "ui.clearStatus", "ui.addMenuItem", "ui.addActiveBarButton",
+      "ui.showInputBox", "ui.showQuickPick", "ui.confirm", "ui.decorations.clear", "files.pickText"]);
     // A folder project loads its members and definitions on demand. A call that reads or edits the project
     // (read:project or an edit, and documents.activate) waits until all of them are loaded, as MCP does, so
     // no document, part, net or definition is left out of its answer. Every call returns a Promise already.
@@ -1827,9 +1832,9 @@ globalThis.WaffleAPI = (() => {
       const denied = transaction && commitDenied(transaction, method);
       if (denied) return denied;
       assertAllowed(method);
-      // A script can wait before opening its first transaction. Its own edits
+      // A script can wait before its first edit or view change. Its own edits
       // advance the edit counter, but must stay in the invoking session and draft.
-      if (perm === E && stale) return {applied:0, stale:true};
+      if (stale && [E, U, UC, UD].includes(perm) && !OWN.has(method)) return perm === E ? {applied:0, stale:true} : false;
       const run = () => fn(...(Array.isArray(args) ? args : [args]));
       const reads = perm === R, activate = method === "documents.activate";
       const current = (reads || activate) && capture();

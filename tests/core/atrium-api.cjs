@@ -553,6 +553,62 @@ require("../support/async-suite.cjs")(async()=>{
     const revoked=await revocable.transaction("Move",async tx=>{await null;epoch++;delete perms["write:edits"];tx.move(tracks[5],1,0);});
     assert.deepEqual(revoked,{applied:0,revoked:true,result:undefined});
   }
+  // Whatever a script or an extension does to the design, the view or the selection belongs to the project and draft it
+  // began on. Every call of the API is made before and after another one is opened. After that a call reaches the host,
+  // its panels or a command only for what is the caller's own (OWN).
+  {
+    const OWN=/^(commands\.register|events\.|storage\.|files\.|external\.|assets\.|ui\.(?!locate|decorations\.set))/;
+    // Any other host method the API uses, one added later too, counts as reaching it.
+    const READS=new Set(["project","documentId","documentRefs","folderProject","defs","selection","revision","units","capture","editInProgress","afterWorkspaceGesture"]);
+    const switches={
+      "another draft":s=>{s.project.revision={id:"b",letter:"B",status:"draft"};},
+      "another project":s=>{s.epoch++;},
+      "another draft and back":(s,call)=>{const was=s.project.revision;s.project.revision={id:"b",letter:"B",status:"draft"};call("documents.list");s.project.revision=was;}};
+    const butter=globalThis.WaffleButter;
+    try {
+      for(const [name,leave] of Object.entries(switches))for(const kind of ["extension","script"]) {
+        const reached=[],reach=(name,action)=>(...args)=>{reached.push(name);return action?action(...args):true;};
+        const surface=(name,own={})=>new Proxy(own,{get:(_,key)=>READS.has(key)?own[key]:reach(name+"."+String(key),own[key])});
+        const s={project:A.clone(base),epoch:1};
+        s.project.revision={id:"a",letter:"A",status:"draft"};
+        const {items}=s.project.documents.find(d=>d.id===board.id),track=items.find(i=>i.kind==="track").id,part=items.find(i=>i.kind==="part").id;
+        const own={project:()=>s.project,documentId:()=>board.id,activeProjectId:()=>"slot",projectEpoch:()=>s.epoch,revision:()=>1,selection:()=>[],
+          capture:o=>WaffleProjectSession.capture(own,o),edit:fn=>{fn();return true;}};
+        globalThis.WaffleButter={resolve:()=>({spec:{kind:"edit"}}),run:reach("butter"),list:()=>[]};
+        const core=API.create(surface("host",own),{extension:{id:"x",permissions:Object.fromEntries(API.PERMISSIONS.map(p=>[p,true]))},approve:()=>true,
+          ui:surface("ui"),external:surface("external"),dispatch:reach("dispatch"),subscribe:reach("subscribe"),assets:reach("assets"),
+          ...(kind==="script"?{group:{},trusted:true}:{commandCurrent:WaffleProjectSession.capture(own,{object:false})})});
+        // Arguments that make a call act. An edit is a field nothing has yet, so it can be made again.
+        let edits=0;
+        const set=()=>[{format:"atrium-ai",version:2,project:base.name,ops:[{op:"set",target:"item",document:board.id,id:part,path:["edit"+(++edits)],after:1}]}];
+        const calls={"documents.activate":()=>[board.id],"selection.set":()=>[[]],"ui.locate":()=>[track],"ui.decorations.set":()=>[board.id,[]],
+          "commands.register":()=>["own",{}],"events.subscribe":()=>["selection"],"files.export":()=>["a.txt","text"],
+          "transaction.commit":()=>["Edit",[{op:"move",id:track,dx:1,dy:0}],[track]],"proposals.submit":set,
+          "proposals.propose":()=>[[{target:"item",id:part,path:["value"],value:"v"+(++edits)}]]};
+        const rows=Object.entries(core.handlers).flatMap(([method,[perm]])=>method!=="commands.execute"?[{method,perm,args:calls[method]}]:
+          ["waffle.fit","butter.route","other.command"].map(id=>({method,perm,args:()=>[id,[{}]]})));
+        const made=async({method,args})=>{
+          const from=reached.length;
+          let answer;
+          try{answer=await core.call(method,args?.()??[]);}catch(error){answer=error.message;}
+          return {answer,did:reached.slice(from).filter(to=>to!=="host.info")};
+        };
+        for(const row of rows)row.before=await made(row);
+        leave(s,core.call);
+        const acted=[];
+        for(const row of rows) {
+          const {method,perm,args,before}=row,{answer,did}=await made(row),what=kind+", "+name+": "+method+" "+(args?.()??"");
+          if(OWN.test(method))continue;
+          if(did.length)acted.push(what+" → "+did);
+          if(perm==="edit")assert.deepEqual([answer.applied,answer.stale],[0,true],what);
+          // A call that does nothing on its own draft either shows nothing here.
+          if(args||/^ui/.test(perm))assert.ok(before.did.length,what+" needs arguments that make it act: "+before.answer);
+        }
+        assert.deepEqual(acted,[]);
+        assert.equal(await core.call("ui.confirm",["Sure?"]),true,"it can still ask");
+      }
+    } finally { if(butter)globalThis.WaffleButter=butter;else delete globalThis.WaffleButter; }
+  }
   // A workspace window (the real client): the main window makes each edit, and the design comes back as a new object.
   {
     // The JavaScriptCore shell has no Web Crypto; every host page has.
