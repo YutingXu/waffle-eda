@@ -59,24 +59,33 @@ globalThis.WaffleImportSidecars = (() => {
   const indexPath = (digest, id) => ".waffle/imports/" + digest + "/bindings-" + id + ".json";
   function string(s) {
     check(!/[\ud800-\udfff]/u.test(s), "Invalid Unicode in import binding.");
+    if (!/["\\\u0000-\u001f\u2028\u2029]/.test(s)) return '"' + s + '"';
     return '"' + s.replace(/["\\\u0000-\u001f\u2028\u2029]/gu, c =>
       c === '"' || c === "\\" ? "\\" + c : "\\u" + c.charCodeAt(0).toString(16).padStart(4,"0")) + '"';
   }
   // Sidecars preserve vendor numeric values exactly as the translator represents them. Native
   // geometry has already been projected into the separate nm/nanodegree document records.
   const leading = ["kind","formatVersion","id"];
+  // The text is joined once, whatever its nesting; write.size(v) is its length without building it.
   function canonicalWriter(compare = cachedCompare()) {
-    function write(v) {
-      if (v === null || typeof v === "boolean") return String(v);
-      if (typeof v === "string") return string(v);
-      if (typeof v === "number" && Number.isFinite(v)) return JSON.stringify(v);
-      if (Array.isArray(v)) return "[" + v.map(write).join(",") + "]";
-      check(v && typeof v === "object" && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null),
-        "Unsupported data in retained translator binding.");
-      const keys = Object.keys(v).filter(k=>v[k] !== undefined);
-      return "{" + [...leading.filter(k=>keys.includes(k)), ...keys.filter(k=>!leading.includes(k)).sort(compare)]
-        .map(k=>string(k) + ":" + write(v[k])).join(",") + "}";
+    const rank = k => (leading.indexOf(k) + 4) % 4, order = (a,b) => rank(a) - rank(b) || compare(a,b);
+    function put(emit, v) {
+      if (typeof v === "string") emit(string(v));
+      else if (v === null || typeof v === "boolean" || typeof v === "number" && Number.isFinite(v)) emit(JSON.stringify(v));
+      else if (Array.isArray(v)) {
+        emit("[");
+        for (let i = 0; i < v.length; i++) { if (i) emit(","); put(emit, v[i]); }
+        emit("]");
+      } else {
+        check(v && typeof v === "object" && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null),
+          "Unsupported data in retained translator binding.");
+        let mark = "{";
+        for (const k of Object.keys(v).sort(order)) if (v[k] !== undefined) { emit(mark + string(k) + ":"); put(emit, v[k]); mark = ","; }
+        emit(mark === "{" ? "{}" : "}");
+      }
     }
+    const write = v => { const out = []; put(part => out.push(part), v); return out.join(""); };
+    write.size = v => { let size = 0; put(part => { size += part.length; }, v); return size; };
     return write;
   }
   const canonical = v => canonicalWriter()(v);
@@ -91,18 +100,22 @@ globalThis.WaffleImportSidecars = (() => {
     return decode64(s);
   }
   function smallest(a,b){return JSON.stringify(a).length<=JSON.stringify(b).length?a:b;}
+  let column=new Uint8Array(4096); // The column being encoded, kept so that each trial does not build a list of its bytes.
   function integers(values){
     let best=["a",...values];
     if(values.length<6||!values.every(n=>Number.isSafeInteger(n)&&Math.abs(n)<=MAX_SAFE_STEP))return best;
     function encode(numbers,delta,runs){
-      const bytes=[];
-      function write(n){while(n>=128){bytes.push(n%128+128);n=Math.floor(n/128);}bytes.push(n);}
+      let size=0;
+      function write(n){
+        if(size+10>column.length){const wider=new Uint8Array(column.length*2);wider.set(column);column=wider;}
+        while(n>=128){column[size++]=n%128+128;n=Math.floor(n/128);}column[size++]=n;
+      }
       function signed(n){write(n<0?-2*n-1:2*n);}
       for(let i=0;i<numbers.length;){
         const v=numbers[i++];signed(v);
         if(runs){const start=i;while(i<numbers.length&&numbers[i]===v)i++;write(i-start);}
       }
-      return ["i",values.length,delta+(runs?2:0),to64(Uint8Array.from(bytes))];
+      return ["i",values.length,delta+(runs?2:0),to64(column.subarray(0,size))];
     }
     for(const delta of [0,1]){
       const ns=delta?values.map((v,i)=>i?v-values[i-1]:v):values;
@@ -294,8 +307,8 @@ globalThis.WaffleImportSidecars = (() => {
   }
   // A projection the reader accepts, or the bound it would trip.
   function storedProjection(meta,write,compare){
-    const text=write(meta);
-    if(text.length<8192)return {projection:meta};
+    const plainSize=write.size(meta);
+    if(plainSize<8192)return {projection:meta};
     const {kind,id,names,documents,residuals,...other}=meta;
     const packed={...other};
     if(residuals?.length){
@@ -306,7 +319,7 @@ globalThis.WaffleImportSidecars = (() => {
       else packed.residuals=residuals;
     }
     const result={kind,id,names,documents,table:projectionTable(packed,compare)};
-    if(write(result).length>=text.length)return {projection:meta};
+    if(write.size(result)>=plainSize)return {projection:meta};
     const cells=tableCells(result.table);
     if(cells>MAX_CELLS)return {overflow:cells+" table cells, at most "+MAX_CELLS};
     if(logicalSize(packed)>MAX_INDEX)return {overflow:"more than "+(MAX_INDEX>>20)+" MiB once read"};
@@ -419,7 +432,7 @@ globalThis.WaffleImportSidecars = (() => {
       const inputs=[], sources=[];
       for (const [order, f] of provided.entries()) {
         signal?.throwIfAborted();
-        const {name,path,sha256,bytes,byteLength, ...metadata} = f;
+        const {name,path,sha256,bytes,byteLength,held, ...metadata} = f; // held: the caller hashed the original and stores it.
         const old = e.index?.inputs[order];
         const row = {kind:"input",id:"input-"+String(order).padStart(6,"0"),name,...(path ? {path} : {}),sha256,
           byteLength:bytes != null ? raw(bytes).length : byteLength ?? old?.byteLength,metadata};
@@ -433,7 +446,7 @@ globalThis.WaffleImportSidecars = (() => {
           if (!row.git || portableCopies.has(f)) files.set(logical(row.sha256),data);
           originals.set(logical(row.sha256),data);
           sources.push(logical(row.sha256));
-        } else check(old && old.sha256 === sha256 && old.byteLength === row.byteLength,"Exact translator input unavailable for " + name + ".");
+        } else check(held || old && old.sha256 === sha256 && old.byteLength === row.byteLength,"Exact translator input unavailable for " + name + ".");
       }
       const meta = {kind:"projection",id:"projection",documents:e.documents,names:e.names,report:e.report,provenance,
         ...(e.binding ? {binding:e.binding} : {}), ...(exactRows.length ? {residuals:exactRows} : {}),

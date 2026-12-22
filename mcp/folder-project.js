@@ -218,30 +218,77 @@ globalThis.WaffleMCPFolder = (() => {
     return [head, JSON.stringify(manufacturing ? I.manufacturingProvenance(groups, documentId) : groups)];
   }
 
-  function initial(a, body) {
+  // Write a new project from a translated or template model (body, its JSON), a step per call: what a step leaves is
+  // freed before the next, and the host takes the members in pieces (automation.py save_import_folder). The
+  // originals stay with the host, which sends their digests and stores each at the path the last answer names.
+  const PIECE = 6 << 20;
+  let writing;
+  function initial({report, provenance, sources}, body) {
+    writing = write(JSON.parse(body), report, provenance, sources);
+    return writing.next().value;
+  }
+  function initialNext() {
+    if (!writing) throw Error("Start the new project before taking its next step.");
+    const {value, done} = writing.next();
+    if (done) writing = undefined;
+    return value;
+  }
+  function *write(project, report, provenance, sources) {
     const I = globalThis.WaffleImportSidecars, G = globalThis.WaffleFormat2Models;
-    const {project, report, provenance, sources} = JSON.parse(utf8.decode(bytes(body)));
-    const inputs = sources.map(source => {
-      const reported = (provenance.files || []).find(file => file.name === source.name && (file.path || file.name) === source.path);
-      const data = bytes(source.data), sha256 = F.sha256(data);
-      if (reported?.sha256 && reported.sha256 !== sha256) throw Error("The isolated translator used different bytes for " + source.name + ".");
-      return {...reported, name: source.name, path: source.path, bytes: data, sha256};
+    const inputs = sources.map(({name, path, sha256, byteLength}) => {
+      const reported = (provenance.files || []).find(file => file.name === name && (file.path || file.name) === path);
+      if (reported?.sha256 && reported.sha256 !== sha256) throw Error("The isolated translator used different bytes for " + name + ".");
+      return {...reported, name, path, sha256, byteLength, held: true};
     });
-    const converted = M.fromEditor({model: project, provenance: {...provenance, files: inputs}}, {encodeModel: G.encode});
-    const retained = I.prepareSync([{documents: project.documents.map(d => d.id), names: inputs.map(f => f.name), report,
+    const documents = project.documents.map(d => d.id);
+    const free = () => globalThis.gc?.(); // The system helper and the Node worker expose it.
+    yield [{}];
+    free();
+    const converted = M.fromEditor({model: project, provenance}, {encodeModel: G.encode, owned: true});
+    project = null;
+    yield [{}];
+    free();
+    // Each written file goes to the host and is let go before the import record is packed. Only a project with frozen
+    // revisions needs them all for its version (projectVersion).
+    const written = converted.files.splice(1), revised = M.dependencies(converted.manifest).some(ref => ref.optional);
+    const digests = [];
+    let length = 0, parts = [], pieces = [], held = 0;
+    // An answer: parts [[path, length], ...] and their bytes, one after another. A large member takes several.
+    const flush = () => {
+      const data = new Uint8Array(held);
+      let at = 0;
+      for (const piece of pieces) { data.set(piece, at); at += piece.length; }
+      const answer = [{parts}, base64(data)];
+      parts = []; pieces = []; held = 0;
+      return answer;
+    };
+    const member = function *(path, data) {
+      digests.push({path, sha256: F.sha256(data)});
+      length += data.length;
+      for (let at = 0; at < data.length;) {
+        const piece = data.subarray(at, at + PIECE - held);
+        parts.push([path, piece.length]); pieces.push(piece);
+        at += piece.length; held += piece.length;
+        if (held === PIECE) yield flush();
+      }
+    };
+    for (const [index, {path, file}] of written.entries()) {
+      if (!revised) written[index] = null;
+      yield* member(path, F.serialize(file));
+    }
+    for (const {path, bytes} of [...converted.models.splice(0), ...converted.assets.splice(0)]) yield* member(path, bytes);
+    free();
+    const retained = I.prepareSync([{documents, names: inputs.map(f => f.name), report,
       provenance: {...converted.provenance, files: inputs}, residuals: converted.residuals, binding: {modelDiagnostics: converted.modelDiagnostics}}]);
-    const manifest = F.edit(converted.manifest, {put: retained.refs});
-    const members = new Map(converted.files.slice(1).map(({path, file}) => [path, F.serialize(file)]));
-    for (const {path, bytes} of [...converted.models, ...converted.assets]) members.set(path, bytes);
-    for (const [path, bytes] of retained.files) members.set(path, bytes);
-    const digests = Array.from(members, ([path, data]) => ({path, sha256: F.sha256(data)}));
-    const version = M.projectVersion(manifest, digests, converted.files);
-    const encoder = new TextEncoder();
-    members.set(converted.manifestPath, F.serialize(manifest));
-    members.set(I.IGNORE, encoder.encode(I.ignoreText));
-    const files = Array.from(members, ([path, data]) => ({path, data: base64(data)}));
-    return [{manifest: converted.manifestPath, version, bytes: [...members.values()].reduce((n, data) => n + data.length, 0),
-      retained_inputs: retained.refs.length ? inputs.length : 0, ...(retained.notes.length && {notes: retained.notes})}, JSON.stringify(files)];
+    for (const [path, bytes] of retained.files) yield* member(path, bytes);
+    const originals = new Map((retained.refs.length ? inputs : []).map((file, index) => [I.logical(file.sha256), {file, index}]));
+    for (const [path, {file}] of originals) { digests.push({path, sha256: file.sha256}); length += file.byteLength; }
+    const manifest = F.edit(converted.manifest, {put: retained.refs}), version = M.projectVersion(manifest, digests, revised ? written : undefined);
+    yield* member(converted.manifestPath, F.serialize(manifest));
+    yield* member(I.IGNORE, new TextEncoder().encode(I.ignoreText));
+    yield flush();
+    return [{manifest: converted.manifestPath, version, bytes: length, originals: Array.from(originals, ([path, {index}]) => ({path, index})),
+      retained_inputs: retained.refs.length ? inputs.length : 0, ...(retained.notes.length && {notes: retained.notes})}];
   }
 
   // open_project create: the editor's template, validated, for initial() to write.
@@ -258,7 +305,7 @@ globalThis.WaffleMCPFolder = (() => {
     return [{missing: path}];
   }
   const actions = {start, feed, owner, project, refresh, revision_pack: revisionPack, revision_asset: revisionAsset, version:()=>({source_sha256:opened?.version}),
-    read_rules: readRules, export_provenance: exportProvenance, initial, template};
+    read_rules: readRules, export_provenance: exportProvenance, initial, initial_next:initialNext, template};
   function run(args, body) {
     const action = actions[args.action];
     if (!action) throw Error("Unknown native folder reader operation.");

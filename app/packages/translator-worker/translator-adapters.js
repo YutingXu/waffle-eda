@@ -16,6 +16,7 @@ globalThis.WaffleTranslatorAdapters = (() => {
   // Text the native file cannot hold is repaired here, so the import reports it as a save would.
   // grid: the source's coordinate grid, when every selected design file is on it (an Altium tick): it shortens the block.
   function settle(p, provenance, fidelity, grid) {
+    globalThis.gc?.(); // Where the engine offers it (the MCP host's): a large source's reading leaves more behind than the project holds.
     const F = globalThis.WaffleFormat2, repairedBefore = F.textRepairs(), exactValues = globalThis.WaffleFormat2Model.quantize(p, grid);
     const repaired = F.textRepairs() - repairedBefore;
     if (exactValues) Object.assign(provenance, {exactValues, precision:{version:1, scopeId:"import", documents:p.documents.map(d => d.id), rows:[]}});

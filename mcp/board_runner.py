@@ -523,7 +523,19 @@ MEMORY_MB_MAX = 16384
 
 
 class MemoryLimit(int):
-    """A memory limit in bytes that ATRIUM_MCP_MEMORY_MB sets, so its message says how to raise it."""
+    """A memory limit in bytes that ATRIUM_MCP_MEMORY_MB sets, so its message says how to raise it.
+
+    Calls that pass the same limit are steps of one operation: their growth counts from its first call."""
+    base = None
+
+    @staticmethod
+    def start(memory, now):
+        if not isinstance(memory, MemoryLimit):
+            return now
+        if memory.base is None:
+            memory.base = now
+        return memory.base
+
     def hint(self):
         mb = self >> 20
         return "" if mb >= MEMORY_MB_MAX else (" To allow more, set ATRIUM_MCP_MEMORY_MB (megabytes, now %d, at most %d), for example to %d."
@@ -670,7 +682,7 @@ class JavaScriptCore:
         group = self.lib.JSContextGetGroup(self.context) if (timeout or memory) and self.timer and not self.armed else None
         guard, self.stopped, self.stopped_hint = None, None, ""
         if group:
-            started, base = time.monotonic(), _peak_rss()
+            started, base = time.monotonic(), MemoryLimit.start(memory, _peak_rss())
 
             def should_stop(_ctx, _data):
                 if timeout and time.monotonic() - started > timeout:
@@ -818,7 +830,7 @@ class CliWorker:
             line = json.dumps(request, ensure_ascii=True) + "\n"
             self.process.stdin.write(line.encode("ascii"))
             self.process.stdin.flush()
-            started, base = time.monotonic(), (_resident(self.process.pid) if memory else None)
+            started, base = time.monotonic(), (MemoryLimit.start(memory, _resident(self.process.pid)) if memory else None)
             import select
             while True:
                 wait = 0.25
@@ -1210,7 +1222,7 @@ class BoardRunner:
         request["streamOutput"] = output is not None
         if self.node:
             request["modules"] = [str(path) for name, path in resolve(modules) if name != "headless"]
-            command = [self.node, *_node_sandbox_flags(self.node, memory), str(MODULES["headless"][0]), "--translate"]
+            command = [self.node, "--expose-gc", *_node_sandbox_flags(self.node, memory), str(MODULES["headless"][0]), "--translate"]
         else:
             request.update(modules=modules, timeoutS=timeout, memory=memory, memoryHint=_memory_hint(memory))
             command = [sys.executable, "-I", str(Path(__file__).resolve()), "--translate"]
@@ -1464,6 +1476,11 @@ def _translate_child():
         try:
             header = json.dumps(request, ensure_ascii=True, separators=(",", ":")).encode("ascii")
             parts = (header, stream.read(body_size))
+            if request.get("args", {}).get("direction") == "import":
+                # The files' text is let go before the import runs (headless.js translateInput).
+                context.run((b'{"op":"translate_input"}', parts[1]), "WaffleHeadless", timeout=timeout)
+                parts = (header,)
+                context.collect()
             if companion_size:
                 parts += (stream.read(companion_size),)
             out = context.run(parts, "WaffleHeadless", timeout=timeout)

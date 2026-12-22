@@ -1009,8 +1009,14 @@ globalThis.WaffleHeadless = (() => {
     for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
     return {name, path, bytes};
   }
+  // An import's files, in a call of their own: their text is let go before the import runs.
+  function translateInput(a, body) {
+    S.inputs = JSON.parse(body).map(translationInput);
+    return {};
+  }
   function translatedImport(translator, options, body) {
-    const files = JSON.parse(body).map(translationInput);
+    const files = S.inputs || JSON.parse(body).map(translationInput);
+    S.inputs = null;
     if (options.boundSource) {
       const bound = WaffleTranslators.detect(files[0].name, files[0].bytes);
       if (bound?.group !== "design" || translator != null && translator !== bound.id)
@@ -1018,6 +1024,7 @@ globalThis.WaffleHeadless = (() => {
       translator = bound.id;
     }
     const {model, report, provenance} = WaffleTranslators.import(files, {...options, translator});
+    globalThis.gc?.(); // The answer's text is built over what the import left behind (board_runner.py _translate).
     const source = {files: (provenance.files || []).map(({name, path, sha256, documents, library}) => ({name, path, sha256, documents, library}))};
     const head = {name: model.name, documents: [], library: model.library.length,
       notes: provenance.notes || [], report, provenance: source,
@@ -1932,7 +1939,7 @@ globalThis.WaffleHeadless = (() => {
     route, autoroute, fanout, replicate_layout: replicateLayout, extract_layout_block: extractLayoutBlock, transplant_layout_block: transplantLayoutBlock, command: editorCommand,
     butter_command:butterCommand, butter_result:butterResult, butter_record:butterRecord,
     ...AUTHOR_OPS, notebook_modules:a=>({names:WaffleNotebook.required([project()],{docId:a.document_id,itemId:a.item_id}).map(row=>row.name)}),
-    list_notebook: listNotebook, notebook_widgets: notebookWidgets, translate, translated_file: translatedFile, render, export_pdf: exportPdf, export_drawing: exportDrawing, drawing_edit: drawingEdit, proposal, save_folder: saveFolder, adopt_revision_store: adoptRevisionStore, commit, commit_butter:commitButter, reset, release, export: exportProject, adopt, apply_proposal:applyProposal, check_proposal: checkProposal};
+    list_notebook: listNotebook, notebook_widgets: notebookWidgets, translate, translate_input: translateInput, translated_file: translatedFile, render, export_pdf: exportPdf, export_drawing: exportDrawing, drawing_edit: drawingEdit, proposal, save_folder: saveFolder, adopt_revision_store: adoptRevisionStore, commit, commit_butter:commitButter, reset, release, export: exportProject, adopt, apply_proposal:applyProposal, check_proposal: checkProposal};
 
   const calculationReads=new Map();
   let nextCalculation=0;
@@ -2345,6 +2352,10 @@ if (typeof module !== "undefined" && typeof require === "function" && require.ma
       try {
         const {args} = frames(), request = JSON.parse(args[0]);
         for (const file of request.modules) loadMod(file);
+        if (request.args?.direction === "import") {
+          globalThis.WaffleHeadless(JSON.stringify({op: "translate_input"}), args.pop());
+          globalThis.gc?.();
+        }
         const head = globalThis.WaffleHeadless(...args);
         if (request.streamOutput) {
           const {files} = JSON.parse(head);

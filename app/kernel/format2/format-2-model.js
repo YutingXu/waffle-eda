@@ -696,22 +696,28 @@ globalThis.WaffleFormat2Model = (() => {
     const settingsKind = "documentSettings";
     const settings = {kind: settingsKind, id: settingsId,
       value: V.encode(values, "", [], residual(state, doc.id, doc.id, settingsKind))};
-    const items = [], sheet = sheetSettings(doc), unverified = new Set(G.WafflePourMarker.read(doc.pcbDrawing));
+    const sheet = sheetSettings(doc), unverified = new Set(G.WafflePourMarker.read(doc.pcbDrawing));
     let header = typed(doc.kind, doc.id, sheet ? {sheet} : {});
-    for (const [i,value] of doc.items.entries()) {
-      const item = value.id ? value : {...value,id:recordId()};
-      const rank = validOrder(item.order) ? item.order : order[i];
-      if (tableItem(item)) {
-        header = F.withTable(header,true);
-        const packed = tableFormat().pack(item,null,retainOrders);
-        items.push({...itemRecord(packed.item,doc.id,rank,state),kind:"notebookTable"},...packed.parts);
-      } else {
-        const row = itemRecord(item,doc.id,rank,state);
-        if (row.kind === "polygon" && unverified.has(row.id)) delete row.copperBasis;
-        items.push(row);
+    if (doc.items.some(tableItem)) header = F.withTable(header,true);
+    // An item's record is made as the file takes it, so the document's records are never all held twice.
+    function *records() {
+      yield settings;
+      yield* outside;
+      for (const [i,value] of doc.items.entries()) {
+        const item = value.id ? value : {...value,id:recordId()};
+        const rank = validOrder(item.order) ? item.order : order[i];
+        if (tableItem(item)) {
+          const packed = tableFormat().pack(item,null,retainOrders);
+          yield {...itemRecord(packed.item,doc.id,rank,state),kind:"notebookTable"};
+          yield* packed.parts;
+        } else {
+          const row = itemRecord(item,doc.id,rank,state);
+          if (row.kind === "polygon" && unverified.has(row.id)) delete row.copperBasis;
+          yield row;
+        }
       }
     }
-    return F.create(header,[settings,...outside,...items],readOptions(doc.kind,doc.id));
+    return F.create(header,records(),readOptions(doc.kind,doc.id));
   }
   function document(file, options = {}, display) {
     const {id, kind} = file.header;
@@ -1972,10 +1978,11 @@ globalThis.WaffleFormat2Model = (() => {
     assignRuleIds(project);
     return buildFiles(project, options, state, currentCopper);
   }
+  // options.owned: the model is the caller's to give up, and is written without a copy of it.
   function fromEditor(input, options = {}) {
     const translated = input?.format === "atrium" ? null : input?.model;
     let provenance = input?.provenance ?? options.provenance;
-    let project = clone(translated ?? input);
+    let project = options.owned ? translated ?? input : clone(translated ?? input);
     if (project?.format !== "atrium" || project.version !== 1 || !Array.isArray(project.documents) ||
         !Array.isArray(project.library)) fail("Expected a Waffle editor model.");
     assignMissingIds(project);

@@ -13,6 +13,7 @@ globalThis.WaffleImportReports = {retainedForSession:session => installed.find(i
 require(require("../support/app-source-paths.cjs").appFile("project-archive-ui.js"));
 require("../../mcp/folder-project.js");
 const F = WaffleFormat2, M = WaffleFormat2Model, S = WaffleImportSidecars, Z = WaffleProjectArchive, U = WaffleProjectArchiveUI;
+const {nativeSave} = require("../support/native-save.cjs");
 const H = WaffleMCPFolder, B = WaffleBase64, enc = new TextEncoder(), MAX_CELLS = 4000000;
 
 const original = enc.encode("original source bytes"), sha256 = F.sha256(original);
@@ -193,16 +194,20 @@ async function main() {
 
   // MCP: an import past the limit says so (notes), counts only the inputs it kept, and later outputs repeat it.
   const mini = Waffle.project("Mini"), board = mini.documents.find(d => d.kind === "pcb");
-  const body = provenance => B.encode(enc.encode(JSON.stringify({project:mini, report:{translator:"altium", kinds:[]},
-    provenance:{version:1, ...provenance, files:[{name:"Board.PcbDoc", path:"Board.PcbDoc", sha256}]},
-    sources:[{name:"Board.PcbDoc", path:"Board.PcbDoc", data:B.encode(original)}]})));
-  const [made, json] = H.run({action:"initial"}, body({exactValues:past, precision:{version:1, scopeId:"import", documents:[board.id], rows:[]}}));
+  const write = provenance => {
+    const {head, members} = nativeSave(mini, {translator:"altium", kinds:[]},
+      {version:1, ...provenance, files:[{name:"Board.PcbDoc", path:"Board.PcbDoc", sha256}]}, [{name:"Board.PcbDoc", path:"Board.PcbDoc", bytes:original}]);
+    return [head, members];
+  };
+  const [made, files] = write({exactValues:past, precision:{version:1, scopeId:"import", documents:[board.id], rows:[]}});
   assert.equal(made.retained_inputs, 1);
+  assert.equal(made.bytes, [...files.values()].reduce((n, data) => n + data.length, 0));
   assert.match(made.notes[0], /its 1234567 exact source values are more than a project can keep/);
-  const [none] = H.run({action:"initial"}, body({huge:new Array(MAX_CELLS + 10).fill(7)}));
+  const [none, bare] = write({huge:new Array(MAX_CELLS + 10).fill(7)});
   assert.equal(none.retained_inputs, 0, "no record, no retained input");
+  assert.deepEqual([none.originals, [...bare.keys()].some(path => path.endsWith("/source"))], [[], false], "nor its original");
+  assert.throws(() => H.run({action:"initial_next"}), /Start the new project/);
   // Reopen it with the over-limit record beside its own.
-  const files = new Map(JSON.parse(json).map(f => [f.path, B.decode(f.data)]));
   files.set(made.manifest, F.serialize(F.edit(M.parse(files.get(made.manifest)), {put:[overRef]})));
   files.set(overRef.path, over);
   let step = H.run({action:"start", full:true}, B.encode(files.get(made.manifest)));
