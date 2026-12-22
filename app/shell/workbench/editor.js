@@ -2325,6 +2325,9 @@
     const session=folder(), apply=session&&(action==="eco"||action==="eco-reverse"||action.startsWith("annotate"))?(...args)=>FUI().atomicEdit(session,()=>edit(...args)):edit;
     // The Rules tab checks its original board even when another canvas is active.
     const target=PS.command(navHost,{edit:apply,live,document:action!=="rules"&&action!=="import-rules"});
+    // Showing an item or arming a part follows the person to another tab of the project and draft that asked: the
+    // Library panel outlives a change of document, and select opens the document the item is in.
+    const front=PS.command(navHost,{live:true});
     return {...target,refresh,revision:()=>revision,folderProject:session,
       exportBinaryCopy:WaffleIO.exportBinaryCopy,
       onBinaryCopySaved:saved=>{
@@ -2346,10 +2349,10 @@
       },
       connections:()=>view.boardConnectivity(doc(),defs),
       showUnrouted:()=>showUnrouted,toggleUnrouted:()=>{showUnrouted=!showUnrouted;inspect();draw();navEmit("unrouted");},
-      locate:target.whileCurrent((id,point)=>{choose(id);const at=view.worldToScreen(point);glide(()=>view.pan(canvas.clientWidth/2-at[0],canvas.clientHeight/2-at[1]));canvas.focus();draw();}),
-      select:target.whileCurrent(locateDocumentItem),selection:()=>[...selectedIds],currentProject:()=>project,
-      showCatalogue:target.whileCurrent(k=>{swapFootprint=null;showLibrary(k);}),exportFile:WaffleIO.exportFile,pickFile:WaffleIO.pickFile,
-      units:unit(),documentKind:()=>doc().kind,placeDef:target.whileCurrent((def,k)=>{placeDefinition(def,k,true);}),
+      locate:front.whileCurrent((id,point)=>{choose(id);const at=view.worldToScreen(point);glide(()=>view.pan(canvas.clientWidth/2-at[0],canvas.clientHeight/2-at[1]));canvas.focus();draw();}),
+      select:front.whileCurrent(locateDocumentItem),selection:()=>[...selectedIds],currentProject:()=>project,
+      showCatalogue:front.whileCurrent(k=>{swapFootprint=null;showLibrary(k);}),exportFile:WaffleIO.exportFile,pickFile:WaffleIO.pickFile,
+      units:unit(),documentKind:()=>doc().kind,placeDef:front.whileCurrent((def,k)=>{placeDefinition(def,k,true);}),
       place:target.whileCurrent((items,message)=>beginPaste({kind:"pcb",doc:current,cut:false,origin:[0,0],items,library:[]},message)),
       placePlan:target.whileCurrent(placePlan),fit,pickPoint:target.whileCurrent(pickPoint,NO_POINT)};
   }
