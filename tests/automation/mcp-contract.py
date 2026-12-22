@@ -37,7 +37,10 @@ C6  The declaration agrees with the behaviour.
     id        An ID argument refuses an unknown ID and an ID from another category (document,
               component, item, definition) or of a document kind its description does not
               name. Where the description says "ID or name", the name of every document whose
-              ID it accepts is accepted too.
+              ID it accepts is accepted too. Every tool that takes a name takes it in any letter
+              case: it reaches the document its ID reaches, or is refused as ambiguous where the
+              tool takes a sheet or a board. The fixture's sheet and board share one name, apart
+              from its letter case.
     refuse    A value the declaration forbids (outside a bound or enum, the wrong type, too
               long, too many entries, a missing required or an unknown field, NaN) is refused.
     crash     No call, permitted or forbidden, crashes or leaks an internal error (crash-full:
@@ -334,6 +337,9 @@ class Fixture:
         self.temp = tempfile.TemporaryDirectory(prefix="waffle-mcp-contract-")
         self.dir = Path(self.temp.name)
         self.path = make_sample(self.dir, "Sensor.waffle")
+        # Give the sheet the board's name, with other capitals.
+        self.path.write_text(self.path.read_text(encoding="utf-8").replace("Analog front end", "Sensor Board"), encoding="utf-8")
+        (self.dir / "Analog front end.wsch").rename(self.dir / "Sensor Board.wsch")
         git = ["git", "-C", str(self.dir), "-c", "user.name=Contract", "-c", "user.email=contract@example.invalid", "-c", "commit.gpgsign=false"]
         for step in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "fixture"]):
             subprocess.run(git + step, check=True, capture_output=True)
@@ -379,6 +385,10 @@ class Fixture:
         if not out.ok:
             raise AssertionError("fixture call %s failed: %s" % (name, out))
         return out.result
+
+    def reached(self, out):
+        """The fixture documents a result names."""
+        return {d["id"] for d in self.docs.values() if json.dumps(d["id"]) in json.dumps(out.result)}
 
     def id_kinds(self, decl, key, schema):
         """The kinds of fixture ID an argument's name and description say it takes, or None if it takes none."""
@@ -668,6 +678,7 @@ class Contract:
         self.base = {}  # tool -> (args, outcome) of a working call
         self.checks = {}  # tool -> the unscoped check result
         self.paging = {}  # tool -> the pagination fields its result uses
+        self.any_case = set()  # (tool, argument) whose document name was tried in another letter case
         self.decls = [Decl(fx.server, t["name"], t["description"], t["inputSchema"]) for t in fx.server.tool_list()]
         for c in fx.ok("list_commands", {"detail": "full"})["commands"]:
             self.decls.append(Decl(fx.server, "run_command:" + c["command"], c.get("description", ""), c["schema"], c["command"], c.get("tool")))
@@ -904,12 +915,22 @@ class Contract:
                         self.scope(decl, key, args, out, "a %s ID" % kind, real=True)
                 elif kind not in said:
                     self.judge(decl, "id", (key,), out, args, value, accepted)
-            if re.search(r"\bor (its )?name\b", schema.get("description") or "", re.I):
-                for kind in sorted(took & set(self.fx.names)):
-                    args = dict(base, **{key: wrap(self.fx.names[kind])})
-                    out = self.run(decl, args)
-                    if out.refusal() is not None:
+            for kind in sorted(took & set(self.fx.names)) if not ignored else ():
+                name, by_id = self.fx.names[kind], self.run(decl, dict(base, **{key: wrap(self.fx.ids[kind])}))
+                args = dict(base, **{key: wrap(name)})
+                out = self.run(decl, args)
+                if out.refusal() is not None:
+                    if re.search(r"\bor (its )?name\b", schema.get("description") or "", re.I):
                         self.flag(decl, "C6.id", key, "refuses the name of the %s it accepts by ID; the description says ID or name" % kind, args, out)
+                    continue
+                self.any_case.add((decl.name, key))
+                args = dict(base, **{key: wrap(name.upper())})
+                out = self.run(decl, args)
+                if out.refusal() is None:
+                    if self.fx.reached(out) != self.fx.reached(by_id):
+                        self.flag(decl, "C6.id", key, "the name of the %s in another letter case reaches another document" % kind, args, out)
+                elif not (len(said) > 1 and "Ambiguous document name" in out.refusal()):
+                    self.flag(decl, "C6.id", key, "refuses the name of the %s in another letter case" % kind, args, out)
 
     # ---- C8: checks never pass falsely
     def find_check(self, decl):
@@ -1170,10 +1191,10 @@ class ContractTests(unittest.TestCase):
         cls.fx = Fixture()
         contract = Contract(cls.fx)
         contract.everything()
-        cls.found, cls.decls = dict(contract.found), contract.decls
+        cls.found, cls.decls, cls.any_case = dict(contract.found), contract.decls, contract.any_case
         cls.baseline = read_baseline(BASELINE.read_text(encoding="utf-8")) if BASELINE.exists() else {}
-        print("mcp-contract: %d declarations, %d checks, %d calls (%s tier), %d tool-and-rule violations" % (
-            len(contract.decls), len(contract.checks), cls.fx.calls, "full" if FULL else "default", len(cls.found)), file=sys.stderr)
+        print("mcp-contract: %d declarations, %d checks, %d document arguments by name, %d calls (%s tier), %d tool-and-rule violations" % (
+            len(contract.decls), len(contract.checks), len(contract.any_case), cls.fx.calls, "full" if FULL else "default", len(cls.found)), file=sys.stderr)
         report = option("--report")
         if report:
             Path(report).write_text(json.dumps({"calls": cls.fx.calls, "paging": contract.paging, "checks": sorted(contract.checks),
@@ -1219,6 +1240,7 @@ class ContractTests(unittest.TestCase):
         self.judge_class("C5")
 
     def test_c6_declarations_match_behaviour(self):
+        self.assertTrue(ONLY or len(self.any_case) >= 80, "only %d document arguments were tried by name" % len(self.any_case))
         self.judge_class("C6")
 
     def test_c7_refusals_are_actionable(self):

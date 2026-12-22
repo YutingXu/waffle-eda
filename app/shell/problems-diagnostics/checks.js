@@ -1268,9 +1268,9 @@ globalThis.WaffleChecks = (() => {
   }
   function collect(p, a, env) {
     const defs = new Map((p.library || []).map(d => [d.id, d])), notes = [], diagnostics = [], out = [];
-    const wantDoc = d => !a.documents?.length || a.documents.includes(d.id) || a.documents.includes(d.name);
+    const named = (a.documents || []).map(ref => G.Waffle.findDocument(p, ref)), wantDoc = d => !named.length || named.includes(d);
     // A document that names nothing checkable is refused, never reported as "no problems".
-    const unknown = (a.documents || []).filter(id => !p.documents.some(d => (d.kind === "schematic" || d.kind === "pcb") && (d.id === id || d.name === id)));
+    const unknown = (a.documents || []).filter((_, i) => !["schematic", "pcb"].includes(named[i]?.kind));
     if (unknown.length) throw Error("No schematic sheet or PCB layout is called " + unknown.join(", ") + ". list_documents lists the documents with their IDs and kinds.");
     // So is a check id that names no check: a filter that matches nothing would read as a pass.
     const badChecks = unknownChecks(a.checks);

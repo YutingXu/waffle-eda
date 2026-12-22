@@ -232,13 +232,12 @@ globalThis.WaffleECO = (() => {
   }
   function *contextSteps(project,scope,boardId,opts={}){
     let tick=0;
-    let board=boardId!=null?project.documents.find(d=>d.kind==="pcb"&&d.id===boardId):A.boardSelection(project,{}).board;
+    const board=boardId!=null?A.findDocument(project,boardId,"pcb"):A.boardSelection(project,{}).board;
     const all=project.documents.filter(d=>d.kind==="schematic");
-    if(boardId!=null&&!board)board=project.documents.find(d=>d.kind==="pcb"&&up(d.name)===up(boardId));
     // Sheets by ID or name, like the authoring tools; no scope is the board's stored one. "*" is no stored
     // scope: every sheet no other board's stored scope claims (Waffle.scopeSheets).
     if(scope===undefined)scope=A.boardScope(project,board);
-    else if(scope!=="*")scope=[...new Set((Array.isArray(scope)?scope:[scope]).map(x=>(all.find(d=>d.id===x)||all.find(d=>up(d.name)===up(x))||
+    else if(scope!=="*")scope=[...new Set((Array.isArray(scope)?scope:[scope]).map(x=>(A.findDocument(project,x,"schematic")||
       fail("No schematic sheet is called "+x+". Sheets: "+all.map(d=>d.name).join(", ")+".")).id))];
     if(!board||!all.length)throw Error("Choose a schematic and a board from this project.");
     const inScope=A.scopeSheets(project,scope,board),sheets=all.filter(d=>inScope.has(d.id));

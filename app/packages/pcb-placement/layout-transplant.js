@@ -479,10 +479,7 @@ globalThis.WaffleLayoutTransplant = (() => {
     }
 
     if (o.sheet != null) {
-      const key = String(o.sheet), low = key.toLowerCase();
-      const sheetDoc = (project.documents || []).find(d =>
-        d.kind === "schematic" && (d.id === key || d.name === key || (d.name || "").toLowerCase() === low)
-      );
+      const sheetDoc = A().findDocument(project, o.sheet, "schematic");
       if (!sheetDoc) fail("No schematic sheet named " + o.sheet + " in source project.");
       sourceSheetName = sheetDoc.name;
       const sheetLinks = new Set(), sheetRefs = new Set();
@@ -1859,7 +1856,7 @@ globalThis.WaffleLayoutTransplant = (() => {
     if (o.instantiate_schematic && block.schematic?.items?.length) {
       let sheet;
       if (o.schematic_sheet) {
-        sheet = targetProject.documents.find(d => d.kind === "schematic" && (d.id === o.schematic_sheet || d.name === o.schematic_sheet));
+        sheet = A().findDocument(targetProject, o.schematic_sheet, "schematic");
         if (!sheet) fail("No schematic sheet " + o.schematic_sheet + ".");
       } else {
         const usedNames = new Set(targetProject.documents.map(d => d.name));
