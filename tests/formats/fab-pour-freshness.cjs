@@ -20,6 +20,15 @@ const pcb = p => p.documents.find(d => d.kind === "pcb");
 // The project's clearance rule (the rule book, project-rules.js): every board inherits it.
 const setClearance = (p, gap) => WaffleProjectRules.edit(p, b => { b.list.find(r => r.type === "clearance" && WaffleDesignQueryRecord.isAll(r.scope)).gap = gap; });
 
+// The stamp hashes a number's digits (pcb-pours.js numberDigits) where it hashed the number's text: they are the same.
+{
+  const out = new Uint8Array(32), textOf = x => { const n = WafflePCBPours.numberDigits(x, out); return n && String.fromCharCode(...out.subarray(32 - n)); };
+  for (let i = 0; i < 3000; i++) for (const x of [i, -i, i / 1e6, i * 127 / 50000000, -i * 25.4 / 1000, i * 1e5 + .125, i / 7, i / 1e9, i * 1e8])
+    assert.ok([0, String(x) + ","].includes(textOf(x)), String(x));
+  for (const x of [0, 0.1, -0.05, 25.4, 123456.789, 10, 1000000]) assert.equal(textOf(x), x + ",");
+  for (const x of [1e-7, 1e21, NaN, Infinity, 1 / 3]) assert.equal(textOf(x), 0, x + " keeps its own text");
+}
+
 // A held pool: solves wait for release() (a cancel can land mid-fill), then answer.
 let held = null;
 const pool = {size: 2, available: true, jobs: 0, run(task) {

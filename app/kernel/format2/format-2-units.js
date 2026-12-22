@@ -55,7 +55,40 @@ globalThis.WaffleFormat2Units = (() => {
     if (abs(n) > MAX) throw Error("Quantity is outside the interoperable integer range.");
     return Number(n);
   }
+  // A number of the model in safe integers: an import has millions, and a BigInt is an object. null where they do not
+  // hold it. Fifteen digits name one double each, so the first such decimal that gives the number back is its text.
+  const TENS = Array.from({length: 16}, (_, power) => Number("1e" + power)), DIGITS = {[NM_PER_MM]: 6, [NDEG_PER_DEG]: 9};
+  function quantizeNumber(input, scale, wrap) {
+    const size = Math.abs(input), whole = DIGITS[scale];
+    let value, rest, places; // size in native units: value + rest / 10 ** places
+    for (let power = whole; power < 16; power++) {
+      const n = Math.round(size * TENS[power]);
+      if (n >= 1e15) break;
+      if (n / TENS[power] !== size) continue;
+      places = power - whole;
+      rest = n % TENS[places];
+      value = (n - rest) / TENS[places];
+      break;
+    }
+    if (places === undefined) {
+      if (!(size >= 1e-6 && size < 1e6)) return null;
+      const text = String(size), dot = text.indexOf(".") + 1;
+      places = text.length - dot - whole;
+      if (!dot || places < 1 || places > 15) return null;
+      value = Number(text.slice(0, dot - 1) + text.slice(dot, dot + whole));
+      rest = Number(text.slice(dot + whole));
+    }
+    const d = TENS[places];
+    if (rest > d / 2 || rest === d / 2 && value % 2 === 1) { value++; rest -= d; }
+    let divisor = d;
+    for (let a = Math.abs(rest); a; ) { const next = divisor % a; divisor = a; a = next; }
+    if (input < 0) { value = -value; rest = -rest; }
+    if (wrap) value = (value % 360000000000 + 360000000000) % 360000000000;
+    return {value: value || 0, residual: rest ? {numerator: String(rest / divisor), denominator: String(d / divisor)} : null};
+  }
   function quantize(input, scale, wrap) {
+    const quick = typeof input === "number" && quantizeNumber(input, scale, wrap);
+    if (quick) return quick;
     let [n, d] = fraction(input);
     n *= BigInt(scale);
     let value = n / d;
@@ -90,12 +123,14 @@ globalThis.WaffleFormat2Units = (() => {
   const EXACT_LIMIT = 64 * 1048576, KINDS = {l: "length", a: "angle", c: "clockwise", s: "sweep"};
   const letters = Object.fromEntries(Object.entries(KINDS).map(([letter, kind]) => [kind, letter]));
   const float = new DataView(new ArrayBuffer(16)), axisOf = property => property.endsWith("1") ? 1 : 0;
+  // A path of keys and indexes as a JSON pointer.
+  const pointer = path => path.reduce((text, part) => text + "/" + (typeof part === "number" ? part : part.replace(/~/g, "~0").replace(/\//g, "~1")), "");
   const blockDigest = text => globalThis.WaffleGeometry.fnvDjb2(text).map(lane => lane.toString(16).padStart(8, "0")).join("");
   const tickOf = (k, step, per) => k * step / (per * NM_PER_MM);
   function exactWriter(grid) {
     const step = grid?.numerator ?? 0, per = grid?.denominator ?? 0, names = new Map(), words = new Map(), encoder = new TextEncoder();
     const last = {id: new Uint8Array(0), word: new Uint8Array(0), path: []};
-    let bytes = new Uint8Array(1 << 16), size = 0, count = 0, item = null, next = 0, ticks = [0, 0];
+    let bytes = new Uint8Array(1 << 16), size = 0, count = 0, item = [], next = 0, ticks = [0, 0];
     function room(n) {
       if (size + n <= bytes.length) return;
       const larger = new Uint8Array(Math.max(bytes.length * 2, size + n));
@@ -112,18 +147,26 @@ globalThis.WaffleFormat2Units = (() => {
       last[sort] = data;
     }
     function define(name) {
-      const path = name.split("/"), prior = last.path;
-      let shared = 0;
-      while (shared < path.length && path[shared] === prior[shared]) shared++;
-      put(shared); put(path.length - shared);
-      for (const segment of path.slice(shared)) {
+      const path = last.path;
+      let shared = 0, at = 0; // Only what follows the segments shared with the last path is split.
+      while (shared < path.length && name.startsWith(path[shared], at)) {
+        const end = at + path[shared].length;
+        if (end < name.length && name[end] !== "/") break;
+        shared++; at = end + 1;
+        if (end === name.length) break;
+      }
+      const rest = at > name.length ? [] : name.slice(at).split("/");
+      path.length = shared;
+      put(shared); put(rest.length);
+      for (const segment of rest) {
+        path.push(segment);
         const word = words.get(segment);
         if (word !== undefined) put(3 + 2 * word);
         else if (/^(?:0|[1-9]\d{0,8})$/.test(segment)) put(2 + 2 * Number(segment));
         else if (/^[0-9a-f]{64}$/.test(segment)) { put(1); room(32); for (let i = 0; i < 64; i += 2) bytes[size++] = parseInt(segment.slice(i, i + 2), 16); }
         else { put(0); words.set(segment, words.size); text(segment, "word"); }
       }
-      last.path = path; names.set(name, names.size);
+      names.set(name, names.size);
     }
     function name(value) { const index = names.get(value); if (index === undefined) { put(0); define(value); } else put(index + 1); }
     function number(value, kind, axis) {
@@ -140,18 +183,32 @@ globalThis.WaffleFormat2Units = (() => {
       put(1); put(0); room(8);
       float.setFloat64(0, value, true); bytes.set(new Uint8Array(float.buffer, 0, 8), size); size += 8;
     }
+    // A property's name by its path. An item's names are few and its values are millions, so no text is made for a value.
+    const paths = {};
+    function placeOf(path, kind) {
+      if (typeof path === "string") return {name: letters[kind] + path};
+      let place = paths[kind] ||= {};
+      for (let i = 0; i < path.length; i++) {
+        const parts = place.parts ??= new Map();
+        let next = parts.get(path[i]);
+        if (!next) parts.set(path[i], next = {});
+        place = next;
+      }
+      place.name ??= letters[kind] + pointer(path);
+      return place;
+    }
     put(step); put(per);
     return {
-      add(owner, id, recordKind, property, value, kind) {
-        const key = owner + "\0" + id + "\0" + recordKind;
-        if (key !== item) {
-          if (item !== null) put(0);
-          item = key; next = 0; ticks = [0, 0];
+      // path: the property's keys and indexes, or their JSON pointer for a property that is met once.
+      add(owner, id, recordKind, path, value, kind) {
+        if (id !== item[1] || recordKind !== item[2] || owner !== item[0]) {
+          if (count) put(0);
+          item = [owner, id, recordKind]; next = 0; ticks = [0, 0];
           text(id, "id"); name(owner); name(recordKind);
         }
-        const path = letters[kind] + property, index = names.get(path);
-        if (index === undefined) { put(1); define(path); next = names.size; } else { put(2 + zigzag(index - next)); next = index + 1; }
-        number(value, kind, axisOf(path));
+        const place = placeOf(path, kind), index = place.index ??= names.get(place.name);
+        if (index === undefined) { put(1); define(place.name); next = names.size; } else { put(2 + zigzag(index - next)); next = index + 1; }
+        number(value, kind, axisOf(place.name));
         count++;
       },
       // The block, or undefined without a value.
@@ -266,6 +323,6 @@ globalThis.WaffleFormat2Units = (() => {
     }
     return {count, items, item};
   }
-  return Object.freeze({NM_PER_MM, NDEG_PER_DEG, decimal, isDecimal, length, angle, quantity, mm, degrees,
+  return Object.freeze({NM_PER_MM, NDEG_PER_DEG, pointer, decimal, isDecimal, length, angle, quantity, mm, degrees,
     exactWriter, exactReader, exactCount});
 })();

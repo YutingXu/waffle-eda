@@ -14,9 +14,10 @@ const digest = "0123456789abcdef".repeat(4), numbers = [["/points/0/0", 0.000063
   ["/shapes/" + digest + "/0/points/0/0", 1e-13, "length"], ["/shapes/" + digest + "/1/x", 123456.7890123456, "length"],
   ["/angle", 12.1234567894, "clockwise"], ["/arc/start", 223.86438168412345, "angle"], ["/arc/sweep", -359.99999999999994, "sweep"],
   ["/ä~1/\u{1F600}", 0.0000001, "length"]];
+const pathOf = pointer => pointer.slice(1).split("/").map(part => /^\d+$/.test(part) ? Number(part) : part.replace(/~1/g, "/").replace(/~0/g, "~"));
 const write = (g, items = ["t", "u", "\u{1F600}"]) => {
   const writer = U.exactWriter(g);
-  for (const id of items) for (const [property, value, kind] of numbers) writer.add("b", id, "track", property, value, kind);
+  for (const id of items) for (const [property, value, kind] of numbers) writer.add("b", id, "track", pathOf(property), value, kind);
   return writer.text();
 };
 const block = write(grid), rowsOf = exactRows(block);
@@ -42,6 +43,10 @@ for (let i = 0; i < block.length; i++)
   for (const c of "A0f/") if (block[i] !== c) assert.throws(() => U.exactReader(block.slice(0, i) + c + block.slice(i + 1)), /The exact source values are damaged/);
 assert.throws(() => U.exactReader(block.replace(/^(x1:\d+:)[0-9a-f]{16}:/, "$1")), /damaged/, "a block without its digest is unreadable");
 assert.throws(() => U.exactReader("x1:1:" + "A".repeat(64 * 1048576)), {code:"import-record-limit", message:"exact source values of more than 64 MiB"});
+
+// A number rounds as its text does, which takes the exact route: on a grid, at a tie, past fifteen digits and near zero.
+for (let i = 0; i < 4000; i++) for (const value of [i * 127 / 50000000, -(i + .5) / 1e6, i / 7, i * 254 / 1e10, i / 1e9, i * 25.4 / 1e13])
+  for (const round of [U.length, U.angle, v => U.angle(v, {signed:true})]) assert.deepEqual(round(value), round(String(value)), String(value));
 
 // Exporters: an imported track takes its exact values for Altium, Gerber and KiCad alike.
 const project = Waffle.project("Grid"), board = project.documents.find(d => d.kind === "pcb");
@@ -96,4 +101,11 @@ drawn.items = [{kind:"wire", id:"w", points:[[0.00014986, 0.000064], [0.01885, 0
 const sheetValues = M.quantize(witnessed, grid), [imported] = witnessed.documents.find(d => d.kind === "schematic").items;
 assert.notEqual(P.forExport(witnessed, [scope("import", sheetValues, [drawn.id])], "kicad").item(witnessed.documents.find(d => d.kind === "schematic"), imported), imported,
   "an imported wire at 59 ticks does take its tick");
+// A library shape without an id is addressed by the digest of its canonical text, whose keys escape U+2028 as its strings do.
+const shaped = Waffle.project("Shapes"), odd = "a\u2028b";
+shaped.library = [{id:"L", name:"L", footprint:{pads:[], shapes:[{kind:"line", options:{[odd]:{width:1 / 7}}}]}}];
+const [shape] = exactRows(M.quantize(shaped)), {value:nm, residual} = U.length(1 / 7);
+const canonicalShape = WaffleFormat2.canonical({fractions:{[JSON.stringify(["options", odd, "width"])]:[residual, "nm", nm]},
+  geometry:{kind:"line", options:{[odd]:{width:nm}}}});
+assert.equal(shape.property, "/footprint/shapes/" + WaffleFormat2.sha256(new TextEncoder().encode(canonicalShape)) + "/0/options/" + odd + "/width");
 console.log("exact-grid: ok");

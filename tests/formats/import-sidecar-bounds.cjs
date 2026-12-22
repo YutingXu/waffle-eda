@@ -45,7 +45,7 @@ assert.deepEqual(record(S.prepareSync([restored])).metadata.omitted, {exactValue
 const grid = {unit:"nm", numerator:127, denominator:50};
 // A block of exact values (format-2-units.js exactWriter) stays as it is, and is checked when it is written and when read.
 const writer = WaffleFormat2Units.exactWriter(grid);
-for (let i = 0; i < 1200; i++) writer.add("doc-1", "item-" + i, "track", "/width", 0.00000254 * (i % 40 + 1), "length");
+for (let i = 0; i < 1200; i++) writer.add("doc-1", "item-" + i, "track", ["width"], 0.00000254 * (i % 40 + 1), "length");
 const block = writer.text(), inBlock = exactValues => entry({provenance:{version:1, exactValues, files:[{name:"Board.PcbDoc", bytes:original, sha256}]}});
 const kept1200 = S.prepareSync([inBlock(block)]), held = record(kept1200);
 assert.deepEqual(kept1200.notes, []);

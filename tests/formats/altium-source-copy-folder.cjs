@@ -16,7 +16,7 @@ function received(result) {
 // A block with one of the board's own values changed: the import's first, one tick on.
 function otherValue(text) {
   const [row]=exactRows(text), writer=WaffleFormat2Units.exactWriter();
-  writer.add(row.owner,row.id,row.recordKind,row.property,row.nativeValue/1e6+.00000254,"length");
+  writer.add(row.owner,row.id,row.recordKind,row.property.slice(1).split("/"),row.nativeValue/1e6+.00000254,"length");
   return writer.text();
 }
 async function main(){

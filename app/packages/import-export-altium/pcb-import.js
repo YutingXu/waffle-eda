@@ -140,16 +140,16 @@ globalThis.WafflePCB = (() => {
     const found=WaffleAltiumRecords.frame(bytes,cursor.i,4,["Truncated PCB record header","Truncated PCB record payload"]);
     cursor.i=found.end;return found.payload;
   }
-  function records(bytes) {
-    if(!bytes)return [];
-    const c={i:0}, result=[];
-    while(c.i<bytes.length){
+  // The property records of a stream, one at a time. A damaged stream throws before its first record.
+  function* eachRecord(bytes) {
+    if(!bytes)return;
+    for(const c={i:0};c.i<bytes.length;)block(bytes,c);
+    for(const c={i:0};c.i<bytes.length;){
       const b=block(bytes,c);
-      if(!b.length)continue;
-      result.push(WaffleAltiumRecords.propertyRecord(b,true,true));
+      if(b.length)yield WaffleAltiumRecords.propertyRecord(b,true,true);
     }
-    return result;
   }
+  const records=bytes=>Array.from(eachRecord(bytes));
   // DrillManager/Data stores a property row, followed by two counted lists of
   // Pads and Vias record indices. Either list can be populated for one symbol.
   function drillManager(bytes) {
@@ -1783,10 +1783,10 @@ globalThis.WafflePCB = (() => {
     if(textPlacement && textPlacement!==1)textPlacement=2;
     const isLib=/\.pcblib$/i.test(name),doc=A.sheet("pcb",name.replace(/\.[^.]+$/,""));
     // Stable ids (altium-ids.js): UNIQUEIDs and primitive GUIDs, else content; libraries keep fresh ids.
-    const I=!isLib&&globalThis.WaffleAltiumIds,ids=I?I.scope(name):null,guids=I&&streams?I.primitiveGuids(streams.get("primitiveguids/data")):new Map(),padIds=I&&streams?I.padIds(streams.get("uniqueidprimitiveinformation/data")):new Map();
+    const I=!isLib&&globalThis.WaffleAltiumIds,ids=I?I.scope(name):null,guids=I&&streams?I.primitiveGuids(streams.get("primitiveguids/data")):null,padIds=I&&streams?I.padIds(streams.get("uniqueidprimitiveinformation/data")):new Map();
     if(ids)doc.id=ids.doc();
     const stableId=(obj,src,uid)=>{
-      const [section,index]=String(src||"").replace(/6?\/data#/,"#").split("#"),g=src&&guids.get(section+"#"+index);
+      const [section,index]=String(src||"").replace(/6?\/data#/,"#").split("#"),g=src&&guids?.get(section,index);
       return g?ids.durable("primitive",g):section==="pads"&&padIds.has(+index)?ids.durable("pad",padIds.get(+index)):uid?ids.durable(obj.kind,uid):ids.content(obj.kind,obj);
     };
     doc.sourceName=name;
@@ -1859,7 +1859,7 @@ globalThis.WafflePCB = (() => {
         }catch{heightError=true;report("Components with an unreadable height");}
       }
       if(ids){
-        const g=guids.get("components#"+i);
+        const g=guids?.get("components",i);
         part.item.id=p.UNIQUEID?ids.durable("component",p.UNIQUEID):g?ids.durable("primitive",g):ids.content("part",{...part.item,def:part.def.name});
         part.item.def=part.def.id=ids.def("footprint\u0000"+part.def.name+"\u0000"+part.item.id);
         const sourceId=globalThis.WaffleAltiumIds.sourceLink(p.SOURCEUNIQUEID);
@@ -2144,9 +2144,9 @@ globalThis.WafflePCB = (() => {
       if(drillDrawing && board.DRILLSYMBOLASENUM==="0"){
         try{drillMap=drillManager(get("drillmanager"));}catch{ /* Unknown framing keeps the native drill drawing. */ }
       }
-      const placed=records(get("components")).map((p,i)=>component(p,i,dataPath("components")+"#"+i));
+      const placed=Array.from(eachRecord(get("components")),(p,i)=>component(p,i,dataPath("components")+"#"+i));
       if(!isLib&&get("primitiveparameters")?.length){
-        try{componentParameters(records(get("primitiveparameters")),placed,report);}
+        try{componentParameters(eachRecord(get("primitiveparameters")),placed,report);}
         catch(error){notes.push("Component parameters unavailable. "+error.message);}
       }
       // Polygons6: each copper pour becomes a Waffle polygon pour (outline,
@@ -2195,7 +2195,7 @@ globalThis.WafflePCB = (() => {
       // Tracks6/Arcs6. Zero opens the exact copper stroke. None leaves it covered.
       const traceMasks={tracks:new Map(),arcs:new Map()};
       try{
-        for(const p of records(get("extendedprimitiveinformation"))){
+        for(const p of eachRecord(get("extendedprimitiveinformation"))){
           const key=/^track$/i.test(p.PRIMITIVEOBJECTID)?"tracks":/^arc$/i.test(p.PRIMITIVEOBJECTID)?"arcs":null;
           if(!key || !/^mask$/i.test(p.TYPE) || !/^\d+$/.test(p.PRIMITIVEINDEX))continue;
           const fields=manualMaskFields(p);
@@ -2480,7 +2480,7 @@ globalThis.WafflePCB = (() => {
     return {documents:isLib?[]:[doc],library,notes,...(ruleRefs ? {ruleRefs} : {}),...(libraryRules ? {libraryRules} : {})};
   }
   function netNames(streams){
-    return records(streams.get("nets6/data")||streams.get("nets/data")).map((p,i)=>p.NAME||"Net "+i);
+    return Array.from(eachRecord(streams.get("nets6/data")||streams.get("nets/data")),(p,i)=>p.NAME||"Net "+i);
   }
   // The Regions6 and ShapeBasedRegions6 records that hold one region, paired as read() pairs them:
   // [{flat, shape}] of record indexes (either may be missing). Null when either stream is damaged.

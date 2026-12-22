@@ -17,10 +17,11 @@
 (() => {
   const g = globalThis;
   if (typeof g.TextEncoder !== "function") {
+    const scratch = new Uint8Array(3 << 14); // For every short text, as an import encodes hundreds of thousands.
     g.TextEncoder = class TextEncoder {
       get encoding() { return "utf-8"; }
       encode(input = "") {
-        const s = String(input), out = new Uint8Array(s.length * 3);
+        const s = String(input), out = s.length * 3 <= scratch.length ? scratch : new Uint8Array(s.length * 3);
         let n = 0;
         for (let i = 0; i < s.length; i++) {
           let c = s.charCodeAt(i);
@@ -46,6 +47,7 @@
       "ascii":"windows-1252", "us-ascii":"windows-1252", "cp1252":"windows-1252"};
     const bytesOf = v => v instanceof ArrayBuffer ? new Uint8Array(v) :
       ArrayBuffer.isView(v) ? new Uint8Array(v.buffer, v.byteOffset, v.byteLength) : new Uint8Array(0);
+    const units = new Uint16Array(8192); // One for every decode: an import decodes hundreds of thousands of short records.
     g.TextDecoder = class TextDecoder {
       constructor(label = "utf-8", options = {}) {
         const e = LABELS[String(label).trim().toLowerCase()];
@@ -55,7 +57,7 @@
       decode(input) {
         // One reused code-unit buffer. A new array per chunk left JavaScriptCore holding several
         // bytes of garbage per decoded byte: a 95 MB import payload peaked 600 MB higher.
-        const b = bytesOf(input), n = b.length, parts = [], units = new Uint16Array(8192);
+        const b = bytesOf(input), n = b.length, parts = [];
         let k = 0, i = 0;
         const flush = () => { parts.push(String.fromCharCode.apply(null, units.subarray(0, k))); k = 0; };
         const push = c => {
@@ -1007,9 +1009,11 @@ globalThis.WaffleHeadless = (() => {
     for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
     return {name, path, bytes};
   }
-  // An import's files, in a call of their own: their text is let go before the import runs.
-  function translateInput(a, body) {
-    S.inputs = JSON.parse(body).map(translationInput);
+  // An import's files, in a call of their own: their text is let go before the import runs. A host in the
+  // scripts' own process (board_runner.py _read_inputs) gives each file's bytes instead, one file a call.
+  function translateInput({file} = {}, body) {
+    if (file) (S.inputs ||= []).push({...file, bytes: body});
+    else S.inputs = JSON.parse(body).map(translationInput);
     return {};
   }
   function translatedImport(translator, options, body, inPieces) {
@@ -1021,7 +1025,7 @@ globalThis.WaffleHeadless = (() => {
         fail("Select the importer for the bound EDA source. An alternate writer belongs in target_format.");
       translator = bound.id;
     }
-    const {model, report, provenance} = WaffleTranslators.import(files, {...options, translator});
+    const {model, report, provenance} = WaffleTranslators.import(files, {...options, translator, release: true});
     globalThis.gc?.(); // The answer's text is built over what the import left behind (board_runner.py _translate).
     const source = {files: (provenance.files || []).map(({name, path, sha256, documents, library}) => ({name, path, sha256, documents, library}))};
     const head = {name: model.name, documents: [], library: model.library.length,
@@ -1035,7 +1039,11 @@ globalThis.WaffleHeadless = (() => {
       symbol_only: pairing.symbolOnly, footprint_only: pairing.footprintOnly,
       ambiguous: pairing.ambiguous.length, unmatched: pairing.unmatched.length, pin_pad_mismatches: pairing.mismatches.length};
     if (provenance.sourceRules?.length) head.source_rules = provenance.sourceRules;
-    if (!model.documents.length && !model.library.length) return [head, ""];
+    if (!model.documents.length && !model.library.length) {
+      if (!inPieces) return [head, ""];
+      S.saved = importPieces(head);
+      return [{}, ""];
+    }
     const p = model;
     const placeholder = globalThis.WaffleImportLink?.placeholder || Waffle.sheet;
     if (!p.documents.some(d => d.kind === "schematic")) p.documents.unshift(placeholder("schematic", "Schematic"));
@@ -1047,38 +1055,45 @@ globalThis.WaffleHeadless = (() => {
       items: d.items.length, parts: count(d, "part"),
       ...(d.kind === "pcb" ? {tracks: count(d, "track"), vias: count(d, "via"), pours: count(d, "polygon")} : {wires: count(d, "wire")})}));
     Waffle.validate(p);
-    let size = 1;
-    for (const piece of jsonPieces(p, ["documents", "items"])) size += piece.length;
-    if (size > 256 * 1024 * 1024) fail("The imported project is larger than 256 MB.");
-    if (!inPieces) return [head, JSON.stringify(p) + "\n"];
-    S.saved = jsonPieces(p, ["documents", "items"]);
-    return [head, ""];
+    if (inPieces) {
+      S.saved = importPieces(head, p);
+      return [{}, ""];
+    }
+    const text = JSON.stringify(p) + "\n";
+    if (text.length > IMPORT_TEXT) fail("The imported project is larger than 256 MB.");
+    return [head, text];
   }
-  // JSON.stringify(value) in pieces, cut between the entries of the named list and of the list inside each. Pieces of
-  // about 64 K characters stay short-lived objects for the collector; larger ones would pile up until a full collection.
-  function *jsonPieces(value, [list, ...inner]) {
-    let text = "{", first = true;
-    for (const [key, part] of Object.entries(value)) {
-      const split = key === list && Array.isArray(part), plain = split ? "" : JSON.stringify(part);
+  const IMPORT_TEXT = 256 * 1024 * 1024;
+  // The project's text ends once it is past the limit: the host refuses it (automation.py, foreign_design.py IMPORT_BYTES).
+  function *importPieces(head, p) {
+    yield* jsonPieces(head, 4);
+    yield "\n";
+    let size = 0;
+    if (p) for (const piece of jsonPieces(p, 5)) {
+      yield piece;
+      if ((size += piece.length) > IMPORT_TEXT) return;
+    }
+  }
+  // The JSON text of plain data in pieces of about 64 K characters; a value `depth` levels down is one text.
+  function *jsonPieces(value, depth) {
+    const list = Array.isArray(value);
+    let text = list ? "[" : "{", first = true;
+    for (const key of list ? value.keys() : Object.keys(value)) {
+      const part = value[key], open = depth > 1 && part !== null && typeof part === "object";
+      const plain = open ? "" : JSON.stringify(part) ?? (list ? "null" : undefined);
       if (plain === undefined) continue;
-      text += (first ? "" : ",") + JSON.stringify(key) + ":" + (split ? "[" : plain);
+      text += (first ? "" : ",") + (list ? "" : JSON.stringify(key) + ":") + plain;
       first = false;
-      if (!split) continue;
-      for (const [i, entry] of part.entries()) {
-        if (i) text += ",";
-        if (inner.length && entry && typeof entry === "object") {
-          yield text;
-          text = "";
-          yield* jsonPieces(entry, inner);
-        } else text += JSON.stringify(entry) ?? "null";
+      if (open) for (const piece of jsonPieces(part, depth - 1)) {
+        text += piece;
         if (text.length > 1 << 16) { yield text; text = ""; }
       }
-      text += "]";
+      if (text.length > 1 << 16) { yield text; text = ""; }
     }
-    yield text + "}";
+    yield text + (list ? "]" : "}");
   }
-  // The next piece of the project's text for a host that asked for pieces (args.inPieces), empty after the last. The
-  // whole text is never held here.
+  // The next piece of an import's answer for a host that asked for pieces (args.inPieces): its head's line, then the
+  // project's text; empty after the last. The whole text is never held here.
   function translatedText() {
     const {value, done} = S.saved?.next() || {done: true};
     if (done) S.saved = null;
@@ -2401,8 +2416,8 @@ if (typeof module !== "undefined" && typeof require === "function" && require.ma
             send([length, bytes]);
           }
         } else {
-          send(head);
-          if (request.args?.inPieces) for (;;) {
+          if (!request.args?.inPieces) send(head);
+          else for (;;) {
             const piece = globalThis.WaffleHeadless('{"op":"translated_text"}');
             if (piece.length === 3) break; // "{}" and its line end, then the piece.
             send(piece.slice(3));

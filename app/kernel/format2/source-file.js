@@ -106,8 +106,11 @@ globalThis.WaffleSourceFile = (() => {
     const normalize=path=>String(path).replace(/^\/+/,"").toLowerCase();
     function entry(path){const e=streams.get(normalize(path));if(!e)throw Error("Missing compound file stream: "+path);return e;}
     function dataOffset(id,mini,root){return mini?offset(root[Math.floor(id*small/size)])+(id*small)%size:offset(id);}
-    function read(path){
-      const e=entry(path), result=new Uint8Array(e.length), unit=e.mini?small:size;
+    // inPlace: a stream stored in one run is returned as a view of the file, for a caller that writes to neither.
+    function read(path,inPlace=false){
+      const e=entry(path);
+      if(inPlace&&!e.mini&&e.length&&e.ids.every((id,i)=>id===e.ids[0]+i))return bytes.subarray(offset(e.ids[0]),offset(e.ids[0])+e.length);
+      const result=new Uint8Array(e.length), unit=e.mini?small:size;
       for(let i=0;i<e.ids.length;i++){
         const at=dataOffset(e.ids[i],e.mini,rootChain),n=Math.min(unit,e.length-i*unit);
         result.set(bytes.subarray(at,at+n),i*unit);
@@ -183,6 +186,7 @@ globalThis.WaffleSourceFile = (() => {
   // Read large embedded streams into byte storage, preserving the importer's
   // directory order. Some readable Altium files omit final sector padding
   // and need the legacy decoder. Resource errors must not trigger a second read.
+  // lazyModels: the importer's read, which only reads: streams are views of the input where they can be.
   function readStreams(input, {lazyModels = false} = {}) {
     let source;
     try { source = open(input); }
@@ -192,10 +196,10 @@ globalThis.WaffleSourceFile = (() => {
     }
     /** @type {AltiumStreams} */
     const result = new Map();
-    if (lazyModels) result.modelStream = (path, cap) => source.has(path) && source.size(path) <= cap ? source.read(path) : null;
+    if (lazyModels) result.modelStream = (path, cap) => source.has(path) && source.size(path) <= cap ? source.read(path, true) : null;
     for (const path of source.paths({directoryOrder: true})) {
       if (lazyModels && /^(?:library\/)?models\/\d+$/i.test(path)) continue;
-      const content = source.read(path);
+      const content = source.read(path, lazyModels);
       if (content.length) result.set(path.toLowerCase(), content);
     }
     return result;

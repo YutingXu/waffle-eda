@@ -77,15 +77,22 @@ globalThis.WaffleFormat2 = (() => {
   }
   const keyRank = key => key === "kind" ? 0 : key === "formatVersion" ? 1 : key === "id" ? 2 : 3;
   function keyOrder(a, b) { return keyRank(a) - keyRank(b) || compare(a, b); }
+  // An object's keys in their written order. Most records have them in it already, and a sort makes copies.
+  function writtenKeys(value) {
+    const keys = Object.keys(value);
+    for (let i = 1; i < keys.length; i++) if (keyOrder(keys[i - 1], keys[i]) > 0) return keys.sort(keyOrder);
+    return keys;
+  }
   // Text can reach a save with half of a surrogate pair: an importer that decodes damaged UTF-16, a cut by
   // code unit, or a client's JSON escape. UTF-8 cannot hold it, so it is written as U+FFFD rather than
   // refusing the whole save; textRepairs() counts the replacements for the save report.
   let repairs = 0;
   const textRepairs = () => repairs;
   const textRepairNote = n => n + (n === 1 ? " character was" : " characters were") + " half of a Unicode pair and saved as \ufffd.";
+  const repaired = value => /[\ud800-\udfff]/u.test(value) ? value.replace(/[\ud800-\udfff]/gu, () => { repairs++; return "\ufffd"; }) : value;
   function quote(value) {
     if (!/["\\\u0000-\u001f\u2028\u2029\ud800-\udfff]/u.test(value)) return '"' + value + '"';
-    if (/[\ud800-\udfff]/u.test(value)) value = value.replace(/[\ud800-\udfff]/gu, () => { repairs++; return "\ufffd"; });
+    value = repaired(value);
     if (!/["\\\u0000-\u001f\u2028\u2029]/.test(value)) return '"' + value + '"';
     return '"' + value.replace(/["\\\u0000-\u001f\u2028\u2029]/g, ch => {
       if (ch === '"' || ch === "\\") return "\\" + ch;
@@ -93,25 +100,40 @@ globalThis.WaffleFormat2 = (() => {
     }) + '"';
   }
   function canonical(value, depth = 0) {
+    const parts = [];
+    write(value, depth, parts);
+    return parts.join("");
+  }
+  // One list for the whole text: joined or appended at each level, nested text is copied or held again at every depth.
+  function write(value, depth, parts) {
     if (depth > 512) invalid("A format record is nested too deeply.");
-    if (value === null) return "null";
+    if (value === null) { parts.push("null"); return; }
     switch (typeof value) {
-      case "string": return quote(value);
-      case "boolean": return value ? "true" : "false";
+      case "string": parts.push(quote(value)); return;
+      case "boolean": parts.push(value ? "true" : "false"); return;
       case "number":
         if (!Number.isSafeInteger(value)) invalid("Native JSON numbers must be safe integers.");
-        return String(value);
+        parts.push(value || 0);
+        return;
       case "object":
-        // Appended, not joined at each level: a join copies the nested text again at every depth.
         if (Array.isArray(value)) {
-          let text = "[";
-          for (let i = 0; i < value.length; i++) text += (i ? "," : "") + canonical(value[i], depth + 1);
-          return text + "]";
+          parts.push("[");
+          for (let i = 0; i < value.length; i++) {
+            if (i) parts.push(",");
+            write(value[i], depth + 1, parts);
+          }
+          parts.push("]");
+          return;
         }
         if (object(value)) {
-          let text = "";
-          for (const key of Object.keys(value).sort(keyOrder)) text += (text ? "," : "{") + quote(key) + ":" + canonical(value[key], depth + 1);
-          return text ? text + "}" : "{}";
+          let next = "{";
+          for (const key of writtenKeys(value)) {
+            parts.push(next, quote(key), ":");
+            write(value[key], depth + 1, parts);
+            next = ",";
+          }
+          parts.push(next === "{" ? "{}" : "}");
+          return;
         }
     }
     invalid("A native value must be JSON.");
@@ -221,6 +243,32 @@ globalThis.WaffleFormat2 = (() => {
     recordIdentity(record);
     const line = canonical(record) + "\n";
     return row(JSON.parse(line), line);
+  }
+  // A record as a reader of its file has it: JSON.parse(canonical(record)), without the text. An array that is the same
+  // written as it is given is not copied.
+  function written(record) { recordIdentity(record); return asWritten(record, 0); }
+  function asWritten(value, depth) {
+    if (depth > 512) invalid("A format record is nested too deeply.");
+    if (typeof value === "string") return repaired(value);
+    if (typeof value === "number" && Number.isSafeInteger(value)) return value || 0;
+    if (value === null || typeof value === "boolean") return value;
+    if (Array.isArray(value)) {
+      let copy = value;
+      for (let i = 0; i < value.length; i++) {
+        const part = asWritten(value[i], depth + 1);
+        if (copy === value && !Object.is(part, value[i])) copy = value.slice(0, i);
+        if (copy !== value) copy[i] = part;
+      }
+      return copy;
+    }
+    if (!object(value)) { canonical(value, depth); invalid("A native value must be JSON."); } // canonical names what is wrong with it
+    const copy = {};
+    for (const key of writtenKeys(value)) {
+      const name = repaired(key), part = asWritten(value[key], depth + 1);
+      if (name === "__proto__") Object.defineProperty(copy, name, {value: part, writable: true, enumerable: true, configurable: true});
+      else copy[name] = part;
+    }
+    return copy;
   }
   function freezeCompactASCII(value, depth = 0) {
     if (depth > 512) return false;
@@ -805,7 +853,7 @@ globalThis.WaffleFormat2 = (() => {
   }
 
   return Object.freeze({FORMAT, textRepairs, textRepairNote, tableFeature, withTable, tableReference, documentSuffix, headerKinds, isOptionalManifestKind:kind => own(manifestAdditions,kind),
-    FormatError, compare, canonical, portablePath, memberPath, pathKey,
+    FormatError, compare, canonical, written, portablePath, memberPath, pathKey,
     sha256, checkDigest, readVersion, checkMemberVersion, unsupportedMessage, decodeText: decode, parse, create, applyDelta, edit,
     lines, rowTokens, serialize, serializePhysical, manifestMembers, projectDigest});
 })();

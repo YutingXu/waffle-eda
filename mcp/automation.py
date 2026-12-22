@@ -2679,6 +2679,9 @@ class Automation:
         head["report"], head["verification"] = fidelity_summary(report), verification()
         report.pop("referencePage", None)
         mode, target = a.get("mode"), a.get("target_format")
+        data = (body or "").encode("utf-8")
+        if len(data) > self.IMPORT_BYTES:  # A preview too: it promises what a save can do.
+            raise ValueError("The imported project is larger than 256 MB.")
         if mode == "preview":
             if {"destination", "target_format", "output_dir", "edition"}.intersection(a):
                 raise ToolError("Preview takes no destination, target format or edition.", "invalid_arguments")
@@ -2686,9 +2689,6 @@ class Automation:
         if not body:
             return dict(head, path=None, note="The translated content does not contain a Waffle design or component library.",
                         untrusted_design_text=True)
-        data = body.encode("utf-8")
-        if len(data) > self.IMPORT_BYTES:
-            raise ValueError("The imported project is larger than 256 MB.")
         source_format = report["translator"]
         foreign = any(t["id"] == source_format and t.get("group") == "design" for t in entries)
         if self.server.foreign_source and not foreign:
@@ -2754,7 +2754,10 @@ class Automation:
                     raise late()
             except (ToolError, ToolLimit):  # Given up between two steps: the engine still holds the project.
                 if args["action"] == "initial_next":
-                    runner.headless("folder_project", {"action": "initial_stop"}, modules=modules, timeout=5)
+                    try:
+                        runner.headless("folder_project", {"action": "initial_stop"}, modules=modules, timeout=5)
+                    except Exception:
+                        pass  # The caller is told why the save stopped, not that its clean-up failed.
                 raise
             try:
                 return runner.headless("folder_project", args, body, modules, timeout=left, memory=memory)

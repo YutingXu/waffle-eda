@@ -528,7 +528,7 @@ KIT_FAMILIES = {
         "packages/import-export-altium/pcb-import.js": 2, "packages/insights/insights.js": 2, "packages/insights/net-intent-index.js": 4,
         "packages/library/generic-definitions.js": 2, "packages/library/library-panel.js": 3, "packages/mcad-dxf/mcad-step.js": 3,
         "packages/mcad-dxf/mcad.js": 2, "packages/pcb-editing/pcb-edit.js": 2, "packages/pcb-editing/via-fence.js": 2,
-        "packages/pcb-pours/pcb-pours.js": 13, "packages/pcb-pours/polygon-pour.js": 31, "packages/pcb-routing/length-tuning.js": 2,
+        "packages/pcb-pours/pcb-pours.js": 12, "packages/pcb-pours/polygon-pour.js": 31, "packages/pcb-routing/length-tuning.js": 2,
         "packages/si/return-path.js": 1, "packages/si/si.js": 4, "packages/thermal/ipc2152.js": 2, "shared/geometry-graphics/geometry.js": 7,
         "shared/parsers/altium-records.js": 1, "shared/pdf-fonts/pdf.js": 3, "shell/canvas-host/canvas.js": 5, "shell/navigation/sync-status.js": 7,
         "shell/problems-diagnostics/checks.js": 2,

@@ -13,7 +13,7 @@
 //   content: "ac-…" from what the object is (kind, layer, geometry rounded to 0.1 µm, text, owner;
 //     never its net, lock or appearance): records Altium gives no id (junctions, primitives of files older
 //     than PrimitiveGuids). An unchanged object keeps it across revisions.
-//   primitiveGuids(bytes) -> Map("tracks#12" -> hex GUID)   (PrimitiveGuids/Data)
+//   primitiveGuids(bytes) -> {get(section, index) -> hex GUID}   (PrimitiveGuids/Data, read in place)
 //   padIds(bytes)         -> Map(pad index -> UNIQUEID)      (UniqueIDPrimitiveInformation/Data)
 //   isDurable(id)         -> true for an "au-" id as the importer made it (no copy suffix)
 //   distinct(results)     -> results, where a document whose ids an earlier one already uses (two
@@ -50,17 +50,16 @@ globalThis.WaffleAltiumIds = (() => {
   // The code is the stream's section (high byte) and Altium's object id (low byte).
   const SECTIONS = {0x0d01: "arcs", 0x0e02: "pads", 0x0f03: "vias", 0x1004: "tracks", 0x1105: "texts", 0x1206: "fills", 0x1359: "regions", 0x0309: "components", 0x040a: "polygons"};
   function primitiveGuids(bytes) {
-    const out = new Map();
-    if (!bytes?.length) return out;
-    const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), hex = b => (b < 16 ? "0" : "") + b.toString(16);
-    for (let p = 0; p + 24 <= bytes.length; p += 24) {
-      const s = SECTIONS[v.getUint32(p, true)];
-      if (!s) continue;
-      let g = "";
-      for (let k = p + 8; k < p + 24; k++) g += hex(bytes[k]);
-      out.set(s + "#" + v.getUint32(p + 4, true), g);
+    // Where each GUID is, not its text: a large board has one for each of its primitives.
+    const at = new Map(Object.values(SECTIONS).map(section => [section, new Map()]));
+    if (bytes?.length) {
+      const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      for (let p = 0; p + 24 <= bytes.length; p += 24) at.get(SECTIONS[v.getUint32(p, true)])?.set(v.getUint32(p + 4, true), p + 8);
     }
-    return out;
+    return {get(section, index) {
+      const p = at.get(section)?.get(+index);
+      return p === undefined ? undefined : Array.from(bytes.subarray(p, p + 16), b => b.toString(16).padStart(2, "0")).join("");
+    }};
   }
   // UniqueIDPrimitiveInformation/Data: text records |PRIMITIVEINDEX=n|PRIMITIVEOBJECTID=Pad|UNIQUEID=ABCDEFGH|.
   function padIds(bytes) {
