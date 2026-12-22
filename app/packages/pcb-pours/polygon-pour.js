@@ -3244,7 +3244,7 @@ globalThis.WafflePolygonPour=(()=>{
     const grown=(old,b)=>{b.set(old);plain=new Array(SHORT+1);tagged=new Array(SHORT+1);return b;};
     // push takes one point, no more: short enough to be compiled into its callers.
     const out={get length(){return n;},push(x,y){if(n===xy.length)xy=grown(xy,new Float64Array(2*n));xy[n++]=x;xy[n++]=y;}};
-    const av={run(id,k){if(m+k>ids.length)ids=grown(ids,new Int32Array(Math.max(2*ids.length,m+k)));const b=ids;let j=m;for(m+=k;j<m;)b[j++]=id;}};
+    const av={push(id){av.run(id,1);},run(id,k){if(m+k>ids.length)ids=grown(ids,new Int32Array(Math.max(2*ids.length,m+k)));const b=ids;let j=m;for(m+=k;j<m;)b[j++]=id;}};
     const pair={out,av};
     // withAv: the ring has an arc id for each vertex (m is n/2).
     return {take(){n=m=0;return pair;},view(withAv){
@@ -3254,7 +3254,8 @@ globalThis.WafflePolygonPour=(()=>{
       return v;
     }};
   })();
-  // The same arc id for the next k vertices of a ring.
+  // The same arc id for the next k vertices of a ring (for roundedArc: offsetRing's source text runs in
+  // the tile worker, where nothing outside it exists).
   function tagRun(av,id,k){if(av.run)av.run(id,k);else for(let j=0;j<k;j++)av.push(id);}
   // into: RING_SCRATCH (the ring is a view of it until the next one), else a new array.
   function rounded(core,r,tol,mode,sink,into){
@@ -3341,7 +3342,7 @@ globalThis.WafflePolygonPour=(()=>{
     const scratch=into?.take();
     /** @type {TaggedRing} */
     const out=scratch?scratch.out:[];
-    const step=roundStep(d,tol,true),av=sink?scratch?scratch.av:[]:null,mark=(id,c)=>{if(av)tagRun(av,id,c);};
+    const step=roundStep(d,tol,true),av=sink?scratch?scratch.av:[]:null,mark=(id,c)=>{if(av)for(let j=0;j<c;j++)av.push(id);};
     const len=new Float64Array(n);
     for(let i=0;i<n;i++){const q=(i+1)%n;len[i]=Math.hypot(pts[2*q]-pts[2*i],pts[2*q+1]-pts[2*i+1]);}
     for(let i=0;i<n;i++){
