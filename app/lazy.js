@@ -317,7 +317,7 @@ globalThis.WaffleLazy = (() => {
     WaffleDFA: {scripts: ["packages/dfm-dfa/dfa.js"], deps: ["WaffleRules"]},
     WaffleViaFence: {scripts: ["packages/pcb-editing/via-fence.js"], deps: ["WaffleRouter", "WaffleBoardShapeAuthoring"]},
     WaffleViaFenceUI: {scripts: ["packages/pcb-editing/via-fence-ui.js"], css: ["packages/pcb-editing/via-fence.css"], deps: ["WaffleViaFence"]},
-    WaffleProposal: {scripts: ["kernel/transactions/proposal.js"]},
+    WaffleProposal: {scripts: ["kernel/transactions/proposal.js"], deps: ["WaffleRevisionStore"]},
     WaffleButter: {scripts: ["shell/commands-keymap/command-broker.js"]},
     WaffleDrop: {scripts: ["shell/project-io-staging/drop-receiver.js"]},
     WaffleDropData: {scripts: ["shell/project-io-staging/drop-data.js"], deps:["WaffleDrop","WaffleWidgetCatalogue","WaffleTableExchange"]},

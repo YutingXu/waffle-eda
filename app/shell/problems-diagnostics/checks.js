@@ -391,11 +391,15 @@ globalThis.WaffleChecks = (() => {
     for (let i = 1; i < n; i++) if (cmpPick(g[i], best) < 0) best = g[i];
     return mergedView(best, g);
   }
-  // The kept finding under the merged check id; which limit bound it, and the others it stands for.
+  // The kept finding under the merged check id; which limit bound it, and the others it stands for. The same
+  // object while its findings are the same ones (each report merges again; its readers keep their rows).
+  const mergedViews = new WeakMap();
   function mergedView(v, g) {
     const m = mergedId(v.check), single = g.length === 1;
     const others = single ? EMPTY : g.filter(x => x !== v && x.severity !== "hint");
     if (m === v.check && !others.length) return v;
+    const held = mergedViews.get(v);
+    if (held && held.g.length === g.length && held.g.every((x, k) => x === g[k])) return held.out;
     const out = {...v};
     Object.defineProperty(out, "raw", {value: v.raw, enumerable: false});
     let keys;
@@ -423,6 +427,7 @@ globalThis.WaffleChecks = (() => {
       if (fab || others.some(x => x.origin?.kind === "fab")) out.fab = true;
       if (others.length) out.merged = others.map(x => x.check);
     }
+    mergedViews.set(v, {g, out});
     return out;
   }
 

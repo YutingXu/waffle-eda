@@ -1894,13 +1894,13 @@ class Automation:
             out["warnings"] = both
         return out
 
-    # Board revisions (app/packages/history-diff-merge/revisions.js): a released or obsolete working revision is read-only. Only
-    # the revision operations and the active-variant switch may change it.
+    # Board revisions: a working revision WaffleRevisionRecord locks (released, obsolete, or a status from a newer Waffle) is
+    # read-only; the load reports its decision. Only the revision operations and the active-variant switch may change it.
     def revision_gate(self, tool, args):
         if tool == "run_command" and __import__("commands").allows_locked_revision(args.get("command")):
             return
         w = self.source_revision
-        if isinstance(w, dict) and w.get("status") in ("released", "obsolete"):
+        if isinstance(w, dict) and w.get("locked"):
             raise ToolError("Rev %s is %s and read-only. Start the next revision first (run_command new_revision)." % (str(w.get("letter"))[:8], w.get("status")), "read_only_revision")
 
     def no_changes(self, mode):

@@ -26,7 +26,9 @@ const BOARDS = {
   "a routed part": [[part("a", 20, 20), track("ta", "A", [8, 20], [19, 20]), track("tb", "B", [21.5, 20], [40, 20])], ["a"]],
   "two parts joined by a track": [[part("a", 20, 20, {pinNets: {2: "B"}}), part("b", 30, 20, {pinNets: {1: "B"}}), track("tb", "B", [21.5, 20], [29, 20])], ["a", "b"]],
   "a part of a union": [[part("a", 20, 20, {unionId: "u"}), part("b", 30, 20, {unionId: "u"})], []],
-  "a locked part": [[part("a", 20, 20, {locked: true}), part("b", 27, 22)], ["a", "b"]]
+  "a locked part": [[part("a", 20, 20, {locked: true}), part("b", 27, 22)], ["a", "b"]],
+  "a part beside a locked one": [[part("a", 20, 20), part("b", 27, 22, {locked: true})], ["a", "b"]],
+  "a union with a locked part": [[part("a", 20, 20, {unionId: "u"}), part("b", 27, 22, {unionId: "u", locked: true})], ["a", "b"]]
 };
 // name: [what the pointer moves by, the keys pressed on the way, or at rest]
 const EDITS = {
@@ -121,6 +123,7 @@ async function sameAs2D({page, frame, key, act, state, open, open3D, at2, at3, s
   // ---- the same edit by every route
   const onlyTable = process.argv.includes("--view3d-table");
   for (const [board, [items, selected]] of Object.entries(BOARDS)) for (const [edit, {by, keys, action, mcp}] of Object.entries(EDITS)) await check(board + ", " + edit, async () => {
+    if (keys && items[0].locked) return;      // the press takes hold of nothing, so the keys act at rest
     if (action && !selected.length) return;   // at rest an edit needs a selection; the union is taken by the press
     const ran = [];
     for (const in3D of [false, true]) {
@@ -130,16 +133,24 @@ async function sameAs2D({page, frame, key, act, state, open, open3D, at2, at3, s
     }
     const [flat, solid] = ran, names = ({items, status, steps, selection}) => ({items: plain(items).map(({id, def, ...i}) => i), status, steps, selection: selection.length});
     assert.deepEqual(names(solid), names(flat));
-    if (board === "a locked part") { assert.deepEqual(solid.items, items, "nothing moved"); assert.match(solid.status, /locked/); assert.equal(solid.steps, 0); return; }
+    const locked = items.find(i => i.locked), command = () => page.evaluate(([name, o, ids]) => { const p = JSON.parse(JSON.stringify(WaffleNavHost.project())), d = p.documents.find(x => x.id === WaffleNavHost.doc().id); WaffleCommandsHeadless.run(p, name, {document_id: d.id, ids, ...o}); return d.items; }, [...mcp, selected]);
+    if (locked) {
+      assert.deepEqual(solid.items.find(i => i.id === locked.id), locked, "it stays");
+      // A program that names it is refused, or told that it was skipped.
+      if (edit === "flip") await assert.rejects(command(), /Locked objects would flip/); else if (mcp) assert.deepEqual((await command()).find(i => i.id === locked.id), locked);
+      // A locked part is no handle to drag the others by.
+      const refused = board === "a union with a locked part" || by && locked.id === "a";
+      assert.match(solid.status, refused ? /unlock in Inspector$/ : /\(1 locked kept\)/);
+      if (refused) { assert.deepEqual(solid.items, items, "nothing moved"); assert.equal(solid.steps, 0); return; }
+    }
     assert.equal(solid.steps, 1); assert.notDeepEqual(plain(solid.items), plain(items));
     if (by && /routed|joined/.test(board)) {
       const loose = await loosePads();
       if (board === "a routed part" && keys?.includes("l")) assert.match(solid.status, /2 tracks left behind/); else assert.deepEqual(loose, [], "pads their track does not reach");
     }
     await act("undo"); assert.deepEqual(plain((await state()).items), plain(items), "one undo brings it back");
-    if (mcp) {
-      await open(items, selected);
-      const made = await page.evaluate(([name, o, ids]) => { const p = JSON.parse(JSON.stringify(WaffleNavHost.project())), d = p.documents.find(x => x.id === WaffleNavHost.doc().id); WaffleCommandsHeadless.run(p, name, {document_id: d.id, ids, ...o}); return d.items; }, [...mcp, selected]);
+    if (mcp && !locked) {
+      await open(items, selected); const made = await command();
       const places = list => plain(list).filter(i => i.kind !== "track").map(i => [i.id, i.x, i.y, i.angle || 0, i.layer || "Top"]);
       assert.deepEqual(places(made), places(solid.items), "the MCP command");
     }
@@ -367,6 +378,23 @@ async function asDrawn({page, errors, frame, key, act, state, open, open3D, at2,
     const s = await state(); assert.deepEqual(plain(s.items), plain(items.map(i => i.id === "c" ? {...i, value: "X"} : i))); assert.equal(s.steps, 1); assert.deepEqual(await drawn(), start);
     await drag(true, [20, 20], MOVE); const a = (await state()).items.find(i => i.id === "a"); assert.deepEqual([a.x, a.y, (await state()).steps], [28, 23, 2], "the next drag works");
   });
+  await check("a 3D drag, a height and a deletion leave the locked parts of the selection where they are", async () => {
+    const items = [raised, part("b", 27, 22, {locked: true})], open2 = async () => { await open(items, ["a", "b"], [BODY]); await open3D(); return drawn(); };
+    let start = await open2(), held;
+    await drag(true, [20, 20], MOVE, [], async () => { held = await drawn(); await page.mouse.up(); });
+    assert.notDeepEqual(held.a, start.a); assert.deepEqual(held.b, start.b, "the picture under the pointer");
+    start = await open2();
+    await lift(async () => { held = await drawn(); await page.mouse.up(); });
+    assert.ok(held.a[5] > start.a[5] + .9); assert.deepEqual(held.b, start.b, "the picture under the pointer");
+    let now = await drawn(), s = await state();
+    assert.ok(now.a[5] > start.a[5] + .9); assert.deepEqual([now.b, s.items[1], s.steps], [start.b, items[1], 1]); assert.equal(s.status, "Moved 1 component (ΔZ +1.000 mm) (1 locked kept)");
+    start = await open2();
+    await page.locator(".v3d").getByRole("button", {name: "View options"}).click(); await page.getByLabel(/^3D model Z standoff/).fill("1"); await page.getByRole("button", {name: /^Apply Z standoff/}).click(); await frame();
+    now = await drawn(); s = await state();
+    assert.notDeepEqual(now.a, start.a); assert.deepEqual([now.b, s.items[1], s.steps], [start.b, items[1], 1]); assert.match(s.status, /\(1 locked kept\)$/);
+    await open2(); await act("delete"); s = await state();
+    assert.deepEqual([s.items, s.steps, s.status], [[items[1]], 1, "1 object deleted (1 locked kept)"]);
+  });
   await check("a locked part refuses a standoff and Snap face, and says so", async () => {
     await open([{...raised, locked: true}, boxed], ["a"], [BODY, PLAIN]); await open3D(); const start = await drawn();
     await page.locator(".v3d").getByRole("button", {name: "View options"}).click(); await page.getByLabel(/^3D model Z standoff/).fill("1"); await page.getByRole("button", {name: /^Apply Z standoff/}).click(); assert.match((await state()).status, /^a is locked/); await key("Escape");
@@ -500,8 +528,11 @@ async function oneChange({page, frame, key, act, state, open, open3D, drag, turn
     "rotate": [true, () => act("rotate-cw")], "flip": [true, () => act("flip-side")], "standoff": [true, () => lift()], "snap face": [true, snap], "nudge in 2D": [false, nudge], "nudge in 3D": [true, nudge, true]
   };
   let published = 0;
-  for (const poured of [false, true]) for (const [name, [in3D, run, refused]] of Object.entries(CASES)) await check(name + " is one change" + (poured ? ", with a pour" : ""), async () => {
-    await open(poured ? [...items, pour] : items, all, [BODY]);
+  // (The last round has b locked: the rest is one change all the same.)
+  for (const [poured, locked] of [[false], [true], [true, true]]) for (const [name, [in3D, run, refused]] of Object.entries(CASES)) await check(name + " is one change" + (poured ? ", with a pour" : "") + (locked ? " and a locked part" : ""), async () => {
+    if (locked && (refused || name === "snap face")) return;
+    const here = items.map(i => locked && i.id === "b" ? {...i, locked} : i);
+    await open(poured ? [...here, pour] : here, all, [BODY]);
     await page.evaluate(() => WaffleDRCView.run({})); if (poured) await act("repour"); if (in3D) await open3D(); await quiet();
     const before = await board(), steps = (await state()).steps; await reset();
     await run(); await page.waitForFunction(() => !WaffleNavHost.drag()); await quiet();
@@ -510,7 +541,8 @@ async function oneChange({page, frame, key, act, state, open, open3D, drag, turn
     assert.equal(after.steps - steps, 1, "one undo step " + said); assert.equal(events.length - pours, 1, "one announcement " + said);
     assert.ok(pours <= (poured ? 1 : 0), "at most one pour publish " + said); assert.equal(runs.drc, 1 + pours, "one DRC pass for what changed " + said); published += pours;
     const now = await board(), moved = now.items.filter(i => JSON.stringify(i) !== JSON.stringify(before.items.find(k => k.id === i.id))).map(i => i.id);
-    if (name === "standoff") { assert.deepEqual(moved.sort(), ["a", "b"], "a standoff leaves the tracks alone"); assert.match(after.status, /Moved 2 components \(ΔZ \+1\.000 mm\)/); }
+    if (name === "standoff") { assert.deepEqual(moved.sort(), locked ? ["a"] : ["a", "b"], "a standoff leaves the tracks alone"); assert.match(after.status, locked ? /Moved 1 component \(ΔZ \+1\.000 mm\)/ : /Moved 2 components \(ΔZ \+1\.000 mm\)/); }
+    if (locked) { assert.ok(!moved.includes("b"), "b stays"); assert.match(after.status, /\(1 locked kept\)/); }
     if (name === "snap face") { const at = id => now.items.find(i => i.id === id); assert.equal(at("a").x, at("b").x, said); assert.equal(at("a").y, 20); assert.deepEqual(await loosePads(), [], "the tracks follow"); assert.match(after.status, /Aligned a .* · Re-routed/); }
     if (/^drag/.test(name) && !/L/.test(name)) assert.deepEqual(await loosePads(), []);
     await act("undo"); await quiet(); assert.deepEqual((await board()).items, before.items, "one undo restores the board"); assert.deepEqual(await board(), before, "and the rest");

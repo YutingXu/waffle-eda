@@ -43,8 +43,11 @@ globalThis.WaffleProjectArchiveUI = (() => {
       was.push(binding);previous.set(ref.path,{bytes,binding});
     }
     // A new import can be added before the existing reports have ever been opened.
-    if(!entries && (was.length || kept.length))
-      R.installRetained(fileSession,was.map(S.restore),kept.map(k=>k.lost));
+    // This marks the reports loaded, so restoreSidecars will not run: tell here what the open-time notice may have missed.
+    if(!entries && (was.length || kept.length)) {
+      R.installRetained(fileSession,was.map(S.restore),kept.map(k=>S.unreadableGroup(k.lost)));
+      if(host?.fileSession)await announce(host,fileSession,kept.map(k=>k.lost));
+    }
     // Persist authorized input bytes. Repository membership is never part of a save plan.
     const prepared=await S.prepare(entries || R.retainedForSession(fileSession),{signal});
     if(host?.fileSession?.()===fileSession)for(const note of prepared.notes)host?.info?.(note);
@@ -101,17 +104,13 @@ globalThis.WaffleProjectArchiveUI = (() => {
       if(binding)entries.push(S.restore(binding));else notes.push(lost);
     }
     if(host.fileSession()!==session)throw Error("The project changed while loading import reports.");
-    R.installRetained(session,entries,notes);
+    R.installRetained(session,entries,notes.map(S.unreadableGroup));
     await announce(host,session,notes);
   }
-  // At open (folder-project-ui.js): the records a project opens without, told once (restoreSidecars tells the rest).
-  async function checkSidecars({host,refs,lease,signal}) {
-    const session=host.fileSession(), lost=[];
-    for(const ref of refs){
-      const [f]=await lease.read([ref.path],{signal,purpose:"import records"}),found=S.probe(unpack(f),ref);
-      if(found)lost.push(found);
-    }
-    await announce(host,session,lost);
+  // At open (folder-project-ui.js): the records a project opens without, probed in the folder worker, told once for
+  // the file session that asked (restoreSidecars tells the rest).
+  function announceUnreadable(host,session,lost) {
+    return announce(host,session,lost);
   }
   async function originalFiles(binding,{host=G.WaffleNavHost,signal,lease:inLease}={}) {
     const lease=inLease||await folderOf(host).readLease({signal,purpose:"retained original"});
@@ -398,7 +397,7 @@ globalThis.WaffleProjectArchiveUI = (() => {
       stop(signal);
       const file=entries.get(path);
       if(!file && path===S.IGNORE)return utf8.encode(S.ignoreText);
-      check(file,"Required project file is missing: "+path);
+      if(!file)return null;
       check(file.size<=Z.bounds.entryBytes,"The selected project file exceeds its size limit.");
       return new Uint8Array(await file.arrayBuffer());
     }
@@ -406,5 +405,5 @@ globalThis.WaffleProjectArchiveUI = (() => {
     if(!verified.files.has(S.IGNORE))verified.files.set(S.IGNORE,await read(S.IGNORE));
     return openFolder((await G.WaffleLazy.need("WaffleBrowserProject")).create(name,verified.files));
   }
-  return Object.freeze({save,discard,open,openManifest,chooseReference,sidecarPlan,restoreSidecars,checkSidecars,originalFiles,useOriginal,chooseSavedExportSnapshot,acquireSavedExportSnapshot});
+  return Object.freeze({save,discard,open,openManifest,chooseReference,sidecarPlan,restoreSidecars,announceUnreadable,originalFiles,useOriginal,chooseSavedExportSnapshot,acquireSavedExportSnapshot});
 })();

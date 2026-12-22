@@ -174,7 +174,7 @@ async function importDXF() {
     "0", "LINE", "8", "OUTLINE", "10", "0", "20", "30", "11", "0", "21", "0",
     "0", "ENDSEC", "0", "EOF"].join("\n");
   const infos = [];
-  const ctx = {doc: board, project: p, defs: new Map(), currentProject: () => p, info: t => infos.push(t), edit: fn => fn(), selection: () => [],
+  const ctx = {doc: board, project: p, defs: new Map(), currentProject: () => p, isCurrent: () => true, info: t => infos.push(t), edit: fn => fn(), selection: () => [],
     pickFile: async () => ({name: "board.dxf", text: async () => dxf})};
   const handle = await WaffleBoardShapeUI.open(ctx, {tab: "import"});
   const d = handle?.root;
@@ -259,7 +259,7 @@ async function sharedPerformanceOwners() {
 // row threw a ReferenceError instead of selecting the two parts on the board.
 function dfaViolationRow() {
   const {appFile} = require("../support/app-source-paths.cjs");
-  for (const m of ["parts", "stackup", "impedance", "altium-rules", "net-intent", "signals", "rules", "length-tuning", "dfa", "windowed-table", "constraints", "constraints-view"]) require(appFile(m + ".js"));
+  for (const m of ["parts", "stackup", "impedance", "altium-rules", "net-intent", "signals", "project-session", "rules", "length-tuning", "dfa", "windowed-table", "constraints", "constraints-view"]) require(appFile(m + ".js"));
   const store = new Map([["atrium-constraints-v1", JSON.stringify({tab: "dfa"})]]);
   const storage = globalThis.localStorage;
   globalThis.localStorage = {getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v))};
@@ -272,7 +272,7 @@ function dfaViolationRow() {
   const rules = WaffleRules.create(); rules.list.push(WaffleDFA.defaultRule()); WaffleRules.store(board, project, rules);
   const calls = [];
   const navHost = globalThis.WaffleNavHost;
-  globalThis.WaffleNavHost = {project: () => project, defs: () => new Map([[chip.id, chip]]), revision: () => 0, units: () => "mm", on: () => () => {},
+  globalThis.WaffleNavHost = {project: () => project, doc: () => project.documents[0], activeProjectId: () => "p", session: () => ({id: "p", project, projectEpoch: 1}), defs: () => new Map([[chip.id, chip]]), revision: () => 0, units: () => "mm", on: () => () => {},
     currentId: () => "sheet", selectDocument: id => calls.push(["document", id]), select: (ids, id) => calls.push(["select", ids, id]), centerOn: at => calls.push(["center", at])};
   try {
     const d = WaffleConstraintsView.open({project, doc: board, defs: new Map([[chip.id, chip]])});

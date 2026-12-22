@@ -1853,7 +1853,8 @@ globalThis.WaffleAPI = (() => {
     let p = A.validate(typeof project === "string" ? JSON.parse(project) : project), rev = 0, selection = [...(options.selection || [])];
     let current = (options.documentId ? documentById(p, options.documentId) : p.documents.find(d => d.kind === "pcb") || p.documents[0]).id;
     const steps = [];
-    // As the editor commits an edit: whole, or not at all on an error or (false, with the reason) for a locked object.
+    // As the editor commits an edit: whole, or not at all on an error or (false, with the reason) for a locked object or
+    // a locked revision.
     // Taking an edit back keeps the project object, as the editor's does, so work bound to the project stays bound.
     function restore(before) {
       for (const key of Object.keys(p)) delete p[key];
@@ -1866,7 +1867,12 @@ globalThis.WaffleAPI = (() => {
       }
       const before = JSON.stringify(p), held = A.locks.held(p);
       A.locks.begin();
-      try { fn(); } catch (e) { restore(before); throw e; }
+      try { fn(); } catch (e) {
+        restore(before);
+        if (!globalThis.WaffleRevisionRecord.refused(e)) throw e;
+        host.info(e.message);
+        return false;
+      }
       const locked = A.locks.refused(A.locks.changes(held, p));
       if (locked.length) { restore(before); host.info(A.locks.message(locked)); return false; }
       rev++; done();
