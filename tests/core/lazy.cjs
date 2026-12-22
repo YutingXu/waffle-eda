@@ -177,7 +177,7 @@ for (const n of ["WaffleBoardShapeEditing", "WaffleBoardShapeSources", "WaffleDX
   assert.ok(files.includes("packages/pcb-editing/board-shape.js") && files.indexOf("packages/pcb-editing/board-shape.js") < files.length - 1, n + " gets authoring before first use");
 }
 assert.ok(!L.files(L.board()).includes("packages/pcb-editing/board-shape.js"), "the board readers leave authoring cold");
-assert.deepEqual(L.forAction("print", "pcb"), ["WafflePrint"]);
+assert.deepEqual(L.forAction("print", "pcb"), ["WafflePrintUI"]);
 assert.deepEqual(L.forAction("variants", "schematic"), ["WaffleVariants"]);
 for (const a of ["board-shape", "board-dimensions", "board-wizard", "import-dxf", "export-dxf"]) assert.ok(L.forAction(a, "pcb").includes("WaffleBoardShapeUI"), a);
 assert.deepEqual(L.validatorsFor({variants: []}), ["WaffleVariants"]);

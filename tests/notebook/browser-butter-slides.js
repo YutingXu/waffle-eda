@@ -175,7 +175,7 @@ async function preparedExports(browser) {
       const slide = await B.apply("butter.slides.export-pdf",{ids:[first.id]});
       const printReads = host.folderProject().metrics().reads.filter(row => row.purpose === "print").map(row => row.path);
       const prepared = await WafflePrint.prepareDocument(host.project(),{documents:[first.source.documentId],attachments:false},{},result => result);
-      await WafflePrint.output(prepared,"Prepared source.pdf");
+      await (await WaffleLazy.need("WafflePrintUI")).output(prepared,"Prepared source.pdf");
       const stayedOnTop = host.currentId() === first.source.documentId;
       const reads = outputProof.reads.slice(), pdfs = outputProof.pdfs.slice();
       const started = await B.apply("butter.savedViews.present",{ids:[sensor.id]});

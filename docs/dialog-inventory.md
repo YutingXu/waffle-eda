@@ -163,7 +163,7 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/fab-outputs/fab-profiles.js | shell | 1 | Fab profiles |
 | app/packages/translator-worker/import-worker-client.js | shell | 1 | Open Altium project (choose its folder or documents) |
 | app/packages/mcad-dxf/mcad-panel.js | shell | 1 | Export IDX changes and Export IDX response prompts |
-| app/packages/fab-outputs/print.js | shell | 1 | Print and Export PDF |
+| app/packages/fab-outputs/print-ui.js | shell | 1 | Print and Export PDF |
 | app/packages/fab-outputs/print-report.js | shell | 1 | Print and Export PDF for reports (BOM, Messages, comparison) |
 | app/packages/mcad-dxf/step-export.js | shell | 1 | Export 3D model |
 | app/packages/library/generic-parts-ui.js | shell | 5 | Place generic component and Place placeholder (one picker), Connector and header generator or Edit connector, Bind to a manufacturer part, Finalise and Add a part of a dynamic connector |

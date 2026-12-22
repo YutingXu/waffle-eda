@@ -1069,6 +1069,7 @@ declare var WafflePrefs: WaffleGen<"WafflePrefs">; // app/prefs.js
 declare var WafflePrefsControls: WaffleGen<"WafflePrefsControls">; // app/prefs-controls.js
 declare var WafflePrefsStorage: WaffleGen<"WafflePrefsStorage">; // app/prefs-storage.js
 declare var WafflePrint: WaffleGen<"WafflePrint">; // app/print.js
+declare var WafflePrintUI: WaffleGen<"WafflePrintUI">; // app/packages/fab-outputs/print-ui.js
 declare var WafflePrintReport: WaffleGen<"WafflePrintReport">; // app/print-report.js
 declare var WaffleProblemHover: WaffleGen<"WaffleProblemHover">; // app/problem-hover.js
 declare var WaffleProblemMarks: WaffleGen<"WaffleProblemMarks">; // app/problem-marks.js

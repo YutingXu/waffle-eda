@@ -167,7 +167,7 @@
   "shell/workbench/active-bar.js|WaffleBars": 1,
   "shell/workbench/editor-workflows.js|WaffleLibrary": 1,
   "shell/workbench/editor-workflows.js|WaffleMessages": 3,
-  "shell/workbench/editor-workflows.js|WafflePrint": 2,
+  "shell/workbench/editor-workflows.js|WafflePrintUI": 2,
   "shell/workbench/editor.js|Waffle3D": 5,
   "shell/workbench/editor.js|WaffleLength": 6,
   "shell/workbench/editor.js|WafflePCBLayerBar": 2,
