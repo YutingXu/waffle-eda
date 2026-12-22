@@ -7378,6 +7378,9 @@ globalThis.WafflePolygonPour=(()=>{
       boxes.set(entry.box,4*k);layerOf[k]=entry.layer;words[2*k]=entry.w0;words[2*k+1]=entry.w1;
     }
     if(J&&now!=null&&now===J.recordedChanges?.(doc)?.seq)signatureCerts.set(doc,{seq:now,items:doc.items});
+    // A pass the journal does not cover (a board in a drag) writes entries of items as they are now. The drag may
+    // end with nothing recorded, so the next pass checks every entry instead of taking the journal's word.
+    else if(!J&&!mirrored&&!reuse)signatureCerts.delete(doc);
     const paged=list.length>=8&&items.length>=128,pageSize=paged?16:items.length;
     let pages=null;
     if(paged&&held?.pages&&held.pageSize===pageSize){

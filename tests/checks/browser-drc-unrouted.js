@@ -317,6 +317,19 @@ async function quietBoard(page) {
     if (end === "Escape") assert.deepEqual(after.published.filter(n => n), [], "nothing un-routed after a cancelled drag");
     assert.deepEqual(now.published, now.fresh, "after the " + end + " the findings are a fresh full check's");
   }
+  // A paused drag that ends where it began records nothing, and the board signs as it did before the drag.
+  {
+    await page.evaluate(() => { const h = WaffleNavHost; h.edit(() => { const v = h.doc().items.find(i => i.id === "s"); v.x = 40; v.y = 15; }); });
+    await settle();
+    const from = await at(40, 15), to = await at(13.5, 13.5);
+    await page.mouse.move(...from); await page.mouse.down();
+    for (let k = 1; k <= 10; k++) await page.mouse.move(from[0] + (to[0] - from[0]) * k / 10, from[1] + (to[1] - from[1]) * k / 10);
+    await page.waitForTimeout(800);
+    assert.ok(await page.evaluate(() => WaffleNavHost.doc().items.find(i => i.id === "s").x < 20), "the via is held inside the pour");
+    await page.mouse.move(...from, {steps: 10}); await page.mouse.up();
+    await settle();
+    assert.deepEqual(await page.evaluate(() => { const v = WaffleNavHost.doc().items.find(i => i.id === "s"); return [v.x, v.y]; }), [40, 15], "the via is back where it began");
+  }
   await split(page, "quiet-sheet");
   await settle(); await take();
   const [x, y] = await at(25, 20);
@@ -324,8 +337,15 @@ async function quietBoard(page) {
   for (let k = 0; k < 20; k++) { await page.mouse.wheel(0, k % 2 ? 40 : -40); await frame(); }
   for (let k = 0; k < 20; k++) { await page.evaluate(() => WaffleNavHost.invalidateDocument("quiet-board")); await frame(); await frame(); }
   assert.deepEqual(await take(), {reads: 0, published: []}, "painting the board in an inactive pane");
+  // An edit away from the pour, made from the other pane: against a copy of the board, which shares none of the live board's kept signing.
+  await page.evaluate(() => { const h = WaffleNavHost; h.edit(() => { h.docById("quiet-board").items.push({id: "far", kind: "track", layer: "Top", points: [[40, 35], [45, 35]], width: .2}); }); });
+  await settle();
+  const copy = await page.evaluate(() => { const h = WaffleNavHost, b = structuredClone(h.docById("quiet-board")), key = v => v.title + "|" + v.id + "|" + v.otherId; return {
+    published: WaffleChecks.violations({doc: "quiet-board", source: "drc-net"}).map(v => v.raw).filter(v => v.type === "unrouted").map(key),
+    fresh: WaffleDRC.batch(b, h.defs(), WaffleRules.stored(b, h.project()) || WaffleRules.defaults(), {project: h.project(), types: ["unrouted"]}).violations.map(key)}; });
+  assert.deepEqual(copy.published, copy.fresh, "after a drag that ended where it began, an edit of the inactive board");
   await page.evaluate(() => { quietRestore(); WaffleNavHost.act("close-split"); });
-  console.log("quiet board: no copper read and nothing published while a via is dragged, nor by painting an inactive pane");
+  console.log("quiet board: no copper read and nothing published while a via is dragged, nor by painting an inactive pane; a drag that ends where it began leaves the signing true");
 }
 
 module.exports = run;
