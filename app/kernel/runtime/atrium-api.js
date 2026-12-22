@@ -1922,5 +1922,5 @@ globalThis.WaffleAPI = (() => {
     return Object.entries(probe.handlers).map(([method, [perm]]) => ({method, permission: perm || "none"}));
   }
 
-  return Object.freeze({VERSION, BUILTIN, PERMISSIONS, isManifestPermission, isNetworkPermission, describePermission, SCRIPT_PERMISSIONS, VIEW_COMMANDS, MAX_ITEMS, PROPOSE_FIELDS, PROPOSE_LIMITS, DECORATION_LIMITS, cleanDecorations, scrubText, EXTERNAL_LIMITS, cleanExternalRun, cleanBinaryPayload, facade, create, createRegistry, headless, applyOps, describe, toPlain, jsonSafe});
+  return Object.freeze({VERSION, BUILTIN, PERMISSIONS, isManifestPermission, isNetworkPermission, describePermission, SCRIPT_PERMISSIONS, VIEW_COMMANDS, MAX_ITEMS, PROPOSE_FIELDS, PROPOSE_LIMITS, DECORATION_LIMITS, EXTERNAL_LIMITS, cleanExternalRun, cleanBinaryPayload, facade, create, createRegistry, headless, applyOps, describe, toPlain});
 })();

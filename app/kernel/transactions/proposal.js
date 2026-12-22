@@ -327,7 +327,7 @@ globalThis.WaffleProposal = (() => {
         if ((o.target === "project" || o.target === "document") && CODE_FIELDS.has(o.path[0]))
           fail("Operation " + (n + 1) + " edits " + o.path[0] + ", which holds code. Proposals cannot change it.");
         // (revisionsUnavailable says what the window found unreadable in its folder; revisionAssets are bytes waiting
-        // for a save: neither is an edit, revisions.js.)
+        // for a save: neither is an edit, revision-store.js.)
         if (o.target === "project" && ["documents", "library", "atriumCompat", "revisionsUnavailable", "revisionAssets"].includes(o.path[0]) || o.target === "document" && o.path[0] === "items" ||
             (o.target === "item" || o.target === "document" || o.target === "library") && o.path[0] === "id")
           fail("Operation " + (n + 1) + " edits a protected field.");

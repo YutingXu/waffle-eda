@@ -993,7 +993,7 @@ globalThis.WaffleRevisionStore = (() => {
     const before = designOf(p, a, working), after = designOf(p, b, working);
     return {before, after, from: labelOf(p, a), to: labelOf(p, b)};
   }
-  return Object.freeze({LIMIT, ALPHABET, META, STATUS, sha256, chunkHash, canon, encode, decode, reach, markChunks, working, workingCopies, list, find, statusLabel, normalizeLetter, nextLetter, letterAt,
-    validate, start, setNotes, frozenDesign, freeze, newFrom, switchTo, remove, relabel, freezeEntry, isDraft, fromLabel, keepDraft, sameDesign, checkWorkingRecord, checkWorkingRelease, reconcileWorking, reconcile, raiseMark, setStatus, gc, packPlan, snapshot, readSnapshot, snapshotReadable, backedRevisions, checkSnapshots, releasesAdded, checkHistory, checkChunks, unavailable, recover, NOT_LOADED, storeStats, isWorkingRef, designOf, labelOf, compare, fields});
+  return Object.freeze({LIMIT, META, STATUS, sha256, chunkHash, canon, encode, decode, reach, markChunks, working, workingCopies, list, find, statusLabel, normalizeLetter, nextLetter, letterAt,
+    validate, start, setNotes, frozenDesign, freeze, newFrom, switchTo, remove, relabel, freezeEntry, isDraft, fromLabel, keepDraft, sameDesign, checkWorkingRecord, checkWorkingRelease, reconcileWorking, reconcile, raiseMark, setStatus, gc, packPlan, snapshot, readSnapshot, snapshotReadable, backedRevisions, checkSnapshots, releasesAdded, checkHistory, checkChunks, unavailable, recover, storeStats, isWorkingRef, designOf, labelOf, compare, fields});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleRevisionStore;

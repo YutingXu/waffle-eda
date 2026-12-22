@@ -275,7 +275,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
       const requirements = new Map();
       const encoded = {payloads:new Map(),models:new Map(),residuals:[],modelDiagnostics:[],trackResiduals:false};
       let rowsEncoded = 0, stagedBytes = 0;
-      // The frozen revisions (message.revisions, the editor's revisions.js packPlan): one new pack of the chunks no kept
+      // The frozen revisions (message.revisions, the editor's revision-store.js packPlan): one new pack of the chunks no kept
       // pack holds, written in this save's transaction before the manifest that lists it. A pack it drops leaves the list
       // only: its file stays, as every asset does (no host deletes one without a project-wide reachability check), so no
       // save, finished or not, removes a pack a revision needs.
@@ -459,7 +459,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
         const bytes = loadModelCodec().encode(model.raw);
         payloads.set(model.path,{bytes,sha256:codec.sha256(bytes)});
       }
-      // Assets and models a revision's files name whose bytes the design held only in memory (revisions.js): written
+      // Assets and models a revision's files name whose bytes the design held only in memory (revision-store.js): written
       // as any asset is, by digest (a host keeps an identical file that is already there).
       for (const {path, bytes} of message.revisionAssets || []) if (!payloads.has(path)) payloads.set(path,{bytes:bytesOf(bytes),sha256:codec.sha256(bytesOf(bytes))});
       // Staged attachments a frozen revision names (a pasted image released, then deleted from the design before a
@@ -713,7 +713,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
         case "invalidateAsset": return grantedAssets.delete(m.sha256);
         // The frozen revisions' chunk packs, each checked against its reference: {store, packs: [{ref, hashes}], failed:
         // [{ref, reason}]}. A missing or damaged pack leaves the revisions that read it unavailable, not the project.
-        // The design's files as a save would leave them (revisions.js: a revision's snapshot): this save planned and not
+        // The design's files as a save would leave them (revision-store.js: a revision's snapshot): this save planned and not
         // written, every member as it would be written (the edited ones) or as saved (the others), and the manifest as a
         // snapshot holds it (format-2-model.js designManifest). {manifestPath, files: [{path, bytes}], payloads}.
         case "designFiles": {
@@ -746,7 +746,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
           const payloads = planned.plan.filter(e => e.data && /^(assets|models)\//.test(e.path)).map(e => ({path: e.path, bytes: bytesOf(e)}));
           return {manifestPath: manifest.path, files, payloads};
         }
-        // The saved bytes of these documents, as a revision's snapshot reuses them (revisions.js): {id: {bytes, refs}}.
+        // The saved bytes of these documents, as a revision's snapshot reuses them (revision-store.js): {id: {bytes, refs}}.
         case "savedOwners": {
           const out = {};
           for (const id of m.ids || []) {

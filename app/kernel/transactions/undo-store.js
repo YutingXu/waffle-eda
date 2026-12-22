@@ -481,7 +481,7 @@ globalThis.WaffleUndoStore = (() => {
 
   // ---- shadow --------------------------------------------------------------------------------------
   // Container depth: the project 0, a document 1, a document's object fields 2.
-  // Project fields outside the history: the frozen revisions' chunks (revisions.js) are immutable and named by their
+  // Project fields outside the history: the frozen revisions' chunks (revision-store.js) are immutable and named by their
   // content, so the store only grows; undo and redo move the revisions that name them, never a copy of the chunks. The
   // revisions a window cannot read (revisionsUnavailable) are what it found on disk, not an edit.
   const UNTRACKED = new Set(["revisionStore", "revisionsUnavailable", "revisionAssets"]);
@@ -1151,7 +1151,7 @@ globalThis.WaffleUndoStore = (() => {
     if (project) pending = project;
     if (!dirty && !scope && !owed && root && root.ref === (pending || root.ref)) return;
     const p = pending || root?.ref, sc = dirty ? null : scope, check = owed && !dirty;
-    const clean = p && p === cleanFolder && !dirty && !scope && !quiet;
+    const clean = p && p === cleanFolder && !dirty && !scope;
     dirty = false; owed = false; scope = null; G.clearTimeout?.(timer); timer = 0;
     if (!p) return;
     if (!root) {
@@ -1334,7 +1334,7 @@ globalThis.WaffleUndoStore = (() => {
   // poured regions). outer still counts them. A reader that reaches the flag through the board's
   // copper alone counts them as a copper change, so the first Repour All of an imported board (it
   // clears the flag) costs that reader the copper and not every object.
-  let jlog = [], jbase = epochBase, floor = epochBase, quiet = false, outer = epochBase, libraryVersion = epochBase;
+  let jlog = [], jbase = epochBase, floor = epochBase, outer = epochBase, libraryVersion = epochBase;
   // The definitions the library's changes named, in order: [libraryVersion after it, definition, its
   // JSON text before it] for each definition changed in place, since libraryBase (the version after
   // the last library change that names none: a gap, a definition that came or went).
@@ -1445,7 +1445,6 @@ globalThis.WaffleUndoStore = (() => {
     if (top != null) (v.keys ??= Object.create(null))[top] = (v.keys[top] || 0) + 1;
   }
   function journal(r, dir) {
-    if (quiet) return;
     // Browsing metadata remains in the undo/save log. It changes neither placed
     // geometry nor terminal mappings, even when the first family is added or the last is removed.
     if (r.t !== "r" && !r.node.doc && (r.node.path === "componentFamilies" ||
@@ -1506,7 +1505,7 @@ globalThis.WaffleUndoStore = (() => {
   // Scope non-item dependencies without scanning a project. A prior sequence below
   // floor must rebuild; null means this live project has no complete committed read yet.
   function canReadVersions(project, committedItems) {
-    return !!root && root.ref === project && !editing && !dirty && !scope && !quiet;
+    return !!root && root.ref === project && !editing && !dirty && !scope;
   }
   function documentVersions(doc, project = root?.ref, committedItems = false) {
     return canReadVersions(project, committedItems) && project.documents?.includes(doc) ? versionsOf(doc) : null;
@@ -1521,7 +1520,7 @@ globalThis.WaffleUndoStore = (() => {
   // Verified native owners may be readable before the first Undo baseline. The
   // cold cursor changes on disk adoption without serializing untouched documents.
   function verifiedDocumentVersion(doc) {
-    if (!root && !editing && !dirty && !scope && !quiet && cleanFolder &&
+    if (!root && !editing && !dirty && !scope && cleanFolder &&
         (!pending || pending === cleanFolder) && cleanFolder.documents?.includes(doc)) return floor;
     return null;
   }
@@ -1576,7 +1575,7 @@ globalThis.WaffleUndoStore = (() => {
   // A settled undo can queue another check for display metadata (units). Its sheet tree is
   // already committed. Any subsequent touch marks the journal dirty before the check runs.
   function hierarchyVersion(project) {
-    return dirty || scope || quiet || editing || root?.ref !== project ? null : sheetTreeVersion;
+    return dirty || scope || editing || root?.ref !== project ? null : sheetTreeVersion;
   }
   // The items of `doc` changed since journal position `since` (a `seq` returned earlier):
   // {seq, ids (every id they had), items (id → live item)}; ids null when not known.
@@ -1587,7 +1586,7 @@ globalThis.WaffleUndoStore = (() => {
   // Renderers can read the committed journal without serializing the project in a frame.
   // A null sequence means an edit still needs to be recorded. Live previews are outside the journal.
   function recordedChanges(doc, since, limit = 2000) {
-    if (dirty || scope || quiet) return {seq: null, ids: null, items: null};
+    if (dirty || scope) return {seq: null, ids: null, items: null};
     const seq = jend();
     if (!root || since == null || since < floor || since > seq) return {seq, ids: null, items: null};
     const last = new Map(), ids = new Set();
@@ -1613,7 +1612,7 @@ globalThis.WaffleUndoStore = (() => {
   //            does not move), undefined when absent now
   // sides is null when the journal cannot say (a gap, more than `limit` items, an unrecorded edit).
   function recordedSides(doc, since, limit = 2000) {
-    if (dirty || scope || quiet) return {seq: null, sides: null};
+    if (dirty || scope) return {seq: null, sides: null};
     const seq = jend();
     if (!root || since == null || since < floor || since > seq) return {seq, sides: null};
     const first = new Map();
@@ -1650,7 +1649,7 @@ globalThis.WaffleUndoStore = (() => {
     return cursor;
   }
   function itemEdits(project, since, settle = false) {
-    if (editing || quiet) return null;
+    if (editing) return null;
     if (settle) sync(project);
     if (dirty || scope || !root || root.ref !== project) return null;
     const cursor = cursorAt(end());
@@ -1716,7 +1715,7 @@ globalThis.WaffleUndoStore = (() => {
   // Qualify journaled edits without recording the project. A comparator sees the
   // saved value before each update and the current item. Any splice is uncertain.
   function onlyRecordedItemUpdates(doc, since, matches) {
-    if (dirty || scope || quiet || !root || since == null || since < floor || since > jend()) return false;
+    if (dirty || scope || !root || since == null || since < floor || since > jend()) return false;
     let found = false;
     for (let k = since - jbase; k < jlog.length; k++) {
       const [d, item, was, present] = jlog[k];
@@ -1759,7 +1758,7 @@ globalThis.WaffleUndoStore = (() => {
   // tracked (optional): Map item -> its place at `since`, brought to its place now in the same pass;
   // an item that left the list leaves the map.
   function placedItems(doc, since, limit = 256, tracked = null) {
-    if (dirty || scope || quiet || !root || since == null || since < floor || since > jend()) return null;
+    if (dirty || scope || !root || since == null || since < floor || since > jend()) return null;
     const placed = new Map();
     for (let k = since - jbase; k < jlog.length; k++) {
       const [d, ref, was, present, , at] = jlog[k];
@@ -1898,7 +1897,7 @@ globalThis.WaffleUndoStore = (() => {
   // the edit may have moved parts away from) and is one of ids now. With `some`, the first such part found
   // is returned alone (whether any part uses them).
   function partsOf(project, ids, left, some = false) {
-    if (!root || root.ref !== project || dirty || scope || quiet || !Array.isArray(project.documents)) return null;
+    if (!root || root.ref !== project || dirty || scope || !Array.isArray(project.documents)) return null;
     const want = ids instanceof Set ? ids : new Set(ids), from = left ? new Set([...want, ...left]) : want, out = [];
     for (const doc of project.documents) {
       if (!doc || !Array.isArray(doc.items)) continue;
@@ -1928,7 +1927,7 @@ globalThis.WaffleUndoStore = (() => {
   // as the document was before it (its definitions by object id: defs, its objects: byId). null when the
   // journal cannot say (a change not yet recorded, another project).
   function recordedItems(project, doc) {
-    if (!root || root.ref !== project || dirty || scope || quiet || !project.documents?.includes(doc) || !Array.isArray(doc.items)) return null;
+    if (!root || root.ref !== project || dirty || scope || !project.documents?.includes(doc) || !Array.isArray(doc.items)) return null;
     return documentItems(doc, project, versionsOf(doc));
   }
   // A collapsed board overview survives every revision that leaves what it shows as it is. What it shows of
@@ -2166,7 +2165,7 @@ globalThis.WaffleUndoStore = (() => {
     log.splice(0, k); base += k;
     for (let i = branches.length - 1; i >= 0; i--) if (branches[i].anchor < base) copper?.drop(branchRecs(branches.splice(i, 1)[0]));
   }
-  // A point the history does not cross (a release, revisions.js): every step before it, the redo states and the
+  // A point the history does not cross (a release, revision-store.js): every step before it, the redo states and the
   // alternate branches are forgotten; the current state is where undo stops.
   function seal(history, future) {
     history.length = 0; future.length = 0;
@@ -2673,9 +2672,6 @@ globalThis.WaffleUndoStore = (() => {
     return null;
   }
 
-  // The earlier tree API, for callers not yet moved over (an editor.js from before, extensions):
-  // encode() is a mark (or the live state), decode(state, here) the project after jump()/adopt(),
-  // decode(state) a rollback to that mark.
   // True when the live project equals the state at mark m (a drag dropped where it started). Without a
   // hint it forces one full sync, so in-place changes no one reported are seen; with one (what the drag
   // moved) only those are compared. A round trip records nothing net.
@@ -2718,9 +2714,7 @@ globalThis.WaffleUndoStore = (() => {
     jlog = []; libraryLog = []; sheetCaches = new WeakMap();
     if (active === api) active = createInstance();
   }
-  const encode = (p, meta = {}) => meta.live ? live() : mark(p, meta);
-  const decode = (s, here) => here ? root?.ref ?? pending : rollback(s);
-  const api = {mark, checkpoint, jump, adopt, rollback, reject, touch, record, sync: p => sync(p), discard, seal, pause, activate, dispose, isDisposed: () => disposed, isCleanFolder: p => !root && !pending && cleanFolder === p, encode, decode, tableCellEdit,tableItemSnapshot,
+  const api = {mark, checkpoint, jump, adopt, rollback, reject, touch, record, sync: p => sync(p), discard, seal, pause, activate, dispose, isDisposed: () => disposed, isCleanFolder: p => !root && !pending && cleanFolder === p, tableCellEdit,tableItemSnapshot,
     root: () => root?.ref ?? pending, changes,changeSummary, changed, recordedChanges, recordedSides, placedItems, declaredItems, lockedChanges, changedSides, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, recordedItems, placeOf, partsOf, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, definitionsChanged, familyVersion: () => familyVersion, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, savedMark, savedChanges, savedView, elementText, peerPatch, preserveLine, motion, find, fork: f => discard(f),
     action(id) { action = id ? {id: String(id), at: now()} : null; },
     current: () => liveAct, branches: () => branches.slice(),
@@ -2737,7 +2731,7 @@ globalThis.WaffleUndoStore = (() => {
     // without their items. Equal for equal content, at a cost of what changed since it was last
     // asked. null while an edit is unrecorded.
     boardHash(doc) {
-      if (dirty || scope || quiet || !root) return null;
+      if (dirty || scope || !root) return null;
       const L = root.kids.get("documents");
       if (L?.t !== "l" || !L.refs.includes(doc)) return null;
       const kidHash = (n, k, kid) => {

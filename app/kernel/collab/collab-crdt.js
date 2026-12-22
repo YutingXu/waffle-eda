@@ -43,7 +43,7 @@
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 globalThis.WaffleCollabCRDT = (() => {
   const LIB = "#library", DOCS = "#documents", COMPAT = "atriumCompat", FORMAT_KEYS = new Set(["format", "formatVersion", "version", "compatibleWith"]);
-  // Project fields each window keeps to itself: the board revisions and their chunks (revisions.js), read from its own
+  // Project fields each window keeps to itself: the board revisions and their chunks (revision-store.js), read from its own
   // folder. They can pass the 1 MB a value may carry, and a session refuses every revision change (revisions-ui.js), so
   // a session never sends them, ignores them from an older peer and leaves them where they are when it patches.
   const LOCAL_KEYS = new Set(["revisions", "revisionStore", "revisionsUnavailable", "revisionAssets"]);
@@ -1985,5 +1985,5 @@ globalThis.WaffleCollabCRDT = (() => {
     };
   }
 
-  return Object.freeze({create, canon, between, spread, seqEdits, checkOp, cleanValue, reviewOperation, LIMITS, LIB, DOCS});
+  return Object.freeze({create, canon, between, spread, checkOp, cleanValue, reviewOperation, LIMITS, LIB, DOCS});
 })();
