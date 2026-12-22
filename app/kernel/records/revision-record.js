@@ -73,6 +73,28 @@ globalThis.WaffleRevisionRecord = (() => {
     const action = next ? "Project › Start a new revision… starts Rev " + next + "." : "Start a new revision to edit it.";
     return "Rev " + w.letter + " is " + statusLabel(w.status).toLowerCase() + " and read-only. " + action;
   }
+  // The lock where an edit is committed: refused while the working revision is read-only, and when the edit released a
+  // revision outside allow, whether it ends on that revision or on a draft after it (the history seals at either).
+  // When fn has run and is refused, takeBack() removes what it added outside the undo journal (the frozen copy's chunks:
+  // WaffleRevisionStore.markChunks), and the caller puts the rest of the project back. A host answers refused(error) as
+  // it answers its own refusal.
+  const refusals = new WeakSet();
+  function refuse(p) {
+    const error = Object.assign(Error(message(p)), {quiet: true});
+    refusals.add(error);
+    throw error;
+  }
+  const refused = error => refusals.has(error);
+  function commit(p, fn, takeBack) {
+    if (blocked(p)) refuse(p);
+    const before = releasedIds(p.revisions), result = fn();
+    if (p === permitted) return result;
+    const [added] = newReleases(before, p.revisions);
+    if (!locked(p) && !added) return result;
+    const named = locked(p) ? p : {revision: added};
+    takeBack?.();
+    refuse(named);
+  }
   // Where a draft came from, for its row and heading: "Rev A" while that revision exists; a record that names the
   // revision by id and finds none came from a draft since deleted. (Records written before 0.9 name only the label.)
   function fromLabel(p, r) {
@@ -135,5 +157,5 @@ globalThis.WaffleRevisionRecord = (() => {
     return image;
   }
 
-  return Object.freeze({LIMIT, STATUS, snapshotData, withoutSnapshotData, working, workingCopies, list, find, isDraft, isOpen, locked, releasedIds, newReleases, blocked, allow, message, statusLabel, normalizeLetter, fromLabel, fields, checkDraftId, validate});
+  return Object.freeze({LIMIT, STATUS, snapshotData, withoutSnapshotData, working, workingCopies, list, find, isDraft, isOpen, locked, releasedIds, newReleases, blocked, allow, commit, refused, message, statusLabel, normalizeLetter, fromLabel, fields, checkDraftId, validate});
 })();

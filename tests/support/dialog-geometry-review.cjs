@@ -165,8 +165,8 @@ function cases(page, profile = "light") {
     {name:"Board revisions with a parked draft",async open() {
       await restore();
       await sheet("pcb");
-      await page.evaluate(() => WaffleRevisions.allow(() => WaffleNavHost.edit(() => { WaffleRevisions.start(WaffleNavHost.project(), {letter: "A"}); WaffleRevisions.newFrom(WaffleNavHost.project()); },
-        "Drafts", WaffleNavHost.touchedAll())));
+      await page.evaluate(() => WaffleRevisionRecord.allow(() => WaffleNavHost.edit(() => { WaffleRevisions.start(WaffleNavHost.project(), {letter: "A"}); WaffleRevisions.newFrom(WaffleNavHost.project()); },
+        "Drafts", WaffleNavHost.touchedAll()), WaffleNavHost.project()));
       await action("revisions");
       const target = dialog("Board revisions");
       await button(target,"New draft").waitFor();

@@ -391,13 +391,23 @@ globalThis.WaffleImportSidecars = (() => {
       "Missing or corrupt retained original " + item.name + " (" + item.sha256 + ").");
     return raw(bytes);
   }
+  // An import whose exact values were left out (omitted) has none: no rows, no grid rule, no witness. Every writer
+  // (prepareSteps) and reader (exportProvenance) of an import's exact values takes them from here.
+  function exactOf(entry) {
+    const {files, precision, ...provenance} = entry.provenance || {};
+    if (!entry.omitted) return {provenance, files, precision, lost:false};
+    const {exactGrid, exactWitness, ...rest} = provenance;
+    void exactGrid; void exactWitness;
+    return {provenance:rest, files, precision:undefined, lost:true};
+  }
   function* prepareSteps(entries, {locate,signal} = {}) {
     const refs=[], files=new Map(), originals=new Map(), notes=[], kept=new Set();
     for (const e of entries) {
       signal?.throwIfAborted();
       if (e.adopted === false) continue;
       // An unsaved import's own precision (translator-adapters.js settle) is bound as its residuals.
-      const {files:provided, precision:quantized, ...provenance} = e.provenance || {};
+      const {files:provided, provenance, precision:quantized, lost} = exactOf(e);
+      const exactRows = lost ? [] : e.residuals?.length ? e.residuals : quantized?.rows ?? [];
       if (!provided?.length) continue;
       check(provided.length <= MAX_FILES,"Too many files in retained import.");
       const id = e.scopeId || e.index?.ref.id || entryRefs.get(e) || G.WaffleUUID.next();
@@ -422,7 +432,7 @@ globalThis.WaffleImportSidecars = (() => {
         } else check(old && old.sha256 === sha256 && old.byteLength === row.byteLength,"Exact translator input unavailable for " + name + ".");
       }
       const meta = {kind:"projection",id:"projection",documents:e.documents,names:e.names,report:e.report,provenance,
-        ...(e.binding ? {binding:e.binding} : {}), ...(e.residuals?.length || quantized?.rows.length ? {residuals:e.residuals?.length ? e.residuals : quantized.rows} : {}),
+        ...(e.binding ? {binding:e.binding} : {}), ...(exactRows.length ? {residuals:exactRows} : {}),
         ...(e.ruleRows?.length ? {ruleRows:e.ruleRows} : {}), ...(e.omitted ? {omitted:e.omitted} : {})};
       const compare = cachedCompare(), write = canonicalWriter(compare);
       // The reader's bounds are kept here, so a project never holds an index it cannot read back.
@@ -439,12 +449,16 @@ globalThis.WaffleImportSidecars = (() => {
       for (const row of meta.residuals || []) { const keys = Object.keys(row); shapes.set(keys.sort().join(), keys.length); }
       const least = shapes.size * 3 < (meta.residuals?.length ?? 0) ? meta.residuals.length * [...shapes.values()].reduce((a,b) => Math.min(a,b)) : 0;
       let {index, overflow} = least > MAX_CELLS ? {overflow:least+" table cells or more, at most "+MAX_CELLS} : attempt(meta);
-      if (overflow && meta.residuals) {
-        // Without its exact values the import keeps its report, rules and original; the project rounds to 1 nm.
-        const note = t("import_bindings.exactOmitted",{file,count:String(meta.residuals.length),reason:overflow});
-        const {residuals, ...rest} = meta;
+      if (overflow && (meta.residuals || provenance.exactWitness)) {
+        // Without its exact values the import keeps its report, rules and original; the project rounds to 1 nm. The grid
+        // rule and its witness go too: no value of the import is then exact, as without the rule, and the note counts both.
+        // The witness names its count in its header (format-2-model.js gridWitness), so it is not decoded here.
+        const witnessed = Number(/^w1:(\d{1,9}):/.exec(String(provenance.exactWitness ?? "").slice(0, 13))?.[1] ?? 0);
+        const count = (meta.residuals?.length ?? 0) + witnessed, note = t("import_bindings.exactOmitted",{file,count:String(count),reason:overflow});
+        const {residuals, ...rest} = meta, {exactGrid, exactWitness, ...plain} = provenance;
+        void residuals; void exactGrid; void exactWitness;
         // The record says so too (omitted), and later outputs from the project repeat it (exportNotes).
-        ({index, overflow} = attempt({...rest,omitted:{exactValues:residuals.length},report:{...rest.report,notes:[...(rest.report?.notes || []),note]}}));
+        ({index, overflow} = attempt({...rest,provenance:plain,omitted:{exactValues:count},report:{...rest.report,notes:[...(rest.report?.notes || []),note]}}));
         if (!overflow) notes.push(note);
       }
       if (overflow) {
@@ -484,11 +498,17 @@ globalThis.WaffleImportSidecars = (() => {
   }
   function exportProvenance(entry) {
     // Until its first draft binds them, an import's residuals are its provenance's precision (translator-adapters.js settle).
-    const {precision:quantized,...provenance}=entry.provenance||{};
-    const rows=entry.residuals ?? entry.binding?.residuals ?? quantized?.rows;
-    if(!rows?.length)return entry.provenance;
-    return {...provenance,precision:{version:1,scopeId:entry.scopeId,documents:entry.documents,rows}};
+    const {provenance:exact,files,precision:quantized,lost}=exactOf(entry), provenance=files ? {...exact,files} : exact;
+    const rows=lost ? [] : entry.residuals ?? entry.binding?.residuals ?? quantized?.rows ?? [];
+    // Exact values left out at import ride on the group as the note every output repeats (exportNotes).
+    const lacking=entry.omitted?.exactValues ? {exactNote:t("import_bindings.exportOmitted",{file:entry.names?.[0] ?? entry.scopeId,
+      count:String(entry.omitted.exactValues)}),exactDocuments:entry.documents || []} : {};
+    // An import with a source grid has exact values even without rows (format-2-model.js exactValue).
+    if(!rows.length && !provenance.exactGrid)return entry.omitted ? {...provenance,...lacking} : entry.provenance;
+    return {...provenance,...lacking,precision:{version:1,scopeId:entry.scopeId,documents:entry.documents,rows}};
   }
+  // An import record the project opened without, as a group that holds only that note.
+  const unreadableGroup = lost => ({exactNote:t("import_bindings.exportUnreadable",{path:lost.path}),exactDocuments:lost.documents});
   // Manufacturing uses the verified numeric bindings. The input files and translator
   // metadata stay with the import report instead of crossing into the plot worker.
   function manufacturingProvenance(groups, documentId) {
@@ -504,7 +524,8 @@ globalThis.WaffleImportSidecars = (() => {
           row.recordKind === "label" && row.property.startsWith("/sourceTextBox/") ||
           row.recordKind === "part" && /^\/(?:boardLabels|hiddenBoardLabels)\//.test(row.property)
         ));
-        if (rows.length) reduced.precision={version:1,scopeId:scope.scopeId,documents,rows};
+        if (rows.length || group.exactGrid) reduced.precision={version:1,scopeId:scope.scopeId,documents,rows};
+        if (group.exactGrid) Object.assign(reduced,{exactGrid:group.exactGrid,exactWitness:group.exactWitness});
       }
       for (const drawing of Array.isArray(group?.drillDrawings)?group.drillDrawings:[]) {
         if (!drawing || typeof drawing.documentId!=="string" || (documentId && drawing.documentId!==documentId) ||
@@ -540,10 +561,11 @@ globalThis.WaffleImportSidecars = (() => {
     try {
       const lines = dec.decode(raw(value)).split("\n").map(line => line.replace(/\r$/,"")), header = JSON.parse(lines[0]);
       if (header?.kind === HEADER_KIND && header.id === ref.id)
-        for (const line of lines.slice(1)) { if (!line.startsWith('{"kind":"input"')) break; inputs.push(input(JSON.parse(line))); }
+        for (const line of lines.slice(1, MAX_FILES + 1)) { if (!line.startsWith('{"kind":"input"')) break; inputs.push(input(JSON.parse(line))); }
     } catch { inputs = []; } // silent: probe (the path's digest below)
     const digest = /^\.waffle\/imports\/([0-9a-f]{64})\/bindings-/.exec(ref.path)?.[1];
-    if (!inputs.length && digest) inputs = [{kind:"input", id:"input-000000", sha256:digest}];
+    // Only a guess: the closure treats that original as optional (format-2-closure.js).
+    if (!inputs.length && digest) inputs = [{kind:"input", id:"input-000000", sha256:digest, guessed:true}];
     return {path:ref.path, id:ref.id, reason:String(error?.message || error).replace(/\.$/,""), limit:error?.code === LIMIT, inputs,
       documents:inputs.flatMap(r => r.metadata?.documents || [])};
   }
@@ -556,11 +578,10 @@ globalThis.WaffleImportSidecars = (() => {
   const unreadableNote = u => ({level:u.limit ? "info" : "warning",
     text:t(u.limit ? "import_bindings.tooLarge" : "import_bindings.unreadable",{path:u.path,reason:u.reason})});
   // What an output says about exact values it lacks: left out at import (the record's omitted count) or unreadable.
-  function exportNotes(entries, unreadables, documents) {
-    const concerns = ids => !documents || !ids.length || ids.some(id => documents.has(id));
-    return [...entries.filter(e => e.omitted?.exactValues && concerns(e.documents || [])).map(e =>
-      t("import_bindings.exportOmitted",{file:e.names?.[0] ?? e.scopeId,count:String(e.omitted.exactValues)})),
-      ...unreadables.filter(u => concerns(u.documents)).map(u => t("import_bindings.exportUnreadable",{path:u.path}))];
+  // What an output of these documents says about exact values its export groups lack (exportProvenance, unreadableGroup).
+  function exportNotes(groups, documents) {
+    const concerns = ids => !documents || !ids?.length || ids.some(id => documents.has(id));
+    return groups.filter(g => g?.exactNote && concerns(g.exactDocuments)).map(g => g.exactNote);
   }
-  return Object.freeze({FORMAT,HEADER_KIND,IGNORE,ignoreText,prepare,prepareSync,parse,probe,unreadable,unreadableNote,exportNotes,restore,exportProvenance,manufacturingProvenance,dependencies,originalFiles,removed,grant,retainCopy,sha,verified,pathName,cmp,canonical,logical});
+  return Object.freeze({FORMAT,HEADER_KIND,IGNORE,ignoreText,prepare,prepareSync,parse,probe,unreadable,unreadableNote,unreadableGroup,exportNotes,restore,exportProvenance,manufacturingProvenance,dependencies,originalFiles,removed,grant,retainCopy,sha,verified,pathName,cmp,canonical,logical});
 })();

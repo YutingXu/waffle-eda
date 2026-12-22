@@ -42,9 +42,9 @@ async function run(browser) {
         lastTouched = touched;
         return origEdit(fn, label, touched, scope);
       };
+      h.edit = spyEdit; // the manager edits through the editor host
       const d = globalThis.WaffleConstraintsView.open({
-        project: h.project(), doc: h.doc(), defs: h.defs(),
-        info: h.info, edit: spyEdit, exportFile: h.exportFile
+        project: h.project(), doc: h.doc(), defs: h.defs(), info: h.info, exportFile: h.exportFile
       });
       const tabKeys = [...d.querySelectorAll(".cm-tab")].map(b => b.dataset.tab);
       for (const k of ["mask", "plane", "manufacturing", "returnPath", "creepage"]) {
@@ -107,6 +107,7 @@ async function run(browser) {
       const declaredFields = Array.isArray(lastTouched) && lastTouched[0]?.fields?.includes("rules");
 
       d.close();
+      h.edit = origEdit;
       return {tabKeys, maskRows, hasSpacingAdd, selectedCells, editsAfterPaste, declaredFields, hasInlineSel, popupKeptEditor, styleTextAfter, dismissCleaned, editsAfterDismiss};
     });
 

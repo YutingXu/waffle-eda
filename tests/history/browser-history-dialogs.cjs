@@ -129,7 +129,7 @@ async function boardRevisions(page) {
   }), [true, false, 0]);
   await page.evaluate(() => {
     const h = WaffleNavHost;
-    WaffleRevisions.allow(() => h.edit(() => { h.project().name = "Updated board"; }, "Rename project", [{fields:["name"]}]));
+    WaffleRevisionRecord.allow(() => h.edit(() => { h.project().name = "Updated board"; }, "Rename project", [{fields:["name"]}]), h.project());
   });
   await page.getByRole("button", {name:"Refresh comparison"}).click();
   await compared();

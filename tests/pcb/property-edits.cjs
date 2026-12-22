@@ -170,7 +170,9 @@ for (const row of TABLE) for (const route of Object.keys(ROUTES)) {
     const held = locked && A.locks.holds(row.key.split(".")[0]);
     if (!held) for (const [k, v] of Object.entries(row.becomes || {})) if (v === undefined) delete want[k]; else want[k] = v;
     assert.deepEqual(is, want);
-    if (held) assert.match(said, /is locked/);
+    // (The twin beside a locked object takes the value, so that is counted. Where nothing changes, the reason is named.)
+    if (held && route === "Properties, several" && row.becomes) { assert.match(said, row.told ? /^1 object changed \(1 locked kept\) · / : /^1 object changed \(1 locked kept\)$/); if (row.told) assert.match(said, row.told); }
+    else if (held) assert.match(said, /is locked/);
     else if (row.refused) assert.match(said, row.refused);
     else if (row.told) assert.match(said, row.told);
     else assert.equal(said, "");
@@ -183,11 +185,14 @@ check("an unknown power-port style names the styles", () => {
   const s = scene("netlabel"); Object.assign(s.own, {kind: "power", style: "gnd"});
   assert.match(E.resultText(L.apply(s.d, s.defs, ["own"], "style", "foo")), /^Use one of: .*\bgnd\b/);
 });
-// Several objects, one locked: the rest change, and the status says which did not.
+// Several objects, one locked: the rest change, and the status counts it. All locked: the reason.
 check("several, one locked", () => {
   const s = scene("via", true), h = host(s);
   E.setField(h, [s.own, s.twin], "diameter", 2);
-  assert.deepEqual([s.own.diameter, s.twin.diameter], [1.6, 2]); assert.match(h.said, /A via is locked/);
+  assert.deepEqual([s.own.diameter, s.twin.diameter], [1.6, 2]); assert.equal(h.said, "1 object changed (1 locked kept)");
+  s.twin.locked = true;
+  assert.equal(E.setField(h, [s.own, s.twin], "diameter", 3), false);
+  assert.deepEqual([s.own.diameter, s.twin.diameter, h.said], [1.6, 2, "2 objects are locked — unlock in Inspector"]);
 });
 // Designators are judged together, so two parts can trade names, by the owner and by the command.
 check("traded designators", () => {

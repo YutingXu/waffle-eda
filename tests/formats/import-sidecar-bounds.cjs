@@ -6,7 +6,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 for (const name of ["model","source-file","sexpr","revisions","zip","shared/encoding-crypto/vendor/zipjs-deflate",
   "format-2-codec","format-2-units","format-2-values","format-2-model","format-2-models","format-2-closure",
-  "import-sidecars","project-archive"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
+  "import-sidecars","project-archive","folder-project-engine"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const installed = [];
 globalThis.WaffleImportReports = {retainedForSession:session => installed.find(i=>i.session===session)?.entries || [],
   installRetained:(session, entries, lost) => installed.push({session, entries, lost})};
@@ -34,11 +34,27 @@ assert.equal(reread.metadata.residuals, undefined, "no exact values were written
 assert.deepEqual(reread.metadata.omitted, {exactValues:1000}, "the record says how many were left out");
 assert.deepEqual(reread.metadata.report.notes, ["Imported.", kept.notes[0]], "the saved report says what was left out");
 // Later outputs from the project repeat it, for its own documents only.
-const restored = S.restore(reread);
-assert.deepEqual(S.exportNotes([restored], [], new Set(["doc-1"])),
-  ["Board.PcbDoc: 1000 exact source values were left out when it was imported. This output uses them rounded to 1 nm."]);
-assert.deepEqual(S.exportNotes([restored], [], new Set(["doc-2"])), []);
+const restored = S.restore(reread), groups = [S.exportProvenance(restored)];
+const leftOut = "Board.PcbDoc: 1000 exact source values were left out when it was imported. This output uses them rounded to 1 nm.";
+assert.deepEqual(S.exportNotes(groups, new Set(["doc-1"])), [leftOut]);
+assert.deepEqual(S.exportNotes(groups, new Set(["doc-2"])), []);
+// The files sent to a fabricator do not repeat it: a rounding of at most 1 nm is the designer's to know.
+assert.deepEqual(S.manufacturingProvenance(groups, "doc-1"), [], "fabrication outputs carry no note");
 assert.deepEqual(record(S.prepareSync([restored])).metadata.omitted, {exactValues:1000}, "a later save keeps the marker");
+// An import with a grid rule loses the rule and its witness with its rows: over the limit it exports as on main.
+const grid = {unit:"nm", numerator:127, denominator:50};
+const gridded = S.prepareSync([entry({residuals:[...rows(999), {...row(999), samples:new Array(MAX_CELLS).fill(7)}],
+  provenance:{version:1, exactGrid:grid, exactWitness:"w1:500:AAAAAAAAAAA=", files:[{name:"Board.PcbDoc", bytes:original, sha256}]}})]);
+const griddedRecord = record(gridded);
+assert.deepEqual(griddedRecord.metadata.omitted, {exactValues:1500}, "the values the rule gave back are left out too, and counted");
+assert.equal(griddedRecord.metadata.provenance.exactGrid, undefined, "the grid rule is left out with the rows");
+assert.equal(griddedRecord.metadata.provenance.exactWitness, undefined, "and so is its witness");
+const griddedGroup = S.exportProvenance(S.restore(griddedRecord));
+assert.equal(griddedGroup.precision, undefined, "an output has no exact values from it");
+assert.equal(griddedGroup.exactNote, leftOut.replace("1000", "1500"), "only the note");
+// Within the limit both stay.
+const within = record(S.prepareSync([entry({residuals:rows(10), provenance:{version:1, exactGrid:grid, exactWitness:"w1:500:AAAAAAAAAAA=", files:[{name:"Board.PcbDoc", bytes:original, sha256}]}})]));
+assert.deepEqual([within.metadata.provenance.exactGrid, within.metadata.provenance.exactWitness], [grid, "w1:500:AAAAAAAAAAA="]);
 
 // Exactly at the limit, the values are written and read back.
 const base = Number(cells) - MAX_CELLS;
@@ -88,8 +104,11 @@ assert.equal(damaged.limit, false);
 assert.equal(S.unreadableNote(damaged).level, "warning");
 assert.match(S.unreadableNote(damaged).text, /could not be read: Incomplete retained import index\. The project opens without it and keeps the record and its original file unchanged\.$/);
 assert.deepEqual(damaged.inputs.map(r => r.sha256), [sha256]);
-assert.deepEqual(S.unreadable(enc.encode("not json"), overRef, Error("bad")).inputs, [{kind:"input", id:"input-000000", sha256}],
+assert.deepEqual(S.unreadable(enc.encode("not json"), overRef, Error("bad")).inputs, [{kind:"input", id:"input-000000", sha256, guessed:true}],
   "a record with no readable header keeps the original its path names");
+// Its input rows are read no further than a readable record's (500 files).
+const crowded = enc.encode([header, ...Array.from({length:600}, (_, i) => ({...inputRow, id:"input-" + String(i).padStart(6, "0")})), projection].map(S.canonical).join("\n") + "\n");
+assert.equal(S.unreadable(crowded, overRef, Error("bad")).inputs.length, 500);
 
 async function main() {
   // A project whose record cannot be read opens without it, with the record and its original as members.
@@ -108,6 +127,20 @@ async function main() {
   const zip = await Z.archive({...opened, read:async p => p === S.IGNORE ? enc.encode(S.ignoreText) : opened.files.get(p)});
   const names = Buffer.from(zip.bytes).toString("latin1");
   assert.ok(names.includes("Instrument/" + overRef.path) && names.includes("Instrument/" + S.logical(sha256)), "the ZIP keeps the record and its original");
+  // The folder worker probes a project's records at open, off the editor's thread.
+  const probed = await WaffleFolderProjectEngine.create().run({op:"probeRecords", records:[{ref:overRef, file:{path:overRef.path, bytes:over}},
+    {ref:small.refs[0], file:{path:small.refs[0].path, bytes:small.files.get(small.refs[0].path)}}]});
+  assert.deepEqual(probed.map(u => [u.path, u.limit]), [[overRef.path, true]]);
+  // A record with an unreadable first line and no original on disk still opens: the original its path names is optional.
+  const gone = {kind:"importIndex", id:"scope-9", path:".waffle/imports/" + "a".repeat(64) + "/bindings-scope-9.json"};
+  const garbled = F.serialize(F.edit(M.parse(disk(name)), {put:[gone]}));
+  const missing = await Z.verifyClosure({manifestPath:name, read:async p => p === name ? garbled : p === gone.path ? enc.encode("garbled\n") :
+    p === S.IGNORE ? enc.encode(S.ignoreText) : p.startsWith(".waffle/imports/aaaa") ? null : disk(p)});
+  assert.deepEqual(missing.unreadable.map(u => [u.path, u.limit]), [[gone.path, false]]);
+  assert.equal(missing.members.some(m => m.path === S.logical("a".repeat(64))), false, "an absent guessed original is no member");
+  // Only an absent file is absent: any other failure to read it is reported.
+  await assert.rejects(Z.verifyClosure({manifestPath:name, read:async p => p === name ? garbled : p === gone.path ? enc.encode("garbled\n") :
+    p === S.IGNORE ? enc.encode(S.ignoreText) : p.startsWith(".waffle/imports/aaaa") ? Promise.reject(Error("permission denied")) : disk(p)}), /permission denied/);
   // A save (and a save-as) keeps both, even when a readable re-import of the same original is discarded.
   const notes = [], again = S.prepareSync([{...entry({residuals:rows(10)}), scopeId:"scope-2"}]);
   for (const [p, data] of again.files) folder.set(p, data);
@@ -119,22 +152,26 @@ async function main() {
   // A save before the reports load installs the unreadable record with the readable ones, so its note is not lost.
   const alerts = [], first = {};
   let live = first;
-  const probe = () => U.checkSidecars({host:{fileSession:()=>live, info:text=>alerts.push(text)}, refs:[overRef],
-    lease:{read:async()=>[over]}});
-  const delayed = probe();
-  live = {};
-  await delayed;
-  assert.equal(alerts.length,0);
-  await probe();
-  await probe();
+  const tell = session => U.announceUnreadable({fileSession:()=>live, info:text=>alerts.push(text)}, session, [lost]);
+  await tell({});
+  assert.equal(alerts.length,0,"a file session that is no longer open is told nothing");
+  await tell(first);
+  await tell(first);
+  const second = live = {};
+  await tell(second);
   live = first;
-  await probe();
+  await tell(first);
   assert.equal(alerts.length,2,"one notice per file session");
   const parked = await U.sidecarPlan({host:{info(){}, fileSession:() => "active"}, fileSession:"parked",
     prior:[overRef, again.refs[0]], read});
   assert.equal(installed.at(-1).session, "parked");
   assert.ok(parked.refs.some(r=>r.path===again.refs[0].path), "the parked session keeps its own readable import");
-  assert.deepEqual(installed.at(-1).lost.map(u => u.path), [overRef.path]);
+  assert.deepEqual(installed.at(-1).lost.map(g => g.exactNote), [S.unreadableGroup(lost).exactNote]);
+  // That save marks the reports loaded, so it tells the record itself when the open-time notice never did, once.
+  const late = [], fresh = {}, save = () => U.sidecarPlan({host:{info:text => late.push(text), fileSession:() => fresh}, prior:[overRef, again.refs[0]], read});
+  await save();
+  await save();
+  assert.equal(late.filter(text => text.includes(overRef.path)).length, 1, "a save before the reports load tells the unreadable record once");
 
   // MCP: an import past the limit says so (notes), counts only the inputs it kept, and later outputs repeat it.
   const mini = Waffle.project("Mini"), board = mini.documents.find(d => d.kind === "pcb");

@@ -256,6 +256,37 @@ async function browserChannels(browser) {
     assert.equal((await countsNow()).parts, origCount * 4 - 1, "cut removed the object from this channel only");
     await page.evaluate(() => WaffleNavHost.act("undo"));
 
+    // With a locked object beside it, the guard takes and copies only the other one, and counts the locked one.
+    for (const [action, button, gone, said] of [["cut", "Unlink and cut here", 1, "1 object cut (1 locked kept)"], ["cut", "Cut in all channels", 4, "1 object cut in all channels (1 locked kept)"],
+      ["delete", "Unlink and delete here", 1, "1 object deleted (1 locked kept)"], ["delete", "Delete in all channels", 4, "1 object deleted in all channels (1 locked kept)"]]) {
+      const locked = await page.evaluate(([id, action]) => {
+        const H = WaffleNavHost, d = H.doc(), members = new Set(Object.values(d.channelGroups[0].channels[1].members)), other = d.items.find(i => i.kind === "part" && i.id !== id && members.has(i.id));
+        H.edit(() => { other.locked = true; }, "Lock", [other]);
+        H.select([id, other.id], id); H.act(action);
+        return other.id;
+      }, [ch2HitWorld.id, action]);
+      await guard.locator("button", {hasText: button}).click();
+      await guard.waitFor({state: "hidden"});
+      assert.equal((await countsNow()).parts, origCount * 4 - gone, button);
+      assert.deepEqual(await page.evaluate(() => [document.querySelector("#status").textContent, WaffleNavHost.selection()]), [said, [locked]], button);
+      if (action === "cut") assert.deepEqual(await page.evaluate(() => WaffleNavHost.clipboard().items.filter(i => i.kind === "part").map(i => i.id)), [ch2HitWorld.id], button + ": the clipboard");
+      await page.evaluate(() => { WaffleNavHost.act("undo"); WaffleNavHost.act("undo"); });
+    }
+
+    // A locked copy follows its Master after the edit is checked: it is said to have followed, not to be kept.
+    const followed = await page.evaluate(async id => {
+      const H = WaffleNavHost, g = H.doc().channelGroups[0], item = id => H.doc().items.find(i => i.id === id), at = () => [item(id).x, item(id).y];
+      const key = Object.keys(g.channels[1].members).find(k => g.channels[1].members[k] === id), master = g.channels.find(c => c.role === "master").members[key];
+      H.edit(() => { item(id).locked = true; }, "Lock", [item(id)]);
+      H.select([master, id], master); H.canvas().focus();
+      const before = at(); H.executeKey("nudge", [0, -1]);
+      const now = at(), said = document.querySelector("#status").textContent;
+      H.act("undo"); H.act("undo");
+      return {moved: now[1] - before[1], said};
+    }, ch2HitWorld.id);
+    assert.ok(Math.abs(followed.moved + 1.27) < 1e-6, "the copy moves with its Master");
+    assert.equal(followed.said, "1 object moved (1 locked object followed).");
+
     // Undo override -> collapse -> expand -> commit (4 undo steps total)
     await page.evaluate(() => {
       WaffleNavHost.act("undo"); // expand

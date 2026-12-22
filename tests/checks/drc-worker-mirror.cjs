@@ -239,6 +239,9 @@ function differential() {
     // Rules scoped by a net name, a room, a designator and a distance from a part, with edits that move
     // those scopes' answers: the mirror's own journal says what changed, and the scope table what follows.
     [{BOARD:"bench", SCOPES:"1", SCOPED:"1", EXTRA:"1", ORDER:"1"}, "11", "40"], [{MANUAL:"1", BOARD:"bench", SCOPES:"1", ORDER:"1"}, "12", "40"],
+    // As the editor, which takes Un-Routed Net from its own connectivity: through edits, undo, redo, refills and
+    // Manual DRC seeds, the worker keeps none and the editor's equal a fresh worker's.
+    [{UNROUTED:"1", MANUAL:"1", EXTRA:"1"}, "3", "40"], [{UNROUTED:"1", MANUAL:"1", UNDODEL:"1", STRICT:"1"}, "1"], [{UNROUTED:"1", MANUAL:"1", BOARD:"bench"}, "7", "30"],
   ];
   for (const [env, seed, steps = "30"] of runs) {
     const label = JSON.stringify(env) + " seed " + seed;

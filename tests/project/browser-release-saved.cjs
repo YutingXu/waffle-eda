@@ -63,7 +63,7 @@ require("../support/async-suite.cjs")(async () => {
   // What the window shows of its board revisions.
   const shown = page => page.evaluate(async () => {
     const p = WaffleNavHost.project(), R = globalThis.WaffleRevisions || await WaffleLazy.need("WaffleRevisions");
-    return {working: R.working(p), frozen: R.list(p).map(r => r.letter + " " + r.status), locked: R.locked(p)};
+    return {working: R.working(p), frozen: R.list(p).map(r => r.letter + " " + r.status), locked: WaffleRevisionRecord.locked(p)};
   });
   const revisions = page => page.locator("dialog.revisions-dialog[open]");
   const close = async page => { await page.keyboard.press("Escape"); await revisions(page).waitFor({state: "detached"}); };
@@ -154,16 +154,16 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(await shown(page), released, "Undo does not take a release back");
     // Any edit that adds a released revision (a proposal, a merge, a restored version: the editor's one seal point).
     {
-      const before = await page.evaluate(() => { const h = WaffleNavHost; WaffleRevisions.allow(() => h.edit(() => { h.project().notes = "a step to undo"; }, "Notes", [{fields: ["notes"]}])); return h.project().notes; });
+      const before = await page.evaluate(() => { const h = WaffleNavHost; WaffleRevisionRecord.allow(() => h.edit(() => { h.project().notes = "a step to undo"; }, "Notes", [{fields: ["notes"]}]), h.project()); return h.project().notes; });
       assert.equal(before, "a step to undo");
       const other = await page.evaluate(() => {
         const h = WaffleNavHost, p = h.project();
-        WaffleRevisions.allow(() => h.edit(() => { p.revisions = [...p.revisions, {...p.revisions[0], id: "by-a-proposal", letter: "AP"}]; }, "Apply proposal", [{fields: ["revisions"]}]));
+        WaffleRevisionRecord.allow(() => h.edit(() => { p.revisions = [...p.revisions, {...p.revisions[0], id: "by-a-proposal", letter: "AP"}]; }, "Apply proposal", [{fields: ["revisions"]}]), p);
         h.act("undo");
         return {letters: h.project().revisions.map(r => r.letter), notes: h.project().notes};
       });
       assert.deepEqual(other, {letters: ["A", "AP"], notes: "a step to undo"}, "Undo stops at it, whatever made the release");
-      await page.evaluate(() => { const h = WaffleNavHost; WaffleRevisions.allow(() => h.edit(() => { h.project().revisions = h.project().revisions.filter(r => r.id !== "by-a-proposal"); delete h.project().notes; }, "Test cleanup", [{fields: ["revisions", "notes"]}])); });
+      await page.evaluate(() => { const h = WaffleNavHost; WaffleRevisionRecord.allow(() => h.edit(() => { h.project().revisions = h.project().revisions.filter(r => r.id !== "by-a-proposal"); delete h.project().notes; }, "Test cleanup", [{fields: ["revisions", "notes"]}]), h.project()); });
     }
     await saveAll(page);
     const [packA] = packsOf(dir), saved = revisionsOf(manifest);
@@ -389,6 +389,7 @@ require("../support/async-suite.cjs")(async () => {
       assert.equal(await page.evaluate(() => WaffleNavHost.project().revisions), undefined, "the window has no revision the folder lost");
       await act(page, "revisions");
       await revisions(page).getByRole("button", {name: /^New revision from /}).click();
+      await page.waitForFunction(() => WaffleNavHost.project().revision?.letter === "E");
       await close(page);
       await saveAll(page);
       assert.ok(!fs.readFileSync(manifest, "utf8").includes("boardRevision."), "and its next save writes none back");
