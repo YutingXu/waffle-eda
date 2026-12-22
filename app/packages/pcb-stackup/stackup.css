@@ -1,4 +1,4 @@
-/* Layer stack manager (stackup.js): the Stackup tab's table and side, the inline cell editors, the via-span and
+/* Layer stack manager (stackup-ui.js): the Stackup tab's table and side, the inline cell editors, the via-span and
    cross-section drawings, and the impedance profile editor. The frame, tabs, toolbar and footer are the builder's. */
 .stk-split {grid-template-columns:minmax(0,1fr) auto var(--stk-side-w,320px);flex:1 1 auto;min-height:0}
 .stk-main {min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}
@@ -54,7 +54,6 @@
 /* The table scrolls itself (it keeps the kit's 8 px overhang; a scrolling wrapper would clip it): differential and
    coplanar profiles add columns past 880 px. */
 .stk-imp-table {display:block;overflow:auto;max-height:30vh}
-/* Library gap (PR 562 item 4), as in viastack.css: a number field in a table cell keeps a number field's width. */
 /* Column widths, so the profile's values keep one line a row and fit the body: the layer and the model are capped and
    cut their text, the references fill 104 px columns (their longest choice whole), the etch field is as narrow as its
    value. */
@@ -62,11 +61,8 @@
 .stk-imp-table :is(th,td):last-child {max-inline-size:72px}
 .stk-imp-table :is(th,td):is(:nth-child(3),:nth-child(4)) {inline-size:104px;max-inline-size:104px}
 .stk-imp-table td:is(:nth-child(3),:nth-child(4)) > select {inline-size:100%;min-inline-size:0}
-.stk-imp-table td > .ui-field-measure {min-inline-size:calc(var(--field-number-width) + 2em)}
 .stk-imp-table td > .stk-num {inline-size:64px}
 .stk-imp-table th:nth-last-child(2) {max-inline-size:72px}
-/* Library gap, as in viastack.css: a table row of fields takes the touch target height. */
-@media (any-pointer:coarse) {.stk-imp-table td:has(> :is(.ui-field-measure,select,input)) {block-size:var(--ctl-h-touch)}}
 .stk-imp-table .stk-num::placeholder {color:var(--muted);font-style:italic}
 .stk-strong {font-weight:var(--fw-semibold)}
 .stk-xsec-wrap {display:grid;grid-template-columns:minmax(0,480px) minmax(200px,1fr);gap:var(--s-12);align-items:start;margin-block-start:var(--s-8)}

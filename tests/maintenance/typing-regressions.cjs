@@ -259,7 +259,7 @@ async function sharedPerformanceOwners() {
 // row threw a ReferenceError instead of selecting the two parts on the board.
 function dfaViolationRow() {
   const {appFile} = require("../support/app-source-paths.cjs");
-  for (const m of ["parts", "stackup", "impedance", "altium-rules", "net-intent", "signals", "rules", "length-tuning", "dfa", "windowed-table", "constraints"]) require(appFile(m + ".js"));
+  for (const m of ["parts", "stackup", "impedance", "altium-rules", "net-intent", "signals", "rules", "length-tuning", "dfa", "windowed-table", "constraints", "constraints-view"]) require(appFile(m + ".js"));
   const store = new Map([["atrium-constraints-v1", JSON.stringify({tab: "dfa"})]]);
   const storage = globalThis.localStorage;
   globalThis.localStorage = {getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v))};
@@ -275,7 +275,7 @@ function dfaViolationRow() {
   globalThis.WaffleNavHost = {project: () => project, defs: () => new Map([[chip.id, chip]]), revision: () => 0, units: () => "mm", on: () => () => {},
     currentId: () => "sheet", selectDocument: id => calls.push(["document", id]), select: (ids, id) => calls.push(["select", ids, id]), centerOn: at => calls.push(["center", at])};
   try {
-    const d = WaffleConstraints.open({project, doc: board, defs: new Map([[chip.id, chip]])});
+    const d = WaffleConstraintsView.open({project, doc: board, defs: new Map([[chip.id, chip]])});
     assert.ok(d, "the Constraint Manager opens");
     const row = d.find(n => n.tagName === "TR" && n.tabIndex === 0 && n.onclick && n.textContent.includes("C1"));
     assert.ok(row, "the DFA tab lists the C1–C2 violation");

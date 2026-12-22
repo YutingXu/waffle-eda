@@ -1,0 +1,14 @@
+{"kind":"pcb","formatVersion":"2.0","id":"01a292a1-bbae-78bf-bf3c-0031c73d9116","requires":[]}
+{"kind":"track","id":"01a292a1-bbae-78bf-bf3c-0031c73d9119","layer":"Top","net":"SENSE","order":"4","points":[[0,0],[0,2540000]],"width":300000}
+{"kind":"track","id":"01a292a1-bbae-78bf-bf3c-0031c73d911a","layer":"Top","net":"SENSE","order":"8","points":[[1270000,0],[1270000,2540000]],"width":400000}
+{"kind":"track","id":"01a292a1-bbae-78bf-bf3c-0031c73d911b","layer":"Top","net":"SENSE","order":"C","points":[[2540000,0],[2540000,2540000]],"width":200000}
+{"kind":"track","id":"01a292a1-bbae-78bf-bf3c-0031c73d911c","layer":"Top","net":"SENSE","order":"G","points":[[3810000,0],[3810000,2540000]],"width":200000}
+{"kind":"track","id":"01a292a1-bbae-78bf-bf3c-0031c73d911d","layer":"Top","net":"SENSE","order":"K","points":[[5080000,0],[5080000,2540000]],"width":200000}
+{"kind":"track","id":"01a292a1-bbae-78bf-bf3c-0031c73d911e","layer":"Top","net":"SENSE","order":"O","points":[[6350000,0],[6350000,2540000]],"width":200000}
+{"kind":"track","id":"01a292a1-bbae-78bf-bf3c-0031c73d911f","layer":"Top","net":"SENSE","order":"S","points":[[7620000,0],[7620000,2540000]],"width":200000}
+{"kind":"track","id":"01a292a1-bbae-78bf-bf3c-0031c73d9120","layer":"Top","net":"SENSE","order":"W","points":[[8890000,0],[8890000,2540000]],"width":200000}
+{"kind":"track","id":"01a292a1-bbae-78bf-bf3c-0031c73d9121","layer":"Top","net":"SENSE","order":"a","points":[[10160000,0],[10160000,2540000]],"width":200000}
+{"kind":"track","id":"01a292a1-bbae-78bf-bf3c-0031c73d9122","layer":"Top","net":"SENSE","order":"e","points":[[11430000,0],[11430000,2540000]],"width":200000}
+{"kind":"track","id":"01a292a1-bbae-78bf-bf3c-0031c73d9123","layer":"Top","net":"SENSE","order":"i","points":[[12700000,0],[12700000,2540000]],"width":200000}
+{"kind":"track","id":"01a292a1-bbae-78bf-bf3c-0031c73d9124","layer":"Top","net":"SENSE","order":"m","points":[[13970000,0],[13970000,2540000]],"width":200000}
+{"kind":"documentSettings","id":"01a292a1-bbb7-765d-89d9-e7c189909c85","value":{"grid":250000,"notes":[],"outline":[]}}

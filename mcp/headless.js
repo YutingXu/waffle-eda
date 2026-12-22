@@ -174,13 +174,13 @@ globalThis.WaffleHeadless = (() => {
 
   const project = () => S.work || S.base || fail("Load the saved project first.");
   const defsOf = p => new Map(p.library.map(d => [d.id, d]));
-  // A document by ID or name (the rule of the server's _pick_doc and run_command's document_id), else the
-  // first of the kind. A document of another kind is refused, never read as "no findings".
-  // arg: the argument that named it, which a refusal names.
+  // Retry a miss without the kind so we can explain a wrong-kind selection.
   function documentFor(p, id, kind, arg = "document_id") {
-    const named = id != null && (p.documents.find(x => x.id === id) || p.documents.find(x => x.name === id) ||
-      p.documents.find(x => String(x.name).toLowerCase() === String(id).toLowerCase()));
-    const d = id != null ? named : p.documents.find(x => x.kind === kind) || p.documents[0];
+    let d;
+    try {
+      if (id == null) d = kind === "pcb" ? Waffle.boardSelection(p, {}).board : p.documents.find(x => x.kind === kind) || p.documents[0];
+      else d = Waffle.findDocument(p, id, kind) || (kind && Waffle.findDocument(p, id));
+    } catch (e) { fail(arg + ": " + e.message); }
     if (!d) fail(id != null ? arg + ": The project has no document " + id + ". list_documents lists the documents with their IDs." :
       "The project has no " + (kind === "pcb" ? "PCB layout." : "documents."));
     if (kind && d.kind !== kind) fail((id != null ? arg + ": " : "") + "Document " + d.name + (id != null && id !== d.name ? " (" + id + ")" : "") + " is a " + (KIND_NAMES[d.kind] || d.kind) + "; this tool needs a " + KIND_NAMES[kind] + ". list_documents lists the documents with their kinds.");
@@ -188,6 +188,7 @@ globalThis.WaffleHeadless = (() => {
   }
   const KIND_NAMES = {pcb: "PCB layout", schematic: "schematic sheet", panel: "panel", drawing: "drawing"};
   const board = (p, id, arg) => documentFor(p, id, "pcb", arg);
+  const boardId = (p, a) => a.board == null ? undefined : board(p, a.board, "board").id;
   // The operation in progress, for its check of locked objects (dispatch): the working copy it began with, whether it
   // asked to edit that in place and, when that holds locked objects, its text then.
   let edit = {start: null, inPlace: false, text: null};
@@ -235,13 +236,14 @@ globalThis.WaffleHeadless = (() => {
     return {name: p.name, working_revision: revisionOf(p), documents: p.documents.map(d => ({id: d.id, kind: d.kind, name: d.name, items: d.items.length})),
       hasCalculations:!!calculationDocuments.length,calculationDocuments};
   }
-  const revisionOf = p => p.revision ? {letter:p.revision.letter, status:p.revision.status} : null;
+  // The lock is WaffleRevisionRecord's decision: automation.py revision_gate reads it here.
+  const revisionOf = p => p.revision ? {letter:p.revision.letter, status:p.revision.status, locked:WaffleRevisionRecord.locked(p)} : null;
   function info() {
     const has = n => !!globalThis[n];
     return {loaded: !!S.base, digest: S.digest, working: !!S.work,
       documents: S.base ? project().documents.map(d => ({id: d.id, kind: d.kind, name: d.name})) : [],
-      variants: S.base ? (globalThis.WaffleVariants?.list(project()) || []).map(v => ({id: v.id, name: v.name, description: v.description || ""})) : [],
-      active_variant: S.base ? (globalThis.WaffleVariants?.find(project(), project().activeVariant)?.name || null) : null,
+      variants: S.base ? Waffle.variants.list(project()).map(v => ({id: v.id, name: v.name, description: v.description || ""})) : [],
+      active_variant: S.base ? variantName(project()) : null,
       modules: {drc: has("WaffleDRC"), router: has("WaffleRouter"), autorouter: has("WaffleAutorouter"), fanout: has("WaffleFanout"),
         length: has("WaffleLength"), scripting: has("WaffleScripting"), api: has("WaffleAPI")}};
   }
@@ -599,8 +601,9 @@ globalThis.WaffleHeadless = (() => {
   function translatedJob(a, body) {
     const J = need("WaffleOutputJobs", "shell/project-io-staging/output-jobs.js"), p = JSON.parse(body);
     let ref = a.definition ?? a.job ?? fail("Name a job set (job) or pass a definition.");
-    if (a.board != null) { board(p, a.board, "board"); ref = {...J.resolve(p, ref, a), board: a.board}; }
-    if (a.panel != null) ref = {...J.resolve(p, ref, a), panel: a.panel};
+    if (a.board != null || a.panel != null) ref = J.resolve(p, ref, a);
+    if (a.board != null) ref.board = boardId(p, a);
+    if (a.panel != null) ref.panel = documentFor(p, a.panel, "panel", "panel").id;
     const session = WaffleTranslators.exportSession();
     const r = J.run(p, ref, {date: dateOf(a.date), revision: a.revision, reportHashes: false, provenance:a.provenance,
       odbEnabled:a.odbEnabled!==false, translate: (id, model, options) => session(id, model, {...options, referencePage: a.referencePage})});
@@ -616,16 +619,14 @@ globalThis.WaffleHeadless = (() => {
     if (!V) { if (a.variant != null && a.variant !== "") fail("Assembly variants are not available in this build (variants.js)."); return p; }
     try { return V.forOutput(p, a.variant); } catch (e) { fail(e.message); }
   }
-  const variantName = p => p.variantApplied?.name ?? (globalThis.WaffleVariants?.find(p, p.activeVariant)?.name || null);
+  const variantName = p => p.variantApplied?.name ?? Waffle.variants.current(p)?.name ?? null;
 
   // ---------------------------------------------------------------- BOM
   function bom(a) {
     const B = need("WaffleBOM", "packages/bom/bom.js"), base = project();
-    const p = variantOf(base, a.variant !== undefined ? a : {variant: B.findView(base, a.view || "")?.variant});
-    if (a.board != null) board(p, a.board, "board");
-    const view = a.view ? (B.findView(p, a.view) || fail("There is no BOM view called " + a.view + ". Views: " + (B.views(p).map(v => v.name).join(", ") || "none") + ".")) : null;
-    const collected = B.collect(p, {source: a.source ?? view?.source, board: a.board});
-    const settings = view ? {view: view.name} : {};
+    const settings = B.viewSettings(base, {view: a.view, variant: a.variant});
+    const p = variantOf(base, settings);
+    const collected = B.collect(p, {source: a.source ?? settings.source, board: boardId(p, a)});
     if (a.columns) settings.columns = a.columns;
     if (a.group_by) settings.groupBy = a.group_by;
     if (a.sort) settings.sort = {key: a.sort.key, dir: a.sort.descending ? -1 : 1};
@@ -636,7 +637,7 @@ globalThis.WaffleHeadless = (() => {
     for (const k of [...(a.columns || []), ...(a.group_by || []), ...(a.sort ? [a.sort.key] : [])])
       if (!known.has(k)) fail("Unknown BOM column " + k + ". Available: " + [...known].join(", ") + ".");
     const r = B.report(p, settings, collected), format = a.format || "csv";
-    const head = {name: B.fileName(p.name, format), format, view: view?.name || null, variant: variantName(p), source: r.source, line_count: r.lineCount, total_parts: r.totalParts,
+    const head = {name: B.fileName(p.name, format), format, view: settings.name || null, variant: variantName(p), source: r.source, line_count: r.lineCount, total_parts: r.totalParts,
       excluded: r.excluded, columns: r.columns.map(c => c.key), available_columns: [...known]};
     if (a.preview) head.preview = r.rows.slice(0, a.preview);
     if (format === "xlsx") return [{...head, parts: true}, JSON.stringify(B.xlsxFiles(r).map(f => ({name: f.name, data: typeof f.data === "string" ? f.data : latin1(f.data), binary: typeof f.data !== "string"})))];
@@ -647,8 +648,7 @@ globalThis.WaffleHeadless = (() => {
   function bomOptimise(a) {
     const B = need("WaffleBOM", "packages/bom/bom.js"); need("WaffleBOMOptimiser", "packages/bom/bom-optimiser.js");
     const apply = a.mode === "proposal" || a.mode === "write", p = apply ? mutable() : project();
-    if (a.board != null) board(p, a.board, "board");
-    const r = B.optimise(p, {source: a.source, board: a.board, checks: a.checks !== false});
+    const r = B.optimise(p, {source: a.source, board: boardId(p, a), checks: a.checks !== false});
     let applied = null;
     if (apply) {
       const ids = a.proposals || r.proposals.filter(x => x.selected).map(x => x.id);
@@ -1085,7 +1085,6 @@ globalThis.WaffleHeadless = (() => {
   // style "assembly" draws the fabrication assembly view instead.
   function notebookOutputModules(request) {
     const p=project(), a=request.args || {};
-    let ids=a.document_id ? [a.document_id] : a.documents;
     if (request.op==="render" && (!a.document_id || a.format==="png" || a.style==="assembly")) return {modules:[]};
     if (["output_job_plan","release_run"].includes(request.op)) {
       const job=WaffleOutputJobs.resolve(p,a.definition ?? a.job ?? fail("Name a job set (job) or pass a definition."),a);
@@ -1095,6 +1094,7 @@ globalThis.WaffleHeadless = (() => {
         ...(request.op === "output_job_plan" ? {translators:WaffleOutputJobs.translatorNeeds(job,a)} : {})};
     }
     if (request.op==="kicad" || request.op==="altium") return {modules:WaffleNotebookOutput.foreign(p,a)};
+    const ids = a.document_id != null ? [documentFor(p, a.document_id).id] : a.documents;
     const modules=WaffleNotebookOutput.roots(p,ids);
     // The SVG and PDF notebook paths share physical glyph metrics and a recording canvas.
     if (modules.length && request.op==="render") modules.push("print");
@@ -1323,12 +1323,12 @@ globalThis.WaffleHeadless = (() => {
   // copy only when the command succeeds; plan runs on a scratch copy and counts the changes.
   function editorCommand(a) {
     const C = need("WaffleCommandsHeadless", "shell/commands-keymap/commands-headless.js");
-    globalThis.WaffleRevisions?.provideDesignFiles?.(designFiles);
+    const run = p => C.run(p, a.command, a.args, {designFiles});
     const kind = C.kind(a.command, a.args);
     if (!kind) fail("Unknown command " + a.command + ".");
     const wrap = (out, extra) => Array.isArray(out) ? [{result: out[0], kind, ...extra}, out[1]] : {result: out, kind, ...extra};
-    if (kind === "read") return wrap(C.run(project(), a.command, a.args));
-    const copy = JSON.parse(JSON.stringify(project())), out = C.run(copy, a.command, a.args);
+    if (kind === "read") return wrap(run(project()));
+    const copy = JSON.parse(JSON.stringify(project())), out = run(copy);
     if (a.plan) {
       const result = planned(copy);
       return result.read_only_revision ? result : wrap(out, result);
@@ -1517,21 +1517,12 @@ globalThis.WaffleHeadless = (() => {
   function adoptRevisionStore(a) {
     const folder = need("WaffleMCPFolder", "shell/project-io-staging/folder-project.js").saved();
     if (!S.base || folder?.version !== S.digest || a.digest !== S.digest) fail("The folder snapshot differs from the current edit base.");
-    const read = folder.revisionStore || {}, away = folder.unavailable || [], R = need("WaffleRevisions", "packages/history-diff-merge/revisions.js");
+    const R = need("WaffleRevisionStore", "kernel/model/revision-store.js");
+    const read = folder.revisionStore || {};
     folder.revisionStore = null;
     for (const p of [S.base, S.work]) if (p) {
       p.revisionStore = {...read, ...p.revisionStore};
-      const kept = (p.revisionsUnavailable || []).filter(x => !x.id), incomplete = [];
-      // A revision whose packs do not hold every chunk it needs is unavailable too, never a refused save.
-      for (const r of p.revisions || []) {
-        if (away.some(x => x.id === r.id)) continue;
-        try { R.reach(p.revisionStore, r.root, new Set(), true); }
-        catch { incomplete.push({id: r.id, letter: r.letter, reason: "its frozen copy is incomplete: a part of it is in no pack the folder holds. Restore the project's assets folder from Git or a backup; the other revisions work as usual."}); continue; }
-        // A snapshot that needs a newer reader is listed as unavailable, not found out on use.
-        const newer = R.snapshotReadable(p.revisionStore, r.root);
-        if (newer) incomplete.push({id: r.id, letter: r.letter, reason: newer});
-      }
-      if (kept.length || away.length || incomplete.length) p.revisionsUnavailable = [...kept, ...away, ...incomplete];
+      R.checkSnapshots(p, p.revisionStore, {packsOf:folder.manifest.revisionPacksOf,failed:folder.failedPacks,missingAssets:folder.missingAssets});
     }
     S.baseCache.clear(); touched();
     return {chunks: Object.keys(S.base.revisionStore).length};
@@ -1554,7 +1545,11 @@ globalThis.WaffleHeadless = (() => {
   }
   function reset() { if (S.work) { S.work = null; touched(); } S.fab = null; return {}; }
   function release() { S.base = S.work = S.digest = null; S.baseCache.clear(); touched(); return {}; }
-  function exportProject() { return [{digest: S.digest, working: !!S.work}, JSON.stringify(project())]; }
+  function exportProject(a) {
+    const p = project(), head = {digest: S.digest, working: !!S.work};
+    if (a.documentId != null) head.documentId = documentFor(p, a.documentId, a.kind).id;
+    return [head, JSON.stringify(p)];
+  }
   function adopt(a, body) {
     const next = Waffle.validate(JSON.parse(body));
     if (!S.base) fail("Load the saved project first.");
@@ -1567,9 +1562,18 @@ globalThis.WaffleHeadless = (() => {
     const refused = proposal.version !== 1 && Array.isArray(proposal.ops) ? unsaved(proposal.ops) : null;
     if (refused) return refused;
     if (a.write) {
+      // A reviewed proposal (automation.py writes only the proposal_sha256 a review returned), applied as AI review and
+      // Git merge apply one (object locks declared "checked"): a release it holds may lock the design, an edit to a released
+      // design is refused.
       const copy = JSON.parse(JSON.stringify(p)), defs = defsOf(copy);
-      Waffle.locks.automatic("checked");
-      P.applyChecked(copy, proposal, {validate:Waffle.validate, trial:false, transform:(d, poses) => need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js").placeAll(d, copy, poses, defs)});
+      try {
+        P.applyReviewed(copy, proposal, {validate:Waffle.validate, trial:false, edit:fn => fn(), transform:(d, poses) => need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js").placeAll(d, copy, poses, defs)});
+      } catch (e) {
+        // The design is read-only: nothing is kept, and automation.py's revision gate (finish) answers as for every
+        // MCP write, read_only_revision.
+        if (WaffleRevisionRecord.refused(e)) return {};
+        throw e;
+      }
       S.work = copy; touched(); return {};
     }
     let total, items;

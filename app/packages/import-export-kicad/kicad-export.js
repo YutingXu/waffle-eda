@@ -878,7 +878,7 @@ globalThis.WaffleKiCad = (() => {
     return {sheets,root,hierarchy:sheetHierarchy(project,sheets,root,name)};
   }
   function exportProject(project,requested,observer){
-    const pick=docFor(project,requested),board=pick?.kind==="pcb"?pick:project.documents.find(d=>d.kind==="pcb"&&d.items.length)||project.documents.find(d=>d.kind==="pcb");
+    const pick=docFor(project,requested),board=pick?.kind==="pcb"?pick:A.boardSelection(project,{}).board;
     const base=nameFor(board?.name||project.name||"Project",""),{sheets,root,hierarchy}=projectSheets(project,base);
     if(!board&&!sheets.length)throw Error("This project has no board or schematic to export.");
     const files=[],diagnostics=[],counts={};

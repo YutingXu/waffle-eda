@@ -148,9 +148,7 @@ globalThis.WaffleSyncStatus = (() => {
     });
   }
   function boardOf(project) {
-    const cur = H.doc?.();
-    if (cur?.kind === "pcb") return cur;
-    return globalThis.Waffle?.preferredDocument?.(project, "pcb", H.currentId?.()) || project.documents.find(d => d.kind === "pcb") || null;
+    return globalThis.Waffle.currentBoard(project, H.doc?.());
   }
   const itemState = (doc, version) => ({doc, version, items: doc.items, length: doc.items.length});
   function rememberInputs(project, board, version, sheets) {

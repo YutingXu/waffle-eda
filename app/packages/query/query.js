@@ -177,7 +177,7 @@ globalThis.WaffleQuery = (() => {
     if (c && c.items === doc.items && c.length === doc.items.length && c.revision === key && c.defs === defs && c.project === project) return c;
     c = {doc, defs, project, items:doc.items, length:doc.items.length, revision:key, kind:doc.kind};
     let netMap, netClasses, pairs, ccMap, sigEnv;
-    const boardOf = () => doc.kind === "pcb" ? doc : project?.documents?.find(d => d.kind === "pcb");
+    const boardOf = () => doc.kind === "pcb" ? doc : project && A().currentBoard(project, doc);
     // Signals (signals.js): the scope seam when the project has a signals store, else null (legacy keys).
     c.signals = () => {
       if (sigEnv !== undefined) return sigEnv;
@@ -195,7 +195,7 @@ globalThis.WaffleQuery = (() => {
       return netMap;
     };
     const rulesOf = () => {
-      const board = doc.kind === "pcb" ? doc : project?.documents?.find(d => d.kind === "pcb");
+      const board = boardOf();
       if (!board) return null;
       try {if (globalThis.WaffleRules?.netClasses) return {netClasses:WaffleRules.netClasses(board, {project}), raw:WaffleRules.stored(board, project)};} catch {}
       return {netClasses:{}, raw:null};
@@ -228,7 +228,7 @@ globalThis.WaffleQuery = (() => {
         const CC = globalThis.WaffleComponentClasses, board = doc.kind === "pcb" ? doc : null;
         if (CC && board) try {for (const [k, v] of CC.map(board, project)) ccMap.set(lower(k), new Set([...v].map(lower)));} catch {}
         // A schematic has no component classes of its own: use the board's, by designator.
-        if (CC && !board) {const b = project?.documents?.find(d => d.kind === "pcb"); if (b) try {for (const [k, v] of CC.map(b, project)) ccMap.set(lower(k), new Set([...v].map(lower)));} catch {}}
+        if (CC && !board) {const b = boardOf(); if (b) try {for (const [k, v] of CC.map(b, project)) ccMap.set(lower(k), new Set([...v].map(lower)));} catch {}}
       }
       return ccMap.get(lower(name)) || null;
     };
@@ -432,9 +432,9 @@ globalThis.WaffleQuery = (() => {
     });
   }
   function queryContext(text,c,options) {
-    return typeof text==="string" && X.nativeInput(text)
-      ? D.context(c?.project,c?.doc,{defs:c?.defs,revision:c?.revision,...options})
-      : planContext(c || null);
+    if (typeof text !== "string" || !X.nativeInput(text)) return planContext(c || null);
+    // A prepared native context can carry a particular channel and its BOM population.
+    return c?.__nativeContext ? c : D.context(c?.project,c?.doc,{defs:c?.defs,revision:c?.revision,...options});
   }
   function suggestionsOf(text,sourceMap,alternatives) {
     const native = X.nativeInput(text);
@@ -637,7 +637,7 @@ globalThis.WaffleQuery = (() => {
   // ------------------------------------------------------------------ headless (MCP)
   function headless(project, a = {}) {
     const docs = project?.documents || [];
-    const doc = a.document_id != null ? docs.find(d => d.id === a.document_id || d.name === a.document_id) : docs.find(d => d.kind === "pcb") || docs[0];
+    const doc = a.document_id != null ? docs.find(d => d.id === a.document_id || d.name === a.document_id) : project && A().boardSelection(project, {}).board || docs[0];
     if (!doc) throw Error(a.document_id != null ? "The project has no document " + a.document_id + "." : "The project has no documents.");
     if (doc.kind === "panel") throw Error("Choose a schematic or PCB document.");
     const text = String(a.expression ?? "");
@@ -992,8 +992,8 @@ globalThis.WaffleQuery = (() => {
       else {const n = context(host.project(), d, {defs, revision:host.revision()}).schNets(); for (const m of [n?.byPin, n?.byWire, n?.byTag]) for (const v of m?.values() || []) if (v) out.add(v);}
     } else if (kind === "component") {for (const i of d.items) if (i.kind === "part" && i.ref) out.add(i.ref);}
     else if (kind === "layer") {for (const l of host.copperLayers?.() || []) out.add(l); for (const i of d.items) if (i.layer) out.add(i.layer);}
-    else if (kind === "netclass") {const board = d.kind === "pcb" ? d : host.project().documents.find(x => x.kind === "pcb"); try {for (const k of Object.keys(globalThis.WaffleRules?.netClasses?.(board, {project:host.project()}) || board?.rules?.netClasses || {})) out.add(k);} catch {}}
-    else if (kind === "componentclass") {const board = d.kind === "pcb" ? d : host.project().documents.find(x => x.kind === "pcb"); try {if (board && globalThis.WaffleComponentClasses) for (const k of WaffleComponentClasses.map(board, host.project()).keys()) out.add(k);} catch {}}
+    else if (kind === "netclass") {const board = A().currentBoard(host.project(), d); try {for (const k of Object.keys(globalThis.WaffleRules?.netClasses?.(board, {project:host.project()}) || (board?.rules?.version === 2 ? board.rules.netClasses : null) || {})) out.add(k);} catch {}}
+    else if (kind === "componentclass") {const board = A().currentBoard(host.project(), d); try {if (board && globalThis.WaffleComponentClasses) for (const k of WaffleComponentClasses.map(board, host.project()).keys()) out.add(k);} catch {}}
     return [...out].sort((a, b) => String(a).localeCompare(String(b), undefined, {numeric:true})).slice(0, 5000);
   }
   function paintLists() {
@@ -1159,7 +1159,7 @@ globalThis.WaffleQuery = (() => {
       subs:subsOf(applied).map(s => ({id:s.id, at:s.at?.slice(), w:s.w, h:s.h, ownerId:s.ownerId ?? s.part?.id, pin:s.pin, padIndex:s.padIndex}))} : null,
     modes:() => ({...modes}), history:() => history.slice(), favourites:() => favourites.slice(), toggleFavourite,
     isOpen:() => !!panel && !panel.hidden,
-    // Rules dialog: a "Custom query" scope kind (rules.js scopeEditor hook).
+    // Rules dialog: a "Custom query" scope kind (rules-editor.js scopeEditor hook).
     scopeField});
 
   function workingMatchesCommitted(project, doc, working) {
@@ -1219,6 +1219,7 @@ globalThis.WaffleQuery = (() => {
     if (!row || !kind || typeof document === "undefined") return null;
     const d = row.ownerDocument || document;
     const editorHost = passedHost || globalThis.WaffleNavHost;
+    const currentScope = () => !disposed && editorHost?.project?.() === project && (!doc || project.documents.includes(doc));
     const PREVIEW_LIMIT = 8;
     const PREVIEW_FIELDS = ["designator", "name", "text", "layer", "net.name"];
     const DEBOUNCE_MS = 160;
@@ -1320,11 +1321,11 @@ globalThis.WaffleQuery = (() => {
     inspectBtn.addEventListener("click", async () => {
       if (globalThis.WaffleLabs?.butterEnabled?.("query") !== true) return;
       const src = lastLoweredSource || box.value.trim();
-      if (!src) return;
+      if (!src || !currentScope()) return;
       // The Butter editor registers Query's surface for each Butter feature that is on, as links-desktop.js relies on.
       if (!globalThis.WaffleIntelUI) await globalThis.WaffleLazy?.need?.("WaffleButterEditor").catch(() => null);
       const ui = globalThis.WaffleIntelUI ?? await globalThis.WaffleLazy?.need?.("WaffleIntelUI").catch(() => null);
-      await ui?.open?.("query", {source: src, scope: doc?.id ? {documentId: doc.id} : {}});
+      if (currentScope()) await ui?.open?.("query", {source: src, current:currentScope, scope: doc?.id ? {documentId: doc.id} : {}});
     });
     previewHead.append(previewLine, inspectBtn);
 
@@ -1419,7 +1420,7 @@ globalThis.WaffleQuery = (() => {
 
     async function probeSample(sampleRow) {
       const h = editorHost || globalThis.WaffleNavHost;
-      if (!h || !doc || !sampleRow) return;
+      if (!h || !doc || !sampleRow || !currentScope()) return;
       const item = sampleRow.kind !== "net" && doc.items?.find(i => i.id === (sampleRow.ownerId ?? sampleRow.id));
       const target = {
         documentId: doc.id,
@@ -1435,14 +1436,13 @@ globalThis.WaffleQuery = (() => {
         fields: sampleRow.fields
       };
       if (globalThis.WaffleIntelUI?.probe) {
-        await globalThis.WaffleIntelUI.probe(target, {focus: false});
+        await globalThis.WaffleIntelUI.probe(target, {focus:false, current:currentScope});
         return;
       }
       const cp = globalThis.WaffleCrossProbe ?? await globalThis.WaffleLazy?.need?.("WaffleCrossProbe").catch(() => null);
-      if (disposed || h.project?.() !== project) return;
-      if (!cp?.resolveLocal) return;
+      if (!currentScope() || !cp?.resolveLocal) return;
       if (h.currentId?.() !== doc.id && h.selectDocument) await h.selectDocument(doc.id);
-      if (disposed || h.project?.() !== project) return;
+      if (!currentScope() || h.doc() !== doc) return;
       const hit = cp.resolveLocal(doc, defs || h.defs?.(), target);
       if (!hit) { h.info?.("This object is no longer in " + (doc.name || "this board") + "."); return; }
       if (hit.ids?.length) h.select?.(hit.ids);

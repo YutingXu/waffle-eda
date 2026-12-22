@@ -82,6 +82,8 @@ globalThis.WaffleSchTemplates = (() => {
   async function open(host) {
     const doc = host?.doc?.(), project = host?.project?.();
     if (!doc || doc.kind !== "schematic") { host?.info?.("Open a schematic sheet first."); return null; }
+    // The dialog edits the sheet and project it opened on, or nothing.
+    const cmd = WaffleProjectSession.command(host);
     const K = WaffleUIKit;
     const stopEnter = e => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); } };
 
@@ -136,23 +138,24 @@ globalThis.WaffleSchTemplates = (() => {
       if (!tpl) return;
       if (scopeSel.value === "all") {
         let scopes = [];
-        host.edit(() => { scopes = applyToProject(project, tpl, opts); }, "Apply sheet template to all sheets", () => scopes);
+        if (cmd.edit(() => { scopes = applyToProject(project, tpl, opts); }, "Apply sheet template to all sheets", () => scopes) === false) return false;
         host.info?.("Applied template “" + tpl.name + "” to " + scopes.length + " sheet" + (scopes.length === 1 ? "" : "s") + ".");
       } else {
-        host.edit(() => applyTemplate(doc, tpl, opts), "Apply sheet template", [{doc, items: [], fields: ["sheet"]}]);
+        if (cmd.edit(() => applyTemplate(doc, tpl, opts), "Apply sheet template", [{doc, items: [], fields: ["sheet"]}]) === false) return false;
         host.info?.("Applied template “" + tpl.name + "” to " + doc.name + ".");
       }
     };
     const useCustom = () => {
-      host.edit(() => {
+      const applied = cmd.edit(() => {
         if (!plain(doc.sheet)) doc.sheet = {};
         doc.sheet.titleBlock = "custom";
         doc.sheet.customTitleBlock = {width: doc.sheet.customTitleBlock?.width || 96, height: Math.max(16, Math.ceil(customFields.length / 2) * 8), fields: clone(customFields)};
       }, "Update custom title block", [{doc, items: [], fields: ["sheet"]}]);
+      if (applied === false) return false;
       host.info?.("Updated custom title block on " + doc.name + ".");
     };
     return WaffleShell.dialog({
-      title: "Sheet templates and title blocks", labelWidth: 120, body: [applySection, saveSection, fieldsSection],
+      title: "Sheet templates and title blocks", labelWidth: 120, scope: "project", body: [applySection, saveSection, fieldsSection],
       actions: [{label: "Use custom title block", run: useCustom}, {label: "Cancel", role: "dismiss"}, {label: "Apply template", role: "primary", run: applySelected}]
     });
   }

@@ -387,7 +387,9 @@ async function composerAndPanel(page) {
   await page.evaluate(() => WaffleReviewComments.toggle(true));
   const panel = page.locator('[data-dock="comments"]');
   await panel.getByRole("button", {name: "More comment options"}).click();
-  await page.getByRole("menuitemcheckbox", {name: /Show pins on the canvas/}).or(page.getByRole("menuitem", {name: /Show pins on the canvas/})).click();
+  const pins = page.getByRole("menuitemcheckbox", {name: /Show pins on the canvas/});
+  assert.equal(await pins.getAttribute("aria-checked"), "true");
+  await pins.click();
   assert.equal(await page.evaluate(() => WaffleReviewComments.visible()), false, "Comments: the ⋯ menu hides the pins");
   const open = await page.evaluate(() => WaffleReviewComments.threads(WaffleNavHost.project(), {status: "open"}).length);
   assert.equal(await panel.locator(".ui-dock-foot").textContent(), open + " open", "Comments: the open count is the panel's foot line");

@@ -162,7 +162,8 @@ assert.deepEqual(C.pinsFor(project(), project().documents[0], defs), []);
   const thread0 = C.threads(hp)[0];
   C.reply(hp, thread0.id, {text: HOSTILE[2], author: HOSTILE[0]});
   let attached = null;
-  const host = {project: () => hp, doc: () => hp.documents[0], docById: id => hp.documents.find(d => d.id === id), currentId: () => "board-1", defs: () => new Map(),
+  const session = {id: "p", projectEpoch: 1, project: hp};
+  const host = {activeProjectId: () => session.id, session: () => session, project: () => hp, doc: () => hp.documents[0], docById: id => hp.documents.find(d => d.id === id), currentId: () => "board-1", defs: () => new Map(),
     revision: () => 1, edit: fn => fn(), info() {}, invalidate() {}, canvas: () => null, selection: () => [], tool: () => "select", panes: () => [],
     registerAction(id) { acted.push("register " + id); }, addRenderer() {}, on() {}, zoomTo() {}, selectDocument() {},
     act: a => acted.push("act " + a), executeKey: a => acted.push("key " + a)};
@@ -173,6 +174,7 @@ assert.deepEqual(C.pinsFor(project(), project().documents[0], defs), []);
     globalThis.Option = class { constructor(t, v) { const o = new Node("option"); o.textContent = t; o.value = v; return o; } };
     const load = file => vm.runInThisContext(fs.readFileSync(path.join(__dirname, "../../app", file), "utf8"));
     load("shell/workbench/nav-common.js");
+    load("kernel/runtime/project-session.js");
     Object.assign(globalThis.WaffleNavCommon, {ready: f => { attached = f; }, setChecked() {}});
     load("shell/ui/dialog.js");
     load("shell/ui/kit.js");

@@ -21,16 +21,6 @@
 .vs-svg .vs-open {fill:var(--sheet)}
 .vs-svg .vs-legend {fill:var(--sheet-ink);font:var(--fs-10) var(--font-ui)}
 .vs-metrics {--ui-stat-cols:3}
-/* Library gap (PR 562 item 4): a number field in a table cell fills its cell but has no width of its own (its input
-   is 0 wide), so an auto table squeezes it until the value is cut ("0.84" in 21.8 px of 26.3). It keeps a number
-   field's width and its unit here. */
-.vs-table td > .ui-field-measure {min-inline-size:calc(var(--field-number-width) + 2em)}
-/* Library gap: a table row of fields has no touch height (a prop row grows to 44 px on touch; a table row stays at
-   33 px), so the row takes the touch target height here. */
-@media (any-pointer:coarse) {.vs-table td:has(> :is(.ui-field-measure,select)) {block-size:var(--ctl-h-touch)}}
-/* The template tree resizes from the side list's edge. Library gap: .ui-manager-side has no place for a filter field
-   above its list, so the search keeps its own inset. */
+/* The template tree resizes from the side list's edge. */
 .vs-nav {position:relative}
-.vs-nav > .ui-search {margin:var(--s-8) var(--s-8) 0}
-.vs-tree .ui-row-title {white-space:normal}
 .vs-splitter {position:absolute;inset-block:0;inset-inline-end:-1px}

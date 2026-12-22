@@ -110,6 +110,10 @@ for (const c of corpus) {
   const ov = R["outline-rules-variants"];
   assert.ok(find(ov, "board.outline", c => /36 × 22 mm → 40 × 22 mm \(area \+88 mm²\)/.test(c.text)), kinds(ov).join());
   assert.ok(find(ov, "variant.added", c => c.severity === "electrical"));
+  const variant = design("outline-rules-variants");
+  assert.equal(variant.variants[0].parts["link-C2"].fitted, false);
+  assert.ok(D.compare(variant, {...variant, activeVariant: "v-lite"}).summary.identical, "local selection leaves the design unchanged");
+  assert.ok(D.compare(variant, {...variant, variantApplied: {id: "v-lite", name: "Lite"}}).summary.identical, "an output marker is not a design edit");
   // Delete and add: part and copper; nets gained and lost; a new net.
   const da = R["delete-add"];
   assert.ok(find(da, "part.removed", c => c.target.ref === "C2") && find(da, "part.added", c => c.target.ref === "R9"));

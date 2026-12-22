@@ -3,6 +3,7 @@
 Waffle EDA’s CI (`.github/workflows/ci.yml`) and release builds (`release.yml`) run on self-hosted
 GitHub Actions runners. Read [`docs/ci.md`](../../docs/ci.md) first, especially the security
 section, before you register a runner for a public repository.
+Keep runners off [signing machines and accounts](../../docs/ci.md#protect-the-update-key).
 
 | Machine | Script | Labels | Service |
 |---|---|---|---|

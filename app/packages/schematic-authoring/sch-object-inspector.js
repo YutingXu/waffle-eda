@@ -163,6 +163,7 @@ globalThis.WaffleSchObjectInspector = (() => {
     const {POWER_TITLES, IO, SIDES, reflow, repeatOf, command, fitSymbol, make, withEntryWires, resizeBox} = globalThis.WaffleSchObjects;
     // An edit of this inspector changes the inspected object, unless it says what else (touched).
     const edit = (fn, touched) => c.edit(fn, undefined, touched ?? [item]), project = c.project();
+    const editNotebookObject = () => command("edit-notebook-object", c, item).catch(e => c.info(e.message));
     const uLabel = label => label + " (" + c.unit() + ")";
     const editWires = fn => {
       let touched;
@@ -291,17 +292,17 @@ globalThis.WaffleSchObjectInspector = (() => {
           break;
         }
         if (item.widget) {
-          s.append(button("Edit widget",()=>globalThis.WaffleLazy.need("WaffleSheetWidgetEditor").then(ui=>ui.open(item.id),e=>c.info(e.message))));
+          s.append(button("Edit widget", editNotebookObject));
           len("Width","w"); len("Height","h"); break;
         }
         if (item.math === true) {
-          s.append(button("Edit equation", () => globalThis.WaffleSchObjects.dblclick(item, [item.x,item.y], c))); break;
+          s.append(button("Edit equation", editNotebookObject)); break;
         }
         if (item.calculation) {
           globalThis.WaffleLazy?.appendOnLoad("WaffleCalculationSheet",s,(ui,target) => ui.inspector(target,item),c.info);
           break;
         }
-        if(item.richText) s.append(button("Edit rich text",()=>globalThis.WaffleLazy.need("WaffleRichText").then(m=>m.edit(item))));
+        if (item.richText) s.append(button("Edit rich text", editNotebookObject));
         else {
           const tfInput = field(s, "Text", item.text, v => edit(() => {item.text = v;}), {area:true});
           globalThis.WaffleLazy?.need?.("WaffleMentions").then(M => {
@@ -318,7 +319,7 @@ globalThis.WaffleSchObjectInspector = (() => {
         len("Width", "w"); len("Height", "h");
         if (item.asset) {
           rot();
-          s.append(button("Edit image…", () => WaffleLazy.need("WaffleNotebookImageUI").then(ui => ui.edit(item)).catch(e => c.info(e.message))));
+          s.append(button("Edit image…", editNotebookObject));
         }
         break;
       case "directive": {

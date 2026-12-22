@@ -36,6 +36,7 @@ globalThis.WaffleAI=(()=>{
     const version=await session.verifySavedVersion({purpose:"proposal"});
     if(version!==proposal.source_sha256)throw Error("The saved project changed. Generate a fresh proposal.");
     await session.requireClosure({purpose:"proposal",assets:false});
+    if(Array.isArray(proposal.ops)&&proposal.ops.some(P().revisionEdit))await session.revisionStore();
     if(ctx.currentProject&&ctx.currentProject()!==ctx.project)throw Error("The open project changed. Review the proposal again.");
   }
   function requireWholeProposal(proposal,select){
@@ -64,7 +65,8 @@ globalThis.WaffleAI=(()=>{
       requireWholeProposal(proposal,select);
     // Validate on a copy first so a proposal can never leave an unopenable project.
     if(ctx.currentProject&&ctx.currentProject()!==ctx.project)throw Error("The open project changed. Review the proposal again.");
-    return P().applyChecked(ctx.project,proposal,{select,validate:Waffle.validate,edit:(fn,label,touched,scope)=>ctx.edit(Waffle.locks.declared("checked",fn),label,touched,scope),
+    return P().applyReviewed(ctx.project,proposal,{select,validate:Waffle.validate,currentProject:ctx.currentProject,
+      edit:(...args)=>ctx.edit(...args),
       transform:(d,poses)=>WafflePCBEdit.placeAll(d,ctx.project,poses,ctx.defs)});
   }
   // One-click MCP setup: the configuration each MCP client expects, where it lives, and how
@@ -85,7 +87,7 @@ globalThis.WaffleAI=(()=>{
     else if(access==="full")args.push("--trust","full");
     return args;
   };
-  const FOREIGN_PROJECT_RE=/\.(?:prjpcb|pcbdoc|schdoc|kicad_pro|kicad_pcb|kicad_sch|brd|sch|epro|epcb|esch|eprj)$/i;
+  const FOREIGN_PROJECT_RE=/\.(?:prjpcb|pcbdoc|schdoc|kicad_pro|kicad_pcb|kicad_sch|brd|sch|epro2?|epcb2?|esch2?|eprj[23]?)$/i;
   function verificationSummary(proposal){
     const s=proposal?.summary;
     if(!s||typeof s!=="object"||!s.verification||typeof s.verification!=="object")return null;
@@ -231,7 +233,6 @@ globalThis.WaffleAI=(()=>{
       const second=v2(proposal),size=100,first=second?P().inspect(proposal,ctx.project,size):inspect(proposal,ctx.project);
       const total=second?proposal.ops.length:first.length,excluded=new Set();let offset=0;
       const body=[];
-      d.querySelector(".ui-dialog-title").textContent="Review proposed edits";
       // A proposal that releases a revision seals Undo when it applies: said before Apply.
       const sealing=second?P().releasesAdded(ctx.project,proposal):[];
       if(sealing.length)body.push(K.notice({tone:"warning",text:(await globalThis.WaffleLazy.need("WaffleRevisionsUI")).sealWarning(sealing)}));
@@ -269,7 +270,7 @@ globalThis.WaffleAI=(()=>{
         }catch(e){fail(e);applyAction.button.disabled=true;}
       }
       function summary(){status.textContent=(offset+1)+"–"+Math.min(offset+size,total)+" of "+total+" changes · "+(total-excluded.size)+" selected";applyAction.button.disabled=excluded.size===total;}
-      d.update({body,status:"",actions:[{label:"Close",role:"dismiss"},applyAction]});page(0);
+      d.update({title:"Review proposed edits",body,status:"",actions:[{label:"Close",role:"dismiss"},applyAction]});page(0);
       (list.querySelector("input")||d.querySelector(".ui-split-foot-end button")).focus({preventScroll:true});
     }catch(e){fail(e);}return false;};
     // Enter in a field changes nothing, as before the builder: the primary only closes the dialog.

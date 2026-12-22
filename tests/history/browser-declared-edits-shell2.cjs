@@ -25,6 +25,16 @@ async function jobSets(page) {
   });
   await dialog.getByRole("tab", {name: /Releases/}).click();
   await dialog.getByRole("radio", {name: /^Compare to /}).check();
+  // A pending removal belongs to this project even when another tab carries the same release ID.
+  await dialog.getByRole("button", {name: "Remove the B release (or A) from the history"}).click();
+  const pending = page.locator("dialog[open]").filter({hasText: "Remove this release from the history"});
+  await pending.waitFor();
+  assert.ok(await page.evaluate(() => WaffleNavHost.openProject(JSON.parse(JSON.stringify(WaffleNavHost.project())), {dirty:false, forceNewSlot:true})));
+  await pending.getByRole("button", {name: "Remove", exact: true}).click();
+  await pending.waitFor({state:"hidden"});
+  assert.equal(await page.evaluate(() => WaffleNavHost.project().releases?.length), 1);
+  await page.evaluate(() => WaffleNavHost.closeProjectEntry());
+  assert.equal(await page.evaluate(() => WaffleNavHost.project().releases?.length), 1);
   await step(page, "remove a release record", async () => {
     await dialog.getByRole("button", {name: "Remove the B release (or A) from the history"}).click();
     await page.locator("dialog[open]").filter({hasText: "Remove this release from the history"}).getByRole("button", {name: "Remove", exact: true}).click();
@@ -38,7 +48,15 @@ async function jobSets(page) {
     await page.locator("dialog[open]").filter({hasText: "Delete the job set"}).getByRole("button", {name: "Delete", exact: true}).click();
     await page.waitForFunction(() => WaffleNavHost.project().outputJobs?.length === 1);
   });
-  await page.keyboard.press("Escape");
+  // A confirmation belonging to a closed release dialog cannot remove a job.
+  await dialog.locator("#rel-job").selectOption("j:0");
+  await dialog.getByRole("button", {name: "Delete this job set"}).click();
+  const confirm = page.locator("dialog[open]").filter({hasText: "Delete the job set"});
+  await confirm.waitFor();
+  await dialog.evaluate(d => d.close());
+  await confirm.getByRole("button", {name: "Delete", exact: true}).click();
+  await confirm.waitFor({state: "hidden"});
+  assert.equal(await page.evaluate(() => WaffleNavHost.project().outputJobs?.length), 1);
 }
 
 // The shared clipboard commands (the History session and MCP run the same adapters): record an edit, paste an entry.

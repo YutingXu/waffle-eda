@@ -1393,7 +1393,7 @@ globalThis.WaffleBOMOptimiser = (() => {
   }
 
   // ============================================================== hints
-  // The suggestions the BOM Lines grid shows inline (bom.js): merges, package and E-series advice,
+  // The suggestions the BOM Lines grid shows inline (bom-ui.js): merges, package and E-series advice,
   // and the DC-bias / power warnings, each resolved to the part ids it concerns so the grid can
   // mark its own (differently grouped) lines. `groups` holds one id list per optimiser line; for a
   // merge the first group is the line that is kept. DOM-free.
@@ -1490,10 +1490,8 @@ globalThis.WaffleBOMOptimiser = (() => {
     right.setAttribute("aria-label", "Suppliers and cost");
     root.append(left, right);
     const say = text => host.say?.(text);
-    // A section head's title with its count.
-    const counted = (title, n, opts, ...content) => { const sec = K.section(title, opts, ...content); sec.querySelector(".ui-section-title").append(" ", K.count(n)); return sec; };
 
-    // `pre`: an analysis the caller already has for this `collected` (bom.js shares the Lines hints' one).
+    // `pre`: an analysis the caller already has for this `collected` (bom-ui.js shares the Lines hints' one).
     function update(collected, pre) {
       try {
         analysis = pre || analyse(host.project(), {collected, source: collected?.source, board: collected?.board?.id});
@@ -1505,7 +1503,7 @@ globalThis.WaffleBOMOptimiser = (() => {
     }
     function paint() {
       const s = after(analysis, [...chosen]);
-      // The counts before and after the chosen proposals: the footer's status (bom.js).
+      // The counts before and after the chosen proposals: the footer's status (bom-ui.js).
       const metric = (a, b, one) => (a === b ? "" : a + " → ") + plural(b, one);
       host.metrics?.([...(analysis.variant ? ["Variant " + analysis.variant.name] : []), metric(analysis.summary.lineItems, s.lineItemsAfter, "line item"),
         metric(analysis.summary.feederSlots, s.feederSlotsAfter, "feeder slot"), plural(analysis.summary.parts, "part")].join(" · "));
@@ -1529,9 +1527,9 @@ globalThis.WaffleBOMOptimiser = (() => {
         return box;
       });
       left.replaceChildren(
-        counted("Proposals", props.length, {actions: [all, none, applyBtn]},
+        K.section("Proposals", {count: props.length, actions: [all, none, applyBtn]},
           props.length ? list : K.empty({title: "No consolidation found", text: "Every passive line is already distinct by value, package or rating."})),
-        counted("Checks", analysis.checks.length, {}, ...(checks.length ? checks : [K.empty({text: "No issues found."})])));
+        K.section("Checks", {count: analysis.checks.length}, ...(checks.length ? checks : [K.empty({text: "No issues found."})])));
     }
     function proposalRow(p) {
       const li = el("li", null, "bomopt-prop" + (p.applicable ? "" : " advisory"));
@@ -1559,7 +1557,7 @@ globalThis.WaffleBOMOptimiser = (() => {
       flow.append(to);
       li.append(flow, el("p", p.explanation, "bomopt-note"));
       for (const c of p.caveats) li.append(el("p", c, "bomopt-caveat"));
-      // Hidden from the Lines grid (bom.js hints): say so, and offer it back.
+      // Hidden from the Lines grid (bom-ui.js hints): say so, and offer it back.
       if (host.dismissed?.has?.(p.id)) {
         const row = el("p", null, "bomopt-note bomopt-dismissed");
         row.append(el("span", host.text?.hidden || "Hidden in Lines"), quiet(host.text?.restore || "Show again", () => { host.restore?.(p.id); row.remove(); }));

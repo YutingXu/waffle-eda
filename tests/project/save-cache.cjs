@@ -2,7 +2,7 @@
 // Private editor snapshots share unchanged chunks. Saved project folders commit only the
 // requested owner through a lease and its exact expected digest. Run with Node or JavaScriptCore.
 const assert = require("node:assert/strict");
-for (const f of ["model", "parts", "eco", "save-cache", "autosave"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
+for (const f of ["model", "parts", "eco", "save-cache", "project-session", "autosave"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 require("../pcb/dense-board.js");
 const ECO = WaffleECO, SC = WaffleSaveCache;
 const enc = new TextEncoder(), dec = new TextDecoder();

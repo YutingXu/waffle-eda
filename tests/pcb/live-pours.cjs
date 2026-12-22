@@ -576,6 +576,40 @@ async function pooled() {
     assert.deepEqual(selected.copperBasis, other.items[0].copperBasis);
     assert.equal(Object.hasOwn(doc.pcbDrawing.pourSignatures, sibling.id), verified);
   }
+  // Undo can replace the project while Repour All yields before its first signature check.
+  {
+    const project = A.project("Switched"), doc = project.documents.find(d => d.kind === "pcb");
+    doc.items = [PP.make(rect(1,1,9,9), {net:"GND", layer:"Top"})];
+    const H = editor(project, new Map(), {emitChanges:false});
+    PP.live.reset(); PP.live.setMode("manual"); PP.live.attach(H);
+    H.edit(() => {});
+    const pending = PP.repour(doc, H.defs(), {project}, H.edit, H.info);
+    H.undo();
+    await pending;
+    assert.notEqual(H.doc(), doc);
+    assert.equal(H.history, 0);
+    assert.deepEqual(H.infos, [], "the previous board cannot publish progress in the replacement");
+  }
+  // A new draft can reuse the project and the board. It must never inherit a pending repour.
+  {
+    const b = board(), host = editor(b.p, b.defs, {emitChanges:false});
+    b.p.revision = {id:"original"};
+    PP.live.attach(host);
+    PP.reuse.clear();
+    let release;
+    gate = new Promise(resolve => { release = resolve; });
+    const before = json(b.d);
+    const pending = PP.command("repour", {project:b.p, doc:b.d, defs:b.defs, edit:host.edit, info:host.info});
+    await until(() => pool.active, "the original draft reached the solver");
+    b.p.revision.id = "replacement";
+    release(); gate = null;
+    await pending;
+    assert.equal(host.history, 0, "a pending repour cannot add an undo step in another draft");
+    assert.equal(host.isDirty(), false);
+    assert.equal(json(b.d), before);
+    await until(() => !pool.active, "the old draft’s jobs drained");
+  }
+
   const {p, defs} = board(), H = editor(p, defs, {emitChanges:false});
   PP.live.reset(); PP.live.setMode("manual"); PP.speculation?.setMode?.("off"); PP.live.attach(H);
   let said = [];

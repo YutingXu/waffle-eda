@@ -86,8 +86,11 @@ globalThis.WaffleRelated = (() => {
   // errors on the footer's status line. Enter in a field adds nothing, as on main (Add is no default action).
   let shown = null;
   async function open(host) {
+    // The library edited is the one of the project and draft the dialog was asked for.
+    const cmd = WaffleProjectSession.command(host, {document: false});
     const K = globalThis.WaffleUIKit || await WaffleLazy.need("WaffleUIKit");
-    const p = host.project(), doc = host.doc(), sel = new Set(host.selection?.() || []);
+    if (!cmd.isCurrent()) return null;
+    const p = cmd.project, doc = cmd.doc, sel = new Set(host.selection?.() || []);
     const placed = (doc?.items || []).find(i => sel.has(i.id) && i.kind === "part");
     let current = placed?.def || p.library[0]?.id || null;
     if (shown?.open) shown.close();
@@ -103,7 +106,8 @@ globalThis.WaffleRelated = (() => {
     const rows = WaffleNavCommon.el("div"), back = WaffleNavCommon.el("p");
     const say = (t, tone) => d.update({status: t ? K.statusLine(t, {tone}) : null});
     const edit = (change, done) => {
-      try { host.edit(change, undefined, [{library: [current]}]); } catch (err) { say(err.message, "danger"); return false; }
+      try { if (cmd.edit(change, undefined, [{library: [current]}]) === false) { say(host.lastInfo(), "danger"); return false; } }
+      catch (err) { say(err.message, "danger"); return false; }
       done(); return true;
     };
     function paint(focusAt) {
@@ -130,7 +134,7 @@ globalThis.WaffleRelated = (() => {
       edit(() => add(p, current, e), () => { mpn.value = mfr.value = note.value = ""; lib.value = ""; paint(); say("Added."); });
       return false;
     };
-    const d = shown = WaffleShell.dialog({title: "Related components", labelWidth: 160,
+    const d = shown = WaffleShell.dialog({title: "Related components", labelWidth: 160, scope: "project",
       body: [K.propRow("Library part", pick, {help: "Alternates can replace this part; associated hardware is fitted with it (heatsinks, sockets, screws, mating connectors)."}),
         K.section("Alternates and hardware", {quiet: true}, rows, back),
         K.section("Add a related component", {}, K.propRow("Kind", kind), K.propRow("Related library part", lib), K.propRow("Manufacturer part number", mpn),

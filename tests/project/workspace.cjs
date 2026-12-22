@@ -23,7 +23,7 @@ require("../support/async-suite.cjs")(async () => {
   });
   ctx.globalThis = ctx;
   loadScript(ctx, "app/shared/encoding-crypto/uuid-v7.js"); // an eager script the page loads first
-  loadScript(ctx, "app/shell/workbench/project-session.js");
+  loadScript(ctx, "app/kernel/runtime/project-session.js");
   loadScript(ctx, "app/shell/workbench/workspace.js");
   loadScript(ctx, "app/shell/workbench/pane-host.js");
 
@@ -60,6 +60,13 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(ws.adjacentFor(s3), s2);
   assert.equal(ws.find(s2.id), s2);
   assert.equal(ws.find(s1.project), s1);
+  s1.project.id = "copied";
+  assert.equal(ws.find("copied"), s1);
+  s3.project.id = "copied";
+  assert.equal(ws.find("copied"), null, "an ambiguous project ID cannot identify a session to close or edit");
+  assert.equal(ws.find(s3.project), s3);
+  s1.project.id = s3.id;
+  assert.equal(ws.find(s3.id), s3, "a session ID always wins over another project's ID");
 
   // 2. Workspace scope rotation, cache-clear-if-unused, explorerProjects, active removal & rejected flushParked.
   let scopeEvents = 0, disposedScopes = 0, lastDetail = null;

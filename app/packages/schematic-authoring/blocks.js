@@ -176,7 +176,7 @@ globalThis.WaffleBlocks = (() => {
   }
   function addBlock(ctx,block) {
     const copy=A.clone(validate(block));
-    ctx.edit(()=>store(ctx.project,copy),undefined,[{fields:["layoutBlocks"]}]);
+    if(ctx.edit(()=>store(ctx.project,copy),undefined,[{fields:["layoutBlocks"]}])===false)return null;
     return copy;
   }
   // The block as a paste plan (paste-plan.js): the editor holds it on the cursor and a click places it.
@@ -194,15 +194,19 @@ globalThis.WaffleBlocks = (() => {
     if(ctx.doc.kind!=="pcb"){ctx.info("Choose a PCB layout to work with reusable blocks.");return;}
     cancel();
     const K=await WaffleLazy.need("WaffleUIKit");
+    if(ctx.isCurrent?.()===false)return;
     let dlg=null;
     const quiet=(label,run)=>K.button(label,{variant:"quiet",size:"sm",run});
     const capture=quiet("Capture area",()=>{
+      if(ctx.isCurrent?.()===false)return;
       dlg.close();gesture={ctx};ctx.info("Choose the first corner of the area to copy. Escape cancels.");
     });
     const importBlock=quiet("Import block…",async()=>{
       try{
         const file=await ctx.pickFile([".waffle-block"]);if(!file)return;
-        const block=addBlock(ctx,JSON.parse(await file.text()));
+        const text=await file.text();
+        if(!dlg.open || ctx.isCurrent?.()===false)return;
+        const block=addBlock(ctx,JSON.parse(text));if(!block)return;
         dlg.close();placeDialog(ctx,block);
       }catch(error){ctx.info(error.message);dlg.update({status:K.statusLine("Couldn’t import that block: "+error.message,{tone:"danger"})});}
     });
@@ -227,7 +231,8 @@ globalThis.WaffleBlocks = (() => {
     const controls=footer(dlg);
     function save(place){
       const name=input.value.trim();if(!name){input.focus();return;}
-      const saved=addBlock(ctx,{...block,name});dlg.close();
+      const saved=addBlock(ctx,{...block,name});if(!saved)return;
+      dlg.close();
       if(place)placeDialog(ctx,saved);else ctx.info("Saved "+saved.name+" to this project.");
     }
     button(controls,"Cancel",()=>dlg.close());button(controls,"Save and place",()=>save(true));primary(button(controls,"Save block",()=>save(false)));
@@ -235,6 +240,7 @@ globalThis.WaffleBlocks = (() => {
     show(dlg,input);input.focus();input.select();
   }
   function placeDialog(ctx,block) {
+    if(ctx.isCurrent?.()===false)return;
     const dlg=dialog("Place "+block.name),mapping=new Map(),destinations=[...boardNets(ctx.project)].sort();
     tip(dlg,"Each copy gets new designators and separate nets. Map individual nets to make intended connections.");
     const names=netNames(block);
@@ -250,6 +256,7 @@ globalThis.WaffleBlocks = (() => {
     }
     const r=footer(dlg);button(r,"Cancel",()=>dlg.close());
     primary(button(r,"Choose position",()=>{
+      if(ctx.isCurrent?.()===false)return;
       if(new Set(mapping.values()).size!==mapping.size){ctx.info("Each block net needs a separate destination.");say(dlg,"Two block nets point at the same board net. Choose a different destination for each net, or leave one as a new isolated net.");return;}
       dlg.close();
       try{ctx.placePlan(placement(ctx.project,ctx.doc,ctx.defs,block,mapping));}catch(error){ctx.info(error.message);return;}

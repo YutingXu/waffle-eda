@@ -11,6 +11,7 @@
 //     =Date, =Sheet, =BoardThickness, =LayerCount, etc.)
 //   - Vector PDF and Vector SVG export of fabrication sheets
 const assert = require("node:assert/strict");
+require("../../app/kernel/runtime/project-session.js");
 for (const m of [
   "model", "parts", "spatial", "connectivity", "pcb-appearance", "pcb-pours",
   "stackup", "viastack", "impedance", "sch-appearance", "vectorize", "pcb-text-rich",
@@ -665,7 +666,7 @@ function makeFabProject() {
       for (const fn of this.listeners[e.type] || []) fn(e);
     }
     click() { this.dispatchEvent({type: "click"}); this.onclick?.({stopPropagation() {}}); }
-    focus() { this.focused = true; this.dispatchEvent({type: "focus"}); }
+    focus() { this.dispatchEvent({type: "focus"}); }
     showModal() { this.open = true; }
     close() { this.open = false; this.dispatchEvent({type: "close"}); }
     getContext() { return P.recorder(500, 140, {}).ctx; }
@@ -730,10 +731,9 @@ function makeFabProject() {
     chips(items) { const d = new MockEl("div"); d.className = "ui-chips"; d.append(...items); return d; },
     propRow(caption, control) { const r = new MockEl("div"); r.caption = caption; r.append(control); return r; },
     section(title, {actions = []} = {}, ...content) { const s = new MockEl("section"); s.title = title; s.append(...actions, ...content); return s; },
-    // The library's picker list: a click on a row picks it (aria-selected moves, onSelect runs); its arrow keys are the
-    // feature's own here, read on the list.
-    list(rows, {onSelect} = {}) {
-      const l = new MockEl("div"); l.className = "ui-list";
+    // The browser kit suite exercises the real list's keys. Here a click picks a template to apply.
+    list(rows, {onSelect, followFocus} = {}) {
+      const l = new MockEl("div"); l.className = "ui-list"; l.followFocus = followFocus;
       const pick = row => { for (const r of l.children) r.setAttribute("aria-selected", String(r === row)); onSelect?.(row); };
       const append = l.append.bind(l);
       l.append = (...nodes) => { for (const n of nodes) n?.addEventListener?.("click", () => pick(n)); append(...nodes); };
@@ -818,8 +818,7 @@ function makeFabProject() {
       assert.equal(doc.drawing.titleBlock.customFields.length, 5, "4 fabrication custom fields + 1 newly added");
       assert(redrawn >= 1, "host redrawn after title block update");
 
-      // 2. Open Templates dialog: verify <div class="ui-row" role="option"> with roving tabIndex (0 on selected, -1 on others),
-      //    Enter on nameField saves, host.edit refusal guards saved, Export/Import use host.exportFile/pickFile
+      // 2. Check the template picker, save on Enter, a refused edit and the host's export and import hooks.
       return TBUI.openTemplatesDialog(host).then(async tdlg => {
         assert(tdlg && tdlg.open, "Templates dialog opened");
         const rows = tdlg.findAll(n => n.className === "ui-row");
@@ -828,12 +827,7 @@ function makeFabProject() {
         assert.equal(rows.filter(r => r.getAttribute("aria-selected") === "true").length, 1, "exactly one template is selected");
         // Built-in templates show their names in sentence case; the stored names stay as they were.
         assert(rows.some(r => r.textContent === "Fabrication drawing") && TPL.getTemplate(project, "fabrication").name === "Fabrication Drawing");
-        // ArrowDown chooses the next template, as on main.
-        const selRow0 = rows.find(r => r.getAttribute("aria-selected") === "true"), list = selRow0.parentElement;
-        list.dispatchEvent({type: "keydown", key: "ArrowDown", target: selRow0});
-        const selRow1 = rows.find(r => r.getAttribute("aria-selected") === "true");
-        assert.equal(selRow1, rows[rows.indexOf(selRow0) + 1], "ArrowDown chooses the next template");
-        assert.equal(selRow1.focused, true, "and focuses it");
+        assert.equal(rows[0].parentElement.followFocus, true, "the template picker requests selection on arrow keys");
         // Refused host.edit must not crash on saved.id
         editRefused = true;
         const saveBtn = tdlg.findAll(n => n.tagName === "BUTTON" && n.textContent === "Save current")[0];
@@ -855,6 +849,20 @@ function makeFabProject() {
         importBtn.click();
         await new Promise(r => setTimeout(r, 0));
         assert.equal(project.drawingTemplates.length, 2, "Import JSON routed through host.pickFile");
+        // An import read can outlive the template picker.
+        host.pickFile = async () => ({text: async () => {
+          tdlg.close();
+          return JSON.stringify({name: "Late template", size: "A4", orientation: "portrait"});
+        }});
+        importBtn.click();
+        await new Promise(r => setTimeout(r, 0));
+        assert.equal(project.drawingTemplates.length, 2, "a dismissed import makes no change");
+        const opening = TBUI.openTemplatesDialog(host);
+        const copy = structuredClone(project);
+        host.project = () => copy;
+        assert.equal(await opening, null, "a same-ID replacement cannot inherit the dialog");
+        host.project = () => project;
+        tdlg = await TBUI.openTemplatesDialog(host);
         // Select ISO A4 Portrait via click & apply
         const isoRow = tdlg.findAll(n => n.tagName === "DIV" && n.textContent === "ISO A4 portrait")[0];
         isoRow.click();

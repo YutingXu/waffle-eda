@@ -8,7 +8,7 @@ for (const name of ["uuid-v7","model","source-file","format-2-codec","format-2-u
   "format-2-model","parts","pcb-draw","altium-rules","component-classes","stackup","board-shape","net-intent",
   "signals","rules","project-rules","dfa","length-tuning","sch-objects","hierarchy","multichannel","net-ties",
   "messages","erc","design-query","undo-store","proposal","query","butter-query-service","viastack","z-clearance",
-  "search-index","pcb-edit","pcb-appearance","nav-common","crossprobe"])
+  "search-index","pcb-edit","pcb-appearance","nav-common","crossprobe","variants","bom"])
   require(appFile(name + ".js"));
 
 const M = WaffleFormat2Model, S = WaffleQueryService, F = WaffleQuery;
@@ -26,6 +26,31 @@ const board = project.documents.find(d => d.id === "analog");
 const options = {project,documentId:board.id,enabled:true,revision:"fixture"};
 const exact = 'track in net "Rail"';
 const railIds = ["rail-at-limit","rail-thin","rail-wide"];
+
+async function population() {
+  const p = WaffleParts.example(), [sheet,pcb] = p.documents;
+  const j1 = doc => doc.items.find(i => i.kind === "part" && i.ref === "J1");
+  j1(sheet).dnp = true;
+  const query = "part where dnp and not fitted", Q = WaffleDesignQuery;
+  const matches = authority => Q.compile(query,Q.context(p,pcb,{authority})).plan.matches(j1(pcb));
+  assert.equal(matches(),true);
+  assert.equal(matches({documentIds:[pcb.id]}),false);
+  // A ref-only mate can supply a BOM fallback field outside the native link.
+  const r1 = sheet.items.find(i => i.kind === "part" && i.ref === "R1");
+  delete r1.link;
+  r1.parameters = {Assembly:"Do not fit"};
+  const v = WaffleVariants.create(p,{name:"Fit connector"});
+  WaffleVariants.setParts(p,v.id,[j1(pcb).link],{fitted:true});
+  WaffleVariants.setActive(p,v.id);
+  for (const [variant,dnp] of [[null,true],[v.id,false],[null,true]]) {
+    const collected = WaffleBOM.collect(p,{source:"pcb",variant});
+    assert.equal(collected.dnp.some(e=>e.ref==="J1"),dnp);
+    const hits = await WaffleBOM.queryMatches(S,collected,query,{enabled:true,revision:1});
+    const rows = WaffleBOM.filterRows(WaffleBOM.build(collected,{showDnp:true}),{},[],hits);
+    assert.equal(rows.some(row=>row.refs.includes("J1")),dnp);
+    assert.ok(rows.some(row=>row.refs.includes("R1")));
+  }
+}
 
 async function matching() {
   assert.deepEqual(F.run(project,board,exact).ids.sort(),railIds,"native Filter matches exact net spelling");
@@ -111,6 +136,7 @@ async function netNavigation() {
   const def = definitions(project), net = (await S.search('net where name = "Rail"',options)).rows[0];
   // Exercise the Query panel's actual result activation with an in-memory editor host.
   globalThis.WaffleLazy = {register() {}};
+  require(appFile("project-session.js"));
   require(appFile("butter-intel-ui.js"));
   const actions = [];
   globalThis.WaffleNavHost = {project:()=>project, currentId:()=>board.id, doc:()=>board, defs:()=>def,
@@ -119,6 +145,16 @@ async function netNavigation() {
   assert.deepEqual(await WaffleIntelUI.probe(net),{status:"found",label:"Rail"});
   assert.deepEqual(actions,[["select",railIds],["highlight","Rail"],["zoom"]],"net probe uses exact member IDs, highlight and camera");
 
+  // The result's owner may expire while the URL handler is loading.
+  let valid = true, opened = 0;
+  WaffleLazy.need = async () => ({open() { opened++; return {status:"found"}; }});
+  const link = () => WaffleIntelUI.probe({url:"waffle://result"}, {current:()=>valid});
+  const pending = link();
+  valid = false;
+  assert.equal((await pending).status,"stale");
+  valid = true;
+  assert.equal((await link()).status,"found");
+  assert.equal(opened,1);
   const unwired = structuredClone(project);
   const unwiredBoard = unwired.documents.find(d=>d.id===board.id);
   unwired.library.push({id:"unassigned",footprint:{pads:[{number:"1",x:0,y:0,w:1,h:1,net:"Library fallback"}]}});
@@ -149,7 +185,7 @@ async function cancelled() {
 }
 
 require("../support/async-suite.cjs")(async () => {
-  const cases = {matching,schematicNets,terminals,netNavigation,cancelled};
+  const cases = {population,matching,schematicNets,terminals,netNavigation,cancelled};
   if (process.argv[2]) await cases[process.argv[2]]();
   else for (const test of Object.values(cases)) await test();
   console.log("PASS shared search projection, exact and fuzzy matching, physical terminals, net navigation and bounded execution");

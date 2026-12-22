@@ -70,7 +70,7 @@ globalThis.WaffleNotebookOutput = (() => {
       return [...modules];
     }
     const single=options.scope!=="project" && options.scope!=="documents" && (options.documentId || options.document_id);
-    return selectedModules(project,single ? [single] : undefined,true);
+    return selectedModules(project,single ? [Waffle.findDocument(project,single)?.id] : undefined,true);
   }
   function job(project, outputs) {
     const modules = new Set();

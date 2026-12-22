@@ -544,6 +544,20 @@ class HeadlessToolTests(HeadlessFixture):
     def proposals(self):
         return sorted(self.dir.glob("*.waffle-ai"))
 
+    def test_revision_suggests_the_checked_release(self):
+        self.start("--allow-write")
+        args = {"job": "JLCPCB order", "variants": "base", "notes": "Archive",
+                "overrides": [{"check": c, "reason": "test board"} for c in ("drc", "erc", "bom", "outputs")]}
+        command = {"command": "release_revision", "mode": "plan", "args": args}
+        self.assertIn("Manufacturability (DFM)", self.tool("run_command", command, error=True, timeout=120))
+        args["job"] = "Documentation only"
+        review = self.tool("run_command", command, timeout=120)["untrusted_design_text"]
+        suggested = review["outputs"]["args"]
+        self.assertEqual({k: suggested[k] for k in args}, args)
+        plan = self.tool("release", dict(suggested, mode="plan"), timeout=120)
+        checks = {c["id"]: c["status"] for c in review["checks"]}
+        self.assertEqual(checks, {c["id"]: c["status"] for c in plan["checks"] if c["id"] != "git"})
+
     def test_folder_project_keeps_a_released_revision(self):
         """Issue 577: a released revision survives the save. Release in plan mode previews it; in write mode the manifest
         gains its boardRevision.<id> setting, and one chunk pack is written under assets/. Reading it again
@@ -602,6 +616,40 @@ class HeadlessToolTests(HeadlessFixture):
         described = self.tool("list_commands", {"command": "release_revision"})["commands"][0]["description"]
         self.assertNotIn("refused", described)
 
+    def test_folder_project_keeps_several_drafts(self):
+        """Issue 586: several drafts at once through MCP. new_revision parks the open draft, switch_revision opens a
+        parked one, release_revision {revision} releases a parked draft where it is, delete_revision deletes one; each
+        write is read back from the folder."""
+        self.start("--allow-write")
+        write = lambda command, **args: self.tool("run_command", {"command": command, "mode": "write", "source_sha256": revision(self.path), "args": args}, timeout=120)
+        listed = lambda: self.tool("run_command", {"command": "list_revisions"})["untrusted_design_text"]
+        drafts = lambda: (listed()["working"]["letter"], [(r["letter"], r["status"]) for r in listed()["revisions"]])
+        write("new_revision", letter="A")
+        self.assertEqual(write("new_revision")["untrusted_design_text"]["parked"], "A")
+        self.assertEqual(drafts(), ("B", [("A", "draft")]))
+        write("variant_edit", op="create", name="Only on B")
+        write("new_revision", letter="C")
+        self.assertEqual(write("switch_revision", revision="A")["untrusted_design_text"], {"working": "A", "status": "draft", "parked": "C"})
+        self.assertEqual(drafts(), ("A", [("B", "draft"), ("C", "draft")]))
+        overrides = [{"check": c, "reason": "issue 586"} for c in ("drc", "erc", "bom", "variants", "outputs")]
+        bypass = self.tool("run_command", {"command": "set_revision_status", "mode": "plan",
+                                           "args": {"revision": "B", "status": "released"}}, error=True)
+        self.assertIn("is a draft", bypass)
+        result = write("release_revision", revision="B", overrides=overrides)
+        self.assertTrue(result["checks_ran"])
+        released = result["untrusted_design_text"]
+        self.assertEqual((released["revision"], released["status"]), ("B", "released"))
+        self.assertNotIn("args", released["outputs"], "release packages the open design, which is A")
+        self.assertIn("working design", released["outputs"]["note"])
+        self.assertEqual(write("delete_revision", revision="C")["untrusted_design_text"], {"deleted": "C"})
+        self.assertEqual(drafts(), ("A", [("B", "released")]), "the open draft stays open")
+        bom = self.tool("run_command", {"command": "variant_bom", "args": {"revision": "B", "variant": "Only on B"}})
+        self.assertEqual(bom["untrusted_design_text"]["variant"], "Only on B")
+        active = self.tool("run_command", {"command": "list_variants"})["untrusted_design_text"]
+        self.assertNotIn("Only on B", [v["name"] for v in active["variants"]])
+        self.assertFalse(self.tool("run_command", {"command": "compare_revisions", "args": {"before": "B"}}, timeout=120)["identical"])
+        self.assertEqual(self.path.read_text(encoding="utf-8").count('"key":"boardRevision.'), 1, "B released; A, the open draft, has no setting and C is deleted")
+        self.assertNotIn("unavailable", listed())
     def test_folder_project_released_revisions_are_immutable(self):
         """Review of #577, P1: after a real release, a reviewed proposal that deletes the released revision, or rewrites
         its label, notes or root, is refused in write mode and the folder keeps it as released."""
@@ -657,7 +705,9 @@ class HeadlessToolTests(HeadlessFixture):
         compared = self.tool("run_command", {"command": "compare_revisions", "args": {"before": "A"}}, timeout=180)
         self.assertTrue(compared["identical"], compared)
         self.tool("run_command", {"command": "new_revision", "mode": "write", "source_sha256": revision(self.path), "args": {"from": "A"}}, timeout=180)
-        self.assertEqual({p.name: p.read_bytes() for p in folder.iterdir() if p.is_file() and p.suffix != ".waffle"} | {}, members | {}, "members untouched")
+        for command, args in (("new_revision", {"letter": "C"}), ("switch_revision", {"revision": "B"})):
+            self.tool("run_command", {"command": command, "mode": "write", "source_sha256": revision(self.path), "args": args}, timeout=180)
+        self.assertEqual({p.name: p.read_bytes() for p in folder.iterdir() if p.is_file() and p.suffix != ".waffle"}, members, "members untouched")
 
     def test_folder_project_revision_asset_missing(self):
         """Third review of #577, P3: an asset only a revision names that is gone leaves that revision unavailable (it is
@@ -809,6 +859,42 @@ class HeadlessToolTests(HeadlessFixture):
             examined = out["examined"]  # with the IDs and counts, not under untrusted_design_text
             self.assertEqual(set(examined), shape, command)
             self.assertGreater(examined["objects"], 0, command)
+
+    def test_bom_board_identity(self):
+        """#661: BOM generation, optimisation and translated jobs use the same selected PCB."""
+        docs = self.design["documents"]
+        first = next(d for d in docs if d["id"] == self.pcb)
+        part = next(i for i in first["items"] if i["kind"] == "part")
+        first["name"] = "side"  # The second board’s ID wins over this name.
+        sheet = next(d for d in docs if d["kind"] == "schematic")
+        sheet["name"] = "Side"
+        docs.append({"id": "side", "kind": "pcb", "name": "Auxiliary",
+                     "items": [dict(part, id="aux-part", ref="R661")]})
+        write_design(self.path, self.design)
+        self.start("--allow-write")
+        args = {"source": "pcb", "board": "AUXILIARY"}
+        bom = self.tool("generate_bom", args)
+        self.assertEqual(bom["total_parts"], 1)
+        self.assertIn("R661", Path(bom["files"][0]["path"]).read_text())
+        self.assertEqual(self.tool("optimise_bom", args)["summary"]["parts"], 1)
+        selected = {"board": args["board"], "definition": {
+            "name": "Selected", "board": self.pcb, "outputs": [{"kind": "bom", "options": {"source": "pcb"}}]}}
+        job = self.tool("run_output_job", selected)
+        self.assertEqual(job["report"]["board_id"], "side")
+        checks = self.tool("release", selected)["checks"]
+        self.assertIn("on Auxiliary.", next(c["summary"] for c in checks if c["id"] == "drc"))
+        self.assertIn("1 fitted line", next(c["summary"] for c in checks if c["id"] == "bom"))
+        self.assertIn("R661", Path(job["files"][0]["path"]).read_text())
+        self.assertEqual(self.tool("optimise_bom", dict(args, board="side"))["summary"]["parts"], 1)
+        self.assertEqual(self.tool("inspect_board", {"document_id": "side"})["document_id"], "side")
+        self.assertEqual(self.tool("inspect_component", {"document_id": "Side", "component_id": "J1"})["document"], sheet["id"])
+        # Typed reads match only PCB names, even when a sheet name matches exactly.
+        self.assertEqual(self.tool("inspect_board", {"document_id": "Side"})["document_id"], self.pcb)
+        self.assertGreater(self.tool("optimise_bom", dict(args, board="Side"))["summary"]["parts"], 1)
+        self.assertIn("this tool needs a PCB layout", self.tool("generate_bom", dict(args, board=sheet["id"]), error=True))
+        self.assertIn("Choose a PCB", self.tool("inspect_board", {"document_id": sheet["id"]}, error=True))
+        for tool, params in (("list_components", {}), ("query", {"query": "pad"})):
+            self.assertIn("Ambiguous document name SIDE", self.tool(tool, dict(params, document_id="SIDE"), error=True))
 
     def test_errors_say_what_to_fix(self):
         """Closed beta 0.8.5, B4, B6 and B8a: a refused call says what was wrong, where it looked and what lists the choices."""
@@ -1162,6 +1248,17 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertTrue(stack["derived"])
         self.assertEqual(self.proposals(), [])
         self.assertEqual(revision(self.path), self.digest)
+
+    def test_render_loads_rich_text_for_sheet_names(self):
+        sheet = next(d for d in self.design["documents"] if d["kind"] == "schematic")
+        sheet["name"] = "Drawing notes"
+        sheet["items"] = [{"id": "note", "kind": "textframe", "x": 0, "y": 0, "w": 40, "h": 18, "text": "Note",
+                           "richText": {"blocks": [{"style": "paragraph", "runs": [{"type": "text", "text": "Note"}]}]}}]
+        write_design(self.path, self.design)
+        self.start()
+        named = self.tool("render", {"document_id": "DRAWING NOTES"})
+        by_id = self.tool("render", {"document_id": sheet["id"]})
+        self.assertEqual(named["sha256"], by_id["sha256"])
 
     def test_render_resolves_board_text_from_the_open_project(self):
         board = next(d for d in self.design["documents"] if d["id"] == self.pcb)
@@ -2724,6 +2821,43 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertTrue(all(x["check"] == "neck" for x in one["items"]))
         self.assertEqual(revision(self.path), before, "read-only")
 
+    def test_release_revision_overrides_reach_package_preflight(self):
+        self.start()
+        args = {"job": "JLCPCB order", "overrides": [{"check": c, "reason": "Prototype"} for c in ("drc", "erc")]}
+        command = {"command": "release_revision", "mode": "plan", "args": args}
+        self.assertIn("Manufacturability (DFM)", self.tool("run_command", command, error=True, timeout=120))
+        blocked = self.tool("release", dict(args, mode="plan"), timeout=120)
+        self.assertEqual(blocked["blocking"], ["dfm"])
+
+        args["overrides"].extend([{"check": "dfm", "reason": "Reviewed for prototype"},
+                                  {"check": "placeholders", "reason": "Prototype only"}])
+        review = self.tool("run_command", command, timeout=120)["untrusted_design_text"]
+        suggested = review["outputs"]["args"]
+        self.assertEqual(suggested["overrides"], args["overrides"])
+        plan = self.tool("release", dict(suggested, mode="plan"), timeout=120)
+        self.assertTrue(plan["ready"])
+        checks = {c["id"]: c["status"] for c in review["checks"]}
+        self.assertEqual(checks["dfm"], "fail")
+        self.assertEqual(checks, {c["id"]: c["status"] for c in plan["checks"] if c["id"] != "git"})
+
+        # Every preflight gate must be addressable in the published schema for that caller.
+        tools = self.request("tools/list", {})["result"]["tools"]
+        package = next(t["inputSchema"] for t in tools if t["name"] == "release")
+        revision = self.tool("list_commands", {"command": "release_revision"})["commands"][0]["schema"]
+        for schema, result in ((package, plan), (revision, review)):
+            check = schema["properties"]["overrides"]["items"]["properties"]["check"]
+            self.assertCountEqual(check["enum"], [c["id"] for c in result["checks"]])
+
+        for gate, reason, field in (("unknown", "Reviewed", "check"), ("dfm", "no", "reason"), ("dfm", "   ", "reason")):
+            invalid = dict(args, overrides=[{"check": gate, "reason": reason}])
+            self.assertIn("overrides[0]." + field, self.tool("run_command", dict(command, args=invalid), error=True))
+            self.assertIn("overrides[0]." + field, self.tool("release", invalid, error=True))
+        args["overrides"].insert(0, {"check": "git", "reason": "Local prototype"})
+        self.assertIn("overrides[0].check", self.tool("run_command", command, error=True))
+        self.assertTrue(self.tool("release", dict(args, mode="plan"), timeout=120)["ready"])
+        self.assertEqual(authored_files(self.dir), self.fixture)
+        self.assertEqual(self.tool("list_releases")["on_disk"], [])
+
     def test_release_packages(self):
         """output-jobs-v2: release is a plan by default and writes only with mode write + --allow-write."""
         self.start()
@@ -2731,6 +2865,9 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertFalse(plan["written"])
         self.assertEqual([c["id"] for c in plan["checks"]], ["drc", "erc", "bom", "variants", "placeholders", "git", "dfm", "outputs"])  # fab-presets: DFM for the JLCPCB bundle
         self.assertEqual(plan["packages"][0]["name"], "Sensor interface-1-2026-11-19/")
+        self.assertEqual(plan["board"], self.pcb)
+        self.assertIsNone(plan["panel"])
+        self.assertIsNone(plan["packages"][0]["variantId"])
         self.assertFalse((self.dir / "Sensor-outputs" / "releases").exists(), "a plan writes nothing")
         self.assertIn("allow-write", self.tool("release", {"job": "JLCPCB order", "mode": "write"}, error=True))
         self.assertEqual(self.tool("list_releases")["on_disk"], [])
@@ -2776,6 +2913,10 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertIn("# Sensor interface-1-2026-11-19", (root / "RELEASE.md").read_text())
         listed = self.tool("list_releases")
         self.assertEqual([r["name"] for r in listed["on_disk"]], ["Sensor interface-1-2026-11-19"])
+        for source in (manifest, out["record"], listed["on_disk"][0]):
+            self.assertEqual(source["board"], self.pcb)
+            self.assertIsNone(source["panel"])
+        self.assertIsNone(listed["on_disk"][0]["variantId"])
         self.assertEqual(revision(self.path), before, "a release never edits the project")
 
     def test_output_job_sets(self):

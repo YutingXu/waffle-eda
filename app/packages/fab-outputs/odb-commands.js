@@ -9,12 +9,11 @@
     if (args.date!==undefined&&!Number.isFinite(new Date(args.date).getTime())) throw Error("Choose a valid ODB++ creation date.");
     const host=source==="editor" ? G.WaffleNavHost : null;
     const documents=host?.documentRefs?.()||project.documents;
-    const match=(d,id)=>d.id===id||d.name===id;
-    const panel=args.panel===undefined?null:documents.find(d=>d.kind==="panel"&&match(d,args.panel));
-    const board=args.panel!==undefined?null:documents.find(d=>d.kind==="pcb"&&(args.board===undefined||match(d,args.board)));
-    if (args.panel!==undefined&&!panel || !board&&!panel) throw Error("Choose a PCB or panel in this project.");
-    const result={format:"ODB++ Design 8.1",target:panel?.name??board?.name,units:args.units??"mm"};
-    const options={date:args.date,origin:args.origin,units:args.units,variant:args.variant,documentId:board?.id,panelId:panel?.id,
+    const panel=args.panel!==undefined, ref=panel?args.panel:args.board;
+    const target=ref===undefined?documents.find(d=>d.kind==="pcb"):G.Waffle.findDocument({documents},ref,panel?"panel":"pcb");
+    if (!target) throw Error("Choose a PCB or panel in this project.");
+    const result={format:"ODB++ Design 8.1",target:target.name,units:args.units??"mm"};
+    const options={date:args.date,origin:args.origin,units:args.units,variant:args.variant,[panel?"panelId":"documentId"]:target.id,
       omitUnconnectedMidLayerPads:args.omitUnconnectedMidLayerPads,odbEnabled:true};
     if (mode!=="write") return {result};
     if (source==="mcp")
@@ -25,7 +24,7 @@
       if (!ctx.isCurrent()) throw Object.assign(Error("The project changed before ODB++ output started."),{code:"stale_source"});
     };
     check();
-    await folder?.ensureDocument((panel||board).id,{purpose:"ODB++ fabrication"});
+    await folder?.ensureDocument(target.id,{purpose:"ODB++ fabrication"});
     check();
     const r=await worker.export("odb",host.project(),options), file=r.files[0];
     check();

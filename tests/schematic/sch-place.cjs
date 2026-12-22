@@ -4,7 +4,7 @@
 // the tool armed without a dialog and exposes the floating object).
 const assert = require("node:assert/strict");
 const {load, defsOf: defsFor} = require("./support/helpers.cjs");
-load(["model", "parts", "sch-objects", "sch-object-tools", "hierarchy", "kicad-export", "kicad-schematic", "edit-selection", "wire-edit", "auto-wire", "sch-place"]);
+load(["model", "kernel/runtime/project-session", "parts", "sch-objects", "sch-object-tools", "hierarchy", "kicad-export", "kicad-schematic", "edit-selection", "wire-edit", "auto-wire", "sch-place"]);
 const A = Waffle, S = WaffleSchObjects, P = WaffleSchPlace;
 const R = WaffleParts.catalogue.find(d => d.id === "std-r"), C = WaffleParts.catalogue.find(d => d.id === "std-c");
 function blank() {const p = A.project("SCH", WaffleParts.catalogue); return {p, sch:p.documents[0]};}

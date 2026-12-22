@@ -84,21 +84,24 @@ async function clipboardAndWires(page) {
 
 async function contextMenu(page) {
   await show(page, "board");
-  // The entry a track's context menu offers for its net: declare a signal from the net.
-  await page.evaluate(() => WaffleLazy.need(["WaffleSignals", "WaffleSignalsPanel", "WaffleContextMenu"]));
+  await page.evaluate(() => WaffleLazy.need(["WaffleSignals", "WaffleCrossProbe", "WaffleContextMenu"]));
+  const choose = async action => {
+    await page.evaluate(() => { WaffleContextMenu.open(WaffleNavHost, 360, 180); });
+    await page.locator('[data-menu-action="' + action + '"]').click();
+  };
   await select(page, ["trackB2"]);
   await step(page, "declare a signal from a net", async () => {
-    await page.evaluate(async () => {
-      const C = WaffleContextMenu, ctx = C.context(WaffleNavHost);
-      const find = list => { for (const e of list) { const hit = Array.isArray(e) ? e[0] === "Declare signal from net" && e : e?.items && find(e.items); if (hit) return hit; } };
-      await find(C.TYPES[ctx.type])[2].run(ctx);
-    });
+    await choose("signals-panel");
     await page.waitForFunction(() => WaffleNavHost.project().signals?.signals?.length);
   });
-  await select(page, ["trackA1"]);
-  await step(page, "delete the copper of a net", () => act(page, "delete-net-copper"));
-  await select(page, ["trackB1"]);
-  await step(page, "un-route a connection", async () => { await act(page, "unroute-connection"); await page.waitForFunction(() => !WaffleNavHost.doc().items.some(i => i.id === "trackB1")); });
+  for (const [id, label, run] of [["trackA1", "delete the copper of a net", () => choose("delete-net-copper")],
+    ["trackB1", "un-route a connection", () => act(page, "unroute-connection")]]) {
+    await select(page, [id]);
+    await step(page, label, async () => {
+      await run();
+      await page.waitForFunction(id => !WaffleNavHost.doc().items.some(i => i.id === id), id);
+    });
+  }
 }
 
 async function netColours(page) {

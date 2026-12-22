@@ -640,7 +640,8 @@ def forbidden(schema):
         if schema.get("minLength", 0) > 1:
             out.append(("a" * (schema["minLength"] - 1), "length", [schema["minLength"]]))
         if schema.get("pattern"):
-            out.append(("zz zz", "format", [(schema["pattern"], "hex", "UUID", "SHA-256", "colour", "color")]))
+            invalid = "   " if schema["pattern"] == r"\S" else "zz zz"
+            out.append((invalid, "format", [(schema["pattern"], "hex", "UUID", "SHA-256", "colour", "color")]))
     if "array" in kinds and schema.get("maxItems", 1 << 30) <= 5000:
         out.append((["a%d" % i for i in range(schema["maxItems"] + 1)], "count", [schema["maxItems"]]))
     return out

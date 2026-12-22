@@ -236,6 +236,7 @@ globalThis.WaffleKiCadLibraryExport = (() => {
       const sym = def.symbol;
       const shapes = sym.shapes || [];
       const pins = sym.pins || [];
+      const pinText = Atr.pinTextShown(def, pins);
       const multiUnit = sym.parts > 1;
       const modes = displayModesOf(sym);
       const hasAlt = modes.length > 1;
@@ -336,8 +337,8 @@ globalThis.WaffleKiCadLibraryExport = (() => {
         const nameSize = posOr(pin.nameSize, 1.27);
         const numSize = posOr(pin.numberSize, 1.27);
         const hidePin = pin.hidden ? " hide" : "";
-        const hideName = pin.showName === false ? " hide" : "";
-        const hideNum = pin.showDesignator === false ? " hide" : "";
+        const hideName = pinText.get(pin).name ? "" : " hide";
+        const hideNum = pinText.get(pin).number ? "" : " hide";
         const hasPartSwapGroup = pin.partSwapGroup != null && String(pin.partSwapGroup).trim() !== "" && String(pin.partSwapGroup).trim() !== "0";
         if (hasPartSwapGroup) report("Pin part-swap groups have no KiCad schematic counterpart and were omitted.");
         putSec(pUnit, pStyle,
@@ -419,7 +420,7 @@ globalThis.WaffleKiCadLibraryExport = (() => {
           putSec(unit, style, "(circle (center " + point4(cK) + ") (radius " + r4(s.r) + ") " + strokeStr + " " + fillStr + ")");
           counts.shapes++;
         } else if (s.kind === "text" && s.text) {
-          if (s.schPaint?.pinNameFallback || s.kicadPinName) continue;
+          if (Atr.isPinText(s)) continue;
           if (!inRange(s.x) || !inRange(s.y)) {
             report("Symbol text with non-finite or out-of-range coordinates was omitted.");
             continue;
@@ -497,9 +498,13 @@ globalThis.WaffleKiCadLibraryExport = (() => {
         counts.properties++;
       }
 
-      const exportedPins = pins.filter(p => styleOf(p) != null);
-      const hideAllNames = exportedPins.length > 0 && exportedPins.every(p => p.showName === false || !p.name);
-      const hideAllNumbers = exportedPins.length > 0 && exportedPins.every(p => p.showDesignator === false);
+      // KiCad shows or hides pin names, and pin numbers, for a whole symbol; a hidden pin shows neither.
+      const exportedPins = pins.filter(p => styleOf(p) != null && !p.hidden), named = exportedPins.filter(p => p.name);
+      const mixed = (list, k) => list.some(p => pinText.get(p)[k]) && list.some(p => !pinText.get(p)[k]);
+      const hideAllNames = exportedPins.length > 0 && named.every(p => !pinText.get(p).name);
+      const hideAllNumbers = exportedPins.length > 0 && exportedPins.every(p => !pinText.get(p).number);
+      if (mixed(named, "name") || mixed(exportedPins, "number"))
+        report("KiCad shows or hides pin names and numbers for a whole symbol. Symbols that hide only some of them show them all in KiCad.");
       const isGraphical = def.componentKind === "graphical";
       const isNoBom = isGraphical || def.componentKind === "mechanical" || def.componentKind === "standardNoBom" || def.componentKind === "netTieNoBom";
       const headerFlags = [

@@ -3,7 +3,7 @@
 // 1D track, two vias in parallel, an L-shaped trace with the corner square), the return net,
 // setup normalisation and the speed of a 100 × 160 mm four-layer pour.
 const assert = require("node:assert/strict");
-for (const m of ["model", "stackup", "pcb-pours", "pdn"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["pdn", "stackup", "pcb-pours"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const P = WafflePDN, S = WaffleStackup;
 const now = () => globalThis.performance?.now?.() ?? Date.now();
 const rel = (a, b) => Math.abs(a - b) / Math.abs(b);

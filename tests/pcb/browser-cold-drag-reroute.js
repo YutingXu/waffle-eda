@@ -193,6 +193,39 @@ async function coldDragReroute(browser) {
     }
   }
 
+  // A menu action and a shortcut queued while a move finishes belong to the board being moved.
+  {
+    const {context, page, errors, coords} = await setupBoardPage(browser, {holdRouter: true});
+    try {
+      await page.evaluate(() => {
+        const h = WaffleNavHost;
+        h.edit(() => h.project().documents.push(Waffle.sheet("pcb", "Second")));
+      });
+      for (const change of [true, false]) {
+        await page.mouse.move(...coords.start);
+        await page.mouse.down();
+        await page.mouse.move(...coords.target, {steps: 4});
+        await page.mouse.up();
+        const result = await page.evaluate(async change => {
+          const h = WaffleNavHost, [first, second] = h.project().documents;
+          if (!h.drag()?.finishing) throw Error("Expected a pending drop");
+          let ran = false;
+          h.registerAction("queued-action", () => { ran = true; });
+          const commands = [h.act("queued-action"), h.executeKey("grid-next")];
+          const target = change ? second : first, grid = target.grid;
+          if (change) h.selectDocument(second.id);
+          else releaseRouterScripts();
+          await Promise.all(commands);
+          if (h.doc() !== target) throw Error("Unexpected board after drop");
+          h.selectDocument(first.id);
+          return {ran, changed: grid !== target.grid};
+        }, change);
+        assert.deepEqual(result, {ran: !change, changed: !change}, "queued commands after board switch: " + change);
+      }
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  }
+
   // 2. Drop before WaffleRouter finishes loading + re-entrant pointer/capture races
   {
     const {context, page, errors, coords} = await setupBoardPage(browser, {holdRouter: true});

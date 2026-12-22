@@ -306,6 +306,7 @@ async function extensionPackages(browser){
   await installedExtensionStartup(browser);
   await require("./extensions/browser-extension-themes.js")(browser);
   await require("./extensions/browser-extension-dialogs.cjs")(browser);
+  await require("./extensions/browser-script-transactions.js")(browser);
   console.log("PASS cold extension runtime at Welcome, installed activation, offline first use and load retry");
 }
 
@@ -962,6 +963,7 @@ async function main(){
     await require("./library/browser-library-preview.js")(browser);
     await require("./library/browser-symbol-wizard.js")(browser);
     await require("./library/browser-library-editors.js")(browser);
+    await require("./project/browser-close-editors.js")(browser);
     await require("./library/browser-library-dialogs.js")(browser);
     await require("./library/browser-library-demand.js")(browser);
     await require("./library/browser-group-library.js")(browser);

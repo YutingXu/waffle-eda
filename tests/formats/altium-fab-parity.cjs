@@ -251,11 +251,13 @@ function checkNativeCopper(source, edit) {
   assert.equal(JSON.stringify(board), clean, "opening, plotting and inspecting signed copper writes nothing to the board");
   if (!edit) return;
 
+  // The release as saved: its boardRevision setting, its snapshot in the chunk packs (format-2.md, Board revisions).
   const assets = new Map(native.assets.map(a => [a.path, a.bytes]));
-  const [release] = M.manifest(root).releases;
-  const archive = M.snapshot(M.parse(assets.get(M.assetPath(release.snapshot))));
-  const members = new Map(archive.members.map(m => [m.logicalPath, M.parse(assets.get(m.path))]));
-  const frozen = reopen(members.get(archive.root.logicalPath), members);
+  const saved = M.manifest(root), [release] = saved.project.revisions, revisionStore = {};
+  for (const ref of saved.revisionPacks) Object.assign(revisionStore, M.revisionPackChunks(assets.get(M.assetPath(ref)), ref));
+  const snap = WaffleRevisions.decode(revisionStore, release.root);
+  const members = new Map([...snap.files].map(([path, bytes]) => [path, M.parse(bytes)]));
+  const frozen = reopen(members.get(snap.manifestPath), members);
   const frozenBoard = frozen.documents.find(d => d.id === board.id);
   const frozenCopper = P.outputCopper(frozenBoard, new Map(frozen.library.map(d => [d.id,d])), {project:frozen,solve:false});
   assert.equal(frozenCopper.state, "current", "a named release retains the same authenticated source copper");

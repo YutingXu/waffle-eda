@@ -82,6 +82,7 @@ globalThis.WaffleSymbols = (() => {
   async function open(ctx) {
     const {project,edit,info}=ctx, prefs=preferences(project), mapped=new Map(prefs.mappings);
     const K=globalThis.WaffleUIKit||await WaffleLazy.need("WaffleUIKit"), node=(tag,text,cls)=>WaffleNavCommon.el(tag,text,cls);
+    if(ctx.isCurrent?.()===false)return;
     const groups=new Map();
     for(const d of project.library){
       if(!d.symbol)continue;
@@ -120,7 +121,8 @@ globalThis.WaffleSymbols = (() => {
       body:[node("p","Choose the drawings used by mapped symbols across this project."),K.section("Default drawings",{},...defaults),K.section("Library mappings",{actions:[search]},rows)],
       actions:[{label:"Cancel",role:"dismiss"},{label:"Apply to project",role:"primary",run:()=>{
         const settings={...prefs,mappings:[...mapped]};
-        let report;edit(()=>{report=applyPreferences(project,settings);},undefined,()=>[{library:report.defs},{fields:["symbolPreferences"]}]);
+        let report;
+        if(edit(()=>{report=applyPreferences(project,settings);},undefined,()=>[{library:report.defs},{fields:["symbolPreferences"]}])===false)return false;
         const msg=report.changed+" symbol definition"+(report.changed===1?"":"s")+" updated.";
         info(msg);if(!report.skipped.length)return;
         d.update({body:[node("p",msg),node("p","These symbols kept their library drawings."),...report.skipped.map(message=>node("p",message))],

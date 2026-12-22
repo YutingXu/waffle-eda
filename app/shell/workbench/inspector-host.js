@@ -400,8 +400,11 @@ globalThis.WaffleInspectorHost = (() => {
         for (const [kind, n] of counts) row(s, labels[kind] || kind, String(n));
         const fenceId = pcb && G.WaffleViaFence ? G.WaffleViaFence.fenceOfSelection(d, selectedIds, items) : null;
         const meanderId = !fenceId ? h.activeMeander?.(d, null, items) ?? null : null;
-        if (fenceId) G.WaffleViaFence.inspector(panel, {...h.fenceCtx(), fenceId});
-        else if (meanderId) h.inspectMeander?.(panel, d, meanderId, items);
+        if (fenceId) {
+          const fence = (ui, target) => ui.inspector(target, {...h.fenceCtx(), fenceId});
+          if (G.WaffleViaFenceUI) fence(G.WaffleViaFenceUI, panel);
+          else G.WaffleLazy.appendOnLoad("WaffleViaFenceUI", panel, fence, h.info);
+        } else if (meanderId) h.inspectMeander?.(panel, d, meanderId, items);
         else {
           pcbEdit?.inspectMulti(panel, s);
           if (!pcb) s.append(inspectorButton(G.WaffleSchChannels?.managesGroup?.(d, h.defs(), [...selectedIds]) ? "Manage channel group…" : "Repeat as channels…", "sch-repeat-channels"));
@@ -445,17 +448,16 @@ globalThis.WaffleInspectorHost = (() => {
         let linkedParts = null;
         if (item.kind === "part") {
           if (pcb && !G.WaffleSupportPlace) G.WaffleLazy?.need?.("WaffleSupportPlace").catch(() => {});
-          const activeFp = board ? A.placedFootprint(defs, item, d) : null;
-          const lib = board ? ["Footprint", activeFp?.name || def.name] : ["Symbol", def.name];
-          if (!board) row(s, ...lib);
+          if (!board) row(s, "Symbol", def.name);
           field(s, "Designator", item.ref, v => set("ref", v), {key: "ref"});
           field(s, "Comment", item.value, v => set("value", v), {
             allowEmpty: true, key: "value", valueUnit: true,
             numericUnit: () => ({R: "Ω", C: "F", L: "H"})[String(defs.get(item.def)?.prefix || item.ref || "").charAt(0).toUpperCase()]
           });
           if (board) {
+            const activeFp = () => A.placedFootprint(defs, item, d);
             const footprint = parent => {
-              const fp = activeFp, fps = A.footprintsOf(def);
+              const fp = activeFp(), fps = A.footprintsOf(def);
               if (fps.length > 1) {
                 const fpSel = field(parent, "Footprint", fp?.name || fps[0].name, v => {
                   if (pcbEdit && !pcbEdit.guardLocked([item.id], "Change footprint")) { inspect(); return; }
@@ -473,7 +475,7 @@ globalThis.WaffleInspectorHost = (() => {
             whatNext.push(() => {
               if (def === of && item.footprintName === named) return;
               const several = A.footprintsOf(def).length > 1;
-              if (!several && !choice) G.WaffleNavCommon.setPropertyRow(shown, A.resolveFootprint(def, item)?.name || def.name);
+              if (!several && !choice) G.WaffleNavCommon.setPropertyRow(shown, activeFp()?.name || def.name);
               else { const made = footprint(document.createDocumentFragment()); shown.replaceWith(made); shown = made; }
               of = def; named = item.footprintName; choice = several;
             });

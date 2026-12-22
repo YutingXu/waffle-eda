@@ -18,11 +18,7 @@ globalThis.WaffleWorkspace = (() => {
       liveScope = initialSession.scope;
     }
 
-    function find(target) {
-      if (!target) return null;
-      return list.find(e => e === target || e.id === target || e.project === target)
-        || list.find(e => e.project?.id === target) || null;
-    }
+    const find = target => PS.find(list, target);
     function hasNativeFolder() { return list.some(e => e.isNativeFolder()); }
     function hasOtherNativeFolder(exclude = active) { return list.some(e => e !== exclude && e.isNativeFolder()); }
     function hasNativeBindings() { return list.some(e => e.hasNativeBinding()); }

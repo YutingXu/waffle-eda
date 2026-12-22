@@ -495,7 +495,7 @@ globalThis.WaffleCalc = (() => {
     let ctx = {};
     const p = project?.();
     if (p) {
-      const doc = a.document_id ? board?.(p, a.document_id) : p.documents.find(d => d.kind === "pcb");
+      const doc = a.document_id ? board?.(p, a.document_id) : Waffle.boardSelection(p, {}).board;
       if (doc?.kind === "pcb") ctx = {doc, defs: new Map(p.library.map(d => [d.id, d]))};
     }
     return calculate(a.calculator, a.inputs || {}, ctx);

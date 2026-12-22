@@ -3,8 +3,9 @@
 // what Enter, Escape and the first focus do.
 //   - Suggested fixes: the rows preview, Enter or a click applies the chosen fix as one edit, Escape applies nothing.
 //   - Waive violation and DRC waivers: Waive stores the note, Cancel nothing; a row's Remove removes that waiver and
-//     keeps the dialog open; Remove all removes every one; Enter on a row removes nothing.
+//     keeps the dialog open; Enter on a row removes nothing.
 //   - Testpoint manager: Enter in the filter assigns nothing; Auto-assign assigns; Close closes.
+//   - Remove all and Clear all need confirmation on the same board and record one undoable edit.
 //   - Design rule sets: + names a set in place (Escape drops it, Enter creates it); Enter in the filter keeps the dialog.
 //   - Project options: Save stores a changed check, Cancel drops it; Restore defaults is off while nothing is overridden.
 //   - Rules and constraints: Apply stores and stays open, Save stores and closes, the tab's × asks when there are
@@ -58,10 +59,53 @@ async function walks(page, open, measure, most, name, {forward = 4, back: backwa
   }
 }
 
+async function confirmBulk(page, owner, label, title, read, reopen) {
+  const action = owner.getByRole("button", {name: label, exact: true});
+  const ask = page.getByRole("dialog", {name: title, exact: true});
+  const accept = async () => {
+    await ask.getByRole("button", {name: label, exact: true}).click();
+    await ask.waitFor({state: "detached"});
+  };
+  const steps = () => page.evaluate(() => WaffleNavHost.undoSteps().history.length);
+  const before = await read(), initial = await steps();
+  await action.click();
+  const cancel = ask.getByRole("button", {name: "Cancel"});
+  assert.ok(await focused(page, cancel), "Cancel has the opening focus");
+  await cancel.click();
+  await ask.waitFor({state: "detached"});
+  assert.deepEqual(await read(), before, label + " leaves the board unchanged on Cancel");
+  assert.equal(await steps(), initial);
+
+  // Another window refreshes the same board during confirmation. Neither board may be edited.
+  await action.click();
+  await ask.waitFor();
+  assert.ok(await page.evaluate(() => {
+    const h = WaffleNavHost;
+    return h.replaceProject(structuredClone(h.project()), {force: true, dirty: false, workspaceMirror: true, document: h.currentId()});
+  }));
+  await accept();
+  assert.deepEqual(await read(), before, label + " leaves the refreshed board alone");
+  assert.equal(await steps(), initial, label + " does not record an edit to the old board");
+  if (reopen) { await owner.waitFor({state: "detached"}); await reopen(); }
+  else assert.ok(await owner.isVisible(), "the manager follows the refresh");
+
+  await action.click();
+  await accept();
+  assert.equal(await steps(), initial + 1, label + " records one edit");
+  return before;
+}
+
 async function fixes(browser) {
   const page = await openDemo(browser);
   try {
     await narrowTrack(page);
+    // A delayed fix click from the old inspector cannot target a copy with the same object IDs.
+    await page.evaluate(async () => {
+      const h = WaffleNavHost, panel = WaffleDRCFixes.panel(h, window.__v);
+      await h.replaceProject(Waffle.clone(h.project()), {force:true, dirty:false});
+      panel.querySelector(".drc-fix-button").click();
+    });
+    assert.equal(await width(page), .025, "a stale inspector preview cannot repair a replacement board");
     const pop = page.getByRole("dialog", {name: "Suggested fixes"});
     const offer = () => page.evaluate(() => WaffleDRCFixes.offer(WaffleNavHost, window.__v, {x: 400, y: 300}));
     // Escape closes the popover and applies nothing.
@@ -99,6 +143,12 @@ async function waiving(browser) {
   const page = await openDemo(browser);
   try {
     await narrowTrack(page);
+    assert.equal(await page.evaluate(async () => {
+      const h = WaffleNavHost, old = h.doc(), pending = WaffleDRCWaivers.waiveDialog(h, window.__v);
+      h.edit(() => {old.items.find(i => i.id === "qa-width").width = .026;}, "Change the violation");
+      return !!await pending;
+    }), false, "a changed violation cannot open a waiver dialog from a stale measurement");
+    await page.evaluate(() => WaffleNavHost.act("undo"));
     const waive = page.getByRole("dialog", {name: "Waive violation"});
     const open = async () => { await page.evaluate(() => { WaffleDRCWaivers.waiveDialog(WaffleNavHost, window.__v); }); await waive.waitFor(); };
     await open();
@@ -132,7 +182,7 @@ async function waiving(browser) {
     await list.waitFor({state: "detached"});
     await page.evaluate(() => WaffleNavHost.act("undo"));
     await manage();
-    await list.getByRole("button", {name: "Remove all", exact: true}).click();
+    await confirmBulk(page, list, "Remove all", "Remove all DRC waivers?", () => waivers(page), manage);
     await list.waitFor({state: "detached"});
     assert.deepEqual(await waivers(page), [], "Remove all removes every waiver");
     await page.evaluate(() => WaffleNavHost.act("undo"));
@@ -157,9 +207,85 @@ async function waiving(browser) {
     await manage();
     const longNote = list.locator(".ui-row-detail").filter({hasText: "qa-w2"});
     assert.ok(await longNote.evaluate(n => getComputedStyle(n).whiteSpace !== "nowrap" && n.scrollWidth <= n.clientWidth + 1), "a long note wraps, read in full");
+    const removeAll = list.getByRole("button", {name: "Remove all", exact: true});
+    const confirm = page.getByRole("dialog", {name: "Remove all DRC waivers?"}).getByRole("button", {name: "Remove all"});
+    // The same board can change while the confirmation is open.
+    await removeAll.click();
+    await confirm.waitFor();
+    await page.evaluate(() => {
+      const h = WaffleNavHost, doc = h.doc();
+      h.edit(() => {doc.items.find(i => i.id === "qa-width").width = .027;}, "Change a waived track");
+    });
+    await confirm.click();
+    await list.waitFor({state: "detached"});
+    assert.equal((await waivers(page)).length, three, "an outdated confirmation cannot remove waivers");
+    await manage();
+    // An edit refused by the released revision must leave the rows and the refusal in view.
+    await page.evaluate(async () => {
+      await WaffleLazy.need("WaffleRevisions");
+      WaffleNavHost.project().revision = {letter: "A", status: "released"};
+    });
+    await removeAll.click();
+    await confirm.click();
+    assert.match(await list.locator(".ui-dialog-status").textContent(), /read-only/);
+    assert.equal((await waivers(page)).length, three);
     await page.keyboard.press("Escape");
     assert.deepEqual(page.errors, []);
     console.log("PASS waivers: Waive and Cancel, Remove, Remove all, key walks, a long note wraps");
+  } finally { await page.close(); }
+}
+
+async function inspector(browser) {
+  const page = await openDemo(browser);
+  try {
+    const result = await page.evaluate(async () => {
+      const h = WaffleNavHost, lazy = WaffleLazy;
+      const [inspector, kit, waivers] = await lazy.need(["WaffleDRCInspector", "WaffleUIKit", "WaffleDRCWaivers"]);
+      const sheet = h.project().documents.find(d => d.kind === "schematic");
+      const finding = WaffleChecks.fromERC({class:"Warning", check:"unconnectedPins", text:"Unconnected pin",
+        documentId:sheet.id, objectId:sheet.items.find(i => i.kind === "part").id});
+      const click = text => [...document.querySelectorAll(".drc-insp-action")].find(b => b.textContent === text).click();
+      const open = () => { h.selectDocument(sheet.id); inspector.open(h, finding); };
+      window.waiveProblem = () => { open(); click("Waive…"); };
+      const messages = globalThis.WaffleMessages;
+      let reveals = 0, release;
+      const gate = new Promise(resolve => {release = resolve;});
+      const loaded = gate.then(() => [kit, waivers]);
+      // Hold both inspector actions while the UI kit and Messages load.
+      globalThis.WaffleLazy = {...lazy, need: name => name === "WaffleMessages" ? gate :
+        Array.isArray(name) && name.includes("WaffleDRCWaivers") ? loaded : lazy.need(name)};
+      const launch = () => {
+        open();
+        globalThis.WaffleMessages = null;
+        click("Show in Messages");
+        globalThis.WaffleMessages = {...messages, revealProblem:v => { if (v === finding) reveals++; return true; }};
+        click("Waive…");
+      };
+      launch();
+      await h.replaceProject(Waffle.clone(h.project()), {force:true, dirty:false});
+      release();
+      await loaded;
+      const stale = {reveals, prompt:!!document.querySelector(".drc-waive-dialog[open]")};
+      launch();
+      await loaded;
+      globalThis.WaffleMessages = messages;
+      globalThis.WaffleLazy = lazy;
+      return {stale, reveals};
+    });
+    assert.deepEqual(result, {stale:{reveals:0, prompt:false}, reveals:1});
+    const prompt = page.getByRole("dialog", {name:"Waive problem"});
+    await prompt.getByRole("textbox", {name:"Note"}).fill("old");
+    await page.evaluate(() => WaffleNavHost.replaceProject(Waffle.clone(WaffleNavHost.project()), {force:true, dirty:false}));
+    await prompt.getByRole("button", {name:"Waive", exact:true}).click();
+    assert.equal(await page.evaluate(() => WaffleNavHost.project().waivers?.list.length || 0), 0);
+    await prompt.getByRole("button", {name:"Cancel"}).click();
+    await prompt.waitFor({state:"detached"});
+    await page.evaluate(() => window.waiveProblem());
+    await prompt.getByRole("textbox", {name:"Note"}).fill("current");
+    await prompt.getByRole("button", {name:"Waive", exact:true}).click();
+    assert.deepEqual(await page.evaluate(() => WaffleNavHost.project().waivers.list.map(w => w.note)), ["current"]);
+    assert.deepEqual(page.errors, []);
+    console.log("PASS inspector: delayed waiver and Messages, replaced project during note entry, current waiver");
   } finally { await page.close(); }
 }
 
@@ -171,15 +297,16 @@ async function testpoints(browser) {
     await tpm.waitFor();
     const filter = tpm.getByRole("searchbox", {name: "Filter nets"});
     assert.ok(await focused(page, filter), "focus starts on the filter");
-    const before = await page.evaluate(() => JSON.stringify(WaffleNavHost.doc().items));
+    const items = () => page.evaluate(() => JSON.stringify(WaffleNavHost.doc().items));
+    const before = await items();
     await page.keyboard.press("Enter");
-    assert.equal(await page.evaluate(() => JSON.stringify(WaffleNavHost.doc().items)), before, "Enter in the filter assigns nothing");
+    assert.equal(await items(), before, "Enter in the filter assigns nothing");
     assert.ok(await tpm.isVisible());
     const summary = tpm.locator(".ui-dialog-status");
     assert.match(await summary.textContent(), /^0 of \d+ nets covered \(0 %\)/);
     await tpm.getByRole("button", {name: "Auto-assign", exact: true}).click();
     assert.match(await summary.textContent(), /^Assigned [1-9]\d* fabrication testpoint/, "Auto-assign assigns testpoints");
-    assert.notEqual(await page.evaluate(() => JSON.stringify(WaffleNavHost.doc().items)), before);
+    assert.notEqual(await items(), before);
     // Export CSV… writes the testpoints as main does: its header, then one line per assigned testpoint.
     await page.evaluate(() => { window.__exports = []; WaffleIO.exportFile = async (name, text) => { window.__exports.push({name, text}); return true; }; });
     await tpm.getByRole("button", {name: "Export CSV…", exact: true}).click();
@@ -189,11 +316,15 @@ async function testpoints(browser) {
     const lines = csv.text.split("\r\n");
     assert.equal(lines[0], "Net,Type,Object,Side,X (mm),Y (mm),Diameter (mm),Drill (mm)", "the CSV header");
     assert.ok(lines.length > 2 && lines.slice(1, -1).every(l => /^[^,]+,(Fabrication|Assembly),/.test(l)), "one comma-separated line per testpoint");
-    await tpm.getByRole("button", {name: "Clear all", exact: true}).click();
+    const assigned = await confirmBulk(page, tpm, "Clear all", "Clear all fabrication testpoints?", items);
     assert.match(await summary.textContent(), /^Cleared [1-9]\d* testpoint assignment/, "Clear all clears them");
-    assert.equal(await page.evaluate(() => JSON.stringify(WaffleNavHost.doc().items)), before, "and the board is as it was");
+    assert.equal(await items(), before, "and the board is as it was");
     await tpm.getByRole("button", {name: "Close", exact: true}).click();
     await tpm.waitFor({state: "detached"});
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    assert.equal(await items(), assigned, "Undo restores the assignments");
+    await page.evaluate(() => WaffleNavHost.act("redo"));
+    assert.equal(await items(), before, "Redo clears them");
     // With every net assigned, no key walk from the filter clears more than one net (main: a row's Clear); the row
     // actions are named for their net.
     const covered = () => page.evaluate(() => { const h = WaffleNavHost, d = h.doc(); return WaffleTestpointManager.analyze(d, h.defs(), WaffleRules.effective(d, h.project()), {project: h.project()}).summary.fabCovered; });
@@ -306,12 +437,41 @@ async function rulesEditor(browser) {
     await ask.getByRole("button", {name: "Don’t save", exact: true}).click();
     await rules.waitFor({state: "detached"});
     assert.equal(await stored(), applied, "Don't save drops the unsaved change");
-    // Save stores and closes.
+    // A Rules tab still owns its original board after visiting another document.
     await open();
     await untick();
+    await page.evaluate(() => {
+      const h = WaffleNavHost;
+      WaffleDocViews.showCanvas();
+      h.selectDocument(h.project().documents.find(d => d.kind === "schematic").id);
+      WaffleDocViews.show("rules");
+    });
+    assert.equal(await page.evaluate(() => WaffleNavHost.doc().kind), "schematic");
+    await page.evaluate(() => WaffleDocViews.showCanvas());
+    await open();
+    assert.ok(await rules.evaluate(d => d.unsaved()), "opening Rules again reveals the existing draft");
     await rules.getByRole("button", {name: "Save", exact: true}).click();
     await rules.waitFor({state: "detached"});
     assert.notEqual(await stored(), applied, "Save stores the rules");
+    assert.equal(await page.evaluate(() => WaffleNavHost.doc().kind), "schematic", "Save keeps the user's active sheet");
+
+    await open();
+    await rules.getByRole("button", {name: "Save and run DRC"}).click();
+    await rules.waitFor({state: "detached"});
+    assert.equal(await page.evaluate(() => WaffleNavHost.doc().kind), "pcb", "DRC returns to the Rules board");
+
+    // Equal IDs do not let a replacement board inherit a pending edit.
+    await open();
+    await untick();
+    const before = await stored();
+    await page.evaluate(() => {
+      const h = WaffleNavHost, docs = h.project().documents, i = docs.findIndex(d => d.kind === "pcb");
+      h.edit(() => { docs[i] = Waffle.clone(docs[i]); }, "Replace the board");
+    });
+    await rules.getByRole("button", {name: "Save", exact: true}).click();
+    await rules.getByText(/Reopen the Rules editor/).waitFor();
+    assert.equal(await stored(), before);
+    assert.ok(await rules.evaluate(d => d.unsaved()), "the stale draft remains available");
     assert.deepEqual(page.errors, []);
     console.log("PASS rules and constraints: Apply, the tab's question (Cancel, Don't save), Save");
   } finally { await page.close(); }
@@ -427,7 +587,7 @@ async function constraintManager(browser) {
 }
 
 const run = async browser => {
-  for (const suite of [fixes, waiving, testpoints, ruleSets, projectOptions, rulesEditor, orderAndUnits, constraintManager, calculation]) await suite(browser);
+  for (const suite of [fixes, waiving, inspector, testpoints, ruleSets, projectOptions, rulesEditor, orderAndUnits, constraintManager, calculation]) await suite(browser);
 };
 module.exports = run;
 if (require.main === module) {

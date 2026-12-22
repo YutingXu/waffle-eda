@@ -42,11 +42,13 @@ def main():
     decode = lambda files: {path: base64.b64decode(data) for path, data in files.items()}
     case = oracle.Case(decode(raw["before"]), decode(raw["after"]), raw["request"])
     with tempfile.TemporaryDirectory(prefix="revision-pack-") as tmp:
-        build = Path(tmp) / "build"
+        # The Windows worker pins each ancestor. macOS's temporary directory starts with the /var symlink.
+        root = Path(tmp).resolve()
+        build = root / "build"
         build.mkdir()
         for name, driver in journal.workers(build).items():
             driver.__class__ = Tolerant
-            events = oracle.kill_matrix(driver, case, Path(tmp))
+            events = oracle.kill_matrix(driver, case, root)
             print(name, len(events), "native process deaths: each recovered to the saved state before or after the release")
     print("revision-pack-journal: ok")
 

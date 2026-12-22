@@ -351,7 +351,7 @@ globalThis.WaffleDiffView = (() => {
     const t0 = now();
     const prefs = store.get(PREF_KEY, {});
     const model = M().create(b.project, a.project, {from: b.label || "Before", to: a.label || "After", missingSide: !!(b.missing || a.missing)});
-    S = {model, b, a, t0, mode: MODES.some(m => m[0] === prefs.mode) ? prefs.mode : "side", onion: Number.isFinite(prefs.onion) ? prefs.onion : .5, swipe: .5,
+    S = {model, b, a, t0, refresh: o.refresh, mode: MODES.some(m => m[0] === prefs.mode) ? prefs.mode : "side", onion: Number.isFinite(prefs.onion) ? prefs.onion : .5, swipe: .5,
       blink: {on: false, auto: motion(), delay: null}, cam: null, doc: null, current: null, list: [], pointer: null, hidden: new Map(),
       filter: {severities: new Set(M().SEVERITIES.filter(x => x !== "cosmetic" || !prefs.hideCosmetic)), statuses: new Set(M().STATUSES), hideCosmetic: false, query: "", kind: "", net: "", layer: "", scope: "all"},
       groupBy: prefs.groupBy === "severity" ? "severity" : "document", expanded: new Set(), sideW: Number.isFinite(prefs.sideW) ? prefs.sideW : 340,
@@ -437,17 +437,18 @@ globalThis.WaffleDiffView = (() => {
       host.info?.("Compare closed"); host.invalidate?.();
     }
   }
-  // The geometry and rows retain references to the working model. Once it changes,
+  // A working comparison may use live objects or a native snapshot. After an edit,
   // retire that comparison (including any worker). Refresh is explicit and uses the latest edit.
   function workingChanged() {
     if (!S || !(S.a.working || S.b.working)) return;
-    const {a, b, doc} = S;
+    const {a, b, doc, refresh: reopen} = S;
     close(true);
     // Refresh stays open: the new comparison's start() closes this dialog through close().
     const refresh = async d => {
       try {
         const side = s => s.working ? {...s, project: host.project()} : s;
-        if (outdated === d) await start(side(b), side(a), {doc});
+        const active = () => outdated === d;
+        if (active()) await (reopen ? reopen({doc, active}) : start(side(b), side(a), {doc, active}));
       } catch (e) { say(e.message); }
       return false;
     };
@@ -1585,13 +1586,11 @@ globalThis.WaffleDiffView = (() => {
         run: async () => { S.model.drc = "busy"; paintSummary(); setPop(false, true); await S.model.drcDelta({limit: Infinity}); if (S) { paintSummary(); togglePop("drc"); } }})]}));
       // Each group: its count (neutral at 0) and the violations as rows that show the spot.
       const sect = (title, list, toneName) => {
-        const s = K.section(tx(title), {}, K.list(list.slice(0, 100).map(v => {
+        return K.section(tx(title), {count: K.count(list.length, {tone: list.length ? toneName : null})}, K.list(list.slice(0, 100).map(v => {
           const row = K.row({title: v.title, press: true, run: () => { if (v.doc !== S.doc) switchDoc(v.doc, false); if (Array.isArray(v.at)) flyTo([v.at[0] - 1, v.at[1] - 1, v.at[0] + 1, v.at[1] + 1]); }});
           row.title = v.title;
           return row;
         }), {label: tx(title)}));
-        s.querySelector(".ui-section-title").append(" ", K.count(list.length, {tone: list.length ? toneName : null}));
-        return s;
       };
       body.push(sect("New violations", d.added, "danger"), sect("Fixed violations", d.fixed, "success"));
     }

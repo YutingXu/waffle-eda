@@ -576,7 +576,9 @@ require("../support/async-suite.cjs")(async () => {
   let tool = "select", sel = [], ptr = [0, 0], pick = null, live = null;
   const settle = () => new Promise(r => setImmediate(r));
   const canvas = {focus() {}, setPointerCapture() {}, style: {}, getBoundingClientRect: () => ({left: 0, top: 0})};
-  const host = {doc: () => d, project: () => ({documents: [d], library: []}), defs: () => new Map(), selection: () => sel, currentId: () => d.id,
+  // One project object, as the editor keeps while nothing replaces it (a pick holds the project it started on).
+  const project = {documents: [d], library: []};
+  const host = {doc: () => d, project: () => project, defs: () => new Map(), selection: () => sel, currentId: () => d.id,
     activeLayer: () => "Top", copperLayers: () => ["Top", "Bottom"], hiddenLayers: () => new Set(), tool: () => tool,
     setTool: t => { tool = t; if (pick) { const r = pick; pick = null; r(null); } },
     pickPoint: () => new Promise(r => { host.setTool("pick-point"); pick = r; }),

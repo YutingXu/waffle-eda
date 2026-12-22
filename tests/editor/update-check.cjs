@@ -119,21 +119,8 @@ async function checkManifestBuilder() {
     assert.equal(twice.status, 1, twice.stderr);
     assert.match(twice.stderr, /listed twice/);
     assert.equal(fs.existsSync(output), false, "a refused manifest is never written");
-    // keygen creates the key file private from the first byte. openssl is replaced: no key is made here.
-    const keygen = spawnSync(python, ["-B", "-c", [
-      "import importlib.util, os, sys",
-      "spec = importlib.util.spec_from_file_location('release_manifest', sys.argv[1])",
-      "rm = importlib.util.module_from_spec(spec); spec.loader.exec_module(rm)",
-      "rm.openssl = lambda *args, **options: b'placeholder, not a key\\n'",
-      "rm.public_hex = lambda path: '00' * 32",
-      "fdopen = os.fdopen",
-      "def checked(fd, *args): assert os.name == 'nt' or os.fstat(fd).st_mode & 0o777 == 0o600, oct(os.fstat(fd).st_mode); return fdopen(fd, *args)",
-      "rm.os.fdopen = checked",
-      "os.umask(0)",
-      "rm.main(['keygen', sys.argv[2]])",
-      "print(oct(os.stat(sys.argv[2]).st_mode & 0o777))"].join("\n"), script, path.join(dir, "signing.pem")], {encoding: "utf8"});
-    assert.equal(keygen.status, 0, keygen.stderr);
-    if (process.platform !== "win32") assert.match(keygen.stdout, /^public key[^\n]*\n0o600\n$/, keygen.stdout);
+    const signing = spawnSync(python, ["-B", path.join(__dirname, "release-signing.py")], {encoding: "utf8"});
+    assert.equal(signing.status, 0, signing.stderr);
   } finally {
     fs.rmSync(dir, {recursive: true, force: true});
   }
@@ -251,6 +238,22 @@ require("../support/async-suite.cjs")(async () => {
   await assert.rejects(U.install(offered, r.signed, {host: installing, fetch: async () => response(200, enc("short")), noSubtle: true}), /wrong size/);
   await assert.rejects(U.install(offered, r.signed, {host: installing, fetch: async () => response(503, ""), noSubtle: true}), /could not be downloaded \(503\)/);
   assert.equal(handed.length, 1, "a truncated or changed download never reaches the host");
+  // Native release downloads use the same signature and checksum checks as fetch.
+  const reads = [], bodies = {...files, [offered.name]: bytes("Atrium-macOS.zip")};
+  const host = {...installing, async readUpdateFile(url, limit) {
+    reads.push([url, limit]);
+    return {ok: true, status: 200, bytes: bodies[url.split("/").pop()]};
+  }};
+  const native = {host, publicKey: TEST_KEY, url: FEED, current: "0.4.0"};
+  const checked = await U.check(native);
+  await U.install(offered, checked.signed, native);
+  assert.deepEqual(reads, [[FEED, 512 * 1024], [FEED + ".sig", 1024], [offered.url, offered.size]]);
+  assert.deepEqual(handed[1], handed[0]);
+  bodies["waffle-release.json"] = tampered;
+  await assert.rejects(U.check(native), /signature is not valid/);
+  bodies[offered.name] = evil;
+  await assert.rejects(U.install(offered, checked.signed, native), /does not match the signed checksum/);
+  assert.equal(handed.length, 2);
   if (process.versions.node) await checkManifestBuilder();
 
   // Open <dialog>s as the restart lock sees them: modal or not, their classes, a title.
@@ -376,36 +379,26 @@ require("../support/async-suite.cjs")(async () => {
       assert.deepEqual(U.lockForRestart({editor: clean, leave: none}), {dialog: "Coordinate entry"});
     } finally { Object.assign(globalThis, {document: saved.document, WaffleHostDocuments: saved.docs}); }
 
-    // Unsaved work Save All does not save: the Symbol and Footprint editor tabs (createHistory), the Rules and
-    // constraints tab (a document view with unsaved), through the real leave-project participants.
+    // Save All leaves editor drafts to their leave-project participants.
     if (process.versions.node) {
-      const {parseHTML} = require("linkedom"), page = parseHTML("<!doctype html><html><body></body></html>");
-      const before = {document: globalThis.document, window: globalThis.window, common: globalThis.WaffleNavCommon};
-      try {
-        Object.assign(globalThis, {document: page.document, window: page.window, WaffleNavCommon: {
-          elementIn: (d, tag, text, cls) => { const n = d.createElement(tag); if (text != null) n.textContent = text; if (cls) n.className = cls; return n; },
-          icon: () => page.document.createElement("i")}});
-        require("../../app/shell/navigation/doc-views.js"); require("../../app/packages/library/footprint-editor.js");
-        const tab = (name, snapshot) => ({open: true, isConnected: true, addEventListener() {}, name, snapshot});
-        let symbol = "s", footprint = "f", rules = false;
-        const H = WaffleFootprintEditor._shared.createHistory;
-        H({snapshot: () => symbol, restore() {}, refresh() {}, dlg: tab(), name: () => "R_0603", save() {}, reveal() {}});
-        H({snapshot: () => footprint, restore() {}, refresh() {}, dlg: tab(), name: () => "SOT-23", save() {}, reveal() {}});
-        WaffleDocViews.open("rules", {title: "Rules and constraints", mount() {}, unsaved: () => rules});
-        const host = {...clean};
-        assert.deepEqual(U.lockForRestart({document: doc([]), editor: host}), {locked: true}, "clean editor tabs install");
-        symbol = "s2";
-        assert.deepEqual(U.lockForRestart({document: doc([]), editor: host}), {unsaved: "“R_0603”"}, "an unsaved Symbol editor tab refuses");
-        symbol = "s"; footprint = "f2";
-        assert.deepEqual(U.lockForRestart({document: doc([]), editor: host}), {unsaved: "“SOT-23”"}, "an unsaved Footprint editor tab refuses");
-        footprint = "f"; rules = true;
-        assert.deepEqual(U.lockForRestart({document: doc([]), editor: host}), {unsaved: "“Rules and constraints”"}, "an unsaved Rules tab refuses");
-        assert.equal(U.holder(host), "“Rules and constraints”");
-        rules = false;
-        assert.equal(U.holder(host), null);
-        const source = fs.readFileSync(path.join(__dirname, "../../app/packages/drc/rules.js"), "utf8");
-        assert.match(source, /V\.open\("rules",\{[^}]*\bunsaved\b/, "the Rules tab tells the switch and the update what it holds");
-      } finally { Object.assign(globalThis, {document: before.document, window: before.window, WaffleNavCommon: before.common}); }
+      require("../../app/packages/library/footprint-editor.js");
+      const tab = () => ({open: true, isConnected: true, addEventListener() {}});
+      let symbol = "s", footprint = "f", rules = false;
+      const H = WaffleFootprintEditor._shared.createHistory;
+      H({snapshot: () => symbol, restore() {}, refresh() {}, dlg: tab(), name: () => "R_0603", save() {}, reveal() {}});
+      H({snapshot: () => footprint, restore() {}, refresh() {}, dlg: tab(), name: () => "SOT-23", save() {}, reveal() {}});
+      WaffleLeaveProject.editor(tab(), {name: () => "Rules and constraints", state: () => rules || null, reveal() {}});
+      const host = {...clean};
+      assert.deepEqual(U.lockForRestart({document: doc([]), editor: host}), {locked: true}, "clean editor tabs install");
+      symbol = "s2";
+      assert.deepEqual(U.lockForRestart({document: doc([]), editor: host}), {unsaved: "“R_0603”"}, "an unsaved Symbol editor tab refuses");
+      symbol = "s"; footprint = "f2";
+      assert.deepEqual(U.lockForRestart({document: doc([]), editor: host}), {unsaved: "“SOT-23”"}, "an unsaved Footprint editor tab refuses");
+      footprint = "f"; rules = true;
+      assert.deepEqual(U.lockForRestart({document: doc([]), editor: host}), {unsaved: "“Rules and constraints”"}, "an unsaved Rules tab refuses");
+      assert.equal(U.holder(host), "“Rules and constraints”");
+      rules = false;
+      assert.equal(U.holder(host), null);
     }
   }
 

@@ -131,6 +131,23 @@ async function walk(browser, profile, shots) {
     assert.match(await page.locator(".panel-ask").textContent(), /R1 sits better further left\./);
     assert.equal(await page.locator(".panel-ask .ui-notice", {hasText:"could not be sent"}).count(), 0);
 
+    // An edit queued by the proposal's change event lands before the review dialog closes.
+    await page.evaluate(id => WaffleNavHost.select([id]), part.id);
+    await input.fill("Rename with tolerance again.");
+    await input.press("Enter");
+    await page.getByRole("button", {name:"Review…"}).click();
+    await dialog.waitFor();
+    await page.evaluate(() => {
+      const h = WaffleNavHost, doc = h.doc();
+      const off = h.on("change", () => {
+        off();
+        queueMicrotask(() => h.edit(() => { doc.name = "Later edit"; }, "Rename", [{doc, items:[], fields:["name"]}]));
+      });
+    });
+    await dialog.getByRole("button", {name:"Apply change"}).click();
+    await page.locator(".panel-ask .ui-notice", {hasText:"applied as one step"}).getByRole("button", {name:"Undo"}).click();
+    assert.equal(await page.evaluate(() => WaffleNavHost.doc().name), "Later edit", "suggestion Undo preserves the later edit");
+
     // Out of date: the selection changes while the provider works.
     await input.fill("Hold this one too.");
     await input.press("Enter");

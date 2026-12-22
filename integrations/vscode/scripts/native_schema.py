@@ -622,7 +622,7 @@ def project_shapes(suffixes, optional):
             when("format", const("waffle-revision-2"), obj({
                 "order": TEXT,
                 "entry": obj({
-                    "id": ID, "letter": STRING, "status": STRING, "date": TEXT, "released": TEXT, "notes": TEXT, "from": TEXT,
+                    "id": ID, "letter": STRING, "status": STRING, "date": TEXT, "released": TEXT, "notes": TEXT, "from": TEXT, "fromId": ID,
                     "root": {**TEXT, "pattern": "^[0-9a-f]{32}$"}, "stored": obj({"chunks": NAT, "bytes": NAT}),
                     "assets": seq(r("assetRef"), description="The assets and 3D models its snapshot's files name, by digest."),
                     "checks": seq(obj({"id": STRING, "status": STRING, "summary": TEXT}, ["id", "status"])),

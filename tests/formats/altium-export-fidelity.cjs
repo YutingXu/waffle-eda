@@ -495,6 +495,42 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   console.log("PASS library export keeps Comment, Value, empty parameters, footprint descriptions and dots");
 }
 
+// ------------------------------------------------------------------ 2c2. Pin names and numbers show as on the sheet
+// Waffle.pinTextShown sets PINCONGLOMERATE's name (8) and designator (16) bits in SchLib and SchDoc: the stored
+// pin text decides, a part with none shows none, an Altium original keeps its own, and a KiCad import's drawn
+// names are written on the pins only.
+{
+  for (const f of ["library-panel", "footprint-packages", "footprint-wizard", "starter-library", "kicad-records", "import-kicad", "library-import-kicad"]) require(appFile(f + ".js"));
+  const viaSchLib = def => WaffleIO.read("T.SchLib", X.exportSchLib([def], {name: "T"}).bytes).library[0];
+  const flags = def => def.symbol.pins.map(p => [p.number, p.showName !== false, p.showDesignator !== false]);
+  const viaSchDoc = def => {
+    const p = A.project("T", [def]);
+    p.documents[0].items.push({id: "i", kind: "part", def: def.id, ref: "X1", value: "", x: 50.8, y: 50.8, angle: 0, pinNets: {}});
+    return X.exportSchematic(p, p.documents[0]).content.match(/PINCONGLOMERATE=\d+/g).map(f => +f.slice(16) & 24);
+  };
+  const resistor = WaffleStarterLibrary.defs().find(d => /^Resistor/.test(d.name));
+  assert.deepEqual(flags(viaSchLib(resistor)), [["1", false, true], ["2", false, true]], "starter resistor: numbers shown, names hidden");
+  assert.deepEqual(viaSchDoc(resistor), [16, 16], "and in a SchDoc");
+  const made = {id: "made", name: "Made", prefix: "U", ...WaffleLibrary.buildSymbol({shapes: [], pins: [
+    {number: "1", name: "HID", x: -7.62, y: 0, orientation: "left", length: 2.54, hideName: true},
+    {number: "2", name: "VIS", x: 7.62, y: 0, orientation: "right", length: 2.54, hideNumber: true}]})};
+  const back = viaSchLib(made);
+  assert.deepEqual(flags(back), [["1", false, true], ["2", true, false]], "Symbol Editor hidden name and hidden number");
+  assert.deepEqual(viaSchDoc(made), [16, 8], "and in a SchDoc");
+  assert.deepEqual(flags(viaSchLib(back)), flags(back), "an Altium original keeps them through another round trip");
+  back.schDrawing.pins[0].name = "HID";
+  assert.deepEqual(flags(viaSchLib(back))[0], ["1", true, true], "a name shown since it was read is written shown");
+  assert.deepEqual(viaSchDoc(WaffleParts.catalogue.find(d => d.id === "std-r")), [0, 0], "a part with no pin text shows none");
+  const font = "(effects (font (size 1.27 1.27)))";
+  const kicad = WaffleLibraryImportKiCad.readSymbols(`(kicad_symbol_lib (version 20231120) (generator test)
+ (symbol "K" (pin_numbers hide) (pin_names (offset 0.508)) (in_bom yes) (on_board yes) (property "Reference" "U" (at 0 0 0) ${font})
+  (symbol "K_1_1" (pin input line (at -7.62 0 0) (length 2.54) (name "IN" ${font}) (number "1" ${font})))))`, {file: "K.kicad_sym"}).symbols[0].def;
+  const kBack = viaSchLib(kicad);
+  assert.deepEqual(flags(kBack), [["1", true, false]], "a KiCad import keeps its own flags");
+  assert.equal(kBack.symbol.shapes.filter(s => s.kind === "text" && !s.schPaint?.pinNameFallback).length, 0, "its drawn name is not written twice");
+  console.log("PASS pin names and numbers export as the sheet shows them; Altium and KiCad originals keep their own");
+}
+
 // ------------------------------------------------------------------ 2d. STEP sidecars through a re-import
 // A sidecar is copied byte for byte, also when its bytes are not UTF-8 (a GB2312 product name),
 // and the project lists the sidecars in one order whichever part first used each.

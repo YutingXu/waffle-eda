@@ -1,5 +1,6 @@
 "use strict";
 
+if (!globalThis.WaffleProjectSession && typeof require === "function") require("../../kernel/runtime/project-session.js");
 if (!globalThis.WaffleResolvedLand && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../../kernel/geometry/resolved-geometry-curves.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
@@ -2791,13 +2792,14 @@ globalThis.WafflePolygonPour=(()=>{
   // its source text, with PourCore and offsetRing passed in.
   function PourTiles(core,offsetRing){
     const SAFE=2e-5,now=()=>globalThis.performance?.now?.()??Date.now();
-    const sessions=new Map();let order=[],lastComponents=new Map();
+    const sessions=new Map();let order=[],lastComponents=new WeakMap();
     const area2=core.area2,boxOf=core.boxOf;
     // A session's shapes are rows of one table (s.I, W words a row: class, sign, the pack its ring is in,
     // the ring's first word and length there, its box, the next row of its key), with flags (s.F: dead,
     // global, anchor). A board's pours hold some hundred thousand shapes: a row each, not an object, a
     // box array and a view each. A ring is read from its pack's data (one buffer a pack, not a copy;
-    // nothing writes a pack's data after it is built, packJob) as a view made where a solve needs it.
+    // nothing writes a pack's data after it is built, packJob) as a view made where a solve needs it
+    // (and kept for the rows of tiles an edit solved again: shapeOf).
     // Rows of removed shapes stay until they outnumber the live ones; then the table is compacted.
     // pack: {keys:[string], shapes:Int32Array [key,cls,sign,off,len]*, anchors:Int32Array [key,off,len]*, data:Int32Array}
     const W=10,CLS=0,SIGN=1,SRC=2,OFF=3,LEN=4,BOX=5,NEXT=9,DEAD=1,GLOBAL=2,ANCHOR=4;
@@ -2838,7 +2840,7 @@ globalThis.WafflePolygonPour=(()=>{
     function removeKey(s,key){
       const head=s.byKey.get(key);if(head===undefined)return;s.byKey.delete(key);
       for(let i=head;i>=0;i=s.I[i*W+NEXT]){
-        s.F[i]|=DEAD;s.dead++;if(s.F[i]&GLOBAL)s.global.delete(i);
+        s.F[i]|=DEAD;s.dead++;s.obj[i]=undefined;if(s.F[i]&GLOBAL)s.global.delete(i);
         const o=i*W+BOX;eachTile(s,[s.I[o]-1,s.I[o+1]-1,s.I[o+2]+1,s.I[o+3]+1],t=>s.dirty.add(t));
       }
     }
@@ -2858,13 +2860,15 @@ globalThis.WafflePolygonPour=(()=>{
       const lists=l=>{for(let t=0;t<l.length;t++){const c=l[t];if(!c)continue;let k=0;for(const i of c)if(at[i]>=0)c[k++]=at[i];c.length=k;if(!k)l[t]=undefined;}};
       lists(s.cellShapes);lists(s.cellAnchors);
       s.global=new Set([...s.global].map(i=>at[i]));
+      // A kept object's ring is a view of the pack it came from: it is made again from the new one.
+      s.obj=[];s.held=new Set();s.used=new Set();
       s.I=I;s.F=F;s.cap=n;s.n=n;s.dead=0;s.packs=[data];
     }
     // init: a pour's full keyed shape set and its frame and settings.
     function init(p){
       const s={id:p.id,layer:p.layer,net:p.net,S:p.S,ox:p.ox,oy:p.oy,tol:p.tol,K:p.K,hasBoard:p.hasBoard,removeDead:p.removeDead,
         minArea:p.minArea,minSize:p.minSize,earlier:p.earlier||[],gx0:p.gx0,gy0:p.gy0,TS:p.TS,cols:p.cols,rows:p.rows,
-        I:new Int32Array(0),F:new Uint8Array(0),cap:0,n:0,dead:0,packs:[],
+        I:new Int32Array(0),F:new Uint8Array(0),cap:0,n:0,dead:0,packs:[],obj:[],held:new Set(),used:new Set(),
         byKey:new Map(),global:new Set(),cellShapes:[],cellAnchors:[],tiles:new Array(p.cols*p.rows).fill(null),dirty:new Set(),changed:new Set(),kept:null,stats:{},epoch:0,offsetCache:new Map()};
       sessions.set(s.id,s);
       addPack(s,p.pack);
@@ -2984,13 +2988,29 @@ globalThis.WafflePolygonPour=(()=>{
       const thin=Int32Array.from(P);
       return {cls:e.cls,sign:e.sign,ring:thin,box:boxOf(thin)};
     }
-    // The solves of a tile reuse the components of the last run by content (their shapes are made from
-    // the table for each solve).
+    // The shape a row gives a solve. The component cache of the solves (core.solve: by its first shape,
+    // by identity) finds a component again only through the same objects, so a row solved with the cache
+    // keeps its object (s.obj) as long as the cache keeps the components of the last run: a row no
+    // tile of that run read loses it (releaseUnused). A cold fill, which seeds no cache, keeps none.
+    function shapeOf(s,i,keep){
+      let e=s.obj[i];
+      if(!e){const o=i*W;e={cls:s.I[o+CLS],sign:s.I[o+SIGN],ring:rowRing(s,i),box:rowBox(s,i)};if(keep)s.obj[i]=e;}
+      if(keep)s.used.add(i);
+      return e;
+    }
+    // After a run that solved tiles, the cache holds only that run's components: the objects of rows it
+    // did not read could never find theirs again.
+    function releaseUnused(){
+      for(const s of sessions.values()){
+        for(const i of s.held)if(!s.used.has(i))s.obj[i]=undefined;
+        s.held=s.used;s.used=new Set();
+      }
+    }
     function solveTile(s,t,cache){
-      const b=tileBox(s,t),shapes=[],I=s.I,F=s.F;let bx0=b[0],by0=b[1],bx1=b[2],by1=b[3],outline=false;
+      const b=tileBox(s,t),shapes=[],I=s.I,F=s.F,keep=!!cache;let bx0=b[0],by0=b[1],bx1=b[2],by1=b[3],outline=false;
       const take=i=>{
         const o=i*W+BOX;if(I[o+2]<b[0]||I[o]>b[2]||I[o+3]<b[1]||I[o+1]>b[3])return;
-        const cls=I[i*W+CLS],e=thinned({cls,sign:I[i*W+SIGN],ring:rowRing(s,i),box:rowBox(s,i)},b);if(!e)return;
+        const cls=I[i*W+CLS],e=thinned(shapeOf(s,i,keep),b);if(!e)return;
         const q=e.box;
         shapes.push(e);if(cls===0)outline=true;
         if(q[0]<bx0)bx0=q[0];if(q[1]<by0)by0=q[1];if(q[2]>bx1)bx1=q[2];if(q[3]>by1)by1=q[3];
@@ -3013,7 +3033,7 @@ globalThis.WafflePolygonPour=(()=>{
       shapes.push({cls:2,ring:Int32Array.of(bx0-2,by0-2,bx1+2,by0-2,bx1+2,by1+2,bx0-2,by1+2),sign:1});
       shapes.push({cls:2,ring:Int32Array.of(b[0],b[1],b[2],b[1],b[2],b[3],b[0],b[3]),sign:-1});
       const anchors=[],ac=s.cellAnchors[t];
-      if(ac){let w=0;for(const i of ac)if(!(F[i]&DEAD)){ac[w++]=i;const o=i*W+BOX;if(I[o]<=b[2]&&I[o+2]>=b[0]&&I[o+1]<=b[3]&&I[o+3]>=b[1])anchors.push(rowRing(s,i));}ac.length=w;}
+      if(ac){let w=0;for(const i of ac)if(!(F[i]&DEAD)){ac[w++]=i;const o=i*W+BOX;if(I[o]<=b[2]&&I[o+2]>=b[0]&&I[o+1]<=b[3]&&I[o+3]>=b[1])anchors.push(shapeOf(s,i,keep).ring);}ac.length=w;}
       const r=core.solve({shapes,K:s.K,hasBoard:s.hasBoard,anchors,removeDead:false,minArea:0,minSize:0},cache);
       s.stats.edges=(s.stats.edges||0)+(r.stats.edges||0);s.stats.shapes=(s.stats.shapes||0)+shapes.length;
       return tilePieces(r.islands,b);
@@ -3090,7 +3110,7 @@ globalThis.WafflePolygonPour=(()=>{
     function run(view,ready){
       // Retain only components used in the last edit. A cold fill seeds no
       // cache, and a distant edit releases the previous working set.
-      const cache={previous:lastComponents,next:new Map(),content:true};
+      const cache={previous:lastComponents,next:new WeakMap()};
       const t0=now(),stats={tiles:0,pours:{}};
       const windows=new Map(),prerequisites=new Set(),deferred=[];
       // Resolve prerequisites in full. Independent pours can finish their visible
@@ -3151,7 +3171,7 @@ globalThis.WafflePolygonPour=(()=>{
       }
       for(const finish of deferred)finish();
       for(const s of background)solve(s,null);
-      if(stats.tiles)lastComponents=cache.next;
+      if(stats.tiles){lastComponents=cache.next;releaseUnused();}
       stats.ms=now()-t0-publishMs;
       return stats;
     }
@@ -3181,7 +3201,7 @@ globalThis.WafflePolygonPour=(()=>{
         for(const d of diffs){const s=sessions.get(d.id);if(!s)continue;for(const k of d.remove)removeKey(s,k);addPack(s,d.pack);}
       },
       drop(ids){for(const id of ids)sessions.delete(id);order=order.filter(id=>sessions.has(id));},
-      clear(){sessions.clear();order=[];lastComponents=new Map();},
+      clear(){sessions.clear();order=[];lastComponents=new WeakMap();},
       run,takeChanged,tileRings,settledTile,tileBox,inWindow,viewRange,
       session:id=>sessions.get(id),
       ids:()=>[...sessions.keys()],
@@ -8733,27 +8753,27 @@ globalThis.WafflePolygonPour=(()=>{
     return {out,rest,done:(id,regions)=>{queue.push(doneSteps(id,regions));},
       step:ms=>{const t=now();g=g||rest();let x;do x=g.next();while(!x.done&&now()-t<ms);if(x.done){g=null;return queue.length>0;}return true;}};
   }
-  async function repourPooled(doc,defs,options,edit,info,pool){
+  async function repourPooled(doc,defs,options,edit,info,pool,owned){
     const H=live.host,A=globalThis.WafflePourAnim,token={};
     // options.signal (settle(): fabrication outputs waiting for the fill): an abort stops the run, nothing is committed.
     const signal=options.signal,stop=()=>stopRun(token.control);
     // A drag moves the copper as it goes, and Escape takes all of that back: the fill waits for its end.
-    let rev=H.revision();const still=()=>H.doc?.()===doc&&H.revision()===rev&&!signal?.aborted&&!H.drag?.()?.before;
+    let rev=H.revision();const still=()=>owned()&&H.revision()===rev&&!H.drag?.()?.before;
     pooled=token;signal?.addEventListener?.("abort",stop,{once:true});
     const t0=now(),w0=pool?.stats?.().workerMs||0,s0={...REUSE.stats};let main=0,restarts=0;
     try{
       // The stale check also prepares the commit's board inputs for this revision.
-      await yieldTurn();
+      await yieldTurn();if(!owned())return;
       const rev0=H.revision();let basis=null;
-      const up=await driveSlices(currentSteps(doc,defs,options,value=>{basis=value;}),()=>H.doc?.()===doc);
-      if(!up)return;
+      const up=await driveSlices(currentSteps(doc,defs,options,value=>{basis=value;}),owned);
+      if(!up||!owned())return;
       if(up.value&&rev0===H.revision()){info("Polygon pours are up to date");return;}
       main+=up.main;rev=H.revision();if(rev!==rev0||H.drag?.()?.before)basis=null;
       info("Repouring polygon pours…");
       let showing=false;try{showing=!!pool&&!!A?.begin?.({doc,ids:options.only||polygons(doc).map(p=>p.id),estimateMs:expectMs(doc),token});}catch{/* display only */}
       for(;;){
         await H.afterWorkspaceGesture?.(()=>{});
-        if(H.doc?.()!==doc||signal?.aborted)return;
+        if(!owned())return;
         const currentDefs=H.defs?.()||defs,opts={...options,project:H.project?.()||options.project};delete opts.signal;
         const ahead=planAhead(doc,currentDefs,opts,basis);basis=null;
         token.control={};
@@ -8762,7 +8782,7 @@ globalThis.WafflePolygonPour=(()=>{
           onDone:(id,regions)=>{ahead.done(id,regions);try{A?.done?.(token,id,regions);}catch{/* display only */}},
           onProgress:p=>fillProgress(doc,p),idle:ms=>still()&&ahead.step(ms),
           preview:(id,job,task)=>previewFor(A,showing,doc,id,job,task,token)},pool);
-        if(H.doc?.()!==doc)return;
+        if(!owned())return;
         if(result)main+=result.stats.main;
         if(!result||!still()){rev=H.revision();restarts++;continue;}
         // What planAhead has not done yet, the signatures of the new copper, then the commit. The
@@ -8772,7 +8792,7 @@ globalThis.WafflePolygonPour=(()=>{
         if(!pre){rev=H.revision();restarts++;continue;}
         main+=pre.main;
         const plan=await driveSlices(commitPlanSteps(doc,currentDefs,{...opts,result,boardSig:ahead.out.sig},SLICE_CHUNK,ahead.out.basis),still);
-        if(!plan){rev=H.revision();restarts++;continue;}
+        if(!plan||!still()){rev=H.revision();restarts++;continue;}
         main+=plan.main;
         const ta=now();let applied=null;
         edit(()=>{applied=apply(doc,currentDefs,{...opts,result,plan:plan.value},ahead.out.publication);});
@@ -8787,7 +8807,7 @@ globalThis.WafflePolygonPour=(()=>{
         return applied;
       }
     }catch(e){
-      if(H.doc?.()!==doc)return;
+      if(!owned())return;
       info("Couldn’t repour polygon pours. " + (e?.message || e));
     }finally{
       if(pooled===token)pooled=null;
@@ -9089,22 +9109,24 @@ globalThis.WafflePolygonPour=(()=>{
   const repourHint=(doc,only)=>[{doc,items:only||polygons(doc).map(p=>p.id),fields:["pcbDrawing","sourcePourSignature"]}];
   function repour(doc,defs,options={},edit,info){
     if(!(doc.items||[]).some(i=>i.kind==="polygon"))return info("This board has no polygon pours.");
+    // An edit can restart the solver. A different draft or document cannot inherit the request.
+    const H=live.host,owner=H?.doc?.()===doc&&WaffleProjectSession.capture(H,{document:true});
+    const owned=()=>!options.signal?.aborted&&(!owner||live.host===H&&owner());
     if(queryPending(doc,options)){
-      const H=live.host,rev=H?.revision?.(),active=H?.doc?.()===doc;
+      const rev=H?.revision?.();
       return queryReady(doc,options).then(()=>{
-        if(!active||H===live.host&&H.doc()===doc&&H.revision()===rev)
+        if(owned()&&(!owner||H.revision?.()===rev))
           return repour(doc,defs,options,edit,info);
       });
     }
     // The editor checks signatures in slices and uses the worker pool even for a single large pour.
-    const H=live.host;
-    if(H?.doc?.()===doc&&sourceMode(doc)!=="fill"&&typeof H.revision==="function"){
+    if(owner&&sourceMode(doc)!=="fill"&&typeof H.revision==="function"){
       specOnChange();
       const start=()=>{
-        if(H.doc?.()!==doc)return;
+        if(!owned())return;
         if(pooled!=null)return info("Repouring polygon pours…");
         const pool=solvePool();
-        return repourPooled(doc,H.defs?.()||defs,{...options,project:H.project?.()||options.project},edit,info,pool?.available?pool:null);
+        return repourPooled(doc,H.defs?.()||defs,{...options,project:H.project?.()||options.project},edit,info,pool?.available?pool:null,owned);
       };
       if(!globalThis.WaffleWorkerPool&&typeof Worker==="function"&&globalThis.WaffleLazy?.need){
         info("Repouring polygon pours…");
@@ -11831,9 +11853,11 @@ globalThis.WafflePolygonPour=(()=>{
         ...(counts.none?[el("span",{class:"ui-badge",text:counts.none+" none"})]:[]),
         ...(Object.keys(overrides).length?[el("span",{class:"ui-badge","data-tone":"warning",text:Object.keys(overrides).length+" overridden"})]:[]),
         el("span",{class:"pp-conn-hint",text:"Per-pad overrides"}));
+      WaffleUI.labelBy(summary.firstElementChild,connectView,summary);
       connectView.replaceChildren(summary);
       if(!list.length){connectView.append(el("p",{class:"pp-note",text:fields.get("net").input.value?"No pads or vias of this net on the polygon layer.":"Choose a net to connect pads."}));return;}
       const table=el("table",{class:"ui-table pp-table"}),head=el("tr");
+      WaffleUI.labelBy(summary.firstElementChild,table);
       for(const h of ["Pad","Kind","Why","Spokes","Override"])head.append(el("th",{text:h}));
       const tbody=el("tbody");table.append(el("thead",{},head),tbody);
       let shown=0;
@@ -12023,7 +12047,8 @@ globalThis.WafflePolygonPour=(()=>{
           const values=read();
           if(outlineOf(base).length<3)throw Error("The polygon outline needs at least three vertices.");
           let result,item,only;
-          ctx.edit(()=>{
+          // A refused edit (another draft, a locked object) has already said why; the dialog stays open.
+          const accepted=ctx.edit(()=>{
             const order=pourOrder(doc);
             item=existing&&(doc.items||[]).find(i=>i.id===existing.id);
             if(!item){item=base;doc.items.push(item);}
@@ -12035,6 +12060,7 @@ globalThis.WafflePolygonPour=(()=>{
             only=affected(doc,[item.id],defs);
             result=apply(doc,defs,{...(ctx.options||{}),only});
           },undefined,()=>[{doc,items:[item,...only],fields:["pcbDrawing","sourcePourSignature"]}]);
+          if(accepted===false)return;
           const n=result?.regions?.length||0;
           const warn=Object.values(result?.stats?.polygons||{}).map(x=>x.warning).filter(Boolean);
           ctx.info?.("Polygon poured · "+n+" region"+(n===1?"":"s")+" · "+Math.round(result?.stats?.ms||0)+" ms"+(warn.length?" · Warning: "+warn.join(" "):""));

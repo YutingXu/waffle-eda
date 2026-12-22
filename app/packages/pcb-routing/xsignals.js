@@ -505,9 +505,13 @@ globalThis.WaffleXSignals = (() => {
     if (dlg?.open) { dlg.focus?.(); return dlg; }
     const val = v => typeof v === "function" ? v() : v;
     const project = val(host.project), cur = val(host.doc);
-    const board = cur?.kind === "pcb" ? cur : project?.documents?.find(d => d.kind === "pcb");
+    const board = Waffle.currentBoard(project, cur);
     if (!board) { host.info?.("Open a board layout first."); return null; }
+    const capture = () => typeof host.project === "function" ? WaffleProjectSession.capture(host, {document: true, revision: true}) : host.isCurrent;
+    let owner = capture();
     const K = await WaffleLazy.need("WaffleUIKit");
+    if (owner?.() === false || dlg?.open) return dlg;
+    const active = () => dialog.open && owner?.() !== false && project.documents.includes(board);
     const defs = val(host.defs);
     const parts = [...partsByRef(board).values()].sort((a, b) => natural(a.ref, b.ref));
     const ics = parts.filter(p => Object.keys(p.pinNets || {}).length >= 8);
@@ -559,22 +563,29 @@ globalThis.WaffleXSignals = (() => {
 
     let current = null;
     const create = {label: "Create xSignals", role: "primary", title: "Write the xSignals, classes and rules to the board", run: () => {
-      if (!current?.xSignals.length) return false;
+      if (!current?.xSignals.length || !active()) return false;
       let res = null;
-      try { host.edit(() => { res = apply(board, current, {rules: rulesBox.checked, project}); }, undefined, applyHint(board, project)); }
-      catch (e) { statusSr.textContent = e.message; return false; }
+      try {
+        if (host.edit(() => { res = apply(board, current, {rules: rulesBox.checked, project}); }, undefined, applyHint(board, project)) === false) return false;
+      } catch (e) { statusSr.textContent = e.message; return false; }
       host.info?.("Created " + res.added + " xSignals (" + res.updated + " updated) in " + res.classes + " classes" + (res.rules ? ", " + res.rules + " rules" : "") + ".");
       host.invalidate?.();
     }};
     const importDelays = {label: "Import pin delays…", role: "utility", title: "Package pin delays (CSV: Designator, Pin, Delay ps or Length mm)", run: async () => {
       try {
-        const f = await (host.pickFile || globalThis.WaffleIO?.pickFile)?.({accept: ".csv,.tsv,.txt"});
+        if (!active()) return false;
+        const start = owner;
+        const f = await (host.pickFile || globalThis.WaffleIO?.pickFile)?.([".csv", ".tsv", ".txt"]);
         const text = typeof f === "string" ? f : await f?.text?.();
-        if (!text) return false;
-        const touched = []; let r = null; host.edit(() => { r = importPinDelays(board, text, {touched}); }, undefined, () => [{doc: board, items: touched}]);
+        if (!text || start !== owner || !active()) return false;
+        const touched = [];
+        let r;
+        if (host.edit(() => { r = importPinDelays(board, text, {touched}); }, undefined, () => [{doc: board, items: touched}]) === false) return false;
+        owner = capture();
+        preview();
         const msg = "Imported " + r.pins + " pin delays for " + r.parts.length + " parts" + Waffle.locks.kept(r.locked.length) + (r.unknown.length ? "; unknown: " + r.unknown.join(", ") : "") + ".";
         statusSr.textContent = msg; host.info?.(msg);
-      } catch (e) { statusSr.textContent = e.message; host.info?.(e.message); }
+      } catch (e) { if (active()) { statusSr.textContent = e.message; host.info?.(e.message); } }
       return false;
     }};
 
@@ -633,8 +644,8 @@ globalThis.WaffleXSignals = (() => {
     preview();
     // Enter in a field changes it, never creates.
     create.default = false;
-    dlg = WaffleShell.dialog({title: "xSignals · " + board.name, label: "xSignals", size: "large", height: 640, labelWidth: 120, className: "xs-dialog", scope: "project",
-      body: [body], initialFocus: preset, actions: [importDelays, {label: "Cancel", role: "dismiss"}, create], onClose: () => { dlg = null; }});
+    const dialog = dlg = WaffleShell.dialog({title: "xSignals · " + board.name, label: "xSignals", size: "large", height: 640, labelWidth: 120, className: "xs-dialog", scope: "project",
+      body: [body], initialFocus: preset, actions: [importDelays, {label: "Cancel", role: "dismiss"}, create], onClose: () => { if (dlg === dialog) dlg = null; }});
     preview();
     return dlg;
   }

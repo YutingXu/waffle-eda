@@ -1530,6 +1530,7 @@ globalThis.WaffleViaStack = (() => {
     const vias = doc.items.filter(i => i.kind === "via" && ids.has(i.id));
     if (!vias.length) return templatesDialog(ctx);
     const K = await WaffleLazy.need("WaffleUIKit");
+    if (ctx.isCurrent?.() === false) return null;
     const state = JSON.parse(JSON.stringify(vias[0]));
     const list = templates(doc, ctx.project);
     const tplSel = K.select([["", "No template"], ...list.map(t => [t.id, t.name + (t.source === "builtin" ? " (stock)" : t.source === "project" ? " (project)" : "")])], {value:state.template && find(doc, state.template, ctx.project) ? state.template : ""});
@@ -1548,7 +1549,7 @@ globalThis.WaffleViaStack = (() => {
     const saveAs = K.button("Save as template…", {size:"sm", title:"Store this construction as a board via template", run:() => {
       const name = prompt?.("Template name", "Via " + round(state.diameter) + "/" + round(state.drill));
       if (!name) return;
-      try {let t; ctx.edit(() => {t = addTemplate(doc, fromVia(state, {name}));}, undefined, TEMPLATES(doc)); state.template = t.id; tplSel.add(new Option(t.name, t.id)); tplSel.value = t.id; ctx.info?.("Template " + t.name + " saved on the board");}
+      try {let t; Waffle.editOrThrow(ctx, () => {t = addTemplate(doc, fromVia(state, {name}));}, undefined, TEMPLATES(doc)); state.template = t.id; tplSel.add(new Option(t.name, t.id)); tplSel.value = t.id; ctx.info?.("Template " + t.name + " saved on the board");}
       catch (e) {ctx.info?.(e.message);}
     }});
     const library = K.button("Templates…", {size:"sm", title:"Open the via template library", run:() => {d.close(); templatesDialog(ctx);}});
@@ -1575,6 +1576,7 @@ globalThis.WaffleViaStack = (() => {
     const doc = ctx.doc;
     if (doc?.kind !== "pcb") {ctx.info?.("Open a board layout to manage via templates."); return null;}
     const K = await WaffleLazy.need("WaffleUIKit");
+    if (ctx.isCurrent?.() === false) return null;
     const u = unitsFor(ctx), P = physical(doc, ctx.defs);
     let lib = cleanLibrary(plain(doc.viaTemplates) ? doc.viaTemplates : null), dirty = false, d = null;
     const all = () => [...lib.list.map(t => Object.defineProperty({...t}, "source", {value:"board"})), ...templates(null, ctx.project).filter(t => !lib.list.some(x => x.id === t.id))];
@@ -1583,7 +1585,7 @@ globalThis.WaffleViaStack = (() => {
     const newBtn = K.button("New template", {variant:"quiet", size:"sm", title:"Create a new board via template", run:() => {const t = cleanTemplate({name:uniqueName("New via"), diameter:.6, drill:.3}); lib.list.push(t); current = t.id; touch();}});
     const importBtn = K.button("Import…", {variant:"quiet", size:"sm", run:async () => {
       try {
-        const text = await loadText(ctx, [".waffle-vias", ".json"]); if (text == null) return;
+        const text = await loadText(ctx, [".waffle-vias", ".json"]); if (text == null || ctx.isCurrent?.() === false) return;
         const raw = JSON.parse(text); if (raw?.format !== "atrium-via-templates") throw Error("Choose a Waffle via template file.");
         const inc = cleanLibrary(raw);
         for (const t of inc.list) {lib.list = lib.list.filter(x => x.id !== t.id); lib.list.push(t);}
@@ -1594,7 +1596,7 @@ globalThis.WaffleViaStack = (() => {
       saveText(ctx, (doc.name || "board").replace(/[\\/:*?"<>|]/g, "-") + ".waffle-vias", JSON.stringify({format:"atrium-via-templates", version:1, ...cleanLibrary(lib)}, null, 2)).catch(e => ctx.info?.(e.message));
     }});
     // The template tree beside the editor; the splitter on the side list's edge resizes it.
-    const side = el("div", null, "ui-manager-side vs-nav"), tree = el("div", null, "ui-list ui-manager-side-list vs-tree", {role:"tree", "aria-label":"Via templates"});
+    const side = el("div", null, "ui-manager-side vs-nav"), tree = el("div", null, "ui-list ui-manager-side-list", {role:"tree", "data-wrap":"", "aria-label":"Via templates"});
     const search = K.search({placeholder:"Filter templates", label:"Filter via templates", onInput:value => {query = value.trim().toLowerCase(); paintList();}});
     const main = el("div", null, "ui-manager-main"), body = el("div", null, "ui-split-manager vs-lib-body");
     let navW = 244;
@@ -1765,7 +1767,7 @@ globalThis.WaffleViaStack = (() => {
     function commit() {
       if (!dirty) return;
       const next = cleanLibrary(lib);
-      ctx.edit(() => {doc.viaTemplates = next;}, undefined, TEMPLATES(doc));
+      Waffle.editOrThrow(ctx, () => {doc.viaTemplates = next;}, undefined, TEMPLATES(doc));
       dirty = false;
     }
     // Cancel asks before it drops changes; Escape drops them without asking, as it always has.

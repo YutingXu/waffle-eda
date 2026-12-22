@@ -259,8 +259,10 @@ async function commands(page) {
   await spacing.fill("5mm");
   await spacing.press("Enter");
   await array.waitFor({state: "detached", timeout: 3000});
+  // The placement loads after the form closes. Escape must cancel it before testing template Undo.
+  await page.waitForFunction(() => WaffleNavHost.tool() === "paste");
   await page.keyboard.press("Escape");
-  await act(page, "select");
+  await page.waitForFunction(() => !WaffleNavHost.liveTool());
   // Sheet templates: Apply template sets the sheet the template names; Cancel sets nothing.
   await select(page, []);
   const sheet = () => page.evaluate(() => { const s = WaffleNavHost.doc().sheet || {}; return [s.size, s.titleBlock]; });
@@ -325,6 +327,92 @@ async function drawings(page) {
   await step(page, "drawing note", () => press(page, "Add Note"));
 }
 
+// Copies retain their project, sheet and item IDs. An unanswered form belongs to just one copy.
+async function pendingForms(page) {
+  const results = await page.evaluate(async () => {
+    await WaffleLazy.need(["WaffleSchObjects","WaffleSchObjectForms","WaffleSchHarness"]);
+    const h = WaffleNavHost, forms = WaffleSchObjectForms, ctx = {...h, ...WaffleSchObjects.toolHost};
+    const project = Waffle.project("Original", []), sheet = project.documents[0];
+    const child = Waffle.sheet("schematic", "Child");
+    child.items.push(WaffleSchObjects.make("port", [0,0], {text:"IN", io:"input"}));
+    project.documents.push(child);
+    sheet.items.push(WaffleSchObjects.make("sheetsymbol", [0,0], {name:"U_CHILD", sheet:child.id}),
+      WaffleSchHarness.make("harnessconnector", [50,0], {harnessType:"SPI"}));
+    await h.replaceProject(project, {force:true, dirty:false});
+    const original = h.activeProjectId();
+    await h.openProject(Waffle.clone(project), {dirty:false, forceNewSlot:true});
+    const copy = h.activeProjectId(), results = [];
+    const unchanged = p => p.documents.length === 3 && p.documents[0].items.every(i => !i.entries.length);
+    let placed = false;
+    for (const prompt of [() => forms.sheetEntry(ctx,[0,5]), () => forms.harnessEntry(ctx,[50,5]),
+      () => forms.sheetSymbol(ctx, () => {placed = true;})]) {
+      await h.activateProject(original);
+      await h.selectDocument(sheet.id);
+      const source = h.doc(), answer = prompt(), form = document.querySelector(".sch-ask");
+      await h.activateProject(copy);
+      await h.selectDocument(sheet.id);
+      if (h.doc() === source || h.doc().id !== source.id || h.project().id !== project.id) throw Error("Expected the other copy");
+      form.querySelector("button[type=submit]").click();
+      await answer;
+      results.push(unchanged(project) && unchanged(h.project()) && !h.isDirty() && !placed);
+    }
+    await h.activateProject(original);
+    await h.selectDocument(sheet.id);
+    await WaffleSchObjects.command("sch-image", {...ctx, setTool:() => {placed = true;},
+      pickFile:async () => ({name:"test.png", async arrayBuffer() {
+        await h.activateProject(copy);
+        await h.selectDocument(sheet.id);
+        return new ArrayBuffer(1);
+      }})});
+    results.push(h.activeProjectId() === copy && !placed);
+    await h.activateProject(original);
+    await h.selectDocument(sheet.id);
+    await WaffleSchObjects.command("sch-sync-entries", ctx);
+    const dialog = document.querySelector("dialog.sheet-sync-dialog[open]");
+    const button = name => [...dialog.querySelectorAll("button")].find(b => b.textContent.trim() === name);
+    button("Sync from ports").click();
+    const apply = button("Apply changes");
+    if (apply.disabled) throw Error("Expected pending sheet entry");
+    await h.activateProject(copy);
+    await h.selectDocument(sheet.id);
+    apply.click();
+    results.push(unchanged(project) && unchanged(h.project()) && !h.isDirty());
+    return results;
+  });
+  assert.deepEqual(results, [true, true, true, true, true], "switching projects cancels pending entries, placement and synchronization");
+}
+
+async function pendingNotebookEditors(page) {
+  const opened = await page.evaluate(async () => {
+    const calls = [], lazy = WaffleLazy, h = WaffleNavHost;
+    const items = [
+      {kind:"textframe", richText:{}, id:"text"},
+      {kind:"image", asset:{}, id:"image"},
+      {kind:"textframe", widget:{type:"table"}, id:"widget"}
+    ].map(item => ({...item, x:0, y:0, w:10, h:10}));
+    const source = {documents:[{id:"sheet", items}]}, other = structuredClone(source);
+    let project = source;
+    const ctx = {...h, project:() => project, doc:() => project.documents[0], unit:() => "mm"};
+    for (const item of items) {
+      const section = document.createElement("section");
+      WaffleSchObjects.inspector(section, item, ctx);
+      const edit = [...section.querySelectorAll("button")].find(b => b.textContent.startsWith("Edit "));
+      for (const switchProject of [true, false]) {
+        project = source;
+        const record = value => calls.push([value.id ?? value, project === source]);
+        let resume;
+        globalThis.WaffleLazy = {...lazy, need:() => new Promise(resolve => { resume = resolve; })};
+        try { edit.click(); } finally { globalThis.WaffleLazy = lazy; }
+        if (switchProject) project = other;
+        resume({edit:record, open:record});
+        await new Promise(requestAnimationFrame);
+      }
+    }
+    return calls;
+  });
+  assert.deepEqual(opened, [["text", true], ["image", true], ["widget", true]], "only the requesting notebook opens its editor");
+}
+
 async function test(browser) {
   await multichannel(browser);
   const page = await open(browser, {setup});
@@ -335,6 +423,8 @@ async function test(browser) {
     await sheet(page);
     await commands(page);
     await drawings(page);
+    await pendingForms(page);
+    await pendingNotebookEditors(page);
   } finally { await page.close(); }
 }
 module.exports = test;

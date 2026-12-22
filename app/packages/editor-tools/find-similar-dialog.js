@@ -8,7 +8,10 @@ globalThis.WaffleFindSimilarDialog = (() => {
   async function open(ctx, spec) {
     const item = spec.item();
     if (!item) return null;
+    // The matches select in the project, draft and document the object came from.
+    const current = WaffleProjectSession.capture(ctx, {document: true});
     const K = await globalThis.WaffleLazy.need("WaffleUIKit"), el = K.el;
+    if (!current()) return null;
     const rows = el("div"), within = K.checkbox("Only within the current selection"), box = within.firstElementChild;
     const head = spec.preface ? el("p") : null;
     const choice = {};
@@ -30,8 +33,8 @@ globalThis.WaffleFindSimilarDialog = (() => {
     };
     box.addEventListener("change", refresh);
     // The selection changes after the dialog closes, so the focus it gives back does not undo a zoom.
-    const go = zoom => () => { const hits = spec.match(choice, scope()); queueMicrotask(() => spec.commit(hits, zoom)); };
-    d = WaffleShell.dialog({title: "Find similar objects", size: "small", labelWidth: 120,
+    const go = zoom => () => { const hits = spec.match(choice, scope()); queueMicrotask(() => { if (current()) spec.commit(hits, zoom); }); };
+    d = WaffleShell.dialog({title: "Find similar objects", size: "small", labelWidth: 120, scope: "project",
       body: [head, ...lead, rows, K.propRow("", within)].filter(Boolean),
       actions: [{label: "Select and zoom", run: go(true)}, {label: "Cancel", role: "dismiss"}, {label: "Select", role: "primary", run: go(false)}],
       initialFocus: () => rows.querySelector("select") || box,

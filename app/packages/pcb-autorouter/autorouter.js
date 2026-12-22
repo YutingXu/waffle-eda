@@ -1996,6 +1996,7 @@ globalThis.WaffleAutorouter = (() => {
     if (doc?.kind !== "pcb") { ctx.info?.("Open a PCB layout to autoroute."); return; }
     if (active?.isConnected) { active.showModal?.(); return active; }
     const K = await WaffleLazy.need("WaffleUIKit");
+    if (ctx.isCurrent?.() === false) return;
     // Engine v2 loads in the background while the dialog is open.
     const v2Ready = globalThis.WaffleAutorouterV2 ? Promise.resolve() : (globalThis.WaffleLazy?.need?.("WaffleAutorouterV2") || Promise.resolve()).catch(() => {});
     const preset = ctx.scope || ctx.autorouteScope || "all";
@@ -2091,7 +2092,7 @@ globalThis.WaffleAutorouter = (() => {
       component: "Routes every connection with a pad on the chosen components.", area: "Routes connections with both ends inside the area (mm). The area starts from the selection."};
     const choosers = {net: netList, connection: connList, component: compList, area: areaRows};
     const scopeBar = K.segmented(scopes, {value: scope, label: "Scope", onChange: v => { scope = v; showScope(); }});
-    scopeBar.classList.add("ar-scope");
+    scopeBar.dataset.fill = "";
     const routeSec = K.section("Route", {note: scopeHelp[scope]}, scopeBar), scopeBody = el("div");
     routeSec.append(scopeBody);
     function showScope() {
@@ -2119,6 +2120,7 @@ globalThis.WaffleAutorouter = (() => {
     body.append(side, stage);
 
     let job = null;
+    const current = () => dlg.open && ctx.isCurrent?.() !== false;
     function scopeOptions() {
       if (scope === "net") { const nets = netList.picked(); if (!nets.length) throw Error("Choose at least one net."); return {nets}; }
       if (scope === "connection") { const c = connList.picked().map(i => airwires[+i]); if (!c.length) throw Error("Choose at least one connection."); return {connections: c.map(a => ({from: a.from, to: a.to}))}; }
@@ -2163,9 +2165,11 @@ globalThis.WaffleAutorouter = (() => {
       if (was && dlg?.open) setActions(false);
     }
     async function compareProposal() {
-      if (!proposal) return;
+      const pending = proposal;
+      if (!pending) return;
       try {
         await globalThis.WaffleLazy?.need?.("WaffleDiffView");
+        if (!current() || proposal !== pending || ctx.revision?.() !== pending.revision) return;
         const DV = globalThis.WaffleDiffView;
         if (!DV?.start || !ctx.project) throw Error("The diff view is not available in this build.");
         const after = JSON.parse(JSON.stringify(ctx.project)), d = after.documents.find(x => x.id === ctx.doc.id);
@@ -2194,6 +2198,7 @@ globalThis.WaffleAutorouter = (() => {
         }});
       } catch (e) { message(e.message, "ar-warn"); working(false); return; }
       job.promise.then(out => {
+        if (!current()) return;
         if (revision !== undefined && ctx.revision?.() !== revision) { message("The board changed while routing. The result was discarded; route again.", "ar-warn"); V2().preview.clear(); return; }
         proposal = {out, revision};
         V2().preview.show(ctx.doc, out);
@@ -2208,24 +2213,30 @@ globalThis.WaffleAutorouter = (() => {
       }).finally(() => { job = null; if (dlg.open) working(false); phase.textContent = proposal ? "Proposal ready." : "Ready."; });
     }
     function start() {
-      if (job) return;
+      if (job || !current()) return;
       let sc;
       try { sc = scopeOptions(); } catch (e) { message(e.message, "ar-warn"); return; }
-      if (engineSel.value === "v2" && !V2()) { go.button.disabled = true; v2Ready.then(() => { go.button.disabled = false; start(); }); return; }
-      if (engineSel.value === "v2") {
-        if (!V2()) { message("Engine v2 is not loaded in this build; using v1.", "ar-warn"); }
-        else {
-          const st2 = STRATEGIES.find(s => s.id === strategy), used2 = layers.filter((_, i) => dirSel[i].value !== "off");
-          if (!used2.length) { message("Enable at least one layer.", "ar-warn"); return; }
-          startV2(sc, st2, used2, layers.map((_, i) => dirSel[i].value).filter(v => v !== "off").map(Number), Math.max(5, +limit.value || 120) * 1000);
-          return;
-        }
+      if (engineSel.value === "v2" && !V2()) {
+        const revision = ctx.revision?.();
+        go.button.disabled = true;
+        v2Ready.then(() => {
+          if (!current()) return;
+          go.button.disabled = false;
+          if (engineSel.value !== "v2" || ctx.revision?.() !== revision) return;
+          if (!V2()) { message("Engine v2 is unavailable. Select engine v1 to route.", "ar-warn"); return; }
+          start();
+        });
+        return;
       }
       // A v1 route leaves a pending v2 proposal under review, as on 0.8.
       const st = STRATEGIES.find(s => s.id === strategy);
       const used = layers.filter((_, i) => dirSel[i].value !== "off");
       if (!used.length) { message("Enable at least one layer.", "ar-warn"); return; }
       const directions = layers.map((_, i) => dirSel[i].value).filter(v => v !== "off").map(Number);
+      if (engineSel.value === "v2") {
+        startV2(sc, st, used, directions, Math.max(5, +limit.value || 120) * 1000);
+        return;
+      }
       const revision = ctx.revision?.();
       const t0 = Date.now();
       let work = doc, remove = [], fan = null;
@@ -2257,6 +2268,7 @@ globalThis.WaffleAutorouter = (() => {
         if (Number.isFinite(e.fraction)) setProgress(e.fraction);
       }});
       job.promise.then(result => {
+        if (!current()) return;
         const out = plan(prep, result, {remove,original:doc});
         if (fan) { out.add.unshift(...fan.add); out.report.fanout = fan.report; }
         if (revision !== undefined && ctx.revision?.() !== revision) { message("The board changed while routing. The result was discarded; route again.", "ar-warn"); return; }

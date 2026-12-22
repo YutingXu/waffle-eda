@@ -740,3 +740,42 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
   assert.equal(second, first, "the same from its first save");
   console.log("PASS KiCad footprint text that turns with its footprint, and arcs that save the same each time");
 }
+
+// ------------------------------------------------------------------ Pin names and numbers show as on the sheet
+// Waffle.pinTextShown: the stored pin text decides (a starter part, a Symbol Editor symbol), a part with none
+// shows none (std-r), and a KiCad original keeps its own hide flags, with its name text written once.
+{
+  for (const f of ["library-panel", "footprint-packages", "footprint-wizard", "starter-library"]) require(appFile(f + ".js"));
+  const shown = def => S.all(S.parse(LE.exportSymLib([def]).content), "symbol").flatMap(s => S.all(s, "symbol")).flatMap(u => S.all(u, "pin"))
+    .map(p => [S.one(p, "number")[1], !S.flag(S.one(S.one(p, "name"), "effects"), "hide"), !S.flag(S.one(S.one(p, "number"), "effects"), "hide")]);
+  const flags = def => def.symbol.pins.map(p => [p.number, !p.hideName, !p.hideNumber]);
+  const resistor = WaffleStarterLibrary.defs().find(d => /^Resistor/.test(d.name));
+  assert.deepEqual(shown(resistor), [["1", false, true], ["2", false, true]], "starter resistor: numbers shown, names hidden");
+  const built = WaffleLibrary.buildSymbol({shapes: [], pins: [
+    {number: "1", name: "HID", x: -7.62, y: 0, orientation: "left", length: 2.54, hideName: true},
+    {number: "2", name: "VIS", x: 7.62, y: 0, orientation: "right", length: 2.54, hideNumber: true}]});
+  const made = {id: "made", name: "Made", prefix: "U", ...built};
+  assert.deepEqual(shown(made), [["1", false, true], ["2", true, false]], "Symbol Editor hidden name and hidden number");
+  const back = LI.readSymbols(LE.exportSymLib([made]).content, {file: "Made.kicad_sym"}).symbols[0].def;
+  assert.deepEqual(flags(back), [["1", false, true], ["2", true, false]], "read back with the same flags");
+  assert.deepEqual(shown(back), shown(made), "and written again the same");
+  assert.deepEqual(shown(WaffleParts.catalogue.find(d => d.id === "std-r")), [["1", false, false], ["2", false, false]], "a part with no pin text shows none");
+
+  const font = "(effects (font (size 1.27 1.27)))", hide = "(effects (font (size 1.27 1.27)) hide)";
+  const original = LI.readSymbols(`(kicad_symbol_lib (version 20231120) (generator test)
+ (symbol "MIX" (pin_names (offset 0.508)) (in_bom yes) (on_board yes) (property "Reference" "U" (at 0 0 0) ${font})
+  (symbol "MIX_1_1" (rectangle (start -5.08 5.08) (end 5.08 -5.08) (stroke (width 0)) (fill (type none)))
+   (pin input line (at -7.62 2.54 0) (length 2.54) (name "A" ${hide}) (number "1" ${font}))
+   (pin input line (at -7.62 0 0) (length 2.54) (name "B" ${font}) (number "2" ${hide}))
+   (pin input line (at -7.62 -2.54 0) (length 2.54) (name "C" ${font}) (number "3" ${font}))))
+ (symbol "NONE" (pin_numbers hide) (pin_names (offset 0) hide) (in_bom yes) (on_board yes) (property "Reference" "R" (at 0 0 0) ${font})
+  (symbol "NONE_1_1" (pin passive line (at -5.08 0 0) (length 2.54) (name "X" ${font}) (number "1" ${font})))))`, {file: "Orig.kicad_sym"}).symbols.map(s => s.def);
+  const [mix, none] = original;
+  assert.deepEqual(flags(mix), [["1", false, true], ["2", true, false], ["3", true, true]], "a KiCad original's per-pin hide is read");
+  assert.deepEqual(mix.symbol.shapes.filter(s => s.kicadPinName).map(s => s.text), ["B", "C"], "only its shown names are drawn");
+  assert.deepEqual(shown(mix), flags(mix), "and written back as the original");
+  assert.equal(S.all(S.parse(LE.exportSymLib([mix]).content), "symbol").flatMap(s => S.all(s, "symbol")).flatMap(u => S.all(u, "text")).length, 0, "its drawn names are not written twice");
+  assert.deepEqual(flags(none), [["1", false, false]], "pin_names hide and pin_numbers hide set every pin's flags");
+  assert.match(LE.exportSymLib([none]).content, /\(pin_numbers hide\)[\s\S]*\(pin_names \(offset 0\) hide\)/, "and are written back");
+  console.log("PASS pin names and numbers export as the sheet shows them; KiCad originals keep their own");
+}

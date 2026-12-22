@@ -199,6 +199,7 @@
     "app/packages/connectivity/connectivity.js",
     "app/packages/drc/creepage.js",
     "app/packages/drc/constraints.js",
+    "app/packages/drc/constraints-view.js",
     "app/shell/navigation/crossprobe.js",
     "app/packages/review/design-review.js",
     "app/packages/pcb-placement/designator-place.js",
@@ -215,6 +216,7 @@
     "app/packages/drc/drc.js",
     "app/packages/schematic-authoring/dynamic-symbol.js",
     "app/packages/eco-netlist/eco.js",
+    "app/packages/eco-netlist/eco-view.js",
     "app/shell/workbench/edit-selection.js",
     "app/shell/commands-keymap/editor-key-dialogs.js",
     "app/shell/commands-keymap/editor-keys.js",
@@ -235,6 +237,7 @@
     "app/shell/prefs-theme-i18n/i18n.js",
     "app/kernel/runtime/idle.js",
     "app/packages/import-export-eagle-easyeda/import-eagle.js",
+    "app/packages/import-export-eagle-easyeda/import-easyeda-log.js",
     "app/packages/import-export-eagle-easyeda/import-easyeda.js",
     "app/packages/import-export-kicad/import-kicad.js",
     "app/packages/translator-worker/import-link.js",
@@ -308,6 +311,7 @@
     "app/packages/pcb-routing/route-planner.js",
     "app/packages/pcb-routing/router.js",
     "app/packages/drc/rule-sets.js",
+    "app/packages/drc/rules-editor.js",
     "app/packages/drc/rules.js",
     "app/packages/schematic-authoring/sch-appearance.js",
     "app/packages/schematic-authoring/sch-author.js",
@@ -334,6 +338,7 @@
     "app/kernel/model/spatial.js",
     "app/shell/navigation/split-tabs.js",
     "app/packages/pcb-stackup/stackup.js",
+    "app/packages/pcb-stackup/stackup-ui.js",
     "app/packages/mcad-dxf/step-import.js",
     "app/shared/geometry-graphics/stroke-font.js",
     "app/packages/library/symbol-editor.js",
@@ -360,8 +365,12 @@
     "app/packages/drc/rule-sets.js": {
       "TS2554": 1
     },
+    "app/packages/drc/rules-editor.js": {
+      "TS2339": 2,
+      "why": "Expando data on objects built untyped (Map.sig, {} filled later, a union of result shapes). Reviewed 2026-11-19: no bug."
+    },
     "app/packages/drc/rules.js": {
-      "TS2339": 6,
+      "TS2339": 4,
       "why": "Expando data on objects built untyped (Map.sig, {} filled later, a union of result shapes). Reviewed 2026-11-19: no bug."
     },
     "app/shared/geometry-graphics/path-record.js": {
@@ -451,13 +460,15 @@
       "TS2741": 1
     },
     "app/packages/pcb-stackup/stackup.js": {
-      "TS2339": 2,
       "TS2353": 2,
       "TS2362": 1,
       "TS2363": 1,
       "TS2365": 2,
-      "TS2769": 1,
       "why": "Layer records extended after creation (key, dielectric), and Number/string inputs compared after coercion."
+    },
+    "app/packages/pcb-stackup/stackup-ui.js": {
+      "TS2769": 1,
+      "why": "Moved from stackup.js with the Layer Stack Manager dialog: a Map built from mapped [key, value] arrays widens to any[][]."
     },
     "app/packages/pcb-routing/timing-vision.js": {
       "TS2322": 1,

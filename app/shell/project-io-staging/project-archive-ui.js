@@ -18,16 +18,23 @@ globalThis.WaffleProjectArchiveUI = (() => {
     catch(error) { return {lost:S.unreadable(bytes,ref,error)}; } // silent: probe (announce shows it)
   }
   // Tell the user of each record the project opens without: a size limit as a note, any other failure as a warning too.
-  async function announce(host,lost) {
+  const announced=new WeakMap();
+  async function announce(host,session,lost) {
+    if(!lost.length || host.fileSession()!==session)return;
+    const shown=announced.get(session) || new Set();
+    lost=lost.filter(record=>!shown.has(record.path));
     const notes=lost.map(S.unreadableNote);
+    for(const record of lost)shown.add(record.path);
+    announced.set(session,shown);
     for(const note of notes)host.info(note.text);
     const warnings=notes.filter(note=>note.level==="warning");
     if(!warnings.length)return;
     const M=G.WaffleMessages||await G.WaffleLazy.need("WaffleMessages");
+    if(host.fileSession()!==session)return;
     M.show(host.messageContext?.()||{info:host.info},{title:"Import records",group:"Import records",focus:false,
       messages:warnings.map(note=>({class:"Warning",source:"Import records",text:note.text}))});
   }
-  async function sidecarPlan({host,entries,prior=[],read,signal}) {
+  async function sidecarPlan({host,fileSession=host?.fileSession?.(),entries,prior=[],read,signal}) {
     const was=[],previous=new Map(),kept=[];
     for(const ref of prior) {
       const file=await read(ref.path);check(file!=null,"Missing retained index: "+ref.path);
@@ -36,11 +43,11 @@ globalThis.WaffleProjectArchiveUI = (() => {
       was.push(binding);previous.set(ref.path,{bytes,binding});
     }
     // A new import can be added before the existing reports have ever been opened.
-    if(!entries && (was.length || kept.length) && !R.capture()?.loadedRetained)
-      R.installRetained(host.fileSession(),was.map(S.restore),kept.map(k=>k.lost));
+    if(!entries && (was.length || kept.length))
+      R.installRetained(fileSession,was.map(S.restore),kept.map(k=>S.unreadableGroup(k.lost)));
     // Persist authorized input bytes. Repository membership is never part of a save plan.
-    const prepared=await S.prepare(entries || R.retained(),{signal});
-    for(const note of prepared.notes)host?.info?.(note);
+    const prepared=await S.prepare(entries || R.retainedForSession(fileSession),{signal});
+    if(host?.fileSession?.()===fileSession)for(const note of prepared.notes)host?.info?.(note);
     const now=prepared.refs.map(r=>S.parse(prepared.files.get(r.path),r)),plan=[];
     const indexes=new Map(now.map(binding=>[binding.ref.path,binding])),logicalHashes=new Map();
     const oldIgnore=await read(S.IGNORE);
@@ -94,18 +101,13 @@ globalThis.WaffleProjectArchiveUI = (() => {
       if(binding)entries.push(S.restore(binding));else notes.push(lost);
     }
     if(host.fileSession()!==session)throw Error("The project changed while loading import reports.");
-    R.installRetained(session,entries,notes);
-    await announce(host,notes.filter(lost=>!announced.has(lost.path)));
+    R.installRetained(session,entries,notes.map(S.unreadableGroup));
+    await announce(host,session,notes);
   }
-  // At open (folder-project-ui.js): the records a project opens without, told once (restoreSidecars tells the rest).
-  const announced=new Set();
-  async function checkSidecars({host,refs,lease,signal}) {
-    const lost=[];
-    for(const ref of refs){
-      const [f]=await lease.read([ref.path],{signal,purpose:"import records"}),found=S.probe(unpack(f),ref);
-      if(found){lost.push(found);announced.add(found.path);}
-    }
-    await announce(host,lost);
+  // At open (folder-project-ui.js): the records a project opens without, probed in the folder worker, told once for
+  // the file session that asked (restoreSidecars tells the rest).
+  function announceUnreadable(host,session,lost) {
+    return announce(host,session,lost);
   }
   async function originalFiles(binding,{host=G.WaffleNavHost,signal,lease:inLease}={}) {
     const lease=inLease||await folderOf(host).readLease({signal,purpose:"retained original"});
@@ -121,8 +123,9 @@ globalThis.WaffleProjectArchiveUI = (() => {
     }finally{if(!inLease)await lease.release();}
   }
   async function useOriginal(entry, action, {host,signal}) {
+    const current=G.WaffleProjectSession.capture(host,{revision:true});
     const session=host.fileSession(),working=host.project(), files=entry.index ? await originalFiles(entry.index,{host,signal}) : entry.provenance.files;
-    check(session===host.fileSession(),"The project changed while reading the original.");
+    check(current() && session===host.fileSession(),"The project changed while reading the original.");
     const identityBindings = entry.provenance.identityBindings;
     if(action==="open"){
       const input=files.map(f=>{const file=new File([f.bytes],f.name);if(f.path)Object.defineProperty(file,"altiumPath",{value:f.path});return file;});
@@ -130,7 +133,7 @@ globalThis.WaffleProjectArchiveUI = (() => {
     }
     const [client,viewer]=await G.WaffleLazy.need(["WaffleTranslatorClient","WaffleDiffView"]);
     const original=await client.import(files,{translator:entry.report.translator,identityBindings,signal});
-    check(session===host.fileSession(),"The project changed during original comparison.");
+    check(current() && session===host.fileSession(),"The project changed during original comparison.");
     return viewer.start({project:original.model,label:"Imported original"},{project:working,working:true,label:"Working design"});
   }
   const newSnapshotId=()=>G.crypto?.randomUUID?.() || G.Waffle.id();
@@ -215,11 +218,12 @@ globalThis.WaffleProjectArchiveUI = (() => {
     const d=WaffleShell.dialog({title,label:title,size,labelWidth:caption?120:undefined,body:[desc,...(rows?.length?[list]:[])],actions});
     return d.done.then(id=>id&&{id,index:Number(select.value)||0});
   }
-  // The saved project to export after asking to save a new or changed project, or null when cancelled.
-  async function chooseSaved({project,signal,host=G.WaffleNavHost,purpose="export"}) {
+  // A temporary project's Save already delivers its ZIP. Keep that delivery inside
+  // Save so cancellation leaves the project dirty, and never download it twice.
+  async function chooseSaved({project,signal,host=G.WaffleNavHost,zip=false}) {
     stop(signal);
     check(project && host.project()===project,"The selected project changed before export.");
-    const folder=host.folderProject?.(),zip=purpose==="zip";
+    const folder=host.folderProject?.();
     if(!folder){
       const pick=await choose("Save project first",G.WaffleHost?.chooseProjectFolder ?
         "Choose a folder for this project to export a saved version." : "Prepare the saved Waffle project for export.",null,
@@ -228,7 +232,7 @@ globalThis.WaffleProjectArchiveUI = (() => {
       if(!pick || pick.id==="cancel")return null;
       check(host.project()===project,"The project changed before saving.");
       const name=project.name,documentIds=project.documents.map(doc=>doc.id);
-      if(!await host.saveAll({download:false,nativeOnly:true}))return null;
+      if(!await host.saveAll({download:zip,nativeOnly:true}))return null;
       // New projects receive their first native project ID on conversion. Use the saved manifest,
       // since inactive documents may still be waiting for their first editor paint.
       const adopted=host.project(),opened=host.folderProject?.();
@@ -237,7 +241,7 @@ globalThis.WaffleProjectArchiveUI = (() => {
       check(opened?.project===adopted && (adopted.name===name || G.WaffleProjectSession.untitled(name)) && (!project.id || adopted.id===project.id) &&
         savedIds.size===documentIds.length && documentIds.every(id=>savedIds.has(id)),
         "The new project folder could not be opened for export.");
-      return adopted;
+      return {project:adopted,delivered:zip && opened.temporary};
     }
     if(host.isDirty()){
       const detail=zip?"Choose the version to include in the ZIP.":"Choose the version to export.";
@@ -246,42 +250,53 @@ globalThis.WaffleProjectArchiveUI = (() => {
       stop(signal);
       if(!pick || pick.id==="cancel")return null;
       check(host.folderProject()===folder && host.project()===project,"The selected project changed before export.");
-      if(pick.id==="all" && !await host.saveAll({download:false}))return null;
+      if(pick.id==="all") {
+        if(!await host.saveAll({download:zip}))return null;
+        if(zip && folder.temporary)return {delivered:true};
+      }
     }
-    return project;
+    return {project};
   }
-  async function chooseSavedExportSnapshot({project,signal,host=G.WaffleNavHost,purpose="export"}) {
-    const chosen=await chooseSaved({project,signal,host,purpose});
-    return chosen && acquireSavedExportSnapshot({project:chosen,host,signal});
+  async function chooseSavedExportSnapshot({project,signal,host=G.WaffleNavHost}) {
+    const chosen=await chooseSaved({project,signal,host});
+    return chosen && acquireSavedExportSnapshot({project:chosen.project,host,signal});
   }
-  // File › Save as Zip (current: the download after Save). A browser project is verified and packed in
-  // its folder worker; a native folder exports through a saved snapshot lease.
-  async function save({host=G.WaffleNavHost,current=false}={}) {
-    async function download({name,bytes}) {
+  // Save passes its temporary folder so a switch cannot lose the committed ZIP.
+  // File › Save as Zip chooses a snapshot of the active project instead.
+  async function save({host=G.WaffleNavHost,current}={}) {
+    async function download({name,bytes},latest) {
       const saved=await G.WaffleIO.exportFile(name,bytes);
-      if(saved)host.info("Saved "+name+".");
+      if(host.folderProject()===folder && (!latest || latest()))host.info(saved ? "Saved "+name+"." : "Save cancelled.");
       return !!saved;
     }
-    const project=current ? host.project() : await chooseSaved({project:host.project(),host,purpose:"zip"});
-    if(!project)return false;
-    const folder=host.folderProject?.();
-    if(folder?.temporary) {
-      check(host.project()===project,"The selected project changed before export.");
-      const result=await folder.archiveSaved({snapshotId:newSnapshotId()});
-      check(host.folderProject()===folder,"The saved export snapshot is stale.");
-      return download(result);
+    const chosen=current || await chooseSaved({project:host.project(),host,zip:true});
+    if(!chosen)return false;
+    if(chosen.delivered)return true;
+    const {project}=chosen;
+    const folder=current || folderOf(host);
+    if(folder.temporary) {
+      if(!current)check(host.project()===project,"The selected project changed before export.");
+      return folder.downloadSaved(async latest=>{
+        const result=await folder.archiveSaved({snapshotId:newSnapshotId()});
+        if(!current)check(host.folderProject()===folder,"The saved export snapshot is stale.");
+        return download(result,latest);
+      });
     }
     const lease=await acquireSavedExportSnapshot({project,host});
     try {return await download(await lease.projectArchive());}finally{await lease.release();}
   }
   async function discard({host=G.WaffleNavHost}={}) {
+    const current=G.WaffleProjectSession.capture(host),session=host.fileSession();
     await host.folderProject?.()?.ensureImportReports?.();
-    const rows=R.retained(),session=host.fileSession();
+    const reports=R.capture();
+    const verify=()=>check(current() && host.fileSession()===session && R.capture()===reports,"The project changed. Review its import data again.");
+    verify();
+    const rows=R.retained();
     if(!rows.length){host.info("This project has no retained import data.");return false;}
     const pick=await choose("Discard import data","Choose one import. Discarding it removes its source comparison, exact re-import, precision residuals and source-assisted export. Your native design and original source files remain available.",
       rows.map(e=>e.names.join(", ")),[["cancel","Cancel"],["discard","Discard selected import"]]);
     if(!pick||pick.id!=="discard")return false;
-    check(host.fileSession()===session,"The project changed. Review its import data again.");
+    verify();
     const row=rows[pick.index];
     if(row.index){
       // A portable ZIP can carry a local copy of a Git-pinned input. Remember whichever
@@ -299,7 +314,7 @@ globalThis.WaffleProjectArchiveUI = (() => {
         }
       }finally{await lease.release();}
     }
-    check(host.fileSession()===session,"The project changed. Review its import data again.");
+    verify();
     if(!R.discard(row.scopeId))return false;
     host.folderProject?.()?.markSidecarsDirty?.();
     host.info("Import data discarded. Save all to update the project folder.");return true;
@@ -379,7 +394,7 @@ globalThis.WaffleProjectArchiveUI = (() => {
       stop(signal);
       const file=entries.get(path);
       if(!file && path===S.IGNORE)return utf8.encode(S.ignoreText);
-      check(file,"Required project file is missing: "+path);
+      if(!file)return null;
       check(file.size<=Z.bounds.entryBytes,"The selected project file exceeds its size limit.");
       return new Uint8Array(await file.arrayBuffer());
     }
@@ -387,5 +402,5 @@ globalThis.WaffleProjectArchiveUI = (() => {
     if(!verified.files.has(S.IGNORE))verified.files.set(S.IGNORE,await read(S.IGNORE));
     return openFolder((await G.WaffleLazy.need("WaffleBrowserProject")).create(name,verified.files));
   }
-  return Object.freeze({save,discard,open,openManifest,chooseReference,sidecarPlan,restoreSidecars,checkSidecars,originalFiles,useOriginal,chooseSavedExportSnapshot,acquireSavedExportSnapshot});
+  return Object.freeze({save,discard,open,openManifest,chooseReference,sidecarPlan,restoreSidecars,announceUnreadable,originalFiles,useOriginal,chooseSavedExportSnapshot,acquireSavedExportSnapshot});
 })();

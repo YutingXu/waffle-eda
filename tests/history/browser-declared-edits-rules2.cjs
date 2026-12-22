@@ -164,12 +164,19 @@ async function routing(browser) {
     const xs = "dialog.xs-dialog[open]";
     await page.evaluate(() => WaffleNavHost.act("xsignal-wizard"));
     await page.locator(xs + " button", {hasText: "Create"}).waitFor();
-    await step(page, "xSignals: import pin delays", async () => {
-      await page.evaluate(() => { WaffleIO.pickFile = async () => ({name: "delays.csv", text: async () => "Designator,Pin,Delay\nR1,1,12\nR2,2,7\n"}); });
-      await press(page, "Import pin delays", xs);
+    const delays = {name: "delays.csv", mimeType: "text/csv", buffer: Buffer.from("Designator,Pin,Delay\nR1,1,12\nR2,2,7\n")};
+    const pick = async () => (await Promise.all([page.waitForEvent("filechooser"), press(page, "Import pin delays", xs)]))[0];
+    const abandoned = await pick();
+    await closeDialogs(page);
+    await abandoned.setFiles(delays);
+    await page.evaluate(() => WaffleNavHost.act("xsignal-wizard"));
+    await page.locator(xs + " button", {hasText: "Create"}).waitFor();
+    assert.equal(await page.evaluate(() => WaffleNavHost.doc().items.some(i => i.pinDelays)), false);
+    await step(page, "xSignals: import pin delays and create from the refreshed preview", async () => {
+      await (await pick()).setFiles(delays);
       await page.waitForFunction(() => WaffleNavHost.doc().items.some(i => i.pinDelays));
-    });
-    await step(page, "xSignals: create from the wizard", () => press(page, "Create", xs));
+      await press(page, "Create", xs);
+    }, {steps: 2});
   } finally { await page.close(); }
 }
 

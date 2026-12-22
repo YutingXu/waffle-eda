@@ -5,7 +5,7 @@ globalThis.WaffleSchObjectForms = (() => {
   // A small modal form. fields: [{key,label,value,options?,type?}]. Resolves values or null. ok names the result
   // (Place while placing, Add for an entry).
   function ask(ctx, title, fields, {quick = null, note = "", ok: okLabel = "Place"} = {}) {
-    const {el, button} = ctx;
+    const {el, button} = ctx, current = WaffleProjectSession.capture(ctx, {document:true, revision:true});
     return new Promise(resolve => {
       const d = el("dialog", null, "message-dialog sch-ask"); d.setAttribute("aria-label", title);
       const form = el("form"); form.method = "dialog"; form.append(el("h2", title));
@@ -16,7 +16,9 @@ globalThis.WaffleSchObjectForms = (() => {
       const done = value => {
         if (settled) return; settled = true;
         if (d.open) d.close();
-        d.remove(); resolve(value); ctx?.canvas?.focus?.();
+        d.remove();
+        if (!current()) return resolve(null);
+        resolve(value); ctx.canvas?.focus?.();
       };
       if (quick) {
         const row = el("div", null, "sch-quick");
@@ -60,7 +62,7 @@ globalThis.WaffleSchObjectForms = (() => {
     let child = A.childSheet(project, doc, {sheet:r.sheet});
     if (r.sheet === "*new" || !child) {
       child = A.sheet("schematic", r.newName || "Sheet");
-      c.edit(() => c.project().documents.push(child), undefined, [{doc:child, items:[], fields:true}]);
+      if (c.edit(() => project.documents.push(child), undefined, [{doc:child, items:[], fields:true}]) === false) return;
     }
     begin("sheetsymbol", {name:r.name || "U_" + child.name, sheet:child.id}, "Click to place the sheet symbol for " + child.name + ".");
   }

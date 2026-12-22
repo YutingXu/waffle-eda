@@ -162,6 +162,25 @@ function cases(page, profile = "light") {
       await target.getByRole("textbox",{name:"First revision"}).waitFor();
       await button(target,"Start Rev A").waitFor();
     }},
+    {name:"Board revisions with a parked draft",async open() {
+      await restore();
+      await sheet("pcb");
+      await page.evaluate(() => WaffleRevisionRecord.allow(() => WaffleNavHost.edit(() => { WaffleRevisions.start(WaffleNavHost.project(), {letter: "A"}); WaffleRevisions.newFrom(WaffleNavHost.project()); },
+        "Drafts", WaffleNavHost.touchedAll()), WaffleNavHost.project()));
+      await action("revisions");
+      const target = dialog("Board revisions");
+      await button(target,"New draft").waitFor();
+      await target.getByRole("textbox",{name:"Label"}).waitFor();
+      await target.locator('[aria-label="Delete the draft Rev A"]').waitFor({state:"attached"});
+    }},
+    {name:"Delete a parked draft asks first",async open() {
+      await action("revisions");
+      const target = dialog("Board revisions");
+      await target.locator("tbody tr").first().hover();
+      await button(target,"Delete the draft Rev A").click();
+      const ask = dialog("Delete draft");
+      await button(ask,"Delete").waitFor();
+    }},
     {name:"Project actions open the Cross-sheet connections setting",async open() {
       const trigger = page.getByRole("button",{name:/^Project actions for /});
       await trigger.press("Enter");

@@ -381,12 +381,12 @@ globalThis.WaffleDesignQueryIndex = (() => {
   const localRelations = new Set(["relation:layer","relation:component","relation:pad","relation:polygon"]);
   const localMembership = (plan,derivedNets) => !plan.customProviders && plan.dependencies.every(key =>
     key.startsWith("kind:") || localRelations.has(key) || key === "relation:net" && !derivedNets ||
-    key.startsWith("field:") && (!derivedNets || !schematicNetField(key.slice(6))));
+    key.startsWith("field:") && !G.WaffleDesignQueryContext.populationField(key.slice(6)) && (!derivedNets || !schematicNetField(key.slice(6))));
   // A consumer may keep a projected result across revisions if the journal can
   // still certify every field's source. Derived values and occurrences need their own proofs.
   function localProjectionCurrent(project,doc,plan,fields,context,{store = G.WaffleUndoStore} = {}) {
     if (!localMembership(plan,context.derivedNets) || context.authority || context.instanceId || plan.kind === "net" ||
-        fields.some(G.WaffleDesignQueryContext.signalField) || context.derivedNets && fields.some(schematicNetField)) return null;
+        fields.some(G.WaffleDesignQueryContext.signalField) || fields.some(G.WaffleDesignQueryContext.populationField) || context.derivedNets && fields.some(schematicNetField)) return null;
     const before = store?.documentVersions?.(doc,project), items = doc.items, library = project.library;
     if (!before || !Array.isArray(items)) return null;
     const keys = ["floor","items","outer","parameters","library","assembly","project"];

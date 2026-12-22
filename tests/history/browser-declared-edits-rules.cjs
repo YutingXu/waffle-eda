@@ -46,7 +46,12 @@ async function waivers(browser) {
     await violations(page);
     await step(page, "remove a waiver", async () => { await page.evaluate(async () => { await WaffleDRCWaivers.manage(WaffleNavHost); }); await press(page, "Remove", "dialog.drc-waivers-dialog[open] .ui-row"); await closeDialogs(page); });
     await page.evaluate(() => WaffleNavHost.act("undo"));
-    await step(page, "remove all waivers", async () => { await page.evaluate(async () => { await WaffleDRCWaivers.manage(WaffleNavHost); }); await press(page, "Remove all", "dialog.drc-waivers-dialog[open]"); await closeDialogs(page); });
+    await step(page, "remove all waivers", async () => {
+      await page.evaluate(async () => { await WaffleDRCWaivers.manage(WaffleNavHost); });
+      await press(page, "Remove all", "dialog.drc-waivers-dialog[open]");
+      await press(page, "Remove all");
+      await page.locator("dialog.drc-waivers-dialog[open]").waitFor({state: "detached"});
+    });
     await page.evaluate(() => WaffleNavHost.act("undo"));
     // The violation inspector removes the waiver of a waived violation.
     await violations(page);
@@ -140,14 +145,29 @@ async function ruleRecords(browser) {
       await page.keyboard.press("Enter");
     });
     await closeDialogs(page);
-    // ERC options: a check's severity is a rule of the project book.
-    await page.evaluate(() => WaffleNavHost.act("erc"));
+    // Messages outlives the compiling tab. Batch checks also publish results
+    // from a read-only context. Each Options click must start a fresh edit.
+    await need(page, ["WaffleChecks", "WaffleERC", "WaffleRules", "WaffleMessages", "WaffleUIKit"]);
     const erc = "dialog.erc-options[open]";
-    await page.locator(erc).waitFor();
-    await step(page, "ERC options: change a check's level", async () => {
-      await page.evaluate(erc => { const b = [...document.querySelectorAll(erc + " button")].find(b => b.textContent.trim() === "Fatal" && b.getAttribute("aria-pressed") !== "true" && b.getAttribute("aria-checked") !== "true"); b.click(); }, erc);
-      await page.evaluate(erc => { [...document.querySelectorAll(erc + " button")].find(b => b.textContent.trim() === "Save").click(); }, erc);
-    });
+    for (const source of ["erc", "compile", "batch"]) {
+      await page.evaluate(async source => {
+        const h = WaffleNavHost;
+        if (source === "erc") return h.act("erc");
+        if (source === "compile") {
+          h.act("compile");
+          await h.selectDocument("sheet");
+        } else await WaffleChecks.checkDesign(h, {domains: ["schematic"]});
+        [...document.querySelectorAll(".msg-head button")].find(b => b.textContent.trim() === "Options…").click();
+      }, source);
+      await page.locator(erc).waitFor();
+      await step(page, "ERC options via " + source, async () => {
+        await page.evaluate(erc => {
+          const buttons = [...document.querySelectorAll(erc + " button")];
+          buttons.find(b => b.textContent.trim() === "Fatal" && b.getAttribute("aria-pressed") !== "true" && b.getAttribute("aria-checked") !== "true").click();
+        }, erc);
+        await page.locator(erc).getByRole("button", {name: "Save", exact: true}).click();
+      });
+    }
   } finally { await page.close(); }
 }
 

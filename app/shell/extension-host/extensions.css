@@ -47,7 +47,6 @@
 /* ------------------------------------------------------------------ manager */
 /* The selected extension's (or package's) detail scrolls under its bar with the body's 16 px inset; the Output tab's
    log fills the body. */
-.ext-detail {flex:1 1 auto;min-block-size:0;overflow:auto;padding:var(--s-16)}
 .ext-mono {font-family:var(--mono);font-size:var(--fs-11)}
 .ext-manager .ext-output {block-size:100%}
 /* Prompts an extension opens (input, pick, confirm, review). */

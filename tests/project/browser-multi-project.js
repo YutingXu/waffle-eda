@@ -15,7 +15,101 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), path = re
 const url = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
 const kicad = fs.readFileSync(path.join(__dirname, "../fixtures/import/demo.kicad_pcb"), "utf8");
 
+// Same saved project and item IDs in independent tabs. Finish a delayed
+// schematic field edit only in the document that requested it.
+async function delayedCommands(browser) {
+  const page = await browser.newPage({reducedMotion:"reduce"});
+  try {
+    await page.goto(url);
+    await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
+    await page.waitForFunction(() => WaffleNavHost.doc().kind === "pcb");
+    const result = await page.evaluate(async () => {
+      const h = WaffleNavHost, lazy = WaffleLazy, place = await lazy.need("WaffleSchPlace");
+      const original = h.activeProjectId(), [sheet, board] = h.project().documents;
+      const copy = () => h.openProject(Waffle.clone(h.project()), {copy:true, dirty:false, forceNewSlot:true});
+      // Both calls can finish their last readiness pass before either commits.
+      const opens = await Promise.all([copy(), copy()]);
+      const second = h.activeProjectId();
+      WafflePrefs.set("butter.query", true);
+      await lazy.need("WaffleButterEditor");
+      const ui = await lazy.need("WaffleIntelUI");
+      await ui.kit();
+      const rename = name => h.edit(() => { h.project().name = name; }, "Rename", [{fields:["name"]}]);
+      rename("Second");
+      const revision = h.revision(), slot = document.createElement("div");
+      document.body.append(slot);
+      ui.receipt(slot, {count:1,revision});
+      await h.activateProject(original);
+      rename("First");
+      const sameRevision = h.revision() === revision;
+      slot.querySelector("button").click();
+      await Promise.resolve();
+      const name = h.project().name;
+      await h.activateProject(second);
+      slot.querySelector("button").click();
+      await Promise.resolve();
+      const undone = h.project().name;
+      slot.remove();
+      const part = d => d.items.find(i => i.ref === "R1");
+      async function move(switchProject) {
+        await h.activateProject(original, {docId:sheet.id});
+        const item = part(h.doc()), x = item.x;
+        let resume;
+        const delayed = new Promise(resolve => { resume = resolve; });
+        globalThis.WaffleSchPlace = undefined;
+        globalThis.WaffleLazy = {...lazy, need:(name, opts) => name === "WaffleSchPlace" ? delayed : lazy.need(name, opts)};
+        try {
+          const edit = h.setField([item], "x", x + 10);
+          if (switchProject) await h.activateProject(second, {docId:sheet.id});
+          globalThis.WaffleSchPlace = place;
+          resume(place);
+          await edit;
+          return part(h.doc()).x - x;
+        } finally {
+          globalThis.WaffleLazy = lazy;
+          globalThis.WaffleSchPlace = place;
+        }
+      }
+      const moved = [await move(true), await move(false)];
+      const split = {direction:"right", secondary:board.id, ratio:.5};
+      const pending = h.applyWorkspaceSplit(sheet.id, split);
+      h.selectDocument(board.id);
+      await pending;
+      const stale = h.panes().length;
+      await h.applyWorkspaceSplit(sheet.id, split);
+      return {opens, sameRevision, name, undone, moved, stale, panes:h.panes().length};
+    });
+    assert.deepEqual(result, {opens:[true,false], sameRevision:true, name:"First", undone:"Sensor interface", moved:[0,10], stale:1, panes:2});
+
+    // A scoped palette row must not pull the user back to its sheet after the panel loads.
+    assert.deepEqual(await page.evaluate(async () => {
+      const h = WaffleNavHost, [sheet, board] = h.project().documents;
+      const query = () => WaffleIntelUI.queryRows("IsComponent", null, {documentId:sheet.id})[0].run();
+      const loading = query();
+      await h.selectDocument(board.id);
+      const cancelled = await loading === null && h.doc() === board;
+      await h.selectDocument(sheet.id);
+      return [cancelled, !!(await query())?.open];
+    }), [true,true]);
+
+    // The row closes What's New before dispatching its command on the next turn.
+    assert.deepEqual(await page.evaluate(async () => {
+      const h = WaffleNavHost, news = await WaffleLazy.need("WaffleWhatsNew"), calls = [];
+      const host = {...h, act:action => calls.push(action)}, phases = [];
+      for (const change of [true,false]) {
+        await news.open(host);
+        [...document.querySelectorAll(".whats-new-go")].find(row => row.textContent.includes("Via stitching and fencing")).click();
+        if (change) await h.selectDocument(h.project().documents[1].id);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        phases.push(calls.splice(0));
+      }
+      return phases;
+    }), [[], ["fence-selected"]]);
+  } finally { await page.close(); }
+}
+
 module.exports = async function multiProject(browser) {
+  await delayedCommands(browser);
   const page = await browser.newPage({viewport: {width: 1400, height: 900}, reducedMotion: "reduce"});
   const errors = []; page.on("pageerror", e => errors.push(e.message)); page.setDefaultTimeout(15000);
   try {

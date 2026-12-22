@@ -57,13 +57,12 @@ globalThis.WaffleEditorFiles = (() => {
     }
     return false;
   }
-  async function openInGerberViewer(items, {host, info, title, source, zipBytes, zipName}) {
+  async function openInGerberViewer(files, {host, info, title, source}, options) {
     const viewer = await WaffleLazy.need("WaffleGerberViewer");
     const standalone = host.isStarter?.() === true;
-    const opts = zipBytes
-      ? {zip: zipBytes, name: zipName || title || "package.zip", standalone, title: title || zipName || "Gerber Viewer", source: source || zipName}
-      : {files: items, standalone, title: title || "Gerber Viewer", source};
-    const inst = await viewer.open(opts);
+    options.current?.();
+    options.beforeCommit?.();
+    const inst = await viewer.open({files, standalone, title: title || "Gerber Viewer", source});
     const count = inst?.lastLoadedCount?.() ?? inst?.layers?.()?.length ?? 0;
     info(count ? `Opened ${count} fabrication layer${count === 1 ? "" : "s"} in Gerber Viewer` : "Opened Gerber Viewer");
     return true;
@@ -164,10 +163,10 @@ globalThis.WaffleEditorFiles = (() => {
     return true;
   }
   // The name dialog waits on the person. An undo, redo or mirror refresh meanwhile keeps the project (the document
-  // joins it as it is now); another project in its place, or the project closed, gets nothing, and the status line
-  // says so.
+  // joins it as it is now); another project or another draft in its place, or the project closed, gets nothing, and
+  // the status line says so.
   function addDocument(kind,host,accept) {
-    const board = kind === "pcb", base = board ? "PCB layout" : "Schematic", held = WaffleProjectSession.hold(host);
+    const board = kind === "pcb", base = board ? "PCB layout" : "Schematic", held = WaffleProjectSession.holdDraft(host);
     const here = () => { if (held() === host.session()) return true; host.info(t("import_save.editor.changed_session")); return false; };
     const names = new Set(host.documentRefs().map(d => d.name.trim().toLowerCase()));
     let next = 1;
@@ -188,7 +187,9 @@ globalThis.WaffleEditorFiles = (() => {
     const doc = host.doc();
     if (host.folderProject()?.standalone) { host.info("Rename this document in the file manager after closing it."); return; }
     promptValue("Rename document",doc.name,name => {
-      if (host.docById(doc.id) === doc && doc.name !== name && validName(host,name,doc.kind,doc.id))
+      // (A change read from disk while the dialog was open replaced the document: nothing is renamed, and it says so.)
+      if (host.docById(doc.id) !== doc) { host.info(doc.name + " was not renamed: the project changed in another window while the dialog was open. Rename it again."); host.canvas().focus(); return; }
+      if (doc.name !== name && validName(host,name,doc.kind,doc.id))
         host.edit(() => {doc.name = name;},"Rename document",[{doc,items:[],fields:["name"]}],{documents:[doc.id]});
       host.canvas().focus();
     },"Rename");
@@ -378,7 +379,7 @@ globalThis.WaffleEditorFiles = (() => {
   // carries the label. Determinate once the reader reports file counts. Display only.
   function openProgress(selection, info) {
     const status = globalThis.document?.getElementById?.("status");
-    const named = selection.find(f => /\.(prjpcb|kicad_pro|waffle)$/i.test(f?.name || "")) || selection[0];
+    const named = selection.find(f => /\.(prjpcb|kicad_pro|eprj3|waffle)$/i.test(f?.name || "")) || selection[0];
     const name = String(named?.folderProject?.name || named?.name || "").replace(/\.[^./]+$/,"") || "files";
     let node = null;
     if (status?.parentNode) {
@@ -449,7 +450,7 @@ globalThis.WaffleEditorFiles = (() => {
         options.current?.();
         const title = selection.length === 1 ? selection[0].name : "Gerber Viewer";
         const source = selection.map(f => f.name).join(", ");
-        return await openInGerberViewer(items, {host, info, title, source});
+        return await openInGerberViewer(items, {host, info, title, source}, options);
       }
       if (first.folderProject || selection.length === 1 && /\.zip$/i.test(first.name) && !options.into) {
         if (options.into || selection.length !== 1) throw Error("Open one Waffle project folder with File › Open.");
@@ -468,7 +469,7 @@ globalThis.WaffleEditorFiles = (() => {
             let camError = null;
             try { camFiles = globalThis.WaffleGerberParser.extractArchive(bytes); } catch (e) { camError = e; }
             if (!camFiles.length) throw camError || zipError;
-            opened = await openInGerberViewer(camFiles, {host, info, title: first.name, source: first.name});
+            opened = await openInGerberViewer(camFiles, {host, info, title: first.name, source: first.name}, options);
           }
         }
         const session = first.memberPath && host.folderProject?.();
@@ -488,7 +489,11 @@ globalThis.WaffleEditorFiles = (() => {
         if (selection.length !== 1) throw Error("Open or add one Waffle document or component file at a time.");
         const into = options.into || options.drop && !host.isStarter();
         const UI = await WaffleLazy.need("WaffleNativeMemberUI");
-        return await UI.open(first,{host,openFolder,into,current:options.current,beforeCommit:options.beforeCommit});
+        const current = () => {
+          options.current?.();
+          if (into && options.documentCurrent && !options.documentCurrent()) throw Error(t("import_save.editor.changed_during_open"));
+        };
+        return await UI.open(first,{host,openFolder,into,current,beforeCommit:options.beforeCommit});
       }
       const reader = await WaffleLazy.need("WaffleDesignReader");
       return await reader.open(selection,options,host,{

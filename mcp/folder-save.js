@@ -270,12 +270,12 @@ globalThis.WaffleMCPFolderSave = (() => {
     if (revisionsChanged) {
       const index = saved.packIndex ?? (saved.manifest.revisionPacks.length ? null : []);
       if (after.revisionStore && index) {
-        const R = globalThis.WaffleRevisions;
+        const R = globalThis.WaffleRevisionStore;
         if (!R) throw Error("Load the revisions module before saving a frozen revision.");
         const plan = R.packPlan(after, index), fresh = M.stageRevisionPacks(encoded, plan.chunks);
         revisionPacks = M.revisionPacksOf(plan, fresh);
         for (const {ref} of fresh) packWrites.push({path: M.assetPath(ref), data: globalThis.WaffleBase64.encode(encoded.payloads.get(M.assetPath(ref)).bytes)});
-        // Assets a new snapshot names whose bytes the design held only in memory (revisions.js revisionAssets).
+        // Assets a new snapshot names whose bytes the design held only in memory (revision-store.js revisionAssets).
         for (const [path, {data}] of Object.entries(after.revisionAssets || {})) packWrites.push({path, data});
       }
     }

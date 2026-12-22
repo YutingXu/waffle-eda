@@ -496,7 +496,7 @@ globalThis.WafflePourManager = (() => {
     G.WaffleNavCommon?.setChecked?.("pour-manager", on);
     if (on) {
       if (!boardDoc()) {
-        const p = host.project?.(), b = G.Waffle?.preferredDocument?.(p, "pcb", host.currentId?.()) || p?.documents?.find(x => x.kind === "pcb");
+        const p = host.project?.(), b = p && G.Waffle.currentBoard(p);
         if (b) host.selectDocument?.(b.id);
       }
       for (const id of host.selection?.() || []) if ((boardDoc()?.items || []).some(i => i.id === id && i.kind === "polygon")) selected.add(id);

@@ -41,6 +41,7 @@
     <Reference Include="System.Drawing" />
     <!-- ZipArchive for installing an update (src/Core/SelfUpdate.cs); part of .NET Framework 4.8. -->
     <Reference Include="System.IO.Compression" />
+    <Reference Include="System.Net.Http" />
   </ItemGroup>
   <ItemGroup>
     <Compile Remove="tests/**" />

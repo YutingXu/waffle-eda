@@ -139,7 +139,7 @@ globalThis.WaffleDRCView = (() => {
       return;
     }
     // As poured copper, the findings wait for the shorts and un-routed nets of this revision (connectionsClient).
-    if (!batch && connected && state.connectedAt !== key) {
+    if (!batch && connected && !connectedNow(d, state)) {
       if (!held) pending(d);
       if (!S()?.pending?.("drc-shorts", d) && !S()?.running?.("drc-shorts")) S()?.plan?.("drc-shorts");
       return;
@@ -152,7 +152,7 @@ globalThis.WaffleDRCView = (() => {
     // the whole board's shorts, from the editor's connectivity (a batch check's own, after it): the board worker
     // leaves Short-Circuit out.
     const pours = state.pours?.length && R().checkSelected(d,"clearance",onlineMode) ? state.pours : EMPTY;
-    const found = shorts ? (state.connectedAt === key && state.shorts || EMPTY) : EMPTY;
+    const found = shorts ? (connectedNow(d, state) && state.shorts || EMPTY) : EMPTY;
     if (shorts) list = pours.length || found.length ? rest.concat(pours, found) : rest;
     else if (pours.length) list = list.concat(pours);
     applyMarkerLists(d, list, () => current(d));
@@ -171,7 +171,7 @@ globalThis.WaffleDRCView = (() => {
   // The board worker evaluates the rules, so the editor thread no longer loads drc-fixes.js to check.
   // Its other half offers the fixes (the Fix button of a Messages row, the hover card), so it is loaded
   // here, without holding up the check, once there is a finding to fix.
-  function offerFixes(list) {
+  function offerFixes(list = EMPTY) {
     const L = globalThis.WaffleLazy;
     if (!list.length || globalThis.WaffleDRCFixes || !hosted() || !L?.modules?.().includes("WaffleDRCFixes")) return;
     L.need("WaffleDRCFixes").catch(() => {});
@@ -232,7 +232,7 @@ globalThis.WaffleDRCView = (() => {
   // The board's online net-wide findings: the board worker's, then (hosted) the un-routed nets of the editor's
   // connectivity at this revision, in its airwires' order. The same list while neither changed.
   function onlineNetWide(d) {
-    const state = checks.get(d), nw = state?.netWide, un = hosted() && state?.connectedAt === stamp(d) ? state.unrouted : null;
+    const state = checks.get(d), nw = state?.netWide, un = hosted() && state && connectedNow(d, state) ? state.unrouted : null;
     if (!un?.length) return nw;
     const c = state.netWideOnline;
     if (c?.nw === nw && c.un === un) return c.list;
@@ -306,20 +306,12 @@ globalThis.WaffleDRCView = (() => {
     const run = async () => {
       const modules = ["WaffleLivePourClient","WaffleRules",
         ...(d.drcWaivers?.length ? ["WaffleDRCWaivers"] : [])].filter(name => !globalThis[name]);
-      if (modules.length) await WaffleLazy.need(modules);
+      if (modules.length) {
+        await WaffleLazy.need(modules);
+        if (!still()) throw Object.assign(Error("Cancelled"), {cancelled:true});
+      }
       const journal = journalVersion(d), version = viewVersion(d, journal), session = sessionFor(d);
       const liveEnc = (operation === "batch" || operation === "report") && !d.mcad?.enclosure?.text ? globalThis.WaffleMCADStep?.current?.(d) : null;
-      if (liveEnc?.raw?.length && d.mcad?.enclosure) {
-        const stored = d.mcad.enclosure;
-        if (!stored.digest || !liveEnc.digest || stored.digest === liveEnc.digest) {
-          const off = Array.isArray(stored.offset) ? stored.offset.map(v => +v || 0) : [0, 0, 0];
-          const rz = Number.isFinite(+stored.rz) ? +stored.rz : 0;
-          const lOff = liveEnc.offset || [0, 0, 0], lRz = liveEnc.rz || 0;
-          if (lOff[0] !== off[0] || lOff[1] !== off[1] || lOff[2] !== off[2] || lRz !== rz) {
-            globalThis.WaffleMCADStep.place(liveEnc, {offset: off, rz});
-          }
-        }
-      }
       const encPayload = liveEnc?.tris?.length ? {name:liveEnc.name, digest:liveEnc.digest || "", offset:liveEnc.offset || [0, 0, 0], rz:liveEnc.rz || 0, tris:liveEnc.tris, bbox:liveEnc.bbox, gap:d.mcad?.enclosure?.gap} : null;
       const ask = have => WaffleLivePourClient.check(d,host.defs(),project,still,
         {operation,version:journal,outer:boardOuter(version,key),budget,keep:session.keep,have,shorts:false,unrouted:false,...(encPayload ? {enclosure:encPayload} : null),...options},session);
@@ -507,12 +499,12 @@ globalThis.WaffleDRCView = (() => {
     const project = owner.project();
     let d = owner.doc();
     if (d.kind !== "pcb") {
-      const board = A()?.preferredDocument(project, "pcb", owner.currentId());
+      const board = A().currentBoard(project);
       if (!board) {owner.info("Open a PCB layout to run the design rule check."); return null;}
       owner.selectDocument(board.id); d = owner.doc();
     }
-    const revision = owner.authoredRevision || owner.revision, authored = revision?.();
-    const stays = () => host === owner && owner.project() === project && owner.doc() === d && revision?.() === authored;
+    const currentTarget = WaffleProjectSession.capture(owner, {document:true, revision:true});
+    const stays = () => host === owner && currentTarget();
     manual?.cancel?.();
     stopJob(d);
     const request = manual = {doc:d, stays};
@@ -589,7 +581,7 @@ globalThis.WaffleDRCView = (() => {
         if (boardShorts(d)) {state.shorts = result.violations.filter(v => v.type === "short"); list = list.filter(v => v.type !== "short").concat(state.shorts);}
         // (and its un-routed nets, which the editor keeps apart from the board worker's net-wide findings)
         if (hosted()) state.unrouted = boardUnrouted(d) ? (result.violations || []).filter(v => v.type === "unrouted") : null;
-        if (boardShorts(d) || boardUnrouted(d)) state.connectedAt = versionAtStart;
+        if (boardShorts(d) || boardUnrouted(d)) {state.connectedAt = versionAtStart; state.connectedCopper = copperRead(d);}
         state.onlineAt = seeded ? versionAtStart : null;
         state.wantsStore = wantsStore;
         adoptNetState(state, (result.violations || []).filter(x => netWideSet().has(x.type) && !(hosted() && x.type === "unrouted")), v);
@@ -732,20 +724,40 @@ globalThis.WaffleDRCView = (() => {
   // anyway, and they follow the board worker's net-wide findings (onlineNetWide). The pass runs for either.
   const boardShorts = d => hosted() && !!R()?.checkSelected?.(d, "short", onlineMode);
   const boardUnrouted = d => hosted() && !!R()?.checkSelected?.(d, "unrouted", onlineMode);
+  // What the pass read of the board's pours beyond its revision: the editor's connectivity joins islands
+  // through the pours' contacts only while their copper is current (connectivity-live.js), and that verdict
+  // can change with no edit: a module it needs loading (the rule query, the pour engine), a folder project's
+  // members becoming ready, the live refill landing, failing or being superseded, live pours switched on or
+  // off. The verdict's regions while current, its state otherwise; null for a board whose pours join nothing.
+  function copperRead(d) {
+    const P = globalThis.WafflePolygonPour;
+    if (!P?.inspectCopper || !d.pcbDrawing?.pours?.some(r => r.links?.length > 1)) return null;
+    const report = P.inspectCopper(d, host.defs(), {project: host.project()});
+    return report.state === "current" ? report.regions : report.state;
+  }
+  // The board's shorts and un-routed nets are those of this revision and of the copper as it reads now.
+  const connectedNow = (d, state = stateFor(d)) => state.connectedAt === stamp(d) && state.connectedCopper === copperRead(d);
+  // A paint of the board: a copper verdict that changed with no edit makes the pass due (a paint follows
+  // each of those changes: the editor draws the board again when a module loads or the pours change).
+  function copperMoved(d) {
+    if (!enabled || dragState?.active || !(boardShorts(d) || boardUnrouted(d))) return;
+    const state = checks.get(d);
+    if (state?.connectedAt === stamp(d) && state.connectedCopper !== copperRead(d)) S()?.plan?.("drc-shorts");
+  }
   let shortsLoad = null;
   function connectionsClient() {
     S()?.client?.({id:"drc-shorts", key:d => "drc-shorts:" + d.id, phase:() => "rules", unrecorded:"sync",
       enabled:() => enabled, docs:() => visibleBoards(),
       due:d => {
-        if (!R() || !(boardShorts(d) || boardUnrouted(d)) || stateFor(d).connectedAt === stamp(d)) return false;
+        if (!R() || !(boardShorts(d) || boardUnrouted(d)) || connectedNow(d)) return false;
         if (globalThis.WaffleConnectivityLive) return true;
         const L = globalThis.WaffleLazy;
         if (!shortsLoad && L?.modules?.().includes("WaffleConnectivityLive"))
-          shortsLoad = L.need("WaffleConnectivityLive").then(() => {shortsLoad = null; S()?.plan?.("drc-shorts", {now:true});}, error => {shortsLoad = null; unavailable(d, error);});
+          shortsLoad = L.need("WaffleConnectivityLive").then(() => {shortsLoad = null; S()?.plan?.("drc-shorts", {now:true});}, error => {shortsLoad = null; if (visibleBoards().includes(d)) unavailable(d, error);});
         return false;
       },
       *start(d) {
-        const revision = stamp(d), project = host.project(), defs = host.defs(), U = globalThis.WaffleUndoStore, live = globalThis.WaffleConnectivityLive;
+        const revision = stamp(d), project = host.project(), defs = host.defs(), U = globalThis.WaffleUndoStore, live = globalThis.WaffleConnectivityLive, copper = copperRead(d);
         let work = live.stages(d, defs, U, undefined, {project}), r;
         try {
           for (r = work.next(); !r.done; r = work.next()) yield r.value ? S().WAIT : undefined;
@@ -758,7 +770,7 @@ globalThis.WaffleDRCView = (() => {
         state.shorts = boardShorts(d) ? R().shortFindings(d, defs, rules, r.value, {project, compiled}) : null;
         // (no limit: as the board worker's online engine, which keeps every net-wide finding)
         state.unrouted = boardUnrouted(d) ? R().unroutedFindings(d, defs, rules, r.value, {project, compiled, limit:Infinity}) : null;
-        state.connectedAt = revision;
+        state.connectedAt = revision; state.connectedCopper = copper;
         if (state.publishedAt === revision && manual?.doc !== d) {republish(d, state.published); refreshMessages(d);}
         return state.shorts || state.unrouted || EMPTY;
       }});
@@ -861,7 +873,8 @@ globalThis.WaffleDRCView = (() => {
     const ch = deadline && U?.recordedChanges ? U.recordedChanges(d, from, 8192) : U?.changed?.(d, from, 8192);
     const version = boardVersion(d), outer = boardOuter(version, ch?.seq != null ? U.outer?.() : undefined), rules = rulesOf(d, host.project());
     const L = globalThis.WaffleLazy;
-    if (!globalThis.WaffleDesignQuery && L?.needsRuleQuery?.(rules, "pcb")) return loadRules(L.need("WaffleDesignQuery"));
+    // (as the modules below: a pour verdict, and so the board's connectivity, can read the rules it resolves)
+    if (!globalThis.WaffleDesignQuery && L?.needsRuleQuery?.(rules, "pcb")) return loadRules(L.need("WaffleDesignQuery"), () => { resetCheckDependencies(); schedule(); });
     if (rulesLoad) return null;
     const ruleModules = globalThis.WaffleDRC?.prepare?.(rules);
     if (ruleModules) return loadRules(ruleModules, () => { resetCheckDependencies(); schedule(); });
@@ -1239,17 +1252,23 @@ globalThis.WaffleDRCView = (() => {
     const nets = [...new Set((typeof target === "string" ? [target] : Array.isArray(target) || target instanceof Set ? [...target] : selectedNets(d)).filter(Boolean))];
     if (!nets.length) { host.info?.("Select an object on a net or highlight a net to run DRC."); return null; }
     const project = host.project(), defs = host.defs(), state = stateFor(d), prevIdx = state.netIndex, key = stamp(d);
+    const current = () => host.project() === project && checks.get(d) === state && key === stamp(d) &&
+      (opts.doc ? project.documents.includes(d) : host.doc() === d);
     let result, checkedNets, compiled = opts.compiled || null;
     if (hosted()) {
       // Overtaken by an edit, another check or Clear DRC markers: there is nothing to show.
       const checked = await workerCheck(d, "nets", {nets, types: opts.types, netWideOnly: opts.netWideOnly}).catch(e => { if (!e.cancelled) throw e; });
-      if (!checked) return null;
+      if (!checked || !current()) return null;
       result = checked.result; checkedNets = result?.checkedNets || checked.checkedNets || nets;
       if (!compiled && R()?.compiled) compiled = R().compiled(d, {rules: opts.rules || rulesOf(d, project), defs, project});
     } else {
-      if (!R() && globalThis.WaffleLazy?.need) await WaffleLazy.need(["WaffleRules", "WaffleDRC"]);
+      if (!R() && globalThis.WaffleLazy?.need) {
+        await WaffleLazy.need(["WaffleRules", "WaffleDRC"]);
+        if (!current()) return null;
+      }
       const rules = opts.rules || rulesOf(d, project), api = globalThis.WaffleDRC, prepared = api?.prepare?.(rules, d);
       if (prepared) await prepared;
+      if (!current()) return null;
       compiled ||= R().compiled(d, {rules, defs, project});
       const nwOpts = {project, types: opts.types, netWideOnly: opts.netWideOnly, compiled, ...(state.netIndexAt === key && state.netIndex ? {netIndex: state.netIndex} : null)};
       result = (state.engine?.checkNets || api.checkNets)(d, defs, rules, nets, nwOpts);
@@ -1516,12 +1535,17 @@ globalThis.WaffleDRCView = (() => {
     host.registerAction("drc-check-net", net => checkNet(net));
     host.registerAction("drc-clear", () => { clearAllMarkers(false, "clear"); host.invalidate(); globalThis.WaffleMessages?.clear?.("DRC"); });
     host.registerAction("drc-waivers", async () => {
-      if (!globalThis.WaffleDRCWaivers) { try { await globalThis.WaffleLazy?.need?.("WaffleDRCWaivers"); } catch (e) { host.info(e.message); return; } }
+      if (!globalThis.WaffleDRCWaivers) {
+        const current = WaffleProjectSession.capture(host, {document:true});
+        try { await globalThis.WaffleLazy?.need?.("WaffleDRCWaivers"); } catch (e) { if (current()) host.info(e.message); return; }
+        if (!current()) return;
+      }
       globalThis.WaffleDRCWaivers?.manage(host, refresh);
     });
     host.addRenderer(d => {
       if (d.kind !== "pcb") return null;
       bindProject();
+      if (hosted()) copperMoved(d);
       if (homeOpen()) return null;
       const hasPreview = precommit.doc === d && Array.isArray(precommit.violations);
       const publication = markerPublications.get(d.id);

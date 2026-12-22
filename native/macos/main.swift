@@ -1852,6 +1852,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         window.isDocumentEdited = false
         projectName = nil
         foreignImportID = nil
+        editorDirty = false
         discardApproved = false
         loadEditor()
     }
@@ -1947,6 +1948,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     var needsSaveReview: Bool { webProcessAvailable && window?.isDocumentEdited == true && !discardApproved }
     private var projectName: String?
     private var foreignImportID: String?
+    private var editorDirty = false
     private var closePrompt: NSAlert?
     // Save chosen on the close prompt: the page's save is running (closeSave), or it succeeded and the
     // page's "dirty" report is still on its way (closeWhenClean). Each answers once, then clears, so a
@@ -1965,15 +1967,15 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     func askToSave(deferForeignDiscard: Bool = false, _ done: @escaping (Bool) -> Void) {
         guard needsSaveReview else { done(true); return }
         guard closePrompt == nil, closeSave == nil, closeWhenClean == nil, window.attachedSheet == nil else { NSSound.beep(); done(false); return }
-        if let id = foreignImportID {
+        if let id = foreignImportID ?? (editorDirty ? "" : nil) {
             guard initialPageReady, let view = web else { done(false); return }
             closeSave = done
-            view.callAsyncJavaScript("return await window.__waffleReviewForeignClose(id,false,deferDiscard)",
+            view.callAsyncJavaScript("return await window.__waffleReviewClose(id,false,deferDiscard)",
                                      arguments:["id":id,"deferDiscard":deferForeignDiscard], in:nil, in:.page) { [weak self] result in
                 guard let self = self, let pending = self.closeSave else { return }
                 self.closeSave = nil
                 guard self.web === view, case .success(let ok) = result, ok as? Bool == true,
-                      self.foreignImportID == id || (self.foreignImportID == nil && !self.window.isDocumentEdited)
+                      self.foreignImportID == id || (self.foreignImportID == nil && (id.isEmpty || !self.window.isDocumentEdited))
                 else { pending(false); return }
                 self.discardApproved = true
                 pending(true)
@@ -2274,6 +2276,8 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             // Gone, still opening or stopped: the lock below names it.
             guard Self.editors.contains(where: { $0 === editor }), editor.webProcessAvailable, editor.initialPageReady else { next(); return }
             if let cause = editor.notReadyForUpdate() { Self.refuseUpdate(pending, editor, cause); return }
+            // The restart lock names the editor that must be saved or closed first.
+            if editor.editorDirty { next(); return }
             if editor.needsSaveReview { editor.window.makeKeyAndOrderFront(nil) }
             editor.saveForClose { saved in saved ? next() : Self.finishUpdate(pending, ["outcome": "cancelled"]) }
         }
@@ -3575,6 +3579,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         }
         if action == "dirty" {
             reportedImportID=request["importId"] as? String
+            editorDirty = request["editors"] as? Bool ?? false
             let dirty = request["dirty"] as? Bool ?? false
             if window.isDocumentEdited != dirty { window.isDocumentEdited = dirty }
             hasProject = request["projectName"] is String
@@ -3633,6 +3638,12 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             reply(id, report)
         case "macShortcutGlyphs":
             reply(id, MacShortcutGlyphs.render(request["labels"] as? [String] ?? []))
+        case "readUpdateFile":
+            DispatchQueue.global(qos: .userInitiated).async {
+                UpdateDownload.read(request, app: Bundle.main.bundleURL) { value, error in
+                    DispatchQueue.main.async { self.reply(id, value, error: error) }
+                }
+            }
         case "updateCapability": updateCapability(id, request["version"] as? String)
         case "installUpdate": installUpdate(id, request)
         case "reselectImportSave", "importSaveChoice", "writeImportExport", "rememberImportExport", "recalledImportExport", "forgetImportExport":

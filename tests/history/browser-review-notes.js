@@ -133,6 +133,21 @@ async function test(browser) {
       await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
       if(process.env.NOTES_SCREENSHOTS){fs.mkdirSync(process.env.NOTES_SCREENSHOTS,{recursive:true});await page.screenshot({path:path.join(process.env.NOTES_SCREENSHOTS,"editor-"+theme+".png")});}
       await checkPanelTheme(page,panel);
+      await page.evaluate(id=>WaffleNavHost.select([id]),cid);
+      const edit=panel.getByRole("button",{name:"Edit checklist",exact:true});
+      await edit.waitFor();
+      assert.equal(await edit.evaluate(async button=>{
+        const h=WaffleNavHost,source=h.doc(),loader=WaffleLazy;
+        let resume,opened=false;
+        globalThis.WaffleLazy={...loader,need:name=>name==="WaffleSheetWidgetEditor"?new Promise(r=>{resume=r;}):loader.need(name)};
+        try{button.click();}finally{globalThis.WaffleLazy=loader;}
+        await h.openProject(Waffle.clone(h.project()),{dirty:false,forceNewSlot:true});
+        await h.selectDocument(source.id);
+        if(h.doc()===source)throw Error("Expected another copy");
+        resume({open(){opened=true;}});
+        await Promise.resolve();
+        return opened;
+      }),false,"a pending checklist editor cannot follow its ID to a different project");
       assert.deepEqual(errors,[]);console.log("PASS "+theme+" editor, palette, anchors, local layer, print, Review, full-stroke erasure, Undo, Redo and reopen");
     }finally{await page.close();}
   }

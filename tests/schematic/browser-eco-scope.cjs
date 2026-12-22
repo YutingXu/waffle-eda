@@ -75,17 +75,88 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(!(await choices()).some(([v]) => v === "stored"));
     assert.equal(await execute.isDisabled(), true, "in sync with nothing to store");
 
+    // A validation preview from the previous scope must not appear after a new comparison.
+    await source.selectOption(ids.sheet); await compared();
+    await page.evaluate(() => {
+      const saved = globalThis.WaffleDiff;
+      globalThis.WaffleDiff = {compareAsync:() => new Promise(resolve => {
+        window.finishDiff = () => { globalThis.WaffleDiff = saved; resolve({summary:{text:"Old scope"}}); };
+      })};
+    });
+    await eco.getByRole("button",{name:"Validate changes",exact:true}).click();
+    await source.selectOption("*"); await compared();
+    await page.evaluate(() => window.finishDiff());
+    assert.equal(await eco.locator(".eco-diff").isVisible(),false);
+
+    // A file read can finish after the user has compared another board.
+    await page.evaluate(({board, sheet}) => {
+      const io = WaffleIO, text = WaffleECO.serialize(WaffleECO.plan(WaffleNavHost.project(), {board, scope:sheet}));
+      globalThis.WaffleIO = {...io, pickFile:async () => ({name:"sensor.waffle-eco", text:() => new Promise(resolve => {
+        window.finishFile = () => { delete window.finishFile; resolve(text); };
+      })})};
+      window.restoreIO = () => { globalThis.WaffleIO = io; };
+    }, ids);
+    for (const switchBoard of [false, true]) {
+      await open(ids.board);
+      await eco.getByRole("button", {name:"ECO file"}).click();
+      await page.getByText("Open ECO…", {exact:true}).click();
+      await page.waitForFunction(() => !!window.finishFile);
+      if (switchBoard) { await target.selectOption(ids.board2); await compared(); }
+      await page.evaluate(() => window.finishFile());
+      assert.equal(await target.inputValue(), switchBoard ? ids.board2 : ids.board);
+      assert.equal(await source.inputValue(), switchBoard ? "stored" : ids.sheet);
+    }
+    await page.evaluate(() => window.restoreIO());
+    await open(ids.board);
+
     // 2. Another board opens on its stored scope: two sheets are one choice, named by them, selected.
     await target.selectOption(ids.board2); await compared();
     assert.equal(await source.inputValue(), "stored", "the board's stored scope of two sheets is selected");
     assert.deepEqual((await choices()).find(([v]) => v === "stored"), ["stored", "Cartridge, Cartridge power"]);
     assert.equal(await execute.isDisabled(), true, "the stored scope with nothing to change has nothing to execute");
     // Executing with it keeps it: a new part on Cartridge power is added and the scope stays.
-    await page.evaluate(id => { const H = WaffleNavHost, p = H.project(), s = p.documents.find(d => d.id === id), def = p.library.find(d => d.id === "std-r");
-      H.edit(() => s.items.push({...Waffle.instantiate(p, def, [20, 0]), ref: "R92"}), "Add R92"); }, ids.power);
-    await source.selectOption("stored"); await compared();
-    assert.equal(await execute.isDisabled(), false);
-    await run();
+    for (const [ref, action] of [["R92", "switch"], ["R93", "edit"], ["R94", "show"]]) {
+      await page.evaluate(({id, ref}) => {
+        const H = WaffleNavHost, p = H.project(), s = p.documents.find(d => d.id === id), def = p.library.find(d => d.id === "std-r");
+        H.edit(() => s.items.push({...Waffle.instantiate(p, def, [20, 0]), ref}), "Add " + ref);
+        WafflePrefs.set("schematic.afterUpdatePcb", "show");
+        const lazy = WaffleLazy;
+        window.hints = [];
+        globalThis.WaffleLazy = {...lazy, need:(name, ...args) => name !== "WaffleSyncStatus" ? lazy.need(name, ...args)
+          : new Promise(resolve => {
+            window.finishHint = () => {
+              delete window.finishHint;
+              globalThis.WaffleLazy = lazy;
+              resolve({hint:info => window.hints.push(info.board)});
+            };
+          })};
+      }, {id:ids.power, ref});
+      await source.selectOption("stored"); await compared();
+      assert.equal(await execute.isDisabled(), false);
+      if (action === "switch") {
+        // Select another document before the post-execution board navigation timer runs.
+        const active = await execute.evaluate(async (button,id) => {
+          button.click();
+          if (button.isConnected && /Read the notes/.test(document.querySelector('[data-tool-surface="eco"] .ui-tool-foot .ui-status-text')?.textContent)) button.click();
+          WaffleNavHost.selectDocument(id);
+          await new Promise(resolve => setTimeout(resolve,0));
+          return WaffleNavHost.currentId();
+        },ids.cart);
+        assert.equal(active,ids.cart,"delayed Show board respects the user's new selection");
+      } else await run();
+      await page.waitForFunction(() => !!window.finishHint);
+      if (action === "edit") await page.evaluate(() => {
+        const H = WaffleNavHost;
+        H.edit(() => { H.doc().items.find(i => i.ref === "R93").x += 1; }, "Move R93");
+      });
+      await page.evaluate(() => window.finishHint());
+      assert.deepEqual(await page.evaluate(() => window.hints), action === "show" ? [ids.board2] : [],
+        "the delayed grouping hint belongs to the board shown after execution");
+      if (action !== "show") {
+        await open(ids.board);
+        await target.selectOption(ids.board2); await compared();
+      }
+    }
     assert.deepEqual(await stored(ids.board2), [ids.cart, ids.power], "executing with the stored scope keeps it");
     assert.ok(await page.evaluate(id => WaffleNavHost.project().documents.find(d => d.id === id).items.some(i => i.ref === "R92"), ids.board2));
 

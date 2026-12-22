@@ -9,7 +9,8 @@ require("../../app/kernel/model/model.js"); require("../../app/packages/library/
 require("../../app/packages/drc/rules.js"); require("../../app/packages/connectivity/connectivity.js"); require("../../app/shell/commands-keymap/keymap.js"); require("../../app/kernel/transactions/proposal.js");
 require("../../app/packages/drc/drc.js"); require("../../app/packages/erc/erc.js"); require("../../app/packages/bom/bom.js"); require("../../app/packages/annotate/annotate.js");
 for (const name of ["pcb-appearance", "stackup", "sch-objects", "wire-edit", "auto-wire", "edit-selection", "sch-place", "pcb-edit"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-require("../../app/kernel/runtime/atrium-api.js"); require("../../app/kernel/runtime/extension-host-worker.js"); require("../../app/shell/extension-host/extensions.js");
+require("../../app/kernel/runtime/atrium-api.js"); require("../../app/kernel/runtime/extension-host-worker.js"); require("../../app/kernel/runtime/project-session.js");
+require("../../app/shell/extension-host/extensions.js");
 require("../../app/extensions/manifests.js"); require("../../app/packages/ai-assistant/ai.js");
 const agent = require("../../extensions/ai-assistant/agent.js");
 const tools = require("../../extensions/ai-assistant/tools.js");

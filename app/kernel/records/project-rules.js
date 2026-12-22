@@ -403,6 +403,7 @@ globalThis.WaffleProjectRules = (() => {
   }
   // A board's rules become `set`, as one edit. Class and pair keys the set carries go to the signal model.
   function store(project, board, set, extras) {
+    if (board != null && (!project || G.Waffle.findDocument(project, board, "pcb") !== board)) fail("Choose a board layout in this project.");
     edit(project, b => setBoard(b, project, board, set, extras));
     classes(project, board, set);
   }

@@ -869,7 +869,7 @@ globalThis.WaffleSymbolEditor = (() => {
           if (S && Array.isArray(source.footprints) && source.footprints.length) S.addFootprint(source, d.footprint, {activate: true, replace: true});
           else { source.footprint = clone(d.footprint); if (source.footprint.name) source.footprintName = source.footprint.name; }
         });
-      }, {values: [["", source.footprint ? "Keep " + (source.footprint.name || "current") : "None"], ...fps.map(d => [d.id, d.label])]});
+      }, {title: source.footprint?.name, values: [["", source.footprint ? "Keep current" : "None"], ...fps.map(d => [d.id, d.label])]});
       if (attached.length > 1 && S && globalThis.WaffleLibraryInspector?.buildFootprintList) {
         fpS.append(WaffleLibraryInspector.buildFootprintList(attached, activeFpName, {
           label: "Attached footprints",
@@ -896,12 +896,19 @@ globalThis.WaffleSymbolEditor = (() => {
 
     // ---------------- models tab (library-level SPICE & IBIS bindings)
     const uniquePins = () => S?.uniqueSymbolPins ? S.uniqueSymbolPins(model.pins) : model.pins.filter((p, i, a) => String(p.number ?? "").trim() && a.findIndex(q => String(q.number ?? "").trim() === String(p.number ?? "").trim()) === i);
+    // Delayed tools belong to the open draft, including its current pin map.
+    let request = 0;
+    function captureDraft() {
+      const id = ++request, before = snapshot();
+      return () => dlg.open && id === request && snapshot() === before;
+    }
     function pickLocalFile(accept, onText) {
+      const current = captureDraft();
       ui.pickFiles({accept, multiple: false}).then(files => {
         const file = files?.[0];
-        if (!file) return;
+        if (!file || !current()) return;
         const reader = new FileReader();
-        reader.onload = () => onText(file.name, String(reader.result || ""));
+        reader.onload = () => current() && onText(file.name, String(reader.result || ""));
         reader.readAsText(file);
       });
     }
@@ -985,12 +992,13 @@ globalThis.WaffleSymbolEditor = (() => {
           })), "lib-mini"),
           ui.button("Auto-map pins", () => change(() => { if (S && activeSub?.ports?.length) m.pinMap = S.autoMapSpicePins(pins, activeSub.ports); }), "lib-mini"),
           ui.button("Visual mapper…", async () => {
-            const L = globalThis.WaffleLazy;
-            if (!globalThis.WaffleSpiceImportUI && L) await L.need("WaffleSpiceImportUI");
+            const current = captureDraft();
+            if (!globalThis.WaffleSpiceImportUI) await globalThis.WaffleLazy.need("WaffleSpiceImportUI");
+            if (!current()) return;
             const cur = build();
-            globalThis.WaffleSpiceImportUI?.open({
+            globalThis.WaffleSpiceImportUI.open({
               project: {library: [cur]}, def: cur, allowEmbed: false, edit: fn => fn(),
-              onSaved: updated => change(() => { simModels.spice = S ? S.readSpiceModel(updated) : clone(updated.spiceModel); })
+              onSaved: updated => current() && change(() => { simModels.spice = S ? S.readSpiceModel(updated) : clone(updated.spiceModel); })
             });
           }, "lib-mini"),
           ui.button("Remove SPICE", () => change(() => { simModels.spice = null; }), "lib-mini")
@@ -1041,6 +1049,7 @@ globalThis.WaffleSymbolEditor = (() => {
     function pinTable() {
       const s = el("div", null, "ed-pin-table");
       const table = el("table", null, "ui-table ui-sheet-fields"), head = el("tr");
+      table.dataset.tight = "";
       table.dataset.checkboxCells = "";
       const cols = [
         ["number", "#"], ["name", "Name"], ["electrical", "Type"], ["orientation", "Side"], ["length", "Length"],
@@ -1110,7 +1119,21 @@ globalThis.WaffleSymbolEditor = (() => {
       rowBox(box, "se-table-actions").append(
         K.button("Generate symbol", {size: "sm", run: () => { const rows = L.pinsFromTable(ta.value); if (!rows.length) { parsed.textContent = "Paste at least one pin."; return; } change(() => generate(rows)); stage.fit(); }}),
         K.button("Update pins by number", {size: "sm", run: () => { change(() => applyRows(L.pinsFromTable(ta.value), 0, true)); }}),
-        K.button("Symbol wizard…", {size: "sm", run: () => { globalThis.WaffleLazy?.need("WaffleSymbolWizard").then(W => W.open({...ctx, library: ctx.library || [], text: ta.value, name: meta.name, prefix: meta.prefix, apply: m => { change(() => { model.pins = m.pins; model.shapes = m.shapes; model.parts = m.parts; model.alternate = false; model.displayModes = ["Normal"]; gate = 1; displayMode = 0; clearSel(); }); stage.fit(); }}), e => { hint.textContent = e.message; }); }})
+        K.button("Symbol wizard…", {size: "sm", run: async () => {
+          const current = captureDraft();
+          try {
+            const W = await globalThis.WaffleLazy.need("WaffleSymbolWizard");
+            if (!current()) return;
+            W.open({...ctx, library: ctx.library || [], text: ta.value, name: meta.name, prefix: meta.prefix, apply: m => {
+              if (!current()) return;
+              change(() => {
+                model.pins = m.pins; model.shapes = m.shapes; model.parts = m.parts;
+                model.alternate = false; model.displayModes = ["Normal"]; gate = 1; displayMode = 0; clearSel();
+              });
+              stage.fit();
+            }});
+          } catch (e) { if (current()) globalThis.WaffleNavHost.info(e.message); }
+        }})
       );
       box.append(el("p", "Generate lays the pins out around a fresh body: power on top, ground at the bottom, inputs left, outputs right, buses together in order. Update keeps positions and changes names and types of matching numbers, adding new pins below.", "fe-note"));
     }
@@ -1166,7 +1189,7 @@ globalThis.WaffleSymbolEditor = (() => {
     }
     function refresh() {
       frame.setTitle(meta.name);
-      saveButton.textContent = hist.isDirty() ? "Save •" : "Save"; // the unsaved mark, in the dialog and in the tab
+      hist.refreshSaveButton(saveButton);
       SH.syncPlaceButton(placeButton, meta.state === "obsolete");
       renderGates(); renderSide(); renderChecks(); stage.render();
     }
@@ -1185,9 +1208,8 @@ globalThis.WaffleSymbolEditor = (() => {
       return d;
     }
     function save(place) {
-      const d = build();
-      if (!SH.validateSave(d, place, hint, L)) return false;
-      hist.markSaved(); dlg.close(); ctx.commit?.(d, place);
+      if (!SH.saveEditor(ctx, build(), place, hint)) return false;
+      hist.markSaved(); dlg.close();
     }
     ui.paletteSurface(dlg, "symbol", canvas, stage, {
       pins: () => model.pins,

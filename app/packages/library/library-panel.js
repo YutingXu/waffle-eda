@@ -311,16 +311,6 @@ globalThis.WaffleLibrary = (() => {
     const shown = A.shownPinText(def);
     return shown.length || !(symbol?.shapes || []).some(s => s.pinArt && s.kind === "text") ? shown : null;
   }
-  const textMode = x => Number.isInteger(x?.displayMode) && x.displayMode >= 0 ? x.displayMode : x?.alt == null ? null : x.alt ? 1 : 0;
-  // The stored text of pin p: at its tip, in its gate and view, each text used once (pins stacked at one
-  // tip, as Altium imports them, each keep their own): the one showing p's number, else one showing no number.
-  function pinTextFor(p, text, used) {
-    const m = textMode(p);
-    const at = text.filter(t => !used.has(t) && A.same(t.end, [p.x, p.y]) && (t.part || 0) === (p.part || 0) && (m == null || textMode(t) == null || textMode(t) === m));
-    const t = at.find(x => x.number === String(p.number)) || at.find(x => !x.number) || at[0];
-    if (t) used.add(t);
-    return t;
-  }
   // Editor model from a stored symbol (any source: native, imported, catalogue).
   const PIN_KEYS = ["id", "nativeId", "nativeIdOwner", "number", "name", "x", "y", "electrical", "length", "orientation", "part", "alt", "displayMode", "swapGroup", "partSwapGroup", "partSwapSeq", "hidden", "inverted", "clock", "hideName", "hideNumber", "extra"];
   // def (the stored definition): the pin text it shows on the sheet sets each pin's hideName and
@@ -338,7 +328,7 @@ globalThis.WaffleLibrary = (() => {
       const dm = Number.isInteger(p.displayMode) && p.displayMode >= 0 ? p.displayMode : (p.alt === true ? 1 : p.alt === false ? 0 : undefined);
       const pin = {...p, number: String(p.number), name: p.name ?? "", electrical: p.electrical ?? 4, length, orientation: orientationOf(dir), ...(dm != null ? {displayMode: dm} : {}), ...(Object.keys(extra).length ? {extra} : {})};
       if (text && !p.hidden) {
-        const t = pinTextFor(p, text, used), paint = t && Object.fromEntries(PIN_TEXT_PAINT.filter(k => t[k] != null).map(k => [k, t[k]]));
+        const t = A.pinTextFor(p, text, used), paint = t && Object.fromEntries(PIN_TEXT_PAINT.filter(k => t[k] != null).map(k => [k, t[k]]));
         const stored = {hideName: !!p.hideName, hideNumber: !!p.hideNumber};
         const hide = {hideName: pin.name ? !t?.name : stored.hideName, hideNumber: pin.number ? !t?.number : stored.hideNumber};
         delete pin.hideName; delete pin.hideNumber; delete pin.textPaint;
@@ -1632,7 +1622,7 @@ globalThis.WaffleLibrary = (() => {
       return section;
     },
     // Host an editor in a shared WaffleDocViews editor tab (Design B) or fall back to ui.dialog.
-    // The tab holds a non-modal <dialog open>, as the Rules editor's tab does (rules.js), so code that looks
+    // The tab holds a non-modal <dialog open>, as the Rules editor's tab does (rules-editor.js), so code that looks
     // for the open library dialog (the canvas input, the palette, the camera) finds it.
     editorSurface(title, cls = "", {tabId, icon = "book", hostTab = false} = {}) {
       if (!hostTab || !globalThis.WaffleDocViews) return ui.dialog(title, cls);
@@ -1662,20 +1652,15 @@ globalThis.WaffleLibrary = (() => {
       // The editors ask showOpenTab first; an editor built anyway releases its canvas input (on "close").
       if (V.isOpen(id)) { surface.dispatchEvent(new Event("close")); V.show(id); return; }
       const title = surface.heading?.querySelector("h2")?.textContent || surface.getAttribute("aria-label") || "Editor";
-      // A project switch asks first (WaffleDocViews.mayDiscard: the tab is shown, then the editor asks about
-      // unsaved changes; keep() forgets the answer when the switch stops), then closes the tab on "replace", so a
-      // later Save cannot write into the next project. A save that reopens the project keeps the tab.
-      // The view's onClose closes the dialog; its close event then finds the view gone.
-      surface.addEventListener("close", () => { surface.remove(); V.close(id); }, {once: true});
+      // createHistory registers the editor for a project switch or restart, with its live name.
+      // Registering the same draft here would hide that name behind the tab's opening title.
+      surface.addEventListener("close", () => { if (surface.isConnected) V.close(id); surface.remove(); }, {once: true});
       V.open(id, {
         title,
         icon: surface._tabIcon,
         mount: box => { box.replaceChildren(surface); },
         // The tab's ×, middle click and Delete ask the editor, which closes itself unless unsaved changes are kept.
         canClose: () => { if (!Object.hasOwn(surface, "requestClose")) return true; surface.requestClose(); return false; },
-        unsaved: () => !!surface.unsaved?.(),
-        mayDiscard: () => { if (!surface.unsaved?.()) return true; V.show(id); return surface.mayDiscard(); },
-        keep: () => surface.keepDraft?.(),
         onClose: () => { if (surface.open) surface.close(); }
       });
       if (!surface.open) surface.show();
@@ -1969,7 +1954,13 @@ globalThis.WaffleLibrary = (() => {
     const total = (lib ? lib.defs : project.library).filter(x => !x.mirrorOf).length;
     const counts = [["error", "error"], ["warning", "warning"], ["info", "note"]].filter(([k]) => r.counts[k]).map(([k, word]) => count(r.counts[k], word));
     const store = !lib && r.issues.some(x => x.code === "inline-3d" || x.code === "unused-3d") && S.hoistAll ? [{label: "Store 3D models once", role: "utility", run: () => {
-      let out; try { ctx.edit(() => { out = S.hoistAll(project); out.pruned = S.pruneBlobs(project); }, "Store 3D models once", () => [{library: out.defs}, {fields: ["blobs"]}]); } catch (e) { ctx.info?.(e.message); return false; }
+      let out;
+      try {
+        if (ctx.edit(() => {
+          out = S.hoistAll(project);
+          out.pruned = S.pruneBlobs(project);
+        }, "Store 3D models once", () => [{library: out.defs}, {fields: ["blobs"]}]) === false) return false;
+      } catch (e) { ctx.info?.(e.message); return false; }
       ctx.info?.(out.models + " 3D model(s) now stored once" + (out.saved ? " · " + Math.round(out.saved / 1024) + " KB of duplicates removed" : "") + (out.pruned ? " · " + out.pruned + " unused removed" : ""));
     }}] : [];
     return {body: [rows.length ? K.list(rows, {label: "Issues"}) : K.empty({text: "No issues found."})],
@@ -2157,14 +2148,21 @@ globalThis.WaffleLibrary = (() => {
   }
   // Commit helpers shared by the editors and the wizard.
   function commitDef(ctx, def, o = {}) {
-    let report = null;
+    return commitDefs(ctx, [def], o)?.[0] || null;
+  }
+  function commitDefs(ctx, defs, o = {}) {
+    let reports;
     const project = ctx.currentProject ? ctx.currentProject() : ctx.project;
     const touched = [];
-    try { ctx.edit(() => { report = replaceDef(project, def, {...o, touched}); }, undefined, () => touched); }
-    catch (e) { ctx.info?.(e.message); return null; }
-    ctx.info?.(updateMessage(def, report) + (report.warnings.length ? " · " + report.warnings[0] : ""));
+    try {
+      if (ctx.edit(() => { reports = defs.map(def => replaceDef(project, def, {...o, touched})); }, undefined, () => touched) === false) return null;
+    } catch (e) { ctx.info?.(e.message); return null; }
+    if (!reports) return null;
+    const [report] = reports;
+    ctx.info?.(defs.length === 1 ? updateMessage(defs[0], report) + (report.warnings.length ? " · " + report.warnings[0] : "") :
+      defs.length + " footprints added to the library");
     panel?.render?.();
-    return report;
+    return reports;
   }
   // What a save did to placed parts, including connections it could not keep.
   function updateMessage(def, r) {
@@ -2219,8 +2217,24 @@ globalThis.WaffleLibrary = (() => {
     return true;
   };
   function openWizard(ctx, def) {
-    const commit = finishEditorCommit(ctx, "pcb");
-    return WaffleFootprintWizard.open({spec: def?.footprint?.wizard ? {...def.footprint.wizard, id: def.id} : undefined, info: ctx.info, commit: (made, place, edit) => {
+    const commit = finishEditorCommit(ctx, "pcb"), host = globalThis.WaffleNavHost;
+    const owner = ctx.currentProject?.() || ctx.project;
+    const capture = () => host?.project && host.project() === owner ?
+      WaffleProjectSession.capture(host, {document: true, revision: !!def}) : () => !ctx.currentProject || ctx.currentProject() === owner;
+    let current = capture();
+    function commitBatch(defs) {
+      if (!current()) return false;
+      // Batch rows always create new components, even when started from an existing footprint.
+      for (const row of defs) {
+        if (row.footprint.wizard.id != null) { delete row.footprint.wizard.id; row.id = A.id(); }
+        row.state = "draft";
+      }
+      if (!commitDefs(ctx, defs)) return false;
+      current = capture();
+      return true;
+    }
+    return WaffleFootprintWizard.open({commitBatch, spec: def?.footprint?.wizard ? {...def.footprint.wizard, id: def.id} : undefined, info: ctx.info, commit: (made, place, edit) => {
+      if (!current()) { ctx.info?.("Return to the original project and document to save the footprint."); return false; }
       if (def) {
         made.id = def.id;
         if (def.symbol) { made.symbol = def.symbol; if (def.schDrawing) made.schDrawing = def.schDrawing; else delete made.schDrawing; }
@@ -2235,14 +2249,41 @@ globalThis.WaffleLibrary = (() => {
       return edit ? (openFootprintEditor(ctx, made), true) : commit(made, place);
     }});
   }
-  function openFootprintEditor(ctx, def, opts = {}) {
-    const project = ctx.currentProject ? ctx.currentProject() : ctx.project, S = globalThis.WaffleLibraryStore;
-    if (def && S?.hoisted(def)) def = S.inflate(project, def); // the editor sees and saves STEP text inline
-    return WaffleFootprintEditor.open({def, asTab: !!opts?.asTab, info: ctx.info, library: project.library, reopenWizard: d => openWizard(ctx, d), commit: finishEditorCommit(ctx, "pcb")});
+  // Symbol and Footprint tabs edit copies of the same component. Apply just this
+  // editor's changes to the live copy, keeping each geometry or list atomic.
+  function editorContext(ctx, def, opts, kind) {
+    const project = () => ctx.currentProject ? ctx.currentProject() : ctx.project;
+    const owner = project(), S = WaffleLibraryStore, host = globalThis.WaffleNavHost;
+    const held = host?.project?.() === owner && WaffleProjectSession.holdDraft(host);
+    const currentDraft = () => held ? held()?.id === host.activeProjectId() && host.project() === project() : project() === owner;
+    // Compare inline STEP data and stored model references by the same digest.
+    const fields = d => new Map(Object.entries(S.normalised(d))
+      .filter(([, v]) => v !== undefined).map(([k, v]) => [k, S.canonical(v)]));
+    const original = def && owner.library.find(d => d.id === def.id);
+    const base = original && fields(original);
+    function reconcile(draft) {
+      if (!currentDraft()) throw Error("Return to the original project and board revision to save this draft.");
+      if (!base) return draft;
+      const current = project().library.find(d => d.id === draft.id);
+      if (!current) throw Error("This component was removed from the library. Your draft is still open.");
+      const saved = fields(current), edits = fields(draft), merged = A.clone(current);
+      for (const k of new Set([...base.keys(), ...edits.keys()])) {
+        if (edits.get(k) === base.get(k)) continue;
+        if (saved.get(k) !== base.get(k) && saved.get(k) !== edits.get(k))
+          throw Error("“" + k + "” changed elsewhere. Undo your change to this field or match the saved value, then save again.");
+        if (edits.has(k)) merged[k] = draft[k];
+        else delete merged[k];
+      }
+      return merged;
+    }
+    if (kind === "pcb" && def && S.hoisted(def)) def = S.inflate(owner, def);
+    return {def, asTab: !!opts?.asTab, info: ctx.info, library: owner.library, reconcile, commit: finishEditorCommit(ctx, kind), currentDraft};
   }
-  function openSymbolEditor(ctx, def, opts = {}) {
-    const project = ctx.currentProject ? ctx.currentProject() : ctx.project;
-    return WaffleSymbolEditor.open({def, asTab: !!opts?.asTab, info: ctx.info, library: project.library, commit: finishEditorCommit(ctx, "schematic")});
+  function openFootprintEditor(ctx, def, opts) {
+    return WaffleFootprintEditor.open({...editorContext(ctx, def, opts, "pcb"), reopenWizard: d => openWizard(ctx, d)});
+  }
+  function openSymbolEditor(ctx, def, opts) {
+    return WaffleSymbolEditor.open(editorContext(ctx, def, opts, "schematic"));
   }
   // editor.js workflow() modules: the editor passes its context to open(ctx).
   const workflows = {

@@ -1,7 +1,7 @@
 "use strict";
 // Assembly variants (Altium Variant Management, KiCad 10 design variants).
 //
-// Data (saved in the project; validated by model.js through validate()):
+// Data (saved in the project; validated by Waffle.variants):
 //   project.variants = [{id, name, description?, parts: {<key>: <entry>}}]
 //   project.activeVariant = <variant id>          // absent: the base design
 //   <key>   = part.link (shared by a schematic part and its board footprint), else part.id
@@ -10,13 +10,11 @@
 //           | {alternate: {def?, value?, params?}} // fitted with another library part / comment
 //           | {params: {Name: "text" | null}}     // parameter overrides (null removes one)
 //   An entry may combine alternate and params; fitted:false wins over an alternate.
-//   The base design is "no variant": a part's existing DNP state (item.dnp, DNP or
-//   Fitted parameters and comment marks, with WaffleBOM's rules when loaded) is the
-//   base not-fitted state, and a variant inherits it unless its entry says otherwise.
+//   A variant inherits each part's base DNP state unless its entry overrides it.
 //
 // DOM-free API (outputs, automation, tests):
 //   resolve(project, variant?)  -> {<key>: {key, ref, fitted, baseFitted, def, value, params, alternate, overridden, items:[{docId,id,kind}]}}
-//   apply(project, variant?)    -> a resolved copy for outputs: activeVariant removed, variantApplied {id,name}|null,
+//   apply(project, variant?)    -> a resolved copy for outputs: activeVariant removed, variantApplied {id,name,channels?}|null,
 //                                  each part's dnp, value and parameters set, and schematic parts' def (board
 //                                  footprints keep theirs: variants never change copper). Only part objects are copied;
 //                                  everything else is shared with the source, so treat the copy as read-only.
@@ -29,68 +27,13 @@
 // meaning (id or name; null or "" for the base design; absent for the active variant). Pass it to
 // forOutput(project, options.variant) before generating, or to WaffleBOM.collect / report as
 // settings.variant. BOM views (project.bomViews) may also store `variant`.
+if (!globalThis.Waffle && typeof require === "function") require("../../kernel/model/model.js");
 globalThis.WaffleVariants = (() => {
-  const LIMIT = {variants: 64, name: 80, description: 1000, parts: 100000, params: 200, key: 300, text: 1000};
+  const {LIMIT, sameName, checkEntry, validate, list, find, current} = globalThis.Waffle.variants;
   const obj = v => v !== null && typeof v === "object" && !Array.isArray(v);
-  const str = v => typeof v === "string";
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
-  const clean = v => String(v ?? "").replace(/\s+/g, " ").trim();
-  const sameName = (a, b) => clean(a).toUpperCase() === clean(b).toUpperCase();
   const newId = () => globalThis.Waffle?.id?.() || "v" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-  const keyOf = item => item.link || item.id;
-
-  // ------------------------------------------------------------ validation
-  function bad(msg) { throw Error("Assembly variants: " + msg); }
-  function checkParams(p, where) {
-    if (!obj(p)) bad(where + " parameters must be an object.");
-    const keys = Object.keys(p);
-    if (keys.length > LIMIT.params) bad(where + " has too many parameters.");
-    for (const k of keys) {
-      if (!k || k.length > LIMIT.name) bad(where + " has an invalid parameter name.");
-      if (p[k] !== null && !str(p[k]) || str(p[k]) && p[k].length > LIMIT.text) bad(where + " parameter " + k + " must be text or null.");
-    }
-  }
-  // Forward compatibility: in a project from a newer minor format (WaffleCompat marks project.variants
-  // with this symbol while it validates such a file; setParts reads project.atriumCompat), fields this
-  // build doesn't know are kept as they are instead of refused. In this format they are still invalid.
-  const NEWER = Symbol.for("atrium.compat.newer");
-  function checkEntry(e, where, lenient) {
-    if (!obj(e)) bad(where + " must be an object.");
-    if (!lenient) for (const k of Object.keys(e)) if (!["fitted", "alternate", "params"].includes(k)) bad(where + " has the unknown field " + k + ".");
-    if (e.fitted != null && typeof e.fitted !== "boolean") bad(where + " fitted must be true or false.");
-    if (e.alternate != null) {
-      const a = e.alternate;
-      if (!obj(a)) bad(where + " alternate must be an object.");
-      if (!lenient) for (const k of Object.keys(a)) if (!["def", "value", "params"].includes(k)) bad(where + " alternate has the unknown field " + k + ".");
-      if (a.def != null && (!str(a.def) || !a.def || a.def.length > LIMIT.key)) bad(where + " alternate def must be a library ID.");
-      if (a.value != null && (!str(a.value) || a.value.length > LIMIT.text)) bad(where + " alternate value must be text.");
-      if (a.params != null) checkParams(a.params, where + " alternate");
-    }
-    if (e.params != null) checkParams(e.params, where);
-  }
-  function validate(list) {
-    if (!Array.isArray(list)) bad("project.variants must be a list.");
-    if (list.length > LIMIT.variants) bad("at most " + LIMIT.variants + " variants are supported.");
-    const ids = new Set(), names = new Set(), lenient = !!list[NEWER];
-    for (const v of list) {
-      if (!obj(v)) bad("each variant must be an object.");
-      if (!str(v.id) || !v.id || v.id.length > LIMIT.key || ids.has(v.id)) bad("each variant needs a unique id.");
-      ids.add(v.id);
-      if (!str(v.name) || !clean(v.name) || v.name.length > LIMIT.name) bad("each variant needs a name of at most " + LIMIT.name + " characters.");
-      const n = clean(v.name).toUpperCase();
-      if (names.has(n)) bad("two variants are called " + v.name + ".");
-      names.add(n);
-      if (v.description != null && (!str(v.description) || v.description.length > LIMIT.description)) bad(v.name + " has an invalid description.");
-      if (v.parts != null) {
-        if (!obj(v.parts)) bad(v.name + " parts must be an object.");
-        const keys = Object.keys(v.parts);
-        if (keys.length > LIMIT.parts) bad(v.name + " lists too many parts.");
-        for (const k of keys) { if (!k || k.length > LIMIT.key) bad(v.name + " has an invalid part key."); checkEntry(v.parts[k], v.name + " part " + k, lenient); }
-      }
-      if (!lenient) for (const k of Object.keys(v)) if (!["id", "name", "description", "parts"].includes(k)) bad(v.name + " has the unknown field " + k + ".");
-    }
-    return list;
-  }
+  const {clean, paramKey, parameterKeys, purchasingField, keyOf, channelSource, channelEntries, isDnp: baseDnp, notFittedParts} = globalThis.Waffle.partParameters;
 
   // ------------------------------------------------------------ lookup & revision tracking
   let variantEpoch = 1;
@@ -137,33 +80,30 @@ globalThis.WaffleVariants = (() => {
     const fp = partsFingerprint(parts);
     return fp !== m.fp ? resetMeta(v, parts, fp) : m;
   }
-  const list = project => Array.isArray(project?.variants) ? project.variants.filter(v => obj(v) && str(v.id)) : [];
-  function find(project, ref) {
-    if (ref == null || ref === "") return null;
-    if (obj(ref)) ref = ref.id;
-    const arr = project?.variants;
-    if (!Array.isArray(arr) || !arr.length) return null;
-    let byName = null;
-    for (let i = 0; i < arr.length; i++) {
-      const v = arr[i];
-      if (!obj(v) || !str(v.id)) continue;
-      if (v.id === ref) return v;
-      if (!byName && sameName(v.name, ref)) byName = v;
-    }
-    return byName;
+  // ------------------------------------------------------------ parts
+  // Saved variant keys have no namespace. Never silently apply one override
+  // to two unrelated parts or partially edit a batch containing such a key.
+  function ambiguous(key) {
+    throw Error("Assembly variants: " + key + " is both a component link and an unlinked part ID.");
   }
-  // The variant an output uses. undefined: the active one; null or "": the base design.
-  function current(project, requested) {
-    if (project?.variantApplied !== undefined) return null; // already resolved by apply()
-    if (requested === undefined) return find(project, project?.activeVariant);
-    if (requested === null || requested === "") return null;
-    const v = find(project, requested);
-    if (!v) throw Error("There is no assembly variant called " + (obj(requested) ? requested.name || requested.id : requested) + ". Variants: " +
-      (list(project).map(x => x.name).join(", ") || "none") + ".");
+  function checkTargets(project, matches, targets) {
+    let ids;
+    for (const doc of project.documents) for (const item of doc.items) {
+      if (item.kind !== "part" || (!targets && item.link)) continue;
+      const key = keyOf(item);
+      if (!matches(key)) continue;
+      targets?.set(key, item);
+      if (!item.link) (ids ??= new Set()).add(key);
+    }
+    if (ids) for (const doc of project.documents) for (const item of doc.items) {
+      if (item.kind === "part" && ids.has(item.link)) ambiguous(item.link);
+    }
+  }
+  function outputVariant(project, requested) {
+    const v = current(project, requested);
+    if (v?.parts) checkTargets(project, key => own(v.parts, key));
     return v;
   }
-
-  // ------------------------------------------------------------ parts
   // Every part instance grouped by key (link or id), in document order.
   function groups(project) {
     const out = new Map();
@@ -172,49 +112,37 @@ globalThis.WaffleVariants = (() => {
       const k = keyOf(item);
       let g = out.get(k);
       if (!g) { g = {key: k, items: []}; out.set(k, g); }
+      else if (!!item.link !== !!g.items[0].item.link) ambiguous(k);
       g.items.push({doc, item});
     }
     return out;
   }
-  const truthy = v => /^(1|y|yes|true|t|x|on)$/i.test(clean(v));
-  const falsy = v => /^(0|n|no|false|f|off|none)$/i.test(clean(v));
-  // Base not-fitted state. WaffleBOM holds the full rules (parameter spellings, comment marks).
-  function baseDnp(item, def) {
-    const B = globalThis.WaffleBOM;
-    if (B?.isDnp) return B.isDnp(item, def);
-    if (item?.dnp === false) return false;
-    if (item?.dnp === true || item?.doNotPopulate === true || item?.populate === false || item?.fitted === false) return true;
-    const PP = globalThis.Waffle?.partParameters;
-    let params;
-    if (PP?.parameters) params = PP.parameters(item, def);
-    else {
-      params = Object.create(null);
-      for (const src of [def?.parameters, item?.parameters]) if (obj(src)) for (const [k, v] of Object.entries(src)) {
-        if (typeof v !== "object") params[clean(k).toUpperCase().replace(/[_\s]+/g, " ")] = clean(v);
-      }
-    }
-    for (const k of ["DNP", "DNI", "DNF", "DO NOT POPULATE", "NOT FITTED", "NO POP"]) if (k in params && (truthy(params[k]) || params[k] === "")) return true;
-    for (const k of ["FITTED", "POPULATE", "STUFF"]) if (k in params && falsy(params[k])) return true;
-    return /^(dnp|dni|dnf)$/i.test(clean(item?.value));
-  }
-  let cachedFieldKeys = null, cachedFieldEntries = [];
   const paramsOf = (...sources) => {
-    const values = new Map(), PP = globalThis.Waffle?.partParameters;
-    const normKey = PP?.paramKey || (k => clean(k).toUpperCase().replace(/[_\s]+/g, " "));
-    const fk = PP?.FIELD_KEYS;
-    if (fk !== cachedFieldKeys) { cachedFieldKeys = fk; cachedFieldEntries = fk ? Object.entries(fk) : []; }
-    for (const s of sources) if (obj(s)) for (const [k, v] of Object.entries(s)) {
-      const normalized = normKey(k);
-      const field = cachedFieldEntries.find(([, re]) => re.test(normalized))?.[0];
-      const key = field ? "field:" + field : "parameter:" + clean(k).toLowerCase();
-      if (v === null) values.delete(key);
-      else if (typeof v !== "object") values.set(key, [k, String(v)]);
+    const values = new Map();
+    // Each layer overrides the previous one. Within a layer use saved key
+    // order, allowing a blank purchasing field to fall through to an alias.
+    for (const source of sources) if (obj(source)) for (const k of parameterKeys(source)) {
+      const value = source[k], name = paramKey(k);
+      if (!name || (value !== null && typeof value === "object")) continue;
+      const field = purchasingField(name), key = field || name, prior = values.get(key);
+      if (prior?.source === source && (!field || prior.name === name || prior.value === null || clean(prior.value))) continue;
+      values.set(key, {source, name, k, value});
     }
-    return Object.fromEntries(values.values());
+    const entries = [];
+    for (const {k, value} of values.values()) if (value !== null) entries.push([k, String(value)]);
+    return Object.fromEntries(entries);
   };
   function entryOf(variant, key) {
     const e = variant?.parts && own(variant.parts, key) ? variant.parts[key] : null;
     return obj(e) ? e : null;
+  }
+  // A repeated sheet's source entry applies unless this instance has its own.
+  function partEntry(variant, item) {
+    if (!variant) return null;
+    const direct = entryOf(variant, keyOf(item));
+    if (direct) return direct;
+    const source = channelSource(item);
+    return source ? entryOf(variant, source) : null;
   }
   function fittedBy(entry, base) {
     if (!entry) return base;
@@ -224,14 +152,15 @@ globalThis.WaffleVariants = (() => {
   }
   // Applied views carry the complete parameters for these placements. A PCB
   // placement still references its physical footprint, even for another fitted part.
+  const overridesParameters = e => e?.params || (e?.fitted !== false && e?.alternate);
   function appliedParameters(project, defs) {
-    const v = project.variantApplied && find(project, project.variantApplied.id);
+    const v = find(project, project.variantApplied);
     if (!v) return null;
     const {parameters, fallbackParameters} = globalThis.Waffle.partParameters;
-    return (item, def, fallback) => {
-      const e = entryOf(v, keyOf(item)), alt = e?.fitted === false ? null : e?.alternate;
-      if (!alt && !e?.params) return fallbackParameters(parameters(item, def), fallback);
-      if (!fallback || (alt?.def && defs.has(alt.def))) return parameters(item);
+    return (item, def, fallback, existing) => {
+      const e = partEntry(v, item), alt = e?.fitted === false ? null : e?.alternate;
+      if (!overridesParameters(e)) return fallbackParameters(existing || parameters(item, def), fallback);
+      if (!fallback || (alt?.def && defs.has(alt.def))) return existing || parameters(item);
       // A parameter-only edit still inherits fields from its linked schematic.
       // Replay explicit removals after the merge so a cleared field stays clear.
       return parameters({parameters: paramsOf(fallback, item.parameters, alt?.params, e?.params)});
@@ -239,11 +168,11 @@ globalThis.WaffleVariants = (() => {
   }
 
   function appliedDescription(project, defs) {
-    const v = project?.variantApplied && find(project, project.variantApplied.id);
+    const v = find(project, project?.variantApplied);
     if (!v) return null;
-    const {parameters, clean} = globalThis.Waffle.partParameters;
+    const {parameters} = globalThis.Waffle.partParameters;
     return (item, params) => {
-      const e = entryOf(v, keyOf(item));
+      const e = partEntry(v, item);
       const alternate = e?.fitted !== false && e?.alternate?.def && defs.get(e.alternate.def);
       if (!alternate) return undefined;
       return (params ?? parameters(item)).DESCRIPTION || clean(alternate.description);
@@ -259,44 +188,62 @@ globalThis.WaffleVariants = (() => {
     let value = item.value;
     if (switched && alt.value == null) value = String(ad.value ?? ad.name ?? item.value ?? "");
     if (alt?.value != null) value = alt.value;
-    return {ad, switched, defId: switched ? ad.id : item.def, value, params};
+    // Parameter-only edits can mark or clear DNP. The merged parameters already
+    // include library defaults, so reading the definition again would undo removals.
+    const dnp = entry?.params && entry.fitted == null && !alt ? baseDnp({...item, parameters: params}) : undefined;
+    return {ad, switched, defId: switched ? ad.id : item.def, value, params, dnp};
   }
   function resolve(project, variant) {
     const v = current(project, variant), defs = new Map((project.library || []).map(d => [d.id, d])), out = {};
+    const dnp = notFittedParts(project, defs), applied = find(project, project.variantApplied);
+    let include;
     for (const g of groups(project).values()) {
       const first = g.items.find(x => x.doc.kind === "schematic") || g.items[0], item = first.item, def = defs.get(item.def);
-      const baseFitted = !g.items.some(x => baseDnp(x.item, defs.get(x.item.def)));
-      const e = entryOf(v, g.key), fitted = fittedBy(e, baseFitted);
-      const alt = fitted && e?.alternate ? e.alternate : null;
-      const ov = overrideState(project, defs, item, def, e, alt);
+      const baseFitted = !dnp(item);
+      const e = partEntry(v, item), alt = e?.fitted !== false && e?.alternate;
+      const ov = applied && overridesParameters(partEntry(applied, item))
+        ? {defId: item.def, value: item.value, params: item.parameters}
+        : overrideState(project, defs, item, def, e, alt);
+      const fitted = ov.dnp === undefined ? fittedBy(e, baseFitted) :
+        (include ??= includer(project, variant, defs))(item);
       out[g.key] = {key: g.key, ref: String(item.ref ?? ""), fitted, baseFitted, def: ov.defId, value: String(ov.value ?? ""), params: ov.params,
         alternate: !!alt, overridden: !!e, items: g.items.map(x => ({docId: x.doc.id, id: x.item.id, kind: x.doc.kind}))};
     }
     return out;
   }
+  // A channel-specific entry is applied to the original schematic part,
+  // before any source-wide alternate. Project copies never acquire extra saved fields.
   function apply(project, variant) {
-    const v = current(project, variant), defs = new Map((project.library || []).map(d => [d.id, d]));
-    const copy = {...project, documents: (project.documents || []).map(d => ({...d, items: d.items.map(i => i.kind === "part" ? {...i, ...(obj(i.parameters) ? {parameters: {...i.parameters}} : {})} : i)}))};
-    delete copy.activeVariant;
-    copy.variantApplied = v ? {id: v.id, name: v.name} : null;
-    if (!v) return copy;
-    for (const doc of copy.documents) for (const item of doc.items) {
-      if (item.kind !== "part") continue;
-      const e = entryOf(v, keyOf(item));
-      if (!e) continue;
-      const explicit = e.fitted === false || !!e.alternate || typeof e.fitted === "boolean";
-      const fitted = fittedBy(e, true);
-      if (explicit) item.dnp = !fitted;
-      const alt = fitted ? e.alternate : null;
-      if (alt || e.params) {
+    const v = outputVariant(project, variant), defs = new Map((project.library || []).map(d => [d.id, d]));
+    const instances = channelEntries(project, v);
+    const variantApplied = v ? {id: v.id, name: v.name} : null;
+    function placement(item, doc, e = partEntry(v, item)) {
+      const copy = {...item};
+      const fitted = fittedBy(e), alt = fitted ? e.alternate : null;
+      if (fitted !== undefined) copy.dnp = !fitted;
+      if (alt || e?.params) {
         const ov = overrideState(project, defs, item, null, e, alt);
-        item.parameters = ov.params;
-        // Variants never change copper: board footprints keep their library part (and pads);
-        // the schematic part takes the alternate's symbol.
-        if (ov.switched && doc.kind !== "pcb" && ov.ad.symbol) item.def = ov.ad.id;
-        if (ov.switched && alt.value == null || alt?.value != null) item.value = ov.value;
-      }
+        copy.parameters = ov.params;
+        if (ov.dnp !== undefined) copy.dnp = ov.dnp;
+        // Board footprints keep their copper. Only the schematic takes the alternate symbol.
+        if (ov.switched && doc.kind !== "pcb" && ov.ad.symbol) copy.def = ov.ad.id;
+        if (ov.switched || alt?.value != null) copy.value = ov.value;
+      } else if (obj(item.parameters)) copy.parameters = {...item.parameters};
+      return copy;
     }
+    function copyPart(item, d) {
+      if (item.kind !== "part") return item;
+      const placed = placement(item, d);
+      if (d.kind === "schematic" && instances.has(item.link)) {
+        const gates = Object.create(null);
+        for (const [link, entry] of instances.get(item.link)) gates[link] = placement(item, d, entry);
+        (variantApplied.channels ??= Object.create(null))[item.id] = gates;
+      }
+      return placed;
+    }
+    const copy = {...project, documents: project.documents.map(d => ({...d, items: d.items.map(item => copyPart(item, d))}))};
+    delete copy.activeVariant;
+    copy.variantApplied = variantApplied;
     return copy;
   }
   function forOutput(project, variant) {
@@ -305,14 +252,20 @@ globalThis.WaffleVariants = (() => {
     if (!v && project.activeVariant == null) return project;
     return apply(project, v ? v.id : null);
   }
-  function includer(project, variant) {
-    const r = resolve(project, variant);
-    return item => r[keyOf(item)]?.fitted !== false;
+  function includer(project, variant, defs = new Map((project.library || []).map(d => [d.id, d]))) {
+    const v = outputVariant(project, variant);
+    // Merge parameter edits only when no explicit fitted state or alternate wins.
+    const excluded = notFittedParts(project, defs, v ? (item, e = partEntry(v, item)) => {
+      const fitted = fittedBy(e);
+      if (fitted !== undefined) return !fitted;
+      if (e?.params) return overrideState(project, defs, item, null, e, null).dnp;
+    } : null, v || undefined);
+    return item => !excluded(item);
   }
   function activeOrApplied(project, variant) {
     if (!project) return null;
     if (project.variantApplied !== undefined) {
-      return project.variantApplied ? find(project, project.variantApplied.id) : null;
+      return find(project, project.variantApplied);
     }
     return current(project, variant);
   }
@@ -334,7 +287,7 @@ globalThis.WaffleVariants = (() => {
     if (!item || item.kind !== "part" || !project || project.variantApplied !== undefined) return {item, def: fallbackDef};
     const v = current(project, variant);
     if (!v) return {item, def: fallbackDef};
-    const e = entryOf(v, keyOf(item)), alt = e && fittedBy(e, true) ? e.alternate : null;
+    const e = partEntry(v, item), alt = e && fittedBy(e, true) ? e.alternate : null;
     if (!e || (!alt && !e.params)) return {item, def: fallbackDef};
     const baseDef = fallbackDef !== undefined ? fallbackDef : lookupDef(project, defs, item.def);
     const isPcb = doc?.kind === "pcb", m = metaForVariant(v), cacheMap = isPcb ? m.pairsPcb : m.pairsSch;
@@ -367,7 +320,7 @@ globalThis.WaffleVariants = (() => {
     if (!item || item.kind !== "part" || !project) return null;
     const v = activeOrApplied(project, variant);
     if (!v) return null;
-    const e = entryOf(v, keyOf(item));
+    const e = partEntry(v, item);
     if (!e || e.fitted === false || !e.alternate?.def) return null;
     const ad = lookupDef(project, defs, e.alternate.def);
     return ad && ad.id !== item.def ? ad : null;
@@ -379,7 +332,7 @@ globalThis.WaffleVariants = (() => {
     const parts = [];
     for (const i of doc?.items || []) {
       if (i.kind !== "part") continue;
-      const k = keyOf(i), e = entryOf(v, k);
+      const k = keyOf(i), e = partEntry(v, i);
       if (!e || e.fitted === false) continue;
       if (e.alternate?.def || e.alternate?.value != null || e.alternate?.params || e.params) {
         parts.push(k + "=" + (e.alternate?.def || "") + "|" + (e.alternate?.value ?? "") + "|" +
@@ -409,26 +362,42 @@ globalThis.WaffleVariants = (() => {
   const natural = (a, b) => String(a).localeCompare(String(b), "en", {numeric: true, sensitivity: "base"});
 
   // ------------------------------------------------------------ physical parts (manager rows)
-  // One row per designator: the keys of its schematic units and board footprint.
+  // groups() already joins gates and footprints. A designator can repeat on another board.
   function rows(project) {
     const defs = new Map((project.library || []).map(d => [d.id, d])), byRef = new Map(), out = [];
+    const boards = project.documents.filter(d => d.kind === "pcb");
+    const scope = boards.length === 1 && Waffle.boardScope(project, boards[0]);
+    const sheets = scope && scope !== "*" && globalThis.WaffleHierarchy && Waffle.scopeSheets(project, scope, boards[0]);
     for (const g of groups(project).values()) {
-      const placed = g.items.find(x => x.doc.kind === "pcb")?.item, onBoard = !!placed;
+      const board = g.items.find(x => x.doc.kind === "pcb");
       const first = g.items.find(x => x.doc.kind === "schematic") || g.items[0], item = first.item, def = defs.get(item.def);
       const ref = clean(item.ref);
       if (/^#/.test(ref) || def?.power === true || def?.virtual === true || item.virtual === true || item.excludeFromBOM === true || def?.excludeFromBOM === true) continue;
       const pins = def?.symbol?.pins || [];
-      const footprint = clean(onBoard ? Waffle.placedFootprint(defs, placed)?.name : def?.footprintName || Waffle.resolveFootprint(def, item)?.name || item.parameters?.Footprint);
-      if (!onBoard && !footprint) continue; // power ports, graphics and symbol-only parts
-      if (!onBoard && pins.length && pins.every(p => p.electrical === 7)) continue;
-      const id = ref && !ref.includes("?") ? ref.toUpperCase() : "#" + g.key;
-      let row = byRef.get(id);
-      if (!row) {
-        row = {id, ref: ref || "?", keys: [], comment: clean(item.value), footprint, def: item.def, prefix: def?.prefix || ref.replace(/\d.*$/, "")};
-        byRef.set(id, row); out.push(row);
+      const footprint = clean(board ? Waffle.placedFootprint(defs, board.item)?.name : def?.footprintName || Waffle.resolveFootprint(def, item)?.name || item.parameters?.Footprint);
+      if (!board && !footprint) continue; // power ports, graphics and symbol-only parts
+      if (!board && pins.length && pins.every(p => p.electrical === 7)) continue;
+      const row = {id: g.key, keys: [g.key], ref: ref || "?", label: ref || "?", comment: clean(item.value),
+        footprint, def: item.def, prefix: def?.prefix || ref.replace(/\d.*$/, "")};
+      const key = row.ref.toUpperCase();
+      if (!byRef.has(key)) byRef.set(key, []);
+      byRef.get(key).push({row, doc: (board || first).doc, item});
+    }
+    for (const [ref, matches] of byRef) {
+      // Legacy single-board projects can have an unlinked symbol and footprint.
+      // Only an unambiguous pair can share a row by designator.
+      const [a, b] = matches;
+      if (matches.length === 2 && !ref.includes("?") &&
+          !a.item.link && !b.item.link && a.doc.kind !== b.doc.kind &&
+          (scope === "*" || sheets && sheets.has(a.doc.kind === "pcb" ? b.doc.id : a.doc.id))) {
+        a.row.keys.push(b.row.id);
+        out.push(a.row);
+        continue;
       }
-      row.keys.push(g.key);
-      if (!row.footprint) row.footprint = footprint;
+      for (const {row, doc} of matches) {
+        if (matches.length > 1) row.label += " · " + doc.name;
+        out.push(row);
+      }
     }
     return out.sort((a, b) => natural(a.ref, b.ref));
   }
@@ -489,15 +458,16 @@ globalThis.WaffleVariants = (() => {
   // variant null edits the base design (fitted only: the parts' DNP flag).
   // touched (optional): a list that receives what the call changed, as the undo journal's hints.
   function setParts(project, variant, keys, change, touched) {
-    keys = [...new Set(keys)];
+    const targets = new Map();
+    for (const key of keys) targets.set(key, null);
+    checkTargets(project, k => targets.has(k), targets);
     if (variant == null || variant === "") {
       if (typeof change.fitted !== "boolean" && !change.reset) throw Error("The base design only has fitted and not fitted.");
-      const want = new Set(keys);
       let n = 0;
       for (const doc of project.documents) {
         const items = [];
         for (const item of doc.items) {
-          if (item.kind !== "part" || !want.has(keyOf(item))) continue;
+          if (item.kind !== "part" || !targets.has(keyOf(item))) continue;
           if (change.reset) delete item.dnp; else item.dnp = !change.fitted;
           items.push(item); n++;
         }
@@ -508,15 +478,8 @@ globalThis.WaffleVariants = (() => {
     touched?.push(FIELDS);
     const v = find(project, variant) || fail(variant);
     if (!obj(v.parts)) v.parts = {};
-    let base = null;
-    const baseFitted = k => {
-      if (!base) {
-        const defs = new Map((project.library || []).map(d => [d.id, d]));
-        base = new Map([...groups(project).values()].map(g => [g.key, !g.items.some(x => baseDnp(x.item, defs.get(x.item.def)))]));
-      }
-      return base.get(k) !== false;
-    };
-    for (const k of keys) {
+    let dnp;
+    for (const [k, item] of targets) {
       const e = {...(entryOf(v, k) || {})};
       if (change.reset) { delete v.parts[k]; continue; }
       if (own(change, "fitted")) {
@@ -538,15 +501,16 @@ globalThis.WaffleVariants = (() => {
       if (own(change, "params")) {
         if (change.params && Object.keys(change.params).length) e.params = {...change.params}; else delete e.params;
       }
-      if (e.fitted === true && !e.alternate) {
-        // fitted:true only matters where the base design says not fitted.
-        if (baseFitted(k)) delete e.fitted;
+      if (e.fitted === true && !e.alternate && !e.params) {
+        // An explicit fit can override either base DNP or a repeated sheet's variant.
+        dnp ??= notFittedParts(project);
+        if (!item || (!channelSource(item) && !dnp(item))) delete e.fitted;
       }
       if (Object.keys(e).length) v.parts[k] = e; else delete v.parts[k];
     }
     checkEntryList(v, !!(project.atriumCompat?.newer || project.atriumCompat?.readOnly));
     bumpVariant(v);
-    return keys.length;
+    return targets.size;
   }
   function checkEntryList(v, lenient) { for (const [k, e] of Object.entries(v.parts || {})) checkEntry(e, v.name + " part " + k, lenient); }
   // "Name = value" lines; "-Name" removes a parameter.
@@ -567,10 +531,11 @@ globalThis.WaffleVariants = (() => {
   // ------------------------------------------------------------ canvas overlay
   // Not-fitted parts of one document as world boxes, drawn faded with a hairline cross.
   function notFittedBoxes(project, doc, variant, filter) {
-    const r = resolve(project, variant), A = globalThis.Waffle, defs = new Map((project.library || []).map(d => [d.id, d])), out = [];
+    const A = globalThis.Waffle, defs = new Map((project.library || []).map(d => [d.id, d])), out = [];
+    const include = includer(project, variant, defs);
     if (!A) return out;
     for (const item of doc.items || []) {
-      if (item.kind !== "part" || r[keyOf(item)]?.fitted !== false) continue;
+      if (item.kind !== "part" || include(item)) continue;
       if (filter && !filter(item)) continue;
       let b = null;
       try { b = A.bounds(A.itemPoints(item, defs.get(item.def), doc.kind)); } catch { b = null; }
@@ -623,8 +588,8 @@ globalThis.WaffleVariants = (() => {
     return {live, edit, info: m => (ctx?.info || host?.info)?.(m)};
   }
   function activate(c, id) {
-    (globalThis.WaffleRevisions?.allow || (f => f()))(() => c.edit(() => setActive(c.live(), id))); // viewing a variant is not a design edit
-    const v = find(c.live(), id);
+    WaffleRevisionRecord.allow(() => c.edit(() => setActive(c.live(), id)), c.live()); // viewing a variant is not a design edit
+    const v = current(c.live());
     c.info("Active variant: " + (v ? v.name : "base design (no variations)"));
     syncSwitcher(true);
     host?.invalidate?.();
@@ -637,7 +602,9 @@ globalThis.WaffleVariants = (() => {
   async function open(ctx) {
     if (!hasDOM()) throw Error("The variant manager needs a window.");
     document.querySelector("dialog.variants-dialog[open]")?.close();
-    const K = await WaffleLazy.need("WaffleUIKit"), c = contextFrom(ctx);
+    const K = await WaffleLazy.need("WaffleUIKit");
+    if (ctx?.isCurrent?.() === false) return;
+    const c = contextFrom(ctx);
     const state = {
       tab: "assembly",
       selectedId: list(c.live())[0]?.id ?? null, // null = Base design
@@ -655,8 +622,8 @@ globalThis.WaffleVariants = (() => {
 
     // Assembly: the side list under its heading, and the selected variant's detail.
     // The side list chooses the variant the detail shows: a listbox of rows that cut a long name with an ellipsis (its
-    // whole text is the row's tooltip), one tab stop; its arrow keys choose, below.
-    const sideList = K.list([], {label: "Assembly variants"});
+    // whole text is the row's tooltip), one tab stop; its arrow keys choose.
+    const sideList = K.list([], {label: "Assembly variants", followFocus: true});
     sideList.classList.add("ui-manager-side-list");
     const plus = K.iconButton("plus", "New variant", {size: "sm", run: () => addVariant()});
     const side = el("div", null, "ui-manager-side");
@@ -685,7 +652,7 @@ globalThis.WaffleVariants = (() => {
     // A variant's commands, in its row's context menu and the detail's Actions menu. The base design can only be made
     // active, so its row has a menu only while another variant is active.
     function menuOf(id) {
-      const p = c.live(), v = find(p, id), isAct = (p.activeVariant || null) === id;
+      const p = c.live(), v = find(p, id), isAct = (current(p)?.id ?? null) === id;
       const makeActive = {label: "Make active", enabled: !isAct, run: () => { activate(c, id); paint_(); }};
       return v ? [makeActive,
         {label: "Duplicate", run: () => run(pr => { const copy = duplicate(pr, v.id); state.selectedId = copy.id; state.selRows.clear(); return "Duplicated as " + copy.name + "."; })},
@@ -751,7 +718,7 @@ globalThis.WaffleVariants = (() => {
     }
     function run(fn, after) {
       message = "";
-      if (globalThis.WaffleRevisions?.locked?.(c.live())) { say(WaffleRevisions.message(c.live())); return false; }
+      if (WaffleRevisionRecord.locked(c.live())) { say(WaffleRevisionRecord.message(c.live())); return false; }
       let msg = "";
       const touched = [];
       try { c.edit(() => { msg = fn(c.live(), touched) || ""; }, () => touched.length ? touched : [FIELDS]); } catch (e) { say(e.message || String(e)); return false; }
@@ -915,7 +882,7 @@ globalThis.WaffleVariants = (() => {
     }
     function paint_(skipRebuild = false) {
       if (!skipRebuild || !model.rows.length) rebuild();
-      const p = c.live(), active = find(p, p.activeVariant);
+      const p = c.live(), active = current(p);
       const count = d?.querySelector(".ui-tabs .ui-count");
       if (count) count.textContent = String(1 + model.variants.length);
       if (state.tab === "compare") { paintCompare(); return; }
@@ -947,7 +914,7 @@ globalThis.WaffleVariants = (() => {
       const qf = rawQ ? globalThis.WaffleQueryFilter?.compile?.(rawQ, p, null, {domain: "parts"}) : null;
       const useQuery = !!(qf && (qf.mode === "query" || qf.mode === "error"));
       model.shown = model.rows.filter(r => {
-        if (rawQ && (useQuery ? !qf.matchesPart(r.ref) : (!r.ref.toLowerCase().includes(q) && !r.comment.toLowerCase().includes(q) && !r.footprint.toLowerCase().includes(q)))) return false;
+        if (rawQ && (useQuery ? !qf.matchesPart(r.ref) : (!r.label.toLowerCase().includes(q) && !r.comment.toLowerCase().includes(q) && !r.footprint.toLowerCase().includes(q)))) return false;
         if (curVar && state.modOnly && !res[r.keys[0]]?.overridden) return false;
         return true;
       });
@@ -964,6 +931,7 @@ globalThis.WaffleVariants = (() => {
         return;
       }
       const tbl = el("table", null, "ui-table vr-table"); tbl.dataset.flush = "";
+      WaffleUI.labelBy(detailTitle, tbl);
       const thead = el("thead"), htr = el("tr"), thCb = el("th");
       thCb.style.width = "36px";
       thCb.append(checkbox("Select all components", false, e => {
@@ -978,7 +946,7 @@ globalThis.WaffleVariants = (() => {
       model.shown.forEach((row, idx) => {
         const rState = res[row.keys[0]];
         const tr = el("tr"); tr.dataset.id = row.id;
-        const cbTd = el("td"), cb = checkbox("Select " + row.ref, false, () => {
+        const cbTd = el("td"), cb = checkbox("Select " + row.label, false, () => {
           if (cb.checked) state.selRows.add(row.id); else state.selRows.delete(row.id);
           state.anchorRow = idx;
           paintSelection();
@@ -1003,7 +971,7 @@ globalThis.WaffleVariants = (() => {
           bulk({fitted: rState?.fitted === false}, rState?.fitted === false ? "fitted" : "not fitted");
         };
         const stTd = el("td"); stTd.append(stateNode(rState, curVar, row.keys[0]));
-        tr.append(cbTd, el("td", row.ref), el("td", row.comment || "—"), el("td", row.footprint || "—"), stTd);
+        tr.append(cbTd, el("td", row.label), el("td", row.comment || "—"), el("td", row.footprint || "—"), stTd);
         tbody.append(tr);
       });
       tbl.append(tbody); tableWrap.replaceChildren(tbl);
@@ -1050,7 +1018,7 @@ globalThis.WaffleVariants = (() => {
         if (row.keys.some(k => diffSet.has(k))) tr.dataset.diff = "true";
         const tdA = el("td"); tdA.append(stateNode(resA[row.keys[0]], vA, row.keys[0]));
         const tdB = el("td"); tdB.append(stateNode(resB[row.keys[0]], vB, row.keys[0]));
-        tr.append(el("td", row.ref), el("td", row.comment || "—"), tdA, tdB);
+        tr.append(el("td", row.label), el("td", row.comment || "—"), tdA, tdB);
         tbody.append(tr);
       }
       tbl.append(tbody);
@@ -1097,17 +1065,6 @@ globalThis.WaffleVariants = (() => {
       else if (k === "p") { e.preventDefault(); showPanel("params"); }
       else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); bulk({reset: true}, "reset to base design"); }
     });
-    // The side list's keys, as on main: ↑/↓, Home and End choose the variant (the library's listbox only moves the focus;
-    // a key handled here is not handled there).
-    sideList.addEventListener("keydown", e => {
-      if (state.naming || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !e.target.matches?.("[role=option]")) return;
-      const ids = [null, ...model.variants.map(v => v.id)], at = ids.indexOf(state.selectedId);
-      const to = {ArrowDown: Math.min(ids.length - 1, at + 1), ArrowUp: Math.max(0, at - 1), Home: 0, End: ids.length - 1}[e.key];
-      if (to == null) return;
-      e.preventDefault();
-      state.selectedId = ids[to]; if (state.selectedId === null) state.modOnly = false;
-      state.selRows.clear(); message = ""; paint_(); focusChosen();
-    });
     // Escape with a form open in the detail closes that form, not the dialog.
     d.addEventListener("cancel", e => { if (state.panel) { e.preventDefault(); panel.hidden = true; panel.replaceChildren(); state.panel = null; } });
     paint_();
@@ -1127,11 +1084,14 @@ globalThis.WaffleVariants = (() => {
     s.replaceChildren(new Option("Base design", ""), ...vs.map(v => new Option(v.name, v.id)));
     const sep = new Option("──────────", "@sep"); sep.disabled = true;
     s.append(sep, new Option("Manage variants…", "@manage"));
-    const active = find(p, p?.activeVariant);
+    const active = current(p);
     s.value = active ? active.id : "";
     switcher.root.classList.toggle("has-variant", !!active);
     switcher.root.title = active ? "Active assembly variant: " + active.name + (active.description ? " — " + active.description : "") + ". Not-fitted parts are crossed out; outputs use this variant." :
       "Assembly variant: the base design. Choose a variant to see and output it.";
+  }
+  function manage() {
+    return open(WaffleProjectSession.command(host)).catch(e => host.info?.(e.message));
   }
   function installSwitcher() {
     const bar = document.querySelector("footer.statusbar");
@@ -1147,7 +1107,7 @@ globalThis.WaffleVariants = (() => {
     switcher = {root, select};
     select.onchange = () => {
       const v = select.value;
-      if (v === "@manage") { syncSwitcher(true); open({}); return; }
+      if (v === "@manage") { syncSwitcher(true); return manage(); }
       if (v === "@sep") return;
       activate(contextFrom({}), v || null);
     };
@@ -1172,7 +1132,7 @@ globalThis.WaffleVariants = (() => {
   }
   function install(h) {
     host = h;
-    h.registerAction?.("variants", () => open({}).catch(e => h.info?.(e.message)));
+    h.registerAction?.("variants", manage);
     globalThis.WaffleNavCommon?.menuItem?.("project", "variants", "Variants…", {after: "compare"});
     if (hasDOM()) installSwitcher();
     h.on?.("change", () => syncSwitcher(false));
@@ -1195,6 +1155,6 @@ globalThis.WaffleVariants = (() => {
   globalThis.WaffleNavCommon?.ready?.(install);
 
   return Object.freeze({validate, list, find, current, resolve, apply, forOutput, appliedParameters, appliedDescription, includer,
-    signature, displayPair, displayItem, displayDef, modelDef, modelSignature, compare, rows, keyOf, baseDnp,
+    signature, displayPair, displayItem, displayDef, modelDef, modelSignature, compare, rows, keyOf, partEntry, baseDnp,
     create, duplicate, rename, remove, setActive, setParts, parseParams, formatParams, notFittedBoxes, paint, open, LIMIT});
 })();

@@ -27,25 +27,37 @@ function shelf() {
     },
   };
 }
+async function captureRestore(host,session) {
+  const previous=globalThis.WaffleFolderProject;
+  let restore;
+  globalThis.WaffleFolderProject={async open(_folder,opts){restore=opts.restoreDraft;throw Error("Captured draft callback");}};
+  try {
+    await assert.rejects(WaffleFolderProjectUI.open({host:{}},{session,host:()=>host}),/Captured draft callback/);
+    return restore;
+  } finally {globalThis.WaffleFolderProject=previous;}
+}
 async function restoreLayoutBlocks() {
-  for (const m of ["i18n","model","source-file","format-2-codec","format-2-units","format-2-values","format-2-model","leave-project","folder-project-ui"])
+  for (const m of ["i18n","model","project-session","source-file","format-2-codec","format-2-units","format-2-values","format-2-model","leave-project","folder-project-ui"])
     require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-  const A=Waffle, saved=A.project("Draft layout"), previous=globalThis.WaffleFolderProject;
+  const A=Waffle, saved=A.project("Draft layout");
   const block=(name)=>({id:A.id(),format:"atrium-block",version:1,name,size:[3,2],library:[],items:[
     {id:"track",kind:"track",points:[[.5,1],[2.5,1]],width:.2,layer:"Top",net:"SIG"}]});
   const a=block("Saved block"), b=block("Saved owner");
   saved.layoutBlocks=[a,b];
   const bare=A.clone(saved), session={project:saved};
-  let restore, replaced;
-  globalThis.WaffleFolderProject={async open(_folder,opts){restore=opts.restoreDraft;throw Error("Captured draft callback");}};
-  const host={edit:fn=>fn(),replaceProject:async copy=>{replaced=copy;return true;},markUnsaved(){}};
-  try {
-    await assert.rejects(WaffleFolderProjectUI.open({host:{}},{session:()=>session,host:()=>host}),/Captured draft callback/);
-  } finally {globalThis.WaffleFolderProject=previous;}
+  let replaced;
+  const host={project:()=>saved,edit:fn=>fn(),replaceProject:async copy=>{replaced=copy;return true;},
+    markUnsaved(){assert.fail("the original project is active again");}};
+  const restore=await captureRestore(host,()=>session);
   const {documents,library,blobs,...settings}=saved;
   const bundle={header:{settings:{value:{...settings,notes:"From draft",layoutBlocks:[{...a,name:"Edited block"},b]}}},
     rows:[{id:b.id,kind:"block",owner:{...b,name:"Edited owner"}}],originals:[]};
   const names=value=>value.layoutBlocks.map(row=>row.name);
+  const edit=host.edit;
+  host.edit=()=>false;
+  assert.equal(await restore({separate:false,session,bundle}),false,"a refused recovery is not a successful edit");
+  assert.deepEqual(saved,bare);
+  host.edit=edit;
   assert.equal(await restore({separate:false,session,bundle}),true);
   assert.equal(saved.notes,"From draft");
   assert.deepEqual(names(saved),["Edited block","Edited owner"]);
@@ -64,7 +76,7 @@ async function restoreLayoutBlocks() {
 async function recoverRevisions() {
   for (const m of ["i18n","model","source-file","sexpr","zip","format-2-models","zipjs-deflate","revisions","format-2-codec","format-2-units","format-2-values","format-2-model","leave-project","folder-project-ui"])
     require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-  const A=Waffle, RV=WaffleRevisions, previous=globalThis.WaffleFolderProject;
+  const A=Waffle, RV=WaffleRevisions;
   // Saved: Rev A released. The draft: Rev A obsolete, Rev B released, its chunks partly in the draft.
   const saved=A.project("Draft revisions"); saved.id="p1";
   RV.start(saved,{letter:"A",date:"2026-12-01"}); RV.freeze(saved,{date:"2026-12-01",time:1});
@@ -79,18 +91,195 @@ async function recoverRevisions() {
     if (lost) for (const h of Object.keys(chunks).slice(0,1)) delete chunks[h];
     const bundle={header:{settings:{value:{...settings,revisionStore:chunks}}},rows:[],originals:[]};
     const project=A.clone(saved), session={project,savedRevisions:()=>A.clone(savedRevisions),revisionStore:async()=>project.revisionStore};
-    let restore; const notes=[];
-    globalThis.WaffleFolderProject={async open(_folder,opts){restore=opts.restoreDraft;throw Error("Captured draft callback");}};
-    const host={edit:fn=>fn(),info:m=>notes.push(m),replaceProject:async()=>true,markUnsaved(){}};
-    try { await assert.rejects(WaffleFolderProjectUI.open({host:{}},{session:()=>session,host:()=>host}),/Captured draft callback/); }
-    finally {globalThis.WaffleFolderProject=previous;}
+    const notes=[];
+    let revision=0;
+    const host={project:()=>project,revision:()=>revision,edit:fn=>fn(),info:m=>notes.push(m),replaceProject:async()=>true,markUnsaved(){}};
+    const restore=await captureRestore(host,()=>session);
+    assert.equal(await restore({separate:false,session,bundle}),false,"released projects refuse in-place recovery");
+    assert.deepEqual(project,saved);
+    RV.newFrom(project,null);
+    const pending=restore({separate:false,session,bundle});
+    revision++;
+    assert.equal(await pending,false,"an edit during revision loading stops recovery");
+    assert.deepEqual(project.revisions,savedRevisions);
     assert.equal(await restore({separate:false,session,bundle}),true,why);
     assert.deepEqual(project.revisions.map(r=>r.letter+" "+r.status),lost?["A obsolete"]:["A obsolete","B released"],why);
     assert.equal(RV.canon({...project.revisions[0],status:"released"}),RV.canon(savedRevisions[0]),why+": Rev A is the saved one, only its status changed");
     assert.deepEqual(notes,lost?["Recovered without Rev B: its frozen copy is no longer in the folder or the draft. The other changes are recovered."]:[],why);
     RV.packPlan(project,[]); // the recovered project saves
     WaffleFormat2Model.fromEditor(project);
+    if (lost) {
+      // The folder has no revisions, and the separate copy's draft names one whose chunks are missing.
+      const copy={project:A.project("Copy"),binary:new Map()}, lazy=globalThis.WaffleLazy, store=WaffleRevisionStore;
+      notes.length=0;
+      delete globalThis.WaffleRevisionStore;
+      delete globalThis.WaffleRevisions;
+      globalThis.WaffleLazy={async need(name){
+        assert.equal(name,"WaffleRevisionStore");
+        return globalThis.WaffleRevisionStore=store;
+      }};
+      try {
+        const draft={...bundle,header:{settings:{value:{...settings,revisions:[settings.revisions[1]],revisionStore:{}}}}};
+        await restore({separate:true,session,bundle:draft,copy});
+        assert.deepEqual(copy.project.revisions,[]);
+        assert.match(notes.at(-1),/Recovered without Rev B/);
+      } finally {
+        globalThis.WaffleLazy=lazy;
+        globalThis.WaffleRevisionStore=store;
+        globalThis.WaffleRevisions=RV;
+      }
+    }
   }
+}
+// A document can have identical saved bytes before and after release. Only the
+// original working draft may accept its private edit in place.
+async function recoverReleasedDraft(letter,expected,issued) {
+  for (const m of ["format-2-closure","import-sidecars","project-archive","browser-project","folder-project-engine","folder-project"])
+    require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+  const design=Waffle.project("Private edit"), store=shelf(), RV=WaffleRevisionStore;
+  RV.start(design,{letter,notes:"Initial notes"});
+  const board=design.documents.find(d=>d.kind==="pcb");
+  let active,recovered;
+  const host={project:()=>active.project,edit:()=>assert.fail("stale edit"),replaceProject:async p=>{recovered=p;return true;}};
+  const restoreDraft=await captureRestore(host,()=>active);
+  function files(project,previous) {
+    const model=WaffleFormat2Model.fromEditor(project,{manifestPath:"Board.waffle",entryDocument:board.id});
+    const source=new Map(previous);
+    for (const row of model.files) if (row.path===model.manifestPath || !source.has(row.path))
+      source.set(row.path,WaffleFormat2.serialize(row.file));
+    for (const asset of model.assets) source.set(asset.path,asset.bytes);
+    return source;
+  }
+  async function open(source) {
+    const folder=WaffleBrowserProject.create("Board.waffle",source);
+    const engine=WaffleFolderProjectEngine.create();
+    return WaffleFolderProject.open({...folder,draftScope:"same folder",temporary:false},{host:folder.host,draftStore:store,restoreDraft,
+      workerFactory:()=>({run:(op,args,read,readBatch)=>engine.run({op,...args,read,readBatch}),close(){}})});
+  }
+  const source=files(design),writer=await open(source),reader=await open(source);
+  const item={id:"private",kind:"track",points:[[0,0],[5,0]],width:.2,layer:"Top",net:"N"};
+  writer.project.documents.find(d=>d.id===board.id).items.push(item);
+  writer.record([{id:board.id,kind:"pcb",put:[item]}]);
+  // The folder issued D after the private window opened, then relabelled back to A.
+  if (issued) {
+    RV.relabel(design,"working",issued);
+    RV.relabel(design,"working",letter);
+  }
+  RV.freeze(design);
+  const released=await open(files(design,source));
+  try {
+    for (const settings of [false,true]) {
+      if (settings) {
+        RV.setNotes(writer.project,"Private notes");
+        writer.record([{id:design.id,kind:"project",settings:WaffleFolderProject.projectSettings(writer.project)}]);
+      }
+      await writer.flushDrafts({required:true});
+      active=reader;
+      const [offer]=await reader.listDrafts();
+      assert.equal(offer.state,"matches");
+      const id=reader.project.revision.id;
+      assert.equal(released.project.revision.id,id);
+      reader.project.revision.id="another-id";
+      await assert.rejects(reader.resolveDraft(offer,"restore"),/separately/);
+      reader.project.revision.id=id;
+      active=released;
+      assert.equal((await released.listDrafts())[0].state,"changed");
+      await assert.rejects(released.resolveDraft(offer,"restore"),/separately/);
+      assert.equal(released.dirty,false);
+      await released.resolveDraft(offer,"separate");
+      Waffle.validate(recovered);
+      assert.equal(recovered.revision.status,"draft");
+      assert.equal(recovered.revision.letter,expected);
+      assert.equal(recovered.revision.from,design.revision.letter);
+      assert.equal(recovered.revision.fromId,id);
+      assert.notEqual(recovered.revision.id,id);
+      assert.equal(recovered.revision.notes,settings?"Private notes":"Initial notes");
+      assert.ok(recovered.documents.find(d=>d.id===board.id).items.some(i=>i.id===item.id));
+      assert.deepEqual(recovered.revisions,released.project.revisions);
+      const reopened=await open(files(recovered));
+      try {
+        assert.deepEqual(reopened.project.revision,recovered.revision);
+        await reopened.revisionStore();
+        RV.newFrom(reopened.project,null);
+        assert.deepEqual(reopened.project.revisions[0],released.project.revisions[0]);
+        assert.equal(reopened.project.revisions[1].status,"draft");
+      } finally { await reopened.close(); }
+      assert.ok(writer.modified(board.id));
+      if (settings) {
+        offer.head.settings.value.revision.id="different";
+        assert.equal((await reader.listDrafts())[0].state,"changed");
+        offer.head.settings.value.revision.id=id;
+      }
+      delete offer.head.workingId;
+      assert.equal((await reader.listDrafts())[0].state,"changed","legacy draft needs a separate copy");
+    }
+  } finally { for (const session of [writer,reader,released]) await session.close(); }
+}
+// A private draft written while Don't Save takes a document's edits back keeps none of them.
+async function discardDuringDraft() {
+  for (const m of ["format-2-closure","import-sidecars","project-archive","browser-project","folder-project-engine","folder-project"])
+    require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+  const design=Waffle.project("Private discard"), store=shelf(), board=design.documents.find(d=>d.kind==="pcb");
+  const model=WaffleFormat2Model.fromEditor(design,{entryDocument:board.id});
+  const folder=WaffleBrowserProject.create(model.manifestPath,new Map(model.files.map(row=>[row.path,WaffleFormat2.serialize(row.file)])),{temporary:false});
+  const engine=WaffleFolderProjectEngine.create();
+  let duringSnapshot;
+  const session=await WaffleFolderProject.open({...folder,draftScope:"discard during draft"},{host:folder.host,draftStore:store,
+    workerFactory:()=>({async run(op,args,read,readBatch) {
+      const result=await engine.run({op,...args,read,readBatch});
+      if (op==="draftOwners" && duringSnapshot) { const run=duringSnapshot; duringSnapshot=null; await run(); }
+      return result;
+    },close(){}})});
+  try {
+    const live=session.project.documents.find(d=>d.id===board.id);
+    const item={id:"discarded",kind:"track",points:[[0,0],[5,0]],width:.2,layer:"Top",net:""};
+    live.items.push(item);
+    session.record([{id:board.id,kind:"pcb",put:[item]}]);
+    duringSnapshot=async () => assert.equal(await session.discardDocument(board.id,() => {
+      live.items.splice(live.items.indexOf(item),1);
+      session.record([{id:board.id,kind:"pcb",remove:[item.id]}]);
+      return true;
+    }),true);
+    await session.flushDrafts({required:true});
+    assert.equal(duringSnapshot,null);
+    assert.ok(!session.dirty);
+    assert.deepEqual([...store.data.values()].flatMap(entry=>[...entry.members.keys()]),[],"the private draft keeps no discarded edit");
+  } finally { await session.close(); }
+}
+// A revision released here and not saved keeps its chunks in the private draft after another window's save changed the
+// pack list (they are held until the revisions are read again).
+async function heldChunksInDraft() {
+  for (const m of ["format-2-closure","import-sidecars","project-archive","browser-project","folder-project-engine","revision-store","folder-project"])
+    require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+  const RV=WaffleRevisionStore, design=Waffle.project("Held chunks"), board=design.documents.find(d=>d.kind==="pcb"), store=shelf();
+  const model=WaffleFormat2Model.fromEditor(design,{entryDocument:board.id});
+  const folder=WaffleBrowserProject.create(model.manifestPath,new Map(model.files.map(row=>[row.path,WaffleFormat2.serialize(row.file)])),{temporary:false});
+  async function open(drafted) {
+    const engine=WaffleFolderProjectEngine.create();
+    const session=await WaffleFolderProject.open(drafted?{...folder,draftScope:"held chunks"}:folder,{host:folder.host,draftStore:drafted?store:undefined,
+      workerFactory:()=>({run:(op,args,read,readBatch)=>engine.run({op,...args,read,readBatch}),close(){}})});
+    await session.requireClosure({purpose:"test"});
+    await session.revisionStore();
+    return session;
+  }
+  const change=(session,fn) => { fn(session.project); session.record([{id:session.project.id,kind:"project",settings:WaffleFolderProject.projectSettings(session.project)}]); };
+  const one=await open(false);
+  change(one,p=>RV.start(p,{}));
+  for (let n=0;n<2;n++) { const files=await one.designFiles(); change(one,p=>RV.newFrom(p,null,{files})); }
+  await one.save({all:true});
+  const two=await open(true), [a,b]=RV.list(two.project).filter(r=>r.id!==two.project.revision.id);
+  try {
+    change(two,p=>RV.freezeEntry(p,a.id));
+    const unsaved=Object.keys(two.project.revisionStore).filter(h=>!(one.project.revisionStore||{})[h]);
+    assert.ok(unsaved.length,"the release here made chunks no saved pack holds");
+    change(one,p=>RV.freezeEntry(p,b.id));
+    await one.save({all:true});
+    await two.synchronize([],true);
+    assert.ok(!two.project.revisionStore && two.dirty,"the pack list changed: the chunks are held, unsaved");
+    await two.flushDrafts({required:true});
+    const kept=Object.keys([...store.data.values()][0].head.settings.value.revisionStore||{});
+    assert.deepEqual(unsaved.filter(h=>!kept.includes(h)),[],"the private draft keeps every unsaved chunk");
+  } finally { await two.close(); await one.close(); }
 }
 async function main() {
   require("../../app/shell/problems-diagnostics/diagnostics.js");
@@ -196,6 +385,12 @@ async function main() {
   recording.stop();
   await restoreLayoutBlocks();
   await recoverRevisions();
+  await recoverReleasedDraft("A","B");
+  await recoverReleasedDraft("A","E","D");
+  await recoverReleasedDraft("REV-9999","A");
+  await recoverReleasedDraft("99999999","A");
+  await discardDuringDraft();
+  await heldChunksInDraft();
   console.log("PASS private per-window draft lifecycle, durable acknowledgement, covered owners, conflicting bases, live-tab retirement, failed storage and copy isolation");
 }
 module.exports = {shelf};

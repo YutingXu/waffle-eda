@@ -75,7 +75,11 @@ async function composer(page, theme) {
 }
 
 async function pin(page, made) {
+  // The overlay runs its own drop animation outside WaffleMotion.active().
+  await page.clock.runFor(await page.evaluate(() => WaffleMotion.duration("slow")) + 32);
   await page.waitForFunction(() => !globalThis.WaffleMotion?.active());
+  // The pin runs its own drop animation outside WaffleMotion.active(). Allow two paint frames at rest.
+  await page.clock.runFor(await page.evaluate(() => Math.ceil(WaffleMotion.duration("slow")) + 32));
   const geo = await page.evaluate(id => {
     const h = WaffleNavHost, C = WaffleReviewComments, t = C.thread(h.project(), id), a = C.locate(h.doc(), h.defs(), t).at;
     const s = h.view().worldToScreen(a), r = h.canvas().getBoundingClientRect();

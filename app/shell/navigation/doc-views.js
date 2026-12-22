@@ -37,6 +37,11 @@ globalThis.WaffleDocViews = (() => {
       views.set(id, v);
       place(v);
       o.mount?.(box);
+      const editor = box.querySelector(":scope > dialog");
+      if (editor?.unsaved) {
+        v.editor = editor;
+        v.draft = G.WaffleProjectSession.holdDraft(host());
+      }
     } else {
       if (o.title != null && o.title !== v.title) {
         v.title = o.title;
@@ -93,6 +98,30 @@ globalThis.WaffleDocViews = (() => {
     if (restoreFocus && (doc.activeElement === focused || doc.activeElement === doc.body)) {
       host()?.canvas?.()?.focus?.({preventScroll:true});
     }
+  }
+  // A first save needs its project in front. Keep the original views out of the other
+  // project's reach until their owner returns, even if another window cancels Quit later.
+  let parkedOwner = null;
+  function parkForClose() {
+    if (parkedOwner) throw Error("Another project is still saving.");
+    const parked = [...views.values()].filter(v => v.editor?.open && v.editor.unsaved());
+    if (!parked.length) return;
+    const h = host(), owner = h.activeSession();
+    parkedOwner = owner;
+    for (const v of parked) { views.delete(v.id); v.el.remove(); v.tab?.remove(); }
+    decorate();
+    let off;
+    return function resume() {
+      if (h.activeSession() !== owner) {
+        // A refused switch back leaves the views with their owner until it is shown again.
+        off ??= h.on("replace", resume);
+        return;
+      }
+      off?.(); parkedOwner = null;
+      for (const v of parked) views.set(v.id, v);
+      decorate();
+      h.syncHostDirty();
+    };
   }
   // The tab's ×, a middle click or Delete: the view may keep itself open.
   function ask(v) { if (v.canClose?.() !== false) close(v.id); }
@@ -209,12 +238,21 @@ globalThis.WaffleDocViews = (() => {
     G.WaffleNavCommon?.ready?.(h => {
       h.on?.("document", () => { showCanvas(); decorate(); });
       h.on?.("panes", decorate);
+      // Board revisions share the project session. Retire clean editors on a
+      // draft switch (including undo), but never throw away unsaved work.
+      h.on?.("change", () => {
+        for (const v of views.values()) if (v.editor && !v.draft() && !v.editor.unsaved()) close(v.id);
+      });
       h.on?.("replace", detail => { if (!detail?.sameProject) for (const id of [...views.keys()]) close(id, {reason: "replace"}); });
     });
   }
   // A participant of every project switch, after what commits its input (shell/project-io-staging/leave-project.js); a same-project replace keeps the views.
-  G.WaffleLeaveProject?.register("editor-tabs", {order: G.WaffleLeaveProject.order.tabs, ask: t => t.sameProject || t.inactive || mayDiscard(),
-    unsaved: t => !t.sameProject && !t.inactive && unsaved(), label: () => [...views.values()].find(v => v.unsaved?.())?.title,
+  // A second close must wait for the detached editors. The temporary project
+  // switches and the save reopening its own folder may proceed.
+  const waiting = t => !!parkedOwner && !t.sameProject && t.reason !== "activate";
+  G.WaffleLeaveProject?.register("editor-tabs", {order: G.WaffleLeaveProject.order.tabs, ask: t => !waiting(t) && (t.sameProject || t.inactive || mayDiscard()),
+    unsaved: t => waiting(t) || !t.sameProject && !t.inactive && unsaved(), label: () => [...views.values()].find(v => v.unsaved?.())?.title,
     keep: t => { if (!t.inactive) keep(); }});
-  return Object.freeze({open, show, hide, close, decorate, showCanvas, mayDiscard, keep, focusPane, rememberOrder, move, isOpen: id => views.has(id), isShown: id => !!views.get(id) && !views.get(id).el.hidden});
+  return Object.freeze({open, show, hide, close, decorate, showCanvas, mayDiscard, keep, focusPane, rememberOrder, move,
+    parkForClose, get parkedOwner() { return parkedOwner; }, isOpen: id => views.has(id), isShown: id => !!views.get(id) && !views.get(id).el.hidden});
 })();

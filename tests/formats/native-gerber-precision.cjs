@@ -65,8 +65,9 @@ async function main() {
   assert.deepEqual(legs(film),legs(oracle));
   assert.deepEqual(gp07(film.GTL),gp07(oracle.GTL));
   const counts = S.manufacturingProvenance(R.provenance(),boardOf(project).id);
-  assert.ok(counts.length === 1 && counts[0].precision.rows.length > 0);
-  assert.deepEqual(Object.keys(counts[0]),["precision"]);
+  // The board's film values are all on Altium's tick grid: the grid, not rows, carries them (format-2-model.js gridResidual).
+  assert.ok(counts.length === 1 && counts[0].exactGrid && Array.isArray(counts[0].precision.rows));
+  assert.deepEqual(Object.keys(counts[0]),["precision","exactGrid","exactWitness"]);
   assert.ok(counts[0].precision.rows.every(row => row.owner === boardOf(project).id));
   project.parameters = {...project.parameters, "Bench check":"Unrelated edit"};
   assert.deepEqual(legs(await plot(project)),legs(oracle));
@@ -86,7 +87,7 @@ async function main() {
   assert.notEqual(originalWidth,sourceWidth);
   assert.equal(precision(counts).sourceTextBox.width,sourceWidth);
   assert.equal(label.sourceTextBox.width,originalWidth);
-  const other = {precision:{...counts[0].precision,scopeId:"other-import"}};
+  const other = {...counts[0],precision:{...counts[0].precision,scopeId:"other-import"}};
   assert.equal(precision([...counts,other]).sourceTextBox.width,originalWidth);
   const draftWidth = originalWidth + .0000001;
   label.sourceTextBox.width = draftWidth;

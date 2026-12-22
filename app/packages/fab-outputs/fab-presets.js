@@ -301,7 +301,7 @@ globalThis.WaffleFabPresets = (() => {
   function recordOf(p) {
     return {format: FORMAT, version: VERSION, vendor: p.vendor, id: p.id, name: p.name, dataVersion: p.dataVersion, hash: p.hash};
   }
-  function boardChecks(doc, defs, p) {
+  function boardChecks(doc, p) {
     const out = [], L = limits(p), ol = Array.isArray(doc?.outline) ? doc.outline : [];
     if (ol.length >= 3) {
       const xs = ol.map(q => q[0]), ys = ol.map(q => q[1]), w = round(Math.max(...xs) - Math.min(...xs)), h = round(Math.max(...ys) - Math.min(...ys));
@@ -311,16 +311,33 @@ globalThis.WaffleFabPresets = (() => {
     } else out.push({level: "info", text: "The board has no outline yet: size limits are " + (L.minSize || []).join(" × ") + " to " + (L.maxSize || []).join(" × ") + " mm."});
     return out;
   }
+  // Profile and preset previews are local to the project and board they read.
+  // Keep that identity out of the serializable report.
+  const plans = new WeakMap();
+  function bindPlan(project, doc, result) {
+    if (!project || Waffle.findDocument(project, doc, "pcb") !== doc) fail("Choose a board layout in this project.");
+    plans.set(result, {project, doc, id:doc.id, rules:R().stored(doc, project),
+      stack:result.stack && ST().revision(doc), record:doc.fabPreset});
+    return result;
+  }
+  function checkPlan(project, doc, result) {
+    const owner = plans.get(result);
+    if (!owner || owner.doc !== doc || owner.id !== doc.id || !project || Waffle.findDocument(project, doc, "pcb") !== doc ||
+        owner.project !== project || owner.rules !== R().stored(doc, project) ||
+        result.stack && owner.stack !== ST().revision(doc) || owner.record !== doc.fabPreset)
+      fail("This fab plan no longer matches the board. Preview the changes again.");
+  }
+  const definitions = project => new Map((project?.library || []).map(d => [d.id, d]));
   function plan(project, doc, id, o = {}) {
     const p = typeof id === "string" ? get(id) : id;
     if (!p) fail("Unknown fab preset " + id + ".");
-    if (doc?.kind !== "pcb") fail("Fab presets apply to a board layout.");
-    const defs = o.defs || new Map((project?.library || []).map(d => [d.id, d]));
+    if (!project || doc?.kind !== "pcb") fail("Choose a board layout in this project.");
+    const defs = o.defs || definitions(project);
     const rules = rulesPlan(project, doc, p), stack = o.stackup === false ? null : stackPlan(project, doc, defs, p);
     const record = recordOf(p), recordSame = JSON.stringify(doc.fabPreset || null) === JSON.stringify(record);
     const noop = rules.same && (!stack || !stack.ok || stack.same) && recordSame;
-    return {preset: p, record, recordSame, rules, stack, board: boardChecks(doc, defs, p), unverified: unverified(p), noop,
-      summary: summaryOf(rules, stack, recordSame)};
+    return bindPlan(project, doc, {preset: p, record, recordSame, rules, stack, board: boardChecks(doc, p), unverified: unverified(p), noop,
+      summary: summaryOf(rules, stack, recordSame)});
   }
   // noun: what the dialog calls a preset ("profile"); headless results keep "preset".
   function summaryOf(rules, stack, recordSame, noun = "preset") {
@@ -337,17 +354,32 @@ globalThis.WaffleFabPresets = (() => {
   // o.touched (optional): a list that receives what the call changed, as the undo journal's hints: the rules
   // (what a rule edit writes), the board's fields and what a changed layer stack renamed (WaffleStackup.apply).
   function apply(project, doc, ref, o = {}) {
-    const pl = ref?.preset && ref.rules ? ref : plan(project, doc, ref, o);
+    // A library map passed for a preview may be stale or belong to another project.
+    const defs = definitions(project);
+    let pl = ref?.preset && ref.rules ? ref : plan(project, doc, ref, {defs, stackup:o.stackup});
+    if (pl === ref) {
+      checkPlan(project, doc, pl);
+      if (pl.stack) {
+        // Tracks, placed footprints and shared definitions can change without a stack revision.
+        const stack = stackPlan(project, doc, defs, pl.preset);
+        if (stack.ok !== pl.stack.ok || stack.same !== pl.stack.same ||
+            JSON.stringify(stack.changes) !== JSON.stringify(pl.stack.changes) ||
+            JSON.stringify(stack.problems) !== JSON.stringify(pl.stack.problems))
+          fail("The layer stack plan changed. Preview the changes again.");
+        pl = {...pl, stack};
+      }
+    }
+    return commit(project, doc, pl, defs, o.touched);
+  }
+  function commit(project, doc, pl, defs, touched) {
     if (pl.noop) return {changed: false, summary: pl.summary, preset: pl.preset.id};
-    const defs = o.defs || new Map((project?.library || []).map(d => [d.id, d]));
     if (!pl.rules.same) {
       const rules = R();
       rules.store(doc, project, rules.materializePresetRules(pl.rules.rules, rules.stored(doc, project)));
     }
-    let moved = 0;
-    if (pl.stack?.ok && !pl.stack.same) moved = ST().apply(doc, defs, pl.stack.result, o.touched);
+    const moved = pl.stack?.ok && !pl.stack.same ? ST().apply(doc, defs, pl.stack.result, touched) : 0;
     doc.fabPreset = pl.record;
-    o.touched?.push(...(globalThis.WaffleProjectRules?.touched?.(project) || []), {doc, items: [], fields: true});
+    touched?.push(...(globalThis.WaffleProjectRules?.touched?.(project) || []), {doc, items: [], fields: true});
     const F = globalThis.WaffleFabProfiles;
     if (doc.fabProfile && F && !F.get(doc.fabProfile.id)) delete doc.fabProfile;
     return {changed: true, summary: pl.summary, preset: pl.preset.id, moved};
@@ -401,27 +433,31 @@ globalThis.WaffleFabPresets = (() => {
     if (full) Object.assign(row, {limits: limits(p), outputs: clone(p.outputs), unverified: unverified(p), sources: p.sources, summary: p.summary || ""});
     return row;
   }
+  function presetBoard(project, ref) {
+    if (ref == null) return project && Waffle.boardSelection(project, {}).board;
+    return project && Waffle.findDocument(project, ref, "pcb") ||
+      fail("No board layout " + ref + ". list_documents lists the documents with their IDs and kinds.");
+  }
   function headless(op, a = {}, env = {}) {
     if (op === "fab_presets_list") {
       if (a.id && list().length && !list().some(p => p.id === a.id)) fail("id " + a.id + " names no fab preset. list_fab_presets without id lists them with their IDs.");
       const rows = list().filter(p => !a.vendor || p.vendor === a.vendor).filter(p => !a.layers || p.layers === a.layers);
-      const doc = env.project ? (env.project().documents || []).find(d => d.kind === "pcb" && (!a.document_id || d.id === a.document_id || d.name === a.document_id)) : null;
-      if (env.project && a.document_id && !doc) fail("No board layout " + a.document_id + ". list_documents lists the documents with their IDs and kinds.");
-      const up = doc ? update(env.project(), doc) : null;
+      const project = env.project?.(), doc = presetBoard(project, a.document_id);
+      const up = doc ? update(project, doc) : null;
       return {presets: rows.map(p => presetRow(p, a.detail === true || a.id === p.id)).filter(r => !a.id || r.id === a.id), board_preset: doc?.fabPreset || null,
         update_available: !!up?.outdated, notice: [...data.values()][0]?.notice || ""};
     }
     if (op === "fab_preset_apply") {
       const p = get(a.preset) || fail("Unknown fab preset " + a.preset + ". list_fab_presets lists them.");
       const proj = a.plan_only ? clone(env.project()) : env.mutable();
-      const doc = (proj.documents || []).find(d => d.kind === "pcb" && (!a.document_id || d.id === a.document_id || d.name === a.document_id)) || fail("No board layout " + (a.document_id || "") + ".");
-      const defs = new Map(proj.library.map(d => [d.id, d]));
+      const doc = presetBoard(proj, a.document_id) || fail("No board layout.");
+      const defs = definitions(proj);
       const pl = plan(proj, doc, p, {defs, stackup: a.stackup !== false});
       const report = {document_id: doc.id, preset: p.id, name: p.name, noop: pl.noop, summary: pl.summary,
         rules: pl.rules.rows.filter(r => r.kind !== "unchanged"), stackup: pl.stack ? {ok: pl.stack.ok, problems: pl.stack.problems, changes: pl.stack.changes, copper_layers: pl.stack.layers ?? null} : null,
         board: pl.board, unverified: pl.unverified.map(u => u.key)};
       if (a.plan_only || pl.noop) return report;
-      apply(proj, doc, pl, {defs});
+      commit(proj, doc, pl, defs);
       env.touched?.();
       return {...report, applied: true};
     }
@@ -452,7 +488,7 @@ globalThis.WaffleFabPresets = (() => {
   // stop, arrows, Enter or Space or a press picks).
   function manager(K, {heading} = {}) {
     const body = el("div", null, "ui-split-manager"), side = el("div", null, "ui-manager-side"), lists = el("div", null, "ui-manager-side-list");
-    const main = el("div", null, "ui-manager-main"), detail = el("div", null, "fps-detail");
+    const main = el("div", null, "ui-manager-main"), detail = el("div", null, "ui-manager-detail fps-detail");
     side.append(heading ? K.section(heading.title, {quiet: true, actions: heading.actions}, lists) : lists);
     main.append(detail); body.append(side, main);
     const selected = () => lists.querySelector(".ui-row[aria-selected=true]");
@@ -480,6 +516,7 @@ globalThis.WaffleFabPresets = (() => {
     const presets = list();
     if (!presets.length) { ctx.info?.("No fab presets are loaded."); return null; }
     const K = await globalThis.WaffleLazy.need("WaffleUIKit");
+    if (ctx.isCurrent?.() === false) return;
     let current = opts.preset || doc.fabPreset?.id || presets[0].id;
     if (!get(current)) current = presets[0].id;
     const view = manager(K), main = view.detail;
@@ -509,7 +546,7 @@ globalThis.WaffleFabPresets = (() => {
             const same = c.from && name({text: c.from}) === name(c);
             // A layer that is new or gone reads "—" on its missing side, as a rule field that was not set does.
             return [name(c), c.kind === "changed" && c.from ? K.diff(same ? rest(c.from) : c.from, same ? rest(c.text) : c.text)
-              : c.kind === "removed" ? K.diff(rest(c.text) || c.text, "—") : K.diff("—", rest(c.text) || c.text)];
+              : c.kind === "removed" ? K.diff(rest(c.text) || c.text, null) : K.diff(null, rest(c.text) || c.text)];
           }))];
         main.append(K.section("Layer stack" + (p.stackup?.name ? ": " + p.stackup.name : ""), {}, ...stack));
       }
@@ -538,7 +575,7 @@ globalThis.WaffleFabPresets = (() => {
       try {
         let out;
         const touched = [];
-        ctx.edit(() => { out = apply(ctx.project, doc, pl, {defs: ctx.defs, touched}); }, "Apply fab preset " + pl.preset.name, () => touched);
+        Waffle.editOrThrow(ctx, () => { out = apply(ctx.project, doc, pl, {defs: ctx.defs, touched}); }, "Apply fab preset " + pl.preset.name, () => touched);
         ctx.info?.(pl.preset.name + ": " + out.summary + ".");
         ctx.refresh?.();
       } catch (e) { d.update({status: K.statusLine(e.message, {tone: "danger"})}); return false; }
@@ -552,18 +589,25 @@ globalThis.WaffleFabPresets = (() => {
     return d;
   }
   function attach(host) {
-    const ctxOf = () => ({project: host.project(), doc: host.doc(), defs: host.defs(), edit: host.edit, info: host.info, act: host.act, refresh: () => host.invalidate?.()});
-    host.registerAction("fab-preset", () => loadAll().then(() => open(ctxOf()), e => host.info?.(e.message)));
+    host.registerAction("fab-preset", () => {
+      const ctx = WaffleProjectSession.command(host);
+      return loadAll().then(() => ctx.isCurrent() && open({...ctx, act: host.act, refresh: () => host.invalidate?.()}), e => host.info?.(e.message));
+    });
     // A board whose preset data changed since it was applied: say so once per session.
-    const seen = new Set();
+    const seen = new WeakSet();
     host.on?.("document", () => {
       const doc = host.doc?.();
-      if (doc?.kind !== "pcb" || !doc.fabPreset || seen.has(doc.id)) return;
-      seen.add(doc.id);
-      loadAll().then(() => { const u = update(host.project(), doc, {defs: host.defs()}); if (u?.outdated) host.info?.("New " + u.recorded.vendor + " preset data (" + u.current.dataVersion + "): Design › Apply fab profile… shows the changes."); }, () => {});
+      if (doc?.kind !== "pcb" || !doc.fabPreset || seen.has(doc)) return;
+      const current = WaffleProjectSession.capture(host, {document: true});
+      loadAll().then(() => {
+        if (!current() || seen.has(doc)) return;
+        seen.add(doc);
+        const u = update(host.project(), doc, {defs: host.defs()});
+        if (u?.outdated) host.info?.("New " + u.recorded.vendor + " preset data (" + u.current.dataVersion + "): Design › Apply fab profile… shows the changes.");
+      }, () => {});
     });
   }
   globalThis.WaffleNavCommon?.ready?.(attach);
   return Object.freeze({FORMAT, VERSION, VENDORS, define, readData, load, loadAll, vendors, get, list, unverified, sourceOf, limits, plan, apply, update, recordOf,
-    outputLayout, releaseSet, pnpAssemblerFor, profilesFor, ruleRecords, headless, open, manager, attach, val, hash});
+    bindPlan, checkPlan, outputLayout, releaseSet, pnpAssemblerFor, profilesFor, ruleRecords, headless, open, manager, attach, val, hash});
 })();

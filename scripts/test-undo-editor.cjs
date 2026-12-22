@@ -206,7 +206,7 @@ const {chromium}=require("playwright-core");
     await page.evaluate(async()=>{
       await WaffleLazy.need("WaffleRevisions");
       const h=WaffleNavHost,p=h.project();h.selectDocument("first");h.select(["first-left"]);
-      WaffleRevisions.allow(()=>h.edit(()=>{WaffleRevisions.start(p);WaffleRevisions.freeze(p);},"Release revision A"));
+      WaffleRevisionRecord.allow(()=>h.edit(()=>{WaffleRevisions.start(p);WaffleRevisions.freeze(p);},"Release revision A"),p);
     });
     const frozen=await revisionState();
     assert.equal(frozen.project.revision.status,"released");

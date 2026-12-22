@@ -134,7 +134,7 @@ globalThis.WafflePlaceholderUI = (() => {
     const ph = project().library.find(d => d.id === part?.def);
     if (!PH().isPlaceholder(ph)) { host.info?.("Select a placeholder part on the schematic."); return null; }
     const kind = PH().FAMILIES[ph.generic.family]?.label(ph.generic.params) || "placeholder";
-    const side = el("div", null, "ui-manager-side"), view = el("div", null, "ui-manager-main ph-view"), split = el("div", null, "ui-split-manager");
+    const side = el("div", null, "ui-manager-side"), view = el("div", null, "ui-manager-main ui-manager-detail"), split = el("div", null, "ui-split-manager");
     split.append(side, view);
     const all = PH().candidates(project(), part, {complete: false}), plural = (n, one) => n + " " + one + (n === 1 ? "" : "s");
     let chosen = null, manual = {}, d = null;
@@ -195,7 +195,7 @@ globalThis.WafflePlaceholderUI = (() => {
       let r;
       const touched = GP().touching(project(), part);
       try {
-        host.edit(() => {
+        const accepted = host.edit(() => {
           let id = chosen.def_id, added = null;
           if (chosen.lib) { added = L().addFromLibrary(chosen.lib, chosen.def, project()); id = added.id; }
           r = PH().resolve(project(), part, id, {mapping: manual});
@@ -203,12 +203,13 @@ globalThis.WafflePlaceholderUI = (() => {
           if (added) r.library.push(added);
         // A component taken from a library source brings its families and its 3D model, stored once in the project.
         }, "Resolve " + part.ref + " to " + chosen.name, () => [...touched(false, r.library), {fields: ["blobs", "componentFamilies"]}]);
+        if (accepted === false) return false;
       } catch (e) { return fail(dialog, e); }
       host.info?.(part.ref + " resolved to " + chosen.name + " · " + r.mapped + " pins mapped" + (r.labelled ? " · " + r.labelled + " net label pair(s) kept connections" : ""));
     }
     if (all[0] && !all[0].missing.length) chosen = all[0];
     renderList(); renderView();
-    d = WaffleShell.dialog({title: "Resolve " + part.ref + " · " + kind.charAt(0).toUpperCase() + kind.slice(1), size: "large", labelWidth: 120, body: [split],
+    d = WaffleShell.dialog({title: "Resolve " + part.ref + " · " + kind.charAt(0).toUpperCase() + kind.slice(1), size: "large", labelWidth: 120, body: [split], scope: "project",
       actions: [{label: "Cancel", role: "dismiss"}, apply]});
     renderView();
     return d;

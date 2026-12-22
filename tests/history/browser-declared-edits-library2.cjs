@@ -179,6 +179,19 @@ async function test(browser) {
     await updates(page);
     await blocks(page);
     await stackup(page);
+    assert.equal(await page.evaluate(async () => {
+      const h = WaffleNavHost, source = h.doc();
+      let placed = false;
+      const dlg = await WaffleBlocks.open({...WaffleProjectSession.command(h), placePlan() { placed = true; }});
+      const button = (d, name) => [...d.querySelectorAll("button")].find(b => b.textContent.trim() === name);
+      button(dlg, "Place").click();
+      const choose = button(document.querySelector("dialog.blocks-dialog[open]"), "Choose position");
+      await h.openProject(Waffle.clone(h.project()), {dirty:false, forceNewSlot:true});
+      await h.selectDocument(source.id);
+      if (h.doc() === source) throw Error("Expected a copy");
+      choose.click();
+      return placed;
+    }), false, "a block placement cannot start from another project's dialog");
   } finally { await page.close(); }
 }
 module.exports = test;

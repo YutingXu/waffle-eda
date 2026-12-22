@@ -113,31 +113,41 @@ globalThis.WaffleUI = (() => {
     if (order === "standard") orderActions(actions, buttons);
     return actions;
   }
-  function adoptDialog(d, {title = d.querySelector("h2"), body, actions = footerOf(d), sheet, modeless, initialFocus,
+  // Keep the visible heading as the name, including after a rename or a language change.
+  function labelBy(title, ...nodes) {
+    title.id ||= "ui-heading-" + ++id;
+    for (const node of nodes) node.setAttribute("aria-labelledby", title.id);
+  }
+  // Inner builders run first. Leave their names, explicit labels and native captions intact.
+  function nameTables(root, title) {
+    for (const table of root.querySelectorAll("table:not([aria-label],[aria-labelledby])")) {
+      if (!table.caption) labelBy(title, table);
+    }
+  }
+  function adoptDialog(d, {title = d.querySelector("h2"), body, actions = footerOf(d), sheet, modeless, formOwner, initialFocus,
     order = "standard", defaultAction = true} = {}) {
     d.classList.add("ui-dialog");
     if (sheet) d.classList.add("ui-sheet");
     if (modeless) d.dataset.uiModeless = "";
     if (title) {
       title.classList.add("ui-dialog-title");
-      if (!d.hasAttribute("aria-label") && !d.hasAttribute("aria-labelledby")) {
-        title.id ||= "ui-dialog-" + ++id;
-        d.setAttribute("aria-labelledby", title.id);
-      }
+      if (!d.hasAttribute("aria-label") && !d.hasAttribute("aria-labelledby")) labelBy(title, d);
+      nameTables(d, title);
     }
     for (const section of [].concat(body || [])) section?.classList?.add("ui-dialog-body");
     if (actions) adoptActions(actions, {order});
     if (!dialogOptions.has(d)) d.addEventListener("keydown", event => {
       if (event.key !== "Enter" || event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
       const input = event.target, options = dialogOptions.get(d);
-      if (!options.defaultAction || !input.matches?.(FIELD) || input.closest("dialog") !== d || input.closest("[role=combobox]") || input.matches?.('[data-query-filter]')) return;
+      const check = options.formOwner && input.form === options.formOwner && input.type === "checkbox";
+      if (!options.defaultAction || !(check || input.matches?.(FIELD)) || input.closest("dialog") !== d || input.closest("[role=combobox]") || input.matches?.('[data-query-filter]')) return;
       if (input.form?.querySelector("button[type=submit],input[type=submit],button:not([type])")) return;
       const primary = defaultButton(buttonsOf(options.actions));
       if (!available(primary)) return;
       event.preventDefault();
       primary.click();
     });
-    dialogOptions.set(d, {actions, initialFocus, defaultAction});
+    dialogOptions.set(d, {actions, initialFocus, defaultAction, formOwner});
     return d;
   }
 
@@ -173,8 +183,8 @@ globalThis.WaffleUI = (() => {
       onClose?.();
     }, {once:true});
     (docOf(d) || doc).body.append(d);
-    d.showModal();
-    restack(d, {opened:true});
+    if (options.modeless) d.show();
+    else { d.showModal(); restack(d, {opened:true}); }
     return d;
   }
 
@@ -201,10 +211,11 @@ globalThis.WaffleUI = (() => {
   // lost: a failure, or the status it left when it kept the dialog open (resolved false), goes to the app's status
   // line (WaffleNavHost.info); a run that stops on the abort reports nothing. `value` is what `done` resolves for an
   // action (its label by default).
-  // scope:"project" closes the dialog (resolving null) when the project it was opened for is replaced or closed.
+  // scope:"project" closes the dialog (resolving null) when the project it was opened for is replaced or closed, or
+  // another of its drafts is opened (a draft switch keeps the project and document objects).
   function dialog({title, body = [], actions = [{label:"Close", role:"primary"}], status, footStart = [], initialFocus, className = "",
     label, onClose, sheet = false, size = sheet ? "small" : "medium", frame, badges = [], meta, headActions = [], close, tabs, toolbar,
-    labelWidth, height, form = false, scope = "app", doc: targetDoc = doc} = {}) {
+    labelWidth, height, form = false, modeless = false, scope = "app", doc: targetDoc = doc} = {}) {
     const fail = why => { throw Error(`Dialog "${title}": ${why}.`); };
     const el = (tag, cls, text) => make(targetDoc, tag, cls, text);
     frame ??= tabs || toolbar || size === "large" || size === "workspace" || (body.length === 1 && body[0]?.matches?.(SPLIT)) ? "banded" : "plain";
@@ -236,8 +247,8 @@ globalThis.WaffleUI = (() => {
     // submit it, and the submit runs the default action as a click on it would (its busy hold; not with default:false
     // or while it is unavailable). The form lives outside the frame, tied to the fields by their form attribute, so the
     // frame keeps its structure; fields added later are tied as they come.
-    if (form) {
-      const owner = el("form");
+    const owner = form && el("form");
+    if (owner) {
       owner.id = "ui-dialog-form-" + ++id; owner.hidden = true; owner.noValidate = true;
       owner.addEventListener("submit", event => {
         event.preventDefault();
@@ -353,8 +364,8 @@ globalThis.WaffleUI = (() => {
               return;
             } finally {
               release(run);
-              // A run that replaced the actions (update) left no button of its own to take the focus back.
-              if (d.open && !d.contains(targetDoc.activeElement)) (b.isConnected ? b : startPoint()).focus({preventScroll:true});
+              // Only restore lost focus. A modeless action can finish while the user works on the canvas.
+              if (d.open && targetDoc.activeElement === targetDoc.body) (b.isConnected ? b : startPoint()).focus({preventScroll:true});
             }
             if (stopped()) return;
             if (outcome === false && !d.open && statusText() !== before) notice(statusText());
@@ -446,16 +457,20 @@ globalThis.WaffleUI = (() => {
     };
     d.addEventListener("keydown", event => { if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) cancel(event); });
     d.addEventListener("cancel", cancel);
-    // Progress and its result share one frame: replace the body, the actions or the status in place. A status alone
+    // Progress and its result share one frame: replace the title, body, actions or status in place. A status alone
     // swaps only the status line; buttons stay unless actions are given; the head changes only when its × comes or
     // goes, or when meta or badges change (the head line of a banded dialog that follows its state). Focus stays where
     // it was, or moves to the start point when its part went. A refused update changes nothing.
-    d.update = ({body: nextBody, actions: nextActions, status: nextStatus, meta: nextMeta, badges: nextBadges} = {}) => {
+    d.update = ({title: nextTitle, body: nextBody, actions: nextActions, status: nextStatus, meta: nextMeta, badges: nextBadges} = {}) => {
       if (nextActions) check(nextActions);
       if (nextMeta !== undefined && nextMeta !== null && !banded) fail("meta needs the banded frame");
       const nextLine = nextStatus === undefined ? statusNode : statusOf(nextStatus);
       const active = targetDoc.activeElement, inside = d.contains(active);
-      if (nextBody) placeBody(nextBody);
+      if (nextTitle !== undefined && nextTitle !== heading.textContent) {
+        heading.textContent = nextTitle;
+        for (const band of [bar, strip]) band?.setAttribute("aria-label", nextTitle);
+      }
+      if (nextBody) { placeBody(nextBody); nameTables(d, heading); }
       if (nextLine !== statusNode) placeStatus(nextLine);
       if (nextActions) { actions = nextActions; renderActions(); }
       syncFooter();
@@ -468,7 +483,9 @@ globalThis.WaffleUI = (() => {
       return d;
     };
 
-    const offProject = scope === "project" && G.WaffleNavHost?.on?.("replace", detail => { if (!detail?.sameProject && d.open) d.close(); });
+    const host = scope === "project" && G.WaffleNavHost, project = host && G.WaffleProjectSession.command(host, {live: true});
+    const offProject = host && [host.on("replace", detail => { if ((!detail?.sameProject || !project.isCurrent()) && d.open) d.close(); }),
+      host.on("change", () => { if (!project.isCurrent() && d.open) d.close(); })];
     let settle;
     d.done = new Promise(resolve => {
       let settled = false;
@@ -476,7 +493,7 @@ globalThis.WaffleUI = (() => {
         if (settled) return;
         settled = true;
         running?.controller.abort();
-        if (offProject) offProject();
+        if (offProject) for (const off of offProject) off();
         resolve(result);
         onClose?.(result);
       };
@@ -491,7 +508,7 @@ globalThis.WaffleUI = (() => {
     // The native open focuses a body start point and scrolls it into view, so a tall dialog does not scroll to
     // its first control first. An action is focused after opening: the action row is sticky and already in view.
     if (initialFocus && !footer.contains(initialFocus)) initialFocus.autofocus = true;
-    openDialog(d, {title:heading, body:banded ? [region] : parts, actions:footer, sheet:size === "small", onClose:settle});
+    openDialog(d, {title:heading, modeless, formOwner:owner, body:banded ? [region] : parts, actions:footer, sheet:size === "small", onClose:settle});
     const opened = targetDoc.activeElement;
     if (!available(initialFocus)) initialFocus = inBody(opened) && available(opened) ? opened : startPoint();
     initialFocus.focus({preventScroll:true});
@@ -512,20 +529,29 @@ globalThis.WaffleUI = (() => {
       if (cleanups.has(d)) return;
       // Track the topmost modal through focus; DOM order can differ from the native stack.
       const modals = new WeakMap();
+      let presses = 0;
+      const onPress = () => { presses++; };
       const onFocusIn = event => {
         const dlg = event.target.closest?.("dialog:modal");
         if (!dlg || modals.has(dlg)) return;
         const from = event.relatedTarget;
-        const state = {from, parent:from?.closest?.("dialog[open]"), escaped:false};
+        const state = {from, parent:from?.closest?.("dialog[open]") || modalStacks.get(d)?.at(-1), escaped:false};
         modals.set(dlg, state);
+        // A later press can remove its own row, leaving focus on the body. Its focus is no longer
+        // ours to restore, even when the press came before the queued close event (#653).
+        dlg.addEventListener("beforetoggle", () => { state.closedAt = presses; }, {once:true});
         dlg.addEventListener("close", () => {
           modals.delete(dlg);
+          const closedAt = state.closedAt ?? presses;
           (winOf(d).requestAnimationFrame || requestAnimationFrame)(() => {
-            if (dlg.open) return;
+            if (dlg.open || closedAt !== presses) return;
             const current = d.activeElement;
             const modal = current?.closest?.("dialog:modal");
             if (modal || d.querySelector("dialog:modal")) {
-              if ((!modal || modal === state.parent) && state.parent?.matches(":modal") && available(state.from)) state.from.focus({preventScroll:true});
+              if ((!modal || modal === state.parent) && state.parent?.matches(":modal")) {
+                if (available(state.from)) state.from.focus({preventScroll:true});
+                else if (!modal && modalStacks.get(d)?.at(-1) === state.parent) state.parent.focus({preventScroll:true});
+              }
               return;
             }
             const lost = current === d.body || !available(current);
@@ -607,11 +633,15 @@ globalThis.WaffleUI = (() => {
         if (target.tagName === "DIALOG" && newState === "open" && target.matches(":modal")) restack(target, {opened:true});
       };
       d.addEventListener("focusin", onFocusIn);
+      d.addEventListener("pointerdown", onPress, true);
+      d.addEventListener("keydown", onPress, true);
       d.addEventListener("keydown", onModalKey, true);
       d.addEventListener("keydown", onTablistKey);
       d.addEventListener("toggle", onToggle, true);
       cleanups.set(d, () => {
         d.removeEventListener("focusin", onFocusIn);
+        d.removeEventListener("pointerdown", onPress, true);
+        d.removeEventListener("keydown", onPress, true);
         d.removeEventListener("keydown", onModalKey, true);
         d.removeEventListener("keydown", onTablistKey);
         d.removeEventListener("toggle", onToggle, true);
@@ -696,6 +726,6 @@ globalThis.WaffleUI = (() => {
     ]}).done.then(ok => ok === true);
   }
 
-  return {adoptDialog, adoptActions, orderActions, button, nativeButton, closeButton, badge, spinner, statusLine, dialog, confirm, openDialog,
+  return {labelBy, nameTables, adoptDialog, adoptActions, orderActions, button, nativeButton, closeButton, badge, spinner, statusLine, dialog, confirm, openDialog,
     setupDialogs, searchField, FIELD, visible, available, focusableFromMarkup};
 })();

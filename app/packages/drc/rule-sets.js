@@ -277,8 +277,9 @@ globalThis.WaffleRuleSets = (() => {
     const doc = ctx.doc;
     if (doc?.kind !== "pcb") { ctx.info?.("Open a board layout to choose a rule set."); return null; }
     const K = await globalThis.WaffleLazy.need("WaffleUIKit");
+    if (ctx.isCurrent?.() === false) return null;
     document.querySelectorAll("dialog.rset-dialog").forEach(x => x.close());
-    const project = () => ctx.currentProject?.() || ctx.project, board = () => project().documents.find(d => d.id === doc.id) || doc;
+    const project = () => ctx.project, board = () => doc;
     let selected = active(project(), board())?.name || list(project())[0]?.name || null, d = null;
     const hasGroups = !!globalThis.WaffleRuleGroups, F = globalThis.WaffleRuleGroups;
     let activeTab = hasGroups ? "board" : "library";
@@ -401,6 +402,7 @@ globalThis.WaffleRuleSets = (() => {
       if (s.approximate) detail.append(K.notice({tone: "warning", title: "Approximate:", text: "derived from " + (profile ? "the " + profile : "a") + " fab profile. Check the fab's current capabilities before ordering."}));
       if (s.description && !profile) detail.append(el("p", s.description, "rset-detail-desc"));
       const table = el("table", null, "ui-table rset-table", {"data-flush": ""}), tbody = el("tbody"), hr = el("tr");
+      WaffleUI.labelBy(left.firstElementChild, table);
       for (const h of ["Rule", "Type", "Constraint"]) hr.append(el("th", h, null, {scope: "col"}));
       const thead = el("thead"); thead.append(hr); table.append(thead, tbody);
       for (const r of s.rules.list) {

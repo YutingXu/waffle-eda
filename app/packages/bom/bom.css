@@ -17,7 +17,7 @@
 .bom-dialog .ui-sheet-grid tbody tr.bom-part td {color:var(--muted)}
 .bom-dialog .ui-sheet-grid tbody tr.bom-part td.bom-lead {box-shadow:inset -2px 0 var(--line-strong)}
 .bom-dialog .ui-sheet-grid tbody tr.is-dnp td:not(.bom-lead) {color:var(--faint);text-decoration:line-through;text-decoration-color:var(--faint)}
-/* Pinned body cells stick only while the grid scrolls sideways (bom.js syncScrollMode). */
+/* Pinned body cells stick only while the grid scrolls sideways (bom-ui.js syncScrollMode). */
 .bom-hscroll .ui-sheet-grid td.pin,.bom-dialog .ui-sheet-grid th.pin {position:sticky;z-index:1}
 .bom-dialog .ui-sheet-grid thead th.pin {z-index:3}
 .bom-dialog .ui-sheet-grid td.sel {background:color-mix(in srgb,var(--selection) 70%,var(--paper)) !important;color:var(--selection-ink)}
@@ -110,6 +110,7 @@
 .bom-hint-text p.bom-hint-caveat {padding-left:8px;border-left:2px solid var(--warn-mark);color:var(--warn-ink)}
 .bom-hint-text p.bom-hint-guarantee {font-size:var(--fs-11);color:var(--ok-ink)}
 .bom-hint-actions {display:flex;align-items:center;gap:6px;flex:none}
+.bom-dialog :is(.bom-hint-actions button,.bom-hint-close,.bom-hint-detail,.bom-link) {--ui-touch-room:0px}
 .work-dialog.bom-dialog .bom-hint-actions button {min-height:24px}
 .bom-hint-foot {display:flex;align-items:center;justify-content:flex-end;gap:8px}
 .work-dialog.bom-dialog .bom-hint-close {min-height:20px;width:22px;padding:0;background:transparent;border-color:transparent;color:var(--muted);line-height:1}

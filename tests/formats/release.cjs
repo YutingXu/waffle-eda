@@ -8,7 +8,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "altium-rules", "rules", "connectivity", "drc", "messages", "erc", "parts", "spatial", "pcb-appearance", "pcb-pours", "stackup", "board-shape",
-  "rigid-flex", "zip", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "variants", "bom", "step-export", "kicad-export", "sch-objects", "kicad-schematic", "ipc2581", "panel", "waivers", "drc-waivers", "output-jobs",
+  "rigid-flex", "zip", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "variants", "bom", "step-export", "kicad-export", "sch-objects", "kicad-schematic", "ipc2581", "ipc356", "hierarchy", "panel", "waivers", "drc-waivers", "output-jobs",
   "shared/encoding-crypto/vendor/zipjs-deflate", "odb-eda", "odb", "release-worker-modules", "release", "release-preview", "translator-provenance", "import-sidecars"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const J = WaffleOutputJobs, R = WaffleRelease, date = new Date(Date.UTC(2026, 10, 19, 12, 0, 0));
 const text = d => typeof d === "string" ? d : new TextDecoder().decode(d);
@@ -39,6 +39,10 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(R.packageName(p, {}, {date}), "Sensor interface-C-2026-11-19");
     assert.equal(R.packageName(p, {revision: "D"}, {date, variant: "Lite"}), "Sensor interface-D-Lite-2026-11-19");
     assert.deepEqual(R.targets(p, {}), [{ref: undefined, key: "", name: ""}]);
+    assert.throws(() => R.targets(p, {}, ["Missing"]), /no assembly variant called Missing/);
+    const missing = R.preflight(p, "JLCPCB order", {variants: ["Missing"]});
+    assert.equal(missing.checks.find(c => c.id === "variants").status, "fail");
+    assert.deepEqual(missing.targets, []);
     const lite = WaffleVariants.create(p, {name: "Lite"});
     assert.deepEqual(R.targets(p, {}).map(t => t.name), ["Base"], "the active variant: none, so the base design");
     WaffleVariants.setActive(p, lite.id);
@@ -46,6 +50,68 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(R.targets(p, {variants: "all"}).map(t => t.name), ["Base", "Lite"]);
     assert.deepEqual(R.targets(p, {}, ["lite", "base"]).map(t => t.ref), [lite.id, null]);
     assert.throws(() => R.targets(p, {}, ["Nope"]), /no assembly variant called Nope/);
+  }
+
+  // Job sets store names. An unrelated ID must never redirect the preview or the package.
+  {
+    const p = project(), lite = WaffleVariants.create(p, {name: "Lite"});
+    const part = p.documents[0].items.find(i => i.ref === "U1");
+    WaffleVariants.setParts(p, lite.id, [WaffleVariants.keyOf(part)], {fitted: false});
+    p.variants.unshift({id: "Lite", name: "Full", parts: {}});
+    p.activeVariant = "Lite";
+    p.outputJobs = [{name: "Assembly", variants: ["Lite"], outputs: [{id: "parts", kind: "bom"}]}];
+    Waffle.validate(p);
+    const job = J.resolve(p, "Assembly");
+    assert.equal(R.targets(p, {})[0].name, "Full");
+    assert.equal(R.targets(p, job)[0].ref, lite.id);
+    const preview = await R.generate(p, job, {date});
+    const pkg = R.releaseSync(p, job, {date}).packages[0];
+    assert.deepEqual(pkg.manifest.variant, {id: lite.id, name: "Lite"});
+    assert.match(pkg.manifest.outputs[0].summary, /6 parts/);
+    assert.doesNotMatch(text(output(preview, /\.csv$/).data), /\bU1\b/);
+    p.variants = p.variants.filter(v => v.id !== lite.id);
+    const resaved = J.save(p, job);
+    assert.throws(() => R.targets(p, resaved), /no assembly variant called Lite/i);
+    for (const remaining of [p.variants, []]) {
+      p.variants = remaining;
+      const overrides = [{check: "variants", reason: "Reviewed"}];
+      const pre = R.preflight(p, {...job, gates: {variants: false}});
+      assert.deepEqual(pre.targets, []);
+      assert.equal(pre.ok, false);
+      const blocked = R.blocking(pre.checks, overrides);
+      assert.ok(blocked.some(c => c.id === "variants"));
+      assert.match(R.blockingMessage(blocked), /no assembly variant called Lite/i);
+      assert.throws(() => R.releaseSync(p, job, {date, overrides}), /no assembly variant called Lite/i);
+    }
+  }
+
+  // A cold preview must never seed the cache with a base board under a variant key.
+  {
+    const p = project(), V = WaffleVariants, lite = V.create(p, {name:"Lite"});
+    const part = p.documents[0].items.find(i => i.ref === "U1");
+    V.setParts(p, lite.id, [V.keyOf(part)], {fitted:false});
+    const set = {name:"Cold", variants:"base", outputs:["bom", "pnp"].map(kind => ({kind, options:{variant:lite.id}}))};
+    const cache = R.createCache();
+    try {
+      delete globalThis.WaffleVariants;
+      await assert.rejects(R.generate(p, set, {date, cache}), /load assembly variants/i);
+      assert.throws(() => R.releaseSync(p, set, {date, force:true}), /load assembly variants/i);
+      assert.equal(cache.size, 0);
+    } finally { globalThis.WaffleVariants = V; }
+    const run = await R.release(p, set, {date, cache});
+    assert.ok(run.ok);
+    for (const file of [/BOM.*\.csv$/, /Pick Place.*\.csv$/]) {
+      assert.doesNotMatch(text(output(run, file).data), /\bU1\b/);
+      assert.equal(sha(run, file), sha(R.releaseSync(p, set, {date}), file));
+    }
+  }
+
+  // Identical projects and dates can still produce distinct release notes.
+  {
+    const p = project(), set = {name:"History", outputs:[{kind:"bom"}]};
+    for (const notes of ["Prototype", "Assembly", "Prototype"])
+      R.add(p, R.releaseSync(p, set, {date, notes}).record);
+    assert.equal(R.list(p).length, 2);
   }
 
   // ---- Migration: v1 job sets keep working ----------------------------------------
@@ -120,6 +186,220 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(R.preflight(dup, "Generic fab + assembly").checks.find(c => c.id === "bom").status, "fail");
   }
 
+  // ---- Release gates and history follow the boards used for output ------------------
+  {
+    const p = project(), primary = p.documents.find(d => d.kind === "pcb"), other = Waffle.clone(primary);
+    other.id = "second";
+    other.name = "Second";
+    for (const item of other.items) {
+      item.id = Waffle.id();
+      if (item.kind === "part") {
+        item.ref = "SEC" + item.ref;
+        if (item.link) item.link = "S" + item.link;
+      }
+    }
+    const sheet = p.documents.find(d => d.kind === "schematic");
+    p.documents = [primary, other];
+    for (const board of p.documents) WaffleDRCWaivers.add(board, {type:"width", ruleName:"Width", id:board.items.find(i => i.kind === "track").id});
+    other.parameters = {Revision:"B"};
+    other.rules = WaffleRules.defaults();
+    other.rules.defaults.clearance = .18;
+    WaffleProjectRules.absorb(p, [other]);
+    const single = WafflePanel.create(p, {board:other.id, rows:1, cols:1});
+    p.documents.push(single);
+    const mixed = WafflePanel.create(p, {board:primary.id, rows:1, cols:2, spacing:3, cells:{"0,1":{board:other.id}}});
+    p.documents.push(mixed);
+    Waffle.validate(p);
+
+    const pcbBom = (board, variant) => ({name:"PCB BOM", board:board.id, outputs:[{kind:"bom", options:{source:"pcb", variant}}]});
+    const releaseBoard = board => R.releaseSync(p, pcbBom(board), {date, revision:"A"});
+    const bom = releaseBoard(other);
+    assert.match(text(output(bom, /\.csv$/).data), /SECC1/);
+    const parts = other.items.filter(i => i.kind === "part");
+    assert.deepEqual(bom.record.packages[0].bom.flatMap(row => row[0].split(",")).sort(), parts.map(i => i.ref).sort());
+    const primaryRecord = releaseBoard(primary).record;
+    assert.equal(releaseBoard(other).record.id, bom.record.id, "repeating a board release preserves its ID");
+    R.add(p, primaryRecord);
+    R.add(p, bom.record);
+    assert.deepEqual(R.list(p).map(r => r.id), [primaryRecord.id, bom.record.id], "same-date releases of different boards both survive");
+
+    const fab = {name:"Fabrication", outputs:[{kind:"gerber"}]}, job = {...fab, panel:single.id};
+    const drc = c => c.id === "drc";
+    const clean = R.releaseSync(p, job, {date}).packages[0];
+    assert.equal(clean.report.board, other.name);
+    assert.equal(clean.manifest.revision, "B");
+    assert.equal(clean.manifest.rulesHash, R.rulesHash(p, other));
+    assert.notEqual(clean.manifest.rulesHash, R.rulesHash(p, primary));
+    assert.equal(clean.manifest.gates.find(drc).status, "pass");
+    assert.deepEqual(clean.manifest.waivers.map(w => w.board), [other.name]);
+    const unrelated = {...job, board:primary.id};
+    assert.throws(() => R.preflight(p, unrelated, {date}), /panel/i);
+    assert.throws(() => R.releaseSync(p, unrelated, {date}), /panel/i);
+    const mixedJob = {...fab, panel:mixed.id};
+    const both = R.releaseSync(p, {...mixedJob, board:other.id}, {date}).packages[0];
+    assert.notEqual(both.manifest.rulesHash, clean.manifest.rulesHash);
+    assert.notEqual(both.manifest.rulesHash, R.rulesHash(p, primary));
+    mixed.panel.cols++;
+    const repeated = R.releaseSync(p, mixedJob, {date}).packages[0];
+    assert.equal(repeated.manifest.rulesHash, both.manifest.rulesHash);
+    assert.deepEqual(repeated.manifest.waivers.map(w => w.board), [primary.name, other.name]);
+
+    const opts = {date, panel:single.id}, preview = await R.generate(p, mixedJob, opts);
+    assert.equal(preview.report.board, other.name);
+    for (const run of [R.releaseSync(p, mixedJob, opts), await R.release(p, mixedJob, opts)]) {
+      assert.equal(run.record.rulesHash, clean.manifest.rulesHash);
+      assert.equal(sha(run, /\.GTL$/), sha(preview, /\.GTL$/));
+    }
+
+    // A BOM can pin a different variant from the package, even with a schematic present.
+    p.documents.push(sheet);
+    const lite = WaffleVariants.create(p, {name:"Lite"}), capacitor = parts.find(i => i.ref === "SECC1");
+    WaffleVariants.setParts(p, lite.id, [WaffleVariants.keyOf(capacitor)], {alternate:{value:"Custom capacitor"}});
+    const pinned = R.releaseSync(p, pcbBom(other, lite.id), {date, variants:["base"]});
+    assert.match(text(output(pinned, /\.csv$/).data), /Custom capacitor.*SECC1/);
+    assert.equal(pinned.record.packages[0].bom.find(row => row[0] === "SECC1")[1], "Custom capacitor");
+
+    Object.assign(parts[0], {x:parts[1].x, y:parts[1].y});
+    assert.ok(R.releaseSync(p, {...fab, board:primary.id}, {date}).ok, "an unrelated board cannot block release");
+    for (const set of [{...job, board:other.id}, job, mixedJob]) {
+      const gate = R.preflight(p, set, {date}).checks.find(drc);
+      assert.equal(gate.status, "fail", gate.summary);
+      assert.ok(gate.items.some(i => i.target.doc === other.id));
+      assert.throws(() => R.releaseSync(p, set, {date}), /DRC/);
+    }
+    const overrides = [{check:"drc", reason:"Engineering sample"}];
+    const released = await R.release(p, job, {date, overrides});
+    assert.equal(released.packages[0].manifest.gates.find(drc).status, "fail");
+    assert.deepEqual(released.record.overrides, overrides);
+  }
+
+  // A stored panel ID must never fall back to a different panel by name.
+  {
+    const p = project(), board = p.documents.find(d => d.kind === "pcb");
+    const first = WafflePanel.create(p, {name:"Original", board:board.id, rows:1, cols:1});
+    first.id = "legacy-panel";
+    const other = WafflePanel.create(p, {name:"LEGACY-PANEL", board:board.id, rows:1, cols:2});
+    p.documents.push(other, first);
+    const job = J.save(p, {name:"Panel saved", panel:first.id, outputs:[{kind:"gerber"}]});
+    assert.equal(R.preflight(p, job.name).panel, first.id);
+    p.documents.pop();
+    assert.throws(() => J.describe(p, job.name), /no panel legacy-panel/);
+    assert.throws(() => J.gerberMaskContext(p, job), /no panel legacy-panel/);
+    assert.throws(() => R.preflight(p, {...job, name:"Copy"}), /no panel legacy-panel/);
+    assert.throws(() => R.releaseSync(p, job.name, {date}), /no panel legacy-panel/);
+    assert.equal(R.preflight(p, job.name, {panel:"legacy-panel"}).panel, other.id);
+    assert.equal(R.preflight(p, job.name, {panel:other.id}).panel, other.id);
+  }
+
+  // History follows the rendered rows, including panel indices, saved filters and cache hits.
+  {
+    const p = project(), board = p.documents.find(d => d.kind === "pcb");
+    const panel = WafflePanel.create(p, {board:board.id, rows:1, cols:2});
+    p.documents.push(panel);
+    p.bomViews = [{name:"One", source:"schematic", query:"R1"}];
+    const set = {name:"Panel BOM", panel:panel.id, outputs:[{kind:"bom", options:{view:"One"}}]};
+    const cache = R.createCache();
+    // Multiple formats of one view share preparation, but each output is checked.
+    const owner = WafflePanel;
+    let layouts = 0;
+    try {
+      globalThis.WafflePanel = {...owner, panelBom(...args) { layouts++; return owner.panelBom(...args); }};
+      const outputs = ["csv", "xlsx", "html"].map(format => ({kind:"bom", label:format, options:{view:"One", format}}));
+      const gate = R.preflight(p, {...set, outputs}).checks.find(c => c.id === "bom");
+      assert.equal(layouts, 1);
+      assert.match(gate.summary, /3 fitted lines/);
+      for (const {label} of outputs) assert.ok(gate.items.some(item => item.text.includes("[" + label + "]")));
+      outputs[1].options.source = "pcb";
+      layouts = 0;
+      R.preflight(p, {...set, outputs:outputs.slice(0, 2)});
+      assert.equal(layouts, 2, "a source override needs a different report");
+    } finally { globalThis.WafflePanel = owner; }
+    const first = await R.release(p, set, {date, cache});
+    const csv = text(output(first, /\.csv$/).data);
+    assert.match(csv, /Source,Schematic/);
+    assert.match(csv, /R1_1, R1_2/);
+    assert.deepEqual(first.record.packages[0].bom.map(row => row[0]), ["R1_1,R1_2"]);
+    assert.match(first.record.gates.find(c => c.id === "bom").summary, /1 fitted line/);
+    const warm = await R.release(p, set, {date, cache});
+    assert.equal(warm.stats.cached, 1);
+    assert.deepEqual(warm.record.packages[0].bom, first.record.packages[0].bom);
+    panel.panel.cols++;
+    const next = R.releaseSync(p, set, {date});
+    assert.deepEqual(R.compare(first.record, next.record).bom.added.map(row => row.ref), ["R1_3"]);
+    p.bomViews[0].columns = ["comment", "quantity"];
+    const hidden = R.releaseSync(p, set, {date});
+    assert.match(text(output(hidden, /\.csv$/).data), /,3\r?\n?$/);
+    assert.deepEqual(hidden.record.packages[0].bom, next.record.packages[0].bom);
+    set.outputs.push({kind:"bom", options:{name:"All", source:"pcb"}});
+    const distinct = R.releaseSync(p, set, {date});
+    const compared = R.compare(first.record, distinct.record);
+    assert.equal(compared.bom.available, false, "different BOMs cannot collapse into one history entry");
+    assert.deepEqual(compared.bom.removed, []);
+    assert.ok(compared.files.added.some(f => f.path.endsWith("All.csv")));
+  }
+
+  // A grouped row can contain different manufacturer numbers. Compare by placement.
+  {
+    const p = project(), board = p.documents.find(d => d.kind === "pcb");
+    const [r1, r2] = ["R1", "R2"].map(ref => board.items.find(i => i.ref === ref));
+    r1.parameters = {MPN:"A"};
+    r2.parameters = {MPN:"B"};
+    p.bomViews = [{name:"Grouped", source:"pcb", groupBy:["footprint"], columns:["designator","mpn"]}];
+    const set = {name:"Group by footprint", outputs:[{kind:"bom", options:{view:"Grouped"}}]};
+    const first = R.releaseSync(p, set, {date});
+    r2.parameters.MPN = "C";
+    const second = R.releaseSync(p, set, {date});
+    assert.deepEqual(R.compare(first.record, second.record).bom.changed.map(c => [c.ref, c.fields]), [["R2", ["mpn"]]]);
+  }
+
+  // A draft can change without advancing the current view's edit counter.
+  {
+    const p = project(), set = {name:"Checks", outputs:[{kind:"bom"}]};
+    const host = globalThis.WaffleNavHost, rules = globalThis.WaffleRules;
+    try {
+      globalThis.WaffleNavHost = {project:() => p, projectEpoch:() => 1, authoredRevision:() => 1};
+      p.revision = {id:"draft-a", letter:"A", status:"draft"};
+      const preflight = R.preflight(p, set);
+      p.revision = {id:"draft-b", letter:"B", status:"draft"};
+      assert.throws(() => R.releaseSync(p, set, {date, preflight}), /changed since pre-flight/);
+      const odb = {name:"ODB", outputs:[{kind:"odb"}]};
+      const checked = R.preflight(p, odb, {odbEnabled:true});
+      assert.throws(() => R.releaseSync(p, odb, {date, preflight:checked, odbEnabled:false}), /changed since pre-flight/);
+      delete globalThis.WaffleRules;
+      const partial = R.preflight(p, set);
+      globalThis.WaffleRules = rules;
+      assert.throws(() => R.releaseSync(p, set, {date, preflight:partial}), /changed since pre-flight/);
+    } finally { globalThis.WaffleNavHost = host; globalThis.WaffleRules = rules; }
+  }
+
+  // Pre-flight belongs to one reviewed project, job and population.
+  {
+    const p = project(), board = p.documents.find(d => d.kind === "pcb");
+    const panel = WafflePanel.create(p, {board:board.id, rows:1, cols:1});
+    p.documents.push(panel);
+    const lite = WaffleVariants.create(p, {name:"Lite"});
+    const set = {name:"Reviewed", outputs:[{kind:"bom"}]};
+    const preflight = await R.preflightAsync(p, set, {date});
+    assert.throws(() => { preflight.checks.length = 0; }, TypeError);
+    const opts = {date, preflight:{...preflight}};
+    assert.ok((await R.release(p, set, opts)).ok);
+    assert.throws(() => R.releaseSync(Waffle.clone(p), set, opts), /changed since pre-flight/);
+    assert.throws(() => R.releaseSync(p, {...set, panel:panel.id}, opts), /changed since pre-flight/);
+    await assert.rejects(R.release(p, set, {...opts, variants:[lite.id]}), /changed since pre-flight/);
+    board.name = "Edited";
+    assert.throws(() => R.releaseSync(p, set, opts), /changed since pre-flight/);
+    assert.ok(R.releaseSync(p, set, {...opts, preflight:R.preflight(p, set)}).ok);
+    const bad = flawed();
+    const report = R.preflight(p, set, {reportOnly:true});
+    for (const preflight of [{checks:[]}, report])
+      assert.throws(() => R.releaseSync(bad, set, {date, preflight}), /DRC/);
+    assert.throws(() => R.releaseSync(p, {...set, board:board.name}), /not in the project/, "stored IDs cannot fall back to names");
+    delete board.items;
+    assert.throws(() => R.releaseSync(p, {...set, panel:panel.id}, {force:true}), /not loaded/);
+    p.documents = p.documents.filter(d => d !== board);
+    assert.throws(() => R.releaseSync(p, {...set, panel:panel.id}, {force:true}), /no board layout/);
+  }
+
   // ---- Release: one versioned package with release.json and RELEASE.md ---------------
   let first;
   {
@@ -144,6 +424,7 @@ require("../support/async-suite.cjs")(async () => {
     const byPath = new Map(out.files.map(f => [f.name.slice(name.length + 1), f]));
     assert.equal(manifest.files.length, out.files.length - 1);
     for (const f of manifest.files) assert.equal(J.sha256(byPath.get(f.path).data), f.sha256, f.path);
+    assert.deepEqual(out.packages[0].files, out.files.map(({name, data}) => ({name, bytes:J.bytesOf(data).length, sha256:J.sha256(data)})));
     const md = text(byPath.get("RELEASE.md").data);
     assert.match(md, /^# Sensor interface-1-2026-11-19/); assert.match(md, /Overridden: Fab accepts the pin-1 dot/); assert.match(md, /\| Git commit \| c{40} \(main\)/);
     assert.match(md, /- \[ \] \*\*Design rules \(DRC\)\*\*/);
@@ -155,6 +436,59 @@ require("../support/async-suite.cjs")(async () => {
     R.add(p, rec); R.add(p, rec);
     assert.equal(R.list(p).length, 1, "adding the same record twice keeps one");
     first = {p, rec};
+  }
+
+  // Every warm output must agree with an independent uncached release. Mutate one
+  // dependency at a time, always starting with the same project and the same cache.
+  {
+    const p = project(), [, board] = p.documents, other = Waffle.clone(board);
+    other.id = Waffle.id(); other.name = "Other";
+    for (const part of other.items) part.id = Waffle.id();
+    p.documents.push(other);
+    const V = WaffleVariants, lite = V.create(p, {name: "Lite"});
+    V.setParts(p, lite.id, V.rows(p).find(r => r.ref === "R1").keys, {fitted: false});
+    WaffleBOM.saveView(p, {name: "Build", variant: lite.id});
+    p.documents.push(WafflePanel.create(p, {board: board.id, rows: 1, cols: 2}));
+    // The fixture has no drawing or PDF renderer. The readme is assembled after the cached outputs.
+    const kinds = J.ORDER.filter(k => !["drawing", "pdf", "readme"].includes(k));
+    const set = {name: "Cache", board: board.id, outputs: kinds.map(kind =>
+      ({kind, id: kind, folder: kind, options: kind === "bom" ? {view: "Build"} : {}}))};
+    const opts = {date, force: true, odbEnabled: true, worker: false}, seed = R.createCache();
+    const cache = {get: key => seed.get(key), set() {}};
+    const rows = result => result.packages[0].report.outputs.map(({kind, status, summary, message, warnings, files}) =>
+      ({kind, status, summary, message, warnings, files: files.map(f => [f.name, f.sha256])}));
+    const baseline = rows(await R.release(p, set, {...opts, cache: seed}));
+    assert.equal(baseline.length, kinds.length);
+    assert.ok(baseline.every(r => r.files.length && r.files.every(([, sha]) => sha)));
+    const r1 = doc => doc.items.find(i => i.ref === "R1");
+    const changes = {
+      unchanged() {},
+      boardScope: ({board, sheet}) => board.sync = {scope: [sheet.id]},
+      siblingScope: ({other, sheet}) => other.sync = {scope: [sheet.id]},
+      boardMove: ({board}) => r1(board).x++,
+      siblingLink: ({other}) => r1(other).link = "other",
+      siblingRemoval: ({other}) => other.items = other.items.filter(i => i.ref !== "R1"),
+      boardDNP: ({board}) => r1(board).dnp = true,
+      sheetDNP: ({sheet}) => r1(sheet).dnp = true,
+      sheetValue: ({sheet}) => r1(sheet).value = "999",
+      sheetWires: ({sheet}) => sheet.items = sheet.items.filter(i => i.kind !== "wire"),
+      active: ({p}) => V.setActive(p, lite.id),
+      byName: ({set}) => set.variants = [lite.name],
+      pinnedBase: ({p, set}) => { V.setActive(p, lite.id); for (const out of set.outputs) out.options.variant = null; },
+      target: ({set, other}) => set.board = other.id,
+      panel: ({set, panel}) => set.panel = panel.id,
+      order: ({p}) => p.documents.reverse()
+    };
+    for (const [name, change] of Object.entries(changes)) {
+      const design = Waffle.clone(p), job = Waffle.clone(set), [sheet, board, other, panel] = design.documents;
+      change({p: design, set: job, sheet, board, other, panel});
+      Waffle.validate(design);
+      const fresh = rows(R.releaseSync(design, job, opts));
+      const warm = await R.release(design, job, {...opts, cache});
+      if (name === "unchanged") assert.equal(warm.stats.cached, kinds.length);
+      if (name.endsWith("Scope")) assert.notDeepEqual(fresh.find(r => r.kind === "erc"), baseline.find(r => r.kind === "erc"));
+      assert.deepEqual(rows(warm), fresh, "cached release disagrees after " + name);
+    }
   }
 
   // ---- Zip package, the cache, preview runs ----------------------------------------
@@ -320,6 +654,13 @@ require("../support/async-suite.cjs")(async () => {
       assert.equal(reads,3,"each indexed preview reads the retained input through the folder session");
       assert.notEqual(drill(first),drill(fresh));
       assert.equal(drill(changed),drill(fresh),"a translated release discovers current folder sources even with empty options");
+      // Parameter overrides make an applied copy. The folder still belongs to
+      // the authored project, even when the film writer receives that copy.
+      const variant = WaffleVariants.create(p,{name:"Assembly"});
+      variant.parts.unplaced = {params:{Manufacturer:"Other"}};
+      const applied = await generate({...opts,variant:variant.id});
+      assert.equal(reads,4);
+      assert.equal(drill(applied),drill(fresh));
       const unrelated = {name:"Order notes",panel:panel.id,outputs:[{kind:"notes"}]};
       await R.generate(p,unrelated,opts);
       assert.equal((await R.generate(p,unrelated,opts)).stats.cached,1,"an output that does not use retained sources still uses the cache");
@@ -359,6 +700,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.notEqual(named.files[0].name,renamed.files[0].name,"file templates read the job even when the output folder does not");
     assert.match(renamed.files[0].name,/Two-\.zip$/);
 
+    sheet.items.push({kind:"netlabel", id:"tagged", x:0, y:1, text:"Tagged", tags:["Wide"]});
     let fieldsRead = 0;
     for (let n=0;n<1000;n++) sheet.items.push({kind:"netlabel",id:"unrelated-" + n,x:n,y:0,
       get text() { fieldsRead++; return "Unrelated geometry"; }});
@@ -369,6 +711,67 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(fieldsRead,0,"a board-only cache hit leaves schematic row bodies unread");
     assert.equal(warmed.stats.cached,1);
     assert.equal(sha(warmed,/Notes\.txt$/),sha(first,/Notes\.txt$/));
+  }
+
+  // A schematic edit alone can move a tagged clearance rule onto a via.
+  // The old pour no longer connects the ground vias until it is rebuilt.
+  {
+    const p = Waffle.project("Pour"), [sheet, board] = p.documents, defs = new Map();
+    const P = WafflePolygonPour, Q = WaffleDesignQueryRecord;
+    const via = (id, x, net) => ({id, kind:"via", layer:"Multi", x, y:7, net, diameter:.8, drill:.3});
+    board.outline = [[0,0],[50,0],[50,40],[0,40]];
+    board.items = [
+      P.make([[1,1],[30,1],[30,30],[1,30]], {id:"fill", net:"GND", layer:"Top", removeDeadCopper:false}),
+      via("a", 7, "GND"), via("b", 12, "GND"), via("foreign", 20, "FOREIGN")
+    ];
+    WaffleProjectRules.edit(p, book => {
+      const base = book.list.find(r => r.type === "clearance" && Q.isAll(r.scope));
+      base.priority = 2;
+      book.list.push({...base, id:"wide", name:"Wide clearance", priority:1, gap:1.4,
+        scope:Q.selector("tag","Wide"), scope2:Q.selector("all")});
+    });
+    const label = {id:"label", kind:"netlabel", x:0, y:0, text:"OTHER"};
+    sheet.items = [label, {id:"wire", kind:"wire", tags:["Wide"], points:[[0,0],[12,0]]}];
+    const set = {name:"Copper", outputs:[{kind:"gerber", options:{readme:false}}]};
+    const cache = R.createCache(), top = run => sha(run, /\.GTL$/);
+    const airwires = () => WaffleConnectivity.inspectFull(board, defs, {project:p}).airwires.length;
+    P.apply(board, defs, {project:p});
+    assert.equal(airwires(), 0);
+    const original = top(await R.generate(p, set, {date, cache}));
+    label.text = "FOREIGN";
+    assert.equal(airwires(), 1);
+    const fresh = top(R.releaseSync(p, set, {date, force:true}));
+    assert.notEqual(fresh, original);
+    assert.equal(top(await R.release(p, set, {date, force:true, cache})), fresh, "release invalidates cached copper");
+    assert.equal(top(await R.generate(p, set, {date})), fresh, "preview retains the tagged wire and net label");
+    assert.equal(top(await R.generate(p, set, {date, cache})), fresh);
+    sheet.items = [{...label, tags:["Wide"]}];
+    assert.equal(top(await R.generate(p, set, {date, cache})), fresh, "a tagged label supplies its own net");
+  }
+
+  // Output pins select a design inside a package. They participate in the
+  // same release gate even when the package itself only names Base.
+  {
+    const p = project(), v = WaffleVariants.create(p, {name:"Alternate"});
+    const r = p.documents[0].items.find(i => i.ref === "R1");
+    v.parts = {[r.link]: {alternate: {def:"deleted", value:"15k"}}};
+    const set = J.save(p, {name:"Pinned order", variants:"base", outputs:[
+      {kind:"bom", options:{variant:v.id}}, {kind:"pnp", options:{variant:"Alternate"}}
+    ]});
+    const pf = R.preflight(p, set.name), gate = pf.checks.find(c => c.id === "variants");
+    assert.deepEqual(pf.targets.map(t => t.name), ["Base"]);
+    assert.equal(gate.status, "fail");
+    assert.equal(gate.items.length, 1, "the same alternate is checked once across outputs");
+    assert.match(gate.items[0].text, /Alternate.*not in the library/);
+    assert.throws(() => R.releaseSync(p, set.name, {date}), /Assembly variants/);
+    await assert.rejects(R.release(p, set.name, {date}), /Assembly variants/);
+    const disabled = {...set, outputs:[{kind:"pnp"}, {kind:"bom", enabled:false, options:{variant:v.id}}]};
+    assert.equal(R.preflight(p, disabled).checks.find(c => c.id === "variants").status, "pass");
+    delete v.parts[r.link].alternate.def;
+    const run = R.releaseSync(p, set.name, {date});
+    assert.equal(run.packages.length, 1);
+    for (const o of run.packages[0].manifest.outputs) assert.deepEqual(o.variant, {id:v.id, name:v.name});
+    assert.match(text(output(run, /RELEASE\.md$/).data), /Pick and place \(Alternate\)/);
   }
 
   // ---- A pinned variant is part of every assembly and ODB++ cache entry --
@@ -401,8 +804,8 @@ require("../support/async-suite.cjs")(async () => {
   // ---- Writes during an asynchronous output cannot enter the release cache --
   {
     const p = project(), cache = R.createCache(), previous = globalThis.WaffleNavHost;
-    let stamp = 0;
-    globalThis.WaffleNavHost = {project:()=>p,authoredRevision:()=>stamp};
+    let stamp = 0, epoch = 1;
+    globalThis.WaffleNavHost = {project:()=>p,authoredRevision:()=>stamp,projectEpoch:()=>epoch};
     try {
       const set = {name:"Guarded output",outputs:[{kind:"pnp"}]};
       const worker = {for:() => ({async run() {
@@ -411,7 +814,140 @@ require("../support/async-suite.cjs")(async () => {
       }, stop() { assert.fail("Release must leave the supplied worker running."); }})};
       await assert.rejects(R.generate(p,set,{date,cache,worker}),/design changed/);
       assert.equal(cache.size,0);
+      const reopened = {for:() => ({async run() { epoch++; return {files:[]}; }})};
+      await assert.rejects(R.generate(p,set,{date,cache,worker:reopened}),/design changed/);
+      assert.equal(cache.size,0);
     } finally { globalThis.WaffleNavHost = previous; }
+  }
+
+  // Callers without a session can edit while awaiting a release. Never publish
+  // their later placements under the original approval, even if they undo the edit.
+  {
+    const p = project(), set = {name:"Approved placements",outputs:[{kind:"pnp"}]};
+    const r = p.documents.find(d => d.kind === "pcb").items.find(i => i.ref === "R1"), x = r.x;
+    const preflight = R.preflight(p,set,{date}), cache = R.createCache();
+    const original = R.releaseSync(p,set,{date,preflight});
+    const restored = await R.release(p,set,{date,preflight,cache,progress({phase}) {
+      if (phase === "start") r.x++;
+      if (phase === "done") r.x = x;
+    }});
+    assert.equal(r.x,x);
+    const placement = /Pick Place.*\.csv$/;
+    assert.equal(sha(restored,placement),sha(original,placement));
+    const warm = await R.generate(p,set,{date,cache});
+    assert.equal(warm.stats.cached,1);
+    assert.equal(sha(warm,placement),sha(original,placement));
+    await assert.rejects(R.release(p,set,{date,preflight,progress({phase}) {
+      if (phase === "start") { r.x++; p.library = flawed().library; }
+    }}),/design changed/);
+    assert.equal(R.preflight(p,set,{date}).checks.find(c => c.id === "drc").status,"fail");
+  }
+
+  // A cached preview cannot pass a borrowed file buffer or a transient variant
+  // context to an approved release.
+  {
+    const p = project(), cache = R.createCache(), v = WaffleVariants.create(p,{name:"Lite"});
+    const job = {name:"Preview",variants:[v.id],outputs:[{kind:"notes"},{kind:"pnp"},{kind:"gerber",options:{pack:"Fab.zip"}}]};
+    for (const variants of [v.id, {id:v.id}])
+      assert.throws(() => R.releaseSync(p,{...job,variants},{date}),/choose assembly variants/);
+    const preflight = R.preflight(p,job,{date}), original = R.releaseSync(p,job,{date,preflight});
+    const r = p.documents.find(d => d.kind === "schematic").items.find(i => i.ref === "R1");
+    const preview = await R.generate(p,job,{date,cache,progress({phase,kind,files}) {
+      if (kind === "gerber" && phase === "done") files[0].data[0] = 0;
+      if (kind !== "notes") return;
+      if (phase === "start") r.dnp = true;
+      if (phase === "done") delete r.dnp;
+    }});
+    assert.equal(sha(preview,/Fab\.zip$/),sha(original,/Fab\.zip$/));
+    output(preview,/Fab\.zip$/).data[0] = 0;
+    for (let n = 0; n < 2; n++) {
+      const warm = await R.release(p,job,{date,cache,preflight});
+      assert.equal(warm.stats.cached,3);
+      for (const file of [/Pick Place.*\.csv$/, /Fab\.zip$/]) assert.equal(sha(warm,file),sha(original,file));
+      output(warm,/Fab\.zip$/).data[0] = 0;
+    }
+  }
+
+  // A save can reorder parameter spellings without changing the input hash.
+  // Neither the selected supplier part nor population may depend on insertion order.
+  {
+    const p = project(), V = WaffleVariants, lite = V.create(p, {name: "Lite"});
+    const [sheet, board] = p.documents, part = board.items.find(i => i.ref === "R1");
+    const key = sheet.items.find(i => i.ref === "R2").link;
+    const set = {name: "Aliases", variants: [lite.id], outputs: [
+      {kind: "pnp"}, {kind: "bom", options: {source: "pcb", style: "pcbway"}}
+    ]};
+    V.setParts(p, lite.id, [part.link], {params: {Manufacturer: "Acme"}});
+    const cache = R.createCache(), opts = {date, cache, force: true};
+    for (const reverse of [false, true]) {
+      part.parameters = reverse ? {MPN: "AAA", "Manufacturer Part Number": "BBB"} : {"Manufacturer Part Number": "BBB", MPN: "AAA"};
+      V.setParts(p, lite.id, [key], {params: reverse ? {dnp: "no", DNP: "yes"} : {DNP: "yes", dnp: "no"}});
+      const warm = await R.release(p, set, opts), fresh = R.releaseSync(p, set, {date, force: true});
+      assert.equal(warm.stats.cached, reverse ? 2 : 0);
+      for (const file of [/Pick Place.*\.csv$/, /BOM.*\.csv$/]) assert.equal(sha(warm, file), sha(fresh, file));
+      assert.match(text(output(fresh, /BOM.*\.csv$/).data), /Acme,AAA/);
+      assert.doesNotMatch(text(output(fresh, /Pick Place.*\.csv$/).data), /"R2"/);
+    }
+  }
+
+  // A linked placement on another board can change the selected board's population.
+  {
+    const p = project(), board = p.documents.find(d => d.kind === "pcb"), sibling = Waffle.clone(board);
+    sibling.id = "other";
+    for (const item of sibling.items) item.id = "other-" + item.id;
+    p.documents.push(sibling);
+    const set = {name:"Placements",board:board.id,outputs:[{kind:"pnp"}]}, cache = R.createCache();
+    const csv = run => text(output(run,/Pick Place.*\.csv$/).data);
+    assert.match(csv(await R.generate(p,set,{date,cache})),/"R1"/);
+    const r = sibling.items.find(i => i.ref === "R1");
+    r.dnp = true;
+    assert.doesNotMatch(csv(await R.release(p,set,{date,cache})),/"R1"/);
+    delete r.dnp;
+    const lite = WaffleVariants.create(p,{name:"Lite"});
+    WaffleVariants.setParts(p,lite.id,[r.link],{fitted:false});
+    J.save(p,{...set,variants:[lite.id]});
+    assert.doesNotMatch(csv(await R.generate(p,set.name,{date,cache})),/"R1"/);
+    assert.match(csv(await R.generate(p,set.name,{date,variant:null,cache})),/"R1"/);
+  }
+
+  // Sheet exclusions, masks and schematic DNP all reach the same fabrication
+  // model in standalone previews and in a release made from a warm cache.
+  {
+    const p = project(), sheet = p.documents.find(d => d.kind === "schematic");
+    const r = sheet.items.find(i => i.ref === "R1"), cache = R.createCache();
+    const set = {name:"Placement counts",outputs:[{kind:"notes"},{kind:"pnp",options:{style:"jlc"}}]};
+    const notes = run => text(output(run,/Notes\.txt$/).data);
+    const placement = run => text(output(run,/\.csv$/).data);
+    const first = await R.generate(p,set,{date,cache});
+    r.dnp = true;
+    assert.notEqual(notes(await R.generate(p,set,{date,cache})),notes(first));
+    delete r.dnp;
+    r.parameters = {"EXCLUDE FROM BOM":"yes"};
+    assert.doesNotMatch(placement(await R.generate(p,set,{date,cache})),/"R1"/);
+    sheet.items.push({id:"mask",kind:"compilemask",x:-500,y:-500,w:1000,h:1000});
+    Waffle.validate(p);
+    const masked = await R.generate(p,set,{date,cache});
+    assert.match(placement(masked),/"R1"/);
+    assert.equal(placement(masked),placement(await R.release(p,set,{date,cache,force:true})));
+    assert.equal(placement(masked),placement(R.releaseSync(p,set,{date,force:true})));
+  }
+
+  // A pinned ID can match a legacy alias. A scalar
+  // base policy and an explicit null still select the base design.
+  {
+    const p = project(), r = p.documents.find(d => d.kind === "pcb").items.find(i => i.ref === "R1");
+    p.variants = [{id:"base",name:"Imported Lite",parts:{[r.link]:{fitted:false}}}];
+    Waffle.validate(p);
+    const set = {name:"Imported",variants:["base"],variantIds:true,outputs:[{kind:"pnp"}]};
+    const named = WaffleVariants.create(p, {name:"Base"});
+    assert.equal(R.targets(p, {variants:["Base"]})[0].ref, named.id);
+    assert.equal(R.targets(p, {variants:"base"})[0].ref, null);
+    const csv = run => text(output(run,/Pick Place.*\.csv$/).data);
+    assert.doesNotMatch(csv(R.releaseSync(p,set,{date})),/"R1"/);
+    J.save(p,set);
+    assert.doesNotMatch(csv(await R.generate(p,set.name,{date})),/"R1"/);
+    assert.match(csv(await R.generate(p,set.name,{date,variant:null})),/"R1"/);
+    assert.match(csv(R.releaseSync(p,set.name,{date,variants:"base"})),/"R1"/);
   }
 
   // Derived repours can advance the view revision. Authored edits or replacement
@@ -489,13 +1025,41 @@ require("../support/async-suite.cjs")(async () => {
     } finally { globalThis.WaffleNavHost = host; globalThis.WafflePolygonPour = pour; }
   }
 
+  // Distinct selectors can resolve to the same package path. Reject the whole
+  // release before generating even the first file, including forced releases.
+  {
+    const job = {name:"Assembly", outputs:[{kind:"bom"}]};
+    for (const names of [["Base"], ["A/B", "A-B"], ["Lite"]]) {
+      const p = project();
+      const [firstVariant] = names.map(name => WaffleVariants.create(p, {name}));
+      const variants = names[0] === "Lite" ? [firstVariant.id, firstVariant.name] : "all";
+      const opts = {date, variants, force:true};
+      const collision = /package|destination|duplicate|same path/i;
+      assert.throws(() => R.releaseSync(p, job, opts), collision);
+      let starts = 0;
+      await assert.rejects(R.release(p, job, {...opts, progress(e) { if (e.phase === "start") starts++; }}), collision);
+      assert.equal(starts, 0);
+    }
+  }
+
   // ---- Per-variant release: one package per variant ---------------------------------
   {
     const p = project(), lite = WaffleVariants.create(p, {name: "Lite"});
-    const r1 = p.documents.find(d => d.kind === "schematic").items.find(i => i.kind === "part" && /^R/.test(i.ref));
+    const r1 = p.documents.find(d => d.kind === "schematic").items.find(i => i.kind === "part" && i.ref === "R1");
+    const job = {name: "Assy", outputs: [{kind: "gerber"}, {kind: "bom", options: {format: "csv"}}, {kind: "pnp"}]};
+    const before = R.releaseSync(p, job, {date, variants:"all"}).record;
     WaffleVariants.setParts(p, lite.id, [r1.link || r1.id], {fitted: false});
     const cache = R.createCache();
-    const out = await R.release(p, {name: "Assy", outputs: [{kind: "gerber"}, {kind: "bom", options: {format: "csv"}}, {kind: "pnp"}]}, {date, variants: "all", cache});
+    const out = await R.release(p, job, {date, variants: "all", cache});
+    const base = R.compare(before, out.record, {variant:"Base"});
+    assert.deepEqual(base.bom.removed, []);
+    assert.ok(!base.files.changed.some(f => /Pick Place/.test(f.path)));
+    for (const diff of [R.compare(before, out.record, {variant:"Lite"}), R.compare(before, out.record)]) {
+      assert.ok(diff.bom.removed.some(row => row.ref.includes("R1")), "history includes Lite's unfitted R1");
+      assert.ok(diff.files.changed.some(f => /Pick Place/.test(f.path)), "history includes Lite's changed placement file");
+    }
+    assert.throws(() => R.compare(before, out.record, {variant:"Unknown"}), /variant|Unknown/i);
+    assert.deepEqual(out.record.packages.map(pkg => pkg.variantId), [null, lite.id]);
     assert.deepEqual(out.packages.map(x => x.name), ["Sensor interface-1-Base-2026-11-19", "Sensor interface-1-Lite-2026-11-19"]);
     const pick = (pkg, re) => out.files.find(f => f.name.startsWith(pkg + "/") && re.test(f.name));
     const [b, l] = out.packages.map(x => x.name);
@@ -508,10 +1072,33 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(!text(pick(l, /Pick Place/).data).includes('"' + r1.ref + '"'), "the not-fitted part leaves the Lite pick and place");
     assert.ok(text(pick(b, /Pick Place/).data).includes('"' + r1.ref + '"'));
     assert.equal(JSON.parse(text(pick(l, /release\.json$/).data)).variant.name, "Lite");
+    // Older records have only the display name. Newer records survive a rename.
+    const legacy = Waffle.clone(before);
+    for (const pkg of legacy.packages) delete pkg.variantId;
+    assert.deepEqual(R.compare(legacy, out.record).bom, R.compare(before, out.record).bom);
+    WaffleVariants.rename(p, lite.id, {name:"Compact"});
+    const renamed = R.releaseSync(p, job, {date, variants:"all"}).record;
+    assert.equal(renamed.packages[1].variant, "Compact");
+    assert.equal(renamed.packages[1].variantId, lite.id);
+    assert.deepEqual(R.compare(before, renamed, {variant:lite.id}).bom.removed.map(r => r.ref), ["R1"]);
     const vc = R.preflight(p, {name: "x", outputs: [{kind: "bom"}]}, {variants: "all"}).checks.find(c => c.id === "variants");
     assert.equal(vc.status, "pass", JSON.stringify(vc));
     lite.parts.ghost = {fitted: false};
     assert.equal(R.preflight(p, {name: "x", outputs: [{kind: "bom"}]}, {variants: "all"}).checks.find(c => c.id === "variants").status, "warn", "stale variant entries warn");
+  }
+
+  // Both filenames normalize to BOM-{}.csv. Match the surviving path first.
+  {
+    const p = project(), lite = WaffleVariants.create(p, {name:"Lite"});
+    const job = {name:"Two BOMs", revision:"1", variants:[lite.id],
+      outputs:["BOM-1", "BOM-Lite"].map(name => ({kind:"bom", options:{name}}))};
+    const before = R.releaseSync(p, job, {date}).record;
+    job.outputs.shift();
+    const after = R.releaseSync(p, job, {date}).record;
+    const {files} = R.compare(before, after);
+    assert.ok(files.same.includes("BOM/BOM-Lite.csv"));
+    assert.deepEqual(files.removed.map(f => f.path), ["BOM/BOM-1.csv"]);
+    assert.deepEqual(files.added, []);
   }
 
   // ---- Compare two releases ------------------------------------------------------
@@ -561,6 +1148,21 @@ require("../support/async-suite.cjs")(async () => {
     const profiles = [...manifest.keys()].filter(name => /^WaffleFabPresets/.test(name) || name === "WaffleFabProfiles");
     assert.deepEqual(profiles, ["WaffleFabPresets", "WaffleFabPresetsJLCPCB", "WaffleFabProfiles"]);
     for (const [, f] of R.WORKER_GLOBALS) assert.ok(fs.existsSync(path.resolve(workerDir, f)), f);
+  }
+
+  // A pooled file worker retains the project across job renames.
+  {
+    const vm = require("node:vm"), p = project(), cache = R.createCache();
+    const scope = vm.createContext({WaffleOutputJobs:J, self:{}, importScripts() {}});
+    vm.runInContext(fs.readFileSync(require.resolve("../../app/packages/fab-outputs/release-worker.js"), "utf8"), scope);
+    await scope.self.onmessage({data:{type:"project", project:p}});
+    const worker = {for:() => ({run:(set, out, opts) => scope.WaffleReleaseWorker.run({set, out, opts})})};
+    for (const name of ["Before", "After"]) {
+      const set = {name, folder:"Test", outputs:[{kind:"pnp", options:{name:"{job}-Pick.csv"}}]};
+      const preview = await R.generate(p, set, {date, worker, cache});
+      assert.equal(preview.stats.worker, 1);
+      assert.equal(preview.files[0].name, "Test/Assembly/" + name + "-Pick.csv");
+    }
   }
 
   // ---- The DFM gate uses the selected Gerber outputs' mask openings ------------------
@@ -691,5 +1293,22 @@ require("../support/async-suite.cjs")(async () => {
     const rows = WaffleReleasePreview.csvRows('a,"b,c",d\r\n1,"2 ""x""",3\r\n', 5);
     assert.deepEqual(rows, [["a", "b,c", "d"], ["1", '2 "x"', "3"]]);
   }
+  // Loading a folder's frozen revision chunks does not change the working design.
+  {
+    for (const m of ["source-file", "sexpr", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "revisions"])
+      require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+    const p = project(), set = {name:"History", outputs:[{kind:"pnp"}, {kind:"bom"}]};
+    WaffleRevisions.freeze(p, {letter:"A"});
+    const store = p.revisionStore;
+    delete p.revisionStore;
+    const opts = {date, cache:R.createCache(), preflight:R.preflight(p, set, {date})};
+    const cold = await R.release(p, set, opts);
+    const warm = await R.release(p, set, {...opts, progress() { p.revisionStore = store; }});
+    assert.equal(p.revisionStore, store);
+    assert.equal(R.designHash(p), cold.record.designHash);
+    assert.equal(warm.record.id, cold.record.id);
+    assert.equal((await R.release(p, set, opts)).stats.cached, 2);
+  }
+
   console.log("PASS release: names, migration, vendor bundles, pre-flight + overrides, manifest, zip, cache, variants, compare, worker list, thumbnails");
 });

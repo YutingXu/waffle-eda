@@ -30,8 +30,8 @@
 #            the generated contract suite (mcp-contract.py; --full adds every in-range value)
 #            and the feature MCP suites (diff, review, MCAD, authoring, bus route, generic parts, symbol wizard, fab parity, collab relay, Git security, model types, ngspice,
 #            Butter commands and transport, design queries, notebook calculations)
-#   static   CSS tokens, UI library lint, CI suite coverage (tests/maintenance/ci-suites.py), module closure and silent fallbacks (tests/core/module-closure.cjs and
-#            silent-fallbacks.cjs in one process with the pinned Node; their baselines may not grow since origin/main),
+#   static   CSS tokens, UI library lint, CI suite coverage (tests/maintenance/ci-suites.py), module closure, silent fallbacks and guarded edits (tests/core/module-closure.cjs,
+#            silent-fallbacks.cjs and guarded-edits.cjs in one process with the pinned Node; their baselines may not grow since origin/main),
 #            reachability, shortcuts, startup budget, generated assets and Git hygiene,
 #            extension registry publisher, VS Code schema/viewer and typecheck
 #            (scripts/typecheck.sh: tsc over types/baseline.json; installs the pinned Node and
@@ -42,7 +42,7 @@
 #            (scripts/build-windows.sh), with a pinned .NET 8 SDK installed in user space
 #            (scripts/ci/install-dotnet.sh; DOTNET=/path/to/dotnet to use another)
 #   harness  native/tests/macos-harness/run.sh (needs a logged-in GUI session; runs in the background unless
-#            HARNESS_FOREGROUND=1, see run.sh)
+#            HARNESS_FOREGROUND=1, see run.sh), signed update and rollback with a temporary identity
 #   click    tests/support/click-through-cold-test.py, then scripts/click-through.sh pcb and schematic (warm + cold passes)
 #   perf     scripts/perf-canvas.sh, scripts/perf-pour.sh (tiled live repour budgets), scripts/perf-view-feel.sh (no blank zoom
 #            frames, part-drag work per move), then scripts/perf-ui.sh (UI-shell p95 budgets) and scripts/perf-sch.sh
@@ -91,12 +91,12 @@ pinned_node() {
   fi
   print -r -- $node
 }
-# Module closure and silent fallbacks in one process (one parse of app/). In a Git checkout their
+# Module closure, silent fallbacks and guarded edits in one process (one parse of app/). In a Git checkout their
 # baselines may not have grown since origin/main; without a merge base (a shallow clone) that fails.
 app_script_checks() {
   local node since=(); node=$(pinned_node) || return 1
   [[ -e .git ]] && since=(--since-main) || print "SKIP baseline growth since origin/main: source archive"
-  $node tests/support/ratchet.cjs $since tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs
+  $node tests/support/ratchet.cjs $since tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs tests/core/guarded-edits.cjs
 }
 e2e_full() {
   local node rc=0
@@ -166,10 +166,13 @@ windows_conformance() {
 }
 # run.sh can exit 0 although the harness printed FAIL lines ("RESULT 3 failed"), so judge its output.
 harness() {
-  native/tests/macos-harness/run.sh $scratch/harness | tee $scratch/harness.log
+  local -x HARNESS_INSTALL=${scratch:A}/installed HARNESS_OUT=${scratch:A}/build
+  HARNESS_UPDATE_BUILD=1 native/tests/macos-harness/run.sh $scratch/harness | tee $scratch/harness.log
   local rc=${pipestatus[1]}
   (( rc == 0 )) && grep -q '^RESULT ok' $scratch/harness.log && ! grep -q '^FAIL' $scratch/harness.log || return 1
-  HARNESS_REUSE_APP=1 HARNESS_SUITE=field-text native/tests/macos-harness/run.sh $scratch/field-text
+  HARNESS_REUSE_APP=1 HARNESS_SUITE=field-text native/tests/macos-harness/run.sh $scratch/field-text || return 1
+  HARNESS_REUSE_APP=1 HARNESS_SUITE=legacy-folder native/tests/macos-harness/run.sh $scratch/legacy-folder || return 1
+  sh native/tests/updater/run.sh --host "$HARNESS_INSTALL/WaffleHarness.app"
 }
 windows_build() {
   local dotnet=${DOTNET:-}

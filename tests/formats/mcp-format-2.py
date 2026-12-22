@@ -120,6 +120,35 @@ class FolderTests(unittest.TestCase):
         return {path.relative_to(root).as_posix(): digest(path.read_bytes()) for path in root.rglob("*") if path.is_file() and
                 not path.relative_to(root).as_posix().startswith((".waffle/journal/", ".waffle/local/")) and path.suffix != ".waffle-ai"}
 
+    @patch.object(sys, "path", [str(SERVER.parent), *sys.path])
+    def test_refresh_preserves_physical_receipts_and_matches_reopen(self):
+        from server import Server
+
+        for packs in (True, False):
+            for eol in (b"\n", b"\r\n"):
+                with self.subTest(packs=packs, eol=eol), patch.dict(os.environ, self.env):
+                    root = shutil.copytree(ROOT / "tests/fixtures/format-2/revisions", self.temp / f"refresh-{packs}-{len(eol)}")
+                    manifest, board = root / "Revisions.waffle", root / "Board.wpcb"
+                    if not packs:
+                        manifest.write_bytes(b"".join(row for row in manifest.read_bytes().splitlines(True)
+                                                      if b'"key":"boardRevision.' not in row))
+                    board.write_bytes(board.read_bytes().replace(b"\n", eol))
+                    service = Server(manifest)
+                    try:
+                        folder = service.folder
+                        _, source = folder.full(local_sources=True)
+                        edited = board.read_bytes().replace(b"SENSE", b"CHECK", 1)
+                        board.write_bytes(edited)
+                        self.assertIsNone(folder.refresh(source, {board.name: "0" * 64}))
+                        refreshed, _ = folder.refresh(source, {board.name: digest(edited)})
+                        self.assertEqual(folder.last["read_set"][board.name], digest(edited))
+                        members = folder.last["members"]
+                        _, reopened = folder.full(local_sources=True)
+                        self.assertEqual(refreshed, reopened)
+                        self.assertEqual(members, folder.last["members"])
+                    finally:
+                        service.close()
+
     def test_rebind_link_retains_exact_nested_native_extension(self):
         fixtures = ROOT / "tests/fixtures"
         links = fixtures / "butter-acceptance/links"
@@ -163,6 +192,17 @@ class FolderTests(unittest.TestCase):
                     listed = transport.tool("run_command", {"command": "butter.links.list", "args": {}})
                     saved, = listed["untrusted_design_text"]["rows"]
                     self.assertEqual((saved["id"], saved["target"]["objectId"]), (record["id"], other))
+
+    def test_every_save_loads_the_revisions_model(self):
+        # A save checks the board revisions it carries (format-2-model.js manifestEdits), so every MCP save path loads
+        # the revisions model: a command that names no revision (butter.links.rebind above) saved without it.
+        sys.path.insert(0, str(ROOT / "mcp"))
+        import board_runner
+        import commands  # The server also registers the revision command modules.
+        assert commands
+        loaded = [name for name, _ in board_runner.resolve(["folder-save-mcp"])]
+        self.assertIn("revision-store", loaded)
+        self.assertNotIn("revisions", loaded, "a native save is independent of the history commands")
 
     def test_durable_fabrication_preset_rule_read_and_export(self):
         fixture = ROOT / "tests/fixtures/format-2/durable-preset"

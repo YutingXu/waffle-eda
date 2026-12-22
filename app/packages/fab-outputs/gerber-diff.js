@@ -844,8 +844,9 @@ globalThis.WaffleGerberDiff = (() => {
     async function loadPcbAs(sideKey = "before", opts = {}) {
       const genKey = sideKey === "before" ? "loadGenA" : "loadGenB";
       const gen = ++state[genKey];
+      const current = U().captureTarget();
       const fab = FAB() || await G.WaffleLazy?.need?.("WaffleFabOutputs");
-      if (state.disposed || gen !== state[genKey]) return [];
+      if (state.disposed || gen !== state[genKey] || !current()) return [];
       const host = G.WaffleNavHost;
       const project = opts.project || host?.project?.() || state.project;
       const hostDoc = host?.doc?.()?.kind === "pcb" ? host.doc() : null;
@@ -861,7 +862,7 @@ globalThis.WaffleGerberDiff = (() => {
       const pkg = fab.build(project, doc, opts.fabOptions);
       const cam = (pkg?.files || []).filter(f => parser.isCamFilename(f.name) && typeof f.content === "string");
       const parsed = await Promise.all(cam.map(f => parser.parseFileAsync(f.name, f.content)));
-      if (state.disposed || gen !== state[genKey]) return [];
+      if (state.disposed || gen !== state[genKey] || !current()) return [];
       if (sideKey === "before") {
         state.beforeEntries = parsed;
         state.beforeLabel = doc.name + " (PCB)";
@@ -879,7 +880,7 @@ globalThis.WaffleGerberDiff = (() => {
       const isStale = () => state.disposed || gen !== state[genKey];
       if (isStale()) return [];
       const out = await U().parseCamItems(items, { filterNonCam: !!opts.filterNonCam, isStale });
-      if (out.stale) return [];
+      if (out.stale || isStale()) return [];
       U().reportLoadOutcome(out, !!opts.filterNonCam);
       if (!out.parsed.length) return [];
       if (sideKey === "before") {
@@ -1046,16 +1047,19 @@ globalThis.WaffleGerberDiff = (() => {
       syncActions();
       syncStandaloneChrome();
       if (opts.mode) setMode(opts.mode);
-      if (opts.beforeEntries?.length) {
-        await loadFilesFor("before", opts.beforeEntries, opts.beforeLabel);
-      } else if (opts.beforeFiles?.length) {
-        await loadFilesFor("before", opts.beforeFiles, opts.beforeLabel);
+      // A newer load or swap on either side supersedes this pairing.
+      const afterGen = state.loadGenB;
+      const before = opts.beforeEntries?.length ? opts.beforeEntries : opts.beforeFiles;
+      const after = opts.afterEntries?.length ? opts.afterEntries : opts.afterFiles;
+      if (before?.length) {
+        const gen = ++state.loadGenA;
+        await loadFilesFor("before", before, opts.beforeLabel, {gen});
+        if (gen !== state.loadGenA) return;
       } else if ((opts.vsPcb === true || (opts.vsPcb !== false && !state.beforeEntries.length)) && pcbAvailable) {
-        await loadPcbAs("before", opts);
+        if (!(await loadPcbAs("before", opts)).length) return;
       }
-      if (state.disposed) return;
-      if (opts.afterEntries?.length) await loadFilesFor("after", opts.afterEntries, opts.afterLabel);
-      else if (opts.afterFiles?.length) await loadFilesFor("after", opts.afterFiles, opts.afterLabel);
+      if (state.disposed || afterGen !== state.loadGenB) return;
+      if (after?.length) await loadFilesFor("after", after, opts.afterLabel);
     }
 
     function dispose() {
@@ -1084,9 +1088,10 @@ globalThis.WaffleGerberDiff = (() => {
   }
 
   async function open(options = {}) {
+    const current = U()?.captureTarget(!options.standalone && options.vsPcb !== false);
     await G.WaffleLazy?.need?.(["WaffleGerberParser", "WaffleWorkerPool", "WaffleDocViews", "WaffleCamera", "WaffleCanvasInput", "WaffleFabOutputs", "WaffleUIKit"]);
+    if (current && !current()) return null;
     G.WaffleStartPage?.close?.();
-    let p;
     G.WaffleDocViews.open(ID, {
       title: options.title || "Gerber Diff",
       tip: "Compare Gerber & Excellon layers visually",
@@ -1107,13 +1112,12 @@ globalThis.WaffleGerberDiff = (() => {
         if (wasStandalone && detail?.reason !== "replace") U().scheduleStandaloneReturn("gerber-viewer", () => !!instance);
       }
     });
-    if (instance) {
-      syncStandaloneChrome();
-      instance.focus();
-      p = instance.apply(options);
-    }
-    await p;
-    return instance;
+    const opened = instance;
+    if (!opened) return null;
+    syncStandaloneChrome();
+    opened.focus();
+    await opened.apply(options);
+    return instance === opened ? opened : null;
   }
 
   function close() {

@@ -6,7 +6,7 @@
 // deleting keep what was typed).
 // Run: node tests/schematic/naming.cjs   (scripts/test-jsc.sh naming runs the DOM-free part)
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "sch-objects", "hierarchy", "net-intent", "altium-rules", "query", "signals", "rules", "net-intent-index", "signals-panel", "naming"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["project-session", "model", "parts", "sch-objects", "hierarchy", "net-intent", "altium-rules", "query", "signals", "rules", "net-intent-index", "signals-panel", "naming"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, X = WaffleNetIntentIndex, NM = WaffleNaming;
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
@@ -222,7 +222,14 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(saved.name, "Naming.waffle-naming.json");
     assert.deepEqual(JSON.parse(saved.text).conventions, {stems: {rail: ["VPROG"]}, rs485: "B"});
     assert.match(info, /exported to Naming\.waffle-naming\.json/);
-    const hostB = {...hostA, project: () => b};
+    let active = b;
+    const hostB = {...hostA, project: () => active};
+    NM.render(root, hostB);
+    const pending = [...root.querySelectorAll("button")].find(x => x.textContent === "Import…").onclick();
+    active = A.clone(b);
+    await pending;
+    assert.ok(!root.querySelector(".nm-import"), "a pending import cannot open on a same-ID copy");
+    active = b;
     NM.render(root, hostB);
     await [...root.querySelectorAll("button")].find(x => x.textContent === "Import…").onclick();
     const box = root.querySelector(".nm-import");
@@ -230,8 +237,14 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(box.querySelector(".nm-import-head").textContent, "Importing Naming.waffle-naming.json (from Naming)");
     assert.deepEqual([...box.querySelectorAll(".nm-import-list li")].map(li => li.textContent), ["Addrail word VPROG", "Addchoice rs485: B"]);
     assert.equal(b.signals?.conventions, undefined, "nothing written before Import");
+    active = A.clone(b);
+    NM.render(root, hostB);
+    assert.ok(!root.querySelector(".nm-import"), "a completed preview belongs to its project");
+    active = b;
+    NM.render(root, hostB);
+    await [...root.querySelectorAll("button")].find(x => x.textContent === "Import…").onclick();
     const before = edits;
-    [...box.querySelectorAll("button")].find(x => x.textContent === "Import 2 changes").onclick();
+    [...root.querySelector(".nm-import").querySelectorAll("button")].find(x => x.textContent === "Import 2 changes").onclick();
     assert.equal(edits, before + 1, "one undo step");
     assert.deepEqual(b.signals.conventions, {stems: {rail: ["VPROG"]}, rs485: "B"});
     assert.ok(!root.querySelector(".nm-import"), "the preview closes");
