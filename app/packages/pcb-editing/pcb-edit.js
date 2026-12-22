@@ -993,7 +993,7 @@ globalThis.WafflePCBEdit = (() => {
       if (drops.length && T?.rebuild) try { add = T.rebuild(doc, lookup, drops, {project}).add; } catch { add = []; }
       if (add.length) { doc.items.push(...add); out.rebuilt = add.map(i => i.id); }
     }
-    if (pcb) globalThis.Waffle?.pruneOrphanMeanders?.(doc);
+    if (pcb) out.meanders = globalThis.Waffle?.settleMeanders?.(doc);
     return out;
   }
   // ---- which teardrops an edit can have left stale
@@ -1063,6 +1063,7 @@ globalThis.WafflePCBEdit = (() => {
     if (r.mirrors.length) notes.push(plural(r.mirrors.length, "bottom-side footprint") + " updated to match the library (" + [...new Set(r.mirrors.map(d => d.footprint?.name || d.name))].slice(0, 4).join(", ") + ")");
     const removed = r.teardrops.length - (r.rebuilt?.length || 0);
     if (removed > 0) notes.push(plural(removed, "stale teardrop") + " removed");
+    if (r.meanders?.dropped) notes.push(A().lostMeanders(r.meanders.dropped, true).slice(0, -1));
     return notes.join("; ");
   }
 

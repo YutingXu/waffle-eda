@@ -678,4 +678,110 @@ function makeBoard() {
   assert.ok(dropped > 100);
 }
 
+// 13. One end of a tuned track is moved or routed again: the record takes the line its pattern still stands on, so that
+// the meander can be removed (the track straight again between its present ends) and tuned again. Without its pattern
+// it is dropped, which the edit says.
+{
+  require(appFile("pcb-edit.js"));
+  const defs = new Map(), copy = x => JSON.parse(JSON.stringify(x));
+  const tuned = (target = 58, o = {}) => {
+    const doc = makeBoard();
+    L.applyPlan(doc, L.tuneNet(doc, defs, "SIG1", {target, style: "accordion", amplitude: 1.5, gap: .4, ...o}).plan);
+    return doc;
+  };
+  const track = doc => doc.items.find(i => i.id === "t1"), settle = doc => WafflePCBEdit.settle(doc, {library: [], documents: [doc]}, defs).meanders;
+  const removed = doc => { const c = copy(doc), p = L.removeMeanderPlan(c, null, {defs}); assert.deepEqual(p.failed, []); L.applyPlan(c, p); return track(c).points; };
+  const ends = {
+    "stretched": [p => { p[0] = [3, 17]; }, 3],
+    "routed again": [p => { p.splice(0, 1, [3, 17], [5, 19], [6, 20]); }, 4],
+    "longer": [p => { p[0] = [2, 20]; }, 2],
+    "the other end": [p => { p[p.length - 1] = [58, 24]; }, 3],
+    "both ends": [p => { p[0] = [3, 17]; p[p.length - 1] = [58, 24]; }, 4],
+  };
+  for (const [name, [move, corners]] of Object.entries(ends)) for (const reversed of [false, true]) {
+    const doc = tuned(), t = track(doc), what = name + (reversed ? ", reversed" : "");
+    if (reversed) t.points.reverse();
+    const from = copy(doc);
+    if (reversed) { t.points.reverse(); move(t.points); t.points.reverse(); } else move(t.points);
+    const first = t.points[0], last = t.points.at(-1), kept = doc.lengthTuning;
+    assert.deepEqual(settle(doc), {dropped: 0}, what);
+    assert.deepEqual(copy(kept), from.lengthTuning, what + ": the record is replaced, not written to");
+    const points = removed(doc);
+    assert.deepEqual([points[0], points.at(-1)], [first, last], what);
+    assert.ok(points.length <= corners, what + ": straight again, " + JSON.stringify(points));
+    const again = L.retune(doc, defs, null, {extra: 4});
+    assert.equal(again.fixed.length, 1, what + ": " + again.failed[0]?.reason);
+    assert.equal(settle(doc), null, what + ": settled once");
+  }
+  // The dragged stretch of the track stays where it was on the board.
+  {
+    const doc = makeBoard(), sess = L.begin(doc, defs, {trackId: "t1", at: [15, 20], target: 58, amplitude: 1.5, gap: .4, style: "accordion"});
+    sess.move([35, 22]); L.applyPlan(doc, sess.commit());
+    const at = () => L.meanderGrips(doc, L.meanders(doc)[0].id).handles.map(h => h.at.map(n => +n.toFixed(4))), was = at();
+    track(doc).points.splice(0, 1, [3, 17], [6, 20]);
+    settle(doc); assert.deepEqual(at(), was);
+  }
+  // Of two meanders on one straight track, the one that was routed away is dropped alone.
+  {
+    const doc = makeBoard();
+    for (const [from, to, target] of [[10, 22, 54], [35, 48, 58]]) {
+      const sess = L.begin(doc, defs, {trackId: "t1", at: [from, 20], target, amplitude: 1.5, gap: .4, style: "accordion"});
+      sess.move([to, 22]); L.applyPlan(doc, sess.commit());
+    }
+    const [first, second] = L.meanders(doc).map(m => m.id), t = track(doc);
+    assert.ok(second);
+    t.points = [[5, 25], [27, 25], ...t.points.filter(p => p[0] > 32)];
+    assert.deepEqual(settle(doc), {dropped: 1});
+    assert.deepEqual(L.meanders(doc).map(m => m.id), [second]);
+    assert.ok(first && removed(doc).length <= 4);
+  }
+  // The pattern is gone: the record goes, and the edit says so.
+  {
+    const doc = tuned();
+    track(doc).points = [[3, 17], [55, 17], [55, 20]];
+    assert.deepEqual(settle(doc), {dropped: 1});
+    assert.equal(L.meanders(doc).length, 0);
+    assert.equal(A.lostMeanders(1, true), "1 meander can no longer be retuned: its track was redrawn.");
+  }
+  // A record from an earlier version that no longer fits: Remove says that the copper stays.
+  {
+    const doc = tuned(); track(doc).points = [[3, 17], [55, 17], [55, 20]];
+    const plan = L.removeMeanderPlan(doc, null, {defs});
+    assert.match(plan.failed[0].reason, /keeps its copper/); assert.equal(plan.meanders.remove.length, 1); assert.equal(plan.modify.length, 0);
+  }
+  // A pair: both tracks, or the record is dropped.
+  {
+    const pair = () => {
+      const doc = A.sheet("pcb", "Pair"); doc.outline = [[0, 0], [80, 0], [80, 50], [0, 50]];
+      for (const [k, net] of ["DP_P", "DP_N"].entries()) doc.items.push({id: net, kind: "track", points: [[5, 20 + k * .4], [55, 20 + k * .4]], width: .2, layer: "Top", net});
+      const sess = L.begin(doc, defs, {trackId: "DP_P", at: [30, 20], pair: true, target: 56, amplitude: 1.5, gap: .6});
+      sess.move([45, 22]); L.applyPlan(doc, sess.commit());
+      assert.equal(L.meanders(doc)[0]?.kind, "pair"); return doc;
+    };
+    const doc = pair(), on = id => doc.items.find(i => i.id === id).points;
+    on("DP_P")[0] = [3, 17]; on("DP_N")[0] = [3, 17.4];
+    assert.deepEqual(settle(doc), {dropped: 0});
+    const plan = L.removeMeanderPlan(doc, null, {defs}); assert.deepEqual(plan.failed, []);
+    assert.deepEqual(plan.modify.map(m => [m.set.points[0], m.set.points.length <= 3]).sort(), [[[3, 17], true], [[3, 17.4], true]].sort());
+    const one = pair(); one.items[1].points = [[5, 20.4], [5, 30], [55, 30]];
+    assert.deepEqual(settle(one), {dropped: 1});
+  }
+  // Altium's accordion is a chain of tracks: its line follows the chain's free ends. A chain that is not whole stays.
+  {
+    const path = [[5, 20], [16, 20], [16, 22], [18, 22], [18, 20], [55, 20]];
+    const altium = () => {
+      const doc = A.sheet("pcb", "Altium"); doc.outline = [[0, 0], [80, 0], [80, 50], [0, 50]];
+      doc.items = path.slice(1).map((q, i) => ({id: "s" + i, kind: "track", points: [[...path[i]], [...q]], width: .2, layer: "Top", net: "SIG1"}));
+      doc.lengthTuning = {version: 1, groups: [], targets: {}, meanders: [{id: "m", kind: "single", name: "Accordion", net: "SIG1", layer: "Top", width: .2,
+        source: {origin: "altium", itemIds: doc.items.map(i => i.id), a: [5, 20], b: [55, 20]}, params: {style: "accordion"}, added: 4}]};
+      return doc;
+    };
+    const doc = altium(); assert.equal(settle(doc), null);
+    doc.items[0].points[0] = [3, 17]; assert.deepEqual(settle(doc), {dropped: 0});
+    L.applyPlan(doc, L.removeMeanderPlan(doc, null, {defs}));
+    assert.deepEqual(doc.items.map(i => i.points), [[[3, 17], [55, 20]]]);
+    const cut = altium(); cut.items.splice(2, 1); cut.items[0].points[0] = [3, 17]; assert.equal(settle(cut), null);
+  }
+}
+
 console.log("PASS editable length-tuning objects: window preservation, canvas resize handles, editable inspector, removal & cleanup.");

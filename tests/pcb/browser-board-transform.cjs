@@ -268,7 +268,7 @@ module.exports = async function run(browser) {
     });
     // A tuned track, its record, and a part on each end (issue 621).
     const bumps = [[12, 20], [18, 20], [18, 18], [20, 18], [20, 20], [28, 20]], tuned = {id: "t", kind: "track", layer: "Top", width: .4, net: "S", points: bumps};
-    const meander = {id: "m", kind: "single", net: "S", layer: "Top", width: .4, source: {origin: "waffle", trackId: "t", a: [16, 20], b: [22, 20]}, params: {}};
+    const meander = {id: "m", kind: "single", net: "S", layer: "Top", width: .4, source: {origin: "waffle", trackId: "t", a: [12, 20], b: [28, 20]}, params: {}};
     const ends = [["R1", 11, {2: "S"}], ["R2", 29, {1: "S"}]].map(([id, x, pinNets]) => ({...KINDS.component[0], id, ref: id, x: x - (id === "R1" ? .5 : 0), pinNets}));
     const MOVES = {
       drag: ["t", async () => { await move([25, 20]); await page.mouse.down(); await move([26, 21]); await move([30, 24]); await page.mouse.up(); await frame(); }],
@@ -285,13 +285,35 @@ module.exports = async function run(browser) {
       const start = await state(); await run();
       const after = await state(), track = after.items.find(i => i.id === "t"), record = (await tuning()).meanders[0];
       assert.notDeepEqual(track.points, bumps); assert.equal(track.points.length, bumps.length, "moved whole");
-      // The meander's two ends lie on the same stretches of the track as before.
-      const along = (a, b, t) => a.map((v, k) => +(v + (b[k] - v) * t).toFixed(6)), P = track.points;
-      assert.deepEqual([record.source.a, record.source.b], [along(P[0], P[1], 4 / 6), along(P[4], P[5], 2 / 8)]);
+      // The meander's two ends are the same points of the track as before.
+      assert.deepEqual([record.source.a, record.source.b], [track.points[0], track.points[5]].map(p => p.map(v => +v.toFixed(6))));
       assert.equal(after.steps, start.steps + 1, "one undo step");
       await act("undo"); assert.deepEqual((await state()).items, start.items); assert.deepEqual(await tuning(), before, "undo takes the record back too");
       await act("redo"); assert.deepEqual((await tuning()).meanders[0], record);
     });
+    // Only one end moves (issue 640): the record takes the line its bumps still stand on, so the meander can be removed.
+    const long = [[12, 20], [22, 20], [22, 18], [24, 18], [24, 20], [25, 20], [25, 18], [26, 18], [26, 20], [28, 20]];
+    for (const [name, points] of [["one part dragged", null], ["a corner typed or scripted", [[9, 17], ...long.slice(1)]], ["the track redrawn", [[11, 24], [29, 24]]]])
+      await check("a tuned track's meander after one end moved: " + name, async () => {
+        const before = {meanders: [meander]};
+        await open([...ends, {...tuned, points: long}], ["R1"], "", {lengthTuning: before});
+        await page.evaluate(() => WaffleLazy.need("WaffleLength"));
+        const start = await state();
+        if (points) await page.evaluate(points => { const t = WaffleNavHost.doc().items.find(i => i.id === "t"); WaffleNavHost.edit(() => { t.points = points; }, "Redraw", [t]); }, points);
+        else { await move([10.5, 20]); await page.mouse.down(); await move([9.5, 18]); await move([8.5, 16]); await page.mouse.up(); await frame(); }
+        const after = await state(), track = after.items.find(i => i.id === "t"), left = (await tuning())?.meanders;
+        assert.notDeepEqual(track.points, long); assert.equal(after.steps, start.steps + 1, "one undo step");
+        if (name === "the track redrawn") {
+          assert.equal(left, undefined);
+          await page.waitForFunction(() => /1 meander can no longer be retuned: its track was redrawn\./.test(document.querySelector("#status").textContent));
+        } else {
+          for (const end of [left[0].source.a, left[0].source.b]) assert.ok(track.points.some(p => Math.hypot(p[0] - end[0], p[1] - end[1]) < 1e-4), end + " on " + JSON.stringify(track.points));
+          const plan = await page.evaluate(() => WaffleLength.removeMeanderPlan(WaffleNavHost.doc(), ["m"])), points = plan.modify[0].set.points;
+          assert.deepEqual(plan.failed, []); assert.deepEqual([points[0], points.at(-1)], [track.points[0], track.points.at(-1)]); assert.ok(!points.some(p => p[1] === 18), "no bumps left");
+        }
+        await act("undo"); assert.deepEqual((await state()).items, start.items); assert.deepEqual(await tuning(), before, "undo takes the record back too");
+        await act("redo"); assert.deepEqual((await state()).items, after.items); assert.deepEqual((await tuning())?.meanders, left);
+      });
     assert.deepEqual(failures, []);
     assert.deepEqual(errors, []);
     console.log("ok board transform: " + Object.keys(KINDS).length + " kinds × " + Object.keys(GESTURES).length + " gestures × rotate and flip, shared centre, locks, kept dimensions, pan, shortcut sets, 3D");
