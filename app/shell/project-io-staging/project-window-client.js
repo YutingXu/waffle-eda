@@ -72,6 +72,8 @@ globalThis.WaffleProjectWindowClient = (() => {
       isWatching = true;
       // (A project shown edits nothing its other windows show: they see this window's edits only.)
       editor.onEdit(() => publish("change"));
+      // What another window or a Git checkout changed in the folder is read here and shown in every window.
+      editor.on("folder-owner", detail => { if (detail?.purpose === "disk") publish("change"); });
       for (const type of ["selection", "highlight"]) editor.on(type, () => publish(type));
     }
     return identity;
@@ -170,6 +172,7 @@ globalThis.WaffleProjectWindowClient = (() => {
       applying = true;
       try {
         const sameRevision = viewed?.tab === tab && viewed.epoch === packet.epoch && viewed.revision === packet.revision;
+        if (packet.follow) G.WaffleRevisionRecord.follow(packet.project, packet.follow);
         const accepted = await editor.replaceProject(packet.project, {force:true, dirty:false, workspaceMirror:true, sameRevision, document:tab, current});
         if (accepted === false || !current()) return false;
         viewed = Object.assign(request, {revision:packet.revision, epoch:packet.epoch});
@@ -449,6 +452,7 @@ globalThis.WaffleProjectWindowClient = (() => {
         if (revision !== editor.authoredRevision()) return null;
         if (documents[0]?.id !== id) throw Error("The selected project tab is unavailable.");
         return {document:id, revision, epoch:writerEpoch, project:copy({...editor.project(), documents}),
+          follow:G.WaffleRevisionRecord.draftState(editor.project()).follow,
           auxiliary:auxiliary?.snapshot ?? null};
       });
       if (packet) {
