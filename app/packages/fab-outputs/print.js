@@ -1098,7 +1098,7 @@ globalThis.WafflePrint = (() => {
       const resolveAsset = lease ? request => lease.resolveAsset?.({...request,signal:o.signal}) ?? null :
         providers.resolveAsset || o.resolveAsset || (request=>folder?.readAsset(request));
       if (o.attachments && globalThis.WaffleLazy?.need) await globalThis.WaffleLazy.need(["WaffleBOM","WaffleNetlistText"]);
-      if (project.variantApplied===undefined && globalThis.WaffleVariants) project=globalThis.WaffleVariants.forOutput(project,o.variant);
+      project=A().variants.forOutput(project,o.variant);
       const jobs=plan(project,settle(o)).filter(j=>j.kind==="schematic");
       if (jobs.length) {
         const documentIds=[...new Set(jobs.map(j=>j.doc.id))];
@@ -1365,7 +1365,7 @@ globalThis.WafflePrint = (() => {
     if(!PDF.embeddedFont)globalThis.WafflePDFFonts?.install();
     const o = settle(options), Ah = A();
     globalThis.WaffleNotebookFonts?.registerPDF?.(PDF);
-    if (project.variantApplied===undefined && globalThis.WaffleVariants) project=globalThis.WaffleVariants.forOutput(project,o.variant);
+    project=A().variants.forOutput(project,o.variant);
     if (!globalThis.WaffleCanvas) throw Error("Printing needs the editor renderer (canvas.js).");
     const defs = new Map(project.library.map(d => [d.id, d])), notes = [...(o.assetNotes ?? [])], models = new Map(), geometry = new Map();
     const calculations = globalThis.WaffleCalculationRecords?.forOutput(project,o.snapshotId ?? o.revision,o.calculationRecords);

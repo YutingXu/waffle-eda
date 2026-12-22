@@ -207,6 +207,7 @@ function buildWorldScene(project, doc) {
   for (const model of [null, {stepText: boxStep(-1, -1, 0, 1, 1, 1)}]) {
     for (const d of project.library) { delete d.model3d; delete d.footprint?.model3d; delete d.footprint?.bodies3d; }
     if (model) def.model3d = model;
+    U.record(project);
     built = buildWorldScene(project, doc);
     calls.length = said.length = 0; press();
     upright = true; // seen from the side, the pointer's ray meets the upright drag plane 1.5 mm higher

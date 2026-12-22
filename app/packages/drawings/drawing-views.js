@@ -277,7 +277,7 @@ globalThis.WaffleDrawingViews = (() => {
       if (!B?.report) { out.note = "The BOM module is not loaded."; }
       else {
         let r = null;
-        try { r = B.report(ctx.project, {board: ctx.boardDoc?.()?.id, forBoard: Boolean(ctx.drawing?.board), columns: ["line", "quantity", "designator", "comment", "footprint"], ...(ctx.date ? {now: ctx.date.toISOString()} : {})}); } catch (e) { out.note = e.message; }
+        try { r = B.report(ctx.project, {variant: ctx.variant, board: ctx.boardDoc?.()?.id, forBoard: Boolean(ctx.drawing?.board), columns: ["line", "quantity", "designator", "comment", "footprint"], ...(ctx.date ? {now: ctx.date.toISOString()} : {})}); } catch (e) { out.note = e.message; }
         if (r) {
           const max = Math.max(1, Math.min(200, view.options?.rows || 40));
           out.head = r.columns.map(c => c.label);
@@ -435,11 +435,8 @@ globalThis.WaffleDrawingViews = (() => {
     const main = (drawing.views || []).find(v => v.sheet === sheet?.id && BOARD_TYPES.has(v.type));
     const date = ctx.date instanceof Date ? ctx.date : new Date();
     const rv = globalThis.WaffleRevisionRecord.fields(project);
-    let variant = "";
-    try {
-      const VA = Waffle.variants, v = project.variantApplied ?? VA.current(project, ctx.variant);
-      variant = v ? String(v.name || "") : VA.list(project).length ? "Base design" : "";
-    } catch { variant = typeof ctx.variant === "string" ? ctx.variant : ""; }
+    const chosen = project.variantApplied ?? Waffle.variants.current(project, ctx.variant);
+    const variant = chosen ? String(chosen.name || "") : Waffle.variants.list(project).length ? "Base design" : "";
     return {variant, revisionStatus: !last && !ownLower.revision && rv.Revision ? String(rv.RevisionStatus || "") : "",
       company: get("CompanyName", "Company"), title: get("Title") || doc.name, number: get("DocumentNumber", "DrawingNumber"),
       revision: last?.rev || ownLower.revision || rv.Revision || get("Revision"), drawn: get("DrawnBy", "Author"), checked: get("CheckedBy"), approved: get("ApprovedBy"),

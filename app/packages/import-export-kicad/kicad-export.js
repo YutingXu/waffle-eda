@@ -811,7 +811,7 @@ globalThis.WaffleKiCad = (() => {
   }
   function exportBOM(project,requested){
     const variants=globalThis.WaffleVariants;
-    const view=variants?.forOutput(project) || project;
+    const view=A.variants.forOutput(project);
     const d=docFor(view,view===project ? requested : requested?.id || requested);
     if(!d)throw Error("Choose a schematic or board to export.");
     project=view;

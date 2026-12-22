@@ -31,7 +31,7 @@
 #            and the feature MCP suites (diff, review, MCAD, authoring, bus route, generic parts, symbol wizard, fab parity, collab relay, Git security, model types, ngspice,
 #            Butter commands and transport, design queries, notebook calculations)
 #   static   CSS tokens, UI library lint, CI suite coverage (tests/maintenance/ci-suites.py), module closure, silent fallbacks and guarded edits (tests/core/module-closure.cjs,
-#            silent-fallbacks.cjs and guarded-edits.cjs in one process with the pinned Node; their baselines may not grow since origin/main),
+#            silent-fallbacks.cjs, guarded-edits.cjs and code-size.cjs in one process with the pinned Node; their baselines may not grow since origin/main),
 #            reachability, shortcuts, startup budget, generated assets and Git hygiene,
 #            extension registry publisher, VS Code schema/viewer and typecheck
 #            (scripts/typecheck.sh: tsc over types/baseline.json; installs the pinned Node and
@@ -96,7 +96,7 @@ pinned_node() {
 app_script_checks() {
   local node since=(); node=$(pinned_node) || return 1
   [[ -e .git ]] && since=(--since-main) || print "SKIP baseline growth since origin/main: source archive"
-  $node tests/support/ratchet.cjs $since tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs tests/core/guarded-edits.cjs
+  $node tests/support/ratchet.cjs $since tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs tests/core/guarded-edits.cjs tests/core/code-size.cjs
 }
 e2e_full() {
   local node rc=0

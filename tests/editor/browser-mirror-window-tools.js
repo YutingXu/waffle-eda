@@ -25,7 +25,10 @@ const becomeMirror = page => page.evaluate(() => {
   };
   globalThis.WaffleProjectWindowClient = {
     isMirror: () => true, copyProject: copy,
-    submit(before, after) { window.__main = copy(after); setTimeout(window.__refresh, window.__latency || 0); return Promise.resolve(true); },
+    submit(before, after) {
+      window.__main = copy(after);
+      return new Promise(resolve => setTimeout(resolve, window.__latency || 0)).then(window.__refresh).then(() => ({held: true, alone: true}));
+    },
     forward: () => Promise.resolve(true), visibleTabs: t => t, probeHere: () => false, routeProbe: () => false,
   };
 });
@@ -284,6 +287,11 @@ async function testpointManager(page) {
   await open(page);
   await otherWindowEdit(page);
   assert.equal(await isOpen(page), true, "another window's edit keeps the Testpoint Manager");
+  // Asked for again in the moment it closes, it opens.
+  assert.equal(await page.evaluate(() => {
+    document.querySelector("dialog.tpm-dialog[open]").close(); WaffleNavHost.act("testpoint-manager");
+    return !!document.querySelector("dialog.tpm-dialog[open]");
+  }), true, "the Testpoint Manager opens while the last one is closing");
   await page.evaluate(() => document.querySelector("dialog.tpm-dialog[open]").close());
   await page.waitForFunction(() => !document.querySelector("dialog.tpm-dialog"));
   await anotherProjectCloses(page, open, isOpen, "the Testpoint Manager");

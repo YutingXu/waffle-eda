@@ -128,10 +128,66 @@ require("../support/async-suite.cjs")(async () => {
   const mirrorHost = WaffleHost.workspaceWindow;
   const lazy = globalThis.WaffleLazy;
   globalThis.WaffleLazy = {need:async () => ({diff:()=>[{}]})};
-  WaffleHost.workspaceWindow = async request => { submitted = request.value.data; };
-  await client.submit({}, {}, "Edit the displayed snapshot");
-  globalThis.WaffleLazy = lazy;
+  WaffleHost.workspaceWindow = async request => { submitted = request.value.data; return {revision:3,dirty:true}; };
+  assert.deepEqual(await client.submit({}, {}, "Edit the displayed snapshot"),{revision:3,dirty:true,held:true,alone:true},"the receipt; the view holds the edit already");
   assert.deepEqual([submitted.document,submitted.epoch,submitted.revision],[schematic,"recovered writer",3]);
+  // An edit settles with the refresh that holds it, and says whether another edit came with it.
+  let sameRevision;
+  WaffleNavHost.replaceProject = async (view, options) => { shown = view.name; sameRevision = options.sameRevision; };
+  epoch = "recovered writer";
+  for (const [made, settled, alone] of [[5,5,true],[6,8,false]]) {
+    WaffleHost.workspaceWindow = async request => request.operation === "command" ? {revision:made} : mirrorHost(request);
+    let view = null;
+    const sent = client.submit({}, {}, "Edit").then(value => { view = value; });
+    revision = made-1;
+    await client.receive({type:"change",revision});
+    assert.equal(view,null,"a refresh from before the edit does not settle it");
+    revision = settled;
+    await client.receive({type:"change",revision});
+    await sent;
+    assert.deepEqual(view,{revision:made,held:true,alone});
+  }
+  assert.equal(sameRevision,false);
+  await client.receive({type:"change",revision});
+  assert.equal(sameRevision,true,"a refresh at the revision shown: only copper was refilled");
+  // Another edit submitted here meanwhile is not the caller's, so what the caller planned before it is out of date.
+  // The writer refuses that edit, and says so in its answer; any other rejection leaves the outcome unknown.
+  let answers = [];
+  WaffleHost.workspaceWindow = async request => request.operation === "command" ? answers.shift()() : mirrorHost(request);
+  answers = [() => ({revision:++revision}), () => ({refused:"The project changed."}), () => { throw Error("The main window has gone."); }];
+  const submits = await Promise.allSettled([1,2,3].map(n => client.submit({}, {}, "Edit "+n)));
+  assert.deepEqual(submits[0].value,{revision,held:true,alone:false});
+  assert.deepEqual(submits.slice(1).map(({reason}) => [reason.message,!!reason.unknown]),
+    [["The project changed.",false],["The main window has gone.",true]]);
+  // The wait for the refresh ends without one: the writer no longer has the tab, or has gone while it was asked for it.
+  const said = [], info = WaffleNavHost.info;
+  WaffleNavHost.info = message => said.push(message);
+  const early = client.submit({}, {}, "Edit before a project switch");
+  answers = [() => ({revision:++revision})];
+  WaffleHost.workspaceWindow = async request => { if (request.operation === "command") return answers.shift()(); throw Error("The selected project tab is unavailable."); };
+  assert.deepEqual(await early,{revision,held:false,alone:false});
+  assert.deepEqual(said,["The selected project tab is unavailable."]);
+  let asked;
+  const snapshotAsked = new Promise(resolve => { asked = resolve; });
+  answers = [() => ({revision:++revision})];
+  WaffleHost.workspaceWindow = request => request.operation === "command" ? Promise.resolve(answers.shift()()) : new Promise(() => asked());
+  const orphan = client.submit({}, {}, "Edit before the main window goes");
+  await snapshotAsked;
+  await client.receive({type:"writer-unavailable"});
+  assert.deepEqual(await orphan,{revision,held:false,alone:false});
+  await assert.rejects(client.submit({}, {}, "Edit without a main window"), error => /writer is unavailable/.test(error.message) && !error.unknown);
+  // So does the wait for its answer.
+  WaffleHost.workspaceWindow = mirrorHost;
+  await client.receive({type:"view",tab:schematic});
+  const sending = new Promise(resolve => { WaffleHost.workspaceWindow = () => { resolve(); return new Promise(() => {}); }; });
+  const unanswered = assert.rejects(client.submit({}, {}, "Edit while the main window goes"), {unknown:true});
+  await sending;
+  await client.receive({type:"writer-unavailable"});
+  await unanswered;
+  WaffleHost.workspaceWindow = mirrorHost;
+  await client.receive({type:"view",tab:schematic});
+  WaffleNavHost.info = info;
+  globalThis.WaffleLazy = lazy;
 
   // Refusing or failing a switch must not redirect the next refresh to the rejected tab.
   WaffleHost.workspaceWindow = mirrorHost;
@@ -192,6 +248,85 @@ require("../support/async-suite.cjs")(async () => {
   assert.deepEqual(broadcasts, [], "a project shown in the writer is not published to its windows");
   for (const f of heard.edit || []) f({});
   assert.deepEqual(broadcasts, ["change"], "the writer's edit is");
+  // The receipt of a detached window's edit names the revision that edit made, not a later one: the user can edit in
+  // this window while the edit is written to the recovery store.
+  let authored = 7;
+  WaffleNavHost.authoredRevision = () => authored;
+  WaffleNavHost.project = () => ({id:project,name:"Project",documents:[]});
+  WaffleNavHost.isDirty = () => true;
+  WaffleNavHost.edit = () => { authored++; return true; };
+  WaffleNavHost.afterWorkspaceGesture = action => action();
+  session.requireClosure = async () => {};
+  session.flushDrafts = async () => { authored++; };
+  session.workspaceDocuments = async () => [{id:schematic}];
+  const epochOf = (await WaffleProjectWindowClient.serve({operation:"snapshot",from:secondary,value:{document:schematic}})).epoch;
+  globalThis.WaffleLazy = {need:async () => ({inspect(){}, applyChecked:(p, proposal, {edit}) => edit(() => {}) ? 1 : 0})};
+  globalThis.Waffle = {locks:{declared:(kind, change) => change}};
+  const receipt = await WaffleProjectWindowClient.serve({from:secondary,value:{kind:"edit",
+    data:{id:uuid(50),document:schematic,epoch:epochOf,revision:7,label:"Edit",ops:[{op:"set",target:"library"}]}}});
+  assert.deepEqual([receipt.revision,receipt.dirty,receipt.error,authored],[8,true,undefined,9]);
+  // An edit the project holds is never answered as refused, whatever fails after it.
+  const second = () => WaffleProjectWindowClient.serve({from:secondary,value:{kind:"edit",
+    data:{id:uuid(51),document:schematic,epoch:epochOf,revision:9,label:"Edit",ops:[{op:"set",target:"library"}]}}});
+  session.flushDrafts = async () => { throw Error("The recovery store is full."); };
+  assert.deepEqual(await second(),{id:uuid(51),revision:10,error:"The recovery store is full."});
+  assert.match((await second()).refused,/The project changed/,"an edit of an older design is refused");
+  assert.equal(authored,10);
+  globalThis.WaffleLazy = lazy;
+  // Work held on a draft is out of date in both windows or in neither. A design without a draft ID (0.8, or none yet) is
+  // told from the one that replaced it in the folder by the main window's count alone, which its snapshot carries.
+  {
+    const PS = WaffleProjectSession, main = WaffleNavHost, bridge = WaffleHost, writer = WaffleProjectWindowClient, mainProject = main.project;
+    const windowOf = project => ({project, projectEpoch:1});
+    const held = (host, entry) => {
+      Object.assign(host, {activeProjectId:() => "slot", projectEpoch:() => 1, session:() => entry, project:() => entry.project});
+      return [PS.holdDraft(host), PS.capture(host, {object:false})];
+    };
+    const mainEntry = windowOf({id:project,name:"Project",documents:[],revision:{letter:"A",status:"draft"}});
+    const here = {currentId:() => schematic, on() {}, info:message => { throw Error(message); },
+      async replaceProject(view) { hereEntry.project = view; }}, hereEntry = windowOf(null);
+    globalThis.WaffleNavHost = here;
+    globalThis.WaffleHost = {async workspaceWindow({operation, value}) {
+      if (operation === "describe") return {writer:false, project, window:secondary, tab:schematic};
+      if (operation !== "snapshot") return true;
+      globalThis.WaffleNavHost = main;
+      try { return JSON.parse(JSON.stringify(await writer.serve({operation, from:secondary, value}))); }
+      finally { globalThis.WaffleNavHost = here; }
+    }};
+    delete require.cache[require.resolve(writerClient)];
+    require(writerClient);
+    const mirror = WaffleProjectWindowClient;
+    held(main, mainEntry);
+    await mirror.receive({type:"arrival",tab:schematic});
+    let work;
+    const hold = () => { work = [held(main, mainEntry), held(here, hereEntry)]; };
+    const current = async change => {
+      change?.(mainEntry.project);
+      await mirror.receive({type:"change"});
+      return work.map(checks => checks.map(check => !!check()));
+    };
+    const all = kept => [[kept,kept],[kept,kept]];
+    for (const count of [0, 1, 2]) {
+      hold();
+      assert.deepEqual(await current(), all(true), "a refresh, " + count + " designs after the first");
+      assert.deepEqual(await current(p => WaffleRevisionRecord.follow(p)), all(false), "the folder's design was replaced");
+    }
+    for (const id of [undefined, uuid(60)]) {
+      mainEntry.project.revision = {id, letter:"A", status:"draft"};
+      await current();
+      hold();
+      assert.deepEqual(await current(p => { p.name = "Renamed"; }), all(true), "the project was renamed");
+      if (id) assert.deepEqual(await current(p => { p.revision.letter = "B"; }), all(true), "the draft was renamed");
+      assert.deepEqual(await current(p => { p.revision = {id:id && uuid(61), letter:"C", status:"draft"}; }), all(false), "another draft");
+    }
+    Object.assign(globalThis, {WaffleNavHost:main, WaffleHost:bridge, WaffleProjectWindowClient:writer});
+    main.project = mainProject;
+    for (const key of ["activeProjectId", "projectEpoch", "session"]) delete main[key];
+  }
+  // What this window reads from its folder reaches the others too; a document it only loads does not.
+  broadcasts.length = 0;
+  for (const purpose of ["idle", "disk"]) for (const f of heard["folder-owner"] || []) f({kind:"project", purpose});
+  assert.deepEqual(broadcasts, ["change"]);
   // A command from a detached window must not launch its tool in a different project.
   const actions = [];
   let current = session;

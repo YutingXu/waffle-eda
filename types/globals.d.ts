@@ -346,6 +346,8 @@ interface WaffleModelAPI {
     byName(project: Project, name: string): AssemblyVariant | null;
     find(project: Project, ref: VariantRef): AssemblyVariant | null;
     current(project: Project, requested?: VariantRef): AssemblyVariant | null;
+    outputVariant(project: Project, requested?: VariantRef): AssemblyVariant | null;
+    forOutput(project: Project, requested?: VariantRef): Project;
   };
   preferredDocument<D extends DocumentBase>(project: {documents: D[]}, kind: DocumentKind, activeId?: string | null): D | null;
   /** One placed component by ID or designator (case-insensitive; an ID wins); throws on a miss or a shared designator. */

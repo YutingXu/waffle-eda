@@ -333,7 +333,7 @@ module.exports = async function liveTools(browser) {
       globalThis.__sent = []; globalThis.__client = C;
       globalThis.WaffleProjectWindowClient = {visibleTabs:t => t, probeHere:() => false, routeProbe:() => false, ...C, isMirror:() => true, copyProject:copy, forward:() => Promise.resolve(true),
         submit(before, after) { __sent.push([ids(before), ids(after)]); const next = copy(after);
-          setTimeout(() => h.replaceProject(next, {force:true, dirty:false, workspaceMirror:true, document:h.doc().id}), 120); return Promise.resolve(true); }};
+          return new Promise(resolve => setTimeout(() => h.replaceProject(next, {force:true, dirty:false, workspaceMirror:true, document:h.doc().id}).then(() => resolve({held:true, alone:true})), 120)); }};
     });
     try {
       await act("unroute-all", 900);

@@ -139,14 +139,17 @@ globalThis.WaffleProjectSession = (() => {
 
   // Unlike hold(), a result computed from an object cannot be applied to its
   // replacement, even if undo restored the same project or edit counter.
-  function capture(host, {revision = false, document = false, draft = true} = {}) {
+  // object: false is for work that reads the project again when it applies: like holdDraft(), it follows the
+  // project to a new object (Undo, a workspace window's refresh). A host without epochs has only the object.
+  function capture(host, {revision = false, document = false, draft = true, object = true} = {}) {
     const id = host.activeProjectId?.(), project = host.project(), folder = host.folderProject?.();
     const working = draftState(project);
     const epoch = () => host.projectEpoch ? host.projectEpoch() : host.session?.(id)?.projectEpoch;
     const generation = epoch(), stamp = revision && authoredRevision(host);
     const docId = document && host.currentId?.(), doc = document && host.doc?.();
+    const exact = object || generation === undefined;
     return () => host.activeProjectId?.() === id && epoch() === generation &&
-      host.project() === project && host.folderProject?.() === folder && (!draft || sameDraft(working, host.project())) &&
+      (!exact || host.project() === project) && host.folderProject?.() === folder && (!draft || sameDraft(working, host.project())) &&
       (!revision || authoredRevision(host) === stamp) && (!document || (host.currentId?.() === docId && host.doc?.() === doc));
   }
 
