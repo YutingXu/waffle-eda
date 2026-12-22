@@ -1857,7 +1857,7 @@
       if(wireAtCursor)setTool("select");else draw();
       return "";
     }
-    if(!pcb())globalThis.WaffleSchChannels?.prepareSettle?.(doc());
+    if(!pcb())globalThis.WaffleSchChannels?.captureBaselines?.(doc());
     checkpoint();
     const made=pcb()?{id:uid(),kind:"track",points:chain,width:routeWidth,layer,net:routeNet}:{id:uid(),kind:"wire",points:chain};
     doc().items.push(made);
@@ -1912,7 +1912,7 @@
       let made;if(plan.changed)edit(()=>{made=plan.apply();},undefined,()=>made);info(plan.message);return;
     }
     if(pcb()&&(routing()||tool==="via")&&!layer){info("Show a copper layer to route or place a via.");return;}
-    if(tool==="place"&&pending){if(schPlacementClicks){schPlacementClicks.push({at:p,angle:ghostAngle,amend:!!opts?.amend});return;}if(focusedPart&&doc().items.some(i=>i.kind==="part"&&i.ref===focusedPart.ref)){info(focusedPart.ref+" already exists on this board.");return;}if(!pcb())globalThis.WaffleSchChannels?.prepareSettle?.(doc());const before=snapshot(),part=A.instantiate(project,pending,p,ghostAngle,focusedPart),repeat=repeatsPlacing();if(repeat)repeat.decorate(part,pending,project,doc());else if(!pcb()&&!focusedPart&&(A.unitCount(pending)||1)>1)part.unit=1;
+    if(tool==="place"&&pending){if(schPlacementClicks){schPlacementClicks.push({at:p,angle:ghostAngle,amend:!!opts?.amend});return;}if(focusedPart&&doc().items.some(i=>i.kind==="part"&&i.ref===focusedPart.ref)){info(focusedPart.ref+" already exists on this board.");return;}if(!pcb())globalThis.WaffleSchChannels?.captureBaselines?.(doc());const before=snapshot(),part=A.instantiate(project,pending,p,ghostAngle,focusedPart),repeat=repeatsPlacing();if(repeat)repeat.decorate(part,pending,project,doc());else if(!pcb()&&!focusedPart&&(A.unitCount(pending)||1)>1)part.unit=1;
       if(pcb()&&focusedPart){const sd=project.documents.find(d=>d.items.includes(focusedPart));if(sd){const n=globalThis.WaffleHierarchy?WaffleHierarchy.sheetNets(project,sd,defs):A.connectivity(sd,defs);for(const pad of A.pins(part,pending,"pcb"))part.pinNets[pad.number]=n.byPin.get(focusedPart.id+"/"+pad.number)||"";}}
       doc().items.push(part);const wired=schWireFinish(doc(),[part],true),placed={doc:doc(),items:[part,...wired],library:pcb()&&pcbEdit?.commitHeld([part.id])[0]?.library||false};if(rejectLocked(before,placed))return;checkpoint(before,undefined,undefined,!!opts?.amend);chSettle(placed);if(repeat){change({touched:placed});const placedLabel=A.gateLabel?A.gateLabel(part,pending).ref:part.ref,nextGhost=repeat.ghostPart(pending,project,doc()),nextLabel=A.gateLabel?A.gateLabel({...nextGhost,def:pending.id},pending).ref:nextGhost.ref;info(placedLabel+" placed. Click to place "+nextLabel+"; Tab edits, Escape or right-click ends.");return;}resetTools();single(part.id);change({touched:placed});info((!pcb()&&A.gateLabel?A.gateLabel(part,pending).ref:part.ref)+" placed");}
     else if(routeArm)routeArm.anchor??={point:pointer||p,revision,layer};
@@ -2479,7 +2479,7 @@
     if(pcbEdit&&!pcbEdit.guardLocked([drag.item.id])){drag=null;return false;}
     const free=drag.segment?A.locks.group([drag.item]):unlocked();if(!free){drag=null;return false;}
     drag.items=free.items;drag.free=free;
-    if(!pcb())globalThis.WaffleSchChannels?.prepareSettle?.(doc());
+    if(!pcb())globalThis.WaffleSchChannels?.captureBaselines?.(doc());
     drag.before=snapshot();
     if(drag.segment)drag.originalPoints=drag.item.points;
     else {
@@ -3002,7 +3002,7 @@
       drawPointer();return;
     }
     if(drag?.kind==="resize"&&(drag.before||Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])>3)){
-      if(!drag.before){if(!pcb())globalThis.WaffleSchChannels?.prepareSettle?.(doc());drag.free=A.locks.group([drag.item]);drag.before=snapshot();}
+      if(!drag.before){if(!pcb())globalThis.WaffleSchChannels?.captureBaselines?.(doc());drag.free=A.locks.group([drag.item]);drag.before=snapshot();}
       const smoothCard=drag.item.kind==="textframe"||drag.item.kind==="image";
       const step=touchFree()||(smoothCard&&!e.shiftKey)?0:A.snapStep(doc());
       drag.resize.move(p,step);
@@ -3014,7 +3014,7 @@
       }
     }
     if(drag?.kind==="text"&&(drag.before||Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])>3)){
-      if(!drag.before){if(!pcb())globalThis.WaffleSchChannels?.prepareSettle?.(doc());drag.before=snapshot();drag.session=SF().session(doc(),defs,drag.t);if(!drag.session){drag=null;return;}navEmit("move-intent",drag);}
+      if(!drag.before){if(!pcb())globalThis.WaffleSchChannels?.captureBaselines?.(doc());drag.before=snapshot();drag.session=SF().session(doc(),defs,drag.t);if(!drag.session){drag=null;return;}navEmit("move-intent",drag);}
       // Snaps to the grid like Altium; Ctrl/⌘ or Shift (or the touch modifier) places it freely.
       const step=touchFree()||e.ctrlKey||e.metaKey||e.shiftKey||(pcb()&&pcbEdit&&!pcbEdit.snapPrefs.grid)?0:A.snapStep(doc());
       const at=drag.session.anchor.map((v,k)=>A.snap(v+p[k]-drag.origin[k],step));
