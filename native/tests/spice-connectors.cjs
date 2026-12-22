@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const {spawnSync} = require("node:child_process");
 for (const name of ["kernel/model/model", "packages/library/parts", "kernel/model/spatial", "packages/drc/altium-rules", "packages/drc/rules", "packages/connectivity/connectivity", "shell/commands-keymap/keymap", "kernel/transactions/proposal",
-  "packages/editor-tools/variants", "packages/bom/bom", "kernel/runtime/atrium-api", "kernel/runtime/extension-host-worker", "shell/extension-host/extensions", "shell/project-io-staging/external-tools", "extensions/manifests"])
+  "packages/editor-tools/variants", "packages/bom/bom", "kernel/runtime/project-session", "kernel/runtime/atrium-api", "kernel/runtime/extension-host-worker", "shell/extension-host/extensions", "shell/project-io-staging/external-tools", "extensions/manifests"])
   require("../../app/" + name + ".js");
 const {realmWorker} = require("../../tests/extensions/extension-realm.js");
 
