@@ -1051,9 +1051,11 @@ globalThis.WafflePrint = (() => {
   //   compiled hierarchy (electrical()), and its sheet number from the sheet order;
   // - a board, or a drawing: the document itself (a drawing's views load their documents with it);
   // - the whole-project BOM and netlist attachments: every schematic sheet.
+  // A presentation (slides, saved views, a dropped frame) chooses the documents its pages show.
   // Each document's definitions and fonts load with it. Nothing else is read, so nothing else can fail it.
   function printReads(folder, o) {
-    const rows = folder.documents(), chosen = Array.isArray(o.documents) ? new Set(o.documents) : null;
+    const documents = o.presentation ? o.presentation.map(job => job.documentId) : o.documents;
+    const rows = folder.documents(), chosen = Array.isArray(documents) ? new Set(documents) : null;
     if (!chosen) return null;
     const schematics = o.attachments || rows.some(row => chosen.has(row.id) && row.kind === "schematic");
     return rows.filter(row => chosen.has(row.id) || schematics && row.kind === "schematic").map(row => row.id);
