@@ -835,10 +835,12 @@ globalThis.WaffleDRCView = (() => {
   }
   // The certificate store for Clearance (drc-certs.js), built in idle slices once a board is checked
   // and again after anything that dropped it (a full check, a rule change beyond its band).
+  // (a folder opened and not edited yet has no journal: a second request would send its board worker the whole
+  // board again, and the checked state goes with the old one. The first edit's check asks for the store.)
   function certsClient() {
     S()?.client?.({id:"drc-certs", key:d => "drc-certs:" + d.id, phase:() => "idle", unrecorded:"sync",
       delay:() => globalThis.WafflePower?.efficient?.() ? 3000 : 400,
-      enabled:() => enabled, docs:() => visibleBoards(), due:d => hosted() ? current(d) && stateFor(d).wantsStore && !stateFor(d).job && !manual : stateFor(d).engine.wantsStore(),
+      enabled:() => enabled, docs:() => visibleBoards(), due:d => hosted() ? current(d) && stateFor(d).wantsStore && !stateFor(d).job && !manual && !WaffleUndoStore.isCleanFolder(host.project()) : stateFor(d).engine.wantsStore(),
       *start(d) {
         const state = stateFor(d);
         if (!hosted()) return yield* state.engine.buildStore(() => certsStamp(d));

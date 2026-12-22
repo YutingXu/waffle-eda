@@ -378,7 +378,21 @@ async function storeAfterConnectivity(page) {
   await page.evaluate(() => connectivityArrives());
   await page.waitForFunction(() => workerLog.includes("certificates"), null, {timeout: 10000}).catch(() => {});
   assert.deepEqual(await page.evaluate(() => workerLog.filter(o => o === "certificates")), ["certificates"], "the store is built once the findings are current");
-  console.log("certificate store: asked for once the board's findings are current");
+  // A folder opened and not edited yet has no journal: another request would send the whole board again.
+  await page.evaluate(async () => {
+    const h = WaffleNavHost;
+    WaffleDRCView.setEnabled(false);
+    WaffleUndoStore.reset(h.project());
+    workerLog.length = 0;
+    WaffleDRCView.setEnabled(true);
+  });
+  await page.waitForFunction(() => workerLog.includes("online") && WaffleDRCView.status() === null);
+  await page.waitForTimeout(1000);
+  assert.deepEqual(await page.evaluate(() => [WaffleUndoStore.isCleanFolder(WaffleNavHost.project()), workerLog.filter(o => o === "certificates").length]), [true, 0], "no store before the first edit of a folder");
+  await page.evaluate(() => { const h = WaffleNavHost; h.edit(() => { h.doc().items.find(i => i.id === "s2").width = .25; }); });
+  await page.waitForFunction(() => workerLog.includes("certificates"), null, {timeout: 10000}).catch(() => {});
+  assert.deepEqual(await page.evaluate(() => workerLog.filter(o => o === "certificates").length), 1, "its first edit asks for it");
+  console.log("certificate store: asked for once the board's findings are current and its edits are recorded");
 }
 
 module.exports = run;
