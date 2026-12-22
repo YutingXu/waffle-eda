@@ -402,6 +402,7 @@ require("../support/async-suite.cjs")(async()=>{
         globalThis.WaffleQueryFilter ??= filter;
       }};
       assert.ok(api.bom().rows.length);
+      assert.equal(WaffleBOM.prepare(p, {}), undefined, "a report without a query needs nothing more");
       assert.deepEqual(asked, []);
       assert.equal((await api.bom({view:"One resistor"})).lineCount, 1);
       assert.deepEqual(asked, ["WaffleQueryFilter"]);
@@ -551,6 +552,89 @@ require("../support/async-suite.cjs")(async()=>{
     const revocable=API.create(host,{extension:{id:"script",permissions:perms},editEpoch:()=>epoch}).api;
     const revoked=await revocable.transaction("Move",async tx=>{await null;epoch++;delete perms["write:edits"];tx.move(tracks[5],1,0);});
     assert.deepEqual(revoked,{applied:0,revoked:true,result:undefined});
+  }
+  // A workspace window (the real client): the main window makes each edit, and the design comes back as a new object.
+  {
+    require("../../app/shell/project-io-staging/project-window-client.js");
+    const C=WaffleProjectWindowClient,copy=p=>JSON.parse(JSON.stringify(p)),saved=["WaffleNavHost","WaffleHost","WaffleLazy"].map(k=>[k,globalThis[k]]);
+    const main={project:copy(base),revision:1},board=main.project.documents.find(d=>d.kind==="pcb"),messages=[];
+    const tracks=board.items.filter(i=>i.kind==="track").map(i=>i.id),track=(p,n)=>p.documents.find(d=>d.id===board.id).items.find(i=>i.id===tracks[n]);
+    main.project.id="main";
+    let project=copy(main.project),authored=1,after=()=>{};
+    const host=globalThis.WaffleNavHost={project:()=>project,doc:()=>project.documents.find(d=>d.id===board.id),currentId:()=>board.id,documentId:()=>board.id,
+      activeProjectId:()=>"slot",projectEpoch:()=>1,authoredRevision:()=>authored,revision:()=>authored,folderProject:()=>null,on(){},select(){},
+      selection:()=>[],highlight:()=>"",info:m=>messages.push(m),capture:o=>WaffleProjectSession.capture(host,o),
+      async replaceProject(p,o){project=p;if(!o.sameRevision)authored++;return true;},
+      edit(fn,label){const before=copy(project);fn();const now=copy(project);project=before;
+        return {shown:C.submit(before,now,label).catch(e=>e.unknown?{unknown:true,error:e.message}:false)};}};
+    globalThis.WaffleLazy={need:async()=>globalThis.WaffleProposal,modules:()=>[]};
+    globalThis.WaffleHost={async workspaceWindow({operation,value}){
+      if(operation==="describe")return {writer:false,project:"main",window:"second",tab:board.id};
+      if(operation==="snapshot"){if(main.project.id!=="main")throw Error("The selected project tab is unavailable.");return copy({document:board.id,revision:main.revision,epoch:"main",project:main.project});}
+      if(value.kind!=="edit")return true;
+      if(value.data.revision!==main.revision)return {refused:"The project changed."};
+      WaffleProposal.applyChecked(main.project,{format:"atrium-ai",version:2,tool:"workspace-edit",project:main.project.name,source_sha256:null,ops:value.data.ops},{designators:false,trial:false});
+      return {id:value.data.id,revision:++main.revision,...after()};
+    }};
+    await C.receive({type:"arrival",tab:board.id});
+    const {api}=API.create(host,{extension:{id:"script",permissions:{"read:project":true,"write:edits":true}},approve:async()=>true,group:{}});
+    const x=n=>track(main.project,n).points[0][0],from=x(0),move=(n,wait)=>api.transaction("Move",async tx=>{await wait?.();tx.move(tracks[n],1,0);});
+    // A refill in the main window refreshes this one at the same authored revision: nothing planned here is out of date.
+    const refill=()=>C.receive({type:"change"});
+    assert.deepEqual(await move(0,refill),{applied:1,added:[],removed:0,result:undefined},"a refill while the callback waits");
+    const drafted=await api.proposals.draft("transaction",{ops:[{op:"move",id:tracks[1],dx:1,dy:0}]});await refill();
+    assert.equal((await api.proposals.review(drafted.handle)).applied,1,"a refill between a draft and its review");
+    // The user edits in this window while the script's edit is on its way: the script's open transaction stops.
+    // (Its edit is refused, as a second quick edit of the user's own is: it was made on the design before the script's.)
+    let userEdits;
+    const user=new Promise(resolve=>{userEdits=resolve;});
+    after=()=>{after=()=>{};userEdits(C.submit(project,{...copy(project),name:"User"},"Rename").catch(e=>e.message));};
+    const [first,open]=await Promise.all([move(0),move(1,()=>user)]);
+    assert.deepEqual([await user,first.applied,open.applied,open.stale],["The project changed.",1,0,true]);
+    // The edit was made, but something after it failed: it is reported as made, so nobody makes it again.
+    after=()=>({error:"The recovery store is full."});
+    assert.deepEqual(await move(0),{applied:1,added:[],removed:0,error:"The recovery store is full.",result:undefined});
+    // No answer came: neither made nor refused.
+    after=()=>{throw Error("The main window has gone.");};
+    messages.length=0;
+    const [lost,overlapping]=await Promise.all([move(0),move(1,async()=>{await null;})]);
+    assert.deepEqual(lost,{applied:null,unknown:true,added:[],removed:0,error:"The main window has gone.",result:undefined});
+    assert.deepEqual([overlapping.applied,overlapping.stale],[0,true]);
+    await refill();
+    // Another project comes to the front in the main window before the refresh: the edit is reported, and the next
+    // call is refused at once.
+    after=()=>{main.project.id="other";return {};};
+    assert.equal((await move(0)).applied,1);
+    assert.equal(x(0),from+5);
+    main.revision++;
+    assert.equal((await move(0)).blocked,true);
+    assert.equal(x(0),from+5);
+    for(const [key,value] of saved)if(value===undefined)delete globalThis[key];else globalThis[key]=value;
+  }
+  // A revision edit waits for the revision store the first time (WaffleProposal.ready). What the wait can change is read
+  // after it: the project (a refresh brings a new object), the permission and the binding. Other edits do not wait.
+  {
+    const store=globalThis.WaffleRevisionStore,lazy=globalThis.WaffleLazy;
+    let project,epoch,grants,perms,loaded;
+    const host={project:()=>project,documentId:()=>project.documents[0].id,activeProjectId:()=>"slot",projectEpoch:()=>epoch,revision:()=>1,
+      capture:o=>WaffleProjectSession.capture(host,o),edit:fn=>{fn();return true;}};
+    const op=(path,after,before)=>({format:"atrium-ai",version:2,project:base.name,ops:[{op:"set",target:"project",path:[path],before,after}]});
+    const revise=async during=>{
+      project=A.clone(base);epoch=1;grants=1;perms={"read:project":true,"write:edits":true};
+      delete globalThis.WaffleRevisionStore;
+      globalThis.WaffleLazy={modules:()=>[],need:()=>new Promise(resolve=>{loaded=()=>{globalThis.WaffleRevisionStore=store;resolve(store);};})};
+      const {api}=API.create(host,{extension:{id:"script",permissions:perms},editEpoch:()=>grants}),pending=api.proposals.submit(op("revision",{id:WaffleUUID.next(),letter:"A",status:"draft"}),"Revise");
+      assert.equal(typeof pending.then,"function");
+      const asked=project;during();loaded();
+      return [await pending,asked.revision?.letter,project.revision?.letter];
+    };
+    try{
+      assert.deepEqual(await revise(()=>{project=A.clone(project);}),[{applied:1},undefined,"A"],"the refreshed project takes the edit");
+      assert.deepEqual(await revise(()=>{delete perms["write:edits"];grants++;}),[{applied:0,revoked:true},undefined,undefined]);
+      assert.deepEqual(await revise(()=>{project=A.clone(project);epoch++;}),[{applied:0,stale:true},undefined,undefined],"another project");
+      delete globalThis.WaffleRevisionStore;epoch=1;perms={"read:project":true,"write:edits":true};
+      assert.deepEqual(API.create(host,{extension:{id:"script",permissions:perms}}).api.proposals.submit(op("name","Plain",base.name),"Rename"),{applied:1});
+    }finally{globalThis.WaffleRevisionStore=store;if(lazy)globalThis.WaffleLazy=lazy;else delete globalThis.WaffleLazy;}
   }
   // Security regressions: own fields only, no code-bearing proposals.
   {

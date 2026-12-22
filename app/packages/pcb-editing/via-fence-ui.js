@@ -32,9 +32,10 @@ globalThis.WaffleViaFenceUI = (() => {
     let closed = false, timer = 0, reuseFn = null, repaintFn = null, winFn = () => globalThis.window, offs = [];
     // The tool stays open while the design changes under it. Undo, redo and a Mirror's forwarded
     // edits replace the project object, so the board and its definitions are looked up again
-    // before every use; a captured document would take edits nobody sees.
+    // before every use; a captured document would take edits nobody sees. Once the tool's project
+    // or draft is no longer in front there is no board to find, and the tool closes.
     const NH = () => globalThis.WaffleNavHost;
-    const proj = () => ctx.currentProject?.() || NH()?.currentProject?.() || NH()?.project?.() || ctx.project;
+    const proj = () => ctx.isCurrent() ? NH().project() : null;
     const rebind = () => {
       const live = proj()?.documents?.find(x => x.id === doc.id);
       if (!live) return false;

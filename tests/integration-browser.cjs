@@ -909,6 +909,7 @@ async function main(){
     await require("./editor/browser-mirror-window-tools.js")(browser);
     await require("./checks/browser-annular-problems.js")(browser);
     await require("./checks/browser-drc-messages.js")(browser);
+    await require("./checks/browser-drc-unrouted.js")(browser);
     await require("./checks/browser-insights-refill.js")(browser);
     await require("./checks/browser-show-in-messages.js")(browser);
     await require("./canvas/browser-schematic-net-navigation.js")(browser);
