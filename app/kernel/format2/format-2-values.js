@@ -49,14 +49,15 @@ globalThis.WaffleFormat2Values = (() => {
   const jsonObject = v => !!v && typeof v === "object" && !Array.isArray(v);
   const reserved = v => Object.hasOwn(v, NUMBER) || Object.hasOwn(v, LITERAL);
 
-  // path is the encoder's own list, a step pushed on the way in and popped on the way out: a residual gets a copy.
+  // path is the encoder's own list, a step pushed on the way in and popped on the way out: a residual gets a copy, unless it reads
+  // the path at once (numberOnly).
   function physical(value, kind, path, onResidual) {
     if (kind === "length" && typeof value === "number") {
       const scaled = value * U.NM_PER_MM, exact = Math.round(scaled);
       if (Number.isSafeInteger(exact) && U.mm(exact) === value) return exact || 0;
       // Clear of a tie, the double rounds as its decimal does; only a residual needs the decimal's exact fraction.
       if ((!onResidual || onResidual.numberOnly) && Math.abs(exact) < 2 ** 36 && Math.abs(Math.abs(scaled - exact) - .5) > 1e-3) {
-        onResidual?.(path.slice(), null, "nm", exact || 0, value, kind);
+        onResidual?.(onResidual.numberOnly ? path : path.slice(), null, "nm", exact || 0, value, kind);
         return exact || 0;
       }
     }
@@ -97,7 +98,8 @@ globalThis.WaffleFormat2Values = (() => {
     if (!jsonObject(value)) return value;
     const result = Object.create(null);
     const arc = geometry && arcShape(value) && typeof value.start === "number" && typeof value.end === "number" && typeof value.ccw === "boolean";
-    for (const [name, part] of Object.entries(value)) {
+    for (const name of Object.keys(value)) {
+      const part = value[name];
       if (part === undefined || arc && (name === "start" || name === "end" || name === "ccw")) continue;
       path.push(name);
       result[name] = encode(part, name, path, onResidual, geometry, nextStackup);
@@ -157,8 +159,9 @@ globalThis.WaffleFormat2Values = (() => {
     }
     return result;
   }
+  const AT = [["at", 0], ["at", 1]];
   function point(x, y, onResidual) {
-    return [physical(x, "length", ["at", 0], onResidual), physical(y, "length", ["at", 1], onResidual)];
+    return [physical(x, "length", AT[0], onResidual), physical(y, "length", AT[1], onResidual)];
   }
   const decodeFields = (value, omit) => decode(value, "", false, true, omit);
   const encodeOpaque = value => encode(value, "", [], undefined, false);

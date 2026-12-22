@@ -47,7 +47,12 @@ globalThis.WaffleFormat2Model = (() => {
   const typed = (kind, id, extra = {}) => ({...extra, kind, formatVersion: FORMAT, id});
   function fail(message) { throw new F.FormatError("invalid-model", message); }
   function missing(path) { throw new F.FormatError("missing-member", "Missing project member " + path + "."); }
-  function fields(value, excluded) { return Object.fromEntries(Object.entries(value).filter(([key]) => !excluded.has(key))); }
+  function fields(value, excluded) {
+    if (Object.hasOwn(value, "__proto__")) return Object.fromEntries(Object.entries(value).filter(([key]) => !excluded.has(key)));
+    const out = {};
+    for (const key of Object.keys(value)) if (!excluded.has(key)) out[key] = value[key];
+    return out;
+  }
   function readOptions(kind, id, features) { return {kind, id, features, knownKinds: known[kind], nativeField: V.nativeField}; }
   function parse(bytes, options = {}) {
     return F.parse(bytes, {...options, kindsByFile: known, nativeField: V.nativeField});
@@ -372,10 +377,9 @@ globalThis.WaffleFormat2Model = (() => {
   function residual(state, owner, id, recordKind) {
     if (!state?.trackResiduals) return undefined;
     const report = (path, quantity, unit, value, number, physicalKind) => {
-      let property = "";
-      for (const part of path) property += "/" + (typeof part === "number" ? part : part.replace(/~/g, "~0").replace(/\//g, "~1"));
       // An import keeps the numbers themselves, in one block (quantize).
-      if (state.exact) return state.exact.add(owner, id, recordKind, property, number, physicalKind);
+      if (state.exact) return state.exact.add(owner, id, recordKind, path, number, physicalKind);
+      const property = U.pointer(path);
       state.residuals.push({owner, id, recordKind, property, unit, nativeValue: value, ...quantity,
         fingerprint: residualFingerprint(owner, id, property, value)});
     };
@@ -404,10 +408,12 @@ globalThis.WaffleFormat2Model = (() => {
     return {unit, numerator: String(whole * denominator + offset), denominator: proof.denominator};
   }
   const itemEnvelope = new Set([...SOURCE_ITEM, "id", "kind", "order"]); // What an item record keeps outside its value, or not at all.
+  const placedEnvelope = new Set([...itemEnvelope, "x", "y"]); // One with a point keeps it as at.
   function itemRecord(item, owner, order, state, prior) {
     if (tableItem(item) && Array.isArray(item.widget.state.rows)) fail("A full table needs its guarded native schematic records.");
     if (!item || typeof item.id !== "string" || !item.id || !ITEM_KINDS.has(item.kind)) fail("Invalid editor item identity.");
-    const out = fields(item, itemEnvelope);
+    const hasPoint = !["image", "imageMarkup"].includes(item.kind) && Number.isFinite(item.x) && Number.isFinite(item.y);
+    const out = fields(item, hasPoint ? placedEnvelope : itemEnvelope);
     let kind = item.kind;
     if (kind === "offsheet" && out.io === "unspecified") delete out.io;
     if (kind === "imageMarkup") {
@@ -452,8 +458,6 @@ globalThis.WaffleFormat2Model = (() => {
       });
       delete out.points;
     }
-    const hasPoint = kind !== "image" && Number.isFinite(item.x) && Number.isFinite(item.y);
-    if (hasPoint) { delete out.x; delete out.y; }
     const widget = kind === "widget" ? out.widget : undefined;
     if (widget !== undefined) delete out.widget;
     const value = V.encode(out, "", [], onResidual);
@@ -468,14 +472,20 @@ globalThis.WaffleFormat2Model = (() => {
         !Number.isFinite(w) || w <= 0 || !Number.isFinite(h) || h <= 0) fail("Invalid named frame.");
   }
   const omitOrder = new Set(["order"]), omitInk = new Set(["order", "points"]), omitWidget = new Set(["order", "widget"]);
+  const omitPoint = new Set(["order", "at"]);
   function itemProjection(record, options) {
     if (record.kind === "imageMarkup") return clone(fields(record, omitOrder));
     const rawInk = record.kind === "inkStroke" && Array.isArray(record.points) ? record.points : null;
     const widget = record.kind === "widget" ? record.widget : undefined;
-    const value = V.decodeFields(record, rawInk ? omitInk : widget !== undefined ? omitWidget : omitOrder);
+    const point = !rawInk && widget === undefined && !Object.hasOwn(record, "x") && Array.isArray(record.at) &&
+      record.at.length === 2 && record.at.every(Number.isSafeInteger) ? record.at : null;
+    const value = V.decodeFields(record, rawInk ? omitInk : widget !== undefined ? omitWidget : point ? omitPoint : omitOrder);
     if (rawInk) value.points = rawInk.map(([x, y, pressure]) => [U.mm(x), U.mm(y), pressure]);
     if (widget !== undefined) value.widget = V.decodeOpaque(widget);
-    if (Array.isArray(value.at) && value.at.length === 2 && !Object.hasOwn(value, "x")) {
+    if (point) {
+      value.x = U.mm(point[0]);
+      value.y = U.mm(point[1]);
+    } else if (Array.isArray(value.at) && value.at.length === 2 && !Object.hasOwn(value, "x")) {
       [value.x, value.y] = value.at;
       delete value.at;
     }
@@ -519,6 +529,17 @@ globalThis.WaffleFormat2Model = (() => {
     return owner;
   }
   const terminalProjection = new Set(["nativeId","nativeIdOwner"]);
+  // The digest of F.canonical({fractions, geometry}), fractions being {[path's JSON]: [quantity, unit, native value]}. Its
+  // text is written here: a library has hundreds of thousands of these values.
+  function exactAddress(geometry, exact) {
+    const keys = exact.map(([path]) => JSON.stringify(path)), order = keys.map((_, index) => index).sort((a, b) => F.compare(keys[a], keys[b]));
+    let text = "";
+    for (const index of order) {
+      const [, {numerator, denominator}, unit, native] = exact[index];
+      text += (text ? "," : "") + JSON.stringify(keys[index]) + ':[{"denominator":"' + denominator + '","numerator":"' + numerator + '"},"' + unit + '",' + native + "]";
+    }
+    return F.sha256(encodeText('{"fractions":{' + text + '},"geometry":' + F.canonical(geometry) + "}"));
+  }
   function memberRecords(data, definitions, owner, allocate, state, blobs, previous) {
     const records = [];
     for (const {keys, kind, side, terminalIdentity} of definitions) {
@@ -540,18 +561,18 @@ globalThis.WaffleFormat2Model = (() => {
         if (exact?.length) {
           // The same source leaf has the same address after an independent
           // conversion or a reorder. Only fully identical leaves share a digest.
-          const fractions = Object.fromEntries(exact.map(([path, quantity, unit, native]) => [JSON.stringify(path), [quantity, unit, native]]));
           let geometry = value;
           if (kind === "copperRegion" && item.source === "altium" && item.polygon != null) {
             // The editor indexes copper contacts after importing the original rings.
             const {links, ...sourceRegion} = value;
             geometry = sourceRegion;
           }
-          const digest = F.sha256(encodeText(F.canonical({geometry, fractions})));
+          const digest = exactAddress(geometry, exact);
           const occurrence = duplicates.get(digest) ?? 0;
           duplicates.set(digest, occurrence + 1);
           const emit = residual(state, owner, owner, kind);
-          for (const [path, ...amount] of exact) emit([...keys, digest, occurrence, ...path], ...amount);
+          const at = U.pointer([...keys, digest, occurrence]);
+          for (const [path, ...amount] of exact) emit(state.exact ? at + U.pointer(path) : [...keys, digest, occurrence, ...path], ...amount);
         }
         records.push({kind, id, order: order[index], value});
       }
@@ -655,10 +676,12 @@ globalThis.WaffleFormat2Model = (() => {
       }
     }
     // For quantize, each record goes to the reader as soon as it is made, and none is held.
-    if (state?.valuesOnly && !doc.items.some(tableItem)) return {header:F.written(header), isOpaque:() => false,
-      *records() { for (const record of records()) yield F.written(record); }};
+    if (state?.valuesOnly && !doc.items.some(tableItem)) return valueFile(header, records);
     return F.create(header,records(),readOptions(doc.kind,doc.id));
   }
+  // A file that is read back once and never written (quantize): each record as its reader has it, when it is asked for.
+  const valueFile = (header, records) => ({header: F.written(header), isOpaque: () => false,
+    *records() { for (const record of records()) yield F.written(record); }});
   function document(file, options = {}, display) {
     const {id, kind} = file.header;
     if (!Object.hasOwn(F.documentSuffix, kind)) fail("Expected a document member.");
@@ -1061,8 +1084,9 @@ globalThis.WaffleFormat2Model = (() => {
   }
   function createLibrary(definition, options) {
     const {id, name} = definition;
-    return F.create(typed("library", id, {name}), libraryRows(definition, options),
-      {...readOptions("library", id), valuesOnly: options?.state?.valuesOnly});
+    const header = typed("library", id, {name});
+    if (options?.state?.valuesOnly) return valueFile(header, () => libraryRows(definition, options));
+    return F.create(header, libraryRows(definition, options), readOptions("library", id));
   }
   function libraryEdits(base, definition, options) {
     if (definition.id !== base.header.id) fail("The edit belongs to a different library member.");

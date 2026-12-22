@@ -14,9 +14,10 @@ const digest = "0123456789abcdef".repeat(4), numbers = [["/points/0/0", 0.000063
   ["/shapes/" + digest + "/0/points/0/0", 1e-13, "length"], ["/shapes/" + digest + "/1/x", 123456.7890123456, "length"],
   ["/angle", 12.1234567894, "clockwise"], ["/arc/start", 223.86438168412345, "angle"], ["/arc/sweep", -359.99999999999994, "sweep"],
   ["/ä~1/\u{1F600}", 0.0000001, "length"]];
+const pathOf = pointer => pointer.slice(1).split("/").map(part => /^\d+$/.test(part) ? Number(part) : part.replace(/~1/g, "/").replace(/~0/g, "~"));
 const write = (g, items = ["t", "u", "\u{1F600}"]) => {
   const writer = U.exactWriter(g);
-  for (const id of items) for (const [property, value, kind] of numbers) writer.add("b", id, "track", property, value, kind);
+  for (const id of items) for (const [property, value, kind] of numbers) writer.add("b", id, "track", pathOf(property), value, kind);
   return writer.text();
 };
 const block = write(grid), rowsOf = exactRows(block);

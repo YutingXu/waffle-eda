@@ -223,9 +223,8 @@ globalThis.WaffleFormat2 = (() => {
     const line = canonical(record) + "\n";
     return row(JSON.parse(line), line);
   }
-  // A record of a file that is read back and never written (create options.valuesOnly): it holds no text.
-  function valueRow(record) { return {record: written(record), line: null, bytes: 0}; }
-  // A record as a reader of its file has it: JSON.parse(canonical(record)), without the text.
+  // A record as a reader of its file has it: JSON.parse(canonical(record)), without the text. An array that is the same
+  // written as it is given is not copied.
   function written(record) { recordIdentity(record); return asWritten(record, 0); }
   function asWritten(value, depth) {
     if (depth > 512) invalid("A format record is nested too deeply.");
@@ -233,8 +232,12 @@ globalThis.WaffleFormat2 = (() => {
     if (typeof value === "number" && Number.isSafeInteger(value)) return value || 0;
     if (value === null || typeof value === "boolean") return value;
     if (Array.isArray(value)) {
-      const copy = new Array(value.length);
-      for (let i = 0; i < value.length; i++) copy[i] = asWritten(value[i], depth + 1);
+      let copy = value;
+      for (let i = 0; i < value.length; i++) {
+        const part = asWritten(value[i], depth + 1);
+        if (copy === value && !Object.is(part, value[i])) copy = value.slice(0, i);
+        if (copy !== value) copy[i] = part;
+      }
       return copy;
     }
     if (!object(value)) { canonical(value, depth); invalid("A native value must be JSON."); } // canonical names what is wrong with it
@@ -533,7 +536,7 @@ globalThis.WaffleFormat2 = (() => {
   }
   function create(header, data = [], options = {}) {
     const explicit = documentKinds.has(header?.kind) && header.formatVersion === FORMAT && header.requires === undefined;
-    const entries = Array.from(data, options.valuesOnly ? valueRow : writeRow).sort((a, b) => compare(a.record.id, b.record.id));
+    const entries = Array.from(data, writeRow).sort((a, b) => compare(a.record.id, b.record.id));
     if (header?.kind === "project") {
       const formatVersion = manifestVersion(header, entries, entry => entry.record);
       if (formatVersion !== header.formatVersion) header = {...header, formatVersion};
