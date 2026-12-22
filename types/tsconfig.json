@@ -185,6 +185,7 @@
     "../app/packages/schematic-authoring/sheet-inspector.js",
     "../app/kernel/model/signals.js",
     "../app/packages/editor-tools/signals-panel.js",
+    "../app/packages/editor-tools/signals-panel-ui.js",
     "../app/shell/commands-keymap/scripting.js",
     "../app/search-data.js",
     "../app/shell/palette-search/search-index.js",

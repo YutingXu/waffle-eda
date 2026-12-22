@@ -9637,7 +9637,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/editor-tools/signals-panel.js registerAction",
+    "packages/editor-tools/signals-panel-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",

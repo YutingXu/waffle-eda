@@ -85,10 +85,11 @@ require("../support/async-suite.cjs")(async () => {
   globalThis.document = document; globalThis.window = window;
   require("../../app/shell/workbench/nav-common.js");
   require("../../app/shell/ui/dialog.js");
+  require("../../app/packages/editor-tools/signals-panel-ui.js");
   let edits = 0, info = "";
   const host = {project: () => p, doc: () => b, defs: () => new Map(), edit: fn => { edits++; fn(); }, info: m => { info = m; }, selection: () => [], setHighlight() {}, zoomTo() {},
     registerAction() {}, on() {}, canvas: () => null};
-  P.toggle(host, true);
+  WaffleSignalsPanelUI.toggle(host, true);
   const names = [...document.querySelectorAll(".sig-signal .sig-name")].map(n => n.textContent);
   assert.ok(names.includes("PCIE_TX0"), names.join());
   [...document.querySelectorAll(".sig-signal")].find(n => n.querySelector(".sig-name").textContent === "PCIE_TX0").onclick({});

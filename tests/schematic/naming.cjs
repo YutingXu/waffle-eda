@@ -6,7 +6,7 @@
 // deleting keep what was typed).
 // Run: node tests/schematic/naming.cjs   (scripts/test-jsc.sh naming runs the DOM-free part)
 const assert = require("node:assert/strict");
-for (const m of ["project-session", "model", "parts", "sch-objects", "hierarchy", "net-intent", "altium-rules", "query", "signals", "rules", "net-intent-index", "signals-panel", "naming"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["project-session", "model", "parts", "sch-objects", "hierarchy", "net-intent", "altium-rules", "query", "signals", "rules", "net-intent-index", "signals-panel", "signals-panel-ui", "naming"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, X = WaffleNetIntentIndex, NM = WaffleNaming;
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
@@ -159,7 +159,7 @@ require("../support/async-suite.cjs")(async () => {
     const p = project(["USB_DP", "USB_DM", "A0", "A1", "A2", "3V3", "5V0", "GND"]), b = p.documents[1];
     let info = "";
     const host = {project: () => p, doc: () => b, defs: () => new Map(), edit: fn => fn(), info: m => { info = m; }, selection: () => [], setHighlight() {}, zoomTo() {}, registerAction() {}, on() {}, canvas: () => null};
-    WaffleSignalsPanel.toggle(host, true);
+    WaffleSignalsPanelUI.toggle(host, true);
     const panel = document.querySelector(".panel-signals");
     const groups = [...panel.querySelectorAll(".sig-group")].map(g => g.firstChild.textContent);
     assert.deepEqual(groups, ["Advice"]);
@@ -172,7 +172,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(tab.getAttribute("aria-selected"), "true");
     assert.ok(panel.querySelector(".sig-list").hidden && !panel.querySelector(".sig-naming").hidden);
     assert.ok(panel.querySelector(".sig-naming .nm-card"), "the Naming view renders in the panel");
-    WaffleSignalsPanel.toggle(host, false);
+    WaffleSignalsPanelUI.toggle(host, false);
   });
 
   test("inline completion: faint suggestion while typing, Tab takes it, Escape and deleting keep what was typed", () => {
@@ -256,7 +256,7 @@ require("../support/async-suite.cjs")(async () => {
     b.items.push({id: "u1", kind: "part", ref: "U1", def: "d", x: 0, y: 0, angle: 0, pinNets: {1: "USB_DP", 2: "USB_DM", 3: "D0", 4: "D1", 5: "D2"}}, {id: "t1", kind: "track", net: "USB_DP", layer: "Top", width: .2, points: [[0, 0], [1, 0]]}, {id: "t2", kind: "track", net: "USB_DM", layer: "Top", width: .2, points: [[0, 1], [1, 1]]});
     let info = "", edits = 0;
     const host = {project: () => p, doc: () => b, defs: () => new Map(), edit: fn => { edits++; fn(); }, info: m => { info = m; }, selection: () => ["t1", "t2"], setHighlight() {}, zoomTo() {}, registerAction() {}, on() {}, canvas: () => null};
-    WaffleSignalsPanel.toggle(host, true);
+    WaffleSignalsPanelUI.toggle(host, true);
     const panel = document.querySelector(".panel-signals");
     [...panel.querySelectorAll(".sig-tab")].find(t => t.textContent === "Signals").onclick();
     click(panel.querySelector(".sig-actions"), "Create from nets…");
@@ -280,7 +280,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(box.querySelector(".sig-create-preview").textContent, "Bus D: 3 nets, D0 … D2");
     click(box, "Create");
     assert.ok(p.signals.signals.some(s => s.kind === "bus" && s.name === "D"));
-    WaffleSignalsPanel.toggle(host, false);
+    WaffleSignalsPanelUI.toggle(host, false);
   });
   console.log("naming: " + passed + " tests passed");
 });

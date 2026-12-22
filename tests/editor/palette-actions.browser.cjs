@@ -241,7 +241,7 @@ async function check(browser, root) {
       if (action === "Highlight net") await wait(() => WaffleNavHost.highlight() === "CLK");
       if (action === "Select all on net") await wait(() => WaffleNavHost.selection().includes("clock-track"));
       if (action === "Show routed length") await wait(() => /CLK.*35.*routed/.test(document.getElementById("status").textContent));
-      if (action === "Edit net class") await wait(() => globalThis.WaffleSignalsPanel?.isOpen());
+      if (action === "Edit net class") await wait(() => globalThis.WaffleSignalsPanelUI?.isOpen());
     }
     await open("@R1-1",boardAnchor); await choose("R1.1","Controller board"); await input.press("Enter");
     assert.equal(await model(),beforeBoardNavigation);

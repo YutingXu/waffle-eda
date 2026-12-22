@@ -668,6 +668,7 @@ declare var WaffleSchematicWorker: WaffleGen<"WaffleSchematicWorker">; // app/pa
 declare var WaffleSchHarness: WaffleGen<"WaffleSchHarness">; // app/packages/schematic-authoring/sch-harness.js
 declare var WaffleSchTemplates: WaffleGen<"WaffleSchTemplates">; // app/packages/schematic-authoring/sch-templates.js
 declare var WaffleSheetSync: WaffleGen<"WaffleSheetSync">; // app/packages/schematic-authoring/sheet-sync.js
+declare var WaffleSignalsPanelUI: WaffleGen<"WaffleSignalsPanelUI">; // app/packages/editor-tools/signals-panel-ui.js
 declare var WaffleSlides: WaffleGen<"WaffleSlides">; // app/slides.js
 declare var WaffleSpiceImportUI: WaffleGen<"WaffleSpiceImportUI">; // app/packages/spice/spice-import-ui.js
 declare var WaffleStackupUI: WaffleGen<"WaffleStackupUI">; // app/packages/pcb-stackup/stackup-ui.js

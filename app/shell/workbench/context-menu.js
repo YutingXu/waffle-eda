@@ -83,7 +83,7 @@ globalThis.WaffleContextMenu = (() => {
         return globalThis.WaffleLazy?.need?.("WaffleDRCView")?.then?.(() => ctx.isCurrent() && WaffleDRCView.checkNet?.(ctx.net));
       }}],
     // Signals (signals.js, signals-panel.js): the net's signal, or declaring one; a name-matched pair is offered, never applied.
-    ["Show signal", "signals-panel", {kind:"pcb", when:ctx => !!signalOf(ctx), label:ctx => t("ctx.signal_show", {name:signalOf(ctx).name}), run:ctx => signalsPanel(ctx, P => P.show(ctx.host, signalOf(ctx).name))}],
+    ["Show signal", "signals-panel", {kind:"pcb", when:ctx => !!signalOf(ctx), label:ctx => t("ctx.signal_show", {name:signalOf(ctx).name}), run:ctx => signalsPanel(ctx, P => P.show(ctx.host, signalOf(ctx).name), "WaffleSignalsPanelUI")}],
     ["Declare signal from net", "signals-panel", {kind:"pcb", when:ctx => net(ctx) && !!globalThis.WaffleSignals && !signalOf(ctx) && !pairOffer(ctx), label:ctx => t("ctx.signal_declare", {net:ctx.net}),
       run:ctx => signalsPanel(ctx, P => edit(ctx, () => P.actions.newSignal(ctx.host.project(), ctx.doc, {nets:[ctx.net]}), SIGNALS))}],
     ["Declare differential pair", "signals-panel", {kind:"pcb", when:ctx => !signalOf(ctx) && !!pairOffer(ctx), label:ctx => { const g = pairOffer(ctx); return t("ctx.pair_declare", {name:g.name, positive:g.positive, negative:g.negative}); },
@@ -273,11 +273,11 @@ globalThis.WaffleContextMenu = (() => {
       return {key: "diff:" + S.hash([g.positive, g.negative].sort()).slice(3), kind: "diff", name: g.name, positive: g.positive, negative: g.negative};
     } catch { return null; }
   }
-  async function signalsPanel(ctx, fn) {
+  async function signalsPanel(ctx, fn, name = "WaffleSignalsPanel") {
     const L = globalThis.WaffleLazy;
-    if (!globalThis.WaffleSignalsPanel && L?.modules?.().includes("WaffleSignalsPanel")) await L.need("WaffleSignalsPanel");
+    if (!globalThis[name] && L?.modules?.().includes(name)) await L.need(name);
     if (!ctx.isCurrent()) return;
-    const P = globalThis.WaffleSignalsPanel;
+    const P = globalThis[name];
     if (!P) { ctx.host.act("signals-panel"); return; }
     fn(P);
   }
