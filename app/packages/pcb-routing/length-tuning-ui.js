@@ -356,7 +356,7 @@ globalThis.WaffleLengthUI = (() => {
         if (ctx.edit && ctx.edit(() => applyPlan(doc, p, touched), "Remove meander", planHint(doc, touched)) === false) return;
         const sel = p.add.length ? p.add.map(i => i.id) : p.modify.length ? p.modify.map(m => m.id) : [];
         ctx.select?.(sel);
-        ctx.info?.("Meander removed");
+        ctx.info?.(p.failed?.[0]?.reason || "Meander removed");
       })
     );
     const acts = typeof ui.actions === "function"

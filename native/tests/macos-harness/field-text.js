@@ -226,7 +226,7 @@ globalThis.__uiProbes = (() => {
     async "Tool"(K) {
       const T = await WaffleLazy.need("WaffleToolSurface"), pairs = [], body = K.el("div");
       body.append(...propRows(K, pairs));
-      const handle = T.open({id:"field-text-probe", title:"Field text", defaultSize:{w:560, h:420}, rememberPosition:false, build:() => ({content:body})});
+      const handle = T.open({id:"field-text-probe", isCurrent:() => true, title:"Field text", defaultSize:{w:560, h:420}, rememberPosition:false, build:() => ({content:body})});
       await wait(300);
       return {pairs, done:() => handle.close()};
     },

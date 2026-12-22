@@ -485,8 +485,9 @@ interface WaffleModelAPI {
   backdrillsOf(via: any): {side: "top" | "bottom"; toLayer: string; stubMax?: number; diameter?: number}[];
   setBackdrillSide(via: any, side: "top" | "bottom", spec: any): any;
   pruneOrphanMeanders(board: any, removedIds?: Set<string> | string[]): number;
+  settleMeanders(board: any): {gone: number, dropped: number} | null;
   transformMeanders(board: any, placed: Map<string, WaffleBoardTransform>): {dropped: number} | null;
-  lostMeanders(n: number): string;
+  lostMeanders(n: number, changed?: boolean): string;
   moveMeanders(board: any, moves: Iterable<[string, number, number]>): {dropped: number} | null;
   /** Takes the objects with these ids out of the document's list (the same array), and returns them in list order. */
   takeItems<T extends {id?: string}>(doc: {items: T[]}, ids: ReadonlySet<string>): T[];

@@ -46,7 +46,7 @@ const exact = label => assert.equal(copper(), JSON.stringify(P.repourAll(doc, de
 const collect = async () => { for (let k = 0; k < 3; k++) { await tick(); gc(); } };
 const boxOf = id => [I.itemBox(doc.items.find(i => i.id === id), defs)];
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   await all(null); exact("first");
   {
     const replaced = new WeakRef(area.sessions.get("p").prepared);
@@ -75,4 +75,4 @@ const boxOf = id => [I.itemBox(doc.items.find(i => i.id === id), defs)];
   doc.items[0].minPrimLength = .5;
   await all(["p"], boxOf("p")); exact("the refill after a failed one");
   console.log("pour-prep-release: a replaced preparation is let go at the first solve; abandoned and failed refills leave the copper and mend");
-})().catch(e => { console.error(e); process.exitCode = 1; });
+});
