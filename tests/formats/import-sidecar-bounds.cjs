@@ -42,21 +42,7 @@ assert.deepEqual(S.exportNotes(groups, new Set(["doc-2"])), []);
 // The files sent to a fabricator do not repeat it: a rounding of at most 1 nm is the designer's to know.
 assert.deepEqual(S.manufacturingProvenance(groups, "doc-1"), [], "fabrication outputs carry no note");
 assert.deepEqual(record(S.prepareSync([restored])).metadata.omitted, {exactValues:1000}, "a later save keeps the marker");
-// An import with a grid rule loses the rule and its witness with its rows: over the limit it exports as on main.
 const grid = {unit:"nm", numerator:127, denominator:50};
-const gridded = S.prepareSync([entry({residuals:[...rows(999), {...row(999), samples:new Array(MAX_CELLS).fill(7)}],
-  provenance:{version:1, exactGrid:grid, exactWitness:"w1:500:AAAAAAAAAAA=", files:[{name:"Board.PcbDoc", bytes:original, sha256}]}})]);
-const griddedRecord = record(gridded);
-assert.deepEqual(griddedRecord.metadata.omitted, {exactValues:1500}, "the values the rule gave back are left out too, and counted");
-assert.equal(griddedRecord.metadata.provenance.exactGrid, undefined, "the grid rule is left out with the rows");
-assert.equal(griddedRecord.metadata.provenance.exactWitness, undefined, "and so is its witness");
-const griddedGroup = S.exportProvenance(S.restore(griddedRecord));
-assert.equal(griddedGroup.precision, undefined, "an output has no exact values from it");
-assert.equal(griddedGroup.exactNote, leftOut.replace("1000", "1500"), "only the note");
-// Within the limit both stay.
-const within = record(S.prepareSync([entry({residuals:rows(10), provenance:{version:1, exactGrid:grid, exactWitness:"w1:500:AAAAAAAAAAA=", files:[{name:"Board.PcbDoc", bytes:original, sha256}]}})]));
-assert.deepEqual([within.metadata.provenance.exactGrid, within.metadata.provenance.exactWitness], [grid, "w1:500:AAAAAAAAAAA="]);
-
 // A block of exact values (format-2-units.js exactWriter) stays as it is, and is checked when it is written and when read.
 const writer = WaffleFormat2Units.exactWriter(grid);
 for (let i = 0; i < 1200; i++) writer.add("doc-1", "item-" + i, "track", "/width", 0.00000254 * (i % 40 + 1), "length");
@@ -147,6 +133,19 @@ async function main() {
   assert.deepEqual(opened.unreadable.map(u => [u.path, u.limit, u.reason]), [[overRef.path, true, limitMessage.slice(0, -1)]]);
   assert.equal(opened.members.find(m => m.path === overRef.path).sha256, F.sha256(over));
   assert.equal(opened.members.find(m => m.path === S.logical(sha256)).sha256, sha256, "its original is a member");
+  // A record in the form only test builds wrote (a source grid and hashes for its exact values) is unreadable, not one
+  // without exact values: the project opens, says so, and keeps the record byte for byte.
+  const gridRef = {kind:"importIndex", id:"scope-8", path:overRef.path.replace("scope-1", "scope-8")};
+  const gridded = enc.encode([{...header, id:"scope-8"}, inputRow, {kind:"projection", id:"projection", documents:["doc-1"], names:["Board.PcbDoc"],
+    report:{translator:"altium", kinds:[]}, provenance:{version:1, exactGrid:grid, exactWitness:"w1:500:AAAAAAAAAAA="}}].map(S.canonical).join("\n") + "\n");
+  const griddedManifest = F.serialize(F.edit(M.parse(disk(name)), {put:[gridRef]}));
+  const beside = await Z.verifyClosure({manifestPath:name, read:async p => p === name ? griddedManifest : p === gridRef.path ? gridded : read(p)});
+  assert.deepEqual(beside.unreadable.map(u => [u.path, u.limit]), [[gridRef.path, false]]);
+  assert.deepEqual(beside.files.get(gridRef.path), gridded, "the record is kept as it is");
+  assert.ok(beside.members.some(m => m.path === S.logical(sha256)), "and so is its original");
+  assert.deepEqual([S.unreadableNote(beside.unreadable[0]).level, S.probe(gridded, gridRef).reason],
+    ["warning", "Its exact source values are in a form that only test builds wrote"]);
+  assert.match(S.exportNotes([S.unreadableGroup(beside.unreadable[0])])[0], /could not be read\. This output has none of its exact source values/);
   // A project ZIP holds both.
   const zip = await Z.archive({...opened, read:async p => p === S.IGNORE ? enc.encode(S.ignoreText) : opened.files.get(p)});
   const names = Buffer.from(zip.bytes).toString("latin1");

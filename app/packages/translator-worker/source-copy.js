@@ -71,8 +71,8 @@ globalThis.WaffleSourceCopy = (() => {
     return result;
   }
 
-  // A fresh conversion's row matches the import's exact value: its row, its block's value, or its grid's (no row kept).
-  function sameProofs(rows, retained, owners, {exactGrid:grid, exactValues}) {
+  // A fresh conversion's row matches the import's exact value: its row, or its block's value.
+  function sameProofs(rows, retained, owners, exactValues) {
     const M = globalThis.WaffleFormat2Model, same = (a,b) => BigInt(a.numerator)*BigInt(b.denominator) === BigInt(b.numerator)*BigInt(a.denominator);
     const block = exactValues && globalThis.WaffleFormat2Units.exactReader(exactValues);
     let item, values;
@@ -92,7 +92,6 @@ globalThis.WaffleSourceCopy = (() => {
         if (held) return held.recordKind === row.recordKind && held.unit === row.unit && held.nativeValue === row.nativeValue &&
           same({numerator:BigInt(row.nativeValue)*BigInt(row.denominator)+BigInt(row.numerator),denominator:row.denominator},held);
       }
-      if (proof === undefined && grid && M.gridReproduces(grid,row)) return true;
       return !!M.restoreResidual({...row,value:row.nativeValue},proof) && same(row,proof);
     });
   }
@@ -177,7 +176,7 @@ globalThis.WaffleSourceCopy = (() => {
     const scope = group.precision;
     const hasResiduals = native.residuals.some(row=>owners.has(row.owner));
     if (hasResiduals && scope && (scope.version !== 1 || !scope.scopeId ||
-        !scope.documents?.includes(target.id) || !sameProofs(native.residuals,scope.rows,owners,group)))
+        !scope.documents?.includes(target.id) || !sameProofs(native.residuals,scope.rows,owners,group.exactValues)))
       throw Error("The retained precision does not match the selected Altium source. No copy was written.");
     const {project, members} = M.manifest(native.manifest);
     const files = new Map(native.files.map(row=>[row.path,row.file]));

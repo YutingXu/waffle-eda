@@ -379,74 +379,6 @@ globalThis.WaffleFormat2Model = (() => {
         fingerprint: residualFingerprint(owner, id, property, value)});
     };
   }
-  // Records of the builds between 0.8.7 and the exact-value block (format-2-units.js exactWriter) name a source grid
-  // (provenance.exactGrid) and, for each value that grid gives back, a 64-bit hash of its owner, item id, item kind, property
-  // and native value (provenance.exactWitness; WaffleGeometry.fnvDjb2: FNV-1a and djb2 lanes), grouped by item. They are
-  // read, not written: the rule applies to a field only if the hash of its current value is in its item's set. Text: "w1:",
-  // the number of values, ":" and the base64 of [u32 items text bytes][items text: owner \t id \n ...][u32 count per
-  // item][u32 lane pairs, sorted].
-  const WITNESS_LIMIT = 64 * 1048576;
-  const witnessHash = (owner, id, kind, property, value) => G.WaffleGeometry.fnvDjb2(owner + "\0" + id + "\0" + kind + "\0" + property + "\0" + value);
-  // How many values a witness text holds, without decoding it; null for one that is not a witness.
-  function witnessCount(text) {
-    const count = typeof text === "string" && text.length <= WITNESS_LIMIT ? /^w1:(\d{1,9}):/.exec(text.slice(0, 13)) : null;
-    return count ? Number(count[1]) : null;
-  }
-  // The witness text read back as a membership test, or null for a missing, oversized or malformed witness.
-  function witnessOf(text) {
-    const values = witnessCount(text);
-    if (values === null) return null;
-    let bytes;
-    try { bytes = G.WaffleBase64.decode(text.slice(text.indexOf(":", 3) + 1)); } catch { return null; } // silent: probe (no witness)
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), size = bytes.byteLength;
-    if (size < 8) return null;
-    const textBytes = view.getUint32(0, true);
-    if (8 + textBytes > size) return null;
-    const count = view.getUint32(4 + textBytes, true), countsAt = 8 + textBytes, pairsAt = countsAt + 4 * count;
-    if (pairsAt > size || (size - pairsAt) % 8) return null;
-    const keys = new TextDecoder().decode(bytes.subarray(4, 4 + textBytes)).split("\n"), index = new Map();
-    if (keys.length !== count) return null;
-    let at = 0;
-    for (let i = 0; i < count; i++) { const c = view.getUint32(countsAt + 4 * i, true); index.set(keys[i], [at, c]); at += c; }
-    if (2 * at !== (size - pairsAt) / 4 || at !== values) return null;
-    const lane = k => view.getUint32(pairsAt + 4 * k, true);
-    return {has(owner, id, kind, property, value) {
-      const range = index.get(owner + "\t" + id);
-      if (!range) return false;
-      const [a, b] = witnessHash(owner, id, kind, property, value);
-      let lo = range[0], hi = range[0] + range[1] - 1;
-      while (lo <= hi) {
-        const mid = (lo + hi) >> 1, x = lane(2 * mid), y = lane(2 * mid + 1);
-        if (x === a && y === b) return true;
-        if (x < a || x === a && y < b) lo = mid + 1; else hi = mid - 1;
-      }
-      return false;
-    }};
-  }
-  // An import may declare its source's grid ({unit, numerator, denominator}: an Altium tick is 127/50 nm). A native
-  // length then stands for the grid point nearest it, where that point rounds back to it: its residual is this.
-  function gridResidual(grid, unit, value) {
-    if (!grid || unit !== grid.unit || !Number.isSafeInteger(value)) return null;
-    const step = BigInt(grid.numerator), per = BigInt(grid.denominator), v = BigInt(value);
-    const scaled = v * per, index = scaled / step, rest = scaled - index * step, twice = 2n * (rest < 0n ? -rest : rest);
-    const k = twice > step || twice === step && index % 2n !== 0n ? index + (rest < 0n ? -1n : 1n) : index;
-    const point = U.length({numerator: String(k * step), denominator: String(per * BigInt(U.NM_PER_MM))});
-    return point.value === value ? point.residual : null;
-  }
-  // A row the grid gives back exactly. A value a floating-point step away from its grid point keeps its row: its
-  // exact value is that double, which an output can round differently from the grid point.
-  function gridReproduces(grid, row) {
-    const point = gridResidual(grid, row.unit, row.nativeValue);
-    return !!point && BigInt(row.numerator) * BigInt(point.denominator) === BigInt(point.numerator) * BigInt(row.denominator);
-  }
-  // The exact value of a native scalar: its own row (restoreResidual), else its import's grid point, else none.
-  function exactValue(current, proof, grid) {
-    const exact = proof && restoreResidual(current, proof);
-    if (exact) return exact;
-    const point = gridResidual(grid, current.unit, current.value);
-    return point && {unit: current.unit, numerator: String(BigInt(current.value) * BigInt(point.denominator) + BigInt(point.numerator)),
-      denominator: point.denominator};
-  }
   // The exporter supplies the actual native scalar and the unit of its typed field.
   // The exact fraction is in translated units, before the writer's target transform.
   // Legacy proofs without a kind require independent source-kind evidence from the writer.
@@ -2031,7 +1963,7 @@ globalThis.WaffleFormat2Model = (() => {
   }
 
   return Object.freeze({checkSavedView, savedViewLimit, checkSlide, slideLimit, optionalProjectField, manifestField, manifestChanges,
-    parse, readOptions, createManifest, withIdMemo, createDocument, createLibrary, createBlock, manifest, releaseDescriptors, revisionPackChunks, stageRevisionPacks, revisionPacksOf, revisionFiles, projectOfFiles, designManifest, withRevisionRecord, restoreResidual, gridReproduces, exactValue, witnessOf, witnessCount,
+    parse, readOptions, createManifest, withIdMemo, createDocument, createLibrary, createBlock, manifest, releaseDescriptors, revisionPackChunks, stageRevisionPacks, revisionPacksOf, revisionFiles, projectOfFiles, designManifest, withRevisionRecord, restoreResidual,
     document, documentWithDependencies, library, block, documentDependencies, ownerDependencies, documentEdits, staleTable, libraryEdits, manifestEdits, dependencies, snapshot, fromEditor, projectVersion, quantize, detachImports,
     assetRef, assetPath, modelRef, modelPath, revisionAssetPaths, pathPool, pathStem, MEDIA});
 })();
