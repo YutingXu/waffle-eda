@@ -55,25 +55,36 @@ globalThis.WaffleFormat2Units = (() => {
     if (abs(n) > MAX) throw Error("Quantity is outside the interoperable integer range.");
     return Number(n);
   }
-  // A number whose text has at most fifteen digits, in safe integers: an import has millions, and a BigInt is an object.
-  // Fifteen digits name one double each, so the first decimal that gives the number back is its text.
+  // A number of the model in safe integers: an import has millions, and a BigInt is an object. null where they do not
+  // hold it. Fifteen digits name one double each, so the first such decimal that gives the number back is its text.
   const TENS = Array.from({length: 16}, (_, power) => Number("1e" + power)), DIGITS = {[NM_PER_MM]: 6, [NDEG_PER_DEG]: 9};
   function quantizeNumber(input, scale, wrap) {
     const size = Math.abs(input), whole = DIGITS[scale];
+    let value, rest, places; // size in native units: value + rest / 10 ** places
     for (let power = whole; power < 16; power++) {
       const n = Math.round(size * TENS[power]);
-      if (n >= 1e15) return null;
+      if (n >= 1e15) break;
       if (n / TENS[power] !== size) continue;
-      const d = TENS[power - whole], rest = n % d;
-      let value = (n - rest) / d;
-      if (2 * rest > d || 2 * rest === d && value % 2 === 1) value++;
-      let offset = n - value * d, divisor = d;
-      for (let a = Math.abs(offset); a; ) [a, divisor] = [divisor % a, a];
-      if (input < 0) { value = -value; offset = -offset; }
-      if (wrap) value = (value % 360000000000 + 360000000000) % 360000000000;
-      return {value: value || 0, residual: offset ? {numerator: String(offset / divisor), denominator: String(d / divisor)} : null};
+      places = power - whole;
+      rest = n % TENS[places];
+      value = (n - rest) / TENS[places];
+      break;
     }
-    return null;
+    if (places === undefined) {
+      if (!(size >= 1e-6 && size < 1e6)) return null;
+      const text = String(size), dot = text.indexOf(".") + 1;
+      places = text.length - dot - whole;
+      if (!dot || places < 1 || places > 15) return null;
+      value = Number(text.slice(0, dot - 1) + text.slice(dot, dot + whole));
+      rest = Number(text.slice(dot + whole));
+    }
+    const d = TENS[places];
+    if (rest > d / 2 || rest === d / 2 && value % 2 === 1) { value++; rest -= d; }
+    let divisor = d;
+    for (let a = Math.abs(rest); a; ) { const next = divisor % a; divisor = a; a = next; }
+    if (input < 0) { value = -value; rest = -rest; }
+    if (wrap) value = (value % 360000000000 + 360000000000) % 360000000000;
+    return {value: value || 0, residual: rest ? {numerator: String(rest / divisor), denominator: String(d / divisor)} : null};
   }
   function quantize(input, scale, wrap) {
     const quick = typeof input === "number" && quantizeNumber(input, scale, wrap);

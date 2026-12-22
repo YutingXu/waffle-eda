@@ -224,30 +224,22 @@ globalThis.WafflePCBPours=(()=>{
     let n=0;
     let published=null,sink=null;
     const numberText=new Map(),digest=(a,b)=>(a>>>0).toString(16).padStart(8,"0")+(b>>>0).toString(16).padStart(8,"0");
-    // (the running words in locals for the loop: as this closure's variables each character would
-    // make heap numbers of them)
+    // The words hashed on over a text, or over character codes from `at` on. (The running words are in locals for the
+    // loop: as this closure's variables each character would make heap numbers of them.)
+    function mix(words,s,at=0){
+      const chars=typeof s==="string";let a=words[0],b=words[1];
+      for(let i=at;i<s.length;i++){const c=chars?s.charCodeAt(i):s[i];a=Math.imul(a^c,16777619);b=Math.imul(b,33)^c;}
+      words[0]=a;words[1]=b;
+    }
     function text(s){
       if(sink){sink.push(s);return;}
-      const n=s.length;let a=H[0],b=H[1];
-      for(let i=0;i<n;i++){const c=s.charCodeAt(i);a=Math.imul(a^c,16777619);b=Math.imul(b,33)^c;}
-      H[0]=a;H[1]=b;
-      if(published){
-        let p=published[0],q=published[1];
-        for(let i=0;i<n;i++){const c=s.charCodeAt(i);p=Math.imul(p^c,16777619);q=Math.imul(q,33)^c;}
-        published[0]=p;published[1]=q;
-      }
+      mix(H,s);if(published)mix(published,s);
     }
     // A number's text, hashed from its digits where they are few: an import stamps its board several times, and
     // the texts of a large board's coordinates are far larger than the board.
     function digits(x){
-      const n=numberDigits(x);let a=H[0],b=H[1];
-      for(let i=DIGITS.length-n;i<DIGITS.length;i++){const c=DIGITS[i];a=Math.imul(a^c,16777619);b=Math.imul(b,33)^c;}
-      H[0]=a;H[1]=b;
-      if(published&&n){
-        let p=published[0],q=published[1];
-        for(let i=DIGITS.length-n;i<DIGITS.length;i++){const c=DIGITS[i];p=Math.imul(p^c,16777619);q=Math.imul(q,33)^c;}
-        published[0]=p;published[1]=q;
-      }
+      const n=numberDigits(x);
+      if(n){mix(H,DIGITS,DIGITS.length-n);if(published)mix(published,DIGITS,DIGITS.length-n);}
       return n>0;
     }
     function value(v){

@@ -532,10 +532,10 @@ globalThis.WaffleFormat2Model = (() => {
   // The digest of F.canonical({fractions, geometry}), fractions being {[path's JSON]: [quantity, unit, native value]}. Its
   // text is written here: a library has hundreds of thousands of these values.
   function exactAddress(geometry, exact) {
-    const keys = exact.map(([path]) => JSON.stringify(path)), order = keys.map((_, index) => index).sort((a, b) => F.compare(keys[a], keys[b]));
+    const keys = exact.map(({path}) => JSON.stringify(path)), order = keys.map((_, index) => index).sort((a, b) => F.compare(keys[a], keys[b]));
     let text = "";
     for (const index of order) {
-      const [, {numerator, denominator}, unit, native] = exact[index];
+      const {quantity: {numerator, denominator}, unit, native} = exact[index];
       text += (text ? "," : "") + JSON.stringify(keys[index]) + ':[{"denominator":"' + denominator + '","numerator":"' + numerator + '"},"' + unit + '",' + native + "]";
     }
     return F.sha256(encodeText('{"fractions":{' + text + '},"geometry":' + F.canonical(geometry) + "}"));
@@ -556,7 +556,7 @@ globalThis.WaffleFormat2Model = (() => {
         const id = allocate(nativeId ?? previous?.(kind, side, item, index));
         const authored = typeof item.id === "string" && item.id ? item.id : null;
         const exact = state?.trackResiduals && !authored ? [] : null;
-        const report = authored ? residual(state, owner, authored, kind) : exact ? (...entry) => exact.push(entry) : undefined;
+        const report = authored ? residual(state, owner, authored, kind) : exact ? (path, quantity, unit, native, number, physical) => exact.push({path, quantity, unit, native, number, physical}) : undefined;
         const value = V.encode(terminalIdentity ? fields(item, terminalProjection) : item, "", [], report);
         if (exact?.length) {
           // The same source leaf has the same address after an independent
@@ -572,7 +572,8 @@ globalThis.WaffleFormat2Model = (() => {
           duplicates.set(digest, occurrence + 1);
           const emit = residual(state, owner, owner, kind);
           const at = U.pointer([...keys, digest, occurrence]);
-          for (const [path, ...amount] of exact) emit(state.exact ? at + U.pointer(path) : [...keys, digest, occurrence, ...path], ...amount);
+          for (const {path, quantity, unit, native, number, physical} of exact)
+            emit(state.exact ? at + U.pointer(path) : [...keys, digest, occurrence, ...path], quantity, unit, native, number, physical);
         }
         records.push({kind, id, order: order[index], value});
       }

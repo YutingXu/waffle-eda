@@ -1024,7 +1024,7 @@ globalThis.WaffleHeadless = (() => {
         fail("Select the importer for the bound EDA source. An alternate writer belongs in target_format.");
       translator = bound.id;
     }
-    const {model, report, provenance} = WaffleTranslators.import(files, {...options, translator});
+    const {model, report, provenance} = WaffleTranslators.import(files, {...options, translator, release: true});
     globalThis.gc?.(); // The answer's text is built over what the import left behind (board_runner.py _translate).
     const source = {files: (provenance.files || []).map(({name, path, sha256, documents, library}) => ({name, path, sha256, documents, library}))};
     const head = {name: model.name, documents: [], library: model.library.length,
@@ -1054,17 +1054,24 @@ globalThis.WaffleHeadless = (() => {
       items: d.items.length, parts: count(d, "part"),
       ...(d.kind === "pcb" ? {tracks: count(d, "track"), vias: count(d, "via"), pours: count(d, "polygon")} : {wires: count(d, "wire")})}));
     Waffle.validate(p);
-    let size = 1;
-    for (const piece of jsonPieces(p, 5)) size += piece.length;
-    if (size > 256 * 1024 * 1024) fail("The imported project is larger than 256 MB.");
-    if (!inPieces) return [head, JSON.stringify(p) + "\n"];
-    S.saved = importPieces(head, p);
-    return [{}, ""];
+    if (inPieces) {
+      S.saved = importPieces(head, p);
+      return [{}, ""];
+    }
+    const text = JSON.stringify(p) + "\n";
+    if (text.length > IMPORT_TEXT) fail("The imported project is larger than 256 MB.");
+    return [head, text];
   }
+  const IMPORT_TEXT = 256 * 1024 * 1024;
+  // The project's text ends once it is past the limit: the host refuses it (automation.py, foreign_design.py IMPORT_BYTES).
   function *importPieces(head, p) {
     yield* jsonPieces(head, 4);
     yield "\n";
-    if (p) yield* jsonPieces(p, 5);
+    let size = 0;
+    if (p) for (const piece of jsonPieces(p, 5)) {
+      yield piece;
+      if ((size += piece.length) > IMPORT_TEXT) return;
+    }
   }
   // The JSON text of plain data in pieces of about 64 K characters; a value `depth` levels down is one text.
   function *jsonPieces(value, depth) {

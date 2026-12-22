@@ -380,9 +380,11 @@ class BoardRunnerTests(unittest.TestCase):
             folder.mkdir()
             headless, limits, actions = runner.headless, automation.limits("folder_project"), []
 
-            def save(before):
+            def save(before, stop=lambda: None):
                 def step(op, args=None, *rest, **options):
                     actions.append(args["action"])
+                    if args["action"] == "initial_stop":
+                        stop()
                     if args["action"].startswith("initial") and args["action"] != "initial_stop":
                         before()
                     return headless(op, args, *rest, **options)
@@ -400,6 +402,12 @@ class BoardRunnerTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "cancelled"):
                 save(token.set)
             self.assertEqual(actions, ["initial", "initial_stop"])
+            token.clear()
+            with self.assertRaisesRegex(ValueError, "cancelled"):  # Not the clean-up's own failure.
+                save(token.set, stop=unittest.mock.Mock(side_effect=ToolLimit("The clean-up failed.")))
+            token.clear()
+            with self.assertRaisesRegex(ValueError, "cancelled"):
+                save(token.set)
             server.import_cancellation = None
             with self.assertRaisesRegex(ValueError, "Start the new project"):
                 headless("folder_project", {"action": "initial_next"}, modules=modules)

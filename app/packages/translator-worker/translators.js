@@ -167,6 +167,8 @@ globalThis.WaffleTranslators = (() => {
 
   function importFiles(input, options = {}) {
     const files = readFiles(input);
+    // release: the host keeps the originals, so the import lets their bytes go once they are read (translator-adapters.js).
+    if (options.release) for (const file of input) file.bytes = null;
     const selectedSheet=files.some(f=>/\.schdoc$/i.test(f.name));
     const selectedDbLib=files.some(f=>/\.(dblib|svndblib)$/i.test(f.name)) || options.translator==="altium-dblib";
     const detected = files.map(file => {

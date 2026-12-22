@@ -44,6 +44,10 @@ for (let i = 0; i < block.length; i++)
 assert.throws(() => U.exactReader(block.replace(/^(x1:\d+:)[0-9a-f]{16}:/, "$1")), /damaged/, "a block without its digest is unreadable");
 assert.throws(() => U.exactReader("x1:1:" + "A".repeat(64 * 1048576)), {code:"import-record-limit", message:"exact source values of more than 64 MiB"});
 
+// A number rounds as its text does, which takes the exact route: on a grid, at a tie, past fifteen digits and near zero.
+for (let i = 0; i < 4000; i++) for (const value of [i * 127 / 50000000, -(i + .5) / 1e6, i / 7, i * 254 / 1e10, i / 1e9, i * 25.4 / 1e13])
+  for (const round of [U.length, U.angle, v => U.angle(v, {signed:true})]) assert.deepEqual(round(value), round(String(value)), String(value));
+
 // Exporters: an imported track takes its exact values for Altium, Gerber and KiCad alike.
 const project = Waffle.project("Grid"), board = project.documents.find(d => d.kind === "pcb");
 board.items = [{kind:"track", id:"t", layer:"Top", width:0.00000254, points:[[0.0000635, 0.00000254], [0.000063, 0]]}];

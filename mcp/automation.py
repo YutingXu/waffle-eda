@@ -2754,7 +2754,10 @@ class Automation:
                     raise late()
             except (ToolError, ToolLimit):  # Given up between two steps: the engine still holds the project.
                 if args["action"] == "initial_next":
-                    runner.headless("folder_project", {"action": "initial_stop"}, modules=modules, timeout=5)
+                    try:
+                        runner.headless("folder_project", {"action": "initial_stop"}, modules=modules, timeout=5)
+                    except Exception:
+                        pass  # The caller is told why the save stopped, not that its clean-up failed.
                 raise
             try:
                 return runner.headless("folder_project", args, body, modules, timeout=left, memory=memory)
