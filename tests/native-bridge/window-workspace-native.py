@@ -54,7 +54,12 @@ extension Desktop {
         desktop = scratch / "Desktop.swift"
         desktop.write_text(prod)
         driver = scratch / "main.swift"
-        shutil.copy2(swift_driver, driver)
+        # The person's recent projects and machine files stay out of it.
+        start = "let app = NSApplication.shared\n"
+        steps = swift_driver.read_text()
+        assert steps.count(start) == 1
+        support = f'HostFiles.supportDirectory = URL(fileURLWithPath: "{scratch / "support"}", isDirectory: true)\n'
+        driver.write_text(steps.replace(start, support + start))
         exe = bin_dir / "WorkspaceProbe"
         others = sorted(str(src) for src in MAC.glob("*.swift") if src.name != "main.swift")
         subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-target", "arm64-apple-macos13.0",

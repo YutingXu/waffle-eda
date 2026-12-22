@@ -169,8 +169,10 @@ async function run(browser){
     const part=()=>page.evaluate(()=>{const d=WaffleNavHost.doc(),p=d.items.find(i=>i.kind==="part");return [d.id,p.id,p.x,p.y];});
     const tip=await page.evaluate(()=>{const tip=WaffleUndoStore.branches().at(-1).trees.at(-1),d=WaffleUndoStore.project(tip).documents.find(x=>x.id===WaffleNavHost.currentId()),p=d.items.find(i=>i.kind==="part");return [d.id,p.id,p.x,p.y];});
     assert.notDeepEqual(await part(),tip,"the branch differs from the current design");
+    const epoch=await page.evaluate(()=>WaffleNavHost.projectEpoch());
     await sessionPanel.locator(".hist-branch").first().getByRole("button",{name:"Switch"}).click();
     assert.deepEqual(await part(),tip,"Switch shows the branch's last state");
+    assert.equal(await page.evaluate(()=>WaffleNavHost.projectEpoch()),epoch,"a branch of this project keeps its session");
     await closeTab(page,"history");
 
     const photo=await page.evaluate(async()=>{
