@@ -85,7 +85,7 @@ function perfBoard() {
 const defsCache = new WeakMap();
 const defsOf = p => { let d = defsCache.get(p.library); if (!d) defsCache.set(p.library, d = new Map(p.library.map(x => [x.id, x]))); return d; };
 
-function ops(docOf) {
+function ops(docOf, island = false) {
   const kinds = (ed, k) => docOf(ed).items.filter(i => i.kind === k);
   const polys = ed => kinds(ed, "polygon");
   // inside a pour, away from its outline, or within 1 mm of one
@@ -106,7 +106,7 @@ function ops(docOf) {
     return {x: a[0] + (b[0] - a[0]) * t, y: a[1] + (b[1] - a[1]) * t, layer: p.layer, tx, ty, nx: -ty, ny: tx};
   };
   const addTrack = (ed, r, layer, points) => { const t = {id: fresh("t"), kind: "track", net: pick(r, ["GND", "VCC", "N3", "SIG", ""]), layer, width: pick(r, [.15, .2, .3]), points}; ed.edit(() => { docOf(ed).items.push(t); }); };
-  return [
+  const list = [
     ["move part (inside a pour)", (ed, r) => { const p = near(ed, r, "part", true); if (!p) return false; ed.edit(() => { p.x += nudge(r); p.y += nudge(r); }); return true; }],
     ["move part (near an outline)", (ed, r) => { const p = near(ed, r, "part", false); if (!p) return false; ed.edit(() => { p.x += nudge(r); p.y += nudge(r); }); return true; }],
     ["rotate part", (ed, r) => { const p = pick(r, kinds(ed, "part")); if (!p) return false; ed.edit(() => { p.angle = ((p.angle || 0) + 90) % 360; }); return true; }],
@@ -146,6 +146,35 @@ function ops(docOf) {
     ["cutout becomes a pour, or a pour a cutout", (ed, r) => { const cuts = polys(ed).filter(p => /^cut/.test(p.id)); if (!cuts.length) return false; const p = pick(r, cuts); ed.edit(() => { p.cutout = !p.cutout; }); return true; }],
     ["undo", ed => ed.go(-1)], ["redo", ed => ed.go(1)], ["undo", ed => ed.go(-1)]
   ];
+  // The island settings (polygon-pour.js ISLAND_SETTINGS), alone and together: read only by the island
+  // tests, so a pour whose only change they are keeps its preparation. Three times as likely as an
+  // edit of the list above each, so they also land beside other edits in one refill.
+  if (island) {
+    const setting = (name, change) => [name, (ed, r) => { const p = pick(r, polys(ed).filter(q => !q.cutout)); if (!p) return false; islandTouched.add(p.id); ed.edit(() => change(p, r)); return true; }];
+    const dead = (p, r) => { p.removeDeadCopper = !p.removeDeadCopper; }, area = (p, r) => { p.islandAreaThreshold = pick(r, [0, .01, .1, .5, 2, 8, 40]); }, prim = (p, r) => { p.minPrimLength = pick(r, [0, .0762, .2, .5, 1.5]); };
+    const own = [setting("island: remove dead copper", dead), setting("island: min island area", area), setting("island: min primitive", prim),
+      setting("island: all three", (p, r) => { dead(p, r); area(p, r); prim(p, r); })];
+    for (let k = 0; k < 3; k++) list.push(...own);
+  }
+  return list;
+}
+// The pours an island-setting edit changed since the last refill.
+const islandTouched = new Set();
+const islandStats = {refills: 0, kept: 0, full: {}, dependents: 0, saved: 0};
+// The board of bench(40) with a pour without a net poured last over the others, a keep-out region
+// and a keep-out track (island settings test).
+function islandBench() {
+  const p = bench(40), d = p.documents[0], w = d.outline[1][0], h = d.outline[2][1];
+  d.items.push({...PP.make(rect(w / 4, h / 4, w * .75, h * .75), {layer: "Top", net: "", pourIndex: 20, removeDeadCopper: true, islandAreaThreshold: .2}), id: "netless"});
+  d.items.push({id: "ko-region", kind: "graphic", layer: "Top", keepout: true, fill: true, closed: true, width: 0, points: rect(w * .3, h * .3, w * .36, h * .4)});
+  d.items.push({id: "ko-track", kind: "track", layer: "Bottom", keepout: true, width: .5, points: [[w * .2, h * .6], [w * .7, h * .62]]});
+  return p;
+}
+// What a save writes for each pour (format-2-model.js certifyCopper): its record, copperBasis included.
+function savedPours(project) {
+  for (const name of ["source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "sexpr", "zip", "shared/encoding-crypto/vendor/zipjs-deflate", "format-2-models"]) require(P.appFile(name + ".js"));
+  const doc = project.documents.find(d => d.kind === "pcb"), file = WaffleFormat2Model.fromEditor(project).files.find(m => m.file.header.id === doc.id).file;
+  return doc.items.filter(i => i.kind === "polygon").map(i => JSON.stringify(file.get(i.id)));
 }
 
 const how = new Map();
@@ -234,8 +263,9 @@ function keptMirror() {
     forget() { basis.clear(); }
   };
 }
-function run(label, project, {seed, steps, worker = false, resend = false, kinds = null, kept = false, bound = null}) {
-  const ed = editor(project), docOf = e => e.project.documents.find(d => d.kind === "pcb"), list = ops(docOf).filter(k => !kinds || kinds.test(k[0])), r = rng(seed);
+function run(label, project, {seed, steps, worker = false, resend = false, kinds = null, kept = false, bound = null, island = false}) {
+  const ed = editor(project), docOf = e => e.project.documents.find(d => d.kind === "pcb"), list = ops(docOf, island).filter(k => !kinds || kinds.test(k[0])), r = rng(seed);
+  let lastCopper = null;
   // The worker's area state (live-pour-worker.js): sessions, the changed items and their old and new boxes.
   const area = {sessions: new Map(), dirtyBoxes: null, changedItems: null}, rows = new Map(), mirrorSignatures = new WeakMap();
   let chained = 0;
@@ -290,6 +320,31 @@ function run(label, project, {seed, steps, worker = false, resend = false, kinds
         "; stage 1 " + modeOf(st?.stage1) + ", stage 2 " + modeOf(st?.stage2) + ")");
     }
     assert.deepEqual(signatures, full.signatures, label + " seed " + seed + " step " + step + " signatures");
+    if (island) {
+      const byPour = list => { const m = new Map(); for (const x of list) m.set(x.polygon, (m.get(x.polygon) || "") + regionKey(x)); return m; };
+      const now = byPour(regions), onlyIsland = pendingKinds.length && pendingKinds.every(k => k.startsWith("island:"));
+      if (islandTouched.size) {
+        islandStats.refills++;
+        // How each pour whose island settings changed was prepared (a worker job on a kept mirror
+        // lists what changed: its preparation stands or is mended).
+        for (const id of islandTouched) { const p = inc.stats.polygons[id]?.preparedItems; if (!p || !kept) continue; if (p.stands || p.mended) islandStats.kept++; else islandStats.full[p.full || "?"] = (islandStats.full[p.full || "?"] || 0) + 1; }
+        // A later pour fills what an earlier one's island tests left: its copper changes with them.
+        if (onlyIsland && lastCopper) for (const [id, key] of now) if (!islandTouched.has(id) && lastCopper.get(id) !== key) islandStats.dependents++;
+        // The saved pour records (copperBasis, settings) equal the ones saved after the worker refills a
+        // copy of the board from no copper and no sessions (every pour prepared in full, committed as the
+        // editor commits a live refill).
+        if (worker) {
+          const copy = A.clone(ed.project), d2 = docOf({project: copy});
+          d2.pcbDrawing = {annotations: {}}; delete d2.sourcePourSignature;
+          const w2 = workerRefill({project: copy, derive: fn => fn()}, d2, {...d2, items: d2.items.map(i => JSON.parse(JSON.stringify(i)))}, {sessions: new Map(), dirtyBoxes: null, changedItems: null}, new WeakMap());
+          assert.equal(w2.failed.length, 0);
+          assert.deepEqual(savedPours(ed.project), savedPours(copy), label + " seed " + seed + " step " + step + ": saved pour records differ from a full refill's");
+          islandStats.saved++;
+        }
+      }
+      lastCopper = now;
+      islandTouched.clear();
+    }
     for (const s of Object.values(inc.stats.polygons)) { arcRuns.found += s?.arcRuns || 0; arcRuns.tested += s?.arcRunsTested || 0; }
     for (const [id, s] of Object.entries(inc.stats.polygons)) if (s?.area) for (const stage of ["stage1", "stage2"]) {
       const m = modeOf(s.area[stage]); if (!m || m === "unchanged") continue;
@@ -350,6 +405,16 @@ test("the worker's sessions bounded to a few pours' shapes (live-pour-worker.js 
   for (const seed of [171, ...more(1800)]) run("via grid, bounded sessions", viaGrid(), {seed, steps: quick ? 10 : 20, worker: true, bound: 0});
   console.log("  sessions dropped: " + (bounded.dropped - before));
   assert.ok(bounded.dropped - before > 10, "the bound dropped sessions");
+});
+test("island settings (remove dead copper, min island area, min primitive) alone, together and beside other edits: every refill equals a full repour, the saved pour records too", () => {
+  for (const seed of [181, ...(quick ? [] : [182, 183]), ...more(1900)]) run("board 40 + netless, islands", islandBench(), {seed, steps: quick ? 12 : 25, island: true});
+  for (const seed of [191, ...(quick ? [] : [192, 193]), ...more(2000)]) run("board 40 + netless, islands, kept mirror", islandBench(), {seed, steps: quick ? 12 : 25, worker: true, kept: true, island: true});
+  for (const seed of [201, ...(quick ? [] : [202]), ...more(2100)]) run("via grid, islands, kept mirror", viaGrid(), {seed, steps: quick ? 12 : 25, worker: true, kept: true, island: true});
+  console.log("  island-setting refills " + islandStats.refills + ": the changed pour kept its preparation " + islandStats.kept + " times, prepared in full " + JSON.stringify(islandStats.full) +
+    "; later pours' copper changed with an earlier one's island tests " + islandStats.dependents + " times; saved records compared " + islandStats.saved + " times");
+  assert.ok(islandStats.kept >= (quick ? 4 : 15), "island-setting changes kept their preparations");
+  assert.ok(islandStats.dependents > 0, "an earlier pour's island tests changed a later pour's copper");
+  assert.ok(islandStats.saved > 5, "saved records compared");
 });
 test("larger board (6,400 objects)", () => {
   for (const seed of [21, ...(quick ? [] : [22]), ...more(200)]) run("board 80", bench(80), {seed, steps: quick ? 5 : 10});

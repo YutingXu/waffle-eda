@@ -220,7 +220,7 @@ globalThis.WaffleTestpointManager = (() => {
   let openDialog = null;
   function open(ctx) {
     const host = G.WaffleNavHost;
-    if (openDialog?.isConnected) { openDialog.querySelector(".tpm-search input, .tpm-search")?.focus(); return openDialog; }
+    if (openDialog?.open) { openDialog.querySelector(".tpm-search input, .tpm-search")?.focus(); return openDialog; }
     const project = () => host?.project?.() || ctx.project;
     const board0 = Waffle.currentBoard(project(), ctx.doc);
     if (!board0) { ctx.info?.("Open a PCB layout to manage testpoints."); return null; }
