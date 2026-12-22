@@ -118,6 +118,7 @@ globalThis.WaffleGenericDefinitions = (() => {
     if (!unused.size) return [];
     const L = project.library, gone = [];
     for (let k = L.length - 1; k >= 0; k--) if (unused.has(L[k]?.id) && removable(project, L[k])) gone.push(...L.splice(k, 1));
+    globalThis.WaffleUndoStore?.wrote?.({library: gone}, project);
     return gone.reverse();
   }
   return Object.freeze({fnv, hash, canonical, digestOf, isGeneric, customised, removable, before, settle});

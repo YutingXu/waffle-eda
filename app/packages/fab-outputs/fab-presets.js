@@ -379,7 +379,7 @@ globalThis.WaffleFabPresets = (() => {
     }
     const moved = pl.stack?.ok && !pl.stack.same ? ST().apply(doc, defs, pl.stack.result, touched) : 0;
     doc.fabPreset = pl.record;
-    touched?.push(...(globalThis.WaffleProjectRules?.touched?.(project) || []), {doc, items: [], fields: true});
+    touched?.push({doc, items: [], fields: true});
     const F = globalThis.WaffleFabProfiles;
     if (doc.fabProfile && F && !F.get(doc.fabProfile.id)) delete doc.fabProfile;
     return {changed: true, summary: pl.summary, preset: pl.preset.id, moved};

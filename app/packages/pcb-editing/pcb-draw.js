@@ -387,8 +387,9 @@ globalThis.WafflePCBDraw = (() => {
     for (const r of dim.refs || []) if (r && r.id != null) add("=" + r.id);
     if (dim.circle && dim.circle.id != null) add("=" + dim.circle.id);
   }
-  function syncDimension(d, byId) {
-    const was = d.locked && {...d, dimension: {...d.dimension}}, dim = d.dimension, a = dim.anchor;
+  // changed: a list that receives the dimension when anything of it changed, its notes of where its points stood included.
+  function syncDimension(d, byId, changed) {
+    const was = d.locked && {...d, dimension: {...d.dimension}}, dim = d.dimension, a = dim.anchor, state = () => JSON.stringify([d.points, dim]), before = state();
     let n = 0;
     if (Array.isArray(a) && a.length === d.points.length) {
       const deltas = d.points.map((p, k) => [p[0] - a[k][0], p[1] - a[k][1]]);
@@ -399,6 +400,7 @@ globalThis.WafflePCBDraw = (() => {
     if (pts) { d.points = pts; n++; }
     dim.anchor = d.points.map(p => p.slice());
     if (was) A().locks.settled([{before: was, after: d}]);
+    if (state() !== before) changed.push(d);
     return n;
   }
   // The dimensions the edits since the last sync can have moved, or null when the summary cannot say.
@@ -425,9 +427,7 @@ globalThis.WafflePCBDraw = (() => {
       if (none) dimensionless.set(doc, env.project); else dimensionless.delete(doc);
       if (none) { dimensionsAt.delete(doc); return 0; }
       const since = dimensionsSince(doc, env, E);
-      let n = 0;
-      if (since) for (const d of since.dims) n += syncDimension(d, since.byId);
-      else n = syncAll(doc);
+      const n = since ? syncEach(doc, since.dims, since.byId) : syncAll(doc);
       const cursor = E.cursor(doc, env);
       if (cursor?.stamp) dimensionsAt.set(doc, {project: env.project, cursor}); else dimensionsAt.delete(doc);
       return n;
@@ -437,9 +437,13 @@ globalThis.WafflePCBDraw = (() => {
   function syncAll(doc) {
     const dims = doc.items.filter(associative);
     if (!dims.length) return 0;
-    const byId = new Map(doc.items.map(i => [i.id, i]));
+    return syncEach(doc, dims, new Map(doc.items.map(i => [i.id, i])));
+  }
+  function syncEach(doc, dims, byId) {
+    const changed = [];
     let n = 0;
-    for (const d of dims) n += syncDimension(d, byId);
+    for (const d of dims) n += syncDimension(d, byId, changed);
+    if (changed.length) globalThis.WaffleUndoStore?.wrote?.({doc, items: changed});
     return n;
   }
   /**

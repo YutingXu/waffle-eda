@@ -879,18 +879,15 @@ globalThis.WaffleSchChannels = (() => {
   }
 
   // Brings the linked channels in line with what an edit did to the sheet, against the state
-  // prepareSettle() or captureBaselines() recorded before it. Returns the items it changed; `fields`, when set, is
-  // ["channelGroups"] (the edit, or settling, changed the groups: the undo journal's hint for them);
+  // prepareSettle() or captureBaselines() recorded before it. Returns the items it changed;
   // `message`, when set, says which channels the edit unlinked.
   function settle(project, doc, defs) {
     const touched = [], notes = [];
     if (!doc || doc.kind !== "schematic") return touched;
     const before = groupsBefore.get(doc) ?? groupsText(doc);
     groupsBefore.delete(doc);
-    if (!doc.channelGroups?.length) {
-      if (before !== groupsText(doc)) touched.fields = ["channelGroups"];
-      return touched;
-    }
+    const wrote = () => globalThis.WaffleUndoStore?.wrote?.({doc, items: touched, ...(before !== groupsText(doc) && {fields: ["channelGroups"]})});
+    if (!doc.channelGroups?.length) { wrote(); return touched; }
     claimOnce(doc);
     const markTouched = item => { if (item && !touched.includes(item)) touched.push(item); };
     const wireBefore = [], moved = new Set();
@@ -1130,7 +1127,7 @@ globalThis.WaffleSchChannels = (() => {
       for (const id of emptyGroups) groupBaselines.delete(id);
     }
     if (notes.length) touched.message = notes.join(" ");
-    if (before !== groupsText(doc)) touched.fields = ["channelGroups"];
+    wrote();
     return touched;
   }
 

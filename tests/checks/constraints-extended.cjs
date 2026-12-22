@@ -150,15 +150,7 @@ R.store(doc, project, baseSet);
   for (let i = 0; i < 4; i++) assert.equal(M4.metrics("nets", M4.rows("nets")[i]).cells.widthMin, 0.18);
 }
 
-// 4. Verify WaffleProjectRules.touched(project) declares rules + signals + board metadata
-{
-  const touched = globalThis.WaffleProjectRules.touched(project);
-  assert.ok(Array.isArray(touched) && touched.length >= 2);
-  assert.deepEqual(touched[0], {fields: ["rules", "signals"]});
-  assert.equal(touched[1].doc, doc);
-}
-
-// 5. Atomic setCells (invalid edit leaves set untouched) + no spurious rule when clearing unset optional cell + Creepage voltage
+// 4. Atomic setCells (invalid edit leaves set untouched) + no spurious rule when clearing unset optional cell + Creepage voltage
 {
   const M = C.model(project, doc, defs);
   const rows = M.rows("nets");

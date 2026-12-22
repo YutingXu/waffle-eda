@@ -238,6 +238,7 @@ globalThis.WafflePCBEdit = (() => {
     const tuned = A().transformMeanders(doc, placed);
     if (tuned) fields.add("lengthTuning");
     Object.assign(plan, {refreshed, library, fields: [...fields], dropped: tuned?.dropped || 0});
+    globalThis.WaffleUndoStore?.wrote?.(hintOf(doc, done, plan), project);
     return done;
   }
   /** One call without the editor: plan, refuse what the board cannot take, apply, and settle as an edit does. */
@@ -994,6 +995,7 @@ globalThis.WafflePCBEdit = (() => {
       if (add.length) { doc.items.push(...add); out.rebuilt = add.map(i => i.id); }
     }
     if (pcb) out.meanders = globalThis.Waffle?.settleMeanders?.(doc);
+    globalThis.WaffleUndoStore?.wrote?.({doc, items: out.teardrops, library: out.library}, project);
     return out;
   }
   // ---- which teardrops an edit can have left stale

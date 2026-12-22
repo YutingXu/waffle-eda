@@ -2681,6 +2681,7 @@ globalThis.Waffle = (() => {
     if(packed)via.backdrill=packed;else delete via.backdrill;
     return via;
   }
+  const wroteMeanders=doc=>globalThis.WaffleUndoStore?.wrote?.({doc,fields:["lengthTuning"]});
   /** Drop orphaned parametric meander definitions whose source copper tracks were deleted. */
   function pruneOrphanMeanders(board, removedIds){
     const list=board?.lengthTuning?.meanders;
@@ -2706,6 +2707,7 @@ globalThis.Waffle = (() => {
     if(dropped){
       if(next.length)board.lengthTuning.meanders=next;
       else delete board.lengthTuning.meanders;
+      wroteMeanders(board);
     }
     return dropped;
   }
@@ -2734,7 +2736,7 @@ globalThis.Waffle = (() => {
     if(!concerned)return null;
     // A new object: the board may be a copy that shares its fields with the project (a preview, a script's draft).
     const {meanders,...rest}=board.lengthTuning;
-    board.lengthTuning=next.length?{...rest,meanders:next}:rest;
+    board.lengthTuning=next.length?{...rest,meanders:next}:rest;wroteMeanders(board);
     return {dropped};
   }
   // Says so of n dropped records: some of their tracks stayed, or (changed) the pattern went from their track.
@@ -2829,7 +2831,7 @@ globalThis.Waffle = (() => {
     });
     if(changed){
       const {meanders,...rest}=board.lengthTuning;
-      board.lengthTuning=next.length?{...rest,meanders:next}:rest;
+      board.lengthTuning=next.length?{...rest,meanders:next}:rest;wroteMeanders(board);
     }
     return changed||gone?{gone,dropped}:null;
   }

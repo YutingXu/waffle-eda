@@ -846,9 +846,8 @@
     const target=openFit;openFit=null;
     if(target.view===view&&target.doc===doc())fitLayout();
   }
-  // Keeps a sheet's channel copies in step after a placement or drag on it (channels.js). What settling changed joins
-  // the edit's undo hint: its items, and the sheet's channel groups when they changed. Returns the items.
-  function chSettle(hint){const r=pcb()?null:globalThis.WaffleSchChannels?.settle?.(project,doc(),defs);if(!r)return [];chNote(r.message);if(hint){hint.items.push(...r);if(r.fields)hint.fields=[...(hint.fields||[]),...r.fields];}return r;}
+  // Keeps a sheet's channel copies in step after a placement or drag on it (channels.js). Returns the items it changed.
+  function chSettle(){const r=pcb()?null:globalThis.WaffleSchChannels?.settle?.(project,doc(),defs);if(!r)return [];chNote(r.message);return r;}
   // Which channels an edit unlinked: shown after the edit's own message, which follows it synchronously.
   function chNote(m){if(m)queueMicrotask(()=>info(m));}
   // An operation is live while its steps are not in the document. Its owner supplies
@@ -1254,7 +1253,7 @@
     const mirror=mirrorWorkspace();
     if(mirror){
       const state=snapshot(),d0=doc();let after,broken,refused;
-      try{fn();broken=lockBroken(state,hintOf(touched,d0,{library:[]}));after=mirror.copyProject(project);}
+      try{fn();broken=lockBroken(state,hintOf(touched,d0));after=mirror.copyProject(project);}
       catch(error){if(!WaffleRevisionRecord.refused(error))throw error;refused=error;}
       finally{project=UNDO?.reject(state)??revive(state);current=state.current;refreshDefs();refresh();}
       if(refused){info(refused.message);return false;}
@@ -1270,7 +1269,7 @@
     // The review of an Automatic connection scope after the edit compares with what the Projects panel last drew:
     // an action still owed to it (a script's undo just before) is drawn first.
     if(viewsOwed&&globalThis.WaffleHierarchy?.scopeSetting?.(project)==="automatic")flushChrome();
-    const before=snapshot(),d0=doc(),blocked={},frozenBefore=WaffleRevisionRecord.releasedIds(project.revisions),tuning=d=>d.kind==="pcb"?d.lengthTuning?.meanders:undefined,tuned=new Map(project.documents.map(d=>[d,tuning(d)])),retuned=[];let settle;const chExtra=[],chNotes=[];
+    const before=snapshot(),d0=doc(),blocked={},frozenBefore=WaffleRevisionRecord.releasedIds(project.revisions),chNotes=[];let settled=true,followed=false;
     // Every sheet with channel groups settles, whichever document is current: an edit can reach a Master from anywhere.
     const CH=globalThis.WaffleSchChannels,chDocs=()=>CH?project.documents.filter(d=>d.channelGroups?.length):[];
     for(const d of chDocs())CH.prepareSettle(d);
@@ -1279,25 +1278,19 @@
       fn();
       if(typeof touched==="function")touched=touched();
       // Checked before the edit settles: what settling does to a locked object follows from the edit.
-      const broken=lockBroken(before,hintOf(touched,d0,{library:[]}));
+      const broken=lockBroken(before,hintOf(touched,d0));
       if(broken.length){blocked.locked=broken;throw blocked;}
       globalThis.WaffleNumericFields?.capture(project);
       const docs=scope?targets.map(docById).filter(Boolean):[doc()];
       for(const d of docs){
-        const r=pcbEdit?.settle?.(d,d===d0||scope?touched:undefined),changedDefs=[];globalThis.WaffleDynamicSymbol?.settle?.(project,d,changedDefs);
-        if(!r&&tuning(d)?.length)A.pruneOrphanMeanders(d);
-        // The meanders that went along with moved tracks, or lost theirs.
-        if(tuning(d)!==tuned.get(d))retuned.push(d);
+        const r=pcbEdit?.settle?.(d,d===d0||scope?touched:undefined);globalThis.WaffleDynamicSymbol?.settle?.(project,d);
+        if(!r)A.pruneOrphanMeanders(d);
+        if(pcbEdit&&!r)settled=false;
         if(scope&&r?.teardrops?.length&&live?.guardObjects?.(r.teardrops))throw blocked;
-        if(touched){
-          const s=settled(r,changedDefs);
-          if(settle!==null)settle=s&&{library:settle?[...settle.library,...s.library]:s.library};
-        }
       }
-      for(const d of chDocs()){const ch=CH.settle(project,d,defs);if(ch.length||ch.fields)chExtra.push({doc:d,items:ch,...(ch.fields?{fields:ch.fields}:null)});if(ch.message)chNotes.push(ch.message);}
+      for(const d of chDocs()){const ch=CH.settle(project,d,defs);if(ch.length)followed=true;if(ch.message)chNotes.push(ch.message);}
       // A generic definition the edit took the last part from leaves the library with it (generic-definitions.js).
-      const gone=globalThis.WaffleGenericDefinitions?.settle(project,touched,d0,UNDO);
-      if(gone?.length&&settle!==null)settle={library:[...(settle?.library||[]),...gone]};
+      globalThis.WaffleGenericDefinitions?.settle(project,touched,d0,UNDO);
       if(revisionBlocked())throw blocked;
       if(scope&&!wasLocked&&WaffleRevisionRecord.locked(project)){
         const store=globalThis.WaffleRevisionStore;
@@ -1309,31 +1302,21 @@
     try{if(UNDO?.duringEdit)UNDO.duringEdit(apply);else apply();}
     // An edit the revision lock refused (WaffleRevisionRecord.commit) was never authored: it is answered as one refused here.
     catch(error){const lock=WaffleRevisionRecord.refused(error);project=(error===blocked||lock)&&UNDO?UNDO.reject(before):revive(before);current=before.current;assignSelection(before.ids||[before.selected].filter(Boolean),before.selected);refreshDefs();refresh();if(error===blocked){if(blocked.locked)sayLocked(blocked.locked);return false;}if(lock){info(error.message);return false;}if(!error.quiet)globalThis.WaffleDiagnostics?.failed(error);throw error;}
-    const hint=hintOf(touched,d0,settle,retuned,chExtra);
-    if(chExtra.length)A.locks.settled(lockedChanges(before,hint));
+    // What settling changed, it declares itself (WaffleUndoStore.wrote); a settling that failed cannot say.
+    const hint=settled?hintOf(touched,d0):undefined;
+    if(followed)A.locks.settled(lockedChanges(before,hint));
     if(amending){if(UNDO)UNDO.fork(future);else future=[];}else checkpoint(before,label,targets);
     change({touched:hint});
     chNote(chNotes.join(" "));
     if(WaffleRevisionRecord.newReleases(frozenBefore,project.revisions).length)sealHistory();
     return scope?{checkpoint:{project,step:history.at(-1),revision},amended:amending}:true;
   }
-  // What the settling after an edit changed in the library (mirrored footprints, dynamic connectors' pins), or
-  // null when the board's settle failed.
-  function settled(r,defs){return pcbEdit&&!r?null:{library:[...(r?.library||[]),...defs]};}
-  // What an edit declares, for the undo journal (undo-store.js), with the definitions settling changed. An
-  // empty list says only that no item's content changed; the journal then compares everything else.
-  function hintOf(t,d,s,retuned,extra){
+  // What an edit declares, for the undo journal (undo-store.js). An empty list says only that no item's content
+  // changed; the journal then compares everything else.
+  function hintOf(t,d){
     if(typeof t==="function")t=t();
-    if(!t||!s)return;
-    const library=s.library.length?s.library:false;
-    const scopes=Array.isArray(t)&&t.some(h=>h&&!h.kind&&(h.doc?.items||h.library===true||Array.isArray(h.library)||h.fields));
-    const records=retuned?.length&&(!Array.isArray(t)||t.length)?retuned.map(x=>({doc:x,items:[],fields:["lengthTuning"]})):null;
-    if(scopes)return [...t,...(extra||[]),...(records||[]),...(library?[{library}]:[])];
-    // Settling that changed a sheet's own fields (its channel groups) keeps them in its own entry.
-    const items=extra?.length?[...t,...extra.flatMap(e=>e.doc===d&&!e.fields?e.items:[])]:t;
-    const otherDocs=(extra||[]).filter(e=>e.doc!==d||e.fields);
-    if(records||otherDocs.length)return [{doc:d,items},...otherDocs,...(records||[]),...(library?[{library}]:[])];
-    return {doc:d,items,library};
+    if(!t)return;
+    return Array.isArray(t)&&t.some(h=>h&&!h.kind&&(h.doc?.items||h.library===true||Array.isArray(h.library)||h.fields))?t:{doc:d,items:t};
   }
   function schWireFinish(d,items,allowSplit=false,beforePolys=[]){
     const W=globalThis.WaffleWireEdit;if(pcb()||!W?.finish)return [];
@@ -1863,7 +1846,7 @@
     doc().items.push(made);
     // (A wire may gain junctions where it meets others: they are added with it.)
     const added={doc:doc(),items:[made,...(pcb()?[]:schWireFinish(doc(),[made]))]};
-    chSettle(added);
+    chSettle();
     chain=[];routeNet="";
     if(wireAtCursor){const at=pointer;resetTools();pointer=at;}
     change({touched:added});
@@ -1914,7 +1897,7 @@
     if(pcb()&&(routing()||tool==="via")&&!layer){info("Show a copper layer to route or place a via.");return;}
     if(tool==="place"&&pending){if(schPlacementClicks){schPlacementClicks.push({at:p,angle:ghostAngle,amend:!!opts?.amend});return;}if(focusedPart&&doc().items.some(i=>i.kind==="part"&&i.ref===focusedPart.ref)){info(focusedPart.ref+" already exists on this board.");return;}if(!pcb())globalThis.WaffleSchChannels?.captureBaselines?.(doc());const before=snapshot(),part=A.instantiate(project,pending,p,ghostAngle,focusedPart),repeat=repeatsPlacing();if(repeat)repeat.decorate(part,pending,project,doc());else if(!pcb()&&!focusedPart&&(A.unitCount(pending)||1)>1)part.unit=1;
       if(pcb()&&focusedPart){const sd=project.documents.find(d=>d.items.includes(focusedPart));if(sd){const n=globalThis.WaffleHierarchy?WaffleHierarchy.sheetNets(project,sd,defs):A.connectivity(sd,defs);for(const pad of A.pins(part,pending,"pcb"))part.pinNets[pad.number]=n.byPin.get(focusedPart.id+"/"+pad.number)||"";}}
-      doc().items.push(part);const wired=schWireFinish(doc(),[part],true),placed={doc:doc(),items:[part,...wired],library:pcb()&&pcbEdit?.commitHeld([part.id])[0]?.library||false};if(rejectLocked(before,placed))return;checkpoint(before,undefined,undefined,!!opts?.amend);chSettle(placed);if(repeat){change({touched:placed});const placedLabel=A.gateLabel?A.gateLabel(part,pending).ref:part.ref,nextGhost=repeat.ghostPart(pending,project,doc()),nextLabel=A.gateLabel?A.gateLabel({...nextGhost,def:pending.id},pending).ref:nextGhost.ref;info(placedLabel+" placed. Click to place "+nextLabel+"; Tab edits, Escape or right-click ends.");return;}resetTools();single(part.id);change({touched:placed});info((!pcb()&&A.gateLabel?A.gateLabel(part,pending).ref:part.ref)+" placed");}
+      doc().items.push(part);const wired=schWireFinish(doc(),[part],true),placed={doc:doc(),items:[part,...wired],library:pcb()&&pcbEdit?.commitHeld([part.id])[0]?.library||false};if(rejectLocked(before,placed))return;checkpoint(before,undefined,undefined,!!opts?.amend);chSettle();if(repeat){change({touched:placed});const placedLabel=A.gateLabel?A.gateLabel(part,pending).ref:part.ref,nextGhost=repeat.ghostPart(pending,project,doc()),nextLabel=A.gateLabel?A.gateLabel({...nextGhost,def:pending.id},pending).ref:nextGhost.ref;info(placedLabel+" placed. Click to place "+nextLabel+"; Tab edits, Escape or right-click ends.");return;}resetTools();single(part.id);change({touched:placed});info((!pcb()&&A.gateLabel?A.gateLabel(part,pending).ref:part.ref)+" placed");}
     else if(routeArm)routeArm.anchor??={point:pointer||p,revision,layer};
     else if(useRouter())routerClick(p);
     else if(tool==="route"){const n=netAt(p);if(chain.length){if(pcb()&&n.net&&routeNet&&routeNet!==n.net){info("This terminal belongs to "+n.net+".");return;}if(!routeNet&&pcb())routeNet=n.net;
@@ -3069,7 +3052,7 @@
   function dragHint(routed,follow,r,d=drag){
     if(pcbEdit&&!r||!d?.resize&&!d?.segment&&!d?.translation)return;
     const items=d.resize?d.resize.affected||[d.item]:d.segment?[d.item,...(d.segment.followers||[]).map(f=>f.wire)]:[...d.translation.affected];
-    return {doc:doc(),items:[...items,...(d.mirrorItems||[]),...(routed||[]),...follow],library:[...(d.flipLibrary||[]),...(r?.library||[])],...((d.flipFields?.length||r?.meanders)&&{fields:[...new Set([...d.flipFields||[],...(r?.meanders?["lengthTuning"]:[])])]})};
+    return {doc:doc(),items:[...items,...(d.mirrorItems||[]),...(routed||[]),...follow],library:d.flipLibrary||false,...(d.flipFields?.length&&{fields:d.flipFields})};
   }
   // The objects a plan changes or removes, by id (a hint takes ids); what it adds is found at the end of the list.
   function planItems(plan){return [...new Set([...(plan?.modify||[]).map(m=>m.id),...(plan?.remove||[])])];}
@@ -3165,7 +3148,7 @@
         if(cancel){project=revive(d.before,hint);refreshDefs();invalidateViews(doc());refresh();if(fieldSel)fieldSel={...fieldSel};}
         else if(!rejectLocked(d.before,hint)){
           // Settled first, so the check for no change (which records the step) sees what settling changed.
-          chSettle(hint);const undoRecorded=typeof UNDO?.unchanged==="function"&&d.before.pos!=null;
+          chSettle();const undoRecorded=typeof UNDO?.unchanged==="function"&&d.before.pos!=null;
           if(undoRecorded&&UNDO.unchanged(d.before,project,hint))info("No change");
           else if(recordMove(d.before,hint,undoRecorded))info((d.t.key?SF().label(d.t.key):"Label")+" moved.");
         }
@@ -3203,7 +3186,7 @@
           if(schAuto.length)invalidateViews(sd);
         }else if(!d.segment&&d.translation){
           if(d.translation.finish())invalidateViews(doc());
-          if(d.meanders=carryMeanders([...d.translation.affected.map(i=>i.id),...routed&&d.reroute?.carried||[]].map(id=>[id,...d.lastDelta||[0,0]])))d.flipFields=[...d.flipFields||[],"lengthTuning"];
+          d.meanders=carryMeanders([...d.translation.affected.map(i=>i.id),...routed&&d.reroute?.carried||[]].map(id=>[id,...d.lastDelta||[0,0]]));
           follow=followDesignators(d.translation.affected.filter(i=>i.kind==="part").map(i=>i.id));
         }
         const moved=[...follow,...schAuto];
@@ -3214,7 +3197,7 @@
           const st=pcbEdit?.settle?.(undefined,named&&[named]),hint=routed===false?undefined:dragHint(routed,moved,st,d);
           // (A drag deletes nothing: a meander that went with its track was routed away.)
           if(st?.meanders?.gone)d.routing=[d.routing,A.lostMeanders(st.meanders.gone,true)].filter(Boolean).join(" · ");
-          const ch=chSettle(hint);
+          const ch=chSettle();
           if(ch.length){invalidateViews(doc(),ch);A.locks.settled(lockedChanges(d.before,hint));}
           // Dropped back where it started (nothing differs from the mark): no undo step, no unsaved change.
           const undoRecorded=typeof UNDO?.unchanged==="function"&&d.before.pos!=null;

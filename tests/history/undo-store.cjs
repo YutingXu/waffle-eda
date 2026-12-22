@@ -224,6 +224,7 @@ for (const declared of [false, true]) {
     globalThis.ATRIUM_UNDO_VERIFY = undefined;
     const m = U.mark(p, {current: "b1"});
     reorder(p); U.checkpoint(e.history, e.future, m); U.record(p, [{fields: ["name"]}]);
+    e.go(-1); e.go(1);   // the first undo after an edit compares the project once
     const stringify = JSON.stringify, parse = JSON.parse;
     let calls = 0;
     JSON.stringify = (...a) => { calls++; return stringify(...a); }; JSON.parse = (...a) => { calls++; return parse(...a); };
@@ -275,13 +276,16 @@ globalThis.ATRIUM_UNDO_VERIFY = undefined;
   assert.equal(U.stats().missed, 0, "no restore left the project other than the shadow");
 }
 globalThis.ATRIUM_UNDO_VERIFY = undefined;
-// ---- undo and redo compare nothing but what they put back --------------------------------------------
+// ---- the first undo after an edit compares the project once; after it undo and redo compare nothing but what they put back
 {
   const e = editor(board(3000)), d = B(e.project), item = I(e.project)[7];
   e.edit(() => { item.x += 1; });
   e.edit(() => { I(e.project).splice(40, 3); });
   U.sync();
+  const first = U.stats().full;
+  e.go(-1); e.go(1);
   const s0 = U.stats();
+  assert.equal(s0.full - first, 1, "the first undo compares what no edit declared");
   e.go(-1); e.go(-1); e.go(1); e.go(1); U.sync();
   const s1 = U.stats();
   assert.equal(s1.full - s0.full, 0, "no comparison of the whole project after an undo or redo");
