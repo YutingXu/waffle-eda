@@ -114,6 +114,7 @@ module.exports = async function run(browser) {
     }
 
     const via = (id, x, extra) => ({id, kind: "via", x, y: 20, diameter: 1.2, drill: .4, net: "", ...extra}), two = [via("a", 20), via("b", 26)];
+    const part = (id, x) => ({...KINDS.component[0], id, x});
     const places = async () => (await state()).items.map(i => [i.x, i.y]);
     await check("several objects turn about their shared centre", async () => { await open(two); await key("Space"); assert.deepEqual(await places(), [[23, 23], [23, 17]]); });
     await check("four turns while dragging several give the plain drag", async () => {
@@ -125,9 +126,15 @@ module.exports = async function run(browser) {
       await open(two); await move([20, 20]); await act("move-selection"); await page.waitForFunction(() => /click the reference point/.test(document.querySelector("#status").textContent)); await page.mouse.click(...await at([20, 20])); await page.waitForFunction(() => WaffleNavHost.drag()?.sticky); await key("Space"); await move([21, 20]); await page.mouse.click(...await at([21, 20])); await frame();
       const [a, b] = await places(); assert.deepEqual([b[0] - a[0], b[1] - a[1]], [0, -6]);
     });
-    await check("a locked object is refused whole", async () => {
-      await open([via("a", 20, {locked: true}), via("b", 26)]); await key("Space"); await act("flip-side"); const s = await state();
-      assert.deepEqual(s.items.map(i => [i.x, i.y]), [[20, 20], [26, 20]]); assert.equal(s.steps, 0); assert.match(s.status, /lock/i);
+    await check("a locked object stays, counted, while the others turn and flip (#703); all locked is refused", async () => {
+      const locked = via("a", 20, {locked: true});
+      for (const change of [() => key("Space"), () => act("flip-side")]) {
+        await open([locked, part("b", 26)]); const before = await state(); await change(); const s = await state();
+        assert.deepEqual(s.items[0], before.items[0], "the locked object stays as it is"); assert.notDeepEqual(s.items[1], before.items[1], "the other one changes");
+        assert.equal(s.steps, 1); assert.match(s.status, /\(1 locked kept\)/);
+      }
+      await open([locked, via("b", 26, {locked: true})]); const before = await state(); await key("Space"); await act("flip-side"); const s = await state();
+      assert.deepEqual(s.items, before.items); assert.equal(s.steps, 0); assert.match(s.status, /lock/i);
     });
     await check("a kept dimension is named", async () => {
       const dim = {...KINDS.dimension[0], id: "d", points: [[20, 20], [26, 20]]}; dim.dimension = {...dim.dimension, refs: [{id: "a", at: [20, 20]}, {id: "b", at: [26, 20]}]};

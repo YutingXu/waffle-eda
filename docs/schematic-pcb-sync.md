@@ -94,7 +94,7 @@ How parts are recognised:
 - `app/eco.js`: the ECO engine.
 - `app/eco-view.js`, `app/eco.css`: the ECO tool and the Sync settings dialog.
 - `app/sync-status.js`, `app/sync.css`: the status indicator, the group labels and the hint.
-- `app/support-placement.js`, `app/support-placement.css`: support placement.
+- `app/support-placement.js`, `app/support-placement-ui.js`, `app/support-placement.css`: support placement.
 - The board stores `board.sync`, with these fields:
   - `base`: the values both sides last agreed on
   - `ignore`: the never-sync rules

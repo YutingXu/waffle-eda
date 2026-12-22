@@ -346,7 +346,7 @@
     restoreProjectEntry(next);
     return true;
   }
-  let lengthSession=null,lengthPointer=null,lengthPrefs={style:"accordion"};
+  let lengthSession=null,lengthPointer=null,lengthDialog=null,lengthPrefs={style:"accordion"};
   // PCB interactive router (WaffleRouter / WaffleDiffPair). Schematic wires keep the chain code.
   let fencePreview=null;   // WaffleViaFence preview overlay while the Via Fencing panel is open
   let routeFromNet=null,routeSession=null,routePreview=null,routePointer=null,routeArm=null,routeCornerOverride=null,routeModeOverride=null,routePrefs={},routeWidthSet=false,clickCtrl=false;
@@ -2023,12 +2023,13 @@
     const L=globalThis.WaffleLength;
     if(!L||!meanderId)return;
     const list=(L.meandersOfSelection?.(d,selectedIds,items)||[]).map(id=>L.meanderById(d,id)).filter(Boolean);
-    L.inspector(panel,{doc:d,defs,project,edit,info,len,units:unit(),
+    const build=(ui,target)=>ui.inspector(target,{doc:d,defs,project,edit,info,len,units:unit(),
       ui:{...inspectorHost.ui,actions:(...b)=>{const a=el("div",null,"inspect-actions");a.append(...b);return a;}},
       meanders:list,selectMeander:id=>{activeMeanderId=id;inspect();draw();},
       guard:(ids,label)=>!pcbEdit||pcbEdit.guardLocked(ids,label),
       startRetune:startMeanderRetune,
       select:ids=>{assignSelection(ids);inspect();syncTools();draw();},meanderId});
+    if(globalThis.WaffleLengthUI)build(WaffleLengthUI,panel);else WaffleLazy.appendOnLoad("WaffleLengthUI",panel,build,info);
   }
   function commitLengthPlan(d,plan,label){
     const L=globalThis.WaffleLength;
@@ -2095,10 +2096,14 @@
     catch(e){lengthSession=null;info(e.message);}
   }
   function lengthProperties(pr){
-    const session=lengthSession;
-    WaffleLength.properties(pr,{unit:unit(),info,closed:()=>canvas.focus(),apply(values){
-      if(session!==lengthSession)return;updateTuning(pointer);const r=session.set(values);if(r?.gauge?.text)info(r.gauge.text);draw();
-    }});
+    // The dialog is modal: of several requests while its file loads, only the last opens it, and none once the tuning has ended.
+    const session=lengthSession,request=lengthDialog={};
+    WaffleLazy.need("WaffleLengthUI").then(ui=>{
+      if(request!==lengthDialog||session!==lengthSession)return;
+      ui.properties(pr,{unit:unit(),info,closed:()=>canvas.focus(),apply(values){
+        if(session!==lengthSession)return;updateTuning(pointer);const r=session.set(values);if(r?.gauge?.text)info(r.gauge.text);draw();
+      }});
+    }).catch(e=>info(e.message));
   }
   function prewarmRouter(){if(useRouter()){
     globalThis.WaffleLazy?.need?.("WaffleRouteSuggest").catch(()=>{});

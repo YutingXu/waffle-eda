@@ -94,7 +94,8 @@ globalThis.atriumWorkerProbe = (() => {
     ["STEP import (Blob of STEPCore)", "blob", async () => { await L().need("WaffleSTEPImport"); const C = WaffleSTEPImport.core; return answer(new Worker(blob('"use strict";const C=(' + C + ')();onmessage=e=>postMessage({id:e.data.id,ok:typeof C.tessellate});')), w => w.postMessage({id: 1})); }],
     ["extension host (Blob in the sandbox frame)", "blob", async () => {
       const t0 = performance.now();
-      for (let i = 0; i < 100 && !globalThis.WaffleExtensions?.attached; i++) await wait(100);
+      // The host loads and attaches when the workbench is entered, as Continue to editor does (the runner only closes Home).
+      await WaffleNavHost.prepareWorkbench();
       const X = globalThis.WaffleExtensions;
       if (!X?.attached) return {ok: false, state: "no extension host on this page", ms: 0};
       await Promise.race([X.activate("waffle.calculators"), wait(15000)]);

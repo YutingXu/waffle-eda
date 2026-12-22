@@ -556,3 +556,7 @@ module.exports = async function run(browser) {
   for (const [flag, [efficiency, body, init]] of Object.entries(halves)) if (!only.length || only.includes(flag)) await session(browser, efficiency, body, init);
   console.log("ok 3D editing: " + Object.keys(BOARDS).length + " boards × " + Object.keys(EDITS).length + " edits in 2D and 3D, refusals, the command sweep, selection, hints, turned views, what is held and drawn, one change per edit");
 };
+
+if (require.main === module)
+  require("../support/standalone-chromium.cjs")(() => process.env.CHROME ? {executablePath: process.env.CHROME} : {channel: "chrome"},
+    module.exports, error => { console.error(error); process.exitCode = 1; });

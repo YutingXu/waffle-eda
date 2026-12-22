@@ -183,6 +183,7 @@
     "app/packages/annotate/annotate.js",
     "app/packages/pcb-placement/arrange.js",
     "app/packages/pcb-placement/autoplace.js",
+    "app/packages/pcb-placement/autoplace-ui.js",
     "app/packages/pcb-autorouter/autorouter-worker.js",
     "app/packages/schematic-authoring/blocks.js",
     "app/packages/pcb-editing/board-shape-ui.js",

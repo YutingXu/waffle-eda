@@ -2898,7 +2898,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 self_update.Installer(ROOT, update_ui).start(request, lambda value, error: reply(request_id, value, error))
                 return
             if action == "printPDF":
-                # print.js has mounted the pages as SVG and print.css hides the editor.
+                # print-ui.js has mounted the pages as SVG and print.css hides the editor.
                 operation = WebKit2.PrintOperation.new(editor)
                 request_id = request["id"]
                 operation.connect("finished", lambda *_: reply(request_id, True))

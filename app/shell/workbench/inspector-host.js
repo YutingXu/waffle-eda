@@ -196,7 +196,7 @@ globalThis.WaffleInspectorHost = (() => {
     }
     const selectionInputs = () => [h.selectionVersion(), h.selected(), h.tool(), h.unit(), h.defs(), h.currentLayers(), G.WafflePCBLayerBar?.otherLayers(h.navHost()), h.layer(), [...h.hidden()].join("\n"),
       JSON.stringify(G.WafflePCBEdit?.filters?.pcb), G.WaffleComponentClasses?.filterValue?.(), G.WaffleComponentClasses?.names?.(h.doc(), h.project()).join("\n"),
-      h.pcbEdit(), G.WafflePCBSelectionInspector, G.WaffleViaStack, G.WafflePartInspector, G.WaffleSupportPlace, G.WafflePCBDrawUI,
+      h.pcbEdit(), G.WafflePCBSelectionInspector, G.WaffleViaStack, G.WafflePartInspector, G.WaffleSupportPlaceUI, G.WafflePCBDrawUI,
       G.WafflePCBText, G.WaffleSchObjects, G.WaffleLength, G.WaffleViaFence, G.WaffleDocumentInspector, G.WaffleRules, G.WaffleStackup,
       G.WaffleSchObjectInspector, G.WaffleMultichannel, G.WaffleLibraryStore, G.WaffleGenericPartsUI, G.WafflePCBTextInspector];
     function selectionStamp(d) {
@@ -447,7 +447,7 @@ globalThis.WaffleInspectorHost = (() => {
         };
         let linkedParts = null;
         if (item.kind === "part") {
-          if (pcb && !G.WaffleSupportPlace) G.WaffleLazy?.need?.("WaffleSupportPlace").catch(() => {});
+          if (pcb && !G.WaffleSupportPlaceUI) G.WaffleLazy?.need?.("WaffleSupportPlaceUI").catch(() => {});
           if (!board) row(s, "Symbol", def.name);
           field(s, "Designator", item.ref, v => set("ref", v), {key: "ref"});
           field(s, "Comment", item.value, v => set("value", v), {
@@ -538,7 +538,7 @@ globalThis.WaffleInspectorHost = (() => {
           const extend = (inspector, target) => inspector.extend(target, item, def, {pcb, unit: h.unit(), edit: editItem, info: h.info, group, definition: i => defs.get(i.def)});
           if (G.WafflePartInspector) bound(() => extend(G.WafflePartInspector, s));
           else { if (formBuilding) formBuilding.ok = false; G.WaffleLazy?.appendOnLoad("WafflePartInspector", s, extend, h.info); }
-          if (board) last = () => bound(() => G.WaffleSupportPlace?.inspect?.(panel, item));
+          if (board) last = () => bound(() => G.WaffleSupportPlaceUI?.inspect?.(panel, item));
         }
         if (item.kind === "wire" && h.nets().byWire.has(item.id)) row(s, "Connected net", h.nets().byWire.get(item.id));
         if (item.points && ["wire", "track"].includes(item.kind) && !A.pathArc(item)) {
