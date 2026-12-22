@@ -54,8 +54,8 @@ globalThis.WaffleDRCWorker = (() => {
     state.sent = new Map([...(named ? [[request.have, named]] : [...(state.sent || [])].slice(-2)), [mark, numbers]]);
     return {...out, mark, partial:!!known};
   }
-  // The features stay between checks for the pour checker's index and the certificate store. Neither exists after
-  // the first check of a board: its features go then, before the check of the refilled pours, which allocates most.
+  // The features stay between checks for the pour checker's index and the certificate store, and go once neither
+  // is there (a board without pours whose store a rule change dropped).
   function releaseFeatures({engine, copper, features}) {if (!engine.store() && !copper?.size()) features.release();}
   // stopped(): the editor cancelled this request. Only the certificate store, which is idle work
   // with no partial state, stops early; a rule pass always completes so the mirror stays consistent.

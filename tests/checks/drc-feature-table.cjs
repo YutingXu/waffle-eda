@@ -106,8 +106,8 @@ compare("re-add");
 console.log("ok - the certificate store and the pour clearance session share one extraction: " + own.violations().length + " clearance and " +
   lastPours.violations.length + " pour findings equal their own extractions' over 32 edits, " + table.size() + " items");
 
-// In the worker the features go after a check that leaves nothing to hold them (a board's first: the pour
-// checker's first run keeps no index and the certificate store is not built), and stay from the next one on.
+// In the worker the table is empty while nothing holds features (after a board's first check: the pour checker's
+// first run keeps no index and the certificate store is not built), and has every item's from the next one on.
 (async () => {
   for (const m of ["checks", "drc", "drc-online", "drc-fixes"]) require(appFile(m + ".js"));
   let held;

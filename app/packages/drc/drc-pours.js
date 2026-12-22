@@ -287,7 +287,7 @@ globalThis.WaffleDRCPours = (() => {
     const zero = !planeReach && !K.needsClearancePairs(CR) &&
       regions.every(r => Array.isArray(r.bounds) && r.bounds.length === 4 && r.bounds.every(Number.isFinite));
     const reach = zero ? 0 : Math.max(planeReach, ...CR.map(K.clearanceMax));
-    const F = zero ? [] : cleared(K, doc, defs, null, o.features, o.project);
+    const F = zero ? [] : cleared(K, doc, defs);
     // Features by box in a coarse grid, so each region visits its neighbourhood only.
     const cell = Math.max(1, reach * 4), fgrid = new Map(), fk = (x, y) => x * 73856093 ^ y * 19349663;
     F.forEach((f, n) => { for (let x = Math.floor(f.box[0] / cell); x <= Math.floor(f.box[2] / cell); x++) for (let y = Math.floor(f.box[1] / cell); y <= Math.floor(f.box[3] / cell); y++) { const k = fk(x, y); let l = fgrid.get(k); if (!l) fgrid.set(k, l = []); l.push(n); } });
@@ -506,7 +506,8 @@ globalThis.WaffleDRCPours = (() => {
       };
       // positions: each region's place in the list, kept with the regions it was read from.
       let checked = 0, objects = 0, mode, next, positions = null;
-      const byItem0 = copper ? null : records(cleared(K, doc, defs, null, o.features, o.project));
+      // (the first run keeps no index: the features it reads are its own, not the thread's to hold)
+      const byItem0 = copper ? null : records(cleared(K, doc, defs, null, st ? o.features : null, o.project));
       if (copper) {
         // ---- incremental: the changed items' objects, objects near changed copper, replaced polygons
         mode = "incremental";
