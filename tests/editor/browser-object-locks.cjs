@@ -53,7 +53,7 @@ async function open(browser) {
   await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
   await page.evaluate(async defs => {
     const host = WaffleNavHost, status = document.querySelector("#status"), wait = ms => new Promise(done => setTimeout(done, ms));
-    await WaffleLazy.need(["WafflePCBEdit", "WafflePCBDraw", "WaffleUndoStore", "WafflePastePlan", "WaffleRouter", "WafflePolygonPour"]);
+    await WaffleLazy.need(["WafflePCBEdit", "WafflePCBDrawUI", "WaffleUndoStore", "WafflePastePlan", "WaffleRouter", "WafflePolygonPour"]);
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     // Waits that follow the page's own pace: some rendered frames with the timers between them, and an action's end (or
     // the dialog it opened, or 2 s for a tool that stays).

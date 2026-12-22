@@ -1,7 +1,7 @@
 "use strict";
 
 // Build and focus a tool group only after its first explicit opening gesture (active-bar.js).
-// A group comes from GROUPS (active-bar.js), from a drawing (WaffleDrawing.toolGroups) or from WaffleBars (bars.js):
+// A group comes from GROUPS (active-bar.js), from a drawing (WaffleDrawingUI.toolGroups) or from WaffleBars (bars.js):
 // a user's own group, the "⋯" overflow, or a provided group such as the notebook's Widgets.
 // Choosing an item runs it and makes it the button's face (sticky flyouts, bars.js).
 globalThis.WaffleActiveBarMenu = (() => {

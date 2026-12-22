@@ -855,7 +855,7 @@
     // Text exports travel as UTF-8 text; binary ones (zip, xlsx) as base64 data.
     exportFile(name,data,options){return request("export",data instanceof Uint8Array?{name,data:encodeBytes(data)}:{name,text:data},
       undefined,options?.diagnostics!==true);},
-    // Print a finished PDF natively (macOS: PDFKit; Linux: the WebKit view, with the pages mounted by print.js).
+    // Print a finished PDF natively (macOS: PDFKit; Linux: the WebKit view, with the pages mounted by print-ui.js).
     // Windows: WebView2 prints the mounted pages itself (window.print shows the system print preview).
     printPDF(name,bytes){
       if(webview)return new Promise(resolve=>{window.addEventListener("afterprint",()=>resolve(true),{once:true});window.print();});

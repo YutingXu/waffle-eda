@@ -40,7 +40,7 @@ module.exports = async function run(browser) {
     });
     await page.goto(URL);
     await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
-    await page.evaluate(() => WaffleLazy.need(["WafflePCBEdit", "WaffleStackup", "WafflePastePlan", "WafflePCBDraw", "WaffleRouter", "WaffleTeardrops", "WaffleKeymapPresets"]));
+    await page.evaluate(() => WaffleLazy.need(["WafflePCBEdit", "WaffleStackup", "WafflePastePlan", "WafflePCBDrawUI", "WaffleRouter", "WaffleTeardrops", "WaffleKeymapPresets"]));
     const frame = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0))));
     const key = async k => { await page.keyboard.press(k); await frame(); };
     const at = p => page.evaluate(p => { const h = WaffleNavHost, box = h.canvas().getBoundingClientRect(), s = h.view().worldToScreen(p); return [box.left + s[0], box.top + s[1]]; }, p);

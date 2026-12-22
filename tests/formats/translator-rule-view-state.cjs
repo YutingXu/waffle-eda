@@ -1,12 +1,12 @@
 "use strict";
 const assert=require("node:assert/strict"), fs=require("node:fs"), path=require("node:path");
 globalThis.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
-for(const m of ["model","board-shape","board-shape-sources","stackup","query","altium-rules","net-intent","signals","rules","project-rules","pcb-pours","pcb-import","io","import-rules","translator-provenance","import-reports"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+for(const m of ["model","board-shape","board-shape-sources","stackup","query","altium-rules","net-intent","signals","rules","altium-rule-conversion","project-rules","pcb-pours","pcb-import","io","import-rules","translator-provenance","import-reports"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 
 require("../support/async-suite.cjs")(async()=>{
   const name="PiDP11IOExpander.PcbDoc",dir=path.join(__dirname,"../fixtures/altium/pidp11-io-expander");
   const parsed=WaffleIO.read(name,fs.readFileSync(path.join(dir,name))),raw=parsed.documents[0];
-  const source=raw.sourceRules,expected=WaffleRules.sourceReport(source,raw);
+  const source=raw.sourceRules,expected=WaffleAltiumRuleConversion.sourceReport(source,raw);
   const clean=()=>{const p=Waffle.project("PiDP");p.documents=[{...raw}];p.library=parsed.library;
     delete p.documents[0].sourceRules;delete p.documents[0].sourceClasses;delete p.documents[0].sourceRuleLayers;return p;};
   const projectA=clean(),projectB=clean(),sessionA={},sessionB={};

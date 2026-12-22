@@ -1,6 +1,6 @@
 "use strict";
 // Library catalogue v2 (PARITY-3 task 6). Lazy: registered from parts.js with catalogue.css.
-// Used by Place › Component (editor.js renderLibrary), the Library panel (library-panel.js),
+// Used by Place › Component (editor.js renderLibrary), the Library panel (library-panel-ui.js),
 // the symbol editor's "Use footprint of" picker and, through find(), by MCP / scripts.
 //
 //  * One category scheme for built-in (std-*), starter and project parts: a two-level tree

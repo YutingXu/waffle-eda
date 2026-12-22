@@ -70,10 +70,10 @@ async function lengthPropertiesEnter(browser) {
   const page = await openDemo(browser);
   try {
     await page.evaluate(async () => {
-      await WaffleLazy.need("WaffleLength");
+      await WaffleLazy.need("WaffleLengthUI");
       window.applied = [];
       const L = WaffleLength;
-      L.properties({style: "accordion", sides: 1, target: 36, tolerance: .1, amplitude: 1, gap: .3, miter: .5, rounding: 0,
+      WaffleLengthUI.properties({style: "accordion", sides: 1, target: 36, tolerance: .1, amplitude: 1, gap: .3, miter: .5, rounding: 0,
         styles: Object.entries(L.STYLES).map(([value, label]) => ({value, label})), roundings: L.ROUNDINGS.map(v => ({value: String(v), label: v + " %"}))},
         {unit: "mm", apply: values => window.applied.push(values), closed: () => {}});
     });

@@ -166,7 +166,7 @@ const drawKeys=(k,f,s,prefix)=>s&&s.kind==="pcb"&&!s.modal&&s.target!=="form"&&!
   !f.ctrlKey&&!f.shiftKey&&(prefix==="p"&&"pfrlaenkd".includes(k)||prefix==="d"&&k==="s")||f.ctrlKey&&f.shiftKey&&k==="m");
 // New: Shift+F finds similar objects on schematics too (sch-similar.js), as on boards.
 const schSimilarKey=(k,f,s)=>s&&s.kind==="schematic"&&!s.modal&&s.target!=="form"&&plain(f)&&f.shiftKey&&k==="f";
-// New: Shift+C clears the query filter (query.js), as in Altium.
+// New: Shift+C clears the query filter (query-view.js), as in Altium.
 const filterKeys=(k,f,s)=>s&&!s.modal&&s.target!=="form"&&plain(f)&&f.shiftKey&&k==="c";
 // New: S starts the Select prefix (S L lasso select, lasso.js), as in Altium.
 const selectPrefix=(k,f,s)=>s&&!s.modal&&s.target!=="form"&&plain(f)&&!f.shiftKey&&k==="s";

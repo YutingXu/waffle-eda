@@ -1146,7 +1146,7 @@ test("17. pick-point is ignored by noteTool; canonical PREWARM_ALLOW prewarms tw
   // schematic canonical entries
   Sensors.noteTool("select", "schematic");
   env.flushIdle();
-  assert.deepEqual(env.prefetched[2], ["WaffleWireEdit", "WaffleERC"]);
+  assert.deepEqual(env.prefetched[2], ["WaffleWireEdit", "WaffleERCUI"]);
   assert.equal(Sensors.activeTimerCount(), 0);
 
   // setClock clears velocity ring buffer and lastAccept so clock epoch switches never yield garbage deltas

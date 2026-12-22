@@ -61,7 +61,7 @@ globalThis.WaffleContextMenu = (() => {
   const TURN = [["Flip to other side", "flip-side", {kind:"pcb"}], ...SHEET_TURN];
   // Git (blame.js): who changed the object under the pointer, every change listed.
   const TAIL = [SEP, ["Show history of this object", "object-history", {when:ctx => !!ctx.item, run:ctx => objectHistory(ctx)}], ["Add comment", "comment-add", {run:addComment}], ["Cross select mode", "cross-select", {check:() => !!XP()?.crossSelect?.()}], ["Rules for this…", "rules", {when:ctx => !!(ctx.item || ctx.net), run:rulesForThis}], ["Properties", "toggle-right", {borrowed:true, run:showProperties}]];
-  // Filter panel (query.js): the query that matches this object and objects like it.
+  // Filter panel (query-view.js): the query that matches this object and objects like it.
   const FILTER = ["Filter by this", "query-panel", {borrowed:true, run:filterByThis, enabled:ctx => ctx.item !== null}];
   const meanderIdOf = ctx => ctx._meanderId !== undefined ? ctx._meanderId : (ctx._meanderId = ctx.doc && ctx.item ? globalThis.WaffleLength?.meanderOfItem?.(ctx.doc, ctx.item, ctx.point) || null : null);
   const hitMeander = ctx => !!meanderIdOf(ctx);
@@ -82,8 +82,8 @@ globalThis.WaffleContextMenu = (() => {
         if (globalThis.WaffleDRCView?.checkNet) return WaffleDRCView.checkNet(ctx.net);
         return globalThis.WaffleLazy?.need?.("WaffleDRCView")?.then?.(() => ctx.isCurrent() && WaffleDRCView.checkNet?.(ctx.net));
       }}],
-    // Signals (signals.js, signals-panel.js): the net's signal, or declaring one; a name-matched pair is offered, never applied.
-    ["Show signal", "signals-panel", {kind:"pcb", when:ctx => !!signalOf(ctx), label:ctx => t("ctx.signal_show", {name:signalOf(ctx).name}), run:ctx => signalsPanel(ctx, P => P.show(ctx.host, signalOf(ctx).name))}],
+    // Signals (signals.js, signals-panel.js; the panel is signals-panel-ui.js): the net's signal, or declaring one; a name-matched pair is offered, never applied.
+    ["Show signal", "signals-panel", {kind:"pcb", when:ctx => !!signalOf(ctx), label:ctx => t("ctx.signal_show", {name:signalOf(ctx).name}), run:ctx => signalsPanel(ctx, P => P.show(ctx.host, signalOf(ctx).name), "WaffleSignalsPanelUI")}],
     ["Declare signal from net", "signals-panel", {kind:"pcb", when:ctx => net(ctx) && !!globalThis.WaffleSignals && !signalOf(ctx) && !pairOffer(ctx), label:ctx => t("ctx.signal_declare", {net:ctx.net}),
       run:ctx => signalsPanel(ctx, P => edit(ctx, () => P.actions.newSignal(ctx.host.project(), ctx.doc, {nets:[ctx.net]}), SIGNALS))}],
     ["Declare differential pair", "signals-panel", {kind:"pcb", when:ctx => !signalOf(ctx) && !!pairOffer(ctx), label:ctx => { const g = pairOffer(ctx); return t("ctx.pair_declare", {name:g.name, positive:g.positive, negative:g.negative}); },
@@ -238,7 +238,7 @@ globalThis.WaffleContextMenu = (() => {
   function showProperties() {globalThis.WaffleWorkbench?.revealPanel?.("properties"); document.getElementById("inspector")?.focus?.();}
   function editOutline(ctx) {ctx.host.select([ctx.item.id], ctx.item.id); ctx.host.info("Drag a vertex handle to move it, or a midpoint to add a vertex. Escape ends.");}
   function pourProperties(ctx) {
-    const P = globalThis.WafflePolygonPour, h = ctx.host;
+    const P = globalThis.WafflePolygonPourUI, h = ctx.host;
     if (!P?.open) {h.act("polygon-pour"); return;}
     P.open({doc:h.doc(), defs:h.defs(), unit:h.units(), edit:h.edit, info:h.info, layer:ctx.item.layer || h.activeLayer?.() || "Top", options:{project:h.project()}, polygon:ctx.item});
   }
@@ -246,7 +246,7 @@ globalThis.WaffleContextMenu = (() => {
     const targetId = ctx.item?.id || null;
     const go = () => {
       if (!ctx.isCurrent()) return;
-      globalThis.WafflePCBDraw?.setContextTarget?.(targetId);
+      globalThis.WafflePCBDrawUI?.setContextTarget?.(targetId);
       ctx.host.act(action);
     };
     const L = globalThis.WaffleLazy, mods = L?.forAction?.(action, ctx.kind);
@@ -273,11 +273,11 @@ globalThis.WaffleContextMenu = (() => {
       return {key: "diff:" + S.hash([g.positive, g.negative].sort()).slice(3), kind: "diff", name: g.name, positive: g.positive, negative: g.negative};
     } catch { return null; }
   }
-  async function signalsPanel(ctx, fn) {
+  async function signalsPanel(ctx, fn, name = "WaffleSignalsPanel") {
     const L = globalThis.WaffleLazy;
-    if (!globalThis.WaffleSignalsPanel && L?.modules?.().includes("WaffleSignalsPanel")) await L.need("WaffleSignalsPanel");
+    if (!globalThis[name] && L?.modules?.().includes(name)) await L.need(name);
     if (!ctx.isCurrent()) return;
-    const P = globalThis.WaffleSignalsPanel;
+    const P = globalThis[name];
     if (!P) { ctx.host.act("signals-panel"); return; }
     fn(P);
   }
@@ -299,15 +299,15 @@ globalThis.WaffleContextMenu = (() => {
   }
   async function filterByThis(ctx) {
     const L = globalThis.WaffleLazy;
-    if (!globalThis.WaffleQuery && L?.modules?.().includes("WaffleQuery")) await L.need("WaffleQuery");
+    if (!globalThis.WaffleQueryView && L?.modules?.().includes("WaffleQueryView")) await L.need("WaffleQueryView");
     if (!ctx.isCurrent()) return;
-    const Q = globalThis.WaffleQuery;
-    if (!Q?.fromItem) {ctx.host.act("query-panel"); return;}
+    const Q = globalThis.WaffleQuery, V = globalThis.WaffleQueryView;
+    if (!Q?.fromItem || !V) {ctx.host.act("query-panel"); return;}
     const project=ctx.host.project();
     const text = Q.fromItem(ctx.doc, ctx.item, {project, defs:ctx.defs});
-    Q.toggle(true);
+    V.toggle(true);
     if (!text) return;
-    const r=await Q.applyIndexed(text);
+    const r=await V.applyIndexed(text);
     if (!ctx.isCurrent()) return;
     if (r?.ok) ctx.host.info(t("ctx.filter", {query:text}));
     else if(r) ctx.host.info(r.diagnostics[0]?.message || globalThis.WaffleDesignQuery.unavailable());
@@ -332,7 +332,7 @@ globalThis.WaffleContextMenu = (() => {
     const M = globalThis.WaffleReviewAnnotate;
     if (M?.commentOn) M.commentOn(ctx.item, ctx.point); else ctx.host.act("comment-add");
   }
-  function fixes() {return globalThis.WaffleDRCFixes || null;}
+  function fixes() {return globalThis.WaffleDRCFixesUI || null;}
   // A violation can be waived when it names an object (drc-waivers.js keeps rule + object IDs).
   function waivable(v) {return !!v && !!v.type && !!(v.id || v.otherId);}
   // Repour this pour: select it (the trigger usually has) and run repour-selected.
@@ -341,9 +341,10 @@ globalThis.WaffleContextMenu = (() => {
     ctx.host.act("repour-selected");
   }
   function fixable(v) {
-    const F = fixes();
-    if (F) return F.canFix ? !!F.canFix(v) : !!(F.fix || F.apply || F.open);
-    return !!globalThis.WaffleLazy?.modules?.().includes("WaffleDRCFixes");
+    const F = fixes(), canFix = globalThis.WaffleDRCFixes?.canFix;
+    if (canFix) return !!canFix(v);
+    if (F) return !!(F.fix || F.apply || F.open);
+    return !!globalThis.WaffleLazy?.modules?.().includes("WaffleDRCFixesUI");
   }
   async function convertFrame(ctx) {
     const project = ctx.host.project();
@@ -997,7 +998,7 @@ globalThis.WaffleContextMenu = (() => {
   async function drcFix(host) {
     const v = markerNow(host); if (!v) {host.info("Right-click a DRC marker to fix it."); return;}
     const current = canvasTarget(host);
-    if (!fixes() && globalThis.WaffleLazy?.modules?.().includes("WaffleDRCFixes")) await WaffleLazy.need("WaffleDRCFixes");
+    if (!fixes() && globalThis.WaffleLazy?.modules?.().includes("WaffleDRCFixesUI")) await WaffleLazy.need("WaffleDRCFixesUI");
     if (!current()) return;
     const F = fixes(), fn = F && (F.fix || F.apply || F.open);
     if (!fn) {host.info("No automatic fix for this violation. Explain shows the rule and the measured value."); return;}

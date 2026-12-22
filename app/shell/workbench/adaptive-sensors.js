@@ -30,7 +30,7 @@ globalThis.WaffleAdaptiveSensors = (() => {
     "schematic:route": Object.freeze(["WaffleWireEdit"]),
     "schematic:sch-auto-wire": Object.freeze(["WaffleWireEdit"]),
     "drc": Object.freeze(["WaffleDRC"]),
-    "erc": Object.freeze(["WaffleERC"]),
+    "erc": Object.freeze(["WaffleERCUI"]),
   });
 
   // Clock & timeout hooks (overridable via setClock for deterministic tests)

@@ -6,7 +6,7 @@ const fs = require("node:fs"), path = require("node:path");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const {appFile, inventoryFrom} = require("../support/app-source-paths.cjs");
 for (const name of ["model", "parts", "spatial", "sch-objects", "hierarchy", "altium-rules", "net-intent", "signals", "undo-store", "atrium-api", "proposal", "rules", "more-rules", "legacy-command-contract", "commands-headless",
-  "pcb-edit", "router", "pcb-pours", "length-tuning", "bus-route", "annotate", "testpoint-manager", "eco", "xsignals", "component-swap"]) require(appFile(name + ".js"));
+  "pcb-edit", "router", "pcb-pours", "length-tuning", "bus-route", "annotate", "testpoint-manager", "eco", "xsignals", "component-swap", "project-session"]) require(appFile(name + ".js"));
 const A = Waffle, U = WaffleUndoStore, L = A.locks;
 globalThis.ATRIUM_UNDO_VERIFY = "throw";
 let passed = 0;
@@ -207,6 +207,19 @@ test("a stale dialog cannot dispatch an edit or fall back to a direct write", ()
   A.editOrThrow(host, write);
   assert.deepEqual([calls, writes], [1, 1]);
   assert.throws(() => A.editOrThrow({edit:() => false}, write), /Nothing was changed/);
+});
+
+test("a refused edit gives the reason of the host it was made on", () => {
+  const nav = Object.getOwnPropertyDescriptor(globalThis, "WaffleNavHost");
+  globalThis.WaffleNavHost = {lastInfo: () => "Another host's status"};
+  try {
+    const {p, d} = board([]), session = {id: "window", project: p, projectEpoch: 1};
+    const host = {activeProjectId: () => session.id, session: () => session, projectEpoch: () => 1, project: () => p, doc: () => d,
+      edit: () => false, lastInfo: () => "U1 is locked"};
+    for (const target of [host, WaffleProjectSession.command(host), WaffleProjectSession.command(host, {live: true})])
+      assert.throws(() => A.editOrThrow(target, () => {}), {message: "U1 is locked"});
+    assert.throws(() => A.editOrThrow({edit: () => false}, () => {}), {message: "Nothing was changed."});
+  } finally { if (nav) Object.defineProperty(globalThis, "WaffleNavHost", nav); else delete globalThis.WaffleNavHost; }
 });
 
 // A panel that reports its own result must first learn that the edit was refused: an edit() used as a bare statement,

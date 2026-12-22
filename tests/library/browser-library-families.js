@@ -209,8 +209,8 @@ module.exports = async function libraryFamilies(browser) {
       const answers = list => { globalThis.WaffleDocTabs = {...tabs, askSave: async name => { asked.push(name); return (list.length ? list.shift() : false) ? "discard" : null; }}; };
       // An embedded STEP model is not an edit (snapshots tokenise its text).
       const stepped = Waffle.clone(def); stepped.footprint.model3d = {file: "body.step", stepText: "ISO-10303-21;\nEND-ISO-10303-21;\n"};
-      WaffleLibrary.openFootprintEditor({project, info() {}}, stepped, {asTab: true});
-      const editor = WaffleLibrary.openSymbolEditor({project, info() {}}, def, {asTab: true});
+      WaffleLibraryPanelUI.openFootprintEditor({project, info() {}}, stepped, {asTab: true});
+      const editor = WaffleLibraryPanelUI.openSymbolEditor({project, info() {}}, def, {asTab: true});
       const other = Waffle.project("Another project", []), r = {asked};
       // Edits made while the destination loads ask before the switch commits.
       answers([]);
@@ -412,7 +412,7 @@ module.exports = async function libraryFamilies(browser) {
       const def = Waffle.clone(WaffleNavHost.defs().get("family-qfn")); def.name = "File-only MX";
       const lib = {id: "family-file", name: "File source", path: "file.atrlib", defs: [def]};
       WaffleComponentFamilies.create(lib, "File Devices", [{defId: def.id, part: "File chip"}]);
-      WaffleLibrary.sourceStore.save([lib]); WaffleLibrary.mountPanel().render();
+      WaffleLibrary.sourceStore.save([lib]); WaffleLibraryPanelUI.mountPanel().render();
     });
     await panel.getByLabel("Library source", {exact: true}).selectOption("family-file");
     await search.fill("File Devices");
@@ -444,7 +444,7 @@ module.exports = async function libraryFamilies(browser) {
     // Close project asks the editor tabs before the project (the app's save question, answered here: true is Don't
     // save, false is Cancel), and one Don't save holds through the whole close.
     const closeWith = answer => page.evaluate(async answer => {
-      const def = WaffleNavHost.defs().get("family-bga"), editor = WaffleLibrary.openSymbolEditor({project: WaffleNavHost.project(), info() {}}, def, {asTab: true});
+      const def = WaffleNavHost.defs().get("family-bga"), editor = WaffleLibraryPanelUI.openSymbolEditor({project: WaffleNavHost.project(), info() {}}, def, {asTab: true});
       editor.change(() => { editor.meta.description = "Unsaved before close"; });
       WaffleNavHost.markUnsaved();
       globalThis.__asked = 0;

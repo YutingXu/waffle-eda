@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleBase64 && typeof require === "function") require("../../shared/encoding-crypto/base64.js");
+if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("../../kernel/records/revision-record.js");
 // Private to this WebView profile. A native grant's stable directory identity scopes independent
 // copies of a design. Each editor has its own key and can retire only the version it reviewed.
 globalThis.WaffleFolderDrafts = (() => {
@@ -105,9 +106,9 @@ globalThis.WaffleFolderDrafts = (() => {
     }
     configure();
     async function saveVersion(capturing, required, timing) {
-      const capture = cursor(), {workingId,workingStatus} = (capturing ? capture : own) || {};
-      const sameRevision = workingId === own?.workingId && workingStatus === own?.workingStatus;
-      const before = new Map(sameRevision ? own?.rows.map(r => [r.id,r]) : []);
+      const capture = cursor(), {workingId,workingStatus,workingLetter} = (capturing ? capture : own) || {};
+      const state = {projectId,workingId,workingStatus,workingLetter};
+      const before = new Map(own && WaffleRevisionRecord.sameState(state,own) ? own.rows.map(r => [r.id,r]) : []);
       const active = new Set(capture.rows.map(r => r.id));
       const changed = capturing ? capture.rows.filter(row => {
         const prior = before.get(row.id);
@@ -124,8 +125,8 @@ globalThis.WaffleFolderDrafts = (() => {
       const assets = [...new Set(rows.flatMap(r => r.originals || []))];
       let settings = capturing ? capture.settings : own?.settings;
       if (!capture.settings || settings && capture.covered?.(projectId,settings.seq)) settings = undefined;
-      const head = rows.length || settings ? {version:VERSION,scope:key,writer,stamp:uuid(),projectId,
-        workingId,workingStatus,rows,settings,assets,written:capturing ? Date.now() : own.written} : null;
+      const head = rows.length || settings ? {version:VERSION,scope:key,writer,stamp:uuid(),...state,
+        rows,settings,assets,written:capturing ? Date.now() : own.written} : null;
       if ((own || head) && (capturing || rows.length !== before.size || (settings ?? undefined) !== (own?.settings ?? undefined))) {
         timing?.ready();
         try { await store.write(key,writer,own?.stamp,head,fresh.rows,fresh.assets); }

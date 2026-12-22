@@ -138,7 +138,7 @@ globalThis.WaffleNativeMemberUI = (() => {
     const canEdit = standalone && !standalone.readOnly, r = catalogue.record(definition), f = r.f;
     let dialog;
     const edit = async kind => {
-      const L = await WaffleLazy.need("WaffleLibrary");
+      const L = await WaffleLazy.need("WaffleLibraryPanelUI");
       const def = active() && current();
       if (!def) return;
       // The component editors save into the library and say what they change (touched); without it, the

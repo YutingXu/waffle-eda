@@ -1,4 +1,4 @@
-/* Print and Export PDF (print.js, print-report.js): placement on the stage only. Pages two to a row; a lone page
+/* Print and Export PDF (print-ui.js, print-report.js): placement on the stage only. Pages two to a row; a lone page
    centred at up to 360 px; an enlarged page covers the stage until it is pressed. */
 .print-stage {position:relative}
 .print-stage > .ui-thumbs {--ui-thumb-min:180px}
@@ -7,7 +7,7 @@
 .print-zoom[hidden] {display:none}
 .print-zoom img {max-inline-size:100%;max-block-size:100%}
 
-/* Printing: only the mounted pages print (print.js mounts #atrium-print-root). */
+/* Printing: only the mounted pages print (print-ui.js mounts #atrium-print-root). */
 #atrium-print-root {display:none}
 @media print {
   body > *:not(#atrium-print-root) {display:none !important}

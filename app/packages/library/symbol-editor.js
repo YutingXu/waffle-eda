@@ -334,7 +334,7 @@ globalThis.WaffleSymbolEditor = (() => {
   }
 
   function open(ctx = {}) {
-    const L = WaffleLibrary, ui = L.ui, el = ui.el, S = store(), FE = WaffleFootprintEditor, SH = FE._shared;
+    const L = WaffleLibrary, ui = WaffleLibraryPanelUI.ui, el = ui.el, S = store(), FE = WaffleFootprintEditor, SH = FE._shared;
     if (!globalThis.WaffleCatalogue) globalThis.WaffleLazy?.need?.("WaffleCatalogue")?.catch?.(e => globalThis.WaffleNavHost.info(e.message));
     const source = ctx.def ? clone(ctx.def) : {id: A.id(), name: L.uniqueName({library: ctx.library || []}, "New component"), prefix: "U", value: "", category: "Project components", state: "draft"};
     const tabId = "symbol-editor:" + source.id, openTab = ui.showOpenTab(tabId, !!ctx.asTab);
@@ -384,7 +384,7 @@ globalThis.WaffleSymbolEditor = (() => {
       clearSel(); refresh();
     }
     const hist = SH.createHistory({snapshot, restore, refresh, dlg, name: () => meta.name, save: () => save(false),
-      reveal: ctx.asTab ? () => globalThis.WaffleDocViews?.show(tabId) : null});
+      reveal: ctx.asTab ? () => globalThis.WaffleDocViews.show(tabId) : null});
     const {undo, redo, change, doUndo, tryClose} = hist;
     const selPins = () => [...selection.pins].map(i => model.pins[i]).filter(Boolean);
     const selShapes = () => [...selection.shapes].map(i => model.shapes[i]).filter(Boolean);
@@ -1122,7 +1122,7 @@ globalThis.WaffleSymbolEditor = (() => {
         K.button("Symbol wizard…", {size: "sm", run: async () => {
           const current = captureDraft();
           try {
-            const W = await globalThis.WaffleLazy.need("WaffleSymbolWizard");
+            const W = await globalThis.WaffleLazy.need("WaffleSymbolWizardUI");
             if (!current()) return;
             W.open({...ctx, library: ctx.library || [], text: ta.value, name: meta.name, prefix: meta.prefix, apply: m => {
               if (!current()) return;

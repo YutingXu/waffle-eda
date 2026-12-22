@@ -10,7 +10,7 @@
 // No hover pop-ups (its dialogs opt out of cut-text tooltips). Its dialogs are WaffleShell.dialog builds.
 globalThis.WaffleLibrarySourcesUI = (() => {
   const S = () => globalThis.WaffleLibrarySources, L = () => globalThis.WaffleLibrary;
-  const ui = () => L().ui;
+  const ui = () => globalThis.WaffleLibraryPanelUI.ui;
   const quiet = d => { d.dataset.noCutTooltip = ""; return d; };
   const failed = (K, text) => K.statusLine(text, {tone: "danger"});
   const n = (k, one, many = one + "s") => k.toLocaleString("en") + " " + (k === 1 ? one : many);

@@ -259,4 +259,37 @@ assert.ok(C.suggest("", 0, {...opts, explicit: true}).options.length > 0);
   assert.ok(rc.options.some(o => o.label === "All Components"));
 }
 
-console.log("PASS query-complete: native & classic suggestions, working classes, spans and edge cases");
+// Accepting "where" offers the next list at once. The debounce its input event started must not run after that:
+// it would put the row chosen with ArrowDown back to the first.
+async function arrowAfterAccept() {
+  let parseHTML;
+  try { ({parseHTML} = require("linkedom")); } catch { console.log("SKIP query-complete list: linkedom is not installed"); return; }
+  const {window, document} = parseHTML("<!doctype html><html><body><input></body></html>");
+  const input = document.querySelector("input");
+  let caret = 0;
+  for (const p of ["selectionStart", "selectionEnd"]) Object.defineProperty(input, p, {get: () => caret});
+  input.focus = () => {};
+  input.setRangeText = (text, a, b) => { input.value = input.value.slice(0, a) + text + input.value.slice(b); caret = a + text.length; };
+  const key = k => input.dispatchEvent(Object.assign(new window.Event("keydown", {bubbles: true, cancelable: true}), {key: k}));
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const c = C.attach(input, {project: () => null, debounceMs: 20});
+  const chosen = () => [...c.list.children].findIndex(n => n.getAttribute("aria-selected") === "true");
+  input.value = "track wh"; caret = input.value.length;
+  input.dispatchEvent(new window.Event("input", {bubbles: true}));
+  assert.equal(c.isOpen(), false, "typing waits for a pause");
+  await wait(60);
+  assert.equal(c.isOpen(), true);
+  key("Enter");
+  assert.equal(input.value, "track where ");
+  assert.equal(c.isOpen(), true, "the next list is offered at once");
+  key("ArrowDown");
+  assert.equal(chosen(), 1);
+  await wait(60);
+  assert.equal(chosen(), 1, "the chosen row stays");
+  c.dispose();
+}
+
+require("../support/async-suite.cjs")(async () => {
+  await arrowAfterAccept();
+  console.log("PASS query-complete: native & classic suggestions, working classes, spans, edge cases and the list's keys");
+});

@@ -58,7 +58,7 @@ module.exports = async function run(browser) {
 
     // Clean 60 x 40 mm rectangular board with zero cutouts.
     await page.evaluate(async () => {
-      await WaffleLazy.need(["WaffleBoardShapeUI", "WaffleBoardShapeEditing", "WafflePCBDraw"]);
+      await WaffleLazy.need(["WaffleBoardShapeUI", "WaffleBoardShapeEditing", "WafflePCBDrawUI"]);
       const H = WaffleNavHost, S = WaffleBoardShape;
       const d = H.project().documents.find(x => x.kind === "pcb");
       await H.selectDocument(d.id);
@@ -92,9 +92,9 @@ module.exports = async function run(browser) {
     assert.ok(flyoutLabels.includes("Board cutout (polygon)"), "Active Bar flyout includes Board cutout (polygon)");
     assert.ok(flyoutLabels.includes("Board cutout (rectangle)"), "Active Bar flyout includes Board cutout (rectangle)");
     await flyout.getByRole("menuitem", {name: "Board cutout (rectangle)"}).click();
-    await page.waitForFunction(() => globalThis.WafflePCBDraw?.session?.id === "board-cutout-rect");
+    await page.waitForFunction(() => globalThis.WafflePCBDrawUI?.session?.id === "board-cutout-rect");
     await page.keyboard.press("Escape");
-    await page.waitForFunction(() => !globalThis.WafflePCBDraw?.session);
+    await page.waitForFunction(() => !globalThis.WafflePCBDrawUI?.session);
 
     // 2. Open Board cutouts… via action: starts in Add mode when 0 cutouts exist.
     await page.evaluate(() => WaffleNavHost.act("board-cutouts"));
@@ -257,7 +257,7 @@ module.exports = async function run(browser) {
 
     // 4. Canvas draw tools: board-cutout-rect & board-cutout-poly.
     await page.evaluate(() => WaffleNavHost.act("board-cutout-rect"));
-    await page.waitForFunction(() => globalThis.WafflePCBDraw?.session?.id === "board-cutout-rect");
+    await page.waitForFunction(() => globalThis.WafflePCBDrawUI?.session?.id === "board-cutout-rect");
     // Valid rectangle inside board [46, 28] -> [54, 34].
     await clickWorld(page, [46, 28]);
     await clickWorld(page, [54, 34]);
@@ -268,18 +268,18 @@ module.exports = async function run(browser) {
     await page.waitForTimeout(50);
     assert.equal(await page.evaluate(() => WaffleBoardShape.fresh(WaffleNavHost.doc())?.cutouts?.length), 3, "crossing rect cutout rejected");
     await page.keyboard.press("Escape");
-    await page.waitForFunction(() => !globalThis.WafflePCBDraw?.session);
+    await page.waitForFunction(() => !globalThis.WafflePCBDrawUI?.session);
 
     // board-cutout-poly: draw a valid triangle cutout [26, 28], [32, 28], [29, 34].
     await page.evaluate(() => WaffleNavHost.act("board-cutout-poly"));
-    await page.waitForFunction(() => globalThis.WafflePCBDraw?.session?.id === "board-cutout-poly");
+    await page.waitForFunction(() => globalThis.WafflePCBDrawUI?.session?.id === "board-cutout-poly");
     await clickWorld(page, [26, 28]);
     await clickWorld(page, [32, 28]);
     await clickWorld(page, [29, 34]);
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => WaffleBoardShape.fresh(WaffleNavHost.doc())?.cutouts?.length === 4);
     await page.keyboard.press("Escape");
-    await page.waitForFunction(() => !globalThis.WafflePCBDraw?.session);
+    await page.waitForFunction(() => !globalThis.WafflePCBDrawUI?.session);
 
     // 5. board-edit-vertices on cutout: drag vertex inside board succeeds, drag outside board is rejected.
     const triBefore = await page.evaluate(() => {
@@ -288,7 +288,7 @@ module.exports = async function run(browser) {
     });
     const vtx = triBefore[0];
     await page.evaluate(() => WaffleNavHost.act("board-edit-vertices"));
-    await page.waitForFunction(() => globalThis.WafflePCBDraw?.session?.id === "board-edit-vertices");
+    await page.waitForFunction(() => globalThis.WafflePCBDrawUI?.session?.id === "board-edit-vertices");
 
     // Drag vertex 0 slightly inside the board ([26, 28] -> [25, 28]).
     const [sx0, sy0] = await worldToClient(page, vtx);
@@ -311,7 +311,7 @@ module.exports = async function run(browser) {
     assert.deepEqual(triAfterBad, triAfterGood, "cutout vertex drag crossing board outline is rejected");
 
     await page.keyboard.press("Escape");
-    await page.waitForFunction(() => !globalThis.WafflePCBDraw?.session);
+    await page.waitForFunction(() => !globalThis.WafflePCBDrawUI?.session);
 
     assert.deepEqual(errors, []);
     console.log("PASS browser-board-cutouts: menus, Active Bar, Cutouts tab, Inspector, canvas draw tools, vertex edit validation");

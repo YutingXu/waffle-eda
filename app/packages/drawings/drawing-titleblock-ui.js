@@ -1,6 +1,6 @@
 "use strict";
 // WaffleDrawingTitleBlockUI: the Title block editor and Drawing templates dialogs
-// for drawing documents (drawing.js). Built strictly from WaffleUIKit and WaffleShell
+// for drawing documents (drawing.js, drawing-ui.js). Built strictly from WaffleUIKit and WaffleShell
 // (docs/ui-library.md: compact rows, no boxes inside boxes, soft-fill buttons, one primary action).
 globalThis.WaffleDrawingTitleBlockUI = (() => {
   const T = () => globalThis.WaffleDrawingTemplates;
