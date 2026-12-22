@@ -42,7 +42,7 @@ async function propertyEdits(browser) {
       project.documents = [board];
       await h.replaceProject(project, {copy: true, force: true});
       await h.prepareLaunch();
-      await WaffleLazy.need(["WafflePCBDraw", "WafflePCBSelectionInspector", "WaffleViaStack", "WaffleRules", "WafflePCBList", "WaffleContextMenu", "WaffleAltiumKeys", "WafflePCBText", "WafflePCBTextInspector"]);
+      await WaffleLazy.need(["WafflePCBDrawUI", "WafflePCBSelectionInspector", "WaffleViaStack", "WaffleRules", "WafflePCBList", "WaffleContextMenu", "WaffleAltiumKeys", "WafflePCBText", "WafflePCBTextInspector"]);
       h.setLayer("Top");
       h.view().fit(h.doc(), h.defs(), "board");
       h.redraw();
@@ -196,7 +196,7 @@ async function oneChange(browser) {
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
     await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
     await page.evaluate(async () => {
-      await WaffleLazy.need(["WafflePolygonPour", "WafflePCBDraw", "WafflePCBEdit", "WafflePCBSelectionInspector", "WaffleDRCView", "WaffleRules", "WafflePCBList", "WaffleAltiumKeys", "WaffleContextMenu", "WaffleFindReplace", "WaffleViaStack"]);
+      await WaffleLazy.need(["WafflePolygonPour", "WafflePCBDrawUI", "WafflePCBEdit", "WafflePCBSelectionInspector", "WaffleDRCView", "WaffleRules", "WafflePCBList", "WaffleAltiumKeys", "WaffleContextMenu", "WaffleFindReplace", "WaffleViaStack"]);
       WaffleNavHost.on("change", detail => { __told.changes.push(detail?.source || "edit"); });
       const h = WaffleNavHost, R = WaffleParts.catalogue.find(d => d.id === "std-r"), p = Waffle.project("One change", [R]), d = p.documents.find(x => x.kind === "pcb");
       const part = (ref, x, y, a, b) => ({id: ref, kind: "part", def: R.id, ref, value: "1k", x, y, pinNets: {1: a, 2: b}});

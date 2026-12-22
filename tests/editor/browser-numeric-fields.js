@@ -25,7 +25,7 @@ async function heldBeforeNumericFields(browser) {
     h.edit(()=>h.doc().items.push({kind:"pad",id:"held-pad",x:5,y:5,w:2,h:2,shape:"round",layer:"Top"}),"Place pad");
     h.select(["held-pad"]);
     // The board's own background loads land first, so only the notification below holds the rebuild.
-    await WaffleLazy.need(["WaffleStackup","WaffleViaStack","WafflePolygonPour","WaffleRooms","WaffleRules","WafflePCBDraw","WafflePCBTextRich","WafflePCBNetLabels"]);
+    await WaffleLazy.need(["WaffleStackup","WaffleViaStack","WafflePolygonPour","WaffleRooms","WaffleRules","WafflePCBDrawUI","WafflePCBTextRich","WafflePCBNetLabels"]);
     await new Promise(resolve=>setTimeout(resolve,50));
   });
   const padWidth=page.locator('#inspector input[aria-label^="X size"]');
@@ -88,7 +88,7 @@ async function leftByPress(browser) {
       {kind:"pad",id:"b",x:15,y:5,w:2,h:2,shape:"round",layer:"Top"},
       {kind:"track",id:"t1",layer:"Top",net:"A",width:.3,points:[[4,12],[8,12]]},
       {kind:"track",id:"t2",layer:"Top",net:"A",width:.3,points:[[4,14],[8,14]]}),"Place pads");
-    await WaffleLazy.need(["WaffleNumericFields","WaffleUndoStore","WaffleStackup","WaffleViaStack","WafflePolygonPour","WaffleRooms","WaffleRules","WafflePCBDraw","WafflePCBTextRich","WafflePCBNetLabels"]);
+    await WaffleLazy.need(["WaffleNumericFields","WaffleUndoStore","WaffleStackup","WaffleViaStack","WafflePolygonPour","WaffleRooms","WaffleRules","WafflePCBDrawUI","WafflePCBTextRich","WafflePCBNetLabels"]);
     await new Promise(resolve=>setTimeout(resolve,100));
   });
   await slowCalculations(page);
@@ -269,7 +269,7 @@ async function leftByPress(browser) {
     h.edit(()=>h.doc().items.push({kind:"pad",id:"a",x:5,y:5,w:2,h:2,shape:"round",layer:"Top"},
       {kind:"pad",id:"b",x:15,y:5,w:2,h:2,shape:"round",layer:"Top"}),"Place pads");
     h.select(["a"]);
-    await WaffleLazy.need(["WaffleStackup","WaffleViaStack","WafflePolygonPour","WaffleRooms","WaffleRules","WafflePCBDraw","WafflePCBTextRich","WafflePCBNetLabels"]);
+    await WaffleLazy.need(["WaffleStackup","WaffleViaStack","WafflePolygonPour","WaffleRooms","WaffleRules","WafflePCBDrawUI","WafflePCBTextRich","WafflePCBNetLabels"]);
     await new Promise(resolve=>setTimeout(resolve,100));
   });
   const held=page.getByRole("textbox",{name:padWidth});await held.focus();await held.fill("3 mm");

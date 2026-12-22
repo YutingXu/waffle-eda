@@ -9,7 +9,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "query", "viastack", "rooms", "component-classes", "pcb-pours", "polygon-pour", "net-intent",
-  "rules", "signals", "pcb-text-rich", "pcb-text", "pcb-draw", "zip", "import-link", "source-file", "sch-import", "altium-rules", "pcb-import", "io", "altium-export", "import-rules",
+  "rules", "signals", "pcb-text-rich", "pcb-text", "pcb-draw", "zip", "import-link", "source-file", "sch-import", "altium-rules", "pcb-import", "io", "altium-rule-conversion", "altium-export", "import-rules",
   "sexpr", "kicad-export", "kicad-schematic", "import-kicad"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const A = Waffle, S = WaffleSignals, R = WaffleRules, X = WaffleAltiumExport;
 const read = (dir, name) => WaffleIO.read(name, new Uint8Array(fs.readFileSync(path.join(__dirname, "../fixtures", dir, name))));

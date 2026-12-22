@@ -61,7 +61,7 @@ globalThis.WaffleReleaseUI = (() => {
     if (!ownsProject()) return null;
     document.querySelectorAll("dialog.rel-dialog").forEach(x => { x.close(); x.waffleTeardown?.(); });
     const active = () => !torn && d.open && ownsProject();
-    const working = WaffleProjectSession.workingId(project);
+    const working = WaffleRevisionRecord.workingId(project);
     let memory = sessions.get(project);
     if (!memory || memory.working !== working) {
       memory = {working, draft: null, tab: "outputs", cache: R().createCache(400), snapshots: new WeakMap(), notes: ""};
@@ -951,7 +951,7 @@ globalThis.WaffleReleaseUI = (() => {
     // design from its folder in the same session, replacing the checked object.
     const held = host?.session && WaffleProjectSession.holdDraft(host);
     const offChange = host?.on?.("change", () => {
-      if (WaffleProjectSession.workingId(project) !== working) { d.close(); teardown(); }
+      if (WaffleRevisionRecord.workingId(project) !== working) { d.close(); teardown(); }
     });
     const offReplace = host?.on?.("replace", () => {
       if (active()) return paintActions();

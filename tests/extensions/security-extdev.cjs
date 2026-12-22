@@ -167,18 +167,20 @@ async function okDevGuards(h) {
   h.developerMode = false;
 }
 
-// The update check: with the shipped empty key nothing is fetched or trusted.
+// The update check: a build with no signing key fetches and trusts nothing, even with a release feed. The app ships a key
+// (#393), so the empty one is passed.
 async function okUpdateCheckWithEmptyKey(h) {
   const {assert} = h;
   require(ROOT + "app/shell/workbench/update-check.js");
   const U = globalThis.WaffleUpdate;
-  assert.equal(U.PUBLIC_KEY, "");
+  assert.match(U.PUBLIC_KEY, /^[0-9a-f]{64}$/, "the app ships its release key");
+  const noKey = {publicKey: "", url: "https://example.test/waffle-release.json"};
   let fetched = 0;
-  const r = await U.check({fetch: async () => { fetched++; throw Error("no network"); }});
-  assert.equal(r.status, "unavailable"); assert.equal(fetched, 0, "no request without a key");
-  const s = await U.startup({force: true, storage: {getItem: () => null, setItem() {}}, enabled: true, fetch: async () => { fetched++; return {ok: false}; }, showWhatsNew() {}});
+  const r = await U.check({...noKey, fetch: async () => { fetched++; throw Error("no network"); }});
+  assert.equal(r.status, "unavailable"); assert.match(r.reason, /no release signing key/); assert.equal(fetched, 0, "no request without a key");
+  const s = await U.startup({...noKey, force: true, storage: {getItem: () => null, setItem() {}}, enabled: true, fetch: async () => { fetched++; return {ok: false}; }, showWhatsNew() {}});
   assert.equal(fetched, 0); assert.equal(s.result.status, "unavailable");
-  const off = await U.startup({force: true, storage: {getItem: () => null, setItem() {}}, fetch: async () => { fetched++; return {ok: false}; }, showWhatsNew() {}});
+  const off = await U.startup({url: noKey.url, force: true, storage: {getItem: () => null, setItem() {}}, fetch: async () => { fetched++; return {ok: false}; }, showWhatsNew() {}});
   assert.equal(off.checked, false, "off by default"); assert.equal(fetched, 0);
   // Edge keys are refused rather than trusted.
   for (const key of ["0".repeat(64), "01" + "0".repeat(62), "ec" + "f".repeat(60) + "7f", "x".repeat(64)])

@@ -1025,17 +1025,17 @@ globalThis.WaffleDRCMarkers = (() => {
   }
 
   // A chosen short lights its copper: every object of its island that carries one of its nets
-  // (connectivity-live.js copperOf), outlined through the Filter's highlight (query.js applyIds, without
+  // (connectivity-live.js copperOf), outlined through the Filter's highlight (query-view.js applyIds, without
   // selecting, zooming or dimming), pads of a part as their pads. Choosing another finding, or none,
   // takes the light away again unless the Filter was applied since. While the last connectivity pass is
   // not of the board as it is, it asks again after a moment.
   // The light follows edits: after each, once the connectivity pass has the edit, only the objects it
-  // changed are lit or put out (query.js amendIds), while the island's copper stands; when the island
+  // changed are lit or put out (query-view.js amendIds), while the island's copper stands; when the island
   // itself changed, its copper is read again. A short whose objects no longer touch lights nothing.
   let lit = null;
   const following = new WeakSet();
   function lightShort(host, v) {
-    const Q = globalThis.WaffleQuery, doc = host?.doc?.();
+    const Q = globalThis.WaffleQueryView, doc = host?.doc?.();
     if (lit && (lit.v !== v || lit.doc !== doc)) {
       clearTimeout(lit.timer);
       if (lit.applied && Q?.owner?.() === lit) Q.clear(true);
@@ -1051,11 +1051,11 @@ globalThis.WaffleDRCMarkers = (() => {
     const padded = e => e.at && e.box.every(Number.isFinite);
     const go = mine.go = () => {
       if (lit !== mine || host.doc() !== doc) return;
-      const live = globalThis.WaffleConnectivityLive, Q = globalThis.WaffleQuery, U = globalThis.WaffleUndoStore;
+      const live = globalThis.WaffleConnectivityLive, Q = globalThis.WaffleQueryView, U = globalThis.WaffleUndoStore;
       const copper = live?.copperOf?.(doc, host.defs(), U, v, mine.copper || undefined);
       if (!copper || !Q) {
         if (++mine.tries > 40) return;
-        if (!Q && globalThis.WaffleLazy?.modules?.().includes("WaffleQuery")) globalThis.WaffleLazy.need("WaffleQuery").then(go, () => {});
+        if (!Q && globalThis.WaffleLazy?.modules?.().includes("WaffleQueryView")) globalThis.WaffleLazy.need("WaffleQueryView").then(go, () => {});
         else mine.timer = setTimeout(go, Math.min(250, 16 << mine.tries));
         return;
       }

@@ -277,7 +277,7 @@ console.log("PASS KiCad source identities, hierarchical links, project rules, re
 
 // One completed document is attributed once. Board and project exports of one polyline
 // agree, rules stay out of those counts, and the Altium sibling keeps its STEP sidecar.
-for (const name of ["parts","hierarchy","stackup","net-intent","signals","altium-rules","query","component-classes","pcb-appearance","pcb-text-rich","pcb-text","pcb-draw","designator-place","zip","schematic-output","kicad-export","kicad-schematic","altium-export","translator-provenance","translator-exports"])
+for (const name of ["parts","hierarchy","stackup","net-intent","signals","altium-rules","query","component-classes","pcb-appearance","pcb-text-rich","pcb-text","pcb-draw","designator-place","zip","schematic-output","kicad-export","kicad-schematic","altium-rule-conversion","altium-export","translator-provenance","translator-exports"])
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 {
   const model = Waffle.project("Board"), doc = model.documents.find(d => d.kind === "pcb");

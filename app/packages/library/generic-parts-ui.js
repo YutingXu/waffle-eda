@@ -119,7 +119,7 @@ globalThis.WaffleGenericPartsUI = (() => {
   // The symbol on the paper face and the footprint on the CAD face, each named by an overlay label, or (heads) by a
   // section head whose actions symbolActions fills.
   function stages(box, def, {heads = false, symbolActions = []} = {}) {
-    const ui = L().ui, sym = el("canvas"), foot = el("canvas");
+    const ui = globalThis.WaffleLibraryPanelUI.ui, sym = el("canvas"), foot = el("canvas");
     sym.setAttribute("aria-label", "Symbol preview"); foot.setAttribute("aria-label", "Footprint preview");
     const well = (title, canvas, actions) => {
       const w = K().el("div", "ui-cad-well gp-well");

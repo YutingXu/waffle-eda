@@ -14,7 +14,7 @@ require("../../app/shared/encoding-crypto/vendor/zipjs-deflate.js");
 for (const name of [
   "model", "parts", "sch-objects", "sch-curves", "hierarchy", "board-shape", "board-shape-sources",
   "stackup", "query", "viastack", "rooms", "component-classes", "pcb-pours", "polygon-pour",
-  "net-intent", "signals", "rules", "project-rules", "import-rules", "pcb-text-rich", "pcb-text",
+  "net-intent", "signals", "rules", "project-rules", "altium-rule-conversion", "import-rules", "pcb-text-rich", "pcb-text",
   "pcb-draw", "pcb-appearance", "zip", "sha256", "base64", "library-pairing", "library-store",
   "import-link", "source-file", "sch-import", "altium-rules", "pcb-import", "library-import-altium",
   "sexpr", "io", "altium-library-export", "sch-appearance", "altium-export",

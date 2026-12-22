@@ -382,7 +382,7 @@ try{
         showSurface:()=>{}
       };
       try{
-        globalThis.WaffleLibrary={...L,ui:stubUI};
+        globalThis.WaffleLibraryPanelUI={ui:stubUI};
         globalThis.WaffleNavCommon={shortcutParts:t=>t};
         globalThis.WaffleCamera={stopWheel(){}};
         globalThis.Option=function(text,value){this.text=text;this.value=String(value);};
@@ -402,7 +402,7 @@ try{
         fn(ed,paletteApi);
         def.symbol=ed.build().symbol;
       }finally{
-        globalThis.WaffleLibrary=L;
+        delete globalThis.WaffleLibraryPanelUI;
         if(prevNav===undefined)delete globalThis.WaffleNavCommon;else globalThis.WaffleNavCommon=prevNav;
         if(prevOption===undefined)delete globalThis.Option;else globalThis.Option=prevOption;
         if(prevCam===undefined)delete globalThis.WaffleCamera;else globalThis.WaffleCamera=prevCam;

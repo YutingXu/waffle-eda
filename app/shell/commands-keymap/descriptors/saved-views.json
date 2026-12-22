@@ -148,7 +148,7 @@
       "kind": "output",
       "outputKind": "saved-views",
       "modules": {
-        "editor": ["WafflePrint", "WaffleDrawing", "WafflePanel", "WaffleCanvasInput", "WaffleLinkRecord", "WaffleQuery"],
+        "editor": ["WafflePrint", "WaffleDrawingUI", "WafflePanel", "WaffleCanvasInput", "WaffleLinkRecord", "WaffleQuery"],
         "mcp": ["print", "drawing", "panel", "canvas-input", "link-record", "query", "butter-query-service"]
       },
       "properties": {

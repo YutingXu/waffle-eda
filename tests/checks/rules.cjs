@@ -3,6 +3,7 @@ const assert=require("node:assert/strict");
 require("../../app/kernel/model/model.js");
 require("../../app/kernel/records/design-query-record.js");
 require("../../app/packages/drc/rules.js");
+require("../../app/packages/drc/altium-rule-conversion.js");
 const R=WaffleRules, rules=R.defaults(), defs=new Map();
 const scope=WaffleDesignQueryRecord.selector;
 const track=(id,net,points,width=.2,layer="Top")=>({kind:"track",id,net,points,width,layer});
@@ -123,14 +124,14 @@ assert.equal(R.expansion(maskBoard,"solder",{kind:"pad",net:"GND",maskExpansion:
 assert.equal(R.expansion({},"solder",{kind:"pad"},{project:{rules:maskBoard.rules},parent:{pinNets:{}}}),.1016);
 assert.throws(()=>R.expansion({},"silk",{}));
 // Altium source records convert to rule records.
-const width=R.fromAltium("RULEKIND=Width|NAME=Power|ENABLED=TRUE|SCOPE1EXPRESSION=InNetClass('Power')|SCOPE2EXPRESSION=All|MINLIMIT=10mil|MAXLIMIT=40mil|PREFEREDWIDTH=20mil|PRIORITY=2");
+const width=WaffleAltiumRuleConversion.fromAltium("RULEKIND=Width|NAME=Power|ENABLED=TRUE|SCOPE1EXPRESSION=InNetClass('Power')|SCOPE2EXPRESSION=All|MINLIMIT=10mil|MAXLIMIT=40mil|PREFEREDWIDTH=20mil|PRIORITY=2");
 assert.deepEqual([width.rule.type,width.rule.scope,width.rule.min,width.rule.preferred,width.rule.max,width.priority],["width",scope("netclass","Power"),.254,.508,1.016,2]);
-const gapRule=R.fromAltium("RULEKIND=Clearance|NAME=HV|ENABLED=FALSE|NETSCOPE=DifferentNets|SCOPE1EXPRESSION=InNet('HV')|SCOPE2EXPRESSION=OnLayer('Bottom Layer')|GAP=1mm").rule;
+const gapRule=WaffleAltiumRuleConversion.fromAltium("RULEKIND=Clearance|NAME=HV|ENABLED=FALSE|NETSCOPE=DifferentNets|SCOPE1EXPRESSION=InNet('HV')|SCOPE2EXPRESSION=OnLayer('Bottom Layer')|GAP=1mm").rule;
 assert.deepEqual([gapRule.enabled,gapRule.scope2,gapRule.gap],[false,scope("layer","Bottom"),1]);
-assert.equal(R.fromAltium("RULEKIND=SolderMaskExpansion|NAME=M|ENABLED=TRUE|SCOPE1EXPRESSION=All|EXPANSION=-2mil").rule.expansion,-.0508);
-assert.equal(R.fromAltium("RULEKIND=Width|NAME=Q|ENABLED=TRUE|SCOPE1EXPRESSION=IsPad and InNet('A')|MINLIMIT=10mil").rule.scope.source,
+assert.equal(WaffleAltiumRuleConversion.fromAltium("RULEKIND=SolderMaskExpansion|NAME=M|ENABLED=TRUE|SCOPE1EXPRESSION=All|EXPANSION=-2mil").rule.expansion,-.0508);
+assert.equal(WaffleAltiumRuleConversion.fromAltium("RULEKIND=Width|NAME=Q|ENABLED=TRUE|SCOPE1EXPRESSION=IsPad and InNet('A')|MINLIMIT=10mil").rule.scope.source,
   'object where (kind = "pad" and net.name = "A")');
-assert.match(R.fromAltium("RULEKIND=Testpoint|NAME=T|ENABLED=TRUE|SCOPE1EXPRESSION=All").reason,/no Testpoint/);
+assert.match(WaffleAltiumRuleConversion.fromAltium("RULEKIND=Testpoint|NAME=T|ENABLED=TRUE|SCOPE1EXPRESSION=All").reason,/no Testpoint/);
 assert.equal(R.describe(v2.list[0],"mil"),"Clearance Constraint (Minimum clearance=7.874mil) (All),(All)");
 console.log("PASS rule format, limits, net precedence, routing intersections, precise gaps, layer span, via drill, grouped segments and rotated pads");
 console.log("PASS version 2 rule records, migration, scopes, priorities, net classes, differential pairs, query API, units, mask expansion and Altium conversion");

@@ -60,7 +60,7 @@ async function run() {
   console.log("PASS Library panel: a folder library beside the project, search, a row read on selection and added with its provenance");
 
   // Import library files…: the pairing review; only ticked components join the project, as drafts.
-  const ctx = WaffleLibrary.mountPanel().ctx;
+  const ctx = WaffleLibraryPanelUI.mountPanel().ctx;
   const files = ["Lab_Amp.kicad_sym", "Lab_Package.pretty/SOT-223_Test.kicad_mod", "Lab_Package.pretty/R_0603_Test.kicad_mod"].map(p => ({name: p.split("/").pop(), path: p, bytes: new TextEncoder().encode(text(p))}));
   const dialog = await UI.importFiles(ctx, {files});
   assert.ok(dialog.open);

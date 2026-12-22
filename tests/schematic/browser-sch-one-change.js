@@ -236,6 +236,6 @@ module.exports = async function oneChange(browser) {
   } finally {await page.close();}
 };
 if (require.main === module) (async () => {
-  const browser = await require("playwright-core").chromium.launch({channel:"chrome"});
+  const browser = await require("../support/playwright.cjs").chromium.launch({channel:"chrome"});
   try {await module.exports(browser);} finally {await browser.close();}
 })().catch(error => {console.error(error.message); process.exitCode = 1;});

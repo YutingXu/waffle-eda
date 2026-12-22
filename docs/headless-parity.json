@@ -44,7 +44,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/drawings/drawing.js registerAction"
+    "packages/drawings/drawing-ui.js registerAction"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -386,7 +386,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/pcb-placement/autoplace.js registerAction",
+    "packages/pcb-placement/autoplace-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -1540,7 +1540,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/review/review-comments.js registerAction",
+    "packages/review/review-comments-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -1559,7 +1559,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/review/review-comments.js registerAction",
+    "packages/review/review-comments-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -1601,7 +1601,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/review/review-comments.js registerAction",
+    "packages/review/review-comments-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -1623,7 +1623,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Comment pins are an editor overlay; list_comments returns their locations.",
    "sources": [
     "index.html",
-    "packages/review/review-comments.js registerAction",
+    "packages/review/review-comments-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -1698,8 +1698,8 @@
     "design"
    ],
    "sources": [
-    "packages/pcb-editing/component-classes.js menuItem",
-    "packages/pcb-editing/component-classes.js registerAction",
+    "packages/pcb-editing/component-classes-ui.js menuItem",
+    "packages/pcb-editing/component-classes-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
@@ -2462,7 +2462,7 @@
     "place"
    ],
    "sources": [
-    "packages/drawings/drawing.js menuItem"
+    "packages/drawings/drawing-ui.js menuItem"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2479,7 +2479,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/drawings/drawing.js menuItem"
+    "packages/drawings/drawing-ui.js menuItem"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2494,7 +2494,7 @@
     "place"
    ],
    "sources": [
-    "packages/drawings/drawing.js menuItem"
+    "packages/drawings/drawing-ui.js menuItem"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2512,7 +2512,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/drawings/drawing.js menuItem"
+    "packages/drawings/drawing-ui.js menuItem"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2527,7 +2527,7 @@
     "place"
    ],
    "sources": [
-    "packages/drawings/drawing.js menuItem"
+    "packages/drawings/drawing-ui.js menuItem"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2542,7 +2542,7 @@
     "place"
    ],
    "sources": [
-    "packages/drawings/drawing.js menuItem"
+    "packages/drawings/drawing-ui.js menuItem"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2557,8 +2557,8 @@
     "file"
    ],
    "sources": [
-    "packages/drawings/drawing.js menuItem",
-    "packages/drawings/drawing.js registerAction"
+    "packages/drawings/drawing-ui.js menuItem",
+    "packages/drawings/drawing-ui.js registerAction"
    ],
    "status": "tool",
    "target": "export_drawing"
@@ -2575,7 +2575,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/drawings/drawing.js menuItem"
+    "packages/drawings/drawing-ui.js menuItem"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2601,7 +2601,7 @@
     "place"
    ],
    "sources": [
-    "packages/drawings/drawing.js menuItem"
+    "packages/drawings/drawing-ui.js menuItem"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2616,8 +2616,8 @@
     "place"
    ],
    "sources": [
-    "packages/drawings/drawing.js menuItem",
-    "packages/drawings/drawing.js registerAction"
+    "packages/drawings/drawing-ui.js menuItem",
+    "packages/drawings/drawing-ui.js registerAction"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2635,8 +2635,8 @@
    ],
    "sources": [
     "index.html",
-    "packages/drawings/drawing.js menuItem",
-    "packages/drawings/drawing.js registerAction"
+    "packages/drawings/drawing-ui.js menuItem",
+    "packages/drawings/drawing-ui.js registerAction"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2651,8 +2651,8 @@
     "place"
    ],
    "sources": [
-    "packages/drawings/drawing.js menuItem",
-    "packages/drawings/drawing.js registerAction"
+    "packages/drawings/drawing-ui.js menuItem",
+    "packages/drawings/drawing-ui.js registerAction"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2669,7 +2669,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/drawings/drawing.js menuItem"
+    "packages/drawings/drawing-ui.js menuItem"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2684,8 +2684,8 @@
     "place"
    ],
    "sources": [
-    "packages/drawings/drawing.js menuItem",
-    "packages/drawings/drawing.js registerAction"
+    "packages/drawings/drawing-ui.js menuItem",
+    "packages/drawings/drawing-ui.js registerAction"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2703,8 +2703,8 @@
    ],
    "sources": [
     "index.html",
-    "packages/drawings/drawing.js menuItem",
-    "packages/drawings/drawing.js registerAction"
+    "packages/drawings/drawing-ui.js menuItem",
+    "packages/drawings/drawing-ui.js registerAction"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -5399,7 +5399,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/library/library-panel.js registerAction",
+    "packages/library/library-panel-ui.js registerAction",
     "packages/library/library-workspace.js registerAction",
     "lazy.js"
    ],
@@ -5507,7 +5507,7 @@
     "design"
    ],
    "sources": [
-    "packages/schematic-authoring/multichannel.js menuItem",
+    "packages/schematic-authoring/multichannel-ui.js menuItem",
     "lazy.js"
    ],
    "status": "tool",
@@ -5809,7 +5809,7 @@
     "project"
    ],
    "sources": [
-    "packages/schematic-authoring/multichannel.js menuItem",
+    "packages/schematic-authoring/multichannel-ui.js menuItem",
     "lazy.js"
    ],
    "status": "tool",
@@ -6600,7 +6600,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/pcb-placement/support-placement.js registerAction"
+    "packages/pcb-placement/support-placement-ui.js registerAction"
    ],
    "status": "tool",
    "target": "place_support_components"
@@ -6616,7 +6616,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/pcb-placement/support-placement.js registerAction"
+    "packages/pcb-placement/support-placement-ui.js registerAction"
    ],
    "status": "tool",
    "target": "place_support_components"
@@ -6632,7 +6632,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/pcb-placement/support-placement.js registerAction"
+    "packages/pcb-placement/support-placement-ui.js registerAction"
    ],
    "status": "tool",
    "target": "place_support_components"
@@ -6666,7 +6666,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/pcb-placement/autoplace.js registerAction",
+    "packages/pcb-placement/autoplace-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -6778,7 +6778,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/pcb-pours/pour-manager.js registerAction",
+    "packages/pcb-pours/pour-manager-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -6891,7 +6891,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). A filter mask is editor view state; query returns the matches.",
    "sources": [
     "packages/onboarding-compat/altium-keys.js button",
-    "packages/query/query.js registerAction",
+    "packages/query/query-view.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -6910,7 +6910,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/query/query.js registerAction",
+    "packages/query/query-view.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
@@ -7349,7 +7349,7 @@
     "design"
    ],
    "sources": [
-    "packages/schematic-authoring/multichannel.js menuItem",
+    "packages/schematic-authoring/multichannel-ui.js menuItem",
     "lazy.js"
    ],
    "status": "tool",
@@ -9637,7 +9637,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/editor-tools/signals-panel.js registerAction",
+    "packages/editor-tools/signals-panel-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -10921,8 +10921,8 @@
     "project"
    ],
    "sources": [
-    "packages/editor-tools/variants.js menuItem",
-    "packages/editor-tools/variants.js registerAction"
+    "packages/editor-tools/variants-ui.js menuItem",
+    "packages/editor-tools/variants-ui.js registerAction"
    ],
    "status": "command",
    "target": "set_variant"

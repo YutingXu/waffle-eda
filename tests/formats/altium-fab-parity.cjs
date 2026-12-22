@@ -27,7 +27,7 @@ if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 // The modules the editor has loaded when File › Fabrication Outputs runs on an imported board.
 for (const f of ["model", "parts", "spatial", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "impedance", "pcb-pours", "pcb-appearance", "zip", "vectorize",
   "pcb-text-rich", "pcb-text", "rigid-flex", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals", "query", "rules", "viastack", "polygon-pour", "import-link", "source-file", "sch-import", "pcb-import",
-  "io", "connectivity", "bom", "import-rules", "fab-outputs"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
+  "io", "connectivity", "bom", "altium-rule-conversion", "import-rules", "fab-outputs"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const C = require("./gerber-compare.cjs");
 const A = Waffle, F = WaffleFabOutputs, PCB = WafflePCBAppearance;
 const FIX = path.join(__dirname, "../fixtures/altium/pidp11-io-expander"), REF = path.join(FIX, "altium-outputs-reva");

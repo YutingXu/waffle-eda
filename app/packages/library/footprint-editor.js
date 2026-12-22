@@ -155,11 +155,10 @@ globalThis.WaffleFootprintEditor = (() => {
     const save = {label: "Save", role: "primary", default: false, run: () => { onSave(); return false; }};
     let dlg, title, mount;
     if (asTab) {
-      dlg = ui.editorSurface(editor, className, {tabId, icon, hostTab: true});
+      dlg = ui.editorSurface(editor, className, {tabId, icon});
       title = dlg.heading.querySelector("h2");
-      // The tab is the title (the Library reads the name from the detached head). Without the document views the
-      // Library opens the editor as its own dialog instead, which keeps its head: the title and the × that asks.
-      if (dlg._isTab) dlg.heading.remove();
+      // The tab is the title (the Library reads the name from the detached head).
+      dlg.heading.remove();
       const K = globalThis.WaffleUIKit, footer = el("footer", null, "ui-split-foot"), start = el("div", null, "ui-split-foot-start"), end = el("div", null, "ui-split-foot-end");
       place.button = K.button(place.label, {run: place.run}); save.button = K.button(save.label, {variant: "primary", run: save.run});
       start.append(keys); end.append(place.button, save.button); footer.append(start, end);
@@ -1390,7 +1389,7 @@ globalThis.WaffleFootprintEditor = (() => {
   }
 
   function open(ctx = {}) {
-    const L = WaffleLibrary, ui = L.ui, el = ui.el;
+    const L = WaffleLibrary, ui = WaffleLibraryPanelUI.ui, el = ui.el;
     const draft = draftFrom(ctx.def, ctx.library);
     const tabId = "footprint-editor:" + draft.id, openTab = ui.showOpenTab(tabId, !!ctx.asTab);
     if (openTab) return openTab;
@@ -1422,7 +1421,7 @@ globalThis.WaffleFootprintEditor = (() => {
     const clearSelection = () => { selection = {pads: new Set(), shapes: new Set()}; hover = null; };
     const restore = state => { const d = thaw(state); for (const k of Object.keys(draft)) delete draft[k]; Object.assign(draft, d); clearSelection(); refresh(); };
     const hist = createHistory({snapshot, restore, refresh, dlg, name: () => fp().name || draft.name, save: () => save(false),
-      reveal: ctx.asTab ? () => globalThis.WaffleDocViews?.show(tabId) : null});
+      reveal: ctx.asTab ? () => globalThis.WaffleDocViews.show(tabId) : null});
     const change = (fn, keepSelection = true) => hist.change(fn, keepSelection ? null : clearSelection);
     const {undo, redo, doUndo, tryClose} = hist;
     const selectedPads = () => [...selection.pads].map(i => fp().pads[i]).filter(Boolean);

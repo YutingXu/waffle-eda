@@ -666,7 +666,7 @@ async function viewportGeometry(scope) {
   });
 }
 
-// A library editor's Insert at pointer launcher (touch only, library-panel.js) sits on its canvas's bottom-end
+// A library editor's Insert at pointer launcher (touch only, library-panel-ui.js) sits on its canvas's bottom-end
 // corner, 12 px in, and covers none of the editor's controls: it once covered the footer's last button.
 async function assertLauncher(target) {
   const placed = await target.evaluate(surface => {

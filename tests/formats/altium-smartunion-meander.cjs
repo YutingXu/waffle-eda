@@ -5,7 +5,7 @@ const crypto = require("node:crypto");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const m of [
   "model", "parts", "altium-ids", "altium-rules", "source-file", "pcb-pours", "pcb-import",
-  "pcb-patch", "source-copy", "io", "pcb-edit", "net-intent", "signals", "length-tuning"
+  "pcb-patch", "source-copy", "io", "pcb-edit", "net-intent", "signals", "length-tuning", "length-tuning-ui"
 ]) {
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 }
@@ -389,7 +389,7 @@ try {
     let editCalls = 0;
     let infoMsg = "";
     const panel = {append() {}};
-    L.inspector(panel, {
+    WaffleLengthUI.inspector(panel, {
       doc: obsDoc, defs, project: {},
       meanderId: mSingle.id,
       units: "mil",
@@ -411,7 +411,7 @@ try {
     let selectedArg = null;
     const inspDoc = JSON.parse(JSON.stringify(doc));
     const panel = {append() {}};
-    L.inspector(panel, {
+    WaffleLengthUI.inspector(panel, {
       doc: inspDoc, defs, project: {},
       meanderId: mSingle.id,
       units: "mm",

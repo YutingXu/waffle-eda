@@ -438,7 +438,7 @@ async function schProbe(options) {
   (checks.heapMB ??= []).push(['before compile (ERC)', heap()]);
   // ---------------------------------------------------------------- compile (ERC), annotate, cross-probe, search
   if (want("compile")) {
-    await WaffleLazy.need("WaffleERC").catch(() => {});
+    await WaffleLazy.need("WaffleERCUI").catch(() => {});
     const t = performance.now();
     const r = WaffleERC.run(H().project());
     metrics.compileErc = +(performance.now() - t).toFixed(1);

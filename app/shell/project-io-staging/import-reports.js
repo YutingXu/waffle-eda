@@ -440,7 +440,7 @@ globalThis.WaffleImportReports = (() => {
   }
   function details(project, doc, entry, tab) {
     const out = [], boards = project.documents.filter(b => b.kind === "pcb").map(b => sourceDocument(b)).filter(b => b.sourceRules?.length);
-    for (const b of boards) out.push(ruleSection(b, globalThis.WaffleRules));
+    for (const b of boards) out.push(ruleSection(b, globalThis.WaffleAltiumRuleConversion));
     const source = doc?.kind === "schematic" && sourceDocument(doc), appearance = globalThis.WaffleSchAppearance;
     if (source && appearance?.eligible(doc, {source, includeRestored:!!tab})) {
       const documentId = doc.id, origin = {source:{sourceName:source.sourceName, sourceSha256:source.sourceSha256}};
@@ -478,7 +478,7 @@ globalThis.WaffleImportReports = (() => {
     section.append(text("summary",board.name+" · "+board.sourceRules.length+" Altium design rules"));
     const populate=()=>{
       if(!section.open||section.childElementCount>1)return;
-      if(!rules){WaffleLazy.need("WaffleRules").then(r=>{rules=r;populate();});return;}
+      if(!rules){WaffleLazy.need("WaffleAltiumRuleConversion").then(r=>{rules=r;populate();});return;}
       const rows=rules.sourceReport(board.sourceRules,board),limited=rows.filter(r=>r.status!=="supported");
       const partial=limited.filter(r=>r.status==="partial").length;
       section.append(text("p",(rows.length-limited.length)+" supported · "+partial+" partially supported · "+(limited.length-partial)+" source only"));

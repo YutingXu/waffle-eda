@@ -146,8 +146,8 @@ const SAFE = {
   "packages/collab-ui/collab-presence.js|WaffleCollabPair": "registered by this file at load",
   // modules() first awaits WaffleOutputJobs, whose output-jobs.js registers WaffleReleaseUI.
   "packages/history-diff-merge/revisions-ui.js|WaffleReleaseUI": "registered by output-jobs.js, awaited first",
-  // The palette's Library tab action first awaits WaffleLibrary, whose library-panel.js registers WaffleLibraryView.
-  "shell/palette-search/palette.js|WaffleLibraryView": "registered by library-panel.js, awaited first",
+  // The palette's Library tab action first awaits WaffleLibrary, whose library-panel-ui.js registers WaffleLibraryView.
+  "shell/palette-search/palette.js|WaffleLibraryView": "registered by library-panel-ui.js, awaited first",
   // "Move to New Window" is listed only once WaffleProjectWindowClient exists, and its file registers WaffleWindowsUI.
   "shell/workbench/context-menu.js|WaffleWindowsUI": "registered by project-window-client.js, which the menu requires",
   // prefs.js registers WaffleVSCode; index.html requests WafflePrefs at DOMContentLoaded, before the
@@ -160,7 +160,7 @@ const SAFE = {
   "shell/project-io-staging/links-desktop.js|WaffleIntelUI": "registered by editor-command-host.js, which runs before this file",
   // Rules Editor's "Inspect in Query" runs only with Query on, and first awaits WaffleButterEditor, whose
   // editor-command-host.js registers WaffleIntelUI for each Butter feature that is on.
-  "packages/query/query.js|WaffleIntelUI": "registered by editor-command-host.js, awaited first",
+  "packages/query/query-view.js|WaffleIntelUI": "registered by editor-command-host.js, awaited first",
 };
 
 // Whether a call's name loads. x is the caller's place on the page, for a page script. A page

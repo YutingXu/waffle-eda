@@ -417,12 +417,12 @@ globalThis.WaffleAltiumExport = (() => {
   // Designer 26 reads DXPRule as the authoritative constraints. Its own ASCII
   // writer also emits a Protel legacy Rule that can disable a complex query.
   function writeBoardRules(doc, project, set, encode, write, skipped, report, observer, scopeProblems, layerField) {
-    const R = globalThis.WaffleRules, sources = doc.sourceRules || [], current = (set?.list || []).map(r => observer?.precision?.rule(doc,r) || r);
+    const R = globalThis.WaffleRules, conversion = globalThis.WaffleAltiumRuleConversion, sources = doc.sourceRules || [], current = (set?.list || []).map(r => observer?.precision?.rule(doc,r) || r);
     const renamed = fields => new Map([...fields].flatMap(([k, v]) => { const key = layerField(k); return key ? [[key, v]] : []; }));
     const records = sources.map(line => renamed(sourceRuleFields(line)));
     const legacyRows = new Set(records.filter((fields,i)=>fields.has("SCOPE1COUNT") || /(?:^|\|)RECORD=Rule(?:\||$)/i.test(sources[i])));
     const writeSource = fields => write(fields,!fields.has("SCOPE1EXPRESSION") && legacyRows.has(fields));
-    if (records.length && (!set || !R?.replaceWithSource || !globalThis.WaffleAltiumRules ||
+    if (records.length && (!set || !conversion || !globalThis.WaffleAltiumRules ||
           project.rules?.list && !globalThis.WaffleProjectRules?.originRecords)) {
       for (const [i,fields] of records.entries()) {
         writeSource(fields);
@@ -441,10 +441,10 @@ globalThis.WaffleAltiumExport = (() => {
     const signature = ({id, ...fields}) => JSON.stringify(fields, (_, value) =>
       value && typeof value === "object" && !Array.isArray(value)
         ? Object.fromEntries(Object.keys(value).sort().map(key => [key,value[key]])) : value);
-    if (records.length && R?.replaceWithSource && globalThis.WaffleAltiumRules) {
+    if (records.length && conversion && globalThis.WaffleAltiumRules) {
       const defaults = R.migrate(null);
       for (const rule of defaults.list) {stock.set(rule.id, rule); stockByTypeAndName.set(slot(rule), rule);}
-      const baseline = R.replaceWithSource(defaults, sources, doc);
+      const baseline = conversion.replaceWithSource(defaults, sources, doc);
       for (const rule of baseline.set.list) {
         const n = baseline.origins.get(rule.id);
         if (n) {
@@ -1410,7 +1410,7 @@ globalThis.WaffleAltiumExport = (() => {
     // A retained rule record's per-layer fields (MIDLAYER2_MINWIDTH, MID LAYER 2_V5) count mid layers as its source
     // board did, and this board is written in stack order (idOf): each field moves to the number its layer is written
     // as. A field for a layer the board does not have keeps its number while no written layer takes that number.
-    const sourceLayer = R?.sourceLayerOf(doc), writtenMids = new Set(chain.map(copperLayerOf).filter(l => /^MID\d+$/.test(l || "")).map(l => +l.slice(3)));
+    const sourceLayer = globalThis.WaffleAltiumRuleConversion?.sourceLayerOf(doc), writtenMids = new Set(chain.map(copperLayerOf).filter(l => /^MID\d+$/.test(l || "")).map(l => +l.slice(3)));
     const ruleLayerField = key => {
       const m = /^(MIDLAYER|MID LAYER )(\d+)(_.+)$/.exec(key);
       if (!m || !sourceLayer) return key;

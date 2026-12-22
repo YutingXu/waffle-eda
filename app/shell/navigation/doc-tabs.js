@@ -88,7 +88,7 @@ globalThis.WaffleDocTabs = (() => {
     // (the journal records the open project; one it does not record yet starts with this state)
     const r = J.root?.();
     const mark = (allowImport || r == null || r === p) ? J.savedMark(p) : null;
-    base = mark ? {mark, workingId: WaffleProjectSession.workingId(p)} : null; baseFor = base ? p : null;
+    base = mark ? {mark, draft: WaffleRevisionRecord.draftState(p)} : null; baseFor = base ? p : null;
     if (base) bases.set(p, base);
   }
   function captureImport(h = host) {
@@ -198,7 +198,7 @@ globalThis.WaffleDocTabs = (() => {
       }
       return kept;
     }
-    if (base && baseFor === host.project() && base.workingId !== WaffleProjectSession.workingId(baseFor)) return refuse();
+    if (base && baseFor === host.project() && !WaffleRevisionRecord.sameDraft(base.draft, baseFor)) return refuse();
     const view = savedView(), saved = new Map(), none = [];
     for (const id of ids) { const s = host.docById(id) && view?.doc(id); if (s) saved.set(id, s); else none.push(id); }
     if (saved.size) {
