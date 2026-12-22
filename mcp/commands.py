@@ -84,7 +84,7 @@ def uses_where(args):
     return "where" in args or any(isinstance(c, dict) and "where" in c for c in args.get("changes") or ())
 BOOL = {"type": "boolean"}
 MM = lambda lo=0, hi=1000, **k: dict({"type": "number", "minimum": lo, "maximum": hi}, **k)  # noqa: E731
-LOCKED = {"type": "boolean", "description": "Also move locked objects (refused by default, as the editor asks first)."}
+LOCKED = {"type": "boolean", "description": "Also move locked objects. Without it they are refused, or left in place and listed as skipped. A locked wire between pins that move together goes with them, listed as followed."}
 SPLIT_WIRE = {"type": "boolean", "default": False, "description": "cut a wire a pin newly lands on, like dropping a part onto a wire"}  # honoured by one two-pin part
 PAGE = {"offset": {"type": "integer", "minimum": 0}, "limit": {"type": "integer", "minimum": 1, "maximum": 200}}
 # Where a part's designator and comment sit: the frame of refAt / valueAt (model.js world()).

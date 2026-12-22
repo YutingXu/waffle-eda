@@ -602,8 +602,9 @@ globalThis.WaffleFolderProject = (() => {
       });
     }
     // The import records this project opens without, told at open (folder-project-ui.js), probed in the worker.
+    // readBatch: the records together may pass a host's limit on one read.
     const probeImportRecords = ({signal} = {}) => savedJob({purpose:"import records",signal},async (reader,job) => {
-      const refs = retainedImportIndexes(), files = await reader.read(refs.map(ref => ref.path),{signal,purpose:"import records"});
+      const refs = retainedImportIndexes(), files = await reader.readBatch(refs.map(ref => ref.path),{signal,purpose:"import records"});
       return job.run("probeRecords",{records:refs.map((ref,i) => ({ref,file:files[i]}))});
     });
     const verifySavedVersion = ({purpose = "project verification",signal,localSources} = {}) => savedClosure({purpose,signal,localSources,verifyOnly:true});

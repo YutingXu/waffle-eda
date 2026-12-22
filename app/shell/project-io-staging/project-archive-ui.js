@@ -43,8 +43,11 @@ globalThis.WaffleProjectArchiveUI = (() => {
       was.push(binding);previous.set(ref.path,{bytes,binding});
     }
     // A new import can be added before the existing reports have ever been opened.
-    if(!entries && (was.length || kept.length))
+    // This marks the reports loaded, so restoreSidecars will not run: tell here what the open-time notice may have missed.
+    if(!entries && (was.length || kept.length)) {
       R.installRetained(fileSession,was.map(S.restore),kept.map(k=>S.unreadableGroup(k.lost)));
+      if(host?.fileSession)await announce(host,fileSession,kept.map(k=>k.lost));
+    }
     // Persist authorized input bytes. Repository membership is never part of a save plan.
     const prepared=await S.prepare(entries || R.retainedForSession(fileSession),{signal});
     if(host?.fileSession?.()===fileSession)for(const note of prepared.notes)host?.info?.(note);
