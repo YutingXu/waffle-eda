@@ -1311,9 +1311,9 @@ globalThis.WaffleExtensions = (() => {
     }
     e.status = "activating"; touch(e);
     const epoch = activationEpoch;
-    // All commands, timers and subscriptions in a worker share one API. An
-    // edit can arrive after the command that scheduled it has returned.
-    const current = e.manifest.permissions?.some(p => p === "write:edits" || p === "propose:edits") ? projectGuard() : null;
+    // All commands, timers and subscriptions in a worker share one API. A
+    // call can arrive after the command that scheduled it has returned.
+    const current = projectGuard();
     const canStart = () => epoch === activationEpoch && e.enabled && exts.get(id) === e && !safeMode();
     const checkEnabled = () => {
       if (!canStart()) throw Error(e.manifest.name + " was stopped before it could start.");
@@ -2230,7 +2230,7 @@ globalThis.WaffleExtensions = (() => {
     keys.append("Press ", WaffleShortcut.render("Escape", {variant:"inline-keycap"}), " three times or ",
       WaffleShortcut.render("Mod+Shift+Escape", {variant:"inline-keycap"}), " to pause all extensions.");
     let grants = null;
-    const d = WaffleShell.dialog({title: verb + " " + m.name + "?", className: "ext-consent", status: hint,
+    const d = WaffleShell.dialog({scope: "app", title: verb + " " + m.name + "?", className: "ext-consent", status: hint,
       body: [intro, r.developer && el("p", "Developer mode: loaded unpacked from a folder you chose. This load is pinned to " + r.developer.slice(0, 23) + "…; it runs in the same sandbox."),
         ...(boxes.length ? boxes.map(([, row]) => row) : [el("p", "No permissions. It cannot read or change the design.", "ui-section-note")]),
         el("p", "Extensions run in a sandbox with no access to your files, the network or the editor beyond these permissions. You can change them later in Tools › Extensions.", "ui-section-note")],
@@ -2759,7 +2759,7 @@ globalThis.WaffleExtensions = (() => {
     const output = K.codeBlock("", {wrap: true});
     output.classList.add("ext-output");
     // Enter on a tab or a row changes nothing more than it did before the builder: Close is not the Enter default.
-    const d = WaffleShell.dialog({title: "Extensions", size: "large", height: 640, labelWidth: 96, className: "ext-manager",
+    const d = WaffleShell.dialog({scope: "app", title: "Extensions", size: "large", height: 640, labelWidth: 96, className: "ext-manager",
       tabs: {items: [["installed", "Installed"], ["project", "Project"], ["output", "Output"]], value: tab, onChange: value => { tab = value; render(); }},
       toolbar: [pause, "|", quiet("Stop all", () => { stopAll(); notice("All extensions and scripts were stopped."); render(); }), quiet("Browse…", openRegistry),
         quiet("New extension…", () => devUI("scaffold")), installMenu],

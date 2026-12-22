@@ -42,7 +42,7 @@ globalThis.WaffleMultichannelUI = (() => {
     if (plan.add.length || plan.update.length || plan.rooms.length || plan.renames.length) {
       if (h.doc().id !== board.id) h.selectDocument(board.id);
       const touched = [];
-      h.edit(() => applySync(h.project(), plan, touched), undefined, () => touched);
+      A().editOrThrow(h, () => applySync(h.project(), plan, touched), undefined, () => touched);
     }
     h.info(syncSummary(plan) + (plan.issues.length ? " " + plan.issues[0] : ""));
     return plan;
@@ -107,23 +107,27 @@ globalThis.WaffleMultichannelUI = (() => {
     naming.onchange = () => {state.naming = naming.value; paint();};
     template.oninput = () => {if (/\{(ref|num|num0)\}/.test(template.value)) {state.template = template.value; paint();}};
     digits.onchange = () => {state.digits = +digits.value; paint();};
+    const report = text => {message = text; paint();};
+    // Reports what a button did, or why it could not.
+    const press = work => {try {report(work() ?? message);} catch (e) {report(e.message);}};
     const applyNaming = {label:"Apply naming", run:() => {
       if (!isCurrent()) return;
       const touched = [{fields:["multichannel"]}];
-      h.edit(() => {store(h.project(), state); renameChannels(h.project(), "*", touched);}, undefined, () => touched);
-      message = "Channel naming saved; board designators follow it."; paint();
+      press(() => {
+        A().editOrThrow(h, () => {store(h.project(), state); renameChannels(h.project(), "*", touched);}, undefined, () => touched);
+        return "Channel naming saved; board designators follow it.";
+      });
       return false;
     }};
     const syncBoard = {label:"Update board from channels", role:"primary", run:() => {
       if (!isCurrent()) return;
-      if (JSON.stringify(settings(h.project())) !== JSON.stringify({...settings(h.project()), ...state})) h.edit(() => store(h.project(), state), undefined, [{fields:["multichannel"]}]);
-      const plan = runSync();
-      if (plan) {
-        // Sync can select this project's board. Subsequent actions belong to it.
-        isCurrent = WaffleProjectSession.capture(h, {document:true});
-        message = syncSummary(plan) + (plan.issues.length ? " " + plan.issues.slice(0, 3).join(" ") : "");
-        paint();
-      }
+      press(() => {
+        if (JSON.stringify(settings(h.project())) !== JSON.stringify({...settings(h.project()), ...state})) A().editOrThrow(h, () => store(h.project(), state), undefined, [{fields:["multichannel"]}]);
+        try {
+          const plan = runSync();
+          return plan && syncSummary(plan) + (plan.issues.length ? " " + plan.issues.slice(0, 3).join(" ") : "");
+        } finally {isCurrent = WaffleProjectSession.capture(h, {document:true});} // Sync can select this project's board. Subsequent actions belong to it.
+      });
       return false;
     }};
     const board = boardOf(), actions = [applyNaming, {label:"Close", role:"dismiss"}, syncBoard];

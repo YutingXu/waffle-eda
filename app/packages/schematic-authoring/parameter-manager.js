@@ -463,7 +463,7 @@ globalThis.WaffleParameterManager = (() => {
     }
     const render = () => { syncSummary(); if (view === "edit") renderEdit(); else renderPreview(); };
 
-    dlg = WaffleShell.dialog({title: "Parameter manager", size: "large", height: 470, className: "pm-dialog", scope: "project",
+    dlg = WaffleShell.dialog({title: "Parameter manager", size: "large", height: 470, className: "pm-dialog",
       tabs: {items: [["edit", "Parameters"], ["preview", "Change preview", 0]], value: "edit", onChange: setTab},
       toolbar: [K.toolbarField("Scope", scopeSel), searchWrap, "|", addColInput, K.button("Add column", {size: "sm", run: runAddColumn}), "->",
         fillColSel, fillVal, K.button("Fill", {size: "sm", run: runFill}), revertBtn],

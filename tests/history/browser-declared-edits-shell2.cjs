@@ -25,16 +25,18 @@ async function jobSets(page) {
   });
   await dialog.getByRole("tab", {name: /Releases/}).click();
   await dialog.getByRole("radio", {name: /^Compare to /}).check();
-  // A pending removal belongs to this project even when another tab carries the same release ID.
+  // A pending removal belongs to this project even when another tab carries the same release ID: it closes there.
   await dialog.getByRole("button", {name: "Remove the B release (or A) from the history"}).click();
   const pending = page.locator("dialog[open]").filter({hasText: "Remove this release from the history"});
   await pending.waitFor();
   assert.ok(await page.evaluate(() => WaffleNavHost.openProject(JSON.parse(JSON.stringify(WaffleNavHost.project())), {dirty:false, forceNewSlot:true})));
-  await pending.getByRole("button", {name: "Remove", exact: true}).click();
-  await pending.waitFor({state:"hidden"});
+  await pending.waitFor({state:"detached"});
+  await dialog.waitFor({state:"detached"});
   assert.equal(await page.evaluate(() => WaffleNavHost.project().releases?.length), 1);
   await page.evaluate(() => WaffleNavHost.closeProjectEntry());
   assert.equal(await page.evaluate(() => WaffleNavHost.project().releases?.length), 1);
+  await act(page, "output-jobs");
+  await dialog.getByRole("radio", {name: /^Compare to /}).check();
   await step(page, "remove a release record", async () => {
     await dialog.getByRole("button", {name: "Remove the B release (or A) from the history"}).click();
     await page.locator("dialog[open]").filter({hasText: "Remove this release from the history"}).getByRole("button", {name: "Remove", exact: true}).click();

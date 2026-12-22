@@ -134,7 +134,7 @@ globalThis.WaffleRelated = (() => {
       edit(() => add(p, current, e), () => { mpn.value = mfr.value = note.value = ""; lib.value = ""; paint(); say("Added."); });
       return false;
     };
-    const d = shown = WaffleShell.dialog({title: "Related components", labelWidth: 160, scope: "project",
+    const d = shown = WaffleShell.dialog({title: "Related components", labelWidth: 160,
       body: [K.propRow("Library part", pick, {help: "Alternates can replace this part; associated hardware is fitted with it (heatsinks, sockets, screws, mating connectors)."}),
         K.section("Alternates and hardware", {quiet: true}, rows, back),
         K.section("Add a related component", {}, K.propRow("Kind", kind), K.propRow("Related library part", lib), K.propRow("Manufacturer part number", mpn),

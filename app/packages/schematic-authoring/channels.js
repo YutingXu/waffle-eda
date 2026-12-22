@@ -2643,7 +2643,7 @@ globalThis.WaffleSchChannels = (() => {
     const p = G.document.createElement("p");
     p.textContent = chLabel + " follows " + masterLabel + ". " + verb + " in every channel, or unlink " + chLabel + " and " + verb.toLowerCase() + " only here.";
     G.WaffleShell.dialog({
-      title: chLabel + " is linked to " + masterLabel, scope: "project",
+      title: chLabel + " is linked to " + masterLabel,
       body: [p],
       actions: [
         {label: "Cancel", role: "dismiss", focus: true},

@@ -664,7 +664,7 @@ globalThis.WaffleFolderProjectUI = (() => {
       }
       if (!rows.length) throw Error("The folder is awaiting recovery. Open it again when recovery completes.");
       let resolved = false;
-      dialog = globalThis.WaffleShell.dialog({title:"Resolve external changes",labelWidth:120,body:[message,...rows.map(r => r.row)],
+      dialog = globalThis.WaffleShell.dialog({scope:"app", title:"Resolve external changes",labelWidth:120,body:[message,...rows.map(r => r.row)],
         actions:[{label:"Cancel",role:"dismiss"},{label:"Apply choices",role:"primary",async run() {
           if (rows.some(r => !r.choose.value || r.choose.value === "merged" && !r.merged.value.trim())) {
             say("Choose one version for each path."); return false;

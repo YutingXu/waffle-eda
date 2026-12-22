@@ -337,7 +337,7 @@ Switch the editor to another document.
 - **Permission:** ui:panel or ui:command
 - **Parameters:**
   - `id` (string): Document id.
-- **Returns:** `true`
+- **Returns:** `true`, or `false` without doing anything when another project or draft was opened since the script or the extension started.
 
 ```js
 await api.documents.activate(boardId);
@@ -525,7 +525,7 @@ Select objects (unknown ids are ignored).
 - **Permission:** ui:panel or ui:command
 - **Parameters:**
   - `ids` (string[]): Object ids.
-- **Returns:** `true`
+- **Returns:** `true`, or `false` without doing anything when another project or draft was opened since the script or the extension started.
 
 ```js
 await api.selection.set(hits.map(p => p.id));
@@ -944,7 +944,7 @@ Run one of your own commands, or an `waffle.*` view command.
 - **Parameters:**
   - `id` (string): Your command, or one of: `waffle.fit`, `waffle.zoom-in`, `waffle.grid`, `waffle.toggle-units`, `waffle.layer-mode`, …
   - `args` (...any): Passed to the handler.
-- **Returns:** The command's result.
+- **Returns:** The command's result, or `false` without doing anything when another project or draft was opened since the script or the extension started.
 
 Editor commands that edit, open or save are refused: changes go through transactions.
 
@@ -1205,7 +1205,7 @@ Select an object and centre the view on it.
 - **Permission:** ui:panel or ui:command
 - **Parameters:**
   - `id` (string)
-- **Returns:** `true`
+- **Returns:** `true`, or `false` without doing anything when another project or draft was opened since the script or the extension started.
 
 ```js
 await api.ui.locate(track.id);
@@ -1220,7 +1220,7 @@ Replace this extension's decorations on a document: read-only labels, probes and
 - **Parameters:**
   - `doc` (string | null): Document id; `null` for the active document.
   - `items` (object[]): `[{kind: "label" | "probe" | "marker", text, at: [x, y] | anchor: {id, pin?}, offset?: [dx, dy], tone?: "info" | "success" | "warning" | "danger" | "accent" | "muted", size?: "small" | "normal", id?}]`. An anchor follows its object (a part's pin, a part's origin or another object's centre); a decoration whose object is deleted is not drawn. `[]` clears the document.
-- **Returns:** `{document, count}`
+- **Returns:** `{document, count}`, or `false` without doing anything when another project or draft was opened since the script or the extension started.
 - **Limit:** Decorations: 2,000 per document, 120 characters of text each, 512 KB per call, 32 documents, 20 calls per second.
 
 Text is drawn as plain canvas text: markup is not interpreted, and control, bidirectional-override and zero-width characters are removed. Unknown fields are refused.

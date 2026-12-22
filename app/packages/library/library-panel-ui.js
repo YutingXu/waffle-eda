@@ -588,7 +588,7 @@ globalThis.WaffleLibraryPanelUI = (() => {
       storeSources(list); render(list.length - 1); done?.();
     }).catch(e => ctx.info?.(e.message))});
     render();
-    WaffleShell.dialog({title: "Library sources", frame: "banded",
+    WaffleShell.dialog({scope: "app", title: "Library sources", frame: "banded",
       body: [K.section("Library files", {actions: [open, create]}, files),
         ui.el("p", "Each source keeps its file name or path and a copy of its components in this browser. Re-open a file to refresh it after it changes on disk. Library files never store API keys, tokens or passwords.")],
       actions: [...(globalThis.WaffleHost?.chooseLibraryFolder || globalThis.showDirectoryPicker ? [{label: "KiCad 3D model folders…", role: "utility", run: () => { folderUI(u => u.modelFolders()); return false; }}] : []),

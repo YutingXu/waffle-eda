@@ -947,20 +947,12 @@ globalThis.WaffleReleaseUI = (() => {
         onChange: id => { tab = id; paint(); if (id === "preflight" && !pre) check(); }},
       body: [], actions: [close], onClose: teardown, initialFocus: jobs});
     d.waffleTeardown = teardown;
-    // Keep selections across a temporary tab switch. First save reopens the
-    // design from its folder in the same session, replacing the checked object.
-    const held = host?.session && WaffleProjectSession.holdDraft(host);
-    const offChange = host?.on?.("change", () => {
-      if (WaffleRevisionRecord.workingId(project) !== working) { d.close(); teardown(); }
-    });
-    const offReplace = host?.on?.("replace", () => {
+    // Undo and the first save (which reopens the design from its folder) can put another object in the place of the
+    // checked one.
+    unsubscribe = host?.on?.("replace", () => {
       if (active()) return paintActions();
-      const session = held?.();
-      if (session?.project === project && session.id !== host.activeProjectId()) {
-        clearTimeout(timer); stopRun();
-      } else { d.close(); teardown(); }
+      d.close(); teardown();
     });
-    unsubscribe = () => { offChange?.(); offReplace?.(); };
     paint();
     if (tab === "preflight") check(); else refresh();
     return d;

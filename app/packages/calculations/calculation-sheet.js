@@ -12,7 +12,7 @@ globalThis.WaffleCalculationSheet = (() => {
     l.append(element("span",title),input); parent.append(l);
     return input;
   };
-  const error = text => { throw Error(text); };
+  const error = text => { throw Object.assign(Error(text), {quiet: true}); };
   const frozenTarget = () => error("The sheet or selection changed. Review the current calculation again.");
   const locks = text => error(text || "The sheet is read-only.");
   const live = new WeakMap();

@@ -644,7 +644,7 @@ globalThis.WaffleXSignals = (() => {
     preview();
     // Enter in a field changes it, never creates.
     create.default = false;
-    const dialog = dlg = WaffleShell.dialog({title: "xSignals · " + board.name, label: "xSignals", size: "large", height: 640, labelWidth: 120, className: "xs-dialog", scope: "project",
+    const dialog = dlg = WaffleShell.dialog({title: "xSignals · " + board.name, label: "xSignals", size: "large", height: 640, labelWidth: 120, className: "xs-dialog",
       body: [body], initialFocus: preset, actions: [importDelays, {label: "Cancel", role: "dismiss"}, create], onClose: () => { if (dlg === dialog) dlg = null; }});
     preview();
     return dlg;

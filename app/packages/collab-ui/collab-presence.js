@@ -391,7 +391,7 @@ globalThis.WaffleCollabPresence = (() => {
   // Every collaboration dialog is a builder dialog (docs/ui-library.md › Dialogs), captions on the 120 px column.
   // collab-dialog marks them: a field in one is no unfinished edit, and a restore check waits for no other dialog.
   // WaffleUIKit loads with this module (lazy.js).
-  const openDialog = options => G.WaffleShell.dialog({className: "collab-dialog", labelWidth: 120, ...options});
+  const openDialog = options => G.WaffleShell.dialog({className: "collab-dialog", labelWidth: 120, scope: "app", ...options});
   // A library button in a dialog's body; run is its onclick.
   const button = (label, run, variant = "secondary", size, title) => G.WaffleUI.nativeButton(label, run, null, title, {variant, size});
   const quiet = (label, run, title) => button(label, run, "quiet", "sm", title);
@@ -1305,13 +1305,14 @@ globalThis.WaffleCollabPresence = (() => {
       for (const id of ids ?? locked.keys()) if (locked.has(id)) return locked.get(id);
       return null;
     }
-    // A silent test for what a field shows as read-only; guardObjects also tells the user who holds the objects.
+    // A silent test for what a field shows as read-only; guardObjects tells the user who holds the objects, and returns it.
     function objectsBlocked(ids) { return !!lockHolder(ids); }
     function guardObjects(ids) {
       const who = lockHolder(ids);
-      if (!who) return false;
-      say(who.name + " is " + (who.act || "editing") + " — wait for them to finish before applying this change", "warning");
-      return true;
+      if (!who) return "";
+      const reason = who.name + " is " + (who.act || "editing") + " — wait for them to finish before applying this change";
+      say(reason, "warning");
+      return reason;
     }
     let commitTimer = 0;
     function onLocal() {

@@ -11,7 +11,7 @@
 //   switchDraft(ctx, ref) / deleteDraft(ctx, ref)   open or delete a parked draft
 // A live collaboration session shares the design with its one open draft, not the board revisions: every change of a
 // revision is refused in it (alone, below), except the open draft's notes.
-//   blocked(p)          called by WaffleRevisions.guard when an edit hits a released revision
+//   blocked()           called by WaffleRevisions.guard when an edit hits a released revision
 // No hover pop-ups: everything is a click, a key or a visible line of text (its dialogs opt out of cut-text tooltips).
 globalThis.WaffleRevisionsUI = (() => {
   const G = globalThis, RV = () => G.WaffleRevisions;
@@ -83,7 +83,7 @@ globalThis.WaffleRevisionsUI = (() => {
     };
     const info = m => (ctx?.info || host?.info)?.(m);
     // One undo step, allowed through the read-only gate (these are the revision operations).
-    // touched: what fn changes, for the undo journal (the project fields the operation writes).
+    // touched: what fn changes, for the undo journal (the project fields the operation writes). Null: it was refused.
     // shared: the change is one of the design, which a live session carries. A command that first asks or reads calls
     // alone() before that, so its refusal comes at once.
     const alone = () => { if (G.WaffleCollabLive?.active?.()) throw Error(T("revisions.live")); };
@@ -91,7 +91,7 @@ globalThis.WaffleRevisionsUI = (() => {
       if (!current()) return;
       if (!shared) alone();
       let out;
-      G.WaffleRevisionRecord.allow(() => { const run = () => { out = fn(live()); }; if (host?.edit) host.edit(run, label, touched); else if (typeof ctx?.edit === "function") ctx.edit(run, undefined, touched); else run(); }, live());
+      G.WaffleRevisionRecord.allow(() => { const run = () => { out = fn(live()); }; if ((host?.edit ? host.edit(run, label, touched) : typeof ctx?.edit === "function" ? ctx.edit(run, undefined, touched) : run()) === false) out = null; }, live());
       sync(true);
       return out;
     };
@@ -158,9 +158,8 @@ globalThis.WaffleRevisionsUI = (() => {
     for (const b of actions.children) delete /** @type {HTMLElement} */ (b).dataset.size; // the notice sizes its actions
     banner.replaceChildren(el("span", null, "ui-dot", {"aria-hidden": "true", "data-tone": "success"}), text, actions);
   }
-  function blocked(p) {
+  function blocked() {
     sync(true);
-    host?.info?.(RV().message(p));
     if (banner && hasDOM()) { banner.classList.remove("is-cue"); void banner.offsetWidth; banner.classList.add("is-cue"); }
   }
 
@@ -180,8 +179,8 @@ globalThis.WaffleRevisionsUI = (() => {
     const line = () => message ? K.statusLine(message, {tone: bad ? "danger" : null}) : stats || null;
     const report = (m, error) => { message = m || ""; bad = !!error; d.update({status: line()}); };
     const transition = {...ctx, info: m => { c.info(m); report(m); }};
-    const run = (fn, label, done, touched, shared) => { try { const r = c.edit(fn, label, touched, shared); report(done ? done(r) : ""); } catch (e) { report(e.message, true); } paint(); };
-    const d = G.WaffleShell.dialog({title: "Board revisions", size: "large", frame: "banded", labelWidth: 120, className: "revisions-dialog"});
+    const run = (fn, label, done, touched, shared) => { try { const r = c.edit(fn, label, touched, shared); if (r === null) throw Error(T("revisions.edit_refused")); report(done ? done(r) : ""); } catch (e) { report(e.message, true); } paint(); };
+    const d = G.WaffleShell.dialog({scope: "app", title: "Board revisions", size: "large", frame: "banded", labelWidth: 120, className: "revisions-dialog"});
     d.dataset.noCutTooltip = "";
     // Escape in the release flow goes back to the overview.
     d.addEventListener("keydown", e => {

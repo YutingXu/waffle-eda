@@ -87,7 +87,7 @@ globalThis.WaffleRecover = (() => {
     }
     const body = Array.from(d.children).slice(1);
     d.append(foot);
-    WaffleShell.adoptDialog(d, {title, body, actions:foot, initialFocus:foot.querySelector(".is-primary")});
+    WaffleShell.adoptDialog(d, {title, body, actions:foot, scope:"app", initialFocus:foot.querySelector(".is-primary")});
     document.body.append(d); d.showModal();
     return d;
   }
@@ -98,9 +98,9 @@ globalThis.WaffleRecover = (() => {
     const K = globalThis.WaffleUIKit;
     const intro = el("p", "Autosaved snapshots kept in this " + (globalThis.WaffleHost ? "app" : "browser") +
       ": the newest five of each project, then one per 10 minutes for 2 hours, one per 2 hours for 2 days and one per day for 2 weeks.");
-    const d = WaffleShell.dialog({title: "Recover", frame: "banded", className: "recover-browser", body: [intro], actions: [
+    const d = WaffleShell.dialog({scope: "app", title: "Recover", frame: "banded", className: "recover-browser", body: [intro], actions: [
       {label: "Delete all snapshots…", role: "utility", run: async () => {
-        if (WaffleShell.confirm && !await WaffleShell.confirm("Delete every recovery snapshot?", {title: "Delete snapshots", confirmLabel: "Delete all", danger: true})) return false;
+        if (WaffleShell.confirm && !await WaffleShell.confirm("Delete every recovery snapshot?", {title: "Delete snapshots", scope: "app", confirmLabel: "Delete all", danger: true})) return false;
         await A.remove((await A.list()).map(m => m.id)); await A.refreshRecent(); await render();
         return false;
       }},
@@ -310,7 +310,7 @@ globalThis.WaffleRecover = (() => {
         host?.info?.("Diagnostics report copied");
         return false;
       }}];
-    const d = WaffleShell.dialog({title: "Crash diagnostics", frame: "banded", className: "diagnostics-dialog", labelWidth: 120, actions, body: [
+    const d = WaffleShell.dialog({scope: "app", title: "Crash diagnostics", frame: "banded", className: "diagnostics-dialog", labelWidth: 120, actions, body: [
       el("p", "Preview the report you can copy or save for a bug report. Editor error counts cover today and the previous six UTC days. Frame monitor samples animation callbacks and elapsed operation times. System CPU utilisation is not measured."),
       K.section("Summary", {actions: [clear]}, rows), json], initialFocus: () => actions[2].button});
     const text = await report();

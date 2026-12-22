@@ -278,10 +278,8 @@ async function inspector(browser) {
     const prompt = page.getByRole("dialog", {name:"Waive problem"});
     await prompt.getByRole("textbox", {name:"Note"}).fill("old");
     await page.evaluate(() => WaffleNavHost.replaceProject(Waffle.clone(WaffleNavHost.project()), {force:true, dirty:false}));
-    await prompt.getByRole("button", {name:"Waive", exact:true}).click();
-    assert.equal(await page.evaluate(() => WaffleNavHost.project().waivers?.list.length || 0), 0);
-    await prompt.getByRole("button", {name:"Cancel"}).click();
     await prompt.waitFor({state:"detached"});
+    assert.equal(await page.evaluate(() => WaffleNavHost.project().waivers?.list.length || 0), 0);
     await page.evaluate(() => window.waiveProblem());
     await prompt.getByRole("textbox", {name:"Note"}).fill("current");
     await prompt.getByRole("button", {name:"Waive", exact:true}).click();
