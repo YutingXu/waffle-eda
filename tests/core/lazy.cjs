@@ -51,6 +51,8 @@ assert.ok(importFiles.includes(schCurves) && importFiles.indexOf(schCurves) < im
 
 
 const commitGraph = "shell/ui/commit-graph.js";
+assert.deepEqual(L.files("WaffleExtensions").filter(f => /revision-store|format2\//.test(f)), [],
+  "every window pre-warms extensions: the revision store and the format-2 model wait for a proposal that needs them");
 assert.ok(!L.files("WaffleHistoryEntry").includes(commitGraph), "idle History chrome doesn't need commit graph drawing");
 const historyViewFiles = L.files("WaffleHistoryView");
 assert.ok(historyViewFiles.includes(commitGraph) &&
