@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleBase64 && typeof require === "function") require("../../shared/encoding-crypto/base64.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 // Decimal-to-native conversion uses integer arithmetic before entering the editor's mm model.
 globalThis.WaffleFormat2Units = (() => {
   const NM_PER_MM = 1000000;
@@ -75,7 +76,8 @@ globalThis.WaffleFormat2Units = (() => {
   const quantity = (value, kind) => kind === "length" ? length(value) : angle(kind === "clockwise" ? -value : value, {signed: kind === "sweep"});
 
   // The exact values of an import: each number its native integer rounds, as the editor's own double, in one block of
-  // bytes. Text: "x1:", the number of values, ":" and base64 of a stream of base-128 integers (zigzag where signed):
+  // bytes. Text: "x1:", the number of values, ":", a digest of the text that follows it (16 hex digits: fnvDjb2), ":" and
+  // base64 of a stream of base-128 integers (zigzag where signed):
   //   grid step and divisor (0 0 without one), then per item: its id, owner and kind, its values, and a 0.
   //   value: 1 and a new property, or 2 + the signed distance from the property after the last one; then the number.
   //   number on the grid: 2d, d ticks on from the last one of the same axis; near it: 2d + 1 and the signed count of
@@ -88,6 +90,7 @@ globalThis.WaffleFormat2Units = (() => {
   const EXACT_LIMIT = 64 * 1048576, KINDS = {l: "length", a: "angle", c: "clockwise", s: "sweep"};
   const letters = Object.fromEntries(Object.entries(KINDS).map(([letter, kind]) => [kind, letter]));
   const float = new DataView(new ArrayBuffer(16)), axisOf = property => property.endsWith("1") ? 1 : 0;
+  const blockDigest = text => globalThis.WaffleGeometry.fnvDjb2(text).map(lane => lane.toString(16).padStart(8, "0")).join("");
   const tickOf = (k, step, per) => k * step / (per * NM_PER_MM);
   function exactWriter(grid) {
     const step = grid?.numerator ?? 0, per = grid?.denominator ?? 0, names = new Map(), words = new Map(), encoder = new TextEncoder();
@@ -155,7 +158,7 @@ globalThis.WaffleFormat2Units = (() => {
       text() {
         if (!count) return undefined;
         put(0);
-        const block = "x1:" + count + ":" + globalThis.WaffleBase64.encode(bytes.subarray(0, size));
+        const data = globalThis.WaffleBase64.encode(bytes.subarray(0, size)), block = "x1:" + count + ":" + blockDigest(data) + ":" + data;
         size--; // the stream stays open for more values
         return block;
       },
@@ -172,7 +175,10 @@ globalThis.WaffleFormat2Units = (() => {
     const tooLarge = (limit, once = "") => Object.assign(Error("exact source values of more than " + (limit >> 20) + " MiB" + once), {code: "import-record-limit"});
     if (!(count >= 0)) throw damaged();
     if (text.length > EXACT_LIMIT) throw tooLarge(EXACT_LIMIT);
-    const bytes = globalThis.WaffleBase64.decode(text.slice(text.indexOf(":", 3) + 1)), names = [], ends = [], words = [], decoder = new TextDecoder("utf-8", {fatal: true});
+    // A damaged number would still decode, to another value, so the digest is checked before anything is read.
+    const start = text.indexOf(":", 3) + 18, data = text.slice(start);
+    if (text.slice(start - 17, start) !== blockDigest(data) + ":") throw damaged();
+    const bytes = globalThis.WaffleBase64.decode(data), names = [], ends = [], words = [], decoder = new TextDecoder("utf-8", {fatal: true});
     const last = {id: new Uint8Array(0), word: new Uint8Array(0), path: []}, items = new Map();
     let at = 0, seen = 0, expanded = 0;
     function get() {

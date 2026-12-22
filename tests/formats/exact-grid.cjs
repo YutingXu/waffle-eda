@@ -37,6 +37,10 @@ assert.equal(twice.item("b", "u").get("/width").nativeValue, 200000);
 // Damage and the reader's bounds are errors, never fewer values.
 for (const text of [block.slice(0, -8), block.replace("x1:33:", "x1:34:"), "x1:broken", "w1:1:AAAA", undefined, "x1:1:AAAA"])
   assert.throws(() => U.exactReader(text), /The exact source values are damaged/);
+// Every changed character is refused, though most still decode, to another value.
+for (let i = 0; i < block.length; i++)
+  for (const c of "A0f/") if (block[i] !== c) assert.throws(() => U.exactReader(block.slice(0, i) + c + block.slice(i + 1)), /The exact source values are damaged/);
+assert.throws(() => U.exactReader(block.replace(/^(x1:\d+:)[0-9a-f]{16}:/, "$1")), /damaged/, "a block without its digest is unreadable");
 assert.throws(() => U.exactReader("x1:1:" + "A".repeat(64 * 1048576)), {code:"import-record-limit", message:"exact source values of more than 64 MiB"});
 
 // Exporters: an imported track takes its exact values for Altium, Gerber and KiCad alike.

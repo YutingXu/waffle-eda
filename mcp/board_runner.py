@@ -58,7 +58,7 @@ MODULES = ModuleTable({
     "motion": _app("shell/workbench/editor-motion"),
     "proposal": (APP / "kernel/transactions/proposal.js", ("revision-store",), False),
     "format-2-codec": _app("kernel/format2/format-2-codec", "source-file"),
-    "format-2-units": _app("kernel/format2/format-2-units", "base64"),
+    "format-2-units": _app("kernel/format2/format-2-units", "base64", "geometry"),
     "format-2-values": _app("kernel/format2/format-2-values", "format-2-units"),
     "design-query-record": _app("kernel/records/design-query-record"),
     "link-record": _app("kernel/records/link-record", "uuid-v7"),
