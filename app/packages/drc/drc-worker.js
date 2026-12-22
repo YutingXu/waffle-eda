@@ -54,6 +54,9 @@ globalThis.WaffleDRCWorker = (() => {
     state.sent = new Map([...(named ? [[request.have, named]] : [...(state.sent || [])].slice(-2)), [mark, numbers]]);
     return {...out, mark, partial:!!known};
   }
+  // The features stay between checks for the pour checker's index and the certificate store. Neither exists after
+  // the first check of a board: its features go then, before the check of the refilled pours, which allocates most.
+  function releaseFeatures({engine, copper, features}) {if (!engine.store() && !copper?.size()) features.release();}
   // stopped(): the editor cancelled this request. Only the certificate store, which is idle work
   // with no partial state, stops early; a rule pass always completes so the mirror stays consistent.
   // changes: {ids, items, reader}. reader is the mirror's journal (live-pour-worker.js): the online
@@ -114,6 +117,7 @@ globalThis.WaffleDRCWorker = (() => {
         while (!step.done) step = steps.next();
         copper = step.value;
       }
+      releaseFeatures(state);
       return marked(state,request,{...result,complete:result.complete !== false && !copper?.pending,violations:list,pours:copper?.violations,
         ...(result.netWide !== undefined ? {netWide:result.netWide} : null),
         serials:serials(list),pourSerials:serials(copper?.violations),seeded:engine.seeded(),wantsStore:engine.wantsStore()},
@@ -129,6 +133,7 @@ globalThis.WaffleDRCWorker = (() => {
     WaffleDRCFixes.augment(result,doc,defs,options,findings);
     const local = engine.seed(doc,defs,rules,result.violations,hint.to,hint.outer,hint.library,hint.pours,project,
       {...options,seedOnline:request.seedOnline,reader:changes.reader,summary:result.rules},undefined,hint.floor);
+    releaseFeatures(state);
     const list = local.filter(v => !Object.hasOwn(WaffleDRCFixes.EXTRA,v.type)).concat(findings.filter(v => online(v.type)));
     return marked(state,request,{result,pours,list,serials:serials(list),pourSerials:serials(pours),seeded:engine.seeded(),wantsStore:engine.wantsStore()},
       [["list","serials"],["pours","pourSerials"]],false);

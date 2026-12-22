@@ -3811,6 +3811,8 @@ globalThis.WaffleRules = (() => {
       },
       // Entries of items the board no longer has (after many deletes).
       prune(doc){if(held.size<=doc.items.length+1024)return;const ids=new Set(doc.items.map(i=>i.id));for(const id of held.keys())if(!ids.has(id))held.delete(id);},
+      // Every entry, when nothing holds the features (as a new key).
+      release(){held.clear();objects=0;},
       size:()=>held.size,objects:()=>objects
     });
   }

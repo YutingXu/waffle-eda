@@ -116,3 +116,29 @@ lastPours = pours({ids: new Set([gone.id]), items: new Map([[gone.id, back]])});
 compare("re-add");
 console.log("ok - the whole-board check, the certificate store and the pour clearance session share one extraction: " + own.violations().length + " clearance and " +
   lastPours.violations.length + " pour findings equal their own extractions' over 32 edits, " + table.size() + " items");
+
+// In the worker the features go after a check that leaves nothing to hold them (a board's first: the pour
+// checker's first run keeps no index and the certificate store is not built), and stay from the next one on.
+(async () => {
+  for (const m of ["checks", "drc", "drc-online", "drc-fixes"]) require(appFile(m + ".js"));
+  let held;
+  globalThis.WaffleRules = {...R, kit: {...R.kit, featureTable: () => held = R.kit.featureTable()}};
+  require(appFile("drc-worker.js"));
+  const reader = WaffleDRCOnline.snapshots(), ran = [];
+  const run = async (operation, extra) => {
+    reader.record(doc, null, null, "");
+    const version = reader.documentVersions(doc);
+    const r = await WaffleDRCWorker.check(p, doc, defs, {operation, checkPours: true, preferences: {}, version, outer: "", ...extra}, {reader});
+    ran.push(held.size());
+    return r;
+  };
+  const first = await run("online");
+  assert.ok(first.violations.length && first.pours, "a whole check with the pours");
+  back.x += .1; if (back.points) back.points = back.points.map(q => [q[0] + .1, q[1]]);
+  await run("online");
+  await run("certificates");
+  await run("online");
+  assert.equal(ran[0], 0, "no features kept after the first check");
+  assert.ok(ran.slice(1).every(n => n === doc.items.length), "every item's kept from the second on: " + ran);
+  console.log("ok - the worker keeps the features only while the pour checker's index or the certificate store holds them");
+})().catch(error => {console.error(error); process.exitCode = 1;});
