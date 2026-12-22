@@ -4140,7 +4140,8 @@ globalThis.WafflePolygonPour=(()=>{
     if(outline.length<3)return done;
     const net=P.net,tol=P.arcApproximation,layer=P.layer;
     const connect=options.connect||(net?connectContext(doc,defs,options):null);
-    const gapFor=clearanceFor(doc,P,{...options,connect,defs,owner:polygon}), trace=options.traceClearance;
+    // areaPrevious: the clearance lives as long as the refill, and must not hold the preparation it replaces.
+    const gapFor=clearanceFor(doc,P,{...options,areaPrevious:null,connect,defs,owner:polygon}), trace=options.traceClearance;
     const clearance=trace?(...args)=>{const gap=gapFor(...args);trace(gap);return gap;}:gapFor;
     const shapes=[],input=[],anchors=[],spokes=[],uClass=new Map();
     // options.keyed (tile repour): every shape and anchor records the item it comes from
@@ -9397,7 +9398,7 @@ globalThis.WafflePolygonPour=(()=>{
       sameInputs=!readsNetLength(doc,defs,options);
       if(sameInputs)m.environment[lengthModule]=environment[lengthModule];
     }
-    if(sameInputs&&(rev!=null&&m.rev===rev||version&&H===G.WaffleNavHost&&H.defs?.()===defs))return m.report;
+    if(sameInputs&&(rev!=null&&m.rev===rev||version&&H&&H===G.WaffleNavHost&&H.defs?.()===defs))return m.report;
     // Whether the last report's stale verdict stands over the edits since (staleStands). The frame
     // asks only that ("stale": no report is made). The live refill asks for a report after every
     // edit ("live"): where the verdict stands, the board is not signed again to learn that it
