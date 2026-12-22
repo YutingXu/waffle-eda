@@ -77,8 +77,8 @@ globalThis.WaffleDRCCerts = (() => {
   const CHUNK = 4096;
   function create(doc, defs, rules, o) {const it = building(doc, defs, rules, o); for (;;) {const r = it.next(); if (r.done) return r.value;}}
   // features: a thread's feature table (WaffleRules.kit.featureTable), whose copper the store reads instead of
-  // extracting its own.
-  function* building(doc, defs, rules, {slack = .5, project = null, features = null} = {}) {
+  // extracting its own. stackKeys: the board's copper layers as the online engine keeps them (rules.js extract).
+  function* building(doc, defs, rules, {slack = .5, project = null, features = null, stackKeys = {}} = {}) {
     const X = K();
     let work = 0, t0 = performance.now();
     const pause = () => {work += performance.now() - t0;}, resume = () => {t0 = performance.now();};
@@ -234,7 +234,7 @@ globalThis.WaffleDRCCerts = (() => {
         visit(EVERY, 0, EVERY.length);
       }
     }
-    function featuresOf(item) {return features ? features.of(doc, defs, item, project).copper : X.extract({...doc, items: [item]}, defs, {project}).copper;}
+    function featuresOf(item) {return features ? features.of(doc, defs, item, project).copper : X.extract(doc, defs, {items: [item], project, stackKeys}).copper;}
     function addFeatures(id, list) {
       const obj = new Map();
       const fs = list.map((f, k) => {
@@ -254,7 +254,7 @@ globalThis.WaffleDRCCerts = (() => {
     const list = doc.items.slice();
     for (let k = 0; k < list.length; k += CHUNK) {
       const part = list.slice(k, k + CHUNK), groups = features ? null : new Map();
-      if (groups) for (const f of X.extract({...doc, items: part}, defs, {project}).copper) {let g = groups.get(f.id); if (!g) groups.set(f.id, g = []); g.push(f);}
+      if (groups) for (const f of X.extract(doc, defs, {items: part, project, stackKeys}).copper) {let g = groups.get(f.id); if (!g) groups.set(f.id, g = []); g.push(f);}
       for (const i of part) {seq.set(i.id, nextSeq++); const g = groups ? groups.get(i.id) : featuresOf(i); if (g?.length) addFeatures(i.id, g);}
       pause(); yield; resume();
     }

@@ -4,6 +4,8 @@
 // the item is the same object, as a board mirror's rows are (an edit replaces the row). Each consumer's findings
 // with the shared, frozen features equal its findings with its own extraction, after the build and after each
 // edit (moves, a net change, a delete and a re-add, a part rotation), and both consumers read one entry per item.
+// The board's copper layers, which give a stacked via or pad its lands, are the engine's one list: on a board that
+// stores no layer stack the worker's findings equal a whole check's when a layer is used by another object only.
 // Run: node tests/checks/drc-feature-table.cjs
 const assert = require("node:assert/strict");
 const {resolve} = require("node:path");
@@ -130,4 +132,49 @@ console.log("ok - the certificate store and the pour clearance session share one
   assert.equal(ran[0], 0, "no features kept after the first check");
   assert.ok(ran.slice(1).every(n => n === doc.items.length), "every item's kept from the second on: " + ran);
   console.log("ok - the worker keeps the features only while the pour checker's index or the certificate store holds them");
+
+  // A board that stores no layer stack (as an Eagle import): its copper layers are those its objects and pours use,
+  // and a stacked via or pad has a land on each, one that only another object uses included. The worker's findings
+  // with the store and the pour checker's index held equal a whole check's after an object comes close on such a
+  // layer, and after a layer is first used, by a track or by a pour.
+  const LANDS = {
+    "shaped via": {kind: "via", diameter: .6, shape: "square"},
+    "full-stack via": {kind: "via", diameter: .6, stackMode: "full", padStack: Object.fromEntries(["Top", "Inner 1", "Inner 2", "Bottom"].map(l => [l, {diameter: .6}]))},
+    "backdrilled via": {kind: "via", diameter: .6, backdrill: [{side: "bottom", toLayer: "Inner 3"}]},
+    "stacked pad": {kind: "pad", number: "1", w: .6, h: .6, shape: "round", plated: true, stackMode: "full", padStack: {Top: {w: .6, h: .6}, "Inner 1": {w: .6, h: .6}, Bottom: {w: .6, h: .6}}}
+  };
+  for (const [name, land] of Object.entries(LANDS)) {
+    const project = Waffle.project("No stack"), board = project.documents.find(d => d.kind === "pcb"), none = new Map();
+    const track = (id, layer, net, points) => ({id, kind: "track", layer, net, width: .2, points});
+    board.outline = rect(0, 0, 30, 20);
+    board.items.push({id: "v", layer: "Multi", net: "A", x: 10, y: 10, drill: .3, ...land}, {id: "g", kind: "via", layer: "Multi", net: "GND", x: 4, y: 16, diameter: .6, drill: .3},
+      track("x", "Top", "D", [[2, 2], [4, 2]]), track("t", "Inner 1", "B", [[11, 5], [11, 15]]), track("far", "Inner 2", "C", [[20, 5], [20, 15]]),
+      P.make(rect(1, 1, 29, 19), {id: "ptop", net: "GND", layer: "Top", clearance: .3}));
+    const set = R.create(); set.list.find(r => r.type === "clearance").gap = .3; R.store(board, project, set);
+    assert.equal(board.stackup, undefined);
+    P.apply(board, none, {project, reuse: false});
+    const journal = WaffleDRCOnline.snapshots();
+    const ask = operation => {
+      journal.record(board, null, null, "");
+      return WaffleDRCWorker.check(project, board, none, {operation, checkPours: true, preferences: {}, version: journal.documentVersions(board), outer: ""}, {reader: journal});
+    };
+    const put = (id, change) => { const at = board.items.findIndex(i => i.id === id); board.items[at] = {...board.items[at], ...change}; };
+    const names = list => list.map(v => [v.id, v.otherId, v.what, v.actual?.toFixed(3)].join(" ")).sort();
+    const step = async (what, expected) => {
+      const r = await ask("online"), have = names(r.violations.filter(v => v.type === "clearance")), pours = names(r.pours);
+      assert.deepEqual(have, names(R.drc(board, none, R.stored(board, project), {project, types: ["clearance"]}).violations), name + ", " + what + ": clearance");
+      assert.deepEqual(pours, names(DP.verify(board, none, null, {project}).violations), name + ", " + what + ": pour clearance");
+      if (expected) assert.ok([...have, ...pours].some(v => v.startsWith(expected)), name + ", " + what + ": " + expected + " in " + JSON.stringify([have, pours]));
+      await ask("certificates");
+    };
+    await step("opened");
+    put("x", {width: .21}); await step("an edit, with the store and the index built");
+    put("t", {points: [[10.44, 5], [10.44, 15]]}); await step("a track closer on Inner 1", "v t");
+    board.items.push(track("new", "Inner 3", "E", [[9.5, 5], [9.5, 15]])); await step("the first track on Inner 3", "v new");
+    board.items = board.items.filter(i => i.layer !== "Inner 1" && i.layer !== "Inner 2" && i.layer !== "Inner 3"); await step("no inner copper");
+    board.items.push(P.make(rect(1, 1, 29, 19), {id: "pin", net: "GND", layer: "Inner 1", clearance: .2}));
+    P.apply(board, none, {project, reuse: false}); await step("the first pour on Inner 1", "pin v");
+    put("x", {width: .23}); await step("an edit after it", "pin v");
+  }
+  console.log("ok - without a stored layer stack, stacked vias and pads keep their lands on layers only other objects use, and on one first used after the store is built");
 })().catch(error => {console.error(error); process.exitCode = 1;});

@@ -147,7 +147,7 @@ test("pour extraction matches full DRC for persisted footprint nets, ties, and s
   }
   const spans = features => features.filter(f => f.id === "assigned-via").map(f => f.span);
   const before = candidates();
-  assert.deepEqual(spans(before), [[0,0],[127,127]], "unassigned pad initializes the shared layer lookup");
+  assert.deepEqual(spans(before), [[0,0],[1,1],[2,2],[127,127]], "a via's lands are on the board's layers, one of a footprint's alone included, with a pad first");
   assert.ok(before.some(f => f.net === "Footprint net") && before.some(f => f.net === "Initial pin net"));
   assert.ok(!before.some(f => f.net === "Overridden net"));
   assert.ok(before.some(f => f.id === "tie" && f.kind === "track" && f.net === "Tie net A"));
@@ -157,7 +157,7 @@ test("pour extraction matches full DRC for persisted footprint nets, ties, and s
   doc.items.find(i => i.id === "unassigned-track").net = "Edited track net";
   doc.items.find(i => i.id === "footprint").pinNets[3] = "Edited pin net";
   const after = candidates();
-  assert.deepEqual(spans(after), [[0,0],[1,1],[2,2],[127,127]], "unassigned via initializes the shared layer lookup");
+  assert.deepEqual(spans(after), [[0,0],[1,1],[2,2],[127,127]], "and with a via first");
   assert.ok(after.some(f => f.net === "Edited pin net") && !after.some(f => f.net === "Initial pin net"));
   assert.ok(P.verify(doc, defs).violations.some(v => v.otherId === "unassigned-track"), "newly assigned copper is checked");
 });

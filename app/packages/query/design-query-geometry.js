@@ -44,7 +44,7 @@ globalThis.WaffleDesignQueryGeometry = (() => {
       const current = {items:doc.items, count:doc.items.length, revision:token, defs:definitionSource?.(), state, store, cold};
       const previous = frame?.state, next = current.state;
       const sameSource = frame && current.items === frame.items && current.defs === frame.defs && store === frame.store && cold === frame.cold;
-      const sameLayers = (!stackKeys.pad && !stackKeys.via) || previous?.pours === next?.pours;
+      const sameLayers = !stackKeys.layers || previous?.pours === next?.pours;
       if (sameSource && current.count === frame.count && current.revision === frame.revision &&
           previous?.seq === next?.seq && previous?.floor === next?.floor && previous?.outer === next?.outer &&
           previous?.library === next?.library && sameLayers) return frame;
@@ -61,7 +61,7 @@ globalThis.WaffleDesignQueryGeometry = (() => {
         }
         return true;
       };
-      const sameStack = !changes?.ids?.size || (!stackKeys.pad && !stackKeys.via) ||
+      const sameStack = !changes?.ids?.size || !stackKeys.layers ||
         store.onlyRecordedItemUpdates?.(doc, previous.seq, (a, b) => a.layer === b.layer && a.fromLayer === b.fromLayer &&
           a.toLayer === b.toLayer && a.def === b.def) ||
         stackUntouched();
