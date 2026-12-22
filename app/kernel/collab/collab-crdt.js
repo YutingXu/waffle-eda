@@ -1997,5 +1997,5 @@ globalThis.WaffleCollabCRDT = (() => {
     };
   }
 
-  return Object.freeze({create, canon, between, spread, seqEdits, checkOp, cleanValue, reviewOperation, LIMITS, LIB, DOCS});
+  return Object.freeze({create, canon, between, spread, checkOp, cleanValue, reviewOperation, LIMITS, LIB, DOCS});
 })();

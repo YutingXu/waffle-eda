@@ -273,5 +273,5 @@ globalThis.WaffleProjectSession = (() => {
     };
   }
 
-  return Object.freeze({create, find, hold, holdDraft, capture, command, authoredRevision, createScope, createCacheStore, isNativeFolderSession, isNativeImportSession, untitledName, untitled});
+  return Object.freeze({create, find, hold, holdDraft, capture, command, authoredRevision, createScope, createCacheStore, untitledName, untitled});
 })();

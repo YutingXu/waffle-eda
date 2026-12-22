@@ -106,9 +106,8 @@ globalThis.WafflePastePlan = (() => {
   }
   // What committing a plan changes, for the undo journal: the pasted objects (ids: what commit returned),
   // the definitions new to the library (the plan's library; the library as a whole for a plan that does
-  // not list them), the STEP blobs that come with them and the rule book (a pasted calculation's checks).
-  // wired: what finish() changed.
-  const touched=(doc,ids,plan,wired=[])=>[{doc,items:ids||[]},...(wired.length?[{doc,items:wired}]:[]),{library:plan?.library??true},{fields:["blobs","rules"]}];
+  // not list them) and the STEP blobs that come with them. wired: what finish() changed.
+  const touched=(doc,ids,plan,wired=[])=>[{doc,items:ids||[]},...(wired.length?[{doc,items:wired}]:[]),{library:plan?.library??true},{fields:["blobs"]}];
   // On a sheet, inside the edit: pasted wires get their junctions and a pasted part splits the wire it lands on.
   function finish(doc,host,ids){
     const WE=globalThis.WaffleWireEdit;
