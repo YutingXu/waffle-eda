@@ -1093,7 +1093,8 @@ globalThis.WaffleLazy = (() => {
       return optedIn && Date.now() - (state.lastCheck || 0) >= 86400000;
     } catch {return (globalThis.WafflePref?.get?.("general.updateCheck") === true);}
   }
-  // Keep the evaluator and control implementation cold until a numeric entry is used.
+  // The evaluator and the control load when a numeric entry is used. The Rules editor loads them as it opens (its
+  // entry declares them), so its unsaved-changes guard sees text from the first key.
   function numericField(input, options) {
     input.waffleNumeric=options;
     const ui=globalThis.WaffleNumericFields;

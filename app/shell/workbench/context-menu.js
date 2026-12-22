@@ -342,7 +342,8 @@ globalThis.WaffleContextMenu = (() => {
   }
   function fixable(v) {
     const F = fixes(), canFix = globalThis.WaffleDRCFixes?.canFix;
-    if (F) return canFix ? !!canFix(v) : !!(F.fix || F.apply || F.open);
+    if (canFix) return !!canFix(v);
+    if (F) return !!(F.fix || F.apply || F.open);
     return !!globalThis.WaffleLazy?.modules?.().includes("WaffleDRCFixesUI");
   }
   async function convertFrame(ctx) {

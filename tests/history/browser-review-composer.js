@@ -130,13 +130,13 @@ async function noteHover(page) {
 }
 
 async function filterComments(page) {
-  await page.evaluate(() => {
-    const h = WaffleNavHost, review = WaffleReviewComments, project = h.project();
+  await page.evaluate(async () => {
+    const h = WaffleNavHost, review = WaffleReviewComments, project = h.project(), UI = await WaffleLazy.need("WaffleReviewCommentsUI");
     const doc = project.documents.find(d => d.kind === "pcb").id, anchor = {kind:"point", at:[0, 0]};
     const thread = review.add(project, {doc, anchor, text:"Check the board footprint"});
     review.reply(project, thread.id, {text:"調査済み"});
     review.setStatus(project, thread.id, "resolved");
-    review.toggle(true);
+    UI.toggle(true);
   });
   const panel = page.locator('[data-dock="comments"]');
   const search = panel.getByRole("searchbox", {name:"Search comments"});

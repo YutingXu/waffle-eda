@@ -101,11 +101,10 @@ globalThis.WaffleLibraryPanelUI = (() => {
       parent.append(section);
       return section;
     },
-    // Host an editor in a shared WaffleDocViews editor tab (Design B) or in ui.dialog.
+    // The frame of an editor in a shared WaffleDocViews editor tab (Design B).
     // The tab holds a non-modal <dialog open>, as the Rules editor's tab does (rules-editor.js), so code that looks
     // for the open library dialog (the canvas input, the palette, the camera) finds it.
-    editorSurface(title, cls = "", {tabId, icon = "book", hostTab = false} = {}) {
-      if (!hostTab) return ui.dialog(title, cls);
+    editorSurface(title, cls = "", {tabId, icon = "book"} = {}) {
       const wrap = ui.el("dialog", null, "ui-panel lib-editor-surface " + cls);
       wrap.setAttribute("aria-label", title);
       const head = ui.el("header", null, "lib-dialog-head");
@@ -115,7 +114,6 @@ globalThis.WaffleLibraryPanelUI = (() => {
       wrap.heading = head;
       wrap._tabId = tabId || ("lib-editor-" + A.id());
       wrap._tabIcon = icon;
-      wrap._isTab = true;
       return wrap;
     },
     // An editor tab asked for (asTab) that is already open: shown, and its editor returned, so open() builds no
@@ -127,7 +125,6 @@ globalThis.WaffleLibraryPanelUI = (() => {
       return document.getElementById("doc-view-" + tabId)?.querySelector(":scope > dialog")?.editor || {};
     },
     showSurface(surface) {
-      if (!surface._isTab) return; // the modal fallback (ui.dialog) is open already
       const V = globalThis.WaffleDocViews, id = surface._tabId;
       // The editors ask showOpenTab first; an editor built anyway releases its canvas input (on "close").
       if (V.isOpen(id)) { surface.dispatchEvent(new Event("close")); V.show(id); return; }
@@ -144,20 +141,6 @@ globalThis.WaffleLibraryPanelUI = (() => {
         onClose: () => { if (surface.open) surface.close(); }
       });
       if (!surface.open) surface.show();
-    },
-    // The editors' modal frame when no document view can host their tab (editorSurface): the builder's workspace dialog,
-    // opened at once, its × and Escape asking the editor (d.requestClose) when it has unsaved work to protect. The editor
-    // mounts its own split body and footer beside the head (as in its tab), so the builder's empty body region stays hidden.
-    dialog(title, cls = "") {
-      const d = WaffleShell.dialog({title, className: cls, size: "workspace", actions: [], close: true});
-      const ask = event => { if (!Object.hasOwn(d, "requestClose")) return; event.preventDefault(); event.stopImmediatePropagation(); d.requestClose(); };
-      const closer = d.querySelector(":scope > .ui-split-head .ui-close");
-      ui.shortcut(closer, "Close", "Escape", " with no active tool or selection");
-      d.addEventListener("click", event => { if (event.target.closest?.(".ui-close") === closer) ask(event); }, true);
-      d.addEventListener("cancel", ask);
-      d.querySelector(":scope > .ui-dialog-body").hidden = true;
-      d.heading = d.querySelector(":scope > .ui-split-head");
-      return d;
     },
     // Each library editor has its own coordinates, draft and undo history.
     paletteSurface(dialog, kind, canvas, stage, actions) {
