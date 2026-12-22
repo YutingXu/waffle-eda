@@ -8,9 +8,10 @@ globalThis.WaffleRulesEditor = (() => {
   const {kit:{compile,extract,EPS},types:TYPES,categories:CATEGORIES,scopeKinds:SCOPE_KINDS,clearanceKey:clearKey,
     units:{parse:parseLength,format:formatLength,value:lengthValue,initial:initialUnit,remember:rememberUnit},
     validate,migrate,normalize,stored,effective,make,placeRule,ruleActive,ruleSetOf,DEFAULT_RULE_SET,BATCH_ONLY,scopeQuery,layerLabel,
-    constraintLabel,sentence,replaceWithSource,sourceCheckSelection,adoptSourcePours,
+    constraintLabel,sentence,
     ALL_CHECK_TYPES,BUILTIN_CHECKS,CHECKABLE_TYPES,isCheckableType,ORDER,MAX_LENGTH,CLEAR_KINDS,CK_INDEX,CONNECT_KINDS,CONNECT_KEYS,layerValueKey,
-    boardLayers,boardNets,canonical,checkField,checkLength,checkRanges,emptyScopes,optedIn,sideSpan,sourceConversions,newId,cmp,own,plain,setOwn}=globalThis.WaffleRules;
+    boardLayers,boardNets,canonical,checkField,checkLength,checkRanges,emptyScopes,optedIn,sideSpan,newId,cmp,own,plain,setOwn}=globalThis.WaffleRules;
+  const {replaceWithSource,sourceCheckSelection,adoptSourcePours,sourceConversions}=globalThis.WaffleAltiumRuleConversion;
   const legacyCandidate={trackWidth:["width","min"],viaDrill:["viaStyle","holeMin"],clearance:["clearance","gap"]};
   // ---------------------------------------------------------------- editor dialog
   function el(tag,text,cls){ return WaffleNavCommon.el(tag, text, cls); }
@@ -1099,7 +1100,7 @@ globalThis.WaffleRulesEditor = (() => {
     let savedDraft=snapshot();
     const tabbed=!!(V&&globalThis.document&&ctx.tab!==false);
     const guard=tabbed&&WaffleLeaveProject.editor(d,{name:()=>"Rules and constraints",reveal:()=>V.show("rules"),save:safe(saveRules),
-      state(){const now=snapshot();return now!==savedDraft||globalThis.WaffleNumericFields?.pending(d)?now:null;}});
+      state(){const now=snapshot();return now!==savedDraft||globalThis.WaffleNumericFields.pending(d)?now:null;}});
     const canClose=()=>{if(!d.unsaved())return true;guard.tryClose().catch(report);return false;};
     function sync(){if(guard&&d.open)guard.sync();}
     // Controls can repaint the pane in their handlers. Observe the result even if the target was removed.

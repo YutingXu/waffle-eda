@@ -44,7 +44,7 @@ CAPTURE_TOOLS = {
     "shell/workbench/editor.js": {name: ("a lost capture cancels the canvas contact", r'c\.addEventListener\("lostpointercapture",cancelContact\)') for name in ("canvas", "p.canvas")},
     "packages/library/footprint-editor.js": {"canvas": ("a lost capture cancels the move or marquee", CANCEL_OR_LOST.format("canvas"))},
     "packages/library/symbol-editor.js": {"canvas": ("a lost capture cancels the move or marquee", CANCEL_OR_LOST.format("canvas"))},
-    "packages/library/library-panel.js": {"canvas": ("a lost capture ends the pan", CANCEL_OR_LOST.format("canvas"))},
+    "packages/library/library-panel-ui.js": {"canvas": ("a lost capture ends the pan", CANCEL_OR_LOST.format("canvas"))},
     "shell/extension-host/extensions.js": {"svg": ("a lost capture drops the zoom band", CANCEL_OR_LOST.format("svg"))},
     "packages/notebook-authoring/notebook-image-ui.js": {"overlay": ("a lost capture cancels the crop", r'overlay\.onlostpointercapture=')},
     "packages/history-diff-merge/diff-view.js": {"c": ("a lost capture ends the pan", r'c\.addEventListener\("lostpointercapture", end\)')},

@@ -400,17 +400,6 @@ function cases(page) {
       await closeLibraryTab();
     }});
   }
-  // Without the document view host (WaffleDocViews) an editor asked for as a tab opens as the Library's modal dialog.
-  outcomes.push({name:"Footprint editor tab without a document view host", async open() {
-    await page.evaluate(async () => {
-      await WaffleLazy.need("WaffleLibrary");
-      const views = globalThis.WaffleDocViews;
-      globalThis.WaffleDocViews = undefined;
-      try { WaffleFootprintEditor.open({asTab:true, library:WaffleNavHost.project().library, commit:() => {}}); }
-      finally { globalThis.WaffleDocViews = views; }
-    });
-    await page.locator("dialog.fe-dialog[open]").waitFor();
-  }});
   return outcomes;
 }
 

@@ -1540,7 +1540,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/review/review-comments.js registerAction",
+    "packages/review/review-comments-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -1559,7 +1559,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/review/review-comments.js registerAction",
+    "packages/review/review-comments-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -1601,7 +1601,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/review/review-comments.js registerAction",
+    "packages/review/review-comments-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -1623,7 +1623,7 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Comment pins are an editor overlay; list_comments returns their locations.",
    "sources": [
     "index.html",
-    "packages/review/review-comments.js registerAction",
+    "packages/review/review-comments-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -5399,7 +5399,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/library/library-panel.js registerAction",
+    "packages/library/library-panel-ui.js registerAction",
     "packages/library/library-workspace.js registerAction",
     "lazy.js"
    ],

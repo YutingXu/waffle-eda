@@ -28,7 +28,7 @@ async function openDemo(browser) {
 }
 // A 0.025 mm track on the demo board and its Width violation (window.__v).
 const narrowTrack = page => page.evaluate(async () => {
-  const [rules] = await WaffleLazy.need(["WaffleRules", "WaffleDRCFixes", "WaffleDRCMarkers", "WaffleDRCWaivers", "WaffleDRCView"]), h = WaffleNavHost;
+  const [rules] = await WaffleLazy.need(["WaffleRules", "WaffleDRCFixesUI", "WaffleDRCMarkers", "WaffleDRCWaivers", "WaffleDRCView"]), h = WaffleNavHost;
   const doc = h.doc(), id = "qa-width";
   h.edit(() => doc.items.push({id, kind: "track", layer: "Top", net: "QA WIDTH", width: .025, points: [[4, 2], [8, 2]]}), "Add narrow test trace");
   const result = rules.drc(doc, h.defs(), rules.effective(doc, h.project()), {types: ["width"], limit: 100});
@@ -101,13 +101,13 @@ async function fixes(browser) {
     await narrowTrack(page);
     // A delayed fix click from the old inspector cannot target a copy with the same object IDs.
     await page.evaluate(async () => {
-      const h = WaffleNavHost, panel = WaffleDRCFixes.panel(h, window.__v);
+      const h = WaffleNavHost, panel = WaffleDRCFixesUI.panel(h, window.__v);
       await h.replaceProject(Waffle.clone(h.project()), {force:true, dirty:false});
       panel.querySelector(".drc-fix-button").click();
     });
     assert.equal(await width(page), .025, "a stale inspector preview cannot repair a replacement board");
     const pop = page.getByRole("dialog", {name: "Suggested fixes"});
-    const offer = () => page.evaluate(() => WaffleDRCFixes.offer(WaffleNavHost, window.__v, {x: 400, y: 300}));
+    const offer = () => page.evaluate(() => WaffleDRCFixesUI.offer(WaffleNavHost, window.__v, {x: 400, y: 300}));
     // Escape closes the popover and applies nothing.
     await offer();
     await pop.waitFor();

@@ -332,7 +332,7 @@ globalThis.WaffleContextMenu = (() => {
     const M = globalThis.WaffleReviewAnnotate;
     if (M?.commentOn) M.commentOn(ctx.item, ctx.point); else ctx.host.act("comment-add");
   }
-  function fixes() {return globalThis.WaffleDRCFixes || null;}
+  function fixes() {return globalThis.WaffleDRCFixesUI || null;}
   // A violation can be waived when it names an object (drc-waivers.js keeps rule + object IDs).
   function waivable(v) {return !!v && !!v.type && !!(v.id || v.otherId);}
   // Repour this pour: select it (the trigger usually has) and run repour-selected.
@@ -341,9 +341,10 @@ globalThis.WaffleContextMenu = (() => {
     ctx.host.act("repour-selected");
   }
   function fixable(v) {
-    const F = fixes();
-    if (F) return F.canFix ? !!F.canFix(v) : !!(F.fix || F.apply || F.open);
-    return !!globalThis.WaffleLazy?.modules?.().includes("WaffleDRCFixes");
+    const F = fixes(), canFix = globalThis.WaffleDRCFixes?.canFix;
+    if (canFix) return !!canFix(v);
+    if (F) return !!(F.fix || F.apply || F.open);
+    return !!globalThis.WaffleLazy?.modules?.().includes("WaffleDRCFixesUI");
   }
   async function convertFrame(ctx) {
     const project = ctx.host.project();
@@ -997,7 +998,7 @@ globalThis.WaffleContextMenu = (() => {
   async function drcFix(host) {
     const v = markerNow(host); if (!v) {host.info("Right-click a DRC marker to fix it."); return;}
     const current = canvasTarget(host);
-    if (!fixes() && globalThis.WaffleLazy?.modules?.().includes("WaffleDRCFixes")) await WaffleLazy.need("WaffleDRCFixes");
+    if (!fixes() && globalThis.WaffleLazy?.modules?.().includes("WaffleDRCFixesUI")) await WaffleLazy.need("WaffleDRCFixesUI");
     if (!current()) return;
     const F = fixes(), fn = F && (F.fix || F.apply || F.open);
     if (!fn) {host.info("No automatic fix for this violation. Explain shows the rule and the measured value."); return;}

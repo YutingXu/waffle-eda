@@ -99,7 +99,7 @@ globalThis.WaffleTranslatorAdapters = (() => {
       if (!doc.sourceRules?.length) continue;
       const base = {document_id:doc.id, tool:"Altium", count:doc.sourceRules.length};
       const converted = use && WaffleImportRules.apply(doc,model,defs);
-      const rows = converted ? converted.report : WaffleRules.sourceReport(doc.sourceRules, doc);
+      const rows = converted ? converted.report : WaffleAltiumRuleConversion.sourceReport(doc.sourceRules, doc);
       for (const row of rows) {
         const status = !use || row.status === "source-only" ? "dropped" : row.status === "partial" ? "approximated" : "kept";
         const diagnostics=(row.scopeDiagnostics || []).map(d=>"Scope "+d.side+" ["+d.span.join(",")+"]. "+d.message);

@@ -636,6 +636,7 @@ declare var WaffleLibraryDockUI: WaffleGen<"WaffleLibraryDockUI">; // app/packag
 declare var WaffleLibraryFacetsUI: WaffleGen<"WaffleLibraryFacetsUI">; // app/packages/library/library-ui.js
 declare var WaffleLibraryInspector: WaffleGen<"WaffleLibraryInspector">; // app/packages/library/library-ui.js
 declare var WaffleLibraryPairing: WaffleGen<"WaffleLibraryPairing">; // app/packages/library/library-pairing.js
+declare var WaffleLibraryPanelUI: WaffleGen<"WaffleLibraryPanelUI">; // app/packages/library/library-panel-ui.js
 declare var WaffleLibraryRows: WaffleGen<"WaffleLibraryRows">; // app/packages/library/library-ui.js
 declare var WaffleLibraryView: WaffleGen<"WaffleLibraryView">; // app/packages/library/library-workspace.js
 declare var WaffleLinkRecord: WaffleGen<"WaffleLinkRecord">; // app/link-record.js
@@ -702,6 +703,7 @@ declare var WaffleAltiumIds: WaffleGen<"WaffleAltiumIds">; // app/altium-ids.js
 declare var WaffleAltiumIO: Pick<WaffleIOAPI, "read" | "streams" | "modelLinks" | "modelNotes">; // app/io.js
 declare var WaffleAltiumKeys: WaffleGen<"WaffleAltiumKeys">; // app/altium-keys.js
 declare var WaffleAltiumProjectExport: WaffleGen<"WaffleAltiumProjectExport">;
+declare var WaffleAltiumRuleConversion: WaffleGen<"WaffleAltiumRuleConversion">; // app/packages/drc/altium-rule-conversion.js
 declare var WaffleAltiumRules: WaffleGen<"WaffleAltiumRules">; // app/packages/drc/altium-rules.js
 declare var WaffleAltiumStackup: WaffleGen<"WaffleAltiumStackup">; // app/packages/import-export-altium/altium-stackup.js
 declare var WaffleAltiumTools: WaffleGen<"WaffleAltiumTools">; // app/altium-tools.js
@@ -813,6 +815,7 @@ declare var WaffleDRC: WaffleGen<"WaffleDRC">; // app/drc.js
 declare var WaffleDRCCerts: WaffleGen<"WaffleDRCCerts">; // app/drc-certs.js
 declare var WaffleDRCCerts: WaffleGen<"WaffleDRCCerts">; // app/drc-certs.js
 declare var WaffleDRCFixes: WaffleGen<"WaffleDRCFixes">; // app/drc-fixes.js
+declare var WaffleDRCFixesUI: WaffleGen<"WaffleDRCFixesUI">; // app/packages/drc/drc-fixes-ui.js
 declare var WaffleDRCInspector: WaffleGen<"WaffleDRCInspector">; // app/drc-inspector.js
 declare var WaffleDRCMarkers: WaffleGen<"WaffleDRCMarkers">; // app/drc-markers.js
 declare var WaffleDRCPours: WaffleGen<"WaffleDRCPours">; // app/drc-pours.js
@@ -873,6 +876,7 @@ declare var WaffleFolderProjectWorkerSource: WaffleGen<"WaffleFolderProjectWorke
 declare var WaffleFootprintEditor: WaffleGen<"WaffleFootprintEditor">; // app/footprint-editor.js
 declare var WaffleFootprintPackages: WaffleGen<"WaffleFootprintPackages">; // app/footprint-packages.js
 declare var WaffleFootprintWizard: WaffleGen<"WaffleFootprintWizard">; // app/footprint-wizard.js
+declare var WaffleFootprintWizardUI: WaffleGen<"WaffleFootprintWizardUI">; // app/packages/library/footprint-wizard-ui.js
 declare var WaffleForeignDrafts: WaffleGen<"WaffleForeignDrafts">; // app/foreign-drafts.js
 declare var WaffleForeignDraftUI: WaffleGen<"WaffleForeignDraftUI">; // app/foreign-draft-ui.js
 declare var WaffleFormat2: WaffleGen<"WaffleFormat2">; // app/format-2-codec.js
@@ -1111,6 +1115,7 @@ declare var WaffleReleaseWorkerModules: readonly (readonly [name: string, file: 
 declare var WaffleReturnPath: WaffleGen<"WaffleReturnPath">; // app/return-path.js
 declare var WaffleReviewAnnotate: WaffleGen<"WaffleReviewAnnotate">; // app/review-annotate.js
 declare var WaffleReviewComments: WaffleGen<"WaffleReviewComments">; // app/review-comments.js
+declare var WaffleReviewCommentsUI: WaffleGen<"WaffleReviewCommentsUI">; // app/packages/review/review-comments-ui.js
 declare var WaffleReviewNotes: WaffleGen<"WaffleReviewNotes">; // app/review-notes.js
 declare var WaffleRevisionGeometry: WaffleGen<"WaffleRevisionGeometry">; // app/revision-geometry.js
 declare var WaffleRevisionPanel: WaffleGen<"WaffleRevisionPanel">; // app/revision-panel.js
@@ -1210,6 +1215,7 @@ declare var WaffleSwap: WaffleGen<"WaffleSwap">; // app/component-swap.js
 declare var WaffleSymbolEditor: WaffleGen<"WaffleSymbolEditor">; // app/symbol-editor.js
 declare var WaffleSymbols: WaffleGen<"WaffleSymbols">; // app/symbols.js
 declare var WaffleSymbolWizard: WaffleGen<"WaffleSymbolWizard">; // app/symbol-wizard.js
+declare var WaffleSymbolWizardUI: WaffleGen<"WaffleSymbolWizardUI">; // app/packages/library/symbol-wizard-ui.js
 declare var WaffleSyncStatus: WaffleGen<"WaffleSyncStatus">; // app/sync-status.js
 declare var WaffleTableData: WaffleGen<"WaffleTableData">; // app/table-data.js
 declare var WaffleTableEditor: WaffleGen<"WaffleTableEditor">; // app/table-editor.js

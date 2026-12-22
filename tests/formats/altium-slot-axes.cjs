@@ -5,7 +5,7 @@ const {appFile} = require("../support/app-source-paths.cjs");
 const {parseExcellon, parseGerber} = require("./gerber-compare.cjs");
 const {nativeRoundTrip} = require("../support/native-cad.cjs");
 for (const name of ["parts", "spatial", "connectivity", "stackup", "board-shape", "pcb-pours", "pcb-appearance",
-  "pcb-edit", "altium-rules", "rules", "dfm", "viastack", "pcb-import", "zip", "shared/encoding-crypto/vendor/zipjs-deflate",
+  "pcb-edit", "altium-rules", "rules", "altium-rule-conversion", "dfm", "viastack", "pcb-import", "zip", "shared/encoding-crypto/vendor/zipjs-deflate",
   "fab-outputs", "odb-eda", "odb"]) require(appFile(name + ".js"));
 
 const A = Waffle, R = WaffleRules, F = WaffleFabOutputs;
@@ -51,7 +51,7 @@ const binary = pads => read(streamsOf(pads));
 const projectOf = ({documents, library}) => ({...A.project("Slot axis", []), documents, library});
 const defs = p => new Map(p.library.map(d => [d.id, d]));
 const slotPad = p => p.library[0].footprint.pads[0];
-const nativeRule = R.fromAltium("RECORD=Rule|RULEKIND=HoleToHoleClearance|NAME=Hole gap|ENABLED=TRUE|PRIORITY=1|" +
+const nativeRule = WaffleAltiumRuleConversion.fromAltium("RECORD=Rule|RULEKIND=HoleToHoleClearance|NAME=Hole gap|ENABLED=TRUE|PRIORITY=1|" +
   "SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|GAP=0.25mm").rule;
 const rules = {...R.create(), list: [nativeRule]};
 const run = p => R.drc(p.documents[0], defs(p), rules, {types: ["holeToHole"]}).violations;

@@ -8,7 +8,7 @@
 //   This board has 41 design rules from Altium. Use them?
 //   [Use the board's rules] [Keep Waffle defaults] [Review…]
 //
-// Use runs Rules › Altium Source Rules › Replace with supported rules (WaffleRules.replaceWithSource)
+// Use runs Rules › Altium Source Rules › Replace with supported rules (WaffleAltiumRuleConversion.replaceWithSource)
 // as one undoable edit; Review… opens the rules editor on Altium Source Rules. The preference
 // pcb.importRules (Preferences › PCB › Imported boards) answers for the user: "use" (default: the
 // board is checked and poured under its own rules, as in its source tool), "ask" or "keep". KiCad, Eagle and EasyEDA boards are never asked: their importers convert the
@@ -23,7 +23,7 @@
 //                                                these rules; `kept` pours); pours edited since import are repoured.
 //   WaffleImportRules.offer(host)             -> "ask" | "use" | "keep" | null, after an import (editor.js)
 globalThis.WaffleImportRules = (() => {
-  const R = () => globalThis.WaffleRules;
+  const R = () => globalThis.WaffleRules, C = () => globalThis.WaffleAltiumRuleConversion;
   const source = d => { const s = globalThis.WaffleProjectRules?.sourceDocument?.(d) || d; return d?.sourceRuleLayers && s !== d ? Object.assign(Object.create(s), {sourceRuleLayers: d.sourceRuleLayers}) : s; };
   const MODES = ["ask", "use", "keep"];
   const plural = (n, one, many = one + "s") => globalThis.WaffleI18n?.plural?.(n, one, many) ?? n + " " + (n === 1 ? one : many);
@@ -40,11 +40,11 @@ globalThis.WaffleImportRules = (() => {
   }
   // The rules editor's Replace with supported rules, applied to the board's stored rules.
   function apply(doc, project, defs = null, original = source(doc), options) {
-    const RR = R();
+    const RR = R(), CC = C();
     globalThis.WaffleSignals?.attach?.(project); // pour signatures read the board's project (pcb-pours.js)
-    if (!RR?.replaceWithSource) throw Error("The design rule engine is not loaded.");
-    const before = RR.migrate(RR.stored(doc, project)), r = RR.replaceWithSource(before, original.sourceRules || [], original);
-    const selection=RR.sourceCheckSelection(original);
+    if (!CC) throw Error("The design rule engine is not loaded.");
+    const before = RR.migrate(RR.stored(doc, project)), r = CC.replaceWithSource(before, original.sourceRules || [], original);
+    const selection=CC.sourceCheckSelection(original);
     if (!r.converted) {
       if(selection)doc.ruleCheckSelection=selection;
       return {converted:0, total:r.total, types:0, report:r.report, repoured:0, kept:0};
@@ -52,7 +52,7 @@ globalThis.WaffleImportRules = (() => {
     // Rules converted from the source records are marked, so the board is no longer pending.
     const origin = new Map();
     for (const [id, record] of r.origins) origin.set(id, {boards:[doc.id], origin:{kind:"import", tool:"Altium", board:doc.id, record}});
-    const {kept,repoured}=RR.adoptSourcePours(doc,project,defs,()=>{
+    const {kept,repoured}=CC.adoptSourcePours(doc,project,defs,()=>{
       RR.store(doc,project,r.set,origin);
       if(selection)doc.ruleCheckSelection=selection;
     },options);
@@ -183,7 +183,7 @@ globalThis.WaffleImportRules = (() => {
       if (orig?.sourceRules?.length) list.push({doc, count: orig.sourceRules.length, tool: "Altium", orig});
     }
     if (!list.length) return null;
-    if (!R()?.replaceWithSource && globalThis.WaffleLazy?.need) await WaffleLazy.need("WaffleRules");
+    if (!C() && globalThis.WaffleLazy?.need) await WaffleLazy.need("WaffleAltiumRuleConversion");
     check?.();
     await prepareUse();
     check?.();

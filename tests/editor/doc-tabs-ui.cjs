@@ -54,7 +54,7 @@ async function run() {
     const copy = A.clone(board);
     assert.equal(M.open({...H, doc:() => copy}, 50, 50, {hit:{item:part, doc:board}}), null, "ignore a late pointer hit from a same-ID board");
     const saved = Object.fromEntries(["WaffleHost","WafflePrefs","WaffleProjectWindowClient","WaffleProjectConnections",
-      "WaffleDRCFixes","WaffleDRCWaivers","WaffleShell","WaffleLazy","WaffleReviewAnnotate","WaffleSignalsPanel","WaffleQuery","WaffleQueryView",
+      "WaffleDRCFixes","WaffleDRCFixesUI","WaffleDRCWaivers","WaffleShell","WaffleLazy","WaffleReviewAnnotate","WaffleSignalsPanel","WaffleQuery","WaffleQueryView",
       "WaffleRulesEditor","WaffleDRCView","WaffleMessages","WafflePCBDrawUI"].map(key => [key, globalThis[key]]));
     for (const action of [...explorer, ...markers, "object-history", "comment-add", "signals-panel",
       "rules", "query-panel", "drc-check-net", "polygon-slice"]) {
@@ -74,7 +74,7 @@ async function run() {
           if (markers.includes(action)) {
             hit.pane = {};
             globalThis.WaffleDRCView = {markerAt:() => marker, violations:() => [marker]};
-            globalThis.WaffleDRCFixes = globalThis.WaffleDRCWaivers = null;
+            globalThis.WaffleDRCFixes = globalThis.WaffleDRCFixesUI = globalThis.WaffleDRCWaivers = null;
             globalThis.WaffleShell = {...saved.WaffleShell, dialog:record};
             const handlers = new Map();
             M.attach({...host, on:null, registerAction:(id,fn) => handlers.set(id,fn)});
@@ -99,7 +99,7 @@ async function run() {
           if (change === "switch") host.activeProjectId = () => "other-session";
           if (change === "edit") owner.authoredRevision++;
           const violation = (h,v) => calls.push(v);
-          Object.assign(globalThis, {WaffleDRCFixes:{fix:violation}, WaffleDRCWaivers:{waiveDialog:violation},
+          Object.assign(globalThis, {WaffleDRCFixesUI:{fix:violation}, WaffleDRCWaivers:{waiveDialog:violation},
             WaffleDRCView:{checkNet:net => calls.push(net)}, WaffleProjectConnections:{open:record},
             WaffleReviewAnnotate:{commentOn:record}, WaffleSignalsPanel:{actions:{newSignal:record}},
             WaffleMessages:{revealProblem:v => { calls.push(v); return true; }}, WafflePCBDrawUI:{setContextTarget:id => calls.push(id)},

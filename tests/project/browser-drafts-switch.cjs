@@ -488,7 +488,7 @@ require("../support/async-suite.cjs")(async () => {
       const editor = await two.page.evaluateHandle(async () => {
         await WaffleLazy.need(["WaffleLibrary", "WaffleUIKit", "WaffleDocViews"]);
         const h = WaffleNavHost, project = h.project(), def = project.library.find(d => d.footprint && d.symbol);
-        const ed = WaffleLibrary.openSymbolEditor({project, currentProject:h.project, edit:h.edit, info:h.info}, def, {asTab:true});
+        const ed = WaffleLibraryPanelUI.openSymbolEditor({project, currentProject:h.project, edit:h.edit, info:h.info}, def, {asTab:true});
         ed.change(() => { ed.meta.value = "Only A"; });
         WaffleDocViews.showCanvas();
         return ed;

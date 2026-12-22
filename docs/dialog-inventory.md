@@ -22,7 +22,7 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/index.html | modal | 1 | Command palette in palette.js |
 | app/packages/insights/insights-ui.js | popover | 1 | Insight details |
 | app/packages/library/library-editor.js | shell | 1 | New component |
-| app/packages/library/library-panel.js | factory | 1 | The Symbol and Footprint editor tabs (a non-modal dialog in a document view) |
+| app/packages/library/library-panel-ui.js | factory | 1 | The Symbol and Footprint editor tabs (a non-modal dialog in a document view) |
 | app/packages/schematic-authoring/multichannel-ui.js | modal | 1 | Copy room formats |
 | app/packages/editor-tools/paste-special.js | modal | 1 | Smart paste |
 | app/packages/pcb-pours/polygon-pour-ui.js | modal | 1 | Polygon pour |
@@ -156,7 +156,7 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/history-diff-merge/history-panel.js | shell | 2 | Leave the live session and Restore for everyone |
 | app/packages/history-diff-merge/merge-ui.js | shell | 2 | Resolve merge conflicts, merge conflict guidance and exact saved versions |
 | app/packages/history-diff-merge/revisions-ui.js | shell | 2 | Board revisions and the revision pickers |
-| app/packages/review/review-comments.js | shell | 1 | Add comment to a review |
+| app/packages/review/review-comments-ui.js | shell | 1 | Add comment to a review |
 | app/packages/import-export-altium/altium-project-export.js | shell | 1 | Export Altium project (ASCII) |
 | app/packages/fab-outputs/fab-outputs.js | shell | 1 | Fabrication outputs |
 | app/packages/fab-outputs/fab-presets.js | shell | 1 | Apply fab profile |
@@ -181,11 +181,10 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | Source | Kind | Sites | Surface |
 | --- | --- | ---: | --- |
 | app/packages/library/footprint-editor.js | shell | 1 | Footprint editor and Symbol editor (as dialogs; as document tabs they are Library editor surfaces) |
-| app/packages/library/footprint-wizard.js | shell | 2 | IPC-7351B footprint wizard and Batch footprints |
-| app/packages/library/library-panel.js | library | 1 | Symbol editor and Footprint editor as dialogs when no document view hosts their tab (editorSurface) |
-| app/packages/library/library-panel.js | shell | 7 | Update parts from, Check library (its progress and result), Save to a library, Library sources, Add alternate footprint, and the editors' dialog above |
+| app/packages/library/footprint-wizard-ui.js | shell | 2 | IPC-7351B footprint wizard and Batch footprints |
+| app/packages/library/library-panel-ui.js | shell | 6 | Update parts from, Check library (its progress and result), Save to a library, Library sources and Add alternate footprint |
 | app/packages/library/library-sources-ui.js | shell | 4 | Save to folder, KiCad 3D model folders, Import library components and Get KiCad libraries |
-| app/packages/library/symbol-wizard.js | shell | 1 | Symbol wizard |
+| app/packages/library/symbol-wizard-ui.js | shell | 1 | Symbol wizard |
 
 ## System-owned prompts and pickers
 

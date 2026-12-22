@@ -72,7 +72,7 @@
 .palette-insert-launch {transition:translate calc(var(--motion-base) * var(--motion-move)) var(--ease-standard),
   background-color var(--motion-instant) linear,color var(--motion-instant) linear,border-color var(--motion-instant) linear}
 .palette-insert-launch[hidden] {display:none}
-/* A library editor's launcher (library-panel.js) follows its canvas in the editor's flex flow. Its negative start
+/* A library editor's launcher (library-panel-ui.js) follows its canvas in the editor's flex flow. Its negative start
    margins make it take no room, so it sits on the canvas's bottom-end corner, clear of the editor's footer, and
    goes with the canvas when the canvas is hidden (the Footprint Editor's 3D view). */
 dialog .palette-insert-launch {position:relative;inset:auto;flex:none;align-self:flex-end;

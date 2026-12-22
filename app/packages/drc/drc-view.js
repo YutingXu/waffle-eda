@@ -169,12 +169,12 @@ globalThis.WaffleDRCView = (() => {
     }
   }
   // The board worker evaluates the rules, so the editor thread no longer loads drc-fixes.js to check.
-  // Its other half offers the fixes (the Fix button of a Messages row, the hover card), so it is loaded
+  // drc-fixes-ui.js offers the fixes (the Fix button of a Messages row, the hover card), so it is loaded
   // here, without holding up the check, once there is a finding to fix.
   function offerFixes(list = EMPTY) {
     const L = globalThis.WaffleLazy;
-    if (!list.length || globalThis.WaffleDRCFixes || !hosted() || !L?.modules?.().includes("WaffleDRCFixes")) return;
-    L.need("WaffleDRCFixes").catch(() => {});
+    if (!list.length || globalThis.WaffleDRCFixesUI || !hosted() || !L?.modules?.().includes("WaffleDRCFixesUI")) return;
+    L.need("WaffleDRCFixesUI").catch(() => {});
   }
   // The check store (checks.js): this board's active and waived online results, and the net-wide
   // ones from the last batch run. Conversion to the shared violation shape is lazy there.
@@ -1015,7 +1015,7 @@ globalThis.WaffleDRCView = (() => {
     const boards = host.project().documents.filter(d => d?.kind === "pcb" && (checks.get(d)?.published || checks.get(d)?.job || batchCurrent(d)));
     if (!boards.length) return;
     if (!F) {
-      if (L?.modules?.().includes("WaffleDRCFixes")) L.need("WaffleDRCFixes").then(() => retype(type), () => {});
+      if (L?.modules?.().includes("WaffleDRCFixesUI")) L.need("WaffleDRCFixesUI").then(() => retype(type), () => {});
       return;
     }
     const defs = host.defs(), inspector = globalThis.WaffleDRCInspector;

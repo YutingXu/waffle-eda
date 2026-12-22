@@ -28,7 +28,7 @@ module.exports = async function libraryDialogs(browser) {
     const panel = page.locator(".panel-library:visible");
     await panel.waitFor();
     const def = name => page.evaluate(name => JSON.parse(JSON.stringify(WaffleNavHost.project().library.find(d => d.name === name) || null)), name);
-    const ctx = "WaffleLibrary.mountPanel().ctx";
+    const ctx = "WaffleLibraryPanelUI.mountPanel().ctx";
 
     // Related components: Add writes the entry and keeps the dialog open with "Added." on its status line; the trash
     // glyph removes it and the focus stays in the dialog; Close (Escape) adds nothing.
@@ -120,10 +120,10 @@ module.exports = async function libraryDialogs(browser) {
     // Add alternate footprint to Resistor: the chosen footprint joins the component, as its default when ticked.
     // Start the next dialog immediately, before the dock has had a chance to repaint.
     const current = await page.evaluate(async () => {
-      const h = WaffleNavHost, panel = WaffleLibrary.mountPanel(), board = panel.ctx;
+      const h = WaffleNavHost, panel = WaffleLibraryPanelUI.mountPanel(), board = panel.ctx;
       await h.selectDocument(h.documentRefs().find(d => d.kind === "schematic").id);
       const sheet = panel.ctx;
-      WaffleLibrary.addAlternateFootprintDialog(sheet, h.project().library.find(d => d.name === "Resistor"));
+      WaffleLibraryPanelUI.addAlternateFootprintDialog(sheet, h.project().library.find(d => d.name === "Resistor"));
       return [board.isCurrent(), sheet.isCurrent(), sheet.doc === h.doc()];
     });
     assert.deepEqual(current, [false, true, true], "only the new action has the active document's edit context");
@@ -141,7 +141,7 @@ module.exports = async function libraryDialogs(browser) {
 
     // Check project library: the issues as rows, the counts on the status line, Close focused; the book shows the row's
     // component in the library and closes the dialog.
-    await page.evaluate(ctx => WaffleLibrary.checkLibrary(eval(ctx), null), ctx);
+    await page.evaluate(ctx => WaffleLibraryPanelUI.checkLibrary(eval(ctx), null), ctx);
     target = dialog("Check project library");
     assert.deepEqual(await footer(target), ["Close*"]);
     assert.equal(await focused(), "Close");
@@ -157,7 +157,7 @@ module.exports = async function libraryDialogs(browser) {
     await page.keyboard.press("Enter");
     await closed(target);
     await panel.locator('.lib-row[aria-selected="true"]').filter({hasText: name}).first().waitFor();
-    await page.evaluate(ctx => WaffleLibrary.checkLibrary(eval(ctx), null), ctx);
+    await page.evaluate(ctx => WaffleLibraryPanelUI.checkLibrary(eval(ctx), null), ctx);
     target = dialog("Check project library");
     const book = target.getByRole("button", {name: /^Show .+ in the library$/}).nth(1), other = (await book.getAttribute("aria-label")).slice(5, -15);
     await book.click();
@@ -172,7 +172,7 @@ module.exports = async function libraryDialogs(browser) {
       const messages = [], ctx = {project, edit() { attempts++; return false; }, info: message => messages.push(message)};
       const actions = WaffleLibraryDockUI.createActions({getCtx: () => ctx, project: () => project, render() {}});
       const marked = actions.setLifecycle(project.library[0], "obsolete");
-      const d = WaffleLibrary.checkLibrary(ctx, null);
+      const d = WaffleLibraryPanelUI.checkLibrary(ctx, null);
       const before = d.textContent;
       [...d.querySelectorAll("button")].find(b => b.textContent.trim() === "Store 3D models once").click();
       await Promise.resolve();
@@ -208,7 +208,7 @@ module.exports = async function libraryDialogs(browser) {
     await page.evaluate(ctx => {
       const c = eval(ctx);
       c.exportFile = (name, text) => { window.libraryDialogsExport(name, text); return Promise.resolve(true); };
-      WaffleLibrary.panelApi().saveToLibraryDialog(c, WaffleNavHost.project().library.find(d => d.name === "Capacitor"));
+      WaffleLibraryPanelUI.panelApi().saveToLibraryDialog(c, WaffleNavHost.project().library.find(d => d.name === "Capacitor"));
     }, ctx);
     target = dialog("Save Capacitor to a library");
     assert.deepEqual(await footer(target), ["Cancel", "Save and export…*"]);
@@ -225,7 +225,7 @@ module.exports = async function libraryDialogs(browser) {
 
     // Library sources › Save… writes the source's file (Export), from the keyboard: the row, then Tab to Save….
     exported = null;
-    await page.evaluate(ctx => WaffleLibrary.manageLibraries(eval(ctx)), ctx);
+    await page.evaluate(ctx => WaffleLibraryPanelUI.manageLibraries(eval(ctx)), ctx);
     target = dialog("Library sources");
     await target.getByRole("option").filter({hasText: "Bench parts"}).focus();
     await page.keyboard.press("Tab");
@@ -242,7 +242,7 @@ module.exports = async function libraryDialogs(browser) {
     // Update parts from: only the ticked copies follow.
     const picks = [];
     await page.exposeFunction("libraryDialogsPicks", ids => picks.push(ids));
-    const copies = () => page.evaluate(() => { const lib = WaffleNavHost.project().library; WaffleLibrary.panelApi().chooseCopies(lib.find(d => d.name === "Resistor"), [lib.find(d => d.name === "Bench resistor A"), lib.find(d => d.name === "Bench resistor B")], ids => window.libraryDialogsPicks(ids)); });
+    const copies = () => page.evaluate(() => { const lib = WaffleNavHost.project().library; WaffleLibraryPanelUI.panelApi().chooseCopies(lib.find(d => d.name === "Resistor"), [lib.find(d => d.name === "Bench resistor A"), lib.find(d => d.name === "Bench resistor B")], ids => window.libraryDialogsPicks(ids)); });
     await copies();
     target = dialog("Update parts from Resistor");
     assert.deepEqual(await footer(target), ["Cancel", "Update*"]);

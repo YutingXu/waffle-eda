@@ -25,7 +25,7 @@ const {appFile} = require("../support/app-source-paths.cjs");
 for (const f of ["model", "parts", "spatial", "sch-objects", "hierarchy", "net-ties", "multichannel", "messages", "erc", "board-shape", "board-shape-sources",
   "stackup", "impedance", "pcb-pours", "pcb-appearance", "pcb-text-rich", "pcb-text", "rigid-flex", "altium-rules", "pcb-draw", "component-classes",
   "net-intent", "signals", "query", "rules", "viastack", "polygon-pour", "import-link", "source-file", "sch-import", "pcb-import", "io", "connectivity",
-  "import-rules", "drc", "drc-pours", "drc-fixes", "mask-openings", "dfm"]) require(appFile(f + ".js"));
+  "altium-rule-conversion", "import-rules", "drc", "drc-pours", "drc-fixes", "mask-openings", "dfm"]) require(appFile(f + ".js"));
 const REPORTS = require("../support/altium-reports.cjs"), MIL = REPORTS.MIL, A = Waffle;
 const ref = REPORTS.reference();
 const FIX = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");

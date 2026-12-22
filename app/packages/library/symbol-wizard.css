@@ -1,4 +1,4 @@
-/* Symbol wizard (symbol-wizard.js): only layout the library does not give. */
+/* Symbol wizard (symbol-wizard-ui.js): only layout the library does not give. */
 /* The pasted table keeps its code face across the rail; the source selects on its head leave room for the title. */
 textarea.sw-paste {inline-size:100%;font-family:var(--mono);font-size:var(--fs-11)}
 .sw-pick {inline-size:148px}

@@ -21,7 +21,7 @@
 // Messages and Options…. F8 / Shift+F8 step through a sheet's problems as through a board's.
 globalThis.WaffleDRCInspector = (() => {
   const C = () => globalThis.WaffleNavCommon, V = () => globalThis.WaffleDRCView, M = () => globalThis.WaffleDRCMarkers,
-    F = () => globalThis.WaffleDRCFixes, R = () => globalThis.WaffleRules;
+    F = () => globalThis.WaffleDRCFixes, FU = () => globalThis.WaffleDRCFixesUI, R = () => globalThis.WaffleRules;
   const SEVERITY = {error: "Error", warning: "Warning", waived: "Waived"};
   let host = null, state = null;   // state: {v, el, hidRight, fixes, resolved}
   const el = (t, x, c) => C().el(t, x, c);
@@ -224,9 +224,9 @@ globalThis.WaffleDRCInspector = (() => {
     root.replaceChildren(...body);
   }
   function toggleFixes() {
-    if (state.fixes) { state.fixes = null; F()?.clearPreview?.(); render(); return; }
+    if (state.fixes) { state.fixes = null; FU()?.clearPreview?.(); render(); return; }
     let p = null;
-    try { p = F()?.panel?.(host, state.v); } catch (e) { host.info?.(e.message); }
+    try { p = FU()?.panel?.(host, state.v); } catch (e) { host.info?.(e.message); }
     if (!p) { host.info?.("No automatic fix applies to this violation."); return; }
     state.fixes = p; render();
     state.el?.querySelector(".drc-fix-button")?.focus({preventScroll: true});
@@ -266,7 +266,7 @@ globalThis.WaffleDRCInspector = (() => {
   function open(h, v, {fly = false} = {}) {
     host ||= h;
     if (!v || (host.doc()?.kind !== "pcb" && !unified(v))) return false;
-    if (state?.v !== v) { F()?.clearPreview?.(); if (state) state.fixes = null; }
+    if (state?.v !== v) { FU()?.clearPreview?.(); if (state) state.fixes = null; }
     state = {...(state || {}), v, resolved: false, fixes: state?.v === v ? state.fixes : null};
     if (unified(v)) { globalThis.WaffleSchMarkers?.focus?.(v); if (fly) { const p = v.at[0]?.point; if (p) host.zoomTo?.([p[0] - 8, p[1] - 8, p[0] + 8, p[1] + 8]); } }
     else { V()?.focus?.(v); if (fly) M()?.fly?.(host, v); }
@@ -276,7 +276,7 @@ globalThis.WaffleDRCInspector = (() => {
   }
   function closeInspector({reason = ""} = {}) {
     if (!state) return false;
-    F()?.clearPreview?.();
+    FU()?.clearPreview?.();
     state.el?.remove();
     if (state.hidRight && !document.body.classList.contains("hide-right")) host.act?.("toggle-right");
     state = null;
@@ -303,7 +303,7 @@ globalThis.WaffleDRCInspector = (() => {
       if (d.kind !== "pcb") { closeInspector(); return; }
       const pool = state.v?.waived ? V()?.waived?.(d.id) || [] : V()?.violations?.(d.id) || [];
       const found = relocate(state.v, pool);
-      F()?.clearPreview?.(); state.fixes = null;
+      FU()?.clearPreview?.(); state.fixes = null;
       if (found) { state.v = found; state.resolved = false; V()?.focus?.(found); }
       else { state.resolved = true; V()?.focus?.(null); }
       render();

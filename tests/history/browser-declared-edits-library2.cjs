@@ -108,7 +108,7 @@ async function mirrors(page) {
   await step(page, "save a footprint used on the bottom side", () => page.evaluate(() => {
     const h = WaffleNavHost, def = JSON.parse(JSON.stringify(h.project().library.find(d => d.id === "def-f3")));
     def.footprint.pads[1].w += 0.1;
-    if (!WaffleLibrary.commitDef({currentProject: () => h.project(), edit: h.edit, info: h.info}, def)) throw Error("The definition was not saved.");
+    if (!WaffleLibraryPanelUI.commitDef({currentProject: () => h.project(), edit: h.edit, info: h.info}, def)) throw Error("The definition was not saved.");
   }));
 }
 

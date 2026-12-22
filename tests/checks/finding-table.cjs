@@ -10,7 +10,7 @@ const {appFile} = require("../support/app-source-paths.cjs");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 globalThis.CFB = require(appFile("shared/encoding-crypto/vendor/cfb.min.js"));
 for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "board-shape", "stackup", "viastack", "pcb-appearance", "pcb-pours", "polygon-pour",
-  "component-classes", "query", "import-link", "source-file", "sch-import", "altium-rules", "pcb-import", "io", "connectivity", "net-intent", "signals", "rules", "import-rules",
+  "component-classes", "query", "import-link", "source-file", "sch-import", "altium-rules", "pcb-import", "io", "connectivity", "net-intent", "signals", "rules", "altium-rule-conversion", "import-rules",
   "stroke-font", "vectorize", "pcb-text-rich", "pcb-text", "pcb-draw", "drc", "checks", "packages/drc/finding-table"]) require(appFile(m + ".js"));
 require("../pcb/dense-board.js");
 const R = WaffleRules, T = WaffleFindingTable, K = WaffleChecks;
