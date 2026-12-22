@@ -8,6 +8,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
 for (const m of ["model", "project-session", "sch-objects", "nav-common", "keymap", "shell/ui/shortcut", "crossprobe", "review-comments", "review-annotate"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const C = WaffleReviewComments, N = WaffleReviewAnnotate;
+globalThis.WaffleReviewCommentsUI = {}; // the panel needs a page: no pins to hit here
 
 function project() {
   const p = Waffle.project("Annotate");

@@ -525,7 +525,7 @@ globalThis.WaffleLibraryImportDbLib = (() => {
 
   // ------------------------------------------------------------------ UI Dialog (WaffleShell.dialog + WaffleUIKit)
   function pickFilesInput(accept, onPick, onError) {
-    globalThis.WaffleLibrary.ui.pickFiles({accept}).then(list => {
+    globalThis.WaffleLibraryPanelUI.ui.pickFiles({accept}).then(list => {
       if (list?.length) return onPick(list);
     }).catch(err => onError?.(err));
   }

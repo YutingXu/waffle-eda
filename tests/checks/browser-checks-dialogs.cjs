@@ -28,7 +28,7 @@ async function openDemo(browser) {
 }
 // A 0.025 mm track on the demo board and its Width violation (window.__v).
 const narrowTrack = page => page.evaluate(async () => {
-  const [rules] = await WaffleLazy.need(["WaffleRules", "WaffleDRCFixes", "WaffleDRCMarkers", "WaffleDRCWaivers", "WaffleDRCView"]), h = WaffleNavHost;
+  const [rules] = await WaffleLazy.need(["WaffleRules", "WaffleDRCFixesUI", "WaffleDRCMarkers", "WaffleDRCWaivers", "WaffleDRCView"]), h = WaffleNavHost;
   const doc = h.doc(), id = "qa-width";
   h.edit(() => doc.items.push({id, kind: "track", layer: "Top", net: "QA WIDTH", width: .025, points: [[4, 2], [8, 2]]}), "Add narrow test trace");
   const result = rules.drc(doc, h.defs(), rules.effective(doc, h.project()), {types: ["width"], limit: 100});
@@ -101,13 +101,13 @@ async function fixes(browser) {
     await narrowTrack(page);
     // A delayed fix click from the old inspector cannot target a copy with the same object IDs.
     await page.evaluate(async () => {
-      const h = WaffleNavHost, panel = WaffleDRCFixes.panel(h, window.__v);
+      const h = WaffleNavHost, panel = WaffleDRCFixesUI.panel(h, window.__v);
       await h.replaceProject(Waffle.clone(h.project()), {force:true, dirty:false});
       panel.querySelector(".drc-fix-button").click();
     });
     assert.equal(await width(page), .025, "a stale inspector preview cannot repair a replacement board");
     const pop = page.getByRole("dialog", {name: "Suggested fixes"});
-    const offer = () => page.evaluate(() => WaffleDRCFixes.offer(WaffleNavHost, window.__v, {x: 400, y: 300}));
+    const offer = () => page.evaluate(() => WaffleDRCFixesUI.offer(WaffleNavHost, window.__v, {x: 400, y: 300}));
     // Escape closes the popover and applies nothing.
     await offer();
     await pop.waitFor();
@@ -219,12 +219,14 @@ async function waiving(browser) {
     await confirm.click();
     await list.waitFor({state: "detached"});
     assert.equal((await waivers(page)).length, three, "an outdated confirmation cannot remove waivers");
-    await manage();
-    // An edit refused by the released revision must leave the rows and the refusal in view.
-    await page.evaluate(async () => {
+    // An edit refused by the released revision must leave the rows and the refusal in view. A release keeps the draft's ID.
+    const revision = status => page.evaluate(async status => {
       await WaffleLazy.need("WaffleRevisions");
-      WaffleNavHost.project().revision = {letter: "A", status: "released"};
-    });
+      WaffleNavHost.project().revision = {id: "qa-rev-a", letter: "A", status};
+    }, status);
+    await revision("draft");
+    await manage();
+    await revision("released");
     await removeAll.click();
     await confirm.click();
     assert.match(await list.locator(".ui-dialog-status").textContent(), /read-only/);
@@ -386,7 +388,7 @@ async function projectOptions(browser) {
   try {
     const opts = page.getByRole("dialog", {name: /^Project options · /});
     const level = () => page.evaluate(() => WaffleERC.settings(WaffleNavHost.project()).checks.duplicateDesignators ?? null);
-    const open = async () => { await page.evaluate(async () => { await WaffleLazy.need("WaffleERC"); WaffleNavHost.act("erc"); }); await opts.waitFor(); };
+    const open = async () => { await page.evaluate(async () => { await WaffleLazy.need("WaffleERCUI"); WaffleNavHost.act("erc"); }); await opts.waitFor(); };
     await open();
     const restore = opts.getByRole("button", {name: "Restore defaults", exact: true});
     assert.ok(await restore.isDisabled(), "Restore defaults is off while nothing is overridden");

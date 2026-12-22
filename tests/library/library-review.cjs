@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "zip", "vectorize", "pcb-text-rich", "pcb-text", "stackup", "rules", "fab-outputs",
-  "sch-objects", "library-panel", "footprint-wizard", "footprint-editor", "symbol-editor", "kicad-export", "kicad-schematic"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "sch-objects", "library-panel", "library-panel-ui", "footprint-wizard", "footprint-editor", "symbol-editor", "kicad-export", "kicad-schematic"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, L = WaffleLibrary, W = WaffleFootprintWizard, F = WaffleFabOutputs;
 const date = new Date(2026, 10, 18);
 const dual = () => {
@@ -63,7 +63,7 @@ const dual = () => {
   assert.ok(!L.validateDef(bad, {footprintWarnings: false}).ok);
   const p = A.project("w", []), infos = [];
   const ctx = {currentProject: () => p, edit: fn => { const s = JSON.stringify(p); try { fn(); } catch (e) { Object.assign(p, JSON.parse(s)); throw e; } }, info: m => infos.push(m)};
-  assert.equal(L.commitDef(ctx, bad), null); assert.match(infos[0], /overlap|touch/); assert.equal(p.library.length, 0);
+  assert.equal(WaffleLibraryPanelUI.commitDef(ctx, bad), null); assert.match(infos[0], /overlap|touch/); assert.equal(p.library.length, 0);
   console.log("PASS #3 commit of an invalid wizard result is refused with a message, nothing thrown");
 }
 // #4 Special strings in fab outputs (needs library-review-fixes.py --only fab).

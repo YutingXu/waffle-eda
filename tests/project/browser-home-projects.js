@@ -343,7 +343,7 @@ module.exports = async function homeProjects(browser) {
       await H.replaceProject(Waffle.project("Draft control", WaffleParts.catalogue), {force:true, dirty:false});
       const def = H.project().library.find(d => d.symbol), tab = "symbol-editor:" + def.id, before = steps();
       const draft = def => {
-        const editor = WaffleLibrary.openSymbolEditor({project: H.project(), info() {}}, def, {asTab: true});
+        const editor = WaffleLibraryPanelUI.openSymbolEditor({project: H.project(), info() {}}, def, {asTab: true});
         editor.change(() => { editor.meta.description = "Unsaved across an undo"; });
       };
       draft(def);

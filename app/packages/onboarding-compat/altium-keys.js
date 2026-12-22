@@ -293,7 +293,7 @@ globalThis.WaffleAltiumKeys = (() => {
   }
   // Shift+C (and the status-bar chip): clear the Filter and the net highlight together.
   function clearAll() {
-    const lit = host.clearHighlight(), Q = globalThis.WaffleQuery, filtered = !!Q?.applied?.();
+    const lit = host.clearHighlight(), Q = globalThis.WaffleQueryView, filtered = !!Q?.applied?.();
     if (filtered) Q.clear(true);
     host.info(filtered && lit ? "Filter and net highlight cleared" : filtered ? "Filter cleared" : lit ? "Net highlight cleared" : "No filter or net highlight to clear");
   }

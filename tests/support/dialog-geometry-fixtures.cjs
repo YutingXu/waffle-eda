@@ -107,7 +107,7 @@ function cases(page) {
   // board from channels): the state the board-level channel designators and Copy room formats need.
   const repeatedChannels = async () => {
     await page.evaluate(async () => {
-      await WaffleLazy.need(["WaffleSchObjects", "WaffleMultichannel", "WaffleRooms"]);
+      await WaffleLazy.need(["WaffleSchObjects", "WaffleMultichannelUI", "WaffleRooms"]);
       const host = WaffleNavHost, project = structuredClone(globalThis.geometryDemoProject);
       const sheet = project.documents.find(doc => doc.kind === "schematic"), part = sheet.items.find(item => item.kind === "part");
       const channel = Waffle.sheet("schematic", "Channel");

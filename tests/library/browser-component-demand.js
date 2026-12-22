@@ -211,7 +211,7 @@ module.exports = async function componentDemand(browser) {
     assert.equal(await fly.getByRole("menuitem", {name:"Via", exact:true}).count(), 0);
     await page.keyboard.press("Escape");
     await page.evaluate(async () => {
-      const H = WaffleNavHost, D = await WaffleLazy.need("WaffleDrawing");
+      const H = WaffleNavHost, [D] = await WaffleLazy.need(["WaffleDrawing", "WaffleDrawingUI"]);
       const drawing = D.create(H.project(), {preset:"empty"});
       H.edit(() => H.project().documents.push(drawing), "Add drawing");
       await H.selectDocument(drawing.id);

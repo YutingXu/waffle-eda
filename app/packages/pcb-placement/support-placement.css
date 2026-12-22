@@ -1,4 +1,4 @@
-/* Place Decoupling / Terminations / Support Components preview card (support-placement.js) and the
+/* Place Decoupling / Terminations / Support Components preview card (support-placement-ui.js) and the
    Placement role section of Properties. Design tokens only. */
 .spc-card {position:absolute;top:var(--s-12);right:var(--s-12);z-index:var(--z-float);display:flex;flex-direction:column;max-height:calc(100% - 24px)}
 /* The parts scroll inside the card; a part far from its pin shows its distance in the warning ink; an unticked one dims. */

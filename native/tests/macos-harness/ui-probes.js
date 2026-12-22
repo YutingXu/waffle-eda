@@ -465,7 +465,7 @@ globalThis.__uiProbes = (() => {
   // ------------------------------------------------------------------ Filter panel
   async function filterPanel() {
     await toKind("pcb"); await cleanup(); await fitView();
-    const Q = globalThis.WaffleQuery;
+    const Q = globalThis.WaffleQueryView;
     const panel = () => document.querySelector(".panel-query");
     if (!visible(panel())) {
       // Open it from the menus with real clicks: View/Window › … or the palette action.
@@ -522,7 +522,7 @@ globalThis.__uiProbes = (() => {
       {groups, row: row?.textContent?.trim().slice(0, 30), highlight: host().highlight(), before, afterRow});
     await key("Escape");
     act("navigator-panel"); await wait(100);
-    host().setHighlight(""); globalThis.WaffleQuery?.clear?.(true);
+    host().setHighlight(""); globalThis.WaffleQueryView?.clear?.(true);
   }
 
   // ------------------------------------------------------------------ net highlight clicks

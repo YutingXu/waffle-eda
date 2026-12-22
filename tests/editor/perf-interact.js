@@ -220,7 +220,7 @@ async function probeAll(options) {
   }
   // Filter panel, Mask mode.
   {
-    const Q = globalThis.WaffleQuery || await WaffleLazy.need("WaffleQuery"), m = {select: false, zoom: false, mask: true, highlight: false};
+    const Q = globalThis.WaffleQueryView || await WaffleLazy.need("WaffleQueryView"), m = {select: false, zoom: false, mask: true, highlight: false};
     metrics.maskApply = frame(() => Q.apply("InNet('N5') Or InNet('N6')", m, {quiet: true}));
     metrics.maskExact = exact(8);
     metrics.maskPan = series(25, () => wheel(...mid, {deltaX: 6, deltaY: 4}));
@@ -237,7 +237,7 @@ async function probeAll(options) {
     rows("group").find(g => /^Components/.test(g.textContent))?.click(); flushRAF();
     const s = []; for (let j = 0; j < 8; j++) {const r = rows("net")[j]; if (!r) break; s.push(frame(() => r.click())); await settle(30);}
     metrics.navClick = stat(s); checks.navRows = s.length;
-    N.toggle(false); globalThis.WaffleQuery?.clear(true); H().clearHighlight(); flushRAF();
+    N.toggle(false); globalThis.WaffleQueryView?.clear(true); H().clearHighlight(); flushRAF();
   }
   checks.heapEndMB = heap();
   return {metrics, checks};

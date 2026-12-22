@@ -110,7 +110,7 @@ globalThis.WaffleTouchPrecision = (() => {
     if (input) {
       if (d.tool === "select") input.precision?.grips?.(p, consider);
     } else {
-      globalThis.WafflePCBDraw?.touchGrips?.(p,consider);
+      globalThis.WafflePCBDrawUI?.touchGrips?.(p,consider);
       if (d.tool === "select") {
         const v = h.view(), tol = Math.SQRT2 * radius / v.scale(), ids = h.selection();
         for (const item of v.query(h.doc(), h.defs(), [p[0]-tol,p[1]-tol,p[0]+tol,p[1]+tol])) {

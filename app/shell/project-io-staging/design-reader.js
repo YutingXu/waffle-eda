@@ -114,7 +114,7 @@ globalThis.WaffleDesignReader = (() => {
     check();
     if (bytes.byteLength !== file.size) throw Error("The library changed while opening. Select it again.");
     if (translator.id === "waffle-library") {
-      const library = await WaffleLazy.need("WaffleLibrary");
+      const library = await WaffleLazy.need("WaffleLibraryPanelUI");
       check();
       return (await library.readPortable({name:file.name,bytes},{signal})).read;
     }
@@ -187,7 +187,7 @@ globalThis.WaffleDesignReader = (() => {
     if (!input) {host.info("Open cancelled."); return null;}
     if (input.specialized) {
       const portable = input.specialized === "waffle-library";
-      const service = await WaffleLazy.need(portable ? "WaffleLibrary" : "WaffleNetlist");
+      const service = await WaffleLazy.need(portable ? "WaffleLibraryPanelUI" : "WaffleNetlist");
       work.check();
       if (portable ? !unchanged() : !documentCurrent()) throw Error("The project changed. Open the file again.");
       return {handled: !!(await (portable ? service.openPortableFiles(input.input) : service.importFiles(input.input)))};

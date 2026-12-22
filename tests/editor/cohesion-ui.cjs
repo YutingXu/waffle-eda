@@ -100,8 +100,9 @@ async function run() {
     globalThis.WaffleSchPlace.beginPart(def);
     const ctx = {tool: () => "place", pending: () => def, project: () => H.project(), doc: () => H.doc(), draw() {}, info() {}, canvas: $("#canvas")};
     assert.equal(globalThis.WaffleSchPlace.popover(ctx), true);
+    // (the first one of a session waits for the UI kit, #563)
+    await until(() => inspector().firstElementChild?.classList.contains("sp-docked"), "docked in #inspector");
     const form = inspector().firstElementChild;
-    assert.ok(form.classList.contains("sp-docked"), "docked in #inspector");
     assert.equal(form.getAttribute("role"), "region");
     assert.ok(form.querySelector('[aria-label="Comment"]'));
     assert.equal(globalThis.WaffleSchPlace.isOpen(), true);

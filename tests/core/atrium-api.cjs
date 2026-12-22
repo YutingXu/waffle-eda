@@ -611,6 +611,31 @@ require("../support/async-suite.cjs")(async()=>{
     assert.equal(x(0),from+5);
     for(const [key,value] of saved)if(value===undefined)delete globalThis[key];else globalThis[key]=value;
   }
+  // A revision edit waits for the revision store the first time (WaffleProposal.ready). What the wait can change is read
+  // after it: the project (a refresh brings a new object), the permission and the binding. Other edits do not wait.
+  {
+    const store=globalThis.WaffleRevisionStore,lazy=globalThis.WaffleLazy;
+    let project,epoch,grants,perms,loaded;
+    const host={project:()=>project,documentId:()=>project.documents[0].id,activeProjectId:()=>"slot",projectEpoch:()=>epoch,revision:()=>1,
+      capture:o=>WaffleProjectSession.capture(host,o),edit:fn=>{fn();return true;}};
+    const op=(path,after,before)=>({format:"atrium-ai",version:2,project:base.name,ops:[{op:"set",target:"project",path:[path],before,after}]});
+    const revise=async during=>{
+      project=A.clone(base);epoch=1;grants=1;perms={"read:project":true,"write:edits":true};
+      delete globalThis.WaffleRevisionStore;
+      globalThis.WaffleLazy={modules:()=>[],need:()=>new Promise(resolve=>{loaded=()=>{globalThis.WaffleRevisionStore=store;resolve(store);};})};
+      const {api}=API.create(host,{extension:{id:"script",permissions:perms},editEpoch:()=>grants}),pending=api.proposals.submit(op("revision",{id:WaffleUUID.next(),letter:"A",status:"draft"}),"Revise");
+      assert.equal(typeof pending.then,"function");
+      const asked=project;during();loaded();
+      return [await pending,asked.revision?.letter,project.revision?.letter];
+    };
+    try{
+      assert.deepEqual(await revise(()=>{project=A.clone(project);}),[{applied:1},undefined,"A"],"the refreshed project takes the edit");
+      assert.deepEqual(await revise(()=>{delete perms["write:edits"];grants++;}),[{applied:0,revoked:true},undefined,undefined]);
+      assert.deepEqual(await revise(()=>{project=A.clone(project);epoch++;}),[{applied:0,stale:true},undefined,undefined],"another project");
+      delete globalThis.WaffleRevisionStore;epoch=1;perms={"read:project":true,"write:edits":true};
+      assert.deepEqual(API.create(host,{extension:{id:"script",permissions:perms}}).api.proposals.submit(op("name","Plain",base.name),"Rename"),{applied:1});
+    }finally{globalThis.WaffleRevisionStore=store;if(lazy)globalThis.WaffleLazy=lazy;else delete globalThis.WaffleLazy;}
+  }
   // Security regressions: own fields only, no code-bearing proposals.
   {
     const s2=API.headless(A.clone(base),{extension:{id:"script",permissions:API.SCRIPT_PERMISSIONS}}).api;

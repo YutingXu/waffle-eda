@@ -98,7 +98,7 @@ async function pin(page, made) {
   for (let y = cy - 4; y <= cy + 4; y++) for (let x = tipX - 3; x <= tipX + 3; x++) if (!near(at(data, w, x, y), accent, 120)) ink++;
   assert.ok(ink >= 4, "the number sits in the head centre (" + ink + " ink pixels)");
   // The hit target is the head.
-  assert.ok(await page.evaluate(({x, y}) => { const h = WaffleNavHost, p = h.panes().find(q => q.active); return !!WaffleReviewComments.pinAt(p, x, y); }, {x: geo.x, y: cy + clip.y}));
+  assert.ok(await page.evaluate(({x, y}) => { const h = WaffleNavHost, p = h.panes().find(q => q.active); return !!WaffleReviewCommentsUI.pinAt(p, x, y); }, {x: geo.x, y: cy + clip.y}));
 }
 
 async function noteHover(page) {
@@ -130,13 +130,13 @@ async function noteHover(page) {
 }
 
 async function filterComments(page) {
-  await page.evaluate(() => {
-    const h = WaffleNavHost, review = WaffleReviewComments, project = h.project();
+  await page.evaluate(async () => {
+    const h = WaffleNavHost, review = WaffleReviewComments, project = h.project(), UI = await WaffleLazy.need("WaffleReviewCommentsUI");
     const doc = project.documents.find(d => d.kind === "pcb").id, anchor = {kind:"point", at:[0, 0]};
     const thread = review.add(project, {doc, anchor, text:"Check the board footprint"});
     review.reply(project, thread.id, {text:"調査済み"});
     review.setStatus(project, thread.id, "resolved");
-    review.toggle(true);
+    UI.toggle(true);
   });
   const panel = page.locator('[data-dock="comments"]');
   const search = panel.getByRole("searchbox", {name:"Search comments"});

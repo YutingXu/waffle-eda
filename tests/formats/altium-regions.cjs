@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const name of ["model","board-shape","board-shape-sources","altium-ids","pcb-pours","pcb-import","io","pcb-appearance","spatial","stackup",
-  "polygon-pour","pcb-draw","pcb-text","rules","zip","fab-outputs","altium-export","ipc2581"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
+  "polygon-pour","pcb-draw","pcb-text","rules","zip","fab-outputs","altium-rule-conversion","altium-export","ipc2581"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
 const A=Waffle, B=WaffleBoardShape, U=.00000254, none=65535;
 const rect=(x,y,w,h)=>[[x,y],[x+w,y],[x+w,y+h],[x,y+h]];
 const tick=x=>Math.round(x/U);

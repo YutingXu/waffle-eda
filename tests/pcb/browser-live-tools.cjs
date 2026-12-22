@@ -77,7 +77,7 @@ module.exports = async function liveTools(browser) {
   await page.addInitScript(() => localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs", version:1, values:{"general.startPage":"never", "routing.suggest":false}})));
   await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
   await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
-  await page.evaluate(() => WaffleLazy.need(["WafflePolygonPour", "WafflePCBDraw", "WafflePCBEdit", "WaffleRouter", "WaffleLength", "WaffleMultiRoute", "WaffleAltiumKeys",
+  await page.evaluate(() => WaffleLazy.need(["WafflePolygonPour", "WafflePCBDrawUI", "WafflePCBEdit", "WaffleRouter", "WaffleLength", "WaffleMultiRoute", "WaffleAltiumKeys",
     "WaffleKeymapPresets", "WaffleDrawing", "WaffleRooms", "WafflePastePlan", "Waffle3D"].filter(n => WaffleLazy.modules().includes(n))).then(() => WaffleLazy.need("WaffleCommandBar")));
 
   // ------------------------------------------------------------ a live operation, and each way of leaving it

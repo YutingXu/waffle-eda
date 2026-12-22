@@ -24,6 +24,7 @@ require("../support/async-suite.cjs")(async () => {
   });
   ctx.globalThis = ctx;
   loadScript(ctx, "app/shared/encoding-crypto/uuid-v7.js"); // an eager script the page loads first
+  loadScript(ctx, "app/kernel/records/revision-record.js");
   loadScript(ctx, "app/kernel/runtime/project-session.js");
   loadScript(ctx, "app/shell/project-io-staging/leave-project.js");
   loadScript(ctx, "app/kernel/transactions/undo-store.js");
@@ -302,6 +303,16 @@ require("../support/async-suite.cjs")(async () => {
     const sameObject = PS.capture(host);
     folder = {};
     assert.ok(!sameObject());
+  }
+
+  // A realm with a document and no translator still names a new project.
+  {
+    ctx.document = {};
+    assert.equal(PS.untitledName(), "Untitled");
+    assert.ok(PS.untitled("Untitled") && !PS.untitled("Amplifier"));
+    ctx.WaffleI18n = {define: () => () => "Ohne Titel"};
+    assert.equal(PS.untitledName(), "Ohne Titel");
+    delete ctx.document; delete ctx.WaffleI18n;
   }
 
   // A switch can install a different draft in the same objects. Neither a

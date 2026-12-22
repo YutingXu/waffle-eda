@@ -1202,9 +1202,9 @@ globalThis.WaffleChecks = (() => {
     const report = e => { if (current()) h.info?.(e.message); };
     const ctx = {...(h.messageContext?.() || {}), info: h.info};
     if (domains.includes("schematic") && p.documents.some(d => d.kind === "schematic")) {
-      await need(["WaffleERC", "WaffleMessages"]);
+      await need(["WaffleERCUI", "WaffleMessages"]);
       if (!current()) return;
-      try { await G.WaffleERC.compile({...ctx, isCurrent: current}); } catch (e) { report(e); }
+      try { await G.WaffleERCUI.compile({...ctx, isCurrent: current}); } catch (e) { report(e); }
       if (!current()) return;
     }
     if (domains.includes("layout")) {

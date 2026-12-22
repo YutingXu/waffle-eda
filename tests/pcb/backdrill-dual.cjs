@@ -10,7 +10,7 @@ for (const m of [
   "impedance", "stackup-materials", "stackup", "stackup-ui", "viastack", "via-stubs", "rigid-flex",
   "board-shape-core", "board-shape", "land-contours", "mask-openings", "geometry-material",
   "polygon-pour", "autorouter", "fab-outputs", "odb-eda", "view3d-measure-layers",
-  "altium-export", "pcb-import"
+  "altium-rule-conversion", "altium-export", "pcb-import"
 ]) {
   require(appFile(m + ".js"));
 }

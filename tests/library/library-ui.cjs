@@ -54,7 +54,7 @@ async function run() {
   assert.equal(H.project().library.find(d => d.id === def.id).value, "OPA2333A");
 
   // Library › Check….
-  WaffleLibrary.checkLibrary(ctx); await tick();
+  WaffleLibraryPanelUI.checkLibrary(ctx); await tick();
   const chk = open("Check project library");
   // The counts are the footer's status: plurals, zero counts left out.
   assert.match(chk.querySelector(".ui-dialog-status").textContent, /^(\d+ (errors?|warnings?|notes?)( · )?)+ in \d+ components?$/);

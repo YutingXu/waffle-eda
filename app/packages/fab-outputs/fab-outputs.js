@@ -2088,7 +2088,7 @@ globalThis.WaffleFabOutputs = (() => {
     if (!doc) { ctx.info?.("Open a board layout first."); return; }
     const K = await globalThis.WaffleLazy.need("WaffleUIKit");
     if (ctx.isCurrent?.() === false) return;
-    const working = globalThis.WaffleProjectSession?.workingId(ctx.project);
+    const working = WaffleRevisionRecord.workingId(ctx.project);
     let memory = remembered.get(ctx.project);
     if (!memory || memory.working !== working) {
       memory = {working, boardOptions: new Map()};
