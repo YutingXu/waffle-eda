@@ -28,7 +28,7 @@ globalThis.WaffleRulesEditor = (() => {
   const keyOf=s=>s.kind+":"+(s.category||s.type||s.id||s.what||"");
 
   // "Rules for this…" (context-menu.js): the next open() shows the rules that apply to this object first.
-  let nextSubject=null,openEditor=null;
+  let nextSubject=null,openEditor=null,ercTurn=0;
   function rulesFor(subject){nextSubject=subject&&typeof subject==="object"?subject:null;}
   // The Rules and Constraints Editor: non-modal, from the schematic or the layout (the project's board), one
   // at a time. With project rules (project-rules.js) it edits the project's rule book: this board's rules,
@@ -41,7 +41,11 @@ globalThis.WaffleRulesEditor = (() => {
     const K=globalThis.WaffleUIKit;
     const {project}=ctx,D=globalThis.WaffleAltiumRules,emptySources=[],P=globalThis.WaffleProjectRules,E=globalThis.WaffleERC;
     const subject=nextSubject;nextSubject=null;
-    const ercOptions=()=>globalThis.WaffleERCUI?WaffleERCUI.options(ctx):lazy.need("WaffleERCUI").then(()=>WaffleERCUI.options(ctx),e=>ctx.info?.(e.message));
+    // Project options is modal: of several clicks while its file loads, only the last opens it.
+    const ercOptions=()=>{
+      const turn=++ercTurn;
+      return globalThis.WaffleERCUI?WaffleERCUI.options(ctx):lazy.need("WaffleERCUI").then(()=>turn===ercTurn?WaffleERCUI.options(ctx):null,e=>ctx.info?.(e.message));
+    };
     const doc=A.currentBoard(project,ctx.doc);
     if(!doc){if(E)return ercOptions();ctx.info?.("Rules apply to a board layout; this project has none yet.");return null;}
     const V=globalThis.WaffleDocViews;

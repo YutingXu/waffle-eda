@@ -367,6 +367,20 @@ async function main() {
   assert.equal(loadCounts().failed,1,"a successful retry preserves the earlier failure");
   session.stop();
   assert.equal(D.performance,null);
+  // An engine and its UI in one entry: a file loaded by hand (a Node harness) is not loaded again.
+  {
+    const kept = [globalThis.WaffleVariants, globalThis.WaffleVariantsUI], engine = {};
+    L.release("WaffleVariants");
+    globalThis.WaffleVariants = engine; delete globalThis.WaffleVariantsUI; appended.length = 0;
+    assert.equal(L.has("WaffleVariants"), false, "its UI is still to load");
+    assert.equal(await L.need("WaffleVariants"), engine);
+    assert.deepEqual(appended.filter(f => f.endsWith(".js")), ["packages/editor-tools/variants-ui.js"], "the engine is not loaded again");
+    globalThis.WaffleVariantsUI = {}; appended.length = 0;
+    assert.equal(L.has("WaffleVariants"), true, "both files loaded by hand");
+    assert.equal(await L.need("WaffleVariants"), engine);
+    assert.deepEqual(appended, []);
+    [globalThis.WaffleVariants, globalThis.WaffleVariantsUI] = kept;
+  }
   // prefetch never throws and loads on idle.
   appended.length = 0; L.prefetch(["WaffleSwap", "WaffleNope"]); assert.equal(appended.length, 0, "nothing before idle");
   for (let i = 0; i < 20 && !appended.length; i++) await new Promise(r => setTimeout(r, 30));

@@ -237,7 +237,7 @@ globalThis.WaffleSavedViews = (() => {
     let scope;
     if (applied?.docId === live.documentId && (applied.scope || applied.text)) {
       const source = applied.scope ?? applied.text;
-      const converted = typeof source === "string" ? G.WaffleQueryExchange.fromClassic(source,{layer:G.WaffleQuery?.layerKey}) : {ok:true, scope:source};
+      const converted = typeof source === "string" ? G.WaffleQueryExchange.fromClassic(source) : {ok:true, scope:source};
       if (converted.ok) scope = converted.scope;
       else if (!transient) unavailable("invalid_filter", "The current filter cannot be saved as a native query. " + converted.diagnostics[0]?.message);
     }

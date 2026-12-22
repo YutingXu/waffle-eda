@@ -402,6 +402,7 @@ globalThis.WaffleLazy = (() => {
     "packages/pcb-autorouter/fanout.js": "WaffleFanout", "packages/ai-assistant/ai.js": "WaffleAI", "packages/import-export-kicad/kicad-export.js": "WaffleKiCad",
     "packages/import-export-kicad/kicad-schematic.js": "WaffleKiCadSchematic", "packages/import-export-kicad/kicad-library-export.js": "WaffleKiCadLibraryExport", "packages/review/revision-review.js": "WaffleRevisionReview", "packages/review/revision-present.js": "WaffleRevisionPresent",
     "packages/review/revision-geometry.js": "WaffleRevisionGeometry", "packages/review/revision-panel.js": "WaffleRevisionPanel", "packages/bom/bom.js": "WaffleBOM", "packages/bom/bom-optimiser.js": "WaffleBOMOptimiser",
+    "packages/editor-tools/variants.js": "WaffleVariants", "packages/editor-tools/variants-ui.js": "WaffleVariantsUI",
     "shell/project-io-staging/external-tools.js": "WaffleExternalTools",
     "kernel/runtime/atrium-api.js": "WaffleAPI", "extensions/manifests.js": "WaffleBuiltinExtensionManifests", "shell/extension-host/extension-palette.js": "WaffleExtensionPalette", "shell/extension-host/extensions.js": "WaffleExtensions", "shell/commands-keymap/scripting.js": "WaffleScripting",
     "packages/library/library-panel.js": "WaffleLibrary", "packages/library/footprint-wizard.js": "WaffleFootprintWizard", "packages/library/footprint-editor.js": "WaffleFootprintEditor", "packages/library/symbol-editor.js": "WaffleSymbolEditor", "packages/insights/net-intent.js": "WaffleNetIntent", "packages/insights/net-intent-index.js": "WaffleNetIntentIndex"};

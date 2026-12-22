@@ -82,7 +82,7 @@ globalThis.WaffleContextMenu = (() => {
         if (globalThis.WaffleDRCView?.checkNet) return WaffleDRCView.checkNet(ctx.net);
         return globalThis.WaffleLazy?.need?.("WaffleDRCView")?.then?.(() => ctx.isCurrent() && WaffleDRCView.checkNet?.(ctx.net));
       }}],
-    // Signals (signals.js, signals-panel.js): the net's signal, or declaring one; a name-matched pair is offered, never applied.
+    // Signals (signals.js, signals-panel.js; the panel is signals-panel-ui.js): the net's signal, or declaring one; a name-matched pair is offered, never applied.
     ["Show signal", "signals-panel", {kind:"pcb", when:ctx => !!signalOf(ctx), label:ctx => t("ctx.signal_show", {name:signalOf(ctx).name}), run:ctx => signalsPanel(ctx, P => P.show(ctx.host, signalOf(ctx).name), "WaffleSignalsPanelUI")}],
     ["Declare signal from net", "signals-panel", {kind:"pcb", when:ctx => net(ctx) && !!globalThis.WaffleSignals && !signalOf(ctx) && !pairOffer(ctx), label:ctx => t("ctx.signal_declare", {net:ctx.net}),
       run:ctx => signalsPanel(ctx, P => edit(ctx, () => P.actions.newSignal(ctx.host.project(), ctx.doc, {nets:[ctx.net]}), SIGNALS))}],
