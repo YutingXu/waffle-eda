@@ -66,7 +66,7 @@ MODULES = ModuleTable({
     "links": _app("packages/slides-views/links", "link-record", "model", "hierarchy", "datasheet-record", "design-query-record", "calculation-records"),
     "format-2-upgrades": _app("kernel/format2/format-2-upgrades", "format-2-codec"),
     "revision-store": _app("kernel/model/revision-store", "model", "sha256", "format-2-model", "format-2-upgrades"),  # proposals judge revision edits with it
-    "project-session": _app("kernel/runtime/project-session", "uuid-v7"),
+    "project-session": _app("kernel/runtime/project-session", "uuid-v7", "revision-record"),
     "revision-record": _app("kernel/records/revision-record"),
     "format-2-model": _app("kernel/format2/format-2-model", "revision-record", "base64", "uuid-v7", "pour-marker", "format-2-codec", "format-2-values", "notebook-image-format", "design-query-record", "link-record", "datasheet-record"),
     "format-2-git": _app("packages/history-diff-merge/format-2-git", "format-2-model"),

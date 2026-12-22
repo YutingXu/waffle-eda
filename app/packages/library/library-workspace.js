@@ -21,6 +21,7 @@ globalThis.WaffleLibraryView = (() => {
       selection: () => host.selection?.() || [],
       edit: (fn, label, touched) => host.edit(fn, label, touched),
       info: msg => host.info?.(msg),
+      lastInfo: host.lastInfo,
       placeDef: (def, kind) => host.placeDef?.(def, kind),
       act: a => host.act?.(a)
     };
