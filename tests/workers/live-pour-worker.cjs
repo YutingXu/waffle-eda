@@ -50,7 +50,7 @@ const bootstrap = `
 const G = globalThis, P = WafflePolygonPour, U = WaffleUndoStore;
 G.document = {baseURI:"https://waffle.test/app/index.html"};
 G.Worker = Worker;
-let workers = 0, holdResult = false, held = null, releaseHeld = null, requests = 0, crashNext = false, solversStarted = 0;
+let workers = 0, holdResult = false, held = null, releaseHeld = null, requests = 0, releases = 0, crashNext = false, solversStarted = 0;
 G.WaffleWorkerPool = {script(name) {
   assert.equal(name, "packages/pcb-pours/live-pour-worker.js");
   workers++;
@@ -65,6 +65,7 @@ G.WaffleWorkerPool = {script(name) {
           return;
         }
       }
+      if (data.type === "release") releases++;
       w.postMessage(data);
     },
     terminate() {return w.terminate();}
@@ -247,6 +248,66 @@ async function main() {
   host.redo();
   await settle("redo", true);
   assert.equal(height(),11);
+
+  // Repour All fills every pour itself: the live refill under way stops, none runs beside it, a Save
+  // waits for it, and the refill worker keeps its mirror but none of its pours' sessions.
+  {
+    const before = commits, asked = requests, released = releases, stamp = P.reuse.last;
+    holdResult = true;
+    move(12);
+    await until(() => held, "the edit's live refill has its reply held back");
+    const asking = requests;
+    assert.ok(asking > asked, "the live refill was asked for");
+    const said = [];
+    let beside = null;
+    const run = P.repour(board, defs, {project}, fn => {beside = requests - asking;host.edit(fn);}, message => said.push(message));
+    await until(() => releases > released, "Repour All releases the refill worker's sessions");
+    const saving = P.live.pendingSave(board);
+    assert.ok(saving, "Save waits while Repour All fills the board");
+    holdResult = false;
+    held(); held = null;
+    await run;
+    assert.equal(commits, before, "the stopped live refill commits nothing");
+    assert.notEqual(P.reuse.last, stamp);
+    assert.equal(P.reuse.last.restarts, 0, "Repour All runs once");
+    assert.equal(said.at(-1), "Polygon pours repoured");
+    await saving;
+    assert.equal(beside, 0, "no live refill ran beside it");
+    await settle("Repour All in place of a live refill", true);
+    // The next edit fills exactly from the mirror, the released sessions prepared again.
+    move(11);
+    await settle("the first edit after Repour All", true);
+    assert.equal(workers, 1, "the refill worker stays");
+    const prepared = Object.values(P.live.last.polygons || {}).map(st => st.preparedItems?.full);
+    assert.ok(prepared.length && prepared.every(full => full === "first"), "the refill worker let go of its sessions: " + prepared);
+  }
+
+  // A Repour All of every pour that ends without storing its copper (its commit is refused here): a
+  // Save waits on it alone, with no live refill under way or due, and the live refill it held back
+  // runs when it is over.
+  {
+    const before = commits;
+    holdResult = true;
+    move(12);
+    await until(() => held, "the edit's live refill has its reply held back");
+    let busy = null, saving = null, asked = null;
+    await P.repour(board, defs, {project}, () => {busy = P.live.busy;saving = P.live.pendingSave(board);asked = requests;},
+      message => {
+        if (message !== "Repouring polygon pours…") return;
+        holdResult = false;
+        held(); held = null;
+        // An edit while Repour All fills the board: its live refill waits.
+        move(13);
+      });
+    assert.equal(busy, false, "no live refill is under way or due while Repour All fills the board");
+    assert.ok(saving, "Save waits for Repour All alone");
+    assert.equal(commits, before, "the refused Repour All stored nothing");
+    await until(() => requests > asked, "the live refill Repour All held back runs once it ends without copper");
+    await saving;
+    await settle("a Repour All that stored nothing", true);
+    move(11);
+    await settle("after a Repour All that stored nothing", true);
+  }
 
   // Online DRC asks tiles.previewing before it sends an edit to its worker (drc-view.js yields):
   // true from the staged tile preview until its patch has painted.

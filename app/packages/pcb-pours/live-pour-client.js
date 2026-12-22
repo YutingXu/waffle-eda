@@ -104,6 +104,9 @@ globalThis.WaffleLivePourClient = (() => {
       catch {mirror = null;}
       finish(request, moved());
     }
+    // The worker lets go of its pours' sessions (their next refill prepares and solves in full). Its
+    // mirror of the board stays.
+    function release() { worker?.postMessage({type:"release"}); }
     function cancelSpeculate() {
       if (!specActive) return false;
       const request = specActive;
@@ -450,7 +453,7 @@ globalThis.WaffleLivePourClient = (() => {
     // (tables: the reply's findings come as finding tables, which this thread reads)
     const check = (doc, defs, project, journal, still, options) =>
       send(doc,defs,project,journal,still,{type:"drc",tables:true,...options});
-    return {refill, check, accept, cancel, close, idle, speculate, cancelSpeculate, canSpeculate, versionsFor, sameVersions, running: () => !!worker};
+    return {refill, check, accept, cancel, release, close, idle, speculate, cancelSpeculate, canSpeculate, versionsFor, sameVersions, running: () => !!worker};
   }
   async function check(doc, defs, project, still, {copy,keep,...options}, session) {
     if (!session?.worker?.running() && !globalThis.WaffleDRCWorkerSource) await globalThis.WaffleLazy.need("WaffleDRCWorkerSource");
