@@ -131,8 +131,10 @@ async function workspaceWindow(page) {
       if (operation === "snapshot") return JSON.parse(JSON.stringify({document: value.document, revision: main.revision, epoch: "main", project: main.project}));
       if (operation !== "command" || value.kind !== "edit") return true;
       const {revision, ops} = value.data;
-      if (revision !== main.revision) return {refused: "The project changed. Review the current tab before editing again."};
-      WaffleProposal.applyChecked(main.project, {format: "atrium-ai", version: 2, tool: "workspace-edit", project: main.project.name, source_sha256: null, ops}, {designators: false, trial: false});
+      const refused = {refused: "The project changed. Review the current tab before editing again."};
+      if (revision !== main.revision) return refused;
+      try { WaffleProposal.applyChecked(main.project, {format: "atrium-ai", version: 2, tool: "workspace-edit", project: main.project.name, source_sha256: null, ops}, {designators: false, trial: false}); }
+      catch { return refused; }
       const receipt = {id: value.data.id, revision: ++main.revision};
       const after = main.afterEdit; main.afterEdit = null; after?.();
       setTimeout(main.refresh, 40);
@@ -211,19 +213,20 @@ async function workspaceWindow(page) {
     return {applied: moved.applied, by: (await api.items.get(id)).points[0][0] - before};`);
   assert.deepEqual(r.value, {applied: 1, by: 1}, "a copper refill while the callback waits leaves the transaction current");
 
-  // The user edits in this window while the script's first edit is on its way. The main window refuses that edit, as it
-  // refuses the second of two quick edits of the user's; the script's open transaction stops and the reason stays shown.
+  // Two quick edits of one field: the second replaces a width that is no longer there, so it is refused and says why.
   assert.deepEqual(await page.evaluate(id => [0.6, 0.9].map(width =>
     WaffleNavHost.edit(() => { WaffleNavHost.doc().items.find(i => i.id === id).width = width; }, "Widen")), tracks[6]), [true, true]);
   await page.waitForFunction(id => WaffleNavHost.doc().items.find(i => i.id === id).width === 0.6, tracks[6]);
   assert.match(await page.evaluate(() => document.getElementById("status").textContent), /Review the current tab/);
+  // The user edits in this window while the script's first edit is on its way: it waits for that one and is made, and
+  // the script's open transaction stops.
   r = await run(`const [a, b] = ${ids(5, 6)};
     console.log("widenHere " + b);
     return Promise.all([
       api.transaction("First", tx => tx.move(a, 1, 0)),
       api.transaction("Second", async tx => { await new Promise(resolve => setTimeout(resolve, 200)); tx.move(b, 1, 0); })]);`);
   assert.deepEqual(r.value.map(t => [t.applied, !!t.stale]), [[1, false], [0, true]], "a user's edit in this window stops the script's open transaction");
-  assert.match(await page.evaluate(() => document.getElementById("status").textContent), /Review the current tab/, "the user is told");
+  assert.deepEqual((await both(tracks[6])).map(t => t[1]), [0.77, 0.77], "the user's edit is made");
 
   // An edit the main window made is reported as made when it could not be kept for recovery, and as unknown when no
   // answer came; the refresh shows either.
