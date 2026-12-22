@@ -475,7 +475,7 @@ globalThis.WaffleStartPage = (() => {
     mark.src = "brand/waffle-mark-butter.svg"; mark.alt = ""; mark.width = mark.height = 48;
     const release = globalThis.WaffleAbout;
     head.append(mark, welcomeWordmark(), el("p", "sp-release", t("start.release_label", {
-      name:release?.CODENAME ?? "Butter", version:release?.VERSION ?? "0.8.7",
+      name:release?.CODENAME ?? "Butter", version:release?.VERSION ?? "0.8.8",
     })));
     const actions = el("nav", "sp-actions"); actions.setAttribute("aria-label", "Start");
     const fresh = startAction("new", "New project…", "plus", () => pend(h => h?.act?.("new")));
