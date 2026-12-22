@@ -196,6 +196,9 @@ globalThis.WaffleInsightsPCB = (() => {
     // o.due(): whether it is time to yield (the Insights engine's clock). Without it the loops
     // yield after a fixed amount of work.
     const due = o.due, pause = every => due ? due() : every;
+    // o.scratch: the arrays with an entry per cell, for the caller's next island (a pass checks one after
+    // another); each may be longer than asked for, with what the last island left in it.
+    const scratch = o.scratch || {}, cells = (name, Type, n) => scratch[name]?.length >= n ? scratch[name] : (scratch[name] = new Type(n));
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, E = 0;
     for (const r of rings) { for (let i = 0; i < r.length; i += 2) { const x = r[i], y = r[i + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } E += r.length >> 1; }
     const bw = x1 - x0, bh = y1 - y0;
@@ -217,7 +220,7 @@ globalThis.WaffleInsightsPCB = (() => {
     yield;
     // Scanline fill at cell centres (even-odd). (A row's crossings in a Float64Array, sorted in place: a stable
     // sort, as Array sort is, without a number object for each comparison.)
-    const inside = new Uint8Array(C);
+    const inside = cells("inside", Uint8Array, C).fill(0, 0, C);
     let xs = new Float64Array(64), tmp = new Float64Array(64), nx = 0;
     for (let r = 0; r < H; r++) {
       const yc = oy + (r + .5) * h;
@@ -237,7 +240,7 @@ globalThis.WaffleInsightsPCB = (() => {
       if (pause((r & 127) === 127)) yield;
     }
     // Squared Euclidean distance (in cells) to the nearest outside cell centre (Felzenszwalb).
-    const INF = 1e20, f = new Float64Array(C), n = Math.max(W, H), g = new Float64Array(n), d = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1);
+    const INF = 1e20, f = cells("f", Float64Array, C), n = Math.max(W, H), g = new Float64Array(n), d = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1);
     if (due) yield;
     for (let c = 0; c < C; c++) f[c] = inside[c] ? INF : 0;
     const edt = len => {
@@ -262,17 +265,17 @@ globalThis.WaffleInsightsPCB = (() => {
       const bucket = new Int32Array(maxF + 2);
       for (let c = 0; c < C; c++) if (inside[c]) bucket[maxF - f[c] + 1]++;
       for (let k = 1; k < bucket.length; k++) bucket[k] += bucket[k - 1];
-      order = new Int32Array(count);
+      order = cells("order", Int32Array, C);
       for (let c = 0; c < C; c++) if (inside[c]) order[bucket[maxF - f[c]]++] = c;
     } else {
-      const cells = [];
-      for (let c = 0; c < C; c++) if (inside[c]) cells.push(c);
-      order = Int32Array.from(cells.sort((a, b) => f[b] - f[a]));
+      const all = [];
+      for (let c = 0; c < C; c++) if (inside[c]) all.push(c);
+      order = Int32Array.from(all.sort((a, b) => f[b] - f[a]));
     }
     yield;
     // Merge tree of the distance maxima: a cell joining two components that are each wide (peak width and
     // area) at a level narrower than T is a neck candidate (the saddle of the widest path between them).
-    const par = new Int32Array(C).fill(-1), size = new Int32Array(C), peak = new Int32Array(C);
+    const par = cells("par", Int32Array, C).fill(-1, 0, C), size = cells("size", Int32Array, C), peak = cells("peak", Int32Array, C);
     const find = c => { while (par[c] !== c) { par[c] = par[par[c]]; c = par[c]; } return c; };
     const widthAt = c => 2 * (Math.sqrt(f[c]) - .5) * h, cands = [], area = h * h;
     // Neighbour offsets: the four sides first. The loops below index them: inside a generator a
@@ -302,7 +305,8 @@ globalThis.WaffleInsightsPCB = (() => {
     cands.sort((a, b) => a.w - b.w);
     // Keep a candidate only when it is the sole connection: a flood from one side, with a disk around
     // the saddle removed, must not reach the other side through any copper.
-    const seen = new Int32Array(C), queue = new Int32Array(C), out = [];
+    // (the merge tree is done with: its arrays serve the floods)
+    const seen = par.fill(0, 0, C), queue = size, out = [];
     let stamp = 0;
     for (const cd of cands.slice(0, verify)) {
       stamp++;
@@ -381,6 +385,7 @@ globalThis.WaffleInsightsPCB = (() => {
     if (!regions.length) return out;
     if (!P?.contours) { ctx.notes.push("Poured copper was not checked for necks (the pour module is not loaded)."); return out; }
     const key = "neck|" + s.width + "|" + s.ratio, memos = perRegion(ctx, "neck");
+    const scratch = {};
     let skipped = 0;
     for (const reg of regions) {
       const poly = reg.polygon != null ? ctx.byId.get(reg.polygon) : null;
@@ -391,7 +396,7 @@ globalThis.WaffleInsightsPCB = (() => {
         let rings;
         try { rings = P.contours(reg); } catch { rings = null; }
         if (ctx.due()) yield;
-        const necks = rings?.length ? yield* necksOf(rings, s.width, {ratio: s.ratio, due: ctx.due}) : [];
+        const necks = rings?.length ? yield* necksOf(rings, s.width, {ratio: s.ratio, due: ctx.due, scratch}) : [];
         memo = {key, necks, sig: null, raw: null};
         memos.set(reg, memo);
         yield;
