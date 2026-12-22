@@ -236,6 +236,8 @@
         throw Object.assign(Error("The project changed during this Butter command."), {code:"stale_source"});
       if (ops?.length) {
         const proposal = proposalAPI.guarded(project, receipt.command, ops);
+        await proposalAPI.ready(proposal);
+        if (!current()) throw Object.assign(Error("The project changed during this Butter command."), {code:"stale_source"});
         const prepared = proposalAPI.prepare(project, proposal, G.Waffle.validate);
         if (mode === "write") {
           if (allowWrite && options.beforeCommit) {

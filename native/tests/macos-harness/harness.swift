@@ -1190,8 +1190,8 @@ extension Desktop {
         // 11. Print (PDFKit) and PDF export
         _ = await js("""
             window.__printed = undefined;
-            if (globalThis.WaffleLazy && !globalThis.WafflePrint) await WaffleLazy.need('WafflePrint');
-            WafflePrint.print(WaffleNavHost.project(), {...WafflePrint.DEFAULTS}, 'Harness.pdf').then(v => window.__printed = v, e => window.__printed = 'ERR ' + e.message);
+            if (globalThis.WaffleLazy && !globalThis.WafflePrintUI) await WaffleLazy.need('WafflePrintUI');
+            WafflePrintUI.print(WaffleNavHost.project(), {...WafflePrint.DEFAULTS}, 'Harness.pdf').then(v => window.__printed = v, e => window.__printed = 'ERR ' + e.message);
             return true
             """)
         if let printSheet = await sheet(15) {

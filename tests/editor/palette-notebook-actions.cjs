@@ -89,7 +89,7 @@ async function main() {
   const board = {id:"board",kind:"pcb",items:[]}, effects = [];
   const def = {id:"part", name:"Part", symbol:{}};
   globalThis.WafflePalette = {};
-  globalThis.WaffleSignalsPanel = {show:() => effects.push("class")};
+  globalThis.WaffleSignalsPanelUI = {show:() => effects.push("class")};
   globalThis.WaffleLibraryPanelUI = {reveal:() => effects.push("reveal")};
   Object.assign(host, {docById:() => board, selectDocument:() => effects.push("select"),
     defs:() => new Map([[def.id,def]]), act:id => effects.push(id)});

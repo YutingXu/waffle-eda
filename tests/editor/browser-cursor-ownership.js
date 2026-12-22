@@ -90,7 +90,7 @@ async function panAndSpace(page) {
 async function pcbDrawHandles(page) {
   await go(page, "pcb");
   await page.evaluate(async () => {
-    await WaffleLazy.need(["WafflePolygonPour", "WafflePCBDraw"]);
+    await WaffleLazy.need(["WafflePolygonPour", "WafflePCBDrawUI"]);
     const h = WaffleNavHost, d = h.doc();
     h.edit(() => d.items.push(WafflePolygonPour.make([[0, 0], [20, 0], [20, 20], [0, 20]], {id: "cursor-poly", kind: "polygon", name: "GND_CURSOR", net: "GND", layer: "Top", pourIndex: 99})));
     const v = h.view();

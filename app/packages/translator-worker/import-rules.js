@@ -99,7 +99,7 @@ globalThis.WaffleImportRules = (() => {
   async function review(host, x, project) {
     if (host.project() !== project) return;
     try {
-      await WaffleLazy.need(["WaffleQuery", "WaffleRulesEditor"]);
+      await WaffleLazy.need(["WaffleQueryView", "WaffleRulesEditor"]);
       if (host.project() !== project) return;
       if (host.currentId() !== x.doc.id) await host.selectDocument(x.doc.id);
       if (host.project() !== project || host.doc() !== x.doc) return;

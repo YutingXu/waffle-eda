@@ -227,7 +227,7 @@ function multichannelPinCounterpart() {
     return node;
   };
   const navRoot = makeNode("aside");
-  const prevDoc = globalThis.document, prevQuery = globalThis.WaffleQuery, prevPreview = globalThis.WaffleConnectionPreview;
+  const prevDoc = globalThis.document, prevQuery = globalThis.WaffleQueryView, prevPreview = globalThis.WaffleConnectionPreview;
   const prevResolve = CP.resolve;
   const resolvedTargets = [];
   let otherCam = {cx:0, cy:0, scale:1};
@@ -244,7 +244,7 @@ function multichannelPinCounterpart() {
     createElementNS: (_, tag) => makeNode(tag),
     querySelectorAll: () => []
   };
-  globalThis.WaffleQuery = {applyIds() {}, clear() {}};
+  globalThis.WaffleQueryView = {applyIds() {}, clear() {}};
   globalThis.WaffleConnectionPreview = {activateInstance() {}};
   CP.resolve = (proj, ds, fromId, target) => { resolvedTargets.push(target); return prevResolve(proj, ds, fromId, target); };
   try {
@@ -277,7 +277,7 @@ function multichannelPinCounterpart() {
     CP.resolve = prevResolve;
     N.toggle(false);
     if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
-    if (prevQuery === undefined) delete globalThis.WaffleQuery; else globalThis.WaffleQuery = prevQuery;
+    if (prevQuery === undefined) delete globalThis.WaffleQueryView; else globalThis.WaffleQueryView = prevQuery;
     if (prevPreview === undefined) delete globalThis.WaffleConnectionPreview; else globalThis.WaffleConnectionPreview = prevPreview;
     // Reset module-scoped panel state so panelEdits (when linkedom is installed) gets a fresh panel.
     delete require.cache[require.resolve(appFile("navigator-panel.js"))];
@@ -298,7 +298,7 @@ async function panelEdits(parseHTML) {
   const defs=new Map(p.library.map(d=>[d.id,d])),history=[],future=[],events=new Map();
   let picked,reads=0;
   globalThis.document=document;
-  globalThis.WaffleQuery={applyIds(docId,ids){picked=[docId,ids];}};
+  globalThis.WaffleQueryView={applyIds(docId,ids){picked=[docId,ids];}};
   N.attach({project:()=>p,currentId:()=>main.id,defs:()=>{reads++;return defs;},docById:id=>p.documents.find(d=>d.id===id),
     registerAction(){},info(){},canvas:()=>null,on:(name,callback)=>events.set(name,callback)});
   const edit=(fn,commit=true)=>{
@@ -366,7 +366,7 @@ async function panelEdits(parseHTML) {
     assert.ok(N.rows().some(r=>r.entry?.id==="hydrated-part"),"navigation sees an idle-loaded sheet");
     console.log("PASS Navigator refreshes queried rows for hidden-sheet annotation, closed-panel edits and undo");
   } finally {
-    N.toggle(false);U.reset();delete globalThis.document;delete globalThis.WaffleQuery;
+    N.toggle(false);U.reset();delete globalThis.document;delete globalThis.WaffleQueryView;
   }
 }
 

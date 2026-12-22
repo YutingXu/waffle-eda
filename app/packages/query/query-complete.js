@@ -532,7 +532,10 @@ globalThis.WaffleQueryComplete = (() => {
       if (floating && !input.isConnected && list.isConnected) list.remove();
     }
 
+    // Reads the text as it is now, so a refresh still waiting for typing to pause has nothing to add:
+    // run later, it would put the chosen row back to the first.
     function refresh({explicit = false} = {}) {
+      cancelDebounce();
       if (disposed || composing || input.hidden || input.disabled) { dismiss(); return; }
       const caret = input.selectionStart ?? input.value.length;
       if (input.selectionEnd != null && input.selectionEnd !== caret && !explicit) { dismiss(); return; }
@@ -577,7 +580,7 @@ globalThis.WaffleQueryComplete = (() => {
       if (composing || e?.isComposing) return;
       cancelDebounce();
       if (debounceMs <= 0) { refresh(); return; }
-      debounceTimer = setTimeout(() => { debounceTimer = 0; refresh(); }, debounceMs);
+      debounceTimer = setTimeout(refresh, debounceMs);
     }, {signal});
     input.addEventListener("keydown", e => {
       if (composing || e.isComposing) return;
@@ -585,7 +588,6 @@ globalThis.WaffleQueryComplete = (() => {
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation();
-        cancelDebounce();
         refresh({explicit: true});
         return;
       }

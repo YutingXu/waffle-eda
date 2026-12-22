@@ -117,7 +117,7 @@ if (/inClass/.test(RM.members.toString())) {
     const ids = PE.findSimilar(board, defs, r1, {componentClass: "same"});
     assert.deepEqual(ids.map(id => board.items.find(i => i.id === id).ref).sort(), ["R1", "R2"]);
   }
-  CC.install({registerAction() {}, doc: () => board, project: () => p});
+  CC.filterControl({doc: () => board, project: () => p}); // the filter works on the board of the host it was shown for
   CC.setFilter("Pair");
   assert.equal(CC.allows(r1), true);
   assert.equal(CC.allows(board.items.find(i => i.ref === "U1")), false);

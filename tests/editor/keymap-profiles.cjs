@@ -17,9 +17,9 @@ globalThis.document = {readyState: "complete", addEventListener() {}, querySelec
 globalThis.WaffleNavHost = noop;
 // The fixture supplies command metadata without starting the browser's editor watcher.
 globalThis.WaffleNavCommon = {menuItem() {}, setChecked() {}, ready() {}, host: noop};
-for (const name of ["keymap", "editor-keys", "keymap-presets", "lazy", "prefs", "multichannel", "rooms",
+for (const name of ["keymap", "editor-keys", "keymap-presets", "lazy", "prefs", "multichannel", "multichannel-ui", "rooms",
   "library-panel", "theme", "bus-route", "route-suggest"]) require(appFile(name + ".js"));
-WaffleMultichannel.install(noop);
+WaffleMultichannelUI.install(noop);
 WaffleRooms.install(noop);
 globalThis.setTimeout = timer;
 delete globalThis.document;

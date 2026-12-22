@@ -281,11 +281,11 @@ globalThis.WaffleDiffExport = (() => {
     const r = await build(S, host), save = G.WaffleIO?.exportFile || host.exportFile;
     return await save(r.name, r.bytes()) === false ? null : r.name;
   }
-  // Print…: the same pages through the one print path (print.js WafflePrint.output).
+  // Print…: the same pages through the one print path (print-ui.js WafflePrintUI.output).
   async function print(S, host) {
     const r = await build(S, host);
-    if (!G.WafflePrint?.output) throw Error("Printing is unavailable in this build.");
-    return await G.WafflePrint.output(r, r.name) === false ? null : r.name;
+    if (!G.WafflePrintUI?.output) throw Error("Printing is unavailable in this build.");
+    return await G.WafflePrintUI.output(r, r.name) === false ? null : r.name;
   }
 
   // ------------------------------------------------------------------ HTML

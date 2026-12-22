@@ -26,7 +26,7 @@ async function netTags(browser) {
       await host.prepareLaunch();
       host.selectDocument(host.project().documents.find(d => d.kind === "schematic").id);
       WaffleKeymap.setPreset("altium");
-      await WaffleLazy.need(["WaffleContextMenu", "WaffleCrossProbe", "WaffleSignalsPanel", "WaffleChecks", "WaffleSchPlace"]);
+      await WaffleLazy.need(["WaffleContextMenu", "WaffleCrossProbe", "WaffleSignalsPanelUI", "WaffleChecks", "WaffleSchPlace"]);
       host.zoomTo([-10, -20, 80, 60]);
     });
     const screen = world => page.evaluate(world => {
@@ -48,11 +48,11 @@ async function netTags(browser) {
     }
 
     // Signals panel: New makes a signal from the selected off-sheet connector's net.
-    await page.evaluate(() => { WaffleNavHost.select(["offsheet-CLK"], "offsheet-CLK"); WaffleSignalsPanel.toggle(WaffleNavHost, true); });
+    await page.evaluate(() => { WaffleNavHost.select(["offsheet-CLK"], "offsheet-CLK"); WaffleSignalsPanelUI.toggle(WaffleNavHost, true); });
     await page.locator(".sig-btn", {hasText:/^New$/}).first().click();
     assert.deepEqual(await page.evaluate(() => WaffleNavHost.project().signals?.signals?.map(s => [s.name, s.legs[0].nets]) ?? null), [["CLK", ["CLK"]]],
       "a selected off-sheet connector gives the Signals panel its net");
-    await page.evaluate(() => { WaffleSignalsPanel.toggle(WaffleNavHost, false); WaffleNavHost.select([]); });
+    await page.evaluate(() => { WaffleSignalsPanelUI.toggle(WaffleNavHost, false); WaffleNavHost.select([]); });
 
     // Query helper: InNet offers every net the sheet has, named by power ports, ports and off-sheet connectors too.
     await page.evaluate(() => WaffleNavHost.act("query-panel"));
@@ -126,11 +126,11 @@ async function netTags(browser) {
       WaffleChannelTabs.setActiveInstance(host, "channel", two.id);
       host.zoomTo([-10, -20, 80, 60]);
     });
-    await page.evaluate(() => { WaffleNavHost.select(["label-sig"], "label-sig"); WaffleSignalsPanel.toggle(WaffleNavHost, true); });
+    await page.evaluate(() => { WaffleNavHost.select(["label-sig"], "label-sig"); WaffleSignalsPanelUI.toggle(WaffleNavHost, true); });
     await page.locator(".sig-btn", {hasText:/^New$/}).first().click();
     assert.deepEqual(await page.evaluate(() => WaffleNavHost.project().signals?.signals?.map(s => s.legs[0].nets) ?? null), [["SIG_CH2"]],
       "the Signals panel takes the net of the instance on view");
-    await page.evaluate(() => { WaffleSignalsPanel.toggle(WaffleNavHost, false); WaffleNavHost.select([]); });
+    await page.evaluate(() => { WaffleSignalsPanelUI.toggle(WaffleNavHost, false); WaffleNavHost.select([]); });
     await page.mouse.move(...await screen([40, 30]));
     await page.mouse.move(...await screen([30, 0]), {steps:3});
     await page.locator("#waffle-tooltip.is-card").waitFor({state:"visible"});

@@ -94,7 +94,7 @@ How parts are recognised:
 - `app/packages/eco-netlist/eco.js`: the ECO engine.
 - `app/packages/eco-netlist/eco-view.js`, `app/packages/eco-netlist/eco.css`: the ECO tool and the Sync settings dialog.
 - `app/shell/navigation/sync-status.js`, `app/shell/navigation/sync.css`: the status indicator, the group labels and the hint.
-- `app/packages/pcb-placement/support-placement.js`, `app/packages/pcb-placement/support-placement.css`: support placement.
+- `app/packages/pcb-placement/support-placement.js`, `app/packages/pcb-placement/support-placement-ui.js`, `app/packages/pcb-placement/support-placement.css`: support placement.
 - The board stores `board.sync`, with these fields:
   - `base`: the values both sides last agreed on
   - `ignore`: the never-sync rules

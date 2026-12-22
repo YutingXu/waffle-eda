@@ -17,7 +17,7 @@ for (const m of [
   "model", "parts", "spatial", "pcb-appearance", "pcb-pours", "pcb-text-rich", "pcb-text",
   "board-shape", "board-shape-editing", "connectivity", "rules", "router", "autorouter",
   "nav-common", "keymap", "shortcut", "dialog", "kit", "leave-project", "library-store", "library-panel", "library-panel-ui", "footprint-wizard", "footprint-editor",
-  "pcb-edit", "pcb-selection-inspector", "pcb-draw"
+  "pcb-edit", "pcb-selection-inspector", "pcb-draw", "pcb-draw-ui"
 ]) require(appFile(m));
 
 const A = globalThis.Waffle;
@@ -197,11 +197,11 @@ const setCheck = (el, checked) => { assert.ok(el, "missing checkbox"); el.checke
       row() {}, button: (t, fn) => WaffleNavCommon.button(t, fn)
     }
   };
-  WafflePCBDraw.install(host);
+  WafflePCBDrawUI.install(host);
 
   const renderSingle = () => {
     panel.replaceChildren();
-    WafflePCBDraw.inspectItem(panel, p1);
+    WafflePCBDrawUI.inspectItem(panel, p1);
   };
   renderSingle();
   const seg = v => panel.querySelector('[aria-label="Hole shape"] button[value="' + v + '"]');
@@ -267,32 +267,32 @@ const setCheck = (el, checked) => { assert.ok(el, "missing checkbox"); el.checke
   }
 
   // Place Pad tool inspector renders Hole shape, Slot length, Slot angle, and hides Plated when drill === 0.
-  WafflePCBDraw.startAt("pcb-pad", [0, 0]);
+  WafflePCBDrawUI.startAt("pcb-pad", [0, 0]);
   panel.replaceChildren();
-  assert.equal(WafflePCBDraw.inspectTool(panel), true);
+  assert.equal(WafflePCBDrawUI.inspectTool(panel), true);
   assert.ok(inp("Plated"), "Place Pad shows Plated when drill > 0");
   assert.equal(seg("round").getAttribute("aria-pressed"), "true");
   seg("slot").click();
   panel.replaceChildren();
-  WafflePCBDraw.inspectTool(panel);
+  WafflePCBDrawUI.inspectTool(panel);
   assert.ok(inp("Slot length (mm)"), "Place Pad tool renders Slot length when Slot is active");
   setVal(inp("Slot length (mm)"), "2.4");
   setVal(inp("Slot angle (°)"), "90");
-  assert.equal(WafflePCBDraw.prefs.pad.slotLength, 2.4);
-  assert.equal(WafflePCBDraw.prefs.pad.slotAngle, 90);
+  assert.equal(WafflePCBDrawUI.prefs.pad.slotLength, 2.4);
+  assert.equal(WafflePCBDrawUI.prefs.pad.slotAngle, 90);
   setVal(inp("Hole (0 = SMD) (mm)"), "0");
   panel.replaceChildren();
-  WafflePCBDraw.inspectTool(panel);
+  WafflePCBDrawUI.inspectTool(panel);
   assert.equal(inp("Plated"), null, "Place Pad hides Plated when drill === 0");
   assert.equal(seg("round"), null, "Place Pad hides Hole shape when drill === 0");
-  assert.equal(WafflePCBDraw.prefs.pad.layer, "Top", "Place Pad drill=0 resets layer from Multi to Top via padDimensions");
+  assert.equal(WafflePCBDrawUI.prefs.pad.layer, "Top", "Place Pad drill=0 resets layer from Multi to Top via padDimensions");
 
   // Place Pad tool clamps Hole <= min(w, h) via padDimensions.
   setVal(inp("X size (mm)"), "1.2");
   setVal(inp("Y size (mm)"), "1.2");
   setVal(inp("Hole (0 = SMD) (mm)"), "2.0");
-  assert.equal(WafflePCBDraw.prefs.pad.drill, 1.2, "Place Pad clamps drill to min(w, h)");
-  assert.equal(WafflePCBDraw.prefs.pad.layer, "Multi", "Place Pad drill>0 sets layer to Multi");
+  assert.equal(WafflePCBDrawUI.prefs.pad.drill, 1.2, "Place Pad clamps drill to min(w, h)");
+  assert.equal(WafflePCBDrawUI.prefs.pad.layer, "Multi", "Place Pad drill>0 sets layer to Multi");
 
   assert.doesNotThrow(() => A.validate(JSON.parse(JSON.stringify(proj))));
 }

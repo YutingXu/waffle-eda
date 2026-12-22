@@ -1,7 +1,7 @@
 "use strict";
 if (!globalThis.WaffleDesignQueryParser && typeof require === "function") require("./design-query-parser.js");
 // Visual Query Builder over WaffleDesignQueryParser, mounted in the Query panel
-// (query-ui.js) and Rules Editor custom scope field (query.js scopeField).
+// (query-ui.js) and Rules Editor custom scope field (query-view.js scopeField).
 // Scope: non-geometric clauses only (geometric predicates wait for #292).
 globalThis.WaffleQueryBuilder = (() => {
   const G = globalThis;

@@ -29,7 +29,7 @@ globalThis.WaffleRulesEditor = (() => {
   const keyOf=s=>s.kind+":"+(s.category||s.type||s.id||s.what||"");
 
   // "Rules for this…" (context-menu.js): the next open() shows the rules that apply to this object first.
-  let nextSubject=null,openEditor=null;
+  let nextSubject=null,openEditor=null,ercTurn=0;
   function rulesFor(subject){nextSubject=subject&&typeof subject==="object"?subject:null;}
   // The Rules and Constraints Editor: non-modal, from the schematic or the layout (the project's board), one
   // at a time. With project rules (project-rules.js) it edits the project's rule book: this board's rules,
@@ -37,13 +37,18 @@ globalThis.WaffleRulesEditor = (() => {
   function open(ctx) {
     if(ctx.isCurrent?.()===false)return null;
     const lazy=globalThis.WaffleLazy;
-    if(!globalThis.WaffleQuery && lazy?.modules?.().includes("WaffleQuery"))return lazy.need("WaffleQuery").then(()=>open(ctx),e=>ctx.info?.(e.message));
+    if(!globalThis.WaffleQueryView && lazy?.modules?.().includes("WaffleQueryView"))return lazy.need("WaffleQueryView").then(()=>open(ctx),e=>ctx.info?.(e.message));
     if(!globalThis.WaffleUIKit && lazy)return lazy.need("WaffleUIKit").then(()=>open(ctx),e=>ctx.info?.(e.message));
     const K=globalThis.WaffleUIKit;
     const {project}=ctx,D=globalThis.WaffleAltiumRules,emptySources=[],P=globalThis.WaffleProjectRules,E=globalThis.WaffleERC;
     const subject=nextSubject;nextSubject=null;
+    // Project options is modal: of several clicks while its file loads, only the last opens it.
+    const ercOptions=()=>{
+      const turn=++ercTurn;
+      return globalThis.WaffleERCUI?WaffleERCUI.options(ctx):lazy.need("WaffleERCUI").then(()=>turn===ercTurn?WaffleERCUI.options(ctx):null,e=>ctx.info?.(e.message));
+    };
     const doc=A.currentBoard(project,ctx.doc);
-    if(!doc){if(E?.options)return E.options(ctx);ctx.info?.("Rules apply to a board layout; this project has none yet.");return null;}
+    if(!doc){if(E)return ercOptions();ctx.info?.("Rules apply to a board layout; this project has none yet.");return null;}
     const V=globalThis.WaffleDocViews;
     if(openEditor){
       if(openEditor.open&&openEditor.unsaved?.()){
@@ -563,7 +568,7 @@ globalThis.WaffleRulesEditor = (() => {
           polygons:[...new Set((doc.items||[]).filter(i=>i.kind==="polygon"&&i.name).map(i=>i.name))]
         };
       };
-      const ctrl=globalThis.WaffleQuery?.scopeField?.({row,kind,value,preview,rule:r,key,scopeQuery,project,doc,defs:ctx.defs,working,entities:scopeEntities,host:globalThis.WaffleNavHost,legend});
+      const ctrl=globalThis.WaffleQueryView?.scopeField?.({row,kind,value,preview,rule:r,key,scopeQuery,project,doc,defs:ctx.defs,working,entities:scopeEntities,host:globalThis.WaffleNavHost,legend});
       if(ctrl)scopeControllers.push(ctrl);
       fs.append(row,el("span","Query","rules-field-label"),preview);return fs;
     }
@@ -1021,7 +1026,7 @@ globalThis.WaffleRulesEditor = (() => {
         const tr=el("tr"),td=el("td");td.append(sev);tr.append(el("td",c.group),el("td",c.name),td,el("td",scoped||"—"));tbody.append(tr);
       }
       const wrap=el("div",null,"rules-table-wrap");wrap.append(table);
-      pane.append(wrap,button("Connection matrix and options…",()=>E.options(ctx),"rules-view-link"));
+      pane.append(wrap,button("Connection matrix and options…",ercOptions,"rules-view-link"));
     }
     function calculationView(){
       const C=globalThis.WaffleCalculationChecks,L=globalThis.WaffleLazy;
