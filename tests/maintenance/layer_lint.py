@@ -37,7 +37,7 @@ DOC_LOST = ("the document's lostpointercapture cancels it", r'document\.addEvent
 WINDOW_UP = ("the window hears the release wherever it lands", r'window\.addEventListener\("pointerup", (?:onPointerUp|onUp), true\)')
 CANCEL_OR_LOST = r'for \(const type of \["pointercancel", "lostpointercapture"\]\) {0}\.addEventListener\(type'
 CAPTURE_TOOLS = {
-    "packages/drawings/drawing.js": {"H.canvas()": DOC_LOST},
+    "packages/drawings/drawing-ui.js": {"H.canvas()": DOC_LOST},
     "packages/panelize/panel-ui.js": {"H.canvas()": DOC_LOST},
     "shell/canvas-host/canvas-input.js": {"s.pane.canvas": ("a lost capture ends the contact", r'lost=e\.type==="pointercancel"\|\|e\.type==="lostpointercapture"')},
     "packages/view3d/view3d.js": {"canvas": ("release, cancel and lost capture end it", r'\["pointerup", "pointercancel", "lostpointercapture"\]\) canvas\.addEventListener\(type, end\)')},

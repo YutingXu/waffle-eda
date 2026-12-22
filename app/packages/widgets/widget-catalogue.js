@@ -127,7 +127,7 @@ globalThis.WaffleWidgetCatalogue=(()=>{
     pushSection("Extensions",extras);
     return out;
   }
-  // Flyouts the notebook provides to the Active Bar, as WaffleDrawing.toolGroups does for drawings:
+  // Flyouts the notebook provides to the Active Bar, as WaffleDrawingUI.toolGroups does for drawings:
   // Widgets is the curated, grouped insert menu (notes, canvas widgets and extension widgets).
   const toolGroups=Object.freeze({widgets:widgetFlyout});
   if (typeof window!=="undefined") window.addEventListener("waffle-palette-ready",attach);

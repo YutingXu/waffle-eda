@@ -241,7 +241,7 @@ globalThis.WaffleSavedViews = (() => {
       if (converted.ok) scope = converted.scope;
       else if (!transient) unavailable("invalid_filter", "The current filter cannot be saved as a native query. " + converted.diagnostics[0]?.message);
     }
-    const selection = host.doc().kind === "drawing" ? G.WaffleDrawing.selection() : context.selection;
+    const selection = host.doc().kind === "drawing" ? G.WaffleDrawingUI.selection() : context.selection;
     const savedFilter = scope && {scope, mask:!!applied.modes.mask, highlight:!!applied.modes.highlight};
     return {...live, camera:camera(live.camera), selection, netHighlight:host.highlight(),
       ...(savedFilter ? {filter:savedFilter} : transient && applied?.docId === live.documentId ?
@@ -329,9 +329,10 @@ globalThis.WaffleSavedViews = (() => {
     const savedCamera = restore(plan.camera, ratio);
     if (savedCamera.rotation && !G.WaffleCanvasInput) await G.WaffleLazy.need("WaffleCanvasInput");
     if ((plan.filter || plan.liveMask) && !G.WaffleQuery) await G.WaffleLazy.need("WaffleQuery");
+    if (host.doc().kind === "drawing" && !G.WaffleDrawingUI) await G.WaffleLazy.need("WaffleDrawingUI");
     guard();
     if (!host.applyViewState({...plan, camera:savedCamera})) unavailable("busy_canvas", "The design canvas is unavailable.");
-    if (host.doc().kind === "drawing") G.WaffleDrawing.selectIds(host.doc(), plan.selection);
+    if (host.doc().kind === "drawing") G.WaffleDrawingUI.selectIds(host.doc(), plan.selection);
     G.WaffleQuery?.clear(true);
     if (plan.liveMask) {
       const {ids, subs, modes} = plan.liveMask;

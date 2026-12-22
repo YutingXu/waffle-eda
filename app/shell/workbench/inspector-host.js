@@ -387,7 +387,7 @@ globalThis.WaffleInspectorHost = (() => {
       const d = h.doc(), defs = h.defs(), project = h.project();
       const pcb = h.pcb(), pcbEdit = h.pcbEdit(), selectedIds = h.selectedIds();
       if (d.kind === "panel") { G.WafflePanel?.inspect(panel, navHost); return; }
-      if (d.kind === "drawing" && G.WaffleDrawing) { G.WaffleDrawing.inspect(panel, navHost); return; }
+      if (d.kind === "drawing" && G.WaffleDrawingUI) { G.WaffleDrawingUI.inspect(panel, navHost); return; }
       pcbEdit?.filterBar(panel);
       if (pcb && G.WafflePCBDraw?.inspectTool(panel)) return;
       const fieldSel = h.fieldSel();

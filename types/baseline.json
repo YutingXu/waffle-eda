@@ -212,6 +212,7 @@
     "app/packages/pcb-routing/diffpair.js",
     "app/shell/navigation/document-inspector.js",
     "app/packages/drawings/drawing.js",
+    "app/packages/drawings/drawing-ui.js",
     "app/packages/drc/drc-inspector.js",
     "app/packages/drc/drc-markers.js",
     "app/packages/drc/drc.js",

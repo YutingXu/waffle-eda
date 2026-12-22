@@ -44,7 +44,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/drawings/drawing.js registerAction"
+    "packages/drawings/drawing-ui.js registerAction"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2462,7 +2462,7 @@
     "place"
    ],
    "sources": [
-    "packages/drawings/drawing.js menuItem"
+    "packages/drawings/drawing-ui.js menuItem"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2479,7 +2479,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/drawings/drawing.js menuItem"
+    "packages/drawings/drawing-ui.js menuItem"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2494,7 +2494,7 @@
     "place"
    ],
    "sources": [
-    "packages/drawings/drawing.js menuItem"
+    "packages/drawings/drawing-ui.js menuItem"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2512,7 +2512,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/drawings/drawing.js menuItem"
+    "packages/drawings/drawing-ui.js menuItem"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2527,7 +2527,7 @@
     "place"
    ],
    "sources": [
-    "packages/drawings/drawing.js menuItem"
+    "packages/drawings/drawing-ui.js menuItem"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2542,7 +2542,7 @@
     "place"
    ],
    "sources": [
-    "packages/drawings/drawing.js menuItem"
+    "packages/drawings/drawing-ui.js menuItem"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2557,8 +2557,8 @@
     "file"
    ],
    "sources": [
-    "packages/drawings/drawing.js menuItem",
-    "packages/drawings/drawing.js registerAction"
+    "packages/drawings/drawing-ui.js menuItem",
+    "packages/drawings/drawing-ui.js registerAction"
    ],
    "status": "tool",
    "target": "export_drawing"
@@ -2575,7 +2575,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/drawings/drawing.js menuItem"
+    "packages/drawings/drawing-ui.js menuItem"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2601,7 +2601,7 @@
     "place"
    ],
    "sources": [
-    "packages/drawings/drawing.js menuItem"
+    "packages/drawings/drawing-ui.js menuItem"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2616,8 +2616,8 @@
     "place"
    ],
    "sources": [
-    "packages/drawings/drawing.js menuItem",
-    "packages/drawings/drawing.js registerAction"
+    "packages/drawings/drawing-ui.js menuItem",
+    "packages/drawings/drawing-ui.js registerAction"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2635,8 +2635,8 @@
    ],
    "sources": [
     "index.html",
-    "packages/drawings/drawing.js menuItem",
-    "packages/drawings/drawing.js registerAction"
+    "packages/drawings/drawing-ui.js menuItem",
+    "packages/drawings/drawing-ui.js registerAction"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2651,8 +2651,8 @@
     "place"
    ],
    "sources": [
-    "packages/drawings/drawing.js menuItem",
-    "packages/drawings/drawing.js registerAction"
+    "packages/drawings/drawing-ui.js menuItem",
+    "packages/drawings/drawing-ui.js registerAction"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2669,7 +2669,7 @@
    ],
    "sources": [
     "index.html",
-    "packages/drawings/drawing.js menuItem"
+    "packages/drawings/drawing-ui.js menuItem"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2684,8 +2684,8 @@
     "place"
    ],
    "sources": [
-    "packages/drawings/drawing.js menuItem",
-    "packages/drawings/drawing.js registerAction"
+    "packages/drawings/drawing-ui.js menuItem",
+    "packages/drawings/drawing-ui.js registerAction"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2703,8 +2703,8 @@
    ],
    "sources": [
     "index.html",
-    "packages/drawings/drawing.js menuItem",
-    "packages/drawings/drawing.js registerAction"
+    "packages/drawings/drawing-ui.js menuItem",
+    "packages/drawings/drawing-ui.js registerAction"
    ],
    "status": "tool",
    "target": "edit_drawing"

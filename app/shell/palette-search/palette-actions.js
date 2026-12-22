@@ -318,7 +318,7 @@ globalThis.WafflePaletteActions = (() => {
     const out = [row("drawing-sheet", "Drawing sheet", "Add a page to this drawing", "page sheet fabrication", r => arm(r,"drawing-sheet"))];
     for (const [id, label, detail] of [["board","Board fabrication view","Board outline and holes"], ["assembly","Assembly view","Board components"], ["bom","Bill of materials table","Live board parts table"], ["text","Drawing text","Sheet annotation"], ["line","Drawing line","Start the line at this point"]]) {
       out.push(row("drawing-" + id, label, detail, "draft manufacturing drawing " + id, async ({context:c, values}) => {
-        const D = await need("WaffleDrawing"); owner(c);
+        const D = await need("WaffleDrawingUI"); owner(c);
         const op = id === "line" ? "drawing-line" : id === "text" ? {op:"add_text", text:nonempty(values?.text,"Text")} : {op:"add_view", type:id};
         return D.placeAt(id === "text" || id === "line" ? id : "view", op, c.point);
       }, id === "text" ? {options:[named("text","Text","Text")]} : {}));
