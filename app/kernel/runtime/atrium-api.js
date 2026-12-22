@@ -974,39 +974,41 @@ globalThis.WaffleAPI = (() => {
             propose && !permission["propose:edits"]) return {applied: 0, revoked: true};
         return null;
       };
-      const denied = ready();
-      if (denied) return denied;
-      const direct = !review && write === true;
-      // A direct commit checks the proposal during apply. The other paths
-      // check before reviewing or returning it and only reviewers need rows.
-      const rows = preview || (options.approve || untrusted || !direct
-        ? P.inspect(proposal, live, options.approve ? 2000 : 0) : undefined);
-      if (untrusted) {
-        const scope = P.footprint(proposal);
-        const trial = p => fork(p, scope.project || proposal.ops.some(o => o.target === "document") ? "all" : new Set(scope.documents), scope.library);
-        P.applyChecked(live, proposal, {validate: A.validate, trial, validateOnly: true});
-      }
-      const decide = options.approve ? options.approve({ext, label: String(label), rows, proposal, review}) : direct;
-      // A drag changes the document as it goes, and Escape takes all of that back: the edit waits for its end.
-      const apply = choice => {
-        if (choice?.revoked || choice?.stale || choice?.cancelled) return {applied:0, ...choice};
-        if (options.alive && !options.alive()) return {applied:0, cancelled:true};
-        if (!choice || Array.isArray(choice) && !choice.length) {
-          if (!options.approve && (review || can("propose:edits"))) return {applied: 0, proposal};
-          return {applied: 0, declined: true};
-        }
+      return then(P.ready(proposal), () => {
         const denied = ready();
         if (denied) return denied;
-        const select = Array.isArray(choice) ? choice : null;
-        const count = P.applyChecked(live, proposal, {select, validate:A.validate, trial:false,
-          edit:(fn, _, touched, scope) => runEdit(label, fn, touched, scope)});
-        if (!count) return {applied: 0, blocked: true};
-        host.info?.(label + " · " + count + " change" + (count === 1 ? "" : "s"));
-        const structural = select && proposal.ops.some(o => o.target === "item" && o.op !== "set");
-        const chosen = structural && select.map(n => proposal.ops[n]).filter(o => o?.target === "item");
-        return {applied: count, ...(chosen ? {added: chosen.filter(o => o.op === "add").map(o => o.value.id), removed: chosen.filter(o => o.op === "remove").length} : {})};
-      };
-      return then(decide, choice => host.afterWorkspaceGesture ? host.afterWorkspaceGesture(() => apply(choice)) : apply(choice));
+        const direct = !review && write === true;
+        // A direct commit checks the proposal during apply. The other paths
+        // check before reviewing or returning it and only reviewers need rows.
+        const rows = preview || (options.approve || untrusted || !direct
+          ? P.inspect(proposal, live, options.approve ? 2000 : 0) : undefined);
+        if (untrusted) {
+          const scope = P.footprint(proposal);
+          const trial = p => fork(p, scope.project || proposal.ops.some(o => o.target === "document") ? "all" : new Set(scope.documents), scope.library);
+          P.applyChecked(live, proposal, {validate: A.validate, trial, validateOnly: true});
+        }
+        const decide = options.approve ? options.approve({ext, label: String(label), rows, proposal, review}) : direct;
+        // A drag changes the document as it goes, and Escape takes all of that back: the edit waits for its end.
+        const apply = choice => {
+          if (choice?.revoked || choice?.stale || choice?.cancelled) return {applied:0, ...choice};
+          if (options.alive && !options.alive()) return {applied:0, cancelled:true};
+          if (!choice || Array.isArray(choice) && !choice.length) {
+            if (!options.approve && (review || can("propose:edits"))) return {applied: 0, proposal};
+            return {applied: 0, declined: true};
+          }
+          const denied = ready();
+          if (denied) return denied;
+          const select = Array.isArray(choice) ? choice : null;
+          const count = P.applyChecked(live, proposal, {select, validate:A.validate, trial:false,
+            edit:(fn, _, touched, scope) => runEdit(label, fn, touched, scope)});
+          if (!count) return {applied: 0, blocked: true};
+          host.info?.(label + " · " + count + " change" + (count === 1 ? "" : "s"));
+          const structural = select && proposal.ops.some(o => o.target === "item" && o.op !== "set");
+          const chosen = structural && select.map(n => proposal.ops[n]).filter(o => o?.target === "item");
+          return {applied: count, ...(chosen ? {added: chosen.filter(o => o.op === "add").map(o => o.value.id), removed: chosen.filter(o => o.op === "remove").length} : {})};
+        };
+        return then(decide, choice => host.afterWorkspaceGesture ? host.afterWorkspaceGesture(() => apply(choice)) : apply(choice));
+      });
     }
     function commit(label, ops, select, mode, pending) {
       if (!Array.isArray(ops)) throw Error("Transaction operations must be a list.");
