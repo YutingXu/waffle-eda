@@ -1256,9 +1256,9 @@
   let submitted=null;
   // The receipt of an edit sent to the main window, once it shows here (ProjectWindowClient.submit); false when it was
   // refused, {unknown} when no answer came. What went wrong is said. Null for an edit this window may not make.
-  function submitEdit(mirror,after,label){
+  function submitEdit(mirror,after,label,scope){
     let sent;
-    try{sent=mirror.submit(project,after,label);}catch(error){refuse(info(error.message));return null;}
+    try{sent=mirror.submit(project,after,label,scope);}catch(error){refuse(info(error.message));return null;}
     return sent.then(made=>{if(made.error)info(made.error);return made;},
       error=>{info(error.message);return error.unknown?{unknown:true,error:error.message}:false;});
   }
@@ -1271,7 +1271,7 @@
       finally{project=UNDO?.reject(state)??revive(state);current=state.current;refreshDefs();refresh();}
       if(refused)return refuse(refused.message);
       if(broken.length)return sayLocked(broken);
-      submitted=submitEdit(mirror,after,label);
+      submitted=submitEdit(mirror,after,label,scope);
       return !!submitted&&(scope?{shown:submitted}:true);
     }
     const targets=scope?.documents?.length?scope.documents:[current];

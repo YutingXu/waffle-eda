@@ -319,9 +319,11 @@ globalThis.WaffleProjectWindowClient = (() => {
   // before it: it waits, and is sent for the design shown then ({waited}). Its operations carry what they replace, so
   // the writer refuses it when something else changed that.
   // The writer's receipt, once the view holds the edit ({held}) or the refresh that should bring it is over: {alone} when
-  // nothing else changed there since the edit was made and this window submitted nothing after it. False when there was
+  // nothing else changed there since the edit was sent and this window submitted nothing after it. False when there was
   // nothing to send. Throws at once for an edit this window may not make.
-  function submit(before, after, label) {
+  // planned: the edit holds only for the design it was made on, so it is refused instead of sent for a later one.
+  // sending() runs just before the edit goes out, on the design it goes out for.
+  function submit(before, after, label, {planned, sending} = {}) {
     const {revision:madeOn, tab:document, epoch} = viewed ?? {};
     if (!epoch) throw Error(UNAVAILABLE);
     const ops = proposals.diff(before, after);
@@ -332,6 +334,8 @@ globalThis.WaffleProjectWindowClient = (() => {
       if (!viewed?.epoch) throw Error(UNAVAILABLE);
       if (viewed.epoch !== epoch || !sameDraft()) throw Error(CHANGED);
       const {revision} = viewed, waited = revision !== madeOn;
+      if (waited && planned) throw Error(CHANGED);
+      sending?.();
       const receipt = await sendEdit({document, revision, epoch, waited, id:G.crypto.randomUUID(), label, ops});
       const holds = () => viewed?.epoch === epoch && viewed.revision >= receipt.revision;
       // The refresh under way may be from before the edit; the next one is not.
@@ -341,7 +345,7 @@ globalThis.WaffleProjectWindowClient = (() => {
         await refreshing;
       }
       const held = holds();
-      return {...receipt, held, alone:held && !waited && viewed.revision === receipt.revision && turn === submits};
+      return {...receipt, held, alone:held && viewed.revision === receipt.revision && turn === submits};
     });
     pendingEdits.add(result);
     const settled = () => pendingEdits.delete(result);

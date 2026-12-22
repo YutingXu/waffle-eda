@@ -623,8 +623,8 @@ require("../support/async-suite.cjs")(async()=>{
       activeProjectId:()=>"slot",projectEpoch:()=>1,authoredRevision:()=>authored,revision:()=>authored,folderProject:()=>null,on(){},select(){},
       selection:()=>[],highlight:()=>"",info:m=>messages.push(m),capture:o=>WaffleProjectSession.capture(host,o),
       async replaceProject(p,o){project=p;if(!o.sameRevision)authored++;return true;},
-      edit(fn,label){const before=copy(project);fn();const now=copy(project);project=before;
-        return {shown:C.submit(before,now,label).catch(e=>e.unknown?{unknown:true,error:e.message}:false)};}};
+      edit(fn,label,_,scope){const before=copy(project);fn();const now=copy(project);project=before;
+        return {shown:C.submit(before,now,label,scope).catch(e=>e.unknown?{unknown:true,error:e.message}:false)};}};
     globalThis.WaffleLazy={need:async()=>globalThis.WaffleProposal,modules:()=>[]};
     globalThis.WaffleHost={async workspaceWindow({operation,value}){
       if(operation==="describe")return {writer:false,project:"main",window:"second",tab:board.id};

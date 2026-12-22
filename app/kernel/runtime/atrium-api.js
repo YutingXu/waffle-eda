@@ -787,7 +787,8 @@ globalThis.WaffleAPI = (() => {
       if (!ownEdits?.unchanged()) foreignAt = (ownEdits = {gen: (ownEdits?.gen ?? 0) + 1, unchanged: capture({document: false})}).gen;
       return ownEdits.gen;
     }
-    const ownCurrent = since => since >= foreignAt && ownEdits.unchanged();
+    // While this API's own edit is on its way the caller waits for it, then asks again.
+    const ownCurrent = since => since >= foreignAt && (!!arriving || ownEdits.unchanged());
     function editRequest({mode, current = capture()} = {}) {
       const epoch = options.editEpoch?.();
       return {mode, current, epoch, denied() {
@@ -902,18 +903,18 @@ globalThis.WaffleAPI = (() => {
     const drafts = new Map();
     const DRAFT = Symbol(), MAX_DRAFT_BYTES = 8 * 1024 * 1024;
     let draftBytes = 0;
-    function runEdit(label, fn, touched, scope) {
+    function runEdit(label, fn, touched, scope, planned) {
       const previous = group && group.revision === host.revision?.() && host.revision ? group.checkpoint : null;
       let ran = false;
       const run = () => { fn(); ran = true; };
       // Earlier v1 hosts provide a monotonic revision plus amend, but no checkpoint token.
       const legacy = previous === true && typeof host.amend === "function";
-      const continuous = !ownEdits || ownEdits.unchanged();
-      const result = legacy ? host.amend(run, label, touched, scope) : host.edit(run, label, touched, {...scope, previous});
+      ownSince();
+      const result = legacy ? host.amend(run, label, touched, scope) : host.edit(run, label, touched, {...scope, previous, planned, sending: ownSince});
       if (!ran || result === false) return false;
       const moved = alone => {
         ownEdits = {gen: (ownEdits?.gen ?? 0) + 1, unchanged: capture({document: false})};
-        if (!continuous || !alone) foreignAt = ownEdits.gen;
+        if (!alone) foreignAt = ownEdits.gen;
       };
       const made = alone => {
         moved(alone);
@@ -1019,7 +1020,7 @@ globalThis.WaffleAPI = (() => {
           if (denied) return denied;
           const select = Array.isArray(choice) ? choice : null;
           const count = P.applyChecked(project(), proposal, {select, validate:A.validate, trial:false,
-            edit:(fn, _, touched, scope) => runEdit(label, fn, touched, scope)});
+            edit:(fn, _, touched, scope) => runEdit(label, fn, touched, scope, !!valid)});
           if (count) host.info?.(label + " · " + count + " change" + (count === 1 ? "" : "s"));
           const report = answer => {
             if (!answer) return {applied: 0, blocked: true};
@@ -1028,7 +1029,8 @@ globalThis.WaffleAPI = (() => {
             const chosen = structural && select.map(n => proposal.ops[n]).filter(o => o?.target === "item");
             return {applied: count, ...(answer.error ? {error: answer.error} : {}), ...(chosen ? {added: chosen.filter(o => o.op === "add").map(o => o.value.id), removed: chosen.filter(o => o.op === "remove").length} : {})};
           };
-          return count && arriving ? arriving.then(report) : report(count);
+          // Refused on its way: something else changed the design it was planned on.
+          return count && arriving ? arriving.then(answer => !answer && valid ? {applied: 0, stale: true} : report(answer)) : report(count);
         };
         return then(decide, settled);
       });
