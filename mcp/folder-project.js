@@ -8,7 +8,7 @@ globalThis.WaffleMCPFolder = (() => {
   const DOCS = new Set(Object.keys(F.documentSuffix));
   const utf8 = new TextDecoder("utf-8", {fatal: true});
   const stepUTF8 = new TextDecoder("utf-8", {fatal: true, ignoreBOM: true});
-  let opened;
+  let opened, writing; // writing: the steps of a new project (initial).
 
   const {encode: base64, decode: bytes} = globalThis.WaffleBase64;
 
@@ -18,6 +18,7 @@ globalThis.WaffleMCPFolder = (() => {
   }
 
   function start({full, models, sourceRules}, body) {
+    writing = undefined; // An import stopped between its steps leaves its project here.
     const root = M.parse(bytes(body), {kind: "project"});
     const manifest = M.manifest(root), files = new Map();
     opened = {root, manifest, files, models: models ? new Map() : null, bindings: [], version: null};
@@ -222,7 +223,6 @@ globalThis.WaffleMCPFolder = (() => {
   // freed before the next, and the host takes the members in pieces (automation.py save_import_folder). The
   // originals stay with the host, which sends their digests and stores each at the path the last answer names.
   const PIECE = 6 << 20;
-  let writing;
   function initial({report, provenance, sources}, body) {
     writing = write(JSON.parse(body), report, provenance, sources);
     return writing.next().value;

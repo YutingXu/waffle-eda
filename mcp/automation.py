@@ -2740,11 +2740,12 @@ class Automation:
             modules += ("polygon-pour",)
         originals = [base64.b64decode(file["data"]) for file in files]
         runner = self.runner()
-        timeout, memory = self.limits("folder_project")  # One memory limit over all the steps.
+        timeout, memory = self.limits("folder_project")  # Over all the steps together, for time and memory.
+        memory.steps, deadline = True, time.monotonic() + timeout
 
         def step(args, body=None):
             self.check_import_cancellation()
-            return runner.headless("folder_project", args, body, modules, timeout=timeout, memory=memory)
+            return runner.headless("folder_project", args, body, modules, timeout=max(1, math.ceil(deadline - time.monotonic())), memory=memory)
         converted, _ = step({"action": "initial", "report": head["report"], "provenance": provenance, "sources": [
             {"name": file["name"], "path": file["path"], "sha256": _hash(raw), "byteLength": len(raw)}
             for file, raw in zip(files, originals)]}, data)

@@ -494,6 +494,8 @@ def _bind(lib):
         # terminates long-running scripts.
         "JSContextGroupSetExecutionTimeLimit": (None, [ref, c.c_double, ref, ref]),
         "JSContextGroupClearExecutionTimeLimit": (None, [ref]),
+        # Private as well: JSGarbageCollect only schedules a collection.
+        "JSSynchronousGarbageCollectForDebugging": (None, [ref]),
     }
     for table, required in ((signatures, True), (optional, False)):
         for name, (ret, args) in table.items():
@@ -525,12 +527,13 @@ MEMORY_MB_MAX = 16384
 class MemoryLimit(int):
     """A memory limit in bytes that ATRIUM_MCP_MEMORY_MB sets, so its message says how to raise it.
 
-    Calls that pass the same limit are steps of one operation: their growth counts from its first call."""
-    base = None
+    A call's growth counts from its own start. With `steps` set, the calls that pass this limit are the steps of one
+    operation, and all count from the first."""
+    steps, base = False, None
 
     @staticmethod
     def start(memory, now):
-        if not isinstance(memory, MemoryLimit):
+        if not getattr(memory, "steps", False):
             return now
         if memory.base is None:
             memory.base = now
@@ -603,6 +606,21 @@ class JavaScriptCore:
                 self.diagnostics_clock = now  # ctypes must retain the callback until JSGlobalContextRelease.
         finally:
             self.lib.JSValueUnprotect(self.context, install)
+
+    def expose_gc(self):
+        """Give the scripts `gc`, a full collection at once, as Node's --expose-gc does."""
+        collect = getattr(self.lib, "JSSynchronousGarbageCollectForDebugging", None)
+        make_function = getattr(self.lib, "JSObjectMakeFunctionWithCallback", None)
+        if not collect or not make_function:
+            return
+
+        @_JSC_FUNCTION
+        def gc(context, _function, _receiver, _argc, _argv, _exception):
+            collect(context)
+
+        install = self.evaluate("(gc) => { globalThis.gc = () => { gc(); }; }")
+        if self.lib.JSObjectCallAsFunction(self.context, install, None, 1, (c.c_void_p * 1)(make_function(self.context, None, gc)), None):
+            self.gc = gc  # ctypes must retain the callback until JSGlobalContextRelease.
 
     def ensure(self, names):
         for name, path in resolve(names):
@@ -1220,9 +1238,9 @@ class BoardRunner:
 
     def _translate(self, request, modules, body, timeout, memory, companion, output, cancel_event=None):
         request["streamOutput"] = output is not None
+        if request.get("args", {}).get("direction") == "import":
+            request["args"]["inPieces"] = True  # The child writes the project's text a piece at a time.
         if self.node:
-            if request.get("args", {}).get("direction") == "import":
-                request["args"]["inPieces"] = True
             request["modules"] = [str(path) for name, path in resolve(modules) if name != "headless"]
             command = [self.node, "--expose-gc", *_node_sandbox_flags(self.node, memory), str(MODULES["headless"][0]), "--translate"]
         else:
@@ -1477,12 +1495,15 @@ def _translate_child():
         context = JavaScriptCore(lib, modules)
         try:
             header = json.dumps(request, ensure_ascii=True, separators=(",", ":")).encode("ascii")
-            parts = (header, stream.read(body_size))
-            if request.get("args", {}).get("direction") == "import":
+            imports = request.get("args", {}).get("direction") == "import"
+            if imports:
+                context.expose_gc()
                 # The files' text is let go before the import runs (headless.js translateInput).
-                context.run((b'{"op":"translate_input"}', parts[1]), "WaffleHeadless", timeout=timeout)
+                context.run((b'{"op":"translate_input"}', stream.read(body_size)), "WaffleHeadless", timeout=timeout)
+                context.evaluate("globalThis.gc?.()")
                 parts = (header,)
-                context.collect()
+            else:
+                parts = (header, stream.read(body_size))
             if companion_size:
                 parts += (stream.read(companion_size),)
             out = context.run(parts, "WaffleHeadless", timeout=timeout)
@@ -1497,6 +1518,11 @@ def _translate_child():
                     raw = data.encode("latin-1" if file["binary"] else "utf-8")
                     _write_parts(stream_out, (struct.pack("<I", len(raw)), raw))
                     del data, raw
+                return
+            if imports:
+                while out:
+                    _write_parts(sys.stdout.buffer, (out.encode("utf-8", "surrogatepass"),))
+                    _, out = _split(context.run((b'{"op":"translated_text"}',), "WaffleHeadless", timeout=timeout))
                 return
             success = True
         finally:

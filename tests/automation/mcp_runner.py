@@ -501,6 +501,10 @@ class BoardRunnerTests(unittest.TestCase):
             self.addCleanup(explicit.close)
             self.assertEqual(explicit.backend, "jsc")
             self.assertIsNone(explicit.node)
+            # The engine without Node answers in the same pieces: whole project text, every item in place.
+            in_process = json.loads(explicit.translate("import", "altium", {}, payload, 60, 512 << 20)[1])
+            shape = lambda project: [(d["kind"], [item["kind"] for item in d["items"]]) for d in project["documents"]]
+            self.assertEqual(shape(in_process), shape(project))
             with patch("board_runner._run_child", return_value='{"ok":true,"files":[]}\n') as run_child:
                 explicit._translate({"op": "translate"}, ("model",), b"{}", 10, 2 << 30, None, None)
             self.assertEqual(run_child.call_args.args[0][0], sys.executable)
@@ -632,6 +636,12 @@ class ScriptSandboxTests(unittest.TestCase):
             context.run((b"x",), "Grow", 30, MemoryLimit(200 << 20))
         self.assertIn("set ATRIUM_MCP_MEMORY_MB (megabytes, now 200, at most 16384), for example to 400.", str(raised.exception))
         self.assertEqual(MemoryLimit(16384 << 20).hint(), "")
+        # A call counts its growth from its own start; the steps of one operation all count from the first.
+        limit = MemoryLimit(200 << 20)
+        self.assertEqual([MemoryLimit.start(limit, now) for now in (5, 9)], [5, 9])
+        limit.steps = True
+        self.assertEqual([MemoryLimit.start(limit, now) for now in (5, 9)], [5, 5])
+        self.assertEqual(MemoryLimit.start(200 << 20, 9), 9)
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "Signals.PcbDoc"
             shutil.copy2(ROOT / "tests/fixtures/altium/signals-ascii/Signals.PcbDoc", path)
