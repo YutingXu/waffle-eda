@@ -131,6 +131,21 @@ async function main() {
   assert.deepEqual(reopened.savedViews,target.savedViews);
   assert.equal(reopened.savedViews[0].id,copper.id);
 
+  // A drawing is captured while its editor (drawing-ui.js) is not loaded: nothing can be selected yet.
+  const sheet = project.documents.find(doc => doc.kind === "drawing"), savedHost = globalThis.WaffleNavHost;
+  assert.equal(globalThis.WaffleDrawingUI,undefined);
+  globalThis.WaffleNavHost = {project:() => project, doc:() => sheet, currentId:() => sheet.id, highlight:() => "",
+    captureViewState:() => ({documentId:sheet.id, camera:{cx:0,cy:0,scale:1,referenceScale:1}, viewport:{}})};
+  const live = () => V.captureLive({source:"editor", project, host:globalThis.WaffleNavHost, selection:[]});
+  try {
+    assert.deepEqual(live().selection,[]);
+    globalThis.WaffleDrawingUI = {selection:() => ["view-1"]};
+    assert.deepEqual(live().selection,["view-1"]);
+  } finally {
+    delete globalThis.WaffleDrawingUI;
+    if (savedHost === undefined) delete globalThis.WaffleNavHost; else globalThis.WaffleNavHost = savedHost;
+  }
+
   const native = manifest.get(copper.id), withOpaque = F.edit(manifest,{put:[{...native,value:{...native.value,"x-private-view":{"precision":42}}}]});
   const old = {...project,savedViews:M.manifest(withOpaque).project.savedViews};
   const renamed = JSON.parse(JSON.stringify(old)), renaming = V.rename(old,copper.id,"Probe overview");

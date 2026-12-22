@@ -485,6 +485,25 @@ test("pour and plane clearance preservation during drag preview and hosted mid-d
   });
 }));
 
+test("un-routed findings publish while the board worker has sent no net-wide list", async () => withClean(async () => {
+  const {project, doc, defs} = makeBoardProject("No net-wide list", [], {
+    items: [track("t1", "OPEN", [[0, 0], [5, 0]]), track("t2", "OPEN", [[0, 10], [5, 10]])]
+  }, R.create());
+  U.touch(project); U.sync(project);
+  const checks = globalThis.WaffleChecks;
+  await withHostedMock(async () => ({violations: [], complete: true}), async () => {
+    let shorts;
+    try {
+      globalThis.WaffleChecks = {...K, attach: null, scheduler: {client(c) { if (c.id === "drc-shorts") shorts = c; }}};
+      V.attach(makeHost({project, doc, defs})); V.setEnabled(true);
+      await V.check(undefined, doc, true);
+      assert.ok(shorts.due(doc));
+      for (const work = shorts.start(doc); !work.next().done;);
+      assert.deepEqual(K.violations({doc: doc.id, source: "drc-net"}).map(v => v.raw.type), ["unrouted"]);
+    } finally { globalThis.WaffleChecks = checks; }
+  });
+}));
+
 test("net checks and waiver requests stay on their original board", async () => withClean(async () => {
   const source = makeBoardProject("Delayed net check", [], {
     items: [track("t1", "NET A", [[0, 0], [5, 0]], .025)]

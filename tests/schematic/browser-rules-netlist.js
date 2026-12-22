@@ -5,7 +5,7 @@ const {pathToFileURL}=require("node:url"),{execFileSync}=require("node:child_pro
 const {appFile}=require("../support/app-source-paths.cjs");
 for(const file of ["kernel/model/model.js","packages/library/parts.js","shared/encoding-crypto/zip.js","packages/schematic-authoring/sch-objects.js","kernel/model/hierarchy.js","lazy.js"]) require(appFile(file));
 globalThis.CFB=require(appFile("shared/encoding-crypto/vendor/cfb.min.js"));
-for(const file of WaffleLazy.files(["WaffleImportLink","WaffleSourceFile","WaffleBoardShapeSources","WaffleDesignQuery","WaffleRuleLint","WaffleNetlistText"])) require(appFile(file));
+for(const file of WaffleLazy.files(["WaffleImportLink","WaffleSourceFile","WaffleBoardShapeSources","WaffleDesignQuery","WaffleRuleLint","WaffleNetlistText","WaffleAltiumRuleConversion"])) require(appFile(file));
 for(const file of ["packages/import-export-altium/sch-import.js","packages/import-export-altium/pcb-import.js","packages/import-export-altium/io.js"]) require(appFile(file));
 require("../pcb/dense-board.js");
 const root=path.resolve(__dirname,"../.."), at=process.argv.indexOf("--screenshots"),screens=at>=0&&process.argv[at+1];
@@ -93,7 +93,7 @@ function metrics(project) {
           await showProject(inspectSource?project:saved);
           assert.ok(await page.evaluate(()=>!globalThis.WaffleNetlistText && !globalThis.WaffleNetlistView && !globalThis.WaffleRuleLint),"closed tools do no work at startup");
           if(inspectSource){
-            const board=project.documents.find(d=>d.kind==="pcb"),row=WaffleRules.sourceReport(board.sourceRules,board).find(r=>r.status==="source-only");
+            const board=project.documents.find(d=>d.kind==="pcb"),row=WaffleAltiumRuleConversion.sourceReport(board.sourceRules,board).find(r=>r.status==="source-only");
             // The project's ⋯ menu opens the report; without a retained import it is the Import details sheet.
             await page.locator('[data-project-menu="more"]').click();
             await page.locator(".nav-menu [role=menuitem]",{hasText:"Import report"}).click();

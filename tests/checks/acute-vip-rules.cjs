@@ -19,7 +19,7 @@ for (const m of [
   "design-query-record", "calculation-intent", "calculation-core", "note-fields",
   "query-fields", "design-query-parser", "design-query-geometry", "design-query-context",
   "design-query-index", "design-query", "query-exchange", "query",
-  "rules", "project-rules", "more-rules", "drc", "drc-online", "drc-view", "problem-marks", "drc-markers", "drc-inspector",
+  "rules", "altium-rule-conversion", "project-rules", "more-rules", "drc", "drc-online", "drc-view", "problem-marks", "drc-markers", "drc-inspector",
   "undo-store", "edit-summary", "insights", "insights-pcb", "diagnostics", "checks",
   "length-tuning", "dfa", "creepage", "constraints",
   "zip", "import-link", "source-file", "sch-import", "pcb-import", "sexpr", "io",
@@ -150,26 +150,26 @@ test("rule schema, defaults, validation, RULE_READS & query compilation", () => 
 // 2. Altium AcuteAngle / ViasUnderSMD import & export round-trip
 test("Altium AcuteAngle / ViasUnderSMD import, convert, and export round-trip", () => {
   const aaLine = "RECORD=Rule|RULEKIND=AcuteAngle|NAME=AcuteClk|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=InNet('CLK')|SCOPE2EXPRESSION=All|MINIMUMANGLE=75";
-  const aaConv = R.fromAltium(aaLine);
+  const aaConv = WaffleAltiumRuleConversion.fromAltium(aaLine);
   assert.equal(aaConv.reason, null);
   assert.equal(aaConv.rule.type, "acuteAngle");
   assert.equal(aaConv.rule.minAngle, 75);
   assert.equal(aaConv.rule.name, "AcuteClk");
 
-  assert.ok(R.fromAltium("RECORD=Rule|RULEKIND=AcuteAngle|NAME=Bad|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|MINIMUMANGLE=0").reason);
-  assert.ok(R.fromAltium("RECORD=Rule|RULEKIND=AcuteAngle|NAME=Missing|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All").reason);
+  assert.ok(WaffleAltiumRuleConversion.fromAltium("RECORD=Rule|RULEKIND=AcuteAngle|NAME=Bad|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|MINIMUMANGLE=0").reason);
+  assert.ok(WaffleAltiumRuleConversion.fromAltium("RECORD=Rule|RULEKIND=AcuteAngle|NAME=Missing|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All").reason);
 
-  const vipFalse = R.fromAltium("RECORD=Rule|RULEKIND=ViasUnderSMD|NAME=NoVip|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|ALLOWVIASUNDERSMD=FALSE");
+  const vipFalse = WaffleAltiumRuleConversion.fromAltium("RECORD=Rule|RULEKIND=ViasUnderSMD|NAME=NoVip|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|ALLOWVIASUNDERSMD=FALSE");
   assert.equal(vipFalse.reason, null);
   assert.equal(vipFalse.rule.type, "viasUnderSmd");
   assert.equal(vipFalse.rule.allowed, false);
   assert.equal(vipFalse.rule.allowFilled, false, "Altium ViasUnderSMD=FALSE maps to strict disallow");
 
-  const vipTrue = R.fromAltium("RECORD=Rule|RULEKIND=ViasUnderSMD|NAME=AllowVip|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|ALLOWVIASUNDERSMD=TRUE");
+  const vipTrue = WaffleAltiumRuleConversion.fromAltium("RECORD=Rule|RULEKIND=ViasUnderSMD|NAME=AllowVip|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|ALLOWVIASUNDERSMD=TRUE");
   assert.equal(vipTrue.reason, null);
   assert.equal(vipTrue.rule.allowed, true);
 
-  const vipFilled = R.fromAltium("RECORD=Rule|RULEKIND=ViasUnderSMD|NAME=FilledVip|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|ALLOWVIASUNDERSMD=FALSE|ALLOWFILLEDVIAS=TRUE");
+  const vipFilled = WaffleAltiumRuleConversion.fromAltium("RECORD=Rule|RULEKIND=ViasUnderSMD|NAME=FilledVip|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|ALLOWVIASUNDERSMD=FALSE|ALLOWFILLEDVIAS=TRUE");
   assert.equal(vipFilled.rule.allowed, false);
   assert.equal(vipFilled.rule.allowFilled, true);
 
@@ -187,8 +187,8 @@ test("Altium AcuteAngle / ViasUnderSMD import, convert, and export round-trip", 
   const aaLineRT = sourceLines.find(l => AR.describe(l).kind === "AcuteAngle");
   const vipLineRT = sourceLines.find(l => AR.describe(l).kind === "ViasUnderSMD");
   assert.ok(aaLineRT && vipLineRT, "both rules exported as Altium records");
-  const rtAA = R.fromAltium(aaLineRT, rePcb);
-  const rtVIP = R.fromAltium(vipLineRT, rePcb);
+  const rtAA = WaffleAltiumRuleConversion.fromAltium(aaLineRT, rePcb);
+  const rtVIP = WaffleAltiumRuleConversion.fromAltium(vipLineRT, rePcb);
   assert.equal(rtAA.rule.minAngle, 75);
   assert.equal(rtVIP.rule.allowed, false);
   assert.equal(rtVIP.rule.allowFilled, true);
@@ -586,7 +586,7 @@ test("acuteAngle geometry edge cases: closed tracks, X/T/self/multi-way/multi-ne
     track("ARC", "Top", [[20, 10], [20, 2]], {id: "tArcClean"}),
     track("ARC", "Top", [[30, 20], [38.660254, 15]], {id: "tArcAcute"})
   ], [
-    R.fromAltium("RECORD=Rule|RULEKIND=AcuteAngle|NAME=TrackScope90|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=IsTrack|SCOPE2EXPRESSION=All|MINIMUMANGLE=90").rule
+    WaffleAltiumRuleConversion.fromAltium("RECORD=Rule|RULEKIND=AcuteAngle|NAME=TrackScope90|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION=IsTrack|SCOPE2EXPRESSION=All|MINIMUMANGLE=90").rule
   ]);
 
   const compCheck = R.compiled(doc, {rules, defs, project});

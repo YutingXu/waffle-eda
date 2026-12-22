@@ -18,7 +18,7 @@ async function open(browser) {
   await page.getByRole("button", {name: "Continue to editor", exact: true}).click();
   await page.waitForFunction(() => !document.querySelector("dialog[open]"));
   await page.evaluate(async () => {
-    await WaffleLazy.need(["WafflePrefs", "WaffleCollabPresence", "WaffleReviewComments"]);
+    await WaffleLazy.need(["WafflePrefs", "WaffleCollabPresence", "WaffleReviewCommentsUI"]);
     window.testProject = structuredClone(WaffleNavHost.project());
   });
   return {context, page, errors};
@@ -221,7 +221,7 @@ async function sessionDialogs(page) {
 
 async function addComment(page) {
   await page.evaluate(() => WaffleNavHost.replaceProject(structuredClone(testProject), {force: true, dirty: false}));
-  const compose = () => page.evaluate(() => WaffleReviewComments.compose(WaffleNavHost.doc(), [{kind: "point", label: "Point (1, 2)", at: [1, 2]}, {kind: "point", label: "Point (3, 4)", at: [3, 4]}]));
+  const compose = () => page.evaluate(() => WaffleReviewCommentsUI.compose(WaffleNavHost.doc(), [{kind: "point", label: "Point (1, 2)", at: [1, 2]}, {kind: "point", label: "Point (3, 4)", at: [3, 4]}]));
   const threads = () => page.evaluate(() => WaffleReviewComments.threads(WaffleNavHost.project(), {status: "all"}).map(t => [t.anchor.label, t.text]));
   await compose();
   const d = page.getByRole("dialog", {name: "Add comment", exact: true});
@@ -384,13 +384,13 @@ async function composerAndPanel(page) {
   assert.equal(await threads(), before + 2, "Comment popover: the Comment button posts");
   await page.evaluate(() => WaffleReviewAnnotate.exit());
   // Comments panel: the ⋯ menu holds the canvas pins, an immediate setting.
-  await page.evaluate(() => WaffleReviewComments.toggle(true));
+  await page.evaluate(() => WaffleReviewCommentsUI.toggle(true));
   const panel = page.locator('[data-dock="comments"]');
   await panel.getByRole("button", {name: "More comment options"}).click();
   const pins = page.getByRole("menuitemcheckbox", {name: /Show pins on the canvas/});
   assert.equal(await pins.getAttribute("aria-checked"), "true");
   await pins.click();
-  assert.equal(await page.evaluate(() => WaffleReviewComments.visible()), false, "Comments: the ⋯ menu hides the pins");
+  assert.equal(await page.evaluate(() => WaffleReviewCommentsUI.visible()), false, "Comments: the ⋯ menu hides the pins");
   const open = await page.evaluate(() => WaffleReviewComments.threads(WaffleNavHost.project(), {status: "open"}).length);
   assert.equal(await panel.locator(".ui-dock-foot").textContent(), open + " open", "Comments: the open count is the panel's foot line");
 }

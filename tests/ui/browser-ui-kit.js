@@ -1435,7 +1435,7 @@ async function productListKeys(browser) {
     await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
     await page.evaluate(async () => {
       // The demo has no drawing: add a blank one, as the dialog geometry suite does.
-      await WaffleLazy.need("WaffleDrawing");
+      await WaffleLazy.need("WaffleDrawingUI");
       const project = structuredClone(WaffleNavHost.project()), board = project.documents.find(d => d.kind === "pcb");
       project.documents.push(WaffleDrawing.create(project, {board:board.id, preset:"blank"}));
       await WaffleNavHost.replaceProject(project, {force:true, dirty:false});
@@ -1456,7 +1456,7 @@ async function productListKeys(browser) {
       document.body.append(frame);
       const other = frame.contentDocument;
       WaffleHostDocuments.attach(other);
-      await WaffleDrawing.openTemplatesDialog({project:WaffleNavHost.project, doc:WaffleNavHost.doc, element:other.body});
+      await WaffleDrawingUI.openTemplatesDialog({project:WaffleNavHost.project, doc:WaffleNavHost.doc, element:other.body});
     });
     await chooseNext(page.frameLocator("#drawing-window"));
   } finally { await page.close(); }
@@ -1522,7 +1522,7 @@ async function toolEdges(browser, touch) {
       const quiet = label => K.button(label, {variant:"quiet", size:"sm"});
       const bar = K.toolbar([quiet("Options"), "->", quiet("Clear")], {label:"Find"}), body = K.el("div");
       body.append(bar, K.propRow("Find", K.field({value:"R1", label:"Find"})));
-      const handle = T.open({id:"edge-probe", title:"Find and replace", defaultSize:{w:560, h:320}, rememberPosition:false,
+      const handle = T.open({id:"edge-probe", isCurrent:() => true, title:"Find and replace", defaultSize:{w:560, h:320}, rememberPosition:false,
         build:() => ({content:body, footer:K.button("Find all", {variant:"primary"})})});
       const measure = async () => {
         await wait(400);

@@ -2125,7 +2125,7 @@ globalThis.WaffleUndoStore = (() => {
   function mark(project, meta = {}) {
     sync(project);
     if (!root) { legacyMade = true; return {project: JSON.stringify(project), ...meta}; }
-    return {id: ++seq, pos: end(), current: meta.current, selected: meta.selected, ids: meta.ids, fileSession: meta.fileSession, imports: meta.imports, projectEpoch: meta.projectEpoch, workingId: meta.workingId, act: liveAct, time: now(), diskEpoch, libraryEpoch:libraryVersion, hash: warm ? rootHash() : null};
+    return {id: ++seq, pos: end(), current: meta.current, selected: meta.selected, ids: meta.ids, fileSession: meta.fileSession, imports: meta.imports, projectEpoch: meta.projectEpoch, draft: meta.draft, act: liveAct, time: now(), diskEpoch, libraryEpoch:libraryVersion, hash: warm ? rootHash() : null};
   }
   const recsBytes = recs => recs.reduce((a, r) => a + weigh(r), 0);
   // Records' own bytes (copper apart).
@@ -2266,7 +2266,7 @@ globalThis.WaffleUndoStore = (() => {
     append(path.back.map(invert).concat(path.forward));
     motionEnd = jend();
     settleStrays(); done(history);
-    return {current: tip.current, selected: tip.selected, ids: tip.ids, fileSession: here.fileSession, imports: here.imports, projectEpoch: tip.projectEpoch, workingId: tip.workingId, act: liveAct};
+    return {current: tip.current, selected: tip.selected, ids: tip.ids, fileSession: here.fileSession, imports: here.imports, projectEpoch: tip.projectEpoch, draft: tip.draft, act: liveAct};
   }
   // Back to a mark, discarding everything since (a failed edit, a cancelled drag, a read-only revert).
   // The live project is compared with the shadow whether or not touch() ran: what is rolled back
@@ -2317,7 +2317,7 @@ globalThis.WaffleUndoStore = (() => {
     let k = 0;
     for (let i = 0; i < history.length; i++) if (history[i].project != null) {
       const s = history[i];
-      history[i] = {id: ++seq, pos: base + k++, current: s.current, selected: s.selected, ids: s.ids, fileSession: s.fileSession, imports: s.imports, projectEpoch: s.projectEpoch, workingId: s.workingId, act: null, time: now()};
+      history[i] = {id: ++seq, pos: base + k++, current: s.current, selected: s.selected, ids: s.ids, fileSession: s.fileSession, imports: s.imports, projectEpoch: s.projectEpoch, draft: s.draft, act: null, time: now()};
     }
     // Redo states (nearest last): each one replaces the whole project.
     const fut = future.filter(s => s.project != null);
@@ -2328,7 +2328,7 @@ globalThis.WaffleUndoStore = (() => {
         const s = future[i];
         if (s.project == null) continue;
         const nd = build(JSON.parse(s.project), "o", 0, "", null, below);
-        future[i] = {id: ++seq, recs: [{t: "r", before: below, after: nd}], current: s.current, selected: s.selected, ids: s.ids, fileSession: s.fileSession, imports: s.imports, projectEpoch: s.projectEpoch, workingId: s.workingId, act: null, time: now()};
+        future[i] = {id: ++seq, recs: [{t: "r", before: below, after: nd}], current: s.current, selected: s.selected, ids: s.ids, fileSession: s.fileSession, imports: s.imports, projectEpoch: s.projectEpoch, draft: s.draft, act: null, time: now()};
         below = nd;
       }
     }

@@ -292,8 +292,8 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
       labelWidth:widgetType==="todo"?96:undefined,toolbar,body:[content],status,onClose:cleanup,
       actions:[{label:"Close",role:"primary",default:false,focus:true,run:async()=>{const ui=G.WaffleNumericFields;if(ui?.pending(dlg) && !await ui.flush(dlg))return false;}}]});
     session={dialog:dlg,close};render();
-    Promise.all(["WaffleCalc","WaffleNoteFields","WaffleReviewComments","WaffleReviewNotes","WaffleMentions"].filter(n=>G.WaffleLazy.modules().includes(n) && !G[n] &&
-      (found.widget.type==="calculator"?n==="WaffleCalc":found.widget.type==="todo"?["WaffleReviewComments","WaffleReviewNotes","WaffleMentions"].includes(n):n==="WaffleNoteFields")).map(n=>G.WaffleLazy.need(n))).then(schedule);
+    Promise.all(["WaffleCalc","WaffleNoteFields","WaffleReviewCommentsUI","WaffleReviewNotes","WaffleMentions"].filter(n=>G.WaffleLazy.modules().includes(n) && !G[n] &&
+      (found.widget.type==="calculator"?n==="WaffleCalc":found.widget.type==="todo"?["WaffleReviewCommentsUI","WaffleReviewNotes","WaffleMentions"].includes(n):n==="WaffleNoteFields")).map(n=>G.WaffleLazy.need(n))).then(schedule);
     return true;
   }
   return Object.freeze({open});

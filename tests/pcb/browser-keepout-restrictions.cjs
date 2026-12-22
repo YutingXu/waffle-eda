@@ -37,7 +37,7 @@ async function keepoutRestrictions(browser) {
       project.documents = [board];
       await h.replaceProject(project, {copy: true, force: true});
       await h.prepareLaunch();
-      await WaffleLazy.need(["WafflePCBDraw", "WafflePCBSelectionInspector", "WaffleRules"]);
+      await WaffleLazy.need(["WafflePCBDrawUI", "WafflePCBSelectionInspector", "WaffleRules"]);
       h.setLayer("Top");
       h.view().fit(h.doc(), h.defs(), "board");
       h.redraw();
@@ -81,7 +81,7 @@ async function keepoutRestrictions(browser) {
     await page.keyboard.press("Escape");
     const placedMask = await page.evaluate(() => {
       const placed = WaffleNavHost.doc().items.at(-1);
-      WafflePCBDraw.prefs.keepout.restrictions = 31;
+      WafflePCBDrawUI.prefs.keepout.restrictions = 31;
       return placed.keepoutRestrictions;
     });
     assert.equal(placedMask, 29, "newly placed keepout inherits Tab dialog restriction mask");

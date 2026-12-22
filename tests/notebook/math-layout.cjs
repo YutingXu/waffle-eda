@@ -19,7 +19,7 @@ for (const name of [
   "messages",
   "kicad-export",
   "kicad-schematic",
-  "sch-appearance", "altium-export",
+  "sch-appearance", "altium-rule-conversion", "altium-export",
   "shared/pdf-fonts/vendor/stix-two-math",
   "math-font",
   "math-tex",

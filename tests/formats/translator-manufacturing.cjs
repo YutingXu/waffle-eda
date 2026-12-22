@@ -275,7 +275,7 @@ console.log("Manufacturing translator: " + fab.files.length + " exact fabricatio
 // Unmodified PiDP-11 Rev A Gerbers and NC drill in the licensed fixture. Compare source positions,
 // actual pad sizes and drill tools under the same 0.255 µm resolution as the full release oracle.
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
-for (const m of ["sch-objects","hierarchy","altium-ids","pdf-fonts","altium-typefaces","sch-import","pcb-import","io","connectivity","import-link","import-rules"])
+for (const m of ["sch-objects","hierarchy","altium-ids","pdf-fonts","altium-typefaces","sch-import","pcb-import","io","connectivity","import-link","altium-rule-conversion","import-rules"])
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const folder = path.join(__dirname, "../fixtures/altium/pidp11-io-expander"), originalFilm = ext =>
   fs.readFileSync(path.join(folder, "altium-outputs-reva", "PiDP11IOExpander." + ext), "utf8");

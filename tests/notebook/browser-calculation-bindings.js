@@ -35,7 +35,7 @@ module.exports = async function calculationBindings(browser, {theme = "light", c
 
     const pointer = await page.evaluate(async theme => {
       const h = WaffleNavHost;
-      await WaffleLazy.need(["WaffleCalculations","WaffleRules","WaffleERC","WaffleCalculationSheet"]);
+      await WaffleLazy.need(["WaffleCalculations","WaffleRules","WaffleERCUI","WaffleCalculationSheet"]);
       WaffleTheme.setPreset(theme);
       const p = Waffle.project("Calculation assertion review", []), [logic] = p.documents;
       const power = {...logic, id:"power", name:"Power supply", items:[]};
@@ -57,7 +57,7 @@ module.exports = async function calculationBindings(browser, {theme = "light", c
     }, theme);
     await page.evaluate(async () => {
       const h = WaffleNavHost;
-      await WaffleERC.compile({currentProject:h.project,doc:h.doc(),info:h.info,edit:h.edit});
+      await WaffleERCUI.compile({currentProject:h.project,doc:h.doc(),info:h.info,edit:h.edit});
     });
     const panel = page.locator(".msg-panel:visible");
     const possible = panel.getByText(/May violate\. Measured/);

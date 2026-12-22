@@ -12,7 +12,7 @@ for (const name of [
   "net-intent", "signals", "altium-rules", "query", "component-classes", "rules", "project-rules",
   "pcb-pours", "pcb-appearance", "pcb-text-rich", "pcb-text", "pcb-draw", "designator-place",
   "altium-ids", "source-file", "sch-import", "pcb-import", "library-import-altium", "sexpr",
-  "import-kicad", "import-eagle", "sch-appearance", "import-link", "io", "import-rules",
+  "import-kicad", "import-eagle", "sch-appearance", "import-link", "io", "altium-rule-conversion", "import-rules",
   "variants", "zip", "bom", "sch-curves", "schematic-output", "altium-export",
   "polygon-pour", "format-2-codec", "format-2-units", "format-2-values", "format-2-model",
   "translator-table", "translator-registry", "translator-provenance", "translator-adapters", "translators",

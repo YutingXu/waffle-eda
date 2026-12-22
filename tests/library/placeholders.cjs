@@ -3,7 +3,7 @@
 // definitions with function-tagged pins, provisional footprints, Resolve by function with nets kept,
 // Revert, the BOM status and the Design Insight; a build without the placeholder module keeps them.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "component-families", "library-store", "library-panel", "footprint-wizard", "symbol-wizard", "generic-parts", "placeholder-parts"]) require(require("../support/app-source-paths.cjs").appFile(m));
+for (const m of ["model", "parts", "component-families", "library-store", "library-panel", "library-panel-ui", "footprint-wizard", "symbol-wizard", "generic-parts", "placeholder-parts"]) require(require("../support/app-source-paths.cjs").appFile(m));
 const A = Waffle, GP = WaffleGenericParts, PH = WafflePlaceholders, L = WaffleLibrary, SW = WaffleSymbolWizard;
 const clone = v => JSON.parse(JSON.stringify(v));
 

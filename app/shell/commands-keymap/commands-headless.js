@@ -932,9 +932,13 @@ globalThis.WaffleCommandsHeadless = (() => {
     if (!outer) L.begin();
     if (args?.include_locked) L.automatic("asked");
     try {
-      const result = COMMANDS[name].run(project, args || {}, host);
+      let result = COMMANDS[name].run(project, args || {}, host);
       const locked = L.refused(L.changes(held, project));
       if (locked.length) fail(L.headlessMessage(locked)); // the project given is changed; the caller discards its copy
+      // The locked objects that went along with what moved did not stay, so they are not among the skipped.
+      const followed = L.followed().map(i => i.id).filter(id => !(args?.include_locked && args.ids?.includes(id)));
+      if (followed.length && !Array.isArray(result))
+        result = {...result, ...(Array.isArray(result.skipped) && {skipped: result.skipped.filter(id => !followed.includes(id))}), followed};
       // A selector the command did not read would leave it acting on more than the query chose.
       if (args?.where != null && !active.resolved.length) fail("These arguments do not use a selection, so the where query would be ignored. Nothing was changed.");
       if (!active.resolved.length || Array.isArray(result)) return result;

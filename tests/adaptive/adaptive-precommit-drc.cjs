@@ -11,7 +11,7 @@ const path = require("node:path");
 const {appFile} = require("../support/app-source-paths.cjs");
 
 for (const m of [
-  "model", "parts", "nav-common", "spatial", "connectivity", "design-query-record",
+  "project-session", "model", "parts", "nav-common", "spatial", "connectivity", "design-query-record",
   "undo-store", "rules", "drc", "pcb-edit", "problem-marks", "drc-markers", "drc-online", "drc-view"
 ]) {
   require(appFile(m + ".js"));

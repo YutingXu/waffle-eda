@@ -1631,9 +1631,9 @@ globalThis.WaffleDiffView = (() => {
     if (!c) { announce("Choose a change first (J)."); return; }
     const session = S, doc = c.doc && host.docById?.(c.doc);
     if (!doc) { say("The working design has no document for this change, so it cannot hold a comment."); return; }
-    try { if (!G.WaffleReviewComments && G.WaffleLazy) await G.WaffleLazy.need("WaffleReviewComments"); } catch { /* reported below */ }
+    try { if (!G.WaffleReviewCommentsUI && G.WaffleLazy) await G.WaffleLazy.need("WaffleReviewCommentsUI"); } catch { /* reported below */ }
     if (S !== session || host.docById?.(c.doc) !== doc) return;
-    const C = G.WaffleReviewComments;
+    const C = G.WaffleReviewCommentsUI;
     if (!C?.compose) { say("Review comments are unavailable in this build."); return; }
     const g = session.model.geometry(c), box = g.box || [0, 0, 1, 1], at = [(box[0] + box[2]) / 2, box[1]];
     const live = session.a.working && c.item != null && c.status !== "removed" && doc.items.some(i => i.id === c.item);

@@ -12,7 +12,7 @@ module.exports = async function libraryPreview(browser) {
       "shared/encoding-crypto/uuid-v7.js", "kernel/model/model.js", "packages/library/parts.js", "packages/library/component-families.js", "packages/library/library-pairing.js", "packages/pcb-editing/pcb-appearance.js",
       "shell/canvas-host/canvas.js", "packages/library/catalogue.js", "shell/commands-keymap/keymap.js", "shell/ui/dialog.js", "shell/ui/kit.js", "shell/workbench/nav-common.js", "kernel/transactions/undo-store.js",
       "shell/prefs-theme-i18n/i18n.js", "shell/prefs-theme-i18n/i18n-core.js", // the rows' plural counts (WaffleLibrary's dependency in lazy.js)
-      "packages/library/library-ui.js", "packages/library/library-panel.js",
+      "packages/library/library-ui.js", "packages/library/library-panel.js", "packages/library/library-panel-ui.js",
     ]) {
       await page.addScriptTag({path: path.join(__dirname, "../../app", file)});
     }
@@ -41,7 +41,7 @@ module.exports = async function libraryPreview(browser) {
       window.cancelAnimationFrame = id => { if (held.delete(id)) cancelled++; else cancel(id); };
       WaffleCanvas.preview = (c, d, k) => { calls.push([d.id, k]); return real(c, d, k); };
       globalThis.WaffleShell ||= {dialog: WaffleUI.dialog};
-      const panel = WaffleLibrary.togglePanel(ctx, true);
+      const panel = WaffleLibraryPanelUI.togglePanel(ctx, true);
       let dialog = null, list = null; // the Component library, while open (WaffleCatalogue.open)
       const wait = () => new Promise(r => frame(() => frame(r)));
       const choice = (host, id) => host.querySelector('[data-def="' + id + '"]');
@@ -68,7 +68,7 @@ module.exports = async function libraryPreview(browser) {
           });
         },
         hideDock() { panel.node.querySelector(".lib-panel-close").click(); },
-        showDock() { WaffleLibrary.togglePanel(ctx, true); },
+        showDock() { WaffleLibraryPanelUI.togglePanel(ctx, true); },
         changeWidth(id, w) { ctx.edit(() => { project.library.find(d => d.id === id).footprint.pads[0].w = w; }); },
         undo() { U.jump(H, future, U.mark(project, {}), -1); U.touch(project); revision++; signals.get("change")?.(); },
         newProject() {

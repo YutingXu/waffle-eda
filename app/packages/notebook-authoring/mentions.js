@@ -105,7 +105,7 @@ globalThis.WaffleMentions = (() => {
     for (const p of G.WaffleCollabPresence?.people?.() || []) add(p.name, p.detail || "Collaborator");
     const displayName = G.WafflePref?.get?.("collab.displayName", "");
     if (displayName) add(displayName, "You");
-    const rcAuthor = G.WaffleReviewComments?.author?.();
+    const rcAuthor = G.WaffleReviewCommentsUI?.author?.();
     if (rcAuthor && rcAuthor !== "Reviewer") add(rcAuthor, "Reviewer");
     for (const rec of Object.values(project?.review?.records || {})) {
       if (rec?.author) add(rec.author, "Comment author");

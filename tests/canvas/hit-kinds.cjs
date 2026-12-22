@@ -204,10 +204,7 @@ for (const p of [[-2, -1], [-1, 0], [1, 0], [5, 0]]) assert.equal(view.hit(doc, 
 require("../../app/packages/pcb-editing/pcb-draw.js");
 {
   let displayUnits = "mil";
-  WafflePCBDraw.install({
-    registerAction() {}, addRenderer() {}, on() {}, units: () => displayUnits,
-    doc: () => null, view: () => null, canvas: () => null, info() {}, redraw() {}
-  });
+  globalThis.WaffleNavHost = {units: () => displayUnits};
   const item = WafflePCBDraw.dimensionItem("radial", [[0, 0], [25.4, 0]], {id: "dim", units: "auto", textHeight: 2, layer: "Mechanical 2"});
   const doc = Waffle.sheet("pcb", "Dimension units");
   doc.items = [item];

@@ -8,7 +8,7 @@ for (const m of [
   "geometry", "resolved-geometry-curves", "model", "pcb-appearance", "spatial",
   "signals", "design-query-record", "design-query-parser", "design-query-context",
   "design-query-geometry", "design-query", "impedance", "stackup-materials", "stackup",
-  "viastack", "land-contours", "rules", "timing-vision", "xsignals", "length-tuning"
+  "viastack", "land-contours", "rules", "timing-vision", "xsignals", "length-tuning", "length-tuning-ui"
 ]) {
   require(appFile(m + ".js"));
 }
@@ -79,7 +79,7 @@ function makeBoard() {
     button: (label, fn) => { edited["btn:" + label] = fn; return {}; }
   };
   let editRuns = 0;
-  L.inspector({}, {doc, defs, project:null, ui:mockUi, edit:fn => { editRuns++; fn(); }, info:() => {}, select:() => {}, meanderId:def.id});
+  WaffleLengthUI.inspector({}, {doc, defs, project:null, ui:mockUi, edit:fn => { editRuns++; fn(); }, info:() => {}, select:() => {}, meanderId:def.id});
   assert.ok(edited["Pattern"] && edited["Amplitude"] && edited["Gap"] && edited["Target"]);
   edited["Pattern"].onChange("sawtooth");
   assert.equal(editRuns, 1);
@@ -304,7 +304,7 @@ function makeBoard() {
     button: (label, fn) => { btns[label] = fn; return {}; },
     actions: (...xs) => ({children: xs})
   };
-  L.inspector(panel, {doc, defs, project:null, ui, edit:fn => { edits++; fn(); }, info:m => { infoMsg = m; }, select:() => {}, meanderId:def.id});
+  WaffleLengthUI.inspector(panel, {doc, defs, project:null, ui, edit:fn => { edits++; fn(); }, info:m => { infoMsg = m; }, select:() => {}, meanderId:def.id});
   assert.equal(fields["Sides"], undefined, "trombone hides incompatible Sides field");
   assert.ok(fields["Miter (%)"], "trombone uses standardized Miter (%) label");
   assert.equal(fields["Miter (%)"].opt.number, true);
@@ -547,7 +547,7 @@ function makeBoard() {
       button: (label, fn) => { btns[label] = fn; return {}; },
       actions: (...xs) => ({children: xs})
     };
-    L.inspector({}, {doc:roDoc, defs, project:null, ui:roUi, edit:() => false, info:m => infoCalls.push(m), select:() => { selectCalls++; }, meanderId:roId});
+    WaffleLengthUI.inspector({}, {doc:roDoc, defs, project:null, ui:roUi, edit:() => false, info:m => infoCalls.push(m), select:() => { selectCalls++; }, meanderId:roId});
     const ampRes = fields["Amplitude"].onChange(3);
     assert.equal(ampRes, false, "inspector field onChange returns false when ctx.edit returns false");
     assert.equal(L.meanderById(roDoc, roId).params.amplitude, 2.0, "read-only board leaves amplitude untouched");

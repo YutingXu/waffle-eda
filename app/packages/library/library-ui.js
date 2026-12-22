@@ -110,7 +110,7 @@ globalThis.WaffleLibraryRows = (() => {
       ctx?.info?.(obsoleteMsg(def));
       return false;
     }
-    globalThis.WaffleDocViews?.showCanvas?.();
+    globalThis.WaffleDocViews.showCanvas();
     if (ctx.placeDef) return ctx.placeDef(def, kind);
     ctx.info?.("Placement is unavailable in this build.");
     return false;

@@ -10,7 +10,7 @@ for (const m of [
   "model", "parts", "nav-common", "spatial", "connectivity", "stackup",
   "altium-rules", "rooms", "component-classes", "query", "net-intent",
   "signals", "rules", "drc", "drc-fixes", "drc-online", "drc-view",
-  "import-rules", "release"
+  "altium-rule-conversion", "import-rules", "release"
 ]) {
   require(appFile(m + ".js"));
 }

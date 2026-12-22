@@ -186,6 +186,7 @@ globalThis.WaffleMacros = (() => {
         }
         if (ops?.length) {
           const plan = P.guarded(scope.project, step.command, ops);
+          await P.ready(plan);
           const prepared = P.prepare(scope.project, plan, G.Waffle.validate);
           scope = {...scope, project:prepared.project};
           // Independent item sets preserve document membership and item order.
