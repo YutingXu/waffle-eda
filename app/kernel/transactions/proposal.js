@@ -472,6 +472,13 @@ globalThis.WaffleProposal = (() => {
     const after = revisionsAfter(p, proposal, select ? new Set(select) : null);
     return after ? after.R.releasesAdded(p.revisions, after.copy.revisions) : [];
   }
+  // Whether an edit changes a released design, judged by what it leaves. While the same release stays open, only what
+  // stands beside its design may change: the revision history and the variant shown.
+  function editsRelease(before, after, ops) {
+    const {working, locked, snapshotData} = globalThis.WaffleRevisionRecord, key = p => working(p).id ?? working(p).letter;
+    return locked(before) && locked(after) && key(before) === key(after) &&
+      !(ops ?? diff(before, after)).every(o => revisionEdit(o) || o.target === "project" && (o.path[0] === "activeVariant" || snapshotData.includes(o.path[0])));
+  }
   function checkRevisions(p, proposal, chosen) {
     const after = revisionsAfter(p, proposal, chosen);
     if (!after) return;
@@ -490,7 +497,8 @@ globalThis.WaffleProposal = (() => {
       if (!existing && (!w.id || !added.has(w.id)))
         fail("Rev " + w.letter + " needs its frozen copy. Apply the complete release or use Release revision.");
       R.checkWorkingRecord(copy);
-    }
+    } else if (records.locked(p) && (!R.isDraft(w) || entries.some(r => !R.isDraft(r) && R.normalizeLetter(r.letter) === R.normalizeLetter(w.letter))))
+      fail(records.message(p)); // a released revision is left only for a draft with a label of its own
     // Check each introduced snapshot against the selected owner, including the first park
     // of a legacy project. Unchanged snapshots can stay unloaded unless chunks were pruned.
     const previous = new Map(R.list(p).map(r => [r.id, r.root]));
@@ -732,14 +740,19 @@ globalThis.WaffleProposal = (() => {
     return checked.length;
   }
 
-  // AI review and Git merge warn about sealing Undo before calling this. Keep the
-  // exception local to the checked edit, never to a project that is already locked.
+  // A reviewed proposal may do what a revision command may: release a revision, leave a released one for a draft, or
+  // change what stands beside a released design. It never edits that design.
+  function crossesLock(p, proposal, select) {
+    if (proposal.version !== 2) return false;
+    if (!globalThis.WaffleRevisionRecord.locked(p)) return releasesAdded(p, proposal, select).length > 0;
+    const chosen = select ? new Set(select) : null;
+    return !editsRelease(p, revisionsAfter(p, proposal, chosen)?.copy ?? p, proposal.ops.filter((_, n) => !chosen || chosen.has(n)));
+  }
+  // AI review and Git merge warn about sealing Undo before calling this. Keep the exception local to the checked edit.
   function applyReviewed(p, proposal, {edit, currentProject, ...options}) {
     return applyChecked(p, proposal, {...options, edit(fn, label, touched, scope) {
       const run = () => edit(globalThis.Waffle.locks.declared("checked", fn), label, touched, scope);
-      const R = globalThis.WaffleRevisionRecord;
-      const release = proposal.version === 2 && releasesAdded(p, proposal, options.select).length && !R.locked(p);
-      const result = release ? R.allow(run, p) : run();
+      const result = crossesLock(p, proposal, options.select) ? globalThis.WaffleRevisionRecord.allow(run, p) : run();
       // A rollback can replace the edited object with the checkpoint.
       return currentProject && currentProject() !== p ? false : result;
     }});
@@ -749,7 +762,7 @@ globalThis.WaffleProposal = (() => {
   // project binding and the applicable live guards are rechecked against the live project,
   // the proposal is first applied to a copy that must pass `validate`, then applied to `p`
   // inside `edit` (one undo step) and validated again. Whichever host commits it, the write answers to the
-  // revision lock (WaffleRevisionRecord.commit): only a reviewed release (applyReviewed) crosses it.
+  // revision lock (WaffleRevisionRecord.commit): only a reviewed revision change (applyReviewed) crosses it.
   // options: {select, validate(project), edit(fn), transform(doc, poses: Map id → {x, y, angle}) → the items it changed, trial: false | copy(p), designators: false (see check)}
   function applyChecked(p, proposal, options = {}) {
     const {select, validate, edit = fn => fn(), transform} = options, chosen = select ? new Set(select) : null;
@@ -797,5 +810,5 @@ globalThis.WaffleProposal = (() => {
     return accepted === false ? 0 : count;
   }
 
-  return Object.freeze({diff, diffItemPairs, build, summarize, memberOwner, memberOwners, footprint, inspect, apply, inspectV1, applyChecked, applyReviewed, ready, revisionEdit, releasesAdded, guarded, prepare, stageSets, equal, CODE_FIELDS, V1_FIELDS});
+  return Object.freeze({diff, diffItemPairs, build, summarize, memberOwner, memberOwners, footprint, inspect, apply, inspectV1, applyChecked, applyReviewed, ready, revisionEdit, releasesAdded, editsRelease, guarded, prepare, stageSets, equal, CODE_FIELDS, V1_FIELDS});
 })();

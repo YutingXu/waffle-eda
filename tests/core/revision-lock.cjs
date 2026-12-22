@@ -119,7 +119,18 @@ test("a proposal that releases the revision is refused unless it is applied as r
   assert.ok(P.applyReviewed(q, proposal, {validate: A.validate, edit: fn => fn()}) > 0);
   assert.deepEqual([R.locked(q), R.working(q).letter], [true, "A"]);
   assert.throws(() => P.applyReviewed(q, widen(q), {validate: A.validate, edit: fn => fn()}), READ_ONLY,
-    "a reviewed edit never crosses a lock that was already there");
+    "a reviewed edit never changes a released design");
+});
+
+test("a released revision is left as reviewed only for a draft of its own; what stands beside its design may change", () => {
+  const reviewed = change => { const p = released(); P.applyReviewed(p, build(p, change), {validate: A.validate, edit: fn => fn()}); return p; };
+  assert.deepEqual(R.working(reviewed(q => S.newFrom(q, null, {date}))).letter, "B");
+  assert.equal(R.working(reviewed(q => S.setStatus(q, "A", "obsolete"))).status, "obsolete");
+  for (const [name, change] of Object.entries({
+    reopened: q => { q.revision.status = "draft"; },
+    "reopened under a new identity": q => { q.revision = {...q.revision, id: A.id(), status: "draft"}; },
+    "no longer tracked": q => { delete q.revision; }}))
+    assert.throws(() => reviewed(change), /read-only/, name);
 });
 
 test("a refused release leaves the stored chunks and assets with exactly the keys they had", () => {

@@ -1373,12 +1373,11 @@ globalThis.WaffleChecks = (() => {
       const known = a.ids?.length ? new Set(W.records(env.project()).map(x => x.id)) : null, bad = known ? a.ids.filter(id => !known.has(id)) : [];
       if (bad.length) throw Error("ids has no waiver " + bad.join(", ") + ". The waivers tool with action list gives each waiver's ID.");
       if (action === "remove" || action === "remove_stale") {
-        const p = env.mutable();
-        let n;
-        if (action === "remove") n = W.remove(p, a.ids || []);
-        else { const r = checkRun(p, {include_waived: true, merge: true}, env); n = r.stale.length ? W.remove(p, r.stale.map(x => x.id)) : 0; }
+        const ids = action === "remove" ? a.ids || [] : checkRun(env.project(), {include_waived: true, merge: true}, env).stale.map(x => x.id);
+        if (!ids.length) return {action, removed: 0};
+        const removed = W.remove(env.mutable(), ids);
         env.touched();
-        return {action, removed: n};
+        return {action, removed};
       }
       const p = env.project(), r = checkRun(p, {include_waived: true, merge: true}, env), m = W.match(p, r.list);
       let recs = m.records.map(x => ({id: x.id, store: x.store, check: x.check, key: x.key, holds: x.holds, state: m.states.get(x.id), note: x.note, author: x.author || null,

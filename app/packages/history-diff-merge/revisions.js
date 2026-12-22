@@ -145,7 +145,6 @@ globalThis.WaffleRevisions = (() => {
       case "set_revision_status": { const r = setStatus(p, a.revision, a.status); return {revision: r.letter, status: r.status}; }
       case "variant_edit": {
         const V = G.WaffleVariants || fail("Variants need variants.js.");
-        if (locked(p)) fail(message(p));
         // Designators are resolved whatever the operation: one that names no component is refused, never ignored.
         const byRef = new Map();
         if (a.designators?.length) for (const row of V.rows(p)) {

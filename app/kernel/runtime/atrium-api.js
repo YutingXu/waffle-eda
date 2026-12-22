@@ -1879,6 +1879,7 @@ globalThis.WaffleAPI = (() => {
     let p = A.validate(typeof project === "string" ? JSON.parse(project) : project), rev = 0, selection = [...(options.selection || [])];
     let current = (options.documentId ? documentById(p, options.documentId) : p.documents.find(d => d.kind === "pcb") || p.documents[0]).id;
     const steps = [];
+    let readOnly = false; // an edit was refused because the open revision is read-only
     // As the editor commits an edit: whole, or not at all on an error or (false, with the reason) for a locked object or
     // a locked revision.
     // Taking an edit back keeps the project object, as the editor's does, so work bound to the project stays bound.
@@ -1888,6 +1889,7 @@ globalThis.WaffleAPI = (() => {
     }
     function step(fn, done) {
       if (globalThis.WaffleRevisionRecord.blocked(p)) {
+        readOnly = true;
         host.info(globalThis.WaffleRevisionRecord.message(p));
         return false;
       }
@@ -1913,7 +1915,7 @@ globalThis.WaffleAPI = (() => {
       units: () => p.units
     };
     const made = create(host, options);
-    return {...made, host, steps, get project() { return p; }};
+    return {...made, host, steps, get project() { return p; }, get readOnly() { return readOnly; }};
   }
 
   // Documentation table: what each method needs. Used by README, MCP and tests.

@@ -1106,17 +1106,7 @@ require("../support/async-suite.cjs")(async () => {
     RV.newFrom(r);
     assert.equal(RV.guard(r), false);
     // scripts/test-undo-editor.cjs exercises the editor transaction gate and direct Add Schematic checkpoints.
-    // Headless: an edit command on a released design is refused by the command runner.
     const s = example(); RV.start(s); RV.freeze(s);
-    assert.throws(() => WaffleCommandsHeadless.run(s, "variant_edit", {op: "create", name: "X"}), /read-only/);
-    assert.throws(() => WaffleCommandsHeadless.run(s, "rename_document", {document_id: s.documents[0].id, name: "Y"}), /read-only/);
-    // Non-revision commands can run before the optional revisions package loads.
-    try {
-      delete globalThis.WaffleRevisions;
-      const doc = s.documents[0], original = doc.name;
-      assert.throws(() => WaffleCommandsHeadless.run(s, "rename_document", {document_id: doc.id, name: "Late"}), /Rev A is released and read-only/);
-      assert.equal(doc.name, original);
-    } finally { globalThis.WaffleRevisions = RV; }
     assert.ok(WaffleCommandsHeadless.run(s, "list_revisions", {}).working.locked, "read commands still run");
     const rename = 'const d = await api.documents.active(); return api.transaction(tx => tx.setDocument(d.id, {name:"Late"}));';
     const blocked = await WaffleScripting.runHeadless(s, rename);
@@ -1128,8 +1118,8 @@ require("../support/async-suite.cjs")(async () => {
     // that submits a release as a proposal is refused in every host as an edit to a released design is: {applied:0,
     // blocked:true} and the read-only notice once (tests/project/browser-drafts-switch.cjs: the editor). MCP apply_proposal
     // with write applies the proposal file its own plan returned (automation.py asks for that hash) through applyReviewed,
-    // as AI review and Git merge do, so a release it holds may lock the design, but an edit to a released design is
-    // refused. The revision checks behind the lock refuse a partial or a mismatched release in every host.
+    // as AI review and Git merge do, so it may release the design or leave a released one, but an edit to a released
+    // design is refused. The revision checks behind the lock refuse a partial or a mismatched release in every host.
     {
       for (const m of ["headless", "folder-save"]) require("../../mcp/" + m + ".js");
       const READ_ONLY = "Rev A is released and read-only. Start a new revision to edit it.";
@@ -1140,8 +1130,8 @@ require("../support/async-suite.cjs")(async () => {
       const widen = proposalFor(s, changed(s, p => { track(p).width += 0.1; }));
       mcp("load", {digest: "saved"}, JSON.stringify(s));
       assert.equal(JSON.parse(mcp("apply_proposal", {write: false, offset: 0, limit: 10}, JSON.stringify(widen))[0]).total, 1, "a released design can still be reviewed");
-      // The engine keeps nothing; automation.py's revision gate answers read_only_revision (tests/automation/mcp-locks.py).
-      assert.deepEqual(JSON.parse(mcp("apply_proposal", {write: true}, JSON.stringify(widen))[0]), {});
+      // automation.py raises this as read_only_revision (tests/automation/mcp-locks.py).
+      assert.deepEqual(JSON.parse(mcp("apply_proposal", {write: true}, JSON.stringify(widen))[0]), {read_only_revision: READ_ONLY + " Use run_command new_revision."});
       // A proposal the revision checks refuse says why, before the lock does.
       const forget = proposalFor(s, changed(s, p => { p.revisions = []; }));
       assert.throws(() => mcp("apply_proposal", {write: true}, JSON.stringify(forget)), /never deleted/);
@@ -1172,16 +1162,15 @@ require("../support/async-suite.cjs")(async () => {
       mcp("apply_proposal", {write: true}, JSON.stringify(release));
       const written = JSON.parse(mcp("export", {})[1]);
       assert.deepEqual([written.revision.status, WaffleRevisionRecord.locked(written), written.revisions.map(r => r.letter)], ["released", true, ["A"]]);
-      // One decision for every status, in the command runner and in what the MCP gate (automation.py) reads at load.
+      // One decision for every status, also for a command in the engine.
       for (const [status, locked] of [["draft", false], [undefined, false], ["released", true], ["obsolete", true], ["approved", true]]) {
         const u = example();
         if (status) u.revision = {letter: "A", status};
         if (status === "approved") u.atriumCompat = {newer: true}; // a status only a newer Waffle writes
-        const loaded = JSON.parse(mcp("load", {digest: "saved"}, JSON.stringify(u))[0]).working_revision;
-        assert.deepEqual([WaffleRevisionRecord.locked(u), loaded?.locked ?? false], [locked, locked], String(status));
-        const rename = () => WaffleCommandsHeadless.run(u, "rename_document", {document_id: u.documents[0].id, name: "Renamed"});
-        if (locked) assert.throws(rename, /read-only/, String(status)); else rename();
-        WaffleCommandsHeadless.run(u, "set_variant", {variant: null});
+        const run = (command, args) => !!JSON.parse(mcp("command", {command, args})[0]).read_only_revision;
+        mcp("load", {digest: "saved"}, JSON.stringify(u));
+        assert.deepEqual([WaffleRevisionRecord.locked(u), run("rename_document", {document_id: u.documents[0].id, name: "Renamed"}), run("set_variant", {variant: null})],
+          [locked, locked, false], String(status));
       }
     }
     WaffleCommandsHeadless.run(s, "new_revision", {});
