@@ -277,8 +277,8 @@ globalThis.WaffleProposal = (() => {
 
   // Check the proposal's structure and project binding. Preview checks all live
   // guards. Apply checks live field guards for the chosen edits. `designators` false skips only
-  // the designator rules, for callers that replay the user's own editor edits (a detached tab,
-  // a reviewed Git merge), which the editor allowed and which never came from automation.
+  // the designator rules and those of an automated revision (checkRevisions), for callers that replay the user's own
+  // editor edits (a detached tab, a reviewed Git merge), which the editor allowed and which never came from automation.
   function check(proposal, p, limit, lookup, offset = 0, chosen = null, designators = true) {
     if (proposal?.format !== "atrium-ai" || proposal.version !== 2 || !Array.isArray(proposal.ops) || !proposal.ops.length || proposal.ops.length > MAX_OPS)
       fail("Choose a valid Waffle AI proposal.");
@@ -405,7 +405,7 @@ globalThis.WaffleProposal = (() => {
       if (show) rows.push({index: n, op: o, label: "Remove " + what + " " + (v.name || v.id), detail: ""});
     });
     if (designators) checkDesignators(p, final);
-    checkRevisions(p, proposal, chosen);
+    checkRevisions(p, proposal, chosen, designators);
     return rows;
   }
   // Every operation is checked. Only the requested preview rows are formatted.
@@ -446,7 +446,7 @@ globalThis.WaffleProposal = (() => {
   }
 
   const revisionEdit = o => o?.op === "set" && o.target === "project" && ["id", "revision", "revisions", "revisionStore"].includes(o.path?.[0]);
-  const revisionEdits = (proposal, chosen) => proposal.version === 1 ? [] : proposal.ops.filter((o, n) => (!chosen || chosen.has(n)) && revisionEdit(o));
+  const revisionEdits = proposal => proposal.version === 1 ? [] : proposal.ops.filter(revisionEdit);
   const revisionStore = () => globalThis.WaffleRevisionStore || fail("The proposal changes the board revisions, which needs the revisions model.");
   // Load what judges this proposal: a promise while the revision store it needs is loading, else undefined.
   function ready(proposal) {
@@ -455,21 +455,21 @@ globalThis.WaffleProposal = (() => {
   }
   // A proposal's write, under the revision lock: a refused one also leaves the stored chunks as they were (only a
   // revision edit adds any).
-  const committed = (p, proposal, chosen, fn) => globalThis.WaffleRevisionRecord.commit(p, fn,
-    revisionEdits(proposal, chosen).length ? revisionStore().markChunks(p) : undefined);
-  // Judge the selected operations together, before preview, staged edits or direct application.
-  function revisionsAfter(p, proposal, chosen) {
-    const ops = revisionEdits(proposal, chosen);
+  const committed = (p, proposal, fn) => globalThis.WaffleRevisionRecord.commit(p, fn,
+    revisionEdits(proposal).length ? revisionStore().markChunks(p) : undefined);
+  // The project's revisions once the proposal is applied, or null when it changes none.
+  function revisionsAfter(p, proposal) {
+    const ops = revisionEdits(proposal);
     if (!ops.length) return null;
     const R = revisionStore();
-    const copy = {id: p.id, revision: clone(p.revision), revisions: clone(p.revisions), revisionStore: {...p.revisionStore}};
+    const copy = {...p, revision: clone(p.revision), revisions: clone(p.revisions), revisionStore: {...p.revisionStore}};
     for (const o of ops) write(copy, o.path, o);
     return {R, copy};
   }
   // The letters of the revisions applying this proposal releases: its review says Undo stops there before it applies.
-  function releasesAdded(p, proposal, select) {
+  function releasesAdded(p, proposal) {
     if (!Array.isArray(proposal?.ops)) return [];
-    const after = revisionsAfter(p, proposal, select ? new Set(select) : null);
+    const after = revisionsAfter(p, proposal);
     return after ? after.R.releasesAdded(p.revisions, after.copy.revisions) : [];
   }
   // Whether an edit changes a released design, judged by what it leaves. While the same release stays open, only what
@@ -479,9 +479,14 @@ globalThis.WaffleProposal = (() => {
     return locked(before) && locked(after) && key(before) === key(after) &&
       !(ops ?? diff(before, after)).every(o => revisionEdit(o) || o.target === "project" && (o.path[0] === "activeVariant" || snapshotData.includes(o.path[0])));
   }
-  function checkRevisions(p, proposal, chosen) {
-    const after = revisionsAfter(p, proposal, chosen);
-    if (!after) return;
+  // Revision rows are one change with the rest of their proposal: a frozen design, its record and the open design agree
+  // only when all of it is applied. An automated one also gives each revision a label of its own and records the checks
+  // of a release, as the revision commands do.
+  function checkRevisions(p, proposal, chosen, automated) {
+    if (!proposal.ops.some(revisionEdit)) return;
+    if (chosen && proposal.ops.some((_, n) => !chosen.has(n)))
+      fail("This proposal changes the board revisions. Apply it as one change, so that each revision agrees with its design.");
+    const after = revisionsAfter(p, proposal);
     const {R, copy} = after;
     if (copy.id !== p.id && (p.id || p.revisions?.length)) fail("A proposal cannot change the project ID.");
     if (copy.revisions?.length && !copy.id) fail("Apply the project ID with its revision history.");
@@ -491,7 +496,7 @@ globalThis.WaffleProposal = (() => {
     const records = globalThis.WaffleRevisionRecord;
     const w = R.working(copy), before = R.working(p), entries = R.list(copy), locked = records.locked(copy);
     const added = new Set(records.newReleases(records.releasedIds(p.revisions), entries).map(r => r.id));
-    // Either half of a status change can be deselected: the working row and history must agree.
+    // A file can hold one half of a status change: the working row and history must agree.
     if (locked) {
       const existing = records.locked(p) && before.letter === w.letter && before.id === w.id;
       if (!existing && (!w.id || !added.has(w.id)))
@@ -511,17 +516,19 @@ globalThis.WaffleProposal = (() => {
         catch (error) { fail("Rev " + r.letter + " has an unreadable frozen copy. " + error.message); }
         if (R.isDraft(r)) continue;
         if (locked && w.id === r.id) {
-          // Replay only the approved operations before writing anything to the live design.
-          const selected = chosen ? {ops: proposal.ops.filter((_, i) => chosen.has(i))} : proposal;
-          const trial = fork(p, selected);
-          writeOps(trial, selected, null, index(trial, selected));
+          // Replay the operations before writing anything to the live design.
+          const trial = fork(p, proposal);
+          writeOps(trial, proposal, null, index(trial, proposal));
           R.checkWorkingRelease(trial, frozen);
         }
         if (w && !locked && R.normalizeLetter(w.letter) === R.normalizeLetter(r.letter))
           fail("Rev " + w.letter + " is still a draft. Apply the complete release or use Release revision.");
+        if (automated && !(r.checks?.length && r.checks.every(c => c.status !== "fail" || r.overrides?.some(o => o.check === c.id))))
+          fail("Rev " + r.letter + " has no complete record of its release checks. Use Release revision, which runs them.");
       } else if (pruned && !R.unavailable(p).some(u => u.id === r.id)) R.reach(copy.revisionStore, r.root, reached, true);
     }
     records.checkDraftId(copy);
+    if (automated) R.checkLabels(p, copy);
   }
 
   // Apply a version 2 proposal, or the operations whose indexes are in
@@ -628,7 +635,7 @@ globalThis.WaffleProposal = (() => {
         fields.get(owner).add(String(op.path[0]));
         if (owner !== p && !byDoc.has(owner)) byDoc.set(owner, []);
       }
-      return edit(() => committed(p, proposal, null, () => {
+      return edit(() => committed(p, proposal, () => {
         for (const op of proposal.ops) write(ownerOf(op), op.path, op);
       }), [...[...byDoc].map(([doc,items]) => fields.has(doc) ? {doc,items,fields:[...fields.get(doc)]} : {doc,items}), {fields:[...fields.get(p)]}], footprint(proposal));
     }};
@@ -744,9 +751,9 @@ globalThis.WaffleProposal = (() => {
   // change what stands beside a released design. It never edits that design.
   function crossesLock(p, proposal, select) {
     if (proposal.version !== 2) return false;
-    if (!globalThis.WaffleRevisionRecord.locked(p)) return releasesAdded(p, proposal, select).length > 0;
+    if (!globalThis.WaffleRevisionRecord.locked(p)) return releasesAdded(p, proposal).length > 0;
     const chosen = select ? new Set(select) : null;
-    return !editsRelease(p, revisionsAfter(p, proposal, chosen)?.copy ?? p, proposal.ops.filter((_, n) => !chosen || chosen.has(n)));
+    return !editsRelease(p, revisionsAfter(p, proposal)?.copy ?? p, proposal.ops.filter((_, n) => !chosen || chosen.has(n)));
   }
   // AI review and Git merge warn about sealing Undo before calling this. Keep the exception local to the checked edit.
   function applyReviewed(p, proposal, {edit, currentProject, ...options}) {
@@ -803,7 +810,7 @@ globalThis.WaffleProposal = (() => {
     // there (with no field when none is set), so the declaration never reads as one that names nothing.
     const scope = footprint(proposal, select);
     if (trialItems) scope.items = [...trialItems];
-    const accepted = edit(() => committed(p, proposal, chosen, () => { count = once(p, touch); if (validate) validate(p); }), undefined,
+    const accepted = edit(() => committed(p, proposal, () => { count = once(p, touch); if (validate) validate(p); }), undefined,
       () => unknown ? undefined : [...[...byDoc].map(([doc, items]) => fields.has(doc) ? {doc, items: [...items], fields: [...fields.get(doc)]} : {doc, items: [...items]}),
         ...(library ? [{library}] : []), {fields: [...fields.get(p)]}],
       scope);

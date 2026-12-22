@@ -82,7 +82,7 @@ By default, editing tools write a proposal file, `<project>-<tool>-<random>.waff
 
 1. Open **Project → AI integration → Review proposal** in the editor.
 2. Waffle checks every operation against the value it expects to replace. If the design changed since the proposal was drafted, the stale operations are refused.
-3. Pick the changes you want. They apply as one undo step.
+3. Pick the changes you want. They apply as one undo step. A proposal that changes the board revisions applies whole or not at all.
 
 An offline client can inspect the same file using `apply_proposal` with its filename beside the bound project. To apply the exact reviewed file, use `mode: "write"` and both returned digests, `proposal_sha256` and `source_sha256`, on a write-enabled connection.
 

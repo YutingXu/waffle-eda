@@ -840,6 +840,14 @@ globalThis.WaffleRevisionStore = (() => {
       if (!flip || canon(a) !== canon(b)) fail("Rev " + r.letter + " is frozen: only its status (released or obsolete) can change.");
     }
   }
+  // A label names one revision: each that an edit adds, opens or relabels needs a label no other has.
+  function checkLabels(before, after) {
+    const had = [working(before), ...list(before)], w = working(after);
+    for (const r of [w, ...list(after)]) {
+      if (!r || r.legacy || had.some(x => x?.id === r.id && x.letter === r.letter)) continue;
+      checkLetter({...after, revisions: list(after).filter(x => x.id !== r.id)}, r.letter, r.id === w?.id ? "working" : undefined);
+    }
+  }
   // Revisions this build cannot show, with the reason: records a newer Waffle wrote (format-2-model.js), and revisions
   // whose chunk pack is missing or damaged (folder-project.js). [{id?, letter, reason}]
   const unavailable = p => Array.isArray(p?.revisionsUnavailable) ? p.revisionsUnavailable : [];
@@ -994,6 +1002,6 @@ globalThis.WaffleRevisionStore = (() => {
     return {before, after, from: labelOf(p, a), to: labelOf(p, b)};
   }
   return Object.freeze({LIMIT, ALPHABET, META, STATUS, sha256, chunkHash, canon, encode, decode, reach, markChunks, working, workingCopies, list, find, statusLabel, normalizeLetter, nextLetter, letterAt,
-    validate, start, setNotes, frozenDesign, freeze, newFrom, switchTo, remove, relabel, freezeEntry, isDraft, fromLabel, keepDraft, sameDesign, checkWorkingRecord, checkWorkingRelease, reconcileWorking, reconcile, raiseMark, setStatus, gc, packPlan, snapshot, readSnapshot, snapshotReadable, backedRevisions, checkSnapshots, releasesAdded, checkHistory, checkChunks, unavailable, recover, NOT_LOADED, storeStats, isWorkingRef, designOf, labelOf, compare, fields});
+    validate, start, setNotes, frozenDesign, freeze, newFrom, switchTo, remove, relabel, freezeEntry, isDraft, fromLabel, keepDraft, sameDesign, checkWorkingRecord, checkWorkingRelease, reconcileWorking, reconcile, raiseMark, setStatus, gc, packPlan, snapshot, readSnapshot, snapshotReadable, backedRevisions, checkSnapshots, releasesAdded, checkHistory, checkLabels, checkChunks, unavailable, recover, NOT_LOADED, storeStats, isWorkingRef, designOf, labelOf, compare, fields});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleRevisionStore;
