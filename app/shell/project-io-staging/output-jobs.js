@@ -179,9 +179,7 @@ globalThis.WaffleOutputJobs = (() => {
     return str(ref) && (pinned || WaffleUUID.isV7(ref)) ? {id:ref} : ref;
   }
   function outputVariant(project, ref) {
-    const id = Waffle.variants.current(project, variantRef(ref))?.id ?? null;
-    if (id !== null && !globalThis.WaffleVariants) fail("Load assembly variants before generating this output.");
-    return id;
+    return Waffle.variants.outputVariant(project, variantRef(ref))?.id ?? null;
   }
   function packageVariant(project, ref, pinned = false) {
     const selector = variantRef(ref, pinned);

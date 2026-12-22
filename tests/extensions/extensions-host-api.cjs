@@ -49,6 +49,8 @@ const done=(async()=>{
     }};
     let session = folder;
     const permissions = {"read:project": true, "write:edits": true};
+    // As in the editor: another project, or a copy of this one, begins an epoch of its own.
+    const replace = () => { live = b; epoch++; };
     const binding = {
       project: () => live, folderProject: () => session, documentId: () => active, revision: () => rev, projectEpoch: () => epoch,
       capture: o => WaffleProjectSession.capture(binding, o),
@@ -67,7 +69,7 @@ const done=(async()=>{
     await assert.rejects(pending, /read:project/);
     permissions["read:project"] = true;
     for (const change of [
-      () => { live = b; }, () => { session = {...folder}; },
+      replace, () => { session = {...folder}; },
       () => { active = a.documents.find(d => d !== board).id; }, () => rev++, () => epoch++
     ]) {
       pending = core.call("project.info", [], false);
@@ -79,12 +81,12 @@ const done=(async()=>{
     pending = core.call("project.info", [], false);
     resume();
     await Promise.resolve(); // The handler ran. Its result is still queued for delivery.
-    live = b;
+    replace();
     await assert.rejects(pending, /changed/);
     live = a;
     const rename = () => api.transaction("Rename", tx => tx.setDocument(board.id, {name:"New board"}));
     pending = rename();
-    live = b;
+    replace();
     resume();
     assert.equal((await pending).stale, true);
     live = a;
@@ -93,7 +95,7 @@ const done=(async()=>{
       tx.setDocument(board.id, {name:"Stale"});
       await delayed();
     });
-    live = b;
+    replace();
     resume();
     assert.equal((await pending).stale, true, "replacement while the transaction callback awaited");
     live = a;

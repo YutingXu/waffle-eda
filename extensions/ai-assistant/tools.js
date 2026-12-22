@@ -281,7 +281,8 @@ async function review(api, proposal) {
   if (r.blocked) return {status: "blocked", message: "The design is read-only or a collaborator holds a required lock."};
   if (r.revoked) return {status: "revoked"};
   if (r.cancelled) return {status: "cancelled"};
-  return r.declined ? {status: "discarded"} : {status: r.applied ? "applied" : "nothing to change", applied: r.applied || 0};
+  if (r.unknown) return {status: "unknown", message: r.error};
+  return r.declined ? {status: "discarded"} : {status: r.applied ? "applied" : "nothing to change", applied: r.applied || 0, message: r.error};
 }
 
 module.exports = {TOOLS, validate, execute, review, EDIT_FIELDS};

@@ -4,8 +4,8 @@
 // jobs, the release BOM check, DFM, the netlist, panelizing, KiCad export and MCP all ask it, and a tool asks
 // Waffle.currentBoard (the board the user is on, else the kernel's). A job that names its board lists that board's
 // parts in its BOM, PDF attachment and release, and its PDF and KiCad outputs cover that board's sheets, as its pick
-// and place does; with no board named, Run and Release give the project's. A BOM view pinned to a removed variant
-// refuses, as an output pin does.
+// and place does; with no board named, Run and Release give the project's. generate_bom follows the same rule. A BOM
+// view pinned to a removed variant refuses, as an output pin does.
 require("../support/utc.cjs");
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
@@ -16,7 +16,7 @@ for (const m of ["model", "project-session", "hierarchy", "altium-rules", "rules
   "shared/encoding-crypto/vendor/zipjs-deflate", "odb-eda", "odb", "release-worker-modules", "release", "netlist-text", "sch-appearance", "canvas",
   "path-record", "pdf", "print"]) require(appFile(m + ".js"));
 require("../../mcp/headless.js");
-const A = Waffle, B = WaffleBOM, J = WaffleOutputJobs, V = WaffleVariants;
+const A = Waffle, B = WaffleBOM, F = WaffleFabOutputs, J = WaffleOutputJobs, V = WaffleVariants;
 const date = new Date(Date.UTC(2026, 10, 18, 12));
 const text = d => typeof d === "string" ? d : new TextDecoder().decode(d);
 const call = (op, args, body) => JSON.parse(WaffleHeadless(JSON.stringify({op, args}), body).split("\n", 1)[0]);
@@ -107,7 +107,13 @@ const bomOf = r => {
   const kicad = board => J.run(p, {name: "K", ...(board ? {board} : {}), outputs: [{kind: "kicad"}]}, {date}).files.map(f => f.name.split("/").pop()).sort();
   assert.deepEqual(kicad("card"), ["Card sheet.kicad_sch", "Card.kicad_pcb"]);
   assert.deepEqual(kicad(null).filter(n => n.endsWith(".kicad_sch")).length, 2);
-  // The BOM dialog and generate_bom with a board still group the whole project, pairing with that board.
+  // generate_bom lists what the job lists: the named board's parts, or the project's with no board named.
+  headless(p);
+  const generated = args => { const r = call("bom", {title_block: false, columns: ["designator"], preview: 50, ...args}); return [r.total_parts, r.preview.flat()]; };
+  assert.deepEqual(generated({board: "Card"}), [1, ["R50"]]);
+  assert.deepEqual(generated({board: "Card", source: "pcb"}), [1, ["R50"]]);
+  assert.equal(generated({})[0], 8);
+  // The BOM dialog groups the whole project, pairing with the board the user is on.
   assert.equal(B.report(p, {source: "schematic", board: "card"}).totalParts, 8);
 }
 
@@ -126,6 +132,8 @@ const bomOf = r => {
   assert.deepEqual(run("card"), ["1 lines, 1 parts", "1 placements"]);
   assert.deepEqual(run(board1.id), ["7 lines, 7 parts", "7 placements"]);
   assert.equal(run(null)[0], "7 lines, 8 parts");
+  headless(p);
+  assert.deepEqual([call("bom", {board: "Card"}), call("bom", {board: board1.name}), call("bom", {})].map(r => r.total_parts), [1, 7, 8]);
   assert.deepEqual(releasedRefs(p, {name: "Job", board: "card", outputs}), ["R50"]);
   assert.ok(releasedRefs(p, {name: "Job", outputs}).includes("R50"));
 }
@@ -152,6 +160,33 @@ const bomOf = r => {
   assert.equal(B.report(p, {view: "Lite view", variant: pro.id}).variant, "Pro");
   assert.equal(call("bom", {view: "Lite view", variant: "Pro"}).variant, "Pro");
   assert.equal(B.report(p, {view: "Base view"}).variant ?? null, null);
+}
+
+// Without variants.js an output of a variant refuses, whichever way the variant was chosen; the base design needs no
+// module. A name the project has no variant for refuses as it does with the module loaded.
+{
+  const p = WaffleParts.example(), board = p.documents.find(d => d.kind === "pcb");
+  const lite = V.create(p, {name: "Lite"});
+  V.setParts(p, lite.id, V.rows(p).find(r => r.ref === "R1").keys, {fitted: false});
+  const job = variant => J.run(p, {name: "O", outputs: [{kind: "bom", options: {variant}}]}, {date});
+  const page = {
+    bom: variant => B.report(p, {variant}), fabrication: variant => F.analyse(p, board.id, {variant}),
+    pdf: variant => WafflePrint.build(p, {variant, compress: false}), job
+  };
+  const both = {...page, generate_bom: variant => call("bom", {variant}), export_pdf: variant => call("export_pdf", {variant})};
+  headless(p);
+  const missing = "Load assembly variants before generating this output.";
+  try {
+    delete globalThis.WaffleVariants;
+    for (const [name, output] of Object.entries(both)) {
+      assert.throws(() => output("Lite"), {message: missing}, name);
+      assert.throws(() => output("Nope"), {message: "There is no assembly variant called Nope. Variants: Lite."}, name);
+      assert.doesNotThrow(() => output(""), name);
+    }
+    p.activeVariant = lite.id;
+    for (const [name, output] of Object.entries(page)) if (name !== "job") assert.throws(() => output(undefined), {message: missing}, name);
+  } finally { globalThis.WaffleVariants = V; }
+  assert.equal(B.report(p).variant, "Lite");
 }
 
 // A panel with every cell skipped reports the strict path's message, never a TypeError, with incomplete sources too.

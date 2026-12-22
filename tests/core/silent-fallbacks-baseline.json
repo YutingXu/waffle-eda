@@ -94,7 +94,7 @@
   "packages/drawings/drawing-titleblock-ui.js|dependency": 4,
   "packages/drawings/drawing-ui.js|catch": 15,
   "packages/drawings/drawing-ui.js|dependency": 13,
-  "packages/drawings/drawing-views.js|catch": 7,
+  "packages/drawings/drawing-views.js|catch": 6,
   "packages/drawings/drawing.js|catch": 11,
   "packages/drc/altium-rule-conversion.js|catch": 1,
   "packages/drc/altium-rules.js|catch": 1,

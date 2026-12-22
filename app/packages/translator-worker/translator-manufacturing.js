@@ -267,7 +267,7 @@ globalThis.WaffleTranslatorManufacturing = (() => {
   }
   function stepExport(id, model, opt, sink) {
     const source = projectFor(model, opt);
-    let project = G.WaffleVariants?.forOutput(source, opt.variant) || source;
+    let project = G.Waffle.variants.forOutput(source, opt.variant);
     let doc = documentFor(project, opt);
     const o = {...opt, format:id, ...(opt.date != null && !opt.timestamp ? {timestamp:dateOf(opt.date).toISOString().slice(0, 19)} : {})};
     if (opt.panelId != null) {
@@ -310,7 +310,7 @@ globalThis.WaffleTranslatorManufacturing = (() => {
       sink.add("Component body", "dropped", ref(doc.name, item.id), "No component body was included by the active options, variant and available geometry.");
     for (const l of scene.layers) sink.add("Artwork layer", "approximated", ref(doc.name, l.name), "Copper or legend artwork is represented by thin component solids.");
     return {files:[typeof r.data === "string" ? {name:r.name, text:r.data} : {name:r.name, bytes:r.data}],
-      details:{name:r.name, binary:id === "glb", stats:r.stats, notes:r.notes, variant:variantName(G.WaffleVariants?.forOutput(project, opt.variant) || project)}};
+      details:{name:r.name, binary:id === "glb", stats:r.stats, notes:r.notes, variant:variantName(G.Waffle.variants.forOutput(project, opt.variant))}};
   }
   function proposalRows(design, file, sink, approximations = new WeakMap(), fromMesh = false) {
     function add(kind, row, name) {

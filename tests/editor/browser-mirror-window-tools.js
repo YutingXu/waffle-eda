@@ -25,7 +25,10 @@ const becomeMirror = page => page.evaluate(() => {
   };
   globalThis.WaffleProjectWindowClient = {
     isMirror: () => true, copyProject: copy,
-    submit(before, after) { window.__main = copy(after); setTimeout(window.__refresh, window.__latency || 0); return Promise.resolve(true); },
+    submit(before, after) {
+      window.__main = copy(after);
+      return new Promise(resolve => setTimeout(resolve, window.__latency || 0)).then(window.__refresh).then(() => ({held: true, alone: true}));
+    },
     forward: () => Promise.resolve(true), visibleTabs: t => t, probeHere: () => false, routeProbe: () => false,
   };
 });

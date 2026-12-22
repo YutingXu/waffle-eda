@@ -198,7 +198,7 @@ globalThis.WaffleDocTabs = (() => {
       }
       return kept;
     }
-    if (base && baseFor === host.project() && !WaffleRevisionRecord.sameDraft(base.draft, baseFor)) return refuse();
+    if (base && baseFor === host.project() && !WaffleRevisionRecord.returnsToDraft(base.draft, baseFor)) return refuse();
     const view = savedView(), saved = new Map(), none = [];
     for (const id of ids) { const s = host.docById(id) && view?.doc(id); if (s) saved.set(id, s); else none.push(id); }
     if (saved.size) {

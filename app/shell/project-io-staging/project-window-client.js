@@ -5,9 +5,11 @@
 globalThis.WaffleProjectWindowClient = (() => {
   const G = globalThis, localKey = "projectWindows", W = G.WaffleWindowWorkspace;
   let identity, ownerSession, record, viewed, applying = false, snapshotQueue = Promise.resolve(), isWatching = false;
-  let writerEpoch, requestedView, refreshing = false, refreshRequests = 0, installed = false;
+  let writerEpoch, requestedView, refreshing = null, refreshRequests = 0, submits = 0, installed = false;
   const auxiliaries = new Map();
   const pendingEdits = new Set();
+  // What this window has asked the writer and has no answer to yet (ask).
+  const unanswered = new Set();
   let auxiliarySnapshot;
   let operations = Promise.resolve();
   // What the Windows list shows (butter-windows-ui.js): the writer, recovery, the local store and
@@ -21,6 +23,13 @@ globalThis.WaffleProjectWindowClient = (() => {
   const host = () => G.WaffleNavHost;
   const enabled = () => G.WafflePrefs?.get("butter.windows") === true;
   const native = payload => G.WaffleHost?.workspaceWindow?.(payload) ?? Promise.reject(Error("Project windows need a native editor host."));
+  // A host need not answer for a writer that has gone: its going (writer-unavailable) ends the wait.
+  function ask(request) {
+    let end;
+    const gone = new Promise((_, reject) => { end = reject; });
+    unanswered.add(end);
+    return Promise.race([native(request), gone]).finally(() => unanswered.delete(end));
+  }
   const isMirror = () => identity?.writer === false;
   const diagnostic = error => host()?.info(error?.message || String(error));
   const copy = data => JSON.parse(JSON.stringify(data));
@@ -63,6 +72,8 @@ globalThis.WaffleProjectWindowClient = (() => {
       isWatching = true;
       // (A project shown edits nothing its other windows show: they see this window's edits only.)
       editor.onEdit(() => publish("change"));
+      // What another window or a Git checkout changed in the folder is read here and shown in every window.
+      editor.on("folder-owner", detail => { if (detail?.purpose === "disk") publish("change"); });
       for (const type of ["selection", "highlight"]) editor.on(type, () => publish(type));
     }
     return identity;
@@ -154,13 +165,15 @@ globalThis.WaffleProjectWindowClient = (() => {
     const current = () => requestedView === request;
     const result = snapshotQueue.catch(() => {}).then(async () => {
       if (!current()) return false;
-      const packet = await native({operation:"snapshot", value:{document:tab}});
+      const packet = await ask({operation:"snapshot", value:{document:tab}});
       if (!current() || packet.project.id !== identity?.project || packet.document !== tab) return false;
       const editor = host(), view = editor.currentId() === tab ? editor.captureViewState?.() : null;
       const presence = view && {selection:editor.selection(), netHighlight:editor.highlight()};
       applying = true;
       try {
-        const accepted = await editor.replaceProject(packet.project, {force:true, dirty:false, workspaceMirror:true, document:tab, current});
+        const sameRevision = viewed?.tab === tab && viewed.epoch === packet.epoch && viewed.revision === packet.revision;
+        if (packet.follow) G.WaffleRevisionRecord.follow(packet.project, packet.follow);
+        const accepted = await editor.replaceProject(packet.project, {force:true, dirty:false, workspaceMirror:true, sameRevision, document:tab, current});
         if (accepted === false || !current()) return false;
         viewed = Object.assign(request, {revision:packet.revision, epoch:packet.epoch});
         if (packet.auxiliary) auxiliarySnapshot = packet.auxiliary;
@@ -179,17 +192,15 @@ globalThis.WaffleProjectWindowClient = (() => {
 
   async function refreshView() {
     refreshRequests++;
-    if (refreshing) return;
-    refreshing = true;
+    if (refreshing || !requestedView) return;
     try {
       let requested;
       do {
         requested = refreshRequests;
-        if (!requestedView) return;
-        try { await show(requestedView.tab); }
-        catch (error) { if (requested === refreshRequests) throw error; }
-      } while (requested !== refreshRequests);
-    } finally { refreshing = false; }
+        refreshing = show(requestedView.tab).catch(error => { if (requested === refreshRequests && requestedView) diagnostic(error); });
+        await refreshing;
+      } while (requested !== refreshRequests && requestedView);
+    } finally { refreshing = null; }
   }
 
   async function shareSelection(value, rebroadcast = true) {
@@ -249,6 +260,7 @@ globalThis.WaffleProjectWindowClient = (() => {
       } else if (event.type === "writer-unavailable") {
         requestedView = undefined;
         if (viewed) viewed = {tab:viewed.tab};
+        for (const end of unanswered) end(Error("The project writer is unavailable."));
         setStatus({writer:"unavailable", recovery:{state:"reattaching"}});
         host()?.info("Reopen the project to recover its shared writer.");
       }
@@ -256,13 +268,22 @@ globalThis.WaffleProjectWindowClient = (() => {
   }
 
   function send(kind, data) {
-    return native({operation:"command", value:{kind, data}});
+    return ask({operation:"command", value:{kind, data}});
+  }
+
+  // The writer's receipt. A rejection the writer did not answer with has {unknown}: the edit may have been made.
+  async function sendEdit(request) {
+    let answer;
+    try { answer = await send("edit", request); }
+    catch (error) { throw Object.assign(Error(error?.message || String(error)), {unknown:true}); }
+    if (answer?.refused) throw Error(answer.refused);
+    return answer;
   }
 
   function forward(kind, data = {}) {
     if (kind === "edit") {
       const request = {...data, epoch:data.epoch ?? viewed?.epoch};
-      return submitEdit(() => send(kind, request));
+      return submitEdit(() => sendEdit(request));
     }
     if (kind === "save" || kind === "undo" || kind === "redo") {
       const request = {...data, document:viewed?.tab};
@@ -298,13 +319,25 @@ globalThis.WaffleProjectWindowClient = (() => {
     });
   }
 
-  function submit(before, after, label) {
-    const revision = viewed?.revision, document = viewed?.tab, epoch = viewed?.epoch, original = copy(before);
-    return submitEdit(async () => {
+  // The writer's receipt, once the view holds the edit ({held}) or the refresh that should bring it is over: {alone} when
+  // nothing else changed there and this window submitted nothing after it. False when there was nothing to send.
+  async function submit(before, after, label) {
+    const {revision, tab:document, epoch} = viewed ?? {}, original = copy(before), turn = ++submits;
+    const receipt = await submitEdit(async () => {
+      if (!epoch) throw Error("The project writer is unavailable.");
       const P = await G.WaffleLazy.need("WaffleProposal"), ops = P.diff(original, after);
-      if (!ops.length) return false;
-      return send("edit", {document, revision, epoch, id:G.crypto.randomUUID(), label, ops});
+      return ops.length > 0 && sendEdit({document, revision, epoch, id:G.crypto.randomUUID(), label, ops});
     });
+    if (!receipt) return false;
+    const holds = () => viewed?.epoch === epoch && viewed.revision >= receipt.revision;
+    // The refresh under way may be from before the edit; the next one is not.
+    if (!holds()) await refreshing;
+    if (!holds()) {
+      if (!refreshing) refreshView();
+      await refreshing;
+    }
+    const held = holds();
+    return {...receipt, held, alone:held && viewed.revision === receipt.revision && turn === submits};
   }
 
   function probeHere(target, keyboard) {
@@ -337,10 +370,11 @@ globalThis.WaffleProjectWindowClient = (() => {
     if (session !== host().folderProject()) throw Error("The project writer is unavailable.");
   }
 
+  // The authored revision that holds the edit, read before anything else can edit.
   async function applyGuarded(session, data, replay) {
     const editor = host(), P = await G.WaffleLazy.need("WaffleProposal");
     await session.requireClosure({purpose:"project"});
-    await editor.afterWorkspaceGesture(() => {
+    return editor.afterWorkspaceGesture(() => {
       checkWriter(session);
       if (!replay && editor.authoredRevision() !== data.revision)
         throw Object.assign(Error("The project changed before the detached edit was applied."), {unchanged:true});
@@ -359,21 +393,25 @@ globalThis.WaffleProjectWindowClient = (() => {
         const original = inverse(data.ops);
         if (!recoveredStructure(P,project,data.ops)) throw error;
         if (original.length) P.inspect({...proposal, ops:original}, project, undefined, 0, replayed);
-        return;
+        return editor.authoredRevision();
       }
       const accepted = P.applyChecked(project, proposal, {...replayed, validate:p => G.Waffle.validate(p, {normalize:false}),
         edit:(change, _, touched, scope) => editor.edit(G.Waffle.locks.declared("checked", change), typeof data.label === "string" ? data.label.slice(0,120) : "Edit in another window", touched, scope)});
       if (!accepted) throw Error("The project writer declined this edit.");
+      return editor.authoredRevision();
     });
   }
 
+  // An error with {made} came after the edit: the project holds it, but it could not be kept for recovery.
   async function finishEdit(session, data, replay = false) {
-    await applyGuarded(session, data, replay);
-    await session.flushDrafts({required:true});
-    checkWriter(session);
-    const editor = host(), receipt = {id:data.id, revision:editor.authoredRevision(), dirty:editor.isDirty()};
-    await session.setView({workspacePending:null, workspaceEditReceipt:receipt}, {strict:true});
-    return receipt;
+    const made = {id:data.id, revision:await applyGuarded(session, data, replay)};
+    try {
+      await session.flushDrafts({required:true});
+      checkWriter(session);
+      const receipt = {...made, dirty:host().isDirty()};
+      await session.setView({workspacePending:null, workspaceEditReceipt:receipt}, {strict:true});
+      return receipt;
+    } catch (error) { throw Object.assign(error, {made}); }
   }
 
   const assigned = from => record?.current?.windows.find(row => row.id === from)?.tabs;
@@ -397,6 +435,7 @@ globalThis.WaffleProjectWindowClient = (() => {
     catch (error) {
       if (error.unchanged || editor.authoredRevision() === data.revision)
         await session.setView({workspacePending:null}, {strict:true});
+      else error.unknown = !error.made;
       throw error;
     }
   }
@@ -413,6 +452,7 @@ globalThis.WaffleProjectWindowClient = (() => {
         if (revision !== editor.authoredRevision()) return null;
         if (documents[0]?.id !== id) throw Error("The selected project tab is unavailable.");
         return {document:id, revision, epoch:writerEpoch, project:copy({...editor.project(), documents}),
+          follow:G.WaffleRevisionRecord.draftState(editor.project()).follow,
           auxiliary:auxiliary?.snapshot ?? null};
       });
       if (packet) {
@@ -422,7 +462,16 @@ globalThis.WaffleProjectWindowClient = (() => {
     }
   }
 
-  function serve(packet) {
+  // An edit is always answered: with its receipt, {error} beside it when it was made but not kept, or why it was {refused}.
+  async function serve(packet) {
+    try { return await perform(packet); }
+    catch (error) {
+      if (packet.value?.kind !== "edit" || error.unknown) throw error;
+      return error.made ? {...error.made, error:error.message} : {refused:error.message};
+    }
+  }
+
+  function perform(packet) {
     if (!identity?.writer || !enabled() || ownerSession !== host().folderProject()) throw Error("The project writer is unavailable.");
     const session = ownerSession, editor = host();
     return serial(async () => {

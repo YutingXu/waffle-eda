@@ -140,10 +140,8 @@ globalThis.WaffleBOM = (() => {
   // fitted state, alternate part, comment and parameters, while e.item stays the live part so
   // edits made from the BOM land on the design.
   function variantFor(project, options) {
-    const V = globalThis.WaffleVariants;
-    if (!V || project?.variantApplied !== undefined) return null;
-    const v = V.current(project, options.variant);
-    return v ? {variant: v, project: V.apply(project, v.id)} : null;
+    const v = Waffle.variants.outputVariant(project, options.variant);
+    return v ? {variant: v, project: globalThis.WaffleVariants.apply(project, v.id)} : null;
   }
   function collect(project, options = {}) {
     const span = globalThis.WaffleDiagnostics?.performance?.begin("manufacturing", "compute");
@@ -738,6 +736,13 @@ globalThis.WaffleBOM = (() => {
     return out;
   }
 
+  // Loads what report(project, settings) needs beyond this module: the query filter, for a view with a query.
+  // Returns undefined when the report can run at once.
+  function prepare(project, settings = {}) {
+    if (globalThis.WaffleQueryFilter || !viewSettings(project, settings).query) return undefined;
+    return globalThis.WaffleLazy?.need?.("WaffleQueryFilter");
+  }
+
   // ---------------------------------------------------------------- editing
   const editableKey = key => key.startsWith("p:") || builtins.some(c => c.key === key && c.editable);
   const own = (o, k) => o && typeof o === "object" && Object.prototype.hasOwnProperty.call(o, k);
@@ -1000,7 +1005,7 @@ globalThis.WaffleBOM = (() => {
   const applyOptimisation = (project, analysis, ids) => optimiser().apply(project, analysis, ids);
 
   // The dialog (bom-ui.js) also uses localQueryMatches, viewVariant, gridDefaults, sortList, dnpValue and previousMismatchOrder.
-  return {collect, isDnp, optimise, applyOptimisation, columns, build, filterRows, prepareSearch, queryMatches, localQueryMatches, rowHints, prepareReport, report, views, findView, saveView, deleteView, normaliseView, viewSettings,
+  return {collect, isDnp, optimise, applyOptimisation, columns, build, filterRows, prepareSearch, queryMatches, localQueryMatches, rowHints, prepare, prepareReport, report, views, findView, saveView, deleteView, normaliseView, viewSettings,
     viewVariant, gridDefaults, sortList, editable: editableKey, planEdit, applyChanges, dnpValue, tsv, field, statusText: STATUS_TEXT, compress, naturalCompare, csv, csvCell, xlsxFiles, xlsx, html, printable, fileName,
     previousMismatchOrder, defaults: {columns: defaultColumns, groupBy: defaultGroups}};
 })();
