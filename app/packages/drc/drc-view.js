@@ -238,7 +238,7 @@ globalThis.WaffleDRCView = (() => {
     const state = checks.get(d), nw = state?.netWide, un = hosted() && state && connectedNow(d, state) ? state.unrouted : null;
     if (!un?.length) return nw;
     const c = state.netWideOnline;
-    if (c?.nw === nw && c.un === un) return c.list;
+    if (c && c.nw === nw && c.un === un) return c.list;
     return (state.netWideOnline = {nw, un, list: (nw || EMPTY).concat(un)}).list;
   }
   function publishNetWide(d, pending = false, a = adapterFor(d)) {
@@ -584,7 +584,7 @@ globalThis.WaffleDRCView = (() => {
         if (boardShorts(d)) {state.shorts = result.violations.filter(v => v.type === "short"); list = list.filter(v => v.type !== "short").concat(state.shorts);}
         // (and its un-routed nets, which the editor keeps apart from the board worker's net-wide findings)
         if (hosted()) state.unrouted = boardUnrouted(d) ? (result.violations || []).filter(v => v.type === "unrouted") : null;
-        if (boardShorts(d) || boardUnrouted(d)) {state.connectedAt = versionAtStart; state.connectedCopper = copperRead(d);}
+        if (boardShorts(d) || boardUnrouted(d)) connectedTo(d, state, versionAtStart, copperRead(d), copperReaders());
         state.onlineAt = seeded ? versionAtStart : null;
         state.wantsStore = wantsStore;
         adoptNetState(state, (result.violations || []).filter(x => netWideSet().has(x.type) && !(hosted() && x.type === "unrouted")), v);
@@ -726,25 +726,71 @@ globalThis.WaffleDRCView = (() => {
   // anyway, and they follow the board worker's net-wide findings (onlineNetWide). The pass runs for either.
   const boardShorts = d => hosted() && !!R()?.checkSelected?.(d, "short", onlineMode);
   const boardUnrouted = d => hosted() && !!R()?.checkSelected?.(d, "unrouted", onlineMode);
-  // What the pass read of the board's pours beyond its revision: the editor's connectivity joins islands
-  // through the pours' contacts only while their copper is current (connectivity-live.js), and that verdict
-  // can change with no edit: a module it needs loading (the rule query, the pour engine), a folder project's
-  // members becoming ready, the live refill landing, failing or being superseded, live pours switched on or
-  // off. The verdict's regions while current, its state otherwise; null for a board whose pours join nothing.
+  // The board's copper as the pass read it: the editor's connectivity joins islands through the pours' contacts
+  // only while their copper is current (connectivity-live.js). The regions while it is, the verdict otherwise;
+  // null for a board whose pours join nothing. Reading it can sign the whole board: a board in an inactive pane
+  // and one being dragged have no kept verdict (polygon-pour.js inspectCopper).
   function copperRead(d) {
     const P = globalThis.WafflePolygonPour;
     if (!P?.inspectCopper || !d.pcbDrawing?.pours?.some(r => r.links?.length > 1)) return null;
     const report = P.inspectCopper(d, host.defs(), {project: host.project()});
     return report.state === "current" ? report.regions : report.state;
   }
-  // The board's shorts and un-routed nets are those of this revision and of the copper as it reads now.
-  const connectedNow = (d, state = stateFor(d)) => state.connectedAt === stamp(d) && state.connectedCopper === copperRead(d);
-  // A paint of the board: a copper verdict that changed with no edit makes the pass due (a paint follows
-  // each of those changes: the editor draws the board again when a module loads or the pours change).
-  function copperMoved(d) {
-    if (!enabled || dragState?.active || !(boardShorts(d) || boardUnrouted(d))) return;
-    const state = checks.get(d);
-    if (state?.connectedAt === stamp(d) && state.connectedCopper !== copperRead(d)) S()?.plan?.("drc-shorts");
+  // What that verdict reads beyond the board's revision: the modules it is made with (one can load after the
+  // pass), and a folder project's members, for which it is "pending" (awaitCopper). A refill that lands moves
+  // the revision; one that fails or is superseded, or live pours switched on or off, changes neither.
+  function copperReaders() {
+    const P = globalThis.WafflePolygonPour;
+    return [P, ...P?.copperModules?.(host, host.project(), globalThis.WaffleUndoStore) || EMPTY];
+  }
+  // A drag moves the board's objects in place and records nothing until the drop: the board as last recorded
+  // keeps its connectivity, and nothing is read of the one that is moving.
+  const dragging = d => host.doc() === d && !!host.drag?.()?.before;
+  function connectedTo(d, state, revision, copper, readers) {
+    state.connectedAt = revision; state.connectedCopper = copper; state.connectedWith = readers;
+    if (copper === "pending") awaitCopper(d);
+  }
+  // The board's shorts and un-routed nets are those of this revision and of the copper as it reads now. The
+  // copper is read again only once something it reads has changed.
+  function connectedNow(d, state = stateFor(d)) {
+    if (state.connectedAt !== stamp(d)) return false;
+    if (dragging(d)) return true;
+    const readers = copperReaders(), was = state.connectedWith;
+    if (was.length === readers.length && readers.every((m, k) => m === was[k])) return true;
+    if (state.connectedCopper !== copperRead(d)) return false;
+    state.connectedWith = readers;
+    return true;
+  }
+  // After each painted frame, whichever document it shows (the editor paints one when a module loads), and
+  // when a folder project's member is ready: a visible board whose copper reads differently now, with no edit,
+  // gets its pass, once.
+  function copperMoved() {
+    if (!enabled || !hosted()) return;
+    let moved = false;
+    for (const d of visibleBoards()) {
+      const state = checks.get(d);
+      if (state?.connectedAt == null || state.connectedAt !== stamp(d) || connectedNow(d, state)) continue;
+      state.connectedAt = null; moved = true;
+    }
+    if (moved) S()?.plan?.("drc-shorts");
+  }
+  // A pending verdict waits for the rule query module (the live refill asks for it only for the board in the
+  // active pane; the editor paints a frame once it has loaded) or for a folder project's members. A member that
+  // is ready has every pending board read again: now, or once the board is shown or its drag is over.
+  const watchedFolders = new WeakSet();
+  function awaitCopper(d) {
+    globalThis.WafflePolygonPour?.queryReady?.(d, {project: host.project()}).catch(error => host.info?.(error.message));
+    const folder = host.folderProject?.();
+    if (!folder?.on || watchedFolders.has(folder)) return;
+    watchedFolders.add(folder);
+    folder.on(event => {
+      if (event !== "loaded" || host.folderProject?.() !== folder) return;
+      for (const b of host.project().documents) {
+        const state = checks.get(b);
+        if (state?.connectedCopper === "pending") state.connectedWith = EMPTY;
+      }
+      copperMoved();
+    });
   }
   let shortsLoad = null;
   function connectionsClient() {
@@ -759,20 +805,30 @@ globalThis.WaffleDRCView = (() => {
         return false;
       },
       *start(d) {
-        const revision = stamp(d), project = host.project(), defs = host.defs(), U = globalThis.WaffleUndoStore, live = globalThis.WaffleConnectivityLive, copper = copperRead(d);
-        let work = live.stages(d, defs, U, undefined, {project}), r;
-        try {
-          for (r = work.next(); !r.done; r = work.next()) yield r.value ? S().WAIT : undefined;
-          // (the ratsnest took the shared graph during a yield: this board's own pass)
-          if (!r.value) {work = live.stages(d, defs, U, new WeakMap(), {project}); for (r = work.next(); !r.done; r = work.next()) yield r.value ? S().WAIT : undefined;}
-        } finally {work.return();}
+        const U = globalThis.WaffleUndoStore, live = globalThis.WaffleConnectivityLive, WAIT = S().WAIT;
+        let revision, project, defs, copper, readers, r;
+        do {
+          while (dragging(d)) yield WAIT;
+          revision = stamp(d); project = host.project(); defs = host.defs(); readers = copperReaders(); copper = copperRead(d);
+          // (the ratsnest can take the shared graph during a yield: then this board's own pass)
+          for (const own of [undefined, new WeakMap()]) {
+            const work = live.stages(d, defs, U, own, {project});
+            try {
+              for (r = work.next(); !r.done; r = work.next()) {
+                yield r.value ? WAIT : undefined;
+                if (dragging(d)) break;
+              }
+            } finally {work.return();}
+            if (r.value || dragging(d)) break;
+          }
+        } while (dragging(d) || copper === "pending" && copperRead(d) !== copper);
         if (revision !== stamp(d) || !r.value) return null;
         // (the result may be the one the ratsnest holds: it is read, and the findings keep nothing of it)
         const state = stateFor(d), rules = rulesOf(d, project), compiled = R().compiled(d, {rules, defs, project});
         state.shorts = boardShorts(d) ? R().shortFindings(d, defs, rules, r.value, {project, compiled}) : null;
         // (no limit: as the board worker's online engine, which keeps every net-wide finding)
         state.unrouted = boardUnrouted(d) ? R().unroutedFindings(d, defs, rules, r.value, {project, compiled, limit:Infinity}) : null;
-        state.connectedAt = revision; state.connectedCopper = copper;
+        connectedTo(d, state, revision, copper, readers);
         if (state.publishedAt === revision && manual?.doc !== d) {republish(d, state.published); refreshMessages(d);}
         return state.shorts || state.unrouted || EMPTY;
       }});
@@ -874,8 +930,7 @@ globalThis.WaffleDRCView = (() => {
     const ch = deadline && U?.recordedChanges ? U.recordedChanges(d, from, 8192) : U?.changed?.(d, from, 8192);
     const version = boardVersion(d), outer = boardOuter(version, ch?.seq != null ? U.outer?.() : undefined), rules = rulesOf(d, host.project());
     const L = globalThis.WaffleLazy;
-    // (as the modules below: a pour verdict, and so the board's connectivity, can read the rules it resolves)
-    if (!globalThis.WaffleDesignQuery && L?.needsRuleQuery?.(rules, "pcb")) return loadRules(L.need("WaffleDesignQuery"), () => { resetCheckDependencies(); schedule(); });
+    if (!globalThis.WaffleDesignQuery && L?.needsRuleQuery?.(rules, "pcb")) return loadRules(L.need("WaffleDesignQuery"));
     if (rulesLoad) return null;
     const ruleModules = globalThis.WaffleDRC?.prepare?.(rules);
     if (ruleModules) return loadRules(ruleModules, () => { resetCheckDependencies(); schedule(); });
@@ -1524,6 +1579,7 @@ globalThis.WaffleDRCView = (() => {
       ["change", () => { cancelPrecommit("change"); invalidateResults(); }, {frame: true}],
       ["document", () => { cancelPrecommit("document"); restoreDrag(); invalidateResults(); }],
       ["replace", () => { cancelPrecommit("replace"); bindProject(); }],
+      ["frame", () => copperMoved()],
       ["move-intent", onDragIntent],
       ["move-preview", onDragMove]
     ]) host.on?.(ev, fn, opts);
@@ -1546,7 +1602,6 @@ globalThis.WaffleDRCView = (() => {
     host.addRenderer(d => {
       if (d.kind !== "pcb") return null;
       bindProject();
-      if (hosted()) copperMoved(d);
       if (homeOpen()) return null;
       const hasPreview = precommit.doc === d && Array.isArray(precommit.violations);
       const publication = markerPublications.get(d.id);

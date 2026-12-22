@@ -775,6 +775,7 @@ globalThis.WafflePCBEdit = (() => {
   function setField(host, items, key, value, o = {}) {
     const {doc = host.doc(), values} = o;
     const touched = new Set(), library = [], fields = [], widths = key === "width" && new Map(items.map(i => [i, i.width]));
+    const said = Waffle.locks.watch();
     let r = null;
     try {
       const done = host.edit(() => {
@@ -789,7 +790,9 @@ globalThis.WafflePCBEdit = (() => {
       host.info(e.message); host.inspect?.();
       return false;
     }
-    const text = resultText(r);
+    // What was locked stayed while the others took the value.
+    const kept = said(r.skipped.filter(s => s.locked).map(s => s.id));
+    const text = [kept && r.changed + (r.changed === 1 ? " object changed" : " objects changed") + kept, resultText({...r, skipped: r.skipped.filter(s => !s.locked)})].filter(Boolean).join(" · ");
     if (text) host.info(text);
     if (widths) recordWidths(host, doc, widths);
     return true;
@@ -1203,20 +1206,54 @@ globalThis.WafflePCBEdit = (() => {
       lockCue = cue;
       lockCueTimer = setTimeout(() => { if (lockCue === cue) lockCue = null; cue.remove(); lockCueTimer = 0; }, 1100);
     }
-    function guardLocked(ids) {
+    /** @returns {any[]} */
+    function itemsOf(ids) {
       // The journal's index of the document finds the selection without reading the item list
       // (it is withheld while an edit is unrecorded).
-      const d = ctx.doc(), view = globalThis.WaffleUndoStore?.documentItems?.(d, ctx.project?.());
-      const locked = view ? [...new Set(ids)].map(id => view.byId.get(id)).filter(isLocked) : lockedIn(d, ids);
+      const d = ctx.doc(), view = globalThis.WaffleUndoStore?.documentItems?.(d, ctx.project?.()), want = new Set(ids);
+      return view ? [...want].map(id => view.byId.get(id)).filter(Boolean) : d.items.filter(i => want.has(i.id));
+    }
+    // A side or a rotation set on locked parts shows the padlock cue, as turning them on the board does.
+    function turnField(items, key, value, o) {
+      const locked = key === "side" || key === "angle" ? items.filter(isLocked) : [];
+      if (locked.length) showLockCue(locked);
+      return setField(ctx, items, key, value, o);
+    }
+    function guardLocked(ids) {
+      const locked = itemsOf(ids).filter(isLocked);
       if (!locked.length) return true;
       showLockCue(locked);
       ctx.info(Waffle.locks.message(locked));
       return false;
     }
+    // The objects of `ids` that an edit of them together changes ({items, kept}: Waffle.locks.group), or null, said why.
+    // On a board its kept counts the connections the edit opened to the locked ones.
+    function unlocked(ids, options) {
+      const g = Waffle.locks.group(itemsOf(ids), options);
+      if (g.held.length) showLockCue(g.held);
+      if (g.refusal) { ctx.info(g.refusal); return null; }
+      g.opened = connections(g);
+      return g;
+    }
+    // Counts, when called, how many of the routed connections there are now between `items` and `held` have opened.
+    function connections({items, held}) {
+      const d = ctx.doc(), defs = ctx.defs(), C = globalThis.WaffleConnectivity;
+      if (!ctx.pcb() || !held.length || !C) return () => 0;
+      const around = new Set(held.flatMap(i => ctx.view().query(d, defs, A().bounds(A().itemPoints(i, defs.get(i.def), "pcb")))));
+      const near = items.filter(i => around.has(i)), free = new Set(near.map(i => i.id));
+      if (!near.length) return () => 0;
+      const islands = () => C.islands({...d, items: [...held, ...near]}, ctx.defs(), {project: ctx.project(), pours: false});
+      const joined = islands().filter(g => g.some(e => free.has(e.id)) && g.some(e => !free.has(e.id))).map(g => g.map(e => e.key));
+      return () => {
+        if (!joined.length) return 0;
+        const at = new Map(islands().flatMap((g, n) => g.map(e => [e.key, n])));
+        return joined.reduce((sum, keys) => sum + new Set(keys.map(k => at.get(k))).size - 1, 0);
+      };
+    }
 
     // ---------- rotate and flip
     function transformSelection(op) {
-      const d = ctx.doc(), mode = ctx.mode(), ids = ctx.selection(), drag = ctx.drag();
+      const d = ctx.doc(), mode = ctx.mode(), drag = ctx.drag();
       if (mode === "hand") { hold(op); return; }
       if (mode === "select" && drag) return;   // another gesture holds the pointer
       // The router knows which tracks belong to what is dragged: while it loads, the turn waits for it.
@@ -1225,9 +1262,10 @@ globalThis.WafflePCBEdit = (() => {
         drag.rerouteLoad.then(() => { if (ctx.drag() === drag) transformSelection(op); });
         return;
       }
+      const free = unlocked(ctx.selection()); if (!free) return;
+      const ids = free.items.map(i => i.id);
       let plan = transformPlan(d, ctx.defs(), ids, op);
       if (plan.problem || !plan.steps.length) { ctx.info(transformText(d, plan)); return; }
-      if (!guardLocked(ids)) return;
       let left = "";
       if (mode === "drag") left = ctx.turnDrag(riders => {
         plan = transformPlan(d, ctx.defs(), ids, {...op, riders});   // from where the drag began
@@ -1235,12 +1273,12 @@ globalThis.WafflePCBEdit = (() => {
       }, () => transformSelection(op));
       else {
         let changed;
-        ctx.edit(() => {
+        if (ctx.edit(() => {
           changed = applyTransform(d, ctx.project(), plan, ctx.defs());
           changed.push(...ctx.followDesignators(plan.parts));
-        }, undefined, () => [hintOf(d, changed, plan)]);
+        }, undefined, () => [hintOf(d, changed, plan)]) === false) return;
       }
-      ctx.info(transformText(d, plan) + left);
+      ctx.info(transformText(d, plan) + free.kept + left);
     }
     // The objects on the cursor are untouched until the click. What R and L did to them is kept as one transform
     // {turn, mirror}, the flip first: shown by pose, applied where they land by commitHeld.
@@ -1286,7 +1324,7 @@ globalThis.WafflePCBEdit = (() => {
     const reset = (keep = null) => { held = keep; posed = null; snapMark = null; paintOverlay(); };
 
     let properties;
-    const installProperties = ui => properties ??= ui.install(ctx, {el, button, isBottom, LABELS, plural, guardLocked, changeSnap});
+    const installProperties = ui => properties ??= ui.install(ctx, {el, button, isBottom, LABELS, plural, guardLocked, setField: turnField, changeSnap});
     let requestedDialog = 0;
     function openPropertiesDialog(show) {
       const request = ++requestedDialog, owner = ctx.doc(), selected = ctx.selectionVersion();
@@ -1440,7 +1478,7 @@ globalThis.WafflePCBEdit = (() => {
     };
     syncSnapButton();
     installedGuardLocked = guardLocked;
-    return {act, transform: transformSelection, snap, pointerMove, pointerDown, guardLocked, setField: (items, key, value, o) => setField(ctx, items, key, value, o), pose, commitHeld, turns, reset, inspectItem, inspectMulti, filterBar, settle: settleNow, recorded: () => recorded(ctx.doc(), ctx.project(), ctx.defs()), beforeOutput, mates,
+    return {act, transform: transformSelection, snap, pointerMove, pointerDown, guardLocked, unlocked, setField: turnField, pose, commitHeld, turns, reset, inspectItem, inspectMulti, filterBar, settle: settleNow, recorded: () => recorded(ctx.doc(), ctx.project(), ctx.defs()), beforeOutput, mates,
       selectable: i => ctx.pcb() ? allows(i, filters.pcb, "pcb") : allows(i, filters.schematic, "schematic"), sync: syncSnapButton, paint: paintOverlay, state: st, snapPrefs};
   }
   let installedGuardLocked = null;

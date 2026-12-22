@@ -77,7 +77,7 @@ async function propertyEdits(browser) {
     await select(["via", "locked-via"]);
     await set("Net", "D");
     assert.deepEqual([(await item("via")).net, (await item("locked-via")).net], ["D", "C"]);
-    assert.match(await status(), /C via is locked/);
+    assert.equal(await status(), "1 object changed (1 locked kept)");
 
     // The List offers a keep-out copper layers, keeps it a keep-out there, and sizes the stacked via's lands.
     const listed = await page.evaluate(() => { const h = WaffleNavHost, d = h.doc(), list = (id, column, text) => h.edit(() => WafflePCBList.apply(d, h.defs(), [id], column, text)); list("keepout", "layer", "Top"); list("via", "size", "2.4"); return d.items.filter(i => ["keepout", "via"].includes(i.id)); });
@@ -98,7 +98,7 @@ async function propertyEdits(browser) {
     await select(["pad"]);
     await act("copy");
     await page.waitForFunction(() => WaffleNavHost.clipboard()?.items.length === 1);
-    await select(["track", "kept"]);
+    await select(["kept"]);
     await act("cut");
     await page.waitForFunction(() => /locked|cut/.test(document.getElementById("status").textContent));
     assert.match(await status(), /is locked/);

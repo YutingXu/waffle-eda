@@ -10,8 +10,8 @@ globalThis.WafflePCBSelectionInspector = (() => {
     port: "Ports", offsheet: "Off sheet connectors", junction: "Junctions", sheetsymbol: "Sheet symbols", sheetentry: "Sheet entries",
     label: "Texts", note: "Notes", textframe: "Text frames", frame: "Frames", noerc: "No ERC markers", graphic: "Graphics", image: "Images", imageMarkup: "Image annotations",
     compilemask: "Compile masks", blanket: "Blankets", directive: "Directives", harnessconnector: "Harness connectors", signalharness: "Signal harnesses"};
-  function install(ctx, {el, button, isBottom, LABELS, plural, guardLocked, changeSnap}) {
-    const {isLocked, applyLock, lockPlan, unionOf, sharedFields, ruleCheck, VARIES, similarProps, findSimilar, snapPrefs, setField} = globalThis.WafflePCBEdit;
+  function install(ctx, {el, button, isBottom, LABELS, plural, guardLocked, setField, changeSnap}) {
+    const {isLocked, applyLock, lockPlan, unionOf, sharedFields, ruleCheck, VARIES, similarProps, findSimilar, snapPrefs} = globalThis.WafflePCBEdit;
     const isKeepout = i => globalThis.WafflePCBAppearance.isKeepout(i);
     const renderKeepoutRestrictions = (parent, items) => WaffleNavCommon.renderKeepoutRestrictions(
       parent, items, (key, on) => ctx.edit(() => globalThis.WafflePCBAppearance.toggleKeepoutBit(items, key, on), undefined, items), {doc: parent.ownerDocument}
@@ -38,7 +38,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
         sides.setAttribute("role", "group"); sides.setAttribute("aria-label", "Side");
         for (const v of ["Top", "Bottom"]) {
           const b = el("button", v, "ui-segment"); b.type = "button"; b.value = v; b.setAttribute("aria-pressed", String(v === side));
-          const go = () => setField(ctx, [item], "side", v);
+          const go = () => setField([item], "side", v);
           b.onclick = () => { if (v !== side && guardLocked([item.id], "Flip", go)) go(); };
           sides.append(b);
         }
@@ -64,7 +64,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
     }
     function copperFields(s, item, group) {
       const {field, row} = globalThis.WaffleNavHost.ui, {inspect, info, len} = ctx;
-      const edit = fn => ctx.edit(fn, undefined, [item]), doc = ctx.doc(), set = (key, v) => setField(ctx, [item], key, v, {doc});
+      const edit = fn => ctx.edit(fn, undefined, [item]), doc = ctx.doc(), set = (key, v) => setField([item], key, v, {doc});
       const rebinds = globalThis.WaffleNavHost.ui.rebinds;
       const unitLabel = name => name + " (" + ctx.unit() + ")";
       if(item.kind==="track" && !isKeepout(item)){
@@ -242,10 +242,8 @@ globalThis.WafflePCBSelectionInspector = (() => {
         }
       }
       const s = info.kinds.size > 1 && !allKeepout ? section : globalThis.WaffleNavHost.ui.section(panel, (allKeepout ? "Keep-outs" : kindLabel(info.kind)) + " · " + info.items.length);
-      const apply = (key, value, values) => setField(ctx, info.items, key, value, {doc: d, values});
+      const apply = (key, value, values) => setField(info.items, key, value, {doc: d, values});
       const commit = (key, value) => {
-        // Side and rotation move placed parts: locked parts refuse edits in place.
-        if ((key === "side" || key === "angle") && !guardLocked(ids, key === "side" ? "Flip" : "Rotate")) { ctx.inspect(); return; }
         const chk = ruleCheck(ctx.doc(), ctx.project(), ids, key, value);
         if (chk.issues.length) ruleDialog(chk, () => apply(key, value), () => apply(key, value, chk.values)); else apply(key, value);
       };

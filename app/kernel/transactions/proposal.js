@@ -12,8 +12,9 @@
 //     {op:"remove", target:"item"|"document"|"library", document?, id, before}]}
 // An absent `before` means the key did not exist. An absent `after` deletes it.
 // Item order changes without additions or removals are not represented.
-// No DOM access: the editor and the headless engine share this file. Revision edits are judged by the revision store,
-// which loads with this file in every host (app/lazy.js, mcp/board_runner.py), so no answer depends on load order.
+// No DOM access: the editor and the headless engine share this file. Only revision edits are judged by the revision store.
+// It loads with this file under Node and MCP; a page awaits ready(proposal) before it inspects or applies a proposal that
+// can carry them. Without the store such a proposal is refused, never applied unchecked.
 if (!globalThis.WaffleRevisionStore && typeof require === "function") require("../model/revision-store.js");
 globalThis.WaffleProposal = (() => {
   const FORBIDDEN = new Set(["__proto__", "constructor", "prototype"]);
@@ -444,13 +445,23 @@ globalThis.WaffleProposal = (() => {
     return {documents: [...documents], items: unknownItems ? null : [...items], project, library};
   }
 
-  // A proposal's write, under the revision lock: a refused one also leaves the stored chunks as they were.
-  const committed = (p, fn) => globalThis.WaffleRevisionRecord.commit(p, fn, globalThis.WaffleRevisionStore.markChunks(p));
-  // Judge the selected operations together, before preview, staged edits or direct application.
   const revisionEdit = o => o?.op === "set" && o.target === "project" && ["id", "revision", "revisions", "revisionStore"].includes(o.path?.[0]);
+  const revisionEdits = (proposal, chosen) => proposal.version === 1 ? [] : proposal.ops.filter((o, n) => (!chosen || chosen.has(n)) && revisionEdit(o));
+  const revisionStore = () => globalThis.WaffleRevisionStore || fail("The proposal changes the board revisions, which needs the revisions model.");
+  // Load what judges this proposal: a promise while the revision store it needs is loading, else undefined.
+  function ready(proposal) {
+    if (!globalThis.WaffleRevisionStore && Array.isArray(proposal?.ops) && proposal.ops.some(revisionEdit))
+      return globalThis.WaffleLazy.need("WaffleRevisionStore");
+  }
+  // A proposal's write, under the revision lock: a refused one also leaves the stored chunks as they were (only a
+  // revision edit adds any).
+  const committed = (p, proposal, chosen, fn) => globalThis.WaffleRevisionRecord.commit(p, fn,
+    revisionEdits(proposal, chosen).length ? revisionStore().markChunks(p) : undefined);
+  // Judge the selected operations together, before preview, staged edits or direct application.
   function revisionsAfter(p, proposal, chosen) {
-    const R = globalThis.WaffleRevisionStore, ops = proposal.ops.filter((o, n) => (!chosen || chosen.has(n)) && revisionEdit(o));
+    const ops = revisionEdits(proposal, chosen);
     if (!ops.length) return null;
+    const R = revisionStore();
     const copy = {id: p.id, revision: clone(p.revision), revisions: clone(p.revisions), revisionStore: {...p.revisionStore}};
     for (const o of ops) write(copy, o.path, o);
     return {R, copy};
@@ -609,7 +620,7 @@ globalThis.WaffleProposal = (() => {
         fields.get(owner).add(String(op.path[0]));
         if (owner !== p && !byDoc.has(owner)) byDoc.set(owner, []);
       }
-      return edit(() => committed(p, () => {
+      return edit(() => committed(p, proposal, null, () => {
         for (const op of proposal.ops) write(ownerOf(op), op.path, op);
       }), [...[...byDoc].map(([doc,items]) => fields.has(doc) ? {doc,items,fields:[...fields.get(doc)]} : {doc,items}), {fields:[...fields.get(p)]}], footprint(proposal));
     }};
@@ -741,7 +752,7 @@ globalThis.WaffleProposal = (() => {
   // revision lock (WaffleRevisionRecord.commit): only a reviewed release (applyReviewed) crosses it.
   // options: {select, validate(project), edit(fn), transform(doc, poses: Map id → {x, y, angle}) → the items it changed, trial: false | copy(p), designators: false (see check)}
   function applyChecked(p, proposal, options = {}) {
-    const {select, validate, edit = fn => fn(), transform} = options;
+    const {select, validate, edit = fn => fn(), transform} = options, chosen = select ? new Set(select) : null;
     const v1 = proposal?.version === 1;
     if (!v1) for (const o of Array.isArray(proposal?.ops) ? proposal.ops : [])
       if ((o?.target === "project" || o?.target === "document") && Array.isArray(o.path) && CODE_FIELDS.has(String(o.path[0])))
@@ -761,7 +772,7 @@ globalThis.WaffleProposal = (() => {
     // A read-only design refuses the write, but a proposal its own checks refuse says why first (a released revision is
     // never deleted, its record is frozen): the checks run before the lock does, on this path only.
     if (!v1 && globalThis.WaffleRevisionRecord.blocked(p))
-      check(proposal, p, 0, index(p, proposal), 0, select ? new Set(select) : null, options.designators !== false);
+      check(proposal, p, 0, index(p, proposal), 0, chosen, options.designators !== false);
     let count = 0;
     const byDoc = new Map(), fields = new Map([[p, new Set()]]);
     let library = null, unknown = false;
@@ -779,12 +790,12 @@ globalThis.WaffleProposal = (() => {
     // there (with no field when none is set), so the declaration never reads as one that names nothing.
     const scope = footprint(proposal, select);
     if (trialItems) scope.items = [...trialItems];
-    const accepted = edit(() => committed(p, () => { count = once(p, touch); if (validate) validate(p); }), undefined,
+    const accepted = edit(() => committed(p, proposal, chosen, () => { count = once(p, touch); if (validate) validate(p); }), undefined,
       () => unknown ? undefined : [...[...byDoc].map(([doc, items]) => fields.has(doc) ? {doc, items: [...items], fields: [...fields.get(doc)]} : {doc, items: [...items]}),
         ...(library ? [{library}] : []), {fields: [...fields.get(p)]}],
       scope);
     return accepted === false ? 0 : count;
   }
 
-  return Object.freeze({diff, diffItemPairs, build, summarize, memberOwner, memberOwners, footprint, inspect, apply, inspectV1, applyChecked, applyReviewed, revisionEdit, releasesAdded, guarded, prepare, stageSets, equal, CODE_FIELDS, V1_FIELDS});
+  return Object.freeze({diff, diffItemPairs, build, summarize, memberOwner, memberOwners, footprint, inspect, apply, inspectV1, applyChecked, applyReviewed, ready, revisionEdit, releasesAdded, guarded, prepare, stageSets, equal, CODE_FIELDS, V1_FIELDS});
 })();

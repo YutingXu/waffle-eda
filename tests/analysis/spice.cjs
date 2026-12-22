@@ -197,7 +197,7 @@ assert.ok(Number.isNaN(S.num("abc")));
 
 // ------------------------------------------------------------------ the extension in the host
 const done = (async () => {
-  for (const m of ["model", "parts", "spatial", "altium-rules", "rules", "connectivity", "keymap", "proposal", "variants", "bom", "atrium-api", "extension-host-worker", "extensions", "extensions/manifests"]) require(appFile(m + ".js"));
+  for (const m of ["model", "project-session", "parts", "spatial", "altium-rules", "rules", "connectivity", "keymap", "proposal", "variants", "bom", "atrium-api", "extension-host-worker", "extensions", "extensions/manifests"]) require(appFile(m + ".js"));
   const E = WaffleExtensions, {realmWorker} = require("../extensions/extension-realm.js");
   let project = WaffleParts.example(), current = project.documents.find(d => d.kind === "pcb").id, selection = new Set(), revision = 0, accept = true;
   const sheet = project.documents.find(d => d.kind === "schematic"), part = r => sheet.items.find(i => i.ref === r);

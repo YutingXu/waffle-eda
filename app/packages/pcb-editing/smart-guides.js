@@ -360,8 +360,8 @@ globalThis.WaffleGuides = (() => {
   }
   // One object's moves; the members of a union or group name it, as they move together or not at all.
   const together = (s, dx, dy) => s.ids.map(id => ({id, dx, dy, ...(s.ids.length > 1 && {unit: s.item.id})}));
-  // plan.locked: ids of locked objects the plan moves. The editor asks before applying
-  // (WafflePCBEdit guardLocked), as it does for drag, nudge and delete. plan.labels: only net labels were chosen.
+  // plan.locked: ids of locked objects the plan moves. The editor leaves them in place (command), and a program
+  // that named them is refused (commands-headless.js). plan.labels: only net labels were chosen.
   const listed = (list, doc) => {
     const moves = list.filter(m => Math.abs(m.dx) > 1e-12 || Math.abs(m.dy) > 1e-12), ids = new Set(moves.map(m => m.id));
     const chosen = new Set(list.map(m => m.id)), items = doc.items.filter(i => chosen.has(i.id));
@@ -480,18 +480,27 @@ globalThis.WaffleGuides = (() => {
     return moved + (moved === 1 ? " object moved" : " objects moved") + (stay ? ", " + stay + " left in place: " + why + "." : "") + (dropped ? (stay ? " " : ". ") + A.lostMeanders(dropped) : "");
   }
 
-  function command(action,{doc,defs,selection,excluded,unit,info,promptValue,edit,guard,query,followDesignators}) {
+  // The plan without what is locked, as the editor's unlocked(ids, options) has it: free is its record, null when it
+  // refused and said why. stuck: why nothing is left to move, when only locked objects would. ids: the chosen objects;
+  // the plan also moves the other members of a chosen union.
+  function unlockedPlan(plan, ids, unlocked) {
+    const moving = new Set(plan.moves.map(move => move.id)), free = unlocked([...ids, ...moving], {moves: moving});
+    const may = new Set(free?.items.map(item => item.id)), moves = plan.moves.filter(move => may.has(move.id));
+    return {free, plan: {...plan, moves}, stuck: free && moving.size && !moves.length ? A.locks.message(free.held.filter(item => moving.has(item.id))) : ""};
+  }
+
+  function command(action,{doc,defs,selection,excluded,unit,info,promptValue,edit,unlocked,query,followDesignators}) {
     const ids = doc().items.filter(item => selection.has(item.id) && !excluded?.(item)).map(item => item.id);
     const grid = action === "align-grid", units = A.units;
-    const run = plan => {
-      if (plan.locked?.length && !guard(plan.locked, () => run(plan))) return;
-      if (!plan.moves.length) {info("Nothing to move."); return;}
+    const run = all => {
+      const {free, plan, stuck} = unlockedPlan(all, ids, unlocked); if (!free) return;
+      if (!plan.moves.length) {if (stuck) info(stuck); else info("Nothing to move."); return;}
       const result = applyPlan(doc(), defs(), plan, null, {query, trial: true}), touched = new Set();
-      if (result.moves.length) edit(() => {
+      if (result.moves.length && edit(() => {
         result.apply(touched);
         for (const obj of followDesignators(result.moves.map(move => move.id))) touched.add(obj);
-      }, undefined, touched);
-      info(outcome(doc(), result));
+      }, undefined, touched) === false) return;
+      info(outcome(doc(), result) + (result.moves.length ? free.kept : free.blame));
     };
     if (ids.length < (grid ? 1 : 2)) {
       info(grid ? "Select the objects to align to the grid." : "Select two or more objects.");
@@ -510,5 +519,5 @@ globalThis.WaffleGuides = (() => {
       ? distribute(doc(), defs(), ids, action === "distribute-h" ? "x" : "y") : align(doc(), defs(), ids, action.slice(6)));
   }
 
-  return {begin, draw, align, distribute, alignToGrid, array, applyPlan, outcome, command, itemBox, style: STYLE};
+  return {begin, draw, align, distribute, alignToGrid, array, applyPlan, unlockedPlan, outcome, command, itemBox, style: STYLE};
 })();

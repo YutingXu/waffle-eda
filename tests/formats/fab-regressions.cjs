@@ -217,9 +217,9 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
   assert.match(file(out, "Readme.txt"), /U4, U5/);
   const bom = WaffleBOM.collect(p, {source: "pcb", board: pcb.id});
   assert.deepEqual(bom.dnp.map(e => e.ref).sort(), ["U4", "U5"], "the BOM marks the same parts DNP");
-  // Without bom.js the item flags still apply.
+  // Without bom.js the kernel's one rule (notFittedParts, #681) gives the same parts, a DNP marked in the value included.
   const keep = globalThis.WaffleBOM; globalThis.WaffleBOM = undefined;
-  try { assert.deepEqual([...F.analyse(p, pcb).dnp].map(i => i.ref), ["U4"]); } finally { globalThis.WaffleBOM = keep; }
+  try { assert.deepEqual([...F.analyse(p, pcb).dnp].map(i => i.ref), ["U4", "U5"]); } finally { globalThis.WaffleBOM = keep; }
 }
 // ---- Rigid-flex: coverlay/stiffener Gerbers and per-substack drill files -----
 {

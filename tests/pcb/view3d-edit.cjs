@@ -135,14 +135,14 @@ function buildWorldScene(project, doc) {
   const r1 = doc.items.find(i => i.kind === "part" && i.ref === "R1"), c1 = doc.items.find(i => i.kind === "part" && i.ref === "C1");
   r1.angle = 30;
   const PE = WafflePCBEdit, calls = [], said = [], start = JSON.stringify(doc.items);
-  let hooks, point = [0, 0], locked = false, refreshed = 0, sel = new Set([r1.id, c1.id]), built = buildWorldScene(project, doc);
+  let hooks, point = [0, 0], locked = false, kept = null, refreshed = 0, sel = new Set([r1.id, c1.id]), built = buildWorldScene(project, doc);
   const put = items => { doc.items = items; hooks.moved({lastDelta: point}); };
   ctx.info = m => said.push(m);
   ctx.pick = id => [id];
   // The part of editor.js drag3D that a view sees, on plain copies.
   ctx.drag = {
     begin(item, p, h) { hooks = h; calls.push(["begin", item.ref, ...p]); },
-    lift() { calls.push(["lift"]); if (locked) hooks.ended(); return !locked; },
+    lift() { calls.push(["lift"]); if (locked) hooks.ended(); return locked ? null : [...sel].filter(id => id !== kept); },
     move(p, free) { calls.push(["move", ...p.map(v => +v.toFixed(6)), free]); point = p; const was = JSON.parse(start); put(doc.items.map((i, k) => ({...i, x: was[k].x + p[0], y: was[k].y + p[1]}))); },
     turn(op) { calls.push(["turn", op]); PE.applyTransform(doc, project, PE.transformPlan(doc, ctx.defsOf(), [...sel], op), ctx.defsOf()); put(doc.items); },
     end(cancel, done) { calls.push(["end", cancel]); if (done) said.push(done); if (cancel) doc.items = JSON.parse(start); hooks.ended(); }
@@ -197,6 +197,10 @@ function buildWorldScene(project, doc) {
   locked = true; press(); pull(5, 5);
   assert.equal(ctrl.isDragging(), false); assert.equal(calls.at(-1)[0], "lift");
   locked = false;
+  // One of two locked: the view holds the other alone.
+  kept = c1.id; press(); pull(5, 5);
+  assert.match(ctrl.hudText(), /^Move R1: ΔX/);
+  ctrl.command("escape"); kept = null;
   // A standoff puts the objects back and records the height, and a generated box has none to give.
   ctrl.onKeyDown(ev("keydown", {key: "z"}));
   const def = ctx.defsOf().get(r1.def);

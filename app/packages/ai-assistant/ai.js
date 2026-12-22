@@ -31,12 +31,14 @@ globalThis.WaffleAI=(()=>{
   }
   async function prepareFolderProposal(ctx,proposal){
     const session=ctx.folderProject,base=proposal.format2_base;
-    if(!session&&!base)return;
-    if(!session||!base||base.project_id!==ctx.project.id)throw Error("Open the saved project folder used to draft this proposal.");
-    const version=await session.verifySavedVersion({purpose:"proposal"});
-    if(version!==proposal.source_sha256)throw Error("The saved project changed. Generate a fresh proposal.");
-    await session.requireClosure({purpose:"proposal",assets:false});
-    if(Array.isArray(proposal.ops)&&proposal.ops.some(P().revisionEdit))await session.revisionStore();
+    if(session||base){
+      if(!session||!base||base.project_id!==ctx.project.id)throw Error("Open the saved project folder used to draft this proposal.");
+      const version=await session.verifySavedVersion({purpose:"proposal"});
+      if(version!==proposal.source_sha256)throw Error("The saved project changed. Generate a fresh proposal.");
+      await session.requireClosure({purpose:"proposal",assets:false});
+      if(Array.isArray(proposal.ops)&&proposal.ops.some(P().revisionEdit))await session.revisionStore();
+    }
+    await P().ready(proposal);
     if(ctx.currentProject&&ctx.currentProject()!==ctx.project)throw Error("The open project changed. Review the proposal again.");
   }
   function requireWholeProposal(proposal,select){
