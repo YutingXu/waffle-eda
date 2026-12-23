@@ -2,7 +2,7 @@
 // Query, Find and schematic connectivity share one committed design mirror.
 globalThis.WaffleDesignWorker = (() => {
   const G = globalThis, clients = new WeakMap();
-  const batchSize = 64, sliceMs = 3, timeoutMs = 60000;
+  const batchSize = 64, sliceMs = 3, timeoutMs = 60000, idleMs = 30000;
   const abort = () => Object.assign(Error("The design request was cancelled."), {name:"AbortError"});
   const tick = () => new Promise(resolve => setTimeout(resolve,0));
   const now = () => G.performance?.now?.() ?? Date.now();
@@ -54,10 +54,19 @@ globalThis.WaffleDesignWorker = (() => {
     return {type:"fields",index,fields:fieldsOf(doc),pours:version?.pours,regions};
   }
   const regionsOf = doc => Array.isArray(doc.pcbDrawing?.pours) ? doc.pcbDrawing.pours.slice() : null;
+  // The versions of every document. A folder opened and not yet edited has them before its first Undo baseline, which
+  // starts at the same ones if nothing changed: a mirror sent before the first edit is then brought up to date after
+  // it, not sent again. A baseline that starts at others (its floor) says nothing of the objects sent before it.
+  function versionsOf(store, project) {
+    const committed = store?.projectDocumentVersions?.(project,true);
+    if (committed) return {versions:committed,cold:false};
+    const versions = project.documents.map(doc => store?.verifiedDocumentVersions?.(doc,project));
+    return versions.every(Boolean) ? {versions,cold:true} : {versions:null,cold:false};
+  }
   function* snapshot(where, previous, next, generation) {
     const {project,revision} = where, store = journal();
     const old = previous?.where.project === project ? previous : null;
-    const versions = store?.projectDocumentVersions?.(project,true);
+    const {versions,cold} = versionsOf(store,project);
     const stamp = versions?.[0], family = store?.familyVersion?.();
     const gap = !stamp || !old?.stamp || stamp.floor !== old.stamp.floor;
     const metadata = gap || old.where.disk !== where.disk || old.where.epoch !== where.epoch ||
@@ -75,7 +84,7 @@ globalThis.WaffleDesignWorker = (() => {
       hierarchy:store?.hierarchyVersion?.(project)};
     if (library) yield* rows("definitions",project.library || []);
     for (const [index,doc] of project.documents.entries()) {
-      const version = versions?.[index], before = old?.documents.get(doc.id);
+      const version = versions?.[index], before = old?.cold && gap ? undefined : old?.documents.get(doc.id);
       const sameDoc = before?.doc === doc && before.version && version;
       const sameFields = sameDoc && before.version.outer === version.outer && before.version.pours === version.pours;
       const itemsChanged = !sameDoc || before.version.items !== version.items || gap && before.items !== doc.items;
@@ -110,11 +119,11 @@ globalThis.WaffleDesignWorker = (() => {
         });
       }
     }
-    next.stamp=stamp;next.family=family;
+    next.stamp=stamp;next.family=family;next.cold=cold;
   }
 
   function client(host) {
-    let worker=null, mirror=null, filling=null, epoch=0, generation=0, sequence=0;
+    let worker=null, mirror=null, filling=null, epoch=0, generation=0, sequence=0, retire=0;
     const embedded=G.location?.protocol==="file:" && !G.WaffleHost;
     const jobs=new Map(), warmedKeys=new Set();
     const current = where => same(where,position(host,epoch)) && !host.drag?.()?.before;
@@ -123,7 +132,13 @@ globalThis.WaffleDesignWorker = (() => {
       clearTimeout(job.timer);
       job.signal?.removeEventListener("abort",job.abort);
       job.span?.end(error?.name==="AbortError" ? "cancelled" : error ? "failed" : "completed");
+      idle();
       if (error) job.reject(error); else job.resolve(result);
+    }
+    // The worker and its copy of the design are let go after idleMs without a request; the next request sends the
+    // design again. A warm that waits for its delay keeps them.
+    function idle() {
+      if (worker && !jobs.size) retire=setTimeout(()=>{if (warmTimer) idle();else close();},idleMs);
     }
     function cancel(job,error=abort()) {
       try {if (job.sent) worker?.postMessage({type:"cancel",id:job.id});}
@@ -234,6 +249,7 @@ globalThis.WaffleDesignWorker = (() => {
     function ask(job) {
       const where=job.where=position(host,epoch), id=job.id=++sequence;
       job.sent=false;job.generation=undefined;
+      clearTimeout(retire);
       jobs.set(id,job);
       clearTimeout(job.timer);
       job.timer=setTimeout(()=>close(Error("The design worker stopped responding.")),timeoutMs);
