@@ -1734,7 +1734,7 @@ async function scenarios() {
     await OPS.deliver(three);
     assert.equal(RV.working(three.session.project).letter, "A", "window 3 keeps its draft: the folder holds no copy of what it did not read");
     await assert.rejects(() => three.session.save({all: true}), /Save a copy/);
-    // It does not open a document it never read: the folder's is another draft's now (P2, confirmation review).
+    // It does not open a document it never read: the folder's is another draft's now.
     const unread = one.session.project.documents.find(d => d.kind !== "pcb"); // (window 3 never read it)
     await assert.rejects(() => three.session.ensureDocument(unread.id, {purpose: "test"}), /was not opened in this window/);
     const copy = await three.session.copyTo("Copy.waffle");
