@@ -122,7 +122,7 @@ globalThis.WaffleFolderDrafts = (() => {
         before.set(row.id, meta);
       }
       const rows = [...before.values()].filter(r => active.has(r.id) && !capture.covered?.(r.id,r.seq));
-      let settings = capturing ? capture.settings && {...capture.settings,originals:fresh.originals} : own?.settings;
+      let settings = capturing ? capture.settings && {...capture.settings,originals:fresh.originals,own:fresh.own} : own?.settings;
       if (!capture.settings || settings && capture.covered?.(projectId,settings.seq)) settings = undefined;
       const assets = [...new Set([...rows,settings].flatMap(r => r?.originals || []))];
       const head = rows.length || settings ? {version:VERSION,scope:key,writer,stamp:uuid(),...state,

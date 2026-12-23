@@ -795,10 +795,10 @@ globalThis.WaffleFolderProjectEngine = (() => {
           const row = projected(m.ref,entry);
           return {...row,binaries:model.dependencies(entry.file),newer:entry.file.newer};
         }
-        case "draftBinary": {
+        case "draftBinary": { // A checked file as a design holds it in memory: a 3D model as its STEP text.
           const bytes = bytesOf(m.record), a = m.asset;
-          if (a.kind === "model") await loadModelCodec().decode(bytes,{sha256:a.sha256,byteLength:a.byteLength});
-          else if (codec.sha256(bytes) !== a.sha256 || bytes.length !== a.byteLength) throw Error("The recovery original changed.");
+          if (a.kind === "model") return dataOf(await loadModelCodec().decode(bytes,{sha256:a.sha256,byteLength:a.byteLength}));
+          if (codec.sha256(bytes) !== a.sha256 || bytes.length !== a.byteLength) throw Error("The recovery original changed.");
           return dataOf(bytes);
         }
         case "sameSettings": return codec.canonical(m.left) === codec.canonical(m.right);
@@ -837,6 +837,12 @@ globalThis.WaffleFolderProjectEngine = (() => {
         case "closure": return readClosure(m);
         case "probeRecords": return probeRecords(m);
         case "archiveSaved": return archiveSaved(m);
+        // The images and 3D models the files of a plan name (those only a revision names are optional: the
+        // manifest, planned last, gives way to the other files).
+        case "planBinaries": {
+          const refs = [...drafts.get(m.token).updates.values()].reverse().flatMap(({file}) => model.dependencies(file));
+          return [...new Map(refs.filter(ref => ref.kind === "asset" || ref.kind === "model").map(ref => [ref.path,ref])).values()];
+        }
         case "copy": return copyPlan(m);
         case "convert": {
           if (typeof importScripts === "function" && !globalThis.WaffleTranslatorProvenance) importScripts("../../packages/translator-worker/translator-provenance.js");

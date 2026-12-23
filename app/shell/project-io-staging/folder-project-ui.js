@@ -163,21 +163,20 @@ globalThis.WaffleFolderProjectUI = (() => {
       for (const item of next.items || []) if (item.kind === "image" && item.asset) {
         // (An older draft kept an image that was in memory only as its document's.)
         const a = bundle.originals.find(a => !a.path && a.ownerId === row.id && a.assetRef.sha256 === item.asset.sha256);
-        if (!a || a.proof && !separate) continue;
-        item.src = "data:"+a.assetRef.mediaType+";base64,"+(a.data || globalThis.WaffleFolderDrafts.base64(a.bytes));
-        if (!a.proof) delete item.asset;
+        if (!a || a.proof) continue;
+        item.src = "data:"+a.assetRef.mediaType+";base64,"+a.data;
+        delete item.asset;
       }
       if (i < 0) list.push(next); else globalThis.WaffleFolderProject.update(list[i],next);
     }
     if (separate) project.name += " (Recovered copy)";
   }
   // A recovery never stops at the board revisions: the folder's saved revisions stay, and one the draft names whose
-  // frozen copy is gone is left out with a note (revision-store.js recover).
-  function recoverRevisions(R,host,project,saved,copy) {
-    if (!project.revisions && !saved.length) return;
-    const left = R.recover(project,saved,copy);
-    if (left.length) host.info?.("Recovered without Rev " + left.join(", Rev ") + ": " + (left.length === 1 ? "its" : "their") +
-      " frozen copy is no longer in the folder or the draft. The other changes are recovered.");
+  // frozen copy is gone is left out with a note (revision-store.js recover). Returns the note.
+  function recoverRevisions(R,project,saved,copy) {
+    const left = project.revisions || saved.length ? R.recover(project,saved,copy) : [];
+    return left.length ? ["Recovered without Rev " + left.join(", Rev ") + ": " + (left.length === 1 ? "its" : "their") +
+      " frozen copy is no longer in the folder or the draft."] : [];
   }
   async function restoreDraft(ctx,{bundle,separate,session,copy}) {
     if (ctx.session() !== session) return false;
@@ -186,26 +185,28 @@ globalThis.WaffleFolderProjectUI = (() => {
     const needsRevisions = (separate ? copy.project : session.project).revisions || bundle.header.settings?.value?.revisions;
     const R = needsRevisions && (globalThis.WaffleRevisionStore || await WaffleLazy.need("WaffleRevisionStore"));
     if (ctx.session() !== session) return false;
+    const say = notes => { if (notes.length) host.info?.(notes.join(" ") + " The other changes are recovered."); };
     if (!separate) {
       if (needsRevisions) await session.revisionStore();
       if (ctx.session() !== session || !current() || WaffleRevisionRecord.locked(session.project)) return false;
       // (The draft can hold a release.)
       return WaffleRevisionRecord.allow(() => atomicEdit(session,() => host.edit(Waffle.locks.declared("restored",() => {
         installDraft(session.project,bundle,false);
-        recoverRevisions(R,host,session.project,session.savedRevisions?.() ?? []);
+        say(recoverRevisions(R,session.project,session.savedRevisions?.() ?? []));
       }),"Restore private draft",host.touchedAll)),session.project) !== false;
     }
     // The folder remains the source of the saved version. This copy has no file target until its
-    // owner selects one. Preserve verified originals for its ordinary Save As path.
-    const {project,binary,savedRevisions} = copy;
+    // owner selects one. It holds the files it needs itself (folder-project.js separateDraft).
+    const {project,savedRevisions,left = []} = copy;
     const disk = project.revision;
     installDraft(project,bundle,true);
-    recoverRevisions(R,host,project,savedRevisions ?? [],{disk,workingId:bundle.header.workingId});
+    const notes = recoverRevisions(R,project,savedRevisions ?? [],{disk,workingId:bundle.header.workingId,own:bundle.header.settings?.own});
     for (const doc of project.documents) for (const item of doc.items || []) if (item.kind === "image" && item.asset) {
-      const data = binary.get("assets/"+item.asset.sha256);
-      if (data) item.src = "data:"+item.asset.mediaType+";base64,"+data;
+      const held = project.revisionAssets?.["assets/"+item.asset.sha256];
+      if (held) item.src = "data:"+item.asset.mediaType+";base64,"+held.data;
     }
-    recoveryFiles.set(project,binary);
+    if (left.length) notes.push("The folder no longer has what these use: " + [...new Set(left)].join(", ") + ".");
+    say(notes);
     if (!await host.replaceProject(project,{copy:true,current:() => ctx.session() === session})) return false;
     if (host.project() === project) host.markUnsaved();
     return null;
