@@ -20,7 +20,7 @@
 //    an unsaved copy with every edit it showed; Undo in it takes back this person's last edit and nobody else's, and a
 //    definition or sheet it took away stays only while something uses it; a move of what the guest holds is taken back,
 //    and nothing else with it;
-//  - both windows and the folder agree on the open draft once they have followed and saved;
+//  - both windows and the folder agree on the open draft and the library once they have followed and saved;
 //  - a save fails only for a reason the user can act on (a changed file to review), which the test then resolves;
 //  - work held on a design without a revision ID is current only while that design is open;
 //  - a window that reads another open revision without an ID shows it as saved, with its own edits beside it.
@@ -557,10 +557,10 @@ const OPS = {
     const documentId = w.session.project.documents.find(d => d.kind === "pcb").id;
     return (await save(w, {documentId})).saved ? "save the board" : null;
   },
-  async copy(w) {
+  async copy(w, pick, run) {
     let copy;
     try { copy = await w.session.copyTo(COPY); }
-    catch (error) { if (/changed on disk|changed while preparing the copy/.test(error.message) || w.session.conflicts.size) return null; throw error; }
+    catch (error) { if (/changed on disk|changed while preparing the copy/.test(error.message) || run.away?.lost && /native file/.test(error.message) || w.session.conflicts.size) return null; throw error; }
     if (withoutUnread(w)) return "copy without what was never read";
     const {tags} = await written(copy.plan), held = union(await heldBy(w));
     assert.deepEqual([...held].filter(t => !tags.has(t)), [], "a copy has what the window holds");
@@ -604,7 +604,7 @@ const OPS = {
     return "read";
   },
   async newDraft(w) {
-    if (!RV.working(w.session.project)) { edit(w, p => RV.start(p, {})); return "start"; }
+    if (!RV.working(w.session.project)) { edit(w, p => RV.start(p, {}), {fields: true}); return "start"; }
     const files = await designFiles(w);
     try { edit(w, p => RV.newFrom(p, null, {files})); } catch (e) { if (e.quiet) return null; throw e; }
     return "new draft";
@@ -688,7 +688,6 @@ const OPS = {
     if (!inSession(w)) seen["guests on another draft"]++;
     return "the guest goes on to another draft";
   },
-  // (Undo withdraws edits: a design edit Undo took back may leave the other window too, once this one saves.)
   // (Undo and Redo withdraw edits and drafts: what they take away may leave the folder too, once this window saves.)
   async undo(w, pick, run) { return step(w, w.undo, w.redo, run, false) ? "undo" : null; },
   async redo(w, pick, run) { return step(w, w.redo, w.undo, run, true) ? "redo" : null; },
@@ -840,7 +839,7 @@ async function run(ops, {log = false, after, from = "open"} = {}) {
       catch (error) {
         // What needs the absent file can refuse until it is back, but not a save that writes a definition placed again.
         const {away} = counter;
-        if (!away || !(error.path === away.path || error.message.includes(away.path) || w.session.conflicts.size)) throw error;
+        if (!away || !(error.path === away.path || error.message.includes(path.basename(away.path, ".wlib")) || w.session.conflicts.size)) throw error;
         if (/missing from the project folder/.test(error.message)) assert.ok(!w.session.project.library.some(d => w.session.modified(d.id) && !w.session.metrics().loaded.includes(d.id) && w.session.getDocumentRef(d.id)?.path === away.path), "window " + w.name + " writes the definition placed in it: " + error.message);
         label = step.op + " refused: " + error.message;
         w.followed = true;
@@ -942,7 +941,10 @@ async function run(ops, {log = false, after, from = "open"} = {}) {
     assert.deepEqual(missing, [], "every design edit the windows held is in some draft of the folder");
     for (const w of wins) {
       await readAll(w);
-      assert.deepEqual(orphans(w.session.project), [], "window " + w.name + " holds every definition its parts use");
+      const p = w.session.project;
+      assert.deepEqual(orphans(p), [], "window " + w.name + " holds every definition its parts use");
+      // (One another window deleted is shown as missing. A guest's edit can come even now.)
+      assert.deepEqual([...p.library].map(d => d.id).filter(id => !disk.library.includes(id) && !w.session.getDocumentRef(id)?.missing && !w.session.modified(id)), [], "window " + w.name + " shows the definitions of the folder");
     }
   } catch (error) {
     // (The folder went on to another draft and holds no copy of what a window never read. Its edits can only go into a
@@ -1880,7 +1882,6 @@ const FIXED = {
     [1, "deliver"], [0, "open", 0], [0, "save"], [1, "deliver"], [1, "newDraft"], [1, "edit"], [1, "save"], [0, "deliver"], [0, "undo"], [0, "save"], [1, "deliver"]]),
   "both windows switch at about the same time": named([[0, "newDraft"], [0, "newDraft"], [0, "newDraft"], [0, "save"], [1, "deliver"],
     [1, "edit"], [1, "open", 0.99], [0, "open", 0.5], [0, "save"], [1, "deliver"], [1, "save"]]),
-  // The confirmation review's seed 21760: window 2's own saved edit was lost to Undo across a change read from disk.
   "Undo after a change read from disk": named([[0, "newDraft"], [0, "save"], [1, "deliver"], [1, "edit", 0.11], [1, "save", 0.98], [0, "deliver", 0.57],
     [1, "edit", 0.80], [1, "undo", 0.56], [0, "undo", 0.36], [0, "save", 0.58], [1, "deliver", 0.13]]),
   // (Window 2's edit to A must not land in Rev C, started from B in window 1: it is kept in a draft of its own.)
@@ -1910,6 +1911,23 @@ const FIXED = {
   "a part undone after a review, its board read again, and placed again": named([[1, "edit"], [0, "edit"], [0, "save"], [1, "newPart"], [1, "save"], [1, "undo"], [1, "newDraft"], [1, "part"], [1, "save"]]),
   "a definition a save left out, then the board read again": named([[0, "newDraft"], [0, "newDraft"], [0, "save"], [1, "deliver"], [0, "newPart"], [0, "save"],
     [1, "deliver"], [1, "open"], [1, "save"], [1, "newDraft"]]),
+  "a definition both windows place": named([[0, "newDraft"], [0, "save"], [1, "deliver"], [0, "standardPart"], [1, "standardPart"]]),
+  "a definition placed again whose file is lost": Object.assign(named([[0, "standardPart"], [1, "standardPart"], [1, "save"], [0, "lose", 0.56], [0, "save"]]), {from: "none"}),
+  "an alternate of a definition the other window undoes": named([[0, "standardPart"], [0, "save"], [1, "deliver"], [1, "alternate"], [0, "undo"], [1, "save"]]),
+  "a mirrored copy of a definition the other window undoes": named([[1, "newPart"], [1, "save"], [0, "deliver"], [0, "mirroredPart"], [1, "undo"], [1, "save"], [0, "save"]]),
+  "a mirrored copy on a sheet this window has not read": Object.assign(named([[0, "newPart", 0.9], [0, "save", 0.9], [1, "deliver"], [1, "read", 0.9], [1, "track"], [1, "mirroredPart"], [1, "save", 0.9], [0, "undo", 0.9], [0, "save", 0.9]]), {from: "none"}),
+  ...Object.fromEntries([["lost", 0.11], ["damaged", 0.115]].map(([how, pick]) => ["a definition deleted while a " + how + " sheet uses it",
+    Object.assign(named([[0, "read", 0.9], [0, "mirroredPart"], [0, "save"], [1, "lose", pick], [1, "newDraft"], [1, "unused"], [1, "save"]]), {from: "none"})])),
+  "only the board saved, with a definition placed before": named([[0, "definition"], [0, "part"], [0, "saveBoard"]]),
+  "only the board saved, of a draft the folder does not have open": named([[0, "newDraft"], [0, "newDraft"], [0, "save"], [0, "undo"], [0, "part"], [0, "saveBoard"], [1, "open", 0.6], [1, "save"]]),
+  "a draft kept without a sheet never read": named([[0, "newDraft"], [0, "save"], [1, "deliver"], [1, "note"], [0, "newPart"], [0, "newDraft"]]),
+  "a draft kept after a definition was undone that a sheet never read uses": named([[0, "newDraft"], [0, "save"], [1, "deliver"], [1, "standardPart"], [1, "save"], [0, "deliver"], [0, "track"], [0, "part"], [1, "undo", 0.9], [0, "newDraft"]]),
+  "a model of a definition the folder no longer has": named([[0, "newPart"], [0, "save"], [1, "deliver"], [0, "undo"], [0, "save"], [1, "read"]]),
+  "a crash with a pasted image in another draft": named([[0, "newDraft"], [0, "newDraft"], [0, "paste"], [0, "open"], [0, "crash"]]),
+  "a crash of a released window": Object.assign(named([[1, "release"], [1, "crash"]]), {from: "older"}),
+  "a crash after the other window released the draft edited here": Object.assign(named([[0, "newDraft"], [0, "newDraft"], [0, "save"], [0, "open"], [0, "edit"], [0, "open", 0.5], [1, "open", 0.73], [1, "release"], [1, "save"], [0, "crash"]]), {from: "none"}),
+  "a crash after the other window saved over a release without an ID": Object.assign(named([[0, "share"], [0, "edit", 0.36], [0, "guestEdit", 0.47], [1, "olderRelease"], [0, "save"], [1, "deliver"], [0, "newDraft"], [0, "save"], [0, "release"], [1, "save"], [0, "crash"], [0, "save"]]), {from: "older"}),
+  "a guest's alternate of a definition the host undoes": Object.assign(named([[1, "share", 0.9], [1, "standardPart", 0.9], [1, "save"], [1, "undo", 0.9], [1, "guestAlternate", 0.9]]), {from: "older"}),
   "a pasted image after a review": named([[0, "read"], [1, "read"], [1, "paste"], [0, "image"], [0, "save"], [1, "review"], [1, "save"]]),
   "an unsaved image moved after a review": named([[0, "read"], [1, "read"], [1, "image"], [0, "image"], [0, "save"], [1, "review"], [1, "move", 0.9], [1, "save"]]),
 };
