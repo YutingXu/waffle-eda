@@ -590,8 +590,9 @@ globalThis.WaffleDRCMarkers = (() => {
   class CellGroup {
     constructor(index, bin, i) {
       const at = index.at(i);
-      this.index = index; this.bin = bin; this.first = this.rep = i; this.at = at; this.score = index.score(i); this.count = 1; this.own = null;
+      this.index = index; this.bin = bin; this.first = this.rep = i; this.at = at; this.score = index.score(i); this.count = 1;
       this.span = [at[0], at[1], at[0], at[1]];
+      this.own = null;
     }
     add(i) {
       const at = this.index.at(i), score = this.index.score(i), s = this.span;
@@ -616,16 +617,18 @@ globalThis.WaffleDRCMarkers = (() => {
     const count = active?.found.length || 0, total = count + (waived?.found.length || 0);
     const states = statesOf(owner, "active", active), waivedStates = statesOf(owner, "waived", waived);
     const next = new Int32Array(total).fill(-1), columns = new Map(), cells = [], anchorless = [], listed = [];
-    const v = i => i < count ? active.found[i] : waived.found[i - count];
-    const state = i => i < count ? states[i] : waivedStates[i - count];
-    const index = owner.index = {active, waived, cell, cells, columns, count, next, anchorless, listed, v, state,
-      at: i => atOf({v: v(i)}),
-      shown: i => state(i) !== HIDDEN,
-      score: i => scoreFor(v(i), state(i)),
+    const index = owner.index = {
+      active, waived, cell, cells, columns, count, next, anchorless, listed,
+      v: i => i < count ? active.found[i] : waived.found[i - count],
+      at: i => { const v = index.v(i); return v.at || v.otherAt; },
+      state: i => i < count ? states[i] : waivedStates[i - count],
+      shown: i => index.state(i) !== HIDDEN,
+      score: i => scoreFor(index.v(i), index.state(i)),
       box: i => i < count ? boxAt(active, i) : boxAt(waived, i - count),
       reaches: (i, view) => i < count ? boxReaches(active, i, view) : boxReaches(waived, i - count, view),
       ask: (i, o) => (i < count ? stateAt(active, i, states, o) : stateAt(waived, i - count, waivedStates, o)) !== HIDDEN,
-      view: (i, o, pass) => i < count ? viewAt(active, i, states[i], o.hidden, pass) : viewAt(waived, i - count, waivedStates[i - count], o.hidden, pass)};
+      view: (i, o, pass) => i < count ? viewAt(active, i, states[i], o.hidden, pass) : viewAt(waived, i - count, waivedStates[i - count], o.hidden, pass)
+    };
     for (let i = 0; i < total; i++) {
       const t = i < count ? active : waived, k = i < count ? i : i - count;
       if (!t.drawn[k]) continue;
