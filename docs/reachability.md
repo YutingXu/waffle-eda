@@ -488,15 +488,15 @@ Each cell shows the schematic editor first, then the board (`sch / pcb`) when th
 | `select-physical` | — / Edit › Select › Physical connection | — / Select: Physical connection | — / S, P | — | — | — |
 | `select-touching` | Edit › Select › Touching line | Select: Touching line | S, T | — | — | — |
 | `selection-memory` | Window › Panels › Selection memory | Panels: Selection memory | — | — | yes | — |
-| `selmem-add-1` | — | Add selection to memory 1 | ⇧⌘1 | — | — | — |
-| `selmem-add-2` | — | Add selection to memory 2 | ⇧⌘2 | — | — | — |
-| `selmem-add-3` | — | Add selection to memory 3 | ⇧⌘3 | — | — | — |
-| `selmem-add-4` | — | Add selection to memory 4 | ⇧⌘4 | — | — | — |
-| `selmem-add-5` | — | Add selection to memory 5 | ⇧⌘5 | — | — | — |
-| `selmem-add-6` | — | Add selection to memory 6 | ⇧⌘6 | — | — | — |
-| `selmem-add-7` | — | Add selection to memory 7 | ⇧⌘7 | — | — | — |
-| `selmem-add-8` | — | Add selection to memory 8 | ⇧⌘8 | — | — | — |
-| `selmem-add-9` | — | Add selection to memory 9 | ⇧⌘9 | — | — | — |
+| `selmem-add-1` | — | Add selection to memory 1 | ⇧1 | — | — | — |
+| `selmem-add-2` | — | Add selection to memory 2 | ⇧2 | — | — | — |
+| `selmem-add-3` | — | Add selection to memory 3 | ⇧3 | — | — | — |
+| `selmem-add-4` | — | Add selection to memory 4 | ⇧4 | — | — | — |
+| `selmem-add-5` | — | Add selection to memory 5 | ⇧5 | — | — | — |
+| `selmem-add-6` | — | Add selection to memory 6 | ⇧6 | — | — | — |
+| `selmem-add-7` | — | Add selection to memory 7 | ⇧7 | — | — | — |
+| `selmem-add-8` | — | Add selection to memory 8 | ⇧8 / ⇧⌘8 | — | — | — |
+| `selmem-add-9` | — | Add selection to memory 9 | ⇧9 | — | — | — |
 | `selmem-recall-1` | — | Recall selection memory 1 (twice: fly to it) | ⌥1 | — | — | — |
 | `selmem-recall-2` | — | Recall selection memory 2 (twice: fly to it) | ⌥2 | — | — | — |
 | `selmem-recall-3` | — | Recall selection memory 3 (twice: fly to it) | ⌥3 | — | — | — |

@@ -2330,7 +2330,6 @@ globalThis.WaffleBusRoute = (() => {
     await globalThis.WaffleLazy?.need?.(["WaffleLength", "WafflePinSwap", "WaffleQuery"]).catch(() => null);
     if (!valid()) return;
     const d = host.doc?.();
-    if (d?.kind !== "pcb") { host.info("Open a board layout to route a bus."); return; }
     const ids = host.selection?.() || [];
     const options = {project: host.project(), revision: host.revision?.()};
     const index = ids.length ? globalThis.WaffleLength?.routingIndex?.(d, host.defs(), options) : null;
@@ -2432,7 +2431,6 @@ globalThis.WaffleBusRoute = (() => {
     await globalThis.WaffleLazy?.need?.(["WaffleLength"]).catch(() => null);
     if (!valid()) return;
     const d = host.doc?.();
-    if (d?.kind !== "pcb") { host.info("Open a board layout first."); return; }
     const nets = netsToTune(host.selectedItems());
     let r;
     const rec = (routes.get(d) || []).slice().reverse().find(x => x.nets.length === nets.length && x.nets.every(n => nets.includes(n)));

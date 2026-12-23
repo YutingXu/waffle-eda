@@ -47,6 +47,7 @@ for test_path in $test_paths; do
     cursor-ownership) reason="walks app/ with fs.readdirSync to scan the sources (the Node inventory runs it)" ;;
     revision-fidelity) reason="walks the Format 2 fixtures with fs.readdirSync (the Node inventory runs it)" ;;
     module-closure|silent-fallbacks|guarded-edits|code-size) reason="lists mcp/ and tests/ with fs.readdirSync (the Node suites and the static step run it)" ;;
+    layer-direction) reason="parses all of app/ (the Node suites and the static step run it)" ;;
     links) reason="requires Node's v8 and vm to expose gc (the Node inventory runs it)" ;;
     drop-receiver) reason="requires Web Crypto, which the JavaScriptCore shell lacks (the Node inventory runs it)" ;;
     revision-lock) reason="requires Node child processes (the Node inventory runs it)" ;;
@@ -63,6 +64,8 @@ for test_path in $test_paths; do
     native-palette-extension-detail) reason="requires Node to build and drive the macOS AppKit/WKWebView harness" ;;
     window-workspace) reason="requires Web Crypto's crypto.randomUUID, which WKWebView has and the JavaScriptCore shell lacks (the Node inventory runs it)" ;;
     pour-prep-release) reason="requires Node's v8 and vm to expose gc for its release checks (the Node inventory runs it)" ;;
+    design-worker-packed) reason="requires Node's v8 and vm to run the worker in its own global and to expose gc (the Node inventory runs it)" ;;
+    whole-rows) reason="lists the workers' files with a Python child process (the Node inventory runs it)" ;;
     packed-store) reason="requires Node's v8 and vm to expose gc and process.memoryUsage for its memory checks (the Node inventory runs it)" ;;
     collab-transport) reason="requires Web Crypto for authenticated encryption and signatures (the Node job runs it)" ;;
     collab-pair) reason="requires Web Crypto and compression streams (the Node job runs it)" ;;

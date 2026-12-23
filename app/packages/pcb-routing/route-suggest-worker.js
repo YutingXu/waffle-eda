@@ -16,7 +16,7 @@ globalThis.WaffleRouteSuggestWorker = (() => {
   function load() {
     if (loaded) return;
     importScripts("../query/design-query-worker-modules.js");
-    importScripts("../../shared/encoding-crypto/uuid-v7.js", "../../kernel/records/revision-record.js", "../../kernel/model/model.js", "../../kernel/geometry/resolved-geometry-curves.js", "../pcb-editing/pcb-appearance.js", "../../kernel/geometry/land-contours.js", "../pcb-stackup/stackup-materials.js", "../pcb-stackup/stackup.js", "../pcb-stackup/viastack.js", "../drc/altium-rules.js", "../../shared/geometry-graphics/geometry.js", "../pcb-editing/pcb-draw.js", "../pcb-editing/component-classes.js", "../insights/net-intent.js",
+    importScripts("../../shared/encoding-crypto/uuid-v7.js", "../../kernel/records/revision-record.js", "../../kernel/model/packed-board.js", "../../kernel/model/model.js", "../../kernel/geometry/resolved-geometry-curves.js", "../pcb-editing/pcb-appearance.js", "../../kernel/geometry/land-contours.js", "../pcb-stackup/stackup-materials.js", "../pcb-stackup/stackup.js", "../pcb-stackup/viastack.js", "../drc/altium-rules.js", "../../shared/geometry-graphics/geometry.js", "../pcb-editing/pcb-draw.js", "../pcb-editing/component-classes.js", "../insights/net-intent.js",
       ...globalThis.WaffleDesignQueryWorkerModules.map(([, file]) => file),
       "../drc/rules.js", "../pcb-stackup/rigid-flex.js", "./region-limits.js", "./router.js", "./route-suggest-engine.js");
     loaded = true;

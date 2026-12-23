@@ -115,12 +115,6 @@ globalThis.WafflePCBDrawUI = (() => {
   const cutoutLayer = () => prefs.cutout.layer === "Multi" ? "Multi" : (prefs.cutout.layer && copperLayers().includes(prefs.cutout.layer) ? prefs.cutout.layer : activeCopper());
   const isPcb = () => H?.doc?.()?.kind === "pcb";
 
-  function ensureBoard() {
-    if (isPcb()) return true;
-    const b = globalThis.Waffle.currentBoard(H.project());
-    if (!b) { H.info("Open a board layout first."); return false; }
-    H.selectDocument(b.id); return isPcb();
-  }
   function active() {
     if (!session || !H) return null;
     if (H.tool() !== "pcb-draw" || !isPcb()) { session = null; vdrag = null; hover = null; clearHandleCursor(); return null; }
@@ -135,7 +129,6 @@ globalThis.WafflePCBDrawUI = (() => {
     prefsProject = key;
   }
   function start(id, extra = {}) {
-    if (!ensureBoard()) return;
     projectPrefs();
     const def = TOOLS[id];
     if (def.kind === "board" || def.group === "board-cutout") {
@@ -597,7 +590,7 @@ globalThis.WafflePCBDrawUI = (() => {
     if (e.key === " " || e.code === "Space") {
       if (e.repeat) return true;
       const k = s.def.kind;
-      if (k === "point") { s.angle = mod(s.angle + (e.shiftKey ? -90 : 90), 360); H.info("Rotation " + s.angle + "°"); }
+      if (k === "point") { s.angle = mod(s.angle + H.boardTurn(e.shiftKey ? -90 : 90), 360); H.info("Rotation " + s.angle + "°"); }
       else if ((k === "poly" || k === "line") && !e.shiftKey) { s.knee = !s.knee; H.info("Corner flipped · " + CORNER_NAMES[prefs.corner]); }
       else if (k === "poly" || k === "line") { prefs.corner = CORNERS[(CORNERS.indexOf(prefs.corner) + 1) % CORNERS.length]; H.info(CORNER_NAMES[prefs.corner]); }
       else if (k === "arc-center") { s.cw = !s.cw; H.info(s.cw ? "Clockwise" : "Counter-clockwise"); }
@@ -779,7 +772,7 @@ globalThis.WafflePCBDrawUI = (() => {
     if (s?.def.kind === "room") { roomPick(s, p); swallow(e); grab(e); return; }
     if (s) { if (alt) return; swallow(e); grab(e, false); click(snapped(p), p); return; }
     if (alt && !selectedEditable()) return;
-    const it = selectedEditable(); if (!it) return;
+    const it = !H.drag?.() && selectedEditable(); if (!it) return;
     const h = handleAt(it.points, p); if (!h) return;
     vdrag = {id: it.id, h, pts: it.points.map(q => q.slice()), origin: snapped(p), alt, preview: null, moved: false};
     hover = h.type === "vertex" ? {...h, id: it.id} : hover;
@@ -1479,7 +1472,6 @@ globalThis.WafflePCBDrawUI = (() => {
   // Edit Room Vertices: the selected objects' room (WaffleRooms.roomFor), else the room clicked through the
   // editor's pickPoint (cancelled by Esc, a tool change or another command).
   async function editRoom() {
-    if (!ensureBoard()) return;
     const R = globalThis.WaffleRooms, d = H.doc();
     if (!R) { H.info("Rooms are unavailable in this build."); return; }
     if (!R.list(d).length) { H.info("This board has no rooms. Place one with Design › Rooms › Place rectangular room."); return; }
@@ -1496,7 +1488,6 @@ globalThis.WafflePCBDrawUI = (() => {
     if (session) H.info("Editing room " + room.name + ". " + prompt(session));
   }
   function combineAction(primaryId) {
-    if (!ensureBoard()) return;
     const PP = globalThis.WafflePolygonPour, d = H.doc();
     if (!PP?.combinePolygons) { notifyPoly("Polygon pours are unavailable in this build."); return; }
     const sel = H.selection?.() || [], byId = new Map(d.items.map(i => [i.id, i]));
@@ -1535,7 +1526,6 @@ globalThis.WafflePCBDrawUI = (() => {
     return null;
   }
   async function subtractAction(contextTargetId) {
-    if (!ensureBoard()) return;
     const PP = globalThis.WafflePolygonPour, d = H.doc();
     if (!PP?.subtractPolygons) { notifyPoly("Polygon pours are unavailable in this build."); return; }
     const sel = H.selection?.() || [], byId = new Map(d.items.map(i => [i.id, i]));
@@ -1586,11 +1576,10 @@ globalThis.WafflePCBDrawUI = (() => {
     const ctxTarget = pendingContextTarget;
     pendingContextTarget = null;
     if (a === "room-edit-vertices") { editRoom(); return; }
-    if (a === "polygon-pour") { if (!ensureBoard()) return; start("pcb-polygon"); return; }
+    if (a === "polygon-pour") { start("pcb-polygon"); return; }
     if (a === "polygon-combine") { combineAction(ctxTarget); return; }
     if (a === "polygon-subtract") { subtractAction(ctxTarget); return; }
     if (a === "polygon-slice") {
-      if (!ensureBoard()) return;
       const extra = {};
       if (ctxTarget) {
         const d = H.doc(), sel = H.selection?.() || [];
@@ -1601,7 +1590,6 @@ globalThis.WafflePCBDrawUI = (() => {
       return;
     }
     if (a === "measure-selected") {
-      if (!ensureBoard()) return;
       const m = measureSelected(H.doc(), H.selection());
       const text = "Total length " + fmt(m.length) + " (" + fmt(m.length, "other") + ")";
       result = {pa: [m.box[0], m.box[1]], pb: [m.box[0], m.box[1]], text};

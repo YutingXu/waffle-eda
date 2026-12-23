@@ -132,16 +132,14 @@ globalThis.WaffleMultichannelUI = (() => {
     }};
     const board = boardOf(), actions = [applyNaming, {label:"Close", role:"dismiss"}, syncBoard];
     if (board && R().list(board).length) actions.unshift({label:"Copy room formats…", role:"utility", run:() => {
-      queueMicrotask(() => isCurrent() && h.act("room-replicate"));
+      queueMicrotask(async () => {if (!isCurrent()) return; await h.selectDocument(board.id); h.act("room-replicate");});
     }});
     d = WaffleShell.dialog({title:"Multichannel", labelWidth:120, body:[form, preview, roomsNote, K.section("Channels", {quiet:true}, channelsBody)], actions});
     paint();
     return d;
   }
   function openReplicate() {
-    const h = HOST, board = boardOf();
-    if (!board) {h.info("Add a board layout first."); return;}
-    if (h.doc().id !== board.id) h.selectDocument(board.id);
+    const h = HOST, board = h.doc();
     const current = WaffleProjectSession.capture(h, {document:true});
     const rooms = R().list(board);
     if (!rooms.length) {h.info("This board has no rooms. Use Design → Update board from channels to create channel rooms."); return;}

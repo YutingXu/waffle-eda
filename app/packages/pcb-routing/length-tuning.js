@@ -210,11 +210,12 @@ globalThis.WaffleLength = (() => {
   }
   function addGeometry(nets, defs, used, i, copper, only) {
     if (i.kind === "track") {
-      if (!i.net || (only && i.net !== only) || !Array.isArray(i.points) || i.points.length < 2) return;
+      const p = i.points;
+      if (!i.net || (only && i.net !== only) || !Array.isArray(p) || p.length < 2) return;
       const l = layerIndex(i.layer); if (l < 0) return;
       const b = bucketOf(nets, i.net); b.tracks.push(i); used.add(l);
       let h = mix(0x51ed27, l); h = mix(h, i.width || 0);
-      const p = i.points; for (let k = 0; k < p.length; k++) { h = mix(h, p[k][0]); h = mix(h, p[k][1]); }
+      for (let k = 0; k < p.length; k++) { h = mix(h, p[k][0]); h = mix(h, p[k][1]); }
       b.hash = (b.hash + h) | 0;
     } else if (i.kind === "via") {
       if (!i.net || (only && i.net !== only)) return;
