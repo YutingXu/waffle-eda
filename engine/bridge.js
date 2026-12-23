@@ -61,8 +61,8 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
   // next call starts a fresh instance, so the thread does not keep the memory of its largest solve
   // (AFC v4: 156 MiB on the page after Repour All), and the JS fallback has room. Nothing reads the
   // old memory afterwards: every view over it is made within one call and every result is a copy.
-  function retire(limit = RETAINED_MAX) {
-    if (memory.buffer.byteLength <= limit) return;
+  function retire() {
+    if (memory.buffer.byteLength <= RETAINED_MAX) return;
     api = memory = null; stats.retired++;
     try { accept(new WebAssembly.Instance(compiled, {}), compiled); }
     catch (error) {
@@ -78,7 +78,8 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
   //   * one at a time: while the last one waits for its collection, the instance stays.
   // One timer looks back once per IDLE_MS, so a call costs a comparison, not a timer, and an instance
   // goes between one and two IDLE_MS after its last call. A host that cannot cancel a timer has none,
-  // or waits for it before it exits (the JavaScriptCore shell): it gets no timer.
+  // or waits for it before it exits (the JavaScriptCore shell): it gets no timer. The fresh instance
+  // is made first: an idle thread that cannot have one keeps the instance it has.
   function rest() {
     if (idle !== null || !memory || memory.buffer.byteLength <= IDLE_RETAINED_MAX || typeof clearTimeout !== "function") return;
     const seen = stats.calls;
@@ -86,8 +87,9 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
       idle = null;
       if (stats.calls !== seen) rest();
       else if (!retired?.deref()) {
-        retired = new WeakRef(memory);
-        retire(IDLE_RETAINED_MAX);
+        const old = memory;
+        try { accept(new WebAssembly.Instance(compiled, {}), compiled); } catch { return; }
+        retired = new WeakRef(old); stats.retired++;
       }
     }, IDLE_MS);
     idle?.unref?.(); // Node: an idle instance does not keep the process alive

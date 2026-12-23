@@ -161,6 +161,16 @@ tasks.forEach((task, n) => same(task, "dense board task " + n, true));
       collected = true; call(e); fire(); collected = false;
       assert.equal(e.stats.retired, 2, name + ": the next goes once that one is collected");
     }
+    {
+      // An idle thread that cannot have a fresh instance keeps the one it has.
+      const e = engine.create("mvp"), Instance = WebAssembly.Instance, first = calls.pourSolve(e), grown = e.memoryBytes;
+      WebAssembly.Instance = function () { throw RangeError("out of memory"); };
+      try { fire(); } finally { WebAssembly.Instance = Instance; }
+      assert.equal(e.stats.retired, 0); assert.ok(e.available && e.memoryBytes === grown, "the instance stays");
+      assert.equal(calls.pourSolve(e), first, "and still answers");
+      fire();
+      assert.equal(e.stats.retired, 1, "it goes at the next idle spell that can replace it");
+    }
     // A call that drops the instance (as a trap does) while the timer is armed.
     const e = engine.create("mvp");
     calls.pourSolve(e);
