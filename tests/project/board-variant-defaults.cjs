@@ -62,7 +62,7 @@ const bomOf = r => {
 // the main board carries MAIN in its name, and of the card CARD, so each file says itself what it covers.
 const marks = (t, word, of = "\\d+|board|sheet|drawing|net") => [...new Set(t.match(new RegExp(word + "(?:" + of + ")", "g")) || [])];
 // shared: both boards implement one sheet. Else each has its own below ROOT, which gives each board one bad sheet entry
-// and joins a pair of outputs, BOTH1 and BOTH2, of the two sheets. ROOT belongs to no board.
+// and joins a pair of outputs, BOTH1 and BOTH2, of the two sheets. ROOT belongs to no board and holds a part, LOST1, of its own.
 function twoBoards(shared) {
   const p = WaffleParts.example(), sheet = p.documents.find(d => d.kind === "schematic"), main = p.documents.find(d => d.kind === "pcb");
   const card = A.clone(main), cardSheet = A.clone(sheet);
@@ -91,6 +91,7 @@ function twoBoards(shared) {
       root.items.push({...S.make("sheetsymbol", [50.8, y], {w: 25.4, h: 20.32, name: word + "block", sheet: doc.id, entries: [
         {id: "both", name: "BOTHnet", side: "left", offset: 5.08, io: "output"}, {id: "bad", name: word + "entry", side: "left", offset: 10.16, io: "input"}]}), id: "symbol" + n});
     }
+    root.items.push({...A.clone(sheet.items.find(i => i.kind === "part")), id: "lost", ref: "LOST1", x: 254, y: 254});
     root.items.push({id: "join", kind: "wire", points: [[50.8, 5.08], [25.4, 5.08], [25.4, 55.88], [50.8, 55.88]]});
     p.documents.push(root);
   }
@@ -162,6 +163,14 @@ async function outputsCoverTheirTarget() {
       assert.deepEqual(scripted.rows, B.report(p, {pair: board.id}).rows);
       assert.ok(marks(JSON.stringify(scripted.rows), other, "\\d+").length, "a script's BOM is the project's");
     }
+    // Whatever a check finds in the project, it finds for a board too: a finding on a sheet of no board alone for each.
+    p.library.find(d => d.id === main.items.find(i => i.kind === "part").def).generic = {role: "placeholder", family: "part"};
+    const checked = board => ["erc", "placeholders"].flatMap(id => WaffleRelease.preflight(p, {name: "Job", board, outputs: [outputOf("bom")]}, {date}).checks.find(c => c.id === id).items.map(i => id + ": " + i.text));
+    for (const [what, found] of [["ERC report", board => reportRows(made(p, "erc", board), "")], ["release checks", checked]]) {
+      const each = boards.map(([, board]) => new Set(found(board.id)));
+      assert.deepEqual(found().filter(row => !each.some(rows => rows.has(row))), [], what + " of the boards lose nothing");
+      if (!shared) assert.deepEqual(each.map(rows => [...rows].some(row => row.includes("LOST1"))), [true, true], what);
+    }
     // A drawing lists the parts of its own board, else of the board the job names, else the project's.
     for (const [name, board, listed] of [["MAINdrawing", undefined, ["MAIN"]], ["CARDdrawing", undefined, ["CARD"]], ["ANYdrawing", undefined, ["MAIN", "CARD"]], ["ANYdrawing", card.id, ["CARD"]]]) {
       const t = contents(J.run(p, {name: "Job", board, outputs: [{kind: "drawing", options: {drawings: name}}]}, {date}).files);
@@ -169,7 +178,6 @@ async function outputsCoverTheirTarget() {
     }
     // A release makes the files Run makes, whatever an earlier release of another target left in the cache, and its checks read what it covers.
     const cache = WaffleRelease.createCache();
-    p.library.find(d => d.id === main.items.find(i => i.kind === "part").def).generic = {role: "placeholder", family: "part"};
     for (const board of [undefined, main, card]) {
       const set = {name: "Job", board: board?.id, outputs: J.ORDER.filter(kind => kind !== "readme").map(kind => outputOf(kind))};
       const r = await WaffleRelease.release(p, set, {date, force: true, odbEnabled: true, worker: false, cache});

@@ -439,9 +439,10 @@ interface WaffleModelAPI {
   /** What a board expects: its sheets, the keys other shared boards hold, and whether it expects a part of its sheets. */
   boardExpects(project: Project, board: WaffleDocument | DocumentBase, scope?: "*" | string[]): {sheets: Set<string>; away: {links: Set<string>; refs: Set<string>} | null; print: string;
     expects(part: {link?: string; links?: readonly string[]; ref?: string}): boolean};
-  /** What an output or a command for one board is about: its documents and the parts it expects. No board: the whole project. */
+  /** What an output or a command for one board is about: its documents, the parts it expects and the findings on some documents. No board: the whole project. */
   coverage(project: Project, board: WaffleDocument | DocumentBase | null | undefined): {board: WaffleDocument | DocumentBase | null; sheets: Set<string> | null;
-    hasDocument(doc: WaffleDocument | DocumentBase): boolean; hasPart(part: {link?: string; links?: readonly string[]; ref?: string}): boolean};
+    hasDocument(doc: WaffleDocument | DocumentBase): boolean; hasPart(part: {link?: string; links?: readonly string[]; ref?: string}): boolean;
+    concerns(documents: (WaffleDocument | DocumentBase | undefined)[]): boolean};
   connectivity(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, nodes?: [string, string][] | null): SheetConnectivity;
   sheetEntry(project: Project, doc: WaffleDocument | DocumentBase, defs?: Map<string, Definition>, host?: any): any;
   sheetNets(project: Project, doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, host?: any): SheetConnectivity;

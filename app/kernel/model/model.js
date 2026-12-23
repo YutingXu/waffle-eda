@@ -677,12 +677,20 @@ globalThis.Waffle = (() => {
   }
   // What an output or a command for one board is about: the board, the sheets it implements, the drawings
   // that show it or no board at all, and the parts it expects. Without a board it is about the whole project.
+  // A finding concerns the boards whose documents it is about. One that is only about sheets no board implements
+  // concerns every board: no board's output lists the parts of such a sheet, so only the checks tell of them.
   function coverage(project, board) {
-    if (!board) return {board:null, sheets:null, hasDocument:() => true, hasPart:() => true};
+    if (!board) return {board:null, sheets:null, hasDocument:() => true, hasPart:() => true, concerns:() => true};
     const {sheets, expects} = boardExpects(project, board);
     const shows = {pcb:d => d.id === board.id, schematic:d => sheets.has(d.id),
       drawing:d => globalThis.WaffleDrawing?.shownWith(project, d, board) !== false};
-    return {board, sheets, hasPart:expects, hasDocument:d => shows[d.kind]?.(d) ?? true};
+    const hasDocument = d => shows[d.kind]?.(d) ?? true;
+    const implemented = new Set(project.documents.filter(d => d.kind === "pcb").flatMap(b => [...boardSheets(project, b)]));
+    const concerns = documents => {
+      const owned = documents.filter(d => d && (d.kind !== "schematic" || implemented.has(d.id)));
+      return !owned.length || owned.some(hasDocument);
+    };
+    return {board, sheets, hasPart:expects, hasDocument, concerns};
   }
   function childSheet(project, doc, symbol) {
     return project?.documents?.find(d => d.kind === "schematic" && d.id === symbol?.sheet && d.id !== doc?.id) || null;

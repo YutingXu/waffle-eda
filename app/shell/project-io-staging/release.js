@@ -311,7 +311,7 @@ globalThis.WaffleRelease = (() => {
   // A set with gates.placeholders "block" (the "Release (placeholders resolved)" preset) fails on any.
   function placeholderCheck(project, set, about) {
     const defs = new Map((project.library || []).map(d => [d.id, d])), items = [], seen = new Set(), strict = set.gates?.placeholders === "block";
-    for (const d of project.documents || []) if (d.kind === "schematic" && about.hasDocument(d)) for (const i of d.items || []) {
+    for (const d of project.documents || []) if (d.kind === "schematic" && about.concerns([d])) for (const i of d.items || []) {
       const def = i.kind === "part" && about.hasPart(i) ? defs.get(i.def) : null;
       if (def?.generic?.role !== "placeholder" || seen.has(i.ref)) continue;
       seen.add(i.ref);
