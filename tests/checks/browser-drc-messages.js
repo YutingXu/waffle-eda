@@ -147,7 +147,10 @@ async function warmWorker(page) {
     // Count conversions to the check store's shape: the board's adapter reads this object.
     globalThis.WaffleChecks = {...K, fromDRC(...args) {log.converted++; return K.fromDRC(...args);}};
     const W = Worker.prototype, post = W.postMessage, terminate = W.terminate, setTimer = window.setTimeout;
+    // (the check worker: the one sent a board or a check. The design worker's own 30 s idle wait lets that one go.)
+    const checking = new WeakSet();
     W.postMessage = function (data, ...rest) {
+      if (data?.type === "reset" || data?.type === "drc") checking.add(this);
       if (data?.type === "reset") log.resets++;
       if (data?.type === "drc") {
         const call = {operation:data.operation, incremental:data.incremental};
@@ -172,7 +175,7 @@ async function warmWorker(page) {
       }
       return post.call(this, data, ...rest);
     };
-    W.terminate = function () {log.terminated++; return terminate.call(this);};
+    W.terminate = function () {if (checking.has(this)) log.terminated++; return terminate.call(this);};
     window.setTimeout = function (fn, ms, ...rest) {
       const id = setTimer.call(this, fn, ms, ...rest);
       if (ms === 30000) log.idle.push({id, fn});
@@ -235,7 +238,7 @@ async function warmWorker(page) {
     await edit(.05); await settle(true);
     const log = await page.evaluate(() => ({calls:warm.calls, resets:warm.resets, terminated:warm.terminated}));
     console.log("warm DRC worker:", JSON.stringify(log));
-    assert.equal(log.terminated, 0, "no worker was terminated");
+    assert.equal(log.terminated, 0, "the check worker was not terminated");
     assert.equal(log.resets, 1, "only Manual DRC sent the board");
     const online = log.calls.filter(c => c.operation === "online");
     assert.ok(online.length >= 8 && online.every(c => c.incremental), "every online check used the mirror");
