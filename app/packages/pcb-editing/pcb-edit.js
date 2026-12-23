@@ -362,6 +362,7 @@ globalThis.WafflePCBEdit = (() => {
         if (part || key !== "mirror" && (Number.isFinite(i.x) || i.kind === "blanket")) return poseOf(c, i, {[key]: key === "mirror" ? !!value : value});
         return NOT_HERE;
       }
+      case "vertex": return sheet && i.kind === "wire" ? poseOf(c, i, {vertex: value}) : NOT_HERE;
       case "diameter": return viaSize(c, i, key, value);
       case "drill": return i.kind === "via" ? viaSize(c, i, key, value) : padSize(i, {drill: value});
       case "slotLength": case "slotAngle": return padSize(i, {[key]: value});

@@ -545,7 +545,7 @@ globalThis.WaffleInspectorHost = (() => {
           disclosure(panel, "Vertices", vs => {
             item.points.forEach((pt, j) => {
               const g = el("div", null, "vertex-row"); vs.append(g);
-              for (const [axis, k] of ["X", "Y"].map((a, k) => [a, k])) field(g, axis + (j + 1), pt[k], v => editItem(() => pt[k] = v), {length: true});
+              for (const [axis, k] of ["X", "Y"].map((a, k) => [a, k])) field(g, axis + (j + 1), pt[k], v => item.kind === "wire" ? set("vertex", [pt, k ? [pt[0], v] : [v, pt[1]]]) : editItem(() => pt[k] = v), {length: true});
             });
           });
         }

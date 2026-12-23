@@ -365,8 +365,24 @@ async function sides() {
   });
 }
 
+// A typed vertex of a wire follows the rules of a drag too: a move that would cut the tap of another wire is refused.
+async function vertices() {
+  const s = sheetOf([part("a", 10, 10), part("b", 24, 10), part("c", 17, 2, {angle: 90}), wire("w", [12, 10], [12, 7], [22, 7], [22, 10]), wire("tap", [17, 7], [17, 4])]);
+  await check("a typed vertex that would cut a tap", () => {
+    const h = host(s), was = A.clone(s.sch.items);
+    E.setField(h, [s.at("w")], "vertex", [s.at("w").points[1], [12 * G, 6 * G]]);
+    assert.match(h.said, /^Nothing moved: .* would lose their connection\.$/);
+    assert.deepEqual(s.sch.items, was);
+  });
+  await check("a typed vertex that cuts nothing", () => {
+    const h = host(s);
+    E.setField(h, [s.at("w")], "vertex", [s.at("w").points[2], [23 * G, 7 * G]]);
+    assert.deepEqual([h.said, s.at("w").points[2], h.steps], ["", [23 * G, 7 * G], 1]);
+  });
+}
+
 require("../support/async-suite.cjs")(async () => {
-  await sameSheet(); await several(); await angles(); await transactions(); await proposals(); await locked(); await sides();
+  await sameSheet(); await several(); await angles(); await transactions(); await proposals(); await locked(); await sides(); await vertices();
   for (const f of failed) console.error("FAIL " + f);
   assert.equal(failed.length, 0, failed.length + " of " + checks + " checks failed");
   console.log("PASS typed-poses: " + checks + " checks, one sheet from every route");

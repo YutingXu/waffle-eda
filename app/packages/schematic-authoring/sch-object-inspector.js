@@ -174,9 +174,8 @@ globalThis.WaffleSchObjectInspector = (() => {
       if (n > 0) edit(() => { item[key] = n; });
       else if (!fallback) edit(() => { delete item[key]; });
     }];
-    const rot = (clearZero = false) => field(s, "Rotation (°)", String(((item.angle || 0) % 360 + 360) % 360),
-      v => edit(() => { if (clearZero && !+v) delete item.angle; else item.angle = +v; }, clearZero ? [item] : undefined),
-      {options: ["0", "90", "180", "270"].map(a => [a, a + "°"])});
+    const put = (key, v) => globalThis.WaffleNavHost.setField([item], key, v, {doc: c.doc()});
+    const rot = () => field(s, "Rotation (°)", String((A.offsheetAngle(item) % 360 + 360) % 360), v => put("angle", v), {options: ["0", "90", "180", "270"].map(a => [a, a + "°"])});
     const flag = (key, def = false) => [def ? item[key] !== false : !!item[key],
       v => edit(() => { if (!!v === def) delete item[key]; else item[key] = !!v; }), {check: true}];
     const len = (label, key, obj = item, min = 0) => {const input=field(s, uLabel(label), A.units.value(obj[key], c.unit()), v => {
@@ -228,7 +227,7 @@ globalThis.WaffleSchObjectInspector = (() => {
           if (now && now !== item.style && item.style === was) {const down = x => ["gnd", "signal", "earth"].includes(x) ? 3 : 1; if (item.direction === down(was)) item.direction = down(now); item.style = now;}
         })), "power", c);
         field(s, "Style", item.style, v => edit(() => {item.style = v;}), {options:Object.entries(POWER_TITLES)});
-        field(s, "Rotation (°)", String(item.direction), v => edit(() => {item.direction = +v;}), {options:[["0", "0° · Right"], ["1", "90° · Up"], ["2", "180° · Left"], ["3", "270° · Down"]]});
+        field(s, "Rotation (°)", String(item.direction), v => put("direction", v), {options:[["0", "0° · Right"], ["1", "90° · Up"], ["2", "180° · Left"], ["3", "270° · Down"]]});
         field(s, "Show net name", item.showName !== false, v => edit(() => {item.showName = v;}), {check:true});
         break;
       case "port": case "offsheet":
@@ -236,7 +235,7 @@ globalThis.WaffleSchObjectInspector = (() => {
         ioField(s, item, c, field);
         field(s, "Harness type", item.harnessType || "", v => edit(() => {const t = v.trim(); if (t) item.harnessType = t; else delete item.harnessType;}));
         if (item.kind === "port") field(s, uLabel("Width"), ...dim("width"));
-        field(s, "Rotation (°)", String((A.offsheetAngle(item) % 360 + 360) % 360), v => edit(() => {item.angle = +v + (item.schPaint?.offSheet ? (item.schPaint.direction || 0) * 90 : 0);}), {options:["0", "90", "180", "270"].map(a => [a, a + "°"])});
+        rot();
         break;
       case "sheetsymbol": {
         field(s, "Designator", item.name, v => v.trim() && edit(() => {item.name = v.trim();}));
@@ -329,7 +328,7 @@ globalThis.WaffleSchObjectInspector = (() => {
           options:[["netClass","Net class"],["diffPair","Differential pair"],["rule","PCB rule"],["parameterSet","Parameter set"]]
         });
         field(s, "Label", item.text || "", v => set("text", v.trim()));
-        rot(true);
+        rot();
         signalFields(s, item, set, field, {all: true});
         field(s, "Target net", item.net || "", v => set("net", v.trim()));
         // Structured PCB rules on this directive (flow to PCB via Update PCB / ECO).
@@ -444,7 +443,7 @@ globalThis.WaffleSchObjectInspector = (() => {
       case "part": {
         const {COMPONENT_KINDS, componentKind} = globalThis.WaffleSchObjects;
         const def = c.defs?.()?.get?.(item.def);
-        field(s, "Mirrored", !!item.mirror, v => globalThis.WaffleNavHost.setField([item], "mirror", !!v, {doc: c.doc()}), {check:true});
+        field(s, "Mirrored", !!item.mirror, v => put("mirror", !!v), {check:true});
         field(s, "Show designator", ...flag("showRef", true));
         field(s, "Show comment", ...flag("showValue", true));
         const kindNames = {standard:"Standard", mechanical:"Mechanical", graphical:"Graphical", netTie:"Net tie", netTieNoBom:"Net tie (no BOM)", standardNoBom:"Standard (no BOM)", jumper:"Jumper"};

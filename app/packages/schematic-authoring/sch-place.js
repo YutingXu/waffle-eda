@@ -272,9 +272,13 @@ globalThis.WaffleSchPlace = (() => {
   }
   const differs = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].some(k => a[k] !== b[k] && JSON.stringify(a[k]) !== JSON.stringify(b[k]));
   // What puts an object at `pose` ({x, y, angle, mirror}; what is left out stays): its turns about its own origin, the
-  // mirror first, and where the origin goes.
+  // mirror first, and where the origin goes. {vertex: [from, at]} moves one vertex of a wire.
   function posing(i, pose) {
     const origin = WaffleEditSelection.originOf(i);
+    if (pose.vertex) {
+      const [from, at] = pose.vertex, to = p => Waffle.same(p, from) ? at.slice() : p;
+      return {turns:[null, {by:0, to}], at:to(origin)};
+    }
     const was = i.kind === "offsheet" ? Waffle.offsheetAngle(i) : i.angle || 0, flips = "mirror" in pose && !!pose.mirror !== !!i.mirror;
     const axis = norm(was) % 180 === 90 ? "y" : "x", by = norm((pose.angle ?? was) - (flips ? partAngle(was, axis) : was));
     return {turns:[flips && axis, by].map(by => by ? {by, to:pointMap(by, origin)} : null), at:[pose.x ?? origin[0], pose.y ?? origin[1]]};
