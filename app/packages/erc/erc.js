@@ -545,18 +545,18 @@ globalThis.WaffleERC = (() => {
     for (const group of byRef.values()) {
       const d = defs.get(group[0].i.def), count = A.unitCount(d) || 1;
       if (count > 1 && group.every(p => p.i.def === d.id)) {
-        const used = new Set();
+        const used = new Set(), sheetsOfGroup = across(group);
         for (const p of group) {
           const u = A.unitOf(p.i) || 1;
-          if (used.has(u)) report("duplicateGate", p.doc, "Gate " + gateLabel(u) + " of " + p.i.ref + " is placed more than once", p.i, undefined, {sig:"gate:" + u, ...across(group)});
+          if (used.has(u)) report("duplicateGate", p.doc, "Gate " + gateLabel(u) + " of " + p.i.ref + " is placed more than once", p.i, undefined, {sig:"gate:" + u, ...sheetsOfGroup});
           else used.add(u);
         }
         for (let g = 1; g <= count; g++) if (!used.has(g)) {
           const own = (d.symbol.pins || []).filter(x => x.part === g);
           if (own.length && own.every(x => pinType(x) === PWR))
-            report("missingPowerGate", group[0].doc, "Power gate " + gateLabel(g) + " of " + group[0].i.ref + " is not placed; pins " + own.map(x => x.number).join(", ") + " are unconnected", group[0].i, undefined, {sig:"gate:" + g, ...across(group)});
+            report("missingPowerGate", group[0].doc, "Power gate " + gateLabel(g) + " of " + group[0].i.ref + " is not placed; pins " + own.map(x => x.number).join(", ") + " are unconnected", group[0].i, undefined, {sig:"gate:" + g, ...sheetsOfGroup});
           else
-            report("unplacedGate", group[0].doc, "Gate " + gateLabel(g) + " of " + group[0].i.ref + " is not placed" + (own.length ? " (pins " + own.map(x => x.number).join(", ") + ")" : ""), group[0].i, undefined, {sig:"unplacedGate:" + g, ...across(group)});
+            report("unplacedGate", group[0].doc, "Gate " + gateLabel(g) + " of " + group[0].i.ref + " is not placed" + (own.length ? " (pins " + own.map(x => x.number).join(", ") + ")" : ""), group[0].i, undefined, {sig:"unplacedGate:" + g, ...sheetsOfGroup});
         }
         if (group.length > 1) multiGroups.push(group);
         continue;
@@ -1026,13 +1026,13 @@ globalThis.WaffleERC = (() => {
     for (const issue of scoped?.diagnostics || []) if (!reportedCalculationScopes.has(issue.ruleId))
       messages.push({class:"Error",source:"Compiler",check:"ruleScope",ruleId:issue.ruleId,
         ruleName:issue.ruleName,text:issue.message,documentId:issue.documentId,objectId:issue.objectId,detail:issue,time:now});
-    // The project compiles as a whole. A run for one board reports the findings on the documents it covers.
+    // The project compiles as a whole. A run for one board reports the findings that concern it.
     const board = options.board == null ? null : A.findDocument(project, options.board, "pcb");
     if (options.board != null && !board) throw Error("The project has no board " + options.board + ".");
     const covered = A.coverage(project, board), byId = new Map(project.documents.map(d => [d.id, d]));
-    const concerns = m => (m.documentIds || [m.documentId]).some(id => !byId.has(id) || covered.hasDocument(byId.get(id)));
+    const concerns = m => covered.concerns((m.documentIds || [m.documentId]).map(id => byId.get(id)));
     if (board) messages = messages.filter(concerns);
-    const diagnostics = (scoped?.diagnostics || []).filter(concerns), compiled = sheets.filter(covered.hasDocument).length;
+    const diagnostics = (scoped?.diagnostics || []).filter(concerns), compiled = sheets.filter(s => covered.concerns([s])).length;
     const order = new Map(sheets.map((s, n) => [s.id, n]));
     const rank = {Fatal:0, Error:1, Warning:2, Info:3};
     messages.sort((a, b) => (order.get(a.documentId) ?? 1e9) - (order.get(b.documentId) ?? 1e9) || rank[a.class] - rank[b.class] || natural.compare(a.text, b.text));
