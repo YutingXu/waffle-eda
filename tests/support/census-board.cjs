@@ -5,6 +5,7 @@
 // a worker is asked of it, under the guard (packed-mirror.cjs), with an edit of each row between them.
 //   census() -> {project, board, partial}   partial: ids of rows that no saved file has (Waffle.validate refuses
 //               them) and a reader still meets: a part without its definition, a path of one point
+//   groups   -> name: a test that at least one row passes, for each group that a reader treats in its own way
 //   kinds()  -> the model's own list of kinds (model.js allowedItems); offBoard: those only a sheet can hold
 // tests/core/census-board.cjs keeps it complete.
 const fs = require("node:fs"), {appFile} = require("./app-source-paths.cjs");
@@ -28,20 +29,20 @@ function rows() {
       {padFabTestpoints: {"1": "Top"}, padAssyTestpoints: {"2": "Bottom"}, partChoices: [{mpn: "RC0402", manufacturer: "Y"}]}, {def: "std-r", value: "", pinNets: undefined, comment: "=Value", description: "A part"},
       {boardLabels: [{field: "ref", at: [0, 1], angle: 0, size: 1, layer: "Silk", mirrored: false}], hiddenBoardLabels: [{field: "value", at: [0, 2], angle: 90, size: 1, layer: "Silk", mirrored: false}]},
       {bodies3d: [{type: "extruded", layer: "Mechanical 1", side: "Top", ownerSide: "Top", sourceRecord: "r", identifier: "b", modelId: "", at: [0, 0], angle: 0, dz: 0, minZ: 0, maxZ: 1.5, rotation: [0, 0, 0], rings: [square(0, 0, .5)]}], model3d: null},
-      {def: "no such definition", value: "?"}],
+      {pinDelays: {"1": 5}, packageLengths: {"2": 1.5}, delay: 2}, {def: "no such definition", value: "?"}],
     track: [{layer: "Top", width: .2, net: "SIG", points: [[-1.5, 0], [1.5, 0]]},
       {}, {layer: "Inner 1", net: "GND"}, {layer: "Bottom", width: .1, points: Array.from({length: 40}, (_, k) => [k / 10 - 2, k % 2 ? .3 : -.3])}, {locked: true, points: [[0, 0], [1 / 3, 1], [1, 1]]}, {arc, points: turn}, {arc: {...arc, end: 450}, points: [...turn, turn[0]]},
-      {keepout: true, keepoutRestrictions: 5, net: ""}, {keepout: true, layer: "Keepout"}, {planeVoid: true, layer: "Inner 1"}, {net: undefined, note: null}, {net: null, note: undefined}, {implicitNet: true}, {width: 0}, {width: null},
+      {keepout: true, keepoutRestrictions: 5, net: ""}, {keepout: true, layer: "Keepout"}, {closed: true, layer: "Bottom", points: [[-1, -1], [1, -1], [0, 1]]}, {planeVoid: true, layer: "Inner 1"}, {net: undefined, note: null}, {net: null, note: undefined}, {implicitNet: true}, {width: 0}, {width: null},
       {sourcePour: "polygon-1"}, {teardrop: false}, {teardrop: true, teardropStyle: {style: "curved", length: 1, width: .5, clearance: true}}, {groupId: "g"}, {points: [[0, 0]]}, {points: []}, {layer: "Mechanical 1", net: ""}],
     via: [{layer: "Multi", net: "SIG", diameter: .6, drill: .3},
       {}, {net: "GND", fromLayer: "Top", toLayer: "Inner 1"}, {fromLayer: "Inner 1", toLayer: "Bottom", microvia: true, drill: .1}, {stackMode: "tmb", padStack: VIAS.tmb}, {stackMode: "full", padStack: VIAS.full}, {stackMode: "simple", padStack: VIAS.tmb, shape: "rect"}, {shape: "octagon"},
       {tent: {top: true, bottom: true}}, {tent: {top: false, bottom: null}}, {ipc4761: "VII", ipcSides: "both", viaInPad: true, template: "t1"}, {backdrill: {from: "bottom", toLayer: "Inner 1", stubMax: .2, diameter: .5}},
-      {maskExpansion: .2, fabTestpoint: "Top", assyTestpoint: "Both", sourceDrillTool: 2}, {locked: true, teardrop: true}, {net: undefined}, {diameter: .3, drill: .3}, {plated: false, angle: 30}],
+      {maskExpansion: .2, fabTestpoint: "Top", assyTestpoint: "Both", sourceDrillTool: 2}, {locked: true, teardrop: true}, {net: undefined}, {diameter: .3, drill: .3}, {plated: false, angle: 30}, {groupId: "g", delay: 3}],
     pad: [{number: "1", layer: "Multi", net: "SIG", w: 2, h: 2, drill: 1, shape: "round", angle: 0},
       {}, {stackMode: "tmb", padStack: LANDS.tmb}, {stackMode: "full", padStack: LANDS.full}, {stackMode: "simple", padStack: LANDS.tmb}, {stackMode: "tmb", padStack: LANDS.tmb, holeOnly: false, slotLength: 1.4, slotAngle: 30, plated: true},
       {layer: "Top", drill: undefined, shape: "rect", w: 1, h: 2, angle: 30}, {layer: "Bottom", drill: 0, shape: "roundrect", roundrectRadiusRatio: .25}, {layer: "Top", drill: null, shape: "octagon"}, {layer: "Top", drill: 0, shape: "custom", poly: [[-1, -1], [1, -1], [1, 1], [0, 0], [-1, 1]]},
       {layer: "Top", drill: 0, shape: "ellipse", w: 2, h: 1}, {slotLength: 1.6, slotAngle: 90, w: 3}, {holeOnly: true, net: ""}, {holeOnly: true, plated: false, drill: 2}, {plated: false}, {tent: {top: true, bottom: false}, maskExpansion: .1, pasteExpansion: -.1, connectStyle: "direct"},
-      {fabTestpoint: "Both", assyTestpoint: "Top", sourceDrillTool: 1}, {locked: true, dieLength: 1.5}, {dieDelay: 20, number: "A1"}, {net: undefined, number: ""}],
+      {fabTestpoint: "Both", assyTestpoint: "Top", sourceDrillTool: 1}, {locked: true, dieLength: 1.5}, {dieDelay: 20, number: "A1"}, {net: undefined, number: ""}, {teardrop: true, groupId: "g"}, {teardrop: false, delay: 5}, {pinDelay: 4, packageLength: 1.5}],
     polygon: [{net: "GND", layer: "Top", points: outline},
       {}, {name: "Power", pourIndex: 2, clearance: .3, connectStyle: "none", viaConnectStyle: "relief", reliefConductorWidth: .3, reliefEntries: 2, reliefAirGap: .2, reliefAngle: 45}, {removeDeadCopper: false, pourOverSameNet: false, islandAreaThreshold: 1, minPrimLength: .1, arcApproximation: .02},
       {fillMode: "hatched", hatchPitch: 1, hatchWidth: .2, hatchAngle: 0}, {fillMode: "none"}, {cutout: true, net: ""}, {shelved: true}, {keepout: true, keepoutRestrictions: 31, net: ""}, {regionShape: region, points: outline}, {net: "", boardClearance: .5}, {locked: true, layer: "Bottom", islandSettings: null},
@@ -49,7 +50,7 @@ function rows() {
     graphic: [{layer: "Mechanical 1", width: .1, points: [[-1, 0], [1, 1]]},
       {}, {layer: "Silk", closed: true, fill: true, points: outline}, {layer: "Top", fill: true, closed: true, net: "SIG", points: outline}, {layer: "Top", fill: true, closed: true, regionShape: region, points: outline, net: "GND"}, {layer: "Top", fill: true, closed: true, fillRect: {w: 4, h: 4, angle: 0}, points: outline},
       {layer: "Bottom", net: "GND"}, {arc, points: turn}, {layer: "Keepout", keepout: true, closed: true, points: outline}, {layer: "Top", keepout: true, keepoutRestrictions: 3, fill: true, closed: true, points: outline}, {cutout: true, closed: true, fill: true, points: outline}, {planeVoid: true, layer: "Inner 1"},
-      {dimension: {type: "linear", dir: "h", offset: -3, textHeight: 1, units: "mm", export: true}}, {dimension: {type: "aligned", offset: 2, refs: [{id: "part-1", local: [0, 0], at: [0, 0]}, null]}}, {dimension: {type: "angular", offset: 1}, points: [[0, 0], [1, 0], [0, 1]]}, {locked: true, layer: "Mask", fill: true, closed: true, points: outline}, {layer: undefined, width: undefined}],
+      {dimension: {type: "linear", dir: "h", offset: -3, textHeight: 1, units: "mm", export: true}}, {dimension: {type: "aligned", offset: 2, refs: [{id: "part-1", local: [0, 0], at: [0, 0]}, null]}}, {dimension: {type: "angular", offset: 1}, points: [[0, 0], [1, 0], [0, 1]]}, {locked: true, layer: "Mask", fill: true, closed: true, points: outline}, {layer: undefined, width: undefined}, {layer: "Top", fill: true, closed: true, net: "SIG", points: outline, teardrop: true, groupId: "g"}],
     label: [{layer: "Silk", text: "Rev A", size: 1, angle: 0},
       {}, {text: ".Designator", field: "ref"}, {text: "=Net", net: "SIG", layer: "Top"}, {text: ".Layer_Name", layer: "Bottom silk", mirrored: true, justify: "center"}, {font: "truetype", family: "DejaVu Sans", bold: true, italic: true}, {strokeFont: "serif", fontWidth: .15, lineSpacing: 1.2, text: "two\nlines"},
       {inverted: true, margin: .2, frame: true, width: 5}, {font: "barcode", barcode: {type: "qr", ecc: "M", text: true}, text: "WAFFLE"}, {sourceTextBox: {letterSet: 1, writingOffset: [0, 1], sourceJustify: "center"}, locked: true}, {text: "", layer: "Mechanical 1", angle: 33.3}],
@@ -90,4 +91,20 @@ function census() {
   return {project, board, partial};
 }
 const move = (contour, x, y) => contour.map(g => g.kind === "line" ? {...g, a: [g.a[0] + x, g.a[1] + y], b: [g.b[0] + x, g.b[1] + y]} : {...g, c: [g.c[0] + x, g.c[1] + y]});
-module.exports = {census, kinds, offBoard};
+const of = (kind, test) => row => row.kind === kind && !!test(row), any = test => row => !!test(row), own = (...keys) => row => keys.every(k => row[k] != null);
+const groups = {
+  "a stacked pad": of("pad", p => p.padStack && p.stackMode === "full"), "a pad of three lands": of("pad", p => p.padStack && p.stackMode === "tmb"), "a pad whose stack is not in use": of("pad", p => p.padStack && p.stackMode === "simple"),
+  "a stacked via": of("via", v => v.padStack && v.stackMode === "full"), "a via of three lands": of("via", v => v.padStack && v.stackMode === "tmb"), "a via whose stack is not in use": of("via", v => v.padStack && v.stackMode === "simple"),
+  "a stacked pad with a track of its own": of("pad", p => p.net === "WIDE" && p.padStack), "a custom pad": of("pad", p => p.poly), "a slot": of("pad", own("slotLength")), "a hole": of("pad", own("holeOnly")), "an unplated pad": of("pad", p => p.plated === false),
+  "a null field": any(r => Object.values(r).includes(null)), "an undefined field": any(r => Object.hasOwn(r, "net") && r.net === undefined), "the two in one row, either way round": of("track", t => t.net === null && Object.hasOwn(t, "note") && t.note === undefined),
+  "a part's parameters": of("part", p => p.parameters?.Power && p.paramShow), "a part not fitted": of("part", p => p.fitted === false), "a part not to be placed": of("part", own("dnp")), "a mirrored part": of("part", own("mirror")), "a linked part": of("part", own("link", "channel", "channelGroup")),
+  "a part's test points": of("part", own("padFabTestpoints", "padAssyTestpoints")), "a part's choices": of("part", own("partChoices")), "a part's labels": of("part", own("boardLabels", "hiddenBoardLabels")), "a part's bodies": of("part", own("bodies3d")), "a part without a definition": of("part", p => p.def === "no such definition"),
+  "a part's delays and lengths": of("part", own("pinDelays", "packageLengths", "delay")), "a pad's delay and length": of("pad", own("pinDelay", "packageLength")), "a die length": of("pad", own("dieLength")), "a die delay": of("pad", own("dieDelay")), "a pad's own delay": of("pad", own("delay")), "a via's delay": of("via", own("delay")),
+  "a pour with regions": of("polygon", own("regionShape")), "a drawing with regions": of("graphic", own("regionShape")), "a cutout": of("polygon", own("cutout")), "a plane": of("polygon", own("powerPlane")), "a hatched pour": of("polygon", p => p.fillMode === "hatched"), "a shelved pour": of("polygon", own("shelved")), "a pour's settings": of("polygon", own("clearance", "reliefEntries")),
+  "a closed track": of("track", own("closed")), "a track's arc": of("track", own("arc")), "a keepout track": of("track", own("keepout")), "a void in a plane": any(own("planeVoid")), "a track of a pour": of("track", own("sourcePour")), "a track of no net it names": of("track", own("implicitNet")), "a path of one point": any(r => r.points?.length === 1), "a path of none": any(r => r.points?.length === 0),
+  "a teardrop with its style": of("track", own("teardrop", "teardropStyle")), "a pad's teardrop": of("pad", own("teardrop")), "a pad without one": of("pad", p => p.teardrop === false), "a via's teardrop": of("via", own("teardrop")), "a drawing's teardrop": of("graphic", own("teardrop")),
+  "a grouped track": of("track", own("groupId")), "a grouped via": of("via", own("groupId")), "a grouped pad": of("pad", own("groupId")), "a grouped drawing": of("graphic", own("groupId")),
+  "a buried or blind via": of("via", own("fromLayer", "toLayer")), "a microvia": of("via", own("microvia")), "tenting": any(own("tent")), "a filled via": of("via", own("ipc4761")), "a back drill": of("via", own("backdrill")), "a test point": any(own("fabTestpoint", "assyTestpoint")),
+  "a filled rectangle": of("graphic", own("fillRect")), "a dimension": of("graphic", own("dimension")), "a dimension that follows rows": of("graphic", g => g.dimension?.refs), "a drawing that keeps out": of("graphic", own("keepout")), "copper text": of("label", l => l.net), "a label of a field": of("label", own("field")), "a barcode": of("label", own("barcode")), "a text box": of("label", own("sourceTextBox"))
+};
+module.exports = {census, kinds, groups, offBoard};

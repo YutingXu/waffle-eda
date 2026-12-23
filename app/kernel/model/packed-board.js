@@ -5,8 +5,9 @@
 // row's key order (plain). Not WafflePackedStore, which holds what is derived from the items.
 //
 // Tables. A row's shape is its kind, exact key order, the value type of each key, and whether every number of
-// it is on the grid (whole 1e-6 mm within Int32). A shape that MANY rows have gets a table; the rows of a
-// rarer one are kept as they came, behind the same views (Loose). A field is one column:
+// it is on the grid (whole 1e-6 mm within Int32). A shape that MANY rows have gets a table for
+// the rows that come from then on; the ones before them, and those of a rarer shape, are kept as they came,
+// behind the same views (Loose). A field is one column:
 //   number     Int32 on the grid, else Float64 (-0, NaN and infinities too)
 //   string     Uint32 index into the board's counted strings; the id, unique, is kept as it is
 //   boolean    Uint8
@@ -170,30 +171,21 @@ globalThis.WafflePackedBoard = (() => {
     }
   }
 
-  // The rows of shapes too rare for a table, each the object it came as, with its view and its shape's number.
+  // The rows that came before their shape had a table, each the object it came as, with its shape's number.
   class Loose {
-    constructor() { this.at = []; this.rows = []; this.views = []; this.shapes = []; this.free = []; this.count = new Map(); }
+    constructor() { this.at = []; this.rows = []; this.shapes = []; this.free = []; this.count = new Map(); }
     get end() { return this.rows.length; }
     put(row) {
       const slot = this.free.length ? this.free.pop() : this.rows.length;
-      this.rows[slot] = row; this.shapes[slot] = shape.hash; this.views[slot] = undefined;
+      this.rows[slot] = row; this.shapes[slot] = shape.hash;
       this.count.set(shape.hash, (this.count.get(shape.hash) ?? 0) + 1);
       return slot;
     }
     clear(slot) {
       const at = this.shapes[slot], n = this.count.get(at) - 1;
       if (n) this.count.set(at, n); else this.count.delete(at);
-      this.rows[slot] = this.views[slot] = undefined; this.shapes[slot] = -1;
+      this.rows[slot] = undefined;
       this.free.push(slot);
-    }
-    // The rows of a shape that has its table now, moved there under their views.
-    give(hash, table) {
-      for (let slot = 0; slot < this.end; slot++) {
-        const view = this.views[slot], row = this.rows[slot];
-        if (this.shapes[slot] !== hash || !view || (shapeOf(row), !table.fits(row))) continue;
-        Row.move(view, table, table.put(row));
-        this.clear(slot);
-      }
     }
   }
 
@@ -258,14 +250,12 @@ globalThis.WafflePackedBoard = (() => {
       if ((loose.count.get(hash) ?? 0) < many - 1) return loose;
       const table = new Table(board, row, first);
       byShape.set(hash, table); tables.push(table);
-      loose.give(hash, table);
       return table;
     }
-    const own = view => { if (Row.table(view) === loose) loose.views[Row.slot(view)] = view; return view; };
-    const add = source => { const row = plain(source), table = tableOf(row); return own(new Row(table, table.put(row))); };
+    const add = source => { const row = plain(source), table = tableOf(row); return new Row(table, table.put(row)); };
     function replace(view, source) {
-      const row = plain(source), past = own(new Row(Row.table(view), Row.slot(view))), table = tableOf(row), slot = table.put(row);
-      Row.move(view, table, slot); own(view);
+      const row = plain(source), past = new Row(Row.table(view), Row.slot(view)), table = tableOf(row), slot = table.put(row);
+      Row.move(view, table, slot);
       return past;
     }
     function release(view) {
