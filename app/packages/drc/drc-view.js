@@ -1219,7 +1219,8 @@ globalThis.WaffleDRCView = (() => {
     else syncDragItems(dragState, curDrag || dragState.drag, board);
     if (!dragState) return;
     clearTransientViolations(); clearPreviewTimer();
-    const adaptiveSpec = canPreview(board) && !!heldBy(curDrag);
+    // (The sensor follows a pressed pointer: a move held between two clicks is previewed by the scheduler.)
+    const adaptiveSpec = !curDrag?.sticky && canPreview(board) && !!heldBy(curDrag);
     if (!adaptiveSpec && !(globalThis.WaffleAdaptiveSensors?.onDragPause && !d?.sticky && globalThis.WaffleAdaptive?.enabled?.("timing") !== false && dragState.usedSensor)) {
       S()?.plan?.("drc-preview");
     }
@@ -1617,7 +1618,8 @@ globalThis.WaffleDRCView = (() => {
     document.addEventListener("pointerleave", () => M()?.hovered?.(host, null), true);
     document.addEventListener("pointerdown", e => {
       if (e.defaultPrevented || e.target?.tagName !== "CANVAS" || e.button !== 0 || e.altKey || e.shiftKey) return;
-      const p = paneOf(e.target), v = p && markerAt(p, e.clientX, e.clientY);
+      // While something is held the click places it, also where the preview shows a violation.
+      const p = paneOf(e.target), v = p && !host.drag?.() && markerAt(p, e.clientX, e.clientY);
       if (!v || host.tool() !== "select") { if (host.tool() === "select") M()?.clickedEmpty?.(host); return; }
       if (p.active === false && !host.activatePane?.(p)) return;
       focused = v; M()?.lightShort?.(host, v); host.invalidate();

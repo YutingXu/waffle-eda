@@ -176,6 +176,12 @@ globalThis.Waffle3D = (() => {
     return {...cam, dist: d, target: p ? add(p, sub(cam.target, p), f) : cam.target};
   }
   const flipped = cam => ({...cam, yaw: cam.yaw + 180, pitch: -cam.pitch});
+  // canvas.js boardStep() for this camera: a step along the screen's axes as one along the nearest board axes (Y down).
+  function boardStep(cam, [x, y]) {
+    const [rx, ry] = frame(cam).right, below = cam.pitch < 0 ? -1 : 1;
+    const right = Math.abs(rx) >= Math.abs(ry) ? [Math.sign(rx), 0] : [0, -Math.sign(ry)];
+    return [x * right[0] - y * below * right[1], x * right[1] + y * below * right[0]];
+  }
   function lerpCam(a, b, t) {
     let dy = ((b.yaw - a.yaw) % 360 + 540) % 360 - 180;
     return {target: a.target.map((v, i) => v + (b.target[i] - v) * t), dist: a.dist * Math.pow(b.dist / a.dist, t), yaw: a.yaw + dy * t, pitch: a.pitch + (b.pitch - a.pitch) * t, fov: a.fov};
@@ -2162,10 +2168,12 @@ void main(){
     const v = stage === undefined ? [...viewers.values()][0] : viewers.get(stage);
     return !!(v && !v.closed && v.command(action, param));
   }
+  // Without a camera yet (still opening, or no WebGL) it is the board as it lies.
+  function stepOnBoard(step, stage) { const cam = viewers.get(stage)?.camera?.(); return cam ? boardStep(cam, step) : step; }
   function refresh() { for (const v of [...viewers.values()]) v.refresh(); }
   function stats(stage) { const v = stage === undefined ? [...viewers.values()][0] : viewers.get(stage); return v ? v.stats() : null; }
-  return Object.freeze({open, isOpen, close, command, refresh, stats, viewers,
+  return Object.freeze({open, isOpen, close, command, boardStep: stepOnBoard, refresh, stats, viewers,
     math: Object.freeze({mul, invert, frame, matrices, clearanceOf, ray, project, rayBox, rayTri, boxOf,
-      cameraFor, cameraFrom2D, orbit, pan, zoomAt, flipped, lerpCam, ease, TOP, BOTTOM, HOME}),
+      cameraFor, cameraFrom2D, orbit, pan, zoomAt, flipped, boardStep, lerpCam, ease, TOP, BOTTOM, HOME}),
     buildScene, pick, outerCaps, createRenderer, meshFor, loadBodyMeshes, MASKS, DEFAULTS, reducedMotion});
 })();

@@ -241,10 +241,26 @@ module.exports = async function oneChange(browser) {
     await drag(at(10, 11), at(13, 14));
     after = await state();
     check(after.status === "Wires rerouted to keep the nets.", "says " + after.status);
-    await act("undo"); await act("move-object");
-    await move(at(10, 11)); await page.mouse.down(); await page.mouse.up(); await move(at(13, 14)); await page.mouse.down(); await page.mouse.up(); await page.waitForTimeout(60);
+    // Drag takes the wires along as the mouse does; the commands that move leave them where they are.
+    const held = async command => {
+      await act(command); await page.waitForFunction(command => command === "move-object" || WaffleNavHost.tool() === "pick-point", command);
+      await move(at(10, 11)); await page.mouse.down(); await page.mouse.up(); await page.waitForFunction(() => WaffleNavHost.drag()?.sticky);
+      const said = (await state()).status; await move(at(13, 14)); await page.mouse.down(); await page.mouse.up(); await page.waitForTimeout(60);
+      return said;
+    };
+    await act("undo"); await held("drag-object");
     after = await state();
-    check(after.steps === 1 && after.status === "Wires rerouted to keep the nets.", "Move object says " + after.status);
+    check(after.steps === 1 && after.status === "Wires rerouted to keep the nets.", "Drag says " + after.status);
+    for (const command of ["move-object", "move-selection", "sch-move-detach"]) {
+      what = command;
+      await open([part("a", 10, 11), part("b", 20, 11), wire("w", [12, 11], [18, 11])], ["a"]);
+      const before = JSON.parse((await state()).items), said = await held(command);
+      after = await state(); const [moved, ...rest] = JSON.parse(after.items);
+      check(moved.x === 13 * 2.54 && moved.y === 14 * 2.54, "a is at " + [moved.x, moved.y]);
+      check(JSON.stringify(rest) === JSON.stringify(before.slice(1)), "the wire followed: " + after.items);
+      check(after.steps === 1 && /^Move without wires/.test(said), after.steps + " steps, said " + said);
+      await act("undo"); check((await state()).items === JSON.stringify(before), "undo does not restore the sheet");
+    }
     assert.deepEqual(errors, []);
     assert.deepEqual(failures, [], failures.length + " of " + checks + " checks failed");
     console.log("PASS schematic edits are one change each: " + Object.keys(EDITS).join(", ") + "; " + checks + " checks");
