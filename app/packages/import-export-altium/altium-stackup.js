@@ -1,6 +1,8 @@
 "use strict";
 if (!globalThis.WaffleStackupMaterials && typeof require === "function") require("../pcb-stackup/stackup-materials.js");
-// Standalone Altium V8 .stackup parser.
+if (!globalThis.WaffleFlexTransfer && typeof require === "function") require("../pcb-stackup/flex-transfer.js");
+// Altium V8 layer stack parser, for a standalone .stackup file (parse) and the Board6 record of a
+// rigid-flex PcbDoc, which holds the same keys (board).
 // Reads pipe-delimited Layer Stack Manager files (|KEY=VALUE|), maps Altium V8
 // layers, dielectrics, drill pairs (VIASPAN_V8), impedance profiles
 // (IMPEDANCEPROFILE_V8 + TRACEIMPEDANCE_V8), and rigid-flex substacks into
@@ -125,7 +127,9 @@ globalThis.WaffleAltiumStackup = (() => {
       /^multi[\s-]*layer$/i.test(name);
   }
 
-  function mapLayerType(layer, warnings) {
+  // DIELTYPE 4 is a flexible film. The rigid-flex board named at board() uses it for the coverlays and for the
+  // polyimide between its copper layers alike, so its place in the stack (`between` copper) tells them apart.
+  function mapLayerType(layer, warnings, between = false) {
     const typeId = (layer.TYPEID || "").toUpperCase();
     if (typeId && Object.hasOwn(TYPE_GUIDS, typeId)) return {...TYPE_GUIDS[typeId]};
 
@@ -134,6 +138,7 @@ globalThis.WaffleAltiumStackup = (() => {
     const mat = layer.$LSM$MATERIAL || layer.DIELMATERIAL || "";
     const lid = Number(layer.LAYERID);
 
+    if (between && dielType === "4") return {type: "Dielectric", dielectric: "Core"};
     if (/coverlay/i.test(name) || dielType === "4") return {type: "Coverlay"};
     if (/adhesive/i.test(name) || dielType === "5") return {type: "Adhesive"};
     if (/stiffener/i.test(name) || dielType === "6") return {type: "Stiffener"};
@@ -153,8 +158,8 @@ globalThis.WaffleAltiumStackup = (() => {
     return {type: "Dielectric", dielectric: "Core"};
   }
 
-  function buildLayerRecord(raw, warnings, nameOverride) {
-    const mapped = mapLayerType(raw, warnings);
+  function buildLayerRecord(raw, warnings, nameOverride, between) {
+    const mapped = mapLayerType(raw, warnings, between);
     const type = mapped.type;
     const name = String(nameOverride || raw.NAME || type).trim().slice(0, 80) || type;
     const matRaw = raw.$LSM$MATERIAL ?? raw.DIELMATERIAL ?? "";
@@ -229,14 +234,17 @@ globalThis.WaffleAltiumStackup = (() => {
     return [...map.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v);
   }
 
-  function parse(input) {
-    const text = decodeInput(input);
-    const fields = parseFields(text);
+  const parse = input => read(parseFields(decodeInput(input)));
+  // `used`: the upper-case IDs of the substacks to read. The others are left out, with the layers only they hold.
+  function read(fields, used = null) {
     const hasV8 = fields.STACKUPVERSION != null || Object.keys(fields).some(k => k.startsWith("LAYER_V8_") || k.startsWith("LAYERMASTERSTACK_V8"));
     if (!hasV8) throw Error("No Altium V8 stackup records found in the file.");
 
     const warnings = [];
-    const rawLayers = collectIndexed(fields, /^LAYER_V8_(\d+)(.+)$/).filter(l => !isNonStackupLayer(l));
+    const isMember = (raw, id) => Object.keys(raw).some(k => k.startsWith("_" + id));
+    const inUse = raw => !used || [...used].some(id => isMember(raw, id)) || !Object.keys(raw).some(k => k.startsWith("_{")) ||
+      isCopperType(mapLayerType(raw, []).type);
+    const rawLayers = collectIndexed(fields, /^LAYER_V8_(\d+)(.+)$/).filter(l => !isNonStackupLayer(l) && inUse(l));
     if (!rawLayers.length) throw Error("No layers found in the Altium stackup file.");
 
     const rawSubstacks = collectIndexed(fields, /^LAYERSUBSTACK_V8_(\d+)(.+)$/)
@@ -246,7 +254,7 @@ globalThis.WaffleAltiumStackup = (() => {
         idUpper: (s.ID || ("substack-" + i)).trim().toUpperCase(),
         name: (s.NAME || (i === 0 ? "Main" : "Substack " + (i + 1))).trim().slice(0, 80),
         isFlex: parseBool(s.ISFLEX)
-      }));
+      })).filter(s => !used || used.has(s.idUpper));
 
     // Determine main substack: first non-flex substack if index 0 is flex and another is rigid, else index 0.
     const mainSub = rawSubstacks.length > 1 && rawSubstacks[0].isFlex
@@ -254,23 +262,23 @@ globalThis.WaffleAltiumStackup = (() => {
       : (rawSubstacks[0] || null);
     const extraSubs = rawSubstacks.filter(s => s !== mainSub);
 
-    const hasSubMembership = (rawLayer, subIdUpper) =>
-      Object.keys(rawLayer).some(k => k.startsWith("_" + subIdUpper));
+    // The layer records of one stack, in order, with the names that stack gives them.
+    const recordsOf = (raws, sub) => {
+      const copper = raws.map(raw => isCopperType(mapLayerType(raw, []).type)), first = copper.indexOf(true), last = copper.lastIndexOf(true);
+      return raws.map((raw, i) => buildLayerRecord(raw, warnings, sub && raw["_" + sub.idUpper + "NAME"] || raw.NAME, i > first && i < last));
+    };
 
     // Build main stack layers: include layers belonging to mainSub (or all when single substack / no membership keys),
     // plus any copper layer (WaffleStackup requires every substack copper layer to exist in the main stack).
-    const anyMainMembership = mainSub && rawLayers.some(l => hasSubMembership(l, mainSub.idUpper));
+    const anyMainMembership = mainSub && rawLayers.some(l => isMember(l, mainSub.idUpper));
     const mainRawLayers = [];
     for (const raw of rawLayers) {
       const mapped = mapLayerType(raw, []);
-      const inMain = !extraSubs.length || !anyMainMembership || hasSubMembership(raw, mainSub.idUpper) || isCopperType(mapped.type);
+      const inMain = !extraSubs.length || !anyMainMembership || isMember(raw, mainSub.idUpper) || isCopperType(mapped.type);
       if (inMain) mainRawLayers.push(raw);
     }
 
-    const mainLayers = mainRawLayers.map(raw => {
-      const subName = mainSub && raw["_" + mainSub.idUpper + "NAME"];
-      return buildLayerRecord(raw, warnings, subName || raw.NAME);
-    });
+    const mainLayers = recordsOf(mainRawLayers, mainSub);
 
     const copperLayers = mainLayers.filter(l => isCopperType(l.type));
     const copperCount = copperLayers.length;
@@ -306,13 +314,13 @@ globalThis.WaffleAltiumStackup = (() => {
     const subIdToWaffleId = new Map();
     if (mainSub) subIdToWaffleId.set(mainSub.idUpper, "main");
     for (const sub of extraSubs) {
-      const subMembers = rawLayers.filter(r => hasSubMembership(r, sub.idUpper));
+      const subMembers = rawLayers.filter(r => isMember(r, sub.idUpper));
       if (!subMembers.length) continue;
       const subLayers = [];
       let subCu = 0;
-      for (const raw of subMembers) {
-        const subName = raw["_" + sub.idUpper + "NAME"];
-        const rec = buildLayerRecord(raw, warnings, subName || raw.NAME);
+      const records = recordsOf(subMembers, sub);
+      for (const [i, raw] of subMembers.entries()) {
+        const rec = records[i];
         if (isCopperType(rec.type)) {
           const guid = (raw.ID || "").trim().toUpperCase();
           const key = layerGuidToKey.get(guid);
@@ -448,9 +456,81 @@ globalThis.WaffleAltiumStackup = (() => {
     const guidToKeyObj = Object.create(null);
     for (const [g, k] of layerGuidToKey) guidToKeyObj[g] = k;
 
-    return {stackup, ruleLayers, layerGuidToKey: guidToKeyObj, summary, warnings};
+    return {stackup, ruleLayers, layerGuidToKey: guidToKeyObj, substackIds: Object.fromEntries(subIdToWaffleId), summary, warnings};
   }
 
-  return Object.freeze({parse});
+  // The rigid-flex build of a PcbDoc: `fields` is its Board6 record, `rows` its board region records as
+  // {p: properties, points: outline in mm or null, holes: their count, why: the reason for no outline},
+  // `legacy` the stack read from the older LAYER<id> fields, whose copper keys the board's objects use, and
+  // `outline` the board's. Returns null for a board without rigid-flex data, else {stackup, notes}; stackup is
+  // null when the legacy stack has to stay.
+  // What the field meanings rest on:
+  // - Substacks, their layers and the region's LAYERSTACKID: every Altium board in the local test corpus.
+  // - ISFLEX, several regions and BENDINGLINE<n>=angle;radius;fold index;x1;y1;x2;y2 (degrees, then 1/10000 mil,
+  //   with the ends measured from the lower left corner of the region's extent): one public rigid-flex board,
+  //   djb_v2_flex.PcbDoc of OpenSpeechPlatform (BSD-2-Clause), where all bend ends land on the region's edges.
+  // - Radius, angle sign and fold index: Altium's public "Defining bending lines" page. The radius runs from the
+  //   bent surface to the bend's centre. The page does not say towards which side a positive angle folds.
+  function board(fields, rows, legacy, outline) {
+    const mm = globalThis.WaffleAltiumRecords.tickMM, id = v => String(v ?? "").trim().toUpperCase(), quoted = v => "\"" + String(v ?? "").slice(0, 80) + "\"";
+    const subs = collectIndexed(fields, /^LAYERSUBSTACK_V8_(\d+)(.+)$/), named = new Set(rows.map(r => id(r.p.LAYERSTACKID)).filter(Boolean));
+    const members = named.size ? subs.filter(s => named.has(id(s.ID))) : subs, unused = subs.filter(s => !members.includes(s));
+    const bent = rows.some(r => Number(r.p.BENDINGLINECOUNT) > 0);
+    if (!bent && !members.some(s => parseBool(s.ISFLEX)) && !(named.size && members.length > 1)) return null;
+    const fail = why => ({stackup: null, notes: ["The rigid-flex stack was not imported (" + why + "). The board keeps one stack for its whole area; the file holds " +
+      members.length + " substack(s): " + members.map(s => quoted(s.NAME)).join(", ") + ", " + rows.length + " board region(s) and " +
+      rows.reduce((n, r) => n + (Number(r.p.BENDINGLINECOUNT) || 0), 0) + " bending line(s)."]});
+    if (!legacy) return fail("the board's own layer list could not be read");
+    let parsed;
+    try { parsed = read(fields, new Set(members.map(s => id(s.ID)))); } catch (error) { return fail(error.message.replace(/\.$/, "")); }
+    const isKeyed = l => !!l.key, old = legacy.layers.filter(isKeyed), copper = parsed.stackup.layers.filter(isKeyed);
+    if (old.length !== copper.length || old.some((l, i) => l.type !== copper[i].type)) return fail("its copper layers differ from the board's own layer list");
+
+    const notes = [...parsed.warnings], unread = [], regions = [], bends = [];
+    rows.forEach((row, i) => {
+      const {p} = row, name = String(p.NAME || "").trim().slice(0, 80) || "Region " + (i + 1), stack = parsed.substackIds[id(p.LAYERSTACKID)];
+      const points = row.points || (rows.length === 1 && outline?.length >= 3 ? outline : null);
+      const keys = Object.keys(p).filter(k => /^BENDINGLINE\d+$/.test(k)).sort((a, b) => a.slice(11) - b.slice(11));
+      const missing = (Number(p.BENDINGLINECOUNT) || 0) - keys.length;
+      if (missing > 0) unread.push(missing + " bending line(s) of region " + name + " that the record counts but does not hold");
+      if (!points) {
+        unread.push("board region " + name + (keys.length ? " and its " + keys.length + " bending line(s)" : "") + " (no readable outline: " + row.why.replace(/\.$/, "") + ")");
+        return;
+      }
+      if (row.holes) unread.push(row.holes + " hole(s) in board region " + name);
+      if (!stack) unread.push("the substack " + quoted(p.LAYERSTACKID) + " of board region " + name + ", which takes the main stack");
+      regions.push({id: "region-" + (i + 1), name, stack: stack || "main", points});
+      const xs = points.map(q => q[0]), ys = points.map(q => q[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+      const onRegion = ([x, y]) => x >= x0 - .1 && x <= x1 + .1 && y >= y0 - .1 && y <= y1 + .1;
+      for (const key of keys) {
+        const parts = p[key].split(";"), [angle, r, fold, ax, ay, bx, by] = parts.map(v => v.trim() ? Number(v) : NaN);
+        const radius = round(mm(r), 4), at = (x, y) => [round(x0 + mm(x)), round(y1 - mm(y))], a = at(ax, ay), b = at(bx, by);
+        if (parts.length !== 7 || !(Math.abs(angle) <= 180) || !(radius > 0 && radius <= 1000) || !onRegion(a) || !onRegion(b) || Math.hypot(a[0] - b[0], a[1] - b[1]) < .01) {
+          unread.push("a bending line of region " + name + " (" + key + "=" + String(p[key]).slice(0, 80) + ")");
+          continue;
+        }
+        if (!(Number.isInteger(fold) && fold >= 1 && fold <= 99)) unread.push("the fold index of " + key + " of region " + name + " (" + parts[2].trim().slice(0, 20) + ")");
+        const n = bends.length + 1;
+        bends.push({id: "bend-" + n, name: "Bend " + n, a, b, angle, radius, width: 0, dynamic: false, order: fold});
+      }
+    });
+    // One region on the main stack is what a board without regions already means.
+    if (rows.length === 1 && regions[0]?.stack === "main") regions.pop();
+    const plane = new Map(old.map(l => [l.key, l]));
+    let stackup;
+    try {
+      stackup = globalThis.WaffleStackup.normalize({...legacy, main: parsed.stackup.main, substacks: parsed.stackup.substacks, regions, bends,
+        layers: parsed.stackup.layers.map(l => ({...l, ...(l.key ? {planeNet: plane.get(l.key).planeNet, pullback: plane.get(l.key).pullback} : {})}))});
+    } catch (error) { return fail(error.message.replace(/\.$/, "")); }
+    const context = collectIndexed(fields, /^LAYER_V8_(\d+)(.+)$/).filter(l => members.some(s => !["", "0"].includes((l["_" + id(s.ID) + "CONTEXT"] ?? "").trim())));
+    if (context.length) unread.push("the CONTEXT setting of " + context.map(l => quoted(l.NAME)).join(", ") + ", whose meaning is not documented");
+    if (unused.length) unread.push(unused.length + " substack(s) no board region uses");
+    notes.unshift("Rigid-flex data imported: " + globalThis.WaffleFlexTransfer.summary(stackup) + "." +
+      (bends.length ? " Check the side each bend folds to: Altium's documentation does not say which side a positive angle means." : ""));
+    if (unread.length) notes.push("Rigid-flex data not imported: " + unread.join("; ") + ".");
+    return {stackup, notes};
+  }
+
+  return Object.freeze({parse, board});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAltiumStackup;

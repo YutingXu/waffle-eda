@@ -565,6 +565,8 @@ interface PcbDocument extends DocumentBase, PcbBodyGeometry {
   sourceLockVersion?: 1;
   /** Set by an import that read the source's union membership (items' unionId) and found some: a union changed since is an edit (source-copy.js). */
   sourceUnionVersion?: 1;
+  /** Set by an import that read the source's substacks, board regions and bending lines (source-copy.js). */
+  sourceFlexVersion?: 1;
 }
 /** A panel (step and repeat) document: no items, the layout is in `panel` (panel.js). */
 interface PanelDocument extends DocumentBase { kind: "panel"; panel: Record<string, unknown>; }
