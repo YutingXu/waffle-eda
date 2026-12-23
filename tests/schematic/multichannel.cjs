@@ -872,6 +872,22 @@ if (integrated) {
   assert.deepEqual(auto.rooms.map(r => [r.room, r.rotation, r.mirror, r.turn]), [["CH2", 0, false, "none"], ["CH4", 0, false, "outline"], ["Hand", 180, false, "outline"]]);
   const forced = mcp("replicate_layout", {document_id:board.id, reference:"CH1", transforms:{Hand:{rotation:0, mirror:false}, CH4:{rotation:90, mirror:true}}});
   assert.deepEqual(forced.rooms.map(r => [r.room, r.rotation, r.mirror, r.turn]), [["CH2", 0, false, "none"], ["CH4", 90, true, "given"], ["Hand", 0, false, "given"]]);
+  // Applied, it ends as an edit in the editor does: a footprint put back in place takes its teardrop and dimension along.
+  for (const m of ["router", "teardrops"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  {
+    const q = JSON.parse(JSON.stringify(p)), b = q.documents.find(d => d.id === board.id), defsQ = new Map(q.library.map(d => [d.id, d])), r1 = byRef(b, "R1_CH2");
+    r1.x += 60; r1.y += 60;
+    const pad = A.placedFootprint(defsQ, r1, b).pads[0], at = A.world([pad.x, pad.y], r1), far = [at[0] - 5, at[1]];
+    b.items.push({id:"stub", kind:"track", points:[at, far], width:.2, layer:"Top", net:r1.pinNets[pad.number]}, {id:"end", kind:"via", x:far[0], y:far[1], diameter:.6, drill:.3, net:r1.pinNets[pad.number], layer:"Multi"});
+    b.items.push(...WaffleTeardrops.plan(b, defsQ, {scope:"selection", selection:["stub"]}).add, {...WafflePCBDraw.dimensionItem("aligned", [[r1.x, r1.y], far], {offset:-2, refs:[{id:r1.id}, {id:"end"}]}), id:"dim"});
+    const drops = d => d.items.filter(i => i.teardrop && i.teardropAnchor.startsWith(r1.id)).length;
+    assert.equal(drops(b), 1, "the footprint has a teardrop to leave behind");
+    mcp("load", {digest:"room-formats-follow"}, JSON.stringify(q));
+    mcp("replicate_layout", {document_id:board.id, reference:"CH1", targets:["CH2"], routing:false, mode:"proposal"});
+    const done = JSON.parse(WaffleHeadless(JSON.stringify({op:"export", args:{}})).split("\n")[1]);
+    const now = done.documents.find(d => d.id === board.id), moved = byRef(now, "R1_CH2"), dim = now.items.find(i => i.id === "dim");
+    assert.ok(Math.hypot(moved.x - r1.x, moved.y - r1.y) > 50, "the footprint moved back"); assert.equal(drops(now), 0); assert.deepEqual(dim.points[0], [moved.x, moved.y]);
+  }
   // A rectangle fits several turns: the preferred one is used and the room says others fit too.
   const box = RM.rectPoints(...RM.bbox(L));
   room("CH1").points = box; room("CH2").points = box.map(A.boardTransform(centre(box), [200, 200], 90, false).at);
@@ -1045,7 +1061,7 @@ if (integrated) {
       {id:"c2", label:"CH2", role:"linked", ordinal:2, dx:40, dy:0, frameId:"f2", members:{r1:"r2"}},
       {id:"c3", label:"CH3", role:"unlinked", ordinal:3, dx:80, dy:0, frameId:"f3", members:{r1:"r3"}}]}]};
   const p = {documents:[doc, {id:"b", kind:"pcb", name:"Board", items:[]}]}, on = (...c) => M.unsettled(p, c.map(x => ({document:"s", ...x})));
-  assert.deepEqual(on({id:"r1"}), [{document:"s", sheet:"Amps", master:"CH1", channels:["CH2"], edited:["CH1"]}], "a Master member");
+  assert.deepEqual(on({id:"r1"}), [{document:"s", group:"g", sheet:"Amps", master:"CH1", channels:["CH2"], edited:["CH1"]}], "a Master member");
   assert.deepEqual(on({id:"r2"})[0].edited, ["CH2"], "a linked copy");
   assert.deepEqual(on({id:"r1"}, {id:"f2"})[0].edited, ["CH1", "CH2"], "a member and a frame");
   assert.deepEqual(on({id:"new", value:{id:"new", kind:"part", x:5, y:5}})[0].edited, ["CH1"], "an item added inside the Master frame");

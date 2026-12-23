@@ -1002,8 +1002,9 @@ globalThis.WafflePCBEdit = (() => {
 
     // After every editor edit (editor.js calls this inside the same undo step).
     // touched: what the edit names, as it will tell the journal (settle then checks only what hangs off it).
-    function settleNow(doc = ctx.doc(), touched) {
-      let r; try { r = settle(doc, ctx.project(), ctx.defs(), {touched, report: e => globalThis.WaffleDiagnostics?.failed(e)}); } catch { return null; }
+    // designators: ids of the parts whose designators are placed again.
+    function settleNow(doc = ctx.doc(), touched, designators) {
+      let r; try { r = settle(doc, ctx.project(), ctx.defs(), {touched, designators, report: e => globalThis.WaffleDiagnostics?.failed(e)}); } catch { return null; }
       const text = settleText(r);
       // Shown after the edit's own message (which follows the edit synchronously).
       if (text) setTimeout(() => { const prev = document.getElementById("status")?.textContent || ""; ctx.info((/[.!?]$/.test(prev) && !prev.includes(text) ? prev + " " : "") + text + "."); }, 0);

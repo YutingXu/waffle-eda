@@ -793,12 +793,13 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
     assert.equal(T.plan(d, new Map(), {clearance: false}).add[0].teardropStyle.clearance, false, "an unchecked clearance is remembered");
   }
   { // Move the track next to its pad end: rebuilt there, same id and settings; a second settle changes nothing.
-    const {proj, d, at, item} = make(), old = at("t1", "p1"), others = at("t1", "v1");
+    const {proj, d, at, item} = make(), old = {...at("t1", "p1")}, others = at("t1", "v1"), order = d.items.map(i => i.id);
     item("t1").points[2] = [10.2, 5.4];
     const r = B.settle(d, proj);
     assert.deepEqual(r.rebuilt, [old.id], "the pad-end teardrop is rebuilt"); assert.deepEqual(r.teardrops, [old.id]);
     const now = at("t1", "p1");
-    assert.ok(now !== old && now.id === old.id && JSON.stringify(now.points) !== JSON.stringify(old.points), "a new outline under the same id");
+    assert.deepEqual(d.items.map(i => i.id), order, "it keeps its place in the list");
+    assert.ok(now.id === old.id && JSON.stringify(now.points) !== JSON.stringify(old.points), "a new outline under the same id");
     same(now, fresh(d, "t1", "p1"), "the rebuilt teardrop equals a fresh one with the stored settings");
     assert.equal(at("t1", "v1"), others, "the current teardrop at the other end is untouched");
     assert.deepEqual(WaffleRules.staleTeardrops(d, new Map()), []);
@@ -953,10 +954,10 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
   { // A rebuilt teardrop keeps the fields plan does not set (its union, a name).
     const {proj, d, at, item} = make(), old = at("t1", "p1");
     B.applyUnion(d, B.unionPlan(d, ["p1", "t1", old.id], "create")); old.name = "TD";
-    const union = old.unionId;
+    const union = old.unionId, was = JSON.stringify(old.points);
     item("t1").points[2] = [10.2, 5.4]; B.settle(d, proj);
     const now = at("t1", "p1");
-    assert.ok(now !== old && union && now.unionId === union && now.name === "TD", "union and name survive the rebuild");
+    assert.ok(JSON.stringify(now.points) !== was && union && now.unionId === union && now.name === "TD", "union and name survive the rebuild");
   }
   { // Without the clearance checker nothing checked is rebuilt (removed instead); unchecked ones still are.
     const {proj, d, at, item} = make(), old = at("t1", "p1"), router = globalThis.WaffleRouter;
@@ -997,8 +998,9 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
   { // Undo gives back the original teardrop's exact points and redo the rebuilt ones, in one step.
     const {proj, d, at, item} = make(), old = at("t1", "p1"), before = A.clone(old.points);
     const history = [], future = [], mark = U.mark(proj);
-    U.duringEdit(() => { item("t1").points[2] = [10.2, 5.4]; B.settle(d, proj); });
-    U.record(proj, {doc: d, items: [item("t1")]}); U.checkpoint(history, future, mark);
+    let followed;
+    U.duringEdit(() => { item("t1").points[2] = [10.2, 5.4]; ({followed} = B.settle(d, proj)); });
+    U.record(proj, {doc: d, items: [item("t1"), ...followed]}); U.checkpoint(history, future, mark);
     const rebuiltPoints = A.clone(at("t1", "p1").points);
     assert.equal(history.length, 1, "one undo step for the edit and the rebuild");
     assert.deepEqual(rebuiltPoints, fresh(d, "t1", "p1").points, "the rebuilt shape sits at the moved end");

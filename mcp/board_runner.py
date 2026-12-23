@@ -175,7 +175,7 @@ MODULES = ModuleTable({
     "component-match": _app("packages/library/component-match"),
     "eco": _app("packages/eco-netlist/eco", "model", "hierarchy", "component-match"),
     # Design authoring (place_part, add_wire, ...) and ECO v2 (update_pcb).
-    "board-edit": _app("kernel/model/board-edit", "model", "geometry", "pcb-appearance", "stackup"),
+    "board-edit": _app("kernel/model/board-edit", "model", "geometry", "pcb-appearance", "stackup", "pcb-draw"),
     "pcb-edit": _app("packages/pcb-editing/pcb-edit", "model", "pcb-appearance", "wire-edit", "board-edit", optional=True),
     "wire-edit": _app("packages/schematic-authoring/wire-edit", "model", "sch-objects"),
     "auto-wire": _app("packages/schematic-authoring/auto-wire", "model", "sch-objects", optional=True),
