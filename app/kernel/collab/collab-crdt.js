@@ -971,9 +971,9 @@ globalThis.WaffleCollabCRDT = (() => {
     // ---- local edits ---------------------------------------------------------------------
     function stamp(op) { op.ts = {c: ++clock, r: replica}; op.n = ++seqNo; return op; }
     // Operations that turn the current state into `next` (the editor's project after a local edit).
-    // unused: definitions and documents (ids) that next still lists, though not as an edit (see commit).
+    // unused: definitions and documents (id -> canon) that next still lists, though not as an edit (see commit).
     function diff(next, unused) {
-      const ops = [], cur = raw(), listed = list => unused?.size ? list.filter(o => !unused.has(o.id) || o.items?.length) : list;
+      const ops = [], cur = raw(), listed = list => unused?.size ? list.filter(o => !unused.has(o.id) || unused.get(o.id) !== canon(o)) : list;
       if (hidden.size) {
         const keep = list => list.filter(o => !hidden.has(o.id));
         cur.library = keep(cur.library);
@@ -1355,21 +1355,18 @@ globalThis.WaffleCollabCRDT = (() => {
     // verify: the last commit could not confirm that the replica holds the editor's project, so
     // the next one compares the whole project (diff) before relying on a journal range again.
     let verify = false;
-    /** @param {any} next @param {{recordUndo?: boolean, updates?: Array<{doc:string, before:any, after:any, tableEdit?:{id:string, before:any, after:any, beforeJSON:string, afterJSON:string, beforeVersion?:object, afterVersion?:object}}>, structure?: Array<{doc:string, items:any[], added:any[], removed:string[]}>, reconcile?: (ops:any[]) => boolean | Set<string>, full?: boolean, after?: any}} [options] */
+    /** @param {any} next @param {{recordUndo?: boolean, updates?: Array<{doc:string, before:any, after:any, tableEdit?:{id:string, before:any, after:any, beforeJSON:string, afterJSON:string, beforeVersion?:object, afterVersion?:object}}>, structure?: Array<{doc:string, items:any[], added:any[], removed:string[]}>, reconcile?: (ops:any[]) => Set<string>, full?: boolean, after?: {batch:any, project:any}}} [options] */
     function commit(next, {recordUndo = true, updates, structure, reconcile, full = false, after} = {}) {
-      // after: the batch committed just before, with no patch of the project since. What its author's Undo took back and
-      // this batch left without use is still in next: listing it is no edit.
-      const unused = after?.related && new Set(after.related.filter(id => !visible(objs.get(id))));
+      // after: the batch committed just before and the project it was made from, with no patch since. What its author's
+      // Undo took back and that batch left without use is still in next: listing it unchanged is no edit.
+      const left = new Set(after?.batch?.related?.filter(id => !visible(objs.get(id))));
+      const unused = left.size ? new Map([...after.project.library, ...after.project.documents].filter(o => left.has(o.id)).map(o => [o.id, canon(o)])) : null;
       const tableOps = full || structure?.length ? null : diffTableEdit(next, updates), /** @type {ScopedOps} */ scoped = full ? null : tableOps ?? diffUpdates(next, updates, structure);
-      let ops = scoped && !verify ? scoped : diff(next, unused), shape = ops === scoped && scoped.check ? scoped : null;
-      // A precise rollback can reject whole items and their children.
-      // Looking at the live editor again could capture a later, unfinished drag.
-      // A structural rollback can also change membership, order and dependencies.
-      if (ops.length && reconcile) {
-        const rejected = reconcile(ops);
-        if (rejected instanceof Set && ops === scoped) ops = scoped.filter(op => !rejected.has(operationTarget(op)));
-        else if (rejected) { ops = diff(next, unused); shape = null; }
-      }
+      let ops = scoped && !verify ? scoped : diff(next, unused);
+      const shape = ops === scoped && scoped.check ? scoped : null;
+      // The objects a peer holds stay as they are shared, with their children; the caller patches them back into next.
+      const refused = ops.length ? reconcile?.(ops) : null;
+      if (refused?.size) ops = ops.filter(op => !refused.has(operationTarget(op)));
       if (!ops.length) { verify = false; return null; }
       // The editor's lists this commit reshaped and that matched the view before it (see synced).
       const lists = shape && view && stale && !stale.size && viewDocs ? structure.map(e => [e.items, viewDocs.get(e.doc)])

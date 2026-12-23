@@ -1346,18 +1346,14 @@ globalThis.WaffleCollabPresence = (() => {
       const range = journal?.itemEdits?.(project, outside ? outside.cursor : session.editCursor, true);
       const recordUndo = !!outside || session.shared?.diskEpoch === G.WaffleUndoStore?.reconciledVersion?.();
       const locked = recordUndo ? softLocked() : new Map();
-      const reconcile = ops => {
-        const hit = [...session.r.touches({ops})].filter(id => locked.has(id));
-        if (hit.length) {
-          const who = locked.get(hit[0]);
-          const patch = patchHost(S, hit, undefined, S.editProject, true);
-          say(who.name + " is " + (who.act || "editing") + " — your change to that object was undone", "warning");
-          return !patch || patch.scopes ? new Set(hit) : true;
-        }
-        return false;
-      };
-      const b = session.r.commit(project, {updates: range?.updates, structure: range?.structure, recordUndo, reconcile: locked.size ? reconcile : undefined, after: brought});
-      // A lock rollback may already have advanced the journal inside reconcile.
+      let refused = new Set();
+      const reconcile = ops => refused = new Set([...session.r.touches({ops})].filter(id => locked.has(id)));
+      const b = session.r.commit(project, {updates: range?.updates, structure: range?.structure, recordUndo, reconcile: locked.size ? reconcile : undefined, after: outside && {batch: brought, project: outside.project}});
+      if (refused.size) {
+        const who = locked.get([...refused][0]);
+        patchHost(session, refused, undefined, project, true);
+        say(who.name + " is " + (who.act || "editing") + " — your change to that object was undone", "warning");
+      }
       rememberCursor(session);
       const sent = [brought, b].filter(Boolean), related = sent.flatMap(x => x.related || []);
       if (sent.length) { publish(session, sent, related.length ? related : null); syncHistoryButtons(); }
