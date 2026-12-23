@@ -410,7 +410,8 @@ globalThis.WaffleFabPresets = (() => {
     if (pl.noop) return {changed: false, summary: pl.summary, preset: pl.preset.id};
     if (!pl.rules.same) {
       const rules = R();
-      rules.store(doc, project, rules.materializePresetRules(pl.rules.rules, rules.stored(doc, project)));
+      // A preset is the choice of one board (doc.fabPreset): the others keep the rules they share with it.
+      rules.store(doc, project, rules.materializePresetRules(pl.rules.rules, rules.stored(doc, project)), undefined, {alone:true});
     }
     const moved = pl.stack?.ok && !pl.stack.same ? ST().apply(doc, defs, pl.stack.result, touched) : 0;
     doc.fabPreset = pl.record;

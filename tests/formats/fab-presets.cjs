@@ -406,6 +406,40 @@ assert.ok(solverChecks >= 2, "the field solver checked the published points");
   // JLC04161H-7628 50 Ω outer microstrip is about 0.35 mm (14 mil) with JLCPCB's inputs.
   assert.ok(Math.abs(got["jlcpcb-4l"]["jlc-se50 Top"] - .356) < .02);
 }
+// ---- two boards in a project: a preset is one board's choice, for its rules, stack and outputs
+{
+  const A = Waffle, p = A.project("Product"), host = boardOf(p), tail = A.sheet("pcb", "Tail"), defs = defsOf(p), PR = WaffleProjectRules;
+  Object.assign(host, {name: "Host", outline: [[0, 0], [60, 0], [60, 40], [0, 40]]}); tail.outline = [[0, 0], [60, 0], [60, 20], [0, 20]]; p.documents.push(tail);
+  const read = d => JSON.stringify(WaffleRules.stored(d, p).list.map(({id, ...r}) => r)), rule = (d, type) => WaffleRules.stored(d, p).list.filter(r => r.type === type);
+  const fresh = read(tail);
+  FP.apply(p, host, "jlcpcb-2l", {defs});
+  assert.equal(read(tail), fresh, "a preset on the first board leaves the second one's rules");
+  const rigid = read(host), shared = PR.book(p).list.filter(r => !r.boards && !r.exceptBoards).length;
+  FP.apply(p, tail, "jlcpcb-2l-fpc", {defs});
+  assert.equal(read(host), rigid); assert.equal(host.stackup?.main?.flex, undefined);
+  assert.equal(rule(tail, "bendRadius").length, 1); assert.match(rule(tail, "bendRadius")[0].name, /^JLCPCB/); assert.doesNotMatch(rule(host, "bendRadius")[0].name, /^JLCPCB/);
+  assert.ok(shared > 0 && PR.book(p).list.some(r => !r.boards && !r.exceptBoards), "what neither preset covers stays shared");
+  for (const d of [host, tail]) assert.equal(FP.plan(p, d, d.fabPreset.id, {defs}).noop, true, d.name + " is on its preset");
+  // Back to a rigid preset: the flex rules of this board only return to the defaults.
+  const both = JSON.stringify(p), saved = JSON.parse(both); A.validate(saved);
+  const again = saved.documents.find(d => d.name === "Tail"), other = saved.documents.find(d => d.name === "Host");
+  FP.apply(saved, again, "jlcpcb-2l", {defs: defsOf(saved)});
+  assert.equal(JSON.stringify(WaffleRules.stored(other, saved).list.map(({id, ...r}) => r)), rigid); assert.equal(WaffleRules.stored(again, saved).list.filter(r => /FPC/.test(r.comment || "")).length, 0);
+  A.validate(JSON.parse(JSON.stringify(saved)));
+  // A profile is one board's choice too.
+  const flexRules = read(tail), profile = WaffleFabProfiles.list().find(x => !/jlc/i.test(x.id));
+  WaffleFabProfiles.install(host, WaffleFabProfiles.applyProfile(host, profile.id, {project: p}), p);
+  assert.notEqual(read(host), rigid); assert.equal(read(tail), flexRules, "a profile on the rigid board leaves the flex board's rules");
+  // Outputs: only the flex board has flex layers, and one panel does not hold both boards.
+  WaffleRigidFlex.addStiffener(tail, {side: "Bottom", material: "Polyimide", thickness: .2, points: [[50, 0], [60, 0], [60, 20], [50, 20]]}, defs);
+  const layers = d => (WaffleFabOutputs.analyse(p, d.id).flex?.layers || []).map(l => l.key);
+  assert.deepEqual(layers(host), []); assert.ok(layers(tail).includes("Bottom stiffener"));
+  const names = d => J.run(p, {name: "Fab", board: d.id, outputs: [{kind: "gerber"}]}, {date}).files.map(f => f.name).filter(n => /\.(GCT|GCB|GSTB)$/i.test(n)).length;
+  assert.deepEqual([names(host), names(tail)], [0, 3], "an output job for each board");
+  const panel = WafflePanel.create(p, {board: host.id, rows: 1, cols: 2, cells: {"0,1": {board: tail.id}}}); p.documents.push(panel);
+  assert.throws(() => WafflePanel.build(p, panel, {date}), /Tail is a flexible board and Host is rigid.*its own panel/);
+  panel.panel.cells = {}; assert.ok(WafflePanel.build(p, panel, {date}).files.length, "the rigid board alone");
+}
 // ---- the new-project step: File › New / start page templates that start with a preset
 require("../support/async-suite.cjs")(async () => {
   require("../../app/packages/editor-tools/templates.js"); require("../../app/packages/fab-outputs/fab-presets-start.js");

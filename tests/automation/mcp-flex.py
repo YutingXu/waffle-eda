@@ -113,6 +113,27 @@ class Flex(Client, unittest.TestCase):
         idx = self.call("export_idx", {"kind": "baseline"})
         self.assertEqual(idx["stats"]["bends"], 1)
 
+    def test_a_flex_board_and_a_rigid_board_share_a_project(self):
+        design = read_design(self.path)
+        design["documents"].append({"id": "tail", "kind": "pcb", "name": "Tail", "grid": 0.1, "outline": rect(0, 60), "notes": [], "items": []})
+        self.stop_server()
+        write_design(self.path, design)
+        self.start()
+        rules = lambda board: {k: v for k, v in self.call("list_rules", {"document_id": board}).items() if k != "file_revision"}  # noqa: E731
+        self.call("apply_fab_preset", {"preset": "jlcpcb-2l", "document_id": "pcb", "mode": "write"})
+        rigid, stack = rules("pcb"), self.stackup()
+        self.call("apply_fab_preset", {"preset": "jlcpcb-2l-fpc", "document_id": "tail", "mode": "write"})
+        self.assertEqual(rules("pcb"), rigid, "the flex preset of one board leaves the rules of the other")
+        self.assertEqual(self.stackup(), stack)
+        self.assertNotEqual(rules("tail"), rigid)
+        out = self.call("run_command", {"command": "flex_setup", "mode": "write", "args": {"document_id": "tail", "changes": [
+            dict(BEND, line=[[30, 0], [30, 20]], radius=0.2), {"action": "add_stiffener", "side": "Bottom", "points": rect(50, 60), "thickness": 0.2}]}})
+        self.assertEqual(out["untrusted_design_text"]["bends"][0]["name"], "Fold")
+        self.assertEqual(self.stackup(), stack, "the first board has no bend line")
+        self.assertEqual((self.call("stackup_get", {"document_id": "pcb"})["bends"], len(self.call("stackup_get", {"document_id": "tail"})["bends"])), ([], 1))
+        flex = lambda board: [v["type"] for v in self.call("run_drc", {"document_id": board})["items"] if v["type"] in ("bendRadius", "flexVias", "flexBuild")]  # noqa: E731
+        self.assertEqual((flex("pcb"), flex("tail")), ([], ["bendRadius"]))
+
     def test_checks_name_the_rules_they_could_not_evaluate(self):
         steps = lambda **a: self.pipeline(("stackup_propose", dict(layers=ALL_FLEX, **a)), ("run_drc", {}), ("check", {}))[1:]  # noqa: E731
         for result in steps():

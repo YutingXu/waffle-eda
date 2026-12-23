@@ -757,6 +757,8 @@ globalThis.WafflePanel = (() => {
     for (const b of [...new Set(G.instances.map(i => i.board))]) {
       const m = modelOf(b);
       if (m.flex?.split) problems.push({code: "rigid-flex", message: b.name + " is rigid-flex: its layer stack differs from region to region, which a panel does not carry. Panelize boards with one layer stack only, or let the fab panelize."});
+      const flex = d => !!WaffleStackup.get(d, m.defs).main?.flex;
+      if (flex(b) !== flex(G.instances[0].board)) problems.push({code: "flex-mismatch", message: (flex(b) ? b.name + " is a flexible board and " + G.instances[0].board.name + " is rigid" : b.name + " is rigid and " + G.instances[0].board.name + " is a flexible board") + ": they are made from different materials. Give each its own panel."});
       if (m.stack.join("|") !== base.stack.join("|")) problems.push({code: "stack-mismatch", message: b.name + " (" + m.stack.length + " copper layers) cannot share a panel with " + G.instances[0].board.name + " (" + base.stack.length + "): every board in a panel needs the same copper stack."});
     }
     return {modelOf, problems};

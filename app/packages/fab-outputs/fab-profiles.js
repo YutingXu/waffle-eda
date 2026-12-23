@@ -302,7 +302,7 @@ globalThis.WaffleFabProfiles = (() => {
     project ??= globalThis.WaffleSignals?.projectOf(board);
     WaffleFabPresets.checkPlan(project, board, result);
     const rules = R();
-    rules.store(board, project, rules.materializePresetRules(result.rules, rules.stored(board, project)));
+    rules.store(board, project, rules.materializePresetRules(result.rules, rules.stored(board, project)), undefined, {alone:true}); // as fab-presets.js commit
     const VS = globalThis.WaffleViaStack;
     if (VS && result.templates.length) {
       const lib = VS.library(board, true);

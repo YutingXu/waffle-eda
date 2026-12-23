@@ -283,10 +283,8 @@ globalThis.WaffleComponentClasses = (() => {
           const patch = updated.get(book.list[index]);
           if (!patch) return [row];
           const changed = {...row,...patch};
-          const shared = project.documents.some(d => d.kind === "pcb" && d.id !== doc.id && P.appliesToBoard(row,d.id));
-          if (!shared) return [changed];
-          const others = row.boards ? {...row,boards:row.boards.filter(id => id !== doc.id)} :
-            {...row,exceptBoards:[...(row.exceptBoards || []),doc.id]};
+          const others = P.withoutBoard(project,row,doc.id);
+          if (!others) return [changed];
           const local = {...changed,id:A().id(),boards:[doc.id]};
           delete local.exceptBoards;
           return [others,local];

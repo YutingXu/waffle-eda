@@ -975,8 +975,18 @@ void main(){
     // ---- rigid-flex fold (flex-fold.js): bend lines fold in their fold order; t 0 flat, 1 folded.
     const foldBtn = button("Fold", "Fold the flex bends in fold order", () => command("view3d-fold"));
     foldBtn.hidden = true; foldBtn.setAttribute("aria-pressed", "false"); bar.insertBefore(foldBtn, optBtn);
-    const fold = {t: 0, anim: null, notes: []};
+    // The pane's board can change: each board keeps its own fold, and one without bend lines is flat.
+    const fold = {t: 0, anim: null, notes: [], board: null}, folds = new Map();
     let foldSrc = null;
+    const foldLabel = to => { foldBtn.setAttribute("aria-pressed", String(to > 0)); foldBtn.textContent = to > 0 ? "Unfold" : "Fold"; };
+    function foldBoard(d, has) {
+      if (fold.board !== d.id) {
+        folds.set(fold.board, fold.anim ? fold.anim.to : fold.t);
+        fold.board = d.id; fold.anim = null; fold.t = folds.get(d.id) || 0;
+      }
+      if (!has) { fold.anim = null; fold.t = 0; }
+      foldBtn.hidden = !has; foldLabel(fold.anim ? fold.anim.to : fold.t);
+    }
     // ---- collisions (collision-3d.js) and the folded STEP preview
     const collBtn = button("Collisions", "Show colliding component bodies (Component Clearance rule)", () => command("view3d-collisions"));
     collBtn.setAttribute("aria-pressed", "false"); bar.insertBefore(collBtn, optBtn);
@@ -1097,7 +1107,7 @@ void main(){
       const all = [...c.meshed.parts, ...(layers || [])], F = globalThis.WaffleFlexFold, ref3d = globalThis.WaffleMCADStep?.sceneParts?.(d) || []; // the MCAD enclosure (mcad-step.js) never folds
       let has = false;
       try { has = !!F?.hasBends(d); } catch { has = false; }
-      foldBtn.hidden = !has;
+      foldBoard(d, has);
       if (!has || !(fold.t > 0)) return all.concat(ref3d);
       try { return F.fold(all, {doc: d, project, thickness: c.model.board.thickness, t: fold.t}).concat(ref3d); }
       catch (e) { hud.textContent = "Fold failed: " + e.message; return all.concat(ref3d); }
@@ -1112,7 +1122,7 @@ void main(){
     function setFold(t, animate) {
       const to = Math.max(0, Math.min(1, +t || 0));
       if (to > 0 && editCtrl?.mode?.()) editCtrl.setMode(null);
-      foldBtn.setAttribute("aria-pressed", String(to > 0)); foldBtn.textContent = to > 0 ? "Unfold" : "Fold";
+      foldLabel(to);
       if (!animate || reducedMotion() || !globalThis.requestAnimationFrame) { fold.anim = null; fold.t = to; refold(); return fold.t; }
       const groups = (() => { try { return globalThis.WaffleFlexFold.plan(foldSrc.d, null, {thickness: foldSrc.c.model.board.thickness}).groups; } catch { return 1; } })();
       fold.anim = {from: fold.t, to, start: now(), ms: 900 * Math.max(1, groups) * Math.abs(to - fold.t)};

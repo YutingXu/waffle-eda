@@ -20,7 +20,7 @@
 //                                            (memoised until the board's rule inputs change)
 //   WaffleProjectRules.erc(project, book?)  the ERC settings the unscoped ERC rules give (WaffleERC.stored shape)
 //   WaffleProjectRules.edit(project, fn)    fn(book) on a copy, validated, stored (the caller's edit step)
-//   WaffleProjectRules.store(project, board, set, extras?)  a board's rules become `set` (setBoard + edit)
+//   WaffleProjectRules.store(project, board, set, extras?, {alone}?)  a board's rules become `set` (setBoard + edit)
 //   WaffleProjectRules.absorb(project, docs) imported boards' rules (doc.rules) and net scope hints join the book
 //   WaffleProjectRules.types / ercType(id)  rule type metadata: domains, where, defaultSeverity
 // Lazy (loaded with WaffleRules).
@@ -403,10 +403,30 @@ globalThis.WaffleProjectRules = (() => {
     if (Object.keys(current).length) b.calculationTolerances = current;
     else delete b.calculationTolerances;
   }
+  // Rule `r` as the project's other boards keep it when board `id` gets its own, or null when no other board reads it.
+  function withoutBoard(project, r, id) {
+    if (!boardsOf(project).some(d => d.id !== id && appliesToBoard(r, d.id))) return null;
+    return r.boards ? {...r, boards:r.boards.filter(x => x !== id)} : {...r, exceptBoards:[...(r.exceptBoards || []), id]};
+  }
+  // Board `board` reads `set`, and the other boards keep what they read: a shared rule the set changes or
+  // leaves out stays theirs, and what the set has instead is this board's. What it leaves alone stays shared.
+  function setBoardAlone(b, project, board, set) {
+    const multi = boardsOf(project).length > 1, mine = layoutRule(board);
+    const now = new Map(forBoard(project, board, b).list.map(r => [r.id, JSON.stringify(r)])), next = new Map(R().migrate(set).list.map(r => [r.id, JSON.stringify(r)]));
+    const here = new Map(multi ? [...next].filter(([id, r]) => now.get(id) !== r).map(([id]) => [id, {boards:[board.id]}]) : []);
+    b.list = b.list.flatMap(r => {
+      const theirs = mine(r) && now.get(r.id) !== next.get(r.id) && withoutBoard(project, r, board.id);
+      if (!theirs) return [r];
+      const {exceptBoards, ...own} = clone(r);
+      return next.has(r.id) ? [theirs, {...own, boards:[board.id]}] : [theirs];
+    });
+    return setBoard(b, project, board, set, here);
+  }
   // A board's rules become `set`, as one edit. Class and pair keys the set carries go to the signal model.
-  function store(project, board, set, extras) {
+  // alone: rules it shares with other boards change for this board only.
+  function store(project, board, set, extras, {alone = false} = {}) {
     if (board != null && (!project || G.Waffle.findDocument(project, board, "pcb") !== board)) fail("Choose a board layout in this project.");
-    edit(project, b => setBoard(b, project, board, set, extras));
+    edit(project, b => alone && board ? setBoardAlone(b, project, board, set) : setBoard(b, project, board, set, extras));
     classes(project, board, set);
   }
   function classes(project, board, set) {
@@ -456,7 +476,7 @@ globalThis.WaffleProjectRules = (() => {
     return boards.length;
   }
 
-  return Object.freeze({VERSION, SEVERITIES, WHERE, CLASS_KEYS, CALCULATION, types, ercType, isErc, appliesToBoard, layoutRule, validate, setAside, strip, book, forBoard, erc, ercFallbacks, sourceDocument, originRecords, edit, setBoard, setErc, setNetScope, setCalculationOptions, store, absorb,
+  return Object.freeze({VERSION, SEVERITIES, WHERE, CLASS_KEYS, CALCULATION, types, ercType, isErc, appliesToBoard, withoutBoard, layoutRule, validate, setAside, strip, book, forBoard, erc, ercFallbacks, sourceDocument, originRecords, edit, setBoard, setErc, setNetScope, setCalculationOptions, store, absorb,
     LEVEL_SEVERITY, SEVERITY_LEVEL});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleProjectRules;
