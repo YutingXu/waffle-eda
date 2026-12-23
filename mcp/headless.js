@@ -160,13 +160,13 @@
 })();
 
 globalThis.WaffleHeadless = (() => {
-  const S = {base: null, digest: null, work: null, version: 0, cache: new Map(), baseCache: new Map(), fab: null};
+  const S = {base: null, digest: null, work: null, version: 0, cache: new Map(), baseCache: new Map(), views: new WeakMap(), fab: null};
   // The change journal the kernel's caches read (gate views, candidate pins, land bounds), as the design and
   // live-pour workers install theirs: the project commands read, and the session version as the library
   // version, which every edit moves through touched(). An editor journal loaded first is left in place.
   // It keeps no undo history, so touch() (a change to note in the next checkpoint, such as the copper an
   // imported board adopts when DRC first reads it) has no checkpoint to note it in.
-  if (!globalThis.WaffleUndoStore) globalThis.WaffleUndoStore = Object.freeze({root: () => S.work || S.base, libraryVersion: () => S.version, unrecorded: () => false, touch: () => {}});
+  if (!globalThis.WaffleUndoStore) globalThis.WaffleUndoStore = Object.freeze({root: () => S.base && project(), libraryVersion: () => S.version, unrecorded: () => false, touch: () => {}});
   const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const fail = m => { throw Error(m); };
   const round = (v, d = 4) => typeof v === "number" && Number.isFinite(v) ? Math.round(v * 10 ** d) / 10 ** d : v;
@@ -174,7 +174,28 @@ globalThis.WaffleHeadless = (() => {
   const natural = typeof Intl !== "undefined" ? new Intl.Collator("en", {numeric: true}).compare : (a, b) => a < b ? -1 : a > b ? 1 : 0;
   const need = (name, file) => globalThis[name] || fail(name + " is not available in this build (" + file + ").");
 
-  const project = () => S.work || S.base || fail("Load the saved project first.");
+  // design: the open design, as a save or a proposal takes it. project: what an operation reads, which is the design
+  // itself once the operation edits it (mutable).
+  const design = () => S.work || S.base || fail("Load the saved project first.");
+  const project = () => edit.inPlace ? design() : reading(design());
+  const scratch = () => JSON.parse(JSON.stringify(design()));
+  // The first read of an imported board finishes its copper (WafflePolygonPour.adopt): it links the fill the source file
+  // stored, or pours an Eagle board, whose file stores none. Reads do that on a copy of the board, kept until the design
+  // changes, so a read never changes what is saved, proposed or released.
+  function reading(p) {
+    const imported = d => d.pcbDrawing?.sourceFill || d.pcbDrawing?.pourSignatureVersion === 3;
+    let view = S.views.get(p);
+    if (view || !p.documents.some(imported)) return view || p;
+    view = {...p};
+    view.documents = p.documents.map(d => {
+      if (!imported(d)) return d;
+      const copy = JSON.parse(JSON.stringify(d));
+      globalThis.WaffleSignals?.bindOwner(copy, view);
+      return copy;
+    });
+    S.views.set(p, view);
+    return view;
+  }
   const defsOf = p => new Map(p.library.map(d => [d.id, d]));
   // Retry a miss without the kind so we can explain a wrong-kind selection.
   function documentFor(p, id, kind, arg = "document_id") {
@@ -191,21 +212,24 @@ globalThis.WaffleHeadless = (() => {
   const KIND_NAMES = {pcb: "PCB layout", schematic: "schematic sheet", panel: "panel", drawing: "drawing"};
   const board = (p, id, arg) => documentFor(p, id, "pcb", arg);
   const boardId = (p, a) => a.board == null ? undefined : board(p, a.board, "board").id;
-  // The operation in progress, for its check of locked objects (dispatch): the working copy it began with, whether it
-  // asked to edit that in place and, when that holds locked objects, its text then.
-  let edit = {start: null, inPlace: false, text: null};
+  // The operation in progress: the working copy the last one left, and whether this one edits the design. An edit that
+  // finishes in a promise can land between two operations; it belongs to the one that comes for its result.
+  let edit = {start: null, inPlace: false}, left = {work: null, version: 0};
   function mutable() {
     if (!S.base) fail("Load the saved project first.");
-    if (S.work && S.work === edit.start && !edit.inPlace && S.work.documents.some(d => d.items.some(Waffle.locks.is))) edit.text = JSON.stringify(S.work);
+    // dispatch judges an edit of locked objects or of a released design against what it began with: that stays as it was.
+    if (!S.work || S.work === edit.start && !edit.inPlace &&
+        (WaffleRevisionRecord.locked(S.work) || S.work.documents.some(d => d.items.some(Waffle.locks.is)))) {
+      S.work = scratch(); globalThis.WaffleSignals?.attach?.(S.work);
+    }
     edit.inPlace = true;
-    if (!S.work) { S.work = JSON.parse(JSON.stringify(S.base)); globalThis.WaffleSignals?.attach?.(S.work); }
     return S.work;
   }
-  function touched() { S.version++; S.cache.clear(); S.fab = null; S.checkedButter = null; }
+  function touched() { S.version++; S.cache.clear(); S.views.delete(S.work); S.fab = null; S.checkedButter = null; }
   // An operation that moved objects of a board: what hangs off them follows, as after an edit in the editor.
   function settled(p, doc) { WaffleBoardEdit.settle(doc, p, defsOf(p)); touched(); }
   function cached(key, make, p = project()) {
-    const cache = p === S.base ? S.baseCache : S.cache;
+    const cache = p === S.base || p === S.views.get(S.base) ? S.baseCache : S.cache;
     if (!cache.has(key)) {
       const result = make();
       if (S.baseCache.size + S.cache.size >= 16) {
@@ -237,11 +261,11 @@ globalThis.WaffleHeadless = (() => {
     const p = Waffle.validate(parsed);
     S.base = p; S.digest = a.digest; S.work = null; S.baseCache.clear(); touched();
     const calculationDocuments=calculationSheets(p);
-    return {name: p.name, working_revision: revisionOf(p), documents: p.documents.map(d => ({id: d.id, kind: d.kind, name: d.name, items: d.items.length})),
+    return {name: p.name, documents: p.documents.map(d => ({id: d.id, kind: d.kind, name: d.name, items: d.items.length})),
       hasCalculations:!!calculationDocuments.length,calculationDocuments};
   }
-  // The lock is WaffleRevisionRecord's decision: automation.py revision_gate reads it here.
-  const revisionOf = p => p.revision ? {letter:p.revision.letter, status:p.revision.status, locked:WaffleRevisionRecord.locked(p)} : null;
+  // The refusal of an edit to a released design. automation.py raises it, whichever operation returns it.
+  const readOnly = p => ({read_only_revision: WaffleRevisionRecord.message(p) + " Use run_command new_revision."});
   function info() {
     const has = n => !!globalThis[n];
     return {loaded: !!S.base, digest: S.digest, working: !!S.work,
@@ -328,7 +352,7 @@ globalThis.WaffleHeadless = (() => {
     if (!S.base.documents.some(d => d.id === doc.id)) return {comparison: "The saved project has no board " + doc.id + " to compare with."};
     let base;
     try {
-      base = drcFindings({...a, document_id: doc.id}, S.base);
+      base = drcFindings({...a, document_id: doc.id}, reading(S.base));
     } catch (error) {
       return {comparison: "The saved project could not be checked with these arguments: " + error.message};
     }
@@ -386,7 +410,7 @@ globalThis.WaffleHeadless = (() => {
     return {document_id: doc.id, passed: !diagnostics.length && !open.length, rules_source: a.rule_set ? "rule_set" : ruleSource(doc, p), rule_set: a.rule_set ? WaffleRuleSets.get(p, a.rule_set).name : globalThis.WaffleRuleSets?.label(p, doc) || null, units: "mm", total: open.length, waived: waived.size, matching: rows.length,
       rules_checked: out.rules.length, rules, by_check: byCheck, notes: out.notes, stats: {objects: out.stats.objects, ms: out.stats.ms}, items: listed, next_offset,
       ...(diagnostics.length ? {complete:false, diagnostics:diagnostics.slice(0, a.limit ?? 50)} : {}),
-      ...(p === S.work ? drcChange(a, doc, open) : {})};
+      ...(S.work ? drcChange(a, doc, open) : {})};
   }
   // DRC waivers saved with a board: rule, objects, note, and whether they still hold (an object changed: cleared at the next edit).
   function drcWaivers(a) {
@@ -556,7 +580,7 @@ globalThis.WaffleHeadless = (() => {
     return o;
   }
   function panelize(a) {
-    const PN = need("WafflePanel", "packages/panelize/panel.js"), apply = a.mode === "proposal" || a.mode === "write", p = apply ? mutable() : JSON.parse(JSON.stringify(project()));
+    const PN = need("WafflePanel", "packages/panelize/panel.js"), apply = a.mode === "proposal" || a.mode === "write", p = apply ? mutable() : scratch();
     const opts = panelOptions(a), date = dateOf(a.date);
     if (a.cuts) { const cur = a.panel_id != null ? PN.normalize(PN.panelOf(p, a.panel_id).panel) : PN.DEFAULTS; PN.validate({board: "", rows: opts.rows ?? cur.rows, cols: opts.cols ?? cur.cols, cuts: a.cuts}); }
     let doc;
@@ -628,7 +652,7 @@ globalThis.WaffleHeadless = (() => {
     const B = need("WaffleBOM", "packages/bom/bom.js"), base = project();
     const settings = B.viewSettings(base, {view: a.view, variant: a.variant});
     const p = variantOf(base, settings);
-    const collected = B.collect(p, {source: a.source ?? settings.source, board: boardId(p, a), forBoard: a.board != null});
+    const collected = B.collect(p, {source: a.source ?? settings.source, board: boardId(p, a)});
     if (a.columns) settings.columns = a.columns;
     if (a.group_by) settings.groupBy = a.group_by;
     if (a.sort) settings.sort = {key: a.sort.key, dir: a.sort.descending ? -1 : 1};
@@ -724,7 +748,7 @@ globalThis.WaffleHeadless = (() => {
     return {...out, ...(source ? {source} : {}), suggestions: suggestions.slice(0, 12)};
   }
   function stackupChange(a) {
-    const ST = need("WaffleStackup", "packages/pcb-stackup/stackup.js"), p = a.plan_only ? JSON.parse(JSON.stringify(project())) : mutable();
+    const ST = need("WaffleStackup", "packages/pcb-stackup/stackup.js"), p = a.plan_only ? scratch() : mutable();
     const doc = board(p, a.document_id), defs = defsOf(p), old = ST.copperLayers(doc, defs);
     let layers;
     if (a.preset != null) {
@@ -833,7 +857,7 @@ globalThis.WaffleHeadless = (() => {
   function replicateLayout(a) {
     const M = need("WaffleMultichannel", "packages/schematic-authoring/multichannel.js"); need("WaffleRooms", "packages/pcb-editing/rooms.js");
     if (a.routing !== false) need("WaffleConnectivity", "packages/connectivity/connectivity.js");
-    const apply = a.mode === "proposal" || a.mode === "write", p = apply ? mutable() : JSON.parse(JSON.stringify(project()));
+    const apply = a.mode === "proposal" || a.mode === "write", p = apply ? mutable() : scratch();
     const doc = board(p, a.document_id), defs = defsOf(p);
     let sync = null;
     if (a.sync) {
@@ -903,7 +927,7 @@ globalThis.WaffleHeadless = (() => {
     const LT = need("WaffleLayoutTransplant", "packages/pcb-placement/layout-transplant.js");
     const apply = a.mode === "proposal" || a.mode === "write";
     // Work on an isolated deep clone so any mid-transplant error leaves S.work intact, and so DRC runs uncached.
-    const working = JSON.parse(JSON.stringify(apply ? mutable() : project()));
+    const working = JSON.parse(JSON.stringify(apply ? mutable() : design()));
     let block;
     if (a.saved_block != null) {
       const found = WaffleBlocks.find(working, String(a.saved_block));
@@ -1284,7 +1308,7 @@ globalThis.WaffleHeadless = (() => {
       pages: r.pages.map(x => ({document_id: x.doc, sheet_id: x.sheet, width_mm: round(x.w * 25.4 / 72, 1), height_mm: round(x.h * 25.4 / 72, 1), tile: x.tile ? x.tile.index + 1 : null, ...P.counts(x.list)}))}, body];
   }
   function drawingEdit(a) {
-    const DR = need("WaffleDrawing", "packages/drawings/drawing.js"), apply = a.mode === "proposal" || a.mode === "write", p = apply ? mutable() : JSON.parse(JSON.stringify(project()));
+    const DR = need("WaffleDrawing", "packages/drawings/drawing.js"), apply = a.mode === "proposal" || a.mode === "write", p = apply ? mutable() : scratch();
     let doc, created = false;
     if (a.create) {
       const c = a.create;
@@ -1321,14 +1345,15 @@ globalThis.WaffleHeadless = (() => {
   // What a plan reports: the number of changes a validated copy holds against the saved project.
   function planned(copy) {
     Waffle.validate(copy);
-    const built = WaffleProposal.build(S.base, copy, {allowV1: false});
-    return built.ops ? unsaved(built.proposal.ops) || {changes: built.ops} : {changes: 0};
+    if (WaffleProposal.editsRelease(design(), copy)) return readOnly(design());
+    const ops = WaffleProposal.diff(S.base, copy);
+    return unsaved(ops) || {changes: ops.length};
   }
   function author(fn, op, rename = {}) {
     return ({plan, ...a}) => {
       // A plan runs on a throwaway copy and reports the change count (planned).
       const W = need("WaffleSchAuthor", "packages/schematic-authoring/sch-author.js"), args = {};
-      const p = plan ? JSON.parse(JSON.stringify(project())) : mutable();
+      const p = plan ? scratch() : mutable();
       for (const [k, v] of Object.entries(a)) args[rename[k] || AUTHOR_KEYS[k] || k] = v;
       const r = W[fn](p, args), out = UNTRUSTED[op] ? UNTRUSTED[op](r) : r;
       if (!plan) { touched(); return out; }
@@ -1390,7 +1415,7 @@ globalThis.WaffleHeadless = (() => {
     if (!kind) fail("Unknown command " + a.command + ".");
     const wrap = (out, extra) => Array.isArray(out) ? [{result: out[0], kind, ...extra}, out[1]] : {result: out, kind, ...extra};
     if (kind === "read") return wrap(run(project()));
-    const copy = JSON.parse(JSON.stringify(project())), out = run(copy);
+    const copy = scratch(), out = run(copy);
     if (a.plan) {
       const result = planned(copy);
       return result.read_only_revision ? result : wrap(out, result);
@@ -1405,12 +1430,12 @@ globalThis.WaffleHeadless = (() => {
   let butterWorkspace;
   const butterError = error => ({error:String(error?.message || error), code:error?.code || "tool_failed"});
   function butterCommand(a) {
-    const B = need("WaffleButter", "shell/commands-keymap/command-broker.js"), P = WaffleProposal, p = project(), revision = S.version;
+    const B = need("WaffleButter", "shell/commands-keymap/command-broker.js"), P = WaffleProposal, p = a.spec.kind === "edit" ? design() : project(), revision = S.version;
     if (!butterWorkspace || butterWorkspace.id !== p.id) butterWorkspace = {id:p.id, scope:{}};
     const scope = butterWorkspace.scope, enabledFeatures = new Set(a.enabled), enabled = feature => enabledFeatures.has(feature);
     const sourceRevision = S.work ? a.sourceRevision + ":" + revision : a.sourceRevision;
     const signal = {aborted:false}, loads = new Map(), ready = new Set(), media = {};
-    const current = () => !signal.aborted && p === project() && revision === S.version;
+    const current = () => !signal.aborted && revision === S.version;
     const unavailable = () => Object.assign(Error("This command is unavailable to MCP macros."), {code:"unsupported_surface"});
     function printInput(kind, request) {
       if (!current() || media.pending) throw Error("The PDF preparation request is no longer current.");
@@ -1436,10 +1461,12 @@ globalThis.WaffleHeadless = (() => {
     }
     function complete({command, result, mode}, {ops, file, commit, failure}) {
       if (!current()) return {error:"The design revision changed during this Butter command.", code:"stale_source"};
+      if (failure?.code === "read_only" && WaffleRevisionRecord.locked(p)) return readOnly(p); // a field of a released design
       if (a.pipeline && failure) return {error:failure.message, code:failure.code};
       const head = {result, changes:ops?.length ?? 0};
       if (ops?.length) {
         const plan = P.guarded(p, command, ops), prepared = P.prepare(p, plan, Waffle.validate);
+        if (P.editsRelease(p, prepared.project)) return readOnly(p); // dispatch judges what is kept, and a plan keeps nothing
         if (mode !== "plan") {
           S.work = prepared.project; touched();
           if (!a.pipeline && p === S.base)
@@ -1551,7 +1578,7 @@ globalThis.WaffleHeadless = (() => {
       owners: WaffleProposal.memberOwners(built.proposal)}, JSON.stringify(built.proposal, null, 2) + "\n"];
   }
   function saveFolder(a) {
-    if (!S.work) fail("There are no changes to save.");
+    if (!S.work) return [{ops: 0}];
     const folder = need("WaffleMCPFolder", "shell/project-io-staging/folder-project.js").saved();
     if (folder.version !== S.digest) fail("The folder snapshot differs from the current edit base.");
     // The saved manifest's header determines validation of this edit, including script edits.
@@ -1559,23 +1586,29 @@ globalThis.WaffleHeadless = (() => {
     if (mode) S.work.atriumCompat = {...mode};
     else delete S.work.atriumCompat;
     if (!S.checkedButter) Waffle.validate(S.work);
-    const built = WaffleProposal.build(S.base, S.work, {allowV1:false, ops:S.checkedButter?.ops});
-    if (!built.ops) return [{ops: 0}];
+    const ops = S.checkedButter?.ops ?? WaffleProposal.diff(S.base, S.work);
+    if (!ops.length) return [{ops: 0}];
     let plan;
-    try {plan = need("WaffleMCPFolderSave", "folder-save.js").plan(folder, S.base, S.work, a.manifest, built.proposal.ops, S.checkedButter?.itemPositions);}
+    try {plan = need("WaffleMCPFolderSave", "folder-save.js").plan(folder, S.base, S.work, a.manifest, ops, S.checkedButter?.itemPositions);}
     catch (error) {
       if (error.code === "read-only-format") return [{read_only_format:error.message}];
       if (error.code !== "read-only-revision" && error.code !== "read-only") throw error;
       return [{read_only_revision: error.message}];
     }
-    return [{ops: built.ops, summary: built.summary, warnings: editWarnings(built.proposal), incremental:!!S.checkedButter?.incremental}, JSON.stringify(plan)];
+    return [{ops: ops.length, summary: WaffleProposal.summarize(ops), warnings: editWarnings({ops}), incremental:!!S.checkedButter?.incremental}, JSON.stringify(plan)];
   }
-  // A revision's snapshot is the design as a save would leave it (revisions.js): the saved files with this design's
+  // A revision's snapshot is the design as a save would leave it (revision-store.js): the saved files with this design's
   // edits written as folder-save.js plans them, nothing renumbered or rewritten that a save would not touch. Null where
-  // no folder is bound (revisions.js then writes the design as a first save would).
+  // no folder is bound (revision-store.js then writes the design as a first save would).
   const designFiles = p => {
     const folder = globalThis.WaffleMCPFolder?.saved?.(), Save = globalThis.WaffleMCPFolderSave;
     if (!folder?.version || !Save?.designFiles || !S.base || folder.version !== S.digest || !folder.files) return null;
+    if (p === project()) return Save.designFiles(folder, S.base, design());
+    // A command's own copy: its new pins and pads take the IDs their records are saved under, so that a proposal of a
+    // release carries the definitions as its frozen copy holds them.
+    for (const {library} of [p, ...(p.layoutBlocks || [])]) for (const def of library)
+      for (const terminal of [...(def.symbol?.pins || []), ...(def.footprint?.pads || [])])
+        if (!terminal.nativeId || (terminal.nativeIdOwner ?? def.id) !== def.id) Object.assign(terminal, {nativeId: Waffle.id(), nativeIdOwner: def.id});
     return Save.designFiles(folder, S.base, p);
   };
   // The frozen revisions' chunks the folder reader read on demand (folder-project.js revision_pack) join the session's
@@ -1590,7 +1623,7 @@ globalThis.WaffleHeadless = (() => {
       p.revisionStore = {...read, ...p.revisionStore};
       R.checkSnapshots(p, p.revisionStore, {packsOf:folder.manifest.revisionPacksOf,failed:folder.failedPacks,missingAssets:folder.missingAssets});
     }
-    S.baseCache.clear(); touched();
+    S.baseCache.clear(); S.views = new WeakMap(); touched();
     return {chunks: Object.keys(S.base.revisionStore).length};
   }
   function commit(a) {
@@ -1612,7 +1645,7 @@ globalThis.WaffleHeadless = (() => {
   function reset() { if (S.work) { S.work = null; touched(); } S.fab = null; return {}; }
   function release() { S.base = S.work = S.digest = null; S.baseCache.clear(); touched(); return {}; }
   function exportProject(a) {
-    const p = project(), head = {digest: S.digest, working: !!S.work};
+    const p = design(), head = {digest: S.digest, working: !!S.work};
     if (a.documentId != null) head.documentId = documentFor(p, a.documentId, a.kind).id;
     return [head, JSON.stringify(p)];
   }
@@ -1623,21 +1656,19 @@ globalThis.WaffleHeadless = (() => {
     return {};
   }
   function applyProposal(a, body) {
-    const proposal = JSON.parse(body), P = WaffleProposal, p = project();
+    const proposal = JSON.parse(body), P = WaffleProposal, p = design();
     if (proposal.source_sha256 !== S.digest) fail("The saved project changed since this proposal was drafted. Generate a fresh proposal.");
     const refused = proposal.version !== 1 && Array.isArray(proposal.ops) ? unsaved(proposal.ops) : null;
     if (refused) return refused;
     if (a.write) {
       // A reviewed proposal (automation.py writes only the proposal_sha256 a review returned), applied as AI review and
-      // Git merge apply one (object locks declared "checked"): a release it holds may lock the design, an edit to a released
-      // design is refused.
-      const copy = JSON.parse(JSON.stringify(p)), defs = defsOf(copy);
+      // Git merge apply one (object locks declared "checked"): it may release the design or leave a released one, an edit to
+      // a released design is refused.
+      const copy = scratch(), defs = defsOf(copy);
       try {
         P.applyReviewed(copy, proposal, {validate:Waffle.validate, trial:false, edit:fn => fn(), transform:(d, poses) => need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js").placeAll(d, copy, poses, defs)});
       } catch (e) {
-        // The design is read-only: nothing is kept, and automation.py's revision gate (finish) answers as for every
-        // MCP write, read_only_revision.
-        if (WaffleRevisionRecord.refused(e)) return {};
+        if (WaffleRevisionRecord.refused(e)) return readOnly(p);
         throw e;
       }
       S.work = copy; touched(); return {};
@@ -1795,7 +1826,7 @@ globalThis.WaffleHeadless = (() => {
         view: SW.view(p, doc, item, ctxFor(p, doc)),
       };
     }
-    const work = JSON.parse(JSON.stringify(project()));
+    const work = scratch();
     if (action === "add") {
       if (!a.type) fail("Give widget type.");
       if (typeof a.x !== "number" || !Number.isFinite(a.x) || typeof a.y !== "number" || !Number.isFinite(a.y))
@@ -2258,28 +2289,34 @@ globalThis.WaffleHeadless = (() => {
     const {error}=numericJob;numericJob=null;
     return error ? {error} : {};
   };
-  // Runs one operation, and puts the working copy back as it was when the operation changed a locked object (Waffle.locks).
+  // Runs one operation and judges what it did to the design, whatever its name: when it changed a locked object
+  // (Waffle.locks) or a released design (WaffleProposal.editsRelease), the working copy is put back and the edit refused.
+  // What an edit declares automatic is forgotten after it is judged: one that lands between two operations declares it there.
+  // (A numeric settlement that needs several calls is judged at its last.)
   function dispatch(fn, args, body, companion) {
     const L = globalThis.Waffle?.locks;
-    edit = {start: S.work, inPlace: false, text: null};
-    L?.begin();
+    edit = {start: S.work && left.work, inPlace: false};
     if (args.include_locked) L.automatic("asked");
-    const out = fn(args, body, companion);
-    if (!S.work || S.work === edit.start && !edit.inPlace) return out;
-    const was = edit.text ? JSON.parse(edit.text) : edit.start || S.base;
-    const locked = L.refused(L.changes(L.held(was), S.work));
-    if (locked.length) { S.work = edit.text ? was : edit.start; touched(); fail(L.headlessMessage(locked)); }
-    return out;
+    try {
+      const out = fn(args, body, companion);
+      if (!S.work || S.work === edit.start) return out; // unchanged, or edited in place with nothing locked (mutable)
+      const was = edit.start || S.base, locked = L.refused(L.changes(L.held(was), S.work));
+      if (!locked.length && !WaffleProposal.editsRelease(was, S.work)) return out;
+      S.work = edit.start; touched();
+      return locked.length ? fail(L.headlessMessage(locked)) : readOnly(was);
+    } finally { if (!numericJob) L?.begin(); }
   }
-  return function WaffleHeadless(headerText, body, companion) {
+  function WaffleHeadless(headerText, body, companion) {
     const h = JSON.parse(headerText), fn = OPS[h.op] || fail("Unknown headless operation " + h.op + ".");
-    const before=S.version, out = dispatch(fn, h.args || {}, body, companion);
+    const before=left.version, out = dispatch(fn, h.args || {}, body, companion);
+    left = {work: S.work, version: S.version};
     const [head, raw] = Array.isArray(out) ? out : [out];
     const entries=S.work?.numericExpressions;
     if(h.op!=="numeric_settlement" && before!==S.version && Array.isArray(entries) && entries.length)
       head.updateNumericFields=entries.some(entry=>entry?.target?.path?.[0]==="cells") ? ["numeric-fields","table-data"] : ["numeric-fields"];
     return raw == null ? JSON.stringify(head) : JSON.stringify(head) + "\n" + raw;
-  };
+  }
+  return Object.assign(WaffleHeadless, {readOnly});
 })();
 
 // The stdio host serializes tools. Its control calls never carry command or design data.
@@ -2318,13 +2355,14 @@ globalThis.WaffleHeadlessDiagnostics = (() => {
 // `project`, `Waffle`, `api` and `console` in scope, editing `project` in place.
 (() => {
   const lineOf = l => typeof l === "string" ? l : (l.level === "info" || l.level === "log" ? "" : l.level + ": ") + l.text;
-  function finish(v, omitUnchanged) {
+  function finish(v) {
     const error = v.ok === false || v.error ? String(v.error?.message || v.error || "The script failed.") : null;
     const head = {log: (v.log || []).map(lineOf), error, result: v.result ?? null};
     if (v.transactions != null) head.transactions = v.transactions;
     if (v.error?.line) head.line = v.error.line;
+    if (v.readOnly) Object.assign(head, WaffleHeadless.readOnly(v.project));
     // Only the SDK host counts committed transactions. The direct-model fallback always sends its model.
-    if (omitUnchanged && v.ok === true && !error && v.project && v.transactions === 0) head.unchanged = true;
+    if (v.ok === true && !error && v.project && v.transactions === 0) head.unchanged = true;
     return error || !v.project || head.unchanged ? JSON.stringify(head) :
       JSON.stringify(head) + "\n" + (typeof v.project === "string" ? v.project : JSON.stringify(v.project));
   }
@@ -2334,13 +2372,12 @@ globalThis.WaffleHeadlessDiagnostics = (() => {
     const raw = project(id);
     if (typeof raw === "string") return raw;
     if (raw?.pending != null) return JSON.stringify({pending: Number(raw.pending)});
-    return raw == null ? JSON.stringify({log: [], error: "Unknown script job.", result: null}) : finish(raw, false);
+    return raw == null ? JSON.stringify({log: [], error: "Unknown script job.", result: null}) : finish(raw);
   };
   globalThis.WaffleHeadlessScript = function(headerText, projectText) {
     const h = JSON.parse(headerText), S = globalThis.WaffleScripting;
     if (typeof S?.runHeadless === "function" && typeof S.headlessStart === "function" && typeof S.headlessProject === "function") {
-      const omitUnchanged = h.omitUnchanged === true;
-      const id = S.headlessStart(JSON.stringify({code: h.code, timeoutMs: h.timeoutMs, args: h.args ?? null}), projectText, value => finish(value, omitUnchanged));
+      const id = S.headlessStart(JSON.stringify({code: h.code, timeoutMs: h.timeoutMs, args: h.args ?? null}), projectText, finish);
       return globalThis.WaffleHeadlessScriptTake(id);
     }
     const plainObj = x => x !== null && typeof x === "object" && !Array.isArray(x) &&
@@ -2479,7 +2516,7 @@ if (typeof module !== "undefined" && typeof require === "function" && require.ma
             }
             const fn = globalThis[request.entry || "WaffleBoardReport"];
             const text = fn(...frame.args);
-            pending = request.entry==="WaffleHeadless" && /^\{"pending(?:Calculation|Butter)":/.test(text);
+            pending = request.entry==="WaffleHeadless" && /^\{"pending[A-Z]/.test(text);
             line = request.entry === "WaffleBoardReport" || !request.entry ? '{"result":' + text + "}" : JSON.stringify({text});
           } catch (error) { line = JSON.stringify({error: error.message || String(error)}); }
           if (frame.large) { frame.args.length = 0; global.gc?.(); }

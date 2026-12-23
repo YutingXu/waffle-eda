@@ -521,7 +521,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(H.doc().items[0].text,"Opened by Explorer");
     assert.deepEqual(readGroups.slice(beforeNavigation).map(group => group.paths),[[large.manifest,target.path]],"one navigation read pins the manifest alongside the selected sheet");
     for (const [name,ref,error] of [
-      ["Duplicate",{...dormant[1],name:"dOrmanT 0",path:"dormant/dOrmanT 0.wsch"},/Duplicate manifest member path/],
+      ["Duplicate",{...dormant[1],name:"dOrmanT 0",path:"dormant/dOrmanT 0.wsch"},/is taken by another document/],
       ["Private",{...target,path:".WAFFLE/private/"+target.name+".wsch"},/Private paths/],
       ["Traversal",{...target,path:"../"+target.path},/Invalid portable project path component/],
       ["Wrong name",{...target,path:"Dormant/Other.wsch"},/Invalid manifest member path/]

@@ -486,10 +486,10 @@ globalThis.WaffleERCUI = (() => {
         if (before !== after) save(project, work);
         if (calcChanged) P.edit(project, b => P.setCalculationOptions(b, calcRules, authored, calcDefaults, baseDefaults));
       };
-      // The options are rules of the project book: storing them writes what a rule edit writes.
+      // The options are rules of the project book.
       if (before !== after || calcChanged) {
         if (ctx.edit) {
-          if (ctx.edit(run, undefined, P.touched(project)) === false) return;
+          if (ctx.edit(run, undefined, [{fields: ["rules"]}]) === false) return;
         } else run();
       }
       d.close();

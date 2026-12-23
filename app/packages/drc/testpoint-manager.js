@@ -396,14 +396,12 @@ globalThis.WaffleTestpointManager = (() => {
       if (!rows.length) { const empty = el("tr"), td = el("td", "No matching nets.", "ui-empty"); td.colSpan = 6; empty.append(td); tbody.append(empty); }
     }
 
-    // The same project shown again (a workspace window's refresh) keeps the manager on its board; another project, or
-    // an edit that removes the board, closes it.
-    const offs = [host?.on?.("change", () => { if (!d?.isConnected) return; if (project().documents.some(x => x.id === boardId)) paint(); else d.close(); }),
-      host?.on?.("replace", detail => { if (d?.isConnected && !detail?.sameProject) d.close(); })];
+    // An edit that removes the board closes the manager.
+    const off = host?.on?.("change", () => { if (!d?.isConnected) return; if (project().documents.some(x => x.id === boardId)) paint(); else d.close(); });
     d = G.WaffleShell.dialog({title: "Testpoint manager", className: "tpm-dialog", size: "large", initialFocus: searchInput,
       toolbar: [kindSeg, sideSel, filterSel, searchWrap], body: [table], status: summary,
       actions: [exportCsv, clearAll, {label: "Close", role: "dismiss"}, auto]});
-    d.addEventListener("close", () => { clearTimeout(searchTimer); disposeQF?.(); offs.forEach(f => f?.()); if (openDialog === d) openDialog = null; });
+    d.addEventListener("close", () => { clearTimeout(searchTimer); disposeQF?.(); off?.(); if (openDialog === d) openDialog = null; });
     openDialog = d;
     paint();
     return d;

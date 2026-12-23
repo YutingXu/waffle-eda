@@ -30,7 +30,8 @@ if (!globalThis.WaffleDrawingTemplates && typeof require === "function") require
 //   create(project, {name, board, preset, size, date})  -> new drawing document (not added)
 //   apply(project, docOrRef, ops)                       -> results; edits the drawing in place
 //   summary(project, docOrRef)                          -> sheets, views (boxes), dimension values
-//   pages(project, doc, {date, color}) / build(project, {documents, paper, date}) / exportPDF(...)
+//   pages(project, doc, {date, color, board}) / build(project, {documents, paper, date, board}) / exportPDF(...)
+//                                                       board: the ID of the board the output covers, for a drawing of none
 //   normalize(raw) / validate(raw)                       the stored form
 globalThis.WaffleDrawing = (() => {
   const VERSION = 1;
@@ -258,11 +259,14 @@ globalThis.WaffleDrawing = (() => {
     const ids = new Set([drawing.board, ...drawing.views.map(v => v.board)]);
     return [...ids].filter(id => id && !boardOf(project, {board:id})).map(id => "The drawing references missing PCB layout " + id + ".");
   }
+  // A drawing without a board of its own shows the project's default one, except in views that are of no board by themselves.
   function referencesBoard(project, doc, board) {
-    const D = doc.drawing;
+    const D = doc.drawing, unbound = v => ["notes", "revisions", "bom"].includes(v?.type);
     return !!D && ((D.board && boardOf(project, D) === board) ||
-      (D.views || []).some(v => (v?.board || !D.board) && boardOf(project, D, v) === board));
+      (D.views || []).some(v => (v?.board || !D.board && !unbound(v)) && boardOf(project, D, v) === board));
   }
+  // Whether a board's outputs include the drawing: it shows that board, or no board of the project.
+  const shownWith = (project, doc, board) => referencesBoard(project, doc, board) || !boardsOf(project).some(b => referencesBoard(project, doc, b));
 
   // ------------------------------------------------------------------ context (geometry, cache)
   // Board signature: views are rebuilt only when the board or the library changed.
@@ -280,10 +284,12 @@ globalThis.WaffleDrawing = (() => {
       cache.memo = new WeakMap();
     }
     const sig = b => { if (!cache.sigs.has(b.id)) cache.sigs.set(b.id, boardSig(project, b)); return cache.sigs.get(b.id); };
-    const ctx = {project, doc, drawing: D, date: o.date instanceof Date ? o.date : null, dateText:o.dateText, variant: o.variant,
-      boardDoc: () => boardOf(project, D, null),
+    // A drawing without a board of its own is of the one the output covers (o.board), else of the project's default.
+    const shown = view => boardOf(project, D.board || !o.board ? D : {...D, board: o.board}, view);
+    const ctx = {project, doc, drawing: D, board: o.board, date: o.date instanceof Date ? o.date : null, dateText:o.dateText, variant: o.variant,
+      boardDoc: () => shown(null),
       geometry(view) {
-        const b = boardOf(project, D, view);
+        const b = shown(view);
         if (!b) fail("The drawing has no board. Add a PCB layout to the project.");
         const s = sig(b), hit = cache.geo.get(b.id);
         if (hit && hit.sig === s && hit.project === project) return hit.G;
@@ -292,7 +298,7 @@ globalThis.WaffleDrawing = (() => {
         return G;
       },
       iso(view) {
-        const b = boardOf(project, D, view);
+        const b = shown(view);
         if (!b) return null;
         const s = sig(b), hit = cache.iso.get(b.id);
         if (hit && hit.sig === s && hit.project === project) return hit.I;
@@ -303,7 +309,7 @@ globalThis.WaffleDrawing = (() => {
       },
       // Component heights for section views (from the 3D export), per board revision.
       heights(view) {
-        const b = boardOf(project, D, view);
+        const b = shown(view);
         if (!b) return new Map();
         const s = sig(b), hit = cache.heights.get(b.id);
         if (hit && hit.sig === s && hit.project === project) return hit.H;
@@ -832,7 +838,7 @@ globalThis.WaffleDrawing = (() => {
     const P = PDF() || fail("PDF output needs pdf.js."), doc = drawingOf(project, ref), D = normalize(drawingData(doc));
     const missing = missingBoards(project, D);
     if (missing.length) fail(missing.join(" "));
-    const ctx = contextFor(project, {...doc,drawing:D}, {date:o.date,dateText:o.dateText,variant:o.variant,cache:o.cache});
+    const ctx = contextFor(project, {...doc,drawing:D}, {date:o.date,dateText:o.dateText,variant:o.variant,cache:o.cache,board:o.board});
     const notes = [];
     ctx.problem = m => notes.push(m);
     const env = o.color === "mono" ? {...PRINT, faint: "#ffffff", dnp: "#000000"} : PRINT;
@@ -982,6 +988,6 @@ globalThis.WaffleDrawing = (() => {
   }
 
   return Object.freeze({VERSION, VIEW_TYPES, VIEW_LABELS, TABLE_TYPES, WEIGHTS, STYLES, fin, r4, normalize, validate, create, populate, apply, summary, pages, build, exportPDF, svgPages, exportSVG, svgZipEntries, fileName,
-    contextFor, paintPresentation, drawingOf, drawingData, referencesBoard, boardsOf, boardOf, uniqueName, kindOf, detailScale, safeStem, fitBox, sheetOrigins, locate, objectBox, sheetOfObject,
+    contextFor, paintPresentation, drawingOf, drawingData, referencesBoard, shownWith, boardsOf, boardOf, uniqueName, kindOf, detailScale, safeStem, fitBox, sheetOrigins, locate, objectBox, sheetOfObject,
     drawingLists, listOf, selectionEntries, retainSelection, parseAnchor, syncSheet, tile});
 })();

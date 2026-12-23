@@ -60,7 +60,7 @@ globalThis.WaffleProjectWindows = (() => {
       stop = () => { clearTimeout(timer); window.removeEventListener("message", received); };
       return false;
     }};
-    dialog = WaffleShell.dialog({title:"Open project", body:[detail], onClose:() => stop(),
+    dialog = WaffleShell.dialog({scope:"app", title:"Open project", body:[detail], onClose:() => stop(),
       actions:[here, {label:"Cancel", role:"dismiss", value:"cancel"}, open]});
     return dialog.done.then(choice => opened ? "opened" : choice || "cancel");
   }

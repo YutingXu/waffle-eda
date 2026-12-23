@@ -34,7 +34,7 @@ globalThis.WaffleFindSimilarDialog = (() => {
     box.addEventListener("change", refresh);
     // The selection changes after the dialog closes, so the focus it gives back does not undo a zoom.
     const go = zoom => () => { const hits = spec.match(choice, scope()); queueMicrotask(() => { if (current()) spec.commit(hits, zoom); }); };
-    d = WaffleShell.dialog({title: "Find similar objects", size: "small", labelWidth: 120, scope: "project",
+    d = WaffleShell.dialog({title: "Find similar objects", size: "small", labelWidth: 120,
       body: [head, ...lead, rows, K.propRow("", within)].filter(Boolean),
       actions: [{label: "Select and zoom", run: go(true)}, {label: "Cancel", role: "dismiss"}, {label: "Select", role: "primary", run: go(false)}],
       initialFocus: () => rows.querySelector("select") || box,

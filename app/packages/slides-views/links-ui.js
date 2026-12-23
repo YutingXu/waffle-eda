@@ -250,7 +250,7 @@ globalThis.WaffleLinksUI = (() => {
     };
     search.input.addEventListener("keydown", keys); list.addEventListener("keydown", keys);
     const message = K.el("div");
-    const dialog = G.WaffleShell.dialog({title, scope:"project", body:[search, list, message], actions:[{label:"Cancel", role:"dismiss"}, {label:verb, role:"primary", run:async () => {
+    const dialog = G.WaffleShell.dialog({title, body:[search, list, message], actions:[{label:"Cancel", role:"dismiss"}, {label:verb, role:"primary", run:async () => {
       const c = shownRows[active];
       if (!c || c.unavailable || c.duplicate) { message.replaceChildren(K.notice({tone:"warning", text:c?.duplicate ?
         "This identity is not unique, so a link to it would be ambiguous. Choose another target." : "Choose a loaded target."})); return false; }
@@ -286,7 +286,7 @@ globalThis.WaffleLinksUI = (() => {
     refresh();
   }
   async function removeLink(record) {
-    const d = G.WaffleShell.dialog({title:"Remove link?", scope:"project", body:[K.el("p", null, "The stored link to " + (record.label ?? label(record.target)) + " is removed. Undo restores it.")],
+    const d = G.WaffleShell.dialog({title:"Remove link?", body:[K.el("p", null, "The stored link to " + (record.label ?? label(record.target)) + " is removed. Undo restores it.")],
       actions:[{label:"Cancel", role:"dismiss"}, {label:"Remove", role:"primary", variant:"danger", run:async () => { await apply("remove", {recordId:record.id}); }}]});
     if (await d.done === "Remove") refresh();
   }

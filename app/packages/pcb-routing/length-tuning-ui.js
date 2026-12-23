@@ -270,7 +270,7 @@ globalThis.WaffleLengthUI = (() => {
     paint();
     const exportCsv = async () => { try { await ctx.exportFile?.((board.name || "board") + " lengths.csv", csv(evaluated)); } catch (e) { ctx.info?.(e.message); } return false; };
     // Enter in a field changes it, never closes the manager.
-    d = WaffleShell.dialog({title: "Length tuning", size: "large", labelWidth: 120, className: "length-dialog", scope: "project",
+    d = WaffleShell.dialog({title: "Length tuning", size: "large", labelWidth: 120, className: "length-dialog",
       toolbar: [WaffleUI.searchField(search), vias, phase, "->", targets, tuneAll],
       body, status,
       actions: [{label: "Export CSV", role: "utility", run: exportCsv}, {label: "Close", role: "primary", default: false}],

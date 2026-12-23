@@ -70,7 +70,8 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Shift+R` | Rotate clockwise | Selection can rotate, not routing, while moving or placing objects | Rotate the other way while placing; routing conflict mode while routing. |
 | `Mod+R` | Rotate anticlockwise | Selection can rotate, not routing | Rotate the selection without picking it up. |
 | `Mod+Shift+R` | Rotate clockwise | Selection can rotate, not routing | Rotate the selection clockwise. |
-| `F` | Flip to other side | On boards, outside 3D view, either something selected or while moving or placing objects | KiCad: F flips a part to the other side. In 3D, flip the view. |
+| `F` | Flip to other side | On boards, outside 3D view, either something selected or while moving or placing objects | KiCad: F flips a part to the other side. In 3D, flip the view (L flips the part). |
+| `L` | Flip to other side | On boards, in 3D view, either something selected or while moving or placing objects | Layers (View Configuration). In 3D with something selected, L flips it to the other side, as in the Altium-style set, because F flips the view there. |
 | `Shift+H` | Mirror horizontally | On schematics, either something selected or while placing or while dragging | Figma: flip horizontal (schematic mirror X). |
 | `Shift+V` | Mirror vertically | On schematics, either something selected or while placing or while dragging | Figma: flip vertical (schematic mirror Y); on boards, the via tool; while routing, the via size chooser. |
 | `V` | Select tool | Not routing | Figma: V is the move/select tool. While routing, V adds a via (KiCad). |
@@ -92,7 +93,7 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Shift+U` | Interactive diff pair length tuning | On boards, not placing | Differential pair length tuning. |
 | `M` | Measure distance | Not placing | Measure. While routing, M cycles the corner mode (90°, 45°, free). |
 | `Shift+M` | Measure primitives (edge-to-edge clearance) | On boards, not placing | Measure clearance between primitives. |
-| `L` | View configuration… | On boards, not placing | Layers (View Configuration). |
+| `L` | View configuration… | On boards, not placing, unless in 3D view and either something selected or while moving or placing objects | Layers (View Configuration). In 3D with something selected, L flips it to the other side, as in the Altium-style set, because F flips the view there. |
 | `C` | Annotate mode (comment on objects and areas) | Not placing | Figma: C is comments (annotate mode). |
 | `Shift+L` | Lasso select | Not placing | Lasso select. |
 | `G` | Next snap spacing | Always | Next snap grid. |
@@ -116,7 +117,7 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `3` | 3D layout mode | On boards, not routing, not tuning, not placing | 3D view. While routing, next track width. |
 | `0` | 3D: view from top | On boards, in 3D view | 3D: view from the top. |
 | `9` | 3D: view from bottom | On boards, in 3D view | 3D: view from the bottom. |
-| `F` | 3D: flip board | On boards, in 3D view | KiCad: F flips a part to the other side. In 3D, flip the view. |
+| `F` | 3D: flip board | On boards, in 3D view | KiCad: F flips a part to the other side. In 3D, flip the view (L flips the part). |
 | `Mod+B` | Projects panel | Always | VS Code, Xcode: toggle the left side bar (Projects). |
 | `Mod+Alt+I` | Properties panel | Always | Safari, Chrome: ⌥⌘I is the inspector. Properties panel. |
 | `Mod+I` | Properties panel | Always | Finder: Get Info. Properties panel. |
