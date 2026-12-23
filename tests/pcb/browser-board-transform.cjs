@@ -323,9 +323,97 @@ module.exports = async function run(browser) {
       await act("undo"); assert.deepEqual((await state()).items, start.items); assert.deepEqual(await tuning(), before);
       await act("redo"); assert.deepEqual((await state()).items, after.items); assert.equal((await tuning())?.meanders, undefined);
     });
+    // ---- Move leaves the tracks, Drag takes them along
+    const grip = async (command, from = [20, 20]) => {
+      await move(from); await act(command);
+      if (command !== "move-object") await page.waitForFunction(() => WaffleNavHost.tool() === "pick-point");
+      await page.mouse.click(...await at(from)); await frame();
+      if (command !== "move-object") await page.waitForFunction(() => WaffleNavHost.drag()?.sticky);
+    };
+    const drop = async p => { await move(p); await page.mouse.click(...await at(p)); await page.waitForFunction(() => !WaffleNavHost.drag()); await frame(); };
+    const wired = [{...KINDS.component[0], id: "r", pinNets: {1: "A", 2: "B"}}, ...[["ta", "A", [[8, 20], [19, 20]]], ["tb", "B", [[21.5, 20], [34, 20]]]].map(([id, net, points]) => ({id, kind: "track", layer: "Top", width: .25, net, points}))];
+    const sized = {...KINDS.dimension[0], id: "d", points: [[21.5, 20], [50, 20]], dimension: {...KINDS.dimension[0].dimension, offset: 3, refs: [{id: "r", local: [1.5, 0]}, {id: "far", at: [50, 20]}]}};
+    for (const [command, leaves] of [["move-object", true], ["move-selection", true], ["drag-object", false], ["the mouse", false]]) await check(command + (leaves ? " leaves" : " takes along") + " the tracks of a part, in one step", async () => {
+      const mouse = command === "the mouse", run = async (keys, end) => {
+        if (mouse) { await move([20, 20]); await page.mouse.down(); await move([21, 21]); } else { await grip(command); await move([21, 21]); }
+        const {status} = await state();
+        for (const k of keys) await key(k);
+        if (end) await end(); else if (mouse) { await move([24, 25]); await page.mouse.up(); await page.waitForFunction(() => !WaffleNavHost.drag()); await frame(); } else await drop([24, 25]);
+        return status;
+      };
+      for (const [keys, pad] of [[[], [25.5, 25]], [["Space"], [24, 23.5]], [["l"], [22.5, 25]]]) {
+        const label = keys.join() || "no key"; await open([...wired, via("far", 50), sized], ["r"]); const before = await state(), said = await run(keys), s = await state(), tracks = s.items.filter(i => i.kind === "track");
+        const held = s.items.find(i => i.id === "r"); assert.deepEqual([held.x, held.y], [24, 25], label);
+        assert.equal(s.steps, before.steps + 1, label + ": one undo step");
+        assert.deepEqual(s.items.find(i => i.id === "d").points[0], pad, label + ": the attached dimension follows");
+        if (leaves) { assert.deepEqual(tracks, wired.slice(1), label + ": the tracks stay"); assert.match(said, /^Move without tracks/); assert.doesNotMatch(s.status, /Re-routed/); }
+        else if (!keys.includes("l")) assert.notDeepEqual(tracks, wired.slice(1), label + ": the tracks follow");
+        await act("undo"); assert.deepEqual((await state()).items, before.items, label + ": undo");
+      }
+      await open(wired, ["r"]); await run([], async () => { await key("Escape"); if (mouse) await page.mouse.up(); });
+      const s = await state(); assert.deepEqual(s.items, wired); assert.equal(s.steps, 0, "Escape leaves nothing behind");
+    });
+    await check("what is shown and predicted while Move selection holds a part is what the drop leaves", async () => {
+      await page.evaluate(() => WaffleLazy.need(["WaffleDRCView", "WaffleRules", "WaffleGuides"]));
+      const sorted = items => items.sort((a, b) => a.id < b.id ? -1 : 1), q = {...KINDS.component[0], id: "q", x: 30.2, y: 27.3};
+      // The part snaps to q's lines, and once turned to other ones: at is where it lands (checked where the grid alone decides).
+      for (const [k, to, at] of [["", [28.5, 27]], ["Space", [29.1, 25.1]], ["Space", [27.3, 23.2], [28.5, 23]], ["Space", [31.5, 23], [32.5, 23]], ["l", [30, 24]], ["l", [31.5, 23], [32.5, 23]]]) {
+        const label = (k || "no key") + " at " + to; await open([...wired, via("far", 50), sized, k ? q : via("x", 30, {y: 27, net: "C"})], ["r"]); await page.evaluate(() => WaffleDRCView.run({}));
+        const before = (await state()).items; await grip("move-selection", k ? [19, 20] : undefined); await move(to); if (k) await key(k);
+        const shown = (await state()).items, ahead = await page.evaluate(() => { const h = WaffleNavHost, p = WaffleBoardEdit.afterDrop(h.drag(), h.doc(), h.project(), h.defs(), 64); return p && JSON.parse(JSON.stringify(p)); });
+        if (!k) await page.waitForFunction(() => WaffleDRCView.violations(WaffleNavHost.doc().id).some(v => [v.id, v.otherId].includes("r") && [v.id, v.otherId].includes("x")));   // shown while it is held
+        await page.mouse.down(); await page.mouse.up(); await page.waitForFunction(() => !WaffleNavHost.drag()); await frame();
+        const {items} = await state(), was = new Map(before.map(i => [i.id, JSON.stringify(i)])), part = l => l.find(i => i.id === "r");
+        assert.deepEqual(part(items), part(shown), label + ": shown"); if (at) assert.deepEqual([part(items).x, part(items).y], at, label);
+        assert.deepEqual(ahead?.removed, [], label); assert.deepEqual(sorted(ahead.rows), sorted(items.filter(i => JSON.stringify(i) !== was.get(i.id))), label + ": predicted");
+      }
+    });
+    await check("one click drops a held Move selection where the preview marks a violation under the pointer", async () => {
+      await open([via("v", 20, {net: "A"}), via("x", 30, {net: "C"})], ["v"]); await page.evaluate(() => WaffleDRCView.run({}));
+      await grip("move-selection"); await move([29, 20]); const [x, y] = await at([29, 20]);
+      await page.waitForFunction(([x, y]) => WaffleDRCView.markerAt(WaffleNavHost.panes().find(p => p.canvas === WaffleNavHost.canvas()), x, y), [x, y]);
+      await page.mouse.click(x, y); await frame(); const s = await state();
+      assert.equal(await page.evaluate(() => !!WaffleNavHost.drag()), false, "nothing is held any more"); assert.deepEqual([s.items[0].x, s.items[0].y, s.steps], [29, 20, 1]);
+    });
+
+    // ---- the board seen from below: a turn and a side are the screen's
+    const below = () => page.evaluate(() => { const v = WaffleNavHost.view(); v.restoreCamera({...v.camera(), flipped: true}); WaffleNavHost.redraw(); });
+    const above = () => page.evaluate(() => { const v = WaffleNavHost.view(); v.restoreCamera({...v.camera(), flipped: false}); });
+    // How far the only object (or the last) is turned on the screen, clockwise.
+    const chip = {...KINDS.component[0], id: "r"}, angle = async () => (await state()).items.at(-1).angle || 0;
+    const onScreen = async () => { const a = await angle(), rad = a * Math.PI / 180, [p, q] = [await at([30, 20]), await at([30 + Math.cos(rad), 20 + Math.sin(rad)])], zero = await at([31, 20]);
+      const turn = Math.atan2(q[1] - p[1], q[0] - p[0]) - Math.atan2(zero[1] - p[1], zero[0] - p[0]); return Math.round(turn * 180 / Math.PI + 720) % 360; };
+    for (const [name, gesture] of Object.entries(GESTURES)) await check("from below, Space and Shift+Space turn as on the screen: " + name, async () => {
+      for (const [k, turn] of [["Space", 270], ["Shift+Space", 90]]) { await open([chip]); await below(); await gesture.run([20, 20], k); try { assert.equal(await onScreen(), turn, k); } finally { await above(); } }
+    });
+    await check("from below, the menu and a part being placed turn as on the screen; a typed angle does not", async () => {
+      try {
+        for (const [action, turn] of [["rotate", 90], ["rotate-cw", 90], ["rotate-ccw", 270]]) { await open([chip]); await below(); await act(action); assert.equal(await onScreen(), turn, action); }
+        await open([chip]); await below(); await page.evaluate(() => { WaffleNavHost.placeDef(WaffleNavHost.defs().get("d1"), "pcb"); }); await move([40, 10]); await key("Space"); await page.mouse.click(...await at([40, 10])); await key("Escape");
+        assert.equal((await state()).items.length, 2); assert.equal(await onScreen(), 270, "placing");
+        await open([chip]); await below(); await page.evaluate(() => { WaffleNavHost.setField([...WaffleNavHost.doc().items], "angle", 30); }); await frame(); assert.equal(await angle(), 30, "typed");
+      } finally { await above(); }
+    });
+    await check("from below, a pad being drawn turns as on the screen", async () => {
+      try { for (const [flip, turn] of [[above, 90], [below, 270]]) {
+        await open([]); await flip(); await act("pcb-pad"); await move([40, 10]); await key("Space"); await page.mouse.click(...await at([40, 10])); await frame(); await key("Escape");
+        assert.equal((await state()).items.length, 1); assert.equal(await angle(), turn);
+      } } finally { await above(); }
+    });
+    await check("from below, align and the Align dialog go by the screen's sides", async () => {
+      await page.evaluate(() => WaffleLazy.need(["WaffleGuides", "WaffleAltiumTools"]));
+      const three = [via("a", 20, {y: 14}), via("b", 28, {y: 20}), via("c", 40, {y: 27})], xs = async () => (await places()).map(p => p[0]), ys = async () => (await places()).map(p => p[1]);
+      try {
+        for (const [flip, left, right] of [[above, 20, 40], [below, 40, 20]]) {
+          for (const [action, x] of [["align-left", left], ["align-right", right]]) { await open(three); await flip(); await act(action); await page.waitForFunction(() => WaffleNavHost.undoSteps().history.length); assert.deepEqual(await xs(), [x, x, x], action); }
+          for (const [action, y] of [["align-top", 14], ["align-bottom", 27]]) { await open(three); await flip(); await act(action); await page.waitForFunction(() => WaffleNavHost.undoSteps().history.length); assert.deepEqual(await ys(), [y, y, y], action); }
+          await open(three); await flip(); await act("align-dialog"); const dialog = page.getByRole("dialog", {name: /Align/}); await dialog.getByRole("radio", {name: "Left"}).check(); await dialog.getByRole("button", {name: "Align", exact: true}).click(); await page.waitForFunction(() => WaffleNavHost.undoSteps().history.length); assert.deepEqual(await xs(), [left, left, left], "dialog");
+        }
+      } finally { await above(); }
+    });
     assert.deepEqual(failures, []);
     assert.deepEqual(errors, []);
-    console.log("ok board transform: " + Object.keys(KINDS).length + " kinds × " + Object.keys(GESTURES).length + " gestures × rotate and flip, shared centre, locks, kept dimensions, pan, shortcut sets, 3D");
+    console.log("ok board transform: " + Object.keys(KINDS).length + " kinds × " + Object.keys(GESTURES).length + " gestures × rotate and flip, shared centre, locks, kept dimensions, pan, shortcut sets, 3D, Move and Drag, the board from below");
   } finally { await page.close(); }
 };
 

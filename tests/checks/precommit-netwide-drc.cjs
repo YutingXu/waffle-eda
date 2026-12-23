@@ -286,6 +286,17 @@ test("adaptive onDragPause triggers preview without synchronous pointermove work
     host.state.drag = null; doc.items[0].points = [[0, 0], [5, 0]]; host.emit("move-end");
     assert.equal(hasClr(), false, "fallback drag cancel clears preview");
   }, {enabled: false});
+
+  withFakeAdaptive(() => {
+    // Held between two clicks no button is down, so the sensor sees no pause: the timer has to show it.
+    globalThis.WaffleAdaptive.speculate = () => null; startOnline(host, doc); fakeTimers.clear();
+    for (const sticky of [true, false]) {
+      const drag = {kind: "move", sticky, before: {}, translation: {affected: [doc.items[0]]}};
+      beginDrag(host, drag); host.emit("move-preview", drag);
+      assert.equal(previewTimers().length, sticky ? 1 : 0, sticky ? "a held move is previewed by the timer" : "a pressed one by the sensor");
+      host.state.drag = null; host.emit("move-end"); fakeTimers.clear();
+    }
+  });
 }))));
 
 // ------------------------------------------------------------------ Part 2: Net-wide DRC (scoped API, sibling expansion, incremental S.nets, worker, checkNet)
