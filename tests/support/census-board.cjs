@@ -5,6 +5,7 @@
 // a worker is asked of it, under the guard (packed-mirror.cjs), with an edit of each row between them.
 //   census() -> {project, board, partial}   partial: ids of rows that no saved file has (Waffle.validate refuses
 //               them) and a reader still meets: a part without its definition, a path of one point
+//               or with a coordinate that is no number
 //   kinds()  -> the model's own list of kinds (model.js allowedItems); offBoard: those only a sheet can hold
 // tests/core/census-board.cjs keeps it complete.
 const fs = require("node:fs"), {appFile} = require("./app-source-paths.cjs");
@@ -32,7 +33,7 @@ function rows() {
     track: [{layer: "Top", width: .2, net: "SIG", points: [[-1.5, 0], [1.5, 0]]},
       {}, {layer: "Inner 1", net: "GND"}, {layer: "Bottom", width: .1, points: Array.from({length: 40}, (_, k) => [k / 10 - 2, k % 2 ? .3 : -.3])}, {locked: true, points: [[0, 0], [1 / 3, 1], [1, 1]]}, {arc, points: turn}, {arc: {...arc, end: 450}, points: [...turn, turn[0]]},
       {keepout: true, keepoutRestrictions: 5, net: ""}, {keepout: true, layer: "Keepout"}, {planeVoid: true, layer: "Inner 1"}, {net: undefined, note: null}, {net: null, note: undefined}, {implicitNet: true}, {width: 0}, {width: null},
-      {sourcePour: "polygon-1"}, {teardrop: false}, {teardrop: true, teardropStyle: {style: "curved", length: 1, width: .5, clearance: true}}, {groupId: "g"}, {points: [[0, 0]]}, {points: []}, {layer: "Mechanical 1", net: ""}],
+      {sourcePour: "polygon-1"}, {teardrop: false}, {teardrop: true, teardropStyle: {style: "curved", length: 1, width: .5, clearance: true}}, {groupId: "g"}, {points: [[0, 0]]}, {points: []}, {points: [[-1.5, 0], [NaN, 0], [1.5, 0]]}, {points: [[NaN, 0], [1.5, 0]]}, {layer: "Mechanical 1", net: ""}],
     via: [{layer: "Multi", net: "SIG", diameter: .6, drill: .3},
       {}, {net: "GND", fromLayer: "Top", toLayer: "Inner 1"}, {fromLayer: "Inner 1", toLayer: "Bottom", microvia: true, drill: .1}, {stackMode: "tmb", padStack: VIAS.tmb}, {stackMode: "full", padStack: VIAS.full}, {stackMode: "simple", padStack: VIAS.tmb, shape: "rect"}, {shape: "octagon"},
       {tent: {top: true, bottom: true}}, {tent: {top: false, bottom: null}}, {ipc4761: "VII", ipcSides: "both", viaInPad: true, template: "t1"}, {backdrill: {from: "bottom", toLayer: "Inner 1", stubMax: .2, diameter: .5}},
@@ -71,7 +72,7 @@ function census() {
     if (row.points) row.points = row.points.map(([a, b]) => [a + x, b + y]); else { row.x = x; row.y = y; }
     if (row.arc) row.arc = {...row.arc, c: [x, y]};
     if (row.regionShape) row.regionShape = WaffleBoardShape.mapCutoutRegions(row.regionShape, {...row.regionShape, contour: move(row.regionShape.contour, x, y), cutouts: row.regionShape.cutouts.map(c => move(c, x, y)), sig: WaffleBoardShape.signature(row.points)}, c => move(c, x, y));
-    if (row.def === "no such definition" || row.points && row.points.length < 2) partial.add(id);
+    if (row.def === "no such definition" || row.points && (row.points.length < 2 || row.points.flat().some(Number.isNaN))) partial.add(id);
     all.push(row);
   });
   // Paths that join the pads and vias of one net, so it has a length.

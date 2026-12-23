@@ -147,6 +147,12 @@ async function session(name, project, steps) {
   return {sent, answers, told, rows: board.items.length};
 }
 
+// The box a changed row dirties, read from the packed row's own points, is the plain row's.
+{
+  const {library, documents: [board]} = census(), defs = new Map(library.map(d => [d.id, d])), packed = WafflePackedBoard.make(1), box = P._internal.itemBox;
+  for (const row of board.items) assert.deepEqual(box(packed.add(row), defs), box(row, defs), "the box of " + row.id);
+}
+
 require("../support/async-suite.cjs")(async () => {
   for (const [name, read, steps] of boards) {
     const {sent, answers, rows} = await session(name, read(), steps), refills = sent.filter(m => m.type === "refill").length, results = answers.filter(m => m.type === "result");
