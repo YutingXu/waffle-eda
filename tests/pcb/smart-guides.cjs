@@ -206,6 +206,13 @@ test("align plans move schematic wires with their parts", () => {
   assert.ok(A.same(w.points.at(-1), A.pins(r2, defs.get("std-r"), "schematic")[0].at), "wire end follows the pin");
 });
 
+test("a side of the screen is the board's side the view shows there", () => {
+  const above = v => v, below = ([x, y]) => [-x, y], quarter = ([x, y]) => [y, -x];
+  for (const [step, how, want] of [[above, "left", "x left"], [below, "left", "x right"], [below, "right", "x left"], [below, "hcenter", "x hcenter"], [below, "top", "y top"], [below, "distribute-h", "x distribute-h"], [below, "gap", "x gap"],
+    [quarter, "left", "y bottom"], [quarter, "right", "y top"], [quarter, "top", "x left"], [quarter, "vcenter", "x hcenter"]])
+    assert.equal(G.onBoard(/^(top|vcenter|bottom)$/.test(how) ? "y" : "x", how, step).join(" "), want, how);
+});
+
 test("draw paints guides and spacing markers in screen space", () => {
   const calls = [];
   const ctx = new Proxy({}, {get: (t, k) => k in t ? t[k] : (...a) => { calls.push(k); return {width: 20}; }, set: (t, k, v) => { t[k] = v; return true; }});

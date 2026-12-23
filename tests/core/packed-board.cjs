@@ -77,6 +77,8 @@ function random(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Mat
   assert.equal(view.x, 1);
   for (const r of [view, row]) assert.deepEqual(["id", "x", "note", "drill", "points", "constructor", "no such"].map(k => P.has(r, k)), [true, true, true, false, false, false, false]);
   assert.equal(P.plain(row), row, "a plain row is itself");
+  // The plain row of a view is the caller's to change, in a table or loose.
+  for (const many of [1, undefined]) { const held = P.make(many).add({...row}), copy = P.plain(held); copy.x = 77; copy.more = 1; same(held, row, "after its copy was changed"); assert.notEqual(P.plain(held), P.plain(held)); }
 
   // A replaced row keeps its view, and the view given back holds what it was.
   const change = [{...row, x: 9}, {id: "a", kind: "via", x: 1 / 3, y: 2}, {id: "b", kind: "track", points: [[0, 0], [1, 1]]}, row];
@@ -106,16 +108,18 @@ for (const many of [1, undefined]) {
   assert.deepEqual([B.bytes().tables, B.bytes().rows, B.bytes().fixed], [0, 62, 0], "61 rows of one shape and one of another");
   views.push(...rows.slice(60, 62).map(B.add));
   assert.equal(B.bytes().tables, 0);
-  // The 64th row brings the table, and the ones before it move there under their views, history and all.
+  // The 64th row brings the table. The ones before it stay as they are, history and all.
   const last = B.add(rows[62]), held = B.bytes();
   assert.deepEqual([held.tables, held.rows], [1, 65]);
-  assert.ok(held.loose < 24 * 64 + 500, "one row is left: " + held.loose);
-  rows.slice(0, 62).forEach((r, n) => { if (n !== 5) same(views[n], r, "moved " + n); });
-  same(later[0], row(5, {x: 500}), "a replaced row, moved"); same(later[1], rows[5], "and as it was"); same(other, row("other", {note: 1}), "a row of another shape"); same(last, rows[62], "the 64th");
+  rows.slice(0, 62).forEach((r, n) => { if (n !== 5) same(views[n], r, "before the table " + n); });
+  same(later[0], row(5, {x: 500}), "a replaced row"); same(later[1], rows[5], "and as it was"); same(other, row("other", {note: 1}), "a row of another shape"); same(last, rows[62], "the 64th");
   assert.throws(() => gone.x, /read after its release/);
-  // From a table to the loose rows and back.
+  // Between the loose rows and the table.
   const was = B.replace(views[0], row(0, {note: 2}));
-  same(was, rows[0], "still in the table"); same(views[0], row(0, {note: 2}), "loose");
+  same(was, rows[0], "as it came"); same(views[0], row(0, {note: 2}), "loose");
+  B.release(was); B.release(B.replace(views[0], rows[0]));
+  assert.ok(B.bytes().columns > 0 && P.readPoints(views[0], []) === 1); same(views[0], rows[0], "in the table");
+  B.release(B.replace(views[0], row(0, {note: 2}))); same(views[0], row(0, {note: 2}), "loose again");
   B.release(B.replace(views[0], rows[0])); same(views[0], rows[0], "back");
   // Only rows that are there count.
   const C = P.make();
@@ -192,7 +196,11 @@ for (const [board, read] of boards) for (const many of [1, undefined]) {
   assert.equal(held.total, held.columns + held.points + held.strings + held.handles + held.loose + held.fixed);
   console.log("  " + name + ": " + items.length + " rows, " + held.tables + " tables, " + (held.total / items.length).toFixed(1) + " bytes a row besides its view");
   // The generated board is on the grid; an imported one mostly is not until it is saved.
-  if (board === "generated") assert.ok(held.total / items.length < 94, "a budget of 94 bytes a row, its tables included: " + held.total / items.length);
+  // Of each shape, the 63 rows that came before its table are plain ones: a fixed cost, whatever the board's size.
+  if (board === "generated") {
+    assert.ok((held.total - held.loose) / items.length < 94, "a budget of 94 bytes a row, its tables included: " + (held.total - held.loose) / items.length);
+    assert.ok(held.loose <= 63 * 400 * held.tables + 100, "at most 63 plain rows a table: " + held.loose);
+  }
 
   // Rows changed, taken away and added many times over: all still read back, and nothing grows without end.
   const r = random(11), one = () => Math.floor(r() * items.length), past = [];
@@ -281,28 +289,25 @@ async function memory() {
     await settled();
     assert.equal(ref.deref(), undefined, "a nested value"); assert.ok(B.bytes().total < 2000, "an id: " + B.bytes().total);
   }
-  // Rows as a worker gets them, 500 a message. Bytes a row in the heap.
-  const v8 = require("node:v8"), n = 5000;
-  async function cost(row, make) {
-    const fill = (into, B) => { for (let k = 0; k < n; k += 500) v8.deserialize(v8.serialize(Array.from({length: 500}, (_, j) => row(k + j)))).forEach((r, j) => { into[k + j] = B ? B.add(r) : r; }); };
-    const into = new Array(n).fill(null), B = make?.(), before = await heap();
-    fill(into, B);
-    return [(await heap() - before) / n, into.length && B?.bytes()];
-  }
-  await cost(k => ({id: "w" + k, kind: "via", x: k}), P.make);
   // What bytes() says of a table's own cost is what it is: shapes of 64 rows each. A view is 40 bytes.
   for (const columns of [10, 20]) {
-    const [real, held] = await cost(k => { const row = {}; for (let c = 0; c < columns; c++) row["f" + (Math.floor(k / 64) >> c & 1 ? c : c + 30)] = c % 2 ? k % 50 : true; return row; }, P.make);
+    const {real, held} = cost({columns, how: "packed"}), n = 5000;
     assert.ok(held.tables >= 78 && Math.abs(real - 40 - held.total / n) < .2 * real, columns + " columns, 64 rows a table: " + (real - 40).toFixed(1) + " bytes a row, " + (held.total / n).toFixed(1) + " by bytes()");
   }
-  // Optional fields, each there or not: up to a shape for every few rows. Never more than the plain rows, their
-  // views (40) and a loose row's places in the lists (24, and their spare room).
-  const names = ["locked", "dnp", "fitted", "side", "value", "height", "package", "mpn", "comment", "room"];
-  for (const fields of [0, 4, 6, 8, 10]) {
-    const row = k => { const out = {id: "p" + k, kind: "part", def: "d", ref: "R" + k, x: k % 1000 + .5, y: 1, angle: 0}, h = Math.imul(k + 1, 2654435761) >>> 0; names.slice(0, fields).forEach((f, i) => { if (h >> i + 8 & 1) out[f] = i % 2 ? true : "v"; }); return out; };
-    const [plain] = await cost(row), [real, held] = await cost(row, P.make);
-    console.log("  " + fields + " optional fields: " + held.tables + " tables, " + real.toFixed(0) + " bytes a row with its view, " + plain.toFixed(0) + " as plain objects");
-    assert.ok(real <= 1.05 * plain + 40 + 80, "never much above plain rows");
+  // Optional fields, each there or not: with 14, nearly every row has a shape of its own. The most that a row costs
+  // is the plain row, its view (40), its places in the lists and its shape's count (48 with their spare room), and
+  // the list of its keys: V8 makes one for each shape whose keys are read, of a plain row too. A shape with just over
+  // 64 rows has 63 plain ones and its table besides (fixed).
+  for (const fields of [0, 4, 6, 8, 10, 14]) {
+    const [plain, read, packed] = ["plain", "read", "packed"].map(how => cost({fields, how}));
+    console.log("  " + fields + " optional fields: " + packed.held.tables + " tables, " + packed.real.toFixed(0) + " bytes a row with its view, " + plain.real.toFixed(0) + " as plain objects, " + read.real.toFixed(0) + " once their keys are read");
+    assert.ok(plain.real > 100 && packed.real <= read.real + 40 + 48 + packed.held.fixed / 5000, "never much above plain rows: " + packed.real);
   }
+}
+// A case of tests/support/packed-cost.cjs, in a process that holds nothing else that could be let go meanwhile.
+function cost(wanted) {
+  const {status, stdout, stderr} = require("node:child_process").spawnSync(process.execPath, ["--expose-gc", path.join(__dirname, "../support/packed-cost.cjs"), JSON.stringify(wanted)], {encoding: "utf8"});
+  assert.equal(status, 0, stderr);
+  return JSON.parse(stdout);
 }
 require("../support/async-suite.cjs")(async () => { for (const many of [1, undefined, 1e9]) await releasedLater(many); await memory(); console.log("packed board: passed"); });

@@ -458,7 +458,7 @@ globalThis.WaffleChecksCross = (() => {
     if (typeof document === "undefined") return;
     const paneOf = c => h.panes?.().find(p => p.canvas === c) || null;
     document.addEventListener("pointerdown", e => {
-      if (e.target?.tagName !== "CANVAS" || e.button !== 0 || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey || h.tool?.() !== "select") return;
+      if (e.target?.tagName !== "CANVAS" || e.button !== 0 || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey || h.tool?.() !== "select" || h.drag?.()) return;
       const pane = paneOf(e.target), b = pane && badgeAt(h, pane, e.clientX, e.clientY);
       if (!b) return;
       e.preventDefault(); e.stopPropagation();
