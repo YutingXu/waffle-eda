@@ -89,9 +89,11 @@ globalThis.WaffleDRCCerts = (() => {
     // The items that print text on copper, by id. What a text prints is not its row's alone (another object's field, the
     // board's name, a project parameter, a font), so what its row gave when it was read cannot be asked for again: with
     // a feature table the store keeps these items' features (kept: feature -> it).
-    const texts = new Map(), kept = new Map();
-    const printed = item => item.kind === "label" || item.kind === "part" ? globalThis.WafflePCBText?.placedTexts(item, doc, defs, l => X.copperIndex(l) != null).next().done === false : false;
-    const follow = item => {if (printed(item)) texts.set(item.id, item); else texts.delete(item.id);};
+    // key: what those texts print, read without making their features (WafflePCBText.inkKey).
+    const texts = new Map(), kept = new Map(), T = globalThis.WafflePCBText, onCopper = l => X.copperIndex(l) != null;
+    const inkKey = item => item.kind === "label" || item.kind === "part" ? T?.inkKey(item, doc, project, defs, onCopper) : undefined;
+    let lettering = T?.lettering();
+    const follow = item => {const key = inkKey(item); if (key !== undefined) texts.set(item.id, {item, key}); else texts.delete(item.id);};
     const size0 = f => Math.max(BX1.at(f) - BX0.at(f), BY1.at(f) - BY0.at(f));
     // Feature f, as it was when the store last read its item.
     const feat = f => own ? own[f] : kept.get(f) ?? features.of(doc, defs, featRow[f], project).copper[featOrd[f]];
@@ -325,10 +327,10 @@ globalThis.WaffleDRCCerts = (() => {
     // ---- edits
     const differs = (old, next) => next.length !== old.length || next.some((f, k) => !same(feat(old[k]), f));
     // The items whose copper text prints other ink than the store holds, whatever changed it: to be handed to update()
-    // with the edited ones (skip(id): these are).
+    // with the edited ones (skip(id): these, whose row here is the one before the edit).
     function changedTexts(skip) {
-      const out = [];
-      for (const [id, item] of texts) if (!skip(id) && differs(byItem.get(id) || NONE, featuresOf(item))) out.push(item);
+      const out = [], all = lettering !== T?.lettering();
+      for (const [id, {item, key}] of texts) if (!skip(id) && (all || key && inkKey(item) !== key)) out.push(item);
       return out;
     }
     // changed: ids of items whose content changed (the undo journal's ids); items: id -> item (missing
@@ -337,6 +339,7 @@ globalThis.WaffleDRCCerts = (() => {
     function update(changed, items) {
       const t = performance.now(), was = {...stats};
       tiesChanged = false;
+      lettering = T?.lettering();
       for (const id of changed) {
         const item = items.get(id), old = byItem.get(id);
         if (tiePart(item) || ties?.has(id)) {ties = NT()?.drcTies?.(doc, defs) || null; out = null; tiesChanged = true;}
