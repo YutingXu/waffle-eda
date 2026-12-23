@@ -69,8 +69,8 @@ globalThis.WaffleDRCCerts = (() => {
   const CHUNK = 4096;
   function create(doc, defs, rules, o) {const it = building(doc, defs, rules, o); for (;;) {const r = it.next(); if (r.done) return r.value;}}
   // features: a thread's feature table (WaffleRules.kit.featureTable), whose copper the store asks for when it
-  // reads a feature: it holds the features while it is built, and none after. Without a table (rows that an edit
-  // changes in place) it holds its own.
+  // reads a feature: it holds the features while it is built, and after it those of the objects with copper text alone.
+  // Without a table (rows that an edit changes in place) it holds its own.
   // stackKeys: the board's copper layers as the online engine keeps them (rules.js extract).
   function* building(doc, defs, rules, {slack = .5, project = null, features = null, stackKeys = {}} = {}) {
     const X = K();
@@ -86,12 +86,15 @@ globalThis.WaffleDRCCerts = (() => {
     const featRow = [], featOrd = [], featObj = [], featNet = [], alive = [], SPAN0 = new Column(Int16Array), SPAN1 = new Column(Int16Array);
     const BX0 = new Column(Float64Array), BY0 = new Column(Float64Array), BX1 = new Column(Float64Array), BY1 = new Column(Float64Array);
     let own = [];
-    // The items with copper text. A text that shows another object's field ({R1.Value}) has other ink once that object
-    // is edited: with a feature table, what its row gave when it was read cannot be asked for again.
-    const texts = new Set();
+    // The items that print text on copper, by id. What a text prints is not its row's alone (another object's field, the
+    // board's name, a project parameter, a font), so what its row gave when it was read cannot be asked for again: with
+    // a feature table the store keeps these items' features (kept: feature -> it).
+    const texts = new Map(), kept = new Map();
+    const printed = item => item.kind === "label" || item.kind === "part" ? globalThis.WafflePCBText?.placedTexts(item, doc, defs, l => X.copperIndex(l) != null).next().done === false : false;
+    const follow = item => {if (printed(item)) texts.set(item.id, item); else texts.delete(item.id);};
     const size0 = f => Math.max(BX1.at(f) - BX0.at(f), BY1.at(f) - BY0.at(f));
     // Feature f, as it was when the store last read its item.
-    const feat = f => own ? own[f] : features.of(doc, defs, featRow[f], project).copper[featOrd[f]];
+    const feat = f => own ? own[f] : kept.get(f) ?? features.of(doc, defs, featRow[f], project).copper[featOrd[f]];
     const gapOf = (i, j) => Math.max(BX0.at(i) - BX1.at(j), BX0.at(j) - BX1.at(i), BY0.at(i) - BY1.at(j), BY0.at(j) - BY1.at(i));
     let objects = 0;
     const byItem = new Map(), seq = new Map(), spare = [];
@@ -285,16 +288,16 @@ globalThis.WaffleDRCCerts = (() => {
         let o = obj.get(f.obj); if (o === undefined) obj.set(f.obj, o = objects++);
         const n = spare.pop() ?? place();
         if (own) own[n] = f;
+        if (features && texts.has(id)) kept.set(n, f);
         featRow[n] = item; featOrd[n] = k; featObj[n] = o; featNet[n] = f.net; SPAN0.set(n, f.span[0]); SPAN1.set(n, f.span[1]);
         BX0.set(n, f.box[0]); BY0.set(n, f.box[1]); BX1.set(n, f.box[2]); BY1.set(n, f.box[3]); alive[n] = true; return n;
       });
       byItem.set(id, fs);
-      if (list.some(f => f.kind === "text")) texts.add(id);
       if (indexed) for (const f of fs) gridAdd(f);
       return fs;
     }
     function removeItem(id) {
-      for (const f of byItem.get(id) || []) {killPairs(f); gridRemove(f); alive[f] = false; spare.push(f);}
+      for (const f of byItem.get(id) || []) {killPairs(f); gridRemove(f); alive[f] = false; kept.delete(f); spare.push(f);}
       byItem.delete(id);
     }
     // ---- build: the board's copper features (extracted CHUNK items at a time), then the batch DRC's
@@ -303,7 +306,7 @@ globalThis.WaffleDRCCerts = (() => {
     for (let k = 0; k < list.length; k += CHUNK) {
       const part = list.slice(k, k + CHUNK), groups = features ? null : new Map();
       if (groups) for (const f of X.extract(doc, defs, {items: part, project, stackKeys}).copper) {let g = groups.get(f.id); if (!g) groups.set(f.id, g = []); g.push(f);}
-      for (const i of part) {seq.set(i.id, nextSeq++); const g = groups ? groups.get(i.id) : featuresOf(i); if (g?.length) addFeatures(i, g);}
+      for (const i of part) {seq.set(i.id, nextSeq++); follow(i); const g = groups ? groups.get(i.id) : featuresOf(i); if (g?.length) addFeatures(i, g);}
       pause(); yield; resume();
     }
     const featuresMs = work;
@@ -320,25 +323,32 @@ globalThis.WaffleDRCCerts = (() => {
     const build = {ms: work, featuresMs, pairsMs: work - featuresMs};
 
     // ---- edits
+    const differs = (old, next) => next.length !== old.length || next.some((f, k) => !same(feat(old[k]), f));
+    // The items whose copper text prints other ink than the store holds, whatever changed it: to be handed to update()
+    // with the edited ones (skip(id): these are).
+    function changedTexts(skip) {
+      const out = [];
+      for (const [id, item] of texts) if (!skip(id) && differs(byItem.get(id) || NONE, featuresOf(item))) out.push(item);
+      return out;
+    }
     // changed: ids of items whose content changed (the undo journal's ids); items: id -> item (missing
     // = deleted). Item order: a new item goes last (as an added object does); violations() re-checks it.
     let tiesChanged = false;
     function update(changed, items) {
       const t = performance.now(), was = {...stats};
       tiesChanged = false;
-      // (first of all: no pair may be read through a text's old places in its list)
-      for (const id of changed) if (texts.has(id)) removeItem(id);
       for (const id of changed) {
         const item = items.get(id), old = byItem.get(id);
         if (tiePart(item) || ties?.has(id)) {ties = NT()?.drcTies?.(doc, defs) || null; out = null; tiesChanged = true;}
         if (item && !seq.has(id)) seq.set(id, nextSeq++);
-        if (!item) {if (old) removeItem(id); seq.delete(id); continue;}
+        if (!item) {if (old) removeItem(id); seq.delete(id); texts.delete(id); continue;}
+        follow(item);
         if (!old) {const list = featuresOf(item); if (list.length) query(addFeatures(item, list)); continue;}
         const next = featuresOf(item);
-        if (next.length !== old.length || next.some((f, k) => !same(feat(old[k]), f))) {removeItem(id); if (next.length) query(addFeatures(item, next)); continue;}
+        if (differs(old, next)) {removeItem(id); if (next.length) query(addFeatures(item, next)); continue;}
         // The copper is the same, and so are its pairs. Results are reported in board order, which can change, and an
         // authored field can change the rule a pair is under.
-        for (let k = 0; k < old.length; k++) {featRow[old[k]] = item; if (own) own[old[k]] = next[k];}
+        for (let k = 0; k < old.length; k++) {featRow[old[k]] = item; if (own) own[old[k]] = next[k]; if (kept.has(old[k])) kept.set(old[k], next[k]);}
         const pairs = new Set();
         for (const f of old) pairsOf(f, p => {if (scoped || bad(p)) pairs.add(p);});
         for (const p of pairs) {
@@ -364,15 +374,19 @@ globalThis.WaffleDRCCerts = (() => {
       const idx2 = new Map(CR2.map((r, k) => [r, k]));
       let arithmetic = 0, narrow = 0;
       GAP = [-Infinity]; RULE = [-1]; places = new Map();
-      // By cell of the grid, so that a feature table still holds what a pair reads; then the features not in a cell.
-      const seen = new Uint8Array(alive.length);
-      const each = f => {
-        if (seen[f]) return;
-        seen[f] = 1;
-        pairsOf(f, p => {if (PA.at(p) === f) {if (resolve(p, c, idx2)) narrow++; else arithmetic++;}});
-      };
-      IDS.forEach(each);
-      for (let f = 0; f < alive.length; f++) each(f);
+      const ask = p => {if (resolve(p, c, idx2)) narrow++; else arithmetic++;};
+      if (own) {for (let p = 0; p < PA.n; p++) if (!(PF.at(p) & DEAD)) ask(p);}
+      else {
+        // By cell of the grid, so that the feature table still holds what a pair reads; then the features not in a cell.
+        const seen = new Uint8Array(alive.length);
+        const each = f => {
+          if (seen[f]) return;
+          seen[f] = 1;
+          pairsOf(f, p => {if (PA.at(p) === f) ask(p);});
+        };
+        IDS.forEach(each);
+        for (let f = 0; f < alive.length; f++) each(f);
+      }
       R = c; CR = CR2; set = c.set; scoped = readsSubject(CR); ruleIndex = idx2; rules = next; drcReach = reach2; out = null;
       if (reach2 > held) {held = reach2; for (const _ of pairPass());}
       stats.arithmetic += arithmetic;
@@ -505,7 +519,7 @@ globalThis.WaffleDRCCerts = (() => {
       for (let f = 0; f < alive.length; f++) pairsOf(f, () => {adj++;});
       return {pairs: PA.n, live, gaps: GAP.length, features: alive.length, packedBytes: live * 15 + adj * 4 + alive.length * 4, bytes: PA.bytes + PB.bytes + PL.bytes + PV.bytes + PF.bytes + PQ.bytes + QX.bytes + QY.bytes + QD.bytes + HEAD.bytes + NA.bytes + NB.bytes + LA.bytes + LB.bytes};
     }
-    return {update, bind, setRules, violations, violationsFor, relabel, memory, stats, build, reach, slack, version: VERSION, size: () => alive.length, pairs: () => PA.n};
+    return {update, changedTexts, bind, setRules, violations, violationsFor, relabel, memory, stats, build, reach, slack, version: VERSION, size: () => alive.length, pairs: () => PA.n};
   }
   return {create, building, supports, isPair, VERSION};
 })();
