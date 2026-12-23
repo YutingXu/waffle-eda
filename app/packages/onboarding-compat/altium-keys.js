@@ -334,18 +334,20 @@ globalThis.WaffleAltiumKeys = (() => {
     host.beginStickyMove(item, p, {detach: isDetach});
     host.info((isDetach ? "Move without wires" : sel ? "Move the selection" : "Drag " + (item.ref || item.kind)) + ", then click to place. Escape or right-click cancels.");
   }
-  // Double-click a board object: select it and edit it in the Properties panel.
+  // Edit the selection in the Properties panel, or with nothing selected the object under the pointer (a double-click on a
+  // board, E in the KiCad-like keys).
   function boardProperties() {
-    const p = host.pointer(), hit = p && host.pickAt(p);
-    if (!hit) return;
+    const p = host.pointer(), ids = host.selection();
+    const hit = ids.length ? host.doc().items.find(i => i.id === ids[0]) : p && !host.in3D() && host.pickAt(p);
+    if (!hit) {host.info("Select an object first."); return;}
     globalThis.WaffleWorkbench?.revealPanel?.("properties");
-    host.select([hit.id], hit.id);
+    if (!ids.length) host.select([hit.id], hit.id);
     // (Properties follows a selection in the frame: brought up to date now, to take the focus.)
     host.flushChrome?.();
     const field = [...document.querySelectorAll("#inspector input:not([type=hidden]):not([type=checkbox]):not([disabled]):not([readonly]),#inspector select:not([disabled]),#inspector textarea:not([disabled])")]
       .find(n => !n.closest(".pcb-edit-filter-section"));
     field?.focus(); field?.select?.();
-    host.info("Properties: " + (hit.ref || hit.kind) + ". Enter applies, Escape returns to the canvas.");
+    host.info("Properties: " + (ids.length > 1 ? ids.length + " objects" : hit.ref || hit.kind) + ". Enter applies, Escape returns to the canvas.");
   }
   // * steps through the signal layers (planes skipped); + and − are altium-tools.js stepLayer.
   function nextSignalLayer() {

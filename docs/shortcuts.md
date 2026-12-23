@@ -14,11 +14,11 @@ How to read the tables:
 - **Context** says where a binding applies (for example only on boards, or only while routing).
 - Your bindings override preset bindings in the same context. A live sequence prefix still takes precedence over a single key. Keyboard Shortcuts flags both clashes and keys hidden by a sequence.
 - Shortcuts contributed by bundled extensions apply while those extensions are enabled.
-- Commands without a key are still reachable from the menus and Quick Search (`Mod+Shift+P` or F1).
+- Commands without a key are still reachable from the menus and Quick Search (`Mod+Shift+P`, or F1 except in KiCad-like).
 
 Presets: [Altium-style (default)](#altium-style-default), [Waffle Classic](#waffle-classic), [KiCad-like](#kicad-like), [VS Code-like](#vs-code-like), [Allegro-like](#allegro-like), [Modern (Mac)](#modern-mac), [Altium + RTS camera (WASD, edge scroll)](#altium--rts-camera-wasd-edge-scroll).
 
-*Waffle Classic* keeps the defaults from before the Altium chord pass (R rotates, + and − zoom, Ctrl+D opens layer controls, no E, A, C or U prefixes). *KiCad-like* builds on Waffle Classic. *Allegro-like* builds on the default; *Modern (Mac)* has its own table (see [keymap-modern-mac.md](keymap-modern-mac.md)). Choose a preset in Preferences › Keyboard › Key preset or under Learn on the start page.
+*Waffle Classic* keeps the defaults from before the Altium chord pass (R rotates, + and − zoom, Ctrl+D opens layer controls, no E, A, C or U prefixes). *KiCad-like* builds on Waffle Classic with the keys of KiCad 10 for the commands that Waffle has; on boards D still starts the Altium sequences, and G drags. *Allegro-like* builds on the default; *Modern (Mac)* has its own table (see [keymap-modern-mac.md](keymap-modern-mac.md)). Choose a preset in Preferences › Keyboard › Key preset or under Learn on the start page.
 
 The *Altium-style*, *KiCad-like* and *VS Code-like* presets are named after the tools whose key habits they approximate. Waffle is not affiliated with or endorsed by Altium LLC, the KiCad project, Cadence Design Systems, Apple, Figma or Microsoft; see [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
@@ -112,7 +112,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 
 ## Altium-style (default)
 
-328 of 519 commands have a default key.
+332 of 520 commands have a default key.
 
 ### File
 
@@ -325,6 +325,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Cycle routing conflict mode | `Shift+R` | On boards, while routing |
 | Cycle gloss effort (weak, strong, off) | `Mod+Shift+G` | On boards, while routing |
 | Toggle following the cursor's path while routing | `5` | On boards, while routing |
+|  | `Shift+F` | On boards, while routing |
 | Add via while routing | `2` | On boards, while routing |
 | Next track width | `3` | On boards, while routing |
 | Next via size | `4` | On boards, while routing |
@@ -338,15 +339,16 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Interactive length tuning | `T` `R` | On boards |
 |  | `U` `R` | On boards |
 | Interactive diff pair length tuning | `T` `I` | On boards |
-| Length tuning: amplitude − | `1` | While length tuning |
-| Length tuning: amplitude + | `2` | While length tuning |
+| Length tuning: amplitude − | `,` | While length tuning |
+| Length tuning: amplitude + | `.` | While length tuning |
 | Length tuning: gap − | `3` | While length tuning |
 | Length tuning: gap + | `4` | While length tuning |
-| Length tuning: mitre − | `,` | While length tuning |
-| Length tuning: mitre + | `.` | While length tuning |
+| Length tuning: mitre − | `1` | While length tuning |
+| Length tuning: mitre + | `2` | While length tuning |
 | Length tuning: properties | `Tab` | While length tuning |
 | Length tuning: sawtooth rounding − | `[` | While length tuning |
 | Length tuning: sawtooth rounding + | `]` | While length tuning |
+| Gloss selected tracks | `Mod+Alt+G` | On boards |
 | Delete net copper (un-route net) | `U` `U` `N` | On boards |
 | Choose track width… | `Shift+W` | On boards, while routing |
 | Choose via size… | `Shift+V` | On boards, while routing |
@@ -397,6 +399,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Flip board view | `V` `B` | On boards |
 | Toggle heads-up display | `Shift+H` | On boards |
 | Toggle object snap | `Shift+E` | On boards |
+| Snap options… | `Mod+E` | On boards |
 | Fit design | `F` | Outside 3D view |
 | Fit objects | `V` `F` | Always |
 |  | `Mod+PageDown` | On schematics |
@@ -421,6 +424,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Previous snap spacing | `Shift+G` | Not on boards |
 | Choose snap spacing… | `G` | On boards |
 | Set custom snap spacing… | `Mod+G` | Always |
+|  | `Mod+Shift+G` | On boards, not routing |
 | Toggle units (mil / mm) | `Q` | Always |
 | Measure distance | `Ctrl+M` | Always |
 |  | `R` `M` | Always |
@@ -496,12 +500,14 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Focus previous part | `Shift+F6` | Always |
 | Zen mode (maximise the canvas) | `Mod+K` `Z` | Always |
 | Filter panel (query) | `F12` | Always |
+| List panel (SCH list / PCB list) | `Shift+F12` | Always |
 | Split editor / close split | `Mod+\` | Always |
 | Close split | `Mod+K` `W` | Always |
 | Split with counterpart (board or schematic) | `Mod+Alt+\` | Always |
 | Projects panel | `Mod+B` | Always |
 | Properties panel | `Mod+Alt+B` | Always |
 | Messages panel | `Mod+J` | Always |
+| Selection memory panel | `Ctrl+Q` | Always |
 | Next document (quick switcher) | `Ctrl+Tab` | Always |
 |  | `Mod+Alt+Right` | Always |
 | Previous document (quick switcher) | `Ctrl+Shift+Tab` | Always |
@@ -592,7 +598,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 
 ## Waffle Classic
 
-Only the commands this preset changes are listed (166). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (175). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (Waffle Classic)
 
@@ -687,6 +693,11 @@ Only the commands this preset changes are listed (166). Everything else is as in
 | Toggle following the cursor's path while routing | — | |
 | Next routing layer | `*` | On boards, while routing |
 | Interactive length tuning | `T` `R` | On boards |
+| Length tuning: amplitude − | `1` | While length tuning |
+| Length tuning: amplitude + | `2` | While length tuning |
+| Length tuning: mitre − | `,` | While length tuning |
+| Length tuning: mitre + | `.` | While length tuning |
+| Gloss selected tracks | — | |
 | Delete net copper (un-route net) | — | |
 | Choose track width… | — | |
 | Choose via size… | — | |
@@ -722,10 +733,12 @@ Only the commands this preset changes are listed (166). Everything else is as in
 | Quick search… | — | |
 | Flip board view | `V` `B` | On boards |
 |  | `Ctrl+F` | On boards, canvas focused |
+| Snap options… | — | |
 | Zoom in | `+` | Always |
 |  | `Mod++` | Always |
 | Zoom out | `-` | Always |
 | Toggle visible grid | `Ctrl+Shift+G` | On schematics |
+| Set custom snap spacing… | `Mod+G` | Always |
 | Measure distance | `Ctrl+M` | Always |
 | Layer controls | `Mod+D` | On boards |
 | Jump to object… | `J` `C` | Always |
@@ -773,10 +786,12 @@ Only the commands this preset changes are listed (166). Everything else is as in
 | Focus next part (side bars, panes, bottom panel) | — | |
 | Focus previous part | — | |
 | Zen mode (maximise the canvas) | — | |
+| List panel (SCH list / PCB list) | — | |
 | Close split | — | |
 | Projects panel | — | |
 | Properties panel | — | |
 | Messages panel | — | |
+| Selection memory panel | — | |
 | Next document (quick switcher) | — | |
 | Previous document (quick switcher) | — | |
 | Close document tab | — | |
@@ -824,7 +839,7 @@ Only the commands this preset changes are listed (166). Everything else is as in
 
 ## KiCad-like
 
-Only the commands this preset changes are listed (181). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (255). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (KiCad-like)
 
@@ -832,37 +847,49 @@ Only the commands this preset changes are listed (181). Everything else is as in
 | --- | --- | --- |
 | New project… | — | |
 | Print… | `Mod+P` | Always |
+| Save as… | `Mod+Shift+S` | Always |
+| Preferences… | `Mod+,` | Always |
+|  | `T` `P` | Not on schematics |
 
 ### Edit (KiCad-like)
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Duplicate | `Mod+D` | On schematics |
 | Select all | `Mod+A` | Always |
-| Deselect all | — | |
-| Rotate selection | `R` | Not moving |
-| Find in project… | — | |
+| Deselect all | `Mod+Shift+A` | Always |
+| Mirror horizontally | `X` | On schematics, either while moving or placing objects or not dragging |
+| Mirror vertically | `Y` | On schematics, either while moving or placing objects or not dragging |
+| Find in project… | `Mod+F` | On boards |
 | Find text… | `Mod+F` | On schematics |
 | Find and replace text… | `Mod+H` | Always |
 |  | `Mod+Alt+F` | Always |
+| Paste special… | `Mod+Shift+V` | Always |
 | Clipboard history (paste an earlier copy)… | — | |
-| Rotate clockwise | `Shift+Space` | Selection can rotate, not routing |
-|  | `R` | While moving, selection can rotate |
+| Rotate anticlockwise | `R` | Not routing |
+|  | `Space` | Selection can rotate, not routing |
+| Rotate clockwise | `Shift+R` | Not routing |
+|  | `Shift+Space` | Selection can rotate, not routing |
 | Move object | `M` | Not placing |
-| Align left | `Ctrl+Shift+L` | Something selected |
+| Align left | `Ctrl+Shift+L` | Not on boards, something selected |
 | Align right | `Ctrl+Shift+R` | Something selected |
 | Align top | `Ctrl+Shift+T` | Not on boards, something selected |
 | Align bottom | `Ctrl+Shift+B` | Something selected |
 | Align horizontal centres | — | |
 | Align vertical centres | — | |
-| Distribute horizontally | `Ctrl+Shift+H` | Something selected |
-| Distribute vertically | `Ctrl+Shift+V` | Not on boards, something selected |
+| Distribute horizontally | `Ctrl+Shift+H` | Not on boards, something selected |
+| Distribute vertically | — | |
 | Align to grid | `Ctrl+Shift+D` | Something selected |
-| Lasso select | `S` `L` | Not placing |
+| Lasso select | `S` `L` | Not on schematics, not placing |
 | Flip to other side | `F` | On boards, outside 3D view, either something selected or while moving or placing objects |
 |  | `L` | On boards, either while moving or placing objects or in 3D view and something selected |
+| Lock selection | `L` | On boards, not placing, not moving or placing objects, not dragging, outside 3D view, selection not locked |
+| Unlock selection | `L` | On boards, not placing, not moving or placing objects, not dragging, outside 3D view, selection locked |
 | Swap selected components | `Alt+S` | Always |
 |  | `Mod+Alt+S` | Always |
+| Change footprint… | `F` | On schematics, not placing, not moving or placing objects |
+|  | `T` `W` `F` | Not on schematics |
+|  | `Alt+Shift+F` | Always |
+| Replace with library part… | `T` `W` `L` | Not on schematics |
 | Select net | — | |
 | Delete objects by clicking | — | |
 | Select inside area | — | |
@@ -870,9 +897,11 @@ Only the commands this preset changes are listed (181). Everything else is as in
 | Move selection | — | |
 | Drag object | `G` | Not placing |
 | Select touching line | — | |
-| Select connection | — | |
+| Select connection | `U` | On boards, not placing, not moving or placing objects |
 | Select physical connection | — | |
 | Align objects… | — | |
+| Properties of the moving object | `E` | Canvas focused, either while moving or placing objects or while dragging, tool has no properties, not tuning |
+|  | `Tab` | Canvas focused, either while moving or placing objects or while dragging or while placing, tool has no properties, not tuning |
 | Store selection in memory 1 | — | |
 | Add selection to memory 1 | — | |
 | Recall selection memory 1 (twice: fly to it) | — | |
@@ -900,32 +929,55 @@ Only the commands this preset changes are listed (181). Everything else is as in
 | Store selection in memory 9 | — | |
 | Add selection to memory 9 | — | |
 | Recall selection memory 9 (twice: fly to it) | — | |
-| Rename designator or net | — | |
+| Rename designator or net | `U` | On schematics, not placing, not moving or placing objects |
+| Properties of the selected object | `E` | Not placing, not moving or placing objects, not dragging |
+| Done (end the current command) | `End` | While a tool is active |
 
 ### Place (KiCad-like)
 
 | Command | Keys | Context |
 | --- | --- | --- |
 | Place component | `A` | Not placing |
-|  | `P` `P` | On schematics |
 |  | `P` `C` | On boards |
-| Route | `W` | On schematics, not routing |
-|  | `X` | On boards, not routing |
-|  | `P` `W` | On schematics |
+| Route | `X` | On boards, not routing |
+|  | `W` | On schematics, not routing |
 |  | `P` `T` | On boards |
 |  | `Ctrl+W` | Not routing |
 | Start wire at cursor | — | |
-| Place via | `Mod+Shift+V` | On boards |
+| Place via | `Mod+Shift+X` | On boards |
 |  | `P` `V` | On boards |
-| Place label | `L` | On schematics, not placing, not moving or placing objects, not dragging |
-|  | `Mod+Shift+T` | On boards |
-|  | `P` `N` | On schematics |
+| Place label | `Mod+Shift+T` | On boards |
+|  | `L` | On schematics, not placing, not moving or placing objects, not dragging |
 |  | `P` `S` | On boards |
 | Place junction | `J` | On schematics, not placing |
-|  | `P` `J` | On schematics |
-| Interactive differential pair routing | `P` `I` | On boards |
-| Place polygon pour cutout | — | |
-| Insert or search… | `/` | Always |
+| Place power port… | `P` | On schematics, not placing, not moving or placing objects |
+| Place port… | `H` | On schematics, not placing, not moving or placing objects |
+| Place off-sheet connector… | `Mod+L` | On schematics |
+| Place sheet symbol… | `S` | On schematics, not placing, not moving or placing objects |
+| Place sheet entry | — | |
+| Place bus | `B` | On schematics, not placing, not moving or placing objects |
+| Place bus entry | `Z` | On schematics, not placing, not moving or placing objects |
+| Place generic no ERC | `Q` | On schematics, not placing, not moving or placing objects |
+| Place text string… | `T` | On schematics, not placing, not moving or placing objects |
+| Place text frame | — | |
+| Place note | — | |
+| Draw line | `I` | On schematics, not placing, not moving or placing objects |
+| Draw rectangle | — | |
+| Draw arc | — | |
+| Draw polygon | — | |
+| Place image… | — | |
+| Interactive differential pair routing | `6` | On boards, not routing |
+|  | `P` `I` | On boards |
+| Place polygon pour… | `Alt+Z` | On boards |
+|  | `P` `G` | On boards |
+| Place polygon pour cutout | `Shift+C` | On boards |
+| Place line | `Mod+Shift+L` | On boards |
+|  | `P` `L` | On boards |
+| Place keepout region | `Mod+Shift+K` | On boards |
+|  | `P` `K` `R` | On boards |
+| Place linear dimension | `Mod+Shift+H` | On boards |
+|  | `P` `D` `L` | On boards |
+| Insert or search… | `/` | Not routing |
 
 ### Routing (KiCad-like)
 
@@ -935,9 +987,36 @@ Only the commands this preset changes are listed (181). Everything else is as in
 | Cycle gloss effort (weak, strong, off) | — | |
 | Toggle following the cursor's path while routing | — | |
 | Next routing layer | `*` | On boards, while routing |
-| Interactive length tuning | `T` `R` | On boards |
+| Add via while routing | `V` | On boards, while routing |
+|  | `2` | On boards, while routing |
+| Next track width | `W` | On boards, while routing |
+|  | `3` | On boards, while routing |
+| Previous track width | `Shift+W` | On boards, while routing |
+| Next via size | `'` | On boards, while routing |
+|  | `4` | On boards, while routing |
+| Previous via size | `\` | On boards, while routing |
+| Turn the next corner | `/` | While routing |
+|  | `Space` | While routing |
+| Cycle 90°, 45° and free-angle modes | `Mod+/` | While routing |
+|  | `Shift+Space` | While routing |
+| Edit tool properties | `E` | Canvas focused, tool has properties |
+|  | `Tab` | Canvas focused, tool has properties |
+| Interactive length tuning | `7` | On boards, not routing |
+|  | `T` `R` | On boards |
+| Interactive diff pair length tuning | `8` | On boards, not routing |
+|  | `T` `I` | On boards |
+| Diff pair skew tuning | `9` | On boards, not routing, outside 3D view |
+| Length tuning: amplitude − | `4` | While length tuning |
+| Length tuning: amplitude + | `3` | While length tuning |
+| Length tuning: gap − | `2` | While length tuning |
+| Length tuning: gap + | `1` | While length tuning |
+| Length tuning: mitre − | `,` | While length tuning |
+| Length tuning: mitre + | `.` | While length tuning |
+| Length tuning: properties | `Mod+L` | While length tuning |
+|  | `Tab` | While length tuning |
+| Gloss selected tracks | — | |
 | Delete net copper (un-route net) | — | |
-| Choose track width… | — | |
+| Choose track width… | `Q` | On boards, while routing |
 | Choose via size… | — | |
 | Un-route all | — | |
 | Un-route connection | — | |
@@ -959,44 +1038,67 @@ Only the commands this preset changes are listed (181). Everything else is as in
 | Step cursor right | `Right` | Canvas focused |
 | Step cursor up | `Up` | Canvas focused |
 | Step cursor down | `Down` | Canvas focused |
-| Step cursor left ×10 | `Shift+Left` | Canvas focused |
-| Step cursor right ×10 | `Shift+Right` | Canvas focused |
-| Step cursor up ×10 | `Shift+Up` | Canvas focused |
-| Step cursor down ×10 | `Shift+Down` | Canvas focused |
+| Step cursor left ×10 | `Mod+Left` | Canvas focused, nothing selected |
+| Step cursor right ×10 | `Mod+Right` | Canvas focused, nothing selected |
+| Step cursor up ×10 | `Mod+Up` | Canvas focused, nothing selected |
+| Step cursor down ×10 | `Mod+Down` | Canvas focused, nothing selected |
 
 ### View (KiCad-like)
 
 | Command | Keys | Context |
 | --- | --- | --- |
 | Quick search… | — | |
-| Flip board view | `V` `B` | On boards |
-|  | `Ctrl+F` | On boards, canvas focused |
+| Flip board view | `V` `B` | On boards, unless on boards and while routing |
+| Snap options… | — | |
 | Fit design | `Home` | Always |
 | Fit objects | `Mod+Home` | Always |
-| Zoom in | `+` | Always |
+| Fit document | `V` `D` | Unless on boards and while routing |
+|  | `Mod+PageDown` | On boards |
+|  | `Mod+0` | Always |
+| Zoom in | `+` | Unless on boards and outside 3D view |
 |  | `Mod++` | Always |
-| Zoom out | `F2` | Always |
-|  | `-` | Always |
+| Zoom out | `Mod+-` | Always |
+|  | `-` | Unless on boards and outside 3D view |
+| Zoom in at cursor | `F1` | Always |
+|  | `PageUp` | Always |
+|  | `Shift+PageUp` | Not on boards |
+| Zoom out at cursor | `F2` | Always |
+|  | `PageDown` | Always |
+|  | `Shift+PageDown` | Not on boards |
+| Pan tool | `H` | Not on boards, not on schematics |
 | Toggle visible grid | `Ctrl+Shift+G` | On schematics |
 | Next snap spacing | `N` | Not routing |
 | Previous snap spacing | `Shift+N` | Not routing |
 | Choose snap spacing… | — | |
+| Set custom snap spacing… | `Mod+G` | Always |
 | Toggle units (mil / mm) | `Mod+U` | Always |
 | Measure distance | `Mod+Shift+M` | Always |
-| Layer controls | `Mod+D` | On boards |
+| View configuration… | `Mod+L` | On boards, not tuning |
+| 3D layout mode | `Alt+3` | On boards |
+|  | `3` | On boards, not routing, not tuning, not placing |
+| 3D: view from top | `Z` | On boards, in 3D view |
+|  | `0` | On boards, in 3D view |
+| 3D: view from bottom | `Shift+Z` | On boards, in 3D view |
+|  | `9` | On boards, in 3D view |
+| Cycle single-layer view | `H` | On boards |
+|  | `Shift+S` | On boards |
 | Show unrouted connections | — | |
+| Show all commands (quick search) | `Mod+Shift+P` | Always |
 | Jump to object… | — | |
 | Jump to location… | — | |
-| Next layer | — | |
-| Previous layer | — | |
+| Highlight net | ``` | Always |
+| Next layer | `+` | On boards, outside 3D view |
+| Previous layer | `-` | On boards, outside 3D view |
 | Next signal layer | — | |
-| Pan view left | — | |
+| Clear filter and net highlight | `~` | Always |
+|  | `Shift+C` | Not on boards |
+| Pan view left | `Shift+Left` | Canvas focused |
 | Pan view left (fast) | — | |
-| Pan view right | — | |
+| Pan view right | `Shift+Right` | Canvas focused |
 | Pan view right (fast) | — | |
-| Pan view up | — | |
+| Pan view up | `Shift+Up` | Canvas focused |
 | Pan view up (fast) | — | |
-| Pan view down | — | |
+| Pan view down | `Shift+Down` | Canvas focused |
 | Pan view down (fast) | — | |
 | Previous view | — | |
 | Next view | — | |
@@ -1031,38 +1133,54 @@ Only the commands this preset changes are listed (181). Everything else is as in
 | Focus next part (side bars, panes, bottom panel) | — | |
 | Focus previous part | — | |
 | Zen mode (maximise the canvas) | — | |
+| List panel (SCH list / PCB list) | — | |
 | Close split | — | |
 | Projects panel | — | |
 | Properties panel | — | |
 | Messages panel | — | |
+| Selection memory panel | — | |
 | Next document (quick switcher) | — | |
 | Previous document (quick switcher) | — | |
 | Close document tab | — | |
 | Focus the projects panel | — | |
 | Show extensions | — | |
 | Toggle the scripting console | — | |
+| Library panel | `T` `L` | Not on schematics |
 
 ### Tools (KiCad-like)
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Next violation | — | |
+| Up hierarchy (parent sheet) | `Alt+Up` | On schematics |
+|  | `Alt+Backspace` | On schematics |
+| Cross probe to the other document | `T` `C` | Not on schematics |
+| Next violation | `Mod+Shift+F3` | Always |
 | Previous violation | — | |
 | Next design insight | — | |
 | Previous design insight | — | |
+| Design rule check… | `T` `D` | Not on schematics |
+| Repour all polygons | `B` | On boards, not placing, not moving or placing objects |
+|  | `T` `G` `A` | On boards |
 | Slice polygon pour | — | |
 | Combine selected polygons | — | |
 | Subtract polygons from selected | — | |
+| Annotate schematics… | — | |
 | Annotate schematics quietly | — | |
 | Force annotate all schematics | — | |
 | Reset schematic designators | — | |
 | Keyboard shortcuts… | — | |
+| IPC footprint wizard… | `T` `F` | Not on schematics |
+| New footprint / edit selected footprint… | `Mod+E` | On boards |
+| New symbol / edit selected symbol… | `Mod+E` | On schematics |
+|  | `T` `Y` | Not on schematics |
 
 ### Project (KiCad-like)
 
 | Command | Keys | Context |
 | --- | --- | --- |
 | Validate project (compile) | — | |
+| Update PCB document (ECO)… | `F8` | Always |
+|  | `D` `U` | Always |
 | Compare… | — | |
 | Annotate mode (comment on objects and areas) | — | |
 
@@ -1083,7 +1201,7 @@ Only the commands this preset changes are listed (181). Everything else is as in
 
 ## VS Code-like
 
-Only the commands this preset changes are listed (18). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (19). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### Edit (VS Code-like)
 
@@ -1115,10 +1233,11 @@ Only the commands this preset changes are listed (18). Everything else is as in 
 
 | Command | Keys | Context |
 | --- | --- | --- |
+| Snap options… | — | |
 | Fit objects | `V` `F` | Always |
 | Fit document | `V` `D` | Always |
 |  | `Mod+0` | Always |
-| Set custom snap spacing… | — | |
+| Set custom snap spacing… | `Mod+Shift+G` | On boards, not routing |
 | Jump to object… | `Mod+Shift+O` | Always |
 |  | `Mod+T` | Always |
 |  | `J` `C` | Always |
@@ -1231,7 +1350,7 @@ Only the commands this preset changes are listed (20). Everything else is as in 
 
 ## Modern (Mac)
 
-Only the commands this preset changes are listed (262). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (270). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (Modern (Mac))
 
@@ -1388,6 +1507,11 @@ Only the commands this preset changes are listed (262). Everything else is as in
 | Cycle 90°, 45° and free-angle modes | `M` | While routing |
 | Interactive length tuning | `U` | On boards, not placing |
 | Interactive diff pair length tuning | `Shift+U` | On boards, not placing |
+| Length tuning: amplitude − | `1` | While length tuning |
+| Length tuning: amplitude + | `2` | While length tuning |
+| Length tuning: mitre − | `,` | While length tuning |
+| Length tuning: mitre + | `.` | While length tuning |
+| Gloss selected tracks | — | |
 | Delete net copper (un-route net) | — | |
 | Choose track width… | `W` | On boards, while routing |
 | Un-route all | — | |
@@ -1422,6 +1546,7 @@ Only the commands this preset changes are listed (262). Everything else is as in
 | Flip board view | `Mod+K` `Mod+F` | On boards |
 | Toggle heads-up display | — | |
 | Toggle object snap | — | |
+| Snap options… | — | |
 | Fit design | — | |
 | Fit objects | — | |
 | Fit document | `Mod+0` | Always |
@@ -1487,9 +1612,11 @@ Only the commands this preset changes are listed (262). Everything else is as in
 | Focus previous part | — | |
 | Zen mode (maximise the canvas) | `Mod+K` `Mod+Z` | Always |
 | Filter panel (query) | — | |
+| List panel (SCH list / PCB list) | — | |
 | Close split | `Mod+K` `Mod+W` | Always |
 | Properties panel | `Mod+Alt+I` | Always |
 |  | `Mod+I` | Always |
+| Selection memory panel | — | |
 | Next document (quick switcher) | `Ctrl+Tab` | Always |
 |  | `Mod+}` | Always |
 |  | `Mod+Shift+]` | Always |

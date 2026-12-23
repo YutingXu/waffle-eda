@@ -5,9 +5,9 @@
 globalThis.WaffleKeymapPresets = (() => {
   const K=globalThis.WaffleKeymap;
   const G=K.sharedGroups;
-  // Commands only the Allegro-like and Modern (Mac) presets bind, registered here so the eager keymap.js stays small:
-  // Save As, Done / Cancel (command-bar.js), document tabs 1…9 (vscode-keys.js; ⌘9 = last tab).
-  const NEW_COMMANDS=[["save-as","Save as…","File","","views"],["escape-done","Done (end the current command)","Edit","Done"],["escape-cancel","Cancel the current command","Edit","Cancel"],
+  // Commands only the KiCad-like, Allegro-like and Modern (Mac) presets bind, registered here so the eager keymap.js stays small:
+  // Save As, Properties (altium-keys.js, also a double-click), Done / Cancel (command-bar.js), document tabs 1…9 (vscode-keys.js; ⌘9 = last tab).
+  const NEW_COMMANDS=[["save-as","Save as…","File","","views"],["board-properties","Properties of the selected object","Edit","Properties"],["escape-done","Done (end the current command)","Edit","Done"],["escape-cancel","Cancel the current command","Edit","Cancel"],
     ...[1,2,3,4,5,6,7,8,9].map(n=>["doc-tab-"+n,n<9?"Go to document tab "+n:"Go to the last document tab","Window",n<9?"Tab "+n:"Last tab","views"])];
   for(const [id,title,category,short,reach] of NEW_COMMANDS)if(!K.command(id))K.registerCommand({id,title,category,reach,...(short?{short}:{})});
   {
@@ -34,7 +34,7 @@ globalThis.WaffleKeymapPresets = (() => {
     ...G.edit,["Mod+P","print"],["Mod+D","duplicate","schematic"],
     ...G.swap,
     ["Mod+Shift+P","command-palette"],["F1","command-palette"],["/","insert-palette"],...G.jump,
-    ...G.turn,...G.pointer,...G.tuning,...G.route,["*","route-layer-next","routing"],...G.moving.map(row=>[...row.slice(0,3),NEW]),
+    ...G.turn,...G.pointer,...G.tuningPairs,...G.tuning,...G.route,["*","route-layer-next","routing"],...G.moving.map(row=>[...row.slice(0,3),NEW]),
     ...K.arrows((A,d)=>[[A,"cursor-"+d,"canvas"],["Shift+"+A,"cursor-"+d+"-10","canvas"]]),
     ...G.remove,...G.zoom,...G.keys,...G.views,
     ["Ctrl+F","flip-board","pcb && canvas"],["R","rotate","!moving"],["R","rotate-cw","moving && rotatable"],
@@ -42,15 +42,35 @@ globalThis.WaffleKeymapPresets = (() => {
     ["M D","drag-object","",NEW]
   ];
   K.definePreset("classic",{rows:CLASSIC});
-  // KiCad single keys; the Altium Place sequences stay available.
+  // KiCad-like: the keys of KiCad 10 wherever Waffle has the command (its *_actions.cpp and router_tool.cpp), on top of
+  // Waffle Classic. A key of KiCad's takes the Altium sequences that start with it: on sheets P, T and S. Boards keep them
+  // (KiCad's P, T and D there have no command here, or one that G has).
+  const FREE=" && !placing && !carrying",BOARD="pcb"+FREE,SHEET="schematic"+FREE;
   K.definePreset("kicad",{base:"classic",without:["deselect","fit","fit-objects","goto-object","goto-location","grid-next","grid-prev","grid-picker","toggle-units","measure"],rows:[
-    ["A","library","!placing"],["W","route","schematic && !routing"],["X","route","pcb && !routing"],["W",""],
-    ["Mod+Shift+V","via","pcb"],["L","label","schematic && !placing && !carrying && !dragging",{wasWhen:"schematic && !placing"}],["L","","!pcb"],["Mod+Shift+T","label","pcb"],
-    ["J","junction","schematic && !placing"],["M","move-object","!placing"],["G","drag-object","!placing",NEW],["Mod+Shift+M","measure"],
-    ["Home","fit"],["Mod+Home","fit-objects"],["F2","zoom-out"],["Mod+F1","shortcuts"],["Shift+F1",""],
-    ["N","grid-next","!routing"],["Shift+N","grid-prev","!routing"],["Mod+U","toggle-units"],
-    ["F","flip-side","pcb && !view3d && (selection || carrying)",NEW],
-    ["Alt+S","swap-components"],["T W S",""],["Mod+?","cheatsheet"],["Mod+Shift+/","cheatsheet"]
+    // Both editors.
+    ["R","rotate-ccw","!routing",NEW],["Shift+R","rotate-cw","!routing",NEW],["M","move-object","!placing"],["G","drag-object","!placing",NEW],["A","library","!placing"],
+    ["E","tool-properties","canvas && canProperties",NEW],["E","move-properties","canvas && (carrying || dragging) && !canProperties && !tuning",NEW],["E","board-properties","!placing && !carrying && !dragging",NEW],
+    ["Mod+D","duplicate","",NEW],["Mod+Shift+V","paste-special","",NEW],["Mod+Shift+A","deselect","",NEW],["Mod+Shift+S","save-as","",NEW],["End","escape-done","interactive",NEW],
+    ["`","highlight-net","",NEW],["~","query-clear","",NEW],["/","route-bend","routing",NEW],["Mod+/","route-mode","routing",NEW],
+    ["F1","zoom-in-pointer","",NEW],["F2","zoom-out-pointer","",NEW],["Mod+-","zoom-out","",{was:"F2"}],["Home","fit"],["Mod+Home","fit-objects"],
+    ["F8","eco","",NEW],["Mod+Shift+F3","drc-next","",NEW],["N","grid-next","!routing"],["Shift+N","grid-prev","!routing"],["Mod+U","toggle-units"],["Mod+Shift+M","measure"],
+    ["Alt+S","swap-components"],["T W S",""],["Mod+F1","shortcuts"],["Shift+F1",""],["Mod+?","cheatsheet"],["Mod+Shift+/","cheatsheet"],
+    ...K.arrows((A,d)=>[["Shift+"+A,"camera-pan-"+d,"canvas",NEW],["Mod+"+A,"cursor-"+d+"-10","canvas && !selection",NEW]]),
+    // Boards. In 3D, + and - go on zooming.
+    ["X","route","pcb && !routing"],["6","route-diffpair","pcb && !routing",NEW],["7","length-tune","pcb && !routing",NEW],["8","length-tune-pair","pcb && !routing",NEW],["9","length-tune-skew","pcb && !routing && !view3d",NEW],
+    ["F","flip-side","pcb && !view3d && (selection || carrying)",NEW],["L","flip-side","pcb && (carrying || view3d && selection)",{wasWhen:"pcb && (moving || tool == place || dragging || view3d && selection)"}],
+    ["L","lock",BOARD+" && !dragging && !view3d && !allLocked",NEW],["L","unlock",BOARD+" && !dragging && !view3d && allLocked",NEW],["L","","pcb",NEW],["L","","!pcb"],
+    ["U","select-connection",BOARD,NEW],["B","repour",BOARD,NEW],["Mod+F","find","pcb",NEW],["Mod+E","library:footprint-editor","pcb",NEW],
+    ["Mod+Shift+X","via","pcb",{was:"Mod+Shift+V"}],["Mod+Shift+T","label","pcb"],["Mod+Shift+L","pcb-line","pcb",NEW],["Mod+Shift+H","pcb-dim-linear","pcb",NEW],["Mod+Shift+K","pcb-keepout-region","pcb",NEW],
+    ["Alt+Z","polygon-pour","pcb",NEW],["Shift+C","pcb-pour-cutout","pcb",NEW],["+","layer-next","pcb && !view3d",NEW],["-","layer-prev","pcb && !view3d",NEW],["H","layer-mode","pcb",NEW],
+    ["Alt+3","view-3d","pcb",NEW],["Z","view3d-top","view3d",NEW],["Shift+Z","view3d-bottom","view3d",NEW],
+    ["V","route-via","routing",NEW],["W","route-width","routing",NEW],["Shift+W","route-width-prev","routing",NEW],["Q","route-width-pick","routing",NEW],["'","route-via-size","routing",NEW],["\\","route-via-size-prev","routing",NEW],
+    ["1","length-gap-up","tuning",{was:"4"}],["2","length-gap-down","tuning",{was:"3"}],["3","length-amplitude-up","tuning",{was:"2"}],["4","length-amplitude-down","tuning",{was:"1"}],["Mod+L","length-properties","tuning",NEW],
+    // Sheets.
+    ["W","route","schematic && !routing"],["W",""],["B","sch-bus",SHEET,NEW],["Z","sch-bus-entry",SHEET,NEW],["J","junction","schematic && !placing"],["Q","sch-noerc",SHEET,NEW],
+    ["L","label","schematic && !placing && !carrying && !dragging",{wasWhen:"schematic && !placing"}],["Mod+L","sch-offsheet","schematic",NEW],["H","sch-port",SHEET,NEW],["P","sch-power",SHEET,NEW],["S","sch-sheet-symbol",SHEET,NEW],
+    ["T","sch-text",SHEET,NEW],["I","sch-line",SHEET,NEW],["X","mirror-x","schematic && (carrying || !dragging)",{wasWhen:"schematic && (placing || dragging)"}],["Y","mirror-y","schematic && (carrying || !dragging)",{wasWhen:"schematic && (placing || dragging)"}],
+    ["U","rename-object",SHEET,NEW],["F","swap-variant-pick",SHEET,NEW],["Mod+E","library:symbol-editor","schematic",NEW],["Alt+Up","sch-hierarchy-up","schematic",NEW],["Alt+Backspace","sch-hierarchy-up","schematic",NEW]
   ]});
   // VS Code-like: VS Code meanings everywhere, built on the Altium-style default (which already has
   // the VS Code keys that clash with nothing). VSCODE_DECISIONS lists each decision.
@@ -189,7 +209,7 @@ globalThis.WaffleKeymapPresets = (() => {
     // Routing (inside a live route).
     ["Shift+Space","route-bend","routing"],["M","route-mode","routing"],["V","route-via","routing"],...G.route,["W","route-width-pick","routing"],["Shift+V","route-via-pick","routing"],
     ["Tab","tool-properties","canvas && canProperties"],
-    ...G.tuning,...G.moving,
+    ...G.tuningPairs,...G.tuning,...G.moving,
     // Arrows nudge the selection (Figma), step the cursor while placing, and pan the view otherwise. Space held pans (Figma).
     ...K.arrows((A,d)=>[[A,"nudge-"+d,"canvas && "+SEL],["Shift+"+A,"nudge-"+d+"-10","canvas && "+SEL],[A,"cursor-"+d,"canvas && placing"],["Shift+"+A,"cursor-"+d+"-10","canvas && placing"],
       [A,"camera-pan-"+d,"canvas && !selection && !placing"],["Shift+"+A,"camera-pan-"+d+"-fast","canvas && !selection && !placing"]]),
@@ -256,7 +276,7 @@ globalThis.WaffleKeymapPresets = (() => {
     ["⌘1…⌘9 selection memory, J 1…9 saved views","⌘1…⌘9 are document tabs here. Selection memory and saved views stay on Window › Selection memory and the palette."],
     ["⌘G Find Next","Waffle's find opens a list; there is no incremental find to repeat, so ⌘G groups as in Figma."],
     ["⇧⌘1 / ⇧1 zoom to fit (Figma)","Shift+digit types a different character on each layout; ⌘0 fits."],
-    ["F2 rename","Return renames, as in Finder."],["Ctrl+W route, Ctrl+M measure, Ctrl+H select net","Altium-isms on Control; R, M and the palette replace them."]
+    ["F2 rename","Return renames, as in Finder."],["Move object, Move selection and Drag (M M, M S, M D)","No free letter fits: M measures and V selects. Drag with the mouse to move. The commands stay in Quick Search, and Move object on the Active bar."],["Ctrl+W route, Ctrl+M measure, Ctrl+H select net","Altium-isms on Control; R, M and the palette replace them."]
   ];
   // The Modern palette takes focus immediately. Continue its actual key sequence in the input.
   function continuation(lead,start,state,canvas,hint){

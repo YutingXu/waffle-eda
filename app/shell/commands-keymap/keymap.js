@@ -175,7 +175,7 @@ globalThis.WaffleKeymap = (() => {
     busRouting:s=>!!s.busRouting,
     selection:s=>!!s.selected||s.selectionCount>0,"selection.count":s=>s.selectionCount??(s.selected?1:0),
     tuning:s=>!!s.tuning&&typeof s.tool==="string"&&s.tool.startsWith("length-tune"),
-    rotatable:s=>!!s.rotatable,canvas:(s,c)=>c,view3d:s=>!!s.view3d,canProperties:s=>!!s.canProperties,cursorAt:s=>!!s.cursorAt,carrying:s=>!!s.carrying,dragging:s=>!!s.dragging,
+    rotatable:s=>!!s.rotatable,allLocked:s=>!!s.allLocked,canvas:(s,c)=>c,view3d:s=>!!s.view3d,canProperties:s=>!!s.canProperties,cursorAt:s=>!!s.cursorAt,carrying:s=>!!s.carrying,dragging:s=>!!s.dragging,
     suggestion:s=>s.suggestion??!!globalThis.WaffleRouteSuggest?.visible?.(),suggestTab:s=>s.suggestTab??!!globalThis.WaffleRouteSuggest?.tabAccepts?.(),
     focus:s=>s.focus||"",
     true:()=>true,false:()=>false
@@ -260,7 +260,7 @@ globalThis.WaffleKeymap = (() => {
   const WHEN_WORDS={pcb:"on boards","!pcb":"not on boards",schematic:"on schematics","!schematic":"not on schematics",
     routing:"while routing","!routing":"not routing",placing:"while placing","!placing":"not placing",interactive:"while a tool is active","!interactive":"no tool active",
     moving:"while moving","!moving":"not moving",selection:"something selected","!selection":"nothing selected",canvas:"canvas focused","!canvas":"outside the canvas",
-    rotatable:"selection can rotate","!rotatable":"nothing to rotate",tuning:"while length tuning","!tuning":"not tuning",canProperties:"tool has properties","!canProperties":"tool has no properties",
+    rotatable:"selection can rotate","!rotatable":"nothing to rotate",allLocked:"selection locked","!allLocked":"selection not locked",tuning:"while length tuning","!tuning":"not tuning",canProperties:"tool has properties","!canProperties":"tool has no properties",
     suggestion:"route ghost shown",suggestTab:"Tab accepts the route ghost",busRouting:"while routing a bus",cursorAt:"keyboard cursor shown","!cursorAt":"no keyboard cursor",dragging:"while dragging","!dragging":"not dragging",carrying:"while moving or placing objects","!carrying":"not moving or placing objects",
     view3d:"in 3D view","!view3d":"outside 3D view",sticky:"while objects follow the pointer","!sticky":"no objects following the pointer",true:"always",false:"never"};
   const TOOL_WORDS={select:"Select",route:"Route",via:"Via",place:"Place",pan:"Pan",label:"Label",measure:"Measure","move-object":"Move"};
@@ -614,10 +614,10 @@ globalThis.WaffleKeymap = (() => {
       ["Shift+F10","context-menu","canvas"],["ContextMenu","context-menu","canvas"]
     ],
     tuning:[
-      ["1","length-amplitude-down","tuning"],["2","length-amplitude-up","tuning"],["3","length-gap-down","tuning"],["4","length-gap-up","tuning"],
-      [",","length-miter-down","tuning"],[".","length-miter-up","tuning"],["Tab","length-properties","tuning"],
+      ["3","length-gap-down","tuning"],["4","length-gap-up","tuning"],["Tab","length-properties","tuning"],
       ["[","length-rounding-down","tuning"],["]","length-rounding-up","tuning"]
     ],
+    tuningPairs:[["1","length-amplitude-down","tuning"],["2","length-amplitude-up","tuning"],[",","length-miter-down","tuning"],[".","length-miter-up","tuning"]],
     route:[
       // Interactive routing (Altium): Shift+R conflict mode, 2 via, 3 width, 4 via size, , . arc radius.
       ["Shift+R","route-conflict","routing"],["2","route-via","routing"],["3","route-width","routing"],
@@ -674,7 +674,10 @@ globalThis.WaffleKeymap = (() => {
     ...arrows((K,d)=>[["Mod+"+K,"nudge-"+d,NUDGE,NUDGED],["Mod+Shift+"+K,"nudge-"+d+"-10",NUDGE,NUDGED]]),
     ...G.edit,["Mod+P","quick-open"],
     ...G.swap,
-    ["Mod+Shift+P","command-palette"],["F1","command-palette"],["/","search"],...G.jump,["F8","drc-next"],["Shift+F8","drc-prev"],["Alt+F8","insights-next"],["Mod+F8","insights-next","",NEW],["Shift+Alt+F8","insights-prev"],["Mod+Shift+F8","insights-prev","",NEW],...G.turn,...G.pointer,...G.tuning,...G.route,
+    ["Mod+Shift+P","command-palette"],["F1","command-palette"],["/","search"],...G.jump,["F8","drc-next"],["Shift+F8","drc-prev"],["Alt+F8","insights-next"],["Mod+F8","insights-next","",NEW],["Shift+Alt+F8","insights-prev"],["Mod+Shift+F8","insights-prev","",NEW],...G.turn,...G.pointer,
+    // Altium changes the amplitude with , and . and the mitre with 1 and 2.
+    [",","length-amplitude-down","tuning",{was:"1"}],[".","length-amplitude-up","tuning",{was:"2"}],["1","length-miter-down","tuning",{was:","}],["2","length-miter-up","tuning",{was:"."}],
+    ...G.tuning,...G.route,
     ...arrows((K,d)=>[[K,"cursor-"+d,"canvas && (selection || placing)"],["Shift+"+K,"cursor-"+d+"-10","canvas && (selection || placing)"],
       [K,"camera-pan-"+d,"canvas && !selection && !placing"],["Shift+"+K,"camera-pan-"+d+"-fast","canvas && !selection && !placing"]]),
     ...G.remove,
@@ -686,8 +689,9 @@ globalThis.WaffleKeymap = (() => {
     // Layers (numpad + − *; plain + and − too). Schematics keep + / − for zoom.
     ["+","layer-next","pcb"],["-","layer-prev","pcb"],["*","layer-signal-next","pcb"],["+","zoom-in","!pcb"],["-","zoom-out","!pcb"],
     ["Shift+W","route-width-pick","routing"],["Shift+V","route-via-pick","routing"],
-    ["Mod+Shift+G","route-gloss-effort","routing"],
-    ["5","route-follow","routing"],
+    ["Mod+Shift+G","route-gloss-effort","routing"],["Mod+Shift+G","grid-custom","pcb && !routing",NEW],["Mod+Alt+G","route-gloss","pcb",NEW],
+    ["5","route-follow","routing"],["Shift+F","route-follow","routing",NEW],
+    ["Shift+F12","pcb-list","",NEW],["Mod+E","snap-options","pcb",NEW],["Ctrl+Q","selection-memory","",NEW], // ⌘Q quits
     ["Ctrl+H","select-net","pcb"],["Ctrl+H","find-replace","schematic"],["Mod+Shift+F","find-replace"],["Mod+D","duplicate"],
     // Edit: E D delete by clicking, E S select…, E M move….
     ["E D","delete-pick","!placing"],...under("E S",AREAS),
@@ -855,8 +859,10 @@ globalThis.WaffleKeymap = (() => {
     // An empty list cleared the command in every set.
     return !own.list.length?{add:[],remove:[],clear:true}:known(id,own.set)?difference(asBefore(base(id,own.set)),own.list):null;
   }
-  // Whether another command of the set had this key in 0.8.7, where the row now has it.
-  const took=(x,id)=>[...commands.keys()].some(from=>base(from).some(y=>y.was&&keyText(y.was)===keyText(x.key)&&meet([id,x.when],[from,y.wasWhen??y.when])));
+  // Whether the set moved this key to the command since 0.8.7: another command had it there where the row now has it, or it
+  // stands in for a key of the command that the set gave away.
+  const took=(x,id)=>[...commands.keys()].some(from=>base(from).some(y=>y.was&&(keyText(y.was)===keyText(x.key)?meet([id,x.when],[from,earlier(y).when]):
+    from===id&&meet([id,x.when],[id,earlier(y).when])&&!(y.key&&meet([id,x.when],[id,y.when])))));
   const meet=([a,when],[b,other])=>{const x=statesOf(contextOf(commands.get(a)?.when,when)),y=statesOf(contextOf(commands.get(b)?.when,other));return x.some((v,i)=>v&&y[i]);};
   // Ctrl+key that became Mod+key still runs the command as before.
   const sameKeys=(a,b)=>keyText(a).replace("Ctrl+","Mod+")===keyText(b).replace("Ctrl+","Mod+");
@@ -1027,11 +1033,12 @@ globalThis.WaffleKeymap = (() => {
 
   // ---------------------------------------------------------------- analysis
   // The key state for what the editor knows: `count` objects or a `field` selected, objects `held` by the pointer, a drag
-  // that has moved something (`dragging`, also a segment) or needs no button (`sticky`), and `rotatable`, read when asked.
+  // that has moved something (`dragging`, also a segment) or needs no button (`sticky`), and, read when asked, whether
+  // something turns (`rotatable`) and whether all that is selected is locked (`allLocked`).
   function stateOf(f){
     const {kind,tool="select",count=0}=f,held=!!f.held||tool==="sch-place";
     return {kind,tool,documentId:f.documentId??"d",canvas:!!f.canvas,interactive:tool!=="select"&&tool!=="pan",selected:count>0||!!f.field,selectionCount:count,
-      carrying:held,dragging:!!f.dragging,sticky:!!f.sticky,tuning:!!f.tuning,busRouting:!!f.bus,view3d:!!f.view3d,cursorAt:!!f.cursorAt,get rotatable(){return !!f.rotatable;},
+      carrying:held,dragging:!!f.dragging,sticky:!!f.sticky,tuning:!!f.tuning,busRouting:!!f.bus,view3d:!!f.view3d,cursorAt:!!f.cursorAt,get rotatable(){return !!f.rotatable;},get allLocked(){return !!f.allLocked;},
       canProperties:kind==="pcb"?tool==="route"||tool==="route-diffpair"||tool==="via":tool==="label"||held&&(tool==="place"||tool==="sch-place"),
       suggestion:f.suggestion,suggestTab:f.suggestTab};
   }
@@ -1047,7 +1054,7 @@ globalThis.WaffleKeymap = (() => {
       const board=kind==="pcb",idle=tool==="select",text=!board&&tool==="label",some=[{}],on=[];
       if(/^(place|paste|move-object)$/.test(tool))some.push({held:true});
       if(idle&&(board||kind==="schematic"))on.push({held:true},{held:true,dragging:true},{held:true,sticky:true},{held:true,sticky:true,dragging:true},{dragging:true});
-      if(idle&&board){some.push({view3d:true});on.push({view3d:true,held:true},{view3d:true,held:true,dragging:true});}
+      if(idle&&board){some.push({view3d:true});on.push({view3d:true,held:true},{view3d:true,held:true,dragging:true},{allLocked:true},{view3d:true,allLocked:true});}
       if(idle&&kind==="schematic")some.push({field:true});
       if(tool==="length-tune")some.push({tuning:true});
       if(board&&tool.startsWith("route"))some.push({suggestion:true},{suggestion:true,suggestTab:true});

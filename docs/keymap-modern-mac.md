@@ -181,10 +181,10 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Tab` | Edit tool properties | Canvas focused, tool has properties | Properties of the active tool or the object being placed (routing width, via, component, net label, port); while length tuning, tuning properties. |
 | `1` | Length tuning: amplitude − | While length tuning | Board planning mode. |
 | `2` | Length tuning: amplitude + | While length tuning | 2D layout. While routing, add a via (Altium 2). |
-| `3` | Length tuning: gap − | While length tuning | 3D view. While routing, next track width. |
-| `4` | Length tuning: gap + | While length tuning | While routing, next via size. |
 | `,` | Length tuning: mitre − | While length tuning | Smaller arc radius while routing; miter while tuning. |
 | `.` | Length tuning: mitre + | While length tuning | Larger arc radius while routing; miter while tuning. |
+| `3` | Length tuning: gap − | While length tuning | 3D view. While routing, next track width. |
+| `4` | Length tuning: gap + | While length tuning | While routing, next via size. |
 | `Tab` | Length tuning: properties | While length tuning | Properties of the active tool or the object being placed (routing width, via, component, net label, port); while length tuning, tuning properties. |
 | `[` | Length tuning: sawtooth rounding − | While length tuning | Previous copper layer. |
 | `]` | Length tuning: sawtooth rounding + | While length tuning | Figma: ] and [ move through layers. Next copper layer (also while routing). |
@@ -242,6 +242,7 @@ Module commands keep their own keys, except that Interactive bus routing moves f
 | ⌘G Find Next | Waffle's find opens a list; there is no incremental find to repeat, so ⌘G groups as in Figma. |
 | ⇧⌘1 / ⇧1 zoom to fit (Figma) | Shift+digit types a different character on each layout; ⌘0 fits. |
 | F2 rename | Return renames, as in Finder. |
+| Move object, Move selection and Drag (M M, M S, M D) | No free letter fits: M measures and V selects. Drag with the mouse to move. The commands stay in Quick Search, and Move object on the Active bar. |
 | Ctrl+W route, Ctrl+M measure, Ctrl+H select net | Altium-isms on Control; R, M and the palette replace them. |
 
 Never bound (checked by tests/editor/keymap.cjs): `Meta+H`, `Alt+Meta+H`, `Meta+M`, `Alt+Meta+M`, `Meta+Q`, `Shift+Meta+Q`, `Ctrl+Meta+Q`, `Meta+Tab`, `Shift+Meta+Tab`, `Meta+Space`, `Ctrl+Meta+Space`, `Alt+Meta+Space`, `Ctrl+Meta+F`, `Alt+Meta+Escape`, `Shift+Meta+Escape`, `Meta+``, `Shift+Meta+``, `Shift+Meta+3`, `Shift+Meta+4`, `Shift+Meta+5`, `Alt+Meta+D`, `Ctrl+Left`, `Ctrl+Right`, `Ctrl+Up`, `Ctrl+Down`, `F11`.

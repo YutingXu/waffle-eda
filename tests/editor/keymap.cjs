@@ -276,10 +276,42 @@ KM.setPreset("altium");
   // The classic preset keeps R rotate, + zoom and Ctrl+D layer controls; KiCad builds on it.
   KM.setPreset("classic");
   assert.equal(KM.resolve("R",P),"rotate");assert.equal(KM.resolve("+",P),"zoom-in");assert.equal(KM.resolve("Ctrl+D",P),"layer-controls");assert.equal(KM.resolve("E D",P),null);
-  KM.setPreset("kicad");assert.equal(KM.resolve("R",P),"rotate","KiCad keeps bare R");assert.equal(KM.resolve("A",P),"library");
+  KM.setPreset("kicad");assert.equal(KM.resolve("R",P),"rotate-ccw","KiCad turns with bare R");assert.equal(KM.resolve("A",P),"library");
   KM.setPreset("vscode");assert.equal(KM.resolve("+",P),"layer-next");assert.equal(KM.resolve("+",S),"zoom-in");
   KM.setPreset("altium");
   console.log("PASS Altium-faithful default preset: "+want.length+" chords (R reports, layers, E/S/M/A/C/U, Ctrl+H, Ctrl+D, Shift+W/V, ⌘ rule).");
+}
+
+// KiCad-like: the keys of KiCad 10 for the commands that Waffle has, by what is going on. The tuning keys of each set.
+{
+  const on=(kind,facts)=>KM.stateOf({kind,canvas:true,...facts}),S=on("schematic"),P=on("pcb"),busy={route:on("pcb",{tool:"route"}),wire:on("schematic",{tool:"route"}),tune:on("pcb",{tool:"length-tune",tuning:true}),
+    part:on("pcb",{count:1,rotatable:true}),locked:on("pcb",{count:1,allLocked:true}),held:on("pcb",{tool:"place",held:true}),symbol:on("schematic",{tool:"sch-place"}),moving:on("schematic",{count:1,held:true,dragging:true}),
+    "3d":on("pcb",{view3d:true}),"3d part":on("pcb",{view3d:true,count:1}),"sheet part":on("schematic",{count:1})};
+  const states={sheet:S,board:P,...busy},check=(set,rows)=>{KM.setPreset(set);for(const [where,keys] of Object.entries(rows))for(const [key,id] of Object.entries(keys))assert.equal(KM.resolve(key,states[where]),id,set+": "+key+", "+where);};
+  const both={R:"rotate-ccw","Shift+R":"rotate-cw",E:"board-properties",M:"move-object",G:"drag-object",A:"library",N:"grid-next","Shift+N":"grid-prev","Mod+D":"duplicate","Mod+Shift+V":"paste-special","Mod+Shift+A":"deselect","Mod+Shift+S":"save-as",
+    "`":"highlight-net","~":"query-clear",F1:"zoom-in-pointer",F2:"zoom-out-pointer","Mod+-":"zoom-out",Home:"fit",F8:"eco","Mod+Shift+F3":"drc-next","Shift+Left":"camera-pan-left","Mod+Up":"cursor-up-10","Mod+Shift+P":"command-palette",
+    PageUp:"zoom-in-pointer",End:null};
+  check("kicad",{
+    sheet:{...both,W:"route",J:"junction",L:"label",P:"sch-power",T:"sch-text",S:"sch-sheet-symbol",B:"sch-bus",Z:"sch-bus-entry",Q:"sch-noerc",H:"sch-port",I:"sch-line",X:"mirror-x",Y:"mirror-y",U:"rename-object",F:"swap-variant-pick",
+      "Mod+L":"sch-offsheet","Alt+Up":"sch-hierarchy-up","Alt+Backspace":"sch-hierarchy-up","Mod+F":"find-text","+":"zoom-in"},
+    board:{...both,X:"route",L:"lock",U:"select-connection",B:"repour",6:"route-diffpair",7:"length-tune",8:"length-tune-pair",9:"length-tune-skew","Mod+F":"find","Mod+Shift+X":"via","Mod+Shift+L":"pcb-line","Mod+Shift+H":"pcb-dim-linear",
+      "Mod+Shift+K":"pcb-keepout-region","Mod+Shift+T":"label","Alt+Z":"polygon-pour","Shift+C":"pcb-pour-cutout","+":"layer-next","-":"layer-prev",H:"layer-mode","Alt+3":"view-3d",
+      D:"prefix","D S E":"board-edit-vertices","D R":"rules"}, // KiCad's D (drag at 45°) would take the D sequences; G drags
+    route:{V:"route-via",W:"route-width","Shift+W":"route-width-prev",Q:"route-width-pick","'":"route-via-size","\\":"route-via-size-prev","/":"route-bend","Mod+/":"route-mode","Shift+R":"route-conflict",E:"tool-properties",End:"escape-done",
+      R:null,L:null,U:null,B:null,X:null,6:null,"+":"layer-next"},
+    wire:{"/":"route-bend","Mod+/":"route-mode",End:"escape-done",L:null,P:null,S:null,T:null,B:null},
+    tune:{1:"length-gap-up",2:"length-gap-down",3:"length-amplitude-up",4:"length-amplitude-down",",":"length-miter-down",".":"length-miter-up",Tab:"length-properties","Mod+L":"length-properties",E:null},
+    part:{L:"lock",F:"flip-side",R:"rotate-ccw","Mod+Up":"nudge-up",E:"board-properties"},locked:{L:"unlock"},held:{L:"flip-side",F:"flip-side",R:"rotate-ccw","Shift+R":"rotate-cw",E:"move-properties",U:null,B:null,End:"escape-done"},
+    "3d":{Z:"view3d-top","Shift+Z":"view3d-bottom",9:"view3d-bottom","+":"zoom-in",L:null},"3d part":{L:"flip-side",F:"view3d-flip"},
+    symbol:{X:"mirror-x",Y:"mirror-y",R:"rotate-ccw",E:"tool-properties",L:null,P:null,T:null,S:null},moving:{X:"mirror-x",R:"rotate-ccw",E:"move-properties",L:null,P:null,S:null},"sheet part":{X:"mirror-x",U:"rename-object","Mod+Up":"nudge-up"}});
+  // Altium's own: , and . the amplitude, 1 and 2 the mitre. The sets that are not Altium's keep the earlier pairs.
+  const pairs=(a,b,m,n)=>({tune:{[a]:"length-amplitude-down",[b]:"length-amplitude-up",[m]:"length-miter-down",[n]:"length-miter-up",3:"length-gap-down",4:"length-gap-up",Tab:"length-properties","[":"length-rounding-down","]":"length-rounding-up"}});
+  for(const id of ["altium","rts","vscode","allegro"])check(id,pairs(",",".","1","2"));
+  for(const id of ["classic","modern"])check(id,pairs("1","2",",","."));
+  for(const id of ["altium","rts","vscode","allegro"])check(id,{board:{"Shift+F12":"pcb-list","Ctrl+Q":"selection-memory","Mod+E":id==="vscode"?"quick-open":"snap-options","Mod+Shift+G":"grid-custom","Mod+Alt+G":"route-gloss",F11:id==="allegro"?"zoom-in":null},
+    route:{"Mod+Shift+G":"route-gloss-effort","Shift+F":"route-follow"},sheet:{"Shift+F12":"pcb-list","Ctrl+Q":"selection-memory","Mod+Shift+G":"grid"}});
+  KM.setPlatform(true);KM.setPreset("altium");assert.equal(KM.resolve("Meta+Q",P),null,"⌘Q quits");KM.setPlatform(false);
+  assert.ok(WaffleKeymapPresets.modernLeftOff.some(([what])=>/Move object, Move selection and Drag/.test(what)));
 }
 
 // Shared groups: Classic projects one Altium ordering for both editors and a live route. Ctrl+M stays preset-owned.
@@ -321,7 +353,7 @@ assert.equal(KM.hintFor("rotate-ccw","schematic"),"Space");assert.equal(KM.hintF
 // Length tuning: T R / T I on boards; session keys only while a tuning session is live.
 assert.equal(KM.resolve("T R",pcb),"length-tune");assert.equal(KM.resolve("T I",pcb),"length-tune-pair");assert.equal(KM.resolve("T R",sch),null);
 const tuning={...pcb,tool:"length-tune",interactive:true,tuning:true};
-for(const [k,p] of [["1","1"],["2","2"],["3","3"],["4","4"],[",",","],[".","."],["Tab","Tab"]]){
+for(const [k,p] of [[",","1"],[".","2"],["3","3"],["4","4"],["1",","],["2","."],["Tab","Tab"]]){
   const ev=[],hk=WaffleEditorKeys.create((a,q)=>ev.push([a,q]),()=>{}),e=event(k==="Tab"?"Tab":k,{},"canvas");
   hk.handle(e,{...tuning,documentId:"b"});assert.deepEqual(ev,[["length-key",p]]);assert.equal(e.defaultPrevented,true);
 }
@@ -342,7 +374,7 @@ KM.setBindings("toggle-units",[{key:"Alt+U"}]);
 assert.equal(KM.resolve("Alt+U",sch),"toggle-units");assert.equal(KM.resolve("Q",sch),null,"user list replaces the defaults");
 KM.setPreset("kicad");assert.equal(KM.resolve("Alt+U",sch),"toggle-units","user overrides apply over the preset");
 assert.equal(KM.resolve("X",pcb),"route");assert.equal(KM.resolve("A",pcb),"library");assert.equal(KM.resolve("M",pcb),"move-object");
-assert.equal(KM.resolve("P W",sch),"route","Altium sequences the preset leaves alone remain");
+assert.equal(KM.resolve("P T",pcb),"route","Altium sequences the preset leaves alone remain");assert.equal(KM.resolve("P W",sch),null,"KiCad's P places a power port");
 KM.resetCommand("toggle-units");assert.equal(KM.resolve("Mod+U",sch),"toggle-units","reset falls back to the preset");
 KM.setPreset("vscode");assert.equal(KM.resolve("Mod+K",sch),"prefix");assert.equal(KM.resolve("Mod+K Mod+S",sch),"keyboard-shortcuts");
 assert.equal(KM.resolve("Mod+B",sch),"toggle-left");assert.equal(KM.resolve("Q",sch),"toggle-units","VS Code preset keeps editor bindings");
@@ -547,7 +579,7 @@ KM.setBindings("fit",[{key:"F"}]);assert.notEqual(KM.table(),t1);KM.resetAll();
     KM.setPreset(p.id);
     // The default and the presets built on it search everything with / (insert-aware on notebook sheets); Classic keeps Insert.
     assert.ok(["insert-palette","search"].includes(KM.resolve("/",pcb)),p.id+" inserts at the pointer or searches");
-    assert.equal(KM.resolve("F1",sch),"command-palette",p.id+" searches commands");
+    assert.equal(KM.resolve(p.id==="kicad"?"Mod+Shift+P":"F1",sch),"command-palette",p.id+" searches commands");
     assert.ok(help().includes("insert-palette")||help().includes("search"),p.id+" documents Insert or Search");
   }
   KM.setPlatform(false);KM.setPreset(before);
@@ -575,9 +607,9 @@ KM.setBindings("fit",[{key:"F"}]);assert.notEqual(KM.table(),t1);KM.resetAll();
 {
   const {LAYOUTS,presses,event}=require("../support/keyboard-layouts.cjs"),states=KM.contexts().filter(s=>s.canvas||s.view3d);
   const us="Mod+Shift+/ Mod+Shift+' Mod+Shift+[ Mod+Shift+]",german="Shift+7 Mod+] Mod+} Mod+{",french="Shift+1 Shift+2 Shift+3 Shift+4 Shift+5 Shift+6 Shift+7 Shift+8 Shift+9 Mod+} Mod+{ Mod+3 Mod+4";
-  const UNREACHABLE={pc:{US:us,UK:"Mod+Shift+/ Mod+Shift+[ Mod+Shift+]",German:german,French:french+" Mod+6",Russian:"Shift+7 Mod+? Mod+} Mod+{"},
-    mac:{US:us,UK:us,German:german,French:french,Russian:"* Mod+Shift+/ Mod+} Mod+{ Ctrl+`"}};
-  const NONE={"pc French":"doc-tab-3 doc-tab-4 doc-tab-6 selmem-store-6","mac French":"doc-tab-3 doc-tab-4","mac Russian":"layer-signal-next route-layer-next toggle-console"};
+  const UNREACHABLE={pc:{US:us,UK:"Mod+Shift+/ Mod+Shift+[ Mod+Shift+]",German:german,French:french+" Mod+6",Russian:"Shift+7 Mod+? Mod+} Mod+{ ~"},
+    mac:{US:us,UK:us,German:german+" ~",French:french+" ~",Russian:"* Mod+Shift+/ Mod+} Mod+{ Ctrl+` ` ~"}};
+  const NONE={"pc French":"doc-tab-3 doc-tab-4 doc-tab-6 selmem-store-6","mac French":"doc-tab-3 doc-tab-4","mac Russian":"highlight-net layer-signal-next route-layer-next toggle-console"};
   let checked=0;
   for(const system of ["pc","mac"])for(const layout of Object.keys(LAYOUTS[system])){
     KM.setPlatform(system);
@@ -601,7 +633,7 @@ KM.setBindings("fit",[{key:"F"}]);assert.notEqual(KM.table(),t1);KM.resetAll();
         else{const other=KM.nodeFor(root,e,s,s.canvas);assert.ok(!other||!KM.live(other,s,s.canvas)||e.shiftKey&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&e.code.startsWith("Digit"),id+": "+JSON.stringify(e)+" on "+where+" also runs "+other?.bindings[0]?.id);}
       }
       if(layout==="French"){const e=system==="mac"?event("-","Equal",8):event("-","Digit6",1),s={kind:"schematic",tool:"select",canvas:true};
-        assert.equal(KM.resolve("Mod+-",s),["classic","kicad"].includes(id)?null:"zoom-out");assert.equal(KM.firstPass(KM.nodeFor(root,e,s,true)?.bindings||[],s,true)?.id,KM.resolve("Mod+-",s)||undefined,id+": Ctrl+- on "+where);}
+        assert.equal(KM.resolve("Mod+-",s),id==="classic"?null:"zoom-out");assert.equal(KM.firstPass(KM.nodeFor(root,e,s,true)?.bindings||[],s,true)?.id,KM.resolve("Mod+-",s)||undefined,id+": Ctrl+- on "+where);}
     }
     assert.deepEqual([...missing].sort(),UNREACHABLE[system][layout].split(" ").sort(),"keys that cannot be pressed on "+where);
     assert.deepEqual([...none].sort(),(NONE[where]||"").split(" ").filter(Boolean),"commands without a key on "+where);

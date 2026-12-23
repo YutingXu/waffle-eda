@@ -67,7 +67,7 @@ function samples() {
         if (kind === "pcb" && route && focus) states.push({...active, suggestion: true}, {...active, suggestion: true, suggestTab: true});
         if (kind === "pcb" && tool === "route") states.push({...active, busRouting: true});
       }
-      if (kind === "pcb") states.push({...idle, view3d: true}, {...idle, view3d: true, selectionCount: 1, selected: true}, {...drag, view3d: true});
+      if (kind === "pcb") states.push({...idle, view3d: true}, {...idle, view3d: true, selectionCount: 1, selected: true}, {...drag, view3d: true}, {...idle, selectionCount: 1, selected: true, allLocked: true});
     }
   }
   return states;

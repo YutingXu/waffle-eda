@@ -203,12 +203,13 @@ def render(data):
       "over a single key. Keyboard Shortcuts flags both clashes and keys hidden by a sequence.")
     w("- Shortcuts contributed by bundled extensions apply while those extensions are enabled.")
     w("- Commands without a key are still reachable from the menus and Quick Search "
-      "(`Mod+Shift+P` or F1).")
+      "(`Mod+Shift+P`, or F1 except in KiCad-like).")
     w("")
     w("Presets: " + ", ".join("[%s](#%s)" % (p["title"], anchor(p["title"])) for p in data["presets"]) + ".")
     w("")
     w("*Waffle Classic* keeps the defaults from before the Altium chord pass (R rotates, + and − zoom, Ctrl+D opens "
-      "layer controls, no E, A, C or U prefixes). *KiCad-like* builds on Waffle Classic. *Allegro-like* builds on the "
+      "layer controls, no E, A, C or U prefixes). *KiCad-like* builds on Waffle Classic with the "
+      "keys of KiCad 10 for the commands that Waffle has; on boards D still starts the Altium sequences, and G drags. *Allegro-like* builds on the "
       "default; *Modern (Mac)* has its own table (see [keymap-modern-mac.md](keymap-modern-mac.md)). Choose a preset in "
       "Preferences › Keyboard › Key preset or under Learn on the start page.")
     w("")

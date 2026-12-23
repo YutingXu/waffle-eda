@@ -134,12 +134,10 @@ globalThis.WaffleBars = (() => {
     for (let i = arrived.length - 1; i >= 0; i--) if (arrived[i].parentNode !== bar && arrived[i].parentNode !== parked) arrived.splice(i, 1);
     return arrived.slice();
   };
-  // A context belongs on a kind's bar when it can hold there at all, in some selection or placing state.
+  // A context belongs on a kind's bar when it can hold there at all, in one of the states the key map lists.
   // Whether it holds now is the owner's business: the extension host hides the button, the editor
   // disables a command.
-  const assume = k => ({kind:k, tool:"select", interactive:false, selected:true, selectionCount:1, canvas:true, __assume:true});
-  const STATES = [{}, {selected:false, selectionCount:0}, {interactive:true}, {selected:false, selectionCount:0, interactive:true}];
-  const ever = (test, k) => STATES.some(s => test({...assume(k), ...s}, true) !== false);
+  const ever = (test, k) => K().contexts().some(s => s.kind === k && test(s, s.canvas) !== false);
   function allows(when, k) {
     if (!when) return true;
     try { const test = K()?.compileWhen(when); return !test || ever(test, k); } catch { return true; }
