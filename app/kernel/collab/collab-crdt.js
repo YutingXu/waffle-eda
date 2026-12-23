@@ -475,6 +475,8 @@ globalThis.WaffleCollabCRDT = (() => {
       }
       return false;
     }
+    // The definitions in use: by the parts of the documents shown, by the variants' alternates, and by the mirrored
+    // copies of these.
     function references() {
       if (referencedDefs) return referencedDefs;
       referencedDefs = new Map();
@@ -486,18 +488,25 @@ globalThis.WaffleCollabCRDT = (() => {
       for (const x of objs.values()) {
         if (!directlyVisible(x)) continue;
         if (x.parent === LIB) use(x.f.get("mirrorOf")?.v, "mirror");
-        else if (x.f.get("kind")?.v === "part") use(x.f.get("def")?.v, objs.get(x.parent)?.f.get("kind")?.v);
+        else if (x.f.get("kind")?.v === "part") {
+          const doc = objs.get(x.parent);
+          if (doc && visible(doc)) use(x.f.get("def")?.v, doc.f.get("kind")?.v);
+        }
       }
+      const variants = meta.get("variants")?.v;
+      for (const variant of Array.isArray(variants) ? variants : [])
+        for (const part of Object.values(isObj(variant?.parts) ? variant.parts : {}))
+          for (const kind of ["schematic", "pcb"]) use(part?.alternate?.def, kind);
       // A retained mirror may itself use a mirrored definition.
       for (const id of referencedDefs.keys()) use(objs.get(id)?.f.get("mirrorOf")?.v, "mirror");
       return referencedDefs;
     }
     function visible(x) {
       if (directlyVisible(x)) return true;
+      // One that something still uses stays, whoever took it out.
+      if (x.parent === LIB) return references().has(x.id);
       if (!x.creations || ![...x.creations].some(([t, m]) => !m.on && x.tags.has(t) && !x.tomb.has(t))) return false;
-      if (x.parent === DOCS) {
-        for (const id of kids.get(x.id) || []) if (directlyVisible(objs.get(id))) return true;
-      } else if (x.parent === LIB) return references().has(x.id);
+      if (x.parent === DOCS) for (const id of kids.get(x.id) || []) if (directlyVisible(objs.get(id))) return true;
       return false;
     }
     const geometryField = k => k === "symbol" || k === "footprint";
@@ -513,10 +522,10 @@ globalThis.WaffleCollabCRDT = (() => {
       return reg.v;
     }
     // Undo can make a document, symbol or corner visible only while other work
-    // needs it. Patch that dependency when a later edit changes its projection.
+    // needs it, and so can the removal of a definition. Patch that dependency when a later edit changes its projection.
     function trackContainer(x) {
       if (x.parent !== DOCS && x.parent !== LIB && !conditionalContainers.has(x.id)) return;
-      const withheld = x.creations && [...x.creations].some(([t, m]) => !m.on && x.tags.has(t) && !x.tomb.has(t));
+      const withheld = x.parent === LIB ? !directlyVisible(x) : x.creations && [...x.creations].some(([t, m]) => !m.on && x.tags.has(t) && !x.tomb.has(t));
       const geometry = x.geometry && [...x.geometry.keys()].some(k => !x.f.get(k)?.v && x.f.get(k)?.writers?.some(w => w.at !== w.c));
       if (withheld || geometry) conditionalContainers.add(x.id); else conditionalContainers.delete(x.id);
     }
@@ -540,7 +549,7 @@ globalThis.WaffleCollabCRDT = (() => {
         const x = objs.get(op.o), kind = op.t === "undo" ? op.a : op.t;
         if (conditionalPaths.has(op.o)) ids.add(op.o);
         for (const id of [op.o, x?.parent, op.p, op.move?.p?.v, x?.f.get("def")?.v]) if (conditionalContainers.has(id)) ids.add(id);
-        if (kind === "add" || kind === "rem" || kind === "set" && ["kind", "def", "mirrorOf"].includes(op.k)) definitions = true;
+        if (kind === "add" || kind === "rem" || kind === "set" && ["kind", "def", "mirrorOf"].includes(op.k) || kind === "meta" && op.k === "variants") definitions = true;
       }
       if (definitions) for (const id of conditionalContainers) if (objs.get(id).parent === LIB) ids.add(id);
       return new Map([...ids].map(id => [id, dependencyState(id)]));
@@ -593,6 +602,7 @@ globalThis.WaffleCollabCRDT = (() => {
       const rewind = op.t === "undo", kind = rewind ? op.a : op.t;
       const rank = rewind ? op.rank : op.ts.c;
       if (kind === "meta") {
+        if (op.k === "variants") referencedDefs = null;
         // The file's format stamp belongs to the session's owner (the host): anyone else's change of it
         // is counted as seen and has no effect, the same on every replica (security review N4).
         if (FORMAT_KEYS.has(op.k) && owner !== undefined && op.ts.r !== owner ||

@@ -653,18 +653,19 @@ const OPS = {
     return "Rev " + target.letter + " is " + target.status;
   },
   async share(w) { if (w.shared) return null; await share(w); return "share"; },
-  async guestEdit(w, pick, run) {
+  async guestEdit(w, pick, run, what) {
     if (!inSession(w) || !w.shared.guest.Live.active()) return null;
     // Half of them come while a folder operation of the hosting window is under way.
-    if (pick < 0.5 && !w.waiting) { w.waiting = {calls: Math.floor(pick * 16), run: () => OPS.guestEdit(w, 1, run)}; return "a guest edit waits"; }
+    if (pick < 0.5 && !w.waiting) { w.waiting = {calls: Math.floor(pick * 16), run: () => OPS.guestEdit(w, 1, run, what)}; return "a guest edit waits"; }
     const {guest} = w.shared, open = guest.project.revision;
     if (WaffleRevisionRecord.locked(guest.project)) return null;
     const id = "tag-G" + w.name + "-" + (++run.tags);
     if (open?.id) run.origin.set(id, {id: open.id, letter: open.letter, at: run.step});
     // (Right after the host placed a part or something on a sheet, the guest places another of its definition or on its sheet.)
-    const {item, on} = placed(guest.project, w.shared.last), object = newObject(guest.project, id, run, item?.def ? "part" : on?.startsWith("sheet-") ? "sheet" : undefined);
+    const {item, on} = placed(guest.project, w.shared.last), object = newObject(guest.project, id, run, what ?? (item?.def ? "part" : on?.startsWith("sheet-") ? "sheet" : undefined));
     guest.edit(p => put(p, object));
-    w.shared.seen.add(id); run.guests.add(id);
+    if (object.item) { w.shared.seen.add(id); run.guests.add(id); }
+    else w.shared.last = null; // (the variants are one value: the last change of them stays)
     await delivered();
     return "guest edit " + id;
   },
@@ -691,6 +692,8 @@ const OPS = {
 };
 // The edits by name, for the sequences that need one.
 for (const what of ["track", "image", "paste", "sheetSymbol", "part", "newPart", "definition", "standardPart", "mirroredPart", "alternate", "sheet"]) OPS[what] = (w, pick, run) => OPS.edit(w, pick, run, what);
+OPS.guestPart = (w, pick, run) => OPS.guestEdit(w, pick, run, "part");
+OPS.guestAlternate = (w, pick, run) => OPS.guestEdit(w, pick, run, "alternate");
 // Puts the bytes back, unless a save has written the file since. Returns whether it did.
 function giveBack({away: {path, bytes, lost}, file}) {
   if (file(path)?.sha256 !== lost?.sha256) return false;
@@ -1829,7 +1832,7 @@ function generate(seed, steps, from) {
       all(win, any("definition", "newPart", "standardPart"), "save"); all(1 - win, "deliver"); if (r() < 0.5) all(1 - win, "read");
       const [out, keeps] = r() < 0.7 ? [win, 1 - win] : [1 - win, win], told = r() < 0.5, next = r();
       all(keeps, any("part", "part", "mirroredPart", "alternate", "standardPart")); if (told) { all(keeps, "save"); all(out, "deliver"); }
-      all(out, any("undo", "unused"));
+      all(out, any("undo", "unused"), any("guestPart", "guestAlternate"));
       if (told && next < 0.3) all(out, "copy");
       else if (told && next < 0.6) { all(keeps, "newDraft", "unused", "save"); all(out, "deliver"); }
       const [first, second] = r() < 0.5 ? [out, keeps] : [keeps, out], lost = r() < 0.3;
@@ -1895,6 +1898,7 @@ const FIXED = {
   "a sheet edited and saved in one draft, then shown as another draft has it": Object.assign(named([[1, "newDraft"], [0, "sheet"], [0, "save"], [1, "deliver"], [1, "newDraft"], [1, "sheet"], [1, "save"], [1, "sheet"], [1, "open"], [1, "open"]]), {from: "older"}),
   "a sheet brought back with its draft while the other window saved it": named([[0, "newDraft"], [0, "newDraft"], [0, "open"], [0, "sheet"], [0, "save"], [1, "deliver"], [1, "read", 0.9], [1, "sheet"], [1, "save"], [0, "sheet"], [0, "open"], [0, "open"], [0, "save"]]),
   "a sheet made and saved here that the other window then changes": named([[0, "sheet"], [0, "save"], [1, "deliver"], [1, "read", 0.9], [1, "sheet"], [1, "save"], [0, "sheet"], [0, "save"]]),
+  "a guest places a part of a definition the host deletes": named([[0, "share"], [0, "definition"], [0, "save"], [0, "unused", 0.9], [0, "guestPart", 0.9], [0, "save"], [0, "definition"], [0, "unused", 0.9], [0, "guestAlternate", 0.9], [0, "save"]]),
   "a move of what the guest holds right behind an edit": named([[0, "share"], [0, "edit"], [0, "move"], [0, "undo"]]),
   "a part placed again on a draft that does not have its definition": named([[0, "newDraft"], [0, "newDraft"], [0, "save"], [1, "deliver"], [1, "newPart"], [1, "save"],
     [0, "deliver"], [0, "open"], [0, "save"], [1, "deliver"], [1, "part"], [1, "save"]]),
