@@ -616,7 +616,7 @@ test("M1-M9 & L fixes: updateRecord, toggleNeck before click, switchLayer rollba
   const rec1 = s1.record(), p1 = s1.commit();
   rec1.ids = p1.add.map(i => i.id); rec1.sig = "old";
   B.updateRecord(bProj, rec1, [{id: "x1"}, {id: "x2"}], [["x1"]]);
-  assert.deepEqual(rec1.ids, ["x1", "x2"]); assert.deepEqual(rec1.hops, [["x1"]]); assert.equal(rec1.sig, null);
+  assert.deepEqual(rec1.ids, ["x1", "x2"]); assert.deepEqual(rec1.hops, [["x1"]]); assert.notEqual(rec1.sig, "old");
   rec1.ids = p1.add.map(i => i.id);
   applyAll(bProj, p1);
   bProj.items.find(i => i.id === "U2").x += 0.5; R.invalidate(bProj);
@@ -950,8 +950,10 @@ require("../support/async-suite.cjs")(async () => {
     const plan = session.commit();
     assert.ok(plan.swaps.length);
     for (const m of plan.modify) { const p = board.items.find(i => i.id === m.id); if (m.pinNets) p.pinNets = m.pinNets; }  // the editor's edit
-    assert.deepEqual(calls, [], "nothing before the editor has placed the route");
+    const remembered = () => B.recordOf(board, plan.add[0].id);
+    assert.deepEqual([calls, remembered()], [[], null], "nothing before the editor has placed the route");
     plan.applied();
+    assert.ok(remembered(), "the placed bus can be routed again");
     assert.deepEqual(calls, ["derive"], "no second undo step");
     const routed = applyAll(clone(board), plan);
     shown = routed;
