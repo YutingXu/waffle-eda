@@ -218,6 +218,7 @@ async function coldDragReroute(browser) {
           await Promise.all(commands);
           if (h.doc() !== target) throw Error("Unexpected board after drop");
           h.selectDocument(first.id);
+          if (change) h.act("undo"); // the drop landed as its board was left
           return {ran, changed: grid !== target.grid};
         }, change);
         assert.deepEqual(result, {ran: !change, changed: !change}, "queued commands after board switch: " + change);

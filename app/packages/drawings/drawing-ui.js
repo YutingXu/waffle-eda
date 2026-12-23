@@ -462,6 +462,7 @@ globalThis.WaffleDrawingUI = (() => {
     state.sel = {kind: hit.kind, id: hit.id};
     const D = ctx.drawing, obj = listOf(D, hit.kind).find(v => v.id === hit.id);
     state.drag = {hit, pointerId:e.pointerId, start: at.p, sheet: at.sheet.id, orig:obj, box: hit.handle ? V().box(obj, ctx) : null};
+    H.addLiveTool?.(held);
     try { H.canvas().setPointerCapture(e.pointerId); } catch { /* synthetic */ }
     if (!selected) refreshInspector();
   }
@@ -510,7 +511,7 @@ globalThis.WaffleDrawingUI = (() => {
     if (cancelled || !d?.drawing[list].some(o => o.id === g.hit.id)) { H.redraw(); return; }
     if (!update(list, g.hit.id, g.preview)) H.redraw();
   }
-  const held = {name: "move", drag: true, live: () => !!state.drag, cancel() { endDrag(true); return H.info("Move cancelled."); }}; // editor.js liveTools
+  const held = {name: "move", drag: true, live: () => !!state.drag, holds: () => liveDoc()?.drawing[drawingLists[state.drag.hit.kind]].find(o => o.id === state.drag.hit.id), cancel() { endDrag(true); return H.info("Move cancelled."); }}; // editor.js liveTools
   function removeSelection() {
     const s = state.sel; if (!s) return false;
     state.sel = null;
@@ -902,7 +903,6 @@ globalThis.WaffleDrawingUI = (() => {
     N?.menuItem?.("file", "drawing-export-svg", "Drawing SVG…", {after: "export-pdf", scope: "drawing"});
     N?.ready?.(host => {
       H = host;
-      host.addLiveTool?.(held);
       host.registerAction("add-drawing", () => addDrawing(host));
       host.registerAction("drawing-view", () => addView(host));
       host.registerAction("drawing-table", () => addView(host, null, true));
