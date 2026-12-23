@@ -387,7 +387,8 @@ globalThis.WaffleRevisionStore = (() => {
   }
   // Every label the project holds: its revisions, the working one and the releases an older Waffle saved with their
   // own frozen copy (project.releaseDescriptors, format-2-model.js), which this build reads as letters only.
-  const reserved = p => [...(Array.isArray(p?.releaseDescriptors) ? p.releaseDescriptors : []), ...unavailable(p)].map(r => r?.letter).filter(str);
+  // own (optional): the ID of the revision that asks, which may itself be one this window cannot read.
+  const reserved = (p, own) => [...(Array.isArray(p?.releaseDescriptors) ? p.releaseDescriptors : []), ...unavailable(p).filter(x => !own || x.id !== own)].map(r => r?.letter).filter(str);
   // issued: the working record's high-water mark, the highest label a draft has been given in this project, so a
   // deleted draft's label is not handed out again (a user may still type it).
   const labels = p => [...list(p).map(r => r.letter), working(p)?.letter, working(p)?.issued, ...reserved(p)]
@@ -433,7 +434,7 @@ globalThis.WaffleRevisionStore = (() => {
     const w = working(p);
     const taken = list(p).some(r => normalizeLetter(r.letter) === l && r !== except) ||
       except !== "working" && !!w && !w.legacy && normalizeLetter(w.letter) === l ||
-      reserved(p).some(letter => normalizeLetter(letter) === l);
+      reserved(p, except === "working" ? w?.id : except?.id).some(letter => normalizeLetter(letter) === l);
     if (taken) fail("Rev " + l + " already exists. Revisions are never reused; choose the next one (" + nextLetter(p) + ").");
     return l;
   }
@@ -859,7 +860,7 @@ globalThis.WaffleRevisionStore = (() => {
     const had = [working(before), ...list(before)], w = working(after);
     for (const r of [w, ...list(after)]) {
       if (!r || r.legacy || had.some(x => x?.id === r.id && x.letter === r.letter)) continue;
-      checkLetter({...after, revisions: list(after).filter(x => x.id !== r.id)}, r.letter, r.id === w?.id ? "working" : undefined);
+      checkLetter({...after, revisions: list(after).filter(x => x.id !== r.id)}, r.letter, r.id === w?.id ? "working" : r);
     }
   }
   // Revisions this build cannot show, with the reason: records a newer Waffle wrote (format-2-model.js), and revisions
