@@ -10,10 +10,11 @@
 // An edit makes the certificates of the changed items again (local broad phase over a grid of feature boxes, exact
 // narrow phase on the neighbours); every other pair is as it was.
 //
-// A rule edit needs no geometry for the pairs held: the new verdict is the distance against the new gap, and a pair
-// is measured when its bound is below it (setRules). When it asks for a larger gap than REACH the pairs between the
-// two are added, by the build's broad phase. Distances are measured up to the first reach + SLACK, so a rule may be
-// raised by up to SLACK/2 before the store is built again.
+// A rule edit asks for the rule of every pair held, which reads the pair's two features (from a feature table each
+// item's are made about once, as the pairs are visited place by place). The new verdict is the distance against the
+// new gap, and a pair is measured only when its bound is below it (setRules). When it asks for a larger gap than
+// REACH the pairs between the two are added, by the build's broad phase. Distances are measured up to the first reach
+// + SLACK, so a rule may be raised by up to SLACK/2 before the store is built again.
 //
 // Results are WaffleRules.drc's Clearance results for copper pairs, one for one: the same rule per
 // pair (clearanceRule), the same gap (clearanceGap), the same distance and location (pieceGap, measured in
@@ -85,6 +86,9 @@ globalThis.WaffleDRCCerts = (() => {
     const featRow = [], featOrd = [], featObj = [], featNet = [], alive = [], SPAN0 = new Column(Int16Array), SPAN1 = new Column(Int16Array);
     const BX0 = new Column(Float64Array), BY0 = new Column(Float64Array), BX1 = new Column(Float64Array), BY1 = new Column(Float64Array);
     let own = [];
+    // The items with copper text. A text that shows another object's field ({R1.Value}) has other ink once that object
+    // is edited: with a feature table, what its row gave when it was read cannot be asked for again.
+    const texts = new Set();
     const size0 = f => Math.max(BX1.at(f) - BX0.at(f), BY1.at(f) - BY0.at(f));
     // Feature f, as it was when the store last read its item.
     const feat = f => own ? own[f] : features.of(doc, defs, featRow[f], project).copper[featOrd[f]];
@@ -285,6 +289,7 @@ globalThis.WaffleDRCCerts = (() => {
         BX0.set(n, f.box[0]); BY0.set(n, f.box[1]); BX1.set(n, f.box[2]); BY1.set(n, f.box[3]); alive[n] = true; return n;
       });
       byItem.set(id, fs);
+      if (list.some(f => f.kind === "text")) texts.add(id);
       if (indexed) for (const f of fs) gridAdd(f);
       return fs;
     }
@@ -321,6 +326,8 @@ globalThis.WaffleDRCCerts = (() => {
     function update(changed, items) {
       const t = performance.now(), was = {...stats};
       tiesChanged = false;
+      // (first of all: no pair may be read through a text's old places in its list)
+      for (const id of changed) if (texts.has(id)) removeItem(id);
       for (const id of changed) {
         const item = items.get(id), old = byItem.get(id);
         if (tiePart(item) || ties?.has(id)) {ties = NT()?.drcTies?.(doc, defs) || null; out = null; tiesChanged = true;}
@@ -357,10 +364,15 @@ globalThis.WaffleDRCCerts = (() => {
       const idx2 = new Map(CR2.map((r, k) => [r, k]));
       let arithmetic = 0, narrow = 0;
       GAP = [-Infinity]; RULE = [-1]; places = new Map();
-      for (let p = 0; p < PA.n; p++) {
-        if (PF.at(p) & DEAD) continue;
-        if (resolve(p, c, idx2)) narrow++; else arithmetic++;
-      }
+      // By cell of the grid, so that a feature table still holds what a pair reads; then the features not in a cell.
+      const seen = new Uint8Array(alive.length);
+      const each = f => {
+        if (seen[f]) return;
+        seen[f] = 1;
+        pairsOf(f, p => {if (PA.at(p) === f) {if (resolve(p, c, idx2)) narrow++; else arithmetic++;}});
+      };
+      IDS.forEach(each);
+      for (let f = 0; f < alive.length; f++) each(f);
       R = c; CR = CR2; set = c.set; scoped = readsSubject(CR); ruleIndex = idx2; rules = next; drcReach = reach2; out = null;
       if (reach2 > held) {held = reach2; for (const _ of pairPass());}
       stats.arithmetic += arithmetic;

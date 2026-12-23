@@ -222,13 +222,15 @@ globalThis.WaffleDRCView = (() => {
     // An incremental check keeps the violation objects it did not re-check: their shared form is kept too,
     // so a publication converts what the edit changed.
     if (!a && K) {
+      // Most findings are only counted (tally), and get that form when they are listed.
       const held = new WeakMap();
-      adapters.set(d.id, a = v => {
+      a = v => {
         if (!v || typeof v !== "object") return K.fromDRC(v, d.id);
         let x = held.get(v);
         if (x === undefined) held.set(v, x = K.fromDRC(v, d.id));
         return x;
-      });
+      };
+      adapters.set(d.id, Object.assign(a, {doc: d.id, tally: K.drcTally}));
     }
     return a;
   }

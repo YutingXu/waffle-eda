@@ -14,7 +14,7 @@ const root = resolve(__dirname, "../..");
 const {appFile} = require(resolve(root, "tests/support/app-source-paths.cjs"));
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "nav-common", "spatial", "connectivity", "rules", "undo-store", "pcb-appearance", "stackup", "viastack", "board-shape", "pcb-pours",
-  "polygon-pour", "stroke-font", "vectorize", "pcb-text-rich", "pcb-text", "pcb-draw", "kernel/geometry/mask-openings", "kernel/geometry/resolved-geometry-curves",
+  "polygon-pour", "stroke-font", "vectorize", "note-fields", "pcb-text-rich", "pcb-text", "pcb-draw", "kernel/geometry/mask-openings", "kernel/geometry/resolved-geometry-curves",
   "kernel/geometry/geometry-material", "kernel/geometry/resolved-geometry", "parts", "net-ties", "drc-certs", "drc-pours"])
   require(appFile(m + ".js"));
 require(resolve(root, "tests/pcb/dense-board.js"));
@@ -108,6 +108,20 @@ doc.items.push(back);
 own.update(new Set([gone.id]), new Map([[gone.id, back]])); mine.update(new Set([gone.id]), new Map([[gone.id, back]]));
 lastPours = pours({ids: new Set([gone.id]), items: new Map([[gone.id, back]])});
 compare("re-add");
+// A rule edit after them: the edited objects' pairs are asked again too, and a pair of objects added since the build.
+{
+  const added = ["A", "B"].map((net, n) => ({id: "added" + net, kind: "track", layer: "Top", net, width: .2, points: [[35, 27 + n * .6], [37, 27 + n * .6]]}));
+  doc.items.push(...added);
+  for (const store of [own, mine]) store.update(new Set(added.map(i => i.id)), new Map(added.map(i => [i.id, i])));
+  const next = structuredClone(book), rule = next.list.find(r => r.type === "clearance");
+  rule.gap = .55; next.list.unshift({...structuredClone(rule), id: "ofA", name: "A", scope: WaffleDesignQueryRecord.selector("net", "A"), gap: .3}); next.list.forEach((r, n) => { r.priority = n + 1; });
+  assert.ok(!mine.setRules(next).rebuild);
+  assert.equal(sorted(mine.violations()), sorted(C.create(doc, defs, next, {project: p}).violations()), "a rule edit after the edits");
+  assert.ok(!mine.setRules(book).rebuild);
+  doc.items.splice(-2);
+  for (const store of [own, mine]) store.update(new Set(added.map(i => i.id)), new Map());
+  compare("the rule put back");
+}
 console.log("ok - the certificate store and the pour clearance session share one extraction: " + own.violations().length + " clearance and " +
   lastPours.violations.length + " pour findings equal their own extractions' over 32 edits, " + table.size() + " items");
 
@@ -151,6 +165,12 @@ console.log("ok - the certificate store and the pour clearance session share one
   // ... and gives the whole board's results, each of which reads two, before it lets them go.
   asked = 0;
   assert.ok(store.violations().length > N / 2); assert.equal(asked, 0, "features asked for by the results of a store just built");
+  // A rule edit reads both features of every pair, place by place: each item's are made about once.
+  made.clear(); large.release();
+  const wider = structuredClone(rules); wider.list.find(r => r.type === "clearance").gap += .01;
+  const asks = store.setRules(wider);
+  assert.equal(asks.arithmetic + asks.narrow, store.pairs(), "each pair is asked once");
+  assert.ok(asked >= 2 * store.pairs() && made.size < 1.2 * N, "entries made by a rule edit with the certificates of " + N + " items: " + made.size);
   // The pour session's first run keeps nothing and reads its own features; the run that builds the index asks for each
   // item's once and holds them while it runs. A run after a Repour All, which moves every pour's edge, asks for
   // each object near it once to place it, and again for the copper of other nets on the pour's layer, once for each
@@ -288,5 +308,61 @@ require("../support/async-suite.cjs")(async () => {
     P.apply(board, none, {project, reuse: false}); await step("the first pour on Inner 1", "pin v");
     put("x", {width: .23}); await step("an edit after it", "pin v");
   }
+  // The same boards, a pour refilled right after the list of layers changes (or in the same edit): the last object of an
+  // inner layer leaves, or the first one comes. The refilled copper is too close to the via or pad.
+  for (const [name, land] of Object.entries(LANDS)) for (const removed of [true, false]) for (const at of ["after it", "with it"]) {
+    const project = Waffle.project("Layers change"), board = project.documents.find(d => d.kind === "pcb"), none = new Map(), what = name + ", an inner layer " + (removed ? "left" : "first used") + ", a refill " + at;
+    const track = (id, layer, x) => ({id, kind: "track", layer, net: id, width: .2, points: [[x, 5], [x, 15]]}), inner = track("t", "Inner 1", 20);
+    board.outline = rect(0, 0, 30, 20);
+    board.items.push({id: "v", layer: "Multi", net: "A", x: 10, y: 10, drill: .3, ...land}, {id: "g", kind: "via", layer: "Multi", net: "GND", x: 4, y: 16, diameter: .6, drill: .3}, track("x", "Top", 25),
+      ...["Top", "Bottom"].map(layer => P.make(rect(1, 1, 29, 19), {id: "p" + layer, net: "GND", layer, clearance: .4})), ...(removed ? [inner] : []));
+    const set = R.create(); set.list.find(r => r.type === "clearance").gap = .3; R.store(board, project, set);
+    const poured = clearance => {
+      const items = board.items; board.items = items.map(i => i.kind === "polygon" ? {...i, clearance} : i);
+      P.apply(board, none, {project, reuse: false}); board.items = items;
+      return board.pcbDrawing.pours;
+    };
+    const tight = poured(.2), wide = poured(.4), journal = WaffleDRCOnline.snapshots();
+    const ask = async operation => {
+      journal.record(board, null, null, "");
+      const r = await WaffleDRCWorker.check(project, board, none, {operation, checkPours: true, preferences: {}, version: journal.documentVersions(board), outer: ""}, {reader: journal});
+      if (operation === "online") assert.deepEqual(r.pours.map(key).sort(), DP.verify(board, none, null, {project}).violations.map(key).sort(), what);
+      return r;
+    };
+    const widen = width => { const k = board.items.findIndex(i => i.id === "x"); board.items[k] = {...board.items[k], width}; };
+    assert.equal(board.pcbDrawing.pours, wide);
+    await ask("online"); widen(.21); await ask("online"); widen(.22); await ask("online");
+    board.items = removed ? board.items.filter(i => i !== inner) : [...board.items, inner];
+    if (at === "after it") await ask("online");
+    board.pcbDrawing = {...board.pcbDrawing, pours: tight};
+    assert.ok((await ask("online")).pours.some(v => v.id === "pTop" && v.otherId === "v"), what + ": the via's or pad's finding");
+  }
+  console.log("ok - a pour refilled as a copper layer is first used or no longer used is checked against every land a stacked via or pad then has");
+
+  // Copper text that shows a part's value, and a rule that reads the net of its neighbour: the part is edited, and the
+  // text's own row is not. The new ink has fewer strokes, more, or as many.
+  for (const [from, to] of [["8888", "11"], ["11", "8888"], ["b", "d"]]) {
+    const project = Waffle.project("Shown field"), board = project.documents.find(d => d.kind === "pcb"), part = WaffleParts.catalogue.find(d => d.id === "std-r"), lib = new Map([[part.id, part]]);
+    board.outline = rect(0, 0, 40, 30); project.library = [part];
+    board.items.push({id: "u", kind: "part", def: part.id, ref: "R1", value: from, x: 9, y: 10.5, angle: 0, layer: "Top", pinNets: {"1": "A", "2": "B"}},
+      {id: "l", kind: "label", layer: "Top", text: "{R1.Value}", x: 10, y: 10, size: 2, net: ""});
+    for (let k = 0; k < 20; k++) board.items.push({id: "t" + k, kind: "track", layer: "Top", net: "N" + k, width: .1, points: [[6 + k * .6, 8], [6 + k * .6, 8.2 + k % 5 * .6]]});
+    const set = R.create(), rule = set.list.find(r => r.type === "clearance");
+    rule.gap = .3; set.list.unshift({...structuredClone(rule), id: "ofA", name: "A", scope: WaffleDesignQueryRecord.selector("net", "A"), gap: .35}); set.list.forEach((r, k) => { r.priority = k + 1; });
+    R.store(board, project, set);
+    const journal = WaffleDRCOnline.snapshots();
+    const ask = operation => {
+      journal.record(board, null, null, "");
+      return WaffleDRCWorker.check(project, board, lib, {operation, checkPours: true, preferences: {}, version: journal.documentVersions(board), outer: ""}, {reader: journal});
+    };
+    const names = list => list.filter(v => v.type === "clearance").map(v => [v.id, v.otherId, v.ruleId, v.actual.toFixed(6)].join(" ")).sort();
+    const whole = () => names(R.drc(board, lib, R.stored(board, project), {project, types: ["clearance"]}).violations);
+    await ask("online"); await ask("certificates");
+    const before = whole();
+    board.items[0] = {...board.items[0], value: to};
+    assert.notDeepEqual(whole(), before);
+    assert.deepEqual(names((await ask("online")).violations), whole(), "a value shown as copper text, " + from + " to " + to);
+  }
+  console.log("ok - copper text follows the field it shows");
   console.log("ok - without a stored layer stack, stacked vias and pads keep their lands on layers only other objects use, and on one first used after the store is built");
 });
