@@ -514,7 +514,7 @@ require("../support/async-suite.cjs")(async () => {
       assert.deepEqual(lost.map(x => [x.status,x.reason.split("Give ")[0]]),[["dropped","Rigid-flex data the " + tool + " file does not hold: " + held]],id);
       const layer = {altium:"Mechanical 15",kicad:"Dwgs.User"}[id];
       if (!layer) continue;
-      assert.deepEqual(out.notes.filter(n => n.includes("Rigid-flex data")).map(n => n.slice(n.indexOf("Rigid-flex data"))),[lost[0].reason + " The region outlines and bend lines are drawn on " + layer + " for reference."]);
+      assert.deepEqual(out.notes.filter(n => n.includes("Rigid-flex data")).map(n => n.slice(n.indexOf("Rigid-flex data"))),[lost[0].reason + " Their outlines and bend lines are drawn on " + layer + " for reference."]);
       const f = out.files[0], back = (id === "kicad" ? WaffleImportFormats.read(f.name,Buffer.from(f.text)) : WaffleIO.read(f.name,f.bytes)).documents[0];
       const drawn = back.items.filter(i => i.layer === (id === "kicad" ? "Mechanical" : "Mechanical 15")), texts = drawn.flatMap(i => i.text ? [i.text] : []);
       assert.deepEqual(texts.sort(),["Bend 1: 90 deg, R3 mm","Flex tail: Flex","Left rigid: Rigid","Right rigid: Rigid"],id);
@@ -522,10 +522,19 @@ require("../support/async-suite.cjs")(async () => {
       const x0 = A.bounds(back.outline)[0], xs = new Set(drawn.flatMap(i => i.points || []).map(q => +(q[0] - x0).toFixed(3)));
       assert.deepEqual([...xs].sort((a,b) => a - b),[0,35,50,65,100],id);
     }
+    // The drawing follows an outline changed after the regions were split, and shows a stiffener's own outline.
+    {
+      const grown = A.clone(project), b = grown.documents.find(d => d.kind === "pcb"), [bx0,by0,bx1,by1] = A.bounds(b.outline);
+      b.outline = [[bx0,by0],[bx1+10,by0],[bx1+10,by1],[bx0,by1]]; delete b.boardShape;
+      WaffleRigidFlex.addStiffener(b,{name:"Tab",side:"Top",thickness:.2,points:[[bx0+1,by0+1],[bx0+6,by0+1],[bx0+6,by0+4],[bx0+1,by0+4]]});
+      const out = run("kicad","export",grown,scope), back = WaffleImportFormats.read(out.files[0].name,Buffer.from(out.files[0].text)).documents[0];
+      const drawn = back.items.filter(i => i.layer === "Mechanical"), x0 = A.bounds(back.outline)[0], xs = drawn.flatMap(i => i.points || []).map(q => +(q[0] - x0).toFixed(3));
+      assert.equal(Math.max(...xs),110); assert.ok(xs.includes(1) && xs.includes(6)); assert.ok(drawn.some(i => i.text === "Tab: Top stiffener"));
+    }
     // A flex main stack: KiCad's stackup names its materials, so the polyimide core arrives whole.
     const core = S => S.layers.find(l => l.type === "Dielectric"), flex = A.clone(project), d = flex.documents.find(x => x.kind === "pcb");
     d.items = [];
-    d.stackup = WaffleStackup.normalize({version:1,main:{name:"All flex",flex:true},layers:WaffleStackup.flexLayers(["Top","Bottom"],[]),stiffeners:[{id:"s",name:"FR-4 tab",side:"Top"}]});
+    d.stackup = WaffleStackup.normalize({version:1,main:{name:"All flex",flex:true},layers:WaffleStackup.flexLayers(["Top","Bottom"],[]),stiffeners:[{id:"s",name:"FR-4 tab",side:"Top",material:"FR-4",thickness:.2,points:[[1,1],[5,1],[5,4],[1,4]]}]});
     const out = run("kicad","export",flex,scope), back = WaffleImportFormats.read("Flex.kicad_pcb",Buffer.from(out.files[0].text)).documents[0].stackup;
     const pick = l => [l.material,l.thickness,l.dk,l.df,l.dielectric];
     assert.deepEqual(pick(core(back)),pick(core(d.stackup)));

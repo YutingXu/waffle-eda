@@ -2,6 +2,7 @@
 if (!globalThis.WaffleKiCadRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/kicad-records.js"); else if (typeof require === "function") require("../../shared/parsers/kicad-records.js"); }
 if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 if (!globalThis.WaffleFlexTransfer && typeof require === "function") require("../pcb-stackup/flex-transfer.js");
+if (!globalThis.WaffleRigidFlex && typeof require === "function") require("../pcb-stackup/rigid-flex.js");
 globalThis.WaffleKiCad = (() => {
   const A=Waffle, KR=globalThis.WaffleKiCadRecords;
   const uid=KR.uid, q=KR.q, KICAD_MAX=KR.KICAD_MAX, n=KR.n, point=KR.point, angle=KR.waffleAngleToKiCadStr, at=KR.at;
@@ -777,10 +778,10 @@ globalThis.WaffleKiCad = (() => {
       else if(o.kind==="polygon")pour(o);
       else addNote("Unsupported board item "+o.kind+" omitted.");
     }
-    const flexLoss=WaffleFlexTransfer.loss(doc,"KiCad"),flexDrawing=WaffleFlexTransfer.drawing(doc,"Mechanical");
+    const flexLoss=WaffleFlexTransfer.loss(doc,"KiCad"),flexDrawing=WaffleFlexTransfer.drawing(WaffleRigidFlex.regionsResolved(doc,defs),"Mechanical");
     for(const o of flexDrawing)boardObjects.push(...graphic(o,null,o.id));
     if(flexLoss){
-      addNote(flexLoss+(flexDrawing.length?" The region outlines and bend lines are drawn on Dwgs.User for reference.":""));
+      addNote(flexLoss+(flexDrawing.length?" Their outlines and bend lines are drawn on Dwgs.User for reference.":""));
       observer?.observed(doc,{id:"rigid-flex"},"Rigid-flex data","dropped",flexLoss);
     }
     // Stored pour fills that belong to no polygon (read-only Altium pours) become zones
