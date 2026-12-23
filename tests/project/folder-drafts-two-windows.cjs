@@ -498,6 +498,9 @@ const OPS = {
     host.Live.flush();
     hold([]);
     Object.assign(w.shared, {last, made});
+    const where = p => { const {x, y, points} = placed(p, id).item; return {x, y, points}; };
+    assert.deepEqual(where(w.session.project), where(guest.project), "what a guest holds stays where it is shared");
+    await delivered(); // (what the folder changed in it goes to the guest)
     assert.deepEqual(placed(w.session.project, id).item, placed(guest.project, id).item, "what a guest holds stays as it is shared");
     seen["moves of what the guest holds"]++;
     return "edit " + last + " and move " + id + ", which the guest holds";
