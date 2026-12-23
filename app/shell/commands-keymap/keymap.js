@@ -695,9 +695,9 @@ globalThis.WaffleKeymap = (() => {
   const STORE="atrium-keymap-v1";
   let storage=null;try{storage=globalThis.localStorage||null;}catch{}
   // What the user changed, by command: {add, remove} rows, which hold in every set (with `clear`, none of a set's own
-  // keys count), or the whole `list` as an older file has it, made in `set`. Until the command is edited here, all its
-  // keys in that set rank as the user's, as they did there. A removed row has `seen` when it was removed here, where the
-  // keys that sets gained since 0.8.7 show too.
+  // keys count), or the whole `list` as an older file has it, made in `set`. In that set the command goes on without the
+  // keys that the set gained since 0.8.7, and until it is `edited` here all its keys there rank as the user's, as they did.
+  // A removed row has `at` when it was removed here, where the gained keys show too; builds from before them keep `at`.
   let presetName="altium",user=new Map(),newer=false,compiled=null,bindingRevision=0;
   const listeners=new Set();
   function load(){
@@ -718,7 +718,7 @@ globalThis.WaffleKeymap = (() => {
     const bindings={},changes={};
     for(const [id,own] of user){
       const whole=own.list&&!own.add,change=changeOf(id),list=bindings[id]=listed(own.list&&(whole&&own.set===presetName||!known(id))?own.list:effective(id));
-      if(!whole||own.set!==presetName)changes[id]={list,...(change&&{add:change.add,remove:change.remove,clear:change.clear}),set:own.set};
+      if(!whole||own.set!==presetName)changes[id]={list,...(change&&{add:change.add,remove:change.remove,clear:change.clear}),set:own.set,edited:own.edited};
     }
     return {format:"atrium-keys",version:VERSION,preset:presetName,bindings,...(Object.keys(changes).length?{changes}:{})};
   }
@@ -738,11 +738,11 @@ globalThis.WaffleKeymap = (() => {
         try{
           const key=normalize(k),strange=strangeName(parseWhen(when));
           if(strange)problems.push(id+": "+strange+" The key is kept.");
-          return [{key,when,...(x.press?{press:normalize(x.press)}:{}),...(x.at>=0?{at:x.at}:{}),...(x.seen===true?{seen:true}:{})}];
+          return [{key,when,...(x.press?{press:normalize(x.press)}:{}),...(x.at>=0?{at:x.at}:{})}];
         }catch(e){problems.push(id+": "+e.message);return [];}
       });
       const list=read(rows),change=d.changes?.[id],ours=change&&JSON.stringify(change.list)===JSON.stringify(rows);
-      if(ours&&Array.isArray(change.add)&&Array.isArray(change.remove))next.set(id,{list,add:read(change.add),remove:read(change.remove),clear:change.clear===true||undefined,set:isSet(change.set)?change.set:undefined});
+      if(ours&&Array.isArray(change.add)&&Array.isArray(change.remove))next.set(id,{list,add:read(change.add),remove:read(change.remove),clear:change.clear===true||undefined,set:isSet(change.set)?change.set:undefined,edited:change.edited===true||undefined});
       // Only an explicit empty list clears the command's binding.
       else if(list.length||!rows.length)next.set(id,{list,set:ours&&isSet(change.set)?change.set:preset});
     }
@@ -781,13 +781,13 @@ globalThis.WaffleKeymap = (() => {
   // A command's keys now: the set's own without those removed, and those added. `source` says where each comes from.
   // A removed key that the set has only in other contexts is removed there too. Where only the present key of a changed
   // row was removed, in another set, the row has its earlier key. Where all the keys a set had in 0.8.7 were removed
-  // before it gained others (no `seen`), the command is not given those.
+  // before it gained others (no `at`), the command is not given those.
   function effective(id){
-    const own=user.get(id),change=own&&changeOf(id),set=base(id),from=set.source,source=own?.set===presetName?"user":from;
-    const list=source==="user"&&!own.add?asBefore(set.list):set.list;
+    const own=user.get(id),change=own&&changeOf(id),set=base(id),from=set.source,older=own?.set===presetName,source=older&&!own.edited?"user":from;
+    const list=older?asBefore(set.list):set.list;
     if(!change)return (own?.list||list).map(x=>({...x,source:own?"user":from}));
     const gone=(x,by=change.remove)=>change.clear||by.some(y=>sameKey(x,y)||keyText(x.key)===keyText(y.key)&&!has(list,y));
-    const old=asBefore(list),unseen=change.remove.filter(y=>!y.seen),cleared=old.length&&old.every(x=>gone(x,unseen));
+    const old=asBefore(list),unseen=change.remove.filter(y=>y.at===undefined),cleared=old.length&&old.every(x=>gone(x,unseen));
     const left=x=>{
       if(has(change.add,x))return [x];
       if(cleared&&x.was==="")return [];
@@ -1065,13 +1065,12 @@ globalThis.WaffleKeymap = (() => {
       for(const x of without(next,now)){const strange=strangeName(parseWhen(x.when));if(strange)throw Error(strange);}
       const own=known(id)&&changeOf(id);
       if(own){
-        const {add,remove}=difference(now,next),change={list:next,add:[...without(own.add,remove),...add],remove:own.remove,clear:own.clear};
+        const {add,remove}=difference(now,next),from=user.get(id)?.set,older=from&&(!PRESETS[from]||base(id,from).list.some(x=>x.was!==undefined));
+        const change={list:next,add:[...without(own.add,remove),...add],remove:own.remove,clear:own.clear,...(older&&{set:from,edited:true})};
         user.set(id,change);
-        // The command then has the keys in `next` and no others: what the set would still give it is removed, first a row's
-        // key and then the one it had in 0.8.7. A row not shown yet may take the place of its earlier key.
-        const extra=x=>!has(next,x)&&!(x.was&&!has(now,x)&&has(next,earlier(x)));
-        for(let more;(more=effective(id).filter(extra)).length;)change.remove=[...change.remove,...more.map(x=>({key:keyText(x.key),when:x.when||"",seen:true}))];
-        if(!change.add.length&&!change.remove.length&&!change.clear)user.delete(id);
+        // What the set would still give the command is removed: first a row's key, and then the one it had in 0.8.7.
+        for(let more;(more=without(effective(id),next)).length;)change.remove=[...change.remove,...more.map(x=>({key:keyText(x.key),when:x.when||"",at:0}))];
+        if(!change.add.length&&!change.remove.length&&!change.clear&&!older)user.delete(id);
       }else user.set(id,{list:next,set:presetName});
     }
     changed();

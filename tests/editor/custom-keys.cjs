@@ -84,7 +84,7 @@ for (const set of SETS) {
 now.read(JSON.stringify({format: "atrium-keys", version: 1, preset: "classic", bindings: {"nudge-left": [{key: X}]},
   changes: {"nudge-left": {list: [{key: X}], add: [{key: X}], remove: [{key: "Ctrl+Left", when: "canvas && selection"}]}}}));
 same(rows(N, "nudge-left"), [X]); N.setPreset("altium"); assert.ok(rows(N, "nudge-left").includes("Mod+Left [canvas && selection]"));
-// Mod+arrow, replaced in a set that had it in 0.8.7 or before `seen`, leaves the Ctrl+arrow of the other two sets. There it can be removed too.
+// Mod+arrow, replaced in a set that had it in 0.8.7 or in a build before these keys, leaves the Ctrl+arrow of the other two sets. There it can be removed too.
 for (const set of SETS.filter(s => /^(altium|vscode|allegro|rts)$/.test(s))) for (const id of ["nudge-left", "nudge-up-10"]) {
   const key = id === "nudge-left" ? "Left" : "Shift+Up", when = " [canvas && selection]";
   const row = {key: "Mod+" + key, when: "canvas && selection"}, x = {key: X, when: row.when};
@@ -104,7 +104,7 @@ for (const mac of [true, false]) for (const set of ["classic", "kicad"]) {
   N.removeBinding("nudge-left", 0); same(rows(N, "nudge-left"), []); now.read(now.text()); same(rows(N, "nudge-left"), []);
 }
 N.setPlatform(false);
-// A command left without a key by a map from before `seen` stays so, also after another set and a reload, and when it is
+// A command left without a key by a map from a build before these keys stays so, also after another set and a reload, and when it is
 // given one it gets only that. A key that is left here when the others are removed stays.
 for (const [set, id, ...keys] of [["classic", "find-replace", "Mod+H"], ["kicad", "find-replace", "Mod+H"], ["altium", "selmem-add-1", "Mod+Shift+1"], ["vscode", "selmem-add-8", "Mod+Shift+8"], ["classic", "zoom-in", "+"], ["kicad", "zoom-in", "+"]]) {
   const text = JSON.stringify({format: "atrium-keys", version: 1, preset: set, bindings: {[id]: []}, changes: {[id]: {list: [], add: [], remove: keys.map(key => ({key, when: ""}))}}});
@@ -129,7 +129,7 @@ for (const [set, id, ...keys] of [["classic", "find-replace", "Mod+H"], ["kicad"
     if (rows(N, id).every(r => rows(O, id).includes(r))) continue;
     gained++;
     for (const [what, f] of Object.entries(change)) {
-      O.setBindings(id, f(was)); const maps = {"0.8.7": old.text(), "before seen": saved(set, id, was, f(was))};
+      O.setBindings(id, f(was)); const maps = {"0.8.7": old.text(), "a build before these keys": saved(set, id, was, f(was))};
       for (const [from, map] of Object.entries(maps)) for (const op of Object.keys(act)) {
         now.read(map); const want = result[op](rows(N, id)).map(kept), m = [id, set, what, from, op].join(", "); act[op](id);
         same(rows(N, id).map(kept), want, m); now.read(now.text()); same(rows(N, id).map(kept), want, m + ", reloaded");
@@ -148,6 +148,43 @@ for (const [edit, there] of [[() => N.addBinding("zoom-in", Y), ["Mod+=", "Mod++
 // Given a key where it was cleared, the command keeps its keys in the other set.
 now.read(JSON.stringify({format: "atrium-keys", version: 1, preset: "classic", bindings: {"zoom-in": []}, changes: {"zoom-in": {list: [], add: [], remove: [{key: "+", when: ""}]}}}));
 N.addBinding("zoom-in", Y); same(rows(N, "zoom-in"), [Y]); N.setPreset("altium"); same(rows(N, "zoom-in"), ["Mod+=", "Mod++", Y]);
+
+// That edit changes nothing else in the other six sets, not even a key gained since; and going to another set, restarting and
+// coming back changes nothing at all.
+{
+  const see = text => Object.fromEntries(SETS.map(s => { now.read(text); N.setPreset(s); return [s, each(id => rows(N, id))]; }));
+  const act = {"add": id => N.addBinding(id, Y), "replace": id => N.replaceBinding(id, rows(N, id).indexOf(X), Y), "remove": id => N.removeBinding(id, rows(N, id).indexOf(X))};
+  const result = {"add": r => [...r, Y], "replace": r => r.map(k => k === X ? Y : k), "remove": r => r.filter(k => k !== X)};
+  for (const set of SETS) {
+    edits(old, set, id => O.addBinding(id, X)); const text = old.text(), before = see(text), other = set === "kicad" ? "altium" : "kicad";
+    now.read(text); N.setPreset(other); now.read(now.text()); N.setPreset(set); same(each(id => rows(N, id)), before[set], set + ", after another set and a restart");
+    for (const op of Object.keys(act)) {
+      edits(now, set, act[op], text); const after = see(now.text());
+      for (const s of SETS) same(each(id => [...after[s][id]].sort()), each(id => result[op](before[s][id]).sort()), op + " in " + set + ", seen in " + s);
+    }
+  }
+}
+// A key that a set gained does not take a press the user gave to another command: not after another set and a restart, not
+// from a map that a build before these keys saved after such a switch, and not after an edit here.
+for (const [set, id, key] of [["kicad", "drag-object", "G"], ["altium", "selmem-add-1", "Shift+1"], ["classic", "drag-object", "M D"]]) {
+  O.resetAll(); O.setPreset(set); O.addBinding(id, X); O.addBinding("measure", key); const text = old.text(), {bindings} = JSON.parse(text);
+  const change = (id, added) => ({list: bindings[id], add: [{key: added, when: ""}], remove: [], set});
+  const switched = JSON.stringify({format: "atrium-keys", version: 1, preset: set, bindings, changes: {[id]: change(id, X), measure: change("measure", key)}});
+  for (const map of [text, switched]) {
+    now.read(map); const shown = rows(N, id), check = (keys, what) => { same(rows(N, id), keys, id + what); assert.equal(N.resolve(key, {kind: "pcb", tool: "select", canvas: true}), "measure", key + what); };
+    check(shown, " as opened"); assert.ok(!shown.includes(key));
+    N.setPreset("modern"); now.read(now.text()); N.setPreset(set); check(shown, " after another set"); now.read(now.text()); check(shown, " after another restart");
+    N.addBinding(id, Y); now.read(now.text()); check([...shown, Y], " after an edit");
+  }
+}
+// A gained key that is left when the older one is removed here is still there after a build before these keys has saved
+// the map. Such a build keeps these fields and no others.
+for (const [set, id, key] of [["classic", "find-replace", "Mod+H"], ["altium", "selmem-add-3", "Mod+Shift+3"], ["classic", "zoom-in", "+"]]) {
+  N.resetAll(); N.setPreset(set); N.removeBinding(id, rows(N, id).indexOf(key)); const left = rows(N, id), d = JSON.parse(now.text()), c = d.changes[id];
+  assert.equal(left.length, 1); const keep = list => list.map(({key, when, press, at}) => ({key, when, press, at}));
+  d.bindings[id] = []; d.changes[id] = {list: [], add: keep(c.add), remove: keep(c.remove), clear: c.clear, set: c.set};
+  now.read(JSON.stringify(d)); same(rows(N, id), left, id + " through an older build");
+}
 
 // ---- 3. Back into 0.8.7: the same keys do the same things; what it then changes is what counts here
 const STATES = ["pcb", "schematic"].flatMap(kind => [{}, {tool: "move-object", interactive: true}, {tool: "place", interactive: true}, {dragging: true}, {tool: "route", interactive: true}]

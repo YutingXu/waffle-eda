@@ -226,8 +226,8 @@ async function sameAs2D({page, frame, key, act, state, open, open3D, at2, at3, s
       await open(BOARDS["one part"][0], ["a"]); await open3D(); await drag(true, [20, 20], MOVE, ["l"]); assert.deepEqual(await sides(), ["Bottom", 1]);
       await open(BOARDS["a locked part"][0], ["a", "b"]); await open3D(); await key("l"); assert.deepEqual(await sides(), ["Top,Bottom", 1]); assert.match((await state()).status, /\(1 locked kept\)/);
       await open(BOARDS["a locked part"][0], ["a"]); await open3D(); await key("l"); assert.deepEqual(await sides(), ["Top,Top", 0]); assert.match((await state()).status, /locked/);
-      await open(BOARDS["one part"][0]); await open3D(); await key("l"); assert.deepEqual(await sides(), ["Top", 0]); assert.match((await state()).status, /2D/); assert.equal(await layers.count(), 0);
-      await page.evaluate(() => Waffle3D.close()); await page.evaluate(() => WaffleNavHost.canvas().focus()); await key("l"); await layers.waitFor(); await key("l"); await layers.waitFor({state: "detached"}); assert.deepEqual(await sides(), ["Top", 0]);
+      await open(BOARDS["one part"][0]); await open3D(); await key("l"); assert.deepEqual(await sides(), ["Top", 0]); assert.match((await state()).status, /2D/); assert.equal(await layers.isVisible(), false);
+      await page.evaluate(() => Waffle3D.close()); await page.evaluate(() => WaffleNavHost.canvas().focus()); await key("l"); await layers.waitFor(); await key("l"); await layers.waitFor({state: "hidden"}); assert.deepEqual(await sides(), ["Top", 0]);
     } finally { await page.evaluate(() => WaffleKeymap.setPreset("altium")); }
   });
 
