@@ -18,7 +18,7 @@ const SKIPS = {pcb: new Set(["align-bottom", "align-grid", "align-hcenter", "ali
   "testpoint-manager", "unroute-all", "unroute-component", "unroute-connection"]), schematic: new Set(["align-bottom", "align-hcenter", "align-left", "align-right", "align-top", "align-vcenter", "delete", "distribute-h", "distribute-v",
   "make-column", "make-row", "mirror-x", "mirror-y", "rotate", "rotate-ccw", "rotate-cw", "align-grid", "cut", "swap-library", "swap-variant-pick", "spacing-h-less", "spacing-h-more", "spacing-v-less", "spacing-v-more"])};
 // The locked wire on the pin of a part that these move follows it (Waffle.locks.AUTOMATIC, attached).
-const FOLLOWS = Object.fromEntries(["spacing-h-more", "spacing-h-less", "align-bottom", "align-hcenter", "align-left", "align-right", "align-vcenter", "distribute-h", "make-column", "make-row", "mirror-x", "mirror-y", "rotate", "rotate-ccw", "rotate-cw"].map(a => [a, ["w1"]]));
+const FOLLOWS = Object.fromEntries(["spacing-h-more", "spacing-h-less", "spacing-v-more", "spacing-v-less", "align-bottom", "align-hcenter", "align-left", "align-right", "align-vcenter", "distribute-h", "make-column", "make-row", "mirror-x", "mirror-y", "rotate", "rotate-ccw", "rotate-cw"].map(a => [a, ["w1"]]));
 
 // These change only open fields (Waffle.locks.OPEN), and so locked objects too.
 const OPEN = {pcb: ["union-create"], schematic: ["annotate-reset", "union-create"]};

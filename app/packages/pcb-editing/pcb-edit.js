@@ -200,8 +200,9 @@ globalThis.WafflePCBEdit = (() => {
     const M = A().pcbMirror, model = d => d.model3d || A().resolveFootprint(d, part)?.model3d, own = part.model3d, to = model(other);
     const placed = M.modelPlaced(part, model(def)), old = !placed && !!to && M.keepsOldPose(other, to, defs);
     if (!own && !old || (own?.flip || to?.flip) === "y") return;
-    const {offset = [0, 0, 0], rotation} = placed ? M.halfTurn(M.modelOn(part, def, model(def), defs)) : old ? M.halfTurn(to) : M.modelOn(null, other, to, defs);
-    part.model3d = {...own, offset: [offset[0], offset[1], own?.offset?.[2] ?? offset[2]], rotation, ...(placed && {placed})};
+    const {offset = [0, 0, 0], rotation, placed: mark} = placed ? {...M.halfTurn(M.modelOn(part, def, model(def), defs)), placed} : old ? M.halfTurn(to) : M.modelOn(null, other, to, defs);
+    part.model3d = {...own, offset: [offset[0], offset[1], own?.offset?.[2] ?? offset[2]], rotation, placed: mark};
+    if (mark == null) delete part.model3d.placed;
   }
   /**
    * Apply a plan in place (call inside the editor's edit()). Returns the objects changed: those of the plan and

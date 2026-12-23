@@ -144,9 +144,11 @@ globalThis.WaffleUIKit = (() => {
     return row;
   }
   /** A field with one trailing control (an icon button, a button or a compact select) on the field's centre line:
-   *  the field fills, the control keeps its width. */
-  function fieldWith(fieldNode, control) {
-    const w = el("div", "ui-field-with");
+   *  the field fills, the control keeps its width. run: what Enter in the field does, the button's own action. The row
+   *  is then a form, as an edited number field answers Enter itself and reports it by submitting its form. */
+  function fieldWith(fieldNode, control, {run} = {}) {
+    const w = el(run ? "form" : "div", "ui-field-with");
+    if (run) { w.noValidate = true; w.addEventListener("submit", e => { e.preventDefault(); run(); }); }
     w.append(fieldNode, control);
     return w;
   }
