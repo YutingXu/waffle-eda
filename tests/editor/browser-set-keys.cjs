@@ -31,7 +31,7 @@ const NO_ENTRY = {schematic: ["drc"], pcb: []};
     const to = async ([x, y], steps = 1) => { const [px, py] = await page.evaluate(p => { const r = WaffleNavHost.canvas().getBoundingClientRect(), s = WaffleNavHost.view().worldToScreen(p); return [r.left + s[0], r.top + s[1]]; }, [x, y]); await page.mouse.move(px, py, {steps}); await wait(); return [px, py]; };
     const click = async at => { const [x, y] = await to(at); await page.mouse.click(x, y); await wait(); };
     const PCB = [20, 10], SHEET = [16 * G, 16 * G], on = kind => kind === "pcb" ? PCB : [15 * G, 16 * G]; // the left edge of the symbol
-    // Three parts, the third locked on the board, and a track on net A; `select` chosen and the pointer on the first part.
+    // Three parts, the third locked on the board, and a track on net A or a wire; `select` chosen and the pointer on the first part.
     // The project of the press before is used again while it is as it was opened.
     const open = async (kind, set, select = ["a"]) => {
       await page.evaluate(async ({kind, set, def, G, PCB, SHEET}) => {
@@ -40,6 +40,7 @@ const NO_ENTRY = {schematic: ["drc"], pcb: []};
         const p = Waffle.project("Keys", [def]), doc = p.documents.find(d => d.kind === kind); doc.grid = board ? 1 : G;
         doc.items = [["a", x, y], ["b", x + 8 * G, y], ["c", x + 10 * G, y + 4 * G]].map(([id, x, y], i) => ({id, kind: "part", def: "r", ref: "R" + (i + 1), value: "1k", link: id, x, y, pinNets: {}, ...(board && {layer: "Top", angle: 0, ...(id === "c" && {locked: true})})}));
         if (board) { doc.outline = [[0, 0], [60, 0], [60, 40], [0, 40]]; doc.items.push({id: "t", kind: "track", net: "A", layer: "Top", width: .25, points: [[5, 30], [55, 30]]}); }
+        else doc.items.push({id: "t", kind: "wire", points: [[4 * G, 26 * G], [20 * G, 26 * G]]});
         await h.openProject(p); await h.selectDocument(doc.id); show(); globalThis.opened = now();
       }, {kind, set, def: DEF, G, PCB, SHEET});
       for (let held = 0; held < 3;) { await page.evaluate(ids => WaffleNavHost.select(ids, ids[0]), select); await wait(30); held = await page.evaluate(() => WaffleNavHost.selection().length) === select.length ? held + 1 : 0; }
@@ -108,6 +109,21 @@ const NO_ENTRY = {schematic: ["drc"], pcb: []};
     const held = tool("move-object");
     for (const row of [["r", "rotate-ccw", held], ["Shift+R", "rotate-cw", held], ["l", "flip-side", says(/Flipped/)], ["f", "flip-side", says(/Flipped/)], ["e", "move-properties", says(/Place it first/)], ["u", "", held], ["b", "", held], ["+", "layer-next", held], ["End", "escape-done", tool("select")]]) await hold("pcb", ...row);
     for (const row of [["r", "rotate-ccw", held], ["x", "mirror-x", held], ["e", "move-properties", s => s.field && /Properties of R1/.test(s.status)], ["l", "", held], ["p", "", held], ["End", "escape-done", tool("select")]]) await hold("schematic", ...row);
+
+    // The arrows with Ctrl take what is held ten grid steps on, and one selected part one step.
+    for (const kind of ["schematic", "pcb"]) for (const [arrow, id, axis, sign] of [["Right", "cursor-right-10", 0, 1], ["Up", "cursor-up-10", 1, -1]]) {
+      const at = async () => page.evaluate(axis => { const h = WaffleNavHost, i = h.doc().items[0]; return [h.drag()?.kind, axis ? i.y : i.x, h.doc().grid]; }, axis);
+      await open(kind, "kicad"); await page.evaluate(() => WaffleNavHost.act("move-selection")); await wait(); const start = on(kind); await click(start); await to(start.map(v => v + 4), 4); await see();
+      const [, from, grid] = await at(); await press("Control+Arrow" + arrow, id, "a held part on a " + kind, () => true, 200); const [drag, now] = await at();
+      assert.equal(drag, "move", kind); assert.ok(Math.abs(now - from - sign * 10 * grid) < 1e-6, [kind, arrow, from, now, grid].join(" ")); await leave();
+    }
+    // A single letter does not end a drag of a segment that the mouse button still holds.
+    for (const [kind, keys, at] of [["schematic", "bipqzsthuf", [12 * G, 26 * G]], ["pcb", "ub", [30, 30]]]) for (const key of keys) {
+      await open(kind, "kicad", []); await to(at); await page.mouse.down(); await to([at[0], at[1] + 3 * (kind === "pcb" ? 1 : G)], 4); await see();
+      const holds = () => page.evaluate(() => !!WaffleNavHost.drag()); assert.ok(await holds(), "a segment is dragged on a " + kind);
+      await press(key, "", "a segment dragged on a " + kind, s => s.tool === "select" && !s.dialog); assert.ok(await holds(), key + " leaves the drag on a " + kind);
+      await page.mouse.up(); await wait(); assert.ok((await see()).items.find(i => i.id === "t").points.some(p => p[1] !== at[1]), key + ": the segment moved on a " + kind); await leave();
+    }
 
     // In 3D. A tool of the 2D view says how to go back.
     await open("pcb", "kicad"); await press("Alt+3", "view-3d", "a board", () => true, 500); await page.waitForFunction(() => WaffleNavHost.in3D()); await wait(300);

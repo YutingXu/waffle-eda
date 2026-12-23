@@ -515,7 +515,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Close document tab | `Mod+F4` | Always |
 | Focus the projects panel | `Mod+Shift+E` | Always |
 | Show extensions | `Mod+Shift+X` | Always |
-| Toggle the scripting console | `Ctrl+`` | Always |
+| Toggle the scripting console | `` Ctrl+` `` | Always |
 | Library panel | `T` `L` | Always |
 
 ### Design
@@ -839,7 +839,7 @@ Only the commands this preset changes are listed (175). Everything else is as in
 
 ## KiCad-like
 
-Only the commands this preset changes are listed (255). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (259). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (KiCad-like)
 
@@ -886,10 +886,14 @@ Only the commands this preset changes are listed (255). Everything else is as in
 | Unlock selection | `L` | On boards, not placing, not moving or placing objects, not dragging, outside 3D view, selection locked |
 | Swap selected components | `Alt+S` | Always |
 |  | `Mod+Alt+S` | Always |
-| Change footprint… | `F` | On schematics, not placing, not moving or placing objects |
+| Change footprint… | `F` | On schematics, not placing, not moving or placing objects, not dragging |
 |  | `T` `W` `F` | Not on schematics |
 |  | `Alt+Shift+F` | Always |
 | Replace with library part… | `T` `W` `L` | Not on schematics |
+| Nudge selection left | `Mod+Left` | Either canvas focused or in 3D view, something selected, unless canvas focused and either nothing selected or while moving or placing objects |
+| Nudge selection right | `Mod+Right` | Either canvas focused or in 3D view, something selected, unless canvas focused and either nothing selected or while moving or placing objects |
+| Nudge selection up | `Mod+Up` | Either canvas focused or in 3D view, something selected, unless canvas focused and either nothing selected or while moving or placing objects |
+| Nudge selection down | `Mod+Down` | Either canvas focused or in 3D view, something selected, unless canvas focused and either nothing selected or while moving or placing objects |
 | Select net | — | |
 | Delete objects by clicking | — | |
 | Select inside area | — | |
@@ -897,7 +901,7 @@ Only the commands this preset changes are listed (255). Everything else is as in
 | Move selection | — | |
 | Drag object | `G` | Not placing |
 | Select touching line | — | |
-| Select connection | `U` | On boards, not placing, not moving or placing objects |
+| Select connection | `U` | On boards, not placing, not moving or placing objects, not dragging |
 | Select physical connection | — | |
 | Align objects… | — | |
 | Properties of the moving object | `E` | Canvas focused, either while moving or placing objects or while dragging, tool has no properties, not tuning |
@@ -929,7 +933,7 @@ Only the commands this preset changes are listed (255). Everything else is as in
 | Store selection in memory 9 | — | |
 | Add selection to memory 9 | — | |
 | Recall selection memory 9 (twice: fly to it) | — | |
-| Rename designator or net | `U` | On schematics, not placing, not moving or placing objects |
+| Rename designator or net | `U` | On schematics, not placing, not moving or placing objects, not dragging |
 | Properties of the selected object | `E` | Not placing, not moving or placing objects, not dragging |
 | Done (end the current command) | `End` | While a tool is active |
 
@@ -950,18 +954,18 @@ Only the commands this preset changes are listed (255). Everything else is as in
 |  | `L` | On schematics, not placing, not moving or placing objects, not dragging |
 |  | `P` `S` | On boards |
 | Place junction | `J` | On schematics, not placing |
-| Place power port… | `P` | On schematics, not placing, not moving or placing objects |
-| Place port… | `H` | On schematics, not placing, not moving or placing objects |
+| Place power port… | `P` | On schematics, not placing, not moving or placing objects, not dragging |
+| Place port… | `H` | On schematics, not placing, not moving or placing objects, not dragging |
 | Place off-sheet connector… | `Mod+L` | On schematics |
-| Place sheet symbol… | `S` | On schematics, not placing, not moving or placing objects |
+| Place sheet symbol… | `S` | On schematics, not placing, not moving or placing objects, not dragging |
 | Place sheet entry | — | |
-| Place bus | `B` | On schematics, not placing, not moving or placing objects |
-| Place bus entry | `Z` | On schematics, not placing, not moving or placing objects |
-| Place generic no ERC | `Q` | On schematics, not placing, not moving or placing objects |
-| Place text string… | `T` | On schematics, not placing, not moving or placing objects |
+| Place bus | `B` | On schematics, not placing, not moving or placing objects, not dragging |
+| Place bus entry | `Z` | On schematics, not placing, not moving or placing objects, not dragging |
+| Place generic no ERC | `Q` | On schematics, not placing, not moving or placing objects, not dragging |
+| Place text string… | `T` | On schematics, not placing, not moving or placing objects, not dragging |
 | Place text frame | — | |
 | Place note | — | |
-| Draw line | `I` | On schematics, not placing, not moving or placing objects |
+| Draw line | `I` | On schematics, not placing, not moving or placing objects, not dragging |
 | Draw rectangle | — | |
 | Draw arc | — | |
 | Draw polygon | — | |
@@ -1038,10 +1042,10 @@ Only the commands this preset changes are listed (255). Everything else is as in
 | Step cursor right | `Right` | Canvas focused |
 | Step cursor up | `Up` | Canvas focused |
 | Step cursor down | `Down` | Canvas focused |
-| Step cursor left ×10 | `Mod+Left` | Canvas focused, nothing selected |
-| Step cursor right ×10 | `Mod+Right` | Canvas focused, nothing selected |
-| Step cursor up ×10 | `Mod+Up` | Canvas focused, nothing selected |
-| Step cursor down ×10 | `Mod+Down` | Canvas focused, nothing selected |
+| Step cursor left ×10 | `Mod+Left` | Canvas focused, either nothing selected or while moving or placing objects |
+| Step cursor right ×10 | `Mod+Right` | Canvas focused, either nothing selected or while moving or placing objects |
+| Step cursor up ×10 | `Mod+Up` | Canvas focused, either nothing selected or while moving or placing objects |
+| Step cursor down ×10 | `Mod+Down` | Canvas focused, either nothing selected or while moving or placing objects |
 
 ### View (KiCad-like)
 
@@ -1086,7 +1090,7 @@ Only the commands this preset changes are listed (255). Everything else is as in
 | Show all commands (quick search) | `Mod+Shift+P` | Always |
 | Jump to object… | — | |
 | Jump to location… | — | |
-| Highlight net | ``` | Always |
+| Highlight net | `` ` `` | Always |
 | Next layer | `+` | On boards, outside 3D view |
 | Previous layer | `-` | On boards, outside 3D view |
 | Next signal layer | — | |
@@ -1159,7 +1163,7 @@ Only the commands this preset changes are listed (255). Everything else is as in
 | Next design insight | — | |
 | Previous design insight | — | |
 | Design rule check… | `T` `D` | Not on schematics |
-| Repour all polygons | `B` | On boards, not placing, not moving or placing objects |
+| Repour all polygons | `B` | On boards, not placing, not moving or placing objects, not dragging |
 |  | `T` `G` `A` | On boards |
 | Slice polygon pour | — | |
 | Combine selected polygons | — | |

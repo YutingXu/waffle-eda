@@ -126,7 +126,7 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Mod+J` | Messages panel | Always | VS Code: toggle the bottom panel (Messages). |
 | `Mod+\` | Split editor / close split | Always | VS Code: split the editor. |
 | `Mod+Alt+\` | Split with counterpart (board or schematic) | Always | Split with the counterpart (board beside its schematic). |
-| `Ctrl+`` | Toggle the scripting console | Always | VS Code: the terminal (scripting console). ⌘` is macOS window cycling, so this stays on Control. |
+| `` Ctrl+` `` | Toggle the scripting console | Always | VS Code: the terminal (scripting console). ⌘` is macOS window cycling, so this stays on Control. |
 | `Mod+Shift+E` | Focus the projects panel | Always | VS Code: Explorer (Projects). |
 | `Mod+Shift+X` | Show extensions | Always | VS Code: Extensions. |
 | `Ctrl+Tab` | Next document (quick switcher) | Always | Safari: next tab. |
@@ -245,4 +245,4 @@ Module commands keep their own keys, except that Interactive bus routing moves f
 | Move object, Move selection and Drag (M M, M S, M D) | No free letter fits: M measures and V selects. Drag with the mouse to move. The commands stay in Quick Search, and Move object on the Active bar. |
 | Ctrl+W route, Ctrl+M measure, Ctrl+H select net | Altium-isms on Control; R, M and the palette replace them. |
 
-Never bound (checked by tests/editor/keymap.cjs): `Meta+H`, `Alt+Meta+H`, `Meta+M`, `Alt+Meta+M`, `Meta+Q`, `Shift+Meta+Q`, `Ctrl+Meta+Q`, `Meta+Tab`, `Shift+Meta+Tab`, `Meta+Space`, `Ctrl+Meta+Space`, `Alt+Meta+Space`, `Ctrl+Meta+F`, `Alt+Meta+Escape`, `Shift+Meta+Escape`, `Meta+``, `Shift+Meta+``, `Shift+Meta+3`, `Shift+Meta+4`, `Shift+Meta+5`, `Alt+Meta+D`, `Ctrl+Left`, `Ctrl+Right`, `Ctrl+Up`, `Ctrl+Down`, `F11`.
+Never bound (checked by tests/editor/keymap.cjs): `Meta+H`, `Alt+Meta+H`, `Meta+M`, `Alt+Meta+M`, `Meta+Q`, `Shift+Meta+Q`, `Ctrl+Meta+Q`, `Meta+Tab`, `Shift+Meta+Tab`, `Meta+Space`, `Ctrl+Meta+Space`, `Alt+Meta+Space`, `Ctrl+Meta+F`, `Alt+Meta+Escape`, `Shift+Meta+Escape`, `` Meta+` ``, `` Shift+Meta+` ``, `Shift+Meta+3`, `Shift+Meta+4`, `Shift+Meta+5`, `Alt+Meta+D`, `Ctrl+Left`, `Ctrl+Right`, `Ctrl+Up`, `Ctrl+Down`, `F11`.

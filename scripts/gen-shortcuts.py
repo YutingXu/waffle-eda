@@ -164,9 +164,9 @@ def command_rows(fixture=None):
 
 
 def fmt_key(key):
-    # "Mod+Shift+P" -> `Mod+Shift+P`; "P W" (sequence) -> `P` `W`
+    # "Mod+Shift+P" -> `Mod+Shift+P`; "P W" (sequence) -> `P` `W`; a backtick needs two around it
     parts = key.split(" ")
-    return " ".join("`%s`" % p.replace("|", "\\|") for p in parts)
+    return " ".join(("`` %s ``" if "`" in p else "`%s`") % p.replace("|", "\\|") for p in parts)
 
 
 def esc(text):
@@ -359,7 +359,7 @@ def render_modern(data):
     for k, reason in data.get("modernLeftOff") or []:
         w("| %s | %s |" % (esc(k), esc(reason)))
     w("")
-    w("Never bound (checked by tests/editor/keymap.cjs): " + ", ".join("`%s`" % k for k in data.get("macReserved") or []) + ".")
+    w("Never bound (checked by tests/editor/keymap.cjs): " + ", ".join(fmt_key(k) for k in data.get("macReserved") or []) + ".")
     w("")
     return "\n".join(out)
 

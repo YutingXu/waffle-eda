@@ -45,7 +45,7 @@ globalThis.WaffleKeymapPresets = (() => {
   // KiCad-like: the keys of KiCad 10 wherever Waffle has the command (its *_actions.cpp and router_tool.cpp), on top of
   // Waffle Classic. A key of KiCad's takes the Altium sequences that start with it: on sheets P, T and S. Boards keep them
   // (KiCad's P, T and D there have no command here, or one that G has).
-  const FREE=" && !placing && !carrying",BOARD="pcb"+FREE,SHEET="schematic"+FREE;
+  const FREE=" && !placing && !carrying && !dragging",BOARD="pcb"+FREE,SHEET="schematic"+FREE;
   K.definePreset("kicad",{base:"classic",without:["deselect","fit","fit-objects","goto-object","goto-location","grid-next","grid-prev","grid-picker","toggle-units","measure"],rows:[
     // Both editors.
     ["R","rotate-ccw","!routing",NEW],["Shift+R","rotate-cw","!routing",NEW],["M","move-object","!placing"],["G","drag-object","!placing",NEW],["A","library","!placing"],
@@ -55,11 +55,11 @@ globalThis.WaffleKeymapPresets = (() => {
     ["F1","zoom-in-pointer","",NEW],["F2","zoom-out-pointer","",NEW],["Mod+-","zoom-out","",{was:"F2"}],["Home","fit"],["Mod+Home","fit-objects"],
     ["F8","eco","",NEW],["Mod+Shift+F3","drc-next","",NEW],["N","grid-next","!routing"],["Shift+N","grid-prev","!routing"],["Mod+U","toggle-units"],["Mod+Shift+M","measure"],
     ["Alt+S","swap-components"],["T W S",""],["Mod+F1","shortcuts"],["Shift+F1",""],["Mod+?","cheatsheet"],["Mod+Shift+/","cheatsheet"],
-    ...K.arrows((A,d)=>[["Shift+"+A,"camera-pan-"+d,"canvas",NEW],["Mod+"+A,"cursor-"+d+"-10","canvas && !selection",NEW]]),
+    ...K.arrows((A,d)=>[["Shift+"+A,"camera-pan-"+d,"canvas",NEW],["Mod+"+A,"cursor-"+d+"-10","canvas && (!selection || carrying)",NEW]]),
     // Boards. In 3D, + and - go on zooming.
     ["X","route","pcb && !routing"],["6","route-diffpair","pcb && !routing",NEW],["7","length-tune","pcb && !routing",NEW],["8","length-tune-pair","pcb && !routing",NEW],["9","length-tune-skew","pcb && !routing && !view3d",NEW],
     ["F","flip-side","pcb && !view3d && (selection || carrying)",NEW],["L","flip-side","pcb && (carrying || view3d && selection)",{wasWhen:"pcb && (moving || tool == place || dragging || view3d && selection)"}],
-    ["L","lock",BOARD+" && !dragging && !view3d && !allLocked",NEW],["L","unlock",BOARD+" && !dragging && !view3d && allLocked",NEW],["L","","pcb",NEW],["L","","!pcb"],
+    ["L","lock",BOARD+" && !view3d && !allLocked",NEW],["L","unlock",BOARD+" && !view3d && allLocked",NEW],["L","","pcb",NEW],["L","","!pcb"],
     ["U","select-connection",BOARD,NEW],["B","repour",BOARD,NEW],["Mod+F","find","pcb",NEW],["Mod+E","library:footprint-editor","pcb",NEW],
     ["Mod+Shift+X","via","pcb",{was:"Mod+Shift+V"}],["Mod+Shift+T","label","pcb"],["Mod+Shift+L","pcb-line","pcb",NEW],["Mod+Shift+H","pcb-dim-linear","pcb",NEW],["Mod+Shift+K","pcb-keepout-region","pcb",NEW],
     ["Alt+Z","polygon-pour","pcb",NEW],["Shift+C","pcb-pour-cutout","pcb",NEW],["+","layer-next","pcb && !view3d",NEW],["-","layer-prev","pcb && !view3d",NEW],["H","layer-mode","pcb",NEW],
@@ -68,7 +68,7 @@ globalThis.WaffleKeymapPresets = (() => {
     ["1","length-gap-up","tuning",{was:"4"}],["2","length-gap-down","tuning",{was:"3"}],["3","length-amplitude-up","tuning",{was:"2"}],["4","length-amplitude-down","tuning",{was:"1"}],["Mod+L","length-properties","tuning",NEW],
     // Sheets.
     ["W","route","schematic && !routing"],["W",""],["B","sch-bus",SHEET,NEW],["Z","sch-bus-entry",SHEET,NEW],["J","junction","schematic && !placing"],["Q","sch-noerc",SHEET,NEW],
-    ["L","label","schematic && !placing && !carrying && !dragging",{wasWhen:"schematic && !placing"}],["Mod+L","sch-offsheet","schematic",NEW],["H","sch-port",SHEET,NEW],["P","sch-power",SHEET,NEW],["S","sch-sheet-symbol",SHEET,NEW],
+    ["L","label",SHEET,{wasWhen:"schematic && !placing"}],["Mod+L","sch-offsheet","schematic",NEW],["H","sch-port",SHEET,NEW],["P","sch-power",SHEET,NEW],["S","sch-sheet-symbol",SHEET,NEW],
     ["T","sch-text",SHEET,NEW],["I","sch-line",SHEET,NEW],["X","mirror-x","schematic && (carrying || !dragging)",{wasWhen:"schematic && (placing || dragging)"}],["Y","mirror-y","schematic && (carrying || !dragging)",{wasWhen:"schematic && (placing || dragging)"}],
     ["U","rename-object",SHEET,NEW],["F","swap-variant-pick",SHEET,NEW],["Mod+E","library:symbol-editor","schematic",NEW],["Alt+Up","sch-hierarchy-up","schematic",NEW],["Alt+Backspace","sch-hierarchy-up","schematic",NEW]
   ]});

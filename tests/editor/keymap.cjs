@@ -640,5 +640,7 @@ KM.setBindings("fit",[{key:"F"}]);assert.notEqual(KM.table(),t1);KM.resetAll();
   }
   assert.ok(checked>20000);KM.setPlatform(false);KM.setPreset("altium");
 }
+// The shortcuts pages show a key with a backtick in it as such a key: two backticks around it, each with a space.
+for(const page of ["shortcuts.md","keymap-modern-mac.md"])assert.doesNotMatch(require("node:fs").readFileSync(require("node:path").join(__dirname,"../../docs",page),"utf8"),/```|[^ `]``/,page);
 console.log("PASS key map: conflicts, sequence trie, presets, override precedence, import/export, storage failures, extension commands and platform text.");
 function memory(){const m=new Map();return {getItem:k=>m.has(k)?m.get(k):null,setItem:(k,v)=>m.set(k,String(v)),removeItem:k=>m.delete(k)};}
