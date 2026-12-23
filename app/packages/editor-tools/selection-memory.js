@@ -2,7 +2,7 @@
 // WaffleSelectionMemory: Altium's Selection Memory as RTS control groups (lazy).
 //
 //   Mod+1…9        store the selection in memory N (an empty selection clears it)
-//   Mod+Shift+1…9  add the selection to memory N
+//   Shift+1…9      add the selection to memory N, as in Altium (also Mod+Shift+1…9, the only one for 8 on boards)
 //   Alt+1…9        recall memory N (select its objects); recall it again within 400 ms to fly the
 //                  camera to the group, as a double-tapped control group does in a strategy game
 //   Window › Panels › Selection memory lists the groups; each row's Select, Fly, Store, Add and Clear show when they apply.
