@@ -353,9 +353,11 @@ globalThis.WafflePCBPours=(()=>{
   //   runsOf(region) -> the run list; contours(region) -> the decoded rings, assembled from runs.
   // Display caches keyed by region (Undo keeps old regions alive) are bounded: past their budget, the
   // entries no paint used recently are dropped (oldest first); a dropped entry is rebuilt if needed.
+  // On the page decoded rings go RING_AGE ms after they were last read: a run is decoded again from its
+  // bytes, exactly, and what is drawn from it (paths, LOD) stays. A worker's checks read them all each time.
   const RUN_BITS=5,RUN_MASK=(1<<RUN_BITS)-1,RUN_MAX=262144;
   const tables=new WeakMap(),runCache=new Map(),RUN_BUDGET=1200000;
-  const paths=new Map(),PATH_BUDGET=400000,RUN_PATH_BUDGET=600000,DECODED_MAX=256;
+  const paths=new Map(),PATH_BUDGET=400000,RUN_PATH_BUDGET=600000,DECODED_MAX=256,RING_AGE=2000;
   // A region's decoded rings are found through the region itself and ordered by `recent` (entry ->
   // WeakRef of its region, least recently read first). An entry names its region's data, so it must
   // not outlive the region: a board mirror replaces a pour's regions on every refill, and each
@@ -678,7 +680,25 @@ globalThis.WafflePCBPours=(()=>{
       const j=4*(k-run.k0);boxes[j]=x0;boxes[j+1]=y0;boxes[j+2]=x1;boxes[j+3]=y1;
       rings.push(xy);vertices+=n;
     }
-    return {rings,boxes,vertices,path:null,lod:[]};
+    return {rings,boxes,vertices,path:null,lod:[],run:null,used:0};
+  }
+  // A cached run's rings, decoded again when they were let go (only an entry that has its run lets them go).
+  function ringsOf(e){
+    e.rings??=decodeRun(e.run.bytes,e.run,{k0:0,k1:e.run.n}).rings;
+    e.used=Date.now();if(e.run)ringsLater();
+    return e.rings;
+  }
+  let ringTimer=null;
+  function ringsLater(){
+    if(ringTimer||!globalThis.WaffleIdle)return;
+    ringTimer=setTimeout(()=>{
+      ringTimer=null;
+      const old=Date.now()-RING_AGE;let more=false;
+      for(const [e,ref] of recent)if(e.used<=old){recent.delete(e);const r=ref.deref();if(r&&decoded.get(r)===e)decoded.delete(r);}else more=true;
+      for(const e of runCache.values())if(e.run&&e.rings){if(e.used<=old)e.rings=null;else more=true;}
+      if(more)ringsLater();
+    },RING_AGE);
+    ringTimer.unref?.();
   }
   function runEntry(key){const e=runCache.get(key);if(e){runCache.delete(key);runCache.set(key,e);}return e||null;}
   function keepRun(key,e){
@@ -709,7 +729,7 @@ globalThis.WafflePCBPours=(()=>{
     if(!bytes&&!t.runs[0]?.run&&size*2>t.bytes)bytes=decode(region.data);
     for(const j of missing){
       const run=t.runs[j];let e;
-      if(run.run)e=decodeRun(run.run.bytes,t,run,run.b0);   // a run-held region: its own bytes
+      if(run.run){e=decodeRun(run.run.bytes,t,run,run.b0);e.run=run.run;}   // a run-held region: its own bytes
       else if(bytes)e=decodeRun(bytes,t,run);
       else{
         // Base64 keeps 3 bytes in 4 characters: the run's characters, from the group it starts in.
@@ -720,7 +740,7 @@ globalThis.WafflePCBPours=(()=>{
     }
     return out;
   }
-  // The rings a region's runs have cached now (no decoding): their share of its vertices, 0 to 1.
+  // The runs of a region that are cached now (at most to be decoded again): their share of its vertices, 0 to 1.
   function cachedShare(region){
     const t=tables.get(region);
     if(!t||!sameGeometry(t,region))return 0;
@@ -729,11 +749,11 @@ globalThis.WafflePCBPours=(()=>{
   }
   function contours(region){
     const cached=decoded.get(region);
-    if(cached&&sameGeometry(cached,region)){recent.delete(cached);recent.set(cached,cached.region);return cached.rings;}
+    if(cached&&sameGeometry(cached,region)){recent.delete(cached);recent.set(cached,cached.region);cached.used=Date.now();return cached.rings;}
     if(cached)forgetDecoded(region);
     const rings=[],boxes=[];
-    for(const e of runEntries(region)){for(const xy of e.rings)rings.push(xy);boxes.push(e.boxes);}
-    const entry={rings,boxes,data:dataKey(region),ringCount:region.count,region:new WeakRef(region)};
+    for(const e of runEntries(region)){for(const xy of ringsOf(e))rings.push(xy);boxes.push(e.boxes);}
+    const entry={rings,boxes,used:Date.now(),data:dataKey(region),ringCount:region.count,region:new WeakRef(region)};
     // Entries whose region is gone go first, then the least recently read past DECODED_MAX.
     for(const [e,ref] of recent)if(!ref.deref())recent.delete(e);
     decoded.set(region,entry);recent.set(entry,entry.region);
@@ -849,7 +869,7 @@ globalThis.WafflePCBPours=(()=>{
   // A run's path, kept with the run while the run paths are within their budget.
   function runPath(e){
     if(e.path)return e.path;
-    const p=ringsPath(e.rings,()=>e.rings);
+    const p=ringsPath(ringsOf(e),()=>ringsOf(e));
     e.path=p;runPathVertices+=e.vertices;
     if(runPathVertices>RUN_PATH_BUDGET)for(const x of runCache.values()){if(runPathVertices<=RUN_PATH_BUDGET)break;if(x.path&&x!==e){x.path=null;runPathVertices-=x.vertices;}}
     return p;
@@ -867,7 +887,7 @@ globalThis.WafflePCBPours=(()=>{
       try{
         const runs=runEntries(region);let count=0;
         for(const r of runs)count+=r.vertices;
-        e={path:typeof Path2D.prototype.addPath==="function"?joinPaths(runs.map(runPath),()=>runEntries(region).flatMap(r=>r.rings)):ringsPath(contours(region)),count};
+        e={path:typeof Path2D.prototype.addPath==="function"?joinPaths(runs.map(runPath),()=>runEntries(region).flatMap(ringsOf)):ringsPath(contours(region)),count};
       }catch{e={path:null,count:0};}
       e.data=dataKey(region);e.ringCount=region.count;
       paths.set(region,e);pathVertices+=e.count;
@@ -946,8 +966,8 @@ globalThis.WafflePCBPours=(()=>{
   function lodRun(e,L){
     let l=e.lod[L];
     if(!l){
-      const tol=LOD_BASE*2**L,rings=new Array(e.rings.length);let count=0;
-      for(let i=0;i<rings.length;i++){rings[i]=simplify(e.rings[i],tol);count+=rings[i].length>>1;}
+      const tol=LOD_BASE*2**L,stored=ringsOf(e),rings=new Array(stored.length);let count=0;
+      for(let i=0;i<rings.length;i++){rings[i]=simplify(stored[i],tol);count+=rings[i].length>>1;}
       l=e.lod[L]={rings,count,path:null};lodVertices+=count;LOD.built++;
     }
     return l;
@@ -1006,9 +1026,10 @@ globalThis.WafflePCBPours=(()=>{
       while(j.j<j.runs.length&&left()>.5){
         const r=j.runs[j.j];
         if(!r.lod[j.L]){
-          j.out??=new Array(r.rings.length);
-          while(j.i<r.rings.length&&left()>.5){const x=simplify(r.rings[j.i],tol);j.out[j.i++]=x;j.n+=x.length>>1;}
-          if(j.i<r.rings.length)break;
+          const rings=ringsOf(r);
+          j.out??=new Array(rings.length);
+          while(j.i<rings.length&&left()>.5){const x=simplify(rings[j.i],tol);j.out[j.i++]=x;j.n+=x.length>>1;}
+          if(j.i<rings.length)break;
           r.lod[j.L]={rings:j.out,count:j.n,path:null};lodVertices+=j.n;LOD.built++;
         }
         j.j++;j.i=0;j.out=null;j.n=0;
@@ -1148,11 +1169,14 @@ globalThis.WafflePCBPours=(()=>{
             if(twin>=0)l.splice(twin,1);else l.push({side,t,run,e:entries[j]});
           });
         }
-        for(const l of runs.values())for(const {side,t,run,e} of l)for(let k=run.k0;k<run.k1;k++){
-          const h=t.h1[k]+":"+t.h2[k],role=k?1:0,ring=e.rings[k-run.k0];
-          let b=rings.get(h);if(!b)rings.set(h,b=[]);
-          const twin=b.findIndex(x=>x.side!==side&&x.role===role&&sameRing(x.ring,ring));
-          if(twin>=0)b.splice(twin,1);else b.push({side,role,ring,n:ring.length>>1});
+        for(const l of runs.values())for(const {side,t,run,e} of l){
+          const stored=ringsOf(e);
+          for(let k=run.k0;k<run.k1;k++){
+            const h=t.h1[k]+":"+t.h2[k],role=k?1:0,ring=stored[k-run.k0];
+            let b=rings.get(h);if(!b)rings.set(h,b=[]);
+            const twin=b.findIndex(x=>x.side!==side&&x.role===role&&sameRing(x.ring,ring));
+            if(twin>=0)b.splice(twin,1);else b.push({side,role,ring,n:ring.length>>1});
+          }
         }
       }catch{return null;}
       // The rings left: directed edges, cancelled pairwise; what remains is the changed boundary.
@@ -1229,7 +1253,7 @@ globalThis.WafflePCBPours=(()=>{
     }
     return boxes;
   }
-  // The rings of a region and their boxes are cached (no decoding needed to read them).
+  // The rings of a region and their boxes are cached (at most decoded again from their runs to be read).
   const cached=region=>{const e=decoded.get(region);return !!e&&sameGeometry(e,region)||cachedShare(region)===1;};
   const api={read,numberDigits,signalScope,signature,signatureSteps,textDigest,matchesSignature,storeSignature,contours,edgeBands,contourEdges,contourSegments,nativeContours,paint,paintWith,warm,release,region,regionLike,regionAgain,paintHook:null,displayHook:null,lod:LOD,lodRings,lodRingsAt,simplify,copperChange,
     table,runsOf,ringBoxes,cached,view,viewDamage,
