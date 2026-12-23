@@ -202,7 +202,7 @@ for (const center of copies) for (const side of ["Top", "Bottom"])
   const nearEnd = [center[0] + .65 * Math.cos(radians(68)), center[1] + .65 * Math.sin(radians(68))];
   const preview = () => S.mesh(sceneOf(project, doc)).parts;
   assert.equal(covered(preview(), "Top", nearEnd), false, "original slot axis");
-  assert.equal(WafflePCBEdit.flip(doc, project, [part.id]).length, 1);
+  assert.equal(WaffleBoardEdit.flip(doc, project, [part.id]).length, 1);
   const mirrored = [18 - nearEnd[0], nearEnd[1]];
   assert.equal(covered(preview(), "Bottom", mirrored), false, "physical flip mirrors the slot axis");
   const offAxis = [18 - center[0] + .65 * Math.cos(radians(68)), nearEnd[1]];

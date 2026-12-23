@@ -593,6 +593,7 @@ declare var WaffleAltiumRecords: WaffleGen<"WaffleAltiumRecords">; // app/shared
 declare var WaffleAskUI: WaffleGen<"WaffleAskUI">; // app/packages/ai-assistant/ai-ui.js
 declare var WaffleAutoWire: WaffleGen<"WaffleAutoWire">; // app/packages/schematic-authoring/auto-wire.js
 declare var WaffleBars: WaffleGen<"WaffleBars">; // app/shell/workbench/bars.js
+declare var WaffleBoardEdit: WaffleGen<"WaffleBoardEdit">; // app/kernel/model/board-edit.js
 declare var WaffleBoardMarks: WaffleGen<"WaffleBoardMarks">; // app/packages/editor-tools/board-marks.js
 declare var WaffleBOMUI: WaffleGen<"WaffleBOMUI">; // app/packages/bom/bom-ui.js
 declare var WaffleCanvasHover: WaffleGen<"WaffleCanvasHover">; // app/shell/canvas-host/canvas-hover.js

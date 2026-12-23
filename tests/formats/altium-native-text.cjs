@@ -53,10 +53,10 @@ assert.equal(rows(X.exportBoard(q,d).content).find(r=>r.RECORD==="Component"&&r.
 const r1=ref("R1"),before=metrics(rows(direct.content).find(r=>r.TEXT==="R1")); r1.x+=.254;
 const moved=metrics(rows(X.exportBoard(q,d).content).find(r=>r.TEXT==="R1"));
 assert.equal(moved[0]-before[0],100000);assert.equal(moved[6]-before[6],100000);
-WafflePCBEdit.flip(d,q,[r1.id]);
+WaffleBoardEdit.flip(d,q,[r1.id]);
 const flipped=rows(X.exportBoard(q,d).content).find(r=>r.TEXT==="R1");
 assert.equal(flipped.LAYER,"BOTTOMOVERLAY");assert.equal(flipped.MIRROR,"TRUE");
-WafflePCBEdit.flip(d,q,[r1.id]);
+WaffleBoardEdit.flip(d,q,[r1.id]);
 assert.deepEqual(metrics(rows(X.exportBoard(q,d).content).find(r=>r.TEXT==="R1")),moved);
 
 // Previously saved projections still reproduce the original binary and preserve unrecognized streams.

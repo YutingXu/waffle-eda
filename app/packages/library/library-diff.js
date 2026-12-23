@@ -175,13 +175,13 @@ globalThis.WaffleLibraryDiff = (() => {
     const all = !refs || users.every(u => !u.variant && refs.includes(u.item.ref));
     if (all) return {...Lib.updateFromLibrary(project, def, lib, src, {touched}), def: def.id};
     const pick = new Set(refs), selected = users.filter(u => !u.variant && pick.has(u.item.ref));
-    const bottom = selected.find(u => u.mirrored), pci = globalThis.WafflePCBEdit;
-    if (bottom && !pci?.counterpart) throw Error("The bottom-side footprint could not be prepared.");
+    const bottom = selected.find(u => u.mirrored), B = globalThis.WaffleBoardEdit;
+    if (bottom && !B) throw Error("The bottom-side footprint could not be prepared.");
     const next = JSON.parse(JSON.stringify(src));
     next.id = A().id(); delete next.rev;
     next.libraryRef = Lib.libraryRefFor(lib, src);
     Lib.replaceDef(project, next, {touched});
-    const mirrors = [], mirrored = bottom && pci.counterpart(project, next, null, {inner: pci.innerCount(bottom.doc, new Map(project.library.map(x => [x.id, x]))), library: mirrors});
+    const mirrors = [], mirrored = bottom && B.counterpart(project, next, null, {inner: B.innerCount(bottom.doc, new Map(project.library.map(x => [x.id, x]))), library: mirrors});
     if (mirrors.length) touched?.push({library: mirrors});
     for (const u of selected) { u.item.def = u.mirrored ? mirrored.id : next.id; touched?.push({doc: u.doc, items: [u.item]}); }
     return {...Lib.updateParts(project, next, {oldDef: def, touched}), def: next.id, split: true};

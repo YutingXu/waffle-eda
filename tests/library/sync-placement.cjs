@@ -128,7 +128,7 @@ test("Place Support Components keeps parts out of the keep-outs drawn in a place
     owner.footprint.shapes = [...owner.footprint.shapes || [], band(c[0] - 4, c[1], c[0] - 0.3, c[3]),
       ...crystal ? [band(c[2] + 0.3, c[1], c[2] + 4, c[3]), band(c[0], c[1] - 4, c[2], c[1] - 0.3)] : []];
     for (const [ref, x, a] of [["U1", 25, angle], ["J1", 4, 0], ["J2", 46, 0]]) A.transformPart(b, at(ref), defsOf(q).get(at(ref).def), {x, y: 20, angle: a});
-    if (bottom) WafflePCBEdit.flip(b, q, [at("U1").id]);
+    if (bottom) WaffleBoardEdit.flip(b, q, [at("U1").id]);
     const prop = S.propose(q, b, {set: "support"}), r = S.apply(q, b, prop), placed = new Set(r.touched.map(i => i.id));
     assert.ok(r.moved >= 10, "support parts are placed: " + r.moved);
     // The DRC's rows for a placed part's copper in a keep-out, or for copper in a placed part's keep-out.

@@ -342,7 +342,7 @@ globalThis.WaffleGuides = (() => {
     const line = item => doc.kind === "schematic" && ["wire", "bus", "signalharness", "junction"].includes(item.kind);
     for (const item of doc.items) {
       if (!want.has(item.id) || seen.has(item.id) || line(item)) continue;
-      const members = item.groupId != null || item.unionId ? globalThis.WafflePCBEdit?.mates(doc, item) || [item] : [item];
+      const members = item.groupId != null || item.unionId ? globalThis.WaffleBoardEdit?.mates(doc, item) || [item] : [item];
       for (const member of members) seen.add(member.id);
       const box = A.bounds(members.map(i => itemBox(i, defs, doc.kind)).filter(Boolean).flatMap(b => [[b[0], b[1]], [b[2], b[3]]]));
       if (box) out.push({item, ids: members.map(i => i.id), box, origin: originOf(item), locked: members.some(A.locks.is)});
