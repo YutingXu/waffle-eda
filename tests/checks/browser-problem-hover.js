@@ -284,6 +284,54 @@ async function desktop(browser, {theme, shots}) {
   } finally { await context.close(); }
 }
 
+// The click that places a held move lands on whatever is under the pointer: a marker, a pin, a tab or a handle there
+// takes a click of its own only while nothing is held.
+async function heldDrop(browser) {
+  const {context, page, errors} = await open(browser, {theme: "light"});
+  try {
+    await page.evaluate(async () => {
+      const h = WaffleNavHost, sch = h.project().documents.find(d => d.kind === "schematic"), pcb = h.doc();
+      await WaffleLazy.need(["WafflePCBEdit", "WafflePCBDrawUI", "WaffleRooms", "WaffleReviewComments", "WaffleReviewCommentsUI"].filter(n => WaffleLazy.modules().includes(n)));
+      const [x0, y0, x1, y1] = Waffle.bounds(pcb.outline);
+      h.edit(() => {
+        pcb.items.push({id: "held", kind: "graphic", closed: true, fill: true, width: 0, layer: "Top mask", points: [[x0 + 1, y0 + 1], [x0 + 3, y0 + 1], [x0 + 3, y0 + 3], [x0 + 1, y0 + 3]]});
+        sch.items.push({id: "held-label", kind: "label", x: 0, y: 0, text: "HELD"});
+        WaffleRooms.add(pcb, {points: [[x0 + 5, y0 + 5], [x1 - 5, y0 + 5], [x1 - 5, y1 - 5], [x0 + 5, y1 - 5]], name: "Power"});
+        WaffleReviewComments.add(h.project(), {doc: pcb.id, anchor: {kind: "point", at: [(x0 + x1) / 2, (y0 + y1) / 2]}, text: "Here"});
+      });
+    });
+    const HITS = {
+      "a DRC marker": ["pcb", "WaffleDRCView.markerAt(pane, x, y)"], "an insight": ["pcb", "WaffleInsightsUI.markerAt(pane, x, y)"], "a projected badge": ["pcb", "WaffleChecksCross.badgeAt(h, pane, x, y)"],
+      "a comment pin": ["pcb", "WaffleReviewCommentsUI.pinAt(pane, x, y)"], "a room's tab": ["pcb", ""], "a corner of what is held": ["pcb", ""], "an ERC marker": ["schematic", "WaffleSchMarkers.markerAt(pane, x, y)"]
+    };
+    const stuck = [];
+    for (const [name, [kind, hit]] of Object.entries(HITS)) {
+      await markers(page, kind === "pcb" ? "drc" : "erc");
+      const spot = await page.evaluate(async ({name, kind, hit}) => {
+        const h = WaffleNavHost, d = h.doc(), pane = h.panes().find(p => p.active), box = pane.canvas.getBoundingClientRect(), id = kind === "pcb" ? "held" : "held-label", item = d.items.find(i => i.id === id);
+        WaffleDRCMarkers.setVisible(!/badge/.test(name), h); h.select([id], id);
+        h.beginStickyMove(item, item.points?.[0] || [item.x, item.y], {detach: true});
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const at = p => { const s = pane.view.worldToScreen(p); return [box.left + s[0], box.top + s[1]]; };
+        if (/corner/.test(name)) return at([item.points[0][0] + 4, item.points[0][1] + 4]);
+        if (/tab/.test(name)) { const b = WaffleRooms.bbox(d.rooms[0].points), [x, y] = at([b[0], b[1]]); return [x + 12, y - 8]; }
+        const under = Function("h", "pane", "x", "y", "return " + hit);
+        for (let y = box.top + 40; y < box.bottom - 40; y += 4) for (let x = box.left + 40; x < box.right - 40; x += 4) if (document.elementFromPoint(x, y) === pane.canvas && under(h, pane, x, y)) return [x, y];
+        return null;
+      }, {name, kind, hit});
+      assert.ok(spot, name + " is on the canvas");
+      await page.mouse.move(spot[0] - 9, spot[1] - 9); await page.mouse.move(...spot);
+      const steps = await page.evaluate(() => WaffleNavHost.undoSteps().history.length);
+      await page.mouse.click(...spot);
+      const [held, now] = await page.evaluate(() => [!!WaffleNavHost.drag(), WaffleNavHost.undoSteps().history.length]);
+      if (held || now !== steps + 1) stuck.push(name);
+      await page.keyboard.press("Escape"); await page.keyboard.press("Escape"); if (now > steps) await page.evaluate(() => { WaffleNavHost.act("undo"); });
+    }
+    assert.deepEqual(stuck, [], "one click drops what is held on each of them");
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+}
+
 async function touch(browser, {shots}) {
   const {context, page, errors} = await open(browser, {theme: "light", touch: true});
   try {
@@ -333,5 +381,6 @@ async function touch(browser, {shots}) {
 module.exports = async function problemHover(browser, {screenshotDir} = {}) {
   for (const theme of ["light", "dark"]) await desktop(browser, {theme, shots: screenshotDir});
   await touch(browser, {shots: screenshotDir});
-  console.log("PASS problem hover card: ERC, DRC and Insight markers in light, dark and touch; placement, focus and dismissal");
+  await heldDrop(browser);
+  console.log("PASS problem hover card: ERC, DRC and Insight markers in light, dark and touch; placement, focus and dismissal; a held move drops on any marker, pin, tab or handle");
 };

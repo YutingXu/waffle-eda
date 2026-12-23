@@ -683,7 +683,8 @@ globalThis.WafflePCBEdit = (() => {
 
   function install(ctx) {
     // ctx: doc, defs, project, pcb, view, canvas, stage, selection, primary, select(ids,primary),
-    // edit, info, draw, inspect, refreshDefs, unit, len, parseLength, layers, layerName, mode, drag, revision, hit(p), netAt(p)
+    // edit, info, draw, inspect, refreshDefs, unit, len, parseLength, layers, layerName, mode, drag, revision, hit(p), netAt(p),
+    // boardTurn(deg): a turn as the screen shows it, as one of the board
     let held = null, hud = globalThis.WafflePref?.get("pcb.hud", false) === true, lastPointer = null, origin = null, snapMark = null, overlay = null, overlayCanvas = null;
     let lockCue = null, lockCueTimer = 0, modHeld = false;
     // Ctrl (Cmd on macOS) held suspends object snap everywhere, as it does while dragging.
@@ -1051,7 +1052,7 @@ globalThis.WafflePCBEdit = (() => {
       switch (a) {
         case "flip-side": case "rotate-cw": case "rotate-ccw":
           if (!ctx.pcb()) return a === "flip-side";
-          transformSelection(a === "flip-side" ? {mirror: true} : {turn: a === "rotate-cw" ? 90 : -90}); return true;
+          transformSelection(a === "flip-side" ? {mirror: true} : {turn: ctx.boardTurn(a === "rotate-cw" ? 90 : -90)}); return true;
         case "flip-board": {
           if (!ctx.pcb()) return true;
           const v = ctx.view(); if (!v.setFlipped) { ctx.info("This build cannot flip the board."); return true; }
