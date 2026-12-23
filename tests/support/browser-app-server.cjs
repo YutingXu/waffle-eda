@@ -4,7 +4,11 @@ const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
 
+const {prelude} = require("./packed-mirror.cjs");
+
 const app = path.resolve(__dirname, "../../app");
+// A worker that holds a board packed runs with its rows guarded (packed-mirror.cjs).
+const packed = path.join(app, "shell/loader-workers/design-worker.js");
 const types = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json"};
 
 // One loopback fixture handler. Callers pass mount, MIME, cache, and read options.
@@ -37,12 +41,15 @@ function createStaticServer({root, roots, base, mime, cacheControl, beforeRead, 
           if (res.destroyed) return;
           const headers = {"Content-Type": type};
           if (cacheControl) headers["Cache-Control"] = cacheControl;
-          res.writeHead(200, headers).end(data);
+          res.writeHead(200, headers);
+          if (file === packed) res.write(prelude);
+          res.end(data);
         }, fail);
         return;
       }
       res.setHeader("Content-Type", type);
       if (cacheControl) res.setHeader("Cache-Control", cacheControl);
+      if (file === packed) res.write(prelude);
       fs.createReadStream(file).on("error", () => {
         if (absent === "writeHead") res.writeHead(404).end();
         else fail();

@@ -1710,7 +1710,7 @@
     const guides=globalThis.WaffleGuides;
     if(!guides){info("This feature is unavailable in this build.");return;}
     guides.command(a,{doc,defs:()=>defs,selection:selectedIds,unit,info,promptValue,edit,
-      unlocked,query:b=>view.query(doc(),defs,b),followDesignators});
+      unlocked,query:b=>view.query(doc(),defs,b),followDesignators,boardStep});
   }
   // What a deletion or a cut takes ({items, kept}), or null when a lock or a linked channel stops it, which says so.
   function deletable(how){
@@ -1889,11 +1889,11 @@
         const item=view.hit(doc(),defs,pointer||p,lineOpts());if(!item)return;
         if(!pcb()){
           if(pcbEdit&&!pcbEdit.guardLocked([item.id],"Move"))return;
-          choose(item.id);beginStickyMove(item,pointer||p);info("Click to place. Escape cancels the move.");return;
+          choose(item.id);beginStickyMove(item,pointer||p,{detach:true});info("Move without wires: click to place. Escape cancels the move.");return;
         }
         if(pcbEdit&&!pcbEdit.guardLocked([item.id],"Move",()=>{movingObject={item,anchor:p};ghostAngle=item.angle||0;choose(item.id);draw();}))return;
         movingObject={item,anchor:p};ghostAngle=item.angle||0;choose(item.id);
-        info("Click to place. Escape cancels the move.");draw();return;
+        info("Move without tracks: click to place. Escape cancels the move.");draw();return;
       }
       const item=movingObject.item,delta=p.map((n,i)=>n-movingObject.anchor[i]);
       if(delta.some(n=>n!==0) || pcbEdit?.state.held){
@@ -2396,11 +2396,6 @@
       info("This feature is unavailable in this build.");
       return;
     }
-    if(!pcb()){
-      const board=A.currentBoard(project,current);
-      if(!board){info("Open a board layout first.");return;}
-      selectDocument(board.id);
-    }
     const selection=[...selectedIds];
     resetTools();syncTools();
     const target=PS.command(navHost);
@@ -2523,11 +2518,15 @@
     if(d.slide){d.reroute?.cancel();d.reroute=null;d.slide=false;d.slideRefused="A turned track moves as it is";}
     change(touched,d.reroute?.carried||[]);
     d.translation=makeTranslation(d.frameOnly,d.detach,d.items);
+    // The click that places a held move snaps the turned shape: snap it at once, so that it is shown where it will land.
+    const held=d.sticky&&!d.finishing&&pointer;
+    if(held)beginGuides();   // they are read where the drag began, as when it starts
     d.translation.apply(...delta);
     let left="";
     if(d.reroute)try{d.reroute=d.reroute.restart(doc(),defs);}catch(error){d.reroute.cancel();d.reroute=null;left=" The tracks are left where they were.";info(error.message);}
     if(d.reroute)moveReroute(d,delta);else dragPreview=d.preview=null;
-    beginGuides();invalidateViews(doc());navEmit("move-preview",d);draw();
+    if(held)moveDrag(pointer,view.worldToScreen(pointer),{shiftKey:d.shift});else beginGuides();
+    invalidateViews(doc());navEmit("move-preview",d);draw();
     return left;
   }
   function beginGuides(){
@@ -2601,13 +2600,12 @@
     case "board-shape":case "board-dimensions":case "board-cutouts":case "board-wizard":case "import-dxf":case "export-dxf":
     case "compare":case "connectivity":case "export":case "symbols":case "blocks":case "eco":case "eco-reverse":case "rules":case "import-rules":case "mcp":case "bom":case "annotate":case "annotate-quiet":case "annotate-force":case "annotate-reset":case "pcb-annotate":case "board-channel-overrides":case "fab":case "fab-outputs":case "output-jobs":case "step":case "logo":case "waffle-icon":case "waffle-typemark":case "waffle-lockup":case "waffle-icon-copper":case "stackup":case "import-stackup":case "viaStack":case "viaTemplates":case "fabProfiles":case "rule-sets":case "via-stubs":case "compile":case "erc":case "messages":case "length":case "autoroute":case "autoroute-all":case "autoroute-net":case "autoroute-connection":case "autoroute-component":case "autoroute-area":case "fanout":workflow(a);break;
     case "phase-tune-static":
-      if(!globalThis.WaffleLength||!pcb()){info("Open a board layout to match pair phase.");break;}
+      if(!globalThis.WaffleLength){info("This feature is unavailable in this build.");break;}
       WaffleLength.matchPhase(doc(),defs,{rounding:lengthPrefs.rounding,edit,info});break;
     case "diffpair-retrace":case "diffpair-gloss":case "route-tabs":case "route-tabs-trapezoid":case "route-gloss":case "route-retrace":
       if(globalThis.WaffleRouteFeel)WaffleRouteFeel.editTracks(a,navHost,{trackHit,promptValue,len,transition:()=>routePrefs.transition,mode:()=>routePrefs.mode});
       else info("This feature is unavailable in this build.");break;
     case "route-corridor":{
-      if(!pcb()){info("Open a board layout to route in a corridor.");break;}
       if(corridorHere()){routeCorridor=null;syncChecks();info("Route corridor cleared.");draw();break;}
       const d=doc(),set=c=>{if(!c.points){info(c.message);return;}routeCorridor={docId:d.id,room:c.room,item:c.item};syncChecks();draw();info("Routes stay inside the "+c.name+". Run Route in Corridor again to clear it.");};
       // Nothing selected: click inside a room, as Move Room and Arrange Within Room ask (rooms.js pickRoom).
@@ -2616,7 +2614,6 @@
     case "drag-reroute-toggle":dragPrefs.enabled=!dragPrefs.enabled;prefOut("pcb.rerouteOnDrag",dragPrefs.enabled);info(dragPrefs.enabled?"Re-route on component drag: on (up to "+dragPrefs.maxConnections+" connections)":"Re-route on component drag: off");break;
     case "length-tune":case "length-tune-pair":case "length-tune-skew":case "length-tune-phase":
       if(!globalThis.WaffleLength){if(lazyRetry(a,"WaffleLength",()=>dispatchAction(a)))break;info("This feature is unavailable in this build.");break;}
-      if(!pcb()){const board=A.currentBoard(project,current);if(!board){info("Open a board layout first.");break;}selectDocument(board.id);}
       if(setTool(a)!==false)info(a==="length-tune-phase"?"Click a track of a differential pair: bumps keep it in phase up to the cursor. 1/2 distance, 3/4 tolerance, [/] rounding, Tab properties.":"Click a track to tune its length. 1/2 amplitude, 3/4 gap, ,/. miter, [/] sawtooth rounding, Tab properties.");break;
     case "meander-retune":case "meander-regenerate":case "meander-remove":{
       if(!pcb()||!globalThis.WaffleLength)break;
@@ -2660,7 +2657,7 @@
     case "paste":designClipboard.paste();break;
     case "measure":setTool("measure");break;
     case "split-region":case "add-bend-line":
-      if(!pcb()||!globalThis.WaffleRigidFlex){info("Open a board layout first.");break;}
+      if(!globalThis.WaffleRigidFlex){info("This feature is unavailable in this build.");break;}
       WaffleRigidFlex.pickPlanningLine(a,{doc,defs:()=>defs,edit,draw,info,pickPoint});break;
     case "fit-objects":case "fit-document":executeKey(a);break;
     case "duplicate":beginPaste(WaffleEditSelection.capture(doc(),defs,selectedIds,false,project.blobs,project));break;
@@ -2683,12 +2680,10 @@
       }
       if(setTool(a)!==false&&pcb())armRouter();break;
     case "route-diffpair":
-      if(!pcb()){const board=A.currentBoard(project,current);if(!board){info("Open a board layout first.");break;}selectDocument(board.id);}
       if(!ensureCopperLayer())break;
       setTool(a);info("Click a pad or track of a differential pair to start routing it.");armRouter();break;case "via":{
-      if(doc().kind==="schematic"){info("Open a board layout first.");break;}
       const was=layer;
-      if(!pcb()||ensureCopperLayer())setTool(a);
+      if(ensureCopperLayer())setTool(a);
       if(layer!==was)info("Vias go on copper: the layer is now "+WafflePCBAppearance.name(layer)+". Escape returns to Select.");
       break;}
     case "rotate":executeKey("rotate-cw");break;
@@ -2696,7 +2691,6 @@
     case "distribute-h":case "distribute-v":case "align-grid":case "make-row":case "make-column":alignCommand(a);break;
     case "designators-place":
       if(!globalThis.WaffleDesignators){info("This feature is unavailable in this build.");break;}
-      if(!pcb()){info("Open a board layout first.");break;}
       WaffleDesignators.placeSelection(doc(),defs,{project,selection:selectedIds,edit,info});break;
     case "arrange-room":case "arrange-board":case "arrange-rect":
       boardCommand(a,"WaffleArrange",(arrange,ctx)=>arrange.command(a,ctx).catch(e=>info(e.message)));break;
@@ -2751,7 +2745,7 @@
   // A track that was to slide is not moved rigidly instead when the router cannot load.
   function slideUnloaded(){endDrag(true);info("The router did not load, so the track was not moved.");}
   function needsDragReroute(d=drag){
-    if(!pcb()||d?.kind!=="move"||d.segment)return false;
+    if(!pcb()||d?.kind!=="move"||d.segment||d.detach)return false;
     const items=doc().items;
     return [...selectedIds].some(id=>isRerouteTarget(items.find(i=>i.id===id)))||slideDrag(d);
   }
@@ -2811,7 +2805,8 @@
       return false;
     });
   }
-  // Move Selection / Drag (M S, M D, altium-keys.js): the objects follow the pointer until a click.
+  // Move Selection / Drag (M S, M D, altium-keys.js): the objects follow the pointer until a click. detach leaves the
+  // attached wires or tracks where they are.
   function beginStickyMove(item,p,opts={}){
     if(drag?.finishing)return;
     globalThis.WaffleCollabLive?.flush?.();
@@ -2984,11 +2979,11 @@
   // moved() follows each step, ended() comes once, also when something else ends it.
   let drag3DEnded=null;
   const drag3D={
-    begin(item,p,{moved,ended}){
+    begin(item,p,{moved,ended,detach}){
       installPCBEdit();
       const offs=[navHost.on("move-preview",moved),navHost.on("move-end",()=>drag3DEnded?.())];
       drag3DEnded=()=>{drag3DEnded=null;for(const off of offs)off();ended();};
-      beginMoveDrag({kind:"move",id:"3d",item,start:p,origin:p,anchor:WaffleEditSelection.originOf(item).slice(),segment:null,before:null,shift:false});
+      beginMoveDrag({kind:"move",id:"3d",item,start:p,origin:p,anchor:WaffleEditSelection.originOf(item).slice(),segment:null,before:null,shift:false,detach});
     },
     // The ids of what it moves; null when it moves nothing.
     lift(){if(liftDrag())return drag.items.map(i=>i.id);drag3DEnded?.();return null;},
@@ -3418,6 +3413,11 @@
   }
   // 3D layout view: view3d.js loads on the first press of 3 and overlays the pane's stage.
   function in3D(p){return !!(p&&globalThis.Waffle3D?.isOpen?.(p.stage));}
+  const close3D=()=>{if(in3D(activePane))Waffle3D.close(activePane.stage);};
+  // Which way the screen shows the board: a step along the screen's axes as one along the board's, in the view that is
+  // open; and a turn as the screen shows it as one of the board, the other way round when it is seen from below.
+  const boardStep=v=>in3D(activePane)?Waffle3D.boardStep(v,activePane.stage):view.boardStep(v);
+  function boardTurn(deg){const [a,b]=boardStep([1,0]),[c,d]=boardStep([0,1]);return a*d-b*c<0?-deg:deg;}
   let load3DBusy=false;
   function load3D(then){
     const L=globalThis.WaffleLazy;
@@ -3434,7 +3434,7 @@
     return {doc:doc(),defs,defsOf:()=>defs,project:owner,stage:p.stage||$("canvas-stage"),info,revision:()=>revision,document:()=>paneDoc()||null,currentProject:()=>project,units:unit,
       alive:()=>panes.includes(p)&&project===owner,holdIdle:editPipeline?.holdIdle,view2d:()=>p.view?.camera(),folder:()=>project===owner?folder():ownerFolder,activate:()=>{if(p!==activePane&&panes.includes(p))activatePane(p);},closed:()=>draw(),exportFile:WaffleIO.exportFile,
       edit:(fn,label,touched)=>{if(p!==activePane&&panes.includes(p))activatePane(p);return edit(fn,label,touched);},
-      only2D,refused,drag:drag3D,
+      only2D,refused,boardTurn,drag:drag3D,
       selection:()=>{const d=paneDoc();return !d?[]:p===activePane?[...selectedIds]:linkedIds(d,doc(),selectedIds);},
       // What a press on an object selects in 3D. The filter counts; the layers hidden in 2D do not.
       pick:id=>{if(p!==activePane&&panes.includes(p))activatePane(p);installPCBEdit();return picked(doc().items.find(i=>i.id===id),i=>!pcbEdit||pcbEdit.selectable(i));},
@@ -3484,9 +3484,9 @@
         },{unit:unit(),kind:d.kind,target});return;}
       case "layer-controls":if(pcb()){WafflePCBLayerBar.controls();syncTools();}return;
       case "length-key":{if(!lengthSession)return;updateTuning(pointer);const r=lengthSession.key(param);if(r?.properties){lengthProperties(r.properties);return;}if(r?.gauge?.text)info(r.gauge.text);draw();return;}
-      case "view-2d":if(in3D(activePane))Waffle3D.close(activePane.stage);if(globalThis.WaffleStackup?.setPlanning)WaffleStackup.setPlanning(false);info("2D layout mode");draw();return;
+      case "view-2d":close3D();if(globalThis.WaffleStackup?.setPlanning)WaffleStackup.setPlanning(false);info("2D layout mode");draw();return;
       case "view-3d":if(!pcb())return;load3D(()=>{if(!pcb())return;setTool("select");Waffle3D.open(view3dCtx());});return;
-      case "view-planning":if(!pcb())return;if(in3D(activePane))Waffle3D.close(activePane.stage);if(globalThis.WaffleStackup?.setPlanning){if(WaffleStackup.setPlanning(true)===false)info("Rigid-flex support is not loaded.");else{info("Board planning mode: regions and bend lines");draw();}}else info("Board planning mode arrives with rigid-flex support.");return;
+      case "view-planning":if(!pcb())return;close3D();if(globalThis.WaffleStackup?.setPlanning){if(WaffleStackup.setPlanning(true)===false)info("Rigid-flex support is not loaded.");else{info("Board planning mode: regions and bend lines");draw();}}else info("Board planning mode arrives with rigid-flex support.");return;
       case "view-config":if(pcb()&&globalThis.WaffleViewConfig)WaffleViewConfig.toggle(viewConfigCtx);return;
       case "pan-hold":space=keyEvent?keyEvent.code||keyEvent.key:false;return;
       case "route-bend":if(routeSession){routeSession.toggleBend();routePointer=null;draw();return;}reverseBend=!reverseBend;draw();return;
@@ -3523,9 +3523,9 @@
       case "route-arc":if(routeSession&&globalThis.WaffleRouteFeel){info(WaffleRouteFeel.arcKey(routeSession,param));routePointer=null;draw();}return;
       case "route-back":laid()?.back?.();return;
       case "cursor-step":{
-        const by=view.boardStep(param);
+        const by=boardStep(param);
         cursorTo(pointerHere().map((v,n)=>v+by[n]*doc().grid));return;}
-      case "nudge":nudgeSelection(...view.boardStep(param).map(v=>v*doc().grid),true);return;
+      case "nudge":nudgeSelection(...boardStep(param).map(v=>v*doc().grid),true);return;
       case "place-at-pointer":{
         pointer=param??pointerHere();return clickTool(tool==="paste"?pastePoint(pointer):snapAt(pointer));}
       case "select-at-pointer":assignSelection(picked(pickAt(pointerHere())));chromeLater("selection");draw();return;
@@ -3707,7 +3707,7 @@
     layers:()=>currentLayers(),hiddenLayers:()=>hidden,layerName:l=>WafflePCBAppearance.name(l),revision:()=>revision,drag:()=>drag||pan,hit:p=>view.hit(doc(),defs,p,lineOpts()),
     // (A dropped drag that waits for the router is still one: a turn pressed before the drop waits with it.)
     mode:()=>carrying()&&drag?.kind!=="move"?"hand":drag?.kind==="move"&&!drag.segment?"drag":"select",
-    inHand,followDesignators,
+    inHand,followDesignators,boardTurn,
     // run(riders) changes the objects and returns the undo journal's hint for it; again() turns them the same way later.
     turnDrag:(run,again)=>turnDrag((touched,riders)=>{
       const d=drag,{items,library,fields}=run(riders);
@@ -3886,7 +3886,7 @@
     highlight:()=>highlight,highlightMembers:schematicHighlight,highlightSelected:()=>!!highlight&&highlightSelectionVersion===selectionVersion,setHighlight,clearHighlight:()=>clearHighlight(),
     // altium-keys.js: point picks, hit tests in world coordinates and the live router's presets.
     pickPoint:(t,o)=>pickPoint(t,o),hitAt:p=>view.hit(doc(),defs,p,lineOpts()),enclosed:b=>view.enclosed(doc(),defs,b,lineOpts()),picked,pickAt,
-    selectableItems:()=>doc().items.filter(i=>selectable(i)),beginStickyMove,drag:()=>drag||pan,dragPreview:()=>dragPreview,setLayer:v=>setActiveLayer(v),
+    selectableItems:()=>doc().items.filter(i=>selectable(i)),beginStickyMove,boardStep,boardTurn,drag:()=>drag||pan,dragPreview:()=>dragPreview,setLayer:v=>setActiveLayer(v),
     routeTool:()=>routeSession?{presets:()=>routeSession?.presets?.()||null,state:()=>routeSession?.state||{},
       refresh(){routePointer=null;draw();},
       setWidth(w){const r=routeSession?.setWidth?.(w);sayWidth(r);routeWidth=r||routeWidth;routeWidthSet=true;routePointer=null;draw();return r;},
