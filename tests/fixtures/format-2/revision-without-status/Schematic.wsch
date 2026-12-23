@@ -1,0 +1,4 @@
+{"kind":"schematic","formatVersion":"2.0","id":"01a2a516-41b1-7f74-a09c-49dbfaa08f63","requires":[]}
+{"kind":"wire","id":"01a2a516-41b2-73ce-8806-933c8cfc692e","order":"K","points":[[0,0],[20320000,0]]}
+{"kind":"netlabel","id":"01a2a516-41b2-73ce-8806-933c8cfc692f","at":[0,0],"order":"e","text":"VIN"}
+{"kind":"documentSettings","id":"01a2a516-41b3-71a5-a7d8-11fbcb7e1754","value":{"grid":1270000,"notes":[],"outline":[]}}
