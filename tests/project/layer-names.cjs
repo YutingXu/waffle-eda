@@ -13,7 +13,8 @@ for (const name of WaffleTranslatorWorkerModules["polygon-pour"]) require(appFil
 for (const name of ["format-2-closure", "import-sidecars", "project-archive", "browser-project", "folder-project-engine", "folder-project", "parts", "spatial",
   "sch-objects", "wire-edit", "edit-selection", "sch-place", "pcb-edit", "zip", "vectorize", "pcb-text-rich", "pcb-text", "bom", "fab-outputs", "connectivity", "drc",
   "waivers", "drc-waivers", "legacy-command-contract", "variants", "output-jobs", "release", "proposal", "atrium-api", "commands-headless", "collab-crdt", "library-store", "library-panel", "signals", "path-record", "pdf", "sch-appearance", "canvas", "print", "gerber-parse", "kicad-records",
-  "altium-records", "altium-export", "altium-library-export", "altium-tools", "query-exchange", "query", "net-intent", "impedance"]) require(appFile(name + ".js"));
+  "altium-records", "altium-export", "altium-library-export", "altium-tools", "query-exchange", "query", "net-intent", "impedance",
+  "layer-sets", "saved-views", "diff", "merge3", "revision-review", "placement", "sexpr", "import-easyeda-log", "import-easyeda", "import-eagle", "export-eagle", "mcad-xml", "mcad", "mcad-idx"]) require(appFile(name + ".js"));
 const F = WaffleFormat2, M = WaffleFormat2Model, A = Waffle, L = WaffleLayers, P = WafflePolygonPour, copy = v => JSON.parse(JSON.stringify(v));
 
 // Every key the board below uses, with names it goes by. A round takes the same place of every row.
@@ -32,10 +33,12 @@ const SPELLINGS = {
   "Mechanical 2": ["Mechanical2", "mechanical 2", "MECHANICAL 2", "MECHANICAL2"]
 };
 const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
+// A Top-Middle-Bottom stack: its middle row is no layer, and is Mid by any name.
+const stacked = (name, outer, mid) => ({stackMode: "tmb", padStack: {[name("Top")]: outer, Mid: mid, [name("Bottom")]: outer}});
 function definition(name) {
   return {id: "def", name: "Tile", prefix: "U", footprint: {name: "Tile",
     pads: [{number: "1", x: -1.5, y: 0, w: 1, h: 1, shape: "rect"}, {number: "2", x: 1.5, y: 0, w: 1, h: 1, shape: "rect", layer: name("Top")},
-      {number: "3", x: 0, y: 1.5, w: 1.6, h: 1.6, drill: .8, plated: true, shape: "round", layer: name("Multi")}],
+      {number: "3", x: 0, y: 1.5, w: 1.6, h: 1.6, drill: .8, plated: true, shape: "round", layer: name("Multi"), ...stacked(name, {w: 1.6, h: 1.6}, {w: 1.2, h: 1.2})}],
     shapes: [{kind: "path", layer: name("Silk"), width: .15, points: [[-2, -1], [2, -1]]}, {kind: "path", layer: name("Mechanical"), width: .1, points: [[-2, 1], [2, 1]]},
       {kind: "path", layer: name("Mechanical 2"), width: .1, points: [[-2, 1.2], [2, 1.2]]}]}};
 }
@@ -49,6 +52,7 @@ function items(name) {
     at("a", "track", "Top", {net: "A", width: .2, points: [[4, 4], [14, 4]]}), at("b", "track", "Top", {net: "B", width: .2, points: [[9, 2], [9, 6]]}),
     at("inner", "track", "Inner 1", {net: "A", width: .2, points: [[14, 4], [20, 4]]}),
     at("blind", "via", null, {net: "A", x: 14, y: 4, diameter: .6, drill: .3, fromLayer: name("Top"), toLayer: name("Inner 1")}),
+    at("stacked", "via", null, {net: "B", x: 9, y: 6, diameter: .7, drill: .3, ...stacked(name, {diameter: .7}, {diameter: .5})}),
     at("through", "pad", "Multi", {net: "A", x: 20, y: 4, w: 2, h: 2, drill: .8, plated: true, shape: "round", number: "1"}),
     at("smd", "pad", "Top", {net: "A", x: 4, y: 4, w: 1.2, h: 1.2, shape: "rect", number: "2"}),
     at("keepout", "graphic", "Keepout", {keepout: true, fill: true, closed: true, width: 0, points: rect(12, 9, 16, 12)}),
@@ -69,6 +73,7 @@ function design(name, itemName = name) {
 }
 const plain = k => k;
 const ready = p => { WaffleSignals.attach(p); return p; };
+const SCRIPT = {extension: {id: "script", permissions: WaffleAPI.SCRIPT_PERMISSIONS}};
 const boardOf = p => p.documents.find(d => d.kind === "pcb"), defsOf = p => new Map(p.library.map(d => [d.id, d]));
 
 // What fabrication, DRC and connectivity say of a design. Doors that give new IDs are compared by the objects' places.
@@ -88,25 +93,32 @@ function outcome(p) {
   };
 }
 
+// The empty board with its library, its stack-up and its objects as someone else names their layers.
+function renamed(p, name) {
+  const next = copy(p), from = design(name);
+  next.library = from.library; boardOf(next).stackup = from.documents[0].stackup; boardOf(next).items = from.documents[0].items;
+  return next;
+}
+function readFiles(files, manifest) {
+  const {project, members} = M.manifest(M.parse(manifest));
+  for (const m of members) if (m.kind === "library") project.library.push(M.library(M.parse(files.get(m.path)))); else project.documents.push(M.document(M.parse(files.get(m.path)), {name: m.name}));
+  return project;
+}
 const DOORS = {
   "an older project": name => A.validate(design(name)),
   "a file": name => {
     const made = M.fromEditor(design(name), {entryDocument: "board"}), files = new Map(made.files.map(f => [f.path, F.serialize(f.file)]));
-    const {project, members} = M.manifest(M.parse(F.serialize(made.manifest)));
-    for (const m of members) if (m.kind === "library") project.library.push(M.library(M.parse(files.get(m.path)))); else project.documents.push(M.document(M.parse(files.get(m.path)), {name: m.name}));
-    return project;
+    return readFiles(files, F.serialize(made.manifest));
   },
   "a proposal": name => {
-    const p = A.validate(design(plain, null)), next = copy(p);
-    boardOf(next).items = items(name);
+    const p = A.validate(design(plain, null)), next = renamed(p, name);
     const {proposal} = WaffleProposal.build(p, next, {allowV1: false});
     WaffleProposal.apply(p, proposal);
     return p;
   },
   "a collaborator": name => {
     const p = A.validate(design(plain, null)), one = WaffleCollabCRDT.create({replica: "one", project: p}), two = WaffleCollabCRDT.create({replica: "two", project: copy(p)});
-    const next = copy(p); boardOf(next).items = items(name);
-    two.receive(one.commit(next));
+    two.receive(one.commit(renamed(p, name)));
     return two.project();
   },
   add_items: name => {
@@ -117,7 +129,7 @@ const DOORS = {
   "a script": name => {
     const copper = i => i.kind === "polygon", p = design(plain, null); // (A script adds no polygon.)
     boardOf(p).items = items(plain).filter(copper);
-    const h = WaffleAPI.headless(A.validate(p), {extension: {id: "script", permissions: WaffleAPI.SCRIPT_PERMISSIONS}});
+    const h = WaffleAPI.headless(A.validate(p), SCRIPT);
     h.api.transaction("Add", tx => items(name).filter(i => !copper(i)).forEach(({id, ...item}) => tx.add(item, {doc: "board"})));
     return h.project;
   }
@@ -127,15 +139,30 @@ const session = async store => {
   const engine = WaffleFolderProjectEngine.create();
   return WaffleFolderProject.open(store, {host: store.host, workerFactory: () => ({run: (op, message, read, readBatch) => engine.run({op, ...message, read, readBatch}), close() {}})});
 };
-// A folder project as an earlier build wrote it: its files hold the names, and the copper and the waiver are signed over them.
-function earlier() {
+// A project as an earlier build kept it: with the name, and the copper, the waiver and the release signed over it.
+// `width` makes it a board of its own, whose signatures no other check has met.
+function earlier(width = .1) {
   const name = k => k === "Mechanical" ? "Mechanical 1" : k, p = ready(design(name)), d = boardOf(p), defs = defsOf(p);
-  d.items.push({id: "note", kind: "graphic", layer: "Mechanical 1", width: .1, points: [[6, 6], [9, 6]]});
+  d.items.push({id: "note", kind: "graphic", layer: "Mechanical 1", width, points: [[6, 6], [9, 6]]});
   d.layerNames = {"Mechanical 1": "Board Shape"};
   P.apply(d, defs, {project: p, reuse: false});
   const violation = {type: "silkToMask", id: "note", otherId: "legend", title: "Legend"};
   WaffleDRCWaivers.add(d, violation, {note: "Agreed.", holds: "until-changed"});
   return {p, d, defs, hash: WaffleRelease.designHash(p)};
+}
+const opened = old => ready(A.validate(copy(old.p)));
+const text = bytes => new TextDecoder().decode(bytes), named = bytes => text(bytes).split("Mechanical 1").length - 1;
+const filesOf = p => M.fromEditor(p, {entryDocument: "board"}).files.map(m => [m.path, F.serialize(m.file)]);
+// Its folder: today's writer, with the signatures over the keys replaced by those over the names.
+function folder(old) {
+  const files = new Map(filesOf(old.p)), read = () => readFiles(files, files.get("Layers.waffle")), rename = row => L.withLayers(row, k => k === "Mechanical" ? "Mechanical 1" : k);
+  const signatures = p => { ready(p); const d = boardOf(p), defs = defsOf(p); return [P.polygonSignatures(d, defs, {project: p}).pour, WafflePCBPours.signature(d, defs, p)]; };
+  const names = read(), d = boardOf(names), [def] = names.library, now = signatures(read());
+  d.items = d.items.map(rename); def.footprint.shapes = def.footprint.shapes.map(rename);
+  delete d.layerSpellings; delete def.layerSpellings;
+  let board = text(files.get("Board.wpcb"));
+  for (const [n, then] of signatures(names).entries()) { assert.notEqual(now[n], then); assert.ok(board.includes(now[n])); board = board.replaceAll(now[n], then); }
+  return files.set("Board.wpcb", new TextEncoder().encode(board));
 }
 
 async function main() {
@@ -151,28 +178,124 @@ async function main() {
     console.log("ok - " + door);
   }
 
-  const old = earlier(), made = M.fromEditor(old.p, {entryDocument: "board"}), bytes = new Map(made.files.map(m => [m.path, F.serialize(m.file)]));
-  assert.ok([...bytes.values()].some(b => new TextDecoder().decode(b).includes("Mechanical 1")), "the file has the name");
-  const store = WaffleBrowserProject.create(made.manifestPath, bytes), open = await session(store);
-  await open.ensureDocument("board", {purpose: "test"});
-  const d = open.loadedDocument("board"), defs = defsOf(open.project);
-  A.validate(open.project);
+  const old = earlier(), files = folder(old);
+  assert.deepEqual([...files.values()].map(named), [0, 2, 1], "the board and its library have the name");
+  const store = WaffleBrowserProject.create("Layers.waffle", files);
+  const reopen = async () => {
+    const open = await session(store);
+    await open.ensureDocument("board", {purpose: "test"});
+    ready(A.validate(open.project));
+    return {open, project: open.project, d: open.loadedDocument("board"), defs: defsOf(open.project)};
+  };
+  const held = ({project, d, defs}, message) => {
+    assert.deepEqual(P.stale(d, defs, {project}), [], message);
+    assert.equal(P.inspectCopper(d, defs, {project}).state, "current", message);
+    assert.ok(WafflePCBPours.matchesSignature(d, defs, project), message);
+    assert.deepEqual(WaffleDRCWaivers.list(d).map(w => w.current), [true], message);
+    assert.deepEqual([...WaffleWaivers.match(project, [], {}).states.values()], ["unused"], message + ": the kernel's waiver");
+  };
+  let at = await reopen();
+  const inFile = () => { const {host, grant} = store, {lease} = host.folderReadLease({grant}); return named(host.folderRead({grant, lease, paths: ["Board.wpcb"]}).files[0].bytes); };
   check("a file with other names opens in keys, unchanged", () => {
+    const {d, open} = at;
     assert.equal(d.items.find(i => i.id === "note").layer, "Mechanical");
     assert.deepEqual(d.layerNames, {Mechanical: "Board Shape"});
     assert.equal(open.project.library[0].footprint.shapes[1].layer, "Mechanical");
     assert.equal(open.dirty, false);
   });
-  assert.equal((await open.save({all: true})).clean, true, "a save of an untouched file writes nothing");
+  assert.equal((await at.open.save({all: true})).clean, true, "a save of an untouched file writes nothing");
   check("its stored copper, waiver and release hash hold", () => {
-    assert.deepEqual(P.stale(d, defs, {project: open.project}), []);
-    assert.equal(WafflePolygonPour.inspectCopper(d, defs, {project: open.project}).state, "current");
-    assert.deepEqual(WaffleDRCWaivers.list(d).map(w => w.current), [true]);
-    const again = A.validate(copy(old.p));
-    assert.equal(WaffleRelease.designHash(again), old.hash);
-    d.items.find(i => i.id === "note").width = .3;
+    held(at, "opened");
+    assert.equal(WaffleRelease.designHash(opened(old)), old.hash);
+    const {d} = at, note = d.items.find(i => i.id === "note"), width = note.width;
+    note.width = .3;
     assert.deepEqual(WaffleDRCWaivers.list(d).map(w => w.current), [false], "a changed object still ends its waiver");
-    d.items.find(i => i.id === "note").width = .1;
+    assert.deepEqual([...WaffleWaivers.match(at.project, [], {}).states.values()], ["stale"]);
+    note.width = width;
+  });
+  // What an edit, a settings change and a whole copy write names the layer as the file did.
+  {
+    const edit = async change => { const {d, open} = at, n = d.items.findIndex(i => i.id === "note"); d.items[n] = {...d.items[n], ...change};
+      open.record([{id: "board", kind: "pcb", put: [JSON.stringify(d.items[n])]}]); await open.save({all: true}); };
+    await edit({layer: "Mechanical 2"}); assert.equal(inFile(), 1);
+    await edit({layer: "Mechanical"});
+    const hash = WaffleRelease.designHash(at.project);
+    at = await reopen(); held(at, "an object moved off the layer and back");
+    assert.equal(WaffleRelease.designHash(at.project), hash); assert.equal(inFile(), 2);
+    const {items, ...settings} = at.d; void items;
+    at.d.grid = settings.grid = .4; at.open.record([{id: "board", kind: "pcb", settings}]);
+    const after = WaffleRelease.designHash(at.project);
+    await at.open.save({all: true}); at = await reopen(); held(at, "the board's settings changed");
+    assert.equal(at.d.grid, .4); assert.equal(WaffleRelease.designHash(at.project), after); assert.equal(inFile(), 2);
+    assert.deepEqual(filesOf(at.project).map(([, bytes]) => named(bytes)), [0, 2, 1]);
+    console.log("ok - a save keeps the names of the file");
+  }
+  check("a check of an edited board does not end the copper of the board before it", () => {
+    const p = opened(earlier(.12)), d = boardOf(p), defs = defsOf(p), track = d.items.find(i => i.id === "a"), points = track.points;
+    const state = () => [P.stale(d, defs, {project: p}).length, WafflePCBPours.matchesSignature(d, defs, p)];
+    track.points = [[4, 4], [14, 8]]; assert.deepEqual(state(), [1, false]);
+    track.points = points; assert.deepEqual(state(), [0, true]);
+  });
+  check("the refill worker finds that copper current", () => {
+    const p = opened(earlier(.18)), d = boardOf(p), defs = defsOf(p), steps = P._internal.liveWorkerSteps(d, defs, {project: p, known: [], failed: {}});
+    let step = steps.next(); while (!step.done) step = steps.next();
+    assert.deepEqual([step.value.ids, step.value.all], [[], []]);
+  });
+  check("the names are signed once", () => {
+    const p = opened(earlier(.14)), d = boardOf(p), defs = defsOf(p), sign = WafflePCBPours.signatureSteps; let signed = 0;
+    WafflePCBPours.signatureSteps = (...a) => { signed++; return sign(...a); };
+    try {
+      assert.ok(WafflePCBPours.matchesSignature(d, defs, p)); assert.equal(signed, 2);
+      assert.ok(WafflePCBPours.matchesSignature(d, defs, p)); assert.equal(signed, 3);
+    } finally { WafflePCBPours.signatureSteps = sign; }
+  });
+  check("a change of rules keeps imported copper", () => {
+    const was = earlier(.16), {d: before} = was, region = before.pcbDrawing.pours[0];
+    region.source = "altium"; before.pcbDrawing.pours.push({...copy(region), polygon: undefined, layer: "Bottom", net: "FREE"});
+    const base = d => ({...d, items: d.items.filter(i => i.kind !== "polygon")});
+    before.pcbDrawing.importedPourSignature = WafflePCBPours.signature(base(before), was.defs, was.p, false);
+    const p = opened(was), d = boardOf(p), defs = defsOf(p), current = () => {
+      const {state, imported, stale} = P.inspectCopper(d, defs, {project: p});
+      assert.deepEqual([state, imported.fresh, stale], ["current", true, []]);
+      assert.ok(WafflePCBPours.matchesSignature(d, defs, p)); assert.ok(WafflePCBPours.heldStamp(d.pcbDrawing.importedPourSignature, base(d), defs, p));
+    };
+    current();
+    P.adoptRuleTransition(d, defs, {project: p}, () => {
+      const rules = WaffleRules.migrate(WaffleRules.defaults()); for (const r of rules.list) if (r.type === "clearance") r.gap = .4;
+      p.rules = rules; d.items[0] = {...d.items[0], clearance: .35};
+    });
+    current();
+  });
+  check("layer sets, saved views and layer names are read by any name", () => {
+    const p = opened(old), d = boardOf(p), defs = defsOf(p);
+    d.layerSets = [{name: "Fab", shown: ["Top Layer", "Mechanical 1", "Mechanical"]}];
+    assert.deepEqual(WaffleLayerSets.shown(d, defs, "custom:Fab"), ["Top", "Mechanical"]);
+    p.savedViews = [WaffleSavedViews.capture(p, {name: "View", documentId: d.id, camera: {center: [0, 0], scale: 1, referenceScale: 1, rotationRadians: 0, flipped: false},
+      viewport: {pixelWidth: 80, pixelHeight: 60}, layers: {hidden: ["Mechanical 1"], active: "Bottom Layer", mode: "all"}})];
+    const {hidden, active, mode} = WaffleSavedViews.resolve(p, p.savedViews[0].id).layers;
+    assert.deepEqual([hidden, active, mode], [["Mechanical"], "Bottom", "all"]);
+    const next = copy(old.p); boardOf(next).layerNames["Mechanical 1"] = "Edge";
+    WaffleProposal.apply(p, WaffleProposal.build(old.p, next, {allowV1: false}).proposal);
+    assert.deepEqual(d.layerNames, {Mechanical: "Edge"});
+  });
+  check("a proposal made over the names applies to the board in keys", () => {
+    const p = opened(old), next = copy(old.p); next.library = []; boardOf(next).items = boardOf(next).items.filter(i => i.kind !== "part");
+    boardOf(next).items.find(i => i.id === "blind").padStack = {"Top Layer": {diameter: .7}};
+    const stack = copy(next); stack.documents[0].items.find(i => i.id === "blind").padStack["Top Layer"].diameter = .8;
+    WaffleProposal.apply(p, WaffleProposal.build(old.p, next, {allowV1: false}).proposal);
+    assert.deepEqual(p.library, []);
+    WaffleProposal.apply(p, WaffleProposal.build(next, stack, {allowV1: false}).proposal);
+    assert.deepEqual(boardOf(p).items.find(i => i.id === "blind").padStack, {Top: {diameter: .8}});
+  });
+  check("the names a board had are no difference between two of its revisions", () => {
+    const p = opened(old); delete boardOf(p).drcWaivers; // (The waiver is over the names.)
+    const having = names => { const q = copy(p); for (const o of [boardOf(q), q.library[0]]) { delete o.layerSpellings; if (names) o.layerSpellings = names; } return q; };
+    const keys = having(), other = having({"Mechanical 1": ["note"]});
+    const {summary} = WaffleDiff.compare(p, keys); assert.ok(summary.identical, summary.text);
+    assert.deepEqual(WaffleRevisionReview.compare(keys, p).rows, []);
+    assert.deepEqual(WaffleMerge3.merge(keys, p, other).conflicts, []);
+    assert.equal(WafflePlacement.matchingDefinition(keys.library, p.library[0]), keys.library[0]);
+    assert.deepEqual(A.definitionGeometry(p.library[0]), keys.library[0]);
   });
 
   check("a name that is no layer is told, kept and never moved", () => {
@@ -181,9 +304,16 @@ async function main() {
     assert.match(note, /Board.*"Nonsense" \(1\)/); assert.deepEqual(more, []);
     assert.equal(boardOf(p).items.find(i => i.id === "a").layer, "Nonsense");
     assert.ok(WaffleFabOutputs.build(p, "board", {}).warnings.some(w => /Nonsense/.test(w)), "and the Gerber files say so");
+    for (const [layer, said] of [["Nonsense", /Objects on Nonsense are in no Gerber file/], ["Inner 5", /missing from the layer stack \(Inner 5\)/]])
+      for (const item of [{kind: "pad", x: 5, y: 5, w: 1, h: 1, shape: "rect", number: "1"}, {kind: "graphic", width: .2, points: [[5, 5], [9, 5]]}]) {
+        const q = design(plain, null); boardOf(q).items = [{id: "x", layer, ...item}];
+        const notes = WaffleFabOutputs.build(q, "board", {}).warnings.filter(w => /Nonsense|Inner 5|Mid-Layer 5/.test(w));
+        assert.equal(notes.length, 1, layer + " " + item.kind + ": " + notes.join(" | ")); assert.match(notes[0], said);
+      }
     const track = {kind: "track", net: "A", width: .2, points: [[1, 1], [2, 1]], layer: "Bogus"};
     assert.throws(() => WaffleCommandsHeadless.run(p, "add_items", {document_id: "board", items: [track]}), /"Bogus" is no layer of Board/);
-    assert.throws(() => WaffleAPI.headless(p, {extension: {id: "script", permissions: WaffleAPI.SCRIPT_PERMISSIONS}}).api.transaction("Add", tx => tx.add(track)), /"Bogus" is not a layer/);
+    assert.throws(() => WaffleAPI.headless(p, SCRIPT).api.transaction("Add", tx => tx.add(track)), /"Bogus" is not a layer/);
+    assert.throws(() => WaffleAPI.headless(p, SCRIPT).api.transaction("Add", tx => tx.add({kind: "part", def: "def", x: 5, y: 5, layer: "Silk"})), /Top or Bottom/);
     const next = copy(p); boardOf(next).items.push({...track, id: "bogus"});
     assert.throws(() => WaffleProposal.apply(p, WaffleProposal.build(p, next, {allowV1: false}).proposal), /Bogus/);
     assert.throws(() => WaffleCommandsHeadless.run(p, "add_items", {document_id: "board", items: [{kind: "part", def: "def", x: 5, y: 5, layer: "Silk"}]}), /Top or Bottom/);
@@ -191,11 +321,18 @@ async function main() {
   check("a filter and a query take the name too", () => {
     const p = A.validate(design(plain)), count = (layer, o = {}) => WaffleCommandsHeadless.run(p, "select", {document_id: "board", layer, ...o}).total;
     assert.ok(count("Multi") > 0); assert.equal(count("Multi-Layer"), count("Multi"));
-    const api = WaffleAPI.headless(p, {extension: {id: "script", permissions: WaffleAPI.SCRIPT_PERMISSIONS}}).api;
+    const api = WaffleAPI.headless(p, SCRIPT).api;
     assert.equal(api.items.list({layer: "Top Overlay"}).length, api.items.list({layer: "Silk"}).length);
     const found = text => WaffleQuery.run(p, boardOf(p), text, {}).count;
     assert.equal(found('object on layer "Top Layer"'), found('object on layer "Top"'));
     assert.ok(found('object on layer "Top"') > 0);
+    // The text of a layer is compared by its key too, in both languages.
+    const classic = text => WaffleQuery.run(p, boardOf(p), text, {language: "classic"}).count;
+    for (const [run, field, not, quote] of [[found, "object where layer", "!=", '"'], [found, "object where layer.name", "!=", '"'], [classic, "Layer", "<>", "'"]])
+      for (const op of ["=", not, "like"]) for (const [key, ...names] of [["Mechanical 2", "Mechanical2"], ["Silk", "Top Overlay"], ["Top", "Top Layer", "F.Cu"]]) {
+        const count = name => run(field + " " + op + " " + quote + name + quote);
+        assert.ok(count(key) > 0, field + op + key); for (const name of names) assert.equal(count(name), count(key), field + " " + op + " " + name);
+      }
   });
   check("the readers of other formats give keys", () => {
     const altium = WaffleAltiumRecords, kicad = WaffleKiCadRecords;
@@ -204,6 +341,23 @@ async function main() {
     assert.equal(altium.pcbLayerToName("Mechanical"), "MECHANICAL1"); assert.equal(altium.pcbLayerToByte("Mechanical"), 57);
     for (const name of ["F.Cu", "In1.Cu", "B.SilkS", "User.1", "User.9", "Dwgs.User", "F.Fab"]) assert.equal(L.key(kicad.kicadLayerToWaffle(name)), kicad.kicadLayerToWaffle(name), "KiCad " + name);
     for (const name of ["Board.GM1", "Board.GKO", "Board-Edge_Cuts.gbr", "Board.xyz"]) {const l = WaffleGerberParser.classifyLayer(name, null, "gerber").pcbLayer; assert.equal(L.key(l), l, name);}
+    const pro = [["DOCTYPE", "PCB", "1.1"], ["LAYER", 11, "OUTLINE", "Board Outline"], ["STRING", "s", 0, 11, 0, 0, "Note", "", 50, 5, 0, 0, 0, 0]].map(r => JSON.stringify(r)).join("\n");
+    const [easy] = WaffleImportFormats.readSet([{name: "text.epcb", bytes: new TextEncoder().encode(pro)}]);
+    assert.deepEqual(easy.documents[0].items.map(i => [i.kind, i.layer]), [["label", "Mechanical"]]);
+    const p = A.validate(design(plain, null)), d = boardOf(p); d.items = [{id: "k", kind: "graphic", layer: "Top", keepout: true, fill: true, closed: true, width: 0, points: rect(3, 3, 6, 6)}];
+    const idx = WaffleIDX.baseline(p, d, {date: "2026-01-01T00:00:00"}).text, layer = "<property:Value>Top<", other = idx.replace(layer, "<property:Value>Top Layer<");
+    assert.notEqual(other, idx); assert.deepEqual(WaffleIDX.read(other).keepouts.map(k => k.layer), ["Top"]);
+    const library = {format: "atrium-library", version: 1, name: "L", defs: [definition(k => SPELLINGS[k][0])]}, [def] = WaffleLibrary.readLibraryFile(JSON.stringify(library)).defs;
+    assert.deepEqual(def.footprint.shapes.map(s => s.layer), ["Silk", "Mechanical", "Mechanical 2"]);
+    const block = M.block(M.createBlock({format: "waffle-block", version: 2, name: "B", size: [9, 9], items: items(k => SPELLINGS[k][0]), library: []}, A.id()));
+    assert.deepEqual(block.items.map(i => i.layer), items(plain).map(i => i.layer));
+  });
+  check("a footprint made with a middle row keeps it", () => {
+    const [, , pad] = definition(k => SPELLINGS[k][0]).footprint.pads, p = A.validate(design(plain));
+    const {def} = WaffleLibrary.createFootprint(p, {name: "Stacked", footprint: {name: "Stacked", pads: [pad], shapes: []}});
+    assert.deepEqual(Object.keys(def.footprint.pads[0].padStack), ["Top", "Mid", "Bottom"]);
+    WaffleAPI.headless(p, SCRIPT).api.transaction("Stack", tx => tx.update("blind", stacked(k => SPELLINGS[k][0], {diameter: .7}, {diameter: .5})));
+    assert.deepEqual(Object.keys(boardOf(p).items.find(i => i.id === "blind").padStack), ["Top", "Mid", "Bottom"]);
   });
   check("a pad on a layer another program lacks is left out and told", () => {
     const pad = {number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Mechanical 17"}, p = design(plain, null);
@@ -212,18 +366,25 @@ async function main() {
     assert.ok(!/RECORD=Pad/.test(out.content)); assert.ok(out.diagnostics.some(n => /Mechanical 17/.test(n.message ?? n.text ?? n)), JSON.stringify(out.diagnostics));
     const library = WaffleAltiumExport.exportPcbLib({library: [{id: "x", name: "X", prefix: "U", footprint: {name: "X", pads: [pad, {...pad, number: "2", x: 2, layer: "Bottom"}], shapes: []}}]}, {name: "X"});
     assert.ok(library.diagnostics.some(n => /Mechanical 17/.test(n.message ?? n.text ?? n)), JSON.stringify(library.diagnostics));
+    const placed = design(plain, null), told = []; placed.library[0].footprint.pads.push({...pad, number: "9", x: 4, layer: "Mechanical 2"});
+    boardOf(placed).items = items(plain).filter(i => i.kind === "part");
+    WaffleEagleExport.export(placed, {documentId: "board"}, {add: (...row) => told.push(row)});
+    assert.deepEqual(told.filter(([kind, status]) => kind === "Footprint pad" && status === "dropped").map(row => row[3]), ["EAGLE surface pads are on the top or bottom copper."]);
   });
   check("artwork on Mechanical 1 prints, and the Gerber files say it is in none", () => {
     const p = design(plain, null), d = boardOf(p), pages = () => ["silk-top", "silk-bottom", "mask-top"].map(id => WafflePrint.build(p, {documents: [d.id], layerSets: [id], footer: false, date: new Date(0)}).pages[0].list.length);
     const empty = pages();
     d.items = [{id: "g", kind: "graphic", layer: "Mechanical", width: .2, points: [[5, 5], [20, 5]]}];
     assert.deepEqual(pages(), empty.map(n => n + 1));
+    const inner = WafflePrint.build(p, {documents: [d.id], layerSets: ["inner"], footer: false, date: new Date(0)}).pages.map(page => page.list.length);
+    d.items = []; assert.deepEqual(WafflePrint.build(p, {documents: [d.id], layerSets: ["inner"], footer: false, date: new Date(0)}).pages.map(page => page.list.length + 1), inner);
+    d.items = [{id: "g", kind: "graphic", layer: "Mechanical", width: .2, points: [[5, 5], [20, 5]]}];
     const told = () => WaffleFabOutputs.build(p, d.id, {}).warnings.filter(w => /in no Gerber file/.test(w));
     assert.equal(told().length, 1); assert.match(told()[0], /Mechanical 1/);
     d.items[0].layer = "Mechanical 2"; assert.deepEqual(told(), []);
   });
   check("the pads of a bottom part are on its side", () => {
-    const p = design(plain), d = boardOf(p), api = WaffleAPI.headless(p, {extension: {id: "script", permissions: WaffleAPI.SCRIPT_PERMISSIONS}}).api;
+    const p = design(plain), d = boardOf(p), api = WaffleAPI.headless(p, SCRIPT).api;
     const pads = api.simulation.channel("C").pads.filter(x => x.ref === "U1");
     assert.deepEqual(pads.map(x => [x.pin, x.layer]), [["1", "Bottom"], ["3", "Multi"]]);
     d.items = [d.items.find(i => i.id === "part"), {id: "joined", kind: "track", layer: "Bottom", net: "C", width: .2, points: [[16.5, 14], [10, 14]]}];

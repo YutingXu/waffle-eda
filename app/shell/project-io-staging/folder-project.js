@@ -894,7 +894,8 @@ globalThis.WaffleFolderProject = (() => {
         if(certified && certified.sha256===tableBase)edits.push(certified.edit);
         else put.push(item?.tableJSON?item.tableJSON():item);
       }
-      return {...change,put,remove:[...row.remove],...(edits.length?{tableCells:edits,tableBase}:{}),
+      const layerSpellings=!row.settings && WaffleLayers.spellingsOf(owners.get(row.id),row.put.keys());
+      return {...change,put,remove:[...row.remove],...(layerSpellings && {layerSpellings}),...(edits.length?{tableCells:edits,tableBase}:{}),
         ...(copy && {nativeCopy:copy.bytes,copyProof:copy.proof})};
     };
     async function copyStandalone() {

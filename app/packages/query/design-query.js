@@ -339,6 +339,8 @@ globalThis.WaffleDesignQuery = (() => {
           if (!/^(true|false)$/i.test(value) || !["=","!="].includes(n.op)) fail("type","Compare a boolean with true or false.",n.right.span);
           value = value.toLowerCase() === "true";
         } else if (n.right.type !== "text") fail("text","Quote the text value.",n.right.span);
+        // The name of a layer is the key it means, as in "on layer".
+        if (d.id === "layer" || d.id === "layer.name") value = bind("layer",value,n.right.span).name;
         if (positive && n.op === "=") terms.push({type:"exact",key:n.field,value});
         comparisons.push({span:n.span,key:d.id || n.field,sourceKey:n.field,op:n.op,fieldType:d.type,value,rightSpan:n.right.span});
         const apply=operations[n.op];

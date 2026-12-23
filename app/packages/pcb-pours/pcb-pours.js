@@ -331,12 +331,13 @@ globalThis.WafflePCBPours=(()=>{
   }
   // The board's signature if `stamp` is one of the same board: this one, or the one its objects gave with the layer names
   // they had before they were read as keys. null for a stamp of another board.
-  function heldStamp(stamp,doc,defs,project,verify,rules,publication){
+  function heldStamp(...a){const g=heldStampSteps(...a);let r=g.next();while(!r.done)r=g.next();return r.value;}
+  function* heldStampSteps(stamp,doc,defs,project,verify,rules,publication,chunk=Infinity){
     if(!stamp)return null;
-    const now=api.signature(doc,defs,project,verify,rules,publication);
-    if(stamp===now)return now;
-    const written=now&&WaffleLayers.asWritten(doc,defs);
-    return written&&stamp===api.signature(written.doc,written.defs,project||projectOf(doc),verify,rules)?now:null;
+    const signed=WaffleLayers.signed,now=yield* api.signatureSteps(doc,defs,chunk,project,verify,rules,publication);
+    const written=now&&signed.open(stamp,now)&&WaffleLayers.asWritten(doc,defs);
+    if(written)signed.settle(stamp,now,stamp===(yield* api.signatureSteps(written.doc,written.defs,chunk,project||projectOf(doc),verify,rules)));
+    return signed.holds(stamp,now)?now:null;
   }
   function storeSignature(doc,defs,project){
     const drawing=doc.pcbDrawing,stamp=api.signature(doc,defs,project);
@@ -1398,7 +1399,7 @@ globalThis.WafflePCBPours=(()=>{
   }
   // The rings of a region and their boxes are cached (at most decoded again from their runs to be read).
   const cached=region=>{const e=decoded.get(region);return !!e&&sameGeometry(e,region)||cachedShare(region)===1;};
-  const api={read,numberDigits,signalScope,signature,signatureSteps,textDigest,matchesSignature,heldStamp,storeSignature,contours,storedRings,edgeBands,contourEdges,contourSegments,nativeContours,paint,paintWith,warm,release,region,regionLike,regionAgain,paintHook:null,displayHook:null,lod:LOD,lodRings,lodRingsAt,simplify,copperChange,
+  const api={read,numberDigits,signalScope,signature,signatureSteps,textDigest,matchesSignature,heldStamp,heldStampSteps,storeSignature,contours,storedRings,edgeBands,contourEdges,contourSegments,nativeContours,paint,paintWith,warm,release,region,regionLike,regionAgain,paintHook:null,displayHook:null,lod:LOD,lodRings,lodRingsAt,simplify,copperChange,
     table,runsOf,ringBoxes,eachRing,cached,view,viewDamage,
     copperOf,withCopper,isCopper,heldField,heldFields,dataKey,sameData,dataLength,hasData,fieldsOf,runLookup,runIds,fromRuns,runMessage,runRecord,copperRuns,copperArcs,copperBytes,copperRunSizes,copperDelta,copperText,arcsText,runStats:()=>({runs:runCache.size,vertices:runVertices,pathVertices:runPathVertices,lodVertices,regionPaths:paths.size})};
   return api;

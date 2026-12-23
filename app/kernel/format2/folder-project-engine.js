@@ -210,7 +210,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
     }
     const editItem = item => typeof item === "string" ? JSON.parse(item) : item;
     function editDocument(base, change, state, put = change.put.map(editItem)) {
-      const doc = change.settings || {id: change.id, kind: change.kind};
+      const doc = change.settings || {id: change.id, kind: change.kind, layerSpellings: change.layerSpellings};
       if(change.tableCells?.length && change.tableBase!==base.sha256)throw model.staleTable();
       return model.documentEdits(base.file, doc, {put,remove:change.remove,tableCells:change.tableCells,settings:!!change.settings,
         copperBases:change.copperBases,state});

@@ -420,7 +420,7 @@ globalThis.WaffleFabOutputs = (() => {
     const isMechanicalFilm = l => /^Mechanical \d+$/.test(l || "") && +l.slice(11) >= 2;
     for (const i of doc.items) if (isMechanicalFilm(i.layer) && !layers.has(i.layer)) layers.set(i.layer, []);
     const optInMechanical = new Set();
-    const unplotted = layer => note("Objects on " + WaffleLayers.name(layer) + " are in no Gerber file and were not plotted." +
+    const unplotted = layer => missing.includes(layer) || note("Objects on " + WaffleLayers.name(layer) + " are in no Gerber file and were not plotted." +
       (layer === "Mechanical" ? " Use Mechanical 2 or later, or an overlay." : ""));
     const append = (layer, f) => { const list = layers.get(layer); if (list) { list.push(f); return true; } return false; };
     const drills = [], parts = [], outline = [];

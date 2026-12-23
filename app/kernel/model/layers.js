@@ -36,46 +36,51 @@ globalThis.WaffleLayers = (() => {
   const boardKey=(value,copper)=>{const k=key(value);return k&&(index(k)<0||copper.includes(k))?k:null;};
 
   // ---- Names read from outside. The model holds keys only, so a file, a proposal or a tool that names a layer some
-  // other way is read through these. A name with no key stays as it is.
+  // other way is read through these. A name with no key stays as it is. (Only the lists of layers to show, a board's
+  // layer sets and the project's saved views, stay as they were saved: layer-sets.js and saved-views.js read them.)
   const keyed=value=>key(value)??value;
+  const keyedList=list=>[...new Set(list.map(keyed))];
   // An object whose fields are layers, by to(name) (of two fields for one layer, the one under its key stays): itself
   // when they all are.
   function readFields(map,to){
     const list=Object.entries(map).map(([k,v])=>[to(k),v,k]);
     return list.some(([k,,was])=>k!==was)?Object.fromEntries(list.filter(([k,,was])=>k===was||!Object.hasOwn(map,k))):map;
   }
+  // Each entry of a list by f, a field of an object with its new value: the list or the object itself when that changes nothing.
+  const each=(list,f)=>{if(!Array.isArray(list))return list;const next=list.map(f);return next.some((r,i)=>r!==list[i])?next:list;};
+  const withField=(owner,k,value)=>value===owner[k]?owner:{...owner,[k]:value};
   // A row (a board object, a footprint's pad or shape, a label row) with to(name) for every layer it names: the
-  // row itself when that changes nothing, else a copy.
+  // row itself when that changes nothing, else a copy. (Mid, in the stack of a pad or via, is every layer between the
+  // outer two: a row of the stack, no layer.)
   function withLayers(row,to){
     let out=row;
     const set=(k,value)=>{if(value===row[k])return;if(out===row)out={...row};out[k]=value;};
-    const rows=(list,f)=>{const next=list.map(f);return next.some((r,i)=>r!==list[i])?next:list;};
     for(const k of ["layer","fromLayer","toLayer"])if(row[k]!=null)set(k,to(row[k]));
     const inner=r=>r&&typeof r==="object"?withLayers(r,to):r;
-    if(row.padStack)set("padStack",readFields(row.padStack,to));
+    if(row.padStack)set("padStack",readFields(row.padStack,k=>k==="Mid"?k:to(k)));
     if(row.backdrill){
       const b=row.backdrill,sides=Object.entries(b).map(([k,v])=>[k,inner(v)]);
       // One stop, a list of them, or one for each side.
-      if(Array.isArray(b))set("backdrill",rows(b,inner));
+      if(Array.isArray(b))set("backdrill",each(b,inner));
       else if(b.toLayer!=null)set("backdrill",inner(b));
       else if(sides.some(([k,v])=>v!==b[k]))set("backdrill",Object.fromEntries(sides));
     }
-    for(const k of ["boardLabels","hiddenBoardLabels"])if(Array.isArray(row[k]))set(k,rows(row[k],inner));
+    for(const k of ["boardLabels","hiddenBoardLabels"])if(row[k])set(k,each(row[k],inner));
     return out;
   }
-  // The names a board's objects, or a definition's pads and shapes, had before they were read as keys:
-  // layerSpellings = {name: [row]}, a row being an object's ID or its place in the footprint. The field is never saved
-  // (the file still holds the names). Signatures made over the names are compared with it (asWritten).
+  // The names a board's objects and settings, or a definition's pads and shapes, had before they were read as keys:
+  // layerSpellings = {name: [row]}, a row being an object's ID, a setting's field or a place in the footprint. The field
+  // is never saved: a save writes the names again (itemAsWritten, settingsAsWritten, definitionAsWritten), so the
+  // file and the session name a layer alike. Signatures made over the names are compared with it (asWritten).
   // Most rows name their layers by key: those cost three lookups and no copy.
   const isKey=value=>value==null||known.has(value);
   const inKeys=row=>isKey(row.layer)&&isKey(row.fromLayer)&&isKey(row.toLayer)&&!row.padStack&&!row.backdrill&&!row.boardLabels&&!row.hiddenBoardLabels;
-  function read(row,id,spellings){
-    return inKeys(row)?row:withLayers(row,name=>{
-      const k=keyed(name);
-      if(k!==name){const list=spellings[name]||=[];if(list.at(-1)!==id)list.push(id);}
-      return k;
-    });
-  }
+  const reader=(id,spellings)=>name=>{
+    const k=keyed(name);
+    if(k!==name){const list=spellings[name]||=[];if(list.at(-1)!==id)list.push(id);}
+    return k;
+  };
+  const read=(row,id,spellings)=>inKeys(row)?row:withLayers(row,reader(id,spellings));
   function readList(owner,field,spellings,idOf){
     const list=owner?.[field];if(!Array.isArray(list))return;
     for(let i=0;i<list.length;i++){
@@ -97,24 +102,35 @@ globalThis.WaffleLayers = (() => {
     keep(def,spellings);
     return def;
   }
-  // What a board stores beside its objects: the stack-up, drill pairs, poured copper, labels, length tuning and the
-  // names its designer gave its layers.
+  // What a board stores beside its objects, by field, with to(name) for every layer: the stack-up and its drill pairs,
+  // poured copper and imported labels, length tuning and the names its designer gave its layers.
+  const placed=to=>row=>row&&typeof row==="object"?withLayers(row,to):row;
+  const settings={
+    stackup(stack,to){
+      const at=(...ends)=>row=>row?ends.reduce((r,k)=>r[k]==null?r:withField(r,k,to(r[k])),row):row;
+      const layers=stack=>stack?.layers?withField(stack,"layers",each(stack.layers,at("key"))):stack;
+      const out=layers(stack.substacks?withField(stack,"substacks",each(stack.substacks,layers)):stack);
+      return out.drillPairs?withField(out,"drillPairs",each(out.drillPairs,at("from","to"))):out;
+    },
+    pcbDrawing(drawing,to){
+      const out=drawing.pours?withField(drawing,"pours",each(drawing.pours,placed(to))):drawing;
+      let labels=out.annotations;
+      if(labels&&typeof labels==="object")for(const k of Object.keys(labels))labels=withField(labels,k,each(labels[k],placed(to)));
+      return labels===out.annotations?out:{...out,annotations:labels};
+    },
+    lengthTuning:(tuning,to)=>tuning.meanders?withField(tuning,"meanders",each(tuning.meanders,placed(to))):tuning,
+    layerNames:readFields
+  };
+  const SETTINGS=Object.freeze(Object.keys(settings));
+  // The board with its settings by toOf(field): the board itself when that changes nothing.
+  const withSettings=(doc,toOf)=>SETTINGS.reduce((out,field)=>{
+    const value=doc[field],to=value&&typeof value==="object"&&toOf(field);
+    return to?withField(out,field,settings[field](value,to)):out;
+  },doc);
   function readSettings(doc){
-    const none={},rows=(owner,field)=>readList(owner,field,none,()=>""),stack=doc.stackup,drawing=doc.pcbDrawing;
-    for(const layers of [stack?.layers,...(Array.isArray(stack?.substacks)?stack.substacks:[]).map(s=>s?.layers)])
-      for(const l of Array.isArray(layers)?layers:[])if(l?.key!=null&&keyed(l.key)!==l.key)l.key=keyed(l.key);
-    for(const p of Array.isArray(stack?.drillPairs)?stack.drillPairs:[])for(const end of ["from","to"])if(p?.[end]!=null&&keyed(p[end])!==p[end])p[end]=keyed(p[end]);
-    rows(drawing,"pours");
-    if(drawing?.annotations&&typeof drawing.annotations==="object")for(const k of Object.keys(drawing.annotations))rows(drawing.annotations,k);
-    rows(doc.lengthTuning,"meanders");
-    if(doc.layerNames&&typeof doc.layerNames==="object"){
-      const names=readFields(doc.layerNames,keyed);
-      if(names!==doc.layerNames){
-        const spellings={};
-        for(const name of Object.keys(doc.layerNames))if(keyed(name)!==name)spellings[name]=["layerNames"];
-        doc.layerNames=names;keep(doc,spellings);
-      }
-    }
+    const spellings={},next=withSettings(doc,field=>reader(field,spellings));
+    if(next!==doc)for(const field of SETTINGS)if(next[field]!==doc[field])doc[field]=next[field];
+    keep(doc,spellings);
     return doc;
   }
   // A whole project in place: each value that is already in keys stays the same value.
@@ -153,10 +169,23 @@ globalThis.WaffleLayers = (() => {
     }
     return rows;
   }
-  // An object with the layer names its file has. `only`: the keys to give back.
-  function itemAsWritten(owner,item,only,id=item.id){
+  // The name a row's file has for a key; null for a row that was all keys. `only`: the keys to give back.
+  function writer(owner,id,only){
     const names=owner?.layerSpellings&&writtenRows(owner.layerSpellings).get(id);
-    return names?withLayers(item,k=>names.has(k)&&(!only||only(k))?names.get(k):k):item;
+    return names?k=>names.has(k)&&(!only||only(k))?names.get(k):k:null;
+  }
+  // An object, or a board's settings, with the layer names the file has.
+  function itemAsWritten(owner,item,only,id=item.id){
+    const to=writer(owner,id,only);
+    return to?withLayers(item,to):item;
+  }
+  const settingsAsWritten=(doc,only)=>doc.layerSpellings?withSettings(doc,field=>writer(doc,field,only)):doc;
+  // The names of some objects alone, for a save that sends those objects and not their board; null for none.
+  function spellingsOf(doc,ids){
+    if(!doc?.layerSpellings)return null;
+    const rows=writtenRows(doc.layerSpellings),out={};
+    for(const id of ids)for(const name of rows.get(id)?.values()||[])(out[name]||=[]).push(id);
+    return Object.keys(out).length?out:null;
   }
   function definitionAsWritten(def,only){
     if(!def?.layerSpellings)return def;
@@ -169,9 +198,8 @@ globalThis.WaffleLayers = (() => {
   }
   function documentAsWritten(doc,only){
     if(!doc?.layerSpellings)return doc;
-    const {layerSpellings,...out}=doc;
-    const names=writtenRows(layerSpellings).get("layerNames");
-    return {...out,items:doc.items.map(i=>itemAsWritten(doc,i,only)),...(names&&{layerNames:readFields(doc.layerNames||{},k=>names.get(k)??k)})};
+    const {layerSpellings,...out}=settingsAsWritten(doc,only);
+    return {...out,items:doc.items.map(i=>itemAsWritten(doc,i,only))};
   }
   // A board and its definitions with the names of their files, for a signature of poured copper made over them; null when
   // they were all keys. Copper layers stay keys: an object on "Top Layer" was no copper to the pour that was signed, so
@@ -181,6 +209,18 @@ globalThis.WaffleLayers = (() => {
     const only=k=>index(k)<0&&k!=="Multi";
     return {doc:documentAsWritten(doc,only),defs:new Map([...defs||[]].map(([id,d])=>[id,definitionAsWritten(d,only)]))};
   }
+  // A signature made over the names, and the one of the same board in keys that it stands for once it was seen to hold.
+  // One that did not hold is asked again when the board's own signature is another.
+  const standsFor=new Map(),failed=new Set(),pair=(signature,now)=>signature+" "+now;
+  const signed=Object.freeze({
+    holds:(signature,now)=>signature!=null&&(signature===now||standsFor.get(signature)===now),
+    open:(signature,now)=>signature!==now&&!standsFor.has(signature)&&!failed.has(pair(signature,now)),
+    settle(signature,now,held){
+      if(held){standsFor.set(signature,now);return;}
+      if(failed.size>8192)failed.clear();
+      failed.add(pair(signature,now));
+    }
+  });
   const padLayer=(item,p)=>p.layer || (p.kind==="via"||p.drill>0?"Multi":item?.layer||"Top");
   const boardLayer=i=>i.layer || (i.kind==="via" || i.kind==="pad"?padLayer(null,i):i.kind==="label"?"Silk":"Top");
   const overlay=item=>item.layer==="Bottom"?"Bottom silk":"Silk";
@@ -208,6 +248,7 @@ globalThis.WaffleLayers = (() => {
   const partialSpan=p=>index(p.fromLayer)>=0 && index(p.toLayer)>=0 && !throughSpan(p);
   // (Text on the Keep-Out Layer is text: it keeps nothing out.)
   const isKeepout=item=>!!item&&(item.keepout===true||item.layer==="Keepout"||/^keep-?out/i.test(item.layer||""))&&item.kind!=="part"&&item.kind!=="label";
-  return Object.freeze({index,name,keys,key,boardKey,keyed,withLayers,read,keep,readDefinition,readSettings,readProject,itemAsWritten,definitionAsWritten,documentAsWritten,asWritten,unknownNotes,
+  return Object.freeze({index,name,keys,key,boardKey,keyed,keyedList,withLayers,read,keep,readDefinition,SETTINGS,readSettings,readProject,
+    itemAsWritten,settingsAsWritten,definitionAsWritten,documentAsWritten,spellingsOf,asWritten,signed,unknownNotes,
     padLayer,boardLayer,overlay,shapeLayer,copperInterval,copperSpan,onLayer,throughSpan,partialSpan,isKeepout});
 })();

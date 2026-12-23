@@ -7366,7 +7366,7 @@ globalThis.WafflePolygonPour=(()=>{
     const basis=yield* polygonBasisSteps(doc,defs,options,chunk);
     options.keepBasis?.(basis);
     const out=yield* regionSignatureSteps(basis,options.sourceInputs?null:doc.pcbDrawing?.pours||[],chunk);
-    if(!options.sourceInputs){yield* version4Steps(doc,defs,options,out,chunk);yield* namedSteps(doc,defs,options,out,chunk);}
+    if(!options.sourceInputs)yield* priorSignatureSteps(doc,defs,options,out,chunk);
     return out;
   }
   // ---- Copper saved with version 4 (each pour's rows hashed in their order). The first pass that signs
@@ -7391,17 +7391,18 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // ---- Copper signed while the board's objects had layer names in place of keys (WaffleLayers.asWritten). The first
   // pass over such a board signs it once more with those names: a signature that holds there stands for the one of the
-  // same objects in keys. inKeys: the first signature -> the second, null for one that did not hold.
-  const inKeys=new Map();
-  const signatureHolds=(signature,now)=>signature!=null&&(signature===now||inKeys.get(signature)===now);
+  // same objects in keys (WaffleLayers.signed).
+  const signatureHolds=WaffleLayers.signed.holds;
   function* namedSteps(doc,defs,options,now,chunk){
     if(options.signatureVersion===4||options.asWritten)return;
     const stored=storedSignatures(doc.pcbDrawing),open=polygons(doc).flatMap(p=>[[p.id,p.copperBasis?.inputs],[p.id,stored[p.id]]])
-      .filter(([id,signature])=>typeof signature==="string"&&signature!==now[id]&&!inKeys.has(signature));
+      .filter(([id,signature])=>typeof signature==="string"&&WaffleLayers.signed.open(signature,now[id]));
     const written=open.length?WaffleLayers.asWritten(doc,defs):null;if(!written)return;
     const old=yield* polygonSignatureSteps(written.doc,written.defs,{...options,project:copperProject(doc,options),rules:pourRules(doc,options),asWritten:true,area:undefined,keepBasis:undefined,keepItemHashes:undefined,itemHashes:undefined},chunk);
-    for(const [id,signature] of open)inKeys.set(signature,old[id]===signature?now[id]:null);
+    for(const [id,signature] of open)WaffleLayers.signed.settle(signature,now[id],old[id]===signature);
   }
+  // Copper signed by an earlier build is read before staleFromSignatures compares it.
+  function* priorSignatureSteps(...a){yield* version4Steps(...a);yield* namedSteps(...a);}
   // A board mirror's per-item signature entries, by its board (live-pour-worker.js): every pass over
   // that board reads them, whoever asks (the refill, or a rule check reading the copper's state). A
   // mirror replaces a row it edits, so an entry holds for as long as its row is there.
@@ -8852,7 +8853,7 @@ globalThis.WafflePolygonPour=(()=>{
     const basis=yield* polygonBasisSteps(doc,defs,options,SLICE_CHUNK);
     keepBasis?.(basis);
     const sigs=yield* regionSignatureSteps(basis,d.pours||[],SLICE_CHUNK);
-    yield* version4Steps(doc,defs,options,sigs,SLICE_CHUNK);
+    yield* priorSignatureSteps(doc,defs,options,sigs,SLICE_CHUNK);
     return !staleFromSignatures(doc,sigs).length;
   }
   // Verify stored artwork and fingerprint physical inputs while the worker
@@ -8871,8 +8872,7 @@ globalThis.WafflePolygonPour=(()=>{
       else if(drawing?.sourceFill&&P?.signatureSteps){
         const saved=doc.sourcePourSignature??drawing.sourceHatchSignature;
         const publication={drawing,saved,keepItemHashes:value=>{itemHashes=value;}};
-        if(saved)publication.verified=saved===(yield* P.signatureSteps(doc,defs,SLICE_CHUNK,project,true,options.rules,publication));
-        else publication.verified=false;
+        publication.verified=!!(yield* P.heldStampSteps(saved,doc,defs,project,true,options.rules,publication,SLICE_CHUNK));
         out.publication=publication;
         out.sig=publication.sig;
       }
@@ -9803,8 +9803,8 @@ globalThis.WafflePolygonPour=(()=>{
     // These checks bracket an authored edit, so never reuse the host's prior revision.
     const before=hasPours?inspectCopper(doc,defs,{...options,rules:pourRules(doc,options)}):null;
     const base=()=>({...doc,items:doc.items.filter(i=>i.kind!=="polygon")});
-    const boardStamp=hasPours?WafflePCBPours.signature(doc,defs,project):null;
-    const importStamp=drawing?.importedPourSignature?WafflePCBPours.signature(base(),defs,project):null;
+    const {sourcePourSignature:boardStamp}=doc,importStamp=drawing?.importedPourSignature;
+    const boardHeld=hasPours&&WafflePCBPours.heldStamp(boardStamp,doc,defs,project),importHeld=WafflePCBPours.heldStamp(importStamp,base(),defs,project);
     commit();
     if(!before||!rulesReadyForEdit(doc,options))return {kept:0,repoured:0};
 
@@ -9817,8 +9817,8 @@ globalThis.WafflePolygonPour=(()=>{
       const signatures=polygonSignatures(doc,defs,options),next={...storedSignatures(drawing)};
       for(const id of keep)if(signatures[id]!=null)next[id]=signatures[id];
       drawing.pourSignatures=next;drawing.pourSignatureVersion=SIGNATURE_VERSION;
-      if(boardStamp&&doc.sourcePourSignature===boardStamp)doc.sourcePourSignature=WafflePCBPours.signature(doc,defs,project);
-      if(importStamp&&drawing.importedPourSignature===importStamp)drawing.importedPourSignature=WafflePCBPours.signature(base(),defs,project);
+      if(boardHeld&&doc.sourcePourSignature===boardStamp)doc.sourcePourSignature=WafflePCBPours.signature(doc,defs,project);
+      if(importHeld&&drawing.importedPourSignature===importStamp)drawing.importedPourSignature=WafflePCBPours.signature(base(),defs,project);
     }
     let repoured=0;
     if(rest.length&&!options.deferRepour){
@@ -10044,7 +10044,7 @@ globalThis.WafflePolygonPour=(()=>{
     const eligible=id=>evaluated.has(id)||!keep.has(id);
     const basis=yield* pauses(polygonBasisSteps(doc,defs,options,SLICE_CHUNK));
     let sigs=yield* pauses(regionSignatureSteps(basis,drawing?.pours||[],SLICE_CHUNK));
-    yield* pauses(version4Steps(doc,defs,options,sigs,SLICE_CHUNK));
+    yield* pauses(priorSignatureSteps(doc,defs,options,sigs,SLICE_CHUNK));
     let all=staleFromSignatures(doc,sigs);
     const ids=runnableStale(doc,defs,options,all,sigs,failed,eligible);
     if(!ids.length)return {ids,all,next:[]};

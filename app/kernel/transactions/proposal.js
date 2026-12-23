@@ -279,7 +279,7 @@ globalThis.WaffleProposal = (() => {
 
   // The proposal with the model's layer keys: one drafted from the files, or by a caller who writes "Top Layer", names
   // layers as they do. The proposal itself when it holds keys only.
-  const SETTINGS = new Set(["stackup", "pcbDrawing", "lengthTuning"]), PATTERNS = new Set(["footprint", "footprints"]);
+  const PATTERNS = new Set(["footprint", "footprints"]);
   function inLayerKeys(proposal, p) {
     const L = globalThis.WaffleLayers, kinds = new Map();
     if (proposal?.version !== 2 || !Array.isArray(proposal.ops)) return proposal;
@@ -298,7 +298,7 @@ globalThis.WaffleProposal = (() => {
           out[k] = o.target !== "item" ? owner[o.target]?.(o[k]) ?? o[k] : kinds.get(o.document) === "pcb" ? row(o[k]) : o[k];
         if (o.target === "item" && out.value === o.value && out.before === o.before) return o;
       } else {
-        if (!Array.isArray(o.path) || !(o.target === "item" ? kinds.get(o.document) === "pcb" : o.target === "library" ? PATTERNS.has(o.path[0]) : kinds.get(o.id) === "pcb" && SETTINGS.has(o.path[0]))) return o;
+        if (!Array.isArray(o.path) || !(o.target === "item" ? kinds.get(o.document) === "pcb" : o.target === "library" ? PATTERNS.has(o.path[0]) : kinds.get(o.id) === "pcb" && L.SETTINGS.includes(o.path[0]))) return o;
         const read = o.target === "item" ? row : o.target === "library" ? owner.library : v => L.readSettings(clone(v));
         // The value where its path puts it in the owner, read as the owner is, and taken out again.
         let path = o.path, same = true;

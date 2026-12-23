@@ -140,6 +140,15 @@ async function pairedRepour() {
     assert.deepEqual(reread.pcbDrawing.pours.filter(r=>r.layer!==polygon.layer).map(key),
       pcb.pcbDrawing.pours.filter(r=>r.polygon!==polygon.id&&r.polygon!=null).map(key),"the other pour keeps its stored islands");
   }
+  {
+    // A file of an earlier build: the repour signed while the board named Mechanical 1 so.
+    const older=structuredClone(saved.model), b=board(older), named=k=>k==="Mechanical"?"Mechanical 1":k;
+    b.items=b.items.map(i=>WaffleLayers.withLayers(i,named));
+    const p=b.items.find(i=>i.id===polygon.id), inputs=WafflePolygonPour.polygonSignatures(b,new Map(older.library.map(d=>[d.id,d])),{project:older})[p.id];
+    assert.notEqual(inputs,p.copperBasis.inputs);
+    p.copperBasis={...p.copperBasis,inputs};
+    assert.deepEqual((await copy(Waffle.validate(older),saved.retained)).files[0].bytes,warm.files[0].bytes);
+  }
   for (const key of ["inputs","contours"]) {
     const changed=structuredClone(saved.model), p=board(changed).items.find(i=>i.id===polygon.id);
     p.copperBasis[key]="unverified";

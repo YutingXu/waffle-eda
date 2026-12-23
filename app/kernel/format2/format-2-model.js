@@ -638,7 +638,7 @@ globalThis.WaffleFormat2Model = (() => {
   function documentSettings(doc) {
     if (doc.rules != null) fail("Board rules belong to the project rule book. Re-import this design.");
     const omit = new Set([...SOURCE_DOCUMENT, ...LOCAL, "id", "kind", "name", "items", "order"]);
-    const data = clone(fields(doc, omit));
+    const data = clone(fields(Layers.settingsAsWritten(doc), omit));
     if (doc.kind === "schematic") delete data.sheet;
     if (data.pcbDrawing) {
       delete data.pcbDrawing.pourSignatureVersion;
@@ -830,6 +830,7 @@ globalThis.WaffleFormat2Model = (() => {
       updateCount(-1);
     }
     for (let item of put) {
+      item = Layers.itemAsWritten(doc, item);
       if(editedTables.has(item.id))throw staleTable();
       const prior = base.get(item.id), table = tableItem(item), previousTable = prior?.kind === "notebookTable";
       const order = validOrder(item.order) ? item.order : prior ? prior.order : (tail = between(tail));
@@ -851,8 +852,7 @@ globalThis.WaffleFormat2Model = (() => {
       let row = edited;
       if (prior && !previousTable && !base.isOpaque(item.id)) {
         const source = projectedRecord(base, item.id, prior);
-        const shown = itemProjection(source, {nativeAssets:true});
-        const baseline = itemRecord(base.header.kind === "pcb" ? Layers.withLayers(shown, Layers.keyed) : shown, base.header.id, prior.order, null, source);
+        const baseline = itemRecord(itemProjection(source, {nativeAssets:true}), base.header.id, prior.order, null, source);
         row = retainedValue(prior, baseline, edited);
       }
       if (row.kind === "polygon" && row.copperBasis) {
@@ -1838,14 +1838,13 @@ globalThis.WaffleFormat2Model = (() => {
     if (project.documents.some(d => d.pcbDrawing?.sourceFill === true)) copperEngine().adoptSourceCopper(project);
   }
   function currentCertifiedPours(project) {
-    const named = doc => doc.layerSpellings || project.library.some(d => d.layerSpellings);
     // Only a verified import or a committed fill supplies a current input stamp. An
     // ordinary save after moving a track must preserve the old basis, even if stale.
     const current = new Map();
     // Verified source hatches already have per-polygon bases after adoption. Reissue only
     // contour-backed board stamps here. A raw hatch awaiting repair keeps its original stamp.
     const stamped = G.WafflePCBPours ? project.documents.filter(doc => doc.kind === "pcb" && doc.sourcePourSignature) : [];
-    const boards = project.documents.filter(doc => doc.kind === "pcb" && (doc.pcbDrawing?.pourSignatures || named(doc) && doc.items.some(p => p.copperBasis)));
+    const boards = project.documents.filter(doc => doc.kind === "pcb" && doc.pcbDrawing?.pourSignatures);
     if (!boards.length && !stamped.length) return current;
     const defs = new Map(project.library.map(d => [d.id, d]));
     current.stamps = new Set(stamped.filter(doc => G.WafflePCBPours.matchesSignature(doc, defs, project)).map(doc => doc.id));
@@ -1853,10 +1852,10 @@ globalThis.WaffleFormat2Model = (() => {
     const engine = copperEngine();
     for (const board of boards) {
       const verified = new Set(engine.inspectCopper(board, defs, {project}).verified);
-      const owners = new Set(board.pcbDrawing?.pours?.map(r => r.polygon));
+      const owners = new Set(board.pcbDrawing.pours?.map(r => r.polygon));
       for (const item of board.items) if (item.sourcePour != null) owners.add(item.sourcePour);
       const ids = board.items.filter(p => p.kind === "polygon" && verified.has(p.id) &&
-        (named(board) || board.pcbDrawing.pourSignatures?.[p.id]) && (p.copperBasis || owners.has(p.id))).map(p => p.id);
+        board.pcbDrawing.pourSignatures[p.id] && (p.copperBasis || owners.has(p.id))).map(p => p.id);
       current.set(board.id, ids);
     }
     return current;
