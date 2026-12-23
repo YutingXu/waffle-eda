@@ -16,8 +16,9 @@ if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("
 //                           assets: the binary members (assets, 3D models) its files reference, [{sha256, mediaType, byteLength}]
 //                           a "draft" entry is a parked draft: its root is its design as it was last parked. The open
 //                           draft is project.revision and has no entry; opening a parked draft takes its entry out.
-//   project.revisionAssets = {"<path>": {mediaType, data: base64}}   bytes a snapshot names that the design held only in memory (a pasted
-//                           image not saved yet): the next save writes them. Window state, outside the undo journal.
+//   project.revisionAssets = {"<path>": {mediaType, data: base64}}   bytes a snapshot names that the design held only in memory (an image
+//                           or a 3D model not saved yet, a model as its STEP text): the next save writes them. Window state,
+//                           outside the undo journal.
 //   project.revisionStore = {"<hash>": "<chunk text>"}   content-addressed chunks, shared by every revision. A folder
 //                           project loads it on demand (folder-project.js revisionStore): until then it is absent,
 //                           and reading or freezing a revision says so (NOT_LOADED). Saved as chunk packs
@@ -215,8 +216,7 @@ globalThis.WaffleRevisionStore = (() => {
     const error = ownerError(projectId, manifestId);
     if (error) fail(error);
     const named = [...refs.values()].sort((a, b) => a.sha256 < b.sha256 ? -1 : a.sha256 > b.sha256 ? 1 : a.mediaType < b.mediaType ? -1 : 1);
-    const payloads = (given.payloads || []).map(x => ({...x, mediaType: x.mediaType ?? named.find(r => x.path.includes(r.sha256))?.mediaType}));
-    return {manifestPath: given.manifestPath, files, refs: named, payloads, owners: []};
+    return {manifestPath: given.manifestPath, files, refs: named, payloads: given.payloads, owners: []};
   }
   // The snapshot of a design (format-2-model.js revisionFiles). A document unchanged since this window last wrote it, or
   // since it was saved (saved: Map(document id -> {bytes, refs}), the folder session's own bytes of the documents with

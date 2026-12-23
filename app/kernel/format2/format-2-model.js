@@ -291,6 +291,14 @@ globalThis.WaffleFormat2Model = (() => {
     if (!state.models.has(path)) state.models.set(path, {path, ref, raw: bytes});
     return ref;
   }
+  // Bytes a design holds only in memory, each as its reference names it: a model as its STEP text, which its writer
+  // compresses. heldBytes lists what a write staged; stageHeld stages what a revision kept (revision-store.js revisionAssets).
+  const heldBytes = ({payloads, models}) => [...payloads.values(), ...models.values()].map(({path, ref, bytes, raw}) =>
+    ({path, mediaType: ref.mediaType, bytes: raw ?? bytes}));
+  function stageHeld(state, held) {
+    for (const {mediaType, data} of Object.values(object(held) ? held : {}))
+      if (mediaType === MEDIA.step) attachedModel(state, base64(data)); else attach(state, base64(data), mediaType);
+  }
   function legacyZlib(text) {
     const bytes = base64(text);
     if (G.WaffleFormat2Models?.inflateLegacy) return G.WaffleFormat2Models.inflateLegacy(bytes);
@@ -1556,8 +1564,8 @@ globalThis.WaffleFormat2Model = (() => {
   // Import bindings and their retained originals describe how the live project came from a foreign file; no output
   // depends on them, and a snapshot holds none. reuse(doc): {bytes, refs} the writer gave this unchanged document
   // before (a saved member, or the last park), else null. Returns {manifestPath, files: [{path, bytes}], refs (binary
-  // members, sorted by digest), payloads: [{path, bytes}] (bytes the design holds only in memory, for the next save to
-  // write), owners: [{doc, bytes, refs}] (documents written now, for the caller's reuse)}.
+  // members, sorted by digest), payloads: [{path, mediaType, bytes}] (heldBytes, for the next save to write),
+  // owners: [{doc, bytes, refs}] (documents written now, for the caller's reuse)}.
   const binaryKinds = new Set(["asset", "model", "snapshot"]);
   const binaryRef = ref => ({sha256: ref.sha256, mediaType: ref.mediaType, byteLength: ref.byteLength});
   function revisionFiles(design, {reuse} = {}) {
@@ -1600,9 +1608,9 @@ globalThis.WaffleFormat2Model = (() => {
       if (need !== !!root.header.requires?.includes(F.tableFeature)) root = F.applyDelta(root, {header: F.withTable(root.header, need)}).file;
     }
     addRefs(dependencies(root).filter(r => binaryKinds.has(r.kind)));
-    const payloads = conv.assets.map(({path, ref, bytes}) => ({path, mediaType: ref.mediaType, bytes}));
     return {manifestPath: conv.manifestPath, files: [{path: conv.manifestPath, bytes: F.serialize(root)}, ...files],
-      refs: [...refs.values()].sort((a, b) => F.compare(a.sha256, b.sha256) || F.compare(a.mediaType, b.mediaType)), payloads, owners};
+      refs: [...refs.values()].sort((a, b) => F.compare(a.sha256, b.sha256) || F.compare(a.mediaType, b.mediaType)),
+      payloads: heldBytes({payloads: conv.assets, models: conv.models}), owners};
   }
   // A design's manifest as a snapshot holds it: without the board revisions, the releases an older Waffle saved and the
   // import bindings (history, not design: a snapshot is the design alone).
@@ -1806,9 +1814,9 @@ globalThis.WaffleFormat2Model = (() => {
       files.push({path, file: createBlock(value, blockId, {state, blobs: project.blobs})});
     }
     for (const ref of options.importIndexes || []) references.push({...ref, kind: "importIndex"});
-    // The frozen revisions' chunks: packs of those their roots reach (revision-store.js packPlan); and the assets a revision
-    // names whose bytes the editor held only in memory (revision-store.js revisionAssets).
-    for (const {mediaType, data} of Object.values(object(project.revisionAssets) ? project.revisionAssets : {})) attach(state, base64(data), mediaType);
+    // The frozen revisions' chunks: packs of those their roots reach (revision-store.js packPlan); and the bytes
+    // they name that the editor held only in memory.
+    stageHeld(state, project.revisionAssets);
     let revisionPacks;
     if (project.revisions?.length) {
       const plan = revisionsModule().packPlan(project, []);
@@ -2019,7 +2027,7 @@ globalThis.WaffleFormat2Model = (() => {
   }
 
   return Object.freeze({checkSavedView, savedViewLimit, checkSlide, slideLimit, optionalProjectField, manifestField, manifestChanges,
-    parse, readOptions, createManifest, withIdMemo, createDocument, createLibrary, createBlock, manifest, releaseDescriptors, revisionPackChunks, stageRevisionPacks, revisionPacksOf, revisionFiles, projectOfFiles, designManifest, withRevisionRecord, restoreResidual,
+    parse, readOptions, createManifest, withIdMemo, createDocument, createLibrary, createBlock, manifest, releaseDescriptors, revisionPackChunks, stageRevisionPacks, revisionPacksOf, heldBytes, stageHeld, revisionFiles, projectOfFiles, designManifest, withRevisionRecord, restoreResidual,
     document, documentWithDependencies, library, block, documentDependencies, ownerDependencies, documentEdits, staleTable, libraryEdits, manifestEdits, dependencies, snapshot, fromEditor, projectVersion, quantize, detachImports,
     assetRef, assetPath, modelRef, modelPath, revisionAssetPaths, pathPool, pathStem, MEDIA});
 })();

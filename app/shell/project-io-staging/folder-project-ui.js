@@ -306,7 +306,8 @@ globalThis.WaffleFolderProjectUI = (() => {
         // Documents removed outside Waffle leave the editor's project as an outside change enters it. When the
         // shown document is one of them, the first open tab left, else the first document, shows instead.
         uninstall(project,apply,ids) {
-          enter(project,apply,{structureChanged:true});
+          const definitions = project.library.filter(d => ids.includes(d.id));
+          enter(project,apply,{structureChanged:true,library:definitions.length > 0 && definitions});
           if (ctx.project() !== project || !ids.includes(ctx.current())) return;
           const next = tabs(session,null)[0] || session.documents()[0];
           if (next) ctx.host().selectDocument(next.id);

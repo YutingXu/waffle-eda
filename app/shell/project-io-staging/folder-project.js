@@ -174,8 +174,17 @@ globalThis.WaffleFolderProject = (() => {
       for (const r of membership.values())
         if (docs.has(r.kind) && !owners.has(r.id) && !r.missing && !loads.has(r.id) && !dirty.get(r.id)?.deleted) return r;
     }
+    // The definitions a document needs from the folder, as its file named them when it was read. One deleted here (Undo
+    // of its first part) is not read back. One a save here dropped since is needed only by a part that still uses it,
+    // and not when Redo put it back in the library.
+    function neededDefinitions(id) {
+      const named = (saved.get(id)?.deps.definitions || []).filter(definition => !dirty.get(definition)?.deleted);
+      if (named.every(definition => member(definition))) return named;
+      const used = new Set((owners.get(id)?.items || []).map(item => item.def)), here = new Set(project.library.map(d => d.id));
+      return named.filter(definition => member(definition) || used.has(definition) && !here.has(definition));
+    }
     const ownerReady = ref => owners.has(ref.id) && !ref.missing &&
-      (saved.get(ref.id)?.deps.definitions || []).every(id => owners.has(id) && !member(id)?.missing);
+      neededDefinitions(ref.id).every(id => owners.has(id) && !member(id)?.missing);
     const closureRoots = purpose => [...membership.values()].filter(r => !dirty.get(r.id)?.deleted &&
       (sheetPurposes.has(purpose) ? r.kind === "schematic" :
         purpose === "library-import" ? r.kind === "library" : docs.has(r.kind) || r.kind === "library" || r.kind === "block"));
@@ -494,7 +503,7 @@ globalThis.WaffleFolderProject = (() => {
         if (!tolerant.has(purpose)) {
           const loaded = saved.get(id);
           if (member(id)?.missing) throw Object.assign(Error(member(id).path + " is missing from the project folder."), {path:member(id).path});
-          if (loaded) await loadMemberDefinitions(reader,loaded,signal);
+          if (loaded) await loadMemberDefinitions(reader,{...loaded,deps:{...loaded.deps,definitions:neededDefinitions(id)}},signal);
         }
         return owners.get(id);
       }
@@ -1014,7 +1023,7 @@ globalThis.WaffleFolderProject = (() => {
         const sidecars = copySidecars ? await o.prepareSidecars({grant,prior:importIndexes(),read,signal}) : null;
         const revisions = await revisionPlan(settings,{lease:reader,base});
         const stagedPlan = await worker.run("plan",{changes,attachments,manifest:settings,importIndexes:sidecars?.refs,revisions,
-          revisionAssets:revisions && project.revisionAssets ? Object.entries(project.revisionAssets).map(([path,{data}]) => ({path,bytes:globalThis.WaffleBase64.decode(data)})) : undefined});
+          revisionAssets:project.revisionAssets});
         try {
           const plan = [];
           const reusable = new Set(stagedPlan.payloads.filter(row => copiedHashes.get(row.path) === row.sha256).map(row => row.path));
@@ -1353,8 +1362,10 @@ globalThis.WaffleFolderProject = (() => {
         const sidecars = sidecarEdit ? await takeSidecars(readAbort.signal) : null;
         const revisions = await revisionPlan(projectEdit?.value,{duringWrite:true});
         let slice = stamp();
-        // Bytes a revision names that the design held only in memory (revision-store.js revisionAssets): written with it.
-        const revisionAssets = revisions && project.revisionAssets ? Object.entries(project.revisionAssets).map(([path,{data}]) => ({path,bytes:globalThis.WaffleBase64.decode(data)})) : undefined;
+        // Bytes a revision names that the design held only in memory (revision-store.js revisionAssets): every save writes
+        // them, as a draft parked and opened again names them in the design with no change to the revisions.
+        // (A copy: what a draft parked during the write names waits for the next save.)
+        const revisionAssets = project.revisionAssets && {...project.revisionAssets};
         // A pasted image a frozen revision names stays staged until a save writes it, whether or not the design still
         // shows it (revision-store.js: a released revision keeps its assets from the moment of release).
         const named = new Set((project.revisions || []).flatMap(r => (r.assets || []).map(a => a.sha256)));
@@ -1409,7 +1420,7 @@ globalThis.WaffleFolderProject = (() => {
           timing = null;
           for (const {doc,stamp} of rows.map(row => copper.get(row.id)).filter(Boolean)) savedCopper.set(doc,stamp);
           manifestHash = reply.hashes?.[manifestPath] || manifestHash;
-          if (revisionAssets) for (const {path} of revisionAssets) delete project.revisionAssets?.[path];
+          if (revisionAssets) for (const path of Object.keys(revisionAssets)) delete project.revisionAssets?.[path];
           if (project.revisionAssets && !Object.keys(project.revisionAssets).length) delete project.revisionAssets;
           if (revisions) {
             const kept = new Set(revisions.keep.map(ref => ref.sha256)), added = pending.revisionPacks || [];
@@ -1591,7 +1602,7 @@ globalThis.WaffleFolderProject = (() => {
       conflicts.set(ref.id, detail);
       outcome.conflicts.push(detail);
     }
-    // Design documents leave the open project: their owners, edits, conflicts, tabs and saved cursors. The editor
+    // Members leave the open project: their owners, edits, conflicts, tabs and saved cursors. The editor
     // takes them out of its project through o.uninstall, as o.install puts an outside change in.
     async function drop(ids) {
       const leaving = new Set(ids);
@@ -1601,7 +1612,8 @@ globalThis.WaffleFolderProject = (() => {
       }
       if (local.openTabs?.some(id => leaving.has(id))) setView({openTabs:local.openTabs.filter(id => !leaving.has(id))});
       const apply = () => {
-        for (let i = project.documents.length - 1; i >= 0; i--) if (leaving.has(project.documents[i].id)) project.documents.splice(i,1);
+        for (const list of [project.documents,project.library])
+          for (let i = list.length - 1; i >= 0; i--) if (leaving.has(list[i].id)) list.splice(i,1);
       };
       if (o.uninstall) o.uninstall(project,apply,ids); else apply();
       await worker.run("forget",{ids});
@@ -1611,12 +1623,14 @@ globalThis.WaffleFolderProject = (() => {
     // user may discard it (discardRemoved). A library member in use stays live, marked missing, as its parts
     // still draw (decision 103); edits to it are written back on the next save unless discarded. Either way the
     // saved cursor forgets the member, so a save writes it as new and a manifest that lists it again reads it.
+    // With the draft this window leaves (switched), its library members leave too: a part placed later would name
+    // one the folder does not have.
     // An edited library member's saved owner is read first, for a discard to put back.
-    async function unlist(leaving, refs, outcome) {
+    async function unlist(leaving, refs, outcome, switched) {
       const gone = [], forget = [], savedCopies = [];
       for (const prior of leaving) {
         const {id} = prior, row = dirty.get(id), design = docs.has(prior.kind);
-        if (row?.deleted) { gone.push(id); continue; }
+        if (row?.deleted || switched && prior.kind === "library") { gone.push(id); continue; }
         if (design && !row) { gone.push(id); outcome.removed.push(prior.name); continue; }
         if (!design) {
           if (prior.kind !== "library" || !owners.has(id) && !row) continue;
@@ -1947,7 +1961,7 @@ globalThis.WaffleFolderProject = (() => {
             else if (ref.path !== prior.path || ref.name !== prior.name || prior.unlisted) wanted.add(ref.path);
           }
           membership = refs; manifestHash = record.sha256; newer = next.newer; readOnly ||= next.readOnly;
-          commits.push(unlist(leaving, refs, outcome));
+          commits.push(unlist(leaving, refs, outcome, switched));
           formatDiagnostic = next.formatDiagnostic;
           if (formatDiagnostic) notify("diagnostic",{path:manifestPath,message:formatDiagnostic});
           const {documents,library,...settings} = next.project; void documents; void library;
