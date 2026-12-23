@@ -320,7 +320,7 @@
       if (copper) {
         row = {fields:P.fieldsOf(region), runs:copper.runs.map(run => run.id)};
         size = 64 + (region.links?.length || 0) * 32 + row.runs.reduce((n, key) => n + key.length + 8, 0);
-        for (const run of copper.runs) if (!known.has(run.id)) {known.add(run.id); send(P.runRecord(run));}
+        for (const run of copper.runs) if (!known.has(run.id)) {known.add(run.id); send(P.runMessage(run));}
       } else if (retained == null) size = P.dataLength(region) + (region.links?.length || 0) * 32 + (region.arcs?.length || 0) * 8;
       if (rows.length && (rows.length >= 64 || weight + size > 131072)) {
         // Runs go with any message: the editor builds the regions once every message has come.
@@ -538,7 +538,7 @@
           const meta = docMeta.get(d); if (meta) meta.pours++;
           versions = null;
         } else if (m.type === "runs") {
-          // The runs of the copper rows that follow, by id (WafflePCBPours.runRecord).
+          // The runs of the copper rows that follow, by id (WafflePCBPours.runMessage).
           incoming ??= new Map();
           for (const run of m.runs) incoming.set(run.id, run);
         } else if (m.type === "items" || m.type === "copper") {
