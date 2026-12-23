@@ -13,7 +13,10 @@
 //    sets general.efficiency, or redefines navigator.getBattery in its own init script (it runs later).
 // Playwright already pins the colour scheme (light), reduced motion (no-preference), forced colours
 // (none), the viewport (1280 x 720) and the device scale factor (1), whatever the host's settings.
+//  - packed rows guarded (packed-mirror.cjs): a bundled worker that holds a board packed refuses a
+//    whole-row expression on a row. Workers served as files get the same from browser-app-server.cjs.
 const playwright = require("playwright-core");
+const {prelude} = require("./packed-mirror.cjs");
 
 const DEFAULTS = Object.freeze({locale: "en-US", timezoneId: "UTC"});
 const PINNED = Symbol.for("waffle.tests.pinnedHost");
@@ -27,6 +30,11 @@ function mainsPower() {
   } catch { /* not a window */ }
 }
 
+function guardWorkers(prelude) {
+  const holds = parts => typeof parts?.[0] === "string" && parts[0].includes("globalThis.WafflePackedBoard = (");
+  globalThis.Blob = new Proxy(Blob, {construct: (target, [parts, ...rest], self) => Reflect.construct(target, [holds(parts) ? [prelude, ...parts] : parts, ...rest], self)});
+}
+
 function contextOptions(options) {
   const result = {...(options || {})};
   for (const [key, value] of Object.entries(DEFAULTS)) if (result[key] === undefined) result[key] = value;
@@ -35,7 +43,7 @@ function contextOptions(options) {
 
 function pinContext(context) {
   if (!context || context[PINNED]) return context;
-  context[PINNED] = context.addInitScript(mainsPower);
+  context[PINNED] = Promise.all([context.addInitScript(mainsPower), context.addInitScript(guardWorkers, prelude)]);
   return context;
 }
 

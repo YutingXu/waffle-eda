@@ -3,7 +3,7 @@
 // conversion, uncertainty and scalar semantics. Only a bound/compared field can supply units.
 globalThis.WaffleQueryFields=(()=>{
   const G=globalThis, core=()=>G.WaffleCalculationCore;
-  const own=(o,k)=>o!=null && Object.hasOwn(o,k);
+  const own=(o,k)=>o!=null && (G.WafflePackedBoard?.has(o,k) ?? Object.hasOwn(o,k));
   const lower=s=>String(s ?? "").trim().toLowerCase();
   const unsafe=new Set(["__proto__","prototype","constructor"]);
   const valid=s=>typeof s==="string" && s.length>0 && s.length<=128 && !unsafe.has(lower(s)) && !/[\u0000-\u001f]/.test(s);

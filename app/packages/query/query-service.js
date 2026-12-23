@@ -111,7 +111,7 @@ globalThis.WaffleQueryService = (() => {
         const keys = new Set();
         for (const item of doc.items) for (const row of D.projectOwner(doc,item,c,{parent:true,terminals:true})) {
           if (kind !== "object" && c.kindOf(row) !== kind) continue;
-          for (const x of [row,row.item || {}]) for (const [k,v] of Object.entries(x)) if (["string","number","boolean"].includes(typeof v)) keys.add(k);
+          for (const x of [row,row.item || {}].map(x => G.WafflePackedBoard?.plain(x) ?? x)) for (const [k,v] of Object.entries(x)) if (["string","number","boolean"].includes(typeof v)) keys.add(k);
         }
         rows.set(kind,keys);
       }

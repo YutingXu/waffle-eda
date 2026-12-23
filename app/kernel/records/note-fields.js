@@ -4,7 +4,7 @@
 globalThis.WaffleNoteFields = (() => {
   const lower = s => String(s ?? "").trim().toLowerCase();
   const scalar = v => typeof v === "string" || typeof v === "number" && Number.isFinite(v);
-  const own = (o,k) => !!o && Object.hasOwn(o,k);
+  const own = (o,k) => !!o && (globalThis.WafflePackedBoard?.has(o,k) ?? Object.hasOwn(o,k));
   const nameOf = i => String(i.ref || i.name || i.text || i.id);
   const docsOf = p => p.documents || [];
   const fieldName = k => ({value:"Value",description:"Description",revision:"Revision",title:"Title",currentdate:"CurrentDate",name:"Name",designator:"Designator"})[lower(k)] || k;

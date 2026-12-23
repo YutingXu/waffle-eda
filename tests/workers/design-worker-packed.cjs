@@ -1,0 +1,249 @@
+"use strict";
+// The design worker's boards held packed (app/kernel/model/packed-board.js) against the same worker holding
+// plain rows: every Query, Find, comparison, creepage and navigator answer is the same, over seeded edits,
+// undo and redo, streams dropped partway, a history that forgets, and a worker started afresh. Every row is
+// guarded (tests/support/packed-mirror.cjs), so a whole-row expression on one fails here.
+// Node: node tests/workers/design-worker-packed.cjs [--quick]
+const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path"), util = require("node:util"), vm = require("node:vm");
+require("node:v8").setFlagsFromString("--expose-gc");
+const gc = vm.runInNewContext("gc");
+const oracle = require("../support/pour-oracle.cjs"), scoped = require("../checks/support/scope-board.cjs");
+const {worker} = require("../support/packed-mirror.cjs");
+const quick = process.argv.includes("--quick");
+const KINDS = "object part component resistor track arc via pad hole net polygon region fill label graphic keepout room signal".split(" ");
+const FIELDS = ("value power width length x y diameter height clearance holeDiameter rotation pinCount locked plated fitted dnp teardrop paired hasNet signalLayer innerLayer " +
+  "outerLayer multilayer smd throughHole inPolygon sheet layer signal net component pin kind name text comment description designator footprint side polarity pin.number " +
+  "signal.name net.name layer.name sheet.name component.designator packageClass").split(" ");
+
+// Every operation of the worker, over one board.
+function requests(project, board, all) {
+  const net = board.items.find(i => i.net)?.net || "GND", ref = board.items.find(i => i.kind === "part")?.ref, documentId = board.id;
+  const sheet = project.documents.find(d => d.kind === "schematic")?.id, out = [];
+  const query = q => out.push(["query-search", {query: q, documentId, limit: 100, fields: FIELDS}]);
+  const relations = ['object in net "' + net + '"', 'object in class "Power"', "object on layer Top", 'object on layer "Inner 1"', "via near " + ref + " within 5 mm",
+    "object near " + ref + " within 5 mm", 'track where width < 0.3 mm and in net "' + net + '"', 'object in component "' + ref + '"', 'object in pair "DP"', 'object in room "A"',
+    "net where length > 1 mm", "object where width > rule(MinWidth)", "part where value <= " + ref + ".value * 2", "track where length > 2 mm"];
+  for (const k of all ? KINDS : ["object", "part", "net"]) query(k);
+  if (all) for (const f of FIELDS) { query("object where " + f + " < 1000"); query("object where " + f + ' != "a"'); query("part where " + f + ' like "*1*"'); }
+  for (const q of all ? relations : relations.slice(-6)) query(q);
+  // A field no row declares lists the fields the rows carry (query-service.js unknownFields).
+  out.push(["query-search", {query: "object", documentId, limit: 5, fields: ["noSuchField", "pinNets", "points"]}]);
+  out.push(["query-selection", {query: "part", documentId}], ["query-selection", {query: "net", documentId}]);
+  if (all) {
+    out.push(["query-warm", {documentId}], ["query-saved", {}], ["query-fields", {kind: "part", prefix: ""}]);
+    for (const q of ['object in net "' + net + '"', 'track where width < 0.0001 mm and layer = "Nope"']) out.push(["query-lint", {query: q, documentId}]);
+  }
+  for (const options of [{query: "R", scope: "project"}, {query: "1", scope: "doc", docId: board.id}]) {
+    out.push(["find-search", {key: JSON.stringify(options), options}]);
+    out.push(["find-replace", {key: JSON.stringify(options), options, replacement: "Z", all: true}]);
+  }
+  out.push(["eco-compare", {boardId: board.id}], ["pcb-creepage-evidence", {docId: board.id, locale: "en"}], ["schematic-navigator", {}],
+    ["schematic-nets", {docId: sheet}], ["schematic-connections", {}], ["schematic-live", {check: true}],
+    ["schematic-insights", {docId: sheet, locale: "en", options: {}}]);
+  return out;
+}
+const text = m => util.inspect([m.result, m.error, m.name], {depth: Infinity, maxArrayLength: Infinity, maxStringLength: Infinity, breakLength: Infinity, compact: true});
+// The first difference of two answers, short enough to read.
+function same(a, b, label) {
+  if (a === b) return;
+  let k = 0;
+  while (a[k] === b[k]) k++;
+  assert.fail(label + ":\n  packed …" + a.slice(Math.max(0, k - 120), k + 120) + "\n  plain  …" + b.slice(Math.max(0, k - 120), k + 120));
+}
+const mirrored = side => { const doc = side.G.WaffleUndoStore.root().documents.find(d => d.kind === "pcb"), P = side.G.WafflePackedBoard;
+  return structuredClone(doc.items.map(row => P.plain(row))); };
+
+function pair(options) {
+  const packed = worker(options), plain = worker({...options, plain: true}), both = [packed, plain];
+  const seen = {answers: 0, failed: new Set(), found: new Map()};
+  return {packed, plain, seen,
+    async each(fn) { for (const w of both) await fn(w); assert.deepEqual(packed.errors, plain.errors); },
+    async check(project, board, all, label) {
+      const held = mirrored(packed);
+      assert.deepStrictEqual(held, structuredClone(board.items), label + ": every row reads back");
+      held.forEach((row, k) => assert.deepEqual(Object.keys(row), Object.keys(board.items[k]), label + ": in its key order"));
+      for (const [operation, args] of requests(project, board, all)) {
+        const [a, b] = [await packed.ask(operation, args), await plain.ask(operation, args)];
+        if (b.error) seen.failed.add(operation + ": " + b.error);
+        same(text(a), text(b), label + ": " + operation + " " + JSON.stringify(args).slice(0, 200));
+        seen.answers++;
+        // What each request finds at some point: two empty answers agree whatever the rows hold.
+        const {result} = b, found = result && !result.error && (result.count ?? result.ids?.length ?? result.changes?.length ?? result.findings?.length ?? 1), key = operation + " " + (args.query ?? JSON.stringify(args.options ?? ""));
+        seen.found.set(key, Math.max(found || 0, seen.found.get(key) || 0));
+      }
+    }};
+}
+
+// Seeded edits of a board's items, as a stream sends them, and their undo and redo.
+function editor(board, r) {
+  const past = [], ahead = [], byId = () => new Map(board.items.map(i => [i.id, i])), one = list => list[Math.floor(r() * list.length)];
+  let n = 0;
+  const sent = (was, now) => {
+    const before = new Map(was.map(i => [i.id, i])), after = new Map(now.map(i => [i.id, i]));
+    return {changes: [...was.filter(i => !after.has(i.id)).map(i => [i.id, null]), ...now.filter(i => before.has(i.id) && before.get(i.id) !== i).map(i => [i.id, i])],
+      append: now.filter(i => !before.has(i.id))};
+  };
+  const change = {
+    move: i => i.points ? {...i, points: i.points.map(([x, y]) => [x + .25, y - r()])} : {...i, x: i.x + r(), y: i.y - .5},
+    field: i => ({...i, net: "N" + Math.floor(r() * 20), locked: r() < .5}),
+    without: i => { const {net, value, ...rest} = i; return rest; },
+    order: i => Object.fromEntries(Object.entries(i).reverse()),
+    points: i => i.points ? {...i, points: [...i.points, [r() * 50, r() * 30]]} : {...i, angle: -0},
+    odd: i => ({...i, note: null, parameters: {["P" + n++]: "v"}, width: 1 / 3})
+  };
+  const actions = {
+    edit() { const ids = new Set(Array.from({length: 1 + Math.floor(r() * 6)}, () => one(board.items).id)), how = change[one(Object.keys(change))]; return board.items.map(i => ids.has(i.id) ? how(i) : i); },
+    rename() { return board.items.map(i => i.ref && r() < .5 ? {...i, ref: i.ref + "9"} : i); },
+    remove() { const gone = one(board.items).id; return board.items.filter(i => i.id !== gone); },
+    append() { return [...board.items, ...Array.from({length: 1 + Math.floor(r() * 90)}, () => ({...structuredClone(one(board.items)), id: "new" + ++n}))]; }
+  };
+  // The mirror appends what comes back, so the board's order follows it.
+  function to(now) {
+    const s = sent(board.items, now), after = new Map(now.map(i => [i.id, i])), had = byId();
+    board.items = [...board.items.filter(i => after.has(i.id)).map(i => after.get(i.id)), ...now.filter(i => !had.has(i.id))];
+    return s;
+  }
+  return {
+    step() {
+      const roll = r();
+      if (roll < .2 && past.length) { ahead.push(board.items); return to(past.pop()); }
+      if (roll < .3 && ahead.length) { past.push(board.items); return to(ahead.pop()); }
+      // Renamed first, while each part is one of the schematic's: the comparison has something to find.
+      const next = past.length || ahead.length ? one(["edit", "edit", "edit", "remove", "append"]) : "rename";
+      ahead.length = 0; past.push(board.items);
+      return to(actions[next]());
+    },
+    // An edit that never lands.
+    dropped() { return sent(board.items, actions.edit()); }
+  };
+}
+
+function project(name) {
+  if (name === "scopes") {
+    const {project: p, doc} = scoped.board(scoped.rng(1), scoped.narrow());
+    WaffleSignals.applyClasses(p, doc, {netClasses: doc.rules.netClasses});
+    return p;
+  }
+  if (name === "example") return WaffleParts.example();
+  const file = path.join(__dirname, "../fixtures", name);
+  return oracle.load([{name: path.basename(file), bytes: new Uint8Array(fs.readFileSync(file))}]).project;
+}
+
+// What the worker keeps from one request to the next that follows a row through its edits: each answer after
+// an edit in place is a worker's that never held the row as it was, and not the one before.
+async function caches() {
+  const scopes = structuredClone(project("scopes")), board = scopes.documents[0], add = (...items) => board.items.push(...items);
+  const defs = new Map(scopes.library.map(d => [d.id, d])), resistor = (ref, x, nets) => ({id: ref, kind: "part", def: "std-r", ref, x, y: 60, angle: 0, value: "1k", pinNets: {"1": nets[0], "2": nets[1]}});
+  const [a, b] = [resistor("R901", 0, ["A901", "LEN"]), resistor("R902", 20, ["LEN", "B902"])], pin = (part, n) => Waffle.pins(part, defs.get(part.def), "pcb").find(q => String(q.number) === n).at;
+  const from = pin(a, "2"), to = pin(b, "1");
+  add(a, b, {id: "len", kind: "track", net: "LEN", layer: "Top", width: .2, points: [from, to]}, {id: "far", kind: "via", net: "N1", layer: "Multi", x: 500, y: 500, diameter: .6, drill: .3});
+  const query = (q, fields = []) => ["query-search", {query: q, documentId: board.id, limit: 100, fields}], find = {query: "4.7k", scope: "project"}, example = project("example");
+  const kept = [
+    ["the grid and projections of a nearby search", query("via near R901 within 5 mm"), "far", {x: 1, y: 61}],
+    ["the names an anchor goes by", query("part near R901 within 1 mm"), "R902", {ref: "R901"}],
+    ["a path's own length", query("track where length > 40 mm"), "len", {points: [from, [10, 90], to]}],
+    ["a net's routed length", query('net where name = "LEN"', ["length"]), "len", {points: [from, [10, 90], to]}],
+    ["net class membership", query('via in class "Power"'), "far", {net: "N3"}],
+    ["net names read for their voltage", ["pcb-creepage-evidence", {docId: board.id, locale: "en"}], "len", {net: "48V"}],
+    ["the navigator's rows", ["schematic-navigator", {}], "R901", {ref: "R999"}],
+    ["the text searched", ["find-search", {key: "k", options: find}], "R901", {value: "4.7k"}],
+    ["the board side of a comparison", ["eco-compare", {boardId: example.documents.find(d => d.kind === "pcb").id}], "b-R1", {ref: "R998"}, example]
+  ];
+  for (const [name, request, id, change, p = scopes] of kept) {
+    const warm = worker(), cold = worker(), k = p.documents.findIndex(d => d.kind === "pcb"), board = p.documents[k], at = board.items.findIndex(i => i.id === id);
+    await warm.open(p);
+    // Two workers count their generations apart, and a kept answer visits no rows.
+    const plain = s => s.replace(/(generation|snapshotId|seq|revision|visited): \d+/g, "$1"), before = plain(text(await warm.ask(...request)));
+    assert.equal(plain(text(await warm.ask(...request))), before);
+    const edited = {...p, documents: p.documents.with(k, {...board, items: board.items.with(at, {...board.items[at], ...change})})};
+    await warm.edit(k, [[id, edited.documents[k].items[at]]]);
+    await cold.open(edited);
+    const after = plain(text(await warm.ask(...request)));
+    same(after, plain(text(await cold.ask(...request))), name + ", after an edit");
+    assert.notEqual(after, before, name + ": the edit shows");
+  }
+  console.log("  " + kept.length + " kept answers follow an edit in place");
+}
+
+// What a request reads of the packed rows, counted: the points copied, the rows made whole, and that a nearby
+// search, which reads every row whole once, keeps no copy.
+async function work() {
+  const p = structuredClone(project("scopes")), board = p.documents[0], W = worker();
+  // Copper in convex pieces, each naming its object.
+  board.items.push({id: "custom", kind: "pad", number: "1", net: "N1", layer: "Top", x: 1, y: 1, w: 3, h: 3, shape: "custom", poly: [[-1, -1], [1, -1], [1, 1], [0, 0], [-1, 1]]});
+  // An arc of 90 chords, its points checked against its circle.
+  board.items.push({id: "arc", kind: "track", net: "N1", layer: "Top", width: .2, arc: {kind: "arc", c: [0, 0], r: 10, start: 0, end: 90, ccw: true},
+    points: Array.from({length: 91}, (_, k) => [10 * Math.cos(k * Math.PI / 180), -10 * Math.sin(k * Math.PI / 180)])});
+  await W.open(p);
+  const seen = W.G.__seen = {points: 0, whole: []}, tracks = board.items.filter(i => i.kind === "track");
+  vm.runInContext(`{
+    const {plain} = WafflePackedBoard, row = WaffleUndoStore.root().documents[0].items.find(i => i.points), fields = Object.getPrototypeOf(row), points = Object.getOwnPropertyDescriptor(fields, "points");
+    Object.defineProperty(fields, "points", {...points, get() { const out = points.get.call(this); __seen.points += out?.length ?? 0; return out; }});
+    globalThis.WafflePackedBoard = {...WafflePackedBoard, plain(row) { const out = plain(row); if (out !== row) __seen.whole.push(new WeakRef(out)); return out; }};
+  }`, W.G);
+  const ask = async query => { seen.points = 0; seen.whole.length = 0; assert.equal((await W.ask("query-search", {query, documentId: board.id, limit: 1, fields: []})).result?.status, "complete", query); };
+  await ask("track where length > 2 mm");
+  const held = tracks.reduce((n, t) => n + t.points.length, 0);
+  assert.ok(seen.points <= held + 2 && !seen.whole.length, "a length copies a path's points once: " + seen.points + " for " + held);
+  await ask('object in net "N3"');
+  assert.ok(seen.points <= 2 && !seen.whole.length);
+  await ask("via near R1 within 5 mm");
+  assert.equal(seen.whole.length, board.items.length, "a nearby search makes each row whole once");
+  await W.settle();
+  gc();
+  assert.equal(seen.whole.filter(ref => ref.deref()).length, 0, "and lets every copy go");
+  seen.points = 0;
+  await W.ask("query-search", {query: "net", documentId: board.id, limit: 100, fields: ["length"]});
+  assert.ok(seen.points && seen.points <= 3 * held, "every net's length copies a path's points a few times: " + seen.points + " for " + held);
+}
+
+// The rows a history step holds, replaced or removed, are let go with the step.
+async function letGo() {
+  const p = structuredClone(project("scopes")), {items} = p.documents[0], W = worker({historyLimit: 40});
+  await W.open(p);
+  const rows = () => W.boards.at(-1).bytes().rows;
+  for (let k = 0; k < 60; k++) await W.edit(0, [[items[0].id, {...items[0], x: k}]]);
+  assert.equal(rows(), items.length + 40, "replaced");
+  for (const {id} of items.slice(-50)) await W.edit(0, [[id, null]]);
+  assert.equal(rows(), items.length - 50 + 40, "removed");
+}
+
+require("../support/async-suite.cjs")(async () => {
+  await caches();
+  await work();
+  await letGo();
+  const found = new Map();
+  for (const [name, historyLimit] of [["scopes", 40], ["example"], ["import/demo.kicad_pcb"], ["census/kicad/census.kicad_pcb"]]) {
+    const p = structuredClone(project(name)), index = p.documents.findIndex(d => d.kind === "pcb"), board = p.documents[index], r = scoped.rng(7);
+    p.library ||= [];
+    let W = pair({historyLimit}), answers = 0;
+    await W.each(w => w.open(p));
+    assert.ok(mirrored(W.packed).length && W.packed.G.WafflePackedBoard.is(W.packed.G.WaffleUndoStore.root().documents[index].items[0]), "the mirror is packed");
+    await W.check(p, board, true, name);
+    const E = editor(board, r), steps = quick ? 8 : name === "scopes" ? 60 : 15;
+    for (let k = 1; k <= steps; k++) {
+      if (k % 3 === 0) { const d = E.dropped(); await W.each(w => w.edit(index, d.changes, d.append, "discard")); }
+      const s = E.step();
+      await W.each(w => w.edit(index, s.changes, s.append));
+      await W.check(p, board, k === steps, name + ", step " + k);
+      if (k === steps >> 1) {
+        // The worker is let go when idle, and the next request starts one with the whole design again.
+        answers += W.seen.answers;
+        W = pair({historyLimit});
+        // Its first stream dropped partway, then sent again.
+        await W.each(async w => { const at = w.begin({ids: p.documents.map(d => d.id), reset: true, fields: {}, library: true}); w.document(board, index); w.send({type: "discard", generation: at}); });
+        await W.each(w => w.open(p));
+      }
+    }
+    for (const [key, n] of W.seen.found) found.set(key, Math.max(n, found.get(key) || 0));
+    // A change to a row the mirror does not hold fails the stream.
+    await W.packed.edit(index, [["no such row", {id: "no such row", kind: "via"}]]);
+    assert.deepEqual(W.packed.errors, ["A design mirror update has no source row."]);
+    console.log("  " + name + ": " + (answers + W.seen.answers) + " answers the same" + (W.seen.failed.size ? "; refused in both: " + [...W.seen.failed].join("; ") : ""));
+  }
+  // A design with no saved query lists none. Every other operation, and most queries, found something to compare.
+  const empty = [...found].filter(([, n]) => !n).map(([key]) => key), operation = key => key.split(" ")[0], some = new Set([...found].filter(([, n]) => n).map(([key]) => operation(key)));
+  assert.deepEqual([...new Set([...found.keys()].map(operation))].filter(o => !some.has(o)), ["query-saved"]);
+  assert.ok(empty.length < found.size / 5, empty.length + " of " + found.size + " requests never found anything: " + empty.join(" | "));
+  console.log("design worker, packed boards: passed");
+}, {exit: true});

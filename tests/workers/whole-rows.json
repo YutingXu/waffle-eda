@@ -1,0 +1,144 @@
+{
+ "mirrors": {
+  "design": "packed",
+  "refill and design rules": "plain, not yet moved"
+ },
+ "files": {
+  "kernel/geometry/mask-openings.js": {
+   "count": 1,
+   "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
+  },
+  "kernel/geometry/resolved-geometry.js": {
+   "count": 8,
+   "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
+  },
+  "kernel/model/model.js": {
+   "count": 11,
+   "why": "Definitions, parameters and edits of the page's own rows. The design worker reaches none with a board's row."
+  },
+  "kernel/model/packed-board.js": {
+   "count": 3,
+   "why": "The module itself: rows as they arrive, and has() of a plain row."
+  },
+  "kernel/records/calculation-records.js": {
+   "count": 1,
+   "why": "Notebook and sheet blocks; a board's rows have no calculation."
+  },
+  "kernel/records/project-rules.js": {
+   "count": 2,
+   "why": "Rule records, not rows."
+  },
+  "packages/connectivity/connectivity.js": {
+   "count": 2,
+   "why": "Loaded by the design worker, which never builds a board's connectivity. The design rule worker does: not yet moved."
+  },
+  "packages/drc/drc-online.js": {
+   "count": 2,
+   "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
+  },
+  "packages/drc/drc-pours.js": {
+   "count": 3,
+   "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
+  },
+  "packages/drc/more-rules.js": {
+   "count": 1,
+   "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
+  },
+  "packages/drc/rules.js": {
+   "count": 14,
+   "why": "Rule records and pads of definitions; extract(), which spreads a row, gets plain(row) from the design worker's one caller (design-query-geometry.js copperFor). The refill and design rule workers call it with rows: not yet moved."
+  },
+  "packages/eco-netlist/eco.js": {
+   "count": 6,
+   "why": "The board's sync record, a change plan and the dry run of an update, which the page makes. The worker only compares."
+  },
+  "packages/editor-tools/variants.js": {
+   "count": 2,
+   "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
+  },
+  "packages/erc/erc.js": {
+   "count": 1,
+   "why": "A schematic's compiled pins; sheets stay plain."
+  },
+  "packages/fab-outputs/fab-outputs.js": {
+   "count": 6,
+   "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
+  },
+  "packages/fab-outputs/pick-and-place.js": {
+   "count": 1,
+   "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
+  },
+  "packages/pcb-editing/component-classes.js": {
+   "count": 3,
+   "why": "Class records, not rows."
+  },
+  "packages/pcb-editing/pcb-appearance.js": {
+   "count": 2,
+   "why": "A definition's via or text as drawn. The refill and design rule workers show a board's via too: not yet moved."
+  },
+  "packages/pcb-editing/via-fence.js": {
+   "count": 1,
+   "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
+  },
+  "packages/pcb-pours/live-pour-worker.js": {
+   "count": 1,
+   "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
+  },
+  "packages/pcb-pours/pcb-pours.js": {
+   "count": 1,
+   "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
+  },
+  "packages/pcb-pours/polygon-pour.js": {
+   "count": 9,
+   "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
+  },
+  "packages/pcb-routing/length-tuning.js": {
+   "count": 14,
+   "why": "Tuning plans and shadow boards, which the page makes, and pads of definitions. The worker asks for net lengths only."
+  },
+  "packages/pcb-stackup/viastack.js": {
+   "count": 4,
+   "why": "A via's display copy and stack mode edits, and stackup rows. The worker asks for neither."
+  },
+  "packages/query/design-query-context.js": {
+   "count": 2,
+   "why": "Query subjects, which hold the row in .item, and pads of definitions."
+  },
+  "packages/query/design-query.js": {
+   "count": 1,
+   "why": "Query subjects, which hold the row in .item."
+  },
+  "packages/query/query-fields.js": {
+   "count": 6,
+   "why": "Query subjects and field results, not rows."
+  },
+  "packages/query/query-service.js": {
+   "count": 2,
+   "why": "Result rows sent to the page."
+  },
+  "packages/query/query.js": {
+   "count": 2,
+   "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
+  },
+  "packages/schematic-authoring/multichannel.js": {
+   "count": 3,
+   "why": "Channel updates of the page's own rows."
+  },
+  "packages/schematic-authoring/sch-objects.js": {
+   "count": 4,
+   "why": "Schematic objects; sheets stay plain."
+  },
+  "packages/schematic-authoring/schematic-worker.js": {
+   "count": 4,
+   "why": "Insight and connection results, not rows."
+  },
+  "packages/view3d/flex-fold.js": {
+   "count": 2,
+   "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
+  },
+  "shell/loader-workers/design-worker.js": {
+   "count": 4,
+   "why": "A sheet's rows, edited in place; a board's go through replace()."
+  }
+ }
+}

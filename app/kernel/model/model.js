@@ -1274,7 +1274,7 @@ globalThis.Waffle = (() => {
       const pts = symbolPoints(gate(geometries(def,kind,item),item,kind==="pcb"?1:def));
       if (pts.length) return pts.map(p=>world(p,item));
     }
-    if (item.kind === "pad" || item.kind === "via") return symbolPoints({pads:[{...item,w:item.w||item.diameter,h:item.h||item.diameter}]});
+    if (item.kind === "pad" || item.kind === "via") return symbolPoints({pads:[{...globalThis.WafflePackedBoard?.plain(item)??item,w:item.w||item.diameter,h:item.h||item.diameter}]});
     if (globalThis.WaffleSchObjects?.KINDS.has(item.kind)) {const b=WaffleSchObjects.box(item);return [[b[0],b[1]],[b[2],b[3]]];}
     return [[item.x,item.y]];
   }
