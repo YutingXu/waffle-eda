@@ -2743,7 +2743,7 @@ globalThis.WaffleRules = (() => {
     if([...RIGID_FLEX].some(active)&&globalThis.WaffleRigidFlex){
       const loose=flexBoard?[]:WaffleRigidFlex.unmarkedFlex(doc,defs),bendRules=flexTitles(["bendKeepout","bendCrossing","bendRadius"]);
       if(loose.length)notes.push("Rigid-flex rules were not evaluated: the layer stack has flex materials ("+loose.join(", ")+") but no part of it is marked as flex. Turn on Flex for the stack in the Layer Stack Manager. Not evaluated: "+flexTitles([...RIGID_FLEX])+".");
-      else if(flexBoard&&bendRules){const F=WaffleRigidFlex.regionsResolved(doc,defs);if(F.flex&&!F.bends.length)notes.push("The board has flex but no bend lines, so these rules had nothing to check: "+bendRules+". Draw the bend lines in Board planning.");}
+      else if(flexBoard&&bendRules){const F=WaffleRigidFlex.regionsResolved(doc,defs);if(F.flex&&!F.bends.length)notes.push("The board has flex but no bend lines, so these rules had no bend to check: "+bendRules+". Draw the bend lines in Board planning.");}
     }
     if(flexBoard&&[...RIGID_FLEX].some(active))WaffleRigidFlex.check(doc,defs,{geo,active:t=>active(t)&&RIGID_FLEX.has(t),first:(t,o)=>R.first(t,o),flag,notes});
     if(flexBoard&&(active("flexRouting")||active("flexBuild"))){const FD=globalThis.WaffleFlexDRC;if(FD)FD.drc(doc,defs,{geo,active,first:(t,o)=>R.first(t,o),flag,notes});else notes.push("Flex routing and construction checks need the flex DRC module (flex-drc.js).");}

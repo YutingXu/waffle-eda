@@ -161,6 +161,17 @@ globalThis.WaffleSI = (() => {
   }
   const regionStamp = pours => (pours || []).map(r => ({r, c: r.count, n: r.net}));
   const sameRegions = (stamp, pours) => { pours = pours || []; if (stamp.length !== pours.length) return false; for (let i = 0; i < pours.length; i++) { const x = stamp[i], r = pours[i]; if (x.r !== r || x.c !== r.count || x.n !== r.net) return false; } return true; };
+  // The area of one opening of a hatched pour, 0 for solid copper. Return current flows round openings this small, so
+  // the copper index reads the hatch as covered; a pad or via clearance joins the openings beside it and stays a void.
+  function hatchOpening(region, fills) {
+    const p = region.polygon != null && !region.hatchSkipped && fills.find(i => i.id === region.polygon);
+    return p && p.fillMode === "hatched" ? ((p.hatchPitch || .5) - (p.hatchWidth || .15)) ** 2 * 1.001 : 0;
+  }
+  const ringArea = q => {
+    let a = 0;
+    for (let i = 0, j = q.length - 2; i < q.length; j = i, i += 2) a += q[j] * q[i + 1] - q[i] * q[j + 1];
+    return Math.abs(a) / 2;
+  };
   // Reference copper of one layer: regions with rings (flat Float64Arrays, even-odd). Each poured region
   // has an index of its own (ringIndexSteps), so that a refill makes again only those of the regions it
   // replaced (extra.last: the layer's last index, its parts by region); the drawn copper (fills, polygons
@@ -182,7 +193,8 @@ globalThis.WaffleSI = (() => {
         // the rings were read at, so a region rewritten while its grid is built in slices is indexed again)
         const c = r.count;
         let rings = null, grid = null;
-        try { rings = Pours.storedRings(r) || flatRings(Pours.contours(r)); } catch { /* unreadable region */ }
+        const mesh = hatchOpening(r, fills);
+        try { rings = mesh ? flatRings(Pours.contours(r).filter(q => ringArea(q) > mesh)) : Pours.storedRings(r) || flatRings(Pours.contours(r)); } catch { /* unreadable region */ }
         if (due()) { yield; pace.t = now(); }
         // (a run shorter than its offsets say is unreadable too, and is found when its vertices are read)
         try { grid = rings && (yield* ringGridSteps(rings, null, true)); } catch (error) { if (!(error instanceof RangeError)) throw error; }

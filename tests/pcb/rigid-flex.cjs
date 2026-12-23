@@ -189,7 +189,7 @@ const doc=board(),defs=new Map();
   const out=R.drc(plain,lib,R.create());
   assert.ok(!out.rules.some(r=>r.type==="bendRadius"));assert.match(out.notes.join("\n"),/Rigid-flex rules were not evaluated.*Turn on Flex/);
   assert.match(out.notes.join("\n"),/Not evaluated: Region Layer Availability, .*Minimum Bend Radius/);
-  assert.ok(!R.drc(flex,lib,R.create()).notes.some(n=>/not evaluated|nothing to check/.test(n)));
+  assert.ok(!R.drc(flex,lib,R.create()).notes.some(n=>/not evaluated|no bend to check/.test(n)));
   RF.removeBend(flex,"b");assert.match(R.drc(flex,lib,R.create()).notes.join("\n"),/no bend lines.*Bend Zone Components, Bend Line Crossing, Minimum Bend Radius/);
 }
 // Regions follow the board outline: split lines run on to the new edge and every piece keeps its region.
