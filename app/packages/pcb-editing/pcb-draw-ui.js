@@ -527,6 +527,7 @@ globalThis.WafflePCBDrawUI = (() => {
   const live = {
     name: "shape",
     tool: "pcb-draw",
+    get drag() { return !!vdrag; },
     live: () => !!vdrag || !!active() && (session.pts.length > 0 || !!session.first),
     back() {
       const s = session;

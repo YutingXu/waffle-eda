@@ -96,6 +96,38 @@ module.exports = async function libraryEditors(browser) {
       await page.evaluate(() => ed.dialog.close());
     }
 
+    // A drag in the hand: Escape, Undo and Delete put it back and do nothing else, and the release lands nothing.
+    for (const [editorName, asTab] of forms) {
+      await open(editorName, asTab);
+      const foot = editorName === "Footprint editor";
+      const objects = () => page.evaluate(foot => JSON.stringify((foot ? ed.draft.footprint.pads : ed.model.pins).map(p => [p.number, p.x, p.y])), foot);
+      await page.evaluate(foot => { ed.change(() => { if (foot) ed.draft.footprint.pads.push({number: "1", x: 0, y: 0, w: 2, h: 2, shape: "rect"}); else ed.model.pins.push({number: "1", name: "A", x: 0, y: 0, angle: 0, length: 2.54}); }); ed.setTool("select"); }, foot);
+      const origin = () => page.evaluate(() => { const b = ed.dialog.querySelector(".fe-canvas").getBoundingClientRect(), p = ed.stage.toScreen([0, 0]); return [b.left + p[0], b.top + p[1]]; });
+      await page.mouse.move(...await origin()); // the coordinates it shows may wrap the status line and resize the canvas
+      await page.waitForTimeout(200);
+      let from;
+      const drag = async () => { from = await origin(); await page.mouse.move(...from); await page.mouse.down(); await page.mouse.move(from[0] + 160, from[1] + 100, {steps: 5}); };
+      const before = await objects();
+      for (const key of ["Escape", "ControlOrMeta+z", "Delete"]) {
+        const what = `${editorName}${asTab ? " tab" : ""}, ${key} during a drag`;
+        await drag();
+        assert.notEqual(await objects(), before, `${what}: control, the object moves`);
+        await page.keyboard.press(key);
+        assert.equal(await objects(), before, `${what}: it is back in its place`);
+        await page.mouse.move(from[0] + 20, from[1] + 180, {steps: 3});
+        await page.mouse.up();
+        assert.equal(await objects(), before, `${what}: the release lands nothing`);
+        assert.equal(await isOpen(), true, `${what}: the editor stays`);
+      }
+      await drag(); await page.mouse.up();
+      assert.notEqual(await objects(), before, "control: a drag that is not cancelled lands");
+      await page.keyboard.press("ControlOrMeta+z");
+      assert.equal(await objects(), before, "and is one step to undo");
+      await page.evaluate(() => { ed.dialog.close(); });
+      await page.waitForTimeout(80);
+      if (await asked()) await answer("Don’t save");
+    }
+
     // Every way out: clean leaves at once; dirty asks once, Cancel keeps the editor, Don't save leaves.
     const ways = {
       "Cancel": async () => page.locator("dialog[open].shell-dialog:is(.fe-dialog,.se-dialog)").getByRole("button", {name: "Cancel", exact: true}).click(),

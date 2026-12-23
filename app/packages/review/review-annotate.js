@@ -542,20 +542,15 @@ globalThis.WaffleReviewAnnotate = (() => {
     announce(T("review.annotate.nearby", {label: S.levels[0].label, index: S.nearAt + 1, count: S.near.length}) + (S.levels.length > 1 ? " " + T("review.annotate.alt_steps") : "") + " " + T("review.annotate.enter"));
   }
   function centre() { const c = host.canvas?.(), v = host.view?.(); return c && v ? v.screenToWorld([c.clientWidth / 2, c.clientHeight / 2]) : [0, 0]; }
+  // Escape (editor.js liveTools): the area being dragged, then the composer, then the mode.
+  const mode = {name: "annotation", mode: true, live: () => on, get drag() { return !!S.drag; }, cancel() {
+    if (S.drag) { S.drag = null; if (S.locked) setText(S.locked.label, []); again(); }
+    else if (S.locked) { closeComposer(); unlock(); }
+    else exit();
+  }};
   function onKey(e) {
-    if (!on) return;
     const t = e.target;
-    if (composer && composer.root.contains(t)) return;   // the composer has its own keys
-    const free = t === document.body || t?.tagName === "CANVAS" || t === document.documentElement;
-    if (e.key === "Escape") {
-      if (!free && t?.closest?.("dialog[open], [role=dialog], .nav-menu, .menu-items")) return;
-      e.preventDefault(); e.stopImmediatePropagation();
-      if (S.drag) { S.drag = null; if (S.locked) setText(S.locked.label, []); again(); return; }
-      if (S.locked) { closeComposer(); unlock(); return; }
-      exit();
-      return;
-    }
-    if (!free) return;
+    if (!on || t !== document.body && t?.tagName !== "CANVAS" && t !== document.documentElement) return;
     const stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
     if (e.key === "Alt" && !e.repeat) { if (S.levels.length > 1 && !S.locked) { stop(); showLevel(S.level + (e.shiftKey ? -1 : 1), false, true); } return; }
     if (e.key === "Tab" || (/^Arrow/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey)) {
@@ -704,6 +699,7 @@ globalThis.WaffleReviewAnnotate = (() => {
     if (d.kind !== "pcb" && d.kind !== "schematic") { host.info("Open a schematic sheet or board layout to annotate it."); return; }
     if (host.tool?.() !== "select") host.setTool?.("select");
     on = true;
+    host.addLiveTool?.(mode);
     palette(); ensureUi();
     S.flipped = !!host.view?.()?.flipped?.();
     offRenderer = host.addRenderer(render);

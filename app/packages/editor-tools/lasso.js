@@ -55,6 +55,7 @@ globalThis.WaffleLasso = (() => {
 
   // ------------------------------------------------------------------ interactive tool
   let host = null, session = null;
+  const mode = {name: "lasso", mode: true, live: () => !!session, get drag() { return !!session?.down; }, cancel: () => stop(false)}; // editor.js liveTools
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   function modeOf(e) { return e.ctrlKey || e.metaKey ? "remove" : e.shiftKey ? "add" : "replace"; }
   function activePane() { return host.panes().find(p => p.active) || null; }
@@ -76,6 +77,7 @@ globalThis.WaffleLasso = (() => {
   function start() {
     if (session) stop(false);
     session = {points: [], cursor: null, dragging: false, down: null, mode: "replace", hits: [], doc: host.currentId()};
+    host.addLiveTool?.(mode);
     mark();
     hint();
   }
@@ -136,10 +138,10 @@ globalThis.WaffleLasso = (() => {
     if (session.points.length && dist(p, session.points.at(-1)) > 1e-9) session.points.push(p);
     refresh();
   }
+  // With the keyboard on the drawing. A text field or a dialog keeps its keys, and Escape is the editor's.
   function onKey(e) {
-    if (!session) return;
-    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); stop(false); }
-    else if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); close(); }
+    if (!session || e.target !== document.body && e.target !== activePane()?.canvas) return;
+    if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); close(); }
     else if (e.key === "Backspace" && session.points.length > 1) { e.preventDefault(); e.stopPropagation(); session.points.pop(); refresh(); }
   }
   function overlay(ctx, {scale}) {

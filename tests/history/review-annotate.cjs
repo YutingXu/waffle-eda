@@ -146,12 +146,12 @@ Waffle.validate(p);
   const q = project(), qb = q.documents[0], qdefs = new Map(q.library.map(d => [d.id, d]));
   const view = {scale: () => 10, flipped: () => false, worldToScreen: ([x, y]) => [x * 10, y * 10], screenToWorld: ([x, y]) => [x / 10, y / 10],
     query: () => qb.items};
-  let renderers = new Set(), edits = 0, infos = [];
+  let renderers = new Set(), edits = 0, infos = [], mode = null;
   const session = {id: "p", projectEpoch: 1, project: q};
   const host = {activeProjectId: () => session.id, session: () => session, project: () => q, doc: () => qb, defs: () => qdefs, units: () => "mm", tool: () => "select", setTool() {}, canvas: () => canvas, view: () => view,
     panes: () => [{canvas, view, docId: qb.id, active: true}], selectable: () => true, edit: fn => { edits++; fn(); }, info: t => infos.push(t), redraw() {}, redrawOverlay() {}, invalidate() {},
     hit: (c, x, y) => { const pt = [x / 10, y / 10]; const item = qb.items.find(i => { const b = WaffleNavCommon.itemBox(qb, qdefs, i); return b && pt[0] >= b[0] - .2 && pt[0] <= b[2] + .2 && pt[1] >= b[1] - .2 && pt[1] <= b[3] + .2; }) || null; return {doc: qb, item, point: pt}; },
-    addRenderer: f => { renderers.add(f); return () => renderers.delete(f); }, registerAction() {}, on() {}, pointer: () => null};
+    addRenderer: f => { renderers.add(f); return () => renderers.delete(f); }, registerAction() {}, on() {}, pointer: () => null, addLiveTool: t => { mode = t; }};
   globalThis.document = doc0;
   globalThis.addEventListener = (t, f) => { if (!listeners.has(t)) listeners.set(t, new Set()); listeners.get(t).add(f); };
   globalThis.removeEventListener = (t, f) => listeners.get(t)?.delete(f);
@@ -203,14 +203,15 @@ Waffle.validate(p);
     fire("pointerdown", {clientX: 400, clientY: 400}); fire("pointermove", {clientX: 450, clientY: 430, buttons: 1}); fire("pointerup", {clientX: 450, clientY: 430});
     assert.match(M.state().locked, /^Area 5 mm × 3 mm$/);
     assert.equal(composer.querySelector(".ui-section-title").textContent, "Comment · area 5 mm × 3 mm", "the head names an area in Waffle's lower case");
-    // Esc cancels the composer, a second Esc leaves the mode
-    fire("keydown", {key: "Escape", target: body});
+    // Escape comes through the editor (editor.js liveTools): it closes the composer, a second one leaves the mode
+    assert.ok(mode.live());
+    mode.cancel();
     assert.ok(!M.state().composer && !M.state().locked);
     // keyboard cycling announces nearby objects
     fire("keydown", {key: "Tab", target: canvas});
     assert.ok(M.state().label, "Tab picks a nearby object");
-    fire("keydown", {key: "Escape", target: canvas});
-    assert.ok(!M.isOn());
+    mode.cancel();
+    assert.ok(!M.isOn() && !mode.live());
     assert.equal(count(), 0, "leaving removes every listener"); assert.equal(renderers.size, 0);
     // right-click › Add Comment opens the composer straight on the object
     M.commentOn(qb.items[2], [2, 0]);

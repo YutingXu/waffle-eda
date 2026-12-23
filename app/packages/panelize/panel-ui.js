@@ -234,6 +234,7 @@ globalThis.WafflePanelUI = (() => {
   }
   function clearHover() { if (!state.hover) return; state.hover = null; H.clearCursor?.("panel-ui"); H.redraw(); }
   function cancel() { if (!state.drag) return; state.drag = null; state.draft = null; H.clearCursor?.("panel-ui-drag"); H.redraw(); }
+  const held = {name: "panel edit", drag: true, live: () => !!state.drag, cancel() { cancel(); return H.info("Panel edit cancelled."); }}; // editor.js liveTools
   function onMove(e) {
     if (!H || !liveDoc()) return;
     if (state.drag) { if(state.drag.pointerId===e.pointerId){e.stopPropagation();dragTo(e);} return; }
@@ -258,11 +259,10 @@ globalThis.WafflePanelUI = (() => {
   }
   function onKey(e) {
     if (!H || !liveDoc()) return;
-    if (e.key === "Escape" && state.drag) { e.preventDefault(); e.stopPropagation(); cancel(); return; }
     // (With the keyboard in a panel or a list the key is theirs.)
-    if (e.target !== H.canvas?.() && e.target !== document.body || !(e.key === "Delete" || e.key === "Backspace") || !state.tab) return;
+    if (e.target !== H.canvas?.() && e.target !== document.body || !(e.key === "Delete" || e.key === "Backspace") || !state.tab && !state.drag) return;
     e.preventDefault(); e.stopPropagation();
-    removeTab(liveDoc(), state.tab);
+    if (state.drag) held.cancel(); else removeTab(liveDoc(), state.tab);
   }
   function removeTab(doc, tab) {
     const P = PN().normalize(doc.panel), list = fractions(P, tab.key);
@@ -765,6 +765,7 @@ globalThis.WafflePanelUI = (() => {
       state.sel = state.tab = null;
       clearHover(); cancel();
     };
+    host.addLiveTool?.(held);
     host.on?.("document", resetPanel);
     host.on?.("replace", d => { if (!d?.sameProject) resetPanel(); });
     document.addEventListener("pointerdown", onDown, true);

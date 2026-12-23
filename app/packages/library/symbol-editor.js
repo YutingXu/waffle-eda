@@ -383,7 +383,7 @@ globalThis.WaffleSymbolEditor = (() => {
       }
       clearSel(); refresh();
     }
-    const hist = SH.createHistory({snapshot, restore, refresh, dlg, name: () => meta.name, save: () => save(false),
+    const hist = SH.createHistory({snapshot, restore, refresh, dlg, name: () => meta.name, save: () => save(false), cancelDrag: () => cancelDrag(),
       reveal: ctx.asTab ? () => globalThis.WaffleDocViews.show(tabId) : null});
     const {undo, redo, change, doUndo, tryClose} = hist;
     const selPins = () => [...selection.pins].map(i => model.pins[i]).filter(Boolean);
@@ -644,7 +644,8 @@ globalThis.WaffleSymbolEditor = (() => {
         || (tool === "bezier" && drawing.points.length === 4)) finishDrawing();
       stage.render();
     }
-    for (const type of ["pointercancel", "lostpointercapture"]) canvas.addEventListener(type, e => SH.abortDrag(e, drag, () => { drag = null; }, restore, () => stage.render()));
+    const cancelDrag = () => SH.abortDrag(drag, () => { drag = null; }, restore, () => stage.render());
+    for (const type of ["pointercancel", "lostpointercapture"]) canvas.addEventListener(type, cancelDrag);
     canvas.addEventListener("pointerup", () => {
       if (drag?.move && drag.moved) { hist.push(drag.before); refresh(); }
       else if (drag?.marquee) {
@@ -689,7 +690,7 @@ globalThis.WaffleSymbolEditor = (() => {
     }
     // ---------------- keyboard
     SH.bindEditorKeys(dlg, {
-      ui, canvas, tools: TOOLS, stage, doUndo, save, tryClose,
+      ui, canvas, tools: TOOLS, stage, doUndo, save, tryClose, cancelDrag,
       getTool: () => tool, setTool, getDrawing: () => drawing, cancelDrawing: () => { drawing = null; stage.render(); },
       hasSelection: () => selection.pins.size || selection.shapes.size,
       clearSelection: () => { clearSel(); renderSide(); stage.render(); },

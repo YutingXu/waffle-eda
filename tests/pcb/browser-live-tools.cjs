@@ -653,6 +653,186 @@ module.exports = async function liveTools(browser) {
     const P = await drawing(), n = await lines(); await typed(P.slice(0, 2)); await page.evaluate(() => WaffleNavHost.canvas().focus()); await key("Enter", 120); assert.equal(await lines(), n + 1);
   });
 
+  // ------------------------------------------------------------ one Escape, one thing (editor.js liveTools)
+  // Each module's own drag: set up, where it starts and ends, and what the drop would have changed.
+  const inPage = (run, arg) => page.evaluate(run, arg);
+  const selected = () => inPage(() => WaffleNavHost.selection().join());
+  const press = async (from, to) => { await move(from); await page.mouse.down(); await move([(from[0] + to[0]) / 2, (from[1] + to[1]) / 2]); await move(to); };
+  const canvasPoint = p => inPage(p => { const b = WaffleNavHost.canvas().getBoundingClientRect(); return WaffleNavHost.view().screenToWorld([p[0] - b.left, p[1] - b.top]); }, p);
+  const design = () => inPage(() => JSON.stringify(WaffleNavHost.project().documents.map(d => [d.items, d.rooms, d.panel, d.drawing])));
+  const PAIR = [part("j1", "J1", 20, 15), part("j2", "J2", 40, 15), VIA];
+  async function roomDrag() {
+    await setup(PAIR);
+    await inPage(() => { const h = WaffleNavHost, d = h.doc(); h.edit(() => WaffleRooms.add(d, {points:[[15, 10], [28, 10], [28, 30], [15, 30]], name:"Power"}), undefined, [{doc:d, items:[], fields:true}]); h.redraw(); });
+    await wait(80);
+    const b = await inPage(() => WaffleRooms.bbox(WaffleNavHost.doc().rooms[0].points)), c = await at([b[0], b[1]]);
+    const from = await canvasPoint([c[0] + 12, c[1] - 8]);
+    return [from, [from[0] + 6, from[1] + 6]];
+  }
+  async function groupDrag() {                       // (a part that still waits beside the board)
+    await setup([part("j1", "J1", 10, 42), ...PAIR.slice(1)]);
+    await inPage(() => { const h = WaffleNavHost, d = h.doc(); h.edit(() => { d.sync = {...d.sync, clusters:[{name:"Power", ids:["j1"]}]}; }, undefined, [{doc:d, items:[], fields:true}]); h.redraw(); });
+    await wait(150);
+    // The tab sits above the group's top left corner, wherever its artwork puts that.
+    const box = await inPage(() => { const h = WaffleNavHost, i = h.doc().items.find(i => i.id === "j1"), g = Waffle.placedFootprint(h.defs(), i, h.doc()), b = Waffle.bounds(Waffle.symbolPoints(g).map(p => Waffle.world(p, i))); return b; });
+    const c = await at([box[0] - 1.2, box[1] - 1.2]), from = await canvasPoint([c[0] + 6, c[1] - 11]);
+    return [from, [from[0] + 6, from[1] + 6]];
+  }
+  async function panelDrag() {
+    await setup(PAIR);
+    await inPage(() => { const h = WaffleNavHost, p = h.project(), d = WafflePanel.create(p, p.documents.find(d => d.kind === "pcb"), {cols:2, rows:2}); h.edit(() => { if (!p.documents.includes(d)) p.documents.push(d); }, undefined, [{doc:d, items:[], fields:true}]); h.selectDocument(d.id); });
+    await wait(300); await act("fit", 400);
+    const from = await inPage(() => { const h = WaffleNavHost; return WafflePanelUI.handles(WafflePanel.layout(h.project(), h.doc())).find(g => g.kind === "gapx").at; });
+    return [from, [from[0] + 8, from[1]]];
+  }
+  async function sheetDrag() {
+    const P = await drawing(); for (const p of P.slice(0, 2)) await click(p); await key("Enter", 150); await act("select");
+    const from = [(P[0][0] + P[1][0]) / 2, P[0][1]];
+    return [from, [from[0] + 20, from[1] - 20]];
+  }
+  const DRAGS = {"room tab":roomDrag, "part group":groupDrag, "panel spacing":panelDrag, "drawing object":sheetDrag};
+  await inPage(() => WaffleLazy.need(["WaffleSyncStatus", "WafflePanel", "WafflePanelUI", "WaffleLasso", "WaffleReviewAnnotate", "WaffleDRCInspector", "WaffleDRCView", "WaffleAdaptive", "WaffleAdaptiveSensors", "WaffleUIKit", "WafflePinSwap", "WaffleBusRoute"].filter(n => WaffleLazy.modules().includes(n))));
+  // Dispatched on the canvas, as a browser takes the pointer away; the mouse button is let go after it.
+  const lose = type => inPage(type => { const c = WaffleNavHost.canvas(); c.dispatchEvent(new PointerEvent(type, {bubbles:true, pointerId:1, pointerType:"mouse"})); }, type);
+  const CANCELS = {Escape:() => key("Escape"), Undo:undo, "a cancelled pointer":() => lose("pointercancel"), Delete:() => key("Delete")};
+  for (const [name, start] of Object.entries(DRAGS)) {
+    await check("escape: a drag of a " + name + " lands when it is not cancelled", async () => {
+      const [from, to] = await start(), before = await design(); await press(from, to); assert.ok(await live(), "a drag is work under way");
+      await page.mouse.up(); await wait(120); assert.notEqual(await design(), before, "control: the drop changes the design");
+    });
+    for (const [how, cancel] of Object.entries(CANCELS)) {
+      if (how === "Delete" && (name === "room tab" || name === "part group")) continue;
+      await check("escape: " + how + " cancels a drag of a " + name, async () => {
+        const [from, to] = await start(), before = await design(), depth = await steps(); await press(from, to);
+        await cancel(); assert.equal(await live(), false, "the drag has ended");
+        await move(from); await move(to); await page.mouse.up(); await wait(120);
+        assert.equal(await design(), before, "nothing changed"); assert.equal(await steps(), depth, "no undo step");
+      });
+    }
+  }
+  for (const [name, start] of Object.entries(DRAGS)) await check("escape: an edit that lands by itself leaves a drag of a " + name + " in the hand", async () => {
+    const [from, to] = await start(); await press(from, to);
+    await inPage(() => { const h = WaffleNavHost, b = h.project().documents.find(d => d.kind === "pcb"), v = b.items.find(i => i.id === "v"); h.edit(() => { v.x += 1; }, undefined, [{doc:b, items:[v]}]); });
+    assert.ok(await live(), "still held"); const mid = await design(); await page.mouse.up(); await wait(120); assert.notEqual(await design(), mid, "the drop lands");
+  });
+  await check("escape: a drop that throws leaves no room in the hand", async () => {
+    const [from, to] = await roomDrag(); await press(from, to);
+    await inPage(() => { const h = WaffleNavHost, edit = h.edit; h.edit = () => { h.edit = edit; throw Error("drop failed"); }; });
+    await page.mouse.up(); await wait(60); assert.match(errors.splice(0).join(), /drop failed/); assert.equal(await live(), false);
+    const before = await design(); await move(from); assert.equal(await design(), before);
+    await press(from, to); await page.mouse.up(); await wait(100); assert.notEqual(await design(), before, "the next drag works");
+  });
+  await check("escape: a finger's room drag takes one Escape, and the selection stays", async () => {
+    const cdp = await page.context().newCDPSession(page), [from, to] = await roomDrag();
+    const touch = (type, p) => cdp.send("Input.dispatchTouchEvent", {type, touchPoints:p ? [{id:1, x:p[0], y:p[1]}] : []});
+    for (const end of ["Escape", "touchCancel"]) {
+      await inPage(() => WaffleNavHost.select(["j2"], "j2")); await wait(80);
+      const a = await at(from), b = await at(to), before = await design();
+      await touch("touchStart", a); await wait(650); for (const k of [.3, .6, 1]) { await touch("touchMove", [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k]); await wait(40); }
+      assert.ok(await live(), end + ": control: the finger holds the room; " + await status());
+      if (end === "Escape") { await key("Escape"); assert.equal(await live(), false); assert.equal(await selected(), "j2", "the same Escape keeps the selection"); await touch("touchEnd"); }
+      else { await touch("touchCancel"); await wait(60); assert.equal(await live(), false, "a cancelled touch lets the room go"); }
+      await move([5, 35]); await wait(60); assert.equal(await design(), before, end + ": the room is where it was");
+    }
+    await cdp.detach();
+  });
+  await check("escape: every press reaches the extension stop key", async () => {
+    await inPage(() => { globalThis.__escapes = 0; globalThis.__count = e => { if (e.key === "Escape") __escapes++; }; addEventListener("keydown", __count, true); });
+    const [from, to] = await roomDrag(); await press(from, to); for (let k = 0; k < 3; k++) await key("Escape"); await page.mouse.up();
+    await inPage(() => removeEventListener("keydown", __count, true)); assert.equal(await inPage(() => __escapes), 3);
+  });
+  await check("escape: a key of an input method cancels nothing", async () => {
+    const [from, to] = await roomDrag(); await press(from, to);
+    await inPage(() => { WaffleNavHost.canvas().dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true, cancelable:true, isComposing:true})); });
+    assert.ok(await live()); await key("Escape"); await page.mouse.up(); assert.equal(await live(), false);
+  });
+
+  await check("escape: a key of an input method closes no popover and clears no search", async () => {
+    const after = composing => inPage(composing => {
+      const K = WaffleUIKit, box = K.search({value:"abc", label:"Find"}), pop = K.popover({title:"Find", body:[box]}), press = to => to.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true, cancelable:true, isComposing:composing}));
+      const root = pop.root || pop; let closed = false; root.addEventListener("close", () => { closed = true; });
+      document.body.append(root); press(box.input); const text = box.input.value; box.input.value = ""; press(box.input);
+      const open = root.isConnected && !closed; root.remove(); return [text, open];
+    }, composing);
+    assert.deepEqual(await after(true), ["abc", true]); assert.deepEqual(await after(false), ["", false], "control: the same key, not composing");
+  });
+
+  // Modes over Select: Escape asks the newest, whichever module loaded first.
+  const lassoOn = () => inPage(() => WaffleLasso.active()), annotateOn = () => inPage(() => WaffleReviewAnnotate.isOn());
+  for (const [first, second] of [["lasso-select", "comment-mode"], ["comment-mode", "lasso-select"]]) await check("escape: " + first + ", then " + second + ": the newest ends first", async () => {
+    await setup([VIA]); await act(first, 150); await act(second, 150); assert.deepEqual([await lassoOn(), await annotateOn()], [true, true], "control: both are on");
+    await key("Escape", 120); assert.deepEqual([await lassoOn(), await annotateOn()], [first === "lasso-select", first !== "lasso-select"], "one press ends the newest only");
+    await key("Escape", 120); assert.deepEqual([await lassoOn(), await annotateOn()], [false, false]);
+  });
+  await check("escape: the palette closes before the lasso, and its box keeps Backspace", async () => {
+    await setup([{...VIA, x:18, y:12}]); await act("lasso-select", 150); await click([10, 10]); await click([20, 10]); await click([20, 20]);
+    await act("command-palette", 400); const box = page.locator("dialog[open] input, [role=dialog] input").first(); await box.fill("via"); await box.press("Backspace"); await wait(60);
+    assert.equal(await box.inputValue(), "vi");
+    await key("Escape", 250); assert.equal(await box.isVisible(), false, "the palette closes"); assert.equal(await lassoOn(), true);
+    await inPage(() => WaffleNavHost.canvas().focus()); await key("Enter", 100); assert.equal(await selected(), "v", "the lasso kept its three corners");
+  });
+  const hint = async () => {
+    const b = await inPage(() => { const n = [...document.querySelectorAll("#tools button")].find(x => x.getClientRects().length), r = n.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
+    await page.mouse.move(b[0] - 3, b[1] + 200); await page.mouse.move(b[0] - 3, b[1]); await page.mouse.move(...b); await page.locator("#waffle-tooltip").waitFor({state:"visible"}); await inPage(() => WaffleNavHost.canvas().focus());
+    assert.ok(await page.locator("#waffle-tooltip").isVisible(), "control: the hint shows");
+  };
+  const hinted = async () => { await hint(); await key("Escape", 250); assert.equal(await page.locator("#waffle-tooltip").isVisible(), false, "the hint hides with the same press"); };
+  await check("escape: a tooltip costs no press over a selection", async () => { await setup([VIA], ["v"]); await hinted(); assert.equal(await selected(), ""); });
+  await check("escape: a tooltip costs no press over a route", async () => {
+    await OPS.single.start(true); await hinted(); assert.equal(await inPage(() => !!WaffleNavHost.liveTool()), false, "the first press ends the route"); assert.equal(await tool(), "route");
+    await key("Escape"); assert.equal(await tool(), "select", "the second leaves the tool");
+  });
+  await check("escape: a tooltip hides with the lasso", async () => { await setup([VIA]); await act("lasso-select", 150); await hinted(); assert.equal(await lassoOn(), false); });
+  // Each stays through a dialog that has the focus, and through the end of a tool taken up after it.
+  const SKEWED = [track("d0", "D0", [[5, 25], [45, 25]]), track("d1", "D1", [[5, 30], [40, 30]])];
+  const tuning = () => page.locator(".bus-route-hint").count();
+  const BESIDE = {
+    "a pin swap":{start:async () => { await setup(PAIR); await act("pin-swap", 200); assert.match(await status(), /swap/i, "control: the swap is on"); }, on:async () => !/Swap ended/.test(await status())},
+    "a bus tuning preview":{start:async () => { await setup(SKEWED, ["d0", "d1"]); await act("bus-tune-group", 400); assert.equal(await tuning(), 1, "control: " + await status()); }, on:async () => !!await tuning(), tool:true}
+  };
+  for (const [name, o] of Object.entries(BESIDE)) await check("escape: a dialog with the focus closes before " + name, async () => {
+    await o.start(); await act("shortcuts", 500); const box = page.locator("dialog[open]"); await box.first().waitFor(); await key("Escape", 300);
+    assert.equal(await box.count(), 0, "the dialog closes"); assert.equal(await o.on(), true, "and nothing else ends");
+    if (o.tool) { await act("measure", 150); await key("Escape"); assert.equal(await tool(), "select", "the newer tool ends first"); assert.equal(await o.on(), true); }
+    await inPage(() => WaffleNavHost.canvas().focus()); await key("Escape"); assert.equal(await o.on(), false);
+  });
+
+  // ------------------------------------------------------------ a cancelled drag and what was predicted from it
+  // The object comes to rest on J2's pads: the pause before the drop previews the clash. A region's is
+  // the check made ahead of the drop, a part's the check of the board as it is while its tracks follow (drc-view.js).
+  const PATCH = {...REGION, points:[[48, 28], [52, 28], [52, 32], [48, 32]]};
+  const RESTS = {region:{id:"g", from:[50, 30], to:[40, 17]}, part:{id:"j1", from:[20, 15], to:[39.5, 15]}};
+  const predicted = () => inPage(() => ({shown:(WaffleDRCView.precommitPreview() || WaffleDRCView.violations(WaffleNavHost.currentId())).length, held:WaffleNavHost.drag()?.kind || null,
+    timers:WaffleAdaptiveSensors.activeTimerCount(), pauses:Object.keys(WaffleAdaptive.timing.buckets()).filter(k => k.startsWith("drag.pause"))}));
+  let rest;
+  const clash = async (what = "part", cdp = null) => {
+    rest = RESTS[what];
+    await setup([part("j1", "J1", 20, 15), part("j2", "J2", 40, 15, {1:"X", 2:"Y", 3:"Z", 4:"W", 5:"V", 6:"U"}), PATCH]);
+    const was = await point(rest.id);
+    await inPage(() => { WaffleAdaptive.setTestEnabled(true); WaffleAdaptive.clear("all", {includeDomains:true}); }); await act("drc", 400); await inPage(id => { WaffleNavHost.canvas().focus(); WaffleNavHost.select([id], id); }, rest.id); await wait(300);
+    assert.equal((await predicted()).shown, 0, "control: the board is clean");
+    const from = await at(rest.from), to = await at(rest.to), along = k => from.map((v, i) => v + (to[i] - v) * k);
+    if (cdp) { const touch = (type, p) => cdp.send("Input.dispatchTouchEvent", {type, touchPoints:[{id:1, x:p[0], y:p[1]}]}); await touch("touchStart", from); await wait(650); for (const k of [.3, .6, .9, 1]) { await touch("touchMove", along(k)); await wait(40); } }
+    else { await page.mouse.move(...from); await page.mouse.down(); await page.mouse.move(...to, {steps:6}); }
+    await page.waitForFunction(what => what === "region" ? WaffleDRCView.precommitPreview()?.length : WaffleDRCView.violations(WaffleNavHost.currentId()).length, what, {timeout:4000});
+    assert.equal((await predicted()).held, "move", "control: it is in the hand"); rest.was = was;
+  };
+  const gone = async where => { assert.deepEqual(await predicted(), {shown:0, held:null, timers:0, pauses:[]}, where); assert.equal(await point(rest.id), rest.was, where + ": back in its place"); };
+  const PREDICTED = {Escape:() => key("Escape", 0), "a lost pointer":() => lose("lostpointercapture"), "a cancelled pointer":() => lose("pointercancel")};
+  for (const what of Object.keys(RESTS)) for (const [how, cancel] of Object.entries(PREDICTED)) await check("escape: predictions end with a drag of a " + what + " cancelled by " + how, async () => {
+    await clash(what); await cancel(); await gone("at once"); await wait(500); await page.mouse.up(); await wait(200); await gone("after the button is let go");
+  });
+  await check("escape: predictions end with a cancelled touch", async () => {
+    const cdp = await page.context().newCDPSession(page); await clash("part", cdp); await cdp.send("Input.dispatchTouchEvent", {type:"touchCancel", touchPoints:[]}); await wait(30); await gone("at once"); await wait(400); await gone("later"); await cdp.detach();
+  });
+  await check("escape: with violation details open, Escape cancels the drag and its predictions", async () => {
+    await clash(); await inPage(() => { const h = WaffleNavHost; WaffleDRCInspector.open(h, WaffleDRCView.violations(h.currentId())[0]); });
+    const open = () => page.locator(".drc-insp").count(); assert.ok(await open(), "control: the details are open");
+    await key("Escape", 0); await gone("at once"); assert.ok(await open(), "the details stay"); await page.mouse.up(); await wait(200); await gone("after the button is let go");
+    await inPage(() => WaffleNavHost.canvas().focus()); await key("Escape"); assert.equal(await open(), 0, "the next press closes them");
+  });
+  await inPage(() => { WaffleAdaptive.setTestEnabled(false); });
+
   await page.close();
   if (failures.length) { console.error(failures.join("\n")); throw Error(failures.length + " of " + checks + " live-tool checks failed"); }
   console.log("PASS live tools: " + checks + " checks of leaving, undoing, editing under and typing into a live operation");

@@ -55,6 +55,23 @@ async function libraryDrag(browser) {
     assert.equal(await parts(), before, "releasing outside the canvas places nothing");
     assert.equal(await placing(), false, "releasing outside the canvas ends placement");
 
+    // Escape ends the drag, before the canvas and over it, and is spent on that: the selection stays.
+    for (const over of [false, true]) {
+      const kept = await page.evaluate(() => { const h = WaffleNavHost, i = h.doc().items.find(i => i.kind === "part"); h.select([i.id], i.id); return i.id; });
+      await page.mouse.move(...await centre(row));
+      await page.mouse.down();
+      const from = await centre(row);
+      await page.mouse.move(...over ? target : [from[0] + 6, from[1] + 6], {steps:6});
+      if (over) await page.waitForFunction(() => WaffleNavHost.placing());
+      await page.keyboard.press("Escape");
+      if (!over) assert.deepEqual(await page.evaluate(() => WaffleNavHost.selection()), [kept], "Escape does one thing");
+      assert.equal(await placing(), false);
+      await page.mouse.move(target[0] + 20, target[1], {steps:6});
+      await page.mouse.up();
+      assert.equal(await placing(), false, "the row is no longer in the hand");
+      assert.equal(await parts(), before, "nothing was placed");
+    }
+
     // Double-click places (the part follows the pointer); it no longer opens the editor.
     await row.dblclick();
     assert.equal(await placing(), true, "double-click starts placing the component");
