@@ -1202,8 +1202,8 @@ globalThis.WaffleUndoStore = (() => {
     return [rem, runs.sort(byPlace).flatMap(([at, ops]) => ops.map(op => move(op, at + came++, op[3])))];
   }
 
-  // project: the live project (the editor's), when it may differ from the shadow's.
-  function sync(project) {
+  // project: the live project (the editor's), when it may differ from the shadow's. held: as in reconcile().
+  function sync(project, held) {
     if (project) pending = project;
     if (!dirty && !scope && !owed && root && root.ref === (pending || root.ref)) return;
     const p = pending || root?.ref, sc = dirty ? null : scope, check = owed && !dirty;
@@ -1236,7 +1236,7 @@ globalThis.WaffleUndoStore = (() => {
       // Verification: a full comparison after the hinted one, and after an undo or redo (the replay left
       // the live project as the shadow holds it); anything it finds was not reported.
       if (check) vs.restored++;
-      if (check || strict()) unreported(out, sc ? "an edit changed objects it did not report" : "after an undo or redo, the project held a change no record made");
+      if (check || strict() && !held) unreported(out, sc ? "an edit changed objects it did not report" : "after an undo or redo, the project held a change no record made");
     }
     commit(out);
   }
@@ -2147,13 +2147,15 @@ globalThis.WaffleUndoStore = (() => {
   // A disk or hydration update becomes part of the shadow without adding an undo step.
   // Keep the existing owner nodes so journal records for other documents still replay.
   // fields: project fields fn may write, by name, or true for all but the documents and the library.
+  // held: the mark of a drag under way. What the drag has moved so far is neither compared nor recorded: it is the step
+  // made of that mark, or is put back.
   // Returns how many Undo and Redo steps the change cost (yieldTo).
   /**
    * @param {Project} project
    * @param {() => void} fn
-   * @param {{doc?: WaffleDocument, library?: boolean | Array<object | string>, structureChanged?: boolean, fields?: true | string[]}} [options]
+   * @param {{doc?: WaffleDocument, library?: boolean | Array<object | string>, structureChanged?: boolean, fields?: true | string[], held?: any}} [options]
    */
-  function reconcile(project, fn, {doc, library = false, structureChanged = false, fields} = {}) {
+  function reconcile(project, fn, {doc, library = false, structureChanged = false, fields, held} = {}) {
     const documentsOnly = structureChanged && !doc && !library && !fields;
     // Until an edit or history reader needs a baseline, a disk load is already the live state.
     // The first edit or history reader can capture that state after this owner is installed.
@@ -2164,7 +2166,7 @@ globalThis.WaffleUndoStore = (() => {
       diskEpoch++; gen++;
       return 0;
     }
-    sync(project); compareAll();
+    sync(project, held); if (!held) compareAll();
     fn();
     if (root?.ref !== project) return 0;
     const out = [];
@@ -2189,7 +2191,7 @@ globalThis.WaffleUndoStore = (() => {
       const n = documents.vals[documents.refs.indexOf(doc)];
       if (n?.t === "o") visitO(n, out);
     }
-    if (strict()) unreported(out, "an outside change wrote what it did not name");
+    if (strict() && !held) unreported(out, "an outside change wrote what it did not name");
     if (!out.length) return 0;
     for (const r of out) {
       // (A list whose elements have no ids is one value: every step that changed it is dropped, so its places hold.)
@@ -2203,8 +2205,12 @@ globalThis.WaffleUndoStore = (() => {
       stackEdit(r);
     }
     diskEpoch++; gen++;
-    return yieldTo(out);
+    const lost = yieldTo(out);
+    keepMark(held);
+    return lost;
   }
+  // A drag's mark outlasts the records before it: where they went, its step starts at the first one left.
+  function keepMark(held) { if (held && held.pos < base) { held.pos = base; held.hash = null; } }
   const elements = r => r.t === "e" ? [r.ref] : r.t === "s" ? [...r.removed, ...r.inserted].map(op => op[1]) : [];
   const inLibrary = r => !r.node?.doc && r.node?.path === "library", ofLibrary = r => r.t === "s" && inLibrary(r);
   // What a record changed, as paths from the project: a field, or elements of a list by id (the list, when one has none).
@@ -2324,14 +2330,14 @@ globalThis.WaffleUndoStore = (() => {
   // alternate branches are forgotten; the current state is where undo stops. What no hint named is found first: found
   // later, it would join a step made after the point and be taken back with it.
   // read (optional): a hint for what was read from disk into the project before this. It is no edit, so it alone does
-  // not ask for the comparison.
-  function seal(history, future, read) {
-    if (read) { const edited = uncompared; hinted(read); sync(); uncompared = edited; }
-    compareAll();
+  // not ask for the comparison. held: as in reconcile().
+  function seal(history, future, read, held) {
+    if (read) addScope(read);
+    if (held) sync(undefined, held); else compareAll();
     history.length = 0; future.length = 0;
     const copper = copperHeld();
     while (branches.length) copper.drop(branchRecs(branches.shift()));
-    dropBefore(end(), copper);
+    dropBefore(end(), copper); keepMark(held);
     emit();
   }
   // Redo states an edit is about to discard become an alternate branch (oldest first, tip last).
@@ -2352,7 +2358,7 @@ globalThis.WaffleUndoStore = (() => {
   }
   // An edit: `state` is the mark taken before it; label names it (else the action that ran).
   function checkpoint(history, future, state, label) {
-    trimNow();
+    if (history.length) trimNow();   // (Without a step before it, the trim would take what unchanged() recorded of this one.)
     H = history; F = future;
     history.push(state);
     lift(history, future);
@@ -2598,11 +2604,11 @@ globalThis.WaffleUndoStore = (() => {
     return {back: log.slice(pos - base).reverse(), forward};
   }
   function reviewMark(project) {
-    return {...mark(project),lastRecord:log.at(-1)};
+    return {...mark(project),lastRecord:recordBefore(end())};
   }
   function sinceReview(s) {
     sync();
-    if(s.diskEpoch!==diskEpoch || s.pos<base || s.pos>end() || (s.pos>base && s.lastRecord!==log[s.pos-base-1])) return null;
+    if(s.diskEpoch!==diskEpoch || s.pos>end() || recordBefore(s.pos)!==s.lastRecord) return null;
     return log.slice(s.pos-base);
   }
   // ---- saved moments -----------------------------------------------------------------------------------

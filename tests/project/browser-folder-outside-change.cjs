@@ -8,7 +8,7 @@
 // (file and manifest row) leave the project with one notice and no prompt; open sheets whose files alone went
 // missing get one prompt between them, whose Restore saved copies writes each back. The conflict's Keep my changes keeps the
 // edit made here (tests/project/browser-project-prompts.cjs presses Use disk version). Undo and Redo of an edit keep
-// what changed on disk after it.
+// what changed on disk after it, also when it comes in the middle of a drag. In a project with board revisions Undo stops at it.
 // Real app controls and workers, with native folder grants backed by an in-memory fixture.
 // Run with installed Chrome and Playwright Core.
 const assert=require("node:assert/strict"),path=require("node:path"),{pathToFileURL}=require("node:url");
@@ -92,14 +92,15 @@ function folderHost(all) {
 // without the edit. Nothing that came from outside is part of a later edit either: an edit that does not name what it
 // changes takes it all as its own when the undo store was not told. An outside change to what the edit changed ends Undo
 // there, with one notice.
-async function undoAcross(browser) {
+async function undoAcross(browser, revised) {
   // (A place between two nanometers, which the file rounds: read back, it is no change.)
-  const part=(id,def="std-r")=>({kind:"part",id,def,ref:id.toUpperCase(),value:"10k",x:20+1/3,y:20,angle:0});
+  const part=(id,def="std-r",x=20+1/3)=>({kind:"part",id,def,ref:id.toUpperCase(),value:"10k",x,y:20,angle:0});
   const bench=changes=>{
     const p=Waffle.project("Bench supply",[]), [root,board]=p.documents, load=Waffle.sheet("schematic","Load");
     p.id="bench";root.id="root";root.name="Supply";board.id="board";load.id="load";p.documents.push(load);
     p.library.push(...["std-r","std-c","std-opamp"].map(id=>structuredClone(defs.get(id))));
-    root.items.push(part("r1"),part("r2"),part("r3"));load.items.push(part("c9","std-c"),part("d9","std-opamp"));
+    if(revised) p.revision={id:"rev-a",letter:"A",status:"draft"};
+    root.items.push(part("r1"),part("r2"),part("r3"),part("m1","std-r",60));load.items.push(part("c9","std-c"),part("d9","std-opamp"));
     board.pdn={ac:{vrmL:1.2e-6}};
     for(const change of changes) change(p,root,board);
     return p;
@@ -119,7 +120,7 @@ async function undoAcross(browser) {
     await page.waitForFunction(()=>WaffleNavHost.folderProject()?.hasPresented("root"),null,{timeout:15000});
     const show=async id=>{await page.evaluate(id=>WaffleNavHost.selectDocument(id),id);await page.waitForFunction(id=>WaffleNavHost.doc().id===id,id);};
     for(const id of ["board","root"]) await show(id);
-    const what=p=>({name:p.name,documents:p.documents.map(d=>d.id),blocks:(p.layoutBlocks||[]).map(b=>b.name),vrmL:p.documents.find(d=>d.id==="board").pdn.ac.vrmL,items:p.documents.find(d=>d.id==="root").items.map(i=>i.id+"="+i.value)});
+    const what=p=>({name:p.name,documents:p.documents.map(d=>d.id),blocks:(p.layoutBlocks||[]).map(b=>b.name),vrmL:p.documents.find(d=>d.id==="board").pdn.ac.vrmL,items:p.documents.find(d=>d.id==="root").items.map(i=>i.id+"="+i.value+" at "+i.x.toFixed(3))});
     const state=async act=>{
       if(act) await page.evaluate(act=>WaffleNavHost.act(act),act);
       const {project,library}=await page.evaluate(()=>{const {name,documents,layoutBlocks,library}=WaffleNavHost.project();return JSON.parse(JSON.stringify({project:{name,documents,layoutBlocks},library:library.map(d=>d.id)}));});
@@ -131,6 +132,15 @@ async function undoAcross(browser) {
         h.edit(()=>{p.library.push(...add);doc.items.push(item);},"Place part",[{doc,items:[item]},{library:add}]);},[item,defs.get(item.def)]);
       await page.evaluate(()=>WaffleNavHost.act("save-all"));
       await page.waitForFunction(()=>!WaffleNavHost.folderProject().dirty);
+    };
+    // Holds M1 with the mouse while the disk changes, then drops it further on.
+    const dragging=async during=>{
+      await page.evaluate(()=>WaffleNavHost.zoomTo([-10,-10,90,60]));
+      const [a,b,c]=await page.evaluate(xs=>{const h=WaffleNavHost,r=h.canvas().getBoundingClientRect();return xs.map(x=>{const [u,v]=h.view().worldToScreen([x,20]);return [r.left+u,r.top+v];});},[60,70,80]);
+      await page.mouse.move(...a);await page.mouse.down();await page.mouse.move(...b,{steps:6});
+      await page.waitForFunction(()=>!!WaffleNavHost.drag()?.before);
+      await during();
+      await page.mouse.move(...c,{steps:6});await page.mouse.up();await page.waitForFunction(()=>!WaffleNavHost.drag());
     };
     // (The editor starts to read a turn after the event. A new layout block is read when an output needs the whole project.)
     const disk=changes=>page.evaluate(async files=>{outside(files.map(f=>f.path),null,files);await new Promise(done=>setTimeout(done));const folder=WaffleNavHost.folderProject();await folder.synchronize([]);await folder.requireClosure({purpose:"print"});},files(changes));
@@ -148,21 +158,27 @@ async function undoAcross(browser) {
     for(const [name,change] of Object.entries(outside)) {
       const item=part("s"+n++,"std-c"), placed=(p,root)=>root.items.push(item);
       await place(item);
-      if(change) await disk([...done,placed,change]);
+      if(change) await dragging(()=>disk([...done,placed,change]));
       else {await show("load");await show("root");await page.waitForFunction(()=>WaffleNavHost.project().documents.some(d=>d.id==="load"));}
-      const without=what(bench([...done,...(change?[change]:[])])), both=what(bench([...done,placed,...(change?[change]:[])]));
-      assert.deepEqual(await state(),both,name+": it is in the editor");
+      const both=what(bench([...done,placed,...(change?[change]:[])])), without=revised&&change ? both : what(bench([...done,...(change?[change]:[])]));
+      if(change) {
+        const rest=/^m1=.* at 60\.000$/, moved=await state();
+        assert.deepEqual({...moved,items:moved.items.filter(i=>!i.startsWith("m1="))},{...both,items:both.items.filter(i=>!rest.test(i))},name+": it is in the editor");
+        assert.ok(!moved.items.some(i=>rest.test(i)),name+": the drag went on");
+        assert.deepEqual(await state("undo"),both,name+": Undo takes back the drag only");
+      } else assert.deepEqual(await state(),both,name+": it is in the editor");
       assert.deepEqual(await state("undo"),without,name+": Undo takes back the placed part only");
-      assert.deepEqual(await state("redo"),both,name+": Redo places it again");
+      if(without!==both) assert.deepEqual(await state("redo"),both,name+": Redo places it again");
       await page.evaluate(()=>WaffleNavHost.edit(()=>{WaffleNavHost.docById("root").items[0].value="1M";},"Edit value"));
       assert.deepEqual(await state("undo"),both,name+": it is no part of the next edit");
       done.push(placed,...(change?[change]:[]));
     }
-    console.log("PASS Undo and Redo keep "+Object.keys(outside).join(", "));
+    console.log("PASS "+(revised?"with board revisions, ":"")+"Undo and Redo keep "+Object.keys(outside).join(", "));
     const last=(p,root)=>{root.items.push({...root.items.pop(),value:"1n"});};
     await disk([...done,last]);
     assert.deepEqual(await page.evaluate(()=>[WaffleNavHost.undoSteps().history.length,document.getElementById("status").textContent]),
-      [0,"Some of your changes can no longer be undone: the same objects changed outside Waffle."]);
+      [0,revised ? "Changes saved in another window are open here. Undo starts again from this point." :
+        "Some of your changes can no longer be undone: the same objects changed outside Waffle."]);
     assert.deepEqual(await state("undo"),what(bench([...done,last])),"nothing is left to undo");
     console.log("PASS an outside change to the part last placed ends Undo there, with one notice");
     assert.deepEqual(errors,[]);
@@ -437,7 +453,7 @@ for(const [key,file] of before) file.path=key;
   console.log("PASS resolving a conflicting project name preserves the local sheet edit");
   assert.deepEqual(errors,[]);
   await removedOutside(browser);
-  await undoAcross(browser);
+  for(const revised of [false,true]) await undoAcross(browser,revised);
  } catch(error) {
   const state=await page.evaluate(()=>({status:document.querySelector("#status")?.textContent,
     library:globalThis.WaffleNavHost?.project().library.map(d=>d.id)})).catch(()=>null);

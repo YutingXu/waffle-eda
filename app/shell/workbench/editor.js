@@ -1216,7 +1216,7 @@
   // no later step holds them. Documents and library entries read from disk are recorded as they are installed
   // (folder-project-ui.js install, uninstall: U.reconcile); what is left is the project's own fields (its settings, the
   // revision list and record), so the seal names those: what was read asks for no whole-project comparison.
-  function sealHistory(read=false){if(UNDO?.seal)UNDO.seal(history,future,read?[{fields:true}]:undefined);else{history=[];future=[];}lockRevert=null;refresh();}
+  function sealHistory(read=false){if(UNDO?.seal)UNDO.seal(history,future,read?[{fields:true}]:undefined,drag?.before);else{history=[];future=[];}lockRevert=null;refresh();}
   function edit(fn,label,touched,scope){
     if(revisionBlocked())return false;
     const {resume}=clearForEdit(touched);
