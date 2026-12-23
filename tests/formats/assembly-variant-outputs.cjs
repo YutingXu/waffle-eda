@@ -165,7 +165,7 @@ for (const ref of ["R2", "R?"]) {
   const match = {...child.items[2], id:A.id(), ref:r3.ref, link:"local-R3", parameters:{}, value:"47k"};
   local.items.push(match);
   for (const source of ["pcb", "schematic"]) {
-    const collected = B.collect(p, {source, board:other.id});
+    const collected = B.collect(p, {source, pair:other.id});
     assert.deepEqual(collected.mismatches.map(m => [m.kind, m.schematicId]), [["comment", match.id]]);
     if (source === "pcb") assert.equal(collected.parts[0].mate.id, match.id);
     else assert.ok(collected.parts.some(e => e.ref === "R1_CH1"), "schematic reports retain other sheets");

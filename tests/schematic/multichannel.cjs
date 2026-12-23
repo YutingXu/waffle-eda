@@ -856,7 +856,7 @@ if (integrated) {
   assert.ok(!M.replicateIssues(last).some(t => /^CH2:/.test(t)), "no note for an unturned copy");
   assert.ok(last.rooms.find(r => r.room === hand.id).placed === 7);
   // MCP replicate_layout: the turn per room is reported; transforms override it.
-  require("../../mcp/headless.js");
+  require(require("../support/app-source-paths.cjs").appFile("proposal.js")); require("../../mcp/headless.js");
   const mcp = (op, args, payload) => {const r = JSON.parse(WaffleHeadless(JSON.stringify({op, args}), payload)); if (r.error) throw Error(r.error); return r.result ?? r;};
   mcp("load", {digest:"room-formats"}, JSON.stringify(p));
   const auto = mcp("replicate_layout", {document_id:board.id, reference:"CH1"});

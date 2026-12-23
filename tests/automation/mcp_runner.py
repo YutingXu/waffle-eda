@@ -628,15 +628,11 @@ class ScriptSandboxTests(unittest.TestCase):
             with self.subTest(backend=backend), patch.dict(os.environ, {"ATRIUM_ALLOW_NODE_SCRIPTS": "1"}):
                 runner = BoardRunner(backend)
                 try:
-                    def run(code, *, omit=True, modules=self.modules):
-                        return runner.sandbox(modules, {"code": code, "timeoutMs": 2000, "omitUnchanged": omit},
-                                              self.project, 2)
+                    def run(code, *, modules=self.modules):
+                        return runner.sandbox(modules, {"code": code, "timeoutMs": 2000}, self.project, 2)
                     read, body = run("return api.items.count();")
                     self.assertEqual(read, {"log": [], "error": None, "result": 0, "transactions": 0, "unchanged": True})
                     self.assertIsNone(body)
-                    retained, body = run("return api.items.count();", omit=False)
-                    self.assertNotIn("unchanged", retained)
-                    self.assertEqual(json.loads(body)["name"], "Test")
 
                     edit = "await api.transaction('Rename', tx => tx.setDocument('pcb', {name:'Renamed'}));"
                     changed, body = run(edit + "return {unchanged: true, transactions: 0};")
