@@ -238,7 +238,6 @@
   "packages/import-export-altium/altium-project-export.js|catch": 3,
   "packages/import-export-altium/altium-project-export.js|dependency": 4,
   "packages/import-export-altium/altium-stackup.js|catch": 1,
-  "packages/import-export-altium/altium-stackup.js|dependency": 2,
   "packages/import-export-altium/io.js|catch": 1,
   "packages/import-export-altium/library-import-altium.js|catch": 1,
   "packages/import-export-altium/pcb-import.js|catch": 28,

@@ -143,7 +143,8 @@ globalThis.WaffleLazy = (() => {
     WaffleAltiumRecords: {scripts: ["shared/parsers/altium-records.js"]},
     WaffleKiCadRecords: {scripts: ["shared/parsers/kicad-records.js"]},
     WaffleAltiumRules: {scripts: ["packages/drc/altium-rules.js"], deps: ["WaffleAltiumRecords"]},
-    WaffleAltiumStackup: {scripts: ["packages/import-export-altium/altium-stackup.js"], deps: ["WaffleStackup"]},
+    WaffleAltiumStackup: {scripts: ["packages/import-export-altium/altium-stackup.js"], deps: ["WaffleAltiumRecords", "WaffleFlexTransfer"]},
+    WaffleFlexTransfer: {scripts: ["packages/pcb-stackup/flex-transfer.js"], deps: ["WaffleStackup"]},
     WaffleLandContours: {scripts: ["kernel/geometry/land-contours.js"], deps: ["WaffleGeometryCurves"]},
     WaffleGeometryMaterial: {scripts: ["kernel/geometry/geometry-material.js"], deps: ["WaffleGeometryCurves", "WafflePolygonPour", "WaffleBoardShapeAuthoring", "WaffleStackup", "WaffleViaStack"]},
     WaffleResolvedGeometry: {scripts: ["kernel/geometry/resolved-geometry.js"], deps: ["WaffleGeometryMaterial", "WaffleMaskOpenings", "WafflePCBTextRich", "WafflePCBDraw"]},
@@ -152,7 +153,7 @@ globalThis.WaffleLazy = (() => {
     WaffleSHA256: {scripts:["shared/encoding-crypto/sha256.js"]},
     WaffleSourceFile: {scripts:["kernel/format2/source-file.js"],deps:["WaffleSHA256"]},
     WaffleImport: {scripts: ["shared/encoding-crypto/vendor/cfb.min.js", "shared/parsers/altium-records.js", "shared/parsers/altium-ids.js", "packages/import-export-altium/sch-import.js", "shared/parsers/sexpr.js", "shared/pdf-fonts/truetype.js", "shared/pdf-fonts/pdf-fonts.js", "shared/parsers/altium-typefaces.js", "packages/import-export-altium/pcb-import.js", "packages/import-export-altium/sch-patch.js", "packages/import-export-altium/pcb-patch.js",
-      "packages/translator-worker/source-copy.js", "packages/import-export-altium/library-import-altium.js"], deps: ["WaffleFormat2Units", "WaffleTranslatorClient", "WaffleImportLink", "WaffleAltiumRules", "WaffleBoardShapeSources", "WaffleSourceFile", "WafflePCBPours", "WafflePourMarker", "WaffleLibraryPairing"]},
+      "packages/translator-worker/source-copy.js", "packages/import-export-altium/library-import-altium.js"], deps: ["WaffleAltiumStackup", "WaffleFormat2Units", "WaffleTranslatorClient", "WaffleImportLink", "WaffleAltiumRules", "WaffleBoardShapeSources", "WaffleSourceFile", "WafflePCBPours", "WafflePourMarker", "WaffleLibraryPairing"]},
     WaffleImportFormats: {scripts: ["shared/parsers/sexpr.js", "shared/parsers/kicad-records.js", "packages/import-export-kicad/import-kicad.js", "packages/import-export-eagle-easyeda/import-eagle.js", "packages/import-export-eagle-easyeda/import-easyeda-log.js", "packages/import-export-eagle-easyeda/import-easyeda.js", "packages/import-export-kicad/library-import-kicad.js"], deps:["WaffleBase64", "WaffleSchCurves", "WaffleBoardShapeSources", "WafflePCBPours", "WaffleLibraryPairing", "WaffleComponentFamilies"]},
     // Folder libraries and library import (Library panel).
     WaffleKiCadModels: {scripts: ["packages/import-export-kicad/kicad-models.js"]},
@@ -341,7 +342,7 @@ globalThis.WaffleLazy = (() => {
     WaffleProjectWindowClient: {scripts: ["shell/project-io-staging/project-window-client.js"], deps:["WaffleWindowWorkspace"]},
     WaffleAI: {scripts: ["packages/ai-assistant/ai.js"], deps: ["WaffleProposal", "WaffleUIKit", "WafflePCBEdit", "WaffleSchPlace"]},
     WaffleSchematicOutput: {scripts: ["packages/fab-outputs/schematic-output.js"], deps: ["WaffleSchCurves"]},
-    WaffleKiCad: {scripts: ["packages/import-export-kicad/kicad-export.js", "packages/import-export-kicad/kicad-schematic.js", "packages/import-export-kicad/kicad-library-export.js"], deps: ["WaffleKiCadRecords", "WaffleSchematicOutput", "WaffleRules", "WafflePCBDraw", "WaffleZip", "WaffleVariants", "WafflePCBTextRich"]},
+    WaffleKiCad: {scripts: ["packages/import-export-kicad/kicad-export.js", "packages/import-export-kicad/kicad-schematic.js", "packages/import-export-kicad/kicad-library-export.js"], deps: ["WaffleFlexTransfer", "WaffleKiCadRecords", "WaffleSchematicOutput", "WaffleRules", "WafflePCBDraw", "WaffleZip", "WaffleVariants", "WafflePCBTextRich"]},
     WaffleRevisionReview: {scripts: ["packages/review/revision-review.js", "packages/review/revision-present.js", "packages/review/revision-geometry.js", "packages/review/revision-panel.js"], css: ["packages/review/revision.css"], deps: ["WaffleDiff", "WaffleLandContours", "WaffleUIKit"]},
     WaffleDesignReview: {scripts: ["packages/review/design-review.js"], css: ["packages/fab-outputs/fab-outputs.css", "packages/review/design-review.css"], deps: ["WaffleTranslatorClient", "WaffleZip", "WaffleSchematicOutput", "WaffleConnectivity", "WaffleUIKit"]},
     WaffleZip: {scripts: ["shared/encoding-crypto/zip.js"]},
@@ -516,7 +517,7 @@ globalThis.WaffleLazy = (() => {
   // so the schematic module loads only for the action on a sheet).
   register("WaffleImportReports", {scripts: ["shell/project-io-staging/import-reports.js"], css: ["shell/project-io-staging/import-reports.css"], deps: ["WaffleDocViews","WaffleTranslatorRegistry"]}, ["import-report"]);
   register("WaffleAltiumBridge", {scripts: ["packages/import-export-altium/altium-bridge.js"], deps:["WaffleTranslatorRegistry"]}, ["import-altium"]);
-  register("WaffleAltiumExport", {scripts: ["shared/parsers/sexpr.js", "shared/encoding-crypto/vendor/cfb.min.js", "shared/encoding-crypto/vendor/zipjs-deflate.js", "packages/import-export-altium/altium-library-export.js", "packages/import-export-altium/altium-export.js"], deps: ["WaffleBase64", "WaffleSourceFile", "WaffleAltiumRecords", "WaffleSchematicOutput", "WaffleSchCurves", "WaffleZip", "WaffleRules", "WaffleAltiumRuleConversion", "WafflePCBDraw"]});
+  register("WaffleAltiumExport", {scripts: ["shared/parsers/sexpr.js", "shared/encoding-crypto/vendor/cfb.min.js", "shared/encoding-crypto/vendor/zipjs-deflate.js", "packages/import-export-altium/altium-library-export.js", "packages/import-export-altium/altium-export.js"], deps: ["WaffleFlexTransfer", "WaffleBase64", "WaffleSourceFile", "WaffleAltiumRecords", "WaffleSchematicOutput", "WaffleSchCurves", "WaffleZip", "WaffleRules", "WaffleAltiumRuleConversion", "WafflePCBDraw"]});
   register("WaffleAltiumProjectExport", {scripts: ["packages/import-export-altium/altium-project-export.js"], deps: ["WaffleTranslatorClient", "WaffleZip", "WaffleSchematicOutput"]}, ["export-altium", "export-schlib", "export-pcblib"]);
   register("WaffleKiCadLibraryUI", {scripts: ["packages/import-export-kicad/kicad-library-ui.js"], deps: ["WaffleTranslatorClient", "WaffleZip"]}, ["export-kicad-sym", "export-kicad-mod"]);
   // Design review comments (review-comments.js, and its panel and composer review-comments-ui.js).

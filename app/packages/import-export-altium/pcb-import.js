@@ -3,6 +3,7 @@
 // Altium PCB coordinates increase upward. Waffle uses screen-oriented millimetres.
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../../kernel/geometry/resolved-geometry-curves.js");
 if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/altium-records.js"); else if (typeof require === "function") require("../../shared/parsers/altium-records.js"); }
+if (!globalThis.WaffleAltiumStackup && typeof require === "function") require("./altium-stackup.js");
 globalThis.WafflePCB = (() => {
   const A = Waffle, R = WaffleAltiumRecords;
   const unit = R.TICK;
@@ -896,7 +897,7 @@ globalThis.WafflePCB = (() => {
   // (V7 LAYER<57..72>MECHKIND, V8 LAYER_V8_<n>MECHKIND by its LAYERID 0x1020001 + k - 1) and the
   // MECHPAIR<n>L1/L2 pairs that swap on a flip; the Layer Stack Manager document
   // (V9_STACKCUSTOMDATA) and the per-layer copper orientation.
-  function unkeptBoardSettings(p,notes){
+  function unkeptBoardSettings(p,notes,managerStack){
     if(!p)return;
     const kinds=new Map(),pairs=[];
     for(let id=57;id<=72;id++)if(truth(p["LAYER"+id+"MECHENABLED"])&&p["LAYER"+id+"MECHKIND"])kinds.set(id-56,p["LAYER"+id+"MECHKIND"]);
@@ -910,7 +911,7 @@ globalThis.WafflePCB = (() => {
     if(kinds.size)notes.push("Mechanical layer kinds are not kept: "+[...kinds].sort((a,b)=>a[0]-b[0]).map(([k,v])=>"Mechanical "+k+" "+clean(v)).join(", ")+".");
     if(pairs.length)notes.push("Mechanical layer pairs are not kept: "+pairs.join(", ")+". Flipping a part in Waffle leaves its mechanical shapes on their layer.");
     if(p.V9_STACKCUSTOMDATA||Object.keys(p).some(k=>/COPPERORIENTATION$/.test(k)))
-      notes.push("The layer stack comes from the board's layer table. Altium's Layer Stack Manager data is not imported: surface finish, copper orientation and the material and impedance properties it stores.");
+      notes.push(managerStack?"Altium's copper orientation and impedance properties are not imported.":"The layer stack comes from the board's layer table. Altium's Layer Stack Manager data is not imported: surface finish, copper orientation and the material and impedance properties it stores.");
   }
   // Objects on Mechanical 17-32 keep the source layer name (MECHANICAL26): Waffle's "Mechanical 17".."19" are
   // KiCad's and Eagle's technical layers (adhesive, margin, glue), and every earlier import kept the raw name,
@@ -1781,7 +1782,7 @@ globalThis.WafflePCB = (() => {
     if (counts.unsupported) notes.push(counts.unsupported + " body record(s) use an unsupported 3D model type.");
     if (counts.union) notes.push("3D bodies in Altium unions, which Waffle does not keep as unions (" + counts.union + "). Their parts keep their own union.");
   }
-  function read(name,streams,ascii,{appearance=true,drillDrawing=true,textPlacement=2,bodyGeometry=true,legacyArcPaths=false,nativeText=true,locks=true,unions=true,smartUnions=unions,fidelity=null}={}) {
+  function read(name,streams,ascii,{appearance=true,drillDrawing=true,textPlacement=2,bodyGeometry=true,legacyArcPaths=false,nativeText=true,locks=true,unions=true,smartUnions=unions,rigidFlex=true,fidelity=null}={}) {
     if(textPlacement && textPlacement!==1)textPlacement=2;
     const isLib=/\.pcblib$/i.test(name),doc=A.sheet("pcb",name.replace(/\.[^.]+$/,""));
     // Stable ids (altium-ids.js): UNIQUEIDs and primitive GUIDs, else content; libraries keep fresh ids.
@@ -1849,6 +1850,23 @@ globalThis.WafflePCB = (() => {
         doc.stackup=stack.stackup;
         if(Object.keys(stack.ruleLayers).length)doc.sourceRuleLayers=stack.ruleLayers;
       }
+    }
+    // A board region record for board(), which names a region that has no readable outline and why.
+    function flexRow(p,ref,geometry){
+      const fail=error=>({p,ref,points:null,holes:0,why:error.message});
+      try{const {rings}=geometry();return {p,ref,points:rings[0],holes:rings.length-1};}catch(error){return fail(error);}
+    }
+    // Substacks, board regions and bending lines replace the legacy stack only on a board that uses them
+    // (altium-stackup.js board()). An import made before they were read has no stamp, and its Altium copy
+    // re-reads the source without them (source-copy.js passes rigidFlex: false).
+    function readRigidFlex(p,rows){
+      const found=rigidFlex&&globalThis.WaffleAltiumStackup.board(p,rows,stack?.stackup,doc.outline);
+      if(!found)return false;
+      notes.push(...found.notes);
+      if(!found.stackup)return false;
+      doc.stackup=found.stackup;doc.sourceFlexVersion=1;
+      for(const row of rows)evidence?.("Board region",row.ref,row.points?"approximated":"dropped",null,row.points?"Outline, substack and bending lines translated.":"The region has no readable outline.");
+      return true;
     }
     function component(p,i,sourceRecord,ref=sourceRecord){
       let heightError=false;
@@ -1956,11 +1974,15 @@ globalThis.WafflePCB = (() => {
       // Net classes, pair classes and pairs (signals.js reads them as tags and signals; altium-rules.js classes()).
       const classLines=isLib?[]:ascii.split(/\r\n|\r|\n/).filter(s=>/(?:^|\|)RECORD=(?:Class|DifferentialPair)(?:\||$)/i.test(s)).map(s=>R.decodeAsciiUtf8Line(s.replace(/^\|/,"")));
       // Designer spreads one board's properties across multiple Board records.
-      const boardFields=Object.create(null);
+      const boardFields=Object.create(null),isBoardRegion=p=>p.RECORD?.toLowerCase()==="region"&&regionKind(p,null,false)==="layer stack region";
+      let flexRows=[];
       for(const p of data)if(p.RECORD?.toLowerCase()==="board")Object.assign(boardFields,p);
       if(boardFields.RECORD){
         setBoardGeometry(doc,boardFields,false,true);
-        if(!isLib){readStack(boardFields);mechNames=mechanicalNames(boardFields);classLines.push(...pinPairLines(boardFields));}
+        if(!isLib){readStack(boardFields);mechNames=mechanicalNames(boardFields);
+          flexRows=data.filter(isBoardRegion).map(p=>flexRow(p,at(p),()=>asciiRegion(p)));
+          if(!readRigidFlex(boardFields,flexRows))flexRows=[];
+          classLines.push(...pinPairLines(boardFields));}
       }
       let compIndex=0,netIndex=0;
       for(const p of data){
@@ -2016,6 +2038,7 @@ globalThis.WafflePCB = (() => {
           }
         }
         else if(t==="region"){
+          if(flexRows.length&&isBoardRegion(p))continue;
           const l=layer(p.V7_LAYER||p.LAYER),kind=regionKind(p,l,truth(p.KEEPOUT));
           if(owned&&(!zone||!appearance||!globalThis.WafflePCBPours||kind!=="region"||zone.layer!==l||zone.shelved||zone.cutout||
               zone.powerPlane||zone.fillMode==="hatched"||zone.fillMode==="outline"||p.COMPONENT!=null&&![-1,noOwner].includes(+p.COMPONENT))){
@@ -2138,7 +2161,11 @@ globalThis.WafflePCB = (() => {
       const board=records(get("board"))[0];setBoardGeometry(doc,board,legacyArcPaths);
       if(doc.boardShape&&!legacyArcPaths)doc.sourceArcVersion=1;
       readStack(board);mechNames=mechanicalNames(board);
-      if(!isLib)unkeptBoardSettings(board,notes);
+      const regionStream=get("boardregions"),regionPath=streams.has("boardregions6/data")?"boardregions6/data":"boardregions/data";
+      const tornRegions=[],regionRows=regionRecords(regionStream,false,()=>{},(i,why)=>tornRegions.push(flexRow({},regionPath+"#"+i,()=>{throw Error(why);}))).rows;
+      const flexRead=readRigidFlex(board,[...regionRows.map(r=>
+        flexRow(r.p,regionPath+"#"+r.index,()=>regionGeometry(r.bytes,r.start,r.end,r.holes,false))),...tornRegions]);
+      if(!isLib)unkeptBoardSettings(board,notes,flexRead);
       if(!doc.outline.length)notes.push("No editable board perimeter was present in the Board6 record.");
       const dataPath=key=>streams.has(key+"6/data")?key+"6/data":key+"/data";
       evidence?.("Board settings",dataPath("board")+"#0","approximated",null,"Board geometry, layer stack and supported settings translated.");
@@ -2239,6 +2266,7 @@ globalThis.WafflePCB = (() => {
       }
       if(missingFontOutlines)notes.push(missingFontOutlines+" older TrueType string(s) have no usable embedded outlines; these use the available system font.");
       const mapped=new Set(["board","nets","components",...Object.keys(binaryTypes)]);
+      if(flexRead)mapped.add("boardregions");
       if(placed.some(part=>part.def.parameters))mapped.add("primitiveparameters");
       if(bodyGeometry && (streams.get("componentbodies6/data")?.length || streams.get("shapebasedcomponentbodies6/data")?.length)){
         componentBodies(doc,parts,streams,null,notes,null,evidence);

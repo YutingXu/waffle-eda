@@ -1,6 +1,7 @@
 "use strict";
 // EAGLE XML 6+ design exchange. Rebuild electrical and geometric records from the
 // selected project, using linked originals only for independently safe source data.
+if (!globalThis.WaffleFlexTransfer && typeof require === "function") require("../pcb-stackup/flex-transfer.js");
 globalThis.WaffleEagleExport = (() => {
   const A = Waffle, libraryName = "Waffle";
   const n = (value, fallback = 0) => String(+(Number.isFinite(value) ? value : fallback).toFixed(6));
@@ -561,6 +562,8 @@ globalThis.WaffleEagleExport = (() => {
     const supported = new Set(parameters.map(p=>p.attrs.name).filter(name=>{const m = /^(?:rv|rlMin)(\w+)$/.exec(name); return !m || !!restring[m[1]];}));
     const retained = sourceNodes(source,doc,sink,"board",supported);
     plain.push(...retained.dimensions);
+    const flexLoss = WaffleFlexTransfer.loss(doc,"EAGLE");
+    if (flexLoss) say(sink,doc,{id:"rigid-flex"},"dropped",flexLoss,"Rigid-flex data");
     const libraries = container("libraries",catalogue.libraries);
     const out = el("board",{},[...retained.descriptions,container("plain",plain),libraries,classes,
       el("designrules",{name:"Waffle"},parameters),container("autorouter",[]),container("elements",catalogue.elements),

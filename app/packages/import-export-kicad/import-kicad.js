@@ -249,7 +249,7 @@ globalThis.WaffleKiCadImport = (() => {
     return {layer, copperNames: ["F.Cu", ...inner, "B.Cu"], planes};
   }
   const isCopper = KR.isWaffleCopperLayer;
-  function stackupOf(t, L) {
+  function stackupOf(t, L, notes) {
     const st = one(one(t, "setup"), "stackup");
     if (!st) return null;
     const layers = [];
@@ -265,7 +265,7 @@ globalThis.WaffleKiCadImport = (() => {
         layers.push({type: L.planes.has(key) ? "Plane" : "Signal", name: name, material: "Copper", thickness: thick > 0 && thick < 10 ? thick : .035, key});
       } else if (type === "core" || type === "prepreg") {
         layers.push({type: "Dielectric", name: name, material: material || "FR4", thickness: thick > 0 && thick < 10 ? thick : .1, dielectric: type === "prepreg" ? "Prepreg" : "Core", ...extra});
-      }
+      } else if (!/solder paste/.test(type)) notes.add("Stackup layer " + name + " (type " + (type || "not given") + (material ? ", material " + material : "") + ") was not imported.");
     }
     const copper = layers.filter(l => l.key);
     if (copper.length < 2) return null;
@@ -366,7 +366,7 @@ globalThis.WaffleKiCadImport = (() => {
     const edgeSources = audit && [], storedFills = audit && new WeakMap();
     const thickness = num(val(one(t, "general"), "thickness"), NaN);
     if (thickness > 0 && thickness < 20) doc.thickness = thickness;
-    const stack = stackupOf(t, L);
+    const stack = stackupOf(t, L, notes);
     if (stack) doc.stackup = stack;
     const nets = new Set(), {margins, fields: marginFields} = setupMargins(t);
     function edge(prim, map = p => p) {

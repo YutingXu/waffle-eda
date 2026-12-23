@@ -92,6 +92,20 @@ const file = (name, text) => ({name, bytes: enc.encode(text)});
     assert.equal(types.get("3"),4,"unknown pin types are passive, not power");
   }
 }
+// A flex build keeps the material names of its stackup, and a layer type Waffle does not read is named.
+{
+  const board = `(kicad_pcb (version 20221018) (generator test) (layers (0 "F.Cu" signal) (31 "B.Cu" signal)) (setup (stackup
+    (layer "F.Paste" (type "Top Solder Paste"))
+    (layer "coverlay 1" (type "coverlay") (thickness 0.05) (material "Kapton"))
+    (layer "F.Mask" (type "Top Solder Mask") (thickness 0.025) (material "Polyimide") (epsilon_r 3.4))
+    (layer "F.Cu" (type "copper") (thickness 0.018))
+    (layer "dielectric 1" (type "core") (thickness 0.05) (material "Polyimide") (epsilon_r 3.3) (loss_tangent 0.004))
+    (layer "B.Cu" (type "copper") (thickness 0.018)))) (net 0 ""))`;
+  const [{documents: [doc]}] = I.readSet([file("flex.kicad_pcb", board)]);
+  assert.deepEqual(doc.stackup.layers.map(l => [l.type, l.material, l.thickness, l.dk]), [["Solder Mask", "Polyimide", .025, 3.4], ["Signal", "Copper", .018, undefined], ["Dielectric", "Polyimide", .05, 3.3], ["Signal", "Copper", .018, undefined]]);
+  assert.equal(doc.stackup.main, undefined, "materials alone do not make the board flex");
+  assert.deepEqual(doc.notes.filter(n => /Stackup layer/.test(n)), ["Stackup layer coverlay 1 (type coverlay, material Kapton) was not imported."]);
+}
 // Sheet arcs and Béziers, and board and footprint arcs, keep their exact curve beside the sampled
 // points, and the import report counts them as kept, not approximated.
 {
