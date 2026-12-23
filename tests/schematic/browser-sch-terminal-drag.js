@@ -72,8 +72,10 @@ module.exports = async function terminalDrag(browser) {
     assert.equal((await state()).content, after.content, "neither cancelled nor zero-displacement drags add an undo step");
     await page.evaluate(() => WaffleNavHost.act("redo"));
     const {x, y, step} = await body();
-    await page.evaluate(() => WaffleNavHost.act("move-object"));
+    await page.evaluate(() => { WaffleNavHost.act("drag-object"); });
+    await page.waitForFunction(() => WaffleNavHost.tool() === "pick-point");
     await page.mouse.click(x,y);
+    await page.waitForFunction(() => WaffleNavHost.drag()?.sticky);
     await page.keyboard.press("Space");
     await page.mouse.click(x - 3 * step, y + 5 * step);
     const rotated = await state();
