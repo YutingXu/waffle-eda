@@ -1221,9 +1221,10 @@ globalThis.WaffleView3DEdit = (() => {
       switch (action) {
         case "move-object":
         case "view3d-move": {
-          const prev = mode;
+          const prev = mode, leaves = action === "move-object";
+          if (mode === "move" && leavesTracks !== leaves) setMode(null);   // the other of the two takes over; the same one again ends it
           toggleMode("move");
-          leavesTracks = action === "move-object";
+          leavesTracks = mode === "move" && leaves;
           if (mode === "move") {
             ctx.info?.("3D Move mode: drag a component " + (leavesTracks ? "without its tracks" : "on the board plane") + " (Alt: free, Z: standoff, Esc: exit).");
           } else if (prev === "move") {

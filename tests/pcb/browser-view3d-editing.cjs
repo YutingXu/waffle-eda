@@ -244,6 +244,13 @@ async function sameAs2D({page, frame, key, act, state, open, open3D, at2, at3, s
       if (stay) assert.deepEqual(plain(s.items.filter(i => i.kind === "track")), plain(items.filter(i => i.kind === "track")), action); else assert.deepEqual(await loosePads(), [], action);
       await act("undo"); assert.deepEqual(plain((await state()).items), plain(items), action + ": undo"); await act("view-2d");
     }
+    // Chosen one after the other, the second takes over; the same one again ends it.
+    for (const [first, second, stay] of [["view3d-move", "move-object", true], ["move-object", "view3d-move", false]]) {
+      await open(items, selected); await open3D(); await act(first); await act(second); assert.match((await state()).status, stay ? /^3D Move mode.*without its tracks/ : /^3D Move mode.*on the board plane/, second);
+      await drag(true, [20, 20], MOVE); const s = await state(), {x, y} = s.items.find(i => i.id === "a"); assert.deepEqual([x, y, s.steps], [28, 23, 1], second);
+      assert.equal(JSON.stringify(plain(s.items.filter(i => i.kind === "track"))) === JSON.stringify(plain(items.filter(i => i.kind === "track"))), stay, second + ": the tracks");
+      await act(second); assert.match((await state()).status, /^3D Orbit mode/, second + " again"); await act("view-2d");
+    }
   });
 
   // ---- the 2D view flipped and turned

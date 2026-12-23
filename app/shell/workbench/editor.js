@@ -2530,11 +2530,15 @@
     if(d.slide){d.reroute?.cancel();d.reroute=null;d.slide=false;d.slideRefused="A turned track moves as it is";}
     change(touched,d.reroute?.carried||[]);
     d.translation=makeTranslation(d.frameOnly,d.detach,d.items);
+    // The click that places a held move snaps the turned shape: snap it at once, so that it is shown where it will land.
+    const held=d.sticky&&!d.finishing&&pointer;
+    if(held)beginGuides();   // they are read where the drag began, as when it starts
     d.translation.apply(...delta);
     let left="";
     if(d.reroute)try{d.reroute=d.reroute.restart(doc(),defs);}catch(error){d.reroute.cancel();d.reroute=null;left=" The tracks are left where they were.";info(error.message);}
     if(d.reroute)moveReroute(d,delta);else dragPreview=d.preview=null;
-    beginGuides();invalidateViews(doc());navEmit("move-preview",d);draw();
+    if(held)moveDrag(pointer,view.worldToScreen(pointer),{shiftKey:d.shift});else beginGuides();
+    invalidateViews(doc());navEmit("move-preview",d);draw();
     return left;
   }
   function beginGuides(){

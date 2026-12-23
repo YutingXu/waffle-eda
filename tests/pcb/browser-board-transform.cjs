@@ -324,10 +324,10 @@ module.exports = async function run(browser) {
       await act("redo"); assert.deepEqual((await state()).items, after.items); assert.equal((await tuning())?.meanders, undefined);
     });
     // ---- Move leaves the tracks, Drag takes them along
-    const grip = async command => {
-      await move([20, 20]); await act(command);
+    const grip = async (command, from = [20, 20]) => {
+      await move(from); await act(command);
       if (command !== "move-object") await page.waitForFunction(() => WaffleNavHost.tool() === "pick-point");
-      await page.mouse.click(...await at([20, 20])); await frame();
+      await page.mouse.click(...await at(from)); await frame();
       if (command !== "move-object") await page.waitForFunction(() => WaffleNavHost.drag()?.sticky);
     };
     const drop = async p => { await move(p); await page.mouse.click(...await at(p)); await page.waitForFunction(() => !WaffleNavHost.drag()); await frame(); };
@@ -353,14 +353,27 @@ module.exports = async function run(browser) {
       await open(wired, ["r"]); await run([], async () => { await key("Escape"); if (mouse) await page.mouse.up(); });
       const s = await state(); assert.deepEqual(s.items, wired); assert.equal(s.steps, 0, "Escape leaves nothing behind");
     });
-    await check("what is predicted while Move selection holds a part is what the drop leaves", async () => {
-      await page.evaluate(() => WaffleLazy.need(["WaffleDRCView", "WaffleRules"]));
-      await open([...wired, via("far", 50), sized, via("x", 30, {y: 27, net: "C"})], ["r"]); await page.evaluate(() => WaffleDRCView.run({}));
-      const before = (await state()).items; await grip("move-selection"); await move([28.5, 27]);
-      const ahead = await page.evaluate(() => { const h = WaffleNavHost, p = WaffleBoardEdit.afterDrop(h.drag(), h.doc(), h.project(), h.defs(), 64); return p && JSON.parse(JSON.stringify(p)); });
-      await page.waitForFunction(() => WaffleDRCView.violations(WaffleNavHost.doc().id).some(v => [v.id, v.otherId].includes("r") && [v.id, v.otherId].includes("x")));   // shown while it is held
-      await drop([28.5, 27]); const {items} = await state(), was = new Map(before.map(i => [i.id, JSON.stringify(i)]));
-      assert.deepEqual(ahead?.removed, []); assert.deepEqual(ahead.rows.sort((a, b) => a.id < b.id ? -1 : 1), items.filter(i => JSON.stringify(i) !== was.get(i.id)).sort((a, b) => a.id < b.id ? -1 : 1));
+    await check("what is shown and predicted while Move selection holds a part is what the drop leaves", async () => {
+      await page.evaluate(() => WaffleLazy.need(["WaffleDRCView", "WaffleRules", "WaffleGuides"]));
+      const sorted = items => items.sort((a, b) => a.id < b.id ? -1 : 1), q = {...KINDS.component[0], id: "q", x: 30.2, y: 27.3};
+      // The part snaps to q's lines, and once turned to other ones: at is where it lands (checked where the grid alone decides).
+      for (const [k, to, at] of [["", [28.5, 27]], ["Space", [29.1, 25.1]], ["Space", [27.3, 23.2], [28.5, 23]], ["Space", [31.5, 23], [32.5, 23]], ["l", [30, 24]], ["l", [31.5, 23], [32.5, 23]]]) {
+        const label = (k || "no key") + " at " + to; await open([...wired, via("far", 50), sized, k ? q : via("x", 30, {y: 27, net: "C"})], ["r"]); await page.evaluate(() => WaffleDRCView.run({}));
+        const before = (await state()).items; await grip("move-selection", k ? [19, 20] : undefined); await move(to); if (k) await key(k);
+        const shown = (await state()).items, ahead = await page.evaluate(() => { const h = WaffleNavHost, p = WaffleBoardEdit.afterDrop(h.drag(), h.doc(), h.project(), h.defs(), 64); return p && JSON.parse(JSON.stringify(p)); });
+        if (!k) await page.waitForFunction(() => WaffleDRCView.violations(WaffleNavHost.doc().id).some(v => [v.id, v.otherId].includes("r") && [v.id, v.otherId].includes("x")));   // shown while it is held
+        await page.mouse.down(); await page.mouse.up(); await page.waitForFunction(() => !WaffleNavHost.drag()); await frame();
+        const {items} = await state(), was = new Map(before.map(i => [i.id, JSON.stringify(i)])), part = l => l.find(i => i.id === "r");
+        assert.deepEqual(part(items), part(shown), label + ": shown"); if (at) assert.deepEqual([part(items).x, part(items).y], at, label);
+        assert.deepEqual(ahead?.removed, [], label); assert.deepEqual(sorted(ahead.rows), sorted(items.filter(i => JSON.stringify(i) !== was.get(i.id))), label + ": predicted");
+      }
+    });
+    await check("one click drops a held Move selection where the preview marks a violation under the pointer", async () => {
+      await open([via("v", 20, {net: "A"}), via("x", 30, {net: "C"})], ["v"]); await page.evaluate(() => WaffleDRCView.run({}));
+      await grip("move-selection"); await move([29, 20]); const [x, y] = await at([29, 20]);
+      await page.waitForFunction(([x, y]) => WaffleDRCView.markerAt(WaffleNavHost.panes().find(p => p.canvas === WaffleNavHost.canvas()), x, y), [x, y]);
+      await page.mouse.click(x, y); await frame(); const s = await state();
+      assert.equal(await page.evaluate(() => !!WaffleNavHost.drag()), false, "nothing is held any more"); assert.deepEqual([s.items[0].x, s.items[0].y, s.steps], [29, 20, 1]);
     });
 
     // ---- the board seen from below: a turn and a side are the screen's

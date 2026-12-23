@@ -750,7 +750,7 @@ globalThis.WafflePCBDrawUI = (() => {
     if (s?.def.kind === "room") { roomPick(s, p); swallow(e); grab(e); return; }
     if (s) { if (alt) return; swallow(e); grab(e, false); click(snapped(p), p); return; }
     if (alt && !selectedEditable()) return;
-    const it = selectedEditable(); if (!it) return;
+    const it = !H.drag?.() && selectedEditable(); if (!it) return;
     const h = handleAt(it.points, p); if (!h) return;
     vdrag = {id: it.id, h, pts: it.points.map(q => q.slice()), origin: snapped(p), alt, preview: null, moved: false};
     hover = h.type === "vertex" ? {...h, id: it.id} : hover;
