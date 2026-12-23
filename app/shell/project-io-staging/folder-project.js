@@ -49,7 +49,7 @@ globalThis.WaffleFolderProject = (() => {
     worker.onmessage = ({data: m}) => {
       // The worker goes on with its saved rows unpacked: more memory, the same answers.
       if (m.packingFailed) {
-        globalThis.WaffleDiagnostics?.record?.("worker");
+        globalThis.WaffleDiagnostics.record("worker");
         console.warn("The project worker stopped packing saved text: " + m.packingFailed);
         return;
       }
