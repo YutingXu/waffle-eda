@@ -106,6 +106,7 @@ globalThis.WaffleLasso = (() => {
     if (e.button === 2) { e.preventDefault(); e.stopPropagation(); stop(false); return; }
     if (e.button !== 0) return;
     e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.();
+    pane.canvas.focus?.({preventScroll: true}); // its keys come from there, not from a field used meanwhile
     const p = worldAt(pane, e), px = 1 / (pane.view.scale?.() || 1);
     session.mode = modeOf(e);
     if (session.points.length >= 3 && dist(p, session.points[0]) < 8 * px) { close(); return; }

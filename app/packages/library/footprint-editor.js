@@ -174,11 +174,11 @@ globalThis.WaffleFootprintEditor = (() => {
     return {dlg, mount, saveButton: save.button, placeButton: place.button, setTitle: name => { title.textContent = editor + " · " + name; },
       show: () => { if (asTab) ui.showSurface(dlg); }}; // the dialog is open already
   }
-  // Puts back a drag that a lost pointer, Escape, Delete or Undo ends. False with none in the hand.
+  // Puts back a drag that a lost pointer, Escape, Delete or Undo ends, with what was selected. False with none in the hand.
   function abortDrag(drag, clearDrag, restore, render) {
     if (!drag) return false;
     clearDrag();
-    if (drag.moved) restore(drag.before); else render();
+    if (drag.moved) restore(drag.before, drag.selection); else render();
     return true;
   }
   function bindEditorKeys(dlg, o) {
@@ -1421,7 +1421,7 @@ globalThis.WaffleFootprintEditor = (() => {
     const snapshot = () => JSON.stringify(draft, (k, v) => k === "stepText" && typeof v === "string" ? stepRef(v) : v);
     const thaw = text => JSON.parse(text, (k, v) => k === "stepText" && typeof v === "string" && v.startsWith("\u0000step:") ? stepTexts[+v.slice(6)] : v);
     const clearSelection = () => { selection = {pads: new Set(), shapes: new Set()}; hover = null; };
-    const restore = state => { const d = thaw(state); for (const k of Object.keys(draft)) delete draft[k]; Object.assign(draft, d); clearSelection(); refresh(); };
+    const restore = (state, selected) => { const d = thaw(state); for (const k of Object.keys(draft)) delete draft[k]; Object.assign(draft, d); clearSelection(); if (selected) selection = selected; refresh(); };
     const hist = createHistory({snapshot, restore, refresh, dlg, name: () => fp().name || draft.name, save: () => save(false), cancelDrag: () => cancelDrag(),
       reveal: ctx.asTab ? () => globalThis.WaffleDocViews.show(tabId) : null});
     const change = (fn, keepSelection = true) => hist.change(fn, keepSelection ? null : clearSelection);
@@ -1960,7 +1960,7 @@ globalThis.WaffleFootprintEditor = (() => {
     // Moving: grid snap, plus smart guides on pad centres (WaffleGuides) when available.
     function beginMove(h) {
       const pads = selectedPads(), anchor = h.type === "pad" ? [fp().pads[h.index].x, fp().pads[h.index].y] : (() => { const s = fp().shapes[h.index]; return s.points ? s.points[0] : [s.x, s.y]; })();
-      drag = {move: true, start: pointer, anchor, before: snapshot(), moved: false};
+      drag = {move: true, start: pointer, anchor, before: snapshot(), selection, moved: false};
       guideSession = null;
       if (globalThis.WaffleGuides && pads.length) {
         const items = fp().pads.map((p, i) => ({id: "p" + i, kind: "pad", x: p.x, y: p.y, w: p.w, h: p.h, angle: p.angle || 0}));

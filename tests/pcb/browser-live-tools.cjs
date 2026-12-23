@@ -764,6 +764,11 @@ module.exports = async function liveTools(browser) {
     await key("Escape", 120); assert.deepEqual([await lassoOn(), await annotateOn()], [first === "lasso-select", first !== "lasso-select"], "one press ends the newest only");
     await key("Escape", 120); assert.deepEqual([await lassoOn(), await annotateOn()], [false, false]);
   });
+  await check("escape: a cancelled pointer ends Annotate's area, and the next press is the palette's", async () => {
+    await setup([VIA]); await act("comment-mode", 150); await press([10, 10], [20, 20]); await lose("pointercancel"); await page.mouse.up();
+    await act("command-palette", 400); const box = page.locator("dialog[open] input, [role=dialog] input").first(); assert.ok(await box.isVisible(), "control: the palette is open");
+    await key("Escape", 250); assert.equal(await box.isVisible(), false); assert.equal(await annotateOn(), true); await key("Escape"); assert.equal(await annotateOn(), false);
+  });
   await check("escape: the palette closes before the lasso, and its box keeps Backspace", async () => {
     await setup([{...VIA, x:18, y:12}]); await act("lasso-select", 150); await click([10, 10]); await click([20, 10]); await click([20, 20]);
     await act("command-palette", 400); const box = page.locator("dialog[open] input, [role=dialog] input").first(); await box.fill("via"); await box.press("Backspace"); await wait(60);
@@ -771,6 +776,29 @@ module.exports = async function liveTools(browser) {
     await key("Escape", 250); assert.equal(await box.isVisible(), false, "the palette closes"); assert.equal(await lassoOn(), true);
     await inPage(() => WaffleNavHost.canvas().focus()); await key("Enter", 100); assert.equal(await selected(), "v", "the lasso kept its three corners");
   });
+  const SKEWED = [track("d0", "D0", [[5, 25], [45, 25]]), track("d1", "D1", [[5, 30], [40, 30]])];
+  const tuning = () => page.locator(".bus-route-hint").count();
+  // A field of Properties used before a mode began, or while it is on: the keys are the mode's from its start and from a press on the board.
+  const FIELDS = {"a text field":"input:not([type=checkbox])", "a dropdown":"select"};
+  const swapOn = async () => !/Swap ended/.test(await status());
+  for (const [what, css] of Object.entries(FIELDS)) {
+    const use = async () => {
+      const field = page.locator("[data-dock-panel=properties] " + css).filter({visible:true}).first();
+      await field.focus(); assert.ok(await field.evaluate(n => n === document.activeElement), "control: the field has the focus");
+    };
+    await check("escape: with " + what + " used, the lasso takes Backspace and Enter", async () => {
+      await setup([part("j1", "J1", 40, 10), {...VIA, x:18, y:12}, {...VIA, id:"w", x:12, y:18}], ["j1"]); await wait(200); await act("lasso-select", 150); await use(); const before = await design();
+      for (const p of [[10, 10], [20, 10], [20, 20], [10, 20]]) await click(p);
+      await key("Backspace"); await key("Enter", 100); assert.equal(await selected(), "v", "without the last corner"); assert.equal(await design(), before, "and the field changed nothing");
+    });
+    for (const [action, on, press] of [["lasso-select", lassoOn, [10, 10]], ["pin-swap", swapOn, [20, 15]], ["gate-swap", swapOn, [20, 15]], ["bus-tune-group", async () => !!await tuning()]]) {
+      const start = async before => { await (press ? setup(PAIR, ["j1"]) : setup(SKEWED, ["d0", "d1"])); await wait(200); if (before) await use(); await act(action, press ? 150 : 400); assert.ok(await on(), "control: it is on"); };
+      await check("escape: " + what + " used before " + action + " costs no press", async () => { await start(true); await key("Escape"); assert.equal(await on(), false); });
+      if (press) await check("escape: " + what + " used during " + action + " costs no press after one on the board", async () => {
+        await start(); await use(); await click(press); await key("Escape"); assert.equal(await on(), false);
+      });
+    }
+  }
   const hint = async () => {
     const b = await inPage(() => { const n = [...document.querySelectorAll("#tools button")].find(x => x.getClientRects().length), r = n.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
     await page.mouse.move(b[0] - 3, b[1] + 200); await page.mouse.move(b[0] - 3, b[1]); await page.mouse.move(...b); await page.locator("#waffle-tooltip").waitFor({state:"visible"}); await inPage(() => WaffleNavHost.canvas().focus());
@@ -784,10 +812,8 @@ module.exports = async function liveTools(browser) {
   });
   await check("escape: a tooltip hides with the lasso", async () => { await setup([VIA]); await act("lasso-select", 150); await hinted(); assert.equal(await lassoOn(), false); });
   // Each stays through a dialog that has the focus, and through the end of a tool taken up after it.
-  const SKEWED = [track("d0", "D0", [[5, 25], [45, 25]]), track("d1", "D1", [[5, 30], [40, 30]])];
-  const tuning = () => page.locator(".bus-route-hint").count();
   const BESIDE = {
-    "a pin swap":{start:async () => { await setup(PAIR); await act("pin-swap", 200); assert.match(await status(), /swap/i, "control: the swap is on"); }, on:async () => !/Swap ended/.test(await status())},
+    "a pin swap":{start:async () => { await setup(PAIR); await act("pin-swap", 200); assert.match(await status(), /swap/i, "control: the swap is on"); }, on:swapOn},
     "a bus tuning preview":{start:async () => { await setup(SKEWED, ["d0", "d1"]); await act("bus-tune-group", 400); assert.equal(await tuning(), 1, "control: " + await status()); }, on:async () => !!await tuning(), tool:true}
   };
   for (const [name, o] of Object.entries(BESIDE)) await check("escape: a dialog with the focus closes before " + name, async () => {

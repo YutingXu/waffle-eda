@@ -118,6 +118,10 @@ module.exports = async function libraryEditors(browser) {
         await page.mouse.up();
         assert.equal(await objects(), before, `${what}: the release lands nothing`);
         assert.equal(await isOpen(), true, `${what}: the editor stays`);
+        await page.keyboard.press("Delete");
+        assert.equal(await objects(), "[]", `${what}: the object is still selected`);
+        await page.keyboard.press("ControlOrMeta+z");
+        assert.equal(await objects(), before);
       }
       await drag(); await page.mouse.up();
       assert.notEqual(await objects(), before, "control: a drag that is not cancelled lands");

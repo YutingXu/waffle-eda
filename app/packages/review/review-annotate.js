@@ -542,9 +542,10 @@ globalThis.WaffleReviewAnnotate = (() => {
     announce(T("review.annotate.nearby", {label: S.levels[0].label, index: S.nearAt + 1, count: S.near.length}) + (S.levels.length > 1 ? " " + T("review.annotate.alt_steps") : "") + " " + T("review.annotate.enter"));
   }
   function centre() { const c = host.canvas?.(), v = host.view?.(); return c && v ? v.screenToWorld([c.clientWidth / 2, c.clientHeight / 2]) : [0, 0]; }
+  function dropArea() { if (!S.drag) return; S.drag = null; if (S.locked) setText(S.locked.label, []); again(); }
   // Escape (editor.js liveTools): the area being dragged, then the composer, then the mode.
   const mode = {name: "annotation", mode: true, live: () => on, get drag() { return !!S.drag; }, cancel() {
-    if (S.drag) { S.drag = null; if (S.locked) setText(S.locked.label, []); again(); }
+    if (S.drag) dropArea();
     else if (S.locked) { closeComposer(); unlock(); }
     else exit();
   }};
@@ -703,13 +704,13 @@ globalThis.WaffleReviewAnnotate = (() => {
     palette(); ensureUi();
     S.flipped = !!host.view?.()?.flipped?.();
     offRenderer = host.addRenderer(render);
-    addEventListener("pointerdown", onDown, true); addEventListener("pointerup", onUp, true); addEventListener("pointermove", onMove, true);
+    addEventListener("pointerdown", onDown, true); addEventListener("pointerup", onUp, true); addEventListener("pointercancel", dropArea, true); addEventListener("pointermove", onMove, true);
     addEventListener("pointerout", onLeave, true); addEventListener("wheel", onWheel, {capture: true, passive: false}); addEventListener("keydown", onKey, true);
     observer = typeof MutationObserver === "function" ? new MutationObserver(() => { palette(); again(); }) : null;
     observer?.observe(document.documentElement, {attributes: true, attributeFilter: ["style", "class", "data-theme", "data-motion", "data-ui-font"]});
     document.body.classList.add("is-annotating");
     setPressed(true);
-    const c = host.canvas?.(); setCursor(c, "crosshair"); c?.focus?.({preventScroll: true});
+    setCursor(host.canvas?.(), "crosshair");
     host.info("Annotate: click an object or drag an area to comment. Alt steps up, Shift+click groups, Tab cycles, Esc exits.");
     announce("Annotate mode on. Point at an object, or press Tab to cycle the objects near the cursor.");
   }
@@ -717,7 +718,7 @@ globalThis.WaffleReviewAnnotate = (() => {
     if (!on) return;
     on = false;
     offRenderer?.(); offRenderer = null;
-    removeEventListener("pointerdown", onDown, true); removeEventListener("pointerup", onUp, true); removeEventListener("pointermove", onMove, true);
+    removeEventListener("pointerdown", onDown, true); removeEventListener("pointerup", onUp, true); removeEventListener("pointercancel", dropArea, true); removeEventListener("pointermove", onMove, true);
     removeEventListener("pointerout", onLeave, true); removeEventListener("wheel", onWheel, {capture: true}); removeEventListener("keydown", onKey, true);
     observer?.disconnect(); observer = null;
     clearTimeout(speakTimer);

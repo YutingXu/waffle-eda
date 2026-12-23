@@ -72,6 +72,23 @@ async function libraryDrag(browser) {
       assert.equal(await parts(), before, "nothing was placed");
     }
 
+    // Over the 3D view too, the row goes first and the view's Move mode stays.
+    await page.evaluate(() => WaffleNavHost.act("view-3d"));
+    await page.waitForFunction(() => globalThis.Waffle3D?.isOpen?.(document.querySelector("#canvas").parentElement));
+    await page.evaluate(() => WaffleNavHost.act("move-object"));
+    const moveMode = page.locator(".v3d-hud", {hasText:"3D Move"});
+    await moveMode.waitFor();
+    const lift = await centre(row);
+    await page.mouse.move(...lift);
+    await page.mouse.down();
+    await page.mouse.move(lift[0] + 6, lift[1] + 6, {steps:4});
+    assert.equal(await page.evaluate(() => WaffleNavHost.liveTool()?.name), "placement", "control: the row is in the hand");
+    await page.keyboard.press("Escape");
+    assert.equal(await page.evaluate(() => WaffleNavHost.editInProgress()), false, "one Escape puts the row back");
+    assert.equal(await moveMode.count(), 1, "and leaves Move mode on");
+    await page.mouse.up();
+    await page.evaluate(() => WaffleNavHost.act("view-2d"));
+
     // Double-click places (the part follows the pointer); it no longer opens the editor.
     await row.dblclick();
     assert.equal(await placing(), true, "double-click starts placing the component");

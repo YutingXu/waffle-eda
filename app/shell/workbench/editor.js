@@ -3650,11 +3650,14 @@
   }
   // A tool in its own window takes the keys a docked one does: true when a command took this one.
   const toolShortcut=e=>shortcuts.handle(e,{...keyState(e),docked:true});
-  // The drag in the hand takes Escape before anything open over the canvas, and before a finger's contact is let go
+  // The drag in the hand takes Escape before a 3D tool or anything open over the canvas, and before a finger's contact is let go
   // (canvas-input.js). Listeners on the window still hear it: extensions.js counts each one.
   addEventListener("keydown",e=>{
-    if(e.key!=="Escape"||e.isComposing||!heldDrag()&&(!drag||drag.sticky||drag.finishing))return;
-    e.preventDefault();e.stopPropagation();clearShortcuts();executeKey("escape");
+    if(e.key!=="Escape"||e.isComposing)return;
+    const inHand=heldDrag();
+    if(!inHand&&(!drag||drag.sticky||drag.finishing))return;
+    e.preventDefault();e.stopPropagation();clearShortcuts();
+    if(inHand)inHand.cancel();else executeKey("escape");
   },true);
   // A grid that owns design history resolves those bindings before its cell keys.
   document.addEventListener("keydown",e=>{if(WaffleEditorKeys.ownsHistory(e.target))handleShortcut(e);},true);
@@ -3834,8 +3837,8 @@
     ownsPane:owner=>!!paneOwner(owner),activatePane(owner){const p=paneOwner(owner);if(!p)return false;activatePane(p);return true;},repaintPane(owner){const p=paneOwner(owner);if(p)paneRepaint(p);},
     editInProgress:()=>!!pan||!!drag||!!laid(),
     // The contract of a live operation kept by a module (pcb-draw-ui.js, drawing-ui.js): see liveTools. A mode is added
-    // again each time it starts, which puts it first.
-    addLiveTool(t){if(liveTools.includes(t))liveTools.splice(liveTools.indexOf(t),1);liveTools.unshift(t);if(t.mode)toolNewest=false;},
+    // again each time it starts, which puts it first; its keys come from the canvas, as a tool's do, not from a field used before.
+    addLiveTool(t){if(liveTools.includes(t))liveTools.splice(liveTools.indexOf(t),1);liveTools.unshift(t);if(t.mode){toolNewest=false;canvas.focus();}},
     liveTool,settle:()=>settle(),
     // Whether Escape has something to end before it comes to the selection.
     takesEscape:()=>tool!=="select"||held.live()||liveTools.some(t=>t.live()),

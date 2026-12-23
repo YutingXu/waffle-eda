@@ -198,6 +198,10 @@ Waffle.validate(p);
     text.value = "Same value?"; composer.handlers.keydown({key: "Enter", metaKey: true, preventDefault() {}, stopPropagation() {}});
     list = C.threads(q, {status: "all"});
     assert.deepEqual(list.find(t => t.anchor.kind === "group").anchor.ids, ["r1", "c1"]);
+    // a cancelled pointer lets the area go
+    fire("pointermove", {clientX: 400, clientY: 400});
+    fire("pointerdown", {clientX: 400, clientY: 400}); fire("pointermove", {clientX: 450, clientY: 430, buttons: 1}); assert.ok(mode.drag);
+    fire("pointercancel", {}); assert.ok(!mode.drag && mode.live(), "the mode stays");
     // drag an area on empty canvas
     fire("pointermove", {clientX: 400, clientY: 400});
     fire("pointerdown", {clientX: 400, clientY: 400}); fire("pointermove", {clientX: 450, clientY: 430, buttons: 1}); fire("pointerup", {clientX: 450, clientY: 430});
