@@ -2784,6 +2784,8 @@ class HeadlessToolTests(HeadlessFixture):
         prop = self.tool("apply_fab_preset", {"preset": "jlcpcb-2l"})
         self.assertTrue(prop["proposal_file"], prop)
         self.assertEqual(revision(self.path), before, "a proposal leaves the saved project alone")
+        flex = self.tool("apply_fab_preset", {"preset": "jlcpcb-2l-fpc", "mode": "plan"})
+        self.assertIn("the board becomes flexible", flex["summary"])
         dfm = self.tool("dfm_check", {"preset": "jlcpcb-2l"})
         self.assertEqual(dfm["preset"], "jlcpcb-2l")
         self.assertIn("issues", dfm)

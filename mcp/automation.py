@@ -702,7 +702,7 @@ class Automation:
         tool("list_rule_sets", "List named design rule sets: the project's sets and the approximate fab-profile starter sets, and the set active on the board.",
              dict(document_id=DOC, **page))
         # fab-presets: Fab Capability Presets (Design > Apply fab profile…) and the DFM check (Tools > DFM check)
-        tool("list_fab_presets", "List the fab capability presets (JLCPCB 2/4/6-layer and variants): layers, stack-up name, cost tier (no prices), the data version, "
+        tool("list_fab_presets", "List the fab capability presets (JLCPCB 2/4/6-layer, 2/4-layer flexible (FPC) and variants): layers, stack-up name, cost tier (no prices), the data version, "
              "the date the values were read from the fab's pages, and the preset recorded on the board with update_available when the data changed since. "
              "id or detail adds the limits (mm), the order-file formats, the unverified values and the sources.",
              dict(document_id=DOC, vendor=STRING, layers={"type": "integer", "minimum": 1, "maximum": 64}, id=STRING, detail=BOOL))
