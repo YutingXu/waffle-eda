@@ -6145,7 +6145,7 @@ globalThis.WafflePolygonPour=(()=>{
     const c=clearance(r.net||"","poly",r),b=r.bounds;
     if(!near([b[0]-c,b[1]-c,b[2]+c,b[3]+c]))return;
     const tag=r.polygon??"imported",reach=c+Math.max(SAFE,2e-4)+tol;
-    const cached=areaRegionContours.get(r),prepared=cached&&cached.data===dataKey(r)&&cached.count===r.count?cached:null;
+    const cached=areaRegionContours.get(r),prepared=cached&&cached.data===dataKey(r)&&cached.count===r.count&&cached.rings.every(ring=>ring.buffer?.byteLength!==0)?cached:null;
     const one=(k,rb,held,j,read,frame=null)=>{
       if(near([rb[0]-reach,rb[1]-reach,rb[2]+reach,rb[3]+reach]))visit(tag,k,c,rb,held,j,frame,read);
     };
@@ -8071,6 +8071,29 @@ globalThis.WafflePolygonPour=(()=>{
     const holes=isl.holes.map(h=>{const x=aloneRing(h);if(x!==h)same=false;return x;});
     return same?isl:{...outer,holes};
   }
+  // A solution that a live refill's solve worker sent comes as one buffer with every ring and edge tag in it, and
+  // is its pour's alone. arrived: the buffers that came so.
+  const arrived=new WeakSet();
+  function eachArray(islands,visit){for(const isl of islands||[]){visit(isl.ring);visit(isl.tags);for(const h of isl.holes){visit(h.ring);visit(h.tags);}}}
+  // Every ring and tag list of a solution that a session holds to be read again: its solutions, the inputs of
+  // stage 2 that are stage 1's islands (cls 0; the others are made here), and what the pour was finished from.
+  // Not the rings stage 3 was asked with (refs): they are compared, never read.
+  function sessionArrays({stage1,stage2,stage3,kept,final,last},visit){
+    for(const islands of [stage1?.solved.islands,stage2?.solved.islands,kept?.islands,final,last.solved.islands])eachArray(islands,visit);
+    for(const {shape} of stage2?.inputs?.records||[])if(!shape.cls){visit(shape.ring);visit(shape.tags);}
+    for(const s of stage3||[])eachArray(s.solved?.islands,visit);
+  }
+  // The pour is finished, and `session` is what its next refill builds on, in place of `previous`: frees the
+  // buffers of the solutions it was sent now (`replies`) or held till now that nothing kept lies in. Left to the
+  // collector they are much of what the refill worker holds between two full collections. Stored copper has bytes
+  // of its own; what is remembered of a region's rings (areaRegionContours) is not read once one is gone.
+  function releaseSolutions(replies,session,previous){
+    const held=new Set(),free=new Set(),drop=a=>{if(a&&arrived.has(a.buffer)&&!held.has(a.buffer))free.add(a.buffer);};
+    sessionArrays(session,a=>{if(a)held.add(a.buffer);});
+    for(const reply of replies)eachArray(reply.islands,drop);
+    if(previous)sessionArrays(previous,drop);
+    for(const buffer of free)Waffle.freeBuffer(buffer);
+  }
   // One pour: stage 1 (reused by the input key or the task hash, else solved), then once the pours
   // it depends on are done, stage 2 (reused when stage 1 and the earlier copper it clears are the
   // same, else solved), canonical, encoded. Returns {regions, stats}.
@@ -8157,6 +8180,7 @@ globalThis.WafflePolygonPour=(()=>{
     const stand=function*(last,job){area.sessions.set(p.id,previousArea);return slices?yield* pauses(standSteps(last,job)):drain(standSteps(last,job));};
     const P=rc?settings(p):null,key=rc?reuseKey(rc,P):null;
     if(rc)REUSE.stats.pours++;
+    const replies=[];
     let job,solved1,area1,area2,hash1=null,contrib=null,seq=null,how=null,solvedHere=false;
     const e=rc?reuseInput(rc,p,P,key):null;
     if(e&&e.hash1==="none"){REUSE.stats.inputHits++;reuseUsed(rc,e);return {regions:e.regions,stats:reusedStats(e,"input")};}
@@ -8194,7 +8218,7 @@ globalThis.WafflePolygonPour=(()=>{
         const held1=job.stands&&previousArea?.stage1?.solved?.islands?previousArea.stage1:null;
         area1=held1?{...held1,stats:{...held1.stats,mode:"unchanged",reason:"",bounds:null,mm2:0,shapes:0,primitives:0,milliseconds:0}}:
           yield* areaSolveSteps({job,task:job.task,prior:previousArea?.stage1,area,hash:hash1,stage:1,j,id:p.id});
-        solved1=area1.solved;
+        solved1=area1.solved;replies.push(solved1);
       }else if(!solved1){solved1=yield {task:job.task,hash:hash1,stage:1,j,job,id:p.id};solvedHere=true;}
       // The solve and any retries are done. Later stages use the solved rings and metadata,
       // so release the original task before waiting for prerequisites.
@@ -8228,7 +8252,7 @@ globalThis.WafflePolygonPour=(()=>{
         // comes back as that island (sameIslands), so its tests are kept (areaKeep) and what follows its
         // rings by identity (stage 3's kept solutions, canonical forms) finds them again. A new one is
         // a copy that owns its buffer, so nothing kept holds the whole solution.
-        let raw=area2.solved;
+        let raw=area2.solved;replies.push(raw);
         if(area2.stats.mode==="full"&&previousArea?.kept?.islands){const islands=sameIslands(raw.islands,previousArea.kept.islands);if(islands!==raw.islands)raw={...raw,islands};}
         const r=areaKeep(raw,s2.task,previousArea?.kept||null);
         if(r){solved=r.solved;kept.cache=r.cache;}
@@ -8238,7 +8262,7 @@ globalThis.WafflePolygonPour=(()=>{
             tSolve:(area2.solved.stats.tSolve||0)+solved.stats.tSolve};
         }
       }else{
-        solved=yield {task:s2.task,hash:rc?hash1+"/"+ek:null,stage:2,j,id:p.id};solvedHere=true;
+        solved=yield {task:s2.task,hash:rc?hash1+"/"+ek:null,stage:2,j,id:p.id};solvedHere=true;replies.push(solved);
       }
     }
     // Stage 3 (spokeStage). An incremental (area) repour keeps each of its solutions while that task's
@@ -8276,6 +8300,7 @@ globalThis.WafflePolygonPour=(()=>{
       const session={stage1:held(area1),stage2:held(area2),stage3,prepared:job.areaPrepared,offsets,kept:kept.cache,cost:job.nShapes||0,final,last};
       session.bytes=sessionBytes(session,session.cost);
       area.sessions.set(p.id,session);
+      releaseSolutions(replies,session,previousArea);
     }
     if(rc){
       if(solvedHere)REUSE.stats.solved++;
@@ -8770,7 +8795,7 @@ globalThis.WafflePolygonPour=(()=>{
         // and the pour keeps its previous copper. Without workers mainSolve keeps the budget itself.
         let timedOut=false;
         const timer=pool&&budget>0?setTimeout(()=>{timedOut=true;entry.answer.cancel?.(true);},budget):0;
-        entry.answer.then(v=>{clearTimeout(timer);release(entry);flying--;if(!error&&active()){send[q.j]=v;state[q.j]=0;pump();}wake?.();},e=>{
+        entry.answer.then(v=>{clearTimeout(timer);release(entry);flying--;if(!error&&active()){if(slotted)eachArray(v?.islands,a=>{if(a?.buffer)arrived.add(a.buffer);});send[q.j]=v;state[q.j]=0;pump();}wake?.();},e=>{
           clearTimeout(timer);release(entry);flying--;
           if(!error&&active()){
             // A pour's own failure (error, crash, hang, budget) fails that pour only; a cancel from elsewhere stops the run.
