@@ -60,5 +60,19 @@ require("../support/async-suite.cjs")(async()=>{
   send({type:"commit",generation:4});
   await settle();
   assert.equal(posted[0]?.type,"sync-error");
+  // So does the removal of an object it does not hold: the two sides disagree about the design. (In a new worker: one
+  // whose stream failed takes no other, and the client replaces it.)
+  posted.length=0;
+  delete require.cache[require.resolve("../../app/shell/loader-workers/design-worker.js")];
+  require("../../app/shell/loader-workers/design-worker.js");
+  send({type:"begin",generation:5,revision:5,reset:true,ids:["b"],fields:{name:"Mirror"},library:true,assembly:1});
+  send({type:"document",index:0,pours:1,fields:{id:"b",kind:"pcb"}});
+  send({type:"commit",generation:5});
+  send({type:"begin",generation:6,revision:6,ids:["b"],assembly:1});
+  send({type:"updates",index:0,rows:[["i9",null]]});
+  send({type:"commit",generation:6});
+  await settle();
+  assert.deepEqual(posted.map(m=>m.type),["sync-error"]);
+  assert.match(posted[0].error,/no source row/);
   console.log("PASS design worker mirror keeps a board's objects and held regions when only its fields change");
 });

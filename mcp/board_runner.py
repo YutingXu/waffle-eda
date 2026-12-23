@@ -298,7 +298,7 @@ MODULES = ModuleTable({
     "import-formats": (None, ("sexpr", "import-kicad", "library-import-kicad", "import-eagle", "import-easyeda", "import-link", "board-shape-sources", "stackup", "hierarchy", "altium-io", "format-2-model"), False),
     "netlist": _app("packages/eco-netlist/netlist", "model", "hierarchy", optional=True),
     "dxf": _app("packages/mcad-dxf/dxf", "model", "board-shape", optional=True),
-    "mcad": _app("packages/mcad-dxf/mcad", "model", "board-shape", "pcb-edit", "step-export", "stackup", optional=True),
+    "mcad": _app("packages/mcad-dxf/mcad", "model", "board-shape", "board-edit", "step-export", "stackup", optional=True),
     "mcad-xml": _app("shared/parsers/mcad-xml", optional=True),
     "mcad-idx": _app("packages/mcad-dxf/mcad-idx", "mcad-xml", "mcad", optional=True),
     "mcad-idf": _app("packages/mcad-dxf/mcad-idf", "mcad", "mcad-idx", optional=True),

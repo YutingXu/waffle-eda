@@ -280,6 +280,15 @@ let saved;
   const pv = MC.preview(p, d);
   assert.deepEqual(pv.errors, []);
   assert.equal(pv.doc.items.find(i => i.id === "pR1").x, 12.5); assert.equal(d.items.find(i => i.id === "pR1").x, 10);
+  // Accept All places the components in one call, as the preview does, and ends as accepting each one does.
+  const all = A.clone(p), place = WaffleBoardEdit.place, calls = [];
+  globalThis.WaffleBoardEdit = {...WaffleBoardEdit, place: (doc, project, moves) => { calls.push(moves.length); return place(doc, project, moves); }};
+  try {
+    const refused = [], {accepted} = MC.acceptAll(all, all.documents[0], [...proposals.map(x => x.id), "none"], (e, id) => refused.push(id));
+    assert.deepEqual([accepted, refused], [proposals.map(x => x.id), ["none"]]);
+    MC.preview(p, d);
+  } finally { globalThis.WaffleBoardEdit = {...WaffleBoardEdit, place}; }
+  assert.deepEqual(calls, [2, 2]);
   // Accept each one (in the editor, each is one undo step).
   for (const x of proposals) MC.accept(p, d, x.id);
   const R1 = d.items.find(i => i.id === "pR1"), U1 = d.items.find(i => i.id === "pU1");
@@ -292,6 +301,9 @@ let saved;
   const rib = d.items.find(i => i.mcadKind === "component" && i.id !== "k1");
   assert.deepEqual(rib.mcadZ, [0, 3]); assert.equal(rib.layer, "Keepout");
   assert.deepEqual(d.mcad.ids[hole.id], {s: "SOLIDWORKS", n: "HOLE-77"}, "identity: MCAD's id maps to the new Waffle hole");
+  const shape = b => JSON.stringify([b.items.map(({id, def, ...i}) => i), b.outline, b.boardShape]), other = all.documents[0], left = MC.changesSince(other, MC.snapshot(all, other));
+  assert.equal(shape(other), shape(d));
+  assert.deepEqual([left.added.length, left.changed.length, left.removed.length], [0, 0, 0], "accepted together: MCAD's state too");
   // The board now matches MCAD: reading the edited file again proposes nothing.
   assert.deepEqual(MC.compare(p, d, I.read(edited)).map(x => x.label), []);
   // And the changes since the baseline are not echoed back: everything accepted is MCAD's state already.

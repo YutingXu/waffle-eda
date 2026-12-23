@@ -472,7 +472,7 @@ globalThis.WaffleSupportPlace = (() => {
   function carried(M, part, side, to) {
     const local = part.keeps ??= Draw().footprintKeepouts({...part.item, x: 0, y: 0, angle: 0}, M.defs, M.board);
     if (!local.length) return local;
-    const flip = side !== part.side, inner = flip ? globalThis.WaffleBoardEdit?.innerCount(M.board, M.defs) ?? 0 : 0;
+    const flip = side !== part.side, inner = flip ? WaffleBoardEdit.innerCount(M.board, M.defs) : 0;
     return local.map(({k, box: b, layers}) => ({k, box: worldBox(flip ? [-b[2], b[1], -b[0], b[3]] : b, to.x, to.y, to.angle),
       layers: flip && layers !== "all" ? layers.map(l => A().pcbMirror.layer(l, inner)) : layers}));
   }
@@ -500,27 +500,12 @@ globalThis.WaffleSupportPlace = (() => {
 
   // ------------------------------------------------------------------ apply
   function apply(project, board, proposal, o = {}) {
-    const only = o.ids ? new Set(o.ids) : null, byId = new Map(board.items.map(i => [i.id, i])), B = globalThis.WaffleBoardEdit;
-    let n = 0, vias = 0, flipped = 0;
-    const touched = [], library = [];
-    for (const m of proposal.moves) {
-      if (only && !only.has(m.id)) continue;
-      const it = byId.get(m.id);
-      if (!it || it.kind !== "part" || it.locked) continue;
-      const side = it.layer === "Bottom" ? "Bottom" : "Top";
-      if (m.to.layer !== side) {
-        if (!B) continue;
-        const defs = new Map(project.library.map(d => [d.id, d])), plan = B.placePlan(board, defs, [{id: it.id, to: {...m.to, side: m.to.layer}}]);
-        B.applyTransform(board, project, plan, defs);
-        library.push(...plan.library);
-        flipped++;
-      } else { it.x = m.to.x; it.y = m.to.y; it.angle = m.to.angle; }
-      n++; touched.push(it);
-      if (o.vias && m.via) { const via = {id: A().id(), kind: "via", x: m.via.at[0], y: m.via.at[1], diameter: m.via.diameter, drill: m.via.drill, layer: "Multi", net: m.via.net}; board.items.push(via); touched.push(via); vias++; }
-    }
-    // touched: the parts moved and the vias added; flipped: how many changed side; library: the mirrored
-    // definitions those flips made or regenerated.
-    return {moved: n, vias, touched, flipped, library};
+    const only = o.ids ? new Set(o.ids) : null, byId = new Map(board.items.map(i => [i.id, i]));
+    const free = proposal.moves.filter(m => (!only || only.has(m.id)) && byId.get(m.id)?.kind === "part" && !A().locks.is(byId.get(m.id)));
+    const touched = WaffleBoardEdit.place(board, project, free.map(m => ({id: m.id, to: {...m.to, side: m.to.layer}})));
+    const vias = !o.vias ? [] : free.filter(m => m.via).map(({via}) => ({id: A().id(), kind: "via", x: via.at[0], y: via.at[1], diameter: via.diameter, drill: via.drill, layer: "Multi", net: via.net}));
+    board.items.push(...vias); touched.items.push(...vias);
+    return {moved: free.length, vias: vias.length, touched};
   }
   // Store a manual association (or "none", or null to go back to automatic).
   // What a stored association or preference changes, for the undo journal: the board's sync record.
@@ -557,7 +542,7 @@ globalThis.WaffleSupportPlace = (() => {
     const prop = propose(p, board, {set: a.set || "support", kinds: a.kinds, ids, scope: a.scope, side: a.side, termination: a.termination, connectors: a.connectors,
       maxDistance: a.max_distance_mm, gap: a.gap_mm});
     let applied = {moved: 0, vias: 0};
-    if (!planOnly && prop.moves.length) { applied = apply(p, board, prop, {vias: !!a.vias}); if (applied.moved) h.touched(); }
+    if (!planOnly && prop.moves.length) { applied = apply(p, board, prop, {vias: !!a.vias}); if (applied.moved) h.settled(p, board); }
     return {document_id: board.id, mode: planOnly ? "plan" : a.mode || "proposal", moved: applied.moved, vias: applied.vias, ...summary(prop)};
   }
 

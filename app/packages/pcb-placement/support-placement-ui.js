@@ -115,7 +115,7 @@ globalThis.WaffleSupportPlaceUI = (() => {
     const ok = K.button("Place", {variant: "primary", run: () => {
       const s = session; if (!s) return;
       let r = null;
-      try { if (s.cmd.edit(() => { r = apply(s.cmd.project, s.board, s.proposal, {ids: [...s.on], vias: s.vias}); }, undefined, () => [{doc: s.board, items: r?.touched || [], library: r?.library || []}]) === false) return; }
+      try { if (s.cmd.edit(() => { r = apply(s.cmd.project, s.board, s.proposal, {ids: [...s.on], vias: s.vias}); }, undefined, () => [r.touched]) === false) return; }
       catch (e) { H.info(e.message); return; }
       closeCard();
       H.info(r.moved + " part" + (r.moved === 1 ? "" : "s") + " placed next to their pins" + (r.vias ? ", " + r.vias + " ground via" + (r.vias === 1 ? "" : "s") + " added" : "") + ". Undo reverts all of them.");

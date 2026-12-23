@@ -5,6 +5,7 @@ require("../../app/kernel/model/model.js");
 require("../../app/kernel/model/spatial.js");
 require("../../app/packages/pcb-editing/pcb-appearance.js");
 require("../../app/packages/pcb-editing/pcb-draw.js"); // keep-outs, as the DRC reads them
+require("../../app/kernel/model/board-edit.js");
 require("../../app/packages/pcb-placement/arrange.js");
 const R = WaffleArrange;
 const box = (w, h, pads) => ({pads: pads.map(([x, y], n) => ({number: String(n + 1), x, y, w: .6, h: .6, shape: "rect"})), shapes: [],
@@ -175,7 +176,7 @@ function checkInside(d, ids, region, margin) {
 const {appFile} = require("../support/app-source-paths.cjs");
 const fs = require("fs"), read = f => fs.readFileSync(appFile(f), "utf8");
 // arrange.js reads keep-outs through WafflePCBDraw; WaffleGeometry and WaffleSpatial are loaded eagerly by index.html.
-assert.ok(/WaffleArrange: \{scripts: \["packages\/pcb-placement\/arrange\.js"\], deps: \["WafflePCBDraw"\]\}/.test(read("lazy.js")));
+assert.ok(/WaffleArrange: \{scripts: \["packages\/pcb-placement\/arrange\.js"\], deps: \["WafflePCBDraw", "WaffleBoardEdit"\]\}/.test(read("lazy.js")));
 assert.ok(/on\(\["WaffleArrange"\], "arrange-board", "arrange-rect"\)/.test(read("lazy.js")));
 assert.ok(read("index.html").includes('data-action="arrange-board"') && read("index.html").includes('data-action="arrange-rect"'));
 assert.match(read("editor.js"), /case "arrange-board":case "arrange-rect":\s*boardCommand\(a,"WaffleArrange",\(arrange,ctx\)=>arrange\.command\(a,ctx\)/);
@@ -199,9 +200,7 @@ else console.log("eco-view.js arrange option not integrated yet");
   const box = R.worldBox(part, Waffle.placedFootprint(defsB, part)), pad = padAt();
   assert.ok(pad[0] >= box[0] - 1e-6 && pad[0] <= box[2] + 1e-6 && pad[1] >= box[1] - 1e-6 && pad[1] <= box[3] + 1e-6, "box contains the bottom pad: " + box + " vs " + pad);
   const region = [0, 0, 30, 20];
-  const plan = R.plan(doc, defsB, {ids: [part.id], region, gap: 0.5, margin: 0});
-  assert.equal(plan.failed.length, 0);
-  R.apply(doc, defsB, plan.moves);
+  assert.equal(R.arrange(doc, defsB, {ids: [part.id], region, gap: 0.5, margin: 0}).failed.length, 0);
   for (const [x,y] of [[-.5,-.5],[.5,-.5],[.5,.5],[-.5,.5]]) {
     const at=Waffle.world([fp.pads[0].x+x,fp.pads[0].y+y],part);
     assert.ok(at[0]>=region[0]-1e-6 && at[0]<=region[2]+1e-6 && at[1]>=region[1]-1e-6 && at[1]<=region[3]+1e-6,

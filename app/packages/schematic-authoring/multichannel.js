@@ -34,7 +34,7 @@
 // channels. Everything here is DOM-free and runs headless; the dialogs are multichannel-ui.js (WaffleMultichannelUI).
 if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 globalThis.WaffleMultichannel = (() => {
-  const A = () => globalThis.Waffle, H = () => globalThis.WaffleHierarchy, R = () => globalThis.WaffleRooms, B = () => globalThis.WaffleBoardEdit;
+  const A = () => globalThis.Waffle, H = () => globalThis.WaffleHierarchy, R = () => globalThis.WaffleRooms, B = () => globalThis.WaffleBoardEdit, ST = () => globalThis.WaffleStackup;
   const NAMING = {suffix:"Designator then channel (R1_CH1)", index:"Channel index then number (R101, R201)", custom:"Custom template"};
   const natural = new Intl.Collator("en", {numeric:true}).compare;
   const isPart = i => i.kind === "part";
@@ -636,12 +636,9 @@ globalThis.WaffleMultichannel = (() => {
     const copper = opt.routing ? R().roomCopper(board, {defs, project}) : null, refOwn = copper?.get(ref) || {owned:[], foreign:[], leaving:[], crossing:[]}, refCopper = refOwn.owned;
     const plan = {board:board.id, reference:ref.id, referenceName:ref.name, options:opt, moves:[], remove:[], add:[], shapes:[], rooms:[],
       foreign:refOwn.foreign.map(where), leaves:[...refOwn.leaving, ...refOwn.crossing].map(where)};
-    // A mirrored copy needs the flip (board-edit.js) and a stack whose layers it can mirror (stackup.js).
+    // A mirrored copy needs a stack whose layers it can mirror.
     let mirrorWhy;
-    // Without the stack module the stack cannot be read, and a mirrored copy does not guess it.
-    const mirrorProblem = () => mirrorWhy ??= !B() ? "the board editing module (board-edit.js) is not loaded"
-      : !globalThis.WaffleStackup?.mirrorProblem ? "the layer stack module (stackup.js) is not loaded, so the layer stack cannot be read"
-      : globalThis.WaffleStackup.mirrorProblem(board, defs, {
+    const mirrorProblem = () => mirrorWhy ??= ST().mirrorProblem(board, defs, {
         layers:[...new Set(refCopper.map(i => i.layer).filter(Boolean))],
         spans:refCopper.filter(i => i.kind === "via" && (i.fromLayer || i.toLayer)).map(i => [i.fromLayer || "Top", i.toLayer || "Bottom"]),
         backdrills:refCopper.filter(i => i.kind === "via" && i.backdrill)}) || "";
@@ -663,23 +660,22 @@ globalThis.WaffleMultichannel = (() => {
         const tp = tByKey.get(keyOf(rp));
         if (!tp) {rep.unmatched.push(rp.ref); continue;}
         mates.push([rp, tp]);
-        if (opt.skipLocked && tp.locked === true) {rep.locked.push(tp.ref); continue;}
-        const [x, y] = at([rp.x, rp.y]), set = {x, y, angle:T ? T.angle(rp.angle) : rp.angle || 0}, unset = [], same = baseDef(rp.def) === baseDef(tp.def);
-        // A part changes side only through the flip (board-edit.js placePlan), which keeps its definition, text and label
-        // rows on that side: pre flips it to the reference's side before set takes the reference's state there (set's
-        // layer then only normalises how that side is written); side flips it afterwards, for a mirrored copy. A part
-        // with another footprint keeps its own text positions and only changes side when a mirrored copy needs it to.
-        const move = {id:tp.id, set, unset};
+        if (opt.skipLocked && A().locks.is(tp)) {rep.locked.push(tp.ref); continue;}
+        const [x, y] = at([rp.x, rp.y]), to = {x, y, angle:T ? T.angle(rp.angle) : rp.angle || 0}, set = {}, unset = [], same = baseDef(rp.def) === baseDef(tp.def);
+        // A flip (board-edit.js place) keeps a part's definition, text and label rows on its side: to.side puts it on
+        // the reference's side before set takes the reference's state there (set's layer then only normalises how that
+        // side is written); side flips it afterwards, for a mirrored copy. A part with another footprint keeps its own
+        // text positions and only changes side when a mirrored copy needs it to.
+        const move = {id:tp.id, to, set, unset};
         if (same) {
           set.def = rp.def; if (rp.layer != null) set.layer = rp.layer; else unset.push("layer");
-          if (sideOf(tp) !== sideOf(rp)) move.pre = sideOf(rp);
+          to.side = sideOf(rp);
           if (turn.mirror) move.side = otherSide(sideOf(rp));
         } else {
           rep.footprints.push(tp.ref);
           if (turn.mirror && sideOf(tp) === sideOf(rp)) move.side = otherSide(sideOf(rp));
         }
         if (same || !turn.mirror) for (const k of COPY_FIELDS) if (rp[k] !== undefined) set[k] = A().clone(rp[k]); else if (tp[k] !== undefined) unset.push(k);
-        if ((move.pre || move.side) && !B()) throw Error("Copy Room Formats needs the board editing module (board-edit.js) to move " + tp.ref + " to the other side.");
         plan.moves.push(move); rep.placed++;
       }
       const matched = new Set(mates.map(m => m[1].id));
@@ -706,7 +702,7 @@ globalThis.WaffleMultichannel = (() => {
       const own = copper.get(t);
       rep.foreign = own.foreign.map(where); rep.leaving = own.leaving.map(where); rep.crossing = own.crossing.map(where);
       if (opt.replaceRouting) for (const i of own.owned) {
-        if (opt.skipLocked && i.locked === true) continue;
+        if (opt.skipLocked && A().locks.is(i)) continue;
         plan.remove.push(i.id); rep.removed++;
       }
       for (const i of refCopper) {
@@ -764,15 +760,12 @@ globalThis.WaffleMultichannel = (() => {
   function applyReplicate(project, plan, defs = new Map(project.library.map(d => [d.id, d])), touched) {
     if (!plan.options.skipLocked) A().locks.automatic("asked");
     const board = project.documents.find(d => d.id === plan.board), byId = new Map(board.items.map(i => [i.id, i]));
-    // Every side change is a flip (replicatePlan): it makes or refreshes mirrored definitions in this edit and mirrors
-    // the part's text and label rows. pre runs where the part stands; side runs at its new place.
-    const library = [];
-    const flip = steps => { if (!steps.length) return; const p = B().placePlan(board, defs, steps); B().applyTransform(board, project, p, defs); library.push(...p.library); };
-    const moves = plan.moves.map(m => [m, byId.get(m.id)]).filter(([, i]) => i);
-    flip(moves.filter(([m]) => m.pre).map(([m, i]) => ({id:i.id, to:{side:m.pre, angle:(-(i.angle || 0) % 360 + 360) % 360, x:i.x, y:i.y}})));
-    const items = moves.map(([, i]) => i);
-    for (const [m, i] of moves) {Object.assign(i, A().clone(m.set)); for (const k of m.unset) delete i[k];}
-    flip(moves.filter(([m]) => m.side).map(([m, i]) => ({id:i.id, to:{side:m.side, angle:m.set.angle, x:m.set.x, y:m.set.y}})));
+    // A side change is a flip: it makes or refreshes mirrored definitions in this edit and mirrors the part's text and
+    // label rows.
+    const moves = plan.moves.filter(m => byId.has(m.id)), placed = B().place(board, project, moves, defs), items = placed.items;
+    for (const m of moves) {const i = byId.get(m.id); Object.assign(i, A().clone(m.set)); for (const k of m.unset) delete i[k];}
+    const flipped = B().place(board, project, moves.filter(m => m.side).map(m => ({id:m.id, to:{...m.to, side:m.side}})), defs);
+    items.push(...flipped.items);
     const gone = new Set(plan.remove);
     if (gone.size) {
       for (let k = board.items.length - 1; k >= 0; k--) if (gone.has(board.items[k].id)) {items.push(board.items[k]); board.items.splice(k, 1);}
@@ -784,7 +777,7 @@ globalThis.WaffleMultichannel = (() => {
     for (const s of plan.shapes) {const r = rooms.get(s.id); if (r) r.points = s.points.map(p => [...p]);}
     const polys = plan.add.filter(i => i.kind === "polygon").map(i => i.id);
     if (polys.length) R().repour(board, defs, polys);
-    touched?.push({doc:board, items, fields:true}, {library});
+    touched?.push({doc:board, items, fields:true}, {library:[...placed.library, ...flipped.library]});
     return plan.moves.length + plan.add.length + plan.remove.length;
   }
   function replicateSummary(plan) {

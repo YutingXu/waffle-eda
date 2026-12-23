@@ -111,33 +111,25 @@ globalThis.WaffleDRCMarkers = (() => {
   const shown = (s, hidden) => !hidden || !hidden.size || s.layer === "Multi" || !hidden.has(s.layer);
   const reaches = (box, view) => !view || box && box[0] <= view[2] && box[1] <= view[3] && box[2] >= view[0] && box[3] >= view[1];
   // {v, shapes, live} for each violation to draw; live is false for filtered-out objects.
-  // `rev` (the editor's revision) keeps each violation's shapes and box between frames; `view` (a world
-  // box) leaves out the rows that cannot reach it.
-  function visibleList(doc, defs, list, {hidden = null, selectable = null, rev = null, view = null, preview = null, pushed = null, publication = null, focused = null} = {}, eligibility = null) {
-    return rowViews(rowsOf(doc, defs, list, rev, preview, publication, pushed), {hidden, selectable, view, publication, focused}, eligibility);
-  }
-  // views: a pane's resolved rows (eligibilityFor), by row object.
-  function rowViews(entry, {hidden, selectable, view, publication, focused = null}, views, members = null) {
-    const out = [];
-    if (!entry) return out;
-    for (let i = 0; i < entry.rows.length; i++) {
-      const r = entry.rows[i];
-      if (!r || listedOut(r.v, focused) || !(members ? members(r, i) : reaches(r.box, view))) continue;
-      let row = views?.get(r);
-      if (row === undefined) {
-        row = rowView(r, hidden, selectable, !!publication);
-        views?.set(r, row);
-      }
-      if (row) out.push(row);
+  // `rev` (the editor's revision) keeps the findings' table between frames; `view` (a world box) leaves out
+  // the rows that cannot reach it. owner: the pane's answers (eligibilityFor).
+  function visibleList(doc, defs, list, o = {}, owner = null, kind = "active", pass = {}) {
+    const t = tableOf(doc, defs, list, o, pass), out = [];
+    if (!t) return out;
+    const states = statesOf(owner, kind, t), {view = null, focused = null} = o;
+    for (let k = 0; k < t.found.length; k++) {
+      if (!t.drawn[k] || listedOut(t.found[k], focused) || !boxReaches(t, k, view)) continue;
+      const state = stateAt(t, k, states, o);
+      if (state !== HIDDEN) out.push(viewAt(t, k, state, o.hidden, pass));
     }
     return out;
   }
-  function rowView(r, hidden, selectable, published = false) {
-    const sh = r.all, vis = published && !hidden?.size ? sh : sh.filter(s => shown(s, hidden));
-    if (sh.length && !vis.length) return null;
-    const live = !selectable || !sh.length || sh.some(s => { try { return selectable(s.item) !== false; } catch { return true; } });
-    const v = r.v, sev = severity(v), score = (live ? 8 : 0) + (v.waived ? 0 : 4) + RANK[sev];
-    return {v, shapes: vis, live, row: r, sev, score, cross: glyph(v) === "x"};
+  const scoreFor = (v, state) => (state === LIVE ? 8 : 0) + (v.waived ? 0 : 4) + RANK[severity(v)];
+  // A finding drawn with its objects: its row and what the pane shows of it.
+  function viewAt(t, k, state, hidden, pass) {
+    const row = rowAt(t, k, pass), v = row.v;
+    return {v, shapes: hidden?.size ? row.all.filter(s => shown(s, hidden)) : row.all, live: state === LIVE, row,
+      sev: severity(v), score: scoreFor(v, state), cross: glyph(v) === "x"};
   }
   // The journal proves which object geometry changed between two paints. A full rebuild also
   // replaces the per-list caches, including those belonging to inactive panes and waived rows.
@@ -157,7 +149,7 @@ globalThis.WaffleDRCMarkers = (() => {
       for (const id of ch.ids) if (prior.ids.get(id) !== ch.items.get(id)) { valid = false; break; }
       if (valid) { prior.seq = ch.seq; return prior; }
     }
-    const next = {items: doc.items, length: doc.items.length, ids: itemIndex(doc), lists: new WeakMap(), published: new WeakMap(), found: new WeakMap(), defs, store, outer, library, seq: ch?.seq};
+    const next = {items: doc.items, length: doc.items.length, ids: itemIndex(doc), lists: new WeakMap(), published: new WeakMap(), latest: {}, found: new WeakMap(), layers: [null, "Multi"], defs, store, outer, library, seq: ch?.seq};
     if (rev != null) boards.set(doc, next);
     return next;
   }
@@ -166,62 +158,142 @@ globalThis.WaffleDRCMarkers = (() => {
     return {v, all, box: boundsOf(all, v), id: v.id, other: v.otherId, x: v.at?.[0], y: v.at?.[1], ox: v.otherAt?.[0], oy: v.otherAt?.[1],
       type: v.type, warning: v.warning, waived: v.waived, value: v.delay?.actual ?? v.actual};
   }
-  // A new publication is a new list, but the check keeps the finding objects it did not replace
-  // (drc-view.js adopt()). Their rows carry over from an earlier publication (g.found: finding ->
-  // {row, seq}, the journal place its row was last known right at), unless the journal moved one of
-  // their objects since. Kept with the findings, so a publication makes only the rows it changed.
-  function carrier(g, doc) {
-    const since = new Map();
-    const moved = seq => { let ids = since.get(seq); if (ids === undefined) since.set(seq, ids = g.store?.recordedChanges(doc, seq)?.ids ?? null); return ids; };
-    return v => {
-      const e = g.found.get(v);
-      if (!e) return null;
-      if (e.seq !== g.seq) {
-        const ids = moved(e.seq);
-        if (!ids || ids.has(e.row.id) || ids.has(e.row.other)) return null;
-        e.seq = g.seq;
-      }
-      return e.row;
-    };
+  // The row of a finding, made when it is drawn with its objects and kept with the finding (g.found: finding ->
+  // {row, seq}, the journal place the row was last known right at) unless the journal moved one of its objects
+  // since. A new publication is a new list, but the check keeps the finding objects it did not replace
+  // (drc-view.js adopt()), and so their rows.
+  function rowAt(t, k, pass) {
+    const v = t.found[k], {g, doc} = t;
+    // (the row of an object a drag moves stands for this pass alone)
+    const passing = t.previewIds && (t.previewIds.has(v.id) || t.previewIds.has(v.otherId)), held = passing ? t.passing.get(v) : g.found.get(v);
+    if (held && (passing || unmoved(g, doc, held, pass)) && current(held.row, v)) return held.row;
+    const row = makeRow(doc, t.defs, t.ids, v, pass.pins ??= new Map());
+    (passing ? t.passing : g.found).set(v, {row, seq: g.seq});
+    layerStats.rows++;
+    return row;
+  }
+  function unmoved(g, doc, held, pass) {
+    if (held.seq === g.seq) return true;
+    const since = pass.since ??= new Map();
+    let ids = since.get(held.seq);
+    if (ids === undefined) since.set(held.seq, ids = g.store?.recordedChanges(doc, held.seq)?.ids ?? null);
+    if (!ids || ids.has(held.row.id) || ids.has(held.row.other)) return false;
+    held.seq = g.seq;
+    return true;
   }
   // Whether a row still says what its finding does: DRC results can be reordered, replaced, or have
-  // their points edited in place independently of the board. (Read for every finding of a board in
-  // every pass: a point is compared with the row's only where both are there, so no number is boxed.)
+  // their points edited in place independently of the board.
   const samePoint = (p, x, y) => p ? x === p[0] && y === p[1] : x === undefined && y === undefined;
   const current = (r, v) => r.v === v && r.id === v.id && r.other === v.otherId && samePoint(v.at, r.x, r.y) && samePoint(v.otherAt, r.ox, r.oy) &&
     r.type === v.type && r.warning === v.warning && r.waived === v.waived && r.value === (v.delay?.actual ?? v.actual);
+  // A board can hold a finding for every object, and a frame draws few of them with their objects: what a
+  // list's findings share is kept in columns, a place per finding, and rows are made of those drawn (rowAt).
+  //   found   the findings          drawn   0: a ratsnest line, not a marker
+  //   box     the world box (NaN: none)     layer   the layers of its first and second object (0: none)
+  //   print   where its points were         stamp   the pass that made the place (a pane's answers follow it)
+  // places names the set of places; was and from, the set it was carried from and each finding's place there.
+  // A list of the same findings in the same order (another publication, a drag preview) goes on in the columns it
+  // finds: they say what the last table to write them does (columns.table), and an earlier one is not read again.
+  const HIDDEN = 1, DIM = 2, LIVE = 3, NEAR = 64;
+  let stamps = 0, placeSets = 0;
+  const makeColumns = n => ({drawn: new Uint8Array(n), box: new Float64Array(4 * n), layer: new Uint16Array(2 * n), print: new Float64Array(n), stamp: new Uint32Array(n)});
+  const boxReaches = ({box}, k, view) => !view || box[k *= 4] <= view[2] && box[k + 1] <= view[3] && box[k + 2] >= view[0] && box[k + 3] >= view[1];
+  const boxAt = (t, k) => {
+    if (t.columns.table !== t) return box(t.doc, t.defs, t.found[k], t.ids);
+    const at = t.box.subarray(4 * k, 4 * k + 4);
+    return at[0] === at[0] ? [...at] : null;
+  };
+  // One number for the finding's points: any of them moved in place gives another.
+  const pointPrint = ({at, otherAt}) => (at ? at[0] + at[1] * Math.SQRT2 : 1e6) + (otherAt ? (otherAt[0] + otherAt[1] * Math.E) * Math.PI : 1e7);
+  // Each finding's place in the earlier list (-1: not there), or null when every one stands where it stood.
+  // A publication keeps most findings in their order, so each is looked for just after the one before it, and
+  // by an index of the earlier list only once many in a row are not found there.
+  function placesIn(earlier, list) {
+    const n = list.length;
+    let k = 0, next = 0, missed = 0, index = null;
+    if (earlier.length === n) { while (k < n && earlier[k] === list[k]) k++; if (k === n) return null; }
+    const out = new Int32Array(n).fill(-1);
+    for (k = 0; k < n; k++) {
+      let j = -1;
+      if (index) j = index.get(list[k]) ?? -1;
+      else {
+        for (let w = next, end = Math.min(next + NEAR, earlier.length); w < end; w++) if (earlier[w] === list[k]) { j = w; break; }
+        if (j >= 0) missed = 0;
+        else if (++missed > NEAR) { index = new Map(); earlier.forEach((v, i) => index.set(v, i)); k -= missed; continue; }
+      }
+      if (j >= 0) { out[k] = j; next = j + 1; }
+    }
+    return out;
+  }
   // Only live DRC publications carry a snapshot identity. Ad-hoc lists may change entries in place.
-  function rowsOf(doc, defs, list, rev, preview, publication = null, pushed = null) {
+  function tableOf(doc, defs, list, {rev = null, preview = null, publication = null, pushed = null}, pass) {
     if (!list?.length) return null;
     // Some hosts expose a live drag without identifying the objects it moves: skip the committed board cache without wiping it.
     if (preview === true) { rev = null; preview = null; }
-    const g = geometry(doc, defs, rev), lists = publication ? g.published : g.lists, c = lists.get(list);
-    if (publication && c?.publication === publication && c.seq === g.seq && !preview && !c.preview && !pushed?.length) return c;
-    const advanced = c && c.seq !== g.seq, changed = advanced ? g.store?.recordedChanges(doc, c.seq) : null;
-    const rows = c && (!advanced || changed?.ids) ? c.rows : new Array(list.length);
+    const g = geometry(doc, defs, rev), lists = publication ? g.published : g.lists, held = lists.get(list)?.columns.table, kind = list[0]?.waived ? "waived" : "active";
+    if (publication && held?.publication === publication && held.seq === g.seq && !preview && !held.preview && !pushed?.length) return held;
+    // The places of this list, or those of the publication before it, unless the journal cannot say what moved since.
+    let c = held || publication && g.latest[kind] || null;
+    const changed = c && c.seq !== g.seq ? g.store?.recordedChanges(doc, c.seq) : null;
+    if (c && c.seq !== g.seq && !changed?.ids) c = null;
     const previewIds = preview instanceof Set || pushed?.length
       ? new Set([...(preview instanceof Set ? preview : []), ...(pushed || []).map(i => i?.id).filter(Boolean)]) : null;
     const dirty = previewIds || c?.previewIds ? new Set([...(changed?.ids || []), ...(c?.previewIds || []), ...(previewIds || [])]) : changed?.ids;
-    // (a pass without a revision has a board cache of its own, which no later pass reads)
-    const found = publication && rev != null ? g.found : null, carried = found && !c ? carrier(g, doc) : null;
     const pushedMap = pushed?.length ? new Map(pushed.filter(i => i?.id).map(i => [i.id, i])) : null;
     const ids = pushedMap?.size ? {get: id => pushedMap.get(id) ?? g.ids.get(id)} : g.ids;
+    const n = list.length, from = c && placesIn(c.found, list), stay = c && !from, stamp = ++stamps;
+    const columns = stay ? c.columns : makeColumns(n), {drawn, box, layer, print: prints, stamp: stamped} = columns;
+    const t = {doc, defs, g, ids, seq: g.seq, preview, previewIds, publication, passing: previewIds && new Map(), columns, drawn, box, layer, print: prints, stamp: stamped,
+      ...(stay ? {found: c.found, places: c.places, was: c.was, from: c.from} : {found: list.slice(), places: ++placeSets, was: c?.places, from})};
     // Each violation still selects its own nearest pad. The transformed footprint
     // is shared only inside this pass, including when a live drag bypasses Undo.
-    let partPins;
-    for (let k = 0; k < list.length; k++) {
-      const v = list[k];
-      if (!v || v.type === "unrouted") { rows[k] = null; continue; }
-      const r = carried ? carried(v) : rows[k];
-      if (r && current(r, v) && !dirty?.has(v.id) && !dirty?.has(v.otherId)) { if (carried) rows[k] = r; continue; }
-      const row = rows[k] = makeRow(doc, defs, ids, v, partPins ??= new Map());
-      // (the row of an object a drag moves stands for this pass alone)
-      if (found && !previewIds?.has(v.id) && !previewIds?.has(v.otherId)) found.set(v, {row, seq: g.seq});
+    for (let k = 0; k < n; k++) {
+      const v = list[k], j = stay ? k : from ? from[k] : -1, draws = v && v.type !== "unrouted" ? 1 : 0, print = draws && pointPrint(v);
+      if (j >= 0 && c.drawn[j] === draws && (!draws || c.print[j] === print && !dirty?.has(v.id) && !dirty?.has(v.otherId))) {
+        if (stay) continue;
+        t.drawn[k] = draws; t.print[k] = print; t.stamp[k] = c.stamp[j];
+        t.layer[2 * k] = c.layer[2 * j]; t.layer[2 * k + 1] = c.layer[2 * j + 1];
+        for (let m = 0; m < 4; m++) t.box[4 * k + m] = c.box[4 * j + m];
+        continue;
+      }
+      t.drawn[k] = draws; t.print[k] = print; t.stamp[k] = stamp;
+      if (draws) place(t, k, v, pass);
     }
-    rows.length = list.length;
-    const entry = {rows, seq: g.seq, preview, previewIds, publication};
-    lists.set(list, entry);
-    return entry;
+    lists.set(list, t); columns.table = t;
+    if (publication) g.latest[kind] = t;
+    return t;
+  }
+  function place(t, k, v, pass) {
+    const all = shapes(t.doc, t.defs, v, t.ids, pass.pins ??= new Map()), box = boundsOf(all, v), {layers} = t.g;
+    for (let m = 0; m < 4; m++) t.box[4 * k + m] = box ? box[m] : NaN;
+    t.layer[2 * k] = t.layer[2 * k + 1] = 0;
+    for (const s of all) {
+      let code = layers.indexOf(s.layer);
+      if (code < 0) code = layers.push(s.layer) - 1;
+      t.layer[2 * k + (s.item.id === v.id ? 0 : 1)] = code;
+    }
+  }
+  // A pane's answers for a table's findings (0: not asked yet), kept while the pane's filters are (owner,
+  // eligibilityFor): carried to the next publication's places, and asked again where a pass made a place anew.
+  function statesOf(owner, kind, t) {
+    if (!t) return null;
+    const old = owner?.states[kind], n = t.found.length, same = old?.places === t.places;
+    const bytes = same ? old.bytes : new Uint8Array(n);
+    if (same) { if (old.at !== stamps) for (let k = 0; k < n; k++) if (t.stamp[k] > old.at) bytes[k] = 0; }
+    else if (old && t.from && old.places === t.was)
+      for (let k = 0; k < n; k++) if (t.from[k] >= 0 && t.stamp[k] <= old.at) bytes[k] = old.bytes[t.from[k]];
+    if (owner) owner.states[kind] = {places: t.places, bytes, at: stamps};
+    return bytes;
+  }
+  // Whether the pane shows a finding: not when every object of it is on a hidden layer, and dimmed when the
+  // selection filter takes none of them.
+  function stateAt(t, k, states, {hidden = null, selectable = null}) {
+    if (states[k]) return states[k];
+    const a = t.layer[2 * k], b = t.layer[2 * k + 1], v = t.found[k], {layers} = t.g;
+    const drawn = code => code && (layers[code] === "Multi" || !hidden.has(layers[code]));
+    const picks = id => { try { return selectable(t.ids.get(id)) !== false; } catch { return true; } };
+    return states[k] = !a && !b ? LIVE : hidden?.size && !drawn(a) && !drawn(b) ? HIDDEN
+      : !selectable || a && picks(v.id) || b && picks(v.otherId) ? LIVE : DIM;
   }
   const itemGeoSig = i => i.id + ":" + (i.points ? JSON.stringify(i.points) : [i.x, i.y, i.angle, i.w, i.h].join(","));
   function context(host, doc, defs, frame) {
@@ -309,11 +381,10 @@ globalThis.WaffleDRCMarkers = (() => {
     return fmtVal(v.actual, unit, v.unit);
   }
   const LOD_ROWS = 250, PADDING = P.MAX * 4 + 12;
-  // Layer and selection eligibility, kept against the pane's filters. A row's view is resolved once for
-  // its row object: rowsOf replaces the row of a finding whose objects an edit touched, and a new
-  // publication carries the rows it kept, so an edit or a DRC reply resolves only the rows it changed.
-  // Newly exposed rows are resolved only when their world bounds reach the current viewport. The exact
-  // scale and viewport still decide every cell winner and draw order.
+  // Layer and selection eligibility, kept against the pane's filters: a byte per finding (statesOf). An edit
+  // or a DRC reply asks again only about the findings it changed. Newly exposed findings are resolved only
+  // when their world bounds reach the current viewport. The exact scale and viewport still decide every cell
+  // winner and draw order.
   // One state per pane, held under its board as well (pane -> board -> state): the stamp names the board,
   // so a closed board the pane last showed is not kept alive by the pane, which outlives it.
   const paneEligibility = new WeakMap();
@@ -331,7 +402,7 @@ globalThis.WaffleDRCMarkers = (() => {
       }
       return old;
     }
-    const state = {stamp, seq, views: new WeakMap(), allowed: new WeakMap(), index: null};
+    const state = {stamp, seq, states: {}, allowed: new WeakMap(), index: null};
     paneEligibility.set(canvas, new WeakMap([[doc, state]]));
     return state;
   }
@@ -362,10 +433,10 @@ globalThis.WaffleDRCMarkers = (() => {
       }
       const cell = P.pcbCell(frame);
       const z = P.size(frame.scale, "pcb");
-      if (cell) { const cp = coarsePlan(doc, defs, list, q, frame, z, cell, eligibility); return o.preview ? {...cp, preview: true} : cp; }
+      if (cell) { const cp = coarsePlan(doc, defs, list, q, frame, z, cell, eligibility || {states: {}}); return o.preview ? {...cp, preview: true} : cp; }
       if (eligibility) eligibility.index = null;
-      const rows = visibleList(doc, defs, list, q, eligibility?.views);
-      const waived = visibleList(doc, defs, o.waived, q, eligibility?.views);
+      const pass = {}, rows = visibleList(doc, defs, list, q, eligibility, "active", pass);
+      const waived = visibleList(doc, defs, o.waived, q, eligibility, "waived", pass);
       const overview = rows.length + waived.length > LOD_ROWS && !!frame.worldToScreen;
       const detail = overview ? null : detailMarks(rows, waived, o, z, frame.scale);
       return {rows, waived, overview, ...(o.preview ? {preview: true} : null), ...(overview ? overviewMarks(rows, waived, o, z, frame.scale) : {marks: detail})};
@@ -374,8 +445,8 @@ globalThis.WaffleDRCMarkers = (() => {
   function overlay(doc, defs, list, o = {}) {
     const paint = (ctx, a) => {
       const plan = markerPlan(doc, defs, list, o, a);
-      const {rows, waived} = plan;
-      if (!(plan.hasRows ?? (rows.length || waived.length))) return;
+      const {rows} = plan;
+      if (!(plan.hasRows ?? (rows.length || plan.waived.length))) return;
       const clip = a.area && a.worldViewport?.(a.area, PADDING);
       if (plan.overview) {
         // A damage strip uses the whole view's cell winners and outline style order.
@@ -391,7 +462,8 @@ globalThis.WaffleDRCMarkers = (() => {
     paint.panDamage = (frame, dx, dy) => {
       if (!P.pcbCell(frame) || (list?.length || 0) + (o.waived?.length || 0) < 2) return [];
       const radius = P.hit(P.size(frame.scale, "pcb").screen * 1.2) + 2;
-      return P.groupPanDamage(markerPlan(doc, defs, list, o, frame).clustered, frame, atOf, scoreOf, radius, dx, dy);
+      const {clustered, index} = markerPlan(doc, defs, list, o, frame);
+      return P.groupPanDamage(clustered, frame, index.at, index.score, radius, dx, dy);
     };
     return paint;
   }
@@ -405,18 +477,20 @@ globalThis.WaffleDRCMarkers = (() => {
   // layer is redrawn whole once frames have stopped for 250 ms. Gesture strips (`area`) draw directly; the exact
   // frame after the gesture uses the layer.
   let layers = new WeakMap();
-  const PREFIX = 13, PATCH_ROWS = 16, layerStats = {whole: 0, patched: 0, reused: 0}, held = new Set();
+  const PREFIX = 13, PATCH_ROWS = 16, layerStats = {whole: 0, patched: 0, reused: 0, rows: 0}, held = new Set();
   // Hidden markers keep no surfaces (they count against the browser's canvas memory).
   function releaseLayers() { for (const c of held) c.width = c.height = 1; held.clear(); layers = new WeakMap(); }
   const clock = () => globalThis.performance?.now?.() ?? Date.now();
   function retainedOverview(ctx, a, plan, o) {
     const target = ctx.canvas, m = typeof ctx.getTransform === "function" ? ctx.getTransform() : null;
     if (a.area || !m || !target?.width || !target.height || typeof OffscreenCanvas !== "function" || globalThis.WaffleCanvasGPU?.overlays?.()) return false;
-    const {rows, waived} = plan.rowLists?.() || plan;
-    const key = [target.width, target.height, m.a, m.b, m.c, m.d, m.e, m.f, a.scale, ctx.globalAlpha, o.focused, o.hover, waived.length];
-    const items = [...waived, ...rows];
+    // A cell plan draws its cells' glyphs and, with their objects, the findings that stand alone or are inspected.
+    const {rows, waived} = plan, first = plan.cell ? "cells" : waived.length;
+    const key = [target.width, target.height, m.a, m.b, m.c, m.d, m.e, m.f, a.scale, ctx.globalAlpha, o.focused, o.hover, first];
+    const items = plan.cell ? [...plan.outlines, ...plan.single.map(m => m.row), ...plan.inspect] : [...waived, ...rows];
     // A paired finding can switch from one visible primitive to the other at the same shape count.
     for (const r of items) key.push(r.row, r.live, r.shapes.length === r.row.all.length ? null : r.shapes[0]);
+    if (plan.cell) for (const m of plan.ordinary) key.push(m.at[0], m.at[1], markerStyle(m));
     let L = layers.get(target);
     const changed = L && !L.stale ? changedRows(L, key) : null;
     if (!changed || changed.length) {
@@ -511,175 +585,141 @@ globalThis.WaffleDRCMarkers = (() => {
   }
   // Close markers merged (problem-marks.js cluster): errors outrank warnings, warnings waived ones.
   const RANK_OF = {error: 0, warning: 1, waived: 2}, atOf = r => r.v.at || r.v.otherAt;
-  const scoreOf = r => r.score;
-  function coarseKey(v, cell) {
-    const at = v.at || v.otherAt;
-    return at && Math.floor(at[0] / cell) + "," + Math.floor(at[1] / cell);
+  // A cell's findings, by their places in the index: the best of those the pane shows (rep, drawn at its
+  // anchor), how many they are, and span, the world box of their anchors, the only places the glyph can be drawn.
+  class CellGroup {
+    constructor(index, bin, i) {
+      const at = index.at(i);
+      this.index = index; this.bin = bin; this.first = this.rep = i; this.at = at; this.score = index.score(i); this.count = 1;
+      this.span = [at[0], at[1], at[0], at[1]];
+    }
+    add(i) {
+      const at = this.index.at(i), score = this.index.score(i), s = this.span;
+      if (at[0] < s[0]) s[0] = at[0]; else if (at[0] > s[2]) s[2] = at[0];
+      if (at[1] < s[1]) s[1] = at[1]; else if (at[1] > s[3]) s[3] = at[1];
+      if (score > this.score) { this.rep = i; this.at = at; this.score = score; }
+      this.count++;
+    }
+    get members() { return {length: this.count, [Symbol.iterator]: () => this.walk()}; }
+    // In list order; own: the places of a cell that a chosen listed finding joined.
+    *walk() {
+      const {index, bin, own} = this;
+      if (own) for (const i of own) { if (index.shown(i)) yield i; }
+      else for (let i = bin.first; i >= 0; i = index.next[i]) if (index.shown(i)) yield i;
+    }
   }
-  // span: the world box of the members' anchors, the only places the group's glyph can be drawn.
-  const widen = (s, at) => {
-    if (at[0] < s[0]) s[0] = at[0]; else if (at[0] > s[2]) s[2] = at[0];
-    if (at[1] < s[1]) s[1] = at[1]; else if (at[1] > s[3]) s[3] = at[1];
-  };
-  function spanOf(group) {
-    if (!group.span) { const [x, y] = group.at, s = group.span = [x, y, x, y]; for (const row of group.members) widen(s, atOf(row)); }
-    return group.span;
-  }
-  function addIndexedMember(group, row, i) {
-    if (!row) return group;
-    const at = atOf(row);
-    if (!group) return {first: i, rep: row, members: [row], at, score: row.score, span: [at[0], at[1], at[0], at[1]]};
-    group.members.push(row); widen(group.span, at);
-    if (row.score > group.score) { group.rep = row; group.at = at; group.score = row.score; }
-    return group;
-  }
-  function indexedCells(owner, entry, exceptions, cell) {
+  // Every finding of the active list, then of the waived one, by the world cell of its anchor. The cells hold
+  // for the publication, whatever the camera shows; which of them a view admits is cellGroups'.
+  function cellIndex(owner, active, waived, cell) {
     const prior = owner.index;
-    if (prior?.entry === entry && prior.exceptions === exceptions && prior.cell === cell) return prior;
-    const count = entry?.rows.length || 0, total = count + (exceptions?.rows.length || 0);
-    const next = new Int32Array(total).fill(-1), ids = new Int32Array(total).fill(-1);
-    const columns = new Map(), cells = [], anchorless = [], listed = [];
-    const views = owner.views;
-    const raw = i => i < count ? entry.rows[i] : exceptions.rows[i - count];
+    if (prior?.active === active && prior.waived === waived && prior.cell === cell) return prior;
+    const count = active?.found.length || 0, total = count + (waived?.found.length || 0);
+    const states = statesOf(owner, "active", active), waivedStates = statesOf(owner, "waived", waived);
+    const next = new Int32Array(total).fill(-1), columns = new Map(), cells = [], anchorless = [], listed = [];
+    const index = owner.index = {active, waived, cell, cells, columns, count, next, anchorless, listed};
+    index.v = i => i < count ? active.found[i] : waived.found[i - count];
+    index.at = i => { const v = index.v(i); return v.at || v.otherAt; };
+    index.state = i => i < count ? states[i] : waivedStates[i - count];
+    index.shown = i => index.state(i) !== HIDDEN;
+    index.score = i => scoreFor(index.v(i), index.state(i));
+    index.box = i => i < count ? boxAt(active, i) : boxAt(waived, i - count);
+    index.reaches = (i, view) => i < count ? boxReaches(active, i, view) : boxReaches(waived, i - count, view);
+    index.ask = (i, o) => (i < count ? stateAt(active, i, states, o) : stateAt(waived, i - count, waivedStates, o)) !== HIDDEN;
+    index.view = (i, o, pass) => i < count ? viewAt(active, i, states[i], o.hidden, pass) : viewAt(waived, i - count, waivedStates[i - count], o.hidden, pass);
     for (let i = 0; i < total; i++) {
-      const row = raw(i);
-      if (!row) continue;
+      const t = i < count ? active : waived, k = i < count ? i : i - count;
+      if (!t.drawn[k]) continue;
       // Listed findings (LISTED) stay out of the cells and their cached groups: whether one draws
-      // depends on the focus, which changes without a new index. indexedRows adds the focused one.
-      if (LISTED.has(row.v.type)) { listed.push(i); continue; }
-      const at = row.v.at || row.v.otherAt;
+      // depends on the focus, which changes without a new index. cellGroups adds the focused one.
+      if (LISTED.has(t.found[k].type)) { listed.push(i); continue; }
+      const at = index.at(i);
       if (!at) { anchorless.push(i); continue; }
       const x = Math.floor(at[0] / cell), y = Math.floor(at[1] / cell);
       let column = columns.get(x);
       if (!column) columns.set(x, column = new Map());
       let bin = column.get(y);
       if (!bin) {
-        bin = {id: cells.length, first: i, last: i, witness: -1, bounds: null, complete: true, group: null};
+        bin = {first: i, last: i, witness: -1, bounds: [Infinity, Infinity, -Infinity, -Infinity], group: null, relevant: false};
         column.set(y, bin); cells.push(bin);
       } else { next[bin.last] = i; bin.last = i; }
-      ids[i] = bin.id;
       // On a later band, the pane may already have filtered all members.
-      // Build those groups in the same pass, without consulting a new object.
-      if (bin.complete) {
-        const row = views.get(raw(i));
-        if (row === undefined) { bin.complete = false; bin.group = undefined; }
-        else bin.group = addIndexedMember(bin.group, row, i);
+      // Build those groups in the same pass, without consulting a new object (undefined: one is not asked yet).
+      if (bin.group !== undefined) {
+        if (!index.state(i)) bin.group = undefined;
+        else if (index.shown(i)) { if (bin.group) bin.group.add(i); else bin.group = new CellGroup(index, bin, i); }
       }
       // Union is only a rejection bound. Long objects and gaps between objects
       // still use their own boxes before a whole cell is admitted.
-      const b = row.box;
-      if (b && b[0] <= b[2] && b[1] <= b[3]) {
-        const a = bin.bounds;
-        if (!a) bin.bounds = b.slice();
-        else {
-          a[0] = Math.min(a[0], b[0]); a[1] = Math.min(a[1], b[1]);
-          a[2] = Math.max(a[2], b[2]); a[3] = Math.max(a[3], b[3]);
-        }
-      } else if (b) bin.bounds = [-Infinity, -Infinity, Infinity, Infinity];
+      const b = t.box, m = 4 * k, a = bin.bounds;
+      if (b[m] < a[0]) a[0] = b[m]; if (b[m + 1] < a[1]) a[1] = b[m + 1];
+      if (b[m + 2] > a[2]) a[2] = b[m + 2]; if (b[m + 3] > a[3]) a[3] = b[m + 3];
     }
-    return owner.index = {entry, exceptions, cell, cells, columns, count, raw, next, ids, anchorless, listed};
+    return index;
   }
-  function indexedRows(index, o, eligibility) {
-    const {entry, exceptions, cell, count, cells, columns, raw, next, ids, anchorless, listed} = index, view = o.view;
-    const views = eligibility.views;
-    const resolve = i => {
-      const r = raw(i);
-      let row = views.get(r);
-      if (row === undefined) views.set(r, row = rowView(r, o.hidden, o.selectable, true));
-      return row;
+  // The cells a view admits (one with a finding whose own box reaches it), and the findings without an anchor.
+  function cellGroups(index, o) {
+    const {cells, columns, cell, count, next, anchorless, listed} = index, {view} = o, groups = [], loose = [];
+    const gather = (bin, order) => {
+      let group = null;
+      for (const i of order) if (index.ask(i, o)) { if (group) group.add(i); else group = new CellGroup(index, bin, i); }
+      return group;
     };
-    const groups = [], outlines = [], admitted = new Uint8Array(cells.length), relevant = new Uint8Array(cells.length);
+    const chain = function* (i) { for (; i >= 0; i = next[i]) yield i; };
     for (const bin of cells) {
+      bin.relevant = false;
       if (!reaches(bin.bounds, view)) continue;
-      if (bin.witness < 0 || !reaches(raw(bin.witness).box, view)) {
+      if (bin.witness < 0 || !index.reaches(bin.witness, view)) {
         bin.witness = bin.first;
-        while (bin.witness >= 0 && !reaches(raw(bin.witness).box, view)) bin.witness = next[bin.witness];
+        while (bin.witness >= 0 && !index.reaches(bin.witness, view)) bin.witness = next[bin.witness];
         if (bin.witness < 0) continue;
       }
-      relevant[bin.id] = 1;
-      let group = bin.group;
-      if (group === undefined) {
-        group = null;
-        for (let i = bin.first; i >= 0; i = next[i])
-          group = addIndexedMember(group, resolve(i), i);
-        bin.group = group;
-      }
-      if (group) { admitted[bin.id] = 1; groups.push(group); }
+      bin.relevant = true;
+      if (bin.group === undefined) bin.group = gather(bin, chain(bin.first));
+      if (bin.group) groups.push(bin.group);
     }
     // The focused listed finding, if any, joins its cell for this plan only (a new group object: the
-    // cached cell group stays without it), as the unindexed path's P.cells would place it.
-    const focus = o.focused && LISTED.has(o.focused.type) ? listed.find(i => raw(i).v === o.focused) ?? -1 : -1;
-    let focusAdmitted = false;
+    // cached cell group stays without it).
+    const focus = o.focused && LISTED.has(o.focused.type) ? listed.find(i => index.v(i) === o.focused) ?? -1 : -1;
+    let hasRows = false;
     if (focus >= 0) {
-      const r = raw(focus), at = r.v.at || r.v.otherAt, own = reaches(r.box, view);
-      if (!at) {
-        const row = own ? resolve(focus) : null;
-        if (row) { focusAdmitted = true; if (focus < count) outlines.push(row); }
-      } else {
-        const bin = columns.get(Math.floor(at[0] / cell))?.get(Math.floor(at[1] / cell));
-        if (bin && (relevant[bin.id] || own)) {
-          let group = null, placed = false;
-          for (let i = bin.first; i >= 0; i = next[i]) {
-            if (!placed && focus < i) { group = addIndexedMember(group, resolve(focus), focus); placed = true; }
-            group = addIndexedMember(group, resolve(i), i);
-          }
-          if (!placed) group = addIndexedMember(group, resolve(focus), focus);
-          const slot = groups.indexOf(bin.group);
+      const at = index.at(focus), bin = at && columns.get(Math.floor(at[0] / cell))?.get(Math.floor(at[1] / cell));
+      if (bin?.relevant || index.reaches(focus, view)) {
+        if (!at) { if (index.ask(focus, o)) { hasRows = true; if (focus < count) loose.push(focus); } }
+        else {
+          const own = [...(bin ? chain(bin.first) : []), focus].sort((a, b) => a - b), group = gather(bin, own);
+          const slot = bin ? groups.indexOf(bin.group) : -1;
           if (slot >= 0) groups.splice(slot, 1);
-          if (group) { admitted[bin.id] = 1; groups.push(group); }
-          focusAdmitted = !!group?.members.includes(resolve(focus));
-        } else if (!bin && own) {
-          const group = addIndexedMember(null, resolve(focus), focus);
-          if (group) { groups.push(group); focusAdmitted = true; }
+          if (group) { group.own = own; groups.push(group); }
         }
       }
     }
     // A hidden early member must not reorder a cell ahead of an earlier
     // eligible member in another cell. Ties follow active rows then waivers.
     groups.sort((a, b) => a.first - b.first);
-    let hasRows = groups.length > 0 || focusAdmitted;
+    hasRows ||= groups.length > 0;
     for (const i of anchorless) {
-      if (!reaches(raw(i).box, view)) continue;
-      const row = resolve(i);
-      if (!row) continue;
+      if (!index.reaches(i, view) || !index.ask(i, o)) continue;
       hasRows = true;
-      if (i < count) outlines.push(row);
+      if (i < count) loose.push(i);
     }
-    // The full 2D raster cache still compares ordered rows. The direct GPU,
-    // strip, and pointer routes only consume the smaller cell/outline plan.
-    const include = (row, i) => i === focus ? focusAdmitted : ids[i] >= 0 ? admitted[ids[i]] : reaches(row.box, view);
-    const rowLists = () => ({rows: rowViews(entry, o, views, include),
-      waived: rowViews(exceptions, o, views, (row, i) => include(row, i + count))});
-    return {groups, outlines, rowLists, hasRows};
+    return {groups, loose, hasRows};
   }
-  function coarsePlan(doc, defs, list, o, frame, z, cell, eligibility) {
-    const entry = rowsOf(doc, defs, list, o.rev, o.preview, o.publication, o.pushed);
-    const exceptions = rowsOf(doc, defs, o.waived, o.rev, o.preview, o.publication, o.pushed);
-    let groups, outlines, rowLists, hasRows, rows, waived;
-    if (eligibility && o.view && (entry?.rows.length || 0) + (exceptions?.rows.length || 0) > LOD_ROWS) {
-      ({groups, outlines, rowLists, hasRows} = indexedRows(indexedCells(eligibility, entry, exceptions, cell), o, eligibility));
-    } else {
-      const relevant = new Set(), view = o.view;
-      if (view) for (const e of [entry, exceptions]) for (const r of e?.rows || []) {
-        if (!r || listedOut(r.v, o.focused) || !reaches(r.box, view)) continue;
-        const key = coarseKey(r.v, cell);
-        if (key) relevant.add(key);
-      }
-      const members = view && (r => reaches(r.box, view) || relevant.has(coarseKey(r.v, cell)));
-      rows = rowViews(entry, o, eligibility?.views, members);
-      waived = rowViews(exceptions, o, eligibility?.views, members);
-      groups = P.cells([...rows, ...waived], atOf, 1, cell, scoreOf);
-      outlines = rows.filter(r => !atOf(r));
-    }
+  function coarsePlan(doc, defs, list, o, frame, z, cell, owner) {
+    const pass = {}, active = tableOf(doc, defs, list, o, pass), exceptions = tableOf(doc, defs, o.waived, o, pass);
+    const index = cellIndex(owner, active, exceptions, cell), {groups, loose, hasRows} = cellGroups(index, o);
+    const view = i => index.view(i, o, pass), outlines = loose.map(view);
     const ordinary = [], single = [], inspected = [];
     const inspect = [], clustered = [], reach = P.hit(z.screen * 1.2);
-    const mark = (row, members) => ({row, score: row.score, v: row.v, at: atOf(row), live: row.live,
+    const mark = (row, i, members) => ({row, score: row.score, v: row.v, at: index.at(i), live: row.live,
       members, reach, n: 1, hot: row.v === o.hover, pinned: row.v === o.focused});
+    // A glyph alone needs no row: its finding, and what the pane says of it.
+    const glyphOf = i => { const v = index.v(i), score = index.score(i); return {v, score, live: score >= 8, cross: glyph(v) === "x"}; };
+    const sought = [o.hover, o.focused].map(v => v && atOf({v})).filter(Boolean).map(at => columnCell(at, cell));
     let distant = false;
     const screen = P.screenBox(frame);
     for (const group of groups) {
-      if (group.members.length === 1) {
-        const row = group.rep, m = mark(row, group.members);
+      if (group.count === 1) {
+        const row = view(group.rep), m = mark(row, group.rep, group.members);
         if (m.hot || m.pinned) { inspect.push(row); inspected.push(m); }
         else { single.push(m); if (!row.v.waived) outlines.push(row); }
         continue;
@@ -689,22 +729,25 @@ globalThis.WaffleDRCMarkers = (() => {
       // camera and at the one a pan step came from: the group keeps its representative, and has no
       // pan damage. On a board of long tracks and pours most groups in a close view are like this,
       // and looking for a visible member would project each of theirs.
-      const near = !o.view || reaches(spanOf(group), o.view);
+      const near = reaches(group.span, o.view);
       if (near) clustered.push(group); else distant = true;
-      const row = near ? P.visibleWinner(group, frame, atOf, scoreOf, 0, 0, screen) : group.rep;
-      if (row.v !== o.hover && row.v !== o.focused) ordinary.push(mark(row, group.members));
-      if (o.hover || o.focused) for (const member of group.members) {
-        if (member.v !== o.hover && member.v !== o.focused) continue;
-        inspect.push(member); inspected.push(mark(member, group.members));
+      const best = near ? P.visibleWinner(group, frame, index.at, index.score, 0, 0, screen) : group.rep, v = index.v(best);
+      if (v !== o.hover && v !== o.focused) ordinary.push(mark(glyphOf(best), best, group.members));
+      if (sought.length && sought.includes(columnCell(group.at, cell))) for (const i of group.members) {
+        const w = index.v(i);
+        if (w !== o.hover && w !== o.focused) continue;
+        const row = view(i);
+        inspect.push(row); inspected.push(mark(row, i, group.members));
       }
     }
     // Painting singles first and sorting group styles by severity keeps overlap ties deterministic,
     // even when a proxy changes at a distant edge. The picker uses this same order.
     ordinary.sort((a, b) => markerStyle(a) - markerStyle(b));
     inspected.sort((a, b) => Number(a.pinned) - Number(b.pinned));
-    return {rows, waived, rowLists, hasRows, overview: true, cell, grouped: distant || clustered.length > 0, clustered, ordinary, single, outlines, inspected, inspect,
+    return {index, hasRows, overview: true, cell, grouped: distant || clustered.length > 0, clustered, ordinary, single, outlines, inspected, inspect,
       marks: [...single, ...ordinary, ...inspected]};
   }
+  const columnCell = (at, cell) => Math.floor(at[0] / cell) + "," + Math.floor(at[1] / cell);
   const mergeAt = (rows, scale) => P.cluster(rows, atOf, scale, "pcb", r => RANK_OF[severity(r.v)]);
   function detailMarks(rows, waived, o, z, scale) {
     const asMark = c => {
@@ -907,6 +950,7 @@ globalThis.WaffleDRCMarkers = (() => {
   const revOf = host => { try { return host?.revision?.() ?? null; } catch { return null; } };
   // drc-view.js renderer: null when markers are off.
   function renderFor(host, doc, list, {focused = null, hover = null, waived = null, publication = null, preview = false} = {}) {
+    if (!list?.length && !waived?.length && boards.has(doc)) boards.get(doc).latest = {};
     if (!visible || !list?.length && !waived?.length) return null;
     return {overlay: overlay(doc, host.defs(), list || NONE, {host, focused, hover, waived, publication, ...(preview ? {preview} : null), unit: host.units?.() || "mm", rev: revOf(host)})};
   }
@@ -925,9 +969,10 @@ globalThis.WaffleDRCMarkers = (() => {
     const plan = markerPlan(doc, host.defs(), list || NONE, {host, rev: revOf(host), waived, publication, focused, hover}, frame);
     const mark = P.pick(plan, clientX - b.left, clientY - b.top);
     if (!mark) return null;
-    const rows = mark.members.filter(r => r.live), members = rows.map(r => r.v), K = globalThis.WaffleChecks;
+    const {index} = plan, K = globalThis.WaffleChecks, rows = index ? [...mark.members].filter(i => index.state(i) === LIVE) : mark.members.filter(r => r.live);
+    const members = rows.map(index ? index.v : r => r.v);
     return {v: mark.v, members, at: mark.at, reach: mark.reach,
-      get boxes() { return rows.map(r => r.row.box).filter(Boolean); },
+      get boxes() { return rows.map(index ? index.box : r => r.row.box).filter(Boolean); },
       get findings() { return K ? members.map(v => K.fromDRC(v, doc.id)) : []; }};
   }
   // Tooltip text: {title, measured, objects[], where}.
