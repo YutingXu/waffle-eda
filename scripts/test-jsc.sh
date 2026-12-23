@@ -46,7 +46,7 @@ for test_path in $test_paths; do
     diff-worker) reason="requires URL to place diff-worker.js beside diff.js (the Node inventory runs it)" ;;
     cursor-ownership) reason="walks app/ with fs.readdirSync to scan the sources (the Node inventory runs it)" ;;
     revision-fidelity) reason="walks the Format 2 fixtures with fs.readdirSync (the Node inventory runs it)" ;;
-    module-closure|silent-fallbacks|guarded-edits|code-size) reason="lists mcp/ and tests/ with fs.readdirSync (the Node suites and the static step run it)" ;;
+    module-closure|silent-fallbacks|guarded-edits|code-size|layer-direction) reason="lists mcp/ and tests/ with fs.readdirSync (the Node suites and the static step run it)" ;;
     links) reason="requires Node's v8 and vm to expose gc (the Node inventory runs it)" ;;
     drop-receiver) reason="requires Web Crypto, which the JavaScriptCore shell lacks (the Node inventory runs it)" ;;
     revision-lock) reason="requires Node child processes (the Node inventory runs it)" ;;
