@@ -62,7 +62,7 @@ require("../support/async-suite.cjs")(async () => {
   const drawing = WaffleDrawing.create(project, {preset: "empty", name: "Drawing"});
   project.documents.push(Object.assign(drawing, {id: "drawing"}));
   const [ox, oy] = WaffleDrawing.sheetOrigins(drawing.drawing)[0];
-  project.documents.push(Object.assign(WafflePanel.create(project, board, {cols: 2, rows: 2}), {id: "panel"}));
+  project.documents.push(Object.assign(WafflePanel.create(project, {board: board.id, cols: 2, rows: 2}), {id: "panel"}));
   await H.replaceProject(project, {force: true, copy: true, dirty: false});
   await wait(50);
   assert.ok(await RUI.newFrom({}, ""), statusNode.textContent);
