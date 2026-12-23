@@ -18,6 +18,8 @@ globalThis.WafflePCBDrawUI = (() => {
   // The board's outline and exact shape, and its rooms.
   const shapeHint = doc => [{doc, items: [], fields: ["outline", "boardShape"]}];
   const roomsHint = doc => [{doc, items: [], fields: ["rooms"]}];
+  // Board regions, bend lines and stiffeners (rigid-flex.js) are kept in the board's layer stack.
+  const stackHint = doc => [{doc, items: [], fields: ["stackup"]}];
 
   // ================================================================== editor integration (DOM)
   let H = null, session = null, result = null, hover = null, vdrag = null, dialog = null, spaceHeld = false, pendingContextTarget = null;
@@ -25,7 +27,7 @@ globalThis.WafflePCBDrawUI = (() => {
     pad: {number: "1", shape: "round", w: 1.5, h: 1.5, drill: .8, slotLength: 0, slotAngle: 0, layer: "Multi", plated: true, net: "", angle: 0},
     copper: {layer: null, net: ""}, cutout: {layer: null}, slice: {gap: 0}, keepout: {layer: KEEPOUT, width: .25, restrictions: KEEPOUT_ALL},
     line: {layer: null, width: .2}, dimension: {layer: "Mechanical 2", width: .1, textHeight: 1, units: "auto", precision: null, export: true},
-    room: {bind: ""}, corner: "45"
+    room: {bind: ""}, stiffener: {side: "Bottom"}, corner: "45"
   };
   const CORNERS = ["45", "any", "90"], CORNER_NAMES = {"45": "45° snap", any: "Any angle", "90": "90° snap"};
   // Tool table: kind is the click sequence; group picks the preference set.
@@ -55,7 +57,11 @@ globalThis.WafflePCBDrawUI = (() => {
     // Rooms (WaffleRooms): drawn like a fill or region, reshaped like the board outline.
     "room-rect": {kind: "rect", group: "room", title: "Place rectangular room"},
     "room-poly": {kind: "poly", group: "room", title: "Place polygonal room"},
-    "room-edit-vertices": {kind: "room", title: "Edit room shape"}
+    "room-edit-vertices": {kind: "room", title: "Edit room shape"},
+    // Board planning (WaffleRigidFlex): the lines that divide and bend the board, and stiffener outlines.
+    "split-region": {kind: "line", group: "flex", title: "Split region"},
+    "add-bend-line": {kind: "line", group: "flex", ends: 2, title: "Add bend line"},
+    "add-stiffener": {kind: "poly", group: "flex", title: "Add stiffener"}
   };
   const ACTIONS = [...Object.keys(TOOLS), "measure-selected", "polygon-pour", "polygon-combine", "polygon-subtract"];
 
@@ -67,6 +73,8 @@ globalThis.WafflePCBDrawUI = (() => {
       return (n ? "Click to add a slice corner. Right-click, double-click or Enter slices." : "Click to start the slice line" + scope + ".") + gapNote + " Tab gap width, Backspace removes vertex, " + CORNER_NAMES[prefs.corner] + ": Space flips, Shift+Space mode, Esc cancels.";
     }
     const tail = " Tab properties, Esc ends.";
+    if (s.def.ends) return (n ? "Click the end of the line." : "Click the start of the line.") + " Esc ends.";
+    if (s.id === "split-region") return (n ? "Click to add a corner. Double-click, right-click or Enter splits the region." : "Click the start of the split line, on the board edge or outside it.") + " " + CORNER_NAMES[prefs.corner] + ": Space flips the corner, Shift+Space changes the mode, Esc cancels.";
     switch (k) {
       case "point": return "Click to place a pad. Space rotates." + tail;
       case "rect": return (n ? "Click the opposite corner." : "Click the first corner.") + (s.def.group === "board-cutout" ? " Esc ends." : tail);
@@ -149,6 +157,7 @@ globalThis.WafflePCBDrawUI = (() => {
     }
     // The tool first: it ends what was under way (a drag, another shape), which resets this module.
     if (H.setTool("pcb-draw") === false) return;
+    if (def.group === "flex") globalThis.WaffleRigidFlex.setPlanning(true);
     session = {id, def, pts: [], refs: [], angle: prefs.pad.angle || 0, cw: false, flip: false, dir: null, reflex: false, ...extra};
     H.inspect?.();
     H.info(def.title + ". " + prompt(session));
@@ -165,7 +174,7 @@ globalThis.WafflePCBDrawUI = (() => {
   // segments that ends at the cursor; Space flips which leg comes first.
   function legs(s, q) {
     const prev = s.pts.at(-1);
-    if (!prev || prefs.corner === "any") return [P(q)];
+    if (!prev || prefs.corner === "any" || s.def.ends) return [P(q)];
     const is45 = prefs.corner === "45", path = s.knee ? A().pathBetween(q, prev, is45).reverse() : A().pathBetween(prev, q, is45);
     return path.slice(1).map(P);
   }
@@ -283,8 +292,26 @@ globalThis.WafflePCBDrawUI = (() => {
       H.redraw(); return;
     }
     if (s.def.group === "room") { placeRoom(s, pts); H.redraw(); return; }
+    if (s.def.group === "flex") { placeFlex(s, pts); H.redraw(); return; }
     if (s.def.group === "keepout") commit(keepoutItem({type: "region", points: pts}, keepOpts()));
     else commit(regionItem(pts, copperOpts(s)), regionMessage(s));
+  }
+  const stiffenerOpts = () => { const {material, thickness} = globalThis.WaffleStackup.blank("Stiffener"); return {material, thickness, ...prefs.stiffener}; };
+  // The board planning tools change the layer stack, each as one undo step.
+  function placeFlex(s, pts) {
+    const RF = globalThis.WaffleRigidFlex, d = H.doc(), defs = H.defs();
+    let made;
+    try {
+      const done = H.edit(() => {
+        if (s.def.ends) made = RF.addBend(d, {a: pts[0], b: pts[1]}, defs);
+        else if (s.def.kind === "poly") made = RF.addStiffener(d, {...stiffenerOpts(), points: pts}, defs);
+        else if (!(made = RF.splitRegion(d, pts, {defs})).ok) throw Error(made.problem);
+      }, undefined, stackHint(d));
+      if (done === false) return;
+    } catch (e) { H.info(s.said = e.message); return; }
+    if (s.def.ends) placed(made.name + " added (" + made.angle + "°, inside radius " + fmt(made.radius) + "); edit it in Layer stack manager › Board regions");
+    else if (s.def.kind === "poly") placed(made.name + " added on the " + made.side.toLowerCase() + " side (" + made.material + ", " + fmt(made.thickness) + ")");
+    else { stop(); H.info("Region split. Assign substacks in Layer stack manager › Board regions."); }
   }
   function placeBoardCutout(s, pts) {
     const S = globalThis.WaffleBoardShape, E = globalThis.WaffleBoardShapeEditing, d = H.doc();
@@ -396,6 +423,7 @@ globalThis.WafflePCBDrawUI = (() => {
       H.redraw();
       return;
     }
+    if (s.def.group === "flex") { placeFlex(s, pts); H.redraw(); return; }
     commit(s.def.group === "keepout" ? keepoutItem({type: "track", points: pts}, keepOpts()) : lineItem(pts, lineOpts()));
   }
   function dimFrom(s, q) {
@@ -456,6 +484,7 @@ globalThis.WafflePCBDrawUI = (() => {
       if (n >= 2 && dist(q, s.pts[n - 1]) < EPS) { finishLine(s); return; }
       if (n && dist(q, s.pts[n - 1]) < EPS) return;
       for (const v of n ? legs(s, q) : [P(q)]) if (!s.pts.length || dist(v, s.pts.at(-1)) > EPS) s.pts.push(v);
+      if (s.pts.length === s.def.ends) { finishLine(s); return; }
       H.info(prompt(s)); H.redraw(); return;
     }
     if (k === "arc-center" || k === "arc-edge" || k === "arc-3pt") {
@@ -523,10 +552,10 @@ globalThis.WafflePCBDrawUI = (() => {
       if (!s.pts.length) s.circle = null;
       H.info(prompt(s)); H.redraw();
     },
-    // Escape only cancels a slice, and discards an outline it could not place or whose pour was cancelled.
+    // Escape only cancels a slice or a region split, and discards an outline it could not place or whose pour was cancelled.
     finish(leaving) {
       const s = session;
-      if (vdrag || !closable(s) || s.kept || s.def.group === "polygon-slice") return live.cancel();
+      if (vdrag || !closable(s) || s.kept || s.def.group === "polygon-slice" || s.id === "split-region") return live.cancel();
       s.said = ""; complete(s, leaving);
       if (!s.pts.length) return s.said;
       if (!leaving) { s.kept = true; return ""; }
@@ -940,7 +969,7 @@ globalThis.WafflePCBDrawUI = (() => {
     }
     if (!q) return;
     const group = s.def.group, layer = group === "keepout" ? (prefs.keepout.layer === KEEPOUT ? KEEPOUT : prefs.keepout.layer) : group === "cutout" ? cutoutLayer() : group === "line" ? lineLayer() : group === "dimension" ? prefs.dimension.layer : group === "pad" ? (prefs.pad.drill > 0 ? "Multi" : prefs.pad.layer === "Multi" ? "Top" : prefs.pad.layer) : copperOpts().layer;
-    const color = group === "pour" ? ink(activeCopper()) : group === "room" ? "#b07cff" : group === "board-cutout" ? "#ff9f1a" : ink(layer);  // rooms.js PALETTE[0]
+    const color = group === "pour" ? ink(activeCopper()) : group === "room" ? "#b07cff" : group === "board-cutout" ? "#ff9f1a" : group === "flex" ? "#f2cc60" : ink(layer);  // rooms.js PALETTE[0]
     ctx.globalAlpha = .7; ctx.strokeStyle = ctx.fillStyle = color;
     const width = group === "keepout" ? prefs.keepout.width : group === "line" ? prefs.line.width : 0;
     ctx.lineWidth = Math.max(width, 1.5 * px);
@@ -1206,8 +1235,14 @@ globalThis.WafflePCBDrawUI = (() => {
         {label: "Decimals", value: dp.precision ?? "", set: v => dp.precision = v === "" ? null : Math.max(0, Math.min(6, Math.round(+v))), type: "text"},
         {label: "Export to Gerber/DXF (Mechanical 2 and up, overlay)", value: dp.export, set: v => dp.export = v, type: "check"});
     }
+    if (s.id === "add-stiffener") {
+      const o = stiffenerOpts(), put = (key, v) => { prefs.stiffener[key] = v; H.inspect?.(); };
+      out.push({label: "Side", value: o.side, set: v => put("side", v), type: "select", values: [["Top", "Top"], ["Bottom", "Bottom"]]},
+        {label: "Material", value: o.material, set: v => put("material", v.trim() || o.material), type: "text"},
+        {label: "Thickness", value: o.thickness, set: v => put("thickness", v), type: "length", min: .001});
+    }
     if (g === "room") out.push({label: "Bind to", value: roomBindings(s).some(([v]) => v === prefs.room.bind) ? prefs.room.bind : "", set: v => prefs.room.bind = v, type: "select", values: roomBindings(s)});
-    if (s.def.kind === "poly" || s.def.kind === "line") out.push({label: "Corner mode", value: prefs.corner, set: v => prefs.corner = v, type: "select", values: CORNERS.map(c => [c, CORNER_NAMES[c]])});
+    if (s.def.kind === "poly" || s.def.kind === "line" && !s.def.ends) out.push({label: "Corner mode", value: prefs.corner, set: v => prefs.corner = v, type: "select", values: CORNERS.map(c => [c, CORNER_NAMES[c]])});
     return out;
   }
   const renderKeepoutRestrictions = (parent, itemsOrRead, onToggle, opts) => WaffleNavCommon.renderKeepoutRestrictions(parent, itemsOrRead, onToggle, opts);

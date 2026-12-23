@@ -525,6 +525,7 @@ COVERAGE = {
     "rules": (T, "propose_rule_change"), "stackup": (T, "stackup_propose"), "hdi-setup": (C, "hdi_setup"), "fab-preset": (T, "apply_fab_preset"), "dfm-check": (T, "dfm_check"),
     "split-region": I("pointer drawing of rigid-flex regions; the stack is edited with stackup_propose."),
     "add-bend-line": I("pointer drawing of flex bend lines; the stack is edited with stackup_propose."),
+    "add-stiffener": I("pointer drawing of a stiffener outline; the stack is edited with stackup_propose."),
     "board-shape": (T, "set_board_outline"), "board-dimensions": (T, "set_board_outline"), "board-cutouts": (T, "set_board_outline"), "board-wizard": (T, "set_board_outline"),
     "board-edit-vertices": (T, "set_board_outline"), "board-cutout-rect": (T, "set_board_outline"), "board-cutout-poly": (T, "set_board_outline"), "viaTemplates": (T, "stackup_propose"), "viaStack": (T, "stackup_propose"),
     "fabProfiles": (C, "activate_rule_set"), "rule-sets": (C, "activate_rule_set"), "mc-sync": (T, "replicate_layout"),

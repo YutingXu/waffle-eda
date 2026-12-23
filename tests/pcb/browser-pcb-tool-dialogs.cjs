@@ -308,6 +308,78 @@ async function test(browser) {
     assert.equal(await undo(page), before + 1, "Cancel keeps the board");
   });
 
+  await section(browser, "Layer stack manager, flex board", async page => {
+    const dialog = page.getByRole("dialog", {name: "Layer stack manager · Sensor board", exact: true});
+    const open = async tab => { await act(page, "stackup"); await dialog.waitFor(); if (tab) await dialog.getByRole("tab", {name: tab, exact: true}).click(); };
+    const save = async () => { await dialog.getByRole("button", {name: "Save stackup", exact: true}).click(); await dialog.waitFor({state: "detached"}); };
+    const press = name => dialog.getByRole("button", {name, exact: true}).click();
+    const type = async (label, value, n = 0) => { const f = dialog.getByLabel(label, {exact: true}).nth(n); await f.fill(String(value)); await f.press("Tab"); };
+    const stack = () => page.evaluate(() => JSON.parse(JSON.stringify(WaffleNavHost.doc().stackup ?? null)));
+    const regionNames = () => dialog.getByRole("table", {name: "Board regions", exact: true}).getByLabel("Region name", {exact: true}).evaluateAll(f => f.map(x => x.value));
+    const regionCount = n => page.waitForFunction(n => document.querySelectorAll('dialog[open] table[aria-label="Board regions"] tbody tr').length === n, n);
+    const [x0, y0, x1, y1] = await page.evaluate(() => WaffleLazy.need("WaffleRigidFlex").then(RF => RF.geometry.box(WaffleNavHost.doc().outline)));
+    const at = t => +(x0 + (x1 - x0) * t).toFixed(3), my = +((y0 + y1) / 2).toFixed(3), before = await undo(page), was = await stack();
+
+    // An all-flex board: the main stack is marked, its layers stay until the command that changes them.
+    await open();
+    const flex = dialog.getByRole("checkbox", {name: "Flex substack", exact: true}), materials = dialog.getByRole("button", {name: "Replace the solder mask and dielectrics of the main stack with coverlay and polyimide", exact: true});
+    assert.ok(await flex.isVisible(), "a board of one stack can be marked flex");
+    assert.equal(await materials.isVisible(), false);
+    await flex.check(); await save();
+    const marked = await stack();
+    assert.equal(marked.main.flex, true); assert.deepEqual(marked.layers.map(l => l.type), (was || await page.evaluate(() => WaffleStackup.preset(2))).layers.map(l => l.type), "marking the stack flex changes no layer");
+    assert.equal(await page.evaluate(() => WaffleRigidFlex.regionsResolved(WaffleNavHost.doc(), WaffleNavHost.defs()).flexBoard), true);
+    await open(); assert.ok(await flex.isChecked()); await materials.click(); await save();
+    const flexed = await stack(), copper = s => s.layers.filter(l => l.key).map(l => [l.key, l.name, l.thickness]);
+    assert.deepEqual(copper(flexed), copper(marked), "the copper layers stay");
+    assert.ok(flexed.layers.some(l => l.type === "Coverlay") && flexed.layers.some(l => l.material === "Polyimide") && !flexed.layers.some(l => l.type === "Solder Mask"));
+
+    // Three regions by coordinate, two of them merged again, a bend and a stiffener.
+    await open("Board regions");
+    await type("Split at X in mm", at(1 / 3)); await press("Split the regions crossed by a vertical line");
+    await type("Split at X in mm", at(2 / 3)); await press("Split the regions crossed by a vertical line");
+    await regionCount(3);
+    await type("Split at X in mm", x1 + 50); await press("Split the regions crossed by a vertical line");
+    assert.match(await status(dialog), /does not cross a board region/); assert.equal((await regionNames()).length, 3, "a refused split changes nothing");
+    await dialog.getByRole("table", {name: "Board regions", exact: true}).locator("tbody tr").first().hover();
+    await dialog.getByRole("table", {name: "Board regions", exact: true}).getByText("Merge with", {exact: true}).first().click();
+    const choices = page.getByRole("menuitem"); await choices.first().waitFor();
+    const other = await choices.first().textContent(); await choices.first().click();
+    await regionCount(2); assert.ok(!(await regionNames()).includes(other), "the neighbour is merged into the row's region");
+    const bendX = at(5 / 6);
+    for (const [k, v] of Object.entries({X1: bendX, Y1: y0, X2: bendX, Y2: y1})) await type("Bend line " + k + " in mm", v);
+    await press("Add bend");
+    const radius = Number(await dialog.getByLabel("Inside bend radius", {exact: true}).inputValue());
+    assert.ok(radius >= 1); assert.equal(await dialog.locator("td.stk-warn").count(), 0, "a new bend starts at a radius its region allows");
+    await type("Bend zone width", 0.5);
+    await dialog.getByText(/^Bend 1: a 0\.5 mm zone bends the board to an inside radius of [\d.]+ mm, not /).waitFor();
+    await type("Inside bend radius", -2); await dialog.locator(".ui-dialog-status").getByText(/out of range/).waitFor();
+    assert.equal(Number(await dialog.getByLabel("Inside bend radius", {exact: true}).inputValue()), radius, "a refused number gives way to the one kept");
+    await type("Bend zone width", ""); await dialog.getByText(/zone bends the board/).waitFor({state: "detached"});
+    await dialog.getByLabel("Bend name", {exact: true}).fill("Fold"); await page.keyboard.press("Tab"); await page.waitForTimeout(100);
+    assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Bend angle", "Tab goes on to the next field");
+    for (const [k, v] of Object.entries({X1: at(.1), Y1: my, X2: at(.3), Y2: y1})) await type("Stiffener " + k + " in mm", v);
+    await press("Add stiffener");
+    await dialog.getByLabel("Side of Stiffener 1", {exact: true}).selectOption("Top");
+    await type("Stiffener thickness", 0.3);
+    await save();
+    const saved = await stack();
+    assert.equal(saved.regions.length, 2); assert.deepEqual([saved.bends.length, saved.bends[0].radius, saved.bends[0].width], [1, radius, 0]);
+    assert.deepEqual(saved.stiffeners.map(s => [s.side, s.thickness, s.points.length]), [["Top", 0.3, 4]]);
+    assert.equal(await undo(page), before + 3, "each save is one undo step");
+    await page.evaluate(() => WaffleNavHost.act("undo")); assert.deepEqual(await stack(), flexed, "undo takes the whole save back");
+    await page.evaluate(() => WaffleNavHost.act("redo")); assert.deepEqual(await stack(), saved, "redo puts it back");
+    // Reopened, the dialog shows it, on the outline the board has by then.
+    await page.evaluate(() => { const h = WaffleNavHost, d = h.doc(), top = Math.max(...d.outline.map(p => p[1])); h.edit(() => { d.outline = d.outline.map(([x, y]) => [x, y === top ? y + 5 : y]); }, undefined, [{doc: d, items: [], fields: ["outline"]}]); });
+    await open("Board regions");
+    assert.equal((await regionNames()).length, 2); assert.equal(await dialog.getByText(/^Regions cover/).count(), 0, "the regions follow the outline");
+    assert.equal(await dialog.getByLabel("Stiffener name", {exact: true}).inputValue(), "Stiffener 1");
+    await save();
+    assert.equal(Math.max(...(await stack()).bends[0].a.concat((await stack()).bends[0].b).filter((_, i) => i % 2)), y1 + 5, "the bend reaches the new edge");
+    // Saving what the dialog shows keeps the stiffener.
+    assert.equal((await stack()).stiffeners.length, 1);
+  });
+
   await section(browser, "Place support components", async page => {
     const open = () => page.evaluate(async () => {
       const S = await WaffleLazy.need("WaffleSupportPlace"), h = WaffleNavHost, board = h.doc();

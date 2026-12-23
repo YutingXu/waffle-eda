@@ -3,6 +3,7 @@
 // Via types, Impedance and Board regions tabs. The model lives in stackup.js (WaffleStackup); this module is the UI.
 //   open(ctx)   ctx.doc, project, defs, edit, info; ctx.tab picks the first tab -> the dialog
 if (!globalThis.WaffleStackup && typeof require === "function") (0, require)("./stackup.js");
+if (!globalThis.WaffleRigidFlex && typeof require === "function") (0, require)("./rigid-flex.js");
 globalThis.WaffleStackupUI = (() => {
   const {VERSION, OZ, PRESETS, MAX_COPPER, DIELECTRICS, INSULATING, SOLVER_QUALITIES, SOLVER_POLICY, LEGACY_POLICY, isCopper, hasDkType, hasDfType, round, sum, keyAt, weight, copperIndex, blank, preset, normalize, problems,
     get, total, copperOf, drillPairs, backdrillPairs, usage, describe, plan, apply, substacks, flexLayers,
@@ -72,7 +73,9 @@ globalThis.WaffleStackupUI = (() => {
       rows:s.layers.map(l => ({uid:++uid, layer:{...l}, ref:isCopper(l) ? byKey(l.key) : null})).filter(r => !isCopper(r.layer) || r.ref)}));
     let view = null;
     const cur = () => view ? view.rows : rows;
-    let regionsState = JSON.parse(JSON.stringify(start.regions || [])), bendsState = JSON.parse(JSON.stringify(start.bends || []));
+    // The board regions, bend lines and stiffeners, as WaffleRigidFlex leaves them on the draft board (flexEdit).
+    const RF = globalThis.WaffleRigidFlex, flexOf = stack => JSON.parse(JSON.stringify({regions:stack.regions || [], bends:stack.bends || [], stiffeners:stack.stiffeners || []}));
+    let flex = flexOf(start), gone = RF.regionsResolved(doc, defs).coverage.gone;
     let customMaterials = JSON.parse(JSON.stringify(start.materials || []));
     const refRow = k => k ? byKey(k) || null : null;
     let profiles = (start.impedanceProfiles || []).map(p => ({...JSON.parse(JSON.stringify(p)),
@@ -102,8 +105,7 @@ globalThis.WaffleStackupUI = (() => {
             ...(r.ref.layer.foil ? {foil:r.ref.layer.foil} : null), ...(r.ref.layer.roughness ? {roughness:r.ref.layer.roughness} : null)}
           : {...r.layer})}));
       if (customMaterials.length) out.materials = customMaterials;
-      if (regionsState.length) out.regions = regionsState;
-      if (bendsState.length) out.bends = bendsState;
+      for (const [k, list] of Object.entries(flex)) if (list.length) out[k] = list;
       if (profiles.length) out.impedanceProfiles = profiles.map(p => {
         const layers = {};
         for (const [r, e] of p.layers) if (live(r)) {
@@ -119,6 +121,8 @@ globalThis.WaffleStackupUI = (() => {
     const draft = () => normalize({version:VERSION, ...(stackSource ? {source:stackSource} : {}), layers:rows.map(r => ({...r.layer})), drillPairs:[],
       backdrillPairs:serializeBdPairs(rows), ...extras()});
     const draftDoc = () => ({kind:"pcb", name:doc.name, outline:doc.outline, boardShape:doc.boardShape, items:[], notes:[], stackup:draft()});
+    // Regions drawn on an earlier outline show, and are saved, as they lie on the present one.
+    if (flex.regions.length) {const board = draftDoc(); RF.setRegions(board, RF.regions(board), defs); flex = flexOf(board.stackup);}
 
     // The head: the board after the title, the Default stack and symmetry badges, Import… and the Presets menu.
     let d = null;
@@ -238,20 +242,31 @@ globalThis.WaffleStackupUI = (() => {
     const flexRow = K.checkbox("Flex"), subFlex = flexRow.querySelector("input");
     subFlex.setAttribute("aria-label", "Flex substack");
     const delSub = button("Delete substack", () => deleteSub(), "", "Delete this substack; its regions return to the main stack", {variant:"danger", size:"sm"});
-    const subEditBar = K.toolbar([K.toolbarField("Name", subName), flexRow, delSub], {label:"Substack properties"});
+    const flexLayersBtn = button("Use flex layers", () => useFlexLayers(), "", "Replace the solder mask and dielectrics of the main stack with coverlay and polyimide", {size:"sm"});
+    const subEditBar = K.toolbar([K.toolbarField("Name", subName), flexRow, flexLayersBtn, delSub], {label:"Substack properties"});
     subEditBar.classList.add("stk-subbar");
 
     subSelect.onchange = () => {view = subs.find(s => s.id === subSelect.value) || null; editingCell = null; selected = cur().find(r => isCopper(rowLayer(r))) || cur()[0]; paintSubBar(); paintRows();};
     subName.onchange = () => {const v = subName.value.trim().slice(0, 80); if (view) view.name = v || view.name; else mainInfo.name = v; changed(); paintSubBar();};
-    subFlex.onchange = () => {if (view) view.flex = subFlex.checked; else mainInfo.flex = subFlex.checked; changed();};
+    subFlex.onchange = () => {(view || mainInfo).flex = subFlex.checked; changed(); paintSubBar();};
     function paintSubBar() {
       subSelect.replaceChildren();
-      option(subSelect, "main", (mainInfo.name || (subs.length ? "Rigid" : "Main")) + (subs.length ? " (Rigid)" : " (main)"), !view);
+      const mainName = mainInfo.name || (subs.length && !mainInfo.flex ? "Rigid" : "Main");
+      option(subSelect, "main", mainName + (mainInfo.flex ? " · flex" : subs.length ? " (Rigid)" : " (main)"), !view);
       for (const s of subs) option(subSelect, s.id, s.name + (s.flex ? " · flex" : ""), view === s);
-      subName.value = view ? view.name : mainInfo.name || (subs.length ? "Rigid" : "Main");
+      subName.value = view ? view.name : mainName;
       subFlex.checked = view ? view.flex : mainInfo.flex;
-      delSub.disabled = !view;
-      subEditBar.hidden = !view && !subs.length;
+      delSub.disabled = !view; delSub.hidden = !subs.length;
+      flexLayersBtn.hidden = !!view || !mainInfo.flex;
+    }
+    // Coverlay for the main stack's solder mask and polyimide between its copper layers; copper, overlays, finishes
+    // and stiffeners stay.
+    function useFlexLayers() {
+      const cu = copperRows(), kept = rows.filter(r => !["Solder Mask", "Coverlay"].includes(r.layer.type) && !INSULATING.has(r.layer.type));
+      const made = flexLayers(cu.map(keyOfRow), curLayers()).filter(l => !isCopper(l)).map(l => ({uid:++uid, layer:{...l}, orig:null}));
+      const body = r => isCopper(r.layer) || r.layer.type === "Surface Finish", a = kept.findIndex(body), b = kept.findLastIndex(body) + 1, core = made.splice(2, cu.length - 1);
+      rows = [...kept.slice(0, a), ...made.slice(0, 2), ...kept.slice(a, b).flatMap(r => cu.indexOf(r) >= 0 && core.length ? [r, core.shift()] : [r]), ...made.slice(2), ...kept.slice(b)];
+      editingCell = null; selected = cu[0]; changed(); paintRows(); say("The main stack uses coverlay and polyimide.", "");
     }
     function newSub() {
       const cu = copperRows(), refs = [cu[0], cu.at(-1)], ids = new Set(["main", ...subs.map(s => s.id)]);
@@ -265,7 +280,7 @@ globalThis.WaffleStackupUI = (() => {
       if (!view) return;
       const gone = view;
       subs = subs.filter(s => s !== gone);
-      for (const r of regionsState) if (r.stack === gone.id) r.stack = "main";
+      for (const r of flex.regions) if (r.stack === gone.id) r.stack = "main";
       for (const p of profiles) if (p.stack === gone.id) delete p.stack;
       view = null; editingCell = null; selected = rows.find(r => isCopper(r.layer)) || rows[0]; changed(); paintSubBar(); paintRows();
       say(gone.name + " deleted. Its regions use the main stack.", "");
@@ -1025,8 +1040,7 @@ globalThis.WaffleStackupUI = (() => {
       profile = profiles[0] || null; profileRow = null; fieldRun = null;
       stackSource = impStack.source || null;
       pendingRuleLayers = impRuleLayers && Object.keys(impRuleLayers).length ? {...impRuleLayers} : null;
-      regionsState = JSON.parse(JSON.stringify(impStack.regions || []));
-      bendsState = JSON.parse(JSON.stringify(impStack.bends || []));
+      flex = flexOf(impStack); gone = [];
       rows = next; selected = nextCu[0] || rows[0]; editingCell = null;
       if (initial) dirty = true;
       else {changed(); paintSubBar(); paintRows(); paintVias(); if (tab === "impedance") paintImpedance(); if (tab === "regions") paintRegions();}
@@ -1735,34 +1749,32 @@ globalThis.WaffleStackupUI = (() => {
       }
     }
 
-    // Board Regions tab: the region inspector and bend lines.
+    // Board regions tab: the regions, bend lines and stiffeners.
     const regionsBody = el("div", null, "stk-regions");
     panels.regions.append(regionsBody);
-    const ratios = () => {try {return globalThis.WaffleRules?.resolver?.(doc, {project})("bendRadius", {}) || null;} catch {return null;}};
-    function ensureRegions() {
-      if (regionsState.length) return true;
-      if (!Array.isArray(doc.outline) || doc.outline.length < 3) {say("Define the board shape before splitting it into regions.", "error"); return false;}
-      regionsState = [{id:"board", name:"Board", stack:"main", points:doc.outline.map(p => [p[0], p[1]])}];
-      return true;
+    const ratios = () => WaffleRules.resolver(doc, {project})("bendRadius", {});
+    // One edit by WaffleRigidFlex on the draft board; what it refuses is said and changes nothing.
+    function flexEdit(run, said) {
+      let done;
+      try {
+        const board = draftDoc();
+        done = run(board);
+        if (done?.problem) throw Error(done.problem);
+        flex = flexOf(board.stackup);
+      } catch (error) {say(error.message, "error"); return false;}
+      changed(); say(said ? said(done) : "", "");
+      // Painted once the focus has moved on from the edited field, so Tab goes to the next one.
+      setTimeout(() => {
+        const controls = () => [...regionsBody.querySelectorAll("input,select,button")], at = controls().indexOf(document.activeElement);
+        paintRegions();
+        if (at >= 0) controls()[at]?.focus();
+      });
     }
     function splitAt(axis, value) {
-      if (!Number.isFinite(value) || !ensureRegions() || !globalThis.WaffleRigidFlex) return;
-      const ys = doc.outline.map(p => p[axis === "x" ? 1 : 0]), lo = Math.min(...ys) - 1, hi = Math.max(...ys) + 1;
-      const a = axis === "x" ? [value, lo] : [lo, value], b = axis === "x" ? [value, hi] : [hi, value];
-      const next = [], ids = new Set(regionsState.map(r => r.id));
-      let n = regionsState.length, count = 0;
-      for (const r of regionsState) {
-        const pieces = WaffleRigidFlex.splitPolygon(r.points, a, b);
-        if (pieces.length < 2) {next.push(r); continue;}
-        count++;
-        pieces.forEach((pts, i) => {
-          if (!i) {next.push({...r, points:pts}); return;}
-          while (ids.has("region-" + ++n));
-          ids.add("region-" + n); next.push({id:"region-" + n, name:"Region " + n, stack:r.stack, points:pts});
-        });
-      }
-      if (!count) {say("A " + (axis === "x" ? "vertical" : "horizontal") + " line at " + show(value) + " " + unit + " crosses no region.", "error"); return;}
-      regionsState = next; changed(); paintRegions(); say("Split " + count + " region" + (count === 1 ? "" : "s") + ". Assign substacks below.", "");
+      if (!Number.isFinite(value)) {say("Enter where to split the board.", "error"); return;}
+      const [x0, y0, x1, y1] = RF.geometry.box(doc.outline || []);
+      flexEdit(b => RF.splitRegion(b, axis === "x" ? [[value, y0], [value, y1]] : [[x0, value], [x1, value]], {defs}),
+        r => "Split " + r.split.length + " region" + (r.split.length === 1 ? "" : "s") + ". Assign substacks below.");
     }
     // Split by coordinate and merge: the Board regions tab's toolbar.
     const coord = (label, placeholder) => {const box = K.field({unit, label, placeholder}), input = box.querySelector("input"); input.inputMode = "decimal"; input.dataset.unit = unit; return [box, input];};
@@ -1771,71 +1783,103 @@ globalThis.WaffleStackupUI = (() => {
       tools.regions.push(K.toolbarField("Split at " + axis.toUpperCase(), box), button("Split", () => splitAt(axis, parse(i.value)), "", "Split the regions crossed by a " + (axis === "x" ? "vertical" : "horizontal") + " line", {variant:"quiet", size:"sm"}));
       if (axis === "x") tools.regions.push(sep());
     }
-    tools.regions.push(spacer(), button("Merge all", () => {regionsState = []; changed(); paintRegions();}, "", "Return to one region on the main stack", {variant:"quiet", size:"sm"}));
+    tools.regions.push(spacer(), button("Merge all", () => {flex.regions = []; changed(); paintRegions();}, "", "Return to one region on the main stack", {variant:"quiet", size:"sm"}));
+    // The regions that make one shape with this one.
+    function mergeItems(g, regions) {
+      const items = regions.filter(o => o.id !== g.id && RF.mergeRegions(draftDoc(), [g.id, o.id], defs).ok)
+        .map(o => ({label:o.name, run:() => flexEdit(b => RF.mergeRegions(b, [g.id, o.id], defs), () => o.name + " merged into " + g.name + ", on " + g.stackName + ".")}));
+      return items.length ? items : [{label:"No region touches this one", disabled:true}];
+    }
     function paintRegions() {
       regionsBody.replaceChildren();
-      if (!globalThis.WaffleRigidFlex) {regionsBody.append(el("p", "Rigid-flex support is not loaded.", "stk-warn")); return;}
       let res, st;
-      try {st = draft(); res = WaffleRigidFlex.regionsResolved(draftDoc(), defs);} catch (error) {regionsBody.append(el("p", "Fix the layer stack first: " + error.message, "stk-warn")); return;}
-      const subsList = substacks(st);
-      regionsBody.append(el("p", "Board regions split the outline; each uses one substack. Draw split and bend lines on the board in Board planning mode (View › Board planning mode, key 1), or split here by coordinate."));
-      const t = el("table", null, "ui-table stk-table", {"aria-label":"Board regions"}), th = el("tr"), tb = el("tbody");
-      for (const [h, n] of [["Region"], ["Substack"], ["Area", 1], ["Copper layers"], ["Thickness", 1], ["Notes"]]) th.append(el("th", h, n ? "is-number" : null, {scope:"col"}));
-      const thd = el("thead"); thd.append(th); t.append(thd, tb);
+      try {st = draft(); res = RF.regionsResolved(draftDoc(), defs);} catch (error) {regionsBody.append(el("p", "Fix the layer stack first: " + error.message, "stk-warn")); return;}
+      const subsList = substacks(st), warn = text => el("p", text, "stk-warn");
+      const table = (label, heads) => {
+        const t = el("table", null, "ui-table stk-table", {"aria-label":label}), th = el("tr"), thd = el("thead"), tb = el("tbody");
+        for (const h of heads) th.append(el("th", h.replace("#", ""), h.startsWith("#") ? "is-number" : null, {scope:"col"}));
+        thd.append(th); t.append(thd, tb);
+        return [t, () => {const tr = el("tr", null, "stk-row"); tb.append(tr); return [tr, n => {const c = el("td"); c.append(n); tr.append(c); return c;}];}];
+      };
+      // A table's field: a name or other text, a length in the board's unit, or a plain number.
+      /** @type {(value:string, label:string, set:(q:any) => void, kind?:string, options?:{unit?:string, placeholder?:string, optional?:boolean}) => any} */
+      const txt = (value, label, set, kind = "text", {unit:suffix, placeholder, optional} = {}) => {
+        const box = K.field({value, label, unit:kind === "length" ? unit : suffix, placeholder}), x = box.querySelector("input") || box;
+        box.classList.add(kind === "text" ? "stk-text" : "stk-num");
+        if (kind !== "text") {x.inputMode = "decimal"; if (kind === "length") x.dataset.unit = unit; else x.dataset.numericUnit = suffix ? "deg" : "";}
+        if (optional) WaffleLazy.numericField(x, {optional});
+        x.onchange = () => {
+          const s = x.value.trim(), q = kind === "text" ? s : kind === "length" ? parse(s || "0") : Number(s);
+          if (kind !== "text" && !Number.isFinite(q)) say(label + ": enter a number.", "error");
+          else if (set(q) !== false) return;
+          x.value = value; // refused: the field shows what the board keeps
+        };
+        return box;
+      };
+      const removeBtn = (what, name, run) => rowActions(button("Remove", () => flexEdit(run), "", "Remove " + what + " " + name, {size:"sm"}));
+      // Adding by two points: a bend line's ends or a stiffener's opposite corners.
+      const byPoints = (what, from, to, text, make) => {
+        const xy = ["X1", "Y1", "X2", "Y2"].map(k => coord(what + " " + k + " in " + unit, k)), pair = (a, b) => {const p = el("div", null, "stk-prop-pair"); p.append(a[0], b[0]); return p;};
+        const add = button(text, () => {
+          const v = xy.map(([, x]) => parse(x.value));
+          if (!v.every(Number.isFinite)) {say(what + ": enter both points.", "error"); return;}
+          flexEdit(b => make(b, v.slice(0, 2), v.slice(2)));
+        }, "", null, {size:"sm"});
+        return [K.propRow(from, pair(xy[0], xy[1])), K.propRow(to, pair(xy[2], xy[3])), K.propRow("", add)];
+      };
+
+      regionsBody.append(el("p", "Board regions split the outline; each uses one substack. Draw split lines, bend lines and stiffeners on the board with Design › Board planning, or enter them here."));
+      const [t, regionRow] = table("Board regions", ["Region", "Substack", "#Area", "Copper layers", "#Thickness", "Notes", ""]);
       for (const g of res.regions) {
-        const tr = el("tr", null, "stk-row"), name = K.field({value:g.name, label:"Region name"});
-        name.onchange = () => {if (!ensureRegions()) return; const r = regionsState.find(x => x.id === g.id); if (r) r.name = name.value.trim().slice(0, 80) || r.name; changed();};
-        const s = K.select(subsList.map(x => [x.id, x.name + (x.flex ? " · flex" : "")]), {value:g.stack, label:"Substack of " + g.name});
-        s.onchange = () => {if (!ensureRegions()) return; const r = regionsState.find(x => x.id === g.id); if (r) r.stack = s.value; changed(); paintRegions();};
-        const c1 = el("td"), c2 = el("td"); c1.append(name); c2.append(s);
-        const notes = [g.flex ? "Flex" : "Rigid", ...g.stiffeners.map(x => x.side + " stiffener " + show(x.thickness) + " " + unit)];
-        tr.append(c1, c2, el("td", g.area.toFixed(1) + " mm²", "is-number"), el("td", g.copper.join(", ")), el("td", show(g.thickness) + " " + unit, "is-number"), el("td", notes.join(" · ")));
-        tb.append(tr);
+        const [tr, td] = regionRow(), names = g.stiffeners.map(x => x.side + " stiffener " + show(x.thickness) + " " + unit);
+        td(txt(g.name, "Region name", q => flexEdit(b => RF.setRegions(b, RF.regions(b).map(r => r.id === g.id ? {...r, name:q.slice(0, 80) || r.name} : r), defs))));
+        td(K.select(subsList.map(x => [x.id, x.name + (x.flex ? " · flex" : "")]), {value:g.stack, label:"Substack of " + g.name, onChange:v => flexEdit(b => {RF.assignStack(b, g.id, v, defs);})}));
+        tr.append(el("td", g.area.toFixed(1) + " mm²", "is-number"), el("td", g.copper.join(", ")), el("td", show(g.thickness) + " " + unit, "is-number"), el("td", [g.flex ? "Flex" : "Rigid", ...names].join(" · ")));
+        td(res.regions.length > 1 ? rowActions(K.menuButton("Merge with", () => mergeItems(g, res.regions), {title:"Merge " + g.name + " with a region beside it"})) : "");
       }
       const regions = K.section("Regions", {}, t);
-      if (!res.coverage.ok) regions.append(el("p", "Regions cover " + res.coverage.regionArea.toFixed(1) + " of " + res.coverage.outlineArea.toFixed(1) + " mm². Redo the splits so every area has exactly one region.", "stk-warn"));
-      // Bends
-      const bt = el("table", null, "ui-table stk-table", {"aria-label":"Bend lines"}), bh = el("tr"), bb = el("tbody");
-      for (const h of ["Name", "Region", "From", "To", "Angle", "Radius", "Zone width", "Fold order", "Dynamic", "IPC-2223 minimum", ""]) bh.append(el("th", h, null, {scope:"col"}));
-      const bhd = el("thead"); bhd.append(bh); bt.append(bhd, bb);
-      const r = ratios();
-      bendsState.forEach((b, i) => {
-        const rb = res.bends[i], tr = el("tr", null, "stk-row"), td = n => {const c = el("td"); c.append(n); tr.append(c);};
-        const txt = (val, label, set, kind, unitText) => {
-          const box = K.field({value:val, label, unit:unitText}), x = box.querySelector?.("input") || box;
-          if (kind !== "name") {x.inputMode = "decimal"; if (kind === "length") x.dataset.unit = unit; else x.dataset.numericUnit = "deg";}
-          x.onchange = () => {const s = x.value.trim(), q = kind === "name" ? s : kind === "length" ? parse(s) : Number(s); if (kind !== "name" && !Number.isFinite(q)) {say(label + ": enter a number.", "error"); return;} set(q); changed(); paintRegions();};
-          return box;
-        };
-        td(txt(b.name, "Bend name", q => {b.name = q || b.name;}, "name"));
-        tr.append(el("td", res.regions.find(g => g.id === rb?.region)?.name || "Outside"));
-        tr.append(el("td", show(b.a[0]) + ", " + show(b.a[1])), el("td", show(b.b[0]) + ", " + show(b.b[1])));
-        td(txt(String(b.angle), "Bend angle", q => {b.angle = Math.max(-180, Math.min(180, q));}, "angle", "°"));
-        td(txt(show(b.radius), "Bend radius", q => {if (q > 0) b.radius = round(q);}, "length", unit));
-        td(txt(b.width ? show(b.width) : "", "Bend zone width", q => {b.width = q >= 0 ? round(q) : 0;}, "length", unit));
+      if (gone.length) regions.append(warn("Outside the board outline, and dropped when you save: " + gone.join(", ") + "."));
+      if (!res.coverage.ok) regions.append(warn("Regions cover " + res.coverage.regionArea.toFixed(1) + " of " + res.coverage.outlineArea.toFixed(1) + " mm². Redo the splits so every area has exactly one region."));
+
+      const [bt, bendRow] = table("Bend lines", ["Name", "Region", "From", "To", "Angle", "Inside radius", "Zone width", "Fold order", "Dynamic", "IPC-2223 minimum", ""]);
+      bt.classList.add("stk-bends");
+      const bends = K.section("Bend lines", {}, bt), r = ratios(), xy = p => show(p[0]) + ", " + show(p[1]);
+      for (const b of res.bends) {
+        const [tr, td] = bendRow(), set = k => q => flexEdit(board => {RF.editBend(board, b.id, {[k]:q}, defs);}), own = flex.bends.find(x => x.id === b.id);
+        td(txt(b.name, "Bend name", q => set("name")(q || b.name)));
+        tr.append(el("td", res.regions.find(g => g.id === b.region)?.name || "Outside"), el("td", xy(b.a)), el("td", xy(b.b)));
+        td(txt(String(b.angle), "Bend angle", set("angle"), "number", {unit:"°"}));
+        td(txt(show(b.radius), "Inside bend radius", set("radius"), "length"));
+        // Without a width of its own the zone is as wide as the bend needs, which the empty field shows.
+        td(txt(own.width ? show(own.width) : "", "Bend zone width", set("width"), "length", {placeholder:show(b.width), optional:true}));
         // Fold order (flex-fold.js): lower folds first in the 3D view; empty folds with the first group.
-        td(txt(b.order ? String(b.order) : "", "Fold order", q => {if (Number.isInteger(q) && q >= 1 && q <= 99) b.order = q; else delete b.order;}, "count"));
-        const dyn = K.checkbox("", {checked:!!b.dynamic, onChange:on => {b.dynamic = on; changed(); paintRegions();}}).querySelector("input");
+        td(txt(b.order ? String(b.order) : "", "Fold order", q => set("order")(q || null), "number", {optional:true}));
+        const dyn = K.checkbox("", {checked:b.dynamic, onChange:set("dynamic")}).querySelector("input");
         dyn.setAttribute("aria-label", "Dynamic flexing"); td(dyn);
-        const need = rb?.flex ? WaffleRigidFlex.minBendRadius(rb.thickness, rb.copperCount, b.dynamic, r || undefined) : null;
-        tr.append(el("td", need ? show(need.radius) + " " + unit + " (" + need.ratio + "× " + show(rb.thickness) + ")" : rb?.region ? "Rigid region" : "—", need && b.radius + 1e-9 < need.radius ? "stk-warn" : ""));
-        td(rowActions(button("Remove", () => {bendsState.splice(i, 1); changed(); paintRegions();}, "", "Remove bend " + b.name, {size:"sm"})));
-        if (rb && !b.width) tr.title = "Zone width defaults to the arc length, " + show(rb.width) + " " + unit;
-        bb.append(tr);
-      });
-      // A new bend by its two end points.
-      const ends = ["X1", "Y1", "X2", "Y2"].map(k => coord("Bend line " + k + " in " + unit, k));
-      const pair = (a, b) => {const p = el("div", null, "stk-prop-pair"); p.append(a[0], b[0]); return p;};
-      const addBend = button("Add bend", () => {
-        const v = ends.map(([, x]) => parse(x.value));
-        if (!v.every(Number.isFinite) || Math.hypot(v[2] - v[0], v[3] - v[1]) < 1e-6) {say("Enter two different end points for the bend line.", "error"); return;}
-        const ids = new Set(bendsState.map(x => x.id)); let n = bendsState.length + 1; while (ids.has("bend-" + n)) n++;
-        bendsState.push({id:"bend-" + n, name:"Bend " + n, a:[v[0], v[1]], b:[v[2], v[3]], angle:90, radius:1, width:0, dynamic:false}); changed(); paintRegions();
-      }, "", null, {size:"sm"});
-      const bends = K.section("Bend lines", {}, bt);
-      if (!bendsState.length) bends.append(K.empty({title:"No bend lines", text:"Draw one on the board in Board planning mode, or add one by coordinate."}));
-      bends.append(K.propRow("From", pair(ends[0], ends[1])), K.propRow("To", pair(ends[2], ends[3])), K.propRow("", addBend));
-      regionsBody.append(regions, bends);
+        const need = b.flex ? RF.minBendRadius(b.thickness, b.copperCount, b.dynamic, r || undefined) : null;
+        tr.append(el("td", need ? show(need.radius) + " " + unit + " (" + need.ratio + "×)" : b.region ? "Rigid region" : "—", need && Math.min(b.radius, b.zoneRadius) + 1e-6 < need.radius ? "stk-warn" : "",
+          need ? {title:need.ratio + " times the region's " + show(b.thickness) + " " + unit + " thickness"} : undefined));
+        td(removeBtn("bend", b.name, board => {RF.removeBend(board, b.id);}));
+        if (b.zoneRadius + 1e-6 < b.radius) bends.append(warn(b.name + ": a " + show(b.width) + " " + unit + " zone bends the board to an inside radius of " + show(round(b.zoneRadius, 3)) + " " + unit + ", not " + show(b.radius) + " " + unit + ". That radius needs a zone of " + show(round(b.arcLength, 3)) + " " + unit + "."));
+      }
+      if (!res.bends.length) bends.append(K.empty({title:"No bend lines", text:"Draw one on the board, or add one by its two ends."}));
+      bends.append(...byPoints("Bend line", "From", "To", "Add bend", (board, a, b) => RF.addBend(board, {a, b}, defs)));
+
+      const [vt, stiffRow] = table("Stiffeners", ["Name", "Side", "Material", "Thickness", "#Size", ""]), stiffeners = K.section("Stiffeners", {}, vt);
+      for (const s of flex.stiffeners) {
+        const [tr, td] = stiffRow(), set = k => q => flexEdit(board => {RF.editStiffener(board, s.id, {[k]:q}, defs);}), [x0, y0, x1, y1] = RF.geometry.box(s.points);
+        td(txt(s.name, "Stiffener name", q => set("name")(q || s.name)));
+        td(K.select(["Top", "Bottom"], {value:s.side, label:"Side of " + s.name, onChange:set("side")}));
+        td(txt(s.material, "Stiffener material", q => set("material")(q || s.material)));
+        td(txt(show(s.thickness), "Stiffener thickness", set("thickness"), "length"));
+        tr.append(el("td", show(x1 - x0) + " × " + show(y1 - y0) + " " + unit, "is-number"));
+        td(removeBtn("stiffener", s.name, board => {RF.removeStiffener(board, s.id);}));
+      }
+      if (!flex.stiffeners.length) stiffeners.append(K.empty({title:"No stiffeners", text:"Draw an outline on the board, or add a rectangle by two corners. A stiffener layer in a substack covers its whole region instead."}));
+      const {material, thickness} = blank("Stiffener");
+      stiffeners.append(...byPoints("Stiffener", "Corner", "Opposite corner", "Add stiffener", (board, a, b) =>
+        RF.addStiffener(board, {side:"Bottom", material, thickness, points:[a, [b[0], a[1]], b, [a[0], b[1]]]}, defs)));
+      regionsBody.append(regions, bends, stiffeners);
     }
 
     // A tab shows its panel as the dialog's body and its commands on the toolbar band.

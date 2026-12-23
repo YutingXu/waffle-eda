@@ -20,7 +20,9 @@
   },
   {
    "action": "add-bend-line",
-   "commands": [],
+   "commands": [
+    "add-bend-line"
+   ],
    "labels": [
     "Add bend line"
    ],
@@ -29,7 +31,8 @@
    ],
    "reason": "pointer drawing of flex bend lines; the stack is edited with stackup_propose.",
    "sources": [
-    "index.html"
+    "index.html",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -106,6 +109,24 @@
    ],
    "status": "command",
    "target": "add_document"
+  },
+  {
+   "action": "add-stiffener",
+   "commands": [
+    "add-stiffener"
+   ],
+   "labels": [
+    "Add stiffener"
+   ],
+   "menus": [
+    "design"
+   ],
+   "reason": "pointer drawing of a stiffener outline; the stack is edited with stackup_propose.",
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "interactive"
   },
   {
    "action": "align-bottom",
@@ -10028,7 +10049,9 @@
   },
   {
    "action": "split-region",
-   "commands": [],
+   "commands": [
+    "split-region"
+   ],
    "labels": [
     "Split region"
    ],
@@ -10037,7 +10060,8 @@
    ],
    "reason": "pointer drawing of rigid-flex regions; the stack is edited with stackup_propose.",
    "sources": [
-    "index.html"
+    "index.html",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -11494,9 +11518,9 @@
  "summary": {
   "command": 138,
   "headless": 317,
-  "interactive": 345,
+  "interactive": 346,
   "missing": 0,
   "tool": 179,
-  "total": 662
+  "total": 663
  }
 }

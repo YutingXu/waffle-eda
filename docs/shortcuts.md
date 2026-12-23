@@ -110,7 +110,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 
 ## Altium-style (default)
 
-328 of 519 commands have a default key.
+328 of 522 commands have a default key.
 
 ### File
 

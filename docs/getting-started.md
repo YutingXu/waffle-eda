@@ -67,6 +67,15 @@ Frames include complete wires, buses, symbols and nested rectangles. A point ann
    - **Follow** is on whenever the other pane shows a document of the other kind. Click a part, pin, wire, track or net and the other pane eases to the matching objects and pulses them briefly; your pane keeps the focus. It does not move when the object is already comfortably in view, and it never zooms in further than about 12 mm of board (60 mm of sheet). Turn it off with the eye on the other pane's tab strip or **Window → Follow in other pane**; the choice lasts for the session.
    - Ctrl/⌘+click a board object to highlight its net: the net lights up in both panes. Ctrl/⌘+double-click still cross-probes explicitly (also without a split), and a plain double-click still opens Properties.
 
+### Flex and rigid-flex boards
+
+- **Mark what is flex.** In **Design → Layer stack manager…**, turn on **Flex** beside the stack's name. The layers stay as they are; **Use flex layers** then replaces the solder mask with coverlay and the dielectrics with polyimide. An all-flex board needs nothing more. For a rigid-flex board, choose **New flex…** to add a flex substack that shares the outer copper layers.
+- **Regions.** Each region of the board uses one substack. Choose **Design → Board planning → Split region** and click a line across the board: it may have corners, and a double-click or Enter ends it. The **Board regions** tab of the manager splits at a coordinate, sets each region's substack, and joins two regions with **Merge with**. When the board outline changes, the regions follow it.
+- **Bend lines.** **Add bend line** takes the two ends of the line, which should run right across a flex region. The radius is the **inside radius**, from the board's surface to the centre of the bend. A new bend starts at the smallest static radius IPC-2223 allows for the region, or 1 mm if that is larger. Leave **Zone width** empty to make the bend zone as wide as the radius needs; a narrower zone bends the board more tightly, and the manager shows the radius you really get.
+- **Stiffeners.** **Add stiffener** draws an outline on the board; press Tab for its side, material and thickness. The Board regions tab lists stiffeners and adds rectangles. A **Stiffener** layer in a substack covers the whole region instead.
+- **Coverlay openings.** Every pad gets an opening. To make one opening over several pads, or a custom one, draw a closed filled shape on the **Top mask** or **Bottom mask** layer.
+- **Checks and outputs.** The *Rigid-Flex* rules check bend radius, vias and parts near bends, tracks across bends, solid copper, stiffeners and the coverlay web. They run once a stack is marked flex or the board has regions, bends or stiffeners. The fabrication outputs add coverlay, stiffener and region drawings, with notes that list the build-ups and bends, and **Fold** in the 3D view bends the board.
+
 ### Touchscreen
 
 The same gestures work on every canvas, however dense the design:

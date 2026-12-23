@@ -2666,9 +2666,6 @@
     case "cut":designClipboard.copy(true);break;
     case "paste":designClipboard.paste();break;
     case "measure":setTool("measure");break;
-    case "split-region":case "add-bend-line":
-      if(!pcb()||!globalThis.WaffleRigidFlex){info("Open a board layout first.");break;}
-      WaffleRigidFlex.pickPlanningLine(a,{doc,defs:()=>defs,edit,draw,info,pickPoint});break;
     case "fit-objects":case "fit-document":executeKey(a);break;
     case "duplicate":beginPaste(WaffleEditSelection.capture(doc(),defs,selectedIds,false,project.blobs,project));break;
     case "select-all":assignSelection(doc().items.filter(item=>selectable(item)).map(i=>i.id));inspect();syncTools();draw();break;

@@ -374,6 +374,7 @@ globalThis.WaffleKeymap = (() => {
     ["board-cutout-rect","Place rectangular board cutout","Design",{when:"pcb",short:"Rectangular cutout"}],
     ["board-cutout-poly","Place polygonal board cutout","Design",{when:"pcb",short:"Polygonal cutout"}],
     ["room-rect","Place rectangular room","Design",{when:"pcb"}],["room-poly","Place polygonal room","Design",{when:"pcb"}],["room-edit-vertices","Edit room shape vertices","Design",{when:"pcb"}],
+    ["split-region","Split region","Design",{when:"pcb"}],["add-bend-line","Add bend line","Design",{when:"pcb"}],["add-stiffener","Add stiffener","Design",{when:"pcb"}],
     ["keep-routing","Keep routing","Routing"],
     ["route-conflict","Cycle routing conflict mode","Routing",{when:"pcb"}],
     ["route-gloss-effort","Cycle gloss effort (weak, strong, off)","Routing",{when:"pcb"}],

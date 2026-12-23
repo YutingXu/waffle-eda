@@ -893,32 +893,7 @@ globalThis.WaffleRigidFlex = (() => {
     ctx.restore();
   }
 
-  // Board Planning turns two picked points into a split line or a bend line.
-  async function pickPlanningLine(action, {doc, defs, edit, draw, info, pickPoint}) {
-    if (!isPlanning()) { setPlanning(true); draw(); }
-    const split = action === "split-region";
-    const first = await pickPoint(split ? "Split region: click the start of the split line." : "Bend line: click the start of the bend line.");
-    if (!first) return;
-    const second = await pickPoint("Click the end of the line.");
-    if (!second) return;
-    try {
-      // Regions and bends are kept in the board's layer stack: the undo journal is told that field.
-      const board = doc();
-      edit(() => {
-        if (split) {
-          const result = splitRegion(board, {a: first, b: second}, {defs: defs()});
-          if (!result.ok) throw Error(result.problem);
-          info("Region split. Assign substacks in Layer Stack Manager › Board Regions.");
-        } else {
-          const bend = addBend(board, {a: first, b: second}, defs());
-          info(bend.name + " added (90°, inside radius " + bend.radius + " mm). Edit it in Layer Stack Manager › Board Regions.");
-        }
-      }, undefined, [{doc: board, items: [], fields: ["stackup"]}]);
-      draw();
-    } catch (error) { info(error.message); }
-  }
-
-  return Object.freeze({regions, setRegions, pickPlanningLine, splitRegion, mergeRegions, splitPolygon, assignStack, addBend, editBend, removeBend, addStiffener, editStiffener, removeStiffener,
+  return Object.freeze({regions, setRegions, splitRegion, mergeRegions, splitPolygon, assignStack, addBend, editBend, removeBend, addStiffener, editStiffener, removeStiffener,
     regionsResolved, regionAt, stacksAlong, piecesAlong, minBendRadius, bansVias, unmarkedFlex, RATIOS, check, fabLayers, coverlayOpenings, fabNotes, setPlanning, planning:isPlanning, drawPlanning,
     geometry:Object.freeze({area, inside, box, segDist, segSegDist, convexOverlap, polyOverlap, areaOverlap, segInside}), has:own});
 })();
