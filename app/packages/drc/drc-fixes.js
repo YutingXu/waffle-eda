@@ -278,16 +278,16 @@ globalThis.WaffleDRCFixes = (() => {
       for (const n of nets) { const m = st.members.get(n); if (m) { m.delete(id); if (!m.size) st.members.delete(n); } }
       st.loose.delete(id);
     }
-    // The objects of net n whose copper box meets b: fn(id, item). They come in the order of a grid of cells of 2, 16
+    // The objects of net n whose copper box meets b, of those want(id, item) asks for: fn(id, item). They come in the order of a grid of cells of 2, 16
     // and 128 mm, each object in the finest where it covers at most 64 (larger ones first of all): the coarsest
     // first, by the first cell the query meets the object in, then as they stand on the board, an edited object last
     // (st.late: id → its turn). Findings made again join the list in this order.
     const LEVELS = [2, 16, 128];
-    function near(n, b, board, fn) {
+    function near(n, b, board, want, fn) {
       const members = st.members.get(n), found = [];
       if (!members) return;
       const visit = id => {
-        if (!members.has(id)) return;
+        if (!members.has(id) || !want(id, board.order.get(id))) return;
         let box = board.reach.get(id);
         if (box === undefined) board.reach.set(id, box = st.loose.get(id) ?? copperBox(board.order.get(id), board.doc, board.defs));
         if (!overlaps(box, b)) return;
@@ -355,10 +355,10 @@ globalThis.WaffleDRCFixes = (() => {
       for (const b0 of boxes) {
         const b = [b0[0] - g, b0[1] - g, b0[2] + g, b0[3] + g];
         near(n, b, board, (id, i) => {
-          if (!isTrack(i) || (i.net || "") !== n) return;
+          if (out.has(id) || !isTrack(i) || (i.net || "") !== n) return false;
           const p = i.points, a = p[0], z = p.at(-1);
-          if (a[0] >= b[0] && a[0] <= b[2] && a[1] >= b[1] && a[1] <= b[3] || z[0] >= b[0] && z[0] <= b[2] && z[1] >= b[1] && z[1] <= b[3]) out.add(id);
-        });
+          return a[0] >= b[0] && a[0] <= b[2] && a[1] >= b[1] && a[1] <= b[3] || z[0] >= b[0] && z[0] <= b[2] && z[1] >= b[1] && z[1] <= b[3];
+        }, id => out.add(id));
       }
     }
     function recheck(doc, defs, n, tracks, board, label) {
@@ -370,7 +370,7 @@ globalThis.WaffleDRCFixes = (() => {
         const i = board.order.get(id), g = (i.width || 0) / 2 + 1e-5; items.add(i);
         for (const q of [i.points[0], i.points.at(-1)]) {
           const b = [q[0] - g, q[1] - g, q[0] + g, q[1] + g];
-          near(n, b, board, (other, o) => items.add(o));
+          near(n, b, board, () => true, (other, o) => items.add(o));
         }
       }
       for (const id of tracks) clearTrack(id);
