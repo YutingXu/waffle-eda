@@ -192,6 +192,25 @@ function run(doc, defs, project, rounds, label) {
   console.log("ok - an object is found by the box it has now, and a board with an id twice is checked whole");
 }
 {
+  // Copper that stands out of the board's box of its object: a little (a via's, an arc's) widens every query, and the
+  // object is not asked of each one; more, and it is. Either way a track that ends on that copper touches it.
+  for (const [out, asked] of [[.9, 0], [1.5, 1]]) {
+    const D = WaffleDRCOnline, d = Waffle.sheet("pcb", "Standing out"), defs = new Map(), via = {id: "v", kind: "via", x: 10, y: 10, diameter: 2, drill: 1, layer: "Multi", net: "A"};
+    d.outline = [[0, 0], [300, 0], [300, 100], [0, 100]];
+    d.items.push(via, {id: "t", kind: "track", layer: "Top", width: .2, net: "A", points: [[20, 10], [30, 10]]});
+    for (let k = 0; k < 70; k++) d.items.push({id: "f" + k, kind: "via", x: 5 + k * 4, y: 90, diameter: .6, drill: .3, layer: "Multi", net: "A"});
+    const project = {format: "atrium", name: "Out", library: [], documents: [d]}, E = F.extras();
+    const box = i => { const b = D.extent(i, d, defs); return i === via ? [b[0], b[1], b[2] - out, b[3]] : b; };
+    const update = () => E.update(d, defs, {store: U, project, board: WaffleSpatial.boardObjects(WaffleSpatial.boardOrder(d), new Map(d.items.map(i => [i.id, box(i)])))});
+    U.reset(); U.touch(project); U.sync(project);
+    assert.deepEqual(update().map(v => v.end), [-1]);
+    d.items[1].points = [[10.95, 10], [30, 10]]; U.record(project, {doc: d, items: [d.items[1]]});
+    assert.deepEqual(update().map(v => v.end), [1], "the end on the via's rim touches it");
+    assert.equal(E.state().loose.size, asked);
+  }
+  console.log("ok - copper that stands out of the board's box of its object is found");
+}
+{
   const {d, defs} = makeWaffleBenchmarkBoard(160);
   for (const [n, i] of d.items.entries()) if (i.kind === "track" || i.kind === "via") i.net = "N" + (n % 400);
   const project = {format: "atrium", name: "Dense", library: WaffleParts.catalogue, documents: [d]};
