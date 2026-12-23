@@ -691,9 +691,10 @@ for (const big of [false, true]) {
 // Whatever somebody else puts into the project between a step and its Undo (a sheet read late, a file changed on
 // disk), Undo, Redo, a History preview and a branch switch change what the steps changed and nothing else. A step
 // is lost only when the outside change touched what it touched, and always then. A drag under way meanwhile is one step
-// when it is dropped, or nothing; a release takes the steps before it, and a drag goes on from there. Random sequences
-// against a plain model: the project as a map from path to value, a step as the paths it changed. The lists and fields come from a
-// walk of the project, so a new one is covered as soon as the fixture has it.
+// when it is dropped, with what a peer changed during it, or nothing; a release takes the steps before it, and a drag
+// goes on from there. Random sequences against a plain model: the project as a map from path to value, a step as the
+// paths it changed. The lists and fields come from a walk of the project, so a new one is covered as soon as the
+// fixture has it.
 {
   const plain = v => v !== null && typeof v === "object" && !Array.isArray(v), told = v => v !== undefined && typeof v !== "function";
   const byId = (list, path) => list.length ? list.every(e => plain(e) && e.id != null) : /\/(items|documents|library|layoutBlocks)$/.test(path);
@@ -724,7 +725,7 @@ for (const big of [false, true]) {
   const dangling = p => { const ids = new Set(p.library.map(d => d.id)); return p.documents.flatMap(d => d.items.filter(i => i.kind === "part" && !ids.has(i.def))); };
   const fixture = () => { const p = board(12); for (const i of I(p)) if (i.kind === "part") i.def = "d" + i.x; return Object.assign(p, {layoutBlocks: [{id: "lb1", name: "Block"}], settings: {snap: true, width: 1}}); };
   const samples = new Map(places(fixture()).filter(([, v]) => Array.isArray(v)).map(([path, v]) => [shape(path), json(v[0])]));
-  const seen = {user: new Set(), outside: new Set()}, count = {undo: 0, redo: 0, branch: 0, preview: 0, kept: 0, lost: 0, late: 0, cursor: 0, replaced: 0, dropped: 0, cancelled: 0, release: 0, apart: 0};
+  const seen = {user: new Set(), outside: new Set()}, count = {undo: 0, redo: 0, branch: 0, preview: 0, kept: 0, lost: 0, late: 0, cursor: 0, replaced: 0, dropped: 0, cancelled: 0, release: 0, apart: 0, peer: 0};
 
   function sequence(seed, steps, many) {
     let uid = 0, clean = null;
@@ -814,10 +815,15 @@ for (const big of [false, true]) {
         if (held) { clean?.outside.add(held); foreign.add(held.slice(9)); for (const s of log.values()) if (s.moved.get(held)?.includes(undefined)) s.moved.delete(held); }
       }
       const newest = (list, paths, key) => list.findLastIndex(s => meet(log.get(s)[key].keys(), paths)) + 1;
-      for (const [list, n] of [[h, h2], [f, f2]]) {
+      // (A drag under way holds what a peer changed since its mark, or starts behind it: then every step before it is gone.)
+      const peers = held?.peers || [], start = held && U.project(held.mark);
+      assert.ok(!held || start, "a drag under way keeps the place its step starts at");
+      const from = peers.length && read(start).values, p2 = peers.filter(s => [...log.get(s).moved].some(([k, [was]]) => from.get(k) !== was)).length;
+      for (const [list, n] of [[h, h2], [f, f2], [peers, p2]]) {
         assert.ok(n >= newest(list, moved.keys(), "moved"), "no step is kept that changed what the outside change changed");
-        assert.ok(n <= newest(list, touched, "touched"), "no step is lost that the outside change did not touch: " + n);
+        assert.ok(n <= newest(list, touched, "touched") || list === h && p2, "no step is lost that the outside change did not touch: " + n);
       }
+      yielded(peers.splice(0, p2));
       for (const br of U.branches()) { const there = lines.get(br); let k = 0; while (there[k] === line[k] && k < there.length) k++; assert.ok(!there.slice(k).some(s => meet(log.get(s).moved.keys(), moved.keys())), "nor a branch"); }
       yielded(h.slice(0, h2));
       count.lost += lost; count.kept += e.history.length + e.future.length;
@@ -873,25 +879,35 @@ for (const big of [false, true]) {
         if (disk) change("outside", pick(places(p).filter(([path]) => !/^\/(documents|library)/.test(path))));
         for (const k of diff(before.values, read(p).values).keys()) clean?.outside.add(k);
         yielded(line);
+        if (held) yielded(held.peers.splice(0));
         U.seal(e.history, e.future, disk, held?.mark); count.release++;
         assert.equal(e.history.length + e.future.length + U.branches().length, 0, "a release takes every step");
+      },
+      // A peer's edit of another object while a drag is under way. (Not verified as it is recorded: nothing has told of the drag yet.)
+      peer() {
+        const free = d => d.items.filter(i => !held.items.includes(i)), doc = pick(p.documents.filter(d => free(d).length)), before = read(p), name = id("peer");
+        if (!doc) return;
+        const item = pick(free(doc));
+        globalThis.ATRIUM_UNDO_VERIFY = false;
+        try { U.peerPatch(p, () => { item.v = id("v"); U.record(p, {doc, items: [item]}); }); } finally { globalThis.ATRIUM_UNDO_VERIFY = "throw"; }
+        log.set(name, entry(before, [])); held.items.push(item); held.peers.push(name); spot = "/documents/" + doc.id + "/items"; count.peer++;
       },
       drag() {
         const doc = pick(p.documents.filter(d => d.items.length));
         if (!doc) return;
         const item = pick(doc.items), had = "x" in item, x = item.x;
         const hint = {doc, items: [item]}, back = () => { if (had) item.x = x; else delete item.x; }, there = () => p.documents.includes(doc) && doc.items.includes(item), name = id("step");
-        held = {doc, back, mark: U.mark(p)};
-        for (let k = 1 + rnd(3); k > 0 && there(); k--) { item.x = id("v"); const by = pick(["late", "outside", "outside", "release", ""]); if (by && (by !== "release" || !rnd(4))) actions[by](); }
-        const {mark} = held, to = item.x; held = null;
-        back(); const before = read(p); item.x = to;
+        held = {doc, items: [item], back, mark: U.mark(p), peers: []};
+        for (let k = 1 + rnd(3); k > 0 && there(); k--) { item.x = id("v"); const by = pick(["late", "outside", "outside", "peer", "peer", "release", ""]); if (by && (by !== "release" || !rnd(4))) actions[by](); }
+        const {mark, peers} = held, to = item.x; held = null;
+        back(); const before = expected(read(p), [...peers].reverse(), []); item.x = to;
         if (!there() || !rnd(3)) { U.rollback(mark, hint); same(read(p), before, "a cancelled drag leaves nothing"); count.cancelled++; return; }
         if (rnd(4)) item.x = id("v");
-        const moved = item.x !== x;
+        const moved = item.x !== x || peers.length > 0;
         assert.equal(U.unchanged(mark, p, hint), !moved, "a drop knows whether it moved anything");
         if (!moved) return;
         U.checkpoint(e.history, e.future, mark, "drag"); U.touch(p, hint); U.sync();
-        step(name, before, []); forked(line); line = [...line, name]; count.dropped++;
+        step(name, before, peers.flatMap(s => [...log.get(s).touched])); forked(line); line = [...line, name]; count.dropped++;
       }
     };
     // A reader that asks what changed since a moment is told of every change, or that the store cannot say.
