@@ -1713,8 +1713,6 @@
     if(!designatorFollow||!pcb()||!ids.length||!globalThis.WaffleDesignators)return [];
     return WaffleDesignators.apply(doc(),WaffleDesignators.relayout(doc(),defs,ids,{project}))||[];
   }
-  // The parts whose designators the end of a drag places again.
-  const designatorsOf=d=>d.designators&&d.translation?d.translation.affected.filter(i=>i.kind==="part").map(i=>i.id):[];
   function alignCommand(a){
     const guides=globalThis.WaffleGuides;
     if(!guides){info("This feature is unavailable in this build.");return;}
@@ -3232,7 +3230,7 @@
         const named=routed===false?undefined:dragHint(routed,schAuto,{},d);
         if(rejectLocked(d.before,named))d.says="";
         else{
-          const st=pcbEdit?.settle?.(undefined,named&&[named],designatorsOf(d)),hint=routed===false?undefined:dragHint(routed,schAuto,st,d);
+          const st=pcbEdit?.settle?.(undefined,named&&[named],globalThis.WaffleBoardEdit?.designatorsOf(d)),hint=routed===false?undefined:dragHint(routed,schAuto,st,d);
           // (A drag deletes nothing: a meander that went with its track was routed away.)
           if(st?.meanders?.gone)d.routing=[d.routing,A.lostMeanders(st.meanders.gone,true)].filter(Boolean).join(" · ");
           const ch=chSettle(hint);

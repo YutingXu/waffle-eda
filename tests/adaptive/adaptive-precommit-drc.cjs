@@ -12,7 +12,7 @@ const {appFile} = require("../support/app-source-paths.cjs");
 
 for (const m of [
   "project-session", "model", "parts", "nav-common", "spatial", "connectivity", "design-query-record",
-  "undo-store", "rules", "drc", "pcb-edit", "problem-marks", "drc-markers", "drc-online", "drc-view"
+  "undo-store", "stackup", "board-edit", "rules", "drc", "pcb-draw", "pcb-edit", "problem-marks", "drc-markers", "drc-online", "drc-view"
 ]) {
   require(appFile(m + ".js"));
 }
@@ -1265,6 +1265,39 @@ test("20. unrelated dragged item (filtered.length === rawBase.length) keeps publ
     } finally {
       globalThis.WaffleDRCMarkers = Markers;
     }
+  });
+});
+
+// Without a router session, and with one that has no track to take along (every drag of a part or a via has one).
+for (const reroute of [null, {state: {connections: 0, rigid: 0, buses: 0}}])
+test("21. the preview shows the board after the drop: what follows the drag is in it, and the board is left as it is" + (reroute ? " (router session)" : ""), async () => {
+  await withIntegrationEnv(async ({fixture, host, clock, domDoc}) => {
+    const {doc, project, defs, rules} = fixture, via = doc.items.find(i => i.id === "via-a"), B = globalThis.WaffleBoardEdit;
+    // A teardrop that goes when its via leaves the track, a foreign track in the hand that lands where it was, and a
+    // dimension on copper that follows the via across trk-b.
+    const foreign = {kind: "track", id: "trk-c", net: "NET_C", width: 0.1, layer: "Top", points: [[5.4, 3.35], [5.4, 6]]};
+    const dimension = {...globalThis.WafflePCBDraw.dimensionItem("aligned", [[0, 0], [9, 4]], {offset: 3, refs: [{id: "via-a"}, {id: "part-a", local: [0, 0]}]}), id: "dim", layer: "Top"};
+    doc.items.push(foreign, dimension, {kind: "track", id: "trk-via", net: "NET_A", width: 0.1, layer: "Top", points: [[5, 0], [8, 0]]},
+      {kind: "graphic", teardrop: true, id: "drop", net: "NET_A", layer: "Top", shape: "polygon", fill: true, width: 0, teardropTrack: "trk-via", teardropAnchor: "via-a", points: [[5.2, 0.35], [6, 0.05], [6, -0.05], [5.2, -0.35]]});
+    B.followDimensions(doc, project);
+    domDoc.dispatch("pointerdown", {target: host._canvas, button: 0, pointerId: 70, pointerType: "mouse", clientX: 10, clientY: 10});
+    via.x = -3; foreign.points = [[5.4, 0.35], [5.4, 3]];
+    const drag = {kind: "move", before: {}, reroute, translation: {affected: [via, foreign]}};
+    host._setDrag(drag);
+    host.emit("move-preview", drag);
+    const held = JSON.stringify(project), live = JSON.stringify(doc);
+    domDoc.dispatch("pointermove", {target: host._canvas, buttons: 1, pointerId: 70, pointerType: "mouse", clientX: 35, clientY: 10});
+    clock.advance(150);
+    const pairs = (list, ids) => [...new Set(list.filter(v => ids.has(v.id) || ids.has(v.otherId)).map(v => [v.type, ...[v.id, v.otherId].sort()].join(" ")))].sort();
+    const preview = reroute ? View.violations(doc.id) : View.precommitPreview();
+    assert.deepEqual([JSON.stringify(project), JSON.stringify(doc)], [held, live], "the preview changes nothing");
+    domDoc.dispatch("pointerup", {target: host._canvas, pointerId: 70, pointerType: "mouse"});
+    host._setDrag(null);
+    const ids = new Set(["via-a", "trk-c", "dim", "drop"]), before = pairs(Rules.drc(doc, defs, rules, {project}).violations, ids);
+    B.settle(doc, project, defs, {touched: [via, foreign]});
+    const after = pairs(Rules.drc(doc, defs, rules, {project}).violations, ids);
+    assert.ok(before.some(p => p.includes("drop")) && !after.some(p => p.includes("drop")) && after.some(p => p.includes("dim")), "the case tells the two boards apart");
+    assert.deepEqual(pairs(preview, ids), after, "the violations of the board after the drop");
   });
 });
 

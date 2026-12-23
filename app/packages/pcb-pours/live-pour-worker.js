@@ -387,7 +387,7 @@
     else delete d.sourcePourSignature;
   }
   async function speculateRefill(message) {
-    const {id, overlay, known, failed, variant, length} = message;
+    const {id, overlay, removed = [], known, failed, variant, length} = message;
     specPending = null;
     if (!project || !project.documents?.[board]) {
       G.postMessage({type:"result", id, speculative:true, skipped:true});
@@ -410,6 +410,7 @@
         G.postMessage({type:"result", id, speculative:true, skipped:true});
         return;
       }
+      if (removed.length) doc.items = doc.items.filter(i => !removed.includes(i.id));
       const scratchProject = {...project, documents:project.documents.slice()};
       G.WaffleSignals?.attach?.(scratchProject);
       const {ruleSet} = P._internal.heldRules(doc, {project:scratchProject});
@@ -423,7 +424,7 @@
       if (!value) return;
       const {drawing, ...result} = value;
       if (result.stats) result.stats.components = windowed;
-      specPending = {id, rows, drawing:drawing || null, stamp:result.stamp || null};
+      specPending = {id, rows, removed, drawing:drawing || null, stamp:result.stamp || null};
       if (drawing) streamDrawing(id, doc, drawing, result, {speculative:true});
       G.postMessage({type:"result", id, speculative:true, result});
     } finally {
@@ -639,8 +640,9 @@
           const meta = docMeta.get(d); if (meta) meta.pours++; versions = null;
           pending = null;
         } else if (m.type === "acceptSpeculate" && specPending?.id === m.id && project?.documents?.[board]) {
-          const {rows, drawing, stamp} = specPending, d = project.documents[board];
+          const {rows, removed, drawing, stamp} = specPending, d = project.documents[board];
           specPending = null;
+          if (removed.length) patch({type:"remove", keys:removed});
           if (rows.length) { patch({type:"replace", rows}); d.items = d.items.slice(); order++; }
           if (drawing) { commitDrawing(d, drawing, stamp); const meta = docMeta.get(d); if (meta) meta.pours++; }
           versions = m.version !== undefined ? (m.version ?? null) : null;

@@ -311,7 +311,8 @@ globalThis.WaffleBoardEdit = (() => {
 
   // ------------------------------------------------------------------ after an edit
   // Every edit of a board ends with settle(): followPlan() says what must follow the edit and applyFollow() does it, in
-  // the same undo step.
+  // the same undo step. A drag that pauses asks followPlan() the same of the board under it (afterDrop), so what is
+  // worked out ahead of a drop is what the drop then makes.
   /**
    * What follows an edit on a board, read from the board as the edit left it. Nothing is changed.
    *  changed: new rows for objects the board keeps. An unlocked teardrop left stale (its track, pad or via was deleted,
@@ -391,6 +392,34 @@ globalThis.WaffleBoardEdit = (() => {
   function followDimensions(doc, project, touched) {
     return applyFollow(doc, {changed: dimensionsBehind(doc, touched ? editedNow(doc, project, {touched}) : null, []), removed: []});
   }
+  /** The objects a drag holds on a board and moves as they are, or null while a drop would do more than that: tracks to
+   *  re-route (the router's session is there for every part and via, also one without any), a slide, a resize, or nothing lifted yet. */
+  function inHand(drag) {
+    if (!drag?.before || drag.kind && drag.kind !== "move" || drag.slide) return null;
+    if (drag.reroute) { const s = drag.reroute.state; if (!s || s.connections || s.rigid || s.buses) return null; }
+    const held = drag.segment ? [drag.item, ...(drag.segment.followers || []).map(f => f.wire)] : drag.translation?.affected || drag.items || [drag.item];
+    return [...new Set([...held, ...drag.mirrorItems || []])];
+  }
+  /** Ids of the parts whose designators are placed again when this drag is dropped. */
+  const designatorsOf = drag => drag.designators && drag.translation ? drag.translation.affected.filter(i => i.kind === "part").map(i => i.id) : [];
+  /** What a drop here and now would leave different on the board: {rows: [the objects, as they would be], removed: [ids]}.
+   *  Null when that is not known (inHand) or is more than `cap` objects. Read on a pause of the drag, never on a move. */
+  function afterDrop(drag, doc, project, defs, cap) {
+    const held = inHand(drag);
+    if (!held || held.length > cap) return null;
+    const U = globalThis.WaffleUndoStore, seq = U?.unrecorded?.() ? null : U?.recordedChanges?.(doc, null)?.seq;
+    const key = seq == null ? null : JSON.stringify([doc.id, seq, held]);
+    let next = planned.get(drag);
+    if (!key || next?.key !== key) {
+      const {changed, removed} = followPlan(doc, project, defs, {touched: [{doc, items: held, library: drag.flipLibrary}], designators: designatorsOf(drag)});
+      const rows = new Map([...held, ...changed].map(i => [i.id, i]));
+      for (const id of removed) rows.delete(id);
+      planned.set(drag, next = {key, rows: [...rows.values()], removed});
+    }
+    return next.rows.length + next.removed.length > cap ? null : next;
+  }
+  // What each drag was last told, and for what: the refill and the check ahead of a drop ask at the same pause.
+  const planned = new WeakMap();
   // ---- what an edit can have left behind
   // What hangs off each object, kept from edit to edit by the change summary (edit-summary.js): "=" + an id has the
   // teardrops on that object (teardropTrack, and teardropAnchor's object), "@" + an id the dimensions standing on it, and
@@ -424,7 +453,7 @@ globalThis.WaffleBoardEdit = (() => {
     let wide = false;
     for (const h of touched) {
       if (!h) continue;
-      if (h.library || h.fields) wide = true;
+      if (h.library === true || h.library?.length || h.fields) wide = true;
       if (h.doc === doc) for (const i of h.items || []) items.push(i);
     }
     return {items, wide: wide || !items.length};
@@ -481,6 +510,6 @@ globalThis.WaffleBoardEdit = (() => {
     keptFor, transformPlan, placePlan, applyTransform, refusal, KEPT, keptReason, hintOf, transform, flip,
     // locks and unions (whether an object is locked is Waffle.locks)
     lockPlan, applyLock, unionOf, mates, unionPlan, applyUnion,
-    // after an edit, inside its undo step
-    followPlan, settle, followDimensions, recorded});
+    // after an edit, inside its undo step; and ahead of one, while a drag pauses
+    followPlan, settle, followDimensions, recorded, inHand, designatorsOf, afterDrop});
 })();

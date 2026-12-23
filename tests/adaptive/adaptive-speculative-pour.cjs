@@ -10,6 +10,8 @@
 //      rejections, zero-delta drop vs normal drop ("change" then "move-end"), miss/late
 //      ThresholdController feedback, WafflePower.idle() skip, overlay cap,
 //      lazy waffle-adaptive-sensors-ready binding, and zero-timer reset cleanup.
+//   4. What follows a drop is predicted with it (WaffleBoardEdit.afterDrop): the predicted objects are those the
+//      drop changes, the copper is that of a full refill, and planning ahead changes nothing.
 
 const assert = require("node:assert/strict");
 const {readFileSync} = require("node:fs");
@@ -30,6 +32,17 @@ load([
   "board-shape",
   "polygon-pour",
   "undo-store",
+  "stackup",
+  "connectivity",
+  "rules",
+  "edit-selection",
+  "edit-summary",
+  "router",
+  "pcb-draw",
+  "teardrops",
+  "designator-place",
+  "designator-plan",
+  "board-edit",
   "finding-table",
   "live-pour-client",
   "adaptive-stats",
@@ -244,13 +257,12 @@ function makeHost(project, doc, defs, canvas) {
   };
 }
 
-function makeTestHarness(title) {
+function makeTestHarness(title, board = makeBoard(title)) {
   Adaptive.setTestEnabled(true);
   Adaptive.clear("all");
   Sensors._reset();
   PP.live.reset();
 
-  const board = makeBoard(title);
   const {canvas, fakeDoc, fakeWin} = makeFakeEnv();
   const host = makeHost(board.project, board.doc, board.defs, canvas);
 
@@ -1282,24 +1294,155 @@ async function main() {
   });
 
   // ---------------------------------------------------------------------------
-  // 9. Owner overlaySignature precision & field coverage
+  // 9. What follows a drop is predicted with it
+  // ---------------------------------------------------------------------------
+  // The example board with a pour over it, its teardrops and an attached dimension, dragged as the editor does it:
+  // the objects move under an undo mark, and the drop settles them.
+  function makeRoutedBoard() {
+    const project = globalThis.WaffleParts.example(), doc = project.documents.find(d => d.kind === "pcb");
+    const defs = new Map(project.library.map(d => [d.id, d])), T = globalThis.WaffleTeardrops;
+    T.apply(doc, T.plan(doc, defs, {}));
+    const find = (kind, net, layer) => doc.items.find(i => i.kind === kind && i.net === net && (!layer || i.layer === layer));
+    const pour = PP.make(rect(1, 1, 35, 21), {id: "p-gnd", net: "GND", layer: "Top", pourIndex: 0});
+    const cutout = {id: "cut", kind: "region", layer: "Top", cutout: true, points: rect(25, 14, 28, 17)};
+    doc.items.push(pour, cutout, {id: "loose", kind: "via", x: 30, y: 4, net: "", layer: "Multi", diameter: 0.8, drill: 0.4});
+    PP.apply(doc, defs, {project});
+    return {project, doc, defs, pour, cutout, find, part: ref => doc.items.find(i => i.ref === ref),
+      dimension(refs, more) {
+        const item = globalThis.WafflePCBDraw.dimensionItem("aligned", [[0, 0], [9, 4]], {offset: 2, refs});
+        doc.items.push(Object.assign(item, {id: "dim"}, more));
+        globalThis.WaffleBoardEdit.followDimensions(doc, project);
+      }};
+  }
+  const B = globalThis.WaffleBoardEdit, text = JSON.stringify, rows = list => [...list].sort((a, b) => a.id < b.id ? -1 : 1);
+  // One drag: `hold` says what is in the hand, `by` how far it goes, `between` what else happens before the drop.
+  // Returns the harness's counters, what was predicted ({overlay, removed}) and what the drop changed.
+  async function dragOnce(prepare, {by = [0.3, 0.2], between, dropAt = by, cancel = false} = {}) {
+    const board = makeRoutedBoard(), held = prepare(board), h = makeTestHarness("Follow", board), {project, doc, defs, host} = h;
+    const drag = {kind: "move", lastDelta: by, ...held}, settled = (touched, designators) => B.settle(doc, project, defs, {touched, designators});
+    const place = held.segment ? to => { drag.item.points = held.item.points.map((p, k) => [held.from[k][0] + to[0], held.from[k][1] + to[1]]); held.segment.stretch(to); }
+      : (drag.translation = globalThis.WaffleEditSelection.translation(doc, defs, held.items), to => drag.translation.apply(...to));
+    try {
+      host.edit(() => { doc.items.find(i => i.id === "loose").x += 0.5; });
+      await until(() => !PP.live.busy && h.workerPort !== null, "the mirror is warm");
+      B.recorded(doc, project, defs);
+      const sent = type => h.workerPort.sentToWorker.filter(m => m.type === type), refills = sent("refill").length;
+      drag.before = Undo.mark(project);
+      place(by);
+      const lifted = text(project), seq = Undo.recordedChanges(doc, null).seq;
+      host.setDrag(drag);
+      h.fakeDoc.emit("pointerdown", {button: 0, target: h.canvas, clientX: 100, clientY: 100, pointerId: 1, pointerType: "mouse"});
+      h.tick(20);
+      h.fakeDoc.emit("pointermove", {buttons: 1, target: h.canvas, clientX: 140, clientY: 100, pointerId: 1, pointerType: "mouse"});
+      h.advance(200);
+      const asked = () => sent("speculateRefill").at(-1);
+      for (let k = 0; k < 5 && !asked(); k++) await wait();
+      if (asked()) { await until(() => h.workerPort.sentFromWorker.some(m => m.type === "result" && m.speculative), "the prediction is worked out"); await wait(10); }
+      assert.equal(text(project), lifted, "planning what follows leaves the project as it was");
+      assert.deepEqual([Undo.unrecorded(), Undo.recordedChanges(doc, null).seq], [false, seq], "and the undo journal");
+      between?.(board, host);
+      h.tick(50);
+      h.fakeDoc.emit("pointerup", {target: h.canvas, clientX: 140, clientY: 100, pointerId: 1, pointerType: "mouse"});
+      host.setDrag(null);
+      const from = Undo.recordedChanges(doc, null).seq;
+      let changed = null;
+      if (cancel) { place([0, 0]); host.emit("move-end"); assert.deepEqual([...Undo.recordedChanges(doc, from).ids], []); }
+      else host.edit(() => {
+        place(dropAt);
+        const items = B.inHand(drag) || held.items, made = settled([{doc, items}], B.designatorsOf(drag));
+        Undo.record(project, {doc, items: [...items, ...made.followed]});
+        const {ids} = Undo.recordedChanges(doc, from), now = new Map(doc.items.map(i => [i.id, i]));
+        changed = {rows: JSON.parse(text(rows([...ids].filter(id => now.has(id)).map(id => now.get(id))))), removed: [...ids].filter(id => !now.has(id)).sort()};
+      });
+      if (!cancel) host.emit("move-end");
+      await until(() => !PP.live.busy, "the drop settles");
+      const got = asked(), {hits, misses, active} = PP.live.speculativeStats();
+      // The copper on the board, however it came about, is that of a refill of the whole board.
+      const whole = JSON.parse(text({...project, documents: project.documents.map(d => d === doc ? {...d, items: d.items} : d)})), copy = whole.documents.find(d => d.id === doc.id);
+      delete copy.pcbDrawing; delete copy.sourcePourSignature;
+      PP.apply(copy, new Map(whole.library.map(d => [d.id, d])), {project: whole});
+      const copper = d => JSON.parse(text({pours: d.pcbDrawing.pours.map(p => ({...p, rings: PP.rings(p)})), signatures: d.pcbDrawing.pourSignatures}));
+      assert.deepEqual(copper(doc), copper(copy), "the copper equals a full refill");
+      // The next edit is solved on the worker's own copy of the board: it has to be the same board.
+      const ahead = got && {rows: JSON.parse(text(rows(got.overlay.map(e => e.item)))), removed: [...got.removed].sort()}, full = sent("refill").length - refills;
+      host.edit(() => { doc.items.find(i => i.id === "loose").x += 0.5; });
+      await until(() => !PP.live.busy, "the next edit settles");
+      assert.deepEqual(PP.stale(doc, defs, {project}), []);
+      return {hits, misses, active, full, ahead, changed, sends: sent("reset").length};
+    } finally { h.cleanup(); }
+  }
+  const hit = async (name, prepare, follows, options) => {
+    const r = await dragOnce(prepare, options);
+    assert.deepEqual(r.ahead, r.changed, name + ": what was predicted is what the drop changed");
+    assert.deepEqual([r.hits, r.misses, r.full], [1, 0, 0], name + ": used, not refilled again");
+    assert.equal(r.sends, 1, name + ": the worker's board stays in step");
+    follows?.(r.ahead, name + ": what follows is in it");
+  };
+  const miss = async (name, prepare, options) => {
+    const r = await dragOnce(prepare, options);
+    assert.deepEqual([r.hits, r.active], [0, false], name + ": not used");
+    return r;
+  };
+  // The via three tracks of VDD end on, and those tracks.
+  const via = b => b.find("via", "VDD"), onVia = b => { const v = via(b); return [v, ...b.doc.items.filter(i => i.kind === "track" && [i.points[0], i.points.at(-1)].some(p => p[0] === v.x && p[1] === v.y))]; };
+  const plain = b => ({items: [b.doc.items.find(i => i.id === "loose")]});
+  const measured = more => b => { b.dimension([{id: "loose"}, {id: b.part("U1").id, local: [1, 0]}], more); return plain(b); };
+  const dimension = (p, why) => assert.ok(p.rows.some(i => i.id === "dim"), why), gone = (p, why) => assert.ok(p.removed.length, why);
+  const again = (p, why) => assert.ok(p.rows.some(i => i.teardrop), why), beside = (p, why) => assert.ok(p.rows.some(i => i.designator), why);
+
+  await test("e2e: what follows a drop is predicted with it, for each kind of drag", async () => {
+    await hit("one via", plain);
+    await hit("a via with a dimension", measured(), dimension);
+    await hit("a via with a locked dimension", measured({locked: true}), dimension);
+    await hit("a via that leaves its tracks", b => ({items: [via(b)]}), gone);
+    await hit("a via with its tracks", b => ({items: onVia(b)}), again);
+    const fixed = b => { const v = via(b); for (const t of b.doc.items) if (t.teardrop && t.teardropAnchor === v.id) t.locked = true; return {items: [v]}; };
+    await hit("a via with locked teardrops, which stay", fixed, p => assert.deepEqual([p.rows.length, p.removed], [1, []]));
+    await hit("a part with teardrops", b => ({items: [b.part("R2")]}), again);
+    await hit("a part with its tracks", b => ({items: [b.part("C1"), ...b.doc.items.filter(i => i.kind === "track" && i.net === "FILTER")]}), again);
+    await hit("a part whose designator follows", b => ({items: [b.part("J2")], designators: true}), beside);
+    await hit("several objects", b => ({items: [b.part("C2"), ...onVia(b), b.find("track", "BUF")]}), gone);
+    await hit("a union", b => { const v = via(b), part = b.part("R1"); v.unionId = part.unionId = "union:1"; return {items: B.mates(b.doc, v)}; }, gone);
+    await hit("a cutout", b => ({items: [b.cutout]}));
+    await hit("a polygon", b => ({items: [b.pour]}));
+    await hit("a track segment with its follower", b => {
+      const [item, wire] = b.doc.items.filter(i => i.kind === "track" && i.net === "GND" && i.layer === "Bottom"), from = item.points.map(p => p.slice()), end = wire.points.map(p => p.slice());
+      return {item, from, segment: {followers: [{wire}], stretch: to => { wire.points = [[end[0][0] + to[0], end[0][1] + to[1]], ...end.slice(1)]; }}};
+    }, gone);
+  });
+
+  await test("e2e: a prediction that is not the board after the drop is thrown away", async () => {
+    await miss("another drop point", plain, {dropAt: [0.9, 0.2]});
+    await miss("an edit before the drop", plain, {between: ({find}, host) => host.edit(() => { find("track", "VIN").width += 0.1; })});
+    await miss("a rule changed before the drop", plain, {between: ({doc}, host) => host.edit(() => { doc.rules = {...RULES, defaults: {...RULES.defaults, clearance: 0.35}}; })});
+    await miss("a dimension put on it before the drop", plain, {between: (b, host) => host.edit(() => measured()(b))});
+    await miss("its teardrops locked before the drop", b => ({items: [via(b)]}), {between: ({doc}, host) => host.edit(() => { for (const t of doc.items) if (t.teardrop) t.locked = true; })});
+    await miss("a cancelled drag", b => ({items: [via(b)]}), {cancel: true});
+    const route = more => ({reroute: {state: {connections: 0, rigid: 0, buses: 0, ...more}}});
+    assert.equal(B.inHand({kind: "move", before: {}, items: [{id: "x"}], ...route()}).length, 1, "a router session without a track changes nothing");
+    for (const drag of [{reroute: {}}, route({connections: 1}), route({rigid: 1}), route({buses: 1}), {slide: true}, {kind: "resize"}, {before: null}])
+      assert.equal(B.inHand({kind: "move", before: {}, items: [{id: "x"}], ...drag}), null, "a drop that does more than move is not predicted");
+  });
+
+  // ---------------------------------------------------------------------------
+  // 10. Owner overlaySignature precision & field coverage
   // ---------------------------------------------------------------------------
   await test("overlaySignature: owner fastHasher(true) covers geometryFields, settings, fpPrint, sub-0.00004mm precision", () => {
     const sig = PP._internal.overlaySignature;
     const a = {id: "v1", kind: "via", layer: "Multi", x: 10.12345, y: 20.5, net: "SIG", diameter: 1.0, drill: 0.4};
     const b = {id: "t1", kind: "track", layer: "Top", width: 0.2, net: "GND", points: [[1, 2], [3.5, 4.5]]};
-    assert.equal(sig(3, [{id: "v1", item: a}, {id: "t1", item: b}]), sig(3, [{id: "t1", item: b}, {id: "v1", item: a}]), "order independent");
-    assert.notEqual(sig(3, [{id: "v1", item: a}]), sig(4, [{id: "v1", item: a}]), "revision sensitive");
-    assert.notEqual(sig(3, [{id: "v1", item: a}]), sig(3, [{id: "v1", item: {...a, x: 10.12349}}]), "sub-0.00004mm coordinate sensitive");
-    assert.notEqual(sig(3, [{id: "v1", item: a}]), sig(3, [{id: "v1", item: {...a, net: "OTHER"}}]), "net sensitive");
-    assert.notEqual(sig(3, [{id: "v1", item: a}]), sig(3, [{id: "v1", item: {...a, diameter: 1.2}}]), "diameter sensitive");
-    assert.notEqual(sig(3, [{id: "t1", item: b}]), sig(3, [{id: "t1", item: {...b, points: [[1, 2], [3.6, 4.5]]}}]), "points sensitive");
+    assert.equal(sig(3, [a, b]), sig(3, [b, a]), "order independent");
+    assert.notEqual(sig(3, [a]), sig(4, [a]), "revision sensitive");
+    assert.notEqual(sig(3, [a]), sig(3, [{...a, x: 10.12349}]), "sub-0.00004mm coordinate sensitive");
+    assert.notEqual(sig(3, [a]), sig(3, [{...a, net: "OTHER"}]), "net sensitive");
+    assert.notEqual(sig(3, [a]), sig(3, [{...a, diameter: 1.2}]), "diameter sensitive");
+    assert.notEqual(sig(3, [b]), sig(3, [{...b, points: [[1, 2], [3.6, 4.5]]}]), "points sensitive");
 
     // Polygon settings sensitivity.
     const poly = PP.make(rect(0, 0, 10, 10), {id: "p1", net: "GND", layer: "Top", clearance: 0.2});
     assert.notEqual(
-      sig(3, [{id: "p1", item: poly}]),
-      sig(3, [{id: "p1", item: {...poly, clearance: 0.4}}]),
+      sig(3, [poly]),
+      sig(3, [{...poly, clearance: 0.4}]),
       "polygon settings sensitive"
     );
 
@@ -1307,8 +1450,8 @@ async function main() {
     const part = {id: "u1", kind: "part", def: "d1", x: 5, y: 5, angle: 0, layer: "Top"};
     const defs1 = new Map([["d1", {id: "d1", name: "R", footprint: {name: "0603", pads: [{number: "1", x: -0.8, y: 0, w: 0.8, h: 0.8, layer: "Top"}], shapes: []}}]]);
     const defs2 = new Map([["d1", {id: "d1", name: "R", footprint: {name: "0603", pads: [{number: "1", x: -1.0, y: 0, w: 0.8, h: 0.8, layer: "Top"}], shapes: []}}]]);
-    assert.equal(sig(3, [{id: "u1", item: part}]), sig(3, [{id: "u1", item: part}]), "deterministic when defs omitted");
-    assert.notEqual(sig(3, [{id: "u1", item: part}], defs1), sig(3, [{id: "u1", item: part}], defs2), "part footprint sensitive with defs");
+    assert.equal(sig(3, [part]), sig(3, [part]), "deterministic when defs omitted");
+    assert.notEqual(sig(3, [part], defs1), sig(3, [part], defs2), "part footprint sensitive with defs");
   });
 
   console.log(`\nAll ${passed} adaptive-speculative-pour tests passed.`);
