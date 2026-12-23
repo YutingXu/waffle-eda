@@ -200,7 +200,7 @@
   let solvers = null, solverStats = null;
   function solverPool(P) {
     if (solvers !== null) return solvers || null;
-    // The engine can come after this worker started (ensureServices): the next refill asks again.
+    // The engine can come after this worker started (ensureServices): the next refill looks again.
     if (!G.WaffleEngine?.available) return null;
     solvers = false;
     try {
@@ -483,12 +483,14 @@
     // establish which sessions were updated, so the next job must use a full solve.
     area.dirtyBoxes = []; area.changedItems = new Set(); pending = specPending = null;
     const pool = solverPool(P);
-    const g = P._internal.liveWorkerSteps(doc, defs, {project, known, failed, area:useArea, ruleSet,
+    const g = P._internal.liveWorkerSteps(doc, defs, {project, known, failed, area:useArea, ruleSet, probe:message.probe,
       mirrorSignatures:mirrorSignatures ??= new WeakMap(), boardText:boardText ??= {}, parallel:!!pool});
     // How many changed components were solved only around the change, and how many in full after trying.
     const windowed = {};
     const value = await driveSteps(id, doc, P, g, pool, components, windowed, forget);
     if (!value) return;
+    // Nothing was solved: as after a cancelled refill, the next one signs and solves in full.
+    if (value.engine) {forget(); G.postMessage({type:"result", id, result:value}); return;}
     P._internal.boundSessions(area.sessions, SESSION_BYTES, value.ids);
     if (components.size || solvers) {
       // Components of pours the board no longer has.

@@ -122,8 +122,9 @@ async function checkConnectivity(page, test) {
   console.log("PASS " + test.name + ": imported pours stayed joined for " + frames.length + " frames, source copper preserved, " + test.breaks + " shows");
 }
 
-// A board opened and edited, with no Repour All, DRC command or connectivity check before: its live
-// refill runs on the WebAssembly engine and its solve workers (live-pour-worker.js solverPool: 2 to 6,
+// A board with current copper, opened: the online check and the tile preview run without the WebAssembly
+// engine, and nothing loads it. Its first edit, with no Repour All, DRC command or connectivity check
+// before, does: the live refill runs on the engine and its solve workers (live-pour-worker.js solverPool: 2 to 6,
 // all but three of the machine's cores).
 async function checkEngine(page) {
   // Served: from file:// this browser starts no refill worker (its importScripts are refused).
@@ -135,10 +136,23 @@ async function checkEngine(page) {
 }
 async function refillOnEngine(page) {
   await page.waitForFunction(() => globalThis.WaffleNavHost?.replaceProject);
-  const {project} = stitchedBoard()({twoNets:true});
+  const {project} = stitchedBoard()({twoNets:true}), pcb = project.documents.find(d => d.kind === "pcb");
+  WafflePolygonPour.apply(pcb, new Map(project.library.map(d => [d.id, d])), {project, reuse:false});
+  const engineRequests = [];
+  page.on("request", r => { if (/engine-(core|mvp|simd128)\.js$/.test(r.url())) engineRequests.push(r.url()); });
   assert.equal(await page.evaluate(() => !!globalThis.WaffleEngine), false, "startup does not load the engine");
   await page.evaluate(json => WaffleNavHost.replaceProject(JSON.parse(json), {force:true}), JSON.stringify(project));
   await page.waitForFunction(() => globalThis.WafflePolygonPour?.live.mode() === "live" && WaffleNavHost.doc()?.kind === "pcb");
+  const kinds = () => Promise.all(page.workers().map(w => w.evaluate(() => ({
+    kind:globalThis.WaffleDRCWorker ? "design rules" : globalThis.WafflePolygonPour ? "refill" : typeof PourTiles === "function" ? "tiles" : typeof PourCore === "function" ? "solve" : null,
+    engine:!!globalThis.WaffleEngine?.available})).catch(() => ({kind:null}))));
+  const until = async (test, label) => {
+    for (let k = 0; k < 200; k++) { if (test(await kinds())) return; await page.waitForTimeout(100); }
+    assert.fail(label + ": " + JSON.stringify(await kinds()));
+  };
+  await page.waitForFunction(() => WafflePolygonPour.tiles.state && !WafflePolygonPour.live.busy, null, {timeout:20000});
+  await until(ws => ["design rules","refill","tiles"].every(kind => ws.some(w => w.kind === kind)), "the check, the refill and the tiles have their workers");
+  assert.deepEqual(engineRequests, [], "opening a board with current copper leaves the engine unloaded");
   await page.evaluate(() => WaffleNavHost.edit(() => { WaffleNavHost.doc().items.find(i => i.id === "stitch").y += .5; }));
   await page.waitForFunction(() => WafflePolygonPour.live.last?.ids.length && !WafflePolygonPour.live.busy, null, {timeout:20000});
   const {available, exact, cores} = await page.evaluate(() => {
@@ -152,9 +166,8 @@ async function refillOnEngine(page) {
   });
   assert.equal(available, true, "the live refill loaded the engine");
   assert.equal(exact, true, "its copper is the JS core's");
-  const workers = await Promise.all(page.workers().map(w => w.evaluate(() => ({
-    kind:globalThis.WaffleDRCWorker ? "design rules" : globalThis.WafflePolygonPour ? "refill" : typeof PourTiles === "function" ? "tiles" : typeof PourCore === "function" ? "solve" : null,
-    engine:!!globalThis.WaffleEngine?.available}))));
+  await until(ws => ["design rules","tiles"].every(kind => ws.some(w => w.kind === kind && w.engine)), "the workers that started without the engine are replaced");
+  const workers = await kinds();
   const count = kind => workers.filter(w => w.kind === kind).length;
   assert.equal(count("refill"), 1, "the refill worker runs");
   assert.equal(count("solve"), cores > 4 ? Math.min(6, cores - 3) : 0, "with its solve workers");

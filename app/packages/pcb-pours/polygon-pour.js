@@ -10044,7 +10044,7 @@ globalThis.WafflePolygonPour=(()=>{
       return answer;
     };
   }
-  function* liveWorkerSteps(doc,defs,{project,known,failed,area,mirrorSignatures,boardText,parallel,ruleSet}){
+  function* liveWorkerSteps(doc,defs,{project,known,failed,area,mirrorSignatures,boardText,parallel,ruleSet,probe}){
     const drawing=doc.pcbDrawing;
     // Source hatches and the old format's verified artwork can require changes to items.
     // The usual source-adoption path handles those edits with its provenance checks.
@@ -10059,6 +10059,7 @@ globalThis.WafflePolygonPour=(()=>{
     let all=staleFromSignatures(doc,sigs);
     const ids=runnableStale(doc,defs,options,all,sigs,failed,eligible);
     if(!ids.length)return {ids,all,next:[]};
+    if(probe)return {engine:true};
     dropUnusable(doc,defs,ids,options);
 
     // The board's own signature reads no pour: with solve workers it is hashed while every pour
@@ -10370,6 +10371,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(!hasActivePours(doc)||!canMirrorBoard(doc,project))return;
     const journal=journalOf();
     if(!journal||typeof journal.recordedChanges!=="function")return;
+    if(globalThis.WaffleLazy?.engine?.())return; // the refill of the drop loads the engine: until then a solve ahead of it is slow
     const overlay=collectDragOverlay(H,doc);
     if(!overlay)return;
     const specMeta=live.client?.canSpeculate?.(doc,defs,project,journal);
@@ -10504,9 +10506,7 @@ globalThis.WafflePolygonPour=(()=>{
     live.running=request;live.again=false;
     let fallback=false,again=false;
     try{
-      // The solves run on the engine, as Repour All's do; without it, on the JS core.
-      const lazy=globalThis.WaffleLazy,engine=lazy?.engine?.();
-      if(engine)await engine;
+      const lazy=globalThis.WaffleLazy;
       const C=globalThis.WaffleLivePourClient||await lazy.need("WaffleLivePourClient");
       // Body-distance scopes need the same measured outlines in the editor's
       // direct inspections and in the worker. Demand their reader on first use.
@@ -10541,7 +10541,14 @@ globalThis.WafflePolygonPour=(()=>{
       }else if(specState.handle){
         cancelDragSpec("user",true);
       }
-      if(!promoted)r=await client.refill(doc,defs,project,journal,known.get(doc.id)||new Set(),failures(doc),still);
+      const refill=probe=>client.refill(doc,defs,project,journal,known.get(doc.id)||new Set(),failures(doc),still,probe);
+      if(!promoted){
+        // The solves run on the engine, as Repour All's do (without it, on the JS core). It loads when the
+        // worker has found stale pours, so a board whose copper is current leaves it unloaded.
+        const loadEngine=lazy?.engine?.();
+        r=await refill(!!loadEngine);
+        if(r.engine){await loadEngine();r=await refill(false);}
+      }
       if(!still())return;
       if(r.unsupported){fallback=true;return;}
       if(!validLiveWorkerResult(r)){
@@ -10585,6 +10592,8 @@ globalThis.WafflePolygonPour=(()=>{
       if(r.next.length)again=true;
       else{
         tileSettled(doc,committedRev);
+        // Sessions built before a refill loaded the engine are built again: their worker's source has none.
+        if(tiles.bare&&!tiles.busy&&!tiles.building&&globalThis.WaffleEngine?.available)dropTileWorker();
         if(!r.all.length&&H.doc?.()===doc)warmMirrorTiles(H);
       }
       if(r.ids.length)live.last={ids:r.ids,ms:now()-t0,main:r.transport.ms+commit,
@@ -10637,10 +10646,10 @@ globalThis.WafflePolygonPour=(()=>{
     const span=globalThis.WaffleDiagnostics?.performance?.begin("pours",fallback?"fallback":"build");
     let outcome="cancelled";
     try{
-      const engine=globalThis.WaffleLazy?.engine?.();
-      if(engine)await engine;
       const ids=await drive(liveStaleSteps(doc,defs,SLICE_CHUNK),"stale");
       if(!ids.length){tileSettled(doc,rev);outcome="completed";return;}
+      const loadEngine=globalThis.WaffleLazy?.engine?.();
+      if(loadEngine)await loadEngine();
       live.running.ids=ids;live.again=false;
       let result;
       // With a worker pool: the two-stage scheduler of Repour All (repourParallel: every stale pour's
@@ -11121,6 +11130,7 @@ globalThis.WafflePolygonPour=(()=>{
         'const reply=r=>postMessage(r.msg,r.transfer);onmessage=e=>{try{reply(tileMessage(T,e.data,reply));}catch(err){postMessage({id:e.data.id,error:String(err&&err.stack||err)});}};';
       const url=URL.createObjectURL(new Blob([src],{type:"text/javascript"})),w=new Worker(url);
       setTimeout(()=>URL.revokeObjectURL(url),30000);
+      tiles.bare=!globalThis.WaffleEngine?.available;
       w.onmessage=e=>{const d=e.data;d.arrived=now();const f=tiles.waiters.get(d.id);if(!d.partial)tiles.waiters.delete(d.id);f?.(d);};
       w.onerror=e=>{e?.preventDefault?.();tiles.broken=true;tiles.worker=null;for(const f of tiles.waiters.values())f({error:"worker"});tiles.waiters.clear();tiles.state=null;};
       return w;
@@ -11570,9 +11580,6 @@ globalThis.WafflePolygonPour=(()=>{
     const usable=()=>ownsBuild()&&live.host===H&&H.doc()===doc&&H.defs()===defs&&
       H.project?.()===options.project&&editorVisible()&&(!mirror||H.revision()===rev&&H.drag?.()?.before===draft);
     const abandon=()=>{if(ownsBuild()){tiles.building=null;if(live.host&&liveEnabled()&&!mirror)scheduleTileEdit(live.host);}};
-    // The tile worker's source carries the engine only if it has loaded by now.
-    const engine=tiles.worker?null:globalThis.WaffleLazy?.engine?.();
-    if(engine){await engine;if(!usable()){abandon();return;}}
     const g=tileBuildSteps(doc,defs,{...options,slices:true});
     let r;
     for(;;){
@@ -11643,6 +11650,10 @@ globalThis.WafflePolygonPour=(()=>{
     if(tiles.worker)tiles.worker.postMessage({op:"clear"});else tiles.engine?.clear();
     tiles.state=null;tiles.building=null;tiles.recorded=null;tiles.warm=null;
     if(clearPatches())live.host?.redraw?.();
+  }
+  function dropTileWorker(){
+    forgetTilePreview();
+    tiles.worker?.terminate();tiles.worker=null;tiles.bare=false;
   }
   // Unkeyed or pour items cannot update an active tile session in place.
   function isKeyedTileItem(st,doc,id){

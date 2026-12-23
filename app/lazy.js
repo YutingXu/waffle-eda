@@ -859,9 +859,9 @@ globalThis.WaffleLazy = (() => {
     engineMissing = true; // Board work can still run its JS kernels if the bridge itself is missing.
   };
   const engineAllowed = () => !engineMissing && doc()?.visibilityState !== "hidden" && globalThis.WafflePower?.visible?.() !== false;
-  // The engine for board work that no command starts (the live refill, its tile preview, the design rule
-  // worker), by the rule of forAction: a promise while it has yet to load, else null.
-  const engine = () => engineAllowed() && !has("WaffleEngine") ? loadEngine().catch(withoutEngine) : null;
+  // The engine for a live refill with stale pours, by the rule of forAction: what loads it, else null (it
+  // has loaded, is missing or may not load now). Asking loads nothing: opening a board leaves it unloaded.
+  const engine = () => engineAllowed() && !has("WaffleEngine") ? () => loadEngine().catch(withoutEngine) : null;
   function need(names, options) {
     const wanted = list(names), measure = options?.measure !== false;
     // Dependencies are requested first; async=false keeps their execution order.

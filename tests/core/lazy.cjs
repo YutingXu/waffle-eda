@@ -441,15 +441,17 @@ async function main() {
   assert.equal(L.engine(), null, "nor does board work no command starts, in a hidden window");
   assert.ok(!appended.includes("engine-core.js"), "executing the hidden command never starts Wasm");
   globalThis.document.visibilityState = "visible";
-  // The live refill asks for the engine itself: the bridge loads and settles once, then there is nothing to wait for.
+  // The live refill loads the engine itself: the bridge loads and settles once, then there is nothing to load.
   let settles = 0;
   defines["engine-core.js"] = "WaffleEngine";
-  const engine = L.engine();
+  const load = L.engine();
+  assert.ok(!appended.includes("engine-core.js"), "asking whether there is an engine to load loads nothing");
+  const engine = load();
   await L.need("WaffleEngine");
   globalThis.WaffleEngine = {settled:false, loadBrowser: async () => { settles++; globalThis.WaffleEngine = {settled:true}; }};
   assert.ok(engine instanceof Promise);
   await engine;
-  await L.engine();
+  await L.engine()();
   assert.equal(settles, 1, "a bridge whose kernels have not settled is asked for them");
   assert.equal(L.engine(), null, "a settled engine needs no wait");
   assert.deepEqual(appended.filter(f => f === "engine-core.js"), ["engine-core.js"]);
@@ -464,7 +466,7 @@ async function main() {
     Function("module", read("lazy.js"))(undefined);
     const fresh = globalThis.WaffleLazy;
     globalThis.WaffleLazy = L; failNext = "engine-core.js";
-    await fresh.engine();
+    await fresh.engine()();
     assert.equal(fresh.engine(), null, "a missing engine is asked for once");
     assert.deepEqual(fresh.forAction("repour", "pcb"), fresh.forAction("repour", "schematic"), "by commands and the live refill alike");
   }

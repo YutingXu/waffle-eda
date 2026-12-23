@@ -19,9 +19,9 @@ for (const file of [...WaffleTranslatorWorkerModules["polygon-pour"], "viastack.
 // The Rust/WebAssembly core comes as in the editor: the page has none until a live refill asks for it
 // (WaffleLazy.engine). Here it is withheld from the first refill (engineComes), whose worker runs on.
 const withSolvers = process.env.POUR_SOLVERS === "1";
-let engineComes = false;
+let engineComes = false, enginesLoaded = 0;
 if (withSolvers) globalThis.WaffleLazy = {engine:() => !engineComes || globalThis.WaffleEngine ? null :
-  Promise.resolve().then(() => { require(resolve(app,"engine-core.js")); })};
+  async () => { enginesLoaded++; require(resolve(app,"engine-core.js")); }};
 const bootstrap = `
   const {parentPort, workerData:{app, solvers}, Worker:Thread} = require("node:worker_threads");
   const {readFileSync} = require("node:fs");
@@ -191,6 +191,13 @@ async function main() {
   await until(() => P.tiles.state, "an ordinary exact fill prepares the display tiles in idle time");
   const settledCopper = board.pcbDrawing.pours;
   engineComes = true;
+  if (withSolvers) {
+    const asked = requests;
+    host.edit(() => { board.title = "Current copper"; });
+    await until(() => requests > asked && !P.live.busy, "a refill with nothing stale");
+    assert.equal(enginesLoaded,0,"loads no engine");
+    await until(() => P.tiles.state && !P.tiles.busy, "the tiles stay ready");
+  }
   holdResult = true;
   move(7);
   await until(() => held && P.displayPours(board).some(r => r.patch), "a journal edit shows the new copper before the exact reply");
@@ -236,9 +243,11 @@ async function main() {
   if (withSolvers) {
     assert.equal(workers,1,"the engine came to the refill worker already running");
     assert.ok(solversStarted >= 2,"which then started its solve workers: " + solversStarted);
+    const prepared = Object.values(P.live.last.polygons).map(st => st.preparedItems?.full);
+    assert.ok(prepared.length && prepared.every(full => full === "first"), "and prepared the pours in full: " + prepared);
   }
   assert.equal(P.live.last.transport.mode,"journal");
-  assert.equal(P.live.last.transport.rows,1,"the in-place point edit sends one row");
+  assert.equal(P.live.last.transport.rows,withSolvers ? 0 : 1,"the in-place point edit sends one row, once: before the engine has loaded, with the request that found the pours stale");
   assert.equal(commits,2);
   const good = board.pcbDrawing.pours;
 
