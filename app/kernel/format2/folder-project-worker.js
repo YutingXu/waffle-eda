@@ -4,15 +4,26 @@ const session = globalThis.WaffleFolderProjectEngine.create();
 const reads = new Map();
 let nextRead = 0, packing;
 // The text of the saved files is packed while the editor asks for nothing: a few milliseconds at a time, or one block,
-// so that a request waits for no more than that.
+// so that a request waits for no more than that. It only saves memory: a host without timers does not pack, and a
+// failure (its scripts load here, not when a request needs the worker) ends packing and is reported, not thrown.
 function packText() {
   const end = performance.now() + 4;
-  while (session.packText()) if (performance.now() >= end) { packing = setTimeout(packText); return; }
+  attempt(() => { while (session.packText()) if (performance.now() >= end) { packing = setTimeout(packText); return; } });
 }
+function attempt(work) {
+  try { work(); return true; }
+  catch (error) { self.postMessage({packingFailed:error?.message || String(error)}); return false; /* silent: optional-cache (the rows stay text) */ }
+}
+const packs = typeof setTimeout === "function" && typeof clearTimeout === "function" && typeof performance === "object" && attempt(() => {
+  importScripts("../../shared/parsers/sexpr.js", "../../shared/encoding-crypto/vendor/zipjs-deflate.js");
+  session.startPacking();
+});
 self.onmessage = async ({data: message}) => {
   const {requestId} = message;
-  clearTimeout(packing);
-  packing = setTimeout(packText, 250);
+  if (packs) {
+    clearTimeout(packing);
+    packing = setTimeout(packText, 250);
+  }
   if (message.readId !== undefined) {
     const read = reads.get(message.readId);
     if (!read) return;

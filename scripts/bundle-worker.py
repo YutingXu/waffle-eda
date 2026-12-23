@@ -106,7 +106,7 @@ def build():
                      "    loaded.add(file);\n"
                      "    const slash = file.lastIndexOf('/');\n"
                      "    cur.push(slash >= 0 ? file.slice(0, slash) : '');\n"
-                     "    try { packaged[file](); } finally { cur.pop(); }\n"
+                     "    try { packaged[file](); } catch (error) { loaded.delete(file); throw error; } finally { cur.pop(); }\n"
                      "  }\n"
                      "};\n" + (APP / "kernel/format2/folder-project-worker.js").read_text(encoding="utf-8"))
     generated["folder-project-worker-source.js"] = (

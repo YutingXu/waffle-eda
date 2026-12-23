@@ -47,6 +47,12 @@ globalThis.WaffleFolderProject = (() => {
     worker.onerror = e => stop(Error(e.message || "The project worker could not start."));
     worker.onmessageerror = () => stop(Error("The project worker returned an unreadable result."));
     worker.onmessage = ({data: m}) => {
+      // The worker goes on with its saved rows unpacked: more memory, the same answers.
+      if (m.packingFailed) {
+        globalThis.WaffleDiagnostics?.record?.("worker");
+        console.warn("The project worker stopped packing saved text: " + m.packingFailed);
+        return;
+      }
       const job = requests.get(m.requestId);
       if (!job) return;
       if (m.readId !== undefined) {

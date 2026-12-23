@@ -530,62 +530,79 @@ globalThis.WaffleFormat2 = (() => {
   }
   // kinds (optional, a Set): only the records of these kinds, so the other rows of a released file are not parsed.
   function *records(root, kinds) { for (const r of rows(root)) if (!kinds || kinds.has(r.kind)) yield r.record; }
-  // The rows of files that were read or written, kept as text alone. release lets go of a file's records. pack deflates
-  // the text of the next released rows, of whichever files, as one block (deflate and inflate work on raw DEFLATE
-  // bytes), and says whether another block's worth waits. A read inflates the row's block; the last block read stays,
-  // so a walk in file order inflates each block once, and whole(work) keeps every block that work reads until it ends.
+  // The rows of files that were read or written, kept as text alone. release lets go of a file's records. Once start
+  // has given it a codec (deflate and inflate of raw DEFLATE bytes), pack moves the text of the next released rows, of
+  // whichever files, into one deflated block, and says whether another block's worth waits. Packing only saves memory,
+  // and the rows are what a save is made from: a block takes the place of its rows' text after it has read back the
+  // same, and a failure leaves every row as text, ends packing and is thrown to pack's caller alone. A row larger than
+  // a block stays text: it is mostly the stored copper of a pour, which an edit nearby writes again.
+  // Reading a packed row inflates its block, which is kept until the last reading(work) under way has settled.
   const blockBytes = 16384;
-  function releasedText({deflate, inflate}) {
+  function releasedText() {
     const inflated = new Map();
-    let waiting = [], waitingBytes = 0, next = 0, keepAll = false;
+    let codec = null, readings = 0, waiting = [], waitingBytes = 0, next = 0;
     class Block {
       constructor(text) {
         const bytes = encoded().encode(text);
         this.length = bytes.length;
-        this.bytes = deflate(bytes);
+        this.inflate = codec.inflate;
+        this.bytes = codec.deflate(bytes);
+        if (this.read() !== text) throw Error("The packed text of the saved rows does not read back.");
       }
+      read() { return decode(this.inflate(this.bytes, this.length)); }
       line(at) {
         let text = inflated.get(this);
         if (text === undefined) {
-          text = decode(inflate(this.bytes, this.length));
-          if (!keepAll) inflated.clear();
-          inflated.set(this, text);
+          text = this.read();
+          if (readings) inflated.set(this, text);
         }
         return text.slice(at, text.indexOf("\n", at));
       }
     }
+    function stop() {
+      codec = null;
+      waiting = [];
+      waitingBytes = next = 0;
+    }
     return Object.freeze({
+      start(value) { codec = value; },
       release(file) {
         for (const r of rows(get(file).root)) if (r.held) {
           r.held = null;
+          if (!codec || r.bytes > blockBytes) continue;
           waiting.push(r);
           waitingBytes += r.bytes;
         }
       },
       pack() {
         if (waitingBytes < blockBytes) return false;
-        const first = next, starts = [];
-        let text = "", bytes = 0;
-        while (bytes < blockBytes) {
-          const r = waiting[next++];
-          starts.push(text.length);
-          text += r.line;
-          bytes += r.bytes;
+        try {
+          const starts = [];
+          let text = "", bytes = 0, end = next;
+          for (; end < waiting.length && bytes + waiting[end].bytes <= blockBytes; end++) {
+            starts.push(text.length);
+            text += waiting[end].line;
+            bytes += waiting[end].bytes;
+          }
+          const block = new Block(text);
+          for (const at of starts) {
+            const r = waiting[next++];
+            r.saved = block;
+            r.at = at;
+          }
+          waitingBytes -= bytes;
+          if (waitingBytes >= blockBytes) return true;
+          waiting = waiting.slice(next);
+          next = 0;
+          return false;
+        } catch (error) {
+          stop();
+          throw error;
         }
-        const block = new Block(text);
-        for (let i = first; i < next; i++) {
-          waiting[i].saved = block;
-          waiting[i].at = starts[i - first];
-        }
-        waitingBytes -= bytes;
-        if (waitingBytes >= blockBytes) return true;
-        waiting = waiting.slice(next);
-        next = 0;
-        return false;
       },
-      whole(work) {
-        keepAll = true;
-        try { return work(); } finally { keepAll = false; inflated.clear(); }
+      async reading(work) {
+        readings++;
+        try { return await work(); } finally { if (!--readings) inflated.clear(); }
       },
     });
   }
