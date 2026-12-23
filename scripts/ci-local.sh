@@ -213,7 +213,7 @@ for step in $steps; do
              run "async suites end in the shared helper" python3 -B tests/maintenance/async-suites.py
              run "direct Chrome launches use the mock keychain" python3 -B tests/maintenance/chrome-launch-flags.py
              run "every suite runs in CI or is listed as manual" python3 -B tests/maintenance/ci-suites.py
-             run "module closure and silent fallbacks (tests/support/ratchet.cjs)" app_script_checks
+             run "module closure, silent fallbacks, guarded edits, code size and layer direction (tests/support/ratchet.cjs)" app_script_checks
              run "tests/editor/dialog-inventory.py" python3 tests/editor/dialog-inventory.py
              run "reachability --check" python3 scripts/reachability.py --check
              run "release version mirrors" python3 -B scripts/release-version.py --check
