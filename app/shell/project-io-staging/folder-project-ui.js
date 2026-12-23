@@ -174,13 +174,21 @@ globalThis.WaffleFolderProjectUI = (() => {
   // A recovery never stops at the board revisions: the folder's saved revisions stay, and one the draft names whose
   // frozen copy is gone is left out with a note (revision-store.js recover). Returns the notes.
   function recoverRevisions(R,project,saved,copy,open) {
-    const {left = [],reverted = [],unreleased = []} = project.revisions || saved.length ? R.recover(project,saved,copy,open) : {};
+    const {left = [],reverted = []} = project.revisions || saved.length ? R.recover(project,saved,copy,open) : {};
     return [...(left.length ? ["Recovered without Rev " + left.join(", Rev ") + ": " + (left.length === 1 ? "its" : "their") +
       " frozen copy is no longer in the folder or the draft."] : []),
-      ...reverted.map(letter => "Rev " + letter + " is as the folder has it: the draft's changes to it could not be read."),
-      ...unreleased.map(letter => "Rev " + letter + " is a draft again: the frozen copy of its release could not be read.")];
+      ...reverted.map(letter => "Rev " + letter + " is the folder's draft again: its frozen copy here could not be read.")];
   }
-  async function restoreDraft(ctx,{bundle,separate,session,copy,open}) {
+  // The folder's open draft as its own documents have it, when a private draft has it parked and its frozen copy is gone.
+  // (One without an ID, or a design under no revision, got its ID when it was parked: it is told by what it was started from.)
+  async function parkedOpen(R,session,saved,{revisions = [],revisionStore} = {}) {
+    const {project} = session, {id,from,fromId,status = "draft"} = WaffleRevisionRecord.working(project) || {};
+    const parked = status === "draft" && revisions.find(r => id ? r.id === id : r.from === from && r.fromId === fromId && !saved.some(s => s.id === r.id));
+    if (!parked || R.backedRevisions({...project.revisionStore,...revisionStore})(parked)) return;
+    await session.requireClosure({purpose:"release"});
+    return {id:parked.id,files:await session.designFiles()};
+  }
+  async function restoreDraft(ctx,{bundle,separate,session,copy}) {
     if (ctx.session() !== session) return false;
     const host = ctx.host();
     const current = WaffleProjectSession.capture(host,{revision:true});
@@ -190,11 +198,12 @@ globalThis.WaffleFolderProjectUI = (() => {
     const say = notes => { if (notes.length) host.info?.(notes.join(" ") + " The other changes are recovered."); };
     if (!separate) {
       if (needsRevisions) await session.revisionStore();
+      const saved = session.savedRevisions?.() ?? [], open = R && await parkedOpen(R,session,saved,bundle.header.settings?.value);
       if (ctx.session() !== session || !current() || WaffleRevisionRecord.locked(session.project)) return false;
       // (The draft can hold a release.)
       return WaffleRevisionRecord.allow(() => atomicEdit(session,() => host.edit(Waffle.locks.declared("restored",() => {
         installDraft(session.project,bundle,false);
-        say(recoverRevisions(R,session.project,session.savedRevisions?.() ?? [],undefined,open));
+        say(recoverRevisions(R,session.project,saved,undefined,open));
       }),"Restore private draft",host.touchedAll)),session.project) !== false;
     }
     // The folder remains the source of the saved version. This copy has no file target until its

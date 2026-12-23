@@ -189,13 +189,10 @@ globalThis.WaffleFolderProjectEngine = (() => {
       if (!incoming) throw Error("Read the changed file again.");
       const {ref,item} = incoming;
       const inline = new Map(), refused = "Resolve this structural change by accepting the disk version.";
-      let file = item.upgrade ?? item.file, {name} = ref;
+      let file = item.upgrade ?? item.file;
       if (choice !== "disk" && change) {
-        // (A document renamed on one side only has that name.)
-        const renamed = !!change.name && !!previous && change.name !== stem(previous.path);
-        if (ref.kind === "library" || change.deleted || renamed && change.name !== name && ref.path !== previous.path)
+        if (ref.kind === "library" || change.deleted || change.name && change.name !== ref.name)
           throw Error(refused);
-        if (renamed) name = change.name;
         const own = change.put.map(editItem), put = change.owner ? wholeDocument(change,own).items : own, state = {payloads:new Map(),models:new Map()};
         const patch = editDocument(previous, change, state, put);
         if (state.models.size) throw Error(refused);
@@ -208,7 +205,6 @@ globalThis.WaffleFolderProjectEngine = (() => {
         file = codec.applyDelta(item.file, patch).file;
       }
       const result = projected(ref, item, file);
-      if (isDoc(ref.kind)) result.owner.name = name;
       // An image not saved yet keeps its bytes in the editor: the folder has no file for its reference.
       if (inline.size) result.owner.items = result.owner.items.map(row => inline.get(row.id) ?? row);
       return result;
@@ -344,7 +340,13 @@ globalThis.WaffleFolderProjectEngine = (() => {
           }
           continue;
         }
-        const name = change.name || ref?.name || change.owner?.name, kind = ref?.kind || change.kind;
+        const kind = ref?.kind || change.kind;
+        let name = change.name || ref?.name || change.owner?.name;
+        // (A sheet a kept draft adds from the folder's copy: a document here keeps its name.)
+        if (change.added) {
+          const paths = [...new Map([...members,...membership.map(row => [row.id,row])])].filter(([id]) => !dropped.includes(id)).map(([,row]) => row.path);
+          if (paths.some(path => codec.pathKey(path) === codec.pathKey(filename(name,kind)))) name = model.pathStem(model.pathPool(paths)("",name,DIR[kind]),DIR[kind]);
+        }
         const renamed = !!ref && isDoc(kind) && ref.name !== name;
         const path = renamed ? ref.path.slice(0, ref.path.length - basename(ref.path).length) + filename(name, kind) :
           ref ? ref.path : kind === "library" ? "libraries/" + filename(change.id, kind) : filename(name, kind);
@@ -426,8 +428,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
         const assetPatch=schematicEdits && tableAssetPatch(base.file,file,schematicEdits);
         updates.set(change.id, {file, path, assetPatch});
       }
-      // A document can take the path of one that leaves (another draft's) or moves: one file is replaced. Where the paths
-      // differ only by case, the old file goes first.
+      // A document can take the path of one that leaves with another draft, or its own in other letter case: one file is
+      // replaced, or the old one goes first.
       for (const gone of targets.filter(row => row.remove && !row.nativeCopy)) {
         const next = targets.find(row => !row.remove && row.expected === null && codec.pathKey(row.path) === codec.pathKey(gone.path));
         if (!next) continue;
@@ -710,13 +712,6 @@ globalThis.WaffleFolderProjectEngine = (() => {
         case "workspaceReferences": {
           const loaded = new Map(m.documents.map(row => [row.id,row]));
           return references(m.owner, {get:id => loaded.get(id) ?? members.get(id)}).documents;
-        }
-        // Names for documents that come from another draft or window, as a new document is named (format-2-model.js
-        // pathPool): each keeps its own unless a document here has its path. here, docs: [{id, kind, name}].
-        case "freeNames": {
-          const at = ({id}) => (members.get(id)?.path || "").replace(/[^/]*$/,""), path = d => at(d) + d.name + DIR[d.kind];
-          const taken = new Set(m.here.map(d => codec.pathKey(path(d)))), free = model.pathPool([...m.here,...m.docs].map(path));
-          return m.docs.map(d => taken.has(codec.pathKey(path(d))) ? model.pathStem(free(at(d),d.name,DIR[d.kind]),DIR[d.kind]) : d.name);
         }
         case "savedOwner": {
           const ref = members.get(m.id), item = saved.get(m.id);

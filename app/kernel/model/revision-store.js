@@ -311,14 +311,15 @@ globalThis.WaffleRevisionStore = (() => {
     const backed = backedRevisions(store), away = unavailable(project).filter(x => !x.id);
     const restore = " Restore the project's assets folder from Git or a backup; the other revisions work as usual.";
     for (const entry of project.revisions || []) {
-      const pack = failed?.size && packsOf[entry.id]?.find(ref => failed.has(ref.sha256));
+      // (Its chunks can be here all the same: made in this window, or shared.)
+      const whole = backed(entry), pack = !whole && failed?.size && packsOf[entry.id]?.find(ref => failed.has(ref.sha256));
       const gone = missingAssets?.size && model().revisionAssetPaths([entry]).find(path => missingAssets.has(path));
       let reason;
       if (pack) reason = "its frozen copy (assets/" + pack.sha256.slice(0, 12) + "…) is " + failed.get(pack.sha256) + "." + restore;
       else if (gone) reason = "an asset it names (" + gone.slice(0, 19) + "…) is missing." + restore;
-      else if (!backed(entry)) reason = "its frozen copy is incomplete: a part of it is in no pack the folder holds." + restore;
+      else if (!whole) reason = "its frozen copy is incomplete: a part of it is in no pack the folder holds." + restore;
       else reason = snapshotReadable(store, entry.root, project.id);
-      if (reason) away.push({id: entry.id, letter: entry.letter, reason});
+      if (reason) away.push({id: entry.id, letter: entry.letter, reason, ...(!whole ? {lacks: "chunks"} : gone && {lacks: gone})});
     }
     if (away.length) project.revisionsUnavailable = away;
     else delete project.revisionsUnavailable;
@@ -872,51 +873,52 @@ globalThis.WaffleRevisionStore = (() => {
     }
   }
   // Revisions this build cannot show, with the reason: records a newer Waffle wrote (format-2-model.js), and revisions
-  // whose chunk pack is missing or damaged (folder-project.js). [{id?, letter, reason}]
-  const unavailable = p => Array.isArray(p?.revisionsUnavailable) ? p.revisionsUnavailable : [];
+  // whose chunk pack is missing or damaged (folder-project.js). [{id?, letter, reason, lacks?}]: lacks is "chunks" or the
+  // asset a returned file would bring. One whose chunks are whole in the store by now is available, whoever put them there.
+  function unavailable(p) {
+    const found = Array.isArray(p?.revisionsUnavailable) ? p.revisionsUnavailable : [], whole = backedRevisions(p?.revisionStore);
+    return found.filter(x => x.lacks !== "chunks" || list(p).some(r => r.id === x.id && !whole(r)));
+  }
   // A recovered draft's revisions against the folder's saved ones: every saved frozen revision stays as saved (the draft
   // may only have changed its status, released or obsolete), one saved after the draft was written is added, and one
   // only the draft names whose chunks neither the folder nor the draft still holds is left out, so the rest saves.
   // Work the draft has on a revision that another window released since stays too, under an ID and a label of its own,
   // unless its design is the open one. copy.own: the revisions with such work (ownWork); a draft that does not say may
-  // have it in any. In the window no revision the folder holds is left out: a parked draft whose file is away stays listed
-  // as unavailable, with the folder's file reference, and the folder's open draft parked here (open: {id, files}, its ID
-  // here and the folder's own documents) is parked as these have it. Each keeps the label and notes it has in the draft.
-  // Returns the letters left out, those whose changes in the draft could not be read (reverted), and those released in the
-  // draft whose frozen copy could not (unreleased).
+  // have it in any. In the window none the folder holds is left out: one whose chunks are gone is as the folder has it (a
+  // save keeps its file reference), with the label and notes given here. open: {id, files}, the folder's open draft parked
+  // here, and the folder's own documents. Returns the letters left out, and those that are the folder's again (reverted).
   function recover(p, saved = [], copy, open) {
     const frozen = new Map(saved.filter(r => plain(r) && r.status !== "draft").map(r => [r.id, r]));
     const both = s => ["released", "obsolete"].includes(s);
-    const away = new Map(copy ? [] : saved.filter(r => unavailable(p).some(x => x.id === r.id)).map(r => [r.id, r]));
-    const store = plain(p.revisionStore) ? p.revisionStore : {}, out = [], seen = new Set(), left = [], reverted = [], unreleased = [], work = [];
-    const inFolder = r => {
-      if (open?.id !== r.id) return away.get(r.id);
-      const record = {...revisionRecord(r), status: "draft"};
-      return {...record, ...storeSnapshot(p, fromFiles(open.files, record, p.id))};
-    };
+    const folder = new Map(copy ? [] : saved.map(r => [r.id, r])), parked = open && find(p, open.id);
+    // (Stored first: the others can share chunks with it.)
+    if (parked) {
+      const record = {...revisionRecord(parked), status: "draft"};
+      folder.set(parked.id, {...record, ...storeSnapshot(p, fromFiles(open.files, record, p.id))});
+    }
+    const whole = backedRevisions(p.revisionStore), out = [], seen = new Set(), left = [], reverted = [], work = [];
     for (const r of list(p)) {
       const s = frozen.get(r.id);
       if (s && r.root !== s.root && r.id !== working(p)?.id && (copy?.own?.includes(r.id) ?? true)) {
         try { if (!matchesSnapshot(p, s, nativeFiles(entrySnapshot(p, r)), r)) work.push(r); } catch { /* silent: probe (as below) */ left.push(r.letter); }
       }
       if (s) { seen.add(r.id); out.push(both(r.status) && both(s.status) ? {...s, status: r.status} : s); continue; }
-      try { reach(store, r.root, new Set(), true); out.push(r); }
-      catch { /* silent: probe (its chunks are gone: left out, and said) */
-        // (A draft of the folder, released here and still open: its design is the open one, a draft again.)
-        if (r.id === working(p)?.id && (open?.id === r.id || away.has(r.id))) { p.revision = carryDraft(p, {...working(p), status: "draft"}); unreleased.push(r.letter); continue; }
-        const s = inFolder(r);
-        if (!s) { left.push(r.letter); continue; }
-        const {notes, ...rest} = s;
-        out.push({...rest, letter: r.letter, ...(r.notes && {notes: r.notes})});
-        if (s.root !== r.root) reverted.push(r.letter);
-      }
+      if (whole(r)) { out.push(r); continue; }
+      const held = folder.get(r.id), shown = !copy && r.id === working(p)?.id;
+      if (!held) left.push(r.letter);
+      else if (held.root !== r.root) reverted.push(r.letter);
+      // (Released here and still open: its design is not lost, and is a draft again.)
+      if (shown) p.revision = carryDraft(p, {...working(p), status: "draft"});
+      if (!held || shown) continue;
+      const {notes, ...rest} = held;
+      out.push({...rest, letter: r.letter, ...(r.notes && {notes: r.notes})});
     }
     for (const [id, s] of frozen) if (!seen.has(id)) out.push(s);
     if (out.length || Array.isArray(p.revisions)) p.revisions = out;
-    // (The folder can have given a label of the draft to another revision since: the draft's takes the next one.)
-    const taken = r => out.some(x => x !== r && x.id !== r.id && normalizeLetter(x.letter) === normalizeLetter(r.letter));
-    for (const [i, r] of out.entries()) if (!frozen.has(r.id) && taken(r)) out[i] = restamp(p, r, {...r, letter: nextLetter(p)});
     if (copy) {
+      // (The folder can have given a label of the draft to another revision since: the draft's takes the next one.)
+      const taken = r => out.some(x => x.id !== r.id && normalizeLetter(x.letter) === normalizeLetter(r.letter));
+      for (const [i, r] of out.entries()) if (!frozen.has(r.id) && taken(r)) out[i] = restamp(p, r, {...r, letter: nextLetter(p)});
       // A release retains its draft ID. Keep the recovered design and its notes,
       // but start a fresh draft without parking over the original entry.
       const w = working(p), origin = out.find(r => r.id === (copy.workingId ?? w?.id)) || (locked(p) && w);
@@ -933,7 +935,7 @@ globalThis.WaffleRevisionStore = (() => {
       p.revisions.push(entry);
       raiseMark(p, entry.letter);
     }
-    return {left, reverted, unreleased};
+    return {left, reverted};
   }
   // Chunks a writer adds must be named by their content.
   function checkChunks(chunks) {

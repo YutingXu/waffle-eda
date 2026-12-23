@@ -790,7 +790,10 @@ globalThis.WaffleFormat2 = (() => {
           (kind === "library" || kind === "layoutBlock") && !path.startsWith("libraries/") ||
           kind === "importIndex" && !path.startsWith(".waffle/imports/")) invalid("Invalid manifest member path.");
       const key = pathKey(path);
-      if (seen.has(key)) invalid("Duplicate manifest member path " + path + ".");
+      if (seen.has(key)) {
+        if (kind === "document") throw new FormatError("duplicate-name", "The name " + name + " is taken by another document. Rename one of them.");
+        invalid("Duplicate manifest member path " + path + ".");
+      }
       seen.add(key);
       if (Array.isArray(record.requires) && record.requires.includes(tableFeature)) {
         if (!tables || kind !== "document" || type !== "schematic") invalid("The table member has no matching project requirement.");
