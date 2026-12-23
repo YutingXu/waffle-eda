@@ -18,7 +18,7 @@ const heap = async () => {
   const m = process.memoryUsage();
   return m.heapUsed + m.arrayBuffers;
 };
-(async () => {
+require("./async-suite.cjs")(async () => {
   const B = make(), take = {plain: r => r, read: r => { Object.keys(r); return r; }, packed: B.add}[how], rows = new Array(n).fill(null);
   const message = from => v8.deserialize(v8.serialize(Array.from({length: 500}, (_, j) => row(from + j))));
   // What the first use of the module and of a message leaves behind.
@@ -28,4 +28,4 @@ const heap = async () => {
   for (let k = 0; k < n; k += 500) message(k).forEach((r, j) => { rows[k + j] = take(r); });
   const real = (await heap() - before) / rows.length;
   console.log(JSON.stringify({real, held: how === "packed" ? B.bytes() : null}));
-})();
+});
