@@ -14,12 +14,13 @@ globalThis.WaffleKeymapPresets = (() => {
     const L=globalThis.WaffleLazy;
     L?.register?.("WaffleVSKeys",{scripts:["packages/onboarding-compat/vscode-keys.js"],css:["packages/onboarding-compat/vscode-keys.css"],deps:["WaffleUIKit"]},[1,2,3,4,5,6,7,8,9].map(n=>"doc-tab-"+n));
   }
-  // [keys, command, when, hint label, any Shift] in hint order.
+  // Rows as in keymap.js, in hint order. Mod+arrows are also Ctrl+arrows on macOS, where those switch Spaces.
+  const NEW={was:""};
   const CLASSIC=[
     ...G.placementPrefix,
     ["Ctrl+Shift+M","measure-primitives","pcb","Measure primitives"],["D S E","board-edit-vertices","pcb","Edit board shape"],
     ...G.schematicView,
-    ["X","mirror-x","schematic && (placing || dragging)"],["Y","mirror-y","schematic && (placing || dragging)"],["Mod+F","find-text","schematic"],["Mod+H","find-replace"],["Mod+R","rubber-stamp"],["D R","rules",null,"Design rules"],
+    ["X","mirror-x","schematic && (placing || dragging)"],["Y","mirror-y","schematic && (placing || dragging)"],["Mod+F","find-text","schematic"],["Mod+Alt+F","find-replace","",null,false,NEW],["Mod+H","find-replace"],["Mod+R","rubber-stamp"],["D R","rules",null,"Design rules"],
     ...G.tunePourSwap,
     // Altium defaults (scripts/reachability.py lists the ones still missing): Tools » Design Rule Check,
     // Cross Probe, Annotate, Polygon Manager; Design » Layer Stack Manager, Update PCB, Classes.
@@ -32,7 +33,7 @@ globalThis.WaffleKeymapPresets = (() => {
     ["Ctrl+Shift+B","align-bottom","selection"],["Ctrl+Shift+H","distribute-h","selection"],["Ctrl+Shift+V","distribute-v","selection"],
     ["Ctrl+Shift+D","align-grid","selection"],
     ...["left","right","up","down"].flatMap(d=>{const K=d[0].toUpperCase()+d.slice(1);
-      return [["Ctrl+"+K,"nudge-"+d,"canvas && selection"],["Ctrl+Shift+"+K,"nudge-"+d+"-10","canvas && selection"]];}),
+      return [["Mod+"+K,"nudge-"+d,"canvas && selection",null,false,{was:"Ctrl+"+K}],["Mod+Shift+"+K,"nudge-"+d+"-10","canvas && selection",null,false,{was:"Ctrl+Shift+"+K}]];}),
     ["Mod+S","save"],["Mod+O","open"],["Mod+P","print"],["Mod+Z","undo"],["Mod+Shift+Z","redo"],["Mod+Y","redo"],["Mod+Alt+Z","history"],["Mod+C","copy"],["Mod+V","paste"],
     ["Mod+A","select-all"],["S L","lasso-select","!placing"],["T W P","pin-swap","pcb"],["T W G","gate-swap","pcb"],["T W O","swap-optimise","pcb"],["Mod+D","duplicate","schematic"],["Mod+X","cut"],
     ...G.swapHelp,
@@ -47,7 +48,8 @@ globalThis.WaffleKeymapPresets = (() => {
     ...G.deleteZoom,
     ["L","flip-side","pcb && (carrying || view3d && selection)"],["L","view-config","pcb && !placing && !carrying && !(view3d && selection)"],["Shift+F","find-similar","(pcb || schematic) && selection && !placing"],["Shift+H","hud","pcb"],["Ctrl+F","flip-board","pcb && canvas"],["Shift+E","snap-object","pcb"],["1","view-planning","pcb && !routing && !tuning && !placing"],["2","view-2d","pcb && !routing && !tuning && !placing"],["3","view-3d","pcb && !routing && !tuning && !placing"],["F12","query-panel"],["Shift+C","query-clear"],["Shift+S","layer-mode","pcb"],["Shift+G","grid-prev","!pcb"],
     ["W","route","!routing"],["H","pan"],["L","label","!pcb && !placing && !dragging && !sticky"],["R","rotate","!moving"],["R","rotate-cw","moving && rotatable"],
-    ["F","fit","!view3d"],["0","view3d-top","view3d"],["9","view3d-bottom","view3d"],["F","view3d-flip","view3d"],["G","grid-picker","pcb"],["G","grid-next","!pcb"],["Q","toggle-units"],["+","zoom-in"],["-","zoom-out"]
+    ["F","fit","!view3d"],["0","view3d-top","view3d"],["9","view3d-bottom","view3d"],["F","view3d-flip","view3d"],["G","grid-picker","pcb"],["G","grid-next","!pcb"],["Q","toggle-units"],["+","zoom-in"],["Mod++","zoom-in","",null,false,NEW],["-","zoom-out"],
+    ["M D","drag-object","","Drag",false,NEW]
   ];
   K.definePreset("classic",{title:"Waffle Classic",table:CLASSIC});
   K.definePreset("kicad",{title:"KiCad-like",base:"classic",bindings:{
@@ -56,8 +58,8 @@ globalThis.WaffleKeymapPresets = (() => {
       route:[b("W","schematic && !routing"),b("X","pcb && !routing"),b("Ctrl+W","!routing"),b("P W","schematic"),b("P T","pcb")],
       via:[b("Mod+Shift+V","pcb"),b("P V","pcb")],"align-top":[b("Ctrl+Shift+T","selection && !pcb")],"distribute-v":[b("Ctrl+Shift+V","selection && !pcb")],label:[b("L","schematic && !placing"),b("Mod+Shift+T","pcb"),b("P N","schematic"),b("P S","pcb")],
       junction:[b("J","schematic && !placing"),b("P J","schematic")],
-      "move-object":[b("M","!placing")],deselect:[],measure:[b("Mod+Shift+M")],"measure-primitives":[],fit:[b("Home")],"fit-objects":[b("Mod+Home")],
-      "zoom-in":[b("+")],"zoom-out":[b("F2"),b("-")],shortcuts:[b("Mod+F1"),b("?")],
+      "move-object":[b("M","!placing")],"drag-object":[b("G","!placing",NEW)],deselect:[],measure:[b("Mod+Shift+M")],"measure-primitives":[],fit:[b("Home")],"fit-objects":[b("Mod+Home")],
+      "zoom-in":[b("+"),b("Mod++","",NEW)],"zoom-out":[b("F2"),b("-")],shortcuts:[b("Mod+F1"),b("?")],
       "grid-next":[b("N","!routing")],"grid-prev":[b("Shift+N","!routing")],"grid-picker":[],"toggle-units":[b("Mod+U")],
       // KiCad flips with F; Classic's L stays while something is on the cursor.
       "flip-side":[...CLASSIC.filter(r=>r[1]==="flip-side").map(([key,,when])=>b(key,when)),b("F","pcb && !view3d && (selection || carrying)")],

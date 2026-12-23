@@ -57,12 +57,15 @@ globalThis.WaffleKeymap = (() => {
     const m=eventMask(e,i),chord=i*16+(letter?m:m&~SHIFT),k=eventKey(e);
     return chord===k*16+eventMask(e,k)||(e.ctrlKey||e.metaKey)&&fromCode.get(e.code)===i?-1:chord;
   }
+  // Shift and the digit of a digit-row press that types something else (Shift+1 types ! on a US keyboard), or -1.
+  const shiftedDigit=e=>e.shiftKey&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&e.code?.startsWith("Digit")&&!/^\d$/.test(e.key)?fromCode.get(e.code)*16+SHIFT:-1;
   // The node of `map` for one keydown. A key of the user's own is first looked up as Waffle 0.8.7 and earlier read and
   // recorded it. So is any key with Ctrl or ⌘ and no Alt: Ctrl+Shift+7 is the digit first, and then what it types.
+  // Shift+7 alone is what it types first, and then Shift and the digit.
   function nodeFor(map,e,s,c,accept){
     const k=eventKey(e),at=k<0?undefined:map.get(k*16+eventMask(e,k)),typed=typedChord(e);
-    if(typed<0||at&&at.any.some(r=>(r.source==="user"||held(e))&&(!accept||accept(r))&&r.test(s,c)))return at;
-    return map.get(typed);
+    const own=typed<0||at&&at.any.some(r=>(r.source==="user"||held(e))&&(!accept||accept(r))&&r.test(s,c)),n=own?at:map.get(typed);
+    return n&&live(n,s,c,accept)?n:map.get(shiftedDigit(e))||n;
   }
 
   // ---------------------------------------------------------------- key text
@@ -131,6 +134,9 @@ globalThis.WaffleKeymap = (() => {
     let m=eventMask(e,i);const parts=[],primary=mac?META:CTRL,typed=before||held(e)?-1:typedChord(e);
     // A press that already is one of the user's keys keeps that key's name, so the two show as a conflict.
     if(typed>=0&&!table().root.get(i*16+m)?.any.some(r=>r.source==="user")){i=typed>>4;m=typed&15;}
+    // Shift and a digit that the set binds are named so where what they type has no key, so that clash shows too.
+    const digit=before?-1:shiftedDigit(e);
+    if(table().root.has(digit)&&!table().root.has(i*16+m)){i=digit>>4;m=digit&15;}
     if(m&primary){parts.push("Mod");m&=~primary;}
     if(m&CTRL)parts.push("Ctrl");if(m&ALT)parts.push("Alt");if(m&SHIFT)parts.push("Shift");if(m&META)parts.push("Meta");
     parts.push(names[i]);return parts.join("+");
@@ -522,8 +528,10 @@ globalThis.WaffleKeymap = (() => {
   const fitDocument=commands.get("fit-document");
   const documentFitBinding=["Mod+"+fitDocument.nativeKey,fitDocument.id];
 
-  // Default bindings in hint order: [keys, command, when, hint label].
+  // Default bindings in hint order: [keys, command, when, hint label, any Shift, extra]. `was` in `extra` marks a row
+  // added or changed since 0.8.7: the key it had there, or "" for none.
   // On Mac, keep Ctrl+W/M/H distinct from the system's Command+W/M/H.
+  const NEW={was:""};
   const DEFAULTS=[
     ["P W","route","schematic","Wire"],["P P","library","schematic","Component"],["P N","label","schematic","Net label"],["P J","junction","schematic","Junction"],
     ["P T","route","pcb","Route track"],["P V","via","pcb","Via"],["P C","library","pcb","Component"],["P S","label","pcb","String"],
@@ -627,16 +635,17 @@ globalThis.WaffleKeymap = (() => {
     ["Mod+K Right","focus-pane-next"],["Mod+K Left","focus-pane-prev"],["F6","focus-part-next"],["Shift+F6","focus-part-prev"],["Mod+K Z","zen-mode"],
     // Camera (docs/shortcuts.md): Alt+←/→ (and the mouse thumb buttons) step the view history; J E jumps to the
     // last alert; J 1…9 go to a saved view (Altium's Jump menu), J M 1…9 mark (save) one. Selection memory is
-    // Mod+1…9 store, Mod+Shift+1…9 add, Alt+1…9 recall (twice flies there); plain 1…3 stay Altium's view modes.
+    // Mod+1…9 store, Shift+1…9 (Altium) or Mod+Shift+1…9 add, Alt+1…9 recall (twice flies there); plain 1…3 stay Altium's
+    // view modes. On boards Shift+8 stays *, the next signal layer.
     ["Alt+Left","view-back","!view3d"],["Alt+Right","view-forward","!view3d"],["J E","jump-alert","","Last alert"],
     ...[1,2,3,4,5,6,7,8,9].flatMap(n=>[["J "+n,"camera-recall-"+n,"","Saved view "+n],["J M "+n,"camera-store-"+n,"","Mark view "+n],
-      ["Mod+"+n,"selmem-store-"+n],["Mod+Shift+"+n,"selmem-add-"+n],["Alt+"+n,"selmem-recall-"+n]]),
+      ["Mod+"+n,"selmem-store-"+n],["Shift+"+n,"selmem-add-"+n,n===8?"!pcb":"",null,false,NEW],["Mod+Shift+"+n,"selmem-add-"+n],["Alt+"+n,"selmem-recall-"+n]]),
     // VS Code layer (docs/shortcuts.md "VS Code keys"): only keys Altium leaves free. Mod+P (print), Mod+G (grid),
     // Ctrl+W (route) and Mod+Shift+T (align top) keep their Altium meaning here; the VS Code-like preset takes them.
     ["Mod+B","toggle-left"],["Mod+Alt+B","toggle-right"],["Mod+J","messages"],["Mod+K Mod+S","keyboard-shortcuts"],["Mod+K Mod+T","theme-picker"],
     ["Mod+Shift+O","goto-object"],["Mod+Shift+E","focus-projects"],["Mod+Shift+X","focus-extensions"],["Ctrl+`","toggle-console"],
     ["Ctrl+Tab","doc-next"],["Ctrl+Shift+Tab","doc-prev"],["Mod+Alt+Right","doc-next"],["Mod+Alt+Left","doc-prev"],["Mod+F4","close-document"],
-    ["F2","rename-object","!placing"],["Mod+=","zoom-in"],["Mod+-","zoom-out"],documentFitBinding,["Mod+N","new"],["Mod+K W","split-close"],
+    ["F2","rename-object","!placing"],["Mod+=","zoom-in"],["Mod++","zoom-in","",null,false,NEW],["Mod+-","zoom-out"],documentFitBinding,["Mod+N","new"],["Mod+K W","split-close"],
     ["Mod+?","cheatsheet"],["Mod+Shift+/","cheatsheet"],
     // One-click schematic annotation chords (Altium: Tools » Annotation).
     ["T A Q","annotate-quiet","schematic","Annotate quietly"],["T A F","annotate-force","schematic","Force annotate all"],["T A R","annotate-reset","schematic","Reset designators"],
@@ -655,7 +664,7 @@ globalThis.WaffleKeymap = (() => {
     const m=new Map();
     list.forEach(([keys,id,when,label,anyShift,extra],order)=>{
       if(!m.has(id))m.set(id,[]);
-      m.get(id).push({key:keys,when:when||"",label:label||undefined,anyShift:!!anyShift,order,lead:!!extra?.lead});
+      m.get(id).push({key:keys,when:when||"",label:label||undefined,anyShift:!!anyShift,order,lead:!!extra?.lead,...(extra?.was!==undefined&&{was:extra.was})});
     });
     return m;
   }
@@ -750,7 +759,9 @@ globalThis.WaffleKeymap = (() => {
   }
 
   const keyText=key=>{try{return normalize(key);}catch{/* silent: probe: build() reports a default key that cannot be read */return key;}};
-  const sameKey=(a,b)=>keyText(a.key)===keyText(b.key)&&(a.when||"")===(b.when||"");
+  const sameKey=(a,b)=>(keyText(a.key)===keyText(b.key)||!!a.was&&a.was===keyText(b.key)||!!b.was&&b.was===keyText(a.key))&&(a.when||"")===(b.when||"");
+  // A set's keys as 0.8.7 had them, for a whole list from there: a key added since is not one its user removed.
+  const asBefore=list=>list.flatMap(x=>x.was===undefined?[x]:x.was?[{...x,key:x.was}]:[]);
   const has=(list,x)=>list.some(y=>sameKey(x,y)),without=(list,gone)=>list.filter(x=>!has(gone,x));
   // Whether a set's own keys for a command are there to compare with: its lazy module may not have loaded yet.
   const known=(id,preset=presetName)=>commands.has(id)&&!!PRESETS[preset];
@@ -764,12 +775,13 @@ globalThis.WaffleKeymap = (() => {
     const own=user.get(id);
     if(!own||own.add)return own||{add:[],remove:[]};
     // An empty list cleared the command in every set.
-    return !own.list.length?{add:[],remove:[],clear:true}:known(id,own.set)?difference(base(id,own.set).list,own.list):null;
+    return !own.list.length?{add:[],remove:[],clear:true}:known(id,own.set)?difference(asBefore(base(id,own.set).list),own.list):null;
   }
   // A command's keys now: the set's own without those removed, and those added. `source` says where each comes from.
   // A removed key that the set has only in other contexts is removed there too.
   function effective(id){
-    const own=user.get(id),change=own&&changeOf(id),{source:from,list}=base(id),source=own?.set===presetName?"user":from;
+    const own=user.get(id),change=own&&changeOf(id),set=base(id),from=set.source,source=own?.set===presetName?"user":from;
+    const list=source==="user"&&!own.add?asBefore(set.list):set.list;
     if(!change)return (own?.list||list).map(x=>({...x,source:own?"user":from}));
     const gone=x=>change.clear||change.remove.some(y=>sameKey(x,y)||keyText(x.key)===keyText(y.key)&&!has(list,y));
     const out=list.filter(x=>!gone(x)||has(change.add,x)).map(x=>({...x,source}));

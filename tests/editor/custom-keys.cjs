@@ -68,6 +68,20 @@ for (const set of SETS) for (const [what, change] of Object.entries(CHANGES)) {
   assert.equal(now.text(), text); assert.equal(now.g.writes, writes, "opening a file does not write it");
   if (!/typed|more/.test(what)) for (const other of SETS) { N.setPreset(other); if (/added|replaced/.test(what)) for (const id of ids) assert.ok(rows(N, id).includes(X) || !had[id].includes(X), id + " keeps the added key in " + other); }
 }
+// A key given to a set since then is not one that the user of such a file removed: in every set the command keeps the
+// presses it had there, except those of a key the file leaves out.
+const presses = (K, id) => (K.table().byCommand.get(id) || []).flatMap(r => r.seqs.map(q => [r.key, q.join()]));
+const had = {}; for (const s of SETS) { O.resetAll(); O.setPreset(s); had[s] = each(id => presses(O, id)); }
+for (const set of SETS) {
+  edits(old, set, id => O.addBinding(id, X)); now.read(old.text());
+  for (const other of SETS) { N.setPreset(other); for (const id of ids) if (id !== "flip-side") /* KiCad-like F: its context changed, not its key */ { const runs = new Set(presses(N, id).map(p => p[1]));
+    for (const [key, press] of had[other][id]) assert.ok(runs.has(press), id + " keeps " + key + " in " + other + " after a key is added in 0.8.7's " + set); } }
+}
+// Ctrl+Left, removed in Waffle Classic before it became Mod+Left there, stays removed, and only there.
+now.read(JSON.stringify({format: "atrium-keys", version: 1, preset: "classic", bindings: {"nudge-left": [{key: X}]},
+  changes: {"nudge-left": {list: [{key: X}], add: [{key: X}], remove: [{key: "Ctrl+Left", when: "canvas && selection"}]}}}));
+same(rows(N, "nudge-left"), [X]); N.setPreset("altium"); assert.ok(rows(N, "nudge-left").includes("Mod+Left [canvas && selection]"));
+
 // ---- 3. Back into 0.8.7: the same keys do the same things; what it then changes is what counts here
 const STATES = ["pcb", "schematic"].flatMap(kind => [{}, {tool: "move-object", interactive: true}, {tool: "place", interactive: true}, {dragging: true}, {tool: "route", interactive: true}]
   .flatMap(s => [false, true].map(selected => ({kind, tool: "select", canvas: true, rotatable: selected, selected, selectionCount: +selected, ...s}))));
@@ -116,7 +130,7 @@ N.setPreset("altium"); N.addBinding("delete", X); assert.equal(N.resolve("Shift+
 
 // ---- 6. Layouts. [what, key typed, physical key, modifiers]
 const PRESS = [["German /", "/", "Digit7", "shift"], ["German ;", ";", "Comma", "shift"], ["German =", "=", "Digit0", "shift"], ["French 3", "3", "Digit3", "shift"], ["French .", ".", "Comma", "shift"],
-  ["German Ctrl+Alt+Z", "z", "KeyY", "ctrl", "alt"], ["French Alt+A", "a", "KeyQ", "alt"], ["German Ctrl+Shift+7", "/", "Digit7", "ctrl", "shift"], ["French Ctrl+Shift+:", "/", "Period", "ctrl", "shift"], ["US Shift+/", "?", "Slash", "shift"], ["US Ctrl+Shift+1", "!", "Digit1", "ctrl", "shift"], ["Russian Ctrl+S", "ы", "KeyS", "ctrl"]];
+  ["German Ctrl+Alt+Z", "z", "KeyY", "ctrl", "alt"], ["French Alt+A", "a", "KeyQ", "alt"], ["German Ctrl+Shift+7", "/", "Digit7", "ctrl", "shift"], ["French Ctrl+Shift+:", "/", "Period", "ctrl", "shift"], ["US Shift+/", "?", "Slash", "shift"], ["US Shift+1", "!", "Digit1", "shift"], ["US Ctrl+Shift+1", "!", "Digit1", "ctrl", "shift"], ["Russian Ctrl+S", "ы", "KeyS", "ctrl"]];
 const event = ([, key, code, ...mods]) => ({key, code, shiftKey: mods.includes("shift"), ctrlKey: mods.includes("ctrl"), altKey: mods.includes("alt"), metaKey: false, target: null, preventDefault() {}});
 const idle = {kind: "pcb", tool: "select", canvas: true, selected: true, selectionCount: 1, documentId: "d"};
 const press = (p, state = idle) => { const ran = []; now.g.WaffleEditorKeys.create(a => ran.push(a), () => {}).handle(event(p), state); return ran.join(); };
@@ -136,6 +150,18 @@ for (const [p, key, state] of [[PRESS[0], "/"], [PRESS[3], "3"], [PRESS[5], "Mod
   const id = N.resolve(key, state || idle); assert.ok(id && id !== "prefix", key); assert.equal(press(p, state), N.command(id).action, p[0] + " is shown as " + key);
 }
 for (const [p, text] of [[PRESS[0], "/"], [PRESS[3], "3"], [PRESS[5], "Mod+Alt+Z"], [PRESS[6], "Alt+A"], [PRESS[7], "Mod+Shift+7"]]) assert.equal(N.chordFromEvent(event(p)), text);
+// Shift and a digit runs what it types where that has a key, and else the set's Shift and digit. No layout is asked.
+const sheet = {...idle, kind: "schematic"}, routing = {...idle, tool: "route", interactive: true, canProperties: true};
+for (const [what, key, code, state, runs] of [["US Shift+1", "!", "Digit1", idle, "selmem-add-1"], ["US Shift+3 while routing", "#", "Digit3", routing, "selmem-add-3"], ["UK Shift+3", "£", "Digit3", idle, "selmem-add-3"], ["German Shift+2", "\"", "Digit2", idle, "selmem-add-2"],
+  ["US Shift+8 on a board", "*", "Digit8", idle, "layer-signal-next"], ["US Shift+8 on a sheet", "*", "Digit8", sheet, "selmem-add-8"], ["German Shift+7", "/", "Digit7", idle, "search"],
+  ["French 1", "1", "Digit1", idle, "view-planning"], ["French 3 while routing", "3", "Digit3", routing, "route-width"], ["French 1 on a sheet", "1", "Digit1", sheet, ""], ["French 5 on a sheet", "5", "Digit5", sheet, ""]])
+  assert.equal(press([what, key, code, "shift"], state), runs, what);
+assert.equal(press(["US 1", "1", "Digit1"]), "view-planning"); assert.equal(press(["French &", "&", "Digit1"]), "");
+for (const set of SETS) { N.setPreset(set); assert.equal(press(["German Ctrl++", "+", "BracketRight", "ctrl"]), "zoom-in", "German Ctrl++ in " + set); }
+N.setPreset("altium");
+// A Shift and digit recorded for another command is listed as a clash, and wins.
+N.addBinding("measure", N.chordFromEvent(event(["", "!", "Digit1", "shift"]))); assert.equal(press(["", "!", "Digit1", "shift"]), "measure");
+assert.ok(N.conflicts().some(c => c.key === "Shift+1" && [c.a.command, c.b.command].includes("measure"))); N.resetAll();
 // With Ctrl, a press goes on running what it ran in 0.8.7.
 assert.equal(press(["French Ctrl+Shift+:", "/", "Period", "ctrl", "shift"]), "cheatsheet");
 N.setPreset("modern"); for (const p of [["German Ctrl+Shift+#", "'", "Backslash", "ctrl", "shift"]]) { O.resetAll(); O.setPreset("modern"); assert.ok(pressOld(p)); assert.equal(press(p), pressOld(p)); } N.setPreset("altium");

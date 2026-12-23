@@ -193,6 +193,8 @@ def render(data):
       "Double-click with the same modifier to cross-probe.")
     w("- Keys shown one after another, such as `P` `W`, are a **sequence**: press them one at a time, "
       "as in Altium Designer®. The status bar shows the possible next keys after a prefix.")
+    w("- `Shift` and a digit gives way to a key that has what it types. Where Shift types the digits (French), or `/` on "
+      "7 (German), use `Mod+Shift` and the digit to add to a selection memory.")
     w("- **Context** says where a binding applies (for example only on boards, or only while routing).")
     w("- Your bindings override preset bindings in the same context. A live sequence prefix still takes precedence "
       "over a single key. Keyboard Shortcuts flags both clashes and keys hidden by a sequence.")
