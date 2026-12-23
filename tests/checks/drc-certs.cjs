@@ -174,17 +174,21 @@ const clone = x => JSON.parse(JSON.stringify(x));
   const guard = X.migrate(R.defaults());
   guard.list.unshift({id: "guard", type: "clearance", name: "Guard", enabled: true, priority: 0, scope: WaffleDesignQueryRecord.create('track where comment = "guard"'), scope2: scope("all"), gap: .7});
   guard.list.forEach((r, n) => {r.priority = n + 1;});
-  doc.items = [track("a", 0), track("b", .8), track("c", 1.6)];
-  const scopedStore = C.create(doc, defs, guard);
-  const edit = (id, change, n, what) => {
-    const at = doc.items.findIndex(i => i.id === id), row = doc.items[at] = {...doc.items[at], ...change};
-    scopedStore.update(new Set([id]), new Map([[id, row]]));
-    assert.equal(same(scopedStore, doc, defs, guard, what), n, what);
-  };
-  assert.equal(same(scopedStore, doc, defs, guard, "no guard"), 0);
-  edit("b", {comment: "guard"}, 2, "a guard comment");
-  edit("a", {width: .3}, 2, "its neighbour's width");
-  edit("b", {comment: ""}, 0, "the comment removed");
+  // With the worker's table too, which holds no feature between edits: the store reads the item's new row.
+  for (const table of [null, X.featureTable()]) {
+    doc.items = [track("a", 0), track("b", .8), track("c", 1.6)];
+    const scopedStore = C.create(doc, defs, guard, {features: table});
+    const edit = (id, change, n, what) => {
+      table?.release();
+      const at = doc.items.findIndex(i => i.id === id), row = doc.items[at] = {...doc.items[at], ...change};
+      scopedStore.update(new Set([id]), new Map([[id, row]]));
+      assert.equal(same(scopedStore, doc, defs, guard, what), n, what);
+    };
+    assert.equal(same(scopedStore, doc, defs, guard, "no guard"), 0);
+    edit("b", {comment: "guard"}, 2, "a guard comment");
+    edit("a", {width: .3}, 2, "its neighbour's width");
+    edit("b", {comment: ""}, 0, "the comment removed");
+  }
   const close = R.defaults();
   doc.items = [track("a", 0), track("b", .3)];
   const plain = C.create(doc, defs, close);
