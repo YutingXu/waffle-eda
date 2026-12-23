@@ -150,8 +150,8 @@ globalThis.WaffleProblemMarks = (() => {
     const s = screen && group.span;
     if (s && (s[0] > screen[2] || s[1] > screen[3] || s[2] < screen[0] || s[3] < screen[1])) return group.rep;
     let best = null;
-    for (const row of group.members) if ((!best || rank(row) > rank(best)) && onscreen(row)) best = row;
-    return best || group.rep;
+    for (const row of group.members) if ((best == null || rank(row) > rank(best)) && onscreen(row)) best = row;
+    return best ?? group.rep;
   }
   // The world bounds of the screen as it was (dx, dy) ago, a pixel wider than the on-screen test.
   function screenBox(frame, dx = 0, dy = 0) {
