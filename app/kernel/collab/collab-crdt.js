@@ -501,6 +501,8 @@ globalThis.WaffleCollabCRDT = (() => {
       for (const id of referencedDefs.keys()) use(objs.get(id)?.f.get("mirrorOf")?.v, "mirror");
       return referencedDefs;
     }
+    // Only a part, a definition or a document (as it is, or as op places it) decides which definitions are in use.
+    const bearsOnUse = (x, op) => [x?.parent, op?.p].some(p => p === LIB || p === DOCS) || x?.f.get("kind")?.v === "part" || op?.f?.kind === "part";
     function visible(x) {
       if (directlyVisible(x)) return true;
       // One that something still uses stays, whoever took it out.
@@ -549,7 +551,7 @@ globalThis.WaffleCollabCRDT = (() => {
         const x = objs.get(op.o), kind = op.t === "undo" ? op.a : op.t;
         if (conditionalPaths.has(op.o)) ids.add(op.o);
         for (const id of [op.o, x?.parent, op.p, op.move?.p?.v, x?.f.get("def")?.v]) if (conditionalContainers.has(id)) ids.add(id);
-        if (kind === "add" || kind === "rem" || kind === "set" && ["kind", "def", "mirrorOf"].includes(op.k) || kind === "meta" && op.k === "variants") definitions = true;
+        if ((kind === "add" || kind === "rem") && bearsOnUse(x, op) || kind === "set" && ["kind", "def", "mirrorOf"].includes(op.k) || kind === "meta" && op.k === "variants") definitions = true;
       }
       if (definitions) for (const id of conditionalContainers) if (objs.get(id).parent === LIB) ids.add(id);
       return new Map([...ids].map(id => [id, dependencyState(id)]));
@@ -609,8 +611,7 @@ globalThis.WaffleCollabCRDT = (() => {
             !setMeta(op.k, writeReg(meta.get(op.k), op.v, op.ts, rank))) { stats.filtered++; return null; }
         return "#meta";
       }
-      const x = obj(op.o); x.ver++;
-      referencedDefs = null;
+      const x = obj(op.o), bore = bearsOnUse(x); x.ver++;
       if (!rewind && kind !== "add" && kind !== "rem") noteEdit(x, op.ts);
       switch (kind) {
         case "add":
@@ -653,6 +654,7 @@ globalThis.WaffleCollabCRDT = (() => {
         case "del": seqDelete(seqOf(x, op.k), op.e, op.ts, rewind ? op.on : true); break;
         case "pset": seqSet(seqOf(x, op.k), op.e, op.v, op.ts, rank); break;
       }
+      if (bore || bearsOnUse(x)) referencedDefs = null;
       if (kind === "add" || kind === "rem" || kind === "set" && geometryField(op.k)) trackContainer(x);
       if (rewind && kind === "ins" && op.k === "points") trackPath(x);
       if (isReviewRow(x.id)) return "#meta";

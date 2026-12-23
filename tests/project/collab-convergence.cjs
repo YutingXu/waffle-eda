@@ -40,7 +40,7 @@ const A = globalThis.Waffle, C = globalThis.WaffleCollabCRDT, U = globalThis.Waf
 const RV = globalThis.WaffleRevisionStore, P = globalThis.WaffleProposal, LATER_FIELD = "laterDesignField";
 
 const argv = process.argv.slice(2), arg = (name, d) => { const i = argv.indexOf("--" + name); return i >= 0 ? argv[i + 1] : d; };
-const seedSpec = arg("seeds", process.env.CONVERGENCE_SEEDS || "3,11,29,58,112,404,1009");
+const seedSpec = arg("seeds", process.env.CONVERGENCE_SEEDS || "3,8,11,13,29,58,112,404,1009");
 const seeds = seedSpec.split(",").flatMap(s => { const [a, b] = s.split("-").map(Number); return b ? Array.from({length: b - a + 1}, (_, i) => a + i) : [a]; });
 const STEPS = +arg("steps", 420), REPLICAS = Math.min(8, Math.max(2, +arg("replicas", 4))), verbose = argv.includes("--verbose");
 const MODES = arg("mode", "crdt,session").split(",").filter(m => m === "crdt" || m === "session");
@@ -113,14 +113,14 @@ function itemEdit(p) {
   if (it.kind === "via" && r < .3) { it.diameter = pick([.5, .6, .7]); return {d, it, kind: "property"}; }
   it.x += int(-2, 2); it.y += 1; return {d, it, kind: "move"};
 }
-// The definitions the parts and the variants' alternates name.
-const usedDefinitions = p => new Set([...p.documents.flatMap(d => d.items.map(i => i.def)), ...(p.variants || []).flatMap(v => Object.values(v.parts).map(x => x.alternate?.def))].filter(Boolean));
-// A definition comes with its first part, is used again or as an alternate, or is deleted where this window shows no use
-// of it: another window may have placed a part of it since.
+// The definitions the parts and the variants' alternates name, and the originals of the mirrored copies.
+const usedDefinitions = p => new Set([...p.library.map(d => d.mirrorOf), ...p.documents.flatMap(d => d.items.map(i => i.def)), ...(p.variants || []).flatMap(v => Object.values(v.parts).map(x => x.alternate?.def))].filter(Boolean));
+// A definition, perhaps a mirrored copy, comes with its first part, is used again or as an alternate, or is
+// deleted where this window shows no use of it: another window may have placed a part of it since.
 function libraryEdit(p) {
-  const used = usedDefinitions(p), unused = p.library.filter(d => !used.has(d.id)), r = rand();
+  const used = usedDefinitions(p), unused = p.library.slice(1).filter(d => !used.has(d.id)), r = rand();
   if (r < .4 && unused.length) { p.library.splice(p.library.indexOf(pick(unused)), 1); return "delete-definition"; }
-  if (r < .6) { p.library.push({...clone(p.library[0]), id: nid("def")}); if (rand() < .5) return "add-definition"; }
+  if (r < .6) { p.library.push({...clone(p.library[0]), id: nid("def"), ...(rand() < .4 && {mirrorOf: p.library.at(-1).id})}); if (rand() < .5) return "add-definition"; }
   const def = p.library.at(-int(1, Math.min(3, p.library.length))).id;
   if (r < .75) { p.variants = [{id: "lite", name: "Lite", parts: rand() < .3 ? {} : {p0: {alternate: {def}}}}]; return "alternate"; }
   pick(p.documents).items.push({id: nid("p"), kind: "part", def, ref: "R" + uid, value: "", x: int(0, 40), y: 1, angle: 0});

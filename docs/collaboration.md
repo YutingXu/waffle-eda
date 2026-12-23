@@ -148,6 +148,7 @@ Open **Sharing** or **Live**, then **Version history**. The timeline on your com
 **Limits of the prototype.**
 
 - An edit costs what it changed, not the size of the project. Waffle publishes items changed, added, removed, pasted or reordered on a sheet or board straight from the Undo history. It applies a collaborator's edit by validating and patching only the objects it touched. Edits to the document list, the library, project settings and live pours still compare or rebuild the whole project. A live pour sends the board's whole poured copper after each copper edit.
+- When one person deletes a document while another draws on it, the document goes for everyone, with what was drawn on it. **Undo** by the person who deleted it brings both back.
 - Shared restore needs the host; a guest that fell behind the bounded history while the host was away waits for the host to return.
 - A guest keeps its own edits for the host up to 40,000 changes or 32 MB. Past that, its copy no longer catches the session up; it says so and offers Save As and the host's copy. If such a guest was connected directly to other guests while the host was away, those guests can keep a few of its edits the host never gets.
 - In a session shared on this network, a host that leaves ends the session; another person cannot take over the relay.
