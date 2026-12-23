@@ -202,6 +202,8 @@ globalThis.WaffleHeadless = (() => {
     return S.work;
   }
   function touched() { S.version++; S.cache.clear(); S.fab = null; S.checkedButter = null; }
+  // An operation that moved objects of a board: what hangs off them follows, as after an edit in the editor.
+  function settled(p, doc) { WaffleBoardEdit.settle(doc, p, defsOf(p)); touched(); }
   function cached(key, make, p = project()) {
     const cache = p === S.base ? S.baseCache : S.cache;
     if (!cache.has(key)) {
@@ -2199,7 +2201,7 @@ globalThis.WaffleHeadless = (() => {
   OPS.symbol_from_table = a => need("WaffleSymbolWizard", "packages/library/symbol-wizard.js").headless(a, {project, mutable, touched}); // Symbol Wizard (create_symbol_from_table)
   OPS.footprint_wizard = a => need("WaffleFootprintWizard", "packages/library/footprint-wizard.js").headless(a); // read-only: list / describe / generate / batch
   OPS.generic_part = a => need("WaffleGenericParts", "packages/library/generic-parts.js").headless(a.op, a.args || {}, {project, mutable, touched}); // generic parts (place/edit/list_generic_parts)
-  OPS.support_place = a => need("WaffleSupportPlace", "packages/pcb-placement/support-placement.js").headless(a, {project, mutable, board, touched}); // sync-placement
+  OPS.support_place = a => need("WaffleSupportPlace", "packages/pcb-placement/support-placement.js").headless(a, {project, mutable, board, settled}); // sync-placement
   OPS.review_comments = a => need("WaffleReviewComments", "packages/review/review-comments.js").headless(a, {project, mutable, touched, page}); // review comments (review.py)
   for (const op of ["release_plan", "release_run", "release_file", "release_done", "list_releases"]) OPS[op] = a => need("WaffleRelease", "shell/project-io-staging/release.js").headless(op, a, {project, board, dateOf, text, state: S}); // releases (release.js)
   for (const op of ["fab_presets_list", "fab_preset_apply"]) OPS[op] = a => need("WaffleFabPresets", "packages/fab-outputs/fab-presets.js").headless(op, a, {project, mutable, touched}); // fab-presets
@@ -2208,7 +2210,7 @@ globalThis.WaffleHeadless = (() => {
   // Unified checks (app/shell/problems-diagnostics/checks.js): view and waive findings from the same batch as run_drc.
   for (const op of ["check", "waive", "waivers"]) OPS[op] = a => need("WaffleChecks", "shell/problems-diagnostics/checks.js").headless(op, a,
     {project, mutable, touched, drcOf:(doc, options) => drcOf(doc, {...options, antennae:true})});
-  for (const [op, g, f] of [["autoplace", "WaffleAutoplace", "packages/pcb-placement/autoplace.js"], ["route_plan", "WaffleRoutePlanner", "packages/pcb-routing/route-planner.js"], ["plane_plan", "WafflePlanePlanner", "packages/pcb-pours/plane-planner.js"]]) OPS[op] = a => need(g, f).headless(a, {project, mutable, board, defsOf, touched, page}); // AI placement, routing, planes
+  for (const [op, g, f] of [["autoplace", "WaffleAutoplace", "packages/pcb-placement/autoplace.js"], ["route_plan", "WaffleRoutePlanner", "packages/pcb-routing/route-planner.js"], ["plane_plan", "WafflePlanePlanner", "packages/pcb-pours/plane-planner.js"]]) OPS[op] = a => need(g, f).headless(a, {project, mutable, board, defsOf, touched, settled, page}); // AI placement, routing, planes
   OPS.read_netlist = a => {
     const d = need("WaffleNetlistText","packages/eco-netlist/netlist-text.js").compile(project(), {board:a.document_id});
     const lines = d.text.split("\n"); lines.pop();
@@ -2224,7 +2226,7 @@ globalThis.WaffleHeadless = (() => {
     return {...summary, examined:Waffle.examined([], checks, String(body).split("\n").filter(line => line.trim()).length), untrusted_design_text:{diagnostics}};
   };
   // MCP authoring v2, netlists and multi-routing (mcp/authoring.js, app/packages/eco-netlist/netlist.js, app/packages/pcb-routing/multi-route.js).
-  for (const op of ["mcad_status", "mcad_import", "mcad_export"]) OPS[op] = (a, body) => need("WaffleMCADHeadless", "packages/mcad-dxf/mcad.js").headless(op, a, {project, mutable, touched, board, defsOf}, body); // ECAD-MCAD (mcp/mcad.js)
+  for (const op of ["mcad_status", "mcad_import", "mcad_export"]) OPS[op] = (a, body) => need("WaffleMCADHeadless", "packages/mcad-dxf/mcad.js").headless(op, a, {project, mutable, touched, settled, board, defsOf}, body); // ECAD-MCAD (mcp/mcad.js)
   for (const op of ["find_parts", "add_library_part", "place_part_v2", "connect", "import_netlist", "multi_route", "route_bus"]) OPS[op] = (a, body) => need("WaffleAuthorV2", "authoring.js")
     .headless(op.replace(/_v2$/, ""), a, {project, mutable, touched, page, board, defsOf, author: AUTHOR_OPS, endpoint, applyPlan, effort}, body);
   // Materialise affected fields on a detached copy before a working edit can

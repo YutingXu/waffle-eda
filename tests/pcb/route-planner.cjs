@@ -13,6 +13,7 @@ require("../../app/packages/dfm-dfa/dfa.js");
 require("../../app/packages/pcb-editing/rooms.js");
 require("../../app/kernel/model/spatial.js");
 require("../../app/packages/pcb-editing/pcb-draw.js"); // keep-outs for auto placement
+require("../../app/kernel/model/board-edit.js");
 require("../../app/packages/pcb-placement/autoplace.js");
 require("../../app/packages/pcb-routing/route-planner.js");
 require("../../app/packages/pcb-pours/plane-planner.js");
@@ -154,7 +155,7 @@ test("place then route: a 30-part design is placed inside the board and fully ro
   const best = placed.alternatives[0];
   assert.equal(best.moves.length, 30);
   assert.equal(best.score.overlaps + best.score.outside + best.score.unplaced, 0);
-  AP.applyMoves(d, defs, best.moves);
+  AP.applyMoves(d, project, best.moves, defs);
   const r = RP.run(d, defs, {project, timeLimitMs: 30000});
   assert.equal(r.unrouted.length, 0, JSON.stringify(r.unrouted.slice(0, 5)));
   const fresh = new Set(d.items.filter(i => i.kind === "track" || i.kind === "via").map(i => i.id));

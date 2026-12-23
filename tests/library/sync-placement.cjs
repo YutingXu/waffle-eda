@@ -101,9 +101,9 @@ test("Place Support Components keeps parts and vias out of the keep-outs that re
     const q = structuredClone(p), b = boardOf(q), defs = defsOf(q), at = ref => b.items.find(i => i.kind === "part" && i.ref === ref);
     for (const [ref, x] of [["U1", 25], ["J1", 4], ["J2", 46]]) A.transformPart(b, at(ref), defs.get(at(ref).def), {x, y: 20, angle: 0});
     b.items.push({id: "ko", kind: "graphic", layer: "Keepout", width: 0, closed: true, fill: true, points: [[10, 0], [40, 0], [40, 15], [10, 15]], keepoutRestrictions: restrictions});
-    const prop = S.propose(q, b, {set: "support"}), r = S.apply(q, b, prop, {vias: true}), placed = new Set(r.touched.map(i => i.id));
+    const prop = S.propose(q, b, {set: "support"}), r = S.apply(q, b, prop, {vias: true}), placed = new Set(r.touched.items.map(i => i.id));
     const rows = WafflePCBDraw.keepoutViolations(b, defs, {limit: Infinity}).filter(v => placed.has(v.id)).map(v => v.title);
-    const inside = r.touched.filter(i => i.kind === "part" && i.y < 15 && i.x > 10 && i.x < 40).length;
+    const inside = r.touched.items.filter(i => i.kind === "part" && i.y < 15 && i.x > 10 && i.x < 40).length;
     return {rows, inside, vias: r.vias, moved: r.moved};
   };
   const bits = A.keepoutBits, pads = run(bits.smdPad | bits.throughPad), vias = run(bits.via);
@@ -129,7 +129,7 @@ test("Place Support Components keeps parts out of the keep-outs drawn in a place
       ...crystal ? [band(c[2] + 0.3, c[1], c[2] + 4, c[3]), band(c[0], c[1] - 4, c[2], c[1] - 0.3)] : []];
     for (const [ref, x, a] of [["U1", 25, angle], ["J1", 4, 0], ["J2", 46, 0]]) A.transformPart(b, at(ref), defsOf(q).get(at(ref).def), {x, y: 20, angle: a});
     if (bottom) WaffleBoardEdit.flip(b, q, [at("U1").id]);
-    const prop = S.propose(q, b, {set: "support"}), r = S.apply(q, b, prop), placed = new Set(r.touched.map(i => i.id));
+    const prop = S.propose(q, b, {set: "support"}), r = S.apply(q, b, prop), placed = new Set(r.touched.items.map(i => i.id));
     assert.ok(r.moved >= 10, "support parts are placed: " + r.moved);
     // The DRC's rows for a placed part's copper in a keep-out, or for copper in a placed part's keep-out.
     return WafflePCBDraw.keepoutViolations(b, defsOf(q), {limit: Infinity}).filter(v => placed.has(v.id) || placed.has(v.otherId)).map(v => v.title);

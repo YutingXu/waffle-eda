@@ -2,10 +2,16 @@
 
 const assert=require("node:assert/strict");
 const messages=[];
-let clock=0, onRun=null;
+let clock=0, onRun=null, terminated=0;
+// The client's wait before it lets an unused worker go is held here and run by hand: {fn, ms} while it is set.
+const wait=globalThis.setTimeout, stop=globalThis.clearTimeout;
+let idleWait=null;
+globalThis.setTimeout=(fn,ms,...rest)=>ms===30000 ? idleWait={fn,ms} : wait(fn,ms,...rest);
+globalThis.clearTimeout=timer=>{if (timer && timer===idleWait) idleWait=null;else stop(timer);};
+const elapse=()=>{const {fn}=idleWait;idleWait=null;fn();};
 Object.defineProperty(globalThis,"performance",{configurable:true,value:{now:()=>clock+=4}});
 globalThis.WaffleWorkerPool={script() {
-  return {postMessage(packet) {
+  return {terminate() {terminated++;},postMessage(packet) {
     messages.push(packet);
     if (packet.type==="run" && onRun) {const change=onRun;onRun=null;change();}
     if (packet.type==="run") Promise.resolve().then(()=>this.onmessage({data:{
@@ -189,6 +195,142 @@ require("../support/async-suite.cjs")(async()=>{
     runs = messages.filter(m => m.type === "run");
     assert.equal(runs.length, 1, "duplicate warm for same key runs once");
     assert.equal(runs[0].coalesce, true);
+  }
+  // A worker nobody has asked for 30 s is let go with its copy of the design; the next request sends it all again.
+  {
+    const h=host();
+    await run(h);
+    messages.length=0;terminated=0;
+    assert.ok(idleWait,"the wait starts when the last request ends");
+    const again=run(h);
+    assert.equal(idleWait,null,"a request ends the wait");
+    await again;
+    assert.deepEqual(messages.map(m=>m.type),["run"]);
+    elapse();
+    assert.equal(terminated,1);
+    messages.length=0;
+    await run(h);
+    assert.deepEqual([...new Set(messages.map(m=>m.type))],["begin","document","items","commit","run"]);
+    // The wait starts with the last of several requests, and not for a worker that is already gone.
+    const gone=new AbortController(), cancelled=stopped(run(h,gone)), kept=run(h);
+    gone.abort();
+    assert.equal(idleWait,null);
+    await kept;
+    assert.equal(await cancelled,"AbortError");
+    assert.ok(idleWait);
+    const listeners={}, replaced=Object.assign(host(),{on:(name,fn)=>{listeners[name]=fn;}});
+    idleWait=null;
+    const lost=stopped(run(replaced));
+    listeners.replace();
+    assert.equal(await lost,"AbortError");
+    assert.equal(idleWait,null);
+    await run(replaced);
+    listeners.replace();
+    assert.equal(idleWait,null,"nor after the project closed");
+    await run(h);
+    // A palette warm that waits for its delay keeps the worker it is about to use.
+    terminated=0;
+    const doc=Object.assign(h.project().documents[0],{kind:"pcb"});
+    h.doc=()=>doc;
+    WaffleDesignWorker.warm(h,"doc",{delayMs:5000});
+    elapse();
+    assert.equal(terminated,0);
+    assert.ok(idleWait,"the wait starts again");
+    WaffleDesignWorker.cancelWarm(h);
+    elapse();
+    assert.equal(terminated,1);
+  }
+  // The same design keeps its generation when a new worker is sent it, so what a request was told under it (the cursor
+  // of a search's next page) still holds; a design that changed meanwhile, or another project's, gets a new one.
+  {
+    const listeners={}, h=Object.assign(host(),{on:(name,fn)=>{listeners[name]=fn;}});
+    let revision=1;
+    h.revision=()=>revision;
+    const first=await run(h);
+    elapse();
+    assert.equal(await run(h),first);
+    elapse();
+    const dropped=new AbortController(), unsent=stopped(run(h,dropped));
+    dropped.abort();
+    assert.equal(await unsent,"AbortError");
+    if (idleWait) elapse();
+    assert.equal(await run(h),first,"also after a worker that never had the whole design");
+    elapse();revision=2;
+    const second=await run(h);
+    assert.ok(second>first);
+    elapse();listeners.replace();
+    assert.ok(await run(h)>second);
+    // What is kept for that lets a closed project go. (Node alone can collect at will.)
+    const gc=(()=>{try {require("v8").setFlagsFromString("--expose-gc");return require("vm").runInNewContext("gc");} catch {return null;}})();
+    if (gc) {
+      let open=host().project();
+      const closed=new WeakRef(open);
+      h.project=()=>open;
+      await run(h);elapse();
+      open=host().project();listeners.replace();messages.length=0;
+      await new Promise(resolve=>wait(resolve,0));
+      gc();
+      assert.equal(closed.deref(),undefined);
+    }
+  }
+  // A folder opened and not yet edited is sent once: the first edit, which takes the Undo baseline, is followed by the
+  // object it changed. A change nobody recorded before that baseline still sends the design again.
+  {
+    const stub=globalThis.WaffleUndoStore;
+    for (const name of ["model","sch-objects","hierarchy","undo-store"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
+    const U=globalThis.WaffleUndoStore, opened=()=>{
+      const project=Waffle.project("Opened"), doc=project.documents[0];
+      for (let i=0;i<200;i++) doc.items.push({id:"label"+i,kind:"text",text:"A",x:i,y:0});
+      U.reset(project);
+      let revision=1;
+      return {doc,project:()=>project,revision:()=>revision,edited:()=>revision++};
+    };
+    const h=opened();
+    assert.ok(U.isCleanFolder(h.project()));
+    await run(h);
+    messages.length=0;
+    const item=h.doc.items[3], before=U.mark(h.project());
+    item.text="B";U.checkpoint([],[],before);U.record(h.project(),{doc:h.doc,items:[item]});h.edited();
+    await run(h);
+    assert.deepEqual(messages.map(m=>m.type),["begin","updates","commit","run"]);
+    assert.deepEqual(messages[1].rows.map(([id,row])=>[id,row.text]),[["label3","B"]]);
+    const other=opened();
+    await run(other);
+    messages.length=0;
+    other.doc.items[5].text="C";U.touch();U.mark(other.project());other.edited();
+    await run(other);
+    assert.deepEqual([...new Set(messages.map(m=>m.type))],["begin","document","items","commit","run"]);
+    // An object added and taken away between two requests never reached the worker, before or after the baseline: no
+    // removal is sent for it. One the worker has is removed.
+    for (const baseline of [false,true]) {
+      const h=opened(), project=h.project(), past=[], ahead=[];
+      if (baseline) U.sync(project);
+      await run(h);
+      messages.length=0;
+      const added={id:"added",kind:"text",text:"N",x:1,y:1}, mark=U.mark(project);
+      h.doc.items.push(added);U.checkpoint(past,ahead,mark);U.record(project,{doc:h.doc,items:[added]});h.edited();
+      U.jump(past,ahead,U.mark(project),-1);h.edited();
+      assert.equal(h.doc.items.length,200);
+      await run(h);
+      assert.deepEqual(messages.map(m=>m.type),["begin","commit","run"]);
+      messages.length=0;
+      const [gone]=h.doc.items, from=U.mark(project);
+      h.doc.items.splice(0,1);U.checkpoint(past,ahead,from);U.record(project,{doc:h.doc,items:[gone]});h.edited();
+      await run(h);
+      assert.deepEqual(messages[1].rows,[["label0",null]]);
+    }
+    // What an unedited folder loads into its project without a record goes with the first edit.
+    const loaded=opened();
+    await run(loaded);
+    loaded.project().revisionStore={chunk:"text"};
+    messages.length=0;
+    const row=loaded.doc.items[0], start=U.mark(loaded.project());
+    row.text="D";U.checkpoint([],[],start);U.record(loaded.project(),{doc:loaded.doc,items:[row]});loaded.edited();
+    await run(loaded);
+    assert.deepEqual(messages.map(m=>m.type),["begin","updates","commit","run"]);
+    assert.deepEqual(messages[0].fields.revisionStore,{chunk:"text"});
+    U.reset();
+    globalThis.WaffleUndoStore=stub;
   }
   console.log("PASS design worker discards unused cold streams and shares its seed with a newer live requester");
 });
