@@ -134,6 +134,13 @@ require("../support/async-suite.cjs")(async () => {
       await b.check("a text added");
       b.edit(() => { b.item("u1").value = "11"; RULE["its row replaced"](b.project, .2); });
       await b.check("its value and a rule");
+      // An object's own row edited in the step that changes what it shows: the row found for its text is the edited one.
+      const shown = {"a text moved": () => { b.item("l9").x = 9; }, "a text deleted": () => { b.doc.items.splice(b.doc.items.findIndex(i => i.id === "l9"), 1); }, "a part with text moved": () => { b.item("u3").x = 14; }};
+      for (const [what, own] of Object.entries(shown)) for (const value of ["1", "8888"]) {
+        b.edit(() => { own(); b.item("u1").value = value; });
+        await b.check(what + " and its value " + value); await b.certificates();
+        b.undo(); await b.check(what + " and its value " + value + ", undone"); await b.certificates();
+      }
       // A new day, and a value beside it.
       b.edit(() => { b.item("l2").text = "{Sheet.CurrentDate}"; b.item("l2").size = 1; b.item("l2").x = 5; });
       await b.check("a date"); await b.certificates();
@@ -147,7 +154,7 @@ require("../support/async-suite.cjs")(async () => {
       assert.notDeepEqual(await b.check("a text locked"), loose, "the rule holds for it");
       b.edit(() => { RULE["the list replaced"](b.project, .22); });
       await b.check("a rule edited after it");
-      console.log("ok - copper texts replaced, removed and added, and under a rule that reads a field of theirs");
+      console.log("ok - copper texts replaced, removed, added and moved with the value they show, and under a rule that reads a field of theirs");
     } finally { await b.close(); }
   }
   const modes = {};
