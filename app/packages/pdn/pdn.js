@@ -681,7 +681,7 @@ globalThis.WafflePDN = (() => {
       if (i.net) s.add(i.net);
       if (i.kind === "part" && i.pinNets) for (const n of Object.values(i.pinNets)) if (n) s.add(n);
     }
-    for (const r of doc.pcbDrawing?.pours || []) if (r.net) s.add(r.net);
+    for (const r of WaffleCopper.regions(doc)) if (r.net) s.add(r.net);
     const rank = n => SUPPLY.test(n) && !GROUND.test(n) ? 0 : GROUND.test(n) ? 1 : 2;
     return [...s].sort((a, b) => rank(a) - rank(b) || natural(a, b));
   }
@@ -980,8 +980,8 @@ globalThis.WafflePDN = (() => {
   }
   function readPourRings(doc, match, onRings, onError) {
     const P = globalThis.WafflePCBPours, poured = new Set(), pourKey = new Set();
-    if (!P?.contours) return {poured, pourKey, missingReader: (doc.pcbDrawing?.pours || []).some(match)};
-    for (const r of doc.pcbDrawing?.pours || []) {
+    if (!P?.contours) return {poured, pourKey, missingReader: WaffleCopper.regions(doc).some(match)};
+    for (const r of WaffleCopper.regions(doc)) {
       if (!match(r)) continue;
       try {
         const rings = P.contours(r).map(x => Float64Array.from(x));

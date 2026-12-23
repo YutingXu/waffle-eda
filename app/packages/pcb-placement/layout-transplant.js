@@ -602,7 +602,7 @@ globalThis.WaffleLayoutTransplant = (() => {
     const stitchNets = new Set();
     if (includeStitching) {
       for (const item of doc.items) if (item.kind === "polygon" && !item.cutout && !item.teardrop && item.net) stitchNets.add(item.net);
-      for (const r of doc.pcbDrawing?.pours || []) if (r.net) stitchNets.add(r.net);
+      for (const r of WaffleCopper.regions(doc)) if (r.net) stitchNets.add(r.net);
       const S = ST();
       for (const l of S ? S.get(doc, defs).layers : []) {
         if (l.type !== "Plane") continue;

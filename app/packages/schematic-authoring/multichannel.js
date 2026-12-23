@@ -769,8 +769,7 @@ globalThis.WaffleMultichannel = (() => {
     const gone = new Set(plan.remove);
     if (gone.size) {
       for (let k = board.items.length - 1; k >= 0; k--) if (gone.has(board.items[k].id)) {items.push(board.items[k]); board.items.splice(k, 1);}
-      const pours = board.pcbDrawing?.pours;
-      if (Array.isArray(pours)) {const kept = pours.filter(r => !gone.has(r.polygon)); if (kept.length) board.pcbDrawing.pours = kept; else delete board.pcbDrawing.pours;}
+      WaffleCopper.drop(board, gone);
     }
     for (const i of plan.add) {const made = A().clone(i); board.items.push(made); items.push(made);}
     const rooms = new Map(R().list(board).map(r => [r.id, r]));

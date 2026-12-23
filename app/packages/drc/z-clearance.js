@@ -80,7 +80,7 @@ globalThis.WaffleZClearance = (() => {
   function pourRegions(doc) {
     const C = globalThis.WafflePCBPours?.contours || globalThis.WafflePolygonPour?.rings, out = [];
     if (!C) return out;
-    for (const reg of doc.pcbDrawing?.pours || []) {
+    for (const reg of WaffleCopper.regions(doc)) {
       if (!reg?.layer || !reg.net) continue;
       let rings; try { rings = C(reg); } catch { continue; }
       const X1 = [], Y1 = [], X2 = [], Y2 = [];
@@ -129,7 +129,7 @@ globalThis.WaffleZClearance = (() => {
     return out;
   }
   function pourPass(doc, Z, F, ctx, rulesFor, found) {
-    const regions = pourRegions(doc);
+    const regions = pourRegions(ctx.scopeDoc || doc);
     if (!regions.length) return 0;
     let owners, count = 0, n = 0;
     const kit = globalThis.WaffleRules.kit;

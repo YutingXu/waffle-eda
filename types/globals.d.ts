@@ -784,6 +784,7 @@ declare var WaffleConnectivityLive: WaffleGen<"WaffleConnectivityLive">; // app/
 declare var WaffleConnectorGen: WaffleGen<"WaffleConnectorGen">; // app/connector-gen.js
 declare var WaffleConstraints: WaffleGen<"WaffleConstraints">; // app/constraints.js
 declare var WaffleContextMenu: WaffleGen<"WaffleContextMenu">; // app/context-menu.js
+declare var WaffleCopper: WaffleGen<"WaffleCopper">; // app/kernel/geometry/copper.js
 declare var WaffleCopperSolver: WaffleGen<"WaffleCopperSolver">; // app/shared/geometry-graphics/copper-solver.js
 declare var WaffleCreepage: WaffleGen<"WaffleCreepage">; // app/creepage.js
 declare var WaffleCrossProbe: WaffleGen<"WaffleCrossProbe">; // app/crossprobe.js
@@ -1081,7 +1082,6 @@ declare var WafflePlaceholders: WaffleGen<"WafflePlaceholders">; // app/placehol
 declare var WafflePlaceholderUI: WaffleGen<"WafflePlaceholderUI">; // app/placeholder-ui.js
 declare var WafflePlanePlanner: WaffleGen<"WafflePlanePlanner">; // app/plane-planner.js
 declare var WafflePolygonPour: WaffleGen<"WafflePolygonPour">; // app/polygon-pour.js
-declare var WafflePourMarker: WaffleGen<"WafflePourMarker">; // app/pour-marker.js
 declare var WafflePourAnim: WaffleGen<"WafflePourAnim">; // app/pour-anim.js
 declare var WafflePourManager: WaffleGen<"WafflePourManager">; // app/pour-manager.js
 declare var WafflePourPreview: WaffleGen<"WafflePourPreview">; // app/pour-preview.js

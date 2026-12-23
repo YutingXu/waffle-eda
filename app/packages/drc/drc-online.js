@@ -19,7 +19,7 @@ globalThis.WaffleDRCOnline = (() => {
   // Each pour polygon's regions, as the board lists them.
   function regionsBy(doc) {
     const by = new Map();
-    for (const g of doc.pcbDrawing?.pours || []) if (g.polygon != null) (by.get(g.polygon) || by.set(g.polygon, []).get(g.polygon)).push(g);
+    for (const g of WaffleCopper.regions(doc)) if (g.polygon != null) (by.get(g.polygon) || by.set(g.polygon, []).get(g.polygon)).push(g);
     return by;
   }
   // The polygons whose regions are not the objects they were (was: regionsBy at the last check; null: all).
@@ -384,7 +384,7 @@ globalThis.WaffleDRCOnline = (() => {
   // found by the extent of its poured regions: a keep-out moved over the copper picks the polygon.
   function pouredExtents(doc) {
     const out = new Map();
-    for (const {polygon, bounds:b} of doc.pcbDrawing?.pours || []) {
+    for (const {polygon, bounds:b} of WaffleCopper.regions(doc)) {
       if (!polygon || !Array.isArray(b) || b.length !== 4 || !b.every(Number.isFinite)) continue;
       const u = out.get(polygon);
       out.set(polygon, u ? [Math.min(u[0], b[0]), Math.min(u[1], b[1]), Math.max(u[2], b[2]), Math.max(u[3], b[3])] : b.slice());
@@ -446,7 +446,7 @@ globalThis.WaffleDRCOnline = (() => {
     for (const i of doc.items || []) put(i, 1);
     let poured = null;
     const pourNets = () => {
-      const list = doc.pcbDrawing?.pours || [];
+      const list = WaffleCopper.regions(doc);
       if (poured?.list !== list || poured.n !== list.length) {
         poured = {list, n: list.length, nets: new Set(), byLayer: new Map()};
         for (const r of list) { if (r.net) poured.nets.add(r.net); (poured.byLayer.get(r.layer) || poured.byLayer.set(r.layer, []).get(r.layer)).push(r); }
@@ -840,7 +840,7 @@ globalThis.WaffleDRCOnline = (() => {
         // The copper's verification state, as rules.js drc reads it before checking any polygon (undefined when it
         // checks none). With nothing due, or while no polygon was checked since the copper was last verified, it is
         // all a pass reads until the copper is verified again (an edit can make it stale).
-        const copperState = () => state.compiled.byType.polygonConnect?.some(r => r.minEntries > 0) && (doc.pcbDrawing?.pours || []).some(r => r.polygon != null) && P
+        const copperState = () => state.compiled.byType.polygonConnect?.some(r => r.minEntries > 0) && WaffleCopper.regions(doc).some(r => r.polygon != null) && P
           ? P.inspectCopper(doc, defs, {project: hint?.project}).state : undefined;
         const unverified = !ids && !!held && held.geometry === deps.geometry && held.defs === deps.defs && held.rulesSig === rulesSig && held.state !== "current";
         if (ids && !ids.size) by.state = copperState();

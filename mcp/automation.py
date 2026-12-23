@@ -3104,7 +3104,7 @@ class Automation:
         return self.edited("stackup_propose", dict(a, mode=mode), result)
 
     def tool_pour_polygons(self, a):
-        result = self.js("pour", self.args(a), modules=("polygon-pour", "pour-manager"))[0]
+        result = self.js("pour", self.args(a), modules=("polygon-pour", "pour-manager", "board-edit"))[0]
         if a.get("action") == "list":
             return dict(result, untrusted_design_text=True, file_revision=self.server.digest)
         return self.edited("pour_polygons", a, result)

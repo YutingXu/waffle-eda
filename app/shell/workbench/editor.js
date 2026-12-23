@@ -1299,6 +1299,7 @@
         if(tuning(d)!==tuned.get(d))retuned.push(d);
         if(scope&&r?.teardrops?.length&&live?.guardObjects?.(r.teardrops))throw blocked;
         if(r?.followed.length)followed.push({doc:d,items:r.followed});
+        if(r?.copper)followed.push({doc:d,...r.copper});
         if(touched){
           const s=settled(r,changedDefs);
           if(settle!==null)settle=s&&{library:settle?[...settle.library,...s.library]:s.library};
@@ -3090,7 +3091,8 @@
   function dragHint(routed,follow,r,d=drag){
     if(pcbEdit&&!r||!d?.resize&&!d?.segment&&!d?.translation)return;
     const items=d.resize?d.resize.affected||[d.item]:d.segment?[d.item,...(d.segment.followers||[]).map(f=>f.wire)]:[...d.translation.affected];
-    return {doc:doc(),items:[...items,...(d.mirrorItems||[]),...(routed||[]),...follow,...(r?.followed||[])],library:[...(d.flipLibrary||[]),...(r?.library||[])],...((d.flipFields?.length||r?.meanders)&&{fields:[...new Set([...d.flipFields||[],...(r?.meanders?["lengthTuning"]:[])])]})};
+    const fields=[...new Set([...d.flipFields||[],...(r?.meanders?["lengthTuning"]:[]),...r?.copper?.fields||[]])];
+    return {doc:doc(),items:[...items,...(d.mirrorItems||[]),...(routed||[]),...follow,...(r?.followed||[]),...(r?.copper?.items||[])],library:[...(d.flipLibrary||[]),...(r?.library||[])],...(fields.length&&{fields})};
   }
   // The objects a plan changes or removes, by id (a hint takes ids); what it adds is found at the end of the list.
   function planItems(plan){return [...new Set([...(plan?.modify||[]).map(m=>m.id),...(plan?.remove||[])])];}

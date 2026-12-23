@@ -381,7 +381,7 @@ globalThis.WaffleInsightsPCB = (() => {
   // Every neck of the board's poured copper, memoised per region. The findings of a region are kept
   // with it and returned again while what they say is the same (the region's pour, its net's current).
   function* neckCheck(ctx) {
-    const P = G.WafflePCBPours, regions = ctx.doc.pcbDrawing?.pours || [], s = ctx.settings, out = [];
+    const P = G.WafflePCBPours, regions = WaffleCopper.regions(ctx.doc), s = ctx.settings, out = [];
     if (!regions.length) return out;
     if (!P?.contours) { ctx.notes.push("Poured copper was not checked for necks (the pour module is not loaded)."); return out; }
     const key = "neck|" + s.width + "|" + s.ratio, memos = perRegion(ctx, "neck");
@@ -926,7 +926,7 @@ globalThis.WaffleInsightsPCB = (() => {
   // each located at a point of the island (its outer ring's area centroid, else its first vertex).
   // The finding of a region is kept with it and returned again while its pour says the same.
   function deadCheck(ctx) {
-    const P = G.WafflePCBPours, out = [], regions = ctx.doc.pcbDrawing?.pours || [];
+    const P = G.WafflePCBPours, out = [], regions = WaffleCopper.regions(ctx.doc);
     if (!P?.contours) return out;
     const memos = perRegion(ctx, "dead");
     for (const reg of regions) {

@@ -278,12 +278,7 @@ globalThis.WafflePolygonPourUI=(()=>{
     }
     function run(values){
       const p=draft(values),stats={};
-      const earlier=(doc.pcbDrawing?.pours||[]).filter(r=>{
-        if(r.polygon==null||r.polygon===p.id)return false;
-        const other=(doc.items||[]).find(i=>i.id===r.polygon);
-        return other&&settings(other).pourIndex<settings(p).pourIndex;
-      });
-      const regions=pour(doc,defs,p,{...(ctx.options||{}),poured:earlier,stats});
+      const regions=pour(doc,defs,p,{...(ctx.options||{}),poured:copperBefore(doc,p),stats});
       showPreview(regions,p,stats.connections||[]);showConnections(stats.connections||[]);
       status.textContent=regions.length+" region"+(regions.length===1?"":"s")+" · "+(stats.deadIslands||0)+" dead island"+(stats.deadIslands===1?"":"s")+" removed · "+Math.round(stats.ms||0)+" ms";
       if(stats.warning){status.textContent+=" · Warning: "+stats.warning;status.dataset.kind="warning";}else delete status.dataset.kind;

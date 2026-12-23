@@ -206,7 +206,7 @@ function workerRefill(ed, doc, mirror, area, mirrorSignatures, resend, hold) {
     if (v.drawing) ed.derive(() => {
       const drawing = doc.pcbDrawing ||= {annotations: {}};
       for (const key of ["importedPourSignature", "sourceHatchSignature", "pourSignatures", "pourSignatureVersion"]) if (Object.hasOwn(v.drawing, key)) drawing[key] = v.drawing[key]; else delete drawing[key];
-      WafflePourMarker.write(drawing, v.unverified);
+      WaffleCopper.setUnverified(drawing, v.unverified);
       if (v.drawing.pours) drawing.pours = v.drawing.pours; else delete drawing.pours;
       if (v.stamp) doc.sourcePourSignature = v.stamp; else delete doc.sourcePourSignature;
     });
