@@ -393,5 +393,5 @@ async function main() {
   await heldChunksInDraft();
   console.log("PASS private per-window draft lifecycle, durable acknowledgement, covered owners, conflicting bases, live-tab retirement, failed storage and copy isolation");
 }
-module.exports = {shelf};
+module.exports = {shelf, captureRestore};
 if (require.main === module) require("../support/async-suite.cjs")(main);

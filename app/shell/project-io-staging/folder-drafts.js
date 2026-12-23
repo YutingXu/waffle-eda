@@ -112,9 +112,9 @@ globalThis.WaffleFolderDrafts = (() => {
       const active = new Set(capture.rows.map(r => r.id));
       const changed = capturing ? capture.rows.filter(row => {
         const prior = before.get(row.id);
-        return prior?.seq !== row.seq || prior.baseHash !== row.baseHash;
+        return prior?.seq !== row.seq || prior?.baseHash !== row.baseHash;
       }) : [];
-      const fresh = changed.length ? await snapshot(changed,capture,own?.assets || []) : {rows:[],assets:[]};
+      const fresh = changed.length || capturing && capture.settings ? await snapshot(changed,capture,own?.assets || []) : {rows:[],assets:[]};
       if (capturing && !enabled && !required) return false;
       if (!capture.current()) { if (!required && !disposed && !timer) changedLater(); return false; }
       for (const row of fresh.rows) {
@@ -122,9 +122,9 @@ globalThis.WaffleFolderDrafts = (() => {
         before.set(row.id, meta);
       }
       const rows = [...before.values()].filter(r => active.has(r.id) && !capture.covered?.(r.id,r.seq));
-      const assets = [...new Set(rows.flatMap(r => r.originals || []))];
-      let settings = capturing ? capture.settings : own?.settings;
+      let settings = capturing ? capture.settings && {...capture.settings,originals:fresh.originals} : own?.settings;
       if (!capture.settings || settings && capture.covered?.(projectId,settings.seq)) settings = undefined;
+      const assets = [...new Set([...rows,settings].flatMap(r => r?.originals || []))];
       const head = rows.length || settings ? {version:VERSION,scope:key,writer,stamp:uuid(),...state,
         rows,settings,assets,written:capturing ? Date.now() : own.written} : null;
       if ((own || head) && (capturing || rows.length !== before.size || (settings ?? undefined) !== (own?.settings ?? undefined))) {

@@ -153,13 +153,16 @@ globalThis.WaffleFolderProjectUI = (() => {
       // A draft can contain a full layout block list in settings. Explicit owner rows then apply over it.
       if (Array.isArray(next.layoutBlocks)) project.layoutBlocks = clone(next.layoutBlocks);
     }
+    // Files the folder does not have are held as this window's own are, for the next save to write.
+    for (const {path,assetRef,data} of bundle.originals) if (path) (project.revisionAssets ||= {})[path] = {mediaType:assetRef.mediaType,data};
     for (const row of bundle.rows) {
       const list = row.kind === "library" ? project.library : row.kind === "block" ? (project.layoutBlocks ||= []) : project.documents;
       const i = list.findIndex(d => d.id === row.id);
       if (row.deleted) { if (i >= 0) list.splice(i,1); continue; }
       const next = row.owner;
       for (const item of next.items || []) if (item.kind === "image" && item.asset) {
-        const a = bundle.originals.find(a => a.ownerId === row.id && a.assetRef.sha256 === item.asset.sha256);
+        // (An older draft kept an image that was in memory only as its document's.)
+        const a = bundle.originals.find(a => !a.path && a.ownerId === row.id && a.assetRef.sha256 === item.asset.sha256);
         if (!a || a.proof && !separate) continue;
         item.src = "data:"+a.assetRef.mediaType+";base64,"+(a.data || globalThis.WaffleFolderDrafts.base64(a.bytes));
         if (!a.proof) delete item.asset;
@@ -186,10 +189,11 @@ globalThis.WaffleFolderProjectUI = (() => {
     if (!separate) {
       if (needsRevisions) await session.revisionStore();
       if (ctx.session() !== session || !current() || WaffleRevisionRecord.locked(session.project)) return false;
-      return atomicEdit(session,() => host.edit(Waffle.locks.declared("restored",() => {
+      // (The draft can hold a release.)
+      return WaffleRevisionRecord.allow(() => atomicEdit(session,() => host.edit(Waffle.locks.declared("restored",() => {
         installDraft(session.project,bundle,false);
         recoverRevisions(R,host,session.project,session.savedRevisions?.() ?? []);
-      }),"Restore private draft",host.touchedAll)) !== false;
+      }),"Restore private draft",host.touchedAll)),session.project) !== false;
     }
     // The folder remains the source of the saved version. This copy has no file target until its
     // owner selects one. Preserve verified originals for its ordinary Save As path.
@@ -218,7 +222,7 @@ globalThis.WaffleFolderProjectUI = (() => {
       const offer = i ? (await session.listDrafts()).find(o => o.head.writer === offers[i].head.writer) : offers[0];
       if (!offer) continue;
       const changed = offer.state === "changed", unsupported = offer.state === "unsupported";
-      const names = offer.head.rows?.map(r => r.name || r.id).join(", ") || "Project settings";
+      const names = offer.head.rows?.filter(r => !r.used).map(r => r.name || r.id).join(", ") || "Project settings";
       const options = unsupported ? [] : [{label:changed ? "Open as separate copy" : "Restore draft",value:changed ? "separate" : "restore",role:"primary"}];
       if (!changed && !unsupported && offers.length > 1) options.push({label:"Open as separate copy",value:"separate"});
       // Keeping the draft for later is the way out (Escape too): it leaves the offer for the next open, as Cancel did.
