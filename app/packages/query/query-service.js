@@ -126,26 +126,27 @@ globalThis.WaffleQueryService = (() => {
     return "fields: " + missing.map(k => JSON.stringify(k)).join(", ") + " matches no field of " + kind + ", parameter of this design or property its rows carry. Fields of " + kind + ": " +
       known.slice(0,80).join(", ") + (carried.size ? "; row properties: " + [...carried].filter(k => !declared(k)).sort().slice(0,60).join(", ") : "") + "; or a parameter name.";
   }
+  // The contexts of a document's present state, one for each occurrence and authority. No request can ask for an
+  // earlier state: its revision and journal position are gone, and a request under way holds its own context.
   function contextFor(doc, selected, options) {
     const {project,authority,revision} = options, store = options.store ?? G.WaffleUndoStore;
     const {instanceId,occurrence} = selected;
+    const ver = store?.documentVersions?.(doc,project);
+    // A board's one geometry reads the library itself and follows the journal. Given a request's own map it
+    // would be another geometry, with another spatial index.
     const make = () => Q.context(project,doc,{authority,revision,store,instanceId,occurrence,
-      population:options.population,bomDnp:options.bomDnp,defs:authority ? undefined : options.definitions()});
+      population:options.population,bomDnp:options.bomDnp,defs:authority || ver && doc.kind === "pcb" ? undefined : options.definitions()});
     if (options.bomDnp || revision == null || authority && stamp(authority) == null) return make();
     let documents = contexts.get(project);
     if (!documents) contexts.set(project,documents = new WeakMap());
-    let entries = documents.get(doc);
-    if (!entries) documents.set(doc,entries = []);
-    const ver = store?.documentVersions?.(doc,project);
-    const seq = ver?.seq, floor = ver?.floor, outer = ver?.outer, params = ver?.parameters, proj = ver?.project, others = ver?.others;
-    const library = store?.libraryVersion?.();
-    const match = entries.find(e => e.revision === revision && e.seq === seq && e.floor === floor && e.outer === outer &&
-      e.params === params && e.proj === proj && e.others === others && e.library === library &&
-      e.authority === authority && e.stamp === stamp(authority) && e.occurrence === occurrence);
+    const state = [revision,ver?.seq,ver?.floor,ver?.outer,ver?.parameters,ver?.project,ver?.others,store?.libraryVersion?.()];
+    let kept = documents.get(doc);
+    if (!kept || state.some((v,i) => v !== kept.state[i])) documents.set(doc,kept = {state,entries:[]});
+    const {entries} = kept, match = entries.find(e => e.authority === authority && e.stamp === stamp(authority) && e.occurrence === occurrence);
     if (match) return match.context;
     const context = make();
     if (entries.length >= 8) entries.shift();
-    entries.push({context,revision,seq,floor,outer,params,proj,others,library,authority,stamp:stamp(authority),occurrence});
+    entries.push({context,authority,stamp:stamp(authority),occurrence});
     return context;
   }
   function privateDependency(compiled, options, fields,doc) {

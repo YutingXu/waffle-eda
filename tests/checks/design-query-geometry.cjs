@@ -209,6 +209,11 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(first.matches({id:firstPad.id}),null,"an old numeric revision stays stale after a headless edit");
   assert.equal(g.prepareNear({anchor:bound,radius:0}).matches({id:firstPad.id}),false);
 
+  const own = new Map([[definition.id,definition]]), separate = G.context(project,doc,{...options,defs:own});
+  assert.notEqual(separate,g);
+  assert.equal(G.context(project,doc,options),g,"a reader with its own definitions leaves the shared geometry in place");
+  assert.equal(G.context(project,doc,{...options,defs:own}),separate);
+
   const allowed = {documentIds:new Set([doc.id])};
   const scoped = G.context(project,doc,{...options,authority:allowed,instanceId:"panel/A"});
   assert.notEqual(scoped,g);

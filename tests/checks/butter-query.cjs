@@ -204,6 +204,7 @@ async function main() {
   await narrowPartitions();
   await securityAndWorkerRegressions(live);
   await fieldNames(live);
+  await documentStates();
   console.log("Butter query plan, streaming, authorization, Undo journal, applicability and native records passed");
 }
 
@@ -226,6 +227,80 @@ async function fieldNames(live) {
     assert.equal(refused.diagnostic.code,"fields");
     assert.match(refused.diagnostic.message,/"nosuchfield" matches no field of pad/);
   } finally { globalThis.WaffleDesignQueryContext = D; }
+}
+
+// What a request reads its document with: one context for the present state of each occurrence and authority, and
+// a request under way keeps its own when a later one names another revision or edits the design.
+async function documentStates() {
+  const p = structuredClone(project), pcb = p.documents.find(d => d.id === "analog");
+  const {x,y} = pcb.items.find(item => item.ref === "U3");
+  for (let i=0;i<400;i++) pcb.items.push({id:"field-"+i,kind:"pad",number:"1",shape:"rect",layer:"Top",w:.1,h:.1,x:x+i%20*.4,y:y+Math.floor(i/20)*.4});
+  U.reset(p); U.mark(p);
+  const contexts = async (revision,opts = {}) => {
+    const read = [], result = await Q.search("part",{project:p,enabled:true,store:U,revision,...opts,onProjection:({context}) => read.push(context)});
+    assert.equal(result.complete,true,JSON.stringify(result.diagnostic));
+    return read;
+  };
+  const authority = {version:1}, documentId = pcb.id;
+  const [open] = await contexts(1,{documentId}), [granted] = await contexts(1,{documentId,authority});
+  assert.notEqual(granted,open);
+  assert.equal((await contexts(1,{documentId}))[0],open,"another authority leaves the state's context");
+  assert.equal((await contexts(1,{documentId,authority}))[0],granted);
+  const [later] = await contexts(2,{documentId});
+  assert.notEqual(later,open);
+  assert.notEqual((await contexts(1,{documentId}))[0],open,"a context of an earlier state is not kept");
+  // One revision can stand over several journal positions: each part of a position names another state.
+  const position = {...U.documentVersions(pcb,p)};
+  let library = 1;
+  const journal = {...U,documentVersions:() => ({...position}),libraryVersion:() => library};
+  const at = async () => (await contexts(2,{documentId,store:journal}))[0];
+  let last = await at();
+  assert.equal(await at(),last);
+  for (const part of ["seq","floor","outer","parameters","project","others","library"]) {
+    if (part === "library") library++;
+    else position[part] = (position[part] ?? 0)+1;
+    const context = await at();
+    assert.notEqual(context,last,part);
+    last = context;
+  }
+  const sheets = (await contexts(3)).filter(ctx => ctx.doc.kind === "schematic");
+  assert.ok(sheets.length > 1);
+  assert.ok(sheets.every(ctx => ctx.defs === sheets[0].defs),"the sheets of a request share its definitions");
+
+  // Each reading of the clock takes 10 ms, so a search gives way at every chance it has.
+  const {performance} = globalThis;
+  let clock = 0;
+  globalThis.performance = {now:() => clock += 10};
+  try {
+    const run = (query,revision,store,opts) => Q.search(query,{project:p,documentId,enabled:true,store,revision,limit:100,
+      budget:{remaining:1e6,deadline:Infinity},yieldTask:() => Promise.resolve(),...opts});
+    const said = ({snapshotId,visited,cursor,...rest}) => ({...rest,after:cursor?.after});
+    const queries = ["pad near U3 within 4 mm","pad where not near U3 within 4 mm"];
+    // Without a journal another revision of one kind's rows ends the search, so the later request asks another kind.
+    for (const [store,later] of [[U,"pad"],[{},"object"]]) for (const [k,query] of queries.entries()) {
+      const next = query.replace("pad",later), whole = said(await run(query,10,store)), expected = said(await run(next,10,store));
+      assert.equal(whole.complete,true,JSON.stringify(whole.diagnostic));
+      assert.ok(whole.count > 100);
+      for (let pause = 1, turns = 1; pause <= turns; pause++) {
+        let other;
+        turns = 0;
+        const paused = await run(query,10*pause+1,store,{yieldTask:async () => { if (++turns === pause) other = said(await run(next,10*pause+2,store)); }});
+        assert.ok(turns > k,"the search gives way");
+        if (other) assert.deepEqual(other,expected);
+        assert.deepEqual(said(paused),whole,"a later revision of the same board leaves a running search its distances");
+      }
+    }
+    const pad = pcb.items.at(-1);
+    for (const query of queries) {
+      let turns = 0;
+      const cut = await run(query,1000,U,{yieldTask:async () => {
+        if (++turns !== 1) return;
+        U.mark(p); pad.x += .01; U.record(p,{doc:pcb,items:[pad]});
+        assert.equal((await run(query,1001,U)).complete,true);
+      }});
+      assert.equal(cut.complete,false,"a search across an edit does not pass for the edited board");
+    }
+  } finally { globalThis.performance = performance; }
 }
 
 async function securityAndWorkerRegressions(live) {

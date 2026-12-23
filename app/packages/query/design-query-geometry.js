@@ -45,7 +45,8 @@ globalThis.WaffleDesignQueryGeometry = (() => {
       const previous = frame?.state, next = current.state;
       const sameSource = frame && current.items === frame.items && current.defs === frame.defs && store === frame.store && cold === frame.cold;
       const sameLayers = !stackKeys.layers || previous?.pours === next?.pours;
-      if (sameSource && current.count === frame.count && current.revision === frame.revision &&
+      // Where the journal knows the document its position names the state, whichever reader's revision came last.
+      if (sameSource && current.count === frame.count && (next || current.revision === frame.revision) &&
           previous?.seq === next?.seq && previous?.floor === next?.floor && previous?.outer === next?.outer &&
           previous?.library === next?.library && sameLayers) return frame;
       const changes = sameSource && sameLayers && previous && next && previous.outer === next.outer && previous.library === next.library &&
@@ -501,8 +502,10 @@ globalThis.WaffleDesignQueryGeometry = (() => {
       if (!byDocument) contexts.set(project, byDocument = new WeakMap());
       let cache = byDocument.get(doc);
       if (!cache) byDocument.set(doc, cache = {open:new Map(), restricted:new WeakMap()});
-      partition = authority ? cache.restricted.get(authority) : cache.open;
-      if (!partition) cache.restricted.set(authority, partition = new Map());
+      // A reader's own definitions make another geometry, which must not take the place of the shared one.
+      const own = authority || explicitDefs;
+      partition = own ? cache.restricted.get(own) : cache.open;
+      if (!partition) cache.restricted.set(own, partition = new Map());
       entry = partition.get(occurrence);
       if (entry && entry.store === store && entry.explicitDefs === explicitDefs && entry.readRevision === readRevision) {
         entry.revision = getRevision;
