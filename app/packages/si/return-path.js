@@ -3,6 +3,7 @@ if (!globalThis.Waffle && typeof require === "function") require("../../kernel/m
 if (!globalThis.WafflePref && typeof require === "function") require("../../shell/prefs-theme-i18n/theme.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
+if (!globalThis.WaffleRegionLimits && typeof require === "function") require("../pcb-routing/region-limits.js");
 // Return Path rule: reference plane continuity under high-speed tracks, as DRC violations that
 // are navigable on the board, each with a suggested fix. The analysis is si.js (WaffleSI):
 // copper on the reference layers under the centre line and both edges of every track piece, and
@@ -189,15 +190,17 @@ globalThis.WaffleReturnPath = (() => {
   }
   // The net a stitching via for a missing-via row joins: a reference net on both sides of the via.
   const reference = row => (row.refsFrom || []).find(a => isRef(a.net) && (row.refsTo || []).some(b => b.net === a.net))?.net;
-  // A stitching via site near `at`: free of other nets' tracks, pads, fills, keepouts and holes by `clear`.
+  // A stitching via site near `at`: free of other nets' tracks, pads, fills, keepouts and holes by `clear`,
+  // and where the board's regions and bends allow a through via.
   function suggest(ctx, row, o = {}) {
     const via = ctx.vias?.find(v => v.id === row.via), r = o.viaRadius ?? via?.r ?? .3, size = o.viaDiameter ?? .6, clear = o.clearance ?? .2;
     const ref = reference(row);
     if (!ref) return null;
     const {points, clear: rad} = sites(row.at, r, o);
     const {outline, cutouts} = boardBoundary(o.doc || ctx.doc, o);
+    const limits = globalThis.WaffleRegionLimits.of(ctx.doc, ctx.defs), zones = limits?.vias(ctx.q || (() => null), ref, 0, 127);
     for (const p of points) {
-      let ok = true;
+      let ok = !zones || !limits.viaDenial(zones, p.map(r3), size / 2, Math.max(.2, size / 2) / 2);
       ctx.near?.(p, p, rad + 1, s => { if (ok && s.net !== ref && segDist(p, s.a, s.b) < s.w / 2 + rad) ok = false; return !ok; }, undefined, undefined, ref);
       if (ok) ctx.holesNear?.(p, size + clear + 1, h => { if (ok && (h.unplated || h.net !== ref) && dist(h.at, p) < h.r + rad) ok = false; });
       if (ok) obstaclesNearFor(ctx, p, rad + 1, ob => { if (ok && obstacleHits(ob, p, rad, ref)) ok = false; });
@@ -356,7 +359,7 @@ globalThis.WaffleReturnPath = (() => {
       copper.set(key, c);
       return c;
     }
-    const ctx = {rev, proj, psig, defs, itemsLen, stackSig, outlineLen, rules: rulesRef, rKey, opts, doc, stack, keys, order, layerOf, typeOf, subs, regions, cache,
+    const ctx = {rev, proj, psig, defs, itemsLen, stackSig, outlineLen, rules: rulesRef, rKey, opts, doc, stack, keys, order, layerOf, typeOf, subs, regions, q, cache,
       vias, holes, caps, tracksByNet, netRun: n => tracksByNet.get(n) || [], near, holesNear, obstaclesNear, layer, segCache,
       clearRuleCache: () => ruleCache.clear()};
     // The references of a net on a layer (SI.nominalRefs), for a run of its track when given (SI.run).

@@ -3,6 +3,7 @@ if (!globalThis.WaffleResolvedLand && typeof require === "function") require("..
 
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../../kernel/geometry/resolved-geometry-curves.js");
+if (!globalThis.WaffleRegionLimits && typeof require === "function") require("../pcb-routing/region-limits.js");
 // Autorouter: a multi-layer fine-grid router with negotiated-congestion rip-up
 // and reroute (PathFinder), short-connection, completion, straighten, 45° recorner
 // and exact clearance verification passes. Altium's Situs is the model.
@@ -242,7 +243,7 @@ function WaffleRouteCore(geometry = globalThis.WaffleGeometry) {
       sidx.add(o);
       const lm = o.lm & allLayers; if (!lm) continue;
       const own = o.net > 0 ? group[o.net] : -1;
-      const T = w0 / 2 + Math.max(c0, o.clr), Tm = T + staticMargin(T), Tv = dmax / 2 + Math.max(c0, o.clr);
+      const T = o.centre ? o.clr : w0 / 2 + Math.max(c0, o.clr), Tm = T + staticMargin(T), Tv = dmax / 2 + Math.max(c0, o.clr);
       cellsNear(o, Math.max(Tm, Tv), (cell, d) => {
         if (o.blockTrack !== false && d < Tm - 1e-9) for (let l = 0; l < L; l++) if (lm & (1 << l)) { const k = l * N2 + cell; blk[k] = mergeOwner(blk[k], own); }
         if (o.blockVia !== false && d < Tv - 1e-9) vblk[cell] = mergeOwner(vblk[cell], own);
@@ -311,6 +312,19 @@ function WaffleRouteCore(geometry = globalThis.WaffleGeometry) {
       S.bb = box(S); holeIdx.add(S);
       cellsNear(S, h[2] + vhMax / 2 + holeGap, cell => { vblk[cell] = -1; });
     }
+    // Where no via of net n may stand (job.viaZones, a cell mask per kind of via), or null.
+    const zoneMasks = new Map();
+    function viaZoneMask(n) {
+      const zones = job.viaZones?.[nets[n].vz];
+      if (!zones?.length) return null;
+      const key = nets[n].vz + "/" + nets[n].vd + "/" + nets[n].vh;
+      if (!zoneMasks.has(key)) {
+        const mask = new Uint8Array(N2);
+        for (const z of zones) cellsNear(z, z.clr + (z.hole ? nets[n].vh : nets[n].vd) / 2, cell => { mask[cell] = 1; });
+        zoneMasks.set(key, mask);
+      }
+      return zoneMasks.get(key);
+    }
     // Layers a net may not use are blocked for that net by the search itself.
 
     // ---- per-net classes
@@ -330,6 +344,7 @@ function WaffleRouteCore(geometry = globalThis.WaffleGeometry) {
       return !sidx.query(S.bb || box(S), nets[n].c + 2, o => {
         if (!(o.lm & layerMask) || o === ignore || o.blockTrack === false) return false;
         if (o.edge) return shapeDist(S, o) < o.clr - 1e-7;
+        if (o.centre) return shapeDist(S, o) + w < o.clr;
         if (o.net > 0 && sameGroup(o.net, n)) return false;
         return shapeDist(S, o) < pairClr(n, o.net) - 1e-7;
       });
@@ -468,7 +483,7 @@ function WaffleRouteCore(geometry = globalThis.WaffleGeometry) {
       // Preferred layers (engine v2: the fanout's escape layer): other layers cost more.
       const pref = nets[n].pref & allLayers, prefMul = 1 + (opt.prefPenalty ?? 0.5);
       const allowVia = opt.vias !== false && !limit.noVia && nets[n].vias !== false;
-      const wr = nets[n].w / 2;
+      const wr = nets[n].w / 2, zoneMask = allowVia ? viaZoneMask(n) : null;
       let tx = 0, ty = 0;
       const tmap = new Map();
       for (const t of targets) { tmap.set(t.node, t); tx += t.node % W; ty += ((t.node % N2) / W | 0); }
@@ -528,7 +543,7 @@ function WaffleRouteCore(geometry = globalThis.WaffleGeometry) {
         }
         if (allowVia && L > 1) {
           const v = vblk[cell];
-          if (v !== 0 && v !== gid) continue;
+          if (v !== 0 && v !== gid || zoneMask && zoneMask[cell]) continue;
           if (ownVia && ownVia[cell] === ownTok) continue;
           let vr = vrep[cell];
           if (hard && vr) continue;
@@ -1220,6 +1235,7 @@ function WaffleRouteCore(geometry = globalThis.WaffleGeometry) {
         let hit = null;
         sidx.query(S.bb, 2, o => {
           if (!(o.lm & S.lm) || (S.k === 0 ? o.blockVia === false : o.blockTrack === false)) return false;
+          if (o.centre) { if (shapeDist(S, o) + S.r < o.clr) hit = o; return !!hit; }
           const need = o.edge ? o.clr : (o.net > 0 && sameGroup(o.net, n)) ? -1 : pairClr(n, o.net);
           if (need >= 0 && shapeDist(S, o) < need - 1e-6) { hit = o; return true; }
           return false;
@@ -1591,6 +1607,20 @@ globalThis.WaffleAutorouter = (() => {
   // ---------------------------------------------------------------- job
   // Turns a board into a routing job. scope: {nets?:Set|Array, connections?:[{from,to}],
   // components?:Set|Array of part ids, area?:[x0,y0,x1,y1]}.
+  // What board regions and bends forbid (region-limits.js) as router shapes, or null when nothing is. tracks:
+  // areas a track's centre line keeps clr from, whatever its width; vias(net, lo, hi): zones a via keeps clr plus
+  // its land's (hole: its hole's) radius from; viaDenial says why a via may not stand at a point.
+  function regionLimits(doc, defs, rules, maskOf) {
+    const limits = globalThis.WaffleRegionLimits.of(doc, defs);
+    if (!limits) return null;
+    const clr = globalThis.WaffleRegionLimits.CLEAR, shape = p => ({k: p.length > 2 ? 2 : 1, c: p.flat(), r: 0});
+    return {
+      denial: limits.denial,
+      tracks: limits.tracks.map(t => ({...shape(t.points), lm: maskOf(t.layers), net: 0, clr, centre: true, blockVia: false})).filter(t => t.lm),
+      vias: (net, lo, hi) => limits.vias(rules.query, net, lo, hi).map(z => ({...shape(z.points), clr: z.r - clr, hole: z.hole})),
+      viaDenial: (net, at, diameter, drill, [lo, hi]) => limits.viaDenial(limits.vias(rules.query, net, lo, hi), at, diameter / 2, drill / 2)
+    };
+  }
   function prepare(doc, defs, options = {}) {
     const At = A();
     if (doc.kind !== "pcb") throw Error("Choose a PCB layout to route.");
@@ -1732,6 +1762,24 @@ globalThis.WaffleAutorouter = (() => {
       nets: nets.map(n => ({w: n.w, c: n.c, vd: n.vd, vh: n.vh, vias:n.vias, lm: n.lm, priority: n.priority, group: n.group})),
       obstacles, terms, conns: conns.map(c => ({net: c.net, a: c.a, b: c.b})), options: {...(options.router || {})}
     };
+    const limits = regionLimits(doc, defs, rules, names => names.reduce((m, l) => m | (layerBit.get(l) || 0), 0));
+    if (limits) {
+      obstacles.push(...limits.tracks);
+      const sets = new Map();
+      job.viaZones = [];
+      nets.forEach((n, i) => {
+        const zones = limits.vias(n.name, 0, 127), key = JSON.stringify(zones);
+        if (!sets.has(key)) sets.set(key, job.viaZones.push(zones) - 1);
+        job.nets[i].vz = sets.get(key);
+      });
+      // A pad or track end on a layer its region does not have cannot be routed: say so.
+      const denied = new Set();
+      for (const c of conns) for (const t of [terms[c.a], terms[c.b]]) {
+        const at = [t.x, t.y], why = layers.filter((_, i) => t.lm & (1 << i)).map(l => limits.denial(l, at));
+        if (why.length && why.every(Boolean)) denied.add(netNames[c.net] + ": " + why[0]);
+      }
+      notes.push(...denied);
+    }
     const corners = rules.query("routingCorners", {});
     if (corners && job.options.recorner === undefined) {
       if (corners.style === "90") { job.options.recorner = false; job.options.bend90 ??= 0.3; }
@@ -2312,7 +2360,7 @@ globalThis.WaffleAutorouter = (() => {
   const workflows = {autoroute: {open}, "autoroute-all": scoped("all"), "autoroute-net": scoped("net"), "autoroute-connection": scoped("connection"),
     "autoroute-component": scoped("component"), "autoroute-area": scoped("area"), fanout: {open: ctx => globalThis.WaffleFanout?.open(ctx)}};
 
-  return {core, WaffleRouteCore, WaffleRouteServe, workerSource, STRATEGIES, POWER, rulesFor, netStyle, outlineOf, open, workflows, fromSelection, unlockedRoutes, rulesSummary, planeLayers, boardLayers, padShape, eachCopper, copperMask, prepare, plan, apply, run, routeBoard, copperIndex, defaultDirections, engineDefault, DEFAULT_ENGINE, V2_PASSES};
+  return {core, WaffleRouteCore, WaffleRouteServe, workerSource, STRATEGIES, POWER, rulesFor, netStyle, outlineOf, open, workflows, fromSelection, unlockedRoutes, rulesSummary, planeLayers, boardLayers, padShape, eachCopper, copperMask, regionLimits, prepare, plan, apply, run, routeBoard, copperIndex, defaultDirections, engineDefault, DEFAULT_ENGINE, V2_PASSES};
 })();
 
 // Engine v2 (autorouter-v2.js) is its own lazy module, registered here so app/lazy.js (eager) does not grow.
