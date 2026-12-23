@@ -53,7 +53,7 @@ class ModuleTable(dict):
 
 
 MODULES = ModuleTable({
-    "headless": (HERE / "headless.js", (), False),
+    "headless": (HERE / "headless.js", ("proposal",), False),
     "diagnostic-failures": _app("shell/problems-diagnostics/diagnostics"),
     "diagnostics": _app("shell/problems-diagnostics/performance-diagnostics", "diagnostic-failures"),
     "motion": _app("shell/workbench/editor-motion"),
