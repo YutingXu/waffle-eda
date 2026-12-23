@@ -176,6 +176,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
       const target = stage ? follow : null;
       codec.checkMemberVersion((target?.manifest ?? manifest).file, item.file);
       const result = projectSavedOwner(ref, item, target?.members);
+      // The editor has its projection: the cursor keeps each row's text, and an edit parses the rows it reads.
+      codec.release(item.file);
       if (target) target.saved.set(ref.id, item);
       else if (readToken) stageRead(readToken, ref.id, item);
       else if (install) saved.set(ref.id, item);
@@ -504,7 +506,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
           }
         }
         const base = {...current, sha256: hash};
-        if (member.manifest) manifest = base; else saved.set(id, base);
+        if (member.manifest) manifest = base;
+        else { codec.release(base.file); saved.set(id, base); }
       }
       return true;
     }

@@ -298,7 +298,7 @@ test("viaInPad reads the flipped face and its actual layer row through Undo", ()
   const nominal = via("A",nx,ny,{fromLayer:"Inner 2",toLayer:"Bottom"});
   const doc = board([placed,correct,wrong,nominal]);
   const p = {...project(doc),library:[def]}, lib = new Map([[def.id,def]]);
-  WafflePCBEdit.applyTransform(doc,p,WafflePCBEdit.transformPlan(doc,lib,[placed.id], {mirror: true}),lib);
+  WaffleBoardEdit.applyTransform(doc,p,WaffleBoardEdit.transformPlan(doc,lib,[placed.id], {mirror: true}),lib);
   const e = I.engine(), opts = {prefs:false,checks:["viaInPad"]};
   function read(mode, expected) {
     let result; const queue=e.update(p,doc,lib,{store:U},opts);
@@ -533,7 +533,7 @@ test("silk tests the entire stroke against placed land", () => {
   const placed=part("U1",def.id,F4.part.x+20,F4.part.y+20,{"1":"N"},{angle:-F4.part.angle});
   const at=points=>points.map(q=>mirroredLandPoint(q,row).map(x=>x+20));
   const doc=board([placed]), p={...project(doc),library:[def]}, lib=new Map([[def.id,def]]);
-  WafflePCBEdit.applyTransform(doc,p,WafflePCBEdit.transformPlan(doc,lib,[placed.id], {mirror: true}),lib);
+  WaffleBoardEdit.applyTransform(doc,p,WaffleBoardEdit.transformPlan(doc,lib,[placed.id], {mirror: true}),lib);
   const crosses=[[-1,0],[2,0]];
   const check=(points,layer)=>{
     doc.items=[placed,silk(at(points),{layer})];

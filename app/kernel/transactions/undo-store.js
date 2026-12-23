@@ -1046,7 +1046,7 @@ globalThis.WaffleUndoStore = (() => {
     return {removed, inserted};
   }
   // What an edit did to a document's list, asked before the edit is recorded, from the items it names
-  // (settle in pcb-edit.js reads it to know which named objects have left the board). [[object, here,
+  // (settle in board-edit.js reads it to know which named objects have left the board). [[object, here,
   // fresh]]: every named object the list had or gained, whether it is there now, and whether the edit
   // added it. null: the journal cannot say from the names alone.
   function declaredItems(doc, named) {

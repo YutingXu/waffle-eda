@@ -155,7 +155,7 @@ for (const [transposed, side] of [[false, "TOP"], [true, "TOP"], [true, "BOTTOM"
 {
   const project = projectOf(source(true)), board = project.documents[0], part = board.items.find(i => i.kind === "part");
   const reflected = expected.map(([x, y]) => [2 * part.x - x, y]).reverse();
-  assert.equal(WafflePCBEdit.flip(board, project, [part.id]).length, 1);
+  assert.equal(WaffleBoardEdit.flip(board, project, [part.id]).length, 1);
   const mirror = project.library.find(d => d.id === part.def);
   assert.equal(mirror.footprint.pads[0].slotAngle, 31);
   const clean = F.build(project, board, options);

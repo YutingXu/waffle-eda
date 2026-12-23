@@ -59,7 +59,7 @@ async function run(){
     after.forEach((q,i)=>assert.deepEqual([q[0]-before[i][0],q[1]-before[i][1]].map(v=>Math.round(v*1e6)/1e6),[1,0],id+" moves rigidly"));
     action("undo");assert.deepEqual(await pointsOf(id),before);
   }
-  // Teardrops at the ends of a slid track go stale and the drag's settle rebuilds them (pcb-edit.js settle).
+  // Teardrops at the ends of a slid track go stale and the drag's settle rebuilds them (board-edit.js settle).
   const td=Waffle.project("Teardrops",[def]),tb=Waffle.sheet("pcb","Board");
   tb.grid=.25;tb.outline=board.outline;
   tb.items=[{id:"U1",kind:"part",def:"d2",ref:"U1",x:0,y:0,angle:0,pinNets:{1:"X",2:"A"}},{id:"U2",kind:"part",def:"d2",ref:"U2",x:16,y:0,angle:0,pinNets:{1:"A",2:"Y"}},

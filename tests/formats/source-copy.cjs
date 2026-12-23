@@ -359,14 +359,14 @@ assert.throws(()=>WaffleSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
     const oddCopy=prepare(persisted(odd),bytes),oddRe=reread(oddCopy,part.sourceRecord);
     assert.ok(close(oddRe.angle,part.angle),"arbitrary 30° turn survives binary source copy");
     const flipped=clone(pristine),docF=flipped.documents[0],target=docF.items.find(i=>i.kind==="part"&&i.ref==="U1"),defsF=new Map(flipped.library.map(d=>[d.id,d]));
-    WafflePCBEdit.applyTransform(docF,flipped,WafflePCBEdit.transformPlan(docF,defsF,[target.id], {mirror: true}),defsF);
+    WaffleBoardEdit.applyTransform(docF,flipped,WaffleBoardEdit.transformPlan(docF,defsF,[target.id], {mirror: true}),defsF);
     const fSaved=persisted(flipped);
     const fCopy=WaffleSourceCopy.prepare(fSaved.documents[0],fSaved.library,bytes,{provenance:retained.get(fSaved),project:fSaved});
     const fDirect=WaffleSourceCopy.prepare(flipped.documents[0],flipped.library,bytes,{project:flipped});
     assert.deepEqual(diff(fCopy.bytes,fDirect.bytes).filter(s=>!fillStream.test(s)),[]);
     const fRe=imported(name,fCopy.bytes),fPart=fRe.documents[0].items.find(i=>i.sourceRecord===target.sourceRecord),defsR=new Map(fRe.library.map(d=>[d.id,d]));
     assert.equal(fPart.layer,"Bottom");assert.ok(close(fPart.angle,target.angle||0));
-    WafflePCBEdit.applyTransform(fRe.documents[0],fRe,WafflePCBEdit.transformPlan(fRe.documents[0],defsR,[fPart.id], {mirror: true}),defsR);
+    WaffleBoardEdit.applyTransform(fRe.documents[0],fRe,WaffleBoardEdit.transformPlan(fRe.documents[0],defsR,[fPart.id], {mirror: true}),defsR);
     const fBackSaved=persisted(fRe);
     const fBack=WaffleSourceCopy.prepare(fBackSaved.documents[0],fBackSaved.library,Buffer.from(fCopy.bytes),{provenance:retained.get(fBackSaved),project:fBackSaved});
     assert.deepEqual(diff(bytes,fBack.bytes).filter(s=>!fillStream.test(s)),[]);
@@ -567,7 +567,7 @@ assert.throws(()=>WaffleSourceCopy.applyBinding(legacy(fresh).documents[0],dupli
     const mv=clone(mp),mvU1=mv.documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1");mvU1.x+=1.27;
     assert.ok(prepare(persisted(mv),metaBytes).records.includes(mvU1.sourceRecord));
     const fl=clone(mp),flDefs=new Map(fl.library.map(d=>[d.id,d])),flU1=fl.documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1");
-    WafflePCBEdit.applyTransform(fl.documents[0],fl,WafflePCBEdit.transformPlan(fl.documents[0],flDefs,[flU1.id], {mirror: true}),flDefs);
+    WaffleBoardEdit.applyTransform(fl.documents[0],fl,WaffleBoardEdit.transformPlan(fl.documents[0],flDefs,[flU1.id], {mirror: true}),flDefs);
     assert.equal(imported(name,prepare(persisted(fl),metaBytes).bytes).documents[0].items.find(i=>i.sourceRecord===flU1.sourceRecord).layer,"Bottom");
     const dl=clone(mp),dlU1=dl.documents[0].items.find(i=>i.kind==="part"&&i.ref==="U1");
     dl.documents[0].items.splice(dl.documents[0].items.indexOf(dlU1),1);
@@ -682,7 +682,7 @@ if(process.argv.includes("--fixtures")){
     mTrack.width+=.0508;
     const repeatRes=prepare(persisted(mixed),boardBytes);
     assert.ok(repeatRes.changes.every(c=>typeof c.object==="string" && !/#\d+/.test(c.object)));
-    const mFlipped=WafflePCBEdit.flip(mPart,mixed.library.find(d=>d.id===mPart.def));
+    const mFlipped=WaffleBoardEdit.flip(mPart,mixed.library.find(d=>d.id===mPart.def));
     mPart.layer="Bottom"; mPart.def=mFlipped.id; mixed.library.push(mFlipped);
     let isolatedErr;
     try{ prepare(persisted(mixed),boardBytes); } catch(err){ isolatedErr=err; }

@@ -11,7 +11,8 @@ globalThis.WafflePCBSelectionInspector = (() => {
     label: "Texts", note: "Notes", textframe: "Text frames", frame: "Frames", noerc: "No ERC markers", graphic: "Graphics", image: "Images", imageMarkup: "Image annotations",
     compilemask: "Compile masks", blanket: "Blankets", directive: "Directives", harnessconnector: "Harness connectors", signalharness: "Signal harnesses"};
   function install(ctx, {el, button, isBottom, LABELS, plural, guardLocked, setField, changeSnap}) {
-    const {isLocked, applyLock, lockPlan, unionOf, sharedFields, ruleCheck, VARIES, similarProps, findSimilar, snapPrefs} = globalThis.WafflePCBEdit;
+    const {applyLock, lockPlan, unionOf} = globalThis.WaffleBoardEdit, isLocked = Waffle.locks.is;
+    const {sharedFields, ruleCheck, VARIES, similarProps, findSimilar, snapPrefs} = globalThis.WafflePCBEdit;
     const isKeepout = i => globalThis.WafflePCBAppearance.isKeepout(i);
     const renderKeepoutRestrictions = (parent, items) => WaffleNavCommon.renderKeepoutRestrictions(
       parent, items, (key, on) => ctx.edit(() => globalThis.WafflePCBAppearance.toggleKeepoutBit(items, key, on), undefined, items), {doc: parent.ownerDocument}

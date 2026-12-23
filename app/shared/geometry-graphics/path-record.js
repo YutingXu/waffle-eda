@@ -7,10 +7,14 @@
 //   WafflePathRecord.REC     WeakMap Path2D -> [op, args..., op, args...]
 //   WafflePathRecord.NAMES   op index -> method name; NARGS: op index -> argument count
 //   WafflePathRecord.ops(path) -> [[method, args], ...]
+//   WafflePathRecord.rings(draw, rings) -> a Path2D that draw(path) fills, which keeps no commands: it
+//     is the polygons rings() returns ([flat x,y, ...], left open), read when a record is asked for.
 globalThis.WafflePathRecord = (() => {
   const NAMES = ["moveTo", "lineTo", "bezierCurveTo", "closePath", "quadraticCurveTo", "arc", "ellipse", "rect", "roundRect", "arcTo"];
   const NARGS = [2, 2, 6, 0, 4, 6, 8, 4, 5, 5];
-  const REC = new WeakMap();
+  // A path's commands, or the function that makes them (rings).
+  const held = new WeakMap();
+  const REC = {has: p => held.has(p), get(p) { const o = held.get(p); return typeof o === "function" ? o() : o; }, set(p, o) { held.set(p, o); }};
   const radius = r => Array.isArray(r) ? radius(r[0]) : typeof r === "object" && r ? +r.x || 0 : +r || 0;
   function instrument(P, native) {
     for (let k = 0; k < NAMES.length; k++) {
@@ -28,6 +32,7 @@ globalThis.WafflePathRecord = (() => {
       if (add) return add.call(this, p, m);
     };
   }
+  let Native = null;
   (() => {
     const N = globalThis.Path2D;
     if (N?.waffleRecorded) return;
@@ -35,12 +40,23 @@ globalThis.WafflePathRecord = (() => {
       : class { constructor(a) { if (a && REC.has(a)) REC.set(this, REC.get(a).slice()); } };
     instrument(P, typeof N === "function");
     P.waffleRecorded = true; globalThis.Path2D = P;
+    if (typeof N === "function") Native = N;
   })();
+  function rings(draw, read) {
+    const p = Native ? new Native() : new globalThis.Path2D();
+    draw(p);
+    if (Native) held.set(p, () => {
+      const o = [];
+      for (const xy of read()) for (let i = 0; i < xy.length; i += 2) o.push(i ? 1 : 0, +xy[i] || 0, +xy[i + 1] || 0);
+      return o;
+    });
+    return p;
+  }
   // A recorded path as [[method, args], ...], for the headless canvases (mcp/svg-canvas.js, raster-canvas.js).
   function ops(path) {
     const o = REC.get(path) || [], out = [];
     for (let i = 0; i < o.length;) { const k = o[i++]; out.push([NAMES[k], o.slice(i, i += NARGS[k])]); }
     return out;
   }
-  return Object.freeze({REC, NAMES, NARGS, radius, ops});
+  return Object.freeze({REC, NAMES, NARGS, radius, ops, rings});
 })();

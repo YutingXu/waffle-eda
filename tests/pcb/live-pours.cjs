@@ -148,6 +148,26 @@ async function incremental() {
     assert.equal(H.history,1);assert.equal(H.future,0);
     H.undo();assert.equal(H.future,1);await settle();assert.equal(H.future,1,"still redoable");
   }
+  // A refill with stale pours loads the engine (WaffleLazy.engine) and pours the board as it is then; one with none does not.
+  {
+    const {project}=board(),H=editor(project),lazy=globalThis.WaffleLazy;PP.live.reset();PP.live.setMode("live");PP.live.attach(H);
+    let ready=null,asked=0;await settle();
+    const loading=new Promise(done=>{ready=done;});
+    globalThis.WaffleLazy={engine:()=>()=>{asked++;return loading;}};
+    try{
+      H.edit(()=>{H.doc().title="Current copper";});await settle();
+      assert.deepEqual([asked,PP.stale(H.doc(),defs)],[0,[]],"current copper needs no engine");
+      const move=y=>H.edit(()=>{H.doc().items.find(i=>i.kind==="track").points=[[2,y],[16,y]];});
+      PP.tiles.enable(false);
+      move(12);
+      await until(()=>asked,"the refill loads the engine");
+      await wait(20);
+      assert.ok(PP.stale(H.doc(),defs).length,"nothing is poured before it has loaded");
+      move(11);ready();
+      await settle();
+      assert.deepEqual(PP.stale(H.doc(),defs),[]);
+    }finally{PP.tiles.enable(true);if(lazy)globalThis.WaffleLazy=lazy;else delete globalThis.WaffleLazy;}
+  }
   // 3. Several quick edits coalesce; the latest state is poured.
   {
     const {project,a}=board(),H=editor(project);PP.live.reset();PP.live.setMode("live");PP.live.attach(H);

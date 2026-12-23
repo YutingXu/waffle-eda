@@ -689,7 +689,7 @@ function makeBoard() {
     L.applyPlan(doc, L.tuneNet(doc, defs, "SIG1", {target, style: "accordion", amplitude: 1.5, gap: .4, ...o}).plan);
     return doc;
   };
-  const track = doc => doc.items.find(i => i.id === "t1"), settle = doc => WafflePCBEdit.settle(doc, {library: [], documents: [doc]}, defs).meanders;
+  const track = doc => doc.items.find(i => i.id === "t1"), settle = doc => WaffleBoardEdit.settle(doc, {library: [], documents: [doc]}, defs).meanders;
   const removed = doc => { const c = copy(doc), p = L.removeMeanderPlan(c, null, {defs}); assert.deepEqual(p.failed, []); L.applyPlan(c, p); return track(c).points; };
   const ends = {
     "stretched": [p => { p[0] = [3, 17]; }, 3],

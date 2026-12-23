@@ -332,8 +332,8 @@ globalThis.WaffleSyncStatus = (() => {
       window.addEventListener("pointerdown", onDown, true);
       window.addEventListener("pointermove", onMove, true);
       window.addEventListener("pointerup", onUp, true);
-      window.addEventListener("pointercancel", e => { if (drag && drag.pointerId === e.pointerId) { drag = null; H.redraw(); } }, true);
-      window.addEventListener("keydown", e => { if (e.key === "Escape" && drag) { drag = null; H.redraw(); e.stopPropagation(); } }, true);
+      window.addEventListener("pointercancel", e => { if (drag?.pointerId === e.pointerId) held.cancel(); }, true);
+      host.addLiveTool?.(held);
     }
     schedule(1500);
   }
@@ -424,6 +424,7 @@ globalThis.WaffleSyncStatus = (() => {
     }
     ctx.restore();
   }
+  const held = {name: "group move", drag: true, live: () => !!drag, cancel() { drag = null; H.redraw(); return H.info("Group move cancelled."); }}; // editor.js liveTools
   function screenPoint(e) {
     const c = H.canvas?.(); if (!c) return null;
     const b = c.getBoundingClientRect(); if (e.clientX < b.left || e.clientY < b.top || e.clientX > b.right || e.clientY > b.bottom) return null;

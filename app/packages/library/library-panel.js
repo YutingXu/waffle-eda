@@ -852,9 +852,9 @@ globalThis.WaffleLibrary = (() => {
       }
     }
     // Mirrored bottom-side copies regenerate from the edited footprint.
-    if (!o.schematicPreview && globalThis.WafflePCBEdit?.counterpart && mirror) {
+    if (!o.schematicPreview && globalThis.WaffleBoardEdit && mirror) {
       const library = [];
-      WafflePCBEdit.counterpart(project, def, null, {library});
+      WaffleBoardEdit.counterpart(project, def, null, {library});
       o.touched?.push({library});
     }
     for (const id of sources) if (id !== def.id && o.removeSources && !usage(project, id).length) {

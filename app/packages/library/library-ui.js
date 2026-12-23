@@ -125,6 +125,9 @@ globalThis.WaffleLibraryRows = (() => {
     return {inProject, lib: source || (inProject ? null : libs.find(l => api.sourceEntry(l, {id: def.id})) || null)};
   }
 
+  // A row lifted from the list and not yet over a canvas (editor.js liveTools). From there on the editor places the part.
+  let lifting = null;
+  const held = {name: "placement", drag: true, live: () => !!lifting, cancel() { lifting(); return globalThis.WaffleNavHost.info("Placement cancelled."); }};
   /** Live pointer-driven drag-to-place onto the design canvas (Space rotates, X/Y mirror, release lands). */
   function startDragPlace(e, {def, lib, row, onSelect, placeEntry, currentKind, info}) {
     if (e.button !== 0 || e.pointerType === "touch") return;
@@ -132,14 +135,14 @@ globalThis.WaffleLibraryRows = (() => {
     let lifted = false, placing = false, full = null, at = null, added = null;
     const onCanvas = ev => !!host?.canvas?.() && document.elementFromPoint(ev.clientX, ev.clientY) === host.canvas();
     const listen = on => {
-      for (const [type, fn] of [["pointermove", move], ["pointerup", up], ["pointercancel", cancel], ["keydown", key]]) {
+      for (const [type, fn] of [["pointermove", move], ["pointerup", up], ["pointercancel", cancel]]) {
         (on ? addEventListener : removeEventListener)(type, fn, true);
       }
     };
-    const end = () => { listen(false); if (lifted) globalThis.WaffleSpatialMotion?.settle?.(row); lifted = false; };
+    const end = () => { listen(false); if (lifted) globalThis.WaffleSpatialMotion?.settle?.(row); lifted = false; lifting = null; };
     function begin(activate = false) {
       if (placing || !full || !at || !host?.canvasAt?.(at[0], at[1], activate)) return false;
-      placing = true;
+      placing = true; lifting = null;
       const before = host.revision();
       placeEntry(lib, full, currentKind());
       if (host.revision() !== before) added = host.revision();
@@ -154,7 +157,8 @@ globalThis.WaffleLibraryRows = (() => {
       if (!lifted) {
         if (Math.hypot(ev.clientX - start[0], ev.clientY - start[1]) < 4) return;
         if (!lifecycleInfo(def).placeable) { end(); info?.(obsoleteMsg(def)); return; }
-        lifted = true; onSelect?.(def, row); globalThis.WaffleSpatialMotion?.lift?.(row);
+        lifted = true; lifting = end; host?.addLiveTool?.(held);
+        onSelect?.(def, row); globalThis.WaffleSpatialMotion?.lift?.(row);
         const ready = lib && def.stub ? globalThis.WaffleLibrarySources.load(lib, def.id) : Promise.resolve(def);
         ready.then(d => {
           if (!lifted) return;
@@ -174,7 +178,6 @@ globalThis.WaffleLibraryRows = (() => {
       if (begin(true) && host?.placing?.()) host.placeAt(ev.clientX, ev.clientY, {amend: added != null && host.revision() === added});
     }
     function cancel(ev) { if (ev.pointerId === id) { end(); abandon(); } }
-    function key(ev) { if (ev.key === "Escape" && !placing) end(); }
     listen(true);
   }
 
@@ -485,7 +488,8 @@ globalThis.WaffleLibraryFacetsUI = (() => {
     position(pop, trigger);
     trigger.setAttribute("aria-expanded", "true");
     const onDown = e => { if (!pop.contains(e.target) && !trigger.contains(e.target)) close(); };
-    const onKey = e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); dismiss(); } };
+    // (With the keyboard in a dialog or a field elsewhere the key is theirs.)
+    const onKey = e => { if (e.key === "Escape" && !e.isComposing && (e.target === document.body || pop.contains(e.target))) { e.preventDefault(); e.stopPropagation(); dismiss(); } };
     document.addEventListener("pointerdown", onDown, true);
     document.addEventListener("keydown", onKey, true);
     active = {popover: pop, trigger, onDown, onKey};

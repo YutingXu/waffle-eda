@@ -473,7 +473,7 @@ globalThis.WaffleUIKit = (() => {
     };
     setCount(matches ?? (out.textContent || null));
     if (onInput) input.addEventListener("input", () => onInput(input.value, input));
-    input.addEventListener("keydown", event => { if (event.key === "Escape" && input.value) { event.stopPropagation(); event.preventDefault(); clear.click(); } });
+    input.addEventListener("keydown", event => { if (event.key === "Escape" && input.value && !event.isComposing) { event.stopPropagation(); event.preventDefault(); clear.click(); } });
     return Object.assign(wrap, {input, setCount});
   }
   /** A section: heading row with its actions, hairline, then the content. collapsible makes the head a disclosure
@@ -1114,7 +1114,7 @@ globalThis.WaffleUIKit = (() => {
     const close = onClose || (() => { p.remove(); if (opener?.isConnected) opener.focus({preventScroll: true}); });
     p.setAttribute("role", "dialog");
     p.addEventListener("keydown", event => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
       event.preventDefault(); event.stopPropagation(); close(event);
     });
     G.WaffleUI.labelBy(h, p);

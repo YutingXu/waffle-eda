@@ -93,7 +93,7 @@ for(const name of ["fab-outputs","step-export","view3d","router"])require(appFil
   assert.deepEqual(paint({scale:10}).labels,[]);
   assert.deepEqual(points(paint({flipped:true}).paths(top).flat()),initial);
   assert.deepEqual(points(outline(copper(model(),"Top")[0])),initial,"STEP must preserve the custom land vertices");
-  const flip=()=>WafflePCBEdit.applyTransform(doc,project,WafflePCBEdit.transformPlan(doc,defs,[part.id], {mirror: true}),defs);
+  const flip=()=>WaffleBoardEdit.applyTransform(doc,project,WaffleBoardEdit.transformPlan(doc,defs,[part.id], {mirror: true}),defs);
   flip();
   const reflected=points(initial.map(s=>s.split(",").map(Number)).map(([x,y])=>[2*part.x-x,y]));
   assert.deepEqual(points(paint({layer:"Bottom"}).paths(bottom).flat()),reflected);
@@ -129,7 +129,7 @@ for(const name of ["fab-outputs","step-export","view3d","router"])require(appFil
   assert.deepEqual(scene.board.holes.filter(h=>h.bore.from==="Top" && h.bore.to==="Bottom").map(h=>[h.x,h.y||0,h.d]),[[-6,0,.5]]);
   assert.equal(copper(scene,"Top").length,1);
   assert.equal(copper(scene,"Bottom").length,1);
-  assert.deepEqual(WafflePCBEdit.mirrorPad(pad,2).padStack,{
+  assert.deepEqual(Waffle.pcbMirror.pad(pad,2).padStack,{
     Bottom:{w:0,h:0},Mid:{w:1.5,h:1},"Inner 2":{w:1.3,h:.7,shape:"roundrect"},Top:{w:2,h:1.1}
   });
 }
@@ -205,7 +205,7 @@ const filled = (art,[x,y]) => !!rasterize(art.shapes,{x0:x-.0005,y0:-y-.0005,w:1
     doc.items=[part];project.library=[def];
     defs.clear();defs.set(def.id,def);
     def.footprint.pads=[{...F4.pad,number:"1",layer:"Bottom",drill:0,...pad}];
-    WafflePCBEdit.applyTransform(doc,project,WafflePCBEdit.transformPlan(doc,defs,[part.id], {mirror: true}),defs);
+    WaffleBoardEdit.applyTransform(doc,project,WaffleBoardEdit.transformPlan(doc,defs,[part.id], {mirror: true}),defs);
     return part;
   }
   function probe(pad,local,row,inside,label){

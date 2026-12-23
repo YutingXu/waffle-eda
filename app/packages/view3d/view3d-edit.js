@@ -8,7 +8,7 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 //   - Rotate selected components in 3D (Space / Shift+Space for 90 deg CCW/CW, arbitrary
 //     custom angles, single-part origin or multi-part group centroid rotation).
 //   - Flip selected components between Top and Bottom board sides (L key / toolbar / menu),
-//     routing through WafflePCBEdit so mirrored footprints, pads, orientation and Z placement
+//     routing through WaffleBoardEdit so mirrored footprints, pads, orientation and Z placement
 //     stay synchronized with 2D PCB and undo history.
 //   - Extract planar faces from STEP B-Rep/mesh bodies (components, board, enclosures) and
 //     snap/mate a source STEP face onto a target board or STEP face (antiparallel mate or
@@ -997,8 +997,8 @@ globalThis.WaffleView3DEdit = (() => {
     }
     const change = riders => {
       const state = {bodyModelsChanged: false}, items = [part], def = defs.get(part.def);
-      const turned = (mirror || turn) && G.WafflePCBEdit.transformPlan(doc, defs, [part.id], {turn, mirror, riders});
-      if (turned) items.push(...G.WafflePCBEdit.applyTransform(doc, project, turned, defs));
+      const turned = (mirror || turn) && G.WaffleBoardEdit.transformPlan(doc, defs, [part.id], {turn, mirror, riders});
+      if (turned) items.push(...G.WaffleBoardEdit.applyTransform(doc, project, turned, defs));
       if (plan.model3d) {
         const m3 = ensureOwnModel3d(part, def, defs);
         if (m3) {

@@ -930,7 +930,7 @@ globalThis.WaffleEagleImport = (() => {
       const rot = rotOf(a.rot), angle = r4(norm(rot.mirror ? rot.angle : -rot.angle)), x = r4(num(a.x)), y = r4(-num(a.y));
       const ref = String(a.name || "U?");
       const item = {id: A.id(), kind: "part", def: "", ref, value: a.value || "", x, y, angle, layer: rot.mirror ? "Bottom" : "Top", link: "eagle-" + ref, pinNets: {}};
-      // A locked element is a locked part: the editor's lock (WafflePCBEdit.isLocked), as Altium imports it.
+      // A locked element is a locked part: the editor's lock (Waffle.locks), as Altium imports it.
       if (yesno(a.locked)) item.locked = true;
       if (a.populate === "no") item.dnp = true;
       const labels = new Map();

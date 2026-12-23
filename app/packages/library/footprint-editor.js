@@ -64,7 +64,7 @@ globalThis.WaffleFootprintEditor = (() => {
     }
     if (close) c.closePath();
   }
-  function createHistory({snapshot, restore, refresh, dlg, name, save, reveal}) {
+  function createHistory({snapshot, restore, refresh, dlg, name, save, reveal, cancelDrag}) {
     const undo = [], redo = [];
     let saved = snapshot();
     const {tryClose, settle, sync} = WaffleLeaveProject.editor(dlg, {name, save, reveal,
@@ -81,7 +81,7 @@ globalThis.WaffleFootprintEditor = (() => {
       },
       doUndo(back = true) {
         const from = back ? undo : redo, to = back ? redo : undo;
-        if (!from.length) return;
+        if (cancelDrag() || !from.length) return;
         to.push(snapshot());
         restore(from.pop());
       },
@@ -174,18 +174,20 @@ globalThis.WaffleFootprintEditor = (() => {
     return {dlg, mount, saveButton: save.button, placeButton: place.button, setTitle: name => { title.textContent = editor + " · " + name; },
       show: () => { if (asTab) ui.showSurface(dlg); }}; // the dialog is open already
   }
-  function abortDrag(e, drag, clearDrag, restore, render) {
-    if (e.type === "lostpointercapture" && !drag) return;
-    const before = drag?.moved && drag.before;
+  // Puts back a drag that a lost pointer, Escape, Delete or Undo ends, with what was selected. False with none in the hand.
+  function abortDrag(drag, clearDrag, restore, render) {
+    if (!drag) return false;
     clearDrag();
-    if (before) restore(before); else render();
+    if (drag.moved) restore(drag.before, drag.selection); else render();
+    return true;
   }
   function bindEditorKeys(dlg, o) {
-    // Escape first leaves a field, then cancels the drawing, the tool and the selection; with nothing active it closes
+    // Escape first puts back a drag, then leaves a field, then cancels the drawing, the tool and the selection; with nothing active it closes
     // (a dialog runs its Cancel, a tab asks). Taken before the dialog's own Escape, which is its Cancel; an open list or
     // menu keeps its own Escape.
     dlg.addEventListener("keydown", e => {
       if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.target.closest?.("[role=listbox],[role=menu]")) return;
+      if (o.cancelDrag()) { e.preventDefault(); return; }
       if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) { e.target.blur(); o.canvas.focus(); }
       else if (o.getDrawing()) o.cancelDrawing();
       else if (o.getTool() !== "select") o.setTool("select");
@@ -204,7 +206,7 @@ globalThis.WaffleFootprintEditor = (() => {
       if (k === " ") { e.preventDefault(); o.onSpace(); return; }
       if (k === "Enter") { if (o.onEnter()) e.preventDefault(); return; }
       if (mod && low === "a") { e.preventDefault(); o.selectAll(); return; }
-      if (k === "Delete" || k === "Backspace") { e.preventDefault(); o.onDelete(); return; }
+      if (k === "Delete" || k === "Backspace") { e.preventDefault(); if (!o.cancelDrag()) o.onDelete(); return; }
       if (k.startsWith("Arrow")) { e.preventDefault(); o.onArrow(k, e.shiftKey); return; }
       if (o.onExtra?.(e, k, mod)) return;
       if (mod || e.altKey) return;
@@ -1419,8 +1421,8 @@ globalThis.WaffleFootprintEditor = (() => {
     const snapshot = () => JSON.stringify(draft, (k, v) => k === "stepText" && typeof v === "string" ? stepRef(v) : v);
     const thaw = text => JSON.parse(text, (k, v) => k === "stepText" && typeof v === "string" && v.startsWith("\u0000step:") ? stepTexts[+v.slice(6)] : v);
     const clearSelection = () => { selection = {pads: new Set(), shapes: new Set()}; hover = null; };
-    const restore = state => { const d = thaw(state); for (const k of Object.keys(draft)) delete draft[k]; Object.assign(draft, d); clearSelection(); refresh(); };
-    const hist = createHistory({snapshot, restore, refresh, dlg, name: () => fp().name || draft.name, save: () => save(false),
+    const restore = (state, selected) => { const d = thaw(state); for (const k of Object.keys(draft)) delete draft[k]; Object.assign(draft, d); clearSelection(); if (selected) selection = selected; refresh(); };
+    const hist = createHistory({snapshot, restore, refresh, dlg, name: () => fp().name || draft.name, save: () => save(false), cancelDrag: () => cancelDrag(),
       reveal: ctx.asTab ? () => globalThis.WaffleDocViews.show(tabId) : null});
     const change = (fn, keepSelection = true) => hist.change(fn, keepSelection ? null : clearSelection);
     const {undo, redo, doUndo, tryClose} = hist;
@@ -1870,7 +1872,8 @@ globalThis.WaffleFootprintEditor = (() => {
       }
     }
     canvas.addEventListener("dblclick", () => { if (drawing && ["line", "polygon", "customPad"].includes(drawing.kind)) finishDrawing(); });
-    for (const type of ["pointercancel", "lostpointercapture"]) canvas.addEventListener(type, e => abortDrag(e, drag, () => { drag = null; guideSession = null; guideResult = null; }, restore, () => stage.render()));
+    const cancelDrag = () => abortDrag(drag, () => { drag = null; guideSession = null; guideResult = null; }, restore, () => stage.render());
+    for (const type of ["pointercancel", "lostpointercapture"]) canvas.addEventListener(type, cancelDrag);
     canvas.addEventListener("pointerup", () => {
       if (drag?.move) { endMove(); }
       else if (drag?.marquee) {
@@ -1957,7 +1960,7 @@ globalThis.WaffleFootprintEditor = (() => {
     // Moving: grid snap, plus smart guides on pad centres (WaffleGuides) when available.
     function beginMove(h) {
       const pads = selectedPads(), anchor = h.type === "pad" ? [fp().pads[h.index].x, fp().pads[h.index].y] : (() => { const s = fp().shapes[h.index]; return s.points ? s.points[0] : [s.x, s.y]; })();
-      drag = {move: true, start: pointer, anchor, before: snapshot(), moved: false};
+      drag = {move: true, start: pointer, anchor, before: snapshot(), selection, moved: false};
       guideSession = null;
       if (globalThis.WaffleGuides && pads.length) {
         const items = fp().pads.map((p, i) => ({id: "p" + i, kind: "pad", x: p.x, y: p.y, w: p.w, h: p.h, angle: p.angle || 0}));
@@ -1999,7 +2002,7 @@ globalThis.WaffleFootprintEditor = (() => {
 
     // ---------------- keyboard
     bindEditorKeys(dlg, {
-      ui, canvas, tools: TOOLS, stage, doUndo, save, tryClose,
+      ui, canvas, tools: TOOLS, stage, doUndo, save, tryClose, cancelDrag,
       getTool: () => tool, setTool, getDrawing: () => drawing, cancelDrawing: () => { drawing = null; stage.render(); },
       hasSelection: () => selection.pads.size || selection.shapes.size,
       clearSelection: () => { clearSelection(); renderProps(); stage.render(); },
