@@ -630,7 +630,11 @@
       try{
         // A declared edit is recorded when the journal is next read (recordLater): by the frame (followJournal),
         // the next action, or whatever reads it first.
-        if(store?.record&&store.root()===project&&(folder()||source==="numeric-field"||source==="pours"&&touched||source==null&&(touched||visibleBoard()))&&source!=="undo"){if(touched&&store.recordLater)store.recordLater(project,touched);else store.record(project,touched);}
+        if(store?.record&&store.root()===project&&(folder()||source==="numeric-field"||source==="pours"&&touched||source==null&&(touched||visibleBoard()))&&source!=="undo"){
+          // (A drag under way has moved objects this change does not name: they are the step of its mark.)
+          const held=derived?drag?.before:undefined;
+          if(touched&&store.recordLater)store.recordLater(project,touched,held);else store.record(project,touched,held);
+        }
         else{
           store?.touch?.(project,touched,source==="undo");
           // The editor's own change after an undo (the units it keeps) is recorded at once, as it declares it: left
@@ -1288,11 +1292,11 @@
     // The review of an Automatic connection scope after the edit compares with what the Projects panel last drew:
     // an action still owed to it (a script's undo just before) is drawn first.
     if(viewsOwed&&globalThis.WaffleHierarchy?.scopeSetting?.(project)==="automatic")flushChrome();
-    const before=snapshot(),d0=doc(),blocked={},frozenBefore=WaffleRevisionRecord.releasedIds(project.revisions),chNotes=[];let settled=true,followed=false;
+    const before=snapshot(),d0=doc(),blocked={},frozenBefore=WaffleRevisionRecord.releasedIds(project.revisions),chNotes=[];let settled=true,followed=false,opened=[];
     // Every sheet with channel groups settles, whichever document is current: an edit can reach a Master from anywhere.
     const CH=globalThis.WaffleSchChannels,chDocs=()=>CH?project.documents.filter(d=>d.channelGroups?.length):[];
     for(const d of chDocs())CH.prepareSettle(d);
-    const wasLocked=scope&&WaffleRevisionRecord.locked(project);
+    const wasLocked=WaffleRevisionRecord.locked(project);
     const apply=()=>{
       fn();
       if(typeof touched==="function")touched=touched();
@@ -1308,6 +1312,8 @@
         const peer=scope&&r?.teardrops?.length&&live?.guardObjects?.(r.teardrops);
         if(peer){refuse(peer);throw blocked;}
       }
+      // A released design's boards can come from another program: once it is a draft, their dimensions follow.
+      if(wasLocked)opened=globalThis.WaffleBoardEdit?.followDimensions(project)||[];
       for(const d of chDocs()){const ch=CH.settle(project,d,defs);if(ch.length)followed=true;if(ch.message)chNotes.push(ch.message);}
       // A generic definition the edit took the last part from leaves the library with it (generic-definitions.js).
       globalThis.WaffleGenericDefinitions?.settle(project,touched,d0,UNDO);
@@ -1323,7 +1329,7 @@
     // An edit the revision lock refused (WaffleRevisionRecord.commit) was never authored: it is answered as one refused here.
     catch(error){const lock=WaffleRevisionRecord.refused(error);project=(error===blocked||lock)&&UNDO?UNDO.reject(before):revive(before);current=before.current;assignSelection(before.ids||[before.selected].filter(Boolean),before.selected);refreshDefs();refresh();if(error===blocked)return blocked.locked?sayLocked(blocked.locked):false;if(lock)return refuse(error.message);if(!error.quiet)globalThis.WaffleDiagnostics?.failed(error);throw error;}
     // What settling changed, it declares itself (WaffleUndoStore.wrote); a settling that failed cannot say.
-    const hint=settled?hintOf(touched,d0):undefined;
+    const named=settled?hintOf(touched,d0):undefined,hint=named&&opened.length?[named,opened].flat():named;
     if(followed)A.locks.settled(lockedChanges(before,hint));
     if(amending){if(UNDO)UNDO.fork(future);else future=[];}else checkpoint(before,label,targets);
     change({touched:hint});
@@ -2252,16 +2258,6 @@
   // document views stay (doc-views.js). clean: a folder's saved project. quiet: a project that opens without
   // unsaved changes (the Starter, a copy opened clean). Each is announced as shown (SHOWN), not as an edit.
   // sameRevision: the design is as it was, only its copper refilled, as a refill in this window leaves it.
-  // An edit takes the attached dimensions along itself (WaffleBoardEdit.settle). What changes a board outside one has them
-  // follow here: a project opened, whose file may come from a program that left them behind (all its boards), and a live
-  // number or a collaborator's change (withDimensions: what it declares, with the dimensions that went along).
-  // An undo puts them back with the objects they stand on.
-  const openedDimensions=()=>project.documents.filter(d=>d.kind==="pcb"&&globalThis.WaffleBoardEdit?.followDimensions(d,project).length);
-  function withDimensions(touched){
-    const boards=new Set(Array.isArray(touched)?touched.map(h=>h?.doc).filter(d=>d?.kind==="pcb"):[]);
-    const moved=[...boards].map(d=>({doc:d,items:globalThis.WaffleBoardEdit?.followDimensions(d,project,touched)||[]})).filter(h=>h.items.length);
-    return moved.length?[...touched,...moved]:touched;
-  }
   function showProject(p,id,{deferFit=false,clean=false,quiet=false,same=false,sameRevision=false,nextStarter=false}={}){
     const oldProject=project, oldCurrent=current, replacement=p!==project, replaced=replacement&&!same?undefined:{sameProject:true};
     if(oldProject&&(!replaced||id!==oldCurrent))dropLive();
@@ -2272,7 +2268,7 @@
     }
     if(replacement&&oldProject&&!history.length&&!future.length)workspace.clearProjectCacheIfUnused(oldProject);
     if(clean||quiet)dirtyState(false,starter);
-    openedDimensions();
+    globalThis.WaffleBoardEdit?.followDimensions(p);
     navEmit("replace",replaced);documentViews.clear();globalThis.WaffleMessages?.clear?.(null,{replacement});single(null);
     hidden=new Set();highlight="";schematicNetHighlight=null;resetTools(id===oldCurrent?replaced:undefined);
     if(clean){revision++;refreshDefs(true);refresh();announceChange(SHOWN);}
@@ -3722,7 +3718,6 @@
   function installPCBEdit(){
     if(pcbEdit || !globalThis.WafflePCBEdit)return;
     pcbEdit=WafflePCBEdit.install(pcbEditContext);
-    for(const d of openedDimensions())invalidateViews(d);
     syncChecks();
     inspectInBackground();
   }
@@ -3920,7 +3915,14 @@
     // persistDerived: whether Save keeps the change (default: all but live pour copper, which Save reads);
     // true also asks an autosave (interruptedRefill's marker, a collaborator's edit). In a folder the journal
     // is synced first, so a kept change reaches the folder session even right after the folder opened.
-    derive(fn,{source,touched,persistDerived}={}){if(folder())(UNDO||=globalThis.WaffleUndoStore)?.sync?.(project);fn();change({source,touched:source==="pours"?touched:withDimensions(touched),derived:true,persistDerived});},
+    // Returns the hints of the dimensions that followed it (WaffleBoardEdit.followDimensions).
+    derive(fn,{source,touched,persistDerived}={}){
+      if(folder())(UNDO||=globalThis.WaffleUndoStore)?.sync?.(project);
+      fn();
+      const followed=source==="pours"?[]:globalThis.WaffleBoardEdit?.followDimensions(project,touched)||[];
+      change({source,touched:touched&&[].concat(touched,followed),derived:true,persistDerived});
+      return followed;
+    },
     // The declaration of an edit that rewrites the project as a whole (an import merged in, a revision
     // or a draft restored): every document with all its objects and fields, the library and the
     // project's fields. Pass the function itself, so that it names the documents the edit leaves. library: the

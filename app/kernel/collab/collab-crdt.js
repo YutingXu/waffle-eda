@@ -1367,8 +1367,9 @@ globalThis.WaffleCollabCRDT = (() => {
     // verify: the last commit could not confirm that the replica holds the editor's project, so
     // the next one compares the whole project (diff) before relying on a journal range again.
     let verify = false;
-    /** @param {any} next @param {{recordUndo?: boolean, updates?: Array<{doc:string, before:any, after:any, tableEdit?:{id:string, before:any, after:any, beforeJSON:string, afterJSON:string, beforeVersion?:object, afterVersion?:object}}>, structure?: Array<{doc:string, items:any[], added:any[], removed:string[]}>, reconcile?: (ops:any[]) => Set<string>, full?: boolean, after?: {batch:any, project:any}}} [options] */
-    function commit(next, {recordUndo = true, updates, structure, reconcile, full = false, after} = {}) {
+    /** @param {any} next @param {{recordUndo?: boolean, followed?: boolean, updates?: Array<{doc:string, before:any, after:any, tableEdit?:{id:string, before:any, after:any, beforeJSON:string, afterJSON:string, beforeVersion?:object, afterVersion?:object}}>, structure?: Array<{doc:string, items:any[], added:any[], removed:string[]}>, reconcile?: (ops:any[]) => Set<string>, full?: boolean, after?: {batch:any, project:any}}} [options] */
+    function commit(next, {recordUndo = true, followed = false, updates, structure, reconcile, full = false, after} = {}) {
+      // followed: what a peer's change took along here. No Undo step has it, and those there stay.
       // after: the batch committed just before and the project it was made from, with no patch since. What its author's
       // Undo took back and that batch left without use is still in next: listing it unchanged is no edit.
       const left = new Set(after?.batch?.related?.filter(id => !visible(objs.get(id))));
@@ -1383,7 +1384,7 @@ globalThis.WaffleCollabCRDT = (() => {
       // The editor's lists this commit reshaped and that matched the view before it (see synced).
       const lists = shape && view && stale && !stale.size && viewDocs ? structure.map(e => [e.items, viewDocs.get(e.doc)])
         .filter(([list, d]) => d && synced.get(list) === (shapes.get(d) || 0)) : [];
-      const related = local(ops, recordUndo);
+      const related = local(ops, recordUndo && !followed);
       // A structural or legacy edit can be unrepresentable (for example an owner-only format
       // field): confirm on what this commit touched that the replica now holds the editor's
       // project; when it does not, the next commit compares the whole project.

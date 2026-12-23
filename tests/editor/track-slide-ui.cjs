@@ -1,7 +1,8 @@
 "use strict";
 // A pointer drag on a PCB track segment slides it (WaffleRouter.slideSession through the editor's drag re-route
 // plumbing): Esc restores, a drop is one undo step, Alt as the drag starts keeps today's rigid move, and the drag's
-// settle rebuilds the teardrops of the slid track.
+// settle rebuilds the teardrops of the slid track. A dimension follows a live number that comes during a drag, and a board
+// opened with one left behind, but not a released one.
 const assert=require("node:assert/strict");
 const {setup}=require("../integration/integration.cjs");
 async function run(){
@@ -16,7 +17,9 @@ async function run(){
   board.items=[{id:"U1",kind:"part",def:"d2",ref:"U1",x:0,y:0,angle:0,pinNets:{1:"X",2:"A"}},{id:"U2",kind:"part",def:"d2",ref:"U2",x:16,y:0,angle:0,pinNets:{1:"A",2:"Y"}},
     {id:"t",kind:"track",net:"A",layer:"Top",width:.25,points:bump.map(p=>p.slice())},
     {id:"arc",kind:"track",net:"",layer:"Top",width:.25,arc:{kind:"arc",c:[8,-5],r:2,start:0,end:180,ccw:true},points:Waffle.arcProjection({kind:"arc",c:[8,-5],r:2,start:0,end:180,ccw:true})},
-    {id:"mech",kind:"track",net:"",layer:"Keepout",width:.2,points:[[18,-6],[18,-2],[20,-2]]}];
+    {id:"mech",kind:"track",net:"",layer:"Keepout",width:.2,points:[[18,-6],[18,-2],[20,-2]]},
+    {id:"live",kind:"via",x:2,y:8,diameter:.6,drill:.3,net:"",layer:"Multi"},
+    {id:"dim",kind:"graphic",layer:"Mechanical",width:.1,points:[[0,8],[1,8]],dimension:{type:"aligned",offset:1,refs:[null,{id:"live"}]}}];
   project.documents=[board];
   await folders.openModel(project,"Slide.waffle");
   const h=WaffleNavHost,coord=h.view();
@@ -50,15 +53,35 @@ async function run(){
   const end=await pts();assert.notDeepEqual(end,bump);assert.ok(!/^Slide/.test(status()));
   action("undo");
   // A track the slide refuses (an arc) moves rigidly as before, with the reason shown; a non-copper track simply moves.
+  let live=2;globalThis.ATRIUM_UNDO_VERIFY="throw";
   for(const [id,at,message] of [["arc",[8,-7],/^Arc tracks do not slide yet; moving the track\.$/],["mech",[18,-4],null]]){
     const before=await pointsOf(id);
     send("pointerdown",at);send("pointermove",[at[0]+1,at[1]]);
     if(message)assert.match(status(),message);else assert.ok(!/Slide|slide/.test(status()),status());
+    // A live number changes another object meanwhile, and its dimension: what the drag has moved is no part of that.
+    const via=h.doc().items.find(i=>i.id==="live"),x=++live;
+    h.derive(()=>{via.x=x;},{source:"numeric-field",touched:[{doc:h.doc(),items:[via]}]});
     send("pointerup",[at[0]+1,at[1]]);
     const after=await pointsOf(id);
     after.forEach((q,i)=>assert.deepEqual([q[0]-before[i][0],q[1]-before[i][1]].map(v=>Math.round(v*1e6)/1e6),[1,0],id+" moves rigidly"));
+    assert.deepEqual((await pointsOf("dim"))[1],[x,8]);
     action("undo");assert.deepEqual(await pointsOf(id),before);
   }
+  // Two boards with the dimension left behind: opened, both show it where its via is and the project is saved. Released, they
+  // open as they were frozen, and the draft made of them has the dimensions follow in its one step.
+  const R=await WaffleLazy.need("WaffleRevisionStore"),behind=structuredClone(project),reach=()=>h.project().documents.map(d=>d.items.find(i=>i.dimension).points[1][0]);
+  await WaffleLazy.need("WaffleRevisionReview");
+  const [via,dim]=["live","dim"].map(id=>behind.documents[0].items.find(i=>i.id===id));dim.points=[[0,8],[1,8]];
+  behind.documents.push({...Waffle.sheet("pcb","Other"),id:"other",items:[{...via,id:"via"},{...structuredClone(dim),id:"on",dimension:{...dim.dimension,refs:[null,{id:"via"}]}}]});
+  const frozen=structuredClone(behind);R.freeze(frozen,{letter:"A",checks:[]});
+  await h.replaceProject(behind,{force:true,dirty:false});
+  assert.deepEqual([reach(),h.isDirty()],[[2,2],false]);
+  await h.replaceProject(frozen,{force:true,dirty:false});
+  R.checkWorkingRelease(h.project());assert.deepEqual([reach(),h.isDirty()],[[1,1],false]);
+  const steps=h.undoSteps().history.length;
+  WaffleRevisionRecord.allow(()=>h.edit(()=>R.newFrom(h.project(),null),"New revision",[{fields:["revision"]}]),h.project());
+  assert.deepEqual([reach(),h.undoSteps().history.length],[[2,2],steps+1]);
+  WaffleUndoStore.sync(h.project());globalThis.ATRIUM_UNDO_VERIFY=undefined;
   // Teardrops at the ends of a slid track go stale and the drag's settle rebuilds them (board-edit.js settle).
   const td=Waffle.project("Teardrops",[def]),tb=Waffle.sheet("pcb","Board");
   tb.grid=.25;tb.outline=board.outline;
@@ -79,6 +102,6 @@ async function run(){
   assert.equal(tears.length,2,"the teardrops are rebuilt, not dropped");
   assert.notDeepEqual(tears.map(i=>i.points),before,"they follow the new jogs");
   assert.deepEqual(WaffleRules.staleTeardrops(after,defs),[],"and are current");
-  console.log("PASS track slide: live preview, Esc, one undo step, redo, Alt keeps the rigid move, teardrops rebuilt.");
+  console.log("PASS track slide: live preview, Esc, one undo step, redo, Alt keeps the rigid move, teardrops rebuilt, dimensions followed outside an edit.");
 }
 require("../support/async-suite.cjs")(run);

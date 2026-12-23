@@ -42,7 +42,7 @@ function make(seed) {
     if (k % 5 === 0) dim.locked = true;
     doc.items.push(Object.assign(dim, {id: "dim" + k}));
   }
-  B.followDimensions(doc);
+  B.followDimensions(project);
   return {r, project, doc};
 }
 // How settle found the stale teardrops: by reading the board ("all"), from the index ("named"), or without
@@ -61,7 +61,7 @@ test("a dimension on another dimension goes along with it, wherever the two are 
     const project = A.project("Chain"), doc = boardOf(project), item = id => doc.items.find(i => i.id === id);
     const chain = [on("d1", {id: "a"}, {id: "c"}), on("d2", {id: "d1", vertex: 1, at: [20, 12]}, {id: "e"}), on("d3", {id: "d2", vertex: 0, at: [20, 12]}, {id: "a"})];
     doc.items.push(via("a", 10, 10), via("c", 20, 12), via("e", 40, 40), ...(last ? chain.reverse() : chain));
-    B.followDimensions(doc, project);
+    B.followDimensions(project);
     U.reset(); U.touch(project); U.sync(project); B.recorded(doc, project, new Map());
     item("c").x = 25;
     const [got, how] = watch(() => B.settle(doc, project, defsOf(project), {touched: named ? [item("c")] : undefined}));
@@ -183,6 +183,46 @@ test("settle after an edit that names its objects leaves the board as a settle t
   }
   assert.ok(quick || seen.named > 100 && seen.none > 60 && seen.all > 20 && removed.n > 60 && unheard > 10, JSON.stringify({seen, removed, unheard}));
   console.log("  settles: " + JSON.stringify(seen) + ", teardrops removed or made again: " + removed.n);
+});
+
+// A live number, a peer's change, a document read from its folder, a project shown: what each host hands over. The
+// dimensions follow as after an edit that says nothing (it reads every one), the journal hears of them, and a released
+// design stays as it was.
+test("a board that changes outside an edit has its dimensions follow, told to the journal, and a released one stays", () => {
+  const seen = {}, dims = d => d.items.filter(i => i.dimension);
+  try {
+    globalThis.ATRIUM_UNDO_VERIFY = "throw";
+    for (let seed = 81; seed <= (quick ? 83 : 90); seed++) {
+      const {r, project, doc} = make(seed), history = [], future = [];
+      U.reset(); U.touch(project); U.sync(project); B.recorded(doc, project, defsOf(project));
+      for (let k = 1; k <= (quick ? 40 : 100); k++) {
+        const items = Array.from({length: 1 + Math.floor(r() * 3)}, () => pick(r, doc.items.filter(i => i.kind === "via" || i.kind === "part")));
+        const move = d => { for (const i of items) d.items.find(x => x.id === i.id).x += 1.5; };
+        const way = pick(r, ["edit", "released", "objects", "scope", "board", "nothing"]), label = "seed " + seed + " step " + k + " (" + way + ")";
+        const copy = JSON.parse(JSON.stringify(project)), before = U.mark(project), hints = {objects: {doc, items}, scope: [{doc, items}, {doc, fields: ["stackup"]}], board: [{doc}]}[way];
+        move(boardOf(copy));
+        if (way !== "released") B.settle(boardOf(copy), copy, defsOf(copy));
+        let moved = [];
+        if (way === "edit") { U.duringEdit(() => { move(doc); B.settle(doc, project, defsOf(project), {touched: items}); }); U.checkpoint(history, future, before, way); U.record(project); }
+        else {
+          project.revision = {letter: "A", status: way === "released" ? "released" : "draft"};
+          U.record(project, {fields: ["revision"]});
+          const outside = () => { move(doc); moved = B.followDimensions(project, hints); };
+          if (way === "board") U.reconcile(project, outside, {doc});
+          else { outside(); U.record(project, [...(hints ? [hints].flat() : [{doc, items}]), ...moved]); }
+        }
+        assert.deepEqual(dims(doc), dims(boardOf(copy)), label + ": the dimensions");
+        B.recorded(doc, project, defsOf(project));
+        const n = moved.reduce((n, h) => n + h.items.length, 0);
+        if (way === "released") assert.equal(n, 0, label);
+        seen[way] = (seen[way] || 0) + (way === "released" || way === "edit" ? 1 : n);
+        // A released design that opens again as a draft: what was left behind is behind until then.
+        if (way === "released") { project.revision = {letter: "A", status: "draft"}; U.record(project, [{fields: ["revision"]}, ...B.followDimensions(project)]); B.recorded(doc, project, defsOf(project)); }
+      }
+    }
+  } finally { delete globalThis.ATRIUM_UNDO_VERIFY; }
+  assert.ok(quick || ["released", "objects", "scope", "board", "nothing"].every(way => seen[way] > 20), JSON.stringify(seen));
+  console.log("  " + JSON.stringify(seen));
 });
 
 test("a board without teardrops: settle reads nothing for an edit that names none, and finds those an edit adds", () => {

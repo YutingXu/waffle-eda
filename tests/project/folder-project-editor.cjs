@@ -25,7 +25,9 @@ require("../support/async-suite.cjs")(async () => {
     paths.set(ref.path,C.serialize(M.createDocument({...Waffle.sheet(ref.docKind,ref.name),id:ref.id,
       items:[{kind:"netlabel",id:"name-"+ref.id,x:1.27,y:2.54,text:"Design"},...(ref.docKind==="pcb" ? [
         {kind:"track",id:"track-a",layer:"Top",width:.2,net:"N",points:[[0,0],[1,0]]},
-        {kind:"track",id:"track-b",layer:"Top",width:.2,net:"N",points:[[5,0],[6,0]]}
+        {kind:"track",id:"track-b",layer:"Top",width:.2,net:"N",points:[[5,0],[6,0]]},
+        {kind:"graphic",id:"left-behind",layer:"Mechanical",width:.1,points:[[1,0],[4,0]],dimension:{type:"aligned",offset:2,
+          refs:[{id:"track-a",vertex:1,at:[1,0]},{id:"track-b",vertex:0,at:[4,0]}]}}
       ] : [])]})));
   }
   const workerPool = globalThis.WaffleWorkerPool;
@@ -198,6 +200,10 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(atMaterialization?.selected,sheet.id,"board initialization precedes changing the active document");
   assert.equal(typeof atMaterialization?.solver?.inspectFull,"function","physical connectivity is ready when the deferred board materializes");
   assert.equal(H.currentId(),board.id);
+  // Its file has the dimension where its track was. A board read later shows it on the track, as one opened does, and
+  // that is no unsaved change.
+  assert.deepEqual(H.doc().items.find(i=>i.id==="left-behind").points,[[1,0],[5,0]]);
+  assert.deepEqual([session.modified(board.id),session.dirty,H.isDirty(),H.undoSteps().history.length],[false,false,false,0]);
   const graph = H.connections();
   assert.deepEqual(graph,atMaterialization.solver.inspectFull(H.doc(),H.defs()));
   assert.equal(graph.airwires.length,1,"the first synchronous graph joins the two separate tracks");

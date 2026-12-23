@@ -39,7 +39,7 @@ const live = require("../support/live-editors.cjs");
 const app = path.join(__dirname, "../../app"), paths = require("../support/app-source-paths.cjs");
 require("../support/native-cad.cjs");
 require("../../app/translator-worker-modules.js");
-for (const name of [...WaffleTranslatorWorkerModules["polygon-pour"].map(file => file.replace(/\.js$/, "")), "i18n", "zip", "sexpr", "zipjs-deflate", "format-2-models", "format-2-closure", "import-sidecars", "project-archive", "browser-project", "folder-project-engine", "format-2-upgrades", "revision-store", "folder-project", "project-session", "leave-project", "folder-project-ui"])
+for (const name of [...WaffleTranslatorWorkerModules["polygon-pour"].map(file => file.replace(/\.js$/, "")), "i18n", "zip", "sexpr", "zipjs-deflate", "format-2-models", "format-2-closure", "import-sidecars", "project-archive", "browser-project", "pcb-draw", "board-edit", "folder-project-engine", "format-2-upgrades", "revision-store", "folder-project", "project-session", "leave-project", "folder-project-ui"])
   require(paths.appFileFrom(app, name + ".js"));
 const {shelf, captureRestore} = require("./folder-drafts.cjs");
 // (A private draft is written when a run says so, not by a timer.)
@@ -112,12 +112,23 @@ const mirrored = (p, whole) => {
 // The definitions and sheets something uses.
 const inUse = p => { const used = new Set(uses(p).map(([, def]) => def)); return new Set([...used, ...p.library.filter(d => used.has(d.id)).map(d => d.mirrorOf), ...p.documents.filter(d => d.items.length).map(d => d.id)]); };
 
+// The vias a dimension stands on, and that it is drawn there wherever the board was edited. (A released design stays as
+// it was frozen.)
+const ENDS = ["base-via-a", "base-via-b"], {followDimensions} = WaffleBoardEdit;
+function checkDimension(p, who) {
+  const items = WaffleRevisionRecord.locked(p) ? [] : p.documents.flatMap(d => d.items), dimension = items.find(i => i.id === "base-dimension");
+  if (dimension) assert.deepEqual(clone(dimension.points), ENDS.map(id => items.find(i => i.id === id)).map(v => [v.x, v.y]), who + " shows the dimension where its vias are");
+}
+
 function rng(seed) { let s = seed >>> 0 || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
 
 async function folder(fields) {
   const p = Object.assign(Waffle.project("Two windows"),fields);
   const board = p.documents.find(d => d.kind === "pcb");
   board.items.push({id: "base-track", kind: "track", points: [[0, 0], [5, 0]], width: 0.2, layer: "Top", net: ""});
+  // (Two vias and a dimension on them, which another program left behind.)
+  for (const [n, id] of ENDS.entries()) board.items.push({id, kind: "via", x: 10 * n, y: 30, diameter: 0.6, drill: 0.3, net: "", layer: "Multi"});
+  board.items.push({...WafflePCBDraw.dimensionItem("aligned", [[0, 30], [9, 30]], {offset: 2, refs: ENDS.map(id => ({id}))}), id: "base-dimension"});
   // (A stored layout block brings the definitions of its parts: the project's library has none of them.)
   p.layoutBlocks = [{format: "waffle-block", version: 2, id: "block", name: "Block", size: [1, 1], bounds: [0, 0, 1, 1], library: [{id: "def-block", name: "Block part", footprint: land("Block part")}],
     items: [{id: "block-part", kind: "part", def: "def-block", ref: "U1", value: "", x: 0, y: 0, angle: 0, layer: "Top", pinNets: {}}]}];
@@ -161,6 +172,7 @@ async function window_(storage, name, {lazy = false, away} = {}) {
     enter(session?.project, () => {
       if (shown) { for (const k of Object.keys(shown)) delete shown[k]; Object.assign(shown, result.owner); }
       if (!list.includes(owner)) list.splice(at, 0, owner);
+      if (session) followDimensions(session.project, [{doc: owner}]);
     }, shown);
     // A sheet or definition the folder brought, or a part it brought uses, is the project's from now on: no step here takes it out.
     const held = new Set([result.id, ...(result.owner.items || []).map(i => i.def)]);
@@ -174,13 +186,18 @@ async function window_(storage, name, {lazy = false, away} = {}) {
     w.shared.last = null;
     w.shared.host.outside(project, apply, doc);
   };
+  const installSettings = (project, apply) => {
+    const frozen = WaffleRevisionRecord.locked(project);
+    enter(project, apply);
+    if (frozen) for (const doc of project.documents) enter(project, () => followDimensions(project, [{doc}]), doc);
+  };
   let session;
   const recovered = [];
   const restoreDraft = await captureRestore({project: () => session.project, info: text => w.notes.push(text), markUnsaved() {},
     edit(fn) { WaffleRevisionRecord.commit(session.project, () => edit(w, fn, {seal: true})); },
     replaceProject: async project => { recovered.push(project); return true; }}, () => session);
   const w = {name, recovered, before, undo: [], redo: [], deleted: new Set(), created: new Set(), opened: new Set(), removed: new Set(), hidden: new Set(), messages: [], notices: [], notes: [], diagnostics: [], seq: 0};
-  session = await WaffleFolderProject.open(storage, {host: storage.host, draftStore: storage.drafts, restoreDraft, install, installSettings: enter, uninstall: (project, apply) => enter(project, apply), workerFactory: () => {
+  session = await WaffleFolderProject.open(storage, {host: storage.host, draftStore: storage.drafts, restoreDraft, install, installSettings, uninstall: (project, apply) => enter(project, apply), workerFactory: () => {
     const job = WaffleFolderProjectEngine.create();
     engine ??= job;
     return {async run(op, message, read, readBatch) {
@@ -197,6 +214,7 @@ async function window_(storage, name, {lazy = false, away} = {}) {
     }, close() {}};
   }});
   Object.assign(w, {session, engine});
+  followDimensions(session.project); // (as editor.js showProject)
   session.on((event, detail) => {
     if (event === "diagnostic") w.diagnostics.push(detail.message);
     if (process.env.DEBUG && event === "diagnostic") console.log("DIAG w" + name, detail.message);
@@ -248,7 +266,7 @@ function changesOf(before, p) {
 function edit(w, fn, {seal = false, object, there = true, fields} = {}) {
   const p = w.session.project, before = snapshot(p), whole = fields ? {fields: clone(settingsOf(p))} : {project: clone({...settingsOf(p), documents: p.documents, library: p.library})};
   let result;
-  const make = () => { result = fn(p); };
+  const make = () => { result = fn(p); followDimensions(p); };
   if (w.shared) { w.shared.last = null; w.shared.host.edit(make, {flush: false}); } else make();
   const changes = changesOf(before, p);
   if (changes.length) {
@@ -285,6 +303,7 @@ function restore(w, from, to) {
       }));
     }
   }
+  followDimensions(p);
   const changes = changesOf(before, p);
   if (changes.length) w.session.record(changes, {atomic: true, restored: true});
   return true;
@@ -309,7 +328,7 @@ async function share(w) {
 }
 const delivered = async () => { for (let i = 0; i < 3; i++) await live.tick(); };
 // What the sessions of all runs did, so that a run without a live session cannot pass for one with it.
-const seen = {"live sessions ended": 0, "guest edits in the folder": 0, "guest edits during a first read": 0, "edits of the other window at the guest": 0, "undone in the session": 0, "documents renamed for a save": 0, "edits right behind the other window's": 0, "guests on another draft": 0, "moves of what the guest holds": 0,
+const seen = {"live sessions ended": 0, "guest edits in the folder": 0, "guest edits during a first read": 0, "edits of the other window at the guest": 0, "undone in the session": 0, "documents renamed for a save": 0, "ends of a dimension moved apart": 0, "edits right behind the other window's": 0, "guests on another draft": 0, "moves of what the guest holds": 0,
   "recovered in the window": 0, "recovered as the folder has them": 0, "recovered with files held in memory": 0, "recovered as a copy": 0, "copies saved": 0};
 // An object with its document and its definition, as a project has it.
 const placed = (p, id) => {
@@ -327,7 +346,9 @@ async function checkShared(w, run, op) {
   else host.Live.flush();
   await delivered();
   assert.equal(guest.Live.active(), host.Live.active(), "the session is over for both or for nobody");
+  checkDimension(guest.project, "the guest");
   if (inSession(w)) {
+    for (const e of [host, guest]) assert.equal(e.session().r.stats().repairs, 0, "a session shares every change as it is made");
     assert.deepEqual(shown(guest.project), shown(w.session.project), "host and guest show the same design");
     const {library, documents} = shown(guest.project), used = new Set([...inUse(guest.project), ...run.disk.used, ...run.kept]);
     assert.deepEqual([...library, ...documents].filter(id => w.shared.undone.has(id) && !used.has(id)), [], "a definition or sheet Undo took away in the session stays only while something uses it");
@@ -575,6 +596,20 @@ const OPS = {
     seen["moves of what the guest holds"]++;
     return "edit " + last + " and move " + id + ", which the guest holds";
   },
+  // One end of a dimension moves. In a session the guest moves the other end before it hears of it.
+  async moveEnd(w, pick) {
+    const p = w.session.project, at = +(pick * 2 % 1 < 0.5);
+    if (WaffleRevisionRecord.locked(p) || !placed(p, ENDS[at]).item) return null;
+    if (inSession(w)) await delivered();
+    const object = {move: ENDS[at]};
+    edit(w, p => put(p, object), {object});
+    if (inSession(w) && placed(w.shared.guest.project, ENDS[1 - at]).item) {
+      w.shared.guest.edit(p => put(p, {move: ENDS[1 - at]}));
+      w.shared.host.Live.flush(); await delivered();
+      seen["ends of a dimension moved apart"]++;
+    }
+    return "move " + ENDS[at];
+  },
   // Outside a session, whose Undo takes back only what this person placed.
   async remove(w, pick, run) {
     const items = inSession(w) ? [] : objects(w), {item, on} = placed(w.session.project, items[Math.floor(pick * items.length)]?.id);
@@ -784,7 +819,7 @@ function giveBack({away: {path, bytes, lost}, file}) {
   file(path, bytes);
   return true;
 }
-const WEIGHTS = [["edit", 6], ["paste", 1], ["save", 4], ["saveBoard", 1], ["copy", 1], ["crash", 2], ["lose", 1], ["deliver", 4], ["read", 2], ["newDraft", 2], ["open", 2], ["startFrom", 1], ["release", 1], ["delete", 1], ["relabel", 1], ["note", 1], ["unused", 2], ["undo", 2], ["redo", 1], ["move", 2], ["remove", 1], ["review", 1], ["hold", 2], ["obsolete", 1], ["share", 2], ["guestEdit", 5], ["guestDraft", 1]];
+const WEIGHTS = [["edit", 6], ["paste", 1], ["save", 4], ["saveBoard", 1], ["copy", 1], ["crash", 2], ["lose", 1], ["deliver", 4], ["read", 2], ["newDraft", 2], ["open", 2], ["startFrom", 1], ["release", 1], ["delete", 1], ["relabel", 1], ["note", 1], ["unused", 2], ["undo", 2], ["redo", 1], ["move", 2], ["moveEnd", 2], ["remove", 1], ["review", 1], ["hold", 2], ["obsolete", 1], ["share", 2], ["guestEdit", 5], ["guestDraft", 1]];
 const OLDER = [["olderRelease", 2], ["olderNext", 3]];
 const FOLDERS = {open: undefined, none: undefined, older: {revision: {letter: "A", status: "draft"}}};
 
@@ -985,6 +1020,7 @@ async function run(ops, {log = false, after, from = "open"} = {}) {
         // (An edit that left once tells the design no longer: the window has not read it again.)
         for (const t of held.tags) if (!now.has(t)) held.tags.delete(t);
       }
+      for (const x of wins) checkDimension(x.session.project, "window " + x.name);
       const open = w.session.project.revision;
       if (WaffleRevisionRecord.locked(w.session.project)) assert.equal(RV.workingCopies(w.session.project).length, 1, "a released design has its frozen copy");
       if (step.op === "deliver" && openBefore && !openBefore.id && !open?.id && (open?.letter !== openBefore.letter || open?.status !== openBefore.status))
@@ -2020,6 +2056,7 @@ const FIXED = {
   "a sheet brought back with its draft while the other window saved it": named([[0, "newDraft"], [0, "newDraft"], [0, "open"], [0, "sheet"], [0, "save"], [1, "deliver"], [1, "read", 0.9], [1, "sheet"], [1, "save"], [0, "sheet"], [0, "open"], [0, "open"], [0, "save"]]),
   "a sheet made and saved here that the other window then changes": named([[0, "sheet"], [0, "save"], [1, "deliver"], [1, "read", 0.9], [1, "sheet"], [1, "save"], [0, "sheet"], [0, "save"]]),
   "a guest places a part of a definition the host deletes": named([[0, "share"], [0, "definition"], [0, "save"], [0, "unused", 0.9], [0, "guestPart", 0.9], [0, "save"], [0, "definition"], [0, "unused", 0.9], [0, "guestAlternate", 0.9], [0, "save"]]),
+  "an edit right behind the two ends of a dimension moved apart": named([[0, "share"], [0, "moveEnd"], [0, "edit"], [0, "save"], [0, "undo"]]),
   "a move of what the guest holds right behind an edit": named([[0, "share"], [0, "edit"], [0, "move"], [0, "undo"]]),
   "a part placed again on a draft that does not have its definition": named([[0, "newDraft"], [0, "newDraft"], [0, "save"], [1, "deliver"], [1, "newPart"], [1, "save"],
     [0, "deliver"], [0, "open"], [0, "save"], [1, "deliver"], [1, "part"], [1, "save"]]),

@@ -296,6 +296,7 @@ globalThis.WaffleFolderProjectUI = (() => {
       const owner = old || result.owner, block = result.kind === "block", library = result.kind === "library", mutate = () => {
         if (old) globalThis.WaffleFolderProject.update(old, result.owner); else list.splice(at,0,owner);
         if (block) project.layoutBlocks = list;
+        else if (!library) globalThis.WaffleBoardEdit?.followDimensions(project,[{doc:owner}]);
       };
       if (batch) mutate();
       else enter(project, mutate, block ? {fields:["layoutBlocks"]} : {doc: !library && old || null, library: library && [owner], structureChanged: !old && !library});
@@ -305,8 +306,9 @@ globalThis.WaffleFolderProjectUI = (() => {
       if (folder.standalone && owner.kind === "drawing" && !owner.drawing)
         return WaffleLazy.need("WaffleDrawing").then(drawing => { owner.drawing = drawing.normalize({}); });
       if (owner.kind !== "pcb") return;
-      const modules = globalThis.WaffleLazy?.boardRenderers({documents:[owner]});
-      if (modules?.length) return WaffleLazy.need(modules);
+      // What draws the board, and what an edit of it needs (its dimensions follow as it is installed).
+      const project = {documents:[owner]}, modules = globalThis.WaffleLazy?.boardRenderers(project);
+      return Promise.all([modules?.length && WaffleLazy.need(modules), ctx.host().prepareWorkbench?.(project,{starterView:false})]);
     }
     try {
       if (folder.status?.state === "conflict" && !await reviewJournal(folder,ctx)) {
@@ -319,7 +321,12 @@ globalThis.WaffleFolderProjectUI = (() => {
         pendingDownload:fromSave && ctx.host().isDirty(),
         restoreDraft:options => restoreDraft(ctx,options),
         installDefinitions:(project,apply,ids) => enter(project,apply,{library:ids ?? true}),
-        installSettings:(project,apply) => enter(project,apply,{fields:true}),
+        installSettings(project,apply) {
+          const frozen = WaffleRevisionRecord.locked(project);
+          enter(project,apply,{fields:true});
+          // (A released design another window made a draft of: the dimensions left as frozen follow now.)
+          if (frozen) for (const doc of project.documents.filter(d => d.kind === "pcb")) enter(project,() => globalThis.WaffleBoardEdit?.followDimensions(project,[{doc}]),{doc});
+        },
         lostSteps:() => { const steps = lost; lost = 0; return steps; },
         // Documents removed outside Waffle leave the editor's project as an outside change enters it. When the
         // shown document is one of them, the first open tab left, else the first document, shows instead.
