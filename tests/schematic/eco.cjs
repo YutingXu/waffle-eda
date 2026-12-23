@@ -283,7 +283,7 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
 // M1. A footprint change on the bottom side uses the mirrored definition.
 {
   const {p,sch,pcb}=scratch();E.update(p,{board:pcb.id});
-  const bR=parts(pcb).find(i=>i.ref==="R1");WafflePCBEdit.flip(pcb,p,[bR.id]);assert.equal(bR.layer,"Bottom");
+  const bR=parts(pcb).find(i=>i.ref==="R1");WaffleBoardEdit.flip(pcb,p,[bR.id]);assert.equal(bR.layer,"Bottom");
   const big={...A.clone(p.library.find(d=>d.id==="std-r")),id:"r-1206",name:"R 1206"};big.footprint.name="R_1206";p.library.push(big);
   sch.items.find(i=>i.ref==="R1").def="r-1206";
   E.execute(p,E.plan(p,{board:pcb.id}));

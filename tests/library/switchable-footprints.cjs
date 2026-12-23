@@ -163,7 +163,7 @@ function makeResistorDef(id = "r-multi") {
   assert.equal(WafflePCBAppearance.readDefinition(defs, r2Pcb.def, pcb, r2Pcb).footprint.name, "R_1206");
 
   // Bottom-side mirror mirrors all footprints in def.footprints.
-  const mirror = WafflePCBEdit.counterpart(proj, def);
+  const mirror = WaffleBoardEdit.counterpart(proj, def);
   assert.ok(Array.isArray(mirror.footprints) && mirror.footprints.length === 3);
   const btmR2 = {...r2Pcb, id: "b-r2-btm", def: mirror.id, layer: "Bottom", x: 40, y: 10};
   const btmPads = A.pins(btmR2, mirror, "pcb");

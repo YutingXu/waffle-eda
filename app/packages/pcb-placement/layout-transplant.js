@@ -1704,7 +1704,7 @@ globalThis.WaffleLayoutTransplant = (() => {
       partLinks.set(src.ref, copy.link);
       counts.parts_created++;
     }
-    WafflePCBEdit.applyTransform(targetDoc, targetProject, WafflePCBEdit.placePlan(targetDoc, targetDefs, placing), targetDefs);
+    WaffleBoardEdit.applyTransform(targetDoc, targetProject, WaffleBoardEdit.placePlan(targetDoc, targetDefs, placing), targetDefs);
 
     // 7. Create copper, vias, polygons, cutouts, keepouts, pads, graphics, labels.
     const createdNonParts = [];

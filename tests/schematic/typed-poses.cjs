@@ -339,7 +339,7 @@ async function sides() {
   const pads = ({p, d}) => A.placedFootprint(defsOf(p), d.items[0], d).pads.map(q => [q.number, q.layer, q.x]);
   await check("layer turns the part over as Flip does", () => {
     const flipped = board(), b = board();
-    E.flip(flipped.d, flipped.p, ["r"]); b.set({layer: "Bottom"});
+    WaffleBoardEdit.flip(flipped.d, flipped.p, ["r"]); b.set({layer: "Bottom"});
     const of = s => { const {def, ...rest} = s.d.items[0]; return rest; };
     assert.deepEqual(of(b), of(flipped)); assert.deepEqual(pads(b), pads(flipped));
     assert.equal(b.d.items[0].angle, 270);
@@ -360,7 +360,7 @@ async function sides() {
     const b = board([part("r", 4, 4, {angle: 90}), note]), live = JSON.stringify(b.p), work = {...b.p, library: [...b.p.library], documents: b.p.documents.map(d => ({...d, items: d.items.slice()}))};
     WaffleAPI.applyOps(work, [{op: "update", id: "r", set: {layer: "Bottom"}}], b.d.id, true);
     assert.equal(JSON.stringify(b.p), live);
-    E.flip(b.d, b.p, ["r"]);
+    WaffleBoardEdit.flip(b.d, b.p, ["r"]);
     assert.deepEqual(work.documents.find(d => d.id === b.d.id).items[1].dimension.refs, b.d.items[1].dimension.refs);
   });
 }

@@ -207,10 +207,10 @@ for (const pad of stacked) {
   assert.equal(seen.size, expected.size, "every free source object was imported once");
   assert.deepEqual(imported, tally, "locked and unlocked objects of each source kind");
   // The editor's own test for a lock (move, delete and the Properties switch all ask it).
-  const ids = pcb.items.map(i => i.id), locked = WafflePCBEdit.lockedIn(pcb, ids);
+  const ids = pcb.items.map(i => i.id), locked = pcb.items.filter(Waffle.locks.is);
   assert.equal(locked.length, 107);
   assert.deepEqual(new Set(locked.map(i => i.sourceRecord)), new Set([...expected].filter(([, value]) => value).map(([key]) => key)));
-  assert.equal(WafflePCBEdit.lockPlan(pcb, ids, true).ids.length, 218, "Lock would change only the unlocked objects");
+  assert.equal(WaffleBoardEdit.lockPlan(pcb, ids, true).ids.length, 218, "Lock would change only the unlocked objects");
   // The board is stamped as imported with its locks, so the Altium copy can tell an unlock from an earlier
   // import (source-copy.js). Read as an earlier import was, it has neither the locks nor the stamp.
   assert.equal(pcb.sourceLockVersion, 1);
@@ -223,7 +223,7 @@ for (const pad of stacked) {
   assert.equal(pcb.sourceUnionVersion, 1);
   assert.deepEqual([...unions.values()].map(m => [m.length, new Set(m.map(i => i.kind + " " + i.layer + " " + i.sourceRecord.split("#")[0]))].map(x => x instanceof Set ? [...x] : x)),
     [[18, ["graphic Silk regions6/data"]]]);
-  assert.equal(WafflePCBEdit.mates(pcb, unions.values().next().value[0]).length, 18, "clicking one member selects the whole union");
+  assert.equal(WaffleBoardEdit.mates(pcb, unions.values().next().value[0]).length, 18, "clicking one member selects the whole union");
   const before = WafflePCB.read("PiDP11IOExpander.PcbDoc", WaffleIO.streams(bytes("PiDP11IOExpander.PcbDoc")), null, {unions: false}).documents[0];
   assert.ok(!Object.hasOwn(before, "sourceUnionVersion") && before.items.every(i => !Object.hasOwn(i, "unionId")));
   assert.deepEqual(before.items.map(i => i.sourceRecord), pcb.items.map(i => i.sourceRecord));

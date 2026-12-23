@@ -102,9 +102,9 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
       shapes: []
     }
   });
-  // J1 will be flipped to Bottom via WafflePCBEdit.flip (creates def.mirrorOf and negates angle: 30° -> 330°).
+  // J1 will be flipped to Bottom via WaffleBoardEdit.flip (creates def.mirrorOf and negates angle: 30° -> 330°).
   doc.items.push({id: "j1", kind: "part", def: "hdr", ref: "J1", value: "HDR4", x: 20, y: 15, angle: 30, layer: "Top", pinNets: {}});
-  WafflePCBEdit.flip(doc, proj, ["j1"]);
+  WaffleBoardEdit.flip(doc, proj, ["j1"]);
   const flippedAngle = doc.items.find(i => i.ref === "J1").angle;
   // J2 uses direct item.mirror = true on Bottom at the same post-flip angle with the original unmirrored def.
   doc.items.push({id: "j2", kind: "part", def: "hdr", ref: "J2", value: "HDR4", x: 40, y: 25, angle: flippedAngle, layer: "Bottom", mirror: true, pinNets: {}});

@@ -1447,7 +1447,7 @@
     if(editedAsked||dirtyAsked||componentsAsked||chromePanel||chromeTools||framed.size)viewsLater();
   }
   // The journal records the last declared edit, and what the board's own settling keeps from edit to edit
-  // (pcb-edit.js recorded()) is brought to its position, in the frame, or before the next edit when that comes
+  // (board-edit.js recorded()) is brought to its position, in the frame, or before the next edit when that comes
   // first (snapshot()).
   function followJournal(){UNDO?.settleLater?.();if(followAsked){followAsked=false;pcbEdit?.recorded?.();}}
   // In the frame, after the views: the hash the next action's snapshot stores (undo-store.js prepareMark).
@@ -3736,7 +3736,7 @@
     if(p.documents.some(d=>d.kind==="pcb"))modules.push("WaffleConnectivity");
     if(!starterView)modules.push("WaffleProjectTree");
     if(p.documents.some(d=>d.items.some(i=>i.kind==="part")))modules.push("WaffleSchFields");
-    // pcb-edit.js settle rebuilds stale teardrops with WaffleTeardrops (and its router): load it with the board.
+    // board-edit.js settle rebuilds stale teardrops with WaffleTeardrops (and its router): load it with the board.
     if(p.documents.some(d=>d.kind==="pcb"&&d.items.some(i=>i.teardropStyle)))modules.push("WaffleTeardrops");
     const install=()=>{installPCBEdit();installTabDrop();attachExtensions();};
     if(globalThis.WaffleLazy?.has(modules)){install();return Promise.resolve();}

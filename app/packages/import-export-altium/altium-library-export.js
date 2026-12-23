@@ -207,7 +207,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         if (existing && (existing._hasPayload && (!existing._fromMirror || isMirrored || !hasPayload))) continue;
         if (item.bodies3d?.length) {
           // Reflect a body iff its coordinate frame disagrees with the canonical definition's frame:
-          // mirrorOf parts have X-reflected pads relative to canonId, while WafflePCBEdit.flip leaves
+          // mirrorOf parts have X-reflected pads relative to canonId, while WaffleBoardEdit.flip leaves
           // item.bodies3d in its pre-flip ownerSide frame (so bodyFlippedFromItem cancels isMirrored).
           const bodies3d = item.bodies3d.map(b => {
             const bodyFlippedFromItem = Boolean(b.ownerSide && b.ownerSide !== itemSide);

@@ -6,7 +6,7 @@
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "zip", "fab-outputs", "connectivity", "rules", "router", "edit-selection", "smart-guides", "via-fence", "pcb-edit", "teardrops", "sch-author"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("./dense-board.js");
-const A = Waffle, E = WafflePCBEdit, T = WaffleTeardrops, PCB = WafflePCBAppearance;
+const A = Waffle, B = WaffleBoardEdit, E = WafflePCBEdit, T = WaffleTeardrops, PCB = WafflePCBAppearance;
 const now = typeof performance !== "undefined" ? () => performance.now() : () => Date.now();
 const close = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-6, msg + ": " + a + " vs " + b);
 const board = p => p.documents.find(d => d.kind === "pcb");
@@ -20,9 +20,9 @@ const padWorld = (part, defs) => (defs.get(part.def).footprint.pads).map(p => ({
   const j = d.items.find(i => i.kind === "part" && defs.get(i.def).footprint.pads.some(p => p.drill > 0));
   u1.angle = 90; u1.refAt = [1, -2];
   const before = padWorld(u1, defs), origDef = u1.def, libSize = proj.library.length;
-  const plan = E.transformPlan(d, defs, [u1.id], {mirror: true});
+  const plan = B.transformPlan(d, defs, [u1.id], {mirror: true});
   assert.deepEqual(plan.parts, [u1.id]); assert.deepEqual(plan.kept, []); assert.equal(plan.problem, null);
-  E.applyTransform(d, proj, plan);
+  B.applyTransform(d, proj, plan);
   const defs2 = defsOf(proj), after = padWorld(u1, defs2);
   assert.equal(u1.layer, "Bottom"); assert.equal(proj.library.length, libSize + 1);
   assert.equal(defs2.get(u1.def).mirrorOf, origDef);
@@ -34,26 +34,26 @@ const padWorld = (part, defs) => (defs.get(part.def).footprint.pads).map(p => ({
   const silk = defs2.get(u1.def).footprint.shapes.find(s => s.style === "silk");
   if (silk) assert.equal(PCB.shapeLayer(u1, silk), "Bottom silk");
   // Through-hole pads stay multilayer.
-  E.flip(d, proj, [j.id]);
+  B.flip(d, proj, [j.id]);
   const defs3 = defsOf(proj);
   for (const p of defs3.get(j.def).footprint.pads) assert.equal(PCB.padLayer(j, p), "Multi");
   // Flipping back returns the original definition and geometry; the mirror is reused.
-  E.flip(d, proj, [u1.id]);
+  B.flip(d, proj, [u1.id]);
   assert.equal(u1.def, origDef); assert.equal(u1.layer, undefined, "Top is the default side: layer is left unset"); assert.equal(u1.angle, 90);
   padWorld(u1, defsOf(proj)).forEach((p, k) => { close(p.at[0], before[k].at[0], "round trip X"); assert.equal(p.layer, "Top"); });
-  E.flip(d, proj, [u1.id]); assert.equal(proj.library.length, libSize + 2, "no extra definition on a second flip");
+  B.flip(d, proj, [u1.id]); assert.equal(proj.library.length, libSize + 2, "no extra definition on a second flip");
   // Explicit layers swap: paste, mask, silk; text angle negates.
   const fp = {pads: [{number: "1", x: 1, y: 2, w: 1, h: .5, angle: 30, layer: "Top"}], shapes: [
     {kind: "path", points: [[1, 1], [2, 1]], layer: "Top paste"}, {kind: "path", points: [[0, 0], [1, 0]], layer: "Top mask"},
     {kind: "text", x: 2, y: 0, text: "A", angle: 20, layer: "Silk"}]};
-  const m = E.mirrorFootprint(fp);
+  const m = A.pcbMirror.footprint(fp);
   assert.deepEqual([m.pads[0].x, m.pads[0].angle, m.pads[0].layer], [-1, 330, "Bottom"]);
   assert.deepEqual(m.shapes.map(s => s.layer), ["Bottom paste", "Bottom mask", "Bottom silk"]);
   assert.deepEqual(m.shapes[0].points, [[-1, 1], [-2, 1]]); assert.equal(m.shapes[2].angle, 340);
-  assert.deepEqual(E.mirrorFootprint(m), {...fp, pads: [{...fp.pads[0]}], shapes: fp.shapes.map(s => ({...s}))}, "mirroring twice is the identity");
+  assert.deepEqual(A.pcbMirror.footprint(m), {...fp, pads: [{...fp.pads[0]}], shapes: fp.shapes.map(s => ({...s}))}, "mirroring twice is the identity");
   // Multi-select flip keeps relative positions (mirrored about the selection centre).
   const two = d.items.filter(i => i.kind === "part").slice(0, 2), xs = two.map(i => i.x), cx = (Math.min(...xs) + Math.max(...xs)) / 2;
-  E.flip(d, proj, two.map(i => i.id));
+  B.flip(d, proj, two.map(i => i.id));
   two.forEach((p, k) => close(p.x, 2 * cx - xs[k], "multi flip mirrors positions"));
   assert.doesNotThrow(() => A.validate(JSON.parse(JSON.stringify(proj))));
 }
@@ -63,7 +63,7 @@ const padWorld = (part, defs) => (defs.get(part.def).footprint.pads).map(p => ({
   const u1 = d.items.find(i => i.kind === "part" && defs.get(i.def).footprint.pads.length === 5);
   const count = (model, l) => model.layers.get(l)?.length || 0;
   const m0 = WaffleFabOutputs.analyse(proj, d.id);
-  E.flip(d, proj, [u1.id]);
+  B.flip(d, proj, [u1.id]);
   const m1 = WaffleFabOutputs.analyse(proj, d.id);
   assert.equal(count(m1, "Bottom paste") - count(m0, "Bottom paste"), 5, "five pads gain bottom paste");
   assert.equal(count(m0, "Top paste") - count(m1, "Top paste"), 5);
@@ -80,18 +80,18 @@ const padWorld = (part, defs) => (defs.get(part.def).footprint.pads).map(p => ({
 // ---------------------------------------------------------------- lock and unions
 {
   const proj = WaffleParts.example(), d = board(proj), ids = d.items.slice(0, 4).map(i => i.id);
-  const lp = E.lockPlan(d, ids, true); assert.equal(lp.ids.length, 4); E.applyLock(d, lp);
-  assert.equal(E.lockedIn(d, ids).length, 4); assert.equal(E.lockPlan(d, ids, true).ids.length, 0);
-  E.applyLock(d, E.lockPlan(d, ids.slice(0, 2), false)); assert.equal(E.lockedIn(d, ids).length, 2);
+  const lp = B.lockPlan(d, ids, true); assert.equal(lp.ids.length, 4); B.applyLock(d, lp);
+  assert.equal(d.items.filter(i => ids.includes(i.id) && A.locks.is(i)).length, 4); assert.equal(B.lockPlan(d, ids, true).ids.length, 0);
+  B.applyLock(d, B.lockPlan(d, ids.slice(0, 2), false)); assert.equal(d.items.filter(i => ids.includes(i.id) && A.locks.is(i)).length, 2);
   assert.ok(!("locked" in d.items[0]), "unlock removes the flag");
-  const u = E.unionPlan(d, ids.slice(0, 2), "create"); E.applyUnion(d, u);
-  assert.ok(E.isUnion(d.items[0])); assert.ok(E.isUnion(d.items[0].unionId)); assert.equal(d.items[1].unionId, d.items[0].unionId);
-  E.applyUnion(d, E.unionPlan(d, [ids[0], ids[2]], "add", ids[0])); assert.equal(d.items[2].unionId, d.items[0].unionId);
+  const u = B.unionPlan(d, ids.slice(0, 2), "create"); B.applyUnion(d, u);
+  assert.ok(B.unionOf(d.items[0])); assert.equal(d.items[1].unionId, d.items[0].unionId);
+  B.applyUnion(d, B.unionPlan(d, [ids[0], ids[2]], "add", ids[0])); assert.equal(d.items[2].unionId, d.items[0].unionId);
   // A logo-style group joins whole, and keeps its own group: breaking the union leaves it.
   d.items[5].groupId = "logo-x"; d.items[6].groupId = "logo-x";
-  const big = E.unionPlan(d, [ids[0], d.items[5].id], "create"); assert.equal(big.set.length, 5);
-  E.applyUnion(d, big); E.applyUnion(d, E.unionPlan(d, [ids[0]], "break"));
-  assert.ok(d.items.slice(0, 7).every(i => i.unionId == null)); assert.equal(E.unionPlan(d, [ids[0]], "create").set.length, 0);
+  const big = B.unionPlan(d, [ids[0], d.items[5].id], "create"); assert.equal(big.set.length, 5);
+  B.applyUnion(d, big); B.applyUnion(d, B.unionPlan(d, [ids[0]], "break"));
+  assert.ok(d.items.slice(0, 7).every(i => i.unionId == null)); assert.equal(B.unionPlan(d, [ids[0]], "create").set.length, 0);
   assert.deepEqual([d.items[5].groupId, d.items[6].groupId], ["logo-x", "logo-x"], "breaking a union keeps the logo group");
 }
 
@@ -103,7 +103,7 @@ const padWorld = (part, defs) => (defs.get(part.def).footprint.pads).map(p => ({
   const width = f.fields.find(x => x.key === "width"); assert.equal(width.value, E.VARIES, "widths differ in the example");
   E.applyField(d, proj, ids, "width", .2); assert.ok(tracks.every(t => t.width === .2));
   assert.equal(E.sharedFields(d, ids).fields.find(x => x.key === "width").value, .2);
-  E.applyField(d, proj, ids, "locked", true); assert.ok(tracks.every(E.isLocked));
+  E.applyField(d, proj, ids, "locked", true); assert.ok(tracks.every(A.locks.is));
   const parts = d.items.filter(i => i.kind === "part").slice(0, 3).map(i => i.id);
   E.applyField(d, proj, parts, "side", "Bottom", defs); assert.ok(parts.every(id => d.items.find(i => i.id === id).layer === "Bottom"));
   E.applyField(d, proj, parts, "angle", 450, defsOf(proj)); assert.ok(parts.every(id => d.items.find(i => i.id === id).angle === 90));
@@ -460,24 +460,26 @@ const tdBoard = (R, w) => {
   const proj = WaffleParts.example(), d = board(proj), defs = defsOf(proj);
   const [r1, r2] = d.items.filter(i => i.kind === "part" && /^R[12]$/.test(i.ref));
   assert.equal(r1.def, r2.def, "R1 and R2 share a definition");
-  E.flip(d, proj, [r1.id]);
+  B.flip(d, proj, [r1.id]);
   const mirrorId = r1.def, orig = proj.library.find(x => x.id === r2.def);
-  assert.deepEqual(E.settle(d, proj).mirrors, [], "nothing stale after a flip");
+  assert.deepEqual(B.settle(d, proj).mirrors, [], "nothing stale after a flip");
+  assert.equal(B.mirrorsStale(proj), false);
   const w0 = orig.footprint.pads[0].w; orig.footprint.pads[0].w = w0 + .5;
-  const r = E.settle(d, proj);
+  assert.equal(B.mirrorsStale(proj), true);
+  const r = B.settle(d, proj);
   assert.equal(r.mirrors.length, 1, "the edit to the original is detected");
   assert.equal(r1.def, mirrorId, "the bottom part keeps its definition id");
   assert.equal(defsOf(proj).get(r1.def).footprint.pads[0].w, w0 + .5, "bottom pads follow the original");
   // Flipping a sibling when nothing is stale rewrites no other part.
-  const plan = E.transformPlan(d, defsOf(proj), [r2.id], {mirror: true}); E.applyTransform(d, proj, plan, defsOf(proj));
+  const plan = B.transformPlan(d, defsOf(proj), [r2.id], {mirror: true}); B.applyTransform(d, proj, plan, defsOf(proj));
   assert.deepEqual(plan.refreshed, [], "no silent rewrite of other bottom parts");
-  E.flip(d, proj, [r2.id]);
+  B.flip(d, proj, [r2.id]);
   orig.footprint.pads[0].w = w0;
-  const plan2 = E.transformPlan(d, defsOf(proj), [r2.id], {mirror: true}); E.applyTransform(d, proj, plan2, defsOf(proj));
+  const plan2 = B.transformPlan(d, defsOf(proj), [r2.id], {mirror: true}); B.applyTransform(d, proj, plan2, defsOf(proj));
   assert.equal(plan2.refreshed.length, 1, "a stale mirror refreshed by a flip is reported");
   assert.equal(defsOf(proj).get(r1.def).footprint.pads[0].w, w0);
   // Fab output sees the current pads.
-  orig.footprint.pads[0].w = w0 + .3; E.settle(d, proj);
+  orig.footprint.pads[0].w = w0 + .3; B.settle(d, proj);
   assert.equal(defsOf(proj).get(r1.def).footprint.pads[0].w, w0 + .3);
 }
 // 3. L during a drag with drag re-route: the session restarts on the flipped pads; no
@@ -498,11 +500,11 @@ const tdBoard = (R, w) => {
   const dragFlip = (make, delta, flip) => {
     const {proj, d, ref} = make(); let defs = defsOf(proj);
     const u = d.items.find(i => i.ref === ref);
-    if (flip === "static") { u.x += delta[0]; u.y += delta[1]; E.applyTransform(d, proj, E.transformPlan(d, defs, [u.id], {mirror: true, about: "each"}), defs); }
+    if (flip === "static") { u.x += delta[0]; u.y += delta[1]; B.applyTransform(d, proj, B.transformPlan(d, defs, [u.id], {mirror: true, about: "each"}), defs); }
     else {
       let sess = R.dragSession(d, defs, [u.id], {project: proj, revision: 1}), tr = S.translation(d, defs, [u], () => []);
       tr.apply(delta[0] / 2, delta[1] / 2); sess.move([delta[0] / 2, delta[1] / 2]);
-      E.applyTransform(d, proj, E.transformPlan(d, defs, [u.id], {mirror: true, about: "each"}), defs); defs = defsOf(proj);
+      B.applyTransform(d, proj, B.transformPlan(d, defs, [u.id], {mirror: true, about: "each"}), defs); defs = defsOf(proj);
       sess = sess.restart(d, defs);
       tr.apply(...delta); sess.move(delta); R.apply(d, sess.commit());
     }
@@ -553,11 +555,11 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
     T.apply(d, T.plan(d, defs, {}));
     return {proj, d, defs, n: d.items.filter(T.isTeardrop).length};
   };
-  { const {proj, d, n} = fresh(); assert.ok(n > 10); assert.deepEqual(WaffleRules.staleTeardrops(d, defsOf(proj)), [], "fresh teardrops are not stale"); assert.deepEqual(E.settle(d, proj).teardrops, []); }
+  { const {proj, d, n} = fresh(); assert.ok(n > 10); assert.deepEqual(WaffleRules.staleTeardrops(d, defsOf(proj)), [], "fresh teardrops are not stale"); assert.deepEqual(B.settle(d, proj).teardrops, []); }
   { // Delete a track: its teardrops go with it.
     const {proj, d, n} = fresh(), td = d.items.find(T.isTeardrop), track = td.teardropTrack;
     d.items = d.items.filter(i => i.id !== track);
-    const gone = E.settle(d, proj).teardrops;
+    const gone = B.settle(d, proj).teardrops;
     assert.ok(gone.length >= 1 && d.items.filter(T.isTeardrop).every(i => i.teardropTrack !== track));
     assert.equal(d.items.filter(T.isTeardrop).length, n - gone.length);
   }
@@ -568,25 +570,25 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
     assert.ok(stale.length && stale.every(s => /moved|track/.test(s.reason)));
     // DRC reports stale teardrops (a locked one survives settle and stays flagged).
     const lockedId = stale[0].id; d.items.find(i => i.id === lockedId).locked = true;
-    E.settle(d, proj);
+    B.settle(d, proj);
     assert.deepEqual(d.items.filter(i => T.isTeardrop(i) && WaffleRules.staleTeardrops(d, defsOf(proj)).some(s => s.id === i.id)).map(i => i.id), [lockedId]);
     const drc = WaffleRules.drc(d, defsOf(proj), WaffleRules.defaults());
     assert.ok(drc.violations.some(v => v.id === lockedId && v.stale), "DRC flags the stale teardrop");
   }
   { // Net and layer changes on tracks leave no teardrop on the old net (no short through it).
     const {proj, d} = fresh(), tracks = d.items.filter(i => i.kind === "track" && i.net === "VIN").map(i => i.id);
-    E.applyField(d, proj, tracks, "net", "RENAMED"); E.settle(d, proj);
+    E.applyField(d, proj, tracks, "net", "RENAMED"); B.settle(d, proj);
     const shorts = WaffleConnectivity.inspect(d, defsOf(proj)).shorts;
     const bare = {...d, items: d.items.filter(i => !T.isTeardrop(i))};
     assert.deepEqual(shorts.map(x => x.nets), WaffleConnectivity.inspect(bare, defsOf(proj)).shorts.map(x => x.nets), "no extra short through a teardrop left on the old net");
     assert.ok(!d.items.some(i => T.isTeardrop(i) && i.net === "VIN" && tracks.includes(i.teardropTrack)));
     const top = d.items.filter(i => i.kind === "track" && i.layer === "Top").map(i => i.id);
-    E.applyField(d, proj, top, "layer", "Bottom"); E.settle(d, proj);
+    E.applyField(d, proj, top, "layer", "Bottom"); B.settle(d, proj);
     assert.deepEqual(WaffleRules.staleTeardrops(d, defsOf(proj)), []);
   }
   { // Flipping a part removes its top-side teardrops.
     const {proj, d} = fresh(), part = d.items.find(i => i.ref === "U1");
-    E.flip(d, proj, [part.id]); E.settle(d, proj);
+    B.flip(d, proj, [part.id]); B.settle(d, proj);
     assert.ok(!d.items.some(i => T.isTeardrop(i) && String(i.teardropAnchor).startsWith(part.id + ":") && i.layer === "Top"));
   }
 }
@@ -600,21 +602,21 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
     {id: "lg", kind: "graphic", points: [[5, 5], [6, 5], [5, 6]], closed: true, fill: true, width: 0, layer: "Silk", groupId: "logo-1"});
   const fenceOf = () => d.items.filter(i => i.kind === "via").map(i => VF.fenceOfItem(i));
   const before = fenceOf();
-  E.applyUnion(d, E.unionPlan(d, ["a", "f1", "lg"], "create"));
+  B.applyUnion(d, B.unionPlan(d, ["a", "f1", "lg"], "create"));
   assert.deepEqual(fenceOf(), before, "fence membership survives a union");
   assert.ok(d.items.find(i => i.id === "f2").unionId, "the whole fence joins (no split)");
-  E.applyUnion(d, E.unionPlan(d, ["a"], "break"));
+  B.applyUnion(d, B.unionPlan(d, ["a"], "break"));
   assert.equal(d.items.find(i => i.id === "lg").groupId, "logo-1", "breaking the union keeps the logo group");
   assert.deepEqual(fenceOf(), before);
-  E.applyUnion(d, E.unionPlan(d, ["a", "b"], "create"));
-  E.applyUnion(d, E.unionPlan(d, ["a", "f1"], "add", "a"));
+  B.applyUnion(d, B.unionPlan(d, ["a", "b"], "create"));
+  B.applyUnion(d, B.unionPlan(d, ["a", "f1"], "add", "a"));
   assert.deepEqual(d.items.filter(i => i.groupId === "fence:F").map(i => i.id), ["f1", "f2"], "union-add does not split the fence");
   assert.ok(d.items.filter(i => i.groupId === "fence:F").every(i => i.unionId === d.items.find(x => x.id === "a").unionId));
-  assert.deepEqual(E.mates(d, d.items.find(i => i.id === "b")).map(i => i.id).sort(), ["a", "b", "f1", "f2"], "clicking a member selects the union and the whole fence");
+  assert.deepEqual(B.mates(d, d.items.find(i => i.id === "b")).map(i => i.id).sort(), ["a", "b", "f1", "f2"], "clicking a member selects the union and the whole fence");
   const proj = A.project("u", []); proj.documents = [d]; assert.doesNotThrow(() => A.validate(JSON.parse(JSON.stringify(proj))), "unionId is a valid field");
   // Documents from earlier builds: a groupId "union:…" still reads and breaks.
   const old = A.sheet("pcb", "o"); old.items.push({id: "x", kind: "via", x: 0, y: 0, groupId: "union:old"}, {id: "y", kind: "via", x: 1, y: 0, groupId: "union:old"});
-  assert.ok(E.isUnion(old.items[0])); E.applyUnion(old, E.unionPlan(old, ["x"], "break")); assert.ok(old.items.every(i => i.groupId == null && i.unionId == null));
+  assert.ok(B.unionOf(old.items[0])); B.applyUnion(old, B.unionPlan(old, ["x"], "break")); assert.ok(old.items.every(i => i.groupId == null && i.unionId == null));
 }
 // 7, 8. Locks: align plans report locked movers (the editor asks first); teardrop and via
 // fence regeneration keep locked members.
@@ -663,11 +665,11 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
 {
   const proj = WaffleParts.example(), d = board(proj), defs = defsOf(proj), S = WaffleEditSelection;
   const t2 = d.items.filter(i => i.kind === "track").slice(0, 2).map(i => i.id);
-  E.applyUnion(d, E.unionPlan(d, t2, "create"));
+  B.applyUnion(d, B.unionPlan(d, t2, "create"));
   const clip = S.capture(d, defs, new Set(t2)), ids = S.prepare(proj, d, clip, defs).commit([50, 50]);
   const pasted = d.items.filter(i => ids.includes(i.id));
-  assert.ok(pasted.every(i => E.isUnion(i)) && pasted[0].unionId === pasted[1].unionId && pasted[0].unionId !== d.items.find(i => i.id === t2[0]).unionId);
-  assert.match(E.unionPlan(d, ids, "break").message, /1 union broken/);
+  assert.ok(pasted.every(i => B.unionOf(i)) && pasted[0].unionId === pasted[1].unionId && pasted[0].unionId !== d.items.find(i => i.id === t2[0]).unionId);
+  assert.match(B.unionPlan(d, ids, "break").message, /1 union broken/);
   const d2 = tdBoard(1, .2); T.apply(d2, T.plan(d2, new Map(), {}));
   const proj2 = A.project("p", []); proj2.documents = [d2];
   const all = new Set(d2.items.map(i => i.id)), ids2 = S.prepare(proj2, d2, S.capture(d2, new Map(), all), new Map()).commit([30, 0]);
@@ -685,15 +687,15 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
 }
 // 12, 14. Inner layers mirror through the stack; flipping twice is exact.
 {
-  assert.equal(E.mirrorLayer("Inner 2", 4), "Inner 3"); assert.equal(E.mirrorLayer("Inner 1", 4), "Inner 4"); assert.equal(E.mirrorLayer("Inner 2"), "Inner 2", "unknown stack: unchanged");
-  const m = E.mirrorFootprint({pads: [{number: "1", x: 1, y: 0, w: .3, h: .3, layer: "Inner 2"}, {number: "v", kind: "via", x: 0, y: 0, diameter: .3, drill: .1, fromLayer: "Top", toLayer: "Inner 1"}], shapes: []}, 4);
+  assert.equal(A.pcbMirror.layer("Inner 2", 4), "Inner 3"); assert.equal(A.pcbMirror.layer("Inner 1", 4), "Inner 4"); assert.equal(A.pcbMirror.layer("Inner 2"), "Inner 2", "unknown stack: unchanged");
+  const m = A.pcbMirror.footprint({pads: [{number: "1", x: 1, y: 0, w: .3, h: .3, layer: "Inner 2"}, {number: "v", kind: "via", x: 0, y: 0, diameter: .3, drill: .1, fromLayer: "Top", toLayer: "Inner 1"}], shapes: []}, 4);
   assert.equal(m.pads[0].layer, "Inner 3"); assert.deepEqual([m.pads[1].fromLayer, m.pads[1].toLayer], ["Inner 4", "Bottom"], "a Top→Inner 1 microvia becomes Inner 4→Bottom");
   const d = A.sheet("pcb", "i"); d.items.push({id: "x", kind: "via", x: 0, y: 0, fromLayer: "Top", toLayer: "Inner 4"});
-  assert.equal(E.innerCount(d, new Map()), 4);
+  assert.equal(B.innerCount(d, new Map()), 4);
   const proj = WaffleParts.example(), b = board(proj), snap = JSON.stringify(proj);
   const all = b.items.filter(i => i.kind === "part").map(i => i.id);
-  E.flip(b, proj, all); E.flip(b, proj, all);
-  for (const id of all) { E.flip(b, proj, [id]); E.flip(b, proj, [id]); }
+  B.flip(b, proj, all); B.flip(b, proj, all);
+  for (const id of all) { B.flip(b, proj, [id]); B.flip(b, proj, [id]); }
   const back = JSON.parse(JSON.stringify(proj)); back.library = back.library.filter(x => !x.mirrorOf);
   const want = JSON.parse(snap);
   assert.deepEqual(back.documents, want.documents, "flipping twice restores every part exactly");
@@ -793,20 +795,20 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
   { // Move the track next to its pad end: rebuilt there, same id and settings; a second settle changes nothing.
     const {proj, d, at, item} = make(), old = at("t1", "p1"), others = at("t1", "v1");
     item("t1").points[2] = [10.2, 5.4];
-    const r = E.settle(d, proj);
+    const r = B.settle(d, proj);
     assert.deepEqual(r.rebuilt, [old.id], "the pad-end teardrop is rebuilt"); assert.deepEqual(r.teardrops, [old.id]);
     const now = at("t1", "p1");
     assert.ok(now !== old && now.id === old.id && JSON.stringify(now.points) !== JSON.stringify(old.points), "a new outline under the same id");
     same(now, fresh(d, "t1", "p1"), "the rebuilt teardrop equals a fresh one with the stored settings");
     assert.equal(at("t1", "v1"), others, "the current teardrop at the other end is untouched");
     assert.deepEqual(WaffleRules.staleTeardrops(d, new Map()), []);
-    const snap = JSON.stringify(d.items), again = E.settle(d, proj);
+    const snap = JSON.stringify(d.items), again = B.settle(d, proj);
     assert.deepEqual([again.teardrops, again.rebuilt, JSON.stringify(d.items)], [[], [], snap], "settling again is a no-op");
   }
   { // Move a via with the track end on it: its teardrop follows; the junction teardrop on t1 is gone.
     const {proj, d, at, item} = make(), via = at("t1", "v1"), pad = at("t1", "p1"), tj = at("t3", "t1@");
     item("v1").y = 6; item("t1").points[0] = [5, 6];
-    const r = E.settle(d, proj);
+    const r = B.settle(d, proj);
     assert.deepEqual(r.rebuilt, [via.id]); assert.equal(at("t1", "p1"), pad, "the pad end's segment did not move");
     assert.ok(!d.items.some(i => i.id === tj.id), "t3 no longer ends on t1: its junction teardrop is removed");
     same(at("t1", "v1"), fresh(d, "t1", "v1"), "rebuilt at the moved via");
@@ -815,21 +817,21 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
   { // Slide a T junction along its track: rebuilt at the new junction.
     const {proj, d, at, item} = make(), tj = at("t3", "t1@");
     item("t3").points = [[6.5, 12], [6.5, 5]];
-    E.settle(d, proj);
+    B.settle(d, proj);
     const now = at("t3", "t1@");
     assert.equal(now.id, tj.id); assert.equal(now.teardropAnchor, "t1@6.5,5"); same(now, fresh(d, "t3", "t1@"));
   }
   { // Delete the track: its teardrops go and nothing is added.
     const {proj, d, drops} = make();
     d.items = d.items.filter(i => i.id !== "t1");
-    const r = E.settle(d, proj);
+    const r = B.settle(d, proj);
     assert.deepEqual(r.rebuilt, []); assert.equal(r.teardrops.length, 3);
     assert.equal(drops().length, 0, "no teardrop is left on or at t1");
   }
   { // Net change: removed, not rebuilt on either net.
     const {proj, d, item, drops} = make();
     item("t1").net = "B";
-    const r = E.settle(d, proj);
+    const r = B.settle(d, proj);
     assert.deepEqual(r.rebuilt, []);
     assert.ok(!drops().some(i => i.teardropTrack === "t1" || String(i.teardropAnchor).startsWith("t1@")));
   }
@@ -837,7 +839,7 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
     const {proj, d, at, item} = make(), legacy = at("t1", "p1"), locked = at("t1", "v1"), lockedPoints = A.clone(locked.points);
     delete legacy.teardropStyle; locked.locked = true;
     item("t1").points[2] = [10.2, 5.4]; item("v1").x = 5.1; item("t1").points[0] = [5.1, 5];
-    const r = E.settle(d, proj);
+    const r = B.settle(d, proj);
     assert.deepEqual(r.rebuilt, []); assert.ok(!at("t1", "p1"), "a legacy teardrop is removed, not guessed");
     assert.equal(at("t1", "v1"), locked); assert.deepEqual(locked.points, lockedPoints, "the locked teardrop is untouched");
   }
@@ -846,7 +848,7 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
     d.items.push({id: "x", kind: "via", x: 10.994, y: 4.882, diameter: .2, drill: .1, net: "C", layer: "Multi"});
     item("p1").y = 6; item("t1").points[3] = [12, 6];
     assert.equal(fresh(d, "t1", "p1"), undefined, "Add would skip it too");
-    const r = E.settle(d, proj);
+    const r = B.settle(d, proj);
     assert.ok(r.teardrops.includes(old.id) && !r.rebuilt.includes(old.id) && !d.items.some(i => i.id === old.id), "no teardrop that breaks clearance");
   }
   { // Rebuilding reads only the objects near the new shapes, yet decides exactly as a board-wide
@@ -900,7 +902,7 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
         else if (which === 1) put(1, {kind: "pad", w: .4, h: .4, drill: .2, shape: "round", net: "Y", stackMode: "tmb", padStack: {Top: {w: 2, h: 2}}});
         else if (wide) put(.3, {kind: "pad", w: .6, h: .6, drill: .6, plated: false, shape: "round", net: ""});
       });
-      E.settle(d, proj, defs);
+      B.settle(d, proj, defs);
       const want = T.plan({...d, items: d.items.filter(i => !T.isTeardrop(i))}, defs, {...o, project: proj}).add.filter(i => made.has(key(i)));
       const got = d.items.filter(T.isTeardrop);
       assert.deepEqual(got.map(i => key(i) + JSON.stringify(i.points)).sort(), want.map(i => key(i) + JSON.stringify(i.points)).sort(), "board " + b);
@@ -917,7 +919,7 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
       T.apply(d, T.plan(d, new Map(), {style: "straight"}));
       d.items.push(x); d.items.find(i => i.id === "t1").points = [then, [10, 0]];
       assert.equal(T.plan({...d, items: d.items.filter(i => !T.isTeardrop(i))}, new Map(), {style: "straight"}).add.length, 0, "a board-wide Add skips it");
-      const r = E.settle(d, proj);
+      const r = B.settle(d, proj);
       assert.deepEqual([r.teardrops.length, r.rebuilt.length], [1, 0], x.id + ": removed, not rebuilt into the other net's clearance");
     }
   }
@@ -928,16 +930,31 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
     T.apply(d, T.plan(d, new Map(), {tjunctions: true}));
     const at = a => d.items.find(i => i.teardropAnchor === a), keep = at("bus@4,0"), moved = at("bus@12,0"), u = d.items.find(i => i.id === "u");
     u.points[2] = [14, 5]; u.points[3] = [14, 0];
-    const r = E.settle(d, proj);
+    const r = B.settle(d, proj);
     assert.deepEqual(r.rebuilt, [moved.id]); assert.equal(at("bus@4,0"), keep, "the untouched end keeps its teardrop");
     assert.equal(at("bus@14,0")?.id, moved.id, "the moved end's teardrop is rebuilt there with its id");
     assert.equal(d.items.filter(T.isTeardrop).length, 2);
   }
+  { // A rebuild that throws leaves the stale teardrops removed, and is told to the caller that asks.
+    const proj = A.project("u", []), d = board(proj); d.outline = [[-5, -5], [30, -5], [30, 20], [-5, 20]];
+    d.items.push({id: "v", kind: "via", x: 0, y: 0, diameter: 1, drill: .4, net: "A", layer: "Multi"}, {id: "t", kind: "track", points: [[0, 0], [8, 0]], width: .2, layer: "Top", net: "A"});
+    T.apply(d, T.plan(d, new Map(), {}));
+    const drops = d.items.filter(T.isTeardrop).map(i => i.id), start = JSON.stringify(d.items), told = []; assert.ok(drops.length);
+    globalThis.WaffleTeardrops = {...T, rebuild() { throw Error("boom"); }};
+    try {
+      for (const o of [{report: e => told.push(e.message)}, undefined]) {
+        d.items = JSON.parse(start); d.items.find(i => i.id === "v").x = 3;
+        const r = B.settle(d, proj, undefined, o);
+        assert.deepEqual([r.teardrops, r.rebuilt, d.items.filter(T.isTeardrop).length], [drops, [], 0]);
+      }
+    } finally { globalThis.WaffleTeardrops = T; }
+    assert.deepEqual(told, ["boom"]);
+  }
   { // A rebuilt teardrop keeps the fields plan does not set (its union, a name).
     const {proj, d, at, item} = make(), old = at("t1", "p1");
-    E.applyUnion(d, E.unionPlan(d, ["p1", "t1", old.id], "create")); old.name = "TD";
+    B.applyUnion(d, B.unionPlan(d, ["p1", "t1", old.id], "create")); old.name = "TD";
     const union = old.unionId;
-    item("t1").points[2] = [10.2, 5.4]; E.settle(d, proj);
+    item("t1").points[2] = [10.2, 5.4]; B.settle(d, proj);
     const now = at("t1", "p1");
     assert.ok(now !== old && union && now.unionId === union && now.name === "TD", "union and name survive the rebuild");
   }
@@ -946,10 +963,10 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
     globalThis.WaffleRouter = undefined;
     try {
       item("t1").points[2] = [10.2, 5.4];
-      assert.deepEqual(E.settle(d, proj).rebuilt, [], "never added unchecked");
+      assert.deepEqual(B.settle(d, proj).rebuilt, [], "never added unchecked");
       assert.ok(!d.items.some(i => i.id === old.id));
       const c = make(); c.at("t1", "p1").teardropStyle.clearance = false; c.item("t1").points[2] = [10.2, 5.4];
-      assert.equal(E.settle(c.d, c.proj).rebuilt.length, 1, "a teardrop made with clearance off comes back");
+      assert.equal(B.settle(c.d, c.proj).rebuilt.length, 1, "a teardrop made with clearance off comes back");
     } finally { globalThis.WaffleRouter = router; }
   }
   { // A true circular arc track gets no teardrop from Add (its shape would follow the chord, off the
@@ -963,7 +980,7 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
     const legacyArc = T.plan({...d, items: [d.items[0], {...d.items[1], arc: undefined}]}, new Map(), {}).add[0];
     d.items.push(legacyArc);
     d.items[1].points = [[5, 0], [0, -5]].map(q => [q[0] + .2, q[1]]); d.items[1].arc = {...arc, c: [.2, 0]}; d.items[0].x += .2;
-    const r = E.settle(d, proj);
+    const r = B.settle(d, proj);
     assert.deepEqual([r.teardrops, r.rebuilt], [[legacyArc.id], []]);
   }
   { // Headless rotate settles like the canvas: a part turned under a track end rebuilds the teardrop.
@@ -980,7 +997,7 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
   { // Undo gives back the original teardrop's exact points and redo the rebuilt ones, in one step.
     const {proj, d, at, item} = make(), old = at("t1", "p1"), before = A.clone(old.points);
     const history = [], future = [], mark = U.mark(proj);
-    U.duringEdit(() => { item("t1").points[2] = [10.2, 5.4]; E.settle(d, proj); });
+    U.duringEdit(() => { item("t1").points[2] = [10.2, 5.4]; B.settle(d, proj); });
     U.record(proj, {doc: d, items: [item("t1")]}); U.checkpoint(history, future, mark);
     const rebuiltPoints = A.clone(at("t1", "p1").points);
     assert.equal(history.length, 1, "one undo step for the edit and the rebuild");
@@ -998,7 +1015,7 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
     assert.deepEqual(reopened.items.filter(T.isTeardrop).map(i => i.teardropStyle), d.items.filter(T.isTeardrop).map(i => i.teardropStyle));
     proj.documents[proj.documents.indexOf(d)] = reopened; assert.doesNotThrow(() => A.validate(JSON.parse(JSON.stringify(proj))));
     reopened.items.find(i => i.id === "t1").points[2] = [10.2, 5.4];
-    assert.equal(E.settle(reopened, proj).rebuilt.length, 1);
+    assert.equal(B.settle(reopened, proj).rebuilt.length, 1);
     const bad = JSON.parse(JSON.stringify(proj)); bad.documents.find(x => x.id === reopened.id).items.find(T.isTeardrop).teardropStyle = {style: "curved", length: -1, width: 90};
     assert.throws(() => A.validate(bad), /Invalid/, "teardropStyle is checked");
   }
@@ -1218,10 +1235,10 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
   proj.documents = [doc];
   const defs = () => new Map(proj.library.map(d => [d.id, d]));
   const pads = (fp, part) => fp.pads.map(q => [q.number, ...A.world([q.x, q.y], part).map(n => +n.toFixed(6)), q.layer]);
-  E.flip(doc, proj, ["u1"]);
+  B.flip(doc, proj, ["u1"]);
   const part = doc.items[0];
   assert.deepEqual(pads(A.placedFootprint(defs(), part, doc), part).map(r => r[1]), [12.5, 7.5], "the alternate's pads, mirrored");
-  E.flip(doc, proj, ["u1"]);
+  B.flip(doc, proj, ["u1"]);
   assert.deepEqual(A.placedFootprint(defs(), part, doc).name, "ALT", "flipping back restores the original alternate");
 }
 console.log("PASS pcb-edit");
