@@ -169,6 +169,7 @@ const doc=board(),defs=new Map();
   assert.deepEqual(S.normalize(JSON.parse(JSON.stringify(flex.stackup))),flex.stackup,"stiffeners survive the stored format");
   const res=RF.regionsResolved(flex,lib),s=res.stiffeners[0];close(s.z0,res.regions[0].zBottom,1e-12);close(s.z1-s.z0,.2,1e-12);
   assert.throws(()=>RF.addStiffener(flex,{side:"Left",thickness:.2,points:s.points}),/needs a side/);
+  for(const fields of [{radius:-1},{radius:5000},{angle:200},{order:0}])assert.throws(()=>RF.editBend(flex,flex.stackup.bends[0].id,fields),/out of range/,"a number out of range is refused, not replaced");
   // Fabrication: coverlay on both sides, the stiffener's own outline, notes.
   let fab=RF.fabLayers(flex,lib);
   assert.deepEqual(fab.layers.map(l=>l.ext),["GCT","GCB","GSTB","GM15"]);assert.deepEqual(fab.layers[2].features[0].points,s.points);

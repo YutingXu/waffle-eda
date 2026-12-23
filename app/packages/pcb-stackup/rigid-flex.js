@@ -361,7 +361,10 @@ globalThis.WaffleRigidFlex = (() => {
   function put(doc, list, base, name, fields, defs) {
     const st = storedStack(doc, defs), rows = Array.isArray(st[list]) ? st[list] : [], old = rows.find(r => r.id === fields.id);
     const raw = {name:name + " " + (rows.length + 1), ...old, ...fields, id:fields.id || uniqueId(rows, base)}, clean = S().cleanFlex(list, raw);
-    if (!clean) throw Error(name + " " + raw.name + " needs " + (list === "bends" ? "two different end points." : "a side, a thickness and an outline of at least three points."));
+    if (!clean) throw Error(raw.name + " needs " + (list === "bends" ? "two different end points." : "a side, a thickness and an outline of at least three points."));
+    // The schema replaces a number out of its range when it reads a file; an edit is refused instead.
+    const off = Object.keys(fields).find(k => typeof fields[k] === "number" && !(Math.abs(clean[k] - fields[k]) < 1e-4));
+    if (off) throw Error(raw.name + ": " + off + " " + fields[off] + " is out of range.");
     st[list] = old ? rows.map(r => r === old ? clean : r) : [...rows, clean];
     S().touch?.(doc);
     return clean;
