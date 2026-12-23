@@ -278,9 +278,9 @@ globalThis.WaffleRigidFlex = (() => {
       }
       // No split line reaches this piece: the region most of it lay in.
       if (!votes.size) regs.forEach((r, i) => votes.set(i, P.filter(p => inside(p, r.points) || edgeDist(p, r.points) < TOUCH).length + Math.abs(area(r.points)) * 1e-9));
-      const r = regs[[...votes].sort((p, q) => q[1] - p[1])[0][0]], again = ids.some(v => v.id === r.id), id = again ? uniqueId(ids.concat(regs), "region") : r.id;
+      const r = regs[[...votes].sort((p, q) => q[1] - p[1])[0][0]], again = ids.some(v => v.id === r.id), id = again ? pieceId(ids.concat(regs), r.id) : r.id;
       ids.push({id});
-      out.push({...r, id, ...(again ? {name:(r.name || r.id) + " " + ids.length} : null), points:P});
+      out.push({...r, id, ...(again ? {name:(r.name || r.id) + " " + ids.length, fixed:false} : null), points:P});
     }
     return regs.flatMap(r => out.filter(p => p.id === r.id)).concat(out.filter(p => !regs.some(r => r.id === p.id)));
   }
@@ -291,10 +291,13 @@ globalThis.WaffleRigidFlex = (() => {
     if (!S().stored(doc)) {const s = S().get(doc, defs); delete s.derived; doc.stackup = JSON.parse(JSON.stringify(s));}
     return doc.stackup;
   }
-  function uniqueId(list, base) {
-    const ids = new Set(list.map(r => r.id));
-    let n = list.length + 1;
-    while (ids.has(base + "-" + n)) n++;
+  // New objects get an id no other has had, so what refers to one (a saved view, a product that installs this
+  // board) never finds another in its place. A piece the outline cut off is worked out again on every read, so
+  // its id comes from its region's.
+  const newId = () => globalThis.Waffle.id();
+  function pieceId(list, base) {
+    let n = 2;
+    while (list.some(r => r.id === base + "-" + n)) n++;
     return base + "-" + n;
   }
   // Split the region(s) the line crosses. line: {a, b} or a polyline
@@ -310,7 +313,7 @@ globalThis.WaffleRigidFlex = (() => {
     const past = (from, p) => {const d = unit(from, p), e = opts.extend ?? 0.5; return [p[0] + d[0] * e, p[1] + d[1] * e];};
     const cut = [past(path[1], path[0]), ...path.slice(1, -1), past(path.at(-2), path.at(-1))];
     const current = regions(doc), next = [], created = [], split = [];
-    const ids = current.map(r => ({id:r.id})), names = new Set(current.map(r => r.name));
+    const names = new Set(current.map(r => r.name));
     // "Board 2", "Board 3": the first number no region has.
     const named = base => {let n = 2; while (names.has(base + " " + n)) n++; names.add(base + " " + n); return base + " " + n;};
     for (const r of current) {
@@ -323,8 +326,8 @@ globalThis.WaffleRigidFlex = (() => {
       split.push(r.id);
       pieces.forEach((pts, i) => {
         if (!i) {next.push({...base, points:pts}); return;}
-        const id = uniqueId(ids, "region");
-        ids.push({id}); created.push(id);
+        const id = newId();
+        created.push(id);
         next.push({id, name:named(r.name || "Region"), stack:r.stack || "main", points:pts});
       });
     }
@@ -337,7 +340,7 @@ globalThis.WaffleRigidFlex = (() => {
   function setRegions(doc, list, defs) {
     const st = storedStack(doc, defs);
     if (st.bends?.length) {const now = new Map(regionsResolved(doc, defs).bends.map(b => [b.id, b])); st.bends = st.bends.map(b => now.has(b?.id) ? {...b, a:now.get(b.id).a, b:now.get(b.id).b} : b);}
-    st.regions = list.map(r => ({id:r.id, name:r.name || r.id, stack:r.stack || "main", points:r.points.map(p => [+p[0], +p[1]])}));
+    st.regions = list.map(r => ({id:r.id, name:r.name || r.id, stack:r.stack || "main", ...(r.fixed ? {fixed:true} : null), points:r.points.map(p => [+p[0], +p[1]])}));
     S().touch?.(doc);
   }
   // Join neighbouring regions into the first of them, which keeps its name and
@@ -361,7 +364,7 @@ globalThis.WaffleRigidFlex = (() => {
     if (left.length || points.some((p, i) => points.some((q, j) => j > i && dist(p, q) < 1e-5))) return {ok:false, problem:"These regions do not share an edge, or together they surround another region. Merge regions that touch."};
     const straight = points.filter((p, i) => segDist(p, points[(i || points.length) - 1], points[(i + 1) % points.length]) > 1e-6);
     const gone = new Set(ids.slice(1));
-    setRegions(doc, all.filter(r => !gone.has(r.id)).map(r => r === list[0] ? {...r, points:straight} : r), defs);
+    setRegions(doc, all.filter(r => !gone.has(r.id)).map(r => r === list[0] ? {...r, points:straight, fixed:list.some(x => x.fixed)} : r), defs);
     return {ok:true, region:ids[0]};
   }
   function assignStack(doc, regionId, stackId, defs) {
@@ -374,12 +377,19 @@ globalThis.WaffleRigidFlex = (() => {
     S().touch?.(doc);
     return r;
   }
+  // The region that stays flat while the others fold around it (flex-fold.js); none: the largest rigid one.
+  function fixRegion(doc, regionId, on, defs) {
+    const all = regionsResolved(doc, defs).regions, g = all.find(r => r.id === regionId);
+    if (!g) throw Error("Unknown board region " + regionId + ".");
+    if (on && g.flex && all.some(r => !r.flex)) throw refusal(g.name + " is flexible. Choose a rigid region to stay flat.");
+    setRegions(doc, regions(doc).map(r => ({...r, fixed:r.id === regionId ? !!on : !!r.fixed && !on})), defs);
+  }
   // A refusal the user is told about; the editor does not count it as a failure (quiet).
   const refusal = text => Object.assign(Error(text), {quiet:true}), THICK = [1e-3, 10]; // mm, as stackup.js cleanStiffener
   // One object of doc.stackup[list], added or changed, checked by the stack's own schema (stackup.js).
-  function put(doc, list, base, name, fields, defs) {
+  function put(doc, list, name, fields, defs) {
     const st = storedStack(doc, defs), rows = Array.isArray(st[list]) ? st[list] : [], old = rows.find(r => r.id === fields.id);
-    const raw = {name:name + " " + (rows.length + 1), ...old, ...fields, id:fields.id || uniqueId(rows, base)}, clean = S().cleanFlex(list, raw);
+    const raw = {name:name + " " + (rows.length + 1), ...old, ...fields, id:fields.id || newId()}, clean = S().cleanFlex(list, raw);
     if (list === "stiffeners" && !(raw.thickness >= THICK[0] && raw.thickness <= THICK[1])) throw refusal(raw.name + ": the thickness must be from " + THICK[0] + " to " + THICK[1] + " mm.");
     if (!clean || clean.points && !(Math.abs(area(clean.points)) > EPS)) throw refusal(raw.name + " needs " + (list === "bends" ? "two different end points." : "a side and an outline that encloses an area."));
     // The schema replaces a number out of its range when it reads a file; an edit is refused instead.
@@ -400,15 +410,15 @@ globalThis.WaffleRigidFlex = (() => {
   function addBend(doc, bend, defs) {
     if (doc.stackup?.bends?.some(b => b.id === bend.id)) throw Error("Bend line " + bend.id + " exists already.");
     const reg = +bend.radius > 0 ? null : regionAt(doc, mid(bend.a, bend.b), defs), need = reg?.flex ? minBendRadius(reg.thickness, reg.copper.length, !!bend.dynamic).radius : 0;
-    return put(doc, "bends", "bend", "Bend", {angle:90, ...bend, radius:+bend.radius > 0 ? +bend.radius : Math.max(1, Math.ceil(need * 10 - 1e-6) / 10)}, defs);
+    return put(doc, "bends", "Bend", {angle:90, ...bend, radius:+bend.radius > 0 ? +bend.radius : Math.max(1, Math.ceil(need * 10 - 1e-6) / 10)}, defs);
   }
   const editRow = list => (doc, id, fields, defs) => {
     if (!doc.stackup?.[list]?.some(r => r.id === id)) throw Error("Unknown " + (list === "bends" ? "bend line " : "stiffener ") + id + ".");
-    return put(doc, list, "", list === "bends" ? "Bend" : "Stiffener", {...fields, id}, defs);
+    return put(doc, list, list === "bends" ? "Bend" : "Stiffener", {...fields, id}, defs);
   };
   const editBend = editRow("bends"), editStiffener = editRow("stiffeners");
   const removeBend = (doc, id) => drop(doc, "bends", id), removeStiffener = (doc, id) => drop(doc, "stiffeners", id);
-  const addStiffener = (doc, s, defs) => put(doc, "stiffeners", "stiffener", "Stiffener", s, defs);
+  const addStiffener = (doc, s, defs) => put(doc, "stiffeners", "Stiffener", s, defs);
 
   // ---------------------------------------------------------------- resolved data (2D checks, STEP export)
   const isCopper = l => l.type === "Signal" || l.type === "Plane";
@@ -448,7 +458,7 @@ globalThis.WaffleRigidFlex = (() => {
     const main = facts.get("main"), o = outline(doc), kept = storedRegions(doc), {list, cover} = tiling(doc), moved = kept.length && list !== kept && list.some((r, i) => r.points !== kept[i]?.points);
     const regs = list.map(r => {
       const f = facts.get(r.stack) || main;
-      return {id:r.id, name:r.name || r.id, stack:f.id, stackName:f.name, flex:f.flex, implicit:!!r.implicit, points:r.points, box:box(r.points), area:Math.abs(area(r.points)),
+      return {id:r.id, name:r.name || r.id, stack:f.id, stackName:f.name, flex:f.flex, fixed:!!r.fixed, implicit:!!r.implicit, points:r.points, box:box(r.points), area:Math.abs(area(r.points)),
         zTop:f.zTop, zBottom:f.zBottom, thickness:f.thickness, copper:f.copper, copperIndex:new Set(f.copper.map(k => S().copperIndex(k))),
         layers:f.layers, stiffeners:f.stiffeners, coverlay:f.coverlay};
     });
@@ -931,7 +941,7 @@ globalThis.WaffleRigidFlex = (() => {
     ctx.restore();
   }
 
-  return Object.freeze({regions, setRegions, splitRegion, mergeRegions, splitPolygon, assignStack, addBend, editBend, removeBend, addStiffener, editStiffener, removeStiffener,
+  return Object.freeze({regions, setRegions, splitRegion, mergeRegions, splitPolygon, assignStack, fixRegion, addBend, editBend, removeBend, addStiffener, editStiffener, removeStiffener,
     regionsResolved, regionAt, stacksAlong, piecesAlong, minBendRadius, bansVias, unmarkedFlex, sharedEdges, RATIOS, check, filmLayer, fabLayers, coverlayOpenings, fabNotes, setPlanning, planning:isPlanning, drawPlanning,
     geometry:Object.freeze({area, inside, box, segDist, segSegDist, convexOverlap, polyOverlap, areaOverlap, segInside}), has:own});
 })();

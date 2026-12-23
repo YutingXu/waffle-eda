@@ -64,7 +64,7 @@ class Flex(Client, unittest.TestCase):
     def check_board(self, drc):
         found = {(v["type"], v["id"]): v for v in drc["items"]}
         self.assertIn(("flexVias", "v1"), found, "a via in the bend area")
-        tight = found["bendRadius", "bend-1"]
+        tight, = [v for (check, _), v in found.items() if check == "bendRadius"]
         self.assertEqual((tight["actual"], tight["required"]), (0.5, 1.95), "a bend tighter than ten times 0.195 mm")
 
     def test_a_flat_outline_becomes_a_checked_rigid_flex_board(self):
@@ -86,8 +86,17 @@ class Flex(Client, unittest.TestCase):
         self.assertEqual({op["path"][0] for op in ops}, {"stackup"})
         self.assertNotIn("regions", self.stackup())
         written = self.setup_flex([*SPLIT, BEND], "write")
-        self.assertEqual(plan["regions"], written["regions"])
-        self.assertEqual(proposal["regions"], written["regions"])
+        shape = lambda out: [{k: v for k, v in r.items() if k != "id"} for r in out["regions"]]  # noqa: E731
+        self.assertEqual(shape(plan), shape(written))
+        self.assertEqual(shape(proposal), shape(written))
+        # The region that stays flat: one, rigid, kept in the file; the fold turns round it.
+        rigid = [r["id"] for r in written["regions"] if not r["flex"]]
+        self.assertIn("Choose a rigid region", self.setup_flex([{"action": "edit_region", "id": "Tail", "fixed": True}], "write", error=True))
+        for at in rigid:
+            out = self.setup_flex([{"action": "edit_region", "id": at, "fixed": True}], "write")
+            self.assertEqual([r["id"] for r in out["regions"] if r.get("fixed")], [at])
+        self.assertEqual([r["id"] for r in self.stackup()["regions"] if r.get("fixed")], rigid[-1:])
+        self.setup_flex([{"action": "edit_region", "id": rigid[-1], "fixed": False}], "write")
         got = self.call("stackup_get")
         self.assertEqual(sorted((r["substack"], r["flex"], r["area"]) for r in got["regions"]), [("flex", True, 800), ("main", False, 600), ("main", False, 600)])
         self.assertEqual([l["type"] for l in got["substacks"][0]["layers"]], ["Coverlay", "Adhesive", "Signal", "Dielectric", "Signal", "Adhesive", "Coverlay"])
@@ -174,10 +183,10 @@ class Flex(Client, unittest.TestCase):
             {"action": "edit_stiffener", "id": "Connector", "material": "Polyimide"},
             {"action": "add_bend", "line": [[50, 0], [50, 20]], "order": 2}, {"action": "edit_bend", "id": "Bend 1", "order": None, "width": 4, "dynamic": True}], "write")
         self.assertEqual([(r["id"], r["substack"], r["area"]) for r in out["regions"]], [("a", "main", 600), ("b", "flex", 1400)])
-        self.assertEqual([(s["id"], s["material"], s["points"]) for s in out["stiffeners"]], [("stiffener-1", "Polyimide", rect(80, 100))])
+        self.assertEqual([(s["name"], s["material"], s["points"]) for s in out["stiffeners"]], [("Connector", "Polyimide", rect(80, 100))])
         self.assertEqual([(b["radius"], b["width"], b["order"], b["dynamic"], b["minimum_radius"]) for b in out["bends"]], [(2, 4, None, True, 29.25)])
         self.assertEqual(self.call("stackup_get")["stiffeners"], out["stiffeners"])
-        out = self.setup_flex([{"action": "delete_stiffener", "id": "Connector"}, {"action": "delete_bend", "id": "bend-1"},
+        out = self.setup_flex([{"action": "delete_stiffener", "id": "Connector"}, {"action": "delete_bend", "id": "Bend 1"},
                                {"action": "split_region", "id": "b", "line": [[60, 0], [62, 10], [60, 20]]}], "write")
         self.assertEqual((out["bends"], out["stiffeners"], len(out["regions"])), ([], [], 3))
 

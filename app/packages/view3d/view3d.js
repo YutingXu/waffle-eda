@@ -976,13 +976,14 @@ void main(){
     const foldBtn = button("Fold", "Fold the flex bends in fold order", () => command("view3d-fold"));
     foldBtn.hidden = true; foldBtn.setAttribute("aria-pressed", "false"); bar.insertBefore(foldBtn, optBtn);
     // The pane's board can change: each board keeps its own fold, and one without bend lines is flat.
-    const fold = {t: 0, anim: null, notes: [], board: null}, folds = new Map();
+    const fold = {t: 0, anim: null, notes: [], board: null, project: null}, folds = new Map();
     let foldSrc = null;
     const foldLabel = to => { foldBtn.setAttribute("aria-pressed", String(to > 0)); foldBtn.textContent = to > 0 ? "Unfold" : "Fold"; };
-    function foldBoard(d, has) {
-      if (fold.board !== d.id) {
-        folds.set(fold.board, fold.anim ? fold.anim.to : fold.t);
-        fold.board = d.id; fold.anim = null; fold.t = folds.get(d.id) || 0;
+    function foldBoard(d, project, has) {
+      if (fold.board !== d.id || fold.project !== project) {
+        // Boards of two projects can have the same id.
+        if (fold.project === project) folds.set(fold.board, fold.anim ? fold.anim.to : fold.t); else folds.clear();
+        fold.board = d.id; fold.project = project; fold.anim = null; fold.t = folds.get(d.id) || 0;
       }
       if (!has) { fold.anim = null; fold.t = 0; }
       foldBtn.hidden = !has; foldLabel(fold.anim ? fold.anim.to : fold.t);
@@ -1107,7 +1108,7 @@ void main(){
       const all = [...c.meshed.parts, ...(layers || [])], F = globalThis.WaffleFlexFold, ref3d = globalThis.WaffleMCADStep?.sceneParts?.(d) || []; // the MCAD enclosure (mcad-step.js) never folds
       let has = false;
       try { has = !!F?.hasBends(d); } catch { has = false; }
-      foldBoard(d, has);
+      foldBoard(d, project, has);
       if (!has || !(fold.t > 0)) return all.concat(ref3d);
       try { return F.fold(all, {doc: d, project, thickness: c.model.board.thickness, t: fold.t}).concat(ref3d); }
       catch (e) { hud.textContent = "Fold failed: " + e.message; return all.concat(ref3d); }

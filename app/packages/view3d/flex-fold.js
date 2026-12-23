@@ -2,8 +2,8 @@
 // Rigid-flex folding for the 3D view (view3d.js; loaded lazily with it).
 //
 // Bend lines (doc.stackup.bends, rigid-flex.js) fold the board about their axis. The
-// fixed part of the board is the largest rigid region (or the largest region when every
-// region is flex). Each bend folds the side away from the fixed part; a positive angle
+// fixed part of the board is the region marked to stay flat, else the largest rigid region (or
+// the largest region when every region is flex). Each bend folds the side away from the fixed part; a positive angle
 // lifts it toward the top side, a negative one toward the bottom. Bends fold in their fold
 // order (bend.order, 1 first; bends without an order fold together with the first group),
 // so an animation from t = 0 (flat) to t = 1 (folded) plays the fold sequence.
@@ -106,9 +106,10 @@ globalThis.WaffleFlexFold = (() => {
       }
       if (link) {A.links.push({to:B, bend:link.bend}); B.links.push({to:A, bend:link.bend});}
     }
-    // The fixed piece: the largest piece of the largest rigid region (else of any region).
+    // The fixed piece: the largest piece of the region marked fixed, else of the largest rigid one (else of any).
+    // It sets the frame the folded board is given in. Where the parts lie from each other does not depend on it.
     const rigid = R.regions.filter(g => !g.flex), pool = rigid.length ? rigid : R.regions;
-    const fixedRegion = pool.slice().sort((a, b) => b.area - a.area)[0];
+    const fixedRegion = pool.find(g => g.fixed) || pool.slice().sort((a, b) => b.area - a.area)[0];
     const fixed = pieces.filter(p => p.region === fixedRegion?.id).sort((a, b) => b.area - a.area)[0] || pieces[0];
     if (fixed) {
       fixed.chain = [];

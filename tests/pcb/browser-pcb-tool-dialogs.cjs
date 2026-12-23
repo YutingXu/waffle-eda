@@ -364,6 +364,10 @@ async function test(browser) {
     await dialog.getByLabel("Dynamic flexing", {exact: true}).click({delay: 90}); await page.waitForTimeout(100);
     assert.equal(await dialog.getByLabel("Dynamic flexing", {exact: true}).isChecked(), true); assert.equal((await regionNames())[0], "Head");
     await dialog.getByLabel("Dynamic flexing", {exact: true}).click(); await page.waitForTimeout(100);
+    // One region at most stays flat.
+    const flat = dialog.getByLabel(/ stays flat when the board folds$/);
+    for (const n of [1, 0]) { await flat.nth(n).click(); await page.waitForTimeout(100); assert.deepEqual(await flat.evaluateAll(f => f.map(x => x.checked)), [n === 0, n === 1]); }
+    if (process.env.SHOT) await page.screenshot({path: process.env.SHOT});
     await press("Add stiffener");
     await dialog.getByLabel("Side of Stiffener 1", {exact: true}).selectOption("Top");
     assert.equal(await dialog.getByLabel("Stiffener X1 in mm", {exact: true}).inputValue(), "", "an added shape clears its fields");
@@ -371,7 +375,7 @@ async function test(browser) {
     await type("Stiffener thickness", 0.3);
     await save();
     const saved = await stack();
-    assert.equal(saved.regions.length, 2); assert.deepEqual([saved.bends.length, saved.bends[0].radius, saved.bends[0].width], [1, radius, 0]);
+    assert.deepEqual(saved.regions.map(r => !!r.fixed), [true, false]); assert.deepEqual([saved.bends.length, saved.bends[0].radius, saved.bends[0].width], [1, radius, 0]);
     assert.deepEqual(saved.stiffeners.map(s => [s.side, s.thickness, s.points.length]), [["Top", 0.3, 4]]);
     assert.equal(await undo(page), before + 3, "each save is one undo step");
     await page.evaluate(() => WaffleNavHost.act("undo")); assert.deepEqual(await stack(), flexed, "undo takes the whole save back");

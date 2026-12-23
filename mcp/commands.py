@@ -115,7 +115,7 @@ FLEX_CHANGE = {"type": "object", "additionalProperties": False, "required": ["ac
     "action": {"enum": ["split_region", "set_regions", "edit_region", "merge_regions", "add_bend", "edit_bend", "delete_bend",
                         "add_stiffener", "edit_stiffener", "delete_stiffener"],
                "description": "split_region: cut the regions line crosses (or only id); each piece keeps the substack. set_regions: replace them all; they must "
-                              "fill the board outline. edit_region: name or substack of one region. merge_regions: join ids into the first."},
+                              "fill the board outline. edit_region: name or substack of one region, or fixed. merge_regions: join ids into the first."},
     "id": dict(FLEX_ID, description="ID or name of the region, bend or stiffener to change (stackup_get)."),
     "at": dict(FLEX_POINT, description="edit_region: [x, y] mm inside the region, instead of id."),
     "ids": {"type": "array", "items": FLEX_ID, "minItems": 2, "maxItems": 100, "uniqueItems": True, "description": "Neighbouring regions, by ID or name."},
@@ -124,6 +124,7 @@ FLEX_CHANGE = {"type": "object", "additionalProperties": False, "required": ["ac
     "regions": {"type": "array", "minItems": 1, "maxItems": 100, "items": {"type": "object", "additionalProperties": False, "required": ["points"], "properties": {
         "id": FLEX_ID, "name": FLEX_ID, "substack": FLEX_ID, "points": FLEX_POINTS}}},
     "name": FLEX_ID, "substack": dict(FLEX_ID, description="Substack ID or name; main is the main stack."),
+    "fixed": dict(BOOL, description="edit_region: true keeps this rigid region flat in 3D and STEP while the others fold around it; one per board. Without one it is the largest rigid region."),
     "radius": MM(0.001, 1000, description="Inside bend radius, mm. Default: what IPC-2223 asks of the region's stack, 1 mm or more."),
     "angle": MM(-180, 180, description="Degrees; positive folds towards the top side. Default 90."),
     "width": MM(0, 1000, description="Bend zone across the line, mm. 0 (default): as the radius and angle need."),

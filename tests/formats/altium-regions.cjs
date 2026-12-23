@@ -469,7 +469,7 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
     "LAYER39DIELHEIGHT=40mil|PLANE1NETNAME=GND|PLANE1PULLBACK=20mil|LAYER32NAME=Bottom Layer|LAYER32NEXT=0|LAYER32COPTHICK=1.4mil";
   function region(points,fields,damaged) {
     const h=Buffer.alloc(18);h[0]=56;for(const at of [3,5,7])h.writeUInt16LE(none,at);
-    const data=Buffer.concat([h,props("V7_LAYER=MULTILAYER|LAYER=KEEPOUT|KEEPOUT=TRUE|KIND=0|SUBPOLYINDEX=-1|OBJECTKIND=BoardRegion|LOCKED3D=FALSE|"+fields),vertices(points),damaged?Buffer.alloc(3):Buffer.alloc(0)]);
+    const data=Buffer.concat([h,props("V7_LAYER=MULTILAYER|LAYER=KEEPOUT|KEEPOUT=TRUE|KIND=0|SUBPOLYINDEX=-1|OBJECTKIND=BoardRegion|LOCKED3D="+(/NAME=Base/.test(fields)?"TRUE":"FALSE")+"|"+fields),vertices(points),damaged?Buffer.alloc(3):Buffer.alloc(0)]);
     const head=Buffer.alloc(5);head[0]=11;head.writeUInt32LE(data.length,1);return Buffer.concat([head,data]);
   }
   const bend=(n,...v)=>`BENDINGLINE${n}=${v.join(";")}`;
@@ -493,6 +493,7 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
   assert.deepEqual(sub.layers.map(l=>[l.key||l.type,l.material,l.dk]),[["Coverlay","Polyimide",3.4],["Top","Copper",undefined],["Dielectric","Polyimide",3.3],["Inner 1","Copper",undefined]],
     "a flexible film is a coverlay outside the copper and the core between copper");
   assert.deepEqual(s.regions.map(g=>[g.name,g.stack,A.bounds(g.points).map(v=>+v.toFixed(4))]),[["Base","main",[0,-30,12,0]],["Arm",FLEX,[12,-15,30,-5]]]);
+  assert.deepEqual(s.regions.map(g=>!!g.fixed),[true,false],"3D Locked is the region that stays flat");
   const at=q=>q.map(v=>+v.toFixed(4));
   assert.deepEqual(s.bends.map(b=>[at(b.a),at(b.b),b.angle,b.radius,b.order,b.dynamic]),[[[18,-5],[18,-15],-40,.7,2,false],[[24,-5],[24,-15],90,2,1,false]],
     "bend ends count from the lower left corner of their region");

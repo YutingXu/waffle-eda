@@ -499,7 +499,7 @@ globalThis.WaffleAltiumStackup = (() => {
       }
       if (row.holes) unread.push(row.holes + " hole(s) in board region " + name);
       if (!stack) unread.push("the substack " + quoted(p.LAYERSTACKID) + " of board region " + name + ", which takes the main stack");
-      regions.push({id: "region-" + (i + 1), name, stack: stack || "main", points});
+      regions.push({id: "region-" + (i + 1), name, stack: stack || "main", fixed: parseBool(p.LOCKED3D), points});
       const xs = points.map(q => q[0]), ys = points.map(q => q[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
       const onRegion = ([x, y]) => x >= x0 - .1 && x <= x1 + .1 && y >= y0 - .1 && y <= y1 + .1;
       for (const key of keys) {

@@ -1849,12 +1849,17 @@ globalThis.WaffleStackupUI = (() => {
       })();
 
       regionsBody.append(el("p", "Board regions split the outline; each uses one substack. Draw split lines, bend lines and stiffeners on the board with Design › Board planning, or enter them here."));
-      const [t, regionRow] = table("Board regions", ["Region", "Substack", "#Area", "Copper layers", "#Thickness", "Notes", ""]);
+      const [t, regionRow] = table("Board regions", ["Region", "Substack", "#Area", "Copper layers", "#Thickness", "Stays flat", "Notes", ""]);
       for (const g of res.regions) {
         const [tr, td] = regionRow(), names = g.stiffeners.map(x => x.side + " stiffener " + show(x.thickness) + " " + unit);
         td(txt(g.name, "Region name", q => flexEdit(b => RF.setRegions(b, RF.regions(b).map(r => r.id === g.id ? {...r, name:q.slice(0, 80) || r.name} : r), defs))));
         td(K.select(subsList.map(x => [x.id, x.name + (x.flex ? " · flex" : "")]), {value:g.stack, label:"Substack of " + g.name, onChange:v => flexEdit(b => {RF.assignStack(b, g.id, v, defs);})}));
-        tr.append(el("td", g.area.toFixed(1) + " mm²", "is-number"), el("td", g.copper.join(", ")), el("td", show(g.thickness) + " " + unit, "is-number"), el("td", [g.flex ? "Flex" : "Rigid", ...names].join(" · ")));
+        tr.append(el("td", g.area.toFixed(1) + " mm²", "is-number"), el("td", g.copper.join(", ")), el("td", show(g.thickness) + " " + unit, "is-number"));
+        // One region stays flat and the rest fold around it (flex-fold.js); without a choice it is the largest rigid one.
+        const flat = K.checkbox("", {checked:g.fixed, onChange:v => flexEdit(b => RF.fixRegion(b, g.id, v, defs))}).querySelector("input");
+        flat.setAttribute("aria-label", g.name + " stays flat when the board folds"); td(flat);
+        flat.disabled = !g.fixed && (res.regions.length < 2 || g.flex && res.regions.some(x => !x.flex));
+        tr.append(el("td", [g.flex ? "Flex" : "Rigid", ...names].join(" · ")));
         td(res.regions.length > 1 ? rowActions(K.menuButton("Merge with", () => mergeItems(g, res.regions), {title:"Merge " + g.name + " with a region beside it"})) : "");
       }
       const regions = K.section("Regions", {}, t);

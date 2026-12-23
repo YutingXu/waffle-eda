@@ -110,4 +110,38 @@ function board(bends){
   const t1=Date.now();F.fold(meshed.parts,{doc,project,thickness:model.board.thickness,t:.5});
   console.log("fold "+ms+" ms first, "+(Date.now()-t1)+" ms again");
 }
+// ---- a board installed in a product (one flat region, stable ids, poses between any two places)
+{
+  const defs=new Map(),big=()=>board([{a:[45,0],b:[45,30],angle:70,radius:3,order:1,name:"B1"},{a:[56,0],b:[56,30],angle:-110,radius:2,order:2,name:"B2"}]);
+  const doc=big(),T=S.thickness(doc,defs),at=p=>RF.regions(doc).find(g=>RF.geometry.inside(p,g.points)).id,L=at([10,15]),R=at([90,15]);
+  const plan=d=>F.plan(d,defs,{thickness:T}),flat=(d,xy)=>F.chainAt(plan(d),xy).length===0;
+  assert.ok(flat(doc,[10,15])||flat(doc,[90,15]));
+  // Where a contact lies from a datum: the same whichever region stays flat, so a product can place the board by any datum.
+  const inverse=m=>{const r=[m[0],m[4],m[8],m[1],m[5],m[9],m[2],m[6],m[10]],o=new Array(16).fill(0);for(let c=0;c<3;c++)for(let i=0;i<3;i++)o[c*4+i]=r[c*3+i];
+    for(let i=0;i<3;i++)o[12+i]=-(o[i]*m[12]+o[4+i]*m[13]+o[8+i]*m[14]);o[15]=1;return o;};
+  const times=(a,b)=>Array.from({length:16},(_,k)=>[0,1,2,3].reduce((n,i)=>n+a[i*4+k%4]*b[(k>>2)*4+i],0));
+  const from=(d,datum,contact,t)=>{const P=plan(d);return times(inverse(F.matrixAt(P,datum,t)),F.matrixAt(P,contact,t));};
+  const pairs=[[[10,15],[90,5]],[[90,15],[10,20]],[[50.5,15],[95,8]],[[5,5],[50.5,20]]],poses=t=>pairs.map(([a,b])=>from(doc,a,b,t));
+  for(const t of [.3,.5,.8,1]){
+    RF.fixRegion(doc,L,true,defs);assert.ok(flat(doc,[10,15])&&!flat(doc,[90,15]));const left=poses(t);
+    RF.fixRegion(doc,R,true,defs);assert.ok(flat(doc,[90,15])&&!flat(doc,[10,15]));const right=poses(t);
+    left.forEach((m,i)=>m.forEach((v,k)=>near(v,right[i][k],1e-6,"pair "+i+" at "+t)));
+  }
+  // The choice is one rigid region, and is kept by the file, a split, a merge and a new outline that makes another region larger.
+  assert.deepEqual(RF.regions(doc).filter(g=>g.fixed).map(g=>g.id),[R]);
+  assert.throws(()=>RF.fixRegion(doc,at([50,15]),true,defs),/is flexible\. Choose a rigid region/);
+  assert.deepEqual(S.normalize(JSON.parse(JSON.stringify(doc.stackup))).regions,doc.stackup.regions);
+  const grown=structuredClone(doc);grown.outline=[[-80,0],[100,0],[100,30],[-80,30]];
+  assert.ok(flat(grown,[90,15])&&!flat(grown,[-40,15]),"a later revision of the board stays the same way round");
+  const cut=RF.splitRegion(doc,{a:[80,0],b:[80,30]},{defs});assert.equal(RF.regions(doc).filter(g=>g.fixed).length,1);
+  RF.mergeRegions(doc,[cut.created[0],R],defs);assert.equal(RF.regions(doc).filter(g=>g.fixed).length,1);
+  RF.fixRegion(doc,RF.regions(doc).find(g=>g.fixed).id,false,defs);assert.ok(!RF.regions(doc).some(g=>g.fixed));
+  // An id is never given out again, and a piece the outline cuts off has the same id on every read.
+  const first=RF.addBend(doc,{a:[50,0],b:[50,30],radius:3}).id;RF.removeBend(doc,first);assert.notEqual(RF.addBend(doc,{a:[50,0],b:[50,30],radius:3}).id,first);
+  const notch=big();notch.outline=[[0,0],[80,0],[80,20],[84,20],[84,0],[100,0],[100,30],[0,30]];
+  assert.deepEqual(RF.regions(notch).map(g=>g.id),RF.regions(structuredClone(notch)).map(g=>g.id));
+  // Two installed copies fold by different amounts, and boards of two projects that share an id stay apart.
+  const twin=structuredClone(doc);twin.stackup.bends[0].angle=20;S.touch(twin);
+  const x=(d,t)=>F.pointAt(plan(d),flat(d,[10,15])?[90,-15,0]:[10,-15,0],t).p,before=x(doc,1);x(twin,1);assert.notDeepEqual(x(twin,1),before);x(doc,.4);assert.deepEqual(x(doc,1),before);
+}
 console.log("flex-fold ok");

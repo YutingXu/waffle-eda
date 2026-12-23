@@ -230,7 +230,7 @@ globalThis.WaffleCommandsHeadless = (() => {
     const points = list => list.map(q => q.map(v => round(v, 6)));
     const ratios = globalThis.WaffleRules.resolver(doc, {project: p})("bendRadius", {net: "", span: [0, 127]}) || undefined;
     return {main: {name: main.name, flex: main.flex}, substacks: subs.map(s => ({id: s.id, name: s.name, flex: s.flex})),
-      regions: R.regions.map(r => ({id: r.id, name: r.name, substack: r.stack, flex: r.flex, copper: r.copper, thickness: round(r.thickness), area: round(r.area),
+      regions: R.regions.map(r => ({id: r.id, name: r.name, substack: r.stack, flex: r.flex, ...(r.fixed && {fixed: true}), copper: r.copper, thickness: round(r.thickness), area: round(r.area),
         ...(r.implicit ? {whole_board: true} : {points: points(r.points)})})),
       bends: R.bends.map((b, i) => ({id: b.id, name: b.name, line: points([b.a, b.b]), radius: b.radius,
         minimum_radius: b.flex ? round(RF.minBendRadius(b.thickness, b.copperCount, b.dynamic, ratios).radius) : null, angle: b.angle,
@@ -244,9 +244,7 @@ globalThis.WaffleCommandsHeadless = (() => {
     given = given.map(r => ({...r, ...(r.id != null && {id: r.id.trim() || fail("A region id is blank. Leave it out to have one made.")}), ...(r.name && {name: r.name.trim()})}));
     const old = new Map(RF.regions(doc).map(r => [r.id, r])), ids = new Set(given.map(r => r.id).filter(id => id != null));
     if (ids.size < given.filter(r => r.id != null).length) fail("regions repeats an id. Give each region its own.");
-    let n = 0;
-    const free = () => { do n++; while (ids.has("region-" + n)); return "region-" + n; };
-    RF.setRegions(doc, given.map(r => ({...old.get(r.id), id: r.id ?? free(), ...(r.name && {name: r.name}), ...(r.substack != null && {stack: flexRow(S.substacks(doc, defs), r.substack, "substack", "substack")}), points: r.points})), defs);
+    RF.setRegions(doc, given.map(r => ({...old.get(r.id), id: r.id ?? globalThis.Waffle.id(), ...(r.name && {name: r.name}), ...(r.substack != null && {stack: flexRow(S.substacks(doc, defs), r.substack, "substack", "substack")}), points: r.points})), defs);
     const R = RF.regionsResolved(doc, defs), {area, box} = RF.geometry, C = R.coverage, sum = given.reduce((s, r) => s + Math.abs(area(r.points)), 0);
     const kept = given.length === R.regions.length && given.every((r, i) => Math.abs(area(r.points)) > 1e-6 && Math.abs(Math.abs(area(r.points)) - R.regions[i].area) < 1e-3 && box(r.points).every((v, k) => Math.abs(v - R.regions[i].box[k]) < 1e-4));
     if (C.ok && kept) return;
@@ -261,10 +259,11 @@ globalThis.WaffleCommandsHeadless = (() => {
   const FLEX_CHANGES = {
     split_region: [["line", "id"], (x, c) => { const {split, created} = ok(x.RF.splitRegion(x.doc, c.line, {defs: x.defs, region: c.id != null && flexRow(x.RF.regions(x.doc), c.id, "board region")})); return {split, created}; }],
     set_regions: [["regions"], (x, c) => { setFlexRegions(x, c.regions); }],
-    edit_region: [["id", "at", "name", "substack"], (x, c) => {
+    edit_region: [["id", "at", "name", "substack", "fixed"], (x, c) => {
       const id = c.id != null ? flexRow(x.RF.regions(x.doc), c.id, "board region") : x.RF.regionAt(x.doc, c.at, x.defs)?.id ?? fail("at [" + c.at.join(", ") + "] is outside every board region.");
       const stack = c.substack != null && flexRow(x.S.substacks(x.doc, x.defs), c.substack, "substack", "substack");
       x.RF.setRegions(x.doc, x.RF.regions(x.doc).map(r => r.id === id ? {...r, name: c.name?.trim() || r.name, stack: stack || r.stack} : r), x.defs);
+      if (c.fixed != null) x.RF.fixRegion(x.doc, id, c.fixed, x.defs);
       return {id};
     }],
     merge_regions: [["ids"], (x, c) => ({id: ok(x.RF.mergeRegions(x.doc, c.ids.map(id => flexRow(x.RF.regions(x.doc), id, "board region", "ids")), x.defs)).region})],

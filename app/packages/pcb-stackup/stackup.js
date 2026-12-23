@@ -365,12 +365,12 @@ globalThis.WaffleStackup = (() => {
     }
     const ids = new Set(["main", ...(out.substacks || []).map(s => s.id)]);
     if (Array.isArray(raw.regions) && raw.regions.length) {
-      const seen = new Set();
+      const seen = new Set(), fixed = raw.regions.find(r => r?.fixed);
       out.regions = raw.regions.filter(r => obj(r) && Array.isArray(r.points) && r.points.length >= 3 && r.points.every(pt)).map((r, i) => {
         let id = str(r.id, 64) || "region-" + (i + 1);
         while (seen.has(id)) id += "-2";
         seen.add(id);
-        return {id, name:str(r.name) || id, stack:ids.has(r.stack) ? r.stack : "main", points:r.points.map(q => [+q[0], +q[1]])};
+        return {id, name:str(r.name) || id, stack:ids.has(r.stack) ? r.stack : "main", ...(r === fixed ? {fixed:true} : null), points:r.points.map(q => [+q[0], +q[1]])};
       });
       if (!out.regions.length) delete out.regions;
     }
