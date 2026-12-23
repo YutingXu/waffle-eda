@@ -117,7 +117,7 @@ globalThis.WaffleAutoplaceUI = (() => {
       } catch (e) { d.update({status: e.message}); }
       return false;
     };
-    d = WaffleShell.dialog({title: "Auto place · " + doc.name, size: "large", height: 640, labelWidth: 120, className: "autoplace-dialog", body: [body], initialFocus: scope, scope: "project",
+    d = WaffleShell.dialog({title: "Auto place · " + doc.name, size: "large", height: 640, labelWidth: 120, className: "autoplace-dialog", body: [body], initialFocus: scope,
       toolbar: [K.toolbarField("Place", scope), K.toolbarField("Strategy", strategy), K.toolbarField("Seed", seed), rotation],
       actions: [{label: "Compute", run: compute}, {label: "Cancel", role: "dismiss"}, apply], onClose: () => preview.clear()});
     compute();
@@ -156,7 +156,7 @@ globalThis.WaffleAutoplaceUI = (() => {
       catch (e) { d.update({status: e.message}); return false; }
       h.info?.("Power planes · " + (made?.polygons.length || 0) + " pour" + ((made?.polygons.length || 0) === 1 ? "" : "s") + " created");
     };
-    d = WaffleShell.dialog({title: "Plan power planes · " + doc.name, size: "large", labelWidth: 120, className: "autoplace-dialog", body: [body], status: planned.summary, scope: "project",
+    d = WaffleShell.dialog({title: "Plan power planes · " + doc.name, size: "large", labelWidth: 120, className: "autoplace-dialog", body: [body], status: planned.summary,
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Create pours", role: "primary", default: false, run: create}], onClose: () => preview.clear()});
     return d;
   }

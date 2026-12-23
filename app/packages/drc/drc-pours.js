@@ -201,6 +201,21 @@ globalThis.WaffleDRCPours = (() => {
   }
 
   // ---------------------------------------------------------------- the check
+  // The stored regions with copper to check. Copper of no net counts: it keeps the rule from every net's
+  // copper, but is not measured against other copper of no net (rules.js extract).
+  const poured = r => !!r?.count, named = net => net || "(no net)";
+  // A polygon's own clearance below the rule: its fill keeps less than the rule asks everywhere it is tight.
+  function settings(K, C, polygons, emit) {
+    for (const p of polygons) {
+      // An internal plane's clearance is the source's Plane Clearance, not a Clearance rule value (pair()).
+      if (!(Number.isFinite(p.clearance) && p.clearance > 0) || p.cutout || p.keepout || p.powerPlane) continue;
+      const idx = K.copperIndex(p.layer); if (idx == null) continue;
+      const r = C.clearanceRule(K.copperSubject(p, null, "polygon"), {net: "\u0000other", span: [idx, idx], kind: "track", ck: "track", layer: p.layer}); if (!r) continue;
+      const need = K.clearanceGap(r, "poly", "track");
+      if (p.clearance + K.EPS < need) emit({type: TYPE, typeTitle: TITLE, ruleId: r.id, ruleName: r.name, id: p.id, what: "Polygon clearance",
+        title: "Polygon " + (p.name || named(p.net)) + " (" + p.layer + ") clearance " + p.clearance + " mm is below the rule", actual: p.clearance, required: need, limit: "min", at: p.points?.[0] || null});
+    }
+  }
   // One feature against one poured region: null when the pair is not checked, false when it keeps
   // the rule, else the violation (steps() and the online session share it).
   // One region against one copper object: null when no rule applies (or it is out of reach), false when
@@ -208,9 +223,10 @@ globalThis.WaffleDRCPours = (() => {
   // kept apart from the object's land (pairKey). polygons: the board's polygons by id.
   function pair(K, C, ties, planeIds, reach, region, idx, pour, rings, grid, f, polygons) {
     const b = region.bounds, hole = f.ck === "hole";
-    if (f.net === region.net && !(hole && f.plated === false) || idx < f.span[0] || idx > f.span[1] || ties && ties.skip(pour, f)) return null;
+    const net = region.net || "";
+    if (f.net === net && !(hole && f.plated === false) || idx < f.span[0] || idx > f.span[1] || ties && ties.skip(pour, f)) return null;
     // (a hole of another net with a land on this layer: the land's finding covers it)
-    if (hole && f.net !== region.net && LANDS.get(f).some(s => s[0] <= idx && idx <= s[1])) return null;
+    if (hole && f.net !== net && LANDS.get(f).some(s => s[0] <= idx && idx <= s[1])) return null;
     if (f.box[0] > b[2] + reach || f.box[2] < b[0] - reach || f.box[1] > b[3] + reach || f.box[3] < b[1] - reach) return null;
     const r = C.clearanceRule(pour, f); if (!r) return null;
     // A drilled object passing through an internal plane has no land there: the plane keeps its own
@@ -219,7 +235,7 @@ globalThis.WaffleDRCPours = (() => {
     const plane = planeIds.has(region.polygon) && f.planeHole ? polygons.get(region.polygon) : null;
     const need = plane && Number.isFinite(plane.clearance) && plane.clearance >= 0 ? plane.clearance : K.clearanceGap(r, "poly", f.ck);
     const report = (g, need, what, hole) => g.d + K.EPS >= need ? false : {type: TYPE, typeTitle: TITLE, ruleId: r.id, ruleName: r.name, id: region.polygon ?? null, otherId: f.id,
-      title: "Poured copper " + (pour.polygon || region.net) + " (" + region.layer + ") ↔ " + f.label + (hole ? " hole" : ""), what, actual: g.d, required: need, limit: "min", at: g.at, otherAt: f.at || g.at, net: region.net};
+      title: "Poured copper " + (pour.polygon || named(net)) + " (" + region.layer + ") ↔ " + f.label + (hole ? " hole" : ""), what, actual: g.d, required: need, limit: "min", at: g.at, otherAt: f.at || g.at, net: region.net};
     const v = report(gapTo(plane ? f.planeHole : f, rings, grid, need), need, plane ? "Plane clearance" : hole ? "Hole clearance" : "Pour clearance", hole);
     if (v || hole) return v;
     // The barrel of a drilled object keeps the rule's hole cell (Poly-Hole) from the pour as well,
@@ -232,7 +248,7 @@ globalThis.WaffleDRCPours = (() => {
   function* steps(doc, defs, rules, o = {}) {
     const t0 = Date.now(), K = R()?.kit, out = [], cap = o.limit ?? 2000;
     if (!K || !P()?.contours || doc?.kind !== "pcb") return {violations: out, checked: 0, ms: 0};
-    const regions = (o.regions || doc.pcbDrawing?.pours || []).filter(r => r && r.net && r.count && (!o.polygons || o.polygons.has(r.polygon)));
+    const regions = (o.regions || doc.pcbDrawing?.pours || []).filter(r => poured(r) && (!o.polygons || o.polygons.has(r.polygon)));
     const polygons = new Map();
     for (const item of doc.items) if (item.kind === "polygon" && (regions.length || item.clearance > 0)) polygons.set(item.id, item);
     if (!regions.length && !polygons.size) return {violations: out, checked: 0, ms: 0};
@@ -245,18 +261,7 @@ globalThis.WaffleDRCPours = (() => {
     // Standalone verification retains its own result window.
     const onViolation = o.onViolation, emit = onViolation || (v => out.push(v));
     const pourOf = region => K.copperSubject(polygons.get(region.polygon) || {...region, kind: "polygon"}, null, "polygon");
-    // A polygon's own clearance below the rule: its fill keeps less than the rule asks everywhere it is tight.
-    for (const p of polygons.values()) {
-      // An internal plane's clearance is the source's Plane Clearance, not a Clearance rule value (below).
-      if (!(Number.isFinite(p.clearance) && p.clearance > 0) || !p.net || p.cutout || p.keepout || p.powerPlane || (o.polygons && !o.polygons.has(p.id))) continue;
-      const idx = K.copperIndex(p.layer); if (idx == null) continue;
-      const self = K.copperSubject(p, null, "polygon");
-      const other = {net: "\u0000other", span: [idx, idx], kind: "track", ck: "track", layer: p.layer};
-      const r = C.clearanceRule(self, other); if (!r) continue;
-      const need = K.clearanceGap(r, "poly", "track");
-      if (p.clearance + K.EPS < need) emit({type: TYPE, typeTitle: TITLE, ruleId: r.id, ruleName: r.name, id: p.id, what: "Polygon clearance",
-        title: "Polygon " + (p.name || p.net) + " (" + p.layer + ") clearance " + p.clearance + " mm is below the rule", actual: p.clearance, required: need, limit: "min", at: p.points?.[0] || null});
-    }
+    settings(K, C, o.polygons ? [...polygons.values()].filter(p => o.polygons.has(p.id)) : polygons.values(), emit);
     if (!regions.length) return {violations: out, checked: 0, ms: Date.now() - t0};
     const planeIds = new Set();
     let planeReach = 0;
@@ -390,7 +395,7 @@ globalThis.WaffleDRCPours = (() => {
       const held = !!S?.outside && !!st?.read && st.doc === doc && st.defs === defs;
       const source = doc.pcbDrawing?.pours || [];
       const keepPours = held && !S.outside.pours && st.read.source === source && st.read.n === source.length;
-      const all = keepPours ? st.pours : source.slice(), regions = keepPours ? st.read.regions : all.filter(r => r && r.net && r.count);
+      const all = keepPours ? st.pours : source.slice(), regions = keepPours ? st.read.regions : all.filter(poured);
       const keepPolygons = held && !kinds.has("polygon");
       const board = keepPolygons ? st.read.polygons : [];
       if (!keepPolygons) for (const item of doc.items) if (item.kind === "polygon") board.push(item);
@@ -403,17 +408,7 @@ globalThis.WaffleDRCPours = (() => {
       const CR = C.byType.clearance || [];
       if (!CR.length) { st = null; return done(0, "full"); }
       const pourOf = region => K.copperSubject(polygons.get(region.polygon) || {...region, kind: "polygon"}, null, "polygon");
-      // A polygon's own clearance below the rule (as steps()).
-      for (const p of polygons.values()) {
-        if (!(Number.isFinite(p.clearance) && p.clearance > 0) || !p.net || p.cutout || p.keepout || p.powerPlane) continue;
-        const idx = K.copperIndex(p.layer); if (idx == null) continue;
-        const self = K.copperSubject(p, null, "polygon");
-        const other = {net: "\u0000other", span: [idx, idx], kind: "track", ck: "track", layer: p.layer};
-        const r = C.clearanceRule(self, other); if (!r) continue;
-        const need = K.clearanceGap(r, "poly", "track");
-        if (p.clearance + K.EPS < need) out.push({type: TYPE, typeTitle: TITLE, ruleId: r.id, ruleName: r.name, id: p.id, what: "Polygon clearance",
-          title: "Polygon " + (p.name || p.net) + " (" + p.layer + ") clearance " + p.clearance + " mm is below the rule", actual: p.clearance, required: need, limit: "min", at: p.points?.[0] || null});
-      }
+      settings(K, C, polygons.values(), v => out.push(v));
       if (!regions.length) { st = null; return done(0, "full"); }
       // An internal plane's own clearance is part of the search distance (as steps()).
       const planeIds = new Set();
@@ -476,7 +471,7 @@ globalThis.WaffleDRCPours = (() => {
           localGrid(copper, gcell, near.map(({box}) => [box[0] - reach, box[1] - reach, box[2] + reach, box[3] + reach]));
         if (full) { yield {region: r, part: true}; grid.prepare(); yield {region: r, part: true}; }
         // (pair() measures no copper of the region's own net or of another layer: it is not sorted either)
-        const order = near.filter(rec => rec.net !== r.net && idx >= rec.span[0] && idx <= rec.span[1]).map(rec => { const c = cellsOf(rec.box, cell); return {rec, cx: Math.max(c[0], rx0), cy: Math.max(c[1], ry0)}; }).sort(scanOrder);
+        const order = near.filter(rec => rec.net !== (r.net || "") && idx >= rec.span[0] && idx <= rec.span[1]).map(rec => { const c = cellsOf(rec.box, cell); return {rec, cx: Math.max(c[0], rx0), cy: Math.max(c[1], ry0)}; }).sort(scanOrder);
         let work = 0;
         for (const e of order) {
           const v = pair(K, C, ties, planeIds, reach, r, idx, pour, rings, grid, e.rec.f, polygons);

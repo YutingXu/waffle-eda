@@ -5,7 +5,9 @@
 //  - Release, then Start from that revision, gives back the design exactly: every document, library, rule and setting
 //    (rule IDs included), so a save after it leaves the folder's files byte-identical to a plain save;
 //  - a design compares identical with its own revision, including forward-bytes (foreign numbers a full write refuses)
-//    and future (a 2.2 project opened read-write).
+//    and future (a 2.2 project opened read-write);
+//  - a save writes every file a revision names, also when the design no longer uses it: an image or a 3D model that was
+//    never saved.
 // Run: node tests/project/revision-fidelity.cjs
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -26,6 +28,10 @@ function loadHistory(p, files, read) {
   p.revisionStore = {};
   for (const ref of read.revisionPacks) Object.assign(p.revisionStore, M.revisionPackChunks(files.get(M.assetPath(ref)), ref));
 }
+
+// A definition whose 3D model is in memory only.
+const modelled = id => ({id, name: "Modelled", footprint: {name: "Modelled", shapes: [], pads: [{kind: "pad", number: "1", shape: "round", x: 0, y: 0, w: 1, h: 1, layer: "Top"}],
+  model3d: {file: "body.step", stepText: "ISO-10303-21;\nEND-ISO-10303-21;\n"}}});
 
 async function recoveredProject() {
   const storage = new Map();
@@ -124,15 +130,21 @@ require("../support/async-suite.cjs")(async () => {
     const p = await recoveredProject();
     assert.equal(p.id, undefined);
     if (!release) RV.start(p);
+    p.documents[0].items.push({id: "image", kind: "image", x: 0, y: 0, w: 5, h: 5, name: "logo.png", src: "data:image/png;base64,bG9nbw=="});
+    p.library.push(modelled("modelled"));
     const before = clone(p);
     const save = options => release ? RV.freeze(p, options) : RV.newFrom(p, undefined, options);
     assert.throws(() => save({files}), mismatch);
     assert.throws(() => save({files:{...files, manifestPath:"Absent.waffle"}}), /missing its project manifest/);
     assert.deepEqual(p, before);
     save();
+    if (!release) { p.documents[0].items.pop(); p.library.pop(); }
     const entry = p.revisions[0], conv = M.fromEditor(p);
     const disk = new Map(conv.files.map(({path, file}) => [path, F.serialize(file)]));
-    for (const asset of conv.assets) disk.set(asset.path, asset.bytes);
+    for (const asset of [...conv.assets, ...conv.models]) disk.set(asset.path, asset.bytes);
+    const named = M.revisionAssetPaths([entry]);
+    assert.deepEqual(named.map(f => f.split("/")[0]).sort(), ["assets", "models"]);
+    assert.deepEqual(named.filter(f => !disk.has(f)), [], "the first save writes every file its revision names");
     const reopened = M.projectOfFiles(disk, conv.manifestPath);
     loadHistory(reopened, disk, M.manifest(conv.manifest));
     Waffle.validate(reopened);
@@ -257,8 +269,8 @@ require("../support/async-suite.cjs")(async () => {
     edited.parameters.Fab = "Vendor B";
     RV.freeze(edited);
     const {proposal} = P.build(project, edited), original = clone(project);
-    const select = proposal.ops.flatMap((op, i) => P.revisionEdit(op) ? [i] : []);
-    assert.throws(() => P.applyChecked(project, proposal, {select, validate:Waffle.validate}), /does not match its frozen copy/);
+    const release = {...proposal, ops: proposal.ops.filter(P.revisionEdit)};
+    assert.throws(() => P.applyChecked(project, release, {validate:Waffle.validate}), /does not match its frozen copy/);
     assert.deepEqual(project, original);
     assert.ok(RV.keepDraft(project, M.revisionFiles(project), {also:[M.revisionFiles(RV.frozenDesign(edited))]}));
   }
@@ -272,7 +284,8 @@ require("../support/async-suite.cjs")(async () => {
     for (const ref of read.members) if (files.has(ref.path) && (F.documentSuffix[ref.kind] || ref.kind === "library" || ref.kind === "block"))
       members.set(ref.path, M.parse(files.get(ref.path), {kind: ref.kind, id: ref.id}));
     const opaque = new Map(read.members.filter(ref => ref.kind === "opaque" && files.has(ref.path)).map(ref => [ref.path, files.get(ref.path)]));
-    const saved = {root, manifest: read, version: "fidelity", files: members, opaque};
+    const saved = {root, manifest: read, version: "fidelity", files: members, opaque,
+      packIndex: read.revisionPacks.map(ref => ({ref, hashes: Object.keys(M.revisionPackChunks(files.get(M.assetPath(ref)), ref))}))};
     let before = M.projectOfFiles(files, manifest);
     if (read.releases.length) before.releaseDescriptors = M.releaseDescriptors(read.releases);
     before = clone(before); // (as a session holds it: plain JSON)
@@ -289,7 +302,7 @@ require("../support/async-suite.cjs")(async () => {
     for (const ref of read.members) if (ref.kind !== "import-index" && files.has(ref.path)) assert.ok(held.has(ref.path), directory + ": the snapshot holds " + ref.path);
     if (opaque.size) opaqueSeen.push(directory + " (" + [...opaque.keys()].join(", ") + ")");
     const toApprove = clone(p), draftId = RV.working(p).id;
-    const entry = RV.freeze(p, {date: "2026-12-20", time: 1, files: planned});
+    const entry = RV.freeze(p, {date: "2026-12-20", time: 1, files: planned, checks: [{id: "drc", status: "pass"}]});
     if (draftId) assert.equal(entry.id, draftId, directory + ": release keeps the draft ID");
     // Release approval sees the same editor projection even for members a first save cannot rewrite.
     const release = P.build(toApprove, p).proposal;
@@ -329,6 +342,18 @@ require("../support/async-suite.cjs")(async () => {
     RV.switchTo(q, parked.letter, {files: designFiles(q)});
     assert.equal(RV.working(q).id, parkedId, directory + ": reopening keeps the draft ID");
     assertRestored(q, "Reopening a parked draft");
+
+    // (A newer project refuses the new definition.)
+    if (!root.newer) {
+      const r = clone(before), definition = modelled(Waffle.id());
+      if (!RV.working(r) || WaffleRevisionRecord.locked(r)) RV.newFrom(r, null, {letter: RV.nextLetter(r)});
+      r.library.push(definition);
+      RV.newFrom(r, null, {files: designFiles(r)});
+      r.library.pop();
+      const writes = new Set(Save.plan(saved, before, r, manifest, P.diff(before, r)).map(e => e.path)), names = M.revisionAssetPaths(r.revisions);
+      assert.ok(names.some(f => f.startsWith("models/") && !files.has(f)), directory + ": the parked draft names the model");
+      assert.deepEqual(names.filter(f => !files.has(f) && !writes.has(f)), [], directory + ": the save writes every file its revisions name");
+    }
 
     if (directory === "drafts") {
       // Relabel the parked draft in its native setting. Its packed manifest still has the old label.

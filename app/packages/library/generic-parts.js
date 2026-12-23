@@ -1003,7 +1003,7 @@ globalThis.WaffleGenericParts = (() => {
       return out;
     }
     if (op === "place") {
-      const doc = a.document_id != null ? p.documents.find(d => d.id === a.document_id || d.name === a.document_id) : p.documents.find(d => d.kind === "schematic");
+      const doc = a.document_id != null ? Waffle.findDocument(p, a.document_id, "schematic") : p.documents.find(d => d.kind === "schematic");
       if (!doc) fail("The project has no schematic" + (a.document_id != null ? " " + clip(a.document_id, 64) : "") + ".");
       if (a.designator && p.documents.some(d => d.items.some(i => i.kind === "part" && i.ref === a.designator))) fail("Designator " + clip(a.designator, 64) + " is already used.");
       const spec = {...(a.parameters_of_family || {}), ...a};

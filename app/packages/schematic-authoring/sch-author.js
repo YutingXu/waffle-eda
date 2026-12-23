@@ -23,7 +23,7 @@ globalThis.WaffleSchAuthor = (() => {
   function documentOf(p, ref, kind) {
     const docs = p.documents.filter(d => d.kind === kind), pcb = kind === "pcb";
     if (ref == null || ref === "") return docs[0] || fail("The project has no " + (pcb ? "board layout." : "schematic sheet."));
-    return docs.find(d => d.id === ref) || docs.find(d => up(d.name) === up(ref)) ||
+    return A.findDocument(p, ref, kind) ||
       fail("No " + (pcb ? "board" : "schematic sheet") + " is called " + ref + ". " + (pcb ? "Boards" : "Sheets") + ": " + docs.map(d => d.name).join(", ") + ".");
   }
   function resolveDef(p, ref) {
@@ -340,7 +340,7 @@ globalThis.WaffleSchAuthor = (() => {
     let hit;
     if (a.designators?.length && a.document == null && !a.allDocuments)
       fail("Name the document whose components to delete (a designator is on the schematic and the board), or pass all_documents.");
-    const docs = a.document != null ? [p.documents.find(d => d.id === a.document || up(d.name) === up(a.document)) || fail("No document " + a.document + ".")] : p.documents;
+    const docs = a.document != null ? [A.findDocument(p, a.document) || fail("No document " + a.document + ".")] : p.documents;
     if (a.where != null) {
       if (!Q) fail("WaffleQuery is not available in this build (packages/query/query.js).");
       hit = Q.targets(p, docs[0], a.where, {expect: a.expectCount, named: a.document != null, picked: !!(a.ids || a.designators)});

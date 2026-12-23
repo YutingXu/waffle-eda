@@ -268,7 +268,7 @@ globalThis.WaffleVSKeys = (() => {
     }
     render();
     d.append(head, body, foot);
-    WaffleShell.adoptDialog(d, {title:h, body});
+    WaffleShell.adoptDialog(d, {title:h, body, scope:"app"});
     filter.addEventListener("input", () => {
       d.classList.add("is-filtered"); // columns shown again by the filter do not replay their entrance
       filterRows();

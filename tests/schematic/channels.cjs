@@ -714,24 +714,30 @@ const centreIn = (f, x, y) => x >= f.x && x <= f.x + f.w && y >= f.y && y <= f.y
 }
 
 // 9. Re-review of #373: what settling tells the undo journal, editor-made stubs, board-led designators
+function declaredBySettle(p, sch, defs) {
+  const keep = globalThis.WaffleUndoStore; let said;
+  globalThis.WaffleUndoStore = {wrote: hint => { said = hint; }};
+  try { C.settle(p, sch, defs); } finally { globalThis.WaffleUndoStore = keep; }
+  return said;
+}
 {
-  // A. settle() names the sheet's channel groups (its `fields`) exactly when it, or the edit, changed them.
+  // A. settle() declares the sheet's channel groups exactly when it, or the edit, changed them.
   const {p, sch, defs} = makeChannelFixture();
   const {group} = C.applyPlan(p, sch, C.buildPlan(p, sch, defs, sch.items.map(i => i.id), {count: 3}));
   const ref = r => parts(sch).find(i => i.ref === r);
   C.prepareSettle(sch);
   ref("R1_CH1").value = "47k";
-  const synced = C.settle(p, sch, defs);
-  assert.ok(synced.includes(ref("R1_CH2")) && !synced.fields, "a Master value that only syncs leaves the groups alone");
+  const said = declaredBySettle(p, sch, defs);
+  assert.ok(said.items.includes(ref("R1_CH2")) && !said.fields, "a Master value that only syncs leaves the groups alone");
   C.prepareSettle(sch);
   ref("R1_CH2").value = "1M";
-  assert.deepEqual(C.settle(p, sch, defs).fields, ["channelGroups"], "a new override changes the groups");
+  assert.deepEqual(declaredBySettle(p, sch, defs).fields, ["channelGroups"], "a new override changes the groups");
   C.prepareSettle(sch);
   sch.items = sch.items.filter(i => i !== ref("R2_CH1"));
-  assert.deepEqual(C.settle(p, sch, defs).fields, ["channelGroups"], "a Master delete changes every channel's members");
+  assert.deepEqual(declaredBySettle(p, sch, defs).fields, ["channelGroups"], "a Master delete changes every channel's members");
   C.prepareSettle(sch);
   sch.items.push({id: A.id(), kind: "label", x: -500, y: -500, text: "note"});
-  assert.equal(C.settle(p, sch, defs).fields, undefined, "an unrelated edit does not");
+  assert.equal(declaredBySettle(p, sch, defs).fields, undefined, "an unrelated edit does not");
   assert.equal(group.channels[1].role, "linked");
 }
 
@@ -753,7 +759,6 @@ const centreIn = (f, x, y) => x >= f.x && x <= f.x + f.w && y >= f.y && y <= f.y
   assert.equal(res.message, undefined);
   assert.deepEqual(C.itemOverrides(sch, c1.id), ["pos"], "the move is the channel's override");
   assert.ok(!C.findOwner(sch, stub.id) && sch.items.includes(stub), "the stub stays on the sheet as the channel's own wire");
-  assert.deepEqual(res.fields, ["channelGroups"]);
   const drawn = stubCase(false);
   assert.equal(drawn.ch3.role, "unlinked", "a wire drawn in a linked channel unlinks it");
   assert.match(drawn.res.message, /CH3 unlinked/);

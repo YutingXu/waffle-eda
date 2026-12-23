@@ -192,7 +192,7 @@ require("../support/async-suite.cjs")(async () => {
   await select(first);
   const locked = L.manager();
   assert.ok(locked);
-  assert.equal(L.guard("sheet"),true,"the genuine current document is protected by Alice's lock");
+  assert.match(L.guard("sheet"),/^Alice is editing /,"the genuine current document is protected by Alice's lock");
   await assert.rejects(L.beforeSave(first,new Set(["sheet"])), /Alice holds the editing lock/);
   await L.beforeSave(first,new Set(["cold"]));
   await L.synchronize("sheet",locked);
@@ -206,7 +206,7 @@ require("../support/async-suite.cjs")(async () => {
   slow = null; finish();
   await Promise.all([oldReply,reopen]);
   assert.notEqual(L.manager(),locked);
-  assert.equal(L.guard("sheet"),false,"a late response from the former grant cannot lock this project");
+  assert.equal(L.guard("sheet"),"","a late response from the former grant cannot lock this project");
   assert.equal(await L.take("sheet",{},locked),null,"a stale dialog cannot reuse its manager on another folder");
   await select(null);
   await L.disable();

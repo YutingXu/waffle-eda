@@ -221,8 +221,8 @@ async function savedNamesAndValues() {
   const fresh = (name, kind = "schematic") => ({id:"fresh", kind, name, put:[], remove:[],
     owner:{...Waffle.sheet(kind, name), id:"fresh", items:[]}});
   // The rename check in the editor folds case with toUpperCase().toLowerCase(), which keeps "MA\u1e9eE" apart from "Ma\u00dfe".
-  const refused = [[fresh("STRASSE"), /Duplicate manifest member path STRASSE\.wsch/],
-    [fresh("MA\u1e9eE", "pcb"), /Duplicate manifest member path MA\u1e9eE\.wpcb/],
+  const refused = [[fresh("STRASSE"), /The name STRASSE is taken by another document/],
+    [fresh("MA\u1e9eE", "pcb"), /The name MA\u1e9eE is taken by another document/],
     [fresh("COM\u00b9"), /Choose a valid Waffle document name/], [fresh("Line\u0085break"), /Choose a valid Waffle document name/],
     [{id:sheet.id, kind:"schematic", name:"CONIN$", put:[], remove:[]}, /Choose a valid Waffle document name/]];
   for (const [change, message] of refused)

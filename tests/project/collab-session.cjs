@@ -399,9 +399,8 @@ require("../support/async-suite.cjs")(async () => {
   say("hello", {name: "Editor", has: true, vv: {}, personalUndo: 2, joinRound: 1}, HOST);
   const [sheet, board] = project.documents, sheetItems = sheet.items, joint = sheet.items[0], via = item("v1");
   say("cursor", {doc: sheet.id, act: "moving a junction", lock: [joint.id]}, HOST);
-  assert.equal(Live.guardObjects([via.id]), false); assert.equal(Live.guardObjects([]), false);
-  assert.equal(Live.guardObjects([via.id, joint.id]), true); assert.equal(Live.guardObjects(null), true);
-  assert.match(notes.at(-1), /Editor.*moving a junction/);
+  assert.equal(Live.guardObjects([via.id]), ""); assert.equal(Live.guardObjects([]), "");
+  for (const ids of [[via.id, joint.id], null]) { const why = Live.guardObjects(ids); assert.match(why, /Editor.*moving a junction/); assert.equal(notes.at(-1), why); }
   // Numeric fields ask the same question silently: a field is read-only while a peer holds its object.
   const noteCount = notes.length;
   assert.equal(globalThis.WaffleCollabLive.objectsBlocked([joint.id]), true);

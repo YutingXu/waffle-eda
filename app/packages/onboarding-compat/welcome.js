@@ -760,7 +760,7 @@ globalThis.WaffleWelcome = (() => {
       return false;
     }};
     const back = {label: "Back", role: "back", run() { const all = ids(); expand(all[all.indexOf(ui.open) - 1], true); return false; }};
-    const p = progress(), dialog = G.WaffleShell.dialog({title: "Customise Waffle", frame: "banded", size: "large", height: 640, labelWidth: 120,
+    const p = progress(), dialog = G.WaffleShell.dialog({scope: "app", title: "Customise Waffle", frame: "banded", size: "large", height: 640, labelWidth: 120,
       meta: p.done + " of " + p.total + " done", headActions: [Kit.button("Import settings…", {size: "sm", run: () => host?.act("import-settings")})],
       body: [split], status: lead, actions: [skipAction, {label: "Close", role: "dismiss"}, back, next], onClose: () => unmount(split)});
     setupDialog = dialog;

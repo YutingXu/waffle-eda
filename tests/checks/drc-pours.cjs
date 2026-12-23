@@ -253,7 +253,7 @@ function observePourWork(d, rules, options = {}) {
 test("zero clearance skips spatial work while counting only readable scoped copper regions", () => {
   const d = pour(board(.1), 0), r = d.pcbDrawing.pours[0];
   const other = {...r,polygon:"other"}, invalid = {...r,data:"!"}, nonCopper = {...r,layer:"Silk"};
-  const options = {regions:[r,other,invalid,nonCopper,{...r,net:""}],polygons:new Set([r.polygon])};
+  const options = {regions:[r,other,invalid,nonCopper,{...r,count:0}],polygons:new Set([r.polygon])};
   const q = observePourWork(d, rules(0), options);
   assert.deepEqual(q.checked,[r]);
   assert.equal(q.result.checked,1);
@@ -492,6 +492,39 @@ test("a pour keeps the rule from copper of no net: the pour engine clears it, th
   const poured = board();
   poured.items.push(free);
   assert.deepEqual(P.verify(pour(poured, .2), new Map(), rules(.2)).violations, []);
+});
+
+test("a pour of no net keeps the rule from copper of a net, checked in full and online", () => {
+  const floating = (own, items = []) => {
+    const d = board(own), pourItem = d.items[0];
+    pourItem.net = "";
+    d.items.push(...items);
+    return d;
+  };
+  const found = list => list.map(v => [v.id, v.otherId ?? null, v.what]), book = rules(.2);
+  // Poured with a clearance of its own below the rule: the setting and the copper, as for a pour of a net.
+  const near = P.verify(pour(floating(.1), .2), new Map(), book).violations;
+  assert.deepEqual(found(near), [["pour", null, "Polygon clearance"], ["pour", "sig", "Pour clearance"]]);
+  assert.ok(near.every(v => v.title.includes("(no net)")), near.map(v => v.title).join("; "));
+  assert.deepEqual(P.verify(pour(floating(), .2), new Map(), book).violations, [], "a pour that keeps the rule is clean");
+  // Stored copper that tracks of two nets were then laid on; copper of no net on it is not measured (its conductor is unknown).
+  const track = (id, net, y) => ({id, kind: "track", net, layer: "Top", width: .25, points: [[4, y], [10, y]]});
+  const stale = pour(floating(), .2), late = [track("a", "A", 5), track("c", "C", 7), track("free", "", 15)];
+  const session = P.session(), run = (seq, items) => {
+    const it = session.steps(stale, new Map(), book, {key: "board", seq, changes: {ids: new Set(items.map(i => i.id)), items: new Map(items.map(i => [i.id, i]))}});
+    let step = it.next();
+    while (!step.done) step = it.next();
+    assert.deepEqual(step.value.violations, P.verify(stale, new Map(), book).violations, "online as in full");
+    return step.value;
+  };
+  run(0, []); run(1, []);
+  stale.items.push(...late);
+  const online = run(2, late);
+  assert.equal(online.mode, "incremental");
+  assert.deepEqual(found(online.violations), [["pour", "a", "Pour clearance"], ["pour", "c", "Pour clearance"]]);
+  // A region an importer stored without the field is copper of no net too.
+  delete stale.pcbDrawing.pours[0].net;
+  assert.deepEqual(found(P.verify(stale, new Map(), book).violations), found(online.violations));
 });
 
 test("keep-out findings count in full under a per-rule cap", () => {

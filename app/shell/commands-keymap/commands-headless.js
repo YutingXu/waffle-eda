@@ -22,7 +22,7 @@ globalThis.WaffleCommandsHeadless = (() => {
   const A = () => globalThis.Waffle;
   const fail = m => { throw Error(m); };
   const need = (name, file) => globalThis[name] || fail(name + " is not available in this build (" + file + ").");
-  const {read, allowsLockedRevision} = need("WaffleLegacyCommandContract", "shell/commands-keymap/legacy-command-contract.js");
+  const {read} = need("WaffleLegacyCommandContract", "shell/commands-keymap/legacy-command-contract.js");
   const round = (v, d = 4) => typeof v === "number" && Number.isFinite(v) ? Math.round(v * 10 ** d) / 10 ** d : v;
   const defsOf = p => new Map(p.library.map(d => [d.id, d]));
   const appearance = () => need("WaffleSchAppearance", "packages/schematic-authoring/sch-appearance.js");
@@ -940,9 +940,6 @@ globalThis.WaffleCommandsHeadless = (() => {
     const operation = kind(name, args);
     if (!operation) fail("Unknown command " + name + ".");
     if (!project || !Array.isArray(project.documents)) fail("Load the project first.");
-    // A released (or obsolete) working revision is read-only: only the revision operations and the active-variant switch edit it.
-    if (operation === "edit" && !allowsLockedRevision.includes(name) && WaffleRevisionRecord.locked(project))
-      fail(WaffleRevisionRecord.message(project));
     if (args?.expect_count != null && args.where == null) fail(UNUSED_COUNT);
     const outer = active, L = A().locks, held = operation === "edit" && !outer ? L.held(project) : [];
     active = {project, resolved: []};

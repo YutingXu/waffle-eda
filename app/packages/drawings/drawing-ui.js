@@ -559,7 +559,7 @@ globalThis.WaffleDrawingUI = (() => {
     const {rows, hint, get} = build(K), fields = K.el("div");
     fields.append(...rows.map(([caption, control]) => caption ? K.propRow(caption, control) : control));
     // A <form> on main: Enter in any field runs Add (form:true).
-    return globalThis.WaffleShell.dialog({title, size: "small", labelWidth: 120, form: true, body: [fields, K.el("p", null, hint)], scope: "project",
+    return globalThis.WaffleShell.dialog({title, size: "small", labelWidth: 120, form: true, body: [fields, K.el("p", null, hint)],
       actions: [{label: "Cancel", role: "dismiss"}, {label: okText, role: "primary", run: d => {
         // A required field left empty shows the browser's own prompt on it, as the form did.
         const empty = fields.querySelector(":invalid");
