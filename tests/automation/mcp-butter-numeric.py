@@ -15,6 +15,14 @@ from native_sample import ROOT, authored_files, ensure_native_host, read_design,
 from board_runner import jsc_cli_path, load_jsc  # native_sample.py put mcp/ on the path
 
 ENGINES = [*(["jsc-cli"] if jsc_cli_path() else []), *(["inprocess"] if load_jsc() else []), "node"]  # those this host has
+# Loaded into a Node engine, so that a numeric update takes several calls on any computer: each look at the clock finds a time
+# slice used up, and work that gave way goes on only after the next call. The engine asks for setImmediate once after each
+# answer that an update is still pending, and those are logged.
+SLICED = """let t = 0; performance.now = () => t += 6;
+const next = setImmediate, timer = setTimeout;
+globalThis.setTimeout = (fn, ms, ...args) => ms ? timer(fn, ms, ...args) : next(fn, ...args);
+globalThis.setImmediate = fn => { require("node:fs").appendFileSync(__filename + ".pending", "+"); return next(fn); };
+"""
 
 
 class NumericMCP(unittest.TestCase):
@@ -28,10 +36,13 @@ class NumericMCP(unittest.TestCase):
     def open_server(self, access, enable=True, *, manifest=None, extra_features=(), engine=None):
         features = (("numericFields",) if enable else ()) + tuple(extra_features)
         flags = [arg for feature in features for arg in ("--enable-butter", feature)]
+        settings = {"ATRIUM_MCP_ENGINE": engine, "ATRIUM_MCP_TIMEOUT_S": "20"} if engine else {}
+        if engine == "node":
+            settings["NODE_OPTIONS"] = "--require " + json.dumps(str(self.sliced))
         process = subprocess.Popen([sys.executable, str(ROOT / "mcp/server.py"), "--project",
                                     str(manifest or self.root / "Project.waffle"), access, *flags],
                                    text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   env={**os.environ, **({"ATRIUM_MCP_ENGINE": engine, "ATRIUM_MCP_TIMEOUT_S": "20"} if engine else {})})
+                                   env={**os.environ, **settings})
 
         def stop():
             process.stdin.close()
@@ -117,13 +128,17 @@ class NumericMCP(unittest.TestCase):
 
     def test_every_edit_updates_bound_native_fields_before_save(self):
         """On every engine, for an edit that changes a source at once and for one that finishes after its call (a macro).
-        What a field moves takes the locked dimension attached to it along, and a proposal leaves nothing for the next edit."""
+        What a field moves takes the locked dimension attached to it along, and a proposal leaves nothing for the next edit.
+        Only Node has timers, so only there can an update give way between two calls: a count does so after every 128 objects."""
+        self.sliced = self.root.parent / "sliced.cjs"
+        self.sliced.write_text(SLICED)
         design = read_design(self.root / "Project.waffle")
         via = {"kind": "via", "id": "v", "x": 1, "y": 1, "diameter": .8, "drill": .4, "net": "A"}
         design["documents"].append({"id": "board", "kind": "pcb", "name": "Board", "grid": .25, "outline": [], "notes": [], "items": [
             via, {"kind": "track", "id": "t", "layer": "Top", "width": .2, "points": [[1, 40], [9, 40]], "net": "B"},
             {"kind": "graphic", "id": "d", "layer": "Mechanical", "width": .1, "locked": True, "points": [[1, 1], [30, 30]],
-             "dimension": {"type": "aligned", "offset": 2, "refs": [{"id": "v", "at": [1, 1]}, None]}}]})
+             "dimension": {"type": "aligned", "offset": 2, "refs": [{"id": "v", "at": [1, 1]}, None]}},
+            *({"kind": "track", "id": f"t{n}", "layer": "Top", "width": .2, "points": [[n, 50], [n + .5, 50]], "net": "B"} for n in range(200))]})
         for engine in ENGINES:
             with self.subTest(engine=engine):
                 self.updates_bound_fields(engine, write_design(self.root.parent / engine / "Project.waffle", design))
@@ -156,7 +171,11 @@ class NumericMCP(unittest.TestCase):
         self.assertEqual(board(), [10, 3])
         generic = self.open_server("--allow-write", enable=False, manifest=manifest, extra_features=("macros",), engine=engine)
         self.tool(generic, "run_command", {"command": "new_revision", "args": {"letter": "A"}, "mode": "write"})  # its engine judges proposals
+        pending = Path(f"{self.sliced}.pending")
+        pending.unlink(missing_ok=True)
         self.tool(generic, "propose_component_edits", {"changes": [{"component_id": "r5", "field": "value", "value": "33 kΩ"}]})
+        if engine == "node":  # the first answer is always pending: the update only starts in that call
+            self.assertGreater(pending.stat().st_size, 1, "the count that follows the moved via gives way to another call")
         self.tool(generic, "delete_items", {"document_id": "timing", "ids": ["c3"], "mode": "write"})
         self.assertEqual(run(write, "inspect", grid)["value"], 1)
         self.assertEqual(board(), [10, 3])
