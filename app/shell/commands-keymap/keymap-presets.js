@@ -20,7 +20,7 @@ globalThis.WaffleKeymapPresets = (() => {
     ...G.placementPrefix,
     ["Ctrl+Shift+M","measure-primitives","pcb","Measure primitives"],["D S E","board-edit-vertices","pcb","Edit board shape"],
     ...G.schematicView,
-    ["X","mirror-x","schematic && (placing || dragging)"],["Y","mirror-y","schematic && (placing || dragging)"],["Mod+F","find-text","schematic"],["Mod+Alt+F","find-replace","",null,false,NEW],["Mod+H","find-replace"],["Mod+R","rubber-stamp"],["D R","rules",null,"Design rules"],
+    ["X","mirror-x","schematic && (placing || dragging)"],["Y","mirror-y","schematic && (placing || dragging)"],["Mod+F","find-text","schematic"],["Mod+H","find-replace"],["Mod+Alt+F","find-replace","",null,false,{...NEW,mac:true}],["Mod+R","rubber-stamp"],["D R","rules",null,"Design rules"],
     ...G.tunePourSwap,
     // Altium defaults (scripts/reachability.py lists the ones still missing): Tools » Design Rule Check,
     // Cross Probe, Annotate, Polygon Manager; Design » Layer Stack Manager, Update PCB, Classes.

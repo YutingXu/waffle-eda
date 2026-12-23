@@ -529,7 +529,7 @@ globalThis.WaffleKeymap = (() => {
   const documentFitBinding=["Mod+"+fitDocument.nativeKey,fitDocument.id];
 
   // Default bindings in hint order: [keys, command, when, hint label, any Shift, extra]. `was` in `extra` marks a row
-  // added or changed since 0.8.7: the key it had there, or "" for none.
+  // added or changed since 0.8.7: the key it had there, or "" for none. A row with `mac` comes first on macOS.
   // On Mac, keep Ctrl+W/M/H distinct from the system's Command+W/M/H.
   const NEW={was:""};
   const DEFAULTS=[
@@ -664,7 +664,7 @@ globalThis.WaffleKeymap = (() => {
     const m=new Map();
     list.forEach(([keys,id,when,label,anyShift,extra],order)=>{
       if(!m.has(id))m.set(id,[]);
-      m.get(id).push({key:keys,when:when||"",label:label||undefined,anyShift:!!anyShift,order,lead:!!extra?.lead,...(extra?.was!==undefined&&{was:extra.was})});
+      m.get(id).push({key:keys,when:when||"",label:label||undefined,anyShift:!!anyShift,order,lead:!!extra?.lead,...(extra?.was!==undefined&&{was:extra.was}),...(extra?.mac&&{mac:true})});
     });
     return m;
   }
@@ -696,7 +696,7 @@ globalThis.WaffleKeymap = (() => {
   let storage=null;try{storage=globalThis.localStorage||null;}catch{}
   // What the user changed, by command: {add, remove} rows, which hold in every set (with `clear`, none of a set's own
   // keys count), or the whole `list` as an older file has it, made in `set`. Until the command is edited here, all its
-  // keys in that set rank as the user's, as they did there.
+  // keys in that set rank as the user's, as they did there. `seen`: edited here, with the keys that sets gained since 0.8.7.
   let presetName="altium",user=new Map(),newer=false,compiled=null,bindingRevision=0;
   const listeners=new Set();
   function load(){
@@ -717,7 +717,7 @@ globalThis.WaffleKeymap = (() => {
     const bindings={},changes={};
     for(const [id,own] of user){
       const whole=own.list&&!own.add,change=changeOf(id),list=bindings[id]=listed(own.list&&(whole&&own.set===presetName||!known(id))?own.list:effective(id));
-      if(!whole||own.set!==presetName)changes[id]={list,...(change&&{add:change.add,remove:change.remove,clear:change.clear}),set:own.set};
+      if(!whole||own.set!==presetName)changes[id]={list,...(change&&{add:change.add,remove:change.remove,clear:change.clear}),set:own.set,seen:own.seen};
     }
     return {format:"atrium-keys",version:VERSION,preset:presetName,bindings,...(Object.keys(changes).length?{changes}:{})};
   }
@@ -741,7 +741,7 @@ globalThis.WaffleKeymap = (() => {
         }catch(e){problems.push(id+": "+e.message);return [];}
       });
       const list=read(rows),change=d.changes?.[id],ours=change&&JSON.stringify(change.list)===JSON.stringify(rows);
-      if(ours&&Array.isArray(change.add)&&Array.isArray(change.remove))next.set(id,{list,add:read(change.add),remove:read(change.remove),clear:change.clear===true||undefined,set:isSet(change.set)?change.set:undefined});
+      if(ours&&Array.isArray(change.add)&&Array.isArray(change.remove))next.set(id,{list,add:read(change.add),remove:read(change.remove),clear:change.clear===true||undefined,seen:change.seen===true||undefined,set:isSet(change.set)?change.set:undefined});
       // Only an explicit empty list clears the command's binding.
       else if(list.length||!rows.length)next.set(id,{list,set:ours&&isSet(change.set)?change.set:preset});
     }
@@ -759,7 +759,7 @@ globalThis.WaffleKeymap = (() => {
   }
 
   const keyText=key=>{try{return normalize(key);}catch{/* silent: probe: build() reports a default key that cannot be read */return key;}};
-  const sameKey=(a,b)=>(keyText(a.key)===keyText(b.key)||!!a.was&&a.was===keyText(b.key)||!!b.was&&b.was===keyText(a.key))&&(a.when||"")===(b.when||"");
+  const sameKey=(a,b)=>keyText(a.key)===keyText(b.key)&&(a.when||"")===(b.when||"");
   // A set's keys as 0.8.7 had them, for a whole list from there: a key added since is not one its user removed.
   const asBefore=list=>list.flatMap(x=>x.was===undefined?[x]:x.was?[{...x,key:x.was}]:[]);
   const has=(list,x)=>list.some(y=>sameKey(x,y)),without=(list,gone)=>list.filter(x=>!has(gone,x));
@@ -778,14 +778,21 @@ globalThis.WaffleKeymap = (() => {
     return !own.list.length?{add:[],remove:[],clear:true}:known(id,own.set)?difference(asBefore(base(id,own.set).list),own.list):null;
   }
   // A command's keys now: the set's own without those removed, and those added. `source` says where each comes from.
-  // A removed key that the set has only in other contexts is removed there too.
+  // A removed key that the set has only in other contexts is removed there too. Where only the present key of a changed
+  // row was removed, in another set, the row has its earlier key. A command that a map from before `seen` leaves without
+  // any of the keys a set had then is not given the set's new ones.
   function effective(id){
     const own=user.get(id),change=own&&changeOf(id),set=base(id),from=set.source,source=own?.set===presetName?"user":from;
     const list=source==="user"&&!own.add?asBefore(set.list):set.list;
     if(!change)return (own?.list||list).map(x=>({...x,source:own?"user":from}));
     const gone=x=>change.clear||change.remove.some(y=>sameKey(x,y)||keyText(x.key)===keyText(y.key)&&!has(list,y));
-    const out=list.filter(x=>!gone(x)||has(change.add,x)).map(x=>({...x,source}));
-    for(const x of without(change.add,list).sort((a,b)=>(a.at??99)-(b.at??99)))out.splice(x.at??out.length,0,{...x,source:"user"});
+    const left=x=>{
+      if(has(change.add,x))return [x];
+      const before=x.was?{...x,key:x.was}:x;return gone(before)?[]:gone(x)?[before]:[x];
+    };
+    let out=list.flatMap(left).map(x=>({...x,source}));
+    if(own&&!own.seen&&asBefore(list).length&&out.every(x=>x.was===""))out=[];
+    for(const x of without(change.add,out).sort((a,b)=>(a.at??99)-(b.at??99)))out.splice(x.at??out.length,0,{...x,source:"user"});
     return out;
   }
   // The keys a set gives a command, before the user's changes.
@@ -796,7 +803,7 @@ globalThis.WaffleKeymap = (() => {
     const m=P?.defaults;
     const list=(m&&(m.has(id)||commands.get(id)?.builtin)?m:defaults).get(id)||[];
     // RTS camera: W A S D sequences of commands registered later (rooms, multichannel) give way too.
-    return {source:"default",list:P?.rts?list.filter(x=>!/^[WASD]( |$)/.test(x.key)):list};
+    return {source:"default",list:P?.rts?list.filter(x=>!/^[WASD]( |$)/.test(x.key)):mac&&list.some(x=>x.mac)?[...list].sort((a,b)=>!!b.mac-!!a.mac):list};
   }
   // keymap-presets.js (lazy) defines Waffle Classic and KiCad-like; until it loads they act as the default.
   function definePreset(id,spec){
@@ -1057,8 +1064,12 @@ globalThis.WaffleKeymap = (() => {
       const own=known(id)&&changeOf(id);
       if(own){
         const {add,remove}=difference(now,next),set=base(id).list;
-        own.add=[...without(own.add,remove),...add];own.remove=[...own.remove,...without(remove.filter(x=>has(set,x)),own.remove)];
-        if(own.add.length||own.remove.length||own.clear)user.set(id,{list:next,add:own.add,remove:own.remove,clear:own.clear});else user.delete(id);
+        // Removing a row also removes the key it had in 0.8.7. A command that shows no key stays without the set's own when
+        // it is given one.
+        const rows=set.filter(x=>!now.length||has(remove,x)).flatMap(x=>x.was?[x,{...x,key:x.was}]:[x]),before=remove.filter(x=>has(asBefore(set),x));
+        own.add=[...without(own.add,remove),...add];
+        for(const x of [...rows,...before])if(!has(own.remove,x))own.remove=[...own.remove,{key:keyText(x.key),when:x.when||""}];
+        if(own.add.length||own.remove.length||own.clear)user.set(id,{list:next,add:own.add,remove:own.remove,clear:own.clear,seen:true});else user.delete(id);
       }else user.set(id,{list:next,set:presetName});
     }
     changed();

@@ -29,9 +29,12 @@ function edits(h, set, f, text) {
 // ---- 1. A key added or removed in one set holds in every set, also after an edit there; other keys keep their flags
 for (const from of SETS) {
   const plus = id => X + " |  | false | false | ";
-  // The removed key with its context, or in a set that has no such row, the key in any context.
+  // The removed key with its context, or in a set that has no such row, the key in any context. The arrows that Waffle
+  // Classic and KiCad-like had with Ctrl in 0.8.7 still nudge with Ctrl after Mod and the arrow is removed in another set.
+  const CTRL = ["classic", "kicad"], ctrl = (set, id) => CTRL.includes(set) && !CTRL.includes(from) && id.startsWith("nudge-");
   const left = (set, id) => {
     const [key, when] = own[from][id][0]?.split(" | ") || [], row = r => r.split(" | "), exact = r => row(r)[0] === key && row(r)[1] === when;
+    if (ctrl(set, id)) return own[set][id].map(r => exact(r) ? r.replace("Mod+", "Ctrl+") : r);
     return own[set][id].filter(own[set][id].some(exact) ? r => !exact(r) : r => row(r)[0] !== key);
   };
   edits(now, from, id => { if (own[from][id].length) N.removeBinding(id, 0); N.addBinding(id, X); });
@@ -81,6 +84,36 @@ for (const set of SETS) {
 now.read(JSON.stringify({format: "atrium-keys", version: 1, preset: "classic", bindings: {"nudge-left": [{key: X}]},
   changes: {"nudge-left": {list: [{key: X}], add: [{key: X}], remove: [{key: "Ctrl+Left", when: "canvas && selection"}]}}}));
 same(rows(N, "nudge-left"), [X]); N.setPreset("altium"); assert.ok(rows(N, "nudge-left").includes("Mod+Left [canvas && selection]"));
+// Mod+arrow, replaced in a set that had it in 0.8.7 or before `seen`, leaves the Ctrl+arrow of the other two sets. There it can be removed too.
+for (const set of SETS.filter(s => /^(altium|vscode|allegro|rts)$/.test(s))) for (const id of ["nudge-left", "nudge-up-10"]) {
+  const key = id === "nudge-left" ? "Left" : "Shift+Up", when = " [canvas && selection]";
+  const row = {key: "Mod+" + key, when: "canvas && selection"}, x = {key: X, when: row.when};
+  O.resetAll(); O.setPreset(set); O.replaceBinding(id, 0, X);
+  for (const text of [old.text(), JSON.stringify({format: "atrium-keys", version: 1, preset: set, bindings: {[id]: [x]}, changes: {[id]: {list: [x], add: [{...x, at: 0}], remove: [row]}}})])
+    for (const other of ["classic", "kicad"]) {
+      now.read(text); same(rows(N, id), [X + when]); N.setPreset(other); same(rows(N, id).sort(), [X + when, "Ctrl+" + key + when].sort(), id + " in " + other + ", replaced in " + set);
+      N.removeBinding(id, rows(N, id).indexOf("Ctrl+" + key + when)); now.read(now.text()); same(rows(N, id), [X + when]); N.setPreset(set); same(rows(N, id), [X + when]);
+    }
+}
+// Mod+arrow becomes Ctrl+arrow, and the other way round, in Waffle Classic and KiCad-like as in any set.
+for (const mac of [true, false]) for (const set of ["classic", "kicad"]) {
+  N.setPlatform(mac); N.resetAll(); N.setPreset(set); const when = " [canvas && selection]", shown = () => N.hintKey("nudge-left", "pcb");
+  for (const key of ["Ctrl+Left", "Mod+Left", "Ctrl+Left"]) {
+    N.replaceBinding("nudge-left", 0, key); for (let i = 0; i < 2; i++) { same(rows(N, "nudge-left"), [key + when], set + ", replaced by " + key); assert.equal(shown(), key); now.read(now.text()); }
+  }
+  N.removeBinding("nudge-left", 0); same(rows(N, "nudge-left"), []); now.read(now.text()); same(rows(N, "nudge-left"), []);
+}
+N.setPlatform(false);
+// A command left without a key by a map from before `seen` stays so, also after another set and a reload, and when it is
+// given one it gets only that. A key that is left here when the others are removed stays.
+for (const [set, id, ...keys] of [["classic", "find-replace", "Mod+H"], ["kicad", "find-replace", "Mod+H"], ["altium", "selmem-add-1", "Mod+Shift+1"], ["vscode", "selmem-add-8", "Mod+Shift+8"], ["classic", "zoom-in", "+"], ["kicad", "zoom-in", "+"]]) {
+  const text = JSON.stringify({format: "atrium-keys", version: 1, preset: set, bindings: {[id]: []}, changes: {[id]: {list: [], add: [], remove: keys.map(key => ({key, when: ""}))}}});
+  now.read(text); same(rows(N, id), [], id + ", cleared in " + set); assert.equal(now.text(), text);
+  N.setPreset("modern"); now.read(now.text()); N.setPreset(set); now.read(now.text()); same(rows(N, id), [], id + ", cleared in " + set + ", after another set");
+  N.addBinding(id, X); now.read(now.text()); same(rows(N, id), [X], id + ", cleared in " + set + ", then given a key");
+  N.resetAll(); N.setPreset(set); const kept = rows(N, id).filter(r => !keys.includes(r)); assert.ok(kept.length);
+  for (const key of keys) N.removeBinding(id, rows(N, id).indexOf(key)); same(rows(N, id), kept); now.read(now.text()); same(rows(N, id), kept, id + " keeps its other key in " + set);
+}
 
 // ---- 3. Back into 0.8.7: the same keys do the same things; what it then changes is what counts here
 const STATES = ["pcb", "schematic"].flatMap(kind => [{}, {tool: "move-object", interactive: true}, {tool: "place", interactive: true}, {dragging: true}, {tool: "route", interactive: true}]

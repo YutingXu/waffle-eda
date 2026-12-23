@@ -9,7 +9,8 @@ How to read the tables:
 - `Mod` is **Ctrl** on Windows and Linux and **⌘ Cmd** on macOS (Ctrl also works there). `Ctrl` written explicitly is Ctrl everywhere.
 - On macOS the **Altium-style** preset uses Command for commands such as duplicate (⌘D), find (⌘F), align left (⇧⌘L) and grid (⌘G). Use Control for wire or route (⌃W), measure (⌃M) and select net or find and replace (⌃H). macOS uses ⌘W, ⌘M and ⌘H for Close Window, Minimize and Hide. Control-click or Command-click highlights a board net. Double-click with the same modifier to cross-probe.
 - Keys shown one after another, such as `P` `W`, are a **sequence**: press them one at a time, as in Altium Designer®. The status bar shows the possible next keys after a prefix.
-- `Shift` and a digit gives way to a key that has what it types. Where Shift types the digits (French), or `/` on 7 (German), use `Mod+Shift` and the digit to add to a selection memory.
+- If the character that `Shift` and a digit types has its own shortcut, that shortcut runs. On French keyboards, and for 7 on German ones, add to a selection memory with `Mod+Shift` and the digit. On a Mac use Control+Shift for 3, 4 and 5, because macOS takes ⇧⌘3 to ⇧⌘5 for screenshots.
+- Waffle 0.8.7 and earlier saved a recorded `Shift` and digit as the character, such as `!`. That shortcut runs instead of the preset's `Shift+1`, and Keyboard Shortcuts cannot list the clash. Record the key again to see it.
 - **Context** says where a binding applies (for example only on boards, or only while routing).
 - Your bindings override preset bindings in the same context. A live sequence prefix still takes precedence over a single key. Keyboard Shortcuts flags both clashes and keys hidden by a sequence.
 - Shortcuts contributed by bundled extensions apply while those extensions are enabled.
@@ -607,8 +608,8 @@ Only the commands this preset changes are listed (168). Everything else is as in
 | Rotate selection | `R` | Not moving |
 | Find in project… | — | |
 | Find text… | `Mod+F` | On schematics |
-| Find and replace text… | `Mod+Alt+F` | Always |
-|  | `Mod+H` | Always |
+| Find and replace text… | `Mod+H` | Always |
+|  | `Mod+Alt+F` | Always |
 | Clipboard history (paste an earlier copy)… | — | |
 | Rotate clockwise | `Shift+Space` | Selection can rotate, not routing |
 |  | `R` | While moving, selection can rotate |
@@ -842,8 +843,8 @@ Only the commands this preset changes are listed (183). Everything else is as in
 | Rotate selection | `R` | Not moving |
 | Find in project… | — | |
 | Find text… | `Mod+F` | On schematics |
-| Find and replace text… | `Mod+Alt+F` | Always |
-|  | `Mod+H` | Always |
+| Find and replace text… | `Mod+H` | Always |
+|  | `Mod+Alt+F` | Always |
 | Clipboard history (paste an earlier copy)… | — | |
 | Rotate clockwise | `Shift+Space` | Selection can rotate, not routing |
 |  | `R` | While moving, selection can rotate |

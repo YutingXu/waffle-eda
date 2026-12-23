@@ -458,6 +458,8 @@ KM.setPreset("altium");
       assert.equal(KM.hintFor(command,kind),command==="selmem-add-8"&&kind==="schematic"?"⇧8":key,id+" "+command+" on a "+kind);
   }
   KM.setPlatform(false);
+  // Windows and Linux go on showing Ctrl+H, which works there.
+  for(const id of ["classic","kicad"]){KM.setPreset(id);for(const kind of ["pcb","schematic"])assert.equal(KM.hintFor("find-replace",kind),"Ctrl+H",id+" on a "+kind);assert.equal(KM.resolve("Mod+Alt+F",P),"find-replace");}
   // The Ctrl arrows go on nudging, G and M D drag in both editors, and Mod++ zooms in in every set.
   for(const id of ["classic","kicad"]){KM.setPreset(id);for(const s of [P,S])for(const mac of [false,true]){
     KM.setPlatform(mac);const own={...s,selected:true,selectionCount:1};
