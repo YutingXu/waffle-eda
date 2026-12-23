@@ -4,7 +4,7 @@
 // generator. The host deliberately has no canvas: exact completion must survive an absent frame.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
-for (const name of ["model", "parts", "spatial", "sch-objects", "hierarchy", "board-shape", "stackup", "impedance",
+for (const name of ["model", "parts", "spatial", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "impedance",
   "pcb-pours", "pcb-appearance", "zip", "vectorize", "pcb-text-rich", "pcb-text", "altium-rules", "pcb-draw", "component-classes",
   "query", "net-intent", "signals", "rules", "viastack", "polygon-pour", "import-link", "source-file", "sch-import", "pcb-import", "io",
   "save-cache", "bom", "altium-rule-conversion", "import-rules", "fab-outputs", "undo-store", "edit-pipeline"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
@@ -228,7 +228,63 @@ function olderStamps() {
   assert.equal(R.matchesSignature(d, defs(p)), false, "a board stamp that no longer holds");
 }
 
+// Every point that some pour covers is copper on the film, whatever the order and reliefs of the pours.
+function overlappingPours() {
+  const pad = (id, x, y, fields) => ({id, kind: "pad", layer: "Top", net: "GND", x, y, w: 2, h: 2, shape: "rect", number: "1", drill: 0, angle: 0, ...fields});
+  const film = (large, small, items) => {
+    const p = project([...items, zone("large", rect(2, 2, 48, 38), "GND", "Top", {pourIndex: 0, ...large}), zone("small", rect(10, 10, 30, 30), "GND", "Top", {pourIndex: 1, ...small})]), d = pcb(p);
+    P.apply(d, defs(p), {project: p});
+    const pours = F.analyse(p, d, {}).layers.get("Top").filter(f => f.t === "pour"), gerber = Object.entries(films(p)).find(([name]) => name.endsWith(".GTL"))[1];
+    // The film's origin is the lower left corner of the 50 x 40 board.
+    const step = .1, w = 500, h = 400, dark = compare.rasterize(compare.parseGerber(gerber).shapes, {x0: 0, y0: 0, w, h, s: step});
+    const name = f => Math.max(...f.rings[0]) > 40 ? "large" : "small";
+    let covered = 0;
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+      const x = (i + .5) * step, y = 40 - (j + .5) * step;
+      const edge = pours.some(f => f.rings.some(r => r.some((v, k) => k % 2 === 0 && WaffleGeometry.pointSegmentDistanceSquared(x, y, v, r[k + 1], r[(k + 2) % r.length], r[(k + 3) % r.length]) < .0004)));
+      if (edge) continue;
+      const copper = pours.some(f => f.rings.reduce((odd, r) => odd !== WaffleGeometry.inFlatRing(x, y, r), false)) ||
+        items.some(it => it.kind === "pad" ? Math.max(Math.abs(x - it.x), Math.abs(y - it.y)) < it.w / 2 : Math.hypot(x - it.x, y - it.y) < it.diameter / 2);
+      if (!items.some(it => Math.abs(Math.hypot(x - it.x, y - it.y) - (it.diameter || 0) / 2) < .02)) assert.equal(!!dark[j * w + i], copper, "film copper at " + x + ", " + y);
+      covered += copper;
+    }
+    assert.ok(covered > 1e4);
+    return {gerber, order: pours.map(name), cut: pours.filter(f => f.cut).map(name), arcs: pours.some(f => f.arcs)};
+  };
+  const pads = [pad("p1", 20, 20), pad("p2", 42, 20)];
+  const plain = film({}, {}, pads), relief = film({connectStyle: "direct"}, {}, pads);
+  assert.deepEqual([plain.order, plain.cut], [["large", "small"], []], "holes over no copper leave the largest region first");
+  assert.deepEqual([relief.order, relief.cut], [["small", "large"], []], "a relief of the small pour does not cut the pad off the large one");
+  // The large pour's relief lies on the small pour, and the small pour's wider clearance on the large one.
+  const both = film({clearance: .2}, {clearance: .6, connectStyle: "direct"}, [pad("p1", 14, 20), via("sig", 24, 20, "SIG")]);
+  assert.deepEqual([both.cut.length, both.arcs], [1, true]);
+  assert.match(both.gerber.slice(both.gerber.lastIndexOf("%LPD*%")), /G0[23]X/, "the uncleared region keeps its true arcs");
+  const hatched = film({clearance: .6, removeDeadCopper: false}, {fillMode: "hatched", hatchWidth: .6, hatchPitch: 2, clearance: .2, removeDeadCopper: false}, [via("sig", 20, 20, "SIG")]);
+  assert.deepEqual(hatched.cut, ["large"], "the hatched pour's many openings are cleared, not cut in");
+}
+
+// A hole along another region's outline: the copper it covers counts by its width there, not by its length.
+function edgeOverlaps() {
+  const order = (overlap, tab) => {
+    const long = [[0, 1], [190, 1], [190, 30], ...(tab ? [[50.2, 30], [50.2, 30.2], [50, 30.2], [50, 30]] : []), [0, 30]];
+    const p = project([]), d = pcb(p);
+    d.pcbDrawing = {annotations: {}, pours: [R.region([long], "Top", "GND"), R.region([rect(1, 29, 159, 45), rect(2, 30 - overlap, 158, 40).reverse()], "Top", "GND")]};
+    return F.analyse(p, d, {}).layers.get("Top").filter(f => f.t === "pour").map(f => f.cut ? "cut" : f.rings.length);
+  };
+  assert.deepEqual([order(.0004, false), order(.0004, true), order(.01, false)], [[1, 2], [2, 1], [2, 1]]);
+}
+
+function shelvedPlane() {
+  const track = {id: "t", kind: "track", layer: "Inner 1", net: "SIG", width: .2, points: [[10, 10], [20, 10]]};
+  const lands = fields => {
+    const p = project([via("v", 10, 10, "SIG"), track, zone("plane", rect(0, 0, 30, 20), "GND", "Inner 1", {powerPlane: {}, ...fields})]);
+    return F.analyse(p, pcb(p), {}).layers.get("Inner 1").filter(f => f.t === "flash").length;
+  };
+  assert.deepEqual([lands({}), lands({shelved: true}), lands({cutout: true})], [0, 1, 1], "only a plane that is poured replaces the lands of its layer");
+}
+
 require("../support/async-suite.cjs")(async () => {
+  overlappingPours(); edgeOverlaps(); shelvedPlane();
   await checkEdits(); importedFilms(); olderStamps(); changedRegion();
-  console.log("pour-fabrication: staged edits, smart thermals, undo/redo, save/reopen, older stamps, mutable rings and PiDP-11 reference copper passed");
+  console.log("pour-fabrication: staged edits, smart thermals, undo/redo, save/reopen, older stamps, mutable rings, overlapping pours, shelved planes and PiDP-11 reference copper passed");
 });

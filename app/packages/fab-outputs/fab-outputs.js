@@ -138,6 +138,14 @@ globalThis.WaffleFabOutputs = (() => {
   const finitePoint = p => Number.isFinite(p?.[0]) && Number.isFinite(p?.[1]);
   const inflate = (box, r) => [box[0]-r,box[1]-r,box[2]+r,box[3]+r];
   const diskBounds = ([x,y],r) => [x-r,y-r,x+r,y+r];
+  function ringBox(ring) {
+    const box = [Infinity, Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < ring.length; i += 2) {
+      box[0] = Math.min(box[0], ring[i]); box[1] = Math.min(box[1], ring[i + 1]);
+      box[2] = Math.max(box[2], ring[i]); box[3] = Math.max(box[3], ring[i + 1]);
+    }
+    return box;
+  }
   function copperObstacles(f) {
     if (f.t === "flash") {
       const p = f.pad;
@@ -165,14 +173,8 @@ globalThis.WaffleFabOutputs = (() => {
       if (f.contour || f.arcs?.length) return null;
       const rings = f.t === "pour" ? f.rings : [f.points,...(f.holes || [])].map(p => p.flat());
       if (!rings?.length || rings.some(r => r.length < 6 || r.length%2 || !r.every(Number.isFinite))) return null;
-      let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
-      for (const ring of rings) for (let i=0;i<ring.length;i+=2) {
-        x0=Math.min(x0,ring[i]); y0=Math.min(y0,ring[i+1]);
-        x1=Math.max(x1,ring[i]); y1=Math.max(y1,ring[i+1]);
-      }
-      const grid = globalThis.WaffleDRCPours?.edgeGrid;
+      const box = ringBox(rings[0]), [x0,y0,x1,y1] = box, grid = globalThis.WaffleDRCPours?.edgeGrid;
       if (!grid) return null;
-      const box = [x0,y0,x1,y1];
       let edges;
       return [{box, touches:(at,d) => {
         // Scale the index for very large coordinates rather than allocating a
@@ -188,6 +190,57 @@ globalThis.WaffleFabOutputs = (() => {
       }}];
     }
     return null;
+  }
+  // Copper narrower than this (mm) between two contours is their rounding, not copper a hole erases.
+  const ERASED_WIDTH = .001;
+  // Pours are written dark with their holes cleared, largest first, so an island inside another region's
+  // hole is written after that hole. A region with a hole over a larger region's copper (overlapping pours
+  // of a net with different reliefs or clearances) is written before it instead, or the hole would erase
+  // that copper. Regions that each have a hole over the next one's copper, in a ring, have no such order:
+  // the one with the fewest holes is marked `cut`, and the writers leave its holes out of its outline rather
+  // than clear them, which takes time that grows with the square of their number.
+  function pourOrder(pours) {
+    const rest = pours.slice(), out = [], boxes = new Map(pours.map(f => [f, ringBox(f.rings[0] || [])])), shapes = new Map(), known = new Map();
+    const shape = f => shapes.get(f) || shapes.set(f, (f.arcs ? WafflePCBPours.contourSegments(f, f.rings)
+      .map(ring => WaffleBoardShape.flattenContour(ring, ERASED_WIDTH / 2).flat()) : f.rings).map(ring => ({ring, box: ringBox(ring)}))).get(f);
+    const erases = (a, b) => {
+      if (a === b || a.cut || a.rings.length < 2 || !WaffleSpatial.overlaps(boxes.get(a), boxes.get(b))) return false;
+      let row = known.get(a);
+      if (!row) known.set(a, row = new Map());
+      if (!row.has(b)) row.set(b, holeOver(shape(a), shape(b)));
+      return row.get(b);
+    };
+    while (rest.length) {
+      const path = [];
+      let next = rest[0];
+      while (next && !path.includes(next)) { path.push(next); next = rest.find(f => erases(f, path.at(-1))); }
+      if (next) path.slice(path.indexOf(next)).reduce((a, b) => b.rings.length < a.rings.length ? b : a).cut = true;
+      else out.push(...rest.splice(rest.indexOf(path.at(-1)), 1));
+    }
+    return out;
+  }
+  // Whether a hole of region `a` lies over copper of region `b` (each [{ring, box}], the outline first). A
+  // hole with no edge of `b` near it is decided by one of its points, the others together by one overlay.
+  function holeOver(a, b) {
+    const {inFlatRing} = WaffleGeometry, index = WaffleSpatial.create(b, r => r.box), crossed = [], cut = new Set();
+    for (const {ring: hole, box} of a.slice(1)) {
+      const near = index.query(box);
+      if (near.some(({ring}) => {
+        for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2)
+          if (Math.min(ring[i], ring[j]) <= box[2] && Math.max(ring[i], ring[j]) >= box[0] &&
+              Math.min(ring[i + 1], ring[j + 1]) <= box[3] && Math.max(ring[i + 1], ring[j + 1]) >= box[1]) return true;
+        return false;
+      })) { crossed.push(hole); for (const r of near) if (r !== b[0]) cut.add(r); }
+      else if (near.reduce((odd, r) => odd !== inFlatRing(hole[0], hole[1], r.ring), false)) return true;
+    }
+    if (!crossed.length) return false;
+    const boolean = overlay();
+    if (!boolean) throw Error("Overlapping copper pours cannot be ordered because the pour engine (polygon-pour.js) is not loaded. No outputs were made.");
+    // Copper counts where it is wide enough to hold the corners of a square of that width, however long the rest is.
+    const corners = [[0, 0], [ERASED_WIDTH, 0], [0, ERASED_WIDTH], [ERASED_WIDTH, ERASED_WIDTH]];
+    return boolean([crossed, [b[0].ring], [...cut].map(r => r.ring)], w => w[0] !== 0 && w[1] !== 0 && w[2] === 0).some(island =>
+      boolean(corners.map(([dx, dy]) => [island.outline, ...island.holes].map(ring => ring.map(([x, y]) => [x + dx, y + dy]))),
+        w => w.every(n => n !== 0)).length > 0);
   }
   function omitIsolatedLands(layers, stack, candidates, note) {
     const spatial = globalThis.WaffleSpatial;
@@ -550,7 +603,8 @@ globalThis.WaffleFabOutputs = (() => {
     }
     // Split-plane artwork includes direct connections and thermal lands. Other
     // drilled objects appear as antipads. A separate flash would fill each void.
-    const planeLayers = new Set(doc.items.filter(i => i.kind === "polygon" && i.powerPlane).map(i => i.layer));
+    // A shelved plane or a plane cutout is no copper, so its layer keeps its lands.
+    const planeLayers = new Set(doc.items.filter(i => i.kind === "polygon" && i.powerPlane && !i.shelved && !i.cutout).map(i => i.layer));
     const pinNames = new Map();
     function pinNameOf(defId, number) {
       if (!pinNames.has(defId)) {
@@ -703,16 +757,24 @@ globalThis.WaffleFabOutputs = (() => {
         note("Stored artwork was cleared around overlapping via-stack lands. Check the affected pour before fabrication.");
       }
     }
-    // Pours: the exact fill (copperFor), largest first.
+    // Pours: the exact fill (copperFor), in the order each film can hold them all (pourOrder).
     let pourRegions = 0;
     if (pours === "current") {
       const ordered = cu.regions.filter(r => stackIndex.has(r.layer))
         .map(r => ({r, area: (r.bounds[2] - r.bounds[0]) * (r.bounds[3] - r.bounds[1])})).sort((a, b) => b.area - a.area);
+      const films = new Map(), regions = new Map();
       for (const {r} of ordered) {
-        if (trace) { owner = r; member = null; }
+        let f;
         // arcs: polygon-pour.js true-arc runs [ring, first vertex, last vertex, cx, cy, ...].
-        try { add(r.layer, {t: "pour", rings: WafflePCBPours.contours(r), arcs: Array.isArray(r.arcs) && r.arcs.length ? r.arcs : null, fn: "Conductor", net: r.net || ""}); pourRegions++; }
+        try { f = {t: "pour", rings: WafflePCBPours.contours(r), arcs: Array.isArray(r.arcs) && r.arcs.length ? r.arcs : null, fn: "Conductor", net: r.net || ""}; }
         catch { throw Error("A copper pour region could not be decoded, so no outputs were made. Repour all and try again."); }
+        regions.set(f, r);
+        if (!films.has(r.layer)) films.set(r.layer, []);
+        films.get(r.layer).push(f);
+      }
+      for (const [layer, list] of films) for (const f of pourOrder(list)) {
+        if (trace) { owner = regions.get(f); member = null; }
+        add(layer, f); pourRegions++;
       }
     }
 
@@ -1095,6 +1157,12 @@ globalThis.WaffleFabOutputs = (() => {
     });
   }
 
+  // The pour engine's integer overlay, if that engine can be loaded.
+  function overlay() {
+    if (!globalThis.WafflePolygonPour && typeof require === "function") { try { require("../pcb-pours/polygon-pour.js"); } catch {} }
+    return globalThis.WafflePolygonPour?.boolean;
+  }
+
   // A region with holes that cannot all take cut-ins (a hole touching the outline or another hole,
   // or a degenerate cut-in ray) as hole-free pieces, all in the region's own polarity: clearing
   // the holes instead would also erase artwork drawn earlier on the film. The region is cut into
@@ -1105,9 +1173,8 @@ globalThis.WaffleFabOutputs = (() => {
   // geometry code is needed. Returns null when the overlay is unavailable or a piece still has
   // a hole.
   function fracture(outer, holes) {
-    if (!globalThis.WafflePolygonPour && typeof require === "function") { try { require("../pcb-pours/polygon-pour.js"); } catch {} }
-    const P = globalThis.WafflePolygonPour;
-    if (!P?.boolean || !outer.length) return null;
+    const boolean = overlay();
+    if (!boolean || !outer.length) return null;
     const area = r => { let a = 0; for (let i = 0, n = r.length; i < n; i++) { const p = r[i], q = r[(i + 1) % n]; a += p[0] * q[1] - q[0] * p[1]; } return a; };
     const key = p => p[0] + "," + p[1], ccw = r => area(r) < 0 ? r.slice().reverse() : r, cw = r => area(r) > 0 ? r.slice().reverse() : r;
     const rings = [ccw(outer), ...holes.filter(h => h.length >= 3).map(cw)];
@@ -1125,7 +1192,7 @@ globalThis.WaffleFabOutputs = (() => {
     for (let k = 0; k + 1 < cuts.length; k++) {
       const a = 2 * (cuts[k] - cy), b = 2 * (cuts[k + 1] - cy), l = 2 * (x0 - cx - 1), r = 2 * (x1 - cx + 1);
       let islands;
-      try { islands = P.boolean([shape, [[[l, a], [r, a], [r, b], [l, b]]]], w => w[0] > 0 && w[1] !== 0, 1); } catch { return null; }
+      try { islands = boolean([shape, [[[l, a], [r, a], [r, b], [l, b]]]], w => w[0] > 0 && w[1] !== 0, 1); } catch { return null; }
       for (const island of islands) {
         if (island.holes.length) return null;
         const ring = island.outline.map(p => [Math.round(p[0] / 2) + cx, Math.round(p[1] / 2) + cy]);
@@ -1290,8 +1357,7 @@ globalThis.WaffleFabOutputs = (() => {
       else if (model.outline.length) { stroke([...model.outline, model.outline[0]], width, "Profile"); draws++; }
     } else {
       const features = layer.features || model.layers.get(layer.key) || [];
-      // Pours first: each region is dark with clear holes, largest first so
-      // islands inside another region's holes are drawn after the holes.
+      // Pours first, in pourOrder(): each region is dark with clear holes.
       let polarity = "D";
       const setPolarity = want => {
         if (want !== polarity) { lines.push("%LP" + want + "*%"); polarity = want; }
@@ -1338,11 +1404,26 @@ globalThis.WaffleFabOutputs = (() => {
         for (const piece of pieces) if (contourOf(piece)) regions++;
         fractured++;
       }
+      const onGrid = points => points.map(out).filter((p, i, a) => !i || p[0] !== a[i - 1][0] || p[1] !== a[i - 1][1]);
+      // A region of exact contours in one polarity, its holes joined to its outline by cut-ins, or false.
+      function exactRegion(contour, holes, fn) {
+        const boundary = holes.length ? globalThis.WaffleBoardShapeSources.cutInContours(contour, holes) : contour;
+        if (!boundary) return false;
+        regionAttr(fn); lines.push("G36*"); drawContour(boundary); lines.push("G37*"); regions++;
+        return true;
+      }
       for (const f of features) {
         if (f.t !== "pour") continue;
         const startRegions = regions;
         const rings = WafflePCBPours.contourSegments(f, f.rings);
-        for (const [r, ring] of rings.entries()) {
+        if (f.cut) {
+          setPolarity("D"); objects(f);
+          if (!f.arcs || !exactRegion(rings[0], rings.slice(1), f.fn)) {
+            regionAttr(f.fn);
+            const [outer, ...holes] = rings.map(ring => onGrid(WaffleBoardShape.flattenContour(ring)));
+            inkRegion(outer, holes, "D");
+          }
+        } else for (const [r, ring] of rings.entries()) {
           if (ring.length < 2) continue;
           setPolarity(r === 0 ? "D" : "C");
           objects(f);
@@ -1365,13 +1446,11 @@ globalThis.WaffleFabOutputs = (() => {
         if (f.t === "region" || f.t === "stroke" || f.t === "circle" || f.t === "flash") objects(f);
         if (f.t === "region" && f.contour) {
           const holes = f.holeContours || (f.holes || []).map(r => r.map((a,i) => ({kind:"line",a,b:r[(i+1)%r.length]})));
-          const boundary = holes.length ? globalThis.WaffleBoardShapeSources.cutInContours(f.contour,holes) : f.contour;
-          if (boundary) { regionAttr(f.fn); lines.push("G36*"); drawContour(boundary); lines.push("G37*"); regions++; plotted?.(f, true); continue; }
+          if (exactRegion(f.contour, holes, f.fn)) { plotted?.(f, true); continue; }
         }
         if (f.t === "region" && f.holes?.length) {
           regionAttr(f.fn);
-          const ring = r => r.map(out).filter((p, i, a) => !i || p[0] !== a[i - 1][0] || p[1] !== a[i - 1][1]);
-          inkRegion(ring(f.points), f.holes.map(ring), clear ? "C" : "D");
+          inkRegion(onGrid(f.points), f.holes.map(onGrid), clear ? "C" : "D");
         } else if (f.t === "region") { regionAttr(f.fn); inkRegion(f.points.map(out), [], clear ? "C" : "D"); }
         else if (f.t === "stroke") {
           // A stroke that plots to one point is a flash on the film, and counted as one.
