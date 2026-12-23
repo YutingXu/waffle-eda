@@ -178,11 +178,16 @@ globalThis.WaffleSI = (() => {
       // (a region's part holds while the region holds the same rings: the same object, count and net, as sameRegions)
       let part = last?.parts.get(r);
       if (!part || part.c !== r.count || part.n !== r.net) {
-        let rings = null;
-        try { rings = Pours.contours(r); } catch { /* unreadable region */ }
+        // (copper held as runs is read where it is stored, and only the grid over it is kept; the count is the one
+        // the rings were read at, so a region rewritten while its grid is built in slices is indexed again)
+        const c = r.count;
+        let rings = null, grid = null;
+        try { rings = Pours.storedRings(r) || flatRings(Pours.contours(r)); } catch { /* unreadable region */ }
         if (due()) { yield; pace.t = now(); }
-        if (!rings) continue;
-        part = {c: r.count, n: r.net, net: r.net || "", index: yield* ringIndexSteps([rings], [])};
+        // (a run shorter than its offsets say is unreadable too, and is found when its vertices are read)
+        try { grid = rings && (yield* ringGridSteps(rings, null, true)); } catch (error) { if (!(error instanceof RangeError)) throw error; }
+        if (!grid) continue;
+        part = {c, n: r.net, net: r.net || "", index: ringQueries(grid, 1, 0)};
       }
       made.set(r, part); parts.push(part);
     }
@@ -229,29 +234,47 @@ globalThis.WaffleSI = (() => {
   // An index over the rings of regions (regions[r]: a region's rings; its edges tagged r) and of a Plane layer's
   // cutouts (planeCutouts[i]: tagged -1 - i), the edges bucketed into rows of about 0.25 mm and columns of about 0.5 mm.
   // at(x, y): the lowest region with an odd number of edges to the right of the point, -1 in a cutout or none.
-  function* ringIndexSteps(regions, planeCutouts) { return ringQueries(yield* ringGridSteps(regions, planeCutouts), regions.length, planeCutouts.length); }
-  // The grid a ring index keeps, for as long as its copper stays: no more than its queries read.
-  //   X, Y   the vertices, ring after ring, each ring's first again after its last: edge e runs from vertex e to e + 1
+  function* ringIndexSteps(regions, planeCutouts) {
+    const all = [], tags = [];
+    regions.forEach((g, r) => { for (const q of g) { all.push(q); tags.push(r); } });
+    planeCutouts.forEach((q, i) => { all.push(q); tags.push(-1 - i); });
+    const rings = flatRings(all), R = regions.length === 1 && !planeCutouts.length ? null : new Int32Array(rings.start[rings.count]);
+    if (R) for (let z = 0; z < rings.count; z++) R.fill(tags[z], rings.start[z], rings.start[z + 1]);
+    return ringQueries(yield* ringGridSteps(rings, R), regions.length, planeCutouts.length);
+  }
+  // Rings given as flat lists, in the shape poured copper is read in (WafflePCBPours.storedRings), copied.
+  function flatRings(rings) {
+    const start = new Int32Array(rings.length + 1);
+    for (let z = 0; z < rings.length; z++) start[z + 1] = start[z] + rings[z].length / 2 + 1;
+    const P = new Float64Array(2 * start[rings.length]);
+    for (let z = 0; z < rings.length; z++) { const q = rings[z], o = 2 * start[z]; P.set(q, o); P[o + q.length] = q[0]; P[o + q.length + 1] = q[1]; }
+    return {count: rings.length, start,
+      ring(z, out) { out.set(P.subarray(2 * start[z], 2 * start[z + 1])); return start[z + 1] - start[z] - 1; },
+      edge(e, out) { out[0] = P[2 * e]; out[1] = P[2 * e + 1]; out[2] = P[2 * e + 2]; out[3] = P[2 * e + 3]; }};
+  }
+  const ones = v => { v -= v >>> 1 & 0x55555555; v = (v & 0x33333333) + (v >>> 2 & 0x33333333); return Math.imul(v + (v >>> 4) & 0x0f0f0f0f, 0x01010101) >>> 24; };
+  // The place in `from` of cell c of the row whose words start at w: the row's cells with edges before c are counted.
+  const place = (bits, rank, w, c) => { const i = w + (c >>> 5); return rank[i] + ones(bits[i] & (1 << (c & 31)) - 1); };
+  // The grid a ring index keeps, for as long as its copper stays: no more than its queries read. Null for poured
+  // copper with a coordinate out of the range WafflePCBPours.contours reads.
+  //   rings  the vertices: edge(e, out) reads edge e, from vertex e to e + 1 (V vertices, n of them the start of an edge)
   //   R      each edge's tag, null where every edge has tag 0 (one region without cutouts, as a poured region is)
   //   list   the edges of each cell, cell after cell, row after row
-  //   base   where each row starts in list; from: where each cell starts in its row (nc + 1 places a row)
+  //   bits   which cells have edges, 32 to a word, nw words a row; rank: the place in `from` of each word's first cell
+  //   base   where each row starts in list; from: where each cell with edges starts in its row, and then where the row ends
   // list and from hold two bytes a number where that is enough.
-  function* ringGridSteps(regions, planeCutouts) {
-    const rings = [], tags = [];
-    regions.forEach((g, r) => { for (const q of g) { rings.push(q); tags.push(r); } });
-    planeCutouts.forEach((q, i) => { rings.push(q); tags.push(-1 - i); });
-    const V = rings.reduce((t, q) => t + q.length / 2 + 1, 0), n = V - rings.length, X = new Float64Array(V), Y = new Float64Array(V);
-    const R = regions.length === 1 && !planeCutouts.length ? null : new Int32Array(V);
-    let k = 0, x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-    for (let z = 0; z < rings.length; z++) {
-      const q = rings[z];
-      for (let i = 0; i < q.length; i += 2, k++) {
-        const x = X[k] = q[i], y = Y[k] = q[i + 1];
-        if (R) R[k] = tags[z];
+  function* ringGridSteps(rings, R, poured = false) {
+    const {count, start} = rings, V = start[count], n = V - count;
+    let most = 0, x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (let z = 0; z < count; z++) most = Math.max(most, start[z + 1] - start[z]);
+    const Q = new Float64Array(2 * most);
+    for (let z = 0; z < count; z++) {
+      for (let i = 0, m = 2 * rings.ring(z, Q); i < m; i += 2) {
+        const x = Q[i], y = Q[i + 1];
+        if (poured && !(Math.abs(x) <= 1e8 && Math.abs(y) <= 1e8)) return null;
         if (y < y0) y0 = y; if (y > y1) y1 = y;
         if (x < x0) x0 = x; if (x > x1) x1 = x;
       }
-      X[k] = q[0]; Y[k++] = q[1];
       if (due()) { yield; pace.t = now(); }
     }
     // Rows are the bands of the earlier index (the same y0, height and count). Columns start a
@@ -265,8 +288,8 @@ globalThis.WaffleSI = (() => {
     // The cells the edges pass through, edge by edge and row by row (padded, so that two segments
     // that meet always share a cell): visit(edge, row, first column, last column).
     function* spans(visit) {
-      for (let z = 0, e = 0; z < rings.length; z++, e++) for (let last = e + rings[z].length / 2; e < last; e++) {
-        const ax = X[e], ay = Y[e], bx = X[e + 1], by = Y[e + 1], dy = by - ay;
+      for (let z = 0, e = 0; z < count; z++, e++) for (let last = e + rings.ring(z, Q), i = 0; e < last; e++, i += 2) {
+        const ax = Q[i], ay = Q[i + 1], bx = Q[i + 2], by = Q[i + 3], dy = by - ay;
         for (let q = bandOf(Math.min(ay, by) - PAD), qe = bandOf(Math.max(ay, by) + PAD); q <= qe; q++) {
           let xa = ax, xb = bx;
           if (Math.abs(dy) > 1e-12) {
@@ -279,18 +302,24 @@ globalThis.WaffleSI = (() => {
         if ((e & 8191) === 8191 && due()) { yield; pace.t = now(); }
       }
     }
-    const base = new Int32Array(nb + 1), nf = nc + 1;
+    const base = new Int32Array(nb + 1), nw = (nc >>> 5) + 1, bits = new Uint32Array(nb * nw), rank = new Int32Array(nb * nw);
     // (|| 0: an edge with an end that is not a number is in no cell)
-    yield* spans((e, q, c0, c1) => { base[q + 1] += c1 - c0 + 1 || 0; });
-    let widest = 0;
-    for (let q = 0; q < nb; q++) { widest = Math.max(widest, base[q + 1]); base[q + 1] += base[q]; }
-    const list = new (V <= 65536 ? Uint16Array : Int32Array)(base[nb]), from = new (widest <= 65535 ? Uint16Array : Int32Array)(nb * nf);
+    yield* spans((e, q, c0, c1) => { base[q + 1] += c1 - c0 + 1 || 0; for (let c = c0; c <= c1; c++) bits[q * nw + (c >>> 5)] |= 1 << (c & 31); });
+    let widest = 0, cells = 0;
+    for (let q = 0; q < nb; q++) {
+      widest = Math.max(widest, base[q + 1]); base[q + 1] += base[q];
+      for (let w = q * nw; w < (q + 1) * nw; w++) { rank[w] = cells; cells += ones(bits[w]); }
+      cells++;
+    }
+    const list = new (V <= 65536 ? Uint16Array : Int32Array)(base[nb]), from = new (widest <= 65535 ? Uint16Array : Int32Array)(cells);
     // The cells' counts, then where each starts; listing its edges moves a cell's start to its end, the next one's start.
-    yield* spans((e, q, c0, c1) => { for (let c = q * nf + c0, ce = q * nf + c1; c <= ce; c++) from[c]++; });
-    for (let q = 0; q < nb; q++) for (let c = q * nf, ce = c + nc, t = 0; c < ce; c++) { const m = from[c]; from[c] = t; t += m; }
-    yield* spans((e, q, c0, c1) => { for (let c = q * nf + c0, ce = q * nf + c1; c <= ce; c++) list[base[q] + from[c]++] = e; });
-    for (let q = 0; q < nb; q++) { const c = q * nf; from.copyWithin(c + 1, c, c + nc); from[c] = 0; }
-    return {n, V, X, Y, R, list, base, from, nb, nc, H, W, cx0, x0, y0, x1, y1, PAD};
+    // (An edge's cells in a row lie side by side, and each has a place of its own.)
+    yield* spans((e, q, c0, c1) => { if (c0 <= c1) for (let k = place(bits, rank, q * nw, c0), ke = k + c1 - c0; k <= ke; k++) from[k]++; });
+    const first = q => q < nb ? rank[q * nw] : cells;
+    for (let q = 0; q < nb; q++) for (let k = first(q), ke = first(q + 1) - 1, t = 0; k < ke; k++) { const m = from[k]; from[k] = t; t += m; }
+    yield* spans((e, q, c0, c1) => { if (c0 <= c1) for (let k = place(bits, rank, q * nw, c0), ke = k + c1 - c0; k <= ke; k++) list[base[q] + from[k]++] = e; });
+    for (let q = 0; q < nb; q++) { const k = first(q); from.copyWithin(k + 1, k, first(q + 1) - 1); from[k] = 0; }
+    return {n, V, rings, R, list, base, bits, rank, from, nw, nb, nc, H, W, cx0, x0, y0, x1, y1, PAD};
   }
   // The edges a query has met, by number (stamp[e] === tick): one table for every index, as a query ends before another starts.
   let stamp = new Uint32Array(0), tick = 0;
@@ -299,8 +328,9 @@ globalThis.WaffleSI = (() => {
     return ++tick;
   }
   // The queries of a ring grid.
-  function ringQueries({n, V, X, Y, R, list, base, from, nb, nc, H, W, cx0, x0, y0, x1, y1, PAD}, regions, cutouts) {
-    const nf = nc + 1, bandOf = y => Math.min(nb - 1, Math.max(0, Math.floor((y - y0) / H))), colOf = x => Math.min(nc - 1, Math.max(0, Math.floor((x - cx0) / W)));
+  const E = new Float64Array(4);
+  function ringQueries({n, V, rings, R, list, base, bits, rank, from, nw, nb, nc, H, W, cx0, x0, y0, x1, y1, PAD}, regions, cutouts) {
+    const bandOf = y => Math.min(nb - 1, Math.max(0, Math.floor((y - y0) / H))), colOf = x => Math.min(nc - 1, Math.max(0, Math.floor((x - cx0) / W)));
     // (touched, cutTouched: the first nTouched and nCut of each count; emptied by the counts, so that a query makes nothing)
     const parity = new Uint8Array(regions), touched = [], cutParity = new Uint8Array(cutouts), cutTouched = [];
     let nTouched = 0, nCut = 0;
@@ -310,15 +340,16 @@ globalThis.WaffleSI = (() => {
     };
     // corner[q]: for each column of row q, the regions covering the point on the column's right
     // edge at the row's middle height (-1 none, r one region, -2 - i the i-th entry of sets: none where
-    // there is one region). A row's corners are found on its first query, from the row's own edges.
-    const corner = new Array(nb), sets = [], Codes = R ? Int32Array : Int8Array;
+    // there is one region, whose corners are bits). A row's corners are found on its first query, from the row's own edges.
+    const corner = new Array(nb), sets = [];
     function corners(q) {
-      const out = new Codes(nc).fill(-1), y = y0 + (q + .5) * H, cross = [], tick = newTick(V);
+      const out = R ? new Int32Array(nc).fill(-1) : new Uint32Array(nw), y = y0 + (q + .5) * H, cross = [], tick = newTick(V);
       for (let k2 = base[q], end = base[q + 1]; k2 < end; k2++) {
         const e = list[k2];
         if (stamp[e] === tick) continue;
         stamp[e] = tick;
-        const ax = X[e], ay = Y[e], bx = X[e + 1], by = Y[e + 1];
+        rings.edge(e, E);
+        const ax = E[0], ay = E[1], bx = E[2], by = E[3];
         if ((ay > y) !== (by > y)) cross.push({x: ax + (y - ay) * (bx - ax) / (by - ay), r: R ? R[e] : 0});
       }
       cross.sort((a, b) => b.x - a.x);
@@ -329,7 +360,7 @@ globalThis.WaffleSI = (() => {
         let moved = false;
         for (; i < cross.length && xr < cross[i].x; i++) { const at2 = cur.indexOf(cross[i].r); if (at2 >= 0) cur.splice(at2, 1); else cur.push(cross[i].r); moved = true; }
         if (moved) code = !cur.length ? -1 : cur.length === 1 && cur[0] >= 0 ? cur[0] : -2 - (sets.push(cur.slice()) - 1);
-        out[c] = code;
+        if (R) out[c] = code; else if (!code) out[c >>> 5] |= 1 << (c & 31);
       }
       return corner[q] = out;
     }
@@ -338,12 +369,15 @@ globalThis.WaffleSI = (() => {
     // corner: those right of the corner at its own height, changed by each edge that crosses the
     // column's right edge between that height and p's.
     function at(x, y) {
-      if (!nb || y < y0 || y > y1 || x < x0 || x > x1) return -1;
-      const q = bandOf(y), c = colOf(x), code = (corner[q] || corners(q))[c], f = q * nf + c;
+      // (a point that is not a number is on no copper)
+      if (!nb || !(y >= y0 && y <= y1 && x >= x0 && x <= x1)) return -1;
+      const q = bandOf(y), c = colOf(x), w = q * nw + (c >>> 5), known = corner[q] || corners(q), code = R ? known[c] : (known[c >>> 5] >>> (c & 31) & 1) - 1;
       const xr = cx0 + (c + 1) * W, ym = y0 + (q + .5) * H, lo = Math.min(ym, y), hi = Math.max(ym, y);
       if (code >= 0) toggle(code); else if (code < -1) for (const r of sets[-2 - code]) toggle(r);
-      for (let k2 = base[q] + from[f], end = base[q] + from[f + 1]; k2 < end; k2++) {
-        const e = list[k2], ax = X[e], ay = Y[e], bx = X[e + 1], by = Y[e + 1];
+      // (a cell without edges, the common case inside copper, needs no look)
+      if (bits[w] >>> (c & 31) & 1) for (let f = place(bits, rank, q * nw, c), k2 = base[q] + from[f], end = base[q] + from[f + 1]; k2 < end; k2++) {
+        const e = list[k2]; rings.edge(e, E);
+        const ax = E[0], ay = E[1], bx = E[2], by = E[3];
         if ((ay > y) !== (by > y)) { const xc = ax + (y - ay) * (bx - ax) / (by - ay); if (x < xc && !(xr < xc)) toggle(R ? R[e] : 0); }
         if ((ax > xr) !== (bx > xr)) { const yc = ay + (xr - ax) * (by - ay) / (bx - ax); if (yc > lo && !(yc > hi)) toggle(R ? R[e] : 0); }
       }
@@ -367,22 +401,23 @@ globalThis.WaffleSI = (() => {
           const t0 = Math.max(0, Math.min(1, (y0 + q * H - PAD - ay) / dy)), t1 = Math.max(0, Math.min(1, (y0 + (q + 1) * H + PAD - ay) / dy));
           xa = ax + dx * t0; xb = ax + dx * t1;
         }
-        const c0 = q * nf + colOf(Math.min(xa, xb) - PAD), c1 = q * nf + colOf(Math.max(xa, xb) + PAD);
+        const c0 = place(bits, rank, q * nw, colOf(Math.min(xa, xb) - PAD)), c1 = place(bits, rank, q * nw, colOf(Math.max(xa, xb) + PAD) + 1);
         // (a row's cells lie one after another in the list)
-        for (let k2 = base[q] + from[c0], end = base[q] + from[c1 + 1]; k2 < end; k2++) {
+        for (let k2 = base[q] + from[c0], end = base[q] + from[c1]; k2 < end; k2++) {
           const e = list[k2];
           if (stamp[e] === tick) continue;
           stamp[e] = tick;
-          const ex = X[e + 1] - X[e], ey = Y[e + 1] - Y[e], den = dx * ey - dy * ex;
+          rings.edge(e, E);
+          const px = E[0], py = E[1], ex = E[2] - px, ey = E[3] - py, den = dx * ey - dy * ex;
           if (Math.abs(den) < 1e-15) continue;
-          const wx = X[e] - ax, wy = Y[e] - ay, t = (wx * ey - wy * ex) / den, u = (wx * dy - wy * dx) / den;
+          const wx = px - ax, wy = py - ay, t = (wx * ey - wy * ex) / den, u = (wx * dy - wy * dx) / den;
           if (t > 1e-9 && t < 1 - 1e-9 && u >= -1e-12 && u <= 1 + 1e-12) out.push(t);
         }
       }
       return out;
     }
     // Whether rings (point lists of the sizes indexed, regions' and then cutouts') have the points indexed.
-    const same = rings => { let k = 0; for (const p of rings) { for (let i = 0; i < p.length; i++, k++) if (X[k] !== +p[i][0] || Y[k] !== +p[i][1]) return false; k++; } return true; };
+    const same = lists => { let k = 0; for (const p of lists) { for (let i = 0; i < p.length; i++, k++) { rings.edge(k, E); if (E[0] !== +p[i][0] || E[1] !== +p[i][1]) return false; } k++; } return true; };
     return {edges: n, box: [x0, y0, x1, y1], at, cuts, same};
   }
   class MissingLayer extends Error { constructor(key) { super("The copper of " + key + " is not indexed yet."); this.key = key; } }
