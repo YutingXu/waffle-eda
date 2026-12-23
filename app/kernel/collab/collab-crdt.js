@@ -971,16 +971,17 @@ globalThis.WaffleCollabCRDT = (() => {
     // ---- local edits ---------------------------------------------------------------------
     function stamp(op) { op.ts = {c: ++clock, r: replica}; op.n = ++seqNo; return op; }
     // Operations that turn the current state into `next` (the editor's project after a local edit).
-    function diff(next) {
-      const ops = [], cur = raw();
+    // unused: definitions and documents (ids) that next still lists, though not as an edit (see commit).
+    function diff(next, unused) {
+      const ops = [], cur = raw(), listed = list => unused?.size ? list.filter(o => !unused.has(o.id) || o.items?.length) : list;
       if (hidden.size) {
         const keep = list => list.filter(o => !hidden.has(o.id));
         cur.library = keep(cur.library);
         cur.documents = keep(cur.documents).map(d => ({...d, items: keep(d.items)}));
       }
       diffMeta(ops, cur, next);
-      diffList(ops, LIB, cur.library, next.library || [], false);
-      diffList(ops, DOCS, cur.documents, next.documents || [], true);
+      diffList(ops, LIB, cur.library, listed(next.library || []), false);
+      diffList(ops, DOCS, cur.documents, listed(next.documents || []), true);
       return ops;
     }
     function diffMeta(ops, cur, next) {
@@ -1354,17 +1355,20 @@ globalThis.WaffleCollabCRDT = (() => {
     // verify: the last commit could not confirm that the replica holds the editor's project, so
     // the next one compares the whole project (diff) before relying on a journal range again.
     let verify = false;
-    /** @param {any} next @param {{recordUndo?: boolean, updates?: Array<{doc:string, before:any, after:any, tableEdit?:{id:string, before:any, after:any, beforeJSON:string, afterJSON:string, beforeVersion?:object, afterVersion?:object}}>, structure?: Array<{doc:string, items:any[], added:any[], removed:string[]}>, reconcile?: (ops:any[]) => boolean | Set<string>, full?: boolean}} [options] */
-    function commit(next, {recordUndo = true, updates, structure, reconcile, full = false} = {}) {
+    /** @param {any} next @param {{recordUndo?: boolean, updates?: Array<{doc:string, before:any, after:any, tableEdit?:{id:string, before:any, after:any, beforeJSON:string, afterJSON:string, beforeVersion?:object, afterVersion?:object}}>, structure?: Array<{doc:string, items:any[], added:any[], removed:string[]}>, reconcile?: (ops:any[]) => boolean | Set<string>, full?: boolean, after?: any}} [options] */
+    function commit(next, {recordUndo = true, updates, structure, reconcile, full = false, after} = {}) {
+      // after: the batch committed just before, with no patch of the project since. What its author's Undo took back and
+      // this batch left without use is still in next: listing it is no edit.
+      const unused = after?.related && new Set(after.related.filter(id => !visible(objs.get(id))));
       const tableOps = full || structure?.length ? null : diffTableEdit(next, updates), /** @type {ScopedOps} */ scoped = full ? null : tableOps ?? diffUpdates(next, updates, structure);
-      let ops = scoped && !verify ? scoped : diff(next), shape = ops === scoped && scoped.check ? scoped : null;
+      let ops = scoped && !verify ? scoped : diff(next, unused), shape = ops === scoped && scoped.check ? scoped : null;
       // A precise rollback can reject whole items and their children.
       // Looking at the live editor again could capture a later, unfinished drag.
       // A structural rollback can also change membership, order and dependencies.
       if (ops.length && reconcile) {
         const rejected = reconcile(ops);
         if (rejected instanceof Set && ops === scoped) ops = scoped.filter(op => !rejected.has(operationTarget(op)));
-        else if (rejected) { ops = diff(next); shape = null; }
+        else if (rejected) { ops = diff(next, unused); shape = null; }
       }
       if (!ops.length) { verify = false; return null; }
       // The editor's lists this commit reshaped and that matched the view before it (see synced).

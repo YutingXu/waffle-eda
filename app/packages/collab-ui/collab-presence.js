@@ -1356,7 +1356,7 @@ globalThis.WaffleCollabPresence = (() => {
         }
         return false;
       };
-      const b = session.r.commit(project, {updates: range?.updates, structure: range?.structure, recordUndo, reconcile: locked.size ? reconcile : undefined});
+      const b = session.r.commit(project, {updates: range?.updates, structure: range?.structure, recordUndo, reconcile: locked.size ? reconcile : undefined, after: brought});
       // A lock rollback may already have advanced the journal inside reconcile.
       rememberCursor(session);
       const sent = [brought, b].filter(Boolean), related = sent.flatMap(x => x.related || []);
