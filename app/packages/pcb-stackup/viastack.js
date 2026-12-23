@@ -176,7 +176,7 @@ globalThis.WaffleViaStack = (() => {
   function display(via, layer) {
     if (modeOf(via) === "simple" || !isCopper(layer)) return via;
     const p = padOn(via, layer);
-    return p.diameter > 0 ? {...via, diameter:p.diameter, shape:p.shape} : {...via, diameter:Math.max(via.drill || 0, 1e-6) + 1e-6};
+    return {...globalThis.WafflePackedBoard.plain(via), ...(p.diameter > 0 ? {diameter:p.diameter, shape:p.shape} : {diameter:Math.max(via.drill || 0, 1e-6) + 1e-6})};
   }
   // Rewrites via.diameter as the largest land and drops rows outside the mode.
   function sync(via, keys) {
