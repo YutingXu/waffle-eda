@@ -690,9 +690,9 @@ for (const big of [false, true]) {
 // ---- outside changes: they enter without a step, and Undo stays each step's own ------------------------
 // Whatever somebody else puts into the project between a step and its Undo (a sheet read late, a file changed on
 // disk), Undo, Redo, a History preview and a branch switch change what the steps changed and nothing else. A step
-// is lost only when the outside change touched what it touched, and always then. A drag that is open meanwhile is still
-// the person's own: dropped, it is a step like any other; cancelled, it leaves nothing. Random sequences against a plain
-// model: the project as a map from path to value, a step as the paths it changed. The lists and fields come from a
+// is lost only when the outside change touched what it touched, and always then. A drag under way meanwhile is one step
+// when it is dropped, or nothing; a release takes the steps before it, and a drag goes on from there. Random sequences
+// against a plain model: the project as a map from path to value, a step as the paths it changed. The lists and fields come from a
 // walk of the project, so a new one is covered as soon as the fixture has it.
 {
   const plain = v => v !== null && typeof v === "object" && !Array.isArray(v), told = v => v !== undefined && typeof v !== "function";
@@ -724,13 +724,13 @@ for (const big of [false, true]) {
   const dangling = p => { const ids = new Set(p.library.map(d => d.id)); return p.documents.flatMap(d => d.items.filter(i => i.kind === "part" && !ids.has(i.def))); };
   const fixture = () => { const p = board(12); for (const i of I(p)) if (i.kind === "part") i.def = "d" + i.x; return Object.assign(p, {layoutBlocks: [{id: "lb1", name: "Block"}], settings: {snap: true, width: 1}}); };
   const samples = new Map(places(fixture()).filter(([, v]) => Array.isArray(v)).map(([path, v]) => [shape(path), json(v[0])]));
-  const seen = {user: new Set(), outside: new Set()}, count = {undo: 0, redo: 0, branch: 0, preview: 0, kept: 0, lost: 0, late: 0, cursor: 0, replaced: 0, dropped: 0, cancelled: 0, apart: 0};
+  const seen = {user: new Set(), outside: new Set()}, count = {undo: 0, redo: 0, branch: 0, preview: 0, kept: 0, lost: 0, late: 0, cursor: 0, replaced: 0, dropped: 0, cancelled: 0, release: 0, apart: 0};
 
   function sequence(seed, steps, many) {
     let uid = 0, clean = null;
     const rnd = n => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >> 8) % n; }, pick = a => a[rnd(a.length)], id = t => t + ++uid;
     const e = editor(fixture()), p = e.project, log = new Map(), lines = new Map(), foreign = new Set(), gone = new Map();   // gone: how many steps took a definition out
-    let line = [], spot = "";   // the steps applied, oldest first; the place the user worked at last
+    let line = [], spot = "", held = null;   // the steps applied, oldest first; the place the user worked at last; the drag under way
     const worked = () => places(p).find(([path]) => path === spot);
     function make(path) {
       const made = JSON.parse(samples.get(shape(path)));
@@ -798,9 +798,10 @@ for (const big of [false, true]) {
     const yielded = sids => { for (const s of sids) for (const k of log.get(s).touched) clean?.outside.add(k); };
     // An outside change: the steps that go are the ones up to the newest that changed the same.
     function enter(options, fn) {
+      if (held?.doc === options.doc) held?.back();   // (A document that changed is read whole: what is dragged in it stands where the file has it.)
       const before = read(p), h = e.history.map(s => s.sid), f = e.future.map(s => s.sid);
       let wrote;
-      const lost = U.reconcile(p, () => { wrote = fn() || []; }, options), {moved, touched} = entry(before, wrote);
+      const lost = U.reconcile(p, () => { wrote = fn() || []; }, {...options, held: held?.mark}), {moved, touched} = entry(before, wrote);
       for (const k of moved.keys()) clean?.outside.add(k);
       const h2 = h.length - e.history.length, f2 = f.length - e.future.length;
       assert.equal(lost, h2 + f2, "it says how many steps are gone");
@@ -866,22 +867,30 @@ for (const big of [false, true]) {
         enter({doc, library: true, structureChanged: true, fields: true}, () => change("outside", at));
       },
       between() { actions.undo(); actions.outside(); actions.redo(); },
-      // An object is dragged while another document changes on disk. (The editor seals the history there in a project with
-      // revisions.)
+      // Released here, or read from disk with the project's own fields.
+      release() {
+        const disk = rnd(2) ? [{fields: true}] : undefined, before = read(p);
+        if (disk) change("outside", pick(places(p).filter(([path]) => !/^\/(documents|library)/.test(path))));
+        for (const k of diff(before.values, read(p).values).keys()) clean?.outside.add(k);
+        yielded(line);
+        U.seal(e.history, e.future, disk, held?.mark); count.release++;
+        assert.equal(e.history.length + e.future.length + U.branches().length, 0, "a release takes every step");
+      },
       drag() {
-        const doc = p.documents.find(d => d.items.length), other = p.documents.find(d => d !== doc);
-        if (!doc || !other) return;
-        const m = U.mark(p), item = pick(doc.items), was = item.v, hint = [{doc, items: [item]}], sealed = rnd(4) === 0;
-        item.v = id("v");
-        enter({doc: other}, () => change("outside", pick(places(other, "/documents/" + other.id, 1))));
-        if (sealed) { yielded(line); U.seal(e.history, e.future, [{fields: true}]); line = []; }
-        const now = item.v;
-        if (was === undefined) delete item.v; else item.v = was;
-        const before = read(p);
-        item.v = now;
-        if (rnd(2)) { U.rollback(m, hint); same(read(p), before, "a cancelled drag leaves nothing"); count.cancelled++; return; }
-        const name = id("step");
-        U.checkpoint(e.history, e.future, m); U.record(p, hint);
+        const doc = pick(p.documents.filter(d => d.items.length));
+        if (!doc) return;
+        const item = pick(doc.items), had = "x" in item, x = item.x;
+        const hint = {doc, items: [item]}, back = () => { if (had) item.x = x; else delete item.x; }, there = () => p.documents.includes(doc) && doc.items.includes(item), name = id("step");
+        held = {doc, back, mark: U.mark(p)};
+        for (let k = 1 + rnd(3); k > 0 && there(); k--) { item.x = id("v"); const by = pick(["late", "outside", "outside", "release", ""]); if (by && (by !== "release" || !rnd(4))) actions[by](); }
+        const {mark} = held, to = item.x; held = null;
+        back(); const before = read(p); item.x = to;
+        if (!there() || !rnd(3)) { U.rollback(mark, hint); same(read(p), before, "a cancelled drag leaves nothing"); count.cancelled++; return; }
+        if (rnd(4)) item.x = id("v");
+        const moved = item.x !== x;
+        assert.equal(U.unchanged(mark, p, hint), !moved, "a drop knows whether it moved anything");
+        if (!moved) return;
+        U.checkpoint(e.history, e.future, mark, "drag"); U.touch(p, hint); U.sync();
         step(name, before, []); forked(line); line = [...line, name]; count.dropped++;
       }
     };
@@ -908,7 +917,7 @@ for (const big of [false, true]) {
     }
     let at = 0, action;
     try {
-      for (; at < steps; at++) { action = pick(["edit", "edit", "edit", "edit", "edit", "undo", "undo", "redo", "between", "branch", "late", "outside", "outside", "drag"]); actions[action](); cursors(); }
+      for (; at < steps; at++) { action = pick(["edit", "edit", "edit", "edit", "edit", "undo", "undo", "redo", "between", "branch", "late", "outside", "outside", "drag", "drag", ...(rnd(6) ? [] : ["release"])]); actions[action](); cursors(); }
       const k = e.history.length, tip = read(p);
       if (k) { e.go(-k); e.go(k); same(read(p), tip, "all the way back and forward again"); }
     } catch (error) { error.message = "after action " + at + " (" + action + ") of a sequence: " + error.message; throw error; }
@@ -916,7 +925,7 @@ for (const big of [false, true]) {
   globalThis.ATRIUM_UNDO_VERIFY = "throw";
   try {
     const runs = 240, t = clock();
-    for (let n = 1; n <= runs; n++) sequence(n * 7919, n % 4 ? 40 : 120, n % 6 ? 2 : 40);   // (short ones meet more lists no outside change was in yet)
+    for (let n = 1; n <= runs; n++) sequence(n * 7919, n % 4 ? 48 : 140, n % 6 ? 2 : 40);   // (short ones meet more lists no outside change was in yet)
     const every = [...new Set(places(fixture()).map(([path]) => shape(path)))].sort();
     for (const who of ["user", "outside"]) assert.deepEqual(every.filter(x => !seen[who].has(x)), [], who + " changed every list and container of the project");
     for (const [what, n] of Object.entries(count)) assert.ok(n > runs, what + " was exercised: " + json(count));

@@ -270,9 +270,10 @@ globalThis.WaffleFolderProjectUI = (() => {
     const timing = globalThis.WaffleDiagnostics?.performance?.begin("project","load");
     const U = globalThis.WaffleUndoStore;
     let session, fileSession, off, subscribed, outcome = "failed", lost = 0;
-    // What the folder puts into the project the editor shows enters its undo store as an outside change.
+    // What the folder puts into the project the editor shows enters its undo store as an outside change, behind the
+    // step of a drag under way.
     function enter(project, apply, changed) {
-      if (ctx.project() === project) lost += U.reconcile(project, apply, changed); else apply();
+      if (ctx.project() === project) lost += U.reconcile(project, apply, {...changed, held:ctx.host().drag?.()?.before}); else apply();
     }
     function install({result,old,list,at,project,batch}) {
       const owner = old || result.owner, block = result.kind === "block", library = result.kind === "library", mutate = () => {
