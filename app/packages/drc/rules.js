@@ -3407,13 +3407,15 @@ globalThis.WaffleRules = (() => {
   // inputs gives the same features. At most FEATURE_ITEMS items' are held, so a pass over the
   // whole board goes through its features without holding them all; the thread lets them go after each request
   // (release()). layers(s): the board's copper layers as the online engine keeps them, {layers}; another list lets
-  // them go too. The features are shared: a consumer writes to none.
+  // them go too, and stack() names it: a stacked via or pad has a land on each, so a place in an item's list holds
+  // while the item's row and stack() are the same. The features are shared: a consumer writes to none.
   const FEATURE_ITEMS=8192;
   function featureTable(){
     let stackKeys={};
     const held=new Map(),NONE=Object.freeze([]),release=()=>held.clear();
     return Object.freeze({
       layers(s){if(String(s.layers)!==String(stackKeys.layers))release();stackKeys=s;},
+      stack:()=>String(stackKeys.layers),
       of(doc,defs,item,project){
         let e=held.get(item);
         if(e)return e;

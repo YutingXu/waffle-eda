@@ -444,11 +444,12 @@ globalThis.WaffleDRCPours = (() => {
       const narrow = !scope.all && !named.some(id => polygons.has(id));
       // The definitions are compared by the library version in o.key (the editor builds a new index
       // whenever the journal's outer count moves, with the same definitions).
-      const same = !!st && st.doc === doc && o.key != null && st.key === o.key && st.rulesSig === rulesSig &&
+      const stack = o.features?.stack();
+      const same = !!st && st.doc === doc && st.stack === stack && o.key != null && st.key === o.key && st.rulesSig === rulesSig &&
         st.polySig === polySig && st.reach === reach && st.planes === planeIds.size > 0 && ids instanceof Set && !st.cold && narrow;
       const copper = same ? all === st.pours ? {changes: [], same: true} : P().copperChange?.(st.pours, all) : null;
       // Why this run is a full one (reported with its result).
-      const why = copper ? null : !st ? "first run" : st.cold ? "the run that builds the index" : st.doc !== doc ? "another board" :
+      const why = copper ? null : !st ? "first run" : st.cold ? "the run that builds the index" : st.doc !== doc ? "another board" : st.stack !== stack ? "copper layers changed" :
         o.key == null || st.key !== o.key ? "board dependencies changed" : st.rulesSig !== rulesSig ? "rules changed" : st.polySig !== polySig ? "polygons changed" :
         st.reach !== reach || st.planes !== planeIds.size > 0 ? "clearance reach changed" : !(ids instanceof Set) ? "change history unavailable" :
         scope.all ? "rule scopes: " + scope.why : !narrow ? "a rule scope names a pour" : "poured copper replaced";
@@ -605,7 +606,7 @@ globalThis.WaffleDRCPours = (() => {
       // 130 MiB on a 70,000-item board). The next run is then a full one that keeps them, so the index
       // exists from the first edit on and every later edit is re-checked incrementally.
       const read = {source, n: source.length, regions, polygons: board, ties, rules, position: positions};
-      st = st ? {doc, defs, key: o.key, seq: o.seq ?? null, cursor, rulesSig, polySig, reach, planes: planeIds.size > 0, pours: all, order: o.order ? null : order, read, ...next} :
+      st = st ? {doc, defs, stack, key: o.key, seq: o.seq ?? null, cursor, rulesSig, polySig, reach, planes: planeIds.size > 0, pours: all, order: o.order ? null : order, read, ...next} :
         {cold: true, seq: o.seq ?? null, cursor};
       return {...done(checked, mode), objects, ...(why && mode === "full" && {why})};
     }
