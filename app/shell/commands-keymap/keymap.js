@@ -542,7 +542,7 @@ globalThis.WaffleKeymap = (() => {
     const when=contextOf(focus&&"focus == "+focus,spec.when);
     const cmd={id:spec.id,title:String(spec.title||spec.id),category:spec.category||"Extensions",when,focus,
       action:spec.action??spec.id,param:spec.param,repeatable:!!spec.repeatable,short:spec.short,
-      titles:spec.titles||null,icon:spec.icon,edits:spec.edits||"",nativeKey:spec.nativeKey||"",run:typeof spec.run==="function"?spec.run:null,priority:!!spec.priority,palette:builtin?spec.palette:spec.palette===false?false:undefined,builtin,order:commandOrder++};
+      titles:spec.titles||null,icon:spec.icon,edits:spec.edits||"",nativeKey:spec.nativeKey||"",run:typeof spec.run==="function"?spec.run:null,priority:!!spec.priority,keysFrom:spec.keysFrom,palette:builtin?spec.palette:spec.palette===false?false:undefined,builtin,order:commandOrder++};
     cmd.reach=REACH[spec.reach||"lists"];cmd.needs=typeof spec.needs==="string"?SELECTION[spec.needs]:spec.needs;
     if(cmd.reach===undefined||spec.needs&&!cmd.needs)throw Error("Command "+spec.id+" names an unknown reach or need.");
     cmd.whenTest=compileWhen(cmd.when);
@@ -793,8 +793,15 @@ globalThis.WaffleKeymap = (() => {
   // person edited `bindings`, and that counts.
   const VERSION=1,CARRYING="(moving || tool == place || tool == paste || dragging)";
   const listed=list=>list.map(x=>({key:x.press||normalize(x.key),...(x.when?{when:x.when.replace(/\bcarrying\b/g,CARRYING)}:{})}));
-  // A set's changed keys are written as that release has them, so that its other commands keep theirs beside them.
-  const asRead=id=>rowsOf(id).flatMap(x=>[...x.was?[earlier(x)]:[],...x.key&&(x.added||x.was===undefined||!x.was&&!took(x,id))?[x]:[]]);
+  // A set's changed keys are written as that release has them, so that its other commands keep theirs beside them. It drops
+  // `changes`, and a list without any key of its own reads here as cleared. So when only keys that the set moved to the
+  // command are left, or one of those was removed, they are written, and the keys they stand in for are not.
+  function asRead(id){
+    const set=base(id),old=asBefore(set),rows=rowsOf(id),moved=x=>x.was===""&&took(x,id),kept=list=>old.some(x=>has(list,x));
+    const write=now=>rows.flatMap(x=>[...x.was&&(x.key||!now)?[earlier(x)]:[],...x.key&&(x.added||!x.was&&(now||!moved(x)))?[x]:[]]);
+    const list=write(false),now=write(true);
+    return !kept(now)&&(!list.length||old.length&&!kept(list)||set.some(x=>moved(x)&&!has(rows,x)))?now:list;
+  }
   function data(){
     const bindings={},changes={};
     for(const [id,own] of user){
@@ -872,8 +879,8 @@ globalThis.WaffleKeymap = (() => {
   // exchanged keys do so for everyone. A key that the set gained is not given to a command changed there, unless
   // it was another command's; and where all the keys it had there were removed (no `at`), not in any set.
   function rowsOf(id){
-    const own=user.get(id),change=own&&changeOf(id),older=own?.set===presetName,set=base(id),mine=own&&older&&!own.edited?"user":"default";
-    if(!change)return (own?own.list:set).map(x=>({...x,source:own?"user":"default"}));
+    const own=user.get(id),change=own&&changeOf(id),older=own?.set===presetName,set=base(id),whose=commands.get(id)?.keysFrom==="user"?"user":"default",mine=own&&older&&!own.edited?"user":whose;
+    if(!change)return (own?own.list:set).map(x=>({...x,source:own?"user":whose}));
     const list=older?set.filter(x=>x.was!==""||took(x,id)):set,unseen=change.remove.filter(y=>y.at===undefined);
     const gone=(x,by=change.remove)=>change.clear||by.some(y=>sameKey(x,y)||keyText(x.key)===keyText(y.key)&&!has(list,y));
     const old=asBefore(list),cleared=old.length&&old.every(x=>gone(x,unseen));
@@ -910,7 +917,7 @@ globalThis.WaffleKeymap = (() => {
   function given(id,P){
     if(P.base==="defaults")return defaults.get(id)||[];
     const own=P.own.get(id)||[],cmd=commands.get(id),from=P.without.has(id)?[]:P.base?given(id,PRESETS[P.base]):cmd?.builtin?[]:defaults.get(id)||[];
-    if(!from.length||cmd?.focus||cmd?.priority)return [...own,...from];
+    if(!from.length||cmd?.focus||cmd?.priority||cmd?.keysFrom)return [...own,...from];
     return [...own,...from.flatMap(x=>{
       if(has(own,x))return [];
       // The same twice: with this set's rows as they are, and as 0.8.7 had them. Where the two differ, the second is the mark.
@@ -987,7 +994,7 @@ globalThis.WaffleKeymap = (() => {
         try{spec=parse(x.key);bw=compileWhen(x.when);}catch(e){errors.push(cmd.id+": "+e.message);return;}
         const cw=cmd.whenTest,test=cw&&bw?(s,c)=>cw(s,c)&&bw(s,c):cw||bw||TRUE;
         const rec={uid:all.length,command:cmd,id:cmd.id,key:spec.map(chordText).join(" "),when:x.when||"",label:x.label,anyShift:!!x.anyShift,
-          source:x.source,lead:!!x.lead,order:x.source==="user"?i:x.order??i,index:i,seqs:expand(spec,x.anyShift),test,repeatable:cmd.repeatable,bits:null};
+          source:x.source,lead:!!x.lead,order:x.source==="user"&&cmd.keysFrom!=="user"?i:x.order??i,index:i,seqs:expand(spec,x.anyShift),test,repeatable:cmd.repeatable,bits:null};
         all.push(rec);out.push(rec);
         if(!byAction.has(cmd.action))byAction.set(cmd.action,[]);
         byAction.get(cmd.action).push(rec);
@@ -1238,6 +1245,8 @@ globalThis.WaffleKeymap = (() => {
   function replaceBinding(id,index,key,when,press){const list=current(id);if(index<0||index>=list.length)return addBinding(id,key,when,press);list[index]={key,when:when??list[index].when,press};setBindings(id,list);}
   function removeBinding(id,index){const list=current(id);list.splice(index,1);setBindings(id,list);}
   function setWhen(id,index,when){const list=current(id);if(!list[index])return;list[index].when=String(when||"");setBindings(id,list);}
+  // `keysFrom` says whose keys the command brings, where they are not Waffle's own: those of the "user" (a macro's shortcut)
+  // win over a set's, as any key the user set, and those of an "extension" stay beside a set's, listed as a clash.
   function registerCommand(spec){
     if(!spec||typeof spec.id!=="string"||!spec.id)throw Error("A command needs an id.");
     if(commands.get(spec.id)?.builtin)throw Error("Command "+spec.id+" is built in.");

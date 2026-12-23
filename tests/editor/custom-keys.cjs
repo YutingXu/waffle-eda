@@ -63,7 +63,7 @@ for (const from of SETS) {
   const CTRL = ["classic", "kicad"], ctrl = (set, id) => CTRL.includes(set) && !CTRL.includes(from) && id.startsWith("nudge-");
   const left = (set, id) => {
     const [key, when] = own[from][id][0]?.split(" | ") || [], row = r => r.split(" | "), exact = r => row(r)[0] === key && row(r)[1] === when;
-    if (ctrl(set, id)) return own[set][id].map(r => exact(r) ? r.replace("Mod+", "Ctrl+") : r);
+    if (ctrl(set, id)) return own[set][id].map(r => row(r)[0] === key ? r.replace("Mod+", "Ctrl+") : r); // KiCad-like has them in fewer contexts
     return own[set][id].filter(own[set][id].some(exact) ? r => !exact(r) : r => row(r)[0] !== key);
   };
   edits(now, from, id => { if (own[from][id].length) N.removeBinding(id, 0); N.addBinding(id, X); });
@@ -122,18 +122,18 @@ now.read(JSON.stringify({format: "atrium-keys", version: 1, preset: "classic", b
 same(rows(N, "nudge-left"), [X]); N.setPreset("altium"); assert.ok(rows(N, "nudge-left").includes("Mod+Left [(canvas || view3d) && selection]"));
 // Mod+arrow, replaced in a set that had it in 0.8.7 or in a build before these keys, leaves the Ctrl+arrow of the other two sets. There it can be removed too.
 for (const set of SETS.filter(s => /^(altium|vscode|allegro|rts)$/.test(s))) for (const id of ["nudge-left", "nudge-up-10"]) {
-  const key = id === "nudge-left" ? "Left" : "Shift+Up", when = " [canvas && selection]", here = " [(canvas || view3d) && selection]";
+  const key = id === "nudge-left" ? "Left" : "Shift+Up", when = " [canvas && selection]", context = set => ours[set][id][0].slice(keyOf(ours[set][id][0]).length);
   const row = {key: "Mod+" + key, when: "canvas && selection"}, x = {key: X, when: row.when};
   O.resetAll(); O.setPreset(set); O.replaceBinding(id, 0, X);
   for (const text of [old.text(), JSON.stringify({format: "atrium-keys", version: 1, preset: set, bindings: {[id]: [x]}, changes: {[id]: {list: [x], add: [{...x, at: 0}], remove: [row]}}})])
     for (const other of ["classic", "kicad"]) {
-      now.read(text); same(rows(N, id), [X + when]); N.setPreset(other); same(rows(N, id).sort(), [X + when, "Ctrl+" + key + here].sort(), id + " in " + other + ", replaced in " + set);
+      const here = context(other); now.read(text); same(rows(N, id), [X + when]); N.setPreset(other); same(rows(N, id).sort(), [X + when, "Ctrl+" + key + here].sort(), id + " in " + other + ", replaced in " + set);
       N.removeBinding(id, rows(N, id).indexOf("Ctrl+" + key + here)); now.read(now.text()); same(rows(N, id), [X + when]); N.setPreset(set); same(rows(N, id), [X + when]);
     }
 }
 // Mod+arrow becomes Ctrl+arrow, and the other way round, in Waffle Classic and KiCad-like as in any set.
 for (const mac of [true, false]) for (const set of ["classic", "kicad"]) {
-  N.setPlatform(mac); N.resetAll(); N.setPreset(set); const when = " [(canvas || view3d) && selection]", shown = () => N.hintKey("nudge-left", "pcb");
+  N.setPlatform(mac); N.resetAll(); N.setPreset(set); const when = ours[set]["nudge-left"][0].replace("Mod+Left", ""), shown = () => N.hintKey("nudge-left", "pcb");
   for (const key of ["Ctrl+Left", "Mod+Left", "Ctrl+Left"]) {
     N.replaceBinding("nudge-left", 0, key); for (let i = 0; i < 2; i++) { same(rows(N, "nudge-left"), [key + when], set + ", replaced by " + key); assert.equal(shown(), key); now.read(now.text()); }
   }
@@ -227,9 +227,14 @@ const STATES = ["pcb", "schematic"].flatMap(kind => [{}, {tool: "move-object", i
   .flatMap(s => [false, true].map(selected => ({kind, tool: "select", canvas: true, rotatable: selected, selected, selectionCount: +selected, ...s}))));
 const CARRY = s => ({...s, carrying: !!s.dragging || ["place", "paste", "move-object"].includes(s.tool)});
 const words = list => list.map(r => r.replace(/\bcarrying\b/g, "(moving || tool == place || tool == paste || dragging)"));
-// A set's key that changed on purpose is written as 0.8.7 has it, and one that the set gave away is written there again.
+// A set's key that changed on purpose is written as 0.8.7 has it, and one that the set gave away is written there again. Only
+// where the command keeps no key it had there, and lost one here, are its keys written as they are, since an empty list clears it.
 const back = (set, id, r) => ours[set][id].includes(r) && !theirs[set][id].includes(r) ? theirs[set][id].find(n => like(n) === like(r) && !ours[set][id].includes(n)) || r : r;
-const written = (set, id) => [...rows(N, id).filter(r => !passed(set, id, theirs[set][id]).includes(r)).map(r => back(set, id, r)), ...theirs[set][id].filter(r => !ours[set][id].some(n => n === r || like(n) === like(r)))];
+const written = (set, id) => {
+  const here = rows(N, id), had = theirs[set][id], moved = passed(set, id, had), lost = had.filter(r => !ours[set][id].some(n => n === r || like(n) === like(r)));
+  if (!here.some(r => had.includes(back(set, id, r))) && (moved.some(r => !here.includes(r)) || had.length && !lost.length)) return here;
+  return [...here.filter(r => !moved.includes(r)).map(r => back(set, id, r)), ...lost];
+};
 const alike = (a, b, m) => same(each(id => words(a(id)).sort()), each(id => words(b(id)).sort()), m);
 for (const set of SETS) {
   edits(now, "altium", id => N.addBinding(id, Y)); edits(now, set, id => { if (N.bindingsFor(id).length > 2) N.removeBinding(id, 1); }, now.text());
@@ -238,6 +243,25 @@ for (const set of SETS) {
     assert.equal(O.resolve(b.key, s) === id, N.resolve(b.key, CARRY(s)) === id, set + " " + id + " on " + b.key + " in 0.8.7, " + JSON.stringify(s));
   // 0.8.7 changes one command and writes the file again: its lists count, for that command and the others.
   O.addBinding("save", "F9"); now.read(old.text()); same(each(id => words(rows(N, id)).sort()), each(id => [...new Set(words(turned(set, id, rows(O, id))))].sort()), set + " after a change in 0.8.7");
+}
+// One edit here of any key of any command is still there after 0.8.7 has changed another command. A key that the set gained
+// or moved to a command cannot be kept away by a list that 0.8.7 also reads, where the command keeps a key it had there or
+// had none: the list of these commands is the same whether that key was removed or never seen.
+{
+  const RETURNS = {kicad: ["paste-special", "rotate-ccw", "rotate-cw", "lock", "unlock", "swap-variant-pick", "pcb-pour-cutout", "route-bend", "length-properties", "zoom-in-pointer", "zoom-out-pointer", "layer-mode", "layer-next", "layer-prev",
+    ...DIRECTIONS.map(d => "camera-pan-" + d)], modern: ["flip-side"]}, returned = {};
+  let trips = 0;
+  for (const set of SETS) for (const id of ids) if (id !== "save") {
+    const acts = [["a key added", () => N.addBinding(id, X)], ...ours[set][id].flatMap((r, i) => [[r + " removed", () => N.removeBinding(id, i), r], [r + " replaced", () => N.replaceBinding(id, i, X), r]])];
+    for (const [what, act, gone] of acts) {
+      now.read(JSON.stringify({format: "atrium-keys", version: 1, preset: set, bindings: {}})); act(); const here = rows(N, id).sort();
+      old.read(now.text()); O.addBinding("save", "F9"); now.read(old.text()); const back = rows(N, id).sort(); trips++;
+      if (JSON.stringify(back) === JSON.stringify(here)) continue;
+      same(back, [...here, gone].sort(), [set, id, what, "through 0.8.7"].join(", ")); (returned[set] ??= new Set()).add(id);
+    }
+  }
+  same(Object.fromEntries(Object.entries(returned).map(([set, list]) => [set, [...list].sort()])), Object.fromEntries(Object.entries(RETURNS).map(([set, list]) => [set, [...list].sort()])), "commands whose removed key comes back");
+  assert.ok(trips > 3000, trips + " trips");
 }
 // `changes` counts only for a list nobody edited since, also when the sets' own keys have changed in between.
 N.resetAll(); N.setPreset("altium"); N.addBinding("save", "F9"); N.addBinding("undo", "F8");
@@ -302,6 +326,26 @@ N.addBinding("find", X); for (const set of SETS) { N.setPreset(set); now.read(no
   K.registerCommand({id: "x.go", title: "Go", defaultKeys: ["F7", "F5"]}); same(rows(K, "x.go"), ["F7", "F6"]);
   assert.equal(lazy.text(), JSON.stringify(file), "loading a set or an extension does not write the file");
   K.unregisterCommand("x.go"); K.setPreset("altium"); lazy.read(lazy.text()); K.registerCommand({id: "x.go", title: "Go", defaultKeys: ["F7", "F5"]}); same(rows(K, "x.go"), ["F7", "F6"], "made while the extension was away");
+}
+// The shortcut of a macro is the user's own key: it runs the macro in every set, and a clash with the set's key is listed. The
+// key of an installed extension runs as in 0.8.7, or its clash is listed. A key that a set only keeps free stays theirs.
+{
+  const KEYS = ["Ctrl+E", "F8", "F5", "Ctrl+Q", "Ctrl+Alt+G", "Ctrl+Shift+K", "Ctrl+Shift+G", "Ctrl+F8", "Alt+Z", "Ctrl+Shift+V"], at = ["pcb", "schematic"].map(kind => ({kind, tool: "select", canvas: true}));
+  for (const [whose, id] of [["user", "macros.alias.go"], ["extension", "you.go"]]) for (const set of SETS) for (const key of KEYS) {
+    const without = [N, O].map(K => { K.resetAll(); K.setPreset(set); return at.map(s => K.resolve(key, s)); });
+    for (const K of [N, O]) K.registerCommand({id, title: "Go", defaultKeys: key, keysFrom: whose});
+    const where = [whose, key, set].join(", "), clashes = N.conflicts().filter(c => [c.a.command, c.b.command].includes(id)).map(c => [c.a.command, c.b.command].find(x => x !== id));
+    same(rows(N, id), rows(O, id), where + " is shown");
+    at.forEach((s, i) => {
+      if (whose === "user") assert.equal(N.resolve(key, s), id, where); else assert.equal(N.resolve(key, s), without[0][i] ?? id, where);
+      if (without[0][i]) assert.ok(clashes.includes(without[0][i]) || without[0][i] === "prefix", where + " clashes with " + without[0][i]);
+    });
+    if (whose === "user") { // a key given in Keyboard Shortcuts comes before a macro's
+      N.addBinding("measure", key); assert.equal(N.resolve(key, at[0]), "measure", where); N.resetAll(); N.setPreset(set);
+      N.addBinding(id, X); same(rows(N, id), [...rows(O, id), X]); assert.equal(N.resolve(key, at[0]), id, where + ", with another key"); N.resetAll();
+    }
+    for (const K of [N, O]) K.unregisterCommand(id);
+  }
 }
 // ---- 5. Modern's ⌘K still opens Quick Search at once and Shift+Delete still deletes after a key is added
 N.resetAll(); N.setPreset("modern"); N.addBinding("command-palette", X); assert.ok(N.table().byCommand.get("command-palette").some(r => r.key === "Mod+K" && r.lead));
