@@ -17,6 +17,10 @@ function shelf() {
       const members = new Map(old?.members), originals = new Map(old?.originals);
       for (const r of rows) members.set(r.id,r);
       for (const r of assets) originals.set(r.key,r);
+      // (As the real store does: what the header does not list is gone.)
+      const rowIds = head.rows.map(r => r.id);
+      for (const id of members.keys()) if (!rowIds.includes(id)) members.delete(id);
+      for (const id of originals.keys()) if (!head.assets.includes(id)) originals.delete(id);
       data.set(key,{head:JSON.parse(JSON.stringify(head)),members,originals});
     },
     async list(scope) {return [...data.values()].map(r=>r.head).filter(h=>h.scope===scope);},
@@ -61,7 +65,7 @@ async function restoreLayoutBlocks() {
   assert.equal(await restore({separate:false,session,bundle}),true);
   assert.equal(saved.notes,"From draft");
   assert.deepEqual(names(saved),["Edited block","Edited owner"]);
-  assert.equal(await restore({separate:true,session,bundle:A.clone(bundle),copy:{project:bare,binary:new Map()}}),null);
+  assert.equal(await restore({separate:true,session,bundle:A.clone(bundle),copy:{project:bare}}),null);
   assert.deepEqual(names(replaced),["Edited block","Edited owner"]);
   for(const result of [saved,replaced]){
     const layout=WaffleFormat2Model.fromEditor(result).files.find(row=>row.path.endsWith("Edited block.wblock"));
@@ -110,7 +114,7 @@ async function recoverRevisions() {
     WaffleFormat2Model.fromEditor(project);
     if (lost) {
       // The folder has no revisions, and the separate copy's draft names one whose chunks are missing.
-      const copy={project:A.project("Copy"),binary:new Map()}, lazy=globalThis.WaffleLazy, store=WaffleRevisionStore;
+      const copy={project:A.project("Copy")}, lazy=globalThis.WaffleLazy, store=WaffleRevisionStore;
       notes.length=0;
       delete globalThis.WaffleRevisionStore;
       delete globalThis.WaffleRevisions;
@@ -393,5 +397,5 @@ async function main() {
   await heldChunksInDraft();
   console.log("PASS private per-window draft lifecycle, durable acknowledgement, covered owners, conflicting bases, live-tab retirement, failed storage and copy isolation");
 }
-module.exports = {shelf};
+module.exports = {shelf, captureRestore};
 if (require.main === module) require("../support/async-suite.cjs")(main);

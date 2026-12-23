@@ -638,6 +638,17 @@ globalThis.WaffleRevisionStore = (() => {
     try { return sameDesign(files,nativeFiles(entrySnapshot(p,entry))); }
     catch (error) { if (error?.quiet) return false; throw error; } // An unreadable snapshot proves nothing.
   }
+  // The draft a window had open, only parked there: its design is still the saved one. previous: {record, files}, that
+  // draft as it was saved.
+  const onlyParked = (p, entry, previous) => !!previous?.files && isDraft(entry) && entry.id === previous.record.id &&
+    matchesSnapshot(p,entry,previous.files,previous.record);
+  // Whether an entry holds design work its saved record b does not.
+  const isWork = (r, b) => !b || r.root !== b.root || b.status === "draft" && r.status !== "draft";
+  // The IDs of the revisions that hold this window's own work, against the list it last read (base).
+  function ownWork(p, base, previous) {
+    const read = new Map(base.map(r => [r.id, r]));
+    return list(p).filter(r => isWork(r,read.get(r.id)) && !onlyParked(p,r,previous)).map(r => r.id);
+  }
   // Keep unsaved work when following another window. Preserve the draft ID and label when still free.
   function keepDraft(p, files, {record, date, base, also = []} = {}) {
     loaded(p);
@@ -700,14 +711,11 @@ globalThis.WaffleRevisionStore = (() => {
     // Switching drafts parks the previously open design even when nothing changed.
     // Compare its snapshot with the saved owners before considering it new work.
     const dropped = [];
-    if (previous?.files) {
-      const {record} = previous, parked = L.get(record.id);
-      if (isDraft(parked) && matchesSnapshot(owner,parked,previous.files,record)) {
-        L.delete(parked.id);
-        if (parked.letter !== record.letter && (D.has(record.id) || open?.id === record.id)) dropped.push({what: "relabel", letter: record.letter});
-      }
+    const record = previous?.record, parked = L.get(record?.id);
+    if (onlyParked(owner,parked,previous)) {
+      L.delete(parked.id);
+      if (parked.letter !== record.letter && (D.has(record.id) || open?.id === record.id)) dropped.push({what: "relabel", letter: record.letter});
     }
-    const work = (l, b) => !b || l.root !== b.root || b.status === "draft" && l.status !== "draft";
     const what = (l, b) => !l ? "delete" : l.letter !== b?.letter ? "relabel" : "status change";
     const out = [], kept = [], gone = [], fromHere = new Set();
     const take = (r, local) => { out.push(r); if (local) fromHere.add(r); };
@@ -715,10 +723,10 @@ globalThis.WaffleRevisionStore = (() => {
       const b = B.get(id), l = L.get(id);
       if (l) {
         if (same(l, b) || same(l, d) || l.root === d.root && l.status === d.status && l.letter === d.letter) take(d);
-        else if (same(d, b)) { if (follow && !work(l, b)) { take(d); dropped.push({what: what(l, b), letter: b.letter}); } else take(l, true); }
+        else if (same(d, b)) { if (follow && !isWork(l, b)) { take(d); dropped.push({what: what(l, b), letter: b.letter}); } else take(l, true); }
         else {
           take(d);
-          if (work(l, b)) { const copy = {...l, id: newId(), from: l.letter, fromId: l.id}; take(copy, true); kept.push({entry: copy, was: l.letter}); }
+          if (isWork(l, b)) { const copy = {...l, id: newId(), from: l.letter, fromId: l.id}; take(copy, true); kept.push({entry: copy, was: l.letter}); }
           else dropped.push({what: what(l, b), letter: (b || l).letter});
         }
       } else if (b && same(d, b) && !follow) continue; // deleted here, unchanged on disk
@@ -727,7 +735,7 @@ globalThis.WaffleRevisionStore = (() => {
     for (const [id, l] of L) {
       if (D.has(id)) continue;
       const b = B.get(id);
-      if (b && !work(l, b)) { gone.push(b); continue; }
+      if (b && !isWork(l, b)) { gone.push(b); continue; }
       take(l, true);
       if (follow || b) kept.push({entry: l, was: l.letter});
     }
@@ -869,13 +877,18 @@ globalThis.WaffleRevisionStore = (() => {
   // A recovered draft's revisions against the folder's saved ones: every saved frozen revision stays as saved (the draft
   // may only have changed its status, released or obsolete), one saved after the draft was written is added, and one
   // only the draft names whose chunks neither the folder nor the draft still holds is left out, so the rest saves.
-  // Returns the letters left out.
+  // Work the draft has on a revision that another window released since stays too, under an ID and a label of its own,
+  // unless its design is the open one. copy.own: the revisions with such work (ownWork); a draft that does not say may
+  // have it in any. Returns the letters left out.
   function recover(p, saved = [], copy) {
     const frozen = new Map(saved.filter(r => plain(r) && r.status !== "draft").map(r => [r.id, r]));
     const both = s => ["released", "obsolete"].includes(s);
-    const store = plain(p.revisionStore) ? p.revisionStore : {}, out = [], seen = new Set(), left = [];
+    const store = plain(p.revisionStore) ? p.revisionStore : {}, out = [], seen = new Set(), left = [], work = [];
     for (const r of list(p)) {
       const s = frozen.get(r.id);
+      if (s && r.root !== s.root && r.id !== working(p)?.id && (copy?.own?.includes(r.id) ?? true)) {
+        try { if (!matchesSnapshot(p, s, nativeFiles(entrySnapshot(p, r)), r)) work.push(r); } catch { /* silent: probe (as below) */ left.push(r.letter); }
+      }
       if (s) { seen.add(r.id); out.push(both(r.status) && both(s.status) ? {...s, status: r.status} : s); continue; }
       try { reach(store, r.root, new Set(), true); out.push(r); } catch { /* silent: probe (its chunks are gone: left out, and said) */ left.push(r.letter); }
     }
@@ -892,6 +905,11 @@ globalThis.WaffleRevisionStore = (() => {
         const notes = w?.id === origin.id ? w.notes : origin.notes;
         p.revision = draftRecord(letter, today(), issuedWith(p, letter), notes, origin);
       }
+    }
+    for (const r of work) {
+      const entry = restamp(p, r, {...r, id: newId(), letter: nextLetter(p), from: r.letter, fromId: r.id});
+      p.revisions.push(entry);
+      raiseMark(p, entry.letter);
     }
     return left;
   }
@@ -1017,6 +1035,6 @@ globalThis.WaffleRevisionStore = (() => {
     return {before, after, from: labelOf(p, a), to: labelOf(p, b)};
   }
   return Object.freeze({LIMIT, META, STATUS, sha256, chunkHash, canon, encode, decode, reach, markChunks, unsavedCopy, working, workingCopies, list, find, statusLabel, normalizeLetter, nextLetter, letterAt,
-    validate, start, setNotes, frozenDesign, freeze, newFrom, switchTo, remove, relabel, freezeEntry, isDraft, fromLabel, keepDraft, sameDesign, checkWorkingRecord, checkWorkingRelease, reconcileWorking, reconcile, raiseMark, setStatus, gc, packPlan, snapshot, readSnapshot, snapshotReadable, backedRevisions, checkSnapshots, releasesAdded, checkHistory, recordsChecks, checkLabels, checkChunks, unavailable, recover, storeStats, isWorkingRef, designOf, labelOf, compare, fields});
+    validate, start, setNotes, frozenDesign, freeze, newFrom, switchTo, remove, relabel, freezeEntry, isDraft, fromLabel, keepDraft, sameDesign, checkWorkingRecord, checkWorkingRelease, reconcileWorking, reconcile, raiseMark, setStatus, gc, packPlan, snapshot, readSnapshot, snapshotReadable, backedRevisions, checkSnapshots, releasesAdded, checkHistory, recordsChecks, checkLabels, checkChunks, unavailable, ownWork, recover, storeStats, isWorkingRef, designOf, labelOf, compare, fields});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleRevisionStore;

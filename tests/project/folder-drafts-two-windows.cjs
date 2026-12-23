@@ -1,19 +1,21 @@
 "use strict";
 // Two windows on one folder, with board revision drafts (issue 586), at the session and engine level: two folder sessions
 // over one folder, driven as the editor drives one (a design edit, a draft operation, Undo and Redo become session
-// records). Seeded random interleavings of edit, move, remove, save, review, new draft, open, start from, release, mark
-// obsolete, delete, relabel, note edit, undo and redo in each window, with the other window's saves delivered at random
-// points, and short fixed sequences for what those seldom reach. A window can host a live session, whose guest edits too, here with the
-// real session module (tests/support/live-editors.cjs). Each window reads the rest of the project when an operation needs
-// it, and a guest's edit can come at any worker call of a folder operation.
+// records). Seeded random runs of the operations below in both windows, and short fixed sequences for what those seldom
+// reach. An edit places, moves or takes out a track, a part, a definition, an image or a sheet. A window can save the
+// project, one document or a copy, host a live session whose guest edits too (the real session module,
+// tests/support/live-editors.cjs), and crash: it is opened again and its private draft gives its work back, in the window
+// or, when the folder went on, as a separate copy. A file of the folder can be away for a time. Each window reads the
+// rest of the project when an operation needs it.
 // After every step, and once both windows have followed and saved:
 //  - a draft saved to the folder stays there unless a saved delete removed it, and no save removes another window's work;
-//  - no document leaves a window or the folder, but for a sheet whose edit was undone: nothing here deletes one;
-//  - no design edit is lost: each one (a uniquely named track) is in some draft, until a delete or Undo removes it;
+//  - no document leaves a window or the folder, but for a sheet an edit here added;
+//  - no design edit is lost: each one (a uniquely named object) is in some draft, until a delete or Undo removes it;
 //  - no two entries share an id, no two live entries share a label;
 //  - every frozen revision passes the strict read a file import makes of it, marked obsolete or not;
-//  - the folder holds every file its revisions name, and every definition its parts use: some edits place an image or a
-//    part with a 3D model, held in memory only until a save;
+//  - the folder, and every copy, holds every file its revisions name and every definition its parts use;
+//  - a window can read every image and 3D model its open design names, saved or not;
+//  - after a crash the window has what it had, or the copy has what the folder does not, and no draft that nobody made;
 //  - a live session shares one draft: host and guest show the same design, or it is over for both and the guest keeps
 //    an unsaved copy with every edit it showed; Undo in it takes back this person's last edit and nobody else's, and a
 //    definition or sheet it took away stays only while something uses it; a move of what the guest holds is taken back,
@@ -33,8 +35,11 @@ const path = require("node:path"), {isDeepStrictEqual} = require("node:util");
 const live = require("../support/live-editors.cjs");
 const app = path.join(__dirname, "../../app"), paths = require("../support/app-source-paths.cjs");
 require("../support/native-cad.cjs");
-for (const name of ["zip", "sexpr", "zipjs-deflate", "format-2-models", "format-2-closure", "import-sidecars", "project-archive", "browser-project", "folder-project-engine", "format-2-upgrades", "revision-store", "folder-project", "project-session"])
+for (const name of ["i18n", "zip", "sexpr", "zipjs-deflate", "format-2-models", "format-2-closure", "import-sidecars", "project-archive", "browser-project", "folder-project-engine", "format-2-upgrades", "revision-store", "folder-project", "project-session", "leave-project", "folder-project-ui"])
   require(paths.appFileFrom(app, name + ".js"));
+const {shelf, captureRestore} = require("./folder-drafts.cjs");
+// (A private draft is written when a run says so, not by a timer.)
+globalThis.WafflePref = {get: (name, fallback) => name === "general.autosave" ? false : fallback};
 const F = WaffleFormat2, M = WaffleFormat2Model, RV = WaffleRevisionStore;
 const clone = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
 const META = ["documents", "library", "blobs", "revisionStore", "revisionAssets"];
@@ -44,14 +49,16 @@ const land = name => ({name, shapes: [], pads: [{kind: "pad", number: "1", shape
 // What a design edit places (the first of these alone outside a run): one object named by the edit, with what it brings, a
 // definition with a 3D model or a sheet. A part, a mirrored copy and an alternate use the newest definition here, and a wire
 // the newest sheet, whoever made it: the other window can take it out at the same time.
-const EDITS = ["track", "part", "newPart", "image", "part", "sheet"];
+const EDITS = ["track", "part", "newPart", "image", "part", "sheet", "sheetSymbol"];
 function newObject(p, id, {tags: n, files}, what = files ? EDITS[n % EDITS.length] : "track") {
   const main = kind => p.documents.find(d => d.kind === kind && !d.id.startsWith("sheet-"))?.id, sheet = main("schematic");
-  if (what === "image" && sheet) return {on: sheet, item: {id, kind: "image", x: n, y: 1, w: 5, h: 5, name: id + ".png", src: "data:image/png;base64," + Buffer.from(id).toString("base64")}};
+  // (An image from the clipboard is a file the host holds until a save.)
+  if (["image", "paste"].includes(what) && sheet) return {on: sheet, item: {id, kind: "image", x: n, y: 1, w: 5, h: 5, name: id + ".png", src: "data:image/png;base64," + Buffer.from(id).toString("base64")}};
   if (what === "sheet") {
     const on = p.documents.findLast(d => d.id.startsWith("sheet-"))?.id ?? "sheet-" + id;
     return {on, item: {id, kind: "wire", points: [[n, 1], [n + 1, 1]]}, sheet: on === "sheet-" + id ? {...Waffle.sheet("schematic", on), id: on} : undefined};
   }
+  if (what === "sheetSymbol" && sheet) return {on: sheet, item: {id, kind: "sheetsymbol", sheet: "sheet-" + id, name: id, x: n, y: 20, w: 20, h: 20, entries: []}, sheet: {...Waffle.sheet("schematic", id), id: "sheet-" + id}};
   const name = what === "standardPart" ? "tag-standard" : id, newest = p.library.findLast(d => isMade(d) && !(what === "mirroredPart" && d.mirrorOf));
   if (what === "alternate" && newest) return {alternate: {id, def: newest.id}};
   const made = {id: "def-" + name, name, symbol: {shapes: [], pins: [{x: 0, y: 0, number: "1"}]}, footprint: {...land(name), model3d: {file: name + ".step", stepText: "ISO-10303-21;\n" + name + "\nEND-ISO-10303-21;\n"}},
@@ -99,7 +106,30 @@ async function folder(fields) {
   p.layoutBlocks = [{format: "waffle-block", version: 2, id: "block", name: "Block", size: [1, 1], bounds: [0, 0, 1, 1], library: [{id: "def-block", name: "Block part", footprint: land("Block part")}],
     items: [{id: "block-part", kind: "part", def: "def-block", ref: "U1", value: "", x: 0, y: 0, angle: 0, layer: "Top", pinNets: {}}]}];
   const m = M.fromEditor(p, {entryDocument: board.id});
-  return WaffleBrowserProject.create(m.manifestPath, new Map(m.files.map(x => [x.path, F.serialize(x.file)])), {temporary:false});
+  const storage = WaffleBrowserProject.create(m.manifestPath, new Map(m.files.map(x => [x.path, F.serialize(x.file)])), {temporary:false}), saves = {n: 0};
+  return {...storage, host: attachments(storage.host, saves), files: storage.host, drafts: shelf(), saves};
+}
+// A host that keeps what a person pastes until a save writes it, as the desktop hosts do.
+function attachments(host, saves) {
+  const held = new Map();
+  const stage = ({ownerId, assetRef, data}) => {
+    const assetToken = "staged-" + (held.size + 1);
+    held.set(assetToken, data);
+    return {ownerId, assetRef, assetToken};
+  };
+  return {...host, stage, folderDropAsset() {},
+    async folderReadAsset({grant, lease, assetRef, assetToken, offset, length}) {
+      const file = assetToken ? {bytes: WaffleBase64.decode(held.get(assetToken))} : host.folderRead({grant, lease, paths: ["assets/" + assetRef.sha256]}).files[0];
+      if (!file) throw Error("The attachment does not exist.");
+      const bytes = file.bytes.subarray(offset, offset + length);
+      return {data: WaffleBase64.encode(bytes), offset, eof: offset + bytes.length === file.bytes.length};
+    },
+    folderDraftAssetProof: ({ownerId, assetRef}) => ({proof: F.sha256(new TextEncoder().encode(ownerId + assetRef.sha256))}),
+    folderRestoreDraftAsset(q) {
+      assert.equal(q.proof, this.folderDraftAssetProof(q).proof);
+      return stage(q);
+    },
+    folderCommit: q => (saves.n++, host.folderCommit)({...q, plan: q.plan.map(({assetToken, ...row}) => assetToken ? {...row, data: held.get(assetToken)} : row)})};
 }
 
 // One window: a folder session and what the editor keeps for it (its Undo and Redo, sealed where the editor seals).
@@ -127,8 +157,12 @@ async function window_(storage, name, {lazy = false} = {}) {
     w.shared.host.outside(project, apply, doc);
   };
   let session;
-  const w = {name, before, undo: [], redo: [], deleted: new Set(), created: new Set(), removed: new Set(), messages: [], notices: [], diagnostics: [], seq: 0};
-  session = await WaffleFolderProject.open(storage, {host: storage.host, install, installSettings: enter, uninstall: (project, apply) => enter(project, apply), workerFactory: () => {
+  const recovered = [];
+  const restoreDraft = await captureRestore({project: () => session.project, info() {}, markUnsaved() {},
+    edit(fn) { WaffleRevisionRecord.commit(session.project, () => edit(w, fn, {seal: true})); },
+    replaceProject: async project => { recovered.push(project); return true; }}, () => session);
+  const w = {name, recovered, before, undo: [], redo: [], deleted: new Set(), created: new Set(), opened: new Set(), removed: new Set(), messages: [], notices: [], diagnostics: [], seq: 0};
+  session = await WaffleFolderProject.open(storage, {host: storage.host, draftStore: storage.drafts, restoreDraft, install, installSettings: enter, uninstall: (project, apply) => enter(project, apply), workerFactory: () => {
     const job = WaffleFolderProjectEngine.create();
     engine ??= job;
     return {async run(op, message, read, readBatch) {
@@ -257,7 +291,8 @@ async function share(w) {
 }
 const delivered = async () => { for (let i = 0; i < 3; i++) await live.tick(); };
 // What the sessions of all runs did, so that a run without a live session cannot pass for one with it.
-const seen = {ended: 0, "guest edits in the folder": 0, "guest edits during a first read": 0, "edits of the other window at the guest": 0, "undone in the session": 0, "edits right behind the other window's": 0, "guests on another draft": 0, "moves of what the guest holds": 0};
+const seen = {"live sessions ended": 0, "guest edits in the folder": 0, "guest edits during a first read": 0, "edits of the other window at the guest": 0, "undone in the session": 0, "edits right behind the other window's": 0, "guests on another draft": 0, "moves of what the guest holds": 0,
+  "recovered in the window": 0, "recovered with files held in memory": 0, "recovered as a copy": 0, "copies saved": 0};
 // An object with its document and its definition, as a project has it.
 const placed = (p, id) => {
   const doc = p.documents.find(d => d.items.some(i => i.id === id)), item = doc?.items.find(i => i.id === id), alternate = p.variants?.[0]?.parts[id];
@@ -287,9 +322,76 @@ async function checkShared(w, run, op) {
     w.shared.seen = tags;
     return;
   }
-  w.shared.over = true; seen.ended++;
+  w.shared.over = true; seen["live sessions ended"]++;
   assert.ok(guest.unsaved, "the guest's copy is unsaved");
   assert.deepEqual([...w.shared.seen].filter(t => !tagsOf(guest.project).has(t) && !run.withdrawn.has(t)), [], "the guest keeps what it showed");
+}
+// The bytes of every image and 3D model the open design names can be read, each as its reference says.
+async function readable(w) {
+  const {session} = w, read = async (method, ownerId, ref) => {
+    const got = await session[method]({ownerId, assetRef: ref, modelRef: ref});
+    assert.equal(F.sha256(got.bytes ?? got), ref.sha256, "a window reads the file its design names");
+  };
+  for (const d of session.project.documents) for (const i of d.items) if (i.asset) await read("readAsset", d.id, i.asset);
+  for (const d of session.project.library) if (d.footprint?.model3d?.model) await read("readModel", d.id, d.footprint.model3d.model);
+}
+// The window crashes and is opened again. Its private draft goes back into the window, or into a project of its own.
+async function crash(w, storage, run) {
+  const {session} = w, held = union(await heldBy(w));
+  // (What the other window saved since this one read the folder shows beside the work.)
+  const alike = w.saves === storage.saves.n && !session.conflicts.size;
+  // (A settings row not saved yet is given its ID when it is written, and a new member its place among the others. A design not read in full has no files to compare.)
+  const files = async s => (await s.designFiles().catch(error => { if (/not read in this window yet/.test(error.message)) return {files: []}; throw error; })).files.map(f => [f.path, new TextDecoder().decode(f.bytes).replace(/("kind":"\w+Settings?","id":")[^"]+/g, "$1").replace(/("kind":"(?:library|document)",.*"order":")[^"]+/g, "$1")]).sort();
+  // (A layout block is read when it is needed.)
+  const settings = p => ({revisions: [], ...settingsOf(p), layoutBlocks: null}), fields = settings(session.project), design = await files(session);
+  const older = new Set((await session.listDrafts()).map(o => o.head.stamp)), {dirty} = session;
+  await session.flushDrafts({required: true});
+  const next = await window_(storage, w.name);
+  next.followed = true;
+  Object.assign(next, {created: w.created, opened: w.opened});
+  const disk = await onDisk(storage), work = new Set(disk.tags), ids = entryIds(session.project);
+  const lost = t => !work.has(t) && !run.withdrawn.has(t) && !run.left.has(t);
+  for (const offer of await next.session.listDrafts()) {
+    if (older.has(offer.head.stamp)) { await next.session.resolveDraft(offer, "discard"); continue; }
+    assert.ok(dirty, "only unsaved work is offered");
+    // (A window can stay on a draft without an ID when the folder's open one is another.)
+    const {revision} = session.project;
+    if (alike && (!revision || revision.id) && !WaffleRevisionRecord.locked(next.session.project)) assert.equal(offer.state, "matches", "work on the folder as it still is comes back in the window");
+    if (offer.state === "matches") {
+      await next.session.resolveDraft(offer, "restore");
+      if (alike) assert.deepEqual(settings(next.session.project), fields, "the settings come back");
+      if (alike && design.length) assert.deepEqual(await files(next.session), design, "the design comes back");
+      for (const t of union(await heldBy(next))) work.add(t);
+      next.deleted = w.deleted;
+      seen["recovered in the window"]++;
+      if (next.session.project.revisionAssets) seen["recovered with files held in memory"]++;
+      continue;
+    }
+    await next.session.resolveDraft(offer, "separate");
+    const copy = await copied(next);
+    for (const t of copy.tags) work.add(t);
+    // A revision only the copy has is work of this window: a release, or a draft that is not as this window read it (one
+    // opened here and parked again is written anew, and counts as work). The open design is not in it twice.
+    for (const r of copy.list) if (!disk.held.has(r.id) && !ids.has(r.id)) {
+      assert.notEqual(r.fromId, session.project.revision?.id, "a copy has the open design twice");
+      if (r.status === "draft" && !session.conflicts.size && !w.opened.has(r.fromId)) assert.notEqual(designIn(copy, r.id), designIn(w.read, r.fromId), "a copy has a draft nobody made");
+    }
+    assert.deepEqual([...held].filter(lost), [], "the copy holds what the folder does not");
+    for (const t of held) if (!disk.tags.has(t)) withdraw(run, t, w);
+    seen["recovered as a copy"]++;
+  }
+  assert.deepEqual([...held].filter(lost), [], "the window's work is back");
+  return next;
+}
+// A project written to a folder of its own, read back.
+const COPY = "Copy.waffle";
+const written = plan => onDisk(WaffleBrowserProject.create(COPY, new Map(plan.map(({path, data, bytes, text}) =>
+  [path, bytes ?? (text === undefined ? WaffleBase64.decode(data) : new TextEncoder().encode(text))])), {temporary: false}));
+// The recovered project saved to a folder (folder-project-ui.js create), from what an autosave keeps of it: plain JSON.
+async function copied({recovered}) {
+  const job = WaffleFolderProjectEngine.create();
+  await job.run({op: "convert", project: clone(recovered.at(-1)), manifest: COPY});
+  return written((await job.run({op: "conversionPlan"})).plan);
 }
 const drafts = p => RV.list(p).filter(r => r.status === "draft");
 const entryIds = p => new Set([...RV.list(p).map(r => r.id), ...(p.revision?.id ? [p.revision.id] : [])]);
@@ -368,6 +470,12 @@ const OPS = {
     const id = "tag-" + w.name + "-" + (++run.tags), open = RV.working(w.session.project);
     if (open?.id && open.status === "draft") run.origin.set(id, {id: open.id, letter: open.letter, at: run.step});
     const object = newObject(w.session.project, id, run, what);
+    if (what === "paste" && object.item.src && !w.shared) {
+      const data = object.item.src.split(",")[1], bytes = WaffleBase64.decode(data);
+      const asset = {sha256: F.sha256(bytes), mediaType: "image/png", byteLength: bytes.length};
+      w.session.stageAttachment(run.storage.host.stage({ownerId: object.on, assetRef: asset, data}));
+      delete object.item.src; object.item.asset = asset;
+    }
     edit(w, p => {
       put(p, object);
       // (In a session another part of a definition comes with a change of that definition.)
@@ -448,14 +556,20 @@ const OPS = {
   },
   async copy(w) {
     let copy;
-    try { copy = await w.session.copyTo("Copy.waffle"); }
+    try { copy = await w.session.copyTo(COPY); }
     catch (error) { if (/changed on disk|changed while preparing the copy/.test(error.message) || w.session.conflicts.size) return null; throw error; }
     if (withoutUnread(w)) return "copy without what was never read";
-    const target = WaffleBrowserProject.create("Copy.waffle"), mine = [...tagsOf(w.session.project)];
-    target.host.folderCommit({grant: target.grant, manifest: "Copy.waffle", plan: copy.plan});
-    const {tags} = await onDisk(target);
-    assert.deepEqual(mine.filter(t => !tags.has(t)), [], "a copy holds what the window shows");
+    const {tags} = await written(copy.plan), held = union(await heldBy(w));
+    assert.deepEqual([...held].filter(t => !tags.has(t)), [], "a copy has what the window holds");
+    if (!unread(w).length) assert.deepEqual([...tags].filter(t => !held.has(t)), [], "a copy has nothing else");
+    seen["copies saved"]++;
     return "copy";
+  },
+  async crash(w, pick, run) {
+    if (inSession(w) || run.away || copyOnly(w)) return null;
+    if (w.shared) run.copies.push(...tagsOf(w.shared.guest.project));
+    w.reopened = await crash(w, run.storage, run);
+    return "crash";
   },
   // A file of the folder is absent, or cut short, until it comes back (a Git checkout, a synced folder).
   async lose(w, pick, run) {
@@ -497,6 +611,7 @@ const OPS = {
     if (!list.length) return null;
     const target = list[Math.floor(pick * list.length)], files = await designFiles(w);
     try { edit(w, p => RV.switchTo(p, target.id, {files})); } catch (e) { if (e.quiet) return null; throw e; }
+    w.opened.add(target.id);
     return "open " + target.letter;
   },
   async startFrom(w, pick) {
@@ -575,14 +690,14 @@ const OPS = {
   async redo(w, pick, run) { return step(w, w.redo, w.undo, run, true) ? "redo" : null; },
 };
 // The edits by name, for the sequences that need one.
-for (const what of ["track", "image", "part", "newPart", "definition", "standardPart", "mirroredPart", "alternate", "sheet"]) OPS[what] = (w, pick, run) => OPS.edit(w, pick, run, what);
+for (const what of ["track", "image", "paste", "sheetSymbol", "part", "newPart", "definition", "standardPart", "mirroredPart", "alternate", "sheet"]) OPS[what] = (w, pick, run) => OPS.edit(w, pick, run, what);
 // Puts the bytes back, unless a save has written the file since. Returns whether it did.
 function giveBack({away: {path, bytes, lost}, file}) {
   if (file(path)?.sha256 !== lost?.sha256) return false;
   file(path, bytes);
   return true;
 }
-const WEIGHTS = [["edit", 6], ["save", 4], ["saveBoard", 1], ["copy", 1], ["lose", 1], ["deliver", 4], ["read", 2], ["newDraft", 2], ["open", 2], ["startFrom", 1], ["release", 1], ["delete", 1], ["relabel", 1], ["note", 1], ["unused", 2], ["undo", 2], ["redo", 1], ["move", 2], ["remove", 1], ["review", 1], ["hold", 2], ["obsolete", 1], ["share", 2], ["guestEdit", 5], ["guestDraft", 1]];
+const WEIGHTS = [["edit", 6], ["paste", 1], ["save", 4], ["saveBoard", 1], ["copy", 1], ["crash", 2], ["lose", 1], ["deliver", 4], ["read", 2], ["newDraft", 2], ["open", 2], ["startFrom", 1], ["release", 1], ["delete", 1], ["relabel", 1], ["note", 1], ["unused", 2], ["undo", 2], ["redo", 1], ["move", 2], ["remove", 1], ["review", 1], ["hold", 2], ["obsolete", 1], ["share", 2], ["guestEdit", 5], ["guestDraft", 1]];
 const OLDER = [["olderRelease", 2], ["olderNext", 3]];
 const FOLDERS = {open: undefined, none: undefined, older: {revision: {letter: "A", status: "draft"}}};
 
@@ -658,11 +773,17 @@ async function onDisk(storage) {
   const w = await window_(storage, "disk"), p = w.session.project;
   assert.deepEqual(p.revisionsUnavailable || [], [], "the folder holds every file its revisions name");
   assert.deepEqual(orphans(p), [], "the folder holds every definition it uses");
+  await readable(w);
   const held = await heldBy(w), paths = key => p[key].map(d => w.session.getDocumentRef(d.id).path);
-  const state = {paths: {documents: paths("documents"), library: paths("library")}, whole: mirrored(p, true), cut: mirrored(p, false), used: inUse(p), library: p.library.map(d => d.id), design: p.documents, documents: lasting(p).sort(), working: p.revision ? {id: p.revision.id, letter: p.revision.letter, status: p.revision.status} : null,
-    list: RV.list(p).map(r => ({id: r.id, letter: r.letter, status: r.status})), tags: union(held), held};
+  const state = {paths: {documents: paths("documents"), library: paths("library")}, whole: mirrored(p, true), cut: mirrored(p, false), used: inUse(p), library: p.library.map(d => d.id), design: p.documents, documents: lasting(p).sort(), working: p.revision ? {id: p.revision.id, letter: p.revision.letter, status: p.revision.status, notes: p.revision.notes} : null,
+    list: RV.list(p).map(({id, letter, status, notes, fromId}) => ({id, letter, status, notes, fromId})), tags: union(held), held};
   // (Not closed: closing a session closes the folder for every session on it, as a host's last window does.)
   return state;
+}
+// One revision in the folder: its edits and its notes.
+function designIn({held, working, list}, id) {
+  const open = working?.id === id, r = open ? working : list.find(r => r.id === id);
+  return r && JSON.stringify([[...held.get(open ? "working" : id)].sort(), r.notes]);
 }
 function checkLabels(where, state) {
   // (A released working revision is its own entry in the list.)
@@ -682,12 +803,12 @@ const stateOf = (p, held) => ({working: p.revision ? {id: p.revision.id, letter:
 const ended = {copyOnly: 0};
 const DRAFT_OPS = new Set(["newDraft", "open", "startFrom", "release", "olderRelease"]);
 async function run(ops, {log = false, after, from = "open"} = {}) {
-  const storage = await folder(FOLDERS[from]), counter = {files: true, tags: 0, notes: 0, withdrawn: new Map(), left: new Set(), guests: new Set(), kept: new Set(), origin: new Map(), parents: new Map(), created: new Map(), step: 0};
+  const storage = await folder(FOLDERS[from]), counter = {storage, copies: [], files: true, tags: 0, notes: 0, withdrawn: new Map(), left: new Set(), guests: new Set(), kept: new Set(), origin: new Map(), parents: new Map(), created: new Map(), step: 0};
   const wins = [await window_(storage, "1", {lazy: true}), await window_(storage, "2", {lazy: true})];
   counter.wins = wins;
   // A file of the folder as another program reads and writes it: file(path) reads, file(path, bytes) writes or, with null, removes it.
   counter.file = (path, bytes) => {
-    const {host, grant, manifest} = storage, {lease} = host.folderReadLease({grant}), [now] = host.folderRead({grant, lease, paths: [path]}).files;
+    const {files: host, grant, manifest} = storage, {lease} = host.folderReadLease({grant}), [now] = host.folderRead({grant, lease, paths: [path]}).files;
     host.folderRelease({grant, lease});
     if (bytes === undefined) return now;
     if (now || bytes) host.folderCommit({grant, manifest, plan: [{path, expected: now?.sha256 ?? null, ...(bytes ? {data: Buffer.from(bytes).toString("base64")} : {remove: true})}]});
@@ -700,12 +821,14 @@ async function run(ops, {log = false, after, from = "open"} = {}) {
     finally { if (back) counter.file(away.path, away.lost?.bytes ?? null); }
   };
   let disk = counter.disk = await readDisk();
+  for (const w of wins) { w.saves = 0; w.read = disk; }
   const done = [];
   try {
     for (const [n, step] of ops.entries()) {
       counter.step = n + 1;
       observe(wins, counter);
-      const w = wins[step.win], before = union(await heldBy(w)), diskBefore = disk, idsBefore = entryIds(w.session.project);
+      let w = wins[step.win];
+      const before = union(await heldBy(w)), diskBefore = disk, idsBefore = entryIds(w.session.project), current = w.saves === storage.saves.n;
       const openBefore = clone(w.session.project.revision ?? null), documents = lasting(w.session.project), complete = [...disk.whole, ...mirrored(w.session.project, true)];
       w.followed = ["deliver", "save", "saveBoard", "copy", "review", "giveBack"].includes(step.op); // (a save reads the folder first when the other window saved)
       let label;
@@ -722,6 +845,9 @@ async function run(ops, {log = false, after, from = "open"} = {}) {
       // (A session holds an edit back for a moment, so a peer's can come first.)
       if (step.pick < 0.5) for (const x of wins) await checkShared(x, counter, step.op);
       if (label == null) continue;
+      if (w.reopened) w = wins[step.win] = w.reopened;
+      if (current || w.followed && !step.op.startsWith("save")) w.saves = storage.saves.n;
+      if (step.pick < 0.5 && !counter.away) await readable(w);
       done.push(w.name + ": " + label);
       if (log) console.log("  " + done.at(-1));
       if (withoutUnread(w)) { ended.copyOnly++; return; }
@@ -771,6 +897,7 @@ async function run(ops, {log = false, after, from = "open"} = {}) {
         for (const r of diskBefore.list.concat(diskBefore.working?.id ? [diskBefore.working] : []))
           assert.ok(kept.has(r.id) || w.deleted.has(r.id), "the folder lost Rev " + r.letter + " when window " + w.name + " saved");
       }
+      if (w.saves === storage.saves.n) w.read = disk; // the folder as this window last read it
     }
     await OPS.giveBack(wins[0], 0, counter);
     if (after) await after(wins);
@@ -799,7 +926,7 @@ async function run(ops, {log = false, after, from = "open"} = {}) {
       assert.deepEqual([s.working?.id, s.list.map(r => r.id).sort()], [disk.working?.id, disk.list.map(r => r.id).sort()], "window " + w.name + " agrees with the folder");
     }
     const missing = [...live].filter(t => !disk.tags.has(t) && !counter.withdrawn.has(t));
-    const copies = new Set(wins.flatMap(w => w.shared?.over ? [...tagsOf(w.shared.guest.project)] : []));
+    const copies = new Set([...counter.copies, ...wins.flatMap(w => w.shared?.over ? [...tagsOf(w.shared.guest.project)] : [])]);
     for (const t of counter.guests) {
       if (disk.tags.has(t)) seen["guest edits in the folder"]++;
       else assert.ok(copies.has(t) || counter.withdrawn.has(t), "guest edit " + t + " is in the folder or in the guest's copy");
@@ -1671,9 +1798,24 @@ async function scenarios() {
 
 }
 
+// A window crashes after another window's save it has not read: what it starts from, what it did, and what the other saved
+// meanwhile (it opened a draft without a definition and a sheet used here and deleted the one with them, changed or
+// released the open draft, or opened or released a parked one).
+const LEFT = [["newDraft", "note"], ["track", "newDraft"], ["track", "release"]];
+const OVERTAKEN = [[["newDraft", "newPart", "mirroredPart", "sheetSymbol"], ["part", "sheet", "paste"], ["open", "delete"]],
+  [["newDraft"], ["open", "edit", "open"], ["open"]], ...LEFT.map(here => [[], here, ["edit"]]), ...[["note"], ...LEFT].map(here => [[], here, ["edit", "release"]]),
+  ...[["note"], ["edit"], ["open", "edit", "open"], ["open", "edit", "release"]].map(here => [["newDraft"], here, ["open", "edit", "release"]])];
 function generate(seed, steps, from) {
   const r = rng(seed), weights = from === "older" ? [...WEIGHTS, ...OLDER] : WEIGHTS, total = weights.reduce((n, [, x]) => n + x, 0), ops = [];
   const all = (win, ...names) => { for (const op of names) ops.push({win, op, pick: r()}); }, any = (...list) => list[Math.floor(r() * list.length)];
+  const overtaken = (win, n, ...then) => {
+    const [start, here, saved] = OVERTAKEN.at(n % OVERTAKEN.length);
+    all(win, ...start, "save"); all(1 - win, "deliver"); all(win, ...here); all(1 - win, ...saved, "save"); all(win, ...then);
+  };
+  if (!(seed % 2)) {
+    if (from === "none") all(0, "newDraft");
+    overtaken(0, seed / 2 - 2, ...(from === "open" ? ["deliver", "copy"] : ["crash"]));
+  }
   for (let i = 0; i < steps; i++) {
     let x = r() * total, op = weights[0][0];
     for (const [name, weight] of weights) { if ((x -= weight) < 0) { op = name; break; } }
@@ -1698,9 +1840,14 @@ function generate(seed, steps, from) {
     }
     else if (op === "lose") { all(win, "lose"); all(any(win, 1 - win), any("definition", "newPart", "standardPart"), "save"); if (r() < 0.3) all(win, "relabel"); all(win, "save", "giveBack"); }
     else if (op === "guestDraft") all(win, "note", "guestDraft", "undo");
+    // Often a window leaves a draft with a file only it holds before it crashes or is copied, or another save comes first.
+    else if (["crash", "copy"].includes(op) && r() < 0.3) all(win, "paste", "newPart", r() < 0.3 ? "open" : "newDraft", op);
+    else if (op === "crash" && r() < 0.7) overtaken(win, Math.floor(r() * OVERTAKEN.length), op);
+    else if (op === "copy" && r() < 0.7) overtaken(win, Math.floor(r() * OVERTAKEN.length), "deliver", op);
     else all(win, op);
   }
-  // Every second run has a session from the start, in a window that has not read the whole project.
+  // Every second run has a session from the start, in a window that has not read the whole project. The others start with
+  // a crash or a copy.
   if (seed % 2) ops.unshift({win: from === "open" ? 1 : 0, op: "share", pick: 0});
   // Each window of an open folder starts with revisions on, saved (a draft open, as both windows read it).
   return from !== "open" ? ops : [{win: 0, op: "newDraft", pick: 0}, {win: 0, op: "save", pick: 0}, {win: 1, op: "deliver", pick: 0}, ...ops];
@@ -1778,7 +1925,7 @@ require("../support/async-suite.cjs")(async () => {
         small.map(s => "window " + (s.win + 1) + " " + s.op + (s.pick ? " " + s.pick.toFixed(2) : "")).join("\n  "));
     }
   }
-  if (seeds.length >= 24) for (const [what, n] of Object.entries(seen)) assert.ok(n, "no run had a live session with: " + what);
+  if (seeds.length >= 24) for (const [what, n] of Object.entries(seen)) assert.ok(n, "no run had: " + what);
   assert.ok(ended.copyOnly <= seeds.length, "most runs go on to the end");
-  console.log("folder-drafts-two-windows: ok (" + Object.keys(FIXED).length + " fixed sequences, " + seeds.length + " seeds from each of " + Object.keys(FOLDERS).length + " folders, " + steps + " steps; " + ended.copyOnly + " ended at a copy; live sessions: " + Object.entries(seen).map(([what, n]) => n + " " + what).join(", ") + ")");
+  console.log("folder-drafts-two-windows: ok (" + Object.keys(FIXED).length + " fixed sequences, " + seeds.length + " seeds from each of " + Object.keys(FOLDERS).length + " folders, " + steps + " steps; " + ended.copyOnly + " ended at a copy; " + Object.entries(seen).map(([what, n]) => n + " " + what).join(", ") + ")");
 });

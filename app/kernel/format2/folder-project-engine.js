@@ -485,7 +485,6 @@ globalThis.WaffleFolderProjectEngine = (() => {
       for (const {bytes} of payloads.values()) stagedBytes += bytes.length;
       return {token,plan,membership,dropped,upgraded,revisionPacks:newPacks,textRepairs:codec.textRepairs() - repairedBefore,payloads:[...payloads].map(([path,{sha256}]) => ({path,sha256})),
         existingAssets:[...existingAssets.values()].filter(r => !assets.has(r.sha256)),
-        revisionAssets:revisions ? model.revisionAssetPaths(message.manifest?.revisions) : [],
         metrics:{rowsEncoded,unrelatedVisits:0,stagedBytes,transferBytes}};
     }
     function accepted(token, hashes) {
@@ -798,33 +797,34 @@ globalThis.WaffleFolderProjectEngine = (() => {
           const row = projected(m.ref,entry);
           return {...row,binaries:model.dependencies(entry.file),newer:entry.file.newer};
         }
-        case "draftBinary": {
+        case "draftBinary": { // A checked file as a design holds it in memory: a 3D model as its STEP text.
           const bytes = bytesOf(m.record), a = m.asset;
-          if (a.kind === "model") await loadModelCodec().decode(bytes,{sha256:a.sha256,byteLength:a.byteLength});
-          else if (codec.sha256(bytes) !== a.sha256 || bytes.length !== a.byteLength) throw Error("The recovery original changed.");
+          if (a.kind === "model") return dataOf(await loadModelCodec().decode(bytes,{sha256:a.sha256,byteLength:a.byteLength}));
+          if (codec.sha256(bytes) !== a.sha256 || bytes.length !== a.byteLength) throw Error("The recovery original changed.");
           return dataOf(bytes);
         }
         case "sameSettings": return codec.canonical(m.left) === codec.canonical(m.right);
         case "draftOwners": {
           // Work from the same immutable saved cursor and deltas used by Save, without advancing it.
-          const staged = plan(m), candidate = drafts.get(staged.token);
+          const staged = plan({...m,changes:m.changes.filter(change => change.put)}), candidate = drafts.get(staged.token);
           try {
             const rows = m.changes.map(change => {
               const before = saved.get(change.id), ref = members.get(change.id);
-              const next = candidate.updates.get(change.id);
+              // (A definition that is only used, not changed, is kept as it was read.)
+              const next = change.put ? candidate.updates.get(change.id) : {file:before.file,path:ref.path};
               const kind = ref?.kind || change.kind, name = change.name || ref?.name || change.owner?.name;
               const description = {id:change.id, kind, name, baseHash:before?.sha256 || null, basePath:ref?.path || null,
-                path:next?.path || ref?.path, deleted:!!change.deleted, seq:change.seq, group:change.group};
+                path:next?.path || ref?.path, deleted:!!change.deleted, seq:change.seq, group:change.group, ...(change.used && {used:true})};
               if (!next) return {...description, owner:before && projected(ref,before).owner, desiredHash:null, assetRefs:[]};
               const projectedOwner = projected({id:change.id,kind,name,path:next.path},next);
               const bytes = physical(next.file);
               const binaries = model.dependencies ? model.dependencies(next.file) : projectedOwner.deps.assets;
               return {...description,owner:projectedOwner.owner,desiredHash:codec.sha256(bytes),binaries,
                 ...(change.nativeCopy ? {nativeCopy: change.nativeCopy} : {}),
-                deps:projectedOwner.deps,newer:!!next.file.newer,assetRefs:binaries.filter(a => a.kind !== "model")};
+                deps:projectedOwner.deps,newer:!!next.file.newer,assetRefs:binaries};
             });
-            const originals = staged.plan.filter(p => p.data && p.path.startsWith("assets/")).map(p => ({sha256:p.path.slice(7),data:p.data}));
-            return {rows,originals,verify:staged.existingAssets.map(a => a.sha256)};
+            const held = model.heldBytes(candidate.encoded).map(({path,mediaType,bytes}) => ({path,mediaType,data:dataOf(bytes)}));
+            return {rows,held,verify:staged.existingAssets.map(a => a.sha256)};
           } finally { drafts.delete(staged.token); }
         }
         case "validateNativeCopy": return validateNativeCopy(m,m.read);
@@ -839,6 +839,12 @@ globalThis.WaffleFolderProjectEngine = (() => {
         case "closure": return readClosure(m);
         case "probeRecords": return probeRecords(m);
         case "archiveSaved": return archiveSaved(m);
+        // The images and 3D models the files of a plan name (those only a revision names are optional: the
+        // manifest, planned last, gives way to the other files).
+        case "planBinaries": {
+          const refs = [...drafts.get(m.token).updates.values()].reverse().flatMap(({file}) => model.dependencies(file));
+          return [...new Map(refs.filter(ref => ref.kind === "asset" || ref.kind === "model").map(ref => [ref.path,ref])).values()];
+        }
         case "copy": return copyPlan(m);
         case "convert": {
           if (typeof importScripts === "function" && !globalThis.WaffleTranslatorProvenance) importScripts("../../packages/translator-worker/translator-provenance.js");

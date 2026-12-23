@@ -19,7 +19,7 @@ const encode = text => new TextEncoder().encode(text);
 const codec = WaffleFormat2;
 const make = (header, children) => codec.create({formatVersion: "2.0", ...header}, children);
 const model = {
-  parse: codec.parse,
+  parse: codec.parse, dependencies: WaffleFormat2Model.dependencies,
   manifest(file) { return {project:{id:file.header.id,name:file.header.name,documents:[],library:[]},
     members:codec.manifestMembers(file),entryDocument:file.header.entryDocument}; },
   manifestField: WaffleFormat2Model.manifestField,
