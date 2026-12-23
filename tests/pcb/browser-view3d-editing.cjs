@@ -112,7 +112,7 @@ async function session(browser, efficiency, body, init = () => {}) {
   } finally { await page.close(); }
 }
 
-async function sameAs2D({page, frame, key, act, state, open, open3D, at2, at3, settled, drag, plain, check, loosePads}) {
+async function sameAs2D({page, frame, key, act, state, open, open3D, at2, at3, settled, drag, turnView, plain, check, loosePads}) {
   await check("the first drag in 3D waits for the router and takes the tracks along", async () => {
     assert.equal(await page.evaluate(() => !!globalThis.WaffleRouter), false, "not loaded yet");
     await open(BOARDS["a routed part"][0], ["a"]); await open3D(); await drag(true, [20, 20], MOVE);
@@ -216,6 +216,34 @@ async function sameAs2D({page, frame, key, act, state, open, open3D, at2, at3, s
     await page.evaluate(() => WaffleKeymap.setPreset("modern")); await open(BOARDS["one part"][0], ["a"]);
     try { const flat = await hints(); assert.equal(flat[0], "F"); await open3D(); const solid = await hints(); assert.equal(solid[0], ""); assert.equal(solid[3], "F"); } finally { await page.evaluate(() => WaffleKeymap.setPreset("altium")); }
     const solid = await hints(); assert.equal(solid[0], "L"); assert.equal(solid[1], "");
+  });
+
+  // ---- from below: a turn and a side are the screen's, in 3D as in the flipped 2D view
+  await check("rotate and align follow the screen from below; a typed angle and a program go by the board", async () => {
+    const rest = async run => { await run(); return (await state()).items.map(i => [i.x, i.y, i.angle || 0]); };
+    const pop = async label => { await page.locator(".v3d-pop-actions button", {hasText: label}).click(); await frame(); };
+    for (const [pitch, yaw, sign] of [[90, -90, 1], [-90, 90, -1]]) {
+      const turned = async run => { await open([part("a", 20, 20)], ["a"]); await open3D(); await turnView(yaw, pitch); return ((await rest(run))[0][2] + 360) % 360; }, clockwise = sign > 0 ? 90 : 270, other = 360 - clockwise;
+      for (const [action, turn] of [["rotate", clockwise], ["rotate-cw", clockwise], ["rotate-ccw", other]]) assert.equal(await turned(() => act(action)), turn, action + " " + pitch);
+      assert.equal(await turned(() => key("Space")), other, "Space " + pitch);
+      assert.equal(await turned(() => drag(true, [20, 20], MOVE, ["Space"])), other, "Space while dragging " + pitch);
+      assert.equal(await turned(() => page.evaluate(() => { WaffleNavHost.executeKey("view3d-rotate", 30); })), 30, "typed " + pitch);
+      assert.equal(await page.evaluate(() => { const p = JSON.parse(JSON.stringify(WaffleNavHost.project())), d = p.documents.find(x => x.id === WaffleNavHost.doc().id), from = d.items[0].angle || 0; WaffleCommandsHeadless.run(p, "rotate", {document_id: d.id, ids: ["a"], angle: 90}); return (d.items[0].angle - from + 360) % 360; }), 90, "a program " + pitch);
+      for (const [action, x] of [["align-left", sign > 0 ? 20 : 40], ["align-right", sign > 0 ? 40 : 20]]) {
+        await page.evaluate(() => WaffleLazy.need("WaffleGuides"));
+        await open([via("a", 20, 12), via("b", 28, 20), via("c", 40, 28)], ["a", "b", "c"]); await open3D(); await turnView(yaw, pitch);
+        assert.deepEqual((await rest(() => act(action))).map(p => p[0]), [x, x, x], action + " " + pitch);
+      }
+    }
+  });
+  await check("Move object in 3D leaves the tracks, Move in 3D takes them along", async () => {
+    const [items, selected] = BOARDS["a routed part"];
+    for (const [action, stay] of [["move-object", true], ["view3d-move", false]]) {
+      await open(items, selected); await open3D(); await act(action); if (stay) assert.match((await state()).status, /without its tracks/);
+      await drag(true, [20, 20], MOVE); const s = await state(), {x, y} = s.items.find(i => i.id === "a"); assert.deepEqual([x, y, s.steps], [28, 23, 1], action);
+      if (stay) assert.deepEqual(plain(s.items.filter(i => i.kind === "track")), plain(items.filter(i => i.kind === "track")), action); else assert.deepEqual(await loosePads(), [], action);
+      await act("undo"); assert.deepEqual(plain((await state()).items), plain(items), action + ": undo"); await act("view-2d");
+    }
   });
 
   // ---- the 2D view flipped and turned

@@ -568,7 +568,7 @@ globalThis.WafflePCBDrawUI = (() => {
     if (e.key === " " || e.code === "Space") {
       if (e.repeat) return true;
       const k = s.def.kind;
-      if (k === "point") { s.angle = mod(s.angle + (e.shiftKey ? -90 : 90), 360); H.info("Rotation " + s.angle + "°"); }
+      if (k === "point") { s.angle = mod(s.angle + H.boardTurn(e.shiftKey ? -90 : 90), 360); H.info("Rotation " + s.angle + "°"); }
       else if ((k === "poly" || k === "line") && !e.shiftKey) { s.knee = !s.knee; H.info("Corner flipped · " + CORNER_NAMES[prefs.corner]); }
       else if (k === "poly" || k === "line") { prefs.corner = CORNERS[(CORNERS.indexOf(prefs.corner) + 1) % CORNERS.length]; H.info(CORNER_NAMES[prefs.corner]); }
       else if (k === "arc-center") { s.cw = !s.cw; H.info(s.cw ? "Clockwise" : "Counter-clockwise"); }

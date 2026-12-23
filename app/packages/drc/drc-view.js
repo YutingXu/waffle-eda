@@ -1219,7 +1219,8 @@ globalThis.WaffleDRCView = (() => {
     else syncDragItems(dragState, curDrag || dragState.drag, board);
     if (!dragState) return;
     clearTransientViolations(); clearPreviewTimer();
-    const adaptiveSpec = canPreview(board) && !!heldBy(curDrag);
+    // (The sensor follows a pressed pointer: a move held between two clicks is previewed by the scheduler.)
+    const adaptiveSpec = !curDrag?.sticky && canPreview(board) && !!heldBy(curDrag);
     if (!adaptiveSpec && !(globalThis.WaffleAdaptiveSensors?.onDragPause && !d?.sticky && globalThis.WaffleAdaptive?.enabled?.("timing") !== false && dragState.usedSensor)) {
       S()?.plan?.("drc-preview");
     }

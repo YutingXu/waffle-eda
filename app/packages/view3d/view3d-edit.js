@@ -1048,6 +1048,7 @@ globalThis.WaffleView3DEdit = (() => {
     let snapGap = 0;
     let customAngle = 45;
     let zAxisLock = false;
+    let leavesTracks = false; // Move object leaves the attached tracks where they are, as on the 2D board; Move in 3D takes them along
     let snapHoverRaf = 0;
     let snapHoverPos = null;
     let disposed = false;
@@ -1168,7 +1169,7 @@ globalThis.WaffleView3DEdit = (() => {
         return null;
       }
       mode = target;
-      zAxisLock = false;
+      zAxisLock = leavesTracks = false;
       snapState = mode === "snap" ? {step: 1, srcFace: null, srcInst: null, hoverFace: null} : null;
       syncCursorAndButtons();
       return mode;
@@ -1198,7 +1199,8 @@ globalThis.WaffleView3DEdit = (() => {
       }
       ctx.drag.turn(op);
     }
-    const doRotate = turn => doTransform({turn}, "rotation");
+    const doRotate = turn => doTransform({turn}, "rotation");   // a typed angle, as the board has it
+    const doQuarter = turn => { ctx.activate?.(); doRotate(ctx.boardTurn(turn)); };   // a direction, as the screen shows it
     const doFlip = () => doTransform({mirror: true}, "flip");
 
     function doSetStandoff(ids, standoffMm, opts = {}) {
@@ -1221,8 +1223,9 @@ globalThis.WaffleView3DEdit = (() => {
         case "view3d-move": {
           const prev = mode;
           toggleMode("move");
+          leavesTracks = action === "move-object";
           if (mode === "move") {
-            ctx.info?.("3D Move mode: drag a component on the board plane (Alt: free, Z: standoff, Esc: exit).");
+            ctx.info?.("3D Move mode: drag a component " + (leavesTracks ? "without its tracks" : "on the board plane") + " (Alt: free, Z: standoff, Esc: exit).");
           } else if (prev === "move") {
             ctx.info?.("3D Orbit mode.");
           }
@@ -1238,8 +1241,8 @@ globalThis.WaffleView3DEdit = (() => {
           }
           return true;
         }
-        case "rotate": case "rotate-cw": doRotate(typeof param === "number" ? param : 90); return true;
-        case "rotate-ccw": doRotate(typeof param === "number" ? param : -90); return true;
+        case "rotate": case "rotate-cw": doQuarter(90); return true;
+        case "rotate-ccw": doQuarter(-90); return true;
         case "view3d-rotate": doRotate(typeof param === "number" ? param : customAngle); return true;
         case "flip-side": doFlip(); return true;
         case "escape":
@@ -1294,7 +1297,7 @@ globalThis.WaffleView3DEdit = (() => {
     // Notes what a drag takes hold of; returns what ctx.drag.begin calls back.
     function hold(ids, at) {
       dragState = {ids, pressed: ids, lifted: false, dropped: false, delta: [0, 0], dz: 0, drawn: collectDragged(viewer.scene(), ids), stop: null, ...at};
-      return {moved: d => { dragState.delta = d.lastDelta || [0, 0]; showDragged(); }, ended: dragEnded};
+      return {detach: leavesTracks, moved: d => { dragState.delta = d.lastDelta || [0, 0]; showDragged(); }, ended: dragEnded};
     }
     // False when the editor will not move them; the drag is then over (dragEnded). It may leave some where they are.
     function liftHeld() {
@@ -1581,8 +1584,8 @@ globalThis.WaffleView3DEdit = (() => {
         {label: mode === "move" ? "Exit move mode" : "Move in 3D", enabled: editable || mode === "move", run: () => toggleMode("move")},
         {label: mode === "snap" ? "Exit snap face" : "Snap face to STEP…", enabled: editable || mode === "snap", run: () => toggleMode("snap")},
         "-",
-        {label: "Rotate 90° CCW", action: "rotate-ccw", enabled: editable && hasSel, run: () => doRotate(-90)},
-        {label: "Rotate 90° CW", action: "rotate-cw", enabled: editable && hasSel, run: () => doRotate(90)},
+        {label: "Rotate 90° CCW", action: "rotate-ccw", enabled: editable && hasSel, run: () => doQuarter(-90)},
+        {label: "Rotate 90° CW", action: "rotate-cw", enabled: editable && hasSel, run: () => doQuarter(90)},
         {label: "Rotate " + customAngle + "°", enabled: editable && hasSel, run: () => doRotate(customAngle)},
         {label: "Flip to other side", action: "flip-side", enabled: editable && hasSel, run: () => doFlip()}
       ];
@@ -1730,8 +1733,8 @@ globalThis.WaffleView3DEdit = (() => {
       if (hasSel) {
         const actRow = el("div", "v3d-pop-actions");
         actRow.append(
-          mkBtn("CCW 90°", "Rotate selected components 90° counterclockwise", () => doRotate(-90)),
-          mkBtn("CW 90°", "Rotate selected components 90° clockwise", () => doRotate(90)),
+          mkBtn("CCW 90°", "Rotate selected components 90° counterclockwise", () => doQuarter(-90)),
+          mkBtn("CW 90°", "Rotate selected components 90° clockwise", () => doQuarter(90)),
           mkBtn("Flip side", "Flip selected components between Top and Bottom", () => doFlip()));
         const rotate = input => { const v = +input.value; if (Number.isFinite(v) && v !== 0) { customAngle = v; doRotate(v); } };
         const [rot, rotInput] = fieldWith(String(customAngle), "15", "°", "Custom rotation angle in degrees", rotate, "Rotate selected components by custom angle", "Rotate");

@@ -59,7 +59,7 @@ function makeBoardFixture() {
     document: () => project.documents.find(d => d.id === doc.id),
     currentProject: () => project,
     defsOf,
-    info: () => {},
+    info: () => {}, boardTurn: deg => deg,
     edit(fn, label, touchedFn) {
       const before = U.mark(project, {current: doc.id});
       U.duringEdit(fn);
