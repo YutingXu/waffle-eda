@@ -53,7 +53,7 @@ MODULES.update({
     "connector-gen": _mod("packages/library/connector-gen", "generic-parts"),
     "placeholder-parts": _mod("packages/library/placeholder-parts", "generic-parts", "symbol-wizard"),  # placeholders (library-management §14)
     "hdi": _mod("packages/pcb-stackup/hdi", "stackup", "viastack", "rules"),  # hdi-mcp
-    "support-placement": _mod("packages/pcb-placement/support-placement", "model", "connectivity", "board-edit", "pcb-draw"),  # sync-placement
+    "support-placement": _mod("packages/pcb-placement/support-placement", "model", "connectivity", "board-edit", "pcb-draw", "region-limits"),  # sync-placement
     "project-selection": _mod("kernel/model/project-selection", "revision-store", optional=False),
     "revisions": _mod("packages/history-diff-merge/revisions", "project-selection", "variants", optional=False),  # board revisions: loaded with every command (read-only gate)
     "rule-groups": _mod("packages/drc/rule-groups", "model", "rules", "rule-sets"),  # parity-coming-soon: board rule sets

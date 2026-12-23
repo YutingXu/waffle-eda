@@ -200,6 +200,7 @@ MODULES = ModuleTable({
     "board-shape-editing": _app("packages/pcb-editing/board-shape-editing", "board-shape", optional=True),
     "board-shape-sources": _app("packages/translator-worker/board-shape-sources", "board-shape"),
     "rigid-flex": _app("packages/pcb-stackup/rigid-flex", "geometry", "land-contours", "stackup", optional=True),
+    "region-limits": _app("packages/pcb-routing/region-limits", "geometry", "land-contours", "stackup", "rules", "rigid-flex", optional=True),
     "step-import": _app("packages/mcad-dxf/step-import", optional=True),
     "step-export": _app("packages/mcad-dxf/step-export", "sexpr", "step-import", "model", "stackup", "board-shape", "rigid-flex", "fab-outputs", "flex-fold", "variants"),
     "kicad-schematic": _app("packages/import-export-kicad/kicad-schematic", "kicad-records", "schematic-output", "kicad-export", "sch-objects"),
@@ -366,7 +367,7 @@ MODULES = ModuleTable({
     "insights-intent": _app("packages/insights/insights-intent", "insights", "net-intent-index", optional=True),
     "insights-pcb": _app("packages/insights/insights-pcb", "insights-core", "polygon-pour", "board-shape", "viastack", "rules", "stackup", "pcb-pours", "si", "return-path", optional=True),
     "timing": _app("packages/pcb-routing/timing-vision", "rules", "stackup", "impedance", optional=True),
-    "length": _app("packages/pcb-routing/length-tuning", "geometry", "rules", "stackup", "timing", "xsignals", optional=True),
+    "length": _app("packages/pcb-routing/length-tuning", "geometry", "rules", "stackup", "region-limits", "timing", "xsignals", optional=True),
     # High-speed suite: rule query scopes (InxSignal...), xSignals, topology, parallel segments, return path, field solver.
     "query-exchange": _app("packages/query/query-exchange"),
     "query": _app("packages/query/query", "geometry", "model", "design-query", "query-exchange", optional=True),
@@ -374,7 +375,7 @@ MODULES = ModuleTable({
     "signals-panel": _app("packages/editor-tools/signals-panel", "rules", "signals", "net-intent", "net-intent-index", optional=True),
     "topology": _app("packages/pcb-routing/topology", "rules", optional=True),
     "parallel-segment": _app("packages/drc/parallel-segment", "rules", "stackup", optional=True),
-    "return-path": _app("packages/si/return-path", "si", optional=True),
+    "return-path": _app("packages/si/return-path", "si", "region-limits", optional=True),
     "impedance-checks": _app("packages/impedance/impedance-checks", "stackup", "si", optional=True),
     "field-solver": _app("packages/impedance/field-solver", "impedance", optional=True),
     # The source checkout can run the original files before preparing its built-in package.
@@ -383,12 +384,12 @@ MODULES = ModuleTable({
     "si-solver": (HERE.parent / "extensions" / "si" / "solver.js", ("headless",), True),
     "si-channel": (HERE.parent / "extensions" / "si" / "channel.js", ("headless",), True),
     "si-sim": (HERE.parent / "extensions" / "si" / "engine.js", ("headless", "si-ibis", "si-solver", "si-channel", *SI_SUPPORT), True),
-    "router": _app("packages/pcb-routing/router", "geometry", "rules", "pcb-appearance", optional=True),
+    "router": _app("packages/pcb-routing/router", "geometry", "rules", "pcb-appearance", "region-limits", optional=True),
     # Route Suggestions (suggest_route): the engine and the habits profile.
     "route-habits": _app("packages/pcb-routing/route-habits", optional=True),
     "route-suggest": _app("packages/pcb-routing/route-suggest-engine", "geometry", "router", "route-habits", "stackup", "viastack", optional=True),
-    "fanout": _app("packages/pcb-autorouter/fanout", "rules", "pcb-appearance", optional=True),
-    "autorouter": _app("packages/pcb-autorouter/autorouter", "geometry", "rules", "connectivity", "pcb-appearance", "fanout", optional=True),
+    "fanout": _app("packages/pcb-autorouter/fanout", "rules", "pcb-appearance", "region-limits", optional=True),
+    "autorouter": _app("packages/pcb-autorouter/autorouter", "geometry", "rules", "connectivity", "pcb-appearance", "region-limits", "fanout", optional=True),
     "autorouter-v2": _app("packages/pcb-autorouter/autorouter-v2", "autorouter", "fanout", "router", "length", "viastack", optional=True),
     "api": _app("kernel/runtime/atrium-api", "model", "rules", "proposal", "sch-appearance", "pcb-edit", "sch-place", optional=True),  # sch-appearance: setDocument sheet
     "scripting": _app("shell/commands-keymap/scripting", "model", "api", optional=True),

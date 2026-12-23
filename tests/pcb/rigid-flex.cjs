@@ -272,4 +272,168 @@ const ids=(d,types=flexTypes,lib=new Map())=>R.drc(d,lib,R.create(),{types}).vio
     const q=R.resolver(d,{rules});close(q("width",{net:"X",layer:"Top",at:[40,5]}).preferred,flex.width,1e-9);close(q("width",{net:"X",layer:"Top",at:[5,5]}).preferred,main.width,1e-9);
   }else console.log("SKIP region-aware width DRC: apply scratchpad/agent-flex/flex-rules-router.py to rules.js");
 }
-console.log("PASS rigid-flex: substacks, regions, bends, z-ranges, DRC (layers, vias, bend zones, crossings, IPC-2223 radius, hatching, stiffeners), fab layers, impedance profiles in rules, key remapping.");
+// Routers refuse what the design rule check reports: copper on a layer its region lacks, and vias the Flex Via
+// Keepout rule forbids. The board is rigid with a flex notch (Top and Bottom) at its lower edge, so the straight
+// route on Inner 1 from one side to the other crosses the notch and has to go round it.
+for(const m of ["connectivity","router","diffpair","drag-reroute","bus-route","multi-route","route-suggest-engine","autorouter","fanout","autorouter-v2","length-tuning","via-fence"])
+  require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+{
+  const Rt=WaffleRouter,none=new Map(),limited=["flexLayers","flexVias"];
+  const FLEX=[[20,0],[40,0],[40,12],[20,12]],RIGID=[[0,0],[20,0],[20,12],[40,12],[40,0],[60,0],[60,20],[0,20]];
+  const regions=(d,list)=>{d.stackup.regions=list.map(([name,stack,points],i)=>({id:"r"+i,name,stack,points}));S.touch(d);return d;};
+  const notch=(...items)=>{const d=regions(board(),[["Rigid","main",RIGID],["Flex","flex",FLEX]]);d.items.push(...items);return d;};
+  const pad=(id,x,y,net,layer="Inner 1")=>({id,kind:"pad",number:"1",x,y,w:.6,h:.6,shape:"rect",layer,net});
+  const track=(id,points,layer="Inner 1",net="S")=>({id,kind:"track",net,points,width:.2,layer});
+  const via=(x,y,o={})=>({id:"v",kind:"via",x,y,diameter:.6,drill:.3,layer:"Multi",net:"S",...o});
+  // The plan applied to its board leaves nothing to report.
+  const legal=(d,plan,what,lib=none)=>{Rt.apply(d,plan);assert.deepEqual(ids(d,limited,lib),[],what);return d;};
+  // The lowest track over the middle of the notch.
+  const lowest=items=>Math.min(...items.filter(i=>i.kind==="track").flatMap(t=>t.points.slice(1).flatMap((b,i)=>{
+    const a=t.points[i];return (a[0]>30)===(b[0]>30)?[]:[a[1]+(b[1]-a[1])*(30-a[0])/(b[0]-a[0])];})));
+
+  // The limits are those of the check, for tracks, through and blind vias, with and without the rule's ban, by a bend.
+  {
+    const d=notch(),one=structuredClone(d.stackup.substacks[0]);
+    Object.assign(one,{id:"top",name:"Top only"});one.layers=S.flexLayers(["Top"],S.stored(d).layers.filter(S.isCopper));
+    d.stackup.substacks.push(one);
+    regions(d,[["Rigid","main",[[0,0],[20,0],[20,20],[0,20]]],["Flex","flex",[[20,0],[40,0],[40,20],[20,20]]],["Tail","top",[[40,0],[60,0],[60,20],[40,20]]]]);
+    RF.addBend(d,{a:[30,0],b:[30,20],angle:90,radius:1});S.touch(d);
+    const limits=WaffleRegionLimits.of(d,none);
+    for(const allowInFlex of [false,true]) {
+      const rules=R.create();rules.list.find(r=>r.type==="flexVias").allowInFlex=allowInFlex;
+      const ask=R.resolver(d,{rules}),seen=new Set();
+      for(const [from,to,lo,hi] of [["Top","Bottom",0,127],["Top","Inner 1",0,1]]) for(let x=18.05;x<42;x+=.31) {
+        const v=via(x,7,lo||hi<127?{fromLayer:from,toLayer:to}:{});
+        const refused=!!limits.viaDenial(limits.vias(ask,"S",lo,hi),[x,7],.3,.15);
+        assert.equal(refused,R.drc({...d,items:[v]},none,rules,{types:limited}).violations.length>0,JSON.stringify([allowInFlex,to,x]));
+        seen.add(refused);
+      }
+      assert.equal(seen.size,2);
+    }
+    for(const layer of ["Top","Inner 1","Bottom"]) for(const x of [10,20,20.000002,30,40,40.000002,50])
+      assert.equal(!!limits.denial(layer,[x,5]),ids({...d,items:[track("t",[[x,5],[x,6]],layer)]},limited).length>0,layer+" "+x);
+  }
+  // A board without regions, or whose regions all have every layer, limits nothing.
+  assert.equal(WaffleRegionLimits.of(board(),none),null);
+  assert.equal(WaffleRegionLimits.of(regions(board(),[["Left","main",[[0,0],[30,0],[30,20],[0,20]]],["Right","main",[[30,0],[60,0],[60,20],[30,20]]]]),none),null);
+
+  // Interactive routing.
+  for(const mode of ["push","walkaround"]) {
+    const d=notch(),s=Rt.begin(d,none,{layer:"Inner 1",start:[10,5],net:"S",mode});
+    assert.equal(s.move([50,5]).status,"ok");s.click();
+    const plan=s.commit({makeId:()=>A.id()});close(lowest(plan.add),12,1e-3,mode+" follows the notch");legal(d,plan,mode);
+  }
+  {
+    const go=(start,to,layer="Inner 1")=>Rt.begin(notch(),none,{layer,start,net:"S",mode:"push"}).move(to);
+    assert.throws(()=>go([30,5],[50,5]),/^Error: Layer Inner 1 does not exist in board region Flex\.$/);
+    assert.deepEqual(go([10,5],[20,5]).end,[20,5],"ends on the region's edge");
+    assert.deepEqual(go([20,2],[20,11]).end,[20,11],"runs along it");
+    const into=go([20,5],[30,5]);assert.equal(into.status,"blocked");assert.ok(into.end[0]<=20+1e-6,"does not enter from it");
+    assert.deepEqual(go([10,5],[50,5],"Top").end,[50,5]);
+    // A stack edit is seen by the next route on the same board.
+    const d=notch(),reach=()=>Rt.begin(d,none,{layer:"Inner 1",start:[10,5],net:"S",mode:"push"}).move([50,5]).length;
+    const round=reach();assert.ok(round>43);d.stackup.regions[1].stack="main";S.touch(d);assert.ok(reach()<41);
+    // Vias: none in flex, moved back out of it when the route came from outside; none by a bend, which is all an all-flex board forbids.
+    const s=Rt.begin(notch(),none,{layer:"Top",start:[30,5],net:"S",mode:"push"});s.move([35,5]);s.click();
+    assert.deepEqual([s.switchLayer("Bottom").message,s.addVia().message],Array(2).fill("The Flex Via Keepout rule allows no vias in flex region Flex."));
+    const from=Rt.begin(notch(),none,{layer:"Top",start:[10,5],net:"S",mode:"push"});from.move([30,5]);
+    const moved=from.switchLayer("Inner 1");assert.equal(moved.ok,true);assert.ok(moved.via.x<=19.7+1e-6&&moved.via.x>19);
+    const all=regions(board(),[["Flex","flex",[[0,0],[60,0],[60,20],[0,20]]]]);RF.addBend(all,{a:[30,0],b:[30,20],angle:90,radius:1});S.touch(all);
+    const at=x=>{const r=Rt.begin(all,none,{layer:"Top",start:[5,5],net:"S",mode:"push"});r.move([x,5]);r.click();return r.addVia();};
+    assert.equal(at(15).ok,true);assert.match(at(30).message,/^The Flex Via Keepout rule keeps vias 1 mm from bend /);
+  }
+  // A pushed track stays out of the notch too.
+  {
+    const d=notch(track("n",[[5,12.3],[55,12.3]],"Inner 1","B")),s=Rt.begin(d,none,{layer:"Inner 1",start:[10,18],net:"S",mode:"push",width:.2});
+    s.move([20,12.65]);const r=s.move([40,12.65]);assert.equal(r.status,"pushed");s.click();legal(d,s.commit({makeId:()=>A.id()}),"push");
+    const e=notch(track("n",[[5,12.3],[55,12.3]],"Inner 1","B")),t=Rt.begin(e,none,{layer:"Inner 1",start:[10,18],net:"S",mode:"push",width:.2});
+    t.move([20,12.2]);t.move([40,12.2]);t.click();legal(e,t.commit({makeId:()=>A.id()}),"push with no room below");
+  }
+  // One-shot routes, with the walkaround and on the grid.
+  for(const method of ["walkaround","grid"]) {
+    const d=notch(),r=Rt.route(d,none,{from:[10,5],to:[50,5],net:"S",layer:"Inner 1",method});
+    assert.equal(r.ok,true,method+": "+r.status);legal(d,r.plan,method);
+  }
+  {
+    const d=notch(),r=Rt.route(d,none,{from:[10,5],to:[50,5],net:"S",layers:["Top","Inner 1"],layer:"Inner 1",toLayer:"Inner 1",method:"grid"});
+    assert.equal(r.ok,true,r.status);legal(d,r.plan,"grid with vias");
+  }
+
+  // Differential pairs, buses and multi-track routes: the outermost track keeps out, not the middle of the group.
+  const pair={pair:{name:"D",positive:"D_P",negative:"D_N"},gap:.2,width:.2,rules:{clearance:.2}};
+  {
+    const d=notch(pad("p1",10,5,"D_P"),pad("n1",10,4,"D_N"),pad("p2",50,5,"D_P"),pad("n2",50,4,"D_N"));
+    const s=WaffleDiffPair.begin(d,none,{...pair,layer:"Inner 1",start:[10,5]});assert.equal(s.move([48,4.5]).status,"ok");s.click();
+    const plan=s.commit({makeId:()=>A.id()});close(lowest(plan.add),12,1e-3,"inner trace of the pair");legal(d,plan,"pair");
+    const f=notch(pad("p1",30,5,"D_P","Top"),pad("n1",30,4,"D_N","Top")),t=WaffleDiffPair.begin(f,none,{...pair,layer:"Top",start:[30,5]});t.move([33,4.5]);
+    assert.equal(t.switchLayer("Bottom").message,"The Flex Via Keepout rule allows no vias in flex region Flex.");
+    const m=notch(pad("p1",30,5,"D_P","Multi"),pad("n1",30,4,"D_N","Multi"));for(const i of m.items)i.drill=.3;
+    assert.throws(()=>WaffleDiffPair.begin(m,none,{...pair,layer:"Inner 1",start:[30,5]}),/Layer Inner 1 does not exist in board region Flex\./);
+  }
+  {
+    const nets=["N0","N1","N2","N3"],pads=(x,layer)=>nets.map((n,i)=>pad(n+x,x,3+i,n,layer));
+    for(const mode of ["push","walkaround"]) {
+      const d=notch(...pads(10),...pads(50)),s=WaffleBusRoute.begin(d,none,{nets,near:[10,4],layer:"Inner 1",mode});
+      assert.equal(s.move([48,4.5]).status,"ok");s.click();
+      const plan=s.commit();close(lowest(plan.add),12,1e-3,"innermost track of the bus");legal(d,plan,"bus "+mode);
+    }
+    const d=notch(...pads(25,"Top"),...pads(50,"Top"));
+    assert.throws(()=>WaffleBusRoute.begin(d,none,{nets,near:[25,4],layer:"Inner 1"}),/Layer Inner 1 does not exist in board region Flex \(N0\)\./);
+    const s=WaffleBusRoute.begin(d,none,{nets,near:[25,4],layer:"Top"});s.move([32,4.5]);
+    assert.equal(s.switchLayer("Inner 1").ok,true);s.move([55,4.5]);s.click();legal(d,s.commit(),"the via array leaves the flex");
+    const r=WaffleMultiRoute.plan(notch(),none,{starts:[0,1,2].map(i=>({at:[10,3+i],net:"N"+i})),to:[50,5],layer:"Inner 1"});
+    assert.equal(r.routed,3);legal(notch(),r.plan,"multi-route");
+  }
+  // Dragging a part re-routes its tracks.
+  {
+    const lib=new Map([["one",{id:"one",footprint:{pads:[{number:"1",x:0,y:0,w:.6,h:.6,shape:"round",layer:"Multi",drill:.3}]}}]]);
+    const part=(id,x,y)=>({id,kind:"part",ref:id,def:"one",x,y,angle:0,layer:"Top",pinNets:{1:"S"}});
+    const d=notch(part("U1",10,16),part("U2",50,5),track("t",[[10,16],[21,5],[50,5]]));
+    const s=WaffleDragReroute.dragSession(d,lib,["U1"],{});s.move([0,-11]);const plan=s.commit();
+    assert.equal(plan.routed,1);legal(d,plan,"drag",lib);
+    const t=d.items.find(i=>i.kind==="track");assert.deepEqual([t.points[0],t.points.at(-1)],[[10,5],[50,5]],"the track follows the part");
+  }
+  // Route suggestions.
+  {
+    const E=WaffleRouteSuggestEngine,query=(from,fromLayer,o={})=>E.suggest(notch(),none,{net:"S",from,to:[50,5],fromLayer,toLayer:"Inner 1",layers:["Top","Inner 1","Bottom"],budgetMs:1e6,...o});
+    for(const r of [query([10,5],"Inner 1"),query([30,5],"Top"),
+      query([10,4.6],"Inner 1",{net:"D_P",to:[50,4.6],layers:["Inner 1"],pair:{partner:"D_N",from2:[10,5.4],to2:[50,5.4],gap:.3,width:.2}})]) {
+      assert.ok(r.alternatives.length,r.reason);
+      for(const a of r.alternatives)legal(notch(),E.toPlan(a,{net:"S"}),"suggestion "+a.kind);
+    }
+    assert.equal(query([30,5],"Inner 1").reason,"Layer Inner 1 does not exist in board region Flex.");
+  }
+  // The autorouters: round the notch on inner layers, vias outside flex, and a pad on a missing layer explained.
+  for(const [engine,M] of [["v1",WaffleAutorouter],["v2",WaffleAutorouterV2]]) {
+    const run=(layers,...items)=>{const d=notch(...items),out=M.routeBoard(d,none,{layers});return {d,out};};
+    const round=run(["Inner 1"],pad("a",10,5,"S"),pad("b",50,5,"S"));
+    assert.equal(round.out.report.routed,1,engine);assert.ok(lowest(round.out.add)>12-1e-3);legal(round.d,round.out,engine);
+    const change=run(["Top","Bottom"],pad("a",30,5,"S","Top"),pad("b",34,5,"S","Bottom"));
+    assert.equal(change.out.report.routed,1,engine);legal(change.d,change.out,engine+" with a via");
+    const lost=run(["Top","Inner 1"],pad("a",30,5,"S"),pad("b",50,5,"S"));
+    assert.equal(lost.out.report.routed,0,engine);assert.ok(lost.out.report.notes.includes("S: Layer Inner 1 does not exist in board region Flex."),engine);
+  }
+  // Fanout: no via in flex, with the reason for each pad; a part across the edge fans out on its rigid side.
+  {
+    const pads=[];for(let i=0;i<8;i++)for(const [n,x] of [[i+1,-2.5],[i+9,2.5]])pads.push({number:String(n),x,y:i-3.5,w:1,h:.5,shape:"rect",layer:"Top"});
+    const lib=new Map([["ic",{id:"ic",name:"IC",footprint:{name:"SO",pads}}]]),pinNets=Object.fromEntries(pads.map(p=>[p.number,"N"+p.number]));
+    const ic=(id,x)=>({id,kind:"part",ref:id,def:"ic",x,y:6,angle:0,layer:"Top",pinNets});
+    for(const plan of ["plan","planV2"]) {
+      const inside=WaffleFanout[plan](notch(ic("U1",30),ic("U2",52)),lib,{components:["U1"]});
+      assert.equal(inside.add.length,0,plan);assert.deepEqual([...new Set(inside.report.skipped.map(s=>s.reason))],["The Flex Via Keepout rule allows no vias in flex region Flex."]);
+      const d=notch(ic("U1",19),ic("U2",52)),across=WaffleFanout[plan](d,lib,{components:["U1"]});
+      assert.ok(across.report.fanned>=8,plan);legal(d,across,plan,lib);
+    }
+  }
+  // Length tuning along the notch, and via fences across it.
+  {
+    const t=track("t",[[21,12.1],[39,12.1]]),d=notch(t),clearanceFn=WaffleLength.clearanceFor(d,none,{net:"S",layer:"Inner 1",clearance:.2,gap:.3,skip:new Map([["t",new Set([0])]])});
+    for(const side of [1,-1]) {
+      const r=WaffleLength.tune({a:t.points[0],b:t.points[1],width:.2,length:18},{extra:4,style:"accordion",side,amplitude:1.5,maxAmplitude:3,gap:.3,clearanceFn});
+      assert.deepEqual(ids({...d,items:[{...t,points:r.points||t.points}]},limited),[],"tuning on side "+side);
+    }
+    const rf=notch(track("rf",[[5,6],[55,6]],"Top","RF")),p=WaffleViaFence.plan(rf,none,{kind:"path",source:{net:"RF"},params:{net:"GND"}});
+    assert.ok(p.add.length>20&&p.stats.reasons.flex>0);legal(rf,p,"via fence");
+  }
+}
+console.log("PASS rigid-flex: substacks, regions, bends, z-ranges, DRC (layers, vias, bend zones, crossings, IPC-2223 radius, hatching, stiffeners), fab layers, impedance profiles in rules, key remapping, routers.");

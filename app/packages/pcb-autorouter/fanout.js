@@ -94,8 +94,11 @@ globalThis.WaffleFanout = (() => {
     const cuts = (globalThis.WaffleBoardShape?.holes?.(doc) || []).filter(h => h.length >= 3).map(h => h.flat());
     for (const f of cuts) for (let i = 0, n = f.length >> 1; i < n; i++) { const j = (i + 1) % n; edges.push({k: 1, c: [f[2 * i], f[2 * i + 1], f[2 * j], f[2 * j + 1]], r: 0}); }
     const flat = outline ? outline.flat() : null;
+    // Board regions without a layer, and bends (autorouter.js regionLimits). `denied` is the last refusal of a via.
+    const limits = AU.regionLimits(doc, defs, rules, names => names.reduce((m, l) => m | (bit.get(l) || 0), 0));
+    let denied = "";
     // Does a new shape of `net` on layers `lm` keep clearance from everything? A circle is a via, any
-    // other shape a track: a keep-out stops it only when it restricts that kind (Waffle.keepoutBlocks).
+    // other shape a track: a keep-out stops it only when it restricts that kind (Waffle.keepoutBlocks). A via has its hole's diameter as S.vh.
     function clear(S, net, lm) {
       const kind = S.k === 0 ? "via" : "track";
       S.bb = G.box(S);
@@ -104,6 +107,10 @@ globalThis.WaffleFanout = (() => {
         for (const e of edges) if (G.shapeDist(S, e) < edge - EPS) return false;
         for (const f of cuts) for (let i = 0; i < S.c.length; i += 2) if (G.inside(S.c[i], S.c[i + 1], f)) return false;
       }
+      if (limits && kind === "via") {
+        const on = layers.filter((_, i) => lm & (1 << i)).map(AU.copperIndex), why = limits.viaDenial(net, S.c, 2 * S.r, S.vh, [on[0], on.at(-1)]);
+        if (why) { denied = why; return false; }
+      } else if (limits?.tracks.some(t => (t.lm & lm) && G.shapeDist(S, t) + S.r < t.clr)) return false;
       return !index.query(S.bb, 2, o => {
         if (!(o.lm & lm) || o.keepout && !A().keepoutBlocks(o.item, kind)) return false;
         if (net && o.net === net && !o.keepout) return false;
@@ -115,7 +122,9 @@ globalThis.WaffleFanout = (() => {
     function touched(shape, net, lm) {
       return index.query(G.box(shape), 0.01, o => (o.kind === "track" || o.kind === "via") && o.net === net && (o.lm & lm) && G.shapeDist(shape, o) <= 1e-6);
     }
-    return {layers, bit, all, rules, style, clear, add, touched, clr};
+    // Why pad p cannot be fanned out: its region lacks its layer, or the last refusal of a via for it, or `reason`.
+    const padDenial = p => { denied = ""; return limits?.denial(p.layer, p.at) || ""; };
+    return {layers, bit, all, rules, style, clear, add, touched, clr, padDenial, why: reason => denied || reason};
   }
 
   // ---------------------------------------------------------------- plan
@@ -165,13 +174,15 @@ globalThis.WaffleFanout = (() => {
         if (!options.powerNets && isPower(p.net)) { skip(p, "Power net (enable power nets to fan out to planes)"); return false; }
         const lm = ctx.bit.get(p.layer) || 0;
         if (!lm) { skip(p, "Pad layer is not a routing layer"); return false; }
+        const denial = ctx.padDenial(p);
+        if (denial) { skip(p, denial); return false; }
         if (ctx.touched(p.shape, p.net, lm)) { skip(p, "Already connected"); return false; }
         return true;
       };
       function place(p, via, track) {
         const st = ctx.style(p.net), lm = ctx.bit.get(p.layer);
         if (!st.vias || !ctx.rules.permitsVia(p.net,{diameter:st.vd,drill:st.vh},via)) return false;
-        const V = {k: 0, c: via, r: st.vd / 2};
+        const V = {k: 0, c: via, r: st.vd / 2, vh: st.vh};
         if (!ctx.clear(V, p.net, ctx.all)) return false;
         let T = null;
         if (track) { T = {k: 1, c: [...p.at, ...via], r: st.w / 2}; if (!ctx.clear(T, p.net, lm)) return false; }
@@ -231,7 +242,7 @@ globalThis.WaffleFanout = (() => {
             }
             if (ok) break;
           }
-          if (!ok) skip(p, "No legal via position around the ball");
+          if (!ok) skip(p, ctx.why("No legal via position around the ball"));
         }
         continue;
       }
@@ -252,7 +263,7 @@ globalThis.WaffleFanout = (() => {
         const pa = (p.pad.angle || 0) * Math.PI / 180, ux = Math.cos(pa), uy = Math.sin(pa);
         const half = Math.abs(p.pad.w / 2 * (ux * ln[0] + uy * ln[1])) + Math.abs(p.pad.h / 2 * (-uy * ln[0] + ux * ln[1]));
         if (style === "underPads") {
-          if (!place(p, [...p.at], false)) skip(p, "Via does not fit in the pad");
+          if (!place(p, [...p.at], false)) skip(p, ctx.why("Via does not fit in the pad"));
           continue;
         }
         const pitch = cl.pitch, cvv = c;
@@ -278,7 +289,7 @@ globalThis.WaffleFanout = (() => {
           }
           if (ok) break;
         }
-        if (!ok) skip(p, "No legal via position in the fanout direction");
+        if (!ok) skip(p, ctx.why("No legal via position in the fanout direction"));
       }
     }
     return {add, remove: [], report};
@@ -382,7 +393,7 @@ globalThis.WaffleFanout = (() => {
       if (!inPad) { const T = {k: 1, c: [...p.at, ...pts[0]], r: st.w / 2}; checks.push([T, ctx.bit.get(p.layer)]); items.push({kind: "track", points: [p.at, pts[0]], width: st.w, layer: p.layer}); }
       for (let i = 0; i < list.length; i++) {
         const sp = list[i], from = keys[sp.lo], to = keys[sp.hi], vlm = spanMaskOf(from, to);
-        checks.push([{k: 0, c: pts[i], r: micro.diameter / 2}, vlm, true, sp]);
+        checks.push([{k: 0, c: pts[i], r: micro.diameter / 2, vh: micro.drill}, vlm, true, sp]);
         items.push({kind: "via", x: pts[i][0], y: pts[i][1], diameter: micro.diameter, drill: micro.drill, fromLayer: from, toLayer: to, microvia: true, ...(micro.ipc && micro.ipc !== "none" ? {ipc4761: micro.ipc} : {}), ...(inPad && i === 0 ? {viaInPad: true} : {})});
         if (staggeredAt[i]) {
           const lay = keys[list[i - 1].hi];
@@ -426,7 +437,7 @@ globalThis.WaffleFanout = (() => {
       if (kind !== "micro" && !st.vias || !ctx.rules.permitsVia(p.net,{diameter:vd,drill:vh},via,span)) return false;
       const vlm = kind === "micro" ? spanMaskOf(micro.from, micro.to) : ctx.all;
       if (!holeOK(via[0], via[1], vh)) return false;
-      const V = {k: 0, c: via, r: vd / 2};
+      const V = {k: 0, c: via, r: vd / 2, vh};
       if (!ctx.clear(V, p.net, vlm)) return false;
       let T = null;
       if (track && !inPad) { T = {k: 1, c: [...p.at, ...via], r: st.w / 2}; if (!ctx.clear(T, p.net, lm)) return false; }
@@ -462,6 +473,8 @@ globalThis.WaffleFanout = (() => {
         if (isPower(p.net) && !powerOn) { skip(p, "Power net (enable power nets to fan out to planes)"); return false; }
         const lm = ctx.bit.get(p.layer) || 0;
         if (!lm) { skip(p, "Pad layer is not a routing layer"); return false; }
+        const denial = ctx.padDenial(p);
+        if (denial) { skip(p, denial); return false; }
         if (ctx.touched(p.shape, p.net, lm)) { skip(p, "Already connected"); return false; }
         return true;
       };
@@ -554,7 +567,7 @@ globalThis.WaffleFanout = (() => {
             }
             if (ok) break;
           }
-          if (!ok) skip(p, "No legal via position around the ball");
+          if (!ok) skip(p, ctx.why("No legal via position around the ball"));
         }
         continue;
       }
@@ -562,7 +575,7 @@ globalThis.WaffleFanout = (() => {
       // Perimeter parts (QFN, QFP, SOIC): power pads to plane vias (thermal array in an exposed
       // pad); signal pads only on fine-pitch parts (options.auto "fine" or an explicit component).
       const big = smd.filter(p => p.pad.w * p.pad.h > 4 * Math.max(1e-6, cl.pitch * cl.pitch) && p.pad.w > 1 && p.pad.h > 1);
-      for (const p of big) { if (eligible(p)) { if (!isPower(p.net) || options.thermal === false || !thermal(p)) skip(p, isPower(p.net) ? "No room for thermal vias" : "Exposed pad on a signal net"); } }
+      for (const p of big) { if (eligible(p)) { if (!isPower(p.net) || options.thermal === false || !thermal(p)) skip(p, isPower(p.net) ? ctx.why("No room for thermal vias") : "Exposed pad on a signal net"); } }
       const fine = wanted || options.auto === "fine" || !options.auto;
       const normals = {left: [-1, 0], right: [1, 0], top: [0, -1], bottom: [0, 1]};
       const order = [];
@@ -590,7 +603,7 @@ globalThis.WaffleFanout = (() => {
           }
           if (ok) break;
         }
-        if (!ok) skip(p, "No legal via position in the fanout direction");
+        if (!ok) skip(p, ctx.why("No legal via position in the fanout direction"));
       }
     }
     return {add, remove: [], report};

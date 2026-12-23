@@ -1133,6 +1133,7 @@ declare var WaffleRevisionsUI: WaffleGen<"WaffleRevisionsUI">; // app/revisions-
 declare var WaffleRichText: WaffleGen<"WaffleRichText">; // app/rich-text.js
 declare var WaffleRichTextEditor: WaffleGen<"WaffleRichTextEditor">; // app/rich-text-editor.js
 declare var WaffleRichTextView: WaffleGen<"WaffleRichTextView">; // app/rich-text-view.js
+declare var WaffleRegionLimits: WaffleGen<"WaffleRegionLimits">; // app/packages/pcb-routing/region-limits.js
 declare var WaffleRigidFlex: WaffleGen<"WaffleRigidFlex">; // app/rigid-flex.js
 declare var WaffleRooms: WaffleGen<"WaffleRooms">; // app/rooms.js
 declare var WaffleRouteFeel: WaffleGen<"WaffleRouteFeel">; // app/route-feel.js
