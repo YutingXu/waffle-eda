@@ -857,6 +857,7 @@ globalThis.WaffleCommandsHeadless = (() => {
         const AR = need("WaffleArrange", "packages/pcb-placement/arrange.js"), room = pick(a.room_id || fail("Give room_id.")), ids = Ro.contents(doc, room).map(i => i.id);
         if (!ids.length) fail("Room " + room.name + " has no components.");
         const r = AR.arrange(doc, defsOf(p), {ids, polygon: room.points, gap: a.gap, project: p});
+        settleBoard(p, doc);
         return {document_id: doc.id, room: room.id, moved: r.moved, failed: r.failed, locked: r.locked, moves: r.moves.slice(0, 200).map(m => ({id: m.id, ref: m.ref, to: m.to.map(v => round(v))}))};
       }
       const room = unlocked(pick(a.room_id || fail("Give room_id.")));

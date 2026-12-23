@@ -67,6 +67,11 @@ module.exports = async function oneChange(browser) {
     const place = async () => {await page.waitForFunction(() => WaffleNavHost.tool() === "paste"); await move(at(40, 22)); await page.mouse.down(); await page.mouse.up(); await page.keyboard.press("Escape");};
     const row = label => page.locator(`#inspector [aria-label^="${label}"]:visible`).first();
     const fill = async (label, value) => {await row(label).fill(value); await row(label).press("Enter"); await page.waitForTimeout(40);};
+    const vertex = async (label, value) => {
+      const more = page.locator("#inspector details").filter({has:page.locator("summary", {hasText:"Vertices"})});
+      if (!await more.evaluate(d => d.open)) await more.locator("summary").click();
+      await fill(label, value);
+    };
     const list = async (column, value) => {
       await page.evaluate(() => WafflePCBList.open({scope:"selection"}));
       await page.locator('.pl-panel [aria-label="Field to set"]').selectOption(column);
@@ -76,7 +81,7 @@ module.exports = async function oneChange(browser) {
     };
     const EDITS = {
       "typed rotation":[["a"], () => fill("Rotation (", "90")], "typed Y":[["b"], () => fill("Y (", String(14 * G))], "typed mirror":[["a"], () => row("Mirrored").click()],
-      "Y of three in the List":[PARTS, () => list("y", String(14 * G))],
+      "typed vertex":[["w"], () => vertex("X2", String(16 * G))], "Y of three in the List":[PARTS, () => list("y", String(14 * G))],
       rotate:[IDS, () => act("rotate")], mirror:[IDS, () => act("mirror-x")], "align-bottom":[PARTS, () => act("align-bottom")], "distribute-h":[PARTS, () => act("distribute-h")],
       nudge:[IDS, () => nudge(0, 1)], drag:[IDS, () => drag(at(10, 10), at(13, 14))], "drag with a turn":[IDS, () => drag(at(10, 10), at(13, 14), () => page.keyboard.press("Space"))],
       delete:[IDS, () => act("delete")], duplicate:[IDS, async () => {await act("duplicate"); await place();}],
@@ -125,6 +130,16 @@ module.exports = async function oneChange(browser) {
     check(after.steps === 0 && (await item("a")).y === 10 * G, after.steps + " undo steps, a is at " + (await item("a")).y / G);
     check(/^Nothing moved: .*would be joined\.$/.test(after.status), "says " + after.status);
     check(+(await row("Y (").inputValue()) === 10 * G, "the field shows " + await row("Y (").inputValue());
+
+    what = "a typed vertex where wires meet";
+    await open([part("a", 10, 10), part("b", 24, 10), part("c", 17, 20, {angle:90}), wire("w", [12, 10], [17, 10]), wire("x", [17, 10], [22, 10]), wire("y", [17, 10], [17, 18]),
+      {id:"j", kind:"junction", auto:true, x:17 * G, y:10 * G}], ["w"]);
+    const joins = () => page.evaluate(() => {const h = WaffleNavHost, c = Waffle.connectivity(h.doc(), h.defs()).byPin; return ["a/2", "b/1", "c/1"].map(k => c.get(k));});
+    check(new Set(await joins()).size === 1, "control: the three parts share a net");
+    await vertex("Y2", String(8 * G));
+    after = await state();
+    check(near((await item("w")).points.at(-1)[1], 8) && after.steps === 1, after.steps + " undo steps, w is " + JSON.stringify((await item("w")).points));
+    check(new Set(await joins()).size === 1, "the parts are on " + await joins());
 
     what = "a nudge past a wire";
     await open([part("a", 10, 11), part("t", 22, 13), wire("x", [12, 12], [12, 13], [20, 13])], ["a"]);

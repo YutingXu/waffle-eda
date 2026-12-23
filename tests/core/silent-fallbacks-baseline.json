@@ -304,7 +304,7 @@
   "packages/macros/macro-service.js|dependency": 5,
   "packages/macros/macros-ui.js|catch": 9,
   "packages/mcad-dxf/mcad-idx.js|catch": 1,
-  "packages/mcad-dxf/mcad-panel.js|catch": 7,
+  "packages/mcad-dxf/mcad-panel.js|catch": 6,
   "packages/mcad-dxf/mcad-panel.js|dependency": 7,
   "packages/mcad-dxf/mcad.js|catch": 1,
   "packages/mcad-dxf/step-export.js|catch": 13,

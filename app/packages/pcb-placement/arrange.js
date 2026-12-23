@@ -77,7 +77,7 @@ globalThis.WaffleArrange = (() => {
   function unplaced(doc, defs, project) {
     const D = defsOf(defs, project), outline = outlineOf(doc);
     return (doc?.items || []).filter(i => {
-      const fp = i.kind === "part" && i.locked !== true && Waffle.placedFootprint(D, i, doc);
+      const fp = i.kind === "part" && !A().locks.is(i) && Waffle.placedFootprint(D, i, doc);
       return !!fp && (!outline || !within(worldBox(i, fp), outline, 0));
     }).map(i => i.id);
   }
@@ -105,8 +105,8 @@ globalThis.WaffleArrange = (() => {
     const margin = Number.isFinite(o.margin) ? Math.max(0, o.margin) : rect || poly ? 0 : 0.5;
     const region = rect || bbox(poly || outline);
     const want = new Set(o.ids || unplaced(doc, D));
-    const parts = doc.items.filter(i => i.kind === "part" && want.has(i.id) && i.locked !== true && Waffle.placedFootprint(D, i, doc));
-    const locked = doc.items.filter(i => i.kind === "part" && want.has(i.id) && i.locked === true).map(i => i.id);
+    const parts = doc.items.filter(i => i.kind === "part" && want.has(i.id) && !A().locks.is(i) && Waffle.placedFootprint(D, i, doc));
+    const locked = doc.items.filter(i => i.kind === "part" && want.has(i.id) && A().locks.is(i)).map(i => i.id);
     if (!parts.length) return {moves: [], failed: [], locked, region, clusters: 0, ms: Math.round(now() - t0)};
 
     // Grid.
@@ -153,7 +153,7 @@ globalThis.WaffleArrange = (() => {
     // Fixed footprints, free pads and vias (mounting holes) are obstacles.
     const fixed = [];
     for (const i of doc.items) {
-      if (want.has(i.id) && i.locked !== true) continue;
+      if (want.has(i.id) && !A().locks.is(i)) continue;
       const fp = i.kind === "part" && Waffle.placedFootprint(D, i, doc);
       if (fp) { const b = worldBox(i, fp); mark(b, gap); fixed.push({item: i, box: b, kinds: new Map()}); }
       else if ((i.kind === "pad" || i.kind === "via") && Number.isFinite(i.x)) { const r = Math.max(+i.w || 0, +i.h || 0, +i.diameter || 0, +i.size || 0, 0.3) / 2; mark([i.x - r, i.y - r, i.x + r, i.y + r], gap); }
@@ -187,7 +187,7 @@ globalThis.WaffleArrange = (() => {
     // Fixed parts on the same nets pull too (their centres).
     const fixedNet = new Map();
     for (const i of doc.items) {
-      const fp = i.kind === "part" && !(want.has(i.id) && i.locked !== true) && Waffle.placedFootprint(D, i, doc);
+      const fp = i.kind === "part" && !(want.has(i.id) && !A().locks.is(i)) && Waffle.placedFootprint(D, i, doc);
       if (!fp) continue;
       const wb = worldBox(i, fp), c = [(wb[0] + wb[2]) / 2, (wb[1] + wb[3]) / 2];
       for (const net of netsOf(i, fp)) { if (!fixedNet.has(net)) fixedNet.set(net, []); fixedNet.get(net).push(c); }
@@ -249,21 +249,11 @@ globalThis.WaffleArrange = (() => {
     return {moves, failed, locked, region, clusters, grid: step, ms: Math.round(now() - t0)};
   }
 
-  function apply(doc, defs, moves, project) {
-    const D = defsOf(defs, project), byId = new Map(doc.items.map(i => [i.id, i]));
-    let n = 0;
-    for (const m of moves) {
-      const item = byId.get(m.id);
-      if (!item || item.kind !== "part") continue;
-      if (A()?.transformPart) A().transformPart(doc, item, D.get(item.def), {x: m.to[0], y: m.to[1]}); else { item.x = m.to[0]; item.y = m.to[1]; }
-      n++;
-    }
-    return n;
-  }
   /** Plan and apply in place (the caller wraps it in one undo step). */
   function arrange(doc, defs, o = {}) {
     const D = defsOf(defs, o.project), p = plan(doc, D, o);
-    let moved = apply(doc, D, p.moves, o.project), optimised = false;
+    let optimised = false;
+    WaffleBoardEdit.place(doc, o.project, p.moves.map(m => ({id: m.id, to: {x: m.to[0], y: m.to[1]}})), D);
     // Optional: autoplace refines the packed result (one short proposal, scope selected).
     const P = globalThis.WaffleAutoplace;
     if (o.optimise && !o.polygon && P?.propose && outlineOf(doc) && p.moves.length) {
@@ -271,10 +261,10 @@ globalThis.WaffleArrange = (() => {
         const res = P.propose(o.project, doc, D, {scope: "selected", components: p.moves.map(m => m.id), alternatives: 1, timeLimitMs: o.timeLimitMs || 800,
           constraints: Array.isArray(o.region) ? {region: p.region} : {}});
         const alt = res.alternatives?.[0];
-        if (alt?.moves?.length) { P.applyMoves(doc, D, alt.moves); optimised = true; }
+        if (alt?.moves?.length) { P.applyMoves(doc, o.project, alt.moves, D); optimised = true; }
       } catch { /* the packed result stands */ }
     }
-    return {...p, moved, optimised};
+    return {...p, moved: p.moves.length, optimised};
   }
   const plural = (n, w) => globalThis.WaffleI18n?.plural?.(n, w) ?? n + " " + w + (n === 1 ? "" : "s");
   function summary(r, where) {
@@ -329,5 +319,5 @@ globalThis.WaffleArrange = (() => {
     }
     return null;
   }
-  return Object.freeze({plan, apply, arrange, unplaced, command, summary, partBox, worldBox});
+  return Object.freeze({plan, arrange, unplaced, command, summary, partBox, worldBox});
 })();
