@@ -794,20 +794,16 @@ test("a publication that drops many findings measures none again; one with no fi
   } finally { A.pins = pins; U.reset(); }
 });
 
-test("publications take turns with two tables, and a list shown again after its table went is measured again", () => {
+test("a list shown again, as it was or as a new publication, is measured where its objects are now", () => {
   const U = WaffleUndoStore, items = Array.from({length:3600}, (_, i) => via("v" + i, "A", i, 1)), b = board(items), project = {library:[], documents:[b]};
-  const all = items.slice(0, 1000).map(i => ({type:"width", id:i.id})), few = all.slice(0, 500), Kept = globalThis.Float64Array;
+  const all = items.slice(0, 1000).map(i => ({type:"width", id:i.id})), few = all.slice(0, 500), Kept = globalThis.Float64Array, Places = globalThis.Int32Array;
   let made = 0;
   const seen = (list, publication, x) => M.visibleList(b, defs, list, {rev:1, publication, view:[x - .1, 0, x + .1, 2]}).map(r => r.v);
+  const counted = T => class extends T { constructor(...args) { super(...args); if (this.length >= 40) made++; } };
   U.reset(); U.record(project);
-  globalThis.Float64Array = class extends Kept { constructor(...args) { super(...args); if (this.length >= 40) made++; } };
   try {
     const lists = Array.from({length:12}, (_, k) => few.slice(k, 480 + k + k % 5 * 2)), names = lists.map(() => ({}));
-    lists.forEach((list, k) => {
-      if (k === 2) made = 0;
-      for (const x of [k, k - 1, 300]) assert.deepEqual(seen(list, names[k], x), x < k ? [] : [all[x]]);
-    });
-    assert.equal(made, 0, "columns made after the first two publications");
+    lists.forEach((list, k) => { for (const x of [k, k - 1, 300]) assert.deepEqual(seen(list, names[k], x), x < k ? [] : [all[x]]); });
     for (const k of [9, 11, 3, 10]) for (const x of [k, k - 1, 300]) assert.deepEqual(seen(lists[k], names[k], x), x < k ? [] : [all[x]], "list " + k + " again");
     const turns = (order, what) => { for (const k of order) { const name = {}; for (const x of [k, k - 1, 300, 301]) assert.deepEqual(seen(lists[k], name, x), x < k ? [] : [all[x]], "list " + k + what); } };
     turns([7, 5, 7, 1, 6], " as a new publication");
@@ -817,10 +813,41 @@ test("publications take turns with two tables, and a list shown again after its 
       M.visibleList(b, defs, [all[0]], {rev:1});
     }
     turns([9, 4, 0, 6], " after more changes than the journal tells");
-    assert.deepEqual(seen(all.slice(), {}, 900), [all[900]]); made = 0;
-    for (let k = 0; k < 3; k++) assert.deepEqual(seen(all.slice(k, 20), {}, 4), [all[4]]);
-    assert.ok(made, "a short list does not keep the columns of a long one");
-  } finally { globalThis.Float64Array = Kept; U.reset(); }
+    seen(lists[2], {}, 300);
+    globalThis.Float64Array = counted(Kept); globalThis.Int32Array = counted(Places);
+    for (let k = 0; k < 3; k++) assert.deepEqual(seen(lists[2].slice(), {}, 300), [all[300]]);
+    assert.equal(made, 0, "the same findings again take no memory a finding");
+  } finally { globalThis.Float64Array = Kept; globalThis.Int32Array = Places; U.reset(); }
+});
+
+// A paused drag publishes the findings it leaves alone as a new list; Escape shows the old list and publication again.
+test("the list and publication from before a drag are read where the objects were, not where a preview had them", () => {
+  const U = WaffleUndoStore, t = track("t", "A", [[0, 0], [60, 0]], .2, "Top"), d = via("d", "B", 30, 20), b = board([t, d]), project = {library:[], documents:[b]};
+  const saved = [{type:"pourClearance", id:"t", at:[2, 0]}, {type:"width", id:"t", at:[2.01, 0]}], publication = {}, canvases = [{}, {}];
+  let drag = null;
+  const host = {doc:() => b, defs:() => defs, revision:() => 1, drag:() => drag};
+  const look = (list, name, canvas, scale, x0, hidden = []) => {
+    const rec = WafflePDF.recorder(400, 400), options = {hidden:new Set(hidden), layer:"Top", layerMode:"all", transientGeometry:!!drag};
+    const worldToScreen = ([x, y]) => [(x - x0) * scale, (y + 5) * scale], worldViewport = (a, pad = 0) => [x0 - pad / scale, -5 - pad / scale, x0 + (400 + pad) / scale, -5 + (400 + pad) / scale];
+    M.renderFor(host, b, list, {publication:name})?.overlay(rec.ctx, {canvas, width:400, height:400, scale, options, worldToScreen, worldViewport, selectable:() => true});
+    const pane = {docId:b.id, canvas:Object.assign(canvas, {getBoundingClientRect:() => ({left:0, top:0, width:400, height:400})}), options, view:{scale:() => scale, worldToScreen, worldViewport, selectable:() => true}};
+    return {ink:rec.list, boxes:() => M.groupAt(host, pane, list, ...worldToScreen([2, 0]), null, name)?.boxes};
+  };
+  U.reset(); U.record(project);
+  try {
+    // The far end of the track, whose marker is out of the view: its outline shows while the track is there.
+    const far = () => look(saved, publication, canvases[0], 40, 40).ink.length, before = far(), layered = look(saved, publication, canvases[0], 40, 40, ["Bottom"]).ink.length;
+    // Another pane looks at both markers as one, and is not painted again until after the drag.
+    const other = look(saved, publication, canvases[1], 5, 0), boxes = other.boxes();
+    assert.ok(before && layered && boxes?.length === 2);
+    drag = {before:{}, item:d, translation:{affected:[d]}, preview:{pushed:[{...t, points:[[0, 0], [25, 0]], layer:"Bottom"}]}};
+    assert.equal(look(saved.slice(), {}, canvases[0], 40, 40).ink.length, 0, "the pushed track ends before the view");
+    drag = null;
+    assert.deepEqual(other.boxes(), boxes, "the pane that kept its plan");
+    assert.equal(look(saved, publication, canvases[0], 40, 40, ["Bottom"]).ink.length, layered, "on its own layer again");
+    assert.equal(far(), before, "drawn again after the drag");
+    assert.equal(look(saved.slice(), {}, canvases[0], 40, 40).ink.length, before, "and by a check that finds the same");
+  } finally { U.reset(); }
 });
 
 test("a finding edited in place, or missed by more changes than the journal tells, is measured again", () => {
@@ -899,15 +926,15 @@ test("a dense view makes rows only of the findings it draws with their objects, 
 
 test("painting and picking over random publications, edits, drags, filters and cameras equal a first look", () => {
   const U = WaffleUndoStore, lib = new Map([[r2.id, r2]]), layers = ["Top", "Bottom", "In1"];
-  const types = ["width", "clearance", "courtyard", "holeSize", "unrouted", "short"];
+  const types = ["width", "clearance", "courtyard", "holeSize", "unrouted", "short", "pourClearance"];
   for (const [seed0, count] of [[5, 90], [23, 600]]) {
-    let seed = seed0, focused = null, hover = null, drag = null, waived = null, publication = {}, drawn = 0, picked = 0;
+    let seed = seed0, focused = null, hover = null, drag = null, waived = null, publication = {}, saved = null, drawn = 0, picked = 0, restored = 0;
     const r = n => (seed = seed * 48271 % 2147483647) % n;
     const items = Array.from({length:60}, (_, i) => i % 3 === 0 ? {...part("i" + i, "R" + i, r(60), r(40), {}), layer:layers[r(2)]}
       : i % 3 === 1 ? via("i" + i, "A", r(60), r(40)) : track("i" + i, "A", [[r(60), r(40)], [r(60), r(40)]], .2, layers[r(3)]));
     const b = board(items), project = {library:[r2], documents:[b]}, spot = i => i.points ? i.points[r(2)].slice() : [i.x + (r(3) - 1) * .5, i.y];
     const finding = () => {
-      const i = items[r(60)], o = items[r(60)], v = {type:types[r(6)], id:r(20) ? i.id : "gone", at:spot(i), warning:!r(3)};
+      const i = items[r(60)], o = items[r(60)], v = {type:types[r(7)], id:r(20) ? i.id : "gone", at:spot(i), warning:!r(3)};
       if (r(2)) { v.otherId = o.id; if (r(3)) v.otherAt = spot(o); }
       if (!r(9)) delete v.at;
       return v;
@@ -917,11 +944,11 @@ test("painting and picking over random publications, edits, drags, filters and c
     const host = {doc:() => b, defs:() => lib, revision:() => 1, drag:() => drag}, first = {...host, revision:() => null};
     U.reset(); U.record(project);
     try {
-      for (let step = 0; step < 150; step++) {
-        const kind = r(10), item = items[r(60)], p = panes[r(2)];
+      for (let step = 0; step < 300; step++) {
+        const kind = r(11), item = items[r(60)], p = panes[r(2)];
         const shift = i => { if (i.points) i.points = i.points.map(([x, y]) => [x + 2, y]); else i.x += 2; };
         if (kind === 0) { if (r(2)) shift(item); else if (r(2)) item.locked = !item.locked; else if (item.points) item.layer = layers[r(3)]; U.record(project, {doc:b, items:[item]}); }
-        else if (kind < 3) {
+        else if (kind < 3 && !saved) {
           for (let n = r(9); n > 0; n--) held[r(count)] = finding();
           list = held.filter(() => r(12)); if (!r(5)) list.reverse(); if (!r(4)) list.splice(0, r(list.length));
           waived = r(2) ? held.filter(() => !r(9)).map(v => ({...v, waived:{id:"w"}})) : null; publication = {};
@@ -932,7 +959,16 @@ test("painting and picking over random publications, edits, drags, filters and c
         else if (kind === 6) { p.off = new Set(items.filter(() => !r(4)).map(i => i.id)); p.options = {...p.options, layerMode:String(step)}; }
         else if (kind === 7) p.scale = [3, 5, 8, 14, 20, 31, 34, 60][r(8)];
         else if (kind === 8) { p.x = r(50); p.y = r(30); }
-        else if (drag) { Object.assign(drag.item, drag.was); drag = null; }
+        else if (kind === 9 && drag) { // (paused: what the drag leaves alone is published, and what the router pushes shows)
+          saved ??= {list, waived, publication}; publication = {};
+          list = saved.list.filter(v => r(2) || v.type === "pourClearance" || v.id !== drag.item.id && v.otherId !== drag.item.id);
+          const q = items[r(60)];
+          if (q !== drag.item) drag.preview = {pushed:[q.points ? {...q, points:q.points.map(([x, y]) => [x, y + 5]), layer:layers[r(3)]} : {...q, y:q.y + 5}]};
+        }
+        else if (drag) { // Escape
+          Object.assign(drag.item, drag.was); drag = null;
+          if (saved) { ({list, waived, publication} = saved); saved = null; restored++; }
+        }
         else { drag = {before:{}, item, was:item.points ? {points:item.points} : {x:item.x}, translation:{affected:[item]}}; shift(item); }
         for (const {canvas, scale, x, y, off, options} of panes) {
           if (!r(4)) continue; // (a pane that misses a pass or more)
@@ -953,7 +989,7 @@ test("painting and picking over random publications, edits, drags, filters and c
         }
       }
     } finally { U.reset(); }
-    assert.ok(drawn > 1000 && picked > 50, drawn + " drawn, " + picked + " picked");
+    assert.ok(drawn > 1000 && picked > 50 && restored > 5, [drawn, picked, restored].join());
   }
 });
 

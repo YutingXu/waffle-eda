@@ -149,7 +149,7 @@ globalThis.WaffleDRCMarkers = (() => {
       for (const id of ch.ids) if (prior.ids.get(id) !== ch.items.get(id)) { valid = false; break; }
       if (valid) { prior.seq = ch.seq; return prior; }
     }
-    const next = {items: doc.items, length: doc.items.length, ids: itemIndex(doc), lists: new WeakMap(), published: new WeakMap(), latest: {}, spare: {}, found: new WeakMap(), layers: [null, "Multi"], defs, store, outer, library, seq: ch?.seq};
+    const next = {items: doc.items, length: doc.items.length, ids: itemIndex(doc), lists: new WeakMap(), published: new WeakMap(), latest: {}, found: new WeakMap(), layers: [null, "Multi"], defs, store, outer, library, seq: ch?.seq};
     if (rev != null) boards.set(doc, next);
     return next;
   }
@@ -192,22 +192,27 @@ globalThis.WaffleDRCMarkers = (() => {
   //   box     the world box (NaN: none)     layer   the layers of its first and second object (0: none)
   //   print   where its points were         stamp   the pass that made the place (a pane's answers follow it)
   // places names the set of places; was and from, the set it was carried from and each finding's place there.
-  // The columns of a publication that the next one replaced are written again for the one after (g.spare): each
-  // edit brings a publication or two, and a table that lost its columns (columns.places) is not read again.
+  // A list of the same findings in the same order (another publication, a drag preview) goes on in the columns it
+  // finds: they say what the last table to write them does (columns.table), and an earlier one is not read again.
   const HIDDEN = 1, DIM = 2, LIVE = 3, NEAR = 64;
   let stamps = 0, placeSets = 0;
   const makeColumns = n => ({drawn: new Uint8Array(n), box: new Float64Array(4 * n), layer: new Uint16Array(2 * n), print: new Float64Array(n), stamp: new Uint32Array(n)});
   const boxReaches = ({box}, k, view) => !view || box[k *= 4] <= view[2] && box[k + 1] <= view[3] && box[k + 2] >= view[0] && box[k + 3] >= view[1];
-  const boxAt = ({box}, k) => box[4 * k] === box[4 * k] ? [box[4 * k], box[4 * k + 1], box[4 * k + 2], box[4 * k + 3]] : null;
+  const boxAt = (t, k) => {
+    if (t.columns.table !== t) return box(t.doc, t.defs, t.found[k], t.ids);
+    const at = t.box.subarray(4 * k, 4 * k + 4);
+    return at[0] === at[0] ? [...at] : null;
+  };
   // One number for the finding's points: any of them moved in place gives another.
   const pointPrint = ({at, otherAt}) => (at ? at[0] + at[1] * Math.SQRT2 : 1e6) + (otherAt ? (otherAt[0] + otherAt[1] * Math.E) * Math.PI : 1e7);
   // Each finding's place in the earlier list (-1: not there), or null when every one stands where it stood.
   // A publication keeps most findings in their order, so each is looked for just after the one before it, and
   // by an index of the earlier list only once many in a row are not found there.
   function placesIn(earlier, list) {
-    const n = list.length, out = new Int32Array(n).fill(-1);
+    const n = list.length;
     let k = 0, next = 0, missed = 0, index = null;
     if (earlier.length === n) { while (k < n && earlier[k] === list[k]) k++; if (k === n) return null; }
+    const out = new Int32Array(n).fill(-1);
     for (k = 0; k < n; k++) {
       let j = -1;
       if (index) j = index.get(list[k]) ?? -1;
@@ -225,7 +230,7 @@ globalThis.WaffleDRCMarkers = (() => {
     if (!list?.length) return null;
     // Some hosts expose a live drag without identifying the objects it moves: skip the committed board cache without wiping it.
     if (preview === true) { rev = null; preview = null; }
-    const g = geometry(doc, defs, rev), lists = publication ? g.published : g.lists, kept = lists.get(list), held = kept?.columns.places === kept?.places ? kept : null, kind = list[0]?.waived ? "waived" : "active";
+    const g = geometry(doc, defs, rev), lists = publication ? g.published : g.lists, held = lists.get(list)?.columns.table, kind = list[0]?.waived ? "waived" : "active";
     if (publication && held?.publication === publication && held.seq === g.seq && !preview && !held.preview && !pushed?.length) return held;
     // The places of this list, or those of the publication before it, unless the journal cannot say what moved since.
     let c = held || publication && g.latest[kind] || null;
@@ -237,15 +242,9 @@ globalThis.WaffleDRCMarkers = (() => {
     const pushedMap = pushed?.length ? new Map(pushed.filter(i => i?.id).map(i => [i.id, i])) : null;
     const ids = pushedMap?.size ? {get: id => pushedMap.get(id) ?? g.ids.get(id)} : g.ids;
     const n = list.length, from = c && placesIn(c.found, list), stay = c && !from, stamp = ++stamps;
-    let columns = c?.columns;
-    if (!stay) {
-      const spare = publication && g.spare[kind], room = spare?.drawn.length;
-      columns = room >= n && room <= 2 * n ? spare : makeColumns(publication ? n + (n >> 5) : n);
-      columns.places = ++placeSets;
-    }
-    const {drawn, box, layer, print: prints, stamp: stamped} = columns;
+    const columns = stay ? c.columns : makeColumns(n), {drawn, box, layer, print: prints, stamp: stamped} = columns;
     const t = {doc, defs, g, ids, seq: g.seq, preview, previewIds, publication, passing: previewIds && new Map(), columns, drawn, box, layer, print: prints, stamp: stamped,
-      ...(stay ? {found: c.found, places: c.places, was: c.was, from: c.from} : {found: list.slice(), places: placeSets, was: c?.places, from})};
+      ...(stay ? {found: c.found, places: c.places, was: c.was, from: c.from} : {found: list.slice(), places: ++placeSets, was: c?.places, from})};
     // Each violation still selects its own nearest pad. The transformed footprint
     // is shared only inside this pass, including when a live drag bypasses Undo.
     for (let k = 0; k < n; k++) {
@@ -260,11 +259,8 @@ globalThis.WaffleDRCMarkers = (() => {
       t.drawn[k] = draws; t.print[k] = print; t.stamp[k] = stamp;
       if (draws) place(t, k, v, pass);
     }
-    lists.set(list, t);
-    if (publication) {
-      if (!stay) { g.spare[kind] = c?.columns; if (c) c.columns.places = 0; }
-      g.latest[kind] = t;
-    }
+    lists.set(list, t); columns.table = t;
+    if (publication) g.latest[kind] = t;
     return t;
   }
   function place(t, k, v, pass) {
