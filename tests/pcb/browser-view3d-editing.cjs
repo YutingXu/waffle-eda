@@ -133,13 +133,18 @@ async function sameAs2D({page, frame, key, act, state, open, open3D, at2, at3, s
     }
     const [flat, solid] = ran, names = ({items, status, steps, selection}) => ({items: plain(items).map(({id, def, ...i}) => i), status, steps, selection: selection.length});
     assert.deepEqual(names(solid), names(flat));
-    const locked = items.find(i => i.locked), command = () => page.evaluate(([name, o, ids]) => { const p = JSON.parse(JSON.stringify(WaffleNavHost.project())), d = p.documents.find(x => x.id === WaffleNavHost.doc().id); WaffleCommandsHeadless.run(p, name, {document_id: d.id, ids, ...o}); return d.items; }, [...mcp, selected]);
+    const locked = items.find(i => i.locked), command = () => page.evaluate(([name, o, ids]) => { const p = JSON.parse(JSON.stringify(WaffleNavHost.project())), d = p.documents.find(x => x.id === WaffleNavHost.doc().id); let error = ""; try { WaffleCommandsHeadless.run(p, name, {document_id: d.id, ids, ...o}); } catch (e) { error = e.message; } return {items: d.items, error}; }, [...mcp, selected]);
     if (locked) {
-      assert.deepEqual(solid.items.find(i => i.id === locked.id), locked, "it stays");
-      // A program that names it is refused, or told that it was skipped.
-      if (edit === "flip") await assert.rejects(command(), /Locked objects would flip/); else if (mcp) assert.deepEqual((await command()).find(i => i.id === locked.id), locked);
       // A locked part is no handle to drag the others by.
       const refused = board === "a union with a locked part" || by && locked.id === "a";
+      assert.deepEqual(solid.items.find(i => i.id === locked.id), locked, "it stays");
+      // A program that names it is refused, or told that it was skipped.
+      if (mcp) {
+        const made = await command(), error = edit === "flip" ? /^Locked objects would flip/ : refused ? /^Nothing changed: Grouped objects stay together\. / : /^$/;
+        assert.match(made.error, error); assert.deepEqual(made.items.find(i => i.id === locked.id), locked);
+        // It ran on the board as the edit above left it.
+        (made.error ? assert.deepEqual : assert.notDeepEqual)(made.items, solid.items, made.error ? "a refused command moves nothing" : "the others turn");
+      }
       assert.match(solid.status, refused ? /unlock in Inspector$/ : /\(1 locked kept\)/);
       if (refused) { assert.deepEqual(solid.items, items, "nothing moved"); assert.equal(solid.steps, 0); return; }
     }
@@ -150,7 +155,7 @@ async function sameAs2D({page, frame, key, act, state, open, open3D, at2, at3, s
     }
     await act("undo"); assert.deepEqual(plain((await state()).items), plain(items), "one undo brings it back");
     if (mcp && !locked) {
-      await open(items, selected); const made = await command();
+      await open(items, selected); const {items: made, error} = await command(); assert.equal(error, "");
       const places = list => plain(list).filter(i => i.kind !== "track").map(i => [i.id, i.x, i.y, i.angle || 0, i.layer || "Top"]);
       assert.deepEqual(places(made), places(solid.items), "the MCP command");
     }
