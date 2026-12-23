@@ -186,11 +186,15 @@ globalThis.WaffleFolderProjectEngine = (() => {
       const incoming = external.get(id), previous = saved.get(id);
       if (!incoming) throw Error("Read the changed file again.");
       const {ref,item} = incoming;
+      const inline = new Map(), refused = "Resolve this structural change by accepting the disk version or saving a copy.";
       let file = item.upgrade ?? item.file;
       if (choice !== "disk" && change) {
         if (ref.kind === "library" || change.deleted || change.owner || change.name && change.name !== ref.name)
-          throw Error("Resolve this structural change by accepting the disk version or saving a copy.");
-        const patch = editDocument(previous, change);
+          throw Error(refused);
+        const put = change.put.map(editItem), state = {payloads:new Map(),models:new Map()};
+        const patch = editDocument(previous, change, state, put);
+        if (state.models.size) throw Error(refused);
+        for (const row of put) if (row.kind === "image" && !row.asset) inline.set(row.id,row);
         const conflicts = [...patch.put.map(r => r.id), ...patch.remove].filter(id =>
           JSON.stringify(previous.file.get(id)) !== JSON.stringify(item.file.get(id)));
         if (patch.header && JSON.stringify(previous.file.header) !== JSON.stringify(item.file.header))
@@ -198,7 +202,10 @@ globalThis.WaffleFolderProjectEngine = (() => {
         if (choice === "merge" && conflicts.length) return {conflicts};
         file = codec.applyDelta(item.file, patch).file;
       }
-      return projected(ref, item, file);
+      const result = projected(ref, item, file);
+      // An image not saved yet keeps its bytes in the editor: the folder has no file for its reference.
+      if (inline.size) result.owner.items = result.owner.items.map(row => inline.get(row.id) ?? row);
+      return result;
     }
     function acceptExternal({id, readToken, sha256}) {
       const next = external.get(id);
@@ -280,6 +287,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
       // only: its file stays, as every asset does (no host deletes one without a project-wide reachability check), so no
       // save, finished or not, removes a pack a revision needs.
       const revisions = message.revisions, newPacks = revisions ? model.stageRevisionPacks(encoded, revisions.chunks) : [];
+      // What a revision names that the design held only in memory is written as the design's own is.
+      if (message.revisionAssets) model.stageHeld(encoded,message.revisionAssets);
       const revisionPacks = revisions && model.revisionPacksOf(revisions, newPacks);
       const manifestEdit = message.manifest || revisions ?
         model.manifestEdits(manifest.file, message.manifest || model.manifest(manifest.file).project, {revisionPacks, snapshot: !!message.snapshot}) : null;
@@ -459,9 +468,6 @@ globalThis.WaffleFolderProjectEngine = (() => {
         const bytes = loadModelCodec().encode(model.raw);
         payloads.set(model.path,{bytes,sha256:codec.sha256(bytes)});
       }
-      // Assets and models a revision's files name whose bytes the design held only in memory (revision-store.js): written
-      // as any asset is, by digest (a host keeps an identical file that is already there).
-      for (const {path, bytes} of message.revisionAssets || []) if (!payloads.has(path)) payloads.set(path,{bytes:bytesOf(bytes),sha256:codec.sha256(bytesOf(bytes))});
       // Staged attachments a frozen revision names (a pasted image released, then deleted from the design before a
       // save): written with this save, as the design's own would have been.
       for (const {assetRef, assetToken} of message.revisionAttachments || []) {
@@ -470,7 +476,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
           assets.set(assetRef.sha256,{ref:assetRef,request:{path,expected:null,assetToken}});
       }
       const binary = [...payloads].map(([path,{bytes}]) => ({path,expected:null,data:dataOf(bytes)}));
-      drafts.set(token, {updates,membership,dropped,detached,imports:[...importChanges.values()],assets,packs:newPacks.map(pack => pack.ref)});
+      drafts.set(token, {encoded,updates,membership,dropped,detached,imports:[...importChanges.values()],assets,packs:newPacks.map(pack => pack.ref)});
       const plan = [...binary,...Array.from(assets.values(),asset=>asset.request),...targets], transferBytes = plan.reduce((total, entry) =>
         total + (entry.data?.length || 0) + (entry.splice?.edits || []).reduce((n,row)=>n+utf8.encode(row.insert).length,0), 0);
       for (const {assetRef} of message.attachments) if (assets.has(assetRef.sha256)) stagedBytes += assetRef.byteLength;
@@ -743,8 +749,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
           }
           if (unread.length) return {unread};
           for (const [path, record] of opaque) files.push({path, bytes: bytesOf({path, ...record})});
-          const payloads = planned.plan.filter(e => e.data && /^(assets|models)\//.test(e.path)).map(e => ({path: e.path, bytes: bytesOf(e)}));
-          return {manifestPath: manifest.path, files, payloads};
+          return {manifestPath: manifest.path, files, payloads: model.heldBytes(draft.encoded)};
         }
         // The saved bytes of these documents, as a revision's snapshot reuses them (revision-store.js): {id: {bytes, refs}}.
         case "savedOwners": {

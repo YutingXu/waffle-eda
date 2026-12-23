@@ -106,6 +106,8 @@ function editor(net, name, project, o = {}) {
     crypto: globalThis.crypto, document, window: null, MutationObserver: class { observe() {} }, requestAnimationFrame: f => setTimeout(f, 0), cancelAnimationFrame: clearTimeout});
   ctx.window = ctx;
   for (const f of FILES) vm.runInContext(code[f], ctx, {filename: f});
+  // (The folder session and the live session of a window ask one record module, as in the app.)
+  if (o.folder) ctx.WaffleRevisionRecord = globalThis.WaffleRevisionRecord;
   if (o.journal) { ctx.ATRIUM_UNDO_VERIFY = "throw"; vm.runInContext(code["app/kernel/transactions/undo-store.js"], ctx, {filename: "app/kernel/transactions/undo-store.js"}); U = ctx.WaffleUndoStore; U.mark(current); }
   const prefs = new Map([["collab.realtime", true], ["collab.displayName", name]]), stored = new Map();
   Object.assign(ctx.WaffleNavCommon, {ready: fn => fn(host), toast() {}});
