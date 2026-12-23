@@ -5,7 +5,9 @@
 // for (key in row) and "key" in row all answer as if it were empty. Running a mirror with its rows guarded
 // (tests/support/packed-mirror.cjs) refuses most of them where a test goes; this counts them in the source,
 // for the paths no test reaches: every such expression whose operand is named as a row is (ROW, or an element
-// of an items list), per file, against whole-rows.json. The counts are exact, both ways:
+// of an items list), per file, against whole-rows.json. ROW is every name that held a packed row when the design
+// worker's requests ran on the census board (tests/support/census-board.cjs), short ones too, and a few that
+// the files use for rows elsewhere. The counts are exact, both ways:
 //   a count that rose    pass the row through WafflePackedBoard.plain(row), or test a key with has(row, key).
 //                        When the operand is never a mirrored board's row, raise the count and say why.
 //   a count that fell    lower it (node tests/workers/whole-rows.cjs --update lowers counts, never raises one).
@@ -16,7 +18,7 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), path = re
 const {execFileSync} = require("node:child_process");
 const {scan, appScripts} = require("../support/app-scripts.cjs");
 
-const ROW = /^(?:item|i|it|row|part|track|via|pad|polygon|region|graphic|was|before|now|after|old|previous|current|live|source|next)$/;
+const ROW = /^(?:item|i|it|row|part|track|via|pad|polygon|region|graphic|was|before|now|after|old|previous|current|live|source|next|p|v|o|a|b|g|x|tr|bp|rec|src|first|object|parent|copy)$/;
 const OWN = new Set(["keys", "values", "entries", "hasOwn", "getOwnPropertyNames", "getOwnPropertyDescriptors", "assign"]);
 const OPEN = {"(": ")", "[": "]", "{": "}"};
 
@@ -44,7 +46,7 @@ function wholeRows(src) {
     if (tok[k].t === "p") {
       if (tok[k].v in OPEN) stack.push(tok[k].v);
       else if (Object.values(OPEN).includes(tok[k].v)) stack.pop();
-      if (tok[k].v === "..." && stack.at(-1) === "{") found(k, "{...}", k + 1);
+      if (tok[k].v === "..." && stack.at(-1) === "{") { if (P(k + 2, "}") && P(k + 3, "=")) found(k, "...rest of", k + 4); else found(k, "{...}", k + 1); }
     } else if (I(k, "Object") && P(k + 1, ".") && OWN.has(tok[k + 2]?.v) && P(k + 3, "(")) {
       found(k, "Object." + tok[k + 2].v, k + 4);
       if (tok[k + 2].v === "assign" && P(k + 4, "{") && P(k + 5, "}") && P(k + 6, ",")) found(k, "Object.assign", k + 7);
@@ -62,7 +64,8 @@ function wholeRows(src) {
     ["{...} item", "{...} row", "{...} item", "{...} item"]);
   assert.deepEqual(of('Object.keys(item); Object.assign({}, row); Object.assign(row, o); Object.keys(item.parameters); JSON.stringify(i, null); structuredClone(part); for (const k in track) {} "x" in via; own.hasOwnProperty.call(pad, k); Reflect.ownKeys(was)'),
     ["Object.keys item", "Object.assign row", "Object.assign row", "JSON.stringify i", "structuredClone part", "in track", "in via", "hasOwnProperty.call pad", "Reflect.ownKeys was"]);
-  assert.deepEqual(of("// {...item}\nplain(item); Object.keys(plain(item)); ({...plain(item)}); item + 1 in x"), []);
+  assert.deepEqual(of("const {x, ...rest} = item; const {...o} = options; ({x, ...p}); f({y, ...p} = a)"), ["...rest of item", "{...} p", "...rest of a"]);
+  assert.deepEqual(of("// {...item}\nplain(item); Object.keys(plain(item)); ({...plain(item)}); item + 1 in y"), []);
 }
 
 const BASELINE = path.join(__dirname, "whole-rows.json"), root = path.join(__dirname, "../.."), {source} = appScripts();
@@ -70,10 +73,14 @@ const lists = JSON.parse(execFileSync("python3", ["-B", "-c",
   "import json, runpy, sys; sys.path.insert(0, 'scripts'); b = runpy.run_path('scripts/bundle-worker.py'); print(json.dumps({'design': b['design_files']() + ['shell/loader-workers/design-worker.js'], 'refill': b['refill_files'](), 'design rules': b['drc_files']()}))"], {cwd: root, encoding: "utf8"}));
 const files = [...new Set(Object.values(lists).flat())].filter(f => !f.includes("/vendor/")).sort(), found = new Map(files.map(f => [f, wholeRows(source(f))]).filter(([, list]) => list.length));
 if (process.argv.includes("--list")) for (const [f, list] of found) for (const x of list) console.log(f + ":" + x.line + ": " + x.what);
+// Readers of rows ask the module without asking whether it is there: whoever lists model.js lists it before.
+const hosts = [["index.html", fs.readFileSync(path.join(root, "app/index.html"), "utf8")], ...files.concat("packages/fab-outputs/release-worker-modules.js", "packages/history-diff-merge/diff-worker.js", "packages/library/library-scan-worker.js", "packages/pcb-routing/route-suggest-worker.js").map(f => [f, source(f)])]
+  .filter(([, text]) => /^(?!.*\brequire\().*kernel\/model\/model\.js"/m.test(text));
+assert.equal(hosts.length, 6);
+for (const [f, text] of hosts) { const at = text.indexOf("kernel/model/packed-board.js"); assert.ok(at >= 0 && at < text.indexOf("kernel/model/model.js\""), f + " loads model.js without packed-board.js before it"); }
+for (const [name, list] of Object.entries(lists)) assert.ok(list.includes("kernel/model/packed-board.js") && list.indexOf("kernel/model/packed-board.js") < list.indexOf("kernel/model/model.js"), name + " loads the module");
 const known = JSON.parse(fs.readFileSync(BASELINE, "utf8"));
 assert.deepEqual(Object.keys(known.mirrors), Object.keys(lists), "the workers that mirror a board");
-// (live-pour-worker.js is also the design rule worker's mirror, which holds plain rows: that bundle has no packed board)
-for (const [name, list] of Object.entries(lists)) assert.equal(known.mirrors[name] === "packed", list.includes("kernel/model/packed-board.js"), name + " loads the packed board");
 const over = [], fallen = [];
 for (const f of new Set([...found.keys(), ...Object.keys(known.files)])) {
   const list = found.get(f) || [], count = known.files[f]?.count ?? 0;

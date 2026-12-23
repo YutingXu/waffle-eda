@@ -3,7 +3,8 @@
 // boards and, when they are in ~/.cache/waffle, three imported ones reads back with the same keys, order
 // and values, bit for bit, also after edits; a view keeps its identity, cannot be written, and throws once
 // released; a view given to releaseLater reads on while it is held and gives its slot back once it is not;
-// and the bytes the tables hold for each object stay within a budget.
+// and the bytes the board holds stay within a budget and never pass those of plain rows by much.
+// Boards are held both as shipped and with a table for every shape (make(1)).
 // Run: node tests/core/packed-board.cjs [--quick]   (--quick: no imported boards)
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -32,7 +33,7 @@ function random(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Mat
   const grid = [0, 1, -1, .1, .2, .3, 1e-6, -1e-6, 123.456789, 2147.483647, -2147.483647, 2147.483646];
   const off = [-0, NaN, Infinity, -Infinity, 1 / 3, .1 + .2, 1e-7, 1.5e-6, .1000001, 123.4567891, 2147.483648, -2147.483648, 2147.4836475, 5e-324, 1e21,
     Number.MAX_SAFE_INTEGER, 1.0000000000000002, 501.19793842, 1.6128999999999998];
-  const columns = row => { const B = P.make(); same(B.add(row), row, JSON.stringify(row)); return B.bytes(); };
+  const columns = row => { const B = P.make(1); same(B.add(row), row, JSON.stringify(row)); return B.bytes(); };
   const small = columns(track);
   for (const v of [...grid, ...off]) {
     const exact = grid.includes(v) && !Object.is(v, -0), at = String(v);
@@ -42,10 +43,10 @@ function random(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Mat
     }
   }
   // The one inexact number of a row need not be a coordinate: its points are kept whole too.
-  same(P.make().add({...track, width: 1 / 3}), {...track, width: 1 / 3}, "an inexact width");
+  same(P.make(1).add({...track, width: 1 / 3}), {...track, width: 1 / 3}, "an inexact width");
   assert.ok(columns({...track, width: 1 / 3}).points > small.points);
   // Every type a field can have, a type that changes between rows of one kind, and names of Object's own.
-  const B = P.make(), rows = [
+  const B = P.make(1), L = P.make(), rows = [
     {id: "1", kind: "x"}, {}, {kind: "x", id: "2"}, {id: 7, kind: null}, {id: "", kind: ""},
     {id: "3", kind: "x", a: null, b: undefined, c: true, d: false, e: "", f: "x".repeat(300), g: "Ω ↔ \ud800"},
     {id: "3", kind: "x", a: "null", b: 0, c: "true", d: 0, e: [], f: {}, g: [[1, 2]]},
@@ -54,17 +55,21 @@ function random(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Mat
     {id: "11", kind: "x", points: Object.assign([[1, 2]], {closed: true})}, {id: "12", kind: "x", points: [Object.assign([1, 2], {bulge: 1})]}, {id: "13", kind: "x", points: [, [1, 2]]},
     {id: "14", kind: "x", constructor: "c", toString: 1, hasOwnProperty: true, valueOf: null}, JSON.parse('{"id":"15","kind":"x","__proto__":{"polluted":true},"z":1}'),
     {id: "16", kind: "x", pinNets: {"1": "A", "2": "B"}, arc: {c: [1, -0], r: 2}, 5: "five", 1: "one"}];
-  const views = rows.map(B.add);
-  rows.forEach((row, k) => same(views[k], row, "row " + k));
+  // One shape but for a null and an undefined.
+  rows.push({id: "17", kind: "y", a: null}, {id: "18", kind: "y", a: undefined});
+  const views = rows.map(B.add), loose = rows.map(L.add);
+  rows.forEach((row, k) => { same(views[k], row, "row " + k); same(loose[k], row, "loose row " + k); });
+  assert.deepEqual([L.bytes().tables, L.bytes().rows], [0, rows.length]);
+  for (const key of ["a", "pinNets", "constructor", "no such", "id"]) rows.forEach((row, k) => { for (const view of [views[k], loose[k]]) assert.deepEqual([view[key], P.has(view, key)], [row[key], Object.hasOwn(row, key)]); });
   assert.equal(views[0].constructor, Object, "a name of Object's own that another row has reads as on a plain row");
   assert.equal({}.polluted, undefined);
   assert.equal(views[0].pinNets, undefined, "a field another row has reads as absent");
-  assert.equal(views.at(-1).pinNets, rows.at(-1).pinNets, "a nested value is kept by reference");
+  assert.equal(views.at(-3).pinNets, rows.at(-3).pinNets, "a nested value is kept by reference");
 }
 
 // ---- Views -------------------------------------------------------------------------------------
 {
-  const B = P.make(), row = {id: "a", kind: "via", x: 1, y: 2, net: "N1", note: undefined}, view = B.add(row);
+  const B = P.make(1), row = {id: "a", kind: "via", x: 1, y: 2, net: "N1", note: undefined}, view = B.add(row);
   assert.ok(P.is(view) && !P.is(row) && !P.is(null) && !P.is("a"));
   assert.throws(() => { view.x = 5; }, TypeError);
   assert.throws(() => { view.unheard = 5; }, TypeError, "nor given a field");
@@ -84,9 +89,57 @@ function random(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Mat
   }
 }
 
+// ---- A view given as a row ---------------------------------------------------------------------
+for (const many of [1, undefined]) {
+  // An undo hands back the row as it was.
+  const B = P.make(many), old = {id: "a", kind: "via", x: 1, net: "N", points: [[1, 2]]}, now = {...old, x: 2}, view = B.add(old), past = B.replace(view, now), redo = B.replace(view, past);
+  same(view, old, "undone"); same(redo, now, "to be redone"); same(B.add(past), old, "added"); same(P.make(many).add(past), old, "in another board");
+  same(B.replace(view, view), old, "for itself"); same(view, old, "for itself");
+}
+
+// ---- Rare shapes ---------------------------------------------------------------------------------
+{
+  const B = P.make(), row = (n, more) => ({id: "r" + n, kind: "part", x: n / 4, value: "v" + n, pinNets: {"1": "N" + n}, points: [[n, 1]], ...more}), rows = Array.from({length: 200}, (_, n) => row(n));
+  const views = rows.slice(0, 60).map(B.add), changed = B.replace(views[5], row(5, {x: 500})), other = B.add(row("other", {note: 1})), gone = B.add(row("gone"));
+  B.release(gone);
+  const later = [views[5], changed];
+  assert.deepEqual([B.bytes().tables, B.bytes().rows, B.bytes().fixed], [0, 62, 0], "61 rows of one shape and one of another");
+  views.push(...rows.slice(60, 62).map(B.add));
+  assert.equal(B.bytes().tables, 0);
+  // The 64th row brings the table, and the ones before it move there under their views, history and all.
+  const last = B.add(rows[62]), held = B.bytes();
+  assert.deepEqual([held.tables, held.rows], [1, 65]);
+  assert.ok(held.loose < 24 * 64 + 500, "one row is left: " + held.loose);
+  rows.slice(0, 62).forEach((r, n) => { if (n !== 5) same(views[n], r, "moved " + n); });
+  same(later[0], row(5, {x: 500}), "a replaced row, moved"); same(later[1], rows[5], "and as it was"); same(other, row("other", {note: 1}), "a row of another shape"); same(last, rows[62], "the 64th");
+  assert.throws(() => gone.x, /read after its release/);
+  // From a table to the loose rows and back.
+  const was = B.replace(views[0], row(0, {note: 2}));
+  same(was, rows[0], "still in the table"); same(views[0], row(0, {note: 2}), "loose");
+  B.release(B.replace(views[0], rows[0])); same(views[0], rows[0], "back");
+  // Only rows that are there count.
+  const C = P.make();
+  for (let n = 0; n < 500; n++) C.release(C.add(row(n)));
+  assert.deepEqual([C.bytes().tables, C.bytes().rows, C.bytes().loose], [0, 0, 24]);
+}
+// Shapes whose numbers are the same: with this hash, all of them.
+{
+  const {imul} = Math;
+  try {
+    Math.imul = () => 0;
+    for (const many of [1, 5]) {
+      const B = P.make(many), rows = [{id: "a", kind: "t", a: 1}, {id: "b", kind: "t", a: 1 / 3}, {id: "c", kind: "t", b: 1}, {id: "d", kind: "v", b: 1}, {id: "e", kind: "t", b: null}, {id: "f", kind: "t", b: undefined},
+        {id: "g", kind: "t", b: "1"}, {id: "h", kind: "t", b: 1, a: 1}, {id: "i", kind: "t", a: 1, b: 1}, {id: "j", kind: "t"}, {id: "k", kind: "t", b: []},
+        {id: "l", kind: "t", points: [[1, 2]]}, {id: "m", kind: "t", points: [[1 / 3, 2]]}], views = Array.from({length: 6 * rows.length}, (_, k) => B.add({...rows[k % rows.length]}));
+      views.forEach((view, k) => same(view, rows[k % rows.length], "row " + k));
+      if (many === 1) assert.equal(B.bytes().tables, rows.length, "a table a shape");
+    }
+  } finally { Math.imul = imul; }
+}
+
 // ---- Slots used again --------------------------------------------------------------------------
 {
-  const B = P.make(), via = (id, x) => ({id, kind: "via", x, y: 0, net: "N" + id}), live = B.add(via("a", 1));
+  const B = P.make(1), via = (id, x) => ({id, kind: "via", x, y: 0, net: "N" + id}), live = B.add(via("a", 1));
   const past = B.replace(live, via("a", 2)), older = B.replace(live, via("a", 3)), before = B.bytes();
   B.release(past);
   const next = B.add(via("b", 4));
@@ -99,7 +152,7 @@ function random(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Mat
 
 // ---- Points ------------------------------------------------------------------------------------
 {
-  const B = P.make(), out = [];
+  const B = P.make(1), out = [];
   for (const row of [{id: "a", kind: "t", points: [[1, 2], [3, 4], [-5.5, 6]]}, {id: "b", kind: "t", points: [[1 / 3, -0]]}, {id: "c", kind: "t", points: []}, {id: "d", kind: "t"},
     {id: "e", kind: "t", points: "none"}, {id: "f", kind: "t", points: [[1, 2, 3], [4, 5, 6]]}]) for (const r of [row, B.add(row)]) {
     const want = Array.isArray(row.points) ? row.points : [];
@@ -112,7 +165,7 @@ function random(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Mat
 
 // A path changed over and over: the pool gives its room back, and the paths that did not change stay.
 {
-  const B = P.make(), path = n => ({id: "p" + n, kind: "t", points: Array.from({length: 50}, (_, k) => [k + n / 8, k % 2 ? 1 / 3 : -n])});
+  const B = P.make(1), path = n => ({id: "p" + n, kind: "t", points: Array.from({length: 50}, (_, k) => [k + n / 8, k % 2 ? 1 / 3 : -n])});
   const views = Array.from({length: 40}, (_, n) => B.add(path(n))), start = B.bytes().points;
   for (let k = 0; k < 5000; k++) B.release(B.replace(views[k % 20], path(k % 20)));
   assert.ok(B.bytes().points <= 4 * start, "5,000 changes: " + B.bytes().points + " bytes, " + start + " at first");
@@ -127,19 +180,19 @@ function dense(n) {
   for (const i of board.items) { if (i.kind === "part") i.pinNets = {"1": net(i.y), "2": net(i.y)}; else i.net = net(i.y ?? i.points[0][1]); }
   return board.items;
 }
-const boards = [["generated", () => dense(120)], ["example", () => WaffleParts.example().documents.find(d => d.kind === "pcb").items],
+const generated = dense(120);
+const boards = [["generated", () => generated], ["example", () => WaffleParts.example().documents.find(d => d.kind === "pcb").items],
   ...["import/demo.kicad_pcb", "census/kicad/census.kicad_pcb"].map(f => [f, () => load(path.join(__dirname, "../fixtures", f))]),
   ...(quick ? [] : ["oak-bw1097/PCB/BW1097.PcbDoc", "imx8m-mini-som/iMX8M_CPU.PcbDoc", "odrive-v3/PCB.PcbDoc"].map(f => path.join(corpus, f)).filter(f => fs.existsSync(f)).map(f => [path.basename(f), () => load(f)]))];
-for (const [name, read] of boards) {
-  const items = structuredClone(read()), B = P.make(), views = items.map(B.add);
+for (const [board, read] of boards) for (const many of [1, undefined]) {
+  const name = board + (many ? ", a table for every shape" : ""), items = structuredClone(read()), B = P.make(many), views = items.map(B.add);
   items.forEach((row, k) => same(views[k], row, name + " " + row.id));
   const held = B.bytes();
   assert.equal(held.rows, items.length);
-  assert.equal(held.total, held.columns + held.points + held.strings + held.handles);
+  assert.equal(held.total, held.columns + held.points + held.strings + held.handles + held.loose + held.fixed);
   console.log("  " + name + ": " + items.length + " rows, " + held.tables + " tables, " + (held.total / items.length).toFixed(1) + " bytes a row besides its view");
   // The generated board is on the grid; an imported one mostly is not until it is saved.
-  if (name === "generated") assert.ok(held.total / items.length < 90, "a budget of 90 bytes a row: " + held.total / items.length);
-  assert.ok(held.tables < 300, "tables stay few");
+  if (board === "generated") assert.ok(held.total / items.length < 94, "a budget of 94 bytes a row, its tables included: " + held.total / items.length);
 
   // Rows changed, taken away and added many times over: all still read back, and nothing grows without end.
   const r = random(11), one = () => Math.floor(r() * items.length), past = [];
@@ -162,15 +215,18 @@ for (const [name, read] of boards) {
   const after = B.bytes();
   assert.equal(after.rows, items.length);
   // The second 3,000 edits find the room the first ones left. (A pool of points may be half garbage, and doubles then.)
-  for (const [key, times] of [["columns", 1.25], ["points", 2.3], ["strings", 1.25], ["handles", 1.25]])
-    assert.ok(after[key] <= times * half[key] + 4096, name + ": " + key + " after 6,000 edits " + after[key] + ", after 3,000 " + half[key]);
+  // As shipped, a small board's rows and history can bring a table late: its total then.
+  for (const [key, times] of many ? [["columns", 1.25], ["points", 2.3], ["strings", 1.25], ["handles", 1.25]] : [["total", 1.5]])
+    assert.ok(after[key] <= times * half[key] + (many ? 4096 : 65536), name + ": " + key + " after 6,000 edits " + after[key] + ", after 3,000 " + half[key]);
 }
 // The generated board as an import leaves it: no number on the grid. No budget: the figure is here to be seen.
 {
-  const off = v => typeof v === "number" ? v + 1 / 3e7 : Array.isArray(v) ? v.map(off) : v, B = P.make(), items = dense(120);
+  const off = v => typeof v === "number" ? v + 1 / 3e7 : Array.isArray(v) ? v.map(off) : v, B = P.make(1), items = dense(120);
   for (const row of items) B.add(Object.fromEntries(Object.entries(row).map(([k, v]) => [k, off(v)])));
   console.log("  generated, every number off the grid: " + (B.bytes().total / items.length).toFixed(1) + " bytes a row besides its view");
 }
+
+const gc = globalThis.gc || (() => { try { require("node:v8").setFlagsFromString("--expose-gc"); return require("node:vm").runInNewContext("gc"); } catch { return null; } })();
 
 // ---- Released later ----------------------------------------------------------------------------
 const via = (id, x) => ({id, kind: "via", x, y: 1 / 3, net: "N" + id}), line = (id, x) => ({id, kind: "track", net: "A", points: [[x, 0], [1, x]]});
@@ -184,11 +240,10 @@ const via = (id, x) => ({id, kind: "via", x, y: 1 / 3, net: "N" + id}), line = (
   B.releaseLater(old); B.add(via("b", 2));
   assert.deepEqual([B.bytes().rows, B.bytes().leaving, old.x], [2, 1, 1]);
 }
-const collect = globalThis.gc || (() => { try { require("node:v8").setFlagsFromString("--expose-gc"); return require("node:vm").runInNewContext("gc"); } catch { return null; } })();
-async function releasedLater() {
-  if (typeof FinalizationRegistry !== "function" || typeof collect !== "function") { console.log("skipped - slots released once their views are collected (needs gc)"); return; }
-  const settle = async () => { for (let k = 0; k < 3; k++) { collect(); await new Promise(done => setTimeout(done, 0)); } };
-  const B = P.make(), live = Array.from({length: 500}, (_, k) => B.add(k % 2 ? via("v" + k, k) : line("t" + k, k)));
+async function releasedLater(many) {
+  if (typeof FinalizationRegistry !== "function" || typeof gc !== "function") { console.log("skipped - slots released once their views are collected (needs gc)"); return; }
+  const settle = async () => { for (let k = 0; k < 3; k++) { gc(); await new Promise(done => setTimeout(done, 0)); } };
+  const B = P.make(many), live = Array.from({length: 500}, (_, k) => B.add(k % 2 ? via("v" + k, k) : line("t" + k, k)));
   let edits = 0;
   const edit = () => { const at = edits * 7 % live.length; B.releaseLater(live[at]); live[at] = B.add(at % 2 ? via("v" + at, edits) : line("t" + at, edits)); edits++; };
   // A holder that keeps a replaced row reads what it was, however late, and its slot is nobody else's.
@@ -214,4 +269,40 @@ async function releasedLater() {
   live.forEach((view, at) => assert.equal(view.id, (at % 2 ? "v" : "t") + at));
   same(held, via("v7", 7), "the held row at the end");
 }
-require("../support/async-suite.cjs")(async () => { await releasedLater(); console.log("packed board: passed"); });
+
+// ---- Memory --------------------------------------------------------------------------------------
+async function memory() {
+  if (typeof gc !== "function" || typeof process === "undefined" || !process.memoryUsage) { console.log("skipped - the module's heap (needs Node's gc)"); return; }
+  const settled = async () => { for (let k = 0; k < 4; k++) { gc(); await new Promise(done => setTimeout(done, 2)); } };
+  const heap = async () => { await settled(); const m = process.memoryUsage(); return m.heapUsed + m.arrayBuffers; };
+  // What a released row held is let go: its nested values, and its id.
+  for (const many of [1, undefined]) {
+    const B = P.make(many), ref = (() => { const row = {id: "x".repeat(1000), kind: "part", pinNets: {"1": "A"}}; B.release(B.add(row)); return new WeakRef(row.pinNets); })();
+    await settled();
+    assert.equal(ref.deref(), undefined, "a nested value"); assert.ok(B.bytes().total < 2000, "an id: " + B.bytes().total);
+  }
+  // Rows as a worker gets them, 500 a message. Bytes a row in the heap.
+  const v8 = require("node:v8"), n = 5000;
+  async function cost(row, make) {
+    const fill = (into, B) => { for (let k = 0; k < n; k += 500) v8.deserialize(v8.serialize(Array.from({length: 500}, (_, j) => row(k + j)))).forEach((r, j) => { into[k + j] = B ? B.add(r) : r; }); };
+    const into = new Array(n).fill(null), B = make?.(), before = await heap();
+    fill(into, B);
+    return [(await heap() - before) / n, into.length && B?.bytes()];
+  }
+  await cost(k => ({id: "w" + k, kind: "via", x: k}), P.make);
+  // What bytes() says of a table's own cost is what it is: shapes of 64 rows each. A view is 40 bytes.
+  for (const columns of [10, 20]) {
+    const [real, held] = await cost(k => { const row = {}; for (let c = 0; c < columns; c++) row["f" + (Math.floor(k / 64) >> c & 1 ? c : c + 30)] = c % 2 ? k % 50 : true; return row; }, P.make);
+    assert.ok(held.tables >= 78 && Math.abs(real - 40 - held.total / n) < .2 * real, columns + " columns, 64 rows a table: " + (real - 40).toFixed(1) + " bytes a row, " + (held.total / n).toFixed(1) + " by bytes()");
+  }
+  // Optional fields, each there or not: up to a shape for every few rows. Never more than the plain rows, their
+  // views (40) and a loose row's places in the lists (24, and their spare room).
+  const names = ["locked", "dnp", "fitted", "side", "value", "height", "package", "mpn", "comment", "room"];
+  for (const fields of [0, 4, 6, 8, 10]) {
+    const row = k => { const out = {id: "p" + k, kind: "part", def: "d", ref: "R" + k, x: k % 1000 + .5, y: 1, angle: 0}, h = Math.imul(k + 1, 2654435761) >>> 0; names.slice(0, fields).forEach((f, i) => { if (h >> i + 8 & 1) out[f] = i % 2 ? true : "v"; }); return out; };
+    const [plain] = await cost(row), [real, held] = await cost(row, P.make);
+    console.log("  " + fields + " optional fields: " + held.tables + " tables, " + real.toFixed(0) + " bytes a row with its view, " + plain.toFixed(0) + " as plain objects");
+    assert.ok(real <= 1.05 * plain + 40 + 80, "never much above plain rows");
+  }
+}
+require("../support/async-suite.cjs")(async () => { for (const many of [1, undefined, 1e9]) await releasedLater(many); await memory(); console.log("packed board: passed"); });

@@ -76,7 +76,7 @@ def drc_files():
 def refill_files():
     """The files the refill worker loads (packages/pcb-pours/live-pour-worker.js load, ensureServices). It is no bundle."""
     names = (path.relative_to(APP).as_posix() for _, path in resolve(["polygon-pour"]) if APP in path.parents)
-    return [*(name for name in names if name not in OMIT), "packages/pcb-routing/length-tuning.js", "kernel/model/packed-board.js", "packages/pcb-pours/live-pour-worker.js"]
+    return [*(name for name in names if name not in OMIT), "packages/pcb-routing/length-tuning.js", "packages/pcb-pours/live-pour-worker.js"]
 
 
 def design_files():

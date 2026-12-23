@@ -41,7 +41,7 @@ globalThis.WafflePolygonPour=(()=>{
   const placedArc=(edge,part)=>part?curves.placeEdge(edge,{at:([x,y])=>world(x,y,part),turn:part.angle||0,mirror:false}):edge;
   // The points of a packed row (WafflePackedBoard) as x, y, x, y… in out, without the pairs that reading
   // row.points makes, and how many; -1 for a row whose points are to be read as they are.
-  const flatPoints=(row,out)=>globalThis.WafflePackedBoard?.readPoints(row,out)??-1;
+  const flatPoints=(row,out)=>globalThis.WafflePackedBoard.readPoints(row,out);
   const FLAT=[];
   // Waffle.bounds of the first n of them.
   function flatBounds(flat,n){
@@ -4061,7 +4061,7 @@ globalThis.WafflePolygonPour=(()=>{
   function preparedSettings(P){const out={...P};for(const k of ISLAND_SETTINGS)delete out[k];return out;}
   // The pour as its preparation reads it: every field but the island settings and the copper's record.
   function polygonPrepKey(polygon){
-    const rest={...globalThis.WafflePackedBoard?.plain(polygon)??polygon};for(const k of ISLAND_SETTINGS)delete rest[k];delete rest.copperBasis;
+    const rest={...globalThis.WafflePackedBoard.plain(polygon)};for(const k of ISLAND_SETTINGS)delete rest[k];delete rest.copperBasis;
     const h=fastHasher();h.value(rest);return h.hex();
   }
   // The copper rules as text, the other half of that key: made once for the pass that holds the set

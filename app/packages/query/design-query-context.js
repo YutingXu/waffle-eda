@@ -2,7 +2,7 @@
 // Pure projections used by rule subjects, the Filter and the native query index.
 globalThis.WaffleDesignQueryContext = (() => {
   const G = globalThis;
-  const own = (o,k) => o != null && (G.WafflePackedBoard?.has(o,k) ?? Object.hasOwn(o,k));
+  const own = (o,k) => o != null && G.WafflePackedBoard.has(o,k);
   const folded = value => String(value ?? "").trim().toLowerCase();
   function member(collection,key) {
     if (!collection) return true;
@@ -244,7 +244,7 @@ globalThis.WaffleDesignQueryContext = (() => {
           const sweep = Number.isFinite(item.sweep) ? item.sweep : (() => { const d = (item.ccw ? item.end - item.start : item.start - item.end) % 360; return d === 0 ? 360 : d < 0 ? d + 360 : d; })();
           return item.r * Math.abs(sweep) * Math.PI / 180;
         }
-        if ((G.WafflePackedBoard?.pointCount(item) ?? (Array.isArray(item.points) ? item.points.length : 0)) >= 2) {
+        if (G.WafflePackedBoard.pointCount(item) >= 2) {
           if (G.Waffle?.pathLength) return G.Waffle.pathLength(item);
           let total = 0;
           for (let i = 1; i < item.points.length; i++) total += Math.hypot(item.points[i][0] - item.points[i - 1][0], item.points[i][1] - item.points[i - 1][1]);

@@ -2,13 +2,15 @@
 // The design worker's boards held packed (app/kernel/model/packed-board.js) against the same worker holding
 // plain rows: every Query, Find, comparison, creepage and navigator answer is the same, over seeded edits,
 // undo and redo, streams dropped partway, a history that forgets, and a worker started afresh. Every row is
-// guarded (tests/support/packed-mirror.cjs), so a whole-row expression on one fails here.
+// guarded (tests/support/packed-mirror.cjs), so a whole-row expression on one fails here. The census board
+// (tests/support/census-board.cjs) has the rows that readers treat apart: every request is asked of it, each
+// after an edit of another row, once with every row in a table and once with the rare shapes loose, as shipped.
 // Node: node tests/workers/design-worker-packed.cjs [--quick]
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path"), util = require("node:util"), vm = require("node:vm");
 require("node:v8").setFlagsFromString("--expose-gc");
 const gc = vm.runInNewContext("gc");
 const oracle = require("../support/pour-oracle.cjs"), scoped = require("../checks/support/scope-board.cjs");
-const {worker} = require("../support/packed-mirror.cjs");
+const {worker} = require("../support/packed-mirror.cjs"), {census} = require("../support/census-board.cjs"), {appFile} = require("../support/app-source-paths.cjs");
 const quick = process.argv.includes("--quick");
 const KINDS = "object part component resistor track arc via pad hole net polygon region fill label graphic keepout room signal".split(" ");
 const FIELDS = ("value power width length x y diameter height clearance holeDiameter rotation pinCount locked plated fitted dnp teardrop paired hasNet signalLayer innerLayer " +
@@ -208,7 +210,37 @@ async function letGo() {
   assert.equal(rows(), items.length - 50 + 40, "removed");
 }
 
+async function everyKind() {
+  const {project: any, board: one} = census(), known = new Set(requests(any, one, true).map(([operation]) => operation));
+  for (const file of ["design-worker.js", "design-query-worker.js", "find-worker.js", "schematic-worker.js"]) for (const [, name] of fs.readFileSync(appFile(file), "utf8").matchAll(/"((?:eco|pcb|find|query|schematic)-[a-z-]+)"/g))
+    assert.ok(known.has(name), "requests() asks no " + name);
+  for (const many of [1, "undefined"]) {
+    const {project: p, board} = census(), index = p.documents.indexOf(board), asked = requests(p, board, true), W = pair({many}), r = scoped.rng(3);
+    asked.push(...["STACK", "WIDE", "SIG"].map(net => ["query-search", {query: 'net where name = "' + net + '"', documentId: board.id, limit: 9, fields: ["length"]}]));
+    await W.each(w => w.open(p));
+    const length = async net => { const {result} = await W.packed.ask(...asked.find(([, a]) => a.query?.includes('"' + net + '"') && a.fields?.length === 1)); return result.rows[0].fields.length?.magnitude ?? null; };
+    assert.equal(await length("STACK"), null, "a land no wider than its hole joins nothing"); assert.ok(await length("WIDE") > 0);
+    // A path of one point has no length, which is not a length of 0.
+    const {result: short} = await W.packed.ask("query-search", {query: "track where length < 100 mm", documentId: board.id, limit: 200, fields: []}), found = JSON.stringify(short.rows), points = n => board.items.filter(i => i.kind === "track" && i.points.length === n && !i.arc);
+    assert.ok(found.includes('"' + points(2)[0].id + '"') && points(1).length && points(1).every(i => !found.includes('"' + i.id + '"')));
+    // As many edits as rows at the least, so each row is replaced, and read again, once.
+    for (let k = 0; k < Math.max(asked.length, board.items.length); k++) {
+      const at = k * 5 % board.items.length, row = board.items[at], [operation, args] = asked[k % asked.length];
+      board.items[at] = row.points ? {...row, points: row.points.map(([x, y]) => [x + .25, y])} : k % 3 ? {...row, x: row.x + r()} : {...row, locked: !row.locked};
+      await W.each(w => w.edit(index, [[row.id, board.items[at]]]));
+      const [a, b] = [await W.packed.ask(operation, args), await W.plain.ask(operation, args)];
+      same(text(a), text(b), "census board, " + operation + " " + JSON.stringify(args).slice(0, 200) + " after an edit of " + row.id);
+    }
+    await W.check(p, board, true, "census board, at the end");
+    const {tables, loose} = W.packed.boards.at(-1).bytes();
+    assert.throws(() => W.packed.boards.at(-1).add({id: "s", [Symbol("source")]: 1}), /symbol key/, "the guard refuses what the board would not keep");
+    assert.ok(many === 1 ? tables > 100 && loose < 100 : tables < 10 && loose > 10000, tables + " tables, " + loose + " bytes of loose rows");
+  }
+  console.log("  the census board: every request the same, packed and loose");
+}
+
 require("../support/async-suite.cjs")(async () => {
+  await everyKind();
   await caches();
   await work();
   await letGo();

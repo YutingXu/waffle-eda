@@ -288,7 +288,7 @@ globalThis.WafflePCBPours=(()=>{
     const flat=[],itemText=i=>{
       for(const field of geometryFields){
         // A packed row's points are read flat, not as the pairs that i.points would make.
-        const n=field==="points"?G.WafflePackedBoard?.readPoints(i,flat)??-1:-1;
+        const n=field==="points"?G.WafflePackedBoard.readPoints(i,flat):-1;
         if(n>=0){text(field);text("[");for(let k=0;k<2*n;k+=2){text("[");value(flat[k]);value(flat[k+1]);text("]");}text("]");}
         else if(i[field]!==undefined){text(field);value(i[field]);}
       }

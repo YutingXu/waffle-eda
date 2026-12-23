@@ -5,16 +5,19 @@
 //                 Object.keys and the rest, JSON.stringify, structuredClone), and its nested values and points
 //                 cannot be written. Every test that runs a packed mirror calls it: a worker shipped without
 //                 it would read such a row as an empty object. (for…in and "key" in row do not reach it:
-//                 tests/workers/whole-rows.cjs counts those in the source.) releaseLater releases at once, so
-//                 a row read after its mirror let it go throws too.
+//                 tests/workers/whole-rows.cjs counts those in the source.) A row with a symbol key, which the
+//                 board would not keep, is refused as it is added. Every shape of row gets a table, as if all
+//                 were common (make's many); a row is loose only where a caller asks for that. releaseLater
+//                 releases at once, so a row read after its mirror let it go throws too.
 //   prelude       the same as a script, run before a worker's own (playwright.cjs, browser-app-server.cjs)
 //   thread(script, options) -> a Node Worker of a refill worker's bootstrap script, with the prelude. A row
 //                 refused or read after its release fails the process, whatever the worker or its client caught.
 //                 options.journal: the steps the mirror's journal keeps (2,048 in the shipped worker);
-//                 options.plain: its rows as they came, as the design rule worker holds them
+//                 options.plain: its rows as they came, as the design rule worker holds them; options.many: below
 //   refillSource(text, {journal, plain}) -> live-pour-worker.js's source so changed
-//   worker({plain, historyLimit}) -> {G, open(project), edit(...), send, settle, ask(operation, args), errors, boards}
-//                 the design worker in its own global under Node, its boards packed or (plain) as they were before
+//   worker({plain, many, historyLimit}) -> {G, open(project), edit(...), send, settle, ask(operation, args), errors, boards}
+//                 the design worker in its own global under Node, its boards packed or (plain) as they were before.
+//                 many: the rows a shape needs for a table (packed-board.js make): 1, or "undefined", the shipped number
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
 const {appFile} = require("./app-source-paths.cjs");
 
@@ -46,9 +49,15 @@ function guard(G = globalThis) {
     const was = owner[name];
     owner[name] = (v, ...rest) => is(v) ? refuse() : was(v, ...rest);
   }
-  const eager = P => { const {make} = P; P.make = () => { const b = make(); return {...b, releaseLater: b.release}; }; return P; };
-  let packed = G.WafflePackedBoard && eager(G.WafflePackedBoard);
-  define(G, "WafflePackedBoard", {configurable: true, enumerable: true, get: () => packed, set(P) { packed = eager(P); }});
+  let packed = G.WafflePackedBoard;
+  const strict = P => {
+    const {make} = P, {getOwnPropertySymbols: symbols} = Object;
+    const checked = row => { if (!is(row) && symbols(row).length) throw Error("A packed row does not keep a symbol key: " + String(symbols(row)[0])); return row; };
+    P.make = (many = 1) => { const b = make(many); return {...b, releaseLater: b.release, add: row => b.add(checked(row)), replace: (view, row) => b.replace(view, checked(row))}; };
+    return P;
+  };
+  if (packed) strict(packed);
+  define(G, "WafflePackedBoard", {configurable: true, enumerable: true, get: () => packed, set(P) { packed = strict(P); }});
   const own = Object.prototype.hasOwnProperty;
   define(Object.prototype, "hasOwnProperty", {configurable: true, writable: true, enumerable: false,
     value(k) { return is(this) ? refuse() : own.call(this, k); }});
@@ -67,10 +76,10 @@ const plainBoard = `globalThis.WafflePackedBoard = {
     release() {}
   }),
   is: () => false, has: (row, key) => Object.hasOwn(row, key), plain: row => row,
-  pointCount: row => Array.isArray(row.points) ? row.points.length : 0
+  pointCount: row => Array.isArray(row.points) ? row.points.length : 0, readPoints: () => -1
 };`;
 
-function worker({plain = false, historyLimit, app = appFile, source = text => text} = {}) {
+function worker({plain = false, many = 1, historyLimit, app = appFile, source = text => text} = {}) {
   const G = vm.createContext({console, setTimeout, clearTimeout, performance: {now: () => 0}, structuredClone, TextEncoder, TextDecoder, AbortController, URL, crypto: globalThis.crypto});
   G.globalThis = G; G.self = G;
   // A clock that stands still, so two workers' answers can be compared.
@@ -87,13 +96,13 @@ function worker({plain = false, historyLimit, app = appFile, source = text => te
     vm.runInContext(source(text, name), G, {filename: file});
     if (name === "packed-board.js") {
       const P = G.WafflePackedBoard, {make} = P;
-      P.make = () => { const board = make(); boards.push(board); return board; };
+      P.make = (...args) => { const board = make(...args); boards.push(board); return board; };
     }
   };
   G.importScripts = (...files) => { for (const f of files) run(path.resolve(path.dirname(home), f)); };
   // Cloned as a worker's messages are, so a row left in an answer is refused too.
   G.postMessage = message => { const m = structuredClone(message); if (m.type === "result") replies.get(m.id)?.(m); else if (m.type === "sync-error") errors.push(m.error); };
-  if (!plain) vm.runInContext(prelude, G);
+  if (!plain) vm.runInContext(preludeOf(many), G);
   run(home);
   let generation = 0, requests = 0, ids = [];
   const send = data => G.onmessage({data: structuredClone(data)});
@@ -127,16 +136,17 @@ function worker({plain = false, historyLimit, app = appFile, source = text => te
 }
 // The guard as a script to run before a worker's own; both are strict.
 const prelude = '"use strict";\n(' + guard + ")();\n";
+const preludeOf = many => many === 1 ? prelude : prelude.replace("(many = 1)", "(many = " + many + ")");
 const refillSource = (text, {journal, plain}) => {
   if (!text.includes("KEEP = 2048") || !text.includes("ready = packs = true")) throw Error("The refill mirror's journal length or its packed flag is written differently.");
   if (journal) text = text.replace("KEEP = 2048", "KEEP = " + journal);
   return plain ? text.replace("ready = packs = true", "ready = true") : text;
 };
-function thread(script, {journal = 0, plain = false, ...options} = {}) {
+function thread(script, {journal = 0, plain = false, many = 1, ...options} = {}) {
   const {Worker} = require("node:worker_threads");
   const change = journal || plain ? `{ const fs = require("node:fs"), read = fs.readFileSync, change = ${refillSource};
     fs.readFileSync = (file, ...rest) => { const text = read(file, ...rest); return /live-pour-worker\\.js$/.test(file) ? change(text, ${JSON.stringify({journal, plain})}) : text; }; }\n` : "";
-  const w = new Worker(prelude + change + script, {...options, eval: true});
+  const w = new Worker(preludeOf(many) + change + script, {...options, eval: true});
   const check = error => { if (/packed row/i.test(error?.message ?? error ?? "")) setImmediate(() => { throw Error("The refill worker: " + (error.stack || error)); }); };
   w.on("error", check); w.on("message", data => check(data?.error));
   return w;

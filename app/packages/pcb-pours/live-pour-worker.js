@@ -107,7 +107,7 @@
   if (!G.WaffleUndoStore) G.WaffleUndoStore = journal;
   function load() {
     if (ready || G.WaffleDRCWorker) return;
-    importScripts("../../translator-worker-modules.js", "../../kernel/model/packed-board.js");
+    importScripts("../../translator-worker-modules.js");
     importScripts(...G.WaffleTranslatorWorkerModules["polygon-pour"].map(path => "../../" + path));
     ready = packs = true;
   }
@@ -116,7 +116,7 @@
   function unseal() {
     const {items} = project.documents[board], at = items.lastIndexOf(lastRow);
     open = items[at] = G.WafflePackedBoard.plain(lastRow);
-    tables.release(lastRow); lastRow = open;
+    tables.releaseLater(lastRow); lastRow = open;
   }
   function seal() {
     const {items} = project.documents[board];
@@ -599,7 +599,7 @@
           // Sliced data is the one path that appends to a row already in the mirror.
           mirrorSignatures = boardText = null;
           unlist();
-          if (G.WafflePackedBoard?.is(lastRow)) unseal();
+          if (G.WafflePackedBoard.is(lastRow)) unseal();
           const p = lastRow[m.field];
           if (p == null) lastRow[m.field] = m.value;
           else if (Array.isArray(p)) p.push(...m.value);

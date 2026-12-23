@@ -213,7 +213,7 @@ globalThis.WafflePCBAppearance = (() => {
   }
   function effectivePad(p,layer,copperLayers){
     const land=landOn(p,layer,copperLayers);
-    return land?{...globalThis.WafflePackedBoard?.plain(p)??p,...land}:p;
+    return land?{...globalThis.WafflePackedBoard.plain(p),...land}:p;
   }
   function displayPad(p,active,declared){
     if(p.kind!=="via"&&index(declared)>=0)active=declared;
@@ -224,7 +224,7 @@ globalThis.WafflePCBAppearance = (() => {
     const land=effectivePad(p,active);
     if(!land.holeOnly&&(land.w??land.diameter)>0&&(land.h??land.diameter)>0)return land;
     if(!(p.drill>0))return land;
-    return {...p,w:p.drill,h:p.drill,shape:"round",holeOnly:true};
+    return {...globalThis.WafflePackedBoard.plain(p),w:p.drill,h:p.drill,shape:"round",holeOnly:true};
   }
   const padLayer=(item,p)=>p.layer || (p.kind==="via"||p.drill>0?"Multi":item?.layer||"Top");
   const boardLayer=i=>i.layer || (i.kind==="via" || i.kind==="pad"?padLayer(null,i):i.kind==="label"?"Silk":"Top");

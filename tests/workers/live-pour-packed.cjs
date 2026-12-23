@@ -89,7 +89,11 @@ function dense(n) {
 }
 const corpus = path.join(process.env.HOME || "", ".cache/waffle/permissive-corpus/altium");
 const load = file => oracle.load([{name: path.basename(file), bytes: new Uint8Array(fs.readFileSync(file))}]).project;
-const boards = [["generated", () => dense(24), 34], ["example", () => WaffleParts.example(), 14],
+// The census board (tests/support/census-board.cjs): every kind of row, under pours that reach them all. Its
+// edits replace each row once.
+const census = () => { const {project, board} = require("../support/census-board.cjs").census(); board.items.push(...["Top", "Inner 1", "Bottom"].map((layer, k) => P.make(rect(1, 1, 94, 129), {id: "all-" + k, net: "SIG", layer, pourIndex: 9 + k})));
+  project.documents = [board, ...project.documents.filter(d => d !== board)]; return project; };
+const boards = [["generated", () => dense(24), 34], ["census", census, 32], ["example", () => WaffleParts.example(), 14],
   ...["import/demo.kicad_pcb", "census/kicad/census.kicad_pcb"].map(f => [f, () => load(path.join(__dirname, "../fixtures", f)), 14]),
   ...(quick ? [] : ["oak-bw1097/PCB/BW1097.PcbDoc", "imx8m-mini-som/iMX8M_CPU.PcbDoc", "odrive-v3/PCB.PcbDoc"].map(f => path.join(corpus, f)).filter(f => fs.existsSync(f)).map(f => [path.basename(f), () => load(f), 8]))];
 
@@ -100,6 +104,7 @@ async function session(name, project, steps) {
   if (!board.items.some(i => i.kind === "polygon" && !i.cutout)) board.items.push(P.make((board.outline?.length > 2 ? board.outline : rect(0, 0, 60, 40)).map(p => [...p]), {id: "gnd", net: "GND", layer: "Top"}));
   P.apply(board, defs, {project, reuse: false});
   let revision = 0, fresh = 0;
+  let turn = 0;
   const listeners = new Set(), previous = [], future = [], emit = source => { revision++; for (const fn of listeners) fn({source}); };
   const host = {project: () => project, doc: () => board, defs: () => defs, revision: () => revision, on(event, fn) { if (event === "change") listeners.add(fn); }, info() {},
     edit(fn) { U.checkpoint(previous, future, U.mark(project)); fn(); U.record(project); emit(); }, derive(fn) { fn(); U.record(project); emit("pours"); }};
@@ -119,6 +124,7 @@ async function session(name, project, steps) {
     outline: () => host.edit(() => { const p = one(["polygon"]); p.points = p.points.map(([x, y], k) => k ? [x, y] : [x + .3, y + .3]); }),
     // A row longer than a message, whose points follow in pieces.
     long: () => host.edit(() => { const p = one(["polygon"]), [x, y] = p.points[0]; p.points = [...p.points, ...Array.from({length: 9000}, (_, k) => [x + .5 * Math.sin(k / 3000), y + .5 * k / 9000])]; }),
+    each: () => host.edit(() => { for (let k = 0; k < 10; k++) shift(board.items[turn++ % board.items.length]); }),
     rule: () => host.edit(() => { board.rules = {format: "atrium-rules", version: 1, units: "mm", defaults: {clearance: .15 + Math.floor(r() * 4) / 20, trackWidth: .2, viaDrill: .3}, nets: {}}; }),
     replace: () => host.edit(() => { board.items = structuredClone(board.items); project.library = [...project.library]; })
   };
@@ -126,7 +132,7 @@ async function session(name, project, steps) {
   P.live.setMode("live"); P.live.attach(host); P.live.useWorker(true);
   const names = Object.keys(edits), told = [];
   for (let k = 0; k < steps; k++) {
-    const what = k < names.length ? names[k] : names[Math.floor(r() * (names.length - 3))];
+    const what = k < names.length ? names[k] : name === "census" ? "each" : names[Math.floor(r() * (names.length - 3))];
     edits[what]();
     const out = await P.settle(board, defs, {project});
     assert.equal(out.state, "current", name + ": " + what);
@@ -151,6 +157,7 @@ require("../support/async-suite.cjs")(async () => {
     const compare = async (label, options, tree, how = true) => { const {got, bytes} = await again(sent, options, tree); assert.deepStrictEqual(settled(got, how), settled(answers, how), name + ": " + label); return bytes; };
     assert.equal(await compare("the rows held plain", {plain: true}), null, "no table is made for them");
     const held = await compare("a journal of two steps", {journal: 1}, app, false);
+    if (name === "census") await compare("the rare shapes loose, as shipped", {many: "undefined"});
     assert.ok(held.rows >= rows - 8 && held.rows <= rows + 8, name + ": the tables hold the board's rows and the journal's: " + held.rows + " for " + rows);
     if (against) await compare("the other tree's worker", {}, against);
     console.log("  " + name + ": " + sent.length + " messages, " + refills + " refills, " + copper + " messages of copper, the same from every worker");
