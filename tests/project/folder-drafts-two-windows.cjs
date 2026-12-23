@@ -8,7 +8,7 @@
 // it, and a guest's edit can come at any worker call of a folder operation.
 // After every step, and once both windows have followed and saved:
 //  - a draft saved to the folder stays there unless a saved delete removed it, and no save removes another window's work;
-//  - no document leaves a window or the folder: nothing here deletes one;
+//  - no document leaves a window or the folder, but for a sheet whose edit was undone: nothing here deletes one;
 //  - no design edit is lost: each one (a uniquely named track) is in some draft, until a delete or Undo removes it;
 //  - no two entries share an id, no two live entries share a label;
 //  - every frozen revision passes the strict read a file import makes of it, marked obsolete or not;
@@ -16,7 +16,8 @@
 //    part with a 3D model, held in memory only until a save;
 //  - a live session shares one draft: host and guest show the same design, or it is over for both and the guest keeps
 //    an unsaved copy with every edit it showed; Undo in it takes back this person's last edit and nobody else's, and a
-//    definition it took away stays only while a part uses it;
+//    definition or sheet it took away stays only while something uses it; a move of what the guest holds is taken back,
+//    and nothing else with it;
 //  - both windows and the folder agree on the open draft once they have followed and saved;
 //  - a save fails only for a reason the user can act on (a changed file to review), which the test then resolves;
 //  - work held on a design without a revision ID is current only while that design is open;
@@ -51,15 +52,18 @@ function newObject(p, id, {tags: n, files}) {
       model3d: {file: id + ".step", stepText: "ISO-10303-21;\n" + id + "\nEND-ISO-10303-21;\n"}}}};
   return {item: {id, kind: "track", points: [[n, 1], [n + 1, 1]], width: 0.2, layer: "Top", net: ""}};
 }
-// Places the object, or takes it away again; one that is only moved goes there, or back again.
+// Places the object, or takes it away again; one that is only moved goes there, or back again. on: the document it is
+// placed on, a sheet that comes with it when the project has none by that ID (and goes again with Undo in a session).
 function toggle(p, object) {
-  const {item, definition, move} = object;
+  const {item, definition, move, on} = object;
   if (move) {
     for (const x of p.documents.flatMap(d => d.items)) if (x.id === move) { if (x.points) for (const at of x.points) at[1] += object.by; else x.y += object.by; }
     object.by = -object.by;
     return;
   }
-  for (const [list, object] of [[p.documents.find(d => d.kind === (item.kind === "image" ? "schematic" : "pcb")).items, item], [p.library, definition]]) if (object) {
+  if (on && !p.documents.some(d => d.id === on)) p.documents.push({...Waffle.sheet("schematic", on), id: on});
+  const doc = p.documents.find(d => d.items.some(i => i.id === item.id)) ?? p.documents.find(d => on ? d.id === on : d.kind === (item.kind === "image" ? "schematic" : "pcb"));
+  for (const [list, object] of [[doc.items, item], [p.library, definition]]) if (object) {
     const at = list.findIndex(i => i.id === object.id);
     if (at >= 0) list.splice(at, 1); else list.push(clone(object));
   }
@@ -142,7 +146,7 @@ function changesOf(before, p) {
   const out = [];
   for (const d of p.documents) {
     const was = before.docs.get(d.id);
-    if (!was) { out.push({id: d.id, kind: d.kind, owner: clone(d), name: d.name}); continue; }
+    if (!was) { out.push({id: d.id, kind: d.kind, owner: clone(d), name: d.name, deleted: false}); continue; }
     const old = new Map(was.doc.items.map(i => [i.id, JSON.stringify(i)])), put = [], remove = [];
     for (const i of d.items) if (old.get(i.id) !== JSON.stringify(i)) put.push(JSON.stringify(i));
     const now = new Set(d.items.map(i => i.id));
@@ -227,7 +231,9 @@ async function share(w) {
 }
 const delivered = async () => { for (let i = 0; i < 3; i++) await live.tick(); };
 // What the sessions of all runs did, so that a run without a live session cannot pass for one with it.
-const seen = {ended: 0, "guest edits in the folder": 0, "guest edits during a first read": 0, "edits of the other window at the guest": 0, "undone in the session": 0, "edits right behind the other window's": 0, "guests on another draft": 0};
+const seen = {ended: 0, "guest edits in the folder": 0, "guest edits during a first read": 0, "edits of the other window at the guest": 0, "undone in the session": 0, "edits right behind the other window's": 0, "guests on another draft": 0, "moves of what the guest holds": 0};
+// An object with its document and its definition, as a project has it.
+const placed = (p, id) => { const doc = p.documents.find(d => d.items.some(i => i.id === id)), item = doc?.items.find(i => i.id === id); return clone({on: doc?.id ?? null, item: item ?? null, definition: p.library.find(d => d.id === item?.def) ?? null}); };
 const shown = p => clone({open: p.revision ?? null, documents: p.documents.map(d => d.id).sort(), library: p.library.map(d => d.id).sort(), tags: [...tagsOf(p)].sort()});
 async function checkShared(w, run, op) {
   if (!w.shared || w.shared.over) return;
@@ -240,9 +246,12 @@ async function checkShared(w, run, op) {
   assert.equal(guest.Live.active(), host.Live.active(), "the session is over for both or for nobody");
   if (inSession(w)) {
     assert.deepEqual(shown(guest.project), shown(w.session.project), "host and guest show the same design");
-    const {library} = shown(guest.project), used = new Set(guest.project.documents.flatMap(d => d.items).map(i => i.def));
-    assert.deepEqual(library.filter(id => w.shared.undone.has(id) && !used.has(id)), [], "a definition Undo took away in the session stays only while a part uses it");
-    if (w.shared.last) assert.ok(host.Live.historyAvailability().undo, "Undo in a session has this person's last edit");
+    const {library, documents} = shown(guest.project), used = new Set(guest.project.documents.flatMap(d => [d.items.length && d.id, ...d.items.map(i => i.def)]));
+    assert.deepEqual([...library, ...documents].filter(id => w.shared.undone.has(id) && !used.has(id)), [], "a definition or sheet Undo took away in the session stays only while something uses it");
+    if (w.shared.last) {
+      assert.ok(host.Live.historyAvailability().undo, "Undo in a session has this person's last edit");
+      for (const p of [host.project, guest.project]) assert.deepEqual(placed(p, w.shared.last), w.shared.made, "host and guest have this person's last edit whole");
+    }
     const tags = tagsOf(guest.project), other = "tag-" + (w.name === "1" ? 2 : 1) + "-";
     if ([...tags].some(t => t.startsWith(other) && !w.shared.seen.has(t))) seen["edits of the other window at the guest"]++;
     w.shared.seen = tags;
@@ -270,8 +279,10 @@ function step(w, from, to, run, redo) {
     assert.deepEqual([...tags].filter(t => !now.has(t) && !own(t)), [], "Undo in a session takes back this person's edits only");
     if (last) assert.ok(!now.has(last), "Undo in a session takes back this person's last edit");
     if (now.size !== tags.size) seen["undone in the session"]++;
-    for (const t of tags) if (!now.has(t)) w.shared.undone.add("def-" + t);
-    for (const t of now) if (!tags.has(t)) w.shared.undone.delete("def-" + t);
+    for (const kind of ["def-", "sheet-"]) {
+      for (const t of tags) if (!now.has(t)) w.shared.undone.add(kind + t);
+      for (const t of now) if (!tags.has(t)) w.shared.undone.delete(kind + t);
+    }
     w.shared.last = null;
   }
   return true;
@@ -292,6 +303,8 @@ async function read(w, start) {
   }
   return true;
 }
+// (The other window's save can take the document away before it is read.)
+const readDocument = (w, id) => read(w, () => w.session.documents().some(d => d.id === id) && w.session.ensureDocument(id, {purpose: "test"}));
 const readAll = w => read(w, () => w.session.requireClosure({purpose: "release"}));
 // A draft operation reads the whole project first, then the frozen revisions (revisions-ui.js whole).
 const whole = async w => await readAll(w) && (await w.session.revisionStore(), true);
@@ -303,6 +316,9 @@ async function designFiles(w) {
 
 // What a person can take hold of in the open design: the objects the edits placed.
 const objects = w => WaffleRevisionRecord.locked(w.session.project) ? [] : w.session.project.documents.flatMap(d => d.items).filter(i => String(i.id).startsWith("tag-"));
+// An edit that newObject does not make: a wire on the last sheet an edit brought, or on a new one.
+const SHEET = 5;
+const onSheet = (p, id, n) => ({item: {id, kind: "wire", points: [[n, 1], [n + 1, 1]]}, on: p.documents.findLast(d => d.id.startsWith("sheet-"))?.id ?? "sheet-" + id});
 // The operations. Each takes the window, the RNG pick (a number in [0,1)) and the run's counter; returns a label.
 const OPS = {
   async edit(w, pick, run, kind) {
@@ -314,33 +330,49 @@ const OPS = {
       if (inSession(w) && tagsOf(w.session.project).size > tags) seen["edits right behind the other window's"]++;
     }
     if (WaffleRevisionRecord.locked(w.session.project)) return null; // a released design is read-only (the editor refuses the edit)
-    do run.tags++; while (kind !== undefined && run.tags % 5 !== kind);
+    do run.tags++; while (kind < 5 && run.tags % 5 !== kind);
     const id = "tag-" + w.name + "-" + run.tags, open = RV.working(w.session.project);
     if (open?.id && open.status === "draft") run.origin.set(id, {id: open.id, letter: open.letter, at: run.step});
-    const object = newObject(w.session.project, id, run);
-    edit(w, p => toggle(p, object), {item: object});
-    if (inSession(w)) w.shared.last = id;
+    const object = kind === SHEET ? onSheet(w.session.project, id, run.tags) : newObject(w.session.project, id, run);
+    edit(w, p => {
+      toggle(p, object);
+      // (Another part of a definition comes with a change of that definition.)
+      if (inSession(w) && object.item.def && !object.definition) p.library.find(d => d.id === object.item.def).description = id;
+    }, {item: object});
+    if (inSession(w)) { w.shared.last = id; w.shared.made = placed(w.session.project, id); }
     return "edit " + id;
   },
   // The objects of newObject by name, for the fixed sequences.
   image: (w, pick, run) => OPS.edit(w, pick, run, 3),
   part: (w, pick, run) => OPS.edit(w, pick, run, 4),
   samePart: (w, pick, run) => OPS.edit(w, pick, run, 2),
+  sheet: (w, pick, run) => OPS.edit(w, pick, run, SHEET),
   // An object that is there already, or its removal. (Not a part from another window, which can take its definition out at
   // the same time; for that reason Undo does not bring a removed one back.)
-  async move(w, pick) {
-    const ids = objects(w).filter(i => !i.def || i.id.startsWith("tag-" + w.name + "-")).map(i => i.id), id = ids[Math.floor(pick * ids.length)];
+  async move(w, pick, run) {
+    const ids = objects(w).filter(i => !i.def || i.id.startsWith("tag-" + w.name + "-")).map(i => i.id), at = pick * ids.length, id = ids[Math.floor(at)];
     if (!id) return null;
-    const object = {move: id, by: 1};
-    edit(w, p => toggle(p, object), {item: object});
-    return "move " + id;
+    const object = {move: id, by: 1}, make = () => edit(w, p => toggle(p, object), {item: object});
+    // In a session the guest holds half of them: such a move, right behind another edit, is taken back and the edit stays.
+    if (at % 1 >= 0.5 || !inSession(w) || !tagsOf(w.shared.guest.project).has(id)) { make(); return "move " + id; }
+    const {host, guest} = w.shared, hold = lock => { for (const p of host.session().peers.values()) Object.assign(p, {lock, lockAt: Date.now()}); };
+    await OPS.edit(w, 1, run);
+    const {last, made} = w.shared;
+    make();
+    hold([id]);
+    host.Live.flush();
+    hold([]);
+    Object.assign(w.shared, {last, made});
+    assert.deepEqual(placed(w.session.project, id).item, placed(guest.project, id).item, "what a guest holds stays as it is shared");
+    seen["moves of what the guest holds"]++;
+    return "edit " + last + " and move " + id + ", which the guest holds";
   },
   // Outside a session, whose Undo takes back only what this person placed.
   async remove(w, pick, run) {
-    const items = inSession(w) ? [] : objects(w), item = clone(items[Math.floor(pick * items.length)]);
+    const items = inSession(w) ? [] : objects(w), {item, on} = placed(w.session.project, items[Math.floor(pick * items.length)]?.id);
     if (!item) return null;
     run.withdrawn.set(item.id, w.name);
-    edit(w, p => toggle(p, {item}), {item: {item}, seal: !!item.def});
+    edit(w, p => toggle(p, {item, on}), {item: {item, on}, seal: !!item.def});
     return "delete " + item.id;
   },
   async note(w, pick, run) {
@@ -379,7 +411,7 @@ const OPS = {
   // The rest of the project, or the next document of it, is read for the first time in this window.
   async read(w, pick) {
     const [next] = unread(w);
-    if (!next || !await (pick < 0.5 ? read(w, () => w.session.ensureDocument(next.id, {purpose: "test"})) : readAll(w))) return null;
+    if (!next || !await (pick < 0.5 ? readDocument(w, next.id) : readAll(w))) return null;
     assert.ok(!unread(w).some(d => d.id === next.id), "a document read stays in the window");
     return "read";
   },
@@ -443,9 +475,9 @@ const OPS = {
     if (WaffleRevisionRecord.locked(guest.project)) return null;
     const id = "tag-G" + w.name + "-" + (++run.tags);
     if (open?.id) run.origin.set(id, {id: open.id, letter: open.letter, at: run.step});
-    // (Right after the host placed a part, the guest places another of its definition.)
-    const made = guest.project.documents.flatMap(d => d.items).find(i => i.id === w.shared.last && i.def);
-    guest.edit(p => toggle(p, made ? {item: {...clone(made), id, ref: "U" + run.tags, x: run.tags}} : newObject(p, id, run)));
+    // (Right after the host placed a part or something on a sheet, the guest places another of its definition or on its sheet.)
+    const {item, on} = placed(guest.project, w.shared.last);
+    guest.edit(p => toggle(p, item?.def || on?.startsWith("sheet-") ? {item: {...item, id, ...item.def && {ref: "U" + run.tags, x: run.tags}}, on} : newObject(p, id, run)));
     w.shared.seen.add(id); run.guests.add(id);
     await delivered();
     return "guest edit " + id;
@@ -471,7 +503,7 @@ const OPS = {
   async undo(w, pick, run) { return step(w, w.undo, w.redo, run, false) ? "undo" : null; },
   async redo(w, pick, run) { return step(w, w.redo, w.undo, run, true) ? "redo" : null; },
 };
-const WEIGHTS = [["edit", 6], ["save", 4], ["deliver", 4], ["read", 2], ["newDraft", 2], ["open", 2], ["startFrom", 1], ["release", 1], ["delete", 1], ["relabel", 1], ["note", 1], ["undo", 2], ["redo", 1], ["move", 2], ["remove", 1], ["review", 1], ["hold", 2], ["obsolete", 1], ["share", 2], ["guestEdit", 5], ["guestDraft", 1]];
+const WEIGHTS = [["edit", 6], ["save", 4], ["deliver", 4], ["read", 2], ["newDraft", 2], ["open", 2], ["startFrom", 1], ["release", 1], ["delete", 1], ["relabel", 1], ["note", 1], ["undo", 2], ["redo", 1], ["sheet", 1], ["move", 2], ["remove", 1], ["review", 1], ["hold", 2], ["obsolete", 1], ["share", 2], ["guestEdit", 5], ["guestDraft", 1]];
 const OLDER = [["olderRelease", 2], ["olderNext", 3]];
 const FOLDERS = {open: undefined, none: undefined, older: {revision: {letter: "A", status: "draft"}}};
 
@@ -485,7 +517,7 @@ async function review(w) {
     const prompt = pending.get(settings) || pending.values().next().value, id = prompt.id;
     assert.ok(!seen.has(prompt), "the same conflict kept prompting");
     const {waiting} = w;
-    // (A definition offers no merge. No edit here changes one, so the folder's is the same.)
+    // (A definition offers no merge. An edit changes one only while it places a part of it, so the folder's will do.)
     const choice = id === settings || same.has(id) ? "keep" : w.session.project.library.some(d => d.id === id) ? "disk" : "merge";
     try { await w.session.resolveConflict(id, choice); }
     catch (error) {
@@ -506,6 +538,8 @@ async function save(w) {
     try {
       const r = await w.session.save({all: true});
       if (r?.saved === false && !r.needsSaveAll) throw Error("save refused: " + JSON.stringify(r));
+      // (A sheet made here is read in the background once it is saved: only then does the window follow changes to it.)
+      for (const d of w.session.project.documents.filter(d => d.id.startsWith("sheet-"))) await readDocument(w, d.id);
       return true;
     } catch (error) {
       // The other window saved first and its change has not reached this one yet: the host's change event would
@@ -533,12 +567,14 @@ async function heldBy(w) {
 // The edits in the files of the folder's open design that a window has not read yet.
 const notRead = (w, disk) => tagsOf({documents: disk.design.filter(d => unread(w).some(x => x.id === d.id))});
 const union = held => new Set([...held.values()].flatMap(s => [...s]));
+// The documents that nothing here takes away: all but the sheets that came with an edit.
+const lasting = p => Array.from(p.documents, d => d.id).filter(id => !id.startsWith("sheet-"));
 // The folder as saved, read by a third session.
 async function onDisk(storage) {
   const w = await window_(storage, "disk"), p = w.session.project;
   assert.deepEqual(p.revisionsUnavailable || [], [], "the folder holds every file its revisions name");
   const held = await heldBy(w);
-  const state = {design: p.documents, documents: p.documents.map(d => d.id).sort(), working: p.revision ? {id: p.revision.id, letter: p.revision.letter, status: p.revision.status} : null,
+  const state = {design: p.documents, documents: lasting(p).sort(), working: p.revision ? {id: p.revision.id, letter: p.revision.letter, status: p.revision.status} : null,
     list: RV.list(p).map(r => ({id: r.id, letter: r.letter, status: r.status})), tags: union(held), held};
   // (Not closed: closing a session closes the folder for every session on it, as a host's last window does.)
   return state;
@@ -570,7 +606,7 @@ async function run(ops, {log = false, after, from = "open"} = {}) {
       counter.step = n + 1;
       observe(wins, counter);
       const w = wins[step.win], before = union(await heldBy(w)), diskBefore = disk, idsBefore = entryIds(w.session.project);
-      const openBefore = clone(w.session.project.revision ?? null), documents = w.session.project.documents.map(d => d.id);
+      const openBefore = clone(w.session.project.revision ?? null), documents = lasting(w.session.project);
       w.followed = ["deliver", "save", "review"].includes(step.op); // (a save reads the folder first when the other window saved)
       const label = DRAFT_OPS.has(step.op) && (w.session.conflicts.size || !await whole(w)) ? null : await OPS[step.op](w, step.pick, counter);
       // (A session holds an edit back for a moment, so a peer's can come first.)
@@ -1572,8 +1608,11 @@ const FIXED = {
   // (Both windows release Rev A without an ID. Window 2 follows the folder's: another design under the same label and status.)
   "a session on a release the other window's replaces": Object.assign(named([[1, "olderRelease"], [1, "share"], [0, "edit"], [0, "olderRelease"], [0, "save"], [1, "deliver"]]),
     {from: "older", after: wins => assert.ok(wins[1].shared && !inSession(wins[1]), "the session ends with the design it shared")}),
-  "an edit right behind the removal of what held a definition the host has undone": named([[0, "share"], [0, "part"], [0, "guestEdit", 0.9], [0, "undo"], [0, "save"],
-    [1, "deliver"], [1, "remove"], [1, "save"], [0, "part"], [0, "undo"]]),
+  ...Object.fromEntries([["part", "part"], ["part", "samePart"], ["sheet", "part"], ["sheet", "sheet"]].map(([held, behind]) => ["a " + behind + " right behind the removal of what held a " + held + " the host has undone",
+    named([[0, "share"], [0, held], [0, "guestEdit", 0.9], [0, "undo"], [0, "save"], [1, "deliver"], [1, "read", 0.9], [1, "remove"], [1, "save"], [0, behind], [0, "undo"]])])),
+  "a part right behind the return of a sheet the host has undone": named([[0, "share"], [0, "sheet"], [0, "save"], [1, "deliver"], [1, "read", 0.9], [1, "sheet"],
+    [0, "undo"], [0, "save"], [1, "save"], [0, "deliver", 0.9], [0, "read", 0.9], [0, "part"], [0, "undo"]]),
+  "a move of what the guest holds right behind an edit": named([[0, "share"], [0, "edit"], [0, "move"], [0, "undo"]]),
   "a part placed again on a draft that does not have its definition": named([[0, "newDraft"], [0, "newDraft"], [0, "save"], [1, "deliver"], [1, "part"], [1, "save"],
     [0, "deliver"], [0, "open"], [0, "save"], [1, "deliver"], [1, "samePart"], [1, "save"]]),
   "a draft with an unsaved image opened again as the folder has it": named([[0, "newDraft"], [0, "newDraft"], [0, "save"], [1, "deliver"], [0, "image"], [0, "open"], [0, "open"],
