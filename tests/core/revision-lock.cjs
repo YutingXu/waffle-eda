@@ -177,8 +177,15 @@ test("revisions keep their promises through any sequence of operations and propo
   const excused = reason => ({...FAILED, overrides: [{check: "drc", reason}]});
   const SOUND = [PASSED, excused("Agreed with the fab.")], POOR = [{}, FAILED, excused(" "), {checks: [null]}, {checks: "passed"}];
   const record = (entry, careless) => Object.assign(entry, pick(careless && rnd(2) ? POOR : SOUND));
+  // A part with a definition of its own, which come and go together.
+  const spare = p => {
+    const sheet = p.documents.find(d => d.kind === "schematic"), {def} = part(p);
+    if (p.library.some(d => d.id === "spare")) { sheet.items = sheet.items.filter(i => i.def !== "spare"); p.library = p.library.filter(d => d.id !== "spare"); return; }
+    p.library.push({...A.clone(p.library.find(d => d.id === def)), id: "spare"});
+    sheet.items.push({...A.clone(part(p)), id: "spare-part", def: "spare", ref: "R99"});
+  };
   const OPS = {
-    edit: p => { assert.ok(!R.locked(p)); part(p).value = made + "k"; track(p).width = made++ / 1e4; },
+    edit: p => { assert.ok(!R.locked(p)); part(p).value = made + "k"; track(p).width = made++ / 1e4; if (rnd(2)) spare(p); },
     notes: p => S.setNotes(p, "Note " + made++),
     release: (p, careless) => record(S.freeze(p, {date}), careless),
     "release a parked draft": (p, careless) => record(S.freezeEntry(p, row(p, true), {date}), careless),
@@ -249,6 +256,11 @@ test("revisions keep their promises through any sequence of operations and propo
         if (!applied && whole(p) !== whole(before)) found.push("a refused proposal left something behind");
         if (!applied && arrives === "whole" && !careless) found.push("a sound proposal was refused");
         if (applied && revises && arrives !== "file" && whole(p) !== whole(q)) found.push("a revision change was applied in part");
+        if (applied && arrives === "whole") {
+          const copy = A.clone(before);
+          P.apply(copy, proposal); // as a trial does, which tells nobody what it writes
+          if ([p, copy].some(x => whole(x) !== whole(q))) found.push("a proposal does not leave the design it was built from");
+        }
       }
       trail.push(arrives + (careless ? " careless" : "") + " [" + names + "]");
       found.push(...broken(before, p));

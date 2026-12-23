@@ -567,7 +567,7 @@ globalThis.WaffleProposal = (() => {
       } else if (o.target === "item") {
         const d = docs.get(o.document);
         if (o.op === "add") { const v = clone(o.value); after(d.items, o.after_id, v); options.touch?.(d, [v]); }
-        else options.touch?.(d, d.items.splice(d.items.findIndex(i => i.id === o.id), 1));
+        else { const gone = d.items.splice(d.items.findIndex(i => i.id === o.id), 1); options.touch?.(d, gone); }
       } else {
         const list = o.target === "document" ? p.documents : p.library;
         let changed;
