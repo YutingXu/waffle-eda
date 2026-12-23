@@ -33,6 +33,9 @@ function survey(p, b) {
 // A pour that needs a fill is filled for the films, so its stored copper is not what they show.
 const settled = t => !t.owner || !t.what.startsWith("stale");
 
+// Copper without a pour that a fill took off the board: relation 1 says so, and no rule check can see it.
+const taken = (v, t) => t.what.startsWith("region") && !v.stored.some(r => r.id === null && r.net === t.net && Object.keys(t.layers).every(l => r.layers[l]));
+
 // Blobs of an image that are not a sliver along an edge: [{at, points, size}], those with a pixel that `solid` accepts.
 function blobs(image, film, least = 12, solid = null) {
   const {w, h} = film.grid; if (!image.some(v => v)) return [];
@@ -42,7 +45,7 @@ function blobs(image, film, least = 12, solid = null) {
 }
 // The state that tells one loss of copper from another.
 function lostHow(v, t, layer) {
-  if (t.what.startsWith("region")) return t.what + (v.stored.some(r => r.id === null && r.net === t.net && r.layers[layer]) ? "" : " that a fill took off the board");
+  if (t.what.startsWith("region")) return t.what + (taken(v, t) ? " that a fill took off the board" : "");
   if (t.owner && v.d.items.some(i => i !== t.owner && i.kind === "polygon" && !i.cutout && !i.shelved && i.net === t.net && Ref.keyOf(i.layer) === layer)) return t.what + " with another of its net on the layer";
   if (t.hole && v.d.items.some(i => i.powerPlane && i.shelved && i.layer === layer)) return t.what + " on a layer with a shelved plane";
   return t.what;
@@ -99,7 +102,7 @@ const key = t => t.id ?? t.n;
 function clearances(v) {
   const fails = [], report = drc(v.p), found = new Map(), pair = (a, b) => [a, b].map(x => x ?? "").sort().join(" ");
   for (const f of report.violations) { const k = pair(f.id, f.otherId); if (!found.has(k)) found.set(k, []); found.get(k).push(f); }
-  const all = v.copper.filter(settled), expected = new Map(), unsure = new Set(), kinds = new Map();
+  const all = v.copper.filter(t => settled(t) && !taken(v, t)), expected = new Map(), unsure = new Set(), kinds = new Map();
   const note = (a, b, g, kind) => {
     const k = pair(a.id, b.id ?? null), e = expected.get(k); kinds.set(k, [a, b]);
     if (g < kind.rule - BAND) { if (!e || g < e.g) expected.set(k, {a, b, g, kind}); } else if (g < kind.rule + BAND) unsure.add(k);

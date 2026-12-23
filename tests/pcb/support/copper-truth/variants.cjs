@@ -32,7 +32,7 @@ function reversed(b) {
 function moved(b, dx, dy) {
   const at = ([x, y]) => [Math.round((x + dx) * 1e6) / 1e6, Math.round((y + dy) * 1e6) / 1e6];
   const item = i => { const o = {...i}; if (o.points) o.points = o.points.map(at); if (o.x != null) [o.x, o.y] = at([o.x, o.y]); return o; };
-  return {...b, outline: b.outline.map(at), items: b.items.map(item), regions: b.regions.map(r => ({...r, rings: r.rings.map(g => g.map(at))})), steps: b.steps.map(s => s.item ? {...s, item: item(s.item)} : s)};
+  return {...b, outline: b.outline.map(at), items: b.items.map(item), regions: b.regions.map(r => ({...r, rings: r.rings.map(g => g.map(at))})), steps: b.steps.map(s => s.item ? {...s, item: item(s.item)} : s.set?.x != null ? {...s, set: item(s.set)} : s)};
 }
 // The item is not on the board as it opens: a tool or a script adds it, before the fill.
 const added = (b, item, how) => ({...plain(b), items: b.items.filter(i => i.id !== item.id), before: [{do: "add", how, item}]});
