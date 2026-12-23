@@ -315,9 +315,12 @@ globalThis.WaffleRigidFlex = (() => {
     setRegions(doc, next, opts.defs);
     return {ok:true, created, split};
   }
-  // Store regions as given. Mutates doc.stackup.
+  // Store regions as given, and the bend lines as they run on the present outline (they were
+  // drawn on the one the stored regions had). Mutates doc.stackup.
   function setRegions(doc, list, defs) {
-    storedStack(doc, defs).regions = list.map(r => ({id:r.id, name:r.name || r.id, stack:r.stack || "main", points:r.points.map(p => [+p[0], +p[1]])}));
+    const st = storedStack(doc, defs);
+    if (st.bends?.length) {const now = regionsResolved(doc, defs).bends; st.bends = st.bends.map((b, i) => ({...b, a:now[i].a, b:now[i].b}));}
+    st.regions = list.map(r => ({id:r.id, name:r.name || r.id, stack:r.stack || "main", points:r.points.map(p => [+p[0], +p[1]])}));
     S().touch?.(doc);
   }
   // Join neighbouring regions into the first of them, which keeps its name and

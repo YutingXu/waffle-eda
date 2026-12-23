@@ -210,6 +210,9 @@ const doc=board(),defs=new Map();
     const ends=[r.bends[0].a[1],r.bends[0].b[1]].sort((p,q)=>p-q);
     if(name==="taller"){close(ends[0],-4,1e-9,"the bend still crosses its region");close(ends[1],30,1e-9,"the bend still crosses its region");}
   }
+  // An edit stores the regions on the new outline; the bend that reached the old edges is stored reaching the new ones.
+  const cut=make();cut.outline=outlines.taller[0];assert.equal(RF.splitRegion(cut,{a:[10,-4],b:[10,30]}).ok,true);
+  assert.deepEqual(cut.stackup.bends.map(b=>[b.a[1],b.b[1]].map(y=>+y.toFixed(9)).sort((p,q)=>p-q)),[[-4,30]],"the bend still crosses its region after a split");
   const gone=make();gone.outline=[[0,0],[35,0],[35,20],[0,20]];
   assert.equal(RF.regionsResolved(gone,new Map()).regions.length,2);assert.match(R.drc(gone,new Map(),R.create()).notes.join("\n"),/Outside the board outline and not checked: board region/);
   gone.outline=[[0,0],[60,0],[60,20],[0,20]];assert.deepEqual(at(gone,[10,10],[30,10],[50,10]),["main","flex","main"],"nothing is lost when the outline comes back");
