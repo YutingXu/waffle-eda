@@ -485,6 +485,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
       for (const {bytes} of payloads.values()) stagedBytes += bytes.length;
       return {token,plan,membership,dropped,upgraded,revisionPacks:newPacks,textRepairs:codec.textRepairs() - repairedBefore,payloads:[...payloads].map(([path,{sha256}]) => ({path,sha256})),
         existingAssets:[...existingAssets.values()].filter(r => !assets.has(r.sha256)),
+        revisionAssets:revisions ? model.revisionAssetPaths(message.manifest?.revisions) : [],
         metrics:{rowsEncoded,unrelatedVisits:0,stagedBytes,transferBytes}};
     }
     function accepted(token, hashes) {
