@@ -879,10 +879,12 @@ globalThis.WaffleRevisionStore = (() => {
   // only the draft names whose chunks neither the folder nor the draft still holds is left out, so the rest saves.
   // Work the draft has on a revision that another window released since stays too, under an ID and a label of its own,
   // unless its design is the open one. copy.own: the revisions with such work (ownWork); a draft that does not say may
-  // have it in any. Returns the letters left out.
+  // have it in any. In the window a saved draft whose file is away stays listed as unavailable: a save keeps its file
+  // reference. Returns the letters left out.
   function recover(p, saved = [], copy) {
     const frozen = new Map(saved.filter(r => plain(r) && r.status !== "draft").map(r => [r.id, r]));
     const both = s => ["released", "obsolete"].includes(s);
+    const away = new Map(copy ? [] : saved.filter(r => unavailable(p).some(x => x.id === r.id)).map(r => [r.id, r]));
     const store = plain(p.revisionStore) ? p.revisionStore : {}, out = [], seen = new Set(), left = [], work = [];
     for (const r of list(p)) {
       const s = frozen.get(r.id);
@@ -890,7 +892,12 @@ globalThis.WaffleRevisionStore = (() => {
         try { if (!matchesSnapshot(p, s, nativeFiles(entrySnapshot(p, r)), r)) work.push(r); } catch { /* silent: probe (as below) */ left.push(r.letter); }
       }
       if (s) { seen.add(r.id); out.push(both(r.status) && both(s.status) ? {...s, status: r.status} : s); continue; }
-      try { reach(store, r.root, new Set(), true); out.push(r); } catch { /* silent: probe (its chunks are gone: left out, and said) */ left.push(r.letter); }
+      try { reach(store, r.root, new Set(), true); out.push(r); }
+      catch { /* silent: probe (its chunks are gone: left out, and said) */
+        const s = away.get(r.id);
+        if (s) out.push(s);
+        if (s?.root !== r.root) left.push(r.letter);
+      }
     }
     for (const [id, s] of frozen) if (!seen.has(id)) out.push(s);
     if (out.length || Array.isArray(p.revisions)) p.revisions = out;

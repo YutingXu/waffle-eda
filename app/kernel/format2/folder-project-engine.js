@@ -188,7 +188,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
       const incoming = external.get(id), previous = saved.get(id);
       if (!incoming) throw Error("Read the changed file again.");
       const {ref,item} = incoming;
-      const inline = new Map(), refused = "Resolve this structural change by accepting the disk version or saving a copy.";
+      const inline = new Map(), refused = "Resolve this structural change by accepting the disk version.";
       let file = item.upgrade ?? item.file;
       if (choice !== "disk" && change) {
         if (ref.kind === "library" || change.deleted || change.name && change.name !== ref.name)

@@ -8,7 +8,7 @@ globalThis.WaffleFolderProject = (() => {
   const docs = new Set(["schematic", "pcb", "drawing", "panel"]);
   const sheetPurposes = new Set(["compile", "erc", "bom", "annotate-reset", "schematic-connections", "schematic-export", "sch-convert-frame"]);
   // Reads that still show a member when one of its definitions cannot be read (with a diagnostic).
-  const tolerant = new Set(["visible", "navigation", "idle", "view", "disk"]);
+  const tolerant = new Set(["visible", "navigation", "idle", "view", "disk", "draft recovery"]);
   const stopped = () => Object.assign(Error("The folder operation was cancelled."), {name: "AbortError"});
   const clone = value => JSON.parse(JSON.stringify(value));
   const check = signal => { if (signal?.aborted) throw stopped(); };
@@ -197,7 +197,7 @@ globalThis.WaffleFolderProject = (() => {
       return named.filter(definition => stays(definition) || used.has(definition) && !here.has(definition));
     }
     // (seq: after every edit so far and before the next.)
-    const newDefinition = d => ({id:d.id,kind:"library",owner:clone(d),name:d.name,put:new Map(),remove:new Set(),seq:editSeq+0.5});
+    const newOwner = (d, kind = "library") => ({id:d.id,kind,owner:clone(d),name:d.name,put:new Map(),remove:new Set(),seq:editSeq+0.5});
     // The unsaved edits as a save or a snapshot takes them. A definition a part here uses is never left out: one the
     // folder does not list is written as new, and one the folder lists is not deleted. Nor is one this window never read:
     // it took back only its own.
@@ -206,7 +206,7 @@ globalThis.WaffleFolderProject = (() => {
       if (!unlisted.length && !rows.some(removesDefinition)) return rows;
       const used = definitionsOf(project);
       return [...rows.filter(row => !removesDefinition(row) || !isListed(row.id) || hashOf(row.id) && !used.has(row.id)),
-        ...unlisted.filter(d => used.has(d.id)).map(newDefinition)];
+        ...unlisted.filter(d => used.has(d.id)).map(d => newOwner(d))];
     }
     // The definitions used in the folder once a save has written its documents, for a save that deletes ids. The other
     // files are read: this window may not have opened the document, or another window may have placed the part since. A
@@ -812,6 +812,9 @@ globalThis.WaffleFolderProject = (() => {
           message:owner.formatDiagnostic || "This document requires a newer Waffle version and is read-only."});
         return;
       }
+      // An owner that comes back whole is another object than the one read here, once its draft was left and opened again.
+      const whole = new Set(changes.filter(change => change.owner && owners.has(change.id)).map(change => change.id));
+      if (whole.size) for (const d of [...project.documents,...project.library]) if (whole.has(d.id)) owners.set(d.id,d);
       const group = atomic && changes.length > 1 ? ++editSeq : null;
       if (group) {
         const joined = new Set(changes.map(change =>
@@ -1302,9 +1305,10 @@ globalThis.WaffleFolderProject = (() => {
           const id = extra[i]; if (seen.has(id)) continue;
           seen.add(id);
           const ref = refs.get(id), [record] = ref ? await reader.read([ref.path],{optional:links.has(id)}) : [];
-          // A sheet another window deleted leaves the copy as it leaves an open window. The recovery says so.
-          if (!record) { left.push(links.get(id)); continue; }
-          const row = await worker.run("draftDependency",{record,ref});
+          // A sheet another window deleted leaves the copy as it leaves an open window, and a damaged file is as good as
+          // missing. The recovery says so.
+          const row = record && await worker.run("draftDependency",{record,ref}).catch(error => { if (closed || !links.has(id)) throw error; });
+          if (!row) { left.push(links.get(id)); continue; }
           if (row.readOnly || row.newer) throw Error("A newer Waffle version is needed for a referenced recovery document.");
           const list = row.kind === "library" ? copyProject.library : row.kind === "block" ? (copyProject.layoutBlocks ||= []) : copyProject.documents;
           list.push(row.owner);
@@ -1336,11 +1340,17 @@ globalThis.WaffleFolderProject = (() => {
         if (closed) throw Error("The original folder was closed.");
         return o.restoreDraft({bundle,separate,session:api,copy});
       }
+      // (The draft's own copy of a definition it uses goes back when the folder's file is missing or damaged.)
+      const missing = new Set();
       for (const row of bundle.rows) {
         const ref = member(row.id);
         if (ref && !saved.has(row.id)) {
           if (docs.has(ref.kind)) await ensureDocument(row.id,{purpose:"draft recovery"});
-          else if (ref.kind === "library") await withLease({purpose:"draft recovery"},r => loadDefinitions(r,[row.id],"draft recovery"));
+          else if (ref.kind === "library") await withLease({purpose:"draft recovery"},r => loadDefinitions(r,[row.id],"draft recovery")).catch(error => {
+            if (closed || error.name === "AbortError") throw error;
+            missing.add(row.id);
+            if (error.code !== "missing-definition") notify("diagnostic",{id:row.id,path:error.path,message:located(error,ref.path)});
+          });
         }
       }
       const issued = [], copies = [];
@@ -1354,7 +1364,7 @@ globalThis.WaffleFolderProject = (() => {
           const unresolved = new Set();
           if (await checkDraft(reader,bundle.header,unresolved) !== "matches" || closed) throw Error("The folder changed during review. Open this draft separately.");
           const state = draftState(project);
-          bundle.rows = bundle.rows.filter(r => unresolved.has(r.id));
+          bundle.rows = bundle.rows.filter(r => unresolved.has(r.id) || missing.has(r.id));
           for (const row of bundle.rows) if (row.nativeCopy && row.owner && !member(row.id)) {
             if (globalThis.WaffleHost && host === globalThis.WaffleHost)
               throw Error("Re-add the original read-only file to verify a fresh copy. The private draft is still available.");
@@ -2103,8 +2113,9 @@ globalThis.WaffleFolderProject = (() => {
             }
           }
         }
-        // (Undo can bring this window back to the folder's draft: nothing is left to follow.)
-        if (next || switchedAway?.pending || !unsavedHere()) switchedAway = null;
+        // (Undo can bring this window back to the folder's draft, or the folder back to what this window read: nothing is
+        // left to follow.)
+        if (next || uncertain || !unsavedHere()) switchedAway = null;
         conflicts.delete(project.id);
         // No await from the edit check through the entire live swap, including removals.
         if (switched) {
@@ -2204,7 +2215,7 @@ globalThis.WaffleFolderProject = (() => {
             ref.missing = true;
             // The prompt's words (folder-project-ui.js askMissing): Restore with a saved copy, Locate, and Cancel.
             conflictAt(outcome, ref, ref.name + " is missing on disk. " + (base ? "Restore the saved copy, or locate the document if it moved." :
-              "Locate the document if it moved.") + " Cancel keeps this copy open; you can save it to a new folder.");
+              "Locate the document if it moved.") + " Cancel keeps this copy open.");
             continue;
           }
           if (closed) return;
@@ -2454,15 +2465,22 @@ globalThis.WaffleFolderProject = (() => {
         if (result.missing) throw Error("A document of this project could not be read: " + result.missing[0] + ".");
       }
       // (Members this window has not read: from unread(paths), a revision's copy of them, when the caller has one; or
-      // left out, those unread(paths) names in omit. The definitions they use come from the same copy, its design.)
+      // left out, those unread(paths) names in omit. The documents they show that this window does not list, and the
+      // definitions all these use, come from the same copy, its design.)
       if (result.unread) {
         const {files: given = {}, omit = [], design} = (unread ? await unread(result.unread) : null) || {};
         const missing = result.unread.filter(path => !given[path] && !omit.includes(path));
         if (missing.length) throw Error(nameOf(missing[0]) + " is not read in this window yet.");
         const ids = [...membership.values()].filter(ref => omit.includes(ref.path)).map(ref => ref.id);
-        const used = definitionsOf({library:design?.library,documents:(design?.documents || []).filter(d => given[member(d.id)?.path])});
+        const held = design?.documents || [], documents = held.map(({id,kind}) => ({id,kind})), shown = held.filter(d => given[member(d.id)?.path]), added = [];
+        for (const owner of shown) for (const id of await worker.run("workspaceReferences",{owner,documents})) {
+          const d = held.find(d => d.id === id);
+          if (d && !document(id) && !shown.includes(d)) { shown.push(d); added.push(d); }
+        }
+        const used = definitionsOf({library:design?.library,documents:shown});
         const changes = message.changes.filter(row => !removesDefinition(row) || !used.has(row.id)), here = new Set(changes.map(row => row.id));
-        for (const d of design?.library || []) if (used.has(d.id) && !isListed(d.id) && !here.has(d.id)) changes.push(captureChange(newDefinition(d)));
+        for (const d of design?.library || []) if (used.has(d.id) && !isListed(d.id) && !here.has(d.id)) changes.push(captureChange(newOwner(d)));
+        for (const d of added) changes.push(captureChange(newOwner(d,d.kind)));
         result = await worker.run("designFiles",{...message,changes,unread:given,omit:ids});
         if (result.unread || result.missing) throw Error("A document of this project could not be read: " + (result.unread || result.missing)[0] + ".");
       }
