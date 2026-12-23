@@ -148,6 +148,24 @@ async function incremental() {
     assert.equal(H.history,1);assert.equal(H.future,0);
     H.undo();assert.equal(H.future,1);await settle();assert.equal(H.future,1,"still redoable");
   }
+  // The refill waits for the engine to load (WaffleLazy.engine) and pours the board as it is then.
+  {
+    const {project}=board(),H=editor(project),lazy=globalThis.WaffleLazy;PP.live.reset();PP.live.setMode("live");PP.live.attach(H);
+    let ready=null,asked=0;
+    const loading=new Promise(done=>{ready=done;});
+    globalThis.WaffleLazy={engine:()=>{asked++;return loading;}};
+    try{
+      const move=y=>H.edit(()=>{H.doc().items.find(i=>i.kind==="track").points=[[2,y],[16,y]];});
+      PP.tiles.enable(false);
+      move(12);
+      await until(()=>asked,"the refill asks for the engine");
+      await wait(20);
+      assert.ok(PP.stale(H.doc(),defs).length,"nothing is poured before it has loaded");
+      move(11);ready();
+      await settle();
+      assert.deepEqual(PP.stale(H.doc(),defs),[]);
+    }finally{PP.tiles.enable(true);if(lazy)globalThis.WaffleLazy=lazy;else delete globalThis.WaffleLazy;}
+  }
   // 3. Several quick edits coalesce; the latest state is poured.
   {
     const {project,a}=board(),H=editor(project);PP.live.reset();PP.live.setMode("live");PP.live.attach(H);
@@ -507,6 +525,28 @@ async function exactTiles() {
     assert.ok(!turns.length&&!PP.live.busy&&!PP.tiles.busy);
     assert.equal(strip(H.doc().pcbDrawing.pours),strip(fresh(H.doc(),defs)),"the queued exact copper matches a full repour after save");
     delete H.stageEdit;
+  }
+  // The tile engine is made once the WebAssembly engine has loaded (its worker's source carries it),
+  // and not for a board that changed meanwhile.
+  {
+    const lazy=globalThis.WaffleLazy;let loaded=null;
+    PP.tiles.reset();
+    globalThis.WaffleLazy={engine:()=>new Promise(done=>{loaded=done;})};
+    try{
+      const built=PP.tiles.rebuild();
+      await wait(30);
+      assert.ok(loaded&&!PP.tiles.state,"the sessions wait for the engine");
+      loaded();await built;
+      assert.ok(PP.tiles.state,"and are then built");
+      PP.tiles.reset();
+      const dropped=PP.tiles.rebuild(),late=loaded;
+      PP.tiles.reset();globalThis.WaffleLazy.engine=()=>null;
+      await PP.tiles.rebuild();
+      late();await dropped;
+      const last=PP.tiles.last;
+      H.edit(()=>{H.doc().items.find(i=>i.kind==="via"&&i.net==="SIG").x+=.4;});await settle();
+      assert.ok(PP.tiles.last!==last&&PP.tiles.last.tiles>0,"a build given up while it waited leaves the next one's sessions");
+    }finally{if(lazy)globalThis.WaffleLazy=lazy;else delete globalThis.WaffleLazy;}
   }
   console.log("pour-tiles-live: patch then exact commit, "+arcs1.length+" true arcs kept, Gerber G02/G03, undo/redo/drag/manual");
 }

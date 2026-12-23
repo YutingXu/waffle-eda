@@ -10504,7 +10504,9 @@ globalThis.WafflePolygonPour=(()=>{
     live.running=request;live.again=false;
     let fallback=false,again=false;
     try{
-      const lazy=globalThis.WaffleLazy;
+      // The solves run on the engine, as Repour All's do; without it, on the JS core.
+      const lazy=globalThis.WaffleLazy,engine=lazy?.engine?.();
+      if(engine)await engine;
       const C=globalThis.WaffleLivePourClient||await lazy.need("WaffleLivePourClient");
       // Body-distance scopes need the same measured outlines in the editor's
       // direct inspections and in the worker. Demand their reader on first use.
@@ -10635,6 +10637,8 @@ globalThis.WafflePolygonPour=(()=>{
     const span=globalThis.WaffleDiagnostics?.performance?.begin("pours",fallback?"fallback":"build");
     let outcome="cancelled";
     try{
+      const engine=globalThis.WaffleLazy?.engine?.();
+      if(engine)await engine;
       const ids=await drive(liveStaleSteps(doc,defs,SLICE_CHUNK),"stale");
       if(!ids.length){tileSettled(doc,rev);outcome="completed";return;}
       live.running.ids=ids;live.again=false;
@@ -11566,6 +11570,9 @@ globalThis.WafflePolygonPour=(()=>{
     const usable=()=>ownsBuild()&&live.host===H&&H.doc()===doc&&H.defs()===defs&&
       H.project?.()===options.project&&editorVisible()&&(!mirror||H.revision()===rev&&H.drag?.()?.before===draft);
     const abandon=()=>{if(ownsBuild()){tiles.building=null;if(live.host&&liveEnabled()&&!mirror)scheduleTileEdit(live.host);}};
+    // The tile worker's source carries the engine only if it has loaded by now.
+    const engine=tiles.worker?null:globalThis.WaffleLazy?.engine?.();
+    if(engine){await engine;if(!usable()){abandon();return;}}
     const g=tileBuildSteps(doc,defs,{...options,slices:true});
     let r;
     for(;;){

@@ -200,10 +200,12 @@
   let solvers = null, solverStats = null;
   function solverPool(P) {
     if (solvers !== null) return solvers || null;
+    // The engine can come after this worker started (ensureServices): the next refill asks again.
+    if (!G.WaffleEngine?.available) return null;
     solvers = false;
     try {
       const cores = G.navigator?.hardwareConcurrency || 0, n = Math.min(SOLVERS, cores - 3);
-      if (n < 2 || typeof G.Worker !== "function" || typeof G.Blob !== "function" || !G.URL?.createObjectURL || !G.WaffleEngine?.available) return null;
+      if (n < 2 || typeof G.Worker !== "function" || typeof G.Blob !== "function" || !G.URL?.createObjectURL) return null;
       const source = P._internal.stickySolveSource?.();
       if (!source) return null;
       const url = G.URL.createObjectURL(new G.Blob([source], {type:"text/javascript"}));

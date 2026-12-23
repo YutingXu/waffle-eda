@@ -456,7 +456,11 @@ globalThis.WaffleLivePourClient = (() => {
     return {refill, check, accept, cancel, release, close, idle, speculate, cancelSpeculate, canSpeculate, versionsFor, sameVersions, running: () => !!worker};
   }
   async function check(doc, defs, project, still, {copy,keep,...options}, session) {
-    if (!session?.worker?.running() && !globalThis.WaffleDRCWorkerSource) await globalThis.WaffleLazy.need("WaffleDRCWorkerSource");
+    if (!session?.worker?.running()) {
+      // The worker's source carries the engine only if it has loaded by now.
+      await globalThis.WaffleLazy.engine();
+      if (!globalThis.WaffleDRCWorkerSource) await globalThis.WaffleLazy.need("WaffleDRCWorkerSource");
+    }
     if (!still()) throw moved();
     // The worker's source text (10 MiB) is let go once a worker has it: a check whose worker is not running (the
     // first, or one after a crash) loads it again above.

@@ -103,5 +103,17 @@ require("../support/async-suite.cjs")(async () => {
   await fill("a run larger than a message");
   assert.ok(parts > 0, "a run larger than a message went in parts");
   P.live.reset();
+  // The design rule worker is made from the page's engine source, so its first check waits for the engine.
+  {
+    const made = [], stop = Error("made");
+    G.WaffleRules = {OPT_IN: {}};
+    G.WaffleDRCWorkerSource = "RULES";
+    G.WaffleLazy = {release() {}, engine: async () => { await null; G.WaffleEngine = {workerSource: () => "ENGINE"}; }};
+    G.WaffleWorkerPool = {blobWorker(source) { made.push(source); throw stop; }};
+    const cannotStart = await WaffleLivePourClient.check(board, defs, project, () => true, {operation: "online"}).catch(error => error);
+    assert.equal(cannotStart.unavailable, true);
+    assert.equal(made.length, 1);
+    assert.match(made[0], /ENGINE\s+RULES$/, "the design rule worker carries the engine");
+  }
   console.log("PASS live-pour-messages: worker replies stay within 128 KB a message, copper exact");
 }, {exit: true});
