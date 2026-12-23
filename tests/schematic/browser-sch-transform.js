@@ -1,7 +1,8 @@
 "use strict";
 // Rotate, mirror, nudge and align in the editor: each kind of schematic object, wired, as a selection, in a drag, in
-// Move object and on the cursor from Duplicate. Pins keep their nets, a gesture is one undo step, Escape restores the
-// sheet, locks refuse, and a command that changes nothing says why. The geometry is in sch-transform.cjs.
+// Move object and on the cursor from Duplicate. Pins keep their nets, but Move object leaves the attached wires where
+// they are; a gesture is one undo step, Escape restores the sheet, locks refuse, and a command that changes nothing
+// says why. The geometry is in sch-transform.cjs.
 // Run: node tests/schematic/browser-sch-transform.js (NODE_PATH for Playwright Core).
 const assert = require("node:assert/strict"), path = require("node:path");
 const {pathToFileURL} = require("node:url");
@@ -120,10 +121,12 @@ module.exports = async function transform(browser) {
           const status = (await state()).status;
           await drop();
           const after = await state();
-          check(after.nets === start.nets, "nets " + start.nets + " became " + after.nets);
+          const wires = s => JSON.stringify(JSON.parse(s.items).filter(i => /^w\d/.test(i.id)));
+          if (gesture === "drag") check(after.nets === start.nets, "nets " + start.nets + " became " + after.nets);
+          else check(wires(after) === wires(start), "the attached wires moved");
           check(after.items !== start.items, "did not move");
-          // One wire slides by the segment pressed, which has no turn.
-          const acts = !unchanged?.test(action) && kind !== "wire";
+          // A dragged wire slides by the segment pressed, which has no turn.
+          const acts = !unchanged?.test(action) && !(kind === "wire" && gesture === "drag");
           check((after.items !== plain.items) === acts, acts ? "did not turn" : "changed more than the move");
           if (!acts) check(action === "rotate back" || status !== "--" && !/^1 /.test(status), "says " + status);
           check(after.steps - start.steps === 1, after.steps - start.steps + " undo steps");
