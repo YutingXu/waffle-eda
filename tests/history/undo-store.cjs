@@ -39,7 +39,7 @@ function editor(project) {
 }
 const B = p => p.documents.find(d => d.id === "b1"), I = p => B(p).items;
 
-// The frozen revisions' chunks are outside the history (revisions.js): undo and redo move the revisions that name them,
+// The frozen revisions' chunks are outside the history (revision-store.js): undo and redo move the revisions that name them,
 // the store keeps every chunk, and the journal holds no copy of it.
 {
   U.reset();
