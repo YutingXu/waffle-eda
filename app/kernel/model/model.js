@@ -2,6 +2,7 @@
 globalThis.Waffle = (() => {
   if (!globalThis.WaffleUUID && typeof require === "function") require("../../shared/encoding-crypto/uuid-v7.js");
   if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("../records/revision-record.js");
+  if (!globalThis.WaffleLayers && typeof require === "function") require("./layers.js");
   let allocateId = globalThis.WaffleUUID.next;
   const id = () => allocateId();
   // An original source file need not identify every object. While reading an immutable
@@ -337,7 +338,7 @@ globalThis.Waffle = (() => {
   // A board item placed by a boardTransform: its points, arcs, curved region outline, x/y, angle and
   // dimension and, when mirrored, its layers, spans, lettering, part text and every field that names a
   // side. Only a part's definition stays with the caller. boardLayer(item) names the layer an item
-  // without one is on (pcb-appearance.js boardLayer).
+  // without one is on (layers.js boardLayer).
   function transformItem(item, T, boardLayer = i => i.layer) {
     const {at, turn, mirror, layer, angle, inner} = T;
     const S = globalThis.WaffleBoardShape, pad = item.kind === "pad" || item.kind === "via";

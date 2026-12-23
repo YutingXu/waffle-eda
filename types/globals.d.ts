@@ -693,6 +693,7 @@ declare var WaffleTestpointManager: WaffleGen<"WaffleTestpointManager">; // app/
 declare var WaffleToolbarsPage: WaffleGen<"WaffleToolbarsPage">; // app/shell/workbench/toolbars-page.js
 declare var WaffleUIGallery: WaffleGen<"WaffleUIGallery">; // app/shell/ui/gallery.js
 declare var WaffleUIKit: WaffleGen<"WaffleUIKit">; // app/shell/ui/kit.js
+declare var WaffleLayers: WaffleGen<"WaffleLayers">; // app/kernel/model/layers.js
 declare var WaffleUUID: WaffleGen<"WaffleUUID">; // app/uuid-v7.js
 // CommonJS is available when a classic module is loaded directly by a Node or JSC fixture.
 declare var require: ((path: string) => unknown) | undefined;

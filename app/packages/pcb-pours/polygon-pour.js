@@ -30,7 +30,6 @@ globalThis.WafflePolygonPour=(()=>{
   const partFp=(defs,item,doc)=>Waffle.placedFootprint(defs,item,doc);
 
   // ---------------------------------------------------------------- layers
-  const appearance=()=>globalThis.WafflePCBAppearance;
   // Same transform as Waffle.world: rotate about the origin, then translate.
   function world(x,y,frame){
     if(!frame)return [x,y];
@@ -3829,7 +3828,7 @@ globalThis.WafflePolygonPour=(()=>{
   // (the polygon outline flattened), only a pad the outline reaches (centre or a corner of the pad box).
   function connectTarget(P,p,parent,id,slot,index,fp,def,reached,memo){
     const layer=P.layer,net=P.net;if(!net)return null;
-    const {padLayer,onLayer}=appearance();
+    const {padLayer,onLayer}=WaffleLayers;
     const l=padLayer(parent,p);if(!onLayer(l,layer,p))return null;
     const itemNet=parent&&own(parent.pinNets,p.number)?parent.pinNets[p.number]:p.net||"";if(itemNet!==net)return null;
     let pc=runLand(memo,p,parent,layer,index);if(!pc||p.holeOnly||pc.drill>=Math.min(pc.w,pc.h)-1e-9||(pc.drill>0&&p.plated===false))return null;
@@ -4086,8 +4085,7 @@ globalThis.WafflePolygonPour=(()=>{
   // such a pad, or a footprint shape on the layer, on a keep-out layer or a Multi cutout.
   const keepoutLayer=l=>/^keep-?out/i.test(l||"");
   function itemsByLayer(doc,defs){
-    const by=new Map(),{padLayer,onLayer}=appearance()||{};
-    if(!padLayer||!onLayer)return null;
+    const by=new Map(),{padLayer,onLayer}=WaffleLayers;
     for(const i of doc.items||[])if(i.kind==="polygon"&&!i.cutout&&!by.has(i.layer))by.set(i.layer,[]);
     const layers=[...by.keys()],lists=layers.map(l=>by.get(l)),n=layers.length,on=new Uint8Array(n);
     for(const i of doc.items||[]){
@@ -4121,8 +4119,6 @@ globalThis.WafflePolygonPour=(()=>{
   // stand or prepare only their changed rows (prepareSteps) never does, and the board is not read.
   // The memo (runLand, runPads) is the run's from the start.
   function runItemsByLayer(doc,defs){
-    const {padLayer,onLayer}=appearance()||{};
-    if(!padLayer||!onLayer)return null;
     let by=null;
     return {memo:{lands:new Map(),pads:new WeakMap()},get(layer){by||=itemsByLayer(doc,defs);return by.get(layer);}};
   }
@@ -4444,7 +4440,7 @@ globalThis.WafflePolygonPour=(()=>{
       else obstacle(pc.core,pc.radius,c);
     }
     function pad(p,parent,link,index){
-      const {padLayer,onLayer}=appearance(),layerName=padLayer(parent,p);
+      const {padLayer,onLayer}=WaffleLayers,layerName=padLayer(parent,p);
       if(!onLayer(layerName,layer,p))return;
       let pc=runLand(options.byLayer?.memo,p,parent,layer,index);if(!pc)return;
       const extent=Math.max(pc.w,pc.h,+p.slotLength||0)+maxRule*2+maxRelief+2;
@@ -9686,7 +9682,7 @@ globalThis.WafflePolygonPour=(()=>{
         if(touchesStoredCopper(x,center,core,m,box))links.get(r).set(link.join("\u0000"),link);
       }
     }
-    const {padLayer,onLayer}=appearance();
+    const {padLayer,onLayer}=WaffleLayers;
     const pad=(p,parent,link)=>{
       const net=parent&&own(parent.pinNets,p.number)?parent.pinNets[p.number]:p.net||"";
       if(!net||p.holeOnly||p.plated===false&&p.drill>0)return;

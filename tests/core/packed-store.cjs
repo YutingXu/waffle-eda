@@ -68,7 +68,7 @@ function expected(project, doc) {
     const points = path ? WaffleGeometryCurves.pathPoints(item, .001) : Number.isFinite(item.x) ? [[item.x, item.y]] : [];
     const xy = points.flatMap(([x, y]) => [nm(x), nm(y)]), width = path ? nm(PCB.boardStrokeWidth(item) ?? 0) : 0, drill = item.drill > 0 ? nm(item.drill) : 0;
     const beyond = ![...xy, width, drill].every(fits);
-    return {id: item.id, kind: item.kind, layer: PCB.boardLayer(item), net: typeof item.net === "string" ? item.net : "",
+    return {id: item.id, kind: item.kind, layer: WaffleLayers.boardLayer(item), net: typeof item.net === "string" ? item.net : "",
       flags: (box ? S.flags.box : 0) | (item.keepout ? S.flags.keepout : 0) | (item.cutout ? S.flags.cutout : 0) | (beyond ? S.flags.beyond : 0) |
         (path ? S.flags.path : 0),
       box: box ? outward(box) : [0, 0, 0, 0], xy: beyond ? [] : xy, width: beyond ? 0 : width, drill: beyond ? 0 : drill, made: made(geometry)};
@@ -95,7 +95,7 @@ function equivalent(store, project, doc, label) {
 // it), and a filled copper shape with an outline width (the packages grow the fill by half the width;
 // resolved geometry keeps the fill alone). items: the items compared (all of the board's by default).
 function agreement(store, project, doc, label, items = doc.items) {
-  const defs = new Map(project.library.map(d => [d.id, d])), planes = WaffleStackup.copperLayers(doc, defs).map(l => PCB.index(l.name ?? l));
+  const defs = new Map(project.library.map(d => [d.id, d])), planes = WaffleStackup.copperLayers(doc, defs).map(l => WaffleLayers.index(l.name ?? l));
   const union = (m, plane, b) => { const o = m.get(plane); m.set(plane, o ? [Math.min(o[0], b[0]), Math.min(o[1], b[1]), Math.max(o[2], b[2]), Math.max(o[3], b[3])] : b.slice()); };
   const spanned = (span, add) => { for (const p of planes) if (p >= span[0] && p <= span[1]) add(p); };
   const kinds = {}, count = kind => { kinds[kind] = (kinds[kind] || 0) + 1; };
@@ -104,7 +104,7 @@ function agreement(store, project, doc, label, items = doc.items) {
     const source = member => member.length === 0 ? item : fp?.[member[0] === "pad" ? "pads" : "shapes"]?.[+member[1]];
     const ours = new Map(), text = new Map(), connectivity = new Map(), drc = new Map(), grown = new Set();
     for (const f of store.made(store.slot(item.id)).features) {
-      const p = PCB.index(f.layer), from = source(f.member);
+      const p = WaffleLayers.index(f.layer), from = source(f.member);
       if (p < 0 || !["land", "track", "drawing", "text", "legend"].includes(f.role)) continue;
       if (f.role === "land" && from?.drill >= Math.min(from.w, from.h) - 1e-5) { count("a land its drill removes"); continue; }
       if (f.ink.kind === "stroke" && f.ink.width === 0) { count("a zero-width copper stroke"); continue; }
@@ -504,9 +504,10 @@ function failed() {
   doc.items.push(...pasted);
   U.checkpoint(history, future, before, "paste"); U.record(project, {doc, items: pasted});
   hold();
-  globalThis.WafflePCBAppearance = {...PCB, boardLayer: item => { if (item === pasted[1]) throw Error("an owner failed"); return PCB.boardLayer(item); }};
+  const layers = WaffleLayers;
+  globalThis.WaffleLayers = {...layers, boardLayer: item => { if (item === pasted[1]) throw Error("an owner failed"); return layers.boardLayer(item); }};
   try { assert.throws(() => S.read(project, doc), /an owner failed/, "the owner's error reaches the reader"); }
-  finally { globalThis.WafflePCBAppearance = PCB; }
+  finally { globalThis.WaffleLayers = layers; }
   unchanged("after an owner failed");
   U.jump(history, future, U.mark(project), -1);
   assert.equal(S.read(project, doc), store, "the read after the undo keeps the store");

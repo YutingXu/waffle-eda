@@ -58,18 +58,18 @@ globalThis.WaffleViaStack = (() => {
   const ipcOf = v => IPC[v?.ipc4761] || IPC.none;
 
   // ---------------------------------------------------------------- layers
-  const copperIndex = key => globalThis.WafflePCBAppearance.index(key);
+  const copperIndex = key => WaffleLayers.index(key);
   const isCopper = k => copperIndex(k) >= 0;
   const byIndex = (a, b) => copperIndex(a) - copperIndex(b);
   // Keep the legacy default for incomplete via edits. Physical consumers use
   // the strict span against the actual layer stack.
   function spanOf(via) {
-    const indices = globalThis.WafflePCBAppearance.copperSpan(via);
+    const indices = WaffleLayers.copperSpan(via);
     if (!indices || via?.fromLayer == null && via?.toLayer == null) return ["Top", "Bottom"];
     return indices[0] === copperIndex(via.fromLayer) ? [via.fromLayer, via.toLayer] : [via.toLayer, via.fromLayer];
   }
   const inSpan = (via, layer) => {
-    const i = copperIndex(layer), [a,b] = globalThis.WafflePCBAppearance.copperSpan(via) || [0,127];
+    const i = copperIndex(layer), [a,b] = WaffleLayers.copperSpan(via) || [0,127];
     return a <= i && i <= b;
   };
   // Copper keys of a board: WaffleStackup when available, else what the via names.

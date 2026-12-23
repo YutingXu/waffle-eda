@@ -130,11 +130,11 @@ globalThis.WaffleMaskOpenings = (() => {
       return {kind:"flash",aperture:C.aperture(land),at,clockwiseDegrees:angle,mirrorLocalX:mirror};
     }
     for(let i=0;i<pads.length;i++){
-      const p=pads[i],member=part?["pad",String(i)]:[],roleLayer=PCB.padLayer(part,p),net=PCB.padNet(p,part)||null;
+      const p=pads[i],member=part?["pad",String(i)]:[],roleLayer=WaffleLayers.padLayer(part,p),net=PCB.padNet(p,part)||null;
       const source=L.geometry(p);
       if(source)nominal(member,flash(source,part));
       for(const layer of copper){
-        if(!PCB.onLayer(roleLayer,layer,p))continue;
+        if(!WaffleLayers.onLayer(roleLayer,layer,p))continue;
         const land=C.film(p,layer,copper);
         if(land)emit(member,"land",layer,flash(land,part),{net});
       }
@@ -142,7 +142,7 @@ globalThis.WaffleMaskOpenings = (() => {
         const role=/silk/i.test(roleLayer)?"legend":/ mask$/.test(roleLayer)?"mask":/ paste$/.test(roleLayer)?"paste":null;
         if(role)emit(member,role,roleLayer,flash(source,part),{net});
       }
-      for(const {mask,land} of maskSeeds(p,part,padFaces(roleLayer,p.drill,PCB.index(roleLayer)>=0),rules.mask)){
+      for(const {mask,land} of maskSeeds(p,part,padFaces(roleLayer,p.drill,WaffleLayers.index(roleLayer)>=0),rules.mask)){
         if(!land.min&&!(p.drill>0))continue;
         const opening=aperture(mask,land,policy,rules.mask?.defaultExpansion);
         if(opening?.w>0&&opening.h>0)emit(member,"mask",mask.face+" mask",flash(opening,part));

@@ -110,7 +110,7 @@ globalThis.WaffleQuery = (() => {
     if (name === "Top") return 0; if (name === "Bottom") return 127;
     const m = /^Inner (\d{1,3})$/.exec(name || ""); return m && +m[1] >= 1 && +m[1] <= 126 ? +m[1] : null;
   }
-  const displayName = l => {try {return globalThis.WafflePCBAppearance?.name?.(l) || l;} catch {return l;}};
+  const displayName = WaffleLayers.name;
   // Does an object on `own` (with an optional copper span) sit on the layer the query names?
   function layerMatches(own, span, want) {
     const key = layerKey(want), wl = lower(want), kl = lower(key);

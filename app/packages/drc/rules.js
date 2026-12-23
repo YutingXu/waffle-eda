@@ -639,9 +639,9 @@ globalThis.WaffleRules = (() => {
 
   // ---------------------------------------------------------------- layers, scopes and compiled rules
   const copperIndex=name=>{
-    const i=globalThis.WafflePCBAppearance.index(name);return i<0?null:i;
+    const i=WaffleLayers.index(name);return i<0?null:i;
   };
-  const layerLabel=l=>globalThis.WafflePCBAppearance?.name?.(l)||l;
+  const layerLabel=l=>WaffleLayers.name(l);
   function sideSpan(layer,physicalOnly=false){
     if(layer==null||layer==="Multi")return [0,127];
     const n=copperIndex(layer);if(n!=null)return [n,n];
@@ -1739,8 +1739,7 @@ globalThis.WaffleRules = (() => {
     return null;
   }
   function layerSpan(i,parent) {
-    const PCB=globalThis.WafflePCBAppearance;
-    return i.kind==="via" ? PCB.copperSpan(i) || [0,127] : sideSpan(PCB.padLayer(parent,i),true);
+    return i.kind==="via" ? WaffleLayers.copperSpan(i) || [0,127] : sideSpan(WaffleLayers.padLayer(parent,i),true);
   }
   const copperNet=(i,parent)=>parent&&i.kind==="pad"&&parent.pinNets&&own(parent.pinNets,i.number)?parent.pinNets[i.number]:i.net||"";
   // Common rule-query subject for a physical copper feature, independent of the checker or pour solver.
@@ -1803,7 +1802,7 @@ globalThis.WaffleRules = (() => {
       // A drilled pad on a layer the board does not have (an import's "Multi-Layer") is a hole through it; one
       // put on a non-copper layer of the board (a mechanical layer) is not copper.
       const PCB=globalThis.WafflePCBAppearance,named=layerSpan(i,parent);
-      const sp=named||(i.kind==="pad"&&i.drill>0&&!PCB.layerKeys([]).includes(PCB.padLayer(parent,i))?[0,127]:null);if(!sp)return;
+      const sp=named||(i.kind==="pad"&&i.drill>0&&!WaffleLayers.layerKeys([]).includes(WaffleLayers.padLayer(parent,i))?[0,127]:null);if(!sp)return;
       const obj=geo.objects++;
       const subject=copperSubject(i,parent),{id,net}=subject;
       if(!named)subject.span=sp;
@@ -1933,7 +1932,7 @@ globalThis.WaffleRules = (() => {
     }
     function shape(s,parent,index){
       if(s.keepout||s.cutout)return;
-      const layer=WafflePCBAppearance.shapeLayer(parent,s);
+      const layer=WaffleLayers.shapeLayer(parent,s);
       if(SILK.has(layer)){
         if(s.kind==="text"){geo.silkText++;return;}
         silk(s,layer,parent.id,parent,"Overlay "+parent.ref+" ("+layerLabel(layer)+")");
@@ -2074,10 +2073,10 @@ globalThis.WaffleRules = (() => {
       const def=defs.get(item.def),fp=A.placedFootprint(defs,item,doc);
       if(!fp)continue;
       (fp.shapes||[]).forEach((s,n)=>{
-        const layer=PCB?.shapeLayer(item,s)??s.layer??(s.style==="silk"?(item.layer==="Bottom"?"Bottom silk":"Silk"):null);
+        const layer=WaffleLayers.shapeLayer(item,s)??s.layer??(s.style==="silk"?(item.layer==="Bottom"?"Bottom silk":"Silk"):null);
         collect(s,layer,item,item,"shape:"+n);
       });
-      if(!textOnly)(fp.pads||[]).forEach((pad,n)=>collect(pad,PCB?.padLayer(item,pad)??pad.layer,item,item,"pad:"+n));
+      if(!textOnly)(fp.pads||[]).forEach((pad,n)=>collect(pad,WaffleLayers.padLayer(item,pad)??pad.layer,item,item,"pad:"+n));
       if(!PCB)continue;
       for(const row of PCB.partText(doc,item,def))
         collect(row.text,row.text.layer,item,null,row.kind==="annotation"?"label:"+row.index:"reference");
@@ -2098,8 +2097,8 @@ globalThis.WaffleRules = (() => {
     }
     function collect(pad,parent,padIndex){
       if(!(pad.w>0&&pad.h>0))return;
-      const layer=PCB.padLayer(parent,pad),drill=pad.drill||0;
-      for(const face of M.padFaces(layer,drill,PCB.index(layer)>=0)){
+      const layer=WaffleLayers.padLayer(parent,pad),drill=pad.drill||0;
+      for(const face of M.padFaces(layer,drill,WaffleLayers.index(layer)>=0)){
         const side=face==="Top"?0:127;
         const effective=M.padLand(pad,face), land=M.placedProfile(effective,parent), place=WaffleResolvedLand.place(effective,parent);
         const subject={...copperSubject(pad,parent,"pad",place.at),item:pad,part:parent,

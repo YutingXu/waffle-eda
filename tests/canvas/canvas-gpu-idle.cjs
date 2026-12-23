@@ -20,7 +20,7 @@ const folder = {
   on(listener) { saving.add(listener); return () => saving.delete(listener); },
 };
 const world = {
-  Waffle, WaffleGeometryCurves, WafflePCBAppearance,
+  Waffle, WaffleGeometryCurves, WaffleLayers, WafflePCBAppearance,
   WaffleCanvasGPUPref: {decision: () => ({use: true})},
   WafflePower: {visible: () => visible, onChange(run) { powerChanged = run; }},
   WaffleIdle: {
@@ -72,7 +72,7 @@ const gpu = sandbox.WaffleCanvasGPU;
 }
 {
   let copiedPixels = 0, outlines = 0, partBoxes = 0;
-  const local = vm.createContext({Waffle, WafflePCBAppearance, copyCanvas(c) {
+  const local = vm.createContext({Waffle, WaffleLayers, WafflePCBAppearance, copyCanvas(c) {
     copiedPixels += c.width*c.height;
     return {width:c.width,height:c.height};
   }});
@@ -155,7 +155,7 @@ console.log("GPU preparation yields to input and waits once for the final folder
   const jobs = new Map(), canvas = {isConnected: true, parentNode: {}}, view = {canvas, cache: {doc: board}, repaint() { paints++; }};
   let next = 0, clock = 1000, contexts = 0, paints = 0, dragging = null;
   const local = vm.createContext({
-    Waffle, WaffleGeometryCurves, WafflePCBAppearance,
+    Waffle, WaffleGeometryCurves, WaffleLayers, WafflePCBAppearance,
     performance: {now: () => clock},
     WaffleCanvasGPUPref: {decision: () => ({use: true})},
     WafflePower: {visible: () => true, onChange() {}},
@@ -584,7 +584,7 @@ console.log("Repeated and mirrored panel occurrences update Canvas hits and GPU 
 // WebGL2 reserves the largest unsigned index for primitive restart. The four
 // cover vertices are drawn separately and never enter the index buffer.
 {
-  const context=vm.createContext({WafflePCBAppearance});
+  const context=vm.createContext({WaffleLayers, WafflePCBAppearance});
   vm.runInContext(gpuCode.replace(sceneExport,"{fanOf,render, damage, stats,"),context);
   let vertices, indices;
   const gl={ARRAY_BUFFER:1,ELEMENT_ARRAY_BUFFER:2,UNSIGNED_SHORT:5123,UNSIGNED_INT:5125,
@@ -685,7 +685,7 @@ console.log("Repeated and mirrored panel occurrences update Canvas hits and GPU 
 }
 
 {
-  const vmLayerOrder = vm.createContext({WafflePCBAppearance, WaffleSpatial});
+  const vmLayerOrder = vm.createContext({WaffleLayers, WafflePCBAppearance, WaffleSpatial});
   vm.runInContext(gpuCode.replace(sceneExport,"{scope, layerPlan, drawPasses, render, damage, stats,"),vmLayerOrder);
   const {scope,layerPlan,drawPasses}=vmLayerOrder.WaffleCanvasGPU;
   const visible = ["Top", "Bottom", "Multi", "Mechanical 1", "Mechanical 2", "Silk"];
@@ -916,7 +916,7 @@ console.log("Repeated and mirrored panel occurrences update Canvas hits and GPU 
     }
   };
   const errors = [], env = {
-    WafflePCBAppearance, performance:{now:() => time}, setTimeout:schedule, clearTimeout:cancel,
+    WaffleLayers, WafflePCBAppearance, performance:{now:() => time}, setTimeout:schedule, clearTimeout:cancel,
     requestAnimationFrame:callback => schedule(callback,8), cancelAnimationFrame:cancel,
     WaffleCanvas:{resizeBacking(canvas,width,height) { Object.assign(canvas,{width,height}); }},
     WaffleCanvasGPUPref:{decision:() => ({use:true})},
@@ -1050,7 +1050,7 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
     order.push(I.name);
   }
   const fixture = {
-    WafflePCBAppearance, performance:{now() { clockReads++; return time; }},
+    WaffleLayers, WafflePCBAppearance, performance:{now() { clockReads++; return time; }},
     WaffleCanvasGPUPref:{decision:() => ({use:true})},
     setTimeout(run,delay) {
       const depth=running?.kind==="timer" ? running.depth+1 : 0;
@@ -1627,7 +1627,7 @@ function renderStageAttribution() {
     fs.readFileSync(path.join(__dirname, "../../app/shell/problems-diagnostics", file), "utf8")).join("\n");
   function rendererContext(userAgent) {
     const context = vm.createContext({
-      WafflePCBAppearance, WaffleResolvedLand, WaffleCanvasGPUPref:{decision:() => ({use:true})}, stageLeaves:leaf,
+      WaffleLayers, WafflePCBAppearance, WaffleResolvedLand, WaffleCanvasGPUPref:{decision:() => ({use:true})}, stageLeaves:leaf,
       navigator:{userAgent}, WafflePCBPours:{},
       performance:{now() { clockReads++; return elapsed; }}, clearTimeout:cancel => cancel()
     });
@@ -1737,7 +1737,7 @@ renderStageAttribution();
       order.push(moving ? "gpu wires" : "geometry");
     }
   };
-  const context = vm.createContext({WafflePCBAppearance, leaf,
+  const context = vm.createContext({WaffleLayers, WafflePCBAppearance, leaf,
     WaffleCanvasGPUPref:{decision:() => ({use:true})},
     setTimeout(run, delay) { timers.set(++next,{run,delay}); return next; },
     clearTimeout(id) { timers.delete(id); }

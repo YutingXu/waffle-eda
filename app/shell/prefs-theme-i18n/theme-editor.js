@@ -127,7 +127,7 @@ globalThis.WaffleThemeEditor = (() => {
     sections.push(section("PCB canvas", L.SYSTEM.map(k => row(sysNames[k] || k, "pcb." + k, () => d.canvas.pcb.system[k], v => { if (v) d.canvas.pcb.system[k] = v; else delete d.canvas.pcb.system[k]; }, () => baseR().canvas.pcb.system[k], k))));
     const layers = ["Top", "Bottom", ...Array.from({length: 12}, (_, i) => "Inner " + (i + 1)), "Silk", "Bottom silk", "Multi", "Top mask", "Bottom mask", "Top paste", "Bottom paste", "Keepout", "Mechanical"]; // i18n-ignore: layer names
     const P = globalThis.WafflePCBAppearance;
-    sections.push(section("PCB layers", layers.map(k => row(P?.name?.(k) || k, "layer." + k, () => d.canvas.pcb.layers[k], v => { if (v) d.canvas.pcb.layers[k] = v; else delete d.canvas.pcb.layers[k]; },
+    sections.push(section("PCB layers", layers.map(k => row(WaffleLayers.name(k), "layer." + k, () => d.canvas.pcb.layers[k], v => { if (v) d.canvas.pcb.layers[k] = v; else delete d.canvas.pcb.layers[k]; },
       () => baseR().canvas.pcb.layers[k] || P?.defaultColor?.(k) || "#808080", k))));
     sections.push(section("Schematic canvas", ["workspace", "paper", "grid"].map(k => row(t({workspace: "Workspace", paper: "Sheet", grid: "Sheet grid"}[k]), "sch." + k, () => d.canvas.sch[k], v => { if (v) d.canvas.sch[k] = v; else delete d.canvas.sch[k]; }, () => baseR().canvas.sch[k]))));
     sections.push(section("Scripting console syntax", L.SYNTAX.map(k => row(k, "syntax." + k, () => d.syntax[k], v => { if (v) d.syntax[k] = v; else delete d.syntax[k]; }, () => baseR().syntax[k]))));

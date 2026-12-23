@@ -12,6 +12,7 @@ MODEL = "app/kernel/model/model.js"
 FAB = "app/packages/fab-outputs/fab-outputs.js"
 KICAD = "app/packages/import-export-kicad/import-kicad.js"
 APPEARANCE = "app/packages/pcb-editing/pcb-appearance.js"
+LAYERS = "app/kernel/model/layers.js"
 CONNECTIVITY = "app/packages/connectivity/connectivity.js"
 G02 = {
     "app/kernel/geometry/resolved-geometry.js": [(("graphic",), "region(toLines(shape.points,true))")],
@@ -99,7 +100,7 @@ ROWS = {
     "G09": dict.fromkeys((FILM, *DELEGATES["G09"]), ""),
     "G17": {**{f"app/packages/{pkg}.js": "segSeg2 segSeg" for pkg in ("pcb-routing/router", "pcb-autorouter/autorouter", "pcb-routing/length-tuning", "pcb-pours/polygon-pour")},
             "app/shell/canvas-host/canvas.js": "inside", "app/packages/drc/rules.js": "insidePolygon"},
-    "G08": {APPEARANCE: "", CONNECTIVITY: "layerIndex", "app/packages/pcb-routing/length-tuning.js": "layerIndex"},
+    "G08": {LAYERS: "", CONNECTIVITY: "layerIndex", "app/packages/pcb-routing/length-tuning.js": "layerIndex"},
     "T01": T01, "T02": T02,
     "T03": {"tests/formats/fab-outputs.cjs": "gerber excellon"},
     "T04": {f"tests/formats/{path}.cjs": "check" for path in ("step-export", "step-fold")},
@@ -699,12 +700,12 @@ def ink_owner(path, source):
 
 
 def span_owner(path, source):
-    if path == APPEARANCE:
+    if path == LAYERS:
         function_scope(source, ("copperSpan",))
     if path != CONNECTIVITY: return
     at, body = function_scope(source, ("copperSpan",))
-    if not re.search(r"\bPCB\s*\.\s*copperSpan\s*\(", body):
-        yield at, "connectivity physical span must delegate to PCBAppearance"
+    if not re.search(r"\bWaffleLayers\s*\.\s*copperSpan\s*\(", body):
+        yield at, "connectivity physical span must delegate to WaffleLayers"
     compact = space.sub("", body)
     if "return[0,127]" in compact or "[Math.min(a,b),Math.max(a,b)]" in compact:
         yield at, "restored local connectivity physical span"
@@ -1127,7 +1128,7 @@ def controls():
             raise SystemExit(f"single-owner control failed: {source}")
     print("single-owner controls: rejected restored name and anonymous loop/array samplers; accepted native arcs and import grammar")
     fab = "app/packages/fab-outputs/fab-outputs.js"
-    span = "function copperSpan(i) { if (i.single) return [n,n]; return PCB.copperSpan(i); }"
+    span = "function copperSpan(i) { if (i.single) return [n,n]; return WaffleLayers.copperSpan(i); }"
     builder = "function builder() { function addEntity(i, parent) { const declared = padLayer(parent,i); } }"
     owners = (
         ("G05", CONNECTIVITY, "function builder() { padPlanes(p); }", False),

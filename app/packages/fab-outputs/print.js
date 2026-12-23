@@ -394,7 +394,7 @@ globalThis.WafflePrint = (() => {
     const opts = {project, grid:false, origin:false, viaMarks:false, hideRegionGuides:true, exactProfile:true,
       visibleLayers:set.layers, layer:active, showUnrouted:false, selectedIds:new Set(), netNames:false};
     if (o.viewerLayers) opts.recordLayer = name => rec.setLayer(name ? layerOf(doc,name) : null);
-    if (!set.layers?.includes(active) || PCB().index(active) < 0) return opts;
+    if (!set.layers?.includes(active) || WaffleLayers.index(active) < 0) return opts;
     opts.copperPage = true;
     const M = WaffleGeometryMaterial, B = WaffleBoardShape;
     if (!geometry.has(doc)) {
@@ -810,7 +810,7 @@ globalThis.WafflePrint = (() => {
       const set = SET.get(id);
       if (set.inner)
         for (const l of WaffleStackup.copperLayers(doc, defs ??= new Map((project.library || []).map(def => [def.id, def]))).slice(1, -1))
-          jobs.push({doc, kind: "pcb", set: {id: "inner", layers: [l, "Multi", "Mechanical 1"], active: l}, label: PCB().name(l), title: doc.name + " — " + PCB().name(l)});
+          jobs.push({doc, kind: "pcb", set: {id: "inner", layers: [l, "Multi", "Mechanical 1"], active: l}, label: WaffleLayers.name(l), title: doc.name + " — " + WaffleLayers.name(l)});
       else jobs.push({doc, kind: set.assembly ? "assembly" : set.drill ? "drill" : "pcb", set, label: set.name, title: doc.name + " — " + set.name});
     }
     // Drawing documents (drawing.js): one page per sheet at the sheet's own size.

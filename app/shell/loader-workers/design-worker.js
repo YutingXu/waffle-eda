@@ -195,7 +195,7 @@
     for (const file of pending) loaded.add(file);
   }
   function loadModel() {
-    load("shared/encoding-crypto/uuid-v7.js","kernel/records/revision-record.js","kernel/model/model.js","kernel/records/design-query-record.js",
+    load("shared/encoding-crypto/uuid-v7.js","kernel/records/revision-record.js","kernel/model/layers.js","kernel/model/model.js","kernel/records/design-query-record.js",
       "packages/schematic-authoring/sch-objects.js","packages/schematic-authoring/sch-harness.js","kernel/model/hierarchy.js","packages/schematic-authoring/multichannel.js");
   }
   function loadCompiler() {

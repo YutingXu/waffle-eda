@@ -209,7 +209,7 @@ globalThis.WaffleBoardEdit = (() => {
     const rows = [...plan.steps, ...plan.riders || []], lookup = defs || new Map(project.library.map(d => [d.id, d])), byId = itemsOf(doc, rows);
     const refreshed = [], library = [], fields = new Set(), placed = new Map();
     for (const {id, T} of rows) {
-      const item = byId.get(id), out = item && A().transformItem(item, T, globalThis.WafflePCBAppearance.boardLayer);
+      const item = byId.get(id), out = item && A().transformItem(item, T, WaffleLayers.boardLayer);
       if (!item) continue;
       if (T.mirror && item.kind === "part") {
         // The library's current object (lookup may hold one replaced by a refresh).

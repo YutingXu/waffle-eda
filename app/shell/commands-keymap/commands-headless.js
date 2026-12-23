@@ -33,12 +33,12 @@ globalThis.WaffleCommandsHeadless = (() => {
   const NEAR_KEYS = {hole: "drill", holeSize: "drill", drillSize: "drill", rotation: "angle"};
   // The IDs of new items the server generated (WaffleUUID's format): an ID the caller chose is design text.
   const newIds = items => items.map(i => i.id).filter(globalThis.WaffleUUID.isV7);
-  // A board's layer keys (WafflePCBAppearance, with the copper of its stack): key(name) -> the key or null; list for a refusal.
+  // A board's layer keys (WaffleLayers, with the copper of its stack): key(name) -> the key or null; list for a refusal.
   // A layer an item of the board already carries is its own key, so an item read from the board adds back on its layer.
   function layersOf(doc, defs) {
-    const PA = need("WafflePCBAppearance", "packages/pcb-editing/pcb-appearance.js"), copper = need("WaffleStackup", "packages/pcb-stackup/stackup.js").copperLayers(doc, defs);
+    const copper = need("WaffleStackup", "packages/pcb-stackup/stackup.js").copperLayers(doc, defs);
     let carried = null;
-    return {key: name => PA.canonicalLayer(name, copper) ?? ((carried ??= new Set(doc.items.map(i => i.layer))).has(name) ? name : null), list: PA.layerKeys(copper).filter(k => !/^Mechanical \d+$/.test(k)).join(", ") + ", Mechanical 2 to Mechanical 32"};
+    return {key: name => WaffleLayers.canonicalLayer(name, copper) ?? ((carried ??= new Set(doc.items.map(i => i.layer))).has(name) ? name : null), list: WaffleLayers.layerKeys(copper).filter(k => !/^Mechanical \d+$/.test(k)).join(", ") + ", Mechanical 2 to Mechanical 32"};
   }
   // A part's designator where the board draws it now, in the frame part.designator keeps (designator-place.js): the reference
   // WafflePCBAppearance.partText draws while it shows (an imported label, refAt or the default anchor), centred on the ink

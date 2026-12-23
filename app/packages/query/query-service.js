@@ -543,8 +543,8 @@ globalThis.WaffleQueryService = (() => {
             const parent = item.kind === "part" ? item : null;
             const pads = parent ? PCB.readDefinition(defs,item.def,doc,item)?.footprint?.pads || [] : item.kind === "pad" ? [item] : [];
             pads.forEach((pad,padIndex) => {
-              const layer = PCB.padLayer(parent,pad);
-              if (!(paste && pad.drill > 0) && decides(pad,parent,openings.padFaces(layer,pad.drill,PCB.index(layer) >= 0)))
+              const layer = WaffleLayers.padLayer(parent,pad);
+              if (!(paste && pad.drill > 0) && decides(pad,parent,openings.padFaces(layer,pad.drill,WaffleLayers.index(layer) >= 0)))
                 remember(winners,parent ? {id:parent.id,kind:"pad",parent,padIndex} : item);
             });
           }

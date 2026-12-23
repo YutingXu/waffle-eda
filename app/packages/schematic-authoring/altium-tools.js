@@ -65,7 +65,7 @@ globalThis.WaffleAltiumTools = (() => {
   }
 
   // ------------------------------------------------------------------ connection / physical connection
-  const isCopper = l => !globalThis.WafflePCBAppearance?.index || WafflePCBAppearance.index(l) >= 0;
+  const isCopper = l => WaffleLayers.index(l) >= 0;
   const copperItem = i => !i.keepout && (i.kind === "via" || i.kind === "track" && Array.isArray(i.points) && i.points.length > 1 && isCopper(i.layer));
   const ends = i => i.kind === "via" ? [[i.x, i.y]] : [i.points[0], i.points[i.points.length - 1]];
   const pathOf = i => i.kind === "via" ? [[i.x, i.y]] : i.points;
@@ -315,7 +315,7 @@ globalThis.WaffleAltiumTools = (() => {
   function stepLayer(action) {
     const d = host.doc(); if (d.kind !== "pcb") return;
     if (host.liveRoute()) {host.executeKey("route-" + action); return;}
-    const hidden = host.hiddenLayers(), name = l => globalThis.WafflePCBAppearance?.name?.(l) || l;
+    const hidden = host.hiddenLayers(), name = l => WaffleLayers.name(l);
     const copper = host.copperLayers().filter(l => !hidden.has(l)), others = shownOthers().filter(l => !hidden.has(l));
     const cur = host.activeLayer();
     const next = layerCycle(copper, others, cur, action === "layer-prev" ? -1 : 1);

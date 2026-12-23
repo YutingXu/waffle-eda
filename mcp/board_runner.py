@@ -87,7 +87,8 @@ MODULES = ModuleTable({
     # The format registry and native editor validation are shared with the desktop.
     "uuid-v7": _app("shared/encoding-crypto/uuid-v7"),
     "pour-marker": _app("kernel/geometry/pour-marker"),
-    "model": _app("kernel/model/model", "uuid-v7", "revision-record"),
+    "layers": _app("kernel/model/layers"),
+    "model": _app("kernel/model/model", "uuid-v7", "revision-record", "layers"),
     "sch-objects": _app("packages/schematic-authoring/sch-objects", "model"),
     "placement": _app("packages/pcb-placement/placement", "model"),
     "layout-transplant": _app("packages/pcb-placement/layout-transplant", "model", "placement", "blocks", "rooms", "pcb-edit", "stackup", "polygon-pour", "impedance", "impedance-plan", "si", "ipc2152", "drc", "drc-waivers", "connectivity", "query"),
@@ -124,7 +125,7 @@ MODULES = ModuleTable({
     "altium-records": _app("shared/parsers/altium-records", "geometry"),
     "kicad-records": _app("shared/parsers/kicad-records"),
     "altium-rules": _app("packages/drc/altium-rules", "altium-records"),
-    "pcb-appearance": _app("packages/pcb-editing/pcb-appearance", "geometry-curves"),
+    "pcb-appearance": _app("packages/pcb-editing/pcb-appearance", "geometry-curves", "layers"),
     "geometry": _app("shared/geometry-graphics/geometry"),
     "land-contours": _app("kernel/geometry/land-contours", "pcb-appearance", "geometry-curves"),
     # What the edits between two journal positions changed, and the one definition of an object's nets and boxes.

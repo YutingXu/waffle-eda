@@ -1787,7 +1787,7 @@
       syncSplitTitles(true);syncToolTitles(true);syncUnits();syncUnsavedTitle();pcbEdit?.sync?.();
     });
   });
-  const isCopperLayer=k=>WafflePCBAppearance.index(k)>=0;
+  const isCopperLayer=k=>WaffleLayers.index(k)>=0;
   const firstCopper=()=>currentLayers().find(k=>!hidden.has(k))||"";
   function ensureCopperLayer(){
     if(only2D())return false;
@@ -1804,7 +1804,7 @@
     if(isCopperLayer(v)||!["route","route-diffpair","via"].includes(tool))return "";
     const line=tool==="route"&&v&&v!=="Multi",via=tool==="via";
     setTool("select");
-    if(via)info("Via placement ended: "+WafflePCBAppearance.name(v)+" is not a copper layer.");
+    if(via)info("Via placement ended: "+WaffleLayers.name(v)+" is not a copper layer.");
     return line?"pcb-line":"";
   }
   function setActiveLayer(v){
@@ -1948,7 +1948,7 @@
           const made={id:uid(),kind:board?"label":"netlabel",x:p[0],y:p[1],text,...(board?{layer:textLayer,size:1}:{})};
           if(project!==owner||doc()!==target||!edit(()=>target.items.push(made),undefined,[made])||!board)return;
           if(hidden.delete(textLayer))globalThis.dispatchEvent(new Event("atrium-pcb-appearance"));
-          info("Text placed on "+WafflePCBAppearance.name(textLayer)+".");
+          info("Text placed on "+WaffleLayers.name(textLayer)+".");
         });
       };
       if(!board||!lazyRetry("place-board-text","WafflePCBText",prompt))prompt();
@@ -2696,7 +2696,7 @@
       if(doc().kind==="schematic"){info("Open a board layout first.");break;}
       const was=layer;
       if(!pcb()||ensureCopperLayer())setTool(a);
-      if(layer!==was)info("Vias go on copper: the layer is now "+WafflePCBAppearance.name(layer)+". Escape returns to Select.");
+      if(layer!==was)info("Vias go on copper: the layer is now "+WaffleLayers.name(layer)+". Escape returns to Select.");
       break;}
     case "rotate":executeKey("rotate-cw");break;
     case "align-left":case "align-right":case "align-top":case "align-bottom":case "align-hcenter":case "align-vcenter":
@@ -3097,11 +3097,8 @@
   function sameCopperLayer(term,trackLayer){
     if(term.via){
       if(!term.via.fromLayer&&!term.via.toLayer)return true;
-      if(globalThis.WafflePCBAppearance?.copperSpan){
-        const span=WafflePCBAppearance.copperSpan(term.via),li=WafflePCBAppearance.index(trackLayer);
-        return !!(span&&li>=span[0]&&li<=span[1]);
-      }
-      return term.via.fromLayer===trackLayer||term.via.toLayer===trackLayer;
+      const span=WaffleLayers.copperSpan(term.via),li=WaffleLayers.index(trackLayer);
+      return !!(span&&li>=span[0]&&li<=span[1]);
     }
     return term.layer==="Multi"||term.layer===trackLayer;
   }
@@ -3712,7 +3709,7 @@
     selection:()=>selectedIds,selectedItems,primary:()=>selected,selectionVersion:()=>selectionVersion,
     select:(ids,primary)=>{assignSelection(ids,primary);inspect();syncTools();draw();},selectable,pruneSelection:()=>{pruneSelection();syncTools();draw();},
     edit,settle:()=>settle(),field,info,lastInfo:()=>said,draw,syncChecks,inspect:()=>inspect(),refreshDefs:()=>refreshDefs(true),unit,len:mm=>len(mm),parseLength:t=>U.parse(t,unit()),unitValue:mm=>U.value(mm,unit()),
-    layers:()=>currentLayers(),hiddenLayers:()=>hidden,layerName:l=>WafflePCBAppearance.name(l),revision:()=>revision,drag:()=>drag||pan,hit:p=>view.hit(doc(),defs,p,lineOpts()),
+    layers:()=>currentLayers(),hiddenLayers:()=>hidden,layerName:l=>WaffleLayers.name(l),revision:()=>revision,drag:()=>drag||pan,hit:p=>view.hit(doc(),defs,p,lineOpts()),
     // (A dropped drag that waits for the router is still one: a turn pressed before the drop waits with it.)
     mode:()=>carrying()&&drag?.kind!=="move"?"hand":drag?.kind==="move"&&!drag.segment?"drag":"select",
     inHand,followDesignators,

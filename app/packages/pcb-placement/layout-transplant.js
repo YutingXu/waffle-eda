@@ -1725,7 +1725,7 @@ globalThis.WaffleLayoutTransplant = (() => {
       const origLayer = copy.layer;
       // First apply source->target copper layer mapping (pre-mirror), then delegate full geometry + mirror transform to Waffle.transformItem.
       remapItemLayersPreMirror(copy, layerInfo.rawMapping);
-      copy = A().transformItem(copy, xform, WafflePCBAppearance.boardLayer);
+      copy = A().transformItem(copy, xform, WaffleLayers.boardLayer);
       if (copy.kind === "via") {
         if (normalizeViaSpan(copy)) counts.collapsed_vias++;
         counts.vias++;

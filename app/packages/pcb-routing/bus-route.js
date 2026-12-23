@@ -183,7 +183,7 @@ globalThis.WaffleBusRoute = (() => {
     for (const e of out) {
       const source = pads.get(e);
       if (!source) { cover(e); continue; }
-      const {p, part} = source, declared = WafflePCBAppearance.padLayer(part, p);
+      const {p, part} = source, declared = WaffleLayers.padLayer(part, p);
       if (p.drill > 0 && p.plated === false) continue;
       for (const layer of layers) {
         if (declared !== "Multi" && declared !== layer) continue;
@@ -2060,7 +2060,7 @@ globalThis.WaffleBusRoute = (() => {
   // editor needs no bus-specific code: pin swaps join the plan as pad-net changes (same undo step), the schematic is
   // back-annotated right after, the status line gets the bus's own message, and the bus is remembered for Re-route Bus.
   let current = null;
-  const copperActive = () => { const l = host.activeLayer?.(); return !globalThis.WafflePCBAppearance?.index || WafflePCBAppearance.index(l) >= 0 ? l : undefined; };
+  const copperActive = () => { const l = host.activeLayer?.(); return WaffleLayers.index(l) >= 0 ? l : undefined; };
   function startSession(members, o = {}) {
     clearTunePreview();
     if (!host.startRoute) return;

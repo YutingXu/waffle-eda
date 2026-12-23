@@ -930,7 +930,7 @@ globalThis.WaffleHeadless = (() => {
       const pads = Waffle.placedFootprint(defs, part, doc)?.pads || [];
       const pad = end.pad != null ? pads.find(x => String(x.number) === String(end.pad)) : pads.length === 1 ? pads[0] : null;
       if (!pad) fail(end.pad != null ? part.ref + " has no pad " + end.pad + "." : "Name the pad of " + part.ref + ".");
-      const layer = globalThis.WafflePCBAppearance?.padLayer?.(part, pad);
+      const layer = WaffleLayers.padLayer(part, pad);
       return {at: Waffle.world([pad.x, pad.y], part), net: part.pinNets?.[pad.number] || "", layer: end.layer || (/^(Top|Bottom|Inner \d+)$/.test(layer || "") ? layer : null)};
     }
     if (typeof end.x !== "number" || typeof end.y !== "number") fail("Give the " + name + " point as a component pad or x and y in mm.");
