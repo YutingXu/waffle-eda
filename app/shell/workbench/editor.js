@@ -939,28 +939,26 @@
   // Escape would take the edit back with it; resume() takes it up again where it was. For an edit of the user's in a
   // panel, what is laid goes in first, as a step of its own (ended), as for a command (ready). A document setting,
   // such as the grid, touches none of it, and in a second window the route goes on after the refresh (followTools).
-  let clearing=false;
+  let clearing=false,putBack=null; // putBack: the move an edit put back, until resume(); no view has let go of it
   function clearForEdit(touched,derived=false){
     const d=drag,setting=Array.isArray(touched)&&touched.length&&touched.every(t=>t.items&&!t.items.length);
     let ended=false,resume=null;
     if(clearing)return {ended,resume};
     clearing=true;
     try{
-      if(d?.before&&releaseDrag()){
-        // (Not a drag of the 3D view: it ended there too, and the 2D pointer does not hold it.)
-        if(d.id!=="3d"){
-          // In a panel the user may have typed the angle or the side itself: a turn made in the hand is then not added to it.
-          const turns=d.turns||[],keep=!panelAct,owned=PS.holdDraft(navHost);
-          resume=()=>{
-            if(drag)return;
-            const why=!owned()?DRAFT_LEFT:!doc().items.includes(d.item)&&"what it holds is gone";
-            if(why){noteEnded("The move was cancelled: "+why+".");return;}
-            holdAgain(d,keep?turns:[]);
-            if(!drag)noteEnded("The move was cancelled: what it holds was changed meanwhile.");
-            else if(!keep&&turns.length)noteEnded("The turn or flip made during the move was put back.");
-          };
-        }
-        else noteEnded("Move cancelled.");
+      if(d?.finishing)releaseDrag();
+      else if(d?.before){
+        // In a panel the user may have typed the angle or the side itself: a turn made in the hand is then not added to it.
+        const turns=d.turns||[],keep=!panelAct,owned=PS.holdDraft(navHost);
+        putBack=d;dropDrag();
+        resume=()=>{
+          const ours=putBack===d;putBack=null;
+          if(drag||!ours)return;
+          const why=!owned()?DRAFT_LEFT:!doc().items.includes(d.item)&&"what it holds is gone";
+          if(!why)holdAgain(d,keep?turns:[]);
+          if(!drag){drag3DEnded?.();noteEnded("The move was cancelled: "+(why||"what it holds was changed meanwhile")+".");}
+          else if(!keep&&turns.length)noteEnded("The turn or flip made during the move was put back.");
+        };
       }
       if(panelAct&&!derived&&!setting&&!mirrorWorkspace())ended=settleTool();
     }finally{clearing=false;}
@@ -2858,14 +2856,15 @@
     setCursor("editor-gesture",gripCursor(resize.grip),{layer:"gesture"});info("Drag to size. Escape cancels.");
   }
   const gripAt=(item,p,tolerance=7/view.scale())=>globalThis.WaffleSchObjects?.resizeAt?.(item,p,tolerance,doc(),defs);
-  // Takes up a move, a text or a grip that an edit interrupted (clearForEdit), at the pointer. turns: turns and flips to
-  // make again. (The grip can be gone from its place.)
-  function holdAgain({kind,t,resize,item,origin,start,id,detach,frameOnly,corner,pick,sticky,shift},turns){
+  // Takes up a move, a text or a grip that an edit interrupted (clearForEdit), at the pointer that steers it (at: where the
+  // 3D view last had it). turns: turns and flips to make again. (The grip can be gone from its place.)
+  function holdAgain({kind,t,resize,item,origin,start,id,at,detach,frameOnly,corner,pick,sticky,shift},turns){
     if(kind==="text"){drag={kind,id,t,item,start,origin,before:null};liftText();}
     else if(kind==="resize"){const grip=gripAt(item,resize.grip.at,1e-6);if(grip)beginResize(item,grip,id,start);}
     else beginHeld(item,origin,{id,detach,frameOnly,corner,pick,sticky,shift});
     for(const turn of turns)if(drag)turn();
-    if(drag&&pointer)followPointer(pointer,view.worldToScreen(pointer),{shiftKey:shift});
+    if(id==="3d"){if(drag&&(drag.before||liftDrag())&&at)drag3D.move(...at);}
+    else if(drag&&pointer)followPointer(pointer,view.worldToScreen(pointer),{shiftKey:shift});
   }
   function dropSticky(){
     const d=drag,picked=tool==="move-object";endDrag(false);
@@ -3026,19 +3025,22 @@
   const drag3D={
     begin(item,p,{moved,ended}){
       installPCBEdit();
-      const offs=[navHost.on("move-preview",moved),navHost.on("move-end",()=>drag3DEnded?.())];
+      const offs=[navHost.on("move-preview",moved),navHost.on("move-end",()=>{if(!putBack)drag3DEnded?.();})];
       drag3DEnded=()=>{drag3DEnded=null;for(const off of offs)off();ended();};
-      beginMoveDrag({kind:"move",id:"3d",item,start:p,origin:p,anchor:WaffleEditSelection.originOf(item).slice(),segment:null,before:null,shift:false});
+      beginHeld(item,p,{id:"3d",shift:false});
     },
     // The ids of what it moves; null when it moves nothing.
     lift(){if(liftDrag())return drag.items.map(i=>i.id);drag3DEnded?.();return null;},
-    move:(p,free)=>shiftDrag(drag,gridDelta(drag,p,free?0:moveStep())),
+    move(p,free){drag.at=[p,free];shiftDrag(drag,gridDelta(drag,p,free?0:moveStep()));},
     turn(op){installPCBEdit();pcbEdit.transform(op);},
     change:run=>pcbEditContext.turnDrag(run),
     // Runs now, or once the router the tracks need has loaded, if the drag still stands then.
-    ready(run){const d=drag;if(d.reroutePending)d.rerouteLoad.then(()=>{if(drag===d&&!d.finishing)run();});else run();},
+    ready(run){
+      const own=drag3DEnded,go=()=>{if(drag3DEnded!==own||drag.finishing)return;if(drag.reroutePending)drag.rerouteLoad.then(go);else run();};
+      go();
+    },
     // done: what the caller did, for the status line; what became of the tracks follows it.
-    end(cancel,done){if(done){drag.done=done;info(done);}endDrag(cancel);}
+    end(cancel,done){if(done){drag.done=done;info(done);}endDrag(cancel);if(!drag){putBack=null;drag3DEnded?.();}}
   };
   function move(e){
     if(drag?.finishing){

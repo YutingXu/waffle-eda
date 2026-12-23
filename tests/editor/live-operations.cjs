@@ -24,16 +24,17 @@ require("../support/async-suite.cjs")(async () => {
   const {window, document, folders, openPanel} = await setup({demo: false});
   globalThis.ATRIUM_UNDO_VERIFY = "throw";
   const H = WaffleNavHost, canvas = H.canvas(), wait = ms => new Promise(done => setTimeout(done, ms));
-  await WaffleLazy.need(["WaffleRevisionStore", "WaffleRevisionsUI", "WaffleUndoStore", "WaffleRouter", "WafflePCBDrawUI", "WaffleRooms", "WaffleDrawing", "WaffleDrawingUI", "WafflePanel", "WafflePanelUI", "WaffleSyncStatus", "WaffleLength", "WafflePastePlan", "WaffleSchFields", "WafflePCBDraw", "WaffleOutputJobs", "WaffleReleaseUI"]);
+  await WaffleLazy.need(["WaffleRevisionStore", "WaffleRevisionsUI", "WaffleUndoStore", "WaffleRouter", "WafflePCBDrawUI", "WaffleRooms", "WaffleDrawing", "WaffleDrawingUI", "WafflePanel", "WafflePanelUI", "WaffleSyncStatus", "WaffleLength", "WafflePastePlan", "WaffleSchFields", "WafflePCBDraw", "WaffleOutputJobs", "WaffleReleaseUI", "WaffleView3DEdit"]);
   const R = WaffleRevisionStore, RUI = WaffleRevisionsUI;
   const statusNode = document.getElementById("status");
   let said = [];
   new window.MutationObserver(() => said.push(statusNode.textContent)).observe(statusNode, {childList: true, characterData: true, subtree: true});
-  const send = (type, p, more = {}) => {
-    const [clientX, clientY] = H.view().worldToScreen(p), e = new window.Event(type, {bubbles: true, cancelable: true});
+  const fire = (at, type, [clientX, clientY], more) => {
+    const e = new window.Event(type, {bubbles: true, cancelable: true});
     Object.assign(e, {button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 1, pointerType: "mouse", clientX, clientY, ...more});
-    canvas.dispatchEvent(e);
+    at.dispatchEvent(e);
   };
+  const send = (type, p, more) => fire(canvas, type, H.view().worldToScreen(p), more);
   const key = (name, code = name) => { for (const type of ["keydown", "keyup"]) { const e = new window.Event(type, {bubbles: true, cancelable: true}); Object.assign(e, {key: name, code}); canvas.dispatchEvent(e); } };
   const click = p => { send("pointermove", p, {buttons: 0}); send("pointerdown", p); send("pointerup", p); };
   const hover = p => send("pointermove", p, {buttons: 0});
@@ -84,9 +85,21 @@ require("../support/async-suite.cjs")(async () => {
     globalThis.WaffleLazy = {...lazy, need: names => [names].flat().includes("WaffleRouter") ? loaded : lazy.need(names)};
   };
 
+  // The 3D view's own drag control, on a view that sees j2 alone from straight above, 1 px to the mm. (jsdom has no WebGL
+  // to open the view.)
+  let view3D;
+  await WaffleLazy.need("Waffle3D");
+  const canvas3D = document.body.appendChild(document.createElement("canvas")), above = (z, x, y) => [x, -y, z];
+  canvas3D.addEventListener("pointerdown", e => view3D.onPointerDown(e, [e.clientX, e.clientY]));
+  globalThis.Waffle3D = {...Waffle3D, open(ctx) {
+    view3D = WaffleView3DEdit.attach({ctx, canvas: canvas3D, scene: () => ({thickness: 1.6, batches: []}),
+      pickAt: (...p) => ({inst: {kind: "component", id: "j2"}, point: above(1.6, ...p)}), rayAt: (...p) => ({o: above(50, ...p), d: [0, 0, -1]}),
+      selected: () => H.selection(), select: ids => H.select(ids, ids[0]), recolor() {}, refresh() {}, invalidate() {}, hudText() {}});
+  }};
+
   // ------------------------------------------------------------ what can be live
   // on: its document; start: begins it; owns: the objects it writes ("new": it adds one); held: another change to what
-  // it holds, told by "seen"; drop: false when there is no pointer to let go.
+  // it holds, told by "seen"; drop: false when there is no pointer to let go; lands: its end puts it down where it is.
   const change = (d, id, fields, seen) => ({touched: () => [{doc: doc(d), items: [item(d, id)]}], write: p => Object.assign(p.documents.find(x => x.id === d).items.find(i => i.id === id), fields),
     seen: p => seen ? seen(p.documents.find(x => x.id === d).items.find(i => i.id === id)) : Object.entries(fields).every(([k, v]) => JSON.stringify(p.documents.find(x => x.id === d).items.find(i => i.id === id)[k]) === JSON.stringify(v))});
   const field = (d, name, write, seen) => ({touched: () => [{doc: doc(d), items: [], fields: name}], write: p => write(p.documents.find(x => x.id === d)), seen: p => seen(p.documents.find(x => x.id === d))});
@@ -111,6 +124,8 @@ require("../support/async-suite.cjs")(async () => {
     "a drawing line": {on: "drawing", owns: ["drawing.lines"], lays: true, async start() { await act("drawing-line"); click([ox + 30, oy + 100]); click([ox + 80, oy + 100]); hover([ox + 80, oy + 140]); }},
     "a move": drag("board", ["v"], [60, 60], [64, 66], change("board", "v", {net: "X"})),
     "a turned move": drag("board", ["j2"], [40, 60], [46, 66], change("board", "j2", {value: "X"}), {async start() { await choose("j2"); press([40, 60], [46, 66]); key(" ", "Space"); }}),
+    "a turned move in 3D": {on: "board", owns: ["j2"], lands: true, held: change("board", "j2", {value: "X"}), end: () => fire(canvas3D, "pointerup", [46, 66]), async start() {
+      await choose("j2"); await act("view-3d"); view3D.setMode("move"); fire(canvas3D, "pointerdown", [40, 60]); fire(canvas3D, "pointermove", [46, 66]); view3D.command("rotate-cw"); }},
     "a track end's move": drag("board", ["long"], [45, 5], [50, 8], change("board", "long", {net: "X"})),
     "a designator's move": drag("board", ["j2"], [46.2, 53.8], [54, 60], change("board", "j2", {value: "X"})),
     "a sheet label's turned move": {on: "sheet", owns: ["a"], held: change("sheet", "a", {value: "X"}), async start() {
@@ -213,6 +228,7 @@ require("../support/async-suite.cjs")(async () => {
     if (way.late) await slowly(async () => { const opened = RUI.switchDraft({}, A); await start(); await opened; }, 60)();
     else { await start(); said = []; await way.run(kind); }
     const kept = live();
+    assert.equal(!!view3D?.isDragging(), H.drag()?.id === "3d", "the 3D view and the editor hold the same");
     releaseRouter(); await wait(2);
     kind.end?.(); send("pointerup", [64, 30]); key("Escape"); key("Escape"); await act("select"); await wait(5);
     assert.equal(live(), false, "nothing stays live");
@@ -248,6 +264,7 @@ require("../support/async-suite.cjs")(async () => {
         if (!mine.length && !got.kept && !way.quiet && (way.draft || kindName !== "a placement")) assert.match(got.said, /cancelled|discarded/i, "it left nothing, and the status says so");
         if (/router/.test(kindName) && !way.quiet && !/window/.test(wayName)) assert.ok(mine.length, "a drop that was made lands; " + got.said);
         if (way.keeps && !/router/.test(kindName)) assert.ok(got.kept, "it stays in the hand; " + got.said);
+        if (got.kept && kind.lands && !way.quiet && !/release/.test(wayName)) assert.ok(mine.length, "what stays in the hand lands; " + got.said);
         assert.deepEqual(got.undone ?? [], [], "Undo takes back every step");
       } catch (e) { failures.push(name + ": " + e.message.split("\n").slice(0, 12).join(" ")); if (only) console.log(e.stack); }
     }
