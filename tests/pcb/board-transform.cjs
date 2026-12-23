@@ -1,5 +1,5 @@
 "use strict";
-// Rotate and flip act on every kind of board object, through one plan and one apply (pcb-edit.js transformPlan /
+// Rotate and flip act on every kind of board object, through one plan and one apply (board-edit.js transformPlan /
 // applyTransform). Each kind is checked by itself and all together: four quarter turns and two flips give back the
 // same fields, objects on the grid stay on it, and what the fab outputs draw afterwards is what they drew before,
 // turned or mirrored, on the layer of the other side.
@@ -10,7 +10,7 @@ globalThis.performance ||= {now: () => Date.now()};
 for (const n of ["model", "parts", "sch-objects", "hierarchy", "spatial", "board-shape", "board-shape-editing", "net-intent", "signals", "geometry", "connectivity",
   "pcb-draw", "component-classes", "query", "rules", "more-rules", "project-rules", "pcb-pours", "pcb-appearance", "stackup", "viastack", "polygon-pour", "pcb-text", "bom", "zip",
   "fab-outputs", "diagnostics", "drc-pours", "router", "teardrops", "pcb-edit", "component-swap", "legacy-command-contract", "commands-headless", "board-marks", "logo-creator", "length-tuning"]) require(appFile(n + ".js"));
-const A = Waffle, E = WafflePCBEdit, D = WafflePCBDraw, S = WaffleBoardShape;
+const A = Waffle, B = WaffleBoardEdit, E = WafflePCBEdit, D = WafflePCBDraw, S = WaffleBoardShape;
 const clone = v => JSON.parse(JSON.stringify(v)), GRID = .5;
 let passed = 0;
 const test = (name, fn) => { try { fn(); passed++; } catch (e) { e.message = name + ": " + e.message; throw e; } };
@@ -57,8 +57,8 @@ function board(items) {
 }
 const ids = doc => doc.items.map(i => i.id);
 function run(b, op, sel = ids(b.doc)) {
-  const plan = E.transformPlan(b.doc, b.defs(), sel, op);
-  if (!plan.problem) E.applyTransform(b.doc, b.project, plan, b.defs());
+  const plan = B.transformPlan(b.doc, b.defs(), sel, op);
+  if (!plan.problem) B.applyTransform(b.doc, b.project, plan, b.defs());
   return plan;
 }
 
@@ -138,17 +138,17 @@ test("an attached dimension stays and says why; with its objects it goes along",
   assert.deepEqual(plan.kept, []);
   const v1 = b.doc.items[0], d = b.doc.items[2], was = clone(d);
   assert.deepEqual(d.points[0], [v1.x, v1.y]); assert.equal(d.dimension.dir, "v");
-  D.syncDimensions(b.doc); assert.deepEqual(clone(d), was, "the dimension sync finds nothing to correct");
+  B.followDimensions(b.doc); assert.deepEqual(clone(d), was, "settling finds nothing to correct");
 });
 test("a board that cannot take the mirror refuses the flip whole", () => {
   const b = board([...KINDS["inner track"], ...KINDS.via]), before = clone(b.doc.items);
   b.doc.stackup.layers.find(l => l.key === "Inner 4").type = "Signal";
-  assert.throws(() => E.transform(b.doc, b.project, ids(b.doc), {mirror: true}), /This board cannot take the flip: the layer stack is not symmetric/);
+  assert.throws(() => B.transform(b.doc, b.project, ids(b.doc), {mirror: true}), /This board cannot take the flip: the layer stack is not symmetric/);
   assert.deepEqual(b.doc.items, before);
 });
 test("without the layer stack a flip of copper fails instead of passing unchecked", () => {
   const b = board(KINDS["inner track"]), stack = globalThis.WaffleStackup; delete globalThis.WaffleStackup;
-  try { assert.throws(() => E.transformPlan(b.doc, b.defs(), ["it"], {mirror: true}), /WaffleStackup/); } finally { globalThis.WaffleStackup = stack; }
+  try { assert.throws(() => B.transformPlan(b.doc, b.defs(), ["it"], {mirror: true}), /WaffleStackup/); } finally { globalThis.WaffleStackup = stack; }
 });
 test("mask cover, IPC sides and testpoints change side on a footprint's pads as on free ones", () => {
   const marks = {tent: {top: true}, ipcSides: "top", fabTestpoint: "Top", assyTestpoint: "Both"}, land = {x: 2, y: 0, w: 1, h: 1, drill: .5, angle: 0, shape: "round", layer: "Multi", ...marks};
@@ -161,7 +161,7 @@ test("mask cover, IPC sides and testpoints change side on a footprint's pads as 
   const mirrored = b.defs().get(b.doc.items[1].def); assert.match(mirrored.mirrorSig, /^p4:/);
   // A mirrored definition stored before its pads changed side is made again.
   mirrored.footprint.pads[0].tent = {top: true}; mirrored.mirrorSig = mirrored.mirrorSig.replace("p4:", "");
-  assert.equal(E.refreshMirrors(b.project, {inner: 4}).length, 1); assert.deepEqual(named(placed()), want);
+  assert.equal(B.refreshMirrors(b.project, {inner: 4}).length, 1); assert.deepEqual(named(placed()), want);
   run(b, {mirror: true}); assert.deepEqual(clone(b.doc.items), start);
 });
 test("the testpoint marks a component keeps for its pads change side with it", () => {
@@ -201,7 +201,7 @@ test("a linear dimension turned off the axes keeps its value, or stays and says 
 test("a dimension moved together with its objects keeps its offset", () => {
   const b = board([{id: "v1", kind: "via", x: 10, y: 10, diameter: .6, drill: .3, net: ""}, {id: "v2", kind: "via", x: 20, y: 12, diameter: .6, drill: .3, net: ""},
     dim("d", "linear", [[10, 10], [20, 12]], {dir: "h", offset: -4, refs: [{id: "v1"}, {id: "v2"}]})]), d = b.doc.items[2];
-  D.syncDimensions(b.doc); for (const i of b.doc.items) A.moveItem(i, 3, 5); D.syncDimensions(b.doc);
+  B.followDimensions(b.doc); for (const i of b.doc.items) A.moveItem(i, 3, 5); B.followDimensions(b.doc);
   assert.equal(d.dimension.offset, -4); assert.deepEqual(d.points, [[13, 15], [23, 17]]);
 });
 test("the board and the headless command turn two components alike", () => {

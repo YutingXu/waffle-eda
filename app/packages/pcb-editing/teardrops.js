@@ -11,7 +11,7 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 // skipped. Removal and regeneration find teardrops by their tag and leave locked ones.
 // Each teardrop remembers the settings it was made with (teardropStyle: {style, length,
 // width, clearance:false when unchecked}). A teardrop whose track or anchor later changes is
-// stale (WaffleRules.staleTeardrops): DRC reports it and WafflePCBEdit.settle removes it
+// stale (WaffleRules.staleTeardrops): DRC reports it and WaffleBoardEdit.settle removes it
 // after the edit and calls rebuild() to make it again with those settings; one made before
 // teardropStyle existed is only removed. plan() and rebuild() are DOM-free; open() is the dialog.
 globalThis.WaffleTeardrops = (() => {
@@ -242,7 +242,7 @@ globalThis.WaffleTeardrops = (() => {
     };
   }
   /**
-   * Make stale teardrops again (WafflePCBEdit.settle, inside the edit's undo step). drops: the stale
+   * Make stale teardrops again (WaffleBoardEdit.settle, inside the edit's undo step). drops: the stale
    * teardrop items, already taken out of doc. Each one with valid teardropStyle is rebuilt with those
    * settings for the same track, anchor and track end, keeping its id and every field plan does not
    * set (a union, a name). Pads, vias and T junctions count as anchors, as in a fresh Add. Nothing is

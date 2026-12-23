@@ -79,7 +79,7 @@ S.apply(board, S.rect({x:0, y:0, width:42, height:32, corners:{bl:{style:"radius
 near(A.arcSweep(major.arc), -270); near(A.arcSweep(minor.arc), 90); near(A.arcSweep(circle.arc), 360);
 near(A.pathLength(major),4.5*Math.PI); near(A.pathLength(circle),6*Math.PI);
 near(A.arcSweep(nearCircle.arc), 359.999999, 1e-9);
-const mirror = WafflePCBEdit.mirrorShape({...minor, kind:"path"}), mir = A.pathArc(mirror);
+const mirror = Waffle.pcbMirror.shape({...minor, kind:"path"}), mir = A.pathArc(mirror);
 point(mir.c, [-23,-13]); assert.equal(mir.ccw,false);
 point(at(mir, mir.start), [-23, -17]); point(at(mir, mir.end), [-19,-13]);
 const placed = A.transformArc(mir, q => A.world(q, {x:20,y:12,angle:90}), 90);
@@ -188,7 +188,7 @@ for (const ccw of [false,true]) {
 
 // Bottom footprints are reflected in their local definition before board placement.
 const drawing = A.project("Bottom artwork", []), doc = drawing.documents[1];
-const silk = WafflePCBEdit.mirrorShape({...minor, kind:"path", layer:"Silk"});
+const silk = Waffle.pcbMirror.shape({...minor, kind:"path", layer:"Silk"});
 drawing.library.push({id:"fp", name:"Arc", footprint:{shapes:[silk], pads:[]}});
 doc.items.push({id:"u",kind:"part",def:"fp",ref:"U1",value:"Arc",x:20,y:12,angle:90,layer:"Bottom",pinNets:{}});
 S.apply(doc, S.rect({x:0,y:0,width:45,height:30,corners:{tr:{style:"radius",size:3}}}));

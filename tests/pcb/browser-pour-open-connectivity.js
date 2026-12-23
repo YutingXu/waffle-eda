@@ -8,6 +8,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 const launch = require("../support/standalone-chromium.cjs");
+const serveApp = require("../support/browser-app-server.cjs");
 const APP = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
 
 function stitchedBoard() {
@@ -27,10 +28,11 @@ const STITCHED = [
 
 const CASES = {
   connectivity: {fixtures:STITCHED, check:checkConnectivity, viewport:{width:1280,height:800}},
-  composition: {fixtures:[null], check:checkComposition}
+  composition: {fixtures:[null], check:checkComposition},
+  engine: {fixtures:[null], check:checkEngine}
 };
 
-async function livePourBrowser(browser, cases = ["connectivity"]) {
+async function livePourBrowser(browser, cases = ["connectivity", "engine"]) {
   for (const name of cases) {
     assert.ok(Object.hasOwn(CASES,name), "Unknown live pour browser case: " + name);
     const {fixtures, check, viewport} = CASES[name];
@@ -118,6 +120,61 @@ async function checkConnectivity(page, test) {
   for (const net of Object.keys(test.expect)) byNet[net] = broken.shown.filter(w => w.net === net).length;
   assert.deepEqual(byNet, test.expect, test.name + ": " + test.breaks + " shows exactly that break");
   console.log("PASS " + test.name + ": imported pours stayed joined for " + frames.length + " frames, source copper preserved, " + test.breaks + " shows");
+}
+
+// A board with current copper, opened: the online check and the tile preview run without the WebAssembly
+// engine, and nothing loads it. Its first edit, with no Repour All, DRC command or connectivity check
+// before, does: the live refill runs on the engine and its solve workers (live-pour-worker.js solverPool: 2 to 6,
+// all but three of the machine's cores).
+async function checkEngine(page) {
+  // Served: from file:// this browser starts no refill worker (its importScripts are refused).
+  const app = await serveApp();
+  try {
+    await page.goto(app.url);
+    await refillOnEngine(page);
+  } finally { await app.close(); }
+}
+async function refillOnEngine(page) {
+  await page.waitForFunction(() => globalThis.WaffleNavHost?.replaceProject);
+  const {project} = stitchedBoard()({twoNets:true}), pcb = project.documents.find(d => d.kind === "pcb");
+  WafflePolygonPour.apply(pcb, new Map(project.library.map(d => [d.id, d])), {project, reuse:false});
+  const engineRequests = [];
+  page.on("request", r => { if (/engine-(core|mvp|simd128)\.js$/.test(r.url())) engineRequests.push(r.url()); });
+  assert.equal(await page.evaluate(() => !!globalThis.WaffleEngine), false, "startup does not load the engine");
+  await page.evaluate(json => WaffleNavHost.replaceProject(JSON.parse(json), {force:true}), JSON.stringify(project));
+  await page.waitForFunction(() => globalThis.WafflePolygonPour?.live.mode() === "live" && WaffleNavHost.doc()?.kind === "pcb");
+  const kinds = () => Promise.all(page.workers().map(w => w.evaluate(() => ({
+    kind:globalThis.WaffleDRCWorker ? "design rules" : globalThis.WafflePolygonPour ? "refill" : typeof PourTiles === "function" ? "tiles" : typeof PourCore === "function" ? "solve" : null,
+    engine:!!globalThis.WaffleEngine?.available, atOpen:!!globalThis.atOpen})).catch(() => ({kind:null}))));
+  const until = async (test, label) => {
+    for (let k = 0; k < 200; k++) { if (test(await kinds())) return; await page.waitForTimeout(100); }
+    assert.fail(label + ": " + JSON.stringify(await kinds()));
+  };
+  await page.waitForFunction(() => WafflePolygonPour.tiles.state && !WafflePolygonPour.live.busy, null, {timeout:20000});
+  await until(ws => ["design rules","refill","tiles"].every(kind => ws.some(w => w.kind === kind)), "the check, the refill and the tiles have their workers");
+  assert.deepEqual(engineRequests, [], "opening a board with current copper leaves the engine unloaded");
+  await Promise.all(page.workers().map(w => w.evaluate(() => { globalThis.atOpen = true; }).catch(() => {})));
+  await page.evaluate(() => WaffleNavHost.edit(() => { WaffleNavHost.doc().items.find(i => i.id === "stitch").y += .5; }));
+  await page.waitForFunction(() => WafflePolygonPour.live.last?.ids.length && !WafflePolygonPour.live.busy, null, {timeout:20000});
+  const {available, exact, cores} = await page.evaluate(() => {
+    const h = WaffleNavHost, doc = h.doc(), defs = h.defs(), copy = structuredClone(h.project()), engine = globalThis.WaffleEngine;
+    const other = copy.documents.find(d => d.id === doc.id);
+    // The JS core pours the reference.
+    globalThis.WaffleEngine = undefined;
+    try { WafflePolygonPour.apply(other, defs, {project:copy, reuse:false}); } finally { globalThis.WaffleEngine = engine; }
+    return {available:!!engine?.available, cores:navigator.hardwareConcurrency,
+      exact:JSON.stringify(doc.pcbDrawing.pours) === JSON.stringify(other.pcbDrawing.pours)};
+  });
+  assert.equal(available, true, "the live refill loaded the engine");
+  assert.equal(exact, true, "its copper is the JS core's");
+  await until(ws => ws.some(w => w.kind === "tiles" && w.engine), "the tile worker that started without the engine is replaced");
+  const workers = await kinds();
+  const count = kind => workers.filter(w => w.kind === kind).length;
+  assert.equal(count("refill"), 1, "the refill worker runs");
+  assert.equal(count("solve"), cores > 4 ? Math.min(6, cores - 3) : 0, "with its solve workers");
+  assert.deepEqual(workers.filter(w => w.kind && w.kind !== "design rules" && !w.engine), [], "every worker that solves copper has the engine");
+  assert.deepEqual(workers.filter(w => w.kind === "design rules").map(w => w.atOpen), [true], "the design rule worker runs on");
+  console.log("PASS live refill after an ordinary open: exact copper on the engine and " + count("solve") + " solve workers");
 }
 
 async function checkComposition(page) {

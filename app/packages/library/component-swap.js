@@ -9,14 +9,14 @@
 //   planVariant(doc, defs, id, defId, opts) switch to another footprint size (0402/0603/...)
 //   planLibrary(doc, defs, id, defId, opts) replace with another library part, same pin count
 //
-// Side and definition change together, through the shared transform and mirrored definitions (pcb-edit.js).
+// Side and definition change together, through the shared transform and mirrored definitions (board-edit.js).
 // Boards keep their copper as it is: tracks stay put and the ratsnest follows the moved
 // pads (Altium's behaviour). Schematics stay connected: wire ends, labels and junctions at
 // moved pins follow them, with an elbow as when a part is dragged.
 globalThis.WaffleSwap = (() => {
   const A=()=>globalThis.Waffle;
   const round=v=>Math.round(v*1e6)/1e6+0;
-  const PE=()=>globalThis.WafflePCBEdit||(()=>{throw Error("Changing a component's side needs the PCB editing module.");})();
+  const B=()=>globalThis.WaffleBoardEdit||(()=>{throw Error("Changing a component's side needs the PCB editing module.");})();
   const sideOf=item=>item.layer==="Bottom"?"Bottom":"Top";
   // The library's own definition behind a mirrored one.
   const primaryDef=(d,defs)=>d?.mirrorOf&&defs?.get?defs.get(d.mirrorOf)||d:d;
@@ -340,15 +340,15 @@ globalThis.WaffleSwap = (() => {
     const flips=new Map();
     for(const op of plan.ops)if(op.side){if(!flips.has(op.doc))flips.set(op.doc,[]);flips.get(op.doc).push({id:op.id,to:{side:op.side,...op.set}});}
     for(const [id,moves] of flips){
-      const doc=docs.get(id),defs=new Map(project.library.map(d=>[d.id,d])),side=PE().placePlan(doc,defs,moves);
-      for(const item of PE().applyTransform(doc,project,side,defs))found(doc,item);
+      const doc=docs.get(id),defs=new Map(project.library.map(d=>[d.id,d])),side=B().placePlan(doc,defs,moves);
+      for(const item of B().applyTransform(doc,project,side,defs))found(doc,item);
       touched?.push({library:side.library},...(side.fields.length?[{doc,items:[],fields:side.fields}]:[]));
     }
     for(const op of plan.ops){
       const item=find(op.doc,op.id);if(!item)continue;
       let set=op.set;
       if(set.def&&docs.get(op.doc)?.kind==="pcb"){
-        const library=[],def=PE().definitionOn(docs.get(op.doc),project,project.library.find(d=>d.id===set.def),sideOf(item),library);
+        const library=[],def=B().definitionOn(docs.get(op.doc),project,project.library.find(d=>d.id===set.def),sideOf(item),library);
         set={...set,def:def.id};if(library.length)touched?.push({library});
       }
       for(const [k,v] of Object.entries(set)){if(v===null)delete item[k];else item[k]=typeof v==="object"?JSON.parse(JSON.stringify(v)):v;}

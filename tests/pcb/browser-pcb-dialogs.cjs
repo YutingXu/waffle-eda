@@ -60,8 +60,21 @@ async function teardropDialog(browser) {
     await dialog.waitFor({state: "detached"});
     assert.equal(await teardrops(page), 0, "Remove takes the teardrops off");
     assert.match(await said(page), new RegExp("^" + all + " teardrops removed"));
+
+    // A rebuild that fails after an edit is reported; the edit stands.
+    await open();
+    await dialog.getByRole("button", {name: "Add", exact: true}).click();
+    await dialog.waitFor({state: "detached"});
+    const failed = await page.evaluate(() => {
+      const h = WaffleNavHost, real = WaffleTeardrops, count = () => WaffleDiagnostics.failures().javascriptErrors, before = count();
+      const track = h.doc().items.find(i => i.kind === "track" && h.doc().items.some(t => t.teardropTrack === i.id));
+      globalThis.WaffleTeardrops = {...real, rebuild() { throw Error("boom"); }};
+      try { h.edit(() => { track.layer = track.layer === "Top" ? "Bottom" : "Top"; }, undefined, [track.id]); } finally { globalThis.WaffleTeardrops = real; }
+      return {told: count() - before, left: h.doc().items.filter(t => t.teardropTrack === track.id).length};
+    });
+    assert.deepEqual(failed, {told: 1, left: 0});
     assert.deepEqual(page.errors, []);
-    console.log("PASS teardrops dialog: Enter adds nothing, scope, Add, Remove and their counts");
+    console.log("PASS teardrops dialog: Enter adds nothing, scope, Add, Remove, their counts and a failed rebuild");
   } finally { await page.close(); }
 }
 

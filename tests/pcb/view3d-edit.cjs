@@ -95,8 +95,8 @@ function makeBoardFixture() {
   return {project, doc, ctx};
 }
 
-// Rotate and Flip in the 3D view are the board's own (pcb-edit.js); here, what the bodies then do.
-const turn = (ctx, ids, op) => ctx.edit(() => WafflePCBEdit.transform(ctx.doc, ctx.project, ids, op));
+// Rotate and Flip in the 3D view are the board's own (board-edit.js); here, what the bodies then do.
+const turn = (ctx, ids, op) => ctx.edit(() => WaffleBoardEdit.transform(ctx.doc, ctx.project, ids, op));
 
 function buildWorldScene(project, doc) {
   const model = S.model(project, doc, {copper: false, silk: false});
@@ -134,7 +134,7 @@ function buildWorldScene(project, doc) {
   const {project, doc, ctx} = makeBoardFixture();
   const r1 = doc.items.find(i => i.kind === "part" && i.ref === "R1"), c1 = doc.items.find(i => i.kind === "part" && i.ref === "C1");
   r1.angle = 30;
-  const PE = WafflePCBEdit, calls = [], said = [], start = JSON.stringify(doc.items);
+  const B = WaffleBoardEdit, calls = [], said = [], start = JSON.stringify(doc.items);
   let hooks, point = [0, 0], locked = false, kept = null, refreshed = 0, sel = new Set([r1.id, c1.id]), built = buildWorldScene(project, doc);
   const put = items => { doc.items = items; hooks.moved({lastDelta: point}); };
   ctx.info = m => said.push(m);
@@ -144,7 +144,7 @@ function buildWorldScene(project, doc) {
     begin(item, p, h) { hooks = h; calls.push(["begin", item.ref, ...p]); },
     lift() { calls.push(["lift"]); if (locked) hooks.ended(); return locked ? null : [...sel].filter(id => id !== kept); },
     move(p, free) { calls.push(["move", ...p.map(v => +v.toFixed(6)), free]); point = p; const was = JSON.parse(start); put(doc.items.map((i, k) => ({...i, x: was[k].x + p[0], y: was[k].y + p[1]}))); },
-    turn(op) { calls.push(["turn", op]); PE.applyTransform(doc, project, PE.transformPlan(doc, ctx.defsOf(), [...sel], op), ctx.defsOf()); put(doc.items); },
+    turn(op) { calls.push(["turn", op]); B.applyTransform(doc, project, B.transformPlan(doc, ctx.defsOf(), [...sel], op), ctx.defsOf()); put(doc.items); },
     end(cancel, done) { calls.push(["end", cancel]); if (done) said.push(done); if (cancel) doc.items = JSON.parse(start); hooks.ended(); }
   };
   let at = [0, 0], hit = null, upright = false;

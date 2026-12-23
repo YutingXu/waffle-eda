@@ -35,6 +35,35 @@ function owner(kind, name, count) {
   return doc;
 }
 
+// A save of the settings (every refill of a pour is one), and one of a poured region alone, read the settings and the
+// region from the saved file, not the board's objects.
+async function objectsUnread() {
+  const board = owner("pcb","Settings board",64), basis = "a".repeat(64);
+  for (const item of board.items) item.id = "-" + item.id; // before the settings' row in the file
+  board.items.push({kind:"polygon",id:"pour",layer:"Top",net:"GND",points:[[0,0],[9,0],[9,9]],copperBasis:basis});
+  const design = Waffle.project("Objects unread");
+  design.documents = [board];
+  const {manifest,manifestPath,files} = M.fromEditor(design), {path,file} = files.find(row => row.file.header.kind === "pcb"), engine = E.create();
+  const root = await engine.run({op:"manifest",record:published(manifestPath,manifest)});
+  const {owner:open} = await engine.run({op:"owner",record:published(path,file),ref:root.members.find(row => row.id === board.id)});
+  const objects = new Set([...file.records()].filter(row => row.kind === "part").map(row => row.id));
+  assert.equal(objects.size,64);
+  const settings = {...open,memo:"A new memo"}, pour = open.items.find(item => item.id === "pour");
+  delete settings.items;
+  assert.equal(pour.copperBasis,basis);
+  for (const [change,wanted] of [[{put:[],settings,copperBases:[]},/A new memo/], [{put:[{...pour,net:"VCC"}]},/VCC/]]) {
+    const parse = JSON.parse, read = [];
+    JSON.parse = (text,...args) => { const value = parse(text,...args); if (objects.has(value?.id)) read.push(value.id); return value; };
+    let planned;
+    try {
+      planned = await engine.run({op:"plan",changes:[{id:open.id,kind:"pcb",remove:[],...change}],attachments:[]});
+    } finally { JSON.parse = parse; }
+    assert.equal(planned.plan.length,1);
+    assert.match(planned.plan[0].splice.edits.map(edit => edit.insert).join(""),wanted);
+    assert.deepEqual(read,[],"a save leaves the objects it does not change unread");
+  }
+}
+
 async function sharedDocumentSettings() {
   for (const name of ["revisions","proposal","collab-crdt","widget-fallback","widget-catalogue","sheet-widgets","table-data","table-format"])
     require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
@@ -196,12 +225,13 @@ require("../support/async-suite.cjs")(async () => {
       nestedIds.push(settings.id);
       full = asText(M.createDocument(moved, {allocate:() => nestedIds.shift()}));
     }
+    const writtenLines = new Set(full.split("\n").filter(text => !existingLines.has(text)));
     const parse = JSON.parse, decoded = [], encoded = [];
     let planned;
     JSON.parse = (text, ...args) => {
       const value = parse(text, ...args);
       if (typeof text === "string" && existingLines.has(text)) decoded.push(value.id);
-      if (typeof text === "string" && text.endsWith("\n") && value?.kind && value?.id) encoded.push(value.id);
+      if (writtenLines.has(text)) encoded.push(value.id);
       return value;
     };
     try {
@@ -216,14 +246,17 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(entry.splice.edits.length, 1);
     assert.equal(planned.metrics.rowsEncoded, 1);
     assert.equal(planned.metrics.unrelatedVisits, 0);
-    assert.deepEqual(decoded, [], kind + " uses the persisted index without decoding native rows");
+    // The open let go of the parsed records: a save reads the row it changes from its text, and no other row of a
+    // document. A library is one definition, compared whole, so its rows are read and nothing is asserted of them.
+    if (kind !== "library") assert.deepEqual(decoded, [change.put.map(row => parse(row).id)[0]], kind + " reads only the edited row, once");
     assert.equal(encoded.length, 1, kind + " constructs one canonical native row");
     assert.ok(splice(physical.bytes, entry.splice.edits) === full, kind + " matches full recalculation byte for byte");
     const priorLines = oldPhysicalText.trimEnd().split("\n"), nextLines = full.trimEnd().split("\n");
     assert.equal(priorLines.length, nextLines.length);
     assert.equal(priorLines.filter((line, i) => line !== nextLines[i]).length, 1);
     await engine.run({op:"accepted", token:planned.token, hashes:{[entry.path]:F.sha256(utf8.encode(full))}});
-    console.log(kind + ": 1 encoded row, 0 decoded saved rows, " + planned.metrics.transferBytes + " bytes of splice text for " + file.byteLength + " authored bytes");
+    console.log(kind + ": 1 encoded row, " + decoded.length + " decoded, " + planned.metrics.transferBytes + " bytes of splice text for " + file.byteLength + " authored bytes");
   }
+  await objectsUnread();
   await sharedDocumentSettings();
 });

@@ -1690,7 +1690,7 @@ globalThis.WaffleRules = (() => {
   // they were made for: either is gone, changed net or layer, or moved away.
   // Returns [{id, reason, at, layer, net, locked}].
   // o.drops, o.byId: the teardrops to check and a lookup of the board's objects by id, from a caller
-  // that keeps both (pcb-edit.js after an edit); otherwise the board is read.
+  // that keeps both (board-edit.js after an edit); otherwise the board is read.
   function staleTeardrops(doc,defs,o){
     const drops=o?.drops||(doc.items||[]).filter(i=>i.kind==="graphic"&&i.teardrop===true);
     if(!drops.length)return [];

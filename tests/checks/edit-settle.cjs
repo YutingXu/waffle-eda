@@ -1,27 +1,30 @@
 "use strict";
-// Stale teardrops after an edit, found from what the edit names (settle in
-// app/packages/pcb-editing/pcb-edit.js): an index of which teardrops hang off which object, kept by the
+// What follows an edit, stale teardrops and attached dimensions, found from what the edit names (settle in
+// app/kernel/model/board-edit.js): an index of what hangs off which object, kept by the
 // change summary (WaffleEditSummary.tally with members), and the journal's reading of what a declared
 // edit did to the item list before it is recorded (WaffleUndoStore.declaredItems).
 // Seeded random edits run as the editor runs them (mark, edit and settle, checkpoint, record), undo
 // and redo among them. After each, the board must equal a copy of it that was settled by reading
-// every teardrop, and an edit that names its objects must not make settle read the board.
+// every teardrop and dimension, an edit that names its objects must not make settle read the board, planning what
+// follows must change nothing, and one undo or redo must move the edit and what followed it together.
 // Run: node tests/checks/edit-settle.cjs [--quick]
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "zip", "fab-outputs", "connectivity", "rules", "router", "edit-selection",
-  "smart-guides", "via-fence", "undo-store", "edit-summary", "pcb-edit", "teardrops"]) require(appFile(m + ".js"));
-const A = Waffle, PE = WafflePCBEdit, T = WaffleTeardrops, U = WaffleUndoStore, E = WaffleEditSummary, R = WaffleRules;
+  "smart-guides", "via-fence", "undo-store", "edit-summary", "pcb-edit", "pcb-draw", "teardrops"]) require(appFile(m + ".js"));
+const A = Waffle, B = WaffleBoardEdit, T = WaffleTeardrops, U = WaffleUndoStore, E = WaffleEditSummary, R = WaffleRules;
 const quick = process.argv.includes("--quick");
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
 function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 const pick = (r, list) => list[Math.floor(r() * list.length)];
 const defsOf = p => new Map(p.library.map(d => [d.id, d]));
+const byId = list => [...list].sort((a, b) => a.id < b.id ? -1 : 1);
 const boardOf = p => p.documents.find(d => d.kind === "pcb");
 
-// The example board with every teardrop the planner places, some of them locked, and loose vias and tracks.
+// The example board with every teardrop the planner places, some of them locked, loose vias and tracks, and dimensions
+// (some locked) between the objects teardrops hang off, the parts and the loose vias.
 function make(seed) {
   const r = rng(seed), project = WaffleParts.example(), doc = boardOf(project);
   T.apply(doc, T.plan(doc, defsOf(project), {}));
@@ -31,6 +34,15 @@ function make(seed) {
   for (let k = 0; k < drops.length; k += 7) drops[k].locked = true;
   // Some as before teardrops remembered their settings: removed when stale, never made again.
   for (let k = 3; k < drops.length; k += 4) delete drops[k].teardropStyle;
+  const D = WafflePCBDraw, ends = doc.items.filter(i => i.kind === "via" || i.kind === "track" && i.points.length > 1 || i.kind === "part");
+  const ref = i => i.kind === "track" ? {id: i.id, vertex: 1, at: i.points[1].slice()} : i.kind === "part" ? {id: i.id, local: [1, 0]} : {id: i.id};
+  for (let k = 0; k < 24; k++) {
+    const refs = [pick(r, ends), pick(r, ends)].map(ref), dim = D.dimensionItem(k % 2 ? "linear" : "aligned", [[0, 0], [9, 4]], {offset: 2, refs});
+    if (k % 8 === 0) Object.assign(dim, D.dimensionItem("radial", [[0, 0], [1, 0]], {circle: "loose" + k}));
+    if (k % 5 === 0) dim.locked = true;
+    doc.items.push(Object.assign(dim, {id: "dim" + k}));
+  }
+  B.followDimensions(doc);
   return {r, project, doc};
 }
 // How settle found the stale teardrops: by reading the board ("all"), from the index ("named"), or without
@@ -42,6 +54,24 @@ function watch(fn) {
   try { return [fn(), how]; } finally { WaffleRules = R; }
 }
 
+test("a dimension on another dimension goes along with it, wherever the two are in the list", () => {
+  const via = (id, x, y) => ({id, kind: "via", x, y, diameter: .6, drill: .3, net: ""}), D = WafflePCBDraw;
+  const on = (id, a, b) => ({...D.dimensionItem("aligned", [[0, 0], [9, 4]], {offset: 2, refs: [a, b]}), id});
+  for (const last of [false, true]) for (const named of [false, true]) {
+    const project = A.project("Chain"), doc = boardOf(project), item = id => doc.items.find(i => i.id === id);
+    const chain = [on("d1", {id: "a"}, {id: "c"}), on("d2", {id: "d1", vertex: 1, at: [20, 12]}, {id: "e"}), on("d3", {id: "d2", vertex: 0, at: [20, 12]}, {id: "a"})];
+    doc.items.push(via("a", 10, 10), via("c", 20, 12), via("e", 40, 40), ...(last ? chain.reverse() : chain));
+    B.followDimensions(doc, project);
+    U.reset(); U.touch(project); U.sync(project); B.recorded(doc, project, new Map());
+    item("c").x = 25;
+    const [got, how] = watch(() => B.settle(doc, project, defsOf(project), {touched: named ? [item("c")] : undefined}));
+    assert.deepEqual([item("d1").points[1], item("d2").points[0], item("d3").points[0]], [[25, 12], [25, 12], [25, 12]]);
+    assert.deepEqual([got.followed.length, how === "all"], [3, !named]);
+    // Two that stand on each other end where they are, without going round.
+    item("d1").dimension.refs[0] = {id: "d3", vertex: 1, at: item("d3").points[1].slice()};
+    item("e").x = 41; B.settle(doc, project, defsOf(project)); assert.equal(item("d2").points[1][0], 41);
+  }
+});
 test("settle after an edit that names its objects leaves the board as a settle that reads every teardrop does", () => {
   const seen = {none: 0, named: 0, all: 0}, removed = {n: 0}, kinds = {};
   let unheard = 0;
@@ -49,7 +79,7 @@ test("settle after an edit that names its objects leaves the board as a settle t
     const {r, project, doc} = make(seed), history = [], future = [];
     let uid = 0;
     U.reset(); U.touch(project); U.sync(project);
-    const live = () => doc.items.filter(T.isTeardrop), of = k => doc.items.filter(i => i.kind === k);
+    const live = () => doc.items.filter(T.isTeardrop), of = k => doc.items.filter(i => i.kind === k), undone = [], redone = [], state = () => JSON.stringify(project);
     const hung = () => { const ids = new Set(live().flatMap(t => [t.teardropTrack, String(t.teardropAnchor).split(/[@:]/)[0]])); return doc.items.filter(i => ids.has(i.id)); };
     // Each edit is [name, what it does to a board (given by ids, so that a copy can replay it), the ids it
     // names (null: it does not say), whether it may read the board].
@@ -70,6 +100,8 @@ test("settle after an edit that names its objects leaves the board as a settle t
       () => { const p = pick(r, of("part")), v = pick(r, of("via")); return ["move a part and a via, named as one scope", d => { d.items.find(x => x.id === p.id).y += 1.5; d.items.find(x => x.id === v.id).y += 1.5; }, [p.id, v.id], "scope"]; },
       () => { const i = pick(r, hung().filter(x => x.kind === "via")); if (!i) return null; const to = "renamed" + (++uid); return ["give an object another id", d => { d.items.find(x => x.id === i.id).id = to; }, [to], "reads"]; },
       () => { const i = pick(r, hung()); if (!i) return null; return ["move an object, saying nothing", d => { const o = d.items.find(x => x.id === i.id); if (o.points) o.points = o.points.map(p => [p[0], p[1] + 2]); else o.y += 2; }, null, "reads"]; },
+      () => { const g = pick(r, doc.items.filter(i => i.dimension)); if (!g) return null; return ["move a dimension", d => { const o = d.items.find(x => x.id === g.id); o.points = o.points.map(p => [p[0] + 1, p[1] - 2]); }, [g.id]]; },
+      () => { const g = pick(r, doc.items.filter(i => i.dimension)); if (!g || r() < .7) return null; return ["delete a dimension", d => { d.items.splice(d.items.findIndex(x => x.id === g.id), 1); }, [g.id]]; },
       () => ["name nothing, change nothing", () => {}, []],
       () => { const t = pick(r, live().filter(x => String(x.teardropAnchor).includes(":"))); if (!t) return null; const [pid, pad] = String(t.teardropAnchor).split(":"), def = doc.items.find(i => i.id === pid)?.def, dx = 1 + r();
         const way = pick(r, ["library", "nothing", "field"]);
@@ -78,30 +110,36 @@ test("settle after an edit that names its objects leaves the board as a settle t
       () => { const i = pick(r, hung()); if (!i) return null; const id = "mid" + (++uid), x = 400 + uid; return ["an object is put in the middle of the list", d => { d.items.splice(3, 0, {id, kind: "via", x, y: 1, diameter: .6, drill: .3, net: "", layer: "Multi"}); const o = d.items.find(x => x.id === i.id); if (!o.points) o.x += 3; }, [i.id, id], "reads"]; },
       () => history.length ? ["undo"] : null,
       () => future.length ? ["redo"] : null];
-    PE.recorded(doc, project, defsOf(project));
+    B.recorded(doc, project, defsOf(project));
     for (let k = 1; k <= (quick ? 60 : 140); k++) {
       const made = pick(r, edits)();
       if (!made) continue;
       const [name, apply, ids, mode] = made, label = "seed " + seed + " step " + k + " (" + name + ")";
       kinds[name] = (kinds[name] || 0) + 1;
       if (!apply) {
+        const [from, to] = name === "undo" ? [undone, redone] : [redone, undone];
+        to.push(state());
         assert.ok(U.jump(history, future, U.mark(project), name === "undo" ? -1 : 1), label);
+        assert.deepEqual(JSON.parse(state()), JSON.parse(from.pop()), label + ": the edit and what followed it, in one step");
         U.record(project);
-        PE.recorded(doc, project, defsOf(project));
+        B.recorded(doc, project, defsOf(project));
         continue;
       }
       // The same edit on a copy, settled by reading every teardrop.
       const copy = JSON.parse(JSON.stringify(project)), copyDoc = boardOf(copy);
       apply(copyDoc, copy);
-      const want = PE.settle(copyDoc, copy, defsOf(copy));
+      const want = B.settle(copyDoc, copy, defsOf(copy));
+      undone.push(state()); redone.length = 0;
       const before = U.mark(project), defs = defsOf(project), was = new Map(doc.items.map(i => [i.id, i]));
       let touched, got, how;
       U.duringEdit(() => {
         apply(doc, project);
         const items = ids && ids.map(id => doc.items.find(i => i.id === id) || was.get(id)).filter(Boolean);
         touched = !ids ? undefined : mode === "scope" ? [{doc, items}] : mode === "library" ? [{doc, items}, {library: true}] : mode === "field" ? [{doc, items, fields: ["stackup"]}] : items;
-        const held = new Set(live().map(t => t.id));
-        [got, how] = watch(() => PE.settle(doc, project, defs, {touched}));
+        const held = new Set(live().map(t => t.id)), edited = state(), plan = B.followPlan(doc, project, defs, {touched});
+        assert.equal(state(), edited, label + ": planning what follows changes nothing");
+        [got, how] = watch(() => B.settle(doc, project, defs, {touched}));
+        if (!got.mirrors.length) assert.deepEqual([byId(plan.changed), plan.removed], [byId(got.followed), got.teardrops.filter(id => !got.rebuilt.includes(id))], label + ": what settle did is what was planned");
         // What settle reports is what it took away or made again, whatever the teardrop remembers.
         for (const t of live()) held.delete(t.id);
         assert.deepEqual(got.teardrops.filter(id => !got.rebuilt.includes(id)).sort(), [...held].sort(), label + ": every teardrop taken away is reported");
@@ -114,29 +152,31 @@ test("settle after an edit that names its objects leaves the board as a settle t
       else if (ids === null) assert.equal(how, "all", label + ": an edit that says nothing is checked in full");
       seen[how]++; removed.n += got.teardrops.length;
       U.checkpoint(history, future, before, name);
-      // As the editor records it: what the edit named; what settle took away is found by the journal.
-      if (touched && mode === "scope") U.record(project, touched); else if (touched && !mode) U.record(project, {doc, items: touched}); else U.record(project);
-      PE.recorded(doc, project, defs);
+      // As the editor records it: what the edit named and what followed it; what settle took away is found by the journal.
+      if (touched && mode === "scope") U.record(project, [...touched, {doc, items: got.followed}]); else if (touched && !mode) U.record(project, {doc, items: [...touched, ...got.followed]}); else U.record(project);
+      B.recorded(doc, project, defs);
       // Now and then a change is recorded that the index is not told of (a teardrop added by another
       // hand, hanging off a track). The next settle must not answer from the index it has.
       if (r() < .06) {
         const t = pick(r, live()), mark = U.mark(project);
         if (t) {
+          undone.push(state());
           const late = {...JSON.parse(JSON.stringify(t)), id: "late" + seed + "-" + k}, track = doc.items.find(i => i.id === t.teardropTrack);
           doc.items.push(late); U.checkpoint(history, future, mark, "late"); U.record(project, {doc, items: [late]});
           if (track) {
             const copy = JSON.parse(JSON.stringify(project)), copyDoc = boardOf(copy), move = d => { const o = d.items.find(x => x.id === track.id); o.points = o.points.map(q => [q[0] + 5, q[1] + 5]); };
             move(copyDoc);
-            const want = PE.settle(copyDoc, copy, defsOf(copy)), before = U.mark(project);
+            undone.push(state());
+            const want = B.settle(copyDoc, copy, defsOf(copy)), before = U.mark(project);
             let got, how;
-            U.duringEdit(() => { move(doc); [got, how] = watch(() => PE.settle(doc, project, defs, {touched: [track]})); });
+            U.duringEdit(() => { move(doc); [got, how] = watch(() => B.settle(doc, project, defs, {touched: [track]})); });
             assert.equal(how, "all", label + ": an index the journal has moved past is not used");
             assert.equal(JSON.stringify(doc.items), JSON.stringify(copyDoc.items), label + ": the board after a change the index was not told of");
             assert.deepEqual(got.teardrops, want.teardrops, label);
             U.checkpoint(history, future, before, "after late"); U.record(project);
             unheard++;
           }
-          PE.recorded(doc, project, defs);
+          B.recorded(doc, project, defs);
         }
       }
     }
@@ -152,25 +192,25 @@ test("a board without teardrops: settle reads nothing for an edit that names non
     const templates = doc.items.filter(T.isTeardrop).map(t => JSON.parse(JSON.stringify(t)));
     doc.items = doc.items.filter(i => !T.isTeardrop(i));
     U.reset(); U.touch(project); U.sync(project);
-    PE.recorded(doc, project, defsOf(project));
+    B.recorded(doc, project, defsOf(project));
     let uid = 0;
     for (let k = 1; k <= (quick ? 40 : 100); k++) {
       const live = doc.items.filter(T.isTeardrop), n = r(), label = "seed " + seed + " step " + k;
-      if (n < .1 && history.length) { assert.ok(U.jump(history, future, U.mark(project), -1), label); U.record(project); PE.recorded(doc, project, defsOf(project)); continue; }
+      if (n < .1 && history.length) { assert.ok(U.jump(history, future, U.mark(project), -1), label); U.record(project); B.recorded(doc, project, defsOf(project)); continue; }
       let apply, ids;
       if (n < .25) { const t = {...pick(r, templates), id: "drop" + seed + "-" + (++uid)}; apply = d => { d.items.push(JSON.parse(JSON.stringify(t))); }; ids = [t.id]; }
       else if (n < .5 && live.length) { const t = pick(r, live), track = doc.items.find(i => i.id === t.teardropTrack); if (!track) continue; apply = d => { const o = d.items.find(x => x.id === track.id); o.points = o.points.map(q => [q[0] + 3, q[1]]); }; ids = [track.id]; }
       else { const v = pick(r, doc.items.filter(i => i.kind === "via" || i.kind === "track")); apply = d => { const o = d.items.find(x => x.id === v.id); if (o.points) o.points = o.points.map(q => [q[0], q[1] + .5]); else o.y += .5; }; ids = [v.id]; }
       const copy = JSON.parse(JSON.stringify(project)), copyDoc = boardOf(copy);
       apply(copyDoc, copy);
-      const want = PE.settle(copyDoc, copy, defsOf(copy)), before = U.mark(project), defs = defsOf(project);
+      const want = B.settle(copyDoc, copy, defsOf(copy)), before = U.mark(project), defs = defsOf(project);
       let got, how, items;
-      U.duringEdit(() => { apply(doc, project); items = ids.map(id => doc.items.find(i => i.id === id)).filter(Boolean); [got, how] = watch(() => PE.settle(doc, project, defs, {touched: items})); });
+      U.duringEdit(() => { apply(doc, project); items = ids.map(id => doc.items.find(i => i.id === id)).filter(Boolean); [got, how] = watch(() => B.settle(doc, project, defs, {touched: items})); });
       assert.deepEqual(got.teardrops, want.teardrops, label + ": the teardrops removed or made again");
       assert.equal(JSON.stringify(doc.items), JSON.stringify(copyDoc.items), label + ": the board");
       assert.notEqual(how, "all", label + ": the board was not read for its teardrops");
       if (!live.length && !items.some(T.isTeardrop)) { assert.equal(how, "none", label + ": a board without teardrops has none to check"); quiet++; } else named++;
-      U.checkpoint(history, future, before, "step"); U.record(project, {doc, items}); PE.recorded(doc, project, defs);
+      U.checkpoint(history, future, before, "step"); U.record(project, {doc, items: [...items, ...got.followed]}); B.recorded(doc, project, defs);
     }
   }
   assert.ok(quick || quiet > 50 && named > 50, JSON.stringify({quiet, named}));
@@ -262,12 +302,12 @@ test("mirrored footprints stand over an edit that names its objects, as a settle
     const parts = doc.items.filter(i => i.kind === "part").slice(0, 4), first = project.library.find(d => d.id === parts[0].def);
     first.footprint.shapes = [...(first.footprint.shapes || []), {kind: "line", layer: "Inner 1", points: [[0, 0], [1, 0]], width: .1}];
     doc.items.push({id: "deep", kind: "track", layer: "Inner 2", points: [[1, 1], [2, 1]], width: .2, net: ""});
-    PE.applyTransform(doc, project, PE.transformPlan(doc, defsOf(project), parts.map(p => p.id), {mirror: true, about: "each"}), defsOf(project));
+    B.applyTransform(doc, project, B.transformPlan(doc, defsOf(project), parts.map(p => p.id), {mirror: true, about: "each"}), defsOf(project));
     const stack = n => { const t = S.derive({...doc, items: [{layer: "Inner " + n}]}, defsOf(project)); delete t.derived; return t; };
     if (stored) doc.stackup = stack(2);
     assert.equal(!!S.stored(doc), stored, "seed " + seed + ": the stackup is stored");
     assert.ok(project.library.filter(d => d.mirrorOf).length >= 1, "seed " + seed + ": the library has mirrored footprints");
-    PE.settle(doc, project, defsOf(project));
+    B.settle(doc, project, defsOf(project));
     const originals = () => project.library.filter(d => !d.mirrorOf && project.library.some(m => m.mirrorOf === d.id));
     const edits = [
       () => { const i = pick(r, doc.items.filter(x => x.kind === "part" || x.kind === "via")), dx = r(); return ["move an object", d => { d.items.find(x => x.id === i.id).x += dx; }, [i.id]]; },
@@ -284,14 +324,14 @@ test("mirrored footprints stand over an edit that names its objects, as a settle
       kinds[name] = (kinds[name] || 0) + 1;
       const copy = JSON.parse(JSON.stringify(project)), copyDoc = boardOf(copy);
       apply(copyDoc, copy);
-      const want = PE.settle(copyDoc, copy, defsOf(copy));
+      const want = B.settle(copyDoc, copy, defsOf(copy));
       apply(doc, project);
       const items = ids && ids.map(id => doc.items.find(i => i.id === id)).filter(Boolean);
       const touched = !ids ? undefined : mode === "library" ? [{doc, items}, {library: true}] : mode === "field" ? [{doc, items, fields: ["stackup"]}] : items;
       // Whether settle went through the library for its mirrors.
       let looked = 0;
       project.library.filter = function (f) { looked++; return Array.prototype.filter.call(this, f); };
-      const got = PE.settle(doc, project, defsOf(project), {touched});
+      const got = B.settle(doc, project, defsOf(project), {touched});
       delete project.library.filter;
       regenerated += got.mirrors.length;
       assert.deepEqual(got.mirrors.map(d => d.id), want.mirrors.map(d => d.id), label + ": the mirrors made again");

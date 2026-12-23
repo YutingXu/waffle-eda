@@ -139,8 +139,9 @@ globalThis.WaffleLayoutTransplant = (() => {
   function quoteAs(text, q) {
     return q + String(text).replace(/\\/g, "\\\\").replace(q === '"' ? /"/g : /'/g, "\\" + q) + q;
   }
-  function remapTeardrops(items, idMap) {
+  function remapLinks(items, idMap) {
     for (const item of items) {
+      if (item.dimension) item.dimension = A().copiedDimension(item.dimension, idMap);
       if (!item.teardrop) continue;
       if (item.teardropTrack != null) {
         if (idMap.has(item.teardropTrack)) item.teardropTrack = idMap.get(item.teardropTrack);
@@ -738,8 +739,8 @@ globalThis.WaffleLayoutTransplant = (() => {
       itemsOut.push(copy);
     }
 
-    // Remap internal teardrop references to local block item IDs (mirrors WafflePastePlan).
-    remapTeardrops(itemsOut, origToLocalId);
+    // Remap internal teardrop and dimension references to local block item IDs (mirrors WafflePastePlan).
+    remapLinks(itemsOut, origToLocalId);
 
     const relBounds = [
       round(contentBox[0] - origin[0], 4),
@@ -1343,7 +1344,7 @@ globalThis.WaffleLayoutTransplant = (() => {
       if (shiftX || shiftY) A().moveItem(copy, -shiftX, -shiftY);
       items.push(copy);
     }
-    remapTeardrops(items, idMap);
+    remapLinks(items, idMap);
     const library = (block.library || []).filter(d => usedDefs.has(d.id)).map(d => {
       const c = A().clone(d);
       delete c._wasMirrored;
@@ -1704,7 +1705,7 @@ globalThis.WaffleLayoutTransplant = (() => {
       partLinks.set(src.ref, copy.link);
       counts.parts_created++;
     }
-    WafflePCBEdit.applyTransform(targetDoc, targetProject, WafflePCBEdit.placePlan(targetDoc, targetDefs, placing), targetDefs);
+    WaffleBoardEdit.applyTransform(targetDoc, targetProject, WaffleBoardEdit.placePlan(targetDoc, targetDefs, placing), targetDefs);
 
     // 7. Create copper, vias, polygons, cutouts, keepouts, pads, graphics, labels.
     const createdNonParts = [];
@@ -1749,8 +1750,8 @@ globalThis.WaffleLayoutTransplant = (() => {
       transplantedIds.push(copy.id);
     }
 
-    // Remap teardrop references onto their newly minted target IDs (WafflePastePlan parity).
-    remapTeardrops(createdNonParts, itemIdMap);
+    // Remap teardrop and dimension references onto their newly minted target IDs (WafflePastePlan parity).
+    remapLinks(createdNonParts, itemIdMap);
 
     // 8. Wrap transplanted components and copper in a locked room.
     let room = null;
@@ -1968,6 +1969,9 @@ globalThis.WaffleLayoutTransplant = (() => {
         }
       }
     }
+
+    // 10c. What hangs off the objects moved or narrowed follows them, before the pours fill around it.
+    globalThis.WaffleBoardEdit.settle(targetDoc, targetProject, defsMap(targetProject));
 
     // 11. Repour transplanted polygons automatically.
     const pourResult = {repoured: 0, regions: 0, failed: []};

@@ -369,7 +369,7 @@ globalThis.WaffleSymbolEditor = (() => {
     };
     const snapshot = () => JSON.stringify({model, meta, simModels, fp: fpIndex()});
     const clearSel = () => { selection = {pins: new Set(), shapes: new Set()}; };
-    function restore(s) {
+    function restore(s, selected) {
       const v = JSON.parse(s), snap = fpSnapshots[v.fp];
       Object.assign(model, v.model);
       if (!Array.isArray(model.displayModes) || !model.displayModes.length) model.displayModes = displayModesOf(model);
@@ -381,9 +381,10 @@ globalThis.WaffleSymbolEditor = (() => {
         if (!snap?.[k]) delete source[k];
         else source[k] = k === "footprints" ? snap[k].slice() : k === "pinMap" ? clone(snap[k]) : snap[k];
       }
-      clearSel(); refresh();
+      if (selected) selection = selected; else clearSel();
+      refresh();
     }
-    const hist = SH.createHistory({snapshot, restore, refresh, dlg, name: () => meta.name, save: () => save(false),
+    const hist = SH.createHistory({snapshot, restore, refresh, dlg, name: () => meta.name, save: () => save(false), cancelDrag: () => cancelDrag(),
       reveal: ctx.asTab ? () => globalThis.WaffleDocViews.show(tabId) : null});
     const {undo, redo, change, doUndo, tryClose} = hist;
     const selPins = () => [...selection.pins].map(i => model.pins[i]).filter(Boolean);
@@ -609,7 +610,7 @@ globalThis.WaffleSymbolEditor = (() => {
           const copy = e.pointerType === "touch" && e.ctrlKey;
           if (e.shiftKey || e.metaKey || e.ctrlKey && !copy) { const set = selection[key]; if (set.has(h.index)) set.delete(h.index); else set.add(h.index); }
           else if (!selection[key].has(h.index)) { clearSel(); selection[key].add(h.index); }
-          drag = {move: true, copy, start: pointer, before: snapshot(), pins: selection.pins.size > 0, origin: {pins: [...selection.pins].map(i => [i, model.pins[i].x, model.pins[i].y]), shapes: [...selection.shapes].map(i => [i, clone(model.shapes[i])])}};
+          drag = {move: true, copy, start: pointer, before: snapshot(), selection, pins: selection.pins.size > 0, origin: {pins: [...selection.pins].map(i => [i, model.pins[i].x, model.pins[i].y]), shapes: [...selection.shapes].map(i => [i, clone(model.shapes[i])])}};
         } else { if (!e.shiftKey) clearSel(); drag = {marquee: true, from: pointer, to: pointer}; }
         if (!globalThis.WaffleCanvasInput?.isReplay(e)) canvas.setPointerCapture?.(e.pointerId); renderSide(); stage.render(); return;
       }
@@ -644,7 +645,8 @@ globalThis.WaffleSymbolEditor = (() => {
         || (tool === "bezier" && drawing.points.length === 4)) finishDrawing();
       stage.render();
     }
-    for (const type of ["pointercancel", "lostpointercapture"]) canvas.addEventListener(type, e => SH.abortDrag(e, drag, () => { drag = null; }, restore, () => stage.render()));
+    const cancelDrag = () => SH.abortDrag(drag, () => { drag = null; }, restore, () => stage.render());
+    for (const type of ["pointercancel", "lostpointercapture"]) canvas.addEventListener(type, cancelDrag);
     canvas.addEventListener("pointerup", () => {
       if (drag?.move && drag.moved) { hist.push(drag.before); refresh(); }
       else if (drag?.marquee) {
@@ -689,7 +691,7 @@ globalThis.WaffleSymbolEditor = (() => {
     }
     // ---------------- keyboard
     SH.bindEditorKeys(dlg, {
-      ui, canvas, tools: TOOLS, stage, doUndo, save, tryClose,
+      ui, canvas, tools: TOOLS, stage, doUndo, save, tryClose, cancelDrag,
       getTool: () => tool, setTool, getDrawing: () => drawing, cancelDrawing: () => { drawing = null; stage.render(); },
       hasSelection: () => selection.pins.size || selection.shapes.size,
       clearSelection: () => { clearSel(); renderSide(); stage.render(); },

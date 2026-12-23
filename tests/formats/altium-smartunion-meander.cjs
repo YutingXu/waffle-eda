@@ -214,7 +214,7 @@ assert.ok(doc.notes.some(n => /Omitted 1 unsupported SmartUnion record/.test(n))
 
 // Selection and status helpers
 assert.equal(L.meanderOfSelection(doc, mSingle.source.itemIds), mSingle.id);
-assert.equal(WafflePCBEdit.mates(doc, doc.items.find(i => i.id === mSingle.source.itemIds[0])).length, 7);
+assert.equal(WaffleBoardEdit.mates(doc, doc.items.find(i => i.id === mSingle.source.itemIds[0])).length, 7);
 assert.deepEqual(L.meanderStatus(doc, defs).map(s => s.stale), [false, false]);
 
 // Validate in Waffle model

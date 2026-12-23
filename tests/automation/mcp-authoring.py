@@ -321,7 +321,7 @@ class Authoring(unittest.TestCase):
         self.assertIn("SIG_MIRROR", netlist)
 
     def test_edit_of_a_channel_group_says_it_is_out_of_step(self):
-        # The editor copies a Master edit to its linked channels as part of the edit; the MCP server does not,
+        # The editor copies a Master edit to its linked channels as part of the edit; edit_components does not,
         # so a proposal or a write says which group is left out of step. An edit elsewhere on the sheet says nothing.
         path = self.dir / "Channels.waffle"
         frame = lambda id, x: {"id": id, "kind": "textframe", "role": "frame", "x": x, "y": 0, "w": 30.48, "h": 20.32, "text": id}
@@ -342,6 +342,9 @@ class Authoring(unittest.TestCase):
         for text in ('Sheet "Amps"', "changed CH1", "led by CH1", "CH2 may no longer be in step", "unlink and relink"):
             self.assertIn(text, planned["warnings"][0])
         self.assertNotIn("warnings", edit("R9", "22k", "proposal"))
+        # What a command copies to the linked channels itself is in step.
+        turned = t("run_command", {"command": "rotate", "mode": "proposal", "args": {"document_id": "sch", "designators": ["R1_CH1"]}})
+        self.assertEqual((turned["changes"], "warnings" in turned), (2, False), turned)
         self.assertIn("changed CH2", edit("R1_CH2", "33k", "write")["warnings"][0])
         self.assertNotIn("warnings", edit("R9", "22k", "write"))
 

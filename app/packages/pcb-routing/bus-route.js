@@ -1925,7 +1925,7 @@ globalThis.WaffleBusRoute = (() => {
   // ---------------------------------------------------------------- editor
   const lastNets = new WeakMap();
   const captureBoard = () => WaffleProjectSession.capture(host, {document:true, revision:true});
-  let host = null, tunePreview = null, tuneBanner = null, tuneDoc = null, offTuneKey = null, offRenderer = null, hintShown = false;
+  let host = null, tunePreview = null, tuneBanner = null, tuneDoc = null, offRenderer = null, hintShown = false;
   function uiBtn(text, onClick, opts = {}) {
     if (globalThis.WaffleUI?.nativeButton) {
       return globalThis.WaffleUI.nativeButton(text, onClick, opts.cls, opts.title, {
@@ -1945,11 +1945,11 @@ globalThis.WaffleBusRoute = (() => {
   }
   function clearTunePreview() {
     if (tuneBanner) { tuneBanner.remove(); tuneBanner = null; }
-    if (offTuneKey && typeof window !== "undefined") { window.removeEventListener("keydown", offTuneKey, true); offTuneKey = null; }
     const had = !!tunePreview;
     tunePreview = null; tuneDoc = null;
     if (had) host?.redraw?.();
   }
+  const tuneMode = {name: "bus tuning", mode: true, live: () => !!tunePreview, cancel() { clearTunePreview(); host.info("Tuning discarded."); }}; // editor.js liveTools
   const HINT_KEY = "atrium.busRoute.hint";
   function busShortcut(action) {
     const K = globalThis.WaffleKeymap, id = "bus:" + action;
@@ -2452,17 +2452,13 @@ globalThis.WaffleBusRoute = (() => {
       host.edit(() => RT().apply(d, r.plan, touched), undefined, () => RT().planHint(d, r.plan, touched));
       RT().invalidate?.(d); host.info(summary + ". Accepted.");
     };
-    const discard = () => { clearTunePreview(); host.info("Tuning discarded."); };
     if (typeof document === "undefined" || !document.getElementById("status")) { accept(); return; }
     const box = document.createElement("span"); box.className = "ui-notice bus-route-hint"; box.dataset.tone = "info"; box.setAttribute("role", "status");
     const b = (t, fn, variant) => uiBtn(t, e => { e.stopPropagation(); fn(); }, {size: "sm", variant});
-    box.append(document.createTextNode(summary + ". "), b("Accept", accept, "primary"), b("Discard", discard));
+    box.append(document.createTextNode(summary + ". "), b("Accept", accept, "primary"), b("Discard", tuneMode.cancel));
     tuneBanner = box;
     document.getElementById("status").after(box);
-    if (typeof window !== "undefined") {
-      offTuneKey = e => { if (e.key === "Escape") { e.preventDefault?.(); e.stopPropagation?.(); discard(); } };
-      window.addEventListener("keydown", offTuneKey, true);
-    }
+    host.addLiveTool?.(tuneMode);
     host.info(summary + " (preview).");
   }
   function attach(h) {

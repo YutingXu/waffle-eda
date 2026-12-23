@@ -403,6 +403,11 @@ globalThis.Waffle = (() => {
   function transformRef(ref, T) {
     return {...ref, ...(ref.at && {at: T.at(ref.at)}), ...(T.mirror && ref.local && {local: [-ref.local[0] + 0, ref.local[1]]})};
   }
+  // The dimension of a copied object: it stands on the copies of its objects (ids: old id -> new), never on the originals.
+  function copiedDimension({refs, circle, anchor, ...own}, ids) {
+    const copyOf = r => r && ids.has(r.id) ? {...r, id: ids.get(r.id)} : null;
+    return {...own, ...(refs?.some(copyOf) && {refs: refs.map(copyOf)}), ...(copyOf(circle) && {circle: copyOf(circle)})};
+  }
   function pathArc(item) {
     // In older files arc:true annotates a polyline whose stored chords are the physical shape.
     const s = item.arc;
@@ -1103,7 +1108,7 @@ globalThis.Waffle = (() => {
     // Turned over, a part takes the model along about X, as in KiCad, or about Y (flip "y"). A definition made for the
     // other side has its pads reflected, which is as turned over about Y, so a model that goes about X then needs half a
     // turn to stay over them. Nobody stores that turn on the definition: modelOn adds it when the model is read.
-    // A pose placed on the part is where the model stands, whatever the definition: a flip turns it along (pcb-edit.js).
+    // A pose placed on the part is where the model stands, whatever the definition: a flip turns it along (board-edit.js).
     const halfTurn=m=>{
       if(m.flip==="y")return m;
       const [x=0,y=0,z=0]=m.offset||[],[a=0,b=0,c=0]=m.rotation||[];
@@ -2913,12 +2918,12 @@ globalThis.Waffle = (() => {
     });
     const holds = field => !Object.hasOwn(OPEN, field);
     // checked: the locked objects that moved with the edit checked last (id -> object), as they followed from it.
-    let all = false, exempt = new Set(), attached = new Set(), checked = new Map();
-    function begin() { all = false; exempt = new Set(); attached = new Set(); }
+    let all = false, exempt = new Set(), following = new Set(), checked = new Map();
+    function begin() { all = false; exempt = new Set(); following = new Set(); }
     function automatic(why, items) {
       if (!Object.hasOwn(AUTOMATIC, why)) throw Error("Unknown automatic edit " + why + ".");
       if (!items) all = true;
-      else for (const i of items) { exempt.add(i.id); if (why === "attached") attached.add(i.id); }
+      else for (const i of items) { exempt.add(i.id); if (why === "attached" || why === "synced") following.add(i.id); }
     }
     const declared = (why, fn) => () => { automatic(why); return fn(); };
     // For hosts without the undo journal: the locked objects of a project (held: their text, by document), and later
@@ -2936,7 +2941,7 @@ globalThis.Waffle = (() => {
     // after null for an object that was removed.
     function refused(changes) {
       const changed = changes.filter(({before, after}) => is(before) && (!after || is(after)) && !(after && sameFields(before, after)));
-      checked = new Map(changed.filter(c => c.after && attached.has(c.before.id)).map(c => [c.after.id, c.after]));
+      checked = new Map(changed.filter(c => c.after && following.has(c.before.id)).map(c => [c.after.id, c.after]));
       return all ? [] : changed.filter(c => !exempt.has(c.before.id)).map(c => c.before);
     }
     const sameFields = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].every(k => !holds(k) || JSON.stringify(a[k]) === JSON.stringify(b[k]));
@@ -2997,5 +3002,5 @@ globalThis.Waffle = (() => {
     if (typeof host.edit !== "function") fn();
     else if (host.edit(fn, label, touched, scope) === false) throw Error(host.lastInfo?.() || "Nothing was changed.");
   }
-  return {locks,editOrThrow,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,variants,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,pinTextFor,pinTextShown,isPinText,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,findDocument,boardSelection,currentBoard,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,sameGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,settleMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
+  return {locks,editOrThrow,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,padCornerRatio,padNumericSpec,padDimensions,partParameters,variants,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,copiedDimension,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,pinTextFor,pinTextShown,isPinText,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,findDocument,boardSelection,currentBoard,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,sameGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,settleMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
 })();

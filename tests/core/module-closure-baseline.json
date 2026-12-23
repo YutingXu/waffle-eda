@@ -78,8 +78,6 @@
   "packages/pcb-editing/pcb-appearance.js|WaffleGeometryCurves": 1,
   "packages/pcb-editing/pcb-draw-ui.js|WaffleBoardShapeEditing": 5,
   "packages/pcb-editing/pcb-draw-ui.js|WaffleNumericFields": 4,
-  "packages/pcb-editing/pcb-edit.js|WaffleRules": 1,
-  "packages/pcb-editing/pcb-edit.js|WaffleUndoStore": 1,
   "packages/pcb-editing/pcb-text.js|WaffleVectorize": 1,
   "packages/pcb-pours/live-pour-client.js|WafflePolygonPour": 1,
   "packages/pcb-pours/live-pour-client.js|WaffleRules": 1,

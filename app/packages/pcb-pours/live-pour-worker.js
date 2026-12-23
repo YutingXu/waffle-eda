@@ -200,10 +200,12 @@
   let solvers = null, solverStats = null;
   function solverPool(P) {
     if (solvers !== null) return solvers || null;
+    // The engine can come after this worker started (ensureServices): the next refill looks again.
+    if (!G.WaffleEngine?.available) return null;
     solvers = false;
     try {
       const cores = G.navigator?.hardwareConcurrency || 0, n = Math.min(SOLVERS, cores - 3);
-      if (n < 2 || typeof G.Worker !== "function" || typeof G.Blob !== "function" || !G.URL?.createObjectURL || !G.WaffleEngine?.available) return null;
+      if (n < 2 || typeof G.Worker !== "function" || typeof G.Blob !== "function" || !G.URL?.createObjectURL) return null;
       const source = P._internal.stickySolveSource?.();
       if (!source) return null;
       const url = G.URL.createObjectURL(new G.Blob([source], {type:"text/javascript"}));
@@ -387,7 +389,7 @@
     else delete d.sourcePourSignature;
   }
   async function speculateRefill(message) {
-    const {id, overlay, known, failed, variant, length} = message;
+    const {id, overlay, removed = [], known, failed, variant, length} = message;
     specPending = null;
     if (!project || !project.documents?.[board]) {
       G.postMessage({type:"result", id, speculative:true, skipped:true});
@@ -410,6 +412,7 @@
         G.postMessage({type:"result", id, speculative:true, skipped:true});
         return;
       }
+      if (removed.length) doc.items = doc.items.filter(i => !removed.includes(i.id));
       const scratchProject = {...project, documents:project.documents.slice()};
       G.WaffleSignals?.attach?.(scratchProject);
       const {ruleSet} = P._internal.heldRules(doc, {project:scratchProject});
@@ -423,7 +426,7 @@
       if (!value) return;
       const {drawing, ...result} = value;
       if (result.stats) result.stats.components = windowed;
-      specPending = {id, rows, drawing:drawing || null, stamp:result.stamp || null};
+      specPending = {id, rows, removed, drawing:drawing || null, stamp:result.stamp || null};
       if (drawing) streamDrawing(id, doc, drawing, result, {speculative:true});
       G.postMessage({type:"result", id, speculative:true, result});
     } finally {
@@ -481,12 +484,14 @@
     // establish which sessions were updated, so the next job must use a full solve.
     area.dirtyBoxes = []; area.changedItems = new Set(); pending = specPending = null;
     const pool = solverPool(P);
-    const g = P._internal.liveWorkerSteps(doc, defs, {project, known, failed, area:useArea, ruleSet,
+    const g = P._internal.liveWorkerSteps(doc, defs, {project, known, failed, area:useArea, ruleSet, probe:message.probe,
       mirrorSignatures:mirrorSignatures ??= new WeakMap(), boardText:boardText ??= {}, parallel:!!pool});
     // How many changed components were solved only around the change, and how many in full after trying.
     const windowed = {};
     const value = await driveSteps(id, doc, P, g, pool, components, windowed, forget);
     if (!value) return;
+    // Nothing was solved: as after a cancelled refill, the next one signs and solves in full.
+    if (value.engine) {forget(); G.postMessage({type:"result", id, result:value}); return;}
     P._internal.boundSessions(area.sessions, SESSION_BYTES, value.ids);
     if (components.size || solvers) {
       // Components of pours the board no longer has.
@@ -639,8 +644,9 @@
           const meta = docMeta.get(d); if (meta) meta.pours++; versions = null;
           pending = null;
         } else if (m.type === "acceptSpeculate" && specPending?.id === m.id && project?.documents?.[board]) {
-          const {rows, drawing, stamp} = specPending, d = project.documents[board];
+          const {rows, removed, drawing, stamp} = specPending, d = project.documents[board];
           specPending = null;
+          if (removed.length) patch({type:"remove", keys:removed});
           if (rows.length) { patch({type:"replace", rows}); d.items = d.items.slice(); order++; }
           if (drawing) { commitDrawing(d, drawing, stamp); const meta = docMeta.get(d); if (meta) meta.pours++; }
           versions = m.version !== undefined ? (m.version ?? null) : null;
