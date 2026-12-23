@@ -173,26 +173,30 @@ globalThis.WaffleDRCPours = (() => {
   // What a pour clears (rules.js extract): copper of every net, and the drills it clears as holes (an
   // unplated hole, or one with no land to carry it), each after its object's copper, in board order.
   // A hole has the spans of its pad's lands (LANDS: extract keeps only lands wider than the drill; a via
-  // cleared as a hole has none), whose own finding covers it. features: a thread's feature table
-  // (WaffleRules.kit.featureTable), read item by item, its copper text left out (a pour clears no text here).
+  // cleared as a hole has none), whose own finding covers it.
   const LANDS = new WeakMap();
-  function cleared(K, doc, defs, items, features = null, project = null) {
-    const out = [];
-    const take = (copper, all) => {
-      if (!all.length) { for (const f of copper) out.push(f); return; }
-      const holes = all.filter(h => !(h.ring > 0)), lands = new Map();
-      for (const h of holes) { const l = []; LANDS.set(h, l); lands.set(h.obj, l); }
-      for (const f of copper) if (f.kind === "pad") lands.get(f.obj)?.push(f.span);
-      let k = 0;
-      for (const f of copper) { while (k < holes.length && holes[k].obj < f.obj) out.push(holes[k++]); out.push(f); }
-      while (k < holes.length) out.push(holes[k++]);
-    };
-    if (!features) { const g = K.extract(doc, defs, {planeHoles: true, copperOnly: true, ...(items && {items})}); take(g.copper, g.holes); return out; }
-    for (const item of items || doc.items) {
-      const e = features.of(doc, defs, item, project);
-      if (e.copper.length || e.holes.length) take(e.copper.some(f => f.kind === "text") ? e.copper.filter(f => f.kind !== "text") : e.copper, e.holes);
-    }
+  function ordered(copper, all) {
+    if (!all.length) return copper;
+    const out = [], holes = all.filter(h => !(h.ring > 0)), lands = new Map();
+    for (const h of holes) { const l = []; LANDS.set(h, l); lands.set(h.obj, l); }
+    for (const f of copper) if (f.kind === "pad") lands.get(f.obj)?.push(f.span);
+    let k = 0;
+    for (const f of copper) { while (k < holes.length && holes[k].obj < f.obj) out.push(holes[k++]); out.push(f); }
+    while (k < holes.length) out.push(holes[k++]);
     return out;
+  }
+  function cleared(K, doc, defs, items) {
+    const g = K.extract(doc, defs, {planeHoles: true, copperOnly: true, ...(items && {items})});
+    return ordered(g.copper, g.holes);
+  }
+  // One item's, from a thread's feature table (WaffleRules.kit.featureTable), its copper text left out (a pour
+  // clears no text here); kept as long as the table's entry.
+  const CLEARED = new WeakMap();
+  function clearedOf(doc, defs, item, features, project) {
+    const e = features.of(doc, defs, item, project);
+    let list = CLEARED.get(e);
+    if (!list) CLEARED.set(e, list = ordered(e.copper.some(f => f.kind === "text") ? e.copper.filter(f => f.kind !== "text") : e.copper, e.holes));
+    return list;
   }
 
   // ---------------------------------------------------------------- the check
@@ -330,23 +334,35 @@ globalThis.WaffleDRCPours = (() => {
     let st = null;
     const fk = (x, y) => x * 73856093 ^ y * 19349663;
     const cellsOf = (box, cell) => [Math.floor(box[0] / cell), Math.floor(box[1] / cell), Math.floor(box[2] / cell), Math.floor(box[3] / cell)];
-    // Feature records of an extraction, by item (an item's copper objects are consecutive); null
-    // when an id repeats (keys would collide).
-    function records(F) {
+    // Copper object records by item (an item's copper objects are consecutive); null when an id repeats (keys
+    // would collide). A record holds what places it: its net (null: an unplated hole, checked against every
+    // net), its layers and its box, and the feature while its run is a full one, which measures nearly all of
+    // them. After it, with a feature table, the record holds the item's row and the feature is asked for when it
+    // is measured (featureOf); without one, the feature.
+    function records(K, doc, defs, items, features, project) {
       const byItem = new Map();
-      let last, list = null, obj = null, rank = -1, seq = 0;
-      for (const f of F) {
-        if (list === null || f.id !== last) {
-          if (byItem.has(f.id)) return null;
-          byItem.set(f.id, list = []); last = f.id; obj = null; rank = -1; seq = 0;
-        }
-        if (f.obj !== obj) { obj = f.obj; rank++; }
-        list.push({f, id: f.id, ref: f.id + "#" + rank, seq: seq++});
+      const add = (id, F, row) => {
+        if (byItem.has(id)) return false;
+        let obj = null, rank = -1;
+        byItem.set(id, F.map((f, seq) => {
+          if (f.obj !== obj) { obj = f.obj; rank++; }
+          return {id, ref: id + "#" + rank, seq, row, f: row && items ? null : f, net: f.ck === "hole" && f.plated === false ? null : f.net, span: f.span, box: f.box};
+        }));
+        return true;
+      };
+      if (features) {
+        for (const item of items || doc.items) { const F = clearedOf(doc, defs, item, features, project); if (F.length && !add(item.id, F, item)) return null; }
+        return byItem;
+      }
+      const F = cleared(K, doc, defs, items);
+      for (let from = 0, to = 0; from < F.length; from = to) {
+        while (to < F.length && F[to].id === F[from].id) to++;
+        if (!add(F[from].id, F.slice(from, to), null)) return null;
       }
       return byItem;
     }
     function gridEdit(grid, rec, cell, add) {
-      const [x0, y0, x1, y1] = cellsOf(rec.f.box, cell);
+      const [x0, y0, x1, y1] = cellsOf(rec.box, cell);
       for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
         const k = fk(x, y);
         let l = grid.get(k);
@@ -450,13 +466,20 @@ globalThis.WaffleDRCPours = (() => {
       let index = order ? order.ranks() : null;
       const itemIndex = id => (index ??= new Map(order0.map((item, k) => [item.id, k]))).get(id) ?? -1;
       const scanOrder = (a, b) => a.cx - b.cx || a.cy - b.cy || (a.rec.id === b.rec.id ? 0 : itemIndex(a.rec.id) - itemIndex(b.rec.id)) || a.rec.seq - b.rec.seq;
+      // An object on several layers is measured against the regions of each: its feature is kept for this run.
+      const through = new Map();
+      const featureOf = rec => {
+        let f = rec.f ?? through.get(rec);
+        if (!f) { f = clearedOf(doc, defs, rec.row, o.features, o.project)[rec.seq]; if (rec.span[0] !== rec.span[1]) through.set(rec, f); }
+        return f;
+      };
       // One region against feature records in the region's scan order (steps(): cells by x then y,
       // then the board order), with the whole region's edge grid (full) or one around them.
       function* region(r, recs, full, found) {
         const idx = K.copperIndex(r.layer);
         if (idx == null) return false;
         const b = r.bounds, rx0 = Math.floor((b[0] - reach) / cell), ry0 = Math.floor((b[1] - reach) / cell);
-        const near = recs.filter(rec => !(rec.f.box[0] > b[2] + reach || rec.f.box[2] < b[0] - reach || rec.f.box[1] > b[3] + reach || rec.f.box[3] < b[1] - reach));
+        const near = recs.filter(({box}) => !(box[0] > b[2] + reach || box[2] < b[0] - reach || box[1] > b[3] + reach || box[3] < b[1] - reach));
         // An online re-check reads only the regions near what it re-checks.
         if (!full && !near.length) return false;
         let copper;
@@ -464,12 +487,13 @@ globalThis.WaffleDRCPours = (() => {
         if (full && !copper?.length) return false;
         if (!near.length) return true;
         const pour = pourOf(r), {rings, grid} = full ? {rings: copper, grid: edgeGrid(copper, gcell)} :
-          localGrid(copper, gcell, near.map(rec => [rec.f.box[0] - reach, rec.f.box[1] - reach, rec.f.box[2] + reach, rec.f.box[3] + reach]));
+          localGrid(copper, gcell, near.map(({box}) => [box[0] - reach, box[1] - reach, box[2] + reach, box[3] + reach]));
         if (full) { yield {region: r, part: true}; grid.prepare(); yield {region: r, part: true}; }
-        const order = near.map(rec => { const c = cellsOf(rec.f.box, cell); return {rec, cx: Math.max(c[0], rx0), cy: Math.max(c[1], ry0)}; }).sort(scanOrder);
+        // (pair() measures no copper of the region's own net or of another layer: its feature is not asked for)
+        const order = near.filter(rec => rec.net !== r.net && idx >= rec.span[0] && idx <= rec.span[1]).map(rec => { const c = cellsOf(rec.box, cell); return {rec, cx: Math.max(c[0], rx0), cy: Math.max(c[1], ry0)}; }).sort(scanOrder);
         let work = 0;
         for (const e of order) {
-          const v = pair(K, C, ties, planeIds, reach, r, idx, pour, rings, grid, e.rec.f, polygons);
+          const v = pair(K, C, ties, planeIds, reach, r, idx, pour, rings, grid, featureOf(e.rec), polygons);
           if (v === null) continue;
           if (++work % 64 === 0) yield {region: r, part: true};
           if (v) found(e, v);
@@ -483,8 +507,8 @@ globalThis.WaffleDRCPours = (() => {
       };
       // positions: each region's place in the list, kept with the regions it was read from.
       let checked = 0, objects = 0, mode, next, positions = null;
-      // (the first run keeps no index: the features it reads are its own, not the thread's to hold)
-      const byItem0 = copper ? null : records(cleared(K, doc, defs, null, st ? o.features : null, o.project));
+      // (the first run keeps no index: the features it reads are its own)
+      const byItem0 = copper ? null : records(K, doc, defs, null, st ? o.features : null, o.project);
       if (copper) {
         // ---- incremental: the changed items' objects, objects near changed copper, replaced polygons
         mode = "incremental";
@@ -499,7 +523,7 @@ globalThis.WaffleDRCPours = (() => {
         for (const id of ids) {
           const item = changes.items?.get(id);
           if (!item) continue;
-          const recs = records(cleared(K, doc, defs, [item], o.features, o.project));
+          const recs = records(K, doc, defs, [item], o.features, o.project);
           if (!recs) { st = null; return yield* run(doc, defs, rules, {...o, changes: null}); }
           for (const [rid, list] of recs) { added.set(rid, list); for (const rec of list) refs.add(rec.ref); }
         }
@@ -509,8 +533,8 @@ globalThis.WaffleDRCPours = (() => {
           const idx = K.copperIndex(layer);
           for (const box of boxes) {
             const q = [box[0] - reach, box[1] - reach, box[2] + reach, box[3] + reach];
-            const hit = rec => (idx == null || idx >= rec.f.span[0] && idx <= rec.f.span[1]) &&
-              !(rec.f.box[0] > q[2] || rec.f.box[2] < q[0] || rec.f.box[1] > q[3] || rec.f.box[3] < q[1]);
+            const hit = rec => (idx == null || idx >= rec.span[0] && idx <= rec.span[1]) &&
+              !(rec.box[0] > q[2] || rec.box[2] < q[0] || rec.box[1] > q[3] || rec.box[3] < q[1]);
             const [x0, y0, x1, y1] = cellsOf(q, cell);
             for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++)
               for (const rec of st.grid.get(fk(x, y)) || []) if (!removed.has(rec.id) && !added.has(rec.id) && hit(rec)) again.add(rec.ref);
@@ -567,6 +591,7 @@ globalThis.WaffleDRCPours = (() => {
           if (yield* region(r, [...list], true, note(entries, r))) checked++;
           yield {region: r};
         }
+        for (const list of byItem0.values()) for (const rec of list) if (rec.row) rec.f = null;
         next = {byItem: byItem0, grid, entries};
       } else {
         // Item ids repeat: the plain check, no session.

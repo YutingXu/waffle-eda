@@ -124,7 +124,9 @@ const clone = x => JSON.parse(JSON.stringify(x));
   console.log("ok - footprint copper of no net takes its pad's net in the store and the batch DRC");
 }
 
-function fuzz(seed0, edits) {
+// table: the store reads its features from the worker's table, which holds none between edits, and an edit replaces
+// the item's row as a board mirror does.
+function fuzz(seed0, edits, table = null) {
   let seed = seed0;
   const rnd = () => (seed = (Math.imul(seed, 1103515245) + 12345 >>> 0) % 2147483648) / 2147483648;
   const {d: doc, defs: base} = makeWaffleBenchmarkBoard(36);
@@ -137,12 +139,14 @@ function fuzz(seed0, edits) {
   let rules = X.migrate(R.defaults());
   rules.list.unshift({id: "clr-n3", type: "clearance", name: "N3", enabled: true, priority: 0, scope: scope("net", "N3"), scope2: scope("all"), gap: .3});
   rules.list.forEach((r, n) => { r.priority = n + 1; });
-  let store = C.create(doc, defs, rules);
+  const build = () => {const s = C.create(doc, defs, rules, {features: table}); table?.release(); return s;};
+  let store = build();
   same(store, doc, defs, rules, "seed " + seed0 + " build");
+  table?.release();
   const removed = [], kinds = {};
   let rebuilds = 0;
   for (let n = 0; n < edits; n++) {
-    const items = doc.items, it = items[Math.floor(rnd() * items.length)], r = rnd();
+    const items = doc.items, at0 = Math.floor(rnd() * items.length), it = table ? items[at0] = clone(items[at0]) : items[at0], r = rnd();
     let kind, changed = [it.id];
     if (r < .3) {kind = "move"; const s = rnd() < .6 ? .1 : .8, dx = (rnd() - .5) * s, dy = (rnd() - .5) * s; if (it.points) it.points = it.points.map(q => [q[0] + dx, q[1] + dy]); else {it.x += dx; it.y += dy;}}
     else if (r < .36 && it.kind === "part") {kind = "rotate"; it.angle = ((it.angle || 0) + 90) % 360;}
@@ -167,19 +171,22 @@ function fuzz(seed0, edits) {
     kinds[kind] = (kinds[kind] || 0) + 1;
     if (kind === "rules") {
       const s = store.setRules(rules);
-      if (s.rebuild) {rebuilds++; store = C.create(doc, defs, rules);}
+      if (s.rebuild) {rebuilds++; store = build();}
+    } else if (table && kind === "footprint") {store = build(); // a library change: the worker builds the store again
     } else {
       const byId = new Map(doc.items.map(i => [i.id, i]));
       store.update(changed, new Map(changed.filter(id => byId.has(id)).map(id => [id, byId.get(id)])));
     }
     same(store, doc, defs, rules, "seed " + seed0 + " edit " + (n + 1) + " (" + kind + ")");
+    table?.release();
   }
   return {kinds, rebuilds, stats: store.stats};
 }
 for (const seed of [1, 2, 3]) {
   const r = fuzz(seed, EDITS);
   assert.ok(r.stats.advanced > 0 && r.stats.rechecked > 0 && r.stats.requeries > 0 && r.stats.arithmetic > 0, "advancement, re-checks, re-queries and arithmetic all ran: " + JSON.stringify(r.stats));
-  console.log("ok - seed " + seed + ": " + EDITS + " random edits " + JSON.stringify(r.kinds) + ", " + r.rebuilds + " rebuilds, every result equal to WaffleRules.drc");
+  fuzz(seed, EDITS, R.kit.featureTable());
+  console.log("ok - seed " + seed + ": twice " + EDITS + " random edits " + JSON.stringify(r.kinds) + ", " + r.rebuilds + " rebuilds, every result equal to WaffleRules.drc");
 }
 
 {
