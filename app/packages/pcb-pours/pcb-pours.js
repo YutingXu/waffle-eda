@@ -84,7 +84,7 @@ globalThis.WafflePCBPours=(()=>{
       let same=true;for(let k=0;k<t.n&&same;k++)same=t.h1[k]===fresh.h1[k]&&t.h2[k]===fresh.h2[k];
       if(!same)continue;
       const c=copperOf(p);
-      if(c)for(let j=0;j<c.runs.length&&same;j++)same=sameBytes(c.runs[j].bytes,bytes,fresh.runs[j].b0);
+      if(c)for(let j=0;j<c.runs.length&&same;j++)same=sameBytes(storedBytes(c.runs[j]),bytes,fresh.runs[j].b0);
       else{const old=decode(p.data);for(let k=0;k<old.length&&same;k++)same=old[k]===bytes[k];}
       if(!same||!sameFields(p,extra))continue;
       prior.splice(i,1);
@@ -94,7 +94,7 @@ globalThis.WafflePCBPours=(()=>{
     if(!fresh){base.data=encode(bytes);return base;}   // walk() reports what is wrong when it is read
     // True arcs ([ring, i0, i1, cx, cy, ...] in ring order) go with the runs of their rings.
     const arcs=arcsByRun(extra?.arcs,fresh);
-    return withCopper(base,copperFor(fresh.runs.map((run,j)=>intern(runOf(bytes,fresh,run,arcs?.[j]))),rings.length,!!arcs));
+    return withCopper(base,copperFor(fresh.runs.map((run,j)=>intern(runOf(bytes,fresh,run,arcs?.[j],0,frame))),rings.length,!!arcs));
   }
   // regionLike's answer when the caller knows the rings are those of `region` (the area patch left
   // the island as it was): that region, removed from `prior`, if `prior` still holds it and its other
@@ -353,8 +353,8 @@ globalThis.WafflePCBPours=(()=>{
   //   runsOf(region) -> the run list; contours(region) -> the decoded rings, assembled from runs.
   // Display caches keyed by region (Undo keeps old regions alive) are bounded: past their budget, the
   // entries no paint used recently are dropped (oldest first); a dropped entry is rebuilt if needed.
-  // On the page decoded rings go RING_AGE ms after they were last read: a run is decoded again from its
-  // bytes, exactly, and what is drawn from it (paths, LOD) stays. A worker's checks read them all each time.
+  // Decoded rings go RING_AGE ms after they were last read, on the page and in the workers: a run is decoded
+  // again from its bytes, exactly, and what was made from it (paths, LOD, a refill's offsets) stays.
   const RUN_BITS=5,RUN_MASK=(1<<RUN_BITS)-1,RUN_MAX=262144;
   const tables=new WeakMap(),runCache=new Map(),RUN_BUDGET=1200000;
   const paths=new Map(),PATH_BUDGET=400000,RUN_PATH_BUDGET=600000,DECODED_MAX=256,RING_AGE=2000;
@@ -409,12 +409,94 @@ globalThis.WafflePCBPours=(()=>{
     return made;
   }
 
+  // ---- packed runs
+  // The pour engine's vertices are whole numbers on its solver's grid, stored as (x/S+ox)/unit: frame
+  // {S, ox, oy} gives the same doubles again, bit for bit. A run whose every double it gives (packRun
+  // checks each) keeps the whole numbers, in blocks of BLOCK vertices of a ring from the block's lowest
+  // corner, in 2, 3 or 4 bytes: about a third of the stored bytes. Any other run keeps its bytes.
+  //   bytes: [u32 the place of ring k's blocks] x n, then per ring its blocks [i32 x0, i32 y0, u32 place
+  //   of the block's numbers, its two high bits their width - 2] and their numbers (x, y in turn).
+  // Read through storedLength and storedBytes, or in place through gridRing and gridPoint (whole numbers) and gridMm.
+  const BLOCK=16,BLOCK_BITS=4;
+  function packRun(bytes,at,frame){
+    const {S,ox,oy}=frame,n=at.length-1,view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+    const xy=new Int32Array(at[n]>>3),blocks=[];let size=4*n,v=0;
+    for(let k=0;k<n;k++){
+      const m=(at[k+1]-at[k]-4)/16;let o=at[k]+4;
+      size+=12*Math.ceil(m/BLOCK);
+      for(let i=0;i<m;i+=BLOCK){
+        const e=Math.min(m,i+BLOCK);let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+        for(let j=i;j<e;j++,o+=16,v+=2){
+          const u=view.getFloat64(o,true),w=view.getFloat64(o+8,true),x=Math.round((u*unit-ox)*S)|0,y=Math.round((-w*unit-oy)*S)|0;
+          if(!Object.is((x/S+ox)/unit,u)||!Object.is(-(y/S+oy)/unit,w))return null;
+          xy[v]=x;xy[v+1]=y;
+          if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;
+        }
+        const d=Math.max(x1-x0,y1-y0),width=d<65536?2:d<16777216?3:4;
+        blocks.push(x0,y0,width);size+=2*width*(e-i);
+      }
+    }
+    const out=new Uint8Array(size),p=new DataView(out.buffer);let head=4*n,b=0;v=0;
+    for(let k=0;k<n;k++){
+      const m=(at[k+1]-at[k]-4)/16;let o=head+12*Math.ceil(m/BLOCK);
+      p.setUint32(4*k,head,true);
+      for(let i=0;i<m;i+=BLOCK,b+=3,head+=12){
+        const x0=blocks[b],y0=blocks[b+1],width=blocks[b+2];
+        p.setInt32(head,x0,true);p.setInt32(head+4,y0,true);p.setUint32(head+8,o+(width-2)*0x40000000,true);
+        for(let j=2*Math.min(m-i,BLOCK);j>0;j-=2,v+=2)for(let q=0;q<2;q++,o+=width){
+          const d=xy[v+q]-(q?y0:x0);
+          p.setUint16(o,d&65535,true);if(width===3)out[o+2]=d>>>16;else if(width===4)p.setUint16(o+2,d>>>16,true);
+        }
+      }
+      head=o;
+    }
+    return out;
+  }
+  const gridNumber=(view,o,width)=>width===2?view.getUint16(o,true):width===3?view.getUint16(o,true)+view.getUint8(o+2)*65536:view.getUint32(o,true);
+  // The m vertices of ring k of a packed run, as whole numbers: out[2i], out[2i+1].
+  function gridRing(view,k,m,out){
+    for(let i=0,head=view.getUint32(4*k,true);i<m;i+=BLOCK,head+=12){
+      const x0=view.getInt32(head,true),y0=view.getInt32(head+4,true),place=view.getUint32(head+8,true),width=(place>>>30)+2,e=2*Math.min(m,i+BLOCK);
+      let o=place&0x3fffffff;
+      if(width===2)for(let j=2*i;j<e;j+=2,o+=4){out[j]=x0+view.getUint16(o,true);out[j+1]=y0+view.getUint16(o+2,true);}
+      else for(let j=2*i;j<e;j+=2,o+=2*width){out[j]=x0+gridNumber(view,o,width);out[j+1]=y0+gridNumber(view,o+width,width);}
+    }
+  }
+  // Vertex i of ring k: out[at], out[at + 1].
+  function gridPoint(view,k,i,out,at){
+    const head=view.getUint32(4*k,true)+12*(i>>BLOCK_BITS),place=view.getUint32(head+8,true),width=(place>>>30)+2,o=(place&0x3fffffff)+2*width*(i&BLOCK-1);
+    out[at]=view.getInt32(head,true)+gridNumber(view,o,width);out[at+1]=view.getInt32(head+4,true)+gridNumber(view,o+width,width);
+  }
+  // The n vertices in out, whole numbers of a run's grid, as the model mm their stored doubles read as.
+  function gridMm(out,n,{S,ox,oy}){for(let i=0;i<2*n;i+=2){out[i]=(out[i]/S+ox)/unit*unit;out[i+1]=(out[i+1]/S+oy)/unit*unit;}}
+  const viewOf=bytes=>new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  // A run's stored bytes ([u32 n][n x (f64 u, f64 w)] a ring) and how many they are. Made on each call where
+  // the run is packed: whoever reads them lets them go.
+  const storedLength=run=>run.frame?run.at[run.n]:run.bytes.length;
+  function storedBytes(run){
+    if(!run.frame)return run.bytes;
+    const {S,ox,oy}=run.frame,from=viewOf(run.bytes),out=new Uint8Array(run.at[run.n]),to=viewOf(out);let xy=new Int32Array(1024);
+    for(let k=0;k<run.n;k++){
+      const m=(run.at[k+1]-run.at[k]-4)/16;let o=run.at[k];
+      if(xy.length<2*m)xy=new Int32Array(2*m);
+      gridRing(from,k,m,xy);to.setUint32(o,m,true);o+=4;
+      for(let i=0;i<2*m;i+=2,o+=16){to.setFloat64(o,(xy[i]/S+ox)/unit,true);to.setFloat64(o+8,-(xy[i+1]/S+oy)/unit,true);}
+    }
+    return out;
+  }
+  const sameFrame=(a,b)=>a===b||!!a&&!!b&&a.S===b.S&&Object.is(a.ox,b.ox)&&Object.is(a.oy,b.oy);
+  // (equal numbers in one frame pack to equal bytes)
+  function sameRings(a,b){
+    if(!sameFrame(a.frame,b.frame)){if(storedLength(a)!==storedLength(b))return false;return sameBytes(storedBytes(a),storedBytes(b),0);}
+    return a.bytes.length===b.bytes.length&&sameBytes(a.bytes,b.bytes,0);
+  }
+
   // ---- copper held as runs
   // A region the pour engine makes (regionLike, or from the live worker's runs) holds its rings as runs:
-  // Run {key, bytes, n, h1, h2, at} (at: ring offsets within the run), interned by key, so every
-  // version of a region, and every region that has the same rings in a row, shares one object for
-  // them. Its `data` is an accessor: reading it joins the runs into the stored base64 text (kept for a
-  // while, bounded), so saving, exporting and every other reader of the text get the bytes they always
+  // Run {key, bytes, frame, n, h1, h2, at} (bytes and frame: packed as above, or the stored bytes with
+  // frame null; at: ring offsets within the stored bytes), interned by key, so every version of a
+  // region, and every region that has the same rings in a row, shares one object for them. Its `data`
+  // is an accessor: reading it joins the runs into the stored base64 text (kept for a while, bounded), so saving, exporting and every other reader of the text get the bytes they always
   // did, and writing it makes an ordinary region again. Code on the edit path reads the runs instead,
   // through this module only: dataKey(r) and sameData(a, b) (what a cache keys on), dataLength(r),
   // contours and tables, copperOf(r) / withCopper(o, c) (the undo store's shared fields), copperRuns(c)
@@ -428,7 +510,7 @@ globalThis.WafflePCBPours=(()=>{
   // arcs: the region's true arcs are held by its runs (Run.arcs) and its `arcs` field reads them too.
   class Copper{
     constructor(runs,count,arcs=false){
-      this.runs=runs;this.count=count;this.arcs=arcs;let b=0,s=0;for(const r of runs){b+=r.bytes.length;s+=r.size;}
+      this.runs=runs;this.count=count;this.arcs=arcs;let b=0,s=0;for(const r of runs){b+=storedLength(r);s+=r.size;}
       this.bytes=b;this.size=s;this.chars=4*Math.ceil(b/3);
     }
     // The text of the data (Array.join and String() of a copper give it).
@@ -453,9 +535,11 @@ globalThis.WafflePCBPours=(()=>{
   // One run of a region's bytes (a copy), with its rings' hashes and offsets, and its true arcs. A run is
   // found by id (key: its rings; id: its rings and arcs). Geometry caches key on key.
   // shift: where bytes starts within the region's bytes (bytes decoded from part of its text).
-  function runOf(bytes,t,run,arcs=null,shift=0){
+  // frame: the grid its vertices are on, when the caller knows it.
+  function runOf(bytes,t,run,arcs=null,shift=0,frame=null){
     const at=new Uint32Array(run.k1-run.k0+1);for(let k=run.k0;k<=run.k1;k++)at[k-run.k0]=t.at[k]-run.b0;
-    return made({key:run.key,bytes:bytes.slice(run.b0-shift,run.b1-shift),n:run.k1-run.k0,h1:t.h1.slice(run.k0,run.k1),h2:t.h2.slice(run.k0,run.k1),at,arcs});
+    const packed=frame&&packRun(bytes.subarray(run.b0-shift,run.b1-shift),at,frame);
+    return made({key:run.key,bytes:packed||bytes.slice(run.b0-shift,run.b1-shift),frame:packed?frame:null,n:run.k1-run.k0,h1:t.h1.slice(run.k0,run.k1),h2:t.h2.slice(run.k0,run.k1),at,arcs});
   }
   function made(run){
     let id=run.key;
@@ -474,9 +558,9 @@ globalThis.WafflePCBPours=(()=>{
         run.id=id;if(other)run.key+="~"+k;   // other rings under the same key: a key of its own too
         runStore.set(id,typeof WeakRef==="function"?new WeakRef(run):{deref:()=>run});runGone?.register(run,id);return run;
       }
-      const sameRings=held.bytes.length===run.bytes.length&&sameBytes(held.bytes,run.bytes,0);
-      if(sameRings&&sameArcs(held.arcs,run.arcs))return held;
-      other||=!sameRings;
+      const same=sameRings(held,run);
+      if(same&&sameArcs(held.arcs,run.arcs))return held;
+      other||=!same;
     }
   }
   function copperTable(c){
@@ -485,7 +569,7 @@ globalThis.WafflePCBPours=(()=>{
     let k=0,b=0;
     for(const r of c.runs){
       h1.set(r.h1,k);h2.set(r.h2,k);for(let i=0;i<r.n;i++)at[k+i]=b+r.at[i];
-      runs.push({key:r.key,k0:k,k1:k+r.n,b0:b,b1:b+r.bytes.length,run:r});k+=r.n;b+=r.bytes.length;
+      runs.push({key:r.key,k0:k,k1:k+r.n,b0:b,b1:b+storedLength(r),run:r});k+=r.n;b+=storedLength(r);
     }
     at[n]=b;
     return {data:c,ringCount:c.count,n,h1,h2,at,runs,bytes:b};
@@ -549,7 +633,7 @@ globalThis.WafflePCBPours=(()=>{
   function textOf(c){
     let s=texts.get(c);
     if(s!==undefined){texts.delete(c);texts.set(c,s);return s;}
-    const all=new Uint8Array(c.bytes);let o=0;for(const r of c.runs){all.set(r.bytes,o);o+=r.bytes.length;}
+    const all=new Uint8Array(c.bytes);let o=0;for(const r of c.runs){const u=storedBytes(r);all.set(u,o);o+=u.length;}
     s=encode(all);texts.set(c,s);textChars+=s.length;
     for(const [k,v] of texts){if(textChars<=TEXT_BUDGET||k===c)break;texts.delete(k);textChars-=v.length;}
     return s;
@@ -561,7 +645,7 @@ globalThis.WafflePCBPours=(()=>{
     let a=2166136261|0,b=5381,acc=0,have=0,ch=0;
     for(let i=0;i<head.length;i++){ch=head.charCodeAt(i);a=Math.imul(a^ch,16777619);b=Math.imul(b,33)^ch;}
     for(const r of c.runs){
-      const u=r.bytes,m=u.length;
+      const u=storedBytes(r),m=u.length;
       for(let i=0;i<m;i++){
         acc=acc<<8|u[i];
         if(++have<3)continue;
@@ -592,7 +676,7 @@ globalThis.WafflePCBPours=(()=>{
     const arcs=Array.isArray(r.arcs)&&r.arcs.length?arcsByRun(r.arcs,t):null;
     if(Array.isArray(r.arcs)&&r.arcs.length&&!arcs)return [];
     return t.runs.map((run,j)=>{
-      const a=arcs?.[j]||null,x={key:run.key,arcs:a,bytes:new Uint8Array(0)};made(x);
+      const a=arcs?.[j]||null,x={key:run.key,arcs:a,bytes:new Uint8Array(0),frame:null};made(x);
       return {id:x.id,t,run,arcs:a};
     });
   }
@@ -627,7 +711,7 @@ globalThis.WafflePCBPours=(()=>{
   function fromRuns(fields,ids,runs,lookup){
     const list=[];let arcs=false;
     for(const id of ids){
-      const sent=runs?.get(id),run=sent?intern(made({key:sent.key,bytes:sent.bytes,n:sent.n,h1:sent.h1,h2:sent.h2,at:sent.at,arcs:sent.arcs||null})):lookup?.(id);
+      const sent=runs?.get(id),run=sent?intern(made({key:sent.key,bytes:sent.bytes,frame:sent.frame||null,n:sent.n,h1:sent.h1,h2:sent.h2,at:sent.at,arcs:sent.arcs||null})):lookup?.(id);
       if(!run)return null;
       arcs||=!!run.arcs;
       list.push(run);
@@ -635,8 +719,10 @@ globalThis.WafflePCBPours=(()=>{
     const o={};for(const k of Object.keys(fields))o[k]=fields[k];
     return withCopper(o,copperFor(list,fields.count,arcs||fields.arcs===null));
   }
-  // A run as a message or a recovery record carries it (structured clone).
-  const runRecord=run=>({id:run.id,key:run.key,bytes:run.bytes,n:run.n,h1:run.h1,h2:run.h2,at:run.at,arcs:run.arcs});
+  // A run as a message carries it (structured clone): as it is held, for fromRuns.
+  const runMessage=run=>({id:run.id,key:run.key,bytes:run.bytes,frame:run.frame,n:run.n,h1:run.h1,h2:run.h2,at:run.at,arcs:run.arcs});
+  // A run as a recovery record keeps it: its stored bytes (copperText, arcsText).
+  const runRecord=run=>({id:run.id,key:run.key,bytes:storedBytes(run),n:run.n,h1:run.h1,h2:run.h2,at:run.at,arcs:run.arcs});
   const copperRuns=c=>c.runs;
   const copperBytes=c=>c?c.size:0;
   // Each run of copper c with its size in bytes: visit(run, bytes) (the undo store counts each run once).
@@ -664,15 +750,16 @@ globalThis.WafflePCBPours=(()=>{
   const runsOf=region=>table(region).runs;
   // A run's decoded rings (model mm, walk()'s arithmetic) and ring boxes, from bytes that start at
   // byte `base` of the region's bytes.
-  function decodeRun(bytes,t,run,base=0){
-    const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),rings=[],boxes=new Float64Array(4*(run.k1-run.k0));
+  function decodeRun(bytes,t,run,base=0,frame=null){
+    const view=viewOf(bytes),rings=[],boxes=new Float64Array(4*(run.k1-run.k0));
     let vertices=0;
     for(let k=run.k0;k<run.k1;k++){
-      let cursor=t.at[k]-base;const n=view.getUint32(cursor,true),xy=new Float64Array(2*n);cursor+=4;
-      if(n<3||cursor+16*n>bytes.length)throw Error("Invalid pour vertex count.");
+      let cursor=t.at[k]-base;const n=frame?(t.at[k+1]-t.at[k]-4)/16:view.getUint32(cursor,true),xy=new Float64Array(2*n);cursor+=4;
+      if(n<3||!frame&&cursor+16*n>bytes.length)throw Error("Invalid pour vertex count.");
+      if(frame){gridRing(view,k-run.k0,n,xy);gridMm(xy,n,frame);}
       let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
       for(let i=0;i<n;i++){
-        const x=view.getFloat64(cursor,true)*unit,y=-view.getFloat64(cursor+8,true)*unit;cursor+=16;
+        const x=frame?xy[2*i]:view.getFloat64(cursor,true)*unit,y=frame?xy[2*i+1]:-view.getFloat64(cursor+8,true)*unit;cursor+=16;
         if(!Number.isFinite(x+y)||Math.max(Math.abs(x),Math.abs(y))>1e8)throw Error("Invalid pour vertex.");
         xy[2*i]=x;xy[2*i+1]=y;
         if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;
@@ -684,13 +771,13 @@ globalThis.WafflePCBPours=(()=>{
   }
   // A cached run's rings, decoded again when they were let go (only an entry that has its run lets them go).
   function ringsOf(e){
-    e.rings??=decodeRun(e.run.bytes,e.run,{k0:0,k1:e.run.n}).rings;
+    e.rings??=decodeRun(e.run.bytes,e.run,{k0:0,k1:e.run.n},0,e.run.frame).rings;
     e.used=Date.now();if(e.run)ringsLater();
     return e.rings;
   }
   let ringTimer=null;
   function ringsLater(){
-    if(ringTimer||!globalThis.WaffleIdle)return;
+    if(ringTimer||typeof setTimeout!=="function")return;   // (mcp/jsc-worker.js has no timers: they stay)
     ringTimer=setTimeout(()=>{
       ringTimer=null;
       const old=Date.now()-RING_AGE;let more=false;
@@ -707,26 +794,33 @@ globalThis.WafflePCBPours=(()=>{
   // Null for a region held as text, or whose copper contours() would not read.
   function storedRings(region){
     const c=copperOf(region);if(!c)return null;
-    const views=c.runs.map(r=>new DataView(r.bytes.buffer,r.bytes.byteOffset,r.bytes.byteLength)),count=c.runs.reduce((n,r)=>n+r.n,0);
-    const start=new Int32Array(count+1),at=new Int32Array(count),of=new (views.length<=65536?Uint16Array:Int32Array)(count);
+    const views=c.runs.map(r=>viewOf(r.bytes)),count=c.runs.reduce((n,r)=>n+r.n,0);
+    const start=new Int32Array(count+1),at=new Int32Array(count),frames=c.runs.map(r=>r.frame),of=new (views.length<=65536?Uint16Array:Int32Array)(count);
     let z=0;
     for(let j=0;j<views.length;j++)for(let k=0,run=c.runs[j];k<run.n;k++,z++){
       const n=(run.at[k+1]-run.at[k]-4)/16;
-      if(n<3||views[j].getUint32(run.at[k],true)!==n)return null;
-      start[z+1]=start[z]+n+1;at[z]=run.at[k]+4;of[z]=j;
+      if(n<3||!run.frame&&views[j].getUint32(run.at[k],true)!==n)return null;
+      start[z+1]=start[z]+n+1;at[z]=run.frame?k:run.at[k]+4;of[z]=j;   // at: the ring's first vertex, or the ring in a packed run
     }
     // near[e >> 5]: the ring of vertex e & ~31.
     const near=new (count<=65536?Uint16Array:Int32Array)((start[count]>>5)+1);
     for(let i=0,k=0;i<near.length;i++){while(k+1<count&&start[k+1]<=i<<5)k++;near[i]=k;}
     function ring(z,out){
-      const view=views[of[z]],n=start[z+1]-start[z]-1;
-      for(let i=0,o=at[z];i<n;i++,o+=16){out[2*i]=view.getFloat64(o,true)*unit;out[2*i+1]=-view.getFloat64(o+8,true)*unit;}
+      const view=views[of[z]],n=start[z+1]-start[z]-1,frame=frames[of[z]];
+      if(frame){gridRing(view,at[z],n,out);gridMm(out,n,frame);}
+      else for(let i=0,o=at[z];i<n;i++,o+=16){out[2*i]=view.getFloat64(o,true)*unit;out[2*i+1]=-view.getFloat64(o+8,true)*unit;}
       out[2*n]=out[0];out[2*n+1]=out[1];
       return n;
     }
     function edge(e,out){
       let z=near[e>>5];while(start[z+1]<=e)z++;
-      const view=views[of[z]],o=at[z]+16*(e-start[z]),p=e+2===start[z+1]?at[z]:o+16;
+      const view=views[of[z]],frame=frames[of[z]];
+      if(frame){
+        const i=e-start[z];
+        gridPoint(view,at[z],i,out,0);gridPoint(view,at[z],e+2===start[z+1]?0:i+1,out,2);gridMm(out,2,frame);
+        return;
+      }
+      const o=at[z]+16*(e-start[z]),p=e+2===start[z+1]?at[z]:o+16;
       out[0]=view.getFloat64(o,true)*unit;out[1]=-view.getFloat64(o+8,true)*unit;
       out[2]=view.getFloat64(p,true)*unit;out[3]=-view.getFloat64(p+8,true)*unit;
     }
@@ -761,7 +855,8 @@ globalThis.WafflePCBPours=(()=>{
     if(!bytes&&!t.runs[0]?.run&&size*2>t.bytes)bytes=decode(region.data);
     for(const j of missing){
       const run=t.runs[j];let e;
-      if(run.run){e=decodeRun(run.run.bytes,t,run,run.b0);e.run=run.run;}   // a run-held region: its own bytes
+      // A run-held region: its own bytes. What was decoded for its boxes alone is let go as what was read is.
+      if(run.run){e=decodeRun(run.run.bytes,t,run,run.b0,run.run.frame);e.run=run.run;e.used=Date.now();ringsLater();}
       else if(bytes)e=decodeRun(bytes,t,run);
       else{
         // Base64 keeps 3 bytes in 4 characters: the run's characters, from the group it starts in.
@@ -805,6 +900,13 @@ globalThis.WafflePCBPours=(()=>{
       e.allBoxes=all;
     }
     return e.allBoxes;
+  }
+  // Every ring of a region in order, by its box, decoded only where it is asked for: visit(k, box, held, j,
+  // read). held and j name the ring for as long as its copper lives (its run and its place there; for a
+  // region held as text its cache entry), and read() gives it as contours() does.
+  function eachRing(region,visit){
+    let k=0;
+    for(const e of runEntries(region))for(let j=0;4*j<e.boxes.length;j++)visit(k++,e.boxes.subarray(4*j,4*j+4),e.run||e,j,()=>ringsOf(e)[j]);
   }
   // Horizontal bands index the same stored edges for even-odd containment
   // and for the importer's bounded copper contact search. The DRC ray can
@@ -1288,8 +1390,8 @@ globalThis.WafflePCBPours=(()=>{
   // The rings of a region and their boxes are cached (at most decoded again from their runs to be read).
   const cached=region=>{const e=decoded.get(region);return !!e&&sameGeometry(e,region)||cachedShare(region)===1;};
   const api={read,numberDigits,signalScope,signature,signatureSteps,textDigest,matchesSignature,storeSignature,contours,storedRings,edgeBands,contourEdges,contourSegments,nativeContours,paint,paintWith,warm,release,region,regionLike,regionAgain,paintHook:null,displayHook:null,lod:LOD,lodRings,lodRingsAt,simplify,copperChange,
-    table,runsOf,ringBoxes,cached,view,viewDamage,
-    copperOf,withCopper,isCopper,heldField,heldFields,dataKey,sameData,dataLength,hasData,fieldsOf,runLookup,runIds,fromRuns,runRecord,copperRuns,copperArcs,copperBytes,copperRunSizes,copperDelta,copperText,arcsText,runStats:()=>({runs:runCache.size,vertices:runVertices,pathVertices:runPathVertices,lodVertices,regionPaths:paths.size})};
+    table,runsOf,ringBoxes,eachRing,cached,view,viewDamage,
+    copperOf,withCopper,isCopper,heldField,heldFields,dataKey,sameData,dataLength,hasData,fieldsOf,runLookup,runIds,fromRuns,runMessage,runRecord,copperRuns,copperArcs,copperBytes,copperRunSizes,copperDelta,copperText,arcsText,runStats:()=>({runs:runCache.size,vertices:runVertices,pathVertices:runPathVertices,lodVertices,regionPaths:paths.size})};
   return api;
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WafflePCBPours;
