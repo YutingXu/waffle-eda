@@ -11,7 +11,7 @@ const path = require("node:path");
 const {appFile} = require("../support/app-source-paths.cjs");
 
 for (const m of [
-  "project-session", "model", "parts", "nav-common", "spatial", "connectivity", "design-query-record",
+  "project-session", "model", "parts", "nav-common", "spatial", "connectivity", "design-query-record", "design-query-parser", "design-query", "design-query-geometry", "dfa",
   "undo-store", "stackup", "board-edit", "rules", "drc", "pcb-draw", "pcb-edit", "problem-marks", "drc-markers", "drc-online", "drc-view"
 ]) {
   require(appFile(m + ".js"));
@@ -1298,6 +1298,38 @@ test("21. the preview shows the board after the drop: what follows the drag is i
     const after = pairs(Rules.drc(doc, defs, rules, {project}).violations, ids);
     assert.ok(before.some(p => p.includes("drop")) && !after.some(p => p.includes("drop")) && after.some(p => p.includes("dim")), "the case tells the two boards apart");
     assert.deepEqual(pairs(preview, ids), after, "the violations of the board after the drop");
+  });
+});
+
+// The rules find "near U77" on the board itself, also when the board after the drop is another one.
+test("22. a rule scoped by a distance holds in the preview when something follows the drag", async () => {
+  await withIntegrationEnv(async ({fixture, host, clock, domDoc}) => {
+    const {doc, project, defs} = fixture, via = doc.items.find(i => i.id === "via-a"), B = globalThis.WaffleBoardEdit, U = globalThis.WaffleUndoStore;
+    const Q = globalThis.WaffleDesignQuery, record = globalThis.WaffleDesignQueryRecord;
+    doc.items.push({kind: "part", id: "anchor", def: "pkg1", ref: "U77", x: -3, y: 4, angle: 0, layer: "Top", pinNets: {}},
+      {kind: "track", id: "trk-c", net: "NET_C", width: 0.1, layer: "Top", points: [[-4, 1], [-2, 1]]}, {kind: "track", id: "trk-via", net: "NET_A", width: 0.1, layer: "Top", points: [[5, 0], [8, 0]]},
+      {kind: "graphic", teardrop: true, id: "drop", net: "NET_A", layer: "Top", shape: "polygon", fill: true, width: 0, teardropTrack: "trk-via", teardropAnchor: "via-a", points: [[5.2, 0.35], [6, 0.05], [6, -0.05], [5.2, -0.35]]});
+    const rules = Rules.kit.migrate(fixture.rules), base = rules.list.find(q => q.type === "clearance" && record.isAll(q.scope));
+    base.priority = 20;
+    rules.list.push({...base, id: "near", name: "Near U77", priority: 1, gap: 1.5, scope: Q.bind("object near U77 within 5 mm", Q.context(project, doc)).record, scope2: record.selector("all")});
+    Rules.store(doc, project, rules);
+    U.reset(); U.mark(project); U.record(project);
+    domDoc.dispatch("pointerdown", {target: host._canvas, button: 0, pointerId: 71, pointerType: "mouse", clientX: 10, clientY: 10});
+    const drag = {kind: "move", before: U.mark(project), translation: {affected: [via]}};
+    via.x = -3;
+    host._setDrag(drag);
+    host.emit("move-preview", drag);
+    domDoc.dispatch("pointermove", {target: host._canvas, buttons: 1, pointerId: 71, pointerType: "mouse", clientX: 35, clientY: 10});
+    clock.advance(150);
+    const near = list => list.filter(v => (v.ruleId ?? v.rule) === "near" && [v.id, v.otherId].includes("via-a")).map(v => [v.id, v.otherId].sort().join(" "));
+    const preview = near(View.precommitPreview());
+    domDoc.dispatch("pointerup", {target: host._canvas, pointerId: 71, pointerType: "mouse"});
+    host._setDrag(null);
+    const made = B.settle(doc, project, defs, {touched: [via]});
+    U.record(project, {doc, items: [via, ...made.followed]});
+    assert.deepEqual(made.teardrops, ["drop"], "a teardrop goes with the drop");
+    assert.deepEqual(near(Rules.drc(doc, defs, rules, {project}).violations), ["trk-c via-a"]);
+    assert.deepEqual(preview, ["trk-c via-a"], "the preview shows what the check after the drop finds");
   });
 });
 

@@ -1387,15 +1387,6 @@ globalThis.WaffleDRCView = (() => {
       !!globalThis.WaffleAdaptive?.enabled?.("timing") &&
       typeof globalThis.WaffleAdaptive?.speculate === "function";
   }
-  // The board a drop here would leave (WaffleBoardEdit.afterDrop): {doc, rows, ids}. `doc` is the board itself while nothing but
-  // the objects in the hand differs, which it already holds. Null when that is not known.
-  function droppedBoard(doc, defs, project) {
-    const next = globalThis.WaffleBoardEdit?.afterDrop(host.drag?.(), doc, project, defs, O().PREVIEW_MAX_ITEMS);
-    if (!next) return null;
-    const {rows, removed} = next, at = new Map(rows.map(i => [i.id, i])), gone = new Set(removed);
-    const same = !gone.size && doc.items.every(i => (at.get(i.id) ?? i) === i);
-    return {rows, ids: [...at.keys(), ...gone], doc: same ? doc : {...doc, items: doc.items.filter(i => !gone.has(i.id)).map(i => at.get(i.id) ?? i)}};
-  }
   function onDragPause(event) {
     if (!event || !host) return;
     if (event.type === "reset" || event.type === "cancel") {
@@ -1428,11 +1419,13 @@ globalThis.WaffleDRCView = (() => {
     bindProject();
     const doc = host.doc?.();
     if (!canPreview(doc)) return;
-    const defs = host.defs?.(), project = host.project?.(), dropped = droppedBoard(doc, defs, project);
-    if (!dropped) return;
+    const defs = host.defs?.(), project = host.project?.();
+    // What a drop here would leave different on the board, or null when that is not known.
+    const next = globalThis.WaffleBoardEdit?.afterDrop(host.drag?.(), doc, project, defs, O().PREVIEW_MAX_ITEMS);
+    if (!next) return;
     const rev = host.revision?.() ?? stamp(doc);
-    const sig = JSON.stringify([doc.id, rev, dropped.rows, dropped.ids]);
-    const rules = rulesOf(doc, project), unit = host.units?.() || "mm", changedIds = dropped.ids;
+    const sig = JSON.stringify([doc.id, rev, next.rows, next.removed]);
+    const rules = rulesOf(doc, project), unit = host.units?.() || "mm", changedIds = [...next.rows.map(i => i.id), ...next.removed];
     let ran = undefined, cancelled = false;
     const handle = globalThis.WaffleAdaptive.speculate({
       channel: PRECOMMIT_CHANNEL,
@@ -1440,7 +1433,7 @@ globalThis.WaffleDRCView = (() => {
       priority: "background",
       run(signal) {
         if (signal?.aborted || cancelled || !enabled || !host || host.doc?.() !== doc) return (ran = null);
-        const res = O().previewTentative(dropped.doc, defs, rules, changedIds, {project, budgetMs: Math.min(20, budget), unit});
+        const res = O().previewTentative(doc, defs, rules, changedIds, {next, project, budgetMs: Math.min(20, budget), unit});
         if (signal?.aborted || cancelled || res?.skipped) return (ran = null);
         const list = res?.violations || [];
         if (res?.partial && !list.length) return (ran = null);

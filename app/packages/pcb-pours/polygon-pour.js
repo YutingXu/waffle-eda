@@ -10282,12 +10282,10 @@ globalThis.WafflePolygonPour=(()=>{
     return h.hex();
   }
   const hasActivePours=doc=>doc?.kind==="pcb"&&polygons(doc).length>0;
-  // What a drop here would change on the board (WaffleBoardEdit.afterDrop), or null: nothing to predict, or not known.
-  function dragOverlay(H,doc,defs,project){
+  // The drag in the hand, or null while it is back where it started, unless it was turned on the way.
+  function movedDrag(H){
     const drag=H.drag?.();
-    // Back where it started, unless it was turned on the way.
-    if(!drag?.mirrorItems&&Array.isArray(drag?.lastDelta)&&!drag.lastDelta[0]&&!drag.lastDelta[1])return null;
-    return globalThis.WaffleBoardEdit?.afterDrop(drag,doc,project,defs,SPEC_MAX_OVERLAY)||null;
+    return !drag?.mirrorItems&&Array.isArray(drag?.lastDelta)&&!drag.lastDelta[0]&&!drag.lastDelta[1]?null:drag;
   }
   function recordDragSpecMiss(state,wastedMs){
     if(!state||state.recorded)return;
@@ -10312,8 +10310,10 @@ globalThis.WafflePolygonPour=(()=>{
       if(event.outcome==="late"&&H&&liveEnabled()&&!live.running&&A?.enabled?.("timing")&&
         !globalThis.WafflePower?.idle?.()){
         const doc=H.doc?.(),project=H.project?.(),defs=H.defs?.(),journal=journalOf();
+        // Too late to work out what follows the drop: what is in the hand says whether it could have been predicted.
+        const held=globalThis.WaffleBoardEdit?.inHand(movedDrag(H));
         if(hasActivePours(doc)&&canMirrorBoard(doc,project)&&live.client?.canSpeculate?.(doc,defs,project,journal)&&
-          dragOverlay(H,doc,defs,project)){
+          held&&held.length<=SPEC_MAX_OVERLAY){
           specStats.late++;
           A.timing?.recordOutcome?.("pour-refill","late");
         }
@@ -10329,7 +10329,8 @@ globalThis.WafflePolygonPour=(()=>{
     if(!journal||typeof journal.recordedChanges!=="function")return;
     const specMeta=live.client?.canSpeculate?.(doc,defs,project,journal);
     if(!specMeta)return;
-    const next=dragOverlay(H,doc,defs,project);
+    // What a drop here would change on the board, or null when that is not known.
+    const next=globalThis.WaffleBoardEdit?.afterDrop(movedDrag(H),doc,project,defs,SPEC_MAX_OVERLAY);
     if(!next)return;
     const {rows,removed}=next;
     const baseRev=H.revision?.(),drawing=doc.pcbDrawing;

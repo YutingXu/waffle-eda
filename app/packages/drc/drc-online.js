@@ -1225,6 +1225,10 @@ globalThis.WaffleDRCOnline = (() => {
       if (changedSet.size > maxItems) return skip("too-many");
     }
     if (!changedSet.size) return skip("empty");
+    // opts.next ({rows, removed}): the board to check has these rows for its own objects, and not the removed ones. `doc` stays
+    // the board itself, by which the rules find the objects their scopes name.
+    const rows = new Map(opts?.next?.rows.map(i => [i.id, i])), gone = new Set(opts?.next?.removed);
+    const itemAt = i => { const it = doc.items[i]; return !it || gone.has(it.id) ? null : rows.get(it.id) ?? it; };
     if (budgetMs <= 0) return empty([...changedSet], true);
     const project = opts?.project, sourceRules = rulesApi.stored?.(doc, project);
     const rawRules = rules?.set && rules?.byType ? rules.set : (rules ?? sourceRules ?? rulesApi.defaults());
@@ -1235,7 +1239,7 @@ globalThis.WaffleDRCOnline = (() => {
     // Locate changed items and build their expanded spatial search boxes without mutating `doc`.
     const changedBoxes = [], foundChangedIds = [];
     for (let i = 0; i < doc.items.length; i++) {
-      const it = doc.items[i];
+      const it = itemAt(i);
       if (!it || !changedSet.has(it.id)) continue;
       foundChangedIds.push(it.id);
       const b = tentativeItemBox(doc, defs, it);
@@ -1252,7 +1256,7 @@ globalThis.WaffleDRCOnline = (() => {
     const subItems = [], itemById = new Map();
     for (let i = 0; i < doc.items.length; i++) {
       if ((i & 255) === 255 && now() - t0 > budgetMs) return empty(foundChangedIds, true);
-      const it = doc.items[i];
+      const it = itemAt(i);
       if (!it) continue;
       if (changedSet.has(it.id)) { subItems.push(it); itemById.set(it.id, it); continue; }
       if (!unionSearch) continue;

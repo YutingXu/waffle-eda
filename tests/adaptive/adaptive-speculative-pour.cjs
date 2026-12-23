@@ -878,7 +878,11 @@ async function main() {
       h.tick(20);
       fakeDoc.emit("pointermove", {buttons: 1, target: canvas, clientX: 130, clientY: 100, pointerId: 5, pointerType: "mouse"});
       h.tick(15);
+      const board = globalThis.WaffleBoardEdit, plans = [];
+      globalThis.WaffleBoardEdit = {...board, afterDrop: (...args) => { plans.push(args); return board.afterDrop(...args); }};
       fakeDoc.emit("pointerup", {target: canvas, clientX: 130, clientY: 100, pointerId: 5, pointerType: "mouse"});
+      globalThis.WaffleBoardEdit = board;
+      assert.equal(plans.length, 0, "what follows a drop nobody paused before is not worked out only to be counted");
       host.setDrag(null, []);
       sigVia.x = 26;
       assert.equal(PP.live.speculativeStats().late, lateBefore + 1, "releasing before pause threshold recorded late");
