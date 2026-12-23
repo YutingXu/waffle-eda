@@ -2,7 +2,7 @@
 // Two windows on one folder, with board revision drafts (issue 586), at the session and engine level: two folder sessions
 // over one folder, driven as the editor drives one (a design edit, a draft operation, Undo and Redo become session
 // records). Seeded random interleavings of edit, save, new draft, open, start from, release, mark obsolete, delete,
-// relabel, note edit, undo and redo in each window, with the other window's saves delivered at random points, and the
+// relabel, note edit, deleting an unused definition, undo and redo in each window, with the other window's saves delivered at random points, and the
 // reviewer's three sequences as fixed cases. A window can host a live session, whose guest edits too, here with the
 // real session module (tests/support/live-editors.cjs). Each window reads the rest of the project when an operation needs
 // it, and a guest's edit can come at any worker call of a folder operation.
@@ -12,8 +12,9 @@
 //  - no design edit is lost: each one (a uniquely named track) is in some draft, until a delete or Undo removes it;
 //  - no two entries share an id, no two live entries share a label;
 //  - every frozen revision passes the strict read a file import makes of it, marked obsolete or not;
-//  - the folder holds every file its revisions name, and every definition its parts use: some edits place an image or a
-//    part with a 3D model, held in memory only until a save;
+//  - the folder holds every file its revisions name, and the folder, its revisions and both windows every definition their
+//    parts use: some edits place an image or a part with a 3D model, held in memory only until a save, or another part of
+//    a definition the other window made and can take out;
 //  - a live session shares one draft: host and guest show the same design, or it is over for both and the guest keeps
 //    an unsaved copy with every edit it showed; Undo in it takes back this person's last edit and nobody else's;
 //  - both windows and the folder agree on the open draft once they have followed and saved;
@@ -38,25 +39,31 @@ const clone = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
 const META = ["documents", "library", "blobs", "revisionStore", "revisionAssets"];
 const settingsOf = p => { const out = {}; for (const [k, v] of Object.entries(p)) if (!META.includes(k)) out[k] = clone(v); return out; };
 const tagsOf = design => new Set((design?.documents || []).flatMap(d => (d.items || []).filter(i => String(i.id).startsWith("tag-")).map(i => i.id)));
+const land = name => ({name, shapes: [], pads: [{kind: "pad", number: "1", shape: "round", x: 0, y: 0, w: 1, h: 1, layer: "Top"}]});
 // A design edit places one uniquely named object: a track or, in a random run (run.files), also what brings a file of its
-// own, an image on the sheet or a part with a definition and its 3D model.
-function newObject(p, id, {tags: n, files}) {
-  if (files && n % 5 === 3 && p.documents.some(d => d.kind === "schematic"))
-    return {item: {id, kind: "image", x: n, y: 1, w: 5, h: 5, name: id + ".png", src: "data:image/png;base64," + Buffer.from(id).toString("base64")}};
-  // (Another part of a definition this person made: one the other window can take out at the same time is not covered.)
-  const placed = files && n % 5 === 2 && p.library.findLast(d => d.id.startsWith("def-" + id.replace(/\d+$/, "")));
-  if (placed || files && n % 5 === 4) return {item: {id, kind: "part", ref: "U" + n, value: "", def: placed ? placed.id : "def-" + id, x: n, y: 1, angle: 0, layer: "Top", pinNets: {}},
-    definition: placed ? undefined : {id: "def-" + id, name: id, footprint: {name: id, shapes: [], pads: [{kind: "pad", number: "1", shape: "round", x: 0, y: 0, w: 1, h: 1, layer: "Top"}],
-      model3d: {file: id + ".step", stepText: "ISO-10303-21;\n" + id + "\nEND-ISO-10303-21;\n"}}}};
-  return {item: {id, kind: "track", points: [[n, 1], [n + 1, 1]], width: 0.2, layer: "Top", net: ""}};
+// own (an image on the sheet, or a definition with a 3D model, with its first part or not placed yet), or another part of
+// the newest definition here, whoever made it: the other window can take it out at the same time. (A guest places parts
+// of its own definitions only: a live session does not show a part placed while someone takes its definition out.)
+function newObject(p, id, {tags: n, files}, what = files ? ["part", "part", "part", "image", n % 2 ? "definition" : "new part"][n % 5] : "track") {
+  const sheet = p.documents.some(d => d.kind === "schematic");
+  if (what === "image" && sheet)
+    return {on: "schematic", item: {id, kind: "image", x: n, y: 1, w: 5, h: 5, name: id + ".png", src: "data:image/png;base64," + Buffer.from(id).toString("base64")}};
+  const definition = what === "part" ? undefined : {id: "def-" + id, name: id, symbol: {shapes: [], pins: [{x: 0, y: 0, number: "1"}]}, footprint: {...land(id), model3d: {file: id + ".step", stepText: "ISO-10303-21;\n" + id + "\nEND-ISO-10303-21;\n"}}};
+  if (what === "definition") return {definition};
+  const own = id.startsWith("tag-G") ? "def-" + id.replace(/\d+$/, "") : "def-tag-";
+  const placed = /part/.test(what) && (definition || p.library.findLast(d => d.id.startsWith(own)));
+  if (placed) return {on: sheet && n % 2 ? "schematic" : "pcb", item: {id, kind: "part", ref: "U" + n, value: "", def: placed.id, x: n, y: 1, angle: 0, layer: "Top", pinNets: {}}, definition};
+  return {on: "pcb", item: {id, kind: "track", points: [[n, 1], [n + 1, 1]], width: 0.2, layer: "Top", net: ""}};
 }
-// Places the object, or takes it away again.
-function toggle(p, {item, definition}) {
-  for (const [list, object] of [[p.documents.find(d => d.kind === (item.kind === "image" ? "schematic" : "pcb")).items, item], [p.library, definition]]) if (object) {
+const isMade = definition => definition.id.startsWith("def-tag-");
+// Places the object (or only its definition), or takes it away again.
+function put(p, {on, item, definition}, there = true) {
+  for (const [list, object] of [[p.documents.find(d => d.kind === on)?.items, item], [p.library, definition]]) if (object) {
     const at = list.findIndex(i => i.id === object.id);
-    if (at >= 0) list.splice(at, 1); else list.push(clone(object));
+    if (there && at < 0) list.push(clone(object)); else if (!there && at >= 0) list.splice(at, 1);
   }
 }
+const orphans = p => { const here = new Set(p.library.map(d => d.id)); return p.documents.flatMap(d => (d.items || []).filter(i => i.kind === "part" && !here.has(i.def)).map(i => i.id + " uses " + i.def)); };
 
 function rng(seed) { let s = seed >>> 0 || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
 
@@ -64,6 +71,9 @@ async function folder(fields) {
   const p = Object.assign(Waffle.project("Two windows"),fields);
   const board = p.documents.find(d => d.kind === "pcb");
   board.items.push({id: "base-track", kind: "track", points: [[0, 0], [5, 0]], width: 0.2, layer: "Top", net: ""});
+  // (A stored layout block brings the definitions of its parts: the project's library has none of them.)
+  p.layoutBlocks = [{format: "waffle-block", version: 2, id: "block", name: "Block", size: [1, 1], bounds: [0, 0, 1, 1], library: [{id: "def-block", name: "Block part", footprint: land("Block part")}],
+    items: [{id: "block-part", kind: "part", def: "def-block", ref: "U1", value: "", x: 0, y: 0, angle: 0, layer: "Top", pinNets: {}}]}];
   const m = M.fromEditor(p, {entryDocument: board.id});
   return WaffleBrowserProject.create(m.manifestPath, new Map(m.files.map(x => [x.path, F.serialize(x.file)])), {temporary:false});
 }
@@ -81,6 +91,9 @@ async function window_(storage, name, {lazy = false} = {}) {
       if (shown) { for (const k of Object.keys(shown)) delete shown[k]; Object.assign(shown, result.owner); }
       if (!list.includes(owner)) list.splice(at, 0, owner);
     }, shown);
+    // A definition the folder brought, or a part it brought uses, is the project's from now on: no step here takes it out.
+    const held = new Set([result.id, ...(result.owner.items || []).map(i => i.def)]);
+    for (const step of [...w.undo, ...w.redo]) if (held.has(step.object?.definition?.id)) step.object = {...step.object, definition: undefined};
     return owner;
   };
   // What the folder puts into the project enters the journal of a hosting window as an outside change (folder-project-ui.js enter).
@@ -156,7 +169,7 @@ function changesOf(before, p) {
 // does, leaving changes read from disk since); a change of the revision records puts those fields back; a draft
 // operation puts the whole state back. Undo is sealed where the editor seals it: at a release (editor.js sealHistory),
 // at a follow and when board revisions saved in another window are read (folder-project-ui.js).
-function edit(w, fn, {seal = false, item, fields} = {}) {
+function edit(w, fn, {seal = false, object, there = true, fields} = {}) {
   const p = w.session.project, before = snapshot(p), whole = fields ? {fields: clone(settingsOf(p))} : {project: clone({...settingsOf(p), documents: p.documents, library: p.library})};
   let result;
   const make = () => { result = fn(p); };
@@ -164,7 +177,7 @@ function edit(w, fn, {seal = false, item, fields} = {}) {
   const changes = changesOf(before, p);
   if (changes.length) {
     w.session.record(changes, {atomic: true});
-    w.undo.push(item ? {item} : whole); w.redo = [];
+    w.undo.push(object ? {object, there} : whole); w.redo = [];
   }
   if (seal) { w.undo = []; w.redo = []; }
   return result;
@@ -173,9 +186,9 @@ function restore(w, from, to) {
   const step = from.pop();
   if (!step) return false;
   const p = w.session.project, before = snapshot(p);
-  if (step.item) {
-    toggle(p, step.item);
-    to.push(step);
+  if (step.object) {
+    put(p, step.object, !step.there);
+    to.push({...step, there: !step.there});
   } else if (step.fields) {
     // (A change of the revision records only, as the journal records it: the project's fields, not its documents.)
     to.push({fields: clone(settingsOf(p))});
@@ -267,6 +280,8 @@ function step(w, from, to, run, redo) {
 }
 
 const unread = w => { const read = new Set(w.session.project.documents.map(d => d.id)); return w.session.documents().filter(d => !read.has(d.id)); };
+// The window could not keep its draft (a member of it was never read here): it can only save a copy.
+const copyOnly = w => w.diagnostics.some(text => /is not read in this window yet/.test(text));
 // A first read. When the other window saved and its change has not reached this one yet, that comes first. False when
 // that left a changed file to review, which every read waits for.
 async function read(w, start) {
@@ -276,7 +291,7 @@ async function read(w, start) {
     if (!/manifest changed/.test(error.message)) throw error;
     await w.session.synchronize([], true);
     w.followed = true;
-    if (w.session.conflicts.size) return false;
+    if (w.session.conflicts.size || copyOnly(w)) return false;
     await start();
   }
   return true;
@@ -292,7 +307,7 @@ async function designFiles(w) {
 
 // The operations. Each takes the window, the RNG pick (a number in [0,1)) and the run's counter; returns a label.
 const OPS = {
-  async edit(w, pick, run) {
+  async edit(w, pick, run, what) {
     // (Half of those in a session come right behind what the other window saved, before the session has sent it.)
     if (pick < 0.5 && inSession(w)) {
       const tags = tagsOf(w.session.project).size;
@@ -304,12 +319,23 @@ const OPS = {
     const id = "tag-" + w.name + "-" + (++run.tags);
     const open = RV.working(w.session.project);
     if (open?.id && open.status === "draft") run.origin.set(id, {id: open.id, letter: open.letter, at: run.step});
-    const object = newObject(w.session.project, id, run);
+    const object = newObject(w.session.project, id, run, what);
     // (A person's edit comes well after what the folder brought, which the session has sent by then.)
     if (w.shared && !w.shared.last) w.shared.host.Live.flush();
-    edit(w, p => toggle(p, object), {item: object});
+    edit(w, p => put(p, object), {object});
     if (inSession(w)) w.shared.last = id;
     return "edit " + id;
+  },
+  define: (w, pick, run) => OPS.edit(w, pick, run, pick * 4 % 1 < 0.5 ? "definition" : "new part"),
+  reuse: (w, pick, run) => OPS.edit(w, pick, run, "part"),
+  // A definition no part shown here uses is deleted (library-panel.js remove). The window may not have read a document
+  // that uses it.
+  async unused(w) {
+    const p = w.session.project, used = new Set(p.documents.flatMap(d => (d.items || []).map(i => i.def)));
+    const definition = clone(p.library.findLast(d => isMade(d) && !used.has(d.id)));
+    if (!definition || WaffleRevisionRecord.locked(p)) return null;
+    edit(w, p => put(p, {definition}, false), {object: {definition}, there: false});
+    return "delete the unused " + definition.id;
   },
   async note(w, pick, run) {
     const r = RV.working(w.session.project);
@@ -409,7 +435,8 @@ const OPS = {
     if (WaffleRevisionRecord.locked(guest.project)) return null;
     const id = "tag-G" + w.name + "-" + (++run.tags);
     if (open?.id) run.origin.set(id, {id: open.id, letter: open.letter, at: run.step});
-    guest.edit(p => toggle(p, newObject(p, id, run)));
+    const object = newObject(guest.project, id, run, run.tags % 5 === 4 ? "new part" : undefined);
+    guest.edit(p => put(p, object));
     w.shared.seen.add(id); run.guests.add(id);
     await delivered();
     return "guest edit " + id;
@@ -435,7 +462,7 @@ const OPS = {
   async undo(w, pick, run) { return step(w, w.undo, w.redo, run, false) ? "undo" : null; },
   async redo(w, pick, run) { return step(w, w.redo, w.undo, run, true) ? "redo" : null; },
 };
-const WEIGHTS = [["edit", 6], ["save", 4], ["deliver", 4], ["read", 2], ["newDraft", 2], ["open", 2], ["startFrom", 1], ["release", 1], ["delete", 1], ["relabel", 1], ["note", 1], ["undo", 2], ["redo", 1], ["hold", 2], ["obsolete", 1], ["share", 2], ["guestEdit", 5], ["guestDraft", 1]];
+const WEIGHTS = [["edit", 6], ["save", 4], ["deliver", 4], ["read", 2], ["newDraft", 2], ["open", 2], ["startFrom", 1], ["release", 1], ["delete", 1], ["relabel", 1], ["note", 1], ["unused", 2], ["undo", 2], ["redo", 1], ["hold", 2], ["obsolete", 1], ["share", 2], ["guestEdit", 5], ["guestDraft", 1]];
 const OLDER = [["olderRelease", 2], ["olderNext", 3]];
 const FOLDERS = {open: undefined, none: undefined, older: {revision: {letter: "A", status: "draft"}}};
 
@@ -462,7 +489,7 @@ async function save(w) {
         assert.ok(!seen.has(prompt), "the same conflict kept prompting");
         const {waiting} = w;
         // (A definition offers no merge. No edit here changes one, so the folder's is the same.)
-        const choice = id === settings ? "keep" : w.session.project.library.some(d => d.id === id) ? "disk" : "merge";
+        const choice = id === settings ? "keep" : w.session.getDocumentRef(id)?.kind === "library" ? "disk" : "merge";
         try { await w.session.resolveConflict(id, choice); }
         catch (error) {
           // A new save replaces the prompt or parks these edits on another
@@ -485,7 +512,9 @@ async function heldBy(w) {
   await w.session.revisionStore();
   for (const r of RV.list(p)) {
     if ((p.revisionsUnavailable || []).some(x => x.id === r.id)) continue;
-    out.set(r.id, tagsOf(RV.designOf(p, r.id)));
+    const design = RV.designOf(p, r.id);
+    out.set(r.id, tagsOf(design));
+    assert.deepEqual(orphans(design), [], "Rev " + r.letter + " holds every definition its parts use");
     if (r.status !== "draft") for (const status of ["released", "obsolete"]) RV.readSnapshot(p.revisionStore, r.root, p.id, {...r, status});
   }
   return out;
@@ -617,11 +646,15 @@ async function run(ops, {log = false, after, from = "open"} = {}) {
     lineage("the folder", disk.held, disk.working, counter);
     for (const x of wins) lineage("window " + x.name, await heldBy(x), x.session.project.revision, counter);
     assert.deepEqual(missing, [], "every design edit the windows held is in some draft of the folder");
+    for (const w of wins) {
+      await readAll(w);
+      assert.deepEqual(orphans(w.session.project), [], "window " + w.name + " holds every definition its parts use");
+    }
   } catch (error) {
     // (The folder went on to another draft and holds no copy of what a window never read. Its edits can only go into a
     // copy of the project, and a review of a changed file is refused too, so the run ends there.)
     if (/save a copy to keep|changed during review/i.test(error.message) &&
-      wins.some(w => unread(w).length || w.diagnostics.some(text => /is not read in this window yet/.test(text)))) { ended.copyOnly++; return; }
+      wins.some(w => unread(w).length || copyOnly(w))) { ended.copyOnly++; return; }
     error.steps = done;
     throw error;
   } finally {
@@ -1414,7 +1447,7 @@ async function scenarios() {
     assert.ok(kept, "the copy holds window 3's edit, kept as a draft");
     const keptDesign = RV.designOf(three.session.project, kept.id);
     assert.deepEqual(keptDesign.documents.map(d => d.kind), ["pcb"], "the kept draft holds only what window 3 read: no other draft's schematic");
-    assert.match(three.messages.at(-1) || "", /had not opened .*so the kept draft does not include it/);
+    assert.match(three.messages.at(-1) || "", /had not opened Schematic, Block, .*so the kept draft does not include them/);
     await two.session.close();
   }
   // The watcher can arrive late, fail on the board, or race a read of the
@@ -1486,6 +1519,13 @@ function generate(seed, steps, from) {
     else if (op === "undo" && r() < 0.5) all(win, "edit", "undo");
     else if (op === "edit" && r() < 0.5) { all(1 - win, "edit", "save"); all(win, "edit"); }
     else if (op === "read") all(win, "guestEdit", "read");
+    // Or a window takes out a definition while the other places a part of it, and each saves in either order.
+    else if (op === "unused") {
+      all(win, "define", "save"); all(1 - win, "deliver");
+      const [out, keeps] = r() < 0.7 ? [win, 1 - win] : [1 - win, win];
+      all(keeps, "reuse"); all(out, r() < 0.5 ? "undo" : "unused");
+      for (const x of r() < 0.5 ? [out, keeps] : [keeps, out]) all(x, "save");
+    }
     else if (op === "guestDraft") all(win, "note", "guestDraft", "undo");
     else all(win, op);
   }

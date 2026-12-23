@@ -152,6 +152,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
         for (const asset of dependencies.assets)
           if (!deps.assets.some(r => r.sha256 === asset.sha256)) deps.assets.push(asset);
       }
+      // A layout block brings its parts' definitions with it.
+      if (kind === "block") deps.definitions = deps.definitions.filter(id => !owner.library?.some(d => d.id === id));
       return {id: ref.id, kind, path: ref.path, owner, deps, sha256: item.sha256,
         readOnly: !!file.readOnly, unsupportedFeatures:file.unsupportedFeatures ?? [],
         formatDiagnostic:codec.unsupportedMessage?.(file), upgradePending:!!item.upgrade};

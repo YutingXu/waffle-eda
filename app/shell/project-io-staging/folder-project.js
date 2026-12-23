@@ -155,6 +155,7 @@ globalThis.WaffleFolderProject = (() => {
     }
     const byPath = path => typeof path === "string" && [...membership.values()].find(row => row.path === path);
     const member = id => membership.get(id);
+    const isListed = id => membership.has(id) && !member(id).unlisted;
     const document = id => owners.get(id) || project.documents.find(d => d.id === id) || member(id);
     function documentWindow(limit = Infinity, include = activeDoc) {
       const rows = [];
@@ -174,17 +175,47 @@ globalThis.WaffleFolderProject = (() => {
       for (const r of membership.values())
         if (docs.has(r.kind) && !owners.has(r.id) && !r.missing && !loads.has(r.id) && !dirty.get(r.id)?.deleted) return r;
     }
+    const definitionsOf = documents => new Set(documents.flatMap(d => (d.items || []).map(item => item.def)));
+    const removesDefinition = row => row.kind === "library" && row.deleted;
+    // What was read and is still here. A definition deleted since is read again for a part that uses it.
+    const ownerHere = id => dirty.get(id)?.deleted ? undefined : owners.get(id);
     // The definitions a document needs from the folder, as its file named them when it was read. One deleted here (Undo
-    // of its first part) is not read back. One a save here dropped since is needed only by a part that still uses it,
-    // and not when Redo put it back in the library.
+    // of its first part), or dropped by a save here since, is needed only by a part that still uses it, and not when
+    // Redo put it back in the library.
     function neededDefinitions(id) {
-      const named = (saved.get(id)?.deps.definitions || []).filter(definition => !dirty.get(definition)?.deleted);
-      if (named.every(definition => member(definition))) return named;
-      const used = new Set((owners.get(id)?.items || []).map(item => item.def)), here = new Set(project.library.map(d => d.id));
-      return named.filter(definition => member(definition) || used.has(definition) && !here.has(definition));
+      const named = saved.get(id)?.deps.definitions || [], stays = definition => member(definition) && !dirty.get(definition)?.deleted;
+      if (named.every(stays)) return named;
+      const used = definitionsOf([owners.get(id) || {}]), here = new Set(project.library.map(d => d.id));
+      return named.filter(definition => stays(definition) || used.has(definition) && !here.has(definition));
+    }
+    // (seq: after every edit so far and before the next.)
+    const newDefinition = d => ({id:d.id,kind:"library",owner:clone(d),name:d.name,put:new Map(),remove:new Set(),seq:editSeq+0.5});
+    // The unsaved edits as a save or a snapshot takes them. A definition a part here uses is never left out: one the
+    // folder does not list is written as new, and one the folder lists is not deleted.
+    function unsavedRows() {
+      const rows = [...dirty.values()], unlisted = project.library.filter(d => !dirty.has(d.id) && !isListed(d.id));
+      if (!unlisted.length && !rows.some(removesDefinition)) return rows;
+      const used = definitionsOf(project.documents);
+      return [...rows.filter(row => !removesDefinition(row) || !isListed(row.id) || !used.has(row.id)),
+        ...unlisted.filter(d => used.has(d.id)).map(newDefinition)];
+    }
+    // Of the definitions a save deletes, those a document it does not write still uses. The files are read: this window
+    // may not have opened the document, or another window may have placed the part since.
+    async function usedInFolder(reader, ids, written) {
+      const used = new Set();
+      for (const ref of membership.values()) if (docs.has(ref.kind) && !ref.unlisted && !written.has(ref.id)) {
+        const [record] = await reader.read([ref.path],{optional:true});
+        if (!record) continue;
+        const shown = record.sha256 === hashOf(ref.id) && !dirty.has(ref.id) && project.documents.find(d => d.id === ref.id);
+        let uses = shown && definitionsOf([shown]);
+        try { uses ||= new Set((await worker.run("draftDependency",{record,ref})).deps.definitions); }
+        catch { /* silent: probe (a document that cannot be read may use them all: they stay) */ uses = new Set(ids); }
+        for (const id of ids) if (uses.has(id)) used.add(id);
+      }
+      return used;
     }
     const ownerReady = ref => owners.has(ref.id) && !ref.missing &&
-      neededDefinitions(ref.id).every(id => owners.has(id) && !member(id)?.missing);
+      neededDefinitions(ref.id).every(id => ownerHere(id) && !member(id)?.missing);
     const closureRoots = purpose => [...membership.values()].filter(r => !dirty.get(r.id)?.deleted &&
       (sheetPurposes.has(purpose) ? r.kind === "schematic" :
         purpose === "library-import" ? r.kind === "library" : docs.has(r.kind) || r.kind === "library" || r.kind === "block"));
@@ -320,7 +351,7 @@ globalThis.WaffleFolderProject = (() => {
       let accept = false;
       async function finish(value, conflict, publish) {
         if (!conflict) {
-          for (const key of incoming.keys()) if (owners.has(key)) incoming.delete(key);
+          for (const key of incoming.keys()) if (ownerHere(key)) incoming.delete(key);
           incoming.set(value.id,value);
         }
         await worker.run("finishRead",{readToken,installed:conflict ? [] : [...incoming.keys()],conflict,review:true});
@@ -346,7 +377,9 @@ globalThis.WaffleFolderProject = (() => {
       const list = result.kind === "library" ? project.library : result.kind === "block" ? project.layoutBlocks || [] : project.documents;
       // An editor can replace an owner outright. Restore the object in the
       // live design, not the instance first read from the folder.
-      const live = list.find(item => item.id === result.id), old = isExternal ? live : owners.get(result.id);
+      const live = list.find(item => item.id === result.id), old = isExternal ? live : ownerHere(result.id);
+      // What a read brings back is no longer deleted here.
+      if (dirty.get(result.id)?.deleted) { dirty.delete(result.id); conflicts.delete(result.id); }
       // The editor made or placed it before this read: its copy, edits included, is the project's.
       if (live && !old) { owners.set(result.id, live); saved.set(result.id, result); return live; }
       const at = old ? -1 : insertion(list, result.id);
@@ -408,15 +441,16 @@ globalThis.WaffleFolderProject = (() => {
       assetLoads.set(key, job);
       try { return await job; } finally { if (assetLoads.get(key) === job) assetLoads.delete(key); }
     }
-    // Installs the definitions that exist, then refuses with the ones that do not (not listed, or listed with
-    // no file): {code:"missing-definition", ids}.
+    // Installs the definitions that exist, then refuses with the ones that do not (not listed and not in this window's
+    // library, or listed with no file): {code:"missing-definition", ids}.
     async function loadDefinitions(reader, ids, purpose, signal) {
       const refs = [], missing = [], index = reader.members || membership;
-      const definition = id => reader.incoming?.get(id)?.owner || owners.get(id);
+      const definition = id => reader.incoming?.get(id)?.owner || ownerHere(id);
       for (const id of new Set(ids)) {
         if (definition(id)) continue;
         const ref = index.get(id);
-        if (ref?.kind === "library") refs.push(ref); else missing.push(id);
+        if (ref?.kind === "library" && !ref.unlisted) refs.push(ref);
+        else if (reader.members || !project.library.some(d => d.id === id)) missing.push(id);
       }
       for (let offset = 0; offset < refs.length; offset += 16) {
         const listed = refs.slice(offset,offset+16), files = await reader.read(listed.map(r => r.path),{purpose,signal,optional:true,member:true});
@@ -430,7 +464,7 @@ globalThis.WaffleFolderProject = (() => {
           continue;
         }
         const apply = () => {
-          for (const result of results) if (!owners.has(result.id)) {
+          for (const result of results) if (!ownerHere(result.id)) {
             install(result,false,true);
             reader.accepted(result.id);
           }
@@ -999,7 +1033,8 @@ globalThis.WaffleFolderProject = (() => {
       // A Save under way is this window's own change: the copy starts from what it wrote.
       await writeQueue;
       const base = manifestHash, before = editSeq;
-      const changes = [...dirty.values()].map(row=>captureChange(row)), attachments = [...staged.values()];
+      let changes = unsavedRows().map(row=>captureChange(row));
+      const attachments = [...staged.values()], written = new Set(changes.map(row => row.id));
       const settings = name ? {...(sharedEdit?.value ?? projectSettings(project)),name} : sharedEdit?.value, copySidecars = !!sidecarsDirty;
       // Even members with no edit in the plan must belong to the same saved
       // project. A watcher can change the live cursors while the copy is built.
@@ -1018,6 +1053,8 @@ globalThis.WaffleFolderProject = (() => {
         if (original.project.id !== project.id) throw Error("This folder now contains a different project. Restore the original folder before copying.");
         const copiedHashes = new Map(original.members.map(file => [file.path,file.sha256]));
         checkCopy(copiedHashes);
+        const used = definitionsOf(original.project.documents.filter(d => !written.has(d.id)));
+        changes = changes.filter(row => !removesDefinition(row) || !used.has(row.id));
         const read = async path => (await reader.read([path],{signal,optional:true}))[0];
         const ignore = await read(".waffle/.gitignore");
         const sidecars = copySidecars ? await o.prepareSidecars({grant,prior:importIndexes(),read,signal}) : null;
@@ -1056,7 +1093,7 @@ globalThis.WaffleFolderProject = (() => {
     const originalKey = (id,asset) => JSON.stringify([id,asset.sha256]);
     const hashOf = id => saved.get(id)?.sha256 || acknowledgedHashes.get(id) || null;
     function draftCursor() {
-      const rows = [...dirty.values()].map(row => ({...row,baseHash:hashOf(row.id)}));
+      const rows = (dirty.size ? unsavedRows() : []).map(row => ({...row,baseHash:hashOf(row.id)}));
       const chunks = sharedEdit && unsavedChunks();
       const settings = sharedEdit && {seq:sharedEdit.seq,value:chunks ? {...sharedEdit.value,revisionStore:chunks} : sharedEdit.value,baseHash:manifestHash};
       const attachments = [...staged.values()], base = manifestHash;
@@ -1296,7 +1333,8 @@ globalThis.WaffleFolderProject = (() => {
       }
       const activeOnly = !all && (!only || only.length === 1 && only[0] === documentId) && documentId === activeDoc;
       const activeUpgrade = activeOnly && saved.get(documentId)?.upgradePending ? documentId : undefined;
-      const use = all ? [...dirty.values()] : only ? only.map(id => dirty.get(id)).filter(Boolean) : [dirty.get(documentId)].filter(Boolean);
+      const ready = unsavedRows(), selects = row => all || (only ? only.includes(row.id) : row.id === documentId);
+      const use = ready.filter(selects), removed = [...dirty.values()].filter(row => selects(row) && removesDefinition(row) && isListed(row.id));
       const selected = new Set(use.map(row => row.id));
       if (activeUpgrade) selected.add(activeUpgrade);
       if (conflicts.size) {
@@ -1308,14 +1346,10 @@ globalThis.WaffleFolderProject = (() => {
           return Promise.reject(Error(settings ? "Resolve the project settings conflict before saving." : "Resolve the changed file before saving."));
         }
       }
-      function unsavedDefinition(value){
-        const item=typeof value==="string"?JSON.parse(value):value;
-        return item.def && dirty.has(item.def) && !membership.has(item.def) && !selected.has(item.def);
-      }
+      const away = new Set(ready.filter(row => row.kind === "library" && !row.deleted && !isListed(row.id) && !selected.has(row.id)).map(row => row.id));
       const mustSaveAll = use.some(row => row.group && (sharedEdit?.group === row.group ||
-        [...dirty.values()].some(other => other.group === row.group && !selected.has(other.id))) ||
-        [...row.put].some(([id,value])=>!row.tableCells?.has(id)&&!value?.tableJSON&&unsavedDefinition(value)) ||
-        row.owner?.items?.some(unsavedDefinition));
+        [...dirty.values()].some(other => other.group === row.group && !selected.has(other.id)))) ||
+        away.size > 0 && project.documents.some(d => selected.has(d.id) && d.items?.some(item => away.has(item.def)));
       if (!all && mustSaveAll) {
         diagnostics?.begin("save","save")?.end("cancelled");
         return Promise.resolve({saved: false, needsSaveAll: true});
@@ -1323,7 +1357,7 @@ globalThis.WaffleFolderProject = (() => {
       const projectEdit = all ? sharedEdit : null;
       const sidecarEdit = all ? sidecarsDirty : 0;
       const attachments = [...staged.values()].filter(a => selected.has(a.ownerId) || projectEdit && a.ownerId === project.id);
-      if (!use.length && !projectEdit && !sidecarEdit && !activeUpgrade) return Promise.resolve({saved:true,clean:true});
+      if (!use.length && !removed.length && !projectEdit && !sidecarEdit && !activeUpgrade) return Promise.resolve({saved:true,clean:true});
       let timing = diagnostics?.queue("save","save");
       const copper = captureSavedCopper(use);
       cancelBackground();
@@ -1339,7 +1373,7 @@ globalThis.WaffleFolderProject = (() => {
         await Promise.all(readers);
         check(readAbort.signal);
         // Edits a discard queued before this write took back are not written (discardEdits), nor are their owners saved.
-        const rows = use.filter(row => !(discardedSequences.get(row.id) >= row.seq));
+        let rows = use.filter(row => !(discardedSequences.get(row.id) >= row.seq));
         const written = new Set(rows.map(row => row.id));
         if (activeUpgrade) written.add(activeUpgrade);
         // The project as this window read it: if another window saved the manifest since (its revisions, its open
@@ -1347,8 +1381,21 @@ globalThis.WaffleFolderProject = (() => {
         // opened or started, of the design this window read), this window reads the folder first (and follows it, as
         // prepareFollow says), and the save is made again from there. (The written files' own bases are checked by the
         // host as always.)
-        const stale = await withLease({purpose:"save",duringWrite:true}, async reader =>
-          (await reader.read([manifestPath]))[0]?.sha256 !== manifestHash || unsavedHere() && await documentsMoved(reader, new Set(), true));
+        const stale = await withLease({purpose:"save",duringWrite:true}, async reader => {
+          if ((await reader.read([manifestPath]))[0]?.sha256 !== manifestHash || unsavedHere() && await documentsMoved(reader, new Set(), true)) return true;
+          // A definition placed here that another window saved meanwhile is read first: this save writes over its file.
+          const placed = rows.filter(row => row.kind === "library" && isListed(row.id) && !hashOf(row.id));
+          if (!removed.length && !placed.length) return false;
+          // A deleted definition that a part still uses stays in the folder and comes back to the library.
+          const used = removed.length ? await usedInFolder(reader,removed.map(row => row.id),written) : new Set();
+          for (const row of removed) if (!use.includes(row) || placed.includes(row)) used.add(row.id);
+          await loadDefinitions(reader,[...used,...placed.map(row => row.id)],"definition",readAbort.signal);
+          if (!used.size) return false;
+          rows = rows.filter(row => !used.has(row.id));
+          for (const id of used) written.delete(id);
+          notify("loaded",{kind:"project",purpose:"disk"});
+          return false;
+        });
         if (stale) {
           saveAgain = true;
           queueMicrotask(() => { synchronizeUnattended([],true); });
@@ -1439,7 +1486,9 @@ globalThis.WaffleFolderProject = (() => {
             if (!positions.has(row.id)) positions.set(row.id,nextPosition++);
             membership.set(row.id, {...row, kind: row.docKind || row.kind});
           }
-          for (const id of pending.dropped) { membership.delete(id); positions.delete(id); owners.delete(id); saved.delete(id); }
+          // (A definition deleted here that another window took out of the folder first: the plan had nothing to remove.)
+          const unlisted = rows.filter(row => row.deleted && member(row.id)?.unlisted).map(row => row.id);
+          for (const id of [...pending.dropped,...unlisted]) { membership.delete(id); positions.delete(id); owners.delete(id); saved.delete(id); }
           for (const row of rows) {
             savedSequences.set(row.id,row.seq);
             const newer = dirty.get(row.id);
@@ -1630,10 +1679,10 @@ globalThis.WaffleFolderProject = (() => {
       const gone = [], forget = [], savedCopies = [];
       for (const prior of leaving) {
         const {id} = prior, row = dirty.get(id), design = docs.has(prior.kind);
-        if (row?.deleted || switched && prior.kind === "library") { gone.push(id); continue; }
+        if (row?.deleted || prior.kind === "library" && (switched || !project.library.some(d => d.id === id))) { gone.push(id); continue; }
         if (design && !row) { gone.push(id); outcome.removed.push(prior.name); continue; }
         if (!design) {
-          if (prior.kind !== "library" || !owners.has(id) && !row) continue;
+          if (prior.kind !== "library") continue;
           refs.set(id,{...prior, missing:true, unlisted:true});
           if (prior.unlisted) continue;
         }
@@ -1663,8 +1712,8 @@ globalThis.WaffleFolderProject = (() => {
       return row === review.row ? notice : removalNotice(id,row.name || notice.name,review.savedCopy);
     }
     // A discarded design document leaves the project. A discarded library member goes back to its saved owner and stays
-    // unlisted with no saved cursor, as one removed outside Waffle with no edits here does: no save writes it back until
-    // it is edited again.
+    // unlisted with no saved cursor, as one removed outside Waffle with no edits here does: a save writes it back only
+    // while a part here uses it, or once it is edited again.
     async function discardRemoved(notices, current) {
       const reviewed = () => (!current || current()) && notices.every(n => reviewRemoved(n) === n);
       const discarding = writeQueue.then(async () => {
@@ -1737,8 +1786,8 @@ globalThis.WaffleFolderProject = (() => {
     const openHere = () => typeof project.revision === "object" && WaffleRevisionRecord.working(project);
     // This window's open revision is not the one it last saw saved (a draft opened, started or released here, unsaved).
     const unsavedHere = () => !sameState(draftState(project),draftState({id:project.id,revision:savedWorking}));
-    // The folder's own copy of a revision (its boardRevision setting and packs in this manifest record), as files: a
-    // follow takes from it the members this window has not read of the draft it had open.
+    // The folder's own copy of a revision (its boardRevision setting and packs in this manifest record), as files and as
+    // a design: a follow takes from it the members this window has not read of the draft it had open.
     async function folderCopy(reader, next, id, R) {
       if (!id) return null;
       const entry = next.project.revisions?.find(row => row.id === id);
@@ -1746,7 +1795,7 @@ globalThis.WaffleFolderProject = (() => {
       const refs = next.revisionPacksOf?.[id] || [], records = [];
       for (const ref of refs) records.push((await reader.read(["assets/" + ref.sha256]))[0]);
       const {store} = await worker.run("revisionPacks",{refs,records});
-      return R.decode(store, entry.root).files;
+      return {files:R.decode(store, entry.root).files, design:R.designOf({...next.project,revisionStore:store}, id)};
     }
     async function prepareFollow(reader, next, R) {
       const there = WaffleRevisionRecord.working(next.project);
@@ -1776,12 +1825,12 @@ globalThis.WaffleFolderProject = (() => {
       if (edited && (!here || here.status === "draft")) {
         try { files = await designFiles({}, {unread: async paths => {
           const copy = await folderCopy(reader, next, here?.id, R), files = {};
-          for (const path of paths) if (copy?.has(path)) files[path] = {bytes: copy.get(path)};
+          for (const path of paths) if (copy?.files.has(path)) files[path] = {bytes: copy.files.get(path)};
           // (Save a copy from a window that kept its draft: what it never read of it is nowhere now, and the folder's
           // file of that name is another draft's: the kept draft leaves it out, and the message says so.)
           const omit = followAnyway ? paths.filter(path => !files[path]) : [];
           leftOut.push(...omit.map(nameOf));
-          return {files, omit};
+          return {files, omit, design: copy?.design};
         }}); }
         catch (error) { /* silent: probe (a document not read yet: this window keeps its state instead, said below) */ unplanned = error; }
         if (closed) throw stopped();
@@ -2197,7 +2246,7 @@ globalThis.WaffleFolderProject = (() => {
           await finish(result,undefined,incoming => {
             check();
             for (const value of incoming.values()) {
-              if (value.id !== id && owners.has(value.id)) continue;
+              if (value.id !== id && ownerHere(value.id)) continue;
               install(value,true);
               reader.accepted(value.id,{id:value.id,kind:value.kind,purpose:"disk"});
             }
@@ -2270,7 +2319,7 @@ globalThis.WaffleFolderProject = (() => {
     async function designFiles(override = {}, {unread} = {}) {
       // Every change as Save All captures it: the pour certification a save computes (captureSavedCopper), and the
       // compact table edits with the full ones as their fallback.
-      const use = [...dirty.values()], copper = captureSavedCopper(use);
+      const use = unsavedRows(), copper = captureSavedCopper(use);
       const capture = compact => use.map(row => ({...captureChange(row,compact),...copper.get(row.id)?.change}));
       const attachments = [...staged.values()];
       let message = {changes:capture(true),attachments,manifest:{...projectSettings(project),...override}}, result;
@@ -2289,13 +2338,16 @@ globalThis.WaffleFolderProject = (() => {
         if (result.missing) throw Error("A document of this project could not be read: " + result.missing[0] + ".");
       }
       // (Members this window has not read: from unread(paths), a revision's copy of them, when the caller has one; or
-      // left out, those unread(paths) names in omit.)
+      // left out, those unread(paths) names in omit. The definitions they use come from the same copy, its design.)
       if (result.unread) {
-        const {files: given = {}, omit = []} = (unread ? await unread(result.unread) : null) || {};
+        const {files: given = {}, omit = [], design} = (unread ? await unread(result.unread) : null) || {};
         const missing = result.unread.filter(path => !given[path] && !omit.includes(path));
         if (missing.length) throw Error(nameOf(missing[0]) + " is not read in this window yet.");
         const ids = [...membership.values()].filter(ref => omit.includes(ref.path)).map(ref => ref.id);
-        result = await worker.run("designFiles",{...message,unread:given,omit:ids});
+        const used = definitionsOf((design?.documents || []).filter(d => given[member(d.id)?.path]));
+        const changes = message.changes.filter(row => !removesDefinition(row) || !used.has(row.id)), here = new Set(changes.map(row => row.id));
+        for (const d of design?.library || []) if (used.has(d.id) && !isListed(d.id) && !here.has(d.id)) changes.push(captureChange(newDefinition(d)));
+        result = await worker.run("designFiles",{...message,changes,unread:given,omit:ids});
         if (result.unread || result.missing) throw Error("A document of this project could not be read: " + (result.unread || result.missing)[0] + ".");
       }
       return {manifestPath:result.manifestPath,files:result.files.map(f => ({path:f.path,bytes:f.bytes})),payloads:result.payloads};
