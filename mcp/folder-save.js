@@ -260,7 +260,7 @@ globalThis.WaffleMCPFolderSave = (() => {
         }
       }
     }
-    // The frozen revisions: new chunk packs, written before the manifest that names them, as revisions.js packPlan says;
+    // The frozen revisions: new chunk packs, written before the manifest that names them, as revision-store.js packPlan says;
     // each revision's setting names the packs it reads. A pack no revision needs leaves those names only; its file
     // stays, as every asset does. The packs and the session's chunks were read together (folder-project.js
     // revision_pack); without them no revision's chunks can have changed, and the writer refuses a revision with no
@@ -326,18 +326,21 @@ globalThis.WaffleMCPFolderSave = (() => {
     return plan;
   }
 
-  // The design's files as a save of after would leave them (revisions.js: a revision's snapshot): the saved files with
+  // The design's files as a save of after would leave them (revision-store.js: a revision's snapshot): the saved files with
   // after's edits written as plan() writes them, nothing renumbered that a save would not touch; its revisions are the
   // saved ones (a snapshot holds none). {manifestPath, files: [{path, bytes}], payloads: [{path, bytes}]}.
   function designFiles(saved, before, after, manifestPath = "Project.waffle") {
     const design = {...after};
-    // (The revision record is the snapshot's own: revisions.js sets it in the snapshot's manifest.)
+    // (The revision record is the snapshot's own: revision-store.js sets it in the snapshot's manifest.)
     for (const k of ["revision", "revisions", "revisionStore", "revisionsUnavailable", "revisionAssets"]) { if (before[k] === undefined) delete design[k]; else design[k] = before[k]; }
     const physical = file => (F.serializePhysical || F.serialize)(file), utf8 = new TextEncoder();
     const bytes = new Map([[manifestPath, physical(saved.root)]]);
     for (const [path, file] of saved.files) bytes.set(path, physical(file));
     // A member of a kind this build does not know is carried by its saved bytes: no edit here could have changed it.
     for (const [path, raw] of saved.opaque || []) bytes.set(path, raw);
+    // A snapshot never leaves part of the design out: every member the saved manifest names was read.
+    for (const ref of saved.manifest.members) if (ref.kind !== "import-index" && !bytes.has(ref.path))
+      throw Error("The design's file " + ref.path + " was not read, so no revision can be made of it. Read the project again.");
     const ops = P.diff(before, design), payloads = [];
     for (const e of ops.length ? plan(saved, before, design, manifestPath, ops) : []) {
       if (/^(assets|models)\//.test(e.path)) { if (e.data) payloads.push({path: e.path, bytes: globalThis.WaffleBase64.decode(e.data)}); continue; }
@@ -354,9 +357,6 @@ globalThis.WaffleMCPFolderSave = (() => {
         bytes.set(e.path, utf8.encode(parts.join("")));
       }
     }
-    // A snapshot never leaves part of the design out: every member the manifest names is here.
-    for (const ref of saved.manifest.members) if (ref.kind !== "import-index" && !bytes.has(ref.path))
-      throw Error("The design's file " + ref.path + " was not read, so no revision can be made of it. Read the project again.");
     return {manifestPath, files: [...bytes].map(([path, b]) => ({path, bytes: b})), payloads};
   }
   return Object.freeze({plan, unsaved, designFiles});

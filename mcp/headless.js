@@ -1584,13 +1584,19 @@ globalThis.WaffleHeadless = (() => {
     }
     return [{ops: ops.length, summary: WaffleProposal.summarize(ops), warnings: editWarnings({ops}), incremental:!!S.checkedButter?.incremental}, JSON.stringify(plan)];
   }
-  // A revision's snapshot is the design as a save would leave it (revisions.js): the saved files with this design's
+  // A revision's snapshot is the design as a save would leave it (revision-store.js): the saved files with this design's
   // edits written as folder-save.js plans them, nothing renumbered or rewritten that a save would not touch. Null where
-  // no folder is bound (revisions.js then writes the design as a first save would).
+  // no folder is bound (revision-store.js then writes the design as a first save would).
   const designFiles = p => {
     const folder = globalThis.WaffleMCPFolder?.saved?.(), Save = globalThis.WaffleMCPFolderSave;
     if (!folder?.version || !Save?.designFiles || !S.base || folder.version !== S.digest || !folder.files) return null;
-    return Save.designFiles(folder, S.base, p === project() ? design() : p);
+    if (p === project()) return Save.designFiles(folder, S.base, design());
+    // A command's own copy: its new pins and pads take the IDs their records are saved under, so that a proposal of a
+    // release carries the definitions as its frozen copy holds them.
+    for (const {library} of [p, ...(p.layoutBlocks || [])]) for (const def of library)
+      for (const terminal of [...(def.symbol?.pins || []), ...(def.footprint?.pads || [])])
+        if (!terminal.nativeId || (terminal.nativeIdOwner ?? def.id) !== def.id) Object.assign(terminal, {nativeId: Waffle.id(), nativeIdOwner: def.id});
+    return Save.designFiles(folder, S.base, p);
   };
   // The frozen revisions' chunks the folder reader read on demand (folder-project.js revision_pack) join the session's
   // project as its saved state, not an edit: the working copy and the saved base share them.

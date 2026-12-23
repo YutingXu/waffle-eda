@@ -212,7 +212,7 @@ class LockedObjects(unittest.TestCase):
 class ReleasedDesign(unittest.TestCase):
     """A released design changes only through a revision operation, whichever tool, command or route an edit takes, and what
     changes nothing is answered as on a draft. The same call on the draft before its release says which of the two it is."""
-    OVERRIDES = [{"check": c, "reason": "test"} for c in ("drc", "erc", "bom", "variants", "outputs")]
+    OVERRIDES = [{"check": c, "reason": "test"} for c in ("drc", "erc", "bom", "variants", "outputs", "dfm")]
     RELEASE = {"tool": "run_command", "args": {"command": "release_revision", "args": {"overrides": OVERRIDES}}}
     CHECK = {"tool": "check", "args": {}}  # its first read finishes the board's imported copper, which is no edit
     MOVE = {"tool": "move_component", "args": {"component": "R1", "dx": 2, "dy": 1}}
@@ -376,7 +376,7 @@ class ReleasedDesign(unittest.TestCase):
             unmade = [{"command": name, "args": args} for name, args, _, works in smoke if not works]  # may fail: the sample lacks what they need
             base = json.loads(Path(self.edit(released, "run_command", {"command": "set_revision_status", "args": self.OPERATIONS["set_revision_status"]}, "proposal")["proposal_file"]).read_text())["format2_base"]
 
-            ways_run, still, ran = Counter(), [self.CHECK], set(self.OPERATIONS)
+            ways_run, still, edits, ran = Counter(), [self.CHECK], [], set(self.OPERATIONS)
             for name, args in cases:
                 args = json.loads(re.sub("<[a-z]+>", lambda m: self.names[m[0]], json.dumps(args)))
                 step, in_steps = {"tool": name, "args": args}, name in steps and args.get("command") not in alone
@@ -391,6 +391,8 @@ class ReleasedDesign(unittest.TestCase):
                         self.assertIsNone(self.call(released, name, args, "proposal")[0])
                         still += [step] if in_steps else []
                         continue
+                    if in_steps and args.get("command") not in butter:  # those remove what others of them work on
+                        edits.append(step)
                     ways = {"proposal": lambda: self.call(released, name, args, "proposal"),
                             "reviewed proposal": lambda: self.apply(released, dict(json.loads(Path(result["proposal_file"]).read_text()), source_sha256=revision(released.path), format2_base=base))}
                     if name != "propose_component_edits":
@@ -422,6 +424,18 @@ class ReleasedDesign(unittest.TestCase):
                     self.assertTrue(self.restore(released))
                     self.edit(draft, "pipeline", {"steps": [self.RELEASE, *part]})
                     self.assertEqual(read_design(draft.path)["documents"], was)
+                    self.assertTrue(self.edit(draft, "run_command", {"command": "compare_revisions", "args": {"before": "D"}}, None)["identical"])
+                self.restore(draft)
+
+            # A design is released with its last edits by a reviewed proposal too, whichever tools made them.
+            deletes = [step for step in edits if step["args"].get("command") == "delete_document"]  # each alone: the others work on that document
+            edits = [step for step in edits if step not in deletes]
+            for part in [edits[n:n + 31] for n in range(0, len(edits), 31)] + [[step] for step in deletes]:
+                with self.subTest(released_with=[step["args"].get("command", step["tool"]) for step in part]):
+                    made = self.edit(draft, "pipeline", {"steps": [*part, self.RELEASE]}, "proposal")
+                    code, text = self.apply(draft, json.loads(Path(made["proposal_file"]).read_text()))
+                    self.assertIsNone(code, text)
+                    self.assertEqual(read_design(draft.path)["revision"]["status"], "released")
                     self.assertTrue(self.edit(draft, "run_command", {"command": "compare_revisions", "args": {"before": "D"}}, None)["identical"])
                 self.restore(draft)
 
