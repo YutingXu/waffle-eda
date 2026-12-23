@@ -551,7 +551,7 @@ test("the negative-plane summary and the board's order, kept from edit to edit, 
     U.reset(); U.touch(project); U.sync(project);
     const env = {defs, project};
     let cursor = E.cursor(doc, env);
-    const keeper = O.planeKeeper(doc, defs), order = O.boardOrder(doc);
+    const keeper = O.planeKeeper(doc, defs), order = WaffleSpatial.boardOrder(doc);
     const fill = layer => ({...PP.make(rect(5 + r() * 20, 5 + r() * 10, 35 + r() * 20, 25 + r() * 10), {net: pick(r, NETS), layer, pourIndex: 3}), id: "plane-fill-" + Math.floor(r() * 1e9)});
     const ops = [
       () => doc.items.push(fill(pick(r, planes))),

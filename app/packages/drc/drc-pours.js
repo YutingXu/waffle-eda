@@ -1,6 +1,6 @@
 "use strict";
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
-if (!globalThis.WaffleDRCOnline && typeof require === "function") require("./drc-online.js");
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // Pour clearance verification: poured copper against the
 // Clearance rules. The pour engine offsets every obstacle by the polygon's own clearance, and DRC's
 // Clearance check does not read poured copper, so a polygon whose `clearance` is below the rule, or a
@@ -321,7 +321,7 @@ globalThis.WaffleDRCPours = (() => {
   //            moved, so with a scoped Clearance rule every run is a full one;
   //   key      the board's other inputs (its floor, outer, project, parameters and library versions);
   //   seq      the journal position of the run (since() gives it back);
-  //   board    the board's objects at that position (drc-online.js boardObjects), of which the objects near changed
+  //   board    the board's objects at that position (WaffleSpatial.boardObjects), of which the objects near changed
   //            copper are asked. Without it the session keeps its own.
   // A run re-checks the copper objects of the changed items, of the items the scope table names
   // (rules.js membership), the objects within the rule's reach of copper that changed
@@ -339,29 +339,27 @@ globalThis.WaffleDRCPours = (() => {
     const cellsOf = (box, cell) => [Math.floor(box[0] / cell), Math.floor(box[1] / cell), Math.floor(box[2] / cell), Math.floor(box[3] / cell)];
     // Copper object records by item (an item's copper objects are consecutive); null when an id repeats (keys
     // would collide). A record holds what places it: its net (null: an unplated hole, checked against every
-    // net), its layers and its box, and the feature while its run is a full one, which measures nearly all of
-    // them. Otherwise, with a feature table, the record holds the item's row and the feature is asked for when it
-    // is measured (featureOf); without one, the feature. A run makes the records it reads, and the session keeps
-    // those of its findings.
+    // net), its layers and its box, and the feature until its run ends. A run makes the records it reads, and the
+    // session keeps those of its findings.
     function records(K, doc, defs, items, features, project) {
       const byItem = new Map();
-      const add = (id, F, row) => {
+      const add = (id, F) => {
         if (byItem.has(id)) return false;
         let obj = null, rank = -1;
         byItem.set(id, F.map((f, seq) => {
           if (f.obj !== obj) { obj = f.obj; rank++; }
-          return {id, ref: id + "#" + rank, seq, row, f: row && items ? null : f, net: f.ck === "hole" && f.plated === false ? null : f.net, span: f.span, box: f.box};
+          return {id, ref: id + "#" + rank, seq, f, net: f.ck === "hole" && f.plated === false ? null : f.net, span: f.span, box: f.box};
         }));
         return true;
       };
       if (features) {
-        for (const item of items || doc.items) { const F = clearedOf(doc, defs, item, features, project); if (F.length && !add(item.id, F, item)) return null; }
+        for (const item of items || doc.items) { const F = clearedOf(doc, defs, item, features, project); if (F.length && !add(item.id, F)) return null; }
         return byItem;
       }
       const F = cleared(K, doc, defs, items);
       for (let from = 0, to = 0; from < F.length; from = to) {
         while (to < F.length && F[to].id === F[from].id) to++;
-        if (!add(F[from].id, F.slice(from, to), null)) return null;
+        if (!add(F[from].id, F.slice(from, to))) return null;
       }
       return byItem;
     }
@@ -456,19 +454,11 @@ globalThis.WaffleDRCPours = (() => {
       // order is the online engine's at this position (o.board, which the session does not keep), else the
       // last run's, brought to this position by the summary (the journal says whether the other objects
       // kept their places), else read from the board.
-      const D = G.WaffleDRCOnline;
       let order = o.board?.order || null;
       if (!order && same && S && st.own) { order = st.own.order; order.follow(S.objects, o.journal.orderedItemChanges?.(doc, st.cursor.seq, id => order.has(id)) ?? null); }
-      else order ??= D.boardOrder(doc);
+      else order ??= G.WaffleSpatial.boardOrder(doc);
       const index = order.ranks(), itemIndex = id => index.get(id) ?? -1;
       const scanOrder = (a, b) => a.cx - b.cx || a.cy - b.cy || (a.rec.id === b.rec.id ? 0 : itemIndex(a.rec.id) - itemIndex(b.rec.id)) || a.rec.seq - b.rec.seq;
-      // An object on several layers is measured against the regions of each: its feature is kept for this run.
-      const through = new Map();
-      const featureOf = rec => {
-        let f = rec.f ?? through.get(rec);
-        if (!f) { f = clearedOf(doc, defs, rec.row, o.features, o.project)[rec.seq]; if (rec.span[0] !== rec.span[1]) through.set(rec, f); }
-        return f;
-      };
       // One region against feature records in the region's scan order (steps(): cells by x then y,
       // then the board order), with the whole region's edge grid (full) or one around them.
       function* region(r, recs, full, found) {
@@ -485,11 +475,10 @@ globalThis.WaffleDRCPours = (() => {
         const pour = pourOf(r), {rings, grid} = full ? {rings: copper, grid: edgeGrid(copper, gcell)} :
           localGrid(copper, gcell, near.map(({box}) => [box[0] - reach, box[1] - reach, box[2] + reach, box[3] + reach]));
         if (full) { yield {region: r, part: true}; grid.prepare(); yield {region: r, part: true}; }
-        // (pair() measures no copper of the region's own net or of another layer: its feature is not asked for)
-        const order = near.filter(rec => rec.net !== r.net && idx >= rec.span[0] && idx <= rec.span[1]).map(rec => { const c = cellsOf(rec.box, cell); return {rec, cx: Math.max(c[0], rx0), cy: Math.max(c[1], ry0)}; }).sort(scanOrder);
+        const order = near.map(rec => { const c = cellsOf(rec.box, cell); return {rec, cx: Math.max(c[0], rx0), cy: Math.max(c[1], ry0)}; }).sort(scanOrder);
         let work = 0;
         for (const e of order) {
-          const v = pair(K, C, ties, planeIds, reach, r, idx, pour, rings, grid, featureOf(e.rec), polygons);
+          const v = pair(K, C, ties, planeIds, reach, r, idx, pour, rings, grid, e.rec.f, polygons);
           if (v === null) continue;
           if (++work % 64 === 0) yield {region: r, part: true};
           if (v) found(e, v);
@@ -528,7 +517,6 @@ globalThis.WaffleDRCPours = (() => {
             const hit = rec => (idx == null || idx >= rec.span[0] && idx <= rec.span[1]) &&
               !(rec.box[0] > q[2] || rec.box[2] < q[0] || rec.box[1] > q[3] || rec.box[3] < q[1]);
             for (const id of [...board.near([q[0] - 2e-6, q[1] - 2e-6, q[2] + 2e-6, q[3] + 2e-6]), ...st.loose]) {
-              if (ids.has(id)) continue;
               // (a track on another layer has no copper here: its records are not made)
               const item = order.get(id), on = item?.kind === "track" ? K.copperIndex(item.layer) : null;
               if (on == null || idx == null || on === idx) for (const rec of recordsOf(id)) if (hit(rec)) again.add(rec.ref);
@@ -542,7 +530,7 @@ globalThis.WaffleDRCPours = (() => {
           const a = before.get(key) || [], b = after.get(key) || [];
           if (a.length !== b.length || a.some((r, k) => r !== b[k])) replaced.add(key);
         }
-        for (const e of st.entries.values()) if (replaced.has(e.polygon) && !ids.has(e.rec.id)) again.add(e.rec.ref);
+        for (const e of st.entries.values()) if (replaced.has(e.polygon)) again.add(e.rec.ref);
         // (Changed copper is a polygon's whose regions changed; were it ever another's, its objects are
         // checked against every region.)
         if (!replaced.size && again.size) { for (const ref of again) refs.add(ref); again.clear(); }
@@ -562,7 +550,7 @@ globalThis.WaffleDRCPours = (() => {
         for (const id of ids) {
           const list = made.get(id);
           own?.set(id, list.length ? around(list) : undefined);
-          if (list.length && !holds(board.box(id), list)) loose.add(id); else loose.delete(id);
+          if (list.length && !holds(board.box(id), list)) loose.add(id);
         }
         const position = keepPours && st.read.position ? st.read.position : new Map(regions.map((r, k) => [r, k])), entries = [];
         positions = position;
@@ -573,18 +561,17 @@ globalThis.WaffleDRCPours = (() => {
       } else if (byItem0) {
         // ---- full: steps()'s scan, keyed by item, recorded for the next run
         mode = "full";
-        const recs = [...byItem0.values()].flat(), entries = new Map(), spatial = G.WaffleSpatial?.create(recs, rec => rec.box, cell);
+        const recs = [...byItem0.values()].flat(), entries = new Map(), spatial = G.WaffleSpatial.create(recs, rec => rec.box, cell);
         objects = recs.length;
         yield {part: true};
         for (const r of regions) {
           const b = r.bounds;
-          if (yield* region(r, spatial?.query([b[0] - reach, b[1] - reach, b[2] + reach, b[3] + reach]) ?? recs, true, note(entries, r))) checked++;
+          if (yield* region(r, spatial.query([b[0] - reach, b[1] - reach, b[2] + reach, b[3] + reach]), true, note(entries, r))) checked++;
           yield {region: r};
         }
-        for (const list of byItem0.values()) for (const rec of list) if (rec.row) rec.f = null;
         const loose = new Set(), boxes = new Map();
         if (st) for (const [id, list] of byItem0) { if (!o.board) boxes.set(id, around(list)); else if (!holds(o.board.box(id), list)) loose.add(id); }
-        if (st && !o.board) own = D.boardObjects(order, boxes);
+        if (st && !o.board) own = G.WaffleSpatial.boardObjects(order, boxes);
         next = {loose, entries};
       } else {
         // Item ids repeat: the plain check, no session.
@@ -592,7 +579,7 @@ globalThis.WaffleDRCPours = (() => {
         const r = yield* steps(doc, defs, rules, {project: o.project, limit: cap, compiled: C});
         return {...r, mode: "full"};
       }
-      for (const e of next.entries.values()) { if (out.length >= cap) break; out.push(e.v); }
+      for (const e of next.entries.values()) { e.rec.f = null; if (out.length < cap) out.push(e.v); }
       // The first completed run of a session keeps its journal position and nothing else: a board that
       // is opened and only looked at holds no earlier copper. The next run is then a full one that keeps its
       // findings, so every later edit is re-checked incrementally.

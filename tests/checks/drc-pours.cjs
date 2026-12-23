@@ -7,7 +7,7 @@
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "net-ties", "parts", "spatial", "board-shape", "stackup", "pcb-pours", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals",
-  "design-query-record", "rules", "project-rules", "viastack", "polygon-pour", "zip", "vectorize", "pcb-text-rich", "pcb-text", "designator-place", "fab-outputs", "diagnostics", "drc-pours", "drc"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "design-query-record", "rules", "project-rules", "viastack", "polygon-pour", "zip", "vectorize", "pcb-text-rich", "pcb-text", "designator-place", "fab-outputs", "diagnostics", "drc-pours", "drc-online", "drc"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, P = WaffleDRCPours, PP = WafflePolygonPour, R = WaffleRules;
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
@@ -38,6 +38,43 @@ test("a polygon poured with its own clearance below the rule is reported, settin
   assert.ok(near.length >= 1 && near.every(v => v.otherId === "sig" && v.id === "pour"), "its fill comes too close to the SIG track");
   assert.ok(Math.abs(near[0].actual - .1) < .02, "about 0.1 mm: " + near[0].actual);
   assert.equal(near[0].type, "pourClearance");
+});
+
+test("a refill's new copper is compared with every object near it, wherever its box is known from", () => {
+  // The pour comes closer to a via that has no finding yet: one never edited, or moved by an edit before the refill.
+  // The session asks the board's objects it is given (some without a box) or its own, or one source after the other.
+  const D = WaffleDRCOnline, defs = new Map(), far = [29.2, 1], here = [15, 14];
+  for (const moved of [false, true]) for (const [sources, boxed] of [["given", true], ["given", false], ["given", "until the move"], ["own"], ["given own", true], ["own given", true]]) {
+    const what = sources + (boxed === true ? "" : ", box: " + boxed) + (moved ? ", after a move" : ""), via = {id: "v", kind: "via", net: "SIG", layer: "Multi", x: here[0], y: here[1], diameter: .6, drill: .3};
+    const doc = board(.2), at = (own, x) => { doc.items = doc.items.map(i => i.id === "pour" ? {...i, clearance: own} : i.id === "v" ? {...i, x: x[0], y: x[1]} : i); return pour(doc, .2).pcbDrawing.pours; };
+    doc.items.push(via);
+    const tight = at(.1, here), wide = at(.2, here), polygon = doc.items.find(i => i.id === "pour"), session = P.session(), book = R.migrate(rules(.2));
+    const place = x => { doc.items = doc.items.map(i => i.id === "v" ? {...i, x: x[0], y: x[1]} : i); };
+    if (moved) place(far);
+    let seq = 0;
+    const check = (source, ids) => {
+      const boxes = new Map(doc.items.map(i => [i.id, i.id !== "v" ? D.extent(i, doc, defs) : (boxed === "until the move" ? !moved || seq < 2 : boxed) && [i.x - .3, i.y - .3, i.x + .3, i.y + .3] || null]));
+      const it = session.steps(doc, defs, book, {key: "board", seq, changes: {ids: new Set(ids), items: new Map(doc.items.filter(i => ids.includes(i.id)).map(i => [i.id, i]))},
+        ...(source === "given" && {board: WaffleSpatial.boardObjects(WaffleSpatial.boardOrder(doc), boxes)})});
+      let step = it.next(); while (!step.done) step = it.next();
+      seq++;
+      assert.deepEqual(step.value.violations, P.verify(doc, defs, book).violations, what);
+      return step.value;
+    };
+    const [first, last = first] = sources.split(" ");
+    doc.pcbDrawing = {...doc.pcbDrawing, pours: wide};
+    check(first, []); check(first, []);
+    if (moved) { place(here); assert.equal(check(first, ["v"]).mode, "incremental", what); }
+    doc.pcbDrawing = {...doc.pcbDrawing, pours: tight};
+    assert.equal(doc.items.find(i => i.id === "pour"), polygon);
+    const r = check(last, []);
+    assert.equal(r.mode, first === last ? "incremental" : "full", what);
+    assert.ok(r.violations.some(v => v.otherId === "v"), what + ": the via's finding");
+    // An object that leaves has no box among the session's own.
+    doc.items = doc.items.filter(i => i.id !== "v");
+    assert.equal(check(last, ["v"]).mode, "incremental", what);
+    assert.equal(session.size().items, last === "own" ? 1 : 0, what);
+  }
 });
 
 test("only rule scopes read by pour clearance invalidate its incremental index", () => {

@@ -7,7 +7,7 @@
 // Run: scripts/test-jsc.sh drc-extras   (or node tests/checks/drc-extras.cjs)
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
-for (const m of ["model", "parts", "nav-common", "spatial", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals", "rules", "drc-fixes", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "parts", "nav-common", "spatial", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals", "rules", "drc-fixes", "undo-store", "drc-online"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../pcb/dense-board.js");
 const F = WaffleDRCFixes, U = WaffleUndoStore, now = () => performance.now();
 let seed = 11;
@@ -116,7 +116,9 @@ function run(doc, defs, project, rounds, label) {
   // (After the first pass each polygon's copper is a corner of its outline. Some vias have no box, by where they are.)
   let shrunk = false;
   const poured = i => i.kind === "polygon" && shrunk ? [...i.points[0], i.points[0][0] + .1, i.points[0][1] + .1] : i.kind === "via" && Math.floor(i.x) % 2 ? null : D.extent(i, d, defs);
-  const update = E => E.update(d, defs, E === own ? journal : {...journal, board: D.boardObjects(D.boardOrder(d), new Map(d.items.map(i => [i.id, poured(i)])))});
+  // (The order in which the board's objects are answered is no matter.)
+  const objects = () => { const b = WaffleSpatial.boardObjects(WaffleSpatial.boardOrder(d), new Map(d.items.map(i => [i.id, poured(i)]))); return {...b, near: q => b.near(q).reverse()}; };
+  const update = E => E.update(d, defs, E === own ? journal : {...journal, board: objects()});
   update(own); update(given); shrunk = true;
   const members = given.state().members;
   for (let k = 0; k < 60; k++) {
@@ -141,18 +143,45 @@ function run(doc, defs, project, rounds, label) {
 {
   // The order in which the findings around an edit join the list: long tracks first (the coarser grid), then by the
   // cell the edited via's box meets each track in, then as they stand on the board, one edited before last.
-  const d = Waffle.sheet("pcb", "Order"), defs = new Map(), track = (id, x, y, dx, dy) => ({id, kind: "track", layer: "Top", width: .2, net: "A", points: [[x, y], [x + dx, y + dy]]});
-  d.outline = [[0, 0], [300, 0], [300, 100], [0, 100]];
-  const via = {id: "via", kind: "via", x: 20, y: 20, diameter: 6, drill: 3, layer: "Multi", net: "A"};
-  d.items.push(via, track("right", 22.8, 17.2, 3, -3), track("edited", 17.2, 17.2, -3, -3), track("low", 17.2, 22.8, -3, 3), track("first", 17.3, 17.1, -3, -4), track("second", 17.1, 17.3, -4, -3), track("long", 22.8, 22.8, 200, 40));
-  for (let k = 0; k < 70; k++) d.items.push({id: "f" + k, kind: "via", x: 5 + k * 4, y: 90, diameter: .6, drill: .3, layer: "Multi", net: "A"});
-  const project = {format: "atrium", name: "Order", library: [], documents: [d]}, E = F.extras(), journal = {store: U, project};
-  U.reset(); U.touch(project); U.sync(project); E.update(d, defs, null); E.update(d, defs, journal);
-  const edit = i => { U.record(project, {doc: d, items: [i]}); return E.update(d, defs, journal).map(v => v.id); };
-  const moved = d.items.find(i => i.id === "edited"); moved.points[1][0] -= .5; edit(moved);
-  via.x += .01;
-  assert.deepEqual(edit(via), ["long", "first", "second", "edited", "low", "right"]);
+  // West of the origin the coarser cells have the larger numbers.
+  for (const W of [0, -320]) {
+    const d = Waffle.sheet("pcb", "Order"), defs = new Map(), track = (id, x, y, dx, dy) => ({id, kind: "track", layer: "Top", width: .2, net: "A", points: [[W + x, y], [W + x + dx, y + dy]]});
+    d.outline = [[W, 0], [W + 300, 0], [W + 300, 100], [W, 100]];
+    const via = {id: "via", kind: "via", x: W + 20, y: 20, diameter: 6, drill: 3, layer: "Multi", net: "A"};
+    d.items.push(via, track("right", 22.8, 17.2, 3, -3), track("edited", 17.2, 17.2, -3, -3), track("low", 17.2, 22.8, -3, 3), track("first", 17.3, 17.1, -3, -4), track("second", 17.1, 17.3, -4, -3), track("long", 22.8, 22.8, 200, 40));
+    for (let k = 0; k < 70; k++) d.items.push({id: "f" + k, kind: "via", x: W + 5 + k * 4, y: 90, diameter: .6, drill: .3, layer: "Multi", net: "A"});
+    const project = {format: "atrium", name: "Order", library: [], documents: [d]}, E = F.extras(), journal = {store: U, project};
+    U.reset(); U.touch(project); U.sync(project); E.update(d, defs, null); E.update(d, defs, journal);
+    const edit = i => { U.record(project, {doc: d, items: [i]}); return E.update(d, defs, journal).map(v => v.id); };
+    const moved = d.items.find(i => i.id === "edited"); moved.points[1][0] -= .5; edit(moved);
+    via.x += .01;
+    assert.deepEqual(edit(via), ["long", "first", "second", "edited", "low", "right"]);
+  }
   console.log("ok - the findings around an edit join the list in the order of the places they are found in");
+}
+{
+  // An object the board's objects had no box for has one after an edit: it is found where it is. And on a
+  // board opened with two objects under one id the first counts: every update checks the board again.
+  const D = WaffleDRCOnline, d = Waffle.sheet("pcb", "Boxes"), defs = new Map(), via = {id: "v", kind: "via", x: 10, y: 10, diameter: .6, drill: .3, layer: "Multi", net: "A"};
+  const track = (id, x) => ({id, kind: "track", layer: "Top", width: .2, net: "A", points: [[x, 10], [x, 20]]});
+  d.outline = [[0, 0], [300, 0], [300, 100], [0, 100]];
+  d.items.push(via, track("t", 40));
+  for (let k = 0; k < 70; k++) d.items.push({id: "f" + k, kind: "via", x: 5 + k * 4, y: 90, diameter: .6, drill: .3, layer: "Multi", net: "A"});
+  const project = {format: "atrium", name: "Boxes", library: [], documents: [d]};
+  let known = false, E = F.extras();
+  const update = () => E.update(d, defs, {store: U, project, board: WaffleSpatial.boardObjects(WaffleSpatial.boardOrder(d), new Map(d.items.map(i => [i.id, i === via && !known ? null : D.extent(i, d, defs)])))});
+  const edit = (i, change) => { change(i); U.record(project, {doc: d, items: [i]}); const got = sig(update()); assert.deepEqual(got, sig(F.checks(d, defs))); return got.length; };
+  U.reset(); U.touch(project); U.sync(project);
+  assert.equal(update().length, 1);
+  known = true;
+  assert.equal(edit(via, i => { i.x = 40; }), 1);
+  assert.equal(edit(d.items[1], i => { i.width = .25; }), 1);
+  assert.equal(edit(via, i => { i.y = 50; }), 1);
+  d.items.push({...track("t", 60), net: "B"}, track("u", 80));
+  U.reset(); U.touch(project); U.sync(project); E = F.extras(); update();
+  for (let k = 0; k < 3; k++) edit(d.items.at(-1), i => { i.points = [[80 + k, 10], [80 + k, 20]]; });
+  for (let k = 0; k < 3; k++) edit(d.items[1], i => { i.points = [[40 + k, 10], [40 + k, 20]]; });
+  console.log("ok - an object is found by the box it has now, and a board with an id twice is checked whole");
 }
 {
   const {d, defs} = makeWaffleBenchmarkBoard(160);

@@ -172,9 +172,8 @@ console.log("ok - the certificate store and the pour clearance session share one
   assert.equal(asks.arithmetic + asks.narrow, store.pairs(), "each pair is asked once");
   assert.ok(asked >= 2 * store.pairs() && made.size < 1.2 * N, "entries made by a rule edit with the certificates of " + N + " items: " + made.size);
   // The pour session's first run keeps nothing and reads its own features; the run that builds the index asks for each
-  // item's once and holds them while it runs. A run after a Repour All, which moves every pour's edge, asks for
-  // each object near it once to place it, and again for the copper of other nets on the pour's layer, once for each
-  // region but for an object on several layers, which the run keeps.
+  // item's once and holds them while it runs. A run after a Repour All, which moves every pour's edge, asks once for
+  // each object near it and holds those while it runs.
   for (const [k, item] of big.items.entries()) if (k % 2) item.layer = "Bottom";
   big.outline = rect(-1, -1, W + 1, N / W * .6 + 1);
   for (let k = 0; k < 100; k++) big.items.push({id: "v" + k, kind: "via", layer: "Multi", net: "V", x: k + .92, y: 5.3, diameter: .3, drill: .2});
@@ -199,13 +198,10 @@ console.log("ok - the certificate store and the pour clearance session share one
   assert.equal(run(1).mode, "full"); assert.equal(asked, 0);
   assert.equal(run(2).mode, "full"); assert.equal(asked, big.items.length, "features asked for by the run that builds the index");
   big.pcbDrawing.pours = tight;
-  const after = run(3), reach = Math.max(...rules.list.filter(r => r.type === "clearance").map(R.kit.clearanceMax));
+  const after = run(3);
   assert.equal(after.mode, "incremental");
-  const near = (i, r) => i.kind === "track" && i.layer === r.layer && i.net !== "N0" && i.points[1][0] + .1 >= r.bounds[0] - reach && i.points[0][0] - .1 <= r.bounds[2] + reach &&
-    i.points[0][1] + .1 >= r.bounds[1] - reach && i.points[0][1] - .1 <= r.bounds[3] + reach;
-  const measured = 100 + tight.reduce((n, r) => n + big.items.filter(i => near(i, r)).length, 0);
   assert.ok(after.objects > 6000 && tight.length > 2);
-  assert.equal(asked, after.objects + measured, "features asked for after a Repour All");
+  assert.equal(asked, after.objects, "features asked for after a Repour All");
   assert.ok(scans <= made.size, "an entry's copper is put in order once: " + scans + " of " + made.size);
 }
 // Two items of one id (an import's): the session's keys would collide, and its run is the plain check.

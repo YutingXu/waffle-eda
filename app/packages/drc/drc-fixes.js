@@ -2,7 +2,7 @@
 if (!globalThis.WaffleLandContours && typeof require === "function") require("../../kernel/geometry/land-contours.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 if (!globalThis.WaffleEditSummary && typeof require === "function") require("../../kernel/transactions/edit-summary.js");
-if (!globalThis.WaffleDRCOnline && typeof require === "function") require("./drc-online.js");
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // Suggested DRC fixes (KiCad 10 style) and two extra checks.
 //
 // For common violations the Violation inspector (drc-inspector.js; click a marker) lists the
@@ -261,13 +261,13 @@ globalThis.WaffleDRCFixes = (() => {
       (item.kind === "polygon" || item.kind === "graphic" && item.fill) && nets[0] ? nets : NONE;
     // What an end can touch of an object lies in its copper box.
     const reachBox = b => b && [b[0] - 1e-5, b[1] - 1e-5, b[2] + 1e-5, b[3] + 1e-5];
-    const boxOf = (item, doc, defs) => reachBox(globalThis.WaffleEditSummary.box("copper", item, doc, defs, st.copper));
+    const copperBox = (item, doc, defs) => reachBox(globalThis.WaffleEditSummary.box("copper", item, doc, defs, st.copper));
     const overlaps = (a, b) => !!a && !!b && a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
     // Whether the board's box of an object (its extent) holds its copper. A polygon's extent is its poured copper,
     // which can lie within the outline an end is compared with, and moves with a refill.
     const holds = (b, box) => !!b && b[0] - 1e-5 <= box[0] && b[1] - 1e-5 <= box[1] && b[2] + 1e-5 >= box[2] && b[3] + 1e-5 >= box[3];
     // The copper objects of the board by net (st.members). Where they are is asked of the board's objects
-    // (drc-online.js boardObjects), which has a box for each: the online engine's, or the extras' own (st.own). An
+    // (WaffleSpatial.boardObjects), which has a box for each: the online engine's, or the extras' own (st.own). An
     // object whose box there does not hold its copper is kept with its box (st.loose) and asked of every query.
     function index(id, item, nets, box, board) {
       for (const n of nets) { let m = st.members.get(n); if (!m) st.members.set(n, m = new Set()); m.add(id); }
@@ -289,13 +289,13 @@ globalThis.WaffleDRCFixes = (() => {
       const visit = id => {
         if (!members.has(id)) return;
         let box = board.reach.get(id);
-        if (box === undefined) board.reach.set(id, box = st.loose.get(id) ?? boxOf(board.order.get(id), board.doc, board.defs));
+        if (box === undefined) board.reach.set(id, box = st.loose.get(id) ?? copperBox(board.order.get(id), board.doc, board.defs));
         if (!overlaps(box, b)) return;
         const level = LEVELS.findIndex(s => (Math.floor(box[2] / s) - Math.floor(box[0] / s) + 1) * (Math.floor(box[3] / s) - Math.floor(box[1] / s) + 1) <= 64), s = LEVELS[level];
         found.push({id, level: s ? level : LEVELS.length, x: s ? Math.floor(Math.max(b[0], box[0]) / s) : 0, y: s ? Math.floor(Math.max(b[1], box[1]) / s) : 0, late: st.late.get(id) ?? 0});
       };
       for (const id of st.loose.keys()) visit(id);
-      for (const id of board.near([b[0] - 2e-5, b[1] - 2e-5, b[2] + 2e-5, b[3] + 2e-5])) if (!st.loose.has(id)) visit(id);
+      for (const id of board.near(b)) if (!st.loose.has(id)) visit(id);
       const rank = board.order.ranks();
       found.sort((p, q) => q.level - p.level || p.x - q.x || p.y - q.y || p.late - q.late || rank.get(p.id) - rank.get(q.id));
       for (const f of found) fn(f.id, board.order.get(f.id));
@@ -330,7 +330,7 @@ globalThis.WaffleDRCFixes = (() => {
       for (const i of doc.items) {
         if (seen.has(i.id)) { st.twice = true; continue; }
         seen.set(i.id, i);
-        const nets = copperNets(i, S.netsOf(i)), box = nets.length ? boxOf(i, doc, defs) : null;
+        const nets = copperNets(i, S.netsOf(i)), box = nets.length ? copperBox(i, doc, defs) : null;
         if (!given) boxes.set(i.id, box);
         if (nets.length) index(i.id, i, nets, box, board);
         if (i.kind === "part") {
@@ -339,7 +339,7 @@ globalThis.WaffleDRCFixes = (() => {
         }
       }
       // The list starts as a full pass gives it: track ends, then courtyards, then lifecycle.
-      if (!given) st.own = globalThis.WaffleDRCOnline.boardObjects(globalThis.WaffleDRCOnline.boardOrder(doc), boxes);
+      if (!given) st.own = globalThis.WaffleSpatial.boardObjects(globalThis.WaffleSpatial.boardOrder(doc), boxes);
       put(antennae(danglingEnds(doc, defs), id => seen.get(id), labeller()));
       for (const v of st.byPart.values()) add(v);
       for (const v of st.byObsolete.values()) add(v);
@@ -402,7 +402,7 @@ globalThis.WaffleDRCFixes = (() => {
           const wasBox = wasNets.length ? reachBox(o.was.box()) : null, nowBox = nowNets.length ? reachBox(o.now.box()) : null;
           if (wasNets.length) unindex(id, wasNets);
           st.own?.set(id, live ? nowBox : undefined);
-          if (live) st.late.set(id, ++st.turn); else st.late.delete(id);
+          st.late.set(id, ++st.turn);
           if (nowNets.length) index(id, live, nowNets, nowBox, board);
           if (was?.kind === "track" || live?.kind === "track") clearTrack(id);
           if (was?.kind === "part" || live?.kind === "part") parts.add(id);

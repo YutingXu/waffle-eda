@@ -120,8 +120,8 @@ function run(label, project, {seed, steps}) {
   refill(ed, doc);
   // An even seed's pour session asks the engine for the objects near changed copper, as the board worker's does; an
   // odd seed's keeps its own. Seed 6's engine has no box for some objects (their copper is found all the same).
-  const D = WaffleDRCOnline, less = b => D.boardObjects(b.order, new Map([...b.order.ranks().keys()].map((id, k) => [id, k % 5 ? b.box(id) : null])));
-  const boardOf = (d, seq) => { const b = seed % 2 ? null : E.board(d, seq); assert.equal(!b, seed % 2 === 1); return b && seed === 6 ? less(b) : b; };
+  const less = b => WaffleSpatial.boardObjects(b.order, new Map([...b.order.ranks().keys()].map((id, k) => [id, k % 5 ? b.box(id) : null])));
+  const boardOf = (d, seq) => { const b = seed % 2 ? null : E.board(d, seq); assert.equal(!b, seed % 2 === 1); assert.equal(E.board(d, seq + 1), null, "no objects for a position the engine is not at"); return b && seed === 6 ? less(b) : b; };
   const versionKey = v => v ? [v.floor, v.outer, v.project, v.parameters, v.library].join("/") : null;
   let found = {drc: 0, pours: 0, shorts: 0};
   const check = (step, kind) => {

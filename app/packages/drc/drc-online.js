@@ -4,6 +4,7 @@
 // summary (edit-summary.js) of the journal the engine follows: the undo store, a worker's mirror, or,
 // for a caller that has neither, a journal the engine keeps of its own (snapshots()).
 if (!globalThis.WaffleEditSummary && typeof require === "function") require("../../kernel/transactions/edit-summary.js");
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 globalThis.WaffleDRCOnline = (() => {
   const C = globalThis.WaffleNavCommon;
   const R = () => globalThis.WaffleRules;
@@ -111,7 +112,7 @@ globalThis.WaffleDRCOnline = (() => {
       boxes = new Map(boxes || undefined);
       for (const i of doc.items) if (!boxes.has(i.id)) boxes.set(i.id, oldBoxes?.get?.(i.id) ?? itemExtent(i, doc, defs));
     }
-    const out = {doc, source: opts.boxes || null, boxes, index: spatialFor(boxes, unchanged), order: opts.order || cache?.order || boardOrder(doc)};
+    const out = {doc, source: opts.boxes || null, boxes, index: spatialFor(boxes, unchanged), order: opts.order || cache?.order || globalThis.WaffleSpatial.boardOrder(doc)};
     opts.boxIndexSink?.(out);
     return out;
   }
@@ -346,48 +347,9 @@ globalThis.WaffleDRCOnline = (() => {
     }
     return index;
   }
-  // A board's objects for a check that asks for those near a box and keeps no boxes of its own: the objects by id
-  // and in board order (boardOrder), and by box. boxes: id -> box, or null for one that is near nothing. It is the
-  // engine's (board()) or a caller's own, which gives set() the box an edit left an object with (undefined: it left).
-  function boardObjects(order, boxes) {
-    const index = () => spatialFor(boxes, unchanged);
-    return {order, box: id => boxes.get(id), size: () => boxes.size,
-      near: q => index()?.query(q) ?? [...boxes.keys()].filter(id => boxes.get(id) && C.overlaps(boxes.get(id), q)),
-      set(id, box) { index(); if (box === undefined) boxes.delete(id); else boxes.set(id, box); spatialFor(boxes, [id]); }};
-  }
   function pick(doc, boxes, regions, dirty, order) {
     const ids = queryBoxes(doc, boxes, regions, dirty);
     return order ? order.pick(ids) : doc.items.filter(i => ids.has(i.id));
-  }
-  // The board's objects by id, and their order on the board, kept from pass to pass: a sub-board lists
-  // its objects in document order (rule tie breaks follow it). An object keeps its rank while the list
-  // keeps its order; one added at the end takes the next. When the journal cannot say that the order
-  // held (an object put in the middle or taken out and put back), or two objects share an id, the
-  // ranks are read from the board again.
-  function boardOrder(doc) {
-    let items, rank, next, exact;
-    const build = () => {
-      items = new Map(); rank = new Map(); next = 0;
-      for (const item of doc.items) { items.set(item.id, item); rank.set(item.id, next++); }
-      exact = items.size === doc.items.length;
-    };
-    build();
-    return {
-      has: id => rank.has(id), get: id => items.get(id), ranks: () => rank,
-      // objects: the summary's (id -> {now, live}); kept: the journal's orderedItemChanges, or null.
-      follow(objects, kept) {
-        if (!exact || !kept) return build();
-        for (const [id, o] of objects) if (o.now) items.set(id, o.live); else { items.delete(id); rank.delete(id); }
-        for (const row of kept.append) if (!rank.has(row.id)) rank.set(row.id, next++);
-        if (items.size !== doc.items.length || rank.size !== items.size) build();
-      },
-      pick(ids) {
-        if (!exact) return doc.items.filter(i => ids.has(i.id));
-        const out = [];
-        for (const id of ids) { const item = items.get(id); if (item) out.push(item); }
-        return out.sort((a, b) => rank.get(a.id) - rank.get(b.id));
-      }
-    };
   }
   // A pour polygon resolves no geometry rows of its own (its copper belongs to the board), so it is
   // found by the extent of its poured regions: a keep-out moved over the copper picks the polygon.
@@ -659,7 +621,7 @@ globalThis.WaffleDRCOnline = (() => {
     const initState = (doc, defs, rules, rulesSig, deps, extra) => {
       const plane = planeKeeper(doc, defs);
       features?.layers(extra.stackKeys);
-      return state = {rulesSig, rulesObj: rules, lib: defs, ...deps, ...extra, certs: null, plane, planeSig: plane.text(), order: boardOrder(doc)};
+      return state = {rulesSig, rulesObj: rules, lib: defs, ...deps, ...extra, certs: null, plane, planeSig: plane.text(), order: globalThis.WaffleSpatial.boardOrder(doc)};
     };
     // journal: the one this pass reads the board's edits from, for checks that cache on its versions
     // (Current Capacity's PDN currents).
@@ -1157,8 +1119,8 @@ globalThis.WaffleDRCOnline = (() => {
       violations:() => state?.violations || [], netWide:() => state?.netWide || [], preview, checkNets,
       types, at:() => state?.at, pending:() => (state?.pending || []).reduce((n, p) => n + p.length, 0),
       wantsStore, buildStore, store:() => state?.certs || null,
-      // The board's objects at journal position seq (boardObjects), for the pour checker's and the extras' run at it.
-      board:(doc, seq) => state?.doc === doc && state.boxes && seq != null && state.at === seq ? boardObjects(state.order, state.boxes) : null,
+      // The board's objects at journal position seq (WaffleSpatial.boardObjects), for the pour checker's and the extras' run at it.
+      board:(doc, seq) => state?.doc === doc && state.boxes && seq != null && state.at === seq ? globalThis.WaffleSpatial.boardObjects(state.order, state.boxes, spatialFor(state.boxes, unchanged)) : null,
       // What the engine keeps of the board, for a test to compare with a fresh engine's: each object's extent.
       extents:() => state?.boxes || null};
   }
@@ -1336,6 +1298,6 @@ globalThis.WaffleDRCOnline = (() => {
     return session.steps(doc,defs,rules,{project,seq:version?.seq,journal,features,board,
       key:version ? version.floor + "/" + version.library + "/" + outerPrint(doc,project) : null});
   }
-  return {create:online,preview:evaluatePreview,previewTentative,PREVIEW_MAX_ITEMS,extent:itemExtent,signature,snapshots,reachOf,pick,pourSteps,get NET_WIDE() { return netWideSet(); },spliceNetWide,dragItems,dragOverlay,toIdSet,isPourFinding,planeState,planeKeeper,boardOrder,boardObjects};
+  return {create:online,preview:evaluatePreview,previewTentative,PREVIEW_MAX_ITEMS,extent:itemExtent,signature,snapshots,reachOf,pick,pourSteps,get NET_WIDE() { return netWideSet(); },spliceNetWide,dragItems,dragOverlay,toIdSet,isPourFinding,planeState,planeKeeper};
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleDRCOnline;
