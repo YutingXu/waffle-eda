@@ -5,7 +5,8 @@
 //
 // The board is 36 x 24 mm in six cells of 12 mm. A scene fills one cell with one state and what tests it; its place,
 // sizes, nets and gaps are random. Scenes share the net GND and the board, so every pair of scenes meets on some board
-// (deal() picks the pairs not met yet, five scenes to a board, or two so that few hide much). say(state) names a state the scene reached.
+// (deal() picks the pairs not met yet, five or six scenes to a board, or two so that few hide much). say(state) names a state the scene reached.
+// No scene makes an arc, a net tie, a Mid-Layer pad or a part turned to the bottom by the editor.
 const H = require("./host.cjs");
 const G = globalThis, A = G.Waffle, PP = G.WafflePolygonPour;
 const CELL = 12, SIZE = [36, 24], RULE = {clearance: .2, edge: .3};
@@ -32,17 +33,20 @@ const LIBRARY = [
     shapes: [{kind: "path", layer: "Top", width: .4, points: [[0, 0], [2.5, 0]]}]}}];
 
 // ---------------------------------------------------------------- scenes
-// c: {r, turn(choices) (the one used least so far), x, y (cell corner), inner, id(name), net(name), add(item), pour(points, fields),
-//     region(points, fields), shape(points, fields) (a pour, not added), later(step), stale(id) (a pour the steps leave needing a fill), say(state)}
+// c: {r, turn(choices, name) (the one used least so far; choices of one name share the count), x, y (cell corner), layers (the signal layers), id(name), net(name), add(item),
+//     pour(points, fields), region(points, fields, holes), shape(points, fields) (a pour, not added), later(step), say(state)}
+// A step's `stale` is the pour it leaves needing a fill.
 const track = (c, net, points, layer = "Top", width = .3) => c.add({kind: "track", net, layer, width, points: points.map(([x, y]) => [c.x + x, c.y + y])});
 const pad = (c, net, x, y, more = {}) => c.add({kind: "pad", net, x: c.x + x, y: c.y + y, w: 1.2, h: 1.2, angle: 0, drill: 0, shape: "rect", number: "1", layer: "Top", ...more});
 // Something of `net` that a pour or a track has to keep away from.
 const OBSTACLES = {
-  track: (c, net, x, y) => track(c, net, [[x - 1, y], [x + 1.5, y + 1]]),
-  pad: (c, net, x, y) => pad(c, net, x, y, {angle: c.r.pick([0, 30, 45])}),
+  track: (c, net, x, y, layer) => track(c, net, [[x - 1, y], [x + 1, y + 1]], layer),
+  pad: (c, net, x, y, layer) => pad(c, net, x, y, {angle: c.r.pick([0, 30, 45]), layer}),
   via: (c, net, x, y) => c.add({kind: "via", net, layer: "Multi", x: c.x + x, y: c.y + y, diameter: .8, drill: .4}),
   "through pad": (c, net, x, y) => pad(c, net, x, y, {layer: "Multi", drill: .8, w: 1.6, h: 1.6, shape: "round"}),
   slot: (c, net, x, y) => pad(c, net, x, y, {layer: "Multi", drill: .6, slotLength: 1.4, slotAngle: 0, w: 2.2, h: 1.4}),
+  drawing: (c, net, x, y, layer) => c.add({kind: "graphic", net: c.turn([net, ""]), layer, closed: true, fill: true, width: 0, points: rect(c.x + x - .7, c.y + y - .7, c.x + x + .7, c.y + y + .7)}),
+  text: (c, net, x, y, layer) => c.add({kind: "label", layer, x: c.x + x - .8, y: c.y + y + .6, angle: 0, text: "T1", size: 1.2, width: .2}),
   "unplated hole": (c, net, x, y) => pad(c, "", x, y, {layer: "Multi", drill: 1.2, w: 1.2, h: 1.2, shape: "round", plated: false, number: ""}),
   part: (c, net, x, y) => c.add({kind: "part", def: c.turn(["two", "tht"]), ref: "R" + c.next(), value: "", x: c.x + x, y: c.y + y, angle: c.r.pick([0, 45, 90]), layer: "Top", pinNets: {1: net, 2: net}}),
   "footprint copper": (c, net, x, y) => c.add({kind: "part", def: "arm", ref: "E" + c.next(), value: "", x: c.x + x, y: c.y + y, angle: 0, layer: "Top", pinNets: {1: net}}),
@@ -50,46 +54,59 @@ const OBSTACLES = {
 // Two parts of one pad each on a net, a source and a load for the drop analysis.
 const joined = (c, net, layer = "Top") => { for (const x of [3, 9]) c.add({kind: "part", def: "one", ref: "P" + c.next(), value: "", x: c.x + x, y: c.y + 6, angle: 0, layer, pinNets: {1: net}}); };
 const SCENES = {
-  // Two tracks at a gap below the rule, above it, or crossing.
+  // Two tracks at a gap below the rule, above it, or crossing, or joined by a track of no net.
   "tracks"(c) {
-    const g = c.turn([.1, .3, "cross"]); c.say("track gap " + g);
+    const g = c.turn([.1, .3, "cross", "bridge"]); c.say("track gap " + g);
+    if (g === "bridge") { track(c, "", [[5, 2], [5, 8]]); track(c, c.net("B"), [[2, 6], [9, 6]]); }
     track(c, c.net("A"), [[2, 4], [9, 4]]);
-    if (g === "cross") track(c, c.net("B"), [[5, 2], [5, 8]]); else track(c, c.net("B"), [[2, 4.3 + g], [9, 4.3 + g]]);
+    if (g === "cross") track(c, c.net("B"), [[5, 2], [5, 8]]); else if (g !== "bridge") track(c, c.net("B"), [[2, 4.3 + g], [9, 4.3 + g]]);
     pad(c, c.net("A"), 9, 4); pad(c, c.net("A"), 9, 9);
   },
-  // A pour whose own clearance is below or above the rule, around something of another net.
+  // A pour whose own clearance is below or above the rule, around four things of another net.
   "pour beside"(c) {
-    const net = c.turn(["", c.net("A"), "GND"]), own = c.turn([.06, .06, .3]), what = c.turn(Object.keys(OBSTACLES));
-    c.say(net ? "pour with a net" : "pour of no net"); c.say("beside " + what); c.say(own < RULE.clearance ? "own clearance below the rule" : "own clearance above the rule");
-    c.pour(rect(1, 1, 11, 11), {net, clearance: own, connectStyle: "direct"});
-    OBSTACLES[what](c, c.net("B"), c.r.mm(4, 8), c.r.mm(4, 8));
+    const net = c.turn(["", c.net("A"), "GND"]), own = c.turn([.06, .06, .3]), layer = c.turn(["Top", "Bottom", "Inner"]);
+    c.say(net ? "pour with a net" : "pour of no net"); c.say(own < RULE.clearance ? "own clearance below the rule" : "own clearance above the rule"); c.say("pour on " + layer);
+    c.pour(rect(1, 1, 11, 11), {net, clearance: own, layer: c.on(layer), connectStyle: "direct"});
+    for (const [x, y] of [[3.5, 3], [8.5, 3], [3.5, 9], [8.5, 9]]) { const what = c.turn(Object.keys(OBSTACLES), "beside"); c.say("beside " + what); OBSTACLES[what](c, c.net("B"), c.r.mm(x - .2, x + .2), c.r.mm(y - .2, y + .2), c.on(layer)); }
   },
   // Copper of another net laid across the fill afterwards, and not repoured.
   "crossed after the fill"(c) {
     const net = c.turn(["", c.net("A")]), y = c.r.mm(3, 9); c.say(net ? "stale pour" : "stale pour of no net");
     const id = c.pour(rect(2, 2, 10, 10), {net, clearance: .3});
-    c.stale(id); c.later({do: "add", item: {id: c.id("late"), kind: "track", net: c.net("B"), layer: "Top", width: .3, points: [[c.x + 1, c.y + y], [c.x + 11, c.y + y]]}});
+    c.later({do: "add", stale: id, item: {id: c.id("late"), kind: "track", net: c.net("B"), layer: "Top", width: .3, points: [[c.x + 1, c.y + y], [c.x + 11, c.y + y]]}});
   },
   // A pour that joins two pads, then an edit of it or of what it goes round, filled again or left.
   "edited after the fill"(c) {
     const what = c.turn(["its net cleared", "its net changed", "an object moved"]), left = c.turn([true, false]); c.say("pour with " + what); c.say(left ? "edit left unfilled" : "edit filled again");
     joined(c, c.net("A")); const pour = c.pour(rect(1, 3, 11, 9), {net: c.net("A"), clearance: .3}), via = OBSTACLES.via(c, c.net("B"), 6, 4.5);
-    c.later({do: "set", set: what === "an object moved" ? {x: c.x + 6, y: c.y + 7.5} : {net: what === "its net cleared" ? "" : c.net("C")}, id: what === "an object moved" ? via : pour});
-    if (left) c.stale(pour); else c.later({do: "fill", ids: [pour]});
+    c.later({do: "set", stale: pour, set: what === "an object moved" ? {x: c.x + 6, y: c.y + 7.5} : {net: what === "its net cleared" ? "" : c.net("C")}, id: what === "an object moved" ? via : pour});
+    if (!left) c.later({do: "fill", ids: [pour]});
   },
   // Stored copper that no pour owns, as an import leaves it.
   "imported region"(c) {
-    const net = c.turn(["", c.net("A")]), beside = c.turn(["crossed", "near", "keep-out", "second"]); c.say(net ? "region without a pour" : "region of no net"); c.say("region " + beside);
-    c.region(rect(2, 2, 8, 9), {net});
-    if (beside === "crossed") track(c, c.net("B"), [[1, 5], [10, 5]]);
-    if (beside === "near") track(c, c.net("B"), [[8.25, 2], [8.25, 9]]); // 0.1 mm away
+    const net = c.turn(["", c.net("A")]), beside = c.turn(["crossed", "near", "keep-out", "second", "bridge"]), side = c.turn(["Top", "Inner", "Bottom"]), layer = c.on(side);
+    c.say(net ? "region without a pour" : "region of no net"); c.say("region " + beside); c.say("region on " + side);
+    c.region(rect(2, 2, 8, 9), {net, layer});
+    if (beside === "crossed" || beside === "bridge") track(c, c.net("B"), [[1, 5], [10, 5]], layer);
+    if (beside === "bridge") track(c, c.net("C"), [[1, 7], [10, 7]], layer);
+    if (beside === "near") track(c, c.net("B"), [[8.25, 2], [8.25, 9]], layer); // 0.1 mm away
     if (beside === "keep-out") c.add({kind: "graphic", layer: "Keepout", closed: true, fill: true, width: 0, points: rect(c.x + 4, c.y + 4, c.x + 6, c.y + 6)});
-    if (beside === "second") { c.region(rect(8.5, 2, 11, 9), {net: c.net("C")}); track(c, c.net("B"), [[6, 5], [10, 5]]); }
+    if (beside === "second") { c.region(rect(8.5, 2, 11, 9), {net: c.net("C"), layer}); track(c, c.net("B"), [[6, 5], [10, 5]], layer); }
+  },
+  // Stored copper without a pour that joins two parts round an opening, a track over it on the other side, and a sliver of it.
+  "joined by a region"(c) {
+    c.say("joined by a region"); c.say("region with an opening"); c.say("sliver of copper"); joined(c, "GND"); track(c, c.net("S"), [[2, 4], [10, 4]], "Bottom");
+    c.region(rect(1, 3, 11, 9), {net: "GND"}, [rect(5, 3.4, 7, 8.6)]); c.region(rect(1, 10.5, 11, 10.55), {net: c.net("T")});
+  },
+  // Copper of no net round the pads of two parts, which takes their heat.
+  "round warm parts"(c) {
+    const what = c.turn(["pour", "region"]); c.say(what + " of no net round parts"); joined(c, c.net("A"));
+    if (what === "pour") c.pour(rect(1, 3, 11, 9), {net: "", clearance: .2}); else c.region(rect(1, 3, 11, 9), {}, [3, 9].map(x => rect(x - .8, 5.2, x + .8, 6.8)));
   },
   // Stored copper without a pour, and a pour of the same net and layer elsewhere that needs a fill.
   "region and unpoured pour"(c) {
     c.say("region without a pour"); c.say("never poured"); c.region(rect(1, 1, 5, 11), {net: "GND"});
-    const pour = c.shape(rect(7, 1, 11, 11), {net: "GND", clearance: .3}); c.later({do: "add", item: pour}); c.stale(pour.id);
+    const pour = c.shape(rect(7, 1, 11, 11), {net: "GND", clearance: .3}); c.later({do: "add", stale: pour.id, item: pour});
   },
   // A pour over stored copper of another net that no pour owns.
   "pour over a region"(c) {
@@ -117,10 +134,16 @@ const SCENES = {
   },
   // Two pads joined by nothing but a pour.
   "joined by a pour"(c) {
-    const layer = c.turn(["Top", "Bottom"]); c.say("joined by a pour");
-    joined(c, c.net("A"), layer); c.pour(rect(1, 3, 11, 9), {net: c.net("A"), layer, clearance: .3, connectStyle: c.turn(["direct", "relief"])});
+    const layer = c.turn(["Top", "Bottom"]), how = c.turn(["direct", "relief", "hatched"]); c.say("joined by a pour"); if (how === "hatched") c.say("hatched pour on its own");
+    joined(c, c.net("A"), layer); c.pour(rect(1, 3, 11, 9), {net: c.net("A"), layer, clearance: .3, ...(how === "hatched" ? {fillMode: "hatched", hatchWidth: .3, hatchPitch: 1, connectStyle: "direct"} : {connectStyle: how})});
   },
-  // The same, shelved: its copper is taken off.
+  // Two pads joined by a filled drawing, and perhaps a track of another net over it.
+  "joined by a drawing"(c) {
+    const crossed = c.turn([true, false]); c.say(crossed ? "drawing crossed" : "joined by a drawing"); pad(c, c.net("A"), 3, 6); pad(c, c.net("A"), 9, 6);
+    c.add({kind: "graphic", net: c.net("A"), layer: "Top", closed: true, fill: true, width: 0, points: rect(c.x + 2.5, c.y + 5, c.x + 9.5, c.y + 7)});
+    if (crossed) track(c, c.net("B"), [[6, 2], [6, 10]]);
+  },
+  // Two parts joined by a pour that is shelved: its copper is taken off.
   "shelved"(c) {
     c.say("shelved pour"); joined(c, c.net("A")); track(c, c.net("S"), [[2, 10], [10, 10]], "Bottom"); const id = c.pour(rect(1, 3, 11, 9), {net: c.net("A"), clearance: .3});
     c.later({do: "shelve", ids: [id]});
@@ -184,9 +207,9 @@ const SCENES = {
   },
 };
 // Every state a scene can say. The suite fails when one was never reached, or when a scene says one that is not here.
-const STATES = ["track gap 0.1", "track gap 0.3", "track gap cross", "pour with a net", "pour of no net", ...Object.keys(OBSTACLES).map(o => "beside " + o), "own clearance below the rule", "own clearance above the rule",
-  "stale pour", "stale pour of no net", "pour with its net cleared", "pour with its net changed", "pour with an object moved", "edit left unfilled", "edit filled again", "set by script", "set by editor", "region without a pour", "region of no net", "region crossed", "region near", "region keep-out", "region second", "never poured", "pour over a region",
-  "same-net pours overlap", "hatched pour", "connect styles differ", "equal pour order", "pour order", "other-net pours overlap", "track over copper of no net", "joined by a pour", "shelved pour", "delete undone", "deleted pour",
+const STATES = ["track gap 0.1", "track gap 0.3", "track gap cross", "track gap bridge", "pour on Top", "pour on Bottom", "pour on Inner", "pour with a net", "pour of no net", ...Object.keys(OBSTACLES).map(o => "beside " + o), "own clearance below the rule", "own clearance above the rule",
+  "stale pour", "stale pour of no net", "pour with its net cleared", "pour with its net changed", "pour with an object moved", "edit left unfilled", "edit filled again", "set by script", "set by editor", "region without a pour", "region of no net", "region crossed", "region near", "region keep-out", "region second", "region bridge", "region on Top", "region on Bottom", "region on Inner", "joined by a region", "region with an opening", "sliver of copper", "pour of no net round parts", "region of no net round parts", "never poured", "pour over a region",
+  "same-net pours overlap", "hatched pour", "connect styles differ", "equal pour order", "pour order", "other-net pours overlap", "track over copper of no net", "joined by a pour", "hatched pour on its own", "joined by a drawing", "drawing crossed", "shelved pour", "delete undone", "deleted pour",
   "deleted by mcp", "deleted by editor", "deleted by editor and undo", "deleted by editor, undo and redo", "emptied pour", "shelved plane", "plane layer", "copper at the board edge", "drilled pad on one layer",
   "cutout on Top", "cutout on Multi", "keep-out in a pour", "ink and paste", "bottom part", "blind via", "added by mcp", "added by script", "added by editor", "step reopen", "step undone", "step script"];
 
@@ -196,7 +219,7 @@ const NOISE = [{do: "reopen"}, {do: "undone"}, {do: "script"}];
 // ---------------------------------------------------------------- recipes
 // Scenes for board n: the pairs that have met least often first. `met` counts them.
 const pairOf = (a, b) => a < b ? a + " + " + b : b + " + " + a;
-function deal(r, met, count = r.pick([2, 5, 5, 5])) {
+function deal(r, met, count = r.pick([2, 5, 5, 6])) {
   const names = Object.keys(SCENES), times = (a, b) => met.get(pairOf(a, b)) || 0, hand = [];
   const unmet = names.flatMap((a, i) => names.slice(i + 1).map(b => [a, b])).sort((p, q) => times(...p) - times(...q));
   hand.push(...r.pick(unmet.filter(p => times(...p) === times(...unmet[0]))));
@@ -207,31 +230,36 @@ function deal(r, met, count = r.pick([2, 5, 5, 5])) {
   for (const [i, a] of hand.entries()) for (const b of hand.slice(i + 1)) met.set(pairOf(a, b), times(a, b) + 1);
   return hand;
 }
-function recipe(seed, hand, turns = new Map()) {
-  const r = random(seed), states = new Set(), items = [], regions = [], steps = [], stale = new Set();
-  const plane = hand.includes("plane"), inner = plane || hand.includes("blind via") ? 2 : r.pick([0, 0, 2]);
+// given: {scene: its choices, in the order it asks} in place of the least used ones; such a board gets no steps but its scenes'.
+function recipe(seed, hand, turns = new Map(), given = null) {
+  const r = random(seed), states = new Set(), items = [], regions = [], steps = [];
+  const plane = hand.includes("plane"), inner = ["plane", "blind via", "pour beside", "imported region"].some(s => hand.includes(s)) ? 2 : r.pick([0, 0, 2]);
   let n = 0;
+  // The least used of some choices, over all the boards that share `turns`.
+  const least = (list, at) => {
+    const used = turns.get(at) || list.map(() => 0), few = Math.min(...used), k = r.pick([...list.keys()].filter(j => used[j] === few));
+    used[k]++; turns.set(at, used); return list[k];
+  };
   hand.forEach((name, i) => {
     let choices = 0;
-    // The least used of a scene's choices, over all the boards that share `turns`.
-    const turn = list => {
-      const at = `${name} ${choices++}/${list.length}`, used = turns.get(at) || list.map(() => 0), least = Math.min(...used), k = r.pick([...list.keys()].filter(j => used[j] === least));
-      used[k]++; turns.set(at, used); return list[k];
+    const turn = (list, what = null) => {
+      if (given) { const want = given[name][choices++], k = list.findIndex(x => x === want || x === want + (i + 1)); if (k < 0) throw Error(`${name} has no choice ${want} among ${list}`); return list[k]; }
+      return least(list, what || `${name} ${choices++}/${list.length}`);
     };
-    const c = {r, turn, x: CELL * (i % 3), y: CELL * Math.floor(i / 3), inner, next: () => ++n, id: what => what + (++n), net: s => s + (i + 1), say: s => states.add(s), later: s => steps.push(s),
+    const c = {r, turn, x: CELL * (i % 3), y: CELL * Math.floor(i / 3), on: layer => layer === "Inner" ? "Inner 2" : layer, next: () => ++n, id: what => what + (++n), net: s => s + (i + 1), say: s => states.add(s), later: s => steps.push(s),
       add(item) { const o = {id: item.kind + (++n), ...item}; items.push(o); return o.id; },
       shape: (points, fields) => PP.make(points.map(([x, y]) => [c.x + x, c.y + y]), {id: "pour" + (++n), layer: "Top", removeDeadCopper: false, ...fields}),
-      pour: (points, fields) => c.add(c.shape(points, fields)), stale: id => stale.add(id),
-      region(points, fields) { regions.push({layer: "Top", net: "", rings: [points.map(([x, y]) => [c.x + x, c.y + y])], ...fields}); }};
+      pour: (points, fields) => c.add(c.shape(points, fields)),
+      region(points, fields, holes = []) { regions.push({layer: "Top", net: "", rings: [points, ...holes].map(g => g.map(([x, y]) => [c.x + x, c.y + y])), ...fields}); }};
     SCENES[name](c);
   });
   // Every pour of the recipe fills first, then the steps run.
-  const noise = NOISE.filter(() => r() < .4), after = steps.slice();
+  const noise = given ? [] : NOISE.filter(() => r() < .4), after = steps.slice();
   for (const s of noise) after.splice(Math.floor(r() * (after.length + 1)), 0, s);
-  for (const s of after) if (s.do === "set") { s.how = r.pick(["script", "editor"]); states.add("set by " + s.how); }
-    else if (s.do === "add") { s.how = r.pick(s.item.kind === "polygon" ? ["mcp", "editor"] : ["mcp", "script", "editor"]); states.add("added by " + s.how); } else if (["reopen", "undone", "script"].includes(s.do)) states.add("step " + s.do);
+  for (const s of after) if (s.do === "set") { s.how = least(["script", "editor"], "set"); states.add("set by " + s.how); }
+    else if (s.do === "add") { s.how = s.item.kind === "polygon" ? least(["mcp", "editor"], "add a pour") : least(["mcp", "script", "editor"], "add"); states.add("added by " + s.how); } else if (["reopen", "undone", "script"].includes(s.do)) states.add("step " + s.do);
   for (const s of states) if (!STATES.includes(s)) throw Error("A scene says a state that is not listed: " + s);
-  return {seed, hand, states, inner, plane, outline: rect(0, 0, ...SIZE), library: LIBRARY, items, regions, stale, steps: after};
+  return {seed, hand, states, inner, plane, outline: rect(0, 0, ...SIZE), library: LIBRARY, items, regions, steps: after};
 }
 
 // ---------------------------------------------------------------- running one
@@ -272,6 +300,12 @@ function expected(b) {
   }
   return items;
 }
+// The pours the steps leave needing a fill.
+function staleOf(b) {
+  const out = new Set();
+  for (const s of b.steps) if (s.do === "fill") s.ids.forEach(id => out.delete(id)); else if (s.stale) out.add(s.stale);
+  return out;
+}
 async function step(p, s) {
   const doc = () => H.boardOf(p), remove = ids => G.WaffleEditSelection.remove(p, doc(), H.defsOf(p), doc().items.filter(i => ids.includes(i.id)));
   const add = item => ({touched: [{doc: doc(), items: [item]}], done: doc().items.push(item)}).touched;
@@ -301,4 +335,4 @@ async function step(p, s) {
   throw Error("Unknown step " + s.do);
 }
 
-module.exports = {SCENES, STATES, RULE, random, deal, pairOf, recipe, expected, run};
+module.exports = {SCENES, STATES, RULE, random, deal, pairOf, recipe, expected, staleOf, run};

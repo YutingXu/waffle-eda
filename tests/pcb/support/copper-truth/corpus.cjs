@@ -43,7 +43,7 @@ function check(file, seed) {
   const look = ["render", {format: "svg", width: 400, airwires: false}], [one, , two] = H.session(raw, [look, ["drc"], look]).answers;
   if (one.body !== two.body) fails.push({relation: 4, consumer: "DRC", says: "changes the board it reads", detail: `${name}: a picture of ${one.body.length} characters before, ${two.body.length} after`});
   for (const x of pairs(p, random(seed))) {
-    let q; try { q = typeof x.b === "function" ? x.b() : x.b; } catch (e) { if (/layer|Invalid Waffle editor model/i.test(e.message)) continue; throw e; }
+    let q; try { q = typeof x.b === "function" ? x.b() : x.b; } catch (e) { fails.push(V.refusal(e, x.says.replace("change when ", ""))); continue; }
     for (const f of V.compare(V.observe(x.a, b), V.observe(q, b), "")) if (!(f.consumer === "connectivity" && /ALONE/.test(f.detail))) fails.push({...f, relation: x.relation, says: x.says, detail: `${name}: ${f.detail}`});
   }
   return fails;

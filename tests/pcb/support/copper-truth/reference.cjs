@@ -1,8 +1,11 @@
 "use strict";
 // The physical reference: which copper and holes a board's authored items make, how far apart they are and what the
-// written films join. It calls no geometry, layer or net function of the app. Two tools are shared with the other
-// suites: the Gerber and Excellon reader and its raster (tests/formats/gerber-compare.cjs), and the distance of two
-// segments (tests/support/segment-distance.cjs). The rings of stored copper come through the one decoder there is.
+// written films join. The items are the recipe's own, not the ones Waffle loaded, and pads, holes, layer names,
+// distances and islands are worked out here. Three things are the app's:
+//   the Gerber and Excellon reader and its raster (app/packages/fab-outputs/gerber-parse.js, through
+//   tests/formats/gerber-compare.cjs), which tests/formats/gerber-parse-ext.cjs holds against files written by hand;
+//   the decoder of stored copper (WafflePCBPours.contours, given to storedAreas);
+//   the strokes of a text on copper, which are read from its film: what they keep clear of is judged, not their shape.
 //
 // Shapes are the reader's: {k: "circle", x, y, r}, {k: "capsule", x1, y1, x2, y2, r}, {k: "poly", rings: [[[x, y], ...]]}
 // (even-odd), in board millimetres with Y down. A thing is one electrical object:
@@ -85,7 +88,7 @@ function insideOf(s) {
 
 // ---------------------------------------------------------------- things
 // Everything of the board that is copper or a hole, from its items and its parts' footprints; poured copper is `areas`.
-function things(doc, library, inner) {
+function things(items, library, inner) {
   const out = [], copper = copperOf(inner), defs = new Map(library.map(d => [d.id, d]));
   const span = (from, to) => copper.slice(copper.indexOf(keyOf(from)), copper.indexOf(keyOf(to)) + 1);
   function pad(p, id, what, net, layer, x, y, angle) {
@@ -93,16 +96,15 @@ function things(doc, library, inner) {
     if (!bare) for (const l of key === "Multi" ? copper : copper.filter(c => c === key)) layers[l] = [land];
     const hole = p.drill > 0 ? {shape: holeShape(p, x, y, angle), plated: p.plated !== false, layers: copper} : null;
     const barrel = hole?.plated ? Object.fromEntries(copper.filter(l => !layers[l]).map(l => [l, [hole.shape]])) : {};
-    out.push({id, what: bare ? "unplated hole" : what, net: net || "", layers, barrel, hole, at: [x, y], spelled: layer !== key});
+    out.push({id, what: bare ? "unplated hole" : what, net: net || "", layers, barrel, hole, at: [x, y]});
   }
-  for (const i of doc.items) {
-    if (i.kind === "track") out.push({id: i.id, what: "track", net: i.net || "", layers: {[keyOf(i.layer)]: strokes(i.points, i.width)}, at: i.points[0], spelled: keyOf(i.layer) !== i.layer});
+  for (const i of items) {
+    if (i.kind === "track") out.push({id: i.id, what: "track", net: i.net || "", layers: {[keyOf(i.layer)]: strokes(i.points, i.width)}, at: i.points[0]});
     else if (i.kind === "via") {
       const on = span(i.fromLayer || "Top", i.toLayer || "Bottom"), land = {k: "circle", x: i.x, y: i.y, r: i.diameter / 2};
-      out.push({id: i.id, what: on.length < copper.length ? "blind via" : "via", net: i.net || "", layers: Object.fromEntries(on.map(l => [l, [land]])), hole: {shape: {k: "circle", x: i.x, y: i.y, r: i.drill / 2}, plated: true, layers: on}, at: [i.x, i.y],
-        spelled: [i.fromLayer, i.toLayer].some(l => l && keyOf(l) !== l)});
+      out.push({id: i.id, what: on.length < copper.length ? "blind via" : "via", net: i.net || "", layers: Object.fromEntries(on.map(l => [l, [land]])), hole: {shape: {k: "circle", x: i.x, y: i.y, r: i.drill / 2}, plated: true, layers: on}, at: [i.x, i.y]});
     } else if (i.kind === "pad") pad(i, i.id, !(i.drill > 0) ? "pad" : keyOf(i.layer) === "Multi" ? i.slotLength ? "slot" : "through pad" : "drilled pad on one layer", i.net, i.layer, i.x, i.y, i.angle || 0);
-    else if (i.kind === "graphic" && copper.includes(keyOf(i.layer)) && i.fill) out.push({id: i.id, what: "fill", net: i.net || "", layers: {[keyOf(i.layer)]: [{k: "poly", rings: [i.points]}]}, at: i.points[0], spelled: keyOf(i.layer) !== i.layer});
+    else if (i.kind === "graphic" && copper.includes(keyOf(i.layer)) && i.fill) { const s = {k: "poly", rings: [i.points]}; out.push({id: i.id, what: "copper drawing", net: i.net || "", layers: {[i.layer]: [s]}, at: insideOf(s)}); }
     else if (i.kind === "part") {
       // A part on the bottom keeps its footprint as drawn: only pads and shapes that name no layer take the part's.
       const def = defs.get(i.def), side = keyOf(i.layer || "Top");
@@ -115,7 +117,7 @@ function things(doc, library, inner) {
     }
   }
   // On an internal plane a hole passes through an opening in the copper, or joins it: it has no land there.
-  for (const i of doc.items) if (i.powerPlane && !i.shelved) for (const t of out) if (t.hole?.plated && t.layers[i.layer]) { t.barrel = {...t.barrel, [i.layer]: [t.hole.shape]}; delete t.layers[i.layer]; }
+  for (const i of items) if (i.powerPlane && !i.shelved) for (const t of out) if (t.hole?.plated && t.layers[i.layer]) { t.barrel = {...t.barrel, [i.layer]: [t.hole.shape]}; delete t.layers[i.layer]; }
   // Copper of a footprint belongs to the net of the part's pad it touches, and to none when it touches none.
   for (const t of out) if (t.net === null) t.net = out.find(o => o.id === t.id && o !== t && o.net && Object.keys(t.layers).some(l => o.layers[l] && gapOf(t.layers[l], o.layers[l], 1) === 0))?.net || "";
   return out;
@@ -133,11 +135,12 @@ function storedAreas(doc, contours) {
 // The written files as the board they make: images per copper layer on one grid, and drill hits with the layers they pass.
 function films(files, outline, inner, pixel) {
   const xs = outline.map(p => p[0]), ys = outline.map(p => p[1]), ox = Math.min(...xs), oy = Math.max(...ys);
-  const grid = Gerber.gridFor([[-1, -1, Math.max(...xs) - ox + 1, oy - Math.min(...ys) + 1]], pixel, 0), copper = copperOf(inner), images = {}, others = {}, drills = [];
+  const grid = Gerber.gridFor([[-1, -1, Math.max(...xs) - ox + 1, oy - Math.min(...ys) + 1]], pixel, 0), copper = copperOf(inner), images = {}, others = {}, drills = [], strokes = {};
   for (const f of files) {
     if (f.kind === "gerber") {
       const parsed = Gerber.parseGerber(f.content), copperFile = /%TF\.FileFunction,Copper,L(\d+)/.exec(f.content), layer = copperFile ? copper[copperFile[1] - 1] : (/%TF\.FileFunction,([^*]*)\*/.exec(f.content) || [, f.name])[1];
       (copperFile ? images : others)[layer] = Gerber.rasterize(parsed.shapes, grid);
+      strokes[layer] = parsed.shapes.filter(s => s.k === "capsule").map(s => ({k: "capsule", x1: s.x1 + ox, y1: oy - s.y1, x2: s.x2 + ox, y2: oy - s.y2, r: s.r}));
     } else if (f.kind === "drill") {
       const parsed = Gerber.parseExcellon(f.content), pair = /;LAYER_PAIR=(.+?) - (.+)/.exec(f.content), on = pair ? copper.slice(copper.indexOf(pair[1].trim()), copper.indexOf(pair[2].trim()) + 1) : copper;
       const plated = !/NonPlated|TYPE=NON/i.test(f.content);
@@ -169,7 +172,7 @@ function films(files, outline, inner, pixel) {
     if (list.length) Gerber.rasterize(list, grid, image);
     return image;
   }
-  return {grid, images, others, drills, copper, at, point, paint, blank: () => new Uint8Array(grid.w * grid.h)};
+  return {grid, images, others, drills, strokes, copper, at, point, paint, blank: () => new Uint8Array(grid.w * grid.h)};
 }
 
 // The connected pieces of an image (4-neighbours): labels per pixel from `first`, and the count.

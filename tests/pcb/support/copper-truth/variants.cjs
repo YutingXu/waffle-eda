@@ -10,8 +10,8 @@ function kindOf(r) {
   if (r.kind === "pad") return r.value ? "library pad" : layer === "Multi" ? "pad through all layers" : "pad";
   if (r.kind === "shape") return "footprint copper";
   if (r.kind === "copperRegion") return "region without a pour";
-  if (r.kind === "polygon") return r.cutout ? "cutout" : "pour";
-  if (r.kind === "graphic" || r.kind === "label") return layer === "Keepout" ? "keep-out" : /silk/i.test(layer) ? r.kind === "label" ? "text" : "ink" : /paste/.test(layer) ? "paste" : "copper graphic";
+  if (r.kind === "polygon") return r.cutout ? "cutout" : r.powerPlane ? "plane" : "pour";
+  if (r.kind === "graphic" || r.kind === "label") return layer === "Keepout" ? "keep-out" : /silk/i.test(layer) ? r.kind === "label" ? "text" : "ink" : /paste/.test(layer) ? "paste" : /^Mechanical/.test(layer) ? "mechanical drawing" : r.kind === "label" ? "copper text" : "copper drawing";
   return ["track", "part"].includes(r.kind) ? r.kind : null;
 }
 function spell(r) {
@@ -24,10 +24,12 @@ function spell(r) {
 const speller = kind => r => kindOf(r) === kind ? spell(r) : r;
 
 const plain = b => ({...b, items: b.items.slice(), steps: b.steps.slice()});
-// Pours of one order fill in the order they are listed, so those keep theirs.
+// Pours of one order fill as they are listed, and a step that fills, shelves or deletes a pour fills those after it:
+// a board where that shows keeps its pours' order.
 function reversed(b) {
   const pours = b.items.filter(i => i.kind === "polygon" && !i.cutout), order = b.items.slice().reverse(); let n = 0;
-  return {...plain(b), items: order.map(i => i.kind === "polygon" && !i.cutout ? pours[n++] : i)};
+  const tie = b.steps.some(s => ["fill", "shelve", "delete"].includes(s.do)) || pours.some((i, k) => pours.slice(0, k).some(o => o.layer === i.layer && o.pourIndex === i.pourIndex && Ref.gapOf([{k: "poly", rings: [i.points]}], [{k: "poly", rings: [o.points]}], 1) === 0));
+  return {...plain(b), items: tie ? order.map(i => i.kind === "polygon" && !i.cutout ? pours[n++] : i) : order};
 }
 function moved(b, dx, dy) {
   const at = ([x, y]) => [Math.round((x + dx) * 1e6) / 1e6, Math.round((y + dy) * 1e6) / 1e6];
@@ -82,17 +84,19 @@ function compare(a, b, name) {
   return fails;
 }
 
-// p is the board of recipe b as it was run. A name the project refuses to take is no failure: nothing is silently wrong.
+// What a board that does not open with a layer's display name is: known-faults.json lists where that is meant.
+const refusal = (e, name) => ({relation: 5, consumer: "project", says: (/Invalid Waffle editor model\.$/.test(e.message) ? "is refused when " : /Invalid polygon pour: layer$/.test(e.message) ? "has a pour that cannot be edited when " : "stops with an error when ") + name, detail: e.message.slice(0, 200)});
+// p is the board of recipe b as it was run.
 async function variants(p, b, list) {
-  const fails = [], refused = [], base = observe(p, b);
+  const fails = [], base = observe(p, b);
   for (const w of list) {
     const pair = boardsOf(b, w); if (!pair) continue;
     const before = pair[0].b === b ? base : observe(await B.run(pair[0].b), pair[0].b);
     let q;
-    try { q = await B.run(pair[1].b, pair[1]); } catch (e) { if (w.kind && /layer|Invalid Waffle editor model/i.test(e.message)) { refused.push(w); continue; } throw e; }
+    try { q = await B.run(pair[1].b, pair[1]); } catch (e) { fails.push({...refusal(e, saysOf(w)), way: w}); continue; }
     for (const f of compare(before, observe(q, pair[1].b), saysOf(w))) fails.push({...f, way: w});
   }
-  return {fails, refused};
+  return fails;
 }
 
-module.exports = {kindOf, speller, saysOf, ways, observe, compare, variants};
+module.exports = {kindOf, speller, saysOf, ways, observe, compare, refusal, variants};
