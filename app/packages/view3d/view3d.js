@@ -898,7 +898,7 @@ void main(){
     const hasTouch = () => touchSeen || globalThis.navigator?.maxTouchPoints > 0 || globalThis.matchMedia?.("(any-pointer: coarse)").matches;
     function updateCanvasHelp() {
       const desktop = "Arrow keys orbit. Shift with an arrow takes a larger step. Drag to orbit, or Shift-drag to pan. Trackpad scroll pans. Mouse wheel or pinch zooms.";
-      const touch = " One finger pans. Pinch to zoom. View options can switch one-finger drag to orbit.";
+      const touch = " One finger pans, or drags a component in Move. Pinch to zoom. View options can switch one-finger drag to orbit.";
       canvas.setAttribute("aria-description", desktop + (hasTouch() ? touch : ""));
     }
     updateCanvasHelp();
@@ -1828,7 +1828,10 @@ void main(){
       if (drag && !(touch && drag.touch)) return;
       e.preventDefault(); anim = null;
       if (!pop.hidden) togglePop(false);
-      if (!touch && !measure && editCtrl?.onPointerDown?.(e, p)) return;
+      if (touch && drag?.held) editCtrl.letGo(touches.keys().next().value); // A second finger: the two pinch.
+      // Whether the press is the editor's: a mouse's, or that of a finger that lands alone.
+      const held = !measure && !touches.size && editCtrl?.onPointerDown?.(e, p);
+      if (held && !touch) return;
       try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic */ }
       if (touch) {
         if (!touchSeen) { touchSeen = true; updateCanvasHelp(); }
@@ -1836,6 +1839,7 @@ void main(){
         if (gesture) gesture.direct = true;
         touches.set(e.pointerId, p);
         if (touches.size <= 2) resetTouchDrag(false);
+        if (held) Object.assign(drag, {held, moved: true}); // It leaves the camera alone until it is lifted.
       } else {
         canvas.focus({preventScroll: true}); lastTouch = -Infinity;
         const panMode = e.button === 1 || e.button === 2 || e.shiftKey && e.button === 0;
@@ -1853,7 +1857,7 @@ void main(){
       if (drag.input) {
         const {at, span} = contacts();
         movePinch(drag.input, at, span);
-      } else moveDrag(p);
+      } else if (!drag.held) moveDrag(p);
     }
     canvas.addEventListener("pointermove", e => {
       const p = pos(e);
@@ -1868,8 +1872,9 @@ void main(){
       pointer = p; hoverPending = true; requestFrame();
     });
     function end(e) {
-      if (editCtrl?.onPointerUp?.(e, pos(e))) return;
-      const d = drag, touch = touches.has(e.pointerId), up = e.type === "pointerup";
+      const d = drag, touch = touches.has(e.pointerId), edited = editCtrl?.onPointerUp?.(e, pos(e));
+      if (edited && !touch) return;
+      const up = e.type === "pointerup";
       if (!d || !touch && d.id !== e.pointerId) return;
       if (touch) {
         e.preventDefault(); lastTouch = now();
@@ -1882,7 +1887,7 @@ void main(){
       if (!touch && d.button !== 0) return;
       if (touch) canvas.focus({preventScroll: true});
       const [x, y] = pos(e);
-      if (measure) measureClick(x, y, {freePick: !!e.altKey}); else clickSelect(x, y, d.additive);
+      if (measure) measureClick(x, y, {freePick: !!e.altKey}); else if (!touch || !editCtrl?.onTap([x, y])) clickSelect(x, y, d.additive);
     }
     for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) canvas.addEventListener(type, end);
     canvas.addEventListener("pointerleave", () => { if (!drag) { pointer = null; hoverPending = true; requestFrame(); } editCtrl?.clearHover?.(); });

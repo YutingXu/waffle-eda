@@ -101,7 +101,7 @@ function countHeader(n) {
   return b;
 }
 
-function buildFixture() {
+function buildFixture(extra = []) {
   // Net 0: SIG (union 5 single-ended accordion, baseline [0,0]..[20,0] with a 2-sided rectangular meander)
   // Net 1: DP_P, Net 2: DP_N (union 6 diff-pair accordion)
   // Net 3: FREE (free un-unioned track for pcb-patch edit-in-place test)
@@ -119,7 +119,7 @@ function buildFixture() {
     ...sigSegs.map(([a, b]) => makeTrack(a[0], a[1], b[0], b[1], 0.15, 0, 5)),
     ...dpPSegs.map(([a, b]) => makeTrack(a[0], a[1], b[0], b[1], 0.15, 1, 6)),
     ...dpNSegs.map(([a, b]) => makeTrack(a[0], a[1], b[0], b[1], 0.15, 2, 6)),
-    makeTrack(0, 20, 15, 20, 0.2, 3, 0),
+    makeTrack(0, 20, 15, 20, 0.2, 3, 0), ...extra,
   ];
   const pads = [
     makePad(0, 0, 0, 0, "1"), makePad(20, 0, 0, 1, "1"),
@@ -218,6 +218,13 @@ assert.equal(WafflePCBEdit.mates(doc, doc.items.find(i => i.id === mSingle.sourc
 assert.deepEqual(L.meanderStatus(doc, defs).map(s => s.stale), [false, false]);
 
 // Validate in Waffle model
+// A track of no length on the pattern's end (Altium leaves them) does not hide that end.
+{
+  const nil = WaffleIO.read("Nil.PcbDoc", buildFixture([makeTrack(20, 10.4, 20, 10.4, 0.15, 2, 6)]).bytes).documents[0], m = L.meanders(nil).find(x => x.kind === "pair");
+  assert.equal(m.source.itemIds.length, mPair.source.itemIds.length + 1);
+  assert.deepEqual([m.source.pa, m.source.pb], [mPair.source.pa, mPair.source.pb]);
+}
+
 const proj = A.project("Accordion", imported.library);
 proj.documents = [doc];
 assert.doesNotThrow(() => A.validate(JSON.parse(JSON.stringify(proj))));

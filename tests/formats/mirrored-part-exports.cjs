@@ -14,7 +14,7 @@ for (const n of ["model", "parts", "sch-objects", "hierarchy", "spatial", "board
   "pcb-import", "sexpr", "import-easyeda-log", "import-easyeda", "import-link", "io", "altium-rule-conversion", "import-rules", "translator-table", "translator-registry", "translator-provenance",
   "translator-adapters", "translators", "zip", "fab-outputs", "ipc2581", "step-export", "kicad-export", "export-easyeda", "export-easyeda-standard",
   "export-easyeda-pro", "altium-export", "pcb-edit", "mcad-xml", "mcad", "mcad-idx", "mcad-idf", "view3d-edit", "layout-transplant",
-  "design-query-record", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "zipjs-deflate", "format-2-models"]) require(require("../support/app-source-paths.cjs").appFile(n + ".js"));
+  "design-query-record", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "zipjs-deflate", "format-2-models", "import-sidecars", "format-2-closure", "folder-project-engine", "project-history-summary", "format-2-git", "merge3"]) require(require("../support/app-source-paths.cjs").appFile(n + ".js"));
 const A = Waffle, L = WaffleResolvedLand, S = WaffleBoardShape, PCB = WafflePCBAppearance;
 const near = (a, b, tol = 1e-4) => assert.ok(Math.abs(a - b) <= tol, a + " differs from " + b);
 const nearPoint = (p, q, tol) => { near(p[0], q[0], tol); near(p[1], q[1], tol); };
@@ -423,6 +423,20 @@ for (const mirror of [false, true]) for (const angle of [0, 30]) for (const own 
   // A layout block has the definition cut loose, and its raised part as it stood.
   { const c = open(saved), raised = by(c.doc, "raised"), was = seen(c, "raised"), block = WaffleLayoutTransplant.extract(c.project, {document_id: c.doc.id, region: [raised.x - 4, raised.y - 4, raised.x + 4, raised.y + 4], include_rules: false});
     const part = block.items.find(i => i.ref === "raised"); c.project.library.push(block.library.find(d => d.id === part.def)); c.doc.items = [{...part, x: 20, y: 20}]; follows(c, "raised", was, "in a layout block"); }
+  // One branch flips a part, the other raises it: merged by the Git driver, and object by object, the model is over its pads at its height.
+  for (const ref of ["flipped", "top", "wall"]) {
+    const base = open(saved), flips = open(saved), raises = open(saved), was = seen(base, ref), down = by(base.doc, ref).layer === "Bottom";
+    flip(flips, ref); raise(raises, ref, down ? -.5 : .5); was[2] += .5;
+    const board = M.manifest(M.parse(saved("Flipped Models.waffle"))).members.find(m => m.path.endsWith(".wpcb")).path, file = M.parse(saved(board)), member = {path: board, name: base.doc.name};
+    const text = ({doc}) => WaffleFormat2.serialize(WaffleFormat2.applyDelta(file, M.documentEdits(file, doc, {put: [by(doc, ref)]})).file);
+    for (const [ours, theirs] of [[flips, raises], [raises, flips]]) {
+      const {text: native, conflicts} = WaffleFormat2Git.mergeRecords(saved(board), text(ours), text(theirs)), merged = WaffleMerge3.merge(base.project, ours.project, theirs.project);
+      assert.deepEqual([conflicts, merged.conflicts], [[], []]);
+      for (const [how, doc] of [["by Git", M.document(M.parse(native), member)], ["by object", merged.project.documents.find(d => d.kind === "pcb")]]) {
+        assert.notEqual(by(doc, ref).layer === "Bottom", down); follows({project: {...flips.project, documents: [doc]}, doc}, ref, was, "flipped and raised in two branches, merged " + how);
+      }
+    }
+  }
   // Pasted into another project, a bottom part comes without the definition it mirrors.
   for (const ref of ["flipped", "lib-flipped"]) {
     const c = open(saved), id = by(c.doc, ref).def, was = seen(c, ref); c.project.library = c.project.library.filter(d => d.id === id); c.doc.items = [by(c.doc, ref)];

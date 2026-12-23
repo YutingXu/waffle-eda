@@ -158,8 +158,8 @@ globalThis.WaffleCommandsHeadless = (() => {
     if (required && out.size < min) fail(min > 1 ? "Give at least " + min + " objects (ids or designators)." : "Give the objects (ids or designators).");
     return [...out];
   }
-  const moved = (doc, {moves, left, why, dropped}, locked) => ({document_id: doc.id, moved: moves.length, moves: moves.slice(0, 200).map(m => ({id: m.id, dx: round(m.dx), dy: round(m.dy)})),
-    locked_moved: (locked || []).filter(id => !left.includes(id)), ...(left.length ? {skipped: left, kept: [why]} : {}), ...(dropped && {meander_records_dropped: dropped})});
+  const moved = (doc, {moves, left, why, dropped}, locked, stayed = left, reasons = left.length ? [why] : []) => ({document_id: doc.id, moved: moves.length, moves: moves.slice(0, 200).map(m => ({id: m.id, dx: round(m.dx), dy: round(m.dy)})),
+    locked_moved: (locked || []).filter(id => !left.includes(id)), ...(stayed.length ? {skipped: stayed, kept: reasons} : {}), ...(dropped && {meander_records_dropped: dropped})});
   const unmoved = why => fail("Nothing changed: " + why + ".");
   function guided(fn) {
     return (p, a) => {
@@ -169,7 +169,9 @@ globalThis.WaffleCommandsHeadless = (() => {
       const done = G.applyPlan(doc, defs, plan);
       if (done.left.length && !done.moves.length) unmoved(done.why);
       if (done.moves.length) PE?.settle(doc, p, defs);
-      return moved(doc, done, plan.locked);
+      const {posts = [], shared} = plan;
+      return moved(doc, done, plan.locked, [...new Set([...done.left, ...posts])], [...(done.left.length ? [done.why] : []), ...(posts.length ? ["locked objects stayed where they are"] : []),
+        ...(shared ? ["objects between two locked ones share the room there evenly, not at the given gap"] : [])]);
     };
   }
   // Rotate or flip board objects through the shared transform (pcb-edit.js), which settles the board.
@@ -266,7 +268,7 @@ globalThis.WaffleCommandsHeadless = (() => {
       const ids = targets(doc, a, {min: 2});
       return G.align(doc, defs, ids, a.mode, a.primary ? {to: "primary", primary: a.primary} : {});
     })},
-    distribute: {run: guided((G, doc, defs, a) => G.distribute(doc, defs, targets(doc, a, {min: a.gap != null ? 2 : 3}), a.axis, a.gap != null ? {gap: a.gap} : {}))},
+    distribute: {run: guided((G, doc, defs, a) => G.distribute(doc, defs, targets(doc, a, {min: a.gap != null ? 2 : 3}), a.axis, {gap: a.gap, locked: a.include_locked}))},
     align_to_grid: {run: guided((G, doc, defs, a) => G.alignToGrid(doc, defs, targets(doc, a), a.grid ?? doc.grid))},
     make_array: {run: guided((G, doc, defs, a) => G.array(doc, defs, targets(doc, a, {min: 2}), a.axis, a.pitch, {ref: a.ref || "origin", align: a.align !== false}))},
     rotate: {run(p, a) {
