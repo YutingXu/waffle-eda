@@ -260,7 +260,7 @@ globalThis.WaffleBoardShapeUI = (() => {
     if (!opt.compact) block.append(elIn(d, "p", summaryText(shape, u), "bsh-summary-line"));
   }
 
-  const LAYER_CHOICES = Array.from({length: 16}, (_, i) => "Mechanical " + (i + 1));
+  const LAYER_CHOICES = Array.from({length: 16}, (_, i) => i ? "Mechanical " + (i + 1) : "Mechanical");
   function open(ctx, opts = {}) {
     const first = ctx.doc;
     if (ctx.isCurrent?.() === false) return null;
@@ -864,7 +864,7 @@ globalThis.WaffleBoardShapeUI = (() => {
         // -- Import DXF -------------------------------------------------------------------
         def("import", "Import DXF", "Import", panel => {
           const {form, view} = split(panel);
-          const st = {name: "", result: null, units: "auto", layers: new Set(), as: "shape", target: "Mechanical 1", x: 0, y: 0, toOrigin: true, tol: CHAIN_TOL, width: .1};
+          const st = {name: "", result: null, units: "auto", layers: new Set(), as: "shape", target: "Mechanical", x: 0, y: 0, toOrigin: true, tol: CHAIN_TOL, width: .1};
           // The drawing: Open file… and its help under the Drawing head, then what is loaded.
           const info = bel("p", "Choose an ASCII DXF exported from your MCAD tool (R12 to R2018).", "bsh-note");
           let request = 0;
@@ -913,7 +913,7 @@ globalThis.WaffleBoardShapeUI = (() => {
               rowChoice("Import as", [["shape", "Board shape"], ["graphics", "Graphics on a layer"]], st.as, v => { st.as = v; paint(); }));
             if (st.as === "graphics") {
               const names = [...new Set([...LAYER_CHOICES, ...live().items.map(i => i.layer).filter(l => l && l !== "Multi")])];
-              body.append(rowChoice("Layer", names.map(n => [n, n]), st.target, v => { st.target = v; }), rowLength("Line width", st.width, v => { st.width = v; }, {min: 0, error: say}));
+              body.append(rowChoice("Layer", names.map(n => [n, WaffleLayers.name(n)]), st.target, v => { st.target = v; }), rowLength("Line width", st.width, v => { st.width = v; }, {min: 0, error: say}));
             } else body.append(rowLength("Endpoint tolerance", st.tol, v => { st.tol = v; draw(); }, {positive: true, error: say}));
             // Layer table.
             const wrap = bel("div", null, "bsh-table-wrap"), table = bel("table", null, "ui-table bsh-table", {"aria-label": "DXF layers"});
@@ -988,7 +988,7 @@ globalThis.WaffleBoardShapeUI = (() => {
                 done("Board shape imported from " + st.name + ". " + summaryText(current(target), u) + ".");
               } else {
                 Waffle.editOrThrow(ctx, () => { for (const item of added.items) target.items.push(item); }, undefined, [{doc: target, items: added.items}]);
-                done("Imported " + added.items.length + " graphics onto " + st.target + ".");
+                done("Imported " + added.items.length + " graphics onto " + WaffleLayers.name(st.target) + ".");
               }
               await globalThis.WaffleNavHost.showImportReport(r, [target.id], [st.name]);
             }

@@ -374,7 +374,6 @@ globalThis.WaffleAltiumExport = (() => {
   const mil = AR.mil;
   const COPPER = /^(Top|Bottom|Inner (\d+))$/;
   function layerOf(l) {
-    if (l === "Mechanical") return "MECHANICAL1";
     return AR.pcbLayerToName(l);
   }
   const SHAPES = {...AR.PAD_SHAPE_TO_NAME, rounded: "ROUNDEDRECTANGLE", roundedrect: "ROUNDEDRECTANGLE"};
@@ -841,7 +840,7 @@ globalThis.WaffleAltiumExport = (() => {
     const mask = (stack?.layers || []).filter(l => l.type === "Solder Mask");
     if (mask[0]) board.push(["TOPHEIGHT", mil(mask[0].thickness || .01016)], ["TOPMATERIAL", text(mask[0].material || "Solder Resist")], ["TOPCONST", n4(mask[0].dk || 3.5)]);
     if (mask[1]) board.push(["BOTTOMHEIGHT", mil(mask[1].thickness || .01016)], ["BOTTOMMATERIAL", text(mask[1].material || "Solder Resist")], ["BOTTOMCONST", n4(mask[1].dk || 3.5)]);
-    for (let k = 1; k <= 16; k++) { const name = doc.layerNames?.["Mechanical " + k]; if (name) board.push(["LAYER" + (56 + k) + "NAME", text(name)]); }
+    for (let k = 1; k <= 16; k++) { const name = doc.layerNames?.[AR.pcbLayerFromAltium(56 + k)]; if (name) board.push(["LAYER" + (56 + k) + "NAME", text(name)]); }
     push(board);
     netNames.forEach((name, k) => { push([["RECORD", "Net"], ["ID", k], ["NAME", text(name)]]); counts.nets++; });
     // Primitives. owner: component ID or null.
@@ -1093,6 +1092,8 @@ globalThis.WaffleAltiumExport = (() => {
     const altiumCopperIndex = key => AR.pcbCopperStackIndex(key, planes);
     let customPadSeq = 0;
     function pad(o, owner, world, angle, partLayer, net, source) {
+      const layer = o.drill > 0 ? "MULTILAYER" : copperLayerOf(o.layer || partLayer || "Top");
+      if (!layer) { report("Pads on unsupported layer " + (o.layer || partLayer) + " omitted."); return; }
       const at = world([o.x, o.y]), drill = o.drill || 0, rawShape = String(o.shape || "round").toLowerCase();
       const customPoly = rawShape === "custom" && Array.isArray(o.poly) && o.poly.length >= 3 && o.poly.every(q => Number.isFinite(q?.[0]) && Number.isFinite(q?.[1])) ? o.poly : null;
       const shape = customPoly ? "ROUND" : SHAPES[rawShape];
@@ -1128,7 +1129,6 @@ globalThis.WaffleAltiumExport = (() => {
         if (midRow) stack.push(["MIDXSIZE", mil(midRow.w)], ["MIDYSIZE", mil(midRow.h)], ["MIDSHAPE", SHAPES[midRow.shape] || shape || "RECTANGLE"]);
         if (botRow) stack.push(["BOTXSIZE", mil(botRow.w)], ["BOTYSIZE", mil(botRow.h)], ["BOTSHAPE", SHAPES[botRow.shape] || shape || "RECTANGLE"]);
       }
-      const layer = drill > 0 ? "MULTILAYER" : copperLayerOf(o.layer || partLayer || "Top") || "TOP";
       const customTag = customPoly ? "cp" + (++customPadSeq) : null;
       const anchorSize = customPoly ? AR.inscribedPadSize(customPoly, w, h, drill) : null;
       const padW = o.holeOnly ? 0 : (customPoly ? anchorSize : w);

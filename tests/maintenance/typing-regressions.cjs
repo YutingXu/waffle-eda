@@ -194,7 +194,8 @@ async function importDXF() {
   const layer = d.find(n => n.tagName === "SELECT" && n.attributes["aria-label"] === "Layer");
   assert.ok(layer, "the target layer picker is shown");
   const names = layer.children.map(o => o.value);
-  assert.ok(names.includes("Mechanical 1") && names.includes("Top Overlay") && names.includes("Mechanical 7"), "the picker offers the board's own layers: " + names.join(", "));
+  assert.ok(names.includes("Mechanical") && names.includes("Top Overlay") && names.includes("Mechanical 7"), "the picker offers the board's own layers: " + names.join(", "));
+  assert.ok(layer.children.some(o => o.value === "Mechanical" && o.textContent === "Mechanical 1"), "it stores a layer's key and shows its name");
   handle.close();
 }
 

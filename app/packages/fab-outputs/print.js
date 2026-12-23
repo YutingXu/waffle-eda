@@ -18,13 +18,13 @@ globalThis.WafflePrint = (() => {
   const PAPER = {A4: [210, 297], A3: [297, 420], A2: [420, 594], Letter: [215.9, 279.4], Legal: [215.9, 355.6], Tabloid: [279.4, 431.8],
     "ANSI B": [279.4, 431.8], "ANSI C": [431.8, 558.8], "ANSI D": [558.8, 863.6]};
   const LAYER_SETS = [
-    {id: "top", name: "Top layer, overlay and outline", layers: ["Top", "Silk", "Multi", "Mechanical", "Mechanical 1"]},
-    {id: "bottom", name: "Bottom layer and overlay (mirrored)", layers: ["Bottom", "Bottom silk", "Multi", "Mechanical", "Mechanical 1"], flip: true, active: "Bottom"},
+    {id: "top", name: "Top layer, overlay and outline", layers: ["Top", "Silk", "Multi", "Mechanical"]},
+    {id: "bottom", name: "Bottom layer and overlay (mirrored)", layers: ["Bottom", "Bottom silk", "Multi", "Mechanical"], flip: true, active: "Bottom"},
     {id: "inner", name: "Inner layers (one page each)", inner: true},
     {id: "composite", name: "Composite (all visible layers)", composite: true},
-    {id: "silk-top", name: "Top overlay", layers: ["Silk", "Mechanical 1"], active: "Silk"},
-    {id: "silk-bottom", name: "Bottom overlay (mirrored)", layers: ["Bottom silk", "Mechanical 1"], flip: true, active: "Bottom silk"},
-    {id: "mask-top", name: "Top solder mask", layers: ["Top mask", "Mechanical 1"], active: "Top mask"},
+    {id: "silk-top", name: "Top overlay", layers: ["Silk", "Mechanical"], active: "Silk"},
+    {id: "silk-bottom", name: "Bottom overlay (mirrored)", layers: ["Bottom silk", "Mechanical"], flip: true, active: "Bottom silk"},
+    {id: "mask-top", name: "Top solder mask", layers: ["Top mask", "Mechanical"], active: "Top mask"},
     {id: "assembly-top", name: "Assembly drawing, top", assembly: "Top"},
     {id: "assembly-bottom", name: "Assembly drawing, bottom (mirrored)", assembly: "Bottom"},
     {id: "drill", name: "Drill drawing and table", drill: true}
@@ -810,7 +810,7 @@ globalThis.WafflePrint = (() => {
       const set = SET.get(id);
       if (set.inner)
         for (const l of WaffleStackup.copperLayers(doc, defs ??= new Map((project.library || []).map(def => [def.id, def]))).slice(1, -1))
-          jobs.push({doc, kind: "pcb", set: {id: "inner", layers: [l, "Multi", "Mechanical 1"], active: l}, label: WaffleLayers.name(l), title: doc.name + " — " + WaffleLayers.name(l)});
+          jobs.push({doc, kind: "pcb", set: {id: "inner", layers: [l, "Multi", "Mechanical"], active: l}, label: WaffleLayers.name(l), title: doc.name + " — " + WaffleLayers.name(l)});
       else jobs.push({doc, kind: set.assembly ? "assembly" : set.drill ? "drill" : "pcb", set, label: set.name, title: doc.name + " — " + set.name});
     }
     // Drawing documents (drawing.js): one page per sheet at the sheet's own size.

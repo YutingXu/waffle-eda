@@ -420,6 +420,8 @@ globalThis.WaffleFabOutputs = (() => {
     const isMechanicalFilm = l => /^Mechanical \d+$/.test(l || "") && +l.slice(11) >= 2;
     for (const i of doc.items) if (isMechanicalFilm(i.layer) && !layers.has(i.layer)) layers.set(i.layer, []);
     const optInMechanical = new Set();
+    const unplotted = layer => note("Objects on " + WaffleLayers.name(layer) + " are in no Gerber file and were not plotted." +
+      (layer === "Mechanical" ? " Use Mechanical 2 or later, or an overlay." : ""));
     const append = (layer, f) => { const list = layers.get(layer); if (list) { list.push(f); return true; } return false; };
     const drills = [], parts = [], outline = [];
     // Optional attribution during translation. Normal analysis retains the original append path.
@@ -479,7 +481,8 @@ globalThis.WaffleFabOutputs = (() => {
     }
     function graphic(layer, s, frame, fallbackWidth, placement, clear) {
       if (!layers.has(layer)) {
-        if (!isMechanicalFilm(layer)) return;
+        // (A footprint's own drawings on a layer without a file are its assembly outline: only a name that is no layer is told.)
+        if (!isMechanicalFilm(layer)) { if (!frame || !WaffleLayers.key(layer)) unplotted(layer); return; }
         layers.set(layer, []);
         // Artwork on a new footprint-only layer is available by explicit selection.
         optInMechanical.add(layer);
@@ -602,6 +605,7 @@ globalThis.WaffleFabOutputs = (() => {
       const npth = d > 0 && !PCB.padPlated(p,parent,layer);
       const sp = layer === "Multi" ? span(p) : null;
       const cu = sp ? spanLayers(sp) : copper(layer) ? (stackIndex.has(layer) ? [layer] : []) : [];
+      if (!d && !cu.length && !layers.has(layer)) unplotted(layer);
       const plain = optionalLands && d > 0 && !npth && sp && isPlainThrough(p,sp);
       const fid = ++featureSeq;
       // An unnumbered pad (a mechanical or shield tab) has no pin: X2 .P needs one, so it gets only .C.
