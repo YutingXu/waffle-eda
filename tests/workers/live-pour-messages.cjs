@@ -111,9 +111,11 @@ require("../support/async-suite.cjs")(async () => {
     G.WaffleRules = {OPT_IN: {}};
     G.WaffleLazy = {release() {}, engine() { throw Error("a check asked for the engine"); }, need: async () => { G.WaffleDRCWorkerSource = "RULES"; }};
     G.WaffleWorkerPool = {blobWorker(source) { const k = made.push(source) - 1; return {postMessage(m) { sent.push(m); }, terminate() { ended.push(k); }}; }};
-    const answers = [], check = async () => {
+    // The board goes to the worker in time slices: a check is on its way once its own message has been sent.
+    const answers = [], checks = () => sent.filter(m => m.type === "drc").length, check = async () => {
+      const before = checks();
       answers.push(WaffleLivePourClient.check(board, defs, project, () => true, {operation: "online"}, session).catch(error => error));
-      for (let k = 0; k < 5; k++) await new Promise(done => setImmediate(done));
+      for (let k = 0; k < 100000 && checks() === before; k++) await new Promise(done => setImmediate(done));
     };
     await check();
     assert.deepEqual([made.length, /ENGINE/.test(made[0])], [1, false]);
