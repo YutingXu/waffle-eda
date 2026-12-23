@@ -136,10 +136,13 @@ async function sameAs2D({page, frame, key, act, state, open, open3D, at2, at3, s
     const locked = items.find(i => i.locked), command = () => page.evaluate(([name, o, ids]) => { const p = JSON.parse(JSON.stringify(WaffleNavHost.project())), d = p.documents.find(x => x.id === WaffleNavHost.doc().id); WaffleCommandsHeadless.run(p, name, {document_id: d.id, ids, ...o}); return d.items; }, [...mcp, selected]);
     if (locked) {
       assert.deepEqual(solid.items.find(i => i.id === locked.id), locked, "it stays");
-      // A program that names it is refused, or told that it was skipped.
-      if (edit === "flip") await assert.rejects(command(), /Locked objects would flip/); else if (mcp) assert.deepEqual((await command()).find(i => i.id === locked.id), locked);
+      // A program that names it is refused, or told that it was skipped. A union turns whole or not at all.
+      const union = board === "a union with a locked part";
+      if (edit === "flip") await assert.rejects(command(), /Locked objects would flip/);
+      else if (mcp && union) await assert.rejects(command(), /Grouped objects stay together/);
+      else if (mcp) assert.deepEqual((await command()).find(i => i.id === locked.id), locked);
       // A locked part is no handle to drag the others by.
-      const refused = board === "a union with a locked part" || by && locked.id === "a";
+      const refused = union || by && locked.id === "a";
       assert.match(solid.status, refused ? /unlock in Inspector$/ : /\(1 locked kept\)/);
       if (refused) { assert.deepEqual(solid.items, items, "nothing moved"); assert.equal(solid.steps, 0); return; }
     }
