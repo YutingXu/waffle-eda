@@ -1367,9 +1367,11 @@ globalThis.WaffleCollabCRDT = (() => {
     // verify: the last commit could not confirm that the replica holds the editor's project, so
     // the next one compares the whole project (diff) before relying on a journal range again.
     let verify = false;
-    /** @param {any} next @param {{recordUndo?: boolean, followed?: boolean, updates?: Array<{doc:string, before:any, after:any, tableEdit?:{id:string, before:any, after:any, beforeJSON:string, afterJSON:string, beforeVersion?:object, afterVersion?:object}}>, structure?: Array<{doc:string, items:any[], added:any[], removed:string[]}>, reconcile?: (ops:any[]) => Set<string>, full?: boolean, after?: {batch:any, project:any}}} [options] */
-    function commit(next, {recordUndo = true, followed = false, updates, structure, reconcile, full = false, after} = {}) {
-      // followed: what a peer's change took along here. No Undo step has it, and those there stay.
+    /** @param {any} next @param {{recordUndo?: boolean, followed?: Array<{doc:any, items:any[]}>, updates?: Array<{doc:string, before:any, after:any, tableEdit?:{id:string, before:any, after:any, beforeJSON:string, afterJSON:string, beforeVersion?:object, afterVersion?:object}}>, structure?: Array<{doc:string, items:any[], added:any[], removed:string[]}>, reconcile?: (ops:any[]) => Set<string>, full?: boolean, after?: {batch:any, project:any}}} [options] */
+    function commit(next, {recordUndo = true, followed, updates, structure, reconcile, full = false, after} = {}) {
+      // followed: what a peer's change took along here, all that differs right after its patch. No Undo step has it, and
+      // those there stay.
+      if (followed) updates = followed.flatMap(({doc, items}) => items.map(after => ({doc: doc.id, before: objs.has(after.id) ? fields(objs.get(after.id)) : null, after})));
       // after: the batch committed just before and the project it was made from, with no patch since. What its author's
       // Undo took back and that batch left without use is still in next: listing it unchanged is no edit.
       const left = new Set(after?.batch?.related?.filter(id => !visible(objs.get(id))));

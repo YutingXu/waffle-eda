@@ -803,7 +803,7 @@ globalThis.WaffleCollabPresence = (() => {
         }, {touched: plan.scopes, persistDerived: true});
         if (fromPeer && G.WaffleLabs?.butterEnabled("visualHistory") && G.WaffleUndoStore?.peerPatch) G.WaffleUndoStore.peerPatch(project, apply); else apply();
         // What followed the patch here is shared as well, after the edits the patch belongs to.
-        const b = followed?.length && session.r.commit(project, {followed: true});
+        const b = followed?.length && session.r.commit(project, {followed});
         if (b) queueMicrotask(() => publish(session, b, b.related));
         rememberCursor(session);
         outcome = "completed";
