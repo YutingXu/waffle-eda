@@ -680,6 +680,38 @@ globalThis.WafflePCBPours=(()=>{
     }
     return {rings,boxes,vertices,path:null,lod:[]};
   }
+  // The rings of a region held as runs, read where they are stored: nothing is decoded or kept but where each
+  // ring is. Its vertices are numbered ring after ring, each ring's first once more after its last, so that edge
+  // e runs from vertex e to e + 1: {count, start (each ring's first vertex, and one past the last), ring(z, out)
+  // (its coordinates, as contours() gives them, its first point again at the end), edge(e, out) (x, y, x, y)}.
+  // Null for a region held as text, or whose copper contours() would not read.
+  function storedRings(region){
+    const c=copperOf(region);if(!c)return null;
+    const views=c.runs.map(r=>new DataView(r.bytes.buffer,r.bytes.byteOffset,r.bytes.byteLength)),count=c.runs.reduce((n,r)=>n+r.n,0);
+    const start=new Int32Array(count+1),at=new Int32Array(count),of=new (views.length<=65536?Uint16Array:Int32Array)(count);
+    let z=0;
+    for(let j=0;j<views.length;j++)for(let k=0,run=c.runs[j];k<run.n;k++,z++){
+      const n=(run.at[k+1]-run.at[k]-4)/16;
+      if(n<3||views[j].getUint32(run.at[k],true)!==n)return null;
+      start[z+1]=start[z]+n+1;at[z]=run.at[k]+4;of[z]=j;
+    }
+    // near[e >> 5]: the ring of vertex e & ~31.
+    const near=new (count<=65536?Uint16Array:Int32Array)((start[count]>>5)+1);
+    for(let i=0,k=0;i<near.length;i++){while(k+1<count&&start[k+1]<=i<<5)k++;near[i]=k;}
+    function ring(z,out){
+      const view=views[of[z]],n=start[z+1]-start[z]-1;
+      for(let i=0,o=at[z];i<n;i++,o+=16){out[2*i]=view.getFloat64(o,true)*unit;out[2*i+1]=-view.getFloat64(o+8,true)*unit;}
+      out[2*n]=out[0];out[2*n+1]=out[1];
+      return n;
+    }
+    function edge(e,out){
+      let z=near[e>>5];while(start[z+1]<=e)z++;
+      const view=views[of[z]],o=at[z]+16*(e-start[z]),p=e+2===start[z+1]?at[z]:o+16;
+      out[0]=view.getFloat64(o,true)*unit;out[1]=-view.getFloat64(o+8,true)*unit;
+      out[2]=view.getFloat64(p,true)*unit;out[3]=-view.getFloat64(p+8,true)*unit;
+    }
+    return {count,start,ring,edge};
+  }
   function runEntry(key){const e=runCache.get(key);if(e){runCache.delete(key);runCache.set(key,e);}return e||null;}
   function keepRun(key,e){
     runCache.set(key,e);runVertices+=e.vertices;
@@ -1228,7 +1260,7 @@ globalThis.WafflePCBPours=(()=>{
   }
   // The rings of a region and their boxes are cached (no decoding needed to read them).
   const cached=region=>{const e=decoded.get(region);return !!e&&sameGeometry(e,region)||cachedShare(region)===1;};
-  const api={read,numberDigits,signalScope,signature,signatureSteps,textDigest,matchesSignature,storeSignature,contours,edgeBands,contourEdges,contourSegments,nativeContours,paint,paintWith,warm,release,region,regionLike,regionAgain,paintHook:null,displayHook:null,lod:LOD,lodRings,lodRingsAt,simplify,copperChange,
+  const api={read,numberDigits,signalScope,signature,signatureSteps,textDigest,matchesSignature,storeSignature,contours,storedRings,edgeBands,contourEdges,contourSegments,nativeContours,paint,paintWith,warm,release,region,regionLike,regionAgain,paintHook:null,displayHook:null,lod:LOD,lodRings,lodRingsAt,simplify,copperChange,
     table,runsOf,ringBoxes,cached,view,viewDamage,
     copperOf,withCopper,isCopper,heldField,heldFields,dataKey,sameData,dataLength,hasData,fieldsOf,runLookup,runIds,fromRuns,runRecord,copperRuns,copperArcs,copperBytes,copperRunSizes,copperDelta,copperText,arcsText,runStats:()=>({runs:runCache.size,vertices:runVertices,pathVertices:runPathVertices,lodVertices,regionPaths:paths.size})};
   return api;
