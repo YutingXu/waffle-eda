@@ -40,6 +40,28 @@ test("a polygon poured with its own clearance below the rule is reported, settin
   assert.equal(near[0].type, "pourClearance");
 });
 
+test("a refill beside one pad of a part measures the pads near it, not the part's others", () => {
+  const D = WaffleDRCOnline, pads = Array.from({length: 23}, (_, k) => ({number: String(k + 1), x: k, y: 0, w: .3, h: .3, shape: "rect", layer: "Top"}));
+  const defs = new Map([["j", {id: "j", name: "j", pins: [], footprint: {pads, shapes: []}}]]), doc = board(.2), session = P.session(), book = R.migrate(rules(.2));
+  doc.items.push({id: "j1", kind: "part", def: "j", ref: "J1", x: 3, y: 8, angle: 0, layer: "Top", pinNets: Object.fromEntries(pads.map(p => [p.number, "SIG"]))}, {id: "v", kind: "via", net: "SIG", layer: "Multi", x: 24.5, y: 8.7, diameter: .6, drill: .3});
+  const fill = () => { doc.rules = rules(.2); doc.pcbDrawing = {...doc.pcbDrawing, pours: PP.repourAll(doc, defs, {reuse: false}).regions}; };
+  // (an arc's own clearance, on a board without one: how far a session looks around a change, and no finding here)
+  book.list.find(r => r.type === "clearance").objects = {"poly-arc": .6};
+  let seq = 0;
+  const check = ids => {
+    const boxes = new Map(doc.items.map(i => [i.id, D.extent(i, doc, defs)]));
+    const it = session.steps(doc, defs, book, {key: "board", seq: seq++, changes: {ids: new Set(ids), items: new Map(doc.items.filter(i => ids.includes(i.id)).map(i => [i.id, i]))}, board: WaffleSpatial.boardObjects(WaffleSpatial.boardOrder(doc), boxes)});
+    let step = it.next(); while (!step.done) step = it.next();
+    assert.deepEqual(step.value.violations, P.verify(doc, defs, book).violations);
+    return step.value;
+  };
+  fill(); check([]); check([]);
+  doc.items = doc.items.map(i => i.id === "v" ? {...i, y: 8.8} : i); fill();
+  const r = check(["v"]);
+  assert.equal(r.mode, "incremental");
+  assert.ok(r.objects > 1 && r.objects < 8, "objects measured: " + r.objects);
+});
+
 test("a refill's new copper is compared with every object near it, wherever its box is known from", () => {
   // The pour comes closer to a via that has no finding yet: one never edited, or moved by an edit before the refill.
   // The session asks the board's objects it is given (some without a box) or its own, or one source after the other.
