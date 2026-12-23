@@ -1,7 +1,8 @@
 "use strict";
-// The editor's own edits (Delete, Shelve, Undo, Redo) and the copper of the pour they take away.
+// The editor's own edits (Delete, Shelve, Undo, Redo) and the copper of the pour they take away, and a picture
+// of the selection, which holds none that is not selected.
 const assert = require("node:assert/strict");
-const {setup} = require("../integration/integration.cjs");
+const {setup} = require("../integration/integration.cjs"), {appFile} = require("../support/app-source-paths.cjs");
 
 require("../support/async-suite.cjs")(async () => {
   await setup({demo: false});
@@ -35,5 +36,28 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(film(), 1, "Redo " + name + " in the film");
     await H.act("undo");
   }
-  console.log("copper editor edits: Delete and Shelve, each with Undo and Redo");
+
+  // Export Selection: a picture of one track holds no copper of the board's pours or of an import's artwork.
+  const routes = {}, saved = globalThis.WaffleButter, observer = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = undefined; // the picture's surface is not an element, which a browser's refuses
+  globalThis.WaffleButter = {...saved, register: (name, handlers) => { routes[name] = handlers; }};
+  try { require(appFile("design-drop-service.js")); } finally { globalThis.WaffleButter = saved; }
+  await WaffleLazy.need(["WafflePDF"]);
+  for (const poured of [false, true]) {
+    const project = A.project("Picture"), doc = project.documents.find(d => d.kind === "pcb"), defs = new Map(project.library.map(d => [d.id, d]));
+    doc.outline = rect(0, 0, 60, 40);
+    doc.items = [{id: "t", kind: "track", layer: "Bottom", net: "X", width: .3, points: [[5, 5], [25, 25]]}];
+    doc.pcbDrawing = {annotations: {}, pours: [WafflePCBPours.region([rect(10, 6, 20, 12)], "Top", "GND")]};
+    WafflePCBPours.storeSignature(doc, defs, project);
+    if (poured) {
+      doc.items.push({...P.make(rect(8, 14, 40, 30), {net: "VCC", layer: "Top", pourIndex: 0, removeDeadCopper: false}), id: "g"});
+      P.apply(doc, defs, {project});
+      assert.deepEqual(doc.pcbDrawing.pours.map(r => r.net), ["GND", "VCC"]);
+    }
+    const {file} = await routes.drop["export-selection"]({documentId: doc.id, objectIds: ["t"], format: "svg", width: 400}, {project, mode: "write"});
+    assert.match(file.data, /<path [^>]*stroke-linecap="round"/, "the track");
+    assert.doesNotMatch(file.data, /fill-rule="evenodd"|<text/, "copper that is not selected" + (poured ? ", beside a pour" : ""));
+  }
+  globalThis.ResizeObserver = observer;
+  console.log("copper editor edits: Delete and Shelve, each with Undo and Redo; a picture of the selection");
 });

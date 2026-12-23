@@ -172,6 +172,8 @@
     if (mode !== "write") return {result};
     const defs = new Map(project.library.map(def => [def.id,def]));
     const cropped = {...doc, items, outline:[]};
+    // The copper of the selected pours only: copper without a pour cannot be selected.
+    if (doc.pcbDrawing) cropped.pcbDrawing = {...doc.pcbDrawing, pours:G.WaffleCopper.regions(doc).filter(r => wanted.has(r.polygon))};
     const [left,top,right,bottom] = G.Waffle.docBounds(cropped,defs);
     const margin = Math.max(right-left,bottom-top,1) * .04;
     const w = right-left+2*margin, h = bottom-top+2*margin;

@@ -270,12 +270,12 @@ test("a folder conversion keeps imported copper verified", async () => {
   } finally { await worker.terminate(); }
 });
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   let failed = 0;
   for (const [name, run] of cases) {
     try { await run(); console.log("ok " + name); }
     catch (e) { failed++; console.log("FAIL " + name + "\n  " + String(e.stack || e).split("\n").slice(0, 12).join("\n  ")); }
   }
-  if (failed) process.exitCode = 1;
-  else console.log("copper writer: " + cases.length + " passed");
-})();
+  if (failed) throw Error(failed + " of " + cases.length + " failed");
+  console.log("copper writer: " + cases.length + " passed");
+});

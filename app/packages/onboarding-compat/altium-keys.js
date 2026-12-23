@@ -123,6 +123,7 @@ globalThis.WaffleAltiumKeys = (() => {
     const rect = (b, pad = 0) => fills.push({rect:[b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad]});
     const corners = (w, h, at) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => at([sx * w / 2, sy * h / 2]));
     if (doc.kind === "pcb") {
+      const poured = new Set(WaffleCopper.regions(doc).map(r => r.polygon));
       for (const i of doc.items) {
         if (i.kind === "part") {
           const g = A().gate?.(A().geometries(defs.get(i.def), "pcb"), i);
@@ -138,7 +139,7 @@ globalThis.WaffleAltiumKeys = (() => {
         else if (i.kind === "via") fills.push({circle:[i.x, i.y, (i.diameter || .6) / 2]});
         else if (i.kind === "pad") fills.push({poly:corners(i.w || i.diameter || .5, i.h || i.diameter || .5, q => A().world(q, i))});
         // A pour's outline only when it has no poured copper yet (poured regions are cut in overlay()).
-        else if (i.kind === "polygon" && i.points?.length > 2 && !(doc.pcbDrawing?.pours || []).some(r => r.polygon === i.id)) fills.push({poly:i.points});
+        else if (i.kind === "polygon" && i.points?.length > 2 && !poured.has(i.id)) fills.push({poly:i.points});
       }
     } else {
       if (members && !members.ids.size && !members.pins.length) return {fills, strokes:[]};
@@ -206,7 +207,7 @@ globalThis.WaffleAltiumKeys = (() => {
       if (!maskCanvas) maskCanvas = document.createElement("canvas");
       if (maskCanvas.width !== cv.width || maskCanvas.height !== cv.height) {maskCanvas.width = cv.width; maskCanvas.height = cv.height; maskKey = null;}
       // Rebuilt only when the view, the canvas size, the net's shapes or its pours change.
-      const t = ctx.getTransform(), pours = doc.kind === "pcb" ? doc.pcbDrawing?.pours || null : null;
+      const t = ctx.getTransform(), pours = doc.kind === "pcb" ? WaffleCopper.regions(doc) : null;
       const key = [cv.width, cv.height, t.a, t.b, t.c, t.d, t.e, t.f, paths, pours, pours?.length, net, c.alpha, c.dim, scale, !!globalThis.WafflePCBPours];
       if (!maskKey || key.some((v, k) => v !== maskKey[k])) {
         const m = maskCanvas.getContext("2d");
