@@ -948,7 +948,7 @@
     try{
       if(d?.before&&releaseDrag()){
         // (Not a drag of the 3D view: it ended there too, and the 2D pointer does not hold it.)
-        if(d.kind==="move"&&d.id!=="3d"){
+        if(d.id!=="3d"){
           // In a panel the user may have typed the angle or the side itself: a turn made in the hand is then not added to it.
           const turns=d.turns||[],keep=!panelAct,owned=PS.holdDraft(navHost);
           resume=()=>{
@@ -956,7 +956,8 @@
             const why=!owned()?DRAFT_LEFT:!doc().items.includes(d.item)&&"what it holds is gone";
             if(why){noteEnded("The move was cancelled: "+why+".");return;}
             holdAgain(d,keep?turns:[]);
-            if(!keep&&turns.length)noteEnded("The turn or flip made during the move was put back.");
+            if(!drag)noteEnded("The move was cancelled: what it holds was changed meanwhile.");
+            else if(!keep&&turns.length)noteEnded("The turn or flip made during the move was put back.");
           };
         }
         else noteEnded("Move cancelled.");
@@ -1323,7 +1324,7 @@
     // Every sheet with channel groups settles, whichever document is current: an edit can reach a Master from anywhere.
     const CH=globalThis.WaffleSchChannels,chDocs=()=>CH?project.documents.filter(d=>d.channelGroups?.length):[];
     for(const d of chDocs())CH.prepareSettle(d);
-    const wasLocked=WaffleRevisionRecord.locked(project);
+    const wasLocked=scope&&WaffleRevisionRecord.locked(project);
     const apply=()=>{
       fn();
       if(typeof touched==="function")touched=touched();
@@ -1339,8 +1340,8 @@
         const peer=scope&&r?.teardrops?.length&&live?.guardObjects?.(r.teardrops);
         if(peer){refuse(peer);throw blocked;}
       }
-      // A released design's boards can come from another program: once it is a draft, their dimensions follow.
-      if(wasLocked)opened=globalThis.WaffleBoardEdit?.followDimensions(project)||[];
+      // A draft opened or started can hold boards another program left behind: the dimensions of them all follow.
+      if(!WaffleRevisionRecord.sameState(before.draft,WaffleRevisionRecord.draftState(project)))opened=globalThis.WaffleBoardEdit?.followDimensions(project)||[];
       for(const d of chDocs()){const ch=CH.settle(project,d,defs);if(ch.length)followed=true;if(ch.message)chNotes.push(ch.message);}
       // A generic definition the edit took the last part from leaves the library with it (generic-definitions.js).
       globalThis.WaffleGenericDefinitions?.settle(project,touched,d0,UNDO);
@@ -2852,11 +2853,19 @@
     const wire=!how.detach&&item.kind==="wire"&&selectedIds.size===1,segment=wire?WaffleWireEdit.begin(doc(),item,defs,p,b=>view.query(doc(),defs,b),how.pick):null;
     beginMoveDrag({kind:"move",item,start:view.worldToScreen(p),origin:p,anchor:WaffleEditSelection.originOf(item).slice(),segment,before:null,...how});draw();
   }
-  // Takes up a move that an edit interrupted (clearForEdit), at the pointer. turns: turns and flips to make again.
-  function holdAgain({item,origin,id,detach,frameOnly,corner,pick,sticky,shift},turns){
-    beginHeld(item,origin,{id,detach,frameOnly,corner,pick,sticky,shift});
+  function beginResize(item,resize,id,start){
+    drag={kind:"resize",id,item,start,resize,before:null,beforePolys:schSnapshot(doc(),[item])};
+    setCursor("editor-gesture",gripCursor(resize.grip),{layer:"gesture"});info("Drag to size. Escape cancels.");
+  }
+  const gripAt=(item,p,tolerance=7/view.scale())=>globalThis.WaffleSchObjects?.resizeAt?.(item,p,tolerance,doc(),defs);
+  // Takes up a move, a text or a grip that an edit interrupted (clearForEdit), at the pointer. turns: turns and flips to
+  // make again. (The grip can be gone from its place.)
+  function holdAgain({kind,t,resize,item,origin,start,id,detach,frameOnly,corner,pick,sticky,shift},turns){
+    if(kind==="text"){drag={kind,id,t,item,start,origin,before:null};liftText();}
+    else if(kind==="resize"){const grip=gripAt(item,resize.grip.at,1e-6);if(grip)beginResize(item,grip,id,start);}
+    else beginHeld(item,origin,{id,detach,frameOnly,corner,pick,sticky,shift});
     for(const turn of turns)if(drag)turn();
-    if(drag&&pointer)moveDrag(pointer,view.worldToScreen(pointer),{shiftKey:shift});
+    if(drag&&pointer)followPointer(pointer,view.worldToScreen(pointer),{shiftKey:shift});
   }
   function dropSticky(){
     const d=drag,picked=tool==="move-object";endDrag(false);
@@ -2896,8 +2905,8 @@
     const gripRadius=6/view.scale(),selectedWire=!pcb()&&!e.shiftKey&&selectedIds.size===1?active():null;
     const copy=e.pointerType==="touch"&&e.ctrlKey&&globalThis.WaffleTouchPrecision;
     // Schematic: clicking any grip of the selected resizable card resizes it even on the grip's outer half.
-    const gripResize=!pcb()&&!e.shiftKey&&!copy&&selectedWire&&!(e.ctrlKey||e.metaKey)&&globalThis.WaffleSchObjects?.resizeAt?.(selectedWire,p,7/view.scale(),doc(),defs);
-    if(gripResize){drag={kind:"resize",id:e.pointerId,item:selectedWire,start:s,resize:gripResize,before:null,beforePolys:schSnapshot(doc(),[selectedWire])};setCursor("editor-gesture",gripCursor(gripResize.grip),{layer:"gesture"});info("Drag to size. Escape cancels.");return;}
+    const gripResize=!pcb()&&!e.shiftKey&&!copy&&selectedWire&&!(e.ctrlKey||e.metaKey)&&gripAt(selectedWire,p);
+    if(gripResize){beginResize(selectedWire,gripResize,e.pointerId,s);return;}
     // PCB: clicking a grip handle on a selected parametric meander resizes its span or amplitude.
     const meanderGrip=pcb()&&!e.shiftKey&&!copy&&!(e.ctrlKey||e.metaKey)&&selectedIds.size>0&&doc().lengthTuning?.meanders?.length&&globalThis.WaffleLength?.resizeAt?.(doc(),selectedIds,p,7/view.scale());
     if(meanderGrip){
@@ -2927,8 +2936,8 @@
     const frameOnly=(e.ctrlKey||e.metaKey)&&globalThis.WaffleSchObjects?.isFrame(hit);
     if(frameOnly && selectedIds.size>1)choose(hit.id);
     // Schematic: a grip of the selected rectangle resizes it.
-    const resize=!pcb()&&selectedIds.size===1&&selectedIds.has(hit.id)&&globalThis.WaffleSchObjects?.resizeAt?.(hit,p,7/view.scale(),doc(),defs);
-    if(resize&&!e.shiftKey&&!copy&&!frameOnly){drag={kind:"resize",id:e.pointerId,item:hit,start:s,resize,before:null,beforePolys:schSnapshot(doc(),[hit])};setCursor("editor-gesture",gripCursor(resize.grip),{layer:"gesture"});info("Drag to size. Escape cancels.");return;}
+    const resize=!pcb()&&selectedIds.size===1&&selectedIds.has(hit.id)&&gripAt(hit,p);
+    if(resize&&!e.shiftKey&&!copy&&!frameOnly){beginResize(hit,resize,e.pointerId,s);return;}
     if(e.shiftKey){
       const next=new Set(selectedIds),drop=next.has(hit.id);for(const id of ids)drop?next.delete(id):next.add(id);
       assignSelection(next,hit.id);chromeLater("selection");draw();return;
@@ -3046,26 +3055,8 @@
       if(r?.gauge?.text)info(r.gauge.text);
       drawPointer();return;
     }
-    if(drag?.kind==="resize"&&(drag.before||Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])>3)){
-      if(!drag.before){if(!pcb())globalThis.WaffleSchChannels?.captureBaselines?.(doc());drag.free=A.locks.group([drag.item]);drag.before=snapshot();}
-      const smoothCard=drag.item.kind==="textframe"||drag.item.kind==="image";
-      const step=touchFree()||(smoothCard&&!e.shiftKey)?0:A.snapStep(doc());
-      drag.resize.move(p,step);
-      const boxKey=drag.item.x+","+drag.item.y+","+drag.item.w+","+drag.item.h;
-      if(boxKey!==drag.lastBox){
-        drag.lastBox=boxKey;
-        invalidateViews(doc(),drag.resize.changed===undefined?[drag.item]:drag.resize.changed);
-        info("Size "+len(drag.item.w)+" × "+len(drag.item.h));
-      }
-    }
-    if(drag?.kind==="text"&&(drag.before||Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])>3)){
-      if(!drag.before){if(!pcb())globalThis.WaffleSchChannels?.captureBaselines?.(doc());drag.before=snapshot();drag.session=SF().session(doc(),defs,drag.t);if(!drag.session){drag=null;return;}navEmit("move-intent",drag);}
-      // Snaps to the grid like Altium; Ctrl/⌘ or Shift (or the touch modifier) places it freely.
-      const step=touchFree()||e.ctrlKey||e.metaKey||e.shiftKey||(pcb()&&pcbEdit&&!pcbEdit.snapPrefs.grid)?0:A.snapStep(doc());
-      const at=drag.session.anchor.map((v,k)=>A.snap(v+p[k]-drag.origin[k],step));
-      if(""+at!==""+drag.last){drag.session.move(at);drag.last=at;invalidateViews(doc(),[drag.item]);navEmit("move-preview",drag);}
-    }
-    else if(!drag&&!space&&tool==="select"&&e.pointerType!=="touch"){
+    if(drag){followPointer(p,s,e);if(!drag)return;}
+    else if(!space&&tool==="select"&&e.pointerType!=="touch"){
       if(doc().kind==="schematic"){
         const selItem=selectedIds.size===1?active():null;
         const g=selItem&&globalThis.WaffleSchObjects?.grips?.(selItem).find(q=>Math.hypot(q.at[0]-p[0],q.at[1]-p[1])<=7/view.scale());
@@ -3078,9 +3069,39 @@
         setCursor("editor-hover",mg?meanderGripCursor(mg):"");
       }
     }
-    if(drag?.kind==="move"){moveDrag(p,s,e);if(!drag)return;}
     pcbEdit?.pointerMove(p);
     if(pointerArtwork())drawPointer();
+  }
+  // What a drag that changes the document as it goes does for the pointer at p. It can end there: nothing to take hold of.
+  function followPointer(p,s,e){
+    if(drag.kind==="move")moveDrag(p,s,e);
+    else if(!drag.before&&Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])<=3)return;
+    else if(drag.kind==="resize")resizeDrag(p,e);
+    else if(drag.kind==="text")textDrag(p,e);
+  }
+  function resizeDrag(p,e){
+    if(!drag.before){if(!pcb())globalThis.WaffleSchChannels?.captureBaselines?.(doc());drag.free=A.locks.group([drag.item]);drag.before=snapshot();}
+    const smoothCard=drag.item.kind==="textframe"||drag.item.kind==="image";
+    const step=touchFree()||(smoothCard&&!e.shiftKey)?0:A.snapStep(doc());
+    drag.resize.move(p,step);
+    const boxKey=drag.item.x+","+drag.item.y+","+drag.item.w+","+drag.item.h;
+    if(boxKey!==drag.lastBox){
+      drag.lastBox=boxKey;
+      invalidateViews(doc(),drag.resize.changed===undefined?[drag.item]:drag.resize.changed);
+      info("Size "+len(drag.item.w)+" × "+len(drag.item.h));
+    }
+  }
+  function liftText(){
+    if(!pcb())globalThis.WaffleSchChannels?.captureBaselines?.(doc());
+    drag.before=snapshot();drag.session=SF().session(doc(),defs,drag.t);
+    if(drag.session)navEmit("move-intent",drag);else drag=null;
+  }
+  function textDrag(p,e){
+    if(!drag.before){liftText();if(!drag)return;}
+    // Snaps to the grid like Altium; Ctrl/⌘ or Shift (or the touch modifier) places it freely.
+    const step=touchFree()||e.ctrlKey||e.metaKey||e.shiftKey||(pcb()&&pcbEdit&&!pcbEdit.snapPrefs.grid)?0:A.snapStep(doc());
+    const at=drag.session.anchor.map((v,k)=>A.snap(v+p[k]-drag.origin[k],step));
+    if(""+at!==""+drag.last){drag.session.move(at);drag.last=at;invalidateViews(doc(),[drag.item]);navEmit("move-preview",drag);}
   }
   function moveDrag(p,s,e={}){
     if(!drag.before&&Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])<=3)return;

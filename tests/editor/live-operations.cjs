@@ -8,6 +8,8 @@
 //  - an edit of the held object is still there;
 //  - a drop that was made lands, except on another window's design;
 //  - an operation that left nothing was cancelled, and the status line said so;
+//  - what a tool has laid is in its own draft once a revision command or the release checks have run;
+//  - on every board of a draft that is open, a dimension another program left behind is where its vias are;
 //  - Undo takes back each step (strict: an undeclared write throws).
 // ONLY=<text> runs the pairs whose "kind / way" contains it, and prints them.
 // Run: node tests/editor/live-operations.cjs
@@ -22,7 +24,7 @@ require("../support/async-suite.cjs")(async () => {
   const {window, document, folders, openPanel} = await setup({demo: false});
   globalThis.ATRIUM_UNDO_VERIFY = "throw";
   const H = WaffleNavHost, canvas = H.canvas(), wait = ms => new Promise(done => setTimeout(done, ms));
-  await WaffleLazy.need(["WaffleRevisionStore", "WaffleRevisionsUI", "WaffleUndoStore", "WaffleRouter", "WafflePCBDrawUI", "WaffleRooms", "WaffleDrawing", "WaffleDrawingUI", "WafflePanel", "WafflePanelUI", "WaffleSyncStatus", "WaffleLength", "WafflePastePlan"]);
+  await WaffleLazy.need(["WaffleRevisionStore", "WaffleRevisionsUI", "WaffleUndoStore", "WaffleRouter", "WafflePCBDrawUI", "WaffleRooms", "WaffleDrawing", "WaffleDrawingUI", "WafflePanel", "WafflePanelUI", "WaffleSyncStatus", "WaffleLength", "WafflePastePlan", "WaffleSchFields", "WafflePCBDraw", "WaffleOutputJobs", "WaffleReleaseUI"]);
   const R = WaffleRevisionStore, RUI = WaffleRevisionsUI;
   const statusNode = document.getElementById("status");
   let said = [];
@@ -42,9 +44,11 @@ require("../support/async-suite.cjs")(async () => {
 
   // One project: a board, a sheet, a drawing and a panel, in draft B with draft A parked. Each run opens a copy.
   const project = Waffle.project("Live", [DEF]), sheet = project.documents.find(d => d.kind === "schematic"), board = project.documents.find(d => d.kind === "pcb");
-  Object.assign(sheet, {id: "sheet", items: [part("a", 60, 40), {id: "w", kind: "wire", points: [[20, 60], [40, 60]]}]});
-  Object.assign(board, {id: "board", grid: .5, outline: [[0, 0], [120, 0], [120, 80], [0, 80]], items: [part("j1", 20, 60), {id: "tail", kind: "track", points: [[60, 40], [70, 40]], width: .2, layer: "Top", net: "A"}, part("j4", 60, 40), part("j2", 40, 60), part("j3", 20, 95),
+  Object.assign(sheet, {id: "sheet", items: [part("a", 60, 40), {id: "w", kind: "wire", points: [[20, 60], [40, 60]]},
+    {id: "note", kind: "textframe", x: 90, y: 70, w: 30, h: 20, text: "Note"}]});
+  Object.assign(board, {id: "board", grid: .5, outline: [[0, 0], [120, 0], [120, 80], [0, 80]], items: [part("j1", 20, 60), {id: "tail", kind: "track", points: [[60, 40], [70, 40]], width: .2, layer: "Top", net: "A"}, part("j4", 60, 40), {...part("j2", 40, 60), refAt: [6, -6]}, part("j3", 20, 95),
     {id: "v", kind: "via", x: 60, y: 60, diameter: 1, drill: .5, layer: "Multi", net: "GND"}, {id: "far", kind: "via", x: 110, y: 70, diameter: 1, drill: .5, layer: "Multi", net: "GND"},
+    {id: "farther", kind: "via", x: 115, y: 70, diameter: 1, drill: .5, layer: "Multi", net: "GND"},
     {id: "g", kind: "graphic", layer: "Top", points: [[80, 10], [100, 10], [100, 25], [80, 25]], fill: true, closed: true, width: 0},
     {id: "long", kind: "track", points: [[5, 5], [45, 5]], width: .2, layer: "Top", net: "A"},
     {id: "wall", kind: "track", points: [[25, 69.8], [55, 69.8]], width: .2, layer: "Top", net: "W"},
@@ -66,8 +70,11 @@ require("../support/async-suite.cjs")(async () => {
   H.selectDocument("board");
   await openPanel("messages"); // (the Properties panel would be built again at every step)
   const A = H.project().revision.id;
-  assert.ok(await RUI.newFrom({}, null), statusNode.textContent);
-  const B = H.project().revision.id, fixture = Waffle.clone(H.project());
+  await H.requireRevisions();
+  // Another program made B from A, and left the dimension behind in both.
+  const fixture = Waffle.clone(H.project()), behind = [[107, 70], [115, 70]];
+  fixture.documents.find(d => d.id === "board").items.push({...WafflePCBDraw.dimensionItem("aligned", behind, {offset: 2, refs: ["far", "farther"].map(id => ({id}))}), id: "dimension"});
+  const B = WaffleRevisionRecord.allow(() => R.newFrom(fixture, null), fixture).id;
   const router = globalThis.WaffleRouter, lazy = globalThis.WaffleLazy;
   let releaseRouter = () => {};
   // The router module is still loading, until releaseRouter().
@@ -84,14 +91,14 @@ require("../support/async-suite.cjs")(async () => {
     seen: p => seen ? seen(p.documents.find(x => x.id === d).items.find(i => i.id === id)) : Object.entries(fields).every(([k, v]) => JSON.stringify(p.documents.find(x => x.id === d).items.find(i => i.id === id)[k]) === JSON.stringify(v))});
   const field = (d, name, write, seen) => ({touched: () => [{doc: doc(d), items: [], fields: name}], write: p => write(p.documents.find(x => x.id === d)), seen: p => seen(p.documents.find(x => x.id === d))});
   const screen = (world, dx, dy) => { const s = H.view().worldToScreen(world); return H.view().screenToWorld([s[0] + dx, s[1] + dy]); };
-  const draw = (on, tool, ...points) => ({on, owns: ["new"], async start() { await act(tool); points.forEach((p, k) => k < points.length - 1 ? click(p) : hover(p)); }});
+  const draw = (on, tool, ...points) => ({on, owns: ["new"], lays: true, async start() { await act(tool); points.forEach((p, k) => k < points.length - 1 ? click(p) : hover(p)); }});
   const drag = (on, ids, from, to, held, more) => ({on, owns: [ids[0]], held, async start() { await choose(...ids); press(from, to); }, ...more});
   const corner = (points, at) => JSON.stringify(points).includes(JSON.stringify(at));
   const KINDS = {
     "a line": draw("board", "pcb-line", [60, 20], [70, 20], [70, 30]),
-    "a dimension": draw("board", "pcb-dim-linear", [60, 20], [70, 20], [65, 25]),
+    "a dimension": {...draw("board", "pcb-dim-linear", [60, 20], [70, 20], [65, 25]), lays: false}, // (it is whole with its last point)
     "a route": draw("board", "route", [20, 60], [30, 60], [30, 70]),
-    "a route that pushes a track": {on: "board", owns: ["new", "wall"], held: change("board", "wall", {points: [[25, 69.8], [58, 69.8]]}, i => corner(i.points, [58, 69.8])), async start() {
+    "a route that pushes a track": {on: "board", owns: ["new", "wall"], lays: true, held: change("board", "wall", {points: [[25, 69.8], [58, 69.8]]}, i => corner(i.points, [58, 69.8])), async start() {
       await act("route"); click([20, 62.54]);
       for (let k = 0; k < 9 && H.routeTool().state().mode !== "push"; k++) H.executeKey("route-conflict");
       click([30, 69.5]); click([45, 69.5]); hover([45, 68]);}},
@@ -101,10 +108,14 @@ require("../support/async-suite.cjs")(async () => {
       await choose(...WaffleLength.meanderItems(H.doc(), def).map(i => i.id)); press([x + end, y], [x + end + 2, y]); assert.equal(H.drag()?.kind, "meander-resize"); }},
     "a wire": draw("sheet", "route", [20, 20], [40, 20], [40, 30]),
     "a schematic line": draw("sheet", "sch-line", [20, 20], [40, 20], [40, 30]),
-    "a drawing line": {on: "drawing", owns: ["drawing.lines"], async start() { await act("drawing-line"); click([ox + 30, oy + 100]); click([ox + 80, oy + 100]); hover([ox + 80, oy + 140]); }},
+    "a drawing line": {on: "drawing", owns: ["drawing.lines"], lays: true, async start() { await act("drawing-line"); click([ox + 30, oy + 100]); click([ox + 80, oy + 100]); hover([ox + 80, oy + 140]); }},
     "a move": drag("board", ["v"], [60, 60], [64, 66], change("board", "v", {net: "X"})),
     "a turned move": drag("board", ["j2"], [40, 60], [46, 66], change("board", "j2", {value: "X"}), {async start() { await choose("j2"); press([40, 60], [46, 66]); key(" ", "Space"); }}),
-    "a resize": drag("board", ["long"], [45, 5], [50, 8], change("board", "long", {net: "X"})),
+    "a track end's move": drag("board", ["long"], [45, 5], [50, 8], change("board", "long", {net: "X"})),
+    "a designator's move": drag("board", ["j2"], [46.2, 53.8], [54, 60], change("board", "j2", {value: "X"})),
+    "a sheet label's turned move": {on: "sheet", owns: ["a"], held: change("sheet", "a", {value: "X"}), async start() {
+      const {at} = WaffleSchFields.find(H.doc(), H.defs(), {id: "a", key: "ref"}); press(at, [at[0] + 8, at[1] - 6]); key(" ", "Space"); assert.equal(H.drag()?.kind, "text"); }},
+    "a note's size": drag("sheet", ["note"], [120, 90], [130, 100], change("sheet", "note", {text: "X"})),
     "a sheet part's move": drag("sheet", ["a"], [65.08, 42], [75.24, 52.16], change("sheet", "a", {value: "X"})),
     "Move object": {on: "board", owns: ["v"], held: change("board", "v", {net: "X"}), async start() { await choose("v"); await act("move-selection"); if (H.tool() === "pick-point") click([60, 60]); await wait(2); hover([64, 66]); }},
     "a drop that waits for the router": drag("board", ["j4"], [60, 40], [64, 34], change("board", "j4", {value: "X"}), {owns: ["j4", "tail"], async start() {
@@ -128,7 +139,7 @@ require("../support/async-suite.cjs")(async () => {
 
   // ------------------------------------------------------------ what can happen meanwhile
   // draft: another draft is open after it (copies: made from this one). steps: Undo can take it all back.
-  // keeps: what is live stays in the hand. quiet: the user took it back, or its document with it.
+  // command: it ends what is live first. keeps: what is live stays in the hand. quiet: the user took it back, or its document with it.
   const requireClosure = H.requireProjectClosure;
   const slowly = (run, ms = 15) => async kind => { H.requireProjectClosure = async o => { await wait(ms); return requireClosure(o); }; try { await run(kind); } finally { H.requireProjectClosure = requireClosure; } };
   const allow = run => { let ok; WaffleRevisionRecord.allow(() => { ok = run(); }, H.project()); return ok; };
@@ -151,9 +162,10 @@ require("../support/async-suite.cjs")(async () => {
     await session.synchronize([], true);
   };
   const WAYS = {
-    "New revision": {draft: true, copies: true, steps: true, run: () => RUI.newFrom({}, "")},
-    "Open another draft, once the folder is read": {draft: true, steps: true, run: slowly(() => RUI.switchDraft({}, A))},
-    "begun while the folder is read": {draft: true, steps: true, late: true},
+    "New revision": {command: true, draft: true, copies: true, steps: true, run: () => RUI.newFrom({}, "")},
+    "Open another draft, once the folder is read": {command: true, draft: true, steps: true, run: slowly(() => RUI.switchDraft({}, A))},
+    "begun while the folder is read": {command: true, draft: true, steps: true, late: true},
+    "the release checks": {command: true, steps: true, run: async () => { await RUI.release({}); await wait(20); document.querySelector("dialog[open]").close(); }},
     "an edit that opens a draft": {draft: true, steps: true, run: () => allow(() => H.edit(openA, "Open", H.touchedAll))},
     "a draft opened elsewhere": {draft: true, run: () => allow(() => H.derive(openA, {touched: H.touchedAll()}))},
     "Undo to another draft": {draft: true, quiet: true, before: () => RUI.switchDraft({}, A), run: async () => { for (let k = 0; k < 9 && H.project().revision.id !== B; k++) { H.act("undo"); await wait(5); } }},
@@ -229,10 +241,13 @@ require("../support/async-suite.cjs")(async () => {
         const mine = differs(control.now.get(control.begunIn), got.now.get(got.begunIn)), strange = mine.filter(k => !own.has(k.replace(/\+*$/, "")));
         at.forEach(([id, design], k) => assert.deepEqual(differs(was[k][1], design), way.copies && id === got.open ? mine : [], "the other draft is as the control's"));
         assert.deepEqual(strange, [], "nothing but its own object changed in its draft");
+        if (way.command && kind.lays) assert.ok(!got.kept && mine.length, "what is laid goes in first; " + got.said);
+        if (way.draft || !/release/.test(wayName)) for (const {items = []} of got.project.documents) for (const {points} of items.filter(i => i.dimension?.refs))
+          assert.deepEqual(points, ["far", "farther"].map(id => items.find(i => i.id === id)).map(v => [v.x, v.y]), "the dimension is where its vias are");
         if (way.needs === "held") assert.ok(kind.held.seen(got.project), "the edit of what it holds is there; " + got.said);
         if (!mine.length && !got.kept && !way.quiet && (way.draft || kindName !== "a placement")) assert.match(got.said, /cancelled|discarded/i, "it left nothing, and the status says so");
         if (/router/.test(kindName) && !way.quiet && !/window/.test(wayName)) assert.ok(mine.length, "a drop that was made lands; " + got.said);
-        if (way.keeps && !/resize|router/.test(kindName)) assert.ok(got.kept, "it stays in the hand; " + got.said);
+        if (way.keeps && !/router/.test(kindName)) assert.ok(got.kept, "it stays in the hand; " + got.said);
         assert.deepEqual(got.undone ?? [], [], "Undo takes back every step");
       } catch (e) { failures.push(name + ": " + e.message.split("\n").slice(0, 12).join(" ")); if (only) console.log(e.stack); }
     }

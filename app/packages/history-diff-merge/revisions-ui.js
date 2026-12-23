@@ -96,10 +96,9 @@ globalThis.WaffleRevisionsUI = (() => {
       return out;
     };
     // A draft is parked, opened or started from the whole design: a folder project first reads every document and
-    // definition, and the frozen revisions' chunks. What is live on the canvas goes into the draft it was begun in first.
+    // definition, and the frozen revisions' chunks.
     const whole = async () => {
       alone();
-      await host.settle?.();
       const check = guard();
       await host.requireProjectClosure?.({purpose: "release"});
       check();
@@ -521,7 +520,7 @@ globalThis.WaffleRevisionsUI = (() => {
       check();
       const unchanged = G.WaffleProjectSession.capture(host, {revision: true});
       const snapshot = parks ? await snapshotReady(c.live(), check) : {};
-      await host.settle?.(); // what was begun meanwhile
+      await host.settle?.(); // what is live on the canvas goes into the draft it was begun in
       check();
       if (!unchanged()) continue;
       return make(snapshot);
