@@ -40,7 +40,10 @@ globalThis.WaffleQueryService = (() => {
         return failure("stale","The design snapshot changed.");
       return null;
     }
-    return {...options, revision, check, population:{}, definitions:() => defs ??= new Map((project.library || []).map(d => [d.id,d]))};
+    // A board's geometry, with its spatial index, is kept for as long as its readers give the same map. A host may give
+    // one map for several requests (libraryMap) only if nothing edits its design in place outside its journal. The
+    // editor does (a drag moves the objects themselves, and Escape puts them back), so there each request makes its own.
+    return {...options, revision, check, population:{}, definitions:() => defs ??= options.libraryMap ?? new Map((project.library || []).map(d => [d.id,d]))};
   }
   function scoped(input, options) {
     const bad = options.check();
@@ -132,14 +135,12 @@ globalThis.WaffleQueryService = (() => {
     const {project,authority,revision} = options, store = options.store ?? G.WaffleUndoStore;
     const {instanceId,occurrence} = selected;
     const ver = store?.documentVersions?.(doc,project);
-    // A board's one geometry reads the library itself and follows the journal. Given a request's own map it
-    // would be another geometry, with another spatial index.
     const make = () => Q.context(project,doc,{authority,revision,store,instanceId,occurrence,
-      population:options.population,bomDnp:options.bomDnp,defs:authority || ver && doc.kind === "pcb" ? undefined : options.definitions()});
+      population:options.population,bomDnp:options.bomDnp,defs:authority ? undefined : options.definitions()});
     if (options.bomDnp || revision == null || authority && stamp(authority) == null) return make();
     let documents = contexts.get(project);
     if (!documents) contexts.set(project,documents = new WeakMap());
-    const state = [revision,ver?.seq,ver?.floor,ver?.outer,ver?.parameters,ver?.project,ver?.others,store?.libraryVersion?.()];
+    const state = [revision,ver?.seq,ver?.outer,ver?.parameters,ver?.project,ver?.others,store?.libraryVersion?.()];
     let kept = documents.get(doc);
     if (!kept || state.some((v,i) => v !== kept.state[i])) documents.set(doc,kept = {state,entries:[]});
     const {entries} = kept, match = entries.find(e => e.authority === authority && e.stamp === stamp(authority) && e.occurrence === occurrence);

@@ -103,8 +103,10 @@ require("../support/async-suite.cjs")(async () => {
     states.push({fields: state.fields, library: state.library, items: items.slice(), said});
   }
   let found = 0;
-  const fresh = start();
+  let fresh, library;
   for (const [step, {said, ...held}] of states.entries()) {
+    // (A worker that has seen no other library.)
+    if (library !== held.library) { fresh = start(); library = held.library; }
     await open(fresh, held);
     for (const [k, source] of sources("U180").entries()) {
       const own = await ask(fresh, source);
@@ -130,6 +132,15 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(seen.made.length, 1, "no edit made another index");
   assert.equal(seen.inserted, rows.length + 9, "an edit puts the changed object into it, no other");
   assert.equal(live(), 1);
+  // Nor does an object that comes as one that names no inner layer changes.
+  const note = {id: "note", kind: "graphic", layer: "Multi", width: .1, points: [[0, 0], [1, 0]]}, track = {id: "come", kind: "track", layer: "Top", width: .2, net: "N1", points: [[0, 0], [1, 1]]};
+  rows.push(note, track);
+  await edit(held, {append: [note]});
+  await ask(held, queries[0]);
+  await edit(held, {changes: [[note.id, move(note)]], append: [track]});
+  await ask(held, queries[0]);
+  assert.equal(seen.made.length, 1);
+  assert.equal(seen.inserted, rows.length + 10);
   const nine = heap();
   assert.ok(nine < one * 1.2, "nine states of a board weigh as one: " + one + " bytes after the first, " + nine + " after the last");
   console.log("PASS " + states.length + " board states answer as a worker opened on each, and nine states hold one spatial index");

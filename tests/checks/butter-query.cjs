@@ -249,6 +249,15 @@ async function documentStates() {
   const [later] = await contexts(2,{documentId});
   assert.notEqual(later,open);
   assert.notEqual((await contexts(1,{documentId}))[0],open,"a context of an earlier state is not kept");
+  // Two authorities of one version, one authority as its version moves on, and more readers than are kept.
+  const same = {version:1}, [first] = await contexts(1,{documentId,authority});
+  assert.notEqual((await contexts(1,{documentId,authority:same}))[0],first);
+  authority.version++;
+  assert.notEqual((await contexts(1,{documentId,authority}))[0],first,"what an authority may read is asked again");
+  const readers = Array.from({length:9},() => ({version:1})), own = [];
+  for (const reader of readers) own.push((await contexts(1,{documentId,authority:reader}))[0]);
+  assert.equal((await contexts(1,{documentId,authority:readers[8]}))[0],own[8]);
+  assert.notEqual((await contexts(1,{documentId,authority:readers[0]}))[0],own[0],"the oldest of nine is let go");
   // One revision can stand over several journal positions: each part of a position names another state.
   const position = {...U.documentVersions(pcb,p)};
   let library = 1;
@@ -256,7 +265,7 @@ async function documentStates() {
   const at = async () => (await contexts(2,{documentId,store:journal}))[0];
   let last = await at();
   assert.equal(await at(),last);
-  for (const part of ["seq","floor","outer","parameters","project","others","library"]) {
+  for (const part of ["seq","outer","parameters","project","others","library"]) {
     if (part === "library") library++;
     else position[part] = (position[part] ?? 0)+1;
     const context = await at();
