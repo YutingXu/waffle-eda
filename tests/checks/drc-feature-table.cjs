@@ -152,9 +152,9 @@ console.log("ok - the certificate store and the pour clearance session share one
   asked = 0;
   assert.ok(store.violations().length > N / 2); assert.equal(asked, 0, "features asked for by the results of a store just built");
   // The pour session's first run keeps nothing and reads its own features; the run that builds the index asks for each
-  // item's once and holds them while it runs. A run after a Repour All, which moves every pour's edge, asks again
-  // for the copper of other nets on the pour's layer near it, once for each region but for an object on several
-  // layers, which the run keeps.
+  // item's once and holds them while it runs. A run after a Repour All, which moves every pour's edge, asks for
+  // each object near it once to place it, and again for the copper of other nets on the pour's layer, once for each
+  // region but for an object on several layers, which the run keeps.
   for (const [k, item] of big.items.entries()) if (k % 2) item.layer = "Bottom";
   big.outline = rect(-1, -1, W + 1, N / W * .6 + 1);
   for (let k = 0; k < 100; k++) big.items.push({id: "v" + k, kind: "via", layer: "Multi", net: "V", x: k + .92, y: 5.3, diameter: .3, drill: .2});
@@ -185,7 +185,7 @@ console.log("ok - the certificate store and the pour clearance session share one
     i.points[0][1] + .1 >= r.bounds[1] - reach && i.points[0][1] - .1 <= r.bounds[3] + reach;
   const measured = 100 + tight.reduce((n, r) => n + big.items.filter(i => near(i, r)).length, 0);
   assert.ok(after.objects > 6000 && tight.length > 2);
-  assert.equal(asked, measured, "features asked for after a Repour All");
+  assert.equal(asked, after.objects + measured, "features asked for after a Repour All");
   assert.ok(scans <= made.size, "an entry's copper is put in order once: " + scans + " of " + made.size);
 }
 // Two items of one id (an import's): the session's keys would collide, and its run is the plain check.
@@ -219,7 +219,10 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(refs.filter(r => r.deref()).length, 0, "features held between checks, of " + refs.length + " given");
   console.log("ok - the certificate store and the pour clearance session hold no feature between checks");
   for (const m of ["checks", "drc", "drc-online", "drc-fixes"]) require(appFile(m + ".js"));
-  let held;
+  const Fixes = WaffleDRCFixes;
+  let held, pourSession, extras;
+  globalThis.WaffleDRCPours = {...DP, session: () => pourSession = DP.session()};
+  globalThis.WaffleDRCFixes = {...WaffleDRCFixes, extras: () => extras = Fixes.extras()};
   globalThis.WaffleRules = {...R, kit: {...R.kit, featureTable: () => held = R.kit.featureTable()}};
   require(appFile("drc-worker.js"));
   const reader = WaffleDRCOnline.snapshots(), ran = [];
@@ -238,6 +241,9 @@ require("../support/async-suite.cjs")(async () => {
   await run("online");
   assert.deepEqual(ran, [0, 0, 0, 0], "the items whose features are held after each request");
   console.log("ok - the worker lets the features go at the end of each request");
+  assert.ok(pourSession.size().findings > 0); assert.equal(pourSession.size().items, 0, "the worker's pour session holds objects");
+  assert.ok(extras.state().members.size > 0); assert.equal(extras.state().own, null, "the worker's extras hold objects of their own");
+  console.log("ok - the worker's pour session and extras ask the online engine where the objects are");
 
   // A board that stores no layer stack (as an Eagle import): its copper layers are those its objects and pours use,
   // and a stacked via or pad has a land on each, one that only another object uses included. The worker's findings

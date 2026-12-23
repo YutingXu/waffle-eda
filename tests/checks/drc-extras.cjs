@@ -97,6 +97,64 @@ function run(doc, defs, project, rounds, label) {
   console.log("ok - a part on two large nets: its tracks' ends follow it");
 }
 {
+  // The extras ask for the objects near an edit: the online engine's (its boxes are extents; a poured polygon's is
+  // its copper's), or their own. Either way they equal a full pass, and list their findings in the same order.
+  const D = WaffleDRCOnline, defs = new Map(WaffleParts.catalogue.map(p => [p.id, p])), d = Waffle.sheet("pcb", "Given objects");
+  d.outline = [[0, 0], [80, 0], [80, 60], [0, 60]];
+  const net = () => ["", "A", "A", "GND", "S" + rnd(20)][rnd(5)], at = () => [20 + rnd(500) / 10, 20 + rnd(300) / 10];
+  const make = id => {
+    const [x, y] = at(), kind = rnd(10);
+    if (kind < 6) return {id, kind: "track", layer: rnd(2) ? "Top" : "Bottom", width: .25, net: net(), points: [[x, y], rnd(12) ? [x + rnd(30) / 10, y + rnd(20) / 10] : at()]};
+    if (kind < 7) return {id, kind: "via", x, y, diameter: .6, drill: .3, layer: "Multi", net: net()};
+    if (kind < 9) return {id, kind: "part", def: "std-r", ref: id, x, y, angle: 0, pinNets: {"1": net(), "2": net()}};
+    return {id, kind: "polygon", layer: "Top", net: net(), points: [[x, y], [x + 1 + rnd(200) / 5, y], [x + 5, y + 1 + rnd(200) / 5]]};
+  };
+  for (let k = 0; k < 700; k++) d.items.push(make("i" + k));
+  const project = {format: "atrium", name: "Given", library: WaffleParts.catalogue, documents: [d]};
+  U.reset(); U.touch(project); U.sync(project);
+  const own = F.extras(), given = F.extras(), journal = {store: U, project};
+  // (After the first pass each polygon's copper is a corner of its outline. Some vias have no box, by where they are.)
+  let shrunk = false;
+  const poured = i => i.kind === "polygon" && shrunk ? [...i.points[0], i.points[0][0] + .1, i.points[0][1] + .1] : i.kind === "via" && Math.floor(i.x) % 2 ? null : D.extent(i, d, defs);
+  const update = E => E.update(d, defs, E === own ? journal : {...journal, board: D.boardObjects(D.boardOrder(d), new Map(d.items.map(i => [i.id, poured(i)])))});
+  update(own); update(given); shrunk = true;
+  const members = given.state().members;
+  for (let k = 0; k < 60; k++) {
+    for (let e = rnd(6) ? 1 + rnd(3) : 30; e > 0; e--) {
+      const i = d.items[rnd(d.items.length)], op = rnd(6), dx = (rnd(5) - 2) * .4, dy = (rnd(5) - 2) * .4;
+      if (op < 3) { if (i.points) i.points = i.points.map(p => [p[0] + dx, p[1] + dy]); else { i.x += dx; i.y += dy; } }
+      else if (op === 3) d.items = d.items.filter(x => x !== i);
+      else if (op === 4) d.items.push(make("n" + k + "_" + e));
+      else if (i.kind === "part") i.pinNets = {...i.pinNets, "1": net()}; else i.net = net();
+    }
+    U.touch(project); U.sync(project);
+    const a = update(own), b = update(given);
+    assert.deepEqual(sig(b), sig(F.checks(d, defs)), "after edit " + k + " the extras given the board's objects equal a full pass");
+    assert.deepEqual(a, b, "after edit " + k + " the same findings in the same order");
+  }
+  assert.equal(given.state().members, members, "no whole pass"); assert.equal(given.state().own, null);
+  // Objects from the other source: the boxes the extras compared are not these, and the board is checked again.
+  assert.deepEqual(sig(given.update(d, defs, journal)), sig(F.checks(d, defs)));
+  assert.notEqual(given.state().members, members); assert.ok(given.state().own);
+  console.log("ok - given the board's objects, the extras equal a full pass after 60 random edits, in the order of their own");
+}
+{
+  // The order in which the findings around an edit join the list: long tracks first (the coarser grid), then by the
+  // cell the edited via's box meets each track in, then as they stand on the board, one edited before last.
+  const d = Waffle.sheet("pcb", "Order"), defs = new Map(), track = (id, x, y, dx, dy) => ({id, kind: "track", layer: "Top", width: .2, net: "A", points: [[x, y], [x + dx, y + dy]]});
+  d.outline = [[0, 0], [300, 0], [300, 100], [0, 100]];
+  const via = {id: "via", kind: "via", x: 20, y: 20, diameter: 6, drill: 3, layer: "Multi", net: "A"};
+  d.items.push(via, track("right", 22.8, 17.2, 3, -3), track("edited", 17.2, 17.2, -3, -3), track("low", 17.2, 22.8, -3, 3), track("first", 17.3, 17.1, -3, -4), track("second", 17.1, 17.3, -4, -3), track("long", 22.8, 22.8, 200, 40));
+  for (let k = 0; k < 70; k++) d.items.push({id: "f" + k, kind: "via", x: 5 + k * 4, y: 90, diameter: .6, drill: .3, layer: "Multi", net: "A"});
+  const project = {format: "atrium", name: "Order", library: [], documents: [d]}, E = F.extras(), journal = {store: U, project};
+  U.reset(); U.touch(project); U.sync(project); E.update(d, defs, null); E.update(d, defs, journal);
+  const edit = i => { U.record(project, {doc: d, items: [i]}); return E.update(d, defs, journal).map(v => v.id); };
+  const moved = d.items.find(i => i.id === "edited"); moved.points[1][0] -= .5; edit(moved);
+  via.x += .01;
+  assert.deepEqual(edit(via), ["long", "first", "second", "edited", "low", "right"]);
+  console.log("ok - the findings around an edit join the list in the order of the places they are found in");
+}
+{
   const {d, defs} = makeWaffleBenchmarkBoard(160);
   for (const [n, i] of d.items.entries()) if (i.kind === "track" || i.kind === "via") i.net = "N" + (n % 400);
   const project = {format: "atrium", name: "Dense", library: WaffleParts.catalogue, documents: [d]};

@@ -118,6 +118,10 @@ function run(label, project, {seed, steps}) {
   // The engines, as the editor's clients read the journal: online DRC from its own cursor, the pour session from its own.
   let E = V.online(), S = DP.session(), at = null, doc = docOf(ed);
   refill(ed, doc);
+  // An even seed's pour session asks the engine for the objects near changed copper, as the board worker's does; an
+  // odd seed's keeps its own. Seed 6's engine has no box for some objects (their copper is found all the same).
+  const D = WaffleDRCOnline, less = b => D.boardObjects(b.order, new Map([...b.order.ranks().keys()].map((id, k) => [id, k % 5 ? b.box(id) : null])));
+  const boardOf = (d, seq) => { const b = seed % 2 ? null : E.board(d, seq); assert.equal(!b, seed % 2 === 1); return b && seed === 6 ? less(b) : b; };
   const versionKey = v => v ? [v.floor, v.outer, v.project, v.parameters, v.library].join("/") : null;
   let found = {drc: 0, pours: 0, shorts: 0};
   const check = (step, kind) => {
@@ -140,7 +144,7 @@ function run(label, project, {seed, steps}) {
     // (changed() records an edit the journal has not read yet, as the check scheduler does before a run.)
     const pch = U.changed(doc, S.since());
     t = clock();
-    const it = S.steps(doc, defs, rules, {project: ed.project, journal: U, seq: pch.seq, key: versionKey(v)});
+    const it = S.steps(doc, defs, rules, {project: ed.project, journal: U, seq: pch.seq, key: versionKey(v), board: boardOf(doc, pch.seq)});
     let pr = it.next(); while (!pr.done) pr = it.next();
     note("pours", kind, pr.value.mode, clock() - t);
     const ref = DP.verify(doc, defs, rules, {project: ed.project});
@@ -161,7 +165,7 @@ function run(label, project, {seed, steps}) {
     let running = null;
     if (r() < .25) {
       const d0 = docOf(ed), pch = U.changed(d0, S.since()), v0 = U.documentVersions(d0, ed.project, true);
-      running = S.steps(d0, defsOf(ed.project), rules, {project: ed.project, journal: U, seq: pch.seq, key: versionKey(v0)});
+      running = S.steps(d0, defsOf(ed.project), rules, {project: ed.project, journal: U, seq: pch.seq, key: versionKey(v0), board: boardOf(d0, pch.seq)});
       running.next();
     }
     let kind, guard = 0;

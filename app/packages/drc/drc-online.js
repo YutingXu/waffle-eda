@@ -346,6 +346,15 @@ globalThis.WaffleDRCOnline = (() => {
     }
     return index;
   }
+  // A board's objects for a check that asks for those near a box and keeps no boxes of its own: the objects by id
+  // and in board order (boardOrder), and by box. boxes: id -> box, or null for one that is near nothing. It is the
+  // engine's (board()) or a caller's own, which gives set() the box an edit left an object with (undefined: it left).
+  function boardObjects(order, boxes) {
+    const index = () => spatialFor(boxes, unchanged);
+    return {order, box: id => boxes.get(id), size: () => boxes.size,
+      near: q => index()?.query(q) ?? [...boxes.keys()].filter(id => boxes.get(id) && C.overlaps(boxes.get(id), q)),
+      set(id, box) { index(); if (box === undefined) boxes.delete(id); else boxes.set(id, box); spatialFor(boxes, [id]); }};
+  }
   function pick(doc, boxes, regions, dirty, order) {
     const ids = queryBoxes(doc, boxes, regions, dirty);
     return order ? order.pick(ids) : doc.items.filter(i => ids.has(i.id));
@@ -1148,8 +1157,8 @@ globalThis.WaffleDRCOnline = (() => {
       violations:() => state?.violations || [], netWide:() => state?.netWide || [], preview, checkNets,
       types, at:() => state?.at, pending:() => (state?.pending || []).reduce((n, p) => n + p.length, 0),
       wantsStore, buildStore, store:() => state?.certs || null,
-      // The board order at journal position seq, for the pour checker's run at it.
-      order:(doc, seq) => state?.doc === doc && seq != null && state.at === seq ? state.order : null,
+      // The board's objects at journal position seq (boardObjects), for the pour checker's and the extras' run at it.
+      board:(doc, seq) => state?.doc === doc && state.boxes && seq != null && state.at === seq ? boardObjects(state.order, state.boxes) : null,
       // What the engine keeps of the board, for a test to compare with a fresh engine's: each object's extent.
       extents:() => state?.boxes || null};
   }
@@ -1322,11 +1331,11 @@ globalThis.WaffleDRCOnline = (() => {
   // The pour checker reads the journal (the undo store, or a worker's mirror) from its own position:
   // other requests can advance the board in between two clearance checks.
   // order: the online engine's board order at this version, when it has it (engine.order).
-  function pourSteps(session, doc, defs, rules, project, version, journal, features = null, order = null) {
+  function pourSteps(session, doc, defs, rules, project, version, journal, features = null, board = null) {
     if (!session) return WaffleDRCPours.steps(doc,defs,rules,{project});
-    return session.steps(doc,defs,rules,{project,seq:version?.seq,journal,features,order,
+    return session.steps(doc,defs,rules,{project,seq:version?.seq,journal,features,board,
       key:version ? version.floor + "/" + version.library + "/" + outerPrint(doc,project) : null});
   }
-  return {create:online,preview:evaluatePreview,previewTentative,PREVIEW_MAX_ITEMS,extent:itemExtent,signature,snapshots,reachOf,pick,pourSteps,get NET_WIDE() { return netWideSet(); },spliceNetWide,dragItems,dragOverlay,toIdSet,isPourFinding,planeState,planeKeeper,boardOrder};
+  return {create:online,preview:evaluatePreview,previewTentative,PREVIEW_MAX_ITEMS,extent:itemExtent,signature,snapshots,reachOf,pick,pourSteps,get NET_WIDE() { return netWideSet(); },spliceNetWide,dragItems,dragOverlay,toIdSet,isPourFinding,planeState,planeKeeper,boardOrder,boardObjects};
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleDRCOnline;

@@ -280,8 +280,8 @@ function run(label, S, {seed, steps, only, noJournal = true, limit}) {
       const got = bare.update(doc, defs, rules, {project, outer: h.outer, library: h.library, pours: h.pours}).violations.filter(x => x.type !== "short").map(key).sort();
       if (want.join("\n") !== got.join("\n")) assert.fail(where + ": online DRC without a journal differs from a full check" + differs(got, want));
     }
-    // The pour session from the journal.
-    const it = WaffleDRCOnline.pourSteps(session, doc, defs, rules, project, version(), U);
+    // The pour session from the journal, with the engine's objects (an even seed: as the board worker's) or its own.
+    const it = WaffleDRCOnline.pourSteps(session, doc, defs, rules, project, version(), U, null, seed % 2 ? null : engine.board(doc, version().seq));
     let pr = it.next(); while (!pr.done) pr = it.next();
     const ref = DP.verify(doc, defs, rules, {project}), a = pr.value.violations.map(key), b = ref.violations.map(key);
     if (a.join("\n") !== b.join("\n")) assert.fail(where + ", pours " + pr.value.mode + ": pour clearance differs from a full check" + differs(a, b) +
