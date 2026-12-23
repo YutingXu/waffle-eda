@@ -239,13 +239,14 @@ function overlappingPours() {
   board.outline = rect(0, 0, 50, 40);
   board.items.push({id:"pad",kind:"pad",layer:"Top",net:"GND",x:14,y:20,w:2,h:2,shape:"rect",angle:0},
     {id:"via",kind:"via",layer:"Multi",net:"SIG",x:24,y:20,diameter:.8,drill:.3},
+    P.make(rect(16,14,20,17), {id:"cutout",layer:"Top",cutout:true}),
     P.make(rect(2,2,48,38), {id:"large",net:"GND",layer:"Top",pourIndex:0,clearance:.2}),
     P.make(rect(10,10,30,30), {id:"small",net:"GND",layer:"Top",pourIndex:1,clearance:.6,connectStyle:"direct"}));
   P.apply(board, new Map(), {project});
   const {result, model} = verify(project, board), {shapes} = result.steps.get("pcb").layers.get("top");
-  assert.deepEqual(model.layers.get("Top").filter(f => f.t === "pour").map(f => !!f.cut), [false, true]);
+  assert.deepEqual(model.layers.get("Top").filter(f => f.t === "pour").map(f => [f.cut?.size, f.rings.length - 1]), [[undefined, 6], [1, 2]]);
   const lit = (x, y) => rasterize(shapes, {x0:x-.005, y0:-y-.005, w:1, h:1, s:.01})[0];
-  assert.deepEqual([lit(14, 21.1), lit(24, 20.8), lit(24, 20.5)], [1, 1, 0], "the relief and the wide clearance are filled, the narrow clearance is not");
+  assert.deepEqual([lit(14, 21.1), lit(24, 20.8), lit(24, 20.5), lit(18, 15.5)], [1, 1, 0, 0], "the relief and the wide clearance are filled, the narrow clearance and the cutout are not");
 }
 
 function analyticFilms(outlineOrder, positiveOutline = false) {

@@ -249,7 +249,7 @@ function overlappingPours() {
       covered += copper;
     }
     assert.ok(covered > 1e4);
-    return {gerber, order: pours.map(name), cut: pours.filter(f => f.cut).map(name), arcs: pours.some(f => f.arcs)};
+    return {gerber, order: pours.map(name), cut: pours.filter(f => f.cut).map(name), joined: pours.flatMap(f => f.cut ? [[f.cut.size, f.rings.length - 1]] : []), arcs: pours.some(f => f.arcs)};
   };
   const pads = [pad("p1", 20, 20), pad("p2", 42, 20)];
   const plain = film({}, {}, pads), relief = film({connectStyle: "direct"}, {}, pads);
@@ -259,6 +259,10 @@ function overlappingPours() {
   const both = film({clearance: .2}, {clearance: .6, connectStyle: "direct"}, [pad("p1", 14, 20), via("sig", 24, 20, "SIG")]);
   assert.deepEqual([both.cut.length, both.arcs], [1, true]);
   assert.match(both.gerber.slice(both.gerber.lastIndexOf("%LPD*%")), /G0[23]X/, "the uncleared region keeps its true arcs");
+  // Both pours have a hole at the cutout, over no copper of the other: it is cleared, as in any pour.
+  const apart = film({clearance: .2}, {clearance: .6, connectStyle: "direct"}, [pad("p1", 14, 20), via("sig", 24, 20, "SIG"),
+    zone("cutout", rect(16, 14, 20, 17), "", "Top", {cutout: true})]);
+  assert.deepEqual([apart.cut, apart.joined], [["small"], [[1, 2]]], "only the hole over the other pour's copper is left out of the outline");
   const hatched = film({clearance: .6, removeDeadCopper: false}, {fillMode: "hatched", hatchWidth: .6, hatchPitch: 2, clearance: .2, removeDeadCopper: false}, [via("sig", 20, 20, "SIG")]);
   assert.deepEqual(hatched.cut, ["large"], "the hatched pour's many openings are cleared, not cut in");
 }
@@ -274,6 +278,22 @@ function edgeOverlaps() {
   assert.deepEqual([order(.0004, false), order(.0004, true), order(.01, false)], [[1, 2], [2, 1], [2, 1]]);
 }
 
+// A plane's rings are indexed once, not once for each region in its openings.
+function manyRegions() {
+  const p = project([]), openings = [], islands = [], {create} = WaffleSpatial;
+  for (let i = 0; i < 100; i++) {
+    const x = 3 + i % 10 * 4, y = 3 + Math.floor(i / 10) * 3;
+    openings.push(rect(x - 1, y - 1, x + 1, y + 1).reverse());
+    islands.push(R.region([rect(x - .8, y - .8, x + .8, y + .8), rect(x - .2, y - .2, x + .2, y + .2).reverse()], "Top", "N" + i));
+  }
+  pcb(p).pcbDrawing = {annotations: {}, pours: [...islands, R.region([rect(0, 0, 50, 40), ...openings], "Top", "GND")]};
+  let indexed = 0;
+  WaffleSpatial.create = (items, ...rest) => { indexed += items.length; return create(items, ...rest); };
+  try { assert.equal(F.analyse(p, pcb(p), {}).layers.get("Top").filter(f => f.t === "pour").length, 101); }
+  finally { WaffleSpatial.create = create; }
+  assert.ok(indexed < 1000, indexed + " boxes indexed for 301 rings");
+}
+
 function shelvedPlane() {
   const track = {id: "t", kind: "track", layer: "Inner 1", net: "SIG", width: .2, points: [[10, 10], [20, 10]]};
   const lands = fields => {
@@ -284,7 +304,7 @@ function shelvedPlane() {
 }
 
 require("../support/async-suite.cjs")(async () => {
-  overlappingPours(); edgeOverlaps(); shelvedPlane();
+  overlappingPours(); edgeOverlaps(); manyRegions(); shelvedPlane();
   await checkEdits(); importedFilms(); olderStamps(); changedRegion();
   console.log("pour-fabrication: staged edits, smart thermals, undo/redo, save/reopen, older stamps, mutable rings, overlapping pours, shelved planes and PiDP-11 reference copper passed");
 });
