@@ -184,12 +184,14 @@ the browser, because a lint cannot follow the report through the watcher's promi
 
 ### Baselines
 
-`node tests/support/ratchet.cjs [--since-main] <checks>` runs both checks in one process, so `app/` is parsed once,
+`node tests/support/ratchet.cjs [--since-main] <checks>` runs the ratchet checks in one process, so `app/` is parsed once,
 and reports each failure. The static step passes `--since-main` in a Git checkout: each baseline is compared with the
 one at `git merge-base HEAD origin/main`, and a key that is new or a count that rose fails, so a hand edit cannot grow
 a baseline unseen. Without a merge base, as in a shallow clone, the step fails: fetch `origin/main` with its history
-(the macOS job checks out with `fetch-depth: 0`). The JavaScriptCore run skips both checks, because its shim cannot
-list `mcp/` and `tests/`.
+(the macOS job checks out with `fetch-depth: 0`). The JavaScriptCore run skips these checks.
+
+The other checks with a baseline are `guarded-edits.cjs`, `code-size.cjs` and `layer-direction.cjs` in `tests/core/`: shared and
+kernel code may not gain uses of the shell or a package. Each file's header states its rules.
 
 ### Every suite runs in CI
 
