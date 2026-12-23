@@ -172,13 +172,15 @@ globalThis.WaffleFolderProjectUI = (() => {
     if (separate) project.name += " (Recovered copy)";
   }
   // A recovery never stops at the board revisions: the folder's saved revisions stay, and one the draft names whose
-  // frozen copy is gone is left out with a note (revision-store.js recover). Returns the note.
-  function recoverRevisions(R,project,saved,copy) {
-    const left = project.revisions || saved.length ? R.recover(project,saved,copy) : [];
-    return left.length ? ["Recovered without Rev " + left.join(", Rev ") + ": " + (left.length === 1 ? "its" : "their") +
-      " frozen copy is no longer in the folder or the draft."] : [];
+  // frozen copy is gone is left out with a note (revision-store.js recover). Returns the notes.
+  function recoverRevisions(R,project,saved,copy,open) {
+    const {left = [],reverted = [],unreleased = []} = project.revisions || saved.length ? R.recover(project,saved,copy,open) : {};
+    return [...(left.length ? ["Recovered without Rev " + left.join(", Rev ") + ": " + (left.length === 1 ? "its" : "their") +
+      " frozen copy is no longer in the folder or the draft."] : []),
+      ...reverted.map(letter => "Rev " + letter + " is as the folder has it: the draft's changes to it could not be read."),
+      ...unreleased.map(letter => "Rev " + letter + " is a draft again: the frozen copy of its release could not be read.")];
   }
-  async function restoreDraft(ctx,{bundle,separate,session,copy}) {
+  async function restoreDraft(ctx,{bundle,separate,session,copy,open}) {
     if (ctx.session() !== session) return false;
     const host = ctx.host();
     const current = WaffleProjectSession.capture(host,{revision:true});
@@ -192,7 +194,7 @@ globalThis.WaffleFolderProjectUI = (() => {
       // (The draft can hold a release.)
       return WaffleRevisionRecord.allow(() => atomicEdit(session,() => host.edit(Waffle.locks.declared("restored",() => {
         installDraft(session.project,bundle,false);
-        say(recoverRevisions(R,session.project,session.savedRevisions?.() ?? []));
+        say(recoverRevisions(R,session.project,session.savedRevisions?.() ?? [],undefined,open));
       }),"Restore private draft",host.touchedAll)),session.project) !== false;
     }
     // The folder remains the source of the saved version. This copy has no file target until its

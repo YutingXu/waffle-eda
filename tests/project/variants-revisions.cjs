@@ -989,10 +989,10 @@ require("../support/async-suite.cjs")(async () => {
     const saved = A.clone(p.revisions), q = A.clone(p);
     q.revisions[0].status = "obsolete"; q.revisions[0].notes = "tampered";
     q.revisions.push({id: "lost", letter: "Z", status: "released", root: "e".repeat(32), date: "2026-12-01"});
-    assert.deepEqual(RV.recover(q, saved), ["Z"]);
+    assert.deepEqual(RV.recover(q, saved).left, ["Z"]);
     assert.deepEqual(q.revisions.map(r => [r.letter, r.status, r.notes ?? null]), saved.map((r, i) => [r.letter, i ? r.status : "obsolete", r.notes ?? null]));
     const r = A.clone(p); r.revisions.shift();
-    assert.deepEqual(RV.recover(r, saved), []);
+    assert.deepEqual(RV.recover(r, saved).left, []);
     assert.equal(r.revisions.length, saved.length, "a revision saved after the draft was written comes back");
   }
 

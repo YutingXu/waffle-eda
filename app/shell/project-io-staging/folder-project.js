@@ -866,6 +866,52 @@ globalThis.WaffleFolderProject = (() => {
         }
       }
       notify("dirty");
+      if (theirs.size && changes.some(change => docs.has(change.kind) && (change.owner || change.settings)) && givingWay().length) synchronizeUnattended([]);
+    }
+    const pathKey = name => name.normalize("NFC").toUpperCase().toLowerCase();
+    // Names for documents that come from another draft or window: a free one where a document here has theirs. leaving:
+    // the IDs of documents here that go when these come. Returns the new names, by ID.
+    async function freeNames(incoming, leaving = []) {
+      const gone = new Set([...leaving,...incoming.map(d => d.id)]);
+      const names = await worker.run("freeNames",{docs:incoming.map(({id,kind,name}) => ({id,kind,name})),here:namesHere().filter(d => !gone.has(d.id))});
+      return new Map(incoming.map((d,i) => [d.id,names[i]]).filter(([,name],i) => name !== incoming[i].name));
+    }
+    // The documents another window added or renamed since this one opened the folder (theirs), and those of them whose
+    // path a document made or renamed here, not saved yet, has too.
+    const theirs = new Set();
+    // The documents here as a save would name them. ours: made or renamed here, not saved yet. (One renamed in another
+    // window can still show the name it was read with.)
+    const namesHere = () => documentWindow(Infinity,null).map(({id,kind,name}) => {
+      const base = saved.get(id)?.path.split("/").pop().replace(/\.[^.]*$/,""), ours = !isListed(id) || base !== undefined && base !== name;
+      return {id,kind,name:ours ? name : member(id).name,ours};
+    });
+    function givingWay() {
+      if (!theirs.size) return [];
+      const all = namesHere(), key = d => pathKey((member(d.id)?.path.replace(/[^/]*$/,"") || "") + d.name + "/" + d.kind);
+      const taken = new Set(all.filter(d => d.ours).map(key));
+      return all.filter(d => theirs.has(d.id) && !d.ours && taken.has(key(d)));
+    }
+    // They take a free name here, an unsaved edit that is saved together with the documents that keep theirs.
+    async function giveWay(reader, outcome) {
+      if (closed || switchedAway || unsavedHere() || !givingWay().length) return;
+      for (const [id,name] of await freeNames(givingWay())) {
+        if (parked) { changedPaths.add(member(id).path); continue; }
+        try { await hydrateWithin(reader,id,"disk"); }
+        catch (error) {
+          if (closed || error.name === "AbortError") throw error;
+          notify("diagnostic",{id,path:error.path,message:located(error,member(id)?.path)});
+          continue;
+        }
+        const owner = owners.get(id), was = owner.name;
+        if (closed || unsavedHere() || !givingWay().some(d => d.id === id)) continue;
+        install({...saved.get(id),owner:{...clone(owner),name}},true);
+        const group = ++editSeq, plain = {id,kind:owner.kind,put:new Map(),remove:new Set(),tableCells:new Map()};
+        dirty.set(id,{...plain,...dirty.get(id),name});
+        for (const d of namesHere()) if (d.ours && dirty.has(d.id)) dirty.set(d.id,{...dirty.get(d.id),seq:++editSeq,group});
+        outcome.notes.push("Another window saved a document named " + was + ", as one here is that is not saved yet. The other window's is " + name + " here.");
+        notify("loaded",{id,kind:owner.kind,purpose:"disk"});
+        notify("dirty");
+      }
     }
     async function prepareNativeCopy(owner,kind,bytes,proof,reader) {
       if (closed || readOnly || folder.standalone) throw Error("Open an editable Waffle project folder to add this file.");
@@ -875,7 +921,6 @@ globalThis.WaffleFolderProject = (() => {
       const ids = new Set(result.ids);
       const owned = [...project.documents,...project.library,...(project.layoutBlocks || [])];
       const duplicate = owned.some(doc => ids.has(doc.id) || doc.items?.some(item => ids.has(item.id)));
-      const pathKey = name => name.normalize("NFC").toUpperCase().toLowerCase();
       if (closed || duplicate || nativeCopies.has(owner.id) ||
           owned.some(doc => doc.kind === kind && pathKey(doc.name) === pathKey(owner.name)) ||
           [...nativeCopies.values()].some(row => row.ids.some(id => ids.has(id)) || pathKey(row.path) === pathKey(result.path)))
@@ -1329,6 +1374,20 @@ globalThis.WaffleFolderProject = (() => {
         throw Error("The attachment recovery receipt did not match its document.");
       return {...receipt,ownerId:a.ownerId};
     }
+    // The folder's open draft as its own documents have it, when the private draft has it parked and its frozen copy is gone.
+    async function parkedOpen(reader,{revisions = [],revisionStore}) {
+      // (One without an ID, or a design under no revision, got its ID when it was parked. It is told by what it was started
+      // from.)
+      const {id,from,fromId} = savedWorking || {}, parked = revisions.find(r => id ? r.id === id : r.from === from && r.fromId === fromId && !savedRevisions.some(s => s.id === r.id));
+      if (!parked) return;
+      const R = await revisionModel();
+      if (savedWorking?.status && !R.isDraft(savedWorking) || R.backedRevisions({...(await readRevisions({lease:reader,base:manifestHash})).store,...revisionStore})(parked)) return;
+      const read = async paths => Object.fromEntries((await reader.read(paths)).map(record => [record.path,record])), message = {changes:[],attachments:[]};
+      let files = await worker.run("designFiles",message);
+      if (files.missing) files = await worker.run("designFiles",{...message,opaque:message.opaque = await read(files.missing)});
+      if (files.unread) files = await worker.run("designFiles",{...message,unread:await read(files.unread)});
+      return {id:parked.id,files};
+    }
     async function restoreDraft(bundle,separate) {
       if (closed || !o.restoreDraft) throw Error("Open this folder in an editable Waffle window to recover the draft.");
       if (separate) {
@@ -1354,6 +1413,7 @@ globalThis.WaffleFolderProject = (() => {
         }
       }
       const issued = [], copies = [];
+      let open;
       try {
         for (const a of bundle.originals) {
           const receipt = await verifyDraftOriginal(a);
@@ -1371,6 +1431,10 @@ globalThis.WaffleFolderProject = (() => {
             copies.push((await prepareNativeCopy(row.owner,row.kind,row.nativeCopy,null,reader))());
           }
           if (!unresolved.has(project.id)) bundle.header = {...bundle.header,settings:null};
+          else open = await parkedOpen(reader,bundle.header.settings.value);
+          const back = bundle.rows.filter(r => docs.has(r.kind) && r.owner && !r.deleted);
+          const names = await freeNames(back.map(r => r.owner),bundle.rows.filter(r => r.deleted).map(r => r.id));
+          for (const {owner} of back) owner.name = names.get(owner.id) ?? owner.name;
           // Only the files that what is put back names.
           const needed = new Set([...bundle.rows,bundle.header.settings].flatMap(row => row?.originals || []));
           bundle.originals = bundle.originals.filter(a => needed.has(a.key));
@@ -1378,7 +1442,7 @@ globalThis.WaffleFolderProject = (() => {
             if (needed.has(originalKey(a.ownerId,a.assetRef))) stageAttachment(a);
             else await host.folderDropAsset?.({grant,assetToken:a.assetToken});
           }
-          if (!sameState(state,draftState(project)) || !await o.restoreDraft({bundle,separate:false,session:api})) throw Error("The document changed during recovery.");
+          if (!sameState(state,draftState(project)) || !await o.restoreDraft({bundle,separate:false,session:api,open})) throw Error("The document changed during recovery.");
         });
         const recovered = bundle.rows.map(r => [r.id,dirty.get(r.id)?.seq]);
         if (bundle.header.settings) recovered.push([project.id,sharedEdit?.seq]);
@@ -1905,16 +1969,18 @@ globalThis.WaffleFolderProject = (() => {
     const openHere = () => typeof project.revision === "object" && WaffleRevisionRecord.working(project);
     // This window's open revision is not the one it last saw saved (a draft opened, started or released here, unsaved).
     const unsavedHere = () => !sameState(draftState(project),draftState({id:project.id,revision:savedWorking}));
-    // The folder's own copy of a revision (its boardRevision setting and packs in this manifest record), as files and as
-    // a design: a follow takes from it the members this window has not read of the draft it had open.
+    // The folder's own copy of a revision (its boardRevision setting and packs in this manifest record), as the bytes of
+    // a member and as a design: a follow takes from it the members this window has not read of the draft it had open.
     async function folderCopy(reader, next, id, R) {
       if (!id) return null;
       const entry = next.project.revisions?.find(row => row.id === id);
       if (!entry) return null;
       const refs = next.revisionPacksOf?.[id] || [], records = [];
       for (const ref of refs) records.push((await reader.read(["assets/" + ref.sha256]))[0]);
-      const {store} = await worker.run("revisionPacks",{refs,records});
-      return {files:R.decode(store, entry.root).files, design:R.designOf({...next.project,revisionStore:store}, id)};
+      const {store} = await worker.run("revisionPacks",{refs,records}), documents = new Map(), {files} = R.decode(store, entry.root);
+      // (A document by its ID: another one can have its path there.)
+      const design = R.designOf({...next.project,revisionStore:store}, id, undefined, documents);
+      return {design, bytes:path => { const ref = byPath(path); return docs.has(ref?.kind) ? documents.get(ref.id)?.bytes : files.get(path); }};
     }
     async function prepareFollow(reader, next, R) {
       const there = WaffleRevisionRecord.working(next.project);
@@ -1944,7 +2010,7 @@ globalThis.WaffleFolderProject = (() => {
       if (edited && (!here || here.status === "draft")) {
         try { files = await designFiles({}, {unread: async paths => {
           const copy = await folderCopy(reader, next, here?.id, R), files = {};
-          for (const path of paths) if (copy?.files.has(path)) files[path] = {bytes: copy.files.get(path)};
+          for (const path of paths) { const bytes = copy?.bytes(path); if (bytes) files[path] = {bytes}; }
           // (Save a copy from a window that kept its draft: what it never read of it is nowhere now, and the folder's
           // file of that name is another draft's: the kept draft leaves it out, and the message says so.)
           const omit = followAnyway ? paths.filter(path => !files[path]) : [];
@@ -2129,10 +2195,12 @@ globalThis.WaffleFolderProject = (() => {
           const refs = indexMembership(next.members), leaving = [];
           for (const prior of membership.values()) {
             const ref = refs.get(prior.id);
+            if (ref && docs.has(ref.kind) && ref.path !== prior.path) theirs.add(ref.id);
             if (!ref) leaving.push(prior);
             // A member listed again after it was unlisted is read again: its saved cursor was forgotten.
             else if (ref.path !== prior.path || ref.name !== prior.name || prior.unlisted) wanted.add(ref.path);
           }
+          for (const ref of refs.values()) if (docs.has(ref.kind) && !membership.has(ref.id)) theirs.add(ref.id);
           membership = refs; manifestHash = record.sha256; newer = next.newer; readOnly ||= next.readOnly;
           commits.push(unlist(leaving, refs, outcome, switched));
           formatDiagnostic = next.formatDiagnostic;
@@ -2264,6 +2332,7 @@ globalThis.WaffleFolderProject = (() => {
             });
           });
         }
+        await giveWay(reader,outcome);
       });
       if (!outcome.followed) return;
       const {open,there,leftOut,base:before} = switched, said = [];
@@ -2377,7 +2446,11 @@ globalThis.WaffleFolderProject = (() => {
             }
             if (choice === "disk") dirty.delete(id);
             // (A document that came back whole is now the merged one.)
-            else if (row?.owner) dirty.set(id,{...row,owner:clone(incoming.get(id).owner),put:new Map(),remove:new Set()});
+            else if (row?.owner || row?.name) {
+              const {owner} = incoming.get(id), {name} = owner;
+              dirty.set(id,{...row,name,...(row.settings && {settings:{...row.settings,name}}),
+                ...(row.owner && {owner:clone(owner),put:new Map(),remove:new Set()})});
+            }
             conflicts.delete(id); delete member(id)?.missing;
             tell({followed:sealRead()});
             return true;
@@ -2480,7 +2553,8 @@ globalThis.WaffleFolderProject = (() => {
         const used = definitionsOf({library:design?.library,documents:shown});
         const changes = message.changes.filter(row => !removesDefinition(row) || !used.has(row.id)), here = new Set(changes.map(row => row.id));
         for (const d of design?.library || []) if (used.has(d.id) && !isListed(d.id) && !here.has(d.id)) changes.push(captureChange(newOwner(d)));
-        for (const d of added) changes.push(captureChange(newOwner(d,d.kind)));
+        const names = await freeNames(added);
+        for (const d of added) changes.push(captureChange(newOwner({...d,name:names.get(d.id) ?? d.name},d.kind)));
         result = await worker.run("designFiles",{...message,changes,unread:given,omit:ids});
         if (result.unread || result.missing) throw Error("A document of this project could not be read: " + (result.unread || result.missing)[0] + ".");
       }

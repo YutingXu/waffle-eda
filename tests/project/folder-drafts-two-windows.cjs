@@ -12,6 +12,7 @@
 //  - no document leaves a window or the folder, but for a sheet an edit here added;
 //  - no design edit is lost: each one (a uniquely named object) is in some draft, until a delete or Undo removes it;
 //  - no two entries share an id, no two live entries share a label;
+//  - no two documents share a name, whatever window or draft they come from, and one made here keeps its own;
 //  - every frozen revision passes the strict read a file import makes of it, marked obsolete or not;
 //  - the folder, and every copy, holds every file its revisions name and every definition its parts use;
 //  - a window can read every image and 3D model its open design names, saved or not;
@@ -52,7 +53,9 @@ const land = name => ({name, shapes: [], pads: [{kind: "pad", number: "1", shape
 // and an edit of a made sheet or board the newest one, whoever made it: the other window can take it out at the same time.
 const EDITS = ["track", "part", "newPart", "image", "part", "sheet", "sheetSymbol", "board"];
 const madeDocument = id => /^(sheet|board)-/.test(id);
-function newObject(p, id, {tags: n, files}, what = files ? EDITS[n % EDITS.length] : "track") {
+// (A new sheet or board takes the first name free here, so both windows often choose the same.)
+const freeName = (documents, name) => { for (let n = 1;; n++) { const next = n > 1 ? name + " " + n : name; if (!documents.some(d => d.name === next)) return next; } };
+function newObject(p, id, {tags: n, files, documents = p.documents}, what = files ? EDITS[n % EDITS.length] : "track") {
   const main = kind => p.documents.find(d => d.kind === kind && !madeDocument(d.id))?.id, sheet = main("schematic");
   // (An image from the clipboard is a file the host holds until a save.)
   if (["image", "paste"].includes(what) && sheet) return {on: sheet, item: {id, kind: "image", x: n, y: 1, w: 5, h: 5, name: id + ".png", src: "data:image/png;base64," + Buffer.from(id).toString("base64")}};
@@ -62,9 +65,9 @@ function newObject(p, id, {tags: n, files}, what = files ? EDITS[n % EDITS.lengt
     const own = what + "-" + id, on = p.documents.findLast(d => d.id.startsWith(what + "-"))?.id ?? own;
     // (A board with a pour still to be checked: a save writes such a board's settings as it holds them at that moment.)
     return {on, item: what === "board" ? track : newest && n % 2 ? part(newest.id) : {id, kind: "wire", points: [[n, 1], [n + 1, 1]]}, sheet: on !== own ? undefined :
-      what === "board" ? {...Waffle.sheet("pcb", on), id: on, outline: [[0, 0], [90, 0], [90, 40], [0, 40]], pcbDrawing: {annotations: {}, pourUnverified: ["pour"]}} : {...Waffle.sheet("schematic", on), id: on}};
+      what === "board" ? {...Waffle.sheet("pcb", freeName(documents, "Board")), id: on, outline: [[0, 0], [90, 0], [90, 40], [0, 40]], pcbDrawing: {annotations: {}, pourUnverified: ["pour"]}} : {...Waffle.sheet("schematic", freeName(documents, "Sheet")), id: on}};
   }
-  if (what === "sheetSymbol" && sheet) return {on: sheet, item: {id, kind: "sheetsymbol", sheet: "sheet-" + id, name: id, x: n, y: 20, w: 20, h: 20, entries: []}, sheet: {...Waffle.sheet("schematic", id), id: "sheet-" + id}};
+  if (what === "sheetSymbol" && sheet) return {on: sheet, item: {id, kind: "sheetsymbol", sheet: "sheet-" + id, name: id, x: n, y: 20, w: 20, h: 20, entries: []}, sheet: {...Waffle.sheet("schematic", freeName(documents, "Sheet")), id: "sheet-" + id}};
   if (what === "alternate" && newest) return {alternate: {id, def: newest.id}};
   const made = {id: "def-" + name, name, symbol: {shapes: [], pins: [{x: 0, y: 0, number: "1"}]}, footprint: {...land(name), model3d: {file: name + ".step", stepText: "ISO-10303-21;\n" + name + "\nEND-ISO-10303-21;\n"}},
     ...(what === "mirroredPart" && newest && {mirrorOf: newest.id})};
@@ -95,7 +98,7 @@ const orphans = (p, library = p.library) => { const here = new Set(library.map(d
 // The sheet symbols without their sheet.
 const unshown = p => { const here = new Set(p.documents.map(d => d.id)); return Array.from(p.documents).flatMap(d => (d.items || []).filter(i => i.kind === "sheetsymbol" && !here.has(i.sheet)).map(i => i.id + " shows " + i.sheet)); };
 // What the edits placed and moved, each where it is.
-const places = documents => clone(Array.from(documents, d => [d.id, d.outline, Array.from(d.items).filter(i => String(i.id).startsWith("tag-")).map(i => [i.id, i.x, i.y, i.points, i.def]).sort()]).sort());
+const places = documents => clone(Array.from(documents, d => [d.id, d.name, d.outline, Array.from(d.items).filter(i => String(i.id).startsWith("tag-")).map(i => [i.id, i.x, i.y, i.points, i.def]).sort()]).sort());
 // The mirrored copies a design uses, with their original there or not. (A window can hold a copy alone: it reads the
 // original of none it shows.)
 const mirrored = (p, whole) => {
@@ -302,7 +305,7 @@ async function share(w) {
 const delivered = async () => { for (let i = 0; i < 3; i++) await live.tick(); };
 // What the sessions of all runs did, so that a run without a live session cannot pass for one with it.
 const seen = {"live sessions ended": 0, "guest edits in the folder": 0, "guest edits during a first read": 0, "edits of the other window at the guest": 0, "undone in the session": 0, "edits right behind the other window's": 0, "guests on another draft": 0, "moves of what the guest holds": 0,
-  "recovered in the window": 0, "recovered with files held in memory": 0, "recovered as a copy": 0, "copies saved": 0};
+  "recovered in the window": 0, "recovered as the folder has them": 0, "recovered with files held in memory": 0, "recovered as a copy": 0, "copies saved": 0};
 // An object with its document and its definition, as a project has it.
 const placed = (p, id) => {
   const doc = p.documents.find(d => d.items.some(i => i.id === id)), item = doc?.items.find(i => i.id === id), alternate = p.variants?.[0]?.parts[id];
@@ -365,13 +368,22 @@ async function crash(w, storage, run) {
   const disk = run.disk = await run.readDisk(), work = new Set(disk.tags), ids = entryIds(session.project);
   Object.assign(next, {saves: storage.saves.n, read: disk, hidden: run.away ? w.hidden : new Set()});
   const lost = t => !work.has(t) && !run.withdrawn.has(t) && !run.left.has(t);
-  // A revision whose frozen copy needs the absent file is left out, and the note names it. (One the folder holds frozen stays.)
-  const leftOut = () => {
-    const letters = next.notes.flatMap(text => /^Recovered without ([^:]+):/.exec(text)?.[1].replaceAll("Rev ", "").split(", ") || []);
-    if (!run.away) return assert.deepEqual(letters, [], "every revision comes back");
-    const out = new Set(RV.list(session.project).filter(r => letters.includes(r.letter)).map(r => r.id)), rest = union(new Map([...revisions].filter(([id]) => !out.has(id))));
-    for (const t of [...held, ...w.hidden]) if (out.size && !rest.has(t) && !disk.tags.has(t)) withdraw(run, t, w);
-    for (const id of out) if (!disk.list.some(r => r.id === id)) w.deleted.add(id);
+  // A revision whose frozen copy needs the absent file is left out, or comes back as the folder has it, and a note names
+  // it. In the window none the folder holds, parked or open, is left out, and each keeps the label and notes given here.
+  const leftOut = back => {
+    const named = pattern => next.notes.flatMap(text => [...text.matchAll(pattern)]).flatMap(m => m[1].replaceAll("Rev ", "").split(", "));
+    const letters = named(/Recovered without ([^:]+):/g), reverted = named(/Rev (\S+) is as the folder has it/g);
+    if (!run.away) return assert.deepEqual([...letters, ...reverted, ...named(/Rev (\S+) is a draft again/g)], [], "every revision comes back");
+    const ids = letters => new Set([...RV.list(session.project), RV.working(session.project)].filter(r => letters.includes(r?.letter)).map(r => r.id));
+    const out = ids(letters), unread = ids([...letters, ...reverted]), rest = union(new Map([...revisions].filter(([id]) => !unread.has(id))));
+    for (const t of [...held, ...w.hidden]) if (unread.size && !rest.has(t) && !disk.tags.has(t)) withdraw(run, t, w);
+    if (reverted.length) seen["recovered as the folder has them"]++;
+    if (!back) return;
+    const inFolder = new Set([...disk.list, disk.working].map(r => r?.id));
+    assert.deepEqual([...out].filter(id => id && inFolder.has(id)), [], "a restore leaves out no revision the folder holds");
+    for (const id of out) w.deleted.add(id);
+    const labels = p => new Map(RV.list(p).map(r => [r.id, [r.letter, r.notes]])), before = labels(session.project), now = labels(next.session.project);
+    assert.deepEqual([...before].filter(([id]) => !out.has(id) && !isDeepStrictEqual(now.get(id), before.get(id)) && next.session.project.revision?.id !== id), [], "a draft that comes back keeps the label and notes given here");
   };
   for (const offer of await next.session.listDrafts()) {
     if (older.has(offer.head.stamp)) { await next.session.resolveDraft(offer, "discard"); continue; }
@@ -381,7 +393,7 @@ async function crash(w, storage, run) {
     if (alike && (!revision || revision.id) && !WaffleRevisionRecord.locked(next.session.project)) assert.equal(offer.state, "matches", "work on the folder as it still is comes back in the window");
     if (offer.state === "matches") {
       await next.session.resolveDraft(offer, "restore");
-      leftOut();
+      leftOut(true);
       if (alike) assert.deepEqual(settings(next.session.project), fields, "the settings come back");
       if (alike && design.length) assert.deepEqual(await files(next.session), design, "the design comes back");
       assert.deepEqual(orphans(next.session.project).filter(use => !disk.uses.includes(use)), [], "the work comes back with the definitions it uses");
@@ -394,6 +406,7 @@ async function crash(w, storage, run) {
     await next.session.resolveDraft(offer, "separate");
     leftOut();
     const copy = await copied(next, run.away);
+    checkLabels("the recovered copy", copy);
     for (const t of copy.tags) work.add(t);
     // A revision only the copy has is work of this window: a release, or a draft that is not as this window read it (one
     // opened here and parked again is written anew, and counts as work). The open design is not in it twice.
@@ -496,7 +509,7 @@ const OPS = {
     if (WaffleRevisionRecord.locked(w.session.project)) return null; // a released design is read-only (the editor refuses the edit)
     const id = "tag-" + w.name + "-" + (++run.tags), open = RV.working(w.session.project);
     if (open?.id && open.status === "draft") run.origin.set(id, {id: open.id, letter: open.letter, at: run.step});
-    const object = newObject(w.session.project, id, run, what);
+    const object = newObject(w.session.project, id, {...run, documents: w.session.documents()}, what);
     if (what === "paste" && object.item.src && !w.shared) {
       const data = object.item.src.split(",")[1], bytes = WaffleBase64.decode(data);
       const asset = {sha256: F.sha256(bytes), mediaType: "image/png", byteLength: bytes.length};
@@ -673,10 +686,10 @@ const OPS = {
     return "delete " + target.letter;
   },
   async relabel(w, pick) {
-    const r = RV.working(w.session.project);
+    const parked = drafts(w.session.project), r = pick * 8 % 1 < 0.5 && parked[Math.floor(pick * 16 % 1 * parked.length)] || RV.working(w.session.project);
     if (!r || r.status !== "draft" || inSession(w)) return null; // (a live session refuses a new label: revisions-ui.js)
     const letter = "ABCDEFGH"[Math.floor(pick * 8)];
-    try { edit(w, p => RV.relabel(p, "working", letter), {fields: true}); } catch (e) { if (e.quiet) return null; throw e; }
+    try { edit(w, p => RV.relabel(p, parked.includes(r) ? r.id : "working", letter), {fields: true}); } catch (e) { if (e.quiet) return null; throw e; }
     return "relabel " + r.letter + "→" + letter;
   },
   async obsolete(w, pick) {
@@ -695,8 +708,10 @@ const OPS = {
     if (WaffleRevisionRecord.locked(guest.project)) return null;
     const id = "tag-G" + w.name + "-" + (++run.tags);
     if (open?.id) run.origin.set(id, {id: open.id, letter: open.letter, at: run.step});
+    // (A guest and its host do not make two sheets of one name at the same moment here: the session has no rule for that.)
+    const documents = [...guest.project.documents, ...w.session.documents()];
     // (Right after the host placed a part or something on a sheet, the guest places another of its definition or on its sheet.)
-    const {item, on} = placed(guest.project, w.shared.last), object = newObject(guest.project, id, run, what ?? (item?.def ? "part" : on?.startsWith("sheet-") ? "sheet" : undefined));
+    const {item, on} = placed(guest.project, w.shared.last), object = newObject(guest.project, id, {...run, documents}, what ?? (item?.def ? "part" : on?.startsWith("sheet-") ? "sheet" : undefined));
     guest.edit(p => put(p, object));
     if (object.item) { w.shared.seen.add(id); run.guests.add(id); }
     else w.shared.last = null; // (the variants are one value: the last change of them stays)
@@ -871,6 +886,7 @@ async function run(ops, {log = false, after, from = "open"} = {}) {
       observe(wins, counter);
       let w = wins[step.win];
       const heldBefore = await heldBy(w), before = union(heldBefore), diskBefore = disk, idsBefore = entryIds(w.session.project), current = w.saves === storage.saves.n;
+      const madeHere = Array.from(w.session.project.documents, d => [d.id, d.name]).filter(([id]) => !w.session.getDocumentRef(id));
       const openBefore = clone(w.session.project.revision ?? null), documents = lasting(w.session.project), complete = [...disk.whole, ...mirrored(w.session.project, true)];
       w.followed = ["deliver", "save", "saveBoard", "copy", "review", "giveBack"].includes(step.op); // (a save reads the folder first when the other window saved)
       let label;
@@ -882,6 +898,7 @@ async function run(ops, {log = false, after, from = "open"} = {}) {
         if (!away || step.op === "crash" || !(error.path === away.path || said.includes(path.basename(away.path, ".wlib")) || w.session.conflicts.size || /missing a chunk|no saved frozen copy/.test(said))) throw error;
         if (/missing from the project folder/.test(error.message)) assert.ok(!placedTwice(w).some(id => w.session.getDocumentRef(id).path === away.path), "window " + w.name + " writes the definition placed in it: " + error.message);
         label = step.op + " refused: " + error.message;
+        w.behind = true;
         w.followed = true;
         do await new Promise(resolve => setImmediate(resolve)); while (w.session.pendingSync); // (a refused save reads the folder)
       }
@@ -899,6 +916,14 @@ async function run(ops, {log = false, after, from = "open"} = {}) {
       if (process.env.DEBUG) for (const x of wins) { const p = x.session.project; console.log("    w" + x.name, JSON.stringify(p.revision ?? null), RV.list(p).map(r => r.letter + ":" + r.status).join(","), [...tagsOf(p)].join(","), "dirty:" + x.session.dirty, "msg:", (x.messages.at(-1) || "").slice(0, 160)); }
       const after = union(await heldBy(w)), now = new Set([...w.session.project.documents, ...(step.op === "crash" ? unread(w) : [])].map(d => d.id));
       assert.deepEqual(documents.filter(id => !now.has(id)), [], "window " + w.name + " lost a document on " + label);
+      while (w.session.pendingSync) await new Promise(resolve => setImmediate(resolve)); // (a guest's sheet can meet one the guest does not see yet)
+      const names = new Map(w.session.documents().map(d => [d.id, d.name]));
+      // (A read refused while a file is away leaves the names of before, until the folder is read again. A document that
+      // waits for a review shows the one it was read with.)
+      const settled = [...names].filter(([id]) => !w.session.conflicts.has(id));
+      if (["deliver", "crash"].includes(step.op)) w.behind = false;
+      if (!counter.away && !w.behind) assert.equal(new Set(settled.map(([, name]) => name)).size, settled.length, "no two documents share a name in window " + w.name + " " + JSON.stringify([...names.values()]));
+      if (["deliver", "save", "saveBoard", "review"].includes(step.op)) assert.deepEqual(madeHere.filter(([id, name]) => names.has(id) && names.get(id) !== name).map(([id, name]) => [id, name, names.get(id)]), [], "a document made here keeps its name");
       // A window keeps its work: only Undo, Redo, a delete, and a delete saved in the other window remove a design edit.
       if (!["undo", "redo"].includes(step.op) && !label.startsWith("delete")) {
         const lost = [...before].filter(t => !after.has(t));
@@ -929,6 +954,7 @@ async function run(ops, {log = false, after, from = "open"} = {}) {
       }
       if (["save", "saveBoard"].includes(step.op)) {
         disk = counter.disk = await readDisk();
+        for (const {id, name} of diskBefore.design) if (disk.design.some(d => d.id === id && d.name !== name)) counter.kept.add(id); // (it gave way: a change of it)
         if (counter.away) for (const id of disk.library) counter.kept.add(id); // (the file that is away may use it)
         // (Saved without these; a Redo since is not in the folder until the folder has them again.)
         counter.left = new Set([...counter.left, ...counter.withdrawn.keys()].filter(t => !disk.tags.has(t)));
@@ -993,7 +1019,7 @@ async function run(ops, {log = false, after, from = "open"} = {}) {
     // (The folder went on to another draft and holds no copy of what a window never read. Its edits can only go into a
     // copy of the project, and a review of a changed file is refused too, so the run ends there.)
     if (/save a copy to keep|changed during review/i.test(error.message) &&
-      wins.some(w => unread(w).length || copyOnly(w))) { ended.copyOnly++; return; }
+      wins.some(w => copyOnly(w) || /changed during review/.test(error.message) && unread(w).length)) { ended.copyOnly++; return; }
     error.steps = done;
     throw error;
   } finally {
@@ -1888,6 +1914,8 @@ function generate(seed, steps, from) {
       if (lost) all(second, "lose"); all(second, "save"); if (lost) all(second, "giveBack");
       if (r() < 0.3) all(win, "deliver", "unused", "save"); // (perhaps both take it out)
     }
+    // Or it leaves the folder's open draft, and a file of the revisions goes before a crash.
+    else if (op === "lose" && r() < 0.4) { all(win, "newDraft", "edit", "save", any("relabel", "edit"), any("newDraft", "open"), any("relabel", "edit")); ops.push({win, op, pick: 0.5 + r() / 2}); all(win, "crash", "save", "giveBack"); }
     else if (op === "lose") { all(win, "lose"); all(any(win, 1 - win), any("definition", "newPart", "standardPart"), "save"); if (r() < 0.3) all(any(win, 1 - win), "crash"); if (r() < 0.3) all(win, "relabel"); all(win, "save", "giveBack"); }
     else if (op === "guestDraft") all(win, "note", "guestDraft", "undo");
     // Often a window leaves a draft with a file only it holds before it crashes or is copied, or another save comes first.
@@ -1962,6 +1990,8 @@ const FIXED = {
   "a crash while a definition used here is lost": Object.assign(named([[0, "read", 0.9], [0, "newPart"], [0, "save"], [0, "track"], [0, "part"], [0, "lose", 0.51], [0, "crash"], [0, "save"]]), {from: "none"}),
   "a crash while a definition is damaged, recovered as a copy": named([[1, "newDraft"], [1, "save"], [1, "newPart"], [1, "save"], [1, "newDraft"], [1, "lose", 0.535], [1, "crash"]]),
   "a crash while the file of a parked draft is lost": named([[0, "newDraft"], [0, "track"], [0, "newDraft"], [0, "save"], [0, "track"], [0, "lose", 0.51], [0, "crash"], [0, "save"]]),
+  "a crash while the file the parked open draft of the folder needs is lost": named([[0, "newDraft"], [0, "newDraft"], [0, "track"], [0, "save"], [0, "newDraft"], [0, "track"], [0, "lose", 0.51], [0, "crash"], [0, "save"]]),
+  "a crash while the file of a draft is lost whose label another has now": named([[0, "newDraft"], [0, "newDraft"], [0, "save"], [0, "relabel", 0.63], [0, "relabel", 0.1], [0, "lose", 0.51], [0, "crash"], [0, "save"]]),
   "a relabel after a definition was placed while the board was lost": Object.assign(named([[1, "lose", 0.38], [1, "newPart"], [1, "save"], [1, "relabel", 0.28]]), {from: "older"}),
   "a definition placed again whose file is lost": Object.assign(named([[0, "standardPart"], [1, "standardPart"], [1, "save"], [0, "lose", 0.56], [0, "save"]]), {from: "none"}),
   "an alternate of a definition the other window undoes": named([[0, "standardPart"], [0, "save"], [1, "deliver"], [1, "alternate"], [0, "undo"], [1, "save"]]),

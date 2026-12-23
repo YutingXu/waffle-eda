@@ -189,10 +189,13 @@ globalThis.WaffleFolderProjectEngine = (() => {
       if (!incoming) throw Error("Read the changed file again.");
       const {ref,item} = incoming;
       const inline = new Map(), refused = "Resolve this structural change by accepting the disk version.";
-      let file = item.upgrade ?? item.file;
+      let file = item.upgrade ?? item.file, {name} = ref;
       if (choice !== "disk" && change) {
-        if (ref.kind === "library" || change.deleted || change.name && change.name !== ref.name)
+        // (A document renamed on one side only has that name.)
+        const renamed = !!change.name && !!previous && change.name !== stem(previous.path);
+        if (ref.kind === "library" || change.deleted || renamed && change.name !== name && ref.path !== previous.path)
           throw Error(refused);
+        if (renamed) name = change.name;
         const own = change.put.map(editItem), put = change.owner ? wholeDocument(change,own).items : own, state = {payloads:new Map(),models:new Map()};
         const patch = editDocument(previous, change, state, put);
         if (state.models.size) throw Error(refused);
@@ -205,6 +208,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
         file = codec.applyDelta(item.file, patch).file;
       }
       const result = projected(ref, item, file);
+      if (isDoc(ref.kind)) result.owner.name = name;
       // An image not saved yet keeps its bytes in the editor: the folder has no file for its reference.
       if (inline.size) result.owner.items = result.owner.items.map(row => inline.get(row.id) ?? row);
       return result;
@@ -417,14 +421,19 @@ globalThis.WaffleFolderProjectEngine = (() => {
           const entry = write(path, base && !renamed ? base.sha256 : null, file, renamed ? null : result?.splices);
           if (entry) targets.push(entry);
         }
-        if (renamed) {
-          const removing = {path: ref.path, expected: base.sha256, remove: true};
-          if (codec.pathKey(path) === codec.pathKey(ref.path)) targets.splice(targets.length - 1, 0, removing);
-          else targets.push(removing);
-        }
+        if (renamed) targets.push({path: ref.path, expected: base.sha256, remove: true});
         if (file !== base?.file || renamed) stagedBytes += file.byteLength;
         const assetPatch=schematicEdits && tableAssetPatch(base.file,file,schematicEdits);
         updates.set(change.id, {file, path, assetPatch});
+      }
+      // A document can take the path of one that leaves (another draft's) or moves: one file is replaced. Where the paths
+      // differ only by case, the old file goes first.
+      for (const gone of targets.filter(row => row.remove && !row.nativeCopy)) {
+        const next = targets.find(row => !row.remove && row.expected === null && codec.pathKey(row.path) === codec.pathKey(gone.path));
+        if (!next) continue;
+        targets.splice(targets.indexOf(gone), 1);
+        if (next.path === gone.path) next.expected = gone.expected;
+        else targets.splice(targets.indexOf(next), 0, gone);
       }
       const importChanges = new Map(message.importIndexes?.map(ref => [ref.id, ref]));
       const detached = [];
@@ -701,6 +710,13 @@ globalThis.WaffleFolderProjectEngine = (() => {
         case "workspaceReferences": {
           const loaded = new Map(m.documents.map(row => [row.id,row]));
           return references(m.owner, {get:id => loaded.get(id) ?? members.get(id)}).documents;
+        }
+        // Names for documents that come from another draft or window, as a new document is named (format-2-model.js
+        // pathPool): each keeps its own unless a document here has its path. here, docs: [{id, kind, name}].
+        case "freeNames": {
+          const at = ({id}) => (members.get(id)?.path || "").replace(/[^/]*$/,""), path = d => at(d) + d.name + DIR[d.kind];
+          const taken = new Set(m.here.map(d => codec.pathKey(path(d)))), free = model.pathPool([...m.here,...m.docs].map(path));
+          return m.docs.map(d => taken.has(codec.pathKey(path(d))) ? model.pathStem(free(at(d),d.name,DIR[d.kind]),DIR[d.kind]) : d.name);
         }
         case "savedOwner": {
           const ref = members.get(m.id), item = saved.get(m.id);
