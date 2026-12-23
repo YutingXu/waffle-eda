@@ -241,6 +241,7 @@ globalThis.WaffleCommandsHeadless = (() => {
   // outline where it can, so what it resolves must be what was given.
   function setFlexRegions({RF, S, doc, defs}, given) {
     if (!RF.regions(doc).length) fail("The board has no outline. Set it with set_board_outline first.");
+    given = given.map(r => ({...r, ...(r.id != null && {id: r.id.trim() || fail("A region id is blank. Leave it out to have one made.")}), ...(r.name && {name: r.name.trim()})}));
     const old = new Map(RF.regions(doc).map(r => [r.id, r])), ids = new Set(given.map(r => r.id).filter(id => id != null));
     if (ids.size < given.filter(r => r.id != null).length) fail("regions repeats an id. Give each region its own.");
     let n = 0;
@@ -263,7 +264,7 @@ globalThis.WaffleCommandsHeadless = (() => {
     edit_region: [["id", "at", "name", "substack"], (x, c) => {
       const id = c.id != null ? flexRow(x.RF.regions(x.doc), c.id, "board region") : x.RF.regionAt(x.doc, c.at, x.defs)?.id ?? fail("at [" + c.at.join(", ") + "] is outside every board region.");
       const stack = c.substack != null && flexRow(x.S.substacks(x.doc, x.defs), c.substack, "substack", "substack");
-      x.RF.setRegions(x.doc, x.RF.regions(x.doc).map(r => r.id === id ? {...r, name: c.name || r.name, stack: stack || r.stack} : r), x.defs);
+      x.RF.setRegions(x.doc, x.RF.regions(x.doc).map(r => r.id === id ? {...r, name: c.name?.trim() || r.name, stack: stack || r.stack} : r), x.defs);
       return {id};
     }],
     merge_regions: [["ids"], (x, c) => ({id: ok(x.RF.mergeRegions(x.doc, c.ids.map(id => flexRow(x.RF.regions(x.doc), id, "board region", "ids")), x.defs)).region})],

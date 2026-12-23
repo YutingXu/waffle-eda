@@ -305,7 +305,7 @@ globalThis.WafflePCBDrawUI = (() => {
       const done = H.edit(() => {
         if (s.def.ends) made = RF.addBend(d, {a: pts[0], b: pts[1]}, defs);
         else if (s.def.kind === "poly") made = RF.addStiffener(d, {...stiffenerOpts(), points: pts}, defs);
-        else if (!(made = RF.splitRegion(d, pts, {defs})).ok) throw Error(made.problem);
+        else if (!(made = RF.splitRegion(d, pts, {defs})).ok) throw Object.assign(Error(made.problem), {quiet: true});
       }, undefined, stackHint(d));
       if (done === false) return;
     } catch (e) { H.info(s.said = e.message); return; }
@@ -1154,7 +1154,7 @@ globalThis.WafflePCBDrawUI = (() => {
     };
     inp.onchange = () => {
       let v = f.type === "check" ? inp.checked : inp.value;
-      if (f.type === "length") { v = U.parse(inp.value, u); if (!Number.isFinite(v) || v < (f.min ?? 0)) { H.info("Enter a length such as 0.25mm or 10mil."); inp.value = f.value == null ? "" : String(U.value(f.value, u)); return; } }
+      if (f.type === "length") { v = U.parse(inp.value, u); if (!Number.isFinite(v) || v < (f.min ?? 0) || v > (f.max ?? Infinity)) { H.info(v > f.max ? f.label + ": enter at most " + fmt(f.max) + "." : "Enter a length such as 0.25mm or 10mil."); inp.value = f.value == null ? "" : String(U.value(f.value, u)); return; } }
       if (f.type === "number") { v = +inp.value; if (!Number.isFinite(v)) { H.info("Enter a number."); inp.value = f.value ?? ""; return; } }
       if (f.type === "percent") { v = +inp.value; if (!inp.value.trim() || !Number.isFinite(v) || v<0 || v>100) { H.info("Enter a percentage from 0 to 100."); inp.value=f.value; return; } }
       f.value = v; f.set(v); H.redraw();
@@ -1239,7 +1239,7 @@ globalThis.WafflePCBDrawUI = (() => {
       const o = stiffenerOpts(), put = (key, v) => { prefs.stiffener[key] = v; H.inspect?.(); };
       out.push({label: "Side", value: o.side, set: v => put("side", v), type: "select", values: [["Top", "Top"], ["Bottom", "Bottom"]]},
         {label: "Material", value: o.material, set: v => put("material", v.trim() || o.material), type: "text"},
-        {label: "Thickness", value: o.thickness, set: v => put("thickness", v), type: "length", min: .001});
+        {label: "Thickness", value: o.thickness, set: v => put("thickness", v), type: "length", min: .001, max: 10});
     }
     if (g === "room") out.push({label: "Bind to", value: roomBindings(s).some(([v]) => v === prefs.room.bind) ? prefs.room.bind : "", set: v => prefs.room.bind = v, type: "select", values: roomBindings(s)});
     if (s.def.kind === "poly" || s.def.kind === "line" && !s.def.ends) out.push({label: "Corner mode", value: prefs.corner, set: v => prefs.corner = v, type: "select", values: CORNERS.map(c => [c, CORNER_NAMES[c]])});

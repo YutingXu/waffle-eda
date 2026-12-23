@@ -163,7 +163,7 @@ globalThis.WaffleTemplates = (() => {
       const {project, pcb} = base(ctx), RF = globalThis.WaffleRigidFlex, FP = globalThis.WaffleFabPresets;
       if (!RF || !FP) throw Error("The flexible circuit template needs the rigid-flex and fab preset modules.");
       pcb.name = "Flexible circuit 80×20"; pcb.outline = rect(80, 20); stack(pcb, 2);
-      // JLCPCB asks for 10x the 0.104 mm stack on a static 2-layer bend; 2 mm leaves room for a stiffer build.
+      // JLCPCB asks for 12x the 0.104 mm stack on a static 2-layer bend; 2 mm leaves room for a stiffer build.
       RF.addBend(pcb, {a: [40, 0], b: [40, 20], angle: 90, radius: 2, name: "Bend 1"});
       FP.apply(project, pcb, "jlcpcb-2l-fpc");
       return project;

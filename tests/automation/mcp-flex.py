@@ -119,6 +119,9 @@ class Flex(Client, unittest.TestCase):
             self.assertRegex(" ".join(result["notes"]), "flex materials .*no part of it is marked as flex.*Minimum Bend Radius")
         for result in steps(flex=True):
             self.assertRegex(" ".join(result["notes"]), "no bend lines.*Minimum Bend Radius")
+        only = lambda check: self.pipeline(("stackup_propose", dict(layers=ALL_FLEX, flex=True)), ("check", {"checks": [check]}))[1]["notes"]  # noqa: E731
+        self.assertNotIn("bend lines", " ".join(only("layout.clearance")))
+        self.assertIn("bend lines", " ".join(only("layout.bendRadius")))
         self.call("stackup_propose", {"layers": ALL_FLEX, "mode": "write"})
         self.assertRegex(" ".join(self.call("run_drc")["notes"]), "no part of it is marked as flex")
 
@@ -129,6 +132,7 @@ class Flex(Client, unittest.TestCase):
                 ({"action": "set_regions", "regions": [{"points": rect(0, 40)}, {"points": rect(40, 90)}]}, "cover 1800 mm² of its 2000 mm²"),
                 ({"action": "set_regions", "regions": [{"points": rect(0, 40)}, {"points": rect(30, 100)}]}, "1 pair overlaps"),
                 ({"action": "set_regions", "regions": [{"points": rect(0, 40, 5, 25)}, {"points": rect(40, 100, 5, 25)}]}, "outside the outline"),
+                ({"action": "set_regions", "regions": [{"id": " ", "points": rect(0, 100)}]}, "region id is blank"),
                 ({"action": "edit_region", "id": "board", "substack": "tail"}, 'substack "tail" is no substack of this board. It has main'),
                 ({"action": "edit_region", "at": [200, 0], "name": "X"}, "outside every board region"),
                 ({"action": "delete_bend", "id": "Fold"}, "no bend line of this board"),
@@ -143,7 +147,7 @@ class Flex(Client, unittest.TestCase):
         self.assertEqual(self.stackup(), before)
         # Regions by polygon, a merge, a curved split and stiffeners, each kept as given.
         out = self.setup_flex([
-            {"action": "set_regions", "regions": [{"id": "a", "name": "A", "points": rect(0, 30)}, {"id": "b", "substack": "Flex", "points": rect(30, 70)}, {"id": "c", "points": rect(70, 100)}]},
+            {"action": "set_regions", "regions": [{"id": " a", "name": " A ", "points": rect(0, 30)}, {"id": "b", "substack": "Flex", "points": rect(30, 70)}, {"id": "c", "points": rect(70, 100)}]},
             {"action": "merge_regions", "ids": ["b", "c"]},
             {"action": "add_stiffener", "side": "Bottom", "points": rect(80, 100), "thickness": 0.3, "name": "Connector"},
             {"action": "edit_stiffener", "id": "Connector", "material": "Polyimide"},

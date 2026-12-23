@@ -358,9 +358,16 @@ async function test(browser) {
     await type("Bend zone width", ""); await dialog.getByText(/zone bends the board/).waitFor({state: "detached"});
     await dialog.getByLabel("Bend name", {exact: true}).fill("Fold"); await page.keyboard.press("Tab"); await page.waitForTimeout(100);
     assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Bend angle", "Tab goes on to the next field");
+    // An edit ended by a press on another control: the press counts, and coordinates typed so far stay.
     for (const [k, v] of Object.entries({X1: at(.1), Y1: my, X2: at(.3), Y2: y1})) await type("Stiffener " + k + " in mm", v);
+    await dialog.getByLabel("Region name", {exact: true}).first().fill("Head");
+    await dialog.getByLabel("Dynamic flexing", {exact: true}).click({delay: 90}); await page.waitForTimeout(100);
+    assert.equal(await dialog.getByLabel("Dynamic flexing", {exact: true}).isChecked(), true); assert.equal((await regionNames())[0], "Head");
+    await dialog.getByLabel("Dynamic flexing", {exact: true}).click(); await page.waitForTimeout(100);
     await press("Add stiffener");
     await dialog.getByLabel("Side of Stiffener 1", {exact: true}).selectOption("Top");
+    assert.equal(await dialog.getByLabel("Stiffener X1 in mm", {exact: true}).inputValue(), "", "an added shape clears its fields");
+    await type("Stiffener thickness", 12); await dialog.locator(".ui-dialog-status").getByText(/thickness must be from 0\.001 to 10 mm/).waitFor();
     await type("Stiffener thickness", 0.3);
     await save();
     const saved = await stack();
@@ -378,6 +385,13 @@ async function test(browser) {
     assert.equal(Math.max(...(await stack()).bends[0].a.concat((await stack()).bends[0].b).filter((_, i) => i % 2)), y1 + 5, "the bend reaches the new edge");
     // Saving what the dialog shows keeps the stiffener.
     assert.equal((await stack()).stiffeners.length, 1);
+    // A stack from a file keeps what is drawn on the board, and says so.
+    const drawn = await stack();
+    await page.evaluate(() => { const h = WaffleNavHost, {layers} = WaffleStackup.preset(2);
+      WaffleStackupUI.open({doc: h.doc(), project: h.project(), defs: h.defs(), edit: h.edit, info: h.info, importStackup: {stackup: {version: 1, layers}, warnings: []}}); });
+    await dialog.waitFor(); assert.match(await status(dialog), /regions, bend lines and stiffeners stay/); await save();
+    const kept = await stack();
+    assert.deepEqual([kept.regions, kept.bends, kept.stiffeners], [drawn.regions, drawn.bends, drawn.stiffeners]); assert.ok(!kept.layers.some(l => l.type === "Coverlay"));
   });
 
   await section(browser, "Place support components", async page => {

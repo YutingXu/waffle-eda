@@ -374,14 +374,17 @@ globalThis.WaffleRigidFlex = (() => {
     S().touch?.(doc);
     return r;
   }
+  // A refusal the user is told about; the editor does not count it as a failure (quiet).
+  const refusal = text => Object.assign(Error(text), {quiet:true}), THICK = [1e-3, 10]; // mm, as stackup.js cleanStiffener
   // One object of doc.stackup[list], added or changed, checked by the stack's own schema (stackup.js).
   function put(doc, list, base, name, fields, defs) {
     const st = storedStack(doc, defs), rows = Array.isArray(st[list]) ? st[list] : [], old = rows.find(r => r.id === fields.id);
     const raw = {name:name + " " + (rows.length + 1), ...old, ...fields, id:fields.id || uniqueId(rows, base)}, clean = S().cleanFlex(list, raw);
-    if (!clean || clean.points && !(Math.abs(area(clean.points)) > EPS)) throw Error(raw.name + " needs " + (list === "bends" ? "two different end points." : "a side, a thickness and an outline that encloses an area."));
+    if (list === "stiffeners" && !(raw.thickness >= THICK[0] && raw.thickness <= THICK[1])) throw refusal(raw.name + ": the thickness must be from " + THICK[0] + " to " + THICK[1] + " mm.");
+    if (!clean || clean.points && !(Math.abs(area(clean.points)) > EPS)) throw refusal(raw.name + " needs " + (list === "bends" ? "two different end points." : "a side and an outline that encloses an area."));
     // The schema replaces a number out of its range when it reads a file; an edit is refused instead.
     const off = Object.keys(fields).find(k => typeof fields[k] === "number" && !(Math.abs(clean[k] - fields[k]) < 1e-4));
-    if (off) throw Error(raw.name + ": " + off + " " + fields[off] + " is out of range.");
+    if (off) throw refusal(raw.name + ": " + off + " " + fields[off] + " is out of range.");
     st[list] = old ? rows.map(r => r === old ? clean : r) : [...rows, clean];
     S().touch?.(doc);
     return clean;

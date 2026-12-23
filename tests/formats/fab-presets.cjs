@@ -223,17 +223,15 @@ const bendLine = {id: "b1", name: "Fold", a: [20, -100], b: [20, 100], angle: 90
   for (const k of ["main", "bends", "regions", "stiffeners"]) assert.deepEqual(doc.stackup[k], before[k], k + " stays");
   assert.ok(doc.stackup.layers.some(l => l.type === "Coverlay"));
   const r = flexRules(p, doc);
-  assert.deepEqual([r.flexBuild.coverlayExpansion, r.flexBuild.minWeb, r.flexVias.bendKeepout, r.bendRadius.static1, r.bendRadius.static2, r.bendRadius.staticMulti], [.1, .5, 1, 6, 10, 15]);
+  assert.deepEqual([r.flexBuild.coverlayExpansion, r.flexBuild.minWeb, r.flexVias.bendKeepout, r.bendRadius.static1, r.bendRadius.static2, r.bendRadius.staticMulti], [.1, .5, 1, 6, 12, 15]);
   assert.equal(FP.plan(p, doc, "jlcpcb-2l-fpc", {defs}).noop, true, "re-applying changes nothing");
   Waffle.validate(JSON.parse(JSON.stringify(p)));
-  // The rules reach the check: a 0.8 mm bend is under 10 x 0.104 mm.
+  // The rules reach the check: a 0.8 mm bend is under 12 x 0.104 mm.
   const bend = radius => { doc.stackup = {...doc.stackup, bends: [{...doc.stackup.bends[0], radius}]}; return WaffleRules.drc(doc, defs, WaffleRules.stored(doc, p), {connections: null, project: p}).violations.filter(v => v.type === "bendRadius"); };
-  // The check runs once the board also has a flex region of its own.
-  const main = doc.stackup.layers, saved = doc.stackup;
-  doc.stackup = ST.normalize({...saved, substacks: [{id: "fx", name: "Flex", flex: true, layers: main}], regions: [{...before.regions[0], stack: "fx", points: [[0, -100], [40, -100], [40, 100], [0, 100]]}]});
-  const at = [bend(.8), bend(2)];
+  const saved = doc.stackup, at = [bend(.8), bend(2)];
   assert.equal(at[0].length, 1); assert.match(at[0][0].ruleName, /^JLCPCB/); assert.equal(at[1].length, 0);
   // Several stacks: the preset leaves them alone and says why.
+  doc.stackup = ST.normalize({...saved, substacks: [{id: "fx", name: "Flex", flex: true, layers: saved.layers}]});
   const no = FP.plan(p, doc, "jlcpcb-2l-fpc", {defs});
   assert.equal(no.stack.ok, false); assert.match(no.stack.problems[0], /not a rigid-flex build/); assert.match(no.summary, /layer stack not changed/);
   doc.stackup = ST.normalize({...saved, regions: [before.regions[0], {...before.regions[0], id: "r2", name: "Head", points: [[30, 0], [50, 0], [50, 20], [30, 20]]}]});
@@ -256,6 +254,10 @@ const bendLine = {id: "b1", name: "Fold", a: [20, -100], b: [20, 100], angle: 90
   const r = flexRules(p, doc), std = Object.fromEntries(WaffleRules.create().list.map(x => [x.type, x]));
   assert.equal(r.flexBuild.minWeb, std.flexBuild.minWeb); assert.equal(r.flexVias.allowInFlex, false); assert.ok(!/JLCPCB/.test(r.flexBuild.name));
   assert.equal(FP.plan(p, doc, "jlcpcb-2l", {defs}).noop, true);
+  // The user's own name for the stack stays through both turns.
+  FP.apply(p, doc, "jlcpcb-2l-fpc", {defs}); doc.stackup = {...doc.stackup, main: {name: "Tail", flex: true}};
+  for (const id of ["jlcpcb-2l", "jlcpcb-2l-fpc"]) FP.apply(p, doc, id, {defs});
+  assert.deepEqual(doc.stackup.main, {name: "Tail", flex: true});
 }
 // The preset a board is checked against when it records none follows its kind and layer count.
 assert.deepEqual([[{}, 2], [{}, 5], [{stackup: {main: {flex: true}}}, 2], [{stackup: {main: {flex: true}}}, 6]].map(([d, n]) => FP.nearest(d, n).id), ["jlcpcb-2l", "jlcpcb-4l", "jlcpcb-2l-fpc", "jlcpcb-4l-fpc"]);

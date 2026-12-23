@@ -1040,12 +1040,20 @@ globalThis.WaffleStackupUI = (() => {
       profile = profiles[0] || null; profileRow = null; fieldRun = null;
       stackSource = impStack.source || null;
       pendingRuleLayers = impRuleLayers && Object.keys(impRuleLayers).length ? {...impRuleLayers} : null;
-      flex = flexOf(impStack); gone = [];
+      // What is drawn on the board stays unless the file brings regions, bends or stiffeners of its own.
+      const own = flexOf(impStack), many = o => Object.values(o).some(v => v.length), drawn = many(flex) || gone.length > 0;
+      let kept = "";
+      if (many(own)) {if (drawn) kept = " Its regions, bend lines and stiffeners replace the ones on this board."; flex = own; gone = [];}
+      else if (drawn) {
+        const lost = flex.regions.filter(r => r.stack !== "main" && !subs.some(x => x.id === r.stack));
+        flex.regions = flex.regions.map(r => lost.includes(r) ? {...r, stack:"main"} : r);
+        kept = " The board's regions, bend lines and stiffeners stay." + (lost.length ? " On the main stack now, because the file does not have their substack: " + lost.map(r => r.name).join(", ") + "." : "");
+      }
       rows = next; selected = nextCu[0] || rows[0]; editingCell = null;
       if (initial) dirty = true;
       else {changed(); paintSubBar(); paintRows(); paintVias(); if (tab === "impedance") paintImpedance(); if (tab === "regions") paintRegions();}
       const title = parsed?.summary?.name || impStack.main?.name || "stackup";
-      say("Imported " + title + " (" + nextCu.length + " copper layers" + (profiles.length ? ", " + profiles.length + " impedance profile" + (profiles.length === 1 ? "" : "s") : "") + ")." + (impWarnings.length ? " " + impWarnings[0] : "") + " Click Save stackup to apply.", "");
+      say("Imported " + title + " (" + nextCu.length + " copper layers" + (profiles.length ? ", " + profiles.length + " impedance profile" + (profiles.length === 1 ? "" : "s") : "") + ")." + kept + (impWarnings.length ? " " + impWarnings[0] : "") + " Click Save stackup to apply.", "");
       return true;
     }
     async function importStackupFile() {
@@ -1763,13 +1771,23 @@ globalThis.WaffleStackupUI = (() => {
         flex = flexOf(board.stackup);
       } catch (error) {say(error.message, "error"); return false;}
       changed(); say(said ? said(done) : "", "");
-      // Painted once the focus has moved on from the edited field, so Tab goes to the next one.
-      setTimeout(() => {
-        const controls = () => [...regionsBody.querySelectorAll("input,select,button")], at = controls().indexOf(document.activeElement);
-        paintRegions();
-        if (at >= 0) controls()[at]?.focus();
-      });
+      // Painted once the focus has moved on from the edited field, so Tab goes to the next one, and
+      // after a click under way has landed: the press that ends an edit may be on a control in here.
+      repaint = true; setTimeout(repaintRegions);
     }
+    let repaint = false, pressed = false;
+    function repaintRegions() {
+      if (!repaint || pressed) return;
+      repaint = false;
+      const controls = () => [...regionsBody.querySelectorAll("input,select,button")], at = controls().indexOf(document.activeElement);
+      paintRegions();
+      if (at >= 0) controls()[at]?.focus();
+    }
+    regionsBody.addEventListener("pointerdown", () => {
+      pressed = true;
+      const over = new AbortController(), end = () => {over.abort(); setTimeout(() => {pressed = false; repaintRegions();});};
+      for (const type of ["pointerup", "pointercancel"]) window.addEventListener(type, end, {signal:over.signal, capture:true});
+    });
     function splitAt(axis, value) {
       if (!Number.isFinite(value)) {say("Enter where to split the board.", "error"); return;}
       const [x0, y0, x1, y1] = RF.geometry.box(doc.outline || []);
@@ -1790,6 +1808,7 @@ globalThis.WaffleStackupUI = (() => {
         .map(o => ({label:o.name, run:() => flexEdit(b => RF.mergeRegions(b, [g.id, o.id], defs), () => o.name + " merged into " + g.name + ", on " + g.stackName + ".")}));
       return items.length ? items : [{label:"No region touches this one", disabled:true}];
     }
+    const addRows = {};
     function paintRegions() {
       regionsBody.replaceChildren();
       let res, st;
@@ -1818,15 +1837,16 @@ globalThis.WaffleStackupUI = (() => {
       };
       const removeBtn = (what, name, run) => rowActions(button("Remove", () => flexEdit(run), "", "Remove " + what + " " + name, {size:"sm"}));
       // Adding by two points: a bend line's ends or a stiffener's opposite corners.
-      const byPoints = (what, from, to, text, make) => {
+      // The rows are made once: what is typed in them stays while the tables above are painted again.
+      const byPoints = (what, from, to, text, make) => addRows[what] ??= (() => {
         const xy = ["X1", "Y1", "X2", "Y2"].map(k => coord(what + " " + k + " in " + unit, k)), pair = (a, b) => {const p = el("div", null, "stk-prop-pair"); p.append(a[0], b[0]); return p;};
         const add = button(text, () => {
           const v = xy.map(([, x]) => parse(x.value));
           if (!v.every(Number.isFinite)) {say(what + ": enter both points.", "error"); return;}
-          flexEdit(b => make(b, v.slice(0, 2), v.slice(2)));
+          if (flexEdit(b => make(b, v.slice(0, 2), v.slice(2))) !== false) for (const [, x] of xy) x.value = "";
         }, "", null, {size:"sm"});
         return [K.propRow(from, pair(xy[0], xy[1])), K.propRow(to, pair(xy[2], xy[3])), K.propRow("", add)];
-      };
+      })();
 
       regionsBody.append(el("p", "Board regions split the outline; each uses one substack. Draw split lines, bend lines and stiffeners on the board with Design › Board planning, or enter them here."));
       const [t, regionRow] = table("Board regions", ["Region", "Substack", "#Area", "Copper layers", "#Thickness", "Notes", ""]);

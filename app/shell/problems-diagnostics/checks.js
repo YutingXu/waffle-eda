@@ -1298,7 +1298,9 @@ globalThis.WaffleChecks = (() => {
           const result = env.drcOf(d, a.checks?.length ? {checkMode:"all"} : undefined);
           read("drc", [d]);
           for (const x of result.violations) { const v = fromDRC(x, d.id); if (v) out.push(v); }
-          notes.push(...result.notes.map(n => d.name + ": " + n)); // what the rules could not evaluate
+          // What the rules could not evaluate: for a full check, or one that asks for flex rules.
+          if (!a.checks?.length || G.WaffleRules.CHECKABLE_TYPES.some(t => G.WaffleRules.types[t]?.category === "Rigid-Flex" && matchesCheck(a.checks, "layout." + t)))
+            notes.push(...result.notes.map(n => d.name + ": " + n));
           if (result.complete === false && !a.fab) for (const issue of result.diagnostics) {
             if (matchesCheck(a.checks, "layout." + issue.type) ||
                 issue.type === "clearance" && matchesCheck(a.checks, "layout.pourClearance"))

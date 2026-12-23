@@ -220,7 +220,9 @@ globalThis.WaffleFabPresets = (() => {
     const keep = oldKeys.length === cu.length ? (before.impedanceProfiles || []).filter(x => !ours.has(x.id)) : [];
     // Bend lines, stiffeners, a region and custom materials name no copper layer: they stay as they are.
     const flex = flexible(p), turned = flex === !!before.main?.flex ? null : flex ? "flexible" : "rigid";
-    const extras = {...before, main: turned ? p.stackup.main : before.main, impedanceProfiles: [...keep, ...presetProfiles]};
+    // A name of the user's own stays with the stack; one a preset gave goes with it.
+    const name = list().some(x => x.stackup?.main?.name === before.main?.name) ? p.stackup.main?.name : before.main?.name || p.stackup.main?.name;
+    const extras = {...before, main: turned ? {name, flex} : before.main, impedanceProfiles: [...keep, ...presetProfiles]};
     const result = S.plan(doc, defs, layers, {project, drillPairs: [], extras});
     if (!result.ok) return {ok: false, problems: result.problems, changes: []};
     const next = result.stackup;
