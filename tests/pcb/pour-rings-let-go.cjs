@@ -1,5 +1,5 @@
 "use strict";
-// Decoded pour rings on the page (pcb-pours.js): let go once nothing has read them for a while, decoded again
+// Decoded pour rings (pcb-pours.js), on the page and in the workers: let go once nothing has read them for a while, decoded again
 // from the stored runs as the same numbers, and what was drawn or simplified from them stays as it was.
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
@@ -19,8 +19,10 @@ const rings = (at = 0) => [[[0, 0], [100, 0], [100, 60], [0, 60]], ...Array.from
 const held = (at, prior) => P.regionLike(prior || [], rings(at), "Top", "A");
 const copy = list => list.map(xy => Array.from(xy));
 
-// In a worker (no page idle queue) nothing is scheduled: its checks read every ring each time.
-{ const region = held(0); P.contours(region); assert.equal(timers.length, 0); }
+// Where there are no timers (mcp/jsc-worker.js) they are read and stay.
+{ const timer = globalThis.setTimeout, region = held(0); delete globalThis.setTimeout; const first = P.contours(region); assert.equal(first.length, 401); assert.equal(P.contours(region), first); globalThis.setTimeout = timer; P.release([region], []); }
+// In a worker (no page idle queue) they go too.
+{ const region = held(0), first = P.contours(region), was = copy(first); pass(5000); assert.equal(timers.length, 0); assert.notEqual(P.contours(region), first); assert.deepEqual(copy(P.contours(region)), was); P.release([region], []); pass(5000); }
 
 let wait = 0;
 globalThis.WaffleIdle = {idle: fn => timers.push({at: clock + wait, fn: () => fn({timeRemaining: () => 50})})};
