@@ -202,6 +202,11 @@ console.log("ok - the certificate store and the pour clearance session share one
   assert.equal(after.mode, "incremental");
   assert.ok(after.objects > 6000 && tight.length > 2);
   assert.equal(asked, after.objects, "features asked for after a Repour All");
+  // (Copper that changed on one layer asks for no track of the other.)
+  big.pcbDrawing.pours = [...tight.filter(r => r.layer === "Top"), ...wide.filter(r => r.layer === "Bottom")];
+  const bottom = run(4);
+  assert.equal(bottom.mode, "incremental");
+  assert.ok(asked > 0 && asked < after.objects * .7, "features asked for after a refill of one layer: " + asked + " of " + after.objects);
   assert.ok(scans <= made.size, "an entry's copper is put in order once: " + scans + " of " + made.size);
 }
 // Two items of one id (an import's): the session's keys would collide, and its run is the plain check.

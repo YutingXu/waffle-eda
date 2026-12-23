@@ -513,13 +513,11 @@ globalThis.WaffleDRCPours = (() => {
         for (const {layer, boxes} of copper.changes) {
           const idx = K.copperIndex(layer);
           for (const box of boxes) {
-            const q = [box[0] - reach, box[1] - reach, box[2] + reach, box[3] + reach];
-            const hit = rec => (idx == null || idx >= rec.span[0] && idx <= rec.span[1]) &&
-              !(rec.box[0] > q[2] || rec.box[2] < q[0] || rec.box[1] > q[3] || rec.box[3] < q[1]);
-            for (const id of [...board.near([q[0] - 2e-6, q[1] - 2e-6, q[2] + 2e-6, q[3] + 2e-6]), ...st.loose]) {
+            const near = reach + 2e-6;
+            for (const id of [...board.near([box[0] - near, box[1] - near, box[2] + near, box[3] + near]), ...st.loose]) {
               // (a track on another layer has no copper here: its records are not made)
               const item = order.get(id), on = item?.kind === "track" ? K.copperIndex(item.layer) : null;
-              if (on == null || idx == null || on === idx) for (const rec of recordsOf(id)) if (hit(rec)) again.add(rec.ref);
+              if (on == null || idx == null || on === idx) for (const rec of recordsOf(id)) again.add(rec.ref);
             }
           }
         }
