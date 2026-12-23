@@ -61,6 +61,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     const stats = page => page.evaluate(() => { const {audits, repairs, repairedOps} = WaffleCollabLive.session().r.stats(); return {audits, repairs, repairedOps}; });
     const quiet = (id, value) => t.host.evaluate(({id, value}) => {
       // Changed in place with no edit call: no Undo hint, no change event (a missed hint).
+      // The undo store's strict check refuses the next edit after one, so this page goes on without it.
+      globalThis.ATRIUM_UNDO_VERIFY = false;
       for (const d of WaffleNavHost.project().documents) { const it = d.items.find(i => i.id === id); if (it) it.diameter = value; }
     }, {id, value});
     const guestValue = id => t.guest.evaluate(id => { for (const d of WaffleNavHost.project().documents) { const it = d.items.find(i => i.id === id); if (it) return it.diameter; } return null; }, id);

@@ -486,7 +486,8 @@ require("../support/async-suite.cjs")(async () => {
       const fresh = rows(R.releaseSync(design, job, opts));
       const warm = await R.release(design, job, {...opts, cache});
       if (name === "unchanged") assert.equal(warm.stats.cached, kinds.length);
-      if (name.endsWith("Scope")) assert.notDeepEqual(fresh.find(r => r.kind === "erc"), baseline.find(r => r.kind === "erc"));
+      // The job's board loses its sheet to the other board's scope. A scope of its own changes only the other board's findings.
+      if (name === "siblingScope") assert.notDeepEqual(fresh.find(r => r.kind === "erc"), baseline.find(r => r.kind === "erc"));
       assert.deepEqual(rows(warm), fresh, "cached release disagrees after " + name);
     }
   }

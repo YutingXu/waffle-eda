@@ -209,7 +209,7 @@ globalThis.WaffleProjectArchiveUI = (() => {
   // A question with a list to pick from (rows; under caption when it has one) and its answers ([id, label]): Cancel is
   // the dismiss, Discard a destructive primary, the answer that goes ahead (all, open) the primary and any other an
   // alternative. Resolves {id, index}, or null when something else closed it.
-  function choose(title,description,rows,choices,{caption,size}={}) {
+  function choose(title,description,rows,choices,{caption,size,scope}={}) {
     const desc=document.createElement("p");desc.textContent=description;
     const select=document.createElement("select");select.className="ui-field";select.setAttribute("aria-label",caption||title);
     rows?.forEach((r,i)=>select.add(new Option(r,String(i))));
@@ -218,7 +218,7 @@ globalThis.WaffleProjectArchiveUI = (() => {
     // Without a list, focus starts on Cancel, so Enter changes nothing; with one, on the list.
     const actions=choices.map(([id,label])=>({label,value:id,variant:id==="discard"?"danger":undefined,focus:id==="cancel"&&!rows?.length,
       role:id==="cancel"?"dismiss":["all","open","discard"].includes(id)?"primary":"alternative"}));
-    const d=WaffleShell.dialog({title,label:title,size,labelWidth:caption?120:undefined,body:[desc,...(rows?.length?[list]:[])],actions});
+    const d=WaffleShell.dialog({title,label:title,size,scope,labelWidth:caption?120:undefined,body:[desc,...(rows?.length?[list]:[])],actions});
     return d.done.then(id=>id&&{id,index:Number(select.value)||0});
   }
   // A temporary project's Save already delivers its ZIP. Keep that delivery inside
@@ -331,7 +331,7 @@ globalThis.WaffleProjectArchiveUI = (() => {
     const count=projects.length===1?"This ZIP holds one project.":"This ZIP holds "+projects.length+" projects. "+
       (install?"Choose the one to extract into a new folder.":"Choose the one to open.");
     const pick=await choose("Open project ZIP",count,projects.map(p=>p.prefix+p.manifest),
-      [["cancel","Cancel"],["open",install ? "Extract and open…" : "Open project"]],{caption:"Project",size:"small"});
+      [["cancel","Cancel"],["open",install ? "Extract and open…" : "Open project"]],{caption:"Project",size:"small",scope:"app"});
     if(pick?.id==="open")return Z.extract(zip,projects[pick.index],Z.verifyClosure,{signal});
   }
 
@@ -371,7 +371,7 @@ globalThis.WaffleProjectArchiveUI = (() => {
     input.type="file";input.multiple=true;input.webkitdirectory=true;input.hidden=true;
     let files;
     const cancel={label:"Cancel",role:"dismiss",focus:true};
-    const d=WaffleShell.dialog({title:"Open project folder",label:"Open project folder",body:[detail,input],
+    const d=WaffleShell.dialog({scope:"app",title:"Open project folder",label:"Open project folder",body:[detail,input],
       actions:[cancel,{label:"Choose folder…",role:"primary",run(){input.click();return false;}}]});
     input.onchange=()=>{files=[...input.files];d.close();};input.oncancel=()=>d.close();
     return d.done.then(()=>files);

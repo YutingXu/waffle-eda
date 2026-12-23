@@ -235,7 +235,7 @@
   "shell/project-io-staging/autosave.js|function": 1,
   "shell/project-io-staging/folder-project-ui.js|function": 1,
   "shell/project-io-staging/folder-project.js|file": 1,
-  "shell/project-io-staging/folder-project.js|function": 5,
+  "shell/project-io-staging/folder-project.js|function": 4,
   "shell/project-io-staging/release-ui.js|function": 1,
   "shell/project-io-staging/save-cache.js|function": 1,
   "shell/ui/dialog.js|function": 1,

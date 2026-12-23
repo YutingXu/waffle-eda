@@ -81,7 +81,7 @@ globalThis.WaffleRevisionReview = (() => {
     function add(key,area,name,data,skip=none,doc=null,item=null){
       rows.set(key,{key,area,name,data,skip,doc:doc?.id||null,docName:doc?.name||"",item});
     }
-    add(keyOf("project"),"Project",project.name,project,new Set(["documents","library","layoutBlocks","rules","format","version"]));
+    add(keyOf("project"),"Project",project.name,project,new Set(["documents","library","layoutBlocks","rules","format","version",...WaffleRevisionRecord.history]));
     function addRules(doc,rules){if(rules)add(keyOf("rules",doc?.id||null),"Rules","Design rules",rules,new Set(["format","version","units"]),doc);}
     addRules(null,project.rules);
     for(const doc of project.documents){

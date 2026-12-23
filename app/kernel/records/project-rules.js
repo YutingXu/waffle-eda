@@ -297,6 +297,8 @@ globalThis.WaffleProjectRules = (() => {
       if ([...records].some(n => !saved.includes(n)))
         doc.appliedSourceRuleRecords = [...new Set([...saved,...records])].sort((a,b) => a-b);
     }
+    // The book and, on each board, the waivers that follow a rule's new id and the record of the source rules made editable.
+    G.WaffleUndoStore?.wrote?.([{fields: ["rules"]}, ...boardsOf(project).map(doc => ({doc, fields: ["drcWaivers", "appliedSourceRuleRecords"]}))], project);
     return result;
   }
   // A working view groups types and fills defaults for controls. Keep saved records in their authored
@@ -454,12 +456,7 @@ globalThis.WaffleProjectRules = (() => {
     return boards.length;
   }
 
-  // What edit() and store() write, as the undo journal's hints: the book and the signal model (store() hands
-  // the class keys to it), and on each board the waivers that follow a rule's new id and the record of the
-  // source rules made editable. No object's content.
-  const touched = project => [{fields: ["rules", "signals"]}, ...boardsOf(project).map(doc => ({doc, items: [], fields: ["drcWaivers", "appliedSourceRuleRecords"]}))];
-
-  return Object.freeze({VERSION, SEVERITIES, WHERE, CLASS_KEYS, CALCULATION, types, ercType, isErc, appliesToBoard, layoutRule, validate, setAside, strip, book, forBoard, erc, ercFallbacks, sourceDocument, originRecords, edit, setBoard, setErc, setNetScope, setCalculationOptions, store, absorb, touched,
+  return Object.freeze({VERSION, SEVERITIES, WHERE, CLASS_KEYS, CALCULATION, types, ercType, isErc, appliesToBoard, layoutRule, validate, setAside, strip, book, forBoard, erc, ercFallbacks, sourceDocument, originRecords, edit, setBoard, setErc, setNetScope, setCalculationOptions, store, absorb,
     LEVEL_SEVERITY, SEVERITY_LEVEL});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleProjectRules;

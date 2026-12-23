@@ -159,7 +159,8 @@ module.exports = async function run(browser) {
 
     // 6. Command palette finds and executes one-click annotate commands.
     await page.evaluate(() => {
-      WaffleNavHost.project().documents.find(d => d.kind === "schematic").items.find(i => i.id === "s-R2").ref = "R?";
+      const part = WaffleNavHost.project().documents.find(d => d.kind === "schematic").items.find(i => i.id === "s-R2");
+      WaffleNavHost.edit(() => { part.ref = "R?"; }, "Clear designator", [part]);
     });
     await page.evaluate(() => WaffleNavCommon.openPalette(">"));
     const palInput = page.locator("#palette[open] [role=combobox]");

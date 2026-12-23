@@ -57,9 +57,6 @@ globalThis.WaffleDRCWorker = (() => {
     for (const [m, list] of sent) if (!state.sent.has(m)) list.buffer.transfer?.(0);
     return {...out, mark, partial:!!known};
   }
-  // The features stay between checks for the pour checker's index and the certificate store, and go once neither
-  // is there (a board without pours whose store a rule change dropped).
-  function releaseFeatures({engine, copper, features}) {if (!engine.store() && !copper?.size()) features.release();}
   // stopped(): the editor cancelled this request. Only the certificate store, which is idle work
   // with no partial state, stops early; a rule pass always completes so the mirror stays consistent.
   // changes: {ids, items, reader}. reader is the mirror's journal (live-pour-worker.js): the online
@@ -73,7 +70,8 @@ globalThis.WaffleDRCWorker = (() => {
     // (request.shorts and .unrouted false: the editor takes the board's shorts and un-routed nets from its own connectivity)
     const shorts = request.shorts !== false, unrouted = request.unrouted !== false;
     if (!state || state.shorts !== shorts || state.unrouted !== unrouted) {
-      // One extraction of the board's copper for the certificate store and the pour clearance session.
+      // The copper features the certificate store and the pour clearance session read, made as they are read and
+      // let go at the end of each request, so none outlives the inputs it was made from.
       const features = state?.features ?? WaffleRules.kit.featureTable();
       boards.set(doc, state = {engine:WaffleDRCOnline.create({budget:request.budget, shorts, unrouted, features}), extras:WaffleDRCFixes.extras(), shorts, unrouted, features});
     }
@@ -82,18 +80,15 @@ globalThis.WaffleDRCWorker = (() => {
     const online = type => WaffleRules.checkSelected(doc,type,onlineMode);
     const hint = {...changes,project,ordered:true,from:request.from,to:version?.seq,outer:request.outer,
       library:version?.library,pours:version?.pours,floor:version?.floor};
-    // (the features hold while the board's inputs outside its objects do: request.outer, its floor, outer,
-    // project, parameters and library versions)
-    features.key(request.outer);
-    features.prune(doc);
     if (operation === "certificates") {
       let slice = performance.now();
       for (const _ of engine.buildStore()) {
         if (performance.now() - slice < 50) continue;
         await pause();
-        if (stopped()) return {};
+        if (stopped()) break;
         slice = performance.now();
       }
+      features.release();
       return {};
     }
     if (operation === "extra") return {findings:WaffleDRCFixes.checks(doc,defs,[request.extra])};
@@ -120,7 +115,7 @@ globalThis.WaffleDRCWorker = (() => {
         while (!step.done) step = steps.next();
         copper = step.value;
       }
-      releaseFeatures(state);
+      features.release();
       return marked(state,request,{...result,complete:result.complete !== false && !copper?.pending,violations:list,pours:copper?.violations,
         ...(result.netWide !== undefined ? {netWide:result.netWide} : null),
         serials:serials(list),pourSerials:serials(copper?.violations),seeded:engine.seeded(),wantsStore:engine.wantsStore()},

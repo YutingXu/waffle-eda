@@ -106,7 +106,7 @@ globalThis.WafflePrefsStorage = (() => {
       const text = "Return every preference, the appearance, the panel layout and each tool's remembered settings to the defaults? Projects, libraries, fab profiles and the key map are kept.";
       if (G.WaffleShell?.dialog) {
         const accept = "Reset all settings";
-        const warning = G.WaffleShell.dialog({title: "Reset all settings?", body: [api.el("p", null, text)],
+        const warning = G.WaffleShell.dialog({scope: "app", title: "Reset all settings?", body: [api.el("p", null, text)],
           actions: [{label: "Cancel", default: false}, {label: accept, variant: "danger", default: false}]});
         if (await warning.done !== accept) return;
         runReset();

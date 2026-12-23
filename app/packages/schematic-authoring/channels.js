@@ -588,7 +588,7 @@ globalThis.WaffleSchChannels = (() => {
   // ------------------------------------------------------------------ first-class channel groups, live sync & overrides
   const ROLES = new Set(["master", "linked", "unlinked"]);
   const groupBaselines = new Map(); // groupId -> { masterFrame, masterItems: Map, channelItems: Map<chId, Map> }
-  const groupsBefore = new WeakMap(); // doc -> its channelGroups as JSON when prepareSettle() ran
+  const groupsBefore = new WeakMap(); // doc -> its channelGroups as JSON when captureBaselines() ran
   const groupsText = doc => JSON.stringify(doc.channelGroups ?? null);
 
   // A channel's id: its group's id and ordinal, as WaffleHierarchy names a sheet symbol's channel
@@ -774,10 +774,16 @@ globalThis.WaffleSchChannels = (() => {
     }
   }
 
+  // Inside an edit, which declares the group: what it no longer has goes, and the rest is the new baseline.
   function captureGroupBaseline(doc, group) {
     if (!doc || !group) return null;
+    pruneGroup(group, new Map((doc.items || []).map(i => [i.id, i])));
+    return readBaseline(doc, group);
+  }
+
+  // The group and its items as they are. Writes nothing to the sheet.
+  function readBaseline(doc, group) {
     const itemById = new Map((doc.items || []).map(i => [i.id, i]));
-    pruneGroup(group, itemById);
     const master = group.channels.find(c => c.role === "master");
     if (!master) return null;
     const mf = master.frameId ? itemById.get(master.frameId) : null;
@@ -807,11 +813,25 @@ globalThis.WaffleSchChannels = (() => {
     return entry;
   }
 
-  // Records every group's state before an edit; settle() compares against it after. An item two
-  // groups claim stays with the first.
+  // Records every group's state before a change; settle() compares against it after. Writes nothing to
+  // the sheet, so a gesture that may still be cancelled calls it ahead of its undo mark.
+  function captureBaselines(doc) {
+    if (!doc || doc.kind !== "schematic") return;
+    groupsBefore.set(doc, groupsText(doc));
+    for (const group of channelGroupsOf(doc)) readBaseline(doc, group);
+  }
+
+  // The same at the start of an edit, which then works on groups without stale references: settle()
+  // declares what goes here.
   function prepareSettle(doc) {
     if (!doc || doc.kind !== "schematic") return;
     groupsBefore.set(doc, groupsText(doc));
+    claimOnce(doc);
+    for (const group of channelGroupsOf(doc)) captureGroupBaseline(doc, group);
+  }
+
+  // An item two groups claim stays with the first.
+  function claimOnce(doc) {
     const claimed = new Set();
     for (const group of channelGroupsOf(doc)) {
       for (const ch of group.channels) {
@@ -820,10 +840,8 @@ globalThis.WaffleSchChannels = (() => {
         }
         if (ch.frameId && claimed.has(ch.frameId)) delete ch.frameId; else if (ch.frameId) claimed.add(ch.frameId);
       }
-      captureGroupBaseline(doc, group);
     }
   }
-  const captureBaselines = prepareSettle; // the name the channel UI calls it by
 
   function itemOverrides(doc, itemId) {
     const own = findOwner(doc, itemId);
@@ -861,18 +879,16 @@ globalThis.WaffleSchChannels = (() => {
   }
 
   // Brings the linked channels in line with what an edit did to the sheet, against the state
-  // prepareSettle() recorded before it. Returns the items it changed; `fields`, when set, is
-  // ["channelGroups"] (the edit, or settling, changed the groups: the undo journal's hint for them);
+  // prepareSettle() or captureBaselines() recorded before it. Returns the items it changed;
   // `message`, when set, says which channels the edit unlinked.
   function settle(project, doc, defs) {
     const touched = [], notes = [];
     if (!doc || doc.kind !== "schematic") return touched;
     const before = groupsBefore.get(doc) ?? groupsText(doc);
     groupsBefore.delete(doc);
-    if (!doc.channelGroups?.length) {
-      if (before !== groupsText(doc)) touched.fields = ["channelGroups"];
-      return touched;
-    }
+    const wrote = () => globalThis.WaffleUndoStore?.wrote?.({doc, items: touched, ...(before !== groupsText(doc) && {fields: ["channelGroups"]})});
+    if (!doc.channelGroups?.length) { wrote(); return touched; }
+    claimOnce(doc);
     const markTouched = item => { if (item && !touched.includes(item)) touched.push(item); };
     const wireBefore = [], moved = new Set();
     let itemById = new Map(doc.items.map(i => [i.id, i]));
@@ -1111,7 +1127,7 @@ globalThis.WaffleSchChannels = (() => {
       for (const id of emptyGroups) groupBaselines.delete(id);
     }
     if (notes.length) touched.message = notes.join(" ");
-    if (before !== groupsText(doc)) touched.fields = ["channelGroups"];
+    wrote();
     return touched;
   }
 
@@ -2637,7 +2653,7 @@ globalThis.WaffleSchChannels = (() => {
     const p = G.document.createElement("p");
     p.textContent = chLabel + " follows " + masterLabel + ". " + verb + " in every channel, or unlink " + chLabel + " and " + verb.toLowerCase() + " only here.";
     G.WaffleShell.dialog({
-      title: chLabel + " is linked to " + masterLabel, scope: "project",
+      title: chLabel + " is linked to " + masterLabel,
       body: [p],
       actions: [
         {label: "Cancel", role: "dismiss", focus: true},
@@ -3153,16 +3169,10 @@ globalThis.WaffleSchChannels = (() => {
       lastPillBoxes = [];
       stopExplosion();
       const d = host.doc?.();
-      if (d?.kind === "schematic") {
-        captureBaselines(d);
-        if (channelGroupsOf(d).length) ensureRenderer();
-      }
+      if (d?.kind === "schematic" && channelGroupsOf(d).length) ensureRenderer();
     };
     const onChange = info => {
-      if (info?.source === "undo") {
-        stopExplosion();
-        captureBaselines(host.doc?.());
-      }
+      if (info?.source === "undo") stopExplosion();
       if (groupPopover?.groupId) openGroupPopover(groupPopover.groupId, groupPopover.channelId);
     };
     // The Edit menu entry says what it does to the selection, as the canvas menu and Properties do.

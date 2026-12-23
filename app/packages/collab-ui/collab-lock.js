@@ -341,13 +341,15 @@ globalThis.WaffleCollabLock = (() => {
     } finally { reverting = false; }
     guard(id);
   }
+  // Why someone else's lock refuses an edit of this document, which it also says; "" when none does.
   function guard(id) {
     const m = manager();
-    if (!m?.blocked(id)) return false;
-    say((m.owner(id)?.name || "Someone") + " is editing " + (nav.docById?.(id)?.name || "this document") +
-      ". It is read-only here. Use Ask to Edit.", "warning");
+    if (!m?.blocked(id)) return "";
+    const reason = (m.owner(id)?.name || "Someone") + " is editing " + (nav.docById?.(id)?.name || "this document") +
+      ". It is read-only here. Use Ask to Edit.";
+    say(reason, "warning");
     emit({type:"blocked", doc:id});
-    return true;
+    return reason;
   }
   async function take(id, options, m = manager()) {
     const session = folder();

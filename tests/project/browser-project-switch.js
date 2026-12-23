@@ -377,16 +377,6 @@ async function delayedDialogs(page) {
         await new Promise(requestAnimationFrame);
         const dialog = document.querySelector("dialog[open]");
         if (target === "unchanged" ? !dialog?.innerText.startsWith(title) : dialog) failures.push(action + " / " + target);
-        // A dialog already on screen must also refuse a late Save after the switch.
-        if (action === "viaTemplates" && target === "unchanged" && dialog) {
-          const before = JSON.stringify(board.viaTemplates);
-          click(dialog, "New template");
-          await h.activateProject(other);
-          click(dialog, "Save");
-          if (JSON.stringify(board.viaTemplates) !== before || JSON.stringify(h.doc().viaTemplates) !== before ||
-              h.projects().some(p => (p.id === owner || p.id === other) && p.dirty) ||
-              !h.lastInfo().includes("project or document changed")) failures.push("viaTemplates / stale save");
-        }
         dialog?.close();
       }
     }

@@ -10,10 +10,11 @@
 // An edit makes the certificates of the changed items again (local broad phase over a grid of feature boxes, exact
 // narrow phase on the neighbours); every other pair is as it was.
 //
-// A rule edit needs no geometry for the pairs held: the new verdict is the distance against the new gap, and a pair
-// is measured when its bound is below it (setRules). When it asks for a larger gap than REACH the pairs between the
-// two are added, by the build's broad phase. Distances are measured up to the first reach + SLACK, so a rule may be
-// raised by up to SLACK/2 before the store is built again.
+// A rule edit asks for the rule of every pair held, which reads the pair's two features (from a feature table each
+// item's are made about once, as the pairs are visited place by place). The new verdict is the distance against the
+// new gap, and a pair is measured only when its bound is below it (setRules). When it asks for a larger gap than
+// REACH the pairs between the two are added, by the build's broad phase. Distances are measured up to the first reach
+// + SLACK, so a rule may be raised by up to SLACK/2 before the store is built again.
 //
 // Results are WaffleRules.drc's Clearance results for copper pairs, one for one: the same rule per
 // pair (clearanceRule), the same gap (clearanceGap), the same distance and location (pieceGap, measured in
@@ -43,7 +44,6 @@ globalThis.WaffleDRCCerts = (() => {
   // feature is unchanged.
   const shape = f => f.net + "|" + f.span[0] + "," + f.span[1] + "|" + f.ck + "|" + f.kind + "|" + (f.component ?? "") + "|" + (f.layer ?? "") + "|" + (f.pin ?? "") +
     "|" + (f.drill ?? "") + "|" + (f.diameter ?? "") + "|" + (f.width ?? "") + "|" + (f.padKind ?? "") + "|" + f.label + "|" + f.id;
-  const boxGap = (a, b) => Math.max(a[0] - b[2], b[0] - a[2], a[1] - b[3], b[1] - a[3]);
   const points = (a, b) => a.length === b.length && a.every((v, k) => v[0] === b[k][0] && v[1] === b[k][1]);
   // What pieceGap reads: the core and its radius, and where a pad's drill is (its size is in shape(), and a via's
   // is at its core).
@@ -68,8 +68,10 @@ globalThis.WaffleDRCCerts = (() => {
   // features; the result is the store). create() runs every step at once.
   const CHUNK = 4096;
   function create(doc, defs, rules, o) {const it = building(doc, defs, rules, o); for (;;) {const r = it.next(); if (r.done) return r.value;}}
-  // features: a thread's feature table (WaffleRules.kit.featureTable), whose copper the store reads instead of
-  // extracting its own. stackKeys: the board's copper layers as the online engine keeps them (rules.js extract).
+  // features: a thread's feature table (WaffleRules.kit.featureTable), whose copper the store asks for when it
+  // reads a feature: it holds the features while it is built, and after it those of the objects with copper text alone.
+  // Without a table (rows that an edit changes in place) it holds its own.
+  // stackKeys: the board's copper layers as the online engine keeps them (rules.js extract).
   function* building(doc, defs, rules, {slack = .5, project = null, features = null, stackKeys = {}} = {}) {
     const X = K();
     let work = 0, t0 = performance.now();
@@ -79,9 +81,23 @@ globalThis.WaffleDRCCerts = (() => {
     let R = compile(rules), set = R.set, CR = R.byType.clearance, scoped = readsSubject(CR);
     const reach = Math.max(0, ...CR.map(X.clearanceMax)), band = reach + slack;
     let drcReach = reach, held = reach;
-    // Per feature: the feature, its item id, its place in the item, its object (pad, track: the batch
-    // DRC reports one result per object pair), its pairs, and whether it is current.
-    const feats = [], featItem = [], featOrd = [], featObj = [], alive = [];
+    // Per feature: its item's row, its place in the item, its object (pad, track: the batch DRC reports one
+    // result per object pair), its net, copper span and box, its pairs, and whether it is current.
+    const featRow = [], featOrd = [], featObj = [], featNet = [], alive = [], SPAN0 = new Column(Int16Array), SPAN1 = new Column(Int16Array);
+    const BX0 = new Column(Float64Array), BY0 = new Column(Float64Array), BX1 = new Column(Float64Array), BY1 = new Column(Float64Array);
+    let own = [];
+    // The items that print text on copper, by id. What a text prints is not its row's alone (another object's field, the
+    // board's name, a project parameter, a font), so what its row gave when it was read cannot be asked for again: with
+    // a feature table the store keeps these items' features (kept: feature -> it).
+    // key: what those texts print, read without making their features (WafflePCBText.inkKey).
+    const texts = new Map(), kept = new Map(), T = globalThis.WafflePCBText, onCopper = l => X.copperIndex(l) != null;
+    const inkKey = item => item.kind === "label" || item.kind === "part" ? T?.inkKey(item, doc, project, defs, onCopper) : undefined;
+    let lettering = T?.lettering();
+    const follow = item => {const key = inkKey(item); if (key !== undefined) texts.set(item.id, {item, key}); else texts.delete(item.id);};
+    const size0 = f => Math.max(BX1.at(f) - BX0.at(f), BY1.at(f) - BY0.at(f));
+    // Feature f, as it was when the store last read its item.
+    const feat = f => own ? own[f] : kept.get(f) ?? features.of(doc, defs, featRow[f], project).copper[featOrd[f]];
+    const gapOf = (i, j) => Math.max(BX0.at(i) - BX1.at(j), BX0.at(j) - BX1.at(i), BY0.at(i) - BY1.at(j), BY0.at(j) - BY1.at(i));
     let objects = 0;
     const byItem = new Map(), seq = new Map(), spare = [];
     let nextSeq = 0, free = -1;
@@ -157,8 +173,8 @@ globalThis.WaffleDRCCerts = (() => {
       while (lo <= hi) {const mid = (lo + hi) >> 1, v = KEYS[mid]; if (v < k) lo = mid + 1; else if (v > k) hi = mid - 1; else return mid;}
       return -1;
     }
-    function cellsOf(b, grow, fn) {
-      const x0 = cell(b[0] - grow), y0 = cell(b[1] - grow), x1 = cell(b[2] + grow), y1 = cell(b[3] + grow);
+    function cellsOf(f, grow, fn) {
+      const x0 = cell(BX0.at(f) - grow), y0 = cell(BY0.at(f) - grow), x1 = cell(BX1.at(f) + grow), y1 = cell(BY1.at(f) + grow);
       if ((x1 - x0 + 1) * (y1 - y0 + 1) > 65536) {
         for (let c = 0; c < KEYS.length; c++) fn(IDS, START[c], START[c + 1]);
         for (const m of MORE.values()) fn(m, 0, m.length);
@@ -172,7 +188,7 @@ globalThis.WaffleDRCCerts = (() => {
       }
     }
     function gridEach(f, fn) {
-      const b = feats[f].box, x0 = cell(b[0]), y0 = cell(b[1]), x1 = cell(b[2]), y1 = cell(b[3]);
+      const x0 = cell(BX0.at(f)), y0 = cell(BY0.at(f)), x1 = cell(BX1.at(f)), y1 = cell(BY1.at(f));
       if ((x1 - x0 + 1) * (y1 - y0 + 1) > 65536) {fn(-1); return;} // huge: kept in the "everywhere" list
       for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) fn(key(x, y));
     }
@@ -186,10 +202,10 @@ globalThis.WaffleDRCCerts = (() => {
     function buildGrid() {
       let n = 0;
       EVERY.length = 0; MORE.clear(); moved = 0;
-      for (let f = 0; f < feats.length; f++) if (alive[f]) gridEach(f, k => {if (k === -1) EVERY.push(f); else n++;});
+      for (let f = 0; f < alive.length; f++) if (alive[f]) gridEach(f, k => {if (k === -1) EVERY.push(f); else n++;});
       const keys = new Float64Array(n), ids = new Int32Array(n);
       n = 0;
-      for (let f = 0; f < feats.length; f++) if (alive[f]) gridEach(f, k => {if (k !== -1) {keys[n] = k; ids[n++] = f;}});
+      for (let f = 0; f < alive.length; f++) if (alive[f]) gridEach(f, k => {if (k !== -1) {keys[n] = k; ids[n++] = f;}});
       const order = new Uint32Array(n);
       for (let k = 0; k < n; k++) order[k] = k;
       order.sort((a, b) => keys[a] - keys[b] || a - b);
@@ -205,10 +221,10 @@ globalThis.WaffleDRCCerts = (() => {
     }
     const gridStale = () => MORE.size + moved > Math.max(4096, KEYS.length >> 2);
     // ---- certificates
-    const relevant = (a, b) => a.net !== b.net && !(a.span[1] < b.span[0] || b.span[1] < a.span[0]);
+    const relevant = (i, j) => featNet[i] !== featNet[j] && !(SPAN1.at(i) < SPAN0.at(j) || SPAN1.at(j) < SPAN0.at(i));
     // Board order as far as the store knows it (seq of the item, then the feature's place in it);
     // violations() checks the real order and re-measures a pair whose order changed.
-    const before = (i, j) => {const si = seq.get(featItem[i]), sj = seq.get(featItem[j]); return si < sj || si === sj && featOrd[i] < featOrd[j];};
+    const before = (i, j) => {const si = seq.get(featRow[i].id), sj = seq.get(featRow[j].id); return si < sj || si === sj && featOrd[i] < featOrd[j];};
     const bad = p => !(PF.at(p) & DEAD) && PL.at(p) + X.EPS < GAP[PV.at(p)];
     // The exact distance (and closest point, in the stored orientation) of pair p.
     function exact(p, a, b) {
@@ -219,7 +235,7 @@ globalThis.WaffleDRCCerts = (() => {
     // The rule and gap of pair p under rules c again (index: each Clearance rule's place in them). It is measured, and
     // true returned, when its bound does not keep the gap.
     function resolve(p, c, index) {
-      const a = feats[PA.at(p)], b = feats[PB.at(p)], r = c.clearanceRule(a, b), g = r ? X.clearanceGap(r, a.ck, b.ck) : -Infinity;
+      const a = feat(PA.at(p)), b = feat(PB.at(p)), r = c.clearanceRule(a, b), g = r ? X.clearanceGap(r, a.ck, b.ck) : -Infinity;
       PV.set(p, r ? required(index.get(r), g) : 0);
       if (PF.at(p) & EXACT || PL.at(p) >= g) return false;
       exact(p, a, b); stats.narrow++;
@@ -229,9 +245,9 @@ globalThis.WaffleDRCCerts = (() => {
     // never a violation), so a rule edit that matches it later is answered from the store.
     function certify(i, j) {
       if (!before(i, j)) [i, j] = [j, i];
-      if (!relevant(feats[i], feats[j])) return;
+      if (!relevant(i, j)) return;
       const p = newPair(i, j);
-      PL.set(p, boxGap(feats[i].box, feats[j].box)); // a proof, not exact
+      PL.set(p, gapOf(i, j)); // a proof, not exact
       if (!resolve(p, R, ruleIndex)) stats.boxOnly++; else if (bad(p)) out = null;
     }
     function killPairs(f) {
@@ -247,39 +263,43 @@ globalThis.WaffleDRCCerts = (() => {
     function query(fs) {
       stats.requeries++;
       for (const i of fs) {
-        const seen = new Set(), b = feats[i].box;
-        const visit = (c, from, to) => {for (let n = from; n < to; n++) {const j = c[n]; if (j !== i && !seen.has(j) && alive[j]) {seen.add(j); if (featItem[j] === featItem[i] && featOrd[j] < featOrd[i]) continue; if (boxGap(b, feats[j].box) < held) certify(i, j);}}};
-        cellsOf(b, held, visit);
+        const seen = new Set();
+        const visit = (c, from, to) => {for (let n = from; n < to; n++) {const j = c[n]; if (j !== i && !seen.has(j) && alive[j]) {seen.add(j); if (featRow[j].id === featRow[i].id && featOrd[j] < featOrd[i]) continue; if (gapOf(i, j) < held) certify(i, j);}}};
+        cellsOf(i, held, visit);
         visit(EVERY, 0, EVERY.length);
       }
     }
     // The broad phase of the whole board at held, CHUNK features at a time: every pair the store does not have yet.
     function* pairPass() {
-      const count = feats.length, stamp = new Int32Array(count).fill(-1);
+      const count = alive.length, stamp = new Int32Array(count).fill(-1);
       for (let k = 0; k < count; k += CHUNK) {
         for (let i = k; i < Math.min(count, k + CHUNK); i++) {
           if (!alive[i]) continue;
-          const b = feats[i].box;
           pairsOf(i, p => {stamp[PA.at(p) === i ? PB.at(p) : PA.at(p)] = i;});
-          const visit = (c, from, to) => {for (let n = from; n < to; n++) {const j = c[n]; if (j > i && stamp[j] !== i && alive[j]) {stamp[j] = i; if (boxGap(b, feats[j].box) < held) {stats.candidates++; certify(i, j);}}}};
-          cellsOf(b, held, visit); visit(EVERY, 0, EVERY.length);
+          const visit = (c, from, to) => {for (let n = from; n < to; n++) {const j = c[n]; if (j > i && stamp[j] !== i && alive[j]) {stamp[j] = i; if (gapOf(i, j) < held) {stats.candidates++; certify(i, j);}}}};
+          cellsOf(i, held, visit); visit(EVERY, 0, EVERY.length);
         }
         yield;
       }
     }
     function featuresOf(item) {return features ? features.of(doc, defs, item, project).copper : X.extract(doc, defs, {items: [item], project, stackKeys}).copper;}
-    function addFeatures(id, list) {
-      const obj = new Map();
+    const place = () => {SPAN0.push(0); SPAN1.push(0); BX0.push(0); BY0.push(0); BX1.push(0); BY1.push(0); return HEAD.push(-1);};
+    function addFeatures(item, list) {
+      const obj = new Map(), id = item.id;
       const fs = list.map((f, k) => {
-        const n = spare.pop() ?? HEAD.push(-1); let o = obj.get(f.obj); if (o === undefined) obj.set(f.obj, o = objects++);
-        feats[n] = f; featItem[n] = id; featOrd[n] = k; featObj[n] = o; alive[n] = true; return n;
+        let o = obj.get(f.obj); if (o === undefined) obj.set(f.obj, o = objects++);
+        const n = spare.pop() ?? place();
+        if (own) own[n] = f;
+        if (features && texts.has(id)) kept.set(n, f);
+        featRow[n] = item; featOrd[n] = k; featObj[n] = o; featNet[n] = f.net; SPAN0.set(n, f.span[0]); SPAN1.set(n, f.span[1]);
+        BX0.set(n, f.box[0]); BY0.set(n, f.box[1]); BX1.set(n, f.box[2]); BY1.set(n, f.box[3]); alive[n] = true; return n;
       });
       byItem.set(id, fs);
       if (indexed) for (const f of fs) gridAdd(f);
       return fs;
     }
     function removeItem(id) {
-      for (const f of byItem.get(id) || []) {killPairs(f); gridRemove(f); alive[f] = false; spare.push(f);}
+      for (const f of byItem.get(id) || []) {killPairs(f); gridRemove(f); alive[f] = false; kept.delete(f); spare.push(f);}
       byItem.delete(id);
     }
     // ---- build: the board's copper features (extracted CHUNK items at a time), then the batch DRC's
@@ -288,39 +308,50 @@ globalThis.WaffleDRCCerts = (() => {
     for (let k = 0; k < list.length; k += CHUNK) {
       const part = list.slice(k, k + CHUNK), groups = features ? null : new Map();
       if (groups) for (const f of X.extract(doc, defs, {items: part, project, stackKeys}).copper) {let g = groups.get(f.id); if (!g) groups.set(f.id, g = []); g.push(f);}
-      for (const i of part) {seq.set(i.id, nextSeq++); const g = groups ? groups.get(i.id) : featuresOf(i); if (g?.length) addFeatures(i.id, g);}
+      for (const i of part) {seq.set(i.id, nextSeq++); follow(i); const g = groups ? groups.get(i.id) : featuresOf(i); if (g?.length) addFeatures(i, g);}
       pause(); yield; resume();
     }
     const featuresMs = work;
     {
-      const sample = [], stride = Math.max(1, Math.floor(feats.length / 1024));
-      for (let i = 0; i < feats.length; i += stride) {const b = feats[i].box; sample.push(Math.max(b[2] - b[0], b[3] - b[1]));}
+      const sample = [], stride = Math.max(1, Math.floor(alive.length / 1024));
+      for (let i = 0; i < alive.length; i += stride) sample.push(size0(i));
       sample.sort((a, b) => a - b); size = Math.max(sample[Math.floor(sample.length * .75)] || 0, reach, .05);
     }
     buildGrid();
     indexed = true;
     if (CR.length) for (const _ of pairPass()) {pause(); yield; resume();}
+    if (features) {violations(); own = null;} // (the results of the whole board read a feature for each)
     pause();
     const build = {ms: work, featuresMs, pairsMs: work - featuresMs};
 
     // ---- edits
+    const differs = (old, next) => next.length !== old.length || next.some((f, k) => !same(feat(old[k]), f));
+    // The items whose copper text prints other ink than the store holds, whatever changed it: to be handed to update()
+    // with the edited ones (skip(id): these, whose row here is the one before the edit).
+    function changedTexts(skip) {
+      const out = [], all = lettering !== T?.lettering();
+      for (const [id, {item, key}] of texts) if (!skip(id) && (all || key && inkKey(item) !== key)) out.push(item);
+      return out;
+    }
     // changed: ids of items whose content changed (the undo journal's ids); items: id -> item (missing
     // = deleted). Item order: a new item goes last (as an added object does); violations() re-checks it.
     let tiesChanged = false;
     function update(changed, items) {
       const t = performance.now(), was = {...stats};
       tiesChanged = false;
+      lettering = T?.lettering();
       for (const id of changed) {
         const item = items.get(id), old = byItem.get(id);
         if (tiePart(item) || ties?.has(id)) {ties = NT()?.drcTies?.(doc, defs) || null; out = null; tiesChanged = true;}
         if (item && !seq.has(id)) seq.set(id, nextSeq++);
-        if (!item) {if (old) removeItem(id); seq.delete(id); continue;}
-        if (!old) {const list = featuresOf(item); if (list.length) query(addFeatures(id, list)); continue;}
+        if (!item) {if (old) removeItem(id); seq.delete(id); texts.delete(id); continue;}
+        follow(item);
+        if (!old) {const list = featuresOf(item); if (list.length) query(addFeatures(item, list)); continue;}
         const next = featuresOf(item);
-        if (next.length !== old.length || next.some((f, k) => !same(feats[old[k]], f))) {removeItem(id); if (next.length) query(addFeatures(id, next)); continue;}
+        if (differs(old, next)) {removeItem(id); if (next.length) query(addFeatures(item, next)); continue;}
         // The copper is the same, and so are its pairs. Results are reported in board order, which can change, and an
         // authored field can change the rule a pair is under.
-        for (let k = 0; k < old.length; k++) feats[old[k]] = next[k];
+        for (let k = 0; k < old.length; k++) {featRow[old[k]] = item; if (own) own[old[k]] = next[k]; if (kept.has(old[k])) kept.set(old[k], next[k]);}
         const pairs = new Set();
         for (const f of old) pairsOf(f, p => {if (scoped || bad(p)) pairs.add(p);});
         for (const p of pairs) {
@@ -346,9 +377,18 @@ globalThis.WaffleDRCCerts = (() => {
       const idx2 = new Map(CR2.map((r, k) => [r, k]));
       let arithmetic = 0, narrow = 0;
       GAP = [-Infinity]; RULE = [-1]; places = new Map();
-      for (let p = 0; p < PA.n; p++) {
-        if (PF.at(p) & DEAD) continue;
-        if (resolve(p, c, idx2)) narrow++; else arithmetic++;
+      const ask = p => {if (resolve(p, c, idx2)) narrow++; else arithmetic++;};
+      if (own) {for (let p = 0; p < PA.n; p++) if (!(PF.at(p) & DEAD)) ask(p);}
+      else {
+        // By cell of the grid, so that the feature table still holds what a pair reads; then the features not in a cell.
+        const seen = new Uint8Array(alive.length);
+        const each = f => {
+          if (seen[f]) return;
+          seen[f] = 1;
+          pairsOf(f, p => {if (PA.at(p) === f) ask(p);});
+        };
+        IDS.forEach(each);
+        for (let f = 0; f < alive.length; f++) each(f);
       }
       R = c; CR = CR2; set = c.set; scoped = readsSubject(CR); ruleIndex = idx2; rules = next; drcReach = reach2; out = null;
       if (reach2 > held) {held = reach2; for (const _ of pairPass());}
@@ -387,23 +427,23 @@ globalThis.WaffleDRCCerts = (() => {
     // The batch DRC's broad phase visits "big" features (boxes over 4096 grid cells) first in their pairs;
     // its grid size follows the board's feature sizes, so it is worked out only when a violation could hold one.
     function bigTest(list) {
-      const s0 = Math.max(drcReach, .05), may = f => (Math.floor(f.box[2] / s0) - Math.floor(f.box[0] / s0) + 1) * (Math.floor(f.box[3] / s0) - Math.floor(f.box[1] / s0) + 1) > 4096;
-      if (!list.some(p => may(feats[PA.at(p)]) || may(feats[PB.at(p)]))) return () => false;
+      const s0 = Math.max(drcReach, .05), cells = (f, s) => (Math.floor(BX1.at(f) / s) - Math.floor(BX0.at(f) / s) + 1) * (Math.floor(BY1.at(f) / s) - Math.floor(BY0.at(f) / s) + 1);
+      if (!list.some(p => cells(PA.at(p), s0) > 4096 || cells(PB.at(p), s0) > 4096)) return () => false;
       const order = [], pos = positions(new Set(byItem.keys()));
       for (const [id, fs] of byItem) order.push([pos.get(id) ?? Infinity, fs]);
       order.sort((a, b) => a[0] - b[0]);
       const F = order.flatMap(x => x[1]), n = F.length, sample = [], stride = Math.max(1, Math.floor(n / 1024));
-      for (let i = 0; i < n; i += stride) {const b = feats[F[i]].box; sample.push(Math.max(b[2] - b[0], b[3] - b[1]));}
+      for (let i = 0; i < n; i += stride) sample.push(size0(F[i]));
       sample.sort((a, b) => a - b);
-      const s = Math.max(sample[Math.floor(sample.length * .75)] || 0, drcReach, .05), c = v => Math.floor(v / s);
-      return f => {const b = feats[f].box; return (c(b[2]) - c(b[0]) + 1) * (c(b[3]) - c(b[1]) + 1) > 4096;};
+      const s = Math.max(sample[Math.floor(sample.length * .75)] || 0, drcReach, .05);
+      return f => cells(f, s) > 4096;
     }
     // Violations in WaffleRules.drc's shape: pairs whose exact distance is below the gap, the closest per
     // object pair, measured in board order.
     function violations() {
       if (out) return out;
       const hits = [];
-      for (let p = 0; p < PA.n; p++) if (bad(p) && !(ties && ties.skip(feats[PA.at(p)], feats[PB.at(p)]))) hits.push(p);
+      for (let p = 0; p < PA.n; p++) if (bad(p) && !(ties && ties.skip(feat(PA.at(p)), feat(PB.at(p))))) hits.push(p);
       return out = format(hits);
     }
     // The results that involve these items (every pair of their objects): what an edit of them changed,
@@ -413,16 +453,16 @@ globalThis.WaffleDRCCerts = (() => {
       const hits = [], seen = new Set();
       for (const id of ids) for (const f of byItem.get(id) || []) pairsOf(f, p => {
         if (seen.has(p)) return; seen.add(p);
-        if (bad(p) && !(ties && ties.skip(feats[PA.at(p)], feats[PB.at(p)]))) hits.push(p);
+        if (bad(p) && !(ties && ties.skip(feat(PA.at(p)), feat(PB.at(p))))) hits.push(p);
       });
       return format(hits);
     }
     function format(hits) {
       const ids = new Set();
-      for (const p of hits) {ids.add(featItem[PA.at(p)]); ids.add(featItem[PB.at(p)]);}
+      for (const p of hits) {ids.add(featRow[PA.at(p)].id); ids.add(featRow[PB.at(p)].id);}
       const pos = positions(ids), big = hits.length ? bigTest(hits) : null;
       // Board order of a feature as one number (item position, then its place in the item).
-      const order = f => pos.get(featItem[f]) * 65536 + featOrd[f];
+      const order = f => pos.get(featRow[f].id) * 65536 + featOrd[f];
       const best = new Map();
       for (const p of hits) {
         let i = PA.at(p), j = PB.at(p);
@@ -432,7 +472,7 @@ globalThis.WaffleDRCCerts = (() => {
         if (swap) [i, j] = [j, i];
         if (!(PF.at(p) & AT) || !(PF.at(p) & SWAP) !== !swap) {
           // Measured in the other orientation: measure again as the batch DRC does (location, last bits).
-          holdAt(p, X.pieceGap(feats[i], feats[j], GAP[PV.at(p)]), swap);
+          holdAt(p, X.pieceGap(feat(i), feat(j), GAP[PV.at(p)]), swap);
         }
         const q = PQ.at(p), d = QD.at(q);
         if (!(d + X.EPS < GAP[PV.at(p)])) continue;
@@ -445,7 +485,7 @@ globalThis.WaffleDRCCerts = (() => {
       const ruleSets = !!set.ruleSets, ruleSetOf = AR().ruleSetOf;
       const out = new Array(list.length);
       for (let n = 0; n < list.length; n++) {
-        const {p, i, j, d} = list[n], a = feats[i], b = feats[j], r = CR[RULE[PV.at(p)]], q = PQ.at(p), at = PF.at(p) & NO_POINT ? null : [QX.at(q), QY.at(q)];
+        const {p, i, j, d} = list[n], a = feat(i), b = feat(j), r = CR[RULE[PV.at(p)]], q = PQ.at(p), at = PF.at(p) & NO_POINT ? null : [QX.at(q), QY.at(q)];
         // WaffleRules.drc's fields, in its order.
         const o = {type: r.type, ruleId: r.id, ruleName: r.name, source: r.label || r.name};
         if (ruleSets) o.ruleSet = ruleSetOf(r);
@@ -479,10 +519,10 @@ globalThis.WaffleDRCCerts = (() => {
     }
     function memory() {
       let live = 0, adj = 0; for (let p = 0; p < PA.n; p++) if (!(PF.at(p) & DEAD)) live++;
-      for (let f = 0; f < feats.length; f++) pairsOf(f, () => {adj++;});
-      return {pairs: PA.n, live, gaps: GAP.length, features: feats.length, packedBytes: live * 15 + adj * 4 + feats.length * 4, bytes: PA.bytes + PB.bytes + PL.bytes + PV.bytes + PF.bytes + PQ.bytes + QX.bytes + QY.bytes + QD.bytes + HEAD.bytes + NA.bytes + NB.bytes + LA.bytes + LB.bytes};
+      for (let f = 0; f < alive.length; f++) pairsOf(f, () => {adj++;});
+      return {pairs: PA.n, live, gaps: GAP.length, features: alive.length, packedBytes: live * 15 + adj * 4 + alive.length * 4, bytes: PA.bytes + PB.bytes + PL.bytes + PV.bytes + PF.bytes + PQ.bytes + QX.bytes + QY.bytes + QD.bytes + HEAD.bytes + NA.bytes + NB.bytes + LA.bytes + LB.bytes};
     }
-    return {update, bind, setRules, violations, violationsFor, relabel, memory, stats, build, reach, slack, version: VERSION, size: () => feats.length, pairs: () => PA.n};
+    return {update, changedTexts, bind, setRules, violations, violationsFor, relabel, memory, stats, build, reach, slack, version: VERSION, size: () => alive.length, pairs: () => PA.n};
   }
   return {create, building, supports, isPair, VERSION};
 })();
