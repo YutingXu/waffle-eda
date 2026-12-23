@@ -69,7 +69,8 @@ globalThis.WaffleDesignWorker = (() => {
     const {versions,cold} = versionsOf(store,project);
     const stamp = versions?.[0], family = store?.familyVersion?.();
     const gap = !stamp || !old?.stamp || stamp.floor !== old.stamp.floor;
-    const metadata = gap || old.where.disk !== where.disk || old.where.epoch !== where.epoch ||
+    // (The journal has no record of what an unedited folder loads into its project: a revision's chunks.)
+    const metadata = gap || old.cold && !cold || old.where.disk !== where.disk || old.where.epoch !== where.epoch ||
       stamp.project !== old.stamp.project || stamp.parameters !== old.stamp.parameters || family !== old.family;
     const library = !stamp || !old?.stamp || stamp.library !== old.stamp.library;
     const ids = project.documents.map(doc => doc.id);
@@ -109,7 +110,9 @@ globalThis.WaffleDesignWorker = (() => {
       }
       if (edits) {
         const added = new Set(edits.append.map(row=>row.id)), changes = [];
-        for (const id of edits.change.ids) if (!added.has(id)) changes.push([id,edits.change.items.get(id) ?? null]);
+        // An object added and taken away again since the last stream never reached the worker: there is nothing to remove.
+        for (const id of edits.change.ids) if (!added.has(id) && (edits.change.items.has(id) || before.ids.has(id)))
+          changes.push([id,edits.change.items.get(id) ?? null]);
         yield* rows("updates",changes,index);
         yield* rows("appends",edits.append,index);
         // Change the cursor's membership only after the whole transaction is posted.
@@ -123,7 +126,7 @@ globalThis.WaffleDesignWorker = (() => {
   }
 
   function client(host) {
-    let worker=null, mirror=null, filling=null, epoch=0, generation=0, sequence=0, retire=0;
+    let worker=null, mirror=null, filling=null, epoch=0, generation=0, sequence=0, retire=0, kept=null;
     const embedded=G.location?.protocol==="file:" && !G.WaffleHost;
     const jobs=new Map(), warmedKeys=new Set();
     const current = where => same(where,position(host,epoch)) && !host.drag?.()?.before;
@@ -136,9 +139,15 @@ globalThis.WaffleDesignWorker = (() => {
       if (error) job.reject(error); else job.resolve(result);
     }
     // The worker and its copy of the design are let go after idleMs without a request; the next request sends the
-    // design again. A warm that waits for its delay keeps them.
+    // design again. A warm that waits for its delay keeps them. If it is still the same design, it is sent under the
+    // generation it had: a page of a search that is still shown (its cursor) goes on from where it was.
     function idle() {
-      if (worker && !jobs.size) retire=setTimeout(()=>{if (warmTimer) idle();else close();},idleMs);
+      if (worker && !jobs.size) retire=setTimeout(()=>{
+        if (warmTimer) {idle();return;}
+        const last=mirror ? {where:mirror.where,generation:mirror.generation} : kept;
+        close();
+        kept=last;
+      },idleMs);
     }
     function cancel(job,error=abort()) {
       try {if (job.sent) worker?.postMessage({type:"cancel",id:job.id});}
@@ -164,8 +173,9 @@ globalThis.WaffleDesignWorker = (() => {
     };
     function close(error=abort()) {
       cancelWarm();
+      clearTimeout(retire);
       worker?.terminate();
-      worker=null;mirror=null;filling=null;
+      worker=null;mirror=null;filling=null;kept=null;
       warmedKeys.clear();
       for (const job of jobs.values()) finish(job,error);
     }
@@ -201,7 +211,7 @@ globalThis.WaffleDesignWorker = (() => {
     async function seed(where) {
       if (same(mirror?.where,where)) return mirror.generation;
       if (same(filling?.where,where)) return filling.promise;
-      const next={where,generation:++generation,documents:new Map(),membership:[]};
+      const next={where,generation:same(kept?.where,where) ? kept.generation : ++generation,documents:new Map(),membership:[]};
       filling=next;
       const messages=snapshot(where,mirror,next,next.generation);
       function wanted() {

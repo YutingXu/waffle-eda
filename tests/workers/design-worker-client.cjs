@@ -224,6 +224,9 @@ require("../support/async-suite.cjs")(async()=>{
     listeners.replace();
     assert.equal(await lost,"AbortError");
     assert.equal(idleWait,null);
+    await run(replaced);
+    listeners.replace();
+    assert.equal(idleWait,null,"nor after the project closed");
     await run(h);
     // A palette warm that waits for its delay keeps the worker it is about to use.
     terminated=0;
@@ -236,6 +239,39 @@ require("../support/async-suite.cjs")(async()=>{
     WaffleDesignWorker.cancelWarm(h);
     elapse();
     assert.equal(terminated,1);
+  }
+  // The same design keeps its generation when a new worker is sent it, so what a request was told under it (the cursor
+  // of a search's next page) still holds; a design that changed meanwhile, or another project's, gets a new one.
+  {
+    const listeners={}, h=Object.assign(host(),{on:(name,fn)=>{listeners[name]=fn;}});
+    let revision=1;
+    h.revision=()=>revision;
+    const first=await run(h);
+    elapse();
+    assert.equal(await run(h),first);
+    elapse();
+    const dropped=new AbortController(), unsent=stopped(run(h,dropped));
+    dropped.abort();
+    assert.equal(await unsent,"AbortError");
+    if (idleWait) elapse();
+    assert.equal(await run(h),first,"also after a worker that never had the whole design");
+    elapse();revision=2;
+    const second=await run(h);
+    assert.ok(second>first);
+    elapse();listeners.replace();
+    assert.ok(await run(h)>second);
+    // What is kept for that lets a closed project go. (Node alone can collect at will.)
+    const gc=(()=>{try {require("v8").setFlagsFromString("--expose-gc");return require("vm").runInNewContext("gc");} catch {return null;}})();
+    if (gc) {
+      let open=host().project();
+      const closed=new WeakRef(open);
+      h.project=()=>open;
+      await run(h);elapse();
+      open=host().project();listeners.replace();messages.length=0;
+      await new Promise(resolve=>wait(resolve,0));
+      gc();
+      assert.equal(closed.deref(),undefined);
+    }
   }
   // A folder opened and not yet edited is sent once: the first edit, which takes the Undo baseline, is followed by the
   // object it changed. A change nobody recorded before that baseline still sends the design again.
@@ -264,6 +300,35 @@ require("../support/async-suite.cjs")(async()=>{
     other.doc.items[5].text="C";U.touch();U.mark(other.project());other.edited();
     await run(other);
     assert.deepEqual([...new Set(messages.map(m=>m.type))],["begin","document","items","commit","run"]);
+    // An object added and taken away between two requests never reached the worker, before or after the baseline: no
+    // removal is sent for it. One the worker has is removed.
+    for (const baseline of [false,true]) {
+      const h=opened(), project=h.project(), past=[], ahead=[];
+      if (baseline) U.sync(project);
+      await run(h);
+      messages.length=0;
+      const added={id:"added",kind:"text",text:"N",x:1,y:1}, mark=U.mark(project);
+      h.doc.items.push(added);U.checkpoint(past,ahead,mark);U.record(project,{doc:h.doc,items:[added]});h.edited();
+      U.jump(past,ahead,U.mark(project),-1);h.edited();
+      assert.equal(h.doc.items.length,200);
+      await run(h);
+      assert.deepEqual(messages.map(m=>m.type),["begin","commit","run"]);
+      messages.length=0;
+      const [gone]=h.doc.items, from=U.mark(project);
+      h.doc.items.splice(0,1);U.checkpoint(past,ahead,from);U.record(project,{doc:h.doc,items:[gone]});h.edited();
+      await run(h);
+      assert.deepEqual(messages[1].rows,[["label0",null]]);
+    }
+    // What an unedited folder loads into its project without a record goes with the first edit.
+    const loaded=opened();
+    await run(loaded);
+    loaded.project().revisionStore={chunk:"text"};
+    messages.length=0;
+    const row=loaded.doc.items[0], start=U.mark(loaded.project());
+    row.text="D";U.checkpoint([],[],start);U.record(loaded.project(),{doc:loaded.doc,items:[row]});loaded.edited();
+    await run(loaded);
+    assert.deepEqual(messages.map(m=>m.type),["begin","updates","commit","run"]);
+    assert.deepEqual(messages[0].fields.revisionStore,{chunk:"text"});
     U.reset();
     globalThis.WaffleUndoStore=stub;
   }
