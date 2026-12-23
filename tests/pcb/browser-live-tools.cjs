@@ -387,17 +387,19 @@ module.exports = async function liveTools(browser) {
   const onKey = action => inPage(a => { globalThis.boardKey?.dispose(); globalThis.boardKey = WaffleKeymap.registerCommand({id:"test:board-tool", title:"Board tool", action:a, defaultKeys:["F7"]}); }, action);
   const front = () => inPage(() => ({kind:WaffleNavHost.doc().kind, id:WaffleNavHost.currentId(), tool:WaffleNavHost.tool(), open:document.querySelectorAll("dialog[open], .ui-tool").length}));
   await check("board tools started on a sheet, a drawing or without a board ask for a board and change nothing", async () => {
-    const draws = await inPage(async () => { await WaffleLazy.need(["WafflePCBDrawUI", "WaffleRooms"]); return WafflePCBDrawUI.ACTIONS; }); assert.ok(draws.length > 25);
-    for (const where of ["a sheet", "no board"]) {
+    const draws = await inPage(async () => { await WaffleLazy.need(["WafflePCBDrawUI", "WaffleRooms", "WaffleDrawing"]); return WafflePCBDrawUI.ACTIONS; }); assert.ok(draws.length > 25);
+    for (const where of ["a sheet", "a drawing", "no board"]) {
       await setup([part("a", "J1", 10, 10)], ["a"], "schematic");
       if (where === "no board") await inPage(() => { const h = WaffleNavHost; h.edit(() => { const p = h.project(); p.documents = p.documents.filter(d => d.kind !== "pcb"); }, undefined, h.touchedAll); h.select(["a"], "a"); });
-      const before = await front(), items = await held(), depth = await steps(); assert.equal(before.kind, "schematic");
+      if (where === "a drawing") { await inPage(() => { const h = WaffleNavHost, p = h.project(), d = WaffleDrawing.create(p, {board:p.documents.find(d => d.kind === "pcb").id, preset:"blank"}); h.edit(() => { p.documents.push(d); }, undefined, h.touchedAll); h.selectDocument(d.id); }); await wait(200); }
+      const picked = where === "a drawing" ? [] : ["a"];
+      const before = await front(), items = await held(), depth = await steps(); assert.equal(before.kind, where === "a drawing" ? "drawing" : "schematic");
       for (const a of [...draws, ...BOARD_TOOLS]) {
         await onKey(a); await inPage(() => { WaffleNavHost.info("-"); WaffleNavHost.canvas().focus(); }); await key("F7", 0);
         assert.equal(await status(), "Open a board layout first.", a + " on " + where); assert.deepEqual(await front(), before, a + " on " + where);
       }
       await wait(200); assert.deepEqual(await front(), before, where); assert.equal(await status(), "Open a board layout first."); assert.equal(await held(), items); assert.equal(await steps(), depth);
-      assert.deepEqual(await inPage(() => WaffleNavHost.selection()), ["a"], "the selection stays");
+      assert.deepEqual(await inPage(() => WaffleNavHost.selection()), picked, "the selection stays");
     }
   });
   await check("a board tool refused during a wire leaves the wire in hand", async () => {
@@ -421,6 +423,16 @@ module.exports = async function liveTools(browser) {
     const sheet = await two(), back = () => inPage(id => { WaffleNavHost.selectDocument(id); }, sheet);
     await inPage(() => { WaffleSyncStatus.hint({board:"board2"}); }); await page.locator(".sync-hint-link").click(); await wait(400);
     assert.equal((await front()).id, "board2", "the placement hint"); assert.match(await status(), /arrange/i);
+    // The Board shape window in a window of its own stays open over a sheet. The pencil is on a selected cutout.
+    await inPage(async () => { const h = WaffleNavHost; await WaffleLazy.need(["WaffleBoardShapeUI", "WaffleBoardShapeEditing"]);
+      h.edit(() => { const S = WaffleBoardShape, d = h.doc(); S.apply(d, WaffleBoardShapeEditing.addCutout(S.current(d), S.rect({x:20, y:20, width:5, height:5}).contour), "test"); }, undefined, h.touchedAll); h.act("board-cutouts"); });
+    const [shape] = await Promise.all([page.waitForEvent("popup"), page.getByRole("button", {name:"Pop out to window"}).click()]);
+    await shape.locator(".bsh-cutout-row").click();
+    for (const [name, does] of [["Draw rectangle", /^Place rectangular board cutout/], ["Draw polygon", /^Place polygonal board cutout/], ["Edit vertices", /^Edit board shape/], ["Edit outline vertices", /^Edit board shape/]]) {
+      await back(); await wait(150); assert.equal((await front()).kind, "schematic"); await shape.getByRole("button", {name, exact:true}).click(); await wait(300);
+      assert.equal((await front()).id, "board2", name); assert.equal(await tool(), "pcb-draw", name); assert.match(await status(), does, name);
+    }
+    await act("select"); await shape.close(); await wait(150);
     // The board the Multichannel window reads: the first one, while a sheet is in front.
     const first = await inPage(() => { const h = WaffleNavHost, b = h.project().documents.find(d => d.kind === "pcb"); h.selectDocument(b.id); h.edit(() => { WaffleRooms.add(b, {name:"R1", points:[[0, 0], [20, 0], [20, 20], [0, 20]]}); }, undefined, h.touchedAll); return b.id; });
     await back(); await inPage(() => { WaffleNavHost.act("multichannel"); }); await page.locator("dialog[open] button", {hasText:"Copy room formats"}).click();
