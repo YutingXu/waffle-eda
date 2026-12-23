@@ -2,7 +2,7 @@
 // travel with the selected module, so workers need no fetch or filesystem access.
 function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
   const stats = {calls: 0, fallbacks: 0, retired: 0};
-  let api = null, memory = null, compiled = null, failure = null, ready = null;
+  let api = null, memory = null, compiled = null, failure = null, ready = null, idle = null, retired = null;
 
   function decode(text) {
     if (typeof atob === "function") {
@@ -54,7 +54,7 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
 
   // Size caps (the module checks them again): beyond these the JS fallback runs.
   const EMPTY = new Int32Array(0);
-  const RETAINED_MAX = 32 * 1024 * 1024;
+  const RETAINED_MAX = 32 * 1024 * 1024, IDLE_RETAINED_MAX = 2 * 1024 * 1024, IDLE_MS = 2000;
 
   // An instance cannot shrink its linear memory, but its compiled module can start a fresh one. After
   // a pour solve or a large broad phase (refused or completed) that left more than RETAINED_MAX, the
@@ -69,6 +69,30 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
       compiled = null;
       failure = String(error.message || error);
     }
+  }
+  // After each call: a thread without another call for IDLE_MS gives up what smaller calls grew too.
+  // The memory of a retired instance returns only at the thread's next collection, so
+  //   * not after each call: a busy thread would hold many retired instances;
+  //   * not later: Chrome collects a worker once, about five seconds after its last work, and what is
+  //     retired after that stays until the thread works again;
+  //   * one at a time: while the last one waits for its collection, the instance stays.
+  // One timer looks back once per IDLE_MS, so a call costs a comparison, not a timer, and an instance
+  // goes between one and two IDLE_MS after its last call. A host that cannot cancel a timer has none,
+  // or waits for it before it exits (the JavaScriptCore shell): it gets no timer. The fresh instance
+  // is made first: an idle thread that cannot have one keeps the instance it has.
+  function rest() {
+    if (idle !== null || !memory || memory.buffer.byteLength <= IDLE_RETAINED_MAX || typeof clearTimeout !== "function") return;
+    const seen = stats.calls;
+    idle = setTimeout(() => {
+      idle = null;
+      if (stats.calls !== seen) rest();
+      else if (!retired?.deref()) {
+        const old = memory;
+        try { accept(new WebAssembly.Instance(compiled, {}), compiled); } catch { return; }
+        retired = new WeakRef(old); stats.retired++;
+      }
+    }, IDLE_MS);
+    idle?.unref?.(); // Node: an idle instance does not keep the process alive
   }
   // MAX_POUR_VALUES also bounds the reassembled component records (componentWords; pour.rs
   // MAX_COMPONENT_WORDS): polygon-pour.js stops a partitioned solve as soon as it passes it.
@@ -129,6 +153,8 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
       return out;
     } catch (error) {
       return refuse(error);
+    } finally {
+      rest();
     }
   }
 
@@ -156,6 +182,7 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
       return refuse(error);
     } finally {
       if (memory) retire();
+      rest();
     }
   }
   const gridPairs = (boxes, size, reach, split, owner) =>
@@ -291,6 +318,7 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
     } finally {
       // All returned arrays own their bytes. A trap already dropped the instance.
       if (memory) retire();
+      rest();
     }
   }
 

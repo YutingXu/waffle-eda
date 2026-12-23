@@ -459,18 +459,16 @@ globalThis.WaffleLivePourClient = (() => {
     return {refill, check, accept, cancel, release, close, idle, speculate, cancelSpeculate, canSpeculate, versionsFor, sameVersions, running: () => !!worker};
   }
   async function check(doc, defs, project, still, {copy,keep,...options}, session) {
-    // A check does not load the engine. A worker made before a refill did is replaced: its source has none.
-    if (session?.bare && globalThis.WaffleEngine?.available) session.worker.close();
     if (!session?.worker?.running() && !globalThis.WaffleDRCWorkerSource) await globalThis.WaffleLazy.need("WaffleDRCWorkerSource");
     if (!still()) throw moved();
     // The worker's source text (10 MiB) is let go once a worker has it: a check whose worker is not running (the
-    // first, or one after a crash) loads it again above.
+    // first, or one after a crash) loads it again above. The worker has the engine if the page did when it
+    // started: a check does not load it, and one that loads later leaves the worker and its mirror as they are.
     const client = session?.worker ?? create(() => {
       const source = globalThis.WaffleDRCWorkerSource;
       if (source == null) return null;
       const worker = WaffleWorkerPool.blobWorker('"use strict";\n' + (globalThis.WaffleEngine?.workerSource?.() || "") + "\n" + source);
       if (worker) WaffleLazy.release("WaffleDRCWorkerSource");
-      if (session) session.bare = !globalThis.WaffleEngine?.available;
       return worker;
     },copy,keep);
     if (session) session.worker = client;

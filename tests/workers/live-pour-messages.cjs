@@ -103,14 +103,14 @@ require("../support/async-suite.cjs")(async () => {
   await fill("a run larger than a message");
   assert.ok(parts > 0, "a run larger than a message went in parts");
   P.live.reset();
-  // A check loads no engine: its worker starts without one. Once a refill has loaded it, the next check
-  // takes a new worker, whose source carries it, and keeps that one.
+  // A check loads no engine: its worker starts with the one the page has. An engine that loads later neither
+  // restarts the worker nor sends it the board again (a full check).
   {
-    const made = [], ended = [], session = {};
+    const made = [], ended = [], sent = [], session = {};
     delete G.WaffleEngine;
     G.WaffleRules = {OPT_IN: {}};
     G.WaffleLazy = {release() {}, engine() { throw Error("a check asked for the engine"); }, need: async () => { G.WaffleDRCWorkerSource = "RULES"; }};
-    G.WaffleWorkerPool = {blobWorker(source) { const k = made.push(source) - 1; return {postMessage() {}, terminate() { ended.push(k); }}; }};
+    G.WaffleWorkerPool = {blobWorker(source) { const k = made.push(source) - 1; return {postMessage(m) { sent.push(m); }, terminate() { ended.push(k); }}; }};
     const answers = [], check = async () => {
       answers.push(WaffleLivePourClient.check(board, defs, project, () => true, {operation: "online"}, session).catch(error => error));
       for (let k = 0; k < 5; k++) await new Promise(done => setImmediate(done));
@@ -119,10 +119,12 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual([made.length, /ENGINE/.test(made[0])], [1, false]);
     G.WaffleEngine = {available: true, workerSource: () => "ENGINE"};
     await check();
-    assert.deepEqual([made.length, ended], [2, [0]], "the worker without the engine is replaced");
-    assert.match(made[1], /ENGINE\s+RULES$/);
+    assert.deepEqual([made.length, ended], [1, []], "the worker runs on");
+    assert.deepEqual(sent.filter(m => m.type === "drc").map(m => m.incremental), [false, true], "and checks from its mirror");
+    assert.equal(sent.filter(m => m.type === "reset").length, 1);
+    session.worker.close();
     await check();
-    assert.equal(made.length, 2, "once");
+    assert.match(made[1], /ENGINE\s+RULES$/, "a worker started once the engine has loaded carries it");
     session.worker.close();
     for (const answer of await Promise.all(answers)) assert.equal(answer.cancelled, true);
   }
