@@ -952,9 +952,9 @@
         const turns=d.turns||[],keep=!panelAct,owned=PS.holdDraft(navHost);
         putBack=d;dropDrag();
         resume=()=>{
-          const ours=putBack===d;putBack=null;
-          if(drag||!ours)return;
-          const why=!owned()?DRAFT_LEFT:!doc().items.includes(d.item)&&"what it holds is gone";
+          const closed=putBack!==d;putBack=null;
+          if(drag)return;
+          const why=closed?"its 3D view was closed":!owned()?DRAFT_LEFT:!doc().items.includes(d.item)&&"what it holds is gone";
           if(!why)holdAgain(d,keep?turns:[]);
           if(!drag){drag3DEnded?.();noteEnded("The move was cancelled: "+(why||"what it holds was changed meanwhile")+".");}
           else if(!keep&&turns.length)noteEnded("The turn or flip made during the move was put back.");
@@ -1993,7 +1993,7 @@
         if(pair&&!globalThis.WaffleDiffPair)throw Error("Differential pair routing is unavailable in this build.");
         if(!pair&&corridorLost())return;
         // (Run again by resumeRoute: from the same copper on the same net, or not at all.)
-        routeRead=revision;
+        routeRead=authoredRevision;
         routeSession=F.restartable(()=>{
           layer=o.layer;const now=routeStart(p,from);
           if(!A.same(now.point,o.start)||now.net!==o.net)throw Error();
@@ -2013,7 +2013,7 @@
   function finishRoute(){
     const touched=[];let s=routeSession,pre=routePreview,plan=s.commit(),lost="";
     // It read the copper it pushed when it began: after a change it is laid again on the board as it is.
-    if(plan?.modify?.length&&routeRead!==revision){
+    if(plan?.modify?.length&&routeRead!==authoredRevision){
       lost=resumeRoute();if(!routeSession)return lost;
       s=routeSession;pre=null;plan=s.commit();
     }
@@ -2032,7 +2032,7 @@
     const s=routeSession,was=layer;dropRoute();
     try{
       const {session,whole}=s.restart();
-      routeSession=session;routeRead=revision;layer=session.state?.layer||layer;
+      routeSession=session;routeRead=authoredRevision;layer=session.state?.layer||layer;
       return whole?"":info("The project changed in another window, and part of the route no longer fits. It goes on from the part that does.");
     }catch(e){layer=was;return e.message?info(e.message):info("Route cancelled: the project changed in another window.");}
   }
@@ -3244,8 +3244,9 @@
       if(why){cancel=true;d.says="Not moved: "+why+"."+d.free.blame+" Ctrl+drag moves objects without their wires.";}
       if(cancel){
         if(d.segment){d.item.points=d.originalPoints;for(const f of d.segment.followers||[])f.wire.points=f.original;}else if(d.resize)d.resize.cancel();else d.translation.restore();
-        // Back to the mark, with what changed while dragging (a mirror, a live repour's commit).
-        project=revive(d.before,dragHint(null,[],{},d));refreshDefs();invalidateViews(doc());refresh();
+        // Back to the mark, with what changed while dragging (a mirror, a live repour's commit). (No drag from here: the
+        // refresh can close its pane, which would put it back again.)
+        drag=null;project=revive(d.before,dragHint(null,[],{},d));refreshDefs();invalidateViews(doc());refresh();
       }else{
         const schAuto=[];
         const routed=commitDragReroute(d);
@@ -4003,7 +4004,7 @@
       setTool(pair?"route-diffpair":"route");routeFromNet=pair?[pair.positive,pair.negative]:[net];
       setHighlight(net);armRouter();canvas.focus();info("Choose a pad or track of "+routeFromNet.join(" or ")+".");
     },
-    addRenderer(f){navRenderers.add(f);return ()=>navRenderers.delete(f);},setCursor,clearCursor,routeSessionNow:()=>routeSession,startRoute(s){if(only2D()){s.cancel();return false;}const p=pointer;resetTools();pointer=p;single(null);useTool("route");routeSession=s;routeRead=revision;const sl=s?.state?.layer;if(sl&&sl!==layer){layer=sl;navEmit("layer",layer);}syncTools();inspect();draw();},
+    addRenderer(f){navRenderers.add(f);return ()=>navRenderers.delete(f);},setCursor,clearCursor,routeSessionNow:()=>routeSession,startRoute(s){if(only2D()){s.cancel();return false;}const p=pointer;resetTools();pointer=p;single(null);useTool("route");routeSession=s;routeRead=authoredRevision;const sl=s?.state?.layer;if(sl&&sl!==layer){layer=sl;navEmit("layer",layer);}syncTools();inspect();draw();},
     registerAction(id,f){navActions.set(id,f);},
     // integ-ui: the Properties panel's row helpers, so module sections look like the editor's.
     ui:inspectorHost.ui,

@@ -2140,6 +2140,8 @@ const FIXED = {
   "a mirrored copy on a sheet this window has not read": Object.assign(named([[0, "newPart", 0.9], [0, "save", 0.9], [1, "deliver"], [1, "read", 0.9], [1, "track"], [1, "mirroredPart"], [1, "save", 0.9], [0, "undo", 0.9], [0, "save", 0.9]]), {from: "none"}),
   ...Object.fromEntries([["lost", 0.11], ["damaged", 0.115]].map(([how, pick]) => ["a definition deleted while a " + how + " sheet uses it",
     Object.assign(named([[0, "read", 0.9], [0, "mirroredPart"], [0, "save"], [1, "lose", pick], [1, "newDraft"], [1, "unused"], [1, "save"]]), {from: "none"})])),
+  // (The first save of window 2 has the dimension that followed; its second leaves the board out, and must find the part there.)
+  "a definition taken out once the other window placed it": Object.assign(named([[1, "definition"], [1, "save"], [0, "read", 0.9], [0, "part"], [1, "unused"], [0, "save"], [1, "save"]]), {from: "none"}),
   "only the board saved, with a definition placed before": named([[0, "definition"], [0, "part"], [0, "saveBoard"]]),
   "only the board saved, of a draft the folder does not have open": named([[0, "newDraft"], [0, "newDraft"], [0, "save"], [0, "undo"], [0, "part"], [0, "saveBoard"], [1, "open", 0.6], [1, "save"]]),
   "a draft kept with a sheet of the name another has": named([[0, "newDraft"], [0, "save"], [1, "deliver"], [1, "sheet"], [0, "sheet"], [0, "save"], [1, "deliver"], [0, "newDraft"], [0, "save"], [1, "deliver"], [1, "save"]]),

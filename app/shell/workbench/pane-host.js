@@ -229,6 +229,7 @@ globalThis.WafflePaneHost = (() => {
       const p = panes[1]; if (!p) return;
       activeSashDrag = null;
       hooks.beforePaneSwitch();
+      if (panes[1] !== p) return;   // (A drag it put back found the document gone, and closed the split.)
       const first = panes[0], docViews = hooks.documentViews();
       if (activePane === p) {
         if (first.state) docViews.set(first.docId, {view: first.view.camera(), ...first.state});
