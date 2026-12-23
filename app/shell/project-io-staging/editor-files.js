@@ -108,7 +108,7 @@ globalThis.WaffleEditorFiles = (() => {
   // One name or value: the title names the field, its text selected; confirm is the verb that takes it. An empty
   // value keeps the dialog open. The dialog closes before submit runs. The field sits in a form: a numeric field
   // commits its expression on Enter and then submits its form, which presses the verb.
-  function promptValue(label, initial, submit, confirm = "Apply", numeric) {
+  function promptValue(label, initial, submit, confirm = "Apply", numeric, scope) {
     const input = element("input"), value = element("form"), take = {label:confirm, role:"primary", run() {
       const text = input.value.trim();
       if (!text) return false;
@@ -118,7 +118,7 @@ globalThis.WaffleEditorFiles = (() => {
     if(numeric){input.inputMode="decimal";globalThis.WaffleLazy?.numericField?.(input,numeric);}
     value.className = "ui-field-row"; value.append(input);
     value.onsubmit = event => { event.preventDefault(); take.button.click(); };
-    const d = WaffleShell.dialog({title:label, size:"small", body:[value], initialFocus:input, actions:[{label:"Cancel", role:"dismiss"}, take]});
+    const d = WaffleShell.dialog({title:label, size:"small", body:[value], initialFocus:input, scope, actions:[{label:"Cancel", role:"dismiss"}, take]});
     input.select();
   }
   // Leaving the project for another (Open here, import, restore). A changed project asks the one save-changes question
@@ -144,7 +144,7 @@ globalThis.WaffleEditorFiles = (() => {
       if (!done) return;
       if (done !== "shown") show(project,project.documents[0].id);
       info(rules ? "Project created with " + rules + " rules" : "Project created");
-    },"Create");
+    },"Create",undefined,"app");
   }
   function validName(host,name,kind,id) {
     const folder = host.folderProject();

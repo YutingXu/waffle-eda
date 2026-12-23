@@ -46,12 +46,14 @@ globalThis.WafflePDNView = (() => {
     synced = JSON.stringify(P().normalize(setup));
   }
   function save(analysing = false) {
-    const doc = board();
-    if (!doc || doc.id !== docId || !setup || !owner.isCurrent()) return;
+    if (!setup || !owner.isCurrent()) return;
+    // The board shown here: another tab may already be in front.
+    const doc = H.project().documents.find(d => d.id === docId);
+    if (!doc) return;
     const next = P().normalize(setup), text = JSON.stringify(next);
     if (!analysing && text === synced || text === JSON.stringify(P().read(doc)) && doc.pdn) return;
     saving = true;
-    try { if (owner.edit(() => { P().write(doc, next); }, undefined, [{doc, items: [], fields: ["pdn"]}]) === false) return; }
+    try { if (owner.editDocument(doc, ["pdn"], () => { P().write(doc, next); }) === false) return; }
     catch (e) { H.info?.(e.message); return; }
     finally { saving = false; }
     synced = text; stored = JSON.stringify(P().read(doc));

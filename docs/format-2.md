@@ -126,7 +126,7 @@ A board revision (Rev A, B, C…) names a snapshot of the design. Each parked dr
 
 - `order` is a fractional order key (as for list rows) that keeps the revisions in order; equal keys sort by revision ID.
 - `entry` holds `{id, letter, status, date, root, assets, stored, released?, notes?, from?, fromId?, checks?, overrides?, outputs?, release?}`. Its `status` can be `draft`, `released` or `obsolete`. The references in `assets` keep images and 3D models available to ZIP, copy and Save As even after the working design stops using them.
-- Several parked drafts can coexist. Each keeps its ID and a snapshot `root` of its design when last parked. Relabeling a parked draft changes its entry without rewriting the snapshot. The open draft lives in the working `revision` setting and has no separate `boardRevision` setting.
+- Several parked drafts can coexist. Each keeps its ID and a snapshot `root` of its design when last parked. Relabeling a parked draft changes its entry without rewriting the snapshot. The open draft lives in the working `revision` setting and has no separate `boardRevision` setting. A working revision without a `status` is read as the open draft, unless a `boardRevision` has its ID.
 - Both records can carry `from` and `fromId`, the original label and ID of the revision the draft started from, even if that draft was later deleted. Only the working record carries `issued`. This records the highest label assigned when it exceeds the current label, so deleting a draft leaves a gap in the series.
 - `packs` lists at most 64 chunk packs the revision reads. Releases with distinct IDs occupy separate entries, even when branches use the same label. Resolving a conflict in the shared `revision` setting determines which draft stays open.
 

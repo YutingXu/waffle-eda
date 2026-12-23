@@ -384,9 +384,7 @@ async function projectMenuTargets(browser) {
     await page.getByRole("treeitem", {name:"After refresh", exact:true}).waitFor();
     await askSheet();
     await page.evaluate(() => WaffleNavHost.replaceProject(Waffle.project("Third fixture"), {force:true, copy:true, dirty:false}));
-    await addSheet.getByRole("textbox").fill("Not added");
-    await addSheet.getByRole("button", {name:"Add", exact:true}).click();
-    await page.waitForFunction(() => document.getElementById("status")?.textContent.includes("The project changed."));
+    await addSheet.waitFor({state:"detached"});
     assert.deepEqual(await page.evaluate(() => [WaffleNavHost.project().name, WaffleNavHost.project().documents.length]), ["Third fixture", 2]);
   } finally {
     await page.context().close();

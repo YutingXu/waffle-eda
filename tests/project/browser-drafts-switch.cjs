@@ -9,8 +9,8 @@
 //  - a refused label is the dialog's message, never a failure; Enter in Label commits it and the chip follows;
 //  - after Open and Delete the focus is on the table; long notes end in an ellipsis inside the dialog;
 //  - another window opening another draft: this window follows it, keeps its unsaved edits (and notes) as a new parked
-//    draft and says so; its open Board revisions dialog and status chip repaint; nothing is mixed, Undo stops there, and
-//    its save keeps the kept draft, whose label stays in the series; a change saved there clears this window's checks;
+//    draft and says so; its open Board revisions dialog and status chip repaint, a dialog about the draft it left
+//    closes and says so; nothing is mixed, Undo stops there, and its save keeps the kept draft, whose label stays in the series; a change saved there clears this window's checks;
 //  - the label series goes on past a deleted draft, and a draft from a deleted draft says so;
 //  - a reviewed merge may release; a script's edit to the released design, or its release proposal (whole, partial, or
 //    with the next draft), is refused alike by the editor and the headless API, with the notice, and nothing is recorded.
@@ -43,7 +43,8 @@ require("../support/async-suite.cjs")(async () => {
     host.pick(manifest);
     const s = await host.session(options);
     sessions.push(s);
-    await s.page.evaluate(() => { WafflePower.setMode("always"); WaffleNavHost.act("open"); });
+    // Every edit, and every change another window makes here, names what it writes.
+    await s.page.evaluate(() => { globalThis.ATRIUM_UNDO_VERIFY = "throw"; WafflePower.setMode("always"); WaffleNavHost.act("open"); });
     await s.page.waitForFunction(() => { const f = WaffleNavHost.folderProject?.(); return f && f.hasPresented(f.activeId); }, null, {timeout: 30000});
     await s.page.evaluate(() => WaffleNavHost.requireProjectClosure({purpose: "release"}));
     if (loadHistory) await s.page.evaluate(() => WaffleLazy.need("WaffleRevisionsUI"));
@@ -101,7 +102,7 @@ require("../support/async-suite.cjs")(async () => {
       const x = await partX(page);
       const applied = await one.page.evaluate(async () => {
         const ai = await WaffleLazy.need("WaffleAI"), h = WaffleNavHost, p = h.project(), released = Waffle.clone(p);
-        WaffleRevisions.freeze(released, {files:await h.designFiles()});
+        WaffleRevisions.freeze(released, {files:await h.designFiles(), checks:[{id:"drc", status:"pass"}]});
         const {proposal} = WaffleProposal.build(p, released);
         return ai.apply({project:p, currentProject:h.project, edit:h.edit}, proposal);
       });
@@ -171,7 +172,7 @@ require("../support/async-suite.cjs")(async () => {
         }
         // All drafted once, against the project as it is before any is refused.
         const p0 = h.project(), released = Waffle.clone(p0), steps = h.undoSteps().history.length, dirty = folder.dirty || h.isDirty();
-        store.freeze(released, {files: await folder.designFiles()});
+        store.freeze(released, {files: await folder.designFiles(), checks: [{id: "drc", status: "pass"}]});
         const andNext = Waffle.clone(released);
         store.newFrom(andNext, null);
         const build = q => WaffleProposal.build(p0, q, {allowV1: false, tool: "test", summary: "Release"}).proposal;
@@ -296,9 +297,7 @@ require("../support/async-suite.cjs")(async () => {
       await page.evaluate(() => WaffleRevisionsUI.switchDraft({}, "A"));
       assert.equal(await open_(page), "A");
       assert.deepEqual(await views(page), {current: true, active: true, tabs: true}, "after Open, every view shows a document of Rev A");
-      await rename.getByRole("textbox").fill("Renamed");
-      await rename.getByRole("button", {name: "Rename", exact: true}).click();
-      assert.ok(await page.evaluate(() => !WaffleNavHost.project().documents.some(d => d.name === "Renamed")), "the rename of a document that left does nothing");
+      await rename.waitFor({state: "detached"});
       const sheet = await page.evaluate(() => WaffleNavHost.project().documents.find(d => d.kind === "schematic").id);
       await page.evaluate(id => WaffleNavHost.selectDocument(id), sheet);
       await page.evaluate(id => WaffleNavHost.selectDocument(id), board);
@@ -343,6 +342,7 @@ require("../support/async-suite.cjs")(async () => {
       await label.press("Enter");
       await revisions(page).waitFor();
       assert.equal(await failures(page), 0, "a refused label is not a failure");
+      assert.ok(await label.evaluate(field => field === document.activeElement), "a second Enter stays in Label and presses nothing");
       assert.doesNotMatch(await status(page), /Internal error/);
       await label.fill("D");
       await label.press("Enter");
@@ -428,6 +428,10 @@ require("../support/async-suite.cjs")(async () => {
       assert.ok(undoBefore > 0);
       await act(two.page, "revisions");
       await revisions(two.page).waitFor();
+      // A dialog about Rev A, with text typed in it, is open too: it closes with Rev A and changes nothing in Rev B.
+      await act(two.page, "rename-document");
+      const rename = two.page.getByRole("dialog", {name: "Rename document"});
+      await rename.getByRole("textbox").fill("Typed on Rev A");
       // Window 1 opens Rev B and saves.
       const before = fs.readdirSync(dir, {recursive: true}).map(String);
       await one.page.evaluate(() => WaffleRevisionsUI.switchDraft({}, "B"));
@@ -439,7 +443,7 @@ require("../support/async-suite.cjs")(async () => {
       const after = await two.page.evaluate(note => {
         const h = WaffleNavHost, p = h.project(), R = WaffleRevisions;
         const moved = design => design.documents.some(d => d.items.some(i => i.id === note && Math.abs(i.x - 123.19) < 1e-6));
-        return {list: R.list(p).map(r => r.letter + " " + r.status), noteHere: moved(p),
+        return {list: R.list(p).map(r => r.letter + " " + r.status), names: p.documents.map(d => d.name), noteHere: moved(p),
           kept: R.list(p).filter(r => r.status === "draft" && r.letter !== "A").map(r => ({letter: r.letter, from: R.fromLabel(p, r), note: moved(R.designOf(p, r.id)), notes: r.notes})),
           dialog: document.querySelector("dialog.revisions-dialog[open]")?.textContent || "",
           undo: h.undoSteps().history.length, status: document.getElementById("status")?.textContent || ""};
@@ -447,7 +451,8 @@ require("../support/async-suite.cjs")(async () => {
       assert.equal(after.noteHere, false, "window 2 shows Rev B's documents, not its own edit: " + JSON.stringify(after));
       assert.deepEqual(after.kept, [{letter: "C", from: "Rev A", note: true, notes: "Window two's notes"}], "its edits to Rev A, notes too, are kept as the draft Rev C");
       assert.match(after.dialog, /Working: Rev B/, "the open Board revisions dialog repaints");
-      assert.match(after.status, /Another window opened Rev B and saved\. This window now shows Rev B\. Your unsaved edits to Rev A are kept as a new draft, Rev C\./);
+      assert.match(after.status, /Another window opened Rev B and saved\. This window now shows Rev B\. Your unsaved edits to Rev A are kept as a new draft, Rev C\. “Rename document” closed because another project or draft was opened\./);
+      assert.ok(!after.names.includes("Typed on Rev A"), "the text typed on Rev A is not in Rev B");
       assert.equal(after.undo, 0, "Undo stops at the outside switch");
       assert.match(await two.page.evaluate(() => document.querySelector(".revision-chip")?.textContent || ""), /Rev B/, "the status chip follows");
       assert.equal(await two.page.evaluate(() => document.querySelectorAll("dialog[open]:not(.revisions-dialog)").length), 0, "no conflict to choose from");

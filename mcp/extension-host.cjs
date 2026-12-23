@@ -104,10 +104,7 @@ function docFor(project, ref) {
       project.documents.find(d => d.kind === "schematic") ||
       project.documents[0] || null;
   }
-  const low = String(ref).toLowerCase();
-  const hit = project.documents.find(d => d.id === ref) ||
-    project.documents.find(d => d.name === ref) ||
-    project.documents.find(d => String(d.name || "").toLowerCase() === low);
+  const hit = globalThis.Waffle.findDocument(project, ref);
   if (!hit) throw Object.assign(Error("The project has no document " + ref + "."), {code: "not_found"});
   return hit;
 }

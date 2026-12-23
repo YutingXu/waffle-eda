@@ -616,7 +616,7 @@ def project_shapes(suffixes, optional):
             "name": STRING, "rules": obj({"list": seq(r("ruleValue"))}),
         }, ["name"]))})})),
         when("key", choices("signals", "review", "projectExtensions"), obj({"value": obj()})),
-        # Board revisions (revisions.js, format-2.md): one setting per revision, boardRevision.<id>, tagged with its
+        # Board revisions (revision-store.js, format-2.md): one setting per revision, boardRevision.<id>, tagged with its
         # format. A value of another format is a newer Waffle's: kept as it is, its revision shown as unavailable.
         when("key", {"pattern": r"^boardRevision\."}, obj({"value": obj({"format": STRING, "order": TEXT}, ["format"], allOf=[
             when("format", const("waffle-revision-2"), obj({

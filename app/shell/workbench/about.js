@@ -56,7 +56,7 @@ SOFTWARE.`;
       row.classList.add("about-renderer");
       body.push(row);
     }
-    const d = WaffleShell.dialog({title:"About Waffle EDA", body, labelWidth:120, className:"about-dialog", actions:[
+    const d = WaffleShell.dialog({scope:"app", title:"About Waffle EDA", body, labelWidth:120, className:"about-dialog", actions:[
       {label:"Licences and notices", role:"utility", run:() => { d.close(); licenses(); }},
       {label:"Close", role:"primary"}]});
     // The title is the wordmark; its words stay for assistive technology.
@@ -77,7 +77,7 @@ SOFTWARE.`;
     text.classList.add("about-licence-text");
     text.setAttribute("aria-label", "Waffle MIT License");
     text.tabIndex = 0;
-    return WaffleShell.dialog({title:"Licences and notices", frame:"banded", body:[
+    return WaffleShell.dialog({scope:"app", title:"Licences and notices", frame:"banded", body:[
       K.section("Trademarks and disclaimer", {}, ...DISCLAIMER.map(line => el("p", line))),
       K.section("Third-party software", {}, table), K.section("Waffle licence", {}, text)]});
   }

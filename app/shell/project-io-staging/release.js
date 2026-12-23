@@ -142,7 +142,7 @@ globalThis.WaffleRelease = (() => {
     const templates = [options.name, options.pack].filter(str).join(" ");
     if (!templates.includes("{folder}")) delete vars.folder;
     if (!templates.includes("{job}")) delete vars.job;
-    return hash({kind:out.kind, slice:inputs.slice(out.kind, ctx), options, vars, board:ctx.board?.id, panel:ctx.panel?.id,
+    return hash({kind:out.kind, slice:inputs.slice(out.kind, ctx), options, vars, board:ctx.board?.id, named:ctx.namedBoard, panel:ctx.panel?.id,
       profile:ctx.fabProfile, date:outputDate(out.kind, ctx.date), active:options.variant === undefined ? ctx.project.activeVariant : undefined,
       engine:J().VERSION});
   }
@@ -161,9 +161,11 @@ globalThis.WaffleRelease = (() => {
     const want = choice ?? set?.variants ?? "active", all = variantList(project);
     const base = all.length ? {ref: null, key: "base", name: "Base"} : {ref: undefined, key: "", name: ""};
     const target = v => v ? {ref: v.id, key: v.id, name: v.name} : base;
+    // lost: outputs of this package keep following the active variant, so each says that it used the base design.
+    const lost = want === "active" && globalThis.Waffle.variants.lost(project);
     let packages;
     if (want === "base") packages = [base];
-    else if (want === "active") packages = [target(currentVariant(project))];
+    else if (want === "active") packages = [lost ? {...base, lost} : target(currentVariant(project))];
     else if (want === "all") packages = [base, ...all.map(target)];
     else if (Array.isArray(want) && want.length)
       packages = want.map(ref => target(J().packageVariant(project, ref, want === set?.variants && set.variantIds)));
@@ -189,7 +191,7 @@ globalThis.WaffleRelease = (() => {
   function outputsFor(project, outputs, target) {
     const fabrication = new Map();
     return outputs.map(out => {
-      const original = out.options?.variant, requested = original === undefined ? target.ref ?? null : original;
+      const original = out.options?.variant, requested = original === undefined && !target.lost ? target.ref ?? null : original;
       let variant = requested === "" ? null : requested;
       if ((out.kind === "gerber" || out.kind === "ipc356") && variant != null) {
         if (!fabrication.has(variant)) {
@@ -245,11 +247,11 @@ globalThis.WaffleRelease = (() => {
     }
     return check("drc", "Design rules (DRC)", total ? "fail" : "pass", summaries.join(" "), items, {action: "drc", label: "Open DRC"});
   }
-  function ercCheck(project, calculationSnapshot) {
+  function ercCheck(project, about, calculationSnapshot) {
     const E = globalThis.WaffleERC;
     if (!(project.documents || []).some(d => d.kind === "schematic")) return check("erc", "Electrical rules (ERC)", "skip", "The project has no schematic.");
     if (!E) return check("erc", "Electrical rules (ERC)", "skip", "The electrical rules check is not loaded.");
-    const r = E.run(project, calculationSnapshot ? {calculationSnapshot} : undefined);
+    const r = E.run(project, {board: about.board?.id, ...(calculationSnapshot && {calculationSnapshot})});
     const C = globalThis.WaffleChecks, W = globalThis.WaffleWaivers;
     const assertions = C && W ? r.messages.filter(m => m.check === "calculationAssertion" && !m.detail?.scopeDiagnostic).map(m => C.fromERC(m)).filter(Boolean) : [];
     const waived = new Set(assertions.length ? W.match(project, assertions).waived.map(x => x.violation.raw) : []);
@@ -287,8 +289,9 @@ globalThis.WaffleRelease = (() => {
   }
   function variantCheck(project, tgts) {
     const all = variantList(project);
-    if (!all.length) return check("variants", "Assembly variants", "skip", "The project has no assembly variants.");
-    const keys = new Set(), defs = new Set(project.library.map(d => d.id)), items = [];
+    const items = tgts.filter(t => t.lost).map(t => ({text: t.lost, level: "warn", target: null}));
+    if (!all.length && !items.length) return check("variants", "Assembly variants", "skip", "The project has no assembly variants.");
+    const keys = new Set(), defs = new Set(project.library.map(d => d.id));
     for (const d of project.documents || []) for (const i of d.items || []) if (i.kind === "part") keys.add(i.link || i.id);
     for (const t of tgts) {
       const v = all.find(x => x.id === t.ref);
@@ -299,17 +302,17 @@ globalThis.WaffleRelease = (() => {
       for (const [k, e] of entries) if (e?.alternate?.def && !defs.has(e.alternate.def)) items.push({text: v.name + ": the alternate part for " + k + " is not in the library.", level: "fail", target: null});
       try { globalThis.WaffleVariants.resolve(project, v.id); } catch (err) { items.push({text: v.name + ": " + err.message, level: "fail", target: null}); }
     }
-    const failed = items.some(i => i.level === "fail");
+    const failed = items.some(i => i.level === "fail"), lost = !failed && tgts.find(t => t.lost)?.lost;
     return check("variants", "Assembly variants", failed ? "fail" : items.length ? "warn" : "pass",
-      (failed ? "Problems in " : items.length ? "Stale entries in " : "Checked ") + tgts.map(t => t.name).join(", ") + ".", items, {action: "variants", label: "Open variants"});
+      lost || (failed ? "Problems in " : items.length ? "Stale entries in " : "Checked ") + tgts.map(t => t.name).join(", ") + ".", items, {action: "variants", label: "Open variants"});
   }
   // Placeholders (placeholder-parts.js): an unresolved one is a warning that names it (a provisional
   // footprint fabricates normally); one with no footprint at all fails, since the board would lack it.
   // A set with gates.placeholders "block" (the "Release (placeholders resolved)" preset) fails on any.
-  function placeholderCheck(project, set) {
+  function placeholderCheck(project, set, about) {
     const defs = new Map((project.library || []).map(d => [d.id, d])), items = [], seen = new Set(), strict = set.gates?.placeholders === "block";
-    for (const d of project.documents || []) if (d.kind === "schematic") for (const i of d.items || []) {
-      const def = i.kind === "part" ? defs.get(i.def) : null;
+    for (const d of project.documents || []) if (d.kind === "schematic" && about.concerns([d])) for (const i of d.items || []) {
+      const def = i.kind === "part" && about.hasPart(i) ? defs.get(i.def) : null;
       if (def?.generic?.role !== "placeholder" || seen.has(i.ref)) continue;
       seen.add(i.ref);
       const none = !def.footprint;
@@ -373,7 +376,7 @@ globalThis.WaffleRelease = (() => {
     return result;
   }
   function evaluate(project, selected, opts) {
-    const {set, sourceBoards} = selected;
+    const {set, sourceBoards} = selected, about = Waffle.coverage(project, set.board != null ? selected.board : null);
     const off = set.gates || {}, choice = opts.variants ?? set.variants;
     let tgts, checked, selectionError;
     try { ({packages: tgts, checked} = variantSelection(project, set, choice)); }
@@ -386,8 +389,8 @@ globalThis.WaffleRelease = (() => {
       if (off[id] === false) return check(id, GATE_LABEL[id], "skip", "Turned off for this job set.");
       try { return fn(); } catch (e) { return check(id, GATE_LABEL[id], "fail", "The check could not run: " + e.message); }
     };
-    const checks = [run("drc", () => drcCheck(project, sourceBoards)), run("erc", () => ercCheck(project, opts.calculationSnapshot)), run("bom", () => bomCheck(project, selected, tgts)),
-      selectionError || run("variants", () => variantCheck(project, checked)), run("placeholders", () => placeholderCheck(project, set)), run("git", () => gitCheck(opts)),
+    const checks = [run("drc", () => drcCheck(project, sourceBoards)), run("erc", () => ercCheck(project, about, opts.calculationSnapshot)), run("bom", () => bomCheck(project, selected, tgts)),
+      selectionError || run("variants", () => variantCheck(project, checked)), run("placeholders", () => placeholderCheck(project, set, about)), run("git", () => gitCheck(opts)),
       // fab-presets: DFM against the board's fab preset (dfm.js); absent when no preset applies.
       ...(globalThis.WaffleDFM?.releaseGate ? [run("dfm", () => WaffleDFM.releaseGate(project, set, check))].filter(Boolean) : []), outputsCheck(set)];
     // The release dialog can add override reasons, never rewrite a reviewed result.

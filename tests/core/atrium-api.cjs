@@ -567,8 +567,8 @@ require("../support/async-suite.cjs")(async()=>{
       activeProjectId:()=>"slot",projectEpoch:()=>1,authoredRevision:()=>authored,revision:()=>authored,folderProject:()=>null,on(){},select(){},
       selection:()=>[],highlight:()=>"",info:m=>messages.push(m),capture:o=>WaffleProjectSession.capture(host,o),
       async replaceProject(p,o){project=p;if(!o.sameRevision)authored++;return true;},
-      edit(fn,label){const before=copy(project);fn();const now=copy(project);project=before;
-        return {shown:C.submit(before,now,label).catch(e=>e.unknown?{unknown:true,error:e.message}:false)};}};
+      edit(fn,label,_,scope){const before=copy(project);fn();const now=copy(project);project=before;
+        return {shown:C.submit(before,now,label,scope).catch(e=>e.unknown?{unknown:true,error:e.message}:false)};}};
     globalThis.WaffleLazy={need:async()=>globalThis.WaffleProposal,modules:()=>[]};
     globalThis.WaffleHost={async workspaceWindow({operation,value}){
       if(operation==="describe")return {writer:false,project:"main",window:"second",tab:board.id};
@@ -586,13 +586,13 @@ require("../support/async-suite.cjs")(async()=>{
     assert.deepEqual(await move(0,refill),{applied:1,added:[],removed:0,result:undefined},"a refill while the callback waits");
     const drafted=await api.proposals.draft("transaction",{ops:[{op:"move",id:tracks[1],dx:1,dy:0}]});await refill();
     assert.equal((await api.proposals.review(drafted.handle)).applied,1,"a refill between a draft and its review");
-    // The user edits in this window while the script's edit is on its way: the script's open transaction stops.
-    // (Its edit is refused, as a second quick edit of the user's own is: it was made on the design before the script's.)
+    // The user edits in this window while the script's edit is on its way: that edit waits for the script's and is made,
+    // and the script's open transaction stops.
     let userEdits;
     const user=new Promise(resolve=>{userEdits=resolve;});
-    after=()=>{after=()=>{};userEdits(C.submit(project,{...copy(project),name:"User"},"Rename").catch(e=>e.message));};
+    after=()=>{after=()=>{};const mine=copy(project);track(mine,2).width+=1;userEdits(C.submit(project,mine,"Widen"));};
     const [first,open]=await Promise.all([move(0),move(1,()=>user)]);
-    assert.deepEqual([await user,first.applied,open.applied,open.stale],["The project changed.",1,0,true]);
+    assert.deepEqual([(await user).held,first.applied,open.applied,open.stale],[true,1,0,true]);
     // The edit was made, but something after it failed: it is reported as made, so nobody makes it again.
     after=()=>({error:"The recovery store is full."});
     assert.deepEqual(await move(0),{applied:1,added:[],removed:0,error:"The recovery store is full.",result:undefined});

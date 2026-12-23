@@ -124,7 +124,13 @@ globalThis.WaffleDiagnostics = (() => {
     try { G.WaffleNavHost?.info?.("Internal error. See Help › Troubleshooting › Crash diagnostics."); }
     catch { /* the editor may be starting */ }
   }
+  // An error marked quiet is an expected refusal: a command that lets one through is answered with its reason.
+  function refusal(error) {
+    if (error?.quiet) G.WaffleNavHost?.info?.(error.message);
+    return !!error?.quiet;
+  }
   function noteError(error, handled = false) {
+    if (refusal(error)) return;
     if (error && (typeof error === "object" || typeof error === "function")) {
       if (observed.has(error)) return;
       observed.add(error);
@@ -143,7 +149,7 @@ globalThis.WaffleDiagnostics = (() => {
              !event.message.startsWith("ResizeObserver loop") && now() - lastHandledError >= 1000) noteError();
   }, true);
   G.addEventListener?.("unhandledrejection", event => {
-    try { if (event.reason?.cancelled === true || event.reason?.name === "AbortError") return; }
+    try { if (event.reason?.cancelled === true || event.reason?.name === "AbortError" || refusal(event.reason)) return; }
     catch { /* a thrown object can have a getter */ }
     increment("unhandledRejections");
     notify();

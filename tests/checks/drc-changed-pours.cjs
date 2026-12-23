@@ -84,6 +84,7 @@ try {
     else if (q < .6) { const n = Math.floor(rnd() * 2), ko = doc.items.find(i => i.id === "ko" + n); ko.points = ko.points.map(c => [c[0] + (rnd() - .5) * 4, c[1]]); }
     else if (q < .7) { const it = pickOf(["via", "track"]); doc.items.splice(doc.items.indexOf(it), 1); removed.push(it); }
     else if (q < .75 && removed.length) doc.items.push(removed.pop());
+    U.touch(p);
     // Most edits refill (live pours); some leave the copper stale until a later step.
     if (rnd() < .7) { P.apply(doc, defs, {project: p}); counts.refills++; }
     U.touch(p); U.sync(p);
