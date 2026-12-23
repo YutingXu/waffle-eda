@@ -45,8 +45,11 @@ globalThis.WaffleDRCCerts = (() => {
     "|" + (f.drill ?? "") + "|" + (f.diameter ?? "") + "|" + (f.width ?? "") + "|" + (f.padKind ?? "") + "|" + f.label + "|" + f.id;
   const boxGap = (a, b) => Math.max(a[0] - b[2], b[0] - a[2], a[1] - b[3], b[1] - a[3]);
   const points = (a, b) => a.length === b.length && a.every((v, k) => v[0] === b[k][0] && v[1] === b[k][1]);
+  // What pieceGap reads: the core and its radius, and where a pad's drill is (its size is in shape(), and a via's
+  // is at its core).
+  const NONE = [];
   const sameCopper = (a, b) => a.pieces || b.pieces ? a.pieces?.length === b.pieces?.length && a.pieces.every((q, k) => sameCopper(q, b.pieces[k])) :
-    a.radius === b.radius && points(a.core, b.core);
+    a.radius === b.radius && points(a.core, b.core) && points(a.boreAxis || NONE, b.boreAxis || NONE);
   const same = (a, b) => shape(a) === shape(b) && sameCopper(a, b);
   // rules.js sideSpan(): the copper span of a layer name.
   function sideSpan(layer) {
@@ -87,10 +90,11 @@ globalThis.WaffleDRCCerts = (() => {
     // place (PQ) of its closest point and distance in QX, QY, QD (taken when it is first measured, kept with the pair).
     const PA = new Column(Int32Array), PB = new Column(Int32Array), PL = new Column(Float64Array), PV = new Column(Int32Array), PF = new Column(Uint8Array);
     const PQ = new Column(Int32Array), QX = new Column(Float64Array), QY = new Column(Float64Array), QD = new Column(Float64Array);
-    // Each feature's pairs, a list threaded through the pairs: its first pair (HEAD), and each pair's next
-    // pair of its first feature (NA) and of its second (NB). A pair let go is taken out of both and its row is
-    // used again (free: the first such row, threaded through NA), as a feature's place is (spare).
-    const HEAD = new Column(Int32Array), NA = new Column(Int32Array), NB = new Column(Int32Array);
+    // Each feature's pairs, a list threaded through the pairs both ways: its first pair (HEAD), and each pair's
+    // next and previous pair of its first feature (NA, LA) and of its second (NB, LB). A pair let go is taken out of
+    // both without a walk (a plane has a pair for every via through it) and its row is used again (free: the first
+    // such row, threaded through NA), as a feature's place is (spare).
+    const HEAD = new Column(Int32Array), NA = new Column(Int32Array), NB = new Column(Int32Array), LA = new Column(Int32Array), LB = new Column(Int32Array);
     // The required gap and the rule's place in CR, one entry for each pair of them the board has: a rule set asks for
     // few gaps. The first is of a pair no rule matches.
     let GAP = [-Infinity], RULE = [-1], places = new Map();
@@ -103,23 +107,27 @@ globalThis.WaffleDRCCerts = (() => {
     }
     const nextOf = (p, f) => PA.at(p) === f ? NA.at(p) : NB.at(p);
     const setNext = (p, f, n) => {if (PA.at(p) === f) NA.set(p, n); else NB.set(p, n);};
+    const setPrev = (p, f, n) => {if (PA.at(p) === f) LA.set(p, n); else LB.set(p, n);};
     // fn(p) for each pair of feature f, in the list's order; true from fn stops.
     function pairsOf(f, fn) {
       for (let p = HEAD.at(f); p >= 0; p = nextOf(p, f)) if (fn(p)) return true;
       return false;
     }
     function unlink(p, f) {
-      const next = nextOf(p, f);
-      let q = HEAD.at(f);
-      if (q === p) {HEAD.set(f, next); return;}
-      for (let n; (n = nextOf(q, f)) !== p;) q = n;
-      setNext(q, f, next);
+      const next = nextOf(p, f), prev = PA.at(p) === f ? LA.at(p) : LB.at(p);
+      if (prev < 0) HEAD.set(f, next); else setNext(prev, f, next);
+      if (next >= 0) setPrev(next, f, prev);
+    }
+    function link(p, f) {
+      const next = HEAD.at(f);
+      setNext(p, f, next); setPrev(p, f, -1); HEAD.set(f, p);
+      if (next >= 0) setPrev(next, f, p);
     }
     function newPair(i, j) {
       let p = free;
-      if (p < 0) {p = PA.push(i); PB.push(j); PL.push(0); PV.push(0); PF.push(0); PQ.push(-1); NA.push(-1); NB.push(-1);}
+      if (p < 0) {p = PA.push(i); PB.push(j); PL.push(0); PV.push(0); PF.push(0); PQ.push(-1); NA.push(-1); NB.push(-1); LA.push(-1); LB.push(-1);}
       else {free = NA.at(p); PA.set(p, i); PB.set(p, j); PF.set(p, 0);}
-      NA.set(p, HEAD.at(i)); NB.set(p, HEAD.at(j)); HEAD.set(i, p); HEAD.set(j, p);
+      link(p, i); link(p, j);
       return p;
     }
     function holdAt(p, m, swapped) {
@@ -472,7 +480,7 @@ globalThis.WaffleDRCCerts = (() => {
     function memory() {
       let live = 0, adj = 0; for (let p = 0; p < PA.n; p++) if (!(PF.at(p) & DEAD)) live++;
       for (let f = 0; f < feats.length; f++) pairsOf(f, () => {adj++;});
-      return {pairs: PA.n, live, gaps: GAP.length, features: feats.length, packedBytes: live * 15 + adj * 4 + feats.length * 4, bytes: PA.bytes + PB.bytes + PL.bytes + PV.bytes + PF.bytes + PQ.bytes + QX.bytes + QY.bytes + QD.bytes + HEAD.bytes + NA.bytes + NB.bytes};
+      return {pairs: PA.n, live, gaps: GAP.length, features: feats.length, packedBytes: live * 15 + adj * 4 + feats.length * 4, bytes: PA.bytes + PB.bytes + PL.bytes + PV.bytes + PF.bytes + PQ.bytes + QX.bytes + QY.bytes + QD.bytes + HEAD.bytes + NA.bytes + NB.bytes + LA.bytes + LB.bytes};
     }
     return {update, bind, setRules, violations, violationsFor, relabel, memory, stats, build, reach, slack, version: VERSION, size: () => feats.length, pairs: () => PA.n};
   }
