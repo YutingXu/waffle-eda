@@ -207,7 +207,7 @@ globalThis.WaffleLibrarySourcesUI = (() => {
       if (rows.length) folders.append(K.list(rows, {role: "list", label: "Folders"}));
       if (focus) (folders.querySelector(".ui-row-actions button") || variable).focus();
     };
-    const d = quiet(WaffleShell.dialog({title: "KiCad 3D model folders", labelWidth: 120,
+    const d = quiet(WaffleShell.dialog({scope: "app", title: "KiCad 3D model folders", labelWidth: 120,
       body: [WaffleNavCommon.el("p", "Choose the folder that contains the KiCad .3dshapes folders. Leave the variable blank to use it for all versions."),
         K.propRow("Path variable", variable, {help: "For example, KICAD10_3DMODEL_DIR"}), folders],
       actions: [{label: "Close", role: "dismiss"}, {label: "Choose folder…", role: "primary", run: async () => {
@@ -357,7 +357,7 @@ globalThis.WaffleLibrarySourcesUI = (() => {
   }
   function getKiCad(ctx, o = {}) {
     const K = WaffleUIKit, el = ui().el;
-    const d = quiet(WaffleShell.dialog({title: "Get KiCad libraries",
+    const d = quiet(WaffleShell.dialog({scope: "app", title: "Get KiCad libraries",
       body: [el("p", "Waffle can download the official KiCad symbol and footprint libraries (kicad-symbols and kicad-footprints, about 60 MB) from gitlab.com and show them as a folder library in the Library panel."),
         kiCadCredit(), el("p", "You can use the libraries in your designs without licensing the design files under CC-BY-SA. The licence and attribution apply when you share the library parts themselves."),
         el("p", "Waffle stores the downloads and their licence notices outside your projects. The download sends no account or project information.")],

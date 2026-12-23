@@ -418,17 +418,12 @@ globalThis.WaffleToolSurface = (() => {
     syncTitle();
     // The window title names the project and the document; neither changes on an ordinary edit.
     offs.push(H?.on?.("document", syncTitle));
-    // Switching drafts is an edit and can preserve every board ID. A tool bound
-    // to the previous draft must release its preview and command before reuse.
-    offs.push(H?.on?.("change", () => {
-      if (!spec.isCurrent()) handle.close();
-    }));
-    // Another project replaced this one: every open tool was built for the old design, so it
-    // closes. Undo, redo and branch switches keep the project (sameProject) and only retitle.
-    offs.push(H?.on?.("replace", detail => {
-      if (detail?.sameProject && spec.isCurrent()) syncTitle();
-      else handle.close();
-    }));
+    // A tool closes with the project and draft it was built for. Undo, redo and branch switches keep them and
+    // only retitle.
+    if (H?.on) {
+      const S = G.WaffleProjectSession, inFront = S.command(H, {live: true}).isCurrent;
+      offs.push(H.on("replace", syncTitle), S.whenLeft(H, () => handle.close(), () => inFront() && spec.isCurrent()));
+    }
 
     D.registerTool({
       id: spec.id,

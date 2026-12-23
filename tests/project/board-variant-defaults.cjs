@@ -2,27 +2,25 @@
 // The board and variant an output uses when none is named, and a board-bound output's BOM. The kernel owns the
 // omitted board (Waffle.boardSelection: the first board, or the panel's first source); the BOM collector, output
 // jobs, the release BOM check, DFM, the netlist, panelizing, KiCad export and MCP all ask it, and a tool asks
-// Waffle.currentBoard (the board the user is on, else the kernel's). A job that names its board lists that board's
-// parts in its BOM, PDF attachment and release, and its PDF and KiCad outputs cover that board's sheets, as its pick
-// and place does; with no board named, Run and Release give the project's. generate_bom follows the same rule. A BOM
+// Waffle.currentBoard (the board the user is on, else the kernel's). An output that names its board is about that
+// board alone (Waffle.coverage), whatever its kind; with no board named, Run and Release give the project's. A BOM
 // view pinned to a removed variant refuses, as an output pin does.
 require("../support/utc.cjs");
-const assert = require("node:assert/strict");
+const assert = require("node:assert/strict"), zlib = require("node:zlib");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["model", "project-session", "hierarchy", "altium-rules", "rules", "connectivity", "drc", "messages", "erc", "parts", "spatial", "pcb-appearance",
   "pcb-pours", "stackup", "board-shape", "rigid-flex", "zip", "variants", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "bom",
   "step-export", "kicad-export", "sch-objects", "kicad-schematic", "ipc2581", "panel", "waivers", "drc-waivers", "output-jobs", "netlist", "dfm", "ipc356",
   "shared/encoding-crypto/vendor/zipjs-deflate", "odb-eda", "odb", "release-worker-modules", "release", "netlist-text", "sch-appearance", "canvas",
-  "path-record", "pdf", "print"]) require(appFile(m + ".js"));
+  "path-record", "pdf", "shared/pdf-fonts/vendor/dejavu-sans", "pdf-fonts", "print", "drawing-views", "drawing", "bom-optimiser", "atrium-api",
+  "translator-table", "translator-registry", "translator-worker-modules", "translator-provenance", "translator-exports", "translator-manufacturing", "translators"]) require(appFile(m + ".js"));
 require("../../mcp/headless.js");
 const A = Waffle, B = WaffleBOM, F = WaffleFabOutputs, J = WaffleOutputJobs, V = WaffleVariants;
 const date = new Date(Date.UTC(2026, 10, 18, 12));
 const text = d => typeof d === "string" ? d : new TextDecoder().decode(d);
 const call = (op, args, body) => JSON.parse(WaffleHeadless(JSON.stringify({op, args}), body).split("\n", 1)[0]);
 const headless = p => call("load", {}, JSON.stringify(p));
-const refsOf = rows => rows.flatMap(r => r.refs).sort();
-const releasedRefs = (p, set) => WaffleRelease.releaseSync(p, set, {date, force: true}).record.packages[0].bom.flatMap(r => r[0].split(","));
 const bomOf = r => {
   const row = r.report.outputs.find(o => o.kind === "bom"), file = r.files.find(f => /BOM\.csv$/.test(f.name));
   return {row, csv: file && text(file.data)};
@@ -57,85 +55,158 @@ const bomOf = r => {
   assert.equal(A.currentBoard(p, populated.id), populated);
   // The tools it replaced tolerated no open project and a project with no board.
   assert.deepEqual([A.currentBoard(null, sheet), A.currentBoard(undefined), A.currentBoard({documents: [sheet]}, sheet)], [null, null, null]);
-  assert.deepEqual([B.collect(p, {board: A.currentBoard(p, sheet).id}).mismatches.length, B.collect(p).mismatches.length], [7, 7]);
+  assert.deepEqual([B.collect(p, {pair: A.currentBoard(p, sheet).id}).mismatches.length, B.collect(p).mismatches.length], [7, 7]);
 }
 
-// Two boards with stored scopes. A job that names a board lists that board's parts in its BOM, BOM cost, PDF attachment,
-// release BOM check and release, and its PDF and KiCad outputs cover that board's sheets, as its pick and place does.
-// A job that names none keeps the project's, in Run and in Release.
-{
-  const p = WaffleParts.example();
-  const sheet1 = p.documents.find(d => d.kind === "schematic"), board1 = p.documents.find(d => d.kind === "pcb");
-  const r1s = sheet1.items.find(i => i.kind === "part" && i.ref === "R1"), r1b = board1.items.find(i => i.kind === "part" && i.ref === "R1");
-  const sheet2 = {...A.sheet("schematic", "Card sheet"), id: "sheet2"};
-  sheet2.items.push({...A.clone(r1s), id: "s2-R50", ref: "R50", link: "link-R50"});
-  const card = {...A.sheet("pcb", "Card"), id: "card", sync: {scope: ["sheet2"]}};
-  card.items.push({...A.clone(r1b), id: "c-R50", ref: "R50", link: "link-R50"});
-  board1.sync = {scope: [sheet1.id]};
-  p.documents.push(sheet2, card);
-  const outputs = [{kind: "bom"}, {kind: "pnp", options: {style: "jlc"}}, {kind: "bomcost", options: {format: "csv"}}];
-  const run = board => J.run(p, {name: "Job", ...(board ? {board} : {}), outputs}, {date});
-  const bound = run("card"), {row, csv} = bomOf(bound);
-  assert.equal(row.summary, "1 lines, 1 parts");
-  assert.match(csv, /^Source,Schematic · 1 sheet$/m);
-  assert.match(csv, /^1,10 kΩ,,R50,/m);
-  assert.equal(bound.report.outputs.find(o => o.kind === "pnp").summary, "1 placements");
-  assert.match(bound.report.outputs.find(o => o.kind === "bomcost").summary, /\/1 lines priced$/);
-  const set = {name: "Job", board: "card", outputs: [{id: "b", kind: "bom", enabled: true, options: {}}]};
-  assert.deepEqual([...J.releaseBOMs(p, set, undefined)].map(b => refsOf(b.rows)), [["R50"]], "the release BOM check takes the same path");
-  const unbound = bomOf(run(null));
-  assert.equal(unbound.row.summary, "7 lines, 8 parts", "with no board named the BOM is the project's, as on main");
-  assert.match(unbound.csv, /^Source,Schematic · 2 sheets$/m);
-  assert.match(unbound.csv, /"R1, R50"/);
-  const whole = {...set, board: undefined};
-  assert.deepEqual([...J.releaseBOMs(p, whole, undefined)].map(b => refsOf(b.rows).includes("R50")), [true]);
-  // A release of a job that names no board lists the project, as Run does, and still records the board it resolved.
-  const release = WaffleRelease.releaseSync(p, {...whole}, {date, force: true});
-  assert.equal(release.record.board, board1.id);
-  assert.ok(release.record.packages[0].bom.flatMap(r => r[0].split(",")).includes("R50"));
-  assert.deepEqual(releasedRefs(p, set), ["R50"]);
-  // The PDF attaches the BOM of the job's board only when the job names it, and then prints only that board and its sheets.
-  const raw = r => text(r.files.find(f => /\.pdf$/.test(f.name)).data);
-  const pdf = board => raw(J.run(p, {name: "P", ...(board ? {board} : {}), outputs: [{kind: "pdf", options: {compress: false}}]}, {date}));
-  const pdfCard = pdf("card"), pdfWhole = pdf(null);
-  const attached = forBoard => B.csv(B.report(p, {titleBlock: false, board: "card", forBoard})).replace(/^\uFEFF/, "");
-  assert.ok(pdfCard.includes(attached(true)) && !pdfCard.includes(attached(false)));
-  assert.ok(pdfWhole.includes(B.csv(B.report(p, {titleBlock: false, board: board1.id})).replace(/^\uFEFF/, "")));
-  const pages = t => t.match(/\/Type \/Page\b/g).length;
-  assert.ok(pages(pdfCard) < pages(pdfWhole));
-  // KiCad output: the named board and its sheets; with no board named, every sheet.
-  const kicad = board => J.run(p, {name: "K", ...(board ? {board} : {}), outputs: [{kind: "kicad"}]}, {date}).files.map(f => f.name.split("/").pop()).sort();
-  assert.deepEqual(kicad("card"), ["Card sheet.kicad_sch", "Card.kicad_pcb"]);
-  assert.deepEqual(kicad(null).filter(n => n.endsWith(".kicad_sch")).length, 2);
-  // generate_bom lists what the job lists: the named board's parts, or the project's with no board named.
-  headless(p);
-  const generated = args => { const r = call("bom", {title_block: false, columns: ["designator"], preview: 50, ...args}); return [r.total_parts, r.preview.flat()]; };
-  assert.deepEqual(generated({board: "Card"}), [1, ["R50"]]);
-  assert.deepEqual(generated({board: "Card", source: "pcb"}), [1, ["R50"]]);
-  assert.equal(generated({})[0], 8);
-  // The BOM dialog groups the whole project, pairing with the board the user is on.
-  assert.equal(B.report(p, {source: "schematic", board: "card"}).totalParts, 8);
+// What an output is about is settled once, for every kind, by the job's board and variant. Every part, document and net of
+// the main board carries MAIN in its name, and of the card CARD, so each file says itself what it covers.
+const marks = (t, word, of = "\\d+|board|sheet|drawing|net") => [...new Set(t.match(new RegExp(word + "(?:" + of + ")", "g")) || [])];
+// shared: both boards implement one sheet. Else each has its own below ROOT, which gives each board one bad sheet entry
+// and joins a pair of outputs, BOTH1 and BOTH2, of the two sheets. ROOT belongs to no board and holds a part, LOST1, of its own.
+function twoBoards(shared) {
+  const p = WaffleParts.example(), sheet = p.documents.find(d => d.kind === "schematic"), main = p.documents.find(d => d.kind === "pcb");
+  const card = A.clone(main), cardSheet = A.clone(sheet);
+  for (const [word, docs] of [["MAIN", [sheet, main]], ["CARD", [cardSheet, card]]]) {
+    const refs = [...new Set(docs.flatMap(d => d.items).filter(i => i.kind === "part").map(i => i.ref))];
+    for (const d of docs) for (const i of d.items) {
+      if (word === "CARD") { i.id = d.kind + "-" + i.id; if (i.link) i.link = "card-" + i.link; }
+      if (i.kind === "part") i.ref = word + (refs.indexOf(i.ref) + 1);
+    }
+  }
+  Object.assign(main, {name: "MAINboard"}); Object.assign(card, {id: "card", name: "CARDboard"});
+  Object.assign(sheet, {name: "MAINsheet"}); Object.assign(cardSheet, {id: "card-sheet", name: "CARDsheet"});
+  sheet.items.push({id: "main-net", kind: "netlabel", text: "MAINnet", x: 500, y: 500});
+  if (shared) {
+    sheet.items.push(...cardSheet.items.filter(i => i.kind === "part").map(i => ({...i, y: i.y + 300})));
+    p.documents.push(card);
+  } else {
+    cardSheet.items.push({id: "card-net", kind: "netlabel", text: "CARDnet", x: 500, y: 500});
+    main.sync = {scope: [sheet.id]}; card.sync = {scope: [cardSheet.id]};
+    p.documents.push(cardSheet, card);
+    const root = {...A.sheet("schematic", "ROOT"), id: "root"}, S = WaffleSchObjects;
+    p.library.push({id: "out", name: "Driver", prefix: "BOTH", symbol: {width: 10, height: 10, shapes: [], pins: [{number: "1", name: "OUT", x: 0, y: 0, electrical: "output"}]}});
+    for (const [n, doc] of [sheet, cardSheet].entries()) {
+      const word = doc.name.slice(0, 4), y = n * 50.8;
+      doc.items.push({id: "both" + n, kind: "part", def: "out", ref: "BOTH" + (n + 1), value: "", x: 508, y: 0, angle: 0}, {...S.make("port", [508, 0], {text: "BOTHnet"}), id: "port" + n});
+      root.items.push({...S.make("sheetsymbol", [50.8, y], {w: 25.4, h: 20.32, name: word + "block", sheet: doc.id, entries: [
+        {id: "both", name: "BOTHnet", side: "left", offset: 5.08, io: "output"}, {id: "bad", name: word + "entry", side: "left", offset: 10.16, io: "input"}]}), id: "symbol" + n});
+    }
+    root.items.push({...A.clone(sheet.items.find(i => i.kind === "part")), id: "lost", ref: "LOST1", x: 254, y: 254});
+    root.items.push({id: "join", kind: "wire", points: [[50.8, 5.08], [25.4, 5.08], [25.4, 55.88], [50.8, 55.88]]});
+    p.documents.push(root);
+  }
+  // A drawing is of a board, its views are, or neither.
+  for (const [board, name] of [[main, "MAINdrawing"], [card, "CARDdrawing"], [main, "ANYdrawing"]]) p.documents.push(WaffleDrawing.create(p, {board: board.id, name}));
+  const [byView, any] = p.documents.slice(-2).map(d => d.drawing);
+  delete byView.board; for (const v of byView.views) v.board = card.id;
+  delete any.board; any.views = [{id: "notes", type: "notes", x: 20, y: 20}, {id: "bom", type: "bom", x: 20, y: 90}];
+  A.validate(p);
+  return {p, main, card};
 }
-
-// Two boards with no stored scope share the sheets: a job for one board lists the parts that board holds, as its pick
-// and place does, and leaves out the parts the other board holds. With no board named the BOM is the project's.
-{
-  const p = WaffleParts.example();
-  const sheet1 = p.documents.find(d => d.kind === "schematic"), board1 = p.documents.find(d => d.kind === "pcb");
-  const r1s = sheet1.items.find(i => i.kind === "part" && i.ref === "R1"), r1b = board1.items.find(i => i.kind === "part" && i.ref === "R1");
-  sheet1.items.push({...A.clone(r1s), id: "s1-R50", ref: "R50", link: "link-R50"});
-  const card = {...A.sheet("pcb", "Card"), id: "card"};
-  card.items.push({...A.clone(r1b), id: "c-R50", ref: "R50", link: "link-R50"});
-  p.documents.push(card);
-  const outputs = [{id: "b", kind: "bom", enabled: true}, {id: "p", kind: "pnp", enabled: true, options: {style: "jlc"}}];
-  const run = board => J.run(p, {name: "Job", ...(board ? {board} : {}), outputs}, {date}).report.outputs.map(o => o.summary);
-  assert.deepEqual(run("card"), ["1 lines, 1 parts", "1 placements"]);
-  assert.deepEqual(run(board1.id), ["7 lines, 7 parts", "7 placements"]);
-  assert.equal(run(null)[0], "7 lines, 8 parts");
-  headless(p);
-  assert.deepEqual([call("bom", {board: "Card"}), call("bom", {board: board1.name}), call("bom", {})].map(r => r.total_parts), [1, 7, 8]);
-  assert.deepEqual(releasedRefs(p, {name: "Job", board: "card", outputs}), ["R50"]);
-  assert.ok(releasedRefs(p, {name: "Job", outputs}).includes("R50"));
+const inflated = data => {
+  if (typeof data === "string") return data;
+  const bytes = Buffer.from(data), raw = bytes.toString("latin1");
+  if (raw.startsWith("\x1f\x8b")) return zlib.gunzipSync(bytes).toString("latin1");
+  if (!raw.startsWith("%PDF")) return raw;
+  // A PDF's attachments are compressed, its page names are UTF-16 and its text is glyphs of one font.
+  const utf16 = hex => Buffer.from(hex, "hex").swap16().toString("utf16le");
+  const all = raw + [...raw.matchAll(/stream\r?\n/g)].map(m => { try { return zlib.inflateSync(bytes.subarray(m.index + m[0].length)).toString("latin1"); } catch { return ""; } }).join("\n");
+  const glyphs = new Map([...all.matchAll(/^<(\w{4})> <(\w+)>$/gm)].map(m => [m[1].toLowerCase(), utf16(m[2])]));
+  return all + [...raw.matchAll(/<FEFF([0-9A-F]+)>/gi)].map(m => utf16(m[1])).join("\n") + [...all.matchAll(/<(\w+)> Tj/g)].map(m => m[1].match(/.{4}/g).map(g => glyphs.get(g)).join("")).join("\n");
+};
+const outputOf = (kind, variant) => ({kind, id: kind, enabled: true, folder: kind, options: {...(kind === "pdf" && {compress: false}), ...(variant !== undefined && {variant})}});
+const contents = files => files.map(f => f.name + "\n" + inflated(f.data)).join("\n");
+const made = (p, kind, board, variant, translate) => {
+  const r = J.run(p, {name: "Job", board, outputs: [outputOf(kind, variant)]}, {date, translate});
+  assert.ok(r.files.length, kind + " makes a file");
+  return contents(r.files);
+};
+// The kinds that show documents whole: on a shared sheet they show the other board's parts too.
+const WHOLE_SHEETS = ["kicad", "pdf", "erc"];
+const reportRows = (t, ...words) => t.match(/<tr>.*?<\/tr>/g).filter(row => words.some(word => row.includes(word)));
+async function outputsCoverTheirTarget() {
+  const translators = new Map(J.ORDER.flatMap(kind => J.translatorNeeds({outputs: [outputOf(kind)]}, {odbEnabled: true}).map(id => [kind, id])));
+  for (const id of [...translators.values(), "netlist-kicad"]) for (const root of WaffleTranslatorRegistry.get(id).modules.export)
+    for (const name of WaffleTranslatorWorkerModules[root]) require(appFile(name));
+  for (const shared of [false, true]) {
+    const {p, main, card} = twoBoards(shared), boards = [["MAIN", main, "CARD"], ["CARD", card, "MAIN"]];
+    const whole = new Map(J.ORDER.map(kind => [kind, made(p, kind)]));
+    const both = J.ORDER.filter(kind => marks(whole.get(kind), "MAIN").length && marks(whole.get(kind), "CARD").length);
+    assert.deepEqual(both.sort(), ["bom", "bomcost", "drawing", "erc", "kicad", "pdf"], "with no board named these cover the project, the others its first board");
+    for (const [own, board, other] of boards) {
+      for (const kind of J.ORDER) {
+        const of = shared && WHOLE_SHEETS.includes(kind) ? "board|drawing" : undefined;
+        for (const translate of translators.has(kind) ? [undefined, WaffleTranslators.exportSession()] : [undefined]) {
+          const t = made(p, kind, board.id, undefined, translate), what = (translate ? "translated " : "") + kind + " of the " + own + " board";
+          assert.ok(marks(t, own).length, what + " shows it");
+          if (both.includes(kind)) assert.deepEqual(marks(whole.get(kind), own).filter(m => !t.includes(m)), [], what + " loses nothing of it");
+          assert.deepEqual(marks(t, other, of), [], what + " shows nothing of the other");
+          if (kind === "pdf" || kind === "drawing") assert.ok(t.includes("ANYdrawing"), what + " keeps a drawing that shows no board");
+          // A finding on a sheet of no board belongs to the boards whose sheets it is about.
+          if (kind === "erc" && !shared) {
+            const found = reportRows(t, own + "entry", "BOTHnet");
+            assert.equal(found.length, 3, "the joined pins, the joined entries and the bad entry");
+            assert.deepEqual([found, reportRows(t, other + "entry")], [reportRows(whole.get(kind), own + "entry", "BOTHnet"), []], what + " has each finding about it");
+          }
+        }
+      }
+      headless(p);
+      for (const [op, args] of [["bom", {board: board.name, preview: 50}], ["bom", {board: board.name, source: "pcb", preview: 50}], ["bom_optimise", {board: board.name}], ["read_netlist", {document_id: board.id}]]) {
+        const t = WaffleHeadless(JSON.stringify({op, args}));
+        assert.ok(marks(t, own, "\\d").length, op);
+        assert.deepEqual(marks(t, other, "\\d+"), [], op + " of the " + own + " board lists its parts alone");
+      }
+      const netlist = WaffleTranslators.export("netlist-kicad", p, {documentId: board.id, source: "schematic", date: date.toISOString()});
+      assert.deepEqual([marks(contents(netlist.files.map(f => ({name: f.name, data: f.text}))), other, "\\d+"), netlist.report.kinds.find(k => k.kind === "Component").dropped], [[], 0], "the netlist of the " + own + " board leaves out none of its parts");
+      // For a script, board names the board the project's BOM is compared with.
+      const scripted = WaffleAPI.headless(A.clone(p), {extension: {id: "script", permissions: WaffleAPI.SCRIPT_PERMISSIONS}}).api.bom({board: board.id});
+      assert.deepEqual(scripted.rows, B.report(p, {pair: board.id}).rows);
+      assert.ok(marks(JSON.stringify(scripted.rows), other, "\\d+").length, "a script's BOM is the project's");
+    }
+    // Whatever a check finds in the project, it finds for a board too: a finding on a sheet of no board alone for each.
+    p.library.find(d => d.id === main.items.find(i => i.kind === "part").def).generic = {role: "placeholder", family: "part"};
+    const checked = board => ["erc", "placeholders"].flatMap(id => WaffleRelease.preflight(p, {name: "Job", board, outputs: [outputOf("bom")]}, {date}).checks.find(c => c.id === id).items.map(i => id + ": " + i.text));
+    for (const [what, found] of [["ERC report", board => reportRows(made(p, "erc", board), "")], ["release checks", checked]]) {
+      const each = boards.map(([, board]) => new Set(found(board.id)));
+      assert.deepEqual(found().filter(row => !each.some(rows => rows.has(row))), [], what + " of the boards lose nothing");
+      if (!shared) assert.deepEqual(each.map(rows => [...rows].some(row => row.includes("LOST1"))), [true, true], what);
+    }
+    // A drawing lists the parts of its own board, else of the board the job names, else the project's.
+    for (const [name, board, listed] of [["MAINdrawing", undefined, ["MAIN"]], ["CARDdrawing", undefined, ["CARD"]], ["ANYdrawing", undefined, ["MAIN", "CARD"]], ["ANYdrawing", card.id, ["CARD"]]]) {
+      const t = contents(J.run(p, {name: "Job", board, outputs: [{kind: "drawing", options: {drawings: name}}]}, {date}).files);
+      assert.deepEqual(["MAIN", "CARD"].filter(word => marks(t, word, "\\d+").length), listed, "the parts in " + name);
+    }
+    // A release makes the files Run makes, whatever an earlier release of another target left in the cache, and its checks read what it covers.
+    const cache = WaffleRelease.createCache();
+    for (const board of [undefined, main, card]) {
+      const set = {name: "Job", board: board?.id, outputs: J.ORDER.filter(kind => kind !== "readme").map(kind => outputOf(kind))};
+      const r = await WaffleRelease.release(p, set, {date, force: true, odbEnabled: true, worker: false, cache});
+      for (const {kind} of set.outputs) {
+        const digests = files => files.map(f => [f.name.split("/").pop(), J.sha256(f.data)]);
+        const row = r.packages[0].report.outputs.find(o => o.kind === kind);
+        assert.deepEqual(row.files.map(f => [f.name.split("/").pop(), f.sha256]), digests(J.run(p, {...set, outputs: [outputOf(kind)]}, {date}).files), "released " + kind + " of " + (board?.name || "the project"));
+      }
+      assert.equal(r.record.board, (board || main).id, "a release records the board it resolved");
+      const checks = JSON.stringify(WaffleRelease.preflight(p, set, {date}).checks.filter(c => !shared || !WHOLE_SHEETS.includes(c.id)));
+      for (const [own, one] of boards) assert.equal(marks(checks, own, shared ? "\\d+" : undefined).length > 0, !board || board === one, "release checks of " + (board?.name || "the project") + " and " + own);
+    }
+  }
+  // Following the active variant and naming it are one thing, for every kind.
+  const {p, main} = twoBoards(false), lite = V.create(p, {name: "Lite"});
+  V.setParts(p, lite.id, V.rows(p).find(r => r.ref === "MAIN2").keys, {fitted: false, alternate: {value: "LITEVAL"}});
+  V.setActive(p, lite.id);
+  const active = new Map(J.ORDER.map(kind => [kind, made(p, kind, main.id)]));
+  for (const kind of J.ORDER) assert.equal(active.get(kind), made(p, kind, main.id, lite.id), kind + " follows the active variant");
+  assert.deepEqual(J.ORDER.filter(kind => active.get(kind) === made(p, kind, main.id, "")).sort(), ["drc", "erc", "gerber", "ipc356", "notes", "readme"], "the variant changes every other kind");
+  // An active variant that is gone leaves the base design, and every output that follows it says so.
+  p.variants = [];
+  const lost = "The active assembly variant no longer exists. The base design was used.", set = variant => ({name: "Job", board: main.id, outputs: J.ORDER.filter(kind => kind !== "readme").map(kind => outputOf(kind, variant))});
+  const says = (r, wanted, what) => { for (const row of r.outputs) assert.equal(row.warnings.includes(lost), wanted, what + " " + row.kind); };
+  says(J.run(p, set(), {date}).report, true, "Run");
+  says(J.run(p, set(""), {date}).report, false, "Run of the base design");
+  const released = WaffleRelease.releaseSync(p, set(), {date, force: true, odbEnabled: true}).packages[0];
+  says(released.report, true, "Release");
+  assert.equal(released.manifest.gates.find(g => g.id === "variants").status, "warn");
 }
 
 // A BOM view pinned to a removed variant refuses with the message an output pinned to it gives, in the page and headless.
@@ -203,4 +274,4 @@ const bomOf = r => {
   panel.panel.cells = {};
   assert.equal(A.boardSelection(p, {board: board.id, panel: panel.id}, incomplete).board, board);
 }
-console.log("board and variant defaults ok");
+outputsCoverTheirTarget().then(() => console.log("board and variant defaults ok"));

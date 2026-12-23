@@ -217,7 +217,7 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
     split.append(rail, stage);
 
     const dialog = globalThis.WaffleShell.dialog({
-      title: "Title block editor", size: "large", body: [split], status: resolvedLine, labelWidth: 120, doc: targetDoc, scope: "project",
+      title: "Title block editor", size: "large", body: [split], status: resolvedLine, labelWidth: 120, doc: targetDoc,
       initialFocus: fieldInputs.title,
       actions: [
         {label: "Restore defaults", role: "utility", run: () => {
@@ -414,7 +414,7 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
       host.redraw?.();
     }};
     dialog = globalThis.WaffleShell.dialog({
-      title: "Drawing templates", frame: "banded", headActions: [importJsonBtn, exportJsonBtn], body, labelWidth: 120, doc: targetDoc, scope: "project",
+      title: "Drawing templates", frame: "banded", headActions: [importJsonBtn, exportJsonBtn], body, labelWidth: 120, doc: targetDoc,
       initialFocus: () => renderedRows.find(r => r.dataset.templateId === selectedId) || renderedRows[0],
       actions: [{label: "Cancel", role: "dismiss"}, newDrawing, ...(doc ? [applyToCurrent] : [])]
     });

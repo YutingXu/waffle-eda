@@ -168,7 +168,7 @@ globalThis.WaffleThemePicker = (() => {
     }
     foot.append(footLeft, hints);
     d.append(top, body, foot);
-    WaffleShell.adoptDialog(d, {body: [top, body], actions: foot, order: "provided"});
+    WaffleShell.adoptDialog(d, {scope: "app", body: [top, body], actions: foot, order: "provided"});
     input.addEventListener("input", () => { clear.hidden = !input.value; renderPicker(qp.items[qp.active]?.id, true); });
     d.addEventListener("keydown", e => {
       if (e.key === "Escape" && input.value) { e.preventDefault(); e.stopPropagation(); input.value = ""; clear.hidden = true; renderPicker(qp.items[qp.active]?.id, true); return; }

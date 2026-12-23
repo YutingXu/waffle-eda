@@ -1,6 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const clientSource = require("node:fs").readFileSync(require.resolve("../../app/shell/project-io-staging/project-window-client.js"), "utf8");
 require("../../app/shell/project-io-staging/window-workspace.js");
 require("../../app/kernel/runtime/project-session.js");
 
@@ -51,10 +52,256 @@ assert.throws(() => W.restore({...initial, windows:[initial.windows[0], {...init
 assert.throws(() => W.plan(detached, "move-tab-to-new-window", {tab:board, newWindow:next}), {code:"tab_missing"});
 assert.throws(() => W.plan(initial, "window-view", {tab:board, bounds:{...viewport, width:-1}}), {code:"invalid_layout"});
 
+// Edits from a workspace window, against a plain model. Both windows are the real client, each with its own globals, over
+// a bridge that delivers every message late and in any order. The user, three extensions and Undo, Redo and Save in the
+// workspace window, and the user of the main window, act at random. An edit of one or more objects is in the main project
+// exactly as it was made, or it was refused as a whole. It is refused only when it no longer fits the design (what it
+// replaces, its neighbour, a lock, a designator or the draft changed), when the main window did something of its own
+// meanwhile, or while someone else holds the document; never because another edit, Undo or Redo of its window was on its
+// way. A result planned on the whole board is made on that board only, and its script is told to plan again when another
+// edit came first, and only then.
+async function randomEdits(seed, seen) {
+  const A = Waffle, P = WaffleProposal, copy = value => JSON.parse(JSON.stringify(value)), same = P.equal;
+  let state = seed;
+  const random = () => { state = state+0x6D2B79F5|0; let t = Math.imul(state^state>>>15, 1|state); t = t+Math.imul(t^t>>>7, 61|t)^t; return ((t^t>>>14)>>>0)/2**32; };
+  const pick = list => list[Math.floor(random()*list.length)], count = what => { seen[what] = (seen[what] || 0)+1; };
+  // What breaks the rule while the windows talk is kept for the end: an error there would be an answer to one of them.
+  const faults = [], rule = (holds, fault) => { if (!holds) faults.push(fault); };
+  const messages = [], later = action => new Promise((resolve, reject) => {
+    messages.push(async () => { try { resolve(await action?.()); } catch (error) { reject(error); } });
+  });
+  const deliver = async () => { if (messages.length) messages.splice(Math.floor(random()*messages.length), 1)[0](); await new Promise(setImmediate); };
+  const client = (host, workspaceWindow) => {
+    const own = {crypto, WaffleNavHost:host, WaffleHost:{workspaceWindow}, WafflePrefs:{get:() => true}, WaffleLazy:{need:async name => globalThis[name]}};
+    const scope = Object.create(globalThis, Object.fromEntries(Object.entries(own).map(([key, value]) => [key, {value, writable:true}])));
+    new Function("globalThis", clientSource)(scope);
+    return scope.WaffleProjectWindowClient;
+  };
+
+  const base = copy(WaffleParts.example());
+  Object.assign(base, {id:project, revision:{id:uuid(900), letter:"A", status:"draft"}});
+  const boardId = base.documents.find(doc => doc.kind === "pcb").id, boardOf = p => p.documents.find(doc => doc.id === boardId);
+  const tabs = base.documents.map(doc => doc.id), other = tabs.find(id => id !== boardId);
+
+  // The model: the board's objects and the draft. An edit is one to three operations, each on an object of its own.
+  let model = {items:copy(boardOf(base).items), draft:base.revision.id}, edits = 0, closed = false;
+  const made = new Map(), steps = [], past = [], future = [];
+  const at = (items, id) => items.find(item => item.id === id);
+  const applyOne = ({kind, id, field, value, item, after}, items) => {
+    if (kind === "set") at(items, id)[field] = value;
+    else if (kind === "remove") items.splice(items.findIndex(row => row.id === id), 1);
+    else items.splice(after === undefined ? items.length : items.findIndex(row => row.id === after)+1, 0, copy(item));
+  };
+  const apply = (edit, items) => { for (const op of edit.ops) applyOne(op, items); };
+  // What an edit replaced, and the object a new one went after.
+  const note = (edit, before, after) => {
+    const {items} = boardOf(after);
+    edit.draft = before.revision.id;
+    for (const op of edit.ops) {
+      const was = at(boardOf(before).items, op.id);
+      op.before = op.kind === "set" ? was[op.field] : was && copy(was);
+      if (op.kind === "add") op.after = items[items.findIndex(item => item.id === op.item.id)-1].id;
+    }
+  };
+  // Why an edit no longer fits the design.
+  function misfit(edit) {
+    if (edit.draft !== model.draft) return "draft";
+    const items = copy(model.items);
+    for (const op of edit.ops) {
+      const why = misfitOne(op, items);
+      if (why) return why;
+      applyOne(op, items);
+    }
+    return null;
+  }
+  function misfitOne(op, items) {
+    const now = at(items, op.id);
+    if (op.kind === "add") return !at(items, op.after) ? "neighbour" : op.item.ref && items.some(row => row.ref === op.item.ref) ? "designator" : null;
+    if (!now) return "gone";
+    if (!same(op.kind === "set" ? now[op.field] : now, op.before)) return "replaced";
+    return now.locked && op.field !== "locked" ? "locked" : null;
+  }
+  function invent({items}, who) {
+    const free = items.filter(item => item.kind === "track" && !item.locked), last = items.filter(item => item.kind !== "part" && !item.locked).slice(-4);
+    const part = items.find(item => item.kind === "part" && item.ref), named = Math.max(0, ...items.map(item => +/^X(\d+)$/.exec(item.ref)?.[1] || 0)), taken = new Set(), ops = [];
+    const other = list => { const {id} = pick(list.filter(item => !taken.has(item.id))); taken.add(id); return id; };
+    for (let left = pick([1, 1, 1, 2, 3]); left; left--) {
+      const change = random(), n = ++edits;
+      ops.push(change < .5 ? {kind:"set", id:other(free), field:"width", value:.2+n/1e4} :
+        change < .6 ? {kind:"set", id:other(free), field:"locked", value:true} : change < .7 ? {kind:"remove", id:other(last)} :
+        change < .85 ? {kind:"add", item:{id:uuid(1000+n), kind:"via", x:n, y:5, diameter:.6, drill:.3, layer:"Multi", net:"GND"}} :
+        {kind:"add", item:{...copy(part), id:uuid(1000+n), x:n, ref:"X"+(named+left)}});
+    }
+    // The order in which an edit's operations are made.
+    const edit = {who, ops:["set", "remove", "add"].flatMap(kind => ops.filter(op => op.kind === kind)), label:"Edit "+(++edits)};
+    made.set(edit.label, edit);
+    return edit;
+  }
+
+  // ---- the main window
+  const HELD = "Ann is editing Board.", listeners = [], mainInfo = [], writer = WaffleAPI.headless(base, {info:text => mainInfo.push(text)}), held = writer.host;
+  const session = {grant:"grant", localState:{projectWindows:{version:W.version, project, owner:primary, saved:[], current:{version:W.version, project, focused:primary,
+    windows:[{id:primary, tabs:[other], active:other}, {id:secondary, tabs:[boardId], active:boardId}]}}},
+    setView:async view => { Object.assign(session.localState, view); }, requireClosure:async () => {}, flushDrafts:() => later(),
+    workspaceDocuments:async id => [...held.project().documents].sort((a, b) => (b.id === id)-(a.id === id))};
+  const mainHost = {project:held.project, currentId:() => other, folderProject:() => session, authoredRevision:held.revision, isDirty:() => true,
+    on() {}, onEdit:heard => listeners.push(heard), info:text => mainInfo.push(text), lastInfo:() => mainInfo.at(-1), afterWorkspaceGesture:action => action(),
+    edit(change, label) {
+      const op = made.get(label), before = copy(held.project()), kept = copy(model);
+      if (closed && op) return mainHost.info(HELD), false;
+      if (held.edit(change, label) === false) return false;
+      if (op) {
+        rule(!misfit(op), label+" was made and does not fit: "+misfit(op));
+        rule(!op.planned || op.read === held.revision()-1, label+" was made on another design than it was planned on");
+        if (op.ops.length > 1 && op.who !== "main") count("several objects");
+        apply(op, model.items); past.push([before, kept]); future.length = 0;
+      }
+      steps.push({label, revision:held.revision(), own:op ? op.who === "main" : label !== "Undo" && label !== "Redo"});
+      for (const heard of listeners) heard();
+      return true;
+    },
+    saveProject:async () => count("save"),
+    historyGo(direction) {
+      const [from, to, name] = direction < 0 ? [past, future, "Undo"] : [future, past, "Redo"], step = from.pop();
+      if (!step) return;
+      to.push([copy(held.project()), copy(model)]);
+      mainHost.edit(A.locks.declared("restored", () => { for (const key of Object.keys(held.project())) delete held.project()[key]; Object.assign(held.project(), step[0]); }), name);
+      model = step[1];
+      count(name);
+    }};
+  const main = client(mainHost, async ({operation, value}) => operation === "describe" ? {writer:true, project, window:primary, tab:other} :
+    operation === "broadcast" ? void later(() => mirror.receive(copy(value))) : true);
+  await main.discardPending();
+  const here = () => {
+    const op = invent(boardOf(held.project()), "main"), after = copy(held.project());
+    apply(op, boardOf(after).items);
+    note(op, held.project(), after);
+    assert.equal(mainHost.edit(() => apply(op, boardOf(held.project()).items), op.label), true);
+  };
+  const switchDraft = () => {
+    mainHost.edit(() => { held.project().revision = {id:uuid(900+steps.length), letter:"B", status:"draft"}; }, "Another draft");
+    model.draft = held.project().revision.id;
+    past.length = future.length = 0;
+  };
+
+  // ---- the workspace window
+  const revisions = new WeakMap(), asked = [], arrived = [], unanswered = new Set();
+  let view, shown, refreshes = 0;
+  const host = {project:() => view, doc:() => boardOf(view), currentId:() => boardId, documentId:() => boardId, activeProjectId:() => "slot", projectEpoch:() => 1,
+    authoredRevision:() => refreshes, revision:() => refreshes, folderProject:() => null, on() {}, select() {}, selection:() => [], highlight:() => "", info() {},
+    capture:options => WaffleProjectSession.capture(host, options),
+    async replaceProject(next, {sameRevision}) { await later(); view = next; shown = revisions.get(next); if (!sameRevision) refreshes++; return true; },
+    // As the editor makes an edit in such a window: it is checked here, sent, and taken back until it returns.
+    edit(change, label, _, scope) {
+      const before = copy(view), locks = A.locks.held(view);
+      A.locks.begin();
+      change();
+      if (label === "Autoroute") label = [...made.values()].find(plan => plan.planned && at(boardOf(view).items, plan.ops[0].item.id) && !at(boardOf(before).items, plan.ops[0].item.id)).label;
+      const op = made.get(label), after = copy(view);
+      view = before;
+      if (A.locks.refused(A.locks.changes(locks, after)).length) return count("locked here", rule(op.who === "script", label+" is on a locked object")), false;
+      note(op, before, after);
+      op.on = shown;
+      asked.push(label);
+      return {shown:mirror.submit(before, after, label, scope).catch(error => {
+        rule(!error.unknown, label+": "+error.message);
+        if (!op.answer) count(op.planned ? "plan not sent" : "not sent", rule(op.planned ? shown !== op.read : op.draft !== view.revision.id, label+" was not sent: "+error.message));
+        return !!error.changed && {changed:true};
+      })};
+    }};
+  const mirror = client(host, async ({operation, value}) => {
+    if (operation === "describe") return {writer:false, project, window:secondary, tab:boardId};
+    if (operation === "command") arrived.push(value.data.label ?? value.data.token);
+    const answer = await later(() => main.serve({operation, from:secondary, value:copy(value)}));
+    if (value.kind === "edit") judge(made.get(value.data.label), value.data.revision, answer);
+    await later();
+    const packet = copy(answer ?? null);
+    if (operation === "snapshot") revisions.set(packet.project, packet.revision);
+    return packet;
+  });
+  // The main window answers right after it decided. What it refused must not fit, or it did something of its own that
+  // this window had not seen.
+  function judge(op, sentFor, answer) {
+    op.answer = answer;
+    const waited = sentFor !== op.on;
+    if (!answer.refused) return count(waited ? op.who+" waited" : "at once");
+    if (answer.refused === HELD) return count("held"+(op.planned ? " plan" : ""), rule(closed, op.label+" was refused for a lock that is gone"));
+    if (sentFor !== held.revision()) return count("main window first", rule(steps.some(step => step.revision > sentFor && step.own), op.label+" was refused for an edit of its own window"));
+    const why = misfit(op);
+    rule(why, op.label+" fits and was refused: "+answer.refused);
+    count(why);
+  }
+  const extensions = [];
+  function extension() {
+    const n = Math.floor(random()**3*3), current = extensions[n]?.current;
+    if (!current?.()) {
+      const started = WaffleProjectSession.capture(host, {object:false});
+      extensions[n] = {current:started, api:WaffleAPI.create(host, {commandCurrent:started, approve:() => true, extension:{id:"extension", permissions:{"read:project":true, "write:edits":true}}}).api};
+    }
+    return extensions[n].api;
+  }
+  const waitFor = (what, answer) => { unanswered.add(what); answer.finally(() => unanswered.delete(what)).catch(error => rule(what.startsWith("save"), what+" failed: "+error.message)); };
+  function user() {
+    const op = invent(boardOf(view), "user");
+    waitFor(op.label, host.edit(() => apply(op, boardOf(view).items), op.label).shown.then(answer => { op.made = !!answer && !answer.changed; }));
+  }
+  function script() {
+    const label = "Script "+(++edits), begun = asked.length, onItsWay = [...unanswered], from = shown, op = {}, by = extension(), planned = random() < .3;
+    // What makes a script's work out of date: another's edit, and for a plan its own other edits too.
+    const foreign = label => planned || made.get(label)?.by !== by, others = steps.filter.bind(steps, step => step.revision > from && foreign(step.label));
+    const take = edit => { made.delete(edit.label); Object.assign(op, edit, {by, label, planned, read:shown}); made.set(label, op); };
+    waitFor(label, Promise.resolve(planned ? by.route({plan:design => {
+      take({who:"script", ops:[{kind:"add", item:{id:uuid(1000+(++edits)), kind:"via", x:edits, y:9, diameter:.6, drill:.3, layer:"Multi", net:"GND"}}]});
+      return op;
+    }}) : by.transaction(label, async tx => {
+      for (let wait = pick([0, 1, 20]); wait; wait--) await later();
+      take(invent(boardOf(view), "script"));
+      for (const {kind, id, field, value, item} of op.ops)
+        if (kind === "set") tx.update(id, {[field]:value}); else if (kind === "remove") tx.remove(id); else tx.add(item);
+    })).then(result => {
+      op.made = result.applied > 0;
+      if (op.made && planned) count("plan made");
+      else if (op.made) rule(!others().some(step => step.revision <= op.read), label+" was made, but the design changed while its callback waited");
+      // Not sent at all: something else changed the design the script had read.
+      if (result.stale) count(planned ? "plan stale" : "stale", rule(op.answer?.refused !== HELD && (others().length || [...onItsWay, ...asked.slice(begun)].some(foreign)), label+" is stale on the design it read"));
+      else rule(!planned || op.made || op.answer?.refused === HELD && result.blocked, label+" was refused and its script not told: "+JSON.stringify(result));
+    }, error => count("overtaken", rule(shown > op.read && !op.answer, label+" failed: "+error.message))));
+  }
+  // (A Save fails with an edit that was made before it.)
+  const ask = kind => { const token = kind+" "+(++edits); asked.push(token); waitFor(token, mirror.forward(kind, {token})); };
+
+  await Promise.all([mirror.receive({type:"arrival", tab:boardId}), (async () => { while (!view) await deliver(); })()]);
+  for (let n = 0; n < 120; n++) {
+    const act = random();
+    if (act < .78) await deliver();
+    else if (act < .85) user(); else if (act < .95) script();
+    else if (act < .963) ask("undo"); else if (act < .973) ask("redo"); else if (act < .983) ask("save");
+    else if (act < .989) closed = !closed; else if (act < .996) { if (!closed) here(); } else switchDraft();
+  }
+  do await deliver(); while (messages.length);
+
+  assert.deepEqual(faults, []);
+  assert.deepEqual([...unanswered], [], "every edit, Undo and Save is answered");
+  assert.deepEqual(arrived, asked.filter(label => arrived.includes(label)), "they reach the main window in the order they were made");
+  for (const [label, op] of made) if (op.who !== "main")
+    assert.equal(steps.filter(step => step.label === label).length, op.made ? 1 : 0, label+": the answer is what happened");
+  assert.deepEqual(boardOf(held.project()).items, model.items, "every edit did what was asked and nothing else");
+  assert.deepEqual(copy(boardOf(view)), copy(boardOf(held.project())), "the window shows the main project");
+}
+
 require("../support/async-suite.cjs")(async () => {
+  for (const file of ["kernel/model/model", "packages/library/parts", "kernel/transactions/proposal", "kernel/runtime/atrium-api"]) require("../../app/"+file+".js");
+  // A planner of the whole board, as the autorouter is.
+  globalThis.WaffleAutorouter = {routeBoard:(board, defs, {plan}) => plan(board), apply:(board, {ops}) => { board.items.push(ops[0].item); }};
+  const seen = {};
+  for (let seed = 1; seed <= 250; seed++)
+    try { await randomEdits(seed, seen); } catch (error) { error.message = "seed "+seed+": "+error.message; throw error; }
+  // A run that never met one of these proves nothing about it.
+  for (const met of ["at once", "user waited", "script waited", "several objects", "Undo", "Redo", "save", "not sent", "stale", "plan made", "plan not sent", "plan stale", "main window first", "held", "held plan", "replaced", "gone", "neighbour", "locked", "designator"])
+    assert.ok(seen[met], "never met: "+met);
   let revision = 50, epoch = "first writer", shown, barrier, rejectEdit;
   const commands = [], listeners = {};
-  globalThis.WaffleNavHost = {on(type, f){listeners[type]=f;}, currentId:()=>schematic, info:message=>{throw Error(message);},
+  globalThis.WaffleNavHost = {on(type, f){listeners[type]=f;}, project:()=>initial, projectEpoch:()=>1, currentId:()=>schematic, info:message=>{throw Error(message);},
     async replaceProject(view) { shown = view.name; }};
   globalThis.WaffleHost = {async workspaceWindow(request) {
     if (request.operation === "describe") return {writer:false, project, window:secondary, tab:schematic};
@@ -73,6 +320,7 @@ require("../support/async-suite.cjs")(async () => {
     }
     return packet;
   }};
+  globalThis.WaffleLazy = {need:async () => ({diff:() => [{target:"library"}]})};
   require("../../app/shell/project-io-staging/project-window-client.js");
   const client = WaffleProjectWindowClient;
   await client.receive({type:"arrival",tab:schematic});
@@ -92,7 +340,7 @@ require("../support/async-suite.cjs")(async () => {
   resume();
   await firstRefresh;
   assert.equal(shown,"recovered writer revision 3");
-  const edit = client.forward("edit"), save = client.forward("save",{all:true});
+  const edit = client.submit({}, {}, "Edit"), save = client.forward("save",{all:true});
   await Promise.resolve();
   rejectEdit(Error("Project changed before the field could be committed."));
   assert.deepEqual((await Promise.allSettled([edit,save])).map(row=>row.status),["rejected","rejected"]);
@@ -127,7 +375,6 @@ require("../support/async-suite.cjs")(async () => {
   let submitted;
   const mirrorHost = WaffleHost.workspaceWindow;
   const lazy = globalThis.WaffleLazy;
-  globalThis.WaffleLazy = {need:async () => ({diff:()=>[{}]})};
   WaffleHost.workspaceWindow = async request => { submitted = request.value.data; return {revision:3,dirty:true}; };
   assert.deepEqual(await client.submit({}, {}, "Edit the displayed snapshot"),{revision:3,dirty:true,held:true,alone:true},"the receipt; the view holds the edit already");
   assert.deepEqual([submitted.document,submitted.epoch,submitted.revision],[schematic,"recovered writer",3]);
@@ -175,7 +422,7 @@ require("../support/async-suite.cjs")(async () => {
   await snapshotAsked;
   await client.receive({type:"writer-unavailable"});
   assert.deepEqual(await orphan,{revision,held:false,alone:false});
-  await assert.rejects(client.submit({}, {}, "Edit without a main window"), error => /writer is unavailable/.test(error.message) && !error.unknown);
+  assert.throws(() => client.submit({}, {}, "Edit without a main window"), error => /writer is unavailable/.test(error.message) && !error.unknown);
   // So does the wait for its answer.
   WaffleHost.workspaceWindow = mirrorHost;
   await client.receive({type:"view",tab:schematic});
@@ -187,7 +434,6 @@ require("../support/async-suite.cjs")(async () => {
   WaffleHost.workspaceWindow = mirrorHost;
   await client.receive({type:"view",tab:schematic});
   WaffleNavHost.info = info;
-  globalThis.WaffleLazy = lazy;
 
   // Refusing or failing a switch must not redirect the next refresh to the rejected tab.
   WaffleHost.workspaceWindow = mirrorHost;
@@ -318,6 +564,8 @@ require("../support/async-suite.cjs")(async () => {
       assert.deepEqual(await current(p => { p.name = "Renamed"; }), all(true), "the project was renamed");
       if (id) assert.deepEqual(await current(p => { p.revision.letter = "B"; }), all(true), "the draft was renamed");
       assert.deepEqual(await current(p => { p.revision = {id:id && uuid(61), letter:"C", status:"draft"}; }), all(false), "another draft");
+      hold();
+      if (!id) assert.deepEqual(await current(p => { p.revision = WaffleRevisionRecord.carryDraft(p, {...p.revision, id:uuid(59)}); }), all(true), "the draft got its first ID");
     }
     Object.assign(globalThis, {WaffleNavHost:main, WaffleHost:bridge, WaffleProjectWindowClient:writer});
     main.project = mainProject;

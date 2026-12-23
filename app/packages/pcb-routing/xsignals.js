@@ -253,7 +253,7 @@ globalThis.WaffleXSignals = (() => {
   }
   // What apply() writes, as the undo journal's hints: the signal model and the rule book (what a rule edit
   // writes) and the board's topology orders. No object's content.
-  const applyHint = (board, project) => [...(globalThis.WaffleProjectRules?.touched?.(project) || [{fields: ["rules", "signals"]}]), {doc: board, items: [], fields: ["lengthTuning"]}];
+  const applyHint = board => [{fields: ["rules", "signals"]}, {doc: board, items: [], fields: ["lengthTuning"]}];
   // Write a plan: xSignals, classes, topology orders and rules. Mutates board (wrap in ctx.edit).
   function apply(board, p, o = {}) {
     const keep = o.only ? new Set(o.only) : null, chosen = p.xSignals.filter(x => !keep || keep.has(x.name));
@@ -566,7 +566,7 @@ globalThis.WaffleXSignals = (() => {
       if (!current?.xSignals.length || !active()) return false;
       let res = null;
       try {
-        if (host.edit(() => { res = apply(board, current, {rules: rulesBox.checked, project}); }, undefined, applyHint(board, project)) === false) return false;
+        if (host.edit(() => { res = apply(board, current, {rules: rulesBox.checked, project}); }, undefined, applyHint(board)) === false) return false;
       } catch (e) { statusSr.textContent = e.message; return false; }
       host.info?.("Created " + res.added + " xSignals (" + res.updated + " updated) in " + res.classes + " classes" + (res.rules ? ", " + res.rules + " rules" : "") + ".");
       host.invalidate?.();
@@ -644,7 +644,7 @@ globalThis.WaffleXSignals = (() => {
     preview();
     // Enter in a field changes it, never creates.
     create.default = false;
-    const dialog = dlg = WaffleShell.dialog({title: "xSignals · " + board.name, label: "xSignals", size: "large", height: 640, labelWidth: 120, className: "xs-dialog", scope: "project",
+    const dialog = dlg = WaffleShell.dialog({title: "xSignals · " + board.name, label: "xSignals", size: "large", height: 640, labelWidth: 120, className: "xs-dialog",
       body: [body], initialFocus: preset, actions: [importDelays, {label: "Cancel", role: "dismiss"}, create], onClose: () => { if (dlg === dialog) dlg = null; }});
     preview();
     return dlg;

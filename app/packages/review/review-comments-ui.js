@@ -267,7 +267,7 @@ globalThis.WaffleReviewCommentsUI = (() => {
     }};
     const detach = globalThis.WaffleMentions?.attachInput?.(text, {host, project: () => host.project(), doc: () => doc});
     text.onkeydown = e => { if (e.defaultPrevented) return; e.stopPropagation(); if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); ok.button.click(); } };
-    return globalThis.WaffleShell.dialog({title: "Add comment", labelWidth: 120, body: [K.propRow("Attach to", where), K.propRow("Comment", text)], initialFocus: text, scope: "project",
+    return globalThis.WaffleShell.dialog({title: "Add comment", labelWidth: 120, body: [K.propRow("Attach to", where), K.propRow("Comment", text)], initialFocus: text,
       actions: [{label: "Cancel", role: "dismiss"}, ok], onClose() { detach?.(); host.canvas?.()?.focus?.(); }});
   }
 

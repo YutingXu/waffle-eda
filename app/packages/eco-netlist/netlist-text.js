@@ -23,7 +23,7 @@ globalThis.WaffleNetlistText = (() => {
       if (!origins.has(physical)) origins.set(physical, []);
       origins.get(physical).push({doc, part});
     };
-    // A board's netlist lists the sheets it implements (n.sheets, Waffle.boardSheets; n.scope its stored scope).
+    // A board's netlist lists the sheets it implements (n.sheets; n.scope its stored scope).
     const n = board || schematic ? G.WaffleNetlist.extract(project,{source:schematic ? "schematic" : "pcb", board:board?.id, defs, hierarchy:hier, onPart}) :
       {components:[], nets:[], source:"schematic", scope:"*", issues:[]};
     const groups = [["netlist 1"]], components = n.components.slice().sort((a,b) => compare(a.ref,b.ref));

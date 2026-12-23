@@ -233,6 +233,7 @@ globalThis.WaffleBoardEdit = (() => {
     const tuned = A().transformMeanders(doc, placed);
     if (tuned) fields.add("lengthTuning");
     Object.assign(plan, {refreshed, library, fields: [...fields], dropped: tuned?.dropped || 0});
+    globalThis.WaffleUndoStore?.wrote?.(hintOf(doc, done, plan), project);
     return done;
   }
   /** Puts objects on a side, at an angle and a place (placePlan's moves), in place. The tools that move
@@ -397,6 +398,7 @@ globalThis.WaffleBoardEdit = (() => {
     const plan = followPlan(doc, project, out.mirrors.length ? null : defs, {...o, wide: out.mirrors.length > 0});
     out.teardrops = plan.stale; out.rebuilt = plan.rebuilt; out.followed = applyFollow(doc, plan);
     out.meanders = A().settleMeanders(doc);
+    globalThis.WaffleUndoStore?.wrote?.(hintOf(doc, [...out.followed, ...plan.removed], {library: out.library, fields: []}), project);
     return out;
   }
   /** Attached dimensions alone, for what changes a board outside an edit: a file opened with them behind their objects (all
