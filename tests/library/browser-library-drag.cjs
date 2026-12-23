@@ -55,6 +55,40 @@ async function libraryDrag(browser) {
     assert.equal(await parts(), before, "releasing outside the canvas places nothing");
     assert.equal(await placing(), false, "releasing outside the canvas ends placement");
 
+    // Escape ends the drag, before the canvas and over it, and is spent on that: the selection stays.
+    for (const over of [false, true]) {
+      const kept = await page.evaluate(() => { const h = WaffleNavHost, i = h.doc().items.find(i => i.kind === "part"); h.select([i.id], i.id); return i.id; });
+      await page.mouse.move(...await centre(row));
+      await page.mouse.down();
+      const from = await centre(row);
+      await page.mouse.move(...over ? target : [from[0] + 6, from[1] + 6], {steps:6});
+      if (over) await page.waitForFunction(() => WaffleNavHost.placing());
+      await page.keyboard.press("Escape");
+      if (!over) assert.deepEqual(await page.evaluate(() => WaffleNavHost.selection()), [kept], "Escape does one thing");
+      assert.equal(await placing(), false);
+      await page.mouse.move(target[0] + 20, target[1], {steps:6});
+      await page.mouse.up();
+      assert.equal(await placing(), false, "the row is no longer in the hand");
+      assert.equal(await parts(), before, "nothing was placed");
+    }
+
+    // Over the 3D view too, the row goes first and the view's Move mode stays.
+    await page.evaluate(() => WaffleNavHost.act("view-3d"));
+    await page.waitForFunction(() => globalThis.Waffle3D?.isOpen?.(document.querySelector("#canvas").parentElement));
+    await page.evaluate(() => WaffleNavHost.act("move-object"));
+    const moveMode = page.locator(".v3d-hud", {hasText:"3D Move"});
+    await moveMode.waitFor();
+    const lift = await centre(row);
+    await page.mouse.move(...lift);
+    await page.mouse.down();
+    await page.mouse.move(lift[0] + 6, lift[1] + 6, {steps:4});
+    assert.equal(await page.evaluate(() => WaffleNavHost.liveTool()?.name), "placement", "control: the row is in the hand");
+    await page.keyboard.press("Escape");
+    assert.equal(await page.evaluate(() => WaffleNavHost.editInProgress()), false, "one Escape puts the row back");
+    assert.equal(await moveMode.count(), 1, "and leaves Move mode on");
+    await page.mouse.up();
+    await page.evaluate(() => WaffleNavHost.act("view-2d"));
+
     // Double-click places (the part follows the pointer); it no longer opens the editor.
     await row.dblclick();
     assert.equal(await placing(), true, "double-click starts placing the component");

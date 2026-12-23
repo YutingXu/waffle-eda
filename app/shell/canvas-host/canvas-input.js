@@ -643,7 +643,12 @@ globalThis.WaffleCanvasInput = (() => {
       return e.pointerType==="touch" || e.pointerType==="pen" || !!s.points.size ||
         time.now()-s.recent<700 && s.recentAt && distance(s.recentAt,client(e))<24;
     }
-    globalThis.addEventListener?.("keydown",e=>{if(e.key==="Escape")clear();},true);
+    // A finger's drag that Escape takes back is all that this Escape does.
+    globalThis.addEventListener?.("keydown",e=>{
+      if(e.key!=="Escape")return;
+      if([...states.values()].some(s=>s.mode==="drag")){e.preventDefault();e.stopPropagation();}
+      clear();
+    },true);
     // Loading touch-only grips can wait until the next fresh, ordinary finger contact.
     const needsTouchPrecision=canvas=>!owners.size && !sketches.has(canvas) && !tools.has(canvas);
     // Help › Troubleshooting › Input Diagnostics (input-diagnostics.js) watches what the scheme took while it is open.

@@ -133,7 +133,8 @@ globalThis.WaffleLazy = (() => {
     // (validatorsFor), with the outputs that plot text, and on such a text's first draw.
     WaffleVectorize: {scripts: ["shared/geometry-graphics/vectorize.js"]},
     WafflePCBTextRich: {scripts: ["packages/pcb-editing/pcb-text-rich.js"], deps: ["WaffleVectorize", "WafflePCBText"]},
-    WafflePCBEdit: {scripts: ["packages/pcb-editing/pcb-edit.js"], deps: ["WaffleStackup"]}, // on a sheet, poses also need WaffleSchPlace
+    WaffleBoardEdit: {scripts: ["kernel/model/board-edit.js"], deps: ["WaffleStackup"]},
+    WafflePCBEdit: {scripts: ["packages/pcb-editing/pcb-edit.js"], deps: ["WaffleBoardEdit"]}, // on a sheet, poses also need WaffleSchPlace
     WaffleFindSimilarDialog: {scripts: ["packages/editor-tools/find-similar-dialog.js"], deps: ["WaffleUIKit"]},
     WafflePCBSelectionInspector: {scripts: ["packages/pcb-editing/pcb-selection-inspector.js"], deps: ["WafflePCBEdit", "WaffleFindSimilarDialog"]},
     WafflePCBPours: {scripts: ["packages/pcb-pours/pcb-pours.js"], deps: ["WaffleBase64"]},
@@ -382,7 +383,7 @@ globalThis.WaffleLazy = (() => {
     WaffleCalculationDisplay: {scripts: ["packages/calculations/calculation-display.js"], deps: ["WaffleCalculationRecords"]},
     WaffleCalculationSheet: {scripts: ["packages/calculations/calculation-sheet.js"], css: ["packages/calculations/calculation-sheet.css"],
       deps: ["WaffleCalculations", "WaffleCalculationDisplay", "WaffleRules"]},
-    WaffleSwap: {scripts: ["packages/library/component-swap.js"], deps: ["WafflePCBEdit"]},
+    WaffleSwap: {scripts: ["packages/library/component-swap.js"], deps: ["WaffleBoardEdit"]},
     WaffleExtensionPaletteDeclarations: {scripts:["shell/extension-host/extension-palette-declarations.js"]},
     WaffleExtensionPalette: {scripts:["shell/extension-host/extension-palette.js"],deps:["WaffleExtensionPaletteDeclarations"]},
     WaffleExtensions: {scripts: ["kernel/runtime/atrium-api.js", "extensions/manifests.js", "packages/history-diff-merge/diff-props.js", "shell/project-io-staging/external-tools.js", "shell/extension-host/extensions.js", "shell/commands-keymap/scripting.js"], css: ["packages/history-diff-merge/diff-props.css", "shell/extension-host/extensions.css"], deps: ["WaffleProposal", "WaffleMultichannel", "WaffleSHA256", "WaffleBase64", "WafflePCBEdit"]},
@@ -690,7 +691,7 @@ globalThis.WaffleLazy = (() => {
   register("WaffleGenericPartsUI", {scripts: ["packages/library/generic-parts.js", "packages/library/connector-gen.js", "packages/library/placeholder-parts.js", "packages/library/generic-parts-ui.js", "packages/library/placeholder-ui.js"], css: ["packages/library/generic-parts.css"], deps: ["WaffleLibrary", "WaffleDynamicSymbol", "WaffleSymbolWizard"]}, [..."resistor capacitor polarised electrolytic inductor ferrite diode led crystal fuse testpoint jumper part connector bind placeholder".split(" ").map(a => "generic-" + a), "placeholder-resolve", "dynamic-connector-finalise", "dynamic-connector-add-part"]); // generic parts
   on(["WaffleRooms"], "room-move", "rooms-fit", "rooms-lock", "rooms-show", "room-delete");
   on(["WaffleMultichannelUI"], "mc-sync", "multichannel");
-  on(["WaffleMultichannelUI", "WafflePCBEdit", "WaffleStackup", "WaffleRules", "WaffleConnectivity"], "room-replicate"); // a side change flips parts (pcb-edit.js); a mirror reads the stack; copies keep clearance (rules.js) of copper islands (connectivity.js)
+  on(["WaffleMultichannelUI", "WafflePCBEdit", "WaffleStackup", "WaffleRules", "WaffleConnectivity"], "room-replicate"); // a side change flips parts (board-edit.js); a mirror reads the stack; copies keep clearance (rules.js) of copper islands (connectivity.js)
   on(["WaffleSchChannels"], "sch-repeat-channels");
   on(["WaffleECOView", "WaffleRooms"], "eco");
   // Lazy-dispatch audit (round 3, bug 4): every action whose handler reaches a lazy module is
@@ -853,6 +854,15 @@ globalThis.WaffleLazy = (() => {
     return true;
   }
   let engineMissing = false;
+  const loadEngine = measure => load("WaffleEngine", measure).then(e => e.loadBrowser?.());
+  const withoutEngine = error => {
+    if (globalThis.ATRIUM_ENGINE === "wasm") throw error;
+    engineMissing = true; // Board work can still run its JS kernels if the bridge itself is missing.
+  };
+  const engineAllowed = () => !engineMissing && doc()?.visibilityState !== "hidden" && globalThis.WafflePower?.visible?.() !== false;
+  // The engine for a live refill with stale pours, by the rule of forAction: what loads it, else null (it
+  // has loaded, is missing or may not load now). Asking loads nothing: opening a board leaves it unloaded.
+  const engine = () => engineAllowed() && !has("WaffleEngine") ? () => loadEngine().catch(withoutEngine) : null;
   function need(names, options) {
     const wanted = list(names), measure = options?.measure !== false;
     // Dependencies are requested first; async=false keeps their execution order.
@@ -861,9 +871,9 @@ globalThis.WaffleLazy = (() => {
       // (WaffleProjectRules comes with WaffleRules): it is looked for once those have loaded.
       if (!MODULES[n] && wanted.length > 1) return null;
       if (n !== "WaffleEngine") return load(n,measure);
-      return load(n,measure).then(e => e.loadBrowser?.()).catch(error => {
-        if (wanted.length === 1 || globalThis.ATRIUM_ENGINE === "wasm") throw error;
-        engineMissing = true; // Board commands can still run their JS kernels if the bridge itself is missing.
+      return loadEngine(measure).catch(error => {
+        if (wanted.length === 1) throw error;
+        withoutEngine(error);
       });
     })).then(() => {
       const out = wanted.map(n => { if (globalThis[n] == null && !(n === "WaffleEngine" && engineMissing)) throw Error(n + (MODULES[n] ? " did not load." : " is not available in this build.")); return globalThis[n]; });
@@ -920,8 +930,7 @@ globalThis.WaffleLazy = (() => {
     if (!v) return null;
     const names = Array.isArray(v) ? v : v[kind];
     // Board commands that use these kernels opt in. Interactive routing uses its own JS search.
-    if (!engineMissing && kind === "pcb" && ["repour", "repour-selected", "drc", "connectivity"].includes(action) &&
-        doc()?.visibilityState !== "hidden" && globalThis.WafflePower?.visible?.() !== false) return [...(names || []), "WaffleEngine"];
+    if (kind === "pcb" && ["repour", "repour-selected", "drc", "connectivity"].includes(action) && engineAllowed()) return [...(names || []), "WaffleEngine"];
     return names?.length ? names : null;
   }
   // Modules model.validate() consults for project fields, so opened files validate fully.
@@ -1586,6 +1595,6 @@ globalThis.WaffleLazy = (() => {
       delete input.dataset.queryFilter;
     };
   }
-  return Object.freeze({tooltipTargets: TOOLTIP_TARGETS, need, numericField, numericText, finishNumericEdits, queryFilter, isReplay: event => leavingReplays.has(event), numericPresentation: () => sheet("packages/calculations/numeric-fields.css"), appendOnLoad, has, pending, release, prefetch, cancelPrefetch: cancelPreparations, forAction, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.WaffleRuleScopeDemand, validatorsFor, boardRenderers, register, files, stylesheets,
+  return Object.freeze({tooltipTargets: TOOLTIP_TARGETS, need, numericField, numericText, finishNumericEdits, queryFilter, isReplay: event => leavingReplays.has(event), numericPresentation: () => sheet("packages/calculations/numeric-fields.css"), appendOnLoad, has, pending, release, prefetch, cancelPrefetch: cancelPreparations, forAction, engine, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.WaffleRuleScopeDemand, validatorsFor, boardRenderers, register, files, stylesheets,
     modules: () => Object.keys(MODULES), actions: () => Object.keys(ACTIONS), board: () => [...BOARD]});
 })();

@@ -340,8 +340,8 @@ globalThis.WaffleDRCInspector = (() => {
     if (document.querySelector("dialog[open], .drc-fix-pop, .nav-menu")) return;
     const t = e.target, inMe = state.el?.contains(t);
     if (!inMe && t?.closest?.("input,textarea,select,[contenteditable=true]")) return;
-    // In another tool Escape belongs to that tool (cancel the route, the placement …).
-    if (!inMe && host.tool?.() !== "select") return;
+    // Escape belongs first to the tool in use, to what it has under way and to a mode (editor.js liveTools).
+    if (!inMe && host.takesEscape?.()) return;
     e.preventDefault(); e.stopPropagation();
     closeInspector({reason: "escape"});
     if (inMe) host.canvas?.()?.focus?.();

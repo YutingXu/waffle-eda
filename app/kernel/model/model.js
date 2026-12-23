@@ -1103,7 +1103,7 @@ globalThis.Waffle = (() => {
     // Turned over, a part takes the model along about X, as in KiCad, or about Y (flip "y"). A definition made for the
     // other side has its pads reflected, which is as turned over about Y, so a model that goes about X then needs half a
     // turn to stay over them. Nobody stores that turn on the definition: modelOn adds it when the model is read.
-    // A pose placed on the part is where the model stands, whatever the definition: a flip turns it along (pcb-edit.js).
+    // A pose placed on the part is where the model stands, whatever the definition: a flip turns it along (board-edit.js).
     const halfTurn=m=>{
       if(m.flip==="y")return m;
       const [x=0,y=0,z=0]=m.offset||[],[a=0,b=0,c=0]=m.rotation||[];

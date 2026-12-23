@@ -410,6 +410,9 @@ globalThis.WaffleRooms = (() => {
     for (const r of list(doc).slice().reverse()) {const [tx, ty, w, h] = tabRect(info, r); if (x >= tx && x <= tx + w && y >= ty && y <= ty + h) return r;}
     return null;
   }
+  // The drag of a name tab (editor.js liveTools). What Move Room picks up is the editor's own pickPoint.
+  const held = {name:"room move", drag:true, live:() => !!drag && !drag.follow, cancel() {drag = null; H.redraw(); return H.info("Room move cancelled.");}};
+  const holds = e => held.live() && e.pointerId === drag.pointerId;
   const swallow = e => {e.preventDefault(); e.stopImmediatePropagation();};
   // A drag on a room's name tab (Select tool) moves the room.
   function onDown(e) {
@@ -419,13 +422,13 @@ globalThis.WaffleRooms = (() => {
     if (room.locked) {swallow(e); H.info("Room " + room.name + " is locked."); return;}
     swallow(e);
     const at = H.snapAt ? H.snapAt(worldOf(e)) : worldOf(e);
-    drag = {room:room.id, start:at, delta:[0, 0], moved:false};
+    drag = {room:room.id, pointerId:e.pointerId, start:at, delta:[0, 0], moved:false};
     try {H.canvas().setPointerCapture(e.pointerId);} catch {}
     H.info("Moving room " + room.name + ". Release to place, Esc cancels.");
     H.redraw();
   }
   function onMove(e) {
-    if (!drag || drag.follow && H.tool?.() !== "pick-point") return;
+    if (!holds(e) && !(drag?.follow && H.tool?.() === "pick-point")) return;
     const p = H.snapAt ? H.snapAt(worldOf(e)) : worldOf(e);
     drag.delta = [p[0] - drag.start[0], p[1] - drag.start[1]];
     drag.moved = Math.hypot(...drag.delta) > EPS;
@@ -433,7 +436,7 @@ globalThis.WaffleRooms = (() => {
     H.redraw();
   }
   function onUp(e) {
-    if (!drag || drag.follow) return;
+    if (!holds(e)) return;
     swallow(e);
     const d = drag; drag = null;
     finishMove(d);
@@ -446,12 +449,6 @@ globalThis.WaffleRooms = (() => {
     H.edit(() => applyMove(doc, plan, H.defs()), undefined, [{doc, items:[...plan.parts, ...plan.copper], fields:["rooms", "pcbDrawing", "sourcePourSignature"]}]);
     H.info(("Moved room " + room.name + " with " + plan.parts.length + " component" + (plan.parts.length === 1 ? "" : "s") + " and " + plan.copper.length + " copper object" + (plan.copper.length === 1 ? "" : "s") +
       (plan.skipped.length ? " · locked, left in place: " + plan.skipped.join(", ") : "") + ". " + A().lostMeanders(plan.dropped)).trim());
-  }
-  // Esc cancels a tab drag; picks (pickRoom, Move Room's destination) are the editor's pickPoint, which
-  // Esc, a tool change, another command and a document switch all cancel.
-  function onKey(e) {
-    if (e.key !== "Escape" || !drag || drag.follow) return;
-    drag = null; swallow(e); H.info("Room move cancelled."); H.redraw();
   }
   // One room pick for the room commands: the editor's pickPoint, then the room under the pointer.
   async function pickRoom(doc, what) {
@@ -526,6 +523,7 @@ globalThis.WaffleRooms = (() => {
     if (installed) return;
     installed = true;
     host.addRenderer(render);
+    host.addLiveTool?.(held);
     host.on("document", () => {drag = null;});
     const NC = globalThis.WaffleNavCommon;
     if (NC?.menuItem) {
@@ -540,7 +538,7 @@ globalThis.WaffleRooms = (() => {
       window.addEventListener("pointerdown", onDown, true);
       window.addEventListener("pointermove", onMove, true);
       window.addEventListener("pointerup", onUp, true);
-      window.addEventListener("keydown", onKey, true);
+      for (const type of ["pointercancel", "lostpointercapture"]) window.addEventListener(type, e => {if (holds(e)) held.cancel();}, true);
     }
   }
   const boot = () => globalThis.WaffleNavCommon?.ready?.(install);

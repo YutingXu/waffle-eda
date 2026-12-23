@@ -319,7 +319,7 @@ module.exports = async browser => {
       // Deliver any accidental idle task scheduled in the original 2.2 s window.
       await page.clock.runFor(2200);
       const cold = await page.evaluate(() => {
-        const names = ["WafflePCBEdit", "WafflePCBPours", "WaffleNetsPanel", "WaffleWireEdit", "WaffleDock",
+        const names = ["WaffleBoardEdit", "WafflePCBEdit", "WafflePCBPours", "WaffleNetsPanel", "WaffleWireEdit", "WaffleDock",
           "WaffleExtensions", "WaffleSurfaceMotion", "WaffleSchFields", "WaffleTabDrop", "WaffleTooltip", "WaffleRevisionsUI"];
         return {loaded:names.filter(name => globalThis[name]), efficiency:WafflePower.mode()};
       });

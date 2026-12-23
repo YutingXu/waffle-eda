@@ -162,7 +162,7 @@ async function advancedEdits(dir) {
   const imp=received(await C.import(inputs,{translator:"altium"})),saved=reopenAltium(imp,original,undefined,{loadModels:false});
   const flipModel=structuredClone(saved.model),flipPcb=flipModel.documents.find(d=>d.kind==="pcb"),defsF=new Map(flipModel.library.map(d=>[d.id,d]));
   const u1=flipPcb.items.find(i=>i.kind==="part"&&i.ref==="U1");
-  WafflePCBEdit.applyTransform(flipPcb,flipModel,WafflePCBEdit.transformPlan(flipPcb,defsF,[u1.id], {mirror: true}),defsF);
+  WaffleBoardEdit.applyTransform(flipPcb,flipModel,WaffleBoardEdit.transformPlan(flipPcb,defsF,[u1.id], {mirror: true}),defsF);
   WafflePolygonPour.adoptSourceCopper(flipModel);
   WafflePolygonPour.apply(flipPcb,defsF,{project:flipModel});
   const flipped=await C.export("altium-source-copy",flipModel,{documentId:flipPcb.id,provenance:[saved.retained],original});

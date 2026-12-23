@@ -164,22 +164,22 @@ globalThis.WaffleCommandsHeadless = (() => {
   function guided(fn) {
     return (p, a) => {
       const G = need("WaffleGuides", "packages/pcb-editing/smart-guides.js"), doc = docOf(p, a), defs = defsOf(p);
-      const PE = doc.kind === "pcb" ? need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js") : null, plan = fn(G, doc, defs, a);
+      const B = doc.kind === "pcb" ? need("WaffleBoardEdit", "kernel/model/board-edit.js") : null, plan = fn(G, doc, defs, a);
       if (plan.locked?.length && !a.include_locked) fail("Locked objects would move: " + plan.locked.slice(0, 10).join(", ") + ". Pass include_locked or unlock them.");
       const done = G.applyPlan(doc, defs, plan);
       if (done.left.length && !done.moves.length) unmoved(done.why);
-      if (done.moves.length) PE?.settle(doc, p, defs);
+      if (done.moves.length) B?.settle(doc, p, defs);
       const {posts = [], shared} = plan;
       return moved(doc, done, plan.locked, [...new Set([...done.left, ...posts])], [...(done.left.length ? [done.why] : []), ...(posts.length ? ["locked objects stayed where they are"] : []),
         ...(shared ? ["objects between two locked ones share the room there evenly, not at the given gap"] : [])]);
     };
   }
-  // Rotate or flip board objects through the shared transform (pcb-edit.js), which settles the board.
-  const transformed = (p, doc, ids, op) => { try { return need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js").transform(doc, p, ids, op); } catch (e) { fail(e.message); } };
-  const keptOf = plan => ({...(plan.kept.length && {kept: plan.kept.map(k => ({id: k.id, reason: WafflePCBEdit.keptReason(k.why)}))}), ...(plan.dropped && {meander_records_dropped: plan.dropped})});
+  // Rotate or flip board objects through the shared transform (board-edit.js), which settles the board.
+  const transformed = (p, doc, ids, op) => { try { return need("WaffleBoardEdit", "kernel/model/board-edit.js").transform(doc, p, ids, op); } catch (e) { fail(e.message); } };
+  const keptOf = plan => ({...(plan.kept.length && {kept: plan.kept.map(k => ({id: k.id, reason: WaffleBoardEdit.keptReason(k.why)}))}), ...(plan.dropped && {meander_records_dropped: plan.dropped})});
   // What an edit leaves behind on a board: stale teardrops and mirrored definitions.
   function settleBoard(p, doc) {
-    if (doc?.kind === "pcb" && globalThis.WafflePCBEdit?.settle) try { WafflePCBEdit.settle(doc, p, defsOf(p)); } catch { /* teardrops stay for DRC to report */ }
+    if (doc?.kind === "pcb" && globalThis.WaffleBoardEdit) try { WaffleBoardEdit.settle(doc, p, defsOf(p)); } catch { /* teardrops stay for DRC to report */ }
   }
   // rotate (by degrees) and mirror (by "x" or "y") on a schematic sheet.
   function transformSheet(p, a, by) {
@@ -289,15 +289,15 @@ globalThis.WaffleCommandsHeadless = (() => {
       return {document_id: doc.id, flipped: items.filter(i => flipped.has(i.id)).map(i => ({id: i.id, ...(i.kind === "part" ? {ref: i.ref, side: i.layer || "Top"} : {kind: i.kind, ...(i.layer && {layer: i.layer})})})), ...keptOf(plan)};
     }},
     set_locked: {run(p, a) {
-      const PE = need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js"), doc = docOf(p, a), plan = PE.lockPlan(doc, targets(doc, a), a.locked);
-      PE.applyLock(doc, plan);
+      const B = need("WaffleBoardEdit", "kernel/model/board-edit.js"), doc = docOf(p, a), plan = B.lockPlan(doc, targets(doc, a), a.locked);
+      B.applyLock(doc, plan);
       return {document_id: doc.id, changed: plan.ids, locked: a.locked};
     }},
     union: {run(p, a) {
-      const PE = need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js"), doc = docOf(p, a, "pcb");
-      const ids = targets(doc, a), plan = PE.unionPlan(doc, ids, a.op, a.primary);
+      const B = need("WaffleBoardEdit", "kernel/model/board-edit.js"), doc = docOf(p, a, "pcb");
+      const ids = targets(doc, a), plan = B.unionPlan(doc, ids, a.op, a.primary);
       if (!plan.set.length) fail(plan.message + " ids, designators or where chose " + ids.length + " object" + (ids.length === 1 ? "" : "s") + ".");
-      PE.applyUnion(doc, plan);
+      B.applyUnion(doc, plan);
       return {document_id: doc.id, union_id: plan.unionId || null, objects: plan.set.length, message: plan.message};
     }},
     duplicate: {run(p, a) {
@@ -531,7 +531,7 @@ globalThis.WaffleCommandsHeadless = (() => {
             if (targetDoc.kind !== "pcb") fail("layer applies to PCB components only.");
             if (c.layer !== "Top" && c.layer !== "Bottom") fail("layer must be Top or Bottom.");
             if ((item.layer || "Top") !== c.layer) {
-              need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js").flip(targetDoc, p, [item.id]);
+              need("WaffleBoardEdit", "kernel/model/board-edit.js").flip(targetDoc, p, [item.id]);
             }
           }
           const pos = {};

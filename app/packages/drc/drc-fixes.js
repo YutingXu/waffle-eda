@@ -637,8 +637,8 @@ globalThis.WaffleDRCFixes = (() => {
       defs2 = new Map(defs);
       for (const [id, def] of lib) {
         defs2.set(id, def);
-        // Bottom-side mirrors of the edited footprint, regenerated like pcb-edit does.
-        for (const [k, m] of defs) if (m?.mirrorOf === id && globalThis.WafflePCBEdit?.mirrorFootprint) { try { defs2.set(k, {...m, footprint: WafflePCBEdit.mirrorFootprint(def.footprint, 0)}); } catch { /* keep */ } }
+        // Bottom-side mirrors of the edited footprint, regenerated as an edit does (board-edit.js).
+        for (const [k, m] of defs) if (m?.mirrorOf === id) { try { defs2.set(k, {...m, footprint: A().pcbMirror.footprint(def.footprint, 0)}); } catch { /* keep */ } }
       }
     }
     const check = (dd, df) => {

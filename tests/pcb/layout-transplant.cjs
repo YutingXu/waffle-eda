@@ -824,7 +824,7 @@ assert.equal(store.layoutBlocks.length, 3);
     for (const [k, q] of got.entries()) assert.ok(Math.hypot(q.at[0] - want[k].at[0], q.at[1] - want[k].at[1]) < 1e-3, "own mirror: " + mirror + ", pad " + q.number + " at " + q.at);
     assert.equal(part.layer, "Bottom"); assert.deepEqual(part.padFabTestpoints, {1: "Bottom"});
     assert.ok(def.mirrorOf && def.mirrorSig, "linked to the library's definition");
-    WafflePCBEdit.flip(b.d, b.p, [part.id]); assert.equal(part.def, def.mirrorOf);
+    WaffleBoardEdit.flip(b.d, b.p, [part.id]); assert.equal(part.def, def.mirrorOf);
   }
 }
 

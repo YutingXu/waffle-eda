@@ -29,12 +29,12 @@ def _mod(name, *deps, optional=True):
 
 
 MODULES.update({
-    "smart-guides": _mod("packages/pcb-editing/smart-guides", "edit-selection", "auto-wire", "wire-edit", "pcb-edit", "teardrops"),
+    "smart-guides": _mod("packages/pcb-editing/smart-guides", "edit-selection", "auto-wire", "wire-edit", "board-edit", "teardrops"),
     "sch-similar": _mod("packages/schematic-authoring/sch-similar", "model", "sch-objects"),
     "find-replace": _mod("packages/editor-tools/find-replace", "model"),
     "teardrops": _mod("packages/pcb-editing/teardrops", "model", "rules", "router"),
     "designator-plan": _mod("packages/pcb-placement/designator-plan", "geometry", "designator-place", "fab-presets-jlcpcb"),  # the preset's minimum text
-    "component-swap": _mod("packages/library/component-swap", "model", "pcb-edit"),
+    "component-swap": _mod("packages/library/component-swap", "model", "board-edit"),
     "diffpair": _mod("packages/pcb-routing/diffpair", "router", "rules"),
     "arrange": _mod("packages/pcb-placement/arrange", "geometry", "model", "pcb-draw"),
     "autoplace": _mod("packages/pcb-placement/autoplace", "model", "rules", "dfa", "rooms", "connectivity", "pcb-appearance", "pcb-draw", "board-shape"),
@@ -159,13 +159,13 @@ COMMANDS = {
     "make_array": cmd("Make Row / Column at Pitch: place objects pitch apart along x or y.", "edit", ("smart-guides",),
                       dict(SEL, axis={"enum": ["x", "y"]}, pitch={"type": "number", "minimum": -1000, "maximum": 1000},
                            ref={"enum": ["origin", "center"]}, align=BOOL, include_locked=LOCKED), ["axis", "pitch", needs(*TARGETS)], group="move and align"),
-    "rotate": cmd("Rotate objects (default 90 degrees clockwise; negative is counterclockwise). On a board every object turns, several about their shared centre; on a sheet the selection turns as one about its centre, attached wires follow, and nothing turns if a net would change.", "edit", ("pcb-edit", "teardrops", "sch-place"),
+    "rotate": cmd("Rotate objects (default 90 degrees clockwise; negative is counterclockwise). On a board every object turns, several about their shared centre; on a sheet the selection turns as one about its centre, attached wires follow, and nothing turns if a net would change.", "edit", ("board-edit", "teardrops", "sch-place"),
                   dict(SEL, angle={"type": "number", "minimum": -360, "maximum": 360}, include_locked=LOCKED, split_wire=SPLIT_WIRE), [needs(*TARGETS)], group="move and align"),
     "mirror": cmd("Mirror schematic objects horizontally (x) or vertically (y); wires stay on the moved pins.", "edit", ("sch-place",),
                   dict(SEL, axis={"enum": ["x", "y"]}, pivot={"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, split_wire=SPLIT_WIRE), ["axis", needs(*TARGETS)], group="move and align"),
-    "flip_side": cmd("Flip board objects to the other side: components (mirrored footprints), copper, text and graphics. kept lists what stayed and why.", "edit", ("pcb-edit", "teardrops"), dict(SEL, include_locked=LOCKED), [needs(*TARGETS)], group="move and align"),
-    "set_locked": cmd("Lock or unlock objects.", "edit", ("pcb-edit",), dict(SEL, locked=BOOL), ["locked", needs(*TARGETS)], group="move and align"),
-    "union": cmd("Create a union from objects, add objects to a union, or break unions.", "edit", ("pcb-edit",),
+    "flip_side": cmd("Flip board objects to the other side: components (mirrored footprints), copper, text and graphics. kept lists what stayed and why.", "edit", ("board-edit", "teardrops"), dict(SEL, include_locked=LOCKED), [needs(*TARGETS)], group="move and align"),
+    "set_locked": cmd("Lock or unlock objects.", "edit", ("board-edit",), dict(SEL, locked=BOOL), ["locked", needs(*TARGETS)], group="move and align"),
+    "union": cmd("Create a union from objects, add objects to a union, or break unions.", "edit", ("board-edit",),
                  dict(SEL, op={"enum": ["create", "add", "break"]}, primary=S()), ["op", needs(*TARGETS)], group="move and align"),
     "duplicate": cmd("Duplicate objects (Paste Array): count copies offset by dx, dy mm each, with new designators.", "edit", ("edit-selection",),
                      dict(SEL, dx=MM(-1000), dy=MM(-1000), count={"type": "integer", "minimum": 1, "maximum": 100}), [needs(*TARGETS)], group="move and align"),

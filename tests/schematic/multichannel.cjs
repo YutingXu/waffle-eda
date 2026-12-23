@@ -827,8 +827,11 @@ if (integrated) {
   assert.ok(parts(board).every(i => !p.library.find(d => d.id === i.def)?.mirrorOf), "with their own footprints");
   assert.deepEqual([r1c4.boardLabels, rows()], [[label], [label]], "back on the top, labels and annotation rows read as before");
   // A target flipped by hand takes an unturned copy through the flip too (labels follow it back).
-  WafflePCBEdit.flip(board, p, [r1c4.id, c1c4.id], {about:"each"});
+  WaffleBoardEdit.flip(board, p, [r1c4.id, c1c4.id], {about:"each"});
   assert.deepEqual([r1c4.layer, r1c4.boardLabels, rows()], ["Bottom", [flipped], [flipped]]);
+  const BE = WaffleBoardEdit; delete globalThis.WaffleBoardEdit;
+  try { assert.throws(() => M.replicatePlan(p, board.id, defs2, {reference:"CH1", transforms:flat}), /module \(board-edit\.js\) to move \S+_CH4 to the other side/); }
+  finally { globalThis.WaffleBoardEdit = BE; }
   M.applyReplicate(p, M.replicatePlan(p, board.id, defs2, {reference:"CH1", transforms:flat}), defs2);
   assert.deepEqual([r1c4.layer, r1c4.def, r1c4.boardLabels, rows()], [undefined, byRef(board, "R1_CH1").def, [label], [label]]);
   const mirrorCh4 = () => M.replicatePlan(p, board.id, defs2, {reference: "CH1", transforms: {CH4: {mirror: true}}});
@@ -837,6 +840,9 @@ if (integrated) {
   const odd = mirrorCh4();
   assert.match(odd.rooms.find(r => r.name === "CH4").skipped, /CH4 cannot take a mirrored copy: the layer stack is not symmetric: Inner 1 is a plane layer, Inner 2 a signal layer/);
   assert.ok(!odd.moves.some(m => m.side || m.pre), "a refused room is left alone");
+  delete globalThis.WaffleBoardEdit;
+  try { assert.match(ch4Skipped(), /board editing module \(board-edit\.js\) is not loaded/); }
+  finally { globalThis.WaffleBoardEdit = BE; }
   // A stack that cannot be read, or no stack module, refuses a mirror rather than guess the layers.
   const stack = board.stackup; board.stackup = {version:1, layers:"unreadable"};
   assert.match(ch4Skipped(), /its layer stack cannot be read/);
