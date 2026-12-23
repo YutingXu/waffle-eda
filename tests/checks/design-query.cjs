@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
-for (const name of ["design-query-record","calculation-intent","calculation-core","note-fields","query-fields","design-query-parser",
+for (const name of ["layers","design-query-record","calculation-intent","calculation-core","note-fields","query-fields","design-query-parser",
   "design-query-geometry","design-query-context","design-query-index","design-query"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
 const Q = WaffleDesignQuery, R = WaffleDesignQueryRecord;
 const board = {id:"b",kind:"pcb",name:"Power",items:[

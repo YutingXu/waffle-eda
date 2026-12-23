@@ -57,7 +57,7 @@ MODULES = ModuleTable({
     "diagnostic-failures": _app("shell/problems-diagnostics/diagnostics"),
     "diagnostics": _app("shell/problems-diagnostics/performance-diagnostics", "diagnostic-failures"),
     "motion": _app("shell/workbench/editor-motion"),
-    "proposal": (APP / "kernel/transactions/proposal.js", ("revision-store",), False),
+    "proposal": (APP / "kernel/transactions/proposal.js", ("revision-store", "layers"), False),
     "format-2-codec": _app("kernel/format2/format-2-codec", "source-file"),
     "format-2-units": _app("kernel/format2/format-2-units", "base64", "geometry"),
     "format-2-values": _app("kernel/format2/format-2-values", "format-2-units"),
@@ -69,7 +69,7 @@ MODULES = ModuleTable({
     "revision-store": _app("kernel/model/revision-store", "model", "sha256", "format-2-model", "format-2-upgrades"),  # proposals judge revision edits with it
     "project-session": _app("kernel/runtime/project-session", "uuid-v7", "revision-record"),
     "revision-record": _app("kernel/records/revision-record"),
-    "format-2-model": _app("kernel/format2/format-2-model", "revision-record", "base64", "uuid-v7", "pour-marker", "format-2-codec", "format-2-values", "notebook-image-format", "design-query-record", "link-record", "datasheet-record"),
+    "format-2-model": _app("kernel/format2/format-2-model", "layers", "revision-record", "base64", "uuid-v7", "pour-marker", "format-2-codec", "format-2-values", "notebook-image-format", "design-query-record", "link-record", "datasheet-record"),
     "format-2-git": _app("packages/history-diff-merge/format-2-git", "format-2-model"),
     "saved-views": _app("packages/slides-views/saved-views", "format-2-model"),
     "slides": _app("packages/slides-views/slides", "saved-views", "sch-objects"),
@@ -78,7 +78,7 @@ MODULES = ModuleTable({
     "import-sidecars": _app("packages/translator-worker/import-sidecars", "source-file", "format-2-units"),
     "format-2-closure": _app("kernel/format2/format-2-closure", "format-2-model", "import-sidecars"),
     "folder-project-mcp": (HERE / "folder-project.js", ("headless", "table-format", "format-2-closure", "format-2-models"), False),
-    "collab-crdt": _app("kernel/collab/collab-crdt", "geometry"),
+    "collab-crdt": _app("kernel/collab/collab-crdt", "geometry", "layers"),
     "folder-save-mcp": (HERE / "folder-save.js", ("folder-project-mcp", "proposal", "collab-crdt", "format-2-models", "revision-store"), False),
     # Project templates (open_project create) with every module the built-in templates need; net ties before
     # parts, as the editor loads them, so the parts catalogue a new project starts from has its net tie.
@@ -107,7 +107,7 @@ MODULES = ModuleTable({
     "query-fields": _app("packages/query/query-fields", "model", "calculation-core", "note-fields"),
     "design-query-parser": _app("packages/query/design-query-parser", "design-query-record", "calculation-intent"),
     "design-query-geometry": _app("packages/query/design-query-geometry", "spatial", "board-shape"),
-    "design-query-context": _app("packages/query/design-query-context", "query-fields", "design-query-geometry"),
+    "design-query-context": _app("packages/query/design-query-context", "layers", "query-fields", "design-query-geometry"),
     "design-query-index": _app("packages/query/design-query-index", "design-query-context", "edit-summary"),
     "design-query": _app("packages/query/design-query", "design-query-parser", "design-query-index"),
     "query-lint": _app("packages/query/query-lint", "design-query", "query-exchange", "query-fields", "note-fields"),
@@ -353,7 +353,7 @@ MODULES = ModuleTable({
     "odb": _app("packages/fab-outputs/odb", "odb-eda", "fab-outputs", "stackup", "board-shape", "variants", "bom", "rigid-flex", "viastack", "panel", "zipjs-deflate"),
     "output-jobs": _app("shell/project-io-staging/output-jobs", "sha256", "fab-outputs", "ipc2581", "ipc356", "bom", "zip", "stackup", "board-shape", "rigid-flex", "step-export", "kicad-export",
                         "kicad-schematic", "erc", "drc", "connectivity", "pcb-appearance", "fab-profiles", "panel", "drawing", optional=True),
-    "release": _app("shell/project-io-staging/release", "output-jobs", "variants", optional=True),  # output-jobs-v2: release / list_releases
+    "release": _app("shell/project-io-staging/release", "layers", "output-jobs", "variants", optional=True),  # output-jobs-v2: release / list_releases
     # fab-presets: Fab Capability Presets (data in app/fab-presets/) and the DFM check
     "fab-presets": _app("packages/fab-outputs/fab-presets", "rules", "query", "stackup", "impedance", optional=True),
     "fab-presets-jlcpcb": _app("packages/fab-outputs/presets/jlcpcb", "fab-presets", optional=True),
@@ -369,7 +369,7 @@ MODULES = ModuleTable({
     "timing": _app("packages/pcb-routing/timing-vision", "rules", "stackup", "impedance", optional=True),
     "length": _app("packages/pcb-routing/length-tuning", "geometry", "rules", "stackup", "timing", "xsignals", optional=True),
     # High-speed suite: rule query scopes (InxSignal...), xSignals, topology, parallel segments, return path, field solver.
-    "query-exchange": _app("packages/query/query-exchange"),
+    "query-exchange": _app("packages/query/query-exchange", "layers"),
     "query": _app("packages/query/query", "geometry", "model", "design-query", "query-exchange", optional=True),
     "xsignals": _app("packages/pcb-routing/xsignals", "rules", "query", optional=True),
     "signals-panel": _app("packages/editor-tools/signals-panel", "rules", "signals", "net-intent", "net-intent-index", optional=True),
@@ -396,7 +396,7 @@ MODULES = ModuleTable({
     # Library tools (create_footprint, create_symbol, validate_library_def, update_parts_from_library).
     "component-families": _app("packages/library/component-families", "model"),
     "library-pairing": _app("packages/library/library-pairing"),
-    "library-store": _app("packages/library/library-store", "sha256", "library-pairing"),  # content hashes, 3D blob table, health checks (library-management)
+    "library-store": _app("packages/library/library-store", "layers", "sha256", "library-pairing"),  # content hashes, 3D blob table, health checks (library-management)
     "library": _app("packages/library/library-panel", "model", "parts", "component-families", "library-store", "wire-edit", "pcb-appearance"),
     # Package families for the wizard (footprint-packages.js installs into whichever loads second).
     "footprint-packages": _app("packages/library/footprint-packages", "spatial", optional=True),

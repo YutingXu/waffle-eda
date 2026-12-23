@@ -168,7 +168,7 @@ globalThis.WaffleDesignQueryContext = (() => {
     const type = folded(part.generic?.family || definition?.generic?.family || definition?.genericPart?.family);
     return type || prefixFamilies[folded(definition?.prefix || String(part.ref || row.component || "").replace(/[\d?].*$/,""))] || null;
   }
-  const copper = l => l === "Top" ? 0 : l === "Bottom" ? 127 : /^Inner ([1-9]\d?)$|^Inner (1[01]\d|12[0-6])$/.test(l || "") ? Number(l.slice(6)) : null;
+  const copper = l => { const i = WaffleLayers.index(l); return i < 0 ? null : i; };
   function layerRange(row) {
     if (row.span) return row.span;
     const item=row.item || row;
@@ -396,7 +396,7 @@ globalThis.WaffleDesignQueryContext = (() => {
           if(found.length>1)return issue("ambiguous-reference","Choose one matching design identity.");
           if(found.length) return result(found[0],found[0].name,role==="signal" ? {signalId:found[0].id} : {entityId:found[0].id});
         }
-        return {target:{name}};
+        return {target:{name:role === "layer" ? WaffleLayers.keyed(name) : name}};
       });
     }
     function relation(row,role,target) {

@@ -483,6 +483,27 @@ class Authoring(unittest.TestCase):
         self.assertIn("Main", refused)
         self.assertIn("source pcb", refused)
 
+    def test_layers_by_any_name(self):
+        # Every tool that takes a layer takes it by its Altium name too, and refuses a name that is no layer of the board.
+        path = self.dir / "Layers.waffle"
+        tracks = [{"id": "t%d" % i, "kind": "track", "layer": layer, "net": "A", "width": 0.2, "points": [[2, 2 + i], [8, 2 + i]]} for i, layer in enumerate(["Top", "Bottom Layer"])]
+        write_design(path, {"name": "Layers", "library": [], "documents": [{"id": "pcb", "kind": "pcb", "name": "Board", "outline": [[0, 0], [20, 0], [20, 20], [0, 20]], "items": tracks}]})
+        t = self.server(path).tool
+        ends = {"from": {"x": 10, "y": 10}, "to": {"x": 15, "y": 10}, "net": "B"}
+        bus = {"starts": [{"x": 10, "y": 12}, {"x": 10, "y": 13}], "nets": ["D0", "D1"], "to": [15, 12.5], "width": 0.2}
+        calls = (("list_items", {}, "layer", lambda r: [i["id"] for i in r["items"]]), ("run_command", {"command": "select"}, "args", lambda r: r["ids"]),
+                 ("route_connection", ends, "layer", lambda r: r["layer"]), ("suggest_route", ends, "layer", lambda r: r["alternatives"][0]["layers"]),
+                 ("multi_route", bus, "layer", lambda r: r["layer"]), ("propose_routing", {}, "layers", lambda r: r["mode"]),
+                 ("render", {"format": "svg"}, "hidden_layers", lambda r: r["sha256"]), ("field_solve", {}, "layer", lambda r: r["geometry"]["key"]))
+        for tool, args, field, read in calls:
+            given = lambda layer: {**args, field: {"args": {"layer": layer}}.get(field, [layer] if field.endswith("s") else layer)}
+            by_key = read(t(tool, given("Bottom")))
+            self.assertEqual(read(t(tool, given("Bottom Layer"))), by_key, tool)
+            if tool != "propose_routing":
+                self.assertNotEqual(read(t(tool, given("Top"))), by_key, tool)
+            if tool not in ("multi_route", "propose_routing"):
+                self.assertIn('"Nonsense" is no layer', t(tool, given("Nonsense"), error=True), tool)
+
     def test_empty_documents_project_clear_error(self):
         path = self.dir / "ZeroDocs.waffle"
         write_design(path, {"name": "ZeroDocs", "library": [], "documents": []})
