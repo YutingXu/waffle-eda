@@ -552,6 +552,19 @@ function flexAndMixedStacks() {
   }
   assert.deepEqual(result.steps.get("pcb").electrical.points.map(row=>[row.net,row.exposed]).sort(),[["B","e"],["T","e"]]);
 
+  // A stiffener with its own outline, on a board without regions.
+  board.stackup.stiffeners = [{id:"s1",name:"Tail",side:"Bottom",material:"FR-4",thickness:.2,points:[[1,1],[6,1],[6,4],[1,4]]}];
+  S.touch(board);
+  {
+    const own = R.read(O.build(project,board.id,{date,origin:"absolute"}).bytes), plot = own.steps.get("pcb").layers.get("stiffener_bottom");
+    assert.equal(own.matrix.layers.get("stiffener_bottom").subtype,"STIFFENER");
+    assert.equal(plot.features.length,1);
+    assert.deepEqual([plot.bbox[2]-plot.bbox[0],plot.bbox[3]-plot.bbox[1]],[5,3]);
+    assert.ok(!own.matrix.layers.has("stiffener_top"));
+  }
+  delete board.stackup.stiffeners;
+  S.touch(board);
+
   // Regression: stepped 4L+2L rigid board + shared Top Stiffener/Bottom Solder Mask across main and substacks (Finding 1).
   {
     const base4 = S.preset("4").layers;

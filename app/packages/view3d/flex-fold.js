@@ -9,7 +9,7 @@
 // so an animation from t = 0 (flat) to t = 1 (folded) plays the fold sequence.
 //
 // Geometry. The bend zone is the strip of the bend's width across the line (width 0 = the
-// neutral-axis arc length, radius x angle). Inside the zone the board wraps a cylinder whose
+// neutral-axis arc length, angle x (inside radius + half the thickness)). Inside the zone the board wraps a cylinder whose
 // neutral-axis arc length equals the zone width, so the flex neither stretches nor shrinks;
 // past the zone everything moves rigidly. A point at distance s across the line (toward the
 // moving side) and height z' above the neutral axis maps, for a fold toward the top, to

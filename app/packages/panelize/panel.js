@@ -791,6 +791,14 @@ globalThis.WafflePanel = (() => {
         }
       }
     }
+    // Coverlay, stiffener and bend drawing layers of flex boards. A mirrored board has them on the other side.
+    const flexLayers = new Map();
+    for (const inst of G.instances) for (const L of modelOf(inst.board).flex?.layers || []) {
+      const key = inst.transform.layer(L.key);
+      if (!flexLayers.has(key)) flexLayers.set(key, key === L.key ? L : WaffleRigidFlex.filmLayer(key));
+      if (!layers.has(key)) layers.set(key, []);
+    }
+    const flex = flexLayers.size ? {layers: [...flexLayers.values()], notes: [...new Set(models.flatMap(m => m.flex?.notes || []))]} : null;
     const drills = [], parts = [], dnp = new Set();
     let pourRegions = 0;
     for (const inst of G.instances) {
@@ -850,9 +858,6 @@ globalThis.WafflePanel = (() => {
     }
     const silk = layers.get("Silk");
     if (silk) for (const s of textStrokes(G)) silk.push({t: "stroke", points: s, width: Math.max(.12, G.texts[0].size / 7)});
-    // Coverlay, stiffener and bend drawing layers of flex boards, in the first board's order.
-    const flexLayers = new Map(models.flatMap(m => (m.flex?.layers || []).map(L => [L.key, L])));
-    const flex = flexLayers.size ? {layers: [...flexLayers.values()], notes: [...new Set(models.flatMap(m => m.flex?.notes || []))]} : null;
     const extraLayers = [];
     if (G.vlines.length) {
       // V-cut gets a mechanical layer no board uses, so it never shares a file name with board artwork.

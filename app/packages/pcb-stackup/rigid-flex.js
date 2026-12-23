@@ -771,6 +771,11 @@ globalThis.WaffleRigidFlex = (() => {
   // Gerber layers for coverlay, stiffeners and the region drawing. Returns
   // null for a board without flex data. Features use the fab-outputs feature
   // records ({t:"pour"|"region"|"stroke", ...}).
+  // File name and X2 function of a coverlay or stiffener film ("Top coverlay" … "Bottom stiffener").
+  function filmLayer(key) {
+    const [side, kind] = key.split(" "), title = kind === "coverlay" ? "Coverlay" : "Stiffener";
+    return {key, ext:(kind === "coverlay" ? "GC" : "GST") + side[0], title:side + " " + title, group:"Rigid-flex", fileFunction:"Other," + title + (side === "Top" ? "Top" : "Bot"), polarity:"Positive"};
+  }
   function fabLayers(doc, defs, opts = {}) {
     const R = regionsResolved(doc, defs), out = [];
     for (const side of ["Top", "Bottom"]) {
@@ -780,12 +785,11 @@ globalThis.WaffleRigidFlex = (() => {
       const openings = coverlayOpenings(doc, defs, side, {project:opts.project});
       const features = regs.flatMap(g => WafflePolygonPour.boolean([[g.points], openings.filter(o => o.region === g).map(o => o.poly)], w => w[0] !== 0 && w[1] === 0, 1e6))
         .map(p => ({t:"pour", fn:null, rings:[p.outline, ...p.holes].map(flat)}));
-      out.push({key:side + " coverlay", ext:side === "Top" ? "GCT" : "GCB", title:side + " Coverlay", group:"Rigid-flex", fileFunction:"Other,Coverlay" + (side === "Top" ? "Top" : "Bot"), polarity:"Positive", features, openings});
+      out.push({...filmLayer(side + " coverlay"), features, openings});
     }
     for (const side of ["Top", "Bottom"]) {
       const list = R.stiffeners.filter(s => s.side === side);
-      if (list.length) out.push({key:side + " stiffener", ext:side === "Top" ? "GSTT" : "GSTB", title:side + " Stiffener", group:"Rigid-flex", fileFunction:"Other,Stiffener" + (side === "Top" ? "Top" : "Bot"), polarity:"Positive",
-        features:list.map(s => ({t:"region", fn:null, points:s.points}))});
+      if (list.length) out.push({...filmLayer(side + " stiffener"), features:list.map(s => ({t:"region", fn:null, points:s.points}))});
     }
     if (!R.flexBoard) return out.length ? {layers:out, regionAt:R.regionAt, split:false, notes:[]} : null;
     const lines = [], labels = [];
@@ -911,6 +915,6 @@ globalThis.WaffleRigidFlex = (() => {
   }
 
   return Object.freeze({regions, setRegions, pickPlanningLine, splitRegion, mergeRegions, splitPolygon, assignStack, addBend, editBend, removeBend, addStiffener, editStiffener, removeStiffener,
-    regionsResolved, regionAt, stacksAlong, piecesAlong, minBendRadius, bansVias, unmarkedFlex, RATIOS, check, fabLayers, coverlayOpenings, fabNotes, setPlanning, planning:isPlanning, drawPlanning,
+    regionsResolved, regionAt, stacksAlong, piecesAlong, minBendRadius, bansVias, unmarkedFlex, RATIOS, check, filmLayer, fabLayers, coverlayOpenings, fabNotes, setPlanning, planning:isPlanning, drawPlanning,
     geometry:Object.freeze({area, inside, box, segDist, segSegDist, convexOverlap, polyOverlap, areaOverlap, segInside}), has:own});
 })();

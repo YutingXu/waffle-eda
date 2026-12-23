@@ -639,6 +639,14 @@ assert.match(mutate("<LogisticHeader>", "<LogisticHeader><Bogus/>").errors.join(
     }
     const stiffPoly = child(all(lfByRef.get("STIFFENER_BOTTOM"), "Contour")[0], "Polygon");
     assert.equal(Math.max(...stiffPoly.children.map(q => +q.attrs.x)) - Math.min(...stiffPoly.children.map(q => +q.attrs.x)), 20, "STIFFENER_BOTTOM spans board width");
+    // A stiffener with its own outline is exported at that outline.
+    fpcb.stackup.layers.pop();
+    fpcb.stackup.stiffeners = [{id: "s1", name: "Tail", side: "Top", material: "Polyimide", thickness: 0.2, points: [[2, 2], [7, 2], [7, 10], [2, 10]]}];
+    WaffleStackup.touch(fpcb);
+    const outS = X.build(fp, fpcb, {date, origin: "absolute"}), own = all(X.parse(outS.content), "LayerFeature").find(n => n.attrs.layerRef === "STIFFENER_TOP");
+    assert.deepEqual(X.check(outS.content).errors, []);
+    const ownXs = child(all(own, "Contour")[0], "Polygon").children.map(q => +q.attrs.x);
+    assert.equal(Math.max(...ownXs) - Math.min(...ownXs), 5);
   }
 
   // Finding 8c: check() rejects Rev C-only features in Rev B, invalid Color RGB, Package height<=0, and duplicate IDs/names.

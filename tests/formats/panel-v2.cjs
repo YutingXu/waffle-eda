@@ -17,6 +17,27 @@ const rectangular = b => { b.outline = [[0, 0], [36, 0], [36, 22], [0, 22]]; del
 const gerbersClean = r => { for (const f of r.files.filter(f => f.kind === "gerber")) assert.deepEqual(gerberCheck(f.content).issues, [], f.name); };
 const codes = c => c.items.map(i => i.code);
 
+// ---- an all-flex board: its coverlay, stiffener and bend layers repeat, on the other side for a mirrored board ----
+{
+  const p = A.project("FPC", []), b = boardOf(p) || p.documents[p.documents.push(A.sheet("pcb", "FPC")) - 1];
+  b.outline = [[0, 0], [30, 0], [30, 10], [0, 10]];
+  b.stackup = WaffleStackup.normalize({version: 1, main: {name: "FPC", flex: true}, layers: WaffleStackup.flexLayers(["Top", "Bottom"], WaffleStackup.preset(2).layers), bends: [{id: "b", name: "B", a: [15, 0], b: [15, 10], angle: 90, radius: 2}]});
+  b.items.push({id: "p1", kind: "pad", number: "", layer: "Top", x: 5, y: 5, w: 1, h: 1, shape: "rect", net: "A"});
+  WaffleRigidFlex.addStiffener(b, {name: "Tail", side: "Bottom", thickness: .2, points: [[22, 1], [29, 1], [29, 9], [22, 9]]});
+  const d = P.create(p, {board: b.id, rows: 1, cols: 2, cells: {"0,1": {mirror: true}}}); p.documents.push(d);
+  const r = P.build(p, d, {date}), layer = k => r.model.layers.get(k);
+  assert.deepEqual(r.model.flex.layers.map(l => l.ext).sort(), ["GCB", "GCT", "GM15", "GSTB", "GSTT"]);
+  assert.equal(layer("Top coverlay").length, 2); assert.equal(layer("Bottom coverlay").length, 2);
+  assert.deepEqual(["Top coverlay", "Bottom coverlay"].map(k => layer(k).filter(f => f.rings.length > 1).length), [1, 1], "the pad opening is on the top of one board and the bottom of its mirror image");
+  assert.equal(layer("Bottom stiffener").length, 1); assert.equal(layer("Top stiffener").length, 1, "the mirrored board has its stiffener on top");
+  assert.ok(!layer("Rigid-flex regions").some(f => f.note), "one board's notes are not drawn over the next");
+  for (const {ext} of r.model.flex.layers) assert.ok(r.files.some(f => f.name.endsWith("." + ext)), ext);
+  gerbersClean(r);
+  b.stackup = WaffleStackup.normalize({...WaffleStackup.preset(4), derived: undefined, substacks: [{id: "f", name: "Flex", flex: true, layers: WaffleStackup.flexLayers(["Top", "Bottom"], WaffleStackup.preset(4).layers)}]});
+  WaffleRigidFlex.splitRegion(b, {a: [15, 0], b: [15, 10]}); WaffleRigidFlex.assignStack(b, WaffleRigidFlex.regionAt(b, [20, 5]).id, "f");
+  assert.throws(() => P.build(p, d, {date}), /layer stack differs from region to region/);
+}
+
 // ---- format: old panels are unchanged, new fields optional, unknown fields kept ----------------
 {
   const {p, d} = withPanel({rows: 2, cols: 3});

@@ -12,6 +12,15 @@ const X = WaffleXML, MC = WaffleMCAD, I = WaffleIDX, A = Waffle;
 const DATE = "2026-11-19T12:00:00Z";
 const near = (a, b, e, m) => assert.ok(Math.abs(a - b) <= e, (m ? m + ": " : "") + a + " vs " + b);
 
+// ---- bend lines: a zone width left to follow from the radius reaches the mechanical side ----------
+{
+  const p = mcadBoard(), d = p.documents[0], S = WaffleStackup, st = S.preset(2); delete st.derived;
+  d.stackup = S.normalize({version: 1, main: {name: "FPC", flex: true}, layers: S.flexLayers(["Top", "Bottom"], st.layers.filter(S.isCopper)), bends: [{id: "b", name: "B", a: [33, 0], b: [33, 40], angle: 90, radius: 2}]});
+  const r = I.baseline(p, d, {date: DATE}), t = WaffleRigidFlex.regionsResolved(d, new Map()).bends[0].thickness;
+  assert.deepEqual(r.problems, []);
+  near(MC.exportSnapshot(p, d, {}).bends[0].width, (2 + t / 2) * Math.PI / 2, 1e-4, "bend zone width");
+}
+
 // ---- the baseline: golden, structure, determinism -------------------------------------------
 {
   const p = mcadBoard(), d = p.documents[0];

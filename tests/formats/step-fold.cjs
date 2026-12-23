@@ -86,4 +86,16 @@ const box=r=>r.bbox.map(v=>+v.toFixed(3));
   assert.notEqual(P.piece([10,15]),P.fixed,"the left end folds");for(let k=0;k<3;k++)near(mp.matrix[12+k],want[k],1e-6,"model origin follows the fold");
   assert.ok(r.stats.solids>=c.solids-1,"merged model solids read back");log("with a STEP model:",JSON.stringify(c),out.notes.length,"notes");
 }
+// An all-flex board has no regions: it folds all the same, and a stiffener with its own outline is a body of its own.
+{
+  const doc=A.sheet("pcb","FPC"),p={name:"FPC",documents:[doc],library:[]};doc.outline=[[0,0],[60,0],[60,12],[0,12]];
+  const st=ST.preset(2);delete st.derived;
+  doc.stackup=ST.normalize({version:1,main:{name:"FPC",flex:true},layers:ST.flexLayers(["Top","Bottom"],st.layers.filter(ST.isCopper)),bends:[{id:"b",name:"B",a:[30,0],b:[30,12],angle:90,radius:2}]});
+  const before=SI.tessellate(S.build(p,doc,{deterministic:true}).text);
+  RF.addStiffener(doc,{name:"Tail",side:"Bottom",thickness:.3,material:"FR-4",points:[[48,1],[59,1],[59,11],[48,11]]});
+  const text=S.build(p,doc,{deterministic:true}).text,flat=SI.tessellate(text),fold=S.build(p,doc,{deterministic:true,fold:1}),folded=SI.tessellate(fold.text);
+  checkStepShell(S.parse(text),{folded:true});checkStepShell(S.parse(fold.text),{folded:true});
+  assert.equal(flat.stats.solids,before.stats.solids+1);near(vol(flat)-vol(before),11*10*.3,1e-3,"stiffener volume");near(before.bbox[2]-flat.bbox[2],.3,1e-6,"below the board");
+  assert.ok(folded.bbox[5]-folded.bbox[2]>20,"folded: "+box(folded));
+}
 

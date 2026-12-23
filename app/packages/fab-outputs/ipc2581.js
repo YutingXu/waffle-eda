@@ -156,11 +156,9 @@ globalThis.WaffleIPC2581 = (() => {
     addLayer("Bottom silk", "SILKSCREEN_BOTTOM", "SILKSCREEN", "BOTTOM");
     // Rigid-flex coverlay, stiffener and region drawings (fab-outputs flex layers).
     for (const L of model.flex?.layers || []) {
-      if (layerName.has(L.key)) continue;
-      const fn = /coverlay/i.test(L.key) ? (revC ? "COATINGNONCOND" : "OTHER")
-        : /stiffener/i.test(L.key) ? (revC ? "STIFFENER" : "OTHER")
-        : /region/i.test(L.key) ? "DOCUMENT" : "OTHER";
-      addLayer(L.key, ident(L.key).toUpperCase(), fn, /^Bottom/.test(L.key) ? "BOTTOM" : "TOP");
+      const film = /^(Top|Bottom) (coverlay|stiffener)$/.exec(L.key);
+      if (film) ensureSurface(film[2] === "coverlay" ? "Coverlay" : "Stiffener", film[1] === "Bottom");
+      else addLayer(L.key, ident(L.key).toUpperCase(), /region/i.test(L.key) ? "DOCUMENT" : "OTHER", "TOP");
     }
     // IPC separates routed slots from round holes on the same drill span.
     const groups = FO.drillGroups(model).flatMap(g => {
