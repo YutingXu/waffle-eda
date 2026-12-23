@@ -61,6 +61,9 @@ async function run(){
     // A live number changes another object meanwhile, and its dimension: what the drag has moved is no part of that.
     const via=h.doc().items.find(i=>i.id==="live"),x=++live;
     h.derive(()=>{via.x=x;},{source:"numeric-field",touched:[{doc:h.doc(),items:[via]}]});
+    // Refilled copper lands under the drag, which has moved the object again by then.
+    assert.ok(h.drag()?.before,"the drag goes on");
+    h.derive(()=>{(h.doc().pcbDrawing||={annotations:{}}).pours=[];},{source:"pours",touched:[{doc:h.doc(),items:[],fields:["pcbDrawing"]}]});
     send("pointerup",[at[0]+1,at[1]]);
     const after=await pointsOf(id);
     after.forEach((q,i)=>assert.deepEqual([q[0]-before[i][0],q[1]-before[i][1]].map(v=>Math.round(v*1e6)/1e6),[1,0],id+" moves rigidly"));

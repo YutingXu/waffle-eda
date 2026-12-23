@@ -2395,7 +2395,7 @@ globalThis.WaffleLength = (() => {
       properties() { return {style: "sawtooth", phase: true, distance, tolerance, target: 0, rounding: params.rounding, styles: [{value: "sawtooth", label: "Sawtooth (phase)"}], roundings: ROUNDINGS.map(v => ({value: String(v), label: v + " %"}))}; },
       overlay() { return last ? {preview: last.preview, gauge: last.gauge, window: last.window, sites: last.sites} : null; },
       commit() { if (!last) compute(cursor); invalidate(board, [net, partner]); return last.plan; },
-      cancel() { last = null; }
+      copper: at => tunedCopper(at, net), cancel() { last = null; }
     };
     compute(cursor);
     return session;
@@ -2411,6 +2411,12 @@ globalThis.WaffleLength = (() => {
     const map = new Map(); for (const p of globalThis.WaffleRules.detectDiffPairs([...nets])) { map.set(p.positive, p); map.set(p.negative, p); }
     namePairCache.set(board, {items: board.items, n: (board.items || []).length, map});
     return map;
+  }
+  // What a session's plan cuts and lays again (its copper(), on the board as it is now): the tracks and meanders of
+  // its net, and of the pair's other net.
+  function tunedCopper(board, net) {
+    const other = pairPartner(board, net)?.partner;
+    return [...board.items.filter(i => i.kind === "track"), ...meanders(board)].filter(i => i.net === net || other && i.net === other);
   }
   function pairPartner(board, net) {
     for (const p of diffPairList(board)) {
@@ -2666,7 +2672,7 @@ globalThis.WaffleLength = (() => {
         }
         return out;
       },
-      cancel() { last = null; }
+      copper: at => tunedCopper(at, net), cancel() { last = null; }
     };
     compute(cursor);
     return session;
@@ -2829,7 +2835,7 @@ globalThis.WaffleLength = (() => {
       lastPlan = plan;
       const shortNote = !r.ok ? " · no room" : isShort ? " (" + r.shortfall.toFixed(3) + " mm short)" : "";
       const gauge = {
-        at: [...p], length: added, target: added + (r.shortfall || 0), tolerance: 0.05, ratio: 1, status, fraction: 1, windowFrom: 0.85, windowTo: 1,
+        at: [...p], length: added, target: added + (r.shortfall || 0), tolerance: 0.05, delta: -(r.shortfall || 0), ratio: 1, status, fraction: 1, windowFrom: 0.85, windowTo: 1,
         text: (handle === "amplitude" ? "Amplitude " + curAmp.toFixed(2) + " mm" : "Span " + (curWin[1] - curWin[0]).toFixed(2) + " mm") + " · +" + added.toFixed(3) + " mm" + shortNote
       };
       lastOverlay = {
@@ -2849,6 +2855,7 @@ globalThis.WaffleLength = (() => {
         if (lastPlan.meanders?.set?.length) finalizeMeanderSigs(workBoard, defs, lastPlan.meanders.set);
         return lastPlan;
       },
+      copper: at => tunedCopper(at, def.net),
       cancel() { lastPlan = null; lastOverlay = null; lastResult = null; }
     };
   }
