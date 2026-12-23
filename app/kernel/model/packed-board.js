@@ -4,28 +4,39 @@
 // so lists, Maps and === work on it as on the plain object. Every value reads back bit for bit, in the
 // row's key order (plain). Not WafflePackedStore, which holds what is derived from the items.
 //
-// Tables. One per kind, exact key order, value type of each key, and whether every number of the row is on
-// the grid (whole 1e-6 mm within Int32). A field is one column:
+// Tables. A row's shape is its kind, exact key order, the value type of each key, and whether every number of
+// it is on the grid (whole 1e-6 mm within Int32). A shape that MANY rows have gets a table; the rows of a
+// rarer one are kept as they came, behind the same views (Loose). A field is one column:
 //   number     Int32 on the grid, else Float64 (-0, NaN and infinities too)
 //   string     Uint32 index into the board's counted strings; the id, unique, is kept as it is
 //   boolean    Uint8
 //   points     start and count in the board's one pool of points, two Int32 or two Float64 each
 //   null, undefined and the kind are the table's; anything else is kept by reference and must not be edited
+// A row given to add or replace is the board's from then on: a loose one is that object. Its symbol keys are
+// not kept, as a worker's messages do not carry them; the page's rows can have one (model.js occurrenceSource).
 //
 // Views. A view cannot be written: assigning to it throws. Its fields are not own properties, so a
 // whole-row expression ({...row}, Object.keys, JSON.stringify) needs plain(row), and an own-key test has().
-//   make() -> a board's tables:
-//     add(row) -> its view
+//   make(many = MANY) -> a board's tables, one for each shape that many rows have:
+//     add(row) -> its view. row, here and below, is a plain row or a view
 //     replace(view, row) -> a view of the row as it was; view is the row as it is now
 //     release(view)   its slot may be reused, and any later read of the view throws
-//     bytes() -> {columns, points, strings, handles, total, tables, rows}
+//     bytes() -> {columns, points, strings, handles, loose, fixed, total, tables, rows}
 //   is(row), has(row, key), plain(row), pointCount(row), readPoints(row, out): a view or a plain row alike
 globalThis.WafflePackedBoard = (() => {
   const GRID = 1e6, LIMIT = 2147483647;
+  // What a table costs before its rows, and each of its columns, in bytes of V8's heap (measured by
+  // tests/core/packed-board.cjs). MANY rows held plain cost more than such a table and the rows in it.
+  const TABLE = 500, COLUMN_OWN = 280, MANY = 64;
   const INT = 0, FLOAT = 1, STRING = 2, FLAG = 3, POINTS = 4, HANDLE = 5, ID = 6, SAME = 7;
   const COLUMN = {[INT]: Int32Array, [FLOAT]: Float64Array, [STRING]: Uint32Array, [FLAG]: Uint8Array, [POINTS]: Uint32Array};
-  // Field name -> its place in every table's `at`.
+  // Field name -> its place in every table's `at`. The first use of a name gives views its getter.
   const places = new Map();
+  function placeOf(key) {
+    let place = places.get(key);
+    if (place === undefined) { places.set(key, place = places.size); Row.field(key, place); }
+    return place;
+  }
   const larger = n => n + (n >> 3) + 8;
   // Tested on the value the getter computes.
   function onGrid(v) {
@@ -49,6 +60,25 @@ globalThis.WafflePackedBoard = (() => {
       default: return v === null ? SAME : key === "points" && isPath(v) ? POINTS : HANDLE;
     }
   }
+  // The shape of the row last asked about, as a number that rows of one shape share (and, rarely, others),
+  // and what Table.fits compares.
+  const shape = {keys: [], types: [], exact: true, hash: 0}, marks = new Map();
+  function shapeOf(row) {
+    const keys = Object.keys(row);
+    let exact = true, hash = keys.length;
+    const mix = n => { hash = Math.imul(hash ^ n, 0x9E3779B1); hash ^= hash >>> 15; };
+    for (let k = 0; k < keys.length; k++) {
+      const v = row[keys[k]], type = shape.types[k] = typeOf(keys[k], v);
+      if (type === FLOAT) exact &&= onGrid(v);
+      else if (type === POINTS) exact &&= v.every(([x, y]) => onGrid(x) && onGrid(y));
+      mix(8 * placeOf(keys[k]) + type);
+      if (type === SAME) { if (!marks.has(v)) marks.set(v, marks.size); mix(marks.get(v)); }
+    }
+    mix(exact ? 1 : 0);
+    shape.keys = keys; shape.exact = exact;
+    // A small integer in every engine.
+    return shape.hash = hash >>> 2;
+  }
   const released = () => { throw Error("A packed row was read after its release."); };
 
   // A view: its table (null once released) and its slot there.
@@ -63,23 +93,33 @@ globalThis.WafflePackedBoard = (() => {
       const absent = Object.prototype[key];
       Object.defineProperty(Row.prototype, key, {configurable: true, enumerable: true, get() {
         const table = this.#table ?? released(), column = table.at[place];
-        return column === undefined ? absent : table.read(column, this.#slot);
+        return column === undefined ? table.rows ? table.rows[this.#slot][key] : absent : table.read(column, this.#slot);
       }});
     }
     toJSON() { throw Error("A packed row has no JSON of its own: use WafflePackedBoard.plain(row)."); }
   }
 
   class Table {
-    constructor(board, row, exact) {
-      this.board = board; this.exact = exact; this.capacity = 0; this.end = 0; this.free = [];
+    // The table of the shape last asked about, which row has. next: another whose number is the same.
+    constructor(board, row, next) {
+      const {exact} = shape;
+      this.board = board; this.exact = exact; this.capacity = 0; this.end = 0; this.free = []; this.next = next;
       this.at = [];
-      this.columns = Object.keys(row).map(key => {
-        let place = places.get(key), type = typeOf(key, row[key]);
-        if (place === undefined) { places.set(key, place = places.size); Row.field(key, place); }
-        if (type === FLOAT && exact) type = INT;
+      this.columns = shape.keys.map((key, k) => {
+        const type = shape.types[k] === FLOAT && exact ? INT : shape.types[k];
         const column = {key, type, data: type === SAME ? row[key] : COLUMN[type] ? new COLUMN[type](0) : [], count: type === POINTS ? new Uint32Array(0) : null};
-        return this.at[place] = column;
+        return this.at[placeOf(key)] = column;
       });
+    }
+    // Whether row, whose shape was last asked about, has this table's.
+    fits(row) {
+      const {keys, types, exact} = shape, {columns} = this;
+      if (exact !== this.exact || keys.length !== columns.length) return false;
+      for (let k = 0; k < columns.length; k++) {
+        const {key, type, data} = columns[k];
+        if (key !== keys[k] || type !== (types[k] === FLOAT && exact ? INT : types[k]) || type === SAME && data !== row[key]) return false;
+      }
+      return true;
     }
     grow() {
       const wider = old => { const next = new old.constructor(this.capacity); next.set(old); return next; };
@@ -127,6 +167,33 @@ globalThis.WafflePackedBoard = (() => {
         else if (c.type === HANDLE || c.type === ID) c.data[slot] = undefined;
       }
       this.free.push(slot);
+    }
+  }
+
+  // The rows of shapes too rare for a table, each the object it came as, with its view and its shape's number.
+  class Loose {
+    constructor() { this.at = []; this.rows = []; this.views = []; this.shapes = []; this.free = []; this.count = new Map(); }
+    get end() { return this.rows.length; }
+    put(row) {
+      const slot = this.free.length ? this.free.pop() : this.rows.length;
+      this.rows[slot] = row; this.shapes[slot] = shape.hash; this.views[slot] = undefined;
+      this.count.set(shape.hash, (this.count.get(shape.hash) ?? 0) + 1);
+      return slot;
+    }
+    clear(slot) {
+      const at = this.shapes[slot], n = this.count.get(at) - 1;
+      if (n) this.count.set(at, n); else this.count.delete(at);
+      this.rows[slot] = this.views[slot] = undefined; this.shapes[slot] = -1;
+      this.free.push(slot);
+    }
+    // The rows of a shape that has its table now, moved there under their views.
+    give(hash, table) {
+      for (let slot = 0; slot < this.end; slot++) {
+        const view = this.views[slot], row = this.rows[slot];
+        if (this.shapes[slot] !== hash || !view || (shapeOf(row), !table.fits(row))) continue;
+        Row.move(view, table, table.put(row));
+        this.clear(slot);
+      }
     }
   }
 
@@ -183,66 +250,69 @@ globalThis.WafflePackedBoard = (() => {
     }
   }
 
-  function make() {
-    const tables = [], board = {strings: new Strings(), points: new Points(tables)}, root = new Map();
-    // The row's table, by a walk over its keys and the type of each value.
+  function make(many = MANY) {
+    const tables = [], board = {strings: new Strings(), points: new Points(tables)}, byShape = new Map(), loose = new Loose();
     function tableOf(row) {
-      let node = root, exact = true;
-      for (const key of Object.keys(row)) {
-        const v = row[key], type = typeOf(key, v), mark = type === SAME ? v : type;
-        if (type === FLOAT) exact &&= onGrid(v);
-        else if (type === POINTS) exact &&= v.every(([x, y]) => onGrid(x) && onGrid(y));
-        let next = node.get(key);
-        if (!next) node.set(key, next = new Map());
-        node = next.get(mark);
-        if (!node) next.set(mark, node = new Map());
-      }
-      let table = node.get(exact);
-      if (!table) { node.set(exact, table = new Table(board, row, exact)); tables.push(table); }
+      const hash = shapeOf(row), first = byShape.get(hash);
+      for (let table = first; table; table = table.next) if (table.fits(row)) return table;
+      if ((loose.count.get(hash) ?? 0) < many - 1) return loose;
+      const table = new Table(board, row, first);
+      byShape.set(hash, table); tables.push(table);
+      loose.give(hash, table);
       return table;
     }
-    const add = row => { const table = tableOf(row); return new Row(table, table.put(row)); };
-    function replace(view, row) {
-      const past = new Row(Row.table(view), Row.slot(view)), table = tableOf(row);
-      Row.move(view, table, table.put(row));
+    const own = view => { if (Row.table(view) === loose) loose.views[Row.slot(view)] = view; return view; };
+    const add = source => { const row = plain(source), table = tableOf(row); return own(new Row(table, table.put(row))); };
+    function replace(view, source) {
+      const row = plain(source), past = own(new Row(Row.table(view), Row.slot(view))), table = tableOf(row), slot = table.put(row);
+      Row.move(view, table, slot); own(view);
       return past;
     }
     function release(view) {
       Row.table(view).clear(Row.slot(view));
       Row.move(view, null, 0);
     }
-    // What the tables hold: their arrays with the spare room, eight bytes an entry of a list, and a string as
-    // sixteen bytes and its characters. Values kept by reference count as their entry only.
+    // What the board holds: the tables' arrays with the spare room, what each table and column costs besides
+    // (fixed), eight bytes an entry of a list, a string as sixteen bytes and its characters, and the loose rows
+    // as plain objects. Values that a table keeps by reference count as their entry only.
     function bytes() {
-      const out = {columns: 0, points: board.points.wide.byteLength, strings: 0, handles: 0, total: 0, tables: tables.length, rows: 0};
+      const out = {columns: 0, points: board.points.wide.byteLength, strings: 0, handles: 0, loose: 48 * loose.count.size, fixed: 0, total: 0, tables: tables.length, rows: 0};
       const text = s => { let wide = 1; for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) > 255) wide = 2; return 16 + wide * s.length; };
+      const size = v => typeof v === "string" ? text(v) : typeof v === "number" ? Number.isInteger(v) ? 0 : 16 : v === null || typeof v !== "object" ? 0 :
+        Array.isArray(v) ? v.reduce((n, x) => n + 8 + (typeof x === "number" ? 0 : size(x)), 48) : Object.values(v).reduce((n, x) => n + 8 + size(x), 24);
       for (const t of tables) {
-        out.rows += t.end - t.free.length;
+        out.rows += t.end - t.free.length; out.fixed += TABLE + COLUMN_OWN * t.columns.length;
         for (const c of t.columns) {
           if (COLUMN[c.type]) out.columns += c.data.byteLength + (c.count ? c.count.byteLength : 0);
           else if (c.type === ID) for (const id of c.data) out.strings += 8 + (id === undefined ? 0 : text(id));
           else if (c.type === HANDLE) out.handles += 8 * c.data.length;
         }
       }
+      for (const row of loose.rows) { out.loose += 24; if (row) { out.rows++; out.loose += size(row); } }
       // An entry of the list, its count, and its entry in the map from string to index.
       for (const s of board.strings.list) out.strings += 40 + (s === undefined ? 0 : text(s));
-      out.total = out.columns + out.points + out.strings + out.handles;
+      out.total = out.columns + out.points + out.strings + out.handles + out.loose + out.fixed;
       return out;
     }
     return {add, replace, release, bytes};
   }
 
   // An own-key test, for a view and a plain object alike.
-  const has = (row, key) => Row.is(row) ? Row.table(row).at[places.get(key)] !== undefined : Object.hasOwn(row, key);
+  function has(row, key) {
+    if (!Row.is(row)) return Object.hasOwn(row, key);
+    const {rows, at} = Row.table(row);
+    return rows ? Object.hasOwn(rows[Row.slot(row)], key) : at[places.get(key)] !== undefined;
+  }
   // The row as a plain object; a plain row is itself.
   function plain(row) {
     if (!Row.is(row)) return row;
-    const out = {}, table = Row.table(row), slot = Row.slot(row);
-    for (const c of table.columns) {
-      const value = table.read(c, slot);
-      if (c.key === "__proto__") Object.defineProperty(out, c.key, {value, writable: true, enumerable: true, configurable: true});
-      else out[c.key] = value;
-    }
+    const out = {}, table = Row.table(row), slot = Row.slot(row), held = table.rows?.[slot];
+    const set = (key, value) => {
+      if (key === "__proto__") Object.defineProperty(out, key, {value, writable: true, enumerable: true, configurable: true});
+      else out[key] = value;
+    };
+    if (held) for (const key of Object.keys(held)) set(key, held[key]);
+    else for (const c of table.columns) set(c.key, table.read(c, slot));
     return out;
   }
   const pathOf = row => Row.is(row) ? Row.table(row).at[places.get("points")] : undefined;

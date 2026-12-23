@@ -5,10 +5,13 @@
 //                 Object.keys and the rest, JSON.stringify, structuredClone), and its nested values and points
 //                 cannot be written. Every test that runs a packed mirror calls it: a worker shipped without
 //                 it would read such a row as an empty object. (for…in and "key" in row do not reach it:
-//                 tests/workers/whole-rows.cjs counts those in the source.)
+//                 tests/workers/whole-rows.cjs counts those in the source.) A row with a symbol key, which the
+//                 board would not keep, is refused as it is added. Every shape of row gets a table, as if all
+//                 were common (make's many); a row is loose only where a caller asks for that.
 //   prelude       the same as a script, run before a worker's own (playwright.cjs, browser-app-server.cjs)
-//   worker({plain, historyLimit}) -> {G, open(project), edit(...), send, settle, ask(operation, args), errors, boards}
-//                 the design worker, its boards packed or (plain) as they were before
+//   worker({plain, many, historyLimit}) -> {G, open(project), edit(...), send, settle, ask(operation, args), errors, boards}
+//                 the design worker, its boards packed or (plain) as they were before.
+//                 many: the rows a shape needs for a table (packed-board.js make): 1, or "undefined", the shipped number
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
 const {appFile} = require("./app-source-paths.cjs");
 
@@ -40,6 +43,15 @@ function guard(G = globalThis) {
     const was = owner[name];
     owner[name] = (v, ...rest) => is(v) ? refuse() : was(v, ...rest);
   }
+  let packed = G.WafflePackedBoard;
+  const strict = P => {
+    const {make} = P, {getOwnPropertySymbols: symbols} = Object;
+    const checked = row => { if (!is(row) && symbols(row).length) throw Error("A packed row does not keep a symbol key: " + String(symbols(row)[0])); return row; };
+    P.make = (many = 1) => { const b = make(many); return {...b, add: row => b.add(checked(row)), replace: (view, row) => b.replace(view, checked(row))}; };
+    return P;
+  };
+  if (packed) strict(packed);
+  define(G, "WafflePackedBoard", {configurable: true, enumerable: true, get: () => packed, set(P) { packed = strict(P); }});
   const own = Object.prototype.hasOwnProperty;
   define(Object.prototype, "hasOwnProperty", {configurable: true, writable: true, enumerable: false,
     value(k) { return is(this) ? refuse() : own.call(this, k); }});
@@ -61,7 +73,7 @@ const plainBoard = `globalThis.WafflePackedBoard = {
   pointCount: row => Array.isArray(row.points) ? row.points.length : 0
 };`;
 
-function worker({plain = false, historyLimit, app = appFile, source = text => text} = {}) {
+function worker({plain = false, many = 1, historyLimit, app = appFile, source = text => text} = {}) {
   const G = vm.createContext({console, setTimeout, clearTimeout, performance: {now: () => 0}, structuredClone, TextEncoder, TextDecoder, AbortController, URL, crypto: globalThis.crypto});
   G.globalThis = G; G.self = G;
   // A clock that stands still, so two workers' answers can be compared.
@@ -78,13 +90,13 @@ function worker({plain = false, historyLimit, app = appFile, source = text => te
     vm.runInContext(source(text, name), G, {filename: file});
     if (name === "packed-board.js") {
       const P = G.WafflePackedBoard, {make} = P;
-      P.make = () => { const board = make(); boards.push(board); return board; };
+      P.make = (...args) => { const board = make(...args); boards.push(board); return board; };
     }
   };
   G.importScripts = (...files) => { for (const f of files) run(path.resolve(path.dirname(home), f)); };
   // Cloned as a worker's messages are, so a row left in an answer is refused too.
   G.postMessage = message => { const m = structuredClone(message); if (m.type === "result") replies.get(m.id)?.(m); else if (m.type === "sync-error") errors.push(m.error); };
-  if (!plain) vm.runInContext(prelude, G);
+  if (!plain) vm.runInContext(many === 1 ? prelude : prelude.replace("(many = 1)", "(many = " + many + ")"), G);
   run(home);
   let generation = 0, requests = 0, ids = [];
   const send = data => G.onmessage({data: structuredClone(data)});

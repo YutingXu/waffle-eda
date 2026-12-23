@@ -241,7 +241,7 @@ globalThis.WaffleDesignQueryGeometry = (() => {
 
     function copperFor(record) {
       if (record.copper) return record.copper;
-      const {item} = record, row = globalThis.WafflePackedBoard?.plain(item) ?? item;
+      const {item} = record, row = globalThis.WafflePackedBoard.plain(item);
       const geo = K().extract(doc, currentDefs(), {items:[row], physical:true, planeHoles:true, stackKeys});
       // The features name their object. A packed one's plain copy is let go once it is read.
       const name = f => {
