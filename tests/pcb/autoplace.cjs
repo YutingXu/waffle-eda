@@ -11,6 +11,7 @@ require("../../app/packages/pcb-editing/rooms.js");
 require("../../app/packages/pcb-editing/pcb-appearance.js");
 require("../../app/kernel/model/spatial.js");
 require("../../app/packages/pcb-editing/pcb-draw.js"); // keep-outs, as the DRC reads them
+require("../../app/kernel/model/board-edit.js");
 require("../../app/packages/pcb-autorouter/autorouter.js");
 require("../../app/packages/pcb-autorouter/fanout.js");
 require("../../app/packages/pcb-placement/autoplace.js");
@@ -323,8 +324,7 @@ test("applyMoves and the stale guard", () => {
   const {doc, defs, project} = design({ics: 1});
   const best = P.propose(project, doc, defs, {seed: 1, alternatives: 1}).alternatives[0];
   assert.deepEqual(P.stale(doc, best.moves), []);
-  const n = P.applyMoves(doc, defs, best.moves.slice(0, 2));
-  assert.equal(n, 2);
+  assert.deepEqual(P.applyMoves(doc, project, best.moves.slice(0, 2), defs).items.map(i => i.id), best.moves.slice(0, 2).map(m => m.id));
   assert.equal(P.stale(doc, best.moves).length, 2, "applied moves no longer match their from positions");
 });
 
@@ -332,7 +332,7 @@ test("headless op: plan leaves the project, proposal edits the working copy; unt
   const {project} = design({ics: 2});
   let work = null, touched = 0;
   const h = {project: () => work || project, mutable: () => (work ||= JSON.parse(JSON.stringify(project))), board: (p, id) => p.documents.find(d => d.kind === "pcb" && (!id || d.id === id)),
-    defsOf: p => new Map(p.library.map(d => [d.id, d])), touched: () => touched++};
+    defsOf: p => new Map(p.library.map(d => [d.id, d])), settled: () => touched++};
   const plan = P.headless({mode: "plan", seed: 1}, h);
   assert.equal(work, null);
   assert.equal(plan.mode, "plan");

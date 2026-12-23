@@ -18,7 +18,7 @@ import re
 
 from board_runner import MODULES, HERE
 
-MODULES["mcad-headless"] = (HERE / "mcad.js", ("headless", "mcad", "mcad-idx", "mcad-idf"), False)
+MODULES["mcad-headless"] = (HERE / "mcad.js", ("headless", "mcad", "mcad-idx", "mcad-idf", "teardrops"), False)
 
 TOOLS = ("mcad_status", "import_mcad_changes", "export_idx")
 FILES = {"idx": re.compile(r"\.(idx|xml)$", re.I), "idf": re.compile(r"\.(emn|idf|brd)$", re.I), "step": re.compile(r"\.(step|stp)$", re.I)}

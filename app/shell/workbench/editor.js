@@ -3781,7 +3781,7 @@
     in3D:covered3D,cursorTo,unlocked,
     setField(items,key,value,o){
       // A sheet that has just opened may still be loading its transform.
-      if((o?.doc||doc()).kind==="schematic"&&["x","y","angle","mirror"].includes(key)&&!globalThis.WaffleSchPlace){
+      if((o?.doc||doc()).kind==="schematic"&&["x","y","angle","mirror","vertex"].includes(key)&&!globalThis.WaffleSchPlace){
         const owner=PS.capture(navHost,{document:true,revision:true});
         return WaffleLazy.need("WaffleSchPlace").then(()=>owner()&&navHost.setField(items,key,value,o));
       }

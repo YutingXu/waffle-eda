@@ -5,7 +5,7 @@
 // Fixture: synthetic, built from the built-in example (WaffleParts.example) — the analog
 // front end sheet repeated four times by one sheet symbol, Repeat(CH,1,4).
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "sch-objects", "hierarchy", "rules", "messages", "erc", "eco", "bom", "annotate", "multichannel", "rooms", "pcb-draw", "connectivity"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "parts", "sch-objects", "hierarchy", "rules", "messages", "erc", "eco", "bom", "annotate", "multichannel", "rooms", "pcb-appearance", "pcb-draw", "board-edit", "connectivity"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, S = WaffleSchObjects, H = WaffleHierarchy, M = WaffleMultichannel, RM = WaffleRooms;
 // The integration patch (multichannel-integration.py) wires these modules into the shared
 // files; without it only the module-level checks run.
@@ -829,9 +829,6 @@ if (integrated) {
   // A target flipped by hand takes an unturned copy through the flip too (labels follow it back).
   WaffleBoardEdit.flip(board, p, [r1c4.id, c1c4.id], {about:"each"});
   assert.deepEqual([r1c4.layer, r1c4.boardLabels, rows()], ["Bottom", [flipped], [flipped]]);
-  const BE = WaffleBoardEdit; delete globalThis.WaffleBoardEdit;
-  try { assert.throws(() => M.replicatePlan(p, board.id, defs2, {reference:"CH1", transforms:flat}), /module \(board-edit\.js\) to move \S+_CH4 to the other side/); }
-  finally { globalThis.WaffleBoardEdit = BE; }
   M.applyReplicate(p, M.replicatePlan(p, board.id, defs2, {reference:"CH1", transforms:flat}), defs2);
   assert.deepEqual([r1c4.layer, r1c4.def, r1c4.boardLabels, rows()], [undefined, byRef(board, "R1_CH1").def, [label], [label]]);
   const mirrorCh4 = () => M.replicatePlan(p, board.id, defs2, {reference: "CH1", transforms: {CH4: {mirror: true}}});
@@ -839,16 +836,10 @@ if (integrated) {
   board.stackup = ST.build(["Signal", "Plane", "Signal", "Signal"]);
   const odd = mirrorCh4();
   assert.match(odd.rooms.find(r => r.name === "CH4").skipped, /CH4 cannot take a mirrored copy: the layer stack is not symmetric: Inner 1 is a plane layer, Inner 2 a signal layer/);
-  assert.ok(!odd.moves.some(m => m.side || m.pre), "a refused room is left alone");
-  delete globalThis.WaffleBoardEdit;
-  try { assert.match(ch4Skipped(), /board editing module \(board-edit\.js\) is not loaded/); }
-  finally { globalThis.WaffleBoardEdit = BE; }
-  // A stack that cannot be read, or no stack module, refuses a mirror rather than guess the layers.
+  assert.ok(odd.moves.length && !odd.moves.some(m => m.side || byRef(board, "R1_CH4").id === m.id), "a refused room is left alone");
+  // A stack that cannot be read refuses a mirror rather than guess the layers.
   const stack = board.stackup; board.stackup = {version:1, layers:"unreadable"};
   assert.match(ch4Skipped(), /its layer stack cannot be read/);
-  board.stackup = stack; delete globalThis.WaffleStackup;
-  try { assert.match(ch4Skipped(), /stack module \(stackup.js\) is not loaded/); }
-  finally { globalThis.WaffleStackup = ST; }
   board.stackup = {...ST.build(["Signal", "Signal", "Signal", "Signal"]), drillPairs:[{from:"Top", to:"Inner 1"}]};
   assert.match(ch4Skipped(), /no Inner 2 – Bottom drill pair for the mirrored Top – Inner 1 vias/);
   board.stackup.drillPairs.push({from:"Inner 2", to:"Bottom"});

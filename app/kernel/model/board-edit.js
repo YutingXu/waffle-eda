@@ -163,14 +163,20 @@ globalThis.WaffleBoardEdit = (() => {
     return {steps: items.map((i, k) => ({id: i.id, T: shared || place(centre([groups[k]]))})), riders: rides ? along.map(i => ({id: i.id, T: shared})) : [], parts: items.filter(i => i.kind === "part").map(i => i.id),
       kept, problem: mirror ? mirrorProblem(doc, defs, items) : null, turn, mirror, dropped: 0};
   }
+  // The objects `rows` name, by id; a call for one part of a large board indexes no other.
+  function itemsOf(doc, rows) {
+    const ids = new Set(rows.map(r => r.id));
+    return new Map(doc.items.filter(i => ids.has(i.id)).map(i => [i.id, i]));
+  }
   // A plan that puts objects on a given side, angle and place. moves: [{id, to: {side, angle, x, y}}]. What `to`
   // leaves out stays as it is; without an angle, a change of side is the flip's own.
   function placePlan(doc, defs, moves) {
-    const inner = innerCount(doc, defs), byId = new Map(doc.items.map(i => [i.id, i]));
+    const byId = itemsOf(doc, moves);
+    let inner;
     return {steps: moves.map(({id, to}) => {
       const item = byId.get(id), mirror = to.side != null && isBottom(item) !== (to.side === "Bottom"), angle = item.angle || 0;
       const turn = to.angle == null ? 0 : to.angle + (mirror ? angle : -angle);
-      return {id, T: A().boardTransform([item.x, item.y], [to.x ?? item.x, to.y ?? item.y], turn, mirror, inner)};
+      return {id, T: A().boardTransform([item.x, item.y], [to.x ?? item.x, to.y ?? item.y], turn, mirror, mirror ? inner ??= innerCount(doc, defs) : 0)};
     })};
   }
   // Why the layer stack cannot take these objects' copper on the other side (stackup.js), or null. A component's
@@ -200,18 +206,18 @@ globalThis.WaffleBoardEdit = (() => {
    * plan.dropped counts the meander records that lost some of their tracks.
    */
   function applyTransform(doc, project, plan, defs) {
-    const lookup = defs || new Map(project.library.map(d => [d.id, d])), byId = new Map(doc.items.map(i => [i.id, i]));
+    const rows = [...plan.steps, ...plan.riders || []], lookup = defs || new Map(project.library.map(d => [d.id, d])), byId = itemsOf(doc, rows);
     const refreshed = [], library = [], fields = new Set(), placed = new Map();
-    for (const {id, T} of [...plan.steps, ...plan.riders || []]) {
+    for (const {id, T} of rows) {
       const item = byId.get(id), out = item && A().transformItem(item, T, globalThis.WafflePCBAppearance.boardLayer);
       if (!item) continue;
       if (T.mirror && item.kind === "part") {
         // The library's current object (lookup may hold one replaced by a refresh).
         const def = project.library.find(d => d.id === item.def) || lookup.get(item.def);
         if (!def?.footprint) continue;
-        const other = counterpart(project, def, null, {inner: T.inner, refreshed, library}), rows = doc.pcbDrawing?.annotations, key = item.sourceRecord;
+        const other = counterpart(project, def, null, {inner: T.inner, refreshed, library}), labels = doc.pcbDrawing?.annotations, key = item.sourceRecord;
         lookup.set?.(other.id, other); out.def = other.id; flipModel(out, def, other, lookup);
-        if (key && Array.isArray(rows?.[key])) { rows[key] = A().pcbMirror.labelRows(rows[key], T.inner); fields.add("pcbDrawing"); }
+        if (key && Array.isArray(labels?.[key])) { labels[key] = A().pcbMirror.labelRows(labels[key], T.inner); fields.add("pcbDrawing"); }
       }
       for (const k of Object.keys(item)) if (!(k in out)) delete item[k];
       placed.set(id, T); Object.assign(item, out);
@@ -228,6 +234,12 @@ globalThis.WaffleBoardEdit = (() => {
     if (tuned) fields.add("lengthTuning");
     Object.assign(plan, {refreshed, library, fields: [...fields], dropped: tuned?.dropped || 0});
     return done;
+  }
+  /** Puts objects on a side, at an angle and a place (placePlan's moves), in place. The tools that move
+   *  parts of a board call this. Returns what it changed, as the undo journal's hint. */
+  function place(doc, project, moves, defs = new Map(project.library.map(d => [d.id, d]))) {
+    const plan = placePlan(doc, defs, moves);
+    return {doc, items: applyTransform(doc, project, plan, defs), library: plan.library, fields: plan.fields};
   }
   // Why this board cannot take a plan, or "".
   const refusal = plan => plan.problem ? "This board cannot take the flip: " + plan.problem : "";
@@ -516,7 +528,7 @@ globalThis.WaffleBoardEdit = (() => {
     // the definition a part uses on the other side
     innerCount, counterpart, definitionOn, refreshMirrors, mirrorsStale,
     // turn, flip and place: plan, apply, and what the undo journal is told
-    keptFor, transformPlan, placePlan, applyTransform, refusal, KEPT, keptReason, hintOf, transform, flip,
+    keptFor, transformPlan, applyTransform, place, refusal, KEPT, keptReason, hintOf, transform, flip,
     // locks and unions (whether an object is locked is Waffle.locks)
     lockPlan, applyLock, unionOf, mates, unionPlan, applyUnion,
     // after an edit, inside its undo step; and ahead of one, while a drag pauses

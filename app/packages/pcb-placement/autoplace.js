@@ -304,14 +304,14 @@ globalThis.WaffleAutoplace = (() => {
     for (const r of M.parts) {
       const inScope = mode === "all" || (mode === "unplaced" && !r.inside) || (mode === "selected" && selected.has(r.id));
       if (!inScope) continue;
-      if (r.item.locked === true || r.roomLocked) { locked++; continue; }
+      if (A().locks.is(r.item) || r.roomLocked) { locked++; continue; }
       if (forced.has(r.id)) continue;
       if (r.inside && !c.rip_up && r.pads.some(p => p.net >= 0 && (routedPads.get(M.nets[p.net].name) || []).some(q => Math.hypot(q[0] - (r.x + rotPt(p, r.a)[0]), q[1] - (r.y + rotPt(p, r.a)[1])) < 0.6))) { routed++; continue; }
       r.movable = true;
     }
     for (const [id, v] of forced) {
       const r = M.parts.find(q => q.id === id);
-      if (r.item.locked || r.roomLocked) fail("Unlock " + r.ref + " before specifying its placement.");
+      if (A().locks.is(r.item) || r.roomLocked) fail("Unlock " + r.ref + " before specifying its placement.");
       if (mode === "selected" && !selected.has(id)) fail(r.ref + " is outside the selected placement scope.");
       if (Number.isFinite(v.x)) r.x = v.x; if (Number.isFinite(v.y)) r.y = v.y; if (Number.isFinite(v.angle)) r.a = norm(v.angle);
       r.forced = true;
@@ -829,20 +829,8 @@ globalThis.WaffleAutoplace = (() => {
       fixed: M.parts.filter(r => !r.movable).length, locked: M.locked, routed: M.routed, notes: [...new Set(M.notes)], grid: M.grid, margin: M.margin,
       board: M.box, ms: Math.round(now() - t0)};
   }
-  /** Apply moves ({id, to:[x,y], angle}) to a board, in place. Returns the count. */
-  function applyMoves(doc, defs, moves, select) {
-    const want = select ? new Set(select) : null, byId = new Map(doc.items.map(i => [i.id, i]));
-    let n = 0;
-    for (const m of moves) {
-      if (want && !want.has(m.id)) continue;
-      const item = byId.get(m.id);
-      if (!item || item.kind !== "part") continue;
-      const change = {x: m.to[0], y: m.to[1], angle: m.angle};
-      if (A()?.transformPart) A().transformPart(doc, item, defs.get(item.def), change); else Object.assign(item, change);
-      n++;
-    }
-    return n;
-  }
+  /** Apply moves ({id, to:[x,y], angle}) to a board, in place. Returns what changed (WaffleBoardEdit.place). */
+  const applyMoves = (doc, project, moves, defs) => WaffleBoardEdit.place(doc, project, moves.map(m => ({id: m.id, to: {x: m.to[0], y: m.to[1], angle: m.angle}})), defs);
   // Stale guard for a dialog that applies later: every moved part must still sit where planned from.
   function stale(doc, moves) {
     const byId = new Map(doc.items.map(i => [i.id, i]));
@@ -878,7 +866,7 @@ globalThis.WaffleAutoplace = (() => {
     const chosen = Math.min(a.alternative ?? 0, r.alternatives.length - 1);
     if (a.alternative != null && a.alternative >= r.alternatives.length) fail("alternative " + a.alternative + " does not exist (" + r.alternatives.length + " computed).");
     r.refOf = id => doc.items.find(i => i.id === id)?.ref;
-    if (!planOnly && r.alternatives[chosen]?.moves.length) { applyMoves(doc, defs, r.alternatives[chosen].moves); h.touched(); }
+    if (!planOnly && r.alternatives[chosen]?.moves.length) { applyMoves(doc, p, r.alternatives[chosen].moves, defs); h.settled(p, doc); }
     return {document_id: doc.id, mode: planOnly ? "plan" : a.mode || "proposal", ...summary(r, chosen, a)};
   }
 
@@ -896,7 +884,7 @@ globalThis.WaffleAutoplace = (() => {
       const r = propose(project, doc, defs, opts), chosen = Math.min(o.alternative ?? 0, r.alternatives.length - 1), alt = r.alternatives[chosen];
       r.refOf = id => doc.items.find(i => i.id === id)?.ref;
       const out = summary(r, chosen, {limit: 100});
-      if (!o.dryRun && alt?.moves.length) { preview.show(doc, defs, alt.moves); applyMoves(doc, defs, alt.moves); }
+      if (!o.dryRun && alt?.moves.length) { preview.show(doc, defs, alt.moves); applyMoves(doc, project, alt.moves, defs); }
       return {report: out};
     }
     if (kind === "route") {
