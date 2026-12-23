@@ -745,7 +745,7 @@ globalThis.WaffleCollabPresence = (() => {
     function rememberCursor(session) {
       if (session.editProject !== host.project()) return;
       session.editCursor = G.WaffleUndoStore?.itemEdits?.(session.editProject, null, true)?.cursor;
-      session.outside = G.WaffleUndoStore?.reconciledVersion?.();
+      session.shared = G.WaffleUndoStore?.savedMark?.(session.editProject);
     }
     // A session shares one draft. The project can go on to another one in place (a revision command, a proposal, a
     // draft another window opened or released), so the project object does not tell: draft is the state it started on.
@@ -1337,10 +1337,16 @@ globalThis.WaffleCollabPresence = (() => {
       }
       clearTimeout(commitTimer); commitTimer = 0;
       if (!S?.r || S.applying) return;
-      const session = S, project = session.editProject;
-      const range = project === host.project() ? G.WaffleUndoStore?.itemEdits?.(project, session.editCursor, true) : null;
-      // What the folder put in is another window's work: this person's Undo leaves it, and no lock takes it back.
-      const recordUndo = session.outside === G.WaffleUndoStore?.reconciledVersion?.();
+      const session = S, project = session.editProject, journal = project === host.project() ? G.WaffleUndoStore : null;
+      // What the folder put in is another window's work: this person's Undo leaves it, and no lock takes it back. It goes
+      // first and by itself, so an edit made since is still this person's own. (An edit of the same objects goes with it.)
+      const outside = journal?.outsideSince?.(session.shared);
+      if (outside) {
+        const b = session.r.commit(outside.project, {recordUndo: false});
+        if (b && !publish(session, b, b.related)) return;
+      }
+      const range = journal?.itemEdits?.(project, outside ? outside.cursor : session.editCursor, true);
+      const recordUndo = !!outside || session.shared?.diskEpoch === G.WaffleUndoStore?.reconciledVersion?.();
       const locked = recordUndo ? softLocked() : new Map();
       const reconcile = ops => {
         const hit = [...session.r.touches({ops})].filter(id => locked.has(id));

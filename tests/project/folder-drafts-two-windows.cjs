@@ -59,14 +59,14 @@ async function window_(storage, name, {lazy = false} = {}) {
     enter(session?.project, () => {
       if (shown) { for (const k of Object.keys(shown)) delete shown[k]; Object.assign(shown, result.owner); }
       if (!list.includes(owner)) list.splice(at, 0, owner);
-    });
+    }, shown);
     return owner;
   };
   // What the folder puts into the project enters the journal of a hosting window as an outside change (folder-project-ui.js enter).
-  const enter = (project, apply) => {
+  const enter = (project, apply, doc) => {
     if (!w.shared) return apply();
     w.shared.last = null;
-    w.shared.host.outside(project, apply);
+    w.shared.host.outside(project, apply, doc);
   };
   let session;
   const w = {name, before, undo: [], redo: [], deleted: new Set(), created: new Set(), messages: [], notices: [], diagnostics: [], seq: 0};
@@ -196,7 +196,7 @@ async function share(w) {
 }
 const delivered = async () => { for (let i = 0; i < 3; i++) await live.tick(); };
 // What the sessions of all runs did, so that a run without a live session cannot pass for one with it.
-const seen = {ended: 0, "guest edits in the folder": 0, "guest edits during a first read": 0, "edits of the other window at the guest": 0, "undone in the session": 0, "guests on another draft": 0};
+const seen = {ended: 0, "guest edits in the folder": 0, "guest edits during a first read": 0, "edits of the other window at the guest": 0, "undone in the session": 0, "edits right behind the other window's": 0, "guests on another draft": 0};
 const shown = p => clone({open: p.revision ?? null, documents: p.documents.map(d => d.id).sort(), tags: [...tagsOf(p)].sort()});
 async function checkShared(w, run, op) {
   if (!w.shared || w.shared.over) return;
@@ -208,6 +208,7 @@ async function checkShared(w, run, op) {
   assert.equal(guest.Live.active(), host.Live.active(), "the session is over for both or for nobody");
   if (inSession(w)) {
     assert.deepEqual(shown(guest.project), shown(w.session.project), "host and guest show the same design");
+    if (w.shared.last) assert.ok(host.Live.historyAvailability().undo, "Undo in a session has this person's last edit");
     const tags = tagsOf(guest.project), other = "tag-" + (w.name === "1" ? 2 : 1) + "-";
     if ([...tags].some(t => t.startsWith(other) && !w.shared.seen.has(t))) seen["edits of the other window at the guest"]++;
     w.shared.seen = tags;
@@ -265,13 +266,18 @@ async function designFiles(w) {
 // The operations. Each takes the window, the RNG pick (a number in [0,1)) and the run's counter; returns a label.
 const OPS = {
   async edit(w, pick, run) {
+    // (Half of those in a session come right behind what the other window saved, before the session has sent it.)
+    if (pick < 0.5 && inSession(w)) {
+      const tags = tagsOf(w.session.project).size;
+      await w.session.synchronize([], true);
+      w.followed = true;
+      if (inSession(w) && tagsOf(w.session.project).size > tags) seen["edits right behind the other window's"]++;
+    }
     if (WaffleRevisionRecord.locked(w.session.project)) return null; // a released design is read-only (the editor refuses the edit)
     const id = "tag-" + w.name + "-" + (++run.tags);
     const open = RV.working(w.session.project);
     if (open?.id && open.status === "draft") run.origin.set(id, {id: open.id, letter: open.letter, at: run.step});
     const track = {id, kind: "track", points: [[run.tags, 1], [run.tags + 1, 1]], width: 0.2, layer: "Top", net: ""};
-    // (A person's edit comes well after what the folder brought, which the session has sent by then.)
-    if (w.shared && !w.shared.last) w.shared.host.Live.flush();
     edit(w, p => { p.documents.find(d => d.kind === "pcb").items.push(clone(track)); }, {item: track});
     if (inSession(w)) w.shared.last = id;
     return "edit " + id;
@@ -1439,6 +1445,7 @@ function generate(seed, steps, from) {
     // Often a window reads an edit just saved in the other, and its user presses Undo.
     if (op === "deliver" && r() < 0.5) { all(1 - win, "edit", "save"); all(win, "deliver", "undo"); }
     else if (op === "undo" && r() < 0.5) all(win, "edit", "undo");
+    else if (op === "edit" && r() < 0.5) { all(1 - win, "edit", "save"); all(win, "edit"); }
     else if (op === "read") all(win, "guestEdit", "read");
     else if (op === "guestDraft") all(win, "note", "guestDraft", "undo");
     else all(win, op);

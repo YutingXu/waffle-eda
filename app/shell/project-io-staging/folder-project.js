@@ -1980,7 +1980,7 @@ globalThis.WaffleFolderProject = (() => {
               if (taken && localWorking.status === "draft") project.revision = {...localWorking, letter: R.nextLetter({...project, revisions: merged.list})};
             }
             if (switched) {
-              const {target,incoming,packs} = switched;
+              const {target,packs} = switched;
               for (const key of ["revision","revisions","revisionsUnavailable","revisionStore","revisionAssets"]) {
                 const value = target[key];
                 if (value && (!Array.isArray(value) || value.length)) project[key] = value;
@@ -1988,7 +1988,6 @@ globalThis.WaffleFolderProject = (() => {
               }
               packIndex = packs;
               heldChunks = heldUnsaved = null;
-              for (const result of incoming.values()) if (membership.has(result.id)) install(result,true);
               WaffleRevisionRecord.follow(project);
               outcome.followed = true;
             } else {
@@ -1998,7 +1997,8 @@ globalThis.WaffleFolderProject = (() => {
               if (away.length) project.revisionsUnavailable = away; else delete project.revisionsUnavailable;
             }
           };
-          if (switched || !o.installSettings) apply(); else o.installSettings(project,apply);
+          if (o.installSettings) o.installSettings(project,apply); else apply();
+          if (switched) for (const result of switched.incoming.values()) if (membership.has(result.id)) install(result,true);
           savedRevisions = clone(folderRevisions); savedWorking = clone(next.project.revision ?? null);
           if (keep.size || !same(project.revisions || [],savedRevisions) || !same(project.revision ?? null,savedWorking))
             sharedEdit = {value:projectSettings(project),seq:++editSeq,group:sharedEdit?.group};

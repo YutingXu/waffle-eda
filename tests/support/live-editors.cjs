@@ -84,7 +84,8 @@ function network() {
 
 // ---- one editor: the session module in its own context, with a stand-in editor host ------------
 // o.journal: the real Undo journal, driven as editor.js drives it (mark before an edit, record after
-// it and after a derived patch, a new root for a replaced project); outside(project, fn) is a change read from disk.
+// it and after a derived patch, a new root for a replaced project), with verification on; outside(project, fn, doc) is a
+// change read from disk, of the document doc or of the project around its documents.
 // o.folder: the project's own folder session; o.derived(fn): what else hears of a patch from the session.
 function editor(net, name, project, o = {}) {
   const id = "p" + name[0].toUpperCase().repeat(22), {document, area} = dom(), listeners = new Map(), notes = [], acts = [];
@@ -105,7 +106,7 @@ function editor(net, name, project, o = {}) {
     crypto: globalThis.crypto, document, window: null, MutationObserver: class { observe() {} }, requestAnimationFrame: f => setTimeout(f, 0), cancelAnimationFrame: clearTimeout});
   ctx.window = ctx;
   for (const f of FILES) vm.runInContext(code[f], ctx, {filename: f});
-  if (o.journal) { vm.runInContext(code["app/kernel/transactions/undo-store.js"], ctx, {filename: "app/kernel/transactions/undo-store.js"}); U = ctx.WaffleUndoStore; U.mark(current); }
+  if (o.journal) { ctx.ATRIUM_UNDO_VERIFY = "throw"; vm.runInContext(code["app/kernel/transactions/undo-store.js"], ctx, {filename: "app/kernel/transactions/undo-store.js"}); U = ctx.WaffleUndoStore; U.mark(current); }
   const prefs = new Map([["collab.realtime", true], ["collab.displayName", name]]), stored = new Map();
   Object.assign(ctx.WaffleNavCommon, {ready: fn => fn(host), toast() {}});
   Object.assign(ctx, {
@@ -120,7 +121,7 @@ function editor(net, name, project, o = {}) {
     get project() { return current; }, set project(p) { current = p; },
     session: () => ctx.WaffleCollabLive.session(),
     edit(fn, {flush = true} = {}) { U?.mark(current); fn(current); U?.record(current); for (const f of listeners.get("change") || []) f(); if (flush) ctx.WaffleCollabLive.flush(); },
-    outside(p, fn) { if (p === current) U.reconcile(p, fn, {structureChanged: true, library: true, fields: true}); else fn(); },
+    outside(p, fn, doc) { if (p === current) U.reconcile(p, fn, {doc, structureChanged: true, library: true, fields: true}); else fn(); },
     fire(type, ...args) { for (const f of listeners.get(type) || []) f(...args); },
     saved() { for (const f of folderListeners) f("saved"); },
     beat() { e.o?.onBeat?.(); },

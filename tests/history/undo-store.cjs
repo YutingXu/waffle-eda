@@ -690,7 +690,8 @@ for (const big of [false, true]) {
 // ---- outside changes: they enter without a step, and Undo stays each step's own ------------------------
 // Whatever somebody else puts into the project between a step and its Undo (a sheet read late, a file changed on
 // disk), Undo, Redo, a History preview and a branch switch change what the steps changed and nothing else. A step
-// is lost only when the outside change touched what it touched, and always then. Random sequences against a plain
+// is lost only when the outside change touched what it touched, and always then. A drag that is open meanwhile is still
+// the person's own: dropped, it is a step like any other; cancelled, it leaves nothing. Random sequences against a plain
 // model: the project as a map from path to value, a step as the paths it changed. The lists and fields come from a
 // walk of the project, so a new one is covered as soon as the fixture has it.
 {
@@ -723,7 +724,7 @@ for (const big of [false, true]) {
   const dangling = p => { const ids = new Set(p.library.map(d => d.id)); return p.documents.flatMap(d => d.items.filter(i => i.kind === "part" && !ids.has(i.def))); };
   const fixture = () => { const p = board(12); for (const i of I(p)) if (i.kind === "part") i.def = "d" + i.x; return Object.assign(p, {layoutBlocks: [{id: "lb1", name: "Block"}], settings: {snap: true, width: 1}}); };
   const samples = new Map(places(fixture()).filter(([, v]) => Array.isArray(v)).map(([path, v]) => [shape(path), json(v[0])]));
-  const seen = {user: new Set(), outside: new Set()}, count = {undo: 0, redo: 0, branch: 0, preview: 0, kept: 0, lost: 0, late: 0, cursor: 0, replaced: 0};
+  const seen = {user: new Set(), outside: new Set()}, count = {undo: 0, redo: 0, branch: 0, preview: 0, kept: 0, lost: 0, late: 0, cursor: 0, replaced: 0, dropped: 0, cancelled: 0, apart: 0};
 
   function sequence(seed, steps, many) {
     let uid = 0, clean = null;
@@ -780,6 +781,7 @@ for (const big of [false, true]) {
       for (const [path, ids] of want.orders) { const now = got.orders.get(path); if (now) { const a = new Set(ids.filter(x => !foreign.has(x))), b = new Set(now); assert.deepEqual(now.filter(x => a.has(x)), ids.filter(x => a.has(x) && b.has(x)), what + ": the order of " + path); } }
     }
     function move(back, forward, state, go, steps = [...back, ...forward]) {
+      if (clean && back.length) clean.undone = true;
       const from = read(p), want = expected(from, back, forward), broken = dangling(p).length;
       const preview = read(U.project(state));
       go();
@@ -792,11 +794,14 @@ for (const big of [false, true]) {
       if (!broken) assert.equal(dangling(p).length, 0, "every part keeps its definition");
       count.preview++;
     }
+    // (A step that Undo no longer holds counts as outside for a reader that takes the two apart.)
+    const yielded = sids => { for (const s of sids) for (const k of log.get(s).touched) clean?.outside.add(k); };
     // An outside change: the steps that go are the ones up to the newest that changed the same.
     function enter(options, fn) {
       const before = read(p), h = e.history.map(s => s.sid), f = e.future.map(s => s.sid);
       let wrote;
       const lost = U.reconcile(p, () => { wrote = fn() || []; }, options), {moved, touched} = entry(before, wrote);
+      for (const k of moved.keys()) clean?.outside.add(k);
       const h2 = h.length - e.history.length, f2 = f.length - e.future.length;
       assert.equal(lost, h2 + f2, "it says how many steps are gone");
       assert.deepEqual([e.history.map(s => s.sid), e.future.map(s => s.sid)], [h.slice(h2), f.slice(f2)], "the oldest steps go");
@@ -805,7 +810,7 @@ for (const big of [false, true]) {
         if (was === undefined) foreign.add(k.split("/").at(-1));
         const held = now === undefined ? undefined : k.startsWith("/library/") ? was === undefined && k : k.includes("/items/") && JSON.parse(now).def && "/library/" + JSON.parse(now).def;
         if (held && gone.has(held)) touched.add(held);   // (Undo stops where a step knew another definition with that ID.)
-        if (held) { foreign.add(held.slice(9)); for (const s of log.values()) if (s.moved.get(held)?.includes(undefined)) s.moved.delete(held); }
+        if (held) { clean?.outside.add(held); foreign.add(held.slice(9)); for (const s of log.values()) if (s.moved.get(held)?.includes(undefined)) s.moved.delete(held); }
       }
       const newest = (list, paths, key) => list.findLastIndex(s => meet(log.get(s)[key].keys(), paths)) + 1;
       for (const [list, n] of [[h, h2], [f, f2]]) {
@@ -813,6 +818,7 @@ for (const big of [false, true]) {
         assert.ok(n <= newest(list, touched, "touched"), "no step is lost that the outside change did not touch: " + n);
       }
       for (const br of U.branches()) { const there = lines.get(br); let k = 0; while (there[k] === line[k] && k < there.length) k++; assert.ok(!there.slice(k).some(s => meet(log.get(s).moved.keys(), moved.keys())), "nor a branch"); }
+      yielded(h.slice(0, h2));
       count.lost += lost; count.kept += e.history.length + e.future.length;
       return lost;
     }
@@ -859,7 +865,25 @@ for (const big of [false, true]) {
         const at = rnd(2) && worked() || pick(places(p)), doc = p.documents.find(d => (at[0] + "/").startsWith("/documents/" + d.id + "/"));
         enter({doc, library: true, structureChanged: true, fields: true}, () => change("outside", at));
       },
-      between() { actions.undo(); actions.outside(); actions.redo(); }
+      between() { actions.undo(); actions.outside(); actions.redo(); },
+      // An object is dragged while another document changes on disk. (The editor seals the history there in a project with
+      // revisions.)
+      drag() {
+        const doc = p.documents.find(d => d.items.length), other = p.documents.find(d => d !== doc);
+        if (!doc || !other) return;
+        const m = U.mark(p), item = pick(doc.items), was = item.v, hint = [{doc, items: [item]}], sealed = rnd(4) === 0;
+        item.v = id("v");
+        enter({doc: other}, () => change("outside", pick(places(other, "/documents/" + other.id, 1))));
+        if (sealed) { yielded(line); U.seal(e.history, e.future, [{fields: true}]); line = []; }
+        const now = item.v;
+        if (was === undefined) delete item.v; else item.v = was;
+        const before = read(p);
+        item.v = now;
+        if (rnd(2)) { U.rollback(m, hint); same(read(p), before, "a cancelled drag leaves nothing"); count.cancelled++; return; }
+        const name = id("step");
+        U.checkpoint(e.history, e.future, m); U.record(p, hint);
+        step(name, before, []); forked(line); line = [...line, name]; count.dropped++;
+      }
     };
     // A reader that asks what changed since a moment is told of every change, or that the store cannot say.
     function cursors() {
@@ -871,13 +895,20 @@ for (const big of [false, true]) {
         if (saved) assert.deepEqual(moved.filter(k => k.startsWith("/documents/") && !saved.has(k.split("/")[2])), [], "a tab knows its document changed");
         if (view) assert.deepEqual([...diff(clean.values, read(view.project()).values)], [], "the saved state reads as it was");
         if (review) assert.ok(review.length || !moved.length, "a reviewed restore is told");
+        const outside = U.outsideSince(clean.saved);
+        if (outside) {
+          const then = read(outside.project), edits = U.itemEdits(p, outside.cursor), own = edits?.updates && new Set([...edits.updates.map(u => u.after.id), ...edits.structure.flatMap(s => [...s.added.map(i => i.id), ...s.removed])]);
+          if (!clean.undone) assert.deepEqual([...diff(clean.values, then.values).keys()].filter(k => !meet([k], clean.outside)), [], "what came from outside holds no edit");
+          if (own) assert.deepEqual([...diff(then.values, now.values).keys()].filter(k => !own.has(name(k))), [], "and the edits hold nothing that came from outside");
+          count.apart++;
+        }
         if (edits?.updates || saved || view || review) count.cursor++;
       }
-      if (!clean || rnd(4) === 0) clean = {values: now.values, cursor: U.itemEdits(p, null, true).cursor, saved: U.savedMark(p), review: U.reviewMark(p)};
+      if (!clean || rnd(4) === 0) clean = {values: now.values, outside: new Set(), cursor: U.itemEdits(p, null, true).cursor, saved: U.savedMark(p), review: U.reviewMark(p)};
     }
     let at = 0, action;
     try {
-      for (; at < steps; at++) { action = pick(["edit", "edit", "edit", "edit", "edit", "undo", "undo", "redo", "between", "branch", "late", "outside", "outside"]); actions[action](); cursors(); }
+      for (; at < steps; at++) { action = pick(["edit", "edit", "edit", "edit", "edit", "undo", "undo", "redo", "between", "branch", "late", "outside", "outside", "drag"]); actions[action](); cursors(); }
       const k = e.history.length, tip = read(p);
       if (k) { e.go(-k); e.go(k); same(read(p), tip, "all the way back and forward again"); }
     } catch (error) { error.message = "after action " + at + " (" + action + ") of a sequence: " + error.message; throw error; }

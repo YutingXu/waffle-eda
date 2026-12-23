@@ -1236,7 +1236,7 @@ globalThis.WaffleUndoStore = (() => {
       // Verification: a full comparison after the hinted one, and after an undo or redo (the replay left
       // the live project as the shadow holds it); anything it finds was not reported.
       if (check) vs.restored++;
-      if (check || strict()) unreported(out, sc ? "an edit changed objects it did not report" : "after an undo or redo, the project held a change no record made");
+      if (check || strict() && !open) unreported(out, sc ? "an edit changed objects it did not report" : "after an undo or redo, the project held a change no record made");
     }
     commit(out);
   }
@@ -1246,10 +1246,11 @@ globalThis.WaffleUndoStore = (() => {
     sync(project);
   }
   // Records whatever the live project holds that no hint named, so that a restore or an outside change starts from
-  // what is there. At most once after an edit: repeated Undo compares nothing. here: the mark taken for it.
+  // what is there. At most once after an edit: repeated Undo compares nothing. here: the mark taken for it. Without one,
+  // an open mark is an edit's still under way (a drag): what it changed so far is its own to declare when it ends.
   function compareAll(here) {
     syncTold();
-    if (!uncompared || !root) return;
+    if (!uncompared || !root || open && !here) return;
     const out = [];
     uncompared = false; vs.full++;
     unreported(out, "the project held a change no edit named");
@@ -2189,7 +2190,7 @@ globalThis.WaffleUndoStore = (() => {
       const n = documents.vals[documents.refs.indexOf(doc)];
       if (n?.t === "o") visitO(n, out);
     }
-    if (strict()) unreported(out, "an outside change wrote what it did not name");
+    if (strict() && !open) unreported(out, "an outside change wrote what it did not name");
     if (!out.length) return 0;
     for (const r of out) {
       // (A list whose elements have no ids is one value: every step that changed it is dropped, so its places hold.)
@@ -2323,10 +2324,10 @@ globalThis.WaffleUndoStore = (() => {
   // A point the history does not cross (a release, revision-store.js): every step before it, the redo states and the
   // alternate branches are forgotten; the current state is where undo stops. What no hint named is found first: found
   // later, it would join a step made after the point and be taken back with it.
-  // read (optional): a hint for what was read from disk into the project before this. It is no edit, so it alone does
-  // not ask for the comparison.
+  // read (optional): a hint for what was read from disk into the project before this. It is no edit: it alone does not
+  // ask for the comparison, and it ends no edit under way.
   function seal(history, future, read) {
-    if (read) { const edited = uncompared; hinted(read); sync(); uncompared = edited; }
+    if (read) { if (!dirty) addScope(read); sync(); }
     compareAll();
     history.length = 0; future.length = 0;
     const copper = copperHeld();
@@ -2699,6 +2700,15 @@ globalThis.WaffleUndoStore = (() => {
     const path = savedPath(m);
     return path ? readState(null, false, path) : null;
   }
+  // What outside changes put in since a saved moment, apart from the edits recorded after it: {project: the project
+  // without those edits (read as savedView's), cursor: where they start, for itemEdits}. An edit whose step was dropped
+  // since (yieldTo) counts as outside. null when none came, or when the moment was undone.
+  function outsideSince(m) {
+    sync();
+    if (!m || root?.serial !== m.serial || m.diskEpoch === diskEpoch || m.pos > end() || m.pos >= base && recordBefore(m.pos) !== m.last) return null;
+    const from = Math.max(m.pos, base);
+    return {project: readState(null, false, {back: log.slice(from - base).reverse(), forward: []}).project(), cursor: cursorAt(from)};
+  }
   // The JSON text the shadow holds for an item of a document, when it holds one (a reader that stringifies
   // the same item shares this string instead of keeping an equal copy). at: where the caller expects it in
   // the list; without it the shadow's position index is asked only when a declared edit already built it.
@@ -2877,7 +2887,7 @@ globalThis.WaffleUndoStore = (() => {
     if (active === api) active = createInstance();
   }
   const api = {mark, checkpoint, jump, adopt, rollback, reject, touch, record, sync: p => sync(p), discard, seal, pause, activate, dispose, wrote, isDisposed: () => disposed, isCleanFolder: p => !root && !pending && cleanFolder === p, tableCellEdit,tableItemSnapshot,
-    root: () => root?.ref ?? pending, changes,changeSummary, changed, recordedChanges, recordedSides, placedItems, declaredItems, lockedChanges, changedSides, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, recordedItems, placeOf, partsOf, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, definitionsChanged, familyVersion: () => familyVersion, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, savedMark, savedChanges, savedView, elementText, peerPatch, preserveLine, motion, find, fork: f => discard(f),
+    root: () => root?.ref ?? pending, changes,changeSummary, changed, recordedChanges, recordedSides, placedItems, declaredItems, lockedChanges, changedSides, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, recordedItems, placeOf, partsOf, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, definitionsChanged, familyVersion: () => familyVersion, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview, savedMark, savedChanges, savedView, outsideSince, elementText, peerPatch, preserveLine, motion, find, fork: f => discard(f),
     action(id) { action = id ? {id: String(id), at: now()} : null; },
     current: () => liveAct, branches: () => branches.slice(),
     stats: () => ({bytes: bytes(), budget: budget(), records: log.length, branches: branches.length, shadow: shadowBytes, ...vs, warm}),
