@@ -211,6 +211,33 @@ function run(doc, defs, project, rounds, label) {
   console.log("ok - copper that stands out of the board's box of its object is found");
 }
 {
+  // A Repour All edits every pour polygon, and each holds much of the board: the tracks of its net are looked through
+  // without asking the board for all it holds, and a track that one polygon holds is not looked at again for the next.
+  const d = Waffle.sheet("pcb", "Wide"), defs = new Map(), polygons = 12, vias = 70;
+  d.outline = [[0, 0], [100, 0], [100, 60], [0, 60]];
+  let reads = 0, widest = 0;
+  for (let k = 0; k < polygons; k++) d.items.push({id: "p" + k, kind: "polygon", layer: "Top", net: "A", points: [[1, 1], [99, 1], [99, 59], [1, 59]]});
+  for (let k = 0; k < vias; k++) d.items.push({id: "v" + k, kind: "via", x: 5 + k, y: 50, diameter: .6, drill: .3, layer: "Multi", net: "A"});
+  const points = [[20, 10], [30, 10]];
+  d.items.push(Object.defineProperty({id: "t", kind: "track", layer: "Bottom", width: .2, net: "A"}, "points", {enumerable: true, get: () => { reads++; return points; }}));
+  const project = {format: "atrium", name: "Wide", library: [], documents: [d]}, E = F.extras();
+  U.reset(); U.touch(project); U.sync(project);
+  const update = n => {
+    const items = d.items.slice(0, n); for (const i of items) i.name = (i.name || "") + "x";
+    U.record(project, {doc: d, items});
+    const objects = WaffleSpatial.boardObjects(WaffleSpatial.boardOrder(d), new Map(d.items.map(i => [i.id, WaffleDRCOnline.extent(i, d, defs)])));
+    reads = widest = 0;
+    const out = E.update(d, defs, {store: U, project, board: {...objects, near: b => { widest = Math.max(widest, b[2] - b[0]); return objects.near(b); }}});
+    assert.deepEqual(out.map(v => [v.id, v.end]), [["t", -1]]);
+    return reads;
+  };
+  update(0);
+  const one = update(1), all = update(polygons);
+  assert.equal(all, one, "the track is read as often for " + polygons + " polygons as for one");
+  assert.ok(widest < 1, "the board is asked for no wide box: " + widest);
+  console.log("ok - after every polygon is edited, each track is looked at once and the board is asked for small boxes alone");
+}
+{
   const {d, defs} = makeWaffleBenchmarkBoard(160);
   for (const [n, i] of d.items.entries()) if (i.kind === "track" || i.kind === "via") i.net = "N" + (n % 400);
   const project = {format: "atrium", name: "Dense", library: WaffleParts.catalogue, documents: [d]};

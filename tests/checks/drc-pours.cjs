@@ -62,6 +62,24 @@ test("a refill beside one pad of a part measures the pads near it, not the part'
   assert.ok(r.objects > 1 && r.objects < 8, "objects measured: " + r.objects);
 });
 
+test("after a refill an object is asked for once, however many of the changed boxes it is near", () => {
+  const D = WaffleDRCOnline, defs = new Map(), doc = board(.2), book = R.migrate(rules(.2)), session = P.session(), vias = 40;
+  for (let k = 0; k < vias; k++) doc.items.push({id: "v" + k, kind: "via", net: "SIG", layer: "Multi", x: 6 + k % 10 * 1.6, y: 4 + Math.floor(k / 10) * 1.6, diameter: .6, drill: .3});
+  const fill = own => { doc.items = doc.items.map(i => i.id === "pour" ? {...i, clearance: own} : i); return pour(doc, .2).pcbDrawing.pours; };
+  const tight = fill(.1), wide = fill(.2);
+  let seq = 0, asked = 0, near = 0;
+  const check = pours => {
+    doc.pcbDrawing = {...doc.pcbDrawing, pours};
+    const order = WaffleSpatial.boardOrder(doc), objects = WaffleSpatial.boardObjects({...order, get: id => { asked++; return order.get(id); }}, new Map(doc.items.map(i => [i.id, D.extent(i, doc, defs)])));
+    asked = near = 0;
+    const it = session.steps(doc, defs, book, {key: "board", seq: seq++, changes: {ids: new Set(), items: new Map()}, board: {...objects, near: b => { const l = objects.near(b); near += l.length; return l; }}});
+    let step = it.next(); while (!step.done) step = it.next();
+    return step.value;
+  };
+  check(wide); check(wide); assert.equal(check(tight).mode, "incremental");
+  assert.ok(near > 3 * vias && asked < near, "asked for " + asked + " times, near the changed boxes " + near + " times");
+});
+
 test("a refill's new copper is compared with every object near it, wherever its box is known from", () => {
   // The pour comes closer to a via that has no finding yet: one never edited, or moved by an edit before the refill.
   // The session asks the board's objects it is given (some without a box) or its own, or one source after the other.
