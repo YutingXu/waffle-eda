@@ -265,6 +265,146 @@
     {"id": "jlcpcb-6l-7628", "extends": "jlcpcb-6l", "variant": "JLC06161H-7628", "name": "JLCPCB 6-layer (JLC06161H-7628)", "costTier": {"v": "standard", "unverified": true, "note": "No price data is stored."},
       "stackup": {"name": "JLC06161H-7628", "replaceAt": {"3": {"name": "Prepreg 7628×1", "material": "7628", "thickness": 0.2104, "dk": 4.4}, "5": {"name": "Core 0.4 mm H/HOZ", "thickness": 0.4},
         "7": {"name": "Prepreg 7628×1", "material": "7628", "thickness": 0.2028, "dk": 4.4}, "9": {"name": "Core 0.4 mm H/HOZ", "thickness": 0.4}, "11": {"name": "Prepreg 7628×1", "material": "7628", "thickness": 0.2104, "dk": 4.4}},
-        "sourceNotes": [{"key": "layers", "src": "imp", "q": "JLC06161H-7628: Prepreg 7628*1 0.21040mm; Core 0.4mm; Prepreg 7628*1 0.2028mm; Core 0.4mm; Prepreg 7628*1 0.21040mm."}]}}
+        "sourceNotes": [{"key": "layers", "src": "imp", "q": "JLC06161H-7628: Prepreg 7628*1 0.21040mm; Core 0.4mm; Prepreg 7628*1 0.2028mm; Core 0.4mm; Prepreg 7628*1 0.21040mm."}]}},
+    {
+      "id": "jlcpcb-2l-fpc",
+      "name": "JLCPCB 2-layer FPC, 0.11 mm",
+      "layers": 2,
+      "costTier": {"v": "standard", "unverified": true, "note": "No price data is stored."},
+      "dataVersion": "2026.12.23",
+      "retrieved": "2026-12-23",
+      "sources": {
+        "flex": {"url": "https://jlcpcb.com/capabilities/flex-pcb-capabilities", "title": "JLCPCB Flexible PCB Capabilities", "retrieved": "2026-12-23"},
+        "fpcClear": {"url": "https://jlcpcb.com/help/article/fpc-design-clearance", "title": "FPC Design Clearance Guide", "retrieved": "2026-12-23"},
+        "fpcStack": {"url": "https://jlcpcb.com/resources/flexible-pcb", "title": "JLCPCB Flexible PCBs (standard 2-layer stackup)", "retrieved": "2026-12-23"},
+        "fpcThick": {"url": "https://jlcpcb.com/blog/fpc-thickness-guide", "title": "FPC Thickness Guide", "retrieved": "2026-12-23"},
+        "fpcBend": {"url": "https://jlcpcb.com/blog/flexible-pcb-bend-radius", "title": "JLCPCB Flexible PCB Bend Radius Guide", "retrieved": "2026-12-23"},
+        "fpcImp": {"url": "https://jlcpcb.com/help/article/fpc-impedance-trace-width-spacing", "title": "FPC Impedance Trace Width & Spacing Guide", "retrieved": "2026-12-23"}
+      },
+      "summary": "JLCPCB's thinnest 2-layer flexible circuit: 25 µm polyimide, 1/3 oz copper, yellow coverlay, ENIG. JLCPCB makes flexible boards with stiffeners, not rigid-flex, and does not control their impedance.",
+      "build": {"material": "Polyimide", "thickness": {"v": 0.11, "src": "flex", "q": "2-Layer: 0.11 / 0.12 / 0.2 mm"}, "outerCopper": {"v": 0.33, "src": "flex", "q": "12 μm (0.33 oz), 18 μm (0.5 oz), 35 μm (1 oz)"},
+        "finish": {"v": "ENIG", "src": "flex", "q": "ENIG. Thickness: 1u\" / 2u\""}, "mask": {"v": "Yellow", "src": "flex", "q": "Yellow / Black / White / Transparent"}, "silk": "White"},
+      "limits": {
+        "track": {"v": 0.0762, "src": "flex", "q": "12 μm (0.33 oz) copper: 3/3 mil", "note": "2/2 mil is JLCPCB's absolute limit, to avoid if possible."},
+        "space": {"v": 0.0762, "src": "flex", "q": "12 μm (0.33 oz) copper: 3/3 mil"},
+        "viaDrill": {"v": 0.3, "src": "flex", "q": "Regular: 0.3mm/0.55mm", "note": "Smaller vias cost extra: down to 0.10/0.3 mm on 2 layers and 0.15/0.35 mm on 4."},
+        "viaDiameter": {"v": 0.55, "src": "flex", "q": "Regular: 0.3mm/0.55mm"},
+        "viaDrillPreferred": {"v": 0.3, "src": "flex", "q": "Regular: 0.3mm/0.55mm"},
+        "viaDiameterPreferred": {"v": 0.55, "src": "flex", "q": "Regular: 0.3mm/0.55mm"},
+        "viaRing": {"v": 0.1, "src": "flex", "q": "Via diameter must be at least 0.2mm larger than via hole size", "derived": "(diameter - hole) / 2"},
+        "pthRing": {"v": 0.18, "src": "flex", "q": "≥ 0.25 mm recommended, absolute limit: 0.18 mm"},
+        "pthRingRecommended2L": {"v": 0.25, "src": "flex", "q": "≥ 0.25 mm recommended"},
+        "minHole": {"v": 0.1, "src": "flex", "q": "Hole Diameter: 0.1-6.5 mm"},
+        "maxHole": {"v": 6.5, "src": "flex", "q": "Hole Diameter: 0.1-6.5 mm", "note": "Plated holes above 5 mm may cause production risks."},
+        "drillTolPlus": {"v": 0.08, "src": "flex", "q": "Diameter Tolerance: ±0.08 mm"},
+        "drillTolMinus": {"v": 0.08, "src": "flex", "q": "Diameter Tolerance: ±0.08 mm"},
+        "npthMin": {"v": 0.1, "src": "flex", "q": "Hole Diameter: 0.1-6.5 mm"},
+        "npthSlotMin": {"v": 0, "src": "flex", "q": "Minimum Non-Plated Slot: Not limited"},
+        "pthSlotMin": {"v": 0.5, "src": "flex", "q": "Minimum Plated Slot: 0.50 mm"},
+        "npthToTrack": {"v": 0.2, "src": "flex", "q": "NPTH to Copper Clearance: ≥ 0.20 mm"},
+        "padToTrack": {"v": 0.15, "src": "flex", "q": "Exposed pad to trace: ≥ 0.15 mm"},
+        "holeToEdge": {"v": 0.5, "src": "fpcClear", "q": "via edge to the center of the board outline must be at least 0.5 mm"},
+        "edgeClearance": {"v": 0.3, "src": "flex", "q": "Copper to board edge ≥ 0.3mm", "note": "JLCPCB's clearance guide says 0.2 mm; the stricter value is used."},
+        "maskExpansion": {"v": 0.1, "src": "flex", "q": "Coverlay expansion (one-sided): 0.1 mm"},
+        "maskToTrace": {"v": 0.15, "src": "flex", "q": "Coverlay opening to trace clearance: ≥ 0.15 mm"},
+        "maskWeb": {"v": 0.5, "src": "flex", "q": "solder bridge narrower than 0.5 mm will be removed"},
+        "maskWebBlackWhite": {"v": 0.5, "src": "flex", "q": "solder bridge narrower than 0.5 mm will be removed"},
+        "silkWidth": {"v": 0.15, "src": "flex", "q": "Character Line Width: ≥ 0.15mm"},
+        "silkHeight": {"v": 1.0, "src": "flex", "q": "Character Height: ≥ 1mm"},
+        "silkToPad": {"v": 0.15, "src": "flex", "q": "Character to Pad Clearance: ≥ 0.15mm"},
+        "bendStatic": {"v": [6, 10, 15], "src": "flex", "q": "Single layer: ≥ 6× total thickness; Multi-layer: ≥ 10×", "note": "For 1, 2 and 3 or more copper layers. JLCPCB's 10× for 4 layers is looser than Waffle's IPC-2223 default, so 15× is kept."},
+        "bendDynamic": {"v": [100, 150, 200], "src": "flex", "q": "Dynamic Bending: Larger radius required (≥ 10-15× thickness recommended)", "note": "For 1, 2 and 3 or more copper layers. JLCPCB's value is looser than Waffle's IPC-2223 defaults, so those are kept."},
+        "viaToBend": {"v": 1, "src": "fpcBend", "q": "Via-to-bend-zone clearance | 1.0 mm min | 1.5 mm min", "note": "The columns are static and dynamic bends. Raise the Flex Via Keepout rule to 1.5 mm for a dynamic bend."},
+        "impedanceTolerance": {"v": 10, "unverified": true, "note": "JLCPCB does not control impedance on flexible boards; this is Waffle's default tolerance."}
+      },
+      "board": {
+        "minSize": {"v": [20, 20], "src": "flex", "q": "smaller than 20 × 20 mm are best panelised", "note": "JLCPCB sets no minimum size."},
+        "maxSize": {"v": [234, 490], "src": "flex", "q": "Regular: 234 × 490 mm", "note": "Up to 250 × 600 mm with edge rails, after confirming with JLCPCB."},
+        "thicknessTolerance": {"v": "±0.05 mm", "src": "flex", "q": "Area with stiffener thickness ≤ 0.3 mm: ±0.05 mm"},
+        "panelMax": {"v": [234, 490], "src": "flex", "q": "Maximum panel size: 234 × 490 mm"}
+      },
+      "capabilities": {
+        "blind": {"v": false, "unverified": true, "note": "JLCPCB's flexible PCB page lists through vias only."},
+        "buried": {"v": false, "unverified": true, "note": "JLCPCB's flexible PCB page lists through vias only."},
+        "microvia": {"v": false, "unverified": true, "note": "JLCPCB's flexible PCB page lists through vias only."},
+        "backdrill": {"v": false, "unverified": true, "note": "JLCPCB's flexible PCB page does not list back-drilling."},
+        "castellated": {"v": false, "src": "flex", "q": "Castellated hole diameter: ≥ 0.3 mm", "note": "An option with its own limits, not in these presets."}
+      },
+      "stackup": {
+        "name": "JLCPCB 2-layer FPC 0.11 mm",
+        "main": {"name": "Flex", "flex": true},
+        "layers": [
+          {"type": "Overlay", "name": "Top Overlay", "material": "", "thickness": 0},
+          {"type": "Coverlay", "name": "Top Coverlay", "material": "Polyimide coverlay", "thickness": 0.0125, "dk": 2.9},
+          {"type": "Adhesive", "name": "Top Coverlay Adhesive", "material": "Coverlay adhesive", "thickness": 0.015, "dk": 2.9},
+          {"type": "Signal", "name": "Top Layer", "material": "Copper", "thickness": 0.012},
+          {"type": "Dielectric", "name": "Polyimide", "material": "Polyimide", "dielectric": "Core", "thickness": 0.025, "dk": 3.3},
+          {"type": "Signal", "name": "Bottom Layer", "material": "Copper", "thickness": 0.012},
+          {"type": "Adhesive", "name": "Bottom Coverlay Adhesive", "material": "Coverlay adhesive", "thickness": 0.015, "dk": 2.9},
+          {"type": "Coverlay", "name": "Bottom Coverlay", "material": "Polyimide coverlay", "thickness": 0.0125, "dk": 2.9},
+          {"type": "Overlay", "name": "Bottom Overlay", "material": "", "thickness": 0}
+        ],
+        "sourceNotes": [
+          {"key": "layers", "src": "fpcStack", "q": "The total thickness of 104μm"},
+          {"key": "coverlay", "src": "flex", "q": "PI: 12.5μm, Adhesive: 15μm (on 1/3oz or 0.5oz copper)"},
+          {"key": "dk", "src": "flex", "q": "Core polyimide εr: 3.3; Coverlay εr: 2.9"},
+          {"key": "adhesive", "unverified": true, "note": "JLCPCB gives one εr for the coverlay and none for its adhesive; the coverlay's 2.9 is used for both."},
+          {"key": "impedance", "src": "fpcImp", "note": "JLCPCB publishes reference widths but does not control impedance on flexible boards. Its 58 µm for 50 Ω over solid copper gives about 40 Ω with these layers: check critical lines with JLCPCB."}
+        ]
+      },
+      "outputs": "jlc"
+    },
+    {"id": "jlcpcb-2l-fpc-0.12", "extends": "jlcpcb-2l-fpc", "variant": "FPC, 0.12 mm, 0.5 oz", "name": "JLCPCB 2-layer FPC, 0.12 mm", "costTier": {"v": "standard", "unverified": true, "note": "No price data is stored."},
+      "summary": "JLCPCB's 2-layer flexible circuit with 25 µm polyimide and 0.5 oz copper, yellow coverlay, ENIG.",
+      "build": {"thickness": {"v": 0.12, "src": "flex", "q": "2-Layer: 0.11 / 0.12 / 0.2 mm"}, "outerCopper": {"v": 0.5, "src": "flex"}},
+      "limits": {"track": {"v": 0.09, "src": "flex", "q": "18 μm (0.5 oz) copper: 3.5/3.5 mil"}, "space": {"v": 0.09, "src": "flex", "q": "18 μm (0.5 oz) copper: 3.5/3.5 mil"}},
+      "stackup": {"name": "JLCPCB 2-layer FPC 0.12 mm", "replace": {"Top Layer": {"thickness": 0.018}, "Bottom Layer": {"thickness": 0.018}},
+        "sourceNotes": [{"key": "layers", "src": "fpcThick", "q": "27.5 + 18 + 25 + 18 + 27.5 = 116 µm"}]}},
+    {"id": "jlcpcb-2l-fpc-0.19", "extends": "jlcpcb-2l-fpc-0.12", "variant": "FPC, 0.19 mm, 50 µm polyimide", "name": "JLCPCB 2-layer FPC, 0.19 mm", "costTier": {"v": "standard", "unverified": true, "note": "No price data is stored."},
+      "summary": "JLCPCB's tear-resistant 2-layer flexible circuit with 50 µm polyimide and 0.5 oz copper: the build JLCPCB suggests for impedance.",
+      "build": {"thickness": {"v": 0.19, "src": "flex", "q": "2-Layer: 0.19 mm", "note": "With 50 µm polyimide."}},
+      "stackup": {"name": "JLCPCB 2-layer FPC 0.19 mm", "core": 0.05, "replace": {"Top Coverlay": {"thickness": 0.025}, "Top Coverlay Adhesive": {"thickness": 0.025}, "Bottom Coverlay Adhesive": {"thickness": 0.025}, "Bottom Coverlay": {"thickness": 0.025}},
+        "sourceNotes": [{"key": "layers", "src": "fpcThick", "q": "50 µm core with 18 µm copper, and it comes to 186 µm"}, {"key": "coverlay", "src": "flex", "q": "50µm dielectric thickness FPC: PI: 25μm, Adhesive: 25μm"}]}},
+    {"id": "jlcpcb-2l-fpc-0.2", "extends": "jlcpcb-2l-fpc", "variant": "FPC, 0.2 mm, 1 oz", "name": "JLCPCB 2-layer FPC, 0.2 mm", "costTier": {"v": "standard", "unverified": true, "note": "No price data is stored."},
+      "summary": "JLCPCB's 2-layer flexible circuit with 25 µm polyimide and 1 oz copper for higher current, yellow coverlay, ENIG.",
+      "build": {"thickness": {"v": 0.2, "src": "flex", "q": "2-Layer: 0.11 / 0.12 / 0.2 mm"}, "outerCopper": {"v": 1, "src": "flex"}},
+      "limits": {"track": {"v": 0.1016, "src": "flex", "q": "35 μm (1 oz) copper: 4/4 mil"}, "space": {"v": 0.1016, "src": "flex", "q": "35 μm (1 oz) copper: 4/4 mil"}},
+      "stackup": {"name": "JLCPCB 2-layer FPC 0.2 mm", "replace": {"Top Layer": {"thickness": 0.035}, "Bottom Layer": {"thickness": 0.035}, "Top Coverlay": {"thickness": 0.025}, "Top Coverlay Adhesive": {"thickness": 0.025}, "Bottom Coverlay Adhesive": {"thickness": 0.025}, "Bottom Coverlay": {"thickness": 0.025}},
+        "sourceNotes": [{"key": "layers", "src": "fpcThick", "q": "the same stack reads 195 µm, the 0.20 mm option"}, {"key": "coverlay", "src": "flex", "q": "PI: 25μm, Adhesive: 25μm (on 1oz copper)"}]}},
+    {
+      "id": "jlcpcb-4l-fpc",
+      "extends": "jlcpcb-2l-fpc",
+      "name": "JLCPCB 4-layer FPC, 0.2 mm",
+      "layers": 4,
+      "summary": "JLCPCB's thinnest 4-layer flexible circuit: two 25 µm polyimide cores, 1/3 oz copper, yellow coverlay, ENIG. For static bends only. JLCPCB makes flexible boards with stiffeners, not rigid-flex, and does not control their impedance.",
+      "build": {"thickness": {"v": 0.2, "src": "flex", "q": "4-Layer FPC: 0.2 / 0.25 / 0.30 / 0.35 / 0.40 / 0.45 mm"}, "innerCopper": {"v": 0.33, "src": "flex", "q": "Inner/outer layer copper weight: 1/3oz, 0.5oz, and 1oz"}},
+      "stackup": {
+        "name": "JLCPCB 4-layer FPC 0.2 mm",
+        "main": {"name": "Flex", "flex": true},
+        "layers": [
+          {"type": "Overlay", "name": "Top Overlay", "material": "", "thickness": 0},
+          {"type": "Coverlay", "name": "Top Coverlay", "material": "Polyimide coverlay", "thickness": 0.0125, "dk": 2.9},
+          {"type": "Adhesive", "name": "Top Coverlay Adhesive", "material": "Coverlay adhesive", "thickness": 0.015, "dk": 2.9},
+          {"type": "Signal", "name": "Top Layer", "material": "Copper", "thickness": 0.012},
+          {"type": "Dielectric", "name": "Polyimide 1", "material": "Polyimide", "dielectric": "Core", "thickness": 0.025, "dk": 3.3},
+          {"type": "Signal", "name": "Inner Layer L2", "material": "Copper", "thickness": 0.012},
+          {"type": "Adhesive", "name": "Bonding Layer", "material": "Bonding adhesive", "thickness": 0.047, "dk": 3.6},
+          {"type": "Signal", "name": "Inner Layer L3", "material": "Copper", "thickness": 0.012},
+          {"type": "Dielectric", "name": "Polyimide 2", "material": "Polyimide", "dielectric": "Core", "thickness": 0.025, "dk": 3.3},
+          {"type": "Signal", "name": "Bottom Layer", "material": "Copper", "thickness": 0.012},
+          {"type": "Adhesive", "name": "Bottom Coverlay Adhesive", "material": "Coverlay adhesive", "thickness": 0.015, "dk": 2.9},
+          {"type": "Coverlay", "name": "Bottom Coverlay", "material": "Polyimide coverlay", "thickness": 0.0125, "dk": 2.9},
+          {"type": "Overlay", "name": "Bottom Overlay", "material": "", "thickness": 0}
+        ],
+        "sourceNotes": [
+          {"key": "layers", "src": "fpcThick", "q": "Two 25 µm cores joined by a bonding layer, 12 µm copper throughout"},
+          {"key": "coverlay", "src": "flex", "q": "PI: 12.5μm, Adhesive: 15μm (on 1/3oz or 0.5oz copper)"},
+          {"key": "dk", "src": "flex", "q": "Core polyimide εr: 3.3; Coverlay εr: 2.9"},
+          {"key": "bond", "unverified": true, "note": "JLCPCB does not publish the 4-layer build-up. The bonding layer is what the 0.2 mm finished thickness leaves after the listed layers, with Waffle's default Dk for flex adhesive (3.6)."},
+          {"key": "adhesive", "unverified": true, "note": "JLCPCB gives one εr for the coverlay and none for its adhesive; the coverlay's 2.9 is used for both."},
+          {"key": "impedance", "src": "fpcImp", "note": "JLCPCB publishes reference widths but does not control impedance on flexible boards: check critical lines with JLCPCB."}
+        ]
+      }
+    }
   ]
 }

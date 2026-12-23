@@ -15,7 +15,7 @@ const problems = p => E.run(p).messages.filter(m => m.class !== "Info");
 const run = async () => {
   // ---- Every template, with and without the starter library: DRC and ERC clean.
   const ids = T.list().map(t => t.id);
-  assert.deepEqual(ids, ["blank", "sheet-a4", "sheet-a3", "sheet-letter", "sheet-infinite", "2l-100x80-jlc", "4l-impedance", "shield", "rigid-flex"]);
+  assert.deepEqual(ids, ["blank", "sheet-a4", "sheet-a3", "sheet-letter", "sheet-infinite", "2l-100x80-jlc", "4l-impedance", "shield", "rigid-flex", "fpc-2l"]);
   const built = {};
   for (const id of ids) for (const starter of [false, true]) {
     const p = await T.build(id, {name: id, starter});
@@ -48,6 +48,14 @@ const run = async () => {
   assert.ok(bend.radius >= RF.minBendRadius(thick, flex.layers.filter(S.isCopper).length, false).radius && bend.radius >= 1.95, "bend radius " + bend.radius + " vs " + thick);
   assert.deepEqual(RF.regions(rf).map(g => g.name).sort(), ["Flex tail", "Left rigid", "Right rigid"]);
 
+  // ---- Flexible circuit: the whole board is flex, on the fab preset's stack and rules, and its bend meets them.
+  const fpc = built["fpc-2l"].documents[1], fst = S.stored(fpc);
+  assert.equal(fst.main.flex, true); assert.equal(fpc.fabPreset.id, "jlcpcb-2l-fpc"); assert.equal(fst.bends.length, 1);
+  assert.deepEqual([fst.layers[1].type, fst.layers.at(-2).type], ["Coverlay", "Coverlay"]);
+  const ratio = R.stored(fpc, built["fpc-2l"]).list.find(r => r.type === "bendRadius").static2;
+  assert.ok(fst.bends[0].radius >= ratio * fst.layers.reduce((t, l) => t + l.thickness, 0));
+  assert.equal(WaffleFabPresets.plan(built["fpc-2l"], fpc, "jlcpcb-2l-fpc", {defs: defsOf(built["fpc-2l"])}).noop, true);
+
   // ---- Impedance profiles: 50 Ω and 90 Ω on both outer layers, solved on every substack.
   for (const id of ["4l-impedance", "rigid-flex"]) {
     const pcb = built[id].documents[1], st = S.stored(pcb), minWidth = R.stored(pcb, built[id]).list.find(r => r.type === "width")?.min ?? .09;
@@ -70,11 +78,11 @@ const run = async () => {
   assert.deepEqual([...pick(jlc.documents.find(d => d.kind === "schematic")), jlc.documents.find(d => d.kind === "pcb").grid], [...pick(ts), .5], "fab preset boards take the new-sheet preferences");
   for (const t of T.list()) {
     const p = built[t.id] || await T.build(t.id), pcb = p.documents.find(d => d.kind === "pcb"), st = pcb.stackup;
-    const flexStacks = new Set(st?.substacks?.filter(s => s.flex).map(s => s.id));
+    const flexStacks = new Set([...(st?.main?.flex ? [{id: "main", flex: true}] : []), ...(st?.substacks || [])].filter(s => s.flex).map(s => s.id));
     const defs = defsOf(p);
     const expected = pcb.outline.length ? {
       outline: pcb.outline, layers: st.layers.filter(S.isCopper).length, profiles: st.impedanceProfiles?.length || 0,
-      regions: st.regions?.length ? RF.regions(pcb).map(g => ({points: g.points, flex: flexStacks.has(g.stack)})) : [],
+      regions: st.regions?.length || st.main?.flex ? RF.regions(pcb).map(g => ({points: g.points, flex: flexStacks.has(g.stack)})) : [],
       bends: (st.bends || []).map(b => [b.a, b.b]),
       parts: pcb.items.filter(i => i.kind === "part").map(i => A.bounds(A.itemPoints(i, defs.get(i.def), "pcb")).map(v => Math.round(v * 100) / 100))
     } : null;

@@ -1306,7 +1306,7 @@ globalThis.WaffleChecks = (() => {
       const D = G.WaffleDFM, wantFab = a.fab || a.checks?.some(c => c.startsWith("layout.fab") || MERGES[mergedId(c)]?.some(x => x.startsWith("layout.fab")));
       if (D && (d.fabPreset?.id || wantFab)) {
         try {
-          const FP = G.WaffleFabPresets, preset = d.fabPreset?.id || FP?.list?.().filter(x => !x.variant).sort((x, y) => Math.abs(x.layers - 2) - Math.abs(y.layers - 2))[0]?.id, lim = preset && (D.limitsFor?.(p, d) || FP?.limits?.(preset));
+          const FP = G.WaffleFabPresets, preset = d.fabPreset?.id || FP?.nearest?.(d, 2)?.id, lim = preset && (D.limitsFor?.(p, d) || FP?.limits?.(preset));
           if (lim) { for (const i of D.run(d, defs, lim, {project: p}).issues) { const v = fromDFM(i, d.id, preset); if (v) out.push(v); } read("dfm", [d]); }
         } catch (e) { notes.push(d.name + ": DFM: " + e.message); }
       }
