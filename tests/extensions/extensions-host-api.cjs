@@ -161,14 +161,14 @@ const done=(async()=>{
   // A worker callback can await another host call before sending its operations.
   await X.install(pkg({id:"test.binding",activationEvents:["onCommand:binding.rename"],permissions:["ui:command","write:edits","read:project"]},
     `exports.activate = api => api.commands.register("binding.rename", back => api.transaction("Async rename", async tx => {
-      await api.selection.set([]);
+      await api.selection.get();
       const name = back ? (await api.project.info()).name : "Stale";
-      if (back) await api.selection.set([]);
+      if (back) await api.selection.get();
       tx.setDocument(${JSON.stringify(current)}, {name});
     }));`));
-  const original = project, select = host.select;
+  const original = project, selection = host.selection;
   const other = Waffle.clone(original);
-  host.select = () => { project = project === original ? other : original; };
+  host.selection = () => { project = project === original ? other : original; return []; };
   try {
     assert.equal((await X.execute("binding.rename")).stale, true);
     assert.notEqual(project, original);
@@ -180,7 +180,7 @@ const done=(async()=>{
     assert.notEqual(sheet().name, other.name);
   } finally {
     project = original;
-    host.select = select;
+    host.selection = selection;
     await X.uninstall("test.binding");
   }
   const R1=parts()[0],D1=R1.def;
@@ -410,6 +410,77 @@ const done=(async()=>{
   assert.throws(()=>motionOnly.project.info(),/read:project/);
   await X.setEnabled(motionId,false);
   assert.equal(motionWorker(),false,"disable retires the owner worker");
+
+  // ------------------------------------------------- a caller that outlives its draft
+  // Whatever a script or an extension does to the design, the view or the selection belongs to the project and draft it
+  // began on, whatever it may do besides. Every call of the API is made before and after another one is opened, by a
+  // script and by an extension with each permission, as the extension host starts them. After that a call reaches only
+  // what is the caller's own, which it still has.
+  {
+    // Any other method of the host or its panels, one added later too, counts as acting.
+    const OWN=/^(ui\.(message|status|panel|render|show|menu|input|pick|pickFile|confirm|decorate off)|host\.(info|exportFile|pickFile)|external\..*|assets|subscribe)$/;
+    const READS=new Set(["project","documentId","activeProjectId","projectEpoch","documentRefs","folderProject","defs","selection","revision","units","capture","editInProgress","afterWorkspaceGesture"]);
+    const base=WaffleParts.example(),board=base.documents.find(d=>d.kind==="pcb"),track=board.items.find(i=>i.kind==="track").id,part=board.items.find(i=>i.kind==="part").id;
+    const draft=letter=>({id:letter,letter,status:"draft"}),switches={
+      "another draft":()=>{live.revision=draft("B");},
+      "another project":()=>{epoch++;},
+      "another draft and back":core=>{const was=live.revision;live.revision=draft("B");core.call("units.get");live.revision=was;}};
+    let live,epoch=1,edits=0,core,reached=[];
+    const reach=(name,action)=>(...args)=>{reached.push(name==="ui.decorate"&&!args[2]?name+" off":name);return action?action(...args):true;};
+    const surface=(name,own={})=>new Proxy(own,{get:(_,key)=>READS.has(key)?own[key]:reach(name+"."+String(key),own[key])});
+    const own={project:()=>live,documentId:()=>board.id,activeProjectId:()=>"slot",projectEpoch:()=>epoch,revision:()=>1,selection:()=>[],
+      capture:o=>WaffleProjectSession.capture(own,o),edit:fn=>{fn();return true;},pickFile:async()=>null};
+    // Arguments that make a call act. An edit is a value nothing had yet, so it can be made again.
+    const calls={"documents.activate":()=>[board.id],"selection.set":()=>[[]],"ui.locate":()=>[track],"ui.decorations.set":()=>[board.id,[]],
+      "commands.register":()=>["own",{}],"events.subscribe":()=>["selection"],"files.export":()=>["a.txt","text"],
+      "transaction.commit":()=>["Edit",[{op:"move",id:track,dx:1,dy:0}],[track]],
+      "proposals.submit":()=>[{format:"atrium-ai",version:2,project:base.name,ops:[{op:"set",target:"item",document:board.id,id:part,path:["edit"+(++edits)],after:1}]}],
+      "proposals.propose":()=>[[{target:"item",id:part,path:["value"],value:"v"+(++edits)}]]};
+    const API=WaffleAPI,butter=globalThis.WaffleButter,acts=new Set(),refused=new Set(),acted=[];
+    globalThis.WaffleAPI={...API,create:(host,o)=>core=API.create(host,{...o,approve:()=>true,ui:surface("ui"),external:surface("external"),
+      dispatch:reach("dispatch"),subscribe:reach("subscribe"),assets:reach("assets")})};
+    globalThis.WaffleButter={resolve:()=>({spec:{kind:"read"}}),run:reach("butter"),list:()=>[]};
+    const begin=async permissions=>{
+      live=Waffle.clone(base);live.revision=draft("A");epoch++;
+      if(permissions==="script"){
+        let run;
+        await new Promise(started=>{run=X.runScript("console.log('started');return new Promise(()=>{});",{onLog:started});});
+        return ()=>{X.stopScripts();return run;};
+      }
+      await X.install(pkg({id:"test.outlives",permissions,...(permissions.includes("run:external")&&{contributes:{externalTools:[{id:"tool",name:"Tool"}]}})},"exports.activate=()=>{};"));
+      await X.activate("test.outlives");
+      return ()=>X.uninstall("test.outlives");
+    };
+    try {
+      live=Waffle.clone(base);
+      X.attach(surface("host",own),{createWorker:realmWorker,consent:answers.install});
+      for(const [name,leave] of Object.entries(switches))for(const permissions of ["script",[...API.PERMISSIONS],...API.PERMISSIONS.map(p=>[p])]) {
+        const end=await begin(permissions);
+        const rows=Object.keys(core.handlers).flatMap(method=>method!=="commands.execute"?[{method,args:calls[method]}]:
+          ["waffle.fit","butter.view","other.command"].map(id=>({method,args:()=>[id,[{}]]})));
+        const made=async({method,args})=>{
+          reached=[];
+          let answer;
+          try{answer=await core.call(method,args?.()??[]);}catch(error){answer=error.message;}
+          return {answer,did:reached.filter(to=>!OWN.test(to))};
+        };
+        for(const row of rows)row.before=await made(row);
+        leave(core);
+        for(const row of rows) {
+          const {method,before}=row,{answer,did}=await made(row),what=permissions+", "+name+": "+method+" "+(row.args?.()??""),edit=core.handlers[method][0]==="edit";
+          if(did.length)acted.push(what+" → "+did);
+          if(before.did.length&&!edit)acts.add(method);
+          if(edit&&typeof answer==="object")assert.ok(answer.applied===0&&(answer.stale||answer.revoked),what);
+          if(!edit&&answer===false&&before.answer!==false)refused.add(method);
+        }
+        await end();
+      }
+      assert.deepEqual(acted,[]);
+      // What acted before is refused now, and nothing else is.
+      for(const method of ["commands.execute","documents.activate","selection.set","ui.decorations.set","ui.locate"])assert.ok(acts.has(method),method+" acted before");
+      assert.deepEqual([...refused].sort(),[...acts].sort());
+    } finally { globalThis.WaffleAPI=API; if(butter)globalThis.WaffleButter=butter;else delete globalThis.WaffleButter; }
+  }
 
   X.shutdown();
   console.log("extensions host API tests passed");

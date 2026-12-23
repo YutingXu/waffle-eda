@@ -245,7 +245,7 @@ globalThis.WaffleExtensionRegistry = (() => {
     const note = "Off until you set a registry. Waffle then contacts only that address, when this view opens or you press Refresh, and the package addresses of extensions you install. Every package is checked against the SHA-256 in the index, and installing shows the permissions again.";
     const split = el("div", null, "ui-split-manager");
     split.append(side, main);
-    const d = WaffleShell.dialog({title: "Browse extensions", size: "large", height: 640, labelWidth: 96, className: "ext-registry",
+    const d = WaffleShell.dialog({scope: "app", title: "Browse extensions", size: "large", height: 640, labelWidth: 96, className: "ext-registry",
       toolbar: [K.toolbarField("Registry URL", K.fieldWith(urlInput, save)), "|",
         quiet("Refresh", guard(async () => { if (!enabled()) return say("Set a registry URL first, or open an index file."); say("Loading…"); render(); await refresh(); say(""); })),
         quiet("Open index file…", () => indexInput.click())],

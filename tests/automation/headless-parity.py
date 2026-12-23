@@ -52,7 +52,6 @@ def worker_contract():
                 kinds: Object.fromEntries(worker.names().map(name => [name, worker.kind(name, editArgs)])),
                 unknown: ["constructor", "insert-palette"].map(name => worker.kind(name, {})),
                 inspections: [worker.kind("find_replace", {}), worker.kind("via_fence", {action:"status"}), worker.kind("sheet_setup", {})],
-                revision: globalThis.WaffleLegacyCommandContract.allowsLockedRevision,
                 sheetSizes: globalThis.WaffleSchAppearance.sheetSizes.map(size => size.name)
             });
         })()
@@ -237,9 +236,6 @@ class Inventory(unittest.TestCase):
         self.assertEqual(worker["kinds"], {name: spec["kind"] for name, spec in C.COMMANDS.items()})
         self.assertEqual(worker["unknown"], [None, None])
         self.assertEqual(worker["inspections"], ["read", "read", "read"])
-        exceptions = {"new_revision", "switch_revision", "delete_revision", "release_revision", "set_revision_status", "set_variant"}
-        self.assertEqual(set(worker["revision"]), exceptions)
-        self.assertEqual({name for name in C.COMMANDS if C.allows_locked_revision(name)}, exceptions)
         # The paper sizes sheet_setup and add_document offer are the ones the sheet appearance owns.
         self.assertEqual(C.SHEET_SIZES, worker["sheetSizes"])
 
@@ -381,6 +377,7 @@ class Smoke(unittest.TestCase):
             ("variant_edit", {"op": "create", "name": "Lite"}, "plan", True),
             ("board_rule_sets", {"document_id": P, "op": "create", "name": "Fab"}, "plan", True),  # parity-coming-soon
             ("related_components", {"op": "hardware", "document_id": P}, None, True),
+            ("related_components", {"op": "add", "part": "std-c", "entry": {"kind": "alternate", "mpn": "C-100N"}}, "plan", True),
             # aliases of existing tools
             ("repour", {}, "proposal", True), ("annotate", {"action": "update"}, "plan", True), ("drc", {"rules": ["width"]}, None, True),
             ("erc", {"limit": 5}, None, True), ("bom", {"formats": ["csv"], "output_dir": "smoke"}, None, True),

@@ -155,7 +155,7 @@ globalThis.WaffleSchTemplates = (() => {
       host.info?.("Updated custom title block on " + doc.name + ".");
     };
     return WaffleShell.dialog({
-      title: "Sheet templates and title blocks", labelWidth: 120, scope: "project", body: [applySection, saveSection, fieldsSection],
+      title: "Sheet templates and title blocks", labelWidth: 120, body: [applySection, saveSection, fieldsSection],
       actions: [{label: "Use custom title block", run: useCustom}, {label: "Cancel", role: "dismiss"}, {label: "Apply template", role: "primary", run: applySelected}]
     });
   }

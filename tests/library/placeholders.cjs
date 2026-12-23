@@ -271,6 +271,7 @@ p.library.push(real);
   // recompiles in one call, and the commands after it, read the new gates.
   const had = globalThis.WaffleUndoStore;
   delete globalThis.WaffleUndoStore;
+  require("../../app/kernel/transactions/proposal.js");
   require("../../mcp/headless.js");
   const H = (op, args = {}, body) => { const r = WaffleHeadless(JSON.stringify({op, args}), body), head = JSON.parse(r.split("\n")[0]); if (head.error) throw Error(op + ": " + head.error); return [head, r.slice(r.indexOf("\n") + 1)]; };
   try {

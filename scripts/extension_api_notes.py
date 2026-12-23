@@ -53,6 +53,8 @@ INTERNAL = {
 
 DOC = ("doc", "string", "Document id; the active document when omitted.")
 OPTS_DOC = ("options", "object", "`{doc}`: document id (default: the active document).")
+# What a call that changes the design, the view or the selection answers after a switch.
+LEFT = ", or `false` without doing anything when another project or draft was opened since the script or the extension started"
 
 NOTES = {
     # ---------------------------------------------------------------- project
@@ -74,7 +76,7 @@ NOTES = {
         params=[("id", "string", "Document id."), ("options", "object", "`{items: true, kind, fields, limit, …}`: include objects, filtered as in `items.list`.")],
         returns="`{id, name, kind, grid, itemCount, outline, notes, items?}`", limits=["MAX_ITEMS"],
         example='const d = await api.documents.get(id, {items: true, kind: "via", fields: ["id", "x", "y"]});'),
-    "documents.activate": dict(summary="Switch the editor to another document.", params=[("id", "string", "Document id.")], returns="`true`",
+    "documents.activate": dict(summary="Switch the editor to another document.", params=[("id", "string", "Document id.")], returns="`true`" + LEFT + ".",
         example='await api.documents.activate(boardId);'),
     # ------------------------------------------------------------------ items
     "items.list": dict(summary="Objects on a document, filtered. Returns copies.",
@@ -113,7 +115,7 @@ NOTES = {
     "selection.get": dict(summary="Ids of the selected objects.", params=[], returns="`[id]`", example='const ids = await api.selection.get();'),
     "selection.items": dict(summary="The selected objects on the active document.", params=[("options", "object", "`{fields}`.")], returns="`[object]`",
         example='const parts = (await api.selection.items({fields: ["id", "kind", "ref"]})).filter(i => i.kind === "part");'),
-    "selection.set": dict(summary="Select objects (unknown ids are ignored).", params=[("ids", "string[]", "Object ids.")], returns="`true`",
+    "selection.set": dict(summary="Select objects (unknown ids are ignored).", params=[("ids", "string[]", "Object ids.")], returns="`true`" + LEFT + ".",
         example='await api.selection.set(hits.map(p => p.id));'),
     # ----------------------------------------------------------------- layers
     "layers.list": dict(summary="Copper and other layers in use on a board.", params=[OPTS_DOC], returns="`{copper: [\"Top\", \"Inner 1\", …, \"Bottom\"], other: [name]}` (empty lists on a schematic).",
@@ -198,7 +200,7 @@ NOTES = {
     "commands.execute": dict(local=True, via="commands.execute", sig="execute(id, ...args)",
         summary="Run one of your own commands, or an `waffle.*` view command.",
         params=[("id", "string", "Your command, or one of: " + "`waffle.fit`, `waffle.zoom-in`, `waffle.grid`, `waffle.toggle-units`, `waffle.layer-mode`, …"), ("args", "...any", "Passed to the handler.")],
-        returns="The command's result.", notes="Editor commands that edit, open or save are refused: changes go through transactions.",
+        returns="The command's result" + LEFT + ".", notes="Editor commands that edit, open or save are refused: changes go through transactions.",
         example='await api.commands.execute("waffle.fit");'),
     "commands.list": dict(summary="Every command id, with its title and owner.", params=[], returns="`[{id, title, owner}]`", example='const mine = (await api.commands.list()).filter(c => c.owner === context.extensionId);'),
     "motion.inspect": dict(summary="Read one motion diagnostic without accessing the project.",
@@ -244,11 +246,11 @@ NOTES = {
         returns="The chosen item, or `null`.", limits=["DIALOGS"], example='const pick = await api.ui.showQuickPick(["Top", "Bottom"], {title: "Layer"});'),
     "ui.confirm": dict(summary="Ask a yes/no question.", params=[("text", "string", ""), ("options", "object", "`{title, confirm: \"OK\"}`.")], returns="`boolean`",
         limits=["DIALOGS"], example='if (!await api.ui.confirm("Remove 12 vias?", {confirm: "Remove"})) return;'),
-    "ui.locate": dict(summary="Select an object and centre the view on it.", params=[("id", "string", "")], returns="`true`", example='await api.ui.locate(track.id);'),
+    "ui.locate": dict(summary="Select an object and centre the view on it.", params=[("id", "string", "")], returns="`true`" + LEFT + ".", example='await api.ui.locate(track.id);'),
     "ui.decorations.set": dict(summary="Replace this extension's decorations on a document: read-only labels, probes and markers drawn above the design (operating-point voltages, probe points, markers). They never become design objects, never react to the pointer (no hover pop-ups) and are removed when the extension stops, is disabled or loses the permission.",
         params=[("doc", "string | null", "Document id; `null` for the active document."),
                 ("items", "object[]", '`[{kind: "label" | "probe" | "marker", text, at: [x, y] | anchor: {id, pin?}, offset?: [dx, dy], tone?: "info" | "success" | "warning" | "danger" | "accent" | "muted", size?: "small" | "normal", id?}]`. An anchor follows its object (a part\'s pin, a part\'s origin or another object\'s centre); a decoration whose object is deleted is not drawn. `[]` clears the document.')],
-        returns="`{document, count}`", limits=["DECORATIONS"],
+        returns="`{document, count}`" + LEFT + ".", limits=["DECORATIONS"],
         notes="Text is drawn as plain canvas text: markup is not interpreted, and control, bidirectional-override and zero-width characters are removed. Unknown fields are refused.",
         example='await api.ui.decorations.set(null, [{kind: "probe", text: "1.65 V", anchor: {id: u1.id, pin: "3"}, tone: "info"}]);'),
     "ui.decorations.clear": dict(summary="Remove this extension's decorations from one document, or from every document.", params=[("doc", "string | null", "Document id; omitted or `null` clears all.")],
