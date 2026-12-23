@@ -96,9 +96,10 @@ globalThis.WaffleRevisionsUI = (() => {
       return out;
     };
     // A draft is parked, opened or started from the whole design: a folder project first reads every document and
-    // definition, and the frozen revisions' chunks.
+    // definition, and the frozen revisions' chunks. What is live on the canvas goes into the draft it was begun in first.
     const whole = async () => {
       alone();
+      await host.settle?.();
       const check = guard();
       await host.requireProjectClosure?.({purpose: "release"});
       check();
@@ -401,6 +402,7 @@ globalThis.WaffleRevisionsUI = (() => {
     async function runChecks() {
       rel.review = null; rel.busy = true; report("Running the checks…"); paint();
       try {
+        await host?.settle?.(); // what is laid is checked and released too
         const unchanged = c.guard(), {job, variants, draft} = rel;
         const check = () => {
           if (!d.open || job !== rel.job || variants !== rel.variants) throw Error("The release settings changed. Run the checks again.");
@@ -519,6 +521,7 @@ globalThis.WaffleRevisionsUI = (() => {
       check();
       const unchanged = G.WaffleProjectSession.capture(host, {revision: true});
       const snapshot = parks ? await snapshotReady(c.live(), check) : {};
+      await host.settle?.(); // what was begun meanwhile
       check();
       if (!unchanged()) continue;
       return make(snapshot);
