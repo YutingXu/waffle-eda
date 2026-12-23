@@ -854,6 +854,15 @@ globalThis.WaffleLazy = (() => {
     return true;
   }
   let engineMissing = false;
+  const loadEngine = measure => load("WaffleEngine", measure).then(e => e.loadBrowser?.());
+  const withoutEngine = error => {
+    if (globalThis.ATRIUM_ENGINE === "wasm") throw error;
+    engineMissing = true; // Board work can still run its JS kernels if the bridge itself is missing.
+  };
+  const engineAllowed = () => !engineMissing && doc()?.visibilityState !== "hidden" && globalThis.WafflePower?.visible?.() !== false;
+  // The engine for a live refill with stale pours, by the rule of forAction: what loads it, else null (it
+  // has loaded, is missing or may not load now). Asking loads nothing: opening a board leaves it unloaded.
+  const engine = () => engineAllowed() && !has("WaffleEngine") ? () => loadEngine().catch(withoutEngine) : null;
   function need(names, options) {
     const wanted = list(names), measure = options?.measure !== false;
     // Dependencies are requested first; async=false keeps their execution order.
@@ -862,9 +871,9 @@ globalThis.WaffleLazy = (() => {
       // (WaffleProjectRules comes with WaffleRules): it is looked for once those have loaded.
       if (!MODULES[n] && wanted.length > 1) return null;
       if (n !== "WaffleEngine") return load(n,measure);
-      return load(n,measure).then(e => e.loadBrowser?.()).catch(error => {
-        if (wanted.length === 1 || globalThis.ATRIUM_ENGINE === "wasm") throw error;
-        engineMissing = true; // Board commands can still run their JS kernels if the bridge itself is missing.
+      return loadEngine(measure).catch(error => {
+        if (wanted.length === 1) throw error;
+        withoutEngine(error);
       });
     })).then(() => {
       const out = wanted.map(n => { if (globalThis[n] == null && !(n === "WaffleEngine" && engineMissing)) throw Error(n + (MODULES[n] ? " did not load." : " is not available in this build.")); return globalThis[n]; });
@@ -921,8 +930,7 @@ globalThis.WaffleLazy = (() => {
     if (!v) return null;
     const names = Array.isArray(v) ? v : v[kind];
     // Board commands that use these kernels opt in. Interactive routing uses its own JS search.
-    if (!engineMissing && kind === "pcb" && ["repour", "repour-selected", "drc", "connectivity"].includes(action) &&
-        doc()?.visibilityState !== "hidden" && globalThis.WafflePower?.visible?.() !== false) return [...(names || []), "WaffleEngine"];
+    if (kind === "pcb" && ["repour", "repour-selected", "drc", "connectivity"].includes(action) && engineAllowed()) return [...(names || []), "WaffleEngine"];
     return names?.length ? names : null;
   }
   // Modules model.validate() consults for project fields, so opened files validate fully.
@@ -1587,6 +1595,6 @@ globalThis.WaffleLazy = (() => {
       delete input.dataset.queryFilter;
     };
   }
-  return Object.freeze({tooltipTargets: TOOLTIP_TARGETS, need, numericField, numericText, finishNumericEdits, queryFilter, isReplay: event => leavingReplays.has(event), numericPresentation: () => sheet("packages/calculations/numeric-fields.css"), appendOnLoad, has, pending, release, prefetch, cancelPrefetch: cancelPreparations, forAction, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.WaffleRuleScopeDemand, validatorsFor, boardRenderers, register, files, stylesheets,
+  return Object.freeze({tooltipTargets: TOOLTIP_TARGETS, need, numericField, numericText, finishNumericEdits, queryFilter, isReplay: event => leavingReplays.has(event), numericPresentation: () => sheet("packages/calculations/numeric-fields.css"), appendOnLoad, has, pending, release, prefetch, cancelPrefetch: cancelPreparations, forAction, engine, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.WaffleRuleScopeDemand, validatorsFor, boardRenderers, register, files, stylesheets,
     modules: () => Object.keys(MODULES), actions: () => Object.keys(ACTIONS), board: () => [...BOARD]});
 })();

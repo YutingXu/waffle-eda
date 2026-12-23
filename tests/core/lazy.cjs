@@ -438,12 +438,38 @@ async function main() {
   const kernels = await L.need(hidden);
   assert.deepEqual(kernels, required.map(n => globalThis[n]));
   assert.equal(globalThis.WafflePolygonPour.from, "packages/pcb-pours/polygon-pour.js");
+  assert.equal(L.engine(), null, "nor does board work no command starts, in a hidden window");
   assert.ok(!appended.includes("engine-core.js"), "executing the hidden command never starts Wasm");
   globalThis.document.visibilityState = "visible";
+  // The live refill loads the engine itself: the bridge loads and settles once, then there is nothing to load.
+  let settles = 0;
+  defines["engine-core.js"] = "WaffleEngine";
+  const load = L.engine();
+  assert.ok(!appended.includes("engine-core.js"), "asking whether there is an engine to load loads nothing");
+  const engine = load();
+  await L.need("WaffleEngine");
+  globalThis.WaffleEngine = {settled:false, loadBrowser: async () => { settles++; globalThis.WaffleEngine = {settled:true}; }};
+  assert.ok(engine instanceof Promise);
+  await engine;
+  await L.engine()();
+  assert.equal(settles, 1, "a bridge whose kernels have not settled is asked for them");
+  assert.equal(L.engine(), null, "a settled engine needs no wait");
+  assert.deepEqual(appended.filter(f => f === "engine-core.js"), ["engine-core.js"]);
+  L.release("WaffleEngine"); delete defines["engine-core.js"]; appended.length = 0;
   failNext = "engine-core.js";
   assert.deepEqual(await L.need(L.forAction("repour", "pcb")), [...kernels, undefined], "an unavailable optional engine leaves every JS provider usable");
   assert.deepEqual(appended.filter(f => f === "engine-core.js"), ["engine-core.js"], "the visible command actually attempted the optional bridge once");
   assert.deepEqual(L.forAction("repour", "pcb"), required, "subsequent commands can run directly with JS");
+  assert.equal(L.engine(), null, "and the live refill does not ask for a missing engine again");
+  {
+    // Asked for by the live refill first, a missing engine leaves it on the JS kernels.
+    Function("module", read("lazy.js"))(undefined);
+    const fresh = globalThis.WaffleLazy;
+    globalThis.WaffleLazy = L; failNext = "engine-core.js";
+    await fresh.engine()();
+    assert.equal(fresh.engine(), null, "a missing engine is asked for once");
+    assert.deepEqual(fresh.forAction("repour", "pcb"), fresh.forAction("repour", "schematic"), "by commands and the live refill alike");
+  }
   assert.deepEqual(await L.need(required), kernels);
   Object.assign(defines, {"packages/history-diff-merge/history-artwork.js":"WaffleHistoryArtwork", "packages/editor-tools/clip-history.js":"WaffleClipHistory",
     "kernel/transactions/undo-store.js":"WaffleUndoStore", "packages/history-diff-merge/history-panel.js":"WaffleHistoryPanel", "packages/drc/rule-groups.js":"WaffleRuleGroups"});

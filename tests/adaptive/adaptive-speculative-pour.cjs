@@ -700,6 +700,21 @@ async function main() {
       assert.ok(!covered(doc, pour.id, 12, 15), "warmed copper clears (12,15)");
       assert.ok(covered(doc, pour.id, 24, 15), "warmed copper fills (24,15)");
 
+      // --- Before a refill has loaded the engine a pause solves nothing ahead and loads nothing ---
+      host.setDrag({kind: "move", before: {pos: 1}, items: [sigVia], lastDelta: [12, 0]}, [sigVia.id]);
+      sigVia.x = 24;
+      globalThis.WaffleLazy = {engine: () => () => { throw Error("a drag loaded the engine"); }};
+      fakeDoc.emit("pointerdown", {button: 0, target: canvas, clientX: 100, clientY: 100, pointerId: 1, pointerType: "mouse"});
+      h.tick(20);
+      fakeDoc.emit("pointermove", {buttons: 1, target: canvas, clientX: 140, clientY: 100, pointerId: 1, pointerType: "mouse"});
+      h.advance(200);
+      delete globalThis.WaffleLazy;
+      assert.equal(PP.live.speculativeStats().started, 0);
+      sigVia.x = 12;
+      fakeDoc.emit("pointercancel", {pointerId: 1});
+      host.setDrag(null, []);
+      h.tick(50);
+
       // --- Drag #1: pause -> resolved speculation -> matching drop promotes & syncs mirror via acceptSpeculate ---
       host.setDrag({kind: "move", before: {pos: 1}, items: [sigVia], lastDelta: [12, 0]}, [sigVia.id]);
       sigVia.x = 24;
