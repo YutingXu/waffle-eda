@@ -907,7 +907,8 @@ globalThis.WaffleFolderProject = (() => {
       return withLease({signal,purpose},reader => {
         const known = saved.get(ownerId)?.deps.assets.some(a => sameAsset(a,assetRef));
         const pending = staged.get(ownerId + "/" + assetRef?.sha256);
-        const token = assetToken || (!known && pending && sameAsset(pending.assetRef,assetRef) ? pending.assetToken : undefined);
+        // (Merged with the folder's version, a document counts as naming it before its file is written.)
+        const token = assetToken || (pending && sameAsset(pending.assetRef,assetRef) ? pending.assetToken : undefined);
         if (!token && !known && !host.folderReadAsset && !names(document(ownerId),assetRef)) throw Error("This owner has no verified reference to the attachment.");
         if (token && !host.folderReadAsset) throw Error("This host cannot read a staged attachment.");
         return readAssetWith(reader,ownerId,assetRef,signal,purpose,token,known);

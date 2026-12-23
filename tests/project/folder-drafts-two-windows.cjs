@@ -1904,6 +1904,7 @@ const FIXED = {
   "a part undone after a review, its board read again, and placed again": named([[1, "edit"], [0, "edit"], [0, "save"], [1, "newPart"], [1, "save"], [1, "undo"], [1, "newDraft"], [1, "part"], [1, "save"]]),
   "a definition a save left out, then the board read again": named([[0, "newDraft"], [0, "newDraft"], [0, "save"], [1, "deliver"], [0, "newPart"], [0, "save"],
     [1, "deliver"], [1, "open"], [1, "save"], [1, "newDraft"]]),
+  "a pasted image after a review": named([[0, "read"], [1, "read"], [1, "paste"], [0, "image"], [0, "save"], [1, "review"], [1, "save"]]),
   "an unsaved image moved after a review": named([[0, "read"], [1, "read"], [1, "image"], [0, "image"], [0, "save"], [1, "review"], [1, "move", 0.9], [1, "save"]]),
 };
 
