@@ -53,7 +53,7 @@ class ModuleTable(dict):
 
 
 MODULES = ModuleTable({
-    "headless": (HERE / "headless.js", ("proposal",), False),
+    "headless": (HERE / "headless.js", (), False),
     "diagnostic-failures": _app("shell/problems-diagnostics/diagnostics"),
     "diagnostics": _app("shell/problems-diagnostics/performance-diagnostics", "diagnostic-failures"),
     "motion": _app("shell/workbench/editor-motion"),
@@ -697,9 +697,9 @@ class JavaScriptCore:
 
     def function(self, name):
         if name not in self.functions:
-            # Globals root the function and what it returned last. JavaScriptCore may collect between two API calls, and
-            # a value that only Python holds is on no stack it scans.
-            self.functions[name] = self.evaluate("globalThis.__waffleCall_%s = (call => (...args) => globalThis.__waffleReturned = call(...args))(globalThis.%s)" % (name, name))
+            # Globals root the function and what it returned or threw last. JavaScriptCore may collect between two API
+            # calls, and a value that only Python holds is on no stack it scans.
+            self.functions[name] = self.evaluate("globalThis.__waffleCall_%s = (call => (...args) => { try { return globalThis.__waffleReturned = call(...args); } catch (error) { throw globalThis.__waffleReturned = error; } })(globalThis.%s)" % (name, name))
         return self.functions[name]
 
     def run(self, payloads, entry="WaffleBoardReport", timeout=None, memory=None):

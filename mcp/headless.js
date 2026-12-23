@@ -2280,6 +2280,7 @@ globalThis.WaffleHeadless = (() => {
   // Runs one operation and judges what it did to the design, whatever its name: when it changed a locked object
   // (Waffle.locks) or a released design (WaffleProposal.editsRelease), the working copy is put back and the edit refused.
   // What an edit declares automatic is forgotten after it is judged: one that lands between two operations declares it there.
+  // (A numeric settlement that needs several calls is judged at its last.)
   function dispatch(fn, args, body, companion) {
     const L = globalThis.Waffle?.locks;
     edit = {start: S.work && left.work, inPlace: false};
@@ -2291,7 +2292,7 @@ globalThis.WaffleHeadless = (() => {
       if (!locked.length && !WaffleProposal.editsRelease(was, S.work)) return out;
       S.work = edit.start; touched();
       return locked.length ? fail(L.headlessMessage(locked)) : readOnly(was);
-    } finally { L?.begin(); }
+    } finally { if (!numericJob) L?.begin(); }
   }
   function WaffleHeadless(headerText, body, companion) {
     const h = JSON.parse(headerText), fn = OPS[h.op] || fail("Unknown headless operation " + h.op + ".");
