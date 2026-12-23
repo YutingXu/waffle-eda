@@ -95,6 +95,7 @@ const A = Waffle, H = WaffleCommandsHeadless;
   pcb.items = [0, 3, 9].map((x, k) => ({id: "v" + k, kind: "via", x, y: 0, diameter: 1, drill: .5, net: "", ...(k !== 1 && {locked: true})}));
   r = H.run(project, "distribute", {document_id: pcb.id, ids: ["v0", "v1", "v2"], axis: "x", gap: 1}); assert.deepEqual(xs(), [0, 4.5, 9]);
   assert.deepEqual(says(r), [["v0", "v2"], [stayed, "objects between two locked ones share the room there evenly, not at the given gap"], []]);
+  r = H.run(project, "distribute", {document_id: pcb.id, ids: ["v0", "v1", "v2"], axis: "x", gap: 3.5}); assert.deepEqual(says(r), [["v0", "v2"], [stayed], []], "the gap they have");
   assert.throws(() => run([0, 3, 30]), /locked/); assert.deepEqual(xs(), [0, 3, 30]);
   r = run([0, 3, 30], {include_locked: true}); assert.deepEqual(xs(), [0, 15, 30]); assert.deepEqual(says(r), [undefined, undefined, ["v1"]]);
 }

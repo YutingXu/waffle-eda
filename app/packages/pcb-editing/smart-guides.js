@@ -411,7 +411,7 @@ globalThis.WaffleGuides = (() => {
     }
     const steps = new Map(sel.map((s, k) => [s, at[k] - s.box[a]])), done = plan(doc, sel, s => a ? [0, steps.get(s)] : [steps.get(s), 0]);
     // With nothing left to move, locked names those that would have to.
-    if (held.length) Object.assign(done, {posts: held.flatMap(k => sel[k].ids), shared: opts.gap != null && posts.some((k, i) => i && k - posts[i - 1] > 1)});
+    if (held.length) Object.assign(done, {posts: held.flatMap(k => sel[k].ids), shared: opts.gap != null && posts.some((k, i) => i && k - posts[i - 1] > 1 && Math.abs(at[k - 1] + step(k - 1, opts.gap) - at[k]) > 1e-6)});
     return done.moves.length || !held.length ? done : {...done, locked: distribute(doc, defs, ids, axis, {...opts, locked: true}).locked};
   }
   /** alignToGrid(doc, defs, ids, grid?) -> plan moving each object's origin onto the grid. */
