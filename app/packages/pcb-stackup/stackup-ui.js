@@ -1802,7 +1802,7 @@ globalThis.WaffleStackupUI = (() => {
         return [t, () => {const tr = el("tr", null, "stk-row"); tb.append(tr); return [tr, n => {const c = el("td"); c.append(n); tr.append(c); return c;}];}];
       };
       // A table's field: a name or other text, a length in the board's unit, or a plain number.
-      /** @type {(value:string, label:string, set:(q:any) => void, kind?:string, options?:{unit?:string, placeholder?:string, optional?:boolean}) => any} */
+      /** @type {(value:string, label:string, set:(q:any) => any, kind?:string, options?:{unit?:string, placeholder?:string, optional?:boolean}) => any} */
       const txt = (value, label, set, kind = "text", {unit:suffix, placeholder, optional} = {}) => {
         const box = K.field({value, label, unit:kind === "length" ? unit : suffix, placeholder}), x = box.querySelector("input") || box;
         box.classList.add(kind === "text" ? "stk-text" : "stk-num");
