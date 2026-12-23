@@ -930,7 +930,7 @@ globalThis.WaffleAPI = (() => {
       else arriving = result.shown.then(answer => {
         arriving = null;
         if (answer.unknown) moved(false);
-        else if (answer) made(answer.alone);
+        else if (answer && !answer.changed) made(answer.alone);
         return answer;
       });
       return true;
@@ -1023,14 +1023,14 @@ globalThis.WaffleAPI = (() => {
             edit:(fn, _, touched, scope) => runEdit(label, fn, touched, scope, !!valid)});
           if (count) host.info?.(label + " · " + count + " change" + (count === 1 ? "" : "s"));
           const report = answer => {
-            if (!answer) return {applied: 0, blocked: true};
+            // Planned on a design that changed: the planner can run again on the one there now.
+            if (!answer || answer.changed) return {applied: 0, ...(answer.changed && valid ? {stale: true} : {blocked: true})};
             if (answer.unknown) return {applied: null, unknown: true, error: answer.error};
             const structural = select && proposal.ops.some(o => o.target === "item" && o.op !== "set");
             const chosen = structural && select.map(n => proposal.ops[n]).filter(o => o?.target === "item");
             return {applied: count, ...(answer.error ? {error: answer.error} : {}), ...(chosen ? {added: chosen.filter(o => o.op === "add").map(o => o.value.id), removed: chosen.filter(o => o.op === "remove").length} : {})};
           };
-          // Refused on its way: something else changed the design it was planned on.
-          return count && arriving ? arriving.then(answer => !answer && valid ? {applied: 0, stale: true} : report(answer)) : report(count);
+          return count && arriving ? arriving.then(report) : report(count);
         };
         return then(decide, settled);
       });
