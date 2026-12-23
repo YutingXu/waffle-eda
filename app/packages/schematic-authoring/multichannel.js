@@ -639,7 +639,7 @@ globalThis.WaffleMultichannel = (() => {
     // A mirrored copy needs the flip (board-edit.js) and a stack whose layers it can mirror (stackup.js).
     let mirrorWhy;
     // Without the stack module the stack cannot be read, and a mirrored copy does not guess it.
-    const mirrorProblem = () => mirrorWhy ??= !B() ? "the board editing module (pcb-edit.js) is not loaded"
+    const mirrorProblem = () => mirrorWhy ??= !B() ? "the board editing module (board-edit.js) is not loaded"
       : !globalThis.WaffleStackup?.mirrorProblem ? "the layer stack module (stackup.js) is not loaded, so the layer stack cannot be read"
       : globalThis.WaffleStackup.mirrorProblem(board, defs, {
         layers:[...new Set(refCopper.map(i => i.layer).filter(Boolean))],
@@ -679,7 +679,7 @@ globalThis.WaffleMultichannel = (() => {
           if (turn.mirror && sideOf(tp) === sideOf(rp)) move.side = otherSide(sideOf(rp));
         }
         if (same || !turn.mirror) for (const k of COPY_FIELDS) if (rp[k] !== undefined) set[k] = A().clone(rp[k]); else if (tp[k] !== undefined) unset.push(k);
-        if ((move.pre || move.side) && !B()) throw Error("Copy Room Formats needs the board editing module (pcb-edit.js) to move " + tp.ref + " to the other side.");
+        if ((move.pre || move.side) && !B()) throw Error("Copy Room Formats needs the board editing module (board-edit.js) to move " + tp.ref + " to the other side.");
         plan.moves.push(move); rep.placed++;
       }
       const matched = new Set(mates.map(m => m[1].id));

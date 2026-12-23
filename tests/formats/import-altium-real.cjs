@@ -217,7 +217,7 @@ for (const pad of stacked) {
   const earlier = WafflePCB.read("PiDP11IOExpander.PcbDoc", WaffleIO.streams(bytes("PiDP11IOExpander.PcbDoc")), null, {locks: false}).documents[0];
   assert.ok(!Object.hasOwn(earlier, "sourceLockVersion") && earlier.items.length === pcb.items.length && earlier.items.every(i => !Object.hasOwn(i, "locked")));
   // Union membership the same way: the 18 silkscreen regions of Altium's union 8 (UnionNames "Unions") share one unionId, the
-  // editor's union (pcb-edit.js), and the board is stamped. Read as an earlier import was, there is neither.
+  // editor's union (board-edit.js), and the board is stamped. Read as an earlier import was, there is neither.
   const unions = new Map();
   for (const i of pcb.items) if (i.unionId) unions.set(i.unionId, [...(unions.get(i.unionId) || []), i]);
   assert.equal(pcb.sourceUnionVersion, 1);

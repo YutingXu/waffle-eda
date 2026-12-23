@@ -247,7 +247,6 @@ globalThis.WaffleBoardEdit = (() => {
     axis: ["it measures along one axis only", "they measure along one axis only"]};
   const keptReason = why => KEPT[why][0];
 
-
   // ------------------------------------------------------------------ lock and unions
   function lockPlan(doc, ids, value) {
     const s = ids instanceof Set ? ids : new Set(ids);

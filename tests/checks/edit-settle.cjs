@@ -1,6 +1,6 @@
 "use strict";
 // Stale teardrops after an edit, found from what the edit names (settle in
-// app/packages/pcb-editing/pcb-edit.js): an index of which teardrops hang off which object, kept by the
+// app/kernel/model/board-edit.js): an index of which teardrops hang off which object, kept by the
 // change summary (WaffleEditSummary.tally with members), and the journal's reading of what a declared
 // edit did to the item list before it is recorded (WaffleUndoStore.declaredItems).
 // Seeded random edits run as the editor runs them (mark, edit and settle, checkpoint, record), undo
