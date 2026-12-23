@@ -630,4 +630,4 @@ else await test("the design worker's mirror gives the same summary as the editor
 
 console.log(passed + " tests passed");
 };
-require("../support/async-suite.cjs")(main);
+require("../support/async-suite.cjs")(main, {exit: true}); // the design worker client waits 30 s to let its worker go
