@@ -270,7 +270,7 @@ globalThis.WaffleLivePourClient = (() => {
         for (const run of c.runs) {
           if (known.has(run.id)) continue;
           known.add(run.id);
-          const record = P.runRecord(run), size = record.bytes.byteLength + (record.arcs?.byteLength || 0) + 12 * record.n + 64;
+          const record = P.runMessage(run), size = record.bytes.byteLength + (record.arcs?.byteLength || 0) + 12 * record.n + 64;
           if (runs.length && weight + size > 131072) {yield {type:"runs", runs}; runs = []; weight = 0;}
           runs.push(record); weight += size;
         }
