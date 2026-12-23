@@ -39,10 +39,10 @@ assert.equal(P.storedRings(text[0]), null, "a region held as text has no stored 
   // Copper that contours() refuses is not read in place either.
   const spoiled = value => {
     const [run] = P.copperRuns(P.copperOf(held[2])), bytes = run.bytes.slice(), view = new DataView(bytes.buffer);
-    if (value === "count") view.setUint32(0, 2, true); else view.setFloat64(4, value, true);
-    return P.fromRuns({layer: "Inner 1", net: "N", count: 1}, ["bad"], new Map([["bad", {...run, key: "bad" + value, bytes}]]));
+    if (value === "count") view.setUint32(0, 2, true); else if (value !== "short") view.setFloat64(4, value, true);
+    return P.fromRuns({layer: "Inner 1", net: "N", count: 1}, ["bad"], new Map([["bad", {...run, key: "bad" + value, bytes: value === "short" ? bytes.slice(0, bytes.length - 8) : bytes}]]));
   };
-  for (const value of [NaN, Infinity, 1e14, "count"]) {
+  for (const value of [NaN, Infinity, 1e14, "count", "short"]) {
     const bad = spoiled(value); assert.throws(() => P.contours(bad));
     const index = SI([bad, held[3]]); assert.equal(index.regions, 1, "a region with a bad vertex or count (" + value + ") is left out"); assert.equal(index.net(index.at(75, 23)), "N3");
   }
@@ -79,4 +79,35 @@ for (let k = 0; k < 20000; k++) {
   if (at >= 0) inside++; found += cuts.length;
 }
 assert.ok(inside > 5000 && found > 20000);
-console.log("PASS the copper index reads poured copper where it is stored (" + edges.length + " edges, " + inside + " points on copper, " + found + " crossings)");
+// A point that is not a number is on no copper, whatever covers the first column of its row.
+let firstColumn = 0;
+for (let y = .1; y < 40; y += .1) {
+  if (stored.at(1e-6, y) >= 0) firstColumn++;
+  for (const [x, y2] of [[NaN, y], [y, NaN], [NaN, NaN]]) { assert.equal(stored.at(x, y2), -1); assert.equal(plain.at(x, y2), -1); }
+}
+assert.ok(firstColumn > 100);
+// A region rewritten in place while its grid is built in slices is indexed again at the next build: the part is
+// stamped with the count its rings were read at.
+for (const at of [0, 1]) {
+  const square = (x, y, w) => [[x, y], [x + w, y], [x + w, y + w], [x, y + w]];
+  const a = {...P.regionLike([], [square(0, 0, 30)], "Inner 1", "GND")}, next = P.regionLike([], [square(0, 0, 30), square(8, 3, 4)], "Inner 1", "GND");
+  const doc = {kind: "pcb", id: "b", outline: square(0, 0, 60), items: [{id: "t", kind: "track", net: "S", layer: "Top", width: .2, points: [[5, 5], [15, 5]]}],
+    stackup: {version: 1, layers: WaffleStackup.build(["Signal", "Plane", "Plane", "Signal"]).layers}, pcbDrawing: {pours: [a, P.regionLike([], [square(40, 0, 5)], "Inner 1", "VCC")]}};
+  const real = performance.now, copper = new Map();
+  let clock = 0;
+  performance.now = () => clock += 3; // every look at the clock ends a slice
+  try {
+    const build = mid => {
+      const steps = (function* () { const context = yield* WaffleSI.contextSteps(doc, new Map(), {copper}); return yield* WaffleSI.netSteps(context, "S", {}); })();
+      let slices = 0;
+      for (let step = steps.next(); !step.done; step = steps.next()) mid?.(slices++);
+      return slices;
+    };
+    assert.ok(build(k => { if (k === at) { a.data = next.data; a.count = next.count; } }) > at, "the region was rewritten during the build");
+    doc.pcbDrawing.pours[1] = P.regionLike([], [square(41, 0, 5)], "Inner 1", "VCC"); // another region of the layer is refilled
+    build();
+    const index = copper.get("Inner 1").index;
+    assert.equal(index.edges, 12, "the rewritten region's own rings are indexed");
+    assert.equal(index.at(10, 5), -1, "its new hole is a hole");
+  } finally { performance.now = real; }
+}

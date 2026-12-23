@@ -178,13 +178,16 @@ globalThis.WaffleSI = (() => {
       // (a region's part holds while the region holds the same rings: the same object, count and net, as sameRegions)
       let part = last?.parts.get(r);
       if (!part || part.c !== r.count || part.n !== r.net) {
-        // (copper held as runs is read where it is stored, and only the grid over it is kept)
-        let rings = null;
+        // (copper held as runs is read where it is stored, and only the grid over it is kept; the count is the one
+        // the rings were read at, so a region rewritten while its grid is built in slices is indexed again)
+        const c = r.count;
+        let rings = null, grid = null;
         try { rings = Pours.storedRings(r) || flatRings(Pours.contours(r)); } catch { /* unreadable region */ }
         if (due()) { yield; pace.t = now(); }
-        const grid = rings && (yield* ringGridSteps(rings, null, true));
+        // (a run shorter than its offsets say is unreadable too, and is found when its vertices are read)
+        try { grid = rings && (yield* ringGridSteps(rings, null, true)); } catch (error) { if (!(error instanceof RangeError)) throw error; }
         if (!grid) continue;
-        part = {c: r.count, n: r.net, net: r.net || "", index: ringQueries(grid, 1, 0)};
+        part = {c, n: r.net, net: r.net || "", index: ringQueries(grid, 1, 0)};
       }
       made.set(r, part); parts.push(part);
     }
@@ -366,7 +369,8 @@ globalThis.WaffleSI = (() => {
     // corner: those right of the corner at its own height, changed by each edge that crosses the
     // column's right edge between that height and p's.
     function at(x, y) {
-      if (!nb || y < y0 || y > y1 || x < x0 || x > x1) return -1;
+      // (a point that is not a number is on no copper)
+      if (!nb || !(y >= y0 && y <= y1 && x >= x0 && x <= x1)) return -1;
       const q = bandOf(y), c = colOf(x), w = q * nw + (c >>> 5), known = corner[q] || corners(q), code = R ? known[c] : (known[c >>> 5] >>> (c & 31) & 1) - 1;
       const xr = cx0 + (c + 1) * W, ym = y0 + (q + .5) * H, lo = Math.min(ym, y), hi = Math.max(ym, y);
       if (code >= 0) toggle(code); else if (code < -1) for (const r of sets[-2 - code]) toggle(r);
