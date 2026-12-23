@@ -32,6 +32,32 @@ globalThis.WaffleFolderProject = (() => {
   }
   const paused = () => globalThis.document?.visibilityState === "hidden" || globalThis.WafflePower?.visible?.() === false ||
     !!globalThis.WafflePower?.efficient?.();
+  // A design comes from the worker as a structured clone: V8 makes a string for every occurrence of a text and a
+  // heap number for every coordinate. Before the design is kept, equal texts (texts: those of this reply) become
+  // one string, and a pair with a fraction an array of plain doubles, as a slice of such an array is.
+  const DOUBLES = [.5,.5];
+  function compacted(value, texts) {
+    if (typeof value === "string") {
+      const held = texts.get(value);
+      if (held === undefined) texts.set(value,value);
+      return held ?? value;
+    }
+    if (value === null || typeof value !== "object") return value;
+    if (Array.isArray(value)) {
+      const x = value[0], y = value[1];
+      if (value.length === 2 && typeof x === "number" && typeof y === "number") {
+        if (Number.isInteger(x) && Number.isInteger(y)) return value;
+        const pair = DOUBLES.slice();
+        pair[0] = x; pair[1] = y;
+        return pair;
+      }
+      for (let k = 0; k < value.length; k++) value[k] = compacted(value[k],texts);
+    } else for (const key in value) {
+      const held = value[key];
+      if (typeof held === "string" || typeof held === "object") value[key] = compacted(held,texts);
+    }
+    return value;
+  }
   function workerIO(copperSource = "") {
     const source = !globalThis.WaffleHost && globalThis.WaffleFolderProjectWorkerSource;
     const workerBlob = source ? URL.createObjectURL(new Blob([copperSource,source],{type:"text/javascript"})) : null;
@@ -55,9 +81,10 @@ globalThis.WaffleFolderProject = (() => {
           worker.postMessage({requestId:m.requestId,readId:m.readId,error:error.message})).catch(() => {});
         return;
       }
-      if (m.chunk) { job.items.push(...m.chunk); return; }
+      if (m.chunk) { job.items.push(...compacted(m.chunk,job.texts)); return; }
       requests.delete(m.requestId);
       if (m.ok) {
+        for (const result of Array.isArray(m.result) ? m.result : [m.result]) if (result?.owner) compacted(result.owner,job.texts);
         if (job.items.length) m.result.owner.items = job.items;
         job.resolve(m.result);
       } else job.reject(Object.assign(Error(m.error),m.code && {code:m.code},m.path && {path:m.path}));
@@ -67,7 +94,7 @@ globalThis.WaffleFolderProject = (() => {
         if (failed) return Promise.reject(failed);
         return new Promise((resolve, reject) => {
           const id = ++seq;
-          requests.set(id,{resolve,reject,read,readBatch,items:[]});
+          requests.set(id,{resolve,reject,read,readBatch,items:[],texts:new Map()});
           try { worker.postMessage({...value,op,requestId:id,batch:!!readBatch}); }
           catch (error) { requests.delete(id); reject(error); }
         });
