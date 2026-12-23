@@ -827,10 +827,11 @@ globalThis.WaffleFolderProject = (() => {
         const prior = dirty.get(change.id);
         // An edit Undo replays on a document removed outside Waffle: it is in no folder file and no added document.
         if (docs.has(change.kind) && !member(change.id) && !prior?.owner && !change.owner && !change.deleted) continue;
-        const put = new Map(prior?.put), remove = new Set(prior?.remove);
-        const tableCells=new Map(prior?.tableCells), proofs=new Map(change.tableCells?.map(edit=>[edit.index,edit]));
+        // A whole owner, or its removal, replaces the edits before it: they can be another draft's.
+        const kept = change.owner || change.deleted ? undefined : prior;
+        const put = new Map(kept?.put), remove = new Set(kept?.remove);
+        const tableCells=new Map(kept?.tableCells), proofs=new Map(change.tableCells?.map(edit=>[edit.index,edit]));
         const baseline=saved.get(change.id), sha256=baseline?.sha256;
-        if(change.owner || change.deleted)tableCells.clear();
         for (const id of change.remove || []) { put.delete(id); remove.add(id); tableCells.delete(id); }
         for (const [index,item] of (change.put || []).entries()) {
           const proof=proofs.get(index), id=proof?.id ?? (typeof item === "string" ? JSON.parse(item).id : item.id);
@@ -846,7 +847,7 @@ globalThis.WaffleFolderProject = (() => {
           } else tableCells.delete(id);
           remove.delete(id); put.set(id, item);
         }
-        const version = ++editSeq, next = {...prior,...change,put,remove,tableCells,seq:version,group:group ?? prior?.group};
+        const version = ++editSeq, next = {...kept,...change,put,remove,tableCells,seq:version,group:group ?? prior?.group};
         if (!member(change.id) && change.deleted || member(change.id) && nativeCopies.has(change.id) && prior?.deleted && !change.deleted ||
             !put.size && !remove.size && !next.owner && !next.settings && !next.name && !next.deleted)
           dirty.delete(change.id);
@@ -2355,6 +2356,8 @@ globalThis.WaffleFolderProject = (() => {
               reader.accepted(value.id,{id:value.id,kind:value.kind,purpose:"disk"});
             }
             if (choice === "disk") dirty.delete(id);
+            // (A document that came back whole is now the merged one.)
+            else if (row?.owner) dirty.set(id,{...row,owner:clone(incoming.get(id).owner),put:new Map(),remove:new Set()});
             conflicts.delete(id); delete member(id)?.missing;
             tell({followed:sealRead()});
             return true;

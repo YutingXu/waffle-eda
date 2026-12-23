@@ -846,7 +846,7 @@ async function run(ops, {log = false, after, from = "open"} = {}) {
       if (step.pick < 0.5) for (const x of wins) await checkShared(x, counter, step.op);
       if (label == null) continue;
       if (w.reopened) w = wins[step.win] = w.reopened;
-      if (current || w.followed && !step.op.startsWith("save")) w.saves = storage.saves.n;
+      if (current || w.followed && !/^(save|giveBack)/.test(step.op)) w.saves = storage.saves.n;
       if (step.pick < 0.5 && !counter.away) await readable(w);
       done.push(w.name + ": " + label);
       if (log) console.log("  " + done.at(-1));
@@ -1894,6 +1894,8 @@ const FIXED = {
     named([[0, "share"], [0, held], [0, "guestEdit", 0.9], [0, "undo"], [0, "save"], [1, "deliver"], [1, "read", 0.9], [1, "remove"], [1, "save"], [0, behind], [0, "undo"]])])),
   "a part right behind the return of a sheet the host has undone": named([[0, "share"], [0, "sheet"], [0, "save"], [1, "deliver"], [1, "read", 0.9], [1, "sheet"],
     [0, "undo"], [0, "save"], [1, "save"], [0, "deliver", 0.9], [0, "read", 0.9], [0, "newPart"], [0, "undo"]]),
+  "a sheet edited and saved in one draft, then shown as another draft has it": Object.assign(named([[1, "newDraft"], [0, "sheet"], [0, "save"], [1, "deliver"], [1, "newDraft"], [1, "sheet"], [1, "save"], [1, "sheet"], [1, "open"], [1, "open"]]), {from: "older"}),
+  "a sheet brought back with its draft while the other window saved it": named([[0, "newDraft"], [0, "newDraft"], [0, "open"], [0, "sheet"], [0, "save"], [1, "deliver"], [1, "read", 0.9], [1, "sheet"], [1, "save"], [0, "sheet"], [0, "open"], [0, "open"], [0, "save"]]),
   "a move of what the guest holds right behind an edit": named([[0, "share"], [0, "edit"], [0, "move"], [0, "undo"]]),
   "a part placed again on a draft that does not have its definition": named([[0, "newDraft"], [0, "newDraft"], [0, "save"], [1, "deliver"], [1, "newPart"], [1, "save"],
     [0, "deliver"], [0, "open"], [0, "save"], [1, "deliver"], [1, "part"], [1, "save"]]),

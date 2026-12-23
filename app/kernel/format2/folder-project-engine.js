@@ -191,9 +191,9 @@ globalThis.WaffleFolderProjectEngine = (() => {
       const inline = new Map(), refused = "Resolve this structural change by accepting the disk version or saving a copy.";
       let file = item.upgrade ?? item.file;
       if (choice !== "disk" && change) {
-        if (ref.kind === "library" || change.deleted || change.owner || change.name && change.name !== ref.name)
+        if (ref.kind === "library" || change.deleted || change.name && change.name !== ref.name)
           throw Error(refused);
-        const put = change.put.map(editItem), state = {payloads:new Map(),models:new Map()};
+        const own = change.put.map(editItem), put = change.owner ? wholeDocument(change,own).items : own, state = {payloads:new Map(),models:new Map()};
         const patch = editDocument(previous, change, state, put);
         if (state.models.size) throw Error(refused);
         for (const row of put) if (row.kind === "image" && !row.asset) inline.set(row.id,row);
@@ -219,6 +219,13 @@ globalThis.WaffleFolderProjectEngine = (() => {
     function editDocument(base, change, state, put = change.put.map(editItem)) {
       const doc = change.settings || {id: change.id, kind: change.kind};
       if(change.tableCells?.length && change.tableBase!==base.sha256)throw model.staleTable();
+      if (change.owner) {
+        // A document that comes back whole can differ from the saved one: another draft's, say.
+        const {items,...fields} = wholeDocument(change,put), here = new Set(items.map(item => item.id));
+        const gone = model.documentWithDependencies(base.file,{}).owner.items.map(item => item.id).filter(id => !here.has(id));
+        const edits = model.documentEdits(base.file, fields, {put:items,remove:gone,settings:true,copperBases:change.copperBases,state});
+        return {...edits,put:edits.put.filter(row => JSON.stringify(row) !== JSON.stringify(base.file.get(row.id)))};
+      }
       return model.documentEdits(base.file, doc, {put,remove:change.remove,tableCells:change.tableCells,settings:!!change.settings,
         copperBases:change.copperBases,state});
     }
@@ -227,15 +234,19 @@ globalThis.WaffleFolderProjectEngine = (() => {
       return edits ? edits.length ? {path, expected, splice: {base: expected, edits}} : null :
         {path, expected, data: dataOf(physical(file))};
     }
+    // The whole document a change carries, with the edits made to it since.
+    function wholeDocument(change,put) {
+      const items = new Map((change.owner.items || []).map(editItem).map(item => [item.id,item]));
+      for (const id of change.remove || []) items.delete(id);
+      for (const item of put) items.set(item.id,item);
+      return {...change.owner,...change.settings,items:[...items.values()]};
+    }
     function convertOwner(change,state,put) {
       const factory = change.kind === "library" ? model.createLibrary : model.createDocument;
       if (typeof importScripts === "function" && !globalThis.WaffleFormat2Models) loadModelCodec();
       if (change.kind === "library") return factory(change.owner,{state});
       if (!change.owner) throw Error("Read the new document before saving it.");
-      const items = new Map((change.owner.items || []).map(item => [item.id,item]));
-      for (const id of change.remove || []) items.delete(id);
-      for (const item of put) items.set(item.id,item);
-      return factory({...change.owner,...change.settings,items:[...items.values()]},{state});
+      return factory(wholeDocument(change,put),{state});
     }
     function appendOrder(tail) { return (tail || "") + "V"; }
     const rawPath = (id,kind,name) => kind === "library" ? "libraries/" + filename(id,kind) : filename(name,kind);

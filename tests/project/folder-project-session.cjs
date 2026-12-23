@@ -152,7 +152,8 @@ require("../support/async-suite.cjs")(async () => {
       p.record([{id:"doc-1",kind:"pcb",put:[{id:"part-doc-1",kind:"part",def:"layout-library",x:3,y:0}]}]);
       assert.equal(p.modified("doc-1"),false);
       const [replaced,notice] = told[0].edited, doc = p.project.documents.find(d => d.id === notice.id);
-      const replacement = {...p.project.documents.find(d => d.id === replaced.id)};
+      const shown = p.project.documents.find(d => d.id === replaced.id);
+      const replacement = {...shown,items:shown.items.map(item => ({...item,x:7}))}; // whole, with the edit made to it
       p.record([{id:replaced.id,kind:replacement.kind,owner:replacement}]);
       assert.equal(p.reviewRemoved(replaced),null,"a replacement cannot inherit an old removal prompt");
       const pending = p.discardRemoved([notice]);
