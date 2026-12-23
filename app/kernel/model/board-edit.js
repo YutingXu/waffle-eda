@@ -405,7 +405,7 @@ globalThis.WaffleBoardEdit = (() => {
    * What follows when a board changes or arrives outside an edit (a project shown, a document read from its folder, a live
    * number, a collaborator's change): its attached dimensions, on every host. A released design stays as it was frozen.
    * What moved is part of that change and no edit of this person: the caller tells the journal, and a project that was
-   * saved stays so. A dimension is drawn where its objects are; its file has it there after the next edit that moves it.
+   * saved stays so. (A folder's file has it from the next save on: folder-project.js writtenRows.)
    * touched: the change's hints, where {doc} alone stands for the whole board; every board without them.
    * Returns the hints of what moved.
    */
