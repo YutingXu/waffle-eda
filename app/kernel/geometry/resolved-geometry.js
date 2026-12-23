@@ -4,7 +4,11 @@
 // View state (camera, visible layers, selection and render preferences) stays outside this module.
 globalThis.WaffleResolvedGeometry = (() => {
   const G = globalThis, bindings = new WeakMap(), views = new WeakMap(), lineage = new WeakMap();
-  const historyLimit = 24;
+  // The steps a view can answer changes(since) for: this many, and the older ones only while all of
+  // them hold fewer rows (each as it was and as it became) than this, or than half the board has. A step
+  // of the whole board then serves the readers one step behind it, and the next edit lets it go: a
+  // reader further behind is told to read again (cold), which costs it what that step would have.
+  const historyLimit = 24, historyRows = 4096;
   let generation = 0;
   const filmFields = ["maskExpansion", "pasteExpansion", "overrideExpansions", "tentVias", "tentTop", "tentBottom"];
   const module = name => {
@@ -1059,7 +1063,10 @@ globalThis.WaffleResolvedGeometry = (() => {
     if (!edited) binding.history.length = 0;
     else {
       binding.history.push({previous, owners: edited});
-      if (binding.history.length > historyLimit) binding.history.shift();
+      const count = (list, of) => { let n = 0; for (const x of list) n += of(x); return n; };
+      const most = Math.max(historyRows, count(binding.groups.values(), group => group.rows.size) / 2);
+      let held = count(binding.history, entry => entry.owners.size);
+      while (binding.history.length > historyLimit || held > most && binding.history.length > 1) held -= binding.history.shift().owners.size;
     }
     const assertCurrent = () => {
       const v = stamp(project, root, binding.sources, next.shown);
