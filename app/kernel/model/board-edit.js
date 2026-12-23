@@ -163,14 +163,20 @@ globalThis.WaffleBoardEdit = (() => {
     return {steps: items.map((i, k) => ({id: i.id, T: shared || place(centre([groups[k]]))})), riders: rides ? along.map(i => ({id: i.id, T: shared})) : [], parts: items.filter(i => i.kind === "part").map(i => i.id),
       kept, problem: mirror ? mirrorProblem(doc, defs, items) : null, turn, mirror, dropped: 0};
   }
+  // The objects `rows` name, by id; a call for one part of a large board indexes no other.
+  function itemsOf(doc, rows) {
+    const ids = new Set(rows.map(r => r.id));
+    return new Map(doc.items.filter(i => ids.has(i.id)).map(i => [i.id, i]));
+  }
   // A plan that puts objects on a given side, angle and place. moves: [{id, to: {side, angle, x, y}}]. What `to`
   // leaves out stays as it is; without an angle, a change of side is the flip's own.
   function placePlan(doc, defs, moves) {
-    const inner = innerCount(doc, defs), byId = new Map(doc.items.map(i => [i.id, i]));
+    const byId = itemsOf(doc, moves);
+    let inner;
     return {steps: moves.map(({id, to}) => {
       const item = byId.get(id), mirror = to.side != null && isBottom(item) !== (to.side === "Bottom"), angle = item.angle || 0;
       const turn = to.angle == null ? 0 : to.angle + (mirror ? angle : -angle);
-      return {id, T: A().boardTransform([item.x, item.y], [to.x ?? item.x, to.y ?? item.y], turn, mirror, inner)};
+      return {id, T: A().boardTransform([item.x, item.y], [to.x ?? item.x, to.y ?? item.y], turn, mirror, mirror ? inner ??= innerCount(doc, defs) : 0)};
     })};
   }
   // Why the layer stack cannot take these objects' copper on the other side (stackup.js), or null. A component's
@@ -200,18 +206,18 @@ globalThis.WaffleBoardEdit = (() => {
    * plan.dropped counts the meander records that lost some of their tracks.
    */
   function applyTransform(doc, project, plan, defs) {
-    const lookup = defs || new Map(project.library.map(d => [d.id, d])), byId = new Map(doc.items.map(i => [i.id, i]));
+    const rows = [...plan.steps, ...plan.riders || []], lookup = defs || new Map(project.library.map(d => [d.id, d])), byId = itemsOf(doc, rows);
     const refreshed = [], library = [], fields = new Set(), placed = new Map();
-    for (const {id, T} of [...plan.steps, ...plan.riders || []]) {
+    for (const {id, T} of rows) {
       const item = byId.get(id), out = item && A().transformItem(item, T, globalThis.WafflePCBAppearance.boardLayer);
       if (!item) continue;
       if (T.mirror && item.kind === "part") {
         // The library's current object (lookup may hold one replaced by a refresh).
         const def = project.library.find(d => d.id === item.def) || lookup.get(item.def);
         if (!def?.footprint) continue;
-        const other = counterpart(project, def, null, {inner: T.inner, refreshed, library}), rows = doc.pcbDrawing?.annotations, key = item.sourceRecord;
+        const other = counterpart(project, def, null, {inner: T.inner, refreshed, library}), labels = doc.pcbDrawing?.annotations, key = item.sourceRecord;
         lookup.set?.(other.id, other); out.def = other.id; flipModel(out, def, other, lookup);
-        if (key && Array.isArray(rows?.[key])) { rows[key] = A().pcbMirror.labelRows(rows[key], T.inner); fields.add("pcbDrawing"); }
+        if (key && Array.isArray(labels?.[key])) { labels[key] = A().pcbMirror.labelRows(labels[key], T.inner); fields.add("pcbDrawing"); }
       }
       for (const k of Object.keys(item)) if (!(k in out)) delete item[k];
       placed.set(id, T); Object.assign(item, out);
@@ -229,6 +235,12 @@ globalThis.WaffleBoardEdit = (() => {
     Object.assign(plan, {refreshed, library, fields: [...fields], dropped: tuned?.dropped || 0});
     globalThis.WaffleUndoStore?.wrote?.(hintOf(doc, done, plan), project);
     return done;
+  }
+  /** Puts objects on a side, at an angle and a place (placePlan's moves), in place. The tools that move
+   *  parts of a board call this. Returns what it changed, as the undo journal's hint. */
+  function place(doc, project, moves, defs = new Map(project.library.map(d => [d.id, d]))) {
+    const plan = placePlan(doc, defs, moves);
+    return {doc, items: applyTransform(doc, project, plan, defs), library: plan.library, fields: plan.fields};
   }
   // Why this board cannot take a plan, or "".
   const refusal = plan => plan.problem ? "This board cannot take the flip: " + plan.problem : "";
@@ -311,19 +323,66 @@ globalThis.WaffleBoardEdit = (() => {
   }
 
   // ------------------------------------------------------------------ after an edit
+  // Every edit of a board ends with settle(): followPlan() says what must follow the edit and applyFollow() does it, in
+  // the same undo step. A drag that pauses asks followPlan() the same of the board under it (afterDrop), so what is
+  // worked out ahead of a drop is what the drop then makes.
   /**
-   * Run after an edit, inside the same undo step: regenerate mirrored definitions whose
-   * original changed, and remove unlocked teardrops left stale by the edit (their track,
-   * pad or via was deleted, moved, flipped or changed net or layer). A removed teardrop that
-   * remembers its settings (teardropStyle) is made again for the same track and anchor, with
-   * the same id, when WaffleTeardrops is loaded (WaffleTeardrops.rebuild). DRC reports locked
-   * stale teardrops. Returns {mirrors:[defs], teardrops:[ids removed or rebuilt], rebuilt:[ids],
-   * library:[every library definition changed, old and new]}. o.touched: what the edit names (namedBy);
-   * o.report(e) hears of a rebuild that failed.
+   * What follows an edit on a board, read from the board as the edit left it. Nothing is changed.
+   *  changed: new rows for objects the board keeps. An unlocked teardrop left stale (its track, pad or via was deleted,
+   *    moved, flipped or changed net or layer) that remembers its settings (teardropStyle) is made again for the same
+   *    track and anchor (WaffleTeardrops.rebuild); a dimension goes to the objects it stands on, a locked one too; and
+   *    the designators of the parts o.designators names are placed again, with those these parts now cover.
+   *  removed: ids of the stale teardrops that cannot be made again. DRC reports a locked stale one.
+   *  stale, rebuilt: ids of the teardrops removed or made again, and of those made again.
+   * o.touched: what the edit names (namedBy); without it the board is read whole. o.report(e) hears of a rebuild that failed.
+   */
+  function followPlan(doc, project, defs, o) {
+    const out = {changed: [], removed: [], stale: [], rebuilt: []};
+    if (doc?.kind !== "pcb") return out;
+    const G = globalThis, lookup = defs || new Map(project.library.map(d => [d.id, d])), edited = editedNow(doc, project, o);
+    const gone = new Set(staleDrops(doc, lookup, edited, o?.wide).filter(t => !A().locks.is(t)).map(t => t.id));
+    if (gone.size) {
+      const rest = [], drops = [];
+      for (const i of doc.items) if (!gone.has(i.id)) rest.push(i); else { out.stale.push(i.id); if (i.teardropStyle) drops.push(i); }
+      // A rebuild that fails leaves them removed, as before teardrops remembered their settings.
+      if (drops.length && G.WaffleTeardrops) try { out.changed = G.WaffleTeardrops.rebuild({...doc, items: rest}, lookup, drops, {project}).add; } catch (e) { o?.report?.(e); }
+      out.rebuilt = out.changed.map(i => i.id);
+      const made = new Set(out.rebuilt);
+      out.removed = out.stale.filter(id => !made.has(id));
+    }
+    out.changed.push(...dimensionsBehind(doc, edited, out.changed));
+    if (o?.designators?.length && G.WaffleDesignators) {
+      const to = new Map(G.WaffleDesignators.relayout(doc, lookup, o.designators, {project}).moves.map(m => [m.id, m.designator]));
+      if (to.size) for (const i of doc.items) if (to.has(i.id)) out.changed.push({...i, designator: {...to.get(i.id)}});
+    }
+    return out;
+  }
+  // Does what followPlan() says, each object in its place in the list. Returns the objects changed, for the undo journal.
+  function applyFollow(doc, plan) {
+    const rows = new Map(plan.changed.map(r => [r.id, r])), gone = new Set(plan.removed), L = A().locks, done = [];
+    if (gone.size) doc.items = doc.items.filter(i => !gone.has(i.id));
+    if (rows.size) for (const i of doc.items) {
+      const row = rows.get(i.id);
+      if (!row) continue;
+      const before = {...i};
+      for (const k of Object.keys(i)) if (!(k in row)) delete i[k];
+      Object.assign(i, row); done.push(i);
+      // A locked dimension follows its objects: said for a lock check that comes after (automatic) and for one that has been (settled).
+      if (L.is(i)) { L.automatic("attached", [i]); L.settled([{before, after: i}]); }
+    }
+    return done;
+  }
+  /**
+   * Run after an edit, inside the same undo step: regenerate the mirrored definitions whose original changed, then
+   * plan what follows the edit and do it. Returns {mirrors: [defs], teardrops: [ids removed or made again], rebuilt: [ids],
+   * followed: [the objects changed, which the edit names to the undo journal], library: [every library definition
+   * changed, old and new], meanders}. o: as followPlan() takes it.
+   * The mirrors and the meander records stay outside the plan: they are a library definition and a note about tracks
+   * (doc.lengthTuning), and an edit of objects alone changes no copper through them.
    */
   const mirrorsAt = new WeakMap();
   function settle(doc, project, defs, o) {
-    const out = {mirrors: [], teardrops: [], rebuilt: [], library: []};
+    const out = {mirrors: [], teardrops: [], rebuilt: [], followed: [], library: []};
     if (!project?.library) return out;
     const pcb = doc?.kind === "pcb";
     // A mirrored footprint follows its original in the library and the board's count of inner layers. An
@@ -335,30 +394,56 @@ globalThis.WaffleBoardEdit = (() => {
       out.mirrors = refreshMirrors(project, pcb ? {inner: innerCount(doc, defs), library: out.library} : {library: out.library});
       if (fixed) mirrorsAt.set(doc, {project, library: project.library, stackup: doc.stackup}); else if (pcb) mirrorsAt.delete(doc);
     }
-    const stale = pcb && globalThis.WaffleRules?.staleTeardrops;
-    if (stale) {
-      const lookup = out.mirrors.length || !defs ? new Map(project.library.map(d => [d.id, d])) : defs;
-      const gone = new Set(staleDrops(stale, doc, project, lookup, o, out.mirrors.length > 0).filter(t => !t.locked).map(t => t.id)), drops = [];
-      if (gone.size) { doc.items = doc.items.filter(i => !gone.has(i.id) || (out.teardrops.push(i.id), i.teardropStyle && drops.push(i), false)); }
-      const T = globalThis.WaffleTeardrops;
-      let add = [];
-      // A rebuild that fails leaves them removed, as before teardrops remembered their settings.
-      if (drops.length && T?.rebuild) try { add = T.rebuild(doc, lookup, drops, {project}).add; } catch (e) { o?.report?.(e); }
-      if (add.length) { doc.items.push(...add); out.rebuilt = add.map(i => i.id); }
-    }
-    if (pcb) out.meanders = globalThis.Waffle?.settleMeanders?.(doc);
-    globalThis.WaffleUndoStore?.wrote?.({doc, items: out.teardrops, library: out.library}, project);
+    if (!pcb) return out;
+    const plan = followPlan(doc, project, out.mirrors.length ? null : defs, {...o, wide: out.mirrors.length > 0});
+    out.teardrops = plan.stale; out.rebuilt = plan.rebuilt; out.followed = applyFollow(doc, plan);
+    out.meanders = A().settleMeanders(doc);
+    globalThis.WaffleUndoStore?.wrote?.(hintOf(doc, [...out.followed, ...plan.removed], {library: out.library, fields: []}), project);
     return out;
   }
-  // ---- which teardrops an edit can have left stale
-  // The teardrops that hang off each object ("=" + the id of teardropTrack and of teardropAnchor's object),
-  // and "*" for every teardrop, kept from edit to edit by the change summary (edit-summary.js). recorded()
-  // brings it to the journal's position after each recorded change. settle() then checks the teardrops an
-  // edit names and those that hang off an object it names, and reads the board only when the edit does not
+  /** Attached dimensions alone, for what changes a board outside an edit: a file opened with them behind their objects (all
+   *  are checked), a live number or a collaborator's change (touched: what it names). Returns the dimensions moved. */
+  function followDimensions(doc, project, touched) {
+    return applyFollow(doc, {changed: dimensionsBehind(doc, touched ? editedNow(doc, project, {touched}) : null, []), removed: []});
+  }
+  /** The objects a drag holds on a board and moves as they are, or null while a drop would do more than that: tracks to
+   *  re-route (the router's session is there for every part and via, also one without any), a slide, a resize, or nothing lifted yet. */
+  function inHand(drag) {
+    if (!drag?.before || drag.kind && drag.kind !== "move" || drag.slide) return null;
+    if (drag.reroute) { const s = drag.reroute.state; if (!s || s.connections || s.rigid || s.buses) return null; }
+    const held = drag.segment ? [drag.item, ...(drag.segment.followers || []).map(f => f.wire)] : drag.translation?.affected || drag.items || [drag.item];
+    return [...new Set([...held, ...drag.mirrorItems || []])];
+  }
+  /** Ids of the parts whose designators are placed again when this drag is dropped. */
+  const designatorsOf = drag => drag.designators && drag.translation ? drag.translation.affected.filter(i => i.kind === "part").map(i => i.id) : [];
+  /** What a drop here and now would leave different on the board: {rows: [the objects, as they would be], removed: [ids]}.
+   *  Null when that is not known (inHand) or is more than `cap` objects. Read on a pause of the drag, never on a move. */
+  function afterDrop(drag, doc, project, defs, cap) {
+    const held = inHand(drag);
+    if (!held || held.length > cap) return null;
+    const U = globalThis.WaffleUndoStore, seq = U?.unrecorded?.() ? null : U?.recordedChanges?.(doc, null)?.seq;
+    const key = seq == null ? null : JSON.stringify([doc.id, seq, held]);
+    let next = planned.get(drag);
+    if (!key || next?.key !== key) {
+      const {changed, removed} = followPlan(doc, project, defs, {touched: [{doc, items: held, library: drag.flipLibrary}], designators: designatorsOf(drag)});
+      const rows = new Map([...held, ...changed].map(i => [i.id, i]));
+      for (const id of removed) rows.delete(id);
+      planned.set(drag, next = {key, rows: [...rows.values()], removed});
+    }
+    return next.rows.length + next.removed.length > cap ? null : next;
+  }
+  // What each drag was last told, and for what: the refill and the check ahead of a drop ask at the same pause.
+  const planned = new WeakMap();
+  // ---- what an edit can have left behind
+  // What hangs off each object, kept from edit to edit by the change summary (edit-summary.js): "=" + an id has the
+  // teardrops on that object (teardropTrack, and teardropAnchor's object), "@" + an id the dimensions standing on it, and
+  // "*" every teardrop. recorded() brings it to the journal's position after each recorded change. What an edit
+  // names, and what hangs off that, is then all that is checked: the board is read only when the edit does not
   // say what it changed.
-  let dropTally = null, dropsAt = null;
-  const isDrop = i => i?.kind === "graphic" && i.teardrop === true;
-  function dropKeys(item, doc, defs, add) {
+  let hangTally = null, hangsAt = null;
+  const isDrop = i => i?.kind === "graphic" && i.teardrop === true, isAttached = i => !!i?.dimension && standsOn(i.dimension).length > 0;
+  function hangKeys(item, doc, defs, add) {
+    if (isAttached(item)) for (const id of standsOn(item.dimension)) add("@" + id);
     if (!isDrop(item)) return;
     add("*");
     if (item.teardropTrack != null) add("=" + item.teardropTrack);
@@ -366,12 +451,12 @@ globalThis.WaffleBoardEdit = (() => {
     if (id) add("=" + id);
   }
   function recorded(doc, project, defs) {
-    dropsAt = null;
+    hangsAt = null;
     const E = globalThis.WaffleEditSummary, U = globalThis.WaffleUndoStore;
     if (doc?.kind !== "pcb" || !E?.tally || !U?.declaredItems) return;
-    dropTally ??= E.tally({keys: dropKeys, outside: () => false, members: true});
-    const state = dropTally.read(doc, {project, defs}), byId = state.kept && U.documentItems?.(doc, project)?.byId;
-    if (byId) dropsAt = {doc, project, seq: state.cursor.seq, members: state.members, byId};
+    hangTally ??= E.tally({keys: hangKeys, outside: () => false, members: true});
+    const state = hangTally.read(doc, {project, defs}), byId = state.kept && U.documentItems?.(doc, project)?.byId;
+    if (byId) hangsAt = {doc, project, seq: state.cursor.seq, members: state.members, byId};
   }
   // The objects of this document an edit names (the hint of WaffleUndoStore.record), or null when it does not
   // say. wide: it names the library or a field too, or nothing at all: a pad or the layer stack may have changed.
@@ -382,43 +467,72 @@ globalThis.WaffleBoardEdit = (() => {
     let wide = false;
     for (const h of touched) {
       if (!h) continue;
-      if (h.library || h.fields) wide = true;
+      if (h.library === true || h.library?.length || h.fields) wide = true;
       if (h.doc === doc) for (const i of h.items || []) items.push(i);
     }
     return {items, wide: wide || !items.length};
   }
-  function staleDrops(stale, doc, project, lookup, o, wide) {
-    const U = globalThis.WaffleUndoStore, B = dropsAt, named = o && namedBy(o.touched, doc);
-    const all = () => stale(doc, lookup);
-    if (!named || !B || !U || B.doc !== doc || B.project !== project || U.unrecorded?.() || U.recordedChanges?.(doc, null)?.seq !== B.seq) return all();
-    // A board that had no teardrop has none to go stale but one the edit names.
-    if (!B.members.size && named.items.every(i => i !== null && typeof i === "object" && !isDrop(i))) return [];
+  // The objects an edit names as they are now (now: id -> object, null once it is gone), with what hung off the board's
+  // objects before it (members) and every object by id. null when the board must be read whole.
+  function editedNow(doc, project, o) {
+    const U = globalThis.WaffleUndoStore, H = hangsAt, named = o && namedBy(o.touched, doc);
+    if (!named || !H || !U || H.doc !== doc || H.project !== project || U.unrecorded?.() || U.recordedChanges?.(doc, null)?.seq !== H.seq) return null;
+    const {members} = H, now = new Map();
+    // A board on which nothing hangs has nothing to follow but what the edit names.
+    if (!members.size && named.items.every(i => i !== null && typeof i === "object" && !isDrop(i) && !isAttached(i))) return {now, members, wide: false, byId: H.byId};
     const told = U.declaredItems(doc, named.items);
-    if (!told) return all();
-    const now = new Map(), check = new Set();
+    if (!told) return null;
     for (const [item, here, fresh] of told.items) {
-      // An object the index has under another id (the edit gave it a new one): its teardrops name the old one.
-      if (typeof item.id !== "string" || !fresh && B.byId.get(item.id) !== item) return all();
+      // An object the index has under another id (the edit gave it a new one): what hangs off it names the old one.
+      if (typeof item.id !== "string" || !fresh && H.byId.get(item.id) !== item) return null;
       if (here) now.set(item.id, item); else if (!now.has(item.id)) now.set(item.id, null);
     }
-    const byId = {get: id => now.has(id) ? now.get(id) ?? undefined : B.byId.get(id)};
-    if (wide || named.wide) for (const id of B.members.get("*") || []) check.add(id);
+    return {now, members, wide: named.wide, byId: {get: id => now.has(id) ? now.get(id) ?? undefined : H.byId.get(id)}};
+  }
+  function staleDrops(doc, lookup, edited, wide) {
+    const stale = globalThis.WaffleRules?.staleTeardrops;
+    if (!stale) return [];
+    if (!edited) return stale(doc, lookup);
+    const {now, members, byId} = edited, check = new Set(), drops = [];
+    if (wide || edited.wide) for (const id of members.get("*") || []) check.add(id);
     for (const [id, item] of now) {
-      for (const t of B.members.get("=" + id) || []) check.add(t);
+      for (const t of members.get("=" + id) || []) check.add(t);
       if (isDrop(item)) check.add(id);
     }
-    const drops = [];
     for (const id of check) { const t = byId.get(id); if (isDrop(t)) drops.push(t); }
     return drops.length ? stale(doc, lookup, {drops, byId}) : [];
+  }
+  // New rows for the dimensions that are not where their objects are. rows: what the plan has changed so far. A dimension
+  // may stand on another one: that one is placed first.
+  function dimensionsBehind(doc, edited, rows) {
+    const follow = globalThis.WafflePCBDraw?.followDimension, planned = new Map(rows.map(r => [r.id, r]));
+    if (!follow) return [];
+    let dims, byId;
+    if (edited) {
+      const check = new Set([...edited.now.keys(), ...planned.keys()]);
+      byId = edited.byId;
+      for (const id of check) for (const d of edited.members.get("@" + id) || []) check.add(d); // what this adds is read too
+      dims = [...check].map(byId.get).filter(isAttached);
+    } else if ((dims = doc.items.filter(isAttached)).length) byId = new Map(doc.items.map(i => [i.id, i]));
+    const at = {get: id => planned.get(id) ?? byId.get(id)}, placed = new Set(), out = [];
+    const place = d => {
+      if (!isAttached(d) || placed.has(d.id)) return;
+      placed.add(d.id);
+      for (const id of standsOn(d.dimension)) place(byId.get(id));
+      const row = follow(d, at);
+      if (row) { planned.set(d.id, row); out.push(row); }
+    };
+    dims.forEach(place);
+    return out;
   }
 
   return Object.freeze({
     // the definition a part uses on the other side
     innerCount, counterpart, definitionOn, refreshMirrors, mirrorsStale,
     // turn, flip and place: plan, apply, and what the undo journal is told
-    keptFor, transformPlan, placePlan, applyTransform, refusal, KEPT, keptReason, hintOf, transform, flip,
+    keptFor, transformPlan, applyTransform, place, refusal, KEPT, keptReason, hintOf, transform, flip,
     // locks and unions (whether an object is locked is Waffle.locks)
     lockPlan, applyLock, unionOf, mates, unionPlan, applyUnion,
-    // after an edit, inside its undo step
-    settle, recorded});
+    // after an edit, inside its undo step; and ahead of one, while a drag pauses
+    followPlan, settle, followDimensions, recorded, inHand, designatorsOf, afterDrop});
 })();

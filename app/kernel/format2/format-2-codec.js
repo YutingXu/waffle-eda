@@ -238,11 +238,27 @@ globalThis.WaffleFormat2 = (() => {
     return (file.unsupportedFeatures ?? []).map(requirement => featureMessage(requirement,file.header.formatVersion)).join(" ");
   }
   function byteLength(line) { return ascii.test(line) ? line.length : encoded().encode(line).byteLength; }
-  function row(record, line) { return {record: freeze(record), line, bytes: byteLength(line)}; }
+  // One line of a file: its text without the delimiter, and its record. A released row (release) keeps only the
+  // text and the fields the tree is searched by, and parses its record again each time it is asked for.
+  class Row {
+    constructor(record, text, bytes = byteLength(text) + 1) {
+      this.held = record;
+      this.text = text;
+      this.bytes = bytes;
+      this.id = record.id;
+      this.kind = record.kind;
+      this.order = record.order;
+      this.crlf = false;
+    }
+    get record() { return this.held ?? freeze(JSON.parse(this.text)); }
+    get line() { return this.text + "\n"; }
+    get physical() { return this.text + (this.crlf ? "\r\n" : "\n"); }
+  }
+  function row(record, text) { return new Row(freeze(record), text); }
   function writeRow(record) {
     recordIdentity(record);
-    const line = canonical(record) + "\n";
-    return row(JSON.parse(line), line);
+    const text = canonical(record);
+    return row(JSON.parse(text), text);
   }
   // A record as a reader of its file has it: JSON.parse(canonical(record)), without the text. An array that is the same
   // written as it is given is not copied.
@@ -297,18 +313,21 @@ globalThis.WaffleFormat2 = (() => {
     recordIdentity(record, opaque);
     // For sorted, unescaped ASCII, the engine uses our exact compact encoding.
     // Retain the full encoder for escapes, Unicode and integer-index property enumeration.
-    if (!escapedOrNonASCII.test(text) && freezeCompactASCII(record) && JSON.stringify(record) === text) {
-      return {record, line: text + "\n", bytes: text.length + 1};
+    // Each row holds a text of its own: a slice would keep the whole file's text in memory.
+    let kept;
+    if (!escapedOrNonASCII.test(text) && freezeCompactASCII(record) && (kept = JSON.stringify(record)) === text) {
+      return new Row(record, kept, kept.length + 1);
     }
     const retain = opaque || typeof options.nativeField === "function";
     try {
-      if (canonical(record) === text) return row(record, text + "\n");
+      if ((kept = canonical(record)) === text) return row(record, kept);
     } catch (error) {
       if (!retain || error?.code !== "invalid-format") throw error;
     }
     if (!retain) invalid("Noncanonical native JSON at line " + index + ".");
     const syntax = retainedSyntax(text, record, index, opaque ? null : options.nativeField, !opaque);
-    return {...row(record, text + "\n"), retained:true, syntax, projected: opaque ? null : freeze(projectable(record))};
+    return Object.assign(row(record, JSON.parse(JSON.stringify(text))),
+      {retained:true, syntax, projected: opaque ? null : freeze(projectable(record))});
   }
 
   // Parse only the already-validated line to locate raw JSON tokens. The ordinary
@@ -432,13 +451,13 @@ globalThis.WaffleFormat2 = (() => {
   const size = node => node?.size ?? 0;
   const bytesBelow = node => node?.bytes ?? 0;
   function node(value, left = null, right = null) {
-    let tailOrder = !value.opaque && typeof value.record.order === "string" ? value.record.order : "";
+    let tailOrder = !value.opaque && typeof value.order === "string" ? value.order : "";
     if (left?.tailOrder > tailOrder) tailOrder = left.tailOrder;
     if (right?.tailOrder > tailOrder) tailOrder = right.tailOrder;
     return {value, left, right, height: 1 + Math.max(height(left), height(right)),
       size: 1 + size(left) + size(right), bytes: value.bytes + bytesBelow(left) + bytesBelow(right), tailOrder,
       retainsSyntax: !!(value.retained || left?.retainsSyntax || right?.retainsSyntax),
-      crlf: !!(value.physical || left?.crlf || right?.crlf)};
+      crlf: !!(value.crlf || left?.crlf || right?.crlf)};
   }
   function rotateLeft(root) {
     const pivot = root.right;
@@ -466,7 +485,7 @@ globalThis.WaffleFormat2 = (() => {
   function locate(root, id) {
     let offset = 0;
     while (root) {
-      const order = compare(id, root.value.record.id);
+      const order = compare(id, root.value.id);
       if (order < 0) root = root.left;
       else {
         offset += bytesBelow(root.left);
@@ -480,14 +499,14 @@ globalThis.WaffleFormat2 = (() => {
   function countBefore(root,id) {
     let count=0;
     while(root){
-      if(compare(root.value.record.id,id)<0){count+=1+size(root.left);root=root.right;}
+      if(compare(root.value.id,id)<0){count+=1+size(root.left);root=root.right;}
       else root=root.left;
     }
     return count;
   }
   function setRow(root, id, replacement) {
     if (!root) return replacement ? node(replacement) : null;
-    const order = compare(id, root.value.record.id);
+    const order = compare(id, root.value.id);
     if (order < 0) return balance(node(root.value, setRow(root.left, id, replacement), root.right));
     if (order > 0) return balance(node(root.value, root.left, setRow(root.right, id, replacement)));
     if (replacement) return node(replacement, root.left, root.right);
@@ -495,7 +514,7 @@ globalThis.WaffleFormat2 = (() => {
     if (!root.right) return root.left;
     let next = root.right;
     while (next.left) next = next.left;
-    return balance(node(next.value, root.left, setRow(root.right, next.value.record.id, null)));
+    return balance(node(next.value, root.left, setRow(root.right, next.value.id, null)));
   }
   function *rows(root) {
     const pending=[];
@@ -506,32 +525,35 @@ globalThis.WaffleFormat2 = (() => {
       root=root.right;
     }
   }
-  function *records(root) { for (const r of rows(root)) yield r.record; }
+  // kinds (optional, a Set): only the records of these kinds, so the other rows of a released file are not parsed.
+  function *records(root, kinds) { for (const r of rows(root)) if (!kinds || kinds.has(r.kind)) yield r.record; }
+  // Lets go of the records of a file that was read or written: its rows answer from their text from here on.
+  function release(file) { for (const r of rows(get(file).root)) r.held = null; }
   function get(file) {
     const data = stored.get(file);
     if (!data) invalid("Expected a parsed native file.");
     return data;
   }
   function handle(header, root, options, policy, opaque) {
-    const find = id => id === header.record.id ? header : locate(root, id).row;
+    const find = id => id === header.id ? header : locate(root, id).row;
     const file = Object.freeze({
       header: header.record,
       projectedHeader: header.projected ?? header.record,
       size: size(root),
       byteLength: header.bytes + bytesBelow(root),
       tailOrder: root?.tailOrder ?? "",
-      transport: header.physical || root?.crlf ? "crlf" : "lf",
+      transport: header.crlf || root?.crlf ? "crlf" : "lf",
       readOnly: policy.readOnly,
       newer: policy.newer,
       unsupportedFeatures: policy.unsupportedFeatures,
       retainsSyntax: !!(header.syntax || root?.retainsSyntax),
       get(id) { return locate(root, id).row?.record; },
       countRange(start,end) { return countBefore(root,end)-countBefore(root,start); },
-      records() { return records(root); },
+      records(kinds) { return records(root, kinds); },
       *projectedRecords() { for (const entry of rows(root)) yield entry.projected ?? entry.record; },
       isOpaque(id) { return opaque.has(id); },
       hasRetainedSyntax(id) { return !!find(id)?.retained; },
-      rawRecord(id) { const entry = find(id); return entry?.physical ?? entry?.line; },
+      rawRecord(id) { return find(id)?.physical; },
       projectRecord(id) { const entry = find(id); return entry && (entry.projected ?? entry.record); },
     });
     stored.set(file, {header, root, options, policy, opaque});
@@ -597,7 +619,7 @@ globalThis.WaffleFormat2 = (() => {
     const settings = parseOptions(options);
     const parts = splitHeader(input), crlfHeader = parts.header.endsWith("\r");
     const header = readRow(crlfHeader ? parts.header.slice(0,-1) : parts.header, 1, settings);
-    if (crlfHeader) header.physical = parts.header + "\n";
+    header.crlf = crlfHeader;
     const policy = checkHeader(header.record, settings);
     if (!settings.knownKinds && settings.kindsByFile && own(settings.kindsByFile, header.record.kind)) {
       settings.knownKinds = new Set(settings.kindsByFile[header.record.kind]);
@@ -611,7 +633,7 @@ globalThis.WaffleFormat2 = (() => {
       const lf = text.indexOf("\n", start);
       const crlf = text.charCodeAt(lf - 1) === 13;
       const value = readRow(text.slice(start, crlf ? lf - 1 : lf), ++line, settings);
-      if (crlf) value.physical = text.slice(start, lf + 1);
+      value.crlf = crlf;
       entries.push(value);
       start = lf + 1;
     }
@@ -619,25 +641,25 @@ globalThis.WaffleFormat2 = (() => {
   }
   function *lines(file, physical = false) {
     const {header, root} = get(file);
-    yield physical && header.physical || header.line;
-    for (const r of rows(root)) yield physical && r.physical || r.line;
+    yield physical ? header.physical : header.line;
+    for (const r of rows(root)) yield physical ? r.physical : r.line;
   }
   function rowTokens(file, id) {
-    const {header, root} = get(file), entry = header.record.id === id ? header : locate(root, id).row;
+    const {header, root} = get(file), entry = header.id === id ? header : locate(root, id).row;
     if (!entry) return null;
     const syntax = entry.syntax ?? retainedSyntax(entry.line, entry.record, entry === header ? 1 : 2);
-    return freeze({text:entry.physical ?? entry.line, ...syntax});
+    return freeze({text:entry.physical, ...syntax});
   }
   function serializeRows(file, physical) {
     const {header, root} = get(file);
     // The AVL tree bounds recursion and already knows how many lines to join.
     const output = new Array(1 + size(root));
-    output[0] = physical && header.physical || header.line;
+    output[0] = physical ? header.physical : header.line;
     let index = 1;
     function append(node) {
       if (!node) return;
       append(node.left);
-      output[index++] = physical && node.value.physical || node.value.line;
+      output[index++] = physical ? node.value.physical : node.value.line;
       append(node.right);
     }
     append(root);
@@ -649,9 +671,6 @@ globalThis.WaffleFormat2 = (() => {
     return serializeRows(file, false);
   }
   function serializePhysical(file) { return serializeRows(file, true); }
-  function preserveDelimiter(row, previous) {
-    if (previous.physical) row.physical = row.line.slice(0,-1) + "\r\n";
-  }
   function addSplice(splices, offset, remove, insert) {
     const last = splices.at(-1);
     if (last && last.offset + last.remove === offset) {
@@ -677,7 +696,7 @@ globalThis.WaffleFormat2 = (() => {
     if (formatVersion !== proposed.formatVersion) header = {...proposed, formatVersion};
     const head = header === undefined ? base.header : base.header.syntax ?
       rewriteRetained(base.header, header, true, base.options) : writeRow(header);
-    if (head !== base.header) preserveDelimiter(head, base.header);
+    if (head !== base.header) head.crlf = base.header.crlf;
     if (head.bytes > headerLimit) invalid("The native file header is too large.");
     if (changedFeature) {
       const expected = withTable(file.header, wantsTable);
@@ -689,7 +708,7 @@ globalThis.WaffleFormat2 = (() => {
     }
     if (head.record.id !== file.header.id || head.record.kind !== file.header.kind ||
         head.record.formatVersion !== formatVersion) invalid("The edit cannot change the owner identity or format.");
-    const policy = head.line === base.header.line ? base.policy : checkHeader(head.record, base.options);
+    const policy = head.text === base.header.text ? base.policy : checkHeader(head.record, base.options);
     if (policy.readOnly) readonly("The edited header requires a newer reader.");
     const replacements = new Map();
     for (const id of remove) {
@@ -705,23 +724,23 @@ globalThis.WaffleFormat2 = (() => {
       if (base.options.knownKinds && !base.options.knownKinds.has(kind)) readonly("The record kind cannot be authored.");
       const prior = locate(base.root, id).row;
       const updated = prior?.syntax ? rewriteRetained(prior, record, false, base.options) : writeRow(record);
-      preserveDelimiter(updated, prior ?? base.header);
+      updated.crlf = (prior ?? base.header).crlf;
       replacements.set(id, updated);
     }
-    const headerChanged = head.line !== base.header.line;
+    const headerChanged = head.text !== base.header.text;
     const splices = [];
     if (headerChanged) addSplice(splices, 0, base.header.bytes, head.line);
     let root = base.root, changedRows = 0;
     for (const id of Array.from(replacements.keys()).sort(compare)) {
       if (base.opaque.has(id)) readonly("This record requires a newer reader.");
       const before = locate(base.root, id), after = replacements.get(id);
-      if (before.row?.line === after?.line) continue;
+      if (before.row?.text === after?.text) continue;
       root = setRow(root, id, after);
       addSplice(splices, base.header.bytes + before.offset, before.row?.bytes ?? 0, after?.line ?? "");
       changedRows++;
     }
     if (changedFeature && !head.record.requires?.includes(tableFeature) && head.record.kind === "schematic")
-      for (const record of records(root)) if (tableKinds.has(record.kind)) invalid("Remove all of the owned table records before removing notebook.table.v1.");
+      for (const row of rows(root)) if (tableKinds.has(row.kind)) invalid("Remove all of the owned table records before removing notebook.table.v1.");
     if (!headerChanged && changedRows === 0) return {file, splices: [], changedRows, headerChanged};
     return {
       file: handle(head, root, base.options, policy, base.opaque),
@@ -857,6 +876,6 @@ globalThis.WaffleFormat2 = (() => {
 
   return Object.freeze({FORMAT, textRepairs, textRepairNote, tableFeature, withTable, tableReference, documentSuffix, headerKinds, isOptionalManifestKind:kind => own(manifestAdditions,kind),
     FormatError, compare, canonical, written, portablePath, memberPath, pathKey,
-    sha256, checkDigest, readVersion, checkMemberVersion, unsupportedMessage, decodeText: decode, parse, create, applyDelta, edit,
+    sha256, checkDigest, readVersion, checkMemberVersion, unsupportedMessage, decodeText: decode, parse, create, release, applyDelta, edit,
     lines, rowTokens, serialize, serializePhysical, manifestMembers, projectDigest});
 })();

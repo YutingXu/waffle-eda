@@ -232,7 +232,7 @@ test("shared writers declare what they change, in random sequences", () => {
     if (n) declared.set(name, n);
   }
   for (const m of ["placement", "signals", "component-classes", "rules", "more-rules", "project-rules", "pcb-pours", "polygon-pour", "pcb-draw", "teardrops", "pcb-edit", "wire-edit", "rooms", "component-match", "channels", "library-panel", "footprint-wizard", "dynamic-symbol"]) require(paths.appFile(m + ".js"));
-  const E = WafflePCBEdit, D = WafflePCBDraw, R = WaffleProjectRules, S = WaffleSchObjects, C = WaffleSchChannels, P = WafflePolygonPour, T = WaffleTeardrops;
+  const E = WaffleBoardEdit, D = WafflePCBDraw, R = WaffleProjectRules, S = WaffleSchObjects, C = WaffleSchChannels, P = WafflePolygonPour, T = WaffleTeardrops;
   // Each call by its place in the stack (JavaScriptCore's shell names the function alone), with the runs that reached it.
   const calls = new Map(); let running = null, silenced = null;
   const listening = Object.create(U, {wrote: {value(hint, project) {
@@ -262,8 +262,8 @@ test("shared writers declare what they change, in random sequences", () => {
     const plug = WaffleDynamicSymbol.place(p, child, [50.8, 50.8]);
     const pick = l => l[rnd(l.length)], master = s.items.find(i => i.kind === "part" && s.channelGroups[0].channels[0].members && Object.values(s.channelGroups[0].channels[0].members).includes(i.id));
     const writers = {
-      transform() { const part = pick(parts); E.transform(b, p, [part.id], pick([{mirror: true}, {angle: 90}])); return [part]; },
-      dimensions() { const part = pick(parts); part.x += 1 + rnd(3); D.syncDimensions(b); return [part]; },
+      transform() { const part = pick(parts); E.place(b, p, [{id: part.id, to: pick([{side: part.layer === "Bottom" ? "Top" : "Bottom"}, {angle: (part.angle || 0) + 90}])}]); return [part]; },
+      dimensions() { const part = pick(parts); part.x += 1 + rnd(3); E.settle(b, p, defs(), {touched: [part]}); return [part]; },
       rules() { R.edit(p, book => { const set = Waffle.clone(R.forBoard(p, b, book)); set.list.find(r => r.type === "clearance").gap += .01; R.setBoard(book, p, b, set); }); return {fields: ["rules"]}; },
       pour() { cut.points[1][1] += .5; P.apply(b, defs(), {project: p}); return {doc: b, items: [cut], fields: ["pcbDrawing"]}; },
       symbol() { S.resizeBox(s, defs(), symbol, "w", symbol.w + 2.54 * (1 + rnd(3))); return {doc: s, items: [symbol]}; },

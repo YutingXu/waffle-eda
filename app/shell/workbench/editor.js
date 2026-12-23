@@ -2252,6 +2252,16 @@
   // document views stay (doc-views.js). clean: a folder's saved project. quiet: a project that opens without
   // unsaved changes (the Starter, a copy opened clean). Each is announced as shown (SHOWN), not as an edit.
   // sameRevision: the design is as it was, only its copper refilled, as a refill in this window leaves it.
+  // An edit takes the attached dimensions along itself (WaffleBoardEdit.settle). What changes a board outside one has them
+  // follow here: a project opened, whose file may come from a program that left them behind (all its boards), and a live
+  // number or a collaborator's change (withDimensions: what it declares, with the dimensions that went along).
+  // An undo puts them back with the objects they stand on.
+  const openedDimensions=()=>project.documents.filter(d=>d.kind==="pcb"&&globalThis.WaffleBoardEdit?.followDimensions(d,project).length);
+  function withDimensions(touched){
+    const boards=new Set(Array.isArray(touched)?touched.map(h=>h?.doc).filter(d=>d?.kind==="pcb"):[]);
+    const moved=[...boards].map(d=>({doc:d,items:globalThis.WaffleBoardEdit?.followDimensions(d,project,touched)||[]})).filter(h=>h.items.length);
+    return moved.length?[...touched,...moved]:touched;
+  }
   function showProject(p,id,{deferFit=false,clean=false,quiet=false,same=false,sameRevision=false,nextStarter=false}={}){
     const oldProject=project, oldCurrent=current, replacement=p!==project, replaced=replacement&&!same?undefined:{sameProject:true};
     if(oldProject&&(!replaced||id!==oldCurrent))dropLive();
@@ -2262,6 +2272,7 @@
     }
     if(replacement&&oldProject&&!history.length&&!future.length)workspace.clearProjectCacheIfUnused(oldProject);
     if(clean||quiet)dirtyState(false,starter);
+    openedDimensions();
     navEmit("replace",replaced);documentViews.clear();globalThis.WaffleMessages?.clear?.(null,{replacement});single(null);
     hidden=new Set();highlight="";schematicNetHighlight=null;resetTools(id===oldCurrent?replaced:undefined);
     if(clean){revision++;refreshDefs(true);refresh();announceChange(SHOWN);}
@@ -2481,7 +2492,7 @@
     // A locked object is not a handle to drag the others by.
     if(pcbEdit&&!pcbEdit.guardLocked([drag.item.id])){drag=null;return false;}
     const free=drag.segment?A.locks.group([drag.item]):unlocked();if(!free){drag=null;return false;}
-    drag.items=free.items;drag.free=free;
+    drag.items=free.items;drag.free=free;drag.designators=designatorFollow&&pcb();
     if(!pcb())globalThis.WaffleSchChannels?.captureBaselines?.(doc());
     drag.before=snapshot();
     if(drag.segment)drag.originalPoints=drag.item.points;
@@ -3187,7 +3198,7 @@
         // Back to the mark, with what changed while dragging (a mirror, a live repour's commit).
         project=revive(d.before,dragHint(null,[],{},d));refreshDefs();invalidateViews(doc());refresh();
       }else{
-        let follow=[],schAuto=[];
+        const schAuto=[];
         const routed=commitDragReroute(d);
         if(d.resize?.finish?.())invalidateViews(doc());
         if(!pcb()){
@@ -3206,14 +3217,12 @@
         }else if(!d.segment&&d.translation){
           if(d.translation.finish())invalidateViews(doc());
           d.meanders=carryMeanders([...d.translation.affected.map(i=>i.id),...routed&&d.reroute?.carried||[]].map(id=>[id,...d.lastDelta||[0,0]]));
-          follow=followDesignators(d.translation.affected.filter(i=>i.kind==="part").map(i=>i.id));
         }
-        const moved=[...follow,...schAuto];
         if(d.segment)A.locks.automatic("attached",(d.segment.followers||[]).map(f=>f.wire));
-        const named=routed===false?undefined:dragHint(routed,moved,{},d);
+        const named=routed===false?undefined:dragHint(routed,schAuto,{},d);
         if(rejectLocked(d.before,named))d.says="";
         else{
-          const st=pcbEdit?.settle?.(undefined,named&&[named]),hint=routed===false?undefined:dragHint(routed,moved,st,d);
+          const st=pcbEdit?.settle?.(undefined,named&&[named],globalThis.WaffleBoardEdit?.designatorsOf(d)),hint=routed===false?undefined:dragHint(routed,schAuto,st,d);
           // (A drag deletes nothing: a meander that went with its track was routed away.)
           if(st?.meanders?.gone)d.routing=[d.routing,A.lostMeanders(st.meanders.gone,true)].filter(Boolean).join(" · ");
           const ch=chSettle();
@@ -3713,6 +3722,7 @@
   function installPCBEdit(){
     if(pcbEdit || !globalThis.WafflePCBEdit)return;
     pcbEdit=WafflePCBEdit.install(pcbEditContext);
+    for(const d of openedDimensions())invalidateViews(d);
     syncChecks();
     inspectInBackground();
   }
@@ -3753,6 +3763,8 @@
     if(p.documents.some(d=>d.items.some(i=>i.kind==="part")))modules.push("WaffleSchFields");
     // board-edit.js settle rebuilds stale teardrops with WaffleTeardrops (and its router): load it with the board.
     if(p.documents.some(d=>d.kind==="pcb"&&d.items.some(i=>i.teardropStyle)))modules.push("WaffleTeardrops");
+    // It takes attached dimensions along with WafflePCBDraw.
+    if(p.documents.some(d=>d.kind==="pcb"&&d.items.some(i=>i.dimension)))modules.push("WafflePCBDraw");
     const install=()=>{installPCBEdit();installTabDrop();attachExtensions();};
     if(globalThis.WaffleLazy?.has(modules)){install();return Promise.resolve();}
     return WaffleLazy.need(modules).then(install);
@@ -3761,7 +3773,7 @@
     in3D:covered3D,cursorTo,unlocked,
     setField(items,key,value,o){
       // A sheet that has just opened may still be loading its transform.
-      if((o?.doc||doc()).kind==="schematic"&&["x","y","angle","mirror"].includes(key)&&!globalThis.WaffleSchPlace){
+      if((o?.doc||doc()).kind==="schematic"&&["x","y","angle","mirror","vertex"].includes(key)&&!globalThis.WaffleSchPlace){
         const owner=PS.capture(navHost,{document:true,revision:true});
         return WaffleLazy.need("WaffleSchPlace").then(()=>owner()&&navHost.setField(items,key,value,o));
       }
@@ -3908,7 +3920,7 @@
     // persistDerived: whether Save keeps the change (default: all but live pour copper, which Save reads);
     // true also asks an autosave (interruptedRefill's marker, a collaborator's edit). In a folder the journal
     // is synced first, so a kept change reaches the folder session even right after the folder opened.
-    derive(fn,{source,touched,persistDerived}={}){if(folder())(UNDO||=globalThis.WaffleUndoStore)?.sync?.(project);fn();change({source,touched,derived:true,persistDerived});},
+    derive(fn,{source,touched,persistDerived}={}){if(folder())(UNDO||=globalThis.WaffleUndoStore)?.sync?.(project);fn();change({source,touched:source==="pours"?touched:withDimensions(touched),derived:true,persistDerived});},
     // The declaration of an edit that rewrites the project as a whole (an import merged in, a revision
     // or a draft restored): every document with all its objects and fields, the library and the
     // project's fields. Pass the function itself, so that it names the documents the edit leaves. library: the

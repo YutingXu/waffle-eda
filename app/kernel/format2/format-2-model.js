@@ -753,11 +753,11 @@ globalThis.WaffleFormat2Model = (() => {
     const nextSettings = documentSettings(doc), beforeSettings = before && documentSettings(before);
     if (beforeSettings && sameNativeValue(beforeSettings,nextSettings)) return {rows:[],removed:[]};
     const earlier = new Map();
-    const kinds = new Set(subdocuments.map(member => member.kind));
+    const kinds = new Set(["documentSettings", ...subdocuments.map(member => member.kind)]);
     let current;
-    for (const record of base.records()) {
+    for (const record of base.records(kinds)) {
       if (record.kind === "documentSettings") current = record;
-      if (kinds.has(record.kind)) earlier.set(record.id, record);
+      else earlier.set(record.id, record);
     }
     const claimed = new Set();
     function allocate(preferred) {
@@ -805,7 +805,7 @@ globalThis.WaffleFormat2Model = (() => {
     let unverified = settings ? new Set(G.WafflePourMarker.read(doc?.pcbDrawing)) : null;
     const acceptedBases = copperBases?.length ? new Map(copperBases) : null;
     function savedUnverified() {
-      for (const row of base.records()) if (row.kind === "documentSettings") {
+      for (const row of base.records(new Set(["documentSettings"]))) {
         const drawing = projectedRecord(base,row.id,row).value?.pcbDrawing;
         return new Set(G.WafflePourMarker.read(V.decode(drawing)));
       }
@@ -850,7 +850,7 @@ globalThis.WaffleFormat2Model = (() => {
       const edited = itemRecord(item, base.header.id, order, inline ? state : null, prior);
       let row = edited;
       if (prior && !previousTable && !base.isOpaque(item.id)) {
-        const source = projectedRecord(base, item.id);
+        const source = projectedRecord(base, item.id, prior);
         const baseline = itemRecord(itemProjection(source, {nativeAssets:true}), base.header.id, prior.order, null, source);
         row = retainedValue(prior, baseline, edited);
       }

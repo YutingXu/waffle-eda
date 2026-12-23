@@ -222,13 +222,15 @@ globalThis.WaffleDRCView = (() => {
     // An incremental check keeps the violation objects it did not re-check: their shared form is kept too,
     // so a publication converts what the edit changed.
     if (!a && K) {
+      // Most findings are only counted (tally), and get that form when they are listed.
       const held = new WeakMap();
-      adapters.set(d.id, a = v => {
+      a = v => {
         if (!v || typeof v !== "object") return K.fromDRC(v, d.id);
         let x = held.get(v);
         if (x === undefined) held.set(v, x = K.fromDRC(v, d.id));
         return x;
-      });
+      };
+      adapters.set(d.id, Object.assign(a, {doc: d.id, tally: K.drcTally}));
     }
     return a;
   }
@@ -1217,7 +1219,7 @@ globalThis.WaffleDRCView = (() => {
     else syncDragItems(dragState, curDrag || dragState.drag, board);
     if (!dragState) return;
     clearTransientViolations(); clearPreviewTimer();
-    const adaptiveSpec = canPreview(board) && !!draggedItemsOf(curDrag);
+    const adaptiveSpec = canPreview(board) && !!heldBy(curDrag);
     if (!adaptiveSpec && !(globalThis.WaffleAdaptiveSensors?.onDragPause && !d?.sticky && globalThis.WaffleAdaptive?.enabled?.("timing") !== false && dragState.usedSensor)) {
       S()?.plan?.("drc-preview");
     }
@@ -1242,7 +1244,9 @@ globalThis.WaffleDRCView = (() => {
     }
     if (dragState?.doc === board && dragState.drag === d) syncDragItems(dragState, d, board);
     const defs = opts.defs || host.defs(), project = host.project(), state = stateFor(board), key = stamp(board);
-    const rules = opts.rules || rulesOf(board, project), items = opts.items || dragItems(d, board, host?.selection?.());
+    // The board as a drop here would leave it, while that is known.
+    const next = opts.items ? null : globalThis.WaffleBoardEdit?.afterDrop(d, board, project, defs, O().PREVIEW_MAX_ITEMS);
+    const rules = opts.rules || rulesOf(board, project), items = opts.items || next?.rows || dragItems(d, board, host?.selection?.());
     const dp = opts.dragPreview || d.preview || host.dragPreview?.(), oldBoxes = opts.oldBoxes || dragState?.oldBoxes;
     const paneView = board === host.doc?.() ? host.view?.() : host.panes?.().find(p => p.docId === board.id && p.view?.query)?.view;
     const query = typeof paneView?.query === "function" ? box => paneView.query(board, defs, box) : null;
@@ -1253,7 +1257,7 @@ globalThis.WaffleDRCView = (() => {
       pc.rulesSig = rulesSig;
       pc.compiled = R().compiled(board, {...(rules !== R().stored?.(board, project) ? {rules} : null), defs, project});
     }
-    const dragInfo = {items, preview: dp?.preview || null, pushed: dp?.pushed || null, hidden: dp?.hidden || null, oldBoxes, project, ...(query ? null : {boxIndex: pc.boxIndex})};
+    const dragInfo = {items, preview: dp?.preview || null, pushed: dp?.pushed || null, hidden: next?.removed.length ? next.removed : dp?.hidden || null, oldBoxes, project, ...(query ? null : {boxIndex: pc.boxIndex})};
     const pvOpts = {project, ...(query ? {query} : {boxIndexSink: idx => { pc.boxIndex = idx; }}),
       ...(!state.engine && pc.compiled ? {compiled: pc.compiled} : null), getNetIndex: () => netIndexFor(board, state, key)};
     const given = opts.baseViolations, base = given ? null : dragBase(board, state);
@@ -1375,50 +1379,15 @@ globalThis.WaffleDRCView = (() => {
       });
     }
   }
-  function draggedItemsOf(drag) {
-    if (!drag || typeof drag !== "object" || drag.slide || drag.reroute) return null;
-    if (typeof drag.kind === "string" && drag.kind !== "move") return null;
-    if ("before" in drag && !drag.before) return null;
-    if (Array.isArray(drag.translation?.affected)) return drag.translation.affected;
-    if (drag.segment) return [drag.item, ...(drag.segment.followers || []).map(f => f.wire)].filter(Boolean);
-    if (Array.isArray(drag.items)) return drag.items;
-    return drag.item ? [drag.item] : null;
-  }
+  // The objects of a drag whose drop this preview can show (nothing is worked out yet: this is asked on every move).
+  // What the router has a session for is previewDrag()'s.
+  const heldBy = drag => drag?.reroute ? null : globalThis.WaffleBoardEdit?.inHand(drag);
   function canPreview(doc) {
     return enabled && !homeOpen() && doc?.kind === "pcb" &&
       !!R()?.drc && typeof O()?.previewTentative === "function" &&
       !globalThis.WafflePower?.idle?.() &&
       !!globalThis.WaffleAdaptive?.enabled?.("timing") &&
       typeof globalThis.WaffleAdaptive?.speculate === "function";
-  }
-  function resolveDragged(doc, drag) {
-    const raw = draggedItemsOf(drag);
-    if (!raw || !raw.length || raw.length > (O()?.PREVIEW_MAX_ITEMS || 64)) return null;
-    const ids = [], items = [], fallback = new Map(), need = new Set();
-    for (const entry of raw) {
-      const id = typeof entry === "string" ? entry : entry?.id;
-      if (id == null || need.has(id)) continue;
-      need.add(id);
-      if (typeof entry === "object") fallback.set(id, entry);
-    }
-    if (!need.size) return null;
-    const live = new Map();
-    for (const it of doc.items || []) {
-      if (!it || !need.has(it.id)) continue;
-      live.set(it.id, it);
-      if (live.size === need.size) break;
-    }
-    for (const id of need) {
-      const item = live.get(id) || fallback.get(id);
-      if (item) { ids.push(id); items.push(item); }
-    }
-    return ids.length ? {ids, items} : null;
-  }
-  function itemPositionSig(item) {
-    if (!item) return "";
-    return Array.isArray(item.points)
-      ? item.id + "@" + item.points.map(p => p[0] + "," + p[1]).join(";")
-      : item.id + "@" + (item.x ?? "") + "," + (item.y ?? "") + "," + (item.angle ?? 0) + "," + (item.layer ?? "");
   }
   function onDragPause(event) {
     if (!event || !host) return;
@@ -1436,9 +1405,9 @@ globalThis.WaffleDRCView = (() => {
           tool: event.tool, pointerType: event.pointerType
         });
       } else if (event.outcome === "late") {
-        const doc = host.doc?.(), raw = draggedItemsOf(host.drag?.());
+        const doc = host.doc?.(), held = heldBy(host.drag?.());
         const eligible = event.docKind !== "schematic" && canPreview(doc) &&
-          !!raw?.length && raw.length <= (O()?.PREVIEW_MAX_ITEMS || 64);
+          !!held && held.length <= O().PREVIEW_MAX_ITEMS;
         clearPrecommitPreview();
         if (eligible) globalThis.WaffleAdaptive?.timing?.recordOutcome?.(PRECOMMIT_CHANNEL, "late", {
           pauseMs: event.pauseMs, thresholdMs: event.thresholdMs, tool: event.tool, pointerType: event.pointerType
@@ -1452,12 +1421,13 @@ globalThis.WaffleDRCView = (() => {
     bindProject();
     const doc = host.doc?.();
     if (!canPreview(doc)) return;
-    const dragged = resolveDragged(doc, host.drag?.());
-    if (!dragged) return;
+    const defs = host.defs?.(), project = host.project?.();
+    // What a drop here would leave different on the board, or null when that is not known.
+    const next = globalThis.WaffleBoardEdit?.afterDrop(host.drag?.(), doc, project, defs, O().PREVIEW_MAX_ITEMS);
+    if (!next) return;
     const rev = host.revision?.() ?? stamp(doc);
-    const sig = doc.id + ":" + rev + ":" + dragged.items.map(itemPositionSig).join("|");
-    const defs = host.defs?.(), project = host.project?.(), rules = rulesOf(doc, project);
-    const unit = host.units?.() || "mm", changedIds = dragged.ids;
+    const sig = JSON.stringify([doc.id, rev, next.rows, next.removed]);
+    const rules = rulesOf(doc, project), unit = host.units?.() || "mm", changedIds = [...next.rows.map(i => i.id), ...next.removed];
     let ran = undefined, cancelled = false;
     const handle = globalThis.WaffleAdaptive.speculate({
       channel: PRECOMMIT_CHANNEL,
@@ -1465,7 +1435,7 @@ globalThis.WaffleDRCView = (() => {
       priority: "background",
       run(signal) {
         if (signal?.aborted || cancelled || !enabled || !host || host.doc?.() !== doc) return (ran = null);
-        const res = O().previewTentative(doc, defs, rules, changedIds, {project, budgetMs: Math.min(20, budget), unit});
+        const res = O().previewTentative(doc, defs, rules, changedIds, {next, project, budgetMs: Math.min(20, budget), unit});
         if (signal?.aborted || cancelled || res?.skipped) return (ran = null);
         const list = res?.violations || [];
         if (res?.partial && !list.length) return (ran = null);
@@ -1522,7 +1492,7 @@ globalThis.WaffleDRCView = (() => {
   function onAdaptiveDragPause(event) {
     if (!event || !host) return;
     const doc = host.doc?.(), adaptiveOwned = !!(precommit.handle || precommit.doc || precommit.violations !== null) ||
-      (canPreview(doc) && !!draggedItemsOf(host.drag?.()));
+      (canPreview(doc) && !!heldBy(host.drag?.()));
     if (adaptiveOwned) {
       if (dragState) clearPreviewTimer();
       onDragPause(event);

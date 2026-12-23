@@ -325,7 +325,7 @@ globalThis.WafflePCBDraw = (() => {
     ctx.restore();
   }
   // Associative dimensions: endpoints referenced to pads, vias and track vertices; radial
-  // dimensions to a circular object. Returns resolved points (or null when unchanged).
+  // dimensions to a circular object. resolveDimension returns resolved points (or null when unchanged).
   function circleOf(i) {
     if (!i) return null;
     if (i.kind === "via") return {c: [i.x, i.y], r: (i.diameter || 0) / 2};
@@ -360,7 +360,6 @@ globalThis.WafflePCBDraw = (() => {
     (dim.refs || []).forEach((ref, k) => { const q = ref && refPoint(byId, ref); if (q && dist(q, pts[k]) > 1e-6) { pts[k] = P(q); moved = true; } });
     return moved ? pts : null;
   }
-  /** Moves associative dimensions onto their objects. Returns how many changed. */
   // A move of the whole dimension (its points translated together) becomes an offset change,
   // so an attached dimension can still be repositioned; its points stay on their objects.
   function moveToOffset(d, delta) {
@@ -368,83 +367,18 @@ globalThis.WafflePCBDraw = (() => {
     if (dim.type === "linear") dim.offset = r6((dim.offset || 0) + (dim.dir === "v" ? delta[0] : delta[1]));
     else if (dim.type === "aligned") { const n = normalOf(a[0], a[1]); dim.offset = r6((dim.offset || 0) + delta[0] * n[0] + delta[1] * n[1]); }
   }
-  // env ({project}): the document is the editor's own. Whether it has any associative dimension is
-  // then kept from edit to edit by the change summary (edit-summary.js), and a board without one is
-  // not read after each edit to find that out.
-  const associative = i => !!(i.dimension && (i.dimension.refs || i.dimension.circle));
-  // dimensionless: the boards the tally last found without an associative dimension (with their project).
-  let dimensionTally = null;
-  const dimensionless = new WeakMap();
-  // While the board has one, the dimensions an edit can move are those it changed and those standing on an object
-  // it changed: the change summary since the last sync names the objects, and an index of the dimensions by the
-  // objects they stand on (refs and circle, kept from edit to edit by the summaries) finds the second kind. The
-  // board is read once, when the first sync has no summary to start from.
-  let dimensionIndex = null;
-  const dimensionsAt = new WeakMap();   // doc -> {project, cursor}: where the last sync of its dimensions stood
-  function dimensionKeys(item, d, f, add) {
-    if (!associative(item)) return;
-    const dim = item.dimension;
-    for (const r of dim.refs || []) if (r && r.id != null) add("=" + r.id);
-    if (dim.circle && dim.circle.id != null) add("=" + dim.circle.id);
-  }
-  // changed: a list that receives the dimension when anything of it changed, its notes of where its points stood included.
-  function syncDimension(d, byId, changed) {
-    const was = d.locked && {...d, dimension: {...d.dimension}}, dim = d.dimension, a = dim.anchor, state = () => JSON.stringify([d.points, dim]), before = state();
-    let n = 0;
+  /** An associative dimension on its objects as they are now (byId.get): the row it becomes, or null when it is there
+   *  already. d is not changed. WaffleBoardEdit runs this after every edit. */
+  function followDimension(d, byId) {
+    const dim = {...d.dimension, ...(d.dimension.refs && {refs: d.dimension.refs.map(r => r && {...r})})}, row = {...d, dimension: dim}, a = dim.anchor;
     if (Array.isArray(a) && a.length === d.points.length) {
       const deltas = d.points.map((p, k) => [p[0] - a[k][0], p[1] - a[k][1]]);
       const moved = deltas.some(v => Math.hypot(v[0], v[1]) > 1e-6), uniform = deltas.every(v => dist(v, deltas[0]) < 1e-6);
-      if (moved && uniform && resolveDimension(d, byId)) { moveToOffset(d, deltas[0]); d.points = a.map(p => p.slice()); n++; }
+      if (moved && uniform && resolveDimension(row, byId)) { moveToOffset(row, deltas[0]); row.points = a.map(p => p.slice()); }
     }
-    const pts = resolveDimension(d, byId);
-    if (pts) { d.points = pts; n++; }
-    dim.anchor = d.points.map(p => p.slice());
-    if (was) A().locks.settled([{before: was, after: d}]);
-    if (state() !== before) changed.push(d);
-    return n;
-  }
-  // The dimensions the edits since the last sync can have moved, or null when the summary cannot say.
-  function dimensionsSince(doc, env, E) {
-    const at = dimensionsAt.get(doc), U = globalThis.WaffleUndoStore;
-    if (!at || at.project !== env.project || !U?.documentItems) return null;
-    const S = E.of(doc, at.cursor, env);
-    if (!S?.objects) return null;
-    const byId = U.documentItems(doc, env.project)?.byId, X = byId && (dimensionIndex ??= E.index({keys: dimensionKeys, outside: () => false})).read(doc, env);
-    if (!X?.kept) return null;
-    const dims = new Set();
-    for (const [id, o] of S.objects) {
-      const it = o.now ? o.live : null;
-      if (it && associative(it)) dims.add(it);
-      for (const d of X.get("=" + id)) dims.add(d);
-    }
-    return {dims, byId};
-  }
-  function syncDimensions(doc, env) {
-    const E = env && globalThis.WaffleEditSummary;
-    if (E) {
-      dimensionTally ??= E.tally({keys: (item, d, f, add) => { if (associative(item)) add("associative"); }, outside: () => false});
-      const none = !dimensionTally.read(doc, env).counts.has("associative");
-      if (none) dimensionless.set(doc, env.project); else dimensionless.delete(doc);
-      if (none) { dimensionsAt.delete(doc); return 0; }
-      const since = dimensionsSince(doc, env, E);
-      const n = since ? syncEach(doc, since.dims, since.byId) : syncAll(doc);
-      const cursor = E.cursor(doc, env);
-      if (cursor?.stamp) dimensionsAt.set(doc, {project: env.project, cursor}); else dimensionsAt.delete(doc);
-      return n;
-    }
-    return syncAll(doc);
-  }
-  function syncAll(doc) {
-    const dims = doc.items.filter(associative);
-    if (!dims.length) return 0;
-    return syncEach(doc, dims, new Map(doc.items.map(i => [i.id, i])));
-  }
-  function syncEach(doc, dims, byId) {
-    const changed = [];
-    let n = 0;
-    for (const d of dims) n += syncDimension(d, byId, changed);
-    if (changed.length) globalThis.WaffleUndoStore?.wrote?.({doc, items: changed});
-    return n;
+    row.points = resolveDimension(row, byId) || row.points;
+    dim.anchor = row.points.map(p => p.slice());
+    return JSON.stringify([row.points, dim]) === JSON.stringify([d.points, d.dimension]) ? null : row;
   }
   /**
    * A copy of the board for Gerber and DXF writers: each dimension with export !== false
@@ -999,11 +933,11 @@ globalThis.WafflePCBDraw = (() => {
     arcPoints: projectedArc, arcFromCenter, arcFromEdge, arcThrough, arcFit, altiumAngles, fromAltium,
     padItem, fillItem, regionItem, pourCutoutItem, lineItem, arcItem, keepoutItem, dimensionItem, rectPoints, create, place,
     isKeepout, keepoutLayers, boardKeepouts, footprintKeepouts, keepoutHoldsPart, keepoutCopperTest, keepoutViolations, partKeepoutKinds, KEEPOUT_RESTRICTIONS, keepoutMask, toggleKeepoutBit,
-    dimensionGeometry, dimensionPoints, dimensionHit, dimensionOffset, linearDir, drawDimension, dimensionPrimitives, forExport, syncDimensions, resolveDimension, circleOf,
+    dimensionGeometry, dimensionPoints, dimensionHit, dimensionOffset, linearDir, drawDimension, dimensionPrimitives, forExport, followDimension, resolveDimension, circleOf,
     itemFeatures, featureGap, measure, measureSelected,
     editable, handles, outlineProblem, modifyOutline, cleanPoints, selfIntersects, affectedPours, keepoutOutlines, drawKeepout, pourFeatures, moveVertex, insertVertex, deleteVertex, moveEdge, arcEdge,
     // shared with the drawing tools (pcb-draw-ui.js)
-    D2R, EPS, r6, P, dist, mid, mod, unit, newId, isCopper, KEEPOUT, KEEPOUT_ALL, SHAPES, nativeArc, keepoutBit, normalOf, dimensionless, displayUnits, segPoint, padFeatures, layersMeet, area
+    D2R, EPS, r6, P, dist, mid, mod, unit, newId, isCopper, KEEPOUT, KEEPOUT_ALL, SHAPES, nativeArc, keepoutBit, normalOf, displayUnits, segPoint, padFeatures, layersMeet, area
   };
   return api;
 })();

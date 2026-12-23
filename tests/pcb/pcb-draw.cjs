@@ -7,6 +7,7 @@ const assert = require("node:assert/strict");
 for (const m of ["lazy", "model", "parts", "spatial", "pcb-appearance", "pcb-pours", "pcb-text-rich", "pcb-text", "board-shape", "board-shape-editing", "polygon-pour", "keymap", "router", "autorouter", "pcb-edit",
   "connectivity", "rules", "zip", "stackup", "kicad-export", "fab-outputs", "canvas", "pcb-draw", "pcb-draw-ui"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, D = WafflePCBDraw, DU = WafflePCBDrawUI, PP = WafflePolygonPour;
+const follow = d => WaffleBoardEdit.followDimensions(d);
 const close = (a, b, msg, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, msg + ": " + a + " vs " + b);
 const board = () => { const p = WaffleParts.example(); return {p, d: p.documents.find(x => x.kind === "pcb"), defs: new Map(p.library.map(x => [x.id, x]))}; };
 
@@ -125,9 +126,12 @@ const board = () => { const p = WaffleParts.example(); return {p, d: p.documents
   const lin = D.dimensionItem("linear", [[0, 0], [10, 0]], {offset: -3, refs: [{id: "v1"}, {id: "p1"}]});
   const rad = D.dimensionItem("radial", [[22, 0], [24, 0]], {circle: "a1"});
   const doc = {kind: "pcb", items: [via, pad, arc, lin, rad], outline: []};
-  assert.equal(D.syncDimensions(doc), 0, "already in place");
+  const at = () => JSON.stringify([lin.points, rad.points]), was = at();
+  follow(doc); assert.equal(at(), was, "already in place"); assert.deepEqual(follow(doc), [], "and nothing is left to note");
   pad.x = 15; A.moveItem(arc, 1, 1);
-  assert.equal(D.syncDimensions(doc), 2);
+  const before = JSON.stringify(doc);
+  assert.ok(D.followDimension(lin, new Map(doc.items.map(i => [i.id, i]))).points[1][0] === 15 && JSON.stringify(doc) === before, "where a dimension goes is worked out without changing it");
+  assert.deepEqual(follow(doc), [lin, rad]);
   close(D.dimensionGeometry(lin).value, 15, "linear dimension follows the pad");
   close(rad.points[0][0], 23, "radial dimension follows the arc centre"); close(D.dimensionGeometry(rad).value, 2, "radius kept");
   assert.equal(D.circleOf(via).r, .4);
@@ -436,11 +440,11 @@ if (patched("M7 fab-outputs.js", [WaffleFabOutputs.analyse], "have no Gerber lay
 {
   const tr = {id: "tr", kind: "track", points: [[0, 0], [10, 0], [10, 10]], width: .2, layer: "Top"}, via = {id: "v", kind: "via", x: 20, y: 0, diameter: .6};
   const dim = D.dimensionItem("aligned", [[10, 0], [20, 0]], {offset: -2, refs: [{id: "tr", vertex: 1, at: [10, 0]}, {id: "v"}]}), d = pcbDoc([tr, via, dim]);
-  A.moveItem(dim, 0, -3); D.syncDimensions(d);
+  A.moveItem(dim, 0, -3); follow(d);
   assert.deepEqual(dim.points, [[10, 0], [20, 0]], "M9: points stay on their objects"); close(dim.dimension.offset, 1, "M9: the move became an offset");
-  tr.points.splice(1, 0, [5, 0]); D.syncDimensions(d);
+  tr.points.splice(1, 0, [5, 0]); follow(d);
   assert.deepEqual(dim.points[0], [10, 0], "M9: the ref follows its vertex, not its index"); assert.equal(dim.dimension.refs[0].vertex, 2);
-  via.x = 25; D.syncDimensions(d); close(D.dimensionGeometry(dim).value, 15, "still associative");
+  via.x = 25; follow(d); close(D.dimensionGeometry(dim).value, 15, "still associative");
 }
 // L1: full circles fit.
 { const full = D.arcItem(D.arcFromCenter([0, 0], [2, 0], [2, 0]), {layer: "Silk"}); const f = D.arcFit(full.points); assert.ok(f && Math.abs(f.r - 2) < 1e-4 && Math.abs(f.sweep) === 360, "L1"); close(D.circleOf(full).r, 2, "L1 circleOf", 1e-4); }

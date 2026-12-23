@@ -455,17 +455,9 @@ globalThis.WaffleSyncStatus = (() => {
     if (H.doc() !== drag.doc) { drag = null; return; }
     const d = drag; drag = null; e.stopPropagation();
     if (!d.moved) { H.redraw(); return; }
-    const doc = H.doc(), defs = H.defs(), set = new Set(d.ids), touched = new Set();
-    let n = 0, locked = 0;
-    H.edit(() => {
-      for (const it of doc.items) {
-        if (!set.has(it.id)) continue;
-        if (it.locked) { locked++; continue; }
-        const moved = A().transformPart(doc, it, defs.get(it.def), {x: +(it.x + d.delta[0]).toFixed(4), y: +(it.y + d.delta[1]).toFixed(4)});
-        for (const item of moved) touched.add(item);
-        n++;
-      }
-    }, undefined, touched);
+    const doc = H.doc(), set = new Set(d.ids), all = doc.items.filter(i => set.has(i.id)), free = all.filter(i => !A().locks.is(i)), n = free.length, locked = all.length - n;
+    let touched;
+    H.edit(() => { touched = WaffleBoardEdit.place(doc, H.project(), free.map(i => ({id: i.id, to: {x: i.x + d.delta[0], y: i.y + d.delta[1]}})), H.defs()); }, undefined, () => [touched]);
     H.info(n + " part" + (n === 1 ? "" : "s") + " of " + d.group + " moved" + (locked ? " (" + locked + " locked part" + (locked === 1 ? "" : "s") + " stayed)" : "") + ". Undo moves them back.");
   }
 

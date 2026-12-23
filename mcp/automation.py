@@ -3119,7 +3119,7 @@ class Automation:
 
     def tool_replicate_layout(self, a):
         mode = a.get("mode", "plan")
-        result = self.js("replicate_layout", dict(self.args(a), mode=mode), modules=("multichannel", "rooms", "connectivity", "polygon-pour", "pcb-edit", "stackup", "board-shape-core"))[0]
+        result = self.js("replicate_layout", dict(self.args(a), mode=mode), modules=("multichannel", "rooms", "connectivity", "polygon-pour", "pcb-edit", "teardrops", "stackup", "board-shape-core"))[0]
         if mode == "plan":
             return dict(result, file_revision=self.server.digest)
         return self.edited("replicate_layout", dict(a, mode=mode), result)
@@ -3144,13 +3144,13 @@ class Automation:
         return self.edited(tool, a, result)
 
     def tool_propose_placement(self, a):
-        return self.planned("propose_placement", "autoplace", ("autoplace",), a)
+        return self.planned("propose_placement", "autoplace", ("autoplace", "teardrops"), a)
 
     def tool_propose_routing(self, a):
         return self.planned("propose_routing", "route_plan", ("route-planner",), a)
 
     def tool_place_support_components(self, a):
-        return self.planned("place_support_components", "support_place", ("support-placement",), a)
+        return self.planned("place_support_components", "support_place", ("support-placement", "teardrops"), a)
 
     def tool_propose_planes(self, a):
         return self.planned("propose_planes", "plane_plan", ("plane-planner",), a)

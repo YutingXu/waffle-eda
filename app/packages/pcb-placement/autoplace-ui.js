@@ -80,7 +80,7 @@ globalThis.WaffleAutoplaceUI = (() => {
       if (!ids.length) { d.update({status: "Choose at least one footprint."}); return false; }
       const picked = alt.moves.filter(m => ids.includes(m.id)), gone = stale(doc, picked);
       if (gone.length) { d.update({status: "The board changed since this proposal was computed. Compute again."}); return false; }
-      if (cmd.edit(() => applyMoves(doc, defs, picked), undefined, [{doc, items: picked.map(m => m.id)}]) === false) return false;
+      if (cmd.edit(() => applyMoves(doc, h.project(), picked, defs), undefined, [{doc, items: picked.map(m => m.id)}]) === false) return false;
       h.info?.("Auto place · " + picked.length + " footprint" + (picked.length === 1 ? "" : "s") + " moved");
     }};
     function show() {

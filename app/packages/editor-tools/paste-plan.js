@@ -69,11 +69,7 @@ globalThis.WafflePastePlan = (() => {
           const a=String(i.teardropAnchor??""),k=a.search(/[:@]/),head=k<0?a:a.slice(0,k);
           if(ids.has(head))i.teardropAnchor=ids.get(head)+(k<0?"":a.slice(k));
         }
-        // A pasted dimension stands on the pasted copies of its objects, never on the originals.
-        if(i.dimension){
-          const {refs,circle,anchor,...own}=i.dimension,copyOf=r=>r&&ids.has(r.id)?{...r,id:ids.get(r.id)}:null;
-          i.dimension={...own,...(refs?.some(copyOf)&&{refs:refs.map(copyOf)}),...(copyOf(circle)&&{circle:copyOf(circle)})};
-        }
+        if(i.dimension)i.dimension=A.copiedDimension(i.dimension,ids);
         if(i.kind==="part"){
           const prefix=i.ref?.match(/^(.*?)(?:\d+[a-z]?)$/i)?.[1]||defsForPreview.get(i.def)?.prefix||"U";
           nextRef??=P.refAllocator(project);packageRef??=A.packageRefs(defsForPreview);

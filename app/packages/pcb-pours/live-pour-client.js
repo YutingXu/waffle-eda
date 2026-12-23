@@ -137,7 +137,7 @@ globalThis.WaffleLivePourClient = (() => {
       const known = payload?.known ? [...payload.known] : [];
       const failed = payload?.failed || {};
       return new Promise((resolve, reject) => {
-        const request = {id:++sequence, resolve, reject, still, overlayCount:overlay.length, rows:[], runs:new Map(), bytes:0, receive:0, speculative:true, timer:0};
+        const request = {id:++sequence, resolve, reject, still, overlayCount:overlay.length, removed:payload.removed || [], rows:[], runs:new Map(), bytes:0, receive:0, speculative:true, timer:0};
         specActive = request;
         request.timer = setTimeout(() => { if (specActive === request) cancelSpeculate(); }, TIMEOUT_MS);
         try {
@@ -145,6 +145,7 @@ globalThis.WaffleLivePourClient = (() => {
             type: "speculateRefill",
             id: request.id,
             overlay,
+            removed: request.removed,
             known,
             failed,
             variant: payload?.variant ?? globalThis.WaffleEngine?.variant,
@@ -216,7 +217,7 @@ globalThis.WaffleLivePourClient = (() => {
           else {
             const receive = Math.max(request.receive, performance.now() - t);
             finishSpec(request, null, {...data.result, rows:request.rows, runs:request.runs, request:request.id, receive, bytes:request.bytes, worker:generation,
-              transport:{mode:"speculative", rows:request.overlayCount, messages:1, ms:0, longest:0, clone:0, receive}});
+              transport:{mode:"speculative", rows:request.overlayCount, removed:request.removed, messages:1, ms:0, longest:0, clone:0, receive}});
           }
           return;
         } else if (data.error) {
@@ -443,6 +444,7 @@ globalThis.WaffleLivePourClient = (() => {
     function accept(r, doc, defs, project, journal) {
       if (!r || !mirror || mirror.doc !== doc || !worker) return;
       worker.postMessage({type:r.transport?.mode === "speculative" ? "acceptSpeculate" : "accept", id:r.request});
+      for (const id of r.transport?.removed || []) mirror.ids.delete(id);
       const versions = versionsFor(project, journal);
       const version = versions?.find(([d]) => d === doc)?.[1];
       Object.assign(mirror, {versions,seq:version?.seq,pourVersion:version?.pours,defs,
@@ -457,18 +459,16 @@ globalThis.WaffleLivePourClient = (() => {
     return {refill, check, accept, cancel, release, close, idle, speculate, cancelSpeculate, canSpeculate, versionsFor, sameVersions, running: () => !!worker};
   }
   async function check(doc, defs, project, still, {copy,keep,...options}, session) {
-    // A check does not load the engine. A worker made before a refill did is replaced: its source has none.
-    if (session?.bare && globalThis.WaffleEngine?.available) session.worker.close();
     if (!session?.worker?.running() && !globalThis.WaffleDRCWorkerSource) await globalThis.WaffleLazy.need("WaffleDRCWorkerSource");
     if (!still()) throw moved();
     // The worker's source text (10 MiB) is let go once a worker has it: a check whose worker is not running (the
-    // first, or one after a crash) loads it again above.
+    // first, or one after a crash) loads it again above. The worker has the engine if the page did when it
+    // started: a check does not load it, and one that loads later leaves the worker and its mirror as they are.
     const client = session?.worker ?? create(() => {
       const source = globalThis.WaffleDRCWorkerSource;
       if (source == null) return null;
       const worker = WaffleWorkerPool.blobWorker('"use strict";\n' + (globalThis.WaffleEngine?.workerSource?.() || "") + "\n" + source);
       if (worker) WaffleLazy.release("WaffleDRCWorkerSource");
-      if (session) session.bare = !globalThis.WaffleEngine?.available;
       return worker;
     },copy,keep);
     if (session) session.worker = client;

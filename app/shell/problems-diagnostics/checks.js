@@ -227,13 +227,14 @@ globalThis.WaffleChecks = (() => {
     return [k, {enumerable: k !== "keys", configurable: true, get() { return own(this, read(this)); }, set(value) { own(this, value); }}];
   }));
   const present = val => val != null && val !== "";
+  const drcSeverity = x => x.type === "unrouted" || x.warning ? "warning" : "error";
   function fromDRC(x, doc) {
     if (!x || !x.type) return null;
     const d = typeof doc === "string" ? doc : doc?.id ?? null, check = checkId.drc(x), A = DRC_ACCESSORS;
     // (as make(): key, check, source, severity, domain, doc, objects, at, text, then the optional fields present)
     const v = {};
     Object.defineProperty(v, "key", A.key);
-    v.check = check; v.source = "drc"; v.severity = x.type === "unrouted" || x.warning ? "warning" : "error"; v.domain = "layout"; v.doc = d;
+    v.check = check; v.source = "drc"; v.severity = drcSeverity(x); v.domain = "layout"; v.doc = d;
     Object.defineProperties(v, {objects: A.objects, at: A.at, text: A.text});
     if (present(x.ruleId)) v.ruleId = x.ruleId;
     if (present(x.ruleName)) v.ruleName = x.ruleName;
@@ -247,6 +248,9 @@ globalThis.WaffleChecks = (() => {
     Object.defineProperty(v, "raw", {value: x, enumerable: false});
     return v;
   }
+  // The severity of a finding that merges with no other engine's (MERGES), so a report counts it without its row; null
+  // for the others. An adapter that has it as its tally (publish) also names the one document of its findings (doc).
+  const drcTally = x => x?.type && !MERGES[checkId.drc(x)] ? drcSeverity(x) : null;
   // ERC Messages rows {class, check, text, documentId, objectId, point}; Info rows (summary, notices) are not violations.
   const ERC_SEV = {Fatal: "fatal", Error: "error", Warning: "warning"};
   // The identity of an ERC finding: its object and what erc.js says it is about (pin number, wire end,
@@ -373,22 +377,9 @@ globalThis.WaffleChecks = (() => {
   // Findings of different engines about the same objects merge; two of one engine (two acid traps on one
   // track) are separate findings and stay apart.
   function pick(g) {
-    const n = g.length;
-    if (n === 1) return mergedView(g[0], g);
-    let dup = false;
-    if (n === 2) dup = g[0].source === g[1].source;
-    else if (n === 3) dup = g[0].source === g[1].source || g[0].source === g[2].source || g[1].source === g[2].source;
-    else {
-      const seen = new Set();
-      for (let i = 0; i < n; i++) { const s = g[i].source; if (seen.has(s)) { dup = true; break; } seen.add(s); }
-    }
-    if (dup) {
-      const out = new Array(n);
-      for (let i = 0; i < n; i++) out[i] = mergedView(g[i], [g[i]]);
-      return out;
-    }
+    if (new Set(g.map(v => v.source)).size < g.length) return g.map(v => mergedView(v, [v]));
     let best = g[0];
-    for (let i = 1; i < n; i++) if (cmpPick(g[i], best) < 0) best = g[i];
+    for (const v of g) if (cmpPick(v, best) < 0) best = v;
     return mergedView(best, g);
   }
   // The kept finding under the merged check id; which limit bound it, and the others it stands for. The same
@@ -543,7 +534,7 @@ globalThis.WaffleChecks = (() => {
     for (const l of layers.values()) {
       // (Waived board violations shadow nothing, as violations() leaves them out.)
       if (l.source === "insights" || l.source === "drc-waived") continue;
-      for (const x of listOf(l)) {
+      for (const x of merging(l)) {
         const check = mergedId(x.check);
         if (x.source === "insights" || !MERGES[check]) continue;
         if (GROUP_SHADOW.has(check)) set.add(groupKeyOf(x, check));
@@ -595,10 +586,13 @@ globalThis.WaffleChecks = (() => {
     return layer.byDocument;
   }
   function adapted(layer, x) { try { return layer.adapt(x) || null; } catch { return null; } }
+  // The findings of a layer that can merge with other engines' (all of them, where their rows must say).
+  const merging = l => l.list || !l.adapt.tally ? listOf(l) : l.raw.filter(x => !l.adapt.tally(x)).map(x => adapted(l, x)).filter(Boolean);
   // The documents a layer has findings of, or had (a document it has none of now counts none): those of the
   // layer before it and of what came, for a layer published as a change of the one before.
   function docsOf(layer) {
     if (layer.docs) return layer.docs;
+    if (layer.adapt.tally) return layer.docs = new Set(layer.raw.length ? [layer.adapt.doc] : []);
     if (layer.prev && !layer.byDocument) {
       const docs = new Set(docsOf(layer.prev));
       for (const x of layer.added) { const v = adapted(layer, x); if (v) docs.add(v.doc); }
@@ -633,7 +627,8 @@ globalThis.WaffleChecks = (() => {
   // published as a change of the one counted under its key, or of a chain of changes from it (publish),
   // takes away what went and adds what came; any other is read whole. A finding that merges with others
   // (MERGES) is counted under its group key: once, or once per member when one engine reports it twice
-  // (pick). The merged list itself is made when it is read, as merge() makes it.
+  // (pick). A layer whose adapter tallies (drcTally) is read whole, but holds and compares only the findings that
+  // merge: the others are two numbers. The merged list itself is made when it is read, as merge() makes it.
   const badRank = v => v.severity === "fatal" || v.severity === "error";
   const layerKey = l => l.scope + "|" + l.source;
   function regroup(previous, doc, held) {
@@ -648,12 +643,23 @@ globalThis.WaffleChecks = (() => {
       if (sign > 0) g.members.add(v); else g.members.delete(v);
       touched.add(k);
     };
-    const drop = key => { const c = e.counted.get(key); if (!c) return; for (const v of c.found.values()) one(v, -1); e.counted.delete(key); };
+    const drop = key => { const c = e.counted.get(key); if (!c) return; for (const v of c.found.values()) one(v, -1); e.plain -= c.plain; e.plainBad -= c.plainBad; e.counted.delete(key); };
     const keys = new Set();
     for (const layer of held) {
       const key = layerKey(layer), c = e.counted.get(key);
       keys.add(key);
       if (c?.layer === layer) continue;
+      if (layer.adapt.tally) {
+        const was = c || {found: new Map(), plain: 0, plainBad: 0}, is = {layer, found: new Map(), plain: 0, plainBad: 0};
+        for (const x of layer.raw) {
+          const severity = layer.adapt.tally(x), v = severity ? null : was.found.get(x) || adapted(layer, x);
+          if (severity) { is.plain++; if (badRank({severity})) is.plainBad++; }
+          else if (v) { is.found.set(x, v); if (!was.found.delete(x)) one(v, 1); }
+        }
+        for (const v of was.found.values()) one(v, -1);
+        e.plain += is.plain - was.plain; e.plainBad += is.plainBad - was.plainBad; e.counted.set(key, is);
+        continue;
+      }
       // The changes from the layer counted to this one, oldest first.
       const steps = [];
       for (let l = layer; c && l && l !== c.layer; l = l.prev) steps.push(l.prev ? l : null);
@@ -669,7 +675,7 @@ globalThis.WaffleChecks = (() => {
       drop(key);
       const row = byDocument(layer).get(doc), found = new Map();
       if (row) for (let k = 0; k < row[0].length; k++) if (!found.has(row[1][k])) { found.set(row[1][k], row[0][k]); one(row[0][k], 1); }
-      e.counted.set(key, {layer, found});
+      e.counted.set(key, {layer, found, plain: 0, plainBad: 0});
     }
     for (const key of [...e.counted.keys()]) if (!keys.has(key)) drop(key);
     for (const k of touched) {
@@ -1487,7 +1493,7 @@ globalThis.WaffleChecks = (() => {
   }
 
   return Object.freeze({register, check: lookup, checks: f => (syncInsights(), [...REG.values()]).filter(e => !f || (!f.source || e.source === f.source) && (!f.domain || e.domains.includes(f.domain))),
-    title, checkId, keyOf, hash, adapters, MERGES, mergedId, merge, shadowed, fromDRC, fromERC, fromInsight, fromDFM, TIERS, DOMAINS, SEV_RANK, NET_KEYED, NET_WIDE,
+    title, checkId, keyOf, hash, adapters, MERGES, mergedId, merge, shadowed, fromDRC, drcTally, fromERC, fromInsight, fromDFM, TIERS, DOMAINS, SEV_RANK, NET_KEYED, NET_WIDE,
     publish, clear, violations, summary, problemReport, meta, sources, on, revision: () => revision, shadowVersion: () => (shadows(), shadow.version),
     scheduler, attach, compiled, live: () => ({...live, compiled: live.compiled.size}), liveSeverity, t, focus, inspect, navigable, checkDesign, publishDFM, headless});
 })();

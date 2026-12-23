@@ -6,6 +6,9 @@ for (const m of ["model","nav-common","spatial","connectivity","rules","drc","ch
   "pcb-text-rich","pcb-text","pcb-draw","kernel/geometry/mask-openings","kernel/geometry/resolved-geometry-curves","kernel/geometry/geometry-material","kernel/geometry/resolved-geometry"])
   require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const V = globalThis.WaffleDRCView, U = globalThis.WaffleUndoStore, rules = globalThis.WaffleRules;
+// The findings the view gave a Problems row.
+let rowsMade = 0;
+{const K = globalThis.WaffleChecks; globalThis.WaffleChecks = {...K, fromDRC(...args) {rowsMade++; return K.fromDRC(...args);}};}
 const setTimer = globalThis.setTimeout, clearTimer = globalThis.clearTimeout;
 const timers = new Map(), jobs = new Map(), events = new Map(), repaints = [], camera={cx:0,cy:0,scale:12};
 const material=WaffleGeometryMaterial, certs=WaffleDRCCerts;
@@ -167,6 +170,9 @@ try {
   U.touch(project); U.sync(project); V.check();
   const count = () => V.violations(dense.id).filter(v => v.type === "clearance").length;
   assert.equal(count(), 2);
+  rowsMade = 0;
+  assert.ok(WaffleChecks.problemReport(project).total >= 2);
+  assert.equal(rowsMade, 0, "findings that are only counted have no row");
   const published = WaffleChecks.violations({scope:dense.id, source:"drc"}).length;
   for (const item of moved) item.y = 4;
   U.touch(project); U.sync(project);

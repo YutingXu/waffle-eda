@@ -1131,6 +1131,16 @@ globalThis.WaffleSchChannels = (() => {
     return touched;
   }
 
+  // Whether the linked channels of a group have all that their Master gives them, but for what they override.
+  function inStep(project, doc, defs, group) {
+    const byId = new Map(doc.items.map(i => [i.id, i])), members = Object.entries(group.channels.find(c => c.role === "master")?.members || {});
+    const value = v => JSON.stringify(v ?? null, (_, x) => typeof x === "number" ? +x.toFixed(6) : x); // to the rounding of a saved position
+    return group.channels.every(ch => ch.role !== "linked" || members.every(([mId, id]) => {
+      const m = byId.get(id), c = byId.get(ch.members?.[mId]), own = ch.overrides?.[mId] || [];
+      return m && c && syncFieldsOf(m).every(f => own.includes(f) || value(readField(c, f)) === value(deriveExpected(project, doc, defs, group, ch, m, f, c)));
+    }));
+  }
+
   function resetOverride(project, doc, defs, itemId, field) {
     const own = findOwner(doc, itemId);
     if (!own || own.channel.role !== "linked" || !own.masterId) return false;
@@ -3354,6 +3364,7 @@ globalThis.WaffleSchChannels = (() => {
     allInlineChannels,
     resolveChannelForPart,
     prepareSettle,
+    inStep,
     captureBaselines,
     settle,
     itemOverrides,

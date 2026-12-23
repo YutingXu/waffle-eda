@@ -36,8 +36,8 @@ MODULES.update({
     "designator-plan": _mod("packages/pcb-placement/designator-plan", "geometry", "designator-place", "fab-presets-jlcpcb"),  # the preset's minimum text
     "component-swap": _mod("packages/library/component-swap", "model", "board-edit"),
     "diffpair": _mod("packages/pcb-routing/diffpair", "router", "rules"),
-    "arrange": _mod("packages/pcb-placement/arrange", "geometry", "model", "pcb-draw"),
-    "autoplace": _mod("packages/pcb-placement/autoplace", "model", "rules", "dfa", "rooms", "connectivity", "pcb-appearance", "pcb-draw", "board-shape"),
+    "arrange": _mod("packages/pcb-placement/arrange", "geometry", "model", "pcb-draw", "board-edit"),
+    "autoplace": _mod("packages/pcb-placement/autoplace", "model", "rules", "dfa", "rooms", "connectivity", "pcb-appearance", "pcb-draw", "board-shape", "board-edit"),
     "route-planner": _mod("packages/pcb-routing/route-planner", "autoplace", "autorouter", "fanout", "router"),
     "plane-planner": _mod("packages/pcb-pours/plane-planner", "autoplace", "stackup", "impedance", "calculators", "polygon-pour", "autorouter"),
     "dynamic-symbol": _mod("packages/schematic-authoring/dynamic-symbol", "model", "library", "footprint-wizard"),
@@ -53,7 +53,7 @@ MODULES.update({
     "connector-gen": _mod("packages/library/connector-gen", "generic-parts"),
     "placeholder-parts": _mod("packages/library/placeholder-parts", "generic-parts", "symbol-wizard"),  # placeholders (library-management §14)
     "hdi": _mod("packages/pcb-stackup/hdi", "stackup", "viastack", "rules"),  # hdi-mcp
-    "support-placement": _mod("packages/pcb-placement/support-placement", "model", "connectivity", "pcb-edit", "pcb-draw"),  # sync-placement
+    "support-placement": _mod("packages/pcb-placement/support-placement", "model", "connectivity", "board-edit", "pcb-draw"),  # sync-placement
     "project-selection": _mod("kernel/model/project-selection", "revision-store", optional=False),
     "revisions": _mod("packages/history-diff-merge/revisions", "project-selection", "variants", optional=False),  # board revisions: loaded with every command (read-only gate)
     "rule-groups": _mod("packages/drc/rule-groups", "model", "rules", "rule-sets"),  # parity-coming-soon: board rule sets
@@ -149,19 +149,19 @@ COMMANDS = {
                              fields={"type": "object", "additionalProperties": False, "properties": {k: BOOL for k in ("designators", "comments", "labels", "parameters", "text")}}),
                         ["query"], group="place and edit items"),
     # arrange
-    "align": cmd("Align objects' bounding boxes left, right, top, bottom or on their centres.", "edit", ("smart-guides",),
+    "align": cmd("Align objects' bounding boxes left, right, top, bottom or on their centres.", "edit", ("smart-guides", "channels"),
                  dict(SEL, mode={"enum": ["left", "right", "top", "bottom", "hcenter", "vcenter"]}, primary=S(description="Align to this object instead of the selection bounds."),
                       include_locked=LOCKED), ["mode", needs(*TARGETS)], group="move and align"),
-    "distribute": cmd("Distribute objects with equal gaps (or a fixed gap) along x or y. Locked objects stay as fixed posts (listed as skipped): between two of them the others are spaced evenly, a gap counts outwards from them.", "edit", ("smart-guides",),
+    "distribute": cmd("Distribute objects with equal gaps (or a fixed gap) along x or y. Locked objects stay as fixed posts (listed as skipped): between two of them the others are spaced evenly, a gap counts outwards from them.", "edit", ("smart-guides", "channels"),
                       dict(SEL, axis={"enum": ["x", "y"]}, gap=MM(-1000), include_locked=LOCKED), ["axis", needs(*TARGETS)], group="move and align"),
-    "align_to_grid": cmd("Move each object's origin onto the grid (default: the document grid).", "edit", ("smart-guides",),
+    "align_to_grid": cmd("Move each object's origin onto the grid (default: the document grid).", "edit", ("smart-guides", "channels"),
                          dict(SEL, grid={"type": "number", "minimum": 0.001, "maximum": 100}, include_locked=LOCKED), [needs(*TARGETS)], group="move and align"),
-    "make_array": cmd("Make Row / Column at Pitch: place objects pitch apart along x or y.", "edit", ("smart-guides",),
+    "make_array": cmd("Make Row / Column at Pitch: place objects pitch apart along x or y.", "edit", ("smart-guides", "channels"),
                       dict(SEL, axis={"enum": ["x", "y"]}, pitch={"type": "number", "minimum": -1000, "maximum": 1000},
                            ref={"enum": ["origin", "center"]}, align=BOOL, include_locked=LOCKED), ["axis", "pitch", needs(*TARGETS)], group="move and align"),
-    "rotate": cmd("Rotate objects (default 90 degrees clockwise; negative is counterclockwise). On a board every object turns, several about their shared centre; on a sheet the selection turns as one about its centre, attached wires follow, and nothing turns if a net would change.", "edit", ("board-edit", "teardrops", "sch-place"),
+    "rotate": cmd("Rotate objects (default 90 degrees clockwise; negative is counterclockwise). On a board every object turns, several about their shared centre; on a sheet the selection turns as one about its centre, attached wires follow, and nothing turns if a net would change.", "edit", ("board-edit", "teardrops", "sch-place", "channels"),
                   dict(SEL, angle={"type": "number", "minimum": -360, "maximum": 360}, include_locked=LOCKED, split_wire=SPLIT_WIRE), [needs(*TARGETS)], group="move and align"),
-    "mirror": cmd("Mirror schematic objects horizontally (x) or vertically (y); wires stay on the moved pins.", "edit", ("sch-place",),
+    "mirror": cmd("Mirror schematic objects horizontally (x) or vertically (y); wires stay on the moved pins.", "edit", ("sch-place", "channels"),
                   dict(SEL, axis={"enum": ["x", "y"]}, pivot={"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, split_wire=SPLIT_WIRE), ["axis", needs(*TARGETS)], group="move and align"),
     "flip_side": cmd("Flip board objects to the other side: components (mirrored footprints), copper, text and graphics. kept lists what stayed and why.", "edit", ("board-edit", "teardrops"), dict(SEL, include_locked=LOCKED), [needs(*TARGETS)], group="move and align"),
     "set_locked": cmd("Lock or unlock objects.", "edit", ("board-edit",), dict(SEL, locked=BOOL), ["locked", needs(*TARGETS)], group="move and align"),
@@ -361,7 +361,7 @@ COMMANDS = {
     "room": cmd("Rooms (Design › Rooms): add a room from points, bound to the given components (ids or designators), a component_class or a channel, "
                 "else to the components whose origin is inside (empty: none); delete rooms; set_points to reshape one (locked rooms are refused); "
                 "or arrange to pack a room's components inside its outline (Arrange within room).",
-                "edit", ("rooms", "pcb-draw", "arrange", "component-classes", "multichannel"),
+                "edit", ("rooms", "pcb-draw", "arrange", "component-classes", "multichannel", "teardrops"),
                 dict(SEL, action={"enum": ["add", "delete", "set_points", "arrange"]}, room_id=S(), room_ids=IDS, name=S(200, minLength=1), gap=MM(0, 100),
                      points={"type": "array", "items": {"type": "array", "items": {"type": "number", "minimum": -100000, "maximum": 100000}, "minItems": 2, "maxItems": 2},
                              "minItems": 3, "maxItems": 4096, "description": "Outline vertices [[x, y], ...] in mm; it must not cross itself."},

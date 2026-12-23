@@ -145,7 +145,7 @@ async function refillOnEngine(page) {
   await page.waitForFunction(() => globalThis.WafflePolygonPour?.live.mode() === "live" && WaffleNavHost.doc()?.kind === "pcb");
   const kinds = () => Promise.all(page.workers().map(w => w.evaluate(() => ({
     kind:globalThis.WaffleDRCWorker ? "design rules" : globalThis.WafflePolygonPour ? "refill" : typeof PourTiles === "function" ? "tiles" : typeof PourCore === "function" ? "solve" : null,
-    engine:!!globalThis.WaffleEngine?.available})).catch(() => ({kind:null}))));
+    engine:!!globalThis.WaffleEngine?.available, atOpen:!!globalThis.atOpen})).catch(() => ({kind:null}))));
   const until = async (test, label) => {
     for (let k = 0; k < 200; k++) { if (test(await kinds())) return; await page.waitForTimeout(100); }
     assert.fail(label + ": " + JSON.stringify(await kinds()));
@@ -153,6 +153,7 @@ async function refillOnEngine(page) {
   await page.waitForFunction(() => WafflePolygonPour.tiles.state && !WafflePolygonPour.live.busy, null, {timeout:20000});
   await until(ws => ["design rules","refill","tiles"].every(kind => ws.some(w => w.kind === kind)), "the check, the refill and the tiles have their workers");
   assert.deepEqual(engineRequests, [], "opening a board with current copper leaves the engine unloaded");
+  await Promise.all(page.workers().map(w => w.evaluate(() => { globalThis.atOpen = true; }).catch(() => {})));
   await page.evaluate(() => WaffleNavHost.edit(() => { WaffleNavHost.doc().items.find(i => i.id === "stitch").y += .5; }));
   await page.waitForFunction(() => WafflePolygonPour.live.last?.ids.length && !WafflePolygonPour.live.busy, null, {timeout:20000});
   const {available, exact, cores} = await page.evaluate(() => {
@@ -166,12 +167,13 @@ async function refillOnEngine(page) {
   });
   assert.equal(available, true, "the live refill loaded the engine");
   assert.equal(exact, true, "its copper is the JS core's");
-  await until(ws => ["design rules","tiles"].every(kind => ws.some(w => w.kind === kind && w.engine)), "the workers that started without the engine are replaced");
+  await until(ws => ws.some(w => w.kind === "tiles" && w.engine), "the tile worker that started without the engine is replaced");
   const workers = await kinds();
   const count = kind => workers.filter(w => w.kind === kind).length;
   assert.equal(count("refill"), 1, "the refill worker runs");
   assert.equal(count("solve"), cores > 4 ? Math.min(6, cores - 3) : 0, "with its solve workers");
-  assert.deepEqual(workers.filter(w => w.kind && !w.engine), [], "every worker that solves copper or checks rules has the engine");
+  assert.deepEqual(workers.filter(w => w.kind && w.kind !== "design rules" && !w.engine), [], "every worker that solves copper has the engine");
+  assert.deepEqual(workers.filter(w => w.kind === "design rules").map(w => w.atOpen), [true], "the design rule worker runs on");
   console.log("PASS live refill after an ordinary open: exact copper on the engine and " + count("solve") + " solve workers");
 }
 

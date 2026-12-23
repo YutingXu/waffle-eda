@@ -495,18 +495,23 @@ void main(){
   // ------------------------------------------------------------------ instance buffers
   // kind: "seg" (8 floats an instance), "blob" (12), "tri" (4 a vertex). own[slot] is the object the slot
   // draws (null: dead), net[slot] its net number, st[2 slot] its state and net colour index.
+  // f holds the slots' values. A layer's buffer (geometry) lets them go once they are uploaded: the GPU's
+  // buffer is then the one copy, staged holds the slots written since (at: slot -> its place in f), and
+  // moved says where each slot stood on the GPU before its layer was put in order (-1: it is staged).
+  // (A lost context has the scene built again.) arcs: the live slots whose segment is an arc.
   // tint: 1 items (tracks and polygons take net colours), 2 connection lines (all take them).
   const STRIDE = {seg: 8, blob: 12, tri: 4};
   const PAGE = 384; // multiple of three: triangle pages never split a primitive
   function buffer(kind, tint = 0) {
     const cap = 64;
-    return {kind, tint, stride: STRIDE[kind], cap, n: 0, dead: 0, f: new Float32Array(cap * STRIDE[kind]), st: new Float32Array(cap * 2),
-      own: new Array(cap).fill(null), net: new Int32Array(cap), lo: Infinity, hi: -1, slo: 0, shi: -1, gl: null, gst: null, vao: null, glCap: 0};
+    return {kind, tint, stride: STRIDE[kind], cap, n: 0, dead: 0, f: new Float32Array(cap * STRIDE[kind]), st: new Int16Array(cap * 2),
+      own: new Array(cap).fill(null), net: new Int32Array(cap), lo: Infinity, hi: -1, slo: 0, shi: -1, staged: null, moved: null, arcs: null, gl: null, gst: null, vao: null, glCap: 0};
   }
   function push(b, vals, owner, net) {
     if (b.n === b.cap) {
-      const cap = b.cap * 2, f = new Float32Array(cap * b.stride), st = new Float32Array(cap * 2), nn = new Int32Array(cap);
-      f.set(b.f); st.set(b.st); nn.set(b.net); b.f = f; b.st = st; b.net = nn; b.own.length = cap; b.cap = cap;
+      const cap = b.cap * 2, st = new Int16Array(cap * 2), nn = new Int32Array(cap);
+      if (b.f) { const f = new Float32Array(cap * b.stride); f.set(b.f); b.f = f; }
+      st.set(b.st); nn.set(b.net); b.st = st; b.net = nn; b.own.length = cap; b.cap = cap;
     }
     return writeSlot(b, b.n++, vals, owner, net);
   }
@@ -517,19 +522,23 @@ void main(){
     b.f = b.f.slice(0, cap * b.stride); b.st = b.st.slice(0, cap * 2); b.net = b.net.slice(0, cap); b.own.length = cap; b.cap = cap;
   }
   function writeSlot(b, s, vals, owner, net) {
-    const at = s * b.stride;
-    if (b.kind === "seg" && (b.arcCount || vals[7] < 0)) {
-      const wasArc = !!b.own[s] && b.f[at + 7] < 0;
-      b.arcCount = (b.arcCount || 0) + Number(vals[7] < 0) - Number(wasArc);
-    }
-    b.f.set(vals, at); b.st[2 * s] = 0; b.st[2 * s + 1] = 0; b.own[s] = owner; b.net[s] = net;
+    if (b.kind === "seg" && vals) { if (vals[7] < 0) (b.arcs ??= new Set()).add(s); else b.arcs?.delete(s); }
+    if (b.f) b.f.set(vals, s * b.stride); else if (vals) stage(b, s, vals);
+    b.st[2 * s] = 0; b.st[2 * s + 1] = 0; b.own[s] = owner; b.net[s] = net;
     if (s < b.lo) b.lo = s; if (s > b.hi) b.hi = s; mark(b, s);
     if (b.pages) b.pages[Math.floor(s / PAGE)] = undefined;
     return s;
   }
+  const noStage = () => ({at: new Map(), f: new Float32Array(0)});
+  function stage(b, s, vals) {
+    const q = b.staged, k = q.at.get(s) ?? q.at.size, end = (k + 1) * b.stride;
+    if (end > q.f.length) { const f = new Float32Array(Math.max(16 * b.stride, 2 * q.f.length)); f.set(q.f); q.f = f; }
+    q.at.set(s, k); q.f.set(vals, k * b.stride);
+  }
+  const stagedAt = (b, q, s) => { const k = q.at.get(s); return k === undefined ? null : q.f.subarray(k * b.stride, (k + 1) * b.stride); };
   // The state slots to upload (a range; the whole buffer is never re-sent for a few changed slots).
   function mark(b, s) { if (b.shi < b.slo) { b.slo = s; b.shi = s; } else { if (s < b.slo) b.slo = s; if (s > b.shi) b.shi = s; } }
-  function clear(b) { if (b.arcCount) b.arcCount = 0; b.n = 0; b.dead = 0; b.lo = Infinity; b.hi = -1; b.slo = 0; b.shi = -1; if (b.pages) b.pages.length = 0; }
+  function clear(b) { b.arcs = null; b.n = 0; b.dead = 0; b.lo = Infinity; b.hi = -1; b.slo = 0; b.shi = -1; if (b.pages) b.pages.length = 0; }
   function pageBounds(b, first, boxes) {
     const box = [Infinity, Infinity, -Infinity, -Infinity], end = Math.min(first + PAGE, b.n);
     for (let s = first; s < end; s++) {
@@ -547,7 +556,7 @@ void main(){
       const attrs = b.kind === "seg" ? 2 : 3;
       gl.bindBuffer(gl.ARRAY_BUFFER, b.gl);
       for (let a = 0; a < attrs; a++) gl.vertexAttribPointer(a, 4, gl.FLOAT, false, b.stride * 4, (first * b.stride + 4 * a) * 4);
-      gl.bindBuffer(gl.ARRAY_BUFFER, b.gst); gl.vertexAttribPointer(attrs, 2, gl.FLOAT, false, 8, first * 8);
+      gl.bindBuffer(gl.ARRAY_BUFFER, b.gst); gl.vertexAttribPointer(attrs, 2, gl.SHORT, false, 4, first * 4);
       b.first = first;
     }
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
@@ -562,11 +571,12 @@ void main(){
       else if (b.kind === "blob") { at(0, 4, 0, 1); at(1, 4, 4, 1); at(2, 4, 8, 1); }
       else at(0, 4, 0, 0);
       const loc = b.kind === "seg" ? 2 : b.kind === "blob" ? 3 : 1;
-      gl.bindBuffer(gl.ARRAY_BUFFER, b.gst); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 8, 0); gl.vertexAttribDivisor(loc, b.kind === "tri" ? 0 : 1);
+      gl.bindBuffer(gl.ARRAY_BUFFER, b.gst); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.SHORT, false, 4, 0); gl.vertexAttribDivisor(loc, b.kind === "tri" ? 0 : 1);
       gl.bindVertexArray(null);
     }
     let bytes = 0;
-    if (b.glCap < b.n) {
+    if (!b.f) bytes += uploadStaged(st, b);
+    else if (b.glCap < b.n) {
       st.checkMemory = true;
       // At open, the CPU's doubling buffer can be almost half empty. Leave a small
       // block for edits on the GPU, then use geometric growth if the mesh expands.
@@ -581,11 +591,55 @@ void main(){
         gl.bufferSubData(gl.ARRAY_BUFFER, b.lo * b.stride * 4, b.f, b.lo * b.stride, (b.hi - b.lo + 1) * b.stride);
         bytes += (b.hi - b.lo + 1) * b.stride * 4;
       }
-      const s1 = Math.min(b.shi, b.n - 1);
-      if (s1 >= b.slo) { gl.bindBuffer(gl.ARRAY_BUFFER, b.gst); gl.bufferSubData(gl.ARRAY_BUFFER, b.slo * 8, b.st, b.slo * 2, (s1 - b.slo + 1) * 2); bytes += (s1 - b.slo + 1) * 8; }
+      bytes += uploadStates(gl, b);
     }
     b.lo = Infinity; b.hi = -1; b.slo = 0; b.shi = -1;
+    if (b.geometry && b.f) { b.f = null; b.staged = noStage(); }
     return bytes;
+  }
+  function uploadStates(gl, b) {
+    const s1 = Math.min(b.shi, b.n - 1), n = s1 - b.slo + 1;
+    if (n <= 0) return 0;
+    gl.bindBuffer(gl.ARRAY_BUFFER, b.gst); gl.bufferSubData(gl.ARRAY_BUFFER, b.slo * 4, b.st, b.slo * 2, n * 2);
+    return n * 4;
+  }
+  // The changes of a buffer whose values are on the GPU alone: the slots kept go to their new places (or
+  // into a larger buffer) by copies there, and only the slots written since are sent.
+  function uploadStaged(st, b) {
+    const gl = st.gl, width = b.stride * 4;
+    let bytes = 0;
+    if (b.moved || b.glCap < b.n) {
+      const kept = gl.createBuffer(), held = b.glCap * width, from = b.moved;
+      gl.bindBuffer(gl.COPY_READ_BUFFER, b.gl); gl.bindBuffer(gl.COPY_WRITE_BUFFER, kept);
+      gl.bufferData(gl.COPY_WRITE_BUFFER, held, gl.STREAM_COPY);
+      gl.copyBufferSubData(gl.COPY_READ_BUFFER, gl.COPY_WRITE_BUFFER, 0, 0, held);
+      if (b.glCap < b.n) {
+        st.checkMemory = true; b.glCap = b.cap;
+        gl.bindBuffer(gl.COPY_WRITE_BUFFER, b.gl); gl.bufferData(gl.COPY_WRITE_BUFFER, b.cap * width, gl.DYNAMIC_DRAW);
+        gl.bindBuffer(gl.ARRAY_BUFFER, b.gst); gl.bufferData(gl.ARRAY_BUFFER, b.st, gl.DYNAMIC_DRAW);
+        bytes += b.st.byteLength;
+      }
+      gl.bindBuffer(gl.COPY_READ_BUFFER, kept); gl.bindBuffer(gl.COPY_WRITE_BUFFER, b.gl);
+      if (!from) gl.copyBufferSubData(gl.COPY_READ_BUFFER, gl.COPY_WRITE_BUFFER, 0, 0, held);
+      else for (let s = 0, e; s < from.length; s = e) {
+        for (e = s + 1; e < from.length && from[s] >= 0 && from[e] === from[s] + e - s;) e++;
+        if (from[s] >= 0) gl.copyBufferSubData(gl.COPY_READ_BUFFER, gl.COPY_WRITE_BUFFER, from[s] * width, s * width, (e - s) * width);
+      }
+      gl.bindBuffer(gl.COPY_READ_BUFFER, null); gl.bindBuffer(gl.COPY_WRITE_BUFFER, null); gl.deleteBuffer(kept);
+      b.moved = null;
+    }
+    if (b.staged.at.size) {
+      const q = b.staged, slots = Int32Array.from(q.at.keys()).sort();
+      gl.bindBuffer(gl.ARRAY_BUFFER, b.gl);
+      for (let k = 0, e; k < slots.length; k = e) {
+        for (e = k + 1; e < slots.length && slots[e] === slots[k] + e - k;) e++;
+        const run = new Float32Array((e - k) * b.stride);
+        for (let j = k; j < e; j++) run.set(stagedAt(b, q, slots[j]), (j - k) * b.stride);
+        gl.bufferSubData(gl.ARRAY_BUFFER, slots[k] * width, run); bytes += run.byteLength;
+      }
+      b.staged = noStage();
+    }
+    return bytes + uploadStates(gl, b);
   }
   function free(gl, b) { if (b.gl) { gl.deleteBuffer(b.gl); gl.deleteBuffer(b.gst); gl.deleteVertexArray(b.vao); b.gl = null; b.glCap = 0; } }
 
@@ -1126,8 +1180,7 @@ void main(){
     if (!r) return;
     for (const [b, s, n] of r) {
       for (let k = s; k < s + n; k++) {
-        if (b.arcCount && b.f[k * b.stride + 7] < 0) b.arcCount--;
-        b.own[k] = null; b.st[2 * k] = -1;
+        b.arcs?.delete(k); b.own[k] = null; b.st[2 * k] = -1;
       }
       b.dead += n; mark(b, s); mark(b, s + n - 1);
     }
@@ -1151,13 +1204,15 @@ void main(){
       const slots = [];
       for (let s = 0; s < b.n; s++) if (b.own[s]) slots.push(s);
       slots.sort((a, z) => order.get(b.own[a]) - order.get(b.own[z]));
-      const owners = b.own, values = b.f, nets = b.net;
-      b.own = new Array(b.cap); b.f = new Float32Array(values.length); b.net = new Int32Array(nets.length);
+      const owners = b.own, values = b.f, nets = b.net, {staged, moved, arcs} = b;
+      b.own = new Array(b.cap); b.net = new Int32Array(nets.length);
       clear(b);
+      if (values) b.f = new Float32Array(values.length); else { b.staged = noStage(); b.moved = new Int32Array(slots.length); }
       let last = null, range;
       for (const src of slots) {
-        const i = owners[src], s = b.n++;
-        writeSlot(b, s, values.subarray(src * b.stride, (src + 1) * b.stride), i, nets[src]);
+        const i = owners[src], s = b.n++, written = values ? values.subarray(src * b.stride, (src + 1) * b.stride) : stagedAt(b, staged, src);
+        writeSlot(b, s, written, i, nets[src]);
+        if (!values) { b.moved[s] = written ? -1 : moved && src < moved.length ? moved[src] : src; if (arcs?.has(src)) (b.arcs ??= new Set()).add(s); }
         if (i === last) range[2]++;
         else {
           const recs = S.recs.get(i.id).filter(r => r[0] !== b);
@@ -1899,7 +1954,7 @@ void main(){
   // The default backing alone takes at least RGBA. Driver copies, multisampling,
   // and stencil backing may take more than this application estimate.
   const backingBytes = st => st.canvas.width * st.canvas.height * 4;
-  const bufferBytes = b => b.glCap * (b.stride + 2) * 4;
+  const bufferBytes = b => b.glCap * (b.stride + 1) * 4;
   function bytesOf(st) {
     let n = st.stats.pourBytes + (st.grid?.bytes || 0) + (st.rects?.bytes || 0) + (st.tint?.bytes || 0) + (st.glyphs?.bytes || 0) +
       (st.union ? st.union.w * st.union.h * 4 : 0) + (st.area ? st.area.w * st.area.h * 4 : 0);
@@ -2291,7 +2346,7 @@ void main(){
       const first = o.first ?? 0, end = o.end ?? b.n;
       if (end <= first) return;
       bytes += upload(st, b);
-      const u = use(b.arcCount ? P.arcSeg ||= program(gl, segmentShader(true)) : P.seg);
+      const u = use(b.arcs?.size ? P.arcSeg ||= program(gl, segmentShader(true)) : P.seg);
       v3(u.u_color, color); gl.uniform1f(u.u_alpha, alpha);
       gl.uniform1f(u.u_onlyLit, o.onlyLit || 0); gl.uniform1f(u.u_minmul, o.minmul || 1); gl.uniform1f(u.u_tintmul, o.tintmul || 1);
       gl.uniform1f(u.u_tintOn, tint.byNet && o.tint ? 1 : 0);
@@ -3474,7 +3529,7 @@ void main(){
       st.stats.acc = {n: 0, update: 0, gl: 0, overlay: 0, board: 0, gesture: 0};
     }
     let instances = 0, dead = 0, bytes = 0, layers = 0;
-    if (st.scene) { layers = st.scene.layers.size; for (const b of bufs(st.scene)) { instances += b.n; dead += b.dead; bytes += b.f.byteLength + b.st.byteLength; } }
+    if (st.scene) { layers = st.scene.layers.size; for (const b of bufs(st.scene)) { instances += b.n; dead += b.dead; bytes += (b.f?.byteLength || 0) + b.st.byteLength; } }
     return {...st.stats, acc: avg, exactAt: st.exact ? [st.exact.cx, st.exact.cy, st.exact.scale] : null, slicing: !!st.settleJob || !!st.widePrep, wideAt: st.wide ? st.wide.scale : null, instances, dead, instanceBytes: bytes, gpuBytes: bytesOf(st), backingBytes: backingBytes(st), layers, mode, parked: st.parked.size, lost: st.lost,
       renderer: (() => { try { const x = st.gl.getExtension("WEBGL_debug_renderer_info"); return x ? st.gl.getParameter(x.UNMASKED_RENDERER_WEBGL) : st.gl.getParameter(st.gl.RENDERER); } catch { return ""; } })()};
   }

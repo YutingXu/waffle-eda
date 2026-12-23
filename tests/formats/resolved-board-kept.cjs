@@ -187,6 +187,30 @@ function run(extra, steps, seed, label) {
     assert.deepEqual([...view.bores()], [...fresh.bores()], "and the bores");
   } finally { globalThis.WaffleNavHost = host; U.reset(); }
 }
+// The kept steps: a change of the whole board (its outline) answers the readers one step behind it, and
+// the next edit lets its rows go. Edits of a few objects each stay, to the step limit.
+{
+  const {project, doc} = board({}), tracks = [];
+  for (let k = 0; k < 5000; k++) { const t = {id: "many" + k, kind: "track", layer: "Top", net: "S1", width: .1, points: [[k * .01, 40], [k * .01, 41]]}; tracks.push(t); doc.items.push(t); }
+  U.reset(); U.touch(project); U.sync(project);
+  const step = items => { if (items) for (const t of items) t.points = t.points.map(q => [q[0], q[1] + .5]); U.touch(project, items ? {doc, items} : undefined); U.sync(project); return G.readEditor(project, doc); };
+  const first = G.readEditor(project, doc).revision;
+  doc.outline = doc.outline.map((q, k) => k === 1 ? [q[0] + 1, q[1]] : q);
+  const whole = step(null), second = whole.revision;
+  assert.equal(whole.changes(first).kind, "incremental", "a change of the whole board names what it changed");
+  assert.ok(whole.changes(first).owners.length > 5000);
+  let view = step([tracks[0]]);
+  assert.equal(view.changes(second).kind, "incremental");
+  assert.equal(view.changes(first).kind, "cold", "its rows are not kept past the next edit");
+  for (let k = 1; k < 20; k++) view = step([tracks[k]]);
+  const items = since => view.changes(since).owners.filter(owner => owner.kind === "item").length;
+  assert.equal(items(second), 20, "small edits are all kept");
+  for (let k = 0; k < 3; k++) view = step(tracks.slice(0, 1500));
+  assert.equal(view.changes(second).kind, "cold", "and go once the steps together hold most of the board");
+  const third = view.revision; view = step([tracks[0]]);
+  assert.equal(items(third), 1);
+  U.reset();
+}
 run(0, quick ? 80 : 300, 3, "small board");
 run(0, quick ? 80 : 300, 8, "small board, two nets");
 run(2500, quick ? 25 : 90, 5, "board of thousands");

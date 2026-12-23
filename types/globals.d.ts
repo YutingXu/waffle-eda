@@ -292,6 +292,7 @@ interface WaffleModelAPI {
   transformItem<T extends object>(item: T, transform: WaffleBoardTransform, boardLayer?: (item: any) => string | null | undefined): T;
   /** A dimension's reference to an object that the transform placed. */
   transformRef<R extends object>(ref: R, transform: WaffleBoardTransform): R;
+  copiedDimension(dimension: any, ids: Map<string, string>): any;
   alongAxis(dimension: any, points: Point[]): boolean;
   pathArc(item: object): CircularArc | null;
   pathLength(item: object): number;

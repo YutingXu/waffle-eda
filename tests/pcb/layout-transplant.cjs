@@ -13,7 +13,7 @@ for (const mod of [
   "land-contours", "rules", "project-rules", "rule-scope-demand", "viastack",
   "dfa", "polygon-pour", "net-ties", "connectivity", "electrical-material",
   "pdn", "ipc2152", "si", "sch-objects", "hierarchy", "stroke-font", "vectorize", "pcb-text-rich", "pcb-text",
-  "designator-place", "mask-openings", "drc", "waivers", "drc-waivers", "blocks", "autoplace", "router", "fanout", "autorouter",
+  "designator-place", "mask-openings", "drc", "waivers", "drc-waivers", "blocks", "autoplace", "router", "teardrops", "fanout", "autorouter",
   "layout-transplant", "ai",
 ]) {
   require(appFile(mod + ".js"));
@@ -269,6 +269,25 @@ assert.throws(
   /Inner 1.*layer_map/,
 );
 
+// What hung off a footprint the transplant binds goes with it: its teardrop is not left behind, and its dimension measures
+// from where it is. A dimension of the block stands on the copies of its objects, also on the board it was taken from.
+{
+  const target = makeTwoLayerTargetBoard(), pcb = target.documents.find(d => d.kind === "pcb"), defs = new Map(target.library.map(d => [d.id, d]));
+  const u4 = pcb.items.find(i => i.ref === "U4"), pad = A.placedFootprint(defs, u4, pcb).pads[0], at = A.world([pad.x, pad.y], u4);
+  const net = u4.pinNets[pad.number], far = [at[0] - 2.5, at[1]], dim = (id, points, refs) => ({...WafflePCBDraw.dimensionItem("aligned", points, {offset: -2, refs}), id});
+  pcb.items.push({id: "stub", kind: "track", points: [at, far], width: .2, layer: "Top", net}, {id: "end", kind: "via", x: far[0], y: far[1], diameter: .6, drill: .3, net, layer: "Multi"});
+  pcb.items.push(...WaffleTeardrops.plan(pcb, defs, {}).add.filter(i => i.teardropAnchor.startsWith(u4.id)), dim("dim", [[u4.x, u4.y], far], [{id: u4.id}, {id: "end"}]));
+  assert.ok(pcb.items.some(i => i.teardrop), "the footprint has a teardrop to leave behind");
+  LT.transplant(target, block, {at: [45, 35], component_map: {U1: "U4", L1: "L2", C1: "C10"}, layer_map: {"Inner 1": "Bottom"}, verify: false});
+  const now = new Map(target.library.map(d => [d.id, d])), d = pcb.items.find(i => i.id === "dim");
+  assert.deepEqual(WaffleRules.staleTeardrops(pcb, now), []); assert.deepEqual(d.points, [[u4.x, u4.y], far]);
+  const again = LT.extract(target, {document_id: pcb.id, components: ["U4"], region: undefined});
+  again.items.push({...A.clone(d), dimension: {...d.dimension, refs: [{id: again.items.find(i => i.kind === "part").id}, null]}});
+  LT.transplant(target, again, {at: [70, 20], bind_existing: false, unmapped_nets: "skip", verify: false});
+  const copy = pcb.items.filter(i => i.dimension).at(-1), on = pcb.items.find(i => i.id === copy.dimension.refs[0].id);
+  assert.ok(copy !== d && on.kind === "part" && on !== u4, "the copied dimension stands on the copied part"); assert.deepEqual(copy.points[0], [on.x, on.y]);
+}
+
 // 3. Transplant Mode A: Bind to existing ECO footprints + 90 deg rotation + 4L->2L layer_map + save_to_project_blocks + verification!
 const targetBind = makeTwoLayerTargetBoard();
 const reportBind = LT.transplant(targetBind, block, {
@@ -457,7 +476,7 @@ for (const id of lockedTrackIds) assert.ok(!unlockedIds.includes(id), "autoroute
 
 const placeRes = WaffleAutoplace.headless(
   {document_id: targetPcb.id, scope: "all", mode: "proposal", seed: 1, constraints: {rip_up: true}},
-  {project: () => targetBind, mutable: () => targetBind, board: () => targetPcb, defsOf: p => new Map(p.library.map(d => [d.id, d])), touched: () => {}, page: items => ({items})},
+  {project: () => targetBind, mutable: () => targetBind, board: () => targetPcb, defsOf: p => new Map(p.library.map(d => [d.id, d])), settled: () => {}, page: items => ({items})},
 );
 assert.ok(placeRes.locked >= 3, "autoplace reports locked block parts");
 assert.deepEqual([u4.x, u4.y, u4.angle], beforeU4, "U4 stayed locked in place during autoplace");

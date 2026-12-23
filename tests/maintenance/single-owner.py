@@ -433,6 +433,12 @@ ADAPTERS["ES04"] = {
     **adapter_sites("WaffleEditSummary", OWN_JOURNAL, "app/kernel/model/signals.js"),
 }
 
+# The tools that move parts of a board go through WaffleBoardEdit.place, so what a part carries and what hangs off it
+# follow as in a drag.
+ADAPTERS["ED08"] = adapter_sites("WaffleBoardEdit.place", r"\b(?:transformPart|moveItem)\b|\bObject\.assign\(\s*(?:i|it|item|part)\s*,|\b(?:i|it|item|part)\.(?:x|y|angle|layer)\s*[-+*/]?=(?!=)",
+    "app/packages/mcad-dxf/mcad.js app/packages/pcb-placement/arrange.js app/packages/pcb-placement/autoplace.js "
+    "app/packages/pcb-placement/support-placement.js app/shell/navigation/sync-status.js")
+
 ROWS.update({row: dict.fromkeys(sites, "") for row, sites in ADAPTERS.items()})
 # Project switches (#378). The editor's announceChange is the one place a "change" leaves: an edit's (applyChange),
 # and one for every project shown (a workspace tab, an open, a window's refresh) or put back as it was. A switch
@@ -1344,6 +1350,8 @@ def controls():
          "cache.netsByOwner.set(owner,names);"),
         ("ES04", "app/kernel/model/signals.js", "S = G.WaffleEditSummary.of(board, prev.cursor, env);",
          "ch = G.WaffleUndoStore.changed(board, prev.seq);"),
+        *(("ED08", "app/packages/pcb-placement/arrange.js", "WaffleBoardEdit.place(doc, o.project, moves, D); if (item.x === x) n++;", raw)
+          for raw in ("item.x = m.to[0];", "item.x += dx;", "Object.assign(item, change);", "A().moveItem(item, dx, dy);")),
     )
     for row, path, delegate, restored in behavior:
         if list(finds(row, path, delegate)) or not list(finds(row, path, delegate + "\n" + restored)):

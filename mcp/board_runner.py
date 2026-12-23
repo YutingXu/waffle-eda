@@ -175,7 +175,7 @@ MODULES = ModuleTable({
     "component-match": _app("packages/library/component-match"),
     "eco": _app("packages/eco-netlist/eco", "model", "hierarchy", "component-match"),
     # Design authoring (place_part, add_wire, ...) and ECO v2 (update_pcb).
-    "board-edit": _app("kernel/model/board-edit", "model", "geometry", "pcb-appearance", "stackup"),
+    "board-edit": _app("kernel/model/board-edit", "model", "geometry", "pcb-appearance", "stackup", "pcb-draw"),
     "pcb-edit": _app("packages/pcb-editing/pcb-edit", "model", "pcb-appearance", "wire-edit", "board-edit", optional=True),
     "wire-edit": _app("packages/schematic-authoring/wire-edit", "model", "sch-objects"),
     "auto-wire": _app("packages/schematic-authoring/auto-wire", "model", "sch-objects", optional=True),
@@ -298,7 +298,7 @@ MODULES = ModuleTable({
     "import-formats": (None, ("sexpr", "import-kicad", "library-import-kicad", "import-eagle", "import-easyeda", "import-link", "board-shape-sources", "stackup", "hierarchy", "altium-io", "format-2-model"), False),
     "netlist": _app("packages/eco-netlist/netlist", "model", "hierarchy", optional=True),
     "dxf": _app("packages/mcad-dxf/dxf", "model", "board-shape", optional=True),
-    "mcad": _app("packages/mcad-dxf/mcad", "model", "board-shape", "pcb-edit", "step-export", "stackup", optional=True),
+    "mcad": _app("packages/mcad-dxf/mcad", "model", "board-shape", "board-edit", "step-export", "stackup", optional=True),
     "mcad-xml": _app("shared/parsers/mcad-xml", optional=True),
     "mcad-idx": _app("packages/mcad-dxf/mcad-idx", "mcad-xml", "mcad", optional=True),
     "mcad-idf": _app("packages/mcad-dxf/mcad-idf", "mcad", "mcad-idx", optional=True),

@@ -6,22 +6,9 @@
 globalThis.WafflePCBDrawUI = (() => {
   const {D2R, EPS, r6, P, dist, mid, mod, unit, newId, isCopper, KEEPOUT, KEEPOUT_ALL, SHAPES, arcPoints: projectedArc, arcFromCenter, arcFromEdge, arcThrough, arcFit, rectPoints,
     padItem, fillItem, regionItem, pourCutoutItem, lineItem, nativeArc, arcItem, keepoutBit, toggleKeepoutBit, keepoutItem, isKeepout, dimensionItem, dimensionOffset, normalOf,
-    linearDir, dimensionGeometry, drawDimension, circleOf, dimensionless, syncDimensions, displayUnits, segPoint, featureGap, padFeatures, itemFeatures, measure, measureSelected,
+    linearDir, dimensionGeometry, drawDimension, circleOf, displayUnits, segPoint, featureGap, padFeatures, itemFeatures, measure, measureSelected,
     layersMeet, cleanPoints, selfIntersects, editable, moveVertex, insertVertex, deleteVertex, moveEdge, arcEdge, affectedPours, outlineProblem, area, modifyOutline} = globalThis.WafflePCBDraw;
   const A = () => globalThis.Waffle;
-  let dimensionsBehind = null;        // the board whose associative dimensions the next frame follows
-  // Whether an edit's declaration (the journal hint, editor.js hintOf) lists the objects it changed and no
-  // dimension among them: such an edit cannot give the board an associative dimension.
-  function namesNoDimension(touched) {
-    if (!touched || typeof touched !== "object") return false;
-    for (const h of Array.isArray(touched) ? touched : [touched]) {
-      if (!h || typeof h !== "object") return false;
-      if (h.kind) { if (h.dimension) return false; continue; }
-      if (h.fields === true && h.doc) return false;
-      if (h.items) for (const i of h.items) if (!i || typeof i !== "object" || i.dimension) return false;
-    }
-    return true;
-  }
   // What an edit that refills pours changes, for the undo journal: the objects it names (objects or
   // ids, in lists) and the board's poured copper with its signature. A repour also drops the tracks
   // an importer derived from a pour, which the pour engine does not name: the journal finds objects
@@ -1596,30 +1583,6 @@ globalThis.WafflePCBDrawUI = (() => {
     installed = true;
     host.addRenderer(render);
     host.addLiveTool?.(live);
-    // The associative dimensions follow their objects in the edit's task (they are part of the document). A
-    // board the tally last found without one keeps none through an edit that declares its objects and names
-    // no dimension among them: the tally then catches up in the frame (dimensionsBehind). An undo or redo
-    // restores a state in which the dimensions stood on their objects already: it is followed in the frame
-    // too. (Its declaration names only what the editor changed after the restore.) A project opened (an open,
-    // an import, a new project) has them followed in its own change, as an edit does. One a workspace tab brings
-    // back ({switched}) is shown as it was left: its change follows nothing, dirties nothing, adds no Undo step.
-    let switched = false;
-    host.on("replace", detail => { switched = !!detail?.switched; });
-    host.on("change", detail => {
-      if (switched) { switched = false; return; }
-      try {
-        const d = H.doc();
-        if (d.kind !== "pcb") return;
-        if (detail?.source === "undo" || dimensionless.get(d) === H.project() && namesNoDimension(detail?.touched)) { dimensionsBehind = d; return; }
-        dimensionsBehind = null;
-        if (syncDimensions(d, {project: H.project()})) H.view()?.invalidate?.(d);
-      } catch {}
-    });
-    host.on("change", () => {
-      const d = dimensionsBehind;
-      dimensionsBehind = null;
-      try { if (d && H.doc() === d && syncDimensions(d, {project: H.project()})) H.view()?.invalidate?.(d); } catch {}
-    }, {frame: true});
     host.on("selection", () => { hover = null; clearHandleCursor(); });
     host.on("layer", () => { prefs.line.layer = null; prefs.copper.layer = null; prefs.cutout.layer = null; });
     const resetDraw = () => { session = null; vdrag = null; result = null; hover = null; clearHandleCursor(); };

@@ -339,11 +339,7 @@ globalThis.WaffleSwap = (() => {
       for(const x of project.documents){const i=x.items.find(i=>i.id===id);if(i)return found(x,i);}return null;};
     const flips=new Map();
     for(const op of plan.ops)if(op.side){if(!flips.has(op.doc))flips.set(op.doc,[]);flips.get(op.doc).push({id:op.id,to:{side:op.side,...op.set}});}
-    for(const [id,moves] of flips){
-      const doc=docs.get(id),defs=new Map(project.library.map(d=>[d.id,d])),side=B().placePlan(doc,defs,moves);
-      for(const item of B().applyTransform(doc,project,side,defs))found(doc,item);
-      touched?.push({library:side.library},...(side.fields.length?[{doc,items:[],fields:side.fields}]:[]));
-    }
+    for(const [id,moves] of flips){const flipped=B().place(docs.get(id),project,moves);touched?.push(flipped);}
     for(const op of plan.ops){
       const item=find(op.doc,op.id);if(!item)continue;
       let set=op.set;
