@@ -475,7 +475,8 @@ globalThis.WaffleDRCPours = (() => {
         const pour = pourOf(r), {rings, grid} = full ? {rings: copper, grid: edgeGrid(copper, gcell)} :
           localGrid(copper, gcell, near.map(({box}) => [box[0] - reach, box[1] - reach, box[2] + reach, box[3] + reach]));
         if (full) { yield {region: r, part: true}; grid.prepare(); yield {region: r, part: true}; }
-        const order = near.map(rec => { const c = cellsOf(rec.box, cell); return {rec, cx: Math.max(c[0], rx0), cy: Math.max(c[1], ry0)}; }).sort(scanOrder);
+        // (pair() measures no copper of the region's own net or of another layer: it is not sorted either)
+        const order = near.filter(rec => rec.net !== r.net && idx >= rec.span[0] && idx <= rec.span[1]).map(rec => { const c = cellsOf(rec.box, cell); return {rec, cx: Math.max(c[0], rx0), cy: Math.max(c[1], ry0)}; }).sort(scanOrder);
         let work = 0;
         for (const e of order) {
           const v = pair(K, C, ties, planeIds, reach, r, idx, pour, rings, grid, e.rec.f, polygons);

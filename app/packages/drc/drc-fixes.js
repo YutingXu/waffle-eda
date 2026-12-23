@@ -294,8 +294,12 @@ globalThis.WaffleDRCFixes = (() => {
         const level = LEVELS.findIndex(s => (Math.floor(box[2] / s) - Math.floor(box[0] / s) + 1) * (Math.floor(box[3] / s) - Math.floor(box[1] / s) + 1) <= 64), s = LEVELS[level];
         found.push({id, level: s ? level : LEVELS.length, x: s ? Math.floor(Math.max(b[0], box[0]) / s) : 0, y: s ? Math.floor(Math.max(b[1], box[1]) / s) : 0, late: st.late.get(id) ?? 0});
       };
-      for (const id of st.loose.keys()) visit(id);
-      for (const id of board.near(b)) if (!st.loose.has(id)) visit(id);
+      // (a wide box, a pour's, holds much of the board and of every other net: the net's own objects are fewer)
+      if (Math.max(b[2] - b[0], b[3] - b[1]) > LEVELS[1]) for (const id of members) visit(id);
+      else {
+        for (const id of st.loose.keys()) visit(id);
+        for (const id of board.near(b)) if (!st.loose.has(id)) visit(id);
+      }
       const rank = board.order.ranks();
       found.sort((p, q) => q.level - p.level || p.x - q.x || p.y - q.y || p.late - q.late || rank.get(p.id) - rank.get(q.id));
       for (const f of found) fn(f.id, board.order.get(f.id));
