@@ -41,7 +41,9 @@ globalThis.WaffleProjectWindowClient = (() => {
     return result;
   }
 
-  const UNAVAILABLE = "The project writer is unavailable.", CHANGED = "The project changed. Review the current tab before editing again.";
+  const UNAVAILABLE = "The project writer is unavailable.";
+  // Refuses an edit, with nothing made, because the design is no longer the one it was made on.
+  const designChanged = () => Object.assign(Error("The project changed. Review the current tab before editing again."), {changed:true});
   // What a detached window may edit: its own document and the project library.
   const NOT_OWN = "A detached tab can only change its own document and project library.";
   const ownChanges = (ops, document) => ops.every(op => op.target === "item" && op.document === document ||
@@ -172,7 +174,7 @@ globalThis.WaffleProjectWindowClient = (() => {
       applying = true;
       try {
         const sameRevision = viewed?.tab === tab && viewed.epoch === packet.epoch && viewed.revision === packet.revision;
-        if (packet.follow) G.WaffleRevisionRecord.follow(packet.project, packet.follow);
+        G.WaffleRevisionRecord.resume(packet.project, packet.draft);
         const accepted = await editor.replaceProject(packet.project, {force:true, dirty:false, workspaceMirror:true, sameRevision, document:tab, current});
         if (accepted === false || !current()) return false;
         viewed = Object.assign(request, {revision:packet.revision, epoch:packet.epoch});
@@ -271,12 +273,13 @@ globalThis.WaffleProjectWindowClient = (() => {
     return ask({operation:"command", value:{kind, data}});
   }
 
-  // The writer's receipt. A rejection the writer did not answer with has {unknown}: the edit may have been made.
+  // The writer's receipt. A rejection has {changed} when the design changed, and {unknown} when it is not the writer's
+  // answer: the edit may have been made.
   async function sendEdit(request) {
     let answer;
     try { answer = await send("edit", request); }
     catch (error) { throw Object.assign(Error(error?.message || String(error)), {unknown:true}); }
-    if (answer?.refused) throw Error(answer.refused);
+    if (answer?.refused) throw Object.assign(Error(answer.refused), {changed:answer.changed});
     return answer;
   }
 
@@ -284,9 +287,26 @@ globalThis.WaffleProjectWindowClient = (() => {
     if (kind === "save" || kind === "undo" || kind === "redo") {
       const request = {...data, document:viewed?.tab};
       const edits = kind === "save" ? [...pendingEdits] : [];
-      return serial(async () => { await Promise.all(edits); return send(kind, request); });
+      return serial(async () => {
+        await Promise.all(edits);
+        const epoch = viewed?.epoch, answer = await send(kind, request);
+        if (kind !== "save") await shows(epoch, answer.revision);
+        return answer;
+      });
     }
     return send(kind, data);
+  }
+
+  // Whether the view holds that revision of the writer's project, once the refresh that should bring it is over.
+  async function shows(epoch, revision) {
+    const holds = () => viewed?.epoch === epoch && viewed.revision >= revision;
+    // The refresh under way may be from before it; the next one is not.
+    if (!holds()) await refreshing;
+    if (!holds()) {
+      if (!refreshing) refreshView();
+      await refreshing;
+    }
+    return holds();
   }
 
   function openAuxiliary({kind, documentId, deckId}) {
@@ -315,9 +335,9 @@ globalThis.WaffleProjectWindowClient = (() => {
     });
   }
 
-  // Edits go to the writer in the order they were made. One made before the last one shows here was made on the design
-  // before it: it waits, and is sent for the design shown then ({waited}). Its operations carry what they replace, so
-  // the writer refuses it when something else changed that.
+  // Edits, Undo and Redo go to the writer in the order they were made. An edit made before the last one shows here was
+  // made on the design before it: it waits, and is sent for the design shown then ({waited}). Its operations carry what
+  // they replace, so the writer refuses it when something else changed that.
   // The writer's receipt, once the view holds the edit ({held}) or the refresh that should bring it is over: {alone} when
   // nothing else changed there since the edit was sent and this window submitted nothing after it. False when there was
   // nothing to send. Throws at once for an edit this window may not make.
@@ -332,19 +352,12 @@ globalThis.WaffleProjectWindowClient = (() => {
     const result = serial(async () => {
       if (!ops.length) return false;
       if (!viewed?.epoch) throw Error(UNAVAILABLE);
-      if (viewed.epoch !== epoch || !sameDraft()) throw Error(CHANGED);
+      if (viewed.epoch !== epoch || !sameDraft()) throw designChanged();
       const {revision} = viewed, waited = revision !== madeOn;
-      if (waited && planned) throw Error(CHANGED);
+      if (waited && planned) throw designChanged();
       sending?.();
       const receipt = await sendEdit({document, revision, epoch, waited, id:G.crypto.randomUUID(), label, ops});
-      const holds = () => viewed?.epoch === epoch && viewed.revision >= receipt.revision;
-      // The refresh under way may be from before the edit; the next one is not.
-      if (!holds()) await refreshing;
-      if (!holds()) {
-        if (!refreshing) refreshView();
-        await refreshing;
-      }
-      const held = holds();
+      const held = await shows(epoch, receipt.revision);
       return {...receipt, held, alone:held && viewed.revision === receipt.revision && turn === submits};
     });
     pendingEdits.add(result);
@@ -389,8 +402,7 @@ globalThis.WaffleProjectWindowClient = (() => {
     await session.requireClosure({purpose:"project"});
     return editor.afterWorkspaceGesture(() => {
       checkWriter(session);
-      if (!replay && editor.authoredRevision() !== data.revision)
-        throw Object.assign(Error("The project changed before the detached edit was applied."), {unchanged:true});
+      if (!replay && editor.authoredRevision() !== data.revision) throw designChanged();
       const project = editor.project();
       if (!Array.isArray(data.ops) || data.ops.length === 0 || !ownChanges(data.ops, data.document)) throw Error(NOT_OWN);
       const proposal = {format:"atrium-ai", version:2, tool:"workspace-edit", project:project.name,
@@ -401,7 +413,7 @@ globalThis.WaffleProjectWindowClient = (() => {
       const replayed = {designators:false}, {waited} = data;
       try { P.inspect(proposal, project, undefined, 0, replayed); }
       catch (error) {
-        if (!replay) throw waited ? Error(CHANGED) : error;
+        if (!replay) throw waited ? designChanged() : error;
         const original = inverse(data.ops);
         if (!recoveredStructure(P,project,data.ops)) throw error;
         if (original.length) P.inspect({...proposal, ops:original}, project, undefined, 0, replayed);
@@ -433,7 +445,7 @@ globalThis.WaffleProjectWindowClient = (() => {
       throw Error("The detached edit has no valid request identity.");
     const editor = host(), local = session.localState;
     if (data.epoch !== writerEpoch || !assigned(from)?.includes(data.document))
-      throw Error(CHANGED);
+      throw designChanged();
     if (local.workspaceEditReceipt?.id === data.id) return local.workspaceEditReceipt;
     if (local.workspacePending) {
       if (local.workspacePending.id === data.id && local.workspacePending.document === data.document)
@@ -441,11 +453,11 @@ globalThis.WaffleProjectWindowClient = (() => {
       throw Error("The project writer needs to finish recovering its previous edit.");
     }
     if (data.revision !== editor.authoredRevision())
-      throw Error(CHANGED);
+      throw designChanged();
     await session.setView({workspacePending:data}, {strict:true});
     try { return await finishEdit(session, data); }
     catch (error) {
-      if (error.unchanged || editor.authoredRevision() === data.revision)
+      if (error.changed || editor.authoredRevision() === data.revision)
         await session.setView({workspacePending:null}, {strict:true});
       else error.unknown = !error.made;
       throw error;
@@ -464,7 +476,7 @@ globalThis.WaffleProjectWindowClient = (() => {
         if (revision !== editor.authoredRevision()) return null;
         if (documents[0]?.id !== id) throw Error("The selected project tab is unavailable.");
         return {document:id, revision, epoch:writerEpoch, project:copy({...editor.project(), documents}),
-          follow:G.WaffleRevisionRecord.draftState(editor.project()).follow,
+          draft:G.WaffleRevisionRecord.lineage(editor.project()),
           auxiliary:auxiliary?.snapshot ?? null};
       });
       if (packet) {
@@ -474,12 +486,13 @@ globalThis.WaffleProjectWindowClient = (() => {
     }
   }
 
-  // An edit is always answered: with its receipt, {error} beside it when it was made but not kept, or why it was {refused}.
+  // An edit is always answered: with its receipt, {error} beside it when it was made but not kept, or why it was {refused},
+  // {changed} beside it when the design changed.
   async function serve(packet) {
     try { return await perform(packet); }
     catch (error) {
       if (packet.value?.kind !== "edit" || error.unknown) throw error;
-      return error.made ? {...error.made, error:error.message} : {refused:error.message};
+      return error.made ? {...error.made, error:error.message} : {refused:error.message, changed:error.changed};
     }
   }
 
@@ -511,14 +524,14 @@ globalThis.WaffleProjectWindowClient = (() => {
       if (kind === "save" && assigned(packet.from)?.includes(data.document))
         return editor.saveProject(data.all === true ? {all:true} : {only:[data.document]});
       if ((kind === "undo" || kind === "redo") && assigned(packet.from)?.includes(data.document)) {
-        const changed = await editor.afterWorkspaceGesture(() => {
+        const [before, revision] = await editor.afterWorkspaceGesture(() => {
           checkWriter(session);
-          const revision = editor.authoredRevision();
+          const before = editor.authoredRevision();
           editor.historyGo(kind === "undo" ? -1 : 1);
-          return revision !== editor.authoredRevision();
+          return [before, editor.authoredRevision()];
         });
-        if (changed) await session.flushDrafts({required:true});
-        return true;
+        if (revision !== before) await session.flushDrafts({required:true});
+        return {revision};
       }
       if (kind === "tool-action") {
         if (!record?.current?.windows.some(row => row.id === packet.from)) {

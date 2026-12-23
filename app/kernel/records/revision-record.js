@@ -16,8 +16,7 @@ globalThis.WaffleRevisionRecord = (() => {
   const workingId = p => p?.revision?.id ?? null;
   // Open projects whose design a folder's design replaced, and which time: without an ID nothing else tells the two.
   const follows = new WeakMap();
-  // times: a workspace window's copy takes the count of the project in the main window (its draftState).
-  const follow = (p, times = (follows.get(p) || 0) + 1) => { follows.set(p, times); };
+  const follow = p => { follows.set(p, (follows.get(p) || 0) + 1); };
   // A project's open draft as an operation, a private draft or a folder keeps it. A draft is its ID, which a rename, a
   // save and a release keep. Waffle 0.8 wrote working records without one: those are told apart by label and status.
   const draftState = p => ({projectId: p?.id, workingId: workingId(p), workingStatus: p?.revision?.status ?? null,
@@ -32,6 +31,13 @@ globalThis.WaffleRevisionRecord = (() => {
     if (was.workingId === null && !sameState(was, draftState({...p, revision: record}))) states.push(was);
     if (states.length) earlier.set(record, states);
     return record;
+  }
+  // What a project's own data does not say of its open draft: a workspace window's copy is given it (resume) as the main
+  // window has it (lineage), so work held there follows the draft as it does in the main window.
+  const lineage = p => ({follow: follows.get(p), earlier: earlier.get(p.revision)});
+  function resume(p, {follow, earlier: states} = {}) {
+    if (follow) follows.set(p, follow);
+    if (states) earlier.set(p.revision, states);
   }
   // Whether the project still has the draft open that held, its draftState from before, names.
   const sameDraft = (held, p) => held.workingId !== null ? held.workingId === workingId(p) :
@@ -187,5 +193,5 @@ globalThis.WaffleRevisionRecord = (() => {
     return image;
   }
 
-  return Object.freeze({LIMIT, STATUS, windowData, snapshotData, history, withoutSnapshotData, working, workingId, draftState, sameState, carryDraft, sameDraft, returnsToDraft, follow, workingCopies, list, find, isDraft, isOpen, locked, releasedIds, newReleases, blocked, allow, commit, refused, message, statusLabel, normalizeLetter, fromLabel, fields, checkDraftId, validate});
+  return Object.freeze({LIMIT, STATUS, windowData, snapshotData, history, withoutSnapshotData, working, workingId, draftState, sameState, carryDraft, sameDraft, returnsToDraft, follow, lineage, resume, workingCopies, list, find, isDraft, isOpen, locked, releasedIds, newReleases, blocked, allow, commit, refused, message, statusLabel, normalizeLetter, fromLabel, fields, checkDraftId, validate});
 })();

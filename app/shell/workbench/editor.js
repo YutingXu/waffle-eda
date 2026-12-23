@@ -1253,12 +1253,13 @@
   // A second window's last edit: what the main window made of it (submitEdit).
   let submitted=null;
   // The receipt of an edit sent to the main window, once it shows here (ProjectWindowClient.submit); false when it was
-  // refused, {unknown} when no answer came. What went wrong is said. Null for an edit this window may not make.
+  // refused, {changed} when it was because the design changed, {unknown} when no answer came. What went wrong is said.
+  // Null for an edit this window may not make.
   function submitEdit(mirror,after,label,scope){
     let sent;
     try{sent=mirror.submit(project,after,label,scope);}catch(error){refuse(info(error.message));return null;}
     return sent.then(made=>{if(made.error)info(made.error);return made;},
-      error=>{info(error.message);return error.unknown?{unknown:true,error:error.message}:false;});
+      error=>{info(error.message);return error.unknown?{unknown:true,error:error.message}:error.changed?{changed:true}:false;});
   }
   function applyEdit(fn,label,touched,amending,scope){
     const mirror=mirrorWorkspace();
