@@ -204,16 +204,16 @@ require("../support/async-suite.cjs")(async () => {
   WafflePower.host({occluded:initialPower.occluded});
   const item=H.doc().items[0];
   H.edit(()=>{item.text="Changed";},"Edit label",[item.id],{documents:[board.id],items:[item.id]});
-  assert.equal(session.modified(board.id),true);
   const docs = H.project().documents, other = docs.findIndex(d => d.id === sheet.id);
   assert.ok(other >= 0);
   const own = Object.getOwnPropertyDescriptor(docs,other);
   let unrelated = 0, readerRefreshes = 0;
   const wasOccluded = WafflePower.state().occluded;
   WafflePower.host({occluded:true});
-  // The edit already queued a Problems status update and the views that follow it in the frame. Let them
-  // finish before watching Save.
+  // The edit left its record, a Problems status update and the views to the frame. Let them finish before
+  // watching Save.
   H.flushChrome(); await Promise.resolve();
+  assert.equal(session.modified(board.id),true);
   Object.defineProperty(docs,other,{configurable:true,get() {
     unrelated++; throw Error("Saving a board visited an unrelated sheet.");
   }});
