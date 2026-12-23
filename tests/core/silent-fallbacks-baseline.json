@@ -363,7 +363,7 @@
   "packages/pcb-editing/layer-sets.js|catch": 2,
   "packages/pcb-editing/layer-sets.js|dependency": 2,
   "packages/pcb-editing/pcb-appearance.js|catch": 6,
-  "packages/pcb-editing/pcb-draw-ui.js|catch": 17,
+  "packages/pcb-editing/pcb-draw-ui.js|catch": 15,
   "packages/pcb-editing/pcb-draw-ui.js|dependency": 14,
   "packages/pcb-editing/pcb-draw.js|catch": 3,
   "packages/pcb-editing/pcb-edit.js|catch": 6,

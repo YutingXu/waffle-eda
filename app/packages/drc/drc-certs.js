@@ -2,22 +2,18 @@
 // Margin certificates for copper-to-copper Clearance (lazy, with
 // drc-view.js). The online DRC keeps one store per open board.
 //
-// A certificate is a proven lower bound L on the distance between two copper features of different
-// nets; with the pair's required gap g its margin is L - g. An edit that moves or grows a feature by
-// at most d (Hausdorff distance between its old and new shape) cannot bring any pair closer than
-// L - d, so only pairs with L - d < g get the exact narrow phase again; every other certificate is
-// advanced by subtracting d and stays a proof.
+// A certificate is a pair of copper features of different nets on a common layer whose boxes are nearer than
+// REACH, the largest gap a Clearance rule has asked for since the store was built: any other pair keeps every
+// rule. It holds the rule and gap the pair must keep, and the pair's distance: measured when the boxes are nearer
+// than that gap, else the gap between the boxes, a lower bound that keeps it.
 //
-// Pairs farther apart than reach + SLACK (reach: the largest gap any Clearance rule asks for when
-// the store is built) are not stored: "no certificate" certifies at least reach + SLACK. Each item
-// carries its drift, the displacement since its last local broad phase; while every drift is at
-// most SLACK/4 an unstored pair is at least reach + SLACK/2 apart, which proves it under any gap up
-// to reach + SLACK/2, so a rule may be tightened by up to SLACK/2 without a new broad phase. An item
-// whose drift would pass SLACK/4, or whose net, layer, kind, size, pin or feature count changed, is
-// re-queried (local broad phase over a grid of feature boxes, exact narrow phase on its neighbours).
+// An edit makes the certificates of the changed items again (local broad phase over a grid of feature boxes, exact
+// narrow phase on the neighbours); every other pair is as it was.
 //
-// A rule edit needs no geometry while the stored distances are exact and the new reach stays in the
-// band: the new verdict is L against the new gap, per stored pair (setRules).
+// A rule edit needs no geometry for the pairs held: the new verdict is the distance against the new gap, and a pair
+// is measured when its bound is below it (setRules). When it asks for a larger gap than REACH the pairs between the
+// two are added, by the build's broad phase. Distances are measured up to the first reach + SLACK, so a rule may be
+// raised by up to SLACK/2 before the store is built again.
 //
 // Results are WaffleRules.drc's Clearance results for copper pairs, one for one: the same rule per
 // pair (clearanceRule), the same gap (clearanceGap), the same distance and location (pieceGap, measured in
@@ -33,31 +29,27 @@ globalThis.WaffleDRCCerts = (() => {
   // Pair flags: exact (its distance stored), dead, and its closest point held (AT), measured with the pair's
   // features the other way round (SWAP), or none found (NO_POINT).
   const EXACT = 1, DEAD = 2, AT = 4, SWAP = 8, NO_POINT = 16;
-  // A column. It doubles while the store is built, then is cut to its rows (fit) and grows by a quarter: a large
-  // board holds a million pairs in each of a dozen.
-  class Grow {
-    constructor(T, n = 1024) {this.T = T; this.a = new T(n); this.n = 0; this.by = 2;}
-    fit() {this.a = this.a.slice(0, this.n + 64); this.by = 1.25;}
-    push(v) {if (this.n === this.a.length) {const b = new this.T(this.a.length * this.by | 0); b.set(this.a); this.a = b;} this.a[this.n++] = v; return this.n - 1;}
-    get bytes() {return this.n * this.a.BYTES_PER_ELEMENT;}
+  // A column in pages of PAGE rows: it grows by a page and never copies its rows (a copied column stays
+  // in memory beside the new one until the next collection).
+  const BITS = 13, PAGE = 1 << BITS, IN = PAGE - 1;
+  class Column {
+    constructor(T) {this.T = T; this.pages = []; this.n = 0;}
+    push(v) {const n = this.n++; if (!(n & IN)) this.pages.push(new this.T(PAGE)); this.pages[n >> BITS][n & IN] = v; return n;}
+    at(n) {return this.pages[n >> BITS][n & IN];}
+    set(n, v) {this.pages[n >> BITS][n & IN] = v;}
+    get bytes() {return this.n * this.T.BYTES_PER_ELEMENT;}
   }
-  // Hausdorff bound between a feature and its edited copy with the same number of core points: the
-  // largest point displacement plus the radius change, including shrinkage.
-  function displacement(a, b) {
-    if (a.pieces || b.pieces) {
-      const pa = a.pieces || [a], pb = b.pieces || [b];
-      if (pa.length !== pb.length) return Infinity;
-      let d = 0; for (let k = 0; k < pa.length; k++) d = Math.max(d, displacement(pa[k], pb[k])); return d;
-    }
-    if (a.core.length !== b.core.length) return Infinity;
-    let d = 0;
-    for (let k = 0; k < a.core.length; k++) d = Math.max(d, Math.hypot(a.core[k][0] - b.core[k][0], a.core[k][1] - b.core[k][1]));
-    return d + Math.abs(b.radius - a.radius);
-  }
-  // A change to this feature identity re-queries its neighbours. Rule scopes can
-  // also read authored fields on the item, even when its feature is unchanged.
+  // What a certificate reads of a feature. Rule scopes can also read authored fields on the item, even when its
+  // feature is unchanged.
   const shape = f => f.net + "|" + f.span[0] + "," + f.span[1] + "|" + f.ck + "|" + f.kind + "|" + (f.component ?? "") + "|" + (f.layer ?? "") + "|" + (f.pin ?? "") +
     "|" + (f.drill ?? "") + "|" + (f.diameter ?? "") + "|" + (f.width ?? "") + "|" + (f.padKind ?? "") + "|" + f.label + "|" + f.id;
+  const points = (a, b) => a.length === b.length && a.every((v, k) => v[0] === b[k][0] && v[1] === b[k][1]);
+  // What pieceGap reads: the core and its radius, and where a pad's drill is (its size is in shape(), and a via's
+  // is at its core).
+  const NONE = [];
+  const sameCopper = (a, b) => a.pieces || b.pieces ? a.pieces?.length === b.pieces?.length && a.pieces.every((q, k) => sameCopper(q, b.pieces[k])) :
+    a.radius === b.radius && points(a.core, b.core) && points(a.boreAxis || NONE, b.boreAxis || NONE);
+  const same = (a, b) => shape(a) === shape(b) && sameCopper(a, b);
   // rules.js sideSpan(): the copper span of a layer name.
   function sideSpan(layer) {
     if (layer == null || layer === "Multi") return [0, 127];
@@ -87,50 +79,73 @@ globalThis.WaffleDRCCerts = (() => {
     const readsSubject = rules => rules.some(r => !X.allScope(r.scope) || !X.allScope(r.scope2));
     let R = compile(rules), set = R.set, CR = R.byType.clearance, scoped = readsSubject(CR);
     const reach = Math.max(0, ...CR.map(X.clearanceMax)), band = reach + slack;
-    let drcReach = Math.max(0, ...CR.map(X.clearanceMax));
+    let drcReach = reach, held = reach;
     // Per feature: its item's row, its place in the item, its object (pad, track: the batch DRC reports one
     // result per object pair), its net, copper span and box, its pairs, and whether it is current.
-    const featRow = [], featOrd = [], featObj = [], featNet = [], alive = [], SPAN0 = new Grow(Int16Array), SPAN1 = new Grow(Int16Array);
-    const BX0 = new Grow(Float64Array), BY0 = new Grow(Float64Array), BX1 = new Grow(Float64Array), BY1 = new Grow(Float64Array);
+    const featRow = [], featOrd = [], featObj = [], featNet = [], alive = [], SPAN0 = new Column(Int16Array), SPAN1 = new Column(Int16Array);
+    const BX0 = new Column(Float64Array), BY0 = new Column(Float64Array), BX1 = new Column(Float64Array), BY1 = new Column(Float64Array);
     let own = [];
-    const size0 = f => Math.max(BX1.a[f] - BX0.a[f], BY1.a[f] - BY0.a[f]);
+    const size0 = f => Math.max(BX1.at(f) - BX0.at(f), BY1.at(f) - BY0.at(f));
     // Feature f, as it was when the store last read its item.
     const feat = f => own ? own[f] : features.of(doc, defs, featRow[f], project).copper[featOrd[f]];
-    const setBox = (f, b) => {BX0.a[f] = b[0]; BY0.a[f] = b[1]; BX1.a[f] = b[2]; BY1.a[f] = b[3];};
-    const gapOf = (i, j) => Math.max(BX0.a[i] - BX1.a[j], BX0.a[j] - BX1.a[i], BY0.a[i] - BY1.a[j], BY0.a[j] - BY1.a[i]);
+    const gapOf = (i, j) => Math.max(BX0.at(i) - BX1.at(j), BX0.at(j) - BX1.at(i), BY0.at(i) - BY1.at(j), BY0.at(j) - BY1.at(i));
     let objects = 0;
-    const byItem = new Map(), drift = new Map(), seq = new Map();
-    let nextSeq = 0;
+    const byItem = new Map(), seq = new Map(), spare = [];
+    let nextSeq = 0, free = -1;
     // Pairs (structure of arrays): feature indices (lower board order first when certified), distance
-    // lower bound, required gap, rule index, flags; for a pair measured exactly, the place (PQ) of its
-    // closest point and distance in QX, QY, QD (taken when it is first measured, kept with the pair).
-    const PA = new Grow(Int32Array), PB = new Grow(Int32Array), PL = new Grow(Float64Array), PG = new Grow(Float64Array), PR = new Grow(Uint16Array), PF = new Grow(Uint8Array);
-    const PQ = new Grow(Int32Array), QX = new Grow(Float64Array), QY = new Grow(Float64Array), QD = new Grow(Float64Array);
-    // Each feature's pairs, a list threaded through the pairs: its first pair (HEAD), and each pair's next
-    // pair of its first feature (NA) and of its second (NB). A dead pair is taken out of a list when the
-    // list is next walked.
-    const HEAD = new Grow(Int32Array), NA = new Grow(Int32Array), NB = new Grow(Int32Array);
-    const nextOf = (p, f) => PA.a[p] === f ? NA.a[p] : NB.a[p];
-    const setNext = (p, f, n) => {if (PA.a[p] === f) NA.a[p] = n; else NB.a[p] = n;};
-    // fn(p) for each live pair of feature f, in the list's order; true from fn stops.
+    // lower bound, what is required of it (PV: a place in GAP and RULE), flags; for a pair measured exactly, the
+    // place (PQ) of its closest point and distance in QX, QY, QD (taken when it is first measured, kept with the pair).
+    const PA = new Column(Int32Array), PB = new Column(Int32Array), PL = new Column(Float64Array), PV = new Column(Int32Array), PF = new Column(Uint8Array);
+    const PQ = new Column(Int32Array), QX = new Column(Float64Array), QY = new Column(Float64Array), QD = new Column(Float64Array);
+    // Each feature's pairs, a list threaded through the pairs both ways: its first pair (HEAD), and each pair's
+    // next and previous pair of its first feature (NA, LA) and of its second (NB, LB). A pair let go is taken out of
+    // both without a walk (a plane has a pair for every via through it) and its row is used again (free: the first
+    // such row, threaded through NA), as a feature's place is (spare).
+    const HEAD = new Column(Int32Array), NA = new Column(Int32Array), NB = new Column(Int32Array), LA = new Column(Int32Array), LB = new Column(Int32Array);
+    // The required gap and the rule's place in CR, one entry for each pair of them the board has: a rule set asks for
+    // few gaps. The first is of a pair no rule matches.
+    let GAP = [-Infinity], RULE = [-1], places = new Map();
+    function required(rule, gap) {
+      let of = places.get(rule);
+      if (!of) places.set(rule, of = new Map());
+      let v = of.get(gap);
+      if (v === undefined) {of.set(gap, v = GAP.length); GAP.push(gap); RULE.push(rule);}
+      return v;
+    }
+    const nextOf = (p, f) => PA.at(p) === f ? NA.at(p) : NB.at(p);
+    const setNext = (p, f, n) => {if (PA.at(p) === f) NA.set(p, n); else NB.set(p, n);};
+    const setPrev = (p, f, n) => {if (PA.at(p) === f) LA.set(p, n); else LB.set(p, n);};
+    // fn(p) for each pair of feature f, in the list's order; true from fn stops.
     function pairsOf(f, fn) {
-      for (let prev = -1, p = HEAD.a[f]; p >= 0;) {
-        const next = nextOf(p, f);
-        if (PF.a[p] & DEAD) {if (prev < 0) HEAD.a[f] = next; else setNext(prev, f, next);}
-        else {if (fn(p)) return true; prev = p;}
-        p = next;
-      }
+      for (let p = HEAD.at(f); p >= 0; p = nextOf(p, f)) if (fn(p)) return true;
       return false;
     }
+    function unlink(p, f) {
+      const next = nextOf(p, f), prev = PA.at(p) === f ? LA.at(p) : LB.at(p);
+      if (prev < 0) HEAD.set(f, next); else setNext(prev, f, next);
+      if (next >= 0) setPrev(next, f, prev);
+    }
+    function link(p, f) {
+      const next = HEAD.at(f);
+      setNext(p, f, next); setPrev(p, f, -1); HEAD.set(f, p);
+      if (next >= 0) setPrev(next, f, p);
+    }
+    function newPair(i, j) {
+      let p = free;
+      if (p < 0) {p = PA.push(i); PB.push(j); PL.push(0); PV.push(0); PF.push(0); PQ.push(-1); NA.push(-1); NB.push(-1); LA.push(-1); LB.push(-1);}
+      else {free = NA.at(p); PA.set(p, i); PB.set(p, j); PF.set(p, 0);}
+      link(p, i); link(p, j);
+      return p;
+    }
     function holdAt(p, m, swapped) {
-      let q = PQ.a[p];
-      if (q < 0) {q = PQ.a[p] = QX.push(0); QY.push(0); QD.push(0);}
-      if (m.at) {QX.a[q] = m.at[0]; QY.a[q] = m.at[1];}
-      QD.a[q] = m.d;
-      PF.a[p] = PF.a[p] & ~(SWAP | NO_POINT) | AT | (swapped ? SWAP : 0) | (m.at ? 0 : NO_POINT);
+      let q = PQ.at(p);
+      if (q < 0) {PQ.set(p, q = QX.push(0)); QY.push(0); QD.push(0);}
+      if (m.at) {QX.set(q, m.at[0]); QY.set(q, m.at[1]);}
+      QD.set(q, m.d);
+      PF.set(p, PF.at(p) & ~(SWAP | NO_POINT) | AT | (swapped ? SWAP : 0) | (m.at ? 0 : NO_POINT));
     }
     let ruleIndex = new Map(CR.map((r, k) => [r, k]));
-    const stats = {narrow: 0, boxOnly: 0, requeries: 0, advanced: 0, rechecked: 0, arithmetic: 0, resolved: 0};
+    const stats = {narrow: 0, boxOnly: 0, requeries: 0, arithmetic: 0, resolved: 0, candidates: 0};
     let out = null; // cached violations()
     // Net ties (net-ties.js): copper a tie joins is not checked; re-read when a tie part changes.
     const NT = () => globalThis.WaffleNetTies;
@@ -150,7 +165,7 @@ globalThis.WaffleDRCCerts = (() => {
       return -1;
     }
     function cellsOf(f, grow, fn) {
-      const x0 = cell(BX0.a[f] - grow), y0 = cell(BY0.a[f] - grow), x1 = cell(BX1.a[f] + grow), y1 = cell(BY1.a[f] + grow);
+      const x0 = cell(BX0.at(f) - grow), y0 = cell(BY0.at(f) - grow), x1 = cell(BX1.at(f) + grow), y1 = cell(BY1.at(f) + grow);
       if ((x1 - x0 + 1) * (y1 - y0 + 1) > 65536) {
         for (let c = 0; c < KEYS.length; c++) fn(IDS, START[c], START[c + 1]);
         for (const m of MORE.values()) fn(m, 0, m.length);
@@ -164,7 +179,7 @@ globalThis.WaffleDRCCerts = (() => {
       }
     }
     function gridEach(f, fn) {
-      const x0 = cell(BX0.a[f]), y0 = cell(BY0.a[f]), x1 = cell(BX1.a[f]), y1 = cell(BY1.a[f]);
+      const x0 = cell(BX0.at(f)), y0 = cell(BY0.at(f)), x1 = cell(BX1.at(f)), y1 = cell(BY1.at(f));
       if ((x1 - x0 + 1) * (y1 - y0 + 1) > 65536) {fn(-1); return;} // huge: kept in the "everywhere" list
       for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) fn(key(x, y));
     }
@@ -197,68 +212,88 @@ globalThis.WaffleDRCCerts = (() => {
     }
     const gridStale = () => MORE.size + moved > Math.max(4096, KEYS.length >> 2);
     // ---- certificates
-    function need(a, b) {
-      const r = R.clearanceRule(a, b); if (!r) return null;
-      return {r, g: X.clearanceGap(r, a.ck, b.ck)};
-    }
-    const relevant = (i, j) => featNet[i] !== featNet[j] && !(SPAN1.a[i] < SPAN0.a[j] || SPAN1.a[j] < SPAN0.a[i]);
+    const relevant = (i, j) => featNet[i] !== featNet[j] && !(SPAN1.at(i) < SPAN0.at(j) || SPAN1.at(j) < SPAN0.at(i));
     // Board order as far as the store knows it (seq of the item, then the feature's place in it);
     // violations() checks the real order and re-measures a pair whose order changed.
     const before = (i, j) => {const si = seq.get(featRow[i].id), sj = seq.get(featRow[j].id); return si < sj || si === sj && featOrd[i] < featOrd[j];};
-    const NONE = 0xffff, bad = p => !(PF.a[p] & DEAD) && PL.a[p] + X.EPS < PG.a[p];
+    const bad = p => !(PF.at(p) & DEAD) && PL.at(p) + X.EPS < GAP[PV.at(p)];
     // The exact distance (and closest point, in the stored orientation) of pair p.
     function exact(p, a, b) {
       const m = X.pieceGap(a, b, band);
-      PL.a[p] = Math.min(m.d, band); PF.a[p] = m.d < band ? EXACT : 0;
+      PL.set(p, Math.min(m.d, band)); PF.set(p, m.d < band ? EXACT : 0);
       if (m.d < band) holdAt(p, m, false);
     }
-    // Certify one candidate pair: store it unless its boxes alone prove a margin of SLACK. A pair no rule
-    // matches is kept too (gap -Infinity, never a violation), so a rule edit that matches it later is
-    // answered from the store.
+    // The rule and gap of pair p under rules c again (index: each Clearance rule's place in them). It is measured, and
+    // true returned, when its bound does not keep the gap.
+    function resolve(p, c, index) {
+      const a = feat(PA.at(p)), b = feat(PB.at(p)), r = c.clearanceRule(a, b), g = r ? X.clearanceGap(r, a.ck, b.ck) : -Infinity;
+      PV.set(p, r ? required(index.get(r), g) : 0);
+      if (PF.at(p) & EXACT || PL.at(p) >= g) return false;
+      exact(p, a, b); stats.narrow++;
+      return true;
+    }
+    // Certify one candidate pair (its boxes nearer than held). A pair no rule matches is kept too (gap -Infinity,
+    // never a violation), so a rule edit that matches it later is answered from the store.
     function certify(i, j) {
       if (!before(i, j)) [i, j] = [j, i];
       if (!relevant(i, j)) return;
-      const bg = gapOf(i, j);
-      if (bg >= band) return; // no certificate: distance >= reach + SLACK
-      const a = feat(i), b = feat(j), n = need(a, b);
-      const p = PA.push(i); PB.push(j); PL.push(0); PG.push(n ? n.g : -Infinity); PR.push(n ? ruleIndex.get(n.r) : NONE); PF.push(0); PQ.push(-1); NA.push(HEAD.a[i]); NB.push(HEAD.a[j]); HEAD.a[i] = HEAD.a[j] = p;
-      if (!n || bg >= n.g) {PL.a[p] = Math.max(0, bg); stats.boxOnly++;} // the box gap is a proof, not exact
-      else {exact(p, a, b); stats.narrow++; if (bad(p)) out = null;}
+      const p = newPair(i, j);
+      PL.set(p, gapOf(i, j)); // a proof, not exact
+      if (!resolve(p, R, ruleIndex)) stats.boxOnly++; else if (bad(p)) out = null;
     }
-    function recheck(p) {exact(p, feat(PA.a[p]), feat(PB.a[p])); stats.narrow++; stats.rechecked++;}
-    function kill(p) {if (bad(p)) out = null; PF.a[p] |= DEAD;}
     function killPairs(f) {
-      pairsOf(f, kill);
-      HEAD.a[f] = -1;
+      for (let p = HEAD.at(f), next; p >= 0; p = next) {
+        next = nextOf(p, f);
+        unlink(p, PA.at(p) === f ? PB.at(p) : PA.at(p));
+        if (bad(p)) out = null;
+        PF.set(p, DEAD); NA.set(p, free); free = p;
+      }
+      HEAD.set(f, -1);
     }
     // Local broad phase for an item's features against the grid.
     function query(fs) {
       stats.requeries++;
       for (const i of fs) {
         const seen = new Set();
-        const visit = (c, from, to) => {for (let n = from; n < to; n++) {const j = c[n]; if (j !== i && !seen.has(j) && alive[j]) {seen.add(j); if (featRow[j].id === featRow[i].id && featOrd[j] < featOrd[i]) continue; if (gapOf(i, j) < band) certify(i, j);}}};
-        cellsOf(i, band, visit);
+        const visit = (c, from, to) => {for (let n = from; n < to; n++) {const j = c[n]; if (j !== i && !seen.has(j) && alive[j]) {seen.add(j); if (featRow[j].id === featRow[i].id && featOrd[j] < featOrd[i]) continue; if (gapOf(i, j) < held) certify(i, j);}}};
+        cellsOf(i, held, visit);
         visit(EVERY, 0, EVERY.length);
       }
     }
+    // The broad phase of the whole board at held, CHUNK features at a time: every pair the store does not have yet.
+    function* pairPass() {
+      const count = alive.length, stamp = new Int32Array(count).fill(-1);
+      for (let k = 0; k < count; k += CHUNK) {
+        for (let i = k; i < Math.min(count, k + CHUNK); i++) {
+          if (!alive[i]) continue;
+          pairsOf(i, p => {stamp[PA.at(p) === i ? PB.at(p) : PA.at(p)] = i;});
+          const visit = (c, from, to) => {for (let n = from; n < to; n++) {const j = c[n]; if (j > i && stamp[j] !== i && alive[j]) {stamp[j] = i; if (gapOf(i, j) < held) {stats.candidates++; certify(i, j);}}}};
+          cellsOf(i, held, visit); visit(EVERY, 0, EVERY.length);
+        }
+        yield;
+      }
+    }
     function featuresOf(item) {return features ? features.of(doc, defs, item, project).copper : X.extract(doc, defs, {items: [item], project, stackKeys}).copper;}
+    const place = () => {SPAN0.push(0); SPAN1.push(0); BX0.push(0); BY0.push(0); BX1.push(0); BY1.push(0); return HEAD.push(-1);};
     function addFeatures(item, list) {
       const obj = new Map(), id = item.id;
       const fs = list.map((f, k) => {
-        const n = alive.length; let o = obj.get(f.obj); if (o === undefined) obj.set(f.obj, o = objects++);
-        own?.push(f); featRow.push(item); featOrd.push(k); featObj.push(o); featNet.push(f.net); SPAN0.push(f.span[0]); SPAN1.push(f.span[1]);
-        BX0.push(f.box[0]); BY0.push(f.box[1]); BX1.push(f.box[2]); BY1.push(f.box[3]); HEAD.push(-1); alive.push(true); return n;
+        let o = obj.get(f.obj); if (o === undefined) obj.set(f.obj, o = objects++);
+        const n = spare.pop() ?? place();
+        if (own) own[n] = f;
+        featRow[n] = item; featOrd[n] = k; featObj[n] = o; featNet[n] = f.net; SPAN0.set(n, f.span[0]); SPAN1.set(n, f.span[1]);
+        BX0.set(n, f.box[0]); BY0.set(n, f.box[1]); BX1.set(n, f.box[2]); BY1.set(n, f.box[3]); alive[n] = true; return n;
       });
-      byItem.set(id, fs); drift.set(id, 0);
+      byItem.set(id, fs);
       if (indexed) for (const f of fs) gridAdd(f);
       return fs;
     }
     function removeItem(id) {
-      for (const f of byItem.get(id) || []) {killPairs(f); gridRemove(f); alive[f] = false;}
-      byItem.delete(id); drift.delete(id);
+      for (const f of byItem.get(id) || []) {killPairs(f); gridRemove(f); alive[f] = false; spare.push(f);}
+      byItem.delete(id);
     }
     // ---- build: the board's copper features (extracted CHUNK items at a time), then the batch DRC's
-    // broad phase at reach + SLACK over the grid, CHUNK features at a time.
+    // broad phase over the grid.
     const list = doc.items.slice();
     for (let k = 0; k < list.length; k += CHUNK) {
       const part = list.slice(k, k + CHUNK), groups = features ? null : new Map();
@@ -274,18 +309,7 @@ globalThis.WaffleDRCCerts = (() => {
     }
     buildGrid();
     indexed = true;
-    stats.candidates = 0;
-    if (CR.length) {
-      const n = alive.length, stamp = new Int32Array(n).fill(-1);
-      for (let k = 0; k < n; k += CHUNK) {
-        for (let i = k; i < Math.min(n, k + CHUNK); i++) {
-          const visit = (c, from, to) => {for (let n = from; n < to; n++) {const j = c[n]; if (j > i && stamp[j] !== i) {stamp[j] = i; if (gapOf(i, j) < band) {stats.candidates++; certify(i, j);}}}};
-          cellsOf(i, band, visit); visit(EVERY, 0, EVERY.length);
-        }
-        pause(); yield; resume();
-      }
-    }
-    for (const column of [PA, PB, PL, PG, PR, PF, PQ, QX, QY, QD, HEAD, NA, NB, SPAN0, SPAN1, BX0, BY0, BX1, BY1]) column.fit();
+    if (CR.length) for (const _ of pairPass()) {pause(); yield; resume();}
     if (features) {violations(); own = null;} // (the results of the whole board read a feature for each)
     pause();
     const build = {ms: work, featuresMs, pairsMs: work - featuresMs};
@@ -304,41 +328,21 @@ globalThis.WaffleDRCCerts = (() => {
         if (!item) {if (old) removeItem(id); seq.delete(id); continue;}
         if (!old) {const list = featuresOf(item); if (list.length) query(addFeatures(item, list)); continue;}
         const next = featuresOf(item);
-        let d = next.length === old.length ? 0 : Infinity;
-        for (let k = 0; k < next.length && d < Infinity; k++) {const a = feat(old[k]); if (shape(a) !== shape(next[k])) d = Infinity; else d = Math.max(d, displacement(a, next[k]));}
-        const total = (drift.get(id) || 0) + d;
-        if (d === Infinity || total > slack / 4) {removeItem(id); if (next.length) query(addFeatures(item, next)); continue;}
-        drift.set(id, total);
-        const unchanged = d === 0 && next.every(({box}, k) => box[0] === BX0.a[old[k]] && box[1] === BY0.a[old[k]] && box[2] === BX1.a[old[k]] && box[3] === BY1.a[old[k]]);
-        for (let k = 0; k < old.length; k++) {
-          if (!unchanged) gridRemove(old[k]);
-          featRow[old[k]] = item; setBox(old[k], next[k].box); if (own) own[old[k]] = next[k];
-          if (!unchanged) gridAdd(old[k]);
+        if (next.length !== old.length || next.some((f, k) => !same(feat(old[k]), f))) {removeItem(id); if (next.length) query(addFeatures(item, next)); continue;}
+        // The copper is the same, and so are its pairs. Results are reported in board order, which can change, and an
+        // authored field can change the rule a pair is under.
+        for (let k = 0; k < old.length; k++) {featRow[old[k]] = item; if (own) own[old[k]] = next[k];}
+        const pairs = new Set();
+        for (const f of old) pairsOf(f, p => {if (scoped || bad(p)) pairs.add(p);});
+        for (const p of pairs) {
+          if (bad(p)) out = null;
+          if (scoped) resolve(p, R, ruleIndex);
+          if (bad(p)) out = null;
         }
-        if (unchanged && !scoped) {
-          // Results are reported in board order, which can change even when copper does not.
-          if (out && old.some(f => pairsOf(f, bad))) out = null;
-          continue;
-        }
-        // An authored field can change the winning rule without moving copper.
-        // A moved feature also updates the distance bound. Keep exact distances for unchanged pairs.
-        const touched = new Set();
-        for (const f of old) pairsOf(f, p => {touched.add(p);});
-        for (const p of touched) {
-          const n = need(feat(PA.a[p]), feat(PB.a[p])), was = bad(p);
-          stats.resolved++;
-          PG.a[p] = n ? n.g : -Infinity; PR.a[p] = n ? ruleIndex.get(n.r) : NONE;
-          if (!unchanged) {
-            // Both ends on this item (pads of one part on different nets): the gap can close by 2d.
-            PL.a[p] = Math.max(0, PL.a[p] - d * ((featRow[PA.a[p]].id === id) + (featRow[PB.a[p]].id === id))); PF.a[p] &= ~EXACT;
-          }
-          if (!(PF.a[p] & EXACT) && PL.a[p] < PG.a[p] + 1e-9) recheck(p);
-          else if (!unchanged) stats.advanced++;
-          if (was || bad(p)) out = null;
-        }
+        if (scoped) stats.resolved += pairs.size;
       }
       if (gridStale()) buildGrid();
-      return {ms: performance.now() - t, narrow: stats.narrow - was.narrow, rechecked: stats.rechecked - was.rechecked, advanced: stats.advanced - was.advanced, requeries: stats.requeries - was.requeries, resolved: stats.resolved - was.resolved};
+      return {ms: performance.now() - t, narrow: stats.narrow - was.narrow, requeries: stats.requeries - was.requeries};
     }
     // A rule edit: resolve each stored pair's rule and gap again. Exact distances give the verdict by
     // arithmetic; inexact (box or clipped) bounds below the new gap get the narrow phase. A new reach
@@ -352,15 +356,13 @@ globalThis.WaffleDRCCerts = (() => {
       if (!CR.length && CR2.length) return {rebuild: true, ms: performance.now() - t, reason: "Clearance was off when the store was built"};
       const idx2 = new Map(CR2.map((r, k) => [r, k]));
       let arithmetic = 0, narrow = 0;
+      GAP = [-Infinity]; RULE = [-1]; places = new Map();
       for (let p = 0; p < PA.n; p++) {
-        if (PF.a[p] & DEAD) continue;
-        const a = feat(PA.a[p]), b = feat(PB.a[p]), r = c.clearanceRule(a, b);
-        if (!r) {PG.a[p] = -Infinity; PR.a[p] = NONE; arithmetic++; continue;}
-        const g = X.clearanceGap(r, a.ck, b.ck);
-        PG.a[p] = g; PR.a[p] = idx2.get(r);
-        if (PF.a[p] & EXACT || PL.a[p] >= g) arithmetic++; else {exact(p, a, b); narrow++; stats.narrow++;}
+        if (PF.at(p) & DEAD) continue;
+        if (resolve(p, c, idx2)) narrow++; else arithmetic++;
       }
       R = c; CR = CR2; set = c.set; scoped = readsSubject(CR); ruleIndex = idx2; rules = next; drcReach = reach2; out = null;
+      if (reach2 > held) {held = reach2; for (const _ of pairPass());}
       stats.arithmetic += arithmetic;
       return {ms: performance.now() - t, arithmetic, narrow};
     }
@@ -396,8 +398,8 @@ globalThis.WaffleDRCCerts = (() => {
     // The batch DRC's broad phase visits "big" features (boxes over 4096 grid cells) first in their pairs;
     // its grid size follows the board's feature sizes, so it is worked out only when a violation could hold one.
     function bigTest(list) {
-      const s0 = Math.max(drcReach, .05), cells = (f, s) => (Math.floor(BX1.a[f] / s) - Math.floor(BX0.a[f] / s) + 1) * (Math.floor(BY1.a[f] / s) - Math.floor(BY0.a[f] / s) + 1);
-      if (!list.some(p => cells(PA.a[p], s0) > 4096 || cells(PB.a[p], s0) > 4096)) return () => false;
+      const s0 = Math.max(drcReach, .05), cells = (f, s) => (Math.floor(BX1.at(f) / s) - Math.floor(BX0.at(f) / s) + 1) * (Math.floor(BY1.at(f) / s) - Math.floor(BY0.at(f) / s) + 1);
+      if (!list.some(p => cells(PA.at(p), s0) > 4096 || cells(PB.at(p), s0) > 4096)) return () => false;
       const order = [], pos = positions(new Set(byItem.keys()));
       for (const [id, fs] of byItem) order.push([pos.get(id) ?? Infinity, fs]);
       order.sort((a, b) => a[0] - b[0]);
@@ -412,7 +414,7 @@ globalThis.WaffleDRCCerts = (() => {
     function violations() {
       if (out) return out;
       const hits = [];
-      for (let p = 0; p < PA.n; p++) if (bad(p) && !(ties && ties.skip(feat(PA.a[p]), feat(PB.a[p])))) hits.push(p);
+      for (let p = 0; p < PA.n; p++) if (bad(p) && !(ties && ties.skip(feat(PA.at(p)), feat(PB.at(p))))) hits.push(p);
       return out = format(hits);
     }
     // The results that involve these items (every pair of their objects): what an edit of them changed,
@@ -422,29 +424,29 @@ globalThis.WaffleDRCCerts = (() => {
       const hits = [], seen = new Set();
       for (const id of ids) for (const f of byItem.get(id) || []) pairsOf(f, p => {
         if (seen.has(p)) return; seen.add(p);
-        if (bad(p) && !(ties && ties.skip(feat(PA.a[p]), feat(PB.a[p])))) hits.push(p);
+        if (bad(p) && !(ties && ties.skip(feat(PA.at(p)), feat(PB.at(p))))) hits.push(p);
       });
       return format(hits);
     }
     function format(hits) {
       const ids = new Set();
-      for (const p of hits) {ids.add(featRow[PA.a[p]].id); ids.add(featRow[PB.a[p]].id);}
+      for (const p of hits) {ids.add(featRow[PA.at(p)].id); ids.add(featRow[PB.at(p)].id);}
       const pos = positions(ids), big = hits.length ? bigTest(hits) : null;
       // Board order of a feature as one number (item position, then its place in the item).
       const order = f => pos.get(featRow[f].id) * 65536 + featOrd[f];
       const best = new Map();
       for (const p of hits) {
-        let i = PA.a[p], j = PB.a[p];
+        let i = PA.at(p), j = PB.at(p);
         const bi = big(i), bj = big(j);
         // The batch DRC's visit: a big feature first when only one is big, else board order.
         const swap = bi !== bj ? bj : order(j) < order(i);
         if (swap) [i, j] = [j, i];
-        if (!(PF.a[p] & AT) || !(PF.a[p] & SWAP) !== !swap) {
+        if (!(PF.at(p) & AT) || !(PF.at(p) & SWAP) !== !swap) {
           // Measured in the other orientation: measure again as the batch DRC does (location, last bits).
-          holdAt(p, X.pieceGap(feat(i), feat(j), PG.a[p]), swap);
+          holdAt(p, X.pieceGap(feat(i), feat(j), GAP[PV.at(p)]), swap);
         }
-        const q = PQ.a[p], d = QD.a[q];
-        if (!(d + X.EPS < PG.a[p])) continue;
+        const q = PQ.at(p), d = QD.at(q);
+        if (!(d + X.EPS < GAP[PV.at(p)])) continue;
         // One result per object pair (a pad, a whole track): the closest, the first visited on a tie.
         const oa = featObj[i], ob = featObj[j], k = Math.min(oa, ob) * 67108864 + Math.max(oa, ob);
         const v1 = (bi || bj ? 1 : 0), v2 = order(i), v3 = order(j), v = best.get(k);
@@ -454,11 +456,11 @@ globalThis.WaffleDRCCerts = (() => {
       const ruleSets = !!set.ruleSets, ruleSetOf = AR().ruleSetOf;
       const out = new Array(list.length);
       for (let n = 0; n < list.length; n++) {
-        const {p, i, j, d} = list[n], a = feat(i), b = feat(j), r = CR[PR.a[p]], q = PQ.a[p], at = PF.a[p] & NO_POINT ? null : [QX.a[q], QY.a[q]];
+        const {p, i, j, d} = list[n], a = feat(i), b = feat(j), r = CR[RULE[PV.at(p)]], q = PQ.at(p), at = PF.at(p) & NO_POINT ? null : [QX.at(q), QY.at(q)];
         // WaffleRules.drc's fields, in its order.
         const o = {type: r.type, ruleId: r.id, ruleName: r.name, source: r.label || r.name};
         if (ruleSets) o.ruleSet = ruleSetOf(r);
-        o.id = a.id; o.otherId = b.id; o.title = a.label + " ↔ " + b.label; o.actual = d; o.required = PG.a[p]; o.limit = "min"; o.at = at; o.otherAt = at;
+        o.id = a.id; o.otherId = b.id; o.title = a.label + " ↔ " + b.label; o.actual = d; o.required = GAP[PV.at(p)]; o.limit = "min"; o.at = at; o.otherAt = at;
         if (r.objects) o.kinds = [a.ck, b.ck];
         out[n] = o;
       }
@@ -487,11 +489,11 @@ globalThis.WaffleDRCCerts = (() => {
       return out;
     }
     function memory() {
-      let live = 0, adj = 0; for (let p = 0; p < PA.n; p++) if (!(PF.a[p] & DEAD)) live++;
+      let live = 0, adj = 0; for (let p = 0; p < PA.n; p++) if (!(PF.at(p) & DEAD)) live++;
       for (let f = 0; f < alive.length; f++) pairsOf(f, () => {adj++;});
-      return {pairs: PA.n, live, features: alive.length, packedBytes: live * 15 + adj * 4 + alive.length * 4, bytes: PA.bytes + PB.bytes + PL.bytes + PG.bytes + PR.bytes + PF.bytes + PQ.bytes + QX.bytes + QY.bytes + QD.bytes + HEAD.bytes + NA.bytes + NB.bytes};
+      return {pairs: PA.n, live, gaps: GAP.length, features: alive.length, packedBytes: live * 15 + adj * 4 + alive.length * 4, bytes: PA.bytes + PB.bytes + PL.bytes + PV.bytes + PF.bytes + PQ.bytes + QX.bytes + QY.bytes + QD.bytes + HEAD.bytes + NA.bytes + NB.bytes + LA.bytes + LB.bytes};
     }
     return {update, bind, setRules, violations, violationsFor, relabel, memory, stats, build, reach, slack, version: VERSION, size: () => alive.length, pairs: () => PA.n};
   }
-  return {create, building, supports, isPair, displacement, VERSION};
+  return {create, building, supports, isPair, VERSION};
 })();

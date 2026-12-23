@@ -6218,24 +6218,10 @@ globalThis.WafflePolygonPour=(()=>{
   // keeps a ring it did not change as the same object) therefore keeps every verdict whose circle is
   // clear of the boxes of the rings that went and of the rings that came, and tests only the others,
   // against the rings near them. Rings last scanned in different islands (two islands joined) are all
-  // tested again. The arcs are the ones a scan of every ring finds.
+  // tested again. The arcs are the ones a scan of every ring finds. A record keeps the registered arcs
+  // its ring is tagged with (areaArcValues), not the solve's table of every arc.
   const areaArcRings=new WeakMap(),NO_RUNS=Object.freeze([]);
   const ARC_DIRTY_MAX=64;
-  // The registered arcs (their ids) a ring's edges are tagged with.
-  function arcTagIds(tags){
-    if(!tags)return NO_RUNS;
-    const ids=[];let seen=null,last=-1;
-    for(let i=0;i<tags.length;i++){
-      const t=tags[i];
-      if(t<0||t===last)continue;
-      last=t;
-      if(seen){if(seen.has(t))continue;seen.add(t);}
-      else if(ids.includes(t))continue;
-      else if(ids.length===16)seen=new Set(ids).add(t);
-      ids.push(t);
-    }
-    return ids.length?ids:NO_RUNS;
-  }
   // One box per ring around the edges (x0, y0 to x1, y1, in ring order) that the rings in `gone` and
   // the rings in `came` do not share. A ring's start does not matter.
   function changedEdgeBoxes(gone,came){
@@ -6319,17 +6305,10 @@ globalThis.WafflePolygonPour=(()=>{
     const lists=new Array(N);
     let family=null,mixed=false,total=0;
     const families=memo&&new Set();
-    // The registered arcs a ring's edges are tagged with are the ones its record was made with.
-    const sameArcs=e=>{
-      const B=e.A;
-      if(B===A)return true;
-      for(const t of e.ids)if(!Object.is(A[3*t],B[3*t])||!Object.is(A[3*t+1],B[3*t+1])||!Object.is(A[3*t+2],B[3*t+2]))return false;
-      return true;
-    };
     for(let k=0;k<N;k++){
       const r=rs[k],e=memo?areaArcRings.get(r.ring):null;
       if(e)families.add(e.family);
-      if(e&&e.tags===r.tags&&e.S===S&&e.ox===ox&&e.oy===oy&&sameArcs(e)){
+      if(e&&e.tags===r.tags&&e.S===S&&e.ox===ox&&e.oy===oy&&areaSameArcs(e.arcs,A)){
         memo[k]=e;
         if(family===null)family=e.family;else if(family!==e.family)mixed=true;
         r.ring=e.ring;r.tags=e.rtags;lists[k]=e.cands;
@@ -6472,21 +6451,20 @@ globalThis.WafflePolygonPour=(()=>{
       }
     }
     // Every ring's record changes together, after the last step: a scan dropped part way leaves the
-    // records of the scan before it. A ring that left its island loses its record: a record keeps the
-    // arcs of the solve that made it.
+    // records of the scan before it. A ring that left its island loses its record.
     if(memo){
       const next={rings:source},here=new Set(source);
       for(const f of families)for(const ring of f.rings)if(!here.has(ring))areaArcRings.delete(ring);
       for(let k=0;k<N;k++){
         const e=memo[k];
-        if(e){e.family=next;e.A=A;e.outs=outs[k];continue;}
+        if(e){e.family=next;e.outs=outs[k];continue;}
         const list=lists[k];let reach=null;
         for(let c=0;c<list.length;c+=3){
           const t=list[c+2],cx=(A[3*t]-ox)*S,cy=(A[3*t+1]-oy)*S,R=A[3*t+2]*S+1;
           reach??=[Infinity,Infinity,-Infinity,-Infinity];
           if(cx-R<reach[0])reach[0]=cx-R;if(cy-R<reach[1])reach[1]=cy-R;if(cx+R>reach[2])reach[2]=cx+R;if(cy+R>reach[3])reach[3]=cy+R;
         }
-        areaArcRings.set(source[k],{tags:sourceTags[k],ids:arcTagIds(sourceTags[k]),A,S,ox,oy,family:next,ring:rs[k].ring,rtags:rs[k].tags,cands:list.length?Int32Array.from(list):list,outs:outs[k],box:boxAt(k),reach});
+        areaArcRings.set(source[k],{tags:sourceTags[k],arcs:areaArcValues([{tags:sourceTags[k]}],A),S,ox,oy,family:next,ring:rs[k].ring,rtags:rs[k].tags,cands:list.length?Int32Array.from(list):list,outs:outs[k],box:boxAt(k),reach});
       }
     }
     const out=[];
@@ -10271,67 +10249,22 @@ globalThis.WafflePolygonPour=(()=>{
   const waitingReader=doc=>storedReads.get(doc)?.wait;
   // Speculative exact pour refill on drag pause (WaffleAdaptive + WaffleAdaptiveSensors).
   const SPEC_MAX_OVERLAY=64;
-  function emptySpecState(){return {handle:null,signature:"",revKey:"",board:null,project:null,defs:null,baseRev:null,baseSeq:null,versions:null,itemCount:0,pours:null,pourSignatures:null,sourcePourSignature:undefined,unverified:undefined,rulesHash:"",failuresHash:"",idSet:null,startedAt:0,recorded:false};}
+  function emptySpecState(){return {handle:null,signature:"",revKey:"",board:null,project:null,defs:null,baseRev:null,baseSeq:null,versions:null,itemCount:0,rowCount:0,pours:null,pourSignatures:null,sourcePourSignature:undefined,unverified:undefined,rulesHash:"",failuresHash:"",idSet:null,startedAt:0,recorded:false};}
   let specState=emptySpecState();
   const specStats={started:0,hits:0,misses:0,late:0,promotions:0,skippedPower:0};
   function resetSpecStats(){specStats.started=0;specStats.hits=0;specStats.misses=0;specStats.late=0;specStats.promotions=0;specStats.skippedPower=0;}
   function hashSpecValue(v){const h=fastHasher(true);h.value(v);return h.hex();}
-  function overlaySignature(boardRev,overlayRows,defs){
-    const rev=boardRev&&typeof boardRev==="object"?(boardRev.id||""):String(boardRev??"");
-    const list=(overlayRows||[]).map(e=>e?.item||e).filter(Boolean).sort((a,b)=>{
-      const ia=String(a.id??""),ib=String(b.id??"");
-      return ia<ib?-1:ia>ib?1:0;
-    });
-    const h=fastHasher(true);
-    h.value(rev);
-    for(const item of list){
-      h.mix(0x1f2e3d4c);
-      for(const f of geometryFields)if(item[f]!==undefined){h.value(f);h.value(item[f]);}
-      if(item.kind==="polygon")h.value(settings(item));
-      if(item.kind==="part"){
-        if(item.def!==undefined){h.value("def");h.value(item.def);}
-        if(item.footprintName!==undefined){h.value("footprintName");h.value(item.footprintName);}
-        if(item.mirror!==undefined){h.value("mirror");h.value(item.mirror);}
-        if(defs?.get?.(item.def))h.value(fpPrint(defs,item));
-      }
-    }
+  function overlaySignature(boardRev,rows,defs){
+    const list=[...rows].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0),h=fastHasher(true);
+    h.value(boardRev);
+    for(const item of list){h.value(item);if(item.kind==="part")h.value(fpPrint(defs,item));}
     return h.hex();
   }
   const hasActivePours=doc=>doc?.kind==="pcb"&&polygons(doc).length>0;
-  function collectDragOverlay(H,doc){
-    const drag=H?.drag?.();
-    if(!drag||typeof drag!=="object"||!drag.before||drag.reroute)return null;
-    if(drag.kind&&drag.kind!=="move")return null;
-    if(Array.isArray(drag.lastDelta)&&!drag.lastDelta[0]&&!drag.lastDelta[1])return null;
-    const items=doc?.items;
-    if(!Array.isArray(items)||!items.length)return null;
-    let raw=null;
-    if(Array.isArray(drag.items)&&drag.items.length)raw=drag.items;
-    else if(drag.segment)raw=[drag.item,...(drag.segment.followers||[]).map(f=>f?.wire)].filter(Boolean);
-    else if(Array.isArray(drag.translation?.affected)&&drag.translation.affected.length)raw=drag.translation.affected;
-    else{
-      const sel=H.selection?.();
-      if(Array.isArray(sel)&&sel.length)raw=sel;
-      else if(drag.item)raw=[drag.item];
-    }
-    if(!raw||!raw.length)return null;
-    const need=new Set(),provided=new Map();
-    for(let i=0;i<raw.length;i++){
-      const entry=raw[i];
-      const id=typeof entry==="string"?entry:(entry?.item?.id??entry?.id);
-      if(id==null||need.has(id))continue;
-      need.add(id);
-      if(need.size>SPEC_MAX_OVERLAY)return null;
-      if(entry&&typeof entry==="object"&&entry.item)provided.set(id,entry.item);
-    }
-    if(!need.size)return null;
-    const overlay=[];
-    for(let i=0;i<items.length&&need.size>0;i++){
-      const row=items[i],id=row?.id;
-      if(id==null||!need.delete(id))continue;
-      overlay.push({id,item:provided.get(id)||row});
-    }
-    return overlay.length?overlay:null;
+  // The drag in the hand, or null while it is back where it started, unless it was turned on the way.
+  function movedDrag(H){
+    const drag=H.drag?.();
+    return !drag?.mirrorItems&&Array.isArray(drag?.lastDelta)&&!drag.lastDelta[0]&&!drag.lastDelta[1]?null:drag;
   }
   function recordDragSpecMiss(state,wastedMs){
     if(!state||state.recorded)return;
@@ -10356,8 +10289,10 @@ globalThis.WafflePolygonPour=(()=>{
       if(event.outcome==="late"&&H&&liveEnabled()&&!live.running&&A?.enabled?.("timing")&&
         !globalThis.WafflePower?.idle?.()){
         const doc=H.doc?.(),project=H.project?.(),defs=H.defs?.(),journal=journalOf();
-        if(hasActivePours(doc)&&canMirrorBoard(doc,project)&&!!collectDragOverlay(H,doc)&&
-          live.client?.canSpeculate?.(doc,defs,project,journal)){
+        // Too late to work out what follows the drop: what is in the hand says whether it could have been predicted.
+        const held=globalThis.WaffleBoardEdit?.inHand(movedDrag(H));
+        if(hasActivePours(doc)&&canMirrorBoard(doc,project)&&live.client?.canSpeculate?.(doc,defs,project,journal)&&
+          held&&held.length<=SPEC_MAX_OVERLAY){
           specStats.late++;
           A.timing?.recordOutcome?.("pour-refill","late");
         }
@@ -10372,18 +10307,20 @@ globalThis.WafflePolygonPour=(()=>{
     const journal=journalOf();
     if(!journal||typeof journal.recordedChanges!=="function")return;
     if(globalThis.WaffleLazy?.engine?.())return; // the refill of the drop loads the engine: until then a solve ahead of it is slow
-    const overlay=collectDragOverlay(H,doc);
-    if(!overlay)return;
     const specMeta=live.client?.canSpeculate?.(doc,defs,project,journal);
     if(!specMeta)return;
+    // What a drop here would change on the board, or null when that is not known.
+    const next=globalThis.WaffleBoardEdit?.afterDrop(movedDrag(H),doc,project,defs,SPEC_MAX_OVERLAY);
+    if(!next)return;
+    const {rows,removed}=next;
     const baseRev=H.revision?.(),drawing=doc.pcbDrawing;
     const revKey=(doc.id||"")+"@"+String(baseRev??"");
-    const sig=overlaySignature(revKey,overlay,defs);
+    const sig=overlaySignature(revKey,rows,defs);
     const entry={handle:null,signature:sig,revKey,board:doc,project,defs,baseRev,baseSeq:specMeta.seq,versions:specMeta.versions,
-      itemCount:(doc.items||[]).length,pours:drawing?.pours,pourSignatures:drawing?.pourSignatures,
+      itemCount:doc.items.length-removed.length,rowCount:rows.length,pours:drawing?.pours,pourSignatures:drawing?.pourSignatures,
       sourcePourSignature:doc.sourcePourSignature,unverified:globalThis.WafflePourMarker?.read?.(drawing),
       rulesHash:hashSpecValue(pourRules(doc,{project})),failuresHash:hashSpecValue(failures(doc)),
-      idSet:new Set(overlay.map(e=>e.id)),startedAt:now(),recorded:false};
+      idSet:new Set([...rows.map(i=>i.id),...removed]),startedAt:now(),recorded:false};
     const still=()=>live.host===H&&liveEnabled()&&H.doc?.()===doc&&H.project?.()===project&&H.defs?.()===defs&&
       !globalThis.WafflePower?.idle?.();
     const handle=A.speculate({
@@ -10393,7 +10330,7 @@ globalThis.WafflePolygonPour=(()=>{
       run(signal){
         if(signal?.aborted||!still())return null;
         const p=live.client?.speculate?.(doc,{
-          overlay,defs,project,known:known.get(doc.id)||new Set(),failed:failures(doc),journal
+          overlay:rows.map(item=>({id:item.id,item})),removed,defs,project,known:known.get(doc.id)||new Set(),failed:failures(doc),journal
         },()=>!signal?.aborted&&still());
         if(!p||typeof p.then!=="function")return null;
         return p.catch(()=>{
@@ -10440,8 +10377,8 @@ globalThis.WafflePolygonPour=(()=>{
     if(hashSpecValue(pourRules(doc,{project}))!==st.rulesHash)return null;
     if(hashSpecValue(failures(doc))!==st.failuresHash)return null;
     const rows=[];
-    for(let i=0;i<items.length&&rows.length<st.idSet.size;i++)if(st.idSet.has(items[i].id))rows.push({id:items[i].id,item:items[i]});
-    if(rows.length!==st.idSet.size)return null;
+    for(let i=0;i<items.length&&rows.length<st.idSet.size;i++)if(st.idSet.has(items[i].id))rows.push(items[i]);
+    if(rows.length!==st.rowCount)return null;
     if(overlaySignature(st.revKey,rows,defs)!==st.signature)return null;
     specState=emptySpecState();
     return st;

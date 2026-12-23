@@ -164,28 +164,42 @@ globalThis.WaffleCommandsHeadless = (() => {
   function guided(fn) {
     return (p, a) => {
       const G = need("WaffleGuides", "packages/pcb-editing/smart-guides.js"), doc = docOf(p, a), defs = defsOf(p);
-      const B = doc.kind === "pcb" ? need("WaffleBoardEdit", "kernel/model/board-edit.js") : null, plan = fn(G, doc, defs, a);
+      const plan = fn(G, doc, defs, a), finish = finishing(p, doc);
       if (plan.locked?.length && !a.include_locked) fail("Locked objects would move: " + plan.locked.slice(0, 10).join(", ") + ". Pass include_locked or unlock them.");
       const done = G.applyPlan(doc, defs, plan);
       if (done.left.length && !done.moves.length) unmoved(done.why);
-      if (done.moves.length) B?.settle(doc, p, defs);
+      if (done.moves.length) finish();
       const {posts = [], shared} = plan;
       return moved(doc, done, plan.locked, [...new Set([...done.left, ...posts])], [...(done.left.length ? [done.why] : []), ...(posts.length ? ["locked objects stayed where they are"] : []),
         ...(shared ? ["objects between two locked ones share the room there evenly, not at the given gap"] : [])]);
     };
   }
-  // Rotate or flip board objects through the shared transform (board-edit.js), which settles the board.
-  const transformed = (p, doc, ids, op) => { try { return need("WaffleBoardEdit", "kernel/model/board-edit.js").transform(doc, p, ids, op); } catch (e) { fail(e.message); } };
+  // Rotate or flip board objects through the shared transform (board-edit.js), which settles the board. ids: the objects
+  // that turn, and no others. One of a union with a locked member is refused, as in the editor.
+  function transformed(p, doc, ids, op, locked) {
+    const B = need("WaffleBoardEdit", "kernel/model/board-edit.js"), set = new Set(ids);
+    const {refusal} = locked || !set.size ? {} : A().locks.group(B.mates(doc, doc.items.filter(i => set.has(i.id))), {moves: set});
+    if (refusal) unmoved(refusal);
+    try { return B.transform(doc, p, ids, op); } catch (e) { fail(e.message); }
+  }
   const keptOf = plan => ({...(plan.kept.length && {kept: plan.kept.map(k => ({id: k.id, reason: WaffleBoardEdit.keptReason(k.why)}))}), ...(plan.dropped && {meander_records_dropped: plan.dropped})});
-  // What an edit leaves behind on a board: stale teardrops and mirrored definitions.
+  // What follows an edit on a board: teardrops, attached dimensions and mirrored definitions.
   function settleBoard(p, doc) {
     if (doc?.kind === "pcb" && globalThis.WaffleBoardEdit) try { WaffleBoardEdit.settle(doc, p, defsOf(p)); } catch { /* teardrops stay for DRC to report */ }
   }
+  // Called before an edit; the function it returns ends the edit as the editor ends it: on a board what hangs off the
+  // objects follows them (settleBoard), on a sheet the linked channels follow their master, a locked copy too.
+  function finishing(p, doc) {
+    const CH = doc.channelGroups?.length ? need("WaffleSchChannels", "packages/schematic-authoring/channels.js") : null;
+    CH?.prepareSettle(doc);
+    return () => { settleBoard(p, doc); A().locks.automatic("synced", CH?.settle(p, doc, defsOf(p)) || []); };
+  }
   // rotate (by degrees) and mirror (by "x" or "y") on a schematic sheet.
   function transformSheet(p, a, by) {
-    const S = need("WaffleSchPlace", "packages/schematic-authoring/sch-place.js"), doc = docOf(p, a, "schematic"), ids = new Set(targets(doc, a));
+    const S = need("WaffleSchPlace", "packages/schematic-authoring/sch-place.js"), doc = docOf(p, a, "schematic"), ids = new Set(targets(doc, a)), finish = finishing(p, doc);
     const {items, kept, refused, wired} = S.transformItems(doc, defsOf(p), ids, by, a.pivot, undefined, {split: !!a.split_wire, locked: !!a.include_locked});
     if (refused) unmoved(refused);
+    finish();
     const done = new Set(items.map(i => i.id)), turned = typeof by === "number", skipped = [...ids].filter(id => !done.has(id));
     return {document_id: doc.id, ...(turned ? {rotated: [...done], angle: by} : {mirrored: done.size, axis: by}), ...(turned || skipped.length ? {skipped} : {}),
       ...(kept.size ? {kept: [...kept]} : {}), ...(wired.some(x => x.kind === "wire") ? {split_wire: true} : {})};
@@ -274,7 +288,7 @@ globalThis.WaffleCommandsHeadless = (() => {
     rotate: {run(p, a) {
       if (docOf(p, a).kind === "schematic") return transformSheet(p, a, a.angle ?? 90);
       const doc = docOf(p, a, "pcb"), ids = new Set(targets(doc, a)), step = a.angle ?? 90;
-      const free = doc.items.filter(i => ids.has(i.id) && (i.locked !== true || a.include_locked)).map(i => i.id), {plan} = transformed(p, doc, free, {turn: step});
+      const free = doc.items.filter(i => ids.has(i.id) && (i.locked !== true || a.include_locked)).map(i => i.id), {plan} = transformed(p, doc, free, {turn: step}, a.include_locked);
       const rotated = plan.steps.map(s => s.id), done = new Set(rotated);
       return {document_id: doc.id, rotated, skipped: [...ids].filter(id => !done.has(id)), ...keptOf(plan), angle: step};
     }},
@@ -285,7 +299,7 @@ globalThis.WaffleCommandsHeadless = (() => {
       const doc = docOf(p, a, "pcb"), ids = targets(doc, a);
       const locked = doc.items.filter(i => ids.includes(i.id) && i.locked === true).map(i => i.id);
       if (locked.length && !a.include_locked) fail("Locked objects would flip: " + locked.join(", ") + ".");
-      const {items, plan} = transformed(p, doc, ids, {mirror: true}), flipped = new Set(plan.steps.map(s => s.id));
+      const {items, plan} = transformed(p, doc, ids, {mirror: true}, a.include_locked), flipped = new Set(plan.steps.map(s => s.id));
       return {document_id: doc.id, flipped: items.filter(i => flipped.has(i.id)).map(i => ({id: i.id, ...(i.kind === "part" ? {ref: i.ref, side: i.layer || "Top"} : {kind: i.kind, ...(i.layer && {layer: i.layer})})})), ...keptOf(plan)};
     }},
     set_locked: {run(p, a) {

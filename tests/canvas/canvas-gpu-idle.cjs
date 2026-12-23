@@ -59,15 +59,15 @@ const gpu = sandbox.WaffleCanvasGPU;
   const coldBytes = gpu.upload(st, b), initial = b.glCap;
   assert.ok(initial > b.n && initial <= b.n + 64, "a new mesh uploads live slots plus bounded edit room");
   assert.deepEqual(allocations, [initial * 8, initial * 2]);
-  assert.equal(coldBytes, initial * 40);
+  assert.equal(coldBytes, initial * 36);
   assert.equal(gpu.upload(st, b), 0, "a second draw reuses the same geometry and state buffers");
   append();
-  assert.equal(gpu.upload(st, b), 40);
-  assert.deepEqual(patches, [[1025*32, 1025*8, 8], [1025*8, 1025*2, 2]]);
+  assert.equal(gpu.upload(st, b), 36);
+  assert.deepEqual(patches, [[1025*32, 1025*8, 8], [1025*4, 1025*2, 2]]);
   while (b.n <= initial) append();
   const grownBytes = gpu.upload(st, b);
   assert.equal(b.glCap, b.cap, "continued insertion gets the usual geometric growth");
-  assert.equal(grownBytes, b.glCap * 40);
+  assert.equal(grownBytes, b.glCap * 36);
   assert.deepEqual(allocations.slice(2), [b.glCap * 8, b.glCap * 2]);
 }
 {
@@ -241,8 +241,8 @@ console.log("GPU scene consumes committed strokes and uses directional geometry 
   function capture(item, film = layer) {
     const c = {doc:board,rev:1,all:[item],byId:new Map([[item.id,item]])};
     const scene = gpu.update({stats:{},parked:new Map(),gl:{}},c,"Top");
-    const {f,stride,n,arcCount} = scene.layers.get(film).seg;
-    return {arcCount:arcCount || 0, slots:Array.from({length:n},(_,i)=>Array.from(f.subarray(i*stride,(i+1)*stride)))};
+    const {f,stride,n,arcs} = scene.layers.get(film).seg;
+    return {arcCount:arcs?.size || 0, slots:Array.from({length:n},(_,i)=>Array.from(f.subarray(i*stride,(i+1)*stride)))};
   }
   delete world.WaffleNavHost.boardGeometry;
   const cold = capture(track);
@@ -374,7 +374,7 @@ console.log("GPU region fills keep their cutouts open");
   try {
     U.record(project);
     const first=render(false);
-    assert.equal(first.b.arcCount,1);
+    assert.equal(first.b.arcs?.size,1);
     assert.deepEqual(Array.from(first.active),["before","arc","after"],"analytic and plain tracks keep authored slot order");
     gpu.states(first.scene,{selected:arc.id},{key:"tints",byNet:new Map([["signal",2]])});
     assert.deepEqual(Array.from(first.b.st.subarray(2,4)),[1,2],"analytic slot shares selected state and net tint");
@@ -385,7 +385,7 @@ console.log("GPU region fills keep their cutouts open");
     U.record(project,{doc,items:[arc]});WaffleCanvas.edited(false);
     const single=render(true);
     assert.equal(single.b,first.b,"the in-place chord keeps the same allocated lane");
-    assert.equal(single.b.arcCount,0,"retiring the last arc switches back to the straight shader without compaction");
+    assert.ok(!single.b.arcs?.size,"retiring the last arc switches back to the straight shader without compaction");
     U.jump(history,future,U.mark(project),-1);WaffleCanvas.edited(false);render(false);
     const mark=U.mark(project);
     U.checkpoint(history,future,mark,"Change a projected vertex");
@@ -393,17 +393,17 @@ console.log("GPU region fills keep their cutouts open");
     U.record(project,{doc,items:[arc]});WaffleCanvas.edited(false);
     const edit=render(true);
     assert.equal(edit.scene,first.scene,"the live edit retains the same scene");
-    assert.equal(edit.b.arcCount,0,"stale circular metadata falls back and releases mixed shader admission");
+    assert.ok(!edit.b.arcs?.size,"stale circular metadata falls back and releases mixed shader admission");
     assert.deepEqual(Array.from(edit.active),["before","arc","arc","after"],
       "growing a chord run inserts it at the original physical layer position");
     U.jump(history,future,U.mark(project),-1);WaffleCanvas.edited(false);
     const undo=render(false);
-    assert.equal(undo.b.arcCount,1,"Undo restores the analytic instance");
+    assert.equal(undo.b.arcs?.size,1,"Undo restores the analytic instance");
     assert.deepEqual(Array.from(undo.active),["before","arc","after"]);
     assert.ok(undo.b.own.includes(arc),"the retained analytic stroke still names the authored object");
     U.jump(history,future,U.mark(project),1);WaffleCanvas.edited(false);
     const redo=render(false);
-    assert.equal(redo.b.arcCount,0,"Redo returns to the stale-metadata path");
+    assert.ok(!redo.b.arcs?.size,"Redo returns to the stale-metadata path");
     assert.deepEqual(Array.from(redo.active),["before","arc","arc","after"]);
   } finally { U.reset(); }
 }

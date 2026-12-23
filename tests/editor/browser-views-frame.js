@@ -310,6 +310,16 @@ module.exports = async function viewsFrame(browser) {
       moveA();
       const follows = Math.abs(dim.points[0][0] - a.x) < 1e-6;
       await __frame();
+      // One undo takes both back, one redo moves both again: the dimension is part of the edit.
+      const at = () => [__vias[0].x, d.items.find(i => i.id === dim.id).points[0][0]].map(v => +v.toFixed(6)), moved = at(), steps = h.undoSteps().history.length;
+      h.act("undo"); const undone = at(); h.act("redo");
+      const oneStep = undone[0] === undone[1] && undone[0] === +(moved[0] - 1).toFixed(6) && String(at()) === String(moved) && h.undoSteps().history.length === steps;
+      await __frame();
+      // A live number or a collaborator moves the via with no edit: the dimension goes along all the same.
+      let told = 0; const off = h.on("change", c => { told += [].concat(c.touched).some(t => t?.items?.includes(dim)); });
+      h.derive(() => { a.x += 1; }, {source: "test", touched: [{doc: d, items: [a]}]}); off();
+      const derived = Math.abs(dim.points[0][0] - a.x) < 1e-6 && told === 1;
+      await __frame();
       // Taken out, then put back by an undo: the frame after the undo finds it, and it follows the via again.
       h.edit(() => { d.items.splice(d.items.indexOf(dim), 1); }, "Delete", [dim]);
       await __frame();
@@ -322,9 +332,11 @@ module.exports = async function viewsFrame(browser) {
       h.act("undo"); h.act("undo"); h.act("undo");
       await __frame();
       moveA();
-      return {follows, followsAgain, gone: !d.items.some(i => i.id === dim.id)};
+      return {follows, oneStep, derived, followsAgain, gone: !d.items.some(i => i.id === dim.id)};
     });
     assert.ok(dims.follows, "a dimension added to a board without one follows its via in the next edit's task");
+    assert.ok(dims.oneStep, "one undo and one redo move the via and its dimension together");
+    assert.ok(dims.derived, "a change outside an edit takes the dimension along and declares it");
     assert.ok(dims.followsAgain, "one an undo puts back follows its via too");
     assert.ok(dims.gone, "undo takes it out again");
 
