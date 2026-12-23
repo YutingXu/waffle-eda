@@ -55,11 +55,11 @@ globalThis.WaffleMultichannel = (() => {
   }
 
   // The inline channel groups an edit made outside the editor leaves out of step. The editor keeps a
-  // group's linked channels in step with its Master as part of every edit (channels.js, settle). The MCP
-  // server, scripts and merges do not run that step, and a later edit in the editor compares with the design
+  // group's linked channels in step with its Master as part of every edit (channels.js, settle). Most MCP
+  // edits, scripts and merges do not run that step, and a later edit in the editor compares with the design
   // as it then is, so it never copies the change over. changes: [{document, id, value?}], the items an edit
   // set or removed by id, and the items it added (value: the new item).
-  // -> [{document, sheet, master, channels: [linked labels], edited: [labels of the channels changed]}]
+  // -> [{document, group, sheet, master, channels: [linked labels], edited: [labels of the channels changed]}]
   function unsettled(project, changes) {
     const out = [], at = i => Array.isArray(i?.points) ? i.points[0] : [i?.x, i?.y];
     for (const doc of project?.documents || []) {
@@ -73,7 +73,7 @@ globalThis.WaffleMultichannel = (() => {
         if (!master || tied.length < 2) continue;
         const edited = tied.filter(c => c.frameId && ids.has(c.frameId) || Object.values(c.members || {}).some(id => ids.has(id)) ||
           mine.some(m => m.value && inside(byId.get(c.frameId), at(m.value))));
-        if (edited.length) out.push({document:doc.id, sheet:doc.name, master:master.label, channels:tied.filter(c => c !== master).map(c => c.label), edited:edited.map(c => c.label)});
+        if (edited.length) out.push({document:doc.id, group:group.id, sheet:doc.name, master:master.label, channels:tied.filter(c => c !== master).map(c => c.label), edited:edited.map(c => c.label)});
       }
     }
     return out;

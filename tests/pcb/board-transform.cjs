@@ -138,7 +138,7 @@ test("an attached dimension stays and says why; with its objects it goes along",
   assert.deepEqual(plan.kept, []);
   const v1 = b.doc.items[0], d = b.doc.items[2], was = clone(d);
   assert.deepEqual(d.points[0], [v1.x, v1.y]); assert.equal(d.dimension.dir, "v");
-  D.syncDimensions(b.doc); assert.deepEqual(clone(d), was, "the dimension sync finds nothing to correct");
+  B.followDimensions(b.doc); assert.deepEqual(clone(d), was, "settling finds nothing to correct");
 });
 test("a board that cannot take the mirror refuses the flip whole", () => {
   const b = board([...KINDS["inner track"], ...KINDS.via]), before = clone(b.doc.items);
@@ -201,7 +201,7 @@ test("a linear dimension turned off the axes keeps its value, or stays and says 
 test("a dimension moved together with its objects keeps its offset", () => {
   const b = board([{id: "v1", kind: "via", x: 10, y: 10, diameter: .6, drill: .3, net: ""}, {id: "v2", kind: "via", x: 20, y: 12, diameter: .6, drill: .3, net: ""},
     dim("d", "linear", [[10, 10], [20, 12]], {dir: "h", offset: -4, refs: [{id: "v1"}, {id: "v2"}]})]), d = b.doc.items[2];
-  D.syncDimensions(b.doc); for (const i of b.doc.items) A.moveItem(i, 3, 5); D.syncDimensions(b.doc);
+  B.followDimensions(b.doc); for (const i of b.doc.items) A.moveItem(i, 3, 5); B.followDimensions(b.doc);
   assert.equal(d.dimension.offset, -4); assert.deepEqual(d.points, [[13, 15], [23, 17]]);
 });
 test("the board and the headless command turn two components alike", () => {

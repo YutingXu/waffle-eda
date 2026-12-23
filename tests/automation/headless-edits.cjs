@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of ["model", "kernel/runtime/project-session", "parts", "sch-objects", "sch-object-tools", "hierarchy", "stackup", "viastack", "hdi",
   "find-replace", "rooms", "pcb-draw", "arrange", "legacy-command-contract", "commands-headless", "spatial", "pcb-appearance", "pcb-pours", "polygon-pour",
-  "wire-edit", "edit-selection", "eco", "rules", "pcb-edit", "teardrops", "smart-guides", "query-fields", "sch-author", "sch-appearance", "erc", "panel", "drawing"])
+  "wire-edit", "edit-selection", "channels", "sch-place", "eco", "rules", "pcb-edit", "teardrops", "smart-guides", "query-fields", "sch-author", "sch-appearance", "erc", "panel", "drawing"])
   require(appFile(name + ".js"));
 const A = Waffle, H = WaffleCommandsHeadless;
 
@@ -78,6 +78,49 @@ const A = Waffle, H = WaffleCommandsHeadless;
   H.run(project, "align", {document_id: pcb.id, ids: ["a", "b"], mode: "right"});
   assert.equal(pcb.items.find(item => item.id === "a").x, 20);
   assert.deepEqual(WaffleRules.staleTeardrops(pcb, defs), []);
+}
+
+// Align, distribute and rotate end as an edit in the editor does: an attached dimension goes with its objects.
+{
+  const project = A.project("Dimensions"), pcb = project.documents.find(doc => doc.kind === "pcb");
+  const via = (id, x, y) => ({id, kind: "via", x, y, diameter: .6, drill: .3, net: ""}), item = id => pcb.items.find(i => i.id === id);
+  const dim = {...WafflePCBDraw.dimensionItem("aligned", [[10, 10], [20, 12]], {offset: -2, refs: [{id: "a"}, {id: "c"}]}), id: "d", locked: true};
+  pcb.items.push(via("a", 10, 10), via("b", 13, 11), via("c", 20, 12), dim);
+  const measures = why => assert.deepEqual(item("d").points, [[item("a").x, item("a").y], [item("c").x, item("c").y]], why);
+  H.run(project, "align", {document_id: pcb.id, ids: ["a", "c"], mode: "top"}); assert.equal(item("c").y, 10); measures("align");
+  H.run(project, "distribute", {document_id: pcb.id, ids: ["a", "b", "c"], axis: "x", gap: 4}); assert.notEqual(item("c").x, 20); measures("distribute");
+  const was = item("c").x; H.run(project, "rotate", {document_id: pcb.id, ids: ["a", "c"]}); assert.notEqual(item("c").x, was); measures("rotate");
+}
+
+// A union that a locked member holds is not turned or flipped in part, as in the editor.
+{
+  const project = A.project("Union"), pcb = project.documents.find(doc => doc.kind === "pcb");
+  pcb.items.push(...["a", "b", "free"].map((id, k) => ({id, kind: "via", x: 10 * k, y: 0, diameter: .6, drill: .3, net: "", ...(k < 2 && {unionId: "union:1"}), ...(k === 1 && {locked: true})})));
+  const text = JSON.stringify(project), run = (name, args) => H.run(project, name, {document_id: pcb.id, ...args});
+  for (const ids of [["a", "b", "free"], ["a", "free"]]) {
+    assert.throws(() => run("rotate", {ids}), /Nothing changed: Grouped objects stay together\. .*locked/); assert.equal(JSON.stringify(project), text);
+  }
+  assert.throws(() => run("flip_side", {ids: ["a"]}), /Grouped objects stay together/); assert.equal(JSON.stringify(project), text);
+  assert.deepEqual(run("rotate", {ids: ["b", "free"]}).skipped, ["b"], "a locked object chosen with others outside its union is skipped, as before");
+  assert.equal(run("rotate", {ids: ["a", "b"], include_locked: true}).rotated.length, 2);
+}
+
+// Rotate, mirror and align in the Master channel reach the linked channels, and one of a linked channel is its override.
+{
+  const pins = [["1", -2.54], ["2", 2.54]].map(([number, x]) => ({number, name: number, x, y: 0}));
+  const project = A.project("Channels", [{id: "r", name: "R", prefix: "R", symbol: {shapes: [], pins}}]), sch = project.documents.find(doc => doc.kind === "schematic");
+  const frame = (id, x) => ({id, kind: "textframe", role: "frame", x, y: 0, w: 38.1, h: 25.4, text: id});
+  const part = (id, ref, x, y) => ({id, kind: "part", def: "r", ref, value: "10k", x, y, angle: 0, pinNets: {}}), item = id => sch.items.find(i => i.id === id);
+  sch.items.push(frame("f1", 0), frame("f2", 50.8), part("a1", "R1_CH1", 10.16, 7.62), part("b1", "R2_CH1", 20.32, 17.78), part("a2", "R1_CH2", 60.96, 7.62), part("b2", "R2_CH2", 71.12, 17.78));
+  const channel = (n, role, members) => ({id: "c" + n, label: "CH" + n, role, ordinal: n, dx: (n - 1) * 50.8, dy: 0, frameId: "f" + n, members});
+  sch.channelGroups = [{id: "g", prefix: "CH", channels: [channel(1, "master", {a: "a1", b: "b1"}), channel(2, "linked", {a: "a2", b: "b2"})]}];
+  const defs = () => new Map(project.library.map(d => [d.id, d])), inStep = () => WaffleSchChannels.inStep(project, sch, defs(), sch.channelGroups[0]);
+  const run = (name, args) => H.run(project, name, {document_id: sch.id, ...args});
+  assert.ok(inStep());
+  run("rotate", {ids: ["a1"]}); assert.deepEqual([item("a1").angle, item("a2").angle, item("b2").angle, inStep()], [90, 90, 0, true]);
+  run("mirror", {ids: ["b1"], axis: "x"}); assert.ok(item("b1").mirror && item("b2").mirror && inStep());
+  run("align", {ids: ["a1", "b1"], mode: "hcenter"}); assert.ok(Math.abs(item("b2").x - item("b1").x - 50.8) < 1e-9 && item("a1").x === item("b1").x && inStep());
+  run("rotate", {ids: ["a2"]}); assert.deepEqual([item("a1").angle, item("a2").angle, sch.channelGroups[0].channels[1].overrides.a.includes("angle"), inStep()], [90, 180, true, true]);
 }
 
 // Distribute works around a locked object, says so when only locked ones would move, and moves them when asked to.

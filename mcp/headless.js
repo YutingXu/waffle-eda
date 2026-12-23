@@ -841,7 +841,13 @@ globalThis.WaffleHeadless = (() => {
     }
     const plan = M.replicatePlan(p, doc.id, defs, {reference: a.reference, targets: a.targets, routing: a.routing, replaceRouting: a.replace_routing,
       skipLocked: a.skip_locked, copyShape: a.copy_shape, transforms: a.transforms});
-    if (apply) { M.applyReplicate(p, plan, defs); touched(); } else if (sync) touched();
+    if (apply) {
+      M.applyReplicate(p, plan, defs);
+      // The copies were filled around the teardrops as they stood before the parts moved.
+      const polygons = plan.add.filter(i => i.kind === "polygon").map(i => i.id);
+      if (WaffleBoardEdit.settle(doc, p, defs).teardrops.length && polygons.length) WaffleRooms.repour(doc, defs, polygons);
+      touched();
+    } else if (sync) touched();
     return {document_id: doc.id, reference: plan.referenceName, summary: M.replicateSummary(plan), totals: plan.totals, issues: M.replicateIssues(plan), sync,
       reference_not_copied: {total: plan.foreign.length, examples: plan.foreign.slice(0, 20)}, reference_untouched: {leaving_room: plan.leaves.length, examples: plan.leaves.slice(0, 20)},
       rooms: plan.rooms.map(r => ({room: r.name, rotation: r.rotation, mirror: r.mirror, turn: r.turn, ambiguous: r.ambiguous, placed: r.placed, tracks: r.tracks, vias: r.vias, polygons: r.polygons, replaced: r.removed,
@@ -1517,14 +1523,18 @@ globalThis.WaffleHeadless = (() => {
 
   // ---------------------------------------------------------------- results
   // What an edit made here leaves for the user to put right in Waffle: the inline channel groups whose
-  // linked channels the editor would have kept in step with their Master (WaffleMultichannel.unsettled).
+  // linked channels the editor would have kept in step with their Master (WaffleMultichannel.unsettled). A command that
+  // does so itself has loaded WaffleSchChannels, which then says whether the group is in step.
   function editWarnings(proposal) {
     if (!S.work.documents.some(d => d.channelGroups?.length)) return [];
     const changes = proposal.version === 1 ? proposal.changes.map(r => ({document:r.document, id:r.id}))
       : proposal.ops.filter(o => o.target === "item").map(o => ({document:o.document, id:o.id ?? o.value?.id, value:o.op === "add" ? o.value : undefined}));
-    return need("WaffleMultichannel", "packages/schematic-authoring/multichannel.js").unsettled(S.work, changes).map(g =>
+    return need("WaffleMultichannel", "packages/schematic-authoring/multichannel.js").unsettled(S.work, changes).filter(g => {
+      const doc = S.work.documents.find(d => d.id === g.document);
+      return !globalThis.WaffleSchChannels?.inStep(S.work, doc, defsOf(S.work), doc.channelGroups.find(x => x.id === g.group));
+    }).map(g =>
       "Sheet " + JSON.stringify(g.sheet) + ": this edit changed " + g.edited.join(", ") + " of the channel group led by " + g.master +
-      ". Edits made outside Waffle are not copied between a group's channels, so " + g.channels.join(", ") +
+      ". This edit was not copied between the group's channels, so " + g.channels.join(", ") +
       " may no longer be in step with " + g.master + ". In Waffle, unlink and relink each linked channel to restore it from " + g.master + ", or make the same edit there.");
   }
   function proposal(a) {

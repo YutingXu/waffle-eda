@@ -8,7 +8,7 @@ from automation import ToolError, needs
 import confined_files
 from foreign_design import load_any_project, resolve_workspace_path
 
-MODULES = ("layout-transplant",)
+MODULES = ("layout-transplant", "teardrops")
 MAX_BLOCK_BYTES = 64 << 20
 STRING = {"type": "string", "maxLength": 512}
 NUMBER = {"type": "number"}
