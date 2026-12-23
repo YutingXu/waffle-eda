@@ -1340,11 +1340,9 @@ globalThis.WaffleCollabPresence = (() => {
       const session = S, project = session.editProject, journal = project === host.project() ? G.WaffleUndoStore : null;
       // What the folder put in is another window's work: this person's Undo leaves it, and no lock takes it back. It goes
       // first and by itself, so an edit made since is still this person's own. (An edit of the same objects goes with it.)
-      const outside = journal?.outsideSince?.(session.shared);
-      if (outside) {
-        const b = session.r.commit(outside.project, {recordUndo: false});
-        if (b && !publish(session, b, b.related)) return;
-      }
+      // The window is patched once both are in the shared design: until then that design lacks the edit, and a patch would
+      // take the edit back.
+      const outside = journal?.outsideSince?.(session.shared), brought = outside && session.r.commit(outside.project, {recordUndo: false});
       const range = journal?.itemEdits?.(project, outside ? outside.cursor : session.editCursor, true);
       const recordUndo = !!outside || session.shared?.diskEpoch === G.WaffleUndoStore?.reconciledVersion?.();
       const locked = recordUndo ? softLocked() : new Map();
@@ -1361,14 +1359,16 @@ globalThis.WaffleCollabPresence = (() => {
       const b = session.r.commit(project, {updates: range?.updates, structure: range?.structure, recordUndo, reconcile: locked.size ? reconcile : undefined});
       // A lock rollback may already have advanced the journal inside reconcile.
       rememberCursor(session);
-      if (b) { publish(session, b, b.related); syncHistoryButtons(); }
+      const sent = [brought, b].filter(Boolean), related = sent.flatMap(x => x.related || []);
+      if (sent.length) { publish(session, sent, related.length ? related : null); syncHistoryButtons(); }
     }
-    // Sends an edit of this window. touched: what else it changes here. That can bring in another draft, which ends
+    // Sends edits of this window. touched: what else they change here. That can bring in another draft, which ends
     // the session: false, and nothing is sent.
-    function publish(session, b, touched) {
+    function publish(session, edits, touched) {
       if (S === session && touched) patchHost(session, touched);
       if (S !== session) return false;
-      sendEdits(b); return true;
+      for (const b of [edits].flat()) sendEdits(b);
+      return true;
     }
     // The whole-project comparison at save and before leaving (WaffleCollabCRDT audit): what the
     // journal missed is published and counted in r.stats().repairs. Nothing runs while idle.
