@@ -241,7 +241,16 @@ globalThis.WaffleDesignQueryGeometry = (() => {
     }
 
     function copperFor(record) {
-      return record.copper ??= K().extract(doc, currentDefs(), {items:[record.item], physical:true, planeHoles:true, stackKeys});
+      if (record.copper) return record.copper;
+      const {item} = record, row = globalThis.WafflePackedBoard.plain(item);
+      const geo = K().extract(doc, currentDefs(), {items:[row], physical:true, planeHoles:true, stackKeys});
+      // The features name their object. A packed one's plain copy is let go once it is read.
+      const name = f => {
+        for (const key of ["item", "parent", "part"]) if (f[key] === row) f[key] = item;
+        f.pieces?.forEach(name);
+      };
+      if (row !== item) for (const list of [geo.copper, geo.tracks, geo.vias, geo.holes, geo.pads, geo.testpoints, geo.silk]) list.forEach(name);
+      return record.copper = geo;
     }
 
     function spanOf(item) {

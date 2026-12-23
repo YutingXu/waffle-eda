@@ -283,6 +283,14 @@ globalThis.WaffleKeymap = (() => {
   // the test of the editor's selectionFacts]. It is the one answer to "can it act now", asked by the menu bar, the toolbars,
   // the context menu, the palette and the command itself (editor.js act). A command without it needs nothing, or asks for
   // its object once started.
+  // The tools that place, route, arrange or measure on a board need one in front first, however they are started: none
+  // opens it for the user. (The windows about a board, its checks and its outputs do.)
+  const NO_BOARD="Open a board layout first.";
+  const BOARD_TOOLS=new RegExp("^(?:"+["via","via-fence","fence-.+","pcb-(?:pad|fill|region|polygon|pour-cutout|line|keepout-.+|arc-.+|dim-.+)",
+    "polygon-(?:pour|slice|combine|subtract)","repour(?:-selected)?","measure-(?:primitives|selected)","board-(?:edit-vertices|cutout-.+)","rooms?-.+",
+    "arrange-.+","autoplace-proposal","plan-power-planes","place-(?:support|decoupling|terminations)","designators-place","teardrops","split-region","add-bend-line",
+    "(?:pin|gate)-swap","swap-optimise","route-(?:diffpair|bus|multi|corridor|gloss|retrace|tabs|tabs-trapezoid)","bus-(?:tune-group|reroute)",
+    "diffpair-(?:retrace|gloss)","length-tune.*","phase-tune-static","autoroute(?:-.+)?","unroute-.+","delete-net-copper","fanout","logo","waffle-.+"].join("|")+")$");
   const some=f=>f.items.length>0;
   const SELECTION={
     some:[f=>f.textOf?"This text belongs to "+f.textOf+". Drag it to move it, or hide it in Properties.":"Select an object first.",some],
@@ -297,16 +305,16 @@ globalThis.WaffleKeymap = (() => {
     samePours:["Select two or more polygon pours on the same layer and net.",f=>f.pours.length>1&&f.pours.every(p=>p.layer===f.pours[0].layer&&(p.net||"")===(f.pours[0].net||""))],
     union:["The selection has no union.",f=>[...f.unions].some(Boolean)],
     unionAndMore:["Select a union member and the objects to add.",f=>f.unions.size>1],
-    lengths:["Select tracks or lines to measure their length.",f=>f.kind==="pcb"&&f.items.some(i=>(i.kind==="track"||i.kind==="graphic")&&i.points&&!i.fill&&!i.dimension)],
+    lengths:["Select tracks or lines to measure their length.",f=>f.items.some(i=>(i.kind==="track"||i.kind==="graphic")&&i.points&&!i.fill&&!i.dimension)],
     net:["Select an object on a net first.",f=>!!f.net],
-    boardNet:["Select a track or via on a net first.",f=>f.kind!=="pcb"||!!f.net],
+    boardNet:["Select a track or via on a net first.",f=>!!f.net],
     checkNet:["Select an object on a net or highlight a net to run DRC.",f=>f.kind!=="pcb"||!!f.net||f.parts.some(p=>Object.values(p.pinNets||{}).some(Boolean))],
     probe:["Select a component, pin or net to cross-probe.",f=>f.parts.length>0||!!f.net],
     history:["Select a part, net or track to see its history.",f=>some(f)||!!f.highlight],
     turn:[f=>!some(f)&&!f.held?"Select objects to rotate.":!f.held&&f.stays||"Nothing here rotates.",f=>f.turns],
     flip:["Select components to flip.",f=>f.kind!=="pcb"||some(f)||f.held],
     mirror:["Select parts, wires or graphics to mirror. While placing or dragging, press X or Y.",f=>f.kind!=="schematic"||some(f)||f.held],
-    corridor:["Select a room's components, or one closed shape or region, to route in.",f=>f.kind!=="pcb"||some(f)||f.corridor]
+    corridor:["Select a room's components, or one closed shape or region, to route in.",f=>some(f)||f.corridor]
   };
   const nudge=(d,v,n)=>({action:d,param:v.map(x=>x*n),repeatable:true,...(d==="nudge"?{edits:"selection",needs:"some"}:{})});
   const BUILTIN=[
@@ -507,8 +515,9 @@ globalThis.WaffleKeymap = (() => {
   // The needs by action: every row of an action has the same.
   let needing=null;
   const needs=()=>needing??=new Map([...commands.values()].filter(c=>c.needs).map(c=>[c.action,c.needs]));
-  // "" when the command can act on this selection, else what to tell the user.
+  // "" when the command can act on this document and selection, else what to tell the user.
   function refusal(action,facts){
+    if(facts.kind!=="pcb"&&BOARD_TOOLS.test(action))return NO_BOARD;
     const [say,test]=needs().get(action)||[];
     return !test||test(facts)?"":typeof say==="function"?say(facts):say;
   }
