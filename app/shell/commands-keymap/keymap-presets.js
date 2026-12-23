@@ -184,7 +184,7 @@ globalThis.WaffleKeymapPresets = (() => {
     // Rotate and flip.
     ["R","rotate-ccw","rotatable && !routing && carrying"],["Shift+R","rotate-cw","rotatable && !routing && carrying"],
     ["Mod+R","rotate-ccw","rotatable && !routing"],["Mod+Shift+R","rotate-cw","rotatable && !routing"],
-    ["F","flip-side","pcb && !view3d && (selection || carrying)"],
+    ["F","flip-side","pcb && !view3d && (selection || carrying)"],["L","flip-side","pcb && view3d && (selection || carrying)",null,false,NEW],
     ["Shift+H","mirror-x","schematic && (selection || placing || dragging)"],["Shift+V","mirror-y","schematic && (selection || placing || dragging)"],
     // Tools: one letter each, as in Figma (V move, H hand).
     ["V","select","!routing","Select"],["H","pan","","Hand (pan)"],["R","route","!placing && !carrying","Route"],["W","route","!placing && !carrying","Wire"],
@@ -192,7 +192,7 @@ globalThis.WaffleKeymapPresets = (() => {
     ["N","label",SCH_IDLE,"Net label"],["N","unrouted",PCB_IDLE,"Unrouted connections"],["T","sch-text",SCH_IDLE,"Text"],["T","label",PCB_IDLE,"Text (string)"],
     ["J","junction",SCH_IDLE,"Junction"],["B","sch-bus",SCH_IDLE,"Bus"],["Shift+V","via",PCB_IDLE,"Via"],["D","route-diffpair",PCB_IDLE,"Differential pair"],
     ["U","length-tune",PCB_IDLE,"Length tuning"],["Shift+U","length-tune-pair",PCB_IDLE,"Diff pair tuning"],
-    ["M","measure","!placing","Measure"],["Shift+M","measure-primitives",PCB_IDLE,"Measure clearance"],["L","view-config",PCB_IDLE,"Layers"],
+    ["M","measure","!placing","Measure"],["Shift+M","measure-primitives",PCB_IDLE,"Measure clearance"],["L","view-config",PCB_IDLE+" && !(view3d && (selection || carrying))","Layers",false,{was:"L",wasWhen:PCB_IDLE}],
     ["C","comment-mode","!placing","Comment"],["Shift+L","lasso-select","!placing","Lasso"],["G","grid-next","","Next snap grid"],["Shift+G","grid-prev","","Previous snap grid"],["Shift+C","query-clear"],
     // View.
     ["Mod+=","zoom-in"],["Mod++","zoom-in"],["Mod+-","zoom-out"],K.documentFitBinding,["+","zoom-in"],["-","zoom-out"],["PageUp","zoom-in-pointer"],["PageDown","zoom-out-pointer"],
@@ -249,12 +249,12 @@ globalThis.WaffleKeymapPresets = (() => {
     "Alt+A":"Figma: align left.","Alt+D":"Figma: align right.","Alt+W":"Figma: align top.","Alt+S":"Figma: align bottom.","Alt+H":"Figma: align horizontal centres.","Alt+V":"Figma: align vertical centres.",
     "Alt+Shift+H":"Distribute horizontally (Figma's ⌃⌥H would be AltGr on European PC layouts).","Alt+Shift+V":"Distribute vertically.","Alt+G":"Align to grid.",
     "R":"Route (Figma-style tool letter). While placing or moving something that rotates, R rotates it.","Shift+R":"Rotate the other way while placing; routing conflict mode while routing.",
-    "Mod+R":"Rotate the selection without picking it up.","Mod+Shift+R":"Rotate the selection clockwise.","F":"KiCad: F flips a part to the other side. In 3D, flip the view.",
+    "Mod+R":"Rotate the selection without picking it up.","Mod+Shift+R":"Rotate the selection clockwise.","F":"KiCad: F flips a part to the other side. In 3D, flip the view (L flips the part).",
     "Shift+H":"Figma: flip horizontal (schematic mirror X).","Shift+V":"Figma: flip vertical (schematic mirror Y); on boards, the via tool; while routing, the via size chooser.",
     "V":"Figma: V is the move/select tool. While routing, V adds a via (KiCad).","H":"Figma: H is the hand tool.","W":"Wire (both editors run the route tool). While routing, W chooses the track width.",
     "P":"Place a component from the library.","Shift+P":"Boards: polygon pour. Sheets: power port.","N":"Sheets: net label. Boards: show unrouted connections.","T":"Text (sheets: text string; boards: string).",
     "J":"Junction.","B":"Bus.","Shift+B":"Bus routing.","D":"Differential pair routing.","U":"Length tuning (tune).","Shift+U":"Differential pair length tuning.",
-    "M":"Measure. While routing, M cycles the corner mode (90°, 45°, free).","Shift+M":"Measure clearance between primitives.","L":"Layers (View Configuration).",
+    "M":"Measure. While routing, M cycles the corner mode (90°, 45°, free).","Shift+M":"Measure clearance between primitives.","L":"Layers (View Configuration). In 3D with something selected, L flips it to the other side, as in the Altium-style set, because F flips the view there.",
     "C":"Figma: C is comments (annotate mode).","Shift+L":"Lasso select.","G":"Next snap grid.","Shift+G":"Previous snap grid.","Shift+C":"Clear the filter and net highlight.",
     "Mod+=":"macOS: Zoom In.","Mod++":"As ⌘=.","Mod+-":"macOS: Zoom Out.","Mod+0":"The native View › Fit document shortcut.","+":"Figma: + zooms in.","-":"Figma: − zooms out.",
     "PageUp":"Zoom in at the cursor.","PageDown":"Zoom out at the cursor.","Mod+[":"Safari, Finder, Xcode: Back (view history).","Mod+]":"Forward (view history).",

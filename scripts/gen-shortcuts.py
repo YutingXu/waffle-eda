@@ -197,7 +197,7 @@ def render(data):
       "for 7 on German ones, add to a selection memory with `Mod+Shift` and the digit. On a Mac use Control+Shift for 3, 4 "
       "and 5, because macOS takes ⇧⌘3 to ⇧⌘5 for screenshots.")
     w("- Waffle 0.8.7 and earlier saved a recorded `Shift` and digit as the character, such as `!`. That shortcut runs instead "
-      "of the preset's `Shift+1`, and Keyboard Shortcuts cannot list the clash. Record the key again to see it.")
+      "of the preset's `Shift+1`, and Keyboard Shortcuts cannot list the clash. To see it, remove that key in Keyboard Shortcuts and add it again.")
     w("- **Context** says where a binding applies (for example only on boards, or only while routing).")
     w("- Your bindings override preset bindings in the same context. A live sequence prefix still takes precedence "
       "over a single key. Keyboard Shortcuts flags both clashes and keys hidden by a sequence.")

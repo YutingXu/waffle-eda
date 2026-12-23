@@ -114,6 +114,40 @@ for (const [set, id, ...keys] of [["classic", "find-replace", "Mod+H"], ["kicad"
   N.resetAll(); N.setPreset(set); const kept = rows(N, id).filter(r => !keys.includes(r)); assert.ok(kept.length);
   for (const key of keys) N.removeBinding(id, rows(N, id).indexOf(key)); same(rows(N, id), kept); now.read(now.text()); same(rows(N, id), kept, id + " keeps its other key in " + set);
 }
+// The first edit here of a command whose keys such a map changed gives it what the edit says and nothing else: no key that
+// the set gained since, also not when its last key goes. A row kept from 0.8.7 may show as
+// what it became: Ctrl and an arrow as Mod and the arrow, and L for Layers in Modern without the 3D selection.
+{
+  const text = r => r.key + (r.when ? " [" + r.when + "]" : ""), saved = (set, id, was, list) => JSON.stringify({format: "atrium-keys", version: 1, preset: set, bindings: {[id]: list}, changes: {[id]: {list,
+    add: list.filter(x => !was.some(y => text(x) === text(y))), remove: was.filter(x => !list.some(y => text(x) === text(y)))}}});
+  const change = {"replaced": was => [{key: X}, ...was.slice(1)], "added": was => [...was, {key: X}], "all replaced": () => [{key: X}]};
+  const act = {"add": id => N.addBinding(id, Y), "replace": id => N.replaceBinding(id, 0, Y), "remove": id => N.removeBinding(id, 0), "remove all": id => { while (rows(N, id).length) N.removeBinding(id, 0); }};
+  const result = {"add": r => [...r, Y], "replace": r => [Y + (r[0].match(/ \[.*/) || [""])[0], ...r.slice(1)], "remove": r => r.slice(1), "remove all": () => []}, kept = r => r.replace(/^Ctrl(?=.*\+(Left|Right|Up|Down)\b)/, "Mod").replace(/^(L \[pcb && !placing) && !\(view3d.*/, "$1]");
+  let gained = 0;
+  for (const set of SETS) for (const id of ids) {
+    O.resetAll(); O.setPreset(set); N.resetAll(); N.setPreset(set); const was = O.bindingsFor(id).map(b => ({key: b.key, ...(b.when && {when: b.when})}));
+    if (rows(N, id).every(r => rows(O, id).includes(r))) continue;
+    gained++;
+    for (const [what, f] of Object.entries(change)) {
+      O.setBindings(id, f(was)); const maps = {"0.8.7": old.text(), "before seen": saved(set, id, was, f(was))};
+      for (const [from, map] of Object.entries(maps)) for (const op of Object.keys(act)) {
+        now.read(map); const want = result[op](rows(N, id)).map(kept), m = [id, set, what, from, op].join(", "); act[op](id);
+        same(rows(N, id).map(kept), want, m); now.read(now.text()); same(rows(N, id).map(kept), want, m + ", reloaded");
+      }
+    }
+  }
+  assert.ok(gained > 40);
+}
+// A command cleared in one set and then given a key in another, where a new key shows, gets only that key where it was
+// cleared, and the new key stays in the other set. So it does when an old key is replaced or removed there.
+for (const [edit, there] of [[() => N.addBinding("zoom-in", Y), ["Mod+=", "Mod++", Y]], [() => N.replaceBinding("zoom-in", 0, Y), [Y, "Mod++"]], [() => N.removeBinding("zoom-in", 0), ["Mod++"]]]) {
+  now.read(JSON.stringify({format: "atrium-keys", version: 1, preset: "classic", bindings: {"zoom-in": []}, changes: {"zoom-in": {list: [], add: [], remove: [{key: "+", when: ""}]}}}));
+  N.setPreset("altium"); same(rows(N, "zoom-in"), ["Mod+=", "Mod++"]); edit();
+  for (let i = 0; i < 2; i++) { N.setPreset("classic"); same(rows(N, "zoom-in"), there.includes(Y) ? [Y] : []); N.setPreset("altium"); same(rows(N, "zoom-in"), there); now.read(now.text()); }
+}
+// Given a key where it was cleared, the command keeps its keys in the other set.
+now.read(JSON.stringify({format: "atrium-keys", version: 1, preset: "classic", bindings: {"zoom-in": []}, changes: {"zoom-in": {list: [], add: [], remove: [{key: "+", when: ""}]}}}));
+N.addBinding("zoom-in", Y); same(rows(N, "zoom-in"), [Y]); N.setPreset("altium"); same(rows(N, "zoom-in"), ["Mod+=", "Mod++", Y]);
 
 // ---- 3. Back into 0.8.7: the same keys do the same things; what it then changes is what counts here
 const STATES = ["pcb", "schematic"].flatMap(kind => [{}, {tool: "move-object", interactive: true}, {tool: "place", interactive: true}, {dragging: true}, {tool: "route", interactive: true}]

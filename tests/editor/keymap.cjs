@@ -413,7 +413,8 @@ KM.setPreset("altium");
     ["Mod+L",P,"goto-location"],["Mod+L",routing,"command-bar"],["Mod+L",placing,"command-bar"],
     ["R",P,"route"],["R",sel,"route"],["R",placing,"rotate-ccw"],["Shift+R",placing,"rotate-cw"],["Shift+R",routing,"route-conflict"],["V",P,"select"],["V",routing,"route-via"],
     ["P",P,"library"],["W",S,"route"],["W",routing,"route-width-pick"],["N",S,"label"],["T",S,"sch-text"],["T",P,"label"],["M",P,"measure"],["M",routing,"route-mode"],
-    ["L",P,"view-config"],["H",P,"pan"],["Space",P,"pan-hold"],["Space",routing,"pan-hold"],["Space",placing,"pan-hold"],["Shift+Space",routing,"route-bend"],
+    ["L",P,"view-config"],["L",sel,"view-config"],["L",dragging,"view-config"],["L",{...P,view3d:true},"view-config"],["L",{...sel,view3d:true},"flip-side"],["L",{...dragging,view3d:true},"flip-side"],["F",sel,"flip-side"],["F",{...sel,view3d:true},"view3d-flip"],
+    ["H",P,"pan"],["Space",P,"pan-hold"],["Space",routing,"pan-hold"],["Space",placing,"pan-hold"],["Shift+Space",routing,"route-bend"],
     ["Left",sel,"nudge-left"],["Left",placing,"cursor-left"],["Left",P,"camera-pan-left"],["Alt+A",sel,"align-left"],["]",P,"layer-next"],["]",tuning,"length-rounding-up"],
     ["Escape",routing,"escape"],["Backspace",routing,"route-back"],["Backspace",sel,"delete"],["Shift+Space",dragging,"move-corner-mode"],
     // No Altium sequences or Ctrl-isms.

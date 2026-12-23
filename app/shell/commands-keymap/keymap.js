@@ -529,7 +529,7 @@ globalThis.WaffleKeymap = (() => {
   const documentFitBinding=["Mod+"+fitDocument.nativeKey,fitDocument.id];
 
   // Default bindings in hint order: [keys, command, when, hint label, any Shift, extra]. `was` in `extra` marks a row
-  // added or changed since 0.8.7: the key it had there, or "" for none. A row with `mac` comes first on macOS.
+  // added or changed since 0.8.7: the key it had there (`wasWhen`: its context there), or "" for none. A row with `mac` comes first on macOS.
   // On Mac, keep Ctrl+W/M/H distinct from the system's Command+W/M/H.
   const NEW={was:""};
   const DEFAULTS=[
@@ -664,7 +664,7 @@ globalThis.WaffleKeymap = (() => {
     const m=new Map();
     list.forEach(([keys,id,when,label,anyShift,extra],order)=>{
       if(!m.has(id))m.set(id,[]);
-      m.get(id).push({key:keys,when:when||"",label:label||undefined,anyShift:!!anyShift,order,lead:!!extra?.lead,...(extra?.was!==undefined&&{was:extra.was}),...(extra?.mac&&{mac:true})});
+      m.get(id).push({key:keys,when:when||"",label:label||undefined,anyShift:!!anyShift,order,lead:!!extra?.lead,...(extra?.was!==undefined&&{was:extra.was,wasWhen:extra.wasWhen}),...(extra?.mac&&{mac:true})});
     });
     return m;
   }
@@ -696,7 +696,8 @@ globalThis.WaffleKeymap = (() => {
   let storage=null;try{storage=globalThis.localStorage||null;}catch{}
   // What the user changed, by command: {add, remove} rows, which hold in every set (with `clear`, none of a set's own
   // keys count), or the whole `list` as an older file has it, made in `set`. Until the command is edited here, all its
-  // keys in that set rank as the user's, as they did there. `seen`: edited here, with the keys that sets gained since 0.8.7.
+  // keys in that set rank as the user's, as they did there. A removed row has `seen` when it was removed here, where the
+  // keys that sets gained since 0.8.7 show too.
   let presetName="altium",user=new Map(),newer=false,compiled=null,bindingRevision=0;
   const listeners=new Set();
   function load(){
@@ -717,7 +718,7 @@ globalThis.WaffleKeymap = (() => {
     const bindings={},changes={};
     for(const [id,own] of user){
       const whole=own.list&&!own.add,change=changeOf(id),list=bindings[id]=listed(own.list&&(whole&&own.set===presetName||!known(id))?own.list:effective(id));
-      if(!whole||own.set!==presetName)changes[id]={list,...(change&&{add:change.add,remove:change.remove,clear:change.clear}),set:own.set,seen:own.seen};
+      if(!whole||own.set!==presetName)changes[id]={list,...(change&&{add:change.add,remove:change.remove,clear:change.clear}),set:own.set};
     }
     return {format:"atrium-keys",version:VERSION,preset:presetName,bindings,...(Object.keys(changes).length?{changes}:{})};
   }
@@ -737,11 +738,11 @@ globalThis.WaffleKeymap = (() => {
         try{
           const key=normalize(k),strange=strangeName(parseWhen(when));
           if(strange)problems.push(id+": "+strange+" The key is kept.");
-          return [{key,when,...(x.press?{press:normalize(x.press)}:{}),...(x.at>=0?{at:x.at}:{})}];
+          return [{key,when,...(x.press?{press:normalize(x.press)}:{}),...(x.at>=0?{at:x.at}:{}),...(x.seen===true?{seen:true}:{})}];
         }catch(e){problems.push(id+": "+e.message);return [];}
       });
       const list=read(rows),change=d.changes?.[id],ours=change&&JSON.stringify(change.list)===JSON.stringify(rows);
-      if(ours&&Array.isArray(change.add)&&Array.isArray(change.remove))next.set(id,{list,add:read(change.add),remove:read(change.remove),clear:change.clear===true||undefined,seen:change.seen===true||undefined,set:isSet(change.set)?change.set:undefined});
+      if(ours&&Array.isArray(change.add)&&Array.isArray(change.remove))next.set(id,{list,add:read(change.add),remove:read(change.remove),clear:change.clear===true||undefined,set:isSet(change.set)?change.set:undefined});
       // Only an explicit empty list clears the command's binding.
       else if(list.length||!rows.length)next.set(id,{list,set:ours&&isSet(change.set)?change.set:preset});
     }
@@ -761,7 +762,7 @@ globalThis.WaffleKeymap = (() => {
   const keyText=key=>{try{return normalize(key);}catch{/* silent: probe: build() reports a default key that cannot be read */return key;}};
   const sameKey=(a,b)=>keyText(a.key)===keyText(b.key)&&(a.when||"")===(b.when||"");
   // A set's keys as 0.8.7 had them, for a whole list from there: a key added since is not one its user removed.
-  const asBefore=list=>list.flatMap(x=>x.was===undefined?[x]:x.was?[{...x,key:x.was}]:[]);
+  const earlier=x=>({...x,key:x.was,when:x.wasWhen??x.when}),asBefore=list=>list.flatMap(x=>x.was===undefined?[x]:x.was?[earlier(x)]:[]);
   const has=(list,x)=>list.some(y=>sameKey(x,y)),without=(list,gone)=>list.filter(x=>!has(gone,x));
   // Whether a set's own keys for a command are there to compare with: its lazy module may not have loaded yet.
   const known=(id,preset=presetName)=>commands.has(id)&&!!PRESETS[preset];
@@ -779,19 +780,20 @@ globalThis.WaffleKeymap = (() => {
   }
   // A command's keys now: the set's own without those removed, and those added. `source` says where each comes from.
   // A removed key that the set has only in other contexts is removed there too. Where only the present key of a changed
-  // row was removed, in another set, the row has its earlier key. A command that a map from before `seen` leaves without
-  // any of the keys a set had then is not given the set's new ones.
+  // row was removed, in another set, the row has its earlier key. Where all the keys a set had in 0.8.7 were removed
+  // before it gained others (no `seen`), the command is not given those.
   function effective(id){
     const own=user.get(id),change=own&&changeOf(id),set=base(id),from=set.source,source=own?.set===presetName?"user":from;
     const list=source==="user"&&!own.add?asBefore(set.list):set.list;
     if(!change)return (own?.list||list).map(x=>({...x,source:own?"user":from}));
-    const gone=x=>change.clear||change.remove.some(y=>sameKey(x,y)||keyText(x.key)===keyText(y.key)&&!has(list,y));
+    const gone=(x,by=change.remove)=>change.clear||by.some(y=>sameKey(x,y)||keyText(x.key)===keyText(y.key)&&!has(list,y));
+    const old=asBefore(list),unseen=change.remove.filter(y=>!y.seen),cleared=old.length&&old.every(x=>gone(x,unseen));
     const left=x=>{
       if(has(change.add,x))return [x];
-      const before=x.was?{...x,key:x.was}:x;return gone(before)?[]:gone(x)?[before]:[x];
+      if(cleared&&x.was==="")return [];
+      const before=x.was?earlier(x):x;return gone(before)?[]:gone(x)?[before]:[x];
     };
-    let out=list.flatMap(left).map(x=>({...x,source}));
-    if(own&&!own.seen&&asBefore(list).length&&out.every(x=>x.was===""))out=[];
+    const out=list.flatMap(left).map(x=>({...x,source}));
     for(const x of without(change.add,out).sort((a,b)=>(a.at??99)-(b.at??99)))out.splice(x.at??out.length,0,{...x,source:"user"});
     return out;
   }
@@ -1063,13 +1065,13 @@ globalThis.WaffleKeymap = (() => {
       for(const x of without(next,now)){const strange=strangeName(parseWhen(x.when));if(strange)throw Error(strange);}
       const own=known(id)&&changeOf(id);
       if(own){
-        const {add,remove}=difference(now,next),set=base(id).list;
-        // Removing a row also removes the key it had in 0.8.7. A command that shows no key stays without the set's own when
-        // it is given one.
-        const rows=set.filter(x=>!now.length||has(remove,x)).flatMap(x=>x.was?[x,{...x,key:x.was}]:[x]),before=remove.filter(x=>has(asBefore(set),x));
-        own.add=[...without(own.add,remove),...add];
-        for(const x of [...rows,...before])if(!has(own.remove,x))own.remove=[...own.remove,{key:keyText(x.key),when:x.when||""}];
-        if(own.add.length||own.remove.length||own.clear)user.set(id,{list:next,add:own.add,remove:own.remove,clear:own.clear,seen:true});else user.delete(id);
+        const {add,remove}=difference(now,next),change={list:next,add:[...without(own.add,remove),...add],remove:own.remove,clear:own.clear};
+        user.set(id,change);
+        // The command then has the keys in `next` and no others: what the set would still give it is removed, first a row's
+        // key and then the one it had in 0.8.7. A row not shown yet may take the place of its earlier key.
+        const extra=x=>!has(next,x)&&!(x.was&&!has(now,x)&&has(next,earlier(x)));
+        for(let more;(more=effective(id).filter(extra)).length;)change.remove=[...change.remove,...more.map(x=>({key:keyText(x.key),when:x.when||"",seen:true}))];
+        if(!change.add.length&&!change.remove.length&&!change.clear)user.delete(id);
       }else user.set(id,{list:next,set:presetName});
     }
     changed();
