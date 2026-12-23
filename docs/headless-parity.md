@@ -138,7 +138,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `board-cutouts` | Board cutouts… | design | `set_board_outline` |
 | `board-dimensions` | Edit dimensions… | design | `set_board_outline` |
 | `board-edit-vertices` | Edit outline vertices | design | `set_board_outline` |
-| `board-properties` |  | packages/onboarding-compat/altium-keys.js registerAction | interactive only: opens the Properties panel on a double-clicked object; headless edits use run_command. |
+| `board-properties` | Properties of the selected object | packages/onboarding-compat/altium-keys.js registerAction | interactive only: opens the Properties panel on a double-clicked object; headless edits use run_command. |
 | `board-shape` | Define from selected objects… | design | `set_board_outline` |
 | `board-wizard` | Board wizard… | design | `set_board_outline` |
 | `bom` | Bill of materials… | reports | `generate_bom` |
