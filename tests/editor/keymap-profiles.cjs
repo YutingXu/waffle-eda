@@ -73,6 +73,13 @@ function samples() {
   return states;
 }
 
+// The key map's own list of states, which finds clashes, must have all of these. Pair tuning has the state of length tuning.
+{
+  const word = ({documentId, tool, suggestion, suggestTab, ...rest}) => JSON.stringify([tool === "length-tune-pair" ? "length-tune" : tool, !!suggestion, !!suggestTab, ...Object.entries(rest).filter(([, on]) => on).sort()]);
+  const known = new Set(keymap.contexts().map(({__assume, ...state}) => word(state)));
+  assert.deepEqual(samples().filter(state => !known.has(word(state))), [], "states the key map does not know");
+}
+
 const keyPairs = {Backquote: "`~", Minus: "-_", Equal: "=+", Backslash: "\\|", Slash: "/?", Comma: ",<", Period: ".>",
   Quote: "'\"", Semicolon: ";:", BracketLeft: "[{", BracketRight: "]}", Digit0: "0)", Digit1: "1!", Digit2: "2@", Digit3: "3#",
   Digit4: "4$", Digit5: "5%", Digit6: "6^", Digit7: "7&", Digit8: "8*", Digit9: "9("};

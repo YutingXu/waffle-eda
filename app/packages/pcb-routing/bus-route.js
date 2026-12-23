@@ -1953,8 +1953,7 @@ globalThis.WaffleBusRoute = (() => {
   const HINT_KEY = "atrium.busRoute.hint";
   function busShortcut(action) {
     const K = globalThis.WaffleKeymap, id = "bus:" + action;
-    const state = {kind: host.doc().kind, tool: host.tool(), canvas: true, interactive: true,
-      busRouting: !!host.routeSessionNow?.()?.bus || !!host.liveRoute?.()?.preview?.bus, canProperties: true};
+    const state = K?.stateOf({kind: host.doc().kind, tool: host.tool(), canvas: true, bus: !!host.routeSessionNow?.()?.bus || !!host.liveRoute?.()?.preview?.bus});
     return K?.bindingsFor(id).find(binding => K.resolve(binding.key, state) === id)?.key;
   }
   // The keys that change the layer of a route, as the active key map has them.

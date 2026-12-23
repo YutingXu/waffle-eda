@@ -901,7 +901,7 @@ globalThis.WafflePCBEdit = (() => {
       ctx.draw();
     }
     function flippedText() {
-      const key = globalThis.WaffleKeymap?.hintFor("flip-side", "pcb", {carrying: true});
+      const key = globalThis.WaffleKeymap?.hintFor("flip-side", "pcb", {held: true});
       return "Flipped to the other side." + (key ? " Press " + key + " to flip it back." : "");
     }
     // The objects in the hand as they would land: {items, defs, bounds}.

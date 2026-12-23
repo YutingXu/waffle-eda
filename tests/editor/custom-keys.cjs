@@ -26,6 +26,22 @@ function edits(h, set, f, text) {
   h.read(JSON.stringify(JSON.parse(h.K.exportJSON())));
 }
 
+// The commands whose keys changed on purpose since 0.8.7, by set, in key or in context. All others have the keys they had there,
+// and some gained one. A map from 0.8.7 has the new key at once where the user left the old one alone (`turned`).
+const NUDGE = ["left", "right", "up", "down"].flatMap(d => ["nudge-" + d, "nudge-" + d + "-10"]), HELD = ["mirror-x", "mirror-y", "flip-side", "view-config"];
+const ON_PURPOSE = {altium: ["deselect", "label", "move-corner-mode", "move-properties", ...HELD, ...NUDGE], classic: ["deselect", "label", ...HELD, ...NUDGE], kicad: ["label", ...HELD, ...NUDGE],
+  allegro: ["command-bar", "label", "move-corner-mode", "move-properties", "rubber-stamp", ...HELD, ...NUDGE], modern: ["move-corner-mode", "move-properties", "rotate-ccw", "rotate-cw", "route", ...HELD]};
+ON_PURPOSE.vscode = ON_PURPOSE.rts = ON_PURPOSE.altium;
+const theirs = {}, ours = {}, like = r => r.replace("Ctrl+", "Mod+").split(" [")[0];
+for (const s of SETS) {
+  O.setPreset(s); N.setPreset(s); theirs[s] = each(id => rows(O, id)); ours[s] = each(id => rows(N, id));
+  same(ids.filter(id => theirs[s][id].some(r => !ours[s][id].includes(r))).sort(), [...ON_PURPOSE[s]].sort(), "changed on purpose in " + s);
+}
+// L in the 3D view was Layers in Modern and now flips the part: a key that went from one command to another goes at once too.
+const PASSED_ON = {modern: {"flip-side": ["L [pcb && view3d && (selection || carrying)]"]}};
+const turned = (set, id, list) => [...list.map(r => theirs[set][id].includes(r) && !ours[set][id].includes(r) ? ours[set][id].find(n => like(n) === like(r)) : r),
+  ...list.some(r => theirs[set][id].includes(r)) && PASSED_ON[set]?.[id] || []];
+
 // ---- 1. A key added or removed in one set holds in every set, also after an edit there; other keys keep their flags
 for (const from of SETS) {
   const plus = id => X + " |  | false | false | ";
@@ -52,7 +68,7 @@ same(rows(N, "measure"), ["Mod+Shift+M"]); N.addBinding("measure", X); N.setPres
 // A removed key stays removed when a later release gives it another context.
 {
   const later = load(NOW), K = later.K; K.setPreset("kicad"); K.removeBinding("flip-side", K.bindingsFor("flip-side").findIndex(b => b.key === "L"));
-  K.definePreset("kicad", {bindings: {"flip-side": [{key: "L", when: "pcb && selection"}, {key: "F", when: "pcb"}]}});
+  K.definePreset("kicad", {rows: [["L", "flip-side", "pcb && selection"], ["F", "flip-side", "pcb"]]});
   same(rows(K, "flip-side"), ["F [pcb]"]); later.read(later.text()); same(rows(K, "flip-side"), ["F [pcb]"]);
 }
 // Undoing a change leaves nothing behind; an edited key keeps its place.
@@ -67,9 +83,16 @@ const CHANGES = {
 for (const set of SETS) for (const [what, change] of Object.entries(CHANGES)) {
   edits(old, set, change);
   const text = old.text(), had = each(id => rows(O, id)), writes = now.g.writes;
-  now.read(text); same(sorted(each(id => rows(N, id))), sorted(had), what + " in 0.8.7's " + set);
+  now.read(text); same(sorted(each(id => rows(N, id))), sorted(each(id => turned(set, id, had[id]))), what + " in 0.8.7's " + set);
   assert.equal(now.text(), text); assert.equal(now.g.writes, writes, "opening a file does not write it");
   if (!/typed|more/.test(what)) for (const other of SETS) { N.setPreset(other); if (/added|replaced/.test(what)) for (const id of ids) assert.ok(rows(N, id).includes(X) || !had[id].includes(X), id + " keeps the added key in " + other); }
+}
+// Each set as it says 0.8.7 had it (the marks of its rows) is the set that 0.8.7 has: where every command there was given
+// one more key, that key is the only difference found for any of them.
+for (const set of SETS) {
+  edits(old, set, id => O.addBinding(id, X)); now.read(old.text()); N.setPreset(set === "kicad" ? "altium" : "kicad");
+  const {changes} = JSON.parse(now.text());
+  same(each(id => [changes[id].add.map(x => x.key), changes[id].remove]), each(() => [[X], []]), set + " as 0.8.7 had it");
 }
 // A key given to a set since then is not one that the user of such a file removed: in every set the command keeps the
 // presses it had there, except those of a key the file leaves out.
@@ -83,21 +106,21 @@ for (const set of SETS) {
 // Ctrl+Left, removed in Waffle Classic before it became Mod+Left there, stays removed, and only there.
 now.read(JSON.stringify({format: "atrium-keys", version: 1, preset: "classic", bindings: {"nudge-left": [{key: X}]},
   changes: {"nudge-left": {list: [{key: X}], add: [{key: X}], remove: [{key: "Ctrl+Left", when: "canvas && selection"}]}}}));
-same(rows(N, "nudge-left"), [X]); N.setPreset("altium"); assert.ok(rows(N, "nudge-left").includes("Mod+Left [canvas && selection]"));
+same(rows(N, "nudge-left"), [X]); N.setPreset("altium"); assert.ok(rows(N, "nudge-left").includes("Mod+Left [(canvas || view3d) && selection]"));
 // Mod+arrow, replaced in a set that had it in 0.8.7 or in a build before these keys, leaves the Ctrl+arrow of the other two sets. There it can be removed too.
 for (const set of SETS.filter(s => /^(altium|vscode|allegro|rts)$/.test(s))) for (const id of ["nudge-left", "nudge-up-10"]) {
-  const key = id === "nudge-left" ? "Left" : "Shift+Up", when = " [canvas && selection]";
+  const key = id === "nudge-left" ? "Left" : "Shift+Up", when = " [canvas && selection]", here = " [(canvas || view3d) && selection]";
   const row = {key: "Mod+" + key, when: "canvas && selection"}, x = {key: X, when: row.when};
   O.resetAll(); O.setPreset(set); O.replaceBinding(id, 0, X);
   for (const text of [old.text(), JSON.stringify({format: "atrium-keys", version: 1, preset: set, bindings: {[id]: [x]}, changes: {[id]: {list: [x], add: [{...x, at: 0}], remove: [row]}}})])
     for (const other of ["classic", "kicad"]) {
-      now.read(text); same(rows(N, id), [X + when]); N.setPreset(other); same(rows(N, id).sort(), [X + when, "Ctrl+" + key + when].sort(), id + " in " + other + ", replaced in " + set);
-      N.removeBinding(id, rows(N, id).indexOf("Ctrl+" + key + when)); now.read(now.text()); same(rows(N, id), [X + when]); N.setPreset(set); same(rows(N, id), [X + when]);
+      now.read(text); same(rows(N, id), [X + when]); N.setPreset(other); same(rows(N, id).sort(), [X + when, "Ctrl+" + key + here].sort(), id + " in " + other + ", replaced in " + set);
+      N.removeBinding(id, rows(N, id).indexOf("Ctrl+" + key + here)); now.read(now.text()); same(rows(N, id), [X + when]); N.setPreset(set); same(rows(N, id), [X + when]);
     }
 }
 // Mod+arrow becomes Ctrl+arrow, and the other way round, in Waffle Classic and KiCad-like as in any set.
 for (const mac of [true, false]) for (const set of ["classic", "kicad"]) {
-  N.setPlatform(mac); N.resetAll(); N.setPreset(set); const when = " [canvas && selection]", shown = () => N.hintKey("nudge-left", "pcb");
+  N.setPlatform(mac); N.resetAll(); N.setPreset(set); const when = " [(canvas || view3d) && selection]", shown = () => N.hintKey("nudge-left", "pcb");
   for (const key of ["Ctrl+Left", "Mod+Left", "Ctrl+Left"]) {
     N.replaceBinding("nudge-left", 0, key); for (let i = 0; i < 2; i++) { same(rows(N, "nudge-left"), [key + when], set + ", replaced by " + key); assert.equal(shown(), key); now.read(now.text()); }
   }
@@ -191,13 +214,15 @@ const STATES = ["pcb", "schematic"].flatMap(kind => [{}, {tool: "move-object", i
   .flatMap(s => [false, true].map(selected => ({kind, tool: "select", canvas: true, rotatable: selected, selected, selectionCount: +selected, ...s}))));
 const CARRY = s => ({...s, carrying: !!s.dragging || ["place", "paste", "move-object"].includes(s.tool)});
 const words = list => list.map(r => r.replace(/\bcarrying\b/g, "(moving || tool == place || tool == paste || dragging)"));
+// A set's key that changed on purpose is written as 0.8.7 has it.
+const back = (set, id, r) => ours[set][id].includes(r) && !theirs[set][id].includes(r) ? theirs[set][id].find(n => like(n) === like(r) && !ours[set][id].includes(n)) || r : r;
 for (const set of SETS) {
   edits(now, "altium", id => N.addBinding(id, Y)); edits(now, set, id => { if (N.bindingsFor(id).length > 2) N.removeBinding(id, 1); }, now.text());
-  old.read(now.text()); assert.equal(O.preset(), set); same(each(id => rows(O, id)), each(id => words(rows(N, id))), set + " as 0.8.7 reads it");
-  for (const id of ids) for (const b of N.bindingsFor(id)) if (/carrying/.test(b.when)) for (const s of STATES)
+  old.read(now.text()); assert.equal(O.preset(), set); same(each(id => rows(O, id)), each(id => words(rows(N, id).map(r => back(set, id, r)))), set + " as 0.8.7 reads it");
+  for (const id of ids) for (const b of N.bindingsFor(id)) if (/carrying/.test(back(set, id, b.key + " [" + b.when + "]"))) for (const s of STATES)
     assert.equal(O.resolve(b.key, s) === id, N.resolve(b.key, CARRY(s)) === id, set + " " + id + " on " + b.key + " in 0.8.7, " + JSON.stringify(s));
   // 0.8.7 changes one command and writes the file again: its lists count, for that command and the others.
-  O.addBinding("save", "F9"); now.read(old.text()); same(each(id => words(rows(N, id)).sort()), each(id => rows(O, id).sort()), set + " after a change in 0.8.7");
+  O.addBinding("save", "F9"); now.read(old.text()); same(each(id => words(rows(N, id)).sort()), each(id => [...new Set(words(turned(set, id, rows(O, id))))].sort()), set + " after a change in 0.8.7");
 }
 // `changes` counts only for a list nobody edited since, also when the sets' own keys have changed in between.
 N.resetAll(); N.setPreset("altium"); N.addBinding("save", "F9"); N.addBinding("undo", "F8");
@@ -207,17 +232,49 @@ N.resetAll(); N.setPreset("altium"); N.addBinding("save", "F9"); N.addBinding("u
   N.setPreset("kicad"); same(rows(N, "save"), ["F7"], "also in another set");
 }
 
-// A key that several changed commands share still runs the same one, also after a switch to another set and back.
+// A key that several changed commands share still runs the same one, also after a switch to another set and back. Presses
+// of a command whose own contexts changed on purpose are left out.
 for (const set of SETS) {
   edits(old, set, id => O.addBinding(id, X)); O.setBindings("measure", [...O.bindingsFor("measure"), ...ids.flatMap((id, i) => i % 9 ? [] : O.bindingsFor(id).slice(0, 1))]);
   const keys = [...new Set(ids.flatMap(id => O.bindingsFor(id).map(b => b.key)))], runs = (K, state) => STATES.map(s => keys.map(k => K.resolve(k, state(s))));
-  const before = runs(O, s => s); now.read(old.text()); same(runs(N, CARRY), before, "keys shared in 0.8.7's " + set);
-  N.setPreset(set === "kicad" ? "rts" : "kicad"); now.read(now.text()); N.setPreset(set); now.read(now.text()); same(runs(N, CARRY), before, "keys shared in 0.8.7's " + set + ", after another set");
+  const before = runs(O, s => s), unlike = (a, b) => a.map((list, s) => list.flatMap((id, k) => id === b[s][k] || [id, b[s][k]].some(x => ON_PURPOSE[set].includes(x)) ? [] : [keys[k], id, b[s][k]]));
+  const none = STATES.map(() => []); now.read(old.text()); same(unlike(before, runs(N, CARRY)), none, "keys shared in 0.8.7's " + set);
+  N.setPreset(set === "kicad" ? "rts" : "kicad"); now.read(now.text()); N.setPreset(set); now.read(now.text()); same(unlike(before, runs(N, CARRY)), none, "keys shared in 0.8.7's " + set + ", after another set");
 }
 // A command cleared in 0.8.7 has no key in any set, whichever was chosen at the update, until it is given one.
 O.resetAll(); O.setPreset("altium"); O.setBindings("find", []); O.setPreset("classic"); now.read(old.text());
 for (const set of SETS) { N.setPreset(set); now.read(now.text()); same(rows(N, "find"), [], "find in " + set); }
 N.addBinding("find", X); for (const set of SETS) { N.setPreset(set); now.read(now.text()); same(rows(N, "find"), [X], "find in " + set); }
+
+// ---- Two commands that exchange their keys in a later release: here , and 1 while tuning, in a set made for this check.
+// A key the user left alone is the set's new key at once; a key the user set stays theirs; and 0.8.7 still reads its own.
+{
+  const DOWN = "length-amplitude-down", MITER = "length-miter-down", NEW = {was: ""}, tuning = {kind: "pcb", tool: "length-tune", interactive: true, tuning: true, canvas: true};
+  const swap = (a, b) => ({base: "altium", rows: [[",", DOWN, "tuning", "", false, a], ["1", MITER, "tuning", "", false, b]]});
+  for (const [how, set] of [["with the marks written", swap({was: "1"}, {was: ","})], ["with the marks found", swap(NEW, NEW)]]) {
+    const later = load(NOW), K = later.K, runs = (K, ...keys) => keys.map(k => K.resolve(k, tuning)); K.definePreset("vscode", set);
+    const back = () => later.read(later.text()), check = (want, m) => same(runs(K, "1", ",", X), want, how + ", " + m);
+    K.setPreset("vscode"); check([MITER, DOWN, null], "nothing changed"); same(rows(K, DOWN), [", [tuning]"]);
+    for (const [what, change, want, before] of [
+      ["a key added to one", () => O.addBinding(DOWN, X), [MITER, DOWN, DOWN], [DOWN, MITER, DOWN]],
+      ["a key added to the other", () => O.addBinding(MITER, X), [MITER, DOWN, MITER], [DOWN, MITER, MITER]],
+      ["the key of one removed", () => O.setBindings(DOWN, []), [MITER, null, null], [null, MITER, null]],
+      ["the key of one replaced", () => O.replaceBinding(DOWN, 0, X), [MITER, null, DOWN], [null, MITER, DOWN]],
+      ["the new key given to it by the user", () => O.addBinding(DOWN, ",", "tuning"), [MITER, DOWN, null], [DOWN, DOWN, null]],
+      ["the old key given to a third", () => O.addBinding("measure", "1"), ["measure", DOWN, null], ["measure", MITER, null]],
+      ["the two exchanged by the user", () => { O.setBindings(DOWN, [{key: ",", when: "tuning"}]); O.setBindings(MITER, [{key: "1", when: "tuning"}]); }, [MITER, DOWN, null], [MITER, DOWN, null]]]) {
+      O.resetAll(); O.setPreset("vscode"); change(); same(runs(O, "1", ",", X), before); const text = old.text();
+      later.read(text); check(want, what); assert.equal(later.text(), text); same(K.conflicts().filter(c => c.a.source !== "user" && c.b.source !== "user"), []);
+      const id = /other|third/.test(what) ? MITER : DOWN; K.addBinding(id, Y); check(want, what + ", then edited"); back(); check(want, what + ", then edited and reloaded");
+      old.read(later.text()); same(runs(O, "1", ",", X), before, how + ", " + what + ", back in 0.8.7");
+      O.addBinding("save", "F9"); later.read(old.text()); check(want, what + ", after a change in 0.8.7");
+      K.setPreset("altium"); back(); K.setPreset("vscode"); back(); check(want, what + ", after another set");
+    }
+    // Changed here: in a set without the exchange nothing else moves.
+    K.resetAll(); K.removeBinding(DOWN, 0); back(); check([MITER, null, null], "removed here"); K.setPreset("altium"); check([DOWN, MITER, null], "removed there");
+    K.resetAll(); K.removeBinding(DOWN, 0); back(); check([null, MITER, null], "removed where it is 1"); K.setPreset("vscode"); check([MITER, DOWN, null], "seen where it is ,");
+  }
+}
 
 // ---- 4. Commands and sets that load later
 {

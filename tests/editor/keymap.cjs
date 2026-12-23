@@ -184,7 +184,9 @@ const typedKeys=(k,f,s)=>s&&!s.modal&&s.target!=="form"&&plain(f)&&f.shiftKey&&/
 // Mod++ zooms in, for keyboards with a + key; M D drags.
 const clashKeys=(k,f,s,prefix)=>s&&!s.modal&&s.target!=="form"&&(f.metaKey&&!f.ctrlKey&&!f.altKey&&k.startsWith("Arrow")||
   (f.ctrlKey!==f.metaKey)&&(f.altKey&&!f.shiftKey&&k==="f"||!f.altKey&&k==="+")||prefix==="m"&&plain(f)&&!f.shiftKey&&k==="d");
-const intended=(k,f,inPrefix,s,prefix)=>clashKeys(k,f,s,prefix)||heldKeys(k,f,s)||typedKeys(k,f,s)||documentFitKey(k,f,s)||historyKey(k,f,s)||schSimilarKey(k,f,s)||designKeys(k,f,s,prefix)||selectPrefix(k,f,s)||filterKeys(k,f,s)||schPlaceKeys(k,f,s)||(prefix==="x"&&s&&s.kind==="schematic"&&s.interactive)||drawKeys(k,f,s,prefix)||printKey(k,f,s)||schPlace(k,f,s,prefix)||navKeys(k,f,s,prefix)||added(k,f,s,prefix)||aligned(k,f,s)||pcbEditKeys(k,f,s,prefix)||(k==="s"&&f.ctrlKey&&f.metaKey)||(inPrefix&&k==="+"&&!f.shiftKey&&!f.ctrlKey&&!f.metaKey&&!f.altKey)||(k==="t"&&!f.ctrlKey&&!f.metaKey&&!f.altKey&&!f.shiftKey)||
+// New: Tab opens the properties of what is held or being placed, as in the default set.
+const heldTab=(k,f,s)=>s&&!s.modal&&["canvas","body"].includes(s.target)&&s.interactive&&!s.canProperties&&k==="Tab"&&plain(f)&&!f.shiftKey;
+const intended=(k,f,inPrefix,s,prefix)=>heldTab(k,f,s)||clashKeys(k,f,s,prefix)||heldKeys(k,f,s)||typedKeys(k,f,s)||documentFitKey(k,f,s)||historyKey(k,f,s)||schSimilarKey(k,f,s)||designKeys(k,f,s,prefix)||selectPrefix(k,f,s)||filterKeys(k,f,s)||schPlaceKeys(k,f,s)||(prefix==="x"&&s&&s.kind==="schematic"&&s.interactive)||drawKeys(k,f,s,prefix)||printKey(k,f,s)||schPlace(k,f,s,prefix)||navKeys(k,f,s,prefix)||added(k,f,s,prefix)||aligned(k,f,s)||pcbEditKeys(k,f,s,prefix)||(k==="s"&&f.ctrlKey&&f.metaKey)||(inPrefix&&k==="+"&&!f.shiftKey&&!f.ctrlKey&&!f.metaKey&&!f.altKey)||(k==="t"&&!f.ctrlKey&&!f.metaKey&&!f.altKey&&!f.shiftKey)||
   (f.altKey&&!f.ctrlKey&&!f.metaKey&&k==="f")||(f.altKey&&(f.ctrlKey!==f.metaKey)&&!f.shiftKey&&k==="s")||
   // New (split-follow): Ctrl/⌘+Alt+\ opens the schematic | board split (split-counterpart); the legacy handler ignored Alt chords.
   (f.altKey&&(f.ctrlKey!==f.metaKey)&&!f.shiftKey&&k==="\\");
@@ -249,7 +251,7 @@ KM.setPreset("altium");
     // Altium chords part 2: S T / S C / S P, E G …, U A M, Shift+Space and Tab while moving, pane focus (Mod+1…9 are selection memory).
     ["S T",P,"select-touching"],["S T",S,"select-touching"],["S C",P,"select-connection"],["S C",S,null],["S P",P,"select-physical"],["E S T",S,"select-touching"],["E S P",P,"select-physical"],
     ["E G",P,"prefix"],["E G A",S,"align-dialog"],["E G A",P,"align-dialog"],["E G L",P,"align-left"],["E G I",S,"distribute-v"],["E G G",P,"align-grid"],["U A M",P,"autoroute-room"],["U A M",S,null],
-    ["Shift+Space",{...P,dragging:true},"move-corner-mode"],["Shift+Space",{...P,sticky:true},"move-corner-mode"],["Tab",{...P,sticky:true},"move-properties"],["Tab",{...S,dragging:true},"move-properties"],
+    ["Shift+Space",{...P,dragging:true},"move-corner-mode"],["Shift+Space",{...P,carrying:true},"move-corner-mode"],["Tab",{...P,carrying:true},"move-properties"],["Tab",{...S,dragging:true},"move-properties"],
     ["Shift+Space",placing,"rotate-cw"],["Tab",routing,"tool-properties"],
     ["F6",P,"focus-part-next"],["Shift+F6",S,"focus-part-prev"],["Mod+K Z",P,"zen-mode"],["Mod+K Right",P,"focus-pane-next"],["Mod+K Left",S,"focus-pane-prev"],["Mod+1",P,"selmem-store-1"],["Mod+2",S,"selmem-store-2"],["Alt+3",P,"selmem-recall-3"],["J 4",S,"camera-recall-4"],["1",P,"view-planning"],
     ["C C",S,"compile"],["C C",P,"compile"],
@@ -284,7 +286,6 @@ KM.setPreset("altium");
 {
   const sch={kind:"schematic",tool:"select",canvas:true},pcb={kind:"pcb",tool:"select",canvas:true},route={...pcb,tool:"route",interactive:true},schRoute={...sch,tool:"route",interactive:true},rot={...pcb,tool:"place",interactive:true,rotatable:true,carrying:true};
   const rows=[["P W",sch,"route"],["P T",pcb,"route"],["P T",sch,"sch-text"],["V D",sch,"fit-document"],["Mod+PageDown",pcb,"fit-document"],["Mod+PageDown",sch,"fit-objects"],["T R",pcb,"length-tune"],["T D",sch,"drc"],["Space",route,"route-bend"],["Space",rot,"rotate-ccw"],["Space",pcb,"pan-hold"],["4",route,"route-via-size"],["Backspace",route,"route-back"],["Delete",{...pcb,selected:true,selectionCount:1},"delete"],["PageUp",sch,"zoom-in-pointer"],["Shift+F1",sch,"shortcuts"]];
-  const G=KM.sharedGroups;assert.deepEqual([G.placementPrefix,G.schematicView,G.tunePourSwap,G.toolsDesign,G.fitSplit,G.swapHelp,G.escapeToolTune,G.liveRoute,G.deleteZoom].map(g=>g.length),[25,22,7,7,4,5,18,3,10]);
   for(const preset of ["altium","classic"]){KM.setPreset(preset);for(const [k,s,id] of rows)assert.equal(KM.resolve(k,s),id,preset+" "+k);}
   KM.setPreset("altium");assert.equal(KM.resolve("Ctrl+M",route),"measure");assert.equal(KM.resolve("Ctrl+W",schRoute),"start-wire");assert.equal(KM.resolve("R M",route),"measure");
   KM.setPreset("classic");assert.equal(KM.resolve("Ctrl+M",schRoute),"measure");assert.equal(KM.resolve("Ctrl+W",schRoute),"keep-routing");assert.equal(KM.resolve("R M",route),null);
@@ -385,7 +386,7 @@ KM.setPreset("altium");
     assert.equal(KM.resolve("Mod+?",P),"cheatsheet","cheat sheet key in "+id);
   }
   for(const [keys,cid] of KP.modern)assert.ok(KM.command(cid),"Modern binds a real command: "+cid+" ("+keys+")");
-  for(const cid of Object.keys(KP.allegro))assert.ok(KM.command(cid),"preset binds a real command: "+cid);
+  for(const [,cid] of KP.allegro)if(cid)assert.ok(KM.command(cid),"preset binds a real command: "+cid);
   for(const [cid] of KP.newCommands)assert.ok(KM.command(cid),"preset command registered: "+cid);
   // Allegro F-key semantics.
   KM.setPreset("allegro");
@@ -435,25 +436,22 @@ KM.setPreset("altium");
   }
   // No two-key Altium sequences: every sequence starts with ⌘K.
   for(const rec of t.all)if(rec.key.includes(" "))assert.match(rec.key,/^Mod\+K /,"Modern has only ⌘K chords: "+rec.key+" ("+rec.id+")");
-  // The macOS reserved shortcuts are never bound, at any position of any binding (Mod expands to ⌘ and Ctrl).
-  const reserved=new Set(KP.macReserved.map(x=>{const c=KM.parse(x)[0];return c.key*16+c.mods;})),taken=seq=>seq.some(code=>reserved.has(code));
-  assert.ok(reserved.size>=20);
-  for(const rec of t.all)assert.ok(!rec.seqs.some(taken),"Modern binds a macOS reserved key: "+rec.key+" ("+rec.id+")");
-  // In the other sets a Mac is shown a key that macOS takes only as one of several, and in menus only for the two hints named.
-  const others={altium:["selmem-add-3 Mod+Shift+3","selmem-add-4 Mod+Shift+4","selmem-add-5 Mod+Shift+5"],classic:["find-replace Mod+H"]};
-  others.kicad=others.classic;others.rts=others.altium;others.modern=[];
-  others.vscode=["shortcuts Mod+K Mod+H",...others.altium];others.allegro=["zoom-in F11",...others.altium];
-  const hints={vscode:["shortcuts Mod+K Mod+H"],allegro:["zoom-in F11"]};
-  KM.setPlatform(true);
-  for(const {id} of KM.presets()){
-    KM.setPreset(id);const all=KM.table().all,shown=all.filter(r=>taken(r.seqs[0])),first=new Set();
-    assert.deepEqual(shown.map(r=>r.id+" "+r.key).sort(),others[id].slice().sort(),id+": keys shown on a Mac that macOS takes");
-    for(const r of shown)assert.ok(all.some(o=>o.id===r.id&&!taken(o.seqs[0])),id+": "+r.id+" has another key on a Mac");
-    for(const c of KM.commands())for(const kind of ["pcb","schematic"]){
-      const key=KM.hintKey(c.id,kind);if(key&&taken(KM.parse(key).map(x=>x.key*16+(x.mods|(x.mod?KM.META:0)))))first.add(c.id+" "+key);
+  // Modern binds nothing that macOS takes, at any position of any binding (Mod expands to ⌘ and Ctrl). Elsewhere, and on Linux
+  // with what GNOME takes, every command that has a key shows one that works, in the key list and in menus.
+  const chord=x=>{const c=KM.parse(x)[0];return c.key*16+c.mods;},reserved={mac:new Set(KM.RESERVED.mac.map(chord)),linux:new Set(KM.RESERVED.linux.map(chord))};
+  assert.ok(reserved.mac.size>=20&&reserved.linux.size>=8);
+  for(const rec of t.all)assert.ok(!rec.seqs.some(q=>q.some(c=>reserved.mac.has(c))),"Modern binds a macOS reserved key: "+rec.key+" ("+rec.id+")");
+  for(const [system,keys] of Object.entries(reserved)){
+    KM.setPlatform(system);const taken=seq=>seq.some(c=>keys.has(c)),mod=system==="mac"?KM.META:KM.CTRL;
+    for(const {id} of KM.presets()){
+      KM.setPreset(id);for(const c of KM.commands()){
+        const first=KM.table().byCommand.get(c.id)[0];assert.ok(!first||!taken(first.seqs[0]),id+" shows "+c.title+" with "+first?.key+", which "+system+" takes");
+        for(const kind of ["pcb","schematic"]){const key=KM.hintKey(c.id,kind);assert.ok(!key||!taken(KM.parse(key).map(x=>x.key*16+(x.mods|(x.mod?mod:0)))),id+" shows "+c.title+" in a menu with "+key+", which "+system+" takes");}
+      }
     }
-    assert.deepEqual([...first],hints[id]||[],id+": the key a menu shows on a Mac works there");
   }
+  for(const [system,key] of [["mac","⌥F8"],["linux","Ctrl+F8"],[false,"Alt+F8"]]){KM.setPlatform(system);for(const id of ["altium","rts"]){KM.setPreset(id);assert.equal(KM.hintFor("insights-next","pcb"),key,id+" on "+system);}}
+  KM.setPreset("allegro");KM.setPlatform("mac");assert.equal(KM.hintFor("zoom-in","pcb"),"⌘=");assert.equal(KM.resolve("F11",P),"zoom-in");KM.setPlatform(false);assert.equal(KM.hintFor("zoom-in","pcb"),"F11");KM.setPlatform("mac");
   for(const [id,rows] of Object.entries({altium:[["selmem-add-3","⇧3"],["selmem-add-8","⇧⌘8"]],classic:[["nudge-left","⌘←"],["nudge-up-10","⇧⌘↑"],["find-replace","⌥⌘F"],["drag-object","M, D"]],kicad:[["nudge-left","⌘←"],["find-replace","⌥⌘F"],["drag-object","G"]]})){
     KM.setPreset(id);for(const [command,key] of rows)for(const kind of ["pcb","schematic"])
       assert.equal(KM.hintFor(command,kind),command==="selmem-add-8"&&kind==="schematic"?"⇧8":key,id+" "+command+" on a "+kind);
@@ -469,7 +467,7 @@ KM.setPreset("altium");
   KM.setPlatform(false);
   for(const {id} of KM.presets()){KM.setPreset(id);for(const s of [P,S])assert.equal(KM.resolve("Mod++",s),"zoom-in",id+" Mod++ on "+s.kind);}
   KM.setPreset("modern");
-  for(const x of ["Meta+H","Meta+M","Meta+Q","Meta+Tab","Meta+Space","Ctrl+Meta+F","Alt+Meta+Escape","Meta+`"])assert.ok(KP.macReserved.includes(x),x+" is on the reserved list");
+  for(const x of ["Meta+H","Meta+M","Meta+Q","Meta+Tab","Meta+Space","Ctrl+Meta+F","Alt+Meta+Escape","Meta+`"])assert.ok(KM.RESERVED.mac.includes(x),x+" is on the reserved list");
   // Every Modern binding has a documented reason (docs/keymap-modern-mac.md).
   for(const [keys,cid] of KP.modern){const k=KM.normalize(keys);assert.ok(KP.modernWhy[k],"Modern "+k+" ("+cid+") has a reason");}
   KM.setPreset("altium");
@@ -553,6 +551,62 @@ KM.setBindings("fit",[{key:"F"}]);assert.notEqual(KM.table(),t1);KM.resetAll();
     assert.ok(help().includes("insert-palette")||help().includes("search"),p.id+" documents Insert or Search");
   }
   KM.setPlatform(false);KM.setPreset(before);
+}
+// ------------------------------------------------------------ a set's own keys and the keys it inherits
+// No inherited key, also of a module, meets an own key of the set where both can act: neither the same key nor one that
+// starts the other's sequence. (An own key that also starts sequences by itself is marked `lead`.)
+{
+  const states=KM.contexts(),starts=(a,b)=>a.length<=b.length&&a.every((chord,i)=>chord===b[i]);
+  let compared=0;
+  for(const {id} of KM.presets().filter(p=>p.id!=="altium")){
+    KM.setPreset(id);const all=KM.table().all.filter(r=>!r.command.focus&&!r.command.priority),inherited=all.filter(r=>r.order>=1e4),own=all.filter(r=>r.order<1e4);
+    assert.ok(inherited.length&&own.length>5,id+" has "+own.length+" keys of its own and "+inherited.length+" others");
+    for(const a of own)for(const b of inherited){
+      if(a.id===b.id||!a.seqs.some(x=>b.seqs.some(y=>starts(x,y)&&!(a.lead&&y.length>x.length)||starts(y,x))))continue;
+      compared++;const both=states.find(s=>a.test(s,s.canvas)&&b.test(s,s.canvas));
+      assert.ok(!both,id+": inherited "+b.key+" ("+b.id+", "+b.when+") meets "+a.key+" ("+a.id+", "+a.when+") in "+JSON.stringify(both));
+    }
+  }
+  assert.ok(compared>10,"the sets share keys with what they inherit: "+compared);KM.setPreset("altium");
+}
+// ------------------------------------------------------------ the keyboards of other countries
+// Every shown key can be pressed on these keyboards, apart from this list: there the layout types another key of the map
+// (Shift+1 types 1 on a French keyboard, Ctrl+Shift+/ types Ctrl+?). The commands in `none` have no other key there.
+{
+  const {LAYOUTS,presses,event}=require("../support/keyboard-layouts.cjs"),states=KM.contexts().filter(s=>s.canvas||s.view3d);
+  const us="Mod+Shift+/ Mod+Shift+' Mod+Shift+[ Mod+Shift+]",german="Shift+7 Mod+] Mod+} Mod+{",french="Shift+1 Shift+2 Shift+3 Shift+4 Shift+5 Shift+6 Shift+7 Shift+8 Shift+9 Mod+} Mod+{ Mod+3 Mod+4";
+  const UNREACHABLE={pc:{US:us,UK:"Mod+Shift+/ Mod+Shift+[ Mod+Shift+]",German:german,French:french+" Mod+6",Russian:"Shift+7 Mod+? Mod+} Mod+{"},
+    mac:{US:us,UK:us,German:german,French:french,Russian:"* Mod+Shift+/ Mod+} Mod+{ Ctrl+`"}};
+  const NONE={"pc French":"doc-tab-3 doc-tab-4 doc-tab-6 selmem-store-6","mac French":"doc-tab-3 doc-tab-4","mac Russian":"layer-signal-next route-layer-next toggle-console"};
+  let checked=0;
+  for(const system of ["pc","mac"])for(const layout of Object.keys(LAYOUTS[system])){
+    KM.setPlatform(system);
+    // By key of the map: the presses that type it and those on its place.
+    const near=new Map(),missing=new Set(),none=new Set(),where=system+" "+layout;
+    for(const e of presses(system,layout))for(const key of new Set([KM.eventKey(e),KM.eventKey({key:e.key}),KM.eventKey({key:"",code:e.code})])){if(!near.has(key))near.set(key,[]);near.get(key).push(e);}
+    for(const {id} of KM.presets()){
+      KM.setPreset(id);const {root,all}=KM.table(),works=new Map();
+      for(const r of all.filter(r=>!r.command.focus)){
+        const s=states.find(s=>r.test(s,s.canvas)&&KM.resolve(r.key,s)===r.id);if(!s)continue;
+        const pressed=r.seqs.some(seq=>{let map=root;return seq.every(chord=>{
+          const n=map.get(chord),typed=(near.get(chord>>4)||[]).some(e=>KM.nodeFor(map,e,s,s.canvas)===n);map=n.children;return typed;
+        });});
+        checked++;if(!pressed)missing.add(r.key);works.set(r.id,works.get(r.id)||pressed);
+      }
+      for(const [command,ok] of works)if(!ok)none.add(command);
+      // On a US keyboard a press is the chord on its keys. Only Shift and a digit, which type a symbol, can be two.
+      if(layout==="US")for(const e of presses(system,layout)){
+        const key=KM.eventKey(e),n=root.get(key*16+KM.eventMask(e,key));
+        for(const s of states)if(n&&KM.live(n,s,s.canvas))assert.equal(KM.nodeFor(root,e,s,s.canvas),n,id+": "+JSON.stringify(e)+" on "+where);
+        else{const other=KM.nodeFor(root,e,s,s.canvas);assert.ok(!other||!KM.live(other,s,s.canvas)||e.shiftKey&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&e.code.startsWith("Digit"),id+": "+JSON.stringify(e)+" on "+where+" also runs "+other?.bindings[0]?.id);}
+      }
+      if(layout==="French"){const e=system==="mac"?event("-","Equal",8):event("-","Digit6",1),s={kind:"schematic",tool:"select",canvas:true};
+        assert.equal(KM.resolve("Mod+-",s),["classic","kicad"].includes(id)?null:"zoom-out");assert.equal(KM.firstPass(KM.nodeFor(root,e,s,true)?.bindings||[],s,true)?.id,KM.resolve("Mod+-",s)||undefined,id+": Ctrl+- on "+where);}
+    }
+    assert.deepEqual([...missing].sort(),UNREACHABLE[system][layout].split(" ").sort(),"keys that cannot be pressed on "+where);
+    assert.deepEqual([...none].sort(),(NONE[where]||"").split(" ").filter(Boolean),"commands without a key on "+where);
+  }
+  assert.ok(checked>20000);KM.setPlatform(false);KM.setPreset("altium");
 }
 console.log("PASS key map: conflicts, sequence trie, presets, override precedence, import/export, storage failures, extension commands and platform text.");
 function memory(){const m=new Map();return {getItem:k=>m.has(k)?m.get(k):null,setItem:(k,v)=>m.set(k,String(v)),removeItem:k=>m.delete(k)};}

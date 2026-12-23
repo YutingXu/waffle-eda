@@ -138,11 +138,11 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Select all | `Mod+A` | Always |
 |  | `E` `S` `A` | Not placing |
 |  | `S` `A` | Not placing |
-| Deselect all | `X` `A` | Not on schematics or not placing, not dragging |
+| Deselect all | `X` `A` | Not on schematics or not placing, not moving or placing objects, not dragging |
 | Delete selection | `Backspace` | Not placing, something selected |
 |  | `Delete` | Not placing, something selected |
-| Mirror horizontally | `X` | On schematics, either while placing or while dragging |
-| Mirror vertically | `Y` | On schematics, either while placing or while dragging |
+| Mirror horizontally | `X` | On schematics, either while placing or while moving or placing objects |
+| Mirror vertically | `Y` | On schematics, either while placing or while moving or placing objects |
 | Find in project… | `Mod+F` | Always |
 | Find and replace text… | `Ctrl+H` | On schematics |
 |  | `Mod+Shift+F` | Always |
@@ -188,14 +188,14 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Change footprint… | `T` `W` `F` | Always |
 |  | `Alt+Shift+F` | Always |
 | Replace with library part… | `T` `W` `L` | Always |
-| Nudge selection left | `Mod+Left` | Canvas focused, something selected |
-| Nudge selection right | `Mod+Right` | Canvas focused, something selected |
-| Nudge selection up | `Mod+Up` | Canvas focused, something selected |
-| Nudge selection down | `Mod+Down` | Canvas focused, something selected |
-| Nudge selection left ×10 | `Mod+Shift+Left` | Canvas focused, something selected |
-| Nudge selection right ×10 | `Mod+Shift+Right` | Canvas focused, something selected |
-| Nudge selection up ×10 | `Mod+Shift+Up` | Canvas focused, something selected |
-| Nudge selection down ×10 | `Mod+Shift+Down` | Canvas focused, something selected |
+| Nudge selection left | `Mod+Left` | Either canvas focused or in 3D view, something selected |
+| Nudge selection right | `Mod+Right` | Either canvas focused or in 3D view, something selected |
+| Nudge selection up | `Mod+Up` | Either canvas focused or in 3D view, something selected |
+| Nudge selection down | `Mod+Down` | Either canvas focused or in 3D view, something selected |
+| Nudge selection left ×10 | `Mod+Shift+Left` | Either canvas focused or in 3D view, something selected |
+| Nudge selection right ×10 | `Mod+Shift+Right` | Either canvas focused or in 3D view, something selected |
+| Nudge selection up ×10 | `Mod+Shift+Up` | Either canvas focused or in 3D view, something selected |
+| Nudge selection down ×10 | `Mod+Shift+Down` | Either canvas focused or in 3D view, something selected |
 | Object context menu | `Shift+F10` | Canvas focused |
 |  | `ContextMenu` | Canvas focused |
 | Select net | `Ctrl+H` | On boards |
@@ -218,8 +218,8 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 |  | `E` `S` `P` | On boards, not placing |
 | Align objects… | `E` `G` `A` | Always |
 |  | `A` `A` | On schematics |
-| Corner mode while moving | `Shift+Space` | Either while dragging or while objects follow the pointer, not routing, nothing to rotate |
-| Properties of the moving object | `Tab` | Canvas focused, either while dragging or while objects follow the pointer or while placing, tool has no properties, not tuning |
+| Corner mode while moving | `Shift+Space` | Either while dragging or while moving or placing objects, not routing, nothing to rotate |
+| Properties of the moving object | `Tab` | Canvas focused, either while moving or placing objects or while dragging or while placing, tool has no properties, not tuning |
 | Store selection in memory 1 | `Mod+1` | Always |
 | Add selection to memory 1 | `Shift+1` | Always |
 |  | `Mod+Shift+1` | Always |
@@ -278,7 +278,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Place via | `P` `V` | On boards |
 | Place label | `P` `N` | On schematics |
 |  | `P` `S` | On boards |
-|  | `L` | Not on boards, not placing, not dragging, no objects following the pointer |
+|  | `L` | Not on boards, not placing, not moving or placing objects, not dragging |
 | Place junction | `P` `J` | On schematics |
 | Place power port… | `P` `O` | On schematics |
 | Place port… | `P` `R` | On schematics |
@@ -539,7 +539,9 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Next violation | `F8` | Always |
 | Previous violation | `Shift+F8` | Always |
 | Next design insight | `Alt+F8` | Always |
+|  | `Mod+F8` | Always |
 | Previous design insight | `Alt+Shift+F8` | Always |
+|  | `Mod+Shift+F8` | Always |
 | Design rule check… | `T` `D` | Always |
 | Repour all polygons | `T` `G` `A` | On boards |
 | Slice polygon pour | `T` `G` `S` | On boards |
@@ -590,7 +592,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 
 ## Waffle Classic
 
-Only the commands this preset changes are listed (168). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (166). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (Waffle Classic)
 
@@ -634,8 +636,6 @@ Only the commands this preset changes are listed (168). Everything else is as in
 | Select connection | — | |
 | Select physical connection | — | |
 | Align objects… | — | |
-| Corner mode while moving | — | |
-| Properties of the moving object | — | |
 | Store selection in memory 1 | — | |
 | Add selection to memory 1 | — | |
 | Recall selection memory 1 (twice: fly to it) | — | |
@@ -824,7 +824,7 @@ Only the commands this preset changes are listed (168). Everything else is as in
 
 ## KiCad-like
 
-Only the commands this preset changes are listed (183). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (181). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (KiCad-like)
 
@@ -859,8 +859,8 @@ Only the commands this preset changes are listed (183). Everything else is as in
 | Distribute vertically | `Ctrl+Shift+V` | Not on boards, something selected |
 | Align to grid | `Ctrl+Shift+D` | Something selected |
 | Lasso select | `S` `L` | Not placing |
-| Flip to other side | `L` | On boards, either while moving or placing objects or in 3D view and something selected |
-|  | `F` | On boards, outside 3D view, either something selected or while moving or placing objects |
+| Flip to other side | `F` | On boards, outside 3D view, either something selected or while moving or placing objects |
+|  | `L` | On boards, either while moving or placing objects or in 3D view and something selected |
 | Swap selected components | `Alt+S` | Always |
 |  | `Mod+Alt+S` | Always |
 | Select net | — | |
@@ -873,8 +873,6 @@ Only the commands this preset changes are listed (183). Everything else is as in
 | Select connection | — | |
 | Select physical connection | — | |
 | Align objects… | — | |
-| Corner mode while moving | — | |
-| Properties of the moving object | — | |
 | Store selection in memory 1 | — | |
 | Add selection to memory 1 | — | |
 | Recall selection memory 1 (twice: fly to it) | — | |
@@ -913,13 +911,13 @@ Only the commands this preset changes are listed (183). Everything else is as in
 |  | `P` `C` | On boards |
 | Route | `W` | On schematics, not routing |
 |  | `X` | On boards, not routing |
-|  | `Ctrl+W` | Not routing |
 |  | `P` `W` | On schematics |
 |  | `P` `T` | On boards |
+|  | `Ctrl+W` | Not routing |
 | Start wire at cursor | — | |
 | Place via | `Mod+Shift+V` | On boards |
 |  | `P` `V` | On boards |
-| Place label | `L` | On schematics, not placing |
+| Place label | `L` | On schematics, not placing, not moving or placing objects, not dragging |
 |  | `Mod+Shift+T` | On boards |
 |  | `P` `N` | On schematics |
 |  | `P` `S` | On boards |
@@ -1101,8 +1099,9 @@ Only the commands this preset changes are listed (18). Everything else is as in 
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Route | `P` `W` | On schematics |
-|  | `P` `T` | On boards |
+| Route | `P` `T` | On boards |
+|  | `U` `T` | On boards |
+|  | `P` `W` | On schematics |
 |  | `W` | Not routing |
 | Start wire at cursor | — | |
 
@@ -1172,7 +1171,7 @@ Only the commands this preset changes are listed (20). Everything else is as in 
 | Rubber stamp (paste until Escape) | `Mod+R` | Nothing to rotate, not dragging |
 | Rotate anticlockwise | `Ctrl+R` | Selection can rotate, not routing |
 |  | `Space` | Selection can rotate, not routing |
-| Coordinate entry (x X Y, ix, iy)… | `X` | On boards or not placing, not dragging |
+| Coordinate entry (x X Y, ix, iy)… | `X` | On boards or not placing, not moving or placing objects, not dragging |
 | Rename designator or net | — | |
 | Done (end the current command) | `F6` | Always |
 | Cancel the current command | `F8` | Always |
@@ -1248,8 +1247,8 @@ Only the commands this preset changes are listed (262). Everything else is as in
 | --- | --- | --- |
 | Select all | `Mod+A` | Always |
 | Deselect all | `Mod+Shift+A` | Always |
-| Mirror horizontally | `Shift+H` | On schematics, either something selected or while placing or while dragging |
-| Mirror vertically | `Shift+V` | On schematics, either something selected or while placing or while dragging |
+| Mirror horizontally | `Shift+H` | On schematics, either something selected or while placing or while moving or placing objects |
+| Mirror vertically | `Shift+V` | On schematics, either something selected or while placing or while moving or placing objects |
 | Find and replace text… | `Mod+Shift+F` | Always |
 | Paste special… | `Mod+Shift+V` | Always |
 | Rubber stamp (paste until Escape) | — | |
@@ -1454,7 +1453,9 @@ Only the commands this preset changes are listed (262). Everything else is as in
 | Next layer | `]` | On boards, not tuning |
 | Previous layer | `[` | On boards, not tuning |
 | Previous view | `Mod+[` | Always |
+|  | `Alt+Left` | Outside 3D view |
 | Next view | `Mod+]` | Always |
+|  | `Alt+Right` | Outside 3D view |
 | Jump to last alert | — | |
 | Save view 1 | — | |
 | Go to saved view 1 | — | |

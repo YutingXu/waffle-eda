@@ -26,7 +26,7 @@ EXTRA_MODULES = ["shell/commands-keymap/keymap-presets.js", "lazy.js", "shell/pr
 
 HARNESS = r"""
 var APP = %(app)s, EXTRA = %(extra)s, FIXTURE = %(fixture)s;
-globalThis.navigator = {platform: "Linux"};
+globalThis.navigator = {platform: "Win32"};
 var NOOP = new Proxy(function () {}, {
   get: function (t, k) { return k === Symbol.toPrimitive ? function () { return ""; } : k === "then" ? undefined : NOOP; },
   apply: function () { return NOOP; }
@@ -92,11 +92,11 @@ out.allegro = KP.allegroDecisions || [];
 out.modern = (KP.modern || []).map(function (r) {
   var command = K.command(r[1]) || {}, ctx = K.contextOf(command.when, r[2]);
   return {key: K.normalize(r[0]), id: r[1], when: ctx, words: K.describeWhen(ctx),
-    title: command.title || r[1], lead: !!(r[5] && r[5].lead)};
+    title: command.title || r[1], lead: r.some(function (x) { return x && x.lead; })};
 });
 out.modernWhy = KP.modernWhy || {};
 out.modernLeftOff = KP.modernLeftOff || [];
-out.macReserved = KP.macReserved || [];
+out.macReserved = K.RESERVED.mac || [];
 PRINT(JSON.stringify(out));
 """
 
