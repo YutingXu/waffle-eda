@@ -855,7 +855,8 @@ globalThis.WafflePCBPours=(()=>{
     if(!bytes&&!t.runs[0]?.run&&size*2>t.bytes)bytes=decode(region.data);
     for(const j of missing){
       const run=t.runs[j];let e;
-      if(run.run){e=decodeRun(run.run.bytes,t,run,run.b0,run.run.frame);e.run=run.run;}   // a run-held region: its own bytes
+      // A run-held region: its own bytes. What was decoded for its boxes alone is let go as what was read is.
+      if(run.run){e=decodeRun(run.run.bytes,t,run,run.b0,run.run.frame);e.run=run.run;e.used=Date.now();ringsLater();}
       else if(bytes)e=decodeRun(bytes,t,run);
       else{
         // Base64 keeps 3 bytes in 4 characters: the run's characters, from the group it starts in.

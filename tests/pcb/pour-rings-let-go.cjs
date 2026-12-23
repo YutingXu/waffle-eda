@@ -23,6 +23,8 @@ const copy = list => list.map(xy => Array.from(xy));
 { const timer = globalThis.setTimeout, region = held(0); delete globalThis.setTimeout; const first = P.contours(region); assert.equal(first.length, 401); assert.equal(P.contours(region), first); globalThis.setTimeout = timer; P.release([region], []); }
 // In a worker (no page idle queue) they go too.
 { const region = held(0), first = P.contours(region), was = copy(first); pass(5000); assert.equal(timers.length, 0); assert.notEqual(P.contours(region), first); assert.deepEqual(copy(P.contours(region)), was); P.release([region], []); pass(5000); }
+// Rings decoded for their boxes alone, and never read, go as well.
+{ const region = held(.25); let seen = 0; P.eachRing(region, () => { seen++; }); assert.equal(seen, 401); assert.equal(timers.length, 1, "a let-go is scheduled"); pass(5000); assert.equal(timers.length, 0); P.release([region], []); pass(5000); }
 
 let wait = 0;
 globalThis.WaffleIdle = {idle: fn => timers.push({at: clock + wait, fn: () => fn({timeRemaining: () => 50})})};

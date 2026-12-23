@@ -64,6 +64,11 @@ for (const frame of FRAMES) {
   const region = C.regionLike([], rings, "Top", "B", {}, frame);
   assert.equal(runsOf(region).filter(run => !run.frame).length, 1);
   assert.ok(region.data === C.region(rings.map(ring => stored(ring, frame)), "Top", "B").data);
+  // (an x coordinate as well as a y: each half of the check keeps its run's bytes)
+  const both = ringsIn().map(ring => Array.from(ring)); both[900][3] += 1e-6; both[20][2] += 1e-6;
+  const two = C.regionLike([], both, "Top", "B", {}, frame);
+  assert.equal(runsOf(two).filter(run => !run.frame).length, 2);
+  assert.ok(two.data === C.region(both.map(ring => stored(ring, frame)), "Top", "B").data);
   const zero = [[-0, -0, 5, 0, 5, 5]], signed = C.regionLike([], zero, "Top", "B", {}, {S: 1, ox: -0, oy: -0});
   assert.ok(!runsOf(signed)[0].frame && signed.data === C.region(zero, "Top", "B").data, "a zero keeps its sign");
 }
