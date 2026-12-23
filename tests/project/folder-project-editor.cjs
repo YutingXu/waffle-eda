@@ -10,7 +10,7 @@ const hash = b => createHash("sha256").update(b).digest("hex");
 const td = new TextDecoder(), te = new TextEncoder();
 
 require("../support/async-suite.cjs")(async () => {
-  const {document,window} = await setup({demo:false,coldScripts:["packages/connectivity/connectivity.js"]});
+  const {document,window} = await setup({demo:false,coldScripts:["packages/connectivity/connectivity.js","packages/pcb-editing/pcb-draw.js"]});
   await WaffleLazy.need(["WaffleFormat2Closure","WaffleAI"]);
   const C = WaffleFormat2, M = WaffleFormat2Model, H = WaffleNavHost;
   const native = WaffleHost, writes = [], reads = [], acknowledgements = [], readGroups = [], closed = [];
@@ -165,7 +165,7 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(session.loadedDocument(board.id),undefined,"schematic-first open leaves the PCB unhydrated");
   assert.ok(!WaffleLazy.boardRenderers({documents:[{kind:"pcb",id:board.id}]}).includes("WaffleConnectivity"),
     "a board reference requests no physical solver");
-  assert.equal(globalThis.WaffleConnectivity,undefined,"a reference-only PCB leaves physical connectivity cold");
+  assert.deepEqual([globalThis.WaffleConnectivity,globalThis.WafflePCBDraw],[undefined,undefined],"a reference-only PCB leaves what a board needs cold");
   {
     const power = WafflePower.state();
     const savedSnapshot = () => session.requireClosure({purpose:"explicit saved verification",saved:true});
@@ -200,8 +200,8 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(atMaterialization?.selected,sheet.id,"board initialization precedes changing the active document");
   assert.equal(typeof atMaterialization?.solver?.inspectFull,"function","physical connectivity is ready when the deferred board materializes");
   assert.equal(H.currentId(),board.id);
-  // Its file has the dimension where its track was. A board read later shows it on the track, as one opened does, and
-  // that is no unsaved change.
+  // Its file has the dimension where its track was. A board read later loads what an edit of it needs first, so it shows
+  // the dimension on the track, as one opened does, and that is no unsaved change.
   assert.deepEqual(H.doc().items.find(i=>i.id==="left-behind").points,[[1,0],[5,0]]);
   assert.deepEqual([session.modified(board.id),session.dirty,H.isDirty(),H.undoSteps().history.length],[false,false,false,0]);
   const graph = H.connections();

@@ -539,6 +539,7 @@ async function designFiles(w) {
 
 // What a person can take hold of in the open design: the objects the edits placed.
 const objects = w => WaffleRevisionRecord.locked(w.session.project) ? [] : w.session.project.documents.flatMap(d => d.items).filter(i => String(i.id).startsWith("tag-"));
+const mainBoard = w => w.session.project.documents.find(d => d.kind === "pcb");
 const outlines = w => WaffleRevisionRecord.locked(w.session.project) ? [] : w.session.project.documents.filter(d => d.outline && madeDocument(d.id));
 // The operations. Each takes the window, the RNG pick (a number in [0,1)) and the run's counter; returns a label.
 const OPS = {
@@ -655,15 +656,22 @@ const OPS = {
   },
   async save(w) { return await save(w) ? "save" : null; },
   async saveBoard(w) {
-    const documentId = w.session.project.documents.find(d => d.kind === "pcb").id;
-    return (await save(w, {documentId})).saved ? "save the board" : null;
+    return (await save(w, {documentId: mainBoard(w).id})).saved ? "save the board" : null;
   },
   async copy(w, pick, run) {
     let copy;
     try { copy = await w.session.copyTo(COPY); }
     catch (error) { if (/changed on disk|changed while preparing the copy/.test(error.message) || run.away?.lost && /native file/.test(error.message) || w.session.conflicts.size) return null; throw error; }
     if (withoutUnread(w)) return "copy without what was never read";
-    const {tags} = await written(copy.plan, {lacks: run.away?.path}), held = union(await heldBy(w));
+    const {tags, saved} = await written(copy.plan, {lacks: run.away?.path}), held = union(await heldBy(w)), board = mainBoard(w);
+    if (!run.away) checkDimension({documents: saved}, "the copy");
+    // (The board as this window read it can be copied alone as well.)
+    if (!run.away && !w.session.modified(board.id)) {
+      const {path} = w.session.getDocumentRef(board.id), {data, bytes = WaffleBase64.decode(data)} = copy.plan.find(file => file.path === path);
+      run.storage.standalone = {id: board.id, path};
+      try { assert.deepEqual(Buffer.from(await w.session.copyStandalone()), Buffer.from(bytes), "the board copied alone is that of the copy"); }
+      finally { delete run.storage.standalone; }
+    }
     assert.deepEqual([...held].filter(t => !tags.has(t)), [], "a copy has what the window holds");
     if (!unread(w).length) assert.deepEqual([...tags].filter(t => !held.has(t)), [], "a copy has nothing else");
     seen["copies saved"]++;
@@ -694,6 +702,17 @@ const OPS = {
       assert.deepEqual(RV.unavailable(x.session.project), [], "a revision is available again once its file is back and read");
     }
     return "the file is back";
+  },
+  // Don't Save on the board, once its changed file is reviewed.
+  async discard(w, pick, run) {
+    await OPS.review(w);
+    const {session} = w, board = mainBoard(w);
+    if (inSession(w) || WaffleRevisionRecord.locked(session.project) || !session.modified(board.id)) return null;
+    const before = tagsOf(session.project);
+    if (!await session.discardDocument(board.id, owner => { edit(w, () => WaffleFolderProject.update(board, clone(owner)), {seal: true}); return true; })) return null;
+    const now = tagsOf(session.project);
+    for (const t of before) if (!now.has(t)) withdraw(run, t, w);
+    return "delete the unsaved edits of the board";
   },
   // The changed files are reviewed, and the person goes on before the save.
   async review(w) { await OPS.deliver(w); await review(w); return "review"; },
@@ -814,7 +833,7 @@ function giveBack({away: {path, bytes, lost}, file}) {
   file(path, bytes);
   return true;
 }
-const WEIGHTS = [["edit", 6], ["paste", 1], ["save", 4], ["saveBoard", 1], ["copy", 1], ["crash", 2], ["lose", 1], ["deliver", 4], ["read", 2], ["newDraft", 2], ["open", 2], ["startFrom", 1], ["release", 1], ["delete", 1], ["relabel", 1], ["note", 1], ["unused", 2], ["undo", 2], ["redo", 1], ["move", 2], ["moveEnd", 2], ["remove", 1], ["review", 1], ["hold", 2], ["obsolete", 1], ["share", 2], ["guestEdit", 5], ["guestDraft", 1]];
+const WEIGHTS = [["edit", 6], ["paste", 1], ["save", 4], ["saveBoard", 1], ["copy", 1], ["crash", 2], ["lose", 1], ["deliver", 4], ["read", 2], ["newDraft", 2], ["open", 2], ["startFrom", 1], ["release", 1], ["delete", 1], ["relabel", 1], ["note", 1], ["unused", 2], ["undo", 2], ["redo", 1], ["move", 2], ["moveEnd", 2], ["remove", 1], ["review", 1], ["discard", 1], ["hold", 2], ["obsolete", 1], ["share", 2], ["guestEdit", 5], ["guestDraft", 1]];
 const OLDER = [["olderRelease", 2], ["olderNext", 3]];
 const FOLDERS = {open: undefined, none: undefined, older: {revision: {letter: "A", status: "draft"}}};
 
@@ -1812,9 +1831,9 @@ async function scenarios() {
   }
   // A Waffle that leaves dimensions as they are releases the design, then starts the next: the release is shown as it was
   // saved, and in a draft the dimension follows, though no board file changed.
+  const follows = WaffleBoardEdit, older = async work => { globalThis.WaffleBoardEdit = undefined; try { return await work(); } finally { globalThis.WaffleBoardEdit = follows; } };
   {
-    const storage = await folder(FOLDERS.older,{behind:true}), board = WaffleBoardEdit;
-    const older = async work => { globalThis.WaffleBoardEdit = undefined; try { return await work(); } finally { globalThis.WaffleBoardEdit = board; } };
+    const storage = await folder(FOLDERS.older,{behind:true});
     const one = await older(() => window_(storage,"1")), two = await window_(storage,"2"), p = two.session.project;
     const shows = async (end, saved) => {
       const at = p.documents.find(d => d.kind === "pcb");
@@ -1826,6 +1845,18 @@ async function scenarios() {
       await older(async () => { await OPS[step](one); await save(one); });
       await OPS.deliver(two); await shows(...now);
     }
+    await one.session.close();
+  }
+  // It saves a board edited here too. After a merge and Don't Save the dimension still follows, also in the next save.
+  {
+    const storage = await folder(undefined,{behind:true}), one = await older(() => window_(storage,"1")), two = await window_(storage,"2");
+    const run = {tags:0,origin:new Map(),step:0,withdrawn:new Map()};
+    await OPS.moveEnd(two,0);
+    await older(async () => { await OPS.edit(one,0,run,"track"); await save(one); });
+    assert.ok(await OPS.discard(two,0,run));
+    checkDimension(two.session.project,"the window");
+    await save(two);
+    checkDimension({documents:(await onDisk(storage)).saved},"the folder");
     await one.session.close();
   }
   // Work held on a design under no revision does not reach this window's own first draft, parked before it.
@@ -2122,6 +2153,8 @@ const FIXED = {
   "a crash after the other window released the draft edited here": Object.assign(named([[0, "newDraft"], [0, "newDraft"], [0, "save"], [0, "open"], [0, "edit"], [0, "open", 0.5], [1, "open", 0.73], [1, "release"], [1, "save"], [0, "crash"]]), {from: "none"}),
   "a crash after the other window saved over a release without an ID": Object.assign(named([[0, "share"], [0, "edit", 0.36], [0, "guestEdit", 0.47], [1, "olderRelease"], [0, "save"], [1, "deliver"], [0, "newDraft"], [0, "save"], [0, "release"], [1, "save"], [0, "crash"], [0, "save"]]), {from: "older"}),
   "a guest's alternate of a definition the host undoes": Object.assign(named([[1, "share", 0.9], [1, "standardPart", 0.9], [1, "save"], [1, "undo", 0.9], [1, "guestAlternate", 0.9]]), {from: "older"}),
+  "a copy of a folder as another program left it": named([[0, "copy"]]),
+  "a crash after an older Waffle released a line that had followed": Object.assign(named([[0, "share"], [0, "guestEdit", 0.92], [0, "olderRelease"], [0, "crash", 0.66]]), {from: "older"}),
   "a pasted image after a review": named([[0, "read"], [1, "read"], [1, "paste"], [0, "image"], [0, "save"], [1, "review"], [1, "save"]]),
   "an unsaved image moved after a review": named([[0, "read"], [1, "read"], [1, "image"], [0, "image"], [0, "save"], [1, "review"], [1, "move", 0.9], [1, "save"]]),
 };

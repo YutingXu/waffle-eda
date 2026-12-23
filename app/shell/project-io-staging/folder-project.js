@@ -235,15 +235,24 @@ globalThis.WaffleFolderProject = (() => {
       return [...rows.filter(row => !removesDefinition(row) || !isListed(row.id) || hashOf(row.id) && !used.has(row.id)),
         ...unlisted.filter(d => used.has(d.id)).map(d => newOwner(d))];
     }
-    // What a save or a snapshot writes: the unsaved edits, and the dimensions that followed as their board was installed.
+    // Another program can leave a board's dimensions behind their objects. They follow as its saved copy comes in, which
+    // is no edit: the project stays saved, and the next save or snapshot has them (writtenRows). Returns their ids.
+    function follow(owner) {
+      const [moved] = globalThis.WaffleBoardEdit?.followDimensions(project,[{doc:owner}]) || [];
+      return moved && new Set(moved.items.map(item => item.id));
+    }
+    const followedBoards = () => [...saved.keys()].filter(id => saved.get(id).followed);
+    // What a save or a snapshot writes: the unsaved edits, and the dimensions that followed as their board came in.
     // (Those alone do not hold up a save while the board's file is missing.)
     function writtenRows() {
-      const rows = new Map(unsavedRows().map(row => [row.id,row]));
-      for (const [id,{followed}] of saved) {
-        const row = rows.get(id), doc = followed && ownerHere(id);
+      const unsaved = unsavedRows(), boards = followedBoards();
+      if (!boards.length) return unsaved;
+      const rows = new Map(unsaved.map(row => [row.id,row]));
+      for (const id of boards) {
+        const row = rows.get(id), doc = ownerHere(id), {followed} = saved.get(id);
         if (!doc || row?.owner || !row && conflicts.has(id)) continue;
         const put = new Map(row?.put);
-        for (const item of doc.items) if (followed.includes(item.id)) put.set(item.id,clone(item));
+        for (const item of doc.items) if (followed.has(item.id)) put.set(item.id,clone(item));
         rows.set(id,{id,kind:doc.kind,name:doc.name,remove:new Set(),seq:editSeq+0.5,...row,put});
       }
       return [...rows.values()];
@@ -438,16 +447,14 @@ globalThis.WaffleFolderProject = (() => {
       // The editor made or placed it before this read: its copy, edits included, is the project's.
       if (live && !old) { owners.set(result.id, live); saved.set(result.id, result); return live; }
       const at = old ? -1 : insertion(list, result.id);
-      // Another program can leave a board's dimensions behind their objects. They follow as it arrives, which is no
-      // edit: the project stays saved, and the next save or snapshot has them (writtenRows).
-      const [moved] = globalThis.WaffleBoardEdit?.followDimensions(project,[{doc:result.owner}]) || [];
+      const followed = follow(result.owner);
       const owner = o.install?.({result,old,list,at,project,external:isExternal,batch}) || result.owner;
       if (!o.install) {
         const previous = old ? list.indexOf(old) : -1;
         if (previous >= 0) list[previous] = owner; else list.splice(old ? list.length : at,0,owner);
         if (result.kind === "block") project.layoutBlocks = list;
       }
-      owners.set(result.id, owner); saved.set(result.id, {...result,followed:moved?.items.map(item => item.id)});
+      owners.set(result.id, owner); saved.set(result.id, {...result,followed});
       if (result.formatDiagnostic) notify("diagnostic",{id:result.id,path:result.path,message:result.formatDiagnostic});
       if (hydrationSlices.length < 2048) hydrationSlices.push(stamp()-began);
       return owner;
@@ -1008,8 +1015,9 @@ globalThis.WaffleFolderProject = (() => {
         const result = await worker.run("savedOwner",{id});
         if (!current()) return null;
         check();
+        const followed = result && follow(result.owner);
         if (!result || !apply(result.owner)) return false;
-        discardEdits(id);
+        discardEdits(id); saved.set(id,{...saved.get(id),followed});
         notify("dirty");
         return true;
       });
@@ -1667,10 +1675,11 @@ globalThis.WaffleFolderProject = (() => {
             if (pending.plan.some(p => p.assetToken === added.assetToken)) staged.delete(added.ownerId + "/" + added.assetRef.sha256);
           for (const id of written) {
             const next = membership.get(id), record = saved.get(id);
+            if (record?.followed) record.followed = undefined;
             if (!next) acknowledgedHashes.delete(id);
             else if (reply.hashes?.[next.path]) {
               acknowledgedHashes.set(id,reply.hashes[next.path]);
-              if (record) saved.set(id, {...record,path:next.path,sha256:reply.hashes[next.path],followed:undefined});
+              if (record) saved.set(id, {...record,path:next.path,sha256:reply.hashes[next.path]});
             }
           }
           lastSave = {started,planReady,posted,acknowledged,...pending.metrics,transaction:reply.transaction,paths:plan.map(p => p.path),
@@ -2019,8 +2028,7 @@ globalThis.WaffleFolderProject = (() => {
       // snapshot or restoration belongs in the same draft, so capture it again.
       const restoring = [], dropping = [];
       // (What followed here goes back as well: the folder can have this design released as it was saved.)
-      const followed = [...saved.keys()].filter(id => saved.get(id).followed);
-      for (const id of new Set([...dirty.keys(),...followed])) {
+      for (const id of new Set([...dirty.keys(),...followedBoards()])) {
         if (!saved.has(id)) dropping.push(id);
         else {
           const result = await worker.run("savedOwner",{id});
