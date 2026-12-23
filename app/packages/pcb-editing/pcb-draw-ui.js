@@ -533,10 +533,16 @@ globalThis.WafflePCBDrawUI = (() => {
   // ---------- the live operation (editor.js liveTools): the points of a shape, or a handle being dragged
   const closable = s => s.def.kind === "poly" ? s.pts.length >= 3 : s.def.kind === "line" && s.pts.length >= 2;
   const complete = (s, leaving) => s.def.kind === "poly" ? closePoly(s, leaving) : finishLine(s);
+  const original = () => {
+    const d = H.doc(), {board, room, id} = vdrag;
+    if (board) return globalThis.WaffleBoardShape.current(d);
+    return (room ? globalThis.WaffleRooms.list(d).find(r => r.id === room) : d.items.find(i => i.id === id))?.points;
+  };
   const live = {
-    name: "shape",
+    get name() { return vdrag ? "shape edit" : "shape"; },
     tool: "pcb-draw",
     get drag() { return !!vdrag; },
+    get holds() { return vdrag && original; },
     live: () => !!vdrag || !!active() && (session.pts.length > 0 || !!session.first),
     back() {
       const s = session;
@@ -778,7 +784,7 @@ globalThis.WafflePCBDrawUI = (() => {
     hover = h.type === "vertex" ? {...h, id: it.id} : hover;
     swallow(e); grab(e);
   }
-  function grab(e, capture = true) { try { H.canvas().focus(); if (capture && !globalThis.WaffleCanvasInput?.isReplay(e)) H.canvas().setPointerCapture(e.pointerId); } catch {} }
+  function grab(e, capture = true) { if (vdrag) H.addLiveTool?.(live); try { H.canvas().focus(); if (capture && !globalThis.WaffleCanvasInput?.isReplay(e)) H.canvas().setPointerCapture(e.pointerId); } catch {} }
   function swallow(e) { e.preventDefault(); e.stopImmediatePropagation(); }
   function onPointerMove(e) {
     if (!H || !isPcb()) return;

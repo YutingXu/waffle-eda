@@ -305,8 +305,9 @@ globalThis.WaffleFolderProjectUI = (() => {
       if (folder.standalone && owner.kind === "drawing" && !owner.drawing)
         return WaffleLazy.need("WaffleDrawing").then(drawing => { owner.drawing = drawing.normalize({}); });
       if (owner.kind !== "pcb") return;
-      const modules = globalThis.WaffleLazy?.boardRenderers({documents:[owner]});
-      if (modules?.length) return WaffleLazy.need(modules);
+      // What draws the board, and what an edit of it needs (its dimensions follow as it is installed).
+      const project = {documents:[owner]}, modules = globalThis.WaffleLazy?.boardRenderers(project);
+      return Promise.all([modules?.length && WaffleLazy.need(modules), ctx.host().prepareWorkbench?.(project,{starterView:false})]);
     }
     try {
       if (folder.status?.state === "conflict" && !await reviewJournal(folder,ctx)) {

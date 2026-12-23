@@ -1,0 +1,3 @@
+{"kind":"project","formatVersion":"2.0","id":"01a2a516-41b2-73ce-8806-933c8cfc692d","name":"Revision Without Status"}
+{"kind":"document","id":"01a2a516-41b1-7f74-a09c-49dbfaa08f63","docKind":"schematic","name":"Schematic","order":"V","path":"Schematic.wsch"}
+{"kind":"projectSetting","id":"e8796319-46d5-78f3-8f99-c83dc6afbfa9","key":"revision","value":{"id":"01a2a516-41b2-73ce-8806-933c8cfc6930","date":"2026-12-20","letter":"B","notes":"Second prototype"}}

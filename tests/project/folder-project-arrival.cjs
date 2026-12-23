@@ -20,7 +20,7 @@ const text = (n, k) => (n + " a text some length ").repeat(6) + k;
 const N = 20000, item = i => ({id:"i" + i, kind:"track", net:text("net", i % 7), points:[[i + .25, -i - .5], [i, 3], [.1, NaN], [-0, 2], [1.5, 4]], width:.2, on:null, flag:i % 2 === 0, gap:undefined,
   widths:[.5, .6, .7], one:[.5], tag:["Top", text("tag", i % 5)], deep:{at:[.3, 7], name:text("net", i % 7)}});
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   const io = await WaffleFolderProject.conversionWorker({documents:[]}), items = Array.from({length:N}, (_, i) => item(i));
   const chunks = [items.slice(0, N / 2), items.slice(N / 2)], header = {id:"b", kind:"pcb", outline:[[.5, 0], [9, 9]], data:"x".repeat(5000), notes:[text("net", 1)]};
   gc(); const before = process.memoryUsage().heapUsed;
@@ -47,4 +47,4 @@ const N = 20000, item = i => ({id:"i" + i, kind:"track", net:text("net", i % 7),
   assert.deepStrictEqual(batch.map(r => r.owner), [{id:"d", pads:[{at:[.5, .25]}]}, {id:"e", at:[1.5, 2]}]);
   io.close();
   console.log("folder-project-arrival: ok");
-})().catch(error => { console.error(error); process.exitCode = 1; });
+});

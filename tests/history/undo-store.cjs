@@ -883,13 +883,12 @@ for (const big of [false, true]) {
         U.seal(e.history, e.future, disk, held?.mark); count.release++;
         assert.equal(e.history.length + e.future.length + U.branches().length, 0, "a release takes every step");
       },
-      // A peer's edit of another object while a drag is under way. (Not verified as it is recorded: nothing has told of the drag yet.)
+      // A peer's edit of another object while a drag is under way. (It is recorded with the drag's mark: nothing has told of the drag yet.)
       peer() {
         const free = d => d.items.filter(i => !held.items.includes(i)), doc = pick(p.documents.filter(d => free(d).length)), before = read(p), name = id("peer");
         if (!doc) return;
         const item = pick(free(doc));
-        globalThis.ATRIUM_UNDO_VERIFY = false;
-        try { U.peerPatch(p, () => { item.v = id("v"); U.record(p, {doc, items: [item]}); }); } finally { globalThis.ATRIUM_UNDO_VERIFY = "throw"; }
+        U.peerPatch(p, () => { item.v = id("v"); U[uid % 2 ? "record" : "recordLater"](p, {doc, items: [item]}, held.mark); });
         log.set(name, entry(before, [])); held.items.push(item); held.peers.push(name); spot = "/documents/" + doc.id + "/items"; count.peer++;
       },
       drag() {

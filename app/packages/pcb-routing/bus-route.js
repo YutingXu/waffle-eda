@@ -2093,9 +2093,9 @@ globalThis.WaffleBusRoute = (() => {
         byPart.set(sw.partId, pn);
       }
       for (const [id, pinNets] of byPart) plan.modify.push({id, pinNets});
-      remember(d, rec, plan);
-      // Once the editor has placed the route (a refused edit leaves the board as it was).
+      // Once the editor has placed the route (a refused edit, or a route it lays again first, leaves the board as it was).
       plan.applied = () => {
+        remember(d, rec, plan);
         const P = host.project(), PS = globalThis.WafflePinSwap;
         // derive: part of the route's undo step (one undo restores board and schematic together), and only once the
         // editor has applied the swaps (a refused edit leaves the board as it was).
@@ -2187,7 +2187,7 @@ globalThis.WaffleBusRoute = (() => {
   const routes = new WeakMap();
   function remember(d, rec, plan) {
     const list = routes.get(d) || []; routes.set(d, list);
-    list.push({...rec, ids: plan.add.map(i => i.id), hops: plan.hops, name: rec.nets.length + " nets (" + rec.nets[0] + "…)", sig: null});
+    list.push({...rec, ids: plan.add.map(i => i.id), hops: plan.hops, name: rec.nets.length + " nets (" + rec.nets[0] + "…)", sig: padSig(d, rec)});
   }
   function updateRecord(d, rec, add, hops) {
     if (!rec) return null;
@@ -2195,7 +2195,7 @@ globalThis.WaffleBusRoute = (() => {
     const added = new Set((add || []).map(i => i.net)), own = new Set(rec.ids);
     rec.ids = [...d.items.filter(i => own.has(i.id) && !added.has(i.net)), ...(add || [])].map(i => i.id);
     if (hops !== undefined) rec.hops = hops;
-    rec.sig = null;
+    rec.sig = padSig(d, rec);
     return rec;
   }
   function recordOf(d, id) { return (routes.get(d) || []).find(r => r.ids.includes(id)) || null; }
@@ -2270,9 +2270,9 @@ globalThis.WaffleBusRoute = (() => {
     let out;
     try { out = reroutePlan(d, host.defs(), rec); } catch (e) { host.info("Re-route bus: " + e.message + " The bus is unchanged."); return; }
     const plan = {add: out.r.plan.add, remove: out.remove, modify: out.r.plan.modify};
-    const touched = []; host.edit(() => RT().apply(d, plan, touched), undefined, () => RT().planHint(d, plan, touched)); RT().invalidate?.(d);
+    const touched = []; if (!host.edit(() => RT().apply(d, plan, touched), undefined, () => RT().planHint(d, plan, touched))) return;
+    RT().invalidate?.(d);
     updateRecord(d, rec, plan.add, out.r.hops);
-    rec.sig = padSig(d, rec);
     host.info("Bus re-routed from its pads' new positions: " + out.r.tracks + " tracks, " + out.r.vias + " vias" + Waffle.locks.kept(out.locked) + (out.r.done ? "." : " (unfinished, as before).") + " Tune bus group matches the lengths again.");
   }
   // After an edit, a bus whose pads moved offers Re-route Bus in the status bar (and on its tracks' right-click menu).
@@ -2305,8 +2305,6 @@ globalThis.WaffleBusRoute = (() => {
     for (const rec of list) {
       if (!rec.ids.some(id => undoById ? undoById.has(id) : liveIds.has(id))) continue;
       const sig = padSig(d, rec, partMap);
-      // The first look after the commit (whose pin swaps change pad nets) sets the reference.
-      if (rec.sig == null) { rec.sig = sig; continue; }
       if (sig === rec.sig) continue;
       const anchor = document.getElementById("status"); if (!anchor) return;
       const box = document.createElement("span"); box.className = "ui-notice bus-route-hint"; box.dataset.tone = "info"; box.setAttribute("role", "status");

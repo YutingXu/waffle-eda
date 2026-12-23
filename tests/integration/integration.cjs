@@ -123,7 +123,7 @@ async function setup({demo=true,coldScripts=[]}={}) {
   for(const owner of [window.Document.prototype,window.Element.prototype]){
     for(const method of ["querySelector","querySelectorAll","matches","closest"]){
       const original=owner[method];
-      if(original)owner[method]=function(selector){return original.call(this,selector.replace(/:modal\b/g,"[data-test-modal]").replace(/:invalid\b/g,"[data-test-invalid]"));};
+      if(original)owner[method]=function(selector){return original.call(this,selector.replace(/:modal\b/g,"[data-test-modal]").replace(/:invalid\b/g,"[data-test-invalid]").replace(/:popover-open\b/g,"[data-test-popover]"));};
     }
   }
   prototype.show=function(){this.setAttribute("open","");this.open=true;};
@@ -137,6 +137,29 @@ async function setup({demo=true,coldScripts=[]}={}) {
   Object.defineProperty(window.HTMLSelectElement.prototype,"value",{
     configurable:true,get(){return this._value ?? this.querySelector("option")?.value;},set(v){this._value=v;}
   });
+  // LinkeDOM has no capture phase. The capturing listeners of the window and the document hear an event before its
+  // target does, and can stop it, as in a browser.
+  const capturing=[];
+  for(const owner of [window,document]){
+    const add=owner.addEventListener.bind(owner),remove=owner.removeEventListener.bind(owner),captures=o=>o===true||!!o?.capture;
+    const at=(type,run)=>capturing.findIndex(l=>l.owner===owner&&l.type===type&&l.run===run);
+    owner.addEventListener=(type,run,o)=>{if(!captures(o))add(type,run,o);else if(at(type,run)<0)capturing.push({owner,type,run,once:o.once});};
+    owner.removeEventListener=(type,run,o)=>{if(!captures(o))remove(type,run);else if(at(type,run)>=0)capturing.splice(at(type,run),1);};
+  }
+  function hears(target,event,dispatch){
+    event.target=target;
+    for(const owner of target===window?[window]:[window,document])for(const l of capturing.filter(l=>l.owner===owner&&l.type===event.type)){
+      if(l.once)owner.removeEventListener(l.type,l.run,true);
+      if(typeof l.run==="function")l.run.call(owner,event);else l.run.handleEvent(event);
+      if(event._stopImmediatePropagationFlag)return !event.defaultPrevented;
+    }
+    return event.cancelBubble?!event.defaultPrevented:dispatch(event);
+  }
+  let events=window.Element.prototype;
+  while(!Object.hasOwn(events,"dispatchEvent"))events=Object.getPrototypeOf(events);
+  const dispatch=events.dispatchEvent,dispatchWindow=window.dispatchEvent;
+  events.dispatchEvent=function(event){return hears(this,event,event=>dispatch.call(this,event));};
+  window.dispatchEvent=event=>hears(window,event,dispatchWindow);
   const write=async(name,text)=>{writes.push({name,text});return true;};
   const host={
     pickFile:async()=>ruleFiles.shift()||null,exportFile:write,open:async()=>Array.from(files,([name,bytes])=>new File([bytes],name)),setDirty(){}

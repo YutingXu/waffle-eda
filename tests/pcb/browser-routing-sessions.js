@@ -101,8 +101,10 @@ module.exports = async function routingSessions(page) {
 
   await page.evaluate(() => WaffleNavHost.select(["DRAG-s"]));
   await canvas.focus();
-  await page.keyboard.press("KeyM"); await page.keyboard.press("KeyS");
-  await put([3, 10], true); await put([3, 11]); await settle();
+  // As Drag (M D) takes the pad up. (A click there picks the track that ends on it.)
+  await put([3, 10]);
+  await page.evaluate(() => { const h = WaffleNavHost; h.beginStickyMove(h.doc().items.find(i => i.id === "DRAG-s"), [3, 10]); });
+  await put([3, 11]); await settle();
   const held = await page.evaluate(() => {
     const h = WaffleNavHost, s = h.drag()?.reroute;
     globalThis.routingDragTest = s;
