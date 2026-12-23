@@ -98,8 +98,8 @@ require("../support/async-suite.cjs")(async () => {
   // A new pour over the same vias: all of its island's runs are new to the editor.
   host.edit(() => { board.items.push({...P.make(rect(1, 1, 108, 108), {id: "bottom", net: "GND", layer: "Bottom"}), clearance: .37}); });
   await fill("a new pour");
-  // A jagged outline of 9,000 vertices: one ring, and so one run, of about 144 KB, larger than a message.
-  host.edit(() => { const p = board.items.find(i => i.id === "bottom"); p.removeDeadCopper = false; p.points = Array.from({length: 9000}, (_, k) => [55 + (53 - k % 2) * Math.cos(2 * Math.PI * k / 9000), 55 + (53 - k % 2) * Math.sin(2 * Math.PI * k / 9000)]); });
+  // A jagged outline of 36,000 vertices: one ring, and so one run, larger than a message as it is held.
+  host.edit(() => { const p = board.items.find(i => i.id === "bottom"); p.removeDeadCopper = false; p.points = Array.from({length: 36000}, (_, k) => [55 + (53 - k % 2) * Math.cos(2 * Math.PI * k / 36000), 55 + (53 - k % 2) * Math.sin(2 * Math.PI * k / 36000)]); });
   await fill("a run larger than a message");
   assert.ok(parts > 0, "a run larger than a message went in parts");
   P.live.reset();
@@ -111,9 +111,11 @@ require("../support/async-suite.cjs")(async () => {
     G.WaffleRules = {OPT_IN: {}};
     G.WaffleLazy = {release() {}, engine() { throw Error("a check asked for the engine"); }, need: async () => { G.WaffleDRCWorkerSource = "RULES"; }};
     G.WaffleWorkerPool = {blobWorker(source) { const k = made.push(source) - 1; return {postMessage(m) { sent.push(m); }, terminate() { ended.push(k); }}; }};
-    const answers = [], check = async () => {
+    // The board goes to the worker in time slices: a check is on its way once its own message has been sent.
+    const answers = [], checks = () => sent.filter(m => m.type === "drc").length, check = async () => {
+      const before = checks();
       answers.push(WaffleLivePourClient.check(board, defs, project, () => true, {operation: "online"}, session).catch(error => error));
-      for (let k = 0; k < 5; k++) await new Promise(done => setImmediate(done));
+      for (let k = 0; k < 100000 && checks() === before; k++) await new Promise(done => setImmediate(done));
     };
     await check();
     assert.deepEqual([made.length, /ENGINE/.test(made[0])], [1, false]);
