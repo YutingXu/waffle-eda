@@ -17,7 +17,7 @@
 if (!globalThis.WaffleBoardEdit && typeof require === "function") require("../../kernel/model/board-edit.js");
 globalThis.WafflePCBEdit = (() => {
   const A = () => globalThis.Waffle;
-  const {innerCount, refreshMirrors, mirrorsStale, keptFor, transformPlan, placePlan, applyTransform, refusal, KEPT, hintOf, lockPlan, applyLock, unionOf, mates, unionPlan, applyUnion, settle, recorded} = globalThis.WaffleBoardEdit;
+  const {innerCount, refreshMirrors, mirrorsStale, keptFor, transformPlan, applyTransform, place: placeOnBoard, refusal, KEPT, hintOf, lockPlan, applyLock, unionOf, mates, unionPlan, applyUnion, settle, recorded} = globalThis.WaffleBoardEdit;
   const isLocked = Waffle.locks.is;
   const norm = a => { const v = ((Math.round((a || 0) * 1e6) / 1e6) % 360 + 360) % 360; return v === 0 ? 0 : v; };
   const isBottom = part => part?.layer === "Bottom";
@@ -282,9 +282,9 @@ globalThis.WafflePCBEdit = (() => {
   function place(c, project, o) {
     const {doc, defs, moves, notes, touched} = c;
     if (doc.kind !== "schematic") {
-      const plan = placePlan(doc, defs, moves);
-      for (const i of applyTransform(doc, project, plan, defs)) touched?.add(i);
-      o.library?.push(...plan.library); o.fields?.push(...plan.fields);
+      const placed = placeOnBoard(doc, project, moves, defs);
+      for (const i of placed.items) touched?.add(i);
+      o.library?.push(...placed.library); o.fields?.push(...placed.fields);
       return new Map();
     }
     const S = sheetPlace(), poses = new Map(moves.map(m => [m.id, m.to])), {stay, refused, inserted} = S.transformItems(doc, defs, poses.keys(), poses, undefined, touched, {split: o.split, locked: !!o.includeLocked});

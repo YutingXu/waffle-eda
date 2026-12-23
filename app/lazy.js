@@ -309,11 +309,11 @@ globalThis.WaffleLazy = (() => {
     WaffleComponentMatch: {scripts: ["packages/library/component-match.js"], deps: ["WaffleWorkerPool"]},
     WaffleECO: {scripts: ["packages/eco-netlist/eco.js"], deps: ["WaffleNetIntent", "WaffleMultichannel", "WaffleComponentMatch"]},
     WaffleECOView: {scripts: ["packages/eco-netlist/eco-view.js"], css: ["packages/eco-netlist/eco.css"], deps: ["WaffleECO"]},
-    WaffleSyncStatus: {scripts: ["shell/navigation/sync-status.js"], css: ["shell/navigation/sync.css"]},
-    WaffleSupportPlace: {scripts: ["packages/pcb-placement/support-placement.js"], deps: ["WaffleNetIntent", "WafflePCBDraw"]},
+    WaffleSyncStatus: {scripts: ["shell/navigation/sync-status.js"], css: ["shell/navigation/sync.css"], deps: ["WaffleBoardEdit"]},
+    WaffleSupportPlace: {scripts: ["packages/pcb-placement/support-placement.js"], deps: ["WaffleNetIntent", "WafflePCBDraw", "WaffleBoardEdit"]},
     // The placement card and the Placement role in Properties (support-placement-ui.js) on the support placement engine.
     WaffleSupportPlaceUI: {scripts: ["packages/pcb-placement/support-placement-ui.js"], css: ["packages/pcb-placement/support-placement.css"], deps: ["WaffleSupportPlace"]},
-    WaffleArrange: {scripts: ["packages/pcb-placement/arrange.js"], deps: ["WafflePCBDraw"]},
+    WaffleArrange: {scripts: ["packages/pcb-placement/arrange.js"], deps: ["WafflePCBDraw", "WaffleBoardEdit"]},
     WaffleAnnotate: {scripts: ["packages/annotate/annotate.js"], css: ["packages/annotate/annotate.css"], deps: ["WaffleECOView"]},
     WaffleAutorouter: {scripts: ["packages/pcb-autorouter/autorouter.js", "packages/pcb-autorouter/fanout.js"], css: ["packages/pcb-autorouter/autorouter.css"], deps: ["WaffleRules", "WaffleConnectivity"]},
     WaffleFabProfiles: {scripts: ["packages/fab-outputs/fab-profiles.js"], deps: ["WaffleRules", "WaffleFabPresetsJLCPCB"]},
@@ -625,7 +625,7 @@ globalThis.WaffleLazy = (() => {
   register("WaffleNetlist", {scripts: ["packages/eco-netlist/netlist.js"], deps: ["WaffleECO"]}, ["import-netlist", "export-netlist-kicad", "export-netlist-protel", "export-netlist-csv"]);
   // ECAD-MCAD (docs/mcad.md)
   register("WaffleXML", {scripts: ["shared/parsers/mcad-xml.js"]});
-  register("WaffleMCAD", {scripts: ["packages/mcad-dxf/mcad.js", "packages/mcad-dxf/mcad-idx.js", "packages/mcad-dxf/mcad-idf.js"], deps: ["WaffleXML", "WaffleSTEP"]});
+  register("WaffleMCAD", {scripts: ["packages/mcad-dxf/mcad.js", "packages/mcad-dxf/mcad-idx.js", "packages/mcad-dxf/mcad-idf.js"], deps: ["WaffleXML", "WaffleSTEP", "WaffleBoardEdit"]});
   register("WaffleMCADStep", {scripts: ["packages/mcad-dxf/mcad-step.js"], deps: ["WaffleMCAD", "WaffleSTEPImport", "WaffleCollision3D"]});
   register("WaffleMCADPanel", {scripts: ["packages/mcad-dxf/mcad-panel.js"], css: ["packages/mcad-dxf/mcad.css"], deps: ["WaffleMCADStep", "WaffleMotion"]}, ["export-idx-baseline", "export-idx-changes",
     "export-idx-response", "export-idf", "import-idx", "import-enclosure", "import-step-outline", "mcad-panel"]);

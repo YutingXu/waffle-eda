@@ -476,7 +476,7 @@ for (const id of lockedTrackIds) assert.ok(!unlockedIds.includes(id), "autoroute
 
 const placeRes = WaffleAutoplace.headless(
   {document_id: targetPcb.id, scope: "all", mode: "proposal", seed: 1, constraints: {rip_up: true}},
-  {project: () => targetBind, mutable: () => targetBind, board: () => targetPcb, defsOf: p => new Map(p.library.map(d => [d.id, d])), touched: () => {}, page: items => ({items})},
+  {project: () => targetBind, mutable: () => targetBind, board: () => targetPcb, defsOf: p => new Map(p.library.map(d => [d.id, d])), settled: () => {}, page: items => ({items})},
 );
 assert.ok(placeRes.locked >= 3, "autoplace reports locked block parts");
 assert.deepEqual([u4.x, u4.y, u4.angle], beforeU4, "U4 stayed locked in place during autoplace");

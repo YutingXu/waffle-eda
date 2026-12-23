@@ -3157,13 +3157,13 @@ class Automation:
         return self.edited(tool, a, result)
 
     def tool_propose_placement(self, a):
-        return self.planned("propose_placement", "autoplace", ("autoplace",), a)
+        return self.planned("propose_placement", "autoplace", ("autoplace", "teardrops"), a)
 
     def tool_propose_routing(self, a):
         return self.planned("propose_routing", "route_plan", ("route-planner",), a)
 
     def tool_place_support_components(self, a):
-        return self.planned("place_support_components", "support_place", ("support-placement",), a)
+        return self.planned("place_support_components", "support_place", ("support-placement", "teardrops"), a)
 
     def tool_propose_planes(self, a):
         return self.planned("propose_planes", "plane_plan", ("plane-planner",), a)

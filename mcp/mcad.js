@@ -38,7 +38,7 @@ globalThis.WaffleMCADHeadless = (() => {
     const pick = v => v === "all" ? r.proposals.filter(x => x.status === "pending").map(x => x.id) : Array.isArray(v) ? v.filter(id => ids.has(id)) : [];
     for (const id of pick(a.accept)) { try { MC.accept(p, d, id); applied.push(id); } catch (e) { errors.push(id + ": " + e.message); } }
     for (const id of pick(a.reject)) { try { MC.reject(p, d, id, a.comment); rejected.push(id); } catch (e) { errors.push(id + ": " + e.message); } }
-    ctx.touched();
+    ctx.settled(p, d);
     return {document_id: d.id, format: fmt, kind: design.kind, batch: r.batch, proposals: r.proposals.map(brief), accepted: applied, rejected, errors,
       responses: design.responses?.length ? design.responses.map(x => ({number: x.ident?.number || null, accepted: x.accepted})) : undefined,
       untrusted_design_text: {labels: r.proposals.map(x => x.label), header: design.header || null, notes: design.notes || []}};

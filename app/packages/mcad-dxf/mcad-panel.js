@@ -75,15 +75,15 @@ globalThis.WaffleMCADPanel = (() => {
   // An edit of the board's MCAD exchange record (doc.mcad) and nothing else, for the undo journal.
   const record = d => [{doc: d, items: [], fields: ["mcad"]}];
   // What accepting proposals changes, from the results MC().accept returns: the exchange record, the
-  // object each result names, the board's shape for an outline and the mirrored definitions a side change made.
+  // object each result names, the board's shape for an outline and what a component's new place changed.
   function accepted(d, results) {
-    const items = [], fields = ["mcad"], library = [];
+    const items = [], fields = ["mcad"], placed = [];
     for (const r of results) {
-      for (const k of ["moved", "added", "changed", "removed"]) if (r?.[k]) items.push(r[k]);
+      for (const k of ["added", "changed", "removed"]) if (r?.[k]) items.push(r[k]);
       if (r?.outline) fields.push("outline", "boardShape");
-      if (r?.library) library.push(...r.library);
+      if (r?.placed) placed.push(r.placed);
     }
-    return [{doc: d, items, fields, library}];
+    return [{doc: d, items, fields}, ...placed];
   }
   const exportBaseline = () => exportIDX("baseline");
   const exportChanges = () => exportIDX("changes");

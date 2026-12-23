@@ -166,11 +166,12 @@ globalThis.WaffleBoardEdit = (() => {
   // A plan that puts objects on a given side, angle and place. moves: [{id, to: {side, angle, x, y}}]. What `to`
   // leaves out stays as it is; without an angle, a change of side is the flip's own.
   function placePlan(doc, defs, moves) {
-    const inner = innerCount(doc, defs), byId = new Map(doc.items.map(i => [i.id, i]));
+    const byId = new Map(doc.items.map(i => [i.id, i]));
+    let inner;
     return {steps: moves.map(({id, to}) => {
       const item = byId.get(id), mirror = to.side != null && isBottom(item) !== (to.side === "Bottom"), angle = item.angle || 0;
       const turn = to.angle == null ? 0 : to.angle + (mirror ? angle : -angle);
-      return {id, T: A().boardTransform([item.x, item.y], [to.x ?? item.x, to.y ?? item.y], turn, mirror, inner)};
+      return {id, T: A().boardTransform([item.x, item.y], [to.x ?? item.x, to.y ?? item.y], turn, mirror, mirror ? inner ??= innerCount(doc, defs) : 0)};
     })};
   }
   // Why the layer stack cannot take these objects' copper on the other side (stackup.js), or null. A component's
@@ -228,6 +229,12 @@ globalThis.WaffleBoardEdit = (() => {
     if (tuned) fields.add("lengthTuning");
     Object.assign(plan, {refreshed, library, fields: [...fields], dropped: tuned?.dropped || 0});
     return done;
+  }
+  /** Puts objects on a side, at an angle and a place (placePlan's moves), in place. Every writer of the pose of an
+   *  object already on a board calls this. Returns what it changed, as the undo journal's hint. */
+  function place(doc, project, moves, defs = new Map(project.library.map(d => [d.id, d]))) {
+    const plan = placePlan(doc, defs, moves);
+    return {doc, items: applyTransform(doc, project, plan, defs), library: plan.library, fields: plan.fields};
   }
   // Why this board cannot take a plan, or "".
   const refusal = plan => plan.problem ? "This board cannot take the flip: " + plan.problem : "";
@@ -516,7 +523,7 @@ globalThis.WaffleBoardEdit = (() => {
     // the definition a part uses on the other side
     innerCount, counterpart, definitionOn, refreshMirrors, mirrorsStale,
     // turn, flip and place: plan, apply, and what the undo journal is told
-    keptFor, transformPlan, placePlan, applyTransform, refusal, KEPT, keptReason, hintOf, transform, flip,
+    keptFor, transformPlan, applyTransform, place, refusal, KEPT, keptReason, hintOf, transform, flip,
     // locks and unions (whether an object is locked is Waffle.locks)
     lockPlan, applyLock, unionOf, mates, unionPlan, applyUnion,
     // after an edit, inside its undo step; and ahead of one, while a drag pauses

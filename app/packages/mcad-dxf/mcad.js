@@ -470,17 +470,7 @@ globalThis.WaffleMCAD = (() => {
         const variant = variantOf(project, p.source === "idx" ? baselineOptions(project, doc).variant : undefined);
         if (variant !== (p.variant ?? null) || (G.WaffleVariants && !G.WaffleVariants.includer(project, variant)(part)))
           throw Error("This placement no longer matches the assembly variant. Import the MCAD changes again.");
-        const a = p.after, side = part.layer === "Bottom" ? "Bottom" : "Top", flipped = a.side !== side;
-        let library = [];
-        if (flipped) {
-          const E = G.WaffleBoardEdit;
-          if (!E) throw Error("Flipping a component needs the PCB editing module.");
-          const defs = new Map(project.library.map(d => [d.id, d])), plan = E.placePlan(doc, defs, [{id: part.id, to: a}]);
-          E.applyTransform(doc, project, plan, defs);
-          library = plan.library;
-        } else { part.x = a.x; part.y = a.y; part.angle = a.angle; }
-        // flipped: the component changed side; library: the mirrored definitions the flip made or regenerated.
-        return flipped ? {moved: part.id, flipped, library} : {moved: part.id};
+        return {placed: G.WaffleBoardEdit.place(doc, project, [{id: part.id, to: p.after}])};
       }
       case "outline": setOutline(doc, p.after); return {outline: true};
       case "hole-add": {
