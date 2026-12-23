@@ -216,6 +216,65 @@ globalThis.WaffleCommandsHeadless = (() => {
   }
   const pointsOf = (i, defs, kind) => { try { return A().itemPoints(i, defs.get(i.def), kind); } catch { return []; } };
 
+  // ---------------------------------------------------------------- flex and rigid-flex boards (rigid-flex.js, stackup.js)
+  // The ID of the row a flex_setup change names by ID or name.
+  function flexRow(rows, key, what, field = "id") {
+    const ids = rows.filter(r => r.id === key), hits = ids.length ? ids : rows.filter(r => r.name === key);
+    if (hits.length === 1) return hits[0].id;
+    fail(field + " " + JSON.stringify(key) + (hits.length ? " names " + hits.length + " " + what + "s: give the ID" : " is no " + what + " of this board") + ". " +
+      (rows.length ? "It has " + rows.map(r => r.id + " (" + r.name + ")").join(", ") + "." : "It has none.") + " stackup_get lists them.");
+  }
+  // The board's stacks, regions, bend lines and stiffeners as flex_setup and stackup_get report them, resolved on the present outline.
+  function flexState(p, doc, defs) {
+    const RF = globalThis.WaffleRigidFlex, S = globalThis.WaffleStackup, R = RF.regionsResolved(doc, defs), [main, ...subs] = S.substacks(doc, defs);
+    const points = list => list.map(q => q.map(v => round(v, 6)));
+    const ratios = globalThis.WaffleRules.resolver(doc, {project: p})("bendRadius", {net: "", span: [0, 127]}) || undefined;
+    return {main: {name: main.name, flex: main.flex}, substacks: subs.map(s => ({id: s.id, name: s.name, flex: s.flex})),
+      regions: R.regions.map(r => ({id: r.id, name: r.name, substack: r.stack, flex: r.flex, copper: r.copper, thickness: round(r.thickness), area: round(r.area),
+        ...(r.implicit ? {whole_board: true} : {points: points(r.points)})})),
+      bends: R.bends.map((b, i) => ({id: b.id, name: b.name, line: points([b.a, b.b]), radius: b.radius,
+        minimum_radius: b.flex ? round(RF.minBendRadius(b.thickness, b.copperCount, b.dynamic, ratios).radius) : null, angle: b.angle,
+        width: round(b.width), ...(doc.stackup.bends[i].width > 0 ? {} : {auto_width: true}), order: b.order, dynamic: b.dynamic, region: b.region})),
+      stiffeners: R.stiffeners.map(s => ({...(s.region == null ? {id: s.id, name: s.name, points: points(s.points)} : {region: s.region}), side: s.side, material: s.material, thickness: round(s.thickness)}))};
+  }
+  // Region polygons are stored only when they tile the outline: WaffleRigidFlex cuts a list that does not again from the
+  // outline where it can, so what it resolves must be what was given.
+  function setFlexRegions({RF, S, doc, defs}, given) {
+    if (!RF.regions(doc).length) fail("The board has no outline. Set it with set_board_outline first.");
+    const old = new Map(RF.regions(doc).map(r => [r.id, r])), ids = new Set(given.map(r => r.id).filter(id => id != null));
+    if (ids.size < given.filter(r => r.id != null).length) fail("regions repeats an id. Give each region its own.");
+    let n = 0;
+    const free = () => { do n++; while (ids.has("region-" + n)); return "region-" + n; };
+    RF.setRegions(doc, given.map(r => ({...old.get(r.id), id: r.id ?? free(), ...(r.name && {name: r.name}), ...(r.substack != null && {stack: flexRow(S.substacks(doc, defs), r.substack, "substack", "substack")}), points: r.points})), defs);
+    const R = RF.regionsResolved(doc, defs), {area, box} = RF.geometry, C = R.coverage, sum = given.reduce((s, r) => s + Math.abs(area(r.points)), 0);
+    const kept = given.length === R.regions.length && given.every((r, i) => Math.abs(area(r.points)) > 1e-6 && Math.abs(Math.abs(area(r.points)) - R.regions[i].area) < 1e-3 && box(r.points).every((v, k) => Math.abs(v - R.regions[i].box[k]) < 1e-4));
+    if (C.ok && kept) return;
+    fail("The regions must fill the board outline once, without gaps or overlaps. They cover " + round(sum, 2) + " mm² of its " + round(C.boardArea, 2) + " mm²" +
+      (C.overlaps ? ", " + C.overlaps + " pair" + (C.overlaps === 1 ? " overlaps" : "s overlap") : "") + (C.outside || !C.overlaps && sum > C.boardArea - 1e-3 ? ", and some of that lies outside the outline" : "") +
+      ". Give polygons that share their edges and follow the outline, or cut the outline with split_region.");
+  }
+  const ends = ({line, ...c}) => line?.length > 2 ? fail("line has " + line.length + " points; a bend line has two.") : {...c, ...(line && {a: line[0], b: line[1]})};
+  const ok = r => r.ok ? r : fail(r.problem);
+  const BEND = ["name", "line", "radius", "angle", "width", "order", "dynamic"], STIFFENER = ["name", "side", "points", "material", "thickness"];
+  // The changes of flex_setup: the fields each takes besides action, and what it does (x: {RF, S, doc, defs}).
+  const FLEX_CHANGES = {
+    split_region: [["line", "id"], (x, c) => { const {split, created} = ok(x.RF.splitRegion(x.doc, c.line, {defs: x.defs, region: c.id != null && flexRow(x.RF.regions(x.doc), c.id, "board region")})); return {split, created}; }],
+    set_regions: [["regions"], (x, c) => { setFlexRegions(x, c.regions); }],
+    edit_region: [["id", "at", "name", "substack"], (x, c) => {
+      const id = c.id != null ? flexRow(x.RF.regions(x.doc), c.id, "board region") : x.RF.regionAt(x.doc, c.at, x.defs)?.id ?? fail("at [" + c.at.join(", ") + "] is outside every board region.");
+      const stack = c.substack != null && flexRow(x.S.substacks(x.doc, x.defs), c.substack, "substack", "substack");
+      x.RF.setRegions(x.doc, x.RF.regions(x.doc).map(r => r.id === id ? {...r, name: c.name || r.name, stack: stack || r.stack} : r), x.defs);
+      return {id};
+    }],
+    merge_regions: [["ids"], (x, c) => ({id: ok(x.RF.mergeRegions(x.doc, c.ids.map(id => flexRow(x.RF.regions(x.doc), id, "board region", "ids")), x.defs)).region})],
+    add_bend: [BEND, (x, c) => ({id: x.RF.addBend(x.doc, ends(c), x.defs).id})],
+    edit_bend: [["id", ...BEND], (x, c) => ({id: x.RF.editBend(x.doc, flexRow(x.doc.stackup?.bends || [], c.id, "bend line"), ends(c), x.defs).id})],
+    delete_bend: [["id"], (x, c) => { const id = flexRow(x.doc.stackup?.bends || [], c.id, "bend line"); x.RF.removeBend(x.doc, id); return {id}; }],
+    add_stiffener: [STIFFENER, (x, c) => ({id: x.RF.addStiffener(x.doc, c, x.defs).id})],
+    edit_stiffener: [["id", ...STIFFENER], (x, c) => ({id: x.RF.editStiffener(x.doc, flexRow(x.doc.stackup?.stiffeners || [], c.id, "free-shape stiffener"), c, x.defs).id})],
+    delete_stiffener: [["id"], (x, c) => { const id = flexRow(x.doc.stackup?.stiffeners || [], c.id, "free-shape stiffener"); x.RF.removeStiffener(x.doc, id); return {id}; }]
+  };
+
   const revisionCommand = name => ({run(p, a, host) {
     const revisions = need("WaffleRevisions", "packages/history-diff-merge/revisions.js");
     return revisions.headless(name, p, a, name === "variant_bom" ? {page} : host);
@@ -915,6 +974,20 @@ globalThis.WaffleCommandsHeadless = (() => {
       }
       const out = X.apply(doc, defs, {config, pairs: a.pairs !== false, rules: a.rules !== false}, p);
       return {document_id: doc.id, build_up: H.name(H.config(doc, defs)) || null, drill_pairs: out.pairs, rules_added: out.rules};
+    }},
+
+    // ---------------------------------------------------------------- flex and rigid-flex (rigid-flex.js)
+    // The caller discards its copy when a change is refused, so a list applies completely or not at all.
+    flex_setup: {readWhen: a => !a?.changes, run(p, a) {
+      const x = {RF: need("WaffleRigidFlex", "packages/pcb-stackup/rigid-flex.js"), S: need("WaffleStackup", "packages/pcb-stackup/stackup.js"), doc: docOf(p, a, "pcb"), defs: defsOf(p)};
+      const applied = (a.changes || []).map((c, i) => {
+        const [takes, change] = FLEX_CHANGES[c.action], extra = Object.keys(c).filter(k => k !== "action" && !takes.includes(k));
+        try {
+          if (extra.length) fail(extra.join(", ") + (extra.length === 1 ? " is" : " are") + " not used here; it takes " + takes.join(", ") + ".");
+          return {action: c.action, ...change(x, c)};
+        } catch (e) { return fail("changes[" + i + "] (" + c.action + "): " + e.message); }
+      });
+      return {document_id: x.doc.id, ...(applied.length && {applied}), ...flexState(p, x.doc, x.defs)};
     }},
 
     // ---------------------------------------------------------------- panelisation (panel.js headless)

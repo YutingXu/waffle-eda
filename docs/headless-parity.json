@@ -27,11 +27,11 @@
    "menus": [
     "design"
    ],
-   "reason": "pointer drawing of flex bend lines; the stack is edited with stackup_propose.",
    "sources": [
     "index.html"
    ],
-   "status": "interactive"
+   "status": "command",
+   "target": "flex_setup"
   },
   {
    "action": "add-drawing",
@@ -10035,11 +10035,11 @@
    "menus": [
     "design"
    ],
-   "reason": "pointer drawing of rigid-flex regions; the stack is edited with stackup_propose.",
    "sources": [
     "index.html"
    ],
-   "status": "interactive"
+   "status": "command",
+   "target": "flex_setup"
   },
   {
    "action": "split-right",
@@ -11445,6 +11445,7 @@
   "export_dxf",
   "find_replace",
   "find_similar",
+  "flex_setup",
   "flip_side",
   "hdi_report",
   "hdi_setup",
@@ -11492,9 +11493,9 @@
   "via_fence"
  ],
  "summary": {
-  "command": 138,
-  "headless": 317,
-  "interactive": 345,
+  "command": 140,
+  "headless": 319,
+  "interactive": 343,
   "missing": 0,
   "tool": 179,
   "total": 662
