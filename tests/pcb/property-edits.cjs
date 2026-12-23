@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "sch-objects", "spatial", "pcb-pours", "pcb-appearance", "stackup", "viastack", "polygon-pour", "pour-manager", "wire-edit", "auto-wire", "edit-selection", "sch-place", "rules", "pcb-edit", "pcb-list", "find-replace", "sch-fields",
   "erc", "legacy-command-contract", "commands-headless", "zip", "fab-outputs"])
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Waffle, E = WafflePCBEdit, L = WafflePCBList, F = WaffleFindReplace, H = WaffleCommandsHeadless;
+const A = Waffle, B = WaffleBoardEdit, E = WafflePCBEdit, L = WafflePCBList, F = WaffleFindReplace, H = WaffleCommandsHeadless;
 
 const base = A.project("Property edits", WaffleParts.catalogue), R = base.library.find(d => d.id === "std-r");
 for (const d of base.documents) d.items = [];
@@ -252,11 +252,11 @@ for (const angle of [0, 90, 180, 270, 33.3]) for (const side of ["Bottom", "Top"
   const make = () => {
     const s = scene("part"); s.p.library.push(A.clone(lopsided)); s.defs.set("lopsided", s.p.library.at(-1));
     for (const i of [s.own, s.twin]) Object.assign(i, {def: "lopsided", angle});
-    if (side === "Top") for (const id of ["own", "twin"]) E.flip(s.d, s.p, [id]);
+    if (side === "Top") for (const id of ["own", "twin"]) B.flip(s.d, s.p, [id]);
     s.defs = new Map(s.p.library.map(x => [x.id, x])); return s;
   };
   const by = make(), flip = make(); set(by, side);
-  for (const id of ["own", "twin"]) E.flip(flip.d, flip.p, [id]);
+  for (const id of ["own", "twin"]) B.flip(flip.d, flip.p, [id]);
   for (const s of [by, flip]) s.defs = new Map(s.p.library.map(x => [x.id, x]));
   assert.deepEqual(placed(by), placed(flip));
   assert.equal(placed(by)[0].side, side);

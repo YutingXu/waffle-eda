@@ -219,7 +219,7 @@ console.log("PASS identical reordered lands stay current and the second physical
 {
   require("../../app/packages/pcb-editing/pcb-appearance.js"); require("../../app/packages/pcb-editing/pcb-edit.js");
   const base = A.clone(WaffleParts.catalogue.find(d => d.id === "std-r")), p = A.project("Mirrored variants", [base]);
-  const board = p.documents.find(d => d.kind === "pcb"), mirror = WafflePCBEdit.counterpart(p, base);
+  const board = p.documents.find(d => d.kind === "pcb"), mirror = WaffleBoardEdit.counterpart(p, base);
   const top = {...A.instantiate(p, base, [5, 0]), ref: "R1", pinNets: {"2": "OLD"}};
   const bottom = {...A.instantiate(p, mirror, [0, 0]), ref: "R2", pinNets: {"2": "OLD"}};
   board.items.push(top, bottom);

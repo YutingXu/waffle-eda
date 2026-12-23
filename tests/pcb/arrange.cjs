@@ -192,7 +192,7 @@ else console.log("eco-view.js arrange option not integrated yet");
   doc.outline = [[0, 0], [40, 0], [40, 20], [0, 20]];
   doc.items = [part];
   project.documents = [doc];
-  WafflePCBEdit.flip(doc, project, [part.id]);
+  WaffleBoardEdit.flip(doc, project, [part.id]);
   const defsB = new Map(project.library.map(d => [d.id,d])), def=defsB.get(part.def), fp=def.footprint;
   assert.equal(part.layer,"Bottom");
   const padAt = () => Waffle.world([fp.pads[0].x, fp.pads[0].y], part);

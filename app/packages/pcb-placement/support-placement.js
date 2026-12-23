@@ -310,7 +310,7 @@ globalThis.WaffleSupportPlace = (() => {
   }
   const angleOf = v => Math.atan2(v[1], v[0]) * 180 / Math.PI;
   const norm = a => ((Math.round(a / 90) * 90) % 360 + 360) % 360;
-  // Local pad positions, mirrored for the bottom side (pcb-edit.js mirrors footprints about Y).
+  // Local pad positions, mirrored for the bottom side (board-edit.js mirrors footprints about Y).
   const localPads = (r, side) => r.pads.map(p => ({...p, local: side !== r.side ? [-p.local[0], p.local[1]] : p.local}));
   const localBox = (r, side) => side !== r.side ? [-r.local[2], r.local[1], -r.local[0], r.local[3]] : r.local;
 
@@ -472,7 +472,7 @@ globalThis.WaffleSupportPlace = (() => {
   function carried(M, part, side, to) {
     const local = part.keeps ??= Draw().footprintKeepouts({...part.item, x: 0, y: 0, angle: 0}, M.defs, M.board);
     if (!local.length) return local;
-    const flip = side !== part.side, inner = flip ? globalThis.WafflePCBEdit?.innerCount(M.board, M.defs) ?? 0 : 0;
+    const flip = side !== part.side, inner = flip ? globalThis.WaffleBoardEdit?.innerCount(M.board, M.defs) ?? 0 : 0;
     return local.map(({k, box: b, layers}) => ({k, box: worldBox(flip ? [-b[2], b[1], -b[0], b[3]] : b, to.x, to.y, to.angle),
       layers: flip && layers !== "all" ? layers.map(l => A().pcbMirror.layer(l, inner)) : layers}));
   }
@@ -500,7 +500,7 @@ globalThis.WaffleSupportPlace = (() => {
 
   // ------------------------------------------------------------------ apply
   function apply(project, board, proposal, o = {}) {
-    const only = o.ids ? new Set(o.ids) : null, byId = new Map(board.items.map(i => [i.id, i])), E = globalThis.WafflePCBEdit;
+    const only = o.ids ? new Set(o.ids) : null, byId = new Map(board.items.map(i => [i.id, i])), B = globalThis.WaffleBoardEdit;
     let n = 0, vias = 0, flipped = 0;
     const touched = [], library = [];
     for (const m of proposal.moves) {
@@ -509,9 +509,9 @@ globalThis.WaffleSupportPlace = (() => {
       if (!it || it.kind !== "part" || it.locked) continue;
       const side = it.layer === "Bottom" ? "Bottom" : "Top";
       if (m.to.layer !== side) {
-        if (!E) continue;
-        const defs = new Map(project.library.map(d => [d.id, d])), plan = E.placePlan(board, defs, [{id: it.id, to: {...m.to, side: m.to.layer}}]);
-        E.applyTransform(board, project, plan, defs);
+        if (!B) continue;
+        const defs = new Map(project.library.map(d => [d.id, d])), plan = B.placePlan(board, defs, [{id: it.id, to: {...m.to, side: m.to.layer}}]);
+        B.applyTransform(board, project, plan, defs);
         library.push(...plan.library);
         flipped++;
       } else { it.x = m.to.x; it.y = m.to.y; it.angle = m.to.angle; }

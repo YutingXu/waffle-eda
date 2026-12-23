@@ -96,6 +96,7 @@
     "../app/packages/editor-tools/find-replace.js",
     "../app/packages/drc/flex-drc.js",
     "../app/packages/view3d/flex-fold.js",
+    "../app/kernel/model/board-edit.js",
     "../app/kernel/model/hierarchy.js",
     "../app/shell/prefs-theme-i18n/i18n.js",
     "../app/kernel/runtime/idle.js",

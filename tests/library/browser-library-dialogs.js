@@ -314,6 +314,12 @@ module.exports = async function libraryDialogs(browser) {
     assert.equal(await onFilters(), true, "the × gives the focus back to Filters");
     await filters.click();
     await pop.waitFor();
+    // A press in a dialog opened over it is the dialog's.
+    await page.evaluate(() => { const d = document.createElement("dialog"); d.id = "over-filters"; d.append(document.createElement("button")); document.body.append(d); d.showModal(); });
+    await page.keyboard.press("Escape");
+    assert.equal(await page.evaluate(() => { const d = document.getElementById("over-filters"), open = d.open; d.remove(); return open; }), false, "the dialog closes");
+    assert.equal(await pop.count(), 1, "the filters stay");
+    await pop.getByRole("checkbox", {name: "Released"}).focus();
     await page.keyboard.press("Escape");
     await pop.waitFor({state: "detached"});
     assert.equal(await onFilters(), true, "Escape gives the focus back to Filters");

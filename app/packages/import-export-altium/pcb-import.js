@@ -720,7 +720,7 @@ globalThis.WafflePCB = (() => {
     return out;
   }
   // Altium's unions (UNIONINDEX, a track's or an arc's union word) group objects for selection and moving. A free
-  // object, a part or a pour keeps its membership in the editor's unionId (pcb-edit.js), one id per union index.
+  // object, a part or a pour keeps its membership in the editor's unionId (board-edit.js), one id per union index.
   // A footprint primitive has no unionId, so those are counted in the notes. Accordion SmartUnions map into
   // doc.lengthTuning.meanders with their union names from UnionNames.
   const UNION_NOTE="Objects in Altium unions inside components, which Waffle does not keep as unions";

@@ -34,7 +34,7 @@
 // channels. Everything here is DOM-free and runs headless; the dialogs are multichannel-ui.js (WaffleMultichannelUI).
 if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 globalThis.WaffleMultichannel = (() => {
-  const A = () => globalThis.Waffle, H = () => globalThis.WaffleHierarchy, R = () => globalThis.WaffleRooms, PE = () => globalThis.WafflePCBEdit;
+  const A = () => globalThis.Waffle, H = () => globalThis.WaffleHierarchy, R = () => globalThis.WaffleRooms, B = () => globalThis.WaffleBoardEdit;
   const NAMING = {suffix:"Designator then channel (R1_CH1)", index:"Channel index then number (R101, R201)", custom:"Custom template"};
   const natural = new Intl.Collator("en", {numeric:true}).compare;
   const isPart = i => i.kind === "part";
@@ -636,10 +636,10 @@ globalThis.WaffleMultichannel = (() => {
     const copper = opt.routing ? R().roomCopper(board, {defs, project}) : null, refOwn = copper?.get(ref) || {owned:[], foreign:[], leaving:[], crossing:[]}, refCopper = refOwn.owned;
     const plan = {board:board.id, reference:ref.id, referenceName:ref.name, options:opt, moves:[], remove:[], add:[], shapes:[], rooms:[],
       foreign:refOwn.foreign.map(where), leaves:[...refOwn.leaving, ...refOwn.crossing].map(where)};
-    // A mirrored copy needs the flip (pcb-edit.js) and a stack whose layers it can mirror (stackup.js).
+    // A mirrored copy needs the flip (board-edit.js) and a stack whose layers it can mirror (stackup.js).
     let mirrorWhy;
     // Without the stack module the stack cannot be read, and a mirrored copy does not guess it.
-    const mirrorProblem = () => mirrorWhy ??= !PE() ? "the board editing module (pcb-edit.js) is not loaded"
+    const mirrorProblem = () => mirrorWhy ??= !B() ? "the board editing module (board-edit.js) is not loaded"
       : !globalThis.WaffleStackup?.mirrorProblem ? "the layer stack module (stackup.js) is not loaded, so the layer stack cannot be read"
       : globalThis.WaffleStackup.mirrorProblem(board, defs, {
         layers:[...new Set(refCopper.map(i => i.layer).filter(Boolean))],
@@ -656,7 +656,7 @@ globalThis.WaffleMultichannel = (() => {
       Object.assign(rep, {rotation:turn.rotation, mirror:turn.mirror, turn:given.has(t.id) ? "given" : seen ? "outline" : "none", ambiguous:(seen?.matches || 0) > 1});
       if (turn.mirror && mirrorProblem()) {rep.skipped = "Room " + t.name + " cannot take a mirrored copy: " + mirrorProblem() + "."; continue;}
       const o1 = R().origin(t), dx = o1[0] - o0[0], dy = o1[1] - o0[1];
-      const T = turn.rotation || turn.mirror ? turnOf(ref, t, turn, turn.mirror ? PE().innerCount(board, defs) : 0) : null;
+      const T = turn.rotation || turn.mirror ? turnOf(ref, t, turn, turn.mirror ? B().innerCount(board, defs) : 0) : null;
       const at = T ? T.at : ([x, y]) => [x + dx, y + dy];
       const tParts = R().members(board, t), tByKey = new Map(tParts.map(p => [keyOf(p), p])), mates = [];
       for (const rp of refParts) {
@@ -665,7 +665,7 @@ globalThis.WaffleMultichannel = (() => {
         mates.push([rp, tp]);
         if (opt.skipLocked && tp.locked === true) {rep.locked.push(tp.ref); continue;}
         const [x, y] = at([rp.x, rp.y]), set = {x, y, angle:T ? T.angle(rp.angle) : rp.angle || 0}, unset = [], same = baseDef(rp.def) === baseDef(tp.def);
-        // A part changes side only through the flip (pcb-edit.js placePlan), which keeps its definition, text and label
+        // A part changes side only through the flip (board-edit.js placePlan), which keeps its definition, text and label
         // rows on that side: pre flips it to the reference's side before set takes the reference's state there (set's
         // layer then only normalises how that side is written); side flips it afterwards, for a mirrored copy. A part
         // with another footprint keeps its own text positions and only changes side when a mirrored copy needs it to.
@@ -679,7 +679,7 @@ globalThis.WaffleMultichannel = (() => {
           if (turn.mirror && sideOf(tp) === sideOf(rp)) move.side = otherSide(sideOf(rp));
         }
         if (same || !turn.mirror) for (const k of COPY_FIELDS) if (rp[k] !== undefined) set[k] = A().clone(rp[k]); else if (tp[k] !== undefined) unset.push(k);
-        if ((move.pre || move.side) && !PE()) throw Error("Copy Room Formats needs the board editing module (pcb-edit.js) to move " + tp.ref + " to the other side.");
+        if ((move.pre || move.side) && !B()) throw Error("Copy Room Formats needs the board editing module (board-edit.js) to move " + tp.ref + " to the other side.");
         plan.moves.push(move); rep.placed++;
       }
       const matched = new Set(mates.map(m => m[1].id));
@@ -767,7 +767,7 @@ globalThis.WaffleMultichannel = (() => {
     // Every side change is a flip (replicatePlan): it makes or refreshes mirrored definitions in this edit and mirrors
     // the part's text and label rows. pre runs where the part stands; side runs at its new place.
     const library = [];
-    const flip = steps => { if (!steps.length) return; const p = PE().placePlan(board, defs, steps); PE().applyTransform(board, project, p, defs); library.push(...p.library); };
+    const flip = steps => { if (!steps.length) return; const p = B().placePlan(board, defs, steps); B().applyTransform(board, project, p, defs); library.push(...p.library); };
     const moves = plan.moves.map(m => [m, byId.get(m.id)]).filter(([, i]) => i);
     flip(moves.filter(([m]) => m.pre).map(([m, i]) => ({id:i.id, to:{side:m.pre, angle:(-(i.angle || 0) % 360 + 360) % 360, x:i.x, y:i.y}})));
     const items = moves.map(([, i]) => i);

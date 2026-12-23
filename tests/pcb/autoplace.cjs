@@ -264,7 +264,7 @@ test("keep-outs drawn in a footprint hold the other footprints off, where the pa
     project.library.push(mod); defs.set(mod.id, mod);
     const part = {id: "m1", kind: "part", def: mod.id, ref: "M1", value: "", x: angle ? 30 : 12, y: angle ? 34 : 20, angle, pinNets: {1: "VCC", 2: "GND"}, ...(locked && {locked: true})};
     doc.items.push(part);
-    if (bottom) { part.x = 48; WafflePCBEdit.flip(doc, project, [part.id]); for (const d of project.library) defs.set(d.id, d); }
+    if (bottom) { part.x = 48; WaffleBoardEdit.flip(doc, project, [part.id]); for (const d of project.library) defs.set(d.id, d); }
     const best = P.propose(project, doc, defs, {seed: 1, ...(!locked && {scope: "all"})}).alternatives[0], moved = new Set(best.moves.map(m => m.id));
     assert.equal(moved.has(part.id), !locked);
     const {copy} = check(doc, defs, best);

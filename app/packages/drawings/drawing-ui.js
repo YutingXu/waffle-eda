@@ -283,6 +283,7 @@ globalThis.WaffleDrawingUI = (() => {
     if (t[0] === "callout" && !d.drawing.notes.length) { H.info("Add a note first (Properties › Notes)."); return; }
     if (["section", "detail", "break"].includes(t[0]) && !d.drawing.views.some(v => V().BOARD_TYPES.has(v.type))) { H.info("Add a board or assembly view first (Place › Drawing view…)."); return; }
     H.settle();
+    H.addLiveTool?.(live);
     setTool(t[0], t[1]);
   }
   function pointerSheet(e, d) {
@@ -509,6 +510,7 @@ globalThis.WaffleDrawingUI = (() => {
     if (cancelled || !d?.drawing[list].some(o => o.id === g.hit.id)) { H.redraw(); return; }
     if (!update(list, g.hit.id, g.preview)) H.redraw();
   }
+  const held = {name: "move", drag: true, live: () => !!state.drag, cancel() { endDrag(true); return H.info("Move cancelled."); }}; // editor.js liveTools
   function removeSelection() {
     const s = state.sel; if (!s) return false;
     state.sel = null;
@@ -523,7 +525,7 @@ globalThis.WaffleDrawingUI = (() => {
     if (e.key === "Enter" && state.tool === "ordinate" && state.pending?.points.length > 1) { e.preventDefault(); e.stopPropagation(); state.pending.ready = true; H.info("Click where the ordinate line goes (above the view for X, left of it for Y)."); return; }
     if (e.key === "Enter" && state.tool === "line" && state.pending?.points.length >= 2) { e.preventDefault(); e.stopPropagation(); commitLine(); return; }
     if (e.key === "Backspace" && state.tool) { e.preventDefault(); e.stopPropagation(); if (state.pending.points.length) live.back(); return; }
-    if ((e.key === "Delete" || e.key === "Backspace") && state.sel && !state.tool) { e.preventDefault(); e.stopPropagation(); removeSelection(); }
+    if ((e.key === "Delete" || e.key === "Backspace") && state.sel && !state.tool) { e.preventDefault(); e.stopPropagation(); if (state.drag) held.cancel(); else removeSelection(); }
   }
 
   // ---------------------------------------------------------------- dialogs
@@ -900,7 +902,7 @@ globalThis.WaffleDrawingUI = (() => {
     N?.menuItem?.("file", "drawing-export-svg", "Drawing SVG…", {after: "export-pdf", scope: "drawing"});
     N?.ready?.(host => {
       H = host;
-      host.addLiveTool?.(live);
+      host.addLiveTool?.(held);
       host.registerAction("add-drawing", () => addDrawing(host));
       host.registerAction("drawing-view", () => addView(host));
       host.registerAction("drawing-table", () => addView(host, null, true));

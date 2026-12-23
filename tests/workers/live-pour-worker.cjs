@@ -16,9 +16,12 @@ for (const file of [...WaffleTranslatorWorkerModules["polygon-pour"], "viastack.
 // POUR_SOLVERS=1 (tests/workers/live-pour-solvers.cjs): the refill worker gets nested workers, so it
 // hands its solves to solve workers as it does in a browser (live-pour-worker.js solverPool,
 // polygon-pour.js repourParallel and stickySolveSource).
-// The solve workers take the Rust/WebAssembly core, as the refill worker does when the editor has it.
+// The Rust/WebAssembly core comes as in the editor: the page has none until a live refill asks for it
+// (WaffleLazy.engine). Here it is withheld from the first refill (engineComes), whose worker runs on.
 const withSolvers = process.env.POUR_SOLVERS === "1";
-if (withSolvers) require(resolve(app,"engine-core.js"));
+let engineComes = false, enginesLoaded = 0;
+if (withSolvers) globalThis.WaffleLazy = {engine:() => !engineComes || globalThis.WaffleEngine ? null :
+  async () => { enginesLoaded++; require(resolve(app,"engine-core.js")); }};
 const bootstrap = `
   const {parentPort, workerData:{app, solvers}, Worker:Thread} = require("node:worker_threads");
   const {readFileSync} = require("node:fs");
@@ -149,7 +152,10 @@ function previewCopper(regions, polygon, x, y) {
 function exact(label, fabrication) {
   const copy = JSON.parse(JSON.stringify(project)), expected = copy.documents.find(d => d.kind === "pcb");
   WaffleSignals.attach(copy);
-  P.apply(expected, defs, {project:copy,reuse:false});
+  // The full repour runs on the JS core: the engine's copper must be the same.
+  const engine = globalThis.WaffleEngine;
+  delete globalThis.WaffleEngine;
+  try { P.apply(expected, defs, {project:copy,reuse:false}); } finally { if (engine) globalThis.WaffleEngine = engine; }
   assert.deepEqual(board.pcbDrawing.pours, expected.pcbDrawing.pours, label);
   assert.deepEqual(board.pcbDrawing.pourSignatures, expected.pcbDrawing.pourSignatures, label + " signatures");
   assert.deepEqual(P.stale(board,defs,{project}), [], label + " freshness");
@@ -180,9 +186,18 @@ async function main() {
   assert.equal(P.live.last.transport.rows,board.items.length + 3);
   assert.equal(commits,1);
   assert.deepEqual(firstAcceptedCopper,board.pcbDrawing.pours,"the first accepted reply stores the exact edited copper");
+  assert.equal(solversStarted,0,"without the engine the refill worker solves the pours itself");
 
   await until(() => P.tiles.state, "an ordinary exact fill prepares the display tiles in idle time");
   const settledCopper = board.pcbDrawing.pours;
+  engineComes = true;
+  if (withSolvers) {
+    const asked = requests;
+    host.edit(() => { board.title = "Current copper"; });
+    await until(() => requests > asked && !P.live.busy, "a refill with nothing stale");
+    assert.equal(enginesLoaded,0,"loads no engine");
+    await until(() => P.tiles.state && !P.tiles.busy, "the tiles stay ready");
+  }
   holdResult = true;
   move(7);
   await until(() => held && P.displayPours(board).some(r => r.patch), "a journal edit shows the new copper before the exact reply");
@@ -225,8 +240,14 @@ async function main() {
   assert.equal(commits,2,"switching tabs does not cancel the copper that will be saved");
   activeDoc = board;
   await settle("journal fill", true);
+  if (withSolvers) {
+    assert.equal(workers,1,"the engine came to the refill worker already running");
+    assert.ok(solversStarted >= 2,"which then started its solve workers: " + solversStarted);
+    const prepared = Object.values(P.live.last.polygons).map(st => st.preparedItems?.full);
+    assert.ok(prepared.length && prepared.every(full => full === "first"), "and prepared the pours in full: " + prepared);
+  }
   assert.equal(P.live.last.transport.mode,"journal");
-  assert.equal(P.live.last.transport.rows,1,"the in-place point edit sends one row");
+  assert.equal(P.live.last.transport.rows,withSolvers ? 0 : 1,"the in-place point edit sends one row, once: before the engine has loaded, with the request that found the pours stale");
   assert.equal(commits,2);
   const good = board.pcbDrawing.pours;
 

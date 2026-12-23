@@ -46,7 +46,7 @@ async function setup() {
   b.items.push({id: "bu1", kind: "part", ref: "CB1", def: "upd-c", value: "1k", x: 10, y: 18, angle: 0, pinNets: {}},
     {id: "bu2", kind: "part", ref: "CB2", def: "upd-c", value: "1k", x: 26, y: 8, angle: 0, pinNets: {}});
   WaffleUndoStore.record(p);   // this setup makes no edits: what it wrote goes in before flip() declares its own change
-  WafflePCBEdit.flip(b, p, ["bu2"]);
+  WaffleBoardEdit.flip(b, p, ["bu2"]);
   const block = WaffleBlocks.capture(b, new Map(p.library.map(d => [d.id, d])), [6, 6], [14, 14], "Corner");
   block.library[0].footprint.name = "R_0603_block"; block.id = "block-1";
   p.layoutBlocks = [block];

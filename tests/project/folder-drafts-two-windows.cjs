@@ -393,7 +393,7 @@ async function crash(w, storage, run) {
     for (const id of out) w.deleted.add(id);
     assert.deepEqual([...ids(reverted)].filter(id => RV.find(project, id)?.status !== "draft"), [], "the folder's draft is a draft again");
     assert.deepEqual([...ids(reopened)].filter(id => project.revision?.id !== id || project.revision.status !== "draft"), [], "the open revision is a draft again");
-    const inState = ({list, working}, id) => [...list, working].find(r => r?.id === id), asRead = id => isDeepStrictEqual(inState(disk, id), inState(w.read, id));
+    const inState = ({list, working}, id) => [...list, working].find(r => r?.id === id), asRead = id => inState(disk, id) && isDeepStrictEqual(inState(disk, id), inState(w.read, id));
     const labels = p => new Map(RV.list(p).map(r => [r.id, [r.letter, r.notes]])), before = labels(session.project), now = labels(project);
     assert.deepEqual([...before].filter(([id]) => !out.has(id) && asRead(id) && !isDeepStrictEqual(now.get(id), before.get(id)) && project.revision?.id !== id), [], "a draft that comes back keeps the label and notes given here");
   };
@@ -2040,6 +2040,8 @@ const FIXED = {
   ...Object.fromEntries([["released", ["release"]], ["parked again", ["note", "track", "open"]]].map(([how, then]) => ["a crash while the file is lost that a draft " + how + " here needs",
     named([[0, "newDraft"], [0, "newDraft"], [0, "newPart"], [0, "open"], [0, "save"], [0, "open"], ...then.map(op => [0, op]), [0, "lose", 0.51], [0, "crash"], [0, "save"]])])),
   "a release of a new draft and a crash while the file it needs is lost": named([[0, "newDraft"], [0, "newDraft"], [0, "track"], [0, "save"], [0, "newDraft"], [0, "remove", 0.1], [0, "release"], [0, "lose", 0.51], [0, "crash"], [0, "save"]]),
+  "a crash while the file is lost that the folder's open draft without an ID needs": Object.assign(named([[0, "olderRelease"], [0, "olderNext"], [0, "track"], [0, "save"], [0, "startFrom", 0.86], [0, "lose", 0.877], [0, "crash"]]), {from: "older"}),
+  "a crash while the file is lost of a draft only this window has": named([[0, "newDraft"], [0, "newPart"], [0, "newDraft"], [0, "remove"], [0, "save"], [0, "startFrom", 0], [0, "track"], [0, "newDraft"], [0, "lose", 0.7], [0, "crash"], [0, "save"], [0, "giveBack", 0.6]]),
   "a release of the folder's open draft and a crash while the file it needs is lost": named([[0, "newDraft"], [0, "newDraft"], [0, "track"], [0, "save"], [0, "undo", 0.9], [0, "release"], [0, "newDraft"], [0, "lose", 0.51], [0, "crash"], [0, "save"]]),
   ...Object.fromEntries([["new draft", ["newDraft", "save", "open"]], ["release", ["release"]]].map(([what, then]) => ["a " + what + " in a window opened while a 3D model is lost",
     named([[0, "newDraft"], [0, "newPart"], [0, "newDraft"], [0, "save"], [0, "lose", 0.99], [0, "crash"], ...then.map(op => [0, op, 0.99]), [0, "save"]])])),

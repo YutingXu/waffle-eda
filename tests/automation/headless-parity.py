@@ -221,6 +221,12 @@ class Inventory(unittest.TestCase):
                 loaded(name, modules)
             self.assertIn("stackup", modules, command)
 
+    def test_board_edits_run_from_the_kernel_without_the_editor_file(self):
+        for command in ("align", "distribute", "align_to_grid", "make_array", "rotate", "flip_side", "set_locked", "union", "swap_components"):
+            modules = {name for name, _ in resolve(C.COMMANDS[command]["modules"])}
+            self.assertIn("board-edit", modules, command)
+            self.assertNotIn("pcb-edit", modules, command)
+
     def test_rotate_says_what_it_does_on_a_sheet(self):
         # tests/schematic/sch-transform.cjs checks the turn itself.
         self.assertRegex(C.COMMANDS["rotate"]["description"], r"default 90 degrees clockwise.*on a sheet the selection turns as one about its centre")

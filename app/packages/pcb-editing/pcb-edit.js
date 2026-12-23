@@ -1,23 +1,11 @@
 "use strict";
-// PCB editing tools: rotate and flip to the other side, lock and unions, multi-object Properties,
+// PCB editing tools: rotate, flip and lock from the menus and keys, multi-object Properties,
 // Find Similar and the selection filter, object snap, the heads-up display and the
 // flipped board view's helpers. Units are mm, Y down.
 //
-// The model functions are DOM-free and return plans: transformPlan / applyTransform, lockPlan,
-// unionPlan, sharedFields / applyField, similarProps / findSimilar, objectSnap, hudLines.
-// install(ctx) wires them into the editor (editor.js passes accessors; see the patch).
-//
-// Bottom-side parts use the representation the Altium importer already produces: the
-// part's `layer` is "Bottom" and its definition is a mirrored copy of the footprint
-// (pads on Bottom copper, Bottom paste and mask, overlay on Bottom silk, X mirrored about
-// the part origin) tagged {mirrorOf: <original def id>}. Every consumer that reads the
-// footprint (canvas, Gerber, drill, DRC, connectivity, router, PnP) therefore needs no
-// special case. Flipping back returns the part to the original definition.
-//
-// A mirrored definition carries mirrorSig, the signature of the original it was made from.
-// Whenever the original changes (library edit, update from library, swap), the mirror is
-// regenerated in place under the same id (refreshMirrors, run after every editor edit by
-// settle and before fab output by the editor), so bottom-side parts never plot stale pads.
+// What a turn, a flip, a lock or a union does to a board, and what follows an edit, is kernel/model/board-edit.js
+// (WaffleBoardEdit). The model functions here are DOM-free: sharedFields / applyField, similarProps / findSimilar,
+// objectSnap, hudLines. install(ctx) wires them into the editor (editor.js passes accessors; see the patch).
 //
 // Pick-and-place rotation of bottom-side parts follows Altium's convention, which the
 // importer also produces: the board is viewed from the top, X is the top-view X, and the
@@ -25,236 +13,15 @@
 // as Y points down). IPC-7351B instead views bottom parts from the bottom; for a part
 // mirrored about its Y axis, as Waffle flips, that is (360° − θ) mod 360. X is the
 // top-view X in both. Assemblers must be told which one a file uses.
-// @ts-ignore Node loads the layer stack, which says what a flip swaps, with this module.
-if (!globalThis.WaffleStackup && typeof require === "function") require("../pcb-stackup/stackup.js");
+// @ts-ignore Node loads the board edits with this module.
+if (!globalThis.WaffleBoardEdit && typeof require === "function") require("../../kernel/model/board-edit.js");
 globalThis.WafflePCBEdit = (() => {
   const A = () => globalThis.Waffle;
+  const {innerCount, refreshMirrors, mirrorsStale, keptFor, transformPlan, placePlan, applyTransform, refusal, KEPT, hintOf, lockPlan, applyLock, unionOf, mates, unionPlan, applyUnion, settle, recorded} = globalThis.WaffleBoardEdit;
+  const isLocked = Waffle.locks.is;
   const norm = a => { const v = ((Math.round((a || 0) * 1e6) / 1e6) % 360 + 360) % 360; return v === 0 ? 0 : v; };
-  const mirrorLayer = (layer,inner) => A().pcbMirror.layer(layer,inner);
-  const mirrorPad = (pad,inner) => A().pcbMirror.pad(pad,inner);
-  const mirrorShape = (shape,inner) => A().pcbMirror.shape(shape,inner);
-  const mirrorFootprint = (fp,inner) => A().pcbMirror.footprint(fp,inner);
-  const INNER = /^Inner \d+$/;
-  const usesInner = fp => [...(fp?.pads || []), ...(fp?.shapes || [])].some(p => INNER.test(p.layer || "") ||
-    INNER.test(p.fromLayer || "") || INNER.test(p.toLayer || "") || Object.keys(p.padStack||{}).some(k=>INNER.test(k)));
-  const innerCount = (doc, defs) => WaffleStackup.copperLayers(doc, defs).filter(l => INNER.test(l)).length;
-  const nm = v => { const r = Math.round(v * 1e6) / 1e6; return Math.abs(r - v) < 1e-9 ? r + 0 : v; };
-  const clone = v => v == null ? v : JSON.parse(JSON.stringify(v));
-  const hash = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16); };
   const isBottom = part => part?.layer === "Bottom";
 
-  // Signature of everything a mirror copies from its original (and the inner layer count
-  // when the footprint has inner-layer copper, which the mirror depends on).
-  function signature(def, inner = 0) {
-    const {id, mirrorOf, mirrorSig, ...rest} = A().definitionGeometry(def) || {};
-    const pads=rest.footprint?.pads||[];
-    const allFps=Array.isArray(rest.footprints)?rest.footprints:[];
-    const hasInner=usesInner(def?.footprint)||allFps.some(usesInner);
-    const version=[rest.footprint,...allFps].some(fp=>fp?.pads?.some(A().pcbMirror.namesSide))?"p4:":pads.some(A().pcbMirror.rotatedSlot)?"p3:":pads.some(p=>p.poly || p.padStack)?"p2:":"";
-    return version+hash(JSON.stringify(rest)) + (hasInner ? "/i" + inner : "");
-  }
-  const sigInner = sig => { const m = /\/i(\d+)$/.exec(sig || ""); return m ? +m[1] : null; };
-  const sameMirror = (a, b) => {
-    const {mirrorSig: x, ...p} = A().definitionGeometry(a), {mirrorSig: y, ...q} = A().definitionGeometry(b);
-    return A().sameGeometry(clone(p), clone(q));
-  };
-  const poses = def => [def, def.footprint, ...(def.footprints || [])].map(o => o?.model3d && [o.model3d.offset, o.model3d.rotation, o.model3d.flip]);
-  // The mirror of `def` made again, or null while m is that mirror. The signature answers at once, but it depends on the
-  // order of the fields, which a saved file changes: then the content does, and m stays as it is.
-  const proven = new WeakMap();
-  function remade(def, m, inner, sig = signature(def, inner)) {
-    if (m && (m.mirrorSig === sig || proven.get(m) === sig)) return null;
-    const fresh = {...clone(def), id: m?.id || A().id(), mirrorOf: def.id, mirrorSig: sig, footprint: mirrorFootprint(def.footprint, inner)};
-    if (Array.isArray(def.footprints)) fresh.footprints = def.footprints.map(fp => mirrorFootprint(fp, inner));
-    // Says that the model's half turn is added when it is read (pcbMirror.modelOn). One from 0.8.7 or before does not
-    // say so, and goes on that way while its model keeps its pose.
-    if (m && m.modelTurned == null && JSON.stringify(poses(m)) === JSON.stringify(poses(def))) delete fresh.modelTurned;
-    else fresh.modelTurned = !def.mirrorOf || def.modelTurned === false;
-    if (!m || !sameMirror(m, fresh)) return fresh;
-    proven.set(m, sig);
-    return null;
-  }
-  /**
-   * The definition a part uses on the other side; created in `project.library` when new.
-   * A stale mirror (its original changed) is regenerated in place under the same id, so
-   * every part using it follows; o.refreshed collects those. o.inner: the board's inner
-   * copper layer count (used only by footprints with inner-layer copper). o.library collects
-   * every definition the call changed, for the undo journal: one added, and both the
-   * old and the new object of one regenerated.
-   */
-  function counterpart(project, def, created, o = {}) {
-    const lib = project.library;
-    if (def.mirrorOf) {
-      const orig = lib.find(d => d.id === def.mirrorOf);
-      if (orig) return orig;
-    }
-    const m = lib.find(d => d.mirrorOf === def.id);
-    const fresh = remade(def, m, o.inner ?? sigInner(m?.mirrorSig) ?? 0);
-    if (!fresh) return m;
-    if (m) { lib[lib.indexOf(m)] = fresh; o.refreshed?.push(fresh); o.library?.push(m, fresh); }
-    else { lib.push(fresh); created?.push(fresh); o.library?.push(fresh); }
-    return fresh;
-  }
-  // The definition that puts `def`'s copper on `side` of a board: itself, or its counterpart. library collects
-  // what the library gained or changed.
-  function definitionOn(doc, project, def, side, library = []) {
-    const pads = def.footprint?.pads || [], marks = (pads.some(p => /^(Top|Bottom)$/.test(p.layer || "")) ? pads : def.footprint?.shapes || []).map(p => p.layer || "");
-    const faces = marks.some(l => /^Bottom/.test(l)) && !marks.some(l => /^(Top|Silk)/.test(l)) ? "Bottom" : "Top";
-    return faces === side ? def : counterpart(project, def, null, {inner: innerCount(doc, new Map(project.library.map(d => [d.id, d]))), library});
-  }
-  /**
-   * Regenerate every mirrored definition whose original changed since it was made.
-   * Returns the regenerated definitions; parts using them keep the same def id. o.library
-   * collects every definition changed (see counterpart).
-   */
-  function refreshMirrors(project, o = {}) {
-    const lib = project?.library || [], refreshed = [];
-    for (const m of lib.filter(d => d.mirrorOf)) {
-      const orig = lib.find(d => d.id === m.mirrorOf && !d.mirrorOf);
-      if (orig) counterpart(project, orig, null, {inner: (usesInner(orig.footprint) || (Array.isArray(orig.footprints) && orig.footprints.some(usesInner))) ? o.inner ?? sigInner(m.mirrorSig) ?? 0 : 0, refreshed, library: o.library});
-    }
-    return refreshed;
-  }
-  // ------------------------------------------------------------------ rotate and flip
-  // Every gesture that turns a board object (menu, keys, a drag, the object on the cursor, the 3D view, the
-  // headless commands, Copy Room Formats) is a plan of one rigid placement (Waffle.boardTransform) per object
-  // and one call of applyTransform, whatever the object is.
-  const anchorsOf = i => {
-    if (Number.isFinite(i.x) && Number.isFinite(i.y)) return [[i.x, i.y]];
-    const points = i.points || [], arc = A().pathArc(i);
-    return !arc ? points : A().same(points[0], points.at(-1)) ? [arc.c] : [points[0], points.at(-1)];
-  };
-  /**
-   * The point objects turn about: the middle of their anchors' box. A 90° turn keeps the grid only about a grid
-   * point or the middle of a grid cell, so it is the nearest of those. A tie goes to the one nearest the first
-   * anchor, then the next: that choice turns with the objects, so four turns put everything back.
-   * @param {Point[][]} groups each object's anchors  @param {number} grid the lattice on-grid objects stand on
-   */
-  function turnCentre(groups, grid) {
-    const on = v => Math.abs(v / grid - Math.round(v / grid)) < 1e-6;
-    const step = (grid > 0 && groups.some(g => g.every(q => q.every(on))) ? grid : 1e-6) / 2;
-    const all = groups.flat().map(q => [q[0] / step, q[1] / step]), b = A().bounds(all), middle = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
-    // How much farther p is from `at` than q, as a difference of squares that keeps its digits far from the origin.
-    const farther = (at, p, q) => (q[0] - p[0]) * (2 * at[0] - p[0] - q[0]) + (q[1] - p[1]) * (2 * at[1] - p[1] - q[1]);
-    const [x, y] = middle.map(Math.floor), near = [];
-    for (let i = x - 1; i <= x + 2; i++) for (let j = y - 1; j <= y + 2; j++) if ((i + j) % 2 === 0) near.push([i, j]);
-    const order = [middle, ...all];
-    return near.reduce((best, q) => { const at = order.find(a => Math.abs(farther(a, best, q)) > 1e-4); return at && farther(at, best, q) > 0 ? q : best; }).map(v => v * step);
-  }
-  const standsOn = d => [...(d.refs || []), d.circle].filter(Boolean).map(r => r.id);
-  // Why an object of the selection cannot be transformed with it, or null.
-  function keptFor(doc, defs, item, set, mirror, turn) {
-    if (item.dimension?.type === "linear" && turn % 90 && !A().alongAxis(item.dimension, item.points)) return "axis";
-    if (item.dimension && standsOn(item.dimension).some(id => !set.has(id) && doc.items.some(i => i.id === id))) return "attached";
-    return mirror && item.kind === "part" && !A().placedFootprint(defs, item, doc) ? "footprint" : null;
-  }
-  /**
-   * Plan a turn (degrees, +90 clockwise on screen) or a flip to the other side (mirror, about a vertical line)
-   * of the objects among `ids`, or both, the flip first. opts.about: a point, "each" (every object about its
-   * own origin), or by default one shared centre (turnCentre; a flip's line runs through the middle of the
-   * anchors). Returns {steps: [{id, T}], parts: [ids of the components], kept: [{id, kind, why}],
-   * problem: why this board cannot take the flip, or null, turn, mirror}. riders: tracks between the objects, which
-   * go along without a say in the centre or in problem; plan.riders has those that can.
-   */
-  function transformPlan(doc, defs, ids, {turn = 0, mirror = false, about, riders = []} = /** @type {{turn?: number, mirror?: boolean, about?: Point | "each", riders?: string[]}} */ ({})) {
-    const set = ids instanceof Set ? ids : new Set(ids || []), items = [], kept = [];
-    for (const i of doc.items) {
-      if (!set.has(i.id)) continue;
-      const why = keptFor(doc, defs, i, set, mirror, turn);
-      if (why) kept.push({id: i.id, kind: i.dimension ? "dimension" : i.kind, why}); else items.push(i);
-    }
-    const inner = mirror && items.length ? innerCount(doc, defs) : 0, groups = items.map(anchorsOf);
-    const centre = groups => {
-      if (turn || groups.flat().length === 1) return groups.length === 1 && groups[0].length === 1 ? groups[0][0] : turnCentre(groups, A().snapStep(doc));
-      const xs = groups.flat().map(q => q[0]);
-      return [(Math.min(...xs) + Math.max(...xs)) / 2, groups[0][0][1]];
-    };
-    const place = at => A().boardTransform(at, at, turn, mirror, inner);
-    const shared = about === "each" || !items.length ? null : place(Array.isArray(about) ? about : centre(groups));
-    const along = !shared ? [] : doc.items.filter(i => riders.includes(i.id)), rides = !mirror || !mirrorProblem(doc, defs, along);
-    return {steps: items.map((i, k) => ({id: i.id, T: shared || place(centre([groups[k]]))})), riders: rides ? along.map(i => ({id: i.id, T: shared})) : [], parts: items.filter(i => i.kind === "part").map(i => i.id),
-      kept, problem: mirror ? mirrorProblem(doc, defs, items) : null, turn, mirror, dropped: 0};
-  }
-  // A plan that puts objects on a given side, angle and place. moves: [{id, to: {side, angle, x, y}}]. What `to`
-  // leaves out stays as it is; without an angle, a change of side is the flip's own.
-  function placePlan(doc, defs, moves) {
-    const inner = innerCount(doc, defs), byId = new Map(doc.items.map(i => [i.id, i]));
-    return {steps: moves.map(({id, to}) => {
-      const item = byId.get(id), mirror = to.side != null && isBottom(item) !== (to.side === "Bottom"), angle = item.angle || 0;
-      const turn = to.angle == null ? 0 : to.angle + (mirror ? angle : -angle);
-      return {id, T: A().boardTransform([item.x, item.y], [to.x ?? item.x, to.y ?? item.y], turn, mirror, inner)};
-    })};
-  }
-  // Why the layer stack cannot take these objects' copper on the other side (stackup.js), or null. A component's
-  // own inner copper goes with its mirrored definition.
-  function mirrorProblem(doc, defs, items) {
-    const copper = items.filter(i => i.kind !== "part" && /^(Top|Bottom|Inner \d+)$/.test(i.layer || "") || i.fromLayer || i.backdrill), vias = copper.filter(i => i.kind === "via");
-    if (!copper.length) return null;
-    return WaffleStackup.mirrorProblem(doc, defs, {layers: [...new Set(copper.map(i => i.layer))],
-      spans: vias.filter(i => i.fromLayer || i.toLayer).map(i => [i.fromLayer || "Top", i.toLayer || "Bottom"]), backdrills: vias.filter(i => i.backdrill)});
-  }
-  // Turns the attached model of a part over with it. One placed by hand goes along. Any other goes where the other side's
-  // definition has it, at the height the part keeps; the part needs a pose for that when it has one already, or when that
-  // definition is an old one that is shown as it is (pcbMirror.keepsOldPose).
-  function flipModel(part, def, other, defs) {
-    const M = A().pcbMirror, model = d => d.model3d || A().resolveFootprint(d, part)?.model3d, own = part.model3d, to = model(other);
-    const placed = M.modelPlaced(part, model(def)), old = !placed && !!to && M.keepsOldPose(other, to, defs);
-    if (!own && !old || (own?.flip || to?.flip) === "y") return;
-    const {offset = [0, 0, 0], rotation, placed: mark} = placed ? {...M.halfTurn(M.modelOn(part, def, model(def), defs)), placed} : old ? M.halfTurn(to) : M.modelOn(null, other, to, defs);
-    part.model3d = {...own, offset: [offset[0], offset[1], own?.offset?.[2] ?? offset[2]], rotation, placed: mark};
-    if (mark == null) delete part.model3d.placed;
-  }
-  /**
-   * Apply a plan in place (call inside the editor's edit()). Returns the objects changed: those of the plan and
-   * the dimensions attached to them. plan.refreshed lists stale mirrored definitions regenerated on the way (other
-   * parts on those definitions change with them: report it); plan.library every library definition the flip changed
-   * (added, or regenerated: old and new) and plan.fields the board's fields, for the undo journal;
-   * plan.dropped counts the meander records that lost some of their tracks.
-   */
-  function applyTransform(doc, project, plan, defs) {
-    const lookup = defs || new Map(project.library.map(d => [d.id, d])), byId = new Map(doc.items.map(i => [i.id, i]));
-    const refreshed = [], library = [], fields = new Set(), placed = new Map();
-    for (const {id, T} of [...plan.steps, ...plan.riders || []]) {
-      const item = byId.get(id), out = item && A().transformItem(item, T, globalThis.WafflePCBAppearance.boardLayer);
-      if (!item) continue;
-      if (T.mirror && item.kind === "part") {
-        // The library's current object (lookup may hold one replaced by a refresh).
-        const def = project.library.find(d => d.id === item.def) || lookup.get(item.def);
-        if (!def?.footprint) continue;
-        const other = counterpart(project, def, null, {inner: T.inner, refreshed, library}), rows = doc.pcbDrawing?.annotations, key = item.sourceRecord;
-        lookup.set?.(other.id, other); out.def = other.id; flipModel(out, def, other, lookup);
-        if (key && Array.isArray(rows?.[key])) { rows[key] = A().pcbMirror.labelRows(rows[key], T.inner); fields.add("pcbDrawing"); }
-      }
-      for (const k of Object.keys(item)) if (!(k in out)) delete item[k];
-      placed.set(id, T); Object.assign(item, out);
-    }
-    const done = [...placed.keys()].map(id => byId.get(id));
-    // A dimension that stays keeps hold of the same points of the objects that turned.
-    for (const i of doc.items) if (i.dimension?.refs && !placed.has(i.id) && i.dimension.refs.some(r => r && placed.has(r.id))) {
-      A().locks.automatic("attached", [i]);
-      i.dimension = {...i.dimension, refs: i.dimension.refs.map(r => r && placed.has(r.id) ? A().transformRef(r, placed.get(r.id)) : r)};
-      done.push(i);
-    }
-    for (const d of refreshed) lookup.set?.(d.id, d);
-    const tuned = A().transformMeanders(doc, placed);
-    if (tuned) fields.add("lengthTuning");
-    Object.assign(plan, {refreshed, library, fields: [...fields], dropped: tuned?.dropped || 0});
-    globalThis.WaffleUndoStore?.wrote?.(hintOf(doc, done, plan), project);
-    return done;
-  }
-  /** One call without the editor: plan, refuse what the board cannot take, apply, and settle as an edit does. */
-  function transform(doc, project, ids, op) {
-    const defs = new Map(project.library.map(d => [d.id, d])), plan = transformPlan(doc, defs, ids, op);
-    if (plan.problem) throw Error(transformText(doc, plan));
-    const items = applyTransform(doc, project, plan, defs);
-    if (items.length) settle(doc, project, defs);
-    return {items, plan};
-  }
-  const flip = (doc, project, ids, op) => transform(doc, project, ids, {...op, mirror: true}).items;
-  // What an applied plan changed, for the undo journal.
-  const hintOf = (doc, items, plan) => ({doc, items, library: plan.library.length ? plan.library : false, ...(plan.fields.length && {fields: plan.fields})});
-  const KEPT = {attached: ["it is attached to objects outside the selection", "they are attached to objects outside the selection"], footprint: ["it has no footprint", "they have no footprint"],
-    axis: ["it measures along one axis only", "they measure along one axis only"]};
   // "1 dimension kept: it is attached to objects outside the selection."
   function keptText(kept) {
     return Object.entries(KEPT).map(([why, text]) => {
@@ -264,76 +31,11 @@ globalThis.WafflePCBEdit = (() => {
   }
   // What a plan did, or why it does nothing, for the status bar.
   function transformText(doc, plan) {
-    if (plan.problem) return "This board cannot take the flip: " + plan.problem;
+    if (plan.problem) return refusal(plan);
     if (!plan.steps.length) return keptText(plan.kept) || (plan.mirror ? "Select objects to flip." : "Select objects to rotate.");
     const n = plan.steps.length, all = plan.parts.length === n, side = all && n && isBottom(doc.items.find(i => i.id === plan.parts[0])) ? "bottom" : "top";
     return [n ? plural(n, all ? "component" : "object") + (!plan.mirror ? " rotated" + (plan.turn % 90 ? " by " + plan.turn + "°." : ".") : all ? " flipped to the " + side + " side." : " flipped.") : "",
       plan.refreshed?.length ? settleText({mirrors: plan.refreshed, teardrops: []}) + "." : "", keptText(plan.kept), A().lostMeanders(plan.dropped)].filter(Boolean).join(" ");
-  }
-
-  // ------------------------------------------------------------------ lock and unions
-  const isLocked = Waffle.locks.is;
-  function lockedIn(doc, ids) { const s = ids instanceof Set ? ids : new Set(ids); return doc.items.filter(i => s.has(i.id) && isLocked(i)); }
-  function lockPlan(doc, ids, value) {
-    const s = ids instanceof Set ? ids : new Set(ids);
-    return {value: !!value, ids: doc.items.filter(i => s.has(i.id) && isLocked(i) !== !!value).map(i => i.id)};
-  }
-  function applyLock(doc, plan) {
-    const s = new Set(plan.ids);
-    for (const i of doc.items) if (s.has(i.id)) { if (plan.value) i.locked = true; else delete i.locked; }
-    return plan.ids.length;
-  }
-  // Unions live in their own field, `unionId`, so they never touch the `groupId` of a via
-  // fence, a logo or teardrops: breaking a union leaves those groups whole. Documents from
-  // earlier builds stored a union as groupId "union:…"; that form is still read and broken.
-  const isUnion = g => typeof g === "string" ? g.startsWith("union:") : !!unionOf(g);
-  const unionOf = i => i?.unionId || (typeof i?.groupId === "string" && i.groupId.startsWith("union:") ? i.groupId : null);
-  /**
-   * Everything picking these objects selects: their groups and unions, and transitively the groups and
-   * unions of those members (a union holding one via of a fence selects the whole fence).
-   */
-  function closure(doc, seeds) {
-    const groups = new Set(), unions = new Set(), ids = new Set(seeds.map(i => i.id));
-    const note = i => { let grew = false; if (i.groupId != null && !groups.has(i.groupId)) { groups.add(i.groupId); grew = true; } const u = unionOf(i); if (u && !unions.has(u)) { unions.add(u); grew = true; } return grew; };
-    for (const i of seeds) note(i);
-    let out = seeds, grew = true;
-    while (grew) {
-      grew = false; out = doc.items.filter(i => ids.has(i.id) || i.groupId != null && groups.has(i.groupId) || unions.has(unionOf(i)));
-      for (const i of out) if (note(i)) grew = true;
-    }
-    return out;
-  }
-  const mates = (doc, items) => closure(doc, [].concat(items));
-  /** op "create" | "break" | "add". Returns {set:[[id, unionId|null]], unionId, groupId (same), message}. */
-  function unionPlan(doc, ids, op, primary) {
-    const s = ids instanceof Set ? ids : new Set(ids), chosen = doc.items.filter(i => s.has(i.id));
-    if (op === "create") {
-      if (chosen.length < 2) return {set: [], message: "Select two or more objects to make a union."};
-      // Whole groups and unions join: a union never splits a fence or a logo.
-      const unionId = "union:" + A().id(), members = closure(doc, chosen);
-      return {unionId, groupId: unionId, set: members.map(i => [i.id, unionId]), message: members.length + " objects joined in a union."};
-    }
-    if (op === "break") {
-      const unions = new Set(chosen.map(unionOf).filter(Boolean));
-      const members = doc.items.filter(i => unions.has(unionOf(i)));
-      return {set: members.map(i => [i.id, null]), message: members.length ? unions.size + (unions.size === 1 ? " union" : " unions") + " broken." : "The selection has no union."};
-    }
-    if (op === "add") {
-      const first = chosen.find(i => i.id === primary && unionOf(i)) || chosen.find(i => unionOf(i));
-      if (!first) return {set: [], message: "Select a union member and the objects to add."};
-      const u = unionOf(first), add = closure(doc, chosen.filter(i => unionOf(i) !== u)).filter(i => unionOf(i) !== u);
-      return {unionId: u, groupId: u, set: add.map(i => [i.id, u]), message: add.length + " objects added to the union."};
-    }
-    throw Error("Unknown union operation " + op);
-  }
-  function applyUnion(doc, plan) {
-    const m = new Map(plan.set);
-    for (const i of doc.items) if (m.has(i.id)) {
-      const u = m.get(i.id);
-      if (typeof i.groupId === "string" && i.groupId.startsWith("union:")) delete i.groupId; // earlier builds
-      if (u) i.unionId = u; else delete i.unionId;
-    }
-    return m.size;
   }
 
   // ------------------------------------------------------------------ kinds and selection filter
@@ -960,107 +662,8 @@ globalThis.WafflePCBEdit = (() => {
     return best;
   }
 
-  // ------------------------------------------------------------------ after an edit
-  /**
-   * Run after an edit, inside the same undo step: regenerate mirrored definitions whose
-   * original changed, and remove unlocked teardrops left stale by the edit (their track,
-   * pad or via was deleted, moved, flipped or changed net or layer). A removed teardrop that
-   * remembers its settings (teardropStyle) is made again for the same track and anchor, with
-   * the same id, when WaffleTeardrops is loaded (WaffleTeardrops.rebuild). DRC reports locked
-   * stale teardrops. Returns {mirrors:[defs], teardrops:[ids removed or rebuilt], rebuilt:[ids],
-   * library:[every library definition changed, old and new]}.
-   */
-  const mirrorsAt = new WeakMap();
-  function settle(doc, project, defs, o) {
-    const out = {mirrors: [], teardrops: [], rebuilt: [], library: []};
-    if (!project?.library) return out;
-    const pcb = doc?.kind === "pcb";
-    // A mirrored footprint follows its original in the library and the board's count of inner layers. An
-    // edit that names objects alone changes neither, on a board whose layers come from its stackup
-    // (without one, the count is read from the objects): the mirrors stand as the last settle left them.
-    const named = pcb && o && namedBy(o.touched, doc), M = pcb && mirrorsAt.get(doc);
-    if (!(named && !named.wide && M && M.project === project && M.library === project.library && M.stackup === doc.stackup)) {
-      let fixed = false;
-      if (pcb) try { fixed = !!globalThis.WaffleStackup?.stored?.(doc); } catch {}
-      out.mirrors = refreshMirrors(project, pcb ? {inner: innerCount(doc, defs), library: out.library} : {library: out.library});
-      if (fixed) mirrorsAt.set(doc, {project, library: project.library, stackup: doc.stackup}); else if (pcb) mirrorsAt.delete(doc);
-    }
-    if (pcb && globalThis.WaffleRules?.staleTeardrops) {
-      const lookup = out.mirrors.length || !defs ? new Map(project.library.map(d => [d.id, d])) : defs;
-      const gone = new Set(staleDrops(doc, project, lookup, o, out.mirrors.length > 0).filter(t => !t.locked).map(t => t.id)), drops = [];
-      if (gone.size) { doc.items = doc.items.filter(i => !gone.has(i.id) || (out.teardrops.push(i.id), i.teardropStyle && drops.push(i), false)); }
-      const T = globalThis.WaffleTeardrops;
-      let add = [];
-      // A rebuild that fails leaves them removed, as before teardrops remembered their settings.
-      if (drops.length && T?.rebuild) try { add = T.rebuild(doc, lookup, drops, {project}).add; } catch { add = []; }
-      if (add.length) { doc.items.push(...add); out.rebuilt = add.map(i => i.id); }
-    }
-    if (pcb) out.meanders = globalThis.Waffle?.settleMeanders?.(doc);
-    globalThis.WaffleUndoStore?.wrote?.({doc, items: out.teardrops, library: out.library}, project);
-    return out;
-  }
-  // ---- which teardrops an edit can have left stale
-  // The teardrops that hang off each object ("=" + the id of teardropTrack and of teardropAnchor's object),
-  // and "*" for every teardrop, kept from edit to edit by the change summary (edit-summary.js). recorded()
-  // brings it to the journal's position after each recorded change. settle() then checks the teardrops an
-  // edit names and those that hang off an object it names, and reads the board only when the edit does not
-  // say what it changed.
-  let dropTally = null, dropsAt = null;
-  const isDrop = i => i?.kind === "graphic" && i.teardrop === true;
-  function dropKeys(item, doc, defs, add) {
-    if (!isDrop(item)) return;
-    add("*");
-    if (item.teardropTrack != null) add("=" + item.teardropTrack);
-    const a = String(item.teardropAnchor ?? ""), k = a.search(/[@:]/), id = k < 0 ? a : a.slice(0, k);
-    if (id) add("=" + id);
-  }
-  function recorded(doc, project, defs) {
-    dropsAt = null;
-    const E = globalThis.WaffleEditSummary, U = globalThis.WaffleUndoStore;
-    if (doc?.kind !== "pcb" || !E?.tally || !U?.declaredItems) return;
-    dropTally ??= E.tally({keys: dropKeys, outside: () => false, members: true});
-    const state = dropTally.read(doc, {project, defs}), byId = state.kept && U.documentItems?.(doc, project)?.byId;
-    if (byId) dropsAt = {doc, project, seq: state.cursor.seq, members: state.members, byId};
-  }
-  // The objects of this document an edit names (the hint of WaffleUndoStore.record), or null when it does not
-  // say. wide: it names the library or a field too, or nothing at all: a pad or the layer stack may have changed.
-  function namedBy(touched, doc) {
-    if (!Array.isArray(touched)) return null;
-    if (!touched.some(h => h && !h.kind && (h.doc?.items || h.library === true || h.fields))) return {items: touched, wide: !touched.length};
-    const items = [];
-    let wide = false;
-    for (const h of touched) {
-      if (!h) continue;
-      if (h.library || h.fields) wide = true;
-      if (h.doc === doc) for (const i of h.items || []) items.push(i);
-    }
-    return {items, wide: wide || !items.length};
-  }
-  function staleDrops(doc, project, lookup, o, wide) {
-    const R = globalThis.WaffleRules, U = globalThis.WaffleUndoStore, B = dropsAt, named = o && namedBy(o.touched, doc);
-    const all = () => R.staleTeardrops(doc, lookup);
-    if (!named || !B || B.doc !== doc || B.project !== project || U.unrecorded?.() || U.recordedChanges?.(doc, null)?.seq !== B.seq) return all();
-    // A board that had no teardrop has none to go stale but one the edit names.
-    if (!B.members.size && named.items.every(i => i !== null && typeof i === "object" && !isDrop(i))) return [];
-    const told = U.declaredItems(doc, named.items);
-    if (!told) return all();
-    const now = new Map(), check = new Set();
-    for (const [item, here, fresh] of told.items) {
-      // An object the index has under another id (the edit gave it a new one): its teardrops name the old one.
-      if (typeof item.id !== "string" || !fresh && B.byId.get(item.id) !== item) return all();
-      if (here) now.set(item.id, item); else if (!now.has(item.id)) now.set(item.id, null);
-    }
-    const byId = {get: id => now.has(id) ? now.get(id) ?? undefined : B.byId.get(id)};
-    if (wide || named.wide) for (const id of B.members.get("*") || []) check.add(id);
-    for (const [id, item] of now) {
-      for (const t of B.members.get("=" + id) || []) check.add(t);
-      if (isDrop(item)) check.add(id);
-    }
-    const drops = [];
-    for (const id of check) { const t = byId.get(id); if (isDrop(t)) drops.push(t); }
-    return drops.length ? R.staleTeardrops(doc, lookup, {drops, byId}) : [];
-  }
   const plural = (n, w, p = w + "s") => globalThis.WaffleI18n?.plural?.(n, w, p) ?? n + " " + (n === 1 ? w : p);
+  // What settle did, for the status bar.
   function settleText(r) {
     const notes = [];
     if (r.mirrors.length) notes.push(plural(r.mirrors.length, "bottom-side footprint") + " updated to match the library (" + [...new Set(r.mirrors.map(d => d.footprint?.name || d.name))].slice(0, 4).join(", ") + ")");
@@ -1400,7 +1003,7 @@ globalThis.WafflePCBEdit = (() => {
     // After every editor edit (editor.js calls this inside the same undo step).
     // touched: what the edit names, as it will tell the journal (settle then checks only what hangs off it).
     function settleNow(doc = ctx.doc(), touched) {
-      let r; try { r = settle(doc, ctx.project(), ctx.defs(), {touched}); } catch { return null; }
+      let r; try { r = settle(doc, ctx.project(), ctx.defs(), {touched, report: e => globalThis.WaffleDiagnostics?.failed(e)}); } catch { return null; }
       const text = settleText(r);
       // Shown after the edit's own message (which follows the edit synchronously).
       if (text) setTimeout(() => { const prev = document.getElementById("status")?.textContent || ""; ctx.info((/[.!?]$/.test(prev) && !prev.includes(text) ? prev + " " : "") + text + "."); }, 0);
@@ -1409,9 +1012,8 @@ globalThis.WafflePCBEdit = (() => {
     // Before fab outputs, DRC, BOM or 3D export: a mirrored footprint must not be stale.
     function beforeOutput(a) {
       if (!/^(fab|fab-outputs|drc|bom|step|export|connectivity)$/.test(a || "")) return;
-      const project = ctx.project(), lib = project?.library || [];
-      const stale = lib.filter(m => m.mirrorOf).some(m => { const o = lib.find(d => d.id === m.mirrorOf && !d.mirrorOf); return o && remade(o, m, sigInner(m.mirrorSig) ?? 0); });
-      if (!stale) return;
+      const project = ctx.project();
+      if (!mirrorsStale(project)) return;
       let r = [];
       const library = [];
       ctx.edit(() => { const d = ctx.doc(); r = refreshMirrors(project, d?.kind === "pcb" ? {inner: innerCount(d, ctx.defs()), library} : {library}); }, undefined, () => [{library}]);
@@ -1488,8 +1090,6 @@ globalThis.WafflePCBEdit = (() => {
   let installedGuardLocked = null;
   const guardLocked = ids => installedGuardLocked ? installedGuardLocked(ids) : true;
 
-  return Object.freeze({mirrorLayer, mirrorFootprint, mirrorPad, mirrorShape, counterpart, refreshMirrors, innerCount, definitionOn, transform, transformPlan, placePlan, applyTransform, hintOf, transformText, keptReason: why => KEPT[why][0], flip, settle, recorded,
-    isLocked, lockedIn, lockPlan, applyLock, guardLocked, unionPlan, applyUnion, isUnion, unionOf, mates,
-    KINDS, SCH_KINDS, kindOf, filter, filters, setFilter, allows, VARIES, FIELDS, sharedFields, applyField, placeAll, putOnSheet, canRotate, raiseLands, resultText, NOT_HERE, setField, ruleCheck,
+  return Object.freeze({transformText, guardLocked, KINDS, SCH_KINDS, kindOf, filter, filters, setFilter, allows, VARIES, FIELDS, sharedFields, applyField, placeAll, putOnSheet, canRotate, raiseLands, resultText, NOT_HERE, setField, ruleCheck,
     similarProps, findSimilar, snapPrefs, setSnap, objectSnap, hudLines, nearestViolation, install});
 })();

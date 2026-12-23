@@ -107,7 +107,7 @@ async function schematicNets() {
 async function terminals() {
   const flipped = structuredClone(project), doc = flipped.documents.find(d => d.id === board.id);
   const point = doc.items.find(item => item.ref === "TP1");
-  assert.deepEqual(WafflePCBEdit.flip(doc,flipped,[point.id]),[point]);
+  assert.deepEqual(WaffleBoardEdit.flip(doc,flipped,[point.id]),[point]);
   const defs = definitions(flipped), geometry = Waffle.pins(point,defs.get(point.def),"pcb");
   assert.deepEqual(geometry.map(pad=>WafflePCBAppearance.padLayer(point,pad)),["Top","Multi"]);
   for (const [layer,slots] of [["Top",[0,1]],["Bottom",[1]]]) {

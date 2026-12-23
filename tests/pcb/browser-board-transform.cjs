@@ -1,7 +1,7 @@
 "use strict";
 // Space and L turn and flip every kind of board object in every gesture that moves one: a selection, a drag, Move
 // object and a paste, with real keys and pointer. Each result must be the plain gesture's result put through the
-// shared plan (WafflePCBEdit.transformPlan), as one undo step. Then the shared key condition: several selected
+// shared plan (WaffleBoardEdit.transformPlan), as one undo step. Then the shared key condition: several selected
 // objects, objects that cannot turn, locked objects, and Space with nothing selected.
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -82,8 +82,8 @@ module.exports = async function run(browser) {
     // The plain result put through the shared plan.
     const expected = (items, op) => page.evaluate(({items, op}) => {
       const doc = {...WaffleNavHost.doc(), items}, project = {...WaffleNavHost.project(), library: JSON.parse(JSON.stringify(WaffleNavHost.project().library))}, defs = new Map(project.library.map(d => [d.id, d]));
-      const plan = WafflePCBEdit.transformPlan(doc, defs, items.map(i => i.id), op);
-      WafflePCBEdit.applyTransform(doc, project, plan, defs);
+      const plan = WaffleBoardEdit.transformPlan(doc, defs, items.map(i => i.id), op);
+      WaffleBoardEdit.applyTransform(doc, project, plan, defs);
       return JSON.parse(JSON.stringify(items));
     }, {items, op});
     const plain = items => items.map(({id, ref, def, link, designator, groupId, ...i}) => { if (!i.angle) delete i.angle; if (i.layer === "Top" && i.kind === "part") delete i.layer; return JSON.parse(JSON.stringify(i), (_, v) => typeof v === "number" ? Math.round(v * 1e6) / 1e6 + 0 : v); });
