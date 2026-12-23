@@ -2918,12 +2918,12 @@ globalThis.Waffle = (() => {
     });
     const holds = field => !Object.hasOwn(OPEN, field);
     // checked: the locked objects that moved with the edit checked last (id -> object), as they followed from it.
-    let all = false, exempt = new Set(), attached = new Set(), checked = new Map();
-    function begin() { all = false; exempt = new Set(); attached = new Set(); }
+    let all = false, exempt = new Set(), following = new Set(), checked = new Map();
+    function begin() { all = false; exempt = new Set(); following = new Set(); }
     function automatic(why, items) {
       if (!Object.hasOwn(AUTOMATIC, why)) throw Error("Unknown automatic edit " + why + ".");
       if (!items) all = true;
-      else for (const i of items) { exempt.add(i.id); if (why === "attached") attached.add(i.id); }
+      else for (const i of items) { exempt.add(i.id); if (why === "attached" || why === "synced") following.add(i.id); }
     }
     const declared = (why, fn) => () => { automatic(why); return fn(); };
     // For hosts without the undo journal: the locked objects of a project (held: their text, by document), and later
@@ -2941,7 +2941,7 @@ globalThis.Waffle = (() => {
     // after null for an object that was removed.
     function refused(changes) {
       const changed = changes.filter(({before, after}) => is(before) && (!after || is(after)) && !(after && sameFields(before, after)));
-      checked = new Map(changed.filter(c => c.after && attached.has(c.before.id)).map(c => [c.after.id, c.after]));
+      checked = new Map(changed.filter(c => c.after && following.has(c.before.id)).map(c => [c.after.id, c.after]));
       return all ? [] : changed.filter(c => !exempt.has(c.before.id)).map(c => c.before);
     }
     const sameFields = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].every(k => !holds(k) || JSON.stringify(a[k]) === JSON.stringify(b[k]));

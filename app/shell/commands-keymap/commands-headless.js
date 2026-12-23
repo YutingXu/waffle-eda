@@ -174,8 +174,8 @@ globalThis.WaffleCommandsHeadless = (() => {
         ...(shared ? ["objects between two locked ones share the room there evenly, not at the given gap"] : [])]);
     };
   }
-  // Rotate or flip board objects through the shared transform (board-edit.js), which settles the board. A union turns
-  // whole: one that a locked member holds is refused, as in the editor. ids: the objects that turn.
+  // Rotate or flip board objects through the shared transform (board-edit.js), which settles the board. ids: the objects
+  // that turn, and no others. One of a union with a locked member is refused, as in the editor.
   function transformed(p, doc, ids, op, locked) {
     const B = need("WaffleBoardEdit", "kernel/model/board-edit.js"), set = new Set(ids);
     const {refusal} = locked || !set.size ? {} : A().locks.group(B.mates(doc, doc.items.filter(i => set.has(i.id))), {moves: set});
@@ -188,11 +188,11 @@ globalThis.WaffleCommandsHeadless = (() => {
     if (doc?.kind === "pcb" && globalThis.WaffleBoardEdit) try { WaffleBoardEdit.settle(doc, p, defsOf(p)); } catch { /* teardrops stay for DRC to report */ }
   }
   // Called before an edit; the function it returns ends the edit as the editor ends it: on a board what hangs off the
-  // objects follows them (settleBoard), on a sheet the linked channels follow their master.
+  // objects follows them (settleBoard), on a sheet the linked channels follow their master, a locked copy too.
   function finishing(p, doc) {
     const CH = doc.channelGroups?.length ? need("WaffleSchChannels", "packages/schematic-authoring/channels.js") : null;
     CH?.prepareSettle(doc);
-    return () => { settleBoard(p, doc); CH?.settle(p, doc, defsOf(p)); };
+    return () => { settleBoard(p, doc); A().locks.automatic("synced", CH?.settle(p, doc, defsOf(p)) || []); };
   }
   // rotate (by degrees) and mirror (by "x" or "y") on a schematic sheet.
   function transformSheet(p, a, by) {

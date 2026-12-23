@@ -488,19 +488,28 @@ globalThis.WaffleBoardEdit = (() => {
     for (const id of check) { const t = byId.get(id); if (isDrop(t)) drops.push(t); }
     return drops.length ? stale(doc, lookup, {drops, byId}) : [];
   }
-  // New rows for the dimensions that are not where their objects are. rows: what the plan has changed so far.
+  // New rows for the dimensions that are not where their objects are. rows: what the plan has changed so far. A dimension
+  // may stand on another one: that one is placed first.
   function dimensionsBehind(doc, edited, rows) {
     const follow = globalThis.WafflePCBDraw?.followDimension, planned = new Map(rows.map(r => [r.id, r]));
     if (!follow) return [];
     let dims, byId;
     if (edited) {
-      const check = new Set();
+      const check = new Set([...edited.now.keys(), ...planned.keys()]);
       byId = edited.byId;
-      for (const id of [...edited.now.keys(), ...planned.keys()]) { check.add(id); for (const d of edited.members.get("@" + id) || []) check.add(d); }
+      for (const id of check) for (const d of edited.members.get("@" + id) || []) check.add(d); // what this adds is read too
       dims = [...check].map(byId.get).filter(isAttached);
     } else if ((dims = doc.items.filter(isAttached)).length) byId = new Map(doc.items.map(i => [i.id, i]));
-    const at = {get: id => planned.get(id) ?? byId.get(id)};
-    return dims.map(d => follow(d, at)).filter(Boolean);
+    const at = {get: id => planned.get(id) ?? byId.get(id)}, placed = new Set(), out = [];
+    const place = d => {
+      if (!isAttached(d) || placed.has(d.id)) return;
+      placed.add(d.id);
+      for (const id of standsOn(d.dimension)) place(byId.get(id));
+      const row = follow(d, at);
+      if (row) { planned.set(d.id, row); out.push(row); }
+    };
+    dims.forEach(place);
+    return out;
   }
 
   return Object.freeze({

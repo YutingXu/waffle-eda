@@ -121,6 +121,12 @@ const A = Waffle, H = WaffleCommandsHeadless;
   run("mirror", {ids: ["b1"], axis: "x"}); assert.ok(item("b1").mirror && item("b2").mirror && inStep());
   run("align", {ids: ["a1", "b1"], mode: "hcenter"}); assert.ok(Math.abs(item("b2").x - item("b1").x - 50.8) < 1e-9 && item("a1").x === item("b1").x && inStep());
   run("rotate", {ids: ["a2"]}); assert.deepEqual([item("a1").angle, item("a2").angle, sch.channelGroups[0].channels[1].overrides.a.includes("angle"), inStep()], [90, 180, true, true]);
+  // A locked copy goes along, as in the editor, and is named. A locked object that was asked for itself still stays.
+  item("b2").locked = true;
+  assert.deepEqual(run("rotate", {ids: ["b1"]}).followed, ["b2"]); assert.ok(item("b1").angle === 90 && item("b2").angle === 90 && inStep());
+  assert.deepEqual(run("mirror", {ids: ["b1"], axis: "x"}).followed, ["b2"]); assert.ok(!item("b1").mirror && !item("b2").mirror && inStep());
+  assert.deepEqual(run("align_to_grid", {ids: ["b1"], grid: 5.08}).followed, ["b2"]); assert.ok(inStep());
+  const stays = run("rotate", {ids: ["b2"]}); assert.deepEqual([stays.rotated, stays.skipped, stays.followed], [[], ["b2"], undefined]);
 }
 
 // Distribute works around a locked object, says so when only locked ones would move, and moves them when asked to.

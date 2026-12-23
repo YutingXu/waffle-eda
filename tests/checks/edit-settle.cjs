@@ -54,6 +54,24 @@ function watch(fn) {
   try { return [fn(), how]; } finally { WaffleRules = R; }
 }
 
+test("a dimension on another dimension goes along with it, wherever the two are in the list", () => {
+  const via = (id, x, y) => ({id, kind: "via", x, y, diameter: .6, drill: .3, net: ""}), D = WafflePCBDraw;
+  const on = (id, a, b) => ({...D.dimensionItem("aligned", [[0, 0], [9, 4]], {offset: 2, refs: [a, b]}), id});
+  for (const last of [false, true]) for (const named of [false, true]) {
+    const project = A.project("Chain"), doc = boardOf(project), item = id => doc.items.find(i => i.id === id);
+    const chain = [on("d1", {id: "a"}, {id: "c"}), on("d2", {id: "d1", vertex: 1, at: [20, 12]}, {id: "e"}), on("d3", {id: "d2", vertex: 0, at: [20, 12]}, {id: "a"})];
+    doc.items.push(via("a", 10, 10), via("c", 20, 12), via("e", 40, 40), ...(last ? chain.reverse() : chain));
+    B.followDimensions(doc, project);
+    U.reset(); U.touch(project); U.sync(project); B.recorded(doc, project, new Map());
+    item("c").x = 25;
+    const [got, how] = watch(() => B.settle(doc, project, defsOf(project), {touched: named ? [item("c")] : undefined}));
+    assert.deepEqual([item("d1").points[1], item("d2").points[0], item("d3").points[0]], [[25, 12], [25, 12], [25, 12]]);
+    assert.deepEqual([got.followed.length, how === "all"], [3, !named]);
+    // Two that stand on each other end where they are, without going round.
+    item("d1").dimension.refs[0] = {id: "d3", vertex: 1, at: item("d3").points[1].slice()};
+    item("e").x = 41; B.settle(doc, project, defsOf(project)); assert.equal(item("d2").points[1][0], 41);
+  }
+});
 test("settle after an edit that names its objects leaves the board as a settle that reads every teardrop does", () => {
   const seen = {none: 0, named: 0, all: 0}, removed = {n: 0}, kinds = {};
   let unheard = 0;
