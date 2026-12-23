@@ -216,6 +216,7 @@ globalThis.WafflePCBPours=(()=>{
     if(x<0)out[--at]=45;
     return out.length-at;
   }
+  const projectOf=doc=>[globalThis.WaffleSignals?.projectOf?.(doc),globalThis.WaffleNavHost?.project?.()].find(x=>x?.documents?.includes(doc));
   function signature(doc,defs,project,verify=false,ruleBook,publication){const g=signatureSteps(doc,defs,Infinity,project,verify,ruleBook,publication);let r=g.next();while(!r.done)r=g.next();return r.value;}
   function* signatureSteps(doc,defs,chunk=Infinity,project,verify=false,ruleBook,publication,memo=null){
     // The stamp's two running words, in a typed array: as variables of this function, read by the
@@ -257,7 +258,7 @@ globalThis.WafflePCBPours=(()=>{
     }
     const simpleScope=s=>["all","net","layer"].includes(globalThis.WaffleDesignQueryRecord?.toSelector(s)?.kind);
     const used=new Map();
-    const G=globalThis,p=doc.rules&&!ruleBook?null:project??[G.WaffleSignals?.projectOf?.(doc),G.WaffleNavHost?.project?.()].find(x=>x?.documents?.includes(doc)),b=p?.rules,rules=ruleBook??doc.rules??(b&&{...b,list:b.list.filter(r=>!/^erc[A-Z]/.test(r.type)&&(!r.boards||r.boards.includes(doc.id)))})??null;
+    const G=globalThis,p=doc.rules&&!ruleBook?null:project??projectOf(doc),b=p?.rules,rules=ruleBook??doc.rules??(b&&{...b,list:b.list.filter(r=>!/^erc[A-Z]/.test(r.type)&&(!r.boards||r.boards.includes(doc.id)))})??null;
     value(doc.outline);value(rules);if(rules?.list?.some(r=>[r.scope,r.scope2].some(s=>s&&!simpleScope(s))))value(signalScope(doc,p));
     const variable=((doc.items||[]).some(i=>i.kind==="polygon"&&(i.connectStyle==="auto"||i.viaConnectStyle==="auto"))||
       rules?.list?.some(r=>r.type==="polygonConnect"&&r.enabled!==false&&(r.style&&r.style!=="polygon"||Object.values(r.kinds||{}).some(k=>k.style&&k.style!=="polygon"))));
@@ -326,8 +327,16 @@ globalThis.WafflePCBPours=(()=>{
   }
   // The board's stored copper was poured on exactly this board (its signature still holds).
   function matchesSignature(doc,defs,project,rules,publication){
-    const saved=doc.sourcePourSignature??doc.pcbDrawing?.sourceHatchSignature;
-    return !!saved&&saved===api.signature(doc,defs,project,true,rules,publication);
+    return !!heldStamp(doc.sourcePourSignature??doc.pcbDrawing?.sourceHatchSignature,doc,defs,project,true,rules,publication);
+  }
+  // The board's signature if `stamp` is one of the same board: this one, or the one its objects gave with the layer names
+  // they had before they were read as keys. null for a stamp of another board.
+  function heldStamp(stamp,doc,defs,project,verify,rules,publication){
+    if(!stamp)return null;
+    const now=api.signature(doc,defs,project,verify,rules,publication);
+    if(stamp===now)return now;
+    const written=now&&WaffleLayers.asWritten(doc,defs);
+    return written&&stamp===api.signature(written.doc,written.defs,project||projectOf(doc),verify,rules)?now:null;
   }
   function storeSignature(doc,defs,project){
     const drawing=doc.pcbDrawing,stamp=api.signature(doc,defs,project);
@@ -1389,7 +1398,7 @@ globalThis.WafflePCBPours=(()=>{
   }
   // The rings of a region and their boxes are cached (at most decoded again from their runs to be read).
   const cached=region=>{const e=decoded.get(region);return !!e&&sameGeometry(e,region)||cachedShare(region)===1;};
-  const api={read,numberDigits,signalScope,signature,signatureSteps,textDigest,matchesSignature,storeSignature,contours,storedRings,edgeBands,contourEdges,contourSegments,nativeContours,paint,paintWith,warm,release,region,regionLike,regionAgain,paintHook:null,displayHook:null,lod:LOD,lodRings,lodRingsAt,simplify,copperChange,
+  const api={read,numberDigits,signalScope,signature,signatureSteps,textDigest,matchesSignature,heldStamp,storeSignature,contours,storedRings,edgeBands,contourEdges,contourSegments,nativeContours,paint,paintWith,warm,release,region,regionLike,regionAgain,paintHook:null,displayHook:null,lod:LOD,lodRings,lodRingsAt,simplify,copperChange,
     table,runsOf,ringBoxes,eachRing,cached,view,viewDamage,
     copperOf,withCopper,isCopper,heldField,heldFields,dataKey,sameData,dataLength,hasData,fieldsOf,runLookup,runIds,fromRuns,runMessage,runRecord,copperRuns,copperArcs,copperBytes,copperRunSizes,copperDelta,copperText,arcsText,runStats:()=>({runs:runCache.size,vertices:runVertices,pathVertices:runPathVertices,lodVertices,regionPaths:paths.size})};
   return api;

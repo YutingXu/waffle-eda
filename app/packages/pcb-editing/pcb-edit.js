@@ -237,7 +237,7 @@ globalThis.WafflePCBEdit = (() => {
       const f = i.kind === "part" ? A().placedFootprint(defs, i, doc) : null;
       return [i, ...f?.shapes || [], ...f?.pads || []].map(x => x.layer).filter(l => !isCopper(l));
     }));
-    const find = name => WaffleLayers.canonicalLayer(name, read()) ?? (others().has(name) ? name : null);
+    const find = name => WaffleLayers.boardKey(name, read()) ?? (others().has(name) ? name : null);
     return {get copper() { return read(); }, key(name) { if (!keys.has(name)) keys.set(name, find(name)); return keys.get(name); }};
   }
   // A via's smallest land.

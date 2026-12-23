@@ -1036,8 +1036,12 @@ globalThis.WaffleLibrary = (() => {
           if (hint) throw Error(at + ".layer: unsupported layer " + JSON.stringify(s.layer) + " (use " + JSON.stringify(hint) + "; canonical layers: Silk, Bottom silk, Top, Bottom, Mechanical 13, Mechanical 15, Keepout).");
         }
       }
-      fp.pads = (fp.pads || []).map(p => ({drill: 0, angle: 0, shape: "roundrect", ...p, number: String(p.number ?? "")}));
-      fp.shapes = fp.shapes || [];
+      for (const field of ["pads", "shapes"]) fp[field] = (fp[field] || []).map((row, i) => WaffleLayers.withLayers(row, name => {
+        const key = WaffleLayers.key(name);
+        if (!key) throw Error("footprint." + field + "[" + i + "].layer: " + JSON.stringify(name) + " is no layer.");
+        return key;
+      }));
+      fp.pads = fp.pads.map(p => ({drill: 0, angle: 0, shape: "roundrect", ...p, number: String(p.number ?? "")}));
       def = {id: A.id(), name: a.name || fp.name || "Footprint", prefix: a.prefix || "U", value: "", category: "Footprints", footprint: fp};
       if (!fp.name) fp.name = def.name;
       if (a.add_symbol) { const s = symbolForFootprint(fp, {prefix: def.prefix}); if (s) { def.symbol = s.symbol; if (s.schDrawing) def.schDrawing = s.schDrawing; } }
@@ -1158,7 +1162,7 @@ globalThis.WaffleLibrary = (() => {
   function defHash(def, project, portableModels = false) {
     const S = globalThis.WaffleLibraryStore;
     if (!portableModels && project && S?.hoisted(def)) def = S.inflate(project, def);
-    const {id, libraryRef, mirrorOf, mirrorSig, rev, ...rest} = def || {};
+    const {id, libraryRef, mirrorOf, mirrorSig, rev, ...rest} = WaffleLayers.definitionAsWritten(def) || {};
     void id; void libraryRef; void mirrorOf; void mirrorSig; void rev;
     const content = scrub(rest);
     const s = stable(portableModels && S ? S.portableModels(project, content) : content);
@@ -1187,7 +1191,7 @@ globalThis.WaffleLibrary = (() => {
   }
   function portableDefinition(project, def, removed) {
     const S = globalThis.WaffleLibraryStore;
-    const {libraryRef, mirrorSig, ...rest} = def;
+    const {libraryRef, mirrorSig, ...rest} = WaffleLayers.definitionAsWritten(def);
     void libraryRef; void mirrorSig;
     if (def.source || def.libraryRef?.library === "kicad-official") rest.source = portableSource(def);
     const entry = scrub(rest, removed);
@@ -1221,7 +1225,7 @@ globalThis.WaffleLibrary = (() => {
       if (!isObj(def) || typeof def.id !== "string" || !def.id || ids.has(def.id)) { const reason = "Skipped an entry without a unique id."; warnings.push(reason); onEntry?.(index,raw,false,reason); continue; }
       const v = validateDef(def, {footprintWarnings: false});
       if (!v.ok) { warnings.push((def.name || def.id) + ": " + v.errors[0]); onEntry?.(index,raw,false,v.errors[0]); continue; }
-      ids.add(def.id); defs.push(def); onEntry?.(index,def,true);
+      ids.add(def.id); defs.push(WaffleLayers.readDefinition(def)); onEntry?.(index,def,true);
     }
     const families = data.componentFamilies === undefined ? [] :
       globalThis.WaffleComponentFamilies.forLibrary({componentFamilies: scrub(data.componentFamilies, removed)}, defs, warnings);
@@ -1494,7 +1498,10 @@ globalThis.WaffleLibrary = (() => {
   // name or host path and a cached copy of its defs, since a page cannot re-read a path.
   const SOURCES = "atrium.libraries.v1";
   let sourceText, sourceList = [];
-  const parseSources = raw => { const v = JSON.parse(raw); return Array.isArray(v) ? v.filter(l => isObj(l) && Array.isArray(l.defs)) : []; };
+  const parseSources = raw => { const v = JSON.parse(raw); const list = Array.isArray(v) ? v.filter(l => isObj(l) && Array.isArray(l.defs)) : [];
+    for (const l of list) l.defs.forEach(WaffleLayers.readDefinition);
+    return list;
+  };
   const originals = new WeakMap();
   const sourceStore = {
     sources() {

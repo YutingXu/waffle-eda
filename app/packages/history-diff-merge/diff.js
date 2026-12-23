@@ -106,7 +106,7 @@ globalThis.WaffleDiff = (() => {
   const layerOf = i => i.layer || (i.kind === "via" ? (i.fromLayer && i.toLayer ? i.fromLayer + "–" + i.toLayer : "Multi") : "");
   const options = o => {
     const out = {...DEFAULTS, ...(o || {})};
-    out.ignore = new Set(["id", ...(out.ignoreFields || []), ...(out.ignoreMetadata ? META_ITEM : [])]);
+    out.ignore = new Set(["id", "layerSpellings", ...(out.ignoreFields || []), ...(out.ignoreMetadata ? META_ITEM : [])]);
     out.skipKinds = new Set(out.ignoreKinds || []);
     out.stages = new Set(out.match || DEFAULTS.match);
     return out;

@@ -48,6 +48,7 @@ globalThis.WaffleBoardEdit = (() => {
   function remade(def, m, inner, sig = signature(def, inner)) {
     if (m && (m.mirrorSig === sig || proven.get(m) === sig)) return null;
     const fresh = {...clone(def), id: m?.id || A().id(), mirrorOf: def.id, mirrorSig: sig, footprint: A().pcbMirror.footprint(def.footprint, inner)};
+    delete fresh.layerSpellings;
     if (Array.isArray(def.footprints)) fresh.footprints = def.footprints.map(fp => A().pcbMirror.footprint(fp, inner));
     // Says that the model's half turn is added when it is read (pcbMirror.modelOn). One from 0.8.7 or before does not
     // say so, and goes on that way while its model keeps its pose.

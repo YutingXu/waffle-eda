@@ -2269,6 +2269,13 @@
     const moved=[...boards].map(d=>({doc:d,items:globalThis.WaffleBoardEdit?.followDimensions(d,project,touched)||[]})).filter(h=>h.items.length);
     return moved.length?[...touched,...moved]:touched;
   }
+  // Layer names that no layer has, told once when a project opens.
+  const layersTold=new WeakSet();
+  function tellLayers(){
+    const owner=project,notes=layersTold.has(owner)?[]:WaffleLayers.unknownNotes(owner);
+    layersTold.add(owner);
+    if(notes.length)WaffleLazy.need("WaffleMessages").then(M=>{if(project===owner)M.show(navHost,{title:"Layers",group:"Layers",messages:notes.map(text=>({class:"Warning",source:"Layers",text}))});},e=>info(e.message));
+  }
   function showProject(p,id,{deferFit=false,clean=false,quiet=false,same=false,sameRevision=false,nextStarter=false}={}){
     const oldProject=project, oldCurrent=current, replacement=p!==project, replaced=replacement&&!same?undefined:{sameProject:true};
     if(oldProject&&(!replaced||id!==oldCurrent))dropLive();
@@ -2281,6 +2288,7 @@
     if(clean||quiet)dirtyState(false,starter);
     openedDimensions();
     navEmit("replace",replaced);documentViews.clear();globalThis.WaffleMessages?.clear?.(null,{replacement});single(null);
+    if(replacement&&!same)tellLayers();
     hidden=new Set();highlight="";schematicNetHighlight=null;resetTools(id===oldCurrent?replaced:undefined);
     if(clean){revision++;refreshDefs(true);refresh();announceChange(SHOWN);}
     else change({derived:quiet,shown:true,sameRevision});

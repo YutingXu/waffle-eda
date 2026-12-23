@@ -7,12 +7,12 @@ globalThis.WaffleSourceCopy = (() => {
   // Net identifier scope comes from the project manifest, outside the binary sheet or board.
   // The lock stamp says the source was read with its locks; the locks themselves are compared on every item,
   // and a copy whose locks were all removed reopens without the stamp.
-  const editorFields = new Set(["id", "name", "grid", "notes", "netScope", "sourceName", "sourceProject", "sourceSha256", "schRestored", "sourcePourSignature",
+  const editorFields = new Set(["id", "name", "grid", "notes", "netScope", "sourceName", "sourceProject", "sourceSha256", "schRestored", "sourcePourSignature", "layerSpellings",
     "items", "rules", "appliedSourceRuleRecords", "ruleCheckSelection", "sourceRuleChecks", "sourceLockVersion"]);
   // Copper certification records Waffle's current fill inputs. The source geometry and
   // every editable polygon field remain independently checked against the original.
   const itemFields = new Set(["id", "link", "def", "sourceRecord", "schSource", "copperBasis"]);
-  const definitionFields = new Set(["id", "mirrorOf", "mirrorSig", "modelTurned", "state"]);
+  const definitionFields = new Set(["id", "mirrorOf", "mirrorSig", "modelTurned", "state", "layerSpellings"]);
 
   function equal(a, b, tolerance=0) {
     if (a===b) return true;
@@ -263,7 +263,6 @@ globalThis.WaffleSourceCopy = (() => {
       if(out.shape==="round"&&(peer.shape==="circle"||peer.shape==="oval"))mut().shape=peer.shape;
       if(out.shape==="roundrect"&&peer.shape==="roundrect"&&!Object.hasOwn(peer,"roundrectRadiusRatio")&&
           Math.abs((out.roundrectRadiusRatio??0.18)-Waffle.padCornerRatio(peer))<0.003)delete mut().roundrectRadiusRatio;
-      if(out.layer==="Multi"&&peer.layer==="Multi-Layer")mut().layer="Multi-Layer";
       if(!Object.hasOwn(out,"stackMode")&&peer.stackMode==="simple")mut().stackMode="simple";
       if(!Object.hasOwn(out,"slotAngle")&&peer.slotAngle===0)mut().slotAngle=0;
       if(!Object.hasOwn(out,"plated")&&peer.plated===true)mut().plated=true;
@@ -522,7 +521,7 @@ globalThis.WaffleSourceCopy = (() => {
     const bases=engine.copperBases(doc,inputs,owners.map(p=>p.id));
     return new Set(owners.filter(p=>{
       const b=bases.get(p.id);
-      return b && b.inputs===p.copperBasis.inputs && b.contours===p.copperBasis.contours;
+      return b && engine.signatureHolds(p.copperBasis.inputs,b.inputs) && b.contours===p.copperBasis.contours;
     }).map(p=>p.id));
   }
   const sourcePourKey = r => [r.polygon || "", r.layer || "", r.net || "", r.count || 0, r.data || ""].join("\u0000");

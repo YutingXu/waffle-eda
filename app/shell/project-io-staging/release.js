@@ -54,7 +54,11 @@ globalThis.WaffleRelease = (() => {
       all: hash({top, docs})
     };
   }
-  const designInputs = project => ({top: topLevel(project), docs: project.documents || []});
+  // (Layers by the names the files have, so a record made before they were read as keys still matches.)
+  const designInputs = project => {
+    const top = topLevel(project), W = WaffleLayers;
+    return {top: {...top, ...(top.library && {library: top.library.map(d => W.definitionAsWritten(d))})}, docs: (project.documents || []).map(d => W.documentAsWritten(d))};
+  };
   const designHash = project => hash(designInputs(project));
   function rulesHash(project, board) {
     const R = globalThis.WaffleRules;

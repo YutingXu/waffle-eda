@@ -1799,10 +1799,10 @@ globalThis.WaffleRules = (() => {
     const stackedPad=i=>i.padStack&&(i.stackMode==="tmb"||i.stackMode==="full");
     function copper(i,parent,slot,padCount){
       if(holesOnly&&!(i.drill>0))return;
-      // A drilled pad on a layer the board does not have (an import's "Multi-Layer") is a hole through it; one
+      // A drilled pad on a layer the board does not have (a name no layer has) is a hole through it; one
       // put on a non-copper layer of the board (a mechanical layer) is not copper.
       const PCB=globalThis.WafflePCBAppearance,named=layerSpan(i,parent);
-      const sp=named||(i.kind==="pad"&&i.drill>0&&!WaffleLayers.layerKeys([]).includes(WaffleLayers.padLayer(parent,i))?[0,127]:null);if(!sp)return;
+      const sp=named||(i.kind==="pad"&&i.drill>0&&!WaffleLayers.keys([]).includes(WaffleLayers.padLayer(parent,i))?[0,127]:null);if(!sp)return;
       const obj=geo.objects++;
       const subject=copperSubject(i,parent),{id,net}=subject;
       if(!named)subject.span=sp;

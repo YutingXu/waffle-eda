@@ -24,9 +24,8 @@ globalThis.WaffleRevisionReview = (() => {
   // A source hash identifies the original binary. Its read-only display caches
   // can contain megabytes of coordinates and should never enter report rows.
   function documentMetadata(doc){
-    if(doc.kind==="pcb" && (object(doc.pcbDrawing)||Object.hasOwn(doc,"sourcePourSignature"))){
-      const metadata={...doc};
-      delete metadata.sourcePourSignature;
+    if(doc.kind==="pcb" && (object(doc.pcbDrawing)||Object.hasOwn(doc,"sourcePourSignature")||doc.layerSpellings)){
+      const {sourcePourSignature,layerSpellings,...metadata}=doc;
       if(object(doc.pcbDrawing)){
         const drawing=doc.pcbDrawing;
         metadata.pcbDrawing=counted(Array.isArray(drawing.pours)?drawing.pours.length:0,"pour region")+" · "+counted(countRecords(drawing.annotations),"annotated component");

@@ -7366,7 +7366,7 @@ globalThis.WafflePolygonPour=(()=>{
     const basis=yield* polygonBasisSteps(doc,defs,options,chunk);
     options.keepBasis?.(basis);
     const out=yield* regionSignatureSteps(basis,options.sourceInputs?null:doc.pcbDrawing?.pours||[],chunk);
-    if(!options.sourceInputs)yield* version4Steps(doc,defs,options,out,chunk);
+    if(!options.sourceInputs){yield* version4Steps(doc,defs,options,out,chunk);yield* namedSteps(doc,defs,options,out,chunk);}
     return out;
   }
   // ---- Copper saved with version 4 (each pour's rows hashed in their order). The first pass that signs
@@ -7388,6 +7388,19 @@ globalThis.WafflePolygonPour=(()=>{
     const out={};
     for(const [id,sig] of Object.entries(d.pourSignatures))if(old[id]===sig&&now[id]!=null)out[id]=now[id];
     fromVersion4.set(d.pourSignatures,out);
+  }
+  // ---- Copper signed while the board's objects had layer names in place of keys (WaffleLayers.asWritten). The first
+  // pass over such a board signs it once more with those names: a signature that holds there stands for the one of the
+  // same objects in keys. inKeys: the first signature -> the second, null for one that did not hold.
+  const inKeys=new Map();
+  const signatureHolds=(signature,now)=>signature!=null&&(signature===now||inKeys.get(signature)===now);
+  function* namedSteps(doc,defs,options,now,chunk){
+    if(options.signatureVersion===4||options.asWritten)return;
+    const stored=storedSignatures(doc.pcbDrawing),open=polygons(doc).flatMap(p=>[[p.id,p.copperBasis?.inputs],[p.id,stored[p.id]]])
+      .filter(([id,signature])=>typeof signature==="string"&&signature!==now[id]&&!inKeys.has(signature));
+    const written=open.length?WaffleLayers.asWritten(doc,defs):null;if(!written)return;
+    const old=yield* polygonSignatureSteps(written.doc,written.defs,{...options,project:copperProject(doc,options),rules:pourRules(doc,options),asWritten:true,area:undefined,keepBasis:undefined,keepItemHashes:undefined,itemHashes:undefined},chunk);
+    for(const [id,signature] of open)inKeys.set(signature,old[id]===signature?now[id]:null);
   }
   // A board mirror's per-item signature entries, by its board (live-pour-worker.js): every pass over
   // that board reads them, whoever asks (the refill, or a rule check reading the copper's state). A
@@ -9071,9 +9084,9 @@ globalThis.WafflePolygonPour=(()=>{
     let kept=[];
     if(imported.length){
       const base={...doc,items:(doc.items||[]).filter(i=>i.kind!=="polygon")};
-      const stamp=drawing.importedPourSignature??doc.sourcePourSignature,baseSig=WafflePCBPours.signature(base,defs,copperProject(doc,options),false,options.rules);
+      const stamp=drawing.importedPourSignature??doc.sourcePourSignature,baseSig=WafflePCBPours.heldStamp(stamp,base,defs,copperProject(doc,options),false,options.rules);
       const owned=new Set(polygons(doc).map(p=>p.layer+"\u0000"+(p.net||"")));
-      if(stamp&&baseSig===stamp){
+      if(baseSig){
         kept=imported.filter(r=>!owned.has(r.layer+"\u0000"+(r.net||"")));
         if(kept.length)drawing.importedPourSignature=baseSig;
       }
@@ -9214,9 +9227,11 @@ globalThis.WafflePolygonPour=(()=>{
     const drawing = doc.pcbDrawing;
     const stored = storedSignatures(drawing);
     const candidates = (doc.items || []).filter(p => p.kind === "polygon" && typeof p.copperBasis?.contours === "string" &&
-      p.copperBasis.inputs === now[p.id]);
-    if (!candidates.length) return stored;
-    const result = {...stored}, bases = copperBases(doc, now, candidates.map(p => p.id));
+      signatureHolds(p.copperBasis.inputs, now[p.id]));
+    const result = {...stored};
+    for (const id of Object.keys(stored)) if (signatureHolds(stored[id], now[id])) result[id] = now[id];
+    if (!candidates.length) return result;
+    const bases = copperBases(doc, now, candidates.map(p => p.id));
     for (const p of candidates) {
       if (bases.get(p.id)?.contours === p.copperBasis.contours) result[p.id] = now[p.id];
       else delete result[p.id];
@@ -10885,9 +10900,8 @@ globalThis.WafflePolygonPour=(()=>{
   function importedFresh(doc,defs,context,boardMatch){
     if(boardMatch())return true;
     const stamp=doc.pcbDrawing?.importedPourSignature??doc.sourcePourSignature;
-    if(!stamp)return false;
     const base={...doc,items:doc.items.filter(i=>i.kind!=="polygon")};
-    return WafflePCBPours.signature(base,defs,context.project,false,context.rules)===stamp;
+    return !!WafflePCBPours.heldStamp(stamp,base,defs,context.project,false,context.rules);
   }
   // Editor: resolves once the stored copper of `doc` is the exact fill (outputCopper "current" or "none"),
   // waiting for the live repour or a Repour All in flight, else starting Repour All itself (its progress
@@ -11905,7 +11919,7 @@ globalThis.WafflePolygonPour=(()=>{
       reset(){specOnChange();SPEC.run=null;SPEC.stats={intents:{},started:0,completed:0,stopped:0,skippedPower:0,skippedFresh:0,poursSolved:0,used:0,wasted:0,cpuMs:0,usedMs:0,wastedMs:0};}}),
     connections,thermals,connectContext,currents:currentsOf,ipcWidth,
     signature: (doc,defs,project,rules) => WafflePCBPours.signature(doc,defs,project,false,rules),
-    copperBases,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,
+    copperBases,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,signatureHolds,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,
     boolean:booleanMm,union,difference,intersection,defaultNet,
     orientPositive,polylineSelfIntersects,pointInPoly,slicePolygonPoints,slicePolygons,combinePolygons,subtractPolygons,
     mainSolve,_internal:{logJob,boundSessions,follow,heldRules,signedKept,sameIslands,fastHasher,areaArcValues,areaSameArcs,stickySolveSource,repourParallel,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,overlaySignature,pool:solvePool,discTemplate,morphOf,rounded,ringScratch:RING_SCRATCH,arcList,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
