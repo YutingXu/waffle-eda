@@ -161,14 +161,27 @@ async function panelRails(page) {
   await tool(page, "select");
   await page.mouse.move(...at, {steps: 2});
   assert.equal(await cursor(page), resize);
-  // Escape (a switch to Select) during a rail drag keeps the drag's own cursor while the drag lasts.
-  await page.mouse.down();
-  await tool(page, "select");
-  assert.ok(await page.evaluate(() => !!WafflePanelUI.state.drag), "the rail drag is still active");
-  assert.equal(await cursor(page), resize, "a tool reset leaves the panel drag cursor to its owner");
-  await page.mouse.up();
-  // With the Pan tool, or Space held, a press on a rail pans as the cursor says (pcb-draw handles do the same).
+  // A rail drag keeps its cursor until the release. Escape or a change of tool puts the rail back before that.
   const panel = () => page.evaluate(() => JSON.stringify(WaffleNavHost.doc().panel));
+  const dragging = () => page.evaluate(() => !!WafflePanelUI.state.drag);
+  for (const how of ["release", "Escape", "tool"]) {
+    const params = await panel();
+    await page.mouse.move(...at, {steps: 2});
+    await page.mouse.down();
+    await page.mouse.move(at[0] + 30, at[1] + 30, {steps: 4});
+    assert.equal(await dragging(), true, how + ": the rail drag lasts while the button is held");
+    assert.equal(await cursor(page), resize, how + ": the rail drag keeps its cursor");
+    if (how === "Escape") await page.keyboard.press("Escape");
+    if (how === "tool") await tool(page, "select");
+    assert.equal(await dragging(), how === "release", how + ": what ends the drag");
+    await page.mouse.up();
+    assert.equal(await panel() === params, how !== "release", how + ": only a release resizes the rail");
+    await tool(page, "pan");
+    assert.equal(await cursor(page), PAN, how + ": the drag gives its cursor back");
+    await tool(page, "select");
+    if (how === "release") await command(page, "undo");
+  }
+  // With the Pan tool, or Space held, a press on a rail pans as the cursor says (pcb-draw handles do the same).
   const camera = () => page.evaluate(() => WaffleNavHost.view().camera().cx);
   for (const how of ["pan", "space"]) {
     const params = await panel(), cx = await camera(), from = await screen(page, rail.at);
