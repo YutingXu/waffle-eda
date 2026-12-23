@@ -97,6 +97,14 @@ function run(doc, defs, project, rounds, label) {
   console.log("ok - a part on two large nets: its tracks' ends follow it");
 }
 {
+  // A board's objects by box: one that moves is no longer near its old place, and one that leaves is near nothing.
+  const boxes = new Map([["a", [0, 0, 1, 1]], ["b", [0, 0, 1, 1]], ["c", null]]), board = WaffleSpatial.boardObjects(null, boxes);
+  assert.deepEqual(board.near([0, 0, 1, 1]), ["a", "b"]);
+  board.set("a", [50, 50, 51, 51]); board.set("b", undefined); board.set("c", [0, 0, 1, 1]);
+  assert.deepEqual([board.near([0, 0, 1, 1]), board.near([50, 50, 51, 51]), board.size(), board.box("b")], [["c"], ["a"], 2, undefined]);
+  console.log("ok - a board's objects are found where they are after an edit");
+}
+{
   // The extras ask for the objects near an edit: the online engine's (its boxes are extents; a poured polygon's is
   // its copper's), or their own. Either way they equal a full pass, and list their findings in the same order.
   const D = WaffleDRCOnline, defs = new Map(WaffleParts.catalogue.map(p => [p.id, p])), d = Waffle.sheet("pcb", "Given objects");
