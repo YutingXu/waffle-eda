@@ -697,8 +697,9 @@ class JavaScriptCore:
 
     def function(self, name):
         if name not in self.functions:
-            # The function stays rooted by the shared script's global binding.
-            self.functions[name] = self.evaluate("globalThis." + name)
+            # Globals root the function and what it returned last. JavaScriptCore may collect between two API calls, and
+            # a value that only Python holds is on no stack it scans.
+            self.functions[name] = self.evaluate("globalThis.__waffleCall_%s = (call => (...args) => globalThis.__waffleReturned = call(...args))(globalThis.%s)" % (name, name))
         return self.functions[name]
 
     def run(self, payloads, entry="WaffleBoardReport", timeout=None, memory=None):

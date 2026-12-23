@@ -1458,6 +1458,7 @@ globalThis.WaffleHeadless = (() => {
       const head = {result, changes:ops?.length ?? 0};
       if (ops?.length) {
         const plan = P.guarded(p, command, ops), prepared = P.prepare(p, plan, Waffle.validate);
+        if (P.editsRelease(p, prepared.project)) return readOnly(p); // dispatch judges what is kept, and a plan keeps nothing
         if (mode !== "plan") {
           S.work = prepared.project; touched();
           if (!a.pipeline && p === S.base)
@@ -2278,17 +2279,19 @@ globalThis.WaffleHeadless = (() => {
   };
   // Runs one operation and judges what it did to the design, whatever its name: when it changed a locked object
   // (Waffle.locks) or a released design (WaffleProposal.editsRelease), the working copy is put back and the edit refused.
+  // What an edit declares automatic is forgotten after it is judged: one that lands between two operations declares it there.
   function dispatch(fn, args, body, companion) {
     const L = globalThis.Waffle?.locks;
     edit = {start: S.work && left.work, inPlace: false};
-    L?.begin();
     if (args.include_locked) L.automatic("asked");
-    const out = fn(args, body, companion);
-    if (!S.work || S.work === edit.start) return out; // unchanged, or edited in place with nothing locked (mutable)
-    const was = edit.start || S.base, locked = L.refused(L.changes(L.held(was), S.work));
-    if (!locked.length && !WaffleProposal.editsRelease(was, S.work)) return out;
-    S.work = edit.start; touched();
-    return locked.length ? fail(L.headlessMessage(locked)) : readOnly(was);
+    try {
+      const out = fn(args, body, companion);
+      if (!S.work || S.work === edit.start) return out; // unchanged, or edited in place with nothing locked (mutable)
+      const was = edit.start || S.base, locked = L.refused(L.changes(L.held(was), S.work));
+      if (!locked.length && !WaffleProposal.editsRelease(was, S.work)) return out;
+      S.work = edit.start; touched();
+      return locked.length ? fail(L.headlessMessage(locked)) : readOnly(was);
+    } finally { L?.begin(); }
   }
   function WaffleHeadless(headerText, body, companion) {
     const h = JSON.parse(headerText), fn = OPS[h.op] || fail("Unknown headless operation " + h.op + ".");
@@ -2500,7 +2503,7 @@ if (typeof module !== "undefined" && typeof require === "function" && require.ma
             }
             const fn = globalThis[request.entry || "WaffleBoardReport"];
             const text = fn(...frame.args);
-            pending = request.entry==="WaffleHeadless" && /^\{"pending(?:Calculation|Butter)":/.test(text);
+            pending = request.entry==="WaffleHeadless" && /^\{"pending[A-Z]/.test(text);
             line = request.entry === "WaffleBoardReport" || !request.entry ? '{"result":' + text + "}" : JSON.stringify({text});
           } catch (error) { line = JSON.stringify({error: error.message || String(error)}); }
           if (frame.large) { frame.args.length = 0; global.gc?.(); }
