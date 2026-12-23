@@ -1843,6 +1843,8 @@ globalThis.WaffleFormat2Model = (() => {
     const stamped = certified.filter(doc => doc.sourcePourSignature), boards = certified.filter(doc => doc.pcbDrawing?.pourSignatures);
     const defs = new Map(project.library.map(d => [d.id, d]));
     current.stamps = new Set(stamped.filter(doc => boardStamp().matchesSignature(doc, defs, project)).map(doc => doc.id));
+    current.artwork = new Set(stamped.filter(doc => doc.pcbDrawing?.importedPourSignature &&
+      boardStamp().artworkSignature(doc, defs, project) === doc.pcbDrawing.importedPourSignature).map(doc => doc.id));
     const engine = boards.length ? copperEngine() : null;
     for (const board of boards) {
       const verified = new Set(engine.inspectCopper(board, defs, {project}).verified);
@@ -1855,7 +1857,7 @@ globalThis.WaffleFormat2Model = (() => {
     return current;
   }
   function certifyCopper(current, result) {
-    if (![...current.values()].some(ids => ids.length) && !current.stamps?.size) return;
+    if (![...current.values()].some(ids => ids.length) && !current.stamps?.size && !current.artwork?.size) return;
     const engine = [...current.values()].some(ids => ids.length) ? copperEngine() : null;
     const {project: native, members} = manifest(result.manifest);
     const names = new Map(members.map(m => [m.id, m.name])), files = new Map();
@@ -1868,20 +1870,25 @@ globalThis.WaffleFormat2Model = (() => {
     }
     const nativeDefs = new Map(native.library.map(d => [d.id, d]));
     const boards = new Map();
-    for (const documentId of new Set([...current.keys(), ...(current.stamps || [])])) {
+    for (const documentId of new Set([...current.keys(), ...(current.stamps || []), ...(current.artwork || [])])) {
       const member = files.get(documentId), board = member.value ?? document(member.file, {name: names.get(documentId)});
       native.documents.push(board); // Inherited rules require the board to belong to this project.
       boards.set(documentId, board);
     }
-    for (const documentId of current.stamps || []) {
+    for (const documentId of new Set([...(current.stamps || []), ...(current.artwork || [])])) {
       const member = files.get(documentId), board = boards.get(documentId);
       const settings = member.value ?? [...member.file.records()].find(row => row.kind === "documentSettings");
-      const stamp = boardStamp().signature(board, nativeDefs, native);
-      if (!settings || !stamp || stamp === board.sourcePourSignature) continue;
-      board.sourcePourSignature = stamp;
+      const stamp = current.stamps.has(documentId) && boardStamp().signature(board, nativeDefs, native) || board.sourcePourSignature;
+      const artwork = current.artwork.has(documentId) && boardStamp().artworkSignature(board, nativeDefs, native) || board.pcbDrawing?.importedPourSignature;
+      if (!settings || stamp === board.sourcePourSignature && artwork === board.pcbDrawing?.importedPourSignature) continue;
+      const put = values => {
+        values.sourcePourSignature = stamp;
+        if (artwork) values.pcbDrawing.importedPourSignature = artwork;
+        return values;
+      };
+      put(board);
       if (member.value) continue;
-      const values = {...V.decode(settings.value), sourcePourSignature: stamp};
-      member.file = F.edit(member.file, {put: [{...settings, value: V.encode(values)}]});
+      member.file = F.edit(member.file, {put: [{...settings, value: V.encode(put(V.decode(settings.value)))}]});
     }
     for (const [documentId, ids] of current) {
       const member = files.get(documentId), board = boards.get(documentId);

@@ -77,7 +77,7 @@ globalThis.WaffleFolderProject = (() => {
   }
   async function conversionWorker(project) {
     if (globalThis.WaffleHost || globalThis.location?.protocol !== "file:") return workerIO();
-    const needsCopper = project.documents.some(doc => doc.pcbDrawing?.sourceFill === true || WaffleCopper.certified(doc));
+    const needsCopper = project.documents.some(WaffleCopper.savedByEngine);
     const [,copperSource] = await Promise.all([globalThis.WaffleLazy.need("WaffleFolderProjectWorkerSource"),
       needsCopper ? globalThis.WaffleLazy.need("WaffleFolderCopperWorkerSource") : ""]);
     return workerIO(copperSource);

@@ -490,7 +490,7 @@ globalThis.WaffleRevisionsUI = (() => {
   // What writing a snapshot needs: the copper verifier for a board with certified pours (the folder writer certifies
   // them, format-2-model.js), and the saved bytes of the documents with no unsaved edit (reused, not written again).
   async function snapshotReady(p, check) {
-    if ((p?.documents || []).some(d => d.pcbDrawing?.pourSignatures || d.pcbDrawing?.sourceFill === true)) await G.WaffleLazy.need("WafflePolygonPour");
+    if ((p?.documents || []).some(WaffleCopper.savedByEngine)) await G.WaffleLazy.need("WafflePolygonPour");
     check();
     const files = await host?.designFiles?.();
     if (files) return {files}; // A complete file plan already contains the saved owners.

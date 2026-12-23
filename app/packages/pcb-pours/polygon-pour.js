@@ -7758,16 +7758,15 @@ globalThis.WafflePolygonPour=(()=>{
       const h=fastHasher(true,words),areaKey=regions?area.join(","):null;
       // Only earlier copper on this layer that reaches the polygon enters the signature.
       const layer=earlier.get(p.layer);
-      const reaches=r=>{const b=r.bounds;return Array.isArray(b)&&!(b[0]>area[2]||b[2]<area[0]||b[1]>area[3]||b[3]<area[1]);};
       const clears=(r,upstream)=>{
         if(regionGap)h.value(regionGap(r.net||"","poly",upstream));
         const w=regionWords(r,area,areaKey);h.mix(w[0]);h.mix(w[1]);
       };
-      for(const r of clearedArtwork(p,net,artwork))if(reaches(r))clears(r,r);
+      for(const r of clearedArtwork(p,net,artwork))if(reachesArea(r,area))clears(r,r);
       if(regions||regionGap)for(const q of layer||[]){
         if(net&&q.net===net)continue;
         if(!regions){if(regionGap)h.value(regionGap(q.net||"","poly",q));continue;}
-        for(const r of byPolygon.get(q.id)||[])if(reaches(r))clears(r,q);
+        for(const r of byPolygon.get(q.id)||[])if(reachesArea(r,area))clears(r,q);
       }
       out[p.id]=(basis.version||SIGNATURE_VERSION)+":"+h.hex();
       if(!regions||byPolygon.has(p.id)){
@@ -7938,40 +7937,60 @@ globalThis.WafflePolygonPour=(()=>{
     const outer=J.outer?.()??null;
     for(const e of REUSE.byDocument.get(doc)?.values()||[])if(e.seq!=null&&e.seq>=seq){e.seq=ch.seq;e.outer=outer;}
   }
-  // The earlier regions a pour may read, in pour order (its pourDependencies).
   // ---- copper without a pour: an import's artwork (WaffleCopper). It never changes by itself. A pour of another net
-  // clears it, as it clears an earlier pour, and a filled pour of its net that contains it takes its place.
-  const artworkOf=regions=>(regions||[]).filter(r=>r.polygon==null);
+  // clears it, as it clears an earlier pour, and the copper of a pour of its net that covers it takes its place.
+  const artworkOf=regions=>(regions||[]).filter(r=>r.polygon==null),ARTWORK_NEAR=.002;
+  const within=(b,o,near=ARTWORK_NEAR)=>b[0]>=o[0]-near&&b[1]>=o[1]-near&&b[2]<=o[2]+near&&b[3]<=o[3]+near;
   // The artwork a pour clears. Two coppers without a net are apart, unless one pour contains the other.
-  const clearedArtwork=(p,net,artwork)=>artwork.filter(r=>r.layer===p.layer&&(net?r.net!==net:!!r.net||!containsCopper(p,r)));
-  // Whether a region lies inside a pour's outline and in none of `cutouts`, to 2 µm along its edge.
-  function containsCopper(p,r,cutouts=[]){
-    const outline=outlineOf(p),b=r.bounds;
-    if(outline.length<3||!Array.isArray(b))return false;
-    const o=boxOf(outline.flatMap(q=>[+q[0],+q[1]])),near=.002;
-    if(b[0]<o[0]-near||b[1]<o[1]-near||b[2]>o[2]+near||b[3]>o[3]+near)return false;
-    const ring=[WafflePCBPours.contours(r)[0]],most=2*near*(b[2]-b[0]+b[3]-b[1]);
-    const area=islands=>islands.reduce((sum,isl)=>sum+islandArea(isl),0);
-    return area(difference(ring,[outline]))<=most&&(!cutouts.length||area(intersection(ring,cutouts.map(outlineOf)))<=most);
+  const clearedArtwork=(p,net,artwork)=>artwork.filter(r=>r.layer===p.layer&&(net?r.net!==net:!!r.net||!coversCopper([outlineOf(p).flatMap(q=>[+q[0],+q[1]])],r)));
+  // Whether a pour's signature reads a region: it reaches the pour's area (signatureArea).
+  const reachesArea=(r,area)=>{const b=r.bounds;return Array.isArray(b)&&!(b[0]>area[2]||b[2]<area[0]||b[1]>area[3]||b[3]<area[1]);};
+  // Whether the copper of flat rings (even-odd) covers a region's, to 2 µm along its edge.
+  function coversCopper(rings,r){
+    const b=r.bounds;
+    if(!Array.isArray(b)||!rings.length||rings[0].length<6||!within(b,boxOf(rings[0])))return false;
+    const out=booleanMm([WafflePCBPours.contours(r),rings],w=>(w[0]&1)!==0&&(w[1]&1)===0);
+    return out.reduce((sum,isl)=>sum+islandArea(isl),0)<=2*ARTWORK_NEAR*(b[2]-b[0]+b[3]-b[1]);
   }
-  // The artwork that stays when a run's result is stored: a pour it filled takes the place of what it contains.
-  function keptArtwork(doc,result,repoured){
+  // The rings of a poured region near a box, its outline cut to it.
+  function ringsNear(region,b){
+    const near=clipBox(b,1),out=[];
+    WafflePCBPours.eachRing(region,(k,box,held,j,read)=>{
+      if(k&&(box[0]>near[2]||box[2]<near[0]||box[1]>near[3]||box[3]<near[1]))return;
+      const ring=k?read():clipRing(read(),null,near)?.flat;
+      if(ring)out.push(ring);else if(!k)out.push([]);
+    });
+    return out;
+  }
+  // The artwork that stays when a run's result is stored. A pour the run filled takes the place of what its copper
+  // covers, except where a pour of another net clears that artwork: without it that pour would fill the place first.
+  // So no other pour's copper or signature changes with what is replaced.
+  function keptArtwork(doc,defs,options,regions,repoured){
     const artwork=artworkOf(doc.pcbDrawing?.pours);
     if(!artwork.length)return artwork;
-    const has=new Set(result.regions.map(r=>r.polygon)),filled=polygons(doc).filter(p=>repoured.has(p.id)&&has.has(p.id));
-    return artwork.filter(r=>!filled.some(p=>p.layer===r.layer&&(p.net||"")===(r.net||"")&&
-      containsCopper(p,r,doc.items.filter(i=>i.kind==="polygon"&&i.cutout&&(i.layer==="Multi"||i.layer===p.layer)))));
+    const list=polygons(doc),own=new Map(list.filter(p=>repoured.has(p.id)).map(p=>[p.id,p]));
+    let areas=null;
+    const cleared=r=>{
+      const reach=areas?null:options.ruleReach||ruleReach(pourRules(doc,options),options);
+      areas||=list.map(p=>[p,settings(p).net,signatureArea(settings(p),reach)]);
+      return areas.some(([p,net,area])=>p.layer===r.layer&&reachesArea(r,area)&&clearedArtwork(p,net,[r]).length>0);
+    };
+    return artwork.filter(r=>!Array.isArray(r.bounds)||!regions.some(g=>{
+      const p=own.get(g.polygon);
+      return p&&p.layer===r.layer&&(p.net||"")===(r.net||"")&&Array.isArray(g.bounds)&&within(r.bounds,g.bounds)&&coversCopper(ringsNear(g,r.bounds),r);
+    })||cleared(r));
   }
   // The stored copper that pour p clears when it is poured by itself (the pour dialog's preview).
   function copperBefore(doc,p){
     const P=settings(p),regions=WaffleCopper.regions(doc),before=new Set(pourOrder(doc).filter(q=>q.id!==p.id&&settings(q).pourIndex<P.pourIndex).map(q=>q.id));
     return [...clearedArtwork(p,P.net,artworkOf(regions)),...regions.filter(r=>before.has(r.polygon))];
   }
-  // Whether Repour All would put a pour in the place of artwork it contains.
-  function replacesArtwork(doc){
+  // Whether Repour All would put a pour in the place of artwork it covers.
+  function replacesArtwork(doc,defs,options={}){
     const pours=WaffleCopper.regions(doc),artwork=artworkOf(pours);
-    return artwork.length>0&&keptArtwork(doc,{regions:pours},new Set(polygons(doc).map(p=>p.id))).length<artwork.length;
+    return artwork.length>0&&keptArtwork(doc,defs,options,pours,new Set(polygons(doc).map(p=>p.id))).length<artwork.length;
   }
+  // The earlier regions a pour may read, in pour order (its pourDependencies).
   function depRegions(deps,j,regionsOf){const out=[];for(const i of deps[j])for(const r of regionsOf[i]||[])out.push(r);return out;}
   // What prepare() reads of earlier copper, by content: the rings it clears (earlierRingsOf) with
   // their pour, index and clearance, hashed. An earlier pour repoured far away keeps this key.
@@ -8873,7 +8892,7 @@ globalThis.WafflePolygonPour=(()=>{
     keepBasis?.(basis);
     const sigs=yield* regionSignatureSteps(basis,d.pours||[],SLICE_CHUNK);
     yield* version4Steps(doc,defs,options,sigs,SLICE_CHUNK);
-    return !staleFromSignatures(doc,sigs).length&&!replacesArtwork(doc);
+    return !staleFromSignatures(doc,sigs).length&&!replacesArtwork(doc,defs,options);
   }
   // Verify stored artwork and fingerprint physical inputs while the worker
   // solves. A revision change discards the whole plan. New copper contributes
@@ -9108,14 +9127,14 @@ globalThis.WafflePolygonPour=(()=>{
     // options.plan (live pours): what commitPlanSteps() computed for exactly this result.
     const plan=options.plan&&options.plan.result===result&&!result.removedTracks?options.plan:
       runSync(storedPlanSteps(doc,defs,{...options,result,itemHashes:publication.itemHashes??options.itemHashes,boardSig:result.removedTracks?undefined:publication.sig}));
-    const {kept,signatures,solved}=plan,all=[...kept,...result.regions],drawing=doc.pcbDrawing;
+    const {kept,signatures}=plan,all=[...kept,...result.regions],drawing=doc.pcbDrawing;
     result.droppedImported=artworkOf(previous).length-kept.length;
     // An evaluated pour can have zero islands. Keep its signature through save and undo so a
     // subsequent edit can bring the copper back. A never-poured or shelved polygon has no signature.
     result.signatures=signatures;
     const old=storedInputs({...doc,pcbDrawing:{...drawing,pours:all}},signatures),next={};
     for(const id of Object.keys(signatures)){
-      const value=repoured.has(id)?solved[id]:old[id];
+      const value=repoured.has(id)?signatures[id]:old[id];
       if(value!=null)next[id]=value;
     }
     WaffleCopper.replace(doc,{pours:all,signatures:next,version:SIGNATURE_VERSION,unverified:result.unverified,stamp:plan.sig||doc.sourcePourSignature,
@@ -9147,19 +9166,17 @@ globalThis.WafflePolygonPour=(()=>{
     return options.result&&canPlanCommit(doc,options)?yield* storedPlanSteps(doc,defs,options,chunk,basis):null;
   }
   // What apply(doc, defs, {...options, result}) stores, computed without touching the document: the artwork that stays
-  // (kept), the signatures over the new copper (solved: those the pours of this run were solved to, beside the artwork
-  // they take the place of) and the board signature.
+  // (kept), the signatures over the new copper and the board signature.
   function* storedPlanSteps(doc,defs,options,chunk,basis){
     const result=options.result,drawing=doc.pcbDrawing||{annotations:{}};
-    const kept=keptArtwork(doc,result,filledBy(doc,options,result)),artwork=artworkOf(drawing.pours);
+    const kept=keptArtwork(doc,defs,options,result.regions,filledBy(doc,options,result));
     const d={...drawing,pours:[...kept,...result.regions]};delete d.importedPourSignature;delete d.sourceFill;delete d.sourceHatchSignature;
     const view={...doc,pcbDrawing:d};
     const signatures=basis?yield* regionSignatureSteps(basis,d.pours,chunk):
-      yield* polygonSignatureSteps(view,defs,{...scopedBoardView(doc,defs,{...options,rules:pourRules(doc,options)}),keepBasis:value=>{basis=value;}},chunk);
-    const solved=kept.length===artwork.length?signatures:yield* regionSignatureSteps(basis,[...artwork,...result.regions],chunk);
+      yield* polygonSignatureSteps(view,defs,scopedBoardView(doc,defs,{...options,rules:pourRules(doc,options)}),chunk);
     // options.boardSig: P.signatureSteps of this board, computed ahead (it reads no pour).
     const sig=options.boardSig??(yield* WafflePCBPours.signatureSteps(view,defs,chunk,copperProject(doc,options),false,options.rules));
-    return {result,kept,signatures,solved,sig};
+    return {result,kept,signatures,sig};
   }
   // A stored contour is authored by a verified import or a committed repour. Bind its
   // exact packed rings and arcs to this polygon and the physical inputs of that fill.
@@ -9262,7 +9279,7 @@ globalThis.WafflePolygonPour=(()=>{
   function current(doc,defs,options){
     const d=doc?.pcbDrawing, report=inspectCopper(doc,defs,options);
     return !!d&&!report.source&&(report.state==="none"||report.state==="current")&&
-      !report.stale.length&&!replacesArtwork(doc);
+      !report.stale.length&&!replacesArtwork(doc,defs,options);
   }
   // The editor's Repour All (Tools › Polygon pours): one undo step, none when nothing would change.
   // What a repour writes, for the edit that commits it (the undo journal's hint): the copper basis of the
@@ -9794,9 +9811,8 @@ globalThis.WafflePolygonPour=(()=>{
     const hasPours=doc.items.some(i=>i.kind==="polygon");
     // These checks bracket an authored edit, so never reuse the host's prior revision.
     const before=hasPours?inspectCopper(doc,defs,{...options,rules:pourRules(doc,options)}):null;
-    const base=()=>({...doc,items:doc.items.filter(i=>i.kind!=="polygon")});
     const boardStamp=hasPours?WafflePCBPours.signature(doc,defs,project):null;
-    const importStamp=drawing?.importedPourSignature?WafflePCBPours.signature(base(),defs,project):null;
+    const importStamp=drawing?.importedPourSignature?WafflePCBPours.artworkSignature(doc,defs,project):null;
     commit();
     if(!before||!rulesReadyForEdit(doc,options))return {kept:0,repoured:0};
 
@@ -9810,7 +9826,7 @@ globalThis.WafflePolygonPour=(()=>{
       for(const id of keep)if(signatures[id]!=null)next[id]=signatures[id];
       drawing.pourSignatures=next;drawing.pourSignatureVersion=SIGNATURE_VERSION;
       if(boardStamp&&doc.sourcePourSignature===boardStamp)doc.sourcePourSignature=WafflePCBPours.signature(doc,defs,project);
-      if(importStamp&&drawing.importedPourSignature===importStamp)drawing.importedPourSignature=WafflePCBPours.signature(base(),defs,project);
+      if(importStamp&&drawing.importedPourSignature===importStamp)drawing.importedPourSignature=WafflePCBPours.artworkSignature(doc,defs,project);
     }
     let repoured=0;
     if(rest.length&&!options.deferRepour){
@@ -10877,15 +10893,13 @@ globalThis.WafflePolygonPour=(()=>{
   function importedFresh(doc,defs,context,boardMatch){
     // The board's own stamp, until a repour writes that one again and keeps the artwork's apart (importedStamp).
     const kept=doc.pcbDrawing?.importedPourSignature,stamp=kept??doc.sourcePourSignature;
-    return kept==null&&boardMatch()||!!stamp&&unpouredSignature(doc,defs,context)===stamp;
+    return kept==null&&boardMatch()||!!stamp&&WafflePCBPours.artworkSignature(doc,defs,context.project,context.rules)===stamp;
   }
-  const unpouredSignature=(doc,defs,{project,rules})=>
-    WafflePCBPours.signature({...doc,items:doc.items.filter(i=>i.kind!=="polygon")},defs,project,false,rules);
   // What a repour stores of the board its artwork came with: that board without its pours; "" when it has changed since.
   function importedStamp(doc,defs,options){
     const d=doc.pcbDrawing,context={project:copperProject(doc,options),rules:options.rules};
     if(d?.importedPourSignature!=null||!artworkOf(d?.pours).length)return d?.importedPourSignature;
-    return importedFresh(doc,defs,context,()=>!!WafflePCBPours.matchesSignature(doc,defs,context.project,context.rules))?unpouredSignature(doc,defs,context):"";
+    return importedFresh(doc,defs,context,()=>!!WafflePCBPours.matchesSignature(doc,defs,context.project,context.rules))?WafflePCBPours.artworkSignature(doc,defs,context.project,context.rules):"";
   }
   // Editor: resolves once the stored copper of `doc` is the exact fill (outputCopper "current" or "none"),
   // waiting for the live repour or a Repour All in flight, else starting Repour All itself (its progress

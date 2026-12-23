@@ -1311,7 +1311,7 @@ globalThis.WaffleRules = (() => {
   // them alone that builds no overlay: overlay ink, legend ink (a part's text and footprint, text, or an
   // object on an overlay layer) and pad mask openings. Vias give no opening: no check measures one.
   function featuresOf(doc,defs,items){
-    const geo=extract({...doc,items},defs,{silk:false}),out=new Set();
+    const geo=extract(WaffleCopper.part(doc,items),defs,{silk:false}),out=new Set();
     if(geo.overlay)out.add("silk");
     if(items.some(i=>i.kind==="part"||i.kind==="label"||i.kind==="text"||SILK.has(i.layer)))out.add("legend");
     if(geo.pads.length)out.add("openings");
@@ -2448,7 +2448,7 @@ globalThis.WaffleRules = (() => {
       else if(defs?.size)for(const d of defs.values())if(d?.footprint?.pads?.some(p=>p.net&&netSet.has(p.net))){for(const i of netIndex.parts||[])push(i);break;}
       if(netIndex.rank&&items.length>1)items.sort((a,b)=>(netIndex.rank.get(a.id)??Infinity)-(netIndex.rank.get(b.id)??Infinity));
     }else for(const i of doc?.items||[])if(i&&(i.kind==="part"||(i.net&&netSet.has(i.net))||(keepUnassigned&&!i.net)))push(i);
-    return {...doc,items};
+    return WaffleCopper.part(doc,items);
   }
   // WaffleRules.drc(board, defs, rules?, {types, limit, connections, legacyLabels})
   // types: rule types to run (default all). limit: violations kept per rule.
@@ -2727,11 +2727,11 @@ globalThis.WaffleRules = (() => {
     }
     if(active("layerPairs")||active("hdiVias")){const VS=globalThis.WaffleViaStack;if(VS?.hdi)VS.hdi.drc(doc,defs,{first:(t,o)=>R.first(t,o),flag,notes,active});else notes.push("Layer pair and HDI via checks need the via stack module.");}/* hdi-drc */
     if(active("viaStub")){const VS=globalThis.WaffleViaStubs;if(VS)VS.drc(doc,defs,{first:(t,o)=>R.first(t,o),flag,notes,project:options.project});else notes.push("Via stub checks need the via stub module.");}
-    if(active("zClearance")){const Z=globalThis.WaffleZClearance;if(Z)stats.candidates+=Z.drc(doc,defs,{geo,scopeDoc,rules:R.byType.zClearance,first:(t,o)=>R.first(t,o),pairs,pieceGap,flag,notes,candidate:options.onRulePair})||0;else notes.push("Z-axis clearance checks need the Z-axis module (z-clearance.js).");}
+    if(active("zClearance")){const Z=globalThis.WaffleZClearance;if(Z)stats.candidates+=Z.drc(doc,defs,{geo,rules:R.byType.zClearance,first:(t,o)=>R.first(t,o),pairs,pieceGap,flag,notes,candidate:options.onRulePair})||0;else notes.push("Z-axis clearance checks need the Z-axis module (z-clearance.js).");}
     if(active("sameNetClearance")){const SN=globalThis.WaffleSameNetClearance;if(SN)stats.candidates+=SN.drc(doc,defs,{geo,R,flag})||0;else notes.push("Same-net clearance checks need the same-net clearance module (same-net-clearance.js).");}
     if(MORE_RULE_TYPES.some(active)){const MR=globalThis.WaffleMoreRules;if(MR){const mrDoc=netSet?getNetDoc():doc,mrGeo=netSet&&!pureNetWide?{...geo,pads:geo.pads.filter(p=>p.net&&netSet.has(p.net)),tracks:geo.tracks.filter(t=>t.net&&netSet.has(t.net)),vias:geo.vias.filter(v=>v.net&&netSet.has(v.net))}:geo;stats.candidates+=MR.drc(mrDoc,defs,{geo:mrGeo,R,active,flag,notes,scopeDoc:netSet?mrDoc:scopeDoc})||0;}else notes.push("Additional manufacturing and SMT checks need the more-rules module (more-rules.js).");}
     if(active("currentCapacity")){const CC=globalThis.WaffleIPC2152;if(CC)stats.candidates+=CC.drc(doc,defs,{rules:R.byType.currentCapacity,first:(t,o)=>R.first(t,o),flag,notes,geo,set,project:options.project,journal:options.journal})||0;else notes.push("Current capacity checks need the IPC-2152 module (ipc2152.js).");}
-    if(active("creepage")){const K=globalThis.WaffleCreepage;if(K)stats.candidates+=K.drc(doc,defs,{geo,scopeDoc,R,flag,notes,project:options.project})||0;else notes.push("Creepage checks need the creepage module (creepage.js).");}
+    if(active("creepage")){const K=globalThis.WaffleCreepage;if(K)stats.candidates+=K.drc(doc,defs,{geo,R,flag,notes,project:options.project})||0;else notes.push("Creepage checks need the creepage module (creepage.js).");}
     if(active("dfaSpacing")){const D=globalThis.WaffleDFA;if(D)D.drc(doc,defs,{rules:R.byType.dfaSpacing,flag,notes,stats});else notes.push("DFA spacing checks need the DFA module (dfa.js).");}
     if(active("componentClearance")){const C3=globalThis.WaffleCollision3D;if(C3)C3.drc(doc,defs,{rules:R.byType.componentClearance,flag,notes,stats,project:options.project,enclosure:options.enclosure,enclosureGap:options.enclosureGap,foldProgress:options.foldProgress});else notes.push("Component clearance checks need the 3D collision module (collision-3d.js).");}
     if(active("diffPairsRouting")&&R.pairs.size)diffPairCheck(geo,R,flag,doc,zText,netSet);
@@ -2742,7 +2742,7 @@ globalThis.WaffleRules = (() => {
     if(flexBoard&&[...RIGID_FLEX].some(active))WaffleRigidFlex.check(doc,defs,{geo,active:t=>active(t)&&RIGID_FLEX.has(t),first:(t,o)=>R.first(t,o),flag,notes});
     if(flexBoard&&(active("flexRouting")||active("flexBuild"))){const FD=globalThis.WaffleFlexDRC;if(FD)FD.drc(doc,defs,{geo,active,first:(t,o)=>R.first(t,o),flag,notes});else notes.push("Flex routing and construction checks need the flex DRC module (flex-drc.js).");}
     // Starved thermals: obstacles that cut relief spokes below the rule minimum.
-    if(active("polygonConnect")&&R.byType.polygonConnect.some(r=>r.minEntries>0)&&WaffleCopper.regions(scopeDoc).some(r=>r.polygon!=null)){
+    if(active("polygonConnect")&&R.byType.polygonConnect.some(r=>r.minEntries>0)&&WaffleCopper.regions(doc).some(r=>r.polygon!=null)){
       const P=globalThis.WafflePolygonPour;
       if(!P)notes.push("Polygon connect checks need the polygon pour module.");
       else{
@@ -2756,7 +2756,7 @@ globalThis.WaffleRules = (() => {
           // the polygons' nets, not the polygons times every object. options.thermalPolygons (ids): only
           // these; options.thermalsBy (a Map): each checked polygon's findings.
           const regions=new Map(),only=options.thermalPolygons;let cx=null;
-          for(const g of WaffleCopper.regions(scopeDoc))if(g.polygon!=null)(regions.get(g.polygon)||regions.set(g.polygon,[]).get(g.polygon)).push(g);
+          for(const g of WaffleCopper.regions(doc))if(g.polygon!=null)(regions.get(g.polygon)||regions.set(g.polygon,[]).get(g.polygon)).push(g);
           const targets=thermalTargets(doc,defs,doc===scopeDoc?(netIdx??=itemNetIndex(scopeDoc)):itemNetIndex(doc));
           // (in pour order, as thermals() walks the board's polygons)
           const order=doc.items.filter(i=>i.kind==="polygon"&&regions.has(i.id)&&(!only||only.has(i.id))).map(i=>[P.settings(i).pourIndex,i]).sort((a,b)=>a[0]-b[0]);

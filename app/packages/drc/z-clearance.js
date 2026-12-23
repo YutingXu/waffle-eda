@@ -129,7 +129,7 @@ globalThis.WaffleZClearance = (() => {
     return out;
   }
   function pourPass(doc, Z, F, ctx, rulesFor, found) {
-    const regions = pourRegions(ctx.scopeDoc || doc);
+    const regions = pourRegions(doc);
     if (!regions.length) return 0;
     let owners, count = 0, n = 0;
     const kit = globalThis.WaffleRules.kit;

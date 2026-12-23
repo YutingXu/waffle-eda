@@ -2,7 +2,7 @@
 // The poured copper a board stores (doc.pcbDrawing.pours): whose each region is, what its owner's evidence is kept
 // under, and the writer that replaces or removes it. A region is
 //   owned      by the pour on the board that region.polygon names;
-//   ownerless  without a polygon: artwork an import brought. It stands until a filled pour of its net contains it;
+//   ownerless  without a polygon: artwork an import brought. It stands until the copper of a pour of its net covers it;
 //   left       copper of a pour that is deleted, shelved or a cutout. No reader is given it, and the next edit of the
 //              board removes it (board-edit.js settle).
 globalThis.WaffleCopper = (() => {
@@ -41,25 +41,48 @@ globalThis.WaffleCopper = (() => {
 
   // ---- whose copper it is
   const why = item => item.kind !== "polygon" ? "deleted" : item.cutout ? "cutout" : item.shelved ? "shelved" : null;
-  // Where each board's pours were last found in its list: a list that has not moved is not searched again.
-  const places = new WeakMap(), kept = new WeakMap();
+  // A part of a board: the board with only `items` of its objects, as a check near an edit reads it. Its copper is the
+  // whole board's, whose pours say which of it is left. (A board sent without its objects holds none that is left.)
+  const boards = new WeakMap(), boardOf = doc => boards.get(doc) || doc;
+  function part(doc, items) {
+    const view = {...doc, items};
+    boards.set(view, boardOf(doc));
+    return view;
+  }
+  // Where each board's pours were last found in its list, and the ids no object had while the list and the undo
+  // journal's count of its changes stand: neither is searched for again.
+  const places = new WeakMap(), absent = new WeakMap(), kept = new WeakMap();
+  function absentFrom(doc, items) {
+    const J = globalThis.WaffleUndoStore, now = J?.documentVersions?.(doc), version = now ? now.floor + "/" + now.items : J?.verifiedDocumentVersion?.(doc) ?? null;
+    let seen = absent.get(doc);
+    if (version == null || seen?.version !== version || seen.items !== items || seen.length !== items.length) {
+      seen = {version, items, length: items.length, ids: new Set()};
+      if (version != null) absent.set(doc, seen);
+    }
+    return seen.ids;
+  }
   // id -> why no pour of the board owns copper under it ("deleted", "shelved", "cutout"), for the ids that have none.
   function gone(doc, ids) {
-    const out = new Map(), items = doc.items || NONE;
-    let at = places.get(doc), search = false;
+    const out = new Map(), {items} = doc, lost = [];
+    if (!items) return out;
+    let at = places.get(doc);
     if (!at) places.set(doc, at = new Map());
     for (const id of ids) {
       const item = items[at.get(id)], reason = item?.id === id ? why(item) : "deleted";
       if (reason) out.set(id, reason);
-      search ||= reason === "deleted";
+      if (reason === "deleted") lost.push(id);
     }
-    if (search) for (let k = 0; k < items.length; k++) {
+    if (!lost.length) return out;
+    const none = absentFrom(doc, items);
+    if (lost.every(id => none.has(id))) return out;
+    for (let k = 0; k < items.length; k++) {
       const id = items[k]?.id;
       if (out.get(id) !== "deleted") continue;
       at.set(id, k);
       const reason = why(items[k]);
       if (reason) out.set(id, reason); else out.delete(id);
     }
+    for (const id of lost) if (out.get(id) === "deleted") none.add(id);
     return out;
   }
   function ownersOf(regions) {
@@ -72,7 +95,7 @@ globalThis.WaffleCopper = (() => {
   function read(doc) {
     const stored = doc?.pcbDrawing?.pours;
     if (!Array.isArray(stored) || !stored.length) return NOTHING_LEFT;
-    const out = gone(doc, ownersOf(stored));
+    const out = gone(boardOf(doc), ownersOf(stored));
     if (!out.size) return {regions: stored, left: NONE};
     let regions = stored.filter(r => !out.has(r.polygon));
     const last = kept.get(doc);
@@ -123,7 +146,9 @@ globalThis.WaffleCopper = (() => {
   }
   // Whether a save has evidence of this board's copper to write again over the values it rounds.
   const certified = doc => doc.kind === "pcb" && !!(doc.pcbDrawing?.pourSignatures || doc.sourcePourSignature);
+  // Whether a save needs the pour engine: for that evidence, or to verify an import's own fill.
+  const savedByEngine = doc => doc.pcbDrawing?.sourceFill === true || certified(doc);
 
-  return Object.freeze({isDerived, markKey, unverified, setUnverified, read, regions, isArtwork, replace, drop, certified});
+  return Object.freeze({isDerived, markKey, unverified, setUnverified, part, read, regions, isArtwork, replace, drop, certified, savedByEngine});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleCopper;

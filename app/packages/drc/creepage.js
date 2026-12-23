@@ -419,11 +419,11 @@ globalThis.WaffleCreepage = (() => {
     for (const ring of rings) { const n = ring.length >> 1; for (let i = 0, j = n - 1; i < n; j = i++) { const xi = ring[2 * i], yi = ring[2 * i + 1], xj = ring[2 * j], yj = ring[2 * j + 1]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } }
     return c;
   }
-  function regionFeatures(doc, regions, K, keep) {
+  function regionFeatures(doc, K, keep) {
     const P = G.WafflePCBPours, out = [];
     if (!P?.contours) return out;
     const polys = new Map(doc.items.filter(i => i.kind === "polygon").map(i => [i.id, i]));
-    for (const region of regions) {
+    for (const region of WaffleCopper.regions(doc)) {
       if (!region?.net || !region.count || !keep(region)) continue;
       const idx = K.copperIndex(region.layer); if (idx == null) continue;
       let rings; try { rings = P.contours(region); } catch { continue; }
@@ -658,20 +658,19 @@ globalThis.WaffleCreepage = (() => {
     };
     // Only objects on nets with a usable voltage are measured (a hint skips the rest); none high: nothing to do.
     const isHighV = v => !!v && !v.assumed && (v.mains || volts(v) * 2 + EPS >= base.threshold || v.iso);
-    const poured = WaffleCopper.regions(o.scopeDoc || doc);
     let geo = o.geo;
     if (!geo) {
       const items = (o.partners || doc.items).filter(i => netsOf(i).some(n => usable(n, base)));
-      if (!items.some(i => netsOf(i).some(n => isHighV(usable(n, base)))) && !poured.some(r => isHighV(usable(r.net, base)))) {
+      if (!items.some(i => netsOf(i).some(n => isHighV(usable(n, base)))) && !WaffleCopper.regions(doc).some(r => isHighV(usable(r.net, base)))) {
         stats = {...stats, runs: stats.runs + 1, ms: now() - t0, last: {pairs: 0, measured: 0, features: 0, high: 0}};
         return {findings: out, stats: {pairs: 0, features: 0, high: 0}};
       }
-      geo = K.extract({...doc, items}, defs);
+      geo = K.extract(WaffleCopper.part(doc, items), defs);
     }
     let F = geo.copper.filter(f => f.net);
     // Poured copper (Waffle polygon pours) near the window.
     const grown = (list, m) => list && list.map(b => [b[0] - m, b[1] - m, b[2] + m, b[3] + m]), wide = grown(o.near, o.reach || 0);
-    F = F.concat(regionFeatures(doc, poured, K, r => !wide || wide.some(b => r.bounds && r.bounds[0] <= b[2] && r.bounds[2] >= b[0] && r.bounds[1] <= b[3] && r.bounds[3] >= b[1])));
+    F = F.concat(regionFeatures(doc, K, r => !wide || wide.some(b => r.bounds && r.bounds[0] <= b[2] && r.bounds[2] >= b[0] && r.bounds[1] <= b[3] && r.bounds[3] >= b[1])));
     // High nets: mains, or half the threshold or more (two rails of opposite sign can still differ by it); an
     // isolated domain when a barrier part states its creepage (hint).
     const barriers = V.barriers(), rated = mode === "hint" && barriers.some(b => b.creepage);
@@ -809,7 +808,7 @@ globalThis.WaffleCreepage = (() => {
 
   // ------------------------------------------------------------------ DRC hook (rules.js drc)
   function drc(doc, defs, ctx) {
-    const r = scan(doc, defs, {project: ctx.project, mode: "rule", C: ctx.R, geo: ctx.geo, scopeDoc: ctx.scopeDoc});
+    const r = scan(doc, defs, {project: ctx.project, mode: "rule", C: ctx.R, geo: ctx.geo});
     if (r.note) ctx.notes?.push(r.note);
     for (const x of r.findings) {
       ctx.flag(x.rule, {id: x.a.id ?? null, otherId: x.b.id ?? null, title: x.a.label + " ↔ " + x.b.label, what: x.kind === "clearance" ? "Clearance" : "Creepage",

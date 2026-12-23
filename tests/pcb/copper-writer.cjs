@@ -1,7 +1,7 @@
 "use strict";
 // The copper of a pour that is deleted, shelved or made a cutout leaves the board with that edit, and comes back with
-// Undo; copper without a pour (an import's artwork) stays, is cleared by other nets' pours, and is replaced only by a
-// filled pour of its net that contains it. Each result is read from the films, the undo journal and a saved project.
+// Undo; copper without a pour (an import's artwork) stays, is cleared by other nets' pours, and is replaced only by the
+// copper of a pour of its net that covers it. Each result is read from the films, the undo journal and a saved project.
 const assert = require("node:assert/strict"), path = require("node:path");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of ["model", "parts", "spatial", "sch-objects", "hierarchy", "board-shape", "stackup", "impedance",
@@ -65,6 +65,7 @@ for (const [name, change] of [
     assert.deepEqual(owners(doc), ["b"]);
     assert.equal(JSON.stringify(doc.pcbDrawing.pours), kept);
     assert.deepEqual(Object.keys(doc.pcbDrawing.pourSignatures), ["b"]);
+    assert.deepEqual(doc.items.filter(i => i.copperBasis).map(i => i.id), ["b"], "nor is a basis of it kept");
     assert.deepEqual(P.stale(doc, defs, {project}), [], "the other pour's copper stands");
     assert.equal(film(doc, project), 1);
     const after = stored(doc);
@@ -89,6 +90,44 @@ test("a file that holds a deleted pour's copper never uses it", () => {
   assert.deepEqual(P.inspectCopper(old.doc, defs, {project: old.project}).regions.map(r => r.polygon), ["b"]);
   WaffleBoardEdit.settle(old.doc, old.project, defs);
   assert.deepEqual(owners(old.doc), ["b"], "the next edit drops it");
+});
+
+test("the objects are searched once for the owner of left copper, until one is added", () => {
+  U.reset();
+  const {project, doc} = design([pour("a", "GND", 0, [2, 2, 20, 18]), pour("b", "GND", 1, [30, 2, 50, 18])]);
+  P.apply(doc, defs, {project});
+  const [gone] = doc.items.splice(0, 1);
+  for (let k = 0; k < 50; k++) doc.items.push({id: "t" + k, kind: "track", layer: "Bottom", net: "X", width: .2, points: [[1, k / 2 + 1], [9, k / 2 + 1]]});
+  U.touch(project); U.sync(project);
+  let reads = 0;
+  const id = doc.items[40].id;
+  Object.defineProperty(doc.items[40], "id", {configurable: true, enumerable: true, get() { reads++; return id; }});
+  const read = () => WaffleCopper.regions(doc).map(r => r.polygon);
+  assert.deepEqual(read(), ["b"]);
+  assert.ok(reads > 0);
+  reads = 0;
+  assert.deepEqual(read(), ["b"]);
+  assert.equal(reads, 0, "a second read searches nothing");
+  doc.items[20] = gone;
+  U.touch(project); U.sync(project);
+  assert.deepEqual(read(), ["a", "b"], "the pour is back in a list of the same length");
+  U.reset();
+});
+
+test("a part of a board has the copper of the whole board, and so has a board sent without its objects", () => {
+  const {project, doc} = design([pour("a", "GND", 0, [2, 2, 20, 18], {layer: "Inner 2"}), pour("b", "GND", 1, [30, 2, 50, 18]), {id: "v", kind: "via", layer: "Multi", net: "X", x: 25, y: 5, diameter: .8, drill: .4}]);
+  P.apply(doc, defs, {project});
+  const near = [doc.items[2]], keys = WaffleStackup.copperLayers(doc, defs), {items, ...sent} = doc; void items;
+  assert.ok(keys.includes("Inner 2"));
+  for (const board of [doc, sent]) {
+    const part = WaffleCopper.part(board, near);
+    assert.equal(WaffleCopper.regions(part), doc.pcbDrawing.pours);
+    assert.equal(WaffleCopper.regions(WaffleCopper.part(part, [])), doc.pcbDrawing.pours, "a part of a part too");
+    assert.deepEqual(WaffleStackup.copperLayers(part, defs), keys);
+  }
+  doc.items.shift();
+  assert.deepEqual(owners(doc), ["a", "b"]);
+  assert.deepEqual(WaffleCopper.regions(WaffleCopper.part(doc, near)).map(r => r.polygon), ["b"], "left copper is left out of a part as well");
 });
 
 test("imported copper beside a pour of its net stays, on the board and in the films", () => {
@@ -132,7 +171,7 @@ test("a stored fill that lies over imported copper reads stale, and no other pou
   assert.notEqual(JSON.stringify(d.pcbDrawing.pours.filter(r => r.polygon).map(r => [r.polygon, r.data])), solid);
 });
 
-test("only a filled pour of its net that contains it replaces imported copper", () => {
+test("only the copper of a pour of its net that covers it replaces imported copper", () => {
   const inside = Archive.region([rect(8, 6, 14, 12)], "Top", "GND"), across = Archive.region([rect(18, 6, 26, 12)], "Top", "GND");
   const other = Archive.region([rect(8, 6, 14, 12)], "Bottom", "GND");
   const {project, doc} = design([pour("a", "GND", 0, [2, 2, 20, 18])], [inside, across, other]);
@@ -140,6 +179,52 @@ test("only a filled pour of its net that contains it replaces imported copper", 
   assert.equal(r.droppedImported, 1);
   assert.deepEqual(doc.pcbDrawing.pours.filter(x => x.polygon == null), [across, other]);
   assert.deepEqual(P.stale(doc, defs, {project}), []);
+});
+
+// Artwork of GND inside the outline of a GND pour whose copper does not cover it.
+const track = (id, y) => ({id, kind: "track", layer: "Top", net: "SIG", width: .2, points: [[1, y], [29, y]]});
+const cutout = box => ({id: "k", kind: "polygon", cutout: true, closed: true, layer: "Top", points: rect(...box)});
+for (const [name, box, items] of [
+  ["between two tracks where the pour has no room", [12, 9.9, 18, 10.1], [track("x", 9.7), track("y", 10.3)]],
+  ["in a cutout of the pour", [8, 6, 14, 12], [cutout([7, 5, 15, 13])]],
+  ["inside a pour that ends without copper", [8, 6, 14, 12], [cutout([-1, -1, 31, 21])]]])
+  test("imported copper stays " + name, () => {
+    const art = Archive.region([rect(...box)], "Top", "GND");
+    const {project, doc} = design([pour("a", "GND", 0, [0, 0, 30, 20]), ...items], [art]);
+    assert.ok(nets(doc, project).includes("GND:none"), "the films hold it");
+    assert.equal(P.apply(doc, defs, {project}).droppedImported, 0);
+    assert.equal(doc.pcbDrawing.pours[0], art);
+    assert.equal(P.current(doc, defs, {project}), true);
+  });
+
+for (const [first, second] of [["VCC", "GND"], ["GND", "VCC"]])
+  test("imported copper stays where a pour of another net clears it, and one repour is enough: " + first + " first", () => {
+    const box = {VCC: [1, 1, 40, 30], GND: [2, 2, 20, 18]}, art = Archive.region([rect(8, 6, 14, 12)], "Top", "GND");
+    const {project, doc} = design([pour("p", first, 0, box[first]), pour("q", second, 1, box[second])], [art]);
+    assert.ok(nets(doc, project).includes("GND:none"), "the films hold it before the pours are filled");
+    P.apply(doc, defs, {project});
+    assert.deepEqual(P.stale(doc, defs, {project}), []);
+    assert.equal(P.current(doc, defs, {project}), true, "one Repour All ends current");
+    const once = JSON.stringify(doc.pcbDrawing.pours);
+    P.apply(doc, defs, {project});
+    assert.equal(JSON.stringify(doc.pcbDrawing.pours), once);
+    assert.equal(doc.pcbDrawing.pours[0], art);
+  });
+
+test("a save that rounds the board leaves imported copper as fresh as it was", () => {
+  const items = () => [pour("a", "GND", 0, [2, 2, 50, 38]), {id: "t", kind: "track", layer: "Bottom", net: "X", width: .3, points: [[1.12345678, 30], [9, 30]]}];
+  const fresh = (doc, project) => P.outputCopper(doc, defs, {project}).imported.fresh;
+  for (const moved of ["", "before the repour", "after it"]) {
+    const {project, doc} = design(items(), [Archive.region([rect(30, 20, 34, 24)], "Top", "VCC")]);
+    const move = when => { if (moved === when) doc.items[1].points[1][1] = 31; };
+    move("before the repour");
+    P.apply(doc, defs, {project});
+    move("after it");
+    assert.equal(fresh(doc, project), !moved);
+    const back = reopen(project);
+    assert.notEqual(back.doc.items.find(i => i.kind === "track").points[0][0], 1.12345678, "the file rounds the coordinate");
+    assert.equal(fresh(back.doc, back.project), !moved);
+  }
 });
 
 test("a refill on the live worker keeps imported copper", () => {

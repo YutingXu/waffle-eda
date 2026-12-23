@@ -2737,7 +2737,8 @@ class Automation:
         from board_runner import ToolLimit
         from project_archive import install
         modules = ("folder-project-mcp", "format-2-models", "translator-provenance", "revision-store")
-        if b'"pourSignatures":' in data or b'"sourceFill":true' in data:
+        # The boards whose copper a save certifies with the pour engine (app/kernel/geometry/copper.js savedByEngine).
+        if any(key in data for key in (b'"pourSignatures":', b'"sourcePourSignature":', b'"sourceFill":true')):
             modules += ("polygon-pour",)
         originals = [base64.b64decode(file["data"]) for file in files]
         runner = self.runner()

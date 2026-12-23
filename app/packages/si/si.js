@@ -710,7 +710,7 @@ globalThis.WaffleSI = (() => {
     }
     const copper = new Map(), kept = options.copper instanceof Map ? options.copper : null, trust = kept && options.trust instanceof Set ? options.trust : null;
     let pours = options.pours;
-    if (!pours) { pours = new Map(); for (const r of WaffleCopper.regions(planeDoc)) push(pours, r.layer, r); }
+    if (!pours) { pours = new Map(); for (const r of WaffleCopper.regions(doc)) push(pours, r.layer, r); }
     let boardNets = options.boardNets || null;
     const getBoardNets = () => (boardNets ??= St.boardNets(planeDoc));
     function* layerSteps(key) {
@@ -746,7 +746,7 @@ globalThis.WaffleSI = (() => {
       return drain(layerSteps(key));
     };
     const supply = net => F.hasSupplies ? memo(ctx,"supply/"+net,()=>q?.("supplyNets",{net})??null) : null;
-    const ctx = {sig, project: options.project, doc, planeDoc, defs, supply, stack, keys, order, typeOf, zOf, subs, regions, q, pairs, pairOf, segs, byNet, vias, holes, caps, viasByNet, holesByNet, fills, cutouts, pours, facts: F,
+    const ctx = {sig, project: options.project, doc, defs, supply, stack, keys, order, typeOf, zOf, subs, regions, q, pairs, pairOf, segs, byNet, vias, holes, caps, viasByNet, holesByNet, fills, cutouts, pours, facts: F,
       near, nearNet, holesNear, layer, layerSteps, waits: false, notes, cache: new Map(), pure: F.pure, nets: new Map(), opts: {...DEFAULTS, ...clean(options)}, built: now() - t0, partials: options.partials || null};
     if (!segs.length) notes.add("The board has no routed tracks on nets.");
     if (sig) contexts.set(doc, ctx);
@@ -782,7 +782,7 @@ globalThis.WaffleSI = (() => {
     });
   }
   // The layers of the board whose power and ground copper is plane-like (WaffleStackup.referenceCopper).
-  const returnCopper = ctx => ctx.returnCopper ??= S().referenceCopper(WaffleCopper.regions(ctx.planeDoc), ctx.doc.items, POWER.test, ctx.doc.outline);
+  const returnCopper = ctx => ctx.returnCopper ??= S().referenceCopper(WaffleCopper.regions(ctx.doc), ctx.doc.items, POWER.test, ctx.doc.outline);
   // The part of the centre line a→b over power or ground copper on layer k (0 to 1).
   function underTrack(ctx, k, a, b) {
     const C = ctx.layer(k);

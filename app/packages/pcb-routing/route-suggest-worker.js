@@ -32,7 +32,7 @@ globalThis.WaffleRouteSuggestWorker = (() => {
       const defs = new Map(); for (const id of msg.defIds || []) if (defsCache.has(id)) defs.set(id, defsCache.get(id));
       const E = globalThis.WaffleRouteSuggestEngine, q = msg.query, C = globalThis.WaffleRouter.core;
       // A live query: under the router's real-time backstop, which marks a result it stopped timeout:true.
-      const result = C.realtime(() => E.suggest({...board, items: msg.items}, defs, q, {...(msg.options || {}), onFirst: r => self.postMessage({type: "result", id: msg.id, result: r, partial: true})}));
+      const result = C.realtime(() => E.suggest(WaffleCopper.part(board, msg.items), defs, q, {...(msg.options || {}), onFirst: r => self.postMessage({type: "result", id: msg.id, result: r, partial: true})}));
       self.postMessage({type: "result", id: msg.id, result, capped: !!result?.timeout});
       busy = false; run();
     } catch (e) {
