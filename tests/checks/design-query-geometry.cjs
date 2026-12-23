@@ -228,10 +228,14 @@ const loop = (l,b,r,t) => [[l,b],[r,b],[r,t],[l,t]];
     const box = [45,-5,75,5], spatial = () => g.spatial(box).sort();
     almost(reach(),.1);
     assert.deepEqual(spatial(),["blind","flat","other","wire"]);
-    edit([blind],() => { blind.toLayer = "Inner 1"; });
-    almost(reach(),1);
-    edit([blind],() => { blind.toLayer = "Bottom"; });
-    almost(reach(),.1);
+    const wire = doc.items.at(-2);
+    for (const [item,key] of [[blind,"toLayer"],[blind,"fromLayer"],[wire,"layer"]]) {
+      const was = item[key];
+      edit([item],() => { item[key] = "Inner 1"; });
+      almost(reach(),1);
+      edit([item],() => { item[key] = was; });
+      almost(reach(),.1);
+    }
     edit([other],() => { other.def = inner.id; });
     almost(reach(),3);
     edit([other],() => { other.def = outer.id; });
@@ -247,7 +251,6 @@ const loop = (l,b,r,t) => [[l,b],[r,b],[r,t],[l,t]];
     const flat = doc.items.at(-1);
     edit([flat],() => { flat.points = [[30,0],[31,0],[31,1]]; });
     assert.deepEqual(spatial(),["blind","wire"]);
-    const wire = doc.items.at(-2);
     edit([wire],() => { doc.items.splice(doc.items.indexOf(wire),1); });
     assert.deepEqual(spatial(),["blind"]);
   } finally { U.reset(); }
@@ -271,6 +274,7 @@ require("../support/async-suite.cjs")(async () => {
   const allowed = {documentIds:new Set([doc.id])};
   const scoped = G.context(project,doc,{...options,authority:allowed,instanceId:"panel/A"});
   assert.notEqual(scoped,g);
+  assert.notEqual(G.context(project,doc,{...options,authority:allowed}),g);
   assert.notEqual(scoped,G.context(project,doc,{...options,authority:allowed,instanceId:"panel/B"}));
   const scopedPlan = scoped.prepareNear({anchor:bound,radius:2});
   allowed.revoked = true;
