@@ -1069,7 +1069,7 @@ globalThis.WaffleFolderProject = (() => {
       const base = manifestHash, before = editSeq;
       let changes = unsavedRows().map(row=>captureChange(row));
       const attachments = [...staged.values()], written = new Set(changes.map(row => row.id));
-      const settings = name ? {...(sharedEdit?.value ?? projectSettings(project)),name} : sharedEdit?.value, copySidecars = !!sidecarsDirty;
+      const copySidecars = !!sidecarsDirty;
       // Even members with no edit in the plan must belong to the same saved
       // project. A watcher can change the live cursors while the copy is built.
       const checkCopy = hashes => {
@@ -1087,13 +1087,17 @@ globalThis.WaffleFolderProject = (() => {
         if (original.project.id !== project.id) throw Error("This folder now contains a different project. Restore the original folder before copying.");
         const copiedHashes = new Map(original.members.map(file => [file.path,file.sha256]));
         checkCopy(copiedHashes);
+        // (What this window has read of a pack the folder has lost since goes into a new one.)
+        const whole = ref => copiedHashes.get("assets/" + ref.sha256) === ref.sha256;
+        const settings = name || sharedEdit || !revisionPacks.every(whole) ?
+          {...(sharedEdit?.value ?? projectSettings(project)),...(name && {name})} : undefined;
         const used = definitionsOf({...original.project,...settings,documents:original.project.documents.filter(d => !written.has(d.id))});
         changes = changes.filter(row => !removesDefinition(row) || !used.has(row.id));
         const read = async path => (await reader.read([path],{signal,optional:true}))[0];
         const ignore = await read(".waffle/.gitignore");
         const sidecars = copySidecars ? await o.prepareSidecars({grant,prior:importIndexes(),read,signal}) : null;
         const stagedPlan = await worker.run("plan",{changes,attachments,importIndexes:sidecars?.refs,
-          ...await projectPlan(settings,{lease:reader,base})});
+          ...await projectPlan(settings,{lease:reader,base,whole})});
         try {
           const plan = [];
           const reusable = new Set(stagedPlan.payloads.filter(row => copiedHashes.get(row.path) === row.sha256).map(row => row.path));
@@ -1688,7 +1692,7 @@ globalThis.WaffleFolderProject = (() => {
     }
     function checkPacks(R, target, store, read, packsOf) {
       const failed = new Map(read.failed.map(x => [x.ref.sha256,x.reason]));
-      R.checkSnapshots(target,store,{packsOf,failed,missingAssets:read.missingAssets});
+      R.checkSnapshots(target,store,{packsOf,failed,missingAssets:read.missingAssets,again:target === project && !!packIndex});
     }
     function readRevisions({duringWrite = false, lease, base} = {}) {
       // (A file that was away can be back: the packs are read again while a revision lacks one.)
@@ -1730,7 +1734,8 @@ globalThis.WaffleFolderProject = (() => {
       if (!settings || !(project.revisionStore || heldChunks || project.revisions?.length)) return null;
       const {store,R} = await readRevisions(options);
       if (!store) return null;
-      return R.packPlan({revisions:settings.revisions,revisionStore:store,revisionsUnavailable:project.revisionsUnavailable},packIndex);
+      const packs = options.whole ? packIndex.filter(pack => options.whole(pack.ref)) : packIndex;
+      return R.packPlan({revisions:settings.revisions,revisionStore:store,revisionsUnavailable:project.revisionsUnavailable},packs);
     }
     // Staged attachments a frozen revision names: a pasted image stays staged until a save writes it, whether or not the
     // design still shows it (revision-store.js: a released revision keeps its assets from the moment of release).

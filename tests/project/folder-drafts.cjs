@@ -109,7 +109,7 @@ async function recoverRevisions() {
     assert.equal(await restore({separate:false,session,bundle}),true,why);
     assert.deepEqual(project.revisions.map(r=>r.letter+" "+r.status),lost?["A obsolete"]:["A obsolete","B released"],why);
     assert.equal(RV.canon({...project.revisions[0],status:"released"}),RV.canon(savedRevisions[0]),why+": Rev A is the saved one, only its status changed");
-    assert.deepEqual(notes,lost?["Recovered without Rev B: its frozen copy is no longer in the folder or the draft. The other changes are recovered."]:[],why);
+    assert.deepEqual(notes,lost?["Rev B is a draft again: its frozen copy could not be read. The other changes are recovered."]:[],why);
     RV.packPlan(project,[]); // the recovered project saves
     WaffleFormat2Model.fromEditor(project);
     if (lost) {

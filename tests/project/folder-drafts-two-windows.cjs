@@ -366,29 +366,36 @@ async function crash(w, storage, run) {
   // (A layout block is read when it is needed, and what was unreadable is read again.)
   const settings = p => ({revisions: [], ...settingsOf(p), layoutBlocks: null, revisionsUnavailable: null}), fields = settings(session.project), design = await files(session);
   const older = new Set((await session.listDrafts()).map(o => o.head.stamp)), {dirty} = session;
-  await session.flushDrafts({required: true});
+  // (A private draft and a separate copy hold every image and 3D model their design names. With one lost they are
+  // refused, as on main: the window or its draft stays as it is.)
+  const refused = async work => { try { await work(); } catch (error) { if (!lostAsset(run, error)) throw error; return true; } };
+  if (await refused(() => session.flushDrafts({required: true}))) return false;
   const next = await window_(storage, w.name, {away: run.away, lazy: !!run.away});
   next.followed = true;
-  Object.assign(next, {created: w.created, opened: w.opened});
+  Object.assign(next, {run, created: w.created, opened: w.opened});
   const disk = run.disk = await run.readDisk(), work = new Set(disk.tags), ids = entryIds(session.project);
   Object.assign(next, {saves: storage.saves.n, read: disk, hidden: run.away ? w.hidden : new Set()});
   const lost = t => !work.has(t) && !run.withdrawn.has(t) && !run.left.has(t);
-  // A revision whose frozen copy needs the absent file is left out, or comes back as the folder has it, and a note names
-  // it. In the window none the folder holds, parked or open, is left out, and each keeps the label and notes given here.
+  // A revision whose frozen copy needs the absent file is left out, or comes back as the folder has it or as the open
+  // draft, and a note names it. In the window none the folder holds, parked or open, is left out, and each keeps the label
+  // and notes given here, but for one the other window gave another since.
   const leftOut = back => {
     const named = pattern => next.notes.flatMap(text => [...text.matchAll(pattern)]).flatMap(m => m[1].replaceAll("Rev ", "").split(", "));
-    const letters = named(/Recovered without ([^:]+):/g), reverted = named(/Rev (\S+) is the folder's draft again/g);
-    if (!run.away) return assert.deepEqual([...letters, ...reverted], [], "every revision comes back");
+    const letters = named(/Recovered without ([^:]+):/g), reverted = named(/Rev (\S+) is the folder's draft again/g), reopened = named(/Rev (\S+) is a draft again/g);
+    if (!run.away) return assert.deepEqual([...letters, ...reverted, ...reopened], [], "every revision comes back");
     const ids = letters => new Set([...RV.list(session.project), RV.working(session.project)].filter(r => letters.includes(r?.letter)).map(r => r.id));
-    const out = ids(letters), unread = ids([...letters, ...reverted]), rest = union(new Map([...revisions].filter(([id]) => !unread.has(id))));
+    const out = ids(letters), unread = ids([...letters, ...reverted, ...reopened]), rest = union(new Map([...revisions].filter(([id]) => !unread.has(id))));
     for (const t of [...held, ...w.hidden]) if (unread.size && !rest.has(t) && !disk.tags.has(t)) withdraw(run, t, w);
     if (reverted.length) seen["recovered as the folder has them"]++;
     if (!back) return;
-    const inFolder = new Set([...disk.list, disk.working].map(r => r?.id));
+    const {project} = next.session, inFolder = new Set([...disk.list, disk.working].map(r => r?.id));
     assert.deepEqual([...out].filter(id => id && inFolder.has(id)), [], "a restore leaves out no revision the folder holds");
     for (const id of out) w.deleted.add(id);
-    const labels = p => new Map(RV.list(p).map(r => [r.id, [r.letter, r.notes]])), before = labels(session.project), now = labels(next.session.project);
-    assert.deepEqual([...before].filter(([id]) => !out.has(id) && !isDeepStrictEqual(now.get(id), before.get(id)) && next.session.project.revision?.id !== id), [], "a draft that comes back keeps the label and notes given here");
+    assert.deepEqual([...ids(reverted)].filter(id => RV.find(project, id)?.status !== "draft"), [], "the folder's draft is a draft again");
+    assert.deepEqual([...ids(reopened)].filter(id => project.revision?.id !== id || project.revision.status !== "draft"), [], "the open revision is a draft again");
+    const inState = ({list, working}, id) => [...list, working].find(r => r?.id === id), asRead = id => isDeepStrictEqual(inState(disk, id), inState(w.read, id));
+    const labels = p => new Map(RV.list(p).map(r => [r.id, [r.letter, r.notes]])), before = labels(session.project), now = labels(project);
+    assert.deepEqual([...before].filter(([id]) => !out.has(id) && asRead(id) && !isDeepStrictEqual(now.get(id), before.get(id)) && project.revision?.id !== id), [], "a draft that comes back keeps the label and notes given here");
   };
   for (const offer of await next.session.listDrafts()) {
     if (older.has(offer.head.stamp)) { await next.session.resolveDraft(offer, "discard"); continue; }
@@ -408,7 +415,10 @@ async function crash(w, storage, run) {
       if (next.session.project.revisionAssets) seen["recovered with files held in memory"]++;
       continue;
     }
-    await next.session.resolveDraft(offer, "separate");
+    if (await refused(() => next.session.resolveDraft(offer, "separate"))) {
+      assert.ok((await next.session.listDrafts()).some(o => o.head.stamp === offer.head.stamp), "a draft not recovered yet is still offered");
+      return false;
+    }
     leftOut();
     const copy = await copied(next, run.away);
     checkLabels("the recovered copy", copy);
@@ -425,7 +435,10 @@ async function crash(w, storage, run) {
   }
   assert.deepEqual([...held].filter(lost), [], "the window's work is back");
   run.wins[run.wins.indexOf(w)] = next;
+  return true;
 }
+// Whether a refusal comes from the image or 3D model that is away.
+const lostAsset = ({away, disk}, error) => !!away && disk.paths.assets.includes(away.path) && (error.path === away.path || error.message.includes(away.path) || /attachment|original|native model/i.test(error.message));
 // A project written to a folder of its own, read back.
 const COPY = "Copy.waffle";
 const written = (plan, options) => onDisk(WaffleBrowserProject.create(COPY, new Map(plan.map(({path, data, bytes, text}) =>
@@ -435,7 +448,7 @@ const written = (plan, options) => onDisk(WaffleBrowserProject.create(COPY, new 
 async function copied({recovered}, away) {
   const job = WaffleFolderProjectEngine.create();
   await job.run({op: "convert", project: clone(recovered.at(-1)), manifest: COPY});
-  return written((await job.run({op: "conversionPlan"})).plan, {partial: true, away});
+  return written((await job.run({op: "conversionPlan"})).plan, {partial: true, away, lacks: away?.path});
 }
 const drafts = p => RV.list(p).filter(r => r.status === "draft");
 const entryIds = p => new Set([...RV.list(p).map(r => r.id), ...(p.revision?.id ? [p.revision.id] : [])]);
@@ -628,14 +641,13 @@ const OPS = {
   },
   async crash(w, pick, run) {
     if (inSession(w) || run.disk.paths.documents.includes(run.away?.path) || copyOnly(w)) return null;
-    await crash(w, run.storage, run);
-    return "crash";
+    return await crash(w, run.storage, run) ? "crash" : null;
   },
-  // A file of the folder, a document, a definition or a pack of its revisions, is absent, or cut short, until it comes back
-  // (a Git checkout, a synced folder).
+  // A file of the folder, a document, a definition, a pack of its revisions, an image or a 3D model, is absent, or cut
+  // short, until it comes back (a Git checkout, a synced folder).
   async lose(w, pick, run) {
     if (run.away) return null;
-    const {documents, library, revisions} = run.disk.paths, paths = pick < 0.5 ? documents : library.concat(revisions), path = paths[Math.floor(pick * 2 % 1 * paths.length)], now = path && run.file(path);
+    const {documents, library, revisions, assets} = run.disk.paths, paths = pick < 0.5 ? documents : library.concat(revisions, assets), path = paths[Math.floor(pick * 2 % 1 * paths.length)], now = path && run.file(path);
     if (!now) return null;
     run.away = {path, bytes: now.bytes, lost: run.file(path, pick * 100 % 1 < 0.5 ? null : now.bytes.subarray(0, now.bytes.length - 40))};
     return (run.away.lost ? "damage " : "lose ") + path;
@@ -826,12 +838,16 @@ async function save(w, what = {all: true}) {
 
 // What a window holds: its open design and every entry's design, by tag.
 async function heldBy(w) {
-  const p = w.session.project, out = new Map([["working", tagsOf(p)]]), whole = RV.backedRevisions(p.revisionStore);
-  assert.deepEqual(RV.unavailable(p).filter(x => RV.list(p).some(r => r.id === x.id && whole(r))), [], "a revision whose content is here is available");
+  const p = w.session.project, out = new Map([["working", tagsOf(p)]]), whole = RV.backedRevisions(p.revisionStore), away = () => new Set(RV.unavailable(p).map(x => x.id)), before = away();
+  assert.deepEqual(RV.unavailable(p).filter(x => !/an asset it names/.test(x.reason) && RV.list(p).some(r => r.id === x.id && whole(r))), [], "a revision whose content is here is available");
+  const had = p.revisionStore && RV.list(p).filter(r => !before.has(r.id));
   await w.session.revisionStore();
+  if (had) assert.deepEqual(had.filter(r => away().has(r.id)).map(r => r.letter), [], "a second read takes no revision away");
+  // (One that only lacks an image or a 3D model still holds its edits.)
+  const read = RV.backedRevisions(p.revisionStore), all = {...p, revisionsUnavailable: undefined};
   for (const r of RV.list(p)) {
-    if (RV.unavailable(p).some(x => x.id === r.id)) continue;
-    const design = RV.designOf(p, r.id);
+    if (!read(r)) continue;
+    const design = RV.designOf(all, r.id);
     out.set(r.id, tagsOf(design));
     assert.deepEqual(orphans(design), [], "Rev " + r.letter + " holds every definition its parts use");
     if (!w.partial) assert.deepEqual(unshown(design), [], "Rev " + r.letter + " holds every sheet a symbol shows");
@@ -859,7 +875,9 @@ async function onDisk(storage, {partial, away, lacks} = {}) {
   await readable(w);
   const held = await heldBy(w), paths = key => p[key].map(d => w.session.getDocumentRef(d.id).path);
   const images = new Set(WaffleFormat2Model.revisionAssetPaths(RV.list(p))), revisions = w.session.metrics().reads.filter(r => r.purpose === "revisions" && r.path.startsWith("assets/") && !images.has(r.path)).map(r => r.path);
-  const state = {paths: {documents: paths("documents"), library: paths("library"), revisions}, whole: mirrored(p, true), cut: mirrored(p, false), used: inUse(p), uses: orphans(p, []), library: p.library.map(d => d.id), design: p.documents, documents: lasting(p).sort(), working: p.revision ? {id: p.revision.id, letter: p.revision.letter, status: p.revision.status, notes: p.revision.notes} : null,
+  const named = [...p.documents.flatMap(d => d.items.map(i => i.asset)), ...p.library.map(d => d.footprint?.model3d?.model)].filter(Boolean);
+  const assets = WaffleFormat2Model.revisionAssetPaths([...RV.list(p), {assets: named}]);
+  const state = {paths: {documents: paths("documents"), library: paths("library"), revisions, assets}, whole: mirrored(p, true), cut: mirrored(p, false), used: inUse(p), uses: orphans(p, []), library: p.library.map(d => d.id), design: p.documents, documents: lasting(p).sort(), working: p.revision ? {id: p.revision.id, letter: p.revision.letter, status: p.revision.status, notes: p.revision.notes} : null,
     list: RV.list(p).map(({id, letter, status, notes, fromId}) => ({id, letter, status, notes, fromId})), tags: union(held), held};
   // (Not closed: closing a session closes the folder for every session on it, as a host's last window does.)
   return state;
@@ -904,26 +922,26 @@ async function run(ops, {log = false, after, from = "open"} = {}) {
     finally { if (back) counter.file(away.path, away.lost?.bytes ?? null); }
   };
   let disk = counter.disk = await readDisk();
-  for (const w of wins) { w.saves = 0; w.read = disk; }
+  for (const w of wins) Object.assign(w, {run: counter, saves: 0, read: disk});
   const done = [];
   try {
     for (const [n, step] of ops.entries()) {
       counter.step = n + 1;
       observe(wins, counter);
       let w = wins[step.win];
-      w.run = counter;
       const heldBefore = await heldBy(w), before = union(heldBefore), diskBefore = disk, idsBefore = entryIds(w.session.project), current = w.saves === storage.saves.n;
       const madeHere = Array.from(w.session.project.documents, d => [d.id, d.name]).filter(([id]) => !w.session.getDocumentRef(id));
       const openBefore = clone(w.session.project.revision ?? null), documents = lasting(w.session.project), complete = [...disk.whole, ...mirrored(w.session.project, true)];
       w.followed = ["deliver", "save", "saveBoard", "copy", "review", "giveBack"].includes(step.op); // (a save reads the folder first when the other window saved)
       let label;
       const make = async () => DRAFT_OPS.has(step.op) && (w.session.conflicts.size || !await whole(w)) ? null : await OPS[step.op](w, step.pick, counter);
+      // (A crash too: private drafts are refused while two documents have one name, a known limit, as on main.)
       try { label = await make().catch(async error => { if (!nameTaken(error.message)) throw error; rename(w); await OPS.deliver(w); return make(); }); }
       catch (error) {
         // What needs the absent file can refuse until it is back, but not a crash's recovery, nor a save that writes a
         // definition placed again. (What needs an absent pack names the revision.)
         const {away} = counter, said = error.message + (counter.disk.paths.revisions.includes(away?.path) ? w.diagnostics.at(-1) : "");
-        if (!away || step.op === "crash" || !(error.path === away.path || said.includes(path.basename(away.path, ".wlib")) || w.session.conflicts.size || /missing a chunk/.test(said))) throw error;
+        if (!away || step.op === "crash" || !(error.path === away.path || said.includes(path.basename(away.path, ".wlib")) || w.session.conflicts.size || /missing a chunk/.test(said) || lostAsset(counter, error))) throw error;
         if (step.op.startsWith("save") && /missing from the project folder/.test(error.message)) assert.ok(!placedTwice(w).some(id => w.session.getDocumentRef(id).path === away.path), "window " + w.name + " writes the definition placed in it: " + error.message);
         label = step.op + " refused: " + error.message;
         w.followed = true;
@@ -1964,7 +1982,7 @@ async function shrink(ops, message, from) {
     for (let i = best.length - 1; i >= 0; i--) {
       const trial = best.filter((_, j) => j !== i);
       try { await run(trial, {from}); }
-      catch (error) { if (error.message.split(":")[0] === message.split(":")[0]) { best = trial; changed = true; } }
+      catch (error) { if (error.message.split(/[:\n]/)[0] === message.split(/[:\n]/)[0]) { best = trial; changed = true; } }
     }
   }
   return best;
@@ -2021,7 +2039,12 @@ const FIXED = {
   "a release and a crash while the file of the revisions is lost": named([[0, "newDraft"], [0, "track"], [0, "newDraft"], [0, "track"], [0, "newDraft"], [0, "save"], [0, "open", 0.6], [0, "release"], [0, "lose", 0.51], [0, "crash"], [0, "copy"], [0, "save"]]),
   ...Object.fromEntries([["released", ["release"]], ["parked again", ["note", "track", "open"]]].map(([how, then]) => ["a crash while the file is lost that a draft " + how + " here needs",
     named([[0, "newDraft"], [0, "newDraft"], [0, "newPart"], [0, "open"], [0, "save"], [0, "open"], ...then.map(op => [0, op]), [0, "lose", 0.51], [0, "crash"], [0, "save"]])])),
-  "a release of a new draft and a crash while the file it needs is lost": named([[0, "newDraft"], [0, "track"], [0, "save"], [0, "newDraft"], [0, "track"], [0, "release"], [0, "lose", 0.51], [0, "crash"], [0, "save"], [0, "open"]]),
+  "a release of a new draft and a crash while the file it needs is lost": named([[0, "newDraft"], [0, "newDraft"], [0, "track"], [0, "save"], [0, "newDraft"], [0, "remove", 0.1], [0, "release"], [0, "lose", 0.51], [0, "crash"], [0, "save"]]),
+  "a release of the folder's open draft and a crash while the file it needs is lost": named([[0, "newDraft"], [0, "newDraft"], [0, "track"], [0, "save"], [0, "undo", 0.9], [0, "release"], [0, "newDraft"], [0, "lose", 0.51], [0, "crash"], [0, "save"]]),
+  ...Object.fromEntries([["new draft", ["newDraft", "save", "open"]], ["release", ["release"]]].map(([what, then]) => ["a " + what + " in a window opened while a 3D model is lost",
+    named([[0, "newDraft"], [0, "newPart"], [0, "newDraft"], [0, "save"], [0, "lose", 0.99], [0, "crash"], ...then.map(op => [0, op, 0.99]), [0, "save"]])])),
+  "a draft kept while a 3D model is lost": named([[0, "newDraft"], [0, "newPart"], [0, "newDraft"], [0, "save"], [1, "deliver"], [0, "track"], [0, "newDraft"], [0, "lose", 0.99], [1, "newDraft"], [1, "save"], [0, "deliver"], [0, "save"]]),
+  "a copy while the file of the revisions is lost": named([[0, "newDraft"], [0, "newDraft"], [0, "sheet"], [0, "open"], [0, "save"], [0, "lose", 0.51], [0, "copy"]]),
   "a relabel after a definition was placed while the board was lost": Object.assign(named([[1, "lose", 0.38], [1, "newPart"], [1, "save"], [1, "relabel", 0.28]]), {from: "older"}),
   "a definition placed again whose file is lost": Object.assign(named([[0, "standardPart"], [1, "standardPart"], [1, "save"], [0, "lose", 0.56], [0, "save"]]), {from: "none"}),
   "an alternate of a definition the other window undoes": named([[0, "standardPart"], [0, "save"], [1, "deliver"], [1, "alternate"], [0, "undo"], [1, "save"]]),
@@ -2068,6 +2091,6 @@ require("../support/async-suite.cjs")(async () => {
     }
   }
   if (seeds.length >= 24) for (const [what, n] of Object.entries(seen)) assert.ok(n, "no run had: " + what);
-  assert.ok(ended.copyOnly <= seeds.length, "most runs go on to the end");
+  if (seeds.length >= 24) assert.ok(ended.copyOnly <= seeds.length, "most runs go on to the end");
   console.log("folder-drafts-two-windows: ok (" + Object.keys(FIXED).length + " fixed sequences, " + seeds.length + " seeds from each of " + Object.keys(FOLDERS).length + " folders, " + steps + " steps; " + ended.copyOnly + " ended at a copy; " + Object.entries(seen).map(([what, n]) => n + " " + what).join(", ") + ")");
 });

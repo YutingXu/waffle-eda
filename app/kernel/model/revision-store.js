@@ -307,13 +307,14 @@ globalThis.WaffleRevisionStore = (() => {
   }
   // Hosts report failed reads by path or digest. Resolve them once per
   // revision so desktop and automation agree even when several files are gone.
-  function checkSnapshots(project, store, {packsOf, failed, missingAssets}) {
-    const backed = backedRevisions(store), away = unavailable(project).filter(x => !x.id);
+  // again: a second read of the same packs. A lost asset then takes away no revision this window had until now.
+  function checkSnapshots(project, store, {packsOf, failed, missingAssets, again}) {
+    const backed = backedRevisions(store), was = unavailable(project), away = was.filter(x => !x.id);
     const restore = " Restore the project's assets folder from Git or a backup; the other revisions work as usual.";
     for (const entry of project.revisions || []) {
       // (Its chunks can be here all the same: made in this window, or shared.)
       const whole = backed(entry), pack = !whole && failed?.size && packsOf[entry.id]?.find(ref => failed.has(ref.sha256));
-      const gone = missingAssets?.size && model().revisionAssetPaths([entry]).find(path => missingAssets.has(path));
+      const gone = missingAssets?.size && (!again || was.some(x => x.id === entry.id)) && model().revisionAssetPaths([entry]).find(path => missingAssets.has(path));
       let reason;
       if (pack) reason = "its frozen copy (assets/" + pack.sha256.slice(0, 12) + "…) is " + failed.get(pack.sha256) + "." + restore;
       else if (gone) reason = "an asset it names (" + gone.slice(0, 19) + "…) is missing." + restore;
@@ -886,7 +887,8 @@ globalThis.WaffleRevisionStore = (() => {
   // unless its design is the open one. copy.own: the revisions with such work (ownWork); a draft that does not say may
   // have it in any. In the window none the folder holds is left out: one whose chunks are gone is as the folder has it (a
   // save keeps its file reference), with the label and notes given here. open: {id, files}, the folder's open draft parked
-  // here, and the folder's own documents. Returns the letters left out, and those that are the folder's again (reverted).
+  // here, and the folder's own documents. Returns the letters left out, those that are the folder's again (reverted), and
+  // that of the open one if it is a draft again here (reopened).
   function recover(p, saved = [], copy, open) {
     const frozen = new Map(saved.filter(r => plain(r) && r.status !== "draft").map(r => [r.id, r]));
     const both = s => ["released", "obsolete"].includes(s);
@@ -897,6 +899,7 @@ globalThis.WaffleRevisionStore = (() => {
       folder.set(parked.id, {...record, ...storeSnapshot(p, fromFiles(open.files, record, p.id))});
     }
     const whole = backedRevisions(p.revisionStore), out = [], seen = new Set(), left = [], reverted = [], work = [];
+    let reopened;
     for (const r of list(p)) {
       const s = frozen.get(r.id);
       if (s && r.root !== s.root && r.id !== working(p)?.id && (copy?.own?.includes(r.id) ?? true)) {
@@ -905,11 +908,10 @@ globalThis.WaffleRevisionStore = (() => {
       if (s) { seen.add(r.id); out.push(both(r.status) && both(s.status) ? {...s, status: r.status} : s); continue; }
       if (whole(r)) { out.push(r); continue; }
       const held = folder.get(r.id), shown = !copy && r.id === working(p)?.id;
-      if (!held) left.push(r.letter);
-      else if (held.root !== r.root) reverted.push(r.letter);
       // (Released here and still open: its design is not lost, and is a draft again.)
-      if (shown) p.revision = carryDraft(p, {...working(p), status: "draft"});
-      if (!held || shown) continue;
+      if (shown) { p.revision = carryDraft(p, {...working(p), status: "draft"}); reopened = r.letter; continue; }
+      if (!held) { left.push(r.letter); continue; }
+      if (held.root !== r.root) reverted.push(r.letter);
       const {notes, ...rest} = held;
       out.push({...rest, letter: r.letter, ...(r.notes && {notes: r.notes})});
     }
@@ -935,7 +937,7 @@ globalThis.WaffleRevisionStore = (() => {
       p.revisions.push(entry);
       raiseMark(p, entry.letter);
     }
-    return {left, reverted};
+    return {left, reverted, reopened};
   }
   // Chunks a writer adds must be named by their content.
   function checkChunks(chunks) {
@@ -947,11 +949,12 @@ globalThis.WaffleRevisionStore = (() => {
   // bytes some revision still reaches leaves the list (its file stays: no host deletes an asset), and its live chunks go
   // into the new packs, so reading the revisions never reads mostly dead chunks. Every chunk a revision reaches must be
   // in the store, else this fails and nothing is saved: a saved manifest never names a revision whose chunks no pack holds.
-  // skip: revisions that are unavailable (their pack missing or damaged): they keep their saved packs as they are.
+  // skip: revisions that are unavailable (their pack missing or damaged): they keep their saved packs as they are. One
+  // that only lacks an asset is whole here, and may have no pack yet.
   // FAN: the packs a revision may read after a save. One that would read more has its chunks written again into the
   // save's new packs, so it reads those alone (bounded work: one revision's design). The reader takes 64 (format-2-model.js).
   const FAN = 32;
-  function packPlan(p, packs = [], skip = new Set(unavailable(p).map(x => x.id))) {
+  function packPlan(p, packs = [], skip = new Set(unavailable(p).filter(x => !x.lacks || x.lacks === "chunks").map(x => x.id))) {
     const entries = list(p).filter(r => !skip.has(r.id)), reached = new Map();
     if (entries.length) loaded(p);
     // Index each live chunk once per save. Most chunks belong to one retained

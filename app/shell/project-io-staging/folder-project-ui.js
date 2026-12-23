@@ -174,10 +174,11 @@ globalThis.WaffleFolderProjectUI = (() => {
   // A recovery never stops at the board revisions: the folder's saved revisions stay, and one the draft names whose
   // frozen copy is gone is left out with a note (revision-store.js recover). Returns the notes.
   function recoverRevisions(R,project,saved,copy,open) {
-    const {left = [],reverted = []} = project.revisions || saved.length ? R.recover(project,saved,copy,open) : {};
+    const {left = [],reverted = [],reopened} = project.revisions || saved.length ? R.recover(project,saved,copy,open) : {};
     return [...(left.length ? ["Recovered without Rev " + left.join(", Rev ") + ": " + (left.length === 1 ? "its" : "their") +
       " frozen copy is no longer in the folder or the draft."] : []),
-      ...reverted.map(letter => "Rev " + letter + " is the folder's draft again: its frozen copy here could not be read.")];
+      ...reverted.map(letter => "Rev " + letter + " is the folder's draft again: its frozen copy here could not be read."),
+      ...(reopened ? ["Rev " + reopened + " is a draft again: its frozen copy could not be read."] : [])];
   }
   // The folder's open draft as its own documents have it, when a private draft has it parked and its frozen copy is gone.
   // (One without an ID, or a design under no revision, got its ID when it was parked: it is told by what it was started from.)

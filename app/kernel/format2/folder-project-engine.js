@@ -344,7 +344,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
         let name = change.name || ref?.name || change.owner?.name;
         // (A sheet a kept draft adds from the folder's copy: a document here keeps its name.)
         if (change.added) {
-          const paths = [...new Map([...members,...membership.map(row => [row.id,row])])].filter(([id]) => !dropped.includes(id)).map(([,row]) => row.path);
+          const paths = [...new Map([...members,...membership.map(row => [row.id,row])])].map(([,row]) => row.path);
           if (paths.some(path => codec.pathKey(path) === codec.pathKey(filename(name,kind)))) name = model.pathStem(model.pathPool(paths)("",name,DIR[kind]),DIR[kind]);
         }
         const renamed = !!ref && isDoc(kind) && ref.name !== name;
