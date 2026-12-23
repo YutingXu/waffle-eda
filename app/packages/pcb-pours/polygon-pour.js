@@ -3676,7 +3676,7 @@ globalThis.WafflePolygonPour=(()=>{
   }
 
   // --------------------------------------------------------------- regions
-  const {contours:rings,region:encode,regionLike:encodeLike,regionAgain,dataKey}=WafflePCBPours;
+  const {contours:rings,eachRing,region:encode,regionLike:encodeLike,regionAgain,dataKey}=WafflePCBPours;
 
   // ------------------------------------------------------------------ pour
   // ------------------------------------------------- smart connect styles
@@ -4981,26 +4981,28 @@ globalThis.WafflePolygonPour=(()=>{
     };
     for(const r of poured||[]){
       yield;
-      earlierRingsOf(r,P,layer,net,near,clearance,tol,(tag,ring,k,c)=>{
+      earlierRingsOf(r,P,layer,net,near,clearance,tol,(tag,k,c,b,held,j,grid,read)=>{
         if(!uClass.has(tag))uClass.set(tag,6+uClass.size);
         const cls=uClass.get(tag);
         // A hole no wider than 2c is filled by the offset (each of its points is within half its
         // box's smaller side of its boundary): skip it, and the fan its offset ring would make.
-        if(k>0){const b=offsets?areaRingInfo(ring).box:boxOf(ring);if(Math.min(b[2]-b[0],b[3]-b[1])/2<=c)return;}
+        if(k>0&&Math.min(b[2]-b[0],b[3]-b[1])/2<=c)return;
         if(!offsets){
-          const shape=offsetShape(ring,k,c,cls,arcs);
+          const shape=offsetShape(read(),k,c,cls,arcs);
           if(shape)shapes.push(shape);
           return;
         }
-        const hole=k>0,old=offsets.get(ring);
-        let entry=old&&old.frame===frame&&old.c===c&&old.hole===hole?old:null;
+        // Kept by what names the ring (a run's rings in a list): an integer ring stands for another
+        // place once its pour's frame has moved.
+        const hole=k>0,list=j<0?null:offsets.get(held)||[],old=list?list[j]:offsets.get(held);
+        let entry=old&&old.frame===frame&&old.c===c&&old.hole===hole&&(!grid||old.grid===grid||old.grid.S===grid.S&&old.grid.ox===grid.ox&&old.grid.oy===grid.oy)?old:null;
         if(entry)reused++;
         else{
-          const localArcs=own?[]:null,shape=offsetShape(ring,k,c,cls,localArcs);
+          const localArcs=own?[]:null,shape=offsetShape(read(),k,c,cls,localArcs);
           // present: the shape as the task last took it, its tags numbered from entry.base (one
           // shape and one tag list a ring, not the offset's own beside the task's).
-          entry={frame,c,hole,present:shape,base:0,arcs:localArcs};rebuilt++;
-          offsets.set(ring,entry);
+          entry={frame,grid,c,hole,present:shape,base:0,arcs:localArcs};rebuilt++;
+          if(list){list[j]=entry;offsets.set(held,list);}else offsets.set(held,entry);
         }
         if(table){
           if(table.seq[at]===entry&&entry.base===len/3){at++;len+=entry.arcs.length;}
@@ -5070,7 +5072,7 @@ globalThis.WafflePolygonPour=(()=>{
   // links and the island tests are then decided by the rules of CORE.islands and keep(), asked only
   // where their answer can have changed (areaPatch, areaKeep). tests/pcb/pour-area-random.cjs checks it.
   const AREA_GUARD=4,AREA_LIMIT=.5,areaRingMemo=new WeakMap(),areaTagMemo=new WeakMap();
-  const areaCanonical=new WeakMap(),areaCanonicalIslands=new WeakMap(),areaArcRotation=new WeakMap(),areaConverted=new WeakMap(),areaRegionContours=new WeakMap(),areaFinished=new WeakMap();
+  const areaCanonical=new WeakMap(),areaCanonicalIslands=new WeakMap(),areaArcRotation=new WeakMap(),areaRegionContours=new WeakMap(),areaFinished=new WeakMap();
   function areaRingInfo(ring){
     let info=areaRingMemo.get(ring);
     if(!info){info={box:boxOf(ring)};areaRingMemo.set(ring,info);}
@@ -6108,31 +6110,29 @@ globalThis.WafflePolygonPour=(()=>{
   // The rings of an earlier pour's region r that pour P clears (prepare above; the exact reuse key
   // reads the same rings): same layer, another net, within the clearance of the work box.
   // Rings (holes) wholly outside the work box cannot change the winding inside it; skipping them
-  // keeps a large earlier pour cheap to clear. visit(tag, ring, k, c).
+  // keeps a large earlier pour cheap to clear. visit(tag, k, c, box, held, j, frame, read): the ring's
+  // box; what names it from refill to refill (held: its integer ring with the frame that ring is in, j -1;
+  // or eachRing's); read() gives its coordinates, which are made for the reader and not kept here.
   function earlierRingsOf(r,P,layer,net,near,clearance,tol,visit){
     if(r.layer!==layer||r.polygon===P.id||(net&&r.net===net)||!Array.isArray(r.bounds))return;
     const c=clearance(r.net||"","poly",r),b=r.bounds;
     if(!near([b[0]-c,b[1]-c,b[2]+c,b[3]+c]))return;
     const tag=r.polygon??"imported",reach=c+Math.max(SAFE,2e-4)+tol;
     const cached=areaRegionContours.get(r),prepared=cached&&cached.data===dataKey(r)&&cached.count===r.count?cached:null;
-    (prepared?.rings||rings(r)).forEach((source,k)=>{
-      const ring=prepared?storedGridRing(source,prepared.frame):source;
-      const rb=prepared?areaRingInfo(ring).box:boxOf(ring);
-      if(!near([rb[0]-reach,rb[1]-reach,rb[2]+reach,rb[3]+reach]))return;
-      visit(tag,ring,k,c);
-    });
+    const one=(k,rb,held,j,read,frame=null)=>{
+      if(near([rb[0]-reach,rb[1]-reach,rb[2]+reach,rb[3]+reach]))visit(tag,k,c,rb,held,j,frame,read);
+    };
+    if(!prepared)eachRing(r,one);
+    else prepared.rings.forEach((ring,k)=>one(k,storedGridRing(areaRingInfo(ring).box,prepared.frame),ring,-1,()=>storedGridRing(ring,prepared.frame),prepared.frame));
   }
-  // Dependent pours read the coordinates obtained by decoding the file. Only
-  // materialize that view for a region actually visited by a later pour.
+  // Dependent pours read the coordinates obtained by decoding the file. (Each grows with its whole
+  // number, so a ring's box is its integer box converted.)
   function storedGridRing(ring,{S,ox,oy}){
-    let entry=areaConverted.get(ring);
-    if(entry&&entry.S===S&&entry.ox===ox&&entry.oy===oy)return entry.stored;
     const stored=new Float64Array(ring.length);
     for(let i=0;i<ring.length;i+=2){
       stored[i]=((ring[i]/S+ox)/ALTIUM_UNIT)*ALTIUM_UNIT;
       stored[i+1]=((ring[i+1]/S+oy)/ALTIUM_UNIT)*ALTIUM_UNIT;
     }
-    areaConverted.set(ring,{S,ox,oy,stored});
     return stored;
   }
   // A link's text, for telling equal links apart (the link objects are kept with their prepared item).
@@ -7959,7 +7959,7 @@ globalThis.WafflePolygonPour=(()=>{
     const {work}=workBox(rc.doc,outline);if(!(work[0]<work[2]&&work[1]<work[3]))return "-";
     const near=b=>b[0]<=work[2]&&b[2]>=work[0]&&b[1]<=work[3]&&b[3]>=work[1];
     const clearance=clearanceFor(rc.doc,P,rc.options),h=fastHasher();
-    for(const r of earlier)earlierRingsOf(r,P,P.layer,P.net,near,clearance,P.arcApproximation,(tag,ring,k,c)=>{h.value(tag);h.mix(k);h.value(c);const w=ringWords(ring);h.mix(w[0]);h.mix(w[1]);h.mix(w[2]);});
+    for(const r of earlier)earlierRingsOf(r,P,P.layer,P.net,near,clearance,P.arcApproximation,(tag,k,c,box,held,j,frame,read)=>{h.value(tag);h.mix(k);h.value(c);const w=ringWords(read());h.mix(w[0]);h.mix(w[1]);h.mix(w[2]);});
     return h.hex();
   }
   // Pour in pour-index order, one polygon per step. Each step yields the
