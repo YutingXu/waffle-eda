@@ -79,6 +79,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
     upgrades = globalThis.WaffleFormat2Upgrades?.current) {
     const saved = new Map(), drafts = new Map(), external = new Map(), grantedAssets = new Map();
     const tableAssetIndexes = new WeakMap(), pendingReads = new Map();
+    const savedText = codec.releasedText({deflate:deflateText, inflate:inflateText});
     let manifest, members, follow, conversion, seq = 0;
     const itemAssets = item => item ? (model.ownerDependencies?.(item,{purpose:"save"}) || references(item,members).assets) : [];
     function countTableAsset(index, table, ref, delta) {
@@ -177,7 +178,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
       codec.checkMemberVersion((target?.manifest ?? manifest).file, item.file);
       const result = projectSavedOwner(ref, item, target?.members);
       // The editor has its projection: the cursor keeps each row's text, and an edit parses the rows it reads.
-      codec.release(item.file);
+      savedText.release(item.file);
       if (target) target.saved.set(ref.id, item);
       else if (readToken) stageRead(readToken, ref.id, item);
       else if (install) saved.set(ref.id, item);
@@ -507,7 +508,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
         }
         const base = {...current, sha256: hash};
         if (member.manifest) manifest = base;
-        else { codec.release(base.file); saved.set(id, base); }
+        else { savedText.release(base.file); saved.set(id, base); }
       }
       return true;
     }
@@ -750,7 +751,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
           return {manifestPath: manifest.path, files, payloads};
         }
         // The saved bytes of these documents, as a revision's snapshot reuses them (revisions.js): {id: {bytes, refs}}.
-        case "savedOwners": {
+        case "savedOwners": return savedText.whole(() => {
           const out = {};
           for (const id of m.ids || []) {
             const item = saved.get(id);
@@ -759,7 +760,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
               .map(({sha256, mediaType, byteLength, kind}) => ({sha256, mediaType, byteLength, kind}))};
           }
           return out;
-        }
+        });
         case "revisionPacks": {
           const store = {}, packs = [], failed = [];
           for (const [i, ref] of m.refs.entries()) {
@@ -800,7 +801,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
           return dataOf(bytes);
         }
         case "sameSettings": return codec.canonical(m.left) === codec.canonical(m.right);
-        case "draftOwners": {
+        case "draftOwners": return savedText.whole(() => {
           // Work from the same immutable saved cursor and deltas used by Save, without advancing it.
           const staged = plan(m), candidate = drafts.get(staged.token);
           try {
@@ -821,9 +822,9 @@ globalThis.WaffleFolderProjectEngine = (() => {
             const originals = staged.plan.filter(p => p.data && p.path.startsWith("assets/")).map(p => ({sha256:p.path.slice(7),data:p.data}));
             return {rows,originals,verify:staged.existingAssets.map(a => a.sha256)};
           } finally { drafts.delete(staged.token); }
-        }
+        });
         case "validateNativeCopy": return validateNativeCopy(m,m.read);
-        case "plan": return plan(m);
+        case "plan": return savedText.whole(() => plan(m)); // the rows of one edit are read in any order, and more than once
         case "matchesSaved": {
           const change = m.change, base = saved.get(change.id), ref = members.get(change.id);
           if (!base || !ref || !isDoc(ref.kind) || change.owner || change.deleted || change.name && change.name !== ref.name) return false;
@@ -870,8 +871,17 @@ globalThis.WaffleFolderProjectEngine = (() => {
         default: throw Error("Unknown folder project worker action " + op + ".");
       }
     }
-    return {run};
+    return {run, packText:savedText.pack};
   }
+  function deflateText(bytes) {
+    loadModelCodec();
+    const writer = new globalThis.WaffleZipDeflate({level: 6}), first = writer.append(bytes), last = writer.flush();
+    const stored = new Uint8Array(first.length + last.length);
+    stored.set(first);
+    stored.set(last, first.length);
+    return stored;
+  }
+  const inflateText = (bytes, length) => globalThis.WaffleImportFormats.inflate(bytes, length, length, true);
   function loadModelCodec(encode = true) {
     if (typeof importScripts === "function") {
       if (!globalThis.WaffleFormat2Models) importScripts("../../shared/encoding-crypto/zip.js", "../../shared/parsers/sexpr.js", "../../kernel/format2/format-2-models.js");

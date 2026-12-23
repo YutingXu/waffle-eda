@@ -238,18 +238,21 @@ globalThis.WaffleFormat2 = (() => {
     return (file.unsupportedFeatures ?? []).map(requirement => featureMessage(requirement,file.header.formatVersion)).join(" ");
   }
   function byteLength(line) { return ascii.test(line) ? line.length : encoded().encode(line).byteLength; }
-  // One line of a file: its text without the delimiter, and its record. A released row (release) keeps only the
-  // text and the fields the tree is searched by, and parses its record again each time it is asked for.
+  // One line of a file: its text without the delimiter, and its record. A released row (releasedText) keeps only the
+  // text and the fields the tree is searched by, and parses its record again each time it is asked for. Its text is a
+  // string of its own, or the line at an offset of a block of rows.
   class Row {
     constructor(record, text, bytes = byteLength(text) + 1) {
       this.held = record;
-      this.text = text;
+      this.saved = text;
+      this.at = 0;
       this.bytes = bytes;
       this.id = record.id;
       this.kind = record.kind;
       this.order = record.order;
       this.crlf = false;
     }
+    get text() { return typeof this.saved === "string" ? this.saved : this.saved.line(this.at); }
     get record() { return this.held ?? freeze(JSON.parse(this.text)); }
     get line() { return this.text + "\n"; }
     get physical() { return this.text + (this.crlf ? "\r\n" : "\n"); }
@@ -527,8 +530,65 @@ globalThis.WaffleFormat2 = (() => {
   }
   // kinds (optional, a Set): only the records of these kinds, so the other rows of a released file are not parsed.
   function *records(root, kinds) { for (const r of rows(root)) if (!kinds || kinds.has(r.kind)) yield r.record; }
-  // Lets go of the records of a file that was read or written: its rows answer from their text from here on.
-  function release(file) { for (const r of rows(get(file).root)) r.held = null; }
+  // The rows of files that were read or written, kept as text alone. release lets go of a file's records. pack deflates
+  // the text of the next released rows, of whichever files, as one block (deflate and inflate work on raw DEFLATE
+  // bytes), and says whether another block's worth waits. A read inflates the row's block; the last block read stays,
+  // so a walk in file order inflates each block once, and whole(work) keeps every block that work reads until it ends.
+  const blockBytes = 16384;
+  function releasedText({deflate, inflate}) {
+    const inflated = new Map();
+    let waiting = [], waitingBytes = 0, next = 0, keepAll = false;
+    class Block {
+      constructor(text) {
+        const bytes = encoded().encode(text);
+        this.length = bytes.length;
+        this.bytes = deflate(bytes);
+      }
+      line(at) {
+        let text = inflated.get(this);
+        if (text === undefined) {
+          text = decode(inflate(this.bytes, this.length));
+          if (!keepAll) inflated.clear();
+          inflated.set(this, text);
+        }
+        return text.slice(at, text.indexOf("\n", at));
+      }
+    }
+    return Object.freeze({
+      release(file) {
+        for (const r of rows(get(file).root)) if (r.held) {
+          r.held = null;
+          waiting.push(r);
+          waitingBytes += r.bytes;
+        }
+      },
+      pack() {
+        if (waitingBytes < blockBytes) return false;
+        const first = next, starts = [];
+        let text = "", bytes = 0;
+        while (bytes < blockBytes) {
+          const r = waiting[next++];
+          starts.push(text.length);
+          text += r.line;
+          bytes += r.bytes;
+        }
+        const block = new Block(text);
+        for (let i = first; i < next; i++) {
+          waiting[i].saved = block;
+          waiting[i].at = starts[i - first];
+        }
+        waitingBytes -= bytes;
+        if (waitingBytes >= blockBytes) return true;
+        waiting = waiting.slice(next);
+        next = 0;
+        return false;
+      },
+      whole(work) {
+        keepAll = true;
+        try { return work(); } finally { keepAll = false; inflated.clear(); }
+      },
+    });
+  }
   function get(file) {
     const data = stored.get(file);
     if (!data) invalid("Expected a parsed native file.");
@@ -873,6 +933,6 @@ globalThis.WaffleFormat2 = (() => {
 
   return Object.freeze({FORMAT, textRepairs, textRepairNote, tableFeature, withTable, tableReference, documentSuffix, headerKinds, isOptionalManifestKind:kind => own(manifestAdditions,kind),
     FormatError, compare, canonical, written, portablePath, memberPath, pathKey,
-    sha256, checkDigest, readVersion, checkMemberVersion, unsupportedMessage, decodeText: decode, parse, create, release, applyDelta, edit,
+    sha256, checkDigest, readVersion, checkMemberVersion, unsupportedMessage, decodeText: decode, parse, create, releasedText, applyDelta, edit,
     lines, rowTokens, serialize, serializePhysical, manifestMembers, projectDigest});
 })();
