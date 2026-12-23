@@ -1,6 +1,6 @@
 "use strict";
 // Flex routing and flex construction checks (rule types flexRouting and flexBuild in
-// rules.js). WaffleRules.drc calls drc() on boards with board regions or substacks, after the
+// rules.js). WaffleRules.drc calls drc() on flex and rigid-flex boards, after the
 // rigid-flex checks in rigid-flex.js (layer availability, vias in flex, bend keepouts, bend
 // crossing, bend radius, hatched copper, stiffener placement).
 //
@@ -50,13 +50,6 @@ globalThis.WaffleFlexDRC = (() => {
       }
     }
     return out;
-  }
-  // Outline of an anchor's land grown by g (rectangles rotated; round lands as 16-gons).
-  function land(a, g) {
-    const w = a.w + 2 * g, h = a.h + 2 * g, c = Math.cos(a.angle * DEG), s = Math.sin(a.angle * DEG), pts = [];
-    if (a.round) for (let k = 0; k < 16; k++) {const t = k / 16 * 2 * Math.PI; pts.push([w / 2 * Math.cos(t), h / 2 * Math.sin(t)]);}
-    else pts.push([-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]);
-    return pts.map(p => [a.at[0] + p[0] * c - p[1] * s, a.at[1] + p[0] * s + p[1] * c]);
   }
   function polyGap(P, Q) {
     const G = RF().geometry;
@@ -177,8 +170,8 @@ globalThis.WaffleFlexDRC = (() => {
         if (at && worst < r.transition - EPS) flag(r, {id:b.id, title:"Bend " + b.name + " near " + at.name, what:"Bend zone to rigid region", actual:Math.max(0, worst), required:r.transition, limit:"min", at:b.a});
       }
       // Stiffeners clear of the bend zone.
-      for (const g of R.regions) {
-        if (!g.stiffeners.length || !meet(G.box(b.zone), g.box, r.stiffenerGap)) continue;
+      for (const g of R.stiffeners) {
+        if (!meet(G.box(b.zone), g.box, r.stiffenerGap)) continue;
         const gap = polyGap(b.zone, g.points);
         if (gap < r.stiffenerGap - EPS && (gap > 0 || G.areaOverlap(b.zone, g.points))) {flag(r, {id:b.id, title:"Bend " + b.name + " near stiffener of " + g.name, what:"Bend zone to stiffener", actual:Math.max(0, gap), required:r.stiffenerGap, limit:"min", at:b.a}); break;}
       }
@@ -190,25 +183,18 @@ globalThis.WaffleFlexDRC = (() => {
     }
     // Coverlay webs between pad openings.
     if (r.minWeb > 0) {
-      const lands = anchors(doc, defs).filter(a => !a.via && a.size > 0);
       for (const side of ["Top", "Bottom"]) {
-        const li = side === "Top" ? 0 : 127, regs = R.regions.filter(g => g.flex && g.coverlay[side]);
-        if (!regs.length) continue;
-        const open = [];
-        for (const a of lands) {
-          if (li < a.span[0] || li > a.span[1]) continue;
-          const g = regs.find(g => G.inside(a.at, g.points));
-          if (g) {const poly = land(a, r.coverlayExpansion); open.push({a, g, poly, box:G.box(poly)});}
-        }
+        const open = RF().coverlayOpenings(doc, defs, side, {expansion:r.coverlayExpansion}).filter(o => o.region.flex).map(o => ({...o, box:G.box(o.poly)}));
         let count = 0;
         for (let i = 0; i < open.length && count < 500; i++) for (let j = i + 1; j < open.length; j++) {
           const p = open[i], q = open[j];
           if (!meet(p.box, q.box, r.minWeb)) continue;
           const gap = polyGap(p.poly, q.poly);
-          if (gap > EPS && gap < r.minWeb - EPS) {
+          // Pads under one drawn opening share it.
+          if (gap > EPS && gap < r.minWeb - EPS && !open.some(o => G.areaOverlap(o.poly, p.poly) && G.areaOverlap(o.poly, q.poly) && o !== p && o !== q)) {
             count++;
-            flag(r, {id:p.a.owner, title:"Coverlay web " + p.a.label + " – " + q.a.label + " (" + side + ")", detail:"Warning: " + gap.toFixed(3) + " mm of coverlay between the openings in " + p.g.name + " (minimum " + r.minWeb + " mm); space the pads or gang the openings",
-              at:[(p.a.at[0] + q.a.at[0]) / 2, (p.a.at[1] + q.a.at[1]) / 2], severity:"warning", warning:true});
+            flag(r, {id:p.id, title:"Coverlay web " + p.label + " – " + q.label + " (" + side + ")", detail:"Warning: " + gap.toFixed(3) + " mm of coverlay between the openings in " + p.region.name + " (minimum " + r.minWeb + " mm); space the pads or gang the openings",
+              at:[(p.at[0] + q.at[0]) / 2, (p.at[1] + q.at[1]) / 2], severity:"warning", warning:true});
           }
         }
         if (count >= 500) notes.push("Coverlay web check stopped after 500 findings.");
@@ -220,7 +206,7 @@ globalThis.WaffleFlexDRC = (() => {
   function drc(doc, defs, api) {
     let R;
     try {R = RF().regionsResolved(doc, defs);} catch (e) {api.notes.push("Flex checks skipped: " + e.message); return;}
-    if (!R.split) return;
+    if (!R.flexBoard) return;
     if (api.active("flexRouting")) routing(doc, defs, R, api);
     if (api.active("flexBuild")) build(doc, defs, R, api);
   }

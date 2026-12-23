@@ -32,11 +32,14 @@ function board(bends){
   const fixedLeft=P.fixed===left;
   assert.equal((fixedLeft?left:right).chain.length,0);assert.deepEqual((fixedLeft?right:left).chain.map(b=>b.name),["B1"]);
   const far=fixedLeft?90:10,sgn=fixedLeft?1:-1,b=P.bends[0],hw=b.width/2,z0=b.zUp;
-  near(b.width,3*Math.PI/2,1e-12,"zone = arc length");
+  near(b.width,(3+b.thickness/2)*Math.PI/2,1e-12,"zone = arc length of the neutral axis");const Rn=3+b.thickness/2;
   // t = 0 is flat; t = 1 folds the far end straight up (90°), centre of curvature at the zone start.
   const flat=F.pointAt(P,[far,-15,z0],0).p;near(flat[0],far);near(flat[2],z0);
   const up=F.pointAt(P,[far,-15,z0],1).p,s=Math.abs(far-50);
-  near(up[0],50+sgn*(-hw+3),1e-6,"x after a 90° fold");near(up[2],z0+3+s-hw,1e-6,"z after a 90° fold");near(up[1],-15);
+  near(up[0],50+sgn*(-hw+Rn),1e-6,"x after a 90° fold");near(up[2],z0+Rn+s-hw,1e-6,"z after a 90° fold");near(up[1],-15);
+  // The face on the inside of the fold bends to the radius that was entered.
+  const face=x=>F.pointAt(P,[x,-15,z0+b.thickness/2],1).p,[p0,p1,p2]=[-.4,0,.4].map(k=>face(50+sgn*hw*k)),la=dist(p0,p1),lb=dist(p1,p2),lc=dist(p0,p2),sh=(la+lb+lc)/2;
+  near(la*lb*lc/(4*Math.sqrt(sh*(sh-la)*(sh-lb)*(sh-lc))),3,1e-6,"inside radius");
   // Rigid past the zone: distances between far-end points are kept.
   const q1=[far,-5,z0+.1],q2=[far-sgn*10,-25,z0-.1];
   near(dist(F.pointAt(P,q1,1).p,F.pointAt(P,q2,1).p),dist(q1,q2),1e-6,"rigid motion");
@@ -48,7 +51,7 @@ function board(bends){
   assert.ok(F.pointAt(P,[50-sgn*hw*.5,-15,z0],1).p[2]>z0+1e-4,"root half of the zone bends");
   // A negative angle folds toward the bottom.
   doc.stackup.bends[0].angle=-90;S.touch(doc);
-  const P2=F.plan(doc,new Map(),{thickness:T});near(F.pointAt(P2,[far,-15,z0],1).p[2],z0-3-s+hw,1e-6,"fold down");
+  const P2=F.plan(doc,new Map(),{thickness:T});near(F.pointAt(P2,[far,-15,z0],1).p[2],z0-Rn-s+hw,1e-6,"fold down");
   // Component matrix: the fold at the part origin.
   doc.stackup.bends[0].angle=90;S.touch(doc);
   const M=F.matrixAt(F.plan(doc,new Map(),{thickness:T}),[far,15],1);

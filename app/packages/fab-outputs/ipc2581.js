@@ -426,40 +426,9 @@ globalThis.WaffleIPC2581 = (() => {
     if (options.phyNets !== false) for (const face of ["Top", "Bottom"])
       for (const f of model.layers.get(face + " mask") || []) if (f.t === "flash" && f.sourceId != null && FO.plotPad(f, o)) opened.add(openingKey(face, f));
     const useOf = f => isVia(f) ? "VIA" : f.use === "pad" ? "TERMINATION" : null;
-    const flatRing = pts => pts.flatMap(p => [p[0], p[1]]);
-    const boardOutlinePts = () => {
-      if (model.outline.length >= 3) return model.outline;
-      if (model.extents) {
-        const b = model.extents;
-        return [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
-      }
-      return null;
-    };
-    let pureCoverlay = null;
-    const primaryStackLayers = new Set(stackRows.map(r => r.layer));
-    const coverlayFallback = L => {
-      if (model.panel || rf?.split) return null;
-      if (L.key === "Top coverlay" || L.key === "Bottom coverlay") {
-        if (!pureCoverlay) {
-          const layers = globalThis.WaffleRigidFlex?.fabLayers
-            ? (WaffleRigidFlex.fabLayers(doc, defs, {coverlayOnly: true})?.layers || []) : [];
-          pureCoverlay = new Map(layers.map(l => [l.key, l.openings || []]));
-        }
-        if (!pureCoverlay.has(L.key) && !primaryStackLayers.has(L.name)) return null;
-        const outlinePts = boardOutlinePts();
-        if (!outlinePts) return null;
-        const openings = (pureCoverlay.get(L.key) || []).map(op => flatRing(op.poly));
-        return [{t: "pour", rings: [flatRing(outlinePts), ...openings]}];
-      }
-      if ((L.key === "Top stiffener" || L.key === "Bottom stiffener") && primaryStackLayers.has(L.name)) {
-        const outlinePts = boardOutlinePts();
-        return outlinePts ? [{t: "region", points: outlinePts}] : null;
-      }
-      return null;
-    };
     for (const L of layerDefs) {
       if (L.fn === "DRILL" || L.fn === "ROUT") continue;
-      const list = model.layers.get(L.key) || coverlayFallback(L);
+      const list = model.layers.get(L.key);
       if (!list?.length) continue;
       const cu = model.stack.includes(L.key), sets = new Map(), order = [];
       const signed = list.some(f => f.polarity === "clear");
@@ -553,7 +522,7 @@ globalThis.WaffleIPC2581 = (() => {
 
     // ---- rigid-flex zones and bend areas (Rev C)
     const zoneXML = [], bendXML = [];
-    if (revC && rf && (rf.split || rf.bends.length > 0)) {
+    if (revC && rf && rf.flexBoard) {
       const stackupNameById = new Map([["main", "PRIMARY"], ...subStackups.map(s => /** @type {[string, string]} */ ([s.id, s.name]))]);
       const hasPrimary = stackRows.length > 0;
       const usedZoneNames = new Set(), usedBendNames = new Set();

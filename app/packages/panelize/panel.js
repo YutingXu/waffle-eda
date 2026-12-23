@@ -756,7 +756,7 @@ globalThis.WafflePanel = (() => {
     const base = modelOf(G.instances[0].board);
     for (const b of [...new Set(G.instances.map(i => i.board))]) {
       const m = modelOf(b);
-      if (m.flex) problems.push({code: "rigid-flex", message: b.name + " is rigid-flex: coverlay, stiffener and region layers are not repeated in panels. Panelize rigid boards only, or let the fab panelize."});
+      if (m.flex?.split) problems.push({code: "rigid-flex", message: b.name + " is rigid-flex: its layer stack differs from region to region, which a panel does not carry. Panelize boards with one layer stack only, or let the fab panelize."});
       if (m.stack.join("|") !== base.stack.join("|")) problems.push({code: "stack-mismatch", message: b.name + " (" + m.stack.length + " copper layers) cannot share a panel with " + G.instances[0].board.name + " (" + base.stack.length + "): every board in a panel needs the same copper stack."});
     }
     return {modelOf, problems};
@@ -775,12 +775,12 @@ globalThis.WafflePanel = (() => {
   // A model WaffleFabOutputs.plan/generate/gerber/drill/pickPlace accept, for the whole panel.
   function analyse(project, ref, options = {}, prepared) {
     const {doc, layout: G, modelOf} = prepared || prepare(project, ref, options), Fo = F();
-    const base = modelOf(G.instances[0].board), notes = new Map(), note = (m, n = 1) => notes.set(m, (notes.get(m) || 0) + n);
+    const base = modelOf(G.instances[0].board), models = [...new Set(G.instances.map(inst => modelOf(inst.board)))], notes = new Map(), note = (m, n = 1) => notes.set(m, (notes.get(m) || 0) + n);
     if (options.omitUnconnectedMidLayerPads === true)
       note("Panel output retains inner-layer lands. Apply isolated-land omission to an individual board.");
     // Every layer any board plots (a mechanical layer may exist on one board only).
     const layers = new Map(), optInMechanical = new Set();
-    for (const m of new Set(G.instances.map(inst => modelOf(inst.board)))) {
+    for (const m of models) {
       for (const key of m.layers.keys()) {
         if (!layers.has(key)) {
           layers.set(key, []);
@@ -801,6 +801,7 @@ globalThis.WafflePanel = (() => {
         const target = layers.get(inst.transform.layer(key));
         if (!target) continue;
         for (const f of list) {
+          if (f.note) continue; // a board's own fabrication notes would run over its neighbours
           const placed = xf(f, inst.transform);
           placed.instance = inst.index;
           if (inst.mirror && Array.isArray(f.span)) {
@@ -849,10 +850,13 @@ globalThis.WafflePanel = (() => {
     }
     const silk = layers.get("Silk");
     if (silk) for (const s of textStrokes(G)) silk.push({t: "stroke", points: s, width: Math.max(.12, G.texts[0].size / 7)});
+    // Coverlay, stiffener and bend drawing layers of flex boards, in the first board's order.
+    const flexLayers = new Map(models.flatMap(m => (m.flex?.layers || []).map(L => [L.key, L])));
+    const flex = flexLayers.size ? {layers: [...flexLayers.values()], notes: [...new Set(models.flatMap(m => m.flex?.notes || []))]} : null;
     const extraLayers = [];
     if (G.vlines.length) {
       // V-cut gets a mechanical layer no board uses, so it never shares a file name with board artwork.
-      const taken = new Set(Fo.gerberLayers({stack: base.stack, layers, outline: [], flex: null, doc: base.doc, defs: base.defs,
+      const taken = new Set(Fo.gerberLayers({stack: base.stack, layers, outline: [], flex, doc: base.doc, defs: base.defs,
         stackStored: false, physicalStack:base.physicalStack}).map(l => l.ext));
       let n = 2; while (taken.has("GM" + n) && n < 99) n++;
       const vcut = {...VCUT, ext: "GM" + n, title: "Mechanical " + n + " (V-Cut)"};
@@ -877,7 +881,7 @@ globalThis.WafflePanel = (() => {
       filled: [...new Set(cs.flatMap(c => c.filled))], imported: imp.length ? {count: imp.reduce((n, c) => n + c.imported.count, 0), fresh: imp.every(c => c.imported.fresh)} : null} : null;
     return Fo.prepareDrills({doc: pdoc, defs: base.defs, project, stack: base.stack, stackStored: base.stackStored,
       physicalStack:base.physicalStack, getDrillPairs:base.getDrillPairs, expansionRules: base.expansionRules, dnp, layers, optInMechanical, drills, parts,
-      outline: outer, boardShape: shape, extents: [0, 0, G.W, G.H], pours: base.pours, copper, pourRegions, notes, flex: null, extraLayers, panel: G,
+      outline: outer, boardShape: shape, extents: [0, 0, G.W, G.H], pours: base.pours, copper, pourRegions, notes, flex, extraLayers, panel: G,
       ...(options.odbRepeat && {odbBoards:new Map(G.instances.map(i => [i.board.id, modelOf(i.board)]))})});
   }
   const baseName = s => (F()?.baseName ? F().baseName(s) : String(s || "Panel").replace(/[\\/:*?"<>|]/g, "-"));

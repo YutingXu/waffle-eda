@@ -1009,7 +1009,8 @@ globalThis.Waffle = (() => {
   }
   const pcbMirror = (() => {
     const opposite={Top:"Bottom",Bottom:"Top",Silk:"Bottom silk","Bottom silk":"Silk","Top mask":"Bottom mask","Bottom mask":"Top mask",
-      "Top paste":"Bottom paste","Bottom paste":"Top paste","Top Overlay":"Bottom Overlay","Bottom Overlay":"Top Overlay"};
+      "Top paste":"Bottom paste","Bottom paste":"Top paste","Top Overlay":"Bottom Overlay","Bottom Overlay":"Top Overlay",
+      "Top coverlay":"Bottom coverlay","Bottom coverlay":"Top coverlay","Top stiffener":"Bottom stiffener","Bottom stiffener":"Top stiffener"};
     const angle=a=>((Math.round((a||0)*1e6)/1e6)%360+360)%360 || 0;
     const reflect=p=>[-p[0],p[1]];
     function layer(name,inner=0){

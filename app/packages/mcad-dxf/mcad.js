@@ -213,7 +213,7 @@ globalThis.WaffleMCAD = (() => {
         keepouts.push({key: i.id, id: i.id, kind: keepoutKind(i), layer: i.layer, points: i.points.map(p => [r4(p[0]), r4(p[1])]), z0: z ? z[0] : 0, z1: z ? z[1] : null});
       }
     }
-    for (const b of doc.stackup?.bends || []) if (b && Array.isArray(b.a) && Array.isArray(b.b))
+    if (doc.stackup?.bends?.length) for (const b of WaffleRigidFlex.regionsResolved(doc, defs).bends)
       bends.push({key: "bend:" + b.id, id: b.id, name: String(b.name || b.id), a: b.a.map(r4), b: b.b.map(r4), width: r4(+b.width || 0), angle: r4(+b.angle || 0), radius: r4(+b.radius || 0)});
     const snap = {board, parts, holes, keepouts, bends, variant, index: new Map()};
     snap.index.set("board", board);

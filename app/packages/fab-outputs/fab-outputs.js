@@ -749,10 +749,10 @@ globalThis.WaffleFabOutputs = (() => {
     const extents = outline.length ? A.bounds(outline) : A.docBounds(doc, defs);
     // Rigid-flex (rigid-flex.js): coverlay and stiffener layers and the region drawing.
     let flex = null;
-    try { flex = globalThis.WaffleRigidFlex?.fabLayers?.(doc, defs) || null; } catch (e) { note("Rigid-flex layers were omitted: " + e.message); }
+    try { flex = globalThis.WaffleRigidFlex?.fabLayers?.(doc, defs, {project}) || null; } catch (e) { note("Rigid-flex layers were omitted: " + e.message); }
     if (flex) for (const L of flex.layers) {
       const features = [...L.features];
-      for (const lb of L.labels || []) for (const pts of strokeText(lb.text, lb.at, lb.angle, lb.size, "center").strokes) features.push({t: "stroke", points: pts, width: lb.size * .12, fn: null});
+      for (const lb of L.labels || []) for (const pts of strokeText(lb.text, lb.at, lb.angle, lb.size, "center").strokes) features.push({t: "stroke", points: pts, width: lb.size * .12, fn: null, ...(lb.note && {note: true})});
       layers.set(L.key, features);
     }
     // HDI and via construction notes (viastack.js): [] for boards with through vias only.

@@ -2,7 +2,7 @@
 // Rigid-flex: substacks, board regions, bend lines, rigid-flex DRC, fab layers,
 // impedance profiles through the rules resolver, and key remapping.
 const assert=require("node:assert/strict");
-for(const m of ["model","rules","impedance","stackup","rigid-flex"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+for(const m of ["model","rules","impedance","stackup","rigid-flex","flex-drc","polygon-pour"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const S=WaffleStackup,RF=WaffleRigidFlex,R=WaffleRules,A=Waffle;
 const close=(a,b,eps=1e-9,m)=>assert.ok(Math.abs(a-b)<=eps,(m?m+": ":"")+a+" vs "+b);
 const now=()=>globalThis.performance?.now?performance.now():Date.now();
@@ -80,7 +80,7 @@ const doc=board(),defs=new Map();
   // Bends with axes for 3D/STEP.
   RF.addBend(doc,{a:[30,0],b:[30,20],angle:90,radius:.5,name:"B1"});
   const b=S.regionsResolved(doc,defs).bends[0];
-  assert.equal(b.region,mid.id);assert.deepEqual(b.axis.direction,[0,1]);close(b.width,.5*Math.PI/2,1e-12,"zone = arc length");
+  assert.equal(b.region,mid.id);assert.deepEqual(b.axis.direction,[0,1]);close(b.width,(.5+b.thickness/2)*Math.PI/2,1e-12,"zone = arc length of the neutral axis");close(b.zoneRadius,.5,1e-12,"which leaves the inside radius");
   assert.equal(b.copperCount,2);assert.ok(b.zone.length===4);
   // IPC-2223 ratios.
   assert.deepEqual(RF.minBendRadius(.1,2,false),{ratio:10,radius:1});assert.equal(RF.minBendRadius(.1,1,true).ratio,100);assert.equal(RF.minBendRadius(.1,2,true).ratio,150);assert.equal(RF.minBendRadius(.1,3,true).ratio,200);assert.equal(RF.minBendRadius(.1,4,false).ratio,15);
@@ -132,7 +132,7 @@ const doc=board(),defs=new Map();
   const pcbItems=doc.items;
   for(const shape of ["oblong","ellipse"]){
     doc.items=[{kind:"pad",id:"F5",x:24,y:10,w:F5.w,h:F5.h,shape,layer:"Top"}];
-    const apertures=RF.fabLayers(doc,lib,{coverlayOnly:true,coverlayExpansion:0}).layers.find(f=>f.key==="Top coverlay").openings;
+    const apertures=RF.coverlayOpenings(doc,lib,"Top",{expansion:0});
     assert.equal(apertures.length,1);
     assert.equal(RF.geometry.inside(witness,apertures[0].poly),shape==="oblong","F5 coverlay aperture "+shape);
   }
@@ -143,6 +143,100 @@ const doc=board(),defs=new Map();
   assert.match(notes,/Coverlay on top and bottom/);assert.match(notes,/Stiffeners: Bottom FR-4 0.3 mm/);
   assert.deepEqual(RF.fabNotes(A.sheet("pcb","none"),lib),[]);
   console.log("rigid-flex DRC "+ms.toFixed(1)+" ms");
+}
+// An all-flex board has no regions or substacks to its name: the flex rules, coverlay, notes and stiffeners apply all the same.
+{
+  const flex=A.sheet("pcb","FPC");flex.outline=[[0,0],[60,0],[60,20],[0,20]];
+  const st=S.preset(2);delete st.derived;
+  flex.stackup=S.normalize({version:1,main:{name:"FPC",flex:true},layers:S.flexLayers(["Top","Bottom"],st.layers.filter(S.isCopper)),bends:[{id:"b",name:"B",a:[30,0],b:[30,20],angle:90,radius:.2}]});
+  const fp={id:"fp",name:"Tail",footprint:{shapes:[],pads:[0,1].map(k=>({x:k*.6,y:0,w:.3,h:1.2,number:String(k+1),shape:"rect",layer:"Top"}))}},lib=new Map([["fp",fp]]);
+  const via=(id,x,y=10)=>({id,kind:"via",x,y,diameter:.6,drill:.3,layer:"Multi",net:"S"});
+  flex.items.push(via("inBend",30),via("away",10),{id:"J1",kind:"part",def:"fp",ref:"J1",value:"",x:50,y:10,angle:0,pinNets:{}});
+  const found=(types,d=flex)=>{const r=R.drc(d,lib,R.create(),{types});return r.violations.map(v=>v.type+":"+v.id).sort();};
+  assert.deepEqual(found(["flexVias","bendRadius"]),["bendRadius:b","flexVias:inBend"],"a via in the bend and a tight bend are reported; a via elsewhere has nowhere better to go");
+  assert.ok(R.drc(flex,lib,R.create()).rules.some(r=>r.type==="bendRadius"),"the rule summary lists the flex rules");
+  // The bend zone sets the radius when it is narrower than the radius needs.
+  RF.editBend(flex,"b",{radius:3,width:1});
+  assert.deepEqual(found(["bendRadius"]),["bendRadius:b"],"a 1 mm zone cannot hold a 3 mm radius");
+  RF.editBend(flex,"b",{width:0});assert.deepEqual(found(["bendRadius"]),[]);
+  assert.throws(()=>RF.editBend(flex,"nope",{radius:3}),/Unknown bend line/);
+  const added=RF.addBend(flex,{a:[45,0],b:[45,20]});assert.equal(added.angle,90);
+  assert.deepEqual(found(["bendRadius"]),[],"a new bend starts at a radius the region allows");assert.ok(RF.removeBend(flex,added.id));
+  // A free-standing stiffener backs the connector.
+  assert.deepEqual(found(["stiffener"]),["stiffener:J1"]);
+  RF.addStiffener(flex,{name:"Tail",side:"Bottom",thickness:.2,material:"Polyimide",points:[[45,2],[58,2],[58,18],[45,18]]});
+  assert.deepEqual(found(["stiffener"]),[]);
+  assert.deepEqual(S.normalize(JSON.parse(JSON.stringify(flex.stackup))),flex.stackup,"stiffeners survive the stored format");
+  const res=RF.regionsResolved(flex,lib),s=res.stiffeners[0];close(s.z0,res.regions[0].zBottom,1e-12);close(s.z1-s.z0,.2,1e-12);
+  assert.throws(()=>RF.addStiffener(flex,{side:"Left",thickness:.2,points:s.points}),/needs a side/);
+  // Fabrication: coverlay on both sides, the stiffener's own outline, notes.
+  let fab=RF.fabLayers(flex,lib);
+  assert.deepEqual(fab.layers.map(l=>l.ext),["GCT","GCB","GSTB","GM15"]);assert.deepEqual(fab.layers[2].features[0].points,s.points);
+  assert.match(fab.notes.join("\n"),/^FLEX FABRICATION NOTES/);assert.match(fab.notes.join("\n"),/Bottom Polyimide 0.2 mm, Tail/);
+  assert.equal(fab.layers[0].features[0].rings.length,3,"one opening per pad");
+  // The openings are 0.1 mm apart: too thin a web, until a shape on the solder mask layer gangs them.
+  assert.deepEqual(found(["flexBuild"]).filter(v=>v.endsWith("J1")),["flexBuild:J1"]);
+  flex.items.push({id:"gang",kind:"graphic",layer:"Top mask",fill:true,closed:true,points:[[49.7,9.3],[50.9,9.3],[50.9,10.7],[49.7,10.7]]});
+  assert.deepEqual(found(["flexBuild"]).filter(v=>v.endsWith("J1")),[]);
+  fab=RF.fabLayers(flex,lib);assert.equal(fab.layers[0].features[0].rings.length,2,"one joint opening");
+  // The openings take the rule's expansion.
+  const rules=JSON.parse(JSON.stringify(R.create()));rules.list.find(r=>r.type==="flexBuild").coverlayExpansion=.05;
+  const project=A.project("FPC");project.documents.push(flex);project.rules=rules;
+  const width=o=>{const xs=o.poly.map(p=>p[0]);return Math.max(...xs)-Math.min(...xs);};
+  close(width(RF.coverlayOpenings(flex,lib,"Top",{project})[0]),.4,1e-9);assert.match(RF.fabLayers(flex,lib,{project}).notes.join("\n"),/pads grown 0.05 mm/);
+  // Polyimide nobody marked as flex: the report says the rules did not run.
+  const plain=A.sheet("pcb","PI");plain.outline=flex.outline;plain.stackup=S.normalize({version:1,layers:flex.stackup.layers});
+  const out=R.drc(plain,lib,R.create());
+  assert.ok(!out.rules.some(r=>r.type==="bendRadius"));assert.match(out.notes.join("\n"),/Rigid-flex rules were not evaluated.*Turn on Flex/);
+  assert.match(out.notes.join("\n"),/Not evaluated: Region Layer Availability, .*Minimum Bend Radius/);
+  assert.ok(!R.drc(flex,lib,R.create()).notes.some(n=>/not evaluated|nothing to check/.test(n)));
+  RF.removeBend(flex,"b");assert.match(R.drc(flex,lib,R.create()).notes.join("\n"),/no bend lines.*Bend Zone Components, Bend Line Crossing, Minimum Bend Radius/);
+}
+// Regions follow the board outline: split lines run on to the new edge and every piece keeps its region.
+{
+  const make=()=>{const d=board();for(const x of [20,40])S.splitRegion(d,{a:[x,0],b:[x,20]});S.assignStack(d,RF.regionAt(d,[30,10]).id,"flex");RF.addBend(d,{a:[30,0],b:[30,20]});return d;};
+  const at=(d,...pts)=>pts.map(p=>RF.regionAt(d,p,new Map())?.stack);
+  const outlines={
+    longer:[[[0,0],[90,0],[90,20],[0,20]],[[10,10],[30,10],[80,10]]],
+    taller:[[[0,-4],[60,-4],[60,30],[0,30]],[[10,28],[30,28],[50,28]]],
+    shorter:[[[0,0],[45,0],[45,20],[0,20]],[[10,10],[30,10],[44,10]]],
+    "U-shaped":[[[0,0],[60,0],[60,50],[50,50],[50,20],[10,20],[10,50],[0,50]],[[5,45],[30,10],[55,45]]]
+  };
+  for(const [name,[outline,points]] of Object.entries(outlines)){
+    const d=make();d.outline=outline;
+    const r=RF.regionsResolved(d,new Map());
+    assert.ok(r.coverage.ok,name+": the regions cover the new outline");assert.equal(r.regions.length,3,name);
+    assert.deepEqual(at(d,...points),["main","flex","main"],name);
+    const ends=[r.bends[0].a[1],r.bends[0].b[1]].sort((p,q)=>p-q);
+    if(name==="taller"){close(ends[0],-4,1e-9,"the bend still crosses its region");close(ends[1],30,1e-9,"the bend still crosses its region");}
+  }
+  const gone=make();gone.outline=[[0,0],[35,0],[35,20],[0,20]];
+  assert.equal(RF.regionsResolved(gone,new Map()).regions.length,2);assert.match(R.drc(gone,new Map(),R.create()).notes.join("\n"),/Outside the board outline and not checked: board region/);
+  gone.outline=[[0,0],[60,0],[60,20],[0,20]];assert.deepEqual(at(gone,[10,10],[30,10],[50,10]),["main","flex","main"],"nothing is lost when the outline comes back");
+  // T and cross junctions.
+  for(const second of [{line:[[20,10],[60,10]],region:[50,5]},{line:[[0,10],[60,10]]}]){
+    const d=board();S.splitRegion(d,{a:[20,0],b:[20,20]});
+    S.splitRegion(d,second.line,second.region?{region:RF.regionAt(d,second.region).id}:{});
+    const before=RF.regions(d).map(r=>r.id);d.outline=[[-5,-5],[70,-5],[70,30],[-5,30]];
+    const r=RF.regionsResolved(d,new Map());assert.ok(r.coverage.ok);assert.deepEqual(r.regions.map(g=>g.id),before);
+  }
+  // Regions that never tiled the board are left for the design rule check to report.
+  const odd=board();odd.stackup.regions=[{id:"a",name:"A",stack:"main",points:[[0,0],[20,0],[20,20],[0,20]]},{id:"b",name:"B",stack:"flex",points:[[30,0],[60,0],[60,20],[30,20]]}];
+  assert.equal(RF.regionsResolved(odd,new Map()).coverage.ok,false);
+}
+// Curved and stepped split lines, and merging.
+{
+  const d=board(),arc=[];for(let k=0;k<=24;k++){const t=-Math.PI/2+Math.PI*k/24;arc.push([20+6*Math.cos(t),10+10*Math.sin(t)]);}
+  assert.equal(RF.splitRegion(d,arc).ok,true);assert.ok(RF.regionsResolved(d,new Map()).coverage.ok);
+  assert.notEqual(RF.regionAt(d,[24,10]).id,RF.regionAt(d,[24,1]).id,"the curve, not its chord, divides the regions");
+  const tab=board();assert.equal(RF.splitRegion(tab,[[20,0],[20,8],[40,8],[40,0]]).ok,true,"both ends on one board edge");
+  close(RF.regionsResolved(tab,new Map()).regionAt([30,4]).area,160,1e-6);
+  assert.match(RF.splitRegion(tab,[[5,0],[5,20],[10,20],[0,5]]).problem,/crosses itself/);
+  const q=board();S.splitRegion(q,{a:[20,0],b:[20,20]});S.splitRegion(q,{a:[0,10],b:[60,10]});
+  const id=p=>RF.regionAt(q,p,new Map()).id,a=id([10,5]),b=id([10,15]),c=id([50,15]);
+  assert.match(RF.mergeRegions(q,[a,c]).problem,/do not share an edge/);
+  assert.equal(RF.mergeRegions(q,[a,b]).ok,true);assert.equal(RF.regions(q).length,3);assert.equal(id([10,15]),a);assert.ok(RF.regionsResolved(q,new Map()).coverage.ok);
+  assert.equal(RF.mergeRegions(q,RF.regions(q).map(r=>r.id)).ok,true);assert.equal(RF.regions(q).length,1);assert.equal(RF.regions(q)[0].points.length,4);
 }
 // Performance: 20k tracks on a 3-region flex board.
 {
@@ -233,7 +327,8 @@ const ids=(d,types=flexTypes,lib=new Map())=>R.drc(d,lib,R.create(),{types}).vio
   S.touch(d); // in-place stack edits announce themselves (stackup.js revision)
   const cov=S.regionsResolved(d).coverage;close(cov.regionArea,1200,1e-6);assert.equal(cov.ok,false);assert.equal(cov.overlaps,1);
   const e=split3(),before=S.regionsResolved(e).coverage.ok;e.outline[1][0]=70;e.outline[2][0]=70;
-  assert.equal(before,true);assert.equal(S.regionsResolved(e).coverage.ok,false,"in-place outline edit is seen");
+  const after=S.regionsResolved(e).coverage;
+  assert.equal(before,true);assert.equal(after.ok,true);assert.ok(after.regionArea>cov.regionArea,"an in-place outline edit is seen, and the regions follow it");
   const sq=[[0,0],[20,0],[20,20],[0,20]];
   assert.equal(RF.splitPolygon(sq,[1e-8,-1],[1e-8,21]).length,1,"no sliver region");assert.equal(RF.splitPolygon(sq,[5,-1],[5,21]).length,2);
 }

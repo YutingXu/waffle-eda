@@ -263,16 +263,16 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     return {holes: kept, byBody};
   }
   // Rigid-flex regions (WaffleStackup.regionsResolved / rigid-flex.js). Each
-  // region becomes its own flat body at its substack's height; stiffeners are
-  // extra solids. z in the resolved data is measured down from the top of the
-  // master stack, so z_up = t - z.
+  // region becomes its own flat body at its substack's height; free-standing
+  // stiffeners are extra solids on any board. z in the resolved data is measured
+  // down from the top of the master stack, so z_up = t - z.
   function flexRegions(doc, defs, t, notes) {
-    const S = globalThis.WaffleStackup;
-    if (typeof S?.regionsResolved !== "function" || !globalThis.WaffleRigidFlex) return null;
+    if (!globalThis.WaffleRigidFlex) return {regions: null, stiffeners: []};
     let R;
-    try { R = S.regionsResolved(doc, defs); } catch (e) { notes.push("Rigid-flex regions could not be resolved: " + e.message); return null; }
-    const list = Array.isArray(R) ? R : R?.regions;
-    if (!Array.isArray(list) || !(R?.split ?? list.length > 1)) return null;
+    try { R = WaffleRigidFlex.regionsResolved(doc, defs); } catch (e) { notes.push("Rigid-flex regions could not be resolved: " + e.message); return {regions: null, stiffeners: []}; }
+    const solid = s => ({name: s.name, side: s.side, z0: t - s.z1, z1: t - s.z0, material: s.material || ""}), list = R.regions;
+    const stiffeners = R.stiffeners.filter(s => s.region == null).map(s => ({...solid(s), loop: orient(polyLoop(s.points.map(up)), true)}));
+    if (!R.split) return {regions: null, stiffeners};
     const out = [];
     for (const r of list) {
       const loop = Array.isArray(r.points) && r.points.length >= 3 ? polyLoop(r.points.map(up)) : null;
@@ -280,11 +280,11 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       if (!loop || !(th > 0)) continue;
       const z0 = Number.isFinite(+r.zBottom) ? t - r.zBottom : (t - th) / 2;
       out.push({name: String(r.name || r.id || (r.flex ? "Flex" : "Rigid")), loop: orient(loop, true), z0, z1: z0 + th, flex: !!r.flex,
-        stiffeners: (r.stiffeners || []).filter(s => s.thickness > 0).map(s => ({side: s.side, z0: t - s.z1, z1: t - s.z0, material: s.material || ""}))});
+        stiffeners: (r.stiffeners || []).filter(s => s.thickness > 0).map(solid)});
     }
-    if (!out.length) return null;
+    if (!out.length) return {regions: null, stiffeners};
     notes.push("Rigid-flex region outlines are exported as polygons" + ((R.bends || []).length ? "; flex regions are exported flat and bends are not folded." : "."));
-    return out;
+    return {regions: out, stiffeners};
   }
 
   // ---------------------------------------------------------------------------
@@ -562,7 +562,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const material = globalThis.WaffleGeometryMaterial;
     const view = checkedView(doc, o.geometryView), needsBores = o.holes !== false || o.copper;
     const datum = datumOf(doc, defs, view);
-    const regions = flexRegions(doc, defs, datum.nominal, notes), substrate = datum.substrate;
+    const {regions, stiffeners} = flexRegions(doc, defs, datum.nominal, notes), substrate = datum.substrate;
     const t = regions ? datum.nominal : substrate?.[1] ?? 0;
     if (!substrate) note("The physical stack depth is unresolved.");
     const {shapes, exact} = boardShape(doc, notes), [profile, ...islands] = shapes;
@@ -607,6 +607,10 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
           bodies.push({name, flex: false, prism, holes: byBody[i].length});
         }
       }
+    }
+    for (const s of stiffeners) {
+      const flat = flattenLoop(s.loop, 0.005), hs = holes.filter(h => WaffleGeometry.inFlatRing(h.x, h.y, flat));
+      bodies.push({name: s.name, stiffener: true, color: COLORS.grey, prism: {loops: [s.loop, ...drillLoops(hs)], z0: s.z0, z1: s.z1}, holes: hs.length});
     }
     const name = String(doc.name || project.name || "Board");
     const materialHoles = o.holes !== false && !regions && shaped.length ? holes.concat(shaped.filter(h => bodyOf(h) >= 0)) : holes;

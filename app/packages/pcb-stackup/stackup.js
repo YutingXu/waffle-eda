@@ -340,6 +340,21 @@ globalThis.WaffleStackup = (() => {
     }
     return p;
   }
+  // One bend line or free-standing stiffener (rigid-flex.js), or null when it has no usable shape.
+  const cleanFlex = (key, raw, i = 0) => !obj(raw) ? null : key === "bends" ? cleanBend(raw, i) : cleanStiffener(raw, i);
+  function cleanBend(b, i) {
+    if (!pt(b.a) || !pt(b.b) || +b.a[0] === +b.b[0] && +b.a[1] === +b.b[1]) return null;
+    return {id:str(b.id, 64) || "bend-" + (i + 1), name:str(b.name) || "Bend " + (i + 1),
+      a:[+b.a[0], +b.a[1]], b:[+b.b[0], +b.b[1]], angle:Number.isFinite(+b.angle) ? Math.max(-180, Math.min(180, +b.angle)) : 90,
+      radius:+b.radius > 0 && +b.radius <= 1000 ? +b.radius : 1, width:+b.width >= 0 && +b.width <= 1000 ? +b.width : 0, dynamic:!!b.dynamic,
+      ...(Number.isInteger(+b.order) && +b.order >= 1 && +b.order <= 99 ? {order:+b.order} : {})};
+  }
+  function cleanStiffener(s, i) {
+    const thickness = num(s.thickness, 1e-3, 10);
+    if (!Array.isArray(s.points) || s.points.length < 3 || !s.points.every(pt) || !thickness || !["Top", "Bottom"].includes(s.side)) return null;
+    return {id:str(s.id, 64) || "stiffener-" + (i + 1), name:str(s.name) || "Stiffener " + (i + 1), side:s.side, material:str(s.material) || FLEX.stiffener.material,
+      thickness:round(thickness), points:s.points.map(q => [+q[0], +q[1]])};
+  }
   function cleanExtras(raw, stack) {
     const out = {}, cu = copperOf(stack), keys = cu.map(l => l.key);
     if (obj(raw.main) && (str(raw.main.name) || raw.main.flex)) out.main = {name:str(raw.main.name) || "Main", flex:!!raw.main.flex};
@@ -359,12 +374,9 @@ globalThis.WaffleStackup = (() => {
       });
       if (!out.regions.length) delete out.regions;
     }
-    if (Array.isArray(raw.bends) && raw.bends.length) {
-      out.bends = raw.bends.filter(b => obj(b) && pt(b.a) && pt(b.b)).map((b, i) => ({id:str(b.id, 64) || "bend-" + (i + 1), name:str(b.name) || "Bend " + (i + 1),
-        a:[+b.a[0], +b.a[1]], b:[+b.b[0], +b.b[1]], angle:Number.isFinite(+b.angle) ? Math.max(-180, Math.min(180, +b.angle)) : 90,
-        radius:+b.radius > 0 && +b.radius <= 1000 ? +b.radius : 1, width:+b.width >= 0 && +b.width <= 1000 ? +b.width : 0, dynamic:!!b.dynamic,
-        ...(Number.isInteger(+b.order) && +b.order >= 1 && +b.order <= 99 ? {order:+b.order} : {})}));
-      if (!out.bends.length) delete out.bends;
+    for (const key of ["bends", "stiffeners"]) {
+      const rows = (Array.isArray(raw[key]) ? raw[key] : []).map((r, i) => cleanFlex(key, r, i)).filter(Boolean);
+      if (rows.length) out[key] = rows;
     }
     if (Array.isArray(raw.impedanceProfiles) && raw.impedanceProfiles.length) {
       const seen = new Set();
@@ -378,7 +390,7 @@ globalThis.WaffleStackup = (() => {
     }
     return out;
   }
-  const EXTRAS = ["main", "substacks", "regions", "bends", "impedanceProfiles", "materials"];
+  const EXTRAS = ["main", "substacks", "regions", "bends", "stiffeners", "impedanceProfiles", "materials"];
   // Copy of the extras with copper keys renamed by `target` (null drops a key).
   function remapExtras(stack, target) {
     const out = {};
@@ -578,7 +590,8 @@ globalThis.WaffleStackup = (() => {
     if (flexKey) {
       const [, side, what] = flexKey, type = what === "coverlay" ? "Coverlay" : "Stiffener", x2 = side === "Top" ? "Top" : "Bot";
       const subs = substacks(stack), hit = subs.map(s => {const c = s.layers.findIndex(isCopper), d = s.layers.length - 1 - [...s.layers].reverse().findIndex(isCopper);
-        return (side === "Top" ? s.layers.slice(0, c) : s.layers.slice(d + 1)).find(l => l.type === type);}).find(Boolean);
+        return (side === "Top" ? s.layers.slice(0, c) : s.layers.slice(d + 1)).find(l => l.type === type);}).find(Boolean)
+        || (type === "Stiffener" && stack.stiffeners?.find(l => l.side === side));
       if (!hit) return null;
       // X2 has Coverlay (2021+ spec); stiffeners have no file function, so Other.
       return {key, name:hit.name, type, material:hit.material || "", thickness:hit.thickness, copper:false, side, stackIndex:-1,
@@ -1294,7 +1307,7 @@ globalThis.WaffleStackup = (() => {
 
   return Object.freeze({VERSION, OZ, TYPES, PRESETS, UNASSIGNED_PLANE, guard, newerStack, copperIndex, keyAt, weight, isCopper, isReferenceNet, copperFill, referenceCopper, references, boardNets, planeNet, build, preset, blank, normalize, problems,
     stored, derive, get, copperLayers, thickness, layerDepths, layerInfo, drillPairs, backdrillPairs, mirrorProblem, usage, describe, plan, apply, kicad,
-    substacks, flexLayers, impedanceProfiles, profileValues, profileAlong, stackAt, signature, revision, touch, resolveProfileLayer, fieldSignature, packFieldResult, delay, pairDelay,
+    substacks, flexLayers, cleanFlex, impedanceProfiles, profileValues, profileAlong, stackAt, signature, revision, touch, resolveProfileLayer, fieldSignature, packFieldResult, delay, pairDelay,
     fabLimits, SOLVER_POLICY, LEGACY_POLICY, DEFAULT_FAB,
     // Shared with the Layer Stack Manager dialog (stackup-ui.js).
     MAX_COPPER, DIELECTRICS, INSULATING:Object.freeze({has:type => INSULATING.has(type)}), SOLVER_QUALITIES, hasDkType, hasDfType, round, sum, total, copperOf, r4,
