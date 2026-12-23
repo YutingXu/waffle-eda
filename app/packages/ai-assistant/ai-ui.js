@@ -327,7 +327,7 @@ globalThis.WaffleAskUI = (() => {
     render();
   }
   async function forget(provider) {
-    const d = G.WaffleShell.dialog({title:"Forget this key?", body:[K.el("p", null, "The key is removed from the system keychain. Requests to this provider stop until you add a key again.")],
+    const d = G.WaffleShell.dialog({scope:"app", title:"Forget this key?", body:[K.el("p", null, "The key is removed from the system keychain. Requests to this provider stop until you add a key again.")],
       actions:[{label:"Cancel", role:"dismiss"}, {label:"Forget", role:"primary", variant:"danger"}]});
     if (await d.done !== "Forget") return;
     await credential(provider, "forget");

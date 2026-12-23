@@ -19,7 +19,7 @@ const encode = text => new TextEncoder().encode(text);
 const codec = WaffleFormat2;
 const make = (header, children) => codec.create({formatVersion: "2.0", ...header}, children);
 const model = {
-  parse: codec.parse,
+  parse: codec.parse, dependencies: WaffleFormat2Model.dependencies,
   manifest(file) { return {project:{id:file.header.id,name:file.header.name,documents:[],library:[]},
     members:codec.manifestMembers(file),entryDocument:file.header.entryDocument}; },
   manifestField: WaffleFormat2Model.manifestField,
@@ -32,6 +32,7 @@ const model = {
   manifestEdits(file, project) { return project.name === file.header.name ? {} : {header:{...file.header,name:project.name}}; },
   documentEdits(_, __, {put,remove}) {return {put,remove};},
   createDocument(d) {return make({id:d.id,kind:d.kind},d.items.slice());},
+  createLibrary({id,name}) {return make({kind:"library",id,name},[]);},
 };
 const workerFactory = () => {
   const e = F.create(codec,model);
@@ -151,7 +152,8 @@ require("../support/async-suite.cjs")(async () => {
       p.record([{id:"doc-1",kind:"pcb",put:[{id:"part-doc-1",kind:"part",def:"layout-library",x:3,y:0}]}]);
       assert.equal(p.modified("doc-1"),false);
       const [replaced,notice] = told[0].edited, doc = p.project.documents.find(d => d.id === notice.id);
-      const replacement = {...p.project.documents.find(d => d.id === replaced.id)};
+      const shown = p.project.documents.find(d => d.id === replaced.id);
+      const replacement = {...shown,items:shown.items.map(item => ({...item,x:7}))}; // whole, with the edit made to it
       p.record([{id:replaced.id,kind:replacement.kind,owner:replacement}]);
       assert.equal(p.reviewRemoved(replaced),null,"a replacement cannot inherit an old removal prompt");
       const pending = p.discardRemoved([notice]);
@@ -166,6 +168,7 @@ require("../support/async-suite.cjs")(async () => {
       await p.save({all:true});
       assert.equal(codec.parse(removed.paths.get(removed.doc(2))).get("part-doc-2").x,7,"the kept board is written back with its edit");
       assert.equal(codec.parse(removed.paths.get(removed.manifest)).get("doc-2")?.path,removed.doc(2),"and listed again");
+      assert.ok(codec.parse(removed.paths.get(removed.manifest)).get("layout-library"),"with the definition its part uses");
       assert.equal(removed.paths.has(removed.doc(3)),false);
       assert.equal(p.getDocumentRef("doc-2")?.path,removed.doc(2));
       assert.equal(p.dirty,false);

@@ -186,8 +186,8 @@ class ToolError(ValueError):
 
 
 def refused(head):
-    """Raise the refusal of an edit the saved folder project cannot keep (folder-save.js unsaved), which a plan, proposal or
-    review returns as its write does (headless.js unsaved); otherwise the result itself."""
+    """Raise the refusal an engine operation returned, of an edit to a released design (headless.js dispatch) or of one the
+    saved folder project cannot keep (folder-save.js unsaved); otherwise the result itself."""
     if isinstance(head, dict) and head.get("read_only_revision"):
         raise ToolError(head["read_only_revision"], "read_only_revision")
     return head
@@ -462,7 +462,6 @@ class Automation:
         self.calculation_documents = set()
         self.loaded_models = False
         self.revisions_loaded = None  # self.loaded when the frozen revisions' chunks joined the engine's project
-        self.source_revision = None
         self.pipeline = None
         self.butter_enabled = getattr(server, "butter_enabled", frozenset())
         self._butter_commands = None
@@ -1549,7 +1548,6 @@ class Automation:
         self.loaded = None
         self.loaded_size = 0
         self.loaded_models = False
-        self.source_revision = None
         self.calculation_documents = set()
         self.tools = self.build_tools()
 
@@ -1607,7 +1605,6 @@ class Automation:
             if encoding != "utf-8":
                 src = src.decode(encoding).encode("utf-8")
             head, _ = runner.headless("load", {"digest": server.digest}, src, timeout=120, memory=4 << 30)
-            self.source_revision = head.get("working_revision")
             self.calculation_documents = set(head.get("calculationDocuments", ()))
             self.loaded = (server.digest, runner.generation)
             self.loaded_models = models
@@ -1657,7 +1654,8 @@ class Automation:
             result, _ = runner.headless("notebook_output_modules", {"op": op, "args": args or {}},
                                         modules=probe, timeout=timeout, memory=memory)
             modules = tuple(modules) + tuple(result["modules"])
-        return runner.headless(op, args, body, modules, timeout=timeout, memory=memory)
+        head, raw = runner.headless(op, args, body, modules, timeout=timeout, memory=memory)
+        return refused(head), raw
 
     # ------------------------------------------------------------ dispatch
     def call(self, name, args):
@@ -1906,15 +1904,6 @@ class Automation:
             out["warnings"] = both
         return out
 
-    # Board revisions: a working revision WaffleRevisionRecord locks (released, obsolete, or a status from a newer Waffle) is
-    # read-only; the load reports its decision. Only the revision operations and the active-variant switch may change it.
-    def revision_gate(self, tool, args):
-        if tool == "run_command" and __import__("commands").allows_locked_revision(args.get("command")):
-            return
-        w = self.source_revision
-        if isinstance(w, dict) and w.get("locked"):
-            raise ToolError("Rev %s is %s and read-only. Start the next revision first (run_command new_revision)." % (str(w.get("letter"))[:8], w.get("status")), "read_only_revision")
-
     def no_changes(self, mode):
         if mode == "write":
             if not self.allow_write:
@@ -1923,7 +1912,6 @@ class Automation:
         return {"changes": 0, "proposal_file": None}
 
     def finish(self, tool, args, summary, *, unchanged=False):
-        self.revision_gate(tool, args)
         folder = self.server.folder
         if folder:
             folder.require_editable_format()
@@ -1932,7 +1920,7 @@ class Automation:
         if args.get("mode") == "write":
             return self.write_project(tool, summary)
         head, body = self.js("proposal", {"tool": tool, "summary": summary}, modules=("folder-save-mcp",))
-        if not refused(head)["ops"]:
+        if not head["ops"]:
             return {"changes": 0, "proposal_file": None}
         if folder:
             folder.require_editable_format(head["owners"])
@@ -1956,7 +1944,6 @@ class Automation:
         head, body = self.js("save_folder", {"manifest": path.name}, modules=("folder-save-mcp",))
         if head.get("read_only_format"):
             raise ToolError(head["read_only_format"], "read_only_format")
-        refused(head)
         targets = json.loads(body) if body else []
         if not targets:
             return {"changes": 0, "written": None}
@@ -3183,9 +3170,7 @@ class Automation:
     def tool_run_script(self, a):
         head, project = self.js("export")
         timeout_ms = a.get("timeout_ms", 10000)
-        # Pipelines keep their current working-copy and step bookkeeping semantics.
-        omit_unchanged = self.pipeline is None
-        request = {"code": a["code"], "timeoutMs": timeout_ms, "args": a.get("args"), "omitUnchanged": omit_unchanged}
+        request = {"code": a["code"], "timeoutMs": timeout_ms, "args": a.get("args")}
         started = time.perf_counter()
         try:
             result, body = self.runner().sandbox(SCRIPT_MODULES, request, project.encode("utf-8"), timeout_ms / 1000)
@@ -3198,13 +3183,16 @@ class Automation:
         if (not isinstance(result, dict) or not {"log", "error", "result"} <= result.keys()
                 or not isinstance(result["log"], list) or result["error"] is not None and not isinstance(result["error"], str)):
             raise ToolError(invalid, "tool_failed")
+        refused(result)
         result["ms"] = round((time.perf_counter() - started) * 1000)
         if "unchanged" in result:
             unchanged = result.pop("unchanged")
             transactions = result.get("transactions")
-            if (unchanged is not True or not omit_unchanged or result["error"] is not None or body is not None
+            if (unchanged is not True or result["error"] is not None or body is not None
                     or type(transactions) is not int or transactions != 0):
                 raise ToolError(invalid, "tool_failed")
+            if self.pipeline is not None:
+                return self.edited("run_script", a, result)
             return dict(result, **self.finish("run_script", a, result, unchanged=True))
         if result["error"]:
             return dict(result, changes=0)
@@ -3266,8 +3254,8 @@ class Automation:
         if any(isinstance(op, dict) and op.get("target") == "project" and (op.get("path") or [None])[0] in ("revisions", "revisionStore")
                for op in proposal.get("ops") or []):
             self.revision_store()
-        result = refused(self.js("apply_proposal", {"write": write, "offset": a.get("offset", 0), "limit": a.get("limit", 50)}, data,
-                                 modules=("folder-save-mcp",) + (("pcb-edit", "sch-place") if write else ()))[0])
+        result = self.js("apply_proposal", {"write": write, "offset": a.get("offset", 0), "limit": a.get("limit", 50)}, data,
+                         modules=("folder-save-mcp",) + (("pcb-edit", "sch-place") if write else ()))[0]
         if write:
             return dict(self.finish("apply_proposal", a, {"proposal_sha256":digest}), proposal_sha256=digest, verification=verification())
         return dict(result, mode="plan", proposal_sha256=digest, source_sha256=self.loaded[0], verification=verification())
@@ -3294,8 +3282,7 @@ class Automation:
         if "where" in a:
             modules += __import__("commands").WHERE_MODULES
         if mode == "plan":  # delete_items: what would be removed, on a copy; nothing is kept
-            self.revision_gate(name, a)
-            return dict(refused(self.js(op, dict(self.args(a), plan=True), modules=modules + ("folder-save-mcp",))[0]), mode="plan",
+            return dict(self.js(op, dict(self.args(a), plan=True), modules=modules + ("folder-save-mcp",))[0], mode="plan",
                         file_revision=self.server.digest)
         result = self.js(op, self.args(a), modules=modules)[0]
         return self.edited(name, dict(a, mode=mode), result)

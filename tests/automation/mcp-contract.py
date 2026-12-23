@@ -36,8 +36,12 @@ C6  The declaration agrees with the behaviour.
               and every accepted kind has a shape in the description.
     id        An ID argument refuses an unknown ID and an ID from another category (document,
               component, item, definition) or of a document kind its description does not
-              name. Where the description says "ID or name", the name of every document whose
-              ID it accepts is accepted too.
+              name. Where the description says "ID or name", the document's name in any letter
+              case does what its ID does: it reaches the same documents, or once the document is
+              found it gets the same refusal, so a tool with no working call here is tried too.
+              The fixture's sheet and board share one name, apart from its letter case, and only
+              a tool that takes both may refuse it as ambiguous. An argument that says "ID or
+              name" and was never seen to look a document up fails, unless NO_LOOKUP names it.
     refuse    A value the declaration forbids (outside a bound or enum, the wrong type, too
               long, too many entries, a missing required or an unknown field, NaN) is refused.
     crash     No call, permitted or forbidden, crashes or leaks an internal error (crash-full:
@@ -129,6 +133,22 @@ CATEGORIES = {"schematic": "document", "pcb": "document", "sheet part": "compone
               "designator": "component", "track": "item", "wire": "item", "definition": "definition"}
 KIND_WORDS = {"document": ("document", "sheet", "schematic", "board", "layout", "PCB"), "component": ("component", "designator", "part"),
               "item": ("object", "item", "ID"), "definition": ("definition", "library", "part")}
+DOCUMENT_BY_NAME = re.compile(r"\b(document|sheet|board|layout|panel|drawing)(?: document)?,?(?: by)? \(?(?:ID(?: or|,) (?:its )?name|name or ID)\b", re.I)
+# The arguments with which a call gets as far as looking the document up, where its minimal call does not.
+NAME_CALLS = {
+    ("edit_drawing", "drawing_id"): {},
+    ("delete_items", "document_id"): {"where": "part where value = \"10k\""},
+    ("extract_layout_block", "sheet"): {},
+    ("transplant_layout_block", "source.sheet"): {"source": {}},
+    ("transplant_layout_block", "schematic_sheet"): {"source": {"components": ["J1"], "include_schematic": True}, "instantiate_schematic": True},
+    ("run_output_job", "panel"): {"job": "Everything"},
+    ("run_command:related_components", "document_id"): {"op": "hardware"},
+}
+# Arguments that say "ID or name" and look no document up.
+NO_LOOKUP = {
+    ("export_drawing", "sheet"): "a page of the drawing, not a sheet of the project",
+    ("run_command:panel_report", "document_id"): "declared for every command; this one reads panel_id",
+}
 LISTERS = ("list_", "query", "project_summary")
 
 
@@ -330,10 +350,18 @@ class Decl:
 
 class Fixture:
     """The sample project in a fresh Git repository, one server bound to it, and its vocabulary of IDs."""
-    def __init__(self):
+    def __init__(self, namesakes=False):
         self.temp = tempfile.TemporaryDirectory(prefix="waffle-mcp-contract-")
         self.dir = Path(self.temp.name)
         self.path = make_sample(self.dir, "Sensor.waffle")
+        if namesakes:  # the sheet takes the board's name in other capitals, and there are a panel and a drawing
+            text = self.path.read_text(encoding="utf-8")
+            self.path.write_text(text.replace("Analog front end", "Sensor Board"), encoding="utf-8")
+            (self.dir / "Analog front end.wsch").rename(self.dir / "Sensor Board.wsch")
+            author = Server(self.path, allow_write=True)
+            author.call("panelize", {"mode": "write"})
+            author.call("edit_drawing", {"mode": "write", "create": {"template": "fabrication"}})
+            author.close()
         git = ["git", "-C", str(self.dir), "-c", "user.name=Contract", "-c", "user.email=contract@example.invalid", "-c", "commit.gpgsign=false"]
         for step in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "fixture"]):
             subprocess.run(git + step, check=True, capture_output=True)
@@ -352,7 +380,6 @@ class Fixture:
         self.ids = {"schematic": sch, "pcb": pcb, "sheet part": parts["schematic"][0]["id"], "board part": board_part["id"],
                     "designator": board_part["ref"], "track": first(pcb, "track"), "wire": first(sch, "wire"),
                     "definition": self.library[0]["id"]}
-        self.names = {"schematic": self.docs["schematic"]["name"], "pcb": self.docs["pcb"]["name"]}
 
     def close(self):
         self.server.close()
@@ -380,6 +407,10 @@ class Fixture:
             raise AssertionError("fixture call %s failed: %s" % (name, out))
         return out.result
 
+    def reached(self, out):
+        """The fixture documents a result names."""
+        return {d["id"] for d in self.docs.values() if json.dumps(d["id"]) in json.dumps(out.result)}
+
     def id_kinds(self, decl, key, schema):
         """The kinds of fixture ID an argument's name and description say it takes, or None if it takes none."""
         k, d = key.lower(), (schema.get("description") or "").lower()
@@ -400,6 +431,14 @@ class Fixture:
         if k in ("item_id", "ids", "object_id", "item_ids", "within_ids") or (k == "id" and not d):
             return {"sheet part", "board part", "track", "wire"}
         return None
+
+    def document_kinds(self, decl, key, schema):
+        """The kinds of document to try an argument with, and whether its description says it takes a name."""
+        said = DOCUMENT_BY_NAME.search(schema.get("description") or "")
+        if said and said[1].lower() in ("panel", "drawing"):
+            return (said[1].lower(),), True
+        both = ("schematic", "pcb")
+        return both if said or set(both) & (self.id_kinds(decl, key, schema) or set()) else (), bool(said)
 
     def candidates(self, decl, key, schema):
         """Fixture values for an argument that names a kind of ID or a net, best first."""
@@ -668,6 +707,8 @@ class Contract:
         self.base = {}  # tool -> (args, outcome) of a working call
         self.checks = {}  # tool -> the unscoped check result
         self.paging = {}  # tool -> the pagination fields its result uses
+        self.found_by_name = set()  # (tool, argument) that found a document by its name
+        self.never_named = set()  # (tool, argument) that says it does, and never got as far
         self.decls = [Decl(fx.server, t["name"], t["description"], t["inputSchema"]) for t in fx.server.tool_list()]
         for c in fx.ok("list_commands", {"detail": "full"})["commands"]:
             self.decls.append(Decl(fx.server, "run_command:" + c["command"], c.get("description", ""), c["schema"], c["command"], c.get("tool")))
@@ -904,12 +945,43 @@ class Contract:
                         self.scope(decl, key, args, out, "a %s ID" % kind, real=True)
                 elif kind not in said:
                     self.judge(decl, "id", (key,), out, args, value, accepted)
-            if re.search(r"\bor (its )?name\b", schema.get("description") or "", re.I):
-                for kind in sorted(took & set(self.fx.names)):
-                    args = dict(base, **{key: wrap(self.fx.names[kind])})
-                    out = self.run(decl, args)
-                    if out.refusal() is not None:
-                        self.flag(decl, "C6.id", key, "refuses the name of the %s it accepts by ID; the description says ID or name" % kind, args, out)
+
+    # ---- C6 id: every document argument by name
+    def probe_names(self, decl):
+        base = self.base[decl.name][0] if decl.name in self.base else self.fx.minimal(decl)[0]
+        for path, schema in walk(decl.schema):
+            kinds, named = self.fx.document_kinds(decl, path[-1], schema)
+            where = (decl.name, render_path(path))
+            start, array = NAME_CALLS.get(where, base), "array" in types_of(schema)
+
+            def call(ref):
+                args = set_path(start, path, [ref] if array else ref, self.fx, decl.schema)
+                return args, self.run(decl, args)
+            # The kinds the call looks up. A refusal like that of an unknown ID comes before the lookup, and one
+            # that quotes the ID, or that another kind does not get, refuses the kind.
+            unknown = call(UNKNOWN_ID)[1].refusal() if kinds else None
+            by_id = {k: call(self.fx.docs[k]["id"])[1] for k in kinds} if unknown is not None else {}
+            by_id = {k: out for k, out in by_id.items() if out.refusal() != unknown and not mentions(out.refusal() or "", self.fx.docs[k]["id"])}
+            # It may take both kinds, and does when both get the same outcome: then only their shared name is ambiguous.
+            several = len(by_id) > 1
+            both = several and len({out.refusal() for out in by_id.values()}) == 1
+            for kind, wanted in by_id.items():
+                if wanted.refusal() is not None and any(out.refusal() is None for out in by_id.values()):
+                    continue
+                name = self.fx.docs[kind]["name"]
+                for ref, what in ((name, "the name"), (name.upper(), "the name in another letter case")):
+                    args, out = call(ref)
+                    text = out.refusal()
+                    shared = ref != name and several and "Ambiguous document name" in (text or "")
+                    same = text == wanted.refusal() and self.fx.reached(out) == self.fx.reached(wanted)
+                    if shared or same and not (both and ref != name):
+                        self.found_by_name.add(where)
+                    elif ref == name and not named and text is not None:
+                        break  # the argument takes an ID only
+                    else:
+                        self.flag(decl, "C6.id", render_path(path), "%s of the %s does not do what its ID does" % (what, kind), args, out)
+            if named and where not in self.found_by_name:
+                self.never_named.add(where)
 
     # ---- C8: checks never pass falsely
     def find_check(self, decl):
@@ -1096,6 +1168,14 @@ class Contract:
                 self.flag(decl, "C3.session", "-", "after its calls the session reads %s; a fresh session reads the files" % diff(before, after))
                 before = after
         self.probe_twins()
+        plain, self.fx = self.fx, Fixture(namesakes=True)
+        try:
+            for decl in self.decls:
+                if not decl.alias_of:
+                    self.probe_names(decl)
+        finally:
+            self.fx.close()
+            self.fx = plain
         fresh = Server(self.fx.path)
         try:
             cold = self.state(fresh)
@@ -1170,10 +1250,10 @@ class ContractTests(unittest.TestCase):
         cls.fx = Fixture()
         contract = Contract(cls.fx)
         contract.everything()
-        cls.found, cls.decls = dict(contract.found), contract.decls
+        cls.found, cls.decls, cls.found_by_name, cls.never_named = dict(contract.found), contract.decls, contract.found_by_name, contract.never_named
         cls.baseline = read_baseline(BASELINE.read_text(encoding="utf-8")) if BASELINE.exists() else {}
-        print("mcp-contract: %d declarations, %d checks, %d calls (%s tier), %d tool-and-rule violations" % (
-            len(contract.decls), len(contract.checks), cls.fx.calls, "full" if FULL else "default", len(cls.found)), file=sys.stderr)
+        print("mcp-contract: %d declarations, %d checks, %d document arguments by name, %d calls (%s tier), %d tool-and-rule violations" % (
+            len(contract.decls), len(contract.checks), len(contract.found_by_name), cls.fx.calls, "full" if FULL else "default", len(cls.found)), file=sys.stderr)
         report = option("--report")
         if report:
             Path(report).write_text(json.dumps({"calls": cls.fx.calls, "paging": contract.paging, "checks": sorted(contract.checks),
@@ -1219,6 +1299,9 @@ class ContractTests(unittest.TestCase):
         self.judge_class("C5")
 
     def test_c6_declarations_match_behaviour(self):
+        if not ONLY:
+            self.assertEqual(self.never_named, set(NO_LOOKUP), "says it takes a document's name, and no call here got as far as looking it up")
+            self.assertGreaterEqual(len(self.found_by_name), 100, "too few document arguments were tried by name")
         self.judge_class("C6")
 
     def test_c7_refusals_are_actionable(self):

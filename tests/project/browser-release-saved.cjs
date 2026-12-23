@@ -24,7 +24,7 @@ const {folderHost, snapshot} = require("../support/browser-folder-host.cjs");
 const repo = path.resolve(__dirname, "../..");
 const UNKEPT = "Rev A is marked released, but its frozen copy was not saved: Waffle 0.8.0 to 0.8.6 did not keep it. " +
   "Start a new revision to continue editing.";
-const LIVE = "Leave the live session to release a revision: board revisions are not shared in a session, so the other editors would not have it.";
+const LIVE = "Leave the live session to change board revisions: they are not shared in a session, so the others would not have the change.";
 const GZIP = Buffer.from([0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 2, 255]);
 const packsOf = dir => fs.existsSync(path.join(dir, "assets")) ?
   fs.readdirSync(path.join(dir, "assets")).filter(name => fs.readFileSync(path.join(dir, "assets", name)).subarray(0, 10).equals(GZIP)).sort() : [];
@@ -291,12 +291,12 @@ require("../support/async-suite.cjs")(async () => {
     await close(page);
     await saveAll(page);
 
-    // #655: the review of a release needs the earlier packs it shares. Apply selected must keep
-    // the working status and frozen copy together.
+    // #655: the review of a release needs the earlier packs it shares. Apply selected takes the
+    // proposal whole or not at all.
     const proposal = await page.evaluate(async () => {
       await WaffleLazy.need("WaffleProposal");
       const h = WaffleNavHost, project = h.project(), after = Waffle.clone(project);
-      WaffleRevisions.freeze(after, {files: await h.designFiles()});
+      WaffleRevisions.freeze(after, {files: await h.designFiles(), checks: [{id: "drc", status: "pass"}]});
       const {proposal} = WaffleProposal.build(project, after, {source_sha256: await h.folderProject().verifySavedVersion()});
       return {...proposal, format2_base: {project_id: project.id}};
     });
@@ -308,15 +308,11 @@ require("../support/async-suite.cjs")(async () => {
     }, proposal);
     await page.getByRole("button", {name: "Review proposal…"}).click();
     const review = page.getByRole("dialog", {name: "Review proposed edits"}), unchanged = await shown(page);
-    for (const [name, reason] of [[/^Project · revisions /, /Rev D needs its frozen copy/], [/^Project · revision\.status /, /Rev D is still a draft/]]) {
-      const box = review.getByRole("checkbox", {name});
-      await box.uncheck();
-      await review.getByRole("button", {name: "Apply selected"}).click();
-      await review.getByText(reason).waitFor();
-      assert.deepEqual(await shown(page), unchanged);
-      assert.equal(await page.evaluate(() => WaffleNavHost.folderProject().dirty), false);
-      await box.check();
-    }
+    await review.getByRole("checkbox", {name: /^Project · revision\.status /}).uncheck();
+    await review.getByRole("button", {name: "Apply selected"}).click();
+    await review.getByText(/changes the board revisions\. Apply it as one change/).waitFor();
+    assert.deepEqual(await shown(page), unchanged);
+    assert.equal(await page.evaluate(() => WaffleNavHost.folderProject().dirty), false);
     await review.getByRole("button", {name: "Close"}).click();
 
     // A missing chunk pack: the project opens and works; that revision is unavailable, with the reason.

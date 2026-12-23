@@ -1344,6 +1344,21 @@ globalThis.WaffleSI = (() => {
   // How far from a via its layer change reads its net's segments (mm): the segment that meets the via, and
   // along the track from there to the first piece clear of the antipad.
   const RETURN_REACH = 2.5;
+  // What a layer change reads of a segment's pieces, in few numbers for an analysis that keeps it: ends, four
+  // numbers a piece (where it starts and ends), and refs, the references it gives (null: none, or in the antipad).
+  // Equal references are one list in known.
+  function returnRun(pieces, known = null) {
+    const ends = [], refs = [];
+    for (const p of pieces) {
+      ends.push(p.a[0], p.a[1], p.b[0], p.b[1]);
+      // (over a void a side has no net)
+      const list = p.antipad ? [] : [p.up, p.down].filter((x, j) => p.checks[j] && x.net != null).map(x => ({layer: x.layer, net: x.net}));
+      const key = known && list.map(x => x.layer + "\u0001" + x.net).join("\u0002");
+      refs.push(!list.length ? null : known ? known.get(key) ?? known.set(key, list).get(key) : list);
+    }
+    return {ends: ends.slice(), refs: refs.slice()}; // (a list just pushed to has room for more)
+  }
+  // results: each segment's pieces, or their returnRun.
   // only: the ids of the vias (a chain's first) whose layer changes are read (all when left out).
   function returnPaths(ctx, net, results, only = null) {
     const o = ctx.opts, out = [], segs = ctx.byNet.get(net) || [], chains = hdiChains(ctx, net, segs);
@@ -1361,18 +1376,17 @@ globalThis.WaffleSI = (() => {
       // The references of the first piece clear of the antipad, within RETURN_REACH of the via. A segment that
       // ends inside the antipad (a short escape stub) hands over to the segment that carries on from its end.
       const refsAt = ({s, e, m = v}) => {
-        const set = [], walked = new Set();
+        const walked = new Set();
         while (s && !walked.has(s)) {
           walked.add(s);
-          const pieces = results.get(s) || [], list = e === 0 ? pieces : [...pieces].reverse();
-          for (const p of list) {
-            if (dist(e === 0 ? p.a : p.b, m.at) > RETURN_REACH) return set;
-            if (p.antipad) continue;
-            [p.up, p.down].forEach((x, j) => { if (x.layer && p.checks[j] && x.status !== "void" && x.net != null) set.push({layer: x.layer, net: x.net}); });
-            if (set.length) return set;
+          const held = results.get(s) || [], {ends, refs} = held.ends ? held : returnRun(held), n = refs.length;
+          for (let i = 0; i < n; i++) {
+            const k = e === 0 ? i : n - 1 - i, at = 4 * k + 2 * e;
+            if (dist([ends[at], ends[at + 1]], m.at) > RETURN_REACH) return [];
+            if (refs[k]) return refs[k];
           }
           const end = e === 0 ? s.b : s.a, from = s;
-          if (dist(end, m.at) > RETURN_REACH) return set;
+          if (dist(end, m.at) > RETURN_REACH) return [];
           // (the end that takes over lies within the reach too: the kept analysis feeds a via those segments)
           s = segs.find(t => {
             if (walked.has(t) || t.layer !== from.layer) return false;
@@ -1381,7 +1395,7 @@ globalThis.WaffleSI = (() => {
           });
           if (s) e = dist(s.a, end) <= dist(s.b, end) ? 0 : 1;
         }
-        return set;
+        return [];
       };
       const layers = [...touching.keys()];
       for (let i = 0; i < layers.length; i++) for (let j = i + 1; j < layers.length; j++) {
@@ -1767,7 +1781,7 @@ globalThis.WaffleSI = (() => {
     // wide: the widest track, viaR: the largest via; holes wider than BIG are kept aside (id → object).
     let pourNets = new Set(), wide = 0, viaR = 0, mgMax = 0;
     const bigHoles = new Map(), BIG = 1;
-    const planes = new Map();
+    const planes = new Map(), refLists = new Map(); // (refLists: returnRun)
     // net → {tracks: Map id → {n, ev, xt, unc} (each a per-segment array, null where nothing),
     //        vias: Map id → rows, stale: Map id → bits, segs: Map id → Set of segment places (SEG),
     //        xks: Map id → Set of segment places (XT), runs: Set of layers whose run changed,
@@ -2468,6 +2482,8 @@ globalThis.WaffleSI = (() => {
       return sets;
     };
     // ---- one net, worked out where marked
+    // (made out here: K.bc keeps it until the next pass, and with it what is in scope where it is made)
+    const boardNetsOf = view => ({has: n => view.has(n) || pourNets.has(n)});
     K.net = function* (view, net) {
       let N = nets.get(net);
       if (N && N.result && !N.stale && !N.segs && !N.xks && !N.all) return N.result;
@@ -2537,13 +2553,12 @@ globalThis.WaffleSI = (() => {
       // and vias, the capacitors around a via), sorted into the board's order; the neighbour searches
       // read the kept board (B), as a context of the whole board would answer them. The rest is the
       // pass's (K.bc: the copper of each layer, the rules), made once a pass.
-      const boardNets = {has: n => view.has(n) || pourNets.has(n)};
       function* local(extra, partials = null) {
         const items = [...new Set(extra)].sort((a, b) => view.rank(a) - view.rank(b));
         K.read += items.length;
         pace.t = now();
         B.rank = view.rank;
-        const bc = K.bc ??= yield* buildContext(doc, defs, {...contextOptions(), items: [], boardNets}, null);
+        const bc = K.bc ??= yield* buildContext(doc, defs, {...contextOptions(), items: [], boardNets: boardNetsOf(view)}, null);
         const segs = [], byNet = new Map(), vias = [], holes = [], caps = [], viasByNet = new Map(), holesByNet = new Map();
         for (const i of items) {
           if (i.kind === "track") {
@@ -2594,7 +2609,7 @@ globalThis.WaffleSI = (() => {
         const segOf = at(ctx, net), holes = ctx.holesByNet.get(net) || [];
         // Each reworked segment: its pieces, events and runs.
         // (a segment worked out again replaces the pieces kept for it: kept), with the partner's below
-        const kept = (X, s, p) => { const l = X.pcs?.get(s.id); if (l) l[s.k] = p; return p; };
+        const kept = (X, s, p) => { const l = X.pcs?.get(s.id); if (l) l[s.k] = returnRun(p, refLists); return p; };
         for (const [t, ss] of pieceSegs) for (const x of ss) { const s = segOf.get(t.id + "\u0001" + x.k); if (s) putPieces(N, ctx, net, s, segCount(t), kept(N, s, yield* piecesOf(s, holes)), !!pair); }
         // Each changed track's crosstalk, read from its neighbours.
         for (const [t, ks] of mine.xt) for (const x of segsOfTrack(t)) { if (ks && !ks.has(x.k)) continue; const s = segOf.get(t.id + "\u0001" + x.k); if (!s) continue; if (due()) { yield; pace.t = now(); } putXt(N, net, s, segCount(t), contributions(ctx, s, net, mate)); }
@@ -2614,7 +2629,7 @@ globalThis.WaffleSI = (() => {
         }
         // Each via read again: the pieces of the segments it touches, then its rows.
         if (mine.via.size) {
-          // (the pieces of a segment a via touches are kept with the net, N.pcs: track id → by place,
+          // (what the vias read of a segment they touch is kept with the net, N.pcs: track id → by place,
           // read again only where the segment is marked, as its events are)
           for (const [t, ss] of feed) {
             let l = N.pcs?.get(t.id);
@@ -2625,7 +2640,7 @@ globalThis.WaffleSI = (() => {
               if (c && !pieces.has(s)) { pieces.set(s, c); continue; }
               const p = yield* piecesOf(s, holes);
               if (!l) (N.pcs ??= new Map()).set(t.id, l = []);
-              l[x.k] = p;
+              l[x.k] = returnRun(p, refLists);
             }
           }
           const ids = new Set([...mine.via].map(v => v.id));

@@ -14,12 +14,13 @@ globalThis.WaffleKeymapPresets = (() => {
     const L=globalThis.WaffleLazy;
     L?.register?.("WaffleVSKeys",{scripts:["packages/onboarding-compat/vscode-keys.js"],css:["packages/onboarding-compat/vscode-keys.css"],deps:["WaffleUIKit"]},[1,2,3,4,5,6,7,8,9].map(n=>"doc-tab-"+n));
   }
-  // [keys, command, when, hint label, any Shift] in hint order.
+  // Rows as in keymap.js, in hint order. Mod+arrows are also Ctrl+arrows on macOS, where those switch Spaces.
+  const NEW={was:""};
   const CLASSIC=[
     ...G.placementPrefix,
     ["Ctrl+Shift+M","measure-primitives","pcb","Measure primitives"],["D S E","board-edit-vertices","pcb","Edit board shape"],
     ...G.schematicView,
-    ["X","mirror-x","schematic && (placing || dragging)"],["Y","mirror-y","schematic && (placing || dragging)"],["Mod+F","find-text","schematic"],["Mod+H","find-replace"],["Mod+R","rubber-stamp"],["D R","rules",null,"Design rules"],
+    ["X","mirror-x","schematic && (placing || dragging)"],["Y","mirror-y","schematic && (placing || dragging)"],["Mod+F","find-text","schematic"],["Mod+H","find-replace"],["Mod+Alt+F","find-replace","",null,false,{...NEW,mac:true}],["Mod+R","rubber-stamp"],["D R","rules",null,"Design rules"],
     ...G.tunePourSwap,
     // Altium defaults (scripts/reachability.py lists the ones still missing): Tools » Design Rule Check,
     // Cross Probe, Annotate, Polygon Manager; Design » Layer Stack Manager, Update PCB, Classes.
@@ -32,7 +33,7 @@ globalThis.WaffleKeymapPresets = (() => {
     ["Ctrl+Shift+B","align-bottom","selection"],["Ctrl+Shift+H","distribute-h","selection"],["Ctrl+Shift+V","distribute-v","selection"],
     ["Ctrl+Shift+D","align-grid","selection"],
     ...["left","right","up","down"].flatMap(d=>{const K=d[0].toUpperCase()+d.slice(1);
-      return [["Ctrl+"+K,"nudge-"+d,"canvas && selection"],["Ctrl+Shift+"+K,"nudge-"+d+"-10","canvas && selection"]];}),
+      return [["Mod+"+K,"nudge-"+d,"canvas && selection",null,false,{was:"Ctrl+"+K}],["Mod+Shift+"+K,"nudge-"+d+"-10","canvas && selection",null,false,{was:"Ctrl+Shift+"+K}]];}),
     ["Mod+S","save"],["Mod+O","open"],["Mod+P","print"],["Mod+Z","undo"],["Mod+Shift+Z","redo"],["Mod+Y","redo"],["Mod+Alt+Z","history"],["Mod+C","copy"],["Mod+V","paste"],
     ["Mod+A","select-all"],["S L","lasso-select","!placing"],["T W P","pin-swap","pcb"],["T W G","gate-swap","pcb"],["T W O","swap-optimise","pcb"],["Mod+D","duplicate","schematic"],["Mod+X","cut"],
     ...G.swapHelp,
@@ -47,7 +48,8 @@ globalThis.WaffleKeymapPresets = (() => {
     ...G.deleteZoom,
     ["L","flip-side","pcb && (carrying || view3d && selection)"],["L","view-config","pcb && !placing && !carrying && !(view3d && selection)"],["Shift+F","find-similar","(pcb || schematic) && selection && !placing"],["Shift+H","hud","pcb"],["Ctrl+F","flip-board","pcb && canvas"],["Shift+E","snap-object","pcb"],["1","view-planning","pcb && !routing && !tuning && !placing"],["2","view-2d","pcb && !routing && !tuning && !placing"],["3","view-3d","pcb && !routing && !tuning && !placing"],["F12","query-panel"],["Shift+C","query-clear"],["Shift+S","layer-mode","pcb"],["Shift+G","grid-prev","!pcb"],
     ["W","route","!routing"],["H","pan"],["L","label","!pcb && !placing && !dragging && !sticky"],["R","rotate","!moving"],["R","rotate-cw","moving && rotatable"],
-    ["F","fit","!view3d"],["0","view3d-top","view3d"],["9","view3d-bottom","view3d"],["F","view3d-flip","view3d"],["G","grid-picker","pcb"],["G","grid-next","!pcb"],["Q","toggle-units"],["+","zoom-in"],["-","zoom-out"]
+    ["F","fit","!view3d"],["0","view3d-top","view3d"],["9","view3d-bottom","view3d"],["F","view3d-flip","view3d"],["G","grid-picker","pcb"],["G","grid-next","!pcb"],["Q","toggle-units"],["+","zoom-in"],["Mod++","zoom-in","",null,false,NEW],["-","zoom-out"],
+    ["M D","drag-object","","Drag",false,NEW]
   ];
   K.definePreset("classic",{title:"Waffle Classic",table:CLASSIC});
   K.definePreset("kicad",{title:"KiCad-like",base:"classic",bindings:{
@@ -56,8 +58,8 @@ globalThis.WaffleKeymapPresets = (() => {
       route:[b("W","schematic && !routing"),b("X","pcb && !routing"),b("Ctrl+W","!routing"),b("P W","schematic"),b("P T","pcb")],
       via:[b("Mod+Shift+V","pcb"),b("P V","pcb")],"align-top":[b("Ctrl+Shift+T","selection && !pcb")],"distribute-v":[b("Ctrl+Shift+V","selection && !pcb")],label:[b("L","schematic && !placing"),b("Mod+Shift+T","pcb"),b("P N","schematic"),b("P S","pcb")],
       junction:[b("J","schematic && !placing"),b("P J","schematic")],
-      "move-object":[b("M","!placing")],deselect:[],measure:[b("Mod+Shift+M")],"measure-primitives":[],fit:[b("Home")],"fit-objects":[b("Mod+Home")],
-      "zoom-in":[b("+")],"zoom-out":[b("F2"),b("-")],shortcuts:[b("Mod+F1"),b("?")],
+      "move-object":[b("M","!placing")],"drag-object":[b("G","!placing",NEW)],deselect:[],measure:[b("Mod+Shift+M")],"measure-primitives":[],fit:[b("Home")],"fit-objects":[b("Mod+Home")],
+      "zoom-in":[b("+"),b("Mod++","",NEW)],"zoom-out":[b("F2"),b("-")],shortcuts:[b("Mod+F1"),b("?")],
       "grid-next":[b("N","!routing")],"grid-prev":[b("Shift+N","!routing")],"grid-picker":[],"toggle-units":[b("Mod+U")],
       // KiCad flips with F; Classic's L stays while something is on the cursor.
       "flip-side":[...CLASSIC.filter(r=>r[1]==="flip-side").map(([key,,when])=>b(key,when)),b("F","pcb && !view3d && (selection || carrying)")],
@@ -182,7 +184,7 @@ globalThis.WaffleKeymapPresets = (() => {
     // Rotate and flip.
     ["R","rotate-ccw","rotatable && !routing && carrying"],["Shift+R","rotate-cw","rotatable && !routing && carrying"],
     ["Mod+R","rotate-ccw","rotatable && !routing"],["Mod+Shift+R","rotate-cw","rotatable && !routing"],
-    ["F","flip-side","pcb && !view3d && (selection || carrying)"],
+    ["F","flip-side","pcb && !view3d && (selection || carrying)"],["L","flip-side","pcb && view3d && (selection || carrying)",null,false,NEW],
     ["Shift+H","mirror-x","schematic && (selection || placing || dragging)"],["Shift+V","mirror-y","schematic && (selection || placing || dragging)"],
     // Tools: one letter each, as in Figma (V move, H hand).
     ["V","select","!routing","Select"],["H","pan","","Hand (pan)"],["R","route","!placing && !carrying","Route"],["W","route","!placing && !carrying","Wire"],
@@ -190,7 +192,7 @@ globalThis.WaffleKeymapPresets = (() => {
     ["N","label",SCH_IDLE,"Net label"],["N","unrouted",PCB_IDLE,"Unrouted connections"],["T","sch-text",SCH_IDLE,"Text"],["T","label",PCB_IDLE,"Text (string)"],
     ["J","junction",SCH_IDLE,"Junction"],["B","sch-bus",SCH_IDLE,"Bus"],["Shift+V","via",PCB_IDLE,"Via"],["D","route-diffpair",PCB_IDLE,"Differential pair"],
     ["U","length-tune",PCB_IDLE,"Length tuning"],["Shift+U","length-tune-pair",PCB_IDLE,"Diff pair tuning"],
-    ["M","measure","!placing","Measure"],["Shift+M","measure-primitives",PCB_IDLE,"Measure clearance"],["L","view-config",PCB_IDLE,"Layers"],
+    ["M","measure","!placing","Measure"],["Shift+M","measure-primitives",PCB_IDLE,"Measure clearance"],["L","view-config",PCB_IDLE+" && !(view3d && (selection || carrying))","Layers",false,{was:"L",wasWhen:PCB_IDLE}],
     ["C","comment-mode","!placing","Comment"],["Shift+L","lasso-select","!placing","Lasso"],["G","grid-next","","Next snap grid"],["Shift+G","grid-prev","","Previous snap grid"],["Shift+C","query-clear"],
     // View.
     ["Mod+=","zoom-in"],["Mod++","zoom-in"],["Mod+-","zoom-out"],K.documentFitBinding,["+","zoom-in"],["-","zoom-out"],["PageUp","zoom-in-pointer"],["PageDown","zoom-out-pointer"],
@@ -247,12 +249,12 @@ globalThis.WaffleKeymapPresets = (() => {
     "Alt+A":"Figma: align left.","Alt+D":"Figma: align right.","Alt+W":"Figma: align top.","Alt+S":"Figma: align bottom.","Alt+H":"Figma: align horizontal centres.","Alt+V":"Figma: align vertical centres.",
     "Alt+Shift+H":"Distribute horizontally (Figma's ⌃⌥H would be AltGr on European PC layouts).","Alt+Shift+V":"Distribute vertically.","Alt+G":"Align to grid.",
     "R":"Route (Figma-style tool letter). While placing or moving something that rotates, R rotates it.","Shift+R":"Rotate the other way while placing; routing conflict mode while routing.",
-    "Mod+R":"Rotate the selection without picking it up.","Mod+Shift+R":"Rotate the selection clockwise.","F":"KiCad: F flips a part to the other side. In 3D, flip the view.",
+    "Mod+R":"Rotate the selection without picking it up.","Mod+Shift+R":"Rotate the selection clockwise.","F":"KiCad: F flips a part to the other side. In 3D, flip the view (L flips the part).",
     "Shift+H":"Figma: flip horizontal (schematic mirror X).","Shift+V":"Figma: flip vertical (schematic mirror Y); on boards, the via tool; while routing, the via size chooser.",
     "V":"Figma: V is the move/select tool. While routing, V adds a via (KiCad).","H":"Figma: H is the hand tool.","W":"Wire (both editors run the route tool). While routing, W chooses the track width.",
     "P":"Place a component from the library.","Shift+P":"Boards: polygon pour. Sheets: power port.","N":"Sheets: net label. Boards: show unrouted connections.","T":"Text (sheets: text string; boards: string).",
     "J":"Junction.","B":"Bus.","Shift+B":"Bus routing.","D":"Differential pair routing.","U":"Length tuning (tune).","Shift+U":"Differential pair length tuning.",
-    "M":"Measure. While routing, M cycles the corner mode (90°, 45°, free).","Shift+M":"Measure clearance between primitives.","L":"Layers (View Configuration).",
+    "M":"Measure. While routing, M cycles the corner mode (90°, 45°, free).","Shift+M":"Measure clearance between primitives.","L":"Layers (View Configuration). In 3D with something selected, L flips it to the other side, as in the Altium-style set, because F flips the view there.",
     "C":"Figma: C is comments (annotate mode).","Shift+L":"Lasso select.","G":"Next snap grid.","Shift+G":"Previous snap grid.","Shift+C":"Clear the filter and net highlight.",
     "Mod+=":"macOS: Zoom In.","Mod++":"As ⌘=.","Mod+-":"macOS: Zoom Out.","Mod+0":"The native View › Fit document shortcut.","+":"Figma: + zooms in.","-":"Figma: − zooms out.",
     "PageUp":"Zoom in at the cursor.","PageDown":"Zoom out at the cursor.","Mod+[":"Safari, Finder, Xcode: Back (view history).","Mod+]":"Forward (view history).",

@@ -68,7 +68,7 @@ async function firstRevisionRead() {
     assert.equal(loads,2,"concurrent readers share the retry");
     assert.match(session.project.revisionsUnavailable.find(r=>r.letter==="A").reason,/asset.*missing/);
     assert.match(session.project.revisionsUnavailable.find(r=>r.letter==="B").reason,/incomplete/);
-    const copy = await restore({rows:[{id:"scratch",kind:"schematic"}],originals:[]},true);
+    const copy = await restore({rows:[{id:"scratch",kind:"schematic",owner:{id:"scratch",kind:"schematic",items:[]}}],originals:[]},true);
     assert.deepEqual(copy.savedRevisions.map(r=>r.letter), ["A"], "a separate recovery copy retains only revisions with complete chunks");
   } finally {
     await session?.close();

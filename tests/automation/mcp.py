@@ -2117,9 +2117,9 @@ class HeadlessToolTests(HeadlessFixture):
             self.assertEqual(json.loads(cli.stdout), plan)
             written = self.tool("run_command", dict(request, mode="write"))
             self.assertEqual((written["changes"], written["written"]), (0, None))
-        self.assertIn("read-only", self.tool("run_command", dict(find, args=dict(find["args"], replacement="")), error=True))
+        self.assertIn("read-only", self.tool("run_command", dict(find, args=dict(find["args"], replacement="11 nF")), error=True))
         self.assertIn("read-only", self.tool("run_command", dict(status, args={"action":"remove"}), error=True))
-        self.assertIn("read-only", self.tool("run_script", {"code":"return api.items.count()"}, error=True))
+        self.assertEqual(self.tool("run_script", {"code":"return api.items.count()", "mode":"write"})["changes"], 0)
         self.assertEqual(authored_files(self.dir), released)
 
     def test_allow_write_saves_atomically_with_conflict_detection(self):
@@ -3427,16 +3427,13 @@ class ProposalPublishTests(unittest.TestCase):
                 return server.Server.propose(stub, [{"component_id": "R1", "field": "value", "value": "4.7k"}])
             body = json.dumps(v2_body, ensure_ascii=False)
 
-            def revision_gate(tool, args):
-                return None
-
             def js(name, arguments, modules=()):
                 self.assertEqual((name, arguments["tool"], modules), ("proposal", "review_v2", ("folder-save-mcp",)))
                 return {"ops": 1, "version": 2, "owners": ["doc-1"], "summary": ["review_v2"]}, body
 
             stub = SimpleNamespace(
                 server=SimpleNamespace(path=project, folder=folder), loaded=("b" * 64,),
-                revision_gate=revision_gate, js=js)
+                js=js)
             return automation.Automation.finish(stub, "review_v2", {}, {"review": label})
 
         def staged(root, filename):

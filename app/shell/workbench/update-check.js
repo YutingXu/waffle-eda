@@ -485,7 +485,7 @@ globalThis.WaffleUpdate = (() => {
       finally { now.disabled = !enabled() || restarting; }
     };
     if (!(o.publicKey ?? PUBLIC_KEY)) say("This build has no release signing key, so it can\u2019t check for updates.", true);
-    return S.dialog({title: "Check for updates", className: "update-dialog", labelWidth: 120, body: [
+    return S.dialog({scope: "app", title: "Check for updates", className: "update-dialog", labelWidth: 120, body: [
       K.section("This version", {},
         K.propRow("Version", t("update.version", {version: APP_VERSION})),
         K.propRow("Project format", format(), {help: opens}),

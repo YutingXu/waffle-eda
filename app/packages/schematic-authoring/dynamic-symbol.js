@@ -114,16 +114,15 @@ globalThis.WaffleDynamicSymbol = (() => {
 
   // ------------------------------------------------------------------ settle (editor.js edit())
   // Adds a pin for every wire end on a dynamic body edge, names pins from net labels.
-  // Returns the number of pins added or renamed. library (optional): a list that receives the
-  // definitions changed, for the undo journal.
-  function settle(project, doc, library) {
+  // Returns the number of pins added or renamed.
+  function settle(project, doc) {
     if (doc?.kind !== "schematic" || !project?.library?.some?.(isDynamic)) return 0;
     const dynDefs = new Map(project.library.filter(isDynamic).map(d => [d.id, d]));
     const parts = doc.items.filter(i => i.kind === "part" && dynDefs.has(i.def));
     if (!parts.length) return 0;
     const ends = [];
     for (const w of doc.items) if (w.kind === "wire" && w.points?.length >= 2 && !A()?.isImplicitWire?.(w)) ends.push(w.points[0], w.points.at(-1));
-    const touched = new Set();
+    const touched = new Set(), library = [];
     let changes = 0;
     for (const part of parts) {
       const def = dynDefs.get(part.def), dyn = def.dynamic;
@@ -136,7 +135,7 @@ globalThis.WaffleDynamicSymbol = (() => {
         grow(dyn); touched.add(def); changes++;
       }
     }
-    for (const def of touched) { rebuild(def); library?.push(def); }
+    for (const def of touched) { rebuild(def); library.push(def); }
     // Auto-named pins take the net label of their net.
     const auto = parts.some(part => dynDefs.get(part.def).dynamic.pins.some(p => p.auto));
     if (auto) {
@@ -151,9 +150,10 @@ globalThis.WaffleDynamicSymbol = (() => {
           const n = net.byPin.get(part.id + "/" + pin.number), name = n && !A().isAutoNetName(n, net) ? n : pin.number;
           if (name !== pin.name) { pin.name = name; renamed = true; }
         }
-        if (renamed) { rebuild(def); changes++; library?.push(def); }
+        if (renamed) { rebuild(def); changes++; library.push(def); }
       }
     }
+    globalThis.WaffleUndoStore?.wrote?.({library}, project);
     return changes;
   }
 
@@ -230,7 +230,8 @@ globalThis.WaffleDynamicSymbol = (() => {
   function headless(project, a = {}) {
     const op = a.op || "list";
     const sheet = () => {
-      const d = a.document_id != null ? project.documents.find(x => x.id === a.document_id || x.name === a.document_id) : project.documents.find(x => x.kind === "schematic");
+      const d = a.document_id == null ? project.documents.find(x => x.kind === "schematic") :
+        Waffle.findDocument(project, a.document_id, "schematic") || Waffle.findDocument(project, a.document_id);
       if (!d) fail("The project has no schematic" + (a.document_id != null ? " " + a.document_id : "") + ".");
       if (d.kind !== "schematic") fail("Choose a schematic document.");
       return d;
@@ -278,7 +279,7 @@ globalThis.WaffleDynamicSymbol = (() => {
     if (doc?.kind !== "schematic") { host.info("Open a schematic sheet to place a dynamic connector."); return; }
     const at = host.pointer?.() || [0, 0];
     let made = null;
-    host.edit(() => { made = place(host.project(), doc, at); }, undefined, () => [{doc, items: [made.part]}, {library: [made.def]}]);
+    if (host.edit(() => { made = place(host.project(), doc, at); }, undefined, () => [{doc, items: [made.part]}, {library: [made.def]}]) === false) return;
     host.select([made.part.id], made.part.id);
     host.info("Placed " + made.part.ref + ". Draw wires to its edge to add pins; Design → Dynamic connector pins… renames, reorders and freezes them.");
   }

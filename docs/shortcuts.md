@@ -9,6 +9,8 @@ How to read the tables:
 - `Mod` is **Ctrl** on Windows and Linux and **⌘ Cmd** on macOS (Ctrl also works there). `Ctrl` written explicitly is Ctrl everywhere.
 - On macOS the **Altium-style** preset uses Command for commands such as duplicate (⌘D), find (⌘F), align left (⇧⌘L) and grid (⌘G). Use Control for wire or route (⌃W), measure (⌃M) and select net or find and replace (⌃H). macOS uses ⌘W, ⌘M and ⌘H for Close Window, Minimize and Hide. Control-click or Command-click highlights a board net. Double-click with the same modifier to cross-probe.
 - Keys shown one after another, such as `P` `W`, are a **sequence**: press them one at a time, as in Altium Designer®. The status bar shows the possible next keys after a prefix.
+- If the character that `Shift` and a digit types has its own shortcut, that shortcut runs. On French keyboards, and for 7 on German ones, add to a selection memory with `Mod+Shift` and the digit. On a Mac use Control+Shift for 3, 4 and 5, because macOS takes ⇧⌘3 to ⇧⌘5 for screenshots.
+- Waffle 0.8.7 and earlier saved a recorded `Shift` and digit as the character, such as `!`. That shortcut runs instead of the preset's `Shift+1`, and Keyboard Shortcuts cannot list the clash. To see it, remove that key in Keyboard Shortcuts and add it again.
 - **Context** says where a binding applies (for example only on boards, or only while routing).
 - Your bindings override preset bindings in the same context. A live sequence prefix still takes precedence over a single key. Keyboard Shortcuts flags both clashes and keys hidden by a sequence.
 - Shortcuts contributed by bundled extensions apply while those extensions are enabled.
@@ -219,31 +221,40 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Corner mode while moving | `Shift+Space` | Either while dragging or while objects follow the pointer, not routing, nothing to rotate |
 | Properties of the moving object | `Tab` | Canvas focused, either while dragging or while objects follow the pointer or while placing, tool has no properties, not tuning |
 | Store selection in memory 1 | `Mod+1` | Always |
-| Add selection to memory 1 | `Mod+Shift+1` | Always |
+| Add selection to memory 1 | `Shift+1` | Always |
+|  | `Mod+Shift+1` | Always |
 | Recall selection memory 1 (twice: fly to it) | `Alt+1` | Always |
 | Store selection in memory 2 | `Mod+2` | Always |
-| Add selection to memory 2 | `Mod+Shift+2` | Always |
+| Add selection to memory 2 | `Shift+2` | Always |
+|  | `Mod+Shift+2` | Always |
 | Recall selection memory 2 (twice: fly to it) | `Alt+2` | Always |
 | Store selection in memory 3 | `Mod+3` | Always |
-| Add selection to memory 3 | `Mod+Shift+3` | Always |
+| Add selection to memory 3 | `Shift+3` | Always |
+|  | `Mod+Shift+3` | Always |
 | Recall selection memory 3 (twice: fly to it) | `Alt+3` | Always |
 | Store selection in memory 4 | `Mod+4` | Always |
-| Add selection to memory 4 | `Mod+Shift+4` | Always |
+| Add selection to memory 4 | `Shift+4` | Always |
+|  | `Mod+Shift+4` | Always |
 | Recall selection memory 4 (twice: fly to it) | `Alt+4` | Always |
 | Store selection in memory 5 | `Mod+5` | Always |
-| Add selection to memory 5 | `Mod+Shift+5` | Always |
+| Add selection to memory 5 | `Shift+5` | Always |
+|  | `Mod+Shift+5` | Always |
 | Recall selection memory 5 (twice: fly to it) | `Alt+5` | Always |
 | Store selection in memory 6 | `Mod+6` | Always |
-| Add selection to memory 6 | `Mod+Shift+6` | Always |
+| Add selection to memory 6 | `Shift+6` | Always |
+|  | `Mod+Shift+6` | Always |
 | Recall selection memory 6 (twice: fly to it) | `Alt+6` | Always |
 | Store selection in memory 7 | `Mod+7` | Always |
-| Add selection to memory 7 | `Mod+Shift+7` | Always |
+| Add selection to memory 7 | `Shift+7` | Always |
+|  | `Mod+Shift+7` | Always |
 | Recall selection memory 7 (twice: fly to it) | `Alt+7` | Always |
 | Store selection in memory 8 | `Mod+8` | Always |
-| Add selection to memory 8 | `Mod+Shift+8` | Always |
+| Add selection to memory 8 | `Shift+8` | Not on boards |
+|  | `Mod+Shift+8` | Always |
 | Recall selection memory 8 (twice: fly to it) | `Alt+8` | Always |
 | Store selection in memory 9 | `Mod+9` | Always |
-| Add selection to memory 9 | `Mod+Shift+9` | Always |
+| Add selection to memory 9 | `Shift+9` | Always |
+|  | `Mod+Shift+9` | Always |
 | Recall selection memory 9 (twice: fly to it) | `Alt+9` | Always |
 | Rename designator or net | `F2` | Not placing |
 | Library: edit symbol | `E` | In the Library list |
@@ -394,6 +405,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 |  | `Mod+0` | Always |
 | Zoom in | `+` | Not on boards |
 |  | `Mod+=` | Always |
+|  | `Mod++` | Always |
 | Zoom out | `-` | Not on boards |
 |  | `Mod+-` | Always |
 | Zoom in at cursor | `PageUp` | Always |
@@ -578,7 +590,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 
 ## Waffle Classic
 
-Only the commands this preset changes are listed (176). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (168). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (Waffle Classic)
 
@@ -597,6 +609,7 @@ Only the commands this preset changes are listed (176). Everything else is as in
 | Find in project… | — | |
 | Find text… | `Mod+F` | On schematics |
 | Find and replace text… | `Mod+H` | Always |
+|  | `Mod+Alt+F` | Always |
 | Clipboard history (paste an earlier copy)… | — | |
 | Rotate clockwise | `Shift+Space` | Selection can rotate, not routing |
 |  | `R` | While moving, selection can rotate |
@@ -611,20 +624,12 @@ Only the commands this preset changes are listed (176). Everything else is as in
 | Distribute vertically | `Ctrl+Shift+V` | Something selected |
 | Align to grid | `Ctrl+Shift+D` | Something selected |
 | Lasso select | `S` `L` | Not placing |
-| Nudge selection left | `Ctrl+Left` | Canvas focused, something selected |
-| Nudge selection right | `Ctrl+Right` | Canvas focused, something selected |
-| Nudge selection up | `Ctrl+Up` | Canvas focused, something selected |
-| Nudge selection down | `Ctrl+Down` | Canvas focused, something selected |
-| Nudge selection left ×10 | `Ctrl+Shift+Left` | Canvas focused, something selected |
-| Nudge selection right ×10 | `Ctrl+Shift+Right` | Canvas focused, something selected |
-| Nudge selection up ×10 | `Ctrl+Shift+Up` | Canvas focused, something selected |
-| Nudge selection down ×10 | `Ctrl+Shift+Down` | Canvas focused, something selected |
 | Select net | — | |
 | Delete objects by clicking | — | |
 | Select inside area | — | |
 | Select outside area | — | |
 | Move selection | — | |
-| Drag object | — | |
+| Drag object | `M` `D` | Always |
 | Select touching line | — | |
 | Select connection | — | |
 | Select physical connection | — | |
@@ -718,6 +723,7 @@ Only the commands this preset changes are listed (176). Everything else is as in
 | Flip board view | `V` `B` | On boards |
 |  | `Ctrl+F` | On boards, canvas focused |
 | Zoom in | `+` | Always |
+|  | `Mod++` | Always |
 | Zoom out | `-` | Always |
 | Toggle visible grid | `Ctrl+Shift+G` | On schematics |
 | Measure distance | `Ctrl+M` | Always |
@@ -818,7 +824,7 @@ Only the commands this preset changes are listed (176). Everything else is as in
 
 ## KiCad-like
 
-Only the commands this preset changes are listed (191). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
+Only the commands this preset changes are listed (183). Everything else is as in the default preset. An empty key cell means the preset removes the default key.
 
 ### File (KiCad-like)
 
@@ -838,6 +844,7 @@ Only the commands this preset changes are listed (191). Everything else is as in
 | Find in project… | — | |
 | Find text… | `Mod+F` | On schematics |
 | Find and replace text… | `Mod+H` | Always |
+|  | `Mod+Alt+F` | Always |
 | Clipboard history (paste an earlier copy)… | — | |
 | Rotate clockwise | `Shift+Space` | Selection can rotate, not routing |
 |  | `R` | While moving, selection can rotate |
@@ -856,20 +863,12 @@ Only the commands this preset changes are listed (191). Everything else is as in
 |  | `F` | On boards, outside 3D view, either something selected or while moving or placing objects |
 | Swap selected components | `Alt+S` | Always |
 |  | `Mod+Alt+S` | Always |
-| Nudge selection left | `Ctrl+Left` | Canvas focused, something selected |
-| Nudge selection right | `Ctrl+Right` | Canvas focused, something selected |
-| Nudge selection up | `Ctrl+Up` | Canvas focused, something selected |
-| Nudge selection down | `Ctrl+Down` | Canvas focused, something selected |
-| Nudge selection left ×10 | `Ctrl+Shift+Left` | Canvas focused, something selected |
-| Nudge selection right ×10 | `Ctrl+Shift+Right` | Canvas focused, something selected |
-| Nudge selection up ×10 | `Ctrl+Shift+Up` | Canvas focused, something selected |
-| Nudge selection down ×10 | `Ctrl+Shift+Down` | Canvas focused, something selected |
 | Select net | — | |
 | Delete objects by clicking | — | |
 | Select inside area | — | |
 | Select outside area | — | |
 | Move selection | — | |
-| Drag object | — | |
+| Drag object | `G` | Not placing |
 | Select touching line | — | |
 | Select connection | — | |
 | Select physical connection | — | |
@@ -977,6 +976,7 @@ Only the commands this preset changes are listed (191). Everything else is as in
 | Fit design | `Home` | Always |
 | Fit objects | `Mod+Home` | Always |
 | Zoom in | `+` | Always |
+|  | `Mod++` | Always |
 | Zoom out | `F2` | Always |
 |  | `-` | Always |
 | Toggle visible grid | `Ctrl+Shift+G` | On schematics |
@@ -1206,6 +1206,7 @@ Only the commands this preset changes are listed (20). Everything else is as in 
 | Zoom in | `F11` | Always |
 |  | `+` | Not on boards |
 |  | `Mod+=` | Always |
+|  | `Mod++` | Always |
 | Zoom out | `F12` | Always |
 |  | `-` | Not on boards |
 |  | `Mod+-` | Always |
@@ -1268,6 +1269,7 @@ Only the commands this preset changes are listed (262). Everything else is as in
 | Align to grid | `Alt+G` | Something selected |
 | Lasso select | `Shift+L` | Not placing |
 | Flip to other side | `F` | On boards, outside 3D view, either something selected or while moving or placing objects |
+|  | `L` | On boards, in 3D view, either something selected or while moving or placing objects |
 | Find similar objects… | `Mod+E` | Either on boards or on schematics, something selected, not placing |
 | Lock selection | `Mod+Shift+L` | On boards, something selected |
 | Unlock selection | `Mod+Alt+Shift+L` | On boards, something selected |
@@ -1441,7 +1443,7 @@ Only the commands this preset changes are listed (262). Everything else is as in
 | Set custom snap spacing… | — | |
 | Toggle units (mil / mm) | `Mod+K` `Mod+U` | Always |
 | Measure distance | `M` | Not placing |
-| View configuration… | `L` | On boards, not placing |
+| View configuration… | `L` | On boards, not placing, unless in 3D view and either something selected or while moving or placing objects |
 | Cycle single-layer view | — | |
 | Show all commands (quick search) | `Mod+K` | Always |
 |  | `Mod+Shift+P` | Always |

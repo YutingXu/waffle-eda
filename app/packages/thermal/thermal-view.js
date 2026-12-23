@@ -131,13 +131,15 @@ globalThis.WaffleThermalView = (() => {
     stored = JSON.stringify(setup); synced = JSON.stringify(TH().normalize(setup));
   }
   function save() {
-    const doc = board();
-    if (!doc || doc.id !== docId || !setup || !owner.isCurrent()) return;
+    if (!setup || !owner.isCurrent()) return;
+    // The board shown here: another tab may already be in front.
+    const doc = H.project().documents.find(d => d.id === docId);
+    if (!doc) return;
     const next = TH().normalize(setup), text = JSON.stringify(next);
     if (text === synced || text === JSON.stringify(TH().read(doc)) && doc.thermal) return;
     if (!doc.thermal && text === JSON.stringify(TH().normalize({}))) return;   // defaults: nothing to store
     saving = true;
-    try { if (owner.edit(() => { TH().write(doc, next); }, undefined, [{doc, items: [], fields: ["thermal"]}]) === false) return; }
+    try { if (owner.editDocument(doc, ["thermal"], () => { TH().write(doc, next); }) === false) return; }
     catch (e) { H.info?.(e.message); return; }
     finally { saving = false; }
     synced = text; stored = JSON.stringify(TH().read(doc));

@@ -1579,6 +1579,7 @@ test("a tripped backstop stops the work itself, and a nested call never re-arms 
 
 test("MCP routing tools arm the backstop at ten times time_limit_ms (for each multi_route member) and fail with the time-limit text; direct calls stay unarmed", () => {
   for (const m of ["route-suggest-engine", "multi-route", "bus-route"]) require("../../app/packages/pcb-routing/" + m + ".js");
+  require("../../app/kernel/transactions/proposal.js");
   require("../../mcp/headless.js"); require("../../mcp/authoring.js");
   const call = (op, args = {}, body) => { try { return JSON.parse(globalThis.WaffleHeadless(JSON.stringify({op, args}), body).split("\n")[0]); } catch (e) { return {error:e.message}; } };
   const pad = (id, x, y, net) => ({id, kind:"pad", x, y, w:.6, h:.6, shape:"round", drill:0, layer:"Top", net});

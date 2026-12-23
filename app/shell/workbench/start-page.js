@@ -417,7 +417,7 @@ globalThis.WaffleStartPage = (() => {
         }
         target.append(line);
       }
-      guidePanel = WaffleShell.dialog({title:"Getting started", body:[body], frame:"banded", className:"sp-guide"});
+      guidePanel = WaffleShell.dialog({scope:"app", title:"Getting started", body:[body], frame:"banded", className:"sp-guide"});
     } catch (error) {
       if (dialog.open && opened === generation) status(error.message, true);
     }
@@ -542,7 +542,7 @@ globalThis.WaffleStartPage = (() => {
     globalThis.WaffleNavCommon?.shortcutTitle(skip, "Continue to editor", "Escape");
     rightHead.append(skip);
     d.append(body);
-    WaffleShell.adoptDialog(d, {title, body, defaultAction:false});
+    WaffleShell.adoptDialog(d, {title, body, scope:"app", defaultAction:false});
 
     const keymap = globalThis.WaffleKeymap, shortcuts = new Map();
     for (const b of [fresh, openProject]) {

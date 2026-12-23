@@ -2595,8 +2595,8 @@ async function ownerDialog(browser) {
       return out;
     });
     assert.deepEqual(scrolled, [["H2", false, false], ["TEXTAREA", true, true], ["TEXTAREA", true, true]], "the start point is scrolled into view, and only it");
-    // scope:"project" closes the dialog when its project is replaced (aborting a run, resolving null) and keeps it for a
-    // same-project replace; an app dialog stays. No listener outlives its dialog.
+    // A dialog closes when its project is replaced (aborting a run, resolving null) and stays through a same-project
+    // replace; an app dialog stays through both. No listener outlives its dialog.
     const scoped = await page.evaluate(async () => {
       const H = WaffleNavHost, on = H.on, live = new Set();
       H.on = (type, fn, options) => {
@@ -2605,12 +2605,12 @@ async function ownerDialog(browser) {
         const entry = {fn}; live.add(entry);
         return () => { live.delete(entry); return off(); };
       };
-      const make = (scope, run) => WaffleShell.dialog({title:"Scoped " + scope, scope, body:[],
+      const make = (scope, run) => WaffleShell.dialog({title:"Scoped " + (scope || "project"), scope, body:[],
         actions:[{label:"Cancel"}, {label:"Save", primary:true, run}]});
       try {
         let signal;
-        const project = make("project", (d, s) => { signal = s; return new Promise(() => {}); }), app = make("app");
-        const kept = make("project");
+        const project = make(undefined, (d, s) => { signal = s; return new Promise(() => {}); }), app = make("app");
+        const kept = make();
         project.querySelector(".is-primary").click();
         const listeners = live.size;
         [...live].at(-1).fn({sameProject:true});

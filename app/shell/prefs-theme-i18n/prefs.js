@@ -590,7 +590,7 @@ globalThis.WafflePrefs = (() => {
     body.append(nav, main);
     const st = el("p", "ui-status-line prf-status"); st.setAttribute("role", "status");
     d.append(body, st);
-    WaffleShell.adoptDialog(d, {title, body:[body, st], modeless:true, defaultAction:false});
+    WaffleShell.adoptDialog(d, {title, body:[body, st], modeless:true, scope:"app", defaultAction:false});
     d.addEventListener("close", () => discard(main.querySelector(".prf-page-body"))); // the next open builds it again
     d.addEventListener("keydown", event => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;

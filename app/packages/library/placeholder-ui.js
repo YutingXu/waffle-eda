@@ -209,7 +209,7 @@ globalThis.WafflePlaceholderUI = (() => {
     }
     if (all[0] && !all[0].missing.length) chosen = all[0];
     renderList(); renderView();
-    d = WaffleShell.dialog({title: "Resolve " + part.ref + " · " + kind.charAt(0).toUpperCase() + kind.slice(1), size: "large", labelWidth: 120, body: [split], scope: "project",
+    d = WaffleShell.dialog({title: "Resolve " + part.ref + " · " + kind.charAt(0).toUpperCase() + kind.slice(1), size: "large", labelWidth: 120, body: [split],
       actions: [{label: "Cancel", role: "dismiss"}, apply]});
     renderView();
     return d;
