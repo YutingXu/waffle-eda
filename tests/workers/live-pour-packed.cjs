@@ -158,7 +158,8 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(await compare("the rows held plain", {plain: true}), null, "no table is made for them");
     const held = await compare("a journal of two steps", {journal: 1}, app, false);
     if (name === "census") await compare("the rare shapes loose, as shipped", {many: "undefined"});
-    assert.ok(held.rows >= rows - 8 && held.rows <= rows + 8, name + ": the tables hold the board's rows and the journal's: " + held.rows + " for " + rows);
+    if (name === "generated") await compare("the rows held plain, a journal of two steps", {plain: true, journal: 1}, app, false);
+    assert.ok(held.rows >= rows && held.rows <= rows + 2, name + ": the tables hold the board's rows and the journal's: " + held.rows + " for " + rows);
     if (against) await compare("the other tree's worker", {}, against);
     console.log("  " + name + ": " + sent.length + " messages, " + refills + " refills, " + copper + " messages of copper, the same from every worker");
   }
