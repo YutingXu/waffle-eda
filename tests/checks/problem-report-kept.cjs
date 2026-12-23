@@ -18,6 +18,11 @@ const merged = ["layout.holeToHole", "layout.fab.holeToHole", "layout.silkToMask
 const plain = ["layout.clearance", "layout.width", "layout.unrouted"];
 const severities = ["fatal", "error", "warning", "hint"];
 const adapt = x => ({...x, objects: x.objects.map(id => ({id, doc: x.doc}))});
+// A board's DRC adapter tallies the findings that merge with no other engine's (drcTally): the report counts
+// them without their rows. made: the findings an adapter that tallies was asked for.
+const made = new Set();
+const boards = Object.fromEntries(["b1", "b2"].map(doc => [doc, Object.assign(x => (made.add(x), adapt(x)), {doc, tally: x => plain.includes(x.check) ? x.severity : null})]));
+const adapter = (doc, source) => source.startsWith("drc") && boards[doc] || adapt;
 let checked = 0, changed = 0;
 for (const [size, steps, seed0] of [[12, 400, 3], [2500, 60, 9]]) {
   let seed = seed0;
@@ -44,26 +49,46 @@ for (const [size, steps, seed0] of [[12, 400, 3], [2500, 60, 9]]) {
       const list = was.filter(x => !gone.includes(x)).concat(fresh);
       const kept = list.find(x => was.includes(x));
       const change = rnd(8) ? {from: was, gone: [...gone, finding(doc, source)], added: kept ? [...fresh, kept] : fresh} : {from: list.slice(), gone: [], added: []};
-      lists.set(key, list); K.publish(doc, source, list, adapt, {}, change); changed++;
+      lists.set(key, list); K.publish(doc, source, list, adapter(doc, source), {}, change); changed++;
       steady = rnd(3) > 0;
     }
     else if (op === 1 && lists.has(key)) {
       // The same findings again in a new list, and a list with one finding more.
       const list = rnd(2) ? lists.get(key).slice() : [...lists.get(key), finding(doc, source)];
-      lists.set(key, list); K.publish(doc, source, list, adapt);
+      lists.set(key, list); K.publish(doc, source, list, adapter(doc, source));
     } else {
       const list = Array.from({length: rnd(size) + 1}, () => finding(doc, source));
       // One engine's finding twice over (two acid traps on one track): it counts twice.
       if (rnd(3) === 0 && list.length) list.push({...list[0], key: source + ":" + serial++});
-      lists.set(key, list); K.publish(doc, source, list, adapt);
+      lists.set(key, list); K.publish(doc, source, list, adapter(doc, source));
     }
     if (!steady && rnd(4)) continue;
     steady = false;
-    const report = K.problemReport(project), active = report.active;
+    made.clear();
+    const report = K.problemReport(project);
+    const {total, bad} = report;
+    assert.ok([...made].every(x => !plain.includes(x.check)), "step " + k + ": a finding that is only counted has no row");
+    const active = report.active;
+    assert.deepEqual([report.total, report.bad], [total, bad]);
     assert.equal(report.total, active.length, "step " + k + ": the count kept equals the merged list's");
     assert.equal(report.bad, active.some(v => v.severity === "fatal" || v.severity === "error"), "step " + k + ": whether any is an error");
     checked++;
   }
+}
+// A hint is shadowed by what a board's findings report about its object, read from the ones that merge alone.
+{
+  for (const doc of ["b1", "b2", "project"]) K.clear(doc);
+  const real = Object.assign(x => (made.add(x), K.fromDRC(x, "b1")), {doc: "b1", tally: K.drcTally});
+  const found = [{type: "clearance", id: "c", otherId: "d", at: [0, 0]}, {type: "silkToMask", id: "s", at: [1, 1]}, {type: "unrouted", id: "u"}, {type: "width", id: "w", warning: true}];
+  assert.deepEqual(found.map(K.drcTally), ["error", null, "warning", "warning"]);
+  assert.deepEqual(found.map(x => K.fromDRC(x, "b1").severity), ["error", "error", "warning", "warning"]);
+  made.clear();
+  K.publish("b1", "drc", found, real);
+  const hint = id => ({check: "layout.hint.silk", source: "insights", domain: "layout", doc: "b1", objects: [{doc: "b1", id}], at: []});
+  assert.deepEqual([K.shadowed(hint("s")), K.shadowed(hint("c"))], [true, false]);
+  assert.equal(K.problemReport(project).total, 4);
+  assert.deepEqual([...made], [found[1]], "only the finding that merges was given a row");
+  assert.equal(K.problemReport(project).active.length, 4);
 }
 assert.ok(changed > 50, "lists published as changes: " + changed);
 console.log("problem-report-kept: ok (" + checked + " reports, " + changed + " publications as changes)");
