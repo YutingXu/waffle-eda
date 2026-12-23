@@ -223,7 +223,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   }
   // Keep holes that lie wholly inside the board and touch neither the edge,
   // a cutout nor another hole, so the solid stays valid.
-  function screenHoles(holes, rings, bodyOf, notes) {
+  function screenHoles(holes, rings, bodyOf, notes, stiffener = "") {
     const byBody = rings.map(() => []);
     if (!holes.length) return {holes, byBody};
     const edges = [];
@@ -258,18 +258,20 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     }
     for (const h of holes) if (into.has(h)) { kept.push(h); byBody[into.get(h)].push(h); }
     if (outside) notes.push(outside + " drill hole" + (outside === 1 ? " lies" : "s lie") + " outside the board or in a cutout and " + (outside === 1 ? "was" : "were") + " omitted.");
-    if (edge) notes.push(edge + " drill hole" + (edge === 1 ? " crosses" : "s cross") + " the board edge or a cutout and " + (edge === 1 ? "was" : "were") + " omitted.");
+    if (edge) notes.push(edge + " drill hole" + (edge === 1 ? " crosses" : "s cross") + (stiffener ? " the edge of stiffener " + stiffener : " the board edge or a cutout") + " and " + (edge === 1 ? "was" : "were") + " omitted" + (stiffener ? " from it." : "."));
     if (overlap) notes.push(overlap + " overlapping or duplicate drill hole" + (overlap === 1 ? " was" : "s were") + " omitted.");
     return {holes: kept, byBody};
   }
   // Rigid-flex regions (WaffleStackup.regionsResolved / rigid-flex.js). Each
   // region becomes its own flat body at its substack's height; free-standing
   // stiffeners are extra solids on any board. z in the resolved data is measured
-  // down from the top of the master stack, so z_up = t - z.
-  function flexRegions(doc, defs, t, notes) {
+  // down from the top of the master stack, so z_up = t - z: t is the nominal thickness for region
+  // bodies, and the height of that top above the substrate's bottom face when the board is one body.
+  function flexRegions(doc, defs, datum, notes) {
     if (!globalThis.WaffleRigidFlex) return {regions: null, stiffeners: []};
     let R;
     try { R = WaffleRigidFlex.regionsResolved(doc, defs); } catch (e) { notes.push("Rigid-flex regions could not be resolved: " + e.message); return {regions: null, stiffeners: []}; }
+    const face = R.split ? null : R.regions[0]?.layers.find(l => datum.copper.get(l.key)), t = face ? face.z0 + datum.copper.get(face.key)[1] : datum.nominal;
     const solid = s => ({name: s.name, side: s.side, z0: t - s.z1, z1: t - s.z0, material: s.material || ""}), list = R.regions;
     const stiffeners = R.stiffeners.filter(s => s.region == null).map(s => ({...solid(s), loop: orient(polyLoop(s.points.map(up)), true)}));
     if (!R.split) return {regions: null, stiffeners};
@@ -562,7 +564,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const material = globalThis.WaffleGeometryMaterial;
     const view = checkedView(doc, o.geometryView), needsBores = o.holes !== false || o.copper;
     const datum = datumOf(doc, defs, view);
-    const {regions, stiffeners} = flexRegions(doc, defs, datum.nominal, notes), substrate = datum.substrate;
+    const {regions, stiffeners} = flexRegions(doc, defs, datum, notes), substrate = datum.substrate;
     const t = regions ? datum.nominal : substrate?.[1] ?? 0;
     if (!substrate) note("The physical stack depth is unresolved.");
     const {shapes, exact} = boardShape(doc, notes), [profile, ...islands] = shapes;
@@ -609,7 +611,8 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       }
     }
     for (const s of stiffeners) {
-      const flat = flattenLoop(s.loop, 0.005), hs = holes.filter(h => WaffleGeometry.inFlatRing(h.x, h.y, flat));
+      // A hole across the stiffener's edge would break its solid; screenHoles leaves it out and says so.
+      const flat = flattenLoop(s.loop, 0.005), hs = screenHoles(holes.filter(h => WaffleGeometry.inFlatRing(h.x, h.y, flat)), [{outline: flat, cutouts: []}], () => 0, notes, s.name).holes;
       bodies.push({name: s.name, stiffener: true, color: COLORS.grey, prism: {loops: [s.loop, ...drillLoops(hs)], z0: s.z0, z1: s.z1}, holes: hs.length});
     }
     const name = String(doc.name || project.name || "Board");

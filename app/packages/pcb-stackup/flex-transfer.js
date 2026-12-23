@@ -10,11 +10,11 @@ globalThis.WaffleFlexTransfer = (() => {
   // "1 substack (Flex, flex), 3 board regions (…), 1 bend line (…), 2 coverlay layers", or "" for a board with none.
   function summary(stack) {
     if (!stack) return "";
-    const subs = stack.substacks || [], parts = [], name = row => row.name || row.id;
+    const rows = key => (Array.isArray(stack[key]) ? stack[key] : []).filter(Boolean), subs = rows("substacks"), parts = [], name = row => row.name || row.id;
     if (stack.main?.flex) parts.push("the flex setting of the main stack (" + name(stack.main) + ")");
     if (subs.length) parts.push(listed(subs.length, "substack", subs.map(s => name(s) + (s.flex ? ", flex" : ", rigid"))));
     for (const [key, noun] of [["regions", "board region"], ["bends", "bend line"], ["stiffeners", "stiffener"]])
-      if (stack[key]?.length) parts.push(listed(stack[key].length, noun, stack[key].map(name)));
+      if (rows(key).length) parts.push(listed(rows(key).length, noun, rows(key).map(name)));
     const layers = [stack, ...subs].flatMap(s => s.layers || []);
     for (const type of ["Coverlay", "Adhesive", "Stiffener"]) {
       const n = layers.filter(l => l.type === type).length;

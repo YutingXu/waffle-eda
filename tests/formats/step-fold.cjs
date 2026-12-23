@@ -95,7 +95,15 @@ const box=r=>r.bbox.map(v=>+v.toFixed(3));
   RF.addStiffener(doc,{name:"Tail",side:"Bottom",thickness:.3,material:"FR-4",points:[[48,1],[59,1],[59,11],[48,11]]});
   const text=S.build(p,doc,{deterministic:true}).text,flat=SI.tessellate(text),fold=S.build(p,doc,{deterministic:true,fold:1}),folded=SI.tessellate(fold.text);
   checkStepShell(S.parse(text),{folded:true});checkStepShell(S.parse(fold.text),{folded:true});
-  assert.equal(flat.stats.solids,before.stats.solids+1);near(vol(flat)-vol(before),11*10*.3,1e-3,"stiffener volume");near(before.bbox[2]-flat.bbox[2],.3,1e-6,"below the board");
+  assert.equal(flat.stats.solids,before.stats.solids+1);near(vol(flat)-vol(before),11*10*.3,1e-3,"stiffener volume");
+  // It lies on the face of the coverlay: under the copper and coverlay the board's own solid leaves out.
+  const L=RF.regionsResolved(doc,new Map()).regions[0].layers,base=L.filter(l=>l.type==="Dielectric").at(-1).z1;
+  near(before.bbox[2]-flat.bbox[2],L.at(-1).z1-base+.3,1e-5,"below the board");assert.ok(L.at(-1).z1-base>.05);
+  // A hole across its edge is left out of the stiffener, not of the board, and the report says so.
+  doc.items.push({id:"v",kind:"via",x:48.3,y:6,diameter:1.6,drill:1,layer:"Multi",net:"S"});
+  const cut=S.build(p,doc,{deterministic:true});checkStepShell(S.parse(cut.text),{folded:true});
+  near(vol(flat)-vol(SI.tessellate(cut.text)),Math.PI*.25*L.find(l=>l.type==="Dielectric").thickness,2e-3,"the hole in the board only");
+  assert.ok(cut.notes.some(n=>/crosses the edge of stiffener Tail and was omitted from it/.test(n)));
   assert.ok(folded.bbox[5]-folded.bbox[2]>20,"folded: "+box(folded));
 }
 

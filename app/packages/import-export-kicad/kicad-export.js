@@ -778,7 +778,7 @@ globalThis.WaffleKiCad = (() => {
       else if(o.kind==="polygon")pour(o);
       else addNote("Unsupported board item "+o.kind+" omitted.");
     }
-    const flexLoss=WaffleFlexTransfer.loss(doc,"KiCad"),flexDrawing=WaffleFlexTransfer.drawing(WaffleRigidFlex.regionsResolved(doc,defs),"Mechanical");
+    const flexLoss=WaffleFlexTransfer.loss(doc,"KiCad"),flexDrawing=flexLoss?WaffleFlexTransfer.drawing(WaffleRigidFlex.regionsResolved(doc,defs),"Mechanical"):[];
     for(const o of flexDrawing)boardObjects.push(...graphic(o,null,o.id));
     if(flexLoss){
       addNote(flexLoss+(flexDrawing.length?" Their outlines and bend lines are drawn on Dwgs.User for reference.":""));

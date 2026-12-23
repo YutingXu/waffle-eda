@@ -125,7 +125,7 @@ globalThis.WaffleRigidFlex = (() => {
       const P = pieces.pop(), hits = [];
       for (let s = 1; s < path.length; s++) for (let i = 0; i < P.length; i++) {
         const p = path[s - 1], q = path[s], c = cross(p, q, P[i], P[(i + 1) % P.length]);
-        if (c && c.u < 1 - 1e-12) hits.push({t:s - 1 + c.t, edge:i, u:c.u, at:[p[0] + (q[0] - p[0]) * c.t, p[1] + (q[1] - p[1]) * c.t]});
+        if (c) hits.push({t:s - 1 + c.t, edge:i, u:c.u, at:[p[0] + (q[0] - p[0]) * c.t, p[1] + (q[1] - p[1]) * c.t]});
       }
       hits.sort((x, y) => x.t - y.t);
       const uniq = hits.filter((h, k) => !k || dist(h.at, hits[k - 1].at) > 1e-7);
@@ -139,7 +139,9 @@ globalThis.WaffleRigidFlex = (() => {
         const B = [y.at, ...P.slice(y.edge + 1, n), ...P.slice(0, x.edge + 1), x.at, ...there];
         const clean = Q => Q.filter((v, i) => dist(v, Q[(i + 1) % Q.length]) > 1e-9);
         const qa = clean(A), qb = clean(B);
-        if (qa.length >= 3 && qb.length >= 3 && solid(qa, P) && solid(qb, P)) {pieces.push(qa, qb); done = true;}
+        // A true cut shares the area out; one along an edge the piece already has does not.
+        const exact = Math.abs(Math.abs(area(qa)) + Math.abs(area(qb)) - Math.abs(area(P))) <= 1e-6 * Math.abs(area(P));
+        if (exact && qa.length >= 3 && qb.length >= 3 && solid(qa, P) && solid(qb, P)) {pieces.push(qa, qb); done = true;}
       }
       if (!done) out.push(P);
     }
@@ -174,12 +176,17 @@ globalThis.WaffleRigidFlex = (() => {
     return null;
   }
   function holes(doc) {try {return globalThis.WaffleBoardShape?.holes?.(doc) || [];} catch {return [];}}
-  const storedRegions = doc => (Array.isArray(doc?.stackup?.regions) ? doc.stackup.regions : []).filter(r => Array.isArray(r?.points) && r.points.length >= 3);
+  const storedRegions = doc => (Array.isArray(doc?.stackup?.regions) ? doc.stackup.regions : []).filter(r => Array.isArray(r?.points) && r.points.length >= 3 && r.points.every(p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])));
+  // Bends or stiffeners as the schema reads them: an object this version cannot read is left out, not a crash in every check.
+  const readable = (doc, key) => (Array.isArray(doc?.stackup?.[key]) ? doc.stackup[key] : []).map((r, i) => S().cleanFlex(key, r, i)).filter(Boolean);
   // The board's regions on its present outline, or the whole board on the master stack.
-  function regions(doc) {
+  const regions = doc => tiling(doc).list;
+  // The same with how well they cover the board, which following the outline has to work out anyway.
+  function tiling(doc) {
     const st = storedRegions(doc), o = outline(doc);
-    if (st.length) return o ? followOutline(st, o) : st;
-    return o ? [{id:"board", name:"Board", stack:"main", points:o.map(p => [p[0], p[1]]), implicit:true}] : [];
+    if (!st.length) {const list = o ? [{id:"board", name:"Board", stack:"main", points:o.map(p => [p[0], p[1]]), implicit:true}] : []; return {list, cover:coverage(list, o)};}
+    const cover = coverage(st, o), list = o && !cover.ok ? followOutline(st, o) : st;
+    return {list, cover:list === st ? cover : coverage(list, o)};
   }
   // How well regions tile the outline: the total area matches, no two overlap and none leaves it.
   // Cutouts count as covered, since regions are split from the outline.
@@ -203,7 +210,6 @@ globalThis.WaffleRigidFlex = (() => {
   // where it ended on the old one, and every piece takes the region it had on
   // that side. Regions that were no clean tiling are returned as they are.
   function followOutline(regs, o) {
-    if (coverage(regs, o).ok) return regs;
     if (regs.length === 1) return [{...regs[0], points:o.map(p => [p[0], p[1]])}];
     const seams = [], joined = new Set([0]);
     for (let i = 0; i < regs.length; i++) for (let j = i + 1; j < regs.length; j++) {
@@ -217,7 +223,7 @@ globalThis.WaffleRigidFlex = (() => {
     // Seams that run on through a point form one line; at a T the stem ends on the line it meets.
     const lines = [], used = new Set(), flip = s => ({a:s.b, b:s.a, left:s.right, right:s.left});
     const next = (line, i) => {
-      let best = null, turn = -0.5;
+      let best = null, turn = -1.1;
       seams.forEach((s, k) => {
         if (used.has(k)) return;
         for (const e of [s, flip(s)]) {
@@ -238,15 +244,25 @@ globalThis.WaffleRigidFlex = (() => {
       while (next(aft.at(-1), aft));
       lines.push([...aft.slice(1).reverse().map(flip), ...fore]);
     });
-    const onLine = (p, own) => lines.some(l => l !== own && l.some(s => segDist(p, s.a, s.b) < 1e-5));
-    // An end on the old board edge runs on to the new one; an end on another line only just crosses it.
-    const reach = (line, end, from, p) => {
-      const d = unit(from, p), far = onLine(p, line) || !inside(p, o) ? 0 : ray(p, d, o) || 0, e = far + 1e-3;
+    // Did p lie on the old board edge: does an edge no two regions share start or pass there?
+    const atEdge = p => regs.some(({points:P}) => P.some((v, i) => {
+      const w = P[(i + 1) % P.length];
+      return segDist(p, v, w) < 1e-5 && [v, w].some(q => {
+        const l = dist(p, q), d = unit(p, q), e = Math.min(l / 2, 1e-3), m = [p[0] + d[0] * e, p[1] + d[1] * e];
+        return l > 1e-5 && !seams.some(s => segDist(m, s.a, s.b) < 1e-6);
+      });
+    }));
+    // An end on the old board edge runs on to the new one (of lines that end in one point, the first);
+    // an end on another line only just crosses it.
+    const run = [], reach = (end, from, p) => {
+      const on = inside(p, o) && !run.some(q => dist(p, q) < 1e-5) && atEdge(p);
+      if (on) run.push(p);
+      const d = unit(from, p), e = (on ? ray(p, d, o) || 0 : 0) + 1e-3;
       return {...end, a:p, b:[p[0] + d[0] * e, p[1] + d[1] * e]};
     };
     const paths = lines.map(line => {
       const first = line[0], last = line.at(-1);
-      return [flip(reach(line, flip(first), first.b, first.a)), ...line, reach(line, last, last.a, last.b)];
+      return [flip(reach(flip(first), first.b, first.a)), ...line, reach(last, last.a, last.b)];
     });
     let pieces = [o];
     // A line that ends on another cuts only once that one has been cut, so go round again while pieces appear.
@@ -268,7 +284,6 @@ globalThis.WaffleRigidFlex = (() => {
     }
     return regs.flatMap(r => out.filter(p => p.id === r.id)).concat(out.filter(p => !regs.some(r => r.id === p.id)));
   }
-  const bends = doc => Array.isArray(doc?.stackup?.bends) ? doc.stackup.bends : [];
   // The stored stack of a doc, created from the derived default when needed,
   // so region and bend edits have somewhere to live.
   function storedStack(doc, defs) {
@@ -321,7 +336,7 @@ globalThis.WaffleRigidFlex = (() => {
   // drawn on the one the stored regions had). Mutates doc.stackup.
   function setRegions(doc, list, defs) {
     const st = storedStack(doc, defs);
-    if (st.bends?.length) {const now = regionsResolved(doc, defs).bends; st.bends = st.bends.map((b, i) => ({...b, a:now[i].a, b:now[i].b}));}
+    if (st.bends?.length) {const now = new Map(regionsResolved(doc, defs).bends.map(b => [b.id, b])); st.bends = st.bends.map(b => now.has(b?.id) ? {...b, a:now.get(b.id).a, b:now.get(b.id).b} : b);}
     st.regions = list.map(r => ({id:r.id, name:r.name || r.id, stack:r.stack || "main", points:r.points.map(p => [+p[0], +p[1]])}));
     S().touch?.(doc);
   }
@@ -427,7 +442,7 @@ globalThis.WaffleRigidFlex = (() => {
     let z = 0;
     for (const l of stack.layers) {if (isCopper(l)) masterZ.set(l.key, z); z += l.thickness;}
     const facts = new Map(subs.map(s => [s.id, {...stackFacts(s, masterZ), id:s.id, name:s.name, flex:!!s.flex}]));
-    const main = facts.get("main"), o = outline(doc), kept = storedRegions(doc), list = regions(doc), moved = kept.length && list !== kept && list.some((r, i) => r.points !== kept[i]?.points);
+    const main = facts.get("main"), o = outline(doc), kept = storedRegions(doc), {list, cover} = tiling(doc), moved = kept.length && list !== kept && list.some((r, i) => r.points !== kept[i]?.points);
     const regs = list.map(r => {
       const f = facts.get(r.stack) || main;
       return {id:r.id, name:r.name || r.id, stack:f.id, stackName:f.name, flex:f.flex, implicit:!!r.implicit, points:r.points, box:box(r.points), area:Math.abs(area(r.points)),
@@ -435,7 +450,7 @@ globalThis.WaffleRigidFlex = (() => {
         layers:f.layers, stiffeners:f.stiffeners, coverlay:f.coverlay};
     });
     const regionAt = p => regs.find(r => inBox(p, r.box) && inside(p, r.points)) || null;
-    const bl = bends(doc).map(raw => {
+    const bl = readable(doc, "bends").map(raw => {
       const b = moved ? reachEdges(raw, kept, regionAt) : raw;
       const dx = b.b[0] - b.a[0], dy = b.b[1] - b.a[1], len = Math.hypot(dx, dy) || 1, d = [dx / len, dy / len], n = [-d[1], d[0]];
       const mid = [(b.a[0] + b.b[0]) / 2, (b.a[1] + b.b[1]) / 2], reg = regionAt(mid);
@@ -448,9 +463,8 @@ globalThis.WaffleRigidFlex = (() => {
         region:reg?.id || null, flex:!!reg?.flex, thickness:reg?.thickness || 0, copperCount:reg?.copper.length || 0,
         neutralZ:reg ? (reg.zTop + reg.zBottom) / 2 : 0, axis:{origin:b.a, direction:d, normal:n, length:len}, zone};
     });
-    const cover = coverage(regs, o);
     const stiffeners = regs.flatMap(r => r.stiffeners.map(s => ({...s, id:r.id, name:r.name, region:r.id, points:r.points, box:r.box})));
-    for (const s of doc?.stackup?.stiffeners || []) {
+    for (const s of readable(doc, "stiffeners")) {
       // A shape of its own sits on the face of the region under most of it.
       const b = box(s.points), g = regionAt([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]) || regionAt(s.points[0]) || {zTop:main.zTop, zBottom:main.zBottom, id:null}, top = s.side === "Top";
       stiffeners.push({side:s.side, material:s.material, thickness:s.thickness, z0:top ? g.zTop - s.thickness : g.zBottom, z1:top ? g.zTop : g.zBottom + s.thickness,
@@ -753,14 +767,28 @@ globalThis.WaffleRigidFlex = (() => {
   const flat = pts => pts.flatMap(p => [p[0], p[1]]);
   // Coverlay pad openings grow by the Flex Construction rule's expansion.
   const coverlayGrowth = (doc, project) => globalThis.WaffleRules?.query?.(doc, "flexBuild", {}, {project})?.coverlayExpansion ?? 0.1;
-  // The openings in one side's coverlay: every pad on that side grown by the rule, and every closed
-  // filled shape drawn on that side's solder mask layer, which makes a custom or ganged opening.
-  // [{poly, at, id, label, region}], for pads and shapes whose centre lies in a region with coverlay.
+  // The openings in one side's coverlay: every pad on that side grown by the rule, and every filled
+  // shape on that side's solder mask layer, drawn on the board or in a footprint, which makes a custom
+  // or ganged opening. [{poly, at, id, label, region, drawn}]: region is the one with coverlay under its
+  // centre, or else one it reaches into. An opening cuts every coverlay it covers.
   function coverlayOpenings(doc, defs, side, options = {}) {
     const R = regionsResolved(doc, defs), regs = R.regions.filter(g => g.coverlay[side]), out = [];
     if (!regs.length) return out;
     const grow = options.expansion ?? coverlayGrowth(doc, options.project), L = WaffleResolvedLand, PCB = WafflePCBAppearance;
-    const add = (poly, at, id, label) => {const region = regs.find(g => inBox(at, g.box) && inside(at, g.points)); if (region) out.push({poly, at, id, label, region});};
+    const add = (poly, at, id, label, drawn = false) => {
+      const b = box(poly), near = regs.filter(g => boxesMeet(b, g.box)), region = near.find(g => inside(at, g.points)) || near.find(g => areaOverlap(poly, g.points));
+      if (region) out.push({poly, at, id, label, region, drawn});
+    };
+    const C = WaffleGeometryCurves, addShape = (s, layer, frame, id, label) => {
+      if (layer !== side + " mask" || !s.fill || s.keepout || s.cutout || C.artworkPolarity(s) === "clear") return;
+      C.artworkInk(s, s.width || 0, ink => {
+        if (ink.kind !== "region") return;
+        for (const {outer} of C.placeArea(ink.islands, frame)) {
+          const poly = C.project(outer, 0.005, {closed:true}).slice(0, -1), b = box(poly);
+          if (poly.length >= 3) add(poly, [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], id, label, true);
+        }
+      });
+    };
     const addPad = (p, parent) => {
       const layer = PCB.padLayer(parent, p);
       if (layer !== "Multi" && layer !== side) return;
@@ -771,8 +799,11 @@ globalThis.WaffleRigidFlex = (() => {
     };
     for (const i of doc.items) {
       if (i.kind === "pad") addPad(i, null);
-      else if (i.kind === "part") for (const p of Waffle.placedFootprint(defs, i, doc)?.pads || []) addPad(p, i);
-      else if (i.layer === side + " mask" && i.fill && i.closed !== false && Array.isArray(i.points) && i.points.length >= 3) {const b = box(i.points); add(i.points, [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], i.id, "Opening " + (i.name || i.id));}
+      else if (i.kind === "part") {
+        const fp = Waffle.placedFootprint(defs, i, doc);
+        for (const p of fp?.pads || []) addPad(p, i);
+        for (const s of fp?.shapes || []) addShape(s, PCB.shapeLayer(i, s), C.artworkFrame(i), i.id, "Opening in " + (i.ref || i.id));
+      } else if (i.kind === "graphic") addShape(i, i.layer, null, i.id, "Opening " + (i.name || i.id));
     }
     return out;
   }
@@ -791,7 +822,7 @@ globalThis.WaffleRigidFlex = (() => {
       if (!regs.length) continue;
       // Openings may overlap (a ganged opening over its pads) or cross the region edge, so they are cut out of the coverlay together.
       const openings = coverlayOpenings(doc, defs, side, {project:opts.project});
-      const features = regs.flatMap(g => WafflePolygonPour.boolean([[g.points], openings.filter(o => o.region === g).map(o => o.poly)], w => w[0] !== 0 && w[1] === 0, 1e6))
+      const features = regs.flatMap(g => WafflePolygonPour.boolean([[g.points], openings.filter(o => boxesMeet(box(o.poly), g.box)).map(o => o.poly)], w => w[0] !== 0 && w[1] === 0, 1e6))
         .map(p => ({t:"pour", fn:null, rings:[p.outline, ...p.holes].map(flat)}));
       out.push({...filmLayer(side + " coverlay"), features, openings});
     }
@@ -898,6 +929,6 @@ globalThis.WaffleRigidFlex = (() => {
   }
 
   return Object.freeze({regions, setRegions, splitRegion, mergeRegions, splitPolygon, assignStack, addBend, editBend, removeBend, addStiffener, editStiffener, removeStiffener,
-    regionsResolved, regionAt, stacksAlong, piecesAlong, minBendRadius, bansVias, unmarkedFlex, RATIOS, check, filmLayer, fabLayers, coverlayOpenings, fabNotes, setPlanning, planning:isPlanning, drawPlanning,
+    regionsResolved, regionAt, stacksAlong, piecesAlong, minBendRadius, bansVias, unmarkedFlex, sharedEdges, RATIOS, check, filmLayer, fabLayers, coverlayOpenings, fabNotes, setPlanning, planning:isPlanning, drawPlanning,
     geometry:Object.freeze({area, inside, box, segDist, segSegDist, convexOverlap, polyOverlap, areaOverlap, segInside}), has:own});
 })();

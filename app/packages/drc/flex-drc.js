@@ -185,13 +185,14 @@ globalThis.WaffleFlexDRC = (() => {
     if (r.minWeb > 0) {
       for (const side of ["Top", "Bottom"]) {
         const open = RF().coverlayOpenings(doc, defs, side, {expansion:r.coverlayExpansion}).filter(o => o.region.flex).map(o => ({...o, box:G.box(o.poly)}));
+        const drawn = open.filter(o => o.drawn);
         let count = 0;
         for (let i = 0; i < open.length && count < 500; i++) for (let j = i + 1; j < open.length; j++) {
           const p = open[i], q = open[j];
           if (!meet(p.box, q.box, r.minWeb)) continue;
           const gap = polyGap(p.poly, q.poly);
           // Pads under one drawn opening share it.
-          if (gap > EPS && gap < r.minWeb - EPS && !open.some(o => G.areaOverlap(o.poly, p.poly) && G.areaOverlap(o.poly, q.poly) && o !== p && o !== q)) {
+          if (gap > EPS && gap < r.minWeb - EPS && !drawn.some(o => o !== p && o !== q && meet(o.box, p.box, 0) && meet(o.box, q.box, 0) && G.areaOverlap(o.poly, p.poly) && G.areaOverlap(o.poly, q.poly))) {
             count++;
             flag(r, {id:p.id, title:"Coverlay web " + p.label + " – " + q.label + " (" + side + ")", detail:"Warning: " + gap.toFixed(3) + " mm of coverlay between the openings in " + p.region.name + " (minimum " + r.minWeb + " mm); space the pads or gang the openings",
               at:[(p.at[0] + q.at[0]) / 2, (p.at[1] + q.at[1]) / 2], severity:"warning", warning:true});

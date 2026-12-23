@@ -1381,7 +1381,7 @@ globalThis.WaffleAltiumExport = (() => {
     }
     // Altium's own keys for substacks and board regions are not documented, and a file it refuses is worse than a
     // stated loss. The drawing uses the layer the fabrication outputs use (rigid-flex.js fabLayers).
-    const flexLoss = WaffleFlexTransfer.loss(doc, "Altium"), flexDrawing = WaffleFlexTransfer.drawing(WaffleRigidFlex.regionsResolved(doc, defs), "Mechanical 15");
+    const flexLoss = WaffleFlexTransfer.loss(doc, "Altium"), flexDrawing = flexLoss ? WaffleFlexTransfer.drawing(WaffleRigidFlex.regionsResolved(doc, defs), "Mechanical 15") : [];
     for (const o of flexDrawing) graphic(o, null);
     if (flexLoss) {
       report(flexLoss + (flexDrawing.length ? " Their outlines and bend lines are drawn on Mechanical 15 for reference." : ""));

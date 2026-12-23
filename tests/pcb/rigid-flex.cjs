@@ -229,6 +229,57 @@ const doc=board(),defs=new Map();
   const odd=board();odd.stackup.regions=[{id:"a",name:"A",stack:"main",points:[[0,0],[20,0],[20,20],[0,20]]},{id:"b",name:"B",stack:"flex",points:[[30,0],[60,0],[60,20],[30,20]]}];
   assert.equal(RF.regionsResolved(odd,new Map()).coverage.ok,false);
 }
+// Outline changes that meet a split line: a tab cut from a split board, a flex tail that starts at the
+// rigid part's edge, two lines from one point and a line with a sharp corner. Nothing is lost or handed over.
+{
+  const none=new Map(),big=[[0,0],[70,0],[70,25],[0,25]];
+  const after=(lines,outline,stacks={})=>{
+    const d=board();for(const l of lines)assert.ok(RF.splitRegion(d,l,{defs:none}).ok);
+    for(const [stack,p] of Object.entries(stacks))RF.assignStack(d,RF.regionAt(d,p,none).id,stack,none);
+    const n=RF.regions(d).length;d.outline=outline;const res=RF.regionsResolved(d,none);
+    assert.ok(res.coverage.ok);assert.deepEqual(res.coverage.gone,[]);assert.ok(res.regions.length>=n);return res;
+  };
+  let res=after([{a:[0,5],b:[60,5]},[[14,0],[14,16],[25,16],[25,0]]],big,{flex:[20,3]});
+  assert.equal(res.regionAt([20,3]).stack,"flex");assert.equal(res.regionAt([65,3]).stack,"main");
+  for(const corner of [[[0,2],[2,0],[60,0],[60,20],[0,20]],big]){
+    res=after([[[30,20],[15,0]],[[30,20],[45,0]]],corner,{flex:[30,5]});
+    assert.equal(res.regionAt([30,5]).stack,"flex","between two lines from one point");assert.equal(res.regionAt([5,10]).stack,"main");
+  }
+  res=after([[[15,0],[15,12],[25,16],[15,20]]],[[0,2],[2,0],[60,0],[60,20],[0,20]],{flex:[40,10]});
+  assert.equal(res.regions.length,2);assert.equal(res.regionAt([40,10]).stack,"flex","a line that turns back");
+  const tail=(x0,x1,y1=40,y=20)=>[[0,0],[60,0],[60,y],[x1,y],[x1,y1],[x0,y1],[x0,y],[0,y]];
+  const d=board();d.outline=tail(25,35);assert.ok(RF.splitRegion(d,{a:[25,20],b:[35,20]},{defs:none}).ok,"a split where the tail starts");
+  RF.assignStack(d,RF.regionAt(d,[30,30],none).id,"flex",none);
+  for(const [name,o,area] of [["longer",tail(25,35,60),400],["wider",tail(20,40),400],["narrower",tail(28,32),80],["chamfer",[[0,2],[2,0],...tail(25,35).slice(1)],200]]){
+    d.outline=o;const g=RF.regionsResolved(d,none);
+    assert.ok(g.coverage.ok,name);assert.equal(g.regionAt([30,30]).stack,"flex",name);assert.equal(g.regionAt([5,10]).stack,"main",name);
+    close(g.regions.find(r=>r.stack==="flex").area,area,1e-6,name);
+  }
+  // A track on an inner layer in the tail is still found after the tail was widened.
+  d.outline=tail(20,40);d.items=[{id:"in",kind:"track",layer:"Inner 1",net:"A",width:.2,points:[[30,25],[30,35]]}];
+  assert.deepEqual(R.drc(d,none,R.create(),{types:["flexLayers"]}).violations.map(v=>v.id),["in"]);
+}
+// Rows this version cannot read, as a later one might store them, are left out: every check still runs.
+{
+  for(const [key,rows] of [["stiffeners",[null,{id:"s",side:"Top",thickness:.2,shape:"rect"}]],["bends",[null,{id:"b"}]],["regions",[{id:"r",stack:"main",points:[[0,0],null,[1,1]]}]]]){
+    const d=board(),none=new Map();d.stackup[key]=rows;S.touch(d);
+    d.items=[{id:"a",kind:"track",layer:"Top",net:"A",width:.2,points:[[5,5],[15,5]]},{id:"b",kind:"track",layer:"Top",net:"B",width:.2,points:[[5,5.1],[15,5.1]]}];
+    const out=R.drc(d,none,R.create());
+    assert.equal(RF.regionsResolved(d,none).regions.length,1);assert.ok(out.violations.some(v=>v.type==="clearance"),key);assert.ok(!out.notes.some(n=>/skipped/.test(n)),key);
+  }
+}
+// Coverlay openings cut every coverlay they cover, wherever their centre lies, and footprints can bring their own.
+{
+  const d=board(),none=new Map(),ringArea=r=>Math.abs(r.reduce((a,v,i)=>i%2?a:a+v*r[(i+3)%r.length]-r[(i+2)%r.length]*r[i+1],0)/2);
+  for(const x of [20,40])RF.splitRegion(d,{a:[x,0],b:[x,20]},{defs:none});
+  for(const x of [30,50])RF.assignStack(d,RF.regionAt(d,[x,10],none).id,"flex",none);
+  const left=(lib=none)=>RF.fabLayers(d,lib).layers.find(l=>l.key==="Top coverlay").features.reduce((s,f)=>s+ringArea(f.rings[0])-f.rings.slice(1).reduce((t,h)=>t+ringArea(h),0),0);
+  for(const [x0,x1,open] of [[35,46,55],[12,26,30]]){
+    d.items=[{id:"o",kind:"graphic",layer:"Top mask",fill:true,closed:true,points:[[x0,5],[x1,5],[x1,10],[x0,10]]}];close(left(),800-open,1e-3,x0+" to "+x1);
+  }
+  const lib=new Map([["fp",{id:"fp",name:"T",footprint:{pads:[],shapes:[{kind:"path",layer:"Top mask",fill:true,closed:true,points:[[-2,-1],[2,-1],[2,1],[-2,1]]}]}}]]);
+  d.items=[{id:"J1",kind:"part",def:"fp",ref:"J1",x:50,y:10,angle:90,pinNets:{}}];close(left(lib),800-8,1e-3,"a footprint's own opening");
+}
 // Curved and stepped split lines, and merging.
 {
   const d=board(),arc=[];for(let k=0;k<=24;k++){const t=-Math.PI/2+Math.PI*k/24;arc.push([20+6*Math.cos(t),10+10*Math.sin(t)]);}

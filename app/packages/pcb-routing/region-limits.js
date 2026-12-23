@@ -21,30 +21,12 @@ globalThis.WaffleRegionLimits = (() => {
     return cache.get(resolved);
   }
 
-  // The stretches two region outlines share, shortened by GAP at both ends.
-  function seams(P, Q) {
-    const out = [];
-    for (let i = 0; i < P.length; i++) {
-      const a = P[i], b = P[(i + 1) % P.length], length = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      if (!(length > GAP)) continue;
-      const ux = (b[0] - a[0]) / length, uy = (b[1] - a[1]) / length;
-      const along = p => (p[0] - a[0]) * ux + (p[1] - a[1]) * uy, off = p => Math.abs((p[1] - a[1]) * ux - (p[0] - a[0]) * uy);
-      for (let j = 0; j < Q.length; j++) {
-        const c = Q[j], d = Q[(j + 1) % Q.length];
-        if (off(c) > GAP || off(d) > GAP) continue;
-        const from = Math.max(0, Math.min(along(c), along(d))) + GAP, to = Math.min(length, Math.max(along(c), along(d))) - GAP;
-        if (to > from) out.push([[a[0] + ux * from, a[1] + uy * from], [a[0] + ux * to, a[1] + uy * to]]);
-      }
-    }
-    return out;
-  }
-
   function build(resolved, copper) {
     const index = globalThis.WafflePCBAppearance.index, {inRing, pointSegmentDistanceSquared} = globalThis.WaffleGeometry;
     const {regions, bends} = resolved;
     const lacking = regions.map(r => copper.filter(layer => !r.copperIndex.has(index(layer))));
     // Where no track may run: {layers, region, points}. Two points are the seam between two regions that
-    // both lack the layers: a line along it is in neither, and on no copper layer either.
+    // both lack the layers, GAP short at both ends: a line along it is in neither, and on no copper layer either.
     const tracks = [];
     regions.forEach((r, i) => {
       if (!lacking[i].length) return;
@@ -52,7 +34,10 @@ globalThis.WaffleRegionLimits = (() => {
       if (points) tracks.push({layers:lacking[i], region:r.name, points});
       for (let j = i + 1; j < regions.length; j++) {
         const layers = lacking[i].filter(layer => lacking[j].includes(layer));
-        if (layers.length) for (const points of seams(r.points, regions[j].points)) tracks.push({layers, region:r.name, points});
+        if (layers.length) for (const [a, b] of globalThis.WaffleRigidFlex.sharedEdges(r.points, regions[j].points)) {
+          const k = GAP / Math.hypot(b[0] - a[0], b[1] - a[1]), at = t => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+          tracks.push({layers, region:r.name, points:[at(k), at(1 - k)]});
+        }
       }
     });
     if (!tracks.length && !bends.length && !regions.some(r => r.flex)) return null;

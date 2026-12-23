@@ -1605,8 +1605,6 @@ globalThis.WaffleAutorouter = (() => {
   }
 
   // ---------------------------------------------------------------- job
-  // Turns a board into a routing job. scope: {nets?:Set|Array, connections?:[{from,to}],
-  // components?:Set|Array of part ids, area?:[x0,y0,x1,y1]}.
   // What board regions and bends forbid (region-limits.js) as router shapes, or null when nothing is. tracks:
   // areas a track's centre line keeps clr from, whatever its width; vias(net, lo, hi): zones a via keeps clr plus
   // its land's (hole: its hole's) radius from; viaDenial says why a via may not stand at a point.
@@ -1621,6 +1619,8 @@ globalThis.WaffleAutorouter = (() => {
       viaDenial: (net, at, diameter, drill, [lo, hi]) => limits.viaDenial(limits.vias(rules.query, net, lo, hi), at, diameter / 2, drill / 2)
     };
   }
+  // Turns a board into a routing job. scope: {nets?:Set|Array, connections?:[{from,to}],
+  // components?:Set|Array of part ids, area?:[x0,y0,x1,y1]}.
   function prepare(doc, defs, options = {}) {
     const At = A();
     if (doc.kind !== "pcb") throw Error("Choose a PCB layout to route.");
