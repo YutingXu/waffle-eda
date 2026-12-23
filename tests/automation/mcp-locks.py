@@ -59,7 +59,7 @@ def open_fields():
 
 class Server(Client):
     def __init__(self, test, path, flags=(), **env):
-        self.test, self.seq = test, 0
+        self.test, self.seq, self.read = test, 0, ({}, None)
         self.proc = subprocess.Popen([sys.executable, "-B", str(SERVER), "--project", str(path), *flags], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1,
                                      env={**os.environ, **env})
         test.addCleanup(close_stdio, self, 5)
@@ -220,11 +220,18 @@ class ReleasedDesign(unittest.TestCase):
     OPERATIONS = {"new_revision": {"letter": "G"}, "switch_revision": {"revision": "F"}, "delete_revision": {"revision": "F"},
                   "release_revision": {"revision": "F", "overrides": OVERRIDES}, "set_revision_status": {"revision": "D", "status": "obsolete"}, "set_variant": {"variant": "Lite"}}
 
+    def revision(self, server):
+        """The digest of the design as it is on disk, read once for the same files."""
+        files = authored_files(server.path.parent)
+        if files != server.read[0]:
+            server.read = files, revision(server.path)
+        return server.read[1]
+
     def call(self, server, name, args, mode=None):
         """A tool's error code or None, and its result or message."""
         args = dict(args, **({"mode": mode} if mode and name != "propose_component_edits" else {}))
         if mode == "write":
-            args["source_sha256"] = revision(server.path)
+            args["source_sha256"] = self.revision(server)
         result = server.request("tools/call", {"name": name, "arguments": args})
         text = result["content"][0]["text"]
         return (result["structuredContent"]["error"]["code"], text) if result["isError"] else (None, json.loads(text))
@@ -392,9 +399,11 @@ class ReleasedDesign(unittest.TestCase):
                         still += [step] if in_steps else []
                         continue
                     ways = {"proposal": lambda: self.call(released, name, args, "proposal"),
-                            "reviewed proposal": lambda: self.apply(released, dict(json.loads(Path(result["proposal_file"]).read_text()), source_sha256=revision(released.path), format2_base=base))}
+                            "reviewed proposal": lambda: self.apply(released, dict(json.loads(Path(result["proposal_file"]).read_text()), source_sha256=self.revision(released), format2_base=base))}
                     if name != "propose_component_edits":
                         ways["write"] = lambda: self.call(released, name, args, "write")
+                    if args.get("command") in butter:
+                        ways["plan"] = lambda: self.call(released, name, args, "plan")
                     if in_steps:
                         ways["pipeline"] = lambda: self.call(released, "pipeline", {"steps": [self.CHECK, step]}, "write")
                         ways["pipeline that releases it"] = lambda: self.call(draft, "pipeline", {"steps": [self.RELEASE, self.CHECK, step]}, "write")
@@ -441,8 +450,9 @@ class ReleasedDesign(unittest.TestCase):
                             code, text = self.call(released, *(("pipeline", {"steps": [step]}) if way == "pipeline" else (step["tool"], step["args"])), "write")
                         self.assertIsNone(code, (way, text))
                         self.assertEqual(text["changes"] > 0, name != "set_variant", "a folder does not store the variant shown")
-                        found.append([state()[0], state()[1], [r[:2] for r in state()[2]], state()[3]])
-                        self.assertIn(next(r[2] for r in before[2] if r[0] == "D"), [r[2] for r in state()[2]], "the frozen copy of Rev D stays")
+                        letter, status, revisions, documents = state()
+                        found.append([letter, status, [r[:2] for r in revisions], documents])
+                        self.assertIn(next(r[2] for r in before[2] if r[0] == "D"), [r[2] for r in revisions], "the frozen copy of Rev D stays")
                         self.restore(released)
                     self.assertEqual(found[1:], found[:1] * 2, "every way does the same")
                     # The next step answers to the revision open by then.
