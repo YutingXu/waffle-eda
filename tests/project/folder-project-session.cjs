@@ -32,6 +32,7 @@ const model = {
   manifestEdits(file, project) { return project.name === file.header.name ? {} : {header:{...file.header,name:project.name}}; },
   documentEdits(_, __, {put,remove}) {return {put,remove};},
   createDocument(d) {return make({id:d.id,kind:d.kind},d.items.slice());},
+  createLibrary({id,name}) {return make({kind:"library",id,name},[]);},
 };
 const workerFactory = () => {
   const e = F.create(codec,model);
@@ -166,6 +167,7 @@ require("../support/async-suite.cjs")(async () => {
       await p.save({all:true});
       assert.equal(codec.parse(removed.paths.get(removed.doc(2))).get("part-doc-2").x,7,"the kept board is written back with its edit");
       assert.equal(codec.parse(removed.paths.get(removed.manifest)).get("doc-2")?.path,removed.doc(2),"and listed again");
+      assert.ok(codec.parse(removed.paths.get(removed.manifest)).get("layout-library"),"with the definition its part uses");
       assert.equal(removed.paths.has(removed.doc(3)),false);
       assert.equal(p.getDocumentRef("doc-2")?.path,removed.doc(2));
       assert.equal(p.dirty,false);

@@ -152,6 +152,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
         for (const asset of dependencies.assets)
           if (!deps.assets.some(r => r.sha256 === asset.sha256)) deps.assets.push(asset);
       }
+      // A layout block brings its parts' definitions with it.
+      if (kind === "block") deps.definitions = deps.definitions.filter(id => !owner.library?.some(d => d.id === id));
       return {id: ref.id, kind, path: ref.path, owner, deps, sha256: item.sha256,
         readOnly: !!file.readOnly, unsupportedFeatures:file.unsupportedFeatures ?? [],
         formatDiagnostic:codec.unsupportedMessage?.(file), upgradePending:!!item.upgrade};
@@ -483,6 +485,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
       for (const {bytes} of payloads.values()) stagedBytes += bytes.length;
       return {token,plan,membership,dropped,upgraded,revisionPacks:newPacks,textRepairs:codec.textRepairs() - repairedBefore,payloads:[...payloads].map(([path,{sha256}]) => ({path,sha256})),
         existingAssets:[...existingAssets.values()].filter(r => !assets.has(r.sha256)),
+        revisionAssets:revisions ? model.revisionAssetPaths(message.manifest?.revisions) : [],
         metrics:{rowsEncoded,unrelatedVisits:0,stagedBytes,transferBytes}};
     }
     function accepted(token, hashes) {
