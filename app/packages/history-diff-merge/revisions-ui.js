@@ -196,7 +196,10 @@ globalThis.WaffleRevisionsUI = (() => {
         (parked ? " · " + T("revisions.parked_count", {count: parked}) : "") : "Revision tracking is off for this project";
       stats = view === "overview" && revs.length ? plural(revs.length, "revision") + " stored in " + size(st.bytes) + ": each revision keeps only the parts of the design that changed." : "";
       const [body, actions] = view === "release" ? releaseView(p) : w ? overview(p, w, revs) : start(p);
+      // A repaint replaces the fields. The one with the focus keeps it: the next Enter must not press a button.
+      const active = document.activeElement, name = d.contains(active) && active.matches(".ui-field") && active.getAttribute("aria-label");
       d.update({body, actions, meta, status: line()});
+      if (name) [...d.querySelectorAll(".ui-field")].find(field => field.getAttribute("aria-label") === name)?.focus({preventScroll: true});
     }
     const frozen = (...content) => K.section(T("revisions.table"), {}, ...content);
 

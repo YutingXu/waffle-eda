@@ -43,7 +43,8 @@ require("../support/async-suite.cjs")(async () => {
     host.pick(manifest);
     const s = await host.session(options);
     sessions.push(s);
-    await s.page.evaluate(() => { WafflePower.setMode("always"); WaffleNavHost.act("open"); });
+    // Every edit, and every change another window makes here, names what it writes.
+    await s.page.evaluate(() => { globalThis.ATRIUM_UNDO_VERIFY = "throw"; WafflePower.setMode("always"); WaffleNavHost.act("open"); });
     await s.page.waitForFunction(() => { const f = WaffleNavHost.folderProject?.(); return f && f.hasPresented(f.activeId); }, null, {timeout: 30000});
     await s.page.evaluate(() => WaffleNavHost.requireProjectClosure({purpose: "release"}));
     if (loadHistory) await s.page.evaluate(() => WaffleLazy.need("WaffleRevisionsUI"));
@@ -341,6 +342,7 @@ require("../support/async-suite.cjs")(async () => {
       await label.press("Enter");
       await revisions(page).waitFor();
       assert.equal(await failures(page), 0, "a refused label is not a failure");
+      assert.ok(await label.evaluate(field => field === document.activeElement), "a second Enter stays in Label and presses nothing");
       assert.doesNotMatch(await status(page), /Internal error/);
       await label.fill("D");
       await label.press("Enter");
