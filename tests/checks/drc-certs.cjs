@@ -174,17 +174,21 @@ const clone = x => JSON.parse(JSON.stringify(x));
   const guard = X.migrate(R.defaults());
   guard.list.unshift({id: "guard", type: "clearance", name: "Guard", enabled: true, priority: 0, scope: WaffleDesignQueryRecord.create('track where comment = "guard"'), scope2: scope("all"), gap: .7});
   guard.list.forEach((r, n) => {r.priority = n + 1;});
-  doc.items = [track("a", 0), track("b", .8), track("c", 1.6)];
-  const scopedStore = C.create(doc, defs, guard);
-  const edit = (id, change, n, what) => {
-    const at = doc.items.findIndex(i => i.id === id), row = doc.items[at] = {...doc.items[at], ...change};
-    scopedStore.update(new Set([id]), new Map([[id, row]]));
-    assert.equal(same(scopedStore, doc, defs, guard, what), n, what);
-  };
-  assert.equal(same(scopedStore, doc, defs, guard, "no guard"), 0);
-  edit("b", {comment: "guard"}, 2, "a guard comment");
-  edit("a", {width: .3}, 2, "its neighbour's width");
-  edit("b", {comment: ""}, 0, "the comment removed");
+  // With the worker's table too, which holds no feature between edits: the store reads the item's new row.
+  for (const table of [null, X.featureTable()]) {
+    doc.items = [track("a", 0), track("b", .8), track("c", 1.6)];
+    const scopedStore = C.create(doc, defs, guard, {features: table});
+    const edit = (id, change, n, what) => {
+      table?.release();
+      const at = doc.items.findIndex(i => i.id === id), row = doc.items[at] = {...doc.items[at], ...change};
+      scopedStore.update(new Set([id]), new Map([[id, row]]));
+      assert.equal(same(scopedStore, doc, defs, guard, what), n, what);
+    };
+    assert.equal(same(scopedStore, doc, defs, guard, "no guard"), 0);
+    edit("b", {comment: "guard"}, 2, "a guard comment");
+    edit("a", {width: .3}, 2, "its neighbour's width");
+    edit("b", {comment: ""}, 0, "the comment removed");
+  }
   const close = R.defaults();
   doc.items = [track("a", 0), track("b", .3)];
   const plain = C.create(doc, defs, close);
@@ -208,7 +212,9 @@ function near(doc, defs, reach) {
 }
 const most = rules => Math.max(...rules.list.filter(r => r.type === "clearance" && r.enabled !== false).map(X.clearanceMax));
 // raise: every so many edits, the largest gap the store answers without a new build, on every pair.
-function fuzz(seed0, edits, raise = 0) {
+// table: the store reads its features from the worker's table, which holds none between edits, and an edit replaces
+// the item's row as a board mirror does.
+function fuzz(seed0, edits, raise = 0, table = null) {
   let seed = seed0;
   const rnd = () => (seed = (Math.imul(seed, 1103515245) + 12345 >>> 0) % 2147483648) / 2147483648;
   const {d: doc, defs: base} = makeWaffleBenchmarkBoard(36);
@@ -221,13 +227,15 @@ function fuzz(seed0, edits, raise = 0) {
   let rules = X.migrate(R.defaults());
   rules.list.unshift({id: "clr-n3", type: "clearance", name: "N3", enabled: true, priority: 0, scope: scope("net", "N3"), scope2: scope("all"), gap: .3});
   rules.list.forEach((r, n) => { r.priority = n + 1; });
-  let store = C.create(doc, defs, rules);
+  const build = () => {const s = C.create(doc, defs, rules, {features: table}); table?.release(); return s;};
+  let store = build();
   same(store, doc, defs, rules, "seed " + seed0 + " build");
+  table?.release();
   const removed = [], kinds = {};
   let asked = most(rules);
   let rebuilds = 0;
   for (let n = 0; n < edits; n++) {
-    const items = doc.items, it = items[Math.floor(rnd() * items.length)], r = rnd();
+    const items = doc.items, at0 = Math.floor(rnd() * items.length), it = table ? items[at0] = clone(items[at0]) : items[at0], r = rnd();
     let kind, changed = [it.id];
     if (r < .3) {kind = "move"; const s = rnd() < .6 ? .1 : .8, dx = (rnd() - .5) * s, dy = (rnd() - .5) * s; if (it.points) it.points = it.points.map(q => [q[0] + dx, q[1] + dy]); else {it.x += dx; it.y += dy;}}
     else if (r < .36 && it.kind === "part") {kind = "rotate"; it.angle = ((it.angle || 0) + 90) % 360;}
@@ -252,8 +260,9 @@ function fuzz(seed0, edits, raise = 0) {
     kinds[kind] = (kinds[kind] || 0) + 1;
     if (kind === "rules") {
       const s = store.setRules(rules);
-      if (s.rebuild) {rebuilds++; store = C.create(doc, defs, rules); asked = 0;}
+      if (s.rebuild) {rebuilds++; store = build(); asked = 0;}
       asked = Math.max(asked, most(rules));
+    } else if (table && kind === "footprint") {store = build(); asked = most(rules); // a library change: the worker builds the store again
     } else {
       const byId = new Map(doc.items.map(i => [i.id, i]));
       store.update(changed, new Map(changed.filter(id => byId.has(id)).map(id => [id, byId.get(id)])));
@@ -264,17 +273,19 @@ function fuzz(seed0, edits, raise = 0) {
       const wide = clone(rules); for (const r of wide.list) if (r.type === "clearance") {r.gap = store.reach + store.slack / 2; delete r.objects;}
       assert.ok(!store.setRules(wide).rebuild);
       same(store, doc, defs, wide, "seed " + seed0 + " edit " + (n + 1) + ", every gap raised");
-      store = C.create(doc, defs, rules); asked = most(rules);
+      store = build(); asked = most(rules);
     }
+    table?.release();
   }
   return {kinds, rebuilds, stats: store.stats};
 }
 for (const seed of [1, 2, 3]) {
   const r = fuzz(seed, EDITS);
   assert.ok(r.stats.boxOnly > 0 && r.stats.requeries > 0 && r.stats.arithmetic > 0, "bounds, re-queries and arithmetic all ran: " + JSON.stringify(r.stats));
-  console.log("ok - seed " + seed + ": " + EDITS + " random edits " + JSON.stringify(r.kinds) + ", " + r.rebuilds + " rebuilds, every result equal to WaffleRules.drc");
+  fuzz(seed, EDITS, 0, R.kit.featureTable());
+  console.log("ok - seed " + seed + ": twice " + EDITS + " random edits " + JSON.stringify(r.kinds) + ", " + r.rebuilds + " rebuilds, every result equal to WaffleRules.drc");
 }
-for (const seed of [4, 5, 6]) fuzz(seed, EDITS, 20);
+for (const seed of [4, 5, 6]) {fuzz(seed, EDITS, 20); fuzz(seed, EDITS, 20, R.kit.featureTable());}
 console.log("ok - seeds 4 to 6: every gap raised to the most the store answers, after each 20 of " + EDITS + " random edits");
 
 {
