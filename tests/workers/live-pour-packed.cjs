@@ -1,0 +1,159 @@
+"use strict";
+// The refill worker with its board's rows packed (app/kernel/model/packed-board.js) answers every refill
+// as with plain rows: a live session edits a board (moves, additions, removals, undo, redo, nets, layers,
+// rules, the whole board replaced, a row longer than a message), and what the client sent is sent again to
+// workers that hold the rows plain, that keep a journal of two steps, and, with --against, to another
+// tree's worker. Every message they answer is the same: each region's fields and run keys, every run's
+// bytes, the stamps and signatures. The rows are guarded (packed-mirror.cjs), and with the short journal a
+// row that left it and is still read fails the suite.
+// Run: node tests/workers/live-pour-packed.cjs [--quick] [--against <tree>]   (--quick: no imported boards)
+const assert = require("node:assert/strict");
+const fs = require("node:fs"), path = require("node:path");
+const oracle = require("../support/pour-oracle.cjs");
+const {appFile} = require("../support/app-source-paths.cjs");
+const {thread} = require("../support/packed-mirror.cjs");
+const app = path.join(__dirname, "../../app"), quick = process.argv.includes("--quick");
+const against = process.argv.includes("--against") ? path.resolve(process.argv[process.argv.indexOf("--against") + 1], "app") : null;
+for (const f of ["rooms", "dfa", "query-exchange", "undo-store", "finding-table", "live-pour-client", "diagnostics"]) require(appFile(f + ".js"));
+require("../pcb/dense-board.js");
+const G = globalThis, A = Waffle, P = WafflePolygonPour, U = WaffleUndoStore;
+const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
+function random(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+
+// ---- Workers -----------------------------------------------------------------------------------
+const bootstrap = `
+  const {parentPort, workerData: app} = require("node:worker_threads"), fs = require("node:fs"), {resolve} = require("node:path");
+  globalThis.importScripts = (...files) => { for (const file of files) new Function("require", "module", fs.readFileSync(resolve(app, "packages/pcb-pours", file), "utf8"))(); };
+  globalThis.postMessage = data => parentPort.postMessage(data);
+  importScripts("live-pour-worker.js");
+  // The tables of the board the mirror holds now.
+  let tables = null, wrapped = null;
+  const watch = () => { const P = globalThis.WafflePackedBoard; if (P && P !== wrapped) { wrapped = P; const {make} = P; P.make = () => tables = make(); } };
+  const load = globalThis.importScripts; globalThis.importScripts = (...files) => { load(...files); watch(); };
+  parentPort.on("message", data => data.type === "test-bytes" ? parentPort.postMessage({type: "test-bytes", bytes: tables?.bytes() ?? null}) : globalThis.onmessage({data}));`;
+let sent = null, answers = null;
+G.document = {baseURI: "https://waffle.test/app/index.html"};
+G.Worker = require("node:worker_threads").Worker;
+G.WaffleWorkerPool = {script() {
+  const w = thread(bootstrap, {workerData: app});
+  const client = {postMessage(data) { sent.push(data.type === "cancel" ? data : structuredClone(data)); w.postMessage(data); }, terminate: () => w.terminate()};
+  w.on("message", data => { answers.push(data); client.onmessage?.({data}); });
+  w.on("error", e => client.onerror?.(e));
+  return client;
+}};
+// The same messages to another worker, each refill after the one before has answered.
+async function again(messages, options, tree = app) {
+  const w = thread(bootstrap, {...options, workerData: tree}), got = [];
+  let done = null, failed = null;
+  w.on("message", data => { got.push(data); if (data.type === "result") done?.(); });
+  w.on("error", e => { failed = e; done?.(); });
+  for (const m of messages) {
+    const answered = m.type === "refill" && new Promise(ok => { done = ok; });
+    w.postMessage(m);
+    if (answered) await answered;
+    if (failed) throw failed;
+  }
+  const bytes = await new Promise(ok => { w.on("message", data => { if (data.type === "test-bytes") ok(data.bytes); }); w.postMessage({type: "test-bytes"}); });
+  await w.terminate();
+  return {got: got.filter(m => m.type !== "test-bytes"), bytes};
+}
+// Without the times a pass took; how is false: nor how it went about it (stats), only what it gave.
+const settled = (v, how) => v === null || typeof v !== "object" || ArrayBuffer.isView(v) ? v : Array.isArray(v) ? v.map(x => settled(x, how)) :
+  Object.fromEntries(Object.entries(v).filter(([k]) => !/^ms$|Ms$|^milliseconds$|^t[A-Z]/.test(k) && (how || k !== "stats" && k !== "polygons")).map(([k, x]) => [k, settled(x, how)]));
+
+// ---- Boards ------------------------------------------------------------------------------------
+function dense(n) {
+  const {d: board} = makeWaffleBenchmarkBoard(n), net = y => ["GND", "PWR", "A", "B"][Math.floor(y / 3.44) % 4], project = A.project("Dense");
+  for (const i of board.items) { if (i.kind === "part") i.pinNets = {"1": net(i.y), "2": net(i.y)}; else i.net = net(i.y ?? i.points[0][1]); }
+  const vias = board.items.filter(i => i.kind === "via"), pads = board.items.filter(i => i.kind === "pad"), tracks = board.items.filter(i => i.kind === "track");
+  // Every kind of land and path a pour reads: stacks, back-drills, slots, holes, closed and filled paths, arcs, keepouts.
+  Object.assign(vias[3], {stackMode: "full", padStack: {Top: {diameter: .9}, "Inner 1": {diameter: .5}, Bottom: {diameter: .7, shape: "square"}}});
+  Object.assign(vias[5], {stackMode: "tmb", padStack: {Top: {diameter: .8}, Mid: {diameter: .5}, Bottom: {diameter: .6}}});
+  Object.assign(vias[7], {fromLayer: "Top", toLayer: "Inner 1"});
+  Object.assign(vias[9], {backdrill: {side: "bottom", to: "Inner 1", diameter: .5}});
+  Object.assign(pads[2], {layer: "Multi", drill: .4, slotLength: .8, slotAngle: 30, plated: true});
+  Object.assign(pads[4], {layer: "Multi", drill: .5, plated: false});
+  Object.assign(pads[6], {shape: "roundrect", roundrectRadiusRatio: .3});
+  Object.assign(pads[8], {shape: "custom", poly: [[-.4, -.3], [.4, -.3], [.2, .3]]});
+  Object.assign(pads[10], {stackMode: "tmb", layer: "Multi", drill: .3, padStack: {Mid: {w: .4, h: .4, shape: "round"}, Bottom: {w: .7, h: .5}}});
+  Object.assign(tracks[4], {closed: true, fill: true, points: rect(tracks[4].points[0][0], tracks[4].points[0][1], tracks[4].points[0][0] + 1, tracks[4].points[0][1] + .8)});
+  Object.assign(tracks[9], {arc: {kind: "arc", c: [tracks[9].points[0][0], tracks[9].points[0][1]], r: 1, start: 0, end: 120}});
+  Object.assign(tracks[14], {width: .2 + 1 / 3e7}); // off the 1e-6 mm grid
+  Object.assign(tracks[19], {keepout: true, net: ""});
+  const w = n * 2.3, h = n * 1.72, pour = (id, box, fields) => P.make(rect(...box), {id, ...fields});
+  board.items.push(pour("top", [1, 1, w - 1, h - 1], {net: "GND", layer: "Top", pourIndex: 0}), pour("bottom", [1, 1, w - 1, h - 1], {net: "PWR", layer: "Bottom", pourIndex: 1, removeDeadCopper: false}),
+    pour("hatched", [w / 4, h / 4, w / 2, h / 2], {net: "A", layer: "Top", pourIndex: 2, fillMode: "hatched"}), pour("inner", [2, 2, w - 2, h - 2], {net: "GND", layer: "Inner 1", pourIndex: 3}),
+    {id: "void", kind: "polygon", cutout: true, layer: "Top", points: rect(5, 5, 9, 8)});
+  project.documents = [board, ...project.documents.filter(d => d.kind !== "pcb")]; project.library = WaffleParts.catalogue.map(d => structuredClone(d));
+  return project;
+}
+const corpus = path.join(process.env.HOME || "", ".cache/waffle/permissive-corpus/altium");
+const load = file => oracle.load([{name: path.basename(file), bytes: new Uint8Array(fs.readFileSync(file))}]).project;
+const boards = [["generated", () => dense(24), 34], ["example", () => WaffleParts.example(), 14],
+  ...["import/demo.kicad_pcb", "census/kicad/census.kicad_pcb"].map(f => [f, () => load(path.join(__dirname, "../fixtures", f)), 14]),
+  ...(quick ? [] : ["oak-bw1097/PCB/BW1097.PcbDoc", "imx8m-mini-som/iMX8M_CPU.PcbDoc", "odrive-v3/PCB.PcbDoc"].map(f => path.join(corpus, f)).filter(f => fs.existsSync(f)).map(f => [path.basename(f), () => load(f), 8]))];
+
+// ---- A session ---------------------------------------------------------------------------------
+async function session(name, project, steps) {
+  const board = project.documents.find(d => d.kind === "pcb"), defs = new Map(project.library.map(d => [d.id, d])), r = random(steps + board.items.length);
+  WaffleSignals.attach(project);
+  if (!board.items.some(i => i.kind === "polygon" && !i.cutout)) board.items.push(P.make((board.outline?.length > 2 ? board.outline : rect(0, 0, 60, 40)).map(p => [...p]), {id: "gnd", net: "GND", layer: "Top"}));
+  P.apply(board, defs, {project, reuse: false});
+  let revision = 0, fresh = 0;
+  const listeners = new Set(), previous = [], future = [], emit = source => { revision++; for (const fn of listeners) fn({source}); };
+  const host = {project: () => project, doc: () => board, defs: () => defs, revision: () => revision, on(event, fn) { if (event === "change") listeners.add(fn); }, info() {},
+    edit(fn) { U.checkpoint(previous, future, U.mark(project)); fn(); U.record(project); emit(); }, derive(fn) { fn(); U.record(project); emit("pours"); }};
+  const go = n => { assert.ok(U.jump(previous, future, U.mark(project), n)); emit(); };
+  const one = kinds => { const list = board.items.filter(i => kinds.includes(i.kind) && !i.cutout); return list[Math.floor(r() * list.length)]; };
+  const shift = i => { const d = r() < .5 ? .25 : r() / 3; if (i.points) i.points = i.points.map(([x, y]) => [x + d, y - d]); else { i.x += d; i.y -= d; } };
+  const copper = ["track", "via", "pad", "part"], nets = [...new Set(board.items.map(i => i.net).filter(Boolean)), "NEW"];
+  const edits = {
+    move: () => host.edit(() => shift(one(copper))),
+    several: () => host.edit(() => { for (let k = 0; k < 6; k++) shift(one(copper)); }),
+    add: () => host.edit(() => { const i = one(["via", "track"]) ?? one(copper), next = {...structuredClone(i), id: "new" + ++fresh}; board.items.push(next); shift(next); }),
+    between: () => host.edit(() => { const next = {...structuredClone(one(copper)), id: "new" + ++fresh}; shift(next); board.items.splice(board.items.length >> 1, 0, next); }),
+    remove: () => host.edit(() => { board.items.splice(board.items.indexOf(one(copper)), 1); }),
+    undo: () => previous.length ? go(-1) : edits.move(), redo: () => future.length ? go(1) : edits.move(),
+    net: () => host.edit(() => { one(["track", "via", "pad"].filter(k => board.items.some(i => i.kind === k))).net = nets[Math.floor(r() * nets.length)]; }),
+    layer: () => host.edit(() => { const i = one(["track"]) ?? one(["part"]); i.layer = i.layer === "Top" ? "Bottom" : "Top"; }),
+    outline: () => host.edit(() => { const p = one(["polygon"]); p.points = p.points.map(([x, y], k) => k ? [x, y] : [x + .3, y + .3]); }),
+    // A row longer than a message, whose points follow in pieces.
+    long: () => host.edit(() => { const p = one(["polygon"]), [x, y] = p.points[0]; p.points = [...p.points, ...Array.from({length: 9000}, (_, k) => [x + .5 * Math.sin(k / 3000), y + .5 * k / 9000])]; }),
+    rule: () => host.edit(() => { board.rules = {format: "atrium-rules", version: 1, units: "mm", defaults: {clearance: .15 + Math.floor(r() * 4) / 20, trackWidth: .2, viaDrill: .3}, nets: {}}; }),
+    replace: () => host.edit(() => { board.items = structuredClone(board.items); project.library = [...project.library]; })
+  };
+  sent = []; answers = [];
+  P.live.setMode("live"); P.live.attach(host); P.live.useWorker(true);
+  const names = Object.keys(edits), told = [];
+  for (let k = 0; k < steps; k++) {
+    const what = k < names.length ? names[k] : names[Math.floor(r() * (names.length - 3))];
+    edits[what]();
+    const out = await P.settle(board, defs, {project});
+    assert.equal(out.state, "current", name + ": " + what);
+    told.push(what);
+    if (name === "generated" && k % 5 === 0) {
+      const copy = structuredClone(project), whole = copy.documents.find(d => d.kind === "pcb");
+      WaffleSignals.attach(copy); P.apply(whole, new Map(copy.library.map(d => [d.id, d])), {project: copy, reuse: false});
+      assert.deepEqual(JSON.parse(JSON.stringify(board.pcbDrawing.pours)), JSON.parse(JSON.stringify(whole.pcbDrawing.pours)), name + ", " + what + ": the copper of a full repour");
+    }
+  }
+  P.live.reset();
+  return {sent, answers, told, rows: board.items.length};
+}
+
+require("../support/async-suite.cjs")(async () => {
+  for (const [name, read, steps] of boards) {
+    const {sent, answers, rows} = await session(name, read(), steps), refills = sent.filter(m => m.type === "refill").length, results = answers.filter(m => m.type === "result");
+    assert.ok(refills > steps / 3 && results.length === refills && results.every(m => !m.error), name + ": " + refills + " refills, " + results.length + " answers " + results.map(m => m.error || "").join(""));
+    const copper = answers.filter(m => m.type === "regions").length, types = new Set(sent.map(m => m.type));
+    assert.ok(copper >= steps / 3, name + ": copper changed: " + copper);
+    if (name === "generated") for (const type of ["items", "replace", "append", "remove", "insert", "field", "reset"]) assert.ok(types.has(type), name + " sent " + type);
+    const compare = async (label, options, tree, how = true) => { const {got, bytes} = await again(sent, options, tree); assert.deepStrictEqual(settled(got, how), settled(answers, how), name + ": " + label); return bytes; };
+    assert.equal(await compare("the rows held plain", {plain: true}), null, "no table is made for them");
+    const held = await compare("a journal of two steps", {journal: 1}, app, false);
+    assert.ok(held.rows >= rows - 8 && held.rows <= rows + 8, name + ": the tables hold the board's rows and the journal's: " + held.rows + " for " + rows);
+    if (against) await compare("the other tree's worker", {}, against);
+    console.log("  " + name + ": " + sent.length + " messages, " + refills + " refills, " + copper + " messages of copper, the same from every worker");
+  }
+  console.log("live pour, packed rows: passed");
+});

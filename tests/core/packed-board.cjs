@@ -2,7 +2,8 @@
 // The packed board (app/kernel/model/packed-board.js): every row of a generated board, the repository's
 // boards and, when they are in ~/.cache/waffle, three imported ones reads back with the same keys, order
 // and values, bit for bit, also after edits; a view keeps its identity, cannot be written, and throws once
-// released; and the bytes the tables hold for each object stay within a budget.
+// released; a view given to releaseLater reads on while it is held and gives its slot back once it is not;
+// and the bytes the tables hold for each object stay within a budget.
 // Run: node tests/core/packed-board.cjs [--quick]   (--quick: no imported boards)
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -103,8 +104,9 @@ function random(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Mat
     {id: "e", kind: "t", points: "none"}, {id: "f", kind: "t", points: [[1, 2, 3], [4, 5, 6]]}]) for (const r of [row, B.add(row)]) {
     const want = Array.isArray(row.points) ? row.points : [];
     assert.equal(P.pointCount(r), want.length);
-    assert.equal(P.readPoints(r, out), want.length);
-    assert.deepStrictEqual(out.slice(0, 2 * want.length), want.flatMap(([x, y]) => [x, y]));
+    const flat = P.is(r) && Array.isArray(row.points) && want.every(q => q.length === 2);
+    assert.equal(P.readPoints(r, out), flat ? want.length : -1);
+    if (flat) assert.deepStrictEqual(out.slice(0, 2 * want.length), want.flat());
   }
 }
 
@@ -163,4 +165,53 @@ for (const [name, read] of boards) {
   for (const [key, times] of [["columns", 1.25], ["points", 2.3], ["strings", 1.25], ["handles", 1.25]])
     assert.ok(after[key] <= times * half[key] + 4096, name + ": " + key + " after 6,000 edits " + after[key] + ", after 3,000 " + half[key]);
 }
-console.log("packed board: passed");
+// The generated board as an import leaves it: no number on the grid. No budget: the figure is here to be seen.
+{
+  const off = v => typeof v === "number" ? v + 1 / 3e7 : Array.isArray(v) ? v.map(off) : v, B = P.make(), items = dense(120);
+  for (const row of items) B.add(Object.fromEntries(Object.entries(row).map(([k, v]) => [k, off(v)])));
+  console.log("  generated, every number off the grid: " + (B.bytes().total / items.length).toFixed(1) + " bytes a row besides its view");
+}
+
+// ---- Released later ----------------------------------------------------------------------------
+const via = (id, x) => ({id, kind: "via", x, y: 1 / 3, net: "N" + id}), line = (id, x) => ({id, kind: "track", net: "A", points: [[x, 0], [1, x]]});
+{
+  // Without FinalizationRegistry the slot is not used again, and is counted.
+  const Registry = globalThis.FinalizationRegistry, module_ = P;
+  globalThis.FinalizationRegistry = undefined;
+  new Function("module", fs.readFileSync(appFile("packed-board.js"), "utf8"))(undefined);
+  const Q = globalThis.WafflePackedBoard, B = Q.make(), old = B.add(via("a", 1));
+  globalThis.FinalizationRegistry = Registry; globalThis.WafflePackedBoard = module_;
+  B.releaseLater(old); B.add(via("b", 2));
+  assert.deepEqual([B.bytes().rows, B.bytes().leaving, old.x], [2, 1, 1]);
+}
+const collect = globalThis.gc || (() => { try { require("node:v8").setFlagsFromString("--expose-gc"); return require("node:vm").runInNewContext("gc"); } catch { return null; } })();
+async function releasedLater() {
+  if (typeof FinalizationRegistry !== "function" || typeof collect !== "function") { console.log("skipped - slots released once their views are collected (needs gc)"); return; }
+  const settle = async () => { for (let k = 0; k < 3; k++) { collect(); await new Promise(done => setTimeout(done, 0)); } };
+  const B = P.make(), live = Array.from({length: 500}, (_, k) => B.add(k % 2 ? via("v" + k, k) : line("t" + k, k)));
+  let edits = 0;
+  const edit = () => { const at = edits * 7 % live.length; B.releaseLater(live[at]); live[at] = B.add(at % 2 ? via("v" + at, edits) : line("t" + at, edits)); edits++; };
+  // A holder that keeps a replaced row reads what it was, however late, and its slot is nobody else's.
+  const held = live[7]; for (let k = 0; k < 500; k++) edit();
+  await settle();
+  assert.ok(B.bytes().leaving <= 2 && B.bytes().leaving >= 1, "every row but the held one has gone: " + B.bytes().leaving);
+  same(held, via("v7", 7), "a replaced row that is still held");
+  // 20,000 edits, collected every 200: the tables stay as they were after the first few.
+  let early;
+  for (let k = 1; k <= 100; k++) { for (let n = 0; n < 200; n++) edit(); await settle(); if (k === 5) early = B.bytes(); }
+  const end = B.bytes();
+  assert.ok(end.rows <= live.length + 2, "slots are used again: " + end.rows + " rows");
+  for (const [key, times] of [["columns", 1.5], ["points", 2.5], ["strings", 1.5]]) assert.ok(end[key] <= times * early[key], key + " after 21,000 edits: " + end[key] + ", after 1,500: " + early[key]);
+  // Collected late: the tables hold the rows there are and one for each edit since, and that room serves the edits after.
+  let most = 0;
+  for (let k = 0; k < 4; k++) {
+    const before = B.bytes().rows;
+    for (let n = 0; n < 3000; n++) edit();
+    const late = B.bytes(); assert.ok(late.rows <= before + 3000 && late.rows - late.leaving === live.length, "one row an edit: " + late.rows);
+    if (k === 1) most = late.columns; else if (k > 1) assert.ok(late.columns <= 1.1 * most, "round " + k + ": " + late.columns + ", " + most);
+    await settle();
+  }
+  live.forEach((view, at) => assert.equal(view.id, (at % 2 ? "v" : "t") + at));
+  same(held, via("v7", 7), "the held row at the end");
+}
+require("../support/async-suite.cjs")(async () => { await releasedLater(); console.log("packed board: passed"); });

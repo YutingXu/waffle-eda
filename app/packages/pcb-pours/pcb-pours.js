@@ -285,8 +285,13 @@ globalThis.WafflePCBPours=(()=>{
       }
     }
     // The text of one item up to its footprint, and of one footprint: what the walk below hashes.
-    const itemText=i=>{
-      for(const field of geometryFields)if(i[field]!==undefined){text(field);value(i[field]);}
+    const flat=[],itemText=i=>{
+      for(const field of geometryFields){
+        // A packed row's points are read flat, not as the pairs that i.points would make.
+        const n=field==="points"?G.WafflePackedBoard?.readPoints(i,flat)??-1:-1;
+        if(n>=0){text(field);text("[");for(let k=0;k<2*n;k+=2){text("[");value(flat[k]);value(flat[k+1]);text("]");}text("]");}
+        else if(i[field]!==undefined){text(field);value(i[field]);}
+      }
       if(i.kind==="polygon")for(const f of zoneFields)if(i[f]!==undefined){text(f);value(i[f]);}
       if(i.keepout){text("keepout");value(i.keepout);}
       for(const k of ["arc","fillRect","sourcePour","planeVoid"])if(i[k]!=null){text(k);value(i[k]);}

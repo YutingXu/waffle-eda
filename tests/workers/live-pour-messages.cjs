@@ -11,6 +11,7 @@ const {readFileSync} = require("node:fs");
 const {resolve} = require("node:path");
 const app = resolve(__dirname, "../../app");
 const {appFileFrom} = require("../support/app-source-paths.cjs");
+const {thread} = require("../support/packed-mirror.cjs");
 new Function(readFileSync(resolve(app, "translator-worker-modules.js"), "utf8"))();
 for (const file of [...WaffleTranslatorWorkerModules["polygon-pour"], "viastack.js", "rooms.js", "dfa.js", "undo-store.js", "finding-table.js", "live-pour-client.js", "diagnostics.js"])
   require(appFileFrom(app, file));
@@ -35,7 +36,7 @@ const weigh = v => typeof v === "string" ? v.length : ArrayBuffer.isView(v) ? v.
 let sizes = [], parts = 0;
 const posted = [];   // what the editor sends the mirror
 G.WaffleWorkerPool = {script() {
-  const w = new Worker(bootstrap, {eval: true, workerData: app});
+  const w = thread(bootstrap, {workerData: app});
   const client = {postMessage: data => { posted.push(data); w.postMessage(data); }, terminate: () => w.terminate()};
   w.on("message", data => { if (data.type === "regions" || data.type === "regionField") sizes.push(weigh(data)); if (data.runs?.some(r => r.more)) parts++; client.onmessage?.({data}); });
   w.on("error", e => client.onerror?.(e));

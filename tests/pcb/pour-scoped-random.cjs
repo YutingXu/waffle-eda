@@ -15,6 +15,7 @@ if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 
 const app = resolve(__dirname, "../../app");
 const {appFileFrom} = require("../support/app-source-paths.cjs");
+const {thread} = require("../support/packed-mirror.cjs");
 new Function(readFileSync(resolve(app, "translator-worker-modules.js"), "utf8"))();
 for (const file of [...WaffleTranslatorWorkerModules["polygon-pour"], "viastack.js", "rooms.js", "dfa.js",
   "query-exchange.js", "undo-store.js", "finding-table.js", "live-pour-client.js", "diagnostics.js"])
@@ -516,7 +517,7 @@ function makeLiveWorkerHarness({withRaf = false, onMessage} = {}) {
   if (withRaf) G.requestAnimationFrame = f => setTimeout(() => f(Date.now()), 4);
   G.WaffleWorkerPool = {script(name) {
     assert.equal(name, "packages/pcb-pours/live-pour-worker.js");
-    const w = new Worker(bootstrap, {eval: true, workerData: app});
+    const w = thread(bootstrap, {workerData: app});
     const client = {postMessage(data) { w.postMessage(data); }, terminate() { return w.terminate(); }};
     w.on("message", data => onMessage ? onMessage(data, client) : client.onmessage?.({data}));
     w.on("error", e => client.onerror?.(e));

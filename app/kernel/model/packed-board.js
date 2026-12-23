@@ -18,8 +18,14 @@
 //     add(row) -> its view
 //     replace(view, row) -> a view of the row as it was; view is the row as it is now
 //     release(view)   its slot may be reused, and any later read of the view throws
-//     bytes() -> {columns, points, strings, handles, total, tables, rows}
-//   is(row), has(row, key), plain(row), pointCount(row), readPoints(row, out): a view or a plain row alike
+//     releaseLater(view)   the same once nothing holds the view any more; until then it reads as before. For
+//                          a mirror whose replaced rows may still be held by code it does not own. Without
+//                          FinalizationRegistry the slot is never reused
+//     bytes() -> {columns, points, strings, handles, total, tables, rows, leaving}   leaving: of the rows,
+//                          those waiting for releaseLater
+//   is(row), has(row, key), plain(row), pointCount(row): a view or a plain row alike
+//   readPoints(row, out): a view's points as x, y, x, y… into out, and how many. -1 for a plain row and for
+//     points that are no list of number pairs: row.points is then the list itself, and makes nothing
 globalThis.WafflePackedBoard = (() => {
   const GRID = 1e6, LIMIT = 2147483647;
   const INT = 0, FLOAT = 1, STRING = 2, FLAG = 3, POINTS = 4, HANDLE = 5, ID = 6, SAME = 7;
@@ -183,8 +189,11 @@ globalThis.WafflePackedBoard = (() => {
     }
   }
 
+  // Told when a view given to releaseLater has been collected.
+  const gone = typeof FinalizationRegistry === "function" ? new FinalizationRegistry(({table, slot}) => { table.clear(slot); table.board.leaving--; }) : null;
+
   function make() {
-    const tables = [], board = {strings: new Strings(), points: new Points(tables)}, root = new Map();
+    const tables = [], board = {strings: new Strings(), points: new Points(tables), leaving: 0}, root = new Map();
     // The row's table, by a walk over its keys and the type of each value.
     function tableOf(row) {
       let node = root, exact = true;
@@ -211,10 +220,14 @@ globalThis.WafflePackedBoard = (() => {
       Row.table(view).clear(Row.slot(view));
       Row.move(view, null, 0);
     }
+    function releaseLater(view) {
+      board.leaving++;
+      gone?.register(view, {table: Row.table(view), slot: Row.slot(view)});
+    }
     // What the tables hold: their arrays with the spare room, eight bytes an entry of a list, and a string as
     // sixteen bytes and its characters. Values kept by reference count as their entry only.
     function bytes() {
-      const out = {columns: 0, points: board.points.wide.byteLength, strings: 0, handles: 0, total: 0, tables: tables.length, rows: 0};
+      const out = {columns: 0, points: board.points.wide.byteLength, strings: 0, handles: 0, total: 0, tables: tables.length, rows: 0, leaving: board.leaving};
       const text = s => { let wide = 1; for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) > 255) wide = 2; return 16 + wide * s.length; };
       for (const t of tables) {
         out.rows += t.end - t.free.length;
@@ -229,7 +242,7 @@ globalThis.WafflePackedBoard = (() => {
       out.total = out.columns + out.points + out.strings + out.handles;
       return out;
     }
-    return {add, replace, release, bytes};
+    return {add, replace, release, releaseLater, bytes};
   }
 
   // An own-key test, for a view and a plain object alike.
@@ -247,17 +260,12 @@ globalThis.WafflePackedBoard = (() => {
   }
   const pathOf = row => Row.is(row) ? Row.table(row).at[places.get("points")] : undefined;
   const pointCount = row => { const c = pathOf(row); return c?.type === POINTS ? c.count[Row.slot(row)] : Array.isArray(row.points) ? row.points.length : 0; };
-  // The row's points as x, y, x, y… into out; returns how many points.
   function readPoints(row, out) {
     const c = pathOf(row);
-    if (c?.type === POINTS) {
-      const table = Row.table(row), slot = Row.slot(row), n = c.count[slot];
-      table.board.points.read(c.data[slot], n, table.exact, out);
-      return n;
-    }
-    const points = Array.isArray(row.points) ? row.points : [];
-    for (let i = 0; i < points.length; i++) { out[2 * i] = points[i][0]; out[2 * i + 1] = points[i][1]; }
-    return points.length;
+    if (c?.type !== POINTS) return -1;
+    const table = Row.table(row), slot = Row.slot(row), n = c.count[slot];
+    table.board.points.read(c.data[slot], n, table.exact, out);
+    return n;
   }
   return {make, is: Row.is, has, plain, pointCount, readPoints};
 })();

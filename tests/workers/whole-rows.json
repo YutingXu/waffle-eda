@@ -1,20 +1,21 @@
 {
  "mirrors": {
   "design": "packed",
-  "refill and design rules": "plain, not yet moved"
+  "refill": "packed",
+  "design rules": "plain, not yet moved"
  },
  "files": {
   "kernel/geometry/mask-openings.js": {
    "count": 1,
-   "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
+   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
   },
   "kernel/geometry/resolved-geometry.js": {
    "count": 8,
-   "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
+   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
   },
   "kernel/model/model.js": {
    "count": 11,
-   "why": "Definitions, parameters and edits of the page's own rows. The design worker reaches none with a board's row."
+   "why": "Definitions, parameters and edits of the page's own rows. The design and refill workers reach none with a board's row."
   },
   "kernel/model/packed-board.js": {
    "count": 3,
@@ -34,19 +35,19 @@
   },
   "packages/drc/drc-online.js": {
    "count": 2,
-   "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
+   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
   },
   "packages/drc/drc-pours.js": {
    "count": 3,
-   "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
+   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
   },
   "packages/drc/more-rules.js": {
    "count": 1,
-   "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
+   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
   },
   "packages/drc/rules.js": {
    "count": 14,
-   "why": "Rule records and pads of definitions; extract(), which spreads a row, gets plain(row) from the design worker's one caller (design-query-geometry.js copperFor). The refill and design rule workers call it with rows: not yet moved."
+   "why": "Rule records and pads of definitions; extract(), which spreads a row, gets plain(row) from the one caller in the design and refill workers (design-query-geometry.js copperFor). The design rule worker calls it with rows: not yet moved."
   },
   "packages/eco-netlist/eco.js": {
    "count": 6,
@@ -54,7 +55,7 @@
   },
   "packages/editor-tools/variants.js": {
    "count": 2,
-   "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
+   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
   },
   "packages/erc/erc.js": {
    "count": 1,
@@ -62,11 +63,11 @@
   },
   "packages/fab-outputs/fab-outputs.js": {
    "count": 6,
-   "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
+   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
   },
   "packages/fab-outputs/pick-and-place.js": {
    "count": 1,
-   "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
+   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
   },
   "packages/pcb-editing/component-classes.js": {
    "count": 3,
@@ -74,31 +75,31 @@
   },
   "packages/pcb-editing/pcb-appearance.js": {
    "count": 2,
-   "why": "A definition's via or text as drawn. The refill and design rule workers show a board's via too: not yet moved."
+   "why": "A definition's via or text as drawn, which the design and refill workers do not ask for. The design rule worker shows a board's via too: not yet moved."
   },
   "packages/pcb-editing/via-fence.js": {
    "count": 1,
-   "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
+   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
   },
   "packages/pcb-pours/live-pour-worker.js": {
    "count": 1,
-   "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
+   "why": "A row the page sent for a speculative refill, before it is packed."
   },
   "packages/pcb-pours/pcb-pours.js": {
    "count": 1,
-   "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
+   "why": "A region of stored copper, not a row."
   },
   "packages/pcb-pours/polygon-pour.js": {
-   "count": 9,
-   "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
+   "count": 8,
+   "why": "Regions, rule records and signatures by id, and edits of the page's own pours. A pour's preparation key takes plain(row)."
   },
   "packages/pcb-routing/length-tuning.js": {
    "count": 14,
-   "why": "Tuning plans and shadow boards, which the page makes, and pads of definitions. The worker asks for net lengths only."
+   "why": "Tuning plans and shadow boards, which the page makes, and pads of definitions. The workers ask for net lengths only."
   },
   "packages/pcb-stackup/viastack.js": {
    "count": 4,
-   "why": "A via's display copy and stack mode edits, and stackup rows. The worker asks for neither."
+   "why": "A via's display copy and stack mode edits, and stackup rows. The design and refill workers ask for neither."
   },
   "packages/query/design-query-context.js": {
    "count": 2,
@@ -118,7 +119,7 @@
   },
   "packages/query/query.js": {
    "count": 2,
-   "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
+   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
   },
   "packages/schematic-authoring/multichannel.js": {
    "count": 3,
@@ -134,7 +135,7 @@
   },
   "packages/view3d/flex-fold.js": {
    "count": 2,
-   "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
+   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
   },
   "shell/loader-workers/design-worker.js": {
    "count": 4,

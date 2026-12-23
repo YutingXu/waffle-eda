@@ -73,6 +73,12 @@ def drc_files():
                                "packages/drc/drc-online.js", "packages/drc/finding-table.js", "packages/drc/drc-worker.js", "packages/pcb-pours/live-pour-worker.js"]))
 
 
+def refill_files():
+    """The files the refill worker loads (packages/pcb-pours/live-pour-worker.js load, ensureServices). It is no bundle."""
+    names = (path.relative_to(APP).as_posix() for _, path in resolve(["polygon-pour"]) if APP in path.parents)
+    return [*(name for name in names if name not in OMIT), "packages/pcb-routing/length-tuning.js", "kernel/model/packed-board.js", "packages/pcb-pours/live-pour-worker.js"]
+
+
 def design_files():
     """The files the design worker loads, by the path literals of its source and of the query modules' list."""
     lists = ("shell/loader-workers/design-worker.js", "packages/query/design-query-worker-modules.js")

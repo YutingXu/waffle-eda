@@ -10,6 +10,7 @@ const {Worker} = require("node:worker_threads");
 const {readFileSync} = require("node:fs");
 const {resolve} = require("node:path");
 const {appFileFrom} = require("../support/app-source-paths.cjs");
+const {thread} = require("../support/packed-mirror.cjs");
 
 const root = process.argv[2] ? resolve(process.argv[2]) : resolve(__dirname, "../..");
 const app = resolve(root, "app");
@@ -152,7 +153,7 @@ const WORKER_HOOKS = `
       paused = true;
       const savedStore = globalThis.WaffleUndoStore, savedSummary = globalThis.WaffleEditSummary;
       try {
-        const coldProject = structuredClone(project);
+        const coldProject = structuredClone({...project, documents: project.documents.map(d => ({...d, items: d.items.map(i => globalThis.WafflePackedBoard?.plain(i) ?? i)}))});
         const coldDoc = coldProject.documents.find(d => d.kind === "pcb");
         const coldDefs = new Map((coldProject.library || []).map(d => [d.id, d]));
         globalThis.WaffleUndoStore = undefined;
@@ -432,7 +433,7 @@ function mutationSteps(S, applyEdit) {
 }
 
 function spawnWorker(bootstrap, workerData, onOut) {
-  const worker = new Worker(bootstrap, {eval: true, workerData});
+  const worker = thread(bootstrap, {workerData});
   const rpc = rpcHelper(worker);
   const port = {
     postMessage(data) { onOut?.(data); worker.postMessage(data); },

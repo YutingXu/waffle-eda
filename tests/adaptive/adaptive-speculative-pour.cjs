@@ -16,6 +16,8 @@
 const assert = require("node:assert/strict");
 const {readFileSync} = require("node:fs");
 const {appFile} = require("../support/app-source-paths.cjs");
+// The worker runs in this global, which has the modules it would import; its board's rows are guarded.
+require("../support/packed-mirror.cjs").guard();
 
 function load(names) {
   for (const name of names) require(appFile(name + ".js"));
@@ -47,7 +49,8 @@ load([
   "live-pour-client",
   "adaptive-stats",
   "adaptive",
-  "adaptive-sensors"
+  "adaptive-sensors",
+  "packed-board"
 ]);
 
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};

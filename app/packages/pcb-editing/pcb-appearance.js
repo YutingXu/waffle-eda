@@ -198,17 +198,22 @@ globalThis.WafflePCBAppearance = (() => {
     const inner=n>0&&layer!=="Bottom";
     return p.padStack[layer] ?? (inner?p.padStack.Mid:null);
   }
-  function effectivePad(p,layer,copperLayers){
-    if(layer==null)return p;
+  // The fields a pad or via has on a layer instead of its own, or null.
+  function landOn(p,layer,copperLayers){
+    if(layer==null)return null;
     if(p.kind==="via"){
       const land=globalThis.WaffleViaStack?.padOn(p,layer);
-      return land?{...p,...land,w:land.diameter,h:land.diameter}:p;
+      return land?{...land,w:land.diameter,h:land.diameter}:null;
     }
     const row=padStackRow(p,layer,copperLayers);
-    if(!row)return p;
-    return {...p,w:row.w??p.w??p.diameter,h:row.h??p.h??p.diameter,
+    if(!row)return null;
+    return {w:row.w??p.w??p.diameter,h:row.h??p.h??p.diameter,
       shape:row.shape??p.shape,roundrectRadiusRatio:row.roundrectRadiusRatio??p.roundrectRadiusRatio,
       x:row.x??p.x,y:row.y??p.y,angle:row.angle??p.angle,poly:row.poly??p.poly};
+  }
+  function effectivePad(p,layer,copperLayers){
+    const land=landOn(p,layer,copperLayers);
+    return land?{...globalThis.WafflePackedBoard?.plain(p)??p,...land}:p;
   }
   function displayPad(p,active,declared){
     if(p.kind!=="via"&&index(declared)>=0)active=declared;
@@ -359,8 +364,12 @@ globalThis.WafflePCBAppearance = (() => {
     return result;
   }
   function landGeometry(p,layer,copperLayers){
-    const source=effectivePad(p,layer,copperLayers);
-    return source.holeOnly?null:geometry(p,source);
+    if(p.holeOnly)return null;
+    const land=landOn(p,layer,copperLayers);
+    if(!land)return geometry(p,p);
+    // What geometry reads of the pad, not a copy of all of it: a pour asks this of every pad and via.
+    const {x,y,angle,shape,roundrectRadiusRatio,poly,drill,slotLength,slotAngle,plated}=p;
+    return geometry(p,{x,y,angle,shape,roundrectRadiusRatio,poly,drill,slotLength,slotAngle,plated,...land});
   }
   const padGeometry=(p,layer,declared=p.layer)=>geometry(p,layer==null?p:displayPad(p,layer,declared));
   function padPolygon({shape,w,h,t,poly}){

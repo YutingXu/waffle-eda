@@ -675,7 +675,7 @@ globalThis.WaffleLength = (() => {
     islands += loose.size;
     const dieAll = dieOn ? g.pads.reduce((a, p) => a + p.die, 0) : 0;
     const padPs = p => p.dieDelay ?? p.die * s.stack.viaFactor, dieAllPs = dieOn ? g.pads.reduce((a, p) => a + padPs(p), 0) : 0;
-    const first = g.tracks[0], at = first ? [...first.points[Math.floor(first.points.length / 2)]] : g.pads[0] ? [g.pads[0].x, g.pads[0].y] : null;
+    const first = g.tracks[0], path = first?.points, at = first ? [...path[Math.floor(path.length / 2)]] : g.pads[0] ? [g.pads[0].x, g.pads[0].y] : null;
     const res = {...empty, pads: g.pads.length, islands, unrouted: g.pads.length > 1 && islands > 1, routed: total.track + total.via,
       vias: g.viaCount, id: first?.id ?? g.pads[0]?.id ?? null, at};
     let a = findPad(g, opts.from), b = findPad(g, opts.to);

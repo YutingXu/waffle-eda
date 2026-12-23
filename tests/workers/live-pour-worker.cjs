@@ -6,6 +6,7 @@ const {readFileSync} = require("node:fs");
 const {resolve} = require("node:path");
 const app = process.argv[2] ? resolve(process.argv[2],"app") : resolve(__dirname,"../../app");
 const {appFileFrom} = require("../support/app-source-paths.cjs");
+const packedMirror = require("../support/packed-mirror.cjs");
 const {nativeRoundTrip} = require(resolve(app,"../tests/support/native-cad.cjs"));
 const source = readFileSync(resolve(app,"translator-worker-modules.js"),"utf8");
 new Function(source)();
@@ -57,7 +58,7 @@ let workers = 0, holdResult = false, held = null, releaseHeld = null, requests =
 G.WaffleWorkerPool = {script(name) {
   assert.equal(name, "packages/pcb-pours/live-pour-worker.js");
   workers++;
-  const w = new Worker(bootstrap, {eval:true, workerData:{app, solvers:withSolvers}});
+  const w = packedMirror.thread(bootstrap, {workerData:{app, solvers:withSolvers}});
   const client = {
     postMessage(data) {
       if (data.type === "refill") {

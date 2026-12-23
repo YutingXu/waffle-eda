@@ -41,7 +41,7 @@ for test_path in $test_paths; do
   case $n in
     apricot-native-pidp-scopes) reason="writes and reopens physical project, model and retained-source files in a Node temporary directory" ;;
     ai) reason="requires Node filesystem writes and a child process" ;;
-    import-worker|live-pour-worker|live-pour-solvers|live-pour-messages|pour-scoped-random) reason="requires Node worker threads" ;;
+    import-worker|live-pour-worker|live-pour-solvers|live-pour-messages|live-pour-packed|pour-scoped-random) reason="requires Node worker threads" ;;
     pour-partition-pool|pour-worker-source) reason="requires Node structuredClone transfers and node:vm (the Node inventory runs it)" ;;
     diff-worker) reason="requires URL to place diff-worker.js beside diff.js (the Node inventory runs it)" ;;
     cursor-ownership) reason="walks app/ with fs.readdirSync to scan the sources (the Node inventory runs it)" ;;

@@ -13,6 +13,10 @@
   // checker) keeps its own position in it.
   const history = [], KEEP = 2048;
   let position = 0, floor = 0, wasPos = 0, versions = null, docMeta = new WeakMap(), slotMeta = [], projectVer = 0, paramsVer = 0, libVer = 0, outerVer = 0;
+  // The refill worker (load) holds the board's rows packed (WafflePackedBoard): packs, and tables, what
+  // holds them. The design rule worker, which shares this file, holds them as they came: its checks read
+  // whole rows. open: the plain row that sliced data is being added to, not packed yet.
+  let packs = false, tables = null, open = null;
   const mirrored = doc => !!doc && doc === project?.documents[board];
   // The first step after a position (steps are in order).
   function stepAfter(since) {
@@ -103,12 +107,24 @@
   if (!G.WaffleUndoStore) G.WaffleUndoStore = journal;
   function load() {
     if (ready || G.WaffleDRCWorker) return;
-    importScripts("../../translator-worker-modules.js");
+    importScripts("../../translator-worker-modules.js", "../../kernel/model/packed-board.js");
     importScripts(...G.WaffleTranslatorWorkerModules["polygon-pour"].map(path => "../../" + path));
-    ready = true;
+    ready = packs = true;
+  }
+  const held = row => packs ? tables.add(row) : row;
+  // Sliced data is on its way for the last row: it is plain until the next message of another type.
+  function unseal() {
+    const {items} = project.documents[board], at = items.lastIndexOf(lastRow);
+    open = items[at] = G.WafflePackedBoard.plain(lastRow);
+    tables.release(lastRow); lastRow = open;
+  }
+  function seal() {
+    const {items} = project.documents[board];
+    lastRow = items[items.lastIndexOf(open)] = held(open); open = null;
   }
   function reset(message) {
     project = {...message.fields, documents:[], library:[]};
+    if (packs) tables = G.WafflePackedBoard.make();
     board = message.board; defs = new Map(); positions = null; order++; pending = specPending = previousCopper = incoming = null; mirrorSignatures = boardText = null;
     // A board sent whole again keeps its pours' sessions for the refill that follows (refill).
     carried = area?.sessions;
@@ -132,7 +148,12 @@
     }
     history.push({at:++position, id:(old ?? row).id, was:old ?? undefined, present:!!row});
     // A reader at the last dropped step's position still has every later step.
-    if (history.length > 2 * KEEP) floor = history.splice(0, KEEP).at(-1).at;
+    // The row a dropped step replaced is let go here, and may still be held elsewhere (a kept record).
+    if (history.length > 2 * KEEP) {
+      const dropped = history.splice(0, KEEP);
+      floor = dropped.at(-1).at;
+      if (packs) for (const {was} of dropped) if (was) tables.releaseLater(was);
+    }
     const meta = docMeta.get(project.documents[board]);
     if (meta) meta.items++;
     if (!G.WaffleDRCWorker && area?.dirtyBoxes) { bounds(old); if (area.dirtyBoxes) bounds(row); }
@@ -145,7 +166,7 @@
     return positions;
   }
   function patch(message) {
-    const {type, rows} = message, items = project.documents[board].items;
+    const {type} = message, items = project.documents[board].items;
     if (type === "remove") {
       const keys = new Set(message.keys);
       let kept = 0;
@@ -153,16 +174,17 @@
       if (kept !== items.length) {items.length = kept; positions = null; order++;}
       return;
     }
+    const came = message.rows.map(held);
     if (type === "insert") {
       // Rows reinserted at their current board positions, in ascending order.
       if (message.index > items.length) throw Error("The live pour mirror lost its item order.");
-      for (const row of rows) edited(null, row);
-      items.splice(message.index, 0, ...rows);
-      positions = null; order++; lastRow = rows.at(-1);
+      for (const row of came) edited(null, row);
+      items.splice(message.index, 0, ...came);
+      positions = null; order++; lastRow = came.at(-1);
       return;
     }
     const byId = index(items);
-    for (const row of rows) {
+    for (const row of came) {
       const pos = byId.get(row.id);
       if (type === "append") {
         edited(null, row);
@@ -516,6 +538,7 @@
       const m = queue.shift();
       try {
         load();
+        if (open && m.type !== "field") seal();
         if (m.type === "reset") reset(m);
         else if (m.type === "release") area?.sessions.clear();
         else if (m.type === "document") {
@@ -559,7 +582,7 @@
               rows.push(region);
             }
           } else {
-            rows.push(...m.rows);
+            rows.push(...(m.index === board ? m.rows.map(held) : m.rows));
             const meta = docMeta.get(d); if (meta) meta.items++;
             versions = null;
             if (m.index !== board) outerVer++;
@@ -576,6 +599,7 @@
           // Sliced data is the one path that appends to a row already in the mirror.
           mirrorSignatures = boardText = null;
           unlist();
+          if (G.WafflePackedBoard?.is(lastRow)) unseal();
           const p = lastRow[m.field];
           if (p == null) lastRow[m.field] = m.value;
           else if (Array.isArray(p)) p.push(...m.value);
