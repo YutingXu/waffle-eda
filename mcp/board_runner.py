@@ -165,7 +165,7 @@ MODULES = ModuleTable({
     "stackup": _app("packages/pcb-stackup/stackup", "model", "stackup-materials"),
     "mask-openings": _app("kernel/geometry/mask-openings", "pcb-appearance", "rules", "viastack"),
     "pick-and-place": _app("packages/fab-outputs/pick-and-place", "model", "pcb-appearance"),
-    "fab-outputs": _app("packages/fab-outputs/fab-outputs", "model", "pcb-appearance", "designator-place", "zip", "drc-pours", "board-shape-sources", "resolved-geometry", "pick-and-place"),
+    "fab-outputs": _app("packages/fab-outputs/fab-outputs", "model", "pcb-appearance", "designator-place", "zip", "drc-pours", "board-shape-sources", "resolved-geometry", "pick-and-place", "rigid-flex"),
     # Poured copper against the Clearance rules (drc-pours.js): outputs verify it before they are made.
     "drc-pours": _app("packages/drc/drc-pours", "rules", "pcb-pours"),
     "part-choices": _app("packages/bom/part-choices", "model"),

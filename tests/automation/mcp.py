@@ -3250,10 +3250,11 @@ class HeadlessToolTests(HeadlessFixture):
         for project in (self.dir / "demo-eagle.brd", saved):
             self.path = project
             self.start()
-            self.assertGreater(self.tool("run_drc", {}, timeout=30)["total"], 0, project.name)
+            drc = self.tool("run_drc", {}, timeout=30)
+            self.assertGreater(drc["total"], 0, project.name)
             self.start()
             check = self.tool("check", {"domains": ["layout"]}, timeout=30)
-            self.assertEqual(check["notes"], [], project.name)
+            self.assertEqual(check["notes"], ["demo-eagle: " + note for note in drc["notes"]], project.name)
             self.assertIn("layout.unrouted", check["by_check"], project.name)
 
     def test_outputs_cannot_overwrite_the_project_or_git(self):

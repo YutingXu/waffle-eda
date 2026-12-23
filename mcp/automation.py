@@ -88,12 +88,20 @@ POINT = {"type": "object", "additionalProperties": False, "properties": {
     "component": {"type": "string", "maxLength": 256, "description": "Component ID or designator."},
     "pad": {"type": "string", "maxLength": 64}, "x": NUMBER, "y": NUMBER, "layer": {"type": "string", "maxLength": 64}}, **needs(("x", "y"), "component")}
 LAYER = {"type": "object", "additionalProperties": False, "required": ["type"], "properties": {
-    "type": {"enum": ["Signal", "Plane", "Dielectric", "Solder Mask", "Overlay", "Surface Finish"]},
+    "type": {"enum": ["Signal", "Plane", "Dielectric", "Solder Mask", "Overlay", "Surface Finish", "Coverlay", "Adhesive", "Stiffener"]},
     "name": {"type": "string", "maxLength": 80}, "material": {"type": "string", "maxLength": 80},
     "thickness": {"type": "number", "minimum": 0, "maximum": 10}, "dielectric": {"enum": ["Core", "Prepreg"]},
     "dk": {"type": "number", "minimum": 1, "maximum": 20}, "df": {"type": "number", "minimum": 0, "maximum": 1},
     "key": {"type": "string", "maxLength": 32}, "source": {"type": "string", "maxLength": 32,
         "description": "Current copper key (Top, Inner 1, Bottom) of an existing copper layer."}}}
+COPPER_KEY = {"type": "string", "maxLength": 32}
+SUBSTACK = {"type": "object", "additionalProperties": False, "properties": {
+    "id": {"type": "string", "minLength": 1, "maxLength": 64, "description": "An existing substack to change, or an ID for a new one."},
+    "name": {"type": "string", "minLength": 1, "maxLength": 80}, "flex": {"type": "boolean"},
+    "flex_copper": {"type": "array", "items": COPPER_KEY, "minItems": 1, "maxItems": 64, "uniqueItems": True,
+                    "description": "Ready-made flex build-up on these main copper keys, such as [\"Top\", \"Bottom\"]: coverlay, adhesive and polyimide are added."},
+    "layers": {"type": "array", "items": LAYER, "minItems": 1, "maxItems": 200, "description": "All its layers, top to bottom. Copper is {type, key}, shared with the main stack."},
+    "remove": {"type": "boolean", "description": "Remove the substack id."}}}
 RULE_CHANGE = {"type": "object", "additionalProperties": False, "required": ["action"], "properties": {
     "action": {"enum": ["update", "add", "remove", "set_net_class", "remove_net_class", "set_diff_pair", "remove_diff_pair"]},
     "rule_id": {"type": "string", "maxLength": 256, "description": "Rule ID or name, for update and remove."},
@@ -826,14 +834,18 @@ class Automation:
                   checks=BOOL, limit=LIMIT,
                   mode=dict(plan_mode, description="plan (default) lists proposals and checks without writing. " + mode["description"]),
                   source_sha256=SHA), (), "edit")
-        tool("stackup_get", "Read a board's layer stack: layers top to bottom, copper keys, thickness, drill pairs and presets.", {"document_id": DOC})
-        tool("stackup_propose", "Change a board's layer stack from a preset or a full layer list. Objects on renumbered copper layers move with them.",
+        tool("stackup_get", "Read a board's layer stack: layers top to bottom, copper keys, thickness, drill pairs and presets. For flex and rigid-flex boards "
+             "also the substacks (coverlay, adhesive, stiffener layers), board regions, bend lines with zone width and minimum bend radius, and stiffeners.", {"document_id": DOC})
+        tool("stackup_propose", "Change a board's layer stack: a preset or a full layer list, flex for an all-flex board, and substacks for rigid-flex (flex layers with "
+             "coverlay, adhesive, polyimide, stiffener). Objects on renumbered copper layers move with them. run_command flex_setup then sets the regions, bend lines and stiffeners.",
              dict(document_id=DOC, preset={"enum": ["2", "4", "6", "8"]}, layers={"type": "array", "items": LAYER, "minItems": 3, "maxItems": 200},
                   moves={"type": "object", "additionalProperties": {"type": "string", "maxLength": 32}, "maxProperties": 64,
                          "description": "Removed copper key -> current key of the layer that receives its objects."},
                   drill_pairs={"type": "array", "maxItems": 64, "items": {"type": "object", "additionalProperties": False, "required": ["from", "to"],
                                "properties": {"from": {"type": "string", "maxLength": 32}, "to": {"type": "string", "maxLength": 32}}}},
-                  mode=plan_mode, source_sha256=SHA), [needs("preset", "layers", only=True)], "edit")
+                  flex=dict(BOOL, description="Mark the main stack as flex: the whole board, or the regions on main."),
+                  substacks={"type": "array", "items": SUBSTACK, "minItems": 1, "maxItems": 32, "description": "Substacks to add, change by id or remove; others stay."},
+                  mode=plan_mode, source_sha256=SHA), [needs("preset", "layers", "flex", "substacks")], "edit")
         tool("net_lengths", "Routed length per net in mm, as Length DRC and the Length Manager measure it: pad to pad for two-pad nets, else the total copper; "
              "via barrels between the copper layers they connect; die (pin package) length. Use the query tool (e.g. net where name like \"CLK*\") for filtered net queries.",
              dict(document_id=DOC, nets=NAMES, via_heights=BOOL, **page))
@@ -2488,7 +2500,7 @@ class Automation:
         return dict(self.js("rule_get", a)[0], file_revision=self.server.digest)
 
     def tool_stackup_get(self, a):
-        return dict(self.js("stackup_get", a, modules=("stackup",))[0], file_revision=self.server.digest)
+        return dict(self.js("stackup_get", a, modules=("stackup", *__import__("commands").COMMANDS["flex_setup"]["modules"]))[0], file_revision=self.server.digest)
 
     def tool_net_lengths(self, a):
         return dict(self.js("net_lengths", a, modules=("stackup", "length"))[0], file_revision=self.server.digest)
