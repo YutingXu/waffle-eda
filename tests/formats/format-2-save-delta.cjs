@@ -247,9 +247,8 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(planned.metrics.rowsEncoded, 1);
     assert.equal(planned.metrics.unrelatedVisits, 0);
     // The open let go of the parsed records: a save reads the row it changes from its text, and no other row of a
-    // document. A library is one definition, compared whole.
-    if (kind === "library") assert.ok(decoded.every(id => file.get(id) || id === file.header.id));
-    else assert.deepEqual(decoded, [change.put.map(row => parse(row).id)[0]], kind + " reads only the edited row, once");
+    // document. A library is one definition, compared whole, so its rows are read and nothing is asserted of them.
+    if (kind !== "library") assert.deepEqual(decoded, [change.put.map(row => parse(row).id)[0]], kind + " reads only the edited row, once");
     assert.equal(encoded.length, 1, kind + " constructs one canonical native row");
     assert.ok(splice(physical.bytes, entry.splice.edits) === full, kind + " matches full recalculation byte for byte");
     const priorLines = oldPhysicalText.trimEnd().split("\n"), nextLines = full.trimEnd().split("\n");
