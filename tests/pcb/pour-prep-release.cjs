@@ -1,7 +1,8 @@
 "use strict";
 // A refill that replaces a pour's preparation lets the replaced one go once its replacement is known to be
-// needed: at the first solve nothing holds it any more. A refill abandoned or failed after that leaves the
-// board's copper as it was, and the next refill equals a full repour.
+// needed: at the first solve nothing holds it any more. A solution does not hold its refill's arc table.
+// A refill abandoned or failed after that leaves the board's copper as it was, and the next refill equals
+// a full repour.
 const assert = require("node:assert/strict");
 require("node:v8").setFlagsFromString("--expose-gc");
 const gc = require("node:vm").runInNewContext("gc");
@@ -55,6 +56,26 @@ require("../support/async-suite.cjs")(async () => {
     await all(["p"], boxOf("p"), async n => { if (n === 0 && held === null) { await collect(); held = !!replaced.deref(); } });
     assert.equal(held, false, "at the first solve after a clearance change the replaced preparation is held by nothing");
     exact("a clearance change");
+  }
+  {
+    // Solved rings kept for the next refill keep the arcs they are tagged with, not the refill's table of every arc.
+    const kept = {sessions: new Map()};
+    let job = I.prepare(doc, defs, doc.items[0], {project, area: kept}), solved = I.core.solve(job.task);
+    if (job.final) ({job, solved} = I.solveStages(job, solved));
+    const table = new WeakRef(job.arcs);
+    const arcs = (arcTable, islands) => I.finish({...job, regions: [], stats: {}, arcs: arcTable}, {...solved, islands}).map(r => Array.from(r.arcs || []));
+    const first = arcs(job.arcs, solved.islands);
+    assert.ok(first.some(a => a.length), "the copper has true arcs");
+    // The same rings with every centre moved a little: the scan must not give the arcs it found with the old ones.
+    const moved = Array.from(job.arcs, (v, k) => k % 3 ? v : v + 1e-5);
+    const again = arcs(moved, solved.islands);
+    assert.notDeepEqual(again, first);
+    assert.deepEqual(again, arcs(moved, structuredClone(solved.islands)), "rings scanned before and rings never scanned give the same arcs");
+    assert.deepEqual(arcs(job.arcs, solved.islands), first);
+    job = null; kept.sessions.clear();
+    await collect();
+    assert.ok(solved.islands.length);
+    assert.equal(table.deref(), undefined, "the arc table is held by nothing");
   }
   // Abandoned after the replaced preparation was let go.
   doc.items[0].clearance = .4;

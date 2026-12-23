@@ -6218,24 +6218,10 @@ globalThis.WafflePolygonPour=(()=>{
   // keeps a ring it did not change as the same object) therefore keeps every verdict whose circle is
   // clear of the boxes of the rings that went and of the rings that came, and tests only the others,
   // against the rings near them. Rings last scanned in different islands (two islands joined) are all
-  // tested again. The arcs are the ones a scan of every ring finds.
+  // tested again. The arcs are the ones a scan of every ring finds. A record keeps the registered arcs
+  // its ring is tagged with (areaArcValues), not the solve's table of every arc.
   const areaArcRings=new WeakMap(),NO_RUNS=Object.freeze([]);
   const ARC_DIRTY_MAX=64;
-  // The registered arcs (their ids) a ring's edges are tagged with.
-  function arcTagIds(tags){
-    if(!tags)return NO_RUNS;
-    const ids=[];let seen=null,last=-1;
-    for(let i=0;i<tags.length;i++){
-      const t=tags[i];
-      if(t<0||t===last)continue;
-      last=t;
-      if(seen){if(seen.has(t))continue;seen.add(t);}
-      else if(ids.includes(t))continue;
-      else if(ids.length===16)seen=new Set(ids).add(t);
-      ids.push(t);
-    }
-    return ids.length?ids:NO_RUNS;
-  }
   // One box per ring around the edges (x0, y0 to x1, y1, in ring order) that the rings in `gone` and
   // the rings in `came` do not share. A ring's start does not matter.
   function changedEdgeBoxes(gone,came){
@@ -6319,17 +6305,10 @@ globalThis.WafflePolygonPour=(()=>{
     const lists=new Array(N);
     let family=null,mixed=false,total=0;
     const families=memo&&new Set();
-    // The registered arcs a ring's edges are tagged with are the ones its record was made with.
-    const sameArcs=e=>{
-      const B=e.A;
-      if(B===A)return true;
-      for(const t of e.ids)if(!Object.is(A[3*t],B[3*t])||!Object.is(A[3*t+1],B[3*t+1])||!Object.is(A[3*t+2],B[3*t+2]))return false;
-      return true;
-    };
     for(let k=0;k<N;k++){
       const r=rs[k],e=memo?areaArcRings.get(r.ring):null;
       if(e)families.add(e.family);
-      if(e&&e.tags===r.tags&&e.S===S&&e.ox===ox&&e.oy===oy&&sameArcs(e)){
+      if(e&&e.tags===r.tags&&e.S===S&&e.ox===ox&&e.oy===oy&&areaSameArcs(e.arcs,A)){
         memo[k]=e;
         if(family===null)family=e.family;else if(family!==e.family)mixed=true;
         r.ring=e.ring;r.tags=e.rtags;lists[k]=e.cands;
@@ -6472,21 +6451,20 @@ globalThis.WafflePolygonPour=(()=>{
       }
     }
     // Every ring's record changes together, after the last step: a scan dropped part way leaves the
-    // records of the scan before it. A ring that left its island loses its record: a record keeps the
-    // arcs of the solve that made it.
+    // records of the scan before it. A ring that left its island loses its record.
     if(memo){
       const next={rings:source},here=new Set(source);
       for(const f of families)for(const ring of f.rings)if(!here.has(ring))areaArcRings.delete(ring);
       for(let k=0;k<N;k++){
         const e=memo[k];
-        if(e){e.family=next;e.A=A;e.outs=outs[k];continue;}
+        if(e){e.family=next;e.outs=outs[k];continue;}
         const list=lists[k];let reach=null;
         for(let c=0;c<list.length;c+=3){
           const t=list[c+2],cx=(A[3*t]-ox)*S,cy=(A[3*t+1]-oy)*S,R=A[3*t+2]*S+1;
           reach??=[Infinity,Infinity,-Infinity,-Infinity];
           if(cx-R<reach[0])reach[0]=cx-R;if(cy-R<reach[1])reach[1]=cy-R;if(cx+R>reach[2])reach[2]=cx+R;if(cy+R>reach[3])reach[3]=cy+R;
         }
-        areaArcRings.set(source[k],{tags:sourceTags[k],ids:arcTagIds(sourceTags[k]),A,S,ox,oy,family:next,ring:rs[k].ring,rtags:rs[k].tags,cands:list.length?Int32Array.from(list):list,outs:outs[k],box:boxAt(k),reach});
+        areaArcRings.set(source[k],{tags:sourceTags[k],arcs:areaArcValues([{tags:sourceTags[k]}],A),S,ox,oy,family:next,ring:rs[k].ring,rtags:rs[k].tags,cands:list.length?Int32Array.from(list):list,outs:outs[k],box:boxAt(k),reach});
       }
     }
     const out=[];
