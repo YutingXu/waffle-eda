@@ -408,6 +408,14 @@ globalThis.WaffleFolderProject = (() => {
       assetLoads.set(key, job);
       try { return await job; } finally { if (assetLoads.get(key) === job) assetLoads.delete(key); }
     }
+    // A window that kept its draft (switchedAway) does not open a member it has not read: the folder's file is
+    // another draft's now, and would show under this draft's label.
+    function checkDraftKept(reader, id) {
+      if (reader.incoming || !switchedAway) return;
+      if (switchedAway.pending) throw Error(switchedAway.pending);
+      throw Error((member(id)?.name ?? "This document") + " was not opened in this window before another window changed the project, so it can't be shown as part of Rev " +
+        switchedAway.here + ". Use Save a copy to keep your edits, then open the project again.");
+    }
     // Installs the definitions that exist, then refuses with the ones that do not (not listed, or listed with
     // no file): {code:"missing-definition", ids}.
     async function loadDefinitions(reader, ids, purpose, signal) {
@@ -418,6 +426,7 @@ globalThis.WaffleFolderProject = (() => {
         const ref = index.get(id);
         if (ref?.kind === "library") refs.push(ref); else missing.push(id);
       }
+      if (refs.length) checkDraftKept(reader, refs[0].id);
       for (let offset = 0; offset < refs.length; offset += 16) {
         const listed = refs.slice(offset,offset+16), files = await reader.read(listed.map(r => r.path),{purpose,signal,optional:true,member:true});
         const group = [], records = [];
@@ -490,15 +499,8 @@ globalThis.WaffleFolderProject = (() => {
     }
     async function hydrateWithin(reader, id, purpose, signal, seen = new Set()) {
       check(signal); check(readAbort.signal);
-      // A window that kept its draft (switchedAway) does not open a document it has not read: the folder's file is
-      // another draft's now, and would show under this draft's label.
       if (reader.incoming?.has(id)) return reader.incoming.get(id).owner;
-      if (!reader.incoming && switchedAway && !owners.has(id)) {
-        if (switchedAway.pending) throw Error(switchedAway.pending);
-        const name = [...membership.values()].find(ref => ref.id === id)?.name ?? "This document";
-        throw Error(name + " was not opened in this window before another window changed the project, so it can't be shown as part of Rev " +
-          switchedAway.here + ". Use Save a copy to keep your edits, then open the project again.");
-      }
+      if (!owners.has(id)) checkDraftKept(reader, id);
       if (owners.has(id)) {
         if (!tolerant.has(purpose)) {
           const loaded = saved.get(id);
