@@ -272,12 +272,15 @@ globalThis.WaffleSchPlace = (() => {
   }
   const differs = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].some(k => a[k] !== b[k] && JSON.stringify(a[k]) !== JSON.stringify(b[k]));
   // What puts an object at `pose` ({x, y, angle, mirror}; what is left out stays): its turns about its own origin, the
-  // mirror first, and where the origin goes. {vertex: [from, at]} moves one vertex of a wire.
-  function posing(i, pose) {
+  // mirror first, and where the origin goes. {vertex: [index, at]} moves one vertex of a wire, which may join what it
+  // lands on, as a dragged one does. `others`: what is on the sheet with it.
+  function posing(i, pose, others = []) {
     const origin = WaffleEditSelection.originOf(i);
     if (pose.vertex) {
-      const [from, at] = pose.vertex, to = p => Waffle.same(p, from) ? at.slice() : p;
-      return {turns:[null, {by:0, to}], at:to(origin)};
+      const [index, at] = pose.vertex, from = i.points[index], points = i.points.map((p, n) => n === index ? at.slice() : p);
+      // What met the vertex goes along, unless the wire has another vertex there or still runs over a pin or symbol.
+      const stays = points.some(p => Waffle.same(p, from)) || Waffle.wireArms(from, points) && !others.some(o => o !== i && o.kind === "wire" && Waffle.wireArms(from, o.points));
+      return {turns:[null, {by:0, to:(p, n) => points[n] || (!stays && Waffle.same(p, from) ? at : p)}], at:points[0], joins:true};
     }
     const was = i.kind === "offsheet" ? Waffle.offsheetAngle(i) : i.angle || 0, flips = "mirror" in pose && !!pose.mirror !== !!i.mirror;
     const axis = norm(was) % 180 === 90 ? "y" : "x", by = norm((pose.angle ?? was) - (flips ? partAngle(was, axis) : was));
@@ -307,7 +310,7 @@ globalThis.WaffleSchPlace = (() => {
     let items = locked ? chosen : chosen.filter(i => !A.locks.is(i));
     if (poses) {
       for (const i of items) {
-        const pose = posing(i, by.get(i.id)), why = stays(i, pose.turns[1]?.by);
+        const pose = posing(i, by.get(i.id), doc.items), why = stays(i, pose.turns[1]?.by);
         if (why) stay.set(i.id, why); else poses.set(i, pose);
       }
       items = [...poses.keys()];
@@ -342,7 +345,7 @@ globalThis.WaffleSchPlace = (() => {
         const steps = new Map(items.map(i => [i, shift(i)]));
         session.apply(i => steps.get(leader(i)));
       } else turn(() => group);
-      result.refused = session.conflict({joins:!!split});
+      result.refused = session.conflict({joins:!!split || !!all?.some(p => p.joins)});
       insert = lone && session.landed && !session.conflict({joins:true}) && WE.inserts(doc, defs, session.affected, beforePolys);
       if (insert) result.refused = "";
       if (!result.refused) break;
