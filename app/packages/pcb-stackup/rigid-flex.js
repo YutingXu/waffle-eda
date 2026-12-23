@@ -475,8 +475,6 @@ globalThis.WaffleRigidFlex = (() => {
     return S().get(doc, defs).layers.filter(l => l.type === "Coverlay" || l.type === "Dielectric" && /polyimide|kapton/i.test(l.material || "")).map(l => l.name);
   }
   function regionAt(doc, p, defs) {return regionsResolved(doc, defs).regionAt(p);}
-  // Does a Flex Via Keepout rule ban vias inside flex regions? Not on an all-flex board, where vias have nowhere else to go.
-  const bansVias = (resolved, rule) => !rule.allowInFlex && resolved.regions.some(r => !r.flex);
   // Substacks a path runs through: [{stack, region, regionName, at, length}],
   // in path order of first entry, or null on a board without regions. Only
   // stretches of positive length count; at is a point inside the stretch.
