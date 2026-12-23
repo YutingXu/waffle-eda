@@ -556,7 +556,7 @@ COVERAGE = {
     "library-delete": I("deletes the unused component focused in the Library list from the project library. No headless tool removes a library definition; "
                         "list_library reports each definition and its use."),
     "rules": (T, "propose_rule_change"), "stackup": (T, "stackup_propose"), "hdi-setup": (C, "hdi_setup"), "fab-preset": (T, "apply_fab_preset"), "dfm-check": (T, "dfm_check"),
-    "split-region": (C, "flex_setup"), "add-bend-line": (C, "flex_setup"),
+    "split-region": (C, "flex_setup"), "add-bend-line": (C, "flex_setup"), "add-stiffener": (C, "flex_setup"),
     "board-shape": (T, "set_board_outline"), "board-dimensions": (T, "set_board_outline"), "board-cutouts": (T, "set_board_outline"), "board-wizard": (T, "set_board_outline"),
     "board-edit-vertices": (T, "set_board_outline"), "board-cutout-rect": (T, "set_board_outline"), "board-cutout-poly": (T, "set_board_outline"), "viaTemplates": (T, "stackup_propose"), "viaStack": (T, "stackup_propose"),
     "fabProfiles": (C, "activate_rule_set"), "rule-sets": (C, "activate_rule_set"), "mc-sync": (T, "replicate_layout"),

@@ -20,7 +20,9 @@
   },
   {
    "action": "add-bend-line",
-   "commands": [],
+   "commands": [
+    "add-bend-line"
+   ],
    "labels": [
     "Add bend line"
    ],
@@ -28,7 +30,8 @@
     "design"
    ],
    "sources": [
-    "index.html"
+    "index.html",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "flex_setup"
@@ -106,6 +109,24 @@
    ],
    "status": "command",
    "target": "add_document"
+  },
+  {
+   "action": "add-stiffener",
+   "commands": [
+    "add-stiffener"
+   ],
+   "labels": [
+    "Add stiffener"
+   ],
+   "menus": [
+    "design"
+   ],
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "command",
+   "target": "flex_setup"
   },
   {
    "action": "align-bottom",
@@ -10028,7 +10049,9 @@
   },
   {
    "action": "split-region",
-   "commands": [],
+   "commands": [
+    "split-region"
+   ],
    "labels": [
     "Split region"
    ],
@@ -10036,7 +10059,8 @@
     "design"
    ],
    "sources": [
-    "index.html"
+    "index.html",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "flex_setup"
@@ -11493,11 +11517,11 @@
   "via_fence"
  ],
  "summary": {
-  "command": 140,
-  "headless": 319,
+  "command": 141,
+  "headless": 320,
   "interactive": 343,
   "missing": 0,
   "tool": 179,
-  "total": 662
+  "total": 663
  }
 }

@@ -225,7 +225,7 @@ globalThis.WaffleLazy = (() => {
     // a moment after first paint. Rules pulls the other three.
     WaffleStackup: {scripts: ["packages/pcb-stackup/stackup.js"], deps: ["WaffleStackupMaterials", "WaffleImpedance"]},
     // The Layer Stack Manager dialog (stackup-ui.js) on the stack-up model.
-    WaffleStackupUI: {scripts: ["packages/pcb-stackup/stackup-ui.js"], css: ["packages/pcb-stackup/stackup.css"], deps: ["WaffleStackup"]},
+    WaffleStackupUI: {scripts: ["packages/pcb-stackup/stackup-ui.js"], css: ["packages/pcb-stackup/stackup.css"], deps: ["WaffleStackup", "WaffleRigidFlex"]},
     WaffleViaStack: {scripts: ["packages/pcb-stackup/viastack.js"], deps: ["WaffleStackup"]},
     // The Via stack and Via templates dialogs (viastack-ui.js) on the via stack engine.
     WaffleViaStackUI: {scripts: ["packages/pcb-stackup/viastack-ui.js"], css: ["packages/pcb-stackup/viastack.css"], deps: ["WaffleViaStack"]},
@@ -397,7 +397,7 @@ globalThis.WaffleLazy = (() => {
     WaffleFrameMonitor: {scripts:["shell/canvas-host/frame-monitor.js"], deps:["WafflePerformanceDiagnostics"]},
     WaffleUpdate: {scripts: ["shell/workbench/update-check.js"], css: ["shell/workbench/compat.css"]},
     WafflePCBDraw: {scripts: ["packages/pcb-editing/pcb-draw.js"], deps: ["WaffleRules", "WaffleDesignators", "WafflePCBText"]},
-    WafflePCBDrawUI: {scripts: ["packages/pcb-editing/pcb-draw-ui.js"], css: ["packages/pcb-editing/pcb-draw.css"], deps: ["WafflePCBDraw"]},
+    WafflePCBDrawUI: {scripts: ["packages/pcb-editing/pcb-draw-ui.js"], css: ["packages/pcb-editing/pcb-draw.css"], deps: ["WafflePCBDraw", "WaffleRigidFlex"]},
     // Panelization (Tools › Panelize…): panel documents, panel outputs and order notes.
     WafflePanel: {scripts: ["packages/panelize/panel.js"], css: ["packages/panelize/panel.css"], deps: ["WaffleFabOutputs", "WaffleFabProfiles"]},
     // Panelize dialog, canvas handles and the panel Properties panel (panel.js loads it on first use).
@@ -683,8 +683,8 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleMessages"], "messages");
   on(["WaffleChecks", "WaffleMessages"], "show-problems");
   on(["WaffleRulesEditor", "WaffleImpedance", "WaffleQueryView"], "rules", "import-rules");
-  on(["WaffleStackupUI", "WaffleImpedance", "WaffleRigidFlex"], "stackup");
-  on(["WaffleAltiumStackup", "WaffleStackupUI", "WaffleImpedance", "WaffleRigidFlex"], "import-stackup");
+  on(["WaffleStackupUI", "WaffleImpedance"], "stackup");
+  on(["WaffleAltiumStackup", "WaffleStackupUI", "WaffleImpedance"], "import-stackup");
   on(["WaffleViaStackUI"], "viaStack", "viaTemplates");
   on(["WaffleComponentClassesUI"], "component-classes");
   on(["WaffleQueryView"], "query-panel", "query-clear");
@@ -721,7 +721,8 @@ globalThis.WaffleLazy = (() => {
   on({pcb: ["WafflePCBLayerBar"]}, "layer-controls");
   on({pcb: ["WafflePCBLayerBar", "WaffleViewConfig"]}, "view-config");
   register("WaffleRouteSuggest", {scripts: ["packages/pcb-routing/route-suggest-engine.js", "packages/pcb-routing/route-habits.js", "packages/pcb-routing/route-suggest.js"], css: ["packages/pcb-routing/route-suggest.css"], deps: ["WaffleRouter", "WaffleWorkerPool"]}, ["accept", "next", "prev", "word", "dismiss", "toggle"].map(a => "route-suggest-" + a).concat("route-habits")); // route suggestions
-  on(["WaffleRigidFlex"], "view-planning", "split-region", "add-bend-line");
+  on(["WaffleRigidFlex"], "view-planning");
+  on(["WafflePCBDrawUI"], "split-region", "add-bend-line", "add-stiffener");
   // Schematic roadmap section 6 (#239 / #331): authoring, hierarchy, channels, annotation and signal harnesses.
   register("WaffleSchHarness", {scripts: ["packages/schematic-authoring/sch-harness.js"]});
   register("WaffleSheetSync", {scripts: ["packages/schematic-authoring/sheet-sync.js"], deps: ["WaffleUIKit","WaffleWireEdit"]});

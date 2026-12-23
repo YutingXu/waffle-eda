@@ -295,7 +295,9 @@ globalThis.WaffleRigidFlex = (() => {
     const past = (from, p) => {const d = unit(from, p), e = opts.extend ?? 0.5; return [p[0] + d[0] * e, p[1] + d[1] * e];};
     const cut = [past(path[1], path[0]), ...path.slice(1, -1), past(path.at(-2), path.at(-1))];
     const current = regions(doc), next = [], created = [], split = [];
-    let ids = current.map(r => ({id:r.id}));
+    const ids = current.map(r => ({id:r.id})), names = new Set(current.map(r => r.name));
+    // "Board 2", "Board 3": the first number no region has.
+    const named = base => {let n = 2; while (names.has(base + " " + n)) n++; names.add(base + " " + n); return base + " " + n;};
     for (const r of current) {
       if (opts.region && r.id !== opts.region) {next.push(r); continue;}
       const pieces = splitPolygon(r.points, cut);
@@ -308,16 +310,19 @@ globalThis.WaffleRigidFlex = (() => {
         if (!i) {next.push({...base, points:pts}); return;}
         const id = uniqueId(ids, "region");
         ids.push({id}); created.push(id);
-        next.push({id, name:(r.name || "Region") + " " + (i + 1), stack:r.stack || "main", points:pts});
+        next.push({id, name:named(r.name || "Region"), stack:r.stack || "main", points:pts});
       });
     }
     if (!split.length) return {ok:false, problem:"The line does not cross a board region."};
     setRegions(doc, next, opts.defs);
     return {ok:true, created, split};
   }
-  // Store regions as given. Mutates doc.stackup.
+  // Store regions as given, and the bend lines as they run on the present outline (they were
+  // drawn on the one the stored regions had). Mutates doc.stackup.
   function setRegions(doc, list, defs) {
-    storedStack(doc, defs).regions = list.map(r => ({id:r.id, name:r.name || r.id, stack:r.stack || "main", points:r.points.map(p => [+p[0], +p[1]])}));
+    const st = storedStack(doc, defs);
+    if (st.bends?.length) {const now = regionsResolved(doc, defs).bends; st.bends = st.bends.map((b, i) => ({...b, a:now[i].a, b:now[i].b}));}
+    st.regions = list.map(r => ({id:r.id, name:r.name || r.id, stack:r.stack || "main", points:r.points.map(p => [+p[0], +p[1]])}));
     S().touch?.(doc);
   }
   // Join neighbouring regions into the first of them, which keeps its name and
@@ -358,7 +363,10 @@ globalThis.WaffleRigidFlex = (() => {
   function put(doc, list, base, name, fields, defs) {
     const st = storedStack(doc, defs), rows = Array.isArray(st[list]) ? st[list] : [], old = rows.find(r => r.id === fields.id);
     const raw = {name:name + " " + (rows.length + 1), ...old, ...fields, id:fields.id || uniqueId(rows, base)}, clean = S().cleanFlex(list, raw);
-    if (!clean) throw Error(name + " " + raw.name + " needs " + (list === "bends" ? "two different end points." : "a side, a thickness and an outline of at least three points."));
+    if (!clean || clean.points && !(Math.abs(area(clean.points)) > EPS)) throw Error(raw.name + " needs " + (list === "bends" ? "two different end points." : "a side, a thickness and an outline that encloses an area."));
+    // The schema replaces a number out of its range when it reads a file; an edit is refused instead.
+    const off = Object.keys(fields).find(k => typeof fields[k] === "number" && !(Math.abs(clean[k] - fields[k]) < 1e-4));
+    if (off) throw Error(raw.name + ": " + off + " " + fields[off] + " is out of range.");
     st[list] = old ? rows.map(r => r === old ? clean : r) : [...rows, clean];
     S().touch?.(doc);
     return clean;
@@ -889,32 +897,7 @@ globalThis.WaffleRigidFlex = (() => {
     ctx.restore();
   }
 
-  // Board Planning turns two picked points into a split line or a bend line.
-  async function pickPlanningLine(action, {doc, defs, edit, draw, info, pickPoint}) {
-    if (!isPlanning()) { setPlanning(true); draw(); }
-    const split = action === "split-region";
-    const first = await pickPoint(split ? "Split region: click the start of the split line." : "Bend line: click the start of the bend line.");
-    if (!first) return;
-    const second = await pickPoint("Click the end of the line.");
-    if (!second) return;
-    try {
-      // Regions and bends are kept in the board's layer stack: the undo journal is told that field.
-      const board = doc();
-      edit(() => {
-        if (split) {
-          const result = splitRegion(board, {a: first, b: second}, {defs: defs()});
-          if (!result.ok) throw Error(result.problem);
-          info("Region split. Assign substacks in Layer Stack Manager › Board Regions.");
-        } else {
-          const bend = addBend(board, {a: first, b: second}, defs());
-          info(bend.name + " added (90°, inside radius " + bend.radius + " mm). Edit it in Layer Stack Manager › Board Regions.");
-        }
-      }, undefined, [{doc: board, items: [], fields: ["stackup"]}]);
-      draw();
-    } catch (error) { info(error.message); }
-  }
-
-  return Object.freeze({regions, setRegions, pickPlanningLine, splitRegion, mergeRegions, splitPolygon, assignStack, addBend, editBend, removeBend, addStiffener, editStiffener, removeStiffener,
+  return Object.freeze({regions, setRegions, splitRegion, mergeRegions, splitPolygon, assignStack, addBend, editBend, removeBend, addStiffener, editStiffener, removeStiffener,
     regionsResolved, regionAt, stacksAlong, piecesAlong, minBendRadius, bansVias, unmarkedFlex, RATIOS, check, filmLayer, fabLayers, coverlayOpenings, fabNotes, setPlanning, planning:isPlanning, drawPlanning,
     geometry:Object.freeze({area, inside, box, segDist, segSegDist, convexOverlap, polyOverlap, areaOverlap, segInside}), has:own});
 })();

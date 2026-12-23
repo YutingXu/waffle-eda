@@ -588,7 +588,7 @@ require("../support/async-suite.cjs")(async () => {
     pickPoint: () => new Promise(r => { host.setTool("pick-point"); pick = r; }),
     pointer: () => ptr, snapAt: q => q, units: () => "mm", info: m => msgs.push(m), redraw() {}, inspect() {}, canvas: () => canvas,
     view: () => ({scale: () => 10, worldToScreen: q => [q[0] * 10, q[1] * 10], screenToWorld: q => [q[0] / 10, q[1] / 10]}),
-    edit: fn => { undo.push(JSON.stringify(d.rooms ?? null)); fn(); }, registerAction: (a, fn) => { acts[a] = fn; }, addRenderer() {}, on() {}, addLiveTool: t => { live = t; }};
+    edit: fn => { undo.push(JSON.stringify(d.rooms ?? null)); fn(); }, registerAction: (a, fn) => { acts[a] = fn; }, addRenderer() {}, on() {}, addLiveTool: t => { live ??= t; }};
   const pickAt = async (x, y) => { ptr = [x, y]; const r = pick; pick = null; tool = "select"; r([x, y]); await settle(); };
   const ev = (x, y, o = {}) => ({target: canvas, button: 0, clientX: x * 10, clientY: y * 10, pointerType: "mouse", altKey: false, preventDefault() {}, stopImmediatePropagation() {}, ...o});
   const fire = (t, e) => { for (const fn of listeners[t] || []) fn(e); };
@@ -650,6 +650,21 @@ require("../support/async-suite.cjs")(async () => {
     delete A0.locked;
     assert.throws(() => RM.setPoints(d, A0, RD.moveVertex(A0.points, 0, [5, 15])), /cross itself/);
     RM.setPoints(d, A0, RD.insertVertex(A0.points, 0, [5, -1])); assert.equal(A0.points.length, 5);
+
+    // Board planning: a stepped split line ends with Enter, a bend line at its second point, a stiffener closes
+    // as other outlines do. Escape drops an unfinished split.
+    require(appFile("rigid-flex.js"));
+    const RF = WaffleRigidFlex; d.outline = [[0, 0], [60, 0], [60, 20], [0, 20]]; d.items = []; undo.length = 0; RU.prefs.corner = "any";
+    acts["split-region"](); assert.ok(RF.planning(), "the tool shows board planning");
+    clickAt(20, -1); clickAt(20, 8); key("Escape"); assert.equal(d.stackup?.regions, undefined, "Escape cancels the split"); assert.equal(undo.length, 0);
+    for (const p of [[20, -1], [20, 8], [30, 8], [30, 21]]) clickAt(...p); key("Enter");
+    assert.equal(RF.regions(d).length, 2); assert.equal(undo.length, 1); assert.equal(tool, "select"); assert.match(msgs.at(-1), /^Region split\./);
+    assert.notEqual(RF.regionAt(d, [25, 4], host.defs()).id, RF.regionAt(d, [25, 12], host.defs()).id, "the step, not a straight line, divides the board");
+    acts["split-region"](); clickAt(70, 0); clickAt(70, 20); key("Enter"); assert.match(msgs.at(-1), /does not cross a board region/); assert.equal(tool, "pcb-draw"); key("Escape");
+    acts["add-bend-line"](); clickAt(50, 0); clickAt(50, 20); assert.equal(d.stackup.bends.length, 1); assert.match(msgs.at(-1), /^Bend 1 added \(90°, inside radius 1 mm\)/); key("Escape");
+    acts["add-stiffener"](); for (const p of [[5, 5], [15, 5], [10, 15]]) clickAt(...p); fire("dblclick", ev(10, 15));
+    assert.deepEqual(d.stackup.stiffeners.map(s => [s.side, s.material, s.thickness, s.points.length]), [["Bottom", "FR-4", .2, 3]]); key("Escape");
+    assert.equal(undo.length, 3 + 1, "each is one edit (the refused split is dropped by the editor)"); RF.setPlanning(false);
   } finally {
     for (const k of ["window", "document"]) if (saved[k] === undefined) delete globalThis[k]; else globalThis[k] = saved[k];
     delete globalThis.WaffleComponentClasses; globalThis.WafflePCBDrawUI = saved.DU;

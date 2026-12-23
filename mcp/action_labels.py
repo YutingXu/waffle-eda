@@ -6,6 +6,7 @@ LABELS = {
     "add-existing": ["Add existing to project…", "Add existing document to project…"],
     "add-pcb": ["Add new PCB…", "Add PCB layout…"],
     "add-schematic": ["Add new schematic…", "Add schematic sheet…"],
+    "add-stiffener": ["Add stiffener"],
     "align-bottom": ["Align bottom"],
     "align-dialog": ["Align…", "Align objects…"],
     "align-grid": ["Align to grid"],

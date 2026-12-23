@@ -169,6 +169,8 @@ const doc=board(),defs=new Map();
   assert.deepEqual(S.normalize(JSON.parse(JSON.stringify(flex.stackup))),flex.stackup,"stiffeners survive the stored format");
   const res=RF.regionsResolved(flex,lib),s=res.stiffeners[0];close(s.z0,res.regions[0].zBottom,1e-12);close(s.z1-s.z0,.2,1e-12);
   assert.throws(()=>RF.addStiffener(flex,{side:"Left",thickness:.2,points:s.points}),/needs a side/);
+  for(const fields of [{radius:-1},{radius:5000},{angle:200},{order:0}])assert.throws(()=>RF.editBend(flex,flex.stackup.bends[0].id,fields),/out of range/,"a number out of range is refused, not replaced");
+  assert.throws(()=>RF.addStiffener(flex,{side:"Top",thickness:.2,points:[[1,1],[5,1],[5,1],[1,1]]}),/encloses an area/);
   // Fabrication: coverlay on both sides, the stiffener's own outline, notes.
   let fab=RF.fabLayers(flex,lib);
   assert.deepEqual(fab.layers.map(l=>l.ext),["GCT","GCB","GSTB","GM15"]);assert.deepEqual(fab.layers[2].features[0].points,s.points);
@@ -210,6 +212,9 @@ const doc=board(),defs=new Map();
     const ends=[r.bends[0].a[1],r.bends[0].b[1]].sort((p,q)=>p-q);
     if(name==="taller"){close(ends[0],-4,1e-9,"the bend still crosses its region");close(ends[1],30,1e-9,"the bend still crosses its region");}
   }
+  // An edit stores the regions on the new outline; the bend that reached the old edges is stored reaching the new ones.
+  const cut=make();cut.outline=outlines.taller[0];assert.equal(RF.splitRegion(cut,{a:[10,-4],b:[10,30]}).ok,true);
+  assert.deepEqual(cut.stackup.bends.map(b=>[b.a[1],b.b[1]].map(y=>+y.toFixed(9)).sort((p,q)=>p-q)),[[-4,30]],"the bend still crosses its region after a split");
   const gone=make();gone.outline=[[0,0],[35,0],[35,20],[0,20]];
   assert.equal(RF.regionsResolved(gone,new Map()).regions.length,2);assert.match(R.drc(gone,new Map(),R.create()).notes.join("\n"),/Outside the board outline and not checked: board region/);
   gone.outline=[[0,0],[60,0],[60,20],[0,20]];assert.deepEqual(at(gone,[10,10],[30,10],[50,10]),["main","flex","main"],"nothing is lost when the outline comes back");
@@ -233,6 +238,7 @@ const doc=board(),defs=new Map();
   close(RF.regionsResolved(tab,new Map()).regionAt([30,4]).area,160,1e-6);
   assert.match(RF.splitRegion(tab,[[5,0],[5,20],[10,20],[0,5]]).problem,/crosses itself/);
   const q=board();S.splitRegion(q,{a:[20,0],b:[20,20]});S.splitRegion(q,{a:[0,10],b:[60,10]});
+  assert.equal(new Set(RF.regions(q).map(r=>r.name)).size,4,"every region has a name of its own");
   const id=p=>RF.regionAt(q,p,new Map()).id,a=id([10,5]),b=id([10,15]),c=id([50,15]);
   assert.match(RF.mergeRegions(q,[a,c]).problem,/do not share an edge/);
   assert.equal(RF.mergeRegions(q,[a,b]).ok,true);assert.equal(RF.regions(q).length,3);assert.equal(id([10,15]),a);assert.ok(RF.regionsResolved(q,new Map()).coverage.ok);

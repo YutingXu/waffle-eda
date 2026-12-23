@@ -34,9 +34,9 @@ module.exports = async function liveTools(browser) {
   const at = p => page.evaluate(p => { const h = WaffleNavHost, b = h.canvas().getBoundingClientRect(), s = h.view().worldToScreen(p); return [b.left + s[0], b.top + s[1]]; }, p);
   const move = async p => { await page.mouse.move(...await at(p), {steps:2}); await wait(30); };
   const click = async (p, o = {}) => { await move(p); await page.mouse.down(o); await page.mouse.up(o); await wait(50); };
-  // What the first documents hold: the board's and the sheet's items, and the board's own shape, cutouts and rooms.
-  const held = () => page.evaluate(() => JSON.stringify(WaffleNavHost.project().documents.map(d => [d.items, d.outline, d.boardShape?.cutouts?.length || 0, d.rooms?.length || 0, d.drawing?.lines || 0])));
-  const size = () => page.evaluate(() => WaffleNavHost.project().documents.reduce((n, d) => n + d.items.length + (d.boardShape?.cutouts?.length || 0) + (d.rooms?.length || 0) + (d.drawing?.lines?.length || 0), 0));
+  // What the first documents hold: the board's and the sheet's items, and the board's own shape, cutouts, rooms and layer stack.
+  const held = () => page.evaluate(() => JSON.stringify(WaffleNavHost.project().documents.map(d => [d.items, d.outline, d.boardShape?.cutouts?.length || 0, d.rooms?.length || 0, d.stackup || 0, d.drawing?.lines || 0])));
+  const size = () => page.evaluate(() => WaffleNavHost.project().documents.reduce((n, d) => n + d.items.length + (d.boardShape?.cutouts?.length || 0) + (d.rooms?.length || 0) + (d.stackup?.stiffeners?.length || 0) + (d.stackup?.bends?.length || 0) + Math.max(0, (d.stackup?.regions?.length || 0) - 1) + (d.drawing?.lines?.length || 0), 0));
   const steps = () => page.evaluate(() => WaffleNavHost.undoSteps().history.length);
   const point = id => page.evaluate(id => { const i = WaffleNavHost.doc().items.find(i => i.id === id); return JSON.stringify(i.points || [i.x, i.y]); }, id);
   const live = () => page.evaluate(() => !!WaffleNavHost.editInProgress());
@@ -78,7 +78,7 @@ module.exports = async function liveTools(browser) {
   await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
   await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
   await page.evaluate(() => WaffleLazy.need(["WafflePolygonPour", "WafflePCBDrawUI", "WafflePCBEdit", "WaffleRouter", "WaffleLength", "WaffleMultiRoute", "WaffleAltiumKeys",
-    "WaffleKeymapPresets", "WaffleDrawing", "WaffleRooms", "WafflePastePlan", "Waffle3D"].filter(n => WaffleLazy.modules().includes(n))).then(() => WaffleLazy.need("WaffleCommandBar")));
+    "WaffleKeymapPresets", "WaffleDrawing", "WaffleRooms", "WaffleRigidFlex", "WafflePastePlan", "Waffle3D"].filter(n => WaffleLazy.modules().includes(n))).then(() => WaffleLazy.need("WaffleCommandBar")));
 
   // ------------------------------------------------------------ a live operation, and each way of leaving it
   const coldLoad = async () => {
@@ -103,6 +103,9 @@ module.exports = async function liveTools(browser) {
     fill:{start:draw("pcb-fill", [[5, 20]]), kept:0, says:/unfinished shape was discarded|Cancelled/},
     "crossed region":{start:draw("pcb-region", [[5, 20], [15, 30], [15, 20], [5, 30]]), kept:0, says:/outline crosses itself/, stays:true},
     arc:{start:draw("pcb-arc-center", L2), kept:0, says:/unfinished shape was discarded|Cancelled/},
+    stiffener:{start:draw("add-stiffener", L3), kept:1, says:/^Stiffener 1 added on the bottom side/},
+    "bend line":{start:draw("add-bend-line", [[5, 20]]), kept:0, says:/unfinished shape was discarded|Cancelled/},
+    "region split":{start:draw("split-region", [[30, -2], [30, 42]]), kept:0, says:/unfinished shape was discarded|Cancelled/, rightClick:1},
     slice:{start:draw("polygon-slice", [[1, 25], [25, 25]], [POUR]), kept:0, says:/unfinished shape was discarded|Cancelled/, rightClick:1}
   };
   await check("a command that loads its module after ending a route leaves no Loading message", async () => { await OPS.single.start(true); await coldLoad(); });
@@ -511,7 +514,7 @@ module.exports = async function liveTools(browser) {
   const typed = async points => { for (const [x, y] of points) { await page.evaluate(([x, y]) => WaffleCommandBar.run("x " + x + " " + y), [x, y]); await wait(40); } };
   const TYPED = {"pcb-pad":[L2.slice(0, 1), 1], "pcb-line":[L2, 1, "Enter"], "pcb-region":[L3, 1, "Enter"], "pcb-fill":[L2.with(1, [15, 30]), 1], "pcb-keepout-track":[L2, 1, "Enter"], "pcb-keepout-fill":[L2.with(1, [15, 30]), 1],
     "pcb-keepout-region":[L3, 1, "Enter"], "pcb-arc-center":[L3, 1], "pcb-arc-edge":[L2, 1], "pcb-dim-linear":[L3, 1], "board-cutout-rect":[L2.with(1, [15, 30]), 1], "board-cutout-poly":[L3, 1, "Enter"],
-    "room-rect":[L2.with(1, [15, 30]), 1], "pcb-pour-cutout":[L3, 1, "Enter"], via:[L2.slice(0, 1), 1]};
+    "add-bend-line":[L2, 1], "add-stiffener":[L3, 1, "Enter"], "split-region":[[[30, -2], [30, 42]], 1, "Enter"], "room-rect":[L2.with(1, [15, 30]), 1], "pcb-pour-cutout":[L3, 1, "Enter"], via:[L2.slice(0, 1), 1]};
   for (const [a, [points, made, end]] of Object.entries(TYPED)) await check("typed coordinates: " + a, async () => {
     await setup([VIA]); await act(a, 150); await move([40, 5]);
     await typed(points); if (end) { await page.evaluate(() => WaffleNavHost.canvas().focus()); await key(end, 150); }
