@@ -295,7 +295,9 @@ globalThis.WaffleRigidFlex = (() => {
     const past = (from, p) => {const d = unit(from, p), e = opts.extend ?? 0.5; return [p[0] + d[0] * e, p[1] + d[1] * e];};
     const cut = [past(path[1], path[0]), ...path.slice(1, -1), past(path.at(-2), path.at(-1))];
     const current = regions(doc), next = [], created = [], split = [];
-    let ids = current.map(r => ({id:r.id}));
+    const ids = current.map(r => ({id:r.id})), names = new Set(current.map(r => r.name));
+    // "Board 2", "Board 3": the first number no region has.
+    const named = base => {let n = 2; while (names.has(base + " " + n)) n++; names.add(base + " " + n); return base + " " + n;};
     for (const r of current) {
       if (opts.region && r.id !== opts.region) {next.push(r); continue;}
       const pieces = splitPolygon(r.points, cut);
@@ -308,7 +310,7 @@ globalThis.WaffleRigidFlex = (() => {
         if (!i) {next.push({...base, points:pts}); return;}
         const id = uniqueId(ids, "region");
         ids.push({id}); created.push(id);
-        next.push({id, name:(r.name || "Region") + " " + (i + 1), stack:r.stack || "main", points:pts});
+        next.push({id, name:named(r.name || "Region"), stack:r.stack || "main", points:pts});
       });
     }
     if (!split.length) return {ok:false, problem:"The line does not cross a board region."};
@@ -361,7 +363,7 @@ globalThis.WaffleRigidFlex = (() => {
   function put(doc, list, base, name, fields, defs) {
     const st = storedStack(doc, defs), rows = Array.isArray(st[list]) ? st[list] : [], old = rows.find(r => r.id === fields.id);
     const raw = {name:name + " " + (rows.length + 1), ...old, ...fields, id:fields.id || uniqueId(rows, base)}, clean = S().cleanFlex(list, raw);
-    if (!clean) throw Error(raw.name + " needs " + (list === "bends" ? "two different end points." : "a side, a thickness and an outline of at least three points."));
+    if (!clean || clean.points && !(Math.abs(area(clean.points)) > EPS)) throw Error(raw.name + " needs " + (list === "bends" ? "two different end points." : "a side, a thickness and an outline that encloses an area."));
     // The schema replaces a number out of its range when it reads a file; an edit is refused instead.
     const off = Object.keys(fields).find(k => typeof fields[k] === "number" && !(Math.abs(clean[k] - fields[k]) < 1e-4));
     if (off) throw Error(raw.name + ": " + off + " " + fields[off] + " is out of range.");
