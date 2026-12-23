@@ -838,24 +838,27 @@ globalThis.WafflePCBPours=(()=>{
   function dropContours(region){forgetDecoded(region);}
   // No closePath: the path is only filled, which closes each ring, and Chrome's
   // Path2D.closePath costs time proportional to the whole path (quadratic over many holes).
-  function ringsPath(rings){
-    const p=new Path2D();
-    for(const xy of rings){p.moveTo(xy[0],xy[1]);for(let i=2;i<xy.length;i+=2)p.lineTo(xy[i],xy[i+1]);}
-    return p;
+  // Its commands are not recorded for printing (path-record.js): `again` gives the rings if it is printed.
+  function newPath(draw,again){
+    const R=globalThis.WafflePathRecord;if(R)return R.rings(draw,again);
+    const p=new Path2D();draw(p);return p;
+  }
+  function ringsPath(rings,again=()=>rings){
+    return newPath(p=>{for(const xy of rings){p.moveTo(xy[0],xy[1]);for(let i=2;i<xy.length;i+=2)p.lineTo(xy[i],xy[i+1]);}},again);
   }
   // A run's path, kept with the run while the run paths are within their budget.
   function runPath(e){
     if(e.path)return e.path;
-    const p=ringsPath(e.rings);
+    const p=ringsPath(e.rings,()=>e.rings);
     e.path=p;runPathVertices+=e.vertices;
     if(runPathVertices>RUN_PATH_BUDGET)for(const x of runCache.values()){if(runPathVertices<=RUN_PATH_BUDGET)break;if(x.path&&x!==e){x.path=null;runPathVertices-=x.vertices;}}
     return p;
   }
   // A region's path: its runs' paths joined (Path2D.addPath copies a path's verbs and points natively;
   // the even-odd fill of the joined path is the fill of the same rings drawn one by one).
-  function joinPaths(list){
+  function joinPaths(list,again){
     if(list.length===1)return list[0];
-    const p=new Path2D();for(const q of list)p.addPath(q);return p;
+    return newPath(p=>{for(const q of list)p.addPath(q);},again);
   }
   function pathOf(region){
     let e=paths.get(region);
@@ -864,7 +867,7 @@ globalThis.WafflePCBPours=(()=>{
       try{
         const runs=runEntries(region);let count=0;
         for(const r of runs)count+=r.vertices;
-        e={path:typeof Path2D.prototype.addPath==="function"?joinPaths(runs.map(runPath)):ringsPath(contours(region)),count};
+        e={path:typeof Path2D.prototype.addPath==="function"?joinPaths(runs.map(runPath),()=>runEntries(region).flatMap(r=>r.rings)):ringsPath(contours(region)),count};
       }catch{e={path:null,count:0};}
       e.data=dataKey(region);e.ringCount=region.count;
       paths.set(region,e);pathVertices+=e.count;
@@ -935,7 +938,7 @@ globalThis.WafflePCBPours=(()=>{
   }
   function lodPath(ctx,region){
     const best=lodAt(lodLevel(ctx),region);
-    if(best&&!best.path)best.path=typeof Path2D.prototype.addPath==="function"?joinPaths(best.parts.map(lodRunPath)):ringsPath(best.rings);
+    if(best&&!best.path)best.path=typeof Path2D.prototype.addPath==="function"?joinPaths(best.parts.map(lodRunPath),()=>best.rings):ringsPath(best.rings);
     return best;
   }
   // A run's simplified rings at one level, from its decoded rings. simplify() works ring by ring, so a
