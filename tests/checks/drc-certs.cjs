@@ -4,7 +4,10 @@
 // for field (rule, objects, title, distance, location). Edits: small and large moves, part rotations,
 // width, net, pin net and layer changes, deletes, re-adds (at the end and back in place), a reorder,
 // footprint edits in the library, and rule edits (gaps up and down, a net-scoped rule on and off, a
-// clearance matrix cell, a change beyond SLACK/2 that needs a rebuild). Several seeds; net ties too.
+// clearance matrix cell, a change beyond SLACK/2 that needs a rebuild). Several seeds; net ties too. The store
+// holds the pairs whose boxes are nearer than the largest gap a rule has asked for, no more and no fewer: counted
+// against every pair of the board, and seen by raising every gap to the most it answers after a run of edits. The
+// rows an edit of vias through a plane reads and writes are counted, not timed.
 // Then the real Altium board (PiDP-11) with its imported rules.
 // Run: scripts/test-jsc.sh drc-certs   (or node tests/checks/drc-certs.cjs [edits=240])
 const assert = require("node:assert/strict");
@@ -124,7 +127,88 @@ const clone = x => JSON.parse(JSON.stringify(x));
   console.log("ok - footprint copper of no net takes its pad's net in the store and the batch DRC");
 }
 
-function fuzz(seed0, edits) {
+{
+  // An edit of the copper alone (same net, layer and kind): a round pad's size, a fill's corners and their number.
+  const doc = Waffle.sheet("pcb", "Shapes"), defs = new Map(), rules = R.defaults();
+  const track = (id, x) => ({id, kind: "track", layer: "Top", width: .2, net: id, points: [[x, 0], [x, 8]]});
+  doc.items = [track("a", 0), {id: "pad", kind: "pad", number: "1", net: "P", layer: "Top", x: 1, y: 2, w: .6, h: .6, shape: "round"},
+    track("b", 5), {id: "fill", kind: "graphic", layer: "Top", net: "F", fill: true, points: [[6, 0], [9, 0], [9, 3], [7.5, 1.5], [6, 3]]}];
+  const store = C.create(doc, defs, rules);
+  assert.equal(same(store, doc, defs, rules, "shapes"), 0);
+  const put = (id, change, n, what) => {
+    const at = doc.items.findIndex(i => i.id === id), row = doc.items[at] = {...doc.items[at], ...change};
+    store.update(new Set([id]), new Map([[id, row]]));
+    assert.equal(same(store, doc, defs, rules, what), n, what);
+  };
+  put("pad", {w: 1.6, h: 1.6}, 1, "a larger round pad");
+  put("pad", {w: .6, h: .6}, 0, "its size again");
+  for (const points of [[[5.2, 0], [9, 0], [9, 3], [7.5, 1.5], [6, 3]], [[6, 0], [9, 0], [9, 3], [7.5, 1.5], [5.2, 3]], [[6, 0], [9, 0], [9, 3], [7.5, 1.5], [6, 3], [5.2, 1.5]]]) {
+    const was = doc.items.find(i => i.id === "fill").points;
+    put("fill", {points}, 1, "a fill corner beside the track");
+    put("fill", {points: was}, 0, "the corner back");
+  }
+  put("fill", {points: [[6, 0], [9, 0], [9, 3], [6, 3]]}, 0, "a convex fill");
+  put("fill", {points: [[6, 0], [9, 0], [9, 3], [6, 3], [5.2, 1.5]]}, 1, "a corner more");
+  put("fill", {points: [[6, 0], [9, 0], [9, 3], [6, 3]]}, 0, "a corner fewer");
+  console.log("ok - an edit of a pad's size or a fill's corners is measured again");
+
+  // A track inside a pad's slot is measured to the slot's wall. The slot's length or turn is an edit of the hole
+  // alone, as the place of a round hole is under lands with places of their own. On a pad of the board and on a part's.
+  const slot = {kind: "pad", number: "1", net: "A", layer: "Multi", x: 0, y: 0, w: 5, h: 5, drill: 1.2, slotLength: 3, shape: "rect"};
+  const at = {x: 0, y: 0, w: 5, h: 5}, offset = {drill: 4, slotLength: 0, stackMode: "tmb", padStack: {Top: at, Mid: at, Bottom: at}};
+  for (const kind of ["pad", "part"]) {
+    const pad = {...slot}, library = new Map([["slotted", {id: "slotted", footprint: {pads: [pad], shapes: []}}]]);
+    doc.items = [{id: "t", kind: "track", layer: "Top", width: .1, net: "B", points: [[.8, 0], [.9, 0]]}, kind === "pad" ? {id: "p", ...pad} : {id: "p", kind: "part", def: "slotted", ref: "J1", x: 0, y: 0, pinNets: {1: "A"}}];
+    const held = C.create(doc, library, rules);
+    assert.equal(same(held, doc, library, rules, "a track in a slot"), 0);
+    for (const [change, n] of [[{slotLength: 1.2}, 1], [{slotLength: 3}, 0], [{slotAngle: 90}, 1], [{slotAngle: 0}, 0], [offset, 0], [{x: -1}, 1], [{x: 0}, 0]]) {
+      const row = doc.items[1] = kind === "pad" ? {...doc.items[1], ...change} : {...doc.items[1]};
+      if (kind === "part") Object.assign(pad, change);
+      held.update(new Set(["p"]), new Map([["p", row]]));
+      assert.equal(same(held, doc, library, rules, kind + " " + JSON.stringify(change)), n, kind + " " + JSON.stringify(change));
+    }
+  }
+  console.log("ok - an edit of a slot alone is measured again");
+
+  // An edit that leaves the copper as it is: a field a rule reads, on a new row of the item, and the board order.
+  const guard = X.migrate(R.defaults());
+  guard.list.unshift({id: "guard", type: "clearance", name: "Guard", enabled: true, priority: 0, scope: WaffleDesignQueryRecord.create('track where comment = "guard"'), scope2: scope("all"), gap: .7});
+  guard.list.forEach((r, n) => {r.priority = n + 1;});
+  doc.items = [track("a", 0), track("b", .8), track("c", 1.6)];
+  const scopedStore = C.create(doc, defs, guard);
+  const edit = (id, change, n, what) => {
+    const at = doc.items.findIndex(i => i.id === id), row = doc.items[at] = {...doc.items[at], ...change};
+    scopedStore.update(new Set([id]), new Map([[id, row]]));
+    assert.equal(same(scopedStore, doc, defs, guard, what), n, what);
+  };
+  assert.equal(same(scopedStore, doc, defs, guard, "no guard"), 0);
+  edit("b", {comment: "guard"}, 2, "a guard comment");
+  edit("a", {width: .3}, 2, "its neighbour's width");
+  edit("b", {comment: ""}, 0, "the comment removed");
+  const close = R.defaults();
+  doc.items = [track("a", 0), track("b", .3)];
+  const plain = C.create(doc, defs, close);
+  assert.equal(same(plain, doc, defs, close, "two close tracks"), 1);
+  doc.items.reverse();
+  plain.update(new Set(["b"]), new Map([["b", doc.items[0]]]));
+  assert.equal(JSON.stringify(plain.violations()), JSON.stringify(truth(doc, defs, close)), "a finding names its objects in the new board order");
+  console.log("ok - an edit that leaves the copper as it is reads the rules and the board order again");
+}
+
+// The pairs of a board's features of different nets on a common layer whose boxes are nearer than reach.
+function near(doc, defs, reach) {
+  const F = X.extract(doc, defs).copper;
+  let n = 0;
+  for (let i = 0; i < F.length; i++) for (let j = i + 1; j < F.length; j++) {
+    const a = F[i], b = F[j];
+    if (a.net !== b.net && a.span[1] >= b.span[0] && b.span[1] >= a.span[0] &&
+      Math.max(a.box[0] - b.box[2], b.box[0] - a.box[2], a.box[1] - b.box[3], b.box[1] - a.box[3]) < reach) n++;
+  }
+  return n;
+}
+const most = rules => Math.max(...rules.list.filter(r => r.type === "clearance" && r.enabled !== false).map(X.clearanceMax));
+// raise: every so many edits, the largest gap the store answers without a new build, on every pair.
+function fuzz(seed0, edits, raise = 0) {
   let seed = seed0;
   const rnd = () => (seed = (Math.imul(seed, 1103515245) + 12345 >>> 0) % 2147483648) / 2147483648;
   const {d: doc, defs: base} = makeWaffleBenchmarkBoard(36);
@@ -140,6 +224,7 @@ function fuzz(seed0, edits) {
   let store = C.create(doc, defs, rules);
   same(store, doc, defs, rules, "seed " + seed0 + " build");
   const removed = [], kinds = {};
+  let asked = most(rules);
   let rebuilds = 0;
   for (let n = 0; n < edits; n++) {
     const items = doc.items, it = items[Math.floor(rnd() * items.length)], r = rnd();
@@ -167,19 +252,89 @@ function fuzz(seed0, edits) {
     kinds[kind] = (kinds[kind] || 0) + 1;
     if (kind === "rules") {
       const s = store.setRules(rules);
-      if (s.rebuild) {rebuilds++; store = C.create(doc, defs, rules);}
+      if (s.rebuild) {rebuilds++; store = C.create(doc, defs, rules); asked = 0;}
+      asked = Math.max(asked, most(rules));
     } else {
       const byId = new Map(doc.items.map(i => [i.id, i]));
       store.update(changed, new Map(changed.filter(id => byId.has(id)).map(id => [id, byId.get(id)])));
     }
     same(store, doc, defs, rules, "seed " + seed0 + " edit " + (n + 1) + " (" + kind + ")");
+    if (n % 40 === 39) assert.equal(store.memory().live, near(doc, defs, asked), "seed " + seed0 + " edit " + (n + 1) + ": the pairs held");
+    if (raise && n % raise === raise - 1) {
+      const wide = clone(rules); for (const r of wide.list) if (r.type === "clearance") {r.gap = store.reach + store.slack / 2; delete r.objects;}
+      assert.ok(!store.setRules(wide).rebuild);
+      same(store, doc, defs, wide, "seed " + seed0 + " edit " + (n + 1) + ", every gap raised");
+      store = C.create(doc, defs, rules); asked = most(rules);
+    }
   }
   return {kinds, rebuilds, stats: store.stats};
 }
 for (const seed of [1, 2, 3]) {
   const r = fuzz(seed, EDITS);
-  assert.ok(r.stats.advanced > 0 && r.stats.rechecked > 0 && r.stats.requeries > 0 && r.stats.arithmetic > 0, "advancement, re-checks, re-queries and arithmetic all ran: " + JSON.stringify(r.stats));
+  assert.ok(r.stats.boxOnly > 0 && r.stats.requeries > 0 && r.stats.arithmetic > 0, "bounds, re-queries and arithmetic all ran: " + JSON.stringify(r.stats));
   console.log("ok - seed " + seed + ": " + EDITS + " random edits " + JSON.stringify(r.kinds) + ", " + r.rebuilds + " rebuilds, every result equal to WaffleRules.drc");
+}
+for (const seed of [4, 5, 6]) fuzz(seed, EDITS, 20);
+console.log("ok - seeds 4 to 6: every gap raised to the most the store answers, after each 20 of " + EDITS + " random edits");
+
+{
+  // What the store holds does not grow with the edits, and no column is copied as it is built.
+  const {d: doc, defs} = makeWaffleBenchmarkBoard(110);
+  doc.items.forEach((i, k) => {if (i.kind === "part") i.pinNets = {"1": "N" + k % 12, "2": "N" + (k + 1) % 12}; else i.net = "N" + k % 12;});
+  let rules = X.migrate(R.defaults());
+  rules.list.find(r => r.id === "clearance-1").gap = 1;
+  const typed = Object.getPrototypeOf(Int32Array).prototype, {set, slice} = typed;
+  let copies = 0, store;
+  typed.set = function (...a) {copies++; return set.apply(this, a);};
+  typed.slice = function (...a) {copies++; return slice.apply(this, a);};
+  try {store = C.create(doc, defs, rules);} finally {typed.set = set; typed.slice = slice;}
+  assert.ok(store.pairs() > 8192, "more than a page of pairs: " + store.pairs());
+  assert.equal(copies, 0, "columns copied while the store was built");
+  const parts = doc.items.filter(i => i.kind === "part"), rows = store.pairs(), features = store.size();
+  for (let n = 0; n < 200; n++) {
+    const it = parts[n % 5]; it.x += n % 2 ? .3 : -.3;
+    store.update([it.id], new Map([[it.id, it]]));
+    rules = clone(rules); rules.list.find(r => r.id === "clearance-1").gap = .9 + n / 2000;
+    assert.ok(!store.setRules(rules).rebuild);
+  }
+  assert.ok(store.pairs() <= rows + 64, "rows after 200 moves: " + store.pairs() + " of " + rows);
+  assert.equal(store.size(), features);
+  assert.ok(store.memory().gaps <= 1 + rules.list.length, "the gaps of the rules in force only: " + store.memory().gaps);
+  same(store, doc, defs, rules, "after 200 moves and rule edits");
+  console.log("ok - 200 moves and rule edits leave the store its size, and its columns are not copied as it is built");
+}
+
+{
+  // An edit of vias through one plane costs the same for each, however many pass through it: the rows read and
+  // written are counted. Their pairs with the plane use the rows of those let go.
+  const Real = globalThis.Int32Array, PAGE = 8192;
+  const cost = count => {
+    const doc = Waffle.sheet("pcb", "Plane"), side = Math.ceil(Math.sqrt(count)), defs = new Map(), rules = R.defaults();
+    doc.items.push({id: "plane", kind: "graphic", layer: "Inner 1", net: "GND", fill: true, points: [[0, 0], [side, 0], [side, side], [0, side]]});
+    for (let i = 0; i < count; i++) doc.items.push({id: "v" + i, kind: "via", x: i % side + .5, y: Math.floor(i / side) + .5, diameter: .4, drill: .2, layer: "Multi", net: "N" + i % 50});
+    let used = 0;
+    const page = T => new Proxy(function () {}, {get: (_, k) => T[k], construct: (_, a) => {
+      const rows = new T(...a);
+      return a[0] !== PAGE ? rows : new Proxy(rows, {get: (r, k) => {used++; return r[k];}, set: (r, k, v) => {used++; r[k] = v; return true;}});
+    }});
+    let store;
+    globalThis.Int32Array = page(Real);
+    try {store = C.create(doc, defs, rules);} finally {globalThis.Int32Array = Real;}
+    assert.ok(used > count, "the rows are counted");
+    const rows = store.pairs();
+    assert.ok(rows >= count);
+    used = 0;
+    for (const diameter of [.42, .44]) {
+      const changed = doc.items.slice(1).map(i => ({...i, diameter}));
+      doc.items = [doc.items[0], ...changed];
+      store.update(changed.map(i => i.id), new Map(changed.map(i => [i.id, i])));
+    }
+    assert.equal(store.pairs(), rows);
+    return used / count;
+  };
+  const few = cost(200), many = cost(3000);
+  assert.ok(many < 1.5 * few, "rows read and written for each via: " + many + " of 3,000 in a plane, " + few + " of 200");
+  console.log("ok - an edit of vias through a plane costs each the same, however many pass through it");
 }
 
 {
