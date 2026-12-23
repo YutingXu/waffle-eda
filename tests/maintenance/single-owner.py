@@ -435,7 +435,7 @@ ADAPTERS["ES04"] = {
 
 # The tools that move parts of a board go through WaffleBoardEdit.place, so what a part carries and what hangs off it
 # follow as in a drag.
-ADAPTERS["ED08"] = adapter_sites("WaffleBoardEdit.place", r"\btransformPart\b|\b(?:i|it|item|part)\.(?:x|y|angle|layer)\s*=(?!=)",
+ADAPTERS["ED08"] = adapter_sites("WaffleBoardEdit.place", r"\b(?:transformPart|moveItem)\b|\bObject\.assign\(\s*(?:i|it|item|part)\s*,|\b(?:i|it|item|part)\.(?:x|y|angle|layer)\s*[-+*/]?=(?!=)",
     "app/packages/mcad-dxf/mcad.js app/packages/pcb-placement/arrange.js app/packages/pcb-placement/autoplace.js "
     "app/packages/pcb-placement/support-placement.js app/shell/navigation/sync-status.js")
 
@@ -1248,8 +1248,8 @@ def controls():
          "cache.netsByOwner.set(owner,names);"),
         ("ES04", "app/kernel/model/signals.js", "S = G.WaffleEditSummary.of(board, prev.cursor, env);",
          "ch = G.WaffleUndoStore.changed(board, prev.seq);"),
-        ("ED08", "app/packages/pcb-placement/arrange.js", "WaffleBoardEdit.place(doc, o.project, moves, D); if (item.x === x) n++;",
-         "item.x = m.to[0];"),
+        *(("ED08", "app/packages/pcb-placement/arrange.js", "WaffleBoardEdit.place(doc, o.project, moves, D); if (item.x === x) n++;", raw)
+          for raw in ("item.x = m.to[0];", "item.x += dx;", "Object.assign(item, change);", "A().moveItem(item, dx, dy);")),
     )
     for row, path, delegate, restored in behavior:
         if list(finds(row, path, delegate)) or not list(finds(row, path, delegate + "\n" + restored)):

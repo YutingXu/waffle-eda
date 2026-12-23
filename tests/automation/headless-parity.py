@@ -568,6 +568,11 @@ Resistor "10k" R1
                 items = {i["id"]: i for i in next(d for d in read_design(self.path)["documents"] if d["id"] == self.pcb)["items"]}
                 self.assertNotEqual(ends(items), before, "control: a part it stands on moved")
                 self.assertEqual(items["span"]["points"], ends(items))
+        write_design(self.path, design)
+        was = next(d for d in read_design(self.path)["documents"] if d["id"] == self.pcb)["items"]
+        r = self.cli("import_mcad_changes", {"document_id": self.pcb, "text": idf, "format": "idf", "mode": "write"}, "--allow-write")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(next(d for d in read_design(self.path)["documents"] if d["id"] == self.pcb)["items"], was, "filing proposals changes no object")
 
     def test_write_needs_allow_write_and_is_atomic(self):
         args = {"command": "set_grid", "mode": "write", "args": {"document_id": self.pcb, "grid": 0.5}}

@@ -238,9 +238,12 @@ globalThis.WaffleMCADPanel = (() => {
     if (!ui.current?.()) return schedule();
     const p = host.project(), d = board(), list = MC().pending(d);
     if (!list.length) return;
-    const recheck = clearance(d), errors = [], results = [];
-    if (host.edit(() => { for (const x of list) { try { if (ok) results.push(MC().accept(p, d, x.id)); else MC().reject(p, d, x.id); } catch (e) { errors.push(x.label + ": " + e.message); } } },
-      (ok ? "Accept " : "Reject ") + plural(list.length, "MCAD change"), () => ok ? accepted(d, results) : record(d)) === false) return say(host.lastInfo());
+    const recheck = clearance(d), errors = [];
+    let results = [];
+    if (host.edit(() => {
+      if (ok) ({results} = MC().acceptAll(p, d, list.map(x => x.id), (e, id) => errors.push(list.find(x => x.id === id).label + ": " + e.message)));
+      else for (const x of list) MC().reject(p, d, x.id);
+    }, (ok ? "Accept " : "Reject ") + plural(list.length, "MCAD change"), () => ok ? accepted(d, results) : record(d)) === false) return say(host.lastInfo());
     say((ok ? "Accepted " : "Rejected ") + plural(list.length - errors.length, "MCAD change") + (errors.length ? " · " + errors[0] : "") + ". File › Export › IDX response… sends the answer.");
     if (recheck) runClearance();
     schedule();

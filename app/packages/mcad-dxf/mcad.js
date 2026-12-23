@@ -26,6 +26,7 @@ if (!globalThis.WaffleGeometryMaterial && typeof require === "function") require
 //   WaffleMCAD.compare(project, doc, design)       -> [proposal] (a design is what a reader returns)
 //   WaffleMCAD.receive(project, doc, design, meta) -> {batch, proposals} stored in doc.mcad.inbox
 //   WaffleMCAD.accept(project, doc, id) / reject(project, doc, id, comment)   (call inside edit())
+//   WaffleMCAD.acceptAll(project, doc, ids, report) -> {results, accepted}, one placement for all (call inside edit())
 //   WaffleMCAD.apply(project, doc, proposal)       -> what changed (no status change)
 //   WaffleMCAD.preview(project, doc, ids)          -> a copy of the project with those proposals applied
 //   WaffleMCAD.status(project, doc)                -> counts for the panel and MCP mcad_status
@@ -458,9 +459,12 @@ globalThis.WaffleMCAD = (() => {
   function apply(project, doc, p) {
     if (!p.id) pcbOf(project, doc);
     else if (pendingProposal(project, doc, p.id) !== p) throw Error("This MCAD proposal does not belong to this board.");
-    return applyProposal(project, doc, p);
+    const moves = new Map(), done = applyProposal(project, doc, p, moves);
+    return moves.size ? placeAll(project, doc, moves) : done;
   }
-  function applyProposal(project, doc, p) {
+  const placeAll = (project, doc, moves) => ({placed: G.WaffleBoardEdit.place(doc, project, [...moves].map(([id, to]) => ({id, to})))});
+  // moves: a Map that takes a component's new place (id -> to), for one placement of them all (placeAll).
+  function applyProposal(project, doc, p, moves) {
     const item = id => doc.items.find(i => i.id === id);
     switch (p.kind) {
       case "place": {
@@ -470,7 +474,7 @@ globalThis.WaffleMCAD = (() => {
         const variant = variantOf(project, p.source === "idx" ? baselineOptions(project, doc).variant : undefined);
         if (variant !== (p.variant ?? null) || (G.WaffleVariants && !G.WaffleVariants.includer(project, variant)(part)))
           throw Error("This placement no longer matches the assembly variant. Import the MCAD changes again.");
-        return {placed: G.WaffleBoardEdit.place(doc, project, [{id: part.id, to: p.after}])};
+        moves.set(part.id, p.after); return {};
       }
       case "outline": setOutline(doc, p.after); return {outline: true};
       case "hole-add": {
@@ -550,31 +554,42 @@ globalThis.WaffleMCAD = (() => {
     if (p.status !== "pending") throw Error("This proposal was already " + p.status + ".");
     return p;
   }
-  function accept(project, doc, id) {
-    const p = pendingProposal(project, doc, id);
-    const locked = doc.items.find(i => i.id === String(p.key).split("/")[0] && Waffle.locks.is(i));
-    if (locked) throw Error(Waffle.locks.message([locked]));
-    // A move shares a hash with the package and height, an outline with the
-    // board constraints. Advance only a clean IDX object, so local changes
-    // still go out with the next change set. Other imports never settle IDX.
-    const base = p.source === "idx" && peek(doc)?.baseline;
-    const opts = base && baselineOptions(project, doc);
-    const prior = base && p.key && base.objects[p.key];
-    const before = prior && snapshot(project, doc, opts).index.get(p.key);
-    const dirty = before && hashOf(before) !== prior;
-    const r = applyProposal(project, doc, p);
-    p.status = "accepted";
-    if (dirty) {
-      // The old hash is no longer MCAD's state either. Force one resend even
-      // if the user restores the original placement before the next export.
-      base.objects[p.key] = "pending";
-    } else if (base && (p.created || before)) {
-      const key = p.created || p.key, after = snapshot(project, doc, opts).index.get(key);
-      if (after) base.objects[key] = hashOf(after);
-      else delete base.objects[key];
+  // Accepts proposals, the components they move placed together. report(error, id) hears of one that can't be; it stays
+  // pending. Returns {results: what they changed, accepted: [id]}.
+  function acceptAll(project, doc, ids, report) {
+    const done = [], results = [], moves = new Map(), index = () => snapshot(project, doc, opts).index;
+    let opts, was, now;
+    for (const id of ids) try {
+      const p = pendingProposal(project, doc, id);
+      const owner = String(p.key).split("/")[0], locked = doc.items.find(i => i.id === owner && Waffle.locks.is(i));
+      if (locked) throw Error(Waffle.locks.message([locked]));
+      // A move shares a hash with the package and height, an outline with the
+      // board constraints. Advance only a clean IDX object, so local changes
+      // still go out with the next change set. Other imports never settle IDX.
+      const base = p.source === "idx" && peek(doc)?.baseline;
+      if (base) opts ??= baselineOptions(project, doc);
+      const prior = base && p.key && base.objects[p.key];
+      const before = prior && (was ??= index()).get(p.key);
+      const dirty = before && hashOf(before) !== prior;
+      results.push(applyProposal(project, doc, p, moves));
+      p.status = "accepted";
+      done.push({p, base, before, dirty});
+    } catch (e) { report(e, id); }
+    if (moves.size) results.push(placeAll(project, doc, moves));
+    for (const {p, base, before, dirty} of done) {
+      if (dirty) {
+        // The old hash is no longer MCAD's state either. Force one resend even
+        // if the user restores the original placement before the next export.
+        base.objects[p.key] = "pending";
+      } else if (base && (p.created || before)) {
+        const key = p.created || p.key, after = (now ??= index()).get(key);
+        if (after) base.objects[key] = hashOf(after);
+        else delete base.objects[key];
+      }
     }
-    return r;
+    return {results, accepted: done.map(d => d.p.id)};
   }
+  const accept = (project, doc, id) => Object.assign({}, ...acceptAll(project, doc, [id], e => { throw e; }).results);
   function reject(project, doc, id, comment) {
     const p = pendingProposal(project, doc, id);
     p.status = "rejected";
@@ -585,8 +600,9 @@ globalThis.WaffleMCAD = (() => {
   function preview(project, doc, ids) {
     pcbOf(project, doc);
     const copy = JSON.parse(JSON.stringify(project)), d = pcbOf(copy, doc.id);
-    const want = new Set(ids || pending(doc).map(p => p.id)), errors = [];
-    for (const p of (d.mcad?.inbox || [])) if (want.has(p.id) && p.status === "pending") { try { applyProposal(copy, d, p); p.status = "accepted"; } catch (e) { errors.push(p.id + ": " + e.message); } }
+    const want = new Set(ids || pending(doc).map(p => p.id)), errors = [], moves = new Map();
+    for (const p of (d.mcad?.inbox || [])) if (want.has(p.id) && p.status === "pending") { try { applyProposal(copy, d, p, moves); p.status = "accepted"; } catch (e) { errors.push(p.id + ": " + e.message); } }
+    placeAll(copy, d, moves);
     return {project: copy, doc: d, errors};
   }
   function status(project, doc, opts) {
@@ -613,5 +629,5 @@ globalThis.WaffleMCAD = (() => {
       0.005 * Math.min(1, radius / 0.01), {minSegments, maxSegments, maxStep: 360});
   }
   return Object.freeze({VERSION, SCOPE, KINDS, projectArc, slotContour, validate, store, peek, identOf, keyOf, remember, snapshot, baselineOptions, exportSnapshot, hashOf, hashes, recordSent, changesSince,
-    compare, receive, find, pending, apply, accept, reject, preview, status, pcbOf, samePoly, keepoutOf, norm, r4});
+    compare, receive, find, pending, apply, accept, acceptAll, reject, preview, status, pcbOf, samePoly, keepoutOf, norm, r4});
 })();
