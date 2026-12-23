@@ -115,5 +115,64 @@ tasks.forEach((task, n) => same(task, "dense board task " + n, true));
   e.pourSolve(small); e.pourSolve(small);
   assert.equal(e.stats.retired, before, "a small solve keeps its instance");
 }
+// An idle thread also gives up what smaller calls grew: one timer, looked back on, never during a
+// burst of calls. The clock is the test's own.
+{
+  const {setTimeout: real, clearTimeout: cancel, WeakRef: Weak} = globalThis, armed = [];
+  let collected = false; // whether the thread has collected since an instance was retired
+  globalThis.WeakRef = class { constructor(value) { this.value = value; } deref() { return collected ? undefined : this.value; } };
+  let unrefs = 0;
+  globalThis.clearTimeout = () => {};
+  globalThis.setTimeout = (run, ms) => { armed.push({run, ms}); return {unref() { unrefs++; }}; };
+  const fire = () => { assert.equal(armed.length, 1, "one timer is armed"); armed.pop().run(); };
+  try {
+    const FLOOR = 2 * 1024 * 1024, MAX = 32 * 1024 * 1024, circle = (x, y, r, n) =>
+      Int32Array.from({length: 2 * n}, (_, k) => Math.round(k & 1 ? y + r * Math.sin(6.283 * (k >> 1) / n) : x + r * Math.cos(6.283 * (k >> 1) / n)));
+    const shapes = [{cls: 0, ring: Int32Array.from([0, 0, 4e6, 0, 4e6, 4e6, 0, 4e6]), sign: 1, tags: null}];
+    for (let i = 0; i < 200; i++) shapes.push({cls: 2 + i % 4, ring: circle((i * 7919) % 4e6, (i * 104729) % 4e6, 20000, 200), sign: -1, tags: null});
+    const task = {shapes, K: 6, hasBoard: false, anchors: [], removeDead: false, minArea: 0, minSize: 0}, square = {...task, shapes: shapes.slice(0, 1)};
+    // Each kernel call that grows the instance past the floor, and its result as plain data.
+    const boxes = Float64Array.from({length: 4 * 60000}, (_, k) => (k >> 2) % 3000 * 10 + (k & 2 ? 9 : 0));
+    const nets = [Array.from({length: 40000}, (_, i) => [{kind: "pad", anchors: [{at: [i % 200, i / 200 | 0], id: i, label: "", key: "pad-key-" + i}]}])];
+    const calls = {
+      pourSolve: e => clean(e.pourSolve(task)),
+      gridPairs: e => e.gridPairs(boxes, 1000, 0).join(),
+      airwires: e => JSON.stringify(e.airwires(nets, ["N"])),
+    };
+    for (const [name, call] of Object.entries(calls)) {
+      const e = engine.create("mvp");
+      e.pourSolve(square);
+      assert.ok(e.memoryBytes <= FLOOR && !armed.length, name + ": a small instance arms no timer");
+      const first = call(e), grown = e.memoryBytes;
+      assert.ok(grown > FLOOR && grown <= MAX, name + ": the call leaves " + grown + " bytes, between the two limits");
+      call(e);
+      assert.equal(armed.length, 1, name + ": a second call shares the timer");
+      assert.equal(armed[0].ms, 2000); assert.ok(unrefs > 0, "the timer does not hold a Node process");
+      call(e); fire();
+      assert.equal(e.stats.retired, 0, name + ": a thread that made a call since is not idle");
+      fire();
+      assert.equal(e.stats.retired, 1, name + ": an idle thread retires its instance");
+      assert.ok(e.available && e.memoryBytes <= FLOOR, name + ": the fresh instance holds " + e.memoryBytes + " bytes");
+      assert.equal(armed.length, 0, name + ": and an idle thread is not woken again");
+      assert.equal(call(e), first, name + ": the fresh instance gives the same result");
+      fire();
+      assert.equal(e.stats.retired, 1, name + ": one retired instance at a time waits for its collection");
+      assert.equal(armed.length, 0);
+      collected = true; call(e); fire(); collected = false;
+      assert.equal(e.stats.retired, 2, name + ": the next goes once that one is collected");
+    }
+    // A call that drops the instance (as a trap does) while the timer is armed.
+    const e = engine.create("mvp");
+    calls.pourSolve(e);
+    assert.equal(e.pourSolve({get shapes() { throw RangeError("out of memory"); }}), null);
+    assert.equal(e.available, false); fire();
+    assert.equal(armed.length, 0, "no timer watches a dropped instance");
+    // A host that cannot cancel a timer is given none and keeps its instance.
+    globalThis.clearTimeout = undefined;
+    const plain = engine.create("mvp");
+    assert.equal(calls.pourSolve(plain), calls.pourSolve(plain)); assert.equal(plain.stats.fallbacks, 0);
+    assert.equal(armed.length, 0);
+  } finally { globalThis.setTimeout = real; globalThis.clearTimeout = cancel; globalThis.WeakRef = Weak; }
+}
 console.log("engine-simd: " + fuzzed + " fuzzed tasks and " + tasks.length + " dense-board tasks identical across " + engines.map(e => e[0]).join(", ") + " and the JS core" +
   " (board: MVP " + time.mvp.toFixed(0) + " ms" + (simd.available ? ", simd128 " + time.simd128.toFixed(0) + " ms" : "; the SIMD module does not load here") + ")");
