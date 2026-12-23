@@ -449,7 +449,7 @@ async function asDrawn({page, errors, frame, key, act, state, open, open3D, at2,
         await page.mouse.move(...await at3([20, 20], [10, 4])); await frame(); await page.mouse.up(); await settled();
       });
       const s = await state(); assert.equal(s.steps, edited ? 2 : 1); assert.equal(s.items.find(i => i.id === "c").value === "X", edited);
-      landed.push([plain(s.items.find(i => i.id === "a")), await drawn()]);
+      landed.push([...plain(s.items.filter(i => i.id === "a")), await drawn()]);
     }
     assert.notDeepEqual([landed[0][0].x, landed[0][0].y], [20, 20]); assert.deepEqual(landed[1], landed[0]);
   });
