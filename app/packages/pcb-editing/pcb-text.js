@@ -557,7 +557,7 @@ globalThis.WafflePCBText = (() => {
     if (inlineField) {
       // (a board opened from a folder and not yet edited: its clean folder's verified versions)
       const U = globalThis.WaffleUndoStore, v = U?.documentVersions?.(doc, project) ?? U?.verifiedDocumentVersions?.(doc, project);
-      cacheKey = v ? `${v.items}:${v.others}:${v.library}:${v.parameters}:${v.project}:${hasNF ? 1 : 0}` : null;
+      cacheKey = v ? `${v.items}:${v.outer}:${v.others}:${v.library}:${v.parameters}:${v.project}:${hasNF ? 1 : 0}` : null;
     }
     const prior=projectViews.get(item);
     if (cacheKey!=null && prior?.project===project && prior.doc===doc && prior.revision===cacheKey && prior.expression===item.text) return prior.view;

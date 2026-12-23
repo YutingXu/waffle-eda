@@ -1,7 +1,7 @@
 "use strict";
 // The design rule worker's copper features (WaffleRules.kit.featureTable): the certificate store and the pour
-// clearance session ask for an item's features when they read them and hold none between checks, only the item's
-// row, as a board mirror's rows are (an edit replaces the row). A pass over a large board goes through its
+// clearance session ask for an item's features when they read them and hold none between checks (but the store's of
+// items with copper text), only the item's row, as a board mirror's rows are (an edit replaces the row). A pass over a large board goes through its
 // features while the table holds the last ones read, and reads few items again. Each consumer's findings
 // with the shared, frozen features equal its findings with its own extraction, after the build and after each
 // edit (moves, a net change, a delete and a re-add, a part rotation), and both consumers read one entry per item.
@@ -228,8 +228,8 @@ console.log("ok - the certificate store and the pour clearance session share one
 }
 console.log("ok - a pass over a large board makes its features as it reads them and holds the last 8,192 items' at most");
 
-// Between checks nothing holds a feature: once the table lets go, every one the store and the pour session were
-// given is collected.
+// Between checks only the store holds features, those of the item with copper text as it is now: once the table lets
+// go, every other one the store and the pour session were given is collected.
 require("node:v8").setFlagsFromString("--expose-gc");
 const collect = require("node:vm").runInNewContext("gc");
 require("../support/async-suite.cjs")(async () => {
@@ -237,8 +237,8 @@ require("../support/async-suite.cjs")(async () => {
   await new Promise(done => setImmediate(done));
   collect();
   assert.ok(refs.length > doc.items.length && mine.pairs() > 0 && session.size().items > 0, "the store and the session stay");
-  assert.equal(refs.filter(r => r.deref()).length, 0, "features held between checks, of " + refs.length + " given");
-  console.log("ok - the certificate store and the pour clearance session hold no feature between checks");
+  assert.deepEqual(refs.map(r => r.deref()).filter(Boolean).map(f => f.id), R.kit.extract(doc, defs, {project: p}).copper.filter(f => f.id === "txt").map(f => f.id), "features held between checks, of " + refs.length + " given");
+  console.log("ok - the certificate store and the pour clearance session hold no feature between checks but the copper text's");
   for (const m of ["checks", "drc", "drc-online", "drc-fixes"]) require(appFile(m + ".js"));
   const Fixes = WaffleDRCFixes;
   let held, pourSession, extras;

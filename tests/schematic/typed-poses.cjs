@@ -365,8 +365,41 @@ async function sides() {
   });
 }
 
+// A typed vertex of a wire follows the rules of a drag too: a move that would cut the tap of another wire is refused.
+async function vertices() {
+  const s = sheetOf([part("a", 10, 10), part("b", 24, 10), part("c", 17, 2, {angle: 90}), wire("w", [12, 10], [12, 7], [22, 7], [22, 10]), wire("tap", [17, 7], [17, 4])]);
+  await check("a typed vertex that would cut a tap", () => {
+    const h = host(s), was = A.clone(s.sch.items);
+    E.setField(h, [s.at("w")], "vertex", [1, [12 * G, 6 * G]]);
+    assert.match(h.said, /^Nothing moved: .* would lose their connection\.$/);
+    assert.deepEqual(s.sch.items, was);
+  });
+  await check("a typed vertex that cuts nothing", () => {
+    const h = host(s);
+    E.setField(h, [s.at("w")], "vertex", [2, [23 * G, 7 * G]]);
+    assert.deepEqual([h.said, s.at("w").points[2], h.steps], ["", [23 * G, 7 * G], 1]);
+  });
+  // The vertices typed one after another ([index, x, y]) and the sheet's wires after them.
+  const type = async (name, items, typed, ...wires) => check(name, () => {
+    const s = sheetOf(items), h = host(s);
+    for (const [index, ...at] of typed) E.setField(h, [s.at("w")], "vertex", [index, at.map(v => v * G)]);
+    assert.equal(h.said, "");
+    assert.deepEqual(s.sch.items.filter(i => i.kind === "wire").map(i => i.points), wires.map(points => wire("", ...points).points));
+  });
+  const bent = [[12, 10], [15, 10], [15, 14], [22, 14], [22, 10]], ends = [part("a", 10, 10), part("b", 24, 10)];
+  await type("a vertex typed onto its neighbour and back", [...ends, wire("w", ...bent)], [[2, 15, 10], [2, 15, 14]], bent);
+  await type("a wire typed to no length and back", [ends[0], wire("w", [12, 10], [15, 10])], [[1, 12, 10], [1, 15, 10]], [[12, 10], [15, 10]]);
+  await type("a wire typed past the port at its end", [ends[0], wire("w", [12, 10], [15, 10]), named("port", "p", 15, 10, "P")], [[1, 17, 10]], [[12, 10], [17, 10]]);
+  await check("a typed end that lands on a pin of another net joins it, as a drop does", () => {
+    const s = sheetOf([...ends, wire("w", [12, 10], [12, 7], [15, 7]), wire("v", [8, 10], [8, 4])]), h = host(s);
+    E.setField(h, [s.at("w")], "vertex", [2, [22 * G, 10 * G]]);
+    const pins = A.connectivity(s.sch, s.defs).byPin;
+    assert.deepEqual([h.said, pins.get("a/2") === pins.get("b/1")], ["", true]);
+  });
+}
+
 require("../support/async-suite.cjs")(async () => {
-  await sameSheet(); await several(); await angles(); await transactions(); await proposals(); await locked(); await sides();
+  await sameSheet(); await several(); await angles(); await transactions(); await proposals(); await locked(); await sides(); await vertices();
   for (const f of failed) console.error("FAIL " + f);
   assert.equal(failed.length, 0, failed.length + " of " + checks + " checks failed");
   console.log("PASS typed-poses: " + checks + " checks, one sheet from every route");

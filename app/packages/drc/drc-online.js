@@ -539,15 +539,16 @@ globalThis.WaffleDRCOnline = (() => {
       return {dirty, items: beyond ? new Map(doc.items.filter(item => dirty.has(item.id)).map(item => [item.id,item])) : S.items};
     }
     // The board objects whose text shows a field (U1.Value; WaffleNoteFields.shownNames): of an edited
-    // object (named), or of any object after another document's edit. Their ink follows its value.
+    // object (named), or of any object after another document's edit. Their ink follows its value. And those the
+    // certificate store finds to print other ink than it holds, whatever a text reads (the board's name, a parameter).
     let shownIndex = null;
     function textsShowing(doc, S, env, named) {
       const F = globalThis.WaffleNoteFields, names = new Set(), every = !!S.outside?.documents;
-      if (!F) return [];
-      if (named && !every) for (const o of S.objects.values()) for (const side of [o.was, o.now]) if (side) for (const n of F.namesOf(side.item)) names.add(n);
-      if (!names.size && !every) return [];
+      const changed = state.certs?.changedTexts(id => S.ids.has(id)) ?? [];
+      if (F && named && !every) for (const o of S.objects.values()) for (const side of [o.was, o.now]) if (side) for (const n of F.namesOf(side.item)) names.add(n);
+      if (!F || !names.size && !every) return changed;
       const X = (shownIndex ??= E().index({keys: (item, doc, defs, add) => { for (const n of F.shownNames(item, defs, doc)) add(n); }, outside: o => o.library})).read(doc, env);
-      return [...new Set([...every ? X.lists.keys() : names].flatMap(n => X.get(n)))];
+      return [...new Set([...[...every ? X.lists.keys() : names].flatMap(n => X.get(n)), ...changed])];
     }
     // The old and the new extent of each of these objects. The old one is what the candidate index
     // holds; the new one is resolved (the view's, or the board scan's) and takes its place there.

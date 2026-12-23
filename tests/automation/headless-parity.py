@@ -223,7 +223,7 @@ class Inventory(unittest.TestCase):
             self.assertIn("stackup", modules, command)
 
     def test_board_edits_run_from_the_kernel_without_the_editor_file(self):
-        for command in ("align", "distribute", "align_to_grid", "make_array", "rotate", "flip_side", "set_locked", "union", "swap_components"):
+        for command in ("align", "distribute", "align_to_grid", "make_array", "rotate", "flip_side", "set_locked", "union", "swap_components", "room"):
             modules = {name for name, _ in resolve(C.COMMANDS[command]["modules"])}
             self.assertIn("board-edit", modules, command)
             self.assertNotIn("pcb-edit", modules, command)
@@ -538,6 +538,41 @@ class Smoke(unittest.TestCase):
         self.assertEqual(result["moved"], 2, result)
         for move in result["untrusted_design_text"]["moves"]:  # design-derived text is fenced by the server
             self.assertTrue(6 <= move["to"][0] <= 16 and 4 <= move["to"][1] <= 18, move)
+
+    def test_a_dimension_follows_the_parts_a_placement_tool_moves(self):
+        idf = """.HEADER
+BOARD_FILE 3.0 "Mechanical" 2026/12/20.00:00:00 1
+Board MM
+.END_HEADER
+.PLACEMENT
+Resistor "10k" R1
+15 15 0 90 TOP PLACED
+.END_PLACEMENT
+"""
+        design = read_design(self.path)
+        board = next(d for d in design["documents"] if d["id"] == self.pcb)
+        ends = lambda items: [[items[i]["x"], items[i]["y"]] for i in ("b-R1", "b-C2")]
+        before = ends({i["id"]: i for i in board["items"]})
+        board["items"] = [i for i in board["items"] if i["kind"] != "track"]  # a part with routed copper is not placed again
+        board["items"].append({"id": "span", "kind": "graphic", "layer": "Mechanical", "width": 0.1, "points": before,
+                               "dimension": {"type": "aligned", "offset": 2, "refs": [{"id": "b-R1"}, {"id": "b-C2"}]}})
+        write_design(self.path, design)
+        for tool, args in (("run_command", {"command": "room", "args": {"document_id": self.pcb, "action": "arrange", "room_id": "Smoke"}}),
+                           ("propose_placement", {"document_id": self.pcb, "scope": "all", "constraints": {"rip_up": True}, "seed": 3}),
+                           ("place_support_components", {"document_id": self.pcb, "scope": "all"}),
+                           ("import_mcad_changes", {"document_id": self.pcb, "text": idf, "format": "idf", "accept": "all"})):
+            with self.subTest(tool):
+                write_design(self.path, design)
+                r = self.cli(tool, dict(args, mode="write"), "--allow-write")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                items = {i["id"]: i for i in next(d for d in read_design(self.path)["documents"] if d["id"] == self.pcb)["items"]}
+                self.assertNotEqual(ends(items), before, "control: a part it stands on moved")
+                self.assertEqual(items["span"]["points"], ends(items))
+        write_design(self.path, design)
+        was = next(d for d in read_design(self.path)["documents"] if d["id"] == self.pcb)["items"]
+        r = self.cli("import_mcad_changes", {"document_id": self.pcb, "text": idf, "format": "idf", "mode": "write"}, "--allow-write")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(next(d for d in read_design(self.path)["documents"] if d["id"] == self.pcb)["items"], was, "filing proposals changes no object")
 
     def test_write_needs_allow_write_and_is_atomic(self):
         args = {"command": "set_grid", "mode": "write", "args": {"document_id": self.pcb, "grid": 0.5}}

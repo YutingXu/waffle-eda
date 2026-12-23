@@ -36,8 +36,8 @@ MODULES.update({
     "designator-plan": _mod("packages/pcb-placement/designator-plan", "geometry", "designator-place", "fab-presets-jlcpcb"),  # the preset's minimum text
     "component-swap": _mod("packages/library/component-swap", "model", "board-edit"),
     "diffpair": _mod("packages/pcb-routing/diffpair", "router", "rules"),
-    "arrange": _mod("packages/pcb-placement/arrange", "geometry", "model", "pcb-draw"),
-    "autoplace": _mod("packages/pcb-placement/autoplace", "model", "rules", "dfa", "rooms", "connectivity", "pcb-appearance", "pcb-draw", "board-shape"),
+    "arrange": _mod("packages/pcb-placement/arrange", "geometry", "model", "pcb-draw", "board-edit"),
+    "autoplace": _mod("packages/pcb-placement/autoplace", "model", "rules", "dfa", "rooms", "connectivity", "pcb-appearance", "pcb-draw", "board-shape", "board-edit"),
     "route-planner": _mod("packages/pcb-routing/route-planner", "autoplace", "autorouter", "fanout", "router"),
     "plane-planner": _mod("packages/pcb-pours/plane-planner", "autoplace", "stackup", "impedance", "calculators", "polygon-pour", "autorouter"),
     "dynamic-symbol": _mod("packages/schematic-authoring/dynamic-symbol", "model", "library", "footprint-wizard"),
@@ -53,7 +53,7 @@ MODULES.update({
     "connector-gen": _mod("packages/library/connector-gen", "generic-parts"),
     "placeholder-parts": _mod("packages/library/placeholder-parts", "generic-parts", "symbol-wizard"),  # placeholders (library-management §14)
     "hdi": _mod("packages/pcb-stackup/hdi", "stackup", "viastack", "rules"),  # hdi-mcp
-    "support-placement": _mod("packages/pcb-placement/support-placement", "model", "connectivity", "pcb-edit", "pcb-draw"),  # sync-placement
+    "support-placement": _mod("packages/pcb-placement/support-placement", "model", "connectivity", "board-edit", "pcb-draw"),  # sync-placement
     "project-selection": _mod("kernel/model/project-selection", "revision-store", optional=False),
     "revisions": _mod("packages/history-diff-merge/revisions", "project-selection", "variants", optional=False),  # board revisions: loaded with every command (read-only gate)
     "rule-groups": _mod("packages/drc/rule-groups", "model", "rules", "rule-sets"),  # parity-coming-soon: board rule sets
@@ -361,7 +361,7 @@ COMMANDS = {
     "room": cmd("Rooms (Design › Rooms): add a room from points, bound to the given components (ids or designators), a component_class or a channel, "
                 "else to the components whose origin is inside (empty: none); delete rooms; set_points to reshape one (locked rooms are refused); "
                 "or arrange to pack a room's components inside its outline (Arrange within room).",
-                "edit", ("rooms", "pcb-draw", "arrange", "component-classes", "multichannel"),
+                "edit", ("rooms", "pcb-draw", "arrange", "component-classes", "multichannel", "teardrops"),
                 dict(SEL, action={"enum": ["add", "delete", "set_points", "arrange"]}, room_id=S(), room_ids=IDS, name=S(200, minLength=1), gap=MM(0, 100),
                      points={"type": "array", "items": {"type": "array", "items": {"type": "number", "minimum": -100000, "maximum": 100000}, "minItems": 2, "maxItems": 2},
                              "minItems": 3, "maxItems": 4096, "description": "Outline vertices [[x, y], ...] in mm; it must not cross itself."},

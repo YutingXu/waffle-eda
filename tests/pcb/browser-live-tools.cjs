@@ -710,6 +710,13 @@ module.exports = async function liveTools(browser) {
       });
     }
   }
+  await check("a part group's drop moves a part that is off the grid by the same step", async () => {
+    const [from, to] = await groupDrag(), x = 10.00004;
+    await inPage(x => { const h = WaffleNavHost, d = h.doc(), i = d.items.find(i => i.id === "j1"); h.edit(() => { i.x = x; }, undefined, [{doc:d, items:[i]}]); }, x);
+    await press(from, to); await page.mouse.up(); await wait(120);
+    const step = await inPage(x => WaffleNavHost.doc().items.find(i => i.id === "j1").x - x, x);
+    assert.ok(step > .4 && Math.abs(step * 2 - Math.round(step * 2)) < 1e-6, "moved by " + step);
+  });
   for (const [name, start] of Object.entries(DRAGS)) await check("escape: an edit that lands by itself leaves a drag of a " + name + " in the hand", async () => {
     const [from, to] = await start(); await press(from, to);
     await inPage(() => { const h = WaffleNavHost, b = h.project().documents.find(d => d.kind === "pcb"), v = b.items.find(i => i.id === "v"); h.edit(() => { v.x += 1; }, undefined, [{doc:b, items:[v]}]); });
