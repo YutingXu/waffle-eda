@@ -450,14 +450,17 @@ globalThis.WaffleLivePourClient = (() => {
       Object.assign(mirror, {versions,seq:version?.seq,pourVersion:version?.pours,defs,
         pours:doc.pcbDrawing?.pours,pourRows:doc.pcbDrawing?.pours?.slice(),pourRuns:null,signatures:doc.pcbDrawing?.pourSignatures,unverified:globalThis.WafflePourMarker?.read?.(doc.pcbDrawing),stamp:doc.sourcePourSignature});
     }
-    const refill = (doc, defs, project, journal, known, failed, still) =>
-      send(doc,defs,project,journal,still,{type:"refill",known:[...known],failed});
+    // probe: with stale pours, the reply is {engine:true} and nothing is solved (the caller loads the engine first).
+    const refill = (doc, defs, project, journal, known, failed, still, probe) =>
+      send(doc,defs,project,journal,still,{type:"refill",known:[...known],failed,probe});
     // (tables: the reply's findings come as finding tables, which this thread reads)
     const check = (doc, defs, project, journal, still, options) =>
       send(doc,defs,project,journal,still,{type:"drc",tables:true,...options});
     return {refill, check, accept, cancel, release, close, idle, speculate, cancelSpeculate, canSpeculate, versionsFor, sameVersions, running: () => !!worker};
   }
   async function check(doc, defs, project, still, {copy,keep,...options}, session) {
+    // A check does not load the engine. A worker made before a refill did is replaced: its source has none.
+    if (session?.bare && globalThis.WaffleEngine?.available) session.worker.close();
     if (!session?.worker?.running() && !globalThis.WaffleDRCWorkerSource) await globalThis.WaffleLazy.need("WaffleDRCWorkerSource");
     if (!still()) throw moved();
     // The worker's source text (10 MiB) is let go once a worker has it: a check whose worker is not running (the
@@ -467,6 +470,7 @@ globalThis.WaffleLivePourClient = (() => {
       if (source == null) return null;
       const worker = WaffleWorkerPool.blobWorker('"use strict";\n' + (globalThis.WaffleEngine?.workerSource?.() || "") + "\n" + source);
       if (worker) WaffleLazy.release("WaffleDRCWorkerSource");
+      if (session) session.bare = !globalThis.WaffleEngine?.available;
       return worker;
     },copy,keep);
     if (session) session.worker = client;

@@ -103,5 +103,28 @@ require("../support/async-suite.cjs")(async () => {
   await fill("a run larger than a message");
   assert.ok(parts > 0, "a run larger than a message went in parts");
   P.live.reset();
+  // A check loads no engine: its worker starts without one. Once a refill has loaded it, the next check
+  // takes a new worker, whose source carries it, and keeps that one.
+  {
+    const made = [], ended = [], session = {};
+    delete G.WaffleEngine;
+    G.WaffleRules = {OPT_IN: {}};
+    G.WaffleLazy = {release() {}, engine() { throw Error("a check asked for the engine"); }, need: async () => { G.WaffleDRCWorkerSource = "RULES"; }};
+    G.WaffleWorkerPool = {blobWorker(source) { const k = made.push(source) - 1; return {postMessage() {}, terminate() { ended.push(k); }}; }};
+    const answers = [], check = async () => {
+      answers.push(WaffleLivePourClient.check(board, defs, project, () => true, {operation: "online"}, session).catch(error => error));
+      for (let k = 0; k < 5; k++) await new Promise(done => setImmediate(done));
+    };
+    await check();
+    assert.deepEqual([made.length, /ENGINE/.test(made[0])], [1, false]);
+    G.WaffleEngine = {available: true, workerSource: () => "ENGINE"};
+    await check();
+    assert.deepEqual([made.length, ended], [2, [0]], "the worker without the engine is replaced");
+    assert.match(made[1], /ENGINE\s+RULES$/);
+    await check();
+    assert.equal(made.length, 2, "once");
+    session.worker.close();
+    for (const answer of await Promise.all(answers)) assert.equal(answer.cancelled, true);
+  }
   console.log("PASS live-pour-messages: worker replies stay within 128 KB a message, copper exact");
 }, {exit: true});
