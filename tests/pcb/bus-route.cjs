@@ -953,7 +953,7 @@ require("../support/async-suite.cjs")(async () => {
     const remembered = () => B.recordOf(board, plan.add[0].id);
     assert.deepEqual([calls, remembered()], [[], null], "nothing before the editor has placed the route");
     plan.applied();
-    assert.ok(remembered(), "the placed bus can be routed again");
+    assert.ok(remembered()?.sig, "the placed bus can be routed again, and a pad that moves shows");
     assert.deepEqual(calls, ["derive"], "no second undo step");
     const routed = applyAll(clone(board), plan);
     shown = routed;

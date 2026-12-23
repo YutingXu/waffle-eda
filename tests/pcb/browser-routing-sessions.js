@@ -101,7 +101,7 @@ module.exports = async function routingSessions(page) {
 
   await page.evaluate(() => WaffleNavHost.select(["DRAG-s"]));
   await canvas.focus();
-  await page.keyboard.press("KeyM"); await page.keyboard.press("KeyS");
+  await page.keyboard.press("KeyM"); await page.keyboard.press("KeyD"); // (M S leaves the tracks)
   await put([3, 10], true); await put([3, 11]); await settle();
   const held = await page.evaluate(() => {
     const h = WaffleNavHost, s = h.drag()?.reroute;

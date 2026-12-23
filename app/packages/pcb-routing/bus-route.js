@@ -2270,7 +2270,8 @@ globalThis.WaffleBusRoute = (() => {
     let out;
     try { out = reroutePlan(d, host.defs(), rec); } catch (e) { host.info("Re-route bus: " + e.message + " The bus is unchanged."); return; }
     const plan = {add: out.r.plan.add, remove: out.remove, modify: out.r.plan.modify};
-    const touched = []; host.edit(() => RT().apply(d, plan, touched), undefined, () => RT().planHint(d, plan, touched)); RT().invalidate?.(d);
+    const touched = []; if (!host.edit(() => RT().apply(d, plan, touched), undefined, () => RT().planHint(d, plan, touched))) return;
+    RT().invalidate?.(d);
     updateRecord(d, rec, plan.add, out.r.hops);
     host.info("Bus re-routed from its pads' new positions: " + out.r.tracks + " tracks, " + out.r.vias + " vias" + Waffle.locks.kept(out.locked) + (out.r.done ? "." : " (unfinished, as before).") + " Tune bus group matches the lengths again.");
   }
