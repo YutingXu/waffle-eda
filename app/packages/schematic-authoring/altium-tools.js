@@ -295,7 +295,6 @@ globalThis.WaffleAltiumTools = (() => {
   // U A M: the autorouter dialog with the room's components chosen.
   async function autorouteRoom() {
     const d = host.doc();
-    if (d.kind !== "pcb") {info("Auto Route Room works on a board layout."); return;}
     if (!(d.rooms || []).length) {info("This board has no rooms. Place one with Design › Rooms › Place rectangular room, or use Auto route › Component…."); return;}
     const current = WaffleProjectSession.capture(host, {document:true, revision:true});
     const L = globalThis.WaffleLazy; if (!globalThis.WaffleRooms && L) await L.need("WaffleRooms").catch(() => {});

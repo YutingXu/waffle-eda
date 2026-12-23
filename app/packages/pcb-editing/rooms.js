@@ -471,14 +471,7 @@ globalThis.WaffleRooms = (() => {
     d.delta = [to[0] - d.start[0], to[1] - d.start[1]]; d.moved = Math.hypot(...d.delta) > EPS;
     finishMove(d);
   }
-  function needBoard() {
-    if (isPcb()) return true;
-    const b = globalThis.Waffle.currentBoard(H.project());
-    if (!b) {H.info("Open a board layout first."); return false;}
-    H.selectDocument(b.id); return isPcb();
-  }
   function command(a) {
-    if (!needBoard()) return;
     const doc = H.doc(), rooms = list(doc);
     if (a === "rooms-show") {shown = !shown; globalThis.WaffleNavCommon?.setChecked?.("rooms-show", shown); H.info(shown ? "Rooms shown." : "Rooms hidden."); H.redraw(); return;}
     if (!rooms.length) {H.info("This board has no rooms. Place one with Design › Rooms › Place rectangular room, or use Design › Update board from channels for channel rooms."); return;}

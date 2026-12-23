@@ -4618,8 +4618,6 @@
   "status.nothing_to_move": "Nothing to move.",
   "status.only_one_project_is_open": "Only one project is open.",
   "status.open_a_board_layout_first": "Open a board layout first.",
-  "status.open_a_board_layout_to_match_pair_phase": "Open a board layout to match pair phase.",
-  "status.open_a_board_layout_to_route_in_a_corridor": "Open a board layout to route in a corridor.",
   "status.open_a_board_layout_to_set_up_hdi_vias": "Open a board layout to set up HDI vias.",
   "status.open_a_schematic_sheet_or_board_layout_to_annota": "Open a schematic sheet or board layout to annotate it.",
   "status.open_cancelled": "Open cancelled.",

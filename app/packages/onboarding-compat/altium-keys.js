@@ -256,7 +256,6 @@ globalThis.WaffleAltiumKeys = (() => {
   }
   async function unrouteCommand(scope) {
     const d = host.doc();
-    if (d.kind !== "pcb") {host.info("Un-Route works on a board layout."); return;}
     const current = WaffleProjectSession.capture(host, {document:true, revision:true});
     if (scope === "room" && !globalThis.WaffleRooms) {await globalThis.WaffleLazy?.need?.("WaffleRooms").catch(() => {}); if (!current()) return;}
     let ids = sel(), point = null;
