@@ -30,7 +30,7 @@
 //   remove(project, ids)  keep(project, id, violation?)  removeStale(project, violations?)
 //   match(project, violations)               {active, waived: [{violation, waiver}], stale: [record], states}
 //   state(record, project, violation?)       "holds" | "stale" | "unused"
-//   holdsFor(violation)  canWaive(violation)  signature(item)  diff(before, after)
+//   canWaive(violation)  signature(item)  diff(before, after)
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 globalThis.WaffleWaivers = (() => {
   const G = globalThis, K = () => G.WaffleChecks;
@@ -315,5 +315,5 @@ globalThis.WaffleWaivers = (() => {
   // and the dismissed insights. No object's content. doc: the one board a board-side call is scoped to.
   const touched = (project, doc) => [...(doc ? [] : [{fields: ["waivers", "insights"]}]), ...boards(project, doc).map(d => ({doc: d, items: [], fields: ["drcWaivers"]}))];
 
-  return Object.freeze({HOLDS, STORE_VERSION, records, waive, remove, keep, removeStale, match, state, holdsFor, canWaive, signature, diff, validBoard, validProject, noWorse, touched});
+  return Object.freeze({HOLDS, STORE_VERSION, records, waive, remove, keep, removeStale, match, state, canWaive, signature, diff, validBoard, touched});
 })();

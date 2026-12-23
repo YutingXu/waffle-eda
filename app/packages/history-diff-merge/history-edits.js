@@ -341,7 +341,7 @@ globalThis.WaffleHistoryEdits = (() => {
     const changed=host.edit(globalThis.Waffle.locks.declared("restored",cells?.apply ?? (()=>apply(p,ops,true,moved))),label,hint,{documents:[...docs],items:[...ids]});
     return {applied:changed === false ? 0 : ops.length,preserved:preserved()};
   }
-  // The letters of the revisions this reviewed restore would release (revisions.js releasesAdded): its confirmation
+  // The letters of the revisions this reviewed restore would release (revision-store.js releasesAdded): its confirmation
   // says Undo stops there first.
   function releasesAdded(project, reviewed) {
     const ops = (reviewed?.ops || []).filter(op => op.path?.[0] === "revisions");

@@ -214,8 +214,21 @@ async function sameAs2D({page, frame, key, act, state, open, open3D, at2, at3, s
   await check("a menu shows the key that works in the view it opens over", async () => {
     const hints = () => page.evaluate(() => ["flip-side", "view-back", "fit", "view3d-flip"].map(a => WaffleKeymap.hintKey(a, "pcb")));
     await page.evaluate(() => WaffleKeymap.setPreset("modern")); await open(BOARDS["one part"][0], ["a"]);
-    try { const flat = await hints(); assert.equal(flat[0], "F"); await open3D(); const solid = await hints(); assert.equal(solid[0], ""); assert.equal(solid[3], "F"); } finally { await page.evaluate(() => WaffleKeymap.setPreset("altium")); }
+    try { const flat = await hints(); assert.equal(flat[0], "F"); await open3D(); const solid = await hints(); assert.equal(solid[0], "L"); assert.equal(solid[3], "F"); } finally { await page.evaluate(() => WaffleKeymap.setPreset("altium")); }
     const solid = await hints(); assert.equal(solid[0], "L"); assert.equal(solid[1], "");
+  });
+  // F flips the view in 3D, so L flips the part there. Without a selection, and in 2D, L is Layers.
+  for (const preset of ["modern", "altium"]) await check("L in 3D with the " + preset + " keys flips what is selected or in hand", async () => {
+    await page.evaluate(id => WaffleKeymap.setPreset(id), preset);
+    const sides = async () => { const s = await state(); return [s.items.map(i => i.layer || "Top").join(), s.steps]; }, layers = page.locator(".vc-panel");
+    try {
+      await open(BOARDS["one part"][0], ["a"]); await open3D(); await key("l"); assert.deepEqual(await sides(), ["Bottom", 1]); await key("l"); assert.deepEqual(await sides(), ["Top", 2]);
+      await open(BOARDS["one part"][0], ["a"]); await open3D(); await drag(true, [20, 20], MOVE, ["l"]); assert.deepEqual(await sides(), ["Bottom", 1]);
+      await open(BOARDS["a locked part"][0], ["a", "b"]); await open3D(); await key("l"); assert.deepEqual(await sides(), ["Top,Bottom", 1]); assert.match((await state()).status, /\(1 locked kept\)/);
+      await open(BOARDS["a locked part"][0], ["a"]); await open3D(); await key("l"); assert.deepEqual(await sides(), ["Top,Top", 0]); assert.match((await state()).status, /locked/);
+      await open(BOARDS["one part"][0]); await open3D(); await key("l"); assert.deepEqual(await sides(), ["Top", 0]); assert.match((await state()).status, /2D/); assert.equal(await layers.isVisible(), false);
+      await page.evaluate(() => Waffle3D.close()); await page.evaluate(() => WaffleNavHost.canvas().focus()); await key("l"); await layers.waitFor(); await key("l"); await layers.waitFor({state: "hidden"}); assert.deepEqual(await sides(), ["Top", 0]);
+    } finally { await page.evaluate(() => WaffleKeymap.setPreset("altium")); }
   });
 
   // ---- the 2D view flipped and turned

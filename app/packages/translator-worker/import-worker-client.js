@@ -377,7 +377,7 @@ globalThis.WaffleImport = (() => {
         else input.click();
         return false;
       }};
-      const d = WaffleShell.dialog({title: "Open Altium project", body: [note, input], actions: [{label: "Cancel", role: "dismiss"}, choose], onClose: () => resolve(picked)});
+      const d = WaffleShell.dialog({scope: "app", title: "Open Altium project", body: [note, input], actions: [{label: "Cancel", role: "dismiss"}, choose], onClose: () => resolve(picked)});
       input.onchange = () => { picked = Array.from(input.files); d.close(); };
       input.oncancel = () => d.close();
     });

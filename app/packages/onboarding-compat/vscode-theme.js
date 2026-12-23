@@ -933,7 +933,7 @@ globalThis.WaffleVSCode = (() => {
         status(rep.warnings.length ? rep.warnings.length + " contrast warning" + (rep.warnings.length === 1 ? "" : "s") + "; the colours were adjusted." : "Ready to apply.", rep.warnings.length > 0);
       } catch (e) { status(e.message, true); }
     }
-    const d = WaffleShell.dialog({title:"Import VS Code colour theme", labelWidth:120, body:[intro, K.propRow("Start from", from), json], initialFocus:area, actions:[
+    const d = WaffleShell.dialog({scope:"app", title:"Import VS Code colour theme", labelWidth:120, body:[intro, K.propRow("Start from", from), json], initialFocus:area, actions:[
       {label:"Undo", role:"utility", run() { try { Th.set(before); status("Restored the previous appearance."); } catch (e) { status(e.message, true); } return false; }},
       {label:"Close", role:"dismiss"},
       {label:"Apply", role:"primary", default:false, run() {
@@ -982,7 +982,7 @@ globalThis.WaffleVSCode = (() => {
         status(n("ok") + " to add, " + n("conflict") + " conflicting, " + n("remove") + " removals, " + n("unmapped") + " without a Waffle equivalent" + (plan.mac ? " (macOS file: Cmd is Mod)." : " (Ctrl is Mod: ⌘ on a Mac)."), n("conflict") > 0);
       } catch (e) { status(e.message, true); }
     }
-    const d = WaffleShell.dialog({title:"Import VS Code keybindings", size:"large", frame:"banded", initialFocus:area,
+    const d = WaffleShell.dialog({scope:"app", title:"Import VS Code keybindings", size:"large", frame:"banded", initialFocus:area,
       body:[intro, K.section("Keybindings", {quiet:true, actions:[K.button("Open file…", {variant:"quiet", size:"sm", run:() => file.click()}), file]}, area, skip.parentElement), previewSection],
       actions:[{label:"Close", role:"dismiss"}, {label:"Import", role:"primary", default:false, run() {
         if (!plan) { preview(); if (!plan) return false; }

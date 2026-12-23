@@ -119,7 +119,7 @@ module.exports = async function test(browser) {
       return result;
     });
     assert.deepEqual(switched, [false,true,true], "Don't Save keeps the edited draft open");
-    // A confirmation belongs to the reviewed changes, including when an identical copy is active.
+    // A confirmation belongs to the reviewed changes: it closes with their project, also when an identical copy opens.
     const stale = await page.evaluate(async () => {
       const {h, T, board} = __t;
       const close = T.run(h, "close", {id:board.id});
@@ -128,10 +128,9 @@ module.exports = async function test(browser) {
       T.capture();
       const other = h.doc();
       h.edit(() => { other.name = "Keep this change"; }, "Rename", [{doc:other, fields:["name"]}]);
-      [...document.querySelectorAll("dialog.doc-tabs-dialog[open] button")].find(b => b.textContent === "Don’t save").click();
-      return [await close, other.name, T.modified(other.id), h.currentId() === board.id];
+      return [!!document.querySelector("dialog.doc-tabs-dialog[open]"), await close, other.name, T.modified(other.id), h.currentId() === board.id];
     });
-    assert.deepEqual(stale, [false, "Keep this change", true, true], "a stale close cannot discard a same-ID copy");
+    assert.deepEqual(stale, [false, false, "Keep this change", true, true], "a stale close cannot discard a same-ID copy");
     const adopted = await page.evaluate(async () => {
       const {h, T} = __t, id = h.currentId();
       const closed = T.run(h, "close", {id});

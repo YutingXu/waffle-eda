@@ -115,7 +115,7 @@ globalThis.WaffleExtensionDev = (() => {
     const input = K.field({value: "yourname.my-extension", label: "Extension id"}), help = "publisher.name, for example yourname.my-extension";
     input.spellcheck = false;
     const row = K.propRow("Extension id", input, {help}), line = row.querySelector(".ui-prop-help");
-    const d = WaffleShell.dialog({title: "New extension", size: "small", labelWidth: 120, form: true, className: "ext-dev-dialog",
+    const d = WaffleShell.dialog({scope: "app", title: "New extension", size: "small", labelWidth: 120, form: true, className: "ext-dev-dialog",
       body: [el("p", "Waffle makes a folder with waffle-extension.json, main.js, a sandbox test and a README, and saves it as a .zip."), row],
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Save scaffold…", role: "primary", run: () => {
         try { names(input.value.trim()); }
@@ -145,7 +145,7 @@ globalThis.WaffleExtensionDev = (() => {
       const text = X.logs(id).filter(l => l.time >= since).map(l => new Date(l.time).toLocaleTimeString() + "  " + l.level.toUpperCase().padEnd(5) + " " + l.text).join("\n") || t("extdev.no_output");
       if (text !== shown) { const end = out.scrollTop + out.clientHeight >= out.scrollHeight - 4; out.textContent = shown = text; if (end) out.scrollTop = out.scrollHeight; }
     };
-    const d = WaffleShell.dialog({title: title(ext()), label: "Extension console", className: "ext-dev-console",
+    const d = WaffleShell.dialog({scope: "app", title: title(ext()), label: "Extension console", className: "ext-dev-console",
       modeless: true, initialFocus: out, badges: [badge], body: [out], status,
       actions: [
         {label: "Clear", role: "utility", run: () => { since = Date.now(); paint(); return false; }},

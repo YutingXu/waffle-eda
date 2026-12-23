@@ -260,6 +260,7 @@ globalThis.WaffleAdaptivePrefs = (() => {
           const accept = "Clear all learned data";
           const warning = globalThis.WaffleShell.dialog({
             title: "Clear all learned data?",
+            scope: "app",
             body: [el("p", null, "Clear all locally measured timing, workflow habits, naming priors, and registered adaptive domains? Your preferences and projects are kept.")],
             actions: [
               {label: "Cancel", default: false},

@@ -65,7 +65,7 @@ globalThis.WaffleForeignDraftUI = (() => {
     // The selected row shows its actions (hover and focus do too): the row the user moves to becomes the selected one.
     // To remove when the library's list keyboard navigation lands (it selects the row in focus; rows then need no tabindex).
     list.addEventListener("focusin",e=>{for(const r of list.children)r.setAttribute("aria-selected",String(r.contains(e.target)));});
-    const d=G.WaffleShell.dialog({title:t("foreignDraft.recover"),frame:"banded",className:"foreign-import-recovery",body:[list],
+    const d=G.WaffleShell.dialog({scope:"app", title:t("foreignDraft.recover"),frame:"banded",className:"foreign-import-recovery",body:[list],
       actions:[keep],initialFocus:()=>keep.button});
     return d;
   }

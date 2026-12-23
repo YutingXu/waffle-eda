@@ -1,15 +1,20 @@
-"""Object locks in the MCP server: every tool that can change the open design runs on the sample with every object
-locked and on the same sample unlocked. A new editing tool fails the test until it has a case or a reason.
+"""What the MCP server may not change: every tool that can change the open design runs on the sample with every object
+locked and on the same sample unlocked, and on the sample released and as a draft. A new editing tool fails the test until
+it has a case or a reason.
 
-tests/core/object-locks.cjs has the rule (Waffle.locks in app/kernel/model/model.js).
+tests/core/object-locks.cjs has the rule of the locks (Waffle.locks in app/kernel/model/model.js) and
+tests/core/revision-lock.cjs that of a released design (WaffleRevisionRecord, WaffleProposal.editsRelease).
 
 Run: python3 tests/automation/mcp-locks.py
 """
+from collections import Counter
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,10 +22,13 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests/support"))
-from mcp_stdio import Client, HeadlessFixture, SERVER, close_stdio
-from native_sample import ensure_native_host, read_design, revision, write_design
+from mcp_stdio import Client, SERVER, close_stdio
+from native_sample import authored_files, ensure_native_host, read_design, revision, write_design
+from board_runner import jsc_cli_path  # native_sample.py put mcp/ on the path
+from butter_commands import FEATURE_HANDLERS, discover
 
 S, P = "sch", "pcb"
+OWN = "01952010-a000-7000-8000-%012d"  # records the Butter commands link to need IDs of this form
 IDF = """.HEADER
 BOARD_FILE 3.0 "Mechanical" 2026/12/20.00:00:00 1
 Board MM
@@ -32,11 +40,15 @@ Resistor "10k" R1
 """
 
 
-def sample_project():
-    spec = importlib.util.spec_from_file_location("mcp_tests", ROOT / "tests/automation/mcp.py")
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, ROOT / path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.sample_project()
+    return module
+
+
+def sample_project():
+    return load("mcp_tests", "tests/automation/mcp.py").sample_project()
 
 
 def open_fields():
@@ -46,9 +58,10 @@ def open_fields():
 
 
 class Server(Client):
-    def __init__(self, test, path, flags=()):
-        self.test, self.seq = test, 0
-        self.proc = subprocess.Popen([sys.executable, "-B", str(SERVER), "--project", str(path), *flags], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+    def __init__(self, test, path, flags=(), **env):
+        self.test, self.seq, self.read = test, 0, ({}, None)
+        self.proc = subprocess.Popen([sys.executable, "-B", str(SERVER), "--project", str(path), *flags], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1,
+                                     env={**os.environ, **env})
         test.addCleanup(close_stdio, self, 5)
         self.request("initialize", {"protocolVersion": "2025-06-18", "clientInfo": {"name": "LockTest", "version": "1"}, "capabilities": {}})
         self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
@@ -104,13 +117,20 @@ class LockedObjects(unittest.TestCase):
         "transplant_layout_block": [({"document_id": P, "source": {"document_id": P, "components": ["R1", "C1"]}, "at": [60, 10]}, "kept")], "import_mcad_changes": [({"document_id": P, "text": IDF, "format": "idf", "accept": "all"}, "refused")],
         "notebook_widgets": [({"action": "add", "document_id": S, "type": "todo", "x": 10, "y": 100}, "kept")], "run_extension_command": [({"command": "none"}, "no extension")],
     }
-    # Tools that cannot change an object of the open design, and what they write.
+    # Tools that cannot change an object of the open design, and what they write. Those that write the project have arguments
+    # that do (ReleasedDesign); <violation>, <waiver> and <comment> name records of its sample.
     ELSEWHERE = {
         "files beside the design": {"generate_fabrication", "generate_bom", "export_drawing", "import_design", "export_design", "export_kicad", "export_altium", "export_step", "render",
                                     "export_pdf", "release", "run_output_job", "export_netlist", "export_idx"},
-        "records of the project or a document": {"query", "waive", "waivers", "constraints", "propose_rule_change", "apply_fab_preset", "add_comment", "resolve_comment", "extract_layout_block"},
-        "the library": {"create_footprint", "create_symbol", "create_symbol_from_table", "library_import", "add_library_part"},
-        "a document of its own": {"panelize", "edit_drawing"},
+        "records of the project or a document": {
+            "query": {"action": "save_query", "name": "Tracks", "query": "track"}, "waive": {"violation_key": "<violation>"}, "waivers": {"action": "remove", "ids": ["<waiver>"]},
+            "constraints": {"document_id": P, "action": "set", "tab": "nets", "name": "GND", "key": "widthMin", "value": 0.4},
+            "propose_rule_change": {"document_id": P, "changes": [{"action": "set_net_class", "name": "Power", "nets": ["VDD"]}]},
+            "apply_fab_preset": {"document_id": P, "preset": "jlcpcb-2l"}, "add_comment": {"component": "R1", "text": "Late"}, "resolve_comment": {"comment_id": "<comment>"},
+            "extract_layout_block": {"document_id": P, "components": ["R1", "C1"], "name": "Input", "save_to_project_blocks": True}},
+        "the library": {"create_footprint": {"family": "chip", "preset": "0603"}, "create_symbol": {"name": "Late", "pins": [{"number": "1"}]},
+                        "create_symbol_from_table": {"table": "1 A\n2 B", "name": "Late"}, "library_import": {"paths": ["Lab_Amp.kicad_sym"]}, "add_library_part": {"def": "std-c"}},
+        "a document of its own": {"panelize": {"document_id": P, "rows": 1, "cols": 2}, "edit_drawing": {"create": {"board": P}}},
         "which project is open": {"open_project"},
         "a proposal made and checked by another tool": {"apply_proposal"},
     }
@@ -189,11 +209,275 @@ class LockedObjects(unittest.TestCase):
             self.assertNotIn("followed", json.loads(text)["untrusted_design_text"])
 
 
-class LockedRevision(HeadlessFixture):
-    """The board revision lock: the gate in automation.py reads WaffleRevisionRecord's decision from the load. A design
-    edit to a released or obsolete revision is refused; the active-variant switch is not. A status this Waffle does not
-    know is refused as invalid unless the project is from a newer Waffle (tests/project/variants-revisions.cjs: locked).
-    tests/core/revision-lock.cjs has the rule; tests/project/variants-revisions.cjs runs apply_proposal on it."""
+class ReleasedDesign(unittest.TestCase):
+    """A released design changes only through a revision operation, whichever tool, command or route an edit takes, and what
+    changes nothing is answered as on a draft. The same call on the draft before its release says which of the two it is."""
+    OVERRIDES = [{"check": c, "reason": "test"} for c in ("drc", "erc", "bom", "variants", "outputs", "dfm")]
+    RELEASE = {"tool": "run_command", "args": {"command": "release_revision", "args": {"overrides": OVERRIDES}}}
+    CHECK = {"tool": "check", "args": {}}  # its first read finishes the board's imported copper, which is no edit
+    MOVE = {"tool": "move_component", "args": {"component": "R1", "dx": 2, "dy": 1}}
+    # What may change a released design or what stands beside it. Rev D is open and released, Rev F a parked draft.
+    OPERATIONS = {"new_revision": {"letter": "G"}, "switch_revision": {"revision": "F"}, "delete_revision": {"revision": "F"},
+                  "release_revision": {"revision": "F", "overrides": OVERRIDES}, "set_revision_status": {"revision": "D", "status": "obsolete"}, "set_variant": {"variant": "Lite"}}
+
+    def revision(self, server):
+        """The digest of the design as it is on disk, read once for the same files."""
+        files = authored_files(server.path.parent)
+        if files != server.read[0]:
+            server.read = files, revision(server.path)
+        return server.read[1]
+
+    def call(self, server, name, args, mode=None):
+        """A tool's error code or None, and its result or message."""
+        args = dict(args, **({"mode": mode} if mode and name != "propose_component_edits" else {}))
+        if mode == "write":
+            args["source_sha256"] = self.revision(server)
+        result = server.request("tools/call", {"name": name, "arguments": args})
+        text = result["content"][0]["text"]
+        return (result["structuredContent"]["error"]["code"], text) if result["isError"] else (None, json.loads(text))
+
+    def edit(self, server, name, args, mode="write"):
+        code, result = self.call(server, name, args, mode)
+        self.assertIsNone(code, result)
+        return result
+
+    def restore(self, server):
+        """Whether the design files are as they were kept. They are then so again."""
+        folder, now = server.path.parent, authored_files(server.path.parent)
+        for name in now.keys() - server.files.keys():
+            (folder / name).unlink()
+        for name, data in server.files.items():
+            if now.get(name) != data:
+                (folder / name).write_bytes(data)
+        return now == server.files
+
+    def apply(self, server, data):
+        """A reviewed proposal written to the open design, as the client that reviewed it asks for it."""
+        file = server.path.parent / "reviewed.waffle-ai"
+        file.write_text(json.dumps(data))
+        return self.call(server, "apply_proposal", {"file": file.name, "proposal_sha256": hashlib.sha256(file.read_bytes()).hexdigest()}, "write")
+
+    def butter(self, draft):
+        """Arguments for every Butter edit command that change the draft, once the records they work on are in it."""
+        def run(command, args, mode="write"):
+            result = self.edit(draft, "run_command", {"command": "butter." + command, "args": args}, mode)
+            return {**result, **result.get("untrusted_design_text", {})}
+
+        def table(x, **size):
+            made = {"documentId": sheet, "itemId": run("tables.create", {"documentId": sheet, "x": x, "y": 100, **size})["itemId"]}
+            grid = run("tables.describe", made, None)
+            return made, [row["id"] for row in grid["rows"]], [column["id"] for column in grid["columns"]]
+        project, sheet, part, early, late, label, block, old, definition = (OWN % n for n in range(9))
+        grid, rows, columns = table(100, rows=2, columns=2)
+        cell = {"rowId": rows[0], "columnId": columns[0]}
+        run("tables.edit-cells", dict(grid, cells=[{**cell, "content": {"kind": "literal", "text": "1"}}]))
+        found, _, (column, *_) = table(200)
+        bind = {"queryDocumentId": sheet, "source": "part", "fields": [{"field": "designator", "columnId": column}]}
+        run("tables.bind-query", {**found, **bind})
+        self.edit(draft, "delete_items", {"document_id": sheet, "ids": [early]})
+        run("tables.refresh-query", found)  # marks the row of the part that is gone, for clear-removed
+        self.edit(draft, "delete_items", {"document_id": sheet, "ids": [late]})
+        link = {"sourceId": label, "url": f"waffle://{project}/{part}"}
+        link_id = run("links.create", link)["record"]["id"]
+        pdf = run("datasheets.reference", {"grant": "part"})["reference"]["id"]
+        view = {"name": "Board", "view": {"documentId": P, "viewport": {"pixelWidth": 800, "pixelHeight": 600},
+                "camera": {"center": [10, 5], "scale": 3.5, "referenceScale": 4, "flipped": False, "rotationRadians": 0}}}
+        view_id = run("savedViews.capture", view)["view"]["id"]
+        slide = {"name": "One", "source": {"kind": "savedView", "savedViewId": view_id}}
+        slides = [run("slides.add", slide)["slide"]["id"] for _ in range(2)]
+        query = run("query.save-query", {"name": "Vias", "source": "via"})["record"]["id"]
+        value = {"scope": "item", "documentId": P, "itemId": "b-R1", "path": ["value"]}
+        run("numericFields.set", {"target": value, "source": "= 5 k\u03a9"})
+        width = {"documentId": P, "ids": ["thin"], "width": 0.42}
+        macro = {"documentId": P, "macro": {"format": "waffle-macro", "version": 1, "id": OWN % 20, "alias": "width", "name": "Width", "selectionOnly": False,
+                 "parameters": [], "steps": [{"id": OWN % 21, "command": "butter.macros.set-track-width", "args": width}]}}
+        return {"butter." + name: args for name, args in {
+            "ai.draft": {"documentId": S, "componentId": "s-R2", "field": "value", "value": "9k"},
+            "datasheets.reference": {"grant": "part", "version": "B"}, "datasheets.assign-part": {"id": pdf, "definitionId": definition},
+            "datasheets.annotate": {"id": pdf, "page": 1, "region": [0, 0, 1000000, 1000000], "type": "highlight"},
+            "drop.place-library": {"documentId": S, "definitionId": "std-r", "x": 101.6, "y": 50.8}, "drop.scope-rule": {"documentId": P, "ruleId": "clearance-1", "netId": "GND"},
+            "drop.attach-model": {"documentId": P, "partId": "b-R1", "file": "body.step"}, "drop.import-table": {"documentId": sheet, "tableId": old, "file": "input.csv"},
+            "drop.bind-calculation": {"documentId": sheet, "calculationId": block, "partDocumentId": sheet, "partId": part, "start": 7, "end": 10},
+            "links.create": dict(link, label="Again"), "links.rebind": {"recordId": link_id, "url": f"waffle://{project}/{block}"}, "links.remove": {"recordId": link_id},
+            "links.anchor": {"documentId": sheet, "ownerId": label, "kind": "net"},
+            "macros.run": macro, "macros.run-step": dict(macro, index=0), "macros.set-track-width": width,
+            "macros.place-power-port": {"documentId": S, "ids": ["s-C1"], "pin": "1", "net": "GND"},
+            "numericFields.set": {"target": value, "source": "= 6 k\u03a9"}, "numericFields.clear": {"target": value},
+            "query.save-query": {"name": "Pads", "source": "pad"}, "query.delete-saved": {"id": query},
+            "savedViews.capture": view, "savedViews.rename": {"id": view_id, "name": "Copper"}, "savedViews.remove": {"id": view_id},
+            "slides.add": slide, "slides.update": {"id": slides[0], "notes": "Begin"}, "slides.remove": {"id": slides[0]}, "slides.reorder": {"ids": slides[::-1]},
+            "tables.create": {"documentId": sheet, "x": 100, "y": 200}, "tables.upgrade": {"documentId": sheet, "itemId": old},
+            "tables.edit-cells": dict(grid, cells=[{**cell, "content": {"kind": "literal", "text": "2"}}]), "tables.edit-axis": dict(grid, axis="rows", action="insert"),
+            "tables.configure": dict(grid, banded=True), "tables.merge": dict(grid, **cell, endColumnId=columns[1], action="merge"), "tables.fill": dict(grid, **cell, endRowId=rows[1]),
+            "tables.import": dict(grid, **cell, format="csv", data="3"), "tables.bind-query": {**grid, **bind, "fields": [{"field": "designator", "columnId": columns[0]}]},
+            "tables.refresh-query": found, "tables.clear-removed": found, "tables.unbind-query": found}.items()}
+
+    def servers(self, folder, engine):
+        """The sample as the open draft Rev D, with another draft parked and imported copper no read has finished, and the
+        same design released."""
+        smoke = load("headless_parity", "tests/automation/headless-parity.py").Smoke
+        smoke.setUpClass()
+        self.addCleanup(smoke.doClassCleanups)
+        design = read_design(smoke.template / "Sensor.waffle")
+        resistor = next(d for d in design["library"] if d["id"] == "std-r")
+        part = {"kind": "part", "def": "std-r", "value": "1k", "x": 10, "angle": 0, "pinNets": {}}
+        frame = {"kind": "textframe", "x": 6, "w": 40, "h": 16}
+        design["id"], design["library"] = OWN % 0, design["library"] + [dict(resistor, id=OWN % 8)]
+        design["documents"].append({"id": OWN % 1, "kind": "schematic", "name": "Own IDs", "grid": 1.27, "outline": [], "notes": [], "items": [
+            *(dict(part, id=OWN % n, ref=f"R{n}2", y=20 * n) for n in (2, 3, 4)), {"kind": "netlabel", "id": OWN % 5, "text": "VIN", "x": 60, "y": 10},
+            dict(frame, id=OWN % 6, y=100, text="Calc = R22", calculation={"assertions": [], "bindings": [], "languageVersion": 1}),
+            dict(frame, id=OWN % 7, y=130, text="Table", widget={"type": "table", "fallback": {"type": "text", "text": "Table"}, "state": {"columns": [{"id": "a", "title": "A"}], "rows": []}})]})
+        path = write_design(folder / "draft" / "S.waffle", design)
+        for file in "kicad/Lab_Amp.kicad_sym", "butter-acceptance/drop/body.step", "butter-acceptance/drop/input.csv":
+            shutil.copy(ROOT / "tests/fixtures" / file, path.parent)
+        pdf = folder / "Part.pdf"
+        pdf.write_bytes(subprocess.check_output(["node", "-p", 'require("./tests/support/datasheet-pdf.cjs").fixture(1).toString()'], cwd=ROOT))
+        flags = ["--allow-write", "--datasheet-input", f"part={pdf}", *(flag for name in FEATURE_HANDLERS for flag in ("--enable-butter", name))]
+        env = {"XDG_CACHE_HOME": str(folder / "cache"), "LOCALAPPDATA": str(folder / "cache"), **({"ATRIUM_MCP_ENGINE": engine} if engine else {})}
+        draft = Server(self, path, flags, **env)
+        draft.path = path
+        violation = lambda: self.call(draft, "check", {})[1]["items"][0]["key"]
+        self.names = {"<comment>": self.edit(draft, "add_comment", {"component": "R1", "text": "Early"})["comment_id"],
+                      "<waiver>": self.edit(draft, "waive", {"violation_key": violation()})["waiver"]["id"]}
+        design = read_design(path)
+        board = next(d for d in design["documents"] if d["id"] == P)
+        board["pcbDrawing"] = {"annotations": {}, "sourceFill": "pour"}  # as import-eagle.js leaves a board
+        board.pop("sourcePourSignature", None)
+        write_design(path, design)
+        butter = self.butter(draft)
+        for name, args in (("place_generic_part", {"document_id": S, "family": "resistor", "x": 60.96, "y": 40.64, "value": "1k", "designator": "R9"}),
+                           ("run_command", {"command": "variant_edit", "args": {"op": "create", "name": "Lite"}}),
+                           ("run_command", {"command": "new_revision", "args": {"letter": "F"}}), (self.MOVE["tool"], self.MOVE["args"]),
+                           ("run_command", {"command": "new_revision", "args": {"letter": "D"}}), (self.MOVE["tool"], self.MOVE["args"])):
+            self.edit(draft, name, args)
+        self.names["<violation>"] = violation()
+        path = folder / "released" / "S.waffle"
+        shutil.copytree(draft.path.parent, path.parent)
+        released = Server(self, path, flags, **env)
+        released.path = path
+        self.edit(released, "run_command", self.RELEASE["args"])
+        for server in draft, released:
+            server.files = authored_files(server.path.parent)
+        return draft, released, smoke("cases").cases(), butter
+
+    def test_a_released_design_changes_only_through_a_revision_operation(self):
+        """With the engine this platform ships, and in process, where an edit that awaits something lands after its call."""
+        ensure_native_host()
+        for engine in ["", "inprocess"] if jsc_cli_path() else [""]:
+            with self.subTest(engine=engine):
+                self.changes_only_through_a_revision_operation(engine)
+
+    def changes_only_through_a_revision_operation(self, engine):
+        with tempfile.TemporaryDirectory() as temp:
+            draft, released, smoke, butter = self.servers(Path(temp).resolve(), engine)
+            tools = draft.request("tools/list", {})["tools"]
+            steps = set(next(t for t in tools if t["name"] == "pipeline")["inputSchema"]["properties"]["steps"]["items"]["properties"]["tool"]["enum"])
+            cases = [(name, args) for name, rows in LockedObjects.CASES.items() for args, expected in rows if not expected.startswith("no ")]
+            cases += [case for writes in LockedObjects.ELSEWHERE.values() if isinstance(writes, dict) for case in writes.items()]
+            cases += [("run_command", {"command": name, "args": args}) for name, args, mode, works in smoke
+                      if mode in ("plan", "proposal") and name != "erc" and name not in self.OPERATIONS]
+            cases += [("run_command", {"command": name, "args": args}) for name, args in butter.items()]
+            alone = {name for name, (_, spec) in discover(FEATURE_HANDLERS).items() if spec.get("mcpAdapter")}  # no pipeline takes them
+            if engine:  # the calls that await something; the rest is the same code on either engine
+                cases = [(name, args) for name, args in cases if name in ("query", "run_script") or args.get("command") in butter]
+            unmade = [{"command": name, "args": args} for name, args, _, works in smoke if not works]  # may fail: the sample lacks what they need
+            base = json.loads(Path(self.edit(released, "run_command", {"command": "set_revision_status", "args": self.OPERATIONS["set_revision_status"]}, "proposal")["proposal_file"]).read_text())["format2_base"]
+
+            ways_run, still, edits, ran = Counter(), [self.CHECK], [], set(self.OPERATIONS)
+            for name, args in cases:
+                args = json.loads(re.sub("<[a-z]+>", lambda m: self.names[m[0]], json.dumps(args)))
+                step, in_steps = {"tool": name, "args": args}, name in steps and args.get("command") not in alone
+                with self.subTest(tool=name, args=args):
+                    code, result = self.call(draft, name, args, "proposal")
+                    if code and args in unmade:
+                        continue
+                    self.assertIsNone(code, result)
+                    ran.add(args.get("command"))
+                    self.assertTrue(result["changes"] or args.get("command") not in butter, "a case of butter() changes the draft")
+                    if not result["changes"]:
+                        self.assertIsNone(self.call(released, name, args, "proposal")[0])
+                        still += [step] if in_steps else []
+                        continue
+                    if in_steps and args.get("command") not in butter:  # those remove what others of them work on
+                        edits.append(step)
+                    ways = {"proposal": lambda: self.call(released, name, args, "proposal"),
+                            "reviewed proposal": lambda: self.apply(released, dict(json.loads(Path(result["proposal_file"]).read_text()), source_sha256=self.revision(released), format2_base=base))}
+                    if name != "propose_component_edits":
+                        ways["write"] = lambda: self.call(released, name, args, "write")
+                    if args.get("command") in butter:
+                        ways["plan"] = lambda: self.call(released, name, args, "plan")
+                    if in_steps:
+                        ways["pipeline"] = lambda: self.call(released, "pipeline", {"steps": [self.CHECK, step]}, "write")
+                        ways["pipeline that releases it"] = lambda: self.call(draft, "pipeline", {"steps": [self.RELEASE, self.CHECK, step]}, "write")
+                    for way, run in ways.items():
+                        ways_run[way] += 1
+                        with self.subTest(way=way):
+                            code, text = run()
+                            same = [self.restore(server) for server in (draft, released)]
+                            self.assertEqual((code, same), ("read_only_revision", [True, True]), str(text)[:400])
+                            self.assertIn("Rev D is released and read-only", text)
+            commands = {c["command"] for c in self.call(draft, "list_commands", {"detail": "full"})[1]["commands"] if c["kind"] == "edit"}
+            if not engine:
+                self.assertEqual(commands - ran, {"diffpair_retrace"},
+                                 "a new edit command needs a case in headless-parity.py, or in butter() here (the sample has no differential pair)")
+            # Every tool that only reads, as far as the sample has what it reads, and every edit that found nothing to change.
+            still += [{"tool": t["name"], "args": {}} for t in tools if t["annotations"]["readOnlyHint"] and t["name"] in steps and
+                      not t["inputSchema"].get("required") and self.call(draft, t["name"], {})[0] is None]
+            still.append({"tool": "run_script", "args": {"code": "const found = await api.drc(); return api.items.count()"}})
+            print("released design:", engine or "default engine", len(cases), "cases,", dict(ways_run), "refused,", len(still), "steps that change nothing", file=sys.stderr)
+            self.assertTrue(ways_run["proposal"] > (40 if engine else 130) and ways_run["pipeline that releases it"] > (30 if engine else 105) and len(still) > (15 if engine else 25), (ways_run, len(still)))
+            was = read_design(draft.path)["documents"]
+            for part in still[::2], still[1::2]:  # a pipeline takes 32 steps
+                with self.subTest(changes_nothing=[step["tool"] for step in part]):
+                    self.assertEqual(self.edit(released, "pipeline", {"steps": part})["changes"], 0)
+                    self.assertTrue(self.restore(released))
+                    self.edit(draft, "pipeline", {"steps": [self.RELEASE, *part]})
+                    self.assertEqual(read_design(draft.path)["documents"], was)
+                    self.assertTrue(self.edit(draft, "run_command", {"command": "compare_revisions", "args": {"before": "D"}}, None)["identical"])
+                self.restore(draft)
+
+            # A design is released with its last edits by a reviewed proposal too, whichever tools made them.
+            deletes = [step for step in edits if step["args"].get("command") == "delete_document"]  # each alone: the others work on that document
+            edits = [step for step in edits if step not in deletes]
+            for part in [edits[n:n + 31] for n in range(0, len(edits), 31)] + [[step] for step in deletes]:
+                with self.subTest(released_with=[step["args"].get("command", step["tool"]) for step in part]):
+                    made = self.edit(draft, "pipeline", {"steps": [*part, self.RELEASE]}, "proposal")
+                    code, text = self.apply(draft, json.loads(Path(made["proposal_file"]).read_text()))
+                    self.assertIsNone(code, text)
+                    self.assertEqual(read_design(draft.path)["revision"]["status"], "released")
+                    self.assertTrue(self.edit(draft, "run_command", {"command": "compare_revisions", "args": {"before": "D"}}, None)["identical"])
+                self.restore(draft)
+
+            def state():
+                p = read_design(released.path)
+                return p["revision"]["letter"], p["revision"]["status"], sorted((r["letter"], r["status"], r["root"]) for r in p["revisions"]), p["documents"]
+            before = state()
+            for name, args in self.OPERATIONS.items():
+                step = {"tool": "run_command", "args": {"command": name, "args": args}}
+                with self.subTest(operation=name):
+                    found = []
+                    for way in "write", "reviewed proposal", "pipeline":
+                        if way == "reviewed proposal":
+                            file = Path(self.edit(released, step["tool"], step["args"], "proposal")["proposal_file"])
+                            code, text = self.apply(released, json.loads(file.read_text()))
+                        else:
+                            code, text = self.call(released, *(("pipeline", {"steps": [step]}) if way == "pipeline" else (step["tool"], step["args"])), "write")
+                        self.assertIsNone(code, (way, text))
+                        self.assertEqual(text["changes"] > 0, name != "set_variant", "a folder does not store the variant shown")
+                        letter, status, revisions, documents = state()
+                        found.append([letter, status, [r[:2] for r in revisions], documents])
+                        self.assertIn(next(r[2] for r in before[2] if r[0] == "D"), [r[2] for r in revisions], "the frozen copy of Rev D stays")
+                        self.restore(released)
+                    self.assertEqual(found[1:], found[:1] * 2, "every way does the same")
+                    # The next step answers to the revision open by then.
+                    code, text = self.call(released, "pipeline", {"steps": [step, self.MOVE]}, "write")
+                    self.assertEqual(code, None if found[0][1] == "draft" else "read_only_revision", text)
+                    self.restore(released)
+
+
+class LockedRevision(unittest.TestCase):
+    """Which statuses lock a design is WaffleRevisionRecord's decision, for the engine as for the editor. A status this
+    Waffle does not know is refused as invalid unless the project is from a newer Waffle (tests/project/variants-revisions.cjs)."""
     def test_every_status_gets_the_record_decision(self):
         ensure_native_host()
         invalid = "the working revision status must be draft, released or obsolete"
@@ -213,29 +497,6 @@ class LockedRevision(HeadlessFixture):
                         self.assertEqual(failed, refusal is not None, text[:400])
                         if refusal:
                             self.assertIn(refusal, text)
-
-    def test_a_valid_proposal_to_a_released_design_is_refused_as_read_only(self):
-        """apply_proposal with write, after a real release: a design edit the revision checks accept is refused with
-        read_only_revision and nothing is written (a proposal the checks refuse says why: tests/automation/mcp.py)."""
-        self.start("--allow-write")
-        overrides = [{"check": c, "reason": "lock"} for c in ("drc", "erc", "bom", "variants", "outputs")]
-        self.tool("run_command", {"command": "release_revision", "mode": "write", "source_sha256": revision(self.path),
-                                  "args": {"letter": "D", "overrides": overrides}}, timeout=120)
-        saved, doc = self.path.read_bytes(), read_design(self.path)["documents"][0]
-        # A proposal file for this saved folder (set_revision_status may run on a released design), made a design edit.
-        path = Path(self.tool("run_command", {"command": "set_revision_status", "args": {"revision": "D", "status": "obsolete"}})["proposal_file"])
-        proposal = json.loads(path.read_text())
-        proposal["ops"] = [{"op": "set", "target": "document", "id": doc["id"], "path": ["name"], "before": doc["name"], "after": doc["name"] + " late"}]
-        path.write_text(json.dumps(proposal))
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
-        planned = self.tool("apply_proposal", {"file": path.name, "mode": "plan"}, timeout=120)
-        self.assertEqual(planned["total"], 1, "a released design can still be reviewed")
-        result = self.request("tools/call", {"name": "apply_proposal", "arguments": {"file": path.name, "mode": "write",
-                              "proposal_sha256": digest, "source_sha256": revision(self.path)}}, 180)["result"]
-        self.assertTrue(result.get("isError"))
-        self.assertEqual(result["structuredContent"]["error"]["code"], "read_only_revision")
-        self.assertIn("Rev D is released and read-only", result["content"][0]["text"])
-        self.assertEqual(self.path.read_bytes(), saved, "nothing was written")
 
 if __name__ == "__main__":
     unittest.main()

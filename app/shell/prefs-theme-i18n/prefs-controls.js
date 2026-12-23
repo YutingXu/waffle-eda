@@ -46,7 +46,7 @@ globalThis.WafflePrefsControls = (() => {
     const note = doc.createElement("p"), accept = t("prefs.turn_on");
     note.className = "prf-note";
     note.textContent = t("prefs.the_imported_file_also_asks_to_turn_on_these_set");
-    const dialog = WaffleShell.dialog({title:t("prefs.turn_these_on"), label:t("prefs.imported_settings"),
+    const dialog = WaffleShell.dialog({scope:"app", title:t("prefs.turn_these_on"), label:t("prefs.imported_settings"),
       className:"prf-held", body:[note, ...boxes],
       actions:[{label:t("prefs.keep_off")}, {label:accept, primary:true, default:false}]});
     if (await dialog.done !== accept) return [];
@@ -147,7 +147,7 @@ globalThis.WafflePrefsControls = (() => {
     const content = doc.createElement("p");
     content.textContent = t("prefs.restore.explanation", {page});
     const accept = t("prefs.restore.action");
-    const warning = WaffleShell.dialog({title:t("prefs.restore.prompt", {page}), body:[content],
+    const warning = WaffleShell.dialog({scope:"app", title:t("prefs.restore.prompt", {page}), body:[content],
       actions:[{label:WaffleI18n.text("Cancel", ["common"]), default:false}, {label:accept, variant:"danger", default:false}]});
     return (await warning.done) === accept ? t("prefs.restore.complete", {page}) : null;
   }
