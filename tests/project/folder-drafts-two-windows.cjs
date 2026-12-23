@@ -734,8 +734,6 @@ async function save(w, what = {all: true}) {
     try {
       const r = await w.session.save(what);
       if (r?.saved === false && !r.needsSaveAll) throw Error("save refused: " + JSON.stringify(r));
-      // (A sheet made here is read in the background once it is saved: only then does the window follow changes to it.)
-      for (const d of w.session.project.documents.filter(d => d.id.startsWith("sheet-") && w.session.getDocumentRef(d.id))) await readDocument(w, d.id);
       return r;
     } catch (error) {
       refused = error.message;
@@ -1896,6 +1894,7 @@ const FIXED = {
     [0, "undo"], [0, "save"], [1, "save"], [0, "deliver", 0.9], [0, "read", 0.9], [0, "newPart"], [0, "undo"]]),
   "a sheet edited and saved in one draft, then shown as another draft has it": Object.assign(named([[1, "newDraft"], [0, "sheet"], [0, "save"], [1, "deliver"], [1, "newDraft"], [1, "sheet"], [1, "save"], [1, "sheet"], [1, "open"], [1, "open"]]), {from: "older"}),
   "a sheet brought back with its draft while the other window saved it": named([[0, "newDraft"], [0, "newDraft"], [0, "open"], [0, "sheet"], [0, "save"], [1, "deliver"], [1, "read", 0.9], [1, "sheet"], [1, "save"], [0, "sheet"], [0, "open"], [0, "open"], [0, "save"]]),
+  "a sheet made and saved here that the other window then changes": named([[0, "sheet"], [0, "save"], [1, "deliver"], [1, "read", 0.9], [1, "sheet"], [1, "save"], [0, "sheet"], [0, "save"]]),
   "a move of what the guest holds right behind an edit": named([[0, "share"], [0, "edit"], [0, "move"], [0, "undo"]]),
   "a part placed again on a draft that does not have its definition": named([[0, "newDraft"], [0, "newDraft"], [0, "save"], [1, "deliver"], [1, "newPart"], [1, "save"],
     [0, "deliver"], [0, "open"], [0, "save"], [1, "deliver"], [1, "part"], [1, "save"]]),

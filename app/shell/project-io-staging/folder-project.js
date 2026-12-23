@@ -1398,6 +1398,13 @@ globalThis.WaffleFolderProject = (() => {
       }
       return true;
     }
+    // A member a save has written for the first time counts as read: another window's change to it is followed or reviewed.
+    const readWritten = ids => Promise.all([...ids].filter(id => member(id) && !saved.has(id)).map(async id => {
+      const result = await worker.run("savedOwner",{id});
+      if (!result) return;
+      owners.set(id,[...project.documents,...project.library].find(d => d.id === id) || result.owner);
+      saved.set(id,result);
+    }));
     // The definitions a save of these rows reads before it writes. A deleted one that is still used stays in the folder and
     // comes back to the library: returns the IDs of these. One placed here that another window saved meanwhile is read, as
     // the save writes over its file.
@@ -1617,6 +1624,7 @@ globalThis.WaffleFolderProject = (() => {
           lastSave.editorMs = editorMs + stamp() - acknowledged;
           settle(null,reply);
           await accepting;
+          await readWritten(written);
           timings.cursorSettled = stamp();
         } catch (error) {
           notify("write-stop");
