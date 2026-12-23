@@ -67,7 +67,7 @@ module.exports = async function tooltips(browser) {
     assert.equal(await tip.evaluate(n=>n.getAnimations().length),0,"focus-triggered hints have no motion");
     await page.keyboard.press("Escape");
     await tip.waitFor({state:"hidden"});
-    assert.equal(await page.locator("#tooltip-controls").evaluate(n=>n.open),true,"Escape closes only the hint");
+    assert.equal(await page.locator("#tooltip-controls").evaluate(n=>n.open),false,"a hint costs no Escape: the same press closes the dialog");
     await page.evaluate(() => document.getElementById("tooltip-controls").remove());
     await page.locator('.editor-tabbar [data-action="split-toggle"]').hover();
     await tip.getByText("Split editor right").first().waitFor();

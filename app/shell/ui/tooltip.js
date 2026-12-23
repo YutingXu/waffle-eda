@@ -499,13 +499,9 @@ globalThis.WaffleTooltip = (() => {
         }
       };
       const onKey = event => {
-        if (event.key === "Escape") {
-          if (visible) {
-            event.preventDefault();
-            event.stopPropagation();
-          }
-          dismiss();
-        } else if (spatial) stopSpatial(true);
+        // A hint never costs an Escape: it hides, and the press goes on.
+        if (event.key === "Escape") dismiss();
+        else if (spatial) stopSpatial(true);
       };
       d.addEventListener("pointerover", pointerOver, true);
       d.addEventListener("pointerout", onOut, true);

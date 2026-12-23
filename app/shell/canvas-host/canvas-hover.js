@@ -182,7 +182,8 @@ globalThis.WaffleCanvasHover = (() => {
     doc.addEventListener("pointerdown", e => { if (!contains(e.target)) dismiss(); }, true);
     doc.addEventListener("keydown", e => {
       if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;
-      if (active) { e.preventDefault(); e.stopPropagation(); }
+      // A card takes the key only while it has the focus. Otherwise it hides, and the press goes on.
+      if (contains(e.target)) { e.preventDefault(); e.stopPropagation(); }
       dismiss("escape");
     }, true);
     doc.addEventListener("wheel", e => {

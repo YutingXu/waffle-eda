@@ -685,7 +685,7 @@
   function undo(redo=false,n=redo?1:-1,tree=null){
     if(folderAdoption)return false;
     const live=liveTool();
-    if(live){if(redo||tree||n<-1)info("Finish or cancel the "+live.name+" first.");else if(live===held)held.cancel();else live.back();return;}
+    if(live){if(redo||tree||n<-1)info("Finish or cancel the "+live.name+" first.");else if(live.back)live.back();else live.cancel();return;}
     if(mirrorWorkspace())return !starter&&forwardMirror(redo?"redo":"undo");
     if(drag)endDrag(true);
     globalThis.WaffleCanvasInput?.cancelSketch?.(canvas);
@@ -860,7 +860,11 @@
   //   again            what Escape offers next, where the tool stays;
   //   enter(p)         takes a typed point, or the pointer's by key; false when it cannot. For the module's tool, or
   //                    while it is live where the editor has no tool of that name.
+  //   drag             true while the pointer holds it. It can only be put back, so cancel() stands for back and finish;
+  //   mode             true for a mode of the module's own over Select (Lasso, Annotate). It edits nothing, so only
+  //                    Escape goes to it: cancel() takes one step back, and ends the mode with the last.
   // Escape, right-click, undo, a change of tool, document or project and every command that edits go through these.
+  // An edit that lands by itself (a refill, a script) ends none of them.
   const liveTools=[
     {name:"route",again:"Click to start another route, or Escape to select.",live:()=>!!routeSession,back:routeBack,finish:finishRoute,cancel:dropRoute},
     {name:"length tuning",live:()=>!!lengthSession,back:dropTuning,finish:dropTuning,cancel:dropTuning},
@@ -877,7 +881,12 @@
     live:()=>!!drag&&drag.kind!=="box"||!!movingObject||tool==="place"&&!repeatsPlacing()||!!paste&&!paste.again||!!blockOverlay(),
     cancel(){const moving=drag||movingObject;if(drag)dropDrag();if(!moving||tool==="move-object")setTool("select");return moving?info("Move cancelled."):info("Placement cancelled.");}
   };
-  const liveTool=()=>liveTools.find(t=>t.live())||(held.live()?held:undefined);
+  const laid=()=>liveTools.find(t=>!t.mode&&t.live());
+  const liveTool=()=>laid()||(held.live()?held:undefined);
+  const finishLive=(live,leaving)=>live.finish?live.finish(leaving):live.cancel();
+  const heldDrag=()=>liveTools.find(t=>t.drag&&t.live());
+  // Whether a tool was taken up after every mode of a module's: Escape asks the newest first.
+  let toolNewest=false;
   function dropDrag(){endPan();if(drag)endDrag(true);}
   // Ends what is live before the tool or the document goes, or for an edit the user makes elsewhere.
   function settle(){
@@ -885,8 +894,8 @@
     if(!settleTool()&&moving)noteEnded("Move cancelled.");
   }
   function settleTool(){
-    const live=liveTools.find(t=>t.live());
-    if(live)noteEnded(live.finish(true));
+    const live=laid();
+    if(live)noteEnded(finishLive(live,true));
     return !!live;
   }
   // The event in which the user acts outside the canvases (a panel, a dialog, a menu), until its task and what it
@@ -931,7 +940,7 @@
   // Ends what is live on a document that is being replaced or left behind by another window: nothing is kept.
   function dropLive(){
     dropDrag();
-    const live=liveTools.find(t=>t.live());
+    const live=laid();
     if(live){live.cancel();noteEnded("The "+live.name+" was cancelled: the project changed in another window.");}
   }
   // What became of it, ahead of the message of the command that ended it.
@@ -1044,7 +1053,7 @@
   // Hover ends when the pointer leaves a canvas (c) or a gesture or tool change takes it (all canvases).
   function clearHoverCursors(c){for(const [owner,s] of cursorSlots)if(s.layer==="hover"&&(!c||s.canvas===c))clearCursor(owner);}
   function syncToolCursor(){for(const p of panes)applyCanvasCursor(p.canvas);}
-  function useTool(t){if(tool===t)return;tool=t;navEmit("tool",t);syncToolCursor();}
+  function useTool(t){if(tool===t)return;tool=t;toolNewest=t!=="select";navEmit("tool",t);syncToolCursor();}
   // edited: the call follows an edit that changed only objects (refreshEdited). The controls are then those
   // of the last sync, and they are visited again only when a state they show has moved since.
   let toolState=null,toolNodes=null,toolNeeds=null,toolAsks=[],layerState=null,checkState=null,checkNodes=null;
@@ -3432,7 +3441,7 @@
   // Escape or a right-click ends the stage under way; the tool stays. False with nothing under way but what is held.
   function finishStage(){
     const live=liveTool();if(!live||live===held)return false;
-    const text=live.finish();
+    const text=finishLive(live);
     if(live.again&&tool!=="select")info((text?text.replace(/\.?$/,". "):"")+live.again);
     return true;
   }
@@ -3444,9 +3453,13 @@
     const again=()=>executeKey(action,param,nextChord);
     if(!ready(action,again)||lazyGate(action,again,nextChord))return;
     switch(action){
-      case "escape":
-        if(finishStage())return;
-        {const moved=!!drag;endDrag(true);setTool("select");if(!moved)choose(null);return;}
+      case "escape":{
+        // One press does one thing: the drag in the hand, then the newest of a module's mode and the tool's stage, then
+        // the tool, then the selection. (What is open and has the focus took the key before it came here.)
+        const moved=!!drag,newest=heldDrag()||!moved&&liveTools.find(t=>t.live());
+        if(newest?.drag||newest?.mode&&!toolNewest){newest.cancel();return;}
+        if(!moved&&finishStage())return;
+        endDrag(true);setTool("select");if(!moved)choose(null);return;}
       case "deselect":setTool("select");choose(null);return;
       case "fit-document":case "fit-objects":{
         const scope=action==="fit-document"?"document":pcb()?"board":"objects";
@@ -3506,7 +3519,7 @@
       case "route-width":if(routeSession?.nextWidth){sayWidth(routeSession.nextWidth(param===-1?-1:1));routePointer=null;inspect();draw();}return;
       case "route-via-size":if(routeSession?.nextVia){const v=routeSession.nextVia(param===-1?-1:1);routePointer=null;if(v?.diameter)info("Via "+len(v.diameter)+" / "+len(v.drill));inspect();draw();}return;
       case "route-arc":if(routeSession&&globalThis.WaffleRouteFeel){info(WaffleRouteFeel.arcKey(routeSession,param));routePointer=null;draw();}return;
-      case "route-back":liveTools.find(t=>t.live())?.back();return;
+      case "route-back":laid()?.back?.();return;
       case "cursor-step":{
         const by=view.boardStep(param);
         cursorTo(pointerHere().map((v,n)=>v+by[n]*doc().grid));return;}
@@ -3637,6 +3650,15 @@
   }
   // A tool in its own window takes the keys a docked one does: true when a command took this one.
   const toolShortcut=e=>shortcuts.handle(e,{...keyState(e),docked:true});
+  // The drag in the hand takes Escape before a 3D tool or anything open over the canvas, and before a finger's contact is let go
+  // (canvas-input.js). Listeners on the window still hear it: extensions.js counts each one.
+  addEventListener("keydown",e=>{
+    if(e.key!=="Escape"||e.isComposing)return;
+    const inHand=heldDrag();
+    if(!inHand&&(!drag||drag.sticky||drag.finishing))return;
+    e.preventDefault();e.stopPropagation();clearShortcuts();
+    if(inHand)inHand.cancel();else executeKey("escape");
+  },true);
   // A grid that owns design history resolves those bindings before its cell keys.
   document.addEventListener("keydown",e=>{if(WaffleEditorKeys.ownsHistory(e.target))handleShortcut(e);},true);
   document.addEventListener("keydown",e=>{if(!WaffleEditorKeys.ownsHistory(e.target))handleShortcut(e);});
@@ -3813,9 +3835,13 @@
           state:viewportVisible?"2d":"paused",contexts:0,losses:0,activeBytes:0,parkedScenes:0,warmupPending:false}};
     },
     ownsPane:owner=>!!paneOwner(owner),activatePane(owner){const p=paneOwner(owner);if(!p)return false;activatePane(p);return true;},repaintPane(owner){const p=paneOwner(owner);if(p)paneRepaint(p);},
-    editInProgress:()=>!!pan||!!drag||liveTools.some(t=>t.live()),
-    // The contract of a live operation kept by a module (pcb-draw-ui.js, drawing-ui.js): see liveTools.
-    addLiveTool:t=>{liveTools.push(t);},liveTool,settle:()=>settle(),
+    editInProgress:()=>!!pan||!!drag||!!laid(),
+    // The contract of a live operation kept by a module (pcb-draw-ui.js, drawing-ui.js): see liveTools. A mode is added
+    // again each time it starts, which puts it first; its keys come from the canvas, as a tool's do, not from a field used before.
+    addLiveTool(t){if(liveTools.includes(t))liveTools.splice(liveTools.indexOf(t),1);liveTools.unshift(t);if(t.mode){toolNewest=false;canvas.focus();}},
+    liveTool,settle:()=>settle(),
+    // Whether Escape has something to end before it comes to the selection.
+    takesEscape:()=>tool!=="select"||held.live()||liveTools.some(t=>t.live()),
     captureViewState(){
       if(in3D(activePane)||!canvas.clientWidth||!canvas.clientHeight)return null;
       return {documentId:current,camera:view.camera(),viewport:{pixelWidth:canvas.clientWidth,pixelHeight:canvas.clientHeight},
