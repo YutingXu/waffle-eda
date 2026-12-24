@@ -135,12 +135,12 @@ function readObjects(text) {
   allPass(out, "6-layer");
   const keys = S.copperLayers(pcb, defs), exts = {Top: "GTL", Bottom: "GBL"};
   keys.forEach((k, i) => {
-    const ext = exts[k] || "G" + WafflePCBAppearance.index(k), info = S.layerInfo(pcb, k, defs);
+    const ext = exts[k] || "G" + WaffleLayers.index(k), info = S.layerInfo(pcb, k, defs);
     assert.equal(readObjects(file(out, "." + ext)).file[".FileFunction"], info.fileFunction, k);
     assert.equal(info.number, i + 1);
   });
   // The via flashes on every copper layer with its net.
-  for (const k of keys) assert.ok(readObjects(file(out, "." + (exts[k] || "G" + WafflePCBAppearance.index(k)))).flashes.some(f => f.attrs[".N"]?.[0] === "GND"), k);
+  for (const k of keys) assert.ok(readObjects(file(out, "." + (exts[k] || "G" + WaffleLayers.index(k)))).flashes.some(f => f.attrs[".N"]?.[0] === "GND"), k);
 }
 {
   const RF = WaffleRigidFlex, p = A.project("Flex", []), doc = p.documents.find(d => d.kind === "pcb");

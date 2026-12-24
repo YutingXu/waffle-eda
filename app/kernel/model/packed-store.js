@@ -9,7 +9,7 @@
 // (slot, generation) pair that no longer names the same item is detected (current). id -> slot is one
 // Map, slot -> id one array. Each column is a typed array that doubles when full:
 //   kind        Uint8    index into tables.kind (0: a free slot); kind(slot) reads it by name
-//   layer       Uint16   index into tables.layer: WafflePCBAppearance.boardLayer
+//   layer       Uint16   index into tables.layer: WaffleLayers.boardLayer
 //   net         Uint32   index into tables.net (0: no net)
 //   flags       Uint8    flags.box (box holds the extent), flags.keepout, flags.cutout, flags.beyond,
 //                        flags.path (the points are a path, not a placement)
@@ -326,7 +326,7 @@ globalThis.WafflePackedStore = (() => {
     }
     let width = isPath ? Math.round((PCB.boardStrokeWidth(item) ?? 0) * NM) : 0, drill = item.drill > 0 ? Math.round(item.drill * NM) : 0;
     if (beyond || !fits(width) || !fits(drill)) { beyond = true; xy = NONE; width = drill = 0; }
-    return {kind: item.kind, layer: PCB.boardLayer(item), net: typeof item.net === "string" ? item.net : "",
+    return {kind: item.kind, layer: WaffleLayers.boardLayer(item), net: typeof item.net === "string" ? item.net : "",
       flags: (extent ? BOX : 0) | (item.keepout ? KEEPOUT : 0) | (item.cutout ? CUTOUT : 0) | (beyond ? BEYOND : 0) | (isPath ? PATH : 0),
       box: extent ? outward(extent) : [0, 0, 0, 0], width, drill,
       runs: {coords: {length: xy.length, values: {coords: xy}}, ...features(resolved)}};

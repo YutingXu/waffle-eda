@@ -41,8 +41,10 @@
 // replicas and a register keeps the newest LIMITS.writers contributions (a deterministic cut, so
 // every replica keeps the same ones).
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
+if (!globalThis.WaffleLayers && typeof require === "function") require("../model/layers.js");
 if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("../records/revision-record.js");
 globalThis.WaffleCollabCRDT = (() => {
+  const Layers = globalThis.WaffleLayers;
   const LIB = "#library", DOCS = "#documents", COMPAT = "atriumCompat", FORMAT_KEYS = new Set(["format", "formatVersion", "version", "compatibleWith"]);
   // The project fields that are not registers of the session: the lists of objects, and the board revisions with their
   // chunks, which each window reads from its own folder. Those can pass the 1 MB a value may carry, and a session refuses
@@ -694,7 +696,10 @@ globalThis.WaffleCollabCRDT = (() => {
         }
         if (fullTable(out)) projectTable(out.id, out.widget.state);
       }
-      return out;
+      // The operations keep a layer's name as it was sent; every replica reads it as the model's key.
+      if (x.parent === LIB) return Layers.readDefinition(out);
+      if (x.parent === DOCS) return out.kind === "pcb" ? Layers.readSettings(out) : out;
+      return objs.get(x.parent)?.f.get("kind")?.v === "pcb" ? Layers.withLayers(out, Layers.keyed) : out;
     }
     function emptyAxis(owner, key, name) {
       const prefix = listParent(owner, key) + sep, base = "table-empty-" + name;
@@ -754,7 +759,7 @@ globalThis.WaffleCollabCRDT = (() => {
         p.review ??= {version: 1, records: {}};
         for (const x of rows) { const r = nativeReviewRow(fields(x)); p.review.records[r.id] = r; }
       }
-      return p;
+      return Layers.readRules(p);
     }
     function raw(tableOwner) {
       const p = topLevel();

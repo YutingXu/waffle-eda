@@ -47,7 +47,7 @@ globalThis.WaffleLayerSets = (() => {
   }
   function shown(doc, defs, id, copperKeys) {
     const L = layers(doc, defs, copperKeys), cu = L.copper, all = [...cu.map(c => c.key), ...L.other];
-    if (id.startsWith("custom:")) {const s = custom(doc).find(x => x.name === id.slice(7)); return s ? s.shown.filter(k => all.includes(k)) : null;}
+    if (id.startsWith("custom:")) {const s = custom(doc).find(x => x.name === id.slice(7)); return s ? WaffleLayers.keyedList(s.shown).filter(k => all.includes(k)) : null;}
     switch (id) {
       case "all": return all;
       case "signal": return [...cu.filter(c => c.type === "Signal").map(c => c.key), "Multi"];

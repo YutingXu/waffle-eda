@@ -139,8 +139,8 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 |  | `E` `S` `A` | Not placing |
 |  | `S` `A` | Not placing |
 | Deselect all | `X` `A` | Not on schematics or not placing, not moving or placing objects, not dragging |
-| Delete selection | `Backspace` | Not placing, something selected |
-|  | `Delete` | Not placing, something selected |
+| Delete selection | `Backspace` | Not placing, something selected or with a point to take back |
+|  | `Delete` | Not placing, something selected or with a point to take back |
 | Mirror horizontally | `X` | On schematics, either while placing or while moving or placing objects |
 | Mirror vertically | `Y` | On schematics, either while placing or while moving or placing objects |
 | Find in project… | `Mod+F` | Always |
@@ -331,10 +331,10 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Next via size | `4` | On boards, while routing |
 | Larger arc radius | `.` | On boards, while routing |
 | Smaller arc radius | `,` | On boards, while routing |
-| Turn the next corner | `Space` | While routing |
-| Cycle 90°, 45° and free-angle modes | `Shift+Space` | While routing |
-| Retract last routing click | `Backspace` | While routing |
-|  | `Delete` | While routing |
+| Turn the next corner | `Space` | While routing or while drawing corners |
+| Cycle 90°, 45° and free-angle modes | `Shift+Space` | While routing or while drawing corners |
+| Retract last routing click | `Backspace` | While routing or while drawing corners |
+|  | `Delete` | While routing or while drawing corners |
 | Edit tool properties | `Tab` | Canvas focused, tool has properties |
 | Interactive length tuning | `T` `R` | On boards |
 |  | `U` `R` | On boards |
@@ -368,7 +368,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Bus routing: neck down / spread out | `N` | On boards, while routing a bus |
 | Bus routing: cycle via array pattern (in-line, staggered) | `B` | On boards, while routing a bus |
 | Bus routing: reverse the member order | `Alt+/` | On boards, while routing a bus |
-| Accept route suggestion | `Tab` | On boards, canvas focused, route ghost shown, Tab accepts the route ghost |
+| Accept route suggestion | `Tab` | On boards, canvas focused, route ghost shown, route ghost takes the Properties key |
 |  | `Alt+Enter` | On boards, canvas focused, route ghost shown |
 | Next route suggestion | `Shift+Tab` | On boards, canvas focused, route ghost shown |
 |  | `Alt+]` | On boards, canvas focused, route ghost shown |
@@ -418,7 +418,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 | Zoom in at cursor (fine) | `Shift+PageUp` | On boards |
 | Zoom out at cursor (fine) | `Shift+PageDown` | On boards |
 | Pan tool | `H` | Always |
-| Pan while held | `Space` | Not routing, nothing to rotate |
+| Pan while held | `Space` | Not routing, not drawing corners, nothing to rotate |
 | Toggle visible grid | `Mod+Shift+G` | On schematics |
 | Next snap spacing | `G` | Not on boards |
 | Previous snap spacing | `Shift+G` | Not on boards |
@@ -981,7 +981,7 @@ Only the commands this preset changes are listed (259). Everything else is as in
 |  | `P` `K` `R` | On boards |
 | Place linear dimension | `Mod+Shift+H` | On boards |
 |  | `P` `D` `L` | On boards |
-| Insert or search… | `/` | Not routing |
+| Insert or search… | `/` | Not routing, not drawing corners |
 
 ### Routing (KiCad-like)
 
@@ -999,10 +999,10 @@ Only the commands this preset changes are listed (259). Everything else is as in
 | Next via size | `'` | On boards, while routing |
 |  | `4` | On boards, while routing |
 | Previous via size | `\` | On boards, while routing |
-| Turn the next corner | `/` | While routing |
-|  | `Space` | While routing |
-| Cycle 90°, 45° and free-angle modes | `Mod+/` | While routing |
-|  | `Shift+Space` | While routing |
+| Turn the next corner | `/` | While routing or while drawing corners |
+|  | `Space` | While routing or while drawing corners |
+| Cycle 90°, 45° and free-angle modes | `Mod+/` | While routing or while drawing corners |
+|  | `Shift+Space` | While routing or while drawing corners |
 | Edit tool properties | `E` | Canvas focused, tool has properties |
 |  | `Tab` | Canvas focused, tool has properties |
 | Interactive length tuning | `7` | On boards, not routing |
@@ -1316,8 +1316,8 @@ Only the commands this preset changes are listed (20). Everything else is as in 
 | Command | Keys | Context |
 | --- | --- | --- |
 | Retract last routing click | `F7` | While routing |
-|  | `Backspace` | While routing |
-|  | `Delete` | While routing |
+|  | `Backspace` | While routing or while drawing corners |
+|  | `Delete` | While routing or while drawing corners |
 
 ### View (Allegro-like)
 
@@ -1375,9 +1375,9 @@ Only the commands this preset changes are listed (270). Everything else is as in
 | Find and replace text… | `Mod+Shift+F` | Always |
 | Paste special… | `Mod+Shift+V` | Always |
 | Rubber stamp (paste until Escape) | — | |
-| Rotate anticlockwise | `R` | Selection can rotate, not routing, while moving or placing objects |
+| Rotate anticlockwise | `R` | Selection can rotate, not routing, either while moving or placing objects or while placing |
 |  | `Mod+R` | Selection can rotate, not routing |
-| Rotate clockwise | `Shift+R` | Selection can rotate, not routing, while moving or placing objects |
+| Rotate clockwise | `Shift+R` | Selection can rotate, not routing, either while moving or placing objects or while placing |
 |  | `Mod+Shift+R` | Selection can rotate, not routing |
 | Move object | — | |
 | Align left | `Alt+A` | Something selected |
@@ -1507,8 +1507,8 @@ Only the commands this preset changes are listed (270). Everything else is as in
 | Toggle following the cursor's path while routing | — | |
 | Add via while routing | `V` | On boards, while routing |
 |  | `2` | On boards, while routing |
-| Turn the next corner | `Shift+Space` | While routing |
-| Cycle 90°, 45° and free-angle modes | `M` | While routing |
+| Turn the next corner | `Shift+Space` | While routing or while drawing corners |
+| Cycle 90°, 45° and free-angle modes | `M` | While routing or while drawing corners |
 | Interactive length tuning | `U` | On boards, not placing |
 | Interactive diff pair length tuning | `Shift+U` | On boards, not placing |
 | Length tuning: amplitude − | `1` | While length tuning |

@@ -550,8 +550,10 @@ globalThis.WaffleUI = (() => {
     return d;
   }
 
-  let setupDialogsOff = null;
-  function setupDialogs(focusEditor) {
+  let setupDialogsOff = null, openerOf = control => control;
+  // From shell.js: its focusEditor and opener.
+  function setupDialogs(focusEditor, opener) {
+    openerOf = opener;
     setupDialogsOff?.();
     const cleanups = new WeakMap();
     setupDialogsOff = onDoc(({type, doc: d}) => {
@@ -690,9 +692,9 @@ globalThis.WaffleUI = (() => {
   {
     const mac = /Mac|iP/.test(G.navigator?.userAgentData?.platform || G.navigator?.platform || "");
     const ours = s => s?.tagName === "SELECT" && !s.multiple && !(s.size > 1) && !s.disabled && !s.closest("[data-native-select]");
-    const show = s => {
+    const show = (s, back) => {
       const P = G.WaffleSelectPopup;
-      if (P) P.open(s); else G.WaffleLazy?.need("WaffleSelectPopup").then(p => p.open(s), () => {});
+      if (P) P.open(s, back); else G.WaffleLazy?.need("WaffleSelectPopup").then(p => p.open(s, back), () => {});
     };
     const cleanups = new WeakMap();
     onDoc(({type, doc: d}) => {
@@ -716,7 +718,8 @@ globalThis.WaffleUI = (() => {
       const onMouseDown = e => {
         const s = e.target;
         if (e.button || touch || !ours(s)) return;
-        e.preventDefault(); s.focus({preventScroll: true}); show(s);
+        const back = openerOf(s);
+        e.preventDefault(); s.focus({preventScroll: true}); show(s, back);
       };
       const onKeyDown = e => {
         const s = e.target;

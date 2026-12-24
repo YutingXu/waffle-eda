@@ -213,7 +213,7 @@ require("../support/async-suite.cjs")(async () => {
     const replaced = new WeakRef(area.sessions.get("p").prepared);
     doc.items[0].clearance = .31;
     let held = null;
-    await all(["p"], boxOf("p"), async n => { if (n === 0 && held === null) { await collect(); held = !!replaced.deref(); } });
+    await all(["p"], boxOf("p"), async n => { if (n === 0 && held === null) held = !!(await leftOf(() => replaced.deref() ? ["it"] : [])).length; });
     assert.equal(held, false, "at the first solve after a clearance change the replaced preparation is held by nothing");
     exact("a clearance change");
   }

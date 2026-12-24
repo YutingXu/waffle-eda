@@ -46,22 +46,23 @@ globalThis.WaffleGeometry = (() => {
     // Robustness, 2013: evaluate geometry relative to a nearby point). A point that lies on the segment's
     // line inside it is at 0 exactly: its cross product x × d is exactly 0 there (always, on an
     // axis-parallel track), while x - t d with a rounded t can miss 0 by an ulp.
-    let rx = 0, ry = 0;
+    // (left in an array: a number kept in a variable of this scope would be a new object at each write)
+    const rest = new Float64Array(2);
     function residual(px, py, ax, ay, bx, by) {
       const x = px - ax, y = py - ay, dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy;
       const t = l ? Math.max(0, Math.min(1, (x * dx + y * dy) / l)) : 0;
       const onLine = t > 0 && t < 1 && x * dy === y * dx;
-      rx = onLine ? 0 : x - t * dx;
-      ry = onLine ? 0 : y - t * dy;
+      rest[0] = onLine ? 0 : x - t * dx;
+      rest[1] = onLine ? 0 : y - t * dy;
       return t;
     }
     function pointSegmentDistanceSquared(px, py, ax, ay, bx, by) {
       residual(px, py, ax, ay, bx, by);
-      return rx * rx + ry * ry;
+      return rest[0] * rest[0] + rest[1] * rest[1];
     }
     function pointSegmentDistance(p, a, b) {
       residual(p[0], p[1], a[0], a[1], b[0], b[1]);
-      return Math.hypot(rx, ry);
+      return Math.hypot(rest[0], rest[1]);
     }
     function projectPointOnSegment(p, a, b) {
       const t = residual(p[0], p[1], a[0], a[1], b[0], b[1]);
@@ -83,25 +84,46 @@ globalThis.WaffleGeometry = (() => {
     // first pair in endpoint order p, q, r, s. Only a winning projection needs a point.
     function closestSegments(p, q, r, s, best = null) {
       if (best?.d === 0) return best;
-      const o1 = orient(p, q, r), o2 = orient(p, q, s), o3 = orient(r, s, p), o4 = orient(r, s, q);
+      const end = closestEnd(p[0], p[1], q[0], q[1], r[0], r[1], s[0], s[1], best ? best.d : Infinity, !best);
+      if (!end) return best;
+      const at = [nearest[1], nearest[2]];
+      if (end === 5) return {d:0, pa:at, pb:at};
+      return end < 3 ? {d:nearest[0], pa:end === 1 ? p : q, pb:at} : {d:nearest[0], pa:at, pb:end === 3 ? r : s};
+    }
+    // closestSegments on numbers, for a loop over many segments: it makes no object. Which end of p-q, r-s is
+    // closest to the other segment (1 to 4), 5 where they cross, 0 when none is nearer than `below` (first: the
+    // first end counts whatever its gap). nearest: that gap, then the point on the other segment (or the
+    // crossing), until the next call.
+    const nearest = new Float64Array(3);
+    let closest = 0;
+    function closestEnd(px, py, qx, qy, rx, ry, sx, sy, below, first = false) {
+      const o1 = orientAt(px, py, qx, qy, rx, ry), o2 = orientAt(px, py, qx, qy, sx, sy);
+      const o3 = orientAt(rx, ry, sx, sy, px, py), o4 = orientAt(rx, ry, sx, sy, qx, qy);
       if (opposite(o1, o2) && opposite(o3, o4)) {
-        const t = o3 / (o3 - o4), at = [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
-        return {d:0, pa:at, pb:at};
+        const t = o3 / (o3 - o4);
+        nearest[0] = 0;
+        nearest[1] = px + (qx - px) * t;
+        nearest[2] = py + (qy - py) * t;
+        return 5;
       }
-      function consider(point, a, b, reverse) {
-        const t = residual(point[0], point[1], a[0], a[1], b[0], b[1]);
-        if (best && (Math.abs(rx) >= best.d || Math.abs(ry) >= best.d)) return;
-        const d = Math.hypot(rx, ry);
-        // (a NaN gap never replaces a number)
-        if (best && !(d < best.d)) return;
-        const at = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-        best = reverse ? {d, pa:at, pb:point} : {d, pa:point, pb:at};
-      }
-      consider(p, r, s, false);
-      if (p !== q) consider(q, r, s, false);
-      consider(r, p, q, true);
-      if (r !== s) consider(s, p, q, true);
-      return best;
+      nearest[0] = below;
+      closest = first ? -1 : 0;
+      tryEnd(1, px, py, rx, ry, sx, sy);
+      if (px !== qx || py !== qy) tryEnd(2, qx, qy, rx, ry, sx, sy);
+      tryEnd(3, rx, ry, px, py, qx, qy);
+      if (rx !== sx || ry !== sy) tryEnd(4, sx, sy, px, py, qx, qy);
+      return closest;
+    }
+    function tryEnd(end, x, y, ax, ay, bx, by) {
+      const t = residual(x, y, ax, ay, bx, by);
+      if (closest >= 0 && (Math.abs(rest[0]) >= nearest[0] || Math.abs(rest[1]) >= nearest[0])) return;
+      const d = Math.hypot(rest[0], rest[1]);
+      // (a NaN gap never replaces a number)
+      if (closest >= 0 && !(d < nearest[0])) return;
+      nearest[0] = d;
+      nearest[1] = ax + (bx - ax) * t;
+      nearest[2] = ay + (by - ay) * t;
+      closest = end;
     }
     const grow = (a, n) => {
       if (n <= a.length) return a;
@@ -131,10 +153,10 @@ globalThis.WaffleGeometry = (() => {
       // how many cells a box may cover (WaffleSpatial: 24; boxPairs sends a box over 4096 cells to its big list).
       const stalls = c => c === c && !safeCell(c);
       const walkable = (cx0, cy0, cx1, cy1) => safeCell(cx0) && safeCell(cy0) && safeCell(cx1) && safeCell(cy1);
-      function cellRange(x0, y0, x1, y1) {
-        const r = [cell(x0), cell(y0), cell(x1), cell(y1)];
-        if (r.some(stalls)) throw RangeError("boxGrid: a cell bound is past 2^53 or infinite");
-        return r;
+      function bound(v) {
+        const c = cell(v);
+        if (stalls(c)) throw RangeError("boxGrid: a cell bound is past 2^53 or infinite");
+        return c;
       }
       // Each coordinate is spread by its own odd multiplier (the MurmurHash3 fmix32 constants) before the
       // golden-ratio multiplicative hash takes the top bits (Knuth, TAOCP vol. 3, 6.4). x | 0 keeps the low
@@ -197,7 +219,7 @@ globalThis.WaffleGeometry = (() => {
         cells--;
       }
       function insert(id, x0, y0, x1, y1) {
-        const [cx0, cy0, cx1, cy1] = cellRange(x0, y0, x1, y1);
+        const cx0 = bound(x0), cy0 = bound(y0), cx1 = bound(x1), cy1 = bound(y1);
         if (id >= idTop) idTop = id + 1;
         for (let y = cy0; y <= cy1; y++) for (let x = cx0; x <= cx1; x++) {
           const s = slots[slotOf(x, y)], c = s ? s - 1 : addCell(x, y);
@@ -217,7 +239,7 @@ globalThis.WaffleGeometry = (() => {
       }
       // The box must be the one the id was inserted with.
       function remove(id, x0, y0, x1, y1) {
-        const [cx0, cy0, cx1, cy1] = cellRange(x0, y0, x1, y1);
+        const cx0 = bound(x0), cy0 = bound(y0), cx1 = bound(x1), cy1 = bound(y1);
         for (let y = cy0; y <= cy1; y++) for (let x = cx0; x <= cx1; x++) {
           const s = slotOf(x, y), c = slots[s] - 1;
           let prior = -1, node = c < 0 ? -1 : head[c];
@@ -241,7 +263,7 @@ globalThis.WaffleGeometry = (() => {
       // Every id of every stored cell the box covers, rows then columns, repeats included. After each
       // stored cell, done() may stop the walk; so may visit() by returning true.
       function walk(x0, y0, x1, y1, visit, done) {
-        const [cx0, cy0, cx1, cy1] = cellRange(x0, y0, x1, y1);
+        const cx0 = bound(x0), cy0 = bound(y0), cx1 = bound(x1), cy1 = bound(y1);
         for (let y = cy0; y <= cy1; y++) for (let x = cx0; x <= cx1; x++) {
           const c = slots[slotOf(x, y)] - 1;
           if (c >= 0 && (list(c, visit) || done?.() === true)) return true;
@@ -267,7 +289,15 @@ globalThis.WaffleGeometry = (() => {
         }
         return false;
       }
-      return {insert, remove, walk, query, get cells() { return cells; }};
+      // Empties the grid and keeps its arrays, at the cost of what it holds. The newest cell goes first: on the way to
+      // a cell's slot are older cells alone (dropCell fills a hole with the first cell that may take it), so each is
+      // still found when its turn comes.
+      function clear() {
+        for (let c = newest; c >= 0; c = older[c]) slots[slotOf(cellX[c], cellY[c])] = 0;
+        cells = top = nodes = idTop = 0;
+        free = oldest = newest = spare = -1;
+      }
+      return {insert, remove, walk, query, clear, get cells() { return cells; }};
     }
     // A closed path of edges that holes are joined to one by one. span(edge) is an edge's lowest and highest y.
     // level(y, visit) calls visit(edge, i) for each edge that may meet the level y, found by rows, so a hole need
@@ -412,7 +442,7 @@ globalThis.WaffleGeometry = (() => {
       return (a >>> 0).toString(36) + "." + (b >>> 0).toString(36);
     }
     return {tolerance, crosses, inRing, inRingAt, inFlatRing, orientAt, orient, strictCrossing, pointSegmentDistanceSquared,
-      pointSegmentDistance, projectPointOnSegment, segmentDistanceSquared, segmentDistance, closestSegments, safeCell, boxGrid, joinPath, boxPairs,
+      pointSegmentDistance, projectPointOnSegment, segmentDistanceSquared, segmentDistance, closestSegments, closestEnd, nearest, safeCell, boxGrid, joinPath, boxPairs,
       unionFind, keyedUnionFind, fnv1a, fnvDjb2, textDigest};
   }
   // The STEP export worker embeds only the independent placement operations.
@@ -507,11 +537,12 @@ globalThis.WaffleGeometry = (() => {
     return part;
   }
   /**
-   * A poured region for a check near it, which decodes only the copper it reaches: {outline, first, count, box, where}.
+   * A poured region for a check near it, which decodes only the copper it reaches: {outline, first, count, box, where, each}.
    * outline: the bounds of its outline (the first ring); first: that ring's first vertex; count: its vertices; box: the
    * bounds of all rings; where(hits, always): the rings, in order, whose bounds hits(x0, y0, x1, y1) holds for (as it
-   * then must for any bounds around those), and the outline in any case with `always`. (A region held as text is one
-   * part, decoded at once.) pours: the pour module (WafflePCBPours).
+   * then must for any bounds around those), and the outline in any case with `always`; each(hits): where(hits) ring by ring,
+   * with null for one whose bounds do not meet, for a caller that stops between them. (A region held as text is one part,
+   * decoded at once.) pours: the pour module (WafflePCBPours).
    */
   function pouredCopper(pours, region) {
     const copper = pours.copperOf(region), read = [];
@@ -525,7 +556,12 @@ globalThis.WaffleGeometry = (() => {
       });
       return out;
     };
-    return {outline: [...parts[0].boxes.subarray(0, 4)], first: parts[0].first, count: parts.reduce((n, p) => n + p.count, 0), box: unionBox(parts.map(p => p.box)), where};
+    function* each(hits) {
+      for (const [j, {box, boxes: b, read: decode}] of parts.entries()) {
+        if (hits(...box)) for (let k = 0; 4 * k < b.length; k++) yield hits(b[4 * k], b[4 * k + 1], b[4 * k + 2], b[4 * k + 3]) ? (read[j] ??= decode())[k] : null;
+      }
+    }
+    return {outline: [...parts[0].boxes.subarray(0, 4)], first: parts[0].first, count: parts.reduce((n, p) => n + p.count, 0), box: unionBox(parts.map(p => p.box)), where, each};
   }
   return {...base, simplifyPolyline, polylineLength, polylineDistance, pouredCopper, create, createAffine3D, affine3D: createAffine3D()};
 })();

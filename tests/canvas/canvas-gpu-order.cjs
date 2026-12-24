@@ -18,7 +18,7 @@ const gpuCode = fs.readFileSync(path.join(__dirname, "../../app/shell/canvas-hos
 assert.ok(gpuCode.includes(sceneExport));
 // The renderer's own scope(), with the real change summary and journal.
 function renderer() {
-  const context = vm.createContext({Waffle, WafflePCBAppearance, WaffleSpatial, WaffleEditSummary, WaffleUndoStore});
+  const context = vm.createContext({Waffle, WaffleLayers, WafflePCBAppearance, WaffleSpatial, WaffleEditSummary, WaffleUndoStore});
   vm.runInContext(gpuCode.replace(sceneExport, "{scope, render, damage, stats,"), context);
   return context.WaffleCanvasGPU.scope;
 }
@@ -41,7 +41,7 @@ function run(size, steps, seed, label) {
   // the objects in view in the order they are met, by rank.
   const boxOf = i => i.points ? [Math.min(...i.points.map(p => p[0])), Math.min(...i.points.map(p => p[1])), Math.max(...i.points.map(p => p[0])), Math.max(...i.points.map(p => p[1]))] : [i.x, i.y, i.x, i.y];
   const inside = (i, v) => { const b = boxOf(i); return !(b[0] > v[2] || b[1] > v[3] || b[2] < v[0] || b[3] < v[1]); };
-  const paintLayers = (d, f, i) => { const layer = PCB.boardLayer(i); return [layer, ...PCB.traceOpenings(i, layer).map(o => o.layer)]; };
+  const paintLayers = (d, f, i) => { const layer = WaffleLayers.boardLayer(i); return [layer, ...PCB.traceOpenings(i, layer).map(o => o.layer)]; };
   // Some objects are drawn in batches, whose layers the painter meets after every object drawn on its
   // own; a chosen (selected) one is drawn on its own, where it stands (canvas.js collectBoardLayers).
   const batched = i => i.kind !== "track" && +i.id.slice(1) % 3 === 0;

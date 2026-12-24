@@ -561,7 +561,7 @@ globalThis.WaffleDXF = (() => {
 
   // ---------------------------------------------------------------------------
   // Board export: outline (exact arcs) plus chosen layers and drill holes.
-  function shapeLayerOf(item, s) { return globalThis.WafflePCBAppearance?.shapeLayer?.(item, s) || s.layer || item.layer || "Top"; }
+  function shapeLayerOf(item, s) { return WaffleLayers.shapeLayer(item, s) || s.layer || item.layer || "Top"; }
   function layersOf(doc, defs) {
     const counts = new Map(), add = l => counts.set(l, (counts.get(l) || 0) + 1);
     for (const i of doc.items) {

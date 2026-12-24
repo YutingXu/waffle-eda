@@ -79,11 +79,10 @@ function checkSent(name,sent){
     followed++;listedPlaces+=listed.size;
   }
 }
-// A kept shape is its words in a page its pour's shapes share (PourCore KeptShape), and everything
-// remembered about it goes by the view of its ring or tags. So: a shape gives the same view each time
-// it is read; a place no changed row wrote holds the shape, and the views, it had; a refill hashes only
-// rings it had not hashed (a view made twice would be hashed again, or taken for a changed ring); and
-// what a preparation held before a refill, its shapes' words and its arc table, reads the same after it.
+// A kept shape is its numbers in a page its pour's shapes share (PourCore KeptShape), and what is
+// remembered about it is held by the shape. So: a place no changed row wrote holds the shape it had; a
+// refill hashes only shapes it had not hashed; and what a preparation held before a refill, its shapes'
+// words and its arc table, reads the same after it.
 const words=e=>e&&[e.cls,e.sign,!!e.hatch,...e.ring,"tags",...(e.tags||[])].join();
 let keptShapes=0,hashedOnce=0;
 function keptBefore(){
@@ -91,7 +90,7 @@ function keptBefore(){
   for(const [id,s] of area.sessions){
     const k=s.prepared;if(!k?.kept)continue;
     const shapes=k.kept.task.shapes.slice();
-    out.set(id,{kept:k,shapes,rings:shapes.map(e=>e.ring),tags:shapes.map(e=>e.tags),words:shapes.map(words),table:k.arcs,arcs:Array.from(k.arcs)});
+    out.set(id,{kept:k,shapes,words:shapes.map(words),table:k.arcs,arcs:Array.from(k.arcs)});
   }
   return out;
 }
@@ -99,21 +98,21 @@ function checkKept(name,before,result){
   for(const [id,s] of area.sessions){
     const k=s.prepared,was=before.get(id);if(!k?.kept)continue;
     const T=k.kept.task.shapes;
-    assert.ok(T.every(e=>e instanceof core.KeptShape&&e.ring===e.ring&&e.tags===e.tags),name+": pour "+id+" gives one view a shape");
+    assert.ok(T.every(e=>e instanceof core.KeptShape),name+": pour "+id+" keeps its shapes packed");
     keptShapes+=T.length;
     if(!was)continue;
     assert.deepEqual(was.shapes.map(words),was.words,name+": pour "+id+": the shapes held before read the same");
     assert.deepEqual(Array.from(was.table),was.arcs,name+": pour "+id+": the arc table held before reads the same");
     const how=result.stats.polygons[id]?.preparedItems||{};
     if(was.kept!==k||!how.mended&&!how.stands)continue;
-    const held=new Set(was.rings);let fresh=0,same=0;
+    const held=new Set(was.shapes);let fresh=0,same=0;
     T.forEach((e,j)=>{
-      if(!held.has(e.ring))fresh+=e.ring.length/2;
-      if(e===was.shapes[j]){same++;assert.ok(e.ring===was.rings[j]&&e.tags===was.tags[j],name+": pour "+id+" place "+j+" has the views it had");}
+      if(!held.has(e))fresh+=e.ring.length/2;
+      if(e===was.shapes[j])same++;
     });
     assert.ok(how.stands?same===T.length:same>0,name+": pour "+id+" keeps the shapes no changed row gave");
     const hashed=result.stats.polygons[id].area?.stage1?.indexedPrimitives;
-    if(how.mended&&hashed!=null){assert.ok(hashed<=fresh,name+": pour "+id+" hashed "+hashed+" vertices, "+fresh+" are of new rings");hashedOnce++;}
+    if(how.mended&&hashed!=null){assert.ok(hashed<=fresh,name+": pour "+id+" hashed "+hashed+" vertices, "+fresh+" are of new shapes");hashedOnce++;}
   }
 }
 // One job: the edit, a refill of `only` (every pour without it) with the sessions, stored as the

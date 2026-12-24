@@ -412,7 +412,7 @@ globalThis.WaffleRooms = (() => {
   const swallow = e => {e.preventDefault(); e.stopImmediatePropagation();};
   // A drag on a room's name tab (Select tool) moves the room.
   function onDown(e) {
-    if (!H || e.button !== 0 || e.target !== H.canvas?.() || !isPcb() || drag) return;
+    if (!H || e.button !== 0 || e.target !== H.canvas?.() || !isPcb() || drag || H.panHeld?.()) return;
     const room = shown && H.tool?.() === "select" && !H.drag?.() ? tabAt(e) : null;
     if (!room) return;
     if (room.locked) {swallow(e); H.info("Room " + room.name + " is locked."); return;}

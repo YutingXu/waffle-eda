@@ -15,7 +15,7 @@ function editor({local = store(), host} = {}) {
   const timers = [];
   const env = vm.createContext({document, window: {getSelection: () => ""}, crypto: webcrypto, __waffleUUIDSeed:globalThis.__waffleUUIDSeed, structuredClone, navigator: {}, WaffleHost: host, localStorage: local,
     setTimeout: (f) => { timers.push(f); return timers.length; }, clearTimeout: () => {}, console});
-  for (const name of ["uuid-v7", "revision-record", "model", "kernel/runtime/project-session", "theme", "parts", "placement", "paste-plan", "edit-selection", "selection-clipboard", "clip-history"]) vm.runInContext(fs.readFileSync(require("../support/app-source-paths.cjs").appFile(name + ".js"), "utf8"), env);
+  for (const name of ["uuid-v7", "revision-record", "layers", "model", "kernel/runtime/project-session", "theme", "parts", "placement", "paste-plan", "edit-selection", "selection-clipboard", "clip-history"]) vm.runInContext(fs.readFileSync(require("../support/app-source-paths.cjs").appFile(name + ".js"), "utf8"), env);
   const {Waffle: A, WaffleEditSelection: E, WaffleSelectionClipboard: C, WaffleClipHistory: H} = env;
   const project = env.WaffleParts.example(), docs = {sch: project.documents[0], pcb: project.documents[1]};
   let current = docs.pcb, clip = null, rev = 0, ids = new Set();

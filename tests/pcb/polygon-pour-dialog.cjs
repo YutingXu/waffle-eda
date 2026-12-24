@@ -16,7 +16,7 @@ Object.defineProperty(proto("input"), "checked", {get() { return this._c ?? this
 Object.defineProperty(proto("input"), "value", {get() { return this._val ?? this.getAttribute("value") ?? ""; }, set(v) { this._val = String(v); }, configurable: true});
 globalThis.Option = function (t, v) { const o = w.document.createElement("option"); o.textContent = t; o.setAttribute("value", v); return o; };
 if (!globalThis.performance) globalThis.performance = require("node:perf_hooks").performance;
-for (const m of ["model", "spatial", "pcb-appearance", "pcb-pours", "impedance", "stackup", "polygon-pour", "polygon-pour-ui"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "spatial", "pcb-appearance", "pcb-pours", "impedance", "stackup", "polygon-pour", "dialog", "polygon-pour-ui"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const PP = WafflePolygonPour;
 const rect = [[0, 0], [30, 0], [30, 20], [0, 20]];
 const relief = (expansion, airGap, width, entries) => ({expansion, airGap, width, entries});
@@ -34,7 +34,17 @@ function open(fields, extra = []) {
   const set = (label, v) => { const n = byLabel(label); n.value = v; n.dispatchEvent(new w.Event(n.tagName === "SELECT" ? "change" : "input")); };
   const tick = on => { const box = row.querySelector("input"); box.checked = on; box.dispatchEvent(new w.Event("change")); };
   const ok = () => { [...dlg.querySelectorAll("button")].find(b => b.textContent === "Pour").onclick(); return doc.items.find(i => i.id === "pp"); };
-  return {doc, row, set, tick, ok, byLabel};
+  return {doc, dlg, row, set, tick, ok, byLabel};
+}
+
+// Opening the dialog on a pour shows its preview, and Preview works it out again.
+{
+  const d = open({layer: "Top"});
+  assert.match(d.dlg.textContent, /1 region · 0 dead islands removed · \d+ ms/, "the status counts the preview's regions");
+  assert.ok(d.dlg.querySelector(".pp-copper"), "the copper is drawn");
+  d.dlg.querySelector(".pp-copper").remove();
+  [...d.dlg.querySelectorAll("button")].find(b => b.textContent === "Preview").onclick();
+  assert.ok(d.dlg.querySelector(".pp-copper"), "Preview draws it again");
 }
 
 // The row shows on Plane-type inner layers only.

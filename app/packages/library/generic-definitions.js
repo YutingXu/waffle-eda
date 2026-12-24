@@ -30,7 +30,10 @@ globalThis.WaffleGenericDefinitions = (() => {
     if (obj(v)) return "{" + Object.keys(v).sort().filter(k => v[k] !== undefined).map(k => JSON.stringify(k) + ":" + canonical(v[k])).join(",") + "}";
     return JSON.stringify(v);
   }
-  function digestOf(def) {
+  // (Layers by the names the file has, so a digest made before they were read as keys still matches. In keys: what two
+  // definitions are compared by.)
+  const digestOf = def => digestInKeys(WaffleLayers.definitionAsWritten(def));
+  function digestInKeys(def) {
     const {symbol, schDrawing, footprint} = globalThis.Waffle.definitionGeometry(def);
     return hash(canonical({symbol: symbol || null, schDrawing: schDrawing || null, footprint: footprint || null}));
   }
@@ -120,5 +123,5 @@ globalThis.WaffleGenericDefinitions = (() => {
     for (let k = L.length - 1; k >= 0; k--) if (unused.has(L[k]?.id) && removable(project, L[k])) gone.push(...L.splice(k, 1));
     return gone.reverse();
   }
-  return Object.freeze({fnv, hash, canonical, digestOf, isGeneric, customised, removable, before, settle});
+  return Object.freeze({fnv, hash, canonical, digestOf, digestInKeys, isGeneric, customised, removable, before, settle});
 })();

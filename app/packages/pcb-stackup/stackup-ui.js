@@ -1778,7 +1778,9 @@ globalThis.WaffleStackupUI = (() => {
       let res, st;
       try {st = draft(); res = WaffleRigidFlex.regionsResolved(draftDoc(), defs);} catch (error) {regionsBody.append(el("p", "Fix the layer stack first: " + error.message, "stk-warn")); return;}
       const subsList = substacks(st);
-      regionsBody.append(el("p", "Board regions split the outline; each uses one substack. Draw split and bend lines on the board in Board planning mode (View › Board planning mode, key 1), or split here by coordinate."));
+      const about = el("p");
+      about.append(...WaffleNavCommon.shortcutParts("Board regions split the outline; each uses one substack. Draw split and bend lines on the board in Board planning mode (View › Board planning mode[, {view-planning}]), or split here by coordinate."));
+      regionsBody.append(about);
       const t = el("table", null, "ui-table stk-table", {"aria-label":"Board regions"}), th = el("tr"), tb = el("tbody");
       for (const [h, n] of [["Region"], ["Substack"], ["Area", 1], ["Copper layers"], ["Thickness", 1], ["Notes"]]) th.append(el("th", h, n ? "is-number" : null, {scope:"col"}));
       const thd = el("thead"); thd.append(th); t.append(thd, tb);

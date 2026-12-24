@@ -5,7 +5,7 @@
 //   - hover a connection line (or a pad's) to see a translucent ghost of the best completion;
 //     after starting a route from a pad, the ghost completes it from the last anchor to the target;
 //   - Tab accepts it as one undo step (when a ghost is visible; otherwise Tab keeps Altium's routing
-//     properties: Preferences › Route Suggestions › Tab key), Shift+Tab / Alt+] cycles the
+//     properties: Preferences › Route Suggestions › Properties key), Shift+Tab / Alt+] cycles the
 //     alternatives (Alt+[ back), Ctrl/⌘+→ accepts up to the next bend or via, Esc dismisses;
 //   - after an accept the next unrouted connection nearby is suggested.
 // The ghost is legal by construction (exact checks in the engine) and checked again on accept.
@@ -20,7 +20,7 @@ globalThis.WaffleRouteSuggest = (() => {
   // Suggestions start on the current layer when it is copper, else on the first copper layer that is shown.
   const startLayer = H => {
     const l = H?.activeLayer?.();
-    if (!globalThis.WafflePCBAppearance?.index || WafflePCBAppearance.index(l) >= 0) return l;
+    if (WaffleLayers.index(l) >= 0) return l;
     const copper = H?.copperLayers?.() || [], hidden = H?.hiddenLayers?.();
     return copper.find(k => !hidden?.has?.(k)) || copper[0] || "Top";
   };
@@ -470,17 +470,14 @@ globalThis.WaffleRouteSuggest = (() => {
       }
     }
   }
-  // Reuse the keymap's resolver for the suggestion visible on this canvas. Cache the
-  // caption so a pointer redraw does not rebuild the effective binding lists.
+  // The key that accepts the suggestion on this canvas, kept so that a pointer redraw does not look it up again.
   let tipQuery, tipAllowsTab, tipKey = "";
   function suggestionKey() {
     const allowsTab = tabAccepts();
     if (tipQuery === S.query && tipAllowsTab === allowsTab) return tipKey;
     tipQuery = S.query; tipAllowsTab = allowsTab;
-    const K = globalThis.WaffleKeymap, H = host(), id = "route-suggest-accept";
-    const state = K?.stateOf({kind: H?.doc?.()?.kind, tool: H?.tool?.(), canvas: true, suggestion: visible(), suggestTab: allowsTab});
-    const key = K?.bindingsFor(id).find(binding => K.resolve(binding.key, state) === id)?.key;
-    return tipKey = K?.display(key) || "";
+    const K = globalThis.WaffleKeymap;
+    return tipKey = K?.display(K.hintKey("route-suggest-accept", "pcb", {tool: host()?.tool?.(), count: 0, suggestion: visible(), suggestTab: allowsTab})) || "";
   }
   globalThis.WaffleKeymap?.onChange(() => { tipQuery = null; if (visible()) host()?.redrawOverlay?.(); });
 
@@ -520,7 +517,7 @@ globalThis.WaffleRouteSuggest = (() => {
         if (it.kind === "track" && Array.isArray(it.points) && it.points.length > 1) {
           W.scene.set(ow, {kind: "track", points: it.points, width: it.width, layer: it.layer, net: rec.net});
         } else if (it.kind === "via") {
-          const span = globalThis.WafflePCBAppearance?.copperSpan?.(it) || [0, 127];
+          const span = WaffleLayers.copperSpan(it) || [0, 127];
           W.scene.set(ow, {kind: "via", x: it.x, y: it.y, diameter: finite(it.diameter) ? it.diameter : 0.6, lo: span[0], hi: span[1], net: rec.net});
         }
       }
@@ -545,7 +542,7 @@ globalThis.WaffleRouteSuggest = (() => {
   function accept(mode = "all") {
     const H = host(), alt0 = current(); if (!alt0 || !H) return false;
     const doc = H.doc(), defs = H.defs(), q0 = S.query, wasHover = !!q0 && !q0.session && !S.pinned, result = S.result, net = q0.net, Eg = E();
-    if (mode === "word" && alt0.modify?.length) { H.info?.("Push suggestions apply as a whole — press Tab to accept."); return true; }
+    if (mode === "word" && alt0.modify?.length) { H.info?.("Push suggestions apply as a whole.[ {route-suggest-accept} accepts.]"); return true; }
     let part = alt0, rest = null, atVia = false;
     if (mode === "word") { const st = Eg.steps(alt0); if (st.length > 1) { ({head: part, rest} = Eg.prefix(alt0, 0)); atVia = !!st[0].via; } }
     // Re-check on the full board before it becomes copper (the worker saw a window).
@@ -587,11 +584,7 @@ globalThis.WaffleRouteSuggest = (() => {
       } catch { /* adaptive optional */ }
     }
     const accLen = part.legs.reduce((a, l) => a + Eg.pathLength(l.points), 0);
-    const K = globalThis.WaffleKeymap;
-    const stepKey = K?.bindingsFor?.("route-suggest-word")[0]?.key;
-    const finishKey = K?.bindingsFor?.("route-suggest-accept").find(binding => binding.when !== "suggestTab" || pref(PREFS.tab, "ghost") !== "altium")?.key;
-    const keys = [stepKey && K.display(stepKey) + " for the next segment", finishKey && K.display(finishKey) + " for the rest"].filter(Boolean);
-    H.info?.((rest ? "Accepted up to the " + (atVia ? "via" : "bend") + (keys.length ? " (" + keys.join(", ") + ")" : "") : "Suggestion accepted") + " · " + (H.len ? H.len(accLen) : accLen.toFixed(2) + " mm"));
+    H.info?.((rest ? "Accepted up to the " + (atVia ? "via" : "bend") : "Suggestion accepted") + " · " + (H.len ? H.len(accLen) : accLen.toFixed(2) + " mm") + (rest ? ".[ {route-suggest-word} accepts the next segment.][ {route-suggest-accept} accepts the rest.]" : ""));
     if (rest && rest.legs.some(l => l.points.length > 1)) {
       rest.length = rest.legs.reduce((a, l) => a + E().pathLength(l.points), 0); rest.viaCount = rest.vias.reduce((n, v) => n + (v.parts?.length || 1), 0);
       S.result = {...result, alternatives: [rest]}; S.index = 0; S.pinned = true; S.key = "p|" + q0.key;
