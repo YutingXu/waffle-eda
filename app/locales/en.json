@@ -5053,6 +5053,7 @@
   "toolbars.reset_title": "Put this kind’s bar back to the default",
   "toolbars.search": "Search commands and macros",
   "toolbars.separator": "Separator",
+  "toolbars.separator_number": "Separator {number}",
   "toolbars.side": "Side",
   "toolbars.side_left": "Left",
   "toolbars.side_right": "Right",
