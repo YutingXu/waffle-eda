@@ -2,7 +2,7 @@
 // Polygon Pour dialog (WafflePolygonPourUI.open) internal plane row: shown only on Plane-type inner layers
 // of the stack, ticking it numbers the plane for its layer, a relief edit changes only the edited value
 // of the plane's own pad and via reliefs, and a plane moved to an outer layer becomes a positive pour.
-// Preview fills without an edit, and Pour says what it filled or why it did not.
+// Pour says what it filled, or why it did not.
 const assert = require("node:assert/strict");
 let parseHTML;
 try { ({parseHTML} = require("linkedom")); } catch { console.log("SKIP polygon-pour-dialog: linkedom is not installed"); return; }
@@ -17,7 +17,7 @@ Object.defineProperty(proto("input"), "checked", {get() { return this._c ?? this
 Object.defineProperty(proto("input"), "value", {get() { return this._val ?? this.getAttribute("value") ?? ""; }, set(v) { this._val = String(v); }, configurable: true});
 globalThis.Option = function (t, v) { const o = w.document.createElement("option"); o.textContent = t; o.setAttribute("value", v); return o; };
 if (!globalThis.performance) globalThis.performance = require("node:perf_hooks").performance;
-for (const m of ["model", "spatial", "pcb-appearance", "pcb-pours", "impedance", "stackup", "polygon-pour", "polygon-pour-ui", "dialog", "signals", "rules", "design-query-record", "design-query-parser", "design-query-geometry", "design-query-context", "design-query-index", "design-query"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "spatial", "pcb-appearance", "pcb-pours", "impedance", "stackup", "polygon-pour", "dialog", "polygon-pour-ui", "signals", "rules", "design-query-record", "design-query-parser", "design-query-geometry", "design-query-context", "design-query-index", "design-query"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const PP = WafflePolygonPour;
 const rect = [[0, 0], [30, 0], [30, 20], [0, 20]];
 const relief = (expansion, airGap, width, entries) => ({expansion, airGap, width, entries});
@@ -35,8 +35,17 @@ function open(fields, extra = [], more = {}) {
   const set = (label, v) => { const n = byLabel(label); n.value = v; n.dispatchEvent(new w.Event(n.tagName === "SELECT" ? "change" : "input")); };
   const tick = on => { const box = row.querySelector("input"); box.checked = on; box.dispatchEvent(new w.Event("change")); };
   const ok = () => { [...dlg.querySelectorAll("button")].find(b => b.textContent === "Pour").onclick(); return doc.items.find(i => i.id === "pp"); };
-  const preview = () => { [...dlg.querySelectorAll("button")].find(b => b.textContent === "Preview").onclick(); return dlg.querySelector(".pp-status").textContent; };
-  return {doc, row, set, tick, ok, byLabel, preview, said};
+  return {doc, dlg, row, set, tick, ok, byLabel, said};
+}
+
+// Opening the dialog on a pour shows its preview, and Preview works it out again.
+{
+  const d = open({layer: "Top"});
+  assert.match(d.dlg.textContent, /1 region · 0 dead islands removed · \d+ ms/, "the status counts the preview's regions");
+  assert.ok(d.dlg.querySelector(".pp-copper"), "the copper is drawn");
+  d.dlg.querySelector(".pp-copper").remove();
+  [...d.dlg.querySelectorAll("button")].find(b => b.textContent === "Preview").onclick();
+  assert.ok(d.dlg.querySelector(".pp-copper"), "Preview draws it again");
 }
 
 // The row shows on Plane-type inner layers only.
@@ -74,16 +83,15 @@ function open(fields, extra = [], more = {}) {
   assert.equal(p.layer, "Top");
   assert.equal(p.powerPlane, undefined);
 }
-// Preview, and what Pour says of a pour that was filled and of one that a copper rule stopped.
+// What Pour says of a pour that was filled and of one that a copper rule stopped.
 {
   const d = open({layer: "Top"});
-  assert.match(d.preview(), /^1 region · /);
   d.ok();
   assert.match(d.said.at(-1), /^Polygon poured · 1 region · \d+ ms$/);
   const near = {...WaffleRules.create().list.find(r => r.type === "clearance"), id: "wide", name: "Wide gap", enabled: true, priority: 1, gap: .9,
     scope: {languageVersion: 1, source: "object near U1 within 3 mm"}, scope2: {languageVersion: 1, source: "object"}}, part = id => ({id, kind: "part", def: "x", ref: "U1", x: 12, y: 10, angle: 0, layer: "Top", pinNets: {}});
   const stopped = open({layer: "Top"}, [part("a"), part("b")], {rules: {...WaffleRules.create(), list: [near]}});
-  assert.match(stopped.preview(), /^Wide gap .*Choose a unique object/);
+  assert.match(stopped.dlg.querySelector(".pp-status").textContent, /^Wide gap .*Choose a unique object/);
   stopped.ok();
   assert.match(stopped.said.at(-1), /^The GND on Top pour has no copper: a design rule could not be applied \(Wide gap/);
   assert.deepEqual(WaffleCopper.regions(stopped.doc), []);

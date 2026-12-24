@@ -3,7 +3,7 @@
 // polygon-pour.js (WafflePolygonPour), which loads first; workers and the MCP server load only that file.
 globalThis.WafflePolygonPourUI=(()=>{
   const {COPPER,partFp,outline:outlineOf,settings,make,validate,PLANE_ID,planeLayer,planeSource,planesFull,boxOf,pour,pourOrder,polygons,checkOrder,
-    copperBefore,apply,pourOutcome,repouredText,repourHint,repour,affected,svgPath,defaultNet}=globalThis.WafflePolygonPour;
+    apply,pourOutcome,repouredText,repourHint,repour,affected,svgPath,defaultNet,copperBefore}=globalThis.WafflePolygonPour;
   const finite=Number.isFinite,appearance=()=>globalThis.WafflePCBAppearance;
 
   // ---------------------------------------------------------------- dialog
