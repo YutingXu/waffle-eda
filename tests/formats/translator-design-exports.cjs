@@ -338,7 +338,7 @@ assert.equal(nativeDef.source,undefined); assert.equal(nativeDef.libraryRef.libr
       if (project === split && id !== "altium") assert.doesNotMatch(row("u1b")?.reason || "", /BOM/, label + ": U1 is still on the BOM");
       if (project === gone && id !== "altium") for (const unit of ["u1a", "u1b"])
         assert.match(row(unit)?.reason || "", id === "kicad" ? /KiCad leaves it off the BOM, board and simulation/ : /stays on the BOM/, label + ": what is true of " + unit);
-      if (project === gone && id === "kicad") for (const f of out.files.filter(f => /\.kicad_sch$/.test(f.name)))
+      if (project === gone && id === "kicad") for (const f of out.files.filter(f => /\.kicad_sch$/.test(f.name) && f.name !== "Board layout.kicad_sch"))
         assert.deepEqual([...f.text.matchAll(/\(lib_id "[^"]*Dual[^"]*"\)[\s\S]*?\(in_bom (\w+)\)\s*\(on_board (\w+)\)/g)].map(x => x[1] + " " + x[2]), ["no no"], label + " " + f.name + ": U1 is off the BOM and board");
       // The units of U1 are one EAGLE part and one Pro device on either sheet.
       if (project === split && id === "eagle") assert.deepEqual([...out.files.find(f => /\.sch$/.test(f.name)).text.matchAll(/<part name="(U[^"]*)"/g)].map(p => p[1]), ["U1"], label + ": one part U1");

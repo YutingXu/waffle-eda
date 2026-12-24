@@ -40,7 +40,7 @@ globalThis.WaffleTranslatorProvenance = (() => {
       }
       const keys = Object.keys(node);
       if (referenceTables.has(field)) {
-        const changes = keys.filter(key => ids.has(key)).map(key => [key, replace(key), node[key]]);
+        const changes = keys.map(key => [key, instance(key), node[key]]).filter(([key, next]) => key !== next);
         for (const [key] of changes) delete node[key];
         for (const [, key, child] of changes) node[key] = child;
       }

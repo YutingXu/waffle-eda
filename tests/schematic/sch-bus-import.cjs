@@ -319,4 +319,116 @@ let real = 0;
   const cs = realSet("altium-cubesat-eps");
   if (cs) {real++; assert.ok(cs.p.documents.some(d => d.items.some(i => i.harnessType === "UART" || i.entries?.some(e => e.harnessType === "UART"))), "cubesat-eps preserves UART harnessType");}
 }
+
+// 12. KiCad schematics read as KiCad reads them. Each project below is written by hand in KiCad's form and
+// compared by pin groups; with KICAD_CLI set, KiCad's own netlist must give the same groups.
+{
+  const cp = require("node:child_process"), os = require("node:os");
+  const ROOT = "aaaaaaaa-0000-4000-8000-000000000001", S = n => "bbbbbbbb-0000-4000-8000-00000000000" + n;
+  let count = 0;
+  const uuid = () => "cccccccc-0000-4000-8000-" + String(++count).padStart(12, "0");
+  const field = (name, value) => `(property "${name}" "${value}" (at 0 0 0) (effects (font (size 1.27 1.27))))`;
+  const pinAt = (number, x, y, angle, type = "passive", name = "~", hide = "") =>
+    `(pin ${type} line (at ${x} ${y} ${angle}) (length 1.27) ${hide} (name "${name}" (effects (font (size 1.27 1.27)))) (number "${number}" (effects (font (size 1.27 1.27)))))`;
+  const symbol = (id, units, head = "") => `(symbol "${id}" ${head} ${field("Reference", head ? "#PWR" : "R")} ${field("Value", id.split(":")[1])}` +
+    units.map((pins, n) => `(symbol "${id.split(":")[1]}_${n + 1}_1" ${pins})`).join("") + ")";
+  const libs = [symbol("T:R", [pinAt(1, 0, 3.81, 270) + pinAt(2, 0, -3.81, 90)]),
+    symbol("T:DUAL", [pinAt(1, 0, 3.81, 270), pinAt(2, 0, 3.81, 270)]),
+    symbol("T:IC", [pinAt(1, 0, 3.81, 270) + pinAt(8, 0, -3.81, 90, "power_in", "VCC", "hide")]),
+    symbol("T:VCC", [pinAt(1, 0, 0, 90, "power_in", "VCC", "hide")], "(power)"),
+    symbol("T:LOC", [pinAt(1, 0, 0, 90, "power_in", "LOC", "hide")], "(power local)")].join("\n");
+  const at = (...path) => ["", ROOT, ...path].join("/");
+  // placed: [[path, reference, unit, variants]]
+  const part = (lib, x, placed, {flags = "(in_bom yes) (on_board yes) (dnp no)", value = lib, y = 50, extra = ""} = {}) => `(symbol (lib_id "T:${lib}") (at ${x} ${y} 0) (unit 1) ${flags} (uuid "${uuid()}")
+    ${field("Reference", placed[0][1])} ${field("Value", value)} ${extra} (instances (project "root" ${placed.map(([p, ref, unit = 1, more = ""]) => `(path "${p}" (reference "${ref}") (unit ${unit}) ${more})`).join(" ")})))`;
+  const text = (kind, name, x, y = 46.19, more = "") => `(${kind} "${name}" ${kind === "label" ? "" : "(shape input)"} (at ${x} ${y} 0) (effects (font (size 1.27 1.27))) (uuid "${uuid()}") ${more})`;
+  const line = (kind, ...points) => `(${kind} (pts ${points.map(p => `(xy ${p.join(" ")})`).join(" ")}) (stroke (width 0) (type default)) (uuid "${uuid()}"))`;
+  const child = (n, file, pins = [], flags = "", name = "S" + n) => `(sheet (at ${60 + 40 * n} 50) (size 20 20) ${flags} (stroke (width 0) (type solid)) (fill (color 0 0 0 0)) (uuid "${S(n)}")
+    ${field("Sheetname", name)} ${field("Sheetfile", file)} ${pins.map((p, k) => `(pin "${p}" input (at ${60 + 40 * n} ${55 + 5 * k} 180) (uuid "${uuid()}") (effects (font (size 1.27 1.27))))`).join(" ")})`;
+  const file = (items, {id = uuid(), version = 20250114, extra = ""} = {}) => `(kicad_sch (version ${version}) (generator "eeschema") (uuid "${id}") (paper "A4") (lib_symbols ${libs}) ${items.join("\n")} ${extra})`;
+  const top = (items, o) => file(items, {id: ROOT, ...o});
+
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "waffle-kicad-sch-"));
+  const read = files => {
+    const results = WaffleImportFormats.readSet(Object.entries(files).map(([name, content]) => ({name: path.basename(name), path: name, bytes: enc.encode(content)})));
+    const project = A.project("kicad"); project.documents = results.flatMap(r => r.documents); project.library = results.flatMap(r => r.library);
+    WaffleImportLink.reconcile(project, project.documents);
+    WaffleImportLink.applyVariants(project, results.find(r => r.variants));
+    return {project, notes: results.flatMap(r => r.notes).join("\n"), parts: project.documents.flatMap(d => d.items.filter(i => i.kind === "part"))};
+  };
+  const groups = nets => nets.map(n => n.filter(p => !p.startsWith("#")).sort().join(" ")).filter(n => n.includes(" ")).sort();
+  function same(name, files, expected) {
+    const result = read(files), defs = defsOf(result.project);
+    const nets = H.compile(result.project, {defs, scope: result.project.documents[0].netScope}).nets.map(n => n.pins.map(p => p.ref + "." + p.pin.number));
+    assert.deepEqual(groups(nets), expected.slice().sort(), name);
+    if (process.env.KICAD_CLI) {
+      const folder = path.join(temp, name.replace(/\W+/g, "-")), out = path.join(folder, "out.net");
+      for (const [n, content] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(folder, n)), {recursive: true}); fs.writeFileSync(path.join(folder, n), content); }
+      fs.writeFileSync(path.join(folder, "root.kicad_pro"), "{}");
+      const run = cp.spawnSync(process.env.KICAD_CLI, ["sch", "export", "netlist", "-o", out, path.join(folder, "root.kicad_sch")], {encoding: "utf8"});
+      assert.equal(run.status, 0, run.stderr);
+      const {one, all, val} = WaffleSexpr, listed = all(one(WaffleSexpr.parse(fs.readFileSync(out, "utf8")), "nets"), "net").map(n => all(n, "node").map(v => val(v, "ref") + "." + val(v, "pin")));
+      assert.deepEqual(groups(listed), expected.slice().sort(), name + " in KiCad");
+    }
+    return result;
+  }
+  try {
+    const two = (a, b, ...more) => ({"root.kicad_sch": top([child(1, "a.kicad_sch"), child(2, "b.kicad_sch"), ...more]), "a.kicad_sch": file(a), "b.kicad_sch": file(b)});
+    const R = (ref, x, ...path) => part("R", x, [[at(...path), ref]]);
+    same("a global label joins its name on every sheet, and a power symbol of that name", two([R("R1", 50, S(1)), text("global_label", "VCC", 50)],
+      [R("R2", 50, S(2)), part("VCC", 50, [[at(S(2)), "#PWR01"]], {y: 46.19})], R("R3", 20), text("global_label", "VCC", 20)), ["R1.1 R2.1 R3.1"]);
+    same("a local power symbol stays on its sheet", {"root.kicad_sch": top([child(1, "a.kicad_sch"), child(2, "b.kicad_sch")], {version: 20260306}),
+      ...Object.fromEntries([1, 2].map(n => [" ab"[n] + ".kicad_sch", file([R("R" + n, 50, S(n)), R("R" + (n + 2), 80, S(n)), text("label", "LOC", 80),
+        part("LOC", 50, [[at(S(n)), "#PWR0" + n]], {y: 46.19})], {version: 20260306})]))}, ["R1.1 R3.1", "R2.1 R4.1"]);
+    same("a hidden power pin joins its net on every sheet, also when it is wired", two([part("IC", 50, [[at(S(1)), "R1"]])],
+      [part("IC", 50, [[at(S(2)), "R2"]]), R("R3", 80, S(2)), line("wire", [50, 53.81], [80, 53.81])]), ["R1.8 R2.8 R3.2"]);
+    for (const [version, net] of [[20211123, "R1.1 R2.1"], [20250114, "R1.1 R3.1"]]) same("format " + version + " names a power symbol's net", {"root.kicad_sch": top([R("R1", 50),
+      part("VCC", 50, [[at(), "#PWR01"]], {value: "OTHER", y: 46.19}), R("R2", 80), text("global_label", "VCC", 80), R("R3", 110), text("global_label", "OTHER", 110)], {version})}, [net]);
+    const bus = (range, from) => [0, 1].flatMap(n => [R("R" + (from + n), 50 + 20 * n, S(1)), text("label", range[n], 50 + 20 * n)]);
+    same("vector buses pair their members by position from the low end", {"root.kicad_sch": top([child(1, "a.kicad_sch", ["Q[4..5]"]), line("bus", [100, 55], [40, 55]), text("label", "D[1..0]", 60, 55),
+      R("R1", 20), text("label", "D0", 20), R("R2", 40), text("label", "D1", 40)]), "a.kicad_sch": file([...bus(["Q4", "Q5"], 3), text("hierarchical_label", "Q[4..5]", 150, 100), line("bus", [150, 100], [170, 100])])}, ["R1.1 R3.1", "R2.1 R4.1"]);
+
+    // Repeated sheets inside repeated sheets, the unit of each placement, and a copy where units differ.
+    const nested = same("every placement of a nested sheet keeps its references", {"root.kicad_sch": top([child(1, "m.kicad_sch"), child(2, "m.kicad_sch")]),
+      "m.kicad_sch": file([child(3, "l.kicad_sch"), child(4, "l.kicad_sch")]),
+      "l.kicad_sch": file([1, 2].map(n => part("R", 50, [[1, 3], [1, 4], [2, 3], [2, 4]].map(([m, l]) => [at(S(m), S(l)), "R" + n + m + l]))))}, ["13", "14", "23", "24"].map(n => `R1${n}.1 R2${n}.1`).concat(["13", "14", "23", "24"].map(n => `R1${n}.2 R2${n}.2`)));
+    assert.deepEqual(Object.keys(nested.parts[0].instanceRefs).sort(), H.instances(nested.project).instances.filter(i => i.doc.name === "l").map(i => i.id).sort());
+    const units = same("each placement keeps its own unit", {"root.kicad_sch": top([child(1, "a.kicad_sch"), child(2, "a.kicad_sch")]),
+      "a.kicad_sch": file([part("DUAL", 50, [[at(S(1)), "U1", 1], [at(S(2)), "U1", 2]]), part("R", 80, [[at(S(1)), "R1"], [at(S(2)), "R2"]]), line("wire", [50, 46.19], [80, 46.19])])}, ["R1.1 U1.1", "R2.1 U1.2"]);
+    assert.deepEqual(units.parts.filter(p => p.ref === "U1").map(p => p.unit), [1, 2]);
+    assert.equal(new Set(units.parts.filter(p => p.ref === "U1").map(p => p.link)).size, 1, "both units belong to one footprint");
+    assert.match(units.notes, /different units or exclusions.*a, a \(S2\)/);
+
+    // Sheet files resolve from the folder of the sheet that names them.
+    const sub = (n, name) => file([R("R" + n, 50, S(n)), R("R" + (n + 2), 80, S(n)), text("label", name, 50), text("label", name, 80)]);
+    const folders = {"root.kicad_sch": top([child(1, "psu/io.kicad_sch"), child(2, "mcu/io.kicad_sch")]), "psu/io.kicad_sch": sub(1, "P"), "mcu/io.kicad_sch": sub(2, "M")};
+    const refsBelow = ({project}) => project.documents[0].items.filter(i => i.kind === "sheetsymbol").map(s => project.documents.find(d => d.id === s.sheet)?.items.find(i => i.kind === "part").ref);
+    assert.deepEqual(refsBelow(same("two files of one name in two folders", folders, ["R1.1 R3.1", "R2.1 R4.1"])), ["R1", "R2"]);
+    const {"mcu/io.kicad_sch": missing, ...rest} = folders;
+    assert.deepEqual(refsBelow(read(rest)), ["R1", undefined], "a missing file does not borrow its namesake");
+    const flat = read(Object.fromEntries(Object.entries(folders).map(([n, t], k) => ["x/".repeat(k) + path.basename(n), t])));
+    assert.deepEqual(refsBelow(flat), [undefined, undefined]); assert.match(flat.notes, /S1 is not linked: several selected files are named io\.kicad_sch/);
+
+    // Contacts KiCad leaves open, and those it joins.
+    const open = read({"root.kicad_sch": top([line("wire", [40, 46.19], [90, 46.19]), R("R1", 50), R("R2", 60), `(junction (at 60 46.19) (diameter 0) (color 0 0 0 0) (uuid "${uuid()}"))`, R("R3", 90)])}).notes;
+    assert.match(open, /has no junction there.*Check: R1 pin 1 at 50, 46\.19 mm$/m);
+
+    // Exclusions of a part and of a sheet, a label's net class, alternate pin functions and design variants.
+    const kept = read({"root.kicad_sch": top([child(1, "a.kicad_sch", [], "(in_bom no) (on_board no) (dnp yes)"), part("R", 50, [[at(), "R1"]], {flags: "(exclude_from_sim yes) (in_bom no) (on_board yes) (dnp no)", extra: `(pin "2" (uuid "${uuid()}") (alternate "TX"))`}),
+      text("label", "N", 50, 46.19, field("Net Class", "HV")), part("R", 80, [[at(), "R2", 1, '(variant (name "Lite") (dnp yes))']]),
+      part("R", 90, [[at(), "R3", 1, '(variant (name "Lite") (in_bom no) (field (name "Value") (value "5k")) (field (name "MPN") (value "X")))']])]), "a.kicad_sch": file([R("R4", 50, S(1))])});
+    const byRef = new Map(kept.parts.map(p => [p.ref, p]));
+    assert.deepEqual(["R1", "R2", "R4"].map(r => [byRef.get(r).dnp, byRef.get(r).excludeFromBOM]), [[undefined, true], [undefined, undefined], [true, true]]);
+    assert.equal(kept.project.documents[0].items.find(i => i.kind === "netlabel").netClass, "HV");
+    assert.match(kept.notes, /out of the board.*: R4\./); assert.match(kept.notes, /exclude from simulation.*: R1\./); assert.match(kept.notes, /R1 pin 2 \(TX\)/); assert.match(kept.notes, /not kept: Lite R3\./);
+    assert.deepEqual(kept.project.variants.map(v => [v.name, v.parts]), [["Lite", {[byRef.get("R2").link]: {fitted: false}, [byRef.get("R3").link]: {alternate: {value: "5k", params: {MPN: "X"}}}}]]);
+
+    // KiCad's order of names: global label, power, then the label nearest the root, then alphabetical.
+    const named = (...labels) => H.compile(read({"root.kicad_sch": top([R("R1", 50), ...labels])}).project, {scope: "hierarchical"}).nets.find(n => n.names.length).name;
+    assert.equal(named(text("global_label", "ZG", 50), part("VCC", 50, [[at(), "#PWR01"]], {y: 46.19}), text("label", "A", 50)), "ZG");
+    assert.equal(named(part("VCC", 50, [[at(), "#PWR01"]], {y: 46.19}), text("label", "A", 50)), "VCC");
+    assert.equal(named(text("label", "B", 50), text("label", "A", 50)), "A");
+  } finally { fs.rmSync(temp, {recursive: true, force: true}); }
+  console.log("PASS KiCad schematics: net scopes, buses, placements, units, folders, open contacts, exclusions, variants and names");
+}
 console.log("sch-bus-import: all checks passed" + (real ? " (" + real + " real designs)" : " (real designs not present; synthetic checks only)"));

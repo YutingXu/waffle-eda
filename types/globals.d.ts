@@ -177,6 +177,8 @@ interface WaffleModelAPI {
     fieldOf(params: Record<string, string>): Record<"mpn" | "manufacturer" | "supplier" | "supplierPn", string>;
     FIELD_KEYS: Record<"mpn" | "manufacturer" | "supplier" | "supplierPn", RegExp>;
     fallbackParameters(params: Record<string, string>, fallback?: Record<string, string>): Record<string, string>;
+    isDnp(item: object, def?: object): boolean;
+    notInBOM(item: object, def?: object, params?: Record<string, string>): boolean;
   };
   projectNumber(value: number): number;
   id(): string;

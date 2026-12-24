@@ -49,6 +49,7 @@ const CASES = [
   [M, "symbol.unit", m => { part(m, "U1", 2).unit = 1; }],
   [M, "symbol.lib_id", m => { def(m, part(m, "R1")).name = "Other"; }],
   [M, "symbol.dnp", m => { for (const i of items(m)) if (i.kind === "part") i.dnp = !i.dnp; }],
+  [M, "symbol.in_bom", m => { for (const i of items(m)) if (i.kind === "part") i.excludeFromBOM = !i.excludeFromBOM; }],
   [M, "symbol/property.value", m => { part(m, "R1").value = "CHANGED"; }],
   [M, "symbol/property.at", m => { part(m, "R1").refAt[0] += 1; }],
   // library symbols
@@ -91,4 +92,22 @@ for (const [id, row, breakIt, before] of CASES) {
   const after = rowsOf(id, broken).get(row);
   assert.ok(after && !after.pass && after.metric.lost > 0, id + " " + row + " rejects the broken value: " + JSON.stringify(after?.metric) + " " + breakIt);
 }
+// Imported again, a project keeps the ids it had, given after its sheets are linked. A part below a sheet that is
+// itself placed twice names its placements by whole paths of ids, which must follow.
+{
+  const id = n => "dddddddd-0000-4000-8000-00000000000" + n;
+  const sheet = (n, file) => `(sheet (at ${40 * n} 50) (size 20 20) (uuid "${id(n)}") (property "Sheetname" "S${n}" (at 0 0 0)) (property "Sheetfile" "${file}" (at 0 0 0)))`;
+  const files = Object.entries({top: sheet(1, "mid.kicad_sch") + sheet(2, "mid.kicad_sch"), mid: sheet(3, "leaf.kicad_sch"),
+    leaf: `(symbol (lib_id "T:R") (at 50 50 0) (unit 1) (uuid "${id(4)}") (property "Reference" "R1" (at 0 0 0)) (property "Value" "1k" (at 0 0 0)) (instances (project "top"
+      (path "/${id(5)}/${id(1)}/${id(3)}" (reference "R1") (unit 1)) (path "/${id(5)}/${id(2)}/${id(3)}" (reference "R2") (unit 1)))))`})
+    .map(([name, body], n) => ({name: name + ".kicad_sch", bytes: new TextEncoder().encode(`(kicad_sch (version 20250114) (uuid "${id(5 + n)}") (lib_symbols (symbol "T:R" (symbol "R_1_1"
+      (pin passive line (at 0 3.81 270) (length 1.27) (name "~") (number "1"))))) ${body})`)}));
+  const read = identityBindings => WaffleTranslators.import(files, {name: "nested", source_rules: "use", identityBindings}), first = read(), again = read(first.provenance.identityBindings);
+  assert.equal(part(again.model, "R1").id, part(first.model, "R1").id);
+  for (const {model} of [first, again]) {
+    const placed = WaffleHierarchy.instances(model).instances.filter(i => i.doc.name === "leaf");
+    assert.deepEqual(placed.map(i => part(model, "R1").instanceRefs[i.id]), ["R1", "R2"]);
+  }
+}
+
 console.log("PASS KiCad schematic census rules: every row accounted for; " + CASES.length + " rules each reject a broken value");

@@ -868,14 +868,14 @@ globalThis.WaffleKiCad = (() => {
   // UUIDs along its path. An individual document still opens by itself without this context.
   // Each path names its sheet instance as WaffleHierarchy does (root id, then "/" and each sheet
   // symbol's id), so a sheet placed more than once gives each placement its channel designators.
-  function sheetHierarchy(project, sheets, root, name) {
+  function sheetHierarchy(project, sheets, root, name, files) {
     const documents = new Map(sheets.map(d=>[d.id,d])), contexts = new Map(), power = {count:0};
     const placed = new Map((globalThis.WaffleHierarchy?.instancesCached(project).instances || []).map(inst=>[inst.id,inst]));
     let page = 1;
     const repeated = new Map(), repeats = doc => repeated.get(doc) || repeated.set(doc, KR.repeatedSources(doc)).get(doc);
     function visit(doc, path, ancestors, id) {
       let c = contexts.get(doc.id);
-      if (!c) { c = {name,paths:[],instances:[],children:new Map(),power}; contexts.set(doc.id,c); }
+      if (!c) { c = {name,files,paths:[],instances:[],children:new Map(),power}; contexts.set(doc.id,c); }
       c.paths.push(path); c.instances.push(placed.get(id));
       for (const symbol of doc.items) if (symbol.kind === "sheetsymbol" && documents.has(symbol.sheet) && !ancestors.has(symbol.sheet)) {
         const child = documents.get(symbol.sheet);
@@ -888,16 +888,32 @@ globalThis.WaffleKiCad = (() => {
     if (root) visit(root,"/"+KR.sheetUuid(root),new Set([root.id]),root.id);
     return contexts;
   }
-  // The sheets a project export writes, its root sheet (the one no sheet symbol places) and their KiCad paths.
+  // The sheets a project export writes, its root sheet (the one no sheet symbol places), their file names and
+  // KiCad paths.
+  // KiCad opens one root sheet: several top sheets go below one that is written to hold them (top).
   function projectSheets(project,name){
     const sheets=project.documents.filter(d=>d.kind==="schematic"&&(d.items.length||d.sheet?.infinite===true));
     const children=new Set(sheets.flatMap(d=>d.items.filter(i=>i.kind==="sheetsymbol").map(i=>A.childSheet(project,d,i)?.id).filter(Boolean)));
-    const root=sheets.find(d=>!children.has(d.id));
-    return {sheets,root,hierarchy:sheetHierarchy(project,sheets,root,name)};
+    const roots=sheets.filter(d=>!children.has(d.id));
+    let root=roots[0],top;
+    if(roots.length>1){
+      root=top=A.sheet("schematic",name||"Top");
+      top.id=KR.uid("top\u001f"+roots.map(d=>d.id).join("\u001f"));
+      top.items=roots.map((d,n)=>({id:KR.uid(top.id+"\u001f"+d.id),kind:"sheetsymbol",x:20.32+50.8*(n%4),y:20.32+25.4*Math.floor(n/4),w:40.64,h:15.24,name:d.name,sheet:d.id,entries:[]}));
+      sheets.unshift(top);project={...project,documents:[top,...project.documents]};
+    }
+    // The root file is named as the project. Two sheets of one name are two files.
+    const files=new Map(),used=new Set();
+    for(const d of root?[root,...sheets.filter(d=>d!==root)]:sheets){
+      const stem=nameFor(d===root?name:d.name,"");let file=stem;
+      for(let n=2;used.has(file.normalize("NFC").toLowerCase());n++)file=stem+"-"+n;
+      used.add(file.normalize("NFC").toLowerCase());files.set(d.id,file+".kicad_sch");
+    }
+    return {project,sheets,root,top,files,hierarchy:sheetHierarchy(project,sheets,root,name,files)};
   }
   function exportProject(project,requested,observer){
     const pick=docFor(project,requested),board=pick?.kind==="pcb"?pick:A.boardSelection(project,{}).board;
-    const base=nameFor(board?.name||project.name||"Project",""),{sheets,root,hierarchy}=projectSheets(project,base);
+    const base=nameFor(board?.name||project.name||"Project",""),{sheets,top,files:sheetFiles,hierarchy,project:placed}=projectSheets(project,base);
     if(!board&&!sheets.length)throw Error("This project has no board or schematic to export.");
     const files=[],diagnostics=[],counts={};
     if(board){
@@ -910,10 +926,15 @@ globalThis.WaffleKiCad = (() => {
     counts.sheets=0;
     const evaluated=globalThis.WaffleCalculationRecords?.frozenProject(project),fidelity=[];
     // One compile-mask plan for every sheet of the export (WaffleSchObjects.maskedExport).
-    const masks=S&&sheets.length?WaffleSchObjects.maskedExport(project.documents,new Map(project.library.map(d=>[d.id,d])),{sheets:true}):null;
+    const masks=S&&sheets.length?WaffleSchObjects.maskedExport(placed.documents,new Map(project.library.map(d=>[d.id,d])),{sheets:true}):null;
     for(const sheet of S?sheets:[]){
-      const r=S.exportSheet(project,sheet,observer,hierarchy.get(sheet.id),evaluated,masks),name=sheet===root?base+".kicad_sch":r.name;
-      if(files.some(f=>f.name===name)){diagnostics.push(sheet.name+": a sheet with the same file name was already exported; skipped.");continue;}
+      const name=sheetFiles.get(sheet.id);
+      if(sheet===top){
+        files.push({name,content:S.exportSheet(placed,top,undefined,hierarchy.get(top.id),evaluated,masks).content});counts.sheets++;
+        diagnostics.push("KiCad opens one root sheet, so "+name+" was added to hold the "+top.items.length+" top sheets.");
+        continue;
+      }
+      const r=S.exportSheet(project,sheet,observer,hierarchy.get(sheet.id),evaluated,masks);
       if (r.fidelity) fidelity.push(...r.fidelity.map(f=>({documentId:sheet.id,...f})));
       observer?.written(sheet,name,r);files.push({name,content:r.content});counts.sheets++;
       diagnostics.push(...r.diagnostics.filter(m=>!/^Only the selected sheet is exported/.test(m)).map(m=>sheet.name+": "+m));
