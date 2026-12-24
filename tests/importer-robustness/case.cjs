@@ -31,7 +31,7 @@ globalThis.location = {href: "file:///application/index.html"};
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const mod of ["model", "parts", "altium-ids", "source-file", "altium-rules", "pcb-pours", "sch-import", "pcb-import",
   "io", "translator-table", "translator-registry", "import-worker-client", "board-shape", "board-shape-sources", "sexpr", "import-kicad", "import-eagle", "import-easyeda-log", "import-easyeda", "library-import-kicad",
-  "library-import-altium", "import-link", "rules", "design-reader", "zip", "kicad-models", "step-import"]) require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));
+  "library-import-altium", "import-link", "rules", "design-reader", "zip", "theme", "kicad-models", "step-import"]) require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));
 
 function diagnostic(message) {
   assert.equal(typeof message, "string");
@@ -97,6 +97,7 @@ async function stepReference(library, mode) {
       return [{data: bytes("mcad/tray.step").toString("base64")}];
     }
   };
+  const kept = new Map(); globalThis.localStorage = {getItem: k => kept.get(k) ?? null, setItem: (k, v) => { kept.set(k, String(v)); }, removeItem: k => { kept.delete(k); }};
   await WaffleKiCadModels.choose();
   const text = await WaffleKiCadModels.load(model.file);
   if (mode === "missing" || mode === "truncated") {
