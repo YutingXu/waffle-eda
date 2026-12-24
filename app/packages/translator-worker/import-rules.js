@@ -52,11 +52,11 @@ globalThis.WaffleImportRules = (() => {
     // Rules converted from the source records are marked, so the board is no longer pending.
     const origin = new Map();
     for (const [id, record] of r.origins) origin.set(id, {boards:[doc.id], origin:{kind:"import", tool:"Altium", board:doc.id, record}});
-    const {kept,repoured}=CC.adoptSourcePours(doc,project,defs,()=>{
+    const {kept,repoured,failed,why}=CC.adoptSourcePours(doc,project,defs,()=>{
       RR.store(doc,project,r.set,origin);
       if(selection)doc.ruleCheckSelection=selection;
     },options);
-    return {converted:r.converted, total:r.total, types:r.types, report:r.report, repoured, kept};
+    return {converted:r.converted, total:r.total, types:r.types, report:r.report, repoured, kept, failed, why};
   }
 
   async function mode() {
@@ -92,7 +92,7 @@ globalThis.WaffleImportRules = (() => {
       [...list.map(x => ({doc: x.doc, items: [], fields: true})), {fields: true}]);
     const skipped = done.reduce((n, x) => n + x.total - x.converted, 0);
     host.info("Using the board's design rules: " + done.map(x => x.converted + " of " + x.total + " converted").join(", ") +
-      (skipped ? " · " + plural(skipped, "record") + " without a Waffle equivalent (Design › Rules › Altium Source Rules)" : ""));
+      (skipped ? " · " + plural(skipped, "record") + " without a Waffle equivalent (Design › Rules › Altium Source Rules)" : "") + done.map(x => x.why || "").join(""));
     return row(host, project, done, "Info", x => "Using " + plural(x.converted, "design rule") + " from " + x.tool + " (" + x.types + " rule types replaced)" +
       (x.total > x.converted ? "; " + (x.total - x.converted) + " " + (x.total - x.converted === 1 ? "record has" : "records have") + " no Waffle equivalent and stay as source rules." : "."));
   }

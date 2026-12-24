@@ -7056,12 +7056,8 @@ globalThis.WafflePolygonPour=(()=>{
     return validate({id:newPolyId(),kind:"polygon",cutout:true,layer,points:pts,closed:true,width:0});
   }
   function repourTouched(doc,defs,ids,opts){
-    if(opts?.repour===false||!ids.length)return [];
-    const existing=new Set((doc.items||[]).filter(i=>i.kind==="polygon"&&!i.cutout&&!i.shelved).map(i=>i.id));
-    const list=[...new Set(ids)].filter(id=>existing.has(id));
-    if(!list.length)return [];
-    apply(doc,defs,{project:opts?.project,rules:opts?.rules,only:list,reuse:false});
-    return list;
+    const existing=new Set(opts?.repour===false?[]:polygons(doc).map(p=>p.id));
+    return repourWithin(doc,defs,[...new Set(ids)].filter(id=>existing.has(id)),{project:opts?.project,rules:opts?.rules,reuse:false});
   }
   function slicePolygons(doc,defs,line,opts={}){
     const empty=(reason,message,extra={})=>({ok:false,sliced:[],created:[],cutouts:[],resultIds:[],skippedLocked:[],lockedIds:[],repoured:[],reason,message,...extra});
@@ -7138,13 +7134,13 @@ globalThis.WafflePolygonPour=(()=>{
     }
     const postIds=[...unshelvedTouched,...cutouts];
     const postAffected=postIds.length?affected(doc,postIds,defs,opts):[];
-    const repoured=repourTouched(doc,defs,[...preAffected,...postAffected],opts);
+    const refill=repourTouched(doc,defs,[...preAffected,...postAffected],opts);
     const totalPieces=sliced.length+created.length;
     const msg="Sliced "+sliced.length+" polygon pour"+(sliced.length===1?"":"s")+" into "+totalPieces+" piece"+(totalPieces===1?"":"s")+
       (cutouts.length?" · "+cutouts.length+" cutout"+(cutouts.length===1?"":"s"):"")+
       (skippedLocked.length?" · skipped "+skippedLocked.length+" locked":"")+
-      (repoured.length?" · repoured "+repoured.length+" pour"+(repoured.length===1?"":"s"):"")+".";
-    return {ok:true,sliced,created,cutouts,resultIds:[...sliced,...created],skippedLocked,lockedIds:skippedLocked.slice(),repoured,message:msg};
+      refill.said+".";
+    return {ok:true,sliced,created,cutouts,resultIds:[...sliced,...created],skippedLocked,lockedIds:skippedLocked.slice(),...refill,message:msg};
   }
   function combinePolygons(doc,defs,ids,opts={}){
     const empty=(reason,message,extra={})=>({ok:false,primaryId:null,removedIds:[],created:[],cutouts:[],resultIds:[],lockedIds:[],repoured:[],reason,message,...extra});
@@ -7222,12 +7218,12 @@ globalThis.WafflePolygonPour=(()=>{
     }
     const postIds=primary.shelved?cutouts:[primary.id,...created,...cutouts];
     const postAffected=postIds.length?affected(doc,postIds,defs,opts):[];
-    const repoured=repourTouched(doc,defs,[...preAffected,...postAffected].filter(id=>!removedSet.has(id)),opts);
+    const refill=repourTouched(doc,defs,[...preAffected,...postAffected].filter(id=>!removedSet.has(id)),opts);
     const msg="Combined "+pours.length+" polygon pours"+
       (created.length?" into "+(1+created.length)+" pieces":"")+
       (cutouts.length?" · "+cutouts.length+" cutout"+(cutouts.length===1?"":"s"):"")+
-      (repoured.length?" · repoured "+repoured.length+" pour"+(repoured.length===1?"":"s"):"")+".";
-    return {ok:true,primaryId:primary.id,removedIds,created,cutouts,resultIds:[primary.id,...created],lockedIds:[],repoured,message:msg};
+      refill.said+".";
+    return {ok:true,primaryId:primary.id,removedIds,created,cutouts,resultIds:[primary.id,...created],lockedIds:[],...refill,message:msg};
   }
   // The area the outline of a pour shares with those of others.
   const sharedArea=(p,others)=>intersection([orientPositive(outlineOf(p))],others.map(q=>orientPositive(outlineOf(q)))).map(cleanIsland).filter(Boolean).reduce((s,isl)=>s+islandArea(isl),0);
@@ -7280,12 +7276,12 @@ globalThis.WafflePolygonPour=(()=>{
     const cutouts=[];
     const postIds=target.shelved?cutouts:[target.id,...created,...cutouts];
     const postAffected=postIds.length?affected(doc,postIds,defs,opts):[];
-    const repoured=repourTouched(doc,defs,[...preAffected,...postAffected],opts);
+    const refill=repourTouched(doc,defs,[...preAffected,...postAffected],opts);
     const msg="Subtracted "+cutters.length+" polygon"+(cutters.length===1?"":"s")+
       (created.length?" into "+(1+created.length)+" pieces":"")+
       (cutouts.length?" · "+cutouts.length+" cutout"+(cutouts.length===1?"":"s"):"")+
-      (repoured.length?" · repoured "+repoured.length+" pour"+(repoured.length===1?"":"s"):"")+".";
-    return {ok:true,targetId:target.id,created,cutouts,resultIds:[target.id,...created],lockedIds:[],repoured,message:msg};
+      refill.said+".";
+    return {ok:true,targetId:target.id,created,cutouts,resultIds:[target.id,...created],lockedIds:[],...refill,message:msg};
   }
 
   // ----------------------------------------------- repour, order, staleness
@@ -7953,11 +7949,9 @@ globalThis.WafflePolygonPour=(()=>{
     const byPolygon=new Map(),earlier=new Map(),out={};
     const artwork=artworkOf(regions);
     if(regions)for(const r of regions)if(r.polygon!=null){let rows=byPolygon.get(r.polygon);if(!rows)byPolygon.set(r.polygon,rows=[]);rows.push(r);}
-    for(const {p,net,area,words,regionGap:asked} of basis){
+    for(const {p,net,area,words,regionGap} of basis){
       out[p.id]=null;
       if(!words)continue;
-      let signed=true;
-      const regionGap=asked&&((...a)=>{try{return asked(...a);}catch(e){if(!(e instanceof RuleError))throw e;signed=false;return null;}});
       const h=fastHasher(true,words),areaKey=regions?area.join(","):null;
       // Only earlier copper on this layer that reaches the polygon enters the signature.
       const layer=earlier.get(p.layer);
@@ -7976,7 +7970,7 @@ globalThis.WafflePolygonPour=(()=>{
       // Copper poured while a measured scope matched nothing signed as the right copper does (its digest says where
       // the scope reaches, not what the pour found in it), so such boards are filled once more.
       if(basis.measured&&regions&&!(poured?.length&&poured.every(r=>r.source!==undefined)))h.value("measured copper scopes");
-      if(signed)out[p.id]=(basis.version||SIGNATURE_VERSION)+":"+h.hex();
+      out[p.id]=(basis.version||SIGNATURE_VERSION)+":"+h.hex();
       if(!regions||byPolygon.has(p.id)){
         if(layer)layer.push(p);else earlier.set(p.layer,[p]);
       }
@@ -8570,13 +8564,37 @@ globalThis.WafflePolygonPour=(()=>{
     for(const f of result.failed||[])book[f.id]={reason:f.reason,at:Date.now(),sig:result.signatures?.[f.id]??null};
     if(Object.keys(book).length)FAILED.set(doc,book);else FAILED.delete(doc);
   }
+  // What a run did, from its result: the pours it filled (repoured, how many regions they have), those it could not fill,
+  // each with its reason (failed), and those that wait for one of them (blocked). `why` says what was not filled ("" when
+  // all was) and `said` what a command that poured within its own edit adds to its message. Every command that pours and
+  // every MCP reply (pourReport) tells of the pours from here.
+  function pourOutcome(result){
+    const repoured=Object.entries(result?.stats?.polygons||{}).filter(([,p])=>p&&!p.failed).map(([id])=>id),filled=new Set(repoured),n=filled.size;
+    const text=repouredText(result,""),why=text&&". "+text.replace(/\.$/,"");
+    return {repoured,regions:(result?.regions||[]).filter(r=>filled.has(r.polygon)).length,failed:result?.failed||[],blocked:result?.blocked||[],
+      why,said:why||(n?" · repoured "+n+" pour"+(n===1?"":"s"):"")};
+  }
+  const pourReport=({repoured,regions,failed,blocked})=>({repoured:repoured.length,regions,failed,...(blocked.length&&{blocked})});
+  // The pours `ids` filled within the edit of another command: pourOutcome() with `touched`, the pours it filled or tried
+  // to. keep: the command stands where the pours cannot be run at all, and that is their reason.
+  function repourWithin(doc,defs,ids,{keep,...options}={}){
+    let result=null;
+    if(ids.length)try{result=apply(doc,defs,{...options,only:ids});}
+    catch(e){
+      if(!keep)throw e;
+      const reason=String(e?.message||e).replace(/\.$/,"");
+      result={regions:WaffleCopper.regions(doc),failed:polygons(doc).filter(p=>ids.includes(p.id)).map(p=>failedPour(p,reason))};
+    }
+    return {...pourOutcome(result),touched:ids};
+  }
+  const failedPour=(p,reason)=>({id:p.id,name:p.name||"",layer:p.layer,net:p.net||"",reason});
   // The editor's message after a run that committed with failed pours (else the given text).
   function repouredText(result,text){
     const f=result?.failed||[];
     if(!f.length)return result?.blocked?.length?"Dependent pours kept their previous copper while an earlier pour needs a refill.":text;
-    const name=x=>x.name||((x.net||"no net")+" on "+x.layer);
-    return (f.length===1?"The "+name(f[0])+" pour":f.length+" pours ("+f.slice(0,3).map(name).join(", ")+(f.length>3?", …":"")+")")+
-      " kept "+(f.length===1?"its":"their")+" previous copper and stay"+(f.length===1?"s":"")+" stale: "+f[0].reason+
+    const name=x=>x.name||((x.net||"no net")+" on "+x.layer),one=f.length===1,had=new Set((result.regions||[]).map(r=>r.polygon));
+    return (one?"The "+name(f[0])+" pour":f.length+" pours ("+f.slice(0,3).map(name).join(", ")+(f.length>3?", …":"")+")")+
+      (f.some(x=>had.has(x.id))?" kept "+(one?"its":"their")+" previous copper and stay"+(one?"s":"")+" stale: ":(one?" has":" have")+" no copper: ")+f[0].reason+
       (result.blocked?.length?". Dependent pours kept their previous copper too.":Object.values(result.stats?.polygons||{}).some(p=>p&&!p.failed)?". The other pours were repoured.":".");
   }
   const seconds=ms=>ms>=1000?Math.round(ms/1000)+" s":Math.round(ms)+" ms";
@@ -8653,7 +8671,7 @@ globalThis.WafflePolygonPour=(()=>{
       paused=!options.slices;
       const r=yield* guardedPourSteps(ctx,j);
       regionsOf[j]=r.regions;if(r.blocked)blocked.push(p.id);else perPolygon[p.id]=r.stats;
-      if(r.failed)failed.push({id:p.id,name:p.name||"",layer:p.layer,net:p.net||"",reason:r.failed});
+      if(r.failed)failed.push(failedPour(p,r.failed));
     }
     const unverified=unverifiedPours(ctx,perPolygon,blocked);
     const poured=[];for(const r of regionsOf)poured.push(...r);
@@ -9067,7 +9085,7 @@ globalThis.WafflePolygonPour=(()=>{
         if(r.done){
           regionsOf[j]=r.value.regions;statsOf[j]=r.value.stats;state[j]=3;gens[j]=null;left--;
           if(r.value.blocked)blocked.push(list[j].id);
-          else if(r.value.failed)failed.push({id:list[j].id,name:list[j].name||"",layer:list[j].layer,net:list[j].net||"",reason:r.value.failed});
+          else if(r.value.failed)failed.push(failedPour(list[j],r.value.failed));
           options.onDone?.(list[j].id,r.value.regions);options.onProgress?.({done:n-left,total:n});
         }
         else if(r.value===WAIT)state[j]=2;
@@ -9885,12 +9903,12 @@ globalThis.WafflePolygonPour=(()=>{
     const item=validate(make(outline,{pourIndex:polygons(doc).length,...fields}));
     doc.items.push(item);
     const result=apply(doc,defs,{...options,only:affected(doc,[item.id],defs)});
-    return {item,result,regions:result.regions.filter(r=>r.polygon===item.id)};
+    return {item,result,why:pourOutcome(result).why,regions:result.regions.filter(r=>r.polygon===item.id)};
   }
   // Repour one pour (context menu Repour, MCP): the pour and the poured pours
   // after it on its layer, which clear around its new copper; every other pour
   // keeps its copper. Call inside edit() for undo. Returns apply()'s result
-  // plus `repoured` (ids in pour order).
+  // plus `repoured` (the ids it filled, in pour order).
   function repourOne(doc,defs,id,options={}){
     const want=[].concat(id),byId=new Map((doc.items||[]).map(i=>[i.id,i]));
     for(const k of want){
@@ -9901,7 +9919,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(doc?.pcbDrawing?.sourceFill)adopt(doc,defs,options,false);
     const ids=affected(doc,want,defs);
     const result=apply(doc,defs,{...options,only:ids});
-    result.repoured=ids;
+    result.repoured=pourOutcome(result).repoured;
     return result;
   }
   // Pours to repour when the objects `ids` change, in pour order. A polygon
@@ -10053,7 +10071,7 @@ globalThis.WafflePolygonPour=(()=>{
     const regions=(d.pours||[]).filter(r=>r.polygon!=null&&signed[r.polygon]==null),ids=new Set(regions.map(r=>r.polygon));
     for(const i of doc.items)if(i.sourcePour!=null&&signed[i.sourcePour]==null)ids.add(i.sourcePour);
     if(regions.length)try{linkStored(doc,defs,regions);}catch(e){
-      if(!(e instanceof RuleError)&&(!(e instanceof RangeError)||e.message!=="Curve point budget exceeded."))throw e;
+      if(!(e instanceof RangeError)||e.message!=="Curve point budget exceeded.")throw e;
       globalThis.WaffleDiagnostics?.record?.("pour-failed",failureText(e));return false;
     }
     delete d.sourceFill;
@@ -10070,7 +10088,7 @@ globalThis.WafflePolygonPour=(()=>{
   // Applying the source tool's rules can re-certify artwork authored under
   // those rules. Keep the decision and both stamps with the pour authority.
   function adoptRuleTransition(doc,defs,options,commit){
-    if(!rulesReadyForEdit(doc,options)){commit();return {kept:0,repoured:0};}
+    if(!rulesReadyForEdit(doc,options)){commit();return {kept:0,repoured:0,failed:[]};}
     if(sourceMode(doc)&&sourceMode(doc)!=="fill")adopt(doc,defs,options,false);
     const drawing=doc.pcbDrawing, project=copperProject(doc,options);
     const hasPours=doc.items.some(i=>i.kind==="polygon");
@@ -10079,7 +10097,7 @@ globalThis.WafflePolygonPour=(()=>{
     const {sourcePourSignature:boardStamp}=doc,importStamp=drawing?.importedPourSignature;
     const boardHeld=hasPours&&WafflePCBPours.heldStamp(boardStamp,doc,defs,project),importHeld=WafflePCBPours.heldArtwork(importStamp,doc,defs,project);
     commit();
-    if(!before||!rulesReadyForEdit(doc,options))return {kept:0,repoured:0};
+    if(!before||!rulesReadyForEdit(doc,options))return {kept:0,repoured:0,failed:[]};
 
     const after=inspectCopper(doc,defs,{...options,rules:pourRules(doc,options)});
     const edited=new Set(before.stale),generated=new Set((drawing?.pours||[])
@@ -10094,17 +10112,13 @@ globalThis.WafflePolygonPour=(()=>{
       if(boardHeld&&doc.sourcePourSignature===boardStamp)doc.sourcePourSignature=WafflePCBPours.signature(doc,defs,project);
       if(importHeld&&drawing.importedPourSignature===importStamp)drawing.importedPourSignature=WafflePCBPours.artworkSignature(doc,defs,project);
     }
-    let repoured=0;
+    let poured=pourOutcome(null);
     if(rest.length&&!options.deferRepour){
       const downstream=affected(doc,rest,defs),bare=rest.every(id=>!(drawing?.pours||[]).some(r=>r.polygon===id));
-      if(bare){
-        apply(doc,defs,{...options,only:rest});
-        repoured=(doc.pcbDrawing?.pours||[]).filter(r=>rest.includes(r.polygon)).length;
-      }
-      if(!bare||repoured&&downstream.length>rest.length)
-        repoured=apply(doc,defs,{...options,only:downstream}).regions.length;
+      if(bare)poured=repourWithin(doc,defs,rest,options);
+      if(!bare||poured.regions&&downstream.length>rest.length)poured=repourWithin(doc,defs,downstream,options);
     }
-    return {kept:keep.length,repoured};
+    return {kept:keep.length,repoured:poured.regions,failed:poured.failed,why:poured.why};
   }
 
   function pendingPlanes(doc){
@@ -12187,7 +12201,7 @@ globalThis.WafflePolygonPour=(()=>{
       reset(){specOnChange();SPEC.run=null;SPEC.stats={intents:{},started:0,completed:0,stopped:0,skippedPower:0,skippedFresh:0,poursSolved:0,used:0,wasted:0,cpuMs:0,usedMs:0,wastedMs:0};}}),
     connections,thermals,connectContext,currents:currentsOf,ipcWidth,
     signature: (doc,defs,project,rules) => WafflePCBPours.signature(doc,defs,project,false,rules),
-    copperBases,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,signatureHolds,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,
+    copperBases,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,signatureHolds,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,repourWithin,pourOutcome,pourReport,repouredText,
     boolean:booleanMm,union,difference,intersection,defaultNet,
     orientPositive,polylineSelfIntersects,pointInPoly,slicePolygonPoints,slicePolygons,combinePolygons,subtractPolygons,
     mainSolve,_internal:{keptState:()=>({REUSE,SPEC,live,tiles}),freedSessions:()=>freedSessions,logJob,boundSessions,follow,heldRules,signedKept,sameIslands,fastHasher,areaArcValues,areaSameArcs,areaInputs,areaSameInput,areaShapeTouches,areaWinding,stickySolveSource,repourParallel,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,overlaySignature,pool:solvePool,discTemplate,morphOf,rounded,ringScratch:RING_SCRATCH,arcList,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});

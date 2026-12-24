@@ -140,7 +140,8 @@ globalThis.WafflePourManagerUI = (() => {
     const touched = [];
     try { let out; Waffle.editOrThrow(host, () => { out = fn(doc, touched); }, undefined, () => [{doc, items: touched, fields: ["pcbDrawing", "sourcePourSignature"]}]); say(label); return out; } catch (e) { say(e.message, true); paint(); }
   }
-  async function doRepour(ids) {
+  // said: what to say once the pours are filled; kept: what the command left alone.
+  async function doRepour(ids, said = (n, ms) => t("pours.said.repoured", {n, ms}), kept = "") {
     if (busy) return;
     if (ids && !ids.length) { say(t("pours.said.nothing"), true); return; }
     busy = true;
@@ -152,7 +153,7 @@ globalThis.WafflePourManagerUI = (() => {
       const only = ids ? affected(doc, ids) : undefined;
       const r = await P.repour(doc, host.defs(), {project: host.project(), only}, fn => host.edit(fn, undefined, () => P.repourHint(doc, only)), say);
       if (!r) return;
-      say(t("pours.said.repoured", {n: Object.keys(r?.stats?.polygons || {}).length, ms: Date.now() - t0}) + (r.failed?.length ? " " + r.failed.length + " failed." : ""));
+      say(P.repouredText(r, said(P.pourOutcome(r).repoured.length, Date.now() - t0)) + kept);
     } catch (e) { say(e.message, true); } finally { busy = false; paint(); }
   }
   async function doShelve(ids, on) {
@@ -164,7 +165,7 @@ globalThis.WafflePourManagerUI = (() => {
     const done = change("", (doc, touched) => shelve(doc, ids, on, touched));
     if (!done) return; // refused: change() said why
     if (on) { say(t("pours.said.shelved", {n: done.length}) + kept); return; }
-    if (done.length) { await doRepour(done); say(t("pours.said.restored", {n: done.length}) + kept); }
+    if (done.length) await doRepour(done, () => t("pours.said.restored", {n: done.length}), kept);
     else if (kept) say(kept.trim());
   }
   function select(ids, zoom) {

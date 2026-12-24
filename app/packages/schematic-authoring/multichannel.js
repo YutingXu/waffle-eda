@@ -775,7 +775,7 @@ globalThis.WaffleMultichannel = (() => {
     const rooms = new Map(R().list(board).map(r => [r.id, r]));
     for (const s of plan.shapes) {const r = rooms.get(s.id); if (r) r.points = s.points.map(p => [...p]);}
     const polys = plan.add.filter(i => i.kind === "polygon").map(i => i.id);
-    if (polys.length) R().repour(board, defs, polys);
+    plan.pours = polys.length ? R().repour(board, defs, polys) : null;
     touched?.push({doc:board, items, fields:true}, {library:[...placed.library, ...flipped.library]});
     return plan.moves.length + plan.add.length + plan.remove.length;
   }
@@ -783,7 +783,7 @@ globalThis.WaffleMultichannel = (() => {
     const t = plan.totals;
     return "Copied " + plan.referenceName + " to " + plural(t.rooms, "room") + ": " + plural(t.placed, "component") + " placed" +
       (plan.options.routing ? ", " + plural(t.copper, "copper object") + " copied" + (t.removed ? ", " + t.removed + " replaced" : "") : "") +
-      (t.problems ? " · " + plural(t.problems, "item") + " could not be mapped or copied" : "") + ".";
+      (t.problems ? " · " + plural(t.problems, "item") + " could not be mapped or copied" : "") + (plan.pours?.why || "") + ".";
   }
   // Copper in a report line: its kinds and nets, at most eight.
   const copperText = list => list.slice(0, 8).map(c => c.kind + " " + (c.net || "(no net)") + " at " + c.at.map(v => +v.toFixed(3)).join(", ")).join("; ") + (list.length > 8 ? "; …" : "");

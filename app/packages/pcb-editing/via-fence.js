@@ -1078,7 +1078,7 @@ globalThis.WaffleViaFence = (() => {
     return () => [own, ...(globalThis.WafflePolygonPour?.repourHint?.(board) || [{doc:board, items:[], fields:["pcbDrawing", "sourcePourSignature"]}])];
   }
   // Commit a plan (call inside one undoable edit). opts {defs, repour, project}:
-  // with repour, polygon pours are repoured so stitch vias join the copper.
+  // with repour, polygon pours are repoured so stitch vias join the copper; p.pours says what became of them.
   function applyPlan(board, p, opts = {}) {
     if (p.remove?.length) { const gone = new Set(p.remove); board.items = board.items.filter(i => !gone.has(i.id)); }
     if (p.modify?.length) {
@@ -1095,7 +1095,7 @@ globalThis.WaffleViaFence = (() => {
     }
     const P = globalThis.WafflePolygonPour;
     if (opts.repour && P && (board.items || []).some(i => i.kind === "polygon") && ((p.add?.length || 0) + (p.remove?.length || 0)) > 0) {
-      try { P.apply(board, opts.defs, {project:opts.project}); } catch { /* the pour stays stale; the user can repour */ }
+      p.pours = P.repourWithin(board, opts.defs, P.polygons(board).map(i => i.id), {project:opts.project, keep:true});
     }
     return board;
   }

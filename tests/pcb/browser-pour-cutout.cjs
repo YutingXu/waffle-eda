@@ -7,6 +7,8 @@
 //   - Double-click guard (does not open copper Pour Properties dialog)
 //   - Context menu guard (hides Repour this pour, Pour properties…, and Net items)
 //   - Pour Manager panel (offers Multi / All copper layers, omits Properties…)
+//   - What the editor says where a copper rule cannot be applied: placing, moving to another layer, the pour dialog,
+//     Repour in the Pours panel
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
@@ -235,8 +237,54 @@ module.exports = async function run(browser) {
     });
     assert.equal(await page.evaluate(() => WaffleNavHost.undoSteps().history.length), historyBefore);
     assert.equal(await page.evaluate(() => JSON.stringify(WaffleNavHost.doc())), beforeState, "single-step Undo restores board and poured copper");
+
+    // 9. A copper rule measured from a part whose name two parts have cannot be applied: every command that pours
+    // within its edit says which pour kept its copper and why, and none says it repoured.
+    await page.evaluate(async () => {
+      await WaffleLazy.need(["WaffleRules", "WaffleDFA", "WaffleDesignQuery", "WafflePolygonPourUI"]);
+      const H = WaffleNavHost, d = H.doc(), info = H.info, set = WaffleRules.stored(d, H.project()) || WaffleRules.create();
+      WafflePolygonPour.live.setMode("manual");
+      globalThis.__said = []; H.info = (m, ...more) => { __said.push(m); return info.call(H, m, ...more); };
+      const part = (id, x) => ({id, kind: "part", def: H.project().library.find(l => l.footprint?.pads?.length).id, ref: "U77", x, y: 33, angle: 0, layer: "Top", pinNets: {}});
+      const wide = {...WaffleRules.create().list.find(r => r.type === "clearance"), id: "wide", name: "Wide gap", enabled: true, priority: 1, gap: .9,
+        scope: {languageVersion: 1, source: "object near U77 within 3 mm"}, scope2: {languageVersion: 1, source: "object"}};
+      H.edit(() => { d.items.push(part("p1", 12), part("p2", 36)); WaffleRules.store(d, H.project(), {...set, list: [wide, ...(set.list || [])]}); });
+      WafflePCBDrawUI.start?.("pcb-pour-cutout") ?? H.act("pcb-pour-cutout");
+    });
+    const said = () => page.evaluate(() => __said.splice(0).join(" | "));
+    const stopped = async what => {
+      await page.waitForFunction(() => __said.some(m => /Wide gap/.test(m)), null, {timeout: 20000}).catch(() => {});
+      const text = await said();
+      assert.match(text, /kept (its|their) previous copper and stays? stale: a design rule could not be applied \(Wide gap/, what + ": " + text);
+      assert.doesNotMatch(text, /repoured \d|poured ·/i, what);
+      return text;
+    };
+    await page.waitForFunction(() => globalThis.WafflePCBDrawUI?.session?.id === "pcb-pour-cutout");
+    await said();
+    for (const p of [[20, 15], [30, 15], [30, 25], [20, 25]]) await clickWorld(page, p);
+    await page.keyboard.press("Enter");
+    assert.match(await stopped("a cutout placed"), /Polygon pour cutout placed on Top/);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !globalThis.WafflePCBDrawUI?.session);
+    // The Pours panel took the inspector's place.
+    if (!await page.locator("#inspector").isVisible()) await page.evaluate(() => WaffleDock.reveal("properties"));
+    await page.locator("#inspector").waitFor();
+    await page.evaluate(() => { const H = WaffleNavHost, id = H.doc().items.find(i => i.cutout).id; H.select([id], id); });
+    await page.locator('#inspector select[aria-label="Layer"]').waitFor();
+    await said();
+    await page.evaluate(() => { const sel = document.querySelector('#inspector select[aria-label="Layer"]'); sel.value = "Multi"; sel.dispatchEvent(new Event("change", {bubbles: true})); });
+    assert.match(await stopped("a cutout moved to another layer"), /Cutout moved to All copper layers/);
+    await page.evaluate(() => {
+      const H = WaffleNavHost;
+      WafflePolygonPourUI.open({doc: H.doc(), defs: H.defs(), project: H.project(), unit: "mm", edit: H.edit.bind(H), info: m => H.info(m), options: {project: H.project()}, polygon: H.doc().items.find(i => i.id === "pour-top")});
+    });
+    await page.locator(".polygon-pour-dialog button", {hasText: /^Pour$/}).click();
+    await stopped("the pour dialog");
+    await page.evaluate(() => WaffleDock.reveal("pours"));
+    await page.locator(".panel-pours button", {hasText: "Repour all"}).click();
+    await page.waitForFunction(() => /^2 pours \(GND Top, GND Bot\) kept their previous copper and stay stale: a design rule could not be applied \(Wide gap/.test(document.querySelector(".panel-pours .pm-status").textContent));
     assert.deepEqual(errors, []);
-    console.log("PASS browser-pour-cutout: Active Bar flyout, P Y placement, copper void, Multi switch, guards, Pour Manager, Undo");
+    console.log("PASS browser-pour-cutout: Active Bar flyout, P Y placement, copper void, Multi switch, guards, Pour Manager, Undo, what a stopped pour says");
   } finally {
     await page.close();
   }

@@ -2,6 +2,7 @@
 // Polygon Pour dialog (WafflePolygonPourUI.open) internal plane row: shown only on Plane-type inner layers
 // of the stack, ticking it numbers the plane for its layer, a relief edit changes only the edited value
 // of the plane's own pad and via reliefs, and a plane moved to an outer layer becomes a positive pour.
+// Preview fills without an edit, and Pour says what it filled or why it did not.
 const assert = require("node:assert/strict");
 let parseHTML;
 try { ({parseHTML} = require("linkedom")); } catch { console.log("SKIP polygon-pour-dialog: linkedom is not installed"); return; }
@@ -16,25 +17,26 @@ Object.defineProperty(proto("input"), "checked", {get() { return this._c ?? this
 Object.defineProperty(proto("input"), "value", {get() { return this._val ?? this.getAttribute("value") ?? ""; }, set(v) { this._val = String(v); }, configurable: true});
 globalThis.Option = function (t, v) { const o = w.document.createElement("option"); o.textContent = t; o.setAttribute("value", v); return o; };
 if (!globalThis.performance) globalThis.performance = require("node:perf_hooks").performance;
-for (const m of ["model", "spatial", "pcb-appearance", "pcb-pours", "impedance", "stackup", "polygon-pour", "polygon-pour-ui"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "spatial", "pcb-appearance", "pcb-pours", "impedance", "stackup", "polygon-pour", "polygon-pour-ui", "dialog", "signals", "rules", "design-query-record", "design-query-parser", "design-query-geometry", "design-query-context", "design-query-index", "design-query"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const PP = WafflePolygonPour;
 const rect = [[0, 0], [30, 0], [30, 20], [0, 20]];
 const relief = (expansion, airGap, width, entries) => ({expansion, airGap, width, entries});
 
 // A 6-layer board: Inner 1 and Inner 4 are Plane-type, Inner 2 and Inner 3 Signal.
-function open(fields, extra = []) {
+function open(fields, extra = [], more = {}) {
   const doc = {kind: "pcb", outline: rect, stackup: WaffleStackup.preset(6), items: [
     {id: "v", kind: "via", x: 10, y: 10, diameter: .8, drill: .3, layer: "Multi", net: "GND"},
-    ...["Inner 1", "Inner 2", "Inner 4"].map((layer, k) => ({id: "t" + k, kind: "track", layer, points: [[1, 1], [2, 1]], width: .2, net: "SIG"})), ...extra]};
+    ...["Inner 1", "Inner 2", "Inner 4"].map((layer, k) => ({id: "t" + k, kind: "track", layer, points: [[1, 1], [2, 1]], width: .2, net: "SIG"})), ...extra], ...more}, said = [];
   const pour = PP.make(rect, {id: "pp", net: "GND", ...fields});
   doc.items.push(pour);
-  const dlg = WafflePolygonPourUI.open({doc, defs: new Map(), polygon: pour, edit: fn => fn(), info: () => {}});
+  const dlg = WafflePolygonPourUI.open({doc, defs: new Map(), polygon: pour, edit: fn => fn(), info: m => said.push(m)});
   const byLabel = l => [...dlg.querySelectorAll("[aria-label]")].find(n => n.getAttribute("aria-label") === l);
   const row = [...dlg.querySelectorAll("label.ui-checkbox-row")].find(l => l.textContent.includes("Internal plane"));
   const set = (label, v) => { const n = byLabel(label); n.value = v; n.dispatchEvent(new w.Event(n.tagName === "SELECT" ? "change" : "input")); };
   const tick = on => { const box = row.querySelector("input"); box.checked = on; box.dispatchEvent(new w.Event("change")); };
   const ok = () => { [...dlg.querySelectorAll("button")].find(b => b.textContent === "Pour").onclick(); return doc.items.find(i => i.id === "pp"); };
-  return {doc, row, set, tick, ok, byLabel};
+  const preview = () => { [...dlg.querySelectorAll("button")].find(b => b.textContent === "Preview").onclick(); return dlg.querySelector(".pp-status").textContent; };
+  return {doc, row, set, tick, ok, byLabel, preview, said};
 }
 
 // The row shows on Plane-type inner layers only.
@@ -71,5 +73,19 @@ function open(fields, extra = []) {
   const p = d.ok();
   assert.equal(p.layer, "Top");
   assert.equal(p.powerPlane, undefined);
+}
+// Preview, and what Pour says of a pour that was filled and of one that a copper rule stopped.
+{
+  const d = open({layer: "Top"});
+  assert.match(d.preview(), /^1 region · /);
+  d.ok();
+  assert.match(d.said.at(-1), /^Polygon poured · 1 region · \d+ ms$/);
+  const near = {...WaffleRules.create().list.find(r => r.type === "clearance"), id: "wide", name: "Wide gap", enabled: true, priority: 1, gap: .9,
+    scope: {languageVersion: 1, source: "object near U1 within 3 mm"}, scope2: {languageVersion: 1, source: "object"}}, part = id => ({id, kind: "part", def: "x", ref: "U1", x: 12, y: 10, angle: 0, layer: "Top", pinNets: {}});
+  const stopped = open({layer: "Top"}, [part("a"), part("b")], {rules: {...WaffleRules.create(), list: [near]}});
+  assert.match(stopped.preview(), /^Wide gap .*Choose a unique object/);
+  stopped.ok();
+  assert.match(stopped.said.at(-1), /^The GND on Top pour has no copper: a design rule could not be applied \(Wide gap/);
+  assert.deepEqual(WaffleCopper.regions(stopped.doc), []);
 }
 console.log("polygon-pour-dialog: ok");

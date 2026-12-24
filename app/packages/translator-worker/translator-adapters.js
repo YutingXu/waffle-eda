@@ -105,7 +105,7 @@ globalThis.WaffleTranslatorAdapters = (() => {
           [reason,...diagnostics].filter(Boolean).join(" ") || undefined);
       }
       summaries.push(converted ? {...base,applied:true,converted:converted.converted,report:rows,rule_types:converted.types,
-        repoured_regions:converted.repoured,kept_pours:converted.kept||0} : {...base,applied:false,report:rows,
+        repoured_regions:converted.repoured,kept_pours:converted.kept||0,...(converted.failed?.length&&{failed_pours:converted.failed})} : {...base,applied:false,report:rows,
         note:"Checked against Waffle's default rules. Use the imported rules to apply the board's own constraints."});
     }
     return summaries;

@@ -739,7 +739,7 @@ globalThis.WaffleCommandsHeadless = (() => {
       }
       F.applyPlan(doc, plan, {defs, project: p, repour: a.repour !== false});
       return {document_id: doc.id, action: a.action, added: (plan.add || []).length, removed: (plan.remove || []).length,
-        fences: (plan.fences?.set || []).map(f => ({id: f.id, kind: f.kind, name: f.name, net: f.net, count: f.count})), removed_fences: plan.fences?.remove || [],
+        fences: (plan.fences?.set || []).map(f => ({id: f.id, kind: f.kind, name: f.name, net: f.net, count: f.count})), removed_fences: plan.fences?.remove || [], ...(plan.pours && {pours: WafflePolygonPour.pourReport(plan.pours)}),
         stats: plan.stats ? {placed: plan.stats.placed, skipped: plan.stats.skipped, candidates: plan.stats.candidates, coverage: plan.stats.coverage, pitch: round(plan.stats.pitch)} : null};
     }},
     place_designators: {run(p, a) {

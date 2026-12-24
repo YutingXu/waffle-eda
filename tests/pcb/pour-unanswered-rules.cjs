@@ -12,7 +12,7 @@ for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "sch-obj
   "vectorize", "pcb-text-rich", "pcb-text", "query-exchange", "altium-rules", "pcb-draw", "component-classes", "query", "net-intent", "signals", "rules", "length-tuning", "design-query-record",
   "design-query-parser", "design-query-geometry", "design-query-context", "design-query-index", "design-query", "viastack", "polygon-pour", "pour-manager", "connectivity", "drc", "drc-pours", "checks",
   "import-link", "source-file", "sch-import", "pcb-import", "io", "save-cache", "bom", "altium-rule-conversion", "import-rules", "fab-outputs", "undo-store", "geometry", "land-contours", "edit-summary",
-  "dfa", "project-session", "proposal"]) require(appFile(m + ".js"));
+  "dfa", "project-session", "proposal", "via-fence", "plane-planner"]) require(appFile(m + ".js"));
 const {nativeRoundTrip} = require("../support/native-cad.cjs");
 const A = Waffle, R = WaffleRules, U = WaffleUndoStore, PP = WafflePolygonPour, B = WafflePCBPours, F = WaffleFabOutputs, clone = v => JSON.parse(JSON.stringify(v));
 const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], tpl = R.create().list;
@@ -174,7 +174,7 @@ async function unanswerable() {
   // The command says why.
   const c = board(), said = []; strip(c); follow(c);
   await PP.repour(c.doc, c.defs, {project: c.project}, fn => { fn(); U.record(c.project); }, m => said.push(m));
-  assert.match(said.at(-1), /^The GND on Top pour kept its previous copper and stays stale: a design rule could not be applied \(Wide gap[^)]*\)[^)]*\)\.$/, "no other pour was repoured, and none is said to be");
+  assert.match(said.at(-1), /^The GND on Top pour has no copper: a design rule could not be applied \(Wide gap[^)]*\)[^)]*\)\.$/, "no other pour was repoured, and none is said to be");
   assert.equal(WaffleCopper.regions(c.doc).length, 0);
   U.reset();
   // Live pours try it once, not again and again, and pour once the rule can be asked.
@@ -232,6 +232,124 @@ async function unanswerable() {
 }
 function board0() { const {doc, defs} = right, d = clone(doc); delete d.pcbDrawing; delete d.rules; return {doc: d, defs}; }
 
+// A command that pours within its own edit tells which pour was not filled and why, and counts the pours it filled.
+function commands() {
+  const D = WafflePCBDraw, V = WaffleViaFence, wide = {gap: .9}, pour = (id, points, net, more) => ({...PP.make(points, {net, layer: "Top", pourIndex: 1}), id, ...more});
+  const via = (id, x, y) => ({id, kind: "via", layer: "Multi", net: "GND", x, y, diameter: .6, drill: .3});
+  const run = {
+    "an outline changed": c => D.modifyOutline(c.doc, c.defs, c.doc.items.find(i => i.id === "top"), rect(2, 2, 38, 28), {project: c.project}),
+    "a slice": c => PP.slicePolygons(c.doc, c.defs, [[30, -1], [30, 31]], {project: c.project}),
+    "a combine": c => PP.combinePolygons(c.doc, c.defs, ["top", "side"], {project: c.project}),
+    "a subtract": c => PP.subtractPolygons(c.doc, c.defs, "top", ["side"], {project: c.project}),
+    "a cutout": c => { const it = {...PP.make(rect(30, 20, 34, 24), {layer: "Top", cutout: true}), id: "cut"}; c.doc.items.push(it); return PP.repourWithin(c.doc, c.defs, D.affectedPours(c.doc, it, c.defs, {project: c.project}), {project: c.project, keep: true}); },
+    "a pour placed": c => { const r = PP.place(c.doc, c.defs, rect(2, 2, 8, 8), {layer: "Bottom", net: "VCC"}, {project: c.project}); return {...PP.pourOutcome(r.result), why: r.why}; },
+    "Repour of one pour": c => PP.pourOutcome(PP.repourOne(c.doc, c.defs, "top", {project: c.project})),
+    "a room moved": c => { c.doc.rooms = [{id: "room", name: "Room", points: rect(0, 0, 40, 30)}]; const plan = WaffleRooms.movePlan(c.doc, c.doc.rooms[0], .1, 0); WaffleRooms.applyMove(c.doc, plan, c.defs); return plan.pours; },
+    "a via fence": c => { const plan = {add: [via("f1", 8, 25)], stats: {}}; V.applyPlan(c.doc, plan, {defs: c.defs, project: c.project, repour: true}); return plan.pours; },
+    "planes": c => WafflePlanePlanner.apply(c.doc, c.defs, {assignments: [{index: 0, layer: "Bottom", net: "GND", kind: "pour", points: rect(1, 1, 39, 29), pourIndex: 5}], keepouts: []}, {project: c.project}).pours
+  };
+  for (const [name, command] of Object.entries(run)) for (const breaks of [false, true]) {
+    const c = board(); c.doc.items.push(pour("side", rect(36, 10, 39.5, 20), "GND", {name: "Side"}));
+    refill(c); follow(c);
+    if (breaks) { strip(c); follow(c); }
+    const kept = new Set(WaffleCopper.regions(c.doc).map(r => r.polygon)), out = command(c), text = (out.message || "") + out.said;
+    if (!breaks) {
+      assert.deepEqual([out.failed, out.why], [[], ""], name); assert.ok(out.repoured.length, name); assert.match(text, / · repoured \d+ pours?/, name);
+      assert.deepEqual(out.repoured.filter(id => stale(c).includes(id)), [], name + ": what it counts is filled");
+      continue;
+    }
+    assert.deepEqual(out.repoured, [], name + ": nothing was filled"); assert.equal(out.regions, 0, name);
+    assert.ok(out.failed.length && out.failed.every(f => /^a design rule could not be applied \(Wide gap/.test(f.reason)), name);
+    assert.match(text, /a design rule could not be applied \(Wide gap/, name); assert.doesNotMatch(text, /repoured/, name);
+    assert.equal(/previous copper/.test(text), out.failed.some(f => kept.has(f.id)), name + ": only a pour that had copper keeps some: " + text);
+    assert.deepEqual(out.failed.map(f => f.id).filter(id => !stale(c).includes(id)), [], name);
+  }
+  // The command stands where its pours cannot be run at all, and says so.
+  const c = board(); refill(c); follow(c);
+  const rules = globalThis.WaffleRules; globalThis.WaffleRules = undefined;
+  let r; try { r = D.modifyOutline(c.doc, c.defs, c.doc.items.find(i => i.id === "top"), rect(2, 2, 38, 28), {project: c.project}); } finally { globalThis.WaffleRules = rules; }
+  assert.deepEqual([r.repoured, r.touched, r.points[0]], [[], ["top"], [2, 2]]);
+  assert.equal(r.said, ". The GND on Top pour kept its previous copper and stays stale: Load the design rules before repouring polygons");
+  U.reset();
+  console.log("ok - a command that pours within its edit tells what was filled and what was not");
+}
+
+// A scope that names a signal, a tag or a sheet that two records share.
+function shared() {
+  const signal = (id, name, net, tags = []) => ({id, name, kind: "single", legs: [{nets: [net]}], span: false, tags}), kind = (k, value) => ({kind: k, value});
+  const poured = (scope, setup) => {
+    const c = board([{...GAPS[0], scope: typeof scope === "string" ? {languageVersion: 1, source: scope} : scope}, GAPS[1]]);
+    setup(c); follow(c);
+    return {r: refill(c), area: area(WaffleCopper.regions(c.doc)), c};
+  };
+  const store = (signals, tags = []) => c => { c.project.signals = {version: 1, signals, tags}; };
+  const sheets = (...names) => c => { for (const n of names) c.project.documents.push(A.sheet("schematic", n)); };
+  const one = store([signal("s1", "Clk", "OTHER")]), tagged = signal("s1", "Clk", "OTHER", ["Fast"]);
+  // What governs where one record has the name, and what stops where two do.
+  for (const [scope, single, twice] of [
+    ['object in signal "Clk"', one, [store([signal("s1", "Clk", "OTHER"), signal("s2", "Clk", "X")]), store([signal("Clk", "Data", "X"), signal("s1", "Clk", "OTHER")])]],
+    [kind("signal", "Clk"), one, [store([signal("s2", "Clk", "X"), signal("s1", "Clk", "OTHER")])]],
+    ['object in sheet "B"', () => {}, [sheets("B")]], ['object where sheet = "B"', () => {}, [sheets("B")]]]) {
+    const a = poured(scope, single), name = JSON.stringify(scope);
+    assert.deepEqual(a.r.failed, [], name); assert.ok(a.area < WRONG - 5, name + " governs: " + a.area);
+    for (const setup of twice) {
+      const b = poured(scope, setup);
+      assert.match(b.r.failed[0]?.reason || "", /design rule could not be applied \(Wide gap .*Choose /, name); assert.equal(b.area, 0, name);
+      assert.throws(() => films(b.c), /no outputs were made/, name); assert.deepEqual(stale(b.c), ["top"], name);
+    }
+  }
+  // A tag is its name: two records of one name are one tag, and the rule governs.
+  for (const scope of ['object in tag "Fast"', kind("tag", "Fast")]) {
+    const [a, b] = [[{name: "Fast"}], [{name: "Fast"}, {name: "Fast"}]].map(tags => poured(scope, store([tagged], tags)));
+    assert.deepEqual([a.r.failed, b.r.failed], [[], []]); assert.ok(a.area < WRONG - 5); assert.equal(b.area, a.area);
+  }
+  U.reset();
+  console.log("ok - a rule for a signal, tag or sheet name two records share takes no default");
+}
+
+// What a rule that cannot be asked leaves behind for the pours, signatures and stamps made after it.
+async function afterwards() {
+  // Two pours of one layer that keep clear of each other: which waits for which is not known, and both fail.
+  const c = board(); c.doc.items.push({...PP.make(rect(36, 10, 39.5, 20), {net: "VCC", layer: "Top", pourIndex: 1}), id: "vcc"});
+  refill(c); follow(c); const before = copperOf(c);
+  strip(c); follow(c);
+  const r = refill(c);
+  assert.deepEqual([...r.failed.map(f => f.id), ...r.blocked || []].sort(), ["top", "vcc"]); assert.equal(copperOf(c), before); assert.deepEqual(stale(c), ["top", "vcc"]);
+  // What a mirror signed before the rule could not be asked is not taken for an answer once it can: a row changed
+  // in between is told of in that pass alone.
+  const k = board(); k.doc.items.push({...k.doc.items[0], id: "u2", ref: "U2", x: 35, y: 25}); k.doc.items.find(i => i.id === "top").points = rect(1, 1, 28, 29);
+  refill(k); follow(k);
+  const held = {sessions: new Map(), basis: new Map(), order: 1, rowBoxes: true, position: id => k.doc.items.findIndex(i => i.id === id)}, mirrorSignatures = new WeakMap();
+  const sign = ids => PP.polygonSignatures(k.doc, k.defs, {project: k.project, mirrorSignatures, area: Object.assign(held, {narrowed: !!ids, changedItems: ids && new Set(ids), dirtyBoxes: []})}).top;
+  const full = () => PP.polygonSignatures(k.doc, k.defs, {project: k.project}).top;
+  const swap = (id, fields) => { const n = held.position(id); k.doc.items[n] = {...k.doc.items[n], ...fields}; U.touch(k.project); U.record(k.project); };
+  assert.equal(sign(), full()); swap("t", {points: [[19, 18], [23, 18]]}); assert.equal(sign(["t"]), full());
+  swap("u2", {ref: "U1"}); swap("t", {points: [[19, 19], [23, 19]]}); assert.equal(sign(["t", "u2"]) ?? null, null);
+  swap("u2", {ref: "U2"}); assert.ok(full()); assert.equal(sign(["u2"]), full());
+  // A board stamped while the rule could not be asked matches no stamp, that one included.
+  const s = board(), d = s.doc.pcbDrawing ||= {annotations: {}};
+  refill(s); for (const region of WaffleCopper.regions(s.doc)) delete region.source;
+  for (const key of ["pourSignatures", "pourSignatureVersion", "importedPourSignature"]) delete (s.doc.pcbDrawing || d)[key];
+  for (const i of s.doc.items) delete i.copperBasis;
+  s.doc.pcbDrawing.sourceFill = true;
+  s.doc.items.push({...s.doc.items[0], id: "u1b", x: 32, y: 22}); follow(s);
+  s.doc.sourcePourSignature = B.signature(s.doc, s.defs, s.project);
+  assert.equal(stamped(s), false);
+  // Repour Selected says it as Repour All does.
+  const h = board(), actions = new Map(), said = [], saved = globalThis.WaffleNavHost;
+  refill(h); strip(h); follow(h);
+  PP.live.reset(); PP.live.useWorker(false); PP.tiles.useWorker(false); PP.live.setMode("manual");
+  try {
+    const host = globalThis.WaffleNavHost = {doc: () => h.doc, project: () => h.project, defs: () => h.defs, revision: () => 0, info: m => said.push(m), on() {}, onEdit() {}, invalidate() {}, redraw() {},
+      drag: () => null, selection: () => ["top"], registerAction: (name, run) => actions.set(name, run), edit(fn) { fn(); U.record(h.project); }, derive(fn) { fn(); }};
+    PP.live.attach(host);
+    await actions.get("repour-selected")();
+    assert.match(said.at(-1), /^The GND on Top pour kept its previous copper and stays stale: a design rule could not be applied \(Wide gap/);
+    assert.ok(!said.some(m => /repoured/i.test(m)), said.join(" | "));
+  } finally { PP.live.reset(); globalThis.WaffleNavHost = saved; U.reset(); }
+  console.log("ok - a rule that could not be asked leaves no signature, stamp or claim behind");
+}
+
 function mcp() {
   require("../../mcp/headless.js");
   const call = (op, args, body) => { const r = JSON.parse(WaffleHeadless(JSON.stringify({op, args}), body).split("\n", 1)[0]); if (r.error) throw Error(r.error); return r.result ?? r; };
@@ -241,6 +359,16 @@ function mcp() {
   call("load", {digest: "near-b"}, JSON.stringify(c.project));
   const bad = call("pour", {document_id: c.doc.id});
   assert.match(bad.failed[0].reason, /design rule could not be applied/); assert.equal(bad.regions, 0); assert.notEqual(bad.pours[0].state, "current");
+  // The tools that pour for another purpose count the filled pours alone, and list the others.
+  for (const m of ["ipc2152", "calculators", "router", "legacy-command-contract", "commands-headless"]) require(appFile(m + ".js"));
+  const named = call("pour", {document_id: c.doc.id, polygon_ids: ["top"]});
+  assert.deepEqual([named.repoured, named.failed.map(f => f.id)], [[], ["top"]]);
+  c.doc.items.push({id: "c9", kind: "part", def: "std-c", ref: "C9", value: "1u", x: 10, y: 24, angle: 0, layer: "Top", pinNets: {1: "GND", 2: "VCC"}});
+  call("load", {digest: "near-c"}, JSON.stringify(c.project));
+  const planes = call("plane_plan", {document_id: c.doc.id, nets: ["GND"]});
+  assert.ok(planes.created >= 1, JSON.stringify(planes)); assert.equal(planes.regions, 0); assert.match(planes.failed[0].reason, /design rule could not be applied/);
+  const fence = call("command", {command: "via_fence", args: {document_id: c.doc.id, action: "add", kind: "path", source: {trackIds: ["t"]}, params: {net: "GND"}}});
+  assert.ok(fence.added > 0, JSON.stringify(fence)); assert.equal(fence.pours.repoured, 0); assert.match(fence.pours.failed[0].reason, /design rule could not be applied/);
   console.log("ok - an MCP client is told which rule stopped the pour");
 }
 
@@ -323,4 +451,4 @@ function givenRules() {
   U.reset();
   console.log("ok - a check with given rules says which one kept it from the thermal reliefs");
 }
-require("../support/async-suite.cjs")(async () => { savedWrong(); await pooledStamp(); await answerable(); await unanswerable(); givenRules(); mcp(); });
+require("../support/async-suite.cjs")(async () => { savedWrong(); await pooledStamp(); await answerable(); await unanswerable(); commands(); shared(); await afterwards(); givenRules(); mcp(); });

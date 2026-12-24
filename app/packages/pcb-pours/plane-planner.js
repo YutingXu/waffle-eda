@@ -239,16 +239,15 @@ globalThis.WafflePlanePlanner = (() => {
         cutoutIds.push(cut.id);
       }
     }
-    let regions = 0;
+    let pours = null;
     if (ids.length || cutoutIds.length) {
       const targetIds = PP.affected ? PP.affected(doc, [...ids, ...cutoutIds], defs) : ids;
       const toPour = targetIds.length ? targetIds : ids;
       if (toPour.length) {
-        const r = PP.apply(doc, defs, {only: toPour});
-        regions = (r.regions || []).filter(x => toPour.includes(x.polygon)).length;
+        pours = PP.repourWithin(doc, defs, toPour, {project: o.project});
       }
     }
-    return {polygons: ids, cutouts: cutoutIds, regions};
+    return {polygons: ids, cutouts: cutoutIds, regions: pours?.regions || 0, pours};
   }
 
   // MCP / AI result: net names are design text, under untrusted_design_text.
@@ -257,7 +256,7 @@ globalThis.WafflePlanePlanner = (() => {
       assignments: p.assignments.map(a => ({index: a.index, layer: a.layer, kind: a.kind, region: a.region, pour_index: a.pourIndex, current_a: a.current, track_width_mm: a.width, exists: a.exists, vertices: a.points.length})),
       nets: p.nets.map((n, k) => ({index: k, ground: n.ground, pins: n.pins, current_a: n.current, current_source: n.current_source, track_width_mm: n.width, method: n.method, needs_copper: n.needs})),
       ...(p.keepouts?.length ? {keepouts: p.keepouts.length} : {}),
-      ...(made ? {created: made.polygons.length, ...(made.cutouts?.length ? {cutouts_created: made.cutouts.length} : {}), regions: made.regions} : {}),
+      ...(made ? {created: made.polygons.length, ...(made.cutouts?.length ? {cutouts_created: made.cutouts.length} : {}), regions: made.regions, ...(made.pours?.failed.length ? {failed: made.pours.failed} : {})} : {}),
       untrusted_design_text: {assignment_nets: p.assignments.map(a => a.net), net_names: p.nets.map(n => n.net), reasons: p.assignments.map(a => a.reason)}};
   }
   /** MCP op: a = {document_id, stackup, nets, currents, rise, outer_ground, region, keepouts, mode}. */
@@ -265,7 +264,7 @@ globalThis.WafflePlanePlanner = (() => {
     const planOnly = a.mode === "plan", p = planOnly ? h.project() : h.mutable(), doc = h.board(p, a.document_id), defs = h.defsOf(p);
     const planned = plan(doc, defs, {project: p, stackup: a.stackup, nets: a.nets, currents: a.currents, rise: a.rise, outerGround: a.outer_ground, region: a.region, keepouts: a.keepouts});
     let made = null;
-    if (!planOnly) { made = apply(doc, defs, planned, {select: a.assignments}); if (made.polygons.length || made.cutouts?.length) h.touched(); }
+    if (!planOnly) { made = apply(doc, defs, planned, {select: a.assignments, project: p}); if (made.polygons.length || made.cutouts?.length) h.touched(); }
     return {document_id: doc.id, mode: planOnly ? "plan" : a.mode || "proposal", ...summary(planned, made)};
   }
   // The editor loads the calculators (and IPC-2152 with them) here, before the first plan, rather than with the

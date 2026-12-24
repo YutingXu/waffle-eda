@@ -1971,18 +1971,14 @@ globalThis.WaffleLayoutTransplant = (() => {
     globalThis.WaffleBoardEdit.settle(targetDoc, targetProject, defsMap(targetProject));
 
     // 11. Repour transplanted polygons automatically.
-    const pourResult = {repoured: 0, regions: 0, failed: []};
+    let pourResult = {repoured: 0, regions: 0, failed: []};
     const pourTargets = transplantedPolygons.filter(id => !targetDoc.items.find(i => i.id === id)?.cutout);
     if (repour && pourTargets.length) {
       const PP = globalThis.WafflePolygonPour;
       if (PP?.repourOne) {
-        const r = PP.repourOne(targetDoc, defsMap(targetProject), pourTargets, {project: targetProject});
-        pourResult.repoured = pourTargets.length;
-        pourResult.regions = (r.regions || []).filter(reg => pourTargets.includes(reg.polygon)).length;
-        if (r.failed?.length) pourResult.failed = r.failed;
+        pourResult = PP.pourReport(PP.pourOutcome(PP.repourOne(targetDoc, defsMap(targetProject), pourTargets, {project: targetProject})));
       } else {
-        R().repour(targetDoc, defsMap(targetProject), pourTargets);
-        pourResult.repoured = pourTargets.length;
+        pourResult.failed = R().repour(targetDoc, defsMap(targetProject), pourTargets).failed;
       }
     }
 

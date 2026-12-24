@@ -875,10 +875,10 @@ globalThis.WaffleHeadless = (() => {
       M.applyReplicate(p, plan, defs);
       // The copies were filled around the teardrops as they stood before the parts moved.
       const polygons = plan.add.filter(i => i.kind === "polygon").map(i => i.id);
-      if (WaffleBoardEdit.settle(doc, p, defs).teardrops.length && polygons.length) WaffleRooms.repour(doc, defs, polygons);
+      if (WaffleBoardEdit.settle(doc, p, defs).teardrops.length && polygons.length) plan.pours = WaffleRooms.repour(doc, defs, polygons);
       touched();
     } else if (sync) touched();
-    return {document_id: doc.id, reference: plan.referenceName, summary: M.replicateSummary(plan), totals: plan.totals, issues: M.replicateIssues(plan), sync,
+    return {document_id: doc.id, reference: plan.referenceName, summary: M.replicateSummary(plan), totals: plan.totals, ...(plan.pours && {pours: WafflePolygonPour.pourReport(plan.pours)}), issues: M.replicateIssues(plan), sync,
       reference_not_copied: {total: plan.foreign.length, examples: plan.foreign.slice(0, 20)}, reference_untouched: {leaving_room: plan.leaves.length, examples: plan.leaves.slice(0, 20)},
       rooms: plan.rooms.map(r => ({room: r.name, rotation: r.rotation, mirror: r.mirror, turn: r.turn, ambiguous: r.ambiguous, placed: r.placed, tracks: r.tracks, vias: r.vias, polygons: r.polygons, replaced: r.removed,
         unmatched: r.unmatched, locked: r.locked, different_footprint: r.footprints, not_in_reference: r.extra, unmapped_nets: r.unmappedNets,

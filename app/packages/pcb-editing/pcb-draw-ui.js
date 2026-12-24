@@ -247,7 +247,7 @@ globalThis.WafflePCBDrawUI = (() => {
         const net = PP.defaultNet(d, H.defs()), hint = pouring(d); let r;
         try { if (H.edit(() => { r = PP.place(d, H.defs(), pts, {layer: base.layer, net}, base.options); }, undefined, () => hint(r.item, PP.affected(d, [r.item.id], H.defs()))) === false) return; }
         catch (e) { s.pts = pts; s.said = e.message; H.info(e.message); return; }
-        placed("Polygon pour placed on " + layerName(base.layer) + (net ? " · net " + net : "")); return;
+        placed("Polygon pour placed on " + layerName(base.layer) + (net ? " · net " + net : "") + r.why); return;
       }
       const dlg = PU.open({...base, doc: d, defs: H.defs(), outline: pts});
       // Cancel keeps the drawn outline so it can be closed again or edited.
@@ -256,25 +256,19 @@ globalThis.WafflePCBDrawUI = (() => {
     }
     if (s.def.group === "cutout") {
       const layer = cutoutLayer(), it = pourCutoutItem(pts, {layer}), d = H.doc(), PP = globalThis.WafflePolygonPour;
-      let repoured = 0, err = null, poured = [];
+      let pours = null;
       const hint = pouring(d);
       try {
         H.edit(() => {
           d.items.push(it);
-          const ids = poured = PP?.apply ? affectedPours(d, it, H.defs(), {project: H.project()}) : [];
-          if (ids.length) {
-            try { PP.apply(d, H.defs(), {project: H.project(), only: ids, reuse: false}); repoured = ids.length; }
-            catch (e) { err = e.message; }
-          }
-        }, undefined, () => hint([it], poured));
+          pours = PP?.repourWithin(d, H.defs(), affectedPours(d, it, H.defs(), {project: H.project()}), {project: H.project(), reuse: false, keep: true});
+        }, undefined, () => hint([it], pours?.touched));
         const hidden = H.hiddenLayers?.();
         if (hidden && it.layer && hidden.has(it.layer)) {
           hidden.delete(it.layer);
           try { globalThis.dispatchEvent?.(new Event("atrium-pcb-appearance")); } catch { H.redraw?.(); }
         }
-        placed("Polygon pour cutout placed on " + (layer === "Multi" ? "All copper layers" : layerName(layer)) +
-          (repoured ? " · repoured " + repoured + " pour" + (repoured === 1 ? "" : "s") : "") +
-          (err ? " · repour failed (" + err + "); pours are marked stale" : ""));
+        placed("Polygon pour cutout placed on " + (layer === "Multi" ? "All copper layers" : layerName(layer)) + (pours?.said || ""));
       } catch (e) { H.info(e.message); }
       H.redraw(); return;
     }
@@ -383,7 +377,7 @@ globalThis.WafflePCBDrawUI = (() => {
       let res = null;
       const hint = pouring(d);
       try {
-        H.edit(() => { res = PP.slicePolygons(d, H.defs(), pts, opts); }, undefined, () => hint(res?.sliced, res?.created, res?.cutouts, res?.repoured));
+        H.edit(() => { res = PP.slicePolygons(d, H.defs(), pts, opts); }, undefined, () => hint(res?.sliced, res?.created, res?.cutouts, res?.touched));
       } catch (err) {
         notifyPoly(err.message, "danger");
         H.redraw();
@@ -392,7 +386,7 @@ globalThis.WafflePCBDrawUI = (() => {
       if (!res?.ok) { notifyPoly(res?.message || "Could not slice polygon.", "warning"); H.redraw(); return; }
       stop();
       if (res.resultIds?.length) H.select(res.resultIds, res.resultIds[0]);
-      notifyPoly(res.message, "success");
+      notifyPoly(res.message, res.why ? "warning" : "success");
       H.redraw();
       return;
     }
@@ -628,7 +622,7 @@ globalThis.WafflePCBDrawUI = (() => {
     try {
       const d = H.doc(), hint = pouring(d);
       H.edit(() => { res = modifyOutline(d, H.defs(), it, pts, {project: H.project()}); }, undefined, () => hint([it], res?.touched));
-      H.info(msg + (res.repoured.length ? " · repoured " + res.repoured.length + " pour" + (res.repoured.length === 1 ? "" : "s") + " (" + res.ms + " ms)" : "") + (res.error ? " · repour failed (" + res.error + "); pours are marked stale" : ""));
+      H.info(msg + res.said + (res.repoured.length && !res.why ? " (" + res.ms + " ms)" : ""));
     } catch (err) { H.info(err.message); }
   }
 
@@ -1317,17 +1311,15 @@ globalThis.WafflePCBDrawUI = (() => {
           if (v === item.layer) return;
           const PP = globalThis.WafflePolygonPour;
           try {
-            let poured = [];
+            let pours = null;
             const hint = pouring(d);
             H.edit(() => {
-              const before = PP?.apply ? affectedPours(d, item, H.defs(), {project: H.project()}) : [];
+              const before = PP ? affectedPours(d, item, H.defs(), {project: H.project()}) : [];
               item.layer = v;
-              const after = PP?.apply ? affectedPours(d, item, H.defs(), {project: H.project()}) : [];
-              const ids = poured = [...new Set([...before, ...after])];
-              if (ids.length) {
-                try { PP.apply(d, H.defs(), {project: H.project(), only: ids, reuse: false}); } catch (e) { H.info("Repour failed: " + e.message); }
-              }
-            }, undefined, () => hint([item], poured));
+              const after = PP ? affectedPours(d, item, H.defs(), {project: H.project()}) : [];
+              pours = PP?.repourWithin(d, H.defs(), [...new Set([...before, ...after])], {project: H.project(), reuse: false, keep: true});
+            }, undefined, () => hint([item], pours?.touched));
+            if (pours?.why) H.info("Cutout moved to " + (v === "Multi" ? "All copper layers" : layerName(v)) + pours.why);
           } catch (e) { H.info(e.message); }
         }});
         sec.append(el("p", "Drag vertex handles to reshape, midpoints to add a vertex, edges to move them.", "pcbdraw-hint"));
@@ -1457,14 +1449,14 @@ globalThis.WafflePCBDrawUI = (() => {
     let res = null;
     const hint = pouring(d);
     try {
-      if (H.edit(() => { res = PP.combinePolygons(d, H.defs(), ids, opts); }, undefined, () => hint(ids, res?.created, res?.cutouts, res?.repoured)) === false) return;
+      if (H.edit(() => { res = PP.combinePolygons(d, H.defs(), ids, opts); }, undefined, () => hint(ids, res?.created, res?.cutouts, res?.touched)) === false) return;
     } catch (err) {
       notifyPoly(err.message, "danger");
       return;
     }
     if (!res?.ok) { notifyPoly(res?.message || "Could not combine polygons.", "warning"); return; }
     if (res.resultIds?.length) H.select(res.resultIds, res.resultIds[0]);
-    notifyPoly(res.message, "success");
+    notifyPoly(res.message, res.why ? "warning" : "success");
     H.redraw();
   }
   function pickCutterAt(doc, target, point) {
@@ -1518,14 +1510,14 @@ globalThis.WafflePCBDrawUI = (() => {
     let res = null;
     const hint = pouring(d);
     try {
-      if (H.edit(() => { res = PP.subtractPolygons(d, H.defs(), targetId, cutterIds, opts); }, undefined, () => hint([targetId], res?.created, res?.cutouts, res?.repoured)) === false) return;
+      if (H.edit(() => { res = PP.subtractPolygons(d, H.defs(), targetId, cutterIds, opts); }, undefined, () => hint([targetId], res?.created, res?.cutouts, res?.touched)) === false) return;
     } catch (err) {
       notifyPoly(err.message, "danger");
       return;
     }
     if (!res?.ok) { notifyPoly(res?.message || "Could not subtract polygons.", "warning"); return; }
     if (res.resultIds?.length) H.select(res.resultIds, res.resultIds[0]);
-    notifyPoly(res.message, "success");
+    notifyPoly(res.message, res.why ? "warning" : "success");
     H.redraw();
   }
   function run(a) {

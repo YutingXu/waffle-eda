@@ -3,7 +3,7 @@
 // polygon-pour.js (WafflePolygonPour), which loads first; workers and the MCP server load only that file.
 globalThis.WafflePolygonPourUI=(()=>{
   const {COPPER,partFp,outline:outlineOf,settings,make,validate,PLANE_ID,planeLayer,planeSource,planesFull,boxOf,pour,pourOrder,polygons,checkOrder,
-    apply,repourHint,repour,affected,svgPath,defaultNet}=globalThis.WafflePolygonPour;
+    copperBefore,apply,pourOutcome,repouredText,repourHint,repour,affected,svgPath,defaultNet}=globalThis.WafflePolygonPour;
   const finite=Number.isFinite,appearance=()=>globalThis.WafflePCBAppearance;
 
   // ---------------------------------------------------------------- dialog
@@ -307,9 +307,9 @@ globalThis.WafflePolygonPourUI=(()=>{
             result=apply(doc,defs,{...(ctx.options||{}),only});
           },undefined,()=>[{doc,items:[item,...only],fields:["pcbDrawing","sourcePourSignature"]}]);
           if(accepted===false)return;
-          const n=result?.regions?.length||0;
+          const n=pourOutcome(result).regions;
           const warn=Object.values(result?.stats?.polygons||{}).map(x=>x.warning).filter(Boolean);
-          ctx.info?.("Polygon poured · "+n+" region"+(n===1?"":"s")+" · "+Math.round(result?.stats?.ms||0)+" ms"+(warn.length?" · Warning: "+warn.join(" "):""));
+          ctx.info?.(repouredText(result,"Polygon poured · "+n+" region"+(n===1?"":"s")+" · "+Math.round(result?.stats?.ms||0)+" ms"+(warn.length?" · Warning: "+warn.join(" "):"")));
           dlg.close();
         },"primary"))));
     dlg.addEventListener("close",()=>dlg.remove(),{once:true});
