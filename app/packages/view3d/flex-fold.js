@@ -89,8 +89,8 @@ globalThis.WaffleFlexFold = (() => {
     }
     return globalThis.WaffleSpatial.create(all, e => e.box);
   }
-  function within([x, y], q) {
-    const b = q.box;
+  function within(p, q) {
+    const x = p[0], y = p[1], b = q.box;
     if (x < b[0] || x > b[2] || y < b[1] || y > b[3]) return false;
     let odd = false;
     for (const {a, b} of q.rows[rowOf(q, y)]) if (globalThis.WaffleGeometry.crosses(x, y, a[0], a[1], b[0], b[1])) odd = !odd;
@@ -213,7 +213,7 @@ globalThis.WaffleFlexFold = (() => {
     for (;;) {
       const P = tree(R, grid, board, bends.map(bend => ({...bend, order:bend.order || 0, folds:false, sign:1, zUp:top - bend.neutralZ})), sides, flat);
       if (!P.torn) {
-        P.bodies = [...R.regions.map(g => ({g, points:g.points, z:[top - g.zBottom, top - g.zTop]})), ...R.stiffeners.map(g => ({g, points:g.points, z:[top - g.z1, top - g.z0]}))]
+        P.bodies = [...R.regions.map(g => ({points:g.points, z:[top - g.zBottom, top - g.zTop]})), ...R.stiffeners.map(g => ({points:g.points, z:[top - g.z1, top - g.z0]}))]
           .filter(b => b.points.length > 2 && b.z[1] > b.z[0]).map(({points, z}) => ({rings:[directed(points)], box:RF().geometry.box(points), z}));
         const hits = through(P, 1).map(h => "The folded board passes through itself: " + h.names.join(" meets ") + ". Change a bend angle, its direction or the length between bends.");
         return {...P, notes:[...said, ...P.notes, ...hits]};
@@ -381,6 +381,7 @@ globalThis.WaffleFlexFold = (() => {
 
   // ---------------------------------------------------------------- the folded board against itself
   const SKIN = 0.01; // mm: pieces that share less only touch
+  const FIXED = "the part that stays flat";
   const meets = (a, b) => a[0] <= b[3] && a[3] >= b[0] && a[1] <= b[4] && a[4] >= b[1] && a[2] <= b[5] && a[5] >= b[2];
   const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
   // The stretches [t0, t1] of a segment between the edges it crosses, and the middle of each.
@@ -436,7 +437,7 @@ globalThis.WaffleFlexFold = (() => {
       }
       // A strip is flat between two of the lines it is drawn with.
       const cuts = bend ? offsets(bend) : [0, 0], faces = cuts.slice(1).map((hi, k) => ({lo:cuts[k], hi, M:past || motionAt(states, p.chain, (q => [q[0], -q[1]])(at(bend, 0, (cuts[k] + hi) / 2)))}));
-      return {p, own, bend, past, segs, box, faces, name:p.chain.length ? "the part past " + p.chain.at(-1).name : "the part that stays flat"};
+      return {p, own, bend, past, segs, box, faces, name:p.chain.length ? "the part past " + p.chain.at(-1).name : FIXED};
     });
     // The first place where an edge of X runs inside Y, or null.
     function hit(X, Y) {
@@ -449,7 +450,7 @@ globalThis.WaffleFlexFold = (() => {
           for (const body of Y.own) {
             const i = inset(body.z);
             if (Math.max(za, zb) < body.z[0] + i || Math.min(za, zb) > body.z[1] - i) continue;
-            flat ??= [a, b].map(q => [back(q, 0), -back(q, 1)]);
+            flat ??= {a:[back(a, 0), -back(a, 1)], b:[back(b, 0), -back(b, 1)]};
             let t0 = 0, t1 = 1;
             const keep = (u, v, least, most) => { // the part of 0..1 where a value going from u to v lies between two others
               if (u === v) {if (u < least || u > most) t1 = -1; return;}
@@ -457,9 +458,9 @@ globalThis.WaffleFlexFold = (() => {
               t0 = Math.max(t0, Math.min(p, q)); t1 = Math.min(t1, Math.max(p, q));
             };
             keep(za, zb, body.z[0] + i, body.z[1] - i);
-            if (Y.bend) keep(across(Y.bend, flat[0]), across(Y.bend, flat[1]), lo, hi);
+            if (Y.bend) keep(across(Y.bend, flat.a), across(Y.bend, flat.b), lo, hi);
             if (t0 > t1) continue;
-            const c = mix(...flat, t0), d = mix(...flat, t1), box = Y.p.box;
+            const c = mix(flat.a, flat.b, t0), d = mix(flat.a, flat.b, t1), box = Y.p.box;
             if (Math.max(c[0], d[0]) < box[0] || Math.min(c[0], d[0]) > box[2] || Math.max(c[1], d[1]) < box[1] || Math.min(c[1], d[1]) > box[3]) continue;
             for (const edges of [P.solids.pieces, P.solids.bodies]) for (const s of stretches(c, d, edges, q => q === Y.p || q === body)) {
               const {m} = s, clear = [P.solids.pieces, P.solids.bodies].every(e => e.query([m[0] - SKIN, m[1] - SKIN, m[0] + SKIN, m[1] + SKIN])
@@ -475,7 +476,7 @@ globalThis.WaffleFlexFold = (() => {
     }
     const told = new Set();
     moved.forEach((X, i) => moved.slice(i + 1).forEach(Y => {
-      const names = [X.name, Y.name].sort((a, b) => (b === "the part that stays flat") - (a === "the part that stays flat") || (a < b ? -1 : a > b ? 1 : 0)), key = names.join("|");
+      const names = X.name === FIXED || Y.name !== FIXED && X.name < Y.name ? [X.name, Y.name] : [Y.name, X.name], key = names.join("|");
       if (told.has(key) || !meets(X.box, Y.box) || X.p.links.some(l => l.to === Y.p) || X.past && Y.past && X.past.every((v, k) => v === Y.past[k])) return;
       const h = hit(X, Y), other = h ? null : hit(Y, X), best = h || other && {...other, at:other.at.slice().reverse()};
       if (best) {told.add(key); found.push({pieces:[X.p, Y.p], names, ...best});}
