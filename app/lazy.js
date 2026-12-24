@@ -513,8 +513,8 @@ globalThis.WaffleLazy = (() => {
   register("WaffleJobHost", {scripts: ["shell/loader-workers/job-host.js"], deps: ["WaffleWorkerPool", "WaffleJobs"]});
   // PDN Analyzer & Thermal (copper-solver.js shared base + independent pdn / thermal packages).
   register("WaffleCopperSolver", {scripts: ["shared/geometry-graphics/copper-solver.js"], deps: ["WaffleWorkerPool", "WaffleLandContours", "WaffleElectricalMaterial"]});
-  register("WafflePDN", {scripts: ["packages/pdn/pdn.js"], deps: ["WaffleCopperSolver", "WaffleNetIntent", "WaffleVariants", "WaffleSignals"]});
-  register("WafflePDNView", {scripts: ["packages/pdn/pdn-view.js"], css: ["shell/ui/analysis-panels.css", "packages/pdn/pdn.css"], deps: ["WafflePDN", "WaffleStackup", "WaffleMessages", "WaffleUIKit"]}, ["pdn-analysis"]);
+  register("WafflePDN", {scripts: ["packages/pdn/pdn.js"], deps: ["WaffleJobs", "WaffleCopperSolver", "WaffleNetIntent", "WaffleVariants", "WaffleSignals"]});
+  register("WafflePDNView", {scripts: ["packages/pdn/pdn-view.js"], css: ["shell/ui/analysis-panels.css", "packages/pdn/pdn.css"], deps: ["WafflePDN", "WaffleJobHost", "WaffleStackup", "WaffleMessages", "WaffleUIKit"]}, ["pdn-analysis"]);
   // Impedance plan (app/packages/impedance/impedance-plan.js): the layout transplant's width adaptation reads it.
   // plan() reads the stack (WaffleStackup) and solves it (WaffleImpedance); it reads nothing at load.
   register("WaffleImpedancePlan", {scripts: ["packages/impedance/impedance-plan.js"], deps: ["WaffleStackup", "WaffleImpedance"]});

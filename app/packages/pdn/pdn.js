@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleCopperSolver && typeof require === "function") require("../../shared/geometry-graphics/copper-solver.js");
+if (!globalThis.WaffleJobs && typeof require === "function") require("../../kernel/jobs/jobs.js");
 if (!globalThis.WaffleLandContours && typeof require === "function") require("../../kernel/geometry/land-contours.js");
 if (!globalThis.WaffleBoardShape && typeof require === "function") require("../../kernel/geometry/board-shape-core.js");
 if (!globalThis.WaffleWorkerPool && typeof require === "function") require("../../shell/loader-workers/worker-pool.js");
@@ -48,7 +49,9 @@ if (!globalThis.WaffleVariants && typeof require === "function") require("../../
 //   WafflePDN.job(doc, defs, netSetup, setup, "supply"|"return") -> worker job (plain + typed arrays)
 //   WafflePDN.solve(job)                     -> raw result (synchronous; WafflePDNCore)
 //   WafflePDN.run(job, {onProgress})         -> {promise, cancel} (Web Worker; without one, on the UI thread)
-//   WafflePDN.analyze(doc, defs, netSetup, setup) -> report (both solves, synchronous)
+//   WafflePDN.analyze(doc, defs, netSetup, setup) -> report (both solves, here and now); analyzeSystem: all rails
+//   Jobs "pdn.rail" {doc, defs, net, setup, opts} and "pdn.system" {doc, defs, setup, opts}: the same runs for
+//   WaffleJobHost, which solves them in a worker (the panel)
 //   WafflePDN.report(...)                    -> loads, densities, vias, violations, notes
 //   WafflePDN.headless(args, host)           -> MCP pdn_analyze
 // Units: mm, V, A, A/mm², °C.
@@ -1186,27 +1189,16 @@ globalThis.WafflePDN = (() => {
   const solve = j => core.solve(j);
 
   // ---------------------------------------------------------------- worker
-  let scriptURL = null;
-  try { scriptURL = globalThis.document?.currentScript?.src || null; } catch { scriptURL = null; }
-  let workerBroken = false;
-  function makeWorker() {
-    if (workerBroken || typeof Worker !== "function") return null;
-    try {
-      if (typeof Blob === "function" && typeof URL?.createObjectURL === "function") {
-        const src = '"use strict";\n' + CS.coreFactory.toString() + "\n" + WafflePDNCore.toString() + "\n" + CS.serve.toString() + "\nWaffleSolverServe(self, WafflePDNCore(WaffleCopperRasterCore()));\n";
-        const worker = WaffleWorkerPool.blobWorker(src);
-        if (worker) return worker;
-      }
-    } catch { /* blob workers may be blocked */ }
-    try { if (scriptURL) return new Worker(new URL("./pdn-worker.js", scriptURL).href); } catch { /* fall back */ }
-    return null;
-  }
+  // How a page starts the PDN's solver: its source as text, which runs from any origin, and the packaged file.
+  const worker = Object.freeze({
+    source: () => ['"use strict";', CS.coreFactory, WafflePDNCore, CS.serve, 'WaffleSolverServe(self, {"pdn.solve": WafflePDNCore(WaffleCopperRasterCore())});'].join("\n"),
+    file: "packages/pdn/pdn-worker.js"});
   // Solves a job off the UI thread: {promise, cancel}. Without workers the generator is
   // time-sliced on the UI thread.
   function run(j, options) {
     return CS.runSolver(j, options, {
       compute: (job, onProgress) => core.compute(job, onProgress),
-      makeWorker, markBroken() { workerBroken = true; },
+      work: "pdn.solve", makeWorker: () => WaffleWorkerPool.blobWorker(worker.source()) || WaffleWorkerPool.script(worker.file), markBroken() {},
       failed: "The PDN worker failed."});
   }
 
@@ -1526,8 +1518,10 @@ globalThis.WafflePDN = (() => {
     }
     return {re: x_re, im: x_im};
   }
-  // AC PDN target impedance analysis Z(f) across VRM, decoupling caps, inter-plane C and series parts.
-  function analyzeAC(doc, defs, netSetup, setup = {}, opts = {}) {
+  // AC PDN target impedance analysis Z(f) across VRM, decoupling caps, inter-plane C and series parts:
+  // readAC() takes all it needs of the board, sweepAC() adds the solved DC path of the rail.
+  const analyzeAC = (doc, defs, netSetup, setup = {}, opts = {}) => sweepAC(readAC(doc, defs, netSetup, setup, opts), opts.dcResistance ?? 0);
+  function readAC(doc, defs, netSetup, setup = {}, opts = {}) {
     if (doc?.kind !== "pcb") fail("Choose a PCB layout for the AC PDN analysis.");
     const S = normalize(setup), N = normalizeNet(netSetup);
     const cfg = {...AC_DEFAULTS, ...(N.ac || {}), ...(opts.ac || {})};
@@ -1575,7 +1569,9 @@ globalThis.WafflePDN = (() => {
         if (ln != null && nodeOf.has(ln) && nodeOf.get(ln) > probeNode) probeNode = nodeOf.get(ln);
       }
     }
-    const dcPathR = opts.dcResistance ?? 0;
+    return {N, cfg, disc, retNet, decaps, plane, totalI, iTrans, zTarget, nodeOf, M, probeNode};
+  }
+  function sweepAC({N, cfg, disc, retNet, decaps, plane, iTrans, zTarget, nodeOf, M, probeNode}, dcPathR) {
     const fMin = Math.max(10, cfg.fMin), fMax = Math.max(fMin * 10, cfg.fMax), pts = Math.max(20, Math.min(400, cfg.points));
     const freqs = [], zMag = [], zPhase = [];
     const logMin = Math.log10(fMin), logMax = Math.log10(fMax);
@@ -1640,30 +1636,49 @@ globalThis.WafflePDN = (() => {
       peaks: peaks.slice(0, 8), worst: worst ? {freqHz: Math.round(worst.freqHz), zOhm: r6(worst.zOhm), overTarget: worst.overTarget} : null, pass};
   }
 
-  function dcPathResistance(doc, defs, netSetup, supply, loads, stopNets, opts = {}) {
-    if (!supply || !(supply.power > 0)) return 0;
-    const N = normalizeNet(netSetup);
-    const supplyNets = new Set(supply.meta?.nets || discoverSeries(doc, defs, N, stopNets, opts).nets);
-    const totalI = (loads || N.loads).reduce((s, l) => s + loadCurrent(doc, l, supplyNets), 0);
-    return totalI > 0 ? supply.power / Math.max(1e-6, totalI * totalI) : 0;
+  // The AC part of a rail. The board is read here, before the solve; the function returned takes the solved supply.
+  // A failure is a note on the rail, and the DC result stands.
+  function planAC(doc, defs, N, setup, opts) {
+    const guarded = (notes, f) => { try { return f(); } catch (e) { notes.push("AC analysis not completed: " + e.message); return null; } };
+    const late = [], input = guarded(late, () => readAC(doc, defs, N, setup, opts));
+    return supply => {
+      supply.meta.notes.push(...late);
+      return input && guarded(supply.meta.notes, () => sweepAC(input, supply.power > 0 && input.totalI > 0 ? supply.power / Math.max(1e-6, input.totalI * input.totalI) : 0));
+    };
   }
 
-  // Both solves, synchronously (headless, tests).
-  function analyze(doc, defs, netSetup, setup = {}, opts = {}) {
-    const variantState = resolveVariants(doc, opts), runOpts = {...opts, variantState};
-    const N = normalizeNet(netSetup), sj = decorate(job(doc, defs, N, setup, "supply", runOpts)), supply = Object.assign(core.solve(sj), {meta: sj.meta});
+  // ---------------------------------------------------------------- runs (WaffleJobs)
+  // A plan holds every job and all else a run needs of the board, which may be edited while a worker solves. The
+  // same plan can be solved again with another temperature field, so each solve gets its own notes.
+  const solvePlanned = (j, tempField) => CS.step("pdn.solve", {...j, ...(tempField ? {tempField} : {}), meta: {...j.meta, notes: [...j.meta.notes]}});
+  const returnNote = (net, message) => "Return net " + net + " not analysed: " + message;
+
+  // One rail: its supply net, its return net and the AC impedance.
+  function planRail(doc, defs, netSetup, setup = {}, opts = {}) {
+    const runOpts = {...opts, variantState: resolveVariants(doc, opts)}, N = normalizeNet(netSetup);
+    const supply = decorate(job(doc, defs, N, setup, "supply", runOpts));
     let ret = null;
     if (N.returnNet) {
-      try { const rj = decorate(job(doc, defs, N, setup, "return", runOpts)); ret = Object.assign(core.solve(rj), {meta: rj.meta}); }
-      catch (e) { supply.meta.notes.push("Return net " + N.returnNet + " not analysed: " + e.message); }
+      try { ret = decorate(job(doc, defs, N, setup, "return", runOpts)); }
+      catch (e) { supply.meta.notes.push(returnNote(N.returnNet, e.message)); }
     }
-    const dcResistance = dcPathResistance(doc, defs, N, supply, N.loads, undefined, runOpts);
-    const ac = opts.includeAC ? analyzeAC(doc, defs, N, setup, {...runOpts, dcResistance}) : null;
-    return {supply, ret, ac, report: report(doc, N, setup, supply, ret, {ac})};
+    return {N, setup, supply, ret, ac: opts.includeAC ? planAC(doc, defs, N, setup, runOpts) : null};
+  }
+  function* solveRail(plan, tempField) {
+    const {N, setup} = plan, total = plan.ret ? 2 : 1;
+    yield {progress: {label: N.net, done: 0, total}};
+    const supply = yield* solvePlanned(plan.supply, tempField);
+    let ret = null;
+    if (plan.ret) {
+      yield {progress: {label: N.returnNet, done: 1, total}};
+      try { ret = yield* solvePlanned(plan.ret, tempField); }
+      catch (e) { supply.meta.notes.push(returnNote(N.returnNet, e.message)); }
+    }
+    const ac = plan.ac ? plan.ac(supply) : null;
+    return {supply, ret, ac, report: report(null, N, setup, supply, ret, {ac}), sjPads: plan.supply.pads, rjPads: plan.ret?.pads || null};
   }
 
   // Prepare multi-stage system jobs (upstream current propagation, supply jobs, shared-return jobs).
-  // Used by both synchronous analyzeSystem() and asynchronous worker-based analyseSystem() in pdn-view.js.
   function prepareSystem(doc, defs, setup, opts = {}) {
     const rawSetup = normalize(setup);
     const variantState = resolveVariants(doc, opts), runOpts = {...opts, variantState};
@@ -1716,7 +1731,7 @@ globalThis.WafflePDN = (() => {
     for (const n of railsOrder) {
       const loads = effectiveLoads.get(n.id), disc = discByRail.get(n.id);
       const sj = decorate(job(doc, defs, n, rawSetup, "supply", {...runOpts, stopNets, loads}));
-      supplyJobs.set(n.id, {setup: n, job: sj, loads, disc});
+      supplyJobs.set(n.id, {setup: n, job: sj, loads, disc, ac: opts.includeAC ? planAC(doc, defs, n, rawSetup, {...runOpts, stopNets, loads}) : null});
     }
     const byRet = new Map();
     for (const n of railsOrder) {
@@ -1758,14 +1773,32 @@ globalThis.WafflePDN = (() => {
     return false;
   }
 
-  function finalizeSystem(doc, defs, plan, suppliesRes, returnsRes, opts = {}) {
+  // All rails of a plan. onFail(rail, error) carries on without a rail whose supply cannot be solved; without it
+  // the run fails.
+  function* solveSystem(plan, {tempField, onFail} = {}) {
+    const supplies = new Map(), returns = new Map(), grounds = plan.returnJobs.filter(r => r.job);
+    let done = 0;
+    const next = label => ({progress: {label, done: done++, total: plan.supplyJobs.size + grounds.length}});
+    for (const [id, s] of plan.supplyJobs) {
+      yield next(s.setup.net);
+      try { supplies.set(id, yield* solvePlanned(s.job, tempField)); }
+      catch (e) { if (!onFail) throw e; onFail(s.setup, e); }
+    }
+    for (const {rNet, job: j} of grounds) {
+      yield next(rNet);
+      try { returns.set(rNet, {res: yield* solvePlanned(j, tempField)}); }
+      catch (e) { returns.set(rNet, {error: e.message}); }
+    }
+    return finalizeSystem(plan, supplies, returns);
+  }
+  function finalizeSystem(plan, suppliesRes, returnsRes) {
     const returns = new Map(), sharedGrounds = [];
     for (const rItem of plan.returnJobs) {
       const resEntry = returnsRes.get(rItem.rNet);
       const err = rItem.error || resEntry?.error;
       const rRes = resEntry?.res || null;
       if (err || !rRes) {
-        for (const n of rItem.rails) suppliesRes.get(n.id)?.meta?.notes?.push("Return net " + rItem.rNet + " not analysed: " + (err || "Cancelled."));
+        for (const n of rItem.rails) suppliesRes.get(n.id)?.meta.notes.push(returnNote(rItem.rNet, err));
         continue;
       }
       returns.set(rItem.rNet, {job: rItem.job, res: rRes, rails: rItem.rails.map(x => x.net)});
@@ -1774,16 +1807,12 @@ globalThis.WafflePDN = (() => {
     }
     const railResults = [], allViolations = [], seenRetViol = new Set();
     let totalSupplyPower = 0, totalSeriesPower = 0;
-    const acOpts = {...(plan.runOpts || {}), ...opts};
     for (const n of plan.railsOrder) {
-      const sObj = plan.supplyJobs.get(n.id), sRes = suppliesRes.get(n.id), rObj = n.returnNet ? returns.get(n.returnNet) : null;
-      const dcResistance = dcPathResistance(doc, defs, n, sRes, sObj.loads, plan.stopNets, acOpts);
-      let ac = null;
-      if (acOpts.includeAC) {
-        try { ac = analyzeAC(doc, defs, n, plan.rawSetup, {...acOpts, stopNets: plan.stopNets, loads: sObj.loads, dcResistance}); }
-        catch (e) { sRes.meta?.notes?.push("AC analysis not completed: " + e.message); }
-      }
-      const rep = report(doc, n, plan.rawSetup, sRes, rObj?.res || null, {loads: sObj.loads, ac});
+      const sObj = plan.supplyJobs.get(n.id), sRes = suppliesRes.get(n.id);
+      if (!sRes) continue;
+      const rObj = n.returnNet ? returns.get(n.returnNet) : null;
+      const ac = sObj.ac ? sObj.ac(sRes) : null;
+      const rep = report(null, n, plan.rawSetup, sRes, rObj?.res || null, {loads: sObj.loads, ac});
       totalSupplyPower += (rep.power.supply || 0);
       totalSeriesPower += (rep.power.series || 0);
       for (const v of rep.violations) {
@@ -1802,20 +1831,14 @@ globalThis.WafflePDN = (() => {
     };
   }
 
-  // Multi-stage PDN analysis across ALL enabled rails in setup.nets (synchronous).
-  function analyzeSystem(doc, defs, setup, opts = {}) {
-    const plan = prepareSystem(doc, defs, setup, opts);
-    const suppliesRes = new Map(), returnsRes = new Map();
-    for (const [id, sObj] of plan.supplyJobs) {
-      suppliesRes.set(id, Object.assign(core.solve(sObj.job), {meta: sObj.job.meta}));
-    }
-    for (const rItem of plan.returnJobs) {
-      if (!rItem.job) { returnsRes.set(rItem.rNet, {error: rItem.error}); continue; }
-      try { returnsRes.set(rItem.rNet, {res: Object.assign(core.solve(rItem.job), {meta: rItem.job.meta})}); }
-      catch (e) { returnsRes.set(rItem.rNet, {error: e.message}); }
-    }
-    return finalizeSystem(doc, defs, plan, suppliesRes, returnsRes, opts);
-  }
+  // The solver and the runs, for a page's workers (WaffleJobHost) and for here and now (MCP, tests).
+  const J = globalThis.WaffleJobs;
+  J.work({id: "pdn.solve", owner: "pdn", compute: core.compute});
+  J.kind({id: "pdn.rail", owner: "pdn", worker, run: ({doc, defs, net, setup, opts}) => solveRail(planRail(doc, defs, net, setup, opts))});
+  // Multi-stage analysis across all enabled rails of the setup: upstream currents and shared grounds.
+  J.kind({id: "pdn.system", owner: "pdn", worker, run: ({doc, defs, setup, opts}) => solveSystem(prepareSystem(doc, defs, setup, opts))});
+  const analyze = (doc, defs, net, setup, opts) => J.runNow("pdn.rail", {doc, defs, net, setup, opts});
+  const analyzeSystem = (doc, defs, setup, opts) => J.runNow("pdn.system", {doc, defs, setup, opts});
 
   // ---------------------------------------------------------------- MCP pdn_analyze
   function headless(a, host) {
@@ -1891,6 +1914,6 @@ globalThis.WafflePDN = (() => {
   const {ramp, rgb, gradient} = paletteRamp(RAMP);
 
   return Object.freeze({VERSION, DEFAULTS, NET_DEFAULTS, AC_DEFAULTS, RHO20, ALPHA, rhoAt, ipc2221K, ipc2221Current, ipc2221, normalize, normalizeNet, read, write, nets, partsOn, guess, voltageOf, isGround, isSupply,
-    fmtFreq, discoverSeries, detectTree, sampleVectors, copperStack, padRing, padLayer, world, flat, readPourRings, netCurrent, trackSharedViolation, job: (...a) => decorate(job(...a)), jobSharedReturn: (...a) => decorate(jobSharedReturn(...a)), solve, run, analyze, prepareSystem, finalizeSystem, analyzeSystem, analyzeAC, dcPathResistance, report, violations, headless, paletteRamp, ramp, rgb, gradient, core,
-    coreFactory: CS.coreFactory, serve: CS.serve, runSolver: CS.runSolver});
+    fmtFreq, discoverSeries, detectTree, sampleVectors, copperStack, padRing, padLayer, world, flat, readPourRings, netCurrent, trackSharedViolation, job: (...a) => decorate(job(...a)), jobSharedReturn: (...a) => decorate(jobSharedReturn(...a)), solve, run, analyze, planRail, solveRail, prepareSystem, solveSystem, finalizeSystem, analyzeSystem, analyzeAC, report, violations, headless, paletteRamp, ramp, rgb, gradient, core,
+    worker, runSolver: CS.runSolver});
 })();

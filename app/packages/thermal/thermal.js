@@ -750,7 +750,7 @@ globalThis.WaffleThermal = (() => {
     if (workerBroken || typeof Worker !== "function" || !cs) return null;
     try {
       if (typeof Blob === "function" && typeof URL?.createObjectURL === "function") {
-        const src = '"use strict";\n' + cs.coreFactory.toString() + "\n" + WaffleThermalCore.toString() + "\n" + cs.serve.toString() + "\nWaffleSolverServe(self, WaffleThermalCore(WaffleCopperRasterCore()));\n";
+        const src = '"use strict";\n' + cs.coreFactory.toString() + "\n" + WaffleThermalCore.toString() + "\n" + cs.serve.toString() + "\nWaffleSolverServe(self, {\"thermal.solve\": WaffleThermalCore(WaffleCopperRasterCore())});\n";
         const worker = WaffleWorkerPool.blobWorker(src);
         if (worker) return worker;
       }
@@ -762,7 +762,7 @@ globalThis.WaffleThermal = (() => {
   function run(j, options) {
     return globalThis.WaffleCopperSolver.runSolver(j, options, {
       compute: (job, onProgress) => core().compute(job, onProgress),
-      makeWorker, markBroken() { workerBroken = true; },
+      work: "thermal.solve", makeWorker, markBroken() { workerBroken = true; },
       transfers(plain) { return (plain.q || []).map(a => a.buffer); },
       failed: "The thermal worker failed."});
   }
@@ -1070,7 +1070,7 @@ globalThis.WaffleThermal = (() => {
           }
         }
         if (isCancelled()) throw Error("Cancelled.");
-        const sys = P.finalizeSystem(doc, defs, plan, suppliesRes, returnsRes, sysOpts);
+        const sys = P.finalizeSystem(plan, suppliesRes, returnsRes);
         unpackSystemPdn(P, sys, saved.temperature, out, reports);
         return {out, notes, reports, system: sys};
       } catch (e) {
