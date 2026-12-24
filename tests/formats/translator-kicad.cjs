@@ -380,3 +380,21 @@ print(json.dumps([{'path': p, 'bytes': base64.b64encode(reader.bytes(tree[p])).d
     console.log("PASS pinned Corne " + label + " (" + files.length + " original files, " + evidence.rows.length + " observed source records)");
   }
 }
+// A large board imports: the report counts what it has no room to list, and kept footprint drawings share one address.
+{
+  const board = body => file("large.kicad_pcb", `(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (37 "F.SilkS" user)) (net 0 "") (net 1 "A") ${body})`);
+  const lines = Array.from({length: 400}, (_, i) => `(fp_line (start 0 ${i}) (end 1 ${i}) (stroke (width 0.1) (type solid)) (layer "F.SilkS"))`).join("");
+  const drawn = WaffleTranslators.import([board(`(footprint "L:F" (layer "F.Cu") (at 0 0) ${lines})`)]).report.kinds.find(k => k.kind === "graphic");
+  assert.deepEqual([drawn.kept, drawn.referenceCount, drawn.references[0].count], [400, 1, 400]);
+  const count = 250000, hex = n => n.toString(16).padStart(12, "0");
+  const {model, report} = WaffleTranslators.import([board(Array.from({length: count}, (_, i) =>
+    `(segment (start ${i % 500} ${i / 500 | 0}) (end ${i % 500 + .5} ${i / 500 | 0}) (width 0.1) (layer "F.Cu") (net 1) (uuid "00000000-0000-4000-8000-${hex(i)}"))`).join("\n"))], {referencePage: {kind: "track", offset: 0, limit: 1}});
+  assert.equal(model.documents[0].items.length, count);
+  const tracks = report.kinds.find(k => k.kind === "track");
+  assert.equal(tracks.kept, count);
+  assert.ok(tracks.referenceCount < count, "the last tracks are counted, not listed");
+  assert.equal([...WaffleTranslatorRegistry.references(tracks)].reduce((n, r) => n + r.count, 0), count);
+  assert.equal(report.notes.filter(n => /more objects than the report lists/.test(n)).length, 1);
+  assert.equal(report.notes.filter(n => /Net classes and board limits were not read/.test(n)).length, 1, "a note is in the report once");
+  console.log("PASS a large KiCad board imports with a report that counts what it cannot list");
+}

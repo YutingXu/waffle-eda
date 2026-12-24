@@ -91,7 +91,7 @@ globalThis.WaffleKiCadImport = (() => {
     function record(kind, status, node, target, reason) {
       const source = {file, object: address(node)};
       if (target && sink.track) sink.track(kind, status, source, target, reason);
-      else sink.add(kind, status, source, reason);
+      else sink.add(kind, status, source, reason, isL(target) ? target.length : 1);
     }
     function produced(domain, node, items, first) {
       if (!sink.produced) return;
@@ -639,6 +639,8 @@ globalThis.WaffleKiCadImport = (() => {
           audit.record("part", why ? "approximated" : "kept", fp, item, why);
           audit.produced("pcb", fp, [item], 0);
         }
+        // A large board has several hundred thousand footprint drawings: those kept as they are share their footprint's address.
+        const kept = {label: [], graphic: []};
         for (const child of children) {
           const {k} = child;
           if (k[0] === "pad") {
@@ -655,9 +657,12 @@ globalThis.WaffleKiCadImport = (() => {
           } else {
             const target = shared.footprint.shapes[child.shapeIndex];
             const reason = reasons(curved(k) && !target.arc ? tessellated : "", dashed(k) ? solidLine : "", lockedOf(k, k[0] === "fp_text" || k[0] === "property" ? 3 : 1) ? childLock : "");
-            audit.record(target.kind === "text" ? "label" : "graphic", reason ? "approximated" : "kept", k, target, reason);
+            const kind = target.kind === "text" ? "label" : "graphic";
+            if (reason) audit.record(kind, "approximated", k, target, reason);
+            else kept[kind].push(target);
           }
         }
+        for (const [kind, targets] of Object.entries(kept)) if (targets.length) audit.record(kind, "kept", fp, targets);
       }
     }
 
