@@ -273,6 +273,26 @@ async function mergeSides(page) {
   }
 }
 
+// One side deletes a board, the other gives it rules of its own: the merged rules name it no more.
+async function mergeDeletedBoard(page) {
+  const [gone, before] = await page.evaluate(async () => {
+    const [R] = await WaffleLazy.need(["WaffleRules", "WaffleMergeUI"]), h = WaffleNavHost, base = structuredClone(h.project()), copy = Waffle.sheet("pcb", "Second");
+    base.documents.push(copy);
+    const own = p => { const d = p.documents.find(x => x.id === copy.id), set = structuredClone(R.stored(d, p)); set.list.find(r => r.type === "clearance").gap = .77; R.store(d, p, set, undefined, {alone: true}); };
+    WaffleProjectRules.edit(base, () => {});
+    const ours = structuredClone(base), theirs = structuredClone(base);
+    own(ours); theirs.documents = theirs.documents.filter(x => x.id !== copy.id);
+    if (!JSON.stringify(ours.rules).includes(copy.id)) throw Error("The second board has no rules of its own");
+    await WaffleMergeUI.open(h, {base, ours, theirs});
+    return [copy.id, JSON.stringify(R.stored(base.documents.find(d => d.kind === "pcb"), base).list)];
+  });
+  const dialog = page.getByRole("dialog", {name: /^Merge result · /});
+  await dialog.getByRole("button", {name: "Apply to editor", exact: true}).click();
+  await dialog.waitFor({state: "detached"});
+  assert.deepEqual(await page.evaluate(gone => { const p = WaffleNavHost.project(); return [p.documents.some(d => d.id === gone), JSON.stringify(p.rules).includes(gone)]; }, gone), [false, false]);
+  assert.equal(await page.evaluate(() => { const p = WaffleNavHost.project(); return JSON.stringify(WaffleRules.stored(p.documents.find(d => d.kind === "pcb"), p).list); }), before, "the board that stays reads its rules as before");
+}
+
 async function privateBranchSwitch(page) {
   await page.evaluate(async () => {
     const panel = await WaffleLazy.need("WaffleHistoryPanel");
@@ -358,7 +378,7 @@ async function run(browser) {
   const server = appServer();
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   try {
-    for (const test of [boardRevisions, jobVariants, releaseComparison, createBranch, mergeSides, mergeSwitch, privateBranchSwitch, comparison]) {
+    for (const test of [boardRevisions, jobVariants, releaseComparison, createBranch, mergeSides, mergeDeletedBoard, mergeSwitch, privateBranchSwitch, comparison]) {
       const {page, errors} = await page_(browser, "http://127.0.0.1:" + server.address().port);
       try {
         await test(page);

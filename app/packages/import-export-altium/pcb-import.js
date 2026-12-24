@@ -3,6 +3,7 @@
 // Altium PCB coordinates increase upward. Waffle uses screen-oriented millimetres.
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../../kernel/geometry/resolved-geometry-curves.js");
 if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/altium-records.js"); else if (typeof require === "function") require("../../shared/parsers/altium-records.js"); }
+if (!globalThis.WaffleAltiumStackup && typeof require === "function") require("./altium-stackup.js");
 globalThis.WafflePCB = (() => {
   const A = Waffle, R = WaffleAltiumRecords;
   const unit = R.TICK;
@@ -354,11 +355,22 @@ globalThis.WafflePCB = (() => {
   }
   const linesOf=ring=>ring.map((a,i)=>({kind:"line",a,b:ring[(i+1)%ring.length]}));
   const truth=s=>/^(true|1|t)$/i.test(s||"");
+  // Newer files end a flat record (region, board region or 3D body) with its authored contour in the
+  // shape stream's form, which the flat rings already draw. Where those rings end.
+  function ringsEnd(v,start,end,holeCount){
+    let c=start;
+    for(let r=0;r<=holeCount;r++){
+      if(c+4>end)return end;
+      c+=4+16*v.getUint32(c,true);
+    }
+    return c+4<=end&&end-c-4===37*(v.getUint32(c,true)+1)?c:end;
+  }
   // Both Region streams have the same property header. The shape stream's outer contour
   // uses N+1 37-byte vertices; its closing point repeats the first XY, sometimes with a
   // different arc flag. Interior contours in BOTH streams are counted pairs of doubles.
   function regionGeometry(bytes,start,end,holeCount,extended){
     const v=view(bytes),rings=[];let c=start,contour=null;
+    if(!extended)end=ringsEnd(v,start,end,holeCount);
     function count(stride,closure){
       if(c+4>end)throw Error("Truncated region contour.");
       const n=v.getUint32(c,true);c+=4;
@@ -415,7 +427,7 @@ globalThis.WafflePCB = (() => {
       try{
         if(bytes[c.i++]!==11)throw Error("Unsupported region frame.");
         block(bytes,c);
-        const end=c.i,header=regionHeader(bytes,at+5,end),{p,start}=header;
+        const header=regionHeader(bytes,at+5,c.i),{p,start}=header,end=extended?c.i:ringsEnd(v,start,c.i,header.holes);
         // The integer anchor is shared with the flattened contour, to one source tick. It
         // keeps source indexes stable even when an older writer omits or reorders twins.
         const min=extended?13:20;
@@ -430,7 +442,7 @@ globalThis.WafflePCB = (() => {
           if(n+1>(end-start-4)/37)throw Error("Truncated shape-based contour.");
           for(let i=0;i<n;i++)if(bytes[start+4+37*i]===1){curved=true;break;}
         }
-        rows.push({...header,bytes,v,at,end,extended,index:record,meta,anchor:[x,y],curved});
+        rows.push({...header,bytes,v,at,end,authored:end<c.i,extended,index:record,meta,anchor:[x,y],curved});
       }catch(error){result.damaged=true;onInvalid?.(record,error.message);report("Truncated "+(extended?"ShapeBasedRegions6":"Regions6")+" or invalid region record: "+error.message);if(c.i<=at+5)break;}
     }
     return result;
@@ -895,7 +907,7 @@ globalThis.WafflePCB = (() => {
   // (V7 LAYER<57..72>MECHKIND, V8 LAYER_V8_<n>MECHKIND by its LAYERID 0x1020001 + k - 1) and the
   // MECHPAIR<n>L1/L2 pairs that swap on a flip; the Layer Stack Manager document
   // (V9_STACKCUSTOMDATA) and the per-layer copper orientation.
-  function unkeptBoardSettings(p,notes){
+  function unkeptBoardSettings(p,notes,managerStack){
     if(!p)return;
     const kinds=new Map(),pairs=[];
     for(let id=57;id<=72;id++)if(truth(p["LAYER"+id+"MECHENABLED"])&&p["LAYER"+id+"MECHKIND"])kinds.set(id-56,p["LAYER"+id+"MECHKIND"]);
@@ -909,7 +921,7 @@ globalThis.WafflePCB = (() => {
     if(kinds.size)notes.push("Mechanical layer kinds are not kept: "+[...kinds].sort((a,b)=>a[0]-b[0]).map(([k,v])=>"Mechanical "+k+" "+clean(v)).join(", ")+".");
     if(pairs.length)notes.push("Mechanical layer pairs are not kept: "+pairs.join(", ")+". Flipping a part in Waffle leaves its mechanical shapes on their layer.");
     if(p.V9_STACKCUSTOMDATA||Object.keys(p).some(k=>/COPPERORIENTATION$/.test(k)))
-      notes.push("The layer stack comes from the board's layer table. Altium's Layer Stack Manager data is not imported: surface finish, copper orientation and the material and impedance properties it stores.");
+      notes.push(managerStack?"Altium's copper orientation and impedance properties are not imported.":"The layer stack comes from the board's layer table. Altium's Layer Stack Manager data is not imported: surface finish, copper orientation and the material and impedance properties it stores.");
   }
   // Objects on Mechanical 17-32 keep the source layer name (MECHANICAL26): Waffle's "Mechanical 17".."19" are
   // KiCad's and Eagle's technical layers (adhesive, margin, glue), and every earlier import kept the raw name,
@@ -1698,9 +1710,18 @@ globalThis.WafflePCB = (() => {
       if (ring.length > 3 && Math.hypot(ring[0][0] - ring.at(-1)[0], ring[0][1] - ring.at(-1)[1]) < 1e-8) ring.pop();
       return ring;
     }
+    const report = text => notes.push(text);
+    // One damaged body costs that body, never the board.
+    function addBody(p, owner, rings, layerName, sourceRecord, contour, shapeRecord) {
+      try { add(p, owner, rings, layerName, sourceRecord, contour, shapeRecord); }
+      catch (error) {
+        report("A 3D body could not be imported. " + error.message);
+        evidence?.("3D body", sourceRecord, "dropped", null, error.message);
+      }
+    }
     if (ascii) {
       let index = 0;
-      for (const p of ascii) if (/^componentbody$/i.test(p.RECORD)) {
+      const outlines = p => {
         const rings = [], holes = Number(p.HOLECOUNT || 0);
         if (!Number.isInteger(holes) || holes < 0 || holes > 256) throw Error("Invalid 3D body hole count.");
         for (let h = 0; h <= 256; h++) {
@@ -1719,10 +1740,16 @@ globalThis.WafflePCB = (() => {
         }
         const {shape, points} = outline(p);
         if (shape && rings.length) rings[0] = points;
+        return {rings, contour: shape?.contour};
+      };
+      for (const p of ascii) if (/^componentbody$/i.test(p.RECORD)) {
+        let rings = [], contour;
+        try { ({rings, contour} = outlines(p)); }
+        catch (error) { report("A 3D body contour could not be read. " + error.message); }
         const record = p["WAFFLE.SOURCERECORD"], twin = p["WAFFLE.SHAPERECORD"];
         const sourceRecord = /^(?:(?:shapebased)?componentbodies6|footprint)\/data#\d{1,6}$/.test(record) ? record : "componentbodies6/data#" + index;
         const shapeRecord = /^shapebasedcomponentbodies6\/data#\d{1,6}$/.test(twin) ? twin : null;
-        add(p, p.COMPONENT == null ? noOwner : +p.COMPONENT, rings, layer(p.V7_LAYER || p.LAYER), sourceRecord, shape?.contour, shapeRecord);
+        addBody(p, p.COMPONENT == null ? noOwner : +p.COMPONENT, rings, layer(p.V7_LAYER || p.LAYER), sourceRecord, contour, shapeRecord);
         index++;
       }
     } else {
@@ -1746,7 +1773,7 @@ globalThis.WafflePCB = (() => {
           if (twin) twin.shapeRecord = sourceRecord;
           // The flat STEP outline is only metadata. The shape twin can supply
           // exact arcs for an extrusion; it does not constitute a second part.
-          if (twin && p["MODEL.MODELTYPE"] === "1" && twin.rings.length) continue;
+          if (twin && p["MODEL.MODELTYPE"] === "1" && twin.rings.length && !twin.authored) continue;
           const frame = twin || {p, owner, layerName, sourceRecord, rings: []};
           if (!twin) {
             flat.push(frame);
@@ -1759,19 +1786,20 @@ globalThis.WafflePCB = (() => {
             for (const ring of rings) checkRing(ring);
             frame.rings = rings;
             frame.contour = contour;
+            frame.authored = !extended && ringsEnd(v, cursor, end, holes) < end;
           } catch (error) {
-            if (twin) notes.push("The editable 3D body outline could not be read. Its stored contour was used.");
-            else notes.push("A 3D body contour could not be read. " + error.message);
+            if (twin) report("The editable 3D body outline could not be read. Its stored contour was used.");
+            else report("A 3D body contour could not be read. " + error.message);
           }
         }
       }
       if (inline) for (const entry of inline) {
-        try { frames("footprint/data", false, entry); } catch (error) { notes.push("A library 3D body could not be read. " + error.message); }
+        try { frames("footprint/data", false, entry); } catch (error) { report("A library 3D body could not be read. " + error.message); }
       }
       else for (const [key, extended] of [["componentbodies6/data", false], ["shapebasedcomponentbodies6/data", true]]) {
-        try { frames(key, extended); } catch (error) { notes.push("3D body records could not be read. " + error.message); }
+        try { frames(key, extended); } catch (error) { report("3D body records could not be read. " + error.message); }
       }
-      for (const f of flat) add(f.p, f.owner, f.rings, f.layerName, f.sourceRecord, f.contour, f.shapeRecord);
+      for (const f of flat) addBody(f.p, f.owner, f.rings, f.layerName, f.sourceRecord, f.contour, f.shapeRecord);
     }
     if (counts.step || counts.extruded || counts.unsupported) doc.bodyModelVersion = 1;
     if (used.size) doc.bodyModels = [...used.values()];
@@ -1780,7 +1808,7 @@ globalThis.WafflePCB = (() => {
     if (counts.unsupported) notes.push(counts.unsupported + " body record(s) use an unsupported 3D model type.");
     if (counts.union) notes.push("3D bodies in Altium unions, which Waffle does not keep as unions (" + counts.union + "). Their parts keep their own union.");
   }
-  function read(name,streams,ascii,{appearance=true,drillDrawing=true,textPlacement=2,bodyGeometry=true,legacyArcPaths=false,nativeText=true,locks=true,unions=true,smartUnions=unions,fidelity=null}={}) {
+  function read(name,streams,ascii,{appearance=true,drillDrawing=true,textPlacement=2,bodyGeometry=true,legacyArcPaths=false,nativeText=true,locks=true,unions=true,smartUnions=unions,rigidFlex=true,fidelity=null}={}) {
     if(textPlacement && textPlacement!==1)textPlacement=2;
     const isLib=/\.pcblib$/i.test(name),doc=A.sheet("pcb",name.replace(/\.[^.]+$/,""));
     // Stable ids (altium-ids.js): UNIQUEIDs and primitive GUIDs, else content; libraries keep fresh ids.
@@ -1797,6 +1825,10 @@ globalThis.WafflePCB = (() => {
     const counts=new Map(),notes=[],library=[],parts=new Map(),nets=new Map(),pours=[];
     let ruleRefs,libraryRules;
     const report=(key,n=1)=>counts.set(key,(counts.get(key)||0)+n);
+    const coverlayDropped=src=>{
+      report("Coverlay outlines not kept, as Waffle draws the coverlay from the layer stack and the board regions");
+      evidence?.("Coverlay outline",src,"dropped",null,"Waffle draws the coverlay from the layer stack and the board regions.");
+    };
     // One unionId per source union index, the same on every read of the file (the Altium copy re-reads it).
     const unionOf=n=>"union:"+(ids?ids.link("union:"+n):"altium-"+n);
     const evidence=fidelity && ((kind,ref,status,target,reason)=>{
@@ -1848,6 +1880,28 @@ globalThis.WafflePCB = (() => {
         doc.stackup=stack.stackup;
         if(Object.keys(stack.ruleLayers).length)doc.sourceRuleLayers=stack.ruleLayers;
       }
+    }
+    // A board region record for board(), which names a region that has no readable outline and why.
+    function flexRow(p,ref,geometry){
+      const fail=error=>({p,ref,points:null,holes:0,why:error.message});
+      try{const {rings}=geometry();return {p,ref,points:rings[0],holes:rings.length-1};}catch(error){return fail(error);}
+    }
+    // Substacks, board regions and bending lines replace the legacy stack only on a board that uses them
+    // (altium-stackup.js board()). An import made before they were read has no stamp, and its Altium copy
+    // re-reads the source without them (source-copy.js passes rigidFlex: false).
+    function readRigidFlex(p,rows){
+      if(!rigidFlex)return false;
+      // The layer list of a single-sided board ends at the top layer, and only the bottom layer still points back.
+      const oneSided=!stack&&p.LAYER1NEXT==="0"&&p.LAYER32PREV==="1";
+      const own=oneSided?layerStack({...p,LAYER1NEXT:"32"}):stack;
+      const found=globalThis.WaffleAltiumStackup.board(p,rows,own?.stackup,doc.outline);
+      if(!found?.stackup&&!stack&&p.LAYER1NAME!=null)notes.push("The layer stack could not be read, so the board keeps a default one: its layer list has "+(oneSided?"one copper layer":"no way from the top to the bottom layer")+".");
+      if(!found)return false;
+      notes.push(...found.notes);
+      if(!found.stackup)return false;
+      doc.stackup=found.stackup;doc.sourceFlexVersion=1;
+      for(const row of rows)evidence?.("Board region",row.ref,row.points?"approximated":"dropped",null,row.points?"Outline, substack and bending lines translated.":"The region has no readable outline.");
+      return true;
     }
     function component(p,i,sourceRecord,ref=sourceRecord){
       let heightError=false;
@@ -1955,11 +2009,15 @@ globalThis.WafflePCB = (() => {
       // Net classes, pair classes and pairs (signals.js reads them as tags and signals; altium-rules.js classes()).
       const classLines=isLib?[]:ascii.split(/\r\n|\r|\n/).filter(s=>/(?:^|\|)RECORD=(?:Class|DifferentialPair)(?:\||$)/i.test(s)).map(s=>R.decodeAsciiUtf8Line(s.replace(/^\|/,"")));
       // Designer spreads one board's properties across multiple Board records.
-      const boardFields=Object.create(null);
+      const boardFields=Object.create(null),isBoardRegion=p=>p.RECORD?.toLowerCase()==="region"&&regionKind(p,null,false)==="layer stack region";
+      let flexRows=[];
       for(const p of data)if(p.RECORD?.toLowerCase()==="board")Object.assign(boardFields,p);
       if(boardFields.RECORD){
         setBoardGeometry(doc,boardFields,false,true);
-        if(!isLib){readStack(boardFields);mechNames=mechanicalNames(boardFields);classLines.push(...pinPairLines(boardFields));}
+        if(!isLib){readStack(boardFields);mechNames=mechanicalNames(boardFields);
+          flexRows=data.filter(isBoardRegion).map(p=>flexRow(p,at(p),()=>asciiRegion(p)));
+          if(!readRigidFlex(boardFields,flexRows))flexRows=[];
+          classLines.push(...pinPairLines(boardFields));}
       }
       let compIndex=0,netIndex=0;
       for(const p of data){
@@ -1983,6 +2041,7 @@ globalThis.WafflePCB = (() => {
         const id=q?(ids?(p.UNIQUEID?ids.durable("polygon",p.UNIQUEID):ids.content("polygon",q)):A.id()):null;
         const zone=q?{id,...q,...(unionIndex(p)?{unionId:unionOf(unionIndex(p))}:{})}:null;
         if(zone){doc.items.push(zone);produced(zone,at(p));pourEvidence(at(p),zone,lost);}
+        else if(/^coverlayoutline$/i.test(p.POLYGONTYPE||""))coverlayDropped(at(p));
         else{report("Omitted polygon");evidence?.("Polygon pour",at(p),"dropped",null,"Non-copper or invalid polygon.");}
         const key=p.ID!=null?Number(p.ID):ordinal;
         if(Number.isSafeInteger(key)&&key>=0&&key<noOwner){
@@ -2015,6 +2074,7 @@ globalThis.WafflePCB = (() => {
           }
         }
         else if(t==="region"){
+          if(flexRows.length&&isBoardRegion(p))continue;
           const l=layer(p.V7_LAYER||p.LAYER),kind=regionKind(p,l,truth(p.KEEPOUT));
           if(owned&&(!zone||!appearance||!globalThis.WafflePCBPours||kind!=="region"||zone.layer!==l||zone.shelved||zone.cutout||
               zone.powerPlane||zone.fillMode==="hatched"||zone.fillMode==="outline"||p.COMPONENT!=null&&![-1,noOwner].includes(+p.COMPONENT))){
@@ -2137,7 +2197,11 @@ globalThis.WafflePCB = (() => {
       const board=records(get("board"))[0];setBoardGeometry(doc,board,legacyArcPaths);
       if(doc.boardShape&&!legacyArcPaths)doc.sourceArcVersion=1;
       readStack(board);mechNames=mechanicalNames(board);
-      if(!isLib)unkeptBoardSettings(board,notes);
+      const regionStream=get("boardregions"),regionPath=streams.has("boardregions6/data")?"boardregions6/data":"boardregions/data";
+      const tornRegions=[],regionRows=regionRecords(regionStream,false,()=>{},(i,why)=>tornRegions.push(flexRow({},regionPath+"#"+i,()=>{throw Error(why);}))).rows;
+      const flexRead=readRigidFlex(board,[...regionRows.map(r=>
+        flexRow(r.p,regionPath+"#"+r.index,()=>regionGeometry(r.bytes,r.start,r.end,r.holes,false))),...tornRegions]);
+      if(!isLib)unkeptBoardSettings(board,notes,flexRead);
       if(!doc.outline.length)notes.push("No editable board perimeter was present in the Board6 record.");
       const dataPath=key=>streams.has(key+"6/data")?key+"6/data":key+"/data";
       evidence?.("Board settings",dataPath("board")+"#0","approximated",null,"Board geometry, layer stack and supported settings translated.");
@@ -2157,7 +2221,7 @@ globalThis.WafflePCB = (() => {
       // links each island to the copper it touches when the board is first
       // inspected (WafflePolygonPour.adopt). A repour regenerates the fill.
       const zones=get("polygons")?.length?records(get("polygons")):[];
-      const artworkZones=new Map();
+      const artworkZones=new Map(), coverlays=new Set();
       let converted=0,hatched=0,necks=0;
       if(!isLib)zones.forEach((p,i)=>{
         const src=dataPath("polygons")+"#"+i, film=layer(p.LAYER);
@@ -2167,6 +2231,10 @@ globalThis.WafflePCB = (() => {
         if(drawing&&ARTWORK_FILMS.includes(film)&&/^polygon$/i.test(p.POLYGONTYPE||"Polygon")&&
             /^solid$/i.test(p.HATCHSTYLE||"")&&!truth(p.SHELVED)&&!truth(p.KEEPOUT)){
           artworkZones.set(i,{src,film,regions:0});
+          return;
+        }
+        if(/^coverlayoutline$/i.test(p.POLYGONTYPE||"")){
+          coverlays.add(i);coverlayDropped(src);
           return;
         }
         let item=null,lost=0;
@@ -2185,7 +2253,7 @@ globalThis.WafflePCB = (() => {
         notes.push(converted+" polygon pour"+(converted===1?"":"s")+" imported as editable Waffle pours (outline, net, pour order, island removal"+(hatched?", hatch":"")+"). Clearance and connect style come from the design rules.");
         if(necks)notes.push(necks+" pour"+(necks===1?"":"s")+" set Altium's Remove Necks option; a repour removes the necks narrower than its width.");
       }
-      if(zones.length>converted+artworkZones.size)notes.push((zones.length-converted-artworkZones.size)+" unsupported polygon record(s) omitted.");
+      if(zones.length>converted+artworkZones.size+coverlays.size)notes.push((zones.length-converted-artworkZones.size-coverlays.size)+" unsupported polygon record(s) omitted.");
       let letters=null,typefaces,missingFontOutlines=0;
       const letterData=streams.get("lettersgeometry/data");
       if(drawing && textPlacement===2 && letterData?.length){
@@ -2238,6 +2306,7 @@ globalThis.WafflePCB = (() => {
       }
       if(missingFontOutlines)notes.push(missingFontOutlines+" older TrueType string(s) have no usable embedded outlines; these use the available system font.");
       const mapped=new Set(["board","nets","components",...Object.keys(binaryTypes)]);
+      if(flexRead)mapped.add("boardregions");
       if(placed.some(part=>part.def.parameters))mapped.add("primitiveparameters");
       if(bodyGeometry && (streams.get("componentbodies6/data")?.length || streams.get("shapebasedcomponentbodies6/data")?.length)){
         componentBodies(doc,parts,streams,null,notes,null,evidence);
@@ -2261,10 +2330,13 @@ globalThis.WafflePCB = (() => {
           const r=flat||shape,{p,net,owner,poly}=r;
           if(flat&&shape)pairs++;
           const kind=regionKind(p,r.layer,r.keep);
-          const ref=dataPath(flat?"regions":"shapebasedregions")+"#"+r.index;
-          if(flat&&shape)evidence?.("Region contour",dataPath("shapebasedregions")+"#"+shape.index,"kept",null,"Matched to the stored region from this source record.");
+          // A flat record with its authored contour was once unreadable, so imports name the shape record.
+          const shaped=shape&&flat?.authored, refs=[dataPath("regions")+"#"+flat?.index,dataPath("shapebasedregions")+"#"+shape?.index];
+          const ref=refs[flat&&!shaped?0:1];
+          if(flat&&shape)evidence?.("Region contour",refs[shaped?0:1],"kept",null,"Matched to the stored region from this source record.");
           const artwork=artworkZones.get(poly), overlay=artwork&&kind==="region"&&r.layer===artwork.film&&owner===noOwner&&net===noOwner&&
             /^\d+$/.test(p.SUBPOLYINDEX||"");
+          if(coverlays.has(poly)){evidence?.("Coverlay outline",ref,"dropped",null,"The stored face of a coverlay outline.");continue;}
           if(poly!==noOwner&&!overlay){
             if(kind==="region"&&drawing&&zones.length&&globalThis.WafflePCBPours){
               try{
@@ -2279,7 +2351,7 @@ globalThis.WafflePCB = (() => {
           try{
             // Stored fills and other tessellated artwork keep their native double precision.
             // Authored regions prefer actual arcs. An older file may have only one stream.
-            const preferred=shape&&(!flat||truth(p.ISSHAPEBASED)||shape.curved||kind==="board cutout")?shape:r;
+            const preferred=shape&&(!flat||shaped||truth(p.ISSHAPEBASED)||shape.curved||kind==="board cutout")?shape:r;
             let g,warning;
             try{g=regionGeometry(preferred.bytes,preferred.start,preferred.end,preferred.holes,preferred.extended);}
             catch(error){
@@ -2444,6 +2516,8 @@ globalThis.WafflePCB = (() => {
         def.source.itemHash=hashSmartItems(members);
       }
     }
+    // Cutouts are read after the board record, so the regions are fitted once they are all there.
+    if(doc.sourceFlexVersion)notes.push(...globalThis.WaffleAltiumStackup.fitRegions(doc));
     // An Altium hatch can be stored entirely as source-owned tracks and arcs.
     if(!isLib&&appearance&&globalThis.WafflePCBPours&&doc.items.some(i=>i.sourcePour!=null)){
       (doc.pcbDrawing||={annotations:{}}).sourceFill=true;

@@ -401,7 +401,7 @@ globalThis.WaffleDragReroute = (() => {
     function routePair(u, ms, final) {
       const [p, n] = u.conns, deadline = C.clock() + ms, d = (u.gap + u.w) / 2;
       if (!u.ctx || u.ctx.epoch !== W.hullEpoch) {
-        u.ctx = C.makeContext(W, rules, {layer:p.layer, hw:d + u.w / 2, net:p.net, net2:n.net, netName:p.netName, net2Name:n.netName, base:p.base, dirs:{"45":8, "90":4, any:16}[p.base]});
+        u.ctx = C.makeContext(W, rules, {layer:p.layer, hw:d + u.w / 2, lane:d, net:p.net, net2:n.net, netName:p.netName, net2Name:n.netName, base:p.base, dirs:{"45":8, "90":4, any:16}[p.base]});
         u.ctx.epoch = W.hullEpoch;
       }
       const cx = u.ctx, cP = ctxFor(p), cN = ctxFor(n);

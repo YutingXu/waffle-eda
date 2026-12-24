@@ -111,3 +111,18 @@ for (const at of [0, 1]) {
     assert.equal(index.at(10, 5), -1, "its new hole is a hole");
   } finally { performance.now = real; }
 }
+// The openings of a hatched pour are no voids: a trace over the hatch keeps its reference. The clearance of a via is one.
+{
+  require(appFile("polygon-pour.js"));
+  const board = fillMode => {
+    const d = Waffle.sheet("pcb", "Hatch");
+    d.outline = [[0, 0], [60, 0], [60, 20], [0, 20]];
+    d.items.push({id: "g", kind: "via", x: 5, y: 4, diameter: .6, drill: .3, net: "GND", layer: "Multi"}, {id: "v", kind: "via", x: 30, y: 6, diameter: 1.4, drill: .3, net: "OTHER", layer: "Multi"},
+      {id: "t", kind: "track", net: "S", layer: "Top", width: .1, points: [[5, 10.13], [25, 10.13], [27, 12], [55, 12]]}, {id: "u", kind: "track", net: "OVER", layer: "Top", width: .1, points: [[25, 6.9], [35, 6.9]]},
+      {id: "p", kind: "polygon", net: "GND", layer: "Bottom", points: [[1, 1], [59, 1], [59, 19], [1, 19]], fillMode, hatchPitch: .5, hatchWidth: .15, hatchAngle: 45});
+    d.pcbDrawing = {pours: WafflePolygonPour.pour(d, null, d.items.at(-1), {})};
+    return WaffleSI.analyze(d, new Map(), {boardNetsDoc: d}).events.filter(e => e.kind === "void" || e.kind === "partial").map(e => e.net);
+  };
+  assert.deepEqual([...new Set(board("solid"))], ["OVER"]);
+  assert.deepEqual([...new Set(board("hatched"))], ["OVER"]);
+}

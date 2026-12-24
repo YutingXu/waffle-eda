@@ -18,7 +18,7 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 // Every candidate is checked against copper of other nets (WaffleRouter's
 // clearance world), pads, NPTH holes, keep-outs, the board edge and cutouts,
 // hole-to-hole spacing (all existing drills and the other new vias), other
-// nets' poured copper, flex regions (WaffleStackup.regionsResolved) and, when
+// nets' poured copper, board regions and bends (region-limits.js) and, when
 // pour-aware, the stitch net's poured copper. A failing candidate can be
 // nudged along the path, then outwards, to the nearest legal spot.
 //
@@ -315,23 +315,6 @@ globalThis.WaffleViaFence = (() => {
     pourCache.set(pours, c);
     return c;
   }
-  function flexRegions(board, defs) {
-    const S = globalThis.WaffleStackup;
-    if (!S || typeof S.regionsResolved !== "function") return [];
-    let list; try { list = S.regionsResolved(board, defs) || []; } catch { return []; }
-    const out = [];
-    for (const r of Array.isArray(list) ? list : list.regions || []) {
-      if (!r) continue;
-      const flex = r.flex === true || r.rigid === false || /flex/i.test(String(r.kind || r.type || r.role || ""));
-      const pts = r.outline || r.points || r.polygon || r.contour;
-      if (flex && Array.isArray(pts) && pts.length >= 3 && Array.isArray(pts[0])) out.push({pts, box:boxOf(pts), margin:0});
-    }
-    // Bend zones, plus the Flex Via Keepout rule's distance (1 mm without a rule).
-    let keep = 1;
-    try { const r = globalThis.WaffleRules?.query?.(board, "flexVias", {}); if (finite(r?.bendKeepout)) keep = r.bendKeepout; } catch { /* default */ }
-    for (const b of list.bends || []) if (Array.isArray(b?.zone) && b.zone.length >= 3) out.push({pts:b.zone, box:boxOf(b.zone), margin:keep});
-    return out;
-  }
   function boardGeometry(board) {
     const BS = globalThis.WaffleBoardShape;
     if (BS?.current) {
@@ -397,7 +380,7 @@ globalThis.WaffleViaFence = (() => {
     let maxHole = 0; for (const h of holes.list) if (h.r > maxHole) maxHole = h.r;
     const geo = boardGeometry(board);
     for (const c of geo.cutouts) c.box = boxOf(c);
-    return {board, defs, opts, W, core, rules, ignore, holes, added, maxHole, geo, pours:pourIndexes(board), flex:flexRegions(board, defs),
+    return {board, defs, opts, W, core, rules, ignore, holes, added, maxHole, geo, pours:pourIndexes(board),
       layers:copperKeys(board, defs), project:opts.project, done:() => W.scene.reset()};
   }
   // Checker for one stitch net and via size.
@@ -427,11 +410,14 @@ globalThis.WaffleViaFence = (() => {
     if (params.avoidOtherPours !== false) for (const k of spanned) for (const n of env.pours.byLayer.get(k)?.keys() || []) if (n !== net) { const ix = env.pours.get(k, n); if (ix) others.push(ix); }
     const margin = finite(params.pourMargin) ? params.pourMargin : 0.05;
     const minEdge = {value:0};
+    // Board regions without an end layer of the via and, unless the fence may enter flex, the Flex Via Keepout rule.
+    const ask = params.avoidFlex === false ? () => null : (type, subject) => rules.ask([type], subject);
+    const zones = W.limits?.vias(ask, net, lo, hi);
     function test(x, y) {
       if (!core.insideOutline(W, x, y)) return "edge";
       for (const c of env.geo.cutouts) if (x > c.box[0] - reach && x < c.box[2] + reach && y > c.box[1] - reach && y < c.box[3] + reach && (inRing(x, y, c) || ringDist(c, x, y) < r + edgeClr - TOL)) return "edge";
       if (minEdge.value > 0 && env.geo.outline && (ringDist(env.geo.outline, x, y) < minEdge.value - 1e-6 || env.geo.cutouts.some(c => ringDist(c, x, y) < minEdge.value - 1e-6))) return "edge";
-      if (params.avoidFlex !== false) for (const f of env.flex) { const m = r + f.margin; if (x > f.box[0] - m && x < f.box[2] + m && y > f.box[1] - m && y < f.box[3] + m && (inRing(x, y, f.pts) || ringDist(f.pts, x, y) < m)) return "flex"; }
+      if (zones && W.limits.viaDenial(zones, [x, y], r, hr)) return "flex";
       if (env.holes.hit(x, y, hr, holeGap, env.maxHole, env.ignore) || env.added.hit(x, y, hr, holeGap, hr, null)) return "hole";
       for (const ix of needIdx) if (!ix.inside(x, y) || !ix.clear(x, y, margin)) return "pour";
       for (const ix of others) if (ix.inside(x, y) || !ix.clear(x, y, r)) return "otherPour";

@@ -94,7 +94,7 @@ globalThis.WaffleProblemHover = (() => {
     hint: t("problems.hover.hint"), waived: t("problems.hover.waived")})[s] || s;
   const words = v => v.hint ? t("problems.hover.after_compile", {severity: word(v.hint)}) : word(v.severity);
   function describeCheck(v) {
-    const K = G.WaffleChecks, title = safe(() => K.title(v.check)) || v.check;
+    const title = G.WaffleFindings.title(v.check);
     let text = String(v.text || "");
     // The unified text starts with the rule's or check's name; the card's title already says it.
     for (const lead of [v.ruleName, title]) if (lead && text.startsWith(lead + ": ")) { text = text.slice(lead.length + 2); break; }

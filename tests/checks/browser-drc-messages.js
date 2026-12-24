@@ -144,8 +144,8 @@ async function warmWorker(page) {
       {...A.sheet("pcb","Warm board"),id:"warm-board",outline:[[-2,-2],[12,-2],[12,12],[-2,12]],
         items:[track("a","A",0),track("b","B",5),track("c","C",9),track("d","D",11)]}];
     const log = window.warm = {calls:[], resets:0, terminated:0, idle:[], converted:0, held:null};
-    // Count conversions to the check store's shape: the board's adapter reads this object.
-    globalThis.WaffleChecks = {...K, fromDRC(...args) {log.converted++; return K.fromDRC(...args);}};
+    // Count conversions to findings: the board's adapter reads this object.
+    const D = WaffleDRCFindings; globalThis.WaffleDRCFindings = {...D, fromDRC(...args) {log.converted++; return D.fromDRC(...args);}};
     const W = Worker.prototype, post = W.postMessage, terminate = W.terminate, setTimer = window.setTimeout;
     // (the check worker: the one sent a board or a check. The design worker's own 30 s idle wait lets that one go.)
     const checking = new WeakSet();
@@ -181,7 +181,7 @@ async function warmWorker(page) {
       if (ms === 30000) log.idle.push({id, fn});
       return id;
     };
-    log.restore = () => {W.postMessage = post; W.terminate = terminate; window.setTimeout = setTimer; globalThis.WaffleChecks = K;};
+    log.restore = () => {W.postMessage = post; W.terminate = terminate; window.setTimeout = setTimer; globalThis.WaffleDRCFindings = D;};
     await h.replaceProject(p,{force:true,dirty:false});
     log.terminated = 0; // the replaced project's worker
     h.selectDocument("warm-board");

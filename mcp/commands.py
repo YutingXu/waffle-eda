@@ -43,7 +43,7 @@ MODULES.update({
     "dynamic-symbol": _mod("packages/schematic-authoring/dynamic-symbol", "model", "library", "footprint-wizard"),
     "legacy-command-contract": _mod("shell/commands-keymap/legacy-command-contract", optional=False),
     "commands-headless": _mod("shell/commands-keymap/commands-headless", "model", "wire-edit", "legacy-command-contract", optional=False),
-    "checks": _mod("shell/problems-diagnostics/checks", "model", "waivers"),  # unified checks: check, waive, waivers
+    "checks": _mod("shell/problems-diagnostics/checks", "model", "waivers", "drc-findings"),  # unified checks: check, waive, waivers
     "eco-findings": _mod("packages/eco-netlist/eco-findings"),  # Update PCB changes as cross.sync findings (checks-cross)
     "checks-cross": _mod("shell/problems-diagnostics/checks-cross", "checks", "eco", "eco-findings", "signals"),  # cross-domain checks (check)
     "channel-tabs": _mod("packages/schematic-authoring/channel-tabs", "model", "sch-objects", "hierarchy", "sheet-connections"),  # sheet_cross_refs
@@ -53,7 +53,7 @@ MODULES.update({
     "connector-gen": _mod("packages/library/connector-gen", "generic-parts"),
     "placeholder-parts": _mod("packages/library/placeholder-parts", "generic-parts", "symbol-wizard"),  # placeholders (library-management §14)
     "hdi": _mod("packages/pcb-stackup/hdi", "stackup", "viastack", "rules"),  # hdi-mcp
-    "support-placement": _mod("packages/pcb-placement/support-placement", "model", "connectivity", "board-edit", "pcb-draw"),  # sync-placement
+    "support-placement": _mod("packages/pcb-placement/support-placement", "model", "connectivity", "board-edit", "pcb-draw", "region-limits"),  # sync-placement
     "project-selection": _mod("kernel/model/project-selection", "revision-store", optional=False),
     "revisions": _mod("packages/history-diff-merge/revisions", "project-selection", "variants", optional=False),  # board revisions: loaded with every command (read-only gate)
     "rule-groups": _mod("packages/drc/rule-groups", "model", "rules", "rule-sets"),  # parity-coming-soon: board rule sets
@@ -108,10 +108,38 @@ FENCE_PARAMS = {"type": "object", "maxProperties": 40, "description": "Fence par
                 "stagger, diameter, drill, layers, frequency, ...), in mm.",
                 "additionalProperties": {"type": ["number", "string", "boolean", "null"], "maxLength": 64}}
 
+FLEX_POINT = {"type": "array", "items": MM(-100000, 100000), "minItems": 2, "maxItems": 2}
+FLEX_POINTS = {"type": "array", "items": FLEX_POINT, "minItems": 3, "maxItems": 4096, "description": "Outline [[x, y], ...] in mm."}
+FLEX_ID = S(80, minLength=1)
+FLEX_CHANGE = {"type": "object", "additionalProperties": False, "required": ["action"], "properties": {
+    "action": {"enum": ["split_region", "set_regions", "edit_region", "merge_regions", "add_bend", "edit_bend", "delete_bend",
+                        "add_stiffener", "edit_stiffener", "delete_stiffener"],
+               "description": "split_region: cut the regions line crosses (or only id); each piece keeps the substack. set_regions: replace them all; they must "
+                              "fill the board outline. edit_region: name or substack of one region, or fixed. merge_regions: join ids into the first."},
+    "id": dict(FLEX_ID, description="ID or name of the region, bend or stiffener to change (stackup_get)."),
+    "at": dict(FLEX_POINT, description="edit_region: [x, y] mm inside the region, instead of id."),
+    "ids": {"type": "array", "items": FLEX_ID, "minItems": 2, "maxItems": 100, "uniqueItems": True, "description": "Neighbouring regions, by ID or name."},
+    "line": {"type": "array", "items": FLEX_POINT, "minItems": 2, "maxItems": 500,
+             "description": "[[x, y], [x, y]] in mm, edge to edge. A bend line has two points; a split line may have more."},
+    "regions": {"type": "array", "minItems": 1, "maxItems": 100, "items": {"type": "object", "additionalProperties": False, "required": ["points"], "properties": {
+        "id": FLEX_ID, "name": FLEX_ID, "substack": FLEX_ID, "points": FLEX_POINTS}}},
+    "name": FLEX_ID, "substack": dict(FLEX_ID, description="Substack ID or name; main is the main stack."),
+    "fixed": dict(BOOL, description="edit_region: true keeps this rigid region flat in 3D and STEP while the others fold around it; one per board. Without one it is the largest rigid region."),
+    "radius": MM(0.001, 1000, description="Inside bend radius, mm. Default: what IPC-2223 asks of the region's stack, 1 mm or more."),
+    "angle": MM(-180, 180, description="Degrees; positive folds towards the top side. Default 90."),
+    "width": MM(0, 1000, description="Bend zone across the line, mm. 0 (default): as the radius and angle need."),
+    "order": {"type": ["integer", "null"], "minimum": 1, "maximum": 99, "description": "Fold sequence: lower folds first; null clears it."},
+    "dynamic": dict(BOOL, description="Flexed in use; false (default) is bent once to install."),
+    "side": {"enum": ["Top", "Bottom"]}, "points": FLEX_POINTS, "material": FLEX_ID, "thickness": MM(0.001, 10)},
+    **needs(*[({"action": action}, *fields) for action, *fields in (
+        ("split_region", "line"), ("set_regions", "regions"), ("edit_region", "id"), ("edit_region", "at"), ("merge_regions", "ids"),
+        ("add_bend", "line"), ("edit_bend", "id"), ("delete_bend", "id"),
+        ("add_stiffener", "side", "points", "thickness"), ("edit_stiffener", "id"), ("delete_stiffener", "id"))])}
+
 
 # What each edit command is for, in the order the run_command description lists them.
 GROUPS = ("place and edit items", "move and align", "routing clean-up", "vias and shielding", "rooms and channels",
-          "revisions and variants", "documents, rules and panels")
+          "flex regions, bends and stiffeners", "revisions and variants", "documents, rules and panels")
 
 
 def cmd(description, kind, modules, props, required=(), actions=(), *, group=None):
@@ -241,7 +269,7 @@ COMMANDS = {
     "add_document": cmd("Add a schematic sheet or PCB layout. A schematic takes size and orientation as sheet_setup does (default Altium A4, landscape). Returns the new document's ID as document_id.",
                         "edit", ("sch-appearance",), dict(kind={"enum": ["schematic", "pcb"]}, name=S(200, minLength=1), **SHEET), ["kind", "name"], group="documents, rules and panels"),
     "rename_document": cmd("Rename a document.", "edit", (), dict(document_id=DOC, name=S(200, minLength=1)), ["document_id", "name"], group="documents, rules and panels"),
-    "delete_document": cmd("Delete a document from the project (refuses to delete the last remaining document).", "edit", ("panel", "drawing"), dict(document_id=DOC), ["document_id"], group="documents, rules and panels"),
+    "delete_document": cmd("Delete a document from the project (refuses to delete the last remaining document).", "edit", ("panel", "drawing", "rules"), dict(document_id=DOC), ["document_id"], group="documents, rules and panels"),
     "rename_project": cmd("Rename the project.", "edit", (), dict(name=S(200, minLength=1)), ["name"], group="documents, rules and panels"),
     "list_variants": cmd("List assembly variants and the active one.", "read", (), {}),
     "set_variant": cmd("Switch the active assembly variant (null: the base design).", "edit", (),
@@ -383,6 +411,12 @@ COMMANDS = {
                           microvia={"type": "object", "additionalProperties": False, "properties": {"diameter": MM(0.01, 5), "drill": MM(0.01, 5),
                                                                                                    "ipc4761": {"enum": ["none", "V", "VI", "VII"]}}},
                           pairs=BOOL, rules=BOOL), ["build_up"], group="vias and shielding"),
+    # flex and rigid-flex boards (rigid-flex.js)
+    "flex_setup": cmd("Flex and rigid-flex boards: split the board into regions and give each a substack, and add, edit or delete bend lines and "
+                      "stiffeners. Without changes it lists the substacks, regions, bends (zone width, minimum radius) and stiffeners. The changes "
+                      "run in order as one edit; if one is refused, none is made. stackup_propose makes the flex substack (polyimide, coverlay, adhesive).", "edit",
+                      ("rigid-flex", "rules", "query"),
+                      dict(document_id=DOC, changes={"type": "array", "minItems": 1, "maxItems": 200, "items": FLEX_CHANGE}), group="flex regions, bends and stiffeners"),
     # outputs
     "export_dxf": cmd("Export the board outline, cutouts and chosen layers as DXF into <project>-outputs/dxf.", "read", ("dxf",),
                       dict(document_id=DOC, layers={"type": "array", "items": S(64), "maxItems": 64, "uniqueItems": True}, units={"enum": ["mm", "mil"]},
@@ -523,8 +557,7 @@ COVERAGE = {
     "library-delete": I("deletes the unused component focused in the Library list from the project library. No headless tool removes a library definition; "
                         "list_library reports each definition and its use."),
     "rules": (T, "propose_rule_change"), "stackup": (T, "stackup_propose"), "hdi-setup": (C, "hdi_setup"), "fab-preset": (T, "apply_fab_preset"), "dfm-check": (T, "dfm_check"),
-    "split-region": I("pointer drawing of rigid-flex regions; the stack is edited with stackup_propose."),
-    "add-bend-line": I("pointer drawing of flex bend lines; the stack is edited with stackup_propose."),
+    "split-region": (C, "flex_setup"), "add-bend-line": (C, "flex_setup"), "add-stiffener": (C, "flex_setup"),
     "board-shape": (T, "set_board_outline"), "board-dimensions": (T, "set_board_outline"), "board-cutouts": (T, "set_board_outline"), "board-wizard": (T, "set_board_outline"),
     "board-edit-vertices": (T, "set_board_outline"), "board-cutout-rect": (T, "set_board_outline"), "board-cutout-poly": (T, "set_board_outline"), "viaTemplates": (T, "stackup_propose"), "viaStack": (T, "stackup_propose"),
     "fabProfiles": (C, "activate_rule_set"), "rule-sets": (C, "activate_rule_set"), "mc-sync": (T, "replicate_layout"),
