@@ -99,7 +99,7 @@
   "packages/drc/altium-rule-conversion.js|catch": 1,
   "packages/drc/altium-rules.js|catch": 1,
   "packages/drc/constraints-view.js|catch": 10,
-  "packages/drc/constraints-view.js|dependency": 4,
+  "packages/drc/constraints-view.js|dependency": 3,
   "packages/drc/constraints.js|catch": 10,
   "packages/drc/creepage.js|catch": 7,
   "packages/drc/drc-fixes-ui.js|catch": 1,

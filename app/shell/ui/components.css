@@ -520,8 +520,9 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :is(.ui-row-detail,.ui-row-subtitle) {color:var(--muted);font-size:var(--fs-11)}
 :is(.ui-row) > :is(.ui-row-meta) {grid-column:3;color:var(--muted);font-size:var(--fs-11);font-variant-numeric:tabular-nums;white-space:nowrap}
 :is(.ui-row) > :is(.ui-row-actions) {grid-column:4;display:flex;gap:var(--s-2);--ui-control-height:var(--ctl-h-sm)}
-:where(:root:not([data-pointer=touch])) :is(.ui-row):not(:hover,:focus-within,[aria-selected=true],[aria-current=true],[aria-checked=true]) > :is(.ui-row-actions[data-reveal]),
-:where(:root:not([data-pointer=touch])) :is(.ui-table) tr:not(:hover,:focus-within,[aria-selected=true],[aria-current=true]) > td > :is(.ui-row-actions[data-reveal]) {visibility:hidden}
+:where(:root:not([data-pointer=touch])) :is(.ui-row):not(:hover,:focus-within,[aria-selected=true],[aria-current=true],[aria-checked=true]) > :is(.ui-row-actions[data-reveal]) {visibility:hidden}
+/* A table row is no tab stop, so Tab must reach the actions that its focus shows. */
+:where(:root:not([data-pointer=touch])) :is(.ui-table) tr:not(:hover,:focus-within,[aria-selected=true],[aria-current=true]) > td > :is(.ui-row-actions[data-reveal]) {opacity:0}
 /* A pressable row runs a command: its title takes the accent text ink (an info row stays in ink). */
 :is(.ui-row)[data-press]:not([aria-selected=true],[aria-current=true],[aria-pressed=true]) > .ui-row-text > .ui-row-title {color:var(--accent-text)}
 :where(:root:not([data-pointer=touch])) :is(.ui-row):not(:where(.ui-list:is([data-layout=flush],[data-layout=stacked]) .ui-row)):is(button,a,[role=option],[role=treeitem],[tabindex]):hover:not(:disabled,[aria-disabled=true]),

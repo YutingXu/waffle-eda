@@ -81,14 +81,16 @@ globalThis.WaffleKeymapEditor = (() => {
     const line=K.statusLine(""),lineText=line.querySelector(".ui-status-text");
     let note="",hint="";
     const showStatus=()=>{lineText.textContent=note||hint;};
-    let recording=null,pending=0,off=()=>{};
+    // `editing`: a shortcut being recorded or a context being typed. The table is not drawn again under it: a change of the
+    // key map meanwhile makes it stale, and it is drawn when that ends.
+    let editing=null,pending=0,off=()=>{};
     // Enter in the search or a select changes nothing, as before the builder: Close is not the Enter default.
     const d=WaffleShell.dialog({scope:"app", title:"Keyboard shortcuts",label:"Keyboard shortcuts editor",className:"keymap-dialog",size:"large",height:720,
       // The preset select stays at the head's end: at 880 px the band cannot hold it beside the search whole.
       headActions:[presetPick],toolbar:[searchWrap,seg,scope],body:[pane],status:line,initialFocus:search,
       actions:[{label:"Import…",role:"utility",run:()=>importKeys().then(()=>false)},{label:"Export…",role:"utility",run:()=>exportKeys().then(()=>false)},restore,
         {label:"Close",role:"primary",default:false}],
-      onClose:()=>{stopRecording();off();clearTimeout(pending);I.setOpen(null);ctx.onClose?.();}});
+      onClose:()=>{stopEditing();off();clearTimeout(pending);I.setOpen(null);ctx.onClose?.();}});
     I.setOpen(d);
     function status(t){note=t||"";showStatus();}
     function issues(){
@@ -100,8 +102,8 @@ globalThis.WaffleKeymapEditor = (() => {
       rail.replaceChildren();
       const addItem=(id,label,n,opts={})=>{
         const r=K.row({title:label,meta:K.count(n,opts.danger&&n>0?{tone:"danger",strong:true}:{}),checked:activeCat===id,
-          run:()=>{if(activeCat===id)return;activeCat=id;render();rail.querySelector('.km-cat[aria-checked="true"]')?.focus({preventScroll:true});}});
-        r.classList.add("km-cat");r.dataset.cat=id;
+          run:()=>{if(activeCat===id)return;activeCat=id;render();}});
+        r.classList.add("km-cat");r.dataset.key=id;
         rail.append(r);
       };
       addItem("__all__","All categories",allCount);
@@ -112,8 +114,9 @@ globalThis.WaffleKeymapEditor = (() => {
         for(const [cat,n] of catCounts)addItem(cat,cat,n);
       }
     }
-    function render(){
-      stopRecording();
+    const render=()=>K.keepFocus(pane,draw);
+    function draw(){
+      stopEditing();clearTimeout(pending);
       const q=search.value.trim().toLowerCase(),kind=scope.value,problems=issues(),t=api.table();
       const spokenQuery=q.replace(/\bctrl\b/g,"control").replace(/\bcmd\b/g,"command");
       const conflictTotal=new Set([...problems.values()].flat()).size;
@@ -203,12 +206,11 @@ globalThis.WaffleKeymapEditor = (() => {
       recs.forEach((rec,n)=>{
         const expr=api.contextOf(cmd.when,rec.when),words=api.describeWhen(expr);
         const chip=el("span",null,"ui-chip ui-shortcut-chip"),keys=el("button",null,"ui-shortcut-edit");keys.type="button";
-        keys.dataset.binding=String(rec.index);
         const spoken=bindings[n];
         keys.append(WaffleShortcut.render(rec.key, {variant:"inline"}));
         keys.setAttribute("aria-label","Change "+spoken+" for "+title+(words?", "+words:""));
         keys.title=summary+(words||"Always")+(expr?" ("+expr+")":"")+"\nClick to record a new key.";
-        keys.onclick=()=>record(tr,keyCell,cmd,rec);
+        keys.onclick=()=>record(tr,keyCell,cmd,rec,keys);
         chip.append(keys,button("×",()=>{api.removeBinding(cmd.id,rec);status("Removed "+spoken+" from "+title+".");},"ui-chip-remove","Remove "+spoken+" for "+title));
         if(flagged[n]){const why=api.checkKey(rec.key,rec.when,cmd.id).problems.join(" ");chip.dataset.invalid="true";keys.title=why+"\n"+keys.title;keys.setAttribute("aria-description",why);tr.dataset.state="conflict";}
         chips.append(chip);
@@ -224,20 +226,20 @@ globalThis.WaffleKeymapEditor = (() => {
       for(const [w,rec] of contexts){
         const expr=api.contextOf(cmd.when,w),words=api.describeWhen(expr);
         const label="Edit the context of "+api.display(rec.key,true)+": "+(expr||"always");
-        const b=K.button(words||"Always",{variant:"quiet",size:"sm",title:words?words+"\n"+label:label,run:()=>editWhen(whenCell,cmd,rec)});
+        const b=K.button(words||"Always",{variant:"quiet",size:"sm",title:words?words+"\n"+label:label,run:()=>editWhen(whenCell,cmd,rec,b)});
         b.setAttribute("aria-label",label);b.classList.add("km-ctx");whenWrap.append(b);
       }
       whenCell.append(whenWrap);
       // + shows on hover and keyboard focus (always on touch); a modified command keeps its User badge and reset in view.
       const act=el("td",null,"km-actions"),reveal=el("span",null,"ui-row-actions");reveal.dataset.reveal="";
       if(modified)act.append(K.badge("User","accent"));
-      const add=K.iconButton("plus","Add a key for "+title,{size:"sm",run:()=>record(tr,keyCell,cmd,null)});
+      const add=K.iconButton("plus","Add a key for "+title,{size:"sm",run:()=>record(tr,keyCell,cmd,null,add)});
       add.classList.add("km-add");reveal.append(add);act.append(reveal);
       if(modified){const kept=el("span",null,"ui-row-actions");kept.append(K.iconButton("undo","Reset "+title,{size:"sm",run:()=>{api.resetCommand(cmd.id);status(title+" reset.");}}));act.append(kept);}
       tr.append(name,keyCell,whenCell,act);return tr;
     }
-    function record(tr,cell,cmd,rec){
-      stopRecording();
+    function record(tr,cell,cmd,rec,opener){
+      stopEditing();
       const chords=[],presses=[],box=el("span",null,"ui-shortcut-recorder"),keysOut=el("span"),help=el("small");
       const title=cmd.titles?.[scope.value]||cmd.title,prevState=tr.dataset.state||"";
       help.append("Press keys · ",WaffleShortcut.render("Enter",{variant:"inline"})," · ",WaffleShortcut.render("Escape",{variant:"inline"}));
@@ -249,7 +251,7 @@ globalThis.WaffleKeymapEditor = (() => {
       box.append(keysOut,help);box.tabIndex=-1;cell.replaceChildren(box);tr.dataset.state="recording";
       let timer=0;
       const finish=()=>{
-        stopRecording();
+        stopEditing();opener.focus();
         try{
           if(!chords.length)return;
           const text=chords.join(" "),press=presses.join(" ");
@@ -257,11 +259,6 @@ globalThis.WaffleKeymapEditor = (() => {
           const {problems}=api.checkKey(text,rec?.when,cmd.id);
           status((problems.length?"⚠ ":"")+[title+": "+api.display(text,true)+".",...problems].join(" "));
         }catch(e){status(e.message);}
-        finally{
-          const current=[...body.querySelectorAll("tr[data-command]")].find(row=>row.dataset.command===cmd.id);
-          const opener=current?.querySelector(rec?'[data-binding="'+rec.index+'"]':".km-add");
-          (opener||current?.querySelector(".km-add")||search).focus();
-        }
       };
       const onKey=e=>{
         e.preventDefault();e.stopPropagation();
@@ -275,27 +272,29 @@ globalThis.WaffleKeymapEditor = (() => {
         timer=setTimeout(finish,chords.length>=4?0:/^(Mod|Ctrl|Alt|Meta)\+/.test(c)&&chords.length===1?900:1300);
       };
       box.onkeydown=onKey;
-      recording={stale:false,stop(){clearTimeout(timer);cell.replaceChildren(...chips);if(prevState)tr.dataset.state=prevState;else delete tr.dataset.state;}};
+      editing={stop(){clearTimeout(timer);cell.replaceChildren(...chips);if(prevState)tr.dataset.state=prevState;else delete tr.dataset.state;}};
       // The keyboard going elsewhere in Waffle cancels it. The row takes its keys back in place: what was clicked stays there.
-      box.onblur=()=>{if(doc.activeElement!==box&&box.isConnected)stopRecording();};
+      box.onblur=()=>{if(doc.activeElement!==box&&box.isConnected)stopEditing();};
       box.focus();
     }
-    function stopRecording(){if(recording){const {stop,stale}=recording;recording=null;stop();if(stale)later();}}
-    function editWhen(cell,cmd,rec){
+    function stopEditing(){if(editing){const {stop,stale}=editing;editing=null;stop();if(stale)later();}}
+    function editWhen(cell,cmd,rec,opener){
+      stopEditing();
       const input=el("input",null,"ui-field");input.value=rec.when;input.placeholder="e.g. pcb && !placing";input.setAttribute("aria-label","Context for "+cmd.title);
       const shown=[...cell.childNodes];cell.replaceChildren(input);input.focus();
+      const own=editing={stop(){cell.replaceChildren(...shown);}};
       // Leaving the field saves it, as Enter does. One that cannot be read stays open, with the reason.
       const save=()=>{
-        if(input.value.trim()===rec.when){cell.replaceChildren(...shown);return;}
-        try{api.setWhen(cmd.id,rec,input.value.trim());status("Context updated.");}
+        try{if(input.value.trim()!==rec.when){api.setWhen(cmd.id,rec,input.value.trim());status("Context updated.");}stopEditing();}
         catch(err){input.setAttribute("aria-invalid","true");status(err.message);}
       };
       input.onkeydown=e=>{
         if(e.key!=="Enter"&&e.key!=="Escape")return;
         e.preventDefault();e.stopPropagation();
-        if(e.key==="Enter")save();else render();
+        if(e.key==="Enter")save();else stopEditing();
+        if(!input.isConnected)opener.focus();
       };
-      input.onblur=()=>{if(input.isConnected&&doc.activeElement!==input)save();};
+      input.onblur=()=>{if(editing===own&&doc.activeElement!==input)save();};
     }
     async function importKeys(){
       try{
@@ -319,9 +318,10 @@ globalThis.WaffleKeymapEditor = (() => {
         status("Exported "+name+".");
       }catch(e){status("Export failed: "+e.message);}
     }
-    const later=()=>{clearTimeout(pending);pending=setTimeout(render,60);};
-    search.oninput=later;scope.onchange=render;
-    off=api.onChange(()=>{if(recording)recording.stale=true;else render();});
+    const refresh=()=>{if(editing)editing.stale=true;else render();};
+    const later=()=>{clearTimeout(pending);pending=setTimeout(refresh,60);};
+    search.oninput=()=>{stopEditing();later();};scope.onchange=render;
+    off=api.onChange(refresh);
     if(ctx.kind==="pcb"||ctx.kind==="schematic")scope.value=ctx.kind;
     if(ctx.query)search.value=ctx.query;
     render();

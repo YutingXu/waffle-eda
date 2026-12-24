@@ -2304,7 +2304,7 @@ async function libraryParts(browser, touch) {
         td.append(acts); tr.append(K.el("td", null, "R1"), td); body.append(tr);
       }
       table.append(body); host.append(table);
-      out.tableActions = [...table.querySelectorAll(".ui-row-actions")].map(n => css(n, "visibility"));
+      out.tableActions = [...table.querySelectorAll(".ui-row-actions")].map(n => css(n, "opacity"));
 
       // Settings rows: actions on the heading row, a badge after the caption, a fitted column, a dependent row, a stack.
       const group = K.settingGroup("Updates", {actions:[K.button("Check now", {variant:"quiet", size:"sm"}), K.button("Open log", {variant:"quiet", size:"sm"})]},
@@ -2345,7 +2345,7 @@ async function libraryParts(browser, touch) {
     assert.deepEqual(parts.controls, {slider:[true, "65 %"], withButton:[0, true, true], menu:["menu", "custom", "#i-chevron", "none"],
       toolbarField:[true, true], code:["PRE", "pre", "line 1\n  line 2", "-8px"], toolbar:[[24, "nowrap"], [24, "nowrap"]]});
     assert.deepEqual(parts.lists, {fixed:192, row:true, press:true});
-    assert.deepEqual(parts.tableActions, ["hidden", "visible"]);
+    assert.deepEqual(parts.tableActions, ["0", "1"]);
     assert.deepEqual(parts.settings, {actions:2, badge:"Beta", fit:true, depends:["16px", "none"], stack:["column", true]});
     assert.deepEqual(parts.faces, {print:"rgb(255, 255, 255)", empty:"dashed", locate:true, head:["12px", "none", true], picked:false});
 

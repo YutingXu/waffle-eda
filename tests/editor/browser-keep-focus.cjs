@@ -1,0 +1,141 @@
+"use strict";
+// Every control of the Keyboard shortcuts dialog, the Rules editor and the Constraint manager is pressed with the keyboard,
+// and the keyboard is still on a control after each press: never on the page behind, where a key is a canvas shortcut.
+// First WaffleUIKit.keepFocus itself. Run: node tests/editor/browser-keep-focus.cjs
+const assert = require("node:assert/strict"), path = require("node:path");
+const {pathToFileURL} = require("node:url");
+const show = process.argv.includes("--show");
+
+(async () => {
+  const browser = await require("../support/playwright.cjs").chromium.launch({channel: "chrome"}), failed = [];
+  try {
+    const page = await browser.newPage({viewport: {width: 1440, height: 900}, reducedMotion: "reduce"}), errors = [];
+    page.on("pageerror", e => errors.push(e.message)); page.setDefaultTimeout(8000);
+    page.on("filechooser", c => c.setFiles([]).catch(() => {})); page.on("download", d => d.cancel());
+    await page.addInitScript(() => localStorage.setItem("atrium.prefs", JSON.stringify({format: "atrium-prefs", version: 1, values: {"general.startPage": "never"}})));
+    await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
+    await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
+    const test = async (name, run) => { try { await run(); } catch (e) { failed.push(name); console.log("FAIL " + name + ": " + e.message.split("\n").slice(0, 30).join("\n  ")); } };
+
+    await test("keepFocus", async () => {
+      await page.evaluate(() => WaffleLazy.need("WaffleUIKit"));
+      assert.deepEqual(await page.evaluate(() => {
+        const box = document.createElement("div"), out = {}; document.body.append(box);
+        const row = (id, ...buttons) => '<div data-key="' + id + '">' + buttons.map(b => b === "in" ? '<input aria-label="Name" value="abcdef">' : "<button" + (b[0] === "-" ? " disabled>" + b.slice(1) : ">" + b) + "</button>").join("") + "</div>";
+        const now = () => { const a = document.activeElement; return a === box ? "container" : a === document.body ? "body" : (a.closest("[data-key]")?.dataset.key || "") + ":" + (a.getAttribute("aria-label") || a.textContent); };
+        const go = (name, before, pick, after) => { box.removeAttribute("tabindex"); box.innerHTML = before; const from = pick(box); from.focus(); if (from.value) from.setSelectionRange(2, 4);
+          const back = WaffleUIKit.keepFocus(box, () => { box.innerHTML = after; return 7; }); out[name] = now() + (back === 7 ? "" : " lost the result"); };
+        const nth = n => b => b.querySelectorAll("button,input")[n], AB = row("a", "Up", "Down") + row("b", "Up", "Down");
+        go("the same one, moved with its row", AB, nth(2), row("b", "Up", "Down") + row("a", "Up", "Down"));
+        go("the next one in the row when it is off now", AB, nth(2), row("b", "-Up", "Down") + row("a", "Up", "Down"));
+        go("the one before it at the end of the row", AB, nth(1), row("a", "Up", "-Down") + row("b", "Up", "Down"));
+        go("the one now in the place of a row that is gone", AB + row("c", "Up"), nth(2), row("a", "Up", "Down") + row("c", "Up"));
+        go("the last one", AB, nth(3), row("a", "Up", "Down"));
+        go("the container", AB, nth(0), "Nothing left");
+        go("a field", row("a", "in"), nth(0), row("a", "in")); out.selection = [document.activeElement.selectionStart, document.activeElement.selectionEnd];
+        box.innerHTML = AB; nth(0)(box).focus(); WaffleUIKit.keepFocus(box, () => { box.innerHTML = AB; nth(3)(box).focus(); }); out["one that the rebuild chose"] = now();
+        const other = document.body.appendChild(document.createElement("button")); other.textContent = "Other"; other.focus(); WaffleUIKit.keepFocus(box, () => { box.innerHTML = AB; }); out["a focus elsewhere"] = now();
+        other.remove(); box.remove(); return out;
+      }), {"the same one, moved with its row": "b:Up", "the next one in the row when it is off now": "b:Down", "the one before it at the end of the row": "a:Up", "the one now in the place of a row that is gone": "c:Up",
+        "the last one": "a:Down", "the container": "container", "a field": "a:Name", selection: [2, 4], "one that the rebuild chose": "b:Down", "a focus elsewhere": ":Other"});
+    });
+
+    // A board with rules of its own, a net class, two parts that are too close, and a spacing rule for two nets.
+    await page.evaluate(async () => {
+      await WaffleLazy.need(["WaffleRulesEditor", "WaffleConstraintsView", "WaffleKeymapEditor", "WaffleDFA", "WaffleERC"].filter(n => WaffleLazy.modules().includes(n)));
+      const pad = (number, x) => ({number, x, y: 0, w: .33, h: .5, drill: 0}), chip = {id: "c0402", name: "C_0402", footprint: {name: "C_0402", shapes: [{kind: "path", style: "package", closed: true, points: [[-.5, -.25], [.5, -.25], [.5, .25], [-.5, .25]]}], pads: [pad("1", -.5), pad("2", .5)]}};
+      const p = Waffle.project("Focus", [chip]), b = p.documents.find(d => d.kind === "pcb"), part = (id, x) => ({id, kind: "part", def: chip.id, ref: id, x, y: 0, angle: 0, pinNets: {"1": "GND", "2": "SIG_P"}});
+      b.outline = [[-10, -10], [10, -10], [10, 10], [-10, 10]]; b.items.push(part("C1", 0), part("C2", 1.15));
+      for (const [n, net] of ["GND", "SIG_P", "SIG_N"].entries()) b.items.push({id: "t" + n, kind: "track", net, layer: "Top", width: .2, points: [[-5, 3 + n], [5, 3 + n]]});
+      const r = WaffleRules.create(); r.netClasses = {Power: ["GND"]}; r.diffPairs = [{id: "p1", name: "SIG", positive: "SIG_P", negative: "SIG_N"}]; r.list.push(WaffleDFA.defaultRule());
+      const own = r.list.find(x => x.type === "clearance"); for (const n of [2, 3]) r.list.push({...structuredClone(own), id: "own" + n, name: "Own clearance " + n, priority: n});
+      WaffleRules.store(b, p, r); await WaffleNavHost.openProject(p); await WaffleNavHost.selectDocument(b.id);
+    });
+
+    // Presses each control in `root` once. `open` shows the surface again when a press closed or changed it.
+    async function press(root, open, most) {
+      const list = () => page.evaluate(([root, most]) => {
+        const seen = {}, box = document.querySelector(root); if (!box) return [];
+        return [...box.querySelectorAll("button,select,input,summary,[role=radio],[role=treeitem]")].filter(n => !n.disabled && n.getClientRects().length).map(n => {
+          const kind = n.localName + (n.type ? ":" + n.type : ""), label = (n.getAttribute("aria-label") || n.labels?.[0]?.firstChild?.textContent || n.placeholder || n.textContent).trim(), like = kind + (n.closest("td,th,li,.rules-tree,.ui-list") ? n.closest("td")?.cellIndex + n.className : label);
+          seen[like] = (seen[like] || 0) + 1; return {kind, label, use: seen[like] <= most};
+        }).map((c, i) => ({...c, i})).filter(c => c.use);
+      }, [root, most]);
+      await open(); const all = await list(), lost = [];
+      assert.ok(all.length > 0, root + " has controls");
+      for (const c of all) {
+        await open();
+        const there = await page.evaluate(([root, c]) => { const n = [...document.querySelector(root).querySelectorAll("button,select,input,summary,[role=radio],[role=treeitem]")].filter(n => !n.disabled && n.getClientRects().length)[c.i]; n?.focus(); return n === document.activeElement; }, [root, c]);
+        if (!there) { lost.push("cannot focus " + c.kind + " " + c.label); continue; }
+        if (c.kind.startsWith("select")) await page.keyboard.press("ArrowDown");
+        else if (/^input:(text|search)?$/.test(c.kind)) { await page.keyboard.press("End"); await page.keyboard.type("1"); await page.keyboard.press("Enter"); }
+        else await page.keyboard.press(/checkbox|radio/.test(c.kind) || c.kind === "div" ? "Space" : "Enter");
+        const at = [];
+        for (const ms of [30, 220]) { await page.waitForTimeout(ms); at.push(await page.evaluate(() => { const a = document.activeElement; return a && a !== document.body ? a.localName + " " + (a.getAttribute("aria-label") || a.textContent).trim().slice(0, 40) : null; })); }
+        if (show) console.log(root + " | " + c.kind + " " + c.label.slice(0, 50) + " -> " + at.join(" | "));
+        if (at.includes(null)) lost.push(c.kind + " " + c.label + ": " + at.map(String).join(", then "));
+      }
+      assert.deepEqual(lost, []); return all.length;
+    }
+    const clean = () => page.evaluate(() => { for (const d of document.querySelectorAll("dialog[open]")) d.close(); document.querySelectorAll("[popover]:popover-open").forEach(p => p.hidePopover()); });
+
+    await test("the Keyboard shortcuts dialog", async () => {
+      const n = await press(".keymap-dialog", async () => { await clean(); await page.waitForTimeout(80); await page.evaluate(() => { WaffleKeymap.resetAll(); WaffleKeymap.setPreset("altium"); WaffleKeymap.setBindings("save", [{key: "F9"}, {key: "F8"}]); WaffleKeymap.open({}); }); await page.locator(".keymap-dialog input[type=search]").waitFor(); }, 4);
+      console.log("  " + n + " controls of the shortcuts dialog");
+    });
+    await test("changes in the shortcuts dialog, one after another", async () => {
+      await clean(); await page.waitForTimeout(80); await page.evaluate(() => { WaffleKeymap.resetAll(); WaffleKeymap.setPreset("altium"); WaffleKeymap.setBindings("save", [{key: "F9"}, {key: "F8"}]); WaffleKeymap.open({}); });
+      const at = () => page.evaluate(() => { const a = document.activeElement; return (a.closest("tr")?.dataset.command || "") + ":" + (a.getAttribute("aria-label") || a.className); }), save = page.locator('.keymap-dialog tr[data-command="save"]');
+      await save.locator(".km-add").focus(); await page.keyboard.press("Enter"); await page.keyboard.press("F7"); await page.keyboard.press("Enter"); assert.match(await at(), /^save:Add a key for /);
+      await save.locator(".ui-shortcut-edit").first().focus(); await page.keyboard.press("Enter"); await page.keyboard.press("F6"); await page.keyboard.press("Enter"); assert.match(await at(), /^save:Change .*F6/);
+      await page.keyboard.press("Enter"); await page.keyboard.press("Escape"); assert.match(await at(), /^save:Change .*F6/);
+      await save.locator(".ui-chip-remove").first().focus(); await page.keyboard.press("Enter"); assert.match(await at(), /^save:Remove F8/);
+      await save.locator(".km-ctx").first().focus(); await page.keyboard.press("Enter"); await page.keyboard.type("pcb"); await page.keyboard.press("Enter"); await page.waitForTimeout(150); assert.match(await at(), /^save:Edit the context of /);
+      await page.keyboard.press("Enter"); await page.keyboard.type(" "); await page.keyboard.press("ControlOrMeta+a"); await page.keyboard.type("schematic");
+      await page.locator('.keymap-dialog tr[data-command="undo"] .km-ctx').first().click(); await page.waitForTimeout(200);
+      assert.equal(await page.locator('.keymap-dialog tr[data-command="undo"] .km-when input').count(), 1, "one click goes from a context to the next");
+      await page.keyboard.press("Escape"); await save.locator(".km-ctx").first().focus();
+      await page.keyboard.press("Enter"); await page.evaluate(() => WaffleKeymap.addBinding("undo", "Ctrl+Alt+7")); await page.waitForTimeout(150);
+      await page.keyboard.type(" && !placing"); await page.keyboard.press("Enter"); await page.waitForTimeout(150);
+      assert.ok(await page.evaluate(() => WaffleKeymap.bindingsFor("save").some(b => /!placing/.test(b.when))), "a change of the key map leaves a context that is being typed");
+      assert.match(await page.locator('.keymap-dialog tr[data-command="undo"]').textContent(), /7/, "and shows when it is done");
+    });
+
+    const rules = sel => async () => {
+      await clean(); await page.evaluate(async () => { document.querySelector("dialog.rules-editor")?.close(); await new Promise(r => setTimeout(r, 30)); const h = WaffleNavHost, p = h.project(), doc = p.documents.find(d => d.kind === "pcb"); await WaffleRulesEditor.open({project: p, doc, defs: h.defs(), info: h.info, edit: h.edit, exportFile() {}, tab: false}); });
+      await page.locator(".rules-node").first().waitFor();
+      if (sel) await page.evaluate(sel => [...document.querySelectorAll(".rules-node")].find(n => n.textContent.startsWith(sel)).click(), sel);
+    };
+    for (const view of ["", "Check selection", "Clearance", "Own clearance 2", "Signals and tags", "Schematic"]) await test("the Rules editor: " + (view || "Design rules"), async () => {
+      const n = await press(".rules-editor " + (view ? ".rules-pane" : ".rules-body"), rules(view), 2);
+      console.log("  " + n + " controls of the Rules editor, " + (view || "Design rules"));
+    });
+    await test("a rule keeps the keyboard while its priority changes", async () => {
+      await rules("Clearance")(); const at = () => page.evaluate(() => (document.activeElement.closest("tr")?.dataset.key || "") + ":" + document.activeElement.getAttribute("aria-label"));
+      await page.locator('.rules-pane tr[data-key="own3"] button', {hasText: "▲"}).focus(); await page.keyboard.press("Enter"); assert.equal(await at(), "own3:Increase priority of Own clearance 3");
+      await page.keyboard.press("Enter"); assert.equal(await at(), "own3:Decrease priority of Own clearance 3");
+    });
+
+    for (const tab of ["nets", "pairs", "classes", "spacing", "dfa"]) await test("the Constraint manager: " + tab, async () => {
+      const n = await press(".cm-tool", async () => {
+        await clean(); await page.evaluate(async tab => {
+          const h = WaffleNavHost, p = h.project(), doc = p.documents.find(d => d.kind === "pcb"); document.querySelector(".cm-tool")?.close?.(); await new Promise(r => setTimeout(r, 60)); localStorage.removeItem("atrium-constraints-v1");
+          WaffleConstraintsView.open({project: p, doc, defs: h.defs(), info: h.info, edit: h.edit, exportFile() {}}); await new Promise(r => setTimeout(r, 60));
+          document.querySelector('.cm-tab[data-tab="' + tab + '"]').click(); if (tab !== "spacing" && tab !== "dfa") [...document.querySelectorAll(".cm-tool button")].find(b => b.textContent === (tab === "nets" ? "Columns" : "Templates") && b.getClientRects().length)?.click();
+        }, tab);
+        await page.waitForTimeout(260);
+      }, 2);
+      console.log("  " + n + " controls of the Constraint manager, " + tab);
+    });
+    await test("text half typed in a clearance stays while the board changes", async () => {
+      await page.evaluate(() => document.querySelector('.cm-tab[data-tab="spacing"]').click());
+      const field = page.locator('.cm-matrix input[aria-label^="Clearance"]').first(); await field.focus(); await page.keyboard.press("ControlOrMeta+a"); await page.keyboard.type("0.");
+      await page.evaluate(() => { const h = WaffleNavHost, b = h.project().documents.find(d => d.kind === "pcb"); h.edit(() => { b.items.find(i => i.id === "t0").width = .25; }); }); await page.waitForTimeout(500);
+      await page.keyboard.type("33"); await page.keyboard.press("Enter"); await page.waitForTimeout(400);
+      assert.equal(await field.inputValue(), "0.33"); assert.equal(await field.evaluate(n => n === document.activeElement), true);
+    });
+    assert.deepEqual(errors, [], "no page errors");
+    assert.deepEqual(failed, []);
+    console.log("PASS the keyboard stays in the shortcuts dialog, the Rules editor and the Constraint manager");
+  } finally { await browser.close(); }
+})().catch(e => { console.error(e.message); process.exit(1); });

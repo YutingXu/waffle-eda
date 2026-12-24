@@ -33,7 +33,7 @@ const {pathToFileURL} = require("node:url");
       await record("toggle-units"); await search.click(); await page.keyboard.type("und"); await page.waitForTimeout(1500);
       assert.equal(await search.inputValue(), "und"); await none("toggle-units");
     });
-    for (const [what, pick] of [["a category", () => page.locator('.km-cat[data-cat="Edit"]')], ["a segment", () => page.locator(".keymap-dialog .ui-segmented > *", {hasText: /^All \(/})], ["an empty part of the dialog", () => page.locator(".keymap-dialog h2, .keymap-dialog h1").first()]])
+    for (const [what, pick] of [["a category", () => page.locator('.km-cat[data-key="Edit"]')], ["a segment", () => page.locator(".keymap-dialog .ui-segmented > *", {hasText: /^All \(/})], ["an empty part of the dialog", () => page.locator(".keymap-dialog h2, .keymap-dialog h1").first()]])
       await test("a recording ends when " + what + " is clicked", async () => {
         await record("toggle-units"); await page.keyboard.press("j"); await pick().click(); await page.keyboard.press("k"); await page.waitForTimeout(1500); await none("toggle-units");
       });
