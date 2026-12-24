@@ -7,7 +7,8 @@
 // clearance matrix cell, a change beyond SLACK/2 that needs a rebuild). Several seeds; net ties too. The store
 // holds the pairs whose boxes are nearer than the largest gap a rule has asked for, no more and no fewer: counted
 // against every pair of the board, and seen by raising every gap to the most it answers after a run of edits. The
-// rows an edit of vias through a plane reads and writes are counted, not timed.
+// rows an edit of vias through a plane reads and writes are counted, not timed. Pairs let go are swept between and
+// during the edits; a pair takes 31 bytes; more gaps than a 16-bit place holds are each kept.
 // Then the real Altium board (PiDP-11) with its imported rules.
 // Run: scripts/test-jsc.sh drc-certs   (or node tests/checks/drc-certs.cjs [edits=240])
 const assert = require("node:assert/strict");
@@ -30,6 +31,7 @@ function same(store, doc, defs, rules, what) {
   assert.fail(what + ": the store differs from WaffleRules.drc\n  missing " + (want.find(x => !g.has(x)) || "-") + "\n  extra   " + (got.find(x => !w.has(x)) || "-"));
 }
 const clone = x => JSON.parse(JSON.stringify(x));
+const swept = store => {for (const _ of store.sweep()); assert.equal(store.memory().dead, 0, "a sweep leaves no pair let go");};
 
 {
   require(appFile("undo-store.js"));
@@ -110,6 +112,17 @@ const clone = x => JSON.parse(JSON.stringify(x));
   assert.equal(JSON.stringify(store.violationsFor(ids)), JSON.stringify(full), "dense local results follow current board order");
   assert.equal(JSON.stringify(store.violations()), JSON.stringify(full), "all stored results follow current board order");
   console.log("ok - dense clearance results match full DRC in the reversed board order");
+}
+
+{
+  // Two slanted tracks whose boxes overlap and whose copper is far apart: measured once, not at each rule edit.
+  const doc = Waffle.sheet("pcb", "Far"), rules = R.defaults(), track = (id, points) => ({id, kind: "track", layer: "Top", width: .2, net: id, points});
+  doc.items = [track("a", [[0, 0], [10, 10]]), track("b", [[6, 0], [10, 4]])];
+  const store = C.create(doc, new Map(), rules);
+  assert.deepEqual([store.pairs(), store.stats.narrow], [1, 1]);
+  assert.equal(store.setRules(clone(rules)).narrow, 0);
+  assert.equal(same(store, doc, new Map(), rules, "slanted tracks"), 0);
+  console.log("ok - a pair measured beyond the band is not measured again by a rule edit");
 }
 
 {
@@ -267,6 +280,7 @@ function fuzz(seed0, edits, raise = 0, table = null) {
       const byId = new Map(doc.items.map(i => [i.id, i]));
       store.update(changed, new Map(changed.filter(id => byId.has(id)).map(id => [id, byId.get(id)])));
     }
+    if (n % 7 === 6) swept(store);
     same(store, doc, defs, rules, "seed " + seed0 + " edit " + (n + 1) + " (" + kind + ")");
     if (n % 40 === 39) assert.equal(store.memory().live, near(doc, defs, asked), "seed " + seed0 + " edit " + (n + 1) + ": the pairs held");
     if (raise && n % raise === raise - 1) {
@@ -302,22 +316,75 @@ console.log("ok - seeds 4 to 6: every gap raised to the most the store answers, 
   assert.ok(store.pairs() > 8192, "more than a page of pairs: " + store.pairs());
   assert.equal(copies, 0, "columns copied while the store was built");
   const parts = doc.items.filter(i => i.kind === "part"), rows = store.pairs(), features = store.size();
-  for (let n = 0; n < 200; n++) {
-    const it = parts[n % 5]; it.x += n % 2 ? .3 : -.3;
-    store.update([it.id], new Map([[it.id, it]]));
-    rules = clone(rules); rules.list.find(r => r.id === "clearance-1").gap = .9 + n / 2000;
-    assert.ok(!store.setRules(rules).rebuild);
-  }
-  assert.ok(store.pairs() <= rows + 64, "rows after 200 moves: " + store.pairs() + " of " + rows);
+  assert.ok(store.memory().bytes <= 31 * rows + 4 * features, "bytes held for " + rows + " pairs: " + store.memory().bytes);
+  const moves = () => {
+    for (let n = 0; n < 200; n++) {
+      const it = parts[n % 5]; it.x += n % 2 ? .3 : -.3;
+      store.update([it.id], new Map([[it.id, it]]));
+      rules = clone(rules); rules.list.find(r => r.id === "clearance-1").gap = .9 + n / 2000;
+      assert.ok(!store.setRules(rules).rebuild);
+    }
+  };
+  moves();
+  const grown = store.pairs(), {dead} = store.memory();
+  assert.ok(dead > 64 && grown <= rows + 64 + dead, "rows after 200 moves: " + grown + " of " + rows + ", " + dead + " let go");
+  swept(store);
+  moves();
+  assert.ok(store.pairs() <= grown + 64, "the rows swept are used again: " + store.pairs() + " of " + grown);
   assert.equal(store.size(), features);
   assert.ok(store.memory().gaps <= 1 + rules.list.length, "the gaps of the rules in force only: " + store.memory().gaps);
-  same(store, doc, defs, rules, "after 200 moves and rule edits");
-  console.log("ok - 200 moves and rule edits leave the store its size, and its columns are not copied as it is built");
+  same(store, doc, defs, rules, "after 400 moves and rule edits");
+  console.log("ok - moves and rule edits between sweeps leave the store its size, and its columns are not copied as it is built");
+
+  // Edits between the steps of a sweep, and one left partway. Enough pairs are let go for a sweep to be due.
+  let steps = 0, seed = 3;
+  const rnd = () => (seed = (Math.imul(seed, 1103515245) + 12345 >>> 0) % 2147483648) / 2147483648;
+  const shift = count => {
+    const moved = new Map();
+    for (let n = 0; n < count; n++) {
+      const it = doc.items[Math.floor(rnd() * doc.items.length)], dx = (rnd() - .5) * .3;
+      if (it.points) it.points = it.points.map(q => [q[0] + dx, q[1]]); else it.x += dx;
+      moved.set(it.id, it);
+    }
+    store.update([...moved.keys()], moved);
+  };
+  for (let round = 0; round < 3; round++) {
+    assert.ok(!store.sweepDue());
+    while (!store.sweepDue()) shift(200);
+    const it = store.sweep();
+    for (let n = 0; !it.next().done && (round !== 1 || n < 1); n++) {steps++; shift(30);}
+    same(store, doc, defs, rules, "edits during a sweep, round " + round);
+    swept(store);
+    same(store, doc, defs, rules, "swept again, round " + round);
+  }
+  assert.ok(steps > 3, "steps of the sweeps: " + steps);
+  console.log("ok - a sweep in steps, with edits between them or left partway, changes no result");
+}
+
+{
+  // More pairs of a rule and a gap than 16 bits count: each via of a row against the next has a gap of its own.
+  const N = 66000, doc = Waffle.sheet("pcb", "Gaps"), rules = R.defaults(), ids = Array.from({length: N}, (_, i) => "v" + String(i).padStart(5, "0"));
+  doc.items = ids.map((id, i) => ({id, kind: "via", x: i * .5, y: 0, diameter: .4, drill: .2, layer: "Multi", net: "N" + i % 3}));
+  const gapAt = i => .15 + i * 5e-7;
+  let first = 0;
+  globalThis.WaffleRules = {...R, compiled: (...a) => {
+    const c = R.compiled(...a);
+    return {...c, clearanceRule: (x, y) => {first = Math.min(+x.id.slice(1), +y.id.slice(1)); return c.clearanceRule(x, y);}};
+  }, kit: {...X, clearanceGap: () => gapAt(first)}};
+  try {
+    const store = C.create(doc, new Map(), rules), wrong = [];
+    assert.equal(store.memory().gaps, N, "a place for each pair's gap, and one for none");
+    const found = store.violations();
+    assert.equal(found.length, N - 1);
+    found.forEach((v, i) => {if (v.id !== ids[i] || v.required !== gapAt(i)) wrong.push(i);});
+    assert.deepEqual(wrong.slice(0, 5), [], "the pairs with another's gap");
+  } finally {globalThis.WaffleRules = R;}
+  console.log("ok - " + N + " gaps are each kept, past the places 16 bits count");
 }
 
 {
   // An edit of vias through one plane costs the same for each, however many pass through it: the rows read and
-  // written are counted. Their pairs with the plane use the rows of those let go.
+  // written are counted, with those of a sweep. Their pairs with the plane use the rows of those a sweep freed.
   const Real = globalThis.Int32Array, PAGE = 8192;
   const cost = count => {
     const doc = Waffle.sheet("pcb", "Plane"), side = Math.ceil(Math.sqrt(count)), defs = new Map(), rules = R.defaults();
@@ -334,13 +401,18 @@ console.log("ok - seeds 4 to 6: every gap raised to the most the store answers, 
     assert.ok(used > count, "the rows are counted");
     const rows = store.pairs();
     assert.ok(rows >= count);
-    used = 0;
-    for (const diameter of [.42, .44]) {
+    const edit = diameter => {
       const changed = doc.items.slice(1).map(i => ({...i, diameter}));
       doc.items = [doc.items[0], ...changed];
       store.update(changed.map(i => i.id), new Map(changed.map(i => [i.id, i])));
-    }
-    assert.equal(store.pairs(), rows);
+      for (const _ of store.sweep());
+    };
+    edit(.42);
+    const grown = store.pairs(); // (the plane's list still held the pairs let go, when the vias had theirs again)
+    assert.ok(grown <= 2 * rows);
+    used = 0;
+    for (const diameter of [.44, .46]) edit(diameter);
+    assert.equal(store.pairs(), grown);
     return used / count;
   };
   const few = cost(200), many = cost(3000);
