@@ -787,7 +787,8 @@ globalThis.WaffleAPI = (() => {
       if (!ownEdits?.unchanged()) foreignAt = (ownEdits = {gen: (ownEdits?.gen ?? 0) + 1, unchanged: capture({document: false})}).gen;
       return ownEdits.gen;
     }
-    const ownCurrent = since => since >= foreignAt && ownEdits.unchanged();
+    // While this API's own edit is on its way the caller waits for it, then asks again.
+    const ownCurrent = since => since >= foreignAt && (!!arriving || ownEdits.unchanged());
     function editRequest({mode, current = capture()} = {}) {
       const epoch = options.editEpoch?.();
       return {mode, current, epoch, denied() {
@@ -902,18 +903,18 @@ globalThis.WaffleAPI = (() => {
     const drafts = new Map();
     const DRAFT = Symbol(), MAX_DRAFT_BYTES = 8 * 1024 * 1024;
     let draftBytes = 0;
-    function runEdit(label, fn, touched, scope) {
+    function runEdit(label, fn, touched, scope, planned) {
       const previous = group && group.revision === host.revision?.() && host.revision ? group.checkpoint : null;
       let ran = false;
       const run = () => { fn(); ran = true; };
       // Earlier v1 hosts provide a monotonic revision plus amend, but no checkpoint token.
       const legacy = previous === true && typeof host.amend === "function";
-      const continuous = !ownEdits || ownEdits.unchanged();
-      const result = legacy ? host.amend(run, label, touched, scope) : host.edit(run, label, touched, {...scope, previous});
+      ownSince();
+      const result = legacy ? host.amend(run, label, touched, scope) : host.edit(run, label, touched, {...scope, previous, planned, sending: ownSince});
       if (!ran || result === false) return false;
       const moved = alone => {
         ownEdits = {gen: (ownEdits?.gen ?? 0) + 1, unchanged: capture({document: false})};
-        if (!continuous || !alone) foreignAt = ownEdits.gen;
+        if (!alone) foreignAt = ownEdits.gen;
       };
       const made = alone => {
         moved(alone);
@@ -929,7 +930,7 @@ globalThis.WaffleAPI = (() => {
       else arriving = result.shown.then(answer => {
         arriving = null;
         if (answer.unknown) moved(false);
-        else if (answer) made(answer.alone);
+        else if (answer && !answer.changed) made(answer.alone);
         return answer;
       });
       return true;
@@ -1019,10 +1020,11 @@ globalThis.WaffleAPI = (() => {
           if (denied) return denied;
           const select = Array.isArray(choice) ? choice : null;
           const count = P.applyChecked(project(), proposal, {select, validate:A.validate, trial:false,
-            edit:(fn, _, touched, scope) => runEdit(label, fn, touched, scope)});
+            edit:(fn, _, touched, scope) => runEdit(label, fn, touched, scope, !!valid)});
           if (count) host.info?.(label + " · " + count + " change" + (count === 1 ? "" : "s"));
           const report = answer => {
-            if (!answer) return {applied: 0, blocked: true};
+            // Planned on a design that changed: the planner can run again on the one there now.
+            if (!answer || answer.changed) return {applied: 0, ...(answer.changed && valid ? {stale: true} : {blocked: true})};
             if (answer.unknown) return {applied: null, unknown: true, error: answer.error};
             const structural = select && proposal.ops.some(o => o.target === "item" && o.op !== "set");
             const chosen = structural && select.map(n => proposal.ops[n]).filter(o => o?.target === "item");
@@ -1736,7 +1738,8 @@ globalThis.WaffleAPI = (() => {
         const p = project(), current = capture();
         return then(bom.prepare(p, settings), () => {
           checkRead(current);
-          return toPlain(bom.report(p, settings));
+          // For a script, board names the board the project's BOM is compared with.
+          return toPlain(bom.report(p, {...settings, board: undefined, pair: settings.board}));
         });
       })],
       "drc": [R, runDRC],
@@ -1801,6 +1804,13 @@ globalThis.WaffleAPI = (() => {
     }
     // Calls that read a folder project's members on their own, as they need them (a slide reads its source).
     const READS_ON_DEMAND = new Set(["slides.list", "slides.render"]);
+    // A command that outlives its draft still reads, and still has what is its own. Every other call may change the
+    // design, the view or the selection, or run a command that does, and is refused.
+    const OWN = new Set(["proposals.discard", "proposals.fields", "motion.inspect", "units.get", "features.list", "settings.get", "events.subscribe",
+      "commands.register", "commands.unregister", "commands.list", "storage.get", "storage.set", "storage.delete", "storage.keys",
+      "files.export", "files.pickText", "assets.read", "external.tools", "external.run", "external.cancel", "external.configure",
+      "ui.showMessage", "ui.setStatus", "ui.clearStatus", "ui.registerPanel", "ui.setPanel", "ui.showPanel", "ui.closePanel",
+      "ui.addMenuItem", "ui.addActiveBarButton", "ui.showInputBox", "ui.showQuickPick", "ui.confirm", "ui.decorations.clear"]);
     // A folder project loads its members and definitions on demand. A call that reads or edits the project
     // (read:project or an edit, and documents.activate) waits until all of them are loaded, as MCP does, so
     // no document, part, net or definition is left out of its answer. Every call returns a Promise already.
@@ -1827,9 +1837,9 @@ globalThis.WaffleAPI = (() => {
       const denied = transaction && commitDenied(transaction, method);
       if (denied) return denied;
       assertAllowed(method);
-      // A script can wait before opening its first transaction. Its own edits
+      // A script can wait before its first edit or view change. Its own edits
       // advance the edit counter, but must stay in the invoking session and draft.
-      if (perm === E && stale) return {applied:0, stale:true};
+      if (stale && perm !== R && !OWN.has(method)) return perm === E ? {applied:0, stale:true} : false;
       const run = () => fn(...(Array.isArray(args) ? args : [args]));
       const reads = perm === R, activate = method === "documents.activate";
       const current = (reads || activate) && capture();
@@ -1879,6 +1889,7 @@ globalThis.WaffleAPI = (() => {
     let p = A.validate(typeof project === "string" ? JSON.parse(project) : project), rev = 0, selection = [...(options.selection || [])];
     let current = (options.documentId ? documentById(p, options.documentId) : p.documents.find(d => d.kind === "pcb") || p.documents[0]).id;
     const steps = [];
+    let readOnly = false; // an edit was refused because the open revision is read-only
     // As the editor commits an edit: whole, or not at all on an error or (false, with the reason) for a locked object or
     // a locked revision.
     // Taking an edit back keeps the project object, as the editor's does, so work bound to the project stays bound.
@@ -1888,6 +1899,7 @@ globalThis.WaffleAPI = (() => {
     }
     function step(fn, done) {
       if (globalThis.WaffleRevisionRecord.blocked(p)) {
+        readOnly = true;
         host.info(globalThis.WaffleRevisionRecord.message(p));
         return false;
       }
@@ -1913,7 +1925,7 @@ globalThis.WaffleAPI = (() => {
       units: () => p.units
     };
     const made = create(host, options);
-    return {...made, host, steps, get project() { return p; }};
+    return {...made, host, steps, get project() { return p; }, get readOnly() { return readOnly; }};
   }
 
   // Documentation table: what each method needs. Used by README, MCP and tests.
@@ -1922,5 +1934,5 @@ globalThis.WaffleAPI = (() => {
     return Object.entries(probe.handlers).map(([method, [perm]]) => ({method, permission: perm || "none"}));
   }
 
-  return Object.freeze({VERSION, BUILTIN, PERMISSIONS, isManifestPermission, isNetworkPermission, describePermission, SCRIPT_PERMISSIONS, VIEW_COMMANDS, MAX_ITEMS, PROPOSE_FIELDS, PROPOSE_LIMITS, DECORATION_LIMITS, cleanDecorations, scrubText, EXTERNAL_LIMITS, cleanExternalRun, cleanBinaryPayload, facade, create, createRegistry, headless, applyOps, describe, toPlain, jsonSafe});
+  return Object.freeze({VERSION, BUILTIN, PERMISSIONS, isManifestPermission, isNetworkPermission, describePermission, SCRIPT_PERMISSIONS, VIEW_COMMANDS, MAX_ITEMS, PROPOSE_FIELDS, PROPOSE_LIMITS, DECORATION_LIMITS, EXTERNAL_LIMITS, cleanExternalRun, cleanBinaryPayload, facade, create, createRegistry, headless, applyOps, describe, toPlain});
 })();

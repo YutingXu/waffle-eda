@@ -29,12 +29,14 @@ const film = (doc, project) => {
   return (top?.content.match(/G36\*/g) || []).length;
 };
 const nets = (doc, project) => P.outputCopper(doc, defs, {project}).regions.map(r => r.net + ":" + (r.polygon ?? "none"));
-// One edit as the editor makes it (editor.js applyEdit): the change, what settles after it, and what both name to the journal.
+globalThis.ATRIUM_UNDO_VERIFY = "throw"; // a change that no hint named to the undo journal fails the edit
+// One edit as the editor makes it (editor.js applyEdit): the change, which it names to the journal, and what settles
+// after it, which names itself.
 function edit(project, doc, change) {
   const history = [], future = [], before = U.mark(project), touched = change();
-  const r = WaffleBoardEdit.settle(doc, project, defs, {touched});
+  WaffleBoardEdit.settle(doc, project, defs, {touched});
   U.checkpoint(history, future, before, "Edit");
-  U.touch(project, [...touched, ...(r.followed.length ? [{doc, items: r.followed}] : []), ...(r.copper ? [{doc, ...r.copper}] : [])]);
+  U.touch(project, touched);
   U.sync(project);
   const step = way => { U.jump(history, future, U.mark(U.root()), way); return U.root().documents.find(d => d.id === doc.id); };
   return {undo: () => step(-1), redo: () => step(1)};

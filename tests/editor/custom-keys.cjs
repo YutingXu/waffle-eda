@@ -29,9 +29,12 @@ function edits(h, set, f, text) {
 // ---- 1. A key added or removed in one set holds in every set, also after an edit there; other keys keep their flags
 for (const from of SETS) {
   const plus = id => X + " |  | false | false | ";
-  // The removed key with its context, or in a set that has no such row, the key in any context.
+  // The removed key with its context, or in a set that has no such row, the key in any context. The arrows that Waffle
+  // Classic and KiCad-like had with Ctrl in 0.8.7 still nudge with Ctrl after Mod and the arrow is removed in another set.
+  const CTRL = ["classic", "kicad"], ctrl = (set, id) => CTRL.includes(set) && !CTRL.includes(from) && id.startsWith("nudge-");
   const left = (set, id) => {
     const [key, when] = own[from][id][0]?.split(" | ") || [], row = r => r.split(" | "), exact = r => row(r)[0] === key && row(r)[1] === when;
+    if (ctrl(set, id)) return own[set][id].map(r => exact(r) ? r.replace("Mod+", "Ctrl+") : r);
     return own[set][id].filter(own[set][id].some(exact) ? r => !exact(r) : r => row(r)[0] !== key);
   };
   edits(now, from, id => { if (own[from][id].length) N.removeBinding(id, 0); N.addBinding(id, X); });
@@ -68,6 +71,121 @@ for (const set of SETS) for (const [what, change] of Object.entries(CHANGES)) {
   assert.equal(now.text(), text); assert.equal(now.g.writes, writes, "opening a file does not write it");
   if (!/typed|more/.test(what)) for (const other of SETS) { N.setPreset(other); if (/added|replaced/.test(what)) for (const id of ids) assert.ok(rows(N, id).includes(X) || !had[id].includes(X), id + " keeps the added key in " + other); }
 }
+// A key given to a set since then is not one that the user of such a file removed: in every set the command keeps the
+// presses it had there, except those of a key the file leaves out.
+const presses = (K, id) => (K.table().byCommand.get(id) || []).flatMap(r => r.seqs.map(q => [r.key, q.join()]));
+const had = {}; for (const s of SETS) { O.resetAll(); O.setPreset(s); had[s] = each(id => presses(O, id)); }
+for (const set of SETS) {
+  edits(old, set, id => O.addBinding(id, X)); now.read(old.text());
+  for (const other of SETS) { N.setPreset(other); for (const id of ids) if (id !== "flip-side") /* KiCad-like F: its context changed, not its key */ { const runs = new Set(presses(N, id).map(p => p[1]));
+    for (const [key, press] of had[other][id]) assert.ok(runs.has(press), id + " keeps " + key + " in " + other + " after a key is added in 0.8.7's " + set); } }
+}
+// Ctrl+Left, removed in Waffle Classic before it became Mod+Left there, stays removed, and only there.
+now.read(JSON.stringify({format: "atrium-keys", version: 1, preset: "classic", bindings: {"nudge-left": [{key: X}]},
+  changes: {"nudge-left": {list: [{key: X}], add: [{key: X}], remove: [{key: "Ctrl+Left", when: "canvas && selection"}]}}}));
+same(rows(N, "nudge-left"), [X]); N.setPreset("altium"); assert.ok(rows(N, "nudge-left").includes("Mod+Left [canvas && selection]"));
+// Mod+arrow, replaced in a set that had it in 0.8.7 or in a build before these keys, leaves the Ctrl+arrow of the other two sets. There it can be removed too.
+for (const set of SETS.filter(s => /^(altium|vscode|allegro|rts)$/.test(s))) for (const id of ["nudge-left", "nudge-up-10"]) {
+  const key = id === "nudge-left" ? "Left" : "Shift+Up", when = " [canvas && selection]";
+  const row = {key: "Mod+" + key, when: "canvas && selection"}, x = {key: X, when: row.when};
+  O.resetAll(); O.setPreset(set); O.replaceBinding(id, 0, X);
+  for (const text of [old.text(), JSON.stringify({format: "atrium-keys", version: 1, preset: set, bindings: {[id]: [x]}, changes: {[id]: {list: [x], add: [{...x, at: 0}], remove: [row]}}})])
+    for (const other of ["classic", "kicad"]) {
+      now.read(text); same(rows(N, id), [X + when]); N.setPreset(other); same(rows(N, id).sort(), [X + when, "Ctrl+" + key + when].sort(), id + " in " + other + ", replaced in " + set);
+      N.removeBinding(id, rows(N, id).indexOf("Ctrl+" + key + when)); now.read(now.text()); same(rows(N, id), [X + when]); N.setPreset(set); same(rows(N, id), [X + when]);
+    }
+}
+// Mod+arrow becomes Ctrl+arrow, and the other way round, in Waffle Classic and KiCad-like as in any set.
+for (const mac of [true, false]) for (const set of ["classic", "kicad"]) {
+  N.setPlatform(mac); N.resetAll(); N.setPreset(set); const when = " [canvas && selection]", shown = () => N.hintKey("nudge-left", "pcb");
+  for (const key of ["Ctrl+Left", "Mod+Left", "Ctrl+Left"]) {
+    N.replaceBinding("nudge-left", 0, key); for (let i = 0; i < 2; i++) { same(rows(N, "nudge-left"), [key + when], set + ", replaced by " + key); assert.equal(shown(), key); now.read(now.text()); }
+  }
+  N.removeBinding("nudge-left", 0); same(rows(N, "nudge-left"), []); now.read(now.text()); same(rows(N, "nudge-left"), []);
+}
+N.setPlatform(false);
+// A command left without a key by a map from a build before these keys stays so, also after another set and a reload, and when it is
+// given one it gets only that. A key that is left here when the others are removed stays.
+for (const [set, id, ...keys] of [["classic", "find-replace", "Mod+H"], ["kicad", "find-replace", "Mod+H"], ["altium", "selmem-add-1", "Mod+Shift+1"], ["vscode", "selmem-add-8", "Mod+Shift+8"], ["classic", "zoom-in", "+"], ["kicad", "zoom-in", "+"]]) {
+  const text = JSON.stringify({format: "atrium-keys", version: 1, preset: set, bindings: {[id]: []}, changes: {[id]: {list: [], add: [], remove: keys.map(key => ({key, when: ""}))}}});
+  now.read(text); same(rows(N, id), [], id + ", cleared in " + set); assert.equal(now.text(), text);
+  N.setPreset("modern"); now.read(now.text()); N.setPreset(set); now.read(now.text()); same(rows(N, id), [], id + ", cleared in " + set + ", after another set");
+  N.addBinding(id, X); now.read(now.text()); same(rows(N, id), [X], id + ", cleared in " + set + ", then given a key");
+  N.resetAll(); N.setPreset(set); const kept = rows(N, id).filter(r => !keys.includes(r)); assert.ok(kept.length);
+  for (const key of keys) N.removeBinding(id, rows(N, id).indexOf(key)); same(rows(N, id), kept); now.read(now.text()); same(rows(N, id), kept, id + " keeps its other key in " + set);
+}
+// The first edit here of a command whose keys such a map changed gives it what the edit says and nothing else: no key that
+// the set gained since, also not when its last key goes. A row kept from 0.8.7 may show as
+// what it became: Ctrl and an arrow as Mod and the arrow, and L for Layers in Modern without the 3D selection.
+{
+  const text = r => r.key + (r.when ? " [" + r.when + "]" : ""), saved = (set, id, was, list) => JSON.stringify({format: "atrium-keys", version: 1, preset: set, bindings: {[id]: list}, changes: {[id]: {list,
+    add: list.filter(x => !was.some(y => text(x) === text(y))), remove: was.filter(x => !list.some(y => text(x) === text(y)))}}});
+  const change = {"replaced": was => [{key: X}, ...was.slice(1)], "added": was => [...was, {key: X}], "all replaced": () => [{key: X}]};
+  const act = {"add": id => N.addBinding(id, Y), "replace": id => N.replaceBinding(id, 0, Y), "remove": id => N.removeBinding(id, 0), "remove all": id => { while (rows(N, id).length) N.removeBinding(id, 0); }};
+  const result = {"add": r => [...r, Y], "replace": r => [Y + (r[0].match(/ \[.*/) || [""])[0], ...r.slice(1)], "remove": r => r.slice(1), "remove all": () => []}, kept = r => r.replace(/^Ctrl(?=.*\+(Left|Right|Up|Down)\b)/, "Mod").replace(/^(L \[pcb && !placing) && !\(view3d.*/, "$1]");
+  let gained = 0;
+  for (const set of SETS) for (const id of ids) {
+    O.resetAll(); O.setPreset(set); N.resetAll(); N.setPreset(set); const was = O.bindingsFor(id).map(b => ({key: b.key, ...(b.when && {when: b.when})}));
+    if (rows(N, id).every(r => rows(O, id).includes(r))) continue;
+    gained++;
+    for (const [what, f] of Object.entries(change)) {
+      O.setBindings(id, f(was)); const maps = {"0.8.7": old.text(), "a build before these keys": saved(set, id, was, f(was))};
+      for (const [from, map] of Object.entries(maps)) for (const op of Object.keys(act)) {
+        now.read(map); const want = result[op](rows(N, id)).map(kept), m = [id, set, what, from, op].join(", "); act[op](id);
+        same(rows(N, id).map(kept), want, m); now.read(now.text()); same(rows(N, id).map(kept), want, m + ", reloaded");
+      }
+    }
+  }
+  assert.ok(gained > 40);
+}
+// A command cleared in one set and then given a key in another, where a new key shows, gets only that key where it was
+// cleared, and the new key stays in the other set. So it does when an old key is replaced or removed there.
+for (const [edit, there] of [[() => N.addBinding("zoom-in", Y), ["Mod+=", "Mod++", Y]], [() => N.replaceBinding("zoom-in", 0, Y), [Y, "Mod++"]], [() => N.removeBinding("zoom-in", 0), ["Mod++"]]]) {
+  now.read(JSON.stringify({format: "atrium-keys", version: 1, preset: "classic", bindings: {"zoom-in": []}, changes: {"zoom-in": {list: [], add: [], remove: [{key: "+", when: ""}]}}}));
+  N.setPreset("altium"); same(rows(N, "zoom-in"), ["Mod+=", "Mod++"]); edit();
+  for (let i = 0; i < 2; i++) { N.setPreset("classic"); same(rows(N, "zoom-in"), there.includes(Y) ? [Y] : []); N.setPreset("altium"); same(rows(N, "zoom-in"), there); now.read(now.text()); }
+}
+// Given a key where it was cleared, the command keeps its keys in the other set.
+now.read(JSON.stringify({format: "atrium-keys", version: 1, preset: "classic", bindings: {"zoom-in": []}, changes: {"zoom-in": {list: [], add: [], remove: [{key: "+", when: ""}]}}}));
+N.addBinding("zoom-in", Y); same(rows(N, "zoom-in"), [Y]); N.setPreset("altium"); same(rows(N, "zoom-in"), ["Mod+=", "Mod++", Y]);
+
+// That edit changes nothing else in the other six sets, not even a key gained since; and going to another set, restarting and
+// coming back changes nothing at all.
+{
+  const see = text => Object.fromEntries(SETS.map(s => { now.read(text); N.setPreset(s); return [s, each(id => rows(N, id))]; }));
+  const act = {"add": id => N.addBinding(id, Y), "replace": id => N.replaceBinding(id, rows(N, id).indexOf(X), Y), "remove": id => N.removeBinding(id, rows(N, id).indexOf(X))};
+  const result = {"add": r => [...r, Y], "replace": r => r.map(k => k === X ? Y : k), "remove": r => r.filter(k => k !== X)};
+  for (const set of SETS) {
+    edits(old, set, id => O.addBinding(id, X)); const text = old.text(), before = see(text), other = set === "kicad" ? "altium" : "kicad";
+    now.read(text); N.setPreset(other); now.read(now.text()); N.setPreset(set); same(each(id => rows(N, id)), before[set], set + ", after another set and a restart");
+    for (const op of Object.keys(act)) {
+      edits(now, set, act[op], text); const after = see(now.text());
+      for (const s of SETS) same(each(id => [...after[s][id]].sort()), each(id => result[op](before[s][id]).sort()), op + " in " + set + ", seen in " + s);
+    }
+  }
+}
+// A key that a set gained does not take a press the user gave to another command: not after another set and a restart, not
+// from a map that a build before these keys saved after such a switch, and not after an edit here.
+for (const [set, id, key] of [["kicad", "drag-object", "G"], ["altium", "selmem-add-1", "Shift+1"], ["classic", "drag-object", "M D"]]) {
+  O.resetAll(); O.setPreset(set); O.addBinding(id, X); O.addBinding("measure", key); const text = old.text(), {bindings} = JSON.parse(text);
+  const change = (id, added) => ({list: bindings[id], add: [{key: added, when: ""}], remove: [], set});
+  const switched = JSON.stringify({format: "atrium-keys", version: 1, preset: set, bindings, changes: {[id]: change(id, X), measure: change("measure", key)}});
+  for (const map of [text, switched]) {
+    now.read(map); const shown = rows(N, id), check = (keys, what) => { same(rows(N, id), keys, id + what); assert.equal(N.resolve(key, {kind: "pcb", tool: "select", canvas: true}), "measure", key + what); };
+    check(shown, " as opened"); assert.ok(!shown.includes(key));
+    N.setPreset("modern"); now.read(now.text()); N.setPreset(set); check(shown, " after another set"); now.read(now.text()); check(shown, " after another restart");
+    N.addBinding(id, Y); now.read(now.text()); check([...shown, Y], " after an edit");
+  }
+}
+// A gained key that is left when the older one is removed here is still there after a build before these keys has saved
+// the map. Such a build keeps these fields and no others.
+for (const [set, id, key] of [["classic", "find-replace", "Mod+H"], ["altium", "selmem-add-3", "Mod+Shift+3"], ["classic", "zoom-in", "+"]]) {
+  N.resetAll(); N.setPreset(set); N.removeBinding(id, rows(N, id).indexOf(key)); const left = rows(N, id), d = JSON.parse(now.text()), c = d.changes[id];
+  assert.equal(left.length, 1); const keep = list => list.map(({key, when, press, at}) => ({key, when, press, at}));
+  d.bindings[id] = []; d.changes[id] = {list: [], add: keep(c.add), remove: keep(c.remove), clear: c.clear, set: c.set};
+  now.read(JSON.stringify(d)); same(rows(N, id), left, id + " through an older build");
+}
+
 // ---- 3. Back into 0.8.7: the same keys do the same things; what it then changes is what counts here
 const STATES = ["pcb", "schematic"].flatMap(kind => [{}, {tool: "move-object", interactive: true}, {tool: "place", interactive: true}, {dragging: true}, {tool: "route", interactive: true}]
   .flatMap(s => [false, true].map(selected => ({kind, tool: "select", canvas: true, rotatable: selected, selected, selectionCount: +selected, ...s}))));
@@ -116,7 +234,7 @@ N.setPreset("altium"); N.addBinding("delete", X); assert.equal(N.resolve("Shift+
 
 // ---- 6. Layouts. [what, key typed, physical key, modifiers]
 const PRESS = [["German /", "/", "Digit7", "shift"], ["German ;", ";", "Comma", "shift"], ["German =", "=", "Digit0", "shift"], ["French 3", "3", "Digit3", "shift"], ["French .", ".", "Comma", "shift"],
-  ["German Ctrl+Alt+Z", "z", "KeyY", "ctrl", "alt"], ["French Alt+A", "a", "KeyQ", "alt"], ["German Ctrl+Shift+7", "/", "Digit7", "ctrl", "shift"], ["French Ctrl+Shift+:", "/", "Period", "ctrl", "shift"], ["US Shift+/", "?", "Slash", "shift"], ["US Ctrl+Shift+1", "!", "Digit1", "ctrl", "shift"], ["Russian Ctrl+S", "ы", "KeyS", "ctrl"]];
+  ["German Ctrl+Alt+Z", "z", "KeyY", "ctrl", "alt"], ["French Alt+A", "a", "KeyQ", "alt"], ["German Ctrl+Shift+7", "/", "Digit7", "ctrl", "shift"], ["French Ctrl+Shift+:", "/", "Period", "ctrl", "shift"], ["US Shift+/", "?", "Slash", "shift"], ["US Shift+1", "!", "Digit1", "shift"], ["US Ctrl+Shift+1", "!", "Digit1", "ctrl", "shift"], ["Russian Ctrl+S", "ы", "KeyS", "ctrl"]];
 const event = ([, key, code, ...mods]) => ({key, code, shiftKey: mods.includes("shift"), ctrlKey: mods.includes("ctrl"), altKey: mods.includes("alt"), metaKey: false, target: null, preventDefault() {}});
 const idle = {kind: "pcb", tool: "select", canvas: true, selected: true, selectionCount: 1, documentId: "d"};
 const press = (p, state = idle) => { const ran = []; now.g.WaffleEditorKeys.create(a => ran.push(a), () => {}).handle(event(p), state); return ran.join(); };
@@ -136,6 +254,18 @@ for (const [p, key, state] of [[PRESS[0], "/"], [PRESS[3], "3"], [PRESS[5], "Mod
   const id = N.resolve(key, state || idle); assert.ok(id && id !== "prefix", key); assert.equal(press(p, state), N.command(id).action, p[0] + " is shown as " + key);
 }
 for (const [p, text] of [[PRESS[0], "/"], [PRESS[3], "3"], [PRESS[5], "Mod+Alt+Z"], [PRESS[6], "Alt+A"], [PRESS[7], "Mod+Shift+7"]]) assert.equal(N.chordFromEvent(event(p)), text);
+// Shift and a digit runs what it types where that has a key, and else the set's Shift and digit. No layout is asked.
+const sheet = {...idle, kind: "schematic"}, routing = {...idle, tool: "route", interactive: true, canProperties: true};
+for (const [what, key, code, state, runs] of [["US Shift+1", "!", "Digit1", idle, "selmem-add-1"], ["US Shift+3 while routing", "#", "Digit3", routing, "selmem-add-3"], ["UK Shift+3", "£", "Digit3", idle, "selmem-add-3"], ["German Shift+2", "\"", "Digit2", idle, "selmem-add-2"],
+  ["US Shift+8 on a board", "*", "Digit8", idle, "layer-signal-next"], ["US Shift+8 on a sheet", "*", "Digit8", sheet, "selmem-add-8"], ["German Shift+7", "/", "Digit7", idle, "search"],
+  ["French 1", "1", "Digit1", idle, "view-planning"], ["French 3 while routing", "3", "Digit3", routing, "route-width"], ["French 1 on a sheet", "1", "Digit1", sheet, ""], ["French 5 on a sheet", "5", "Digit5", sheet, ""]])
+  assert.equal(press([what, key, code, "shift"], state), runs, what);
+assert.equal(press(["US 1", "1", "Digit1"]), "view-planning"); assert.equal(press(["French &", "&", "Digit1"]), "");
+for (const set of SETS) { N.setPreset(set); assert.equal(press(["German Ctrl++", "+", "BracketRight", "ctrl"]), "zoom-in", "German Ctrl++ in " + set); }
+N.setPreset("altium");
+// A Shift and digit recorded for another command is listed as a clash, and wins.
+N.addBinding("measure", N.chordFromEvent(event(["", "!", "Digit1", "shift"]))); assert.equal(press(["", "!", "Digit1", "shift"]), "measure");
+assert.ok(N.conflicts().some(c => c.key === "Shift+1" && [c.a.command, c.b.command].includes("measure"))); N.resetAll();
 // With Ctrl, a press goes on running what it ran in 0.8.7.
 assert.equal(press(["French Ctrl+Shift+:", "/", "Period", "ctrl", "shift"]), "cheatsheet");
 N.setPreset("modern"); for (const p of [["German Ctrl+Shift+#", "'", "Backslash", "ctrl", "shift"]]) { O.resetAll(); O.setPreset("modern"); assert.ok(pressOld(p)); assert.equal(press(p), pressOld(p)); } N.setPreset("altium");

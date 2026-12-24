@@ -6,7 +6,7 @@
 globalThis.WaffleDiffWorker = (() => {
   let loaded = false;
   function load(drc) {
-    if (!loaded) { importScripts("../../shared/encoding-crypto/base64.js", "../../shared/geometry-graphics/geometry.js", "../../shared/encoding-crypto/uuid-v7.js", "../../kernel/records/revision-record.js", "../../kernel/geometry/copper.js", "../../kernel/model/model.js", "../schematic-authoring/sch-objects.js", "../../kernel/model/hierarchy.js", "../schematic-authoring/multichannel.js", "../library/component-match.js", "../../kernel/geometry/resolved-geometry-curves.js", "../../kernel/geometry/board-shape-core.js", "../../kernel/records/waivers.js", "../insights/net-intent.js", "../../kernel/model/signals.js", "./diff.js"); loaded = true; }
+    if (!loaded) { importScripts("../../shared/encoding-crypto/base64.js", "../../shared/geometry-graphics/geometry.js", "../../shared/encoding-crypto/uuid-v7.js", "../../kernel/records/revision-record.js", "../../kernel/geometry/copper.js", "../../kernel/model/packed-board.js", "../../kernel/model/model.js", "../schematic-authoring/sch-objects.js", "../../kernel/model/hierarchy.js", "../schematic-authoring/multichannel.js", "../library/component-match.js", "../../kernel/geometry/resolved-geometry-curves.js", "../../kernel/geometry/board-shape-core.js", "../../kernel/records/waivers.js", "../insights/net-intent.js", "../../kernel/model/signals.js", "./diff.js"); loaded = true; }
     if (drc && !globalThis.WaffleRules) {
       try {
         importScripts("../query/design-query-worker-modules.js");

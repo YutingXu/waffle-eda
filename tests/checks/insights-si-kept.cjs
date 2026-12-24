@@ -21,7 +21,7 @@
 // At the end, what the analysis keeps after the edits equals what one started on the final board
 // keeps (nothing is left behind by the edits).
 // Run: node tests/checks/insights-si-kept.cjs [--quick]
-const assert = require("node:assert/strict");
+const assert = require("node:assert/strict"), fs = require("node:fs"), os = require("node:os"), path = require("node:path"), v8 = require("node:v8");
 const P = require("../support/app-source-paths.cjs");
 for (const m of ["model", "parts", "spatial", "connectivity", "sch-objects", "pcb-pours", "pcb-appearance", "stackup", "impedance", "rigid-flex", "altium-rules", "net-intent", "signals", "rules",
   "board-shape", "viastack", "polygon-pour", "pdn", "ipc2152", "si", "return-path", "erc", "design-query", "undo-store", "edit-summary", "insights", "insights-pcb", "insights-sch"]) require(P.appFile(m + ".js"));
@@ -302,6 +302,59 @@ test("a via's rows read again after the copper under its track changed read the 
   assert.equal(rows(), cut, "the via reads the track over the void");
   s.ed.edit(() => { g1.points = all; }, s.on([g1])); s.check("the plane put back");
   s.ed.edit(() => { s1.x = 20.2; }, s.on([s1])); s.check("the stitching via moved once more");
+});
+test("a via's references are those of the first piece clear of its antipad, within reach, on the sides that control the return", () => {
+  // CLK1 changes from Top (over Inner 1) to Inner 2 (between Inner 1 and P3V3 on Inner 3, 0.12 mm away) at x = 20.
+  const refs = (inner1, thick = {}) => {
+    const p = plainBoard([track("t1", "CLK1", "Top", [[5, 10], [20, 10]]), {id: "v1", kind: "via", net: "CLK1", x: 20, y: 10, diameter: .6, drill: .3, layer: "Multi"}, track("t2", "CLK1", "Inner 2", [[20, 10], [40, 10]])]), d = p.documents[0];
+    d.items.splice(d.items.findIndex(i => i.id === "g1"), 1, ...inner1.map(([net, points], i) => ({id: "g" + i, kind: "polygon", net, layer: "Inner 1", points})));
+    for (const l of d.stackup.layers) l.thickness = thick[l.name] ?? l.thickness;
+    const rows = SI.analyzeNet(SI.context(d, defs, {}), "CLK1").returns;
+    assert.equal(rows.length, 1);
+    return [rows[0].refsFrom, rows[0].refsTo].map(list => list.map(x => x.layer + " " + x.net).join(", "));
+  };
+  const all = ["GND", rect(0, 0, 60, 40)];
+  assert.deepEqual(refs([all]), ["Inner 1 GND", "Inner 3 P3V3"], "the far side of an uneven stripline is no reference");
+  assert.deepEqual(refs([all], {"Dielectric 3": .6}), ["Inner 1 GND", "Inner 1 GND, Inner 3 P3V3"], "both sides of an even one are");
+  assert.equal(refs([["P3V3", rect(0, 0, 19.2, 40)], ["GND", rect(19.2, 9.95, 60, 40)]])[0], "Inner 1 P3V3", "copper under half the track beside the via is its antipad's edge");
+  assert.equal(refs([["GND", rect(0, 0, 18, 40)]])[0], "Inner 1 GND", "past an opening 2 mm long");
+  assert.equal(refs([["GND", rect(0, 0, 17, 40)]])[0], "", "an opening 3 mm long ends past the reach");
+});
+test("what a via reads of its tracks is kept as a few numbers and shared references, not as the tracks' pieces", () => {
+  // A pair of nets, 150 vias each 0.5 mm apart, with a Top track and an Inner 2 track from each. The vias edited,
+  // so that each is read again and what it reads of its two tracks kept; then the Top tracks of the positive net,
+  // which are read again themselves, and the partner's beside them.
+  const N = 300, vias = Array.from({length: N}, (_, i) => ({id: "v" + i, kind: "via", net: i % 2 ? "CLK1" : "CLK0", x: 2.1 + (i >> 1) % 75 * .5, y: 2.1 + Math.floor(i / 150) * 2 + i % 2 * .35, diameter: .3, drill: .15, layer: "Multi"}));
+  const s = session(() => {
+    const p = plainBoard(vias.flatMap((v, i) => [v, ...["Top", "Inner 2"].map(layer => track(layer + i, v.net, layer, [[v.x, v.y], [v.x + .3, v.y]], .15))]));
+    p.signals = {version: 1, tags: [], nets: {}, signals: [{id: "s-clk", name: "CLK", kind: "diff", legs: [{polarity: 1, nets: ["CLK0"]}, {polarity: -1, nets: ["CLK1"]}]}]}; SG.attach(p);
+    return p;
+  });
+  s.check("open");
+  for (const [some, change] of [[i => i.kind === "via", v => { v.diameter = .31; }], [i => i.layer === "Top" && i.net === "CLK0", t => { t.width = .16; }]]) {
+    const list = s.doc.items.filter(some);
+    s.ed.edit(() => list.forEach(change), s.on(list)); s.check("read again");
+  }
+  // The heap's plain objects by the names of their properties.
+  const file = path.join(os.tmpdir(), "waffle-si-kept-" + process.pid + ".heapsnapshot");
+  let h;
+  try { h = JSON.parse(fs.readFileSync(v8.writeHeapSnapshot(file), "utf8")); } finally { fs.rmSync(file, {force: true}); }
+  const {node_fields: NF, edge_fields: EF, edge_types: [types]} = h.snapshot.meta, field = (n, name) => h.nodes[n + NF.indexOf(name)], objects = new Map();
+  for (let n = 0, e = 0; n < h.nodes.length; n += NF.length) {
+    const o = {name: h.strings[field(n, "name")], size: field(n, "self_size"), props: {}, list: []};
+    objects.set(n, o);
+    for (let k = field(n, "edge_count"); k > 0; k--, e += EF.length) {
+      const type = types[h.edges[e]];
+      if (type === "element") o.list.push(h.edges[e + 2]); else if (type === "property" || type === "internal") o.props[h.strings[h.edges[e + 1]]] = h.edges[e + 2];
+    }
+  }
+  const having = (...names) => [...objects.values()].filter(o => o.name.startsWith("Object") && names.every(k => o.props[k] != null)), of = (o, k) => objects.get(o.props[k]);
+  assert.ok(having("checks", "up", "down").length < 5, "no pieces are held between passes");
+  const runs = having("ends", "refs").filter(o => of(o, "refs").name === "Array");
+  assert.equal(runs.length, 2 * N, "what the vias read of each track is kept");
+  const bytes = runs.map(o => ["ends", "refs"].reduce((sum, k) => sum + of(o, k).size + of(of(o, k), "elements").size, o.size));
+  assert.ok(Math.max(...bytes) <= 200, "a track of one piece takes " + Math.max(...bytes) + " bytes");
+  assert.equal(new Set(runs.flatMap(o => of(o, "refs").list)).size, 2, "one list of references for each of the two layers");
 });
 test("a via reads past an escape stub inside its antipad, and again when the track that carries on from the stub changes", () => {
   // CLK1 changes from Top to Bottom at v1. On Bottom a 0.5 mm stub ends inside the clearance cut in the

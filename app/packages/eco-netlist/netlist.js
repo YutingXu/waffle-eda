@@ -4,8 +4,9 @@
 //
 //   WaffleNetlist.extract(project, {source, board, sheet})  -> {source, document, scope, sheets, components, nets, issues}
 //       source "schematic" (compiled sheets, hierarchy-aware), "pcb" (pad nets of a board) or "auto". A schematic
-//       netlist for a board lists the parts of the sheets the board implements: scope is its stored scope
-//       (Waffle.boardScope: "*" for none) and sheets the IDs of the sheets it implements (Waffle.boardSheets);
+//       netlist for a board lists the parts it covers (Waffle.coverage), as its BOM does: scope is its stored scope
+//       (Waffle.boardScope: "*" for none) and sheets the IDs of the sheets it implements. onAway(sheet, part)
+//       receives each part of those sheets that another board holds;
 //       a selected sheet lists its own instances after hierarchy compilation; otherwise scope "*" and
 //       sheets null mean every sheet. A board's pad nets have neither.
 //   WaffleNetlist.kicad(netlist, {name, date})       -> KiCad netlist text (.net, s-expression, version "E")
@@ -55,7 +56,7 @@ globalThis.WaffleNetlist = (() => {
     if (source === "auto") source = o.sheet != null || sheets.some(s => s.items.some(i => i.kind === "part")) ? "schematic" : "pcb";
     const comps = new Map();
     const comp = (ref, init) => { let c = comps.get(up(ref)); if (!c) comps.set(up(ref), c = {ref: String(ref).trim(), pins: new Map(), ...init}); return c; };
-    let document = null, scope = null, own = null;
+    let document = null, scope = null, own = null, hasPart = null;
     if (source === "schematic") {
       if (!sheets.length) fail("The project has no schematic sheet.");
       if (o.sheet != null) {
@@ -66,7 +67,7 @@ globalThis.WaffleNetlist = (() => {
       } else if (o.board != null) {
         const board = boardOf(p, o.board);
         scope = A.boardScope(p, board);
-        own = A.boardSheets(p, board);
+        ({sheets: own, hasPart} = A.coverage(p, board));
       } else scope = "*";
       let hier = o.hierarchy || null;
       if (!hier) try { hier = globalThis.WaffleHierarchy?.compile(p, {defs}) || null; } catch { hier = null; }
@@ -77,10 +78,11 @@ globalThis.WaffleNetlist = (() => {
         const masked = WaffleSchObjects.maskedIds(sheet, defs);
         for (const i of sheet.items) {
           if (i.kind !== "part" || masked.has(i.id)) continue;
+          const ref = inst.designator ? inst.designator(i) : i.ref + (inst.suffix || "");
+          if (hasPart && !hasPart({link: globalThis.WaffleMultichannel?.chLink(i.link, inst) ?? i.link, ref})) { o.onAway?.(sheet, i); continue; }
           if (!annotated(i.ref)) { issues.push(sheet.name + " / " + (i.ref || "(no designator)") + " is not annotated and is left out."); continue; }
           const d = defs.get(i.def);
           if (!d?.symbol) continue;
-          const ref = inst.designator ? inst.designator(i) : i.ref + (inst.suffix || "");
           o.onPart?.(ref, sheet, i);
           const c = comp(ref, {value: i.value ?? d.value ?? "", footprint: footprintName(d), part: d.name || "", description: d.description || "",
             parameters: i.parameters || null, def: d.id});

@@ -37,7 +37,7 @@ globalThis.WaffleWhatsNew = (() => {
     });
     const list = K.list(rows, {role:"list", label:"Recent features"});
     list.classList.add("whats-new-list");
-    return S.dialog({title:"What’s new", frame:"banded", className:"whats-new", body:[
+    return S.dialog({scope:"app", title:"What’s new", frame:"banded", className:"whats-new", body:[
       el("p", "Recent features and where to find them. Every command is also in Quick search."), list], actions:[
       {label:"Keyboard shortcuts", role:"utility", run:() => {host?.act?.("shortcuts");}},
       {label:"Close", role:"primary"}]});

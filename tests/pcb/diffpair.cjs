@@ -1002,7 +1002,7 @@ test("commands-headless diffpair_retrace and diffpair_gloss invalidate router wo
   const savedContract = globalThis.WaffleLegacyCommandContract;
   if (!globalThis.WaffleLegacyCommandContract) {
     try { require(appFile("legacy-command-contract.js")); } catch {}
-    if (!globalThis.WaffleLegacyCommandContract) globalThis.WaffleLegacyCommandContract = {read:[], allowsLockedRevision:[]};
+    if (!globalThis.WaffleLegacyCommandContract) globalThis.WaffleLegacyCommandContract = {read:[]};
   }
   try {
     require(appFile("commands-headless.js"));

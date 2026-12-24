@@ -57,12 +57,15 @@ globalThis.WaffleKeymap = (() => {
     const m=eventMask(e,i),chord=i*16+(letter?m:m&~SHIFT),k=eventKey(e);
     return chord===k*16+eventMask(e,k)||(e.ctrlKey||e.metaKey)&&fromCode.get(e.code)===i?-1:chord;
   }
+  // Shift and the digit of a digit-row press that types something else (Shift+1 types ! on a US keyboard), or -1.
+  const shiftedDigit=e=>e.shiftKey&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&e.code?.startsWith("Digit")&&!/^\d$/.test(e.key)?fromCode.get(e.code)*16+SHIFT:-1;
   // The node of `map` for one keydown. A key of the user's own is first looked up as Waffle 0.8.7 and earlier read and
   // recorded it. So is any key with Ctrl or ⌘ and no Alt: Ctrl+Shift+7 is the digit first, and then what it types.
+  // Shift+7 alone is what it types first, and then Shift and the digit.
   function nodeFor(map,e,s,c,accept){
     const k=eventKey(e),at=k<0?undefined:map.get(k*16+eventMask(e,k)),typed=typedChord(e);
-    if(typed<0||at&&at.any.some(r=>(r.source==="user"||held(e))&&(!accept||accept(r))&&r.test(s,c)))return at;
-    return map.get(typed);
+    const own=typed<0||at&&at.any.some(r=>(r.source==="user"||held(e))&&(!accept||accept(r))&&r.test(s,c)),n=own?at:map.get(typed);
+    return n&&live(n,s,c,accept)?n:map.get(shiftedDigit(e))||n;
   }
 
   // ---------------------------------------------------------------- key text
@@ -131,6 +134,9 @@ globalThis.WaffleKeymap = (() => {
     let m=eventMask(e,i);const parts=[],primary=mac?META:CTRL,typed=before||held(e)?-1:typedChord(e);
     // A press that already is one of the user's keys keeps that key's name, so the two show as a conflict.
     if(typed>=0&&!table().root.get(i*16+m)?.any.some(r=>r.source==="user")){i=typed>>4;m=typed&15;}
+    // Shift and a digit that the set binds are named so where what they type has no key, so that clash shows too.
+    const digit=before?-1:shiftedDigit(e);
+    if(table().root.has(digit)&&!table().root.has(i*16+m)){i=digit>>4;m=digit&15;}
     if(m&primary){parts.push("Mod");m&=~primary;}
     if(m&CTRL)parts.push("Ctrl");if(m&ALT)parts.push("Alt");if(m&SHIFT)parts.push("Shift");if(m&META)parts.push("Meta");
     parts.push(names[i]);return parts.join("+");
@@ -277,6 +283,14 @@ globalThis.WaffleKeymap = (() => {
   // the test of the editor's selectionFacts]. It is the one answer to "can it act now", asked by the menu bar, the toolbars,
   // the context menu, the palette and the command itself (editor.js act). A command without it needs nothing, or asks for
   // its object once started.
+  // The tools that place, route, arrange or measure on a board need one in front first, however they are started: none
+  // opens it for the user. (The windows about a board, its checks and its outputs do.)
+  const NO_BOARD="Open a board layout first.";
+  const BOARD_TOOLS=new RegExp("^(?:"+["via","via-fence","fence-.+","pcb-(?:pad|fill|region|polygon|pour-cutout|line|keepout-.+|arc-.+|dim-.+)",
+    "polygon-(?:pour|slice|combine|subtract)","repour(?:-selected)?","measure-(?:primitives|selected)","board-(?:edit-vertices|cutout-.+)","rooms?-.+",
+    "arrange-.+","autoplace-proposal","plan-power-planes","place-(?:support|decoupling|terminations)","designators-place","teardrops","split-region","add-bend-line",
+    "(?:pin|gate)-swap","swap-optimise","route-(?:diffpair|bus|multi|corridor|gloss|retrace|tabs|tabs-trapezoid)","bus-(?:tune-group|reroute)",
+    "diffpair-(?:retrace|gloss)","length-tune.*","phase-tune-static","autoroute(?:-.+)?","unroute-.+","delete-net-copper","fanout","logo","waffle-.+"].join("|")+")$");
   const some=f=>f.items.length>0;
   const SELECTION={
     some:[f=>f.textOf?"This text belongs to "+f.textOf+". Drag it to move it, or hide it in Properties.":"Select an object first.",some],
@@ -291,16 +305,16 @@ globalThis.WaffleKeymap = (() => {
     samePours:["Select two or more polygon pours on the same layer and net.",f=>f.pours.length>1&&f.pours.every(p=>p.layer===f.pours[0].layer&&(p.net||"")===(f.pours[0].net||""))],
     union:["The selection has no union.",f=>[...f.unions].some(Boolean)],
     unionAndMore:["Select a union member and the objects to add.",f=>f.unions.size>1],
-    lengths:["Select tracks or lines to measure their length.",f=>f.kind==="pcb"&&f.items.some(i=>(i.kind==="track"||i.kind==="graphic")&&i.points&&!i.fill&&!i.dimension)],
+    lengths:["Select tracks or lines to measure their length.",f=>f.items.some(i=>(i.kind==="track"||i.kind==="graphic")&&i.points&&!i.fill&&!i.dimension)],
     net:["Select an object on a net first.",f=>!!f.net],
-    boardNet:["Select a track or via on a net first.",f=>f.kind!=="pcb"||!!f.net],
+    boardNet:["Select a track or via on a net first.",f=>!!f.net],
     checkNet:["Select an object on a net or highlight a net to run DRC.",f=>f.kind!=="pcb"||!!f.net||f.parts.some(p=>Object.values(p.pinNets||{}).some(Boolean))],
     probe:["Select a component, pin or net to cross-probe.",f=>f.parts.length>0||!!f.net],
     history:["Select a part, net or track to see its history.",f=>some(f)||!!f.highlight],
     turn:[f=>!some(f)&&!f.held?"Select objects to rotate.":!f.held&&f.stays||"Nothing here rotates.",f=>f.turns],
     flip:["Select components to flip.",f=>f.kind!=="pcb"||some(f)||f.held],
     mirror:["Select parts, wires or graphics to mirror. While placing or dragging, press X or Y.",f=>f.kind!=="schematic"||some(f)||f.held],
-    corridor:["Select a room's components, or one closed shape or region, to route in.",f=>f.kind!=="pcb"||some(f)||f.corridor]
+    corridor:["Select a room's components, or one closed shape or region, to route in.",f=>some(f)||f.corridor]
   };
   const nudge=(d,v,n)=>({action:d,param:v.map(x=>x*n),repeatable:true,...(d==="nudge"?{edits:"selection",needs:"some"}:{})});
   const BUILTIN=[
@@ -501,8 +515,9 @@ globalThis.WaffleKeymap = (() => {
   // The needs by action: every row of an action has the same.
   let needing=null;
   const needs=()=>needing??=new Map([...commands.values()].filter(c=>c.needs).map(c=>[c.action,c.needs]));
-  // "" when the command can act on this selection, else what to tell the user.
+  // "" when the command can act on this document and selection, else what to tell the user.
   function refusal(action,facts){
+    if(facts.kind!=="pcb"&&BOARD_TOOLS.test(action))return NO_BOARD;
     const [say,test]=needs().get(action)||[];
     return !test||test(facts)?"":typeof say==="function"?say(facts):say;
   }
@@ -522,8 +537,10 @@ globalThis.WaffleKeymap = (() => {
   const fitDocument=commands.get("fit-document");
   const documentFitBinding=["Mod+"+fitDocument.nativeKey,fitDocument.id];
 
-  // Default bindings in hint order: [keys, command, when, hint label].
+  // Default bindings in hint order: [keys, command, when, hint label, any Shift, extra]. `was` in `extra` marks a row
+  // added or changed since 0.8.7: the key it had there (`wasWhen`: its context there), or "" for none. A row with `mac` comes first on macOS.
   // On Mac, keep Ctrl+W/M/H distinct from the system's Command+W/M/H.
+  const NEW={was:""};
   const DEFAULTS=[
     ["P W","route","schematic","Wire"],["P P","library","schematic","Component"],["P N","label","schematic","Net label"],["P J","junction","schematic","Junction"],
     ["P T","route","pcb","Route track"],["P V","via","pcb","Via"],["P C","library","pcb","Component"],["P S","label","pcb","String"],
@@ -627,16 +644,17 @@ globalThis.WaffleKeymap = (() => {
     ["Mod+K Right","focus-pane-next"],["Mod+K Left","focus-pane-prev"],["F6","focus-part-next"],["Shift+F6","focus-part-prev"],["Mod+K Z","zen-mode"],
     // Camera (docs/shortcuts.md): Alt+←/→ (and the mouse thumb buttons) step the view history; J E jumps to the
     // last alert; J 1…9 go to a saved view (Altium's Jump menu), J M 1…9 mark (save) one. Selection memory is
-    // Mod+1…9 store, Mod+Shift+1…9 add, Alt+1…9 recall (twice flies there); plain 1…3 stay Altium's view modes.
+    // Mod+1…9 store, Shift+1…9 (Altium) or Mod+Shift+1…9 add, Alt+1…9 recall (twice flies there); plain 1…3 stay Altium's
+    // view modes. On boards Shift+8 stays *, the next signal layer.
     ["Alt+Left","view-back","!view3d"],["Alt+Right","view-forward","!view3d"],["J E","jump-alert","","Last alert"],
     ...[1,2,3,4,5,6,7,8,9].flatMap(n=>[["J "+n,"camera-recall-"+n,"","Saved view "+n],["J M "+n,"camera-store-"+n,"","Mark view "+n],
-      ["Mod+"+n,"selmem-store-"+n],["Mod+Shift+"+n,"selmem-add-"+n],["Alt+"+n,"selmem-recall-"+n]]),
+      ["Mod+"+n,"selmem-store-"+n],["Shift+"+n,"selmem-add-"+n,n===8?"!pcb":"",null,false,NEW],["Mod+Shift+"+n,"selmem-add-"+n],["Alt+"+n,"selmem-recall-"+n]]),
     // VS Code layer (docs/shortcuts.md "VS Code keys"): only keys Altium leaves free. Mod+P (print), Mod+G (grid),
     // Ctrl+W (route) and Mod+Shift+T (align top) keep their Altium meaning here; the VS Code-like preset takes them.
     ["Mod+B","toggle-left"],["Mod+Alt+B","toggle-right"],["Mod+J","messages"],["Mod+K Mod+S","keyboard-shortcuts"],["Mod+K Mod+T","theme-picker"],
     ["Mod+Shift+O","goto-object"],["Mod+Shift+E","focus-projects"],["Mod+Shift+X","focus-extensions"],["Ctrl+`","toggle-console"],
     ["Ctrl+Tab","doc-next"],["Ctrl+Shift+Tab","doc-prev"],["Mod+Alt+Right","doc-next"],["Mod+Alt+Left","doc-prev"],["Mod+F4","close-document"],
-    ["F2","rename-object","!placing"],["Mod+=","zoom-in"],["Mod+-","zoom-out"],documentFitBinding,["Mod+N","new"],["Mod+K W","split-close"],
+    ["F2","rename-object","!placing"],["Mod+=","zoom-in"],["Mod++","zoom-in","",null,false,NEW],["Mod+-","zoom-out"],documentFitBinding,["Mod+N","new"],["Mod+K W","split-close"],
     ["Mod+?","cheatsheet"],["Mod+Shift+/","cheatsheet"],
     // One-click schematic annotation chords (Altium: Tools » Annotation).
     ["T A Q","annotate-quiet","schematic","Annotate quietly"],["T A F","annotate-force","schematic","Force annotate all"],["T A R","annotate-reset","schematic","Reset designators"],
@@ -655,7 +673,7 @@ globalThis.WaffleKeymap = (() => {
     const m=new Map();
     list.forEach(([keys,id,when,label,anyShift,extra],order)=>{
       if(!m.has(id))m.set(id,[]);
-      m.get(id).push({key:keys,when:when||"",label:label||undefined,anyShift:!!anyShift,order,lead:!!extra?.lead});
+      m.get(id).push({key:keys,when:when||"",label:label||undefined,anyShift:!!anyShift,order,lead:!!extra?.lead,...(extra?.was!==undefined&&{was:extra.was,wasWhen:extra.wasWhen}),...(extra?.mac&&{mac:true})});
     });
     return m;
   }
@@ -686,8 +704,9 @@ globalThis.WaffleKeymap = (() => {
   const STORE="atrium-keymap-v1";
   let storage=null;try{storage=globalThis.localStorage||null;}catch{}
   // What the user changed, by command: {add, remove} rows, which hold in every set (with `clear`, none of a set's own
-  // keys count), or the whole `list` as an older file has it, made in `set`. Until the command is edited here, all its
-  // keys in that set rank as the user's, as they did there.
+  // keys count), or the whole `list` as an older file has it, made in `set`. In that set the command goes on without the
+  // keys that the set gained since 0.8.7, and until it is `edited` here all its keys there rank as the user's, as they did.
+  // A removed row has `at` when it was removed here, where the gained keys show too; builds from before them keep `at`.
   let presetName="altium",user=new Map(),newer=false,compiled=null,bindingRevision=0;
   const listeners=new Set();
   function load(){
@@ -708,7 +727,7 @@ globalThis.WaffleKeymap = (() => {
     const bindings={},changes={};
     for(const [id,own] of user){
       const whole=own.list&&!own.add,change=changeOf(id),list=bindings[id]=listed(own.list&&(whole&&own.set===presetName||!known(id))?own.list:effective(id));
-      if(!whole||own.set!==presetName)changes[id]={list,...(change&&{add:change.add,remove:change.remove,clear:change.clear}),set:own.set};
+      if(!whole||own.set!==presetName)changes[id]={list,...(change&&{add:change.add,remove:change.remove,clear:change.clear}),set:own.set,edited:own.edited};
     }
     return {format:"atrium-keys",version:VERSION,preset:presetName,bindings,...(Object.keys(changes).length?{changes}:{})};
   }
@@ -732,7 +751,7 @@ globalThis.WaffleKeymap = (() => {
         }catch(e){problems.push(id+": "+e.message);return [];}
       });
       const list=read(rows),change=d.changes?.[id],ours=change&&JSON.stringify(change.list)===JSON.stringify(rows);
-      if(ours&&Array.isArray(change.add)&&Array.isArray(change.remove))next.set(id,{list,add:read(change.add),remove:read(change.remove),clear:change.clear===true||undefined,set:isSet(change.set)?change.set:undefined});
+      if(ours&&Array.isArray(change.add)&&Array.isArray(change.remove))next.set(id,{list,add:read(change.add),remove:read(change.remove),clear:change.clear===true||undefined,set:isSet(change.set)?change.set:undefined,edited:change.edited===true||undefined});
       // Only an explicit empty list clears the command's binding.
       else if(list.length||!rows.length)next.set(id,{list,set:ours&&isSet(change.set)?change.set:preset});
     }
@@ -751,6 +770,8 @@ globalThis.WaffleKeymap = (() => {
 
   const keyText=key=>{try{return normalize(key);}catch{/* silent: probe: build() reports a default key that cannot be read */return key;}};
   const sameKey=(a,b)=>keyText(a.key)===keyText(b.key)&&(a.when||"")===(b.when||"");
+  // A set's keys as 0.8.7 had them, for a whole list from there: a key added since is not one its user removed.
+  const earlier=x=>({...x,key:x.was,when:x.wasWhen??x.when}),asBefore=list=>list.flatMap(x=>x.was===undefined?[x]:x.was?[earlier(x)]:[]);
   const has=(list,x)=>list.some(y=>sameKey(x,y)),without=(list,gone)=>list.filter(x=>!has(gone,x));
   // Whether a set's own keys for a command are there to compare with: its lazy module may not have loaded yet.
   const known=(id,preset=presetName)=>commands.has(id)&&!!PRESETS[preset];
@@ -764,16 +785,25 @@ globalThis.WaffleKeymap = (() => {
     const own=user.get(id);
     if(!own||own.add)return own||{add:[],remove:[]};
     // An empty list cleared the command in every set.
-    return !own.list.length?{add:[],remove:[],clear:true}:known(id,own.set)?difference(base(id,own.set).list,own.list):null;
+    return !own.list.length?{add:[],remove:[],clear:true}:known(id,own.set)?difference(asBefore(base(id,own.set).list),own.list):null;
   }
   // A command's keys now: the set's own without those removed, and those added. `source` says where each comes from.
-  // A removed key that the set has only in other contexts is removed there too.
+  // A removed key that the set has only in other contexts is removed there too. Where only the present key of a changed
+  // row was removed, in another set, the row has its earlier key. Where all the keys a set had in 0.8.7 were removed
+  // before it gained others (no `at`), the command is not given those.
   function effective(id){
-    const own=user.get(id),change=own&&changeOf(id),{source:from,list}=base(id),source=own?.set===presetName?"user":from;
+    const own=user.get(id),change=own&&changeOf(id),set=base(id),from=set.source,older=own?.set===presetName,source=older&&!own.edited?"user":from;
+    const list=older?asBefore(set.list):set.list;
     if(!change)return (own?.list||list).map(x=>({...x,source:own?"user":from}));
-    const gone=x=>change.clear||change.remove.some(y=>sameKey(x,y)||keyText(x.key)===keyText(y.key)&&!has(list,y));
-    const out=list.filter(x=>!gone(x)||has(change.add,x)).map(x=>({...x,source}));
-    for(const x of without(change.add,list).sort((a,b)=>(a.at??99)-(b.at??99)))out.splice(x.at??out.length,0,{...x,source:"user"});
+    const gone=(x,by=change.remove)=>change.clear||by.some(y=>sameKey(x,y)||keyText(x.key)===keyText(y.key)&&!has(list,y));
+    const old=asBefore(list),unseen=change.remove.filter(y=>y.at===undefined),cleared=old.length&&old.every(x=>gone(x,unseen));
+    const left=x=>{
+      if(has(change.add,x))return [x];
+      if(cleared&&x.was==="")return [];
+      const before=x.was?earlier(x):x;return gone(before)?[]:gone(x)?[before]:[x];
+    };
+    const out=list.flatMap(left).map(x=>({...x,source}));
+    for(const x of without(change.add,out).sort((a,b)=>(a.at??99)-(b.at??99)))out.splice(x.at??out.length,0,{...x,source:"user"});
     return out;
   }
   // The keys a set gives a command, before the user's changes.
@@ -784,7 +814,7 @@ globalThis.WaffleKeymap = (() => {
     const m=P?.defaults;
     const list=(m&&(m.has(id)||commands.get(id)?.builtin)?m:defaults).get(id)||[];
     // RTS camera: W A S D sequences of commands registered later (rooms, multichannel) give way too.
-    return {source:"default",list:P?.rts?list.filter(x=>!/^[WASD]( |$)/.test(x.key)):list};
+    return {source:"default",list:P?.rts?list.filter(x=>!/^[WASD]( |$)/.test(x.key)):mac&&list.some(x=>x.mac)?[...list].sort((a,b)=>!!b.mac-!!a.mac):list};
   }
   // keymap-presets.js (lazy) defines Waffle Classic and KiCad-like; until it loads they act as the default.
   function definePreset(id,spec){
@@ -1044,9 +1074,12 @@ globalThis.WaffleKeymap = (() => {
       for(const x of without(next,now)){const strange=strangeName(parseWhen(x.when));if(strange)throw Error(strange);}
       const own=known(id)&&changeOf(id);
       if(own){
-        const {add,remove}=difference(now,next),set=base(id).list;
-        own.add=[...without(own.add,remove),...add];own.remove=[...own.remove,...without(remove.filter(x=>has(set,x)),own.remove)];
-        if(own.add.length||own.remove.length||own.clear)user.set(id,{list:next,add:own.add,remove:own.remove,clear:own.clear});else user.delete(id);
+        const {add,remove}=difference(now,next),from=user.get(id)?.set,older=from&&(!PRESETS[from]||base(id,from).list.some(x=>x.was!==undefined));
+        const change={list:next,add:[...without(own.add,remove),...add],remove:own.remove,clear:own.clear,...(older&&{set:from,edited:true})};
+        user.set(id,change);
+        // What the set would still give the command is removed: first a row's key, and then the one it had in 0.8.7.
+        for(let more;(more=without(effective(id),next)).length;)change.remove=[...change.remove,...more.map(x=>({key:keyText(x.key),when:x.when||"",at:0}))];
+        if(!change.add.length&&!change.remove.length&&!change.clear&&!older)user.delete(id);
       }else user.set(id,{list:next,set:presetName});
     }
     changed();

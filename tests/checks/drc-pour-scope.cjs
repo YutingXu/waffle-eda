@@ -79,8 +79,8 @@ try {
     // Made a cutout, the pour takes its copper off the layer with the edit: no plane is left, far from it too.
     const pour = board.items.at(-1);
     pour.cutout = true;
-    const {copper} = WaffleBoardEdit.settle(board, project, lib, {touched: [{doc: board, items: [pour]}]});
-    U.touch(project, [{doc: board, items: [pour]}, {doc: board, ...copper}]); U.sync(project);
+    WaffleBoardEdit.settle(board, project, lib, {touched: [{doc: board, items: [pour]}]});
+    U.touch(project, [{doc: board, items: [pour]}]); U.sync(project);
     const without = found(E.update(board, lib, rules, hint(E.at())));
     assert.deepEqual(without, found(V.online().update(board, lib, rules, hint(null))), what + ": the only pour of a layer far from it goes");
     assert.equal(without.length, 1, what);
@@ -122,10 +122,11 @@ try {
   for (const [what, change] of [
     ["delete", item => WaffleEditSelection.remove(project, board, lib, [item]).touched],
     ["shelve", item => { item.shelved = true; return [{doc: board, items: [item]}]; }]]) {
-    const history = [], future = [], before = U.mark(project), touched = change(board.items[0]), r = WaffleBoardEdit.settle(board, project, lib, {touched});
+    const history = [], future = [], before = U.mark(project), touched = change(board.items[0]);
+    WaffleBoardEdit.settle(board, project, lib, {touched});
     assert.deepEqual(board.pcbDrawing.pours.map(g => g.polygon), ["b"], what);
     U.checkpoint(history, future, before, what);
-    U.touch(project, [...touched, {doc: board, ...r.copper}]); U.sync(project);
+    U.touch(project, touched); U.sync(project);
     check(what);
     U.jump(history, future, U.mark(U.root()), -1);
     assert.deepEqual(board.pcbDrawing.pours.map(g => g.polygon), ["a", "b"], "Undo " + what);

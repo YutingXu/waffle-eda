@@ -4,6 +4,8 @@
 const assert = require("node:assert/strict");
 const {setup} = require("../integration/integration.cjs"), {appFile} = require("../support/app-source-paths.cjs");
 
+globalThis.ATRIUM_UNDO_VERIFY = "throw"; // a change that no hint named to the undo journal fails the edit
+
 require("../support/async-suite.cjs")(async () => {
   const {window, document} = await setup({demo: false});
   await WaffleLazy.need(["WafflePCBEdit", "WafflePolygonPour", "WafflePourManager", "WaffleFabOutputs"]);

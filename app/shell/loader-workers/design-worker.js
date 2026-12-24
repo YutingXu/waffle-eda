@@ -1,6 +1,7 @@
 "use strict";
 // A stream publishes one revision atomically. Searches keep their projection
 // caches across journal deltas and cannot read an in-progress mirror.
+// A board's items are held packed (kernel/model/packed-board.js): doc.items lists their views.
 (() => {
   const G=globalThis;
   let project=null, documents=new Map(), byDocument=new WeakMap(), sheetEntries=new WeakMap();
@@ -81,8 +82,8 @@
     }
   });
   function edit(entry, update, at) {
-    const changed=new Set(), removed=new Set(), before=new Map(), was=new Map();
-    const {items}=entry.doc;
+    const changed=new Set(), removed=new Set(), before=new Map(), was=new Map(), past=[];
+    const {doc:{items},board}=entry;
     for (const [id,row] of update.changes || []) {
       const offset=entry.positions.get(id);
       if (offset===undefined) throw Error("A design mirror update has no source row.");
@@ -90,11 +91,14 @@
       if (row) {
         // Hierarchy indexes retain live item references. The writer waits for
         // running requests before applying the same in-place edit as Undo.
-        const copy={...item};
-        if (item.id===id && row.id===id) before.set(id,copy);
+        const same=item.id===id && row.id===id, copy=board ? board.replace(item,row) : {...item};
+        if (same) before.set(id,copy);
         was.set(id,copy);
-        for (const key of Object.keys(item)) if (!Object.hasOwn(row,key)) delete item[key];
-        Object.assign(item,row);
+        if (board) past.push(copy);
+        else {
+          for (const key of Object.keys(item)) if (!Object.hasOwn(row,key)) delete item[key];
+          Object.assign(item,row);
+        }
       } else {
         // A removed row is no longer edited: it is its own value as it was.
         was.set(id,item);
@@ -108,10 +112,11 @@
       for (const row of items) if (!removed.has(row.id)) {
         items[tail]=row;
         entry.positions.set(row.id,tail++);
-      }
+      } else if (board) past.push(row);
       items.length=tail;
     }
-    for (const row of update.append || []) {
+    for (const plain of update.append || []) {
+      const row=board ? board.add(plain) : plain;
       entry.positions.set(row.id,items.length);
       items.push(row);
       changed.add(row.id);
@@ -121,12 +126,14 @@
     entry.items=at;
     const updatesOnly=before.size===changed.size && !removed.size && !update.append?.length;
     // was: every changed row as it was before this step (undefined: not on the board then).
-    entry.history.push({generation:at,ids:changed,before:updatesOnly ? before : null,was});
+    // past: the packed rows only this step still hands out.
+    entry.history.push({generation:at,ids:changed,before:updatesOnly ? before : null,was,past});
     entry.historyRows+=changed.size;
     while (entry.historyRows>historyLimit) {
       const old=entry.history.shift();
       entry.floor=old.generation;
       entry.historyRows-=old.ids.size;
+      for (const row of old.past) board.release(row);
     }
   }
   // A document's fields replaced in place, its objects and their history kept. Poured regions the
@@ -165,9 +172,9 @@
       const update=next.updates.get(index);
       let entry=documents.get(id);
       if (update?.doc) {
-        const doc=update.doc, positions=new Map();
+        const {doc,board}=update, positions=new Map();
         doc.items.forEach((row,offset)=>positions.set(row.id,offset));
-        entry={doc,positions,items:at,outer:at,floor:at,pours:update.pours,history:[],historyRows:0};
+        entry={doc,board,positions,items:at,outer:at,floor:at,pours:update.pours,history:[],historyRows:0};
         byDocument.set(doc,entry);
       } else if (entry && update) {
         if (update.fields) refield(entry,update,at);
@@ -194,6 +201,7 @@
     importScripts(...pending.map(file=>"../../"+file));
     for (const file of pending) loaded.add(file);
   }
+  importScripts("../../kernel/model/packed-board.js");
   function loadModel() {
     load("shared/encoding-crypto/uuid-v7.js","kernel/records/revision-record.js","kernel/geometry/copper.js","kernel/model/model.js","kernel/records/design-query-record.js",
       "packages/schematic-authoring/sch-objects.js","packages/schematic-authoring/sch-harness.js","kernel/model/hierarchy.js","packages/schematic-authoring/multichannel.js");
@@ -344,6 +352,7 @@
     if (!update) pending.updates.set(msg.index,update={});
     if (msg.type==="document") {
       update.doc={...msg.fields,items:[]};
+      if (msg.fields.kind==="pcb") update.board=G.WafflePackedBoard.make();
       update.pours=msg.pours;
     }
     else if (msg.type==="fields") {
@@ -351,7 +360,7 @@
       update.regions=msg.regions;
       update.pours=msg.pours;
     }
-    else if (msg.type==="items") update.doc.items.push(...msg.rows);
+    else if (msg.type==="items") update.doc.items.push(...(update.board ? msg.rows.map(update.board.add) : msg.rows));
     else if (msg.type==="updates") (update.changes??=[]).push(...msg.rows);
     else if (msg.type==="appends") (update.append??=[]).push(...msg.rows);
     else throw Error("Unknown design mirror message.");

@@ -180,7 +180,11 @@ const documentFitKey=(k,f,s)=>s&&!s.modal&&s.target!=="form"&&k==="0"&&(f.ctrlKe
 const heldKeys=(k,f,s)=>s&&!s.modal&&s.target!=="form"&&!f.altKey&&f.repeat&&("zy".includes(k)&&(f.ctrlKey!==f.metaKey)||"+-".includes(k));
 // New: Shift that only types /, - or a digit, as on German and French layouts, is not part of the key.
 const typedKeys=(k,f,s)=>s&&!s.modal&&s.target!=="form"&&plain(f)&&f.shiftKey&&/^[^a-z+?]$/.test(k);
-const intended=(k,f,inPrefix,s,prefix)=>heldKeys(k,f,s)||typedKeys(k,f,s)||documentFitKey(k,f,s)||historyKey(k,f,s)||schSimilarKey(k,f,s)||designKeys(k,f,s,prefix)||selectPrefix(k,f,s)||filterKeys(k,f,s)||schPlaceKeys(k,f,s)||(prefix==="x"&&s&&s.kind==="schematic"&&s.interactive)||drawKeys(k,f,s,prefix)||printKey(k,f,s)||schPlace(k,f,s,prefix)||navKeys(k,f,s,prefix)||added(k,f,s,prefix)||aligned(k,f,s)||pcbEditKeys(k,f,s,prefix)||(k==="s"&&f.ctrlKey&&f.metaKey)||(inPrefix&&k==="+"&&!f.shiftKey&&!f.ctrlKey&&!f.metaKey&&!f.altKey)||(k==="t"&&!f.ctrlKey&&!f.metaKey&&!f.altKey&&!f.shiftKey)||
+// New: ⌘ arrows nudge as Ctrl arrows do, which macOS takes for Spaces; Mod+Alt+F finds and replaces, as macOS takes ⌘H;
+// Mod++ zooms in, for keyboards with a + key; M D drags.
+const clashKeys=(k,f,s,prefix)=>s&&!s.modal&&s.target!=="form"&&(f.metaKey&&!f.ctrlKey&&!f.altKey&&k.startsWith("Arrow")||
+  (f.ctrlKey!==f.metaKey)&&(f.altKey&&!f.shiftKey&&k==="f"||!f.altKey&&k==="+")||prefix==="m"&&plain(f)&&!f.shiftKey&&k==="d");
+const intended=(k,f,inPrefix,s,prefix)=>clashKeys(k,f,s,prefix)||heldKeys(k,f,s)||typedKeys(k,f,s)||documentFitKey(k,f,s)||historyKey(k,f,s)||schSimilarKey(k,f,s)||designKeys(k,f,s,prefix)||selectPrefix(k,f,s)||filterKeys(k,f,s)||schPlaceKeys(k,f,s)||(prefix==="x"&&s&&s.kind==="schematic"&&s.interactive)||drawKeys(k,f,s,prefix)||printKey(k,f,s)||schPlace(k,f,s,prefix)||navKeys(k,f,s,prefix)||added(k,f,s,prefix)||aligned(k,f,s)||pcbEditKeys(k,f,s,prefix)||(k==="s"&&f.ctrlKey&&f.metaKey)||(inPrefix&&k==="+"&&!f.shiftKey&&!f.ctrlKey&&!f.metaKey&&!f.altKey)||(k==="t"&&!f.ctrlKey&&!f.metaKey&&!f.altKey&&!f.shiftKey)||
   (f.altKey&&!f.ctrlKey&&!f.metaKey&&k==="f")||(f.altKey&&(f.ctrlKey!==f.metaKey)&&!f.shiftKey&&k==="s")||
   // New (split-follow): Ctrl/⌘+Alt+\ opens the schematic | board split (split-counterpart); the legacy handler ignored Alt chords.
   (f.altKey&&(f.ctrlKey!==f.metaKey)&&!f.shiftKey&&k==="\\");
@@ -409,7 +413,8 @@ KM.setPreset("altium");
     ["Mod+L",P,"goto-location"],["Mod+L",routing,"command-bar"],["Mod+L",placing,"command-bar"],
     ["R",P,"route"],["R",sel,"route"],["R",placing,"rotate-ccw"],["Shift+R",placing,"rotate-cw"],["Shift+R",routing,"route-conflict"],["V",P,"select"],["V",routing,"route-via"],
     ["P",P,"library"],["W",S,"route"],["W",routing,"route-width-pick"],["N",S,"label"],["T",S,"sch-text"],["T",P,"label"],["M",P,"measure"],["M",routing,"route-mode"],
-    ["L",P,"view-config"],["H",P,"pan"],["Space",P,"pan-hold"],["Space",routing,"pan-hold"],["Space",placing,"pan-hold"],["Shift+Space",routing,"route-bend"],
+    ["L",P,"view-config"],["L",sel,"view-config"],["L",dragging,"view-config"],["L",{...P,view3d:true},"view-config"],["L",{...sel,view3d:true},"flip-side"],["L",{...dragging,view3d:true},"flip-side"],["F",sel,"flip-side"],["F",{...sel,view3d:true},"view3d-flip"],
+    ["H",P,"pan"],["Space",P,"pan-hold"],["Space",routing,"pan-hold"],["Space",placing,"pan-hold"],["Shift+Space",routing,"route-bend"],
     ["Left",sel,"nudge-left"],["Left",placing,"cursor-left"],["Left",P,"camera-pan-left"],["Alt+A",sel,"align-left"],["]",P,"layer-next"],["]",tuning,"length-rounding-up"],
     ["Escape",routing,"escape"],["Backspace",routing,"route-back"],["Backspace",sel,"delete"],["Shift+Space",dragging,"move-corner-mode"],
     // No Altium sequences or Ctrl-isms.
@@ -431,9 +436,39 @@ KM.setPreset("altium");
   // No two-key Altium sequences: every sequence starts with ⌘K.
   for(const rec of t.all)if(rec.key.includes(" "))assert.match(rec.key,/^Mod\+K /,"Modern has only ⌘K chords: "+rec.key+" ("+rec.id+")");
   // The macOS reserved shortcuts are never bound, at any position of any binding (Mod expands to ⌘ and Ctrl).
-  const reserved=new Set(KP.macReserved.map(x=>{const c=KM.parse(x)[0];return c.key*16+c.mods;}));
+  const reserved=new Set(KP.macReserved.map(x=>{const c=KM.parse(x)[0];return c.key*16+c.mods;})),taken=seq=>seq.some(code=>reserved.has(code));
   assert.ok(reserved.size>=20);
-  for(const rec of t.all)for(const seq of rec.seqs)for(const code of seq)assert.ok(!reserved.has(code),"Modern binds a macOS reserved key: "+rec.key+" ("+rec.id+")");
+  for(const rec of t.all)assert.ok(!rec.seqs.some(taken),"Modern binds a macOS reserved key: "+rec.key+" ("+rec.id+")");
+  // In the other sets a Mac is shown a key that macOS takes only as one of several, and in menus only for the two hints named.
+  const others={altium:["selmem-add-3 Mod+Shift+3","selmem-add-4 Mod+Shift+4","selmem-add-5 Mod+Shift+5"],classic:["find-replace Mod+H"]};
+  others.kicad=others.classic;others.rts=others.altium;others.modern=[];
+  others.vscode=["shortcuts Mod+K Mod+H",...others.altium];others.allegro=["zoom-in F11",...others.altium];
+  const hints={vscode:["shortcuts Mod+K Mod+H"],allegro:["zoom-in F11"]};
+  KM.setPlatform(true);
+  for(const {id} of KM.presets()){
+    KM.setPreset(id);const all=KM.table().all,shown=all.filter(r=>taken(r.seqs[0])),first=new Set();
+    assert.deepEqual(shown.map(r=>r.id+" "+r.key).sort(),others[id].slice().sort(),id+": keys shown on a Mac that macOS takes");
+    for(const r of shown)assert.ok(all.some(o=>o.id===r.id&&!taken(o.seqs[0])),id+": "+r.id+" has another key on a Mac");
+    for(const c of KM.commands())for(const kind of ["pcb","schematic"]){
+      const key=KM.hintKey(c.id,kind);if(key&&taken(KM.parse(key).map(x=>x.key*16+(x.mods|(x.mod?KM.META:0)))))first.add(c.id+" "+key);
+    }
+    assert.deepEqual([...first],hints[id]||[],id+": the key a menu shows on a Mac works there");
+  }
+  for(const [id,rows] of Object.entries({altium:[["selmem-add-3","⇧3"],["selmem-add-8","⇧⌘8"]],classic:[["nudge-left","⌘←"],["nudge-up-10","⇧⌘↑"],["find-replace","⌥⌘F"],["drag-object","M, D"]],kicad:[["nudge-left","⌘←"],["find-replace","⌥⌘F"],["drag-object","G"]]})){
+    KM.setPreset(id);for(const [command,key] of rows)for(const kind of ["pcb","schematic"])
+      assert.equal(KM.hintFor(command,kind),command==="selmem-add-8"&&kind==="schematic"?"⇧8":key,id+" "+command+" on a "+kind);
+  }
+  KM.setPlatform(false);
+  // Windows and Linux go on showing Ctrl+H, which works there.
+  for(const id of ["classic","kicad"]){KM.setPreset(id);for(const kind of ["pcb","schematic"])assert.equal(KM.hintFor("find-replace",kind),"Ctrl+H",id+" on a "+kind);assert.equal(KM.resolve("Mod+Alt+F",P),"find-replace");}
+  // The Ctrl arrows go on nudging, G and M D drag in both editors, and Mod++ zooms in in every set.
+  for(const id of ["classic","kicad"]){KM.setPreset(id);for(const s of [P,S])for(const mac of [false,true]){
+    KM.setPlatform(mac);const own={...s,selected:true,selectionCount:1};
+    for(const [k,want] of [["Ctrl+Left","nudge-left"],["Ctrl+Shift+Down","nudge-down-10"],["Mod+H","find-replace"],[id==="kicad"?"G":"M D","drag-object"]])assert.equal(KM.resolve(k,own),want,id+" "+k+" on "+s.kind);
+  }}
+  KM.setPlatform(false);
+  for(const {id} of KM.presets()){KM.setPreset(id);for(const s of [P,S])assert.equal(KM.resolve("Mod++",s),"zoom-in",id+" Mod++ on "+s.kind);}
+  KM.setPreset("modern");
   for(const x of ["Meta+H","Meta+M","Meta+Q","Meta+Tab","Meta+Space","Ctrl+Meta+F","Alt+Meta+Escape","Meta+`"])assert.ok(KP.macReserved.includes(x),x+" is on the reserved list");
   // Every Modern binding has a documented reason (docs/keymap-modern-mac.md).
   for(const [keys,cid] of KP.modern){const k=KM.normalize(keys);assert.ok(KP.modernWhy[k],"Modern "+k+" ("+cid+") has a reason");}
@@ -457,6 +492,12 @@ assert.throws(()=>KM.registerCommand({id:"test:reach",title:"x",reach:"view"}),/
 KM.registerCommand({id:"test:need",title:"x",needs:["Select a pin.",f=>f.pins>0]});
 assert.equal(KM.refusal("test:need",{pins:0}),"Select a pin.");assert.equal(KM.refusal("test:need",{pins:1}),"");KM.unregisterCommand("test:need");
 assert.equal(KM.refusal("test:need",{pins:0}),"");assert.equal(KM.refusal("delete",{items:[]}),"Select an object first.");
+// A board tool asks for a board before anything else; what is not one is asked only for its own need.
+{const board="Open a board layout first.",on=(a,kind,items=[])=>KM.refusal(a,{kind,items,parts:[],pours:[]});
+  for(const a of ["via","pcb-pad","pcb-polygon","measure-primitives","measure-selected","polygon-combine","route-diffpair","length-tune-pair","fence-edge","room-move","rooms-fit","arrange-rect","autoroute-net","waffle-icon"])
+    for(const kind of ["schematic","drawing","panel"])assert.equal(on(a,kind),board,a+" on a "+kind);
+  assert.equal(on("pcb-pad","pcb"),"");assert.match(on("measure-selected","pcb"),/^Select tracks/);
+  for(const a of ["measure","route","eco","drc","stackup","board-shape","pcb-annotate","pcb-list","route-gloss-effort","drag-reroute-toggle","view-3d"])assert.equal(on(a,"schematic"),"",a);}
 KM.resetAll();assert.deepEqual(KM.conflicts(),[]);
 
 // ------------------------------------------------------------ persistence, import and export

@@ -233,6 +233,7 @@ globalThis.WaffleBoardEdit = (() => {
     const tuned = A().transformMeanders(doc, placed);
     if (tuned) fields.add("lengthTuning");
     Object.assign(plan, {refreshed, library, fields: [...fields], dropped: tuned?.dropped || 0});
+    globalThis.WaffleUndoStore?.wrote?.(hintOf(doc, done, plan), project);
     return done;
   }
   /** Puts objects on a side, at an angle and a place (placePlan's moves), in place. The tools that move
@@ -372,11 +373,11 @@ globalThis.WaffleBoardEdit = (() => {
     return done;
   }
   /**
-   * Run after an edit, inside the same undo step: regenerate the mirrored definitions whose original changed, then
+   * Run after an edit, inside the same undo step: take the copper of pours that are gone off the board
+   * (WaffleCopper.drop), regenerate the mirrored definitions whose original changed, then
    * plan what follows the edit and do it. Returns {mirrors: [defs], teardrops: [ids removed or made again], rebuilt: [ids],
    * followed: [the objects changed, which the edit names to the undo journal], library: [every library definition
-   * changed, old and new], copper: what else it names when copper of a pour that is gone went (WaffleCopper.drop),
-   * meanders}. o: as followPlan() takes it.
+   * changed, old and new], meanders}. o: as followPlan() takes it.
    * The mirrors and the meander records stay outside the plan: they are a library definition and a note about tracks
    * (doc.lengthTuning), and an edit of objects alone changes no copper through them.
    */
@@ -384,7 +385,7 @@ globalThis.WaffleBoardEdit = (() => {
   function settle(doc, project, defs, o) {
     const out = {mirrors: [], teardrops: [], rebuilt: [], followed: [], library: []};
     const pcb = doc?.kind === "pcb";
-    if (pcb) out.copper = WaffleCopper.drop(doc);
+    if (pcb) WaffleCopper.drop(doc);
     if (!project?.library) return out;
     // A mirrored footprint follows its original in the library and the board's count of inner layers. An
     // edit that names objects alone changes neither, on a board whose layers come from its stackup
@@ -399,12 +400,27 @@ globalThis.WaffleBoardEdit = (() => {
     const plan = followPlan(doc, project, out.mirrors.length ? null : defs, {...o, wide: out.mirrors.length > 0});
     out.teardrops = plan.stale; out.rebuilt = plan.rebuilt; out.followed = applyFollow(doc, plan);
     out.meanders = A().settleMeanders(doc);
+    globalThis.WaffleUndoStore?.wrote?.(hintOf(doc, [...out.followed, ...plan.removed], {library: out.library, fields: []}), project);
     return out;
   }
-  /** Attached dimensions alone, for what changes a board outside an edit: a file opened with them behind their objects (all
-   *  are checked), a live number or a collaborator's change (touched: what it names). Returns the dimensions moved. */
-  function followDimensions(doc, project, touched) {
-    return applyFollow(doc, {changed: dimensionsBehind(doc, touched ? editedNow(doc, project, {touched}) : null, []), removed: []});
+  /**
+   * What follows when a board changes or arrives outside an edit (a project shown, a document read from its folder, a live
+   * number, a collaborator's change): its attached dimensions, on every host. A released design stays as it was frozen.
+   * What moved is part of that change and no edit of this person: the caller tells the journal, and a project that was
+   * saved stays so. (A folder's file has it from the next save on: folder-project.js writtenRows.)
+   * touched: the change's hints, where {doc} alone stands for the whole board; every board without them.
+   * Returns the hints of what moved.
+   */
+  function followDimensions(project, touched) {
+    if (WaffleRevisionRecord.locked(project)) return [];
+    const hints = touched ? [touched].flat() : project.documents.map(doc => ({doc})), moved = [];
+    for (const doc of new Set(hints.map(h => h?.doc))) {
+      if (doc?.kind !== "pcb") continue;
+      const whole = hints.some(h => h?.doc === doc && !h.items && !h.fields);
+      const items = applyFollow(doc, {changed: dimensionsBehind(doc, whole ? null : editedNow(doc, project, {touched: hints}), []), removed: []});
+      if (items.length) moved.push({doc, items});
+    }
+    return moved;
   }
   /** The objects a drag holds on a board and moves as they are, or null while a drop would do more than that: tracks to
    *  re-route (the router's session is there for every part and via, also one without any), a slide, a resize, or nothing lifted yet. */

@@ -123,25 +123,24 @@ globalThis.WaffleCopper = (() => {
     if (marked) setUnverified(drawing, marked);
   }
   // Removes the copper of the pours `ids` with its evidence; without ids, of every pour that is deleted, shelved or a
-  // cutout. pcbDrawing stays the object it is, so the undo journal counts a change of the copper and not of the
-  // board's settings, which every whole-board check would read again. Returns what an edit declares for it
-  // ({items, fields}, WaffleUndoStore.record), or null when there was nothing to remove.
+  // cutout, and says so to the undo journal. pcbDrawing stays the object it is: the journal counts a change of the
+  // copper and not of the board's settings, after which every check reads the whole board again.
   function drop(doc, ids) {
     const d = doc?.pcbDrawing, marked = unverified(d) || NONE;
-    if (!d) return null;
+    if (!d) return;
     if (!ids) ids = gone(doc, new Set([...ownersOf(d.pours), ...Object.keys(d.pourSignatures || {}), ...marked])).keys();
     ids = new Set(ids);
-    if (!ids.size) return null;
+    if (!ids.size) return;
     const items = doc.items.filter(i => ids.has(i.id) && i.copperBasis), left = (d.pours || NONE).filter(r => !ids.has(r.polygon));
     const all = Object.entries(d.pourSignatures || {}), signatures = all.filter(([id]) => !ids.has(id));
-    if (!items.length && left.length === (d.pours?.length || 0) && signatures.length === all.length && !marked.some(id => ids.has(id))) return null;
+    if (!items.length && left.length === (d.pours?.length || 0) && signatures.length === all.length && !marked.some(id => ids.has(id))) return;
     for (const i of items) delete i.copperBasis;
     if (left.length) d.pours = left; else { delete d.pours; delete doc.sourcePourSignature; }
     if (!left.some(r => r.polygon == null)) delete d.importedPourSignature;
     if (signatures.length) d.pourSignatures = Object.fromEntries(signatures);
     else { delete d.pourSignatures; delete d.pourSignatureVersion; }
     if (marked.length) setUnverified(d, marked.filter(id => !ids.has(id)));
-    return {items, fields: ["pcbDrawing", "sourcePourSignature"]};
+    globalThis.WaffleUndoStore?.wrote?.({doc, items, fields: ["pcbDrawing", "sourcePourSignature"]});
   }
   // Whether a save has evidence of this board's copper to write again over the values it rounds.
   const certified = doc => doc.kind === "pcb" && !!(doc.pcbDrawing?.pourSignatures || doc.sourcePourSignature);

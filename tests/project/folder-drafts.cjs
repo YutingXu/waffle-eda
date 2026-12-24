@@ -17,6 +17,10 @@ function shelf() {
       const members = new Map(old?.members), originals = new Map(old?.originals);
       for (const r of rows) members.set(r.id,r);
       for (const r of assets) originals.set(r.key,r);
+      // (As the real store does: what the header does not list is gone.)
+      const rowIds = head.rows.map(r => r.id);
+      for (const id of members.keys()) if (!rowIds.includes(id)) members.delete(id);
+      for (const id of originals.keys()) if (!head.assets.includes(id)) originals.delete(id);
       data.set(key,{head:JSON.parse(JSON.stringify(head)),members,originals});
     },
     async list(scope) {return [...data.values()].map(r=>r.head).filter(h=>h.scope===scope);},
@@ -37,7 +41,7 @@ async function captureRestore(host,session) {
   } finally {globalThis.WaffleFolderProject=previous;}
 }
 async function restoreLayoutBlocks() {
-  for (const m of ["i18n","model","project-session","source-file","format-2-codec","format-2-units","format-2-values","format-2-model","leave-project","folder-project-ui"])
+  for (const m of ["i18n","model","project-session","source-file","format-2-codec","format-2-units","format-2-values","format-2-model","leave-project","folder-project","folder-project-ui"])
     require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
   const A=Waffle, saved=A.project("Draft layout");
   const block=(name)=>({id:A.id(),format:"atrium-block",version:1,name,size:[3,2],library:[],items:[
@@ -61,7 +65,7 @@ async function restoreLayoutBlocks() {
   assert.equal(await restore({separate:false,session,bundle}),true);
   assert.equal(saved.notes,"From draft");
   assert.deepEqual(names(saved),["Edited block","Edited owner"]);
-  assert.equal(await restore({separate:true,session,bundle:A.clone(bundle),copy:{project:bare,binary:new Map()}}),null);
+  assert.equal(await restore({separate:true,session,bundle:A.clone(bundle),copy:{project:bare}}),null);
   assert.deepEqual(names(replaced),["Edited block","Edited owner"]);
   for(const result of [saved,replaced]){
     const layout=WaffleFormat2Model.fromEditor(result).files.find(row=>row.path.endsWith("Edited block.wblock"));
@@ -74,7 +78,7 @@ async function restoreLayoutBlocks() {
 // it was written; if the folder has since lost them (another window undid a release and saved), the draft's revision
 // whose chunks are gone is left out with a note, the folder's saved revisions stay as saved, and the rest saves.
 async function recoverRevisions() {
-  for (const m of ["i18n","model","source-file","sexpr","zip","format-2-models","zipjs-deflate","revisions","format-2-codec","format-2-units","format-2-values","format-2-model","leave-project","folder-project-ui"])
+  for (const m of ["i18n","model","source-file","sexpr","zip","format-2-models","zipjs-deflate","revisions","format-2-codec","format-2-units","format-2-values","format-2-model","leave-project","folder-project","folder-project-ui"])
     require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
   const A=Waffle, RV=WaffleRevisions;
   // Saved: Rev A released. The draft: Rev A obsolete, Rev B released, its chunks partly in the draft.
@@ -105,12 +109,12 @@ async function recoverRevisions() {
     assert.equal(await restore({separate:false,session,bundle}),true,why);
     assert.deepEqual(project.revisions.map(r=>r.letter+" "+r.status),lost?["A obsolete"]:["A obsolete","B released"],why);
     assert.equal(RV.canon({...project.revisions[0],status:"released"}),RV.canon(savedRevisions[0]),why+": Rev A is the saved one, only its status changed");
-    assert.deepEqual(notes,lost?["Recovered without Rev B: its frozen copy is no longer in the folder or the draft. The other changes are recovered."]:[],why);
+    assert.deepEqual(notes,lost?["Rev B is a draft again: its frozen copy could not be read. The other changes are recovered."]:[],why);
     RV.packPlan(project,[]); // the recovered project saves
     WaffleFormat2Model.fromEditor(project);
     if (lost) {
       // The folder has no revisions, and the separate copy's draft names one whose chunks are missing.
-      const copy={project:A.project("Copy"),binary:new Map()}, lazy=globalThis.WaffleLazy, store=WaffleRevisionStore;
+      const copy={project:A.project("Copy")}, lazy=globalThis.WaffleLazy, store=WaffleRevisionStore;
       notes.length=0;
       delete globalThis.WaffleRevisionStore;
       delete globalThis.WaffleRevisions;
@@ -393,5 +397,5 @@ async function main() {
   await heldChunksInDraft();
   console.log("PASS private per-window draft lifecycle, durable acknowledgement, covered owners, conflicting bases, live-tab retirement, failed storage and copy isolation");
 }
-module.exports = {shelf};
+module.exports = {shelf, captureRestore};
 if (require.main === module) require("../support/async-suite.cjs")(main);

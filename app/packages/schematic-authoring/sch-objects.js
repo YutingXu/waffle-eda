@@ -1153,6 +1153,7 @@ globalThis.WaffleSchObjects = (() => {
     wires?.apply(); wires?.finish();
     const touched = [box, ...(wires?.affected || [])];
     if (WE?.finish) touched.push(...WE.finish(doc, defs, touched, {beforePolys}));
+    globalThis.WaffleUndoStore?.wrote?.({doc, items: touched});
     return touched;
   }
   function resizeBox(doc, defs, box, key, val) {
