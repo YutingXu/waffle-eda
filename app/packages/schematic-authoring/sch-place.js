@@ -188,7 +188,7 @@ globalThis.WaffleSchPlace = (() => {
     ctx.edit(() => ctx.doc().items.push(item), undefined, [item]);
     const was = label;
     if (prefs().autoIncrement) label = increment(label, prefs().step);
-    ctx.info(was + " placed. Click to place " + label + ". Tab edits the name; Escape or right-click ends.");
+    ctx.info(was + " placed. Click to place " + label + ".[ {tool-properties} edits the name.] Escape or right-click ends.");
     return item;
   }
 
@@ -562,9 +562,8 @@ globalThis.WaffleSchPlace = (() => {
     const go = K.button("Resume", {variant: "primary", size: "sm"}); go.type = "submit";
     row("", go);
     // The keys while placing, in inline keycaps: Enter resumes as the button does.
-    const hint = el("p", null, "ui-section-note"), key = k => WaffleShortcut.render(k, {variant: "inline-keycap", node: el("span")});
-    const rotate = globalThis.WaffleKeymap?.hintKey("rotate-ccw", "schematic"), flips = !["label", "text"].includes(kind);
-    hint.append(key("Enter"), " resumes", ...(rotate ? [" · ", key(rotate), " rotates"] : []), ...(flips ? [" · ", key("X"), " / ", key("Y"), " mirror"] : []));
+    const hint = el("p", null, "ui-section-note"), flips = !["label", "text"].includes(kind);
+    hint.append(...WaffleNavCommon.shortcutParts("{enter} resumes[ · {rotate-ccw} rotates]" + (flips ? "[ · {mirror-x} / {mirror-y} mirror]" : ""), {enter:"Enter"}, {variant: "inline-keycap"}));
     section.append(hint);
     form.onsubmit = e => {e.preventDefault(); closePopover(ctx); ctx.info("Click to place. Escape or right-click ends.");};
     box.addEventListener("keydown", e => {if (e.key === "Escape") {e.preventDefault(); e.stopPropagation(); closePopover(ctx);}});

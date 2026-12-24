@@ -1205,6 +1205,7 @@ declare var WaffleWholePixels: WaffleGen<"WaffleWholePixels">; // app/shell/ui/w
 declare var WaffleShell: Pick<WaffleGen<"WaffleUI">, "dialog" | "confirm" | "adoptDialog" | "openDialog"> & {
   decorateInspector(): void;
   focusEditor(): void;
+  opener<T>(control: T): T | {focus(): void};
   openTool(spec: any): Promise<any>;
   browserShortcut(event: KeyboardEvent): boolean;
 };

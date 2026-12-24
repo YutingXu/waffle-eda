@@ -130,13 +130,17 @@ const {pathToFileURL} = require("node:url");
         const p = Waffle.project("Keys", []), pcb = p.documents.find(d => d.kind === "pcb"); await WaffleNavHost.openProject(p); await WaffleNavHost.selectDocument(pcb.id);
         const X = WaffleExtensions, bar = (command, when) => ({command, title: command, when});
         globalThis.installing = X.install({"waffle-extension.json": JSON.stringify({id: "test.contexts", name: "Contexts", version: "1.0.0", apiVersion: 1, main: "main.js", permissions: ["ui:command"],
-          contributes: {commands: [{command: "ctx.go", title: "Go"}], menus: {tools: [bar("ctx.go", "pcb || schematic")], activeBar: [bar("ctx.go", "tool == measure"), bar("ctx.go", "pcb && !view3d")]}}}), "main.js": "exports.activate=()=>{}"}).then(() => "installed", e => e.message);
+          contributes: {commands: [{command: "ctx.go", title: "Go"}], keybindings: [{command: "ctx.go", key: "Alt+F9"}], menus: {tools: [bar("ctx.go", "pcb || schematic")], activeBar: [bar("ctx.go", "tool == measure"), bar("ctx.go", "pcb && !view3d")]}}}), "main.js": "exports.activate=()=>{}"}).then(() => "installed", e => e.message);
       });
       await page.locator("dialog.ext-consent[open], dialog[open]").last().getByRole("button", {name: /Install|Allow|Continue/}).first().click({timeout: 5000});
       assert.equal(await page.evaluate(() => installing), "installed");
       const tools = () => page.evaluate(() => [...document.querySelectorAll('.ext-tool[data-extension="test.contexts"]')].map(n => !n.hidden));
       const item = await page.evaluate(() => { const n = document.querySelector('.ext-menuitem[data-extension="test.contexts"]'), menu = n.closest("details.work-menu"); if (menu) menu.open = true; return new Promise(r => setTimeout(() => { const off = n.disabled; if (menu) menu.open = false; r(off); }, 100)); });
       assert.equal(item, false, "pcb || schematic is live on a board");
+      // Its menu entry shows its key, also after the user moved it.
+      const hint = () => page.evaluate(() => { WaffleKeymap.applyMenuHints(document.querySelector('.work-menu[data-menu="tools"]'), "pcb"); return document.querySelector('.ext-menuitem[data-extension="test.contexts"]').dataset.hint; });
+      const was = await hint(); await page.evaluate(() => WaffleKeymap.setBindings("ctx.go", ["Ctrl+F9"])); const now = await hint();
+      assert.ok(/F9/.test(was) && /F9/.test(now) && was !== now, "the extension's menu entry shows " + was + ", then " + now);
       const seen = {}, act = async a => { await page.evaluate(a => WaffleNavHost.act(a), a); await page.waitForTimeout(a === "view-3d" ? 2500 : 250); seen[a] = await tools(); };
       seen.start = await tools(); await act("measure"); await act("select"); await act("view-3d"); await act("view-2d");
       assert.deepEqual(seen, {start: [false, true], measure: [true, true], select: [false, true], "view-3d": [false, false], "view-2d": [false, true]});

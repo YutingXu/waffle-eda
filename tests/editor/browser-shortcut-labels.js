@@ -276,7 +276,7 @@ module.exports = async function shortcutLabels(browser) {
       });
       await page.waitForFunction(() => document.querySelector("#prf-general-units-help")?.firstChild.textContent !== "Press ");
       await assertCaps(shortcut,"Q",16,"inline-keycap");
-      assert.doesNotMatch(await units.textContent(), /\{shortcut\}|\uFFFC/,"the translated placeholder becomes a rendered cap");
+      assert.doesNotMatch(await units.textContent(), /\{[\w-]+\}/,"the translated placeholder becomes a rendered cap");
       await page.evaluate(() => WaffleI18n.setLocale("en"));
       await page.keyboard.press("Escape");
       console.log(`PASS ${platform} palette caps and inline Preferences help (baseline delta ${baseline} px)`);

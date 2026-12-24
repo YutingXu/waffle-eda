@@ -32,7 +32,7 @@ globalThis.WaffleDRCInspector = (() => {
     if (label) b.setAttribute("aria-label", label); return b; };
   // Library parts for the head: the close button, the step arrows and the severity badge.
   const closeBtn = label => { const b = btn("×", () => closeInspector({reason: "button"}), "ui-close drc-insp-close", label); b.title = label; return b; };
-  const stepBtn = (dir, label) => { const b = btn(null, () => step(dir), "ui-icon-button drc-insp-nav", label); b.dataset.size = "sm"; b.append(C().icon(dir < 0 ? "left" : "right")); return b; };
+  const stepBtn = (dir, label) => { const b = btn(null, () => step(dir), "ui-icon-button drc-insp-nav", label); b.dataset.size = "sm"; C().shortcutTitle(b, label, WaffleKeymap.hintKey(dir < 0 ? "drc-prev" : "drc-next", host.doc().kind)); b.append(C().icon(dir < 0 ? "left" : "right")); return b; };
   const TONE = {error: "danger", warning: "warning", ok: "success"};
   const badge = (text, sev) => { const b = el("span", text, "ui-badge drc-insp-sev"); b.dataset.sev = sev; if (TONE[sev]) b.dataset.tone = TONE[sev]; return b; };
 
@@ -86,15 +86,19 @@ globalThis.WaffleDRCInspector = (() => {
     globalThis.WaffleWorkbench?.revealPanel?.("properties", {front: false});
     return state.el;
   }
-  function hint(action) { try { return globalThis.WaffleKeymap?.hintFor?.(action, "pcb") || ""; } catch { return ""; } }
+  function foot(surface) {
+    const node = el("small", null, "drc-insp-foot");
+    node.append(...C().shortcutParts("{escape} or a click on the " + surface + " closes this[ · {drc-next} next, {drc-prev} previous]", {escape: "Escape"}));
+    return node;
+  }
   const TIER = {fatal: "Fatal", error: "Error", warning: "Warning", hint: "Hint"};
   // A schematic problem: the same sections as a DRC violation.
   function renderProblem(root, v, list) {
     const d = host.doc(), at = list.findIndex(x => x.key === v.key), C = K();
     const head = el("header", null, "drc-insp-head"), title = el("h3", null, "drc-insp-title");
     const close = closeBtn("Close problem details (Escape)");
-    const prev = stepBtn(-1, "Previous problem" + (hint("drc-prev") ? " (" + hint("drc-prev") + ")" : ""));
-    const next = stepBtn(1, "Next problem" + (hint("drc-next") ? " (" + hint("drc-next") + ")" : ""));
+    const prev = stepBtn(-1, "Previous problem");
+    const next = stepBtn(1, "Next problem");
     prev.disabled = next.disabled = !list.length;
     const count = el("span", list.length ? (at >= 0 ? at + 1 + " of " + list.length : list.length + " left") : "none left", "drc-insp-count");
     if (state.resolved) {
@@ -125,7 +129,7 @@ globalThis.WaffleDRCInspector = (() => {
     if (objs.length) acts.append(btn("Waive…", () => waiveProblem(v), "drc-insp-action is-primary"));
     acts.append(btn("Show in Messages", () => showInMessages(v), "drc-insp-action"));
     if (v.source === "erc") acts.append(btn("Options…", () => host.act("erc"), "drc-insp-action"));
-    body.push(acts, el("small", "Escape or a click on the sheet closes this" + (hint("drc-next") ? " · " + hint("drc-next") + " next, " + hint("drc-prev") + " previous" : ""), "drc-insp-foot"));
+    body.push(acts, foot("sheet"));
     root.replaceChildren(...body);
   }
   const captureFinding = v => {
@@ -163,8 +167,8 @@ globalThis.WaffleDRCInspector = (() => {
     const v = state.v, unit = host.units?.() || "mm", d = host.doc(), list = navigable(d.id), at = list.indexOf(v);
     const head = el("header", null, "drc-insp-head"), title = el("h3", null, "drc-insp-title");
     const close = closeBtn("Close violation details (Escape)");
-    const prev = stepBtn(-1, "Previous violation" + (hint("drc-prev") ? " (" + hint("drc-prev") + ")" : ""));
-    const next = stepBtn(1, "Next violation" + (hint("drc-next") ? " (" + hint("drc-next") + ")" : ""));
+    const prev = stepBtn(-1, "Previous violation");
+    const next = stepBtn(1, "Next violation");
     prev.disabled = next.disabled = !list.length;
     const count = el("span", v?.waived ? list.length + " active" : list.length ? (at >= 0 ? at + 1 + " of " + list.length : list.length + " left") : "none left", "drc-insp-count");
     if (state.resolved) {
@@ -220,7 +224,7 @@ globalThis.WaffleDRCInspector = (() => {
     body.push(acts);
     if (state.fixes) body.push(state.fixes);
     else if (!fixable && !v.waived) body.push(el("p", "No automatic fix for this rule. Move or resize the objects, or waive it if it is acceptable.", "drc-insp-note"));
-    body.push(el("small", "Escape or a click on the board closes this" + (hint("drc-next") ? " · " + hint("drc-next") + " next, " + hint("drc-prev") + " previous" : ""), "drc-insp-foot"));
+    body.push(foot("board"));
     root.replaceChildren(...body);
   }
   function toggleFixes() {
@@ -314,7 +318,7 @@ globalThis.WaffleDRCInspector = (() => {
     const d = h?.doc?.();
     if (d?.kind === "schematic") {
       const list = navigable(d.id);
-      if (!list.length) { h.info?.(K() ? "No problems on this sheet." : "Compile the project (C C) to check this sheet."); if (state) { state.resolved = true; render(); } return null; }
+      if (!list.length) { h.info?.(K() ? "No problems on this sheet." : "Compile the project[ ({compile})] to check this sheet."); if (state) { state.resolved = true; render(); } return null; }
       const cur = state && !state.resolved ? state.v : globalThis.WaffleSchMarkers?.focused?.();
       let i = cur ? list.findIndex(x => x.key === cur.key) : -1;
       i = i < 0 ? (dir > 0 ? 0 : list.length - 1) : (i + dir + list.length) % list.length;
@@ -324,7 +328,7 @@ globalThis.WaffleDRCInspector = (() => {
     }
     if (d?.kind !== "pcb") { h?.info?.("Open a schematic sheet or a PCB layout to step through its problems."); return null; }
     const list = navigable(d.id);
-    if (!list.length) { h.info?.(V()?.enabled?.() === false ? "No violations listed. Run the design rule check (T D)." : "No rule violations on this board."); if (state) { state.resolved = !state.v?.waived; render(); } return null; }
+    if (!list.length) { h.info?.(V()?.enabled?.() === false ? "No violations listed. Run the design rule check[ ({drc})]." : "No rule violations on this board."); if (state) { state.resolved = !state.v?.waived; render(); } return null; }
     const cur = state && !state.resolved ? state.v : V()?.focused?.();
     let i = cur ? list.indexOf(relocate(cur, list)) : -1;
     i = i < 0 ? (dir > 0 ? 0 : list.length - 1) : (i + dir + list.length) % list.length;
