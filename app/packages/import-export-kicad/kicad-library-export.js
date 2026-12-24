@@ -12,7 +12,7 @@ if (!globalThis.WaffleKiCadFootprint) { if (typeof importScripts === "function" 
 // symbol / footprint) or an array of Waffle library definitions.
 globalThis.WaffleKiCadLibraryExport = (() => {
   const A = () => globalThis.Waffle;
-  const KR = globalThis.WaffleKiCadRecords, {writer, model, rectangle, footprintModels} = globalThis.WaffleKiCadFootprint;
+  const KR = globalThis.WaffleKiCadRecords, {writer, stacked, notebook, model, rectangle, footprintModels} = globalThis.WaffleKiCadFootprint;
   const q = KR.q, r4 = KR.r4, uid = KR.uid;
   const point4 = KR.point4, pts = KR.pts;
   const at = KR.at, stroke = KR.stroke, fill = KR.fill, effects = KR.effects, property = KR.property;
@@ -24,13 +24,6 @@ globalThis.WaffleKiCadLibraryExport = (() => {
   const GENERATOR = "waffle";
   const GENERATOR_VERSION = "1.0";
 
-  const notebook = () => {
-    const m = new Map();
-    return {
-      add: s => { if (s) m.set(s, (m.get(s) || 0) + 1); },
-      list: () => [...m].map(([s, k]) => s + (k > 1 ? " (" + k + " instances)" : ""))
-    };
-  };
   const footprintsOf = def => {
     if (!def) return [];
     const fn = A()?.footprintsOf || globalThis.WaffleLibraryStore?.footprintsOf;
@@ -488,6 +481,10 @@ globalThis.WaffleKiCadLibraryExport = (() => {
     const counts = {footprints: 1, pads: 0, shapes: 0, models: 0};
     const pads = fp.pads || [];
     const shapes = fp.shapes || [];
+    const drawn = {pads: 0, graphics: 0, keepouts: 0};
+    const target = {library: true, note: report, id: key => KR.uuid(uid(pattern + key)), counts: drawn, copper: ["*.Cu"], layer: raw => KR.waffleLayerToKiCad(raw, {wildcards: false})};
+    target.modern = pads.some(pad => stacked(target, pad));
+    if (target.modern) report("Footprints with a pad land of their own on each layer need KiCad 9 or later: only its format holds them.", pattern);
     const hasTht = pads.some(p => fin(p.drill) && p.drill > 0 && p.plated !== false);
     const hasCopperPad = pads.some(p => !["Top paste", "Bottom paste", "Top mask", "Bottom mask"].includes(p.layer));
     const attrs = [];
@@ -518,7 +515,7 @@ globalThis.WaffleKiCadLibraryExport = (() => {
 
     const lines = [
       "(footprint " + q(pattern),
-      "  (version " + MOD_VERSION + ")",
+      "  (version " + (target.modern ? "20241229" : MOD_VERSION) + ")",
       "  (generator " + q(GENERATOR) + ")",
       "  (generator_version " + q(GENERATOR_VERSION) + ")",
       "  (layer \"F.Cu\")"
@@ -534,9 +531,7 @@ globalThis.WaffleKiCadLibraryExport = (() => {
     );
     if (attrs.length) lines.push("  (attr " + attrs.join(" ") + ")");
 
-    const drawn = {pads: 0, graphics: 0, keepouts: 0};
-    const file = writer({library: true, note: report, id: key => KR.uuid(uid(pattern + key)), counts: drawn, copper: ["*.Cu"], layer: raw => KR.waffleLayerToKiCad(raw, {wildcards: false})});
-    const frame = {layer: "Top"};
+    const file = writer(target), frame = {ref: pattern, layer: "Top"};
     shapes.forEach((s, i) => lines.push(...file.graphic(s, frame, "/shape/" + i).map(row => "  " + row)));
     for (const [i, pad] of pads.entries()) {
       const name = (def.id || pattern) + "/Pad[" + i + "]";

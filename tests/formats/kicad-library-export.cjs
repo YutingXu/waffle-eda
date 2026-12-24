@@ -792,5 +792,13 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
     assert.deepEqual(zones.map(z => (S.one(z, "layer") || S.one(z, "layers")).slice(1)), [["F.Cu"], ["*.Cu"]]);
     assert.deepEqual(S.all(S.one(S.one(zones[0], "polygon"), "pts"), "xy").map(c => c.slice(1).map(Number)), box(1, 1, 4, 2));
   }
-  console.log("PASS footprint keep-outs and cut-outs are rule areas in a library file");
+  { // A pad stack is KiCad 9's; other footprints keep today's version.
+    const pad = {kind: "pad", number: "1", x: 0, y: 0, shape: "round", w: 3, h: 3, drill: 1, angle: 0, layer: "Multi"}, row = w => ({w, h: w, shape: "round"});
+    const r = mod({pads: [{...pad, stackMode: "tmb", padStack: {Top: row(3), Mid: row(1.5), Bottom: row(2)}}]});
+    assert.match(r.content, /\(padstack \(mode front_inner_back\) \(layer "Inner" \(shape circle\) \(size 1.5 1.5\)\) \(layer "B.Cu" \(shape circle\) \(size 2 2\)\)\)/);
+    assert.equal(S.one(r.tree, "version")[1], "20241229");
+    assert.ok(r.diagnostics.some(d => /need KiCad 9 or later.*Probe/.test(d)));
+    assert.equal(S.one(mod({pads: [pad]}).tree, "version")[1], LE.MOD_VERSION);
+  }
+  console.log("PASS footprint keep-outs, cut-outs and pad stacks in a library file");
 }

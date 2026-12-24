@@ -128,6 +128,47 @@ try{
     assert.deepEqual([width({fill:true,width:.05}),width({fill:true,width:.05,strokeOutline:true}),width({width:.05})],[0,.05,.05]);
   }
   console.log("PASS footprint keep-outs and cut-outs are rule areas; regions keep their holes and strokes");
+  const hole={kind:"pad",number:"1",x:0,y:0,shape:"round",w:3,h:3,drill:1,angle:0,layer:"Multi"},version=r=>+one(r.tree,"version")[1];
+  const inside={kind:"track",layer:"Inner 1",width:.2,points:[[1,1],[2,1]]},padsOf=pads=>probe([part(20,20),inside],[{pads}]);
+  { // A land of its own on each layer is KiCad 9's pad stack; the file says so, and only then.
+    const row=(w,more={})=>({w,h:w,shape:"round",...more}),stack=(Top,Mid,Bottom)=>({...hole,stackMode:"tmb",padStack:{Top,Mid,Bottom}});
+    const r=padsOf([{...stack(row(3),row(1.5),{w:2,h:4,shape:"rect",angle:90}),net:"A"}]),pad=r.all("pad")[0],[stacked]=items(pad,"padstack");
+    assert.deepEqual(items(stacked,"layer").map(l=>[l[1],one(l,"shape")[1],...one(l,"size").slice(1).map(Number)]),[["Inner","circle",1.5,1.5],["B.Cu","rect",4,2]],"a land turned against its pad is written along the pad");
+    assert.equal(version(r),20241229);assert.ok(r.notes.some(s=>/needs KiCad 9 or later/.test(s)));
+    const plain=padsOf([hole,stack(row(3),row(3),row(3))]);
+    assert.deepEqual([version(plain),plain.all("padstack").length,plain.notes.some(s=>/KiCad 9/.test(s))],[20211014,0,false],"equal lands need no stack");
+    const moved=row(3,{x:.5,y:0}),offset=padsOf([{...stack(moved,moved,moved),angle:90}]);
+    assert.deepEqual([one(one(offset.all("pad")[0],"drill"),"offset").slice(1).map(Number),version(offset)],[[0,-.5],20211014],"a land off its hole is the drill's offset, along the pad's axes");
+    const gone=padsOf([stack(row(3),{w:0,h:0,shape:"round"},row(2))]);
+    assert.equal(+one(items(one(gone.all("pad")[0],"padstack"),"layer")[0],"size")[1],1,"a layer without a land gets one the drill takes");
+    const inner=probe([{kind:"via",x:5,y:5,diameter:1,drill:.4,net:"A",stackMode:"tmb",padStack:{Top:{diameter:1},Mid:{diameter:.6},Bottom:{diameter:.8}}},inside]);
+    assert.deepEqual(items(one(inner.all("via")[0],"padstack"),"layer").map(l=>[l[1],+one(l,"size")[1]]),[["In1.Cu",.6],["In2.Cu",.6],["B.Cu",.8]]);
+    if(process.env.KICAD_CLI)for(const board of [r,gone,offset,inner])assert.ok(!board.drc().includes("padstack_invalid"));
+    assert.ok(padsOf([{...hole,backdrill:{side:"bottom",toLayer:"Inner 1",drill:1.4}}]).notes.some(s=>/back-drill of a pad.*U1 pad 1/.test(s)),"named, not silent");
+  }
+  { // Every hole is written, whatever its land: smaller than the drill, unplated with a net, or none.
+    const types=o=>{const r=padsOf([{...hole,...o}]),[pad]=r.all("pad");return [pad[2],+one(pad,"size")[1],+one(pad,"drill")[1],one(pad,"net")?.[2]||"",r.notes.some(s=>/omitted/.test(s))];};
+    assert.deepEqual(types({drill:3.4,plated:false}),["np_thru_hole",3,3.4,"",false]);
+    assert.deepEqual(types({drill:3.4,net:"A"}),["thru_hole",3,3.4,"A",false]);
+    assert.deepEqual(types({plated:false,net:"A"}),["np_thru_hole",3,1,"A",false]);
+    assert.deepEqual(types({plated:false,holeOnly:true}),["np_thru_hole",1,1,"",false],"no land: the drill's size");
+  }
+  { // A margin that closes an opening leaves its layer out; one that only shrinks it is written.
+    const flat=o=>{const [pad]=padsOf([{...hole,drill:0,w:1,h:1,layer:"Top",...o}]).all("pad");return [one(pad,"layers").slice(1).join(" "),one(pad,"solder_paste_margin")?.[1],one(pad,"solder_mask_margin")?.[1]];};
+    assert.deepEqual(flat({pasteExpansion:-999}),["F.Cu F.Mask",undefined,undefined]);
+    assert.deepEqual(flat({pasteExpansion:-.1}),["F.Cu F.Paste F.Mask","-0.1",undefined]);
+    assert.deepEqual(flat({maskExpansion:-.5}),["F.Cu F.Paste",undefined,undefined]);
+  }
+  { // A via open in the solder mask says so in KiCad 9's file, and then every via does.
+    const via=(x,tent)=>({kind:"via",x,y:5,diameter:.6,drill:.3,net:"A",...(tent?{tent}:{})});
+    const open=probe([via(5,{top:false,bottom:true}),via(8,{top:false,bottom:false}),via(11)]);
+    assert.deepEqual(open.all("via").map(v=>one(v,"tenting")?.slice(1)),[["back"],undefined,["front","back"]]);
+    assert.deepEqual([version(open),one(one(open.tree,"setup"),"tenting")?.[1]],[20241229,"none"]);
+    const closed=probe([via(5,{top:true,bottom:true}),via(11)]);
+    assert.deepEqual([version(closed),closed.all("tenting").length],[20211014,0],"covered vias are what every KiCad draws");
+    if(process.env.KICAD_CLI)open.drc();
+  }
+  console.log("PASS pad stacks, holes with any land, closed paste and mask openings and open vias export as they are plotted");
   const demo=path.join(temp,"demo.kicad_pcb"),rotated=path.join(temp,"rotated.kicad_pcb");
   fs.writeFileSync(demo,result.content);fs.writeFileSync(rotated,output.content);
   if(process.env.KICAD_CLI){const p=cp.spawnSync(process.env.KICAD_CLI,["pcb","export","svg","--layers","F.Cu","-o",path.join(temp,"demo.svg"),demo],{encoding:"utf8"});assert.equal(p.status,0,p.stderr||p.error?.message);}

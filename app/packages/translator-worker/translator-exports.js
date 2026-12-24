@@ -134,7 +134,7 @@ globalThis.WaffleTranslatorExports = (() => {
       precision,
       notebook:(doc,item)=>art.get(doc.id)?.get(item.id),
       diagnostics(note) {
-        return message => { if (messages) messages.add(message); return note(message); };
+        return (message, name) => { if (messages) messages.add(message); return note(message, name); };
       },
       observed(doc,item,kind,status,reason) {
         item = precision?.original(item) || item;
