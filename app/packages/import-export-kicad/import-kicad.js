@@ -1169,6 +1169,7 @@ globalThis.WaffleKiCadImport = (() => {
       } else if (throughHole) notes.add("A through-hole pad with invalid drill dimensions uses a generated drill");
     }
     if (throughHole && !(hole.drill > 0)) hole.drill = r4(Math.min(w, h) / 2);
+    const across = hole.slotAngle ? [hole.drill, hole.slotLength] : [hole.slotLength || hole.drill, hole.drill];
     // KiCad stores the copper offset inside the drill record, turned with the pad. The hole stays at the pad's place.
     const centre = node => {
       const offset = xy(node, "offset"), [dx, dy] = offset ? A.rotate(offset, angle) : [0, 0];
@@ -1199,7 +1200,6 @@ globalThis.WaffleKiCadImport = (() => {
         if (!films.length) notes.add("Pads without copper, paste or mask layers were omitted");
         return apertures;
       }
-      const across = hole.slotAngle ? [hole.drill, hole.slotLength] : [hole.slotLength || hole.drill, hole.drill];
       const bare = {number: "", x, y, w: across[0], h: across[1], ...hole, shape: "round", angle, layer: "Multi", plated: false};
       // An opening the hole's own shape, grown evenly, is the hole's mask margin.
       const ring = G().r6((w - bare.w) / 2), opened = side => layers.includes(side + ".Mask"), simple = ["round", "oval"].includes(land.shape) && !xy(drill, "offset") && Math.abs(h - bare.h - 2 * ring) < 1e-6;
@@ -1222,16 +1222,18 @@ globalThis.WaffleKiCadImport = (() => {
         if (rest?.length) notes.add("Separate copper pieces of a custom pad stack layer were left out");
         return {...own, ...centre(l)};
       });
-      // An unplated hole has copper on the layers its pad names alone. On the others its land is the hole.
-      const bare = unplated && Math.min(w, h) > hole.drill + 1e-6 && table.copperNames.some(name => !names.includes(name)) &&
-        {shape: "round", w: hole.slotLength || hole.drill, h: hole.drill, x, y, ...(hole.slotAngle ? {angle: norm(angle + hole.slotAngle)} : {})};
+      // An unplated hole has copper past the hole alone, on the layers its pad names. On the others its land is the hole.
+      const plots = !unplated || shape === "custom" || w > across[0] + 1e-6 || h > across[1] + 1e-6;
+      const bare = unplated && plots && table.copperNames.some(name => !names.includes(name)) &&
+        {shape: "round", w: across[0], h: across[1], x, y};
       if (lands || bare || placed.x !== x || placed.y !== y) {
         const {sourceAnchor, ...row} = placed;
         pad.stackMode = lands || bare ? "full" : "tmb";
         pad.padStack = lands || bare ? Object.fromEntries(table.copperNames.map(name => [table.key(name), {...(bare && !names.includes(name) ? bare : lands?.get(name) || row)}])) :
           {Top: row, Mid: {...row}, Bottom: {...row}};
       }
-      if (pad.drill > Math.min(pad.w, pad.h)) { pad.w = Math.max(pad.w, pad.drill); pad.h = Math.max(pad.h, pad.drill); }
+      // KiCad plots a land that is no wider than its hole too.
+      if (plots && pad.drill >= Math.min(pad.w, pad.h) - 1e-6) pad.plotLand = true;
       const drilled = backdrillOf(k, table);
       if (drilled) pad.backdrill = drilled;
       const flat = pieces({...pad, ...placed}).map(p => ({...p, noPaste: true, pasteExpansion: G().r6(-Math.min(p.w, p.h) / 2)}));

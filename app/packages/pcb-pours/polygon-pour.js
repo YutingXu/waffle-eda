@@ -3924,6 +3924,8 @@ globalThis.WafflePolygonPour=(()=>{
     const place=parent.id+":#"+index;
     return p.number==null||p.number===""||P.connectOverrides&&own(P.connectOverrides,place)?place:parent.id+":"+p.number;
   }
+  // No copper is left of the land: the hole is as wide and as long.
+  const landless=(p,pc)=>p.holeOnly||pc.drill>=Math.min(pc.w,pc.h)-1e-9&&Math.max(pc.drill,+p.slotLength||0)>=Math.max(pc.w,pc.h)-1e-9;
   // A same-net pad or via of a polygon on its layer as a decide() input, or null. With `reached`
   // (the polygon outline flattened), only a pad the outline reaches (centre or a corner of the pad box).
   function connectTarget(P,p,parent,id,slot,index,fp,def,reached,memo){
@@ -3931,7 +3933,7 @@ globalThis.WafflePolygonPour=(()=>{
     const {padLayer,onLayer}=WaffleLayers;
     const l=padLayer(parent,p);if(!onLayer(l,layer,p))return null;
     const itemNet=parent&&own(parent.pinNets,p.number)?parent.pinNets[p.number]:p.net||"";if(itemNet!==net)return null;
-    let pc=runLand(memo,p,parent,layer,index);if(!pc||p.holeOnly||pc.drill>=Math.min(pc.w,pc.h)-1e-9||(pc.drill>0&&p.plated===false))return null;
+    let pc=runLand(memo,p,parent,layer,index);if(!pc||landless(p,pc)||(pc.drill>0&&p.plated===false))return null;
     const kind=p.kind==="via"?"via":pc.drill>0?"th":"smd";
     if(P.powerPlane&&pc.drill>0)pc=drilledShape(p,pc,P.powerPlane[kind==="via"?"via":"pad"]?.expansion||0);
     if(reached){
@@ -4559,7 +4561,7 @@ globalThis.WafflePolygonPour=(()=>{
       const extent=Math.max(pc.w,pc.h,+p.slotLength||0)+maxRule*2+maxRelief+2;
       if(!near(clipBox([...pc.center,...pc.center],extent)))return;
       const itemNet=parent&&own(parent.pinNets,p.number)?parent.pinNets[p.number]:p.net||"";
-      const hole=p.holeOnly||pc.drill>=Math.min(pc.w,pc.h)-1e-9;
+      const hole=landless(p,pc);
       if(P.powerPlane&&pc.drill>0){
         const joined=!hole&&p.plated!==false&&samePolygonNet(itemNet);
         pc=drilledShape(p,pc,joined?P.powerPlane[p.kind==="via"?"via":"pad"]?.expansion||0:0);

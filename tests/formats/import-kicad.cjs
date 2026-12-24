@@ -1085,6 +1085,10 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   assert.deepEqual([backMask.layer, backMask.w, backMask.h, backMask.number], ["Bottom mask", 2.2, 1.8, ""]);
   for (const pad of ['(size 2 2) (drill 0.6) (layers "*.Cu" "*.Mask")', '(size 0.6 0.6) (drill 0.6) (layers "F.Cu" "*.Mask")'])
     assert.deepEqual(padsAt(`(pad "" np_thru_hole circle (at 0 0) ${pad})`).map(p => p.padStack), [undefined], pad);
+  // A land no wider than its hole is copper too, where it is longer than the hole or the hole is plated.
+  const lands = (type, size, drill) => { const [p] = padsAt(`(pad "" ${type} oval (at 0 0) (size ${size}) (drill ${drill}) (layers "F.Cu" "*.Mask"))`); return ["Top", "Bottom"].map(l => land(p, l)); };
+  assert.deepEqual([lands("np_thru_hole", "3 1", "oval 2 1"), lands("np_thru_hole", "1 3", "1"), lands("np_thru_hole", "2 1", "oval 2 1"), lands("thru_hole", "3 0.8", "1")],
+    [[[3, 1], [2, 1]], [[1, 3], [1, 1]], [null, null], [[3, .8], [3, .8]]], "beside an unplated hole's own size, which is drilled away");
   // The pieces of a drilled custom pad take no paste.
   const pieces = padsAt('(pad "2" thru_hole custom (at 0 0) (size 1.4 1.4) (drill 0.8) (layers "*.Cu" "*.Mask") (options (anchor circle)) (primitives (gr_poly (pts (xy 1.5 -0.5) (xy 2.5 -0.5) (xy 2.5 0.5) (xy 1.5 0.5)) (width 0) (fill yes))))').slice(1);
   assert.deepEqual(pieces.map(p => [p.layer, p.noPaste, p.pasteExpansion]), [["Top", true, -.5], ["Bottom", true, -.5]]);

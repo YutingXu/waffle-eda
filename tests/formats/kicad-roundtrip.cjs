@@ -1215,9 +1215,10 @@ if (at >= 0) {
     extra: `(zone (net 1) (net_name "Y") (layer "B.Cu") (name "P") (connect_pads (clearance 0.1)) (min_thickness 0.2) (fill yes (island_removal_mode 1)) (polygon (pts (xy 20 20) (xy 50 20) (xy 50 50) (xy 20 50))))
       ${fitted("U1", 23, "", land(1, 0, "(clearance 0.7)") + land(2, 5) + land(3, 10, "(clearance 0.1)"))}
       ${fitted("U2", 30, "(clearance 0.6)", land(1, 0, "(clearance 0)") + '(pad "" np_thru_hole circle (at 0 5) (size 1 1) (drill 1) (layers "*.Cu")) (pad "" np_thru_hole circle (at 0 10) (size 1 1) (drill 0.5) (layers "*.Cu"))')}
-      ${fitted("U3", 36, "(clearance 0.5)", land(1, 0)) + fitted("U3", 42, "", land(1, 0)) + fitted("", 48, "(clearance 0.5)", land(1, 0))}`});
+      ${fitted("U3", 36, "(clearance 0.5)", land(1, 0)) + fitted("U3", 42, "", land(1, 0)) + fitted("", 48, "(clearance 0.5)", land(1, 0))}
+      ${fitted("U4", 40, "", '(pad "1" thru_hole oval (at 0 15) (size 1 3) (drill 1) (layers "*.Cu"))')}`});
   PP.apply(o.doc, defsOf(o.p), {project: o.p});
-  assert.deepEqual(openingsOf(o), [1.3, 1.6, 1.6, 1.6, 1.6, 2.2, 2.2, 2.2, 2.4]);
+  assert.deepEqual(openingsOf(o), [1.3, 1.6, 1.6, 1.6, 1.6, 2.2, 2.2, 2.2, 2.4, 3.6], "the last is a land as narrow as its hole, but longer");
   assert.equal(o.notes.filter(n => /Clearances of single pads were not imported.*: U3, \?$/.test(n)).length, 1, o.notes.join("\n"));
   // A via diameter rule below the board minimum applies, as KiCad does with it.
   o = open(["X"], rules, {limits: {min_via_diameter: .5}, dru: `(rule "small" (constraint via_diameter (min 0.3mm)))`});
