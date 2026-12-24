@@ -890,6 +890,8 @@
   //   mode             true for a mode of the module's own over Select (Lasso, Annotate); one is live at a time. Only
   //                    Escape goes to it: cancel() takes one step back, and ends the mode with the last.
   //                    edits: what it is for changes the design, so a read-only document refuses it;
+  //                    viewOnly: it shows the design (presenting). While it is live a press on a canvas pans, only the
+  //                    camera's commands run, and nothing that the user does there selects or edits;
   //   commands         the commands it takes itself, action to function, as they are at this moment (toolCommand). A tool
   //                    has no keys of its own: the key map finds the command, and its contexts read what is offered here.
   // Escape, right-click, undo, a change of tool, document or project and every command that edits go through these.
@@ -911,12 +913,12 @@
     live:()=>!!drag&&drag.kind!=="box"||!!movingObject||tool==="place"&&!repeatsPlacing()||!!paste&&!paste.again||!!blockOverlay(),
     cancel(){const moving=drag||movingObject;if(drag)dropDrag();if(!moving||tool==="move-object")setTool("select");return moving?info("Move cancelled."):info("Placement cancelled.");}
   };
-  const laid=()=>liveTools.find(t=>!t.mode&&t.live());
+  const laid=()=>liveTools.find(t=>!t.mode&&t.live()),showing=()=>liveTools.some(t=>t.viewOnly&&t.live());
   // What the newest tool or mode that offers it does for a command, if any does. No other command can be offered.
   const TOOL_COMMANDS=new Set(["rotate-ccw","rotate-cw","mirror-x","mirror-y","route-bend","route-mode","route-back","delete","tool-properties","place-at-pointer"]);
   function toolCommand(action){
     if(action==="rotate")action="rotate-cw";
-    if(!TOOL_COMMANDS.has(action)||in3D(activePane))return undefined;
+    if(!TOOL_COMMANDS.has(action)||in3D(activePane)||showing())return undefined;
     for(const t of liveTools){const run=t.commands?.[action];if(run)return run;}
   }
   const liveTool=()=>laid()||(held.live()?held:undefined);
@@ -1074,10 +1076,10 @@
   function only2D(){if(!covered3D())return false;info("Press 2 to return to the 2D layout for that command.");return true;}
   // Whether the document takes no edit (said why). What an edit would only refuse at its end then does not begin. In a
   // second window the owner answers for the files.
-  function readOnly(){if(revisionBlocked())return true;const why=mirrorWorkspace()?"":whyClosed([current]);return !!why&&!refuse(why);}
+  function readOnly(){if(revisionBlocked())return true;const why=showing()?SHOWING:mirrorWorkspace()?"":whyClosed([current]);return !!why&&!refuse(why);}
   // The gate of every tool, paste, placement and mode: false, said why, when the view or the document refuses it (edits:
   // it changes the design), or when it comes late.
-  function mayStart(edits=true){if(late()||only2D()||edits&&readOnly())return false;noteStart();return true;}
+  function mayStart(edits=true){if(late()||only2D()||(edits||showing())&&readOnly())return false;noteStart();return true;}
   const READING=new Set(["pan","measure"]);
   // False when the document or its view refuses the tool; the caller then starts nothing and adds no prompt. (reads: a
   // module's tool that measures, or a point picked for a command that changes nothing.)
@@ -1246,7 +1248,8 @@
       get corridor(){return corridorHere()||!!d.rooms?.length;},
       get net(){return highlight||globalThis.WaffleContextMenu?.net(navHost)||(this.own??=items.find(i=>i.kind!=="part"&&A.itemNet(d,i,nets))||"");}};
   }
-  const refusal=a=>WaffleKeymap.refusal(a,selectionFacts());
+  const SHOWING="End the presentation first.",CAMERA=/^(?:escape|fit(?:-objects|-document)?|zoom-(?:in|out|at)|camera-.+|view-(?:back|forward)|pan-hold)$/;
+  const refusal=a=>showing()&&!CAMERA.test(a)?SHOWING:WaffleKeymap.refusal(a,selectionFacts());
   const refused=a=>{const why=refusal(a),live=why&&WaffleKeymap.edits(a)&&liveTool();if(why)info(live?why+" The "+live.name+" is still under way.":why);return !!why;};
   const inspectorHost=WaffleInspectorHost.create({
     doc,active,defs:()=>defs,project:()=>project,view:()=>view,pcb,unit,
@@ -3507,7 +3510,7 @@
   }
   // The key held for Pan, until it is let go. One that also turns the selection turns it then (tap), unless a press came first.
   let panKey=null;
-  const panHeld=()=>!!panKey,keyName=e=>e.code||e.key;
+  const panHeld=()=>!!panKey||showing(),keyName=e=>e.code||e.key;
   function holdPan(e,tap=null){panKey={key:keyName(e),tap};}
   function endPanKey(){const tap=panKey?.tap;panKey=null;tap?.();}
   addEventListener("pointerdown",()=>{if(panKey)panKey.tap=null;},true);
@@ -3691,12 +3694,16 @@
       const free=!cut?{}:!refused("cut")&&ready("cut")&&deletable({cut:true});
       return free&&WaffleEditSelection.capture(doc(),defs,free.items?new Set(free.items.map(i=>i.id)):selectedIds,cut,project.blobs,project);
     },
-    store:storeSelection,local:()=>clipboard,attachment:file=>placeAttachment(file,pointer,"paste"),memberFiles:rows=>globalThis.__waffleCopyNativeDocuments(rows),
+    store:storeSelection,local:()=>clipboard,attachment:file=>showing()&&readOnly()||placeAttachment(file,pointer,"paste"),memberFiles:rows=>globalThis.__waffleCopyNativeDocuments(rows),
     place:clip=>beginPaste(clip),report:info,context:()=>doc(),revision:()=>revision});
   const shortcuts=WaffleEditorKeys.create(executeKey,text=>{
     if(text){shortcutStatus||=$("status")?.textContent||"Ready";info(text);}
     else if(shortcutStatus){info(shortcutStatus);shortcutStatus="";}
-  },(event,command)=>!command.run&&designClipboard.nativeShortcut(event,command.action));
+  },(event,command)=>{
+    if(!command.run)return !showing()&&designClipboard.nativeShortcut(event,command.action);
+    if(!showing()||!refused(command.id))return false; // an extension's own command, or a macro
+    event.preventDefault();return true;
+  });
   let heldShortcuts=null;
   function clearShortcuts(){heldShortcuts=null;shortcuts.clear();}
   window.addEventListener("blur",()=>{panKey=null;clearShortcuts();});
@@ -3796,7 +3803,7 @@
   window.addEventListener("dragover",e=>e.preventDefault());
   window.addEventListener("drop",e=>{
     e.preventDefault();
-    if(dialog?.open)return;
+    if(dialog?.open||showing()&&readOnly())return;
     const files=Array.from(e.dataTransfer.files);
     const receiver=globalThis.WaffleDropEditor;
     const token=e.isTrusted && receiver && e.dataTransfer.getData(receiver.type);
@@ -3943,8 +3950,9 @@
     // The tool buttons' pressed, disabled, hidden and named states, as after an action (bars.js redraws the Active Bar).
     // lastInfo: what the status bar was last told; after edit() returned false, why.
     syncTools:()=>{syncToolTitles(true);syncTools();},syncChecks,units:unit,info,lastInfo:()=>said,edit,act,refusal,executeKey,keyState,toolShortcut,
-    // Whether the key for Pan is held: a press then pans, so a tool leaves it alone. A surface with keys of its own (a library
-    // editor) tells of it with holdPan(event, tap); tap is what the key does when it is let go without a press.
+    // Whether the key for Pan is held, or a presentation runs: a press then pans, so a tool leaves it alone. A surface
+    // with keys of its own (a library editor) tells of the key with holdPan(event, tap); tap is what the key does when it
+    // is let go without a press.
     panHeld,holdPan,revealInspector,prepareWorkbench,
     // A transparent native window is occluded until its first frame is ready.
     async prepareLaunch(){

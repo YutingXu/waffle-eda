@@ -2,7 +2,7 @@
 // Tools take commands, not keys (editor.js liveTools commands), pressed for real in every key set and in one with its own
 // odd keys: board drawing turns, bends, takes back, finishes and names the keys it has there; Lasso and Annotate leave
 // the selection alone; a held key and Caps Lock change nothing; the footprint and symbol editors go by the key set, then
-// by their own letters; and the key for Pan: held with a drag it pans in every
+// by their own letters; a presentation moves the view and edits nothing. And the key for Pan: held with a drag it pans in every
 // tool and turns nothing, tapped it turns once, and it is over when the window or the page goes.
 // Run: node tests/editor/browser-tool-commands.cjs (NODE_PATH for Playwright Core). ONLY=<text> runs the checks whose name contains it.
 const assert = require("node:assert/strict"), path = require("node:path");
@@ -185,6 +185,21 @@ const LIB = {altium: {}, vscode: {}, rts: {}, classic: {cw: ["Shift+Space", "r"]
       const at = (await state()).at; await page.keyboard.down("Space"); await run(() => dispatchEvent(new Event("blur"))); await libDrag(await libAt(150, 120), await libAt(190, 150)); await page.keyboard.up("Space"); await wait(); assert.deepEqual(await state().then(s => [s.at, s.angle]), [at, 0], "neither pans nor turns");
       const field = page.locator("dialog.fe-dialog[open] .ed-props input").first(); await field.focus(); const n = (await state()).n; for (const k of ["g", "Delete", "Space"]) await key(k); assert.equal((await state()).n, n); await key("ControlOrMeta+s"); assert.equal((await state()).open, false, "Save has its key in a field");
       assert.equal(await run(() => document.querySelectorAll("dialog.fe-dialog, dialog.se-dialog").length), 0);
+    });
+    for (const [set, kind] of [["altium", "pcb"], ["modern", "schematic"]]) await check(set + ", " + kind + ", presenting", async () => {
+      await keys(set); await setup(kind, ["a"]);
+      const place = () => run(() => { const h = WaffleNavHost, i = h.doc().items; return [i.map(i => [i.id, i.x, i.y, i.angle || 0]), h.selection(), h.tool(), document.querySelectorAll("dialog[open], .nav-menu").length, ran]; });
+      await run(async () => {
+        const {WaffleKeymap: K, WaffleNavHost: h} = globalThis; globalThis.ran = 0; globalThis.offProbe ||= K.registerCommand({id: "probe.run", title: "Probe", run: () => { ran++; }}); K.setBindings("probe.run", [{key: "F9", when: ""}]);
+        h.edit(() => { h.doc().items.push({id: "extra", kind: h.doc().kind === "pcb" ? "track" : "wire", ...(h.doc().kind === "pcb" && {net: "", layer: "Top", width: .2}), points: [[5, 5], [10, 5]]}); }, "Add"); h.select(["a"], "a");
+        await WaffleLazy.need("WaffleDocsFamily"); await WaffleDocsFamily.present({kind: "views", unit: "view", step() {}, end() {}});
+      });
+      const before = await place(), was = await camera(); assert.equal(before[0].length, 2);
+      for (const k of ["ControlOrMeta+a", "Delete", "w", "ControlOrMeta+z", "ControlOrMeta+x", "ControlOrMeta+v", "ControlOrMeta+d", "ControlOrMeta+r", "ControlOrMeta+k", "Enter", "r", "x", "m", "F9"]) { await key(k); assert.deepEqual(await place(), before, k); }
+      await drag([20, 20], [26, 24]); assert.deepEqual(await place(), before, "a drag"); assert.notEqual(await camera(), was, "it pans");
+      const spot = await at([20, 20]); await page.mouse.dblclick(...spot); await page.mouse.click(...spot, {button: "right"}); await wait(300); assert.deepEqual(await place(), before, "clicks");
+      const scale = () => run(() => WaffleNavHost.view().scale()), s = await scale(); await key("ControlOrMeta++"); assert.ok(await scale() > s, "Zoom in"); assert.equal(await run(() => WaffleNavHost.addLiveTool({mode: true, live: () => false})), false, "no other mode starts");
+      await key("Escape"); assert.equal(await run(() => document.documentElement.dataset.presenting ?? WaffleNavHost.panHeld()), false, "ended"); await key("F9"); await key("Delete"); assert.deepEqual([(await place())[0].length, await run(() => ran)], [1, 1], "and the keys are back");
     });
     // One set for the rest: Space there means both.
     await keys("altium");
