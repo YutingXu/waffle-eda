@@ -802,3 +802,108 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
   }
   console.log("PASS footprint keep-outs, cut-outs and pad stacks in a library file");
 }
+
+// ------------------------------------------------------------------ Faults KiCad finds in a written library
+{
+  const pad = (number, x, more) => ({kind: "pad", number, x, y: 0, w: 1, h: 1, shape: "rect", angle: 0, layer: "Top", ...more});
+  const pin = (number, y, more) => ({number, name: number, x: 0, y, hidden: false, ...more});
+  const part = (name, pins, footprint, more) => ({id: name, name, prefix: "U", symbol: {pins, shapes: []}, footprint: {name, shapes: [], ...footprint}, ...more});
+  const lib = (defs, options) => LE.exportModLib(defs, {name: "Lib", prettyDir: true, looseFiles: true, ...options});
+  const numbers = text => S.all(S.parse(text), "pad").map(p => p[1]);
+  const symbols = defs => { const r = LE.exportSymLib(defs, {name: "Lib"}); return {...r, tree: S.parse(r.content)}; };
+  const field = (tree, name, key) => S.all(S.all(tree, "symbol").find(s => s[1] === name), "property").find(p => p[1] === key)?.[2];
+  // With KICAD_CLI, KiCad itself opens what was written.
+  function opens(files) {
+    if (!process.env.KICAD_CLI) return;
+    const dir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "waffle-kicad-lib-"));
+    try {
+      for (const [name, content] of files) { fs.mkdirSync(path.dirname(path.join(dir, name)), {recursive: true}); fs.writeFileSync(path.join(dir, name), content); }
+      const [first] = files[0][0].split("/"), kind = first.endsWith(".pretty") ? "fp" : "sym";
+      const r = require("node:child_process").spawnSync(process.env.KICAD_CLI, [kind, "upgrade", "--force", "-o", path.join(dir, "out" + path.extname(first)), path.join(dir, first)], {encoding: "utf8"});
+      assert.ok(r.status === 0 && !/unable|error/i.test(r.stdout + r.stderr), r.stdout + r.stderr);
+    } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+  }
+  { // KiCad joins pins and pads by number: a pin map's pads take the number of their pin.
+    const pads = ["1", "2", "3", "4", "MP"].map((n, i) => pad(n, i * 2)), pins = ["G", "S", "D"].map((n, i) => pin(n, i * 2.54));
+    const fet = part("FET", pins, {pads}, {pinMap: {G: "1", S: ["2", "3"], D: "4"}}), r = lib([fet, part("PLAIN", [pin("1", 0)], {name: "FET", pads})]);
+    assert.deepEqual(numbers(r.files[0].content), ["G", "S", "S", "D", "MP"]);
+    assert.deepEqual(r.files.map(f => f.pattern), ["FET", "FET_2"], "the same pads with other numbers are another footprint");
+    assert.deepEqual(numbers(r.files[1].content), ["1", "2", "3", "4", "MP"]);
+    assert.ok(r.diagnostics.some(d => /numbered after the symbol pins.*\(FET\)/.test(d)), r.diagnostics.join("\n"));
+    opens(r.files.map(f => [f.name, f.content]));
+    const swapped = lib([part("SW", [pin("1", 0), pin("2", 2.54), pin("3", 5.08)], {pads: pads.slice(0, 3)}, {pinMap: {1: "2", 2: "2", 3: []}})]);
+    assert.deepEqual(numbers(swapped.files[0].content), ["", "1", ""], "a pad no pin is mapped to does not join the pin of its number");
+    assert.ok(swapped.diagnostics.some(d => /only the first is joined/.test(d)));
+  }
+  { // KiCad reads neither < nor > in a symbol's name: one of them stops the whole library.
+    const r = symbols([part("a>b<c", [pin("1", 0)], {pads: []}), part("GOOD", [pin("1", 0)], {pads: []})]);
+    assert.deepEqual(S.all(r.tree, "symbol").map(s => s[1]), ["a_b_c", "GOOD"]);
+    opens([[r.name, r.content]]);
+    assert.ok(r.diagnostics.some(d => /were replaced.*\(a_b_c\)/.test(d)));
+  }
+  { // A name's overline is KiCad's markup, an empty unit is still a unit, and KiCad's own fields are not written twice.
+    const r = symbols([part("BARS", [pin("1", 0, {name: "R\\S\\T\\/W", part: 1}), pin("2", 2.54, {name: "\\CS", part: 1})], {pads: []}, {value: "V", excludeFromBOM: true, parameters: {VALUE: "other", Vendor: "X"}})].map(d => ({...d, symbol: {...d.symbol, parts: 3}})));
+    const units = S.all(S.all(r.tree, "symbol")[0], "symbol");
+    assert.deepEqual(S.all(units[0], "pin").map(p => S.one(p, "name")[1]), ["~{RST}/W", "~{CS}"]);
+    assert.deepEqual(units.map(u => u[1]), ["BARS_1_1", "BARS_2_1", "BARS_3_1"]);
+    assert.equal(S.one(S.all(r.tree, "symbol")[0], "in_bom")[1], "no");
+    opens([[r.name, r.content]]);
+    assert.equal(field(r.tree, "BARS", "VALUE"), undefined, "KiCad reads VALUE as the value itself");
+    assert.equal(field(r.tree, "BARS", "Vendor"), "X");
+    assert.ok(r.diagnostics.some(d => /left out: VALUE\./.test(d)));
+  }
+  { // The Footprint field names a library: the one the footprint came from, or the one this project exports.
+    const from = (name, entry) => part(name, [pin("1", 0)], {name: "SOT", pads: [pad("1", name.length)]}, entry ? {source: {kind: "kicad-symbol", footprint: {entry}}} : {});
+    const r = symbols([from("A", "Package_SO:SOT"), from("OWN")]);
+    assert.equal(field(r.tree, "A", "Footprint"), "Package_SO:SOT");
+    assert.equal(field(r.tree, "OWN", "Footprint"), "Lib:SOT_2");
+    assert.ok(r.diagnostics.some(d => /in the library Lib:/.test(d)));
+  }
+  { // Mounted as most copper pads are, with the groups of a net tie.
+    const attr = (pads, more = {}) => { const t = S.parse(lib([part("P", [], {pads, ...more})]).files[0].content); return [S.one(t, "attr")?.slice(1), S.one(t, "net_tie_pad_groups")?.slice(1)]; };
+    const hole = (n, x) => pad(n, x, {drill: .5, layer: "Multi"});
+    assert.deepEqual(attr([pad("1", 0), pad("2", 2), hole("2", 2)]), [["smd"], undefined], "a thermal via does not make a surface part through-hole");
+    assert.deepEqual(attr([hole("1", 0), hole("2", 2)]), [["through_hole"], undefined]);
+    assert.deepEqual(attr([pad("", 0, {drill: 1, layer: "Multi", plated: false})]), [undefined, undefined]);
+    assert.deepEqual(attr([pad("1", 0), pad("2", 2)], {netTie: true}), [["smd"], ["1,2"]]);
+  }
+  { // Text without an alignment stands on its lower left corner, as the board writer has it.
+    const t = S.parse(lib([part("T", [], {pads: [pad("1", 0)], shapes: [{kind: "text", text: "H", x: 0, y: 0, size: 1, width: .1, layer: "Silk"}, {kind: "text", text: "C", x: 0, y: 0, size: 1, width: .1, align: "center", layer: "Silk"}]})]).files[0].content);
+    assert.deepEqual(S.all(t, "fp_text").map(x => S.one(S.one(x, "effects"), "justify")?.slice(1)), [["left", "bottom"], ["bottom"]]);
+  }
+  { // KiCad turns a model the other way round; a body's own angle adds to its rotation; the files travel in the library's folder.
+    const step = "ISO-10303-21;\nHEADER;\nENDSEC;\nEND-ISO-10303-21;\n", xyz = (m, k) => S.one(S.one(m, k), "xyz").slice(1).map(Number), model = f => S.one(S.parse(f.content), "model");
+    const body = {type: "step", side: "Top", modelId: "a", at: [1, -2], dz: .5, rotation: [10, 20, 30], angle: 25, rings: [[[0, 0], [1, 0], [1, 1]]], minZ: 0, maxZ: 1};
+    const defs = [part("NAMED", [], {pads: [pad("1", 0)], model3d: {file: "C:\\x\\m.stp", stepText: step, offset: [1, 2, .5], rotation: [0, 0, 30]}}),
+      part("BODY", [], {pads: [pad("1", 0)], bodyModels: [{id: "a", file: "m.step", stepText: step + " "}], bodies3d: [body, {...body, side: "Bottom"}]}),
+      part("LINKED", [], {pads: [pad("1", 0)], model3d: {file: "${KICAD9_3DMODEL_DIR}/R.3dshapes/R.step", offset: [0, 0, 0], rotation: [0, 0, 0]}})];
+    const r = lib(defs), [named, turned, linked] = r.files;
+    assert.deepEqual([model(named)[1], xyz(model(named), "offset"), xyz(model(named), "rotate")], ["${KIPRJMOD}/Lib.3dshapes/m.step", [1, 2, .5], [0, 0, -30]]);
+    assert.deepEqual([model(turned)[1], xyz(model(turned), "offset"), xyz(model(turned), "rotate")], ["${KIPRJMOD}/Lib.3dshapes/m_2.step", [1, 2, .5], [-10, -20, -55]]);
+    assert.equal(S.all(S.parse(turned.content), "model").length, 1);
+    assert.equal(model(linked)[1], defs[2].footprint.model3d.file, "a model in KiCad's own folders stays a link");
+    assert.deepEqual(r.files.slice(3).map(f => [f.name, new TextDecoder().decode(f.bytes)]), [["Lib.3dshapes/m.step", step], ["Lib.3dshapes/m_2.step", step + " "]]);
+    assert.ok(r.diagnostics.some(d => /folder Lib\.3dshapes/.test(d)) && r.diagnostics.some(d => /other side of the board.*\(BODY\)/.test(d)));
+    const back = LI.readFootprint(named.content, {file: "NAMED.kicad_mod"}).def.footprint.model3d;
+    assert.deepEqual([back.offset, back.rotation], [[1, 2, .5], [0, 0, 30]], "read back in Waffle's convention");
+    const single = LE.exportFootprint(defs[0]);
+    assert.equal(model(single)[1], defs[0].footprint.model3d.file);
+    assert.ok(single.diagnostics.some(d => /not part of a single \.kicad_mod file.*\(NAMED\)/.test(d)));
+  }
+  console.log("PASS pin maps, names, attributes, footprint links and 3D models of a written library");
+}
+
+// The notes of a library export reach the user.
+(async () => {
+  const saved = {}, stub = {WaffleTranslatorClient: {export: async () => ({files: [{name: "L.kicad_sym", text: "(x)"}], details: {name: "L.kicad_sym", diagnostics: ["Something was left out."]}})},
+    WaffleShell: {dialog: o => { shown.push(o); }}, WaffleUIKit: {section: (title, options, ...body) => [title, ...body.map(p => p.textContent)]}, document: {createElement: () => ({})}};
+  const shown = [], told = [];
+  for (const [k, v] of Object.entries(stub)) { saved[k] = globalThis[k]; globalThis[k] = v; }
+  try {
+    require(appFile("kicad-library-ui.js"));
+    await globalThis.WaffleKiCadLibraryUI.exportLibrary({project: () => stub, revision: () => 1, exportFile: async () => true, info: m => told.push(m)});
+  } finally { for (const k of Object.keys(stub)) if (saved[k] === undefined) delete globalThis[k]; else globalThis[k] = saved[k]; }
+  assert.deepEqual(told, ["Exported L.kicad_sym"]);
+  assert.deepEqual(shown.map(d => d.body), [[["L.kicad_sym", "Something was left out."]]]);
+  console.log("PASS library export notes are shown");
+})().catch(error => { console.error(error); process.exitCode = 1; });

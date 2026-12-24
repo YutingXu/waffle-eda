@@ -290,7 +290,7 @@ globalThis.WaffleKiCad = (() => {
       layer:raw=>technical?fieldLayer(raw):standardLayer(raw),netId:net=>netId.get(net),padNet,netCopper,
       // The board's mask and paste margins: the rules for no object in particular, KiCad's setup values in designRules.
       film:{mask:rule("solderMask",{})?.expansion??0,paste:rule("pasteMask",{})?.expansion??0}};
-    const {pad,viaStack,graphic,text,zone,ruleArea}=globalThis.WaffleKiCadFootprint.writer(target);
+    const {pad,viaStack,graphic,text,zone,ruleArea,attributes,netTies}=globalThis.WaffleKiCadFootprint.writer(target);
     // What only KiCad 9's version of the file holds; without any of it the file stays readable by KiCad 6.
     const drilled=doc.items.flatMap(i=>i.kind==="part"?A.placedFootprint(defs,i,doc)?.pads||[]:i.kind==="pad"||i.kind==="via"?[i]:[]);
     const openVias=drilled.some(o=>o.kind==="via"&&viaFaces(o).some(Boolean)),stacks=drilled.some(o=>stacked(target,o));
@@ -450,11 +450,7 @@ globalThis.WaffleKiCad = (() => {
       const box=A.bounds(A.symbolPoints(g))||[0,0,0,0],localRef=flip(item.refAt)||[(box[0]+box[2])/2,box[1]-.7],localValue=flip(item.valueAt)||[(box[0]+box[2])/2,box[3]+1];
       if(wrapper)lines.push("  (attr exclude_from_bom exclude_from_pos_files)");
       else{
-        // The attributes the model holds. Do not populate is KiCad 8's attribute: left out, the part is in
-        // KiCad's BOM and position files; KiCad 6 and 7 do not know the word.
-        const attr=[item.parameters?.["Board only"]==="yes"?"board_only":"",item.excludeFromBOM===true?"exclude_from_bom":"",item.dnp===true?"dnp":""].filter(Boolean);
-        if(attr.length)lines.push("  (attr "+attr.join(" ")+")");
-        if(item.dnp===true)addNote("Do-not-populate parts carry KiCad 8's footprint attribute: KiCad 6 and 7 cannot open the board.");
+        lines.push(...[...attributes(item,g,def),...netTies(def,g)].map(row=>"  "+row));
         // The part's own fields (manufacturer, supplier, footprint filters ...), as the importer reads them.
         for(const [k,v] of Object.entries(item.parameters||{}))if(k!=="Board only"&&!/^(Reference|Value|Footprint|Datasheet|Description)$/.test(k)&&typeof v==="string"&&v)lines.push("  (property "+q(k)+" "+q(v)+")");
       }

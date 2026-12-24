@@ -253,7 +253,7 @@ globalThis.WaffleTranslatorExports = (() => {
       }
       if (modResult) {
         for (const f of modResult.files) {
-          files.push({name: f.name, text: f.content});
+          files.push(f.bytes ? {name: f.name, bytes: f.bytes} : {name: f.name, text: f.content});
           outputs.push({name: f.name, counts: f.counts});
         }
         for (const [k, v] of Object.entries(modResult.counts || {})) mergedCounts[k] = (mergedCounts[k] || 0) + v;

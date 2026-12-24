@@ -127,6 +127,20 @@ try{
     const width=o=>+one(probe([{kind:"graphic",layer:"Silk",points:box(5,5,4,4),closed:true,...o}]).all("gr_poly")[0],"width")[1];
     assert.deepEqual([width({fill:true,width:.05}),width({fill:true,width:.05,strokeOutline:true}),width({width:.05})],[0,.05,.05]);
   }
+  { // A part says how it is mounted, by its pads, and which of them a net tie joins.
+    const land=(number,x,more)=>({kind:"pad",number,x,y:0,shape:"rect",w:1,h:1,drill:0,angle:0,layer:"Top",...more}),bridge={kind:"path",layer:"Top",width:.4,points:[[0,0],[2,0]]};
+    const attr=r=>r.all("attr").map(a=>a.slice(1).join(" "))[0];
+    const smd=probe([part(20,20)],[{pads:[land("1",0),land("2",2),land("2",2,{drill:.4,layer:"Multi"})]}]);
+    assert.equal(attr(smd),"smd");assert.equal(attr(probe([part(20,20,{excludeFromBOM:true})],[{pads:[land("1",0,{drill:.4,layer:"Multi"})]}])),"through_hole exclude_from_bom");
+    assert.equal(attr(probe([part(20,20)],[{pads:[land("",0,{drill:1,layer:"Multi",plated:false})]}])),undefined);
+    const tie=probe([part(20,20,{pinNets:{1:"A",2:"B"}})],[{netTie:true,pads:[land("1",0),land("2",2)],shapes:[bridge]}]);
+    assert.deepEqual(tie.all("net_tie_pad_groups").map(g=>g.slice(1)),[["1,2"]]);
+    if(process.env.KICAD_CLI)assert.ok(!tie.drc().some(t=>/short|clearance/.test(t)),"KiCad takes the tie as meant");
+  }
+  { // Text stands where Waffle draws it: one that is only centred stands on its lower edge.
+    const at=o=>one(one(probe([{kind:"label",layer:"Silk",text:"H",x:5,y:5,size:2,width:.2,...o}]).all("gr_text")[0],"effects"),"justify")?.slice(1).join(" ");
+    assert.deepEqual([at({}),at({align:"center"}),at({align:"right"}),at({justify:"center"})],["left bottom","bottom","right bottom",undefined]);
+  }
   console.log("PASS footprint keep-outs and cut-outs are rule areas; regions keep their holes and strokes");
   const hole={kind:"pad",number:"1",x:0,y:0,shape:"round",w:3,h:3,drill:1,angle:0,layer:"Multi"},version=r=>+one(r.tree,"version")[1];
   const inside={kind:"track",layer:"Inner 1",width:.2,points:[[1,1],[2,1]]},padsOf=pads=>probe([part(20,20),inside],[{pads}]);

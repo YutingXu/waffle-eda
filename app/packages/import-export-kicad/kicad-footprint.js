@@ -4,11 +4,12 @@ if (!globalThis.WafflePCBAppearance && typeof require === "function") require(".
 if (!globalThis.WafflePCBText && typeof require === "function") require("../pcb-editing/pcb-text.js");
 if (!globalThis.WaffleLandContours && typeof require === "function") require("../../kernel/geometry/land-contours.js");
 if (!globalThis.WafflePCBDraw && typeof require === "function") require("../pcb-editing/pcb-draw.js");
+if (!globalThis.WaffleNetTies && typeof require === "function") require("../../kernel/model/net-ties.js");
 // The one writer of what a KiCad footprint holds: pads, graphics, text, rule areas, 3D models and
 // attributes. kicad-export.js writes them inside a placed footprint of a board, kicad-library-export.js
 // inside a .kicad_mod file. The board's own graphics and zones are the same records.
 //
-//   WaffleKiCadFootprint.writer(file) -> {pad, viaStack, graphic, text, zone, ruleArea}
+//   WaffleKiCadFootprint.writer(file) -> {pad, viaStack, graphic, text, zone, ruleArea, attributes, netTies}
 //
 // `file` is the file being written:
 //   library      a .kicad_mod (KiCad 8 stroke and uuid records) or a board (KiCad 6 width and tstamp records)
@@ -122,33 +123,34 @@ globalThis.WaffleKiCadFootprint = (() => {
     };
   }
 
-  // The 3D models of a definition's footprint as KiCad places them (y up): the model it names and its
-  // STEP bodies, each file and placement once, with the bodies KiCad has no record for counted.
+  // The 3D models of a definition's footprint as KiCad places them (y up, angles the other way round from
+  // step-export.js eulerPlacement): its STEP bodies, or the model it names. Each file and placement once,
+  // with its asset where the project holds the file itself, and the bodies KiCad has no record for counted.
   function footprintModels(def, fp, isPrimary = true) {
     const models = [], seen = new Set(), assets = new Map((fp.bodyModels || []).filter(a => a?.id != null).map(a => [a.id, a]));
-    let nonStepCount = 0, unreferencedStepCount = 0;
     const three = (v, or) => [0, 1, 2].map(i => inRange(v?.[i]) ? v[i] : or);
-    const add = m => {
-      const model = {file: String(m.file), offset: three(m.offset, 0), rotation: three(m.rotation, 0), scale: three(m.scale, 1), hidden: !!m.hidden};
+    const add = (m, asset) => {
+      const model = {file: String(m.file), offset: three(m.offset, 0), rotation: three(m.rotation, 0).map(v => v ? -v : 0), scale: three(m.scale, 1), hidden: !!m.hidden};
       const key = JSON.stringify([model.file, model.offset.map(KR.r4), model.rotation.map(KR.r4)]);
-      if (!seen.has(key)) { seen.add(key); models.push(model); }
+      if (!seen.has(key)) { seen.add(key); models.push({...model, asset: asset && (asset.stepText || asset.zlib || asset.sha256 || asset.model) ? asset : null}); }
     };
-    // A body's model can be the copy of another one (assetId), which then names the file.
-    const fileOf = id => {
+    // A body's model can be the copy of another one (assetId), which then holds the file.
+    const assetOf = id => {
       let asset = assets.get(id);
       for (const visited = new Set(); assets.has(asset?.assetId) && !visited.has(asset); ) { visited.add(asset); asset = assets.get(asset.assetId); }
-      return asset?.file || assets.get(id)?.file;
+      return asset && {...asset, file: asset.file || assets.get(id).file};
     };
-    const named = fp.model3d || (isPrimary ? def?.model3d : null);
-    if (named?.file) add(named);
-    for (const b of fp.bodies3d || []) {
-      if (!b) continue;
-      if (b.type !== "step") { nonStepCount++; continue; }
-      const file = b.file || fileOf(b.modelId);
-      if (!file) { unreferencedStepCount++; continue; }
-      add({...b, file, offset: b.offset || [b.at?.[0], -(b.at?.[1] || 0), b.dz ?? b.standoff ?? b.minZ], rotation: b.rotation || [0, 0, b.angle]});
-    }
-    return {models, nonStepCount, unreferencedStepCount};
+    const named = fp.model3d || (isPrimary ? def?.model3d : null), bodies = (fp.bodies3d || []).filter(Boolean), steps = bodies.filter(b => b.type === "step");
+    let nameless = 0, below = 0;
+    steps.forEach((b, i) => {
+      // The first body of a footprint can stand for the model it names (footprint-editor.js).
+      const asset = assetOf(b.modelId) || (i ? null : named), file = b.file || asset?.file;
+      if (!file) nameless++;
+      else if (b.side === "Bottom") below++;
+      else add({...b, file, offset: [b.at?.[0], -(b.at?.[1] || 0), b.dz ?? b.standoff ?? b.minZ], rotation: [b.rotation?.[0], b.rotation?.[1], (b.rotation?.[2] || 0) + (b.angle || 0)]}, asset);
+    });
+    if (named?.file && !models.length) add(named, named);
+    return {models, extruded: bodies.length - steps.length, nameless, below};
   }
 
   // The holes of a region that still follows its exact shape, as rings of points.
@@ -222,11 +224,10 @@ globalThis.WaffleKiCadFootprint = (() => {
       return out;
     }
     if (k.note) file.note(k.note);
-    const justify = (o.justify == null ? (o.align === "center" ? "" : o.align === "right" ? "right bottom" : "left bottom") + (k.mirror ? " mirror" : "") : k.justify).trim();
     return [text(file, {head: parent ? "fp_text user" : "gr_text" + locked, text: o.text, at: [o.x, o.y], angle: (parent?.angle || 0) + (Number.isFinite(o.angle) ? o.angle : 0),
       exact: parent ? undefined : file.precision?.angle(o), upright: parent ? o.upright : undefined, layer, key,
       face: k.face, size: k.size, fontWidth: k.fontWidth, thickness: o.width > 0 ? o.width : Math.min(.15, k.size / 6), bold: o.bold, italic: k.italic,
-      lineSpacing: o.lineSpacing > 0 ? o.lineSpacing * 3 / 5 : undefined, justify})];
+      lineSpacing: o.lineSpacing > 0 ? o.lineSpacing * 3 / 5 : undefined, justify: k.justify})];
   }
 
   // The records of one drawing: a footprint's own (parent: the placed footprint) or the board's.
@@ -429,10 +430,31 @@ globalThis.WaffleKiCadFootprint = (() => {
     return out;
   }
 
+  // What Altium's component kinds and the part's own setting leave out of the parts list (bom.js notInBOM).
+  const noBom = (...parts) => parts.some(o => o?.excludeFromBOM === true || ["graphical", "mechanical", "netTieNoBom", "standardNoBom"].includes(o?.componentKind));
+  // The attributes of a footprint: mounted as most of its copper pads are (KiCad's position files and
+  // library go by it; a part of unplated holes alone has no kind), and what the part says of itself.
+  function attributes(file, o, footprint, def = o) {
+    const {note} = file, on = p => p.layer || (p.drill > 0 ? "Multi" : "Top");
+    const copper = (footprint.pads || []).filter(p => p.kind !== "via" && (p.drill > 0 ? WafflePCBAppearance.padPlated(p, o, on(p)) : /^(Top|Bottom)$/.test(on(p))));
+    const through = copper.filter(p => p.drill > 0).length, surface = copper.length - through;
+    const names = [surface && surface >= through ? "smd" : through ? "through_hole" : "", o.parameters?.["Board only"] === "yes" ? "board_only" : "", noBom(o, def) ? "exclude_from_bom" : "", o.dnp === true ? "dnp" : ""].filter(Boolean);
+    if (o.dnp === true && !file.library) note("Do-not-populate parts carry KiCad 8's footprint attribute: KiCad 6 and 7 cannot open the board.");
+    return names.length ? ["(attr " + names.join(" ") + ")"] : [];
+  }
+  // The pads a net tie joins on purpose, which KiCad else reports as a short.
+  function netTies(file, def, footprint) {
+    const tie = def && {...def, footprint};
+    if (!WaffleNetTies.isTieDef(tie)) return [];
+    const groups = WaffleNetTies.groups(tie, "pcb").filter(list => list.length > 1);
+    if (groups.length && !file.library) file.note("Net ties carry KiCad 7's pad groups: KiCad 6 cannot open the board.");
+    return groups.length ? ["(net_tie_pad_groups " + groups.map(list => q(list.join(","))).join(" ") + ")"] : [];
+  }
+
   // A 3D model's record (footprintModels).
   const xyz = v => "(xyz " + v.map(n).join(" ") + ")";
   const model = m => "(model " + q(m.file) + (m.hidden ? " (hide yes)" : "") + "\n    (offset " + xyz(m.offset) + ")\n    (scale " + xyz(m.scale) + ")\n    (rotate " + xyz(m.rotation) + ")\n  )";
-  const writer = file => Object.fromEntries(Object.entries({pad, viaStack, graphic, text, zone, ruleArea}).map(([name, write]) => [name, (...args) => write(file, ...args)]));
-  return Object.freeze({fracture, writer, stacked, notebook, model, footprintModels, regionHoles, rectangle, arcThrough, lock});
+  const writer = file => Object.fromEntries(Object.entries({pad, viaStack, graphic, text, zone, ruleArea, attributes, netTies}).map(([name, write]) => [name, (...args) => write(file, ...args)]));
+  return Object.freeze({fracture, writer, stacked, notebook, model, footprintModels, regionHoles, rectangle, arcThrough, lock, noBom});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleKiCadFootprint;

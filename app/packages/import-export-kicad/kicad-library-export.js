@@ -1,6 +1,7 @@
 "use strict";
 if (!globalThis.WaffleKiCadRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/kicad-records.js"); else if (typeof require === "function") require("../../shared/parsers/kicad-records.js"); }
 if (!globalThis.WaffleKiCadFootprint) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../packages/import-export-kicad/kicad-footprint.js"); else if (typeof require === "function") require("../../packages/import-export-kicad/kicad-footprint.js"); }
+if (!globalThis.WaffleSchAppearance && typeof require === "function") require("../schematic-authoring/sch-appearance.js");
 // Native KiCad 8/9 library writers (.kicad_sym symbol libraries and .kicad_mod footprints)
 // built on the shared bidirectional WaffleKiCadRecords codec.
 //
@@ -12,7 +13,7 @@ if (!globalThis.WaffleKiCadFootprint) { if (typeof importScripts === "function" 
 // symbol / footprint) or an array of Waffle library definitions.
 globalThis.WaffleKiCadLibraryExport = (() => {
   const A = () => globalThis.Waffle;
-  const KR = globalThis.WaffleKiCadRecords, {writer, stacked, notebook, model, rectangle, footprintModels} = globalThis.WaffleKiCadFootprint;
+  const KR = globalThis.WaffleKiCadRecords, {writer, stacked, notebook, model, rectangle, footprintModels, noBom} = globalThis.WaffleKiCadFootprint;
   const q = KR.q, r4 = KR.r4, uid = KR.uid;
   const point4 = KR.point4, pts = KR.pts;
   const at = KR.at, stroke = KR.stroke, fill = KR.fill, effects = KR.effects, property = KR.property;
@@ -55,10 +56,34 @@ globalThis.WaffleKiCadLibraryExport = (() => {
   const posOr = (v, fallback) => fin(v) && v > 0 && Math.abs(v) <= KR.KICAD_MAX ? v : fallback;
   const samePt = (a, b, eps = 1e-4) => Math.abs(a[0] - b[0]) <= eps && Math.abs(a[1] - b[1]) <= eps;
   const sanitizeToken = (s, fallback) => {
-    const cleaned = String(s ?? "").replace(/[\x00-\x1f:\\/"]/g, "_").trim();
+    const cleaned = String(s ?? "").replace(/[\x00-\x1f:\\/"<>]/g, "_").trim();
     return cleaned || fallback;
   };
   const sanitizeFileStem = (s, fallback) => safeName(String(s ?? "").replace(/[:/\\*?"<>|\x00-\x1f]/g, "_"), fallback);
+
+  // A name drawn with a bar over it (sch-appearance.js negation, or combining overlines) in KiCad's markup.
+  function overbars(name) {
+    const {text, bars} = WaffleSchAppearance.negation(String(name).replace(/(.)\u0305/gu, "$1\\"));
+    if (!bars) return text;
+    return [...text].map((c, i) => (bars.includes(i) && !bars.includes(i - 1) ? "~{" : "") + c + (bars.includes(i) && !bars.includes(i + 1) ? "}" : "")).join("");
+  }
+  // KiCad joins a pin to the pads of its own number. A part whose pin map (model.js) joins them otherwise
+  // is written with each pad numbered after its pin.
+  function numbered(def, fp, isPrimary, note) {
+    const part = {...def, footprint: fp, pinMap: isPrimary ? def?.pinMap : null}, map = fp.pinMap || part.pinMap;
+    if (!map || typeof map !== "object") return fp;
+    const pins = new Set((def.symbol?.pins || []).map(p => String(p.number ?? ""))), number = pad => {
+      const own = String(pad ?? ""), pin = A().pinForPad(part, own);
+      return pin ?? (pins.has(own) ? "" : own);
+    };
+    const pads = (fp.pads || []).map(p => ({...p, number: number(p.number)}));
+    if (pads.every((p, i) => p.number === String(fp.pads[i].number ?? ""))) return fp;
+    note?.("Pads are numbered after the symbol pins they belong to, because KiCad joins pins and pads by number.");
+    const joined = [...pins].flatMap(pin => A().padsForPin(part, pin));
+    if (new Set(joined).size < joined.length) note?.("KiCad has one pin for each pad: where several pins share a pad, only the first is joined to it.");
+    const ties = Array.isArray(fp.netTieGroups || def.netTieGroups) && {netTieGroups: (fp.netTieGroups || def.netTieGroups).map(list => list.map(number))};
+    return {...fp, pads, ...ties};
+  }
 
   // Canonical deduplication for footprints so identical footprints share one .kicad_mod
   // and distinct footprints sharing a name get deterministic disambiguated names.
@@ -75,19 +100,25 @@ globalThis.WaffleKiCadLibraryExport = (() => {
     }
     return out;
   }
-  function canonicalFootprintSig(def, fp) {
+  function canonicalFootprintSig(def, fp, content) {
     const primaryFp = primaryFootprintOf(def);
     const isPrimary = !primaryFp || fp === primaryFp;
     const {models} = footprintModels(def, fp, isPrimary);
     return JSON.stringify([
-      (fp.pads || []).map(p => JSON.stringify(stripNoise(p))).sort(),
+      (numbered(def, fp, isPrimary).pads || []).map(p => JSON.stringify(stripNoise(p))).sort(),
       (fp.shapes || []).map(s => JSON.stringify(stripNoise(s))).sort(),
-      models.map(m => JSON.stringify(stripNoise(m))).sort(),
+      models.map(({asset, ...m}) => JSON.stringify([stripNoise(m), content(asset)])).sort(),
       Array.isArray(fp.bodies3d) && fp.bodies3d.length ? fp.bodies3d.map(b => JSON.stringify(stripNoise(b))).sort() : null
     ]);
   }
   function deduplicateFootprints(defs, report) {
-    const byBase = new Map(), used = new Set(), entries = [], defToPattern = new Map();
+    const byBase = new Map(), used = new Set(), entries = [], defToPattern = new Map(), contents = new Map();
+    // Which of the models met so far a footprint holds: the files themselves stay out of its signature.
+    const content = asset => {
+      const key = asset?.stepText || asset?.zlib || asset?.sha256 || asset?.model?.sha256;
+      if (key && !contents.has(key)) contents.set(key, contents.size + 1);
+      return contents.get(key) || 0;
+    };
     for (const [idx, def] of defs.entries()) {
       const fps = footprintsOf(def);
       if (!fps.length) continue;
@@ -99,7 +130,7 @@ globalThis.WaffleKiCadLibraryExport = (() => {
         const isPrimary = primaryFp ? (fp === primaryFp || (!!fp.name && !!primaryFp.name && String(fp.name).trim().toUpperCase() === String(primaryFp.name).trim().toUpperCase())) : fi === 0;
         const base = sanitizeFileStem(fp.name || def.name || ("Footprint_" + (idx + 1) + (fi ? "_" + (fi + 1) : "")), "Footprint_" + (idx + 1));
         const baseKey = base.toLowerCase();
-        const sig = canonicalFootprintSig(def, fp);
+        const sig = canonicalFootprintSig(def, fp, content);
         const group = byBase.get(baseKey);
         const hit = group?.find(x => x.sig === sig);
         if (hit) {
@@ -107,9 +138,10 @@ globalThis.WaffleKiCadLibraryExport = (() => {
           if (isPrimary) defToPattern.set(mapKey, hit.pattern);
           continue;
         }
+        if (base !== String(fp.name || def.name || base).trim()) report?.("Characters KiCad does not take in a name were replaced.", base);
         let pattern = base, k = 1;
         while (used.has(pattern.toLowerCase())) pattern = base + "_" + (++k);
-        if (pattern !== base) report?.("Distinct footprint sharing name \"" + base + "\" exported as \"" + pattern + "\".");
+        if (pattern !== base) report?.("Different footprints with the same name were given a number each.", pattern);
         used.add(pattern.toLowerCase());
         const rec = {def, fp, pattern, sig};
         entries.push(rec);
@@ -141,9 +173,10 @@ globalThis.WaffleKiCadLibraryExport = (() => {
     const usedNames = new Set();
     const namedDefs = defs.map((def, idx) => {
       const base = sanitizeToken(def.name || def.libRef || ("Symbol_" + (idx + 1)), "Symbol_" + (idx + 1));
+      if (base !== String(def.name || def.libRef || base).trim()) report("Characters KiCad does not take in a name were replaced.", base);
       let symName = base, k = 1;
       while (usedNames.has(symName.toLowerCase())) symName = base + "_" + (++k);
-      if (symName !== base) report("Duplicate symbol name \"" + base + "\" exported as \"" + symName + "\".");
+      if (symName !== base) report("Different symbols with the same name were given a number each.", symName);
       usedNames.add(symName.toLowerCase());
       return {def, symName};
     });
@@ -189,7 +222,7 @@ globalThis.WaffleKiCadLibraryExport = (() => {
       }
 
       const pinAtKey = p => point4(symP([p.x, p.y])) + "|" + (multiUnit ? (p.part > 0 ? p.part : 0) : 0);
-      const pinCoords = new Set(pins.filter(p => inRange(p.x) && inRange(p.y) && styleOf(p) != null).map(pinAtKey));
+      const pinCoords = new Set(pins.filter(p => !p.hidden && inRange(p.x) && inRange(p.y) && styleOf(p) != null).map(pinAtKey));
 
       for (const [pinIdx, pin] of pins.entries()) {
         const pStyle = styleOf(pin);
@@ -250,7 +283,7 @@ globalThis.WaffleKiCadLibraryExport = (() => {
         const elec = KR.wafflePinElectricalToKiCad(pin);
         const pShape = KR.wafflePinStyleToKiCad(pin);
         const hotK = symP(hotW);
-        const pinName = pin.name ? String(pin.name) : "~";
+        const pinName = pin.name ? overbars(pin.name) : "~";
         const nameSize = posOr(pin.nameSize, 1.27);
         const numSize = posOr(pin.numberSize, 1.27);
         const hidePin = pin.hidden ? " hide" : "";
@@ -375,16 +408,13 @@ globalThis.WaffleKiCadLibraryExport = (() => {
       // Footprint property resolution.
       const primaryFp = primaryFootprintOf(def);
       const mappedFp = patternMap?.has(def.id || def) ? patternMap.get(def.id || def) : null;
-      const sourceEntry = (!primaryFp || primaryFp === def.footprint) ? def.source?.footprint?.entry : null;
-      let fpValue = "";
-      if (mappedFp) {
-        fpValue = fpLibNick ? fpLibNick + ":" + mappedFp : (sourceEntry && sourceEntry.includes(":") ? sourceEntry.split(":")[0] + ":" + mappedFp : mappedFp);
-      } else if (sourceEntry) {
-        fpValue = sourceEntry;
-      } else if (primaryFp?.name || def.footprint?.name || def.footprintName) {
-        const rawFp = sanitizeToken(primaryFp?.name || def.footprint?.name || def.footprintName, "");
-        fpValue = rawFp ? (fpLibNick ? fpLibNick + ":" + rawFp : rawFp) : "";
-      }
+      // The library a footprint came from keeps its name while the footprint has its own (import-kicad.js and
+      // library-import-kicad.js source.entry); any other is in the library this project exports.
+      const source = def.source?.footprint?.entry || (def.source?.kind === "kicad-footprint" ? def.source.entry : ""), sourceEntry = !primaryFp || primaryFp === def.footprint ? source || "" : "";
+      const fpName = mappedFp || sanitizeToken(primaryFp?.name || def.footprint?.name || def.footprintName, "");
+      const kept = !fpLibNick && /^[^:]+:./.test(sourceEntry) && (!fpName || sourceEntry.endsWith(":" + fpName));
+      const fpValue = kept ? sourceEntry : fpName && (fpLibNick || mappedFp) ? (fpLibNick || libName) + ":" + fpName : fpName;
+      if (mappedFp && !fpLibNick && !kept) report("Symbols find their footprints in the library " + libName + ": add the exported footprint library to KiCad under that name.");
 
       const prefix = String(def.prefix || "U").replace(/[?\d]+$/, "").trim() || "U";
       const valStr = String(def.value || def.name || symName);
@@ -410,7 +440,10 @@ globalThis.WaffleKiCadLibraryExport = (() => {
         counts.properties++;
       }
       for (const [pk, pv] of Object.entries(params)) {
-        if (!pk || pv == null || pv === "" || /^(Reference|Value|Footprint|Datasheet|DATASHEET|Description|Keywords|Footprint filters|ki_.*)$/i.test(pk)) continue;
+        if (!pk || pv == null || pv === "" || /^(Datasheet|Keywords|Footprint filters)$/i.test(pk)) continue;
+        // KiCad reads these names, in any case, as its own fields.
+        const own = {reference: prefix, value: valStr, footprint: fpValue, description: descStr}[pk.toLowerCase()];
+        if (own != null || /^ki_/i.test(pk)) { if (String(pv) !== own) report("Parameters with the name of a KiCad field of its own were left out: " + pk + ".", symName); continue; }
         propLines.push(property(pk, String(pv), [0, 0], 0, 1.27, true));
         counts.properties++;
       }
@@ -423,15 +456,16 @@ globalThis.WaffleKiCadLibraryExport = (() => {
       if (mixed(named, "name") || mixed(exportedPins, "number"))
         report("KiCad shows or hides pin names and numbers for a whole symbol. Symbols that hide only some of them show them all in KiCad.");
       const isGraphical = def.componentKind === "graphical";
-      const isNoBom = isGraphical || def.componentKind === "mechanical" || def.componentKind === "standardNoBom" || def.componentKind === "netTieNoBom";
       const headerFlags = [
         hideAllNumbers ? "(pin_numbers hide)" : null,
         "(pin_names (offset " + (hideAllNames ? "0) hide" : "0.508)") + ")",
         "(exclude_from_sim " + (isGraphical ? "yes" : "no") + ")",
-        "(in_bom " + (isNoBom ? "no" : "yes") + ")",
+        "(in_bom " + (noBom(def) ? "no" : "yes") + ")",
         "(on_board " + (isGraphical ? "no" : "yes") + ")"
       ].filter(Boolean);
 
+      // An empty unit is still one of the part's.
+      if (multiUnit) for (let u = 1; u <= sym.parts; u++) if (![...sections.keys()].some(key => key.startsWith(u + "_"))) sections.set(u + "_1", []);
       const sortedKeys = [...sections.keys()].sort((a, b) => {
         const [au, as] = a.split("_").map(Number), [bu, bs] = b.split("_").map(Number);
         return au - bu || as - bs;
@@ -473,27 +507,19 @@ globalThis.WaffleKiCadLibraryExport = (() => {
   // ---------------------------------------------------------------- .kicad_mod footprint library
   function exportFootprint(def, options = {}) {
     const primaryFp = primaryFootprintOf(def);
-    const fp = options.footprint || primaryFp;
-    if (!fp) throw Error("No PCB footprint is available to export.");
-    const isPrimary = !primaryFp || fp === primaryFp;
+    const drawn = options.footprint || primaryFp;
+    if (!drawn) throw Error("No PCB footprint is available to export.");
+    const isPrimary = !primaryFp || drawn === primaryFp;
     const notes = notebook(), report = options.report || notes.add, onFeature = options.onFeature;
-    const pattern = sanitizeFileStem(options.pattern || fp.name || def?.name || "Footprint", "Footprint");
+    const pattern = sanitizeFileStem(options.pattern || drawn.name || def?.name || "Footprint", "Footprint");
+    const fp = numbered(def, drawn, isPrimary, text => report(text, pattern));
     const counts = {footprints: 1, pads: 0, shapes: 0, models: 0};
     const pads = fp.pads || [];
     const shapes = fp.shapes || [];
-    const drawn = {pads: 0, graphics: 0, keepouts: 0};
-    const target = {library: true, note: report, id: key => KR.uuid(uid(pattern + key)), counts: drawn, copper: ["*.Cu"], layer: raw => KR.waffleLayerToKiCad(raw, {wildcards: false})};
+    const written = {pads: 0, graphics: 0, keepouts: 0};
+    const target = {library: true, note: report, id: key => KR.uuid(uid(pattern + key)), counts: written, copper: ["*.Cu"], layer: raw => KR.waffleLayerToKiCad(raw, {wildcards: false})};
     target.modern = pads.some(pad => stacked(target, pad));
     if (target.modern) report("Footprints with a pad land of their own on each layer need KiCad 9 or later: only its format holds them.", pattern);
-    const hasTht = pads.some(p => fin(p.drill) && p.drill > 0 && p.plated !== false);
-    const hasCopperPad = pads.some(p => !["Top paste", "Bottom paste", "Top mask", "Bottom mask"].includes(p.layer));
-    const attrs = [];
-    if (hasTht) attrs.push("through_hole");
-    else if (hasCopperPad) attrs.push("smd");
-    if (def.parameters?.["Board only"] === "yes") attrs.push("board_only");
-    if (def.excludeFromBOM || def.componentKind === "standardNoBom") attrs.push("exclude_from_bom");
-    if (def.dnp) attrs.push("dnp");
-
     // Bounding box for default Reference/Value positions (iterative to avoid stack overflow).
     let minY = Infinity, maxY = -Infinity;
     const trackY = y => { if (inRange(y)) { if (y < minY) minY = y; if (y > maxY) maxY = y; } };
@@ -529,9 +555,8 @@ globalThis.WaffleKiCadLibraryExport = (() => {
       "  " + property("Datasheet", datasheetOf(def), [0, 0], {layer: "F.Fab", size: 1, thickness: 0.15, hide: true, hideStyle: "prop", uuid: uid(pattern + "/prop/Datasheet")}),
       "  " + property("Description", def.description || "", [0, 0], {layer: "F.Fab", size: 1, thickness: 0.15, hide: true, hideStyle: "prop", uuid: uid(pattern + "/prop/Description")})
     );
-    if (attrs.length) lines.push("  (attr " + attrs.join(" ") + ")");
-
     const file = writer(target), frame = {ref: pattern, layer: "Top"};
+    lines.push(...[...file.attributes(def, fp), ...file.netTies(def, fp)].map(row => "  " + row));
     shapes.forEach((s, i) => lines.push(...file.graphic(s, frame, "/shape/" + i).map(row => "  " + row)));
     for (const [i, pad] of pads.entries()) {
       const name = (def.id || pattern) + "/Pad[" + i + "]";
@@ -545,24 +570,25 @@ globalThis.WaffleKiCadLibraryExport = (() => {
       if (rows.length) onFeature?.("Pad", "kept", name + " " + (pad.number || ""));
       else onFeature?.("Pad", "dropped", name, "Pad could not be represented in KiCad.");
     }
-    counts.pads = drawn.pads;
-    counts.shapes = drawn.graphics;
+    counts.pads = written.pads;
+    counts.shapes = written.graphics;
 
-    const {models, nonStepCount, unreferencedStepCount} = footprintModels(def, fp, isPrimary);
+    const {models, extruded, nameless, below} = footprintModels(def, fp, isPrimary);
     for (const [i, m] of models.entries()) {
-      lines.push("  " + model(m));
+      const file = m.asset && options.models?.(m);
+      if (m.asset && !options.models) report("3D models held in the Waffle project are not part of a single .kicad_mod file, so KiCad cannot show them: " + m.file + ".", pattern);
+      lines.push("  " + model(file ? {...m, file} : m));
       counts.models++;
-      onFeature?.("3D model", "kept", (def.id || pattern) + "/model" + (i ? "[" + i + "]" : ""));
+      onFeature?.("3D model", m.asset && !file ? "approximated" : "kept", (def.id || pattern) + "/model" + (i ? "[" + i + "]" : ""), m.asset && !file ? "The footprint names the model, but its file is not exported." : undefined);
     }
-    if (nonStepCount > 0) {
-      report?.("Non-STEP 3D body shapes have no KiCad .kicad_mod equivalent and were omitted.");
-      for (let i = 0; i < nonStepCount; i++) {
+    if (extruded > 0) {
+      report("Non-STEP 3D body shapes have no KiCad .kicad_mod equivalent and were omitted.", pattern);
+      for (let i = 0; i < extruded; i++) {
         onFeature?.("3D body", "dropped", (def.id || pattern) + "/body[" + i + "]", "Non-STEP 3D body shape has no KiCad .kicad_mod equivalent.");
       }
     }
-    if (unreferencedStepCount > 0) {
-      report?.("STEP 3D bodies without a model filename were omitted.");
-    }
+    if (nameless > 0) report("STEP 3D bodies without a model filename were omitted.", pattern);
+    if (below > 0) report("STEP 3D bodies on the other side of the board were omitted: their place depends on the board's thickness.", pattern);
 
     lines.push(")", "");
     onFeature?.("Library footprint", "kept", def.id || pattern);
@@ -576,6 +602,33 @@ globalThis.WaffleKiCadLibraryExport = (() => {
     };
   }
 
+  // The folder of the 3D models a library's footprints hold themselves, beside its .pretty folder: place(model)
+  // is the path its footprint names. KiCad's own libraries are laid out so.
+  function modelFolder(libName, project, report) {
+    const folder = libName + ".3dshapes", files = [], paths = new Map(), used = new Set();
+    let total = 0;
+    function place({file, asset}) {
+      const data = asset.stepText || asset.zlib ? asset : project?.blobs?.[asset.sha256], key = data?.zlib || data?.stepText;
+      if (paths.has(key)) return paths.get(key);
+      let bytes;
+      try {
+        if (!key) throw Error("its file is not loaded");
+        bytes = WaffleImportFormats.stepBytes(data);
+        if (total + bytes.length > 128 * 1048576) throw Error("the library's models exceed 128 MB");
+      } catch (e) { report("A 3D model was left out (" + e.message + "): " + file + "."); return null; }
+      total += bytes.length;
+      const stem = sanitizeFileStem(file.split(/[\\/]/).pop().replace(/\.(step|stp)$/i, ""), "model");
+      let name = stem, k = 1;
+      while (used.has(name.toLowerCase())) name = stem + "_" + (++k);
+      used.add(name.toLowerCase());
+      if (!files.length) report("The 3D models are in the folder " + folder + ". Keep it next to the KiCad project file: the footprints look for them there.");
+      files.push({name: folder + "/" + name + ".step", bytes});
+      paths.set(key, "${KIPRJMOD}/" + folder + "/" + name + ".step");
+      return paths.get(key);
+    }
+    return {files, place};
+  }
+
   function exportModLib(input, options = {}) {
     const project = Array.isArray(input) ? options.project || null : input;
     const defs = extractDefs(input, "footprint");
@@ -585,10 +638,10 @@ globalThis.WaffleKiCadLibraryExport = (() => {
     const {entries, defToPattern} = deduplicateFootprints(defs, report);
     const usePrettyDir = options.prettyDir ?? (entries.length > 1);
     const counts = {footprints: 0, pads: 0, shapes: 0, models: 0};
-    const files = [];
+    const files = [], models = usePrettyDir ? modelFolder(libName, project, report) : null;
 
     for (const {def, fp, pattern} of entries) {
-      const r = exportFootprint(def, {footprint: fp, pattern, report, onFeature});
+      const r = exportFootprint(def, {footprint: fp, pattern, report, onFeature, models: models?.place});
       const relPath = usePrettyDir ? libName + ".pretty/" + r.name : r.name;
       files.push({name: relPath, fileName: r.name, pattern: r.pattern, content: r.content, counts: r.counts});
       counts.footprints += r.counts.footprints;
@@ -596,6 +649,8 @@ globalThis.WaffleKiCadLibraryExport = (() => {
       counts.shapes += r.counts.shapes;
       counts.models += r.counts.models;
     }
+
+    if (models) files.push(...models.files);
 
     const single = files.length === 1 && !usePrettyDir;
     const out = {
@@ -608,7 +663,7 @@ globalThis.WaffleKiCadLibraryExport = (() => {
       patternMap: defToPattern
     };
     if (!single && !options.looseFiles && globalThis.WaffleZip?.create) {
-      out.bytes = globalThis.WaffleZip.create(files.map(f => ({name: f.name, data: f.content})));
+      out.bytes = globalThis.WaffleZip.create(files.map(f => ({name: f.name, data: f.bytes ?? f.content})));
     }
     return out;
   }
