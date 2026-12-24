@@ -14,15 +14,17 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
 //                               objects it checked, and why a full run was one
 // Violations have DRC's shape and poured: true, the copper's layer and the nets of both sides (subject.nets). id is the
 // pour's; copper without one is named by copper (whose()), which stays as it is over refills and saving, so that a
-// waiver finds it again. By rule type:
+// waiver finds it again (regions: true: a finding between two regions, one of them without a pour). By rule type:
 //   - Clearance ("pourClearance"): copper of another net closer to a region than the rule asks, or in it, another region
 //     included; a polygon whose own clearance is below the rule (the pour engine keeps the polygon's own, so its fill is
 //     then wrong wherever it is tight); a drilled object's barrel closer than the rule's hole cell (Poly-Hole), where one
 //     is authored; a drill the pour clears as a hole (unplated, or with no land) closer than the rule's Poly-Hole gap,
 //     from poured copper of any net but a plated hole's own. An internal plane (powerPlane) holds a drilled object of
-//     another net to its own clearance (the source's Plane Clearance) from the barrel, not to the rule;
+//     another net to its own clearance (the source's Plane Clearance) from the barrel, and the copper filled before it
+//     to the same, not to the rule;
 //   - Clearance ("clearance"): poured copper in a keep-out for copper on its layer;
-//   - Short-Circuit ("short"): copper of another net touching a region, and copper of no net that joins nets;
+//   - Short-Circuit ("short"): copper of another net touching a region, and copper of no net, poured or not, that joins nets
+//     through a region (what the board's objects join without one is connectivity's to report);
 //   - Board Outline Clearance ("boardOutlineClearance"): a region nearer to the outline or a board cutout than the rule
 //     asks, or off the board. An internal plane that has an edge distance of its own is held to that.
 // It runs lazily in idle slices after a refill (drc-view.js, the check scheduler, through a session) and
@@ -230,12 +232,27 @@ globalThis.WaffleDRCPours = (() => {
   const CONTACT = 1e-6;
   const named = net => net || "(no net)", EDGE = "\u0000edge", LAST = Number.MAX_SAFE_INTEGER, NONE = Object.freeze([]);
   // Whose copper a region is: its polygon's or, without one, its own, named by what a refill and a saved file
-  // leave as they are (its layer, net, bounds and ring count).
-  const whose = r => r.polygon ?? "copper:" + [r.layer, r.net || "", ...r.bounds.map(v => +v.toFixed(3)), r.count].join("|");
+  // leave as they are (its layer, net and ring count, and the hash of its outline's stored numbers).
+  const whose = r => {
+    if (r.polygon != null) return r.polygon;
+    const {h1, h2} = P().table(r);
+    return "copper:" + [r.layer, r.net || "", r.count, h1[0].toString(36) + "." + h2[0].toString(36)].join("|");
+  };
+  // Whether a region's stored copper can be read (copper held as runs always can). One that cannot is not checked.
+  const READABLE = new WeakMap();
+  function readable(r) {
+    let ok = !!P().copperOf(r) || READABLE.get(r);
+    if (ok === undefined) { try { ok = P().contours(r).length > 0; } catch { ok = false; } READABLE.set(r, ok); }
+    return ok;
+  }
   // The board's poured copper: a shelved pour and a cutout have none.
   const pouredOf = (list, polygons) => list.filter(r => { const p = polygons.get(r?.polygon); return !!r?.count && !p?.shelved && !p?.cutout; });
   // Which of the rule types checked here (rules.js pourChecks; types: a caller's fewer) a rule of the board is of.
   const judged = (C, types = R().pourChecks(null)) => Object.fromEntries(types.map(t => [t, !!C.byType[t]?.length]));
+  // The bounds of records.
+  const around = recs => recs.reduce((b, {box}) => [Math.min(b[0], box[0]), Math.min(b[1], box[1]), Math.max(b[2], box[2]), Math.max(b[3], box[3])], [Infinity, Infinity, -Infinity, -Infinity]);
+  // The item of an object's ref (records()).
+  const itemOf = ref => ref.slice(0, ref.lastIndexOf("#"));
   const polygonsOf = doc => new Map(doc.items.filter(i => i.kind === "polygon").map(i => [i.id, i]));
   // The objects of items (default: the board's) that poured copper is measured against, by item: {id, ref, seq, f, net,
   // span, box, unplated?}, a record for each copper feature and hole, and for each keep-out (f.keepout). net is null
@@ -280,10 +297,16 @@ globalThis.WaffleDRCPours = (() => {
       return s;
     };
     const planeOf = r => { const p = polygons.get(r.polygon); return p?.powerPlane ? p : null; };
-    const label = r => "Poured copper " + (pourOf(r).polygon || named(r.net)) + " (" + r.layer + ")";
+    const label = (r, net = named(r.net)) => ["Poured copper", pourOf(r).polygon || net, "(" + r.layer + ")"].filter(Boolean).join(" ");
     const about = (r, nets = [r.net]) => ({poured: true, layer: r.layer, subject: {nets: [...new Set(nets)].filter(Boolean).sort()}, ...(r.polygon == null && {copper: whose(r)})});
-    return {pourOf, planeOf, label, about};
+    // The clearance two regions keep where it is not the rule's: an internal plane's own, if it is filled after the other.
+    let turns = null;
+    const turn = r => (turns ??= new Map(G.WafflePolygonPour?.pourOrder({items: [...polygons.values()]}).map((p, k) => [p.id, k]))).get(r.polygon) ?? -1;
+    const planeGap = (a, b) => { const own = planeOf(turn(a) > turn(b) ? a : b)?.clearance; return Number.isFinite(own) && own >= 0 ? own : null; };
+    return {pourOf, planeOf, planeGap, label, about};
   }
+  // What a fact's finding is about: a pour (a region, of copper without one) and an object, a hole apart from its land.
+  const keyOf = ({region: r, rec, v}) => (rec.other ? [whose(r), whose(rec.other)].sort().join("|") : whose(r) + "|" + (rec.edge ? EDGE : rec.ref)) + (v?.what === "Hole clearance" ? "|hole" : "");
   const tooNear = (K, r, rule, otherId, title, what, g, need, more) => g.d + K.EPS >= need ? null : {type: TYPE, typeTitle: TITLE, ruleId: rule.id, ruleName: rule.name, id: r.polygon ?? null, otherId,
     title, what, actual: g.d, required: need, limit: "min", at: g.at, otherAt: g.at, net: r.net, ...more};
   // A polygon's own clearance below the rule: its fill keeps less than the rule asks everywhere it is tight.
@@ -302,29 +325,75 @@ globalThis.WaffleDRCPours = (() => {
     return out;
   }
   // The shorts of the contacts found (touches, in order): one per pour and object, and one per run of copper of no net
-  // that joins two nets or more. loose names the copper of a short that has no polygon.
-  function shortsOf(touches, keyOf, label) {
+  // that joins two nets or more. runOf(e): the run of the object of no net in a contact, {nets: what it and the objects
+  // of no net it touches meet (tracer())}; a run whose nets such objects join on their own is no finding here.
+  // loose names the copper of a short that has no polygon.
+  function shortsOf(touches, label, runOf) {
     const touching = new Map(), runs = new Map(), root = n => { while (runs.get(n).up) n = runs.get(n).up; return n; };
-    const poured = r => ({node: r, net: r.net, id: r.polygon ?? null, label: label(r), loose: r.polygon == null ? [whose(r)] : NONE});
+    // (the finding of a run says that it has no net)
+    const poured = r => ({node: r, net: r.net, id: r.polygon ?? null, label: r.net ? label(r) : label(r, ""), loose: r.polygon == null ? [whose(r)] : NONE});
     for (const e of touches) {
       const {region: r, rec, touch: at} = e, key = keyOf(e);
-      // (the lands of an unplated hole are apart, each joining what is on its layer)
-      const ends = [poured(r), rec.other ? poured(rec.other) : {node: rec.ref + (rec.unplated ? "@" + r.layer : ""), net: rec.net, id: rec.id, label: e.label, loose: NONE}];
+      const ends = [poured(r), rec.other ? poured(rec.other) : {node: rec.net ? null : runOf(e), net: rec.net, id: rec.id, label: e.label, loose: NONE}];
       const open = ends.filter(x => !x.net);
       if (!open.length) { if (!touching.has(key)) touching.set(key, {ends, at, layer: r.layer}); continue; }
-      for (const x of open) if (!runs.has(x.node)) runs.set(x.node, {thing: x, at, layer: r.layer, nets: new Map()});
-      const top = root(open[0].node), {nets} = runs.get(top), join = (net, x) => { if (!nets.has(net)) nets.set(net, x); };
+      for (const x of open) if (!runs.has(x.node)) {
+        const nets = new Map(x.node.nets);
+        runs.set(x.node, {thing: x, at, layer: r.layer, nets, joined: [[...nets.keys()]]});
+      }
+      const top = root(open[0].node), {nets, joined} = runs.get(top), join = (net, x) => { if (!nets.has(net)) nets.set(net, x); };
       if (!open[1]) { const x = ends.find(x => x.net); join(x.net, x); continue; }
       const from = root(open[1].node);
-      if (from !== top) { for (const [net, x] of runs.get(from).nets) join(net, x); runs.get(from).up = top; }
+      if (from !== top) { const run = runs.get(from); for (const [net, x] of run.nets) join(net, x); joined.push(...run.joined); run.up = top; }
     }
     const short = (nets, [a, b], at, more) => ({nets: nets.sort(), fromId: a.id, toId: b.id, fromLabel: a.label, toLabel: b.label, at, ...more, loose: [...a.loose, ...b.loose]});
     const out = [...touching.values()].map(({ends, at, layer}) => short(ends.map(x => x.net), ends, at, {layer}));
-    for (const {up, thing, at, layer, nets} of runs.values()) if (!up && nets.size > 1) {
-      const first = nets.get([...nets.keys()].sort()[0]);
-      out.push(short([...nets.keys()], [thing, thing.id == null ? first : thing], at, {layer, bridge: true}));
+    for (const {up, thing, at, layer, nets, joined} of runs.values()) if (!up && nets.size > 1) {
+      const names = [...nets.keys()].sort(), known = new Set([names[0]]);
+      for (let n = 0; n < known.size;) { n = known.size; for (const list of joined) if (list.some(x => known.has(x))) for (const x of list) known.add(x); }
+      if (known.size < names.length) out.push(short(names, [thing, thing.id == null ? nets.get(names[0]) : thing], at, {layer, bridge: true}));
     }
     return out;
+  }
+  // The runs of no net that touch poured copper: such an object with every object of no net it touches, and so on. A
+  // run's nets are those of the objects its own touch, each with the first of them. The lands of an unplated hole are
+  // apart, each joining what is on its layer, as connectivity joins them. trace(touches, source, kept): touches,
+  // contacts of regions with objects of no net; source, records: {of(ref), near(box)}; kept, what a trace before found
+  // (links) that still holds. Gives {runOf: a contact's run, links: by object, {id, box, meets: what it touches}}.
+  function tracer(K, doc, defs, ties, index) {
+    const near = b => [b[0] - 2 * CONTACT, b[1] - 2 * CONTACT, b[2] + 2 * CONTACT, b[3] + 2 * CONTACT], within = (l, {span}) => l >= span[0] && l <= span[1];
+    const isCopper = rec => !rec.edge && !rec.f.keepout && rec.f.ck !== "hole", nodeOf = (rec, idx) => rec.unplated ? rec.ref + "@" + idx : rec.ref;
+    const nodeAt = ({region, rec}) => nodeOf(rec, K.copperIndex(region.layer));
+    let layers = null;
+    function meeting(ref, idx, source) {
+      layers ??= (G.WaffleStackup?.copperLayers(doc, defs) || ["Top", "Bottom"]).map(K.copperIndex);
+      const own = source.of(ref).filter(rec => isCopper(rec) && (!rec.unplated || within(idx, rec))), meets = new Map();
+      for (const a of own) for (const b of source.near(near(a.box))) {
+        if (b.ref === ref || !isCopper(b) || ties && ties.skip(a.f, b.f)) continue;
+        const on = layers.filter(l => within(l, a) && within(l, b) && (!a.unplated || l === idx));
+        if (!on.length || K.pieceGap(a.f, b.f, 2 * CONTACT).d > CONTACT) continue;
+        for (const l of b.net || !b.unplated ? [on[0]] : on) meets.set(nodeOf(b, l), {node: nodeOf(b, l), ref: b.ref, idx: l, id: b.id, net: b.net, label: b.f.label, seq: b.seq});
+      }
+      return {id: own[0]?.id, box: near(around(own)), meets: [...meets.values()].sort((a, b) => index(a.id) - index(b.id) || a.seq - b.seq || a.idx - b.idx)};
+    }
+    return function* (touches, source, kept = new Map()) {
+      const runs = new Map(), links = new Map();
+      let work = 0;
+      for (const e of touches) if (!runs.has(nodeAt(e))) {
+        const run = {nets: new Map()}, queue = [{node: nodeAt(e), ref: e.rec.ref, idx: K.copperIndex(e.region.layer)}];
+        runs.set(queue[0].node, run);
+        for (const {node, ref, idx} of queue) {
+          const link = kept.get(node) || meeting(ref, idx, source);
+          links.set(node, link);
+          for (const m of link.meets) {
+            if (m.net) { if (!run.nets.has(m.net)) run.nets.set(m.net, {id: m.id, label: m.label, loose: NONE}); }
+            else if (!runs.has(m.node)) { runs.set(m.node, run); queue.push(m); }
+          }
+          if (++work % 64 === 0) yield {part: true};
+        }
+      }
+      return {runOf: e => runs.get(nodeAt(e)), links};
+    };
   }
   // One check of the board's poured copper, for a batch and the online session: what it reads once, region() and
   // outside() that measure, and findings() that turns what they found into violations. A fact found is {region, rec,
@@ -334,28 +403,28 @@ globalThis.WaffleDRCPours = (() => {
     const rules = type => C.byType[type] || [];
     const edges = on.boardOutlineClearance ? K.boardEdges(doc) : null;
     // An internal plane's own clearance is part of the search distance.
-    let reach = Math.max(2 * CONTACT, ...on.clearance ? rules("clearance").map(K.clearanceMax) : [], ...edges ? rules("boardOutlineClearance").map(r => r.gap) : []);
-    for (const p of polygons.values()) if (p.powerPlane) for (const own of [on.clearance && p.clearance, edges && p.boardClearance]) if (Number.isFinite(own)) reach = Math.max(reach, own);
+    const own = [...polygons.values()].filter(p => p.powerPlane).flatMap(p => [on.clearance && p.clearance, edges && p.boardClearance]).filter(Number.isFinite);
+    const reach = Math.max(2 * CONTACT, ...on.clearance ? rules("clearance").map(K.clearanceMax) : [], ...edges ? rules("boardOutlineClearance").map(r => r.gap) : [], ...own);
     const cell = Math.max(1, reach * 4), gcell = Math.max(.5, reach * 2), grown = (b, d = reach) => [b[0] - d, b[1] - d, b[2] + d, b[3] + d];
     const ties = G.WaffleNetTies?.drcTies?.(doc, defs) || null, places = new Map(regions.map((r, k) => [r, k]));
-    const {pourOf, planeOf, label, about} = naming(K, polygons);
+    const {pourOf, planeOf, planeGap, label, about} = naming(K, polygons);
     const edgeRecords = (edges?.features || []).map((f, k) => ({id: null, ref: EDGE + "#" + k, seq: k, f, edge: true, net: null, span: [0, 127], box: f.box}));
-    // Regions are compared once a pair, the larger by bounds measured with its edge grid.
-    const size = r => (r.bounds[2] - r.bounds[0]) * (r.bounds[3] - r.bounds[1]), larger = (a, b) => size(a) - size(b) || (whose(a) < whose(b) ? 1 : -1);
+    // Regions are compared once a pair, the larger by bounds (of two alike, the first) measured with its edge grid.
+    const size = r => (r.bounds[2] - r.bounds[0]) * (r.bounds[3] - r.bounds[1]), larger = (a, b) => size(a) - size(b) || places.get(b) - places.get(a);
     let byBox = null;
     const near = box => (byBox ??= G.WaffleSpatial.create(regions, r => r.bounds, cell)).query(box);
     const partners = r => on.clearance || on.short ? near(grown(r.bounds)).filter(o => o !== r && K.copperIndex(o.layer) === K.copperIndex(r.layer) &&
-      (o.polygon == null || o.polygon !== r.polygon) && ((o.net || "") !== (r.net || "") || on.short && !o.net)) : NONE;
+      (o.polygon == null || o.polygon !== r.polygon) && ((o.net || "") !== (r.net || "") || on.short && !o.net) && readable(o)) : NONE;
 
     // A poured region against one object: found(fact) for a gap below the Clearance rule and for a contact with
     // copper of another net. A hole's violation (what "Hole clearance") is kept apart from its land's (keyOf()).
     function against(r, idx, rings, grid, rec, found) {
       const {f} = rec, b = r.bounds, net = r.net || "", hole = f.ck === "hole", pour = pourOf(r);
-      if (rec.net === net || idx < f.span[0] || idx > f.span[1] || ties && ties.skip(pour, f)) return false;
+      if (idx < f.span[0] || idx > f.span[1] || ties && ties.skip(pour, f)) return false;
       // (a hole of another net with a land on this layer: the land's finding covers it)
       if (hole && f.net !== net && LANDS.get(f).some(s => s[0] <= idx && idx <= s[1])) return false;
       if (f.box[0] > b[2] + reach || f.box[2] < b[0] - reach || f.box[1] > b[3] + reach || f.box[3] < b[1] - reach) return false;
-      const rule = on.clearance ? C.clearanceRule(pour, f) : null, touches = on.short && !hole;
+      const rule = on.clearance && rec.net !== net ? C.clearanceRule(pour, f) : null, touches = on.short && !hole;
       if (!rule && !touches) return false;
       // A drilled object passing through an internal plane has no land there: the plane keeps its own
       // clearance (Altium's Plane Clearance, imported as the polygon's clearance) from the barrel, as the
@@ -396,7 +465,7 @@ globalThis.WaffleDRCPours = (() => {
     }
     // Copper that crosses no edge is on the board or off it as its first vertex is.
     function outside(r, facts) {
-      const place = edges && K.copperIndex(r.layer) != null ? edges.off(G.WaffleGeometry.pouredCopper(P(), r).first) : "", rule = place && edgeRule(r);
+      const place = edges && K.copperIndex(r.layer) != null && readable(r) ? edges.off(G.WaffleGeometry.pouredCopper(P(), r).first) : "", rule = place && edgeRule(r);
       const v = rule && edgeFinding(r, rule, place, {d: 0, at: G.WaffleGeometry.pouredCopper(P(), r).first}, edgeNeed(r, rule));
       if (v) facts.push({region: r, rec: {ref: EDGE, edge: true, seq: LAST}, cx: LAST, cy: 0, v});
     }
@@ -404,12 +473,13 @@ globalThis.WaffleDRCPours = (() => {
     function between(r, idx, rings, grid, {other, area}, found) {
       const a = pourOf(r), b = pourOf(other), sameNet = (r.net || "") === (other.net || "");
       if (ties && ties.skip(a, b)) return;
-      const rule = on.clearance && !sameNet ? C.clearanceRule(a, b) : null, need = rule ? K.clearanceGap(rule, "poly", "poly") : 0;
+      const rule = on.clearance && !sameNet ? C.clearanceRule(a, b) : null, plane = rule && planeGap(r, other), need = rule ? plane ?? K.clearanceGap(rule, "poly", "poly") : 0;
       if (!rule && !on.short) return;
       const g = pouredGap(rings, grid, other, Math.max(need, on.short ? 2 * CONTACT : 0), area || [grown(r.bounds)]);
       if (!g.at) return;
       const [x, y] = whose(r) < whose(other) ? [r, other] : [other, r];
-      const v = rule && tooNear(K, x, rule, y.polygon ?? null, label(x) + " ↔ " + label(y), "Pour clearance", g, need, {...about(x, [x.net, y.net]), ...(x.polygon == null || y.polygon == null) && {copper: [x, y].filter(r => r.polygon == null).map(whose).join(" ")}});
+      const v = rule && tooNear(K, x, rule, y.polygon ?? null, label(x) + " ↔ " + label(y), plane == null ? "Pour clearance" : "Plane clearance", g, need,
+        {...about(x, [x.net, y.net]), ...(x.polygon == null || y.polygon == null) && {copper: [x, y].filter(r => r.polygon == null).map(whose).join(" "), regions: true}});
       if (v) found({v});
       if (on.short && g.d <= CONTACT) found({touch: g.at});
     }
@@ -421,12 +491,11 @@ globalThis.WaffleDRCPours = (() => {
       if (idx == null) return false;
       const b = r.bounds, rx0 = Math.floor((b[0] - reach) / cell), ry0 = Math.floor((b[1] - reach) / cell);
       const list = recs.filter(({box, net, span}) => !(box[0] > b[2] + reach || box[2] < b[0] - reach || box[1] > b[3] + reach || box[3] < b[1] - reach) &&
-        net !== (r.net || "") && idx >= span[0] && idx <= span[1]);
+        (net !== (r.net || "") || on.short && !net) && idx >= span[0] && idx <= span[1]);
       // An online re-check reads only the regions near what it re-checks.
       if (!whole && !list.length && !pairs.length) return false;
-      let copper;
-      try { copper = whole ? P().contours(r) : G.WaffleGeometry.pouredCopper(P(), r); } catch { return false; }
-      if (whole && !copper?.length) return false;
+      if (!readable(r)) return false;
+      const copper = whole ? P().contours(r) : G.WaffleGeometry.pouredCopper(P(), r);
       if (!list.length && !pairs.length) return true;
       const {rings, grid} = whole ? {rings: copper, grid: edgeGrid(copper, gcell)} :
         localGrid(copper, gcell, list.map(({box}) => grown(box)).concat(pairs.flatMap(({other, area}) => area || [grown(other.bounds)])));
@@ -448,7 +517,12 @@ globalThis.WaffleDRCPours = (() => {
     }
     const scanOrder = (a, b) => a.cx - b.cx || a.cy - b.cy ||
       (a.rec.other ? places.get(a.rec.other) - places.get(b.rec.other) : (a.rec.id === b.rec.id ? 0 : index(a.rec.id) - index(b.rec.id)) || a.rec.seq - b.rec.seq);
-    // Every region against every record.
+    // Sorts the facts, and follows the objects of no net that touch poured copper (tracer()).
+    function joined(facts, source, kept) {
+      facts.sort((a, b) => places.get(a.region) - places.get(b.region) || scanOrder(a, b));
+      return tracer(K, doc, defs, ties, index)(facts.filter(e => e.touch && !e.rec.other && !e.rec.net), source, kept);
+    }
+    // Every region against every record: gives the regions read, and joined()'s answer.
     function* all(recs, facts) {
       const list = [...recs.values()].flat().concat(edgeRecords), spatial = G.WaffleSpatial.create(list, rec => rec.box, cell);
       let checked = 0;
@@ -458,25 +532,22 @@ globalThis.WaffleDRCPours = (() => {
         if (yield* region(r, spatial.query(grown(r.bounds)), partners(r).filter(o => larger(r, o) > 0).map(other => ({other})), facts, true)) checked++;
         yield {region: r};
       }
-      return checked;
+      return {checked, ...yield* joined(facts, {of: ref => recs.get(itemOf(ref)).filter(rec => rec.ref === ref), near: spatial.query})};
     }
     // One finding per pour (per region, of copper without one) and object, the nearest, in the order of the regions and their
-    // scans; then a Short-Circuit finding per pour and object in contact, and one per run of copper of no net that
-    // joins two nets or more.
-    const keyOf = ({region: r, rec, v}) => (rec.other ? [whose(r), whose(rec.other)].sort().join("|") : whose(r) + "|" + (rec.edge ? EDGE : rec.ref)) + (v?.what === "Hole clearance" ? "|hole" : "");
-    function findings(facts) {
-      facts.sort((a, b) => places.get(a.region) - places.get(b.region) || scanOrder(a, b));
+    // scans (joined() has sorted them); then the Short-Circuit findings of the contacts.
+    function findings(facts, runOf) {
       const best = new Map(), touches = [];
       for (const e of facts) {
         if (!e.v) { touches.push(e); continue; }
         const key = keyOf(e), prev = best.get(key);
         if (!prev || e.v.actual < prev.actual) best.set(key, e.v);
       }
-      const shorts = shortsOf(touches, keyOf, label).flatMap(({loose, layer, ...s}) => R().shortFindings(doc, defs, null, {shorts: [s]}, {compiled: C, project})
+      const shorts = shortsOf(touches, label, runOf).flatMap(({loose, layer, ...s}) => R().shortFindings(doc, defs, null, {shorts: [s]}, {compiled: C, project})
         .map(v => ({...v, poured: true, layer, ...(loose.length && {copper: [...new Set(loose)].join(" ")})})));
       return [...on.clearance ? ownClearances(K, C, polygons) : [], ...best.values(), ...shorts];
     }
-    return {reach, cell, gcell, edgeRecords, grown, near, partners, larger, region, outside, all, findings, places};
+    return {reach, cell, gcell, edgeRecords, grown, near, partners, larger, region, outside, all, joined, findings, places};
   }
   function* steps(doc, defs, rules, o = {}) {
     const t0 = Date.now(), K = R()?.kit, out = [], cap = o.limit ?? 2000, facts = [];
@@ -488,10 +559,10 @@ globalThis.WaffleDRCPours = (() => {
     const C = o.compiled ?? R().compiled(doc, {rules, defs, project: o.project, ...(o.journal && {store: o.journal})}), on = judged(C, o.types);
     const order = G.WaffleSpatial.boardOrder(doc).ranks();
     const check = checker(K, C, doc, defs, {regions, polygons, on, project: o.project, index: id => order.get(id) ?? -1});
-    const checked = regions.length && Object.values(on).some(Boolean) ? yield* check.all(records(K, doc, defs, on), facts) : 0;
+    const {checked, runOf} = regions.length && Object.values(on).some(Boolean) ? yield* check.all(records(K, doc, defs, on), facts) : {checked: 0};
     // Batch DRC shares the owning rule's cap with the rest of its findings.
     // Standalone verification retains its own result window.
-    for (const v of check.findings(facts)) if (o.onViolation) o.onViolation(v); else if (out.length < cap) out.push(v);
+    for (const v of check.findings(facts, runOf)) if (o.onViolation) o.onViolation(v); else if (out.length < cap) out.push(v);
     return done(checked);
   }
   function verify(doc, defs, rules, o = {}) { const it = steps(doc, defs, rules, o); let r = it.next(); while (!r.done) r = it.next(); return r.value; }
@@ -525,7 +596,6 @@ globalThis.WaffleDRCPours = (() => {
     // Whether a box of the board's objects holds an object's copper; one it does not hold is asked of every query.
     // (To 1e-6 mm: a finding is short of its clearance by more than EPS, ten times that, so its box is found.)
     const holds = (b, recs) => !!b && recs.every(({box}) => b[0] - 1e-6 <= box[0] && b[1] - 1e-6 <= box[1] && b[2] + 1e-6 >= box[2] && b[3] + 1e-6 >= box[3]);
-    const around = recs => recs.reduce((b, {box}) => [Math.min(b[0], box[0]), Math.min(b[1], box[1]), Math.max(b[2], box[2]), Math.max(b[3], box[3])], [Infinity, Infinity, -Infinity, -Infinity]);
     // The pairs of regions to compare again after a refill, by their larger region: region -> [{other, area}]. A pair
     // that had a finding whose region was replaced is compared whole, between what the two pours have there now. Any
     // other pair with a new region was no nearer than the rule asks, so only copper near a change of it can be: area.
@@ -537,9 +607,11 @@ globalThis.WaffleDRCPours = (() => {
         if (!held) list.push({other, area}); else if (!area) held.area = null;
       };
       if (!fresh.length) return pairs;
-      const now = byPolygon(regions, whose), spatial = G.WaffleSpatial.create(changes.flatMap(({boxes}) => boxes), b => b, check.cell);
+      // (the copper there now of a region that was replaced: its polygon's or, without one, that of its layer and net)
+      const heirs = r => check.near(r.bounds).filter(a => r.polygon != null ? a.polygon === r.polygon : a.polygon == null && a.layer === r.layer && (a.net || "") === (r.net || ""));
+      const spatial = G.WaffleSpatial.create(changes.flatMap(({boxes}) => boxes), b => b, check.cell);
       for (const {region, rec: {other}} of st.facts) if (other && !(check.places.has(region) && check.places.has(other)))
-        for (const a of now.get(whose(region)) || []) for (const b of check.partners(a)) if (whose(b) === whose(other) && (isNew.has(a) || isNew.has(b))) put(a, b, null);
+        for (const a of heirs(region)) { const near = new Set(check.partners(a)); for (const b of heirs(other)) if (near.has(b) && (isNew.has(a) || isNew.has(b))) put(a, b, null); }
       for (const a of fresh) {
         const boxes = spatial.query(check.grown(a.bounds)).map(b => check.grown(b));
         if (boxes.length) for (const b of check.partners(a)) {
@@ -549,9 +621,9 @@ globalThis.WaffleDRCPours = (() => {
       }
       return pairs;
     }
-    function byPolygon(list, key = r => r.polygon) {
+    function byPolygon(list) {
       const m = new Map();
-      for (const r of list) { const k = key(r); let l = m.get(k); if (!l) m.set(k, l = []); l.push(r); }
+      for (const r of list) { let l = m.get(r.polygon); if (!l) m.set(r.polygon, l = []); l.push(r); }
       return m;
     }
     function* run(doc, defs, rules, o = {}) {
@@ -615,7 +687,7 @@ globalThis.WaffleDRCPours = (() => {
       if (!order && same && S && st.own) { order = st.own.order; order.follow(S.objects, o.journal.orderedItemChanges?.(doc, st.cursor.seq, id => order.has(id)) ?? null); }
       else order ??= G.WaffleSpatial.boardOrder(doc);
       ranks = order.ranks();
-      let checked = 0, objects = 0, mode, next, own = null, facts = [];
+      let checked = 0, objects = 0, mode, next, own = null, facts = [], runOf, links;
       if (copper) {
         // ---- incremental: the changed items' objects, objects near changed copper, replaced polygons
         mode = "incremental";
@@ -667,7 +739,7 @@ globalThis.WaffleDRCPours = (() => {
         // checked against every region.)
         if (!replaced.size && again.size) { for (const ref of again) refs.add(ref); again.clear(); }
         for (const ref of refs) again.delete(ref);
-        const recsOf = set => [...new Set([...set].map(ref => ref.slice(0, ref.lastIndexOf("#"))))].flatMap(id => recordsOf(id).filter(rec => set.has(rec.ref)));
+        const recsOf = set => [...new Set([...set].map(itemOf))].flatMap(id => recordsOf(id).filter(rec => set.has(rec.ref)));
         const recs = recsOf(refs), both = again.size ? recs.concat(recsOf(again)) : recs;
         objects = both.length;
         const before = new Set(st.read.regions), pairs = all === st.pours ? new Map() : pairsOf(check, regions, copper.changes, before);
@@ -677,6 +749,14 @@ globalThis.WaffleDRCPours = (() => {
           if (!before.has(r)) check.outside(r, facts);
           if ((list.length || compared.length) && (yield* check.region(r, list, compared, facts, false))) checked++;
         }
+        for (const e of st.facts) if (!ids.has(e.rec.id) && !refs.has(e.rec.ref) && !(again.has(e.rec.ref) && replaced.has(e.region.polygon)) &&
+          check.places.has(e.region) && (!e.rec.other || check.places.has(e.rec.other))) facts.push(e);
+        // The contacts of copper of no net stand where neither side was edited and nothing edited is near. (An edited
+        // object is found where it is now: the board's boxes of a session of its own are brought up to date below.)
+        const edited = G.WaffleSpatial.create([...ids].flatMap(id => made.get(id)), rec => rec.box, check.cell);
+        const stand = [...st.links].filter(([, {id, box, meets}]) => !ids.has(id) && !meets.some(m => ids.has(m.id)) && !edited.query(box).length);
+        ({runOf, links} = yield* check.joined(facts, {of: ref => recordsOf(itemOf(ref)).filter(rec => rec.ref === ref),
+          near: box => [...new Set([...board.near(box), ...st.loose].flatMap(id => recordsOf(id)).filter(rec => G.WaffleSpatial.overlaps(rec.box, box)).concat(edited.query(box)))]}, new Map(stand)));
         // Commit (no yield from here on): the edited objects' boxes, findings in steps() order.
         const {loose} = st;
         if (!o.board) own = st.own;
@@ -685,8 +765,6 @@ globalThis.WaffleDRCPours = (() => {
           own?.set(id, list.length ? around(list) : undefined);
           if (list.length && !holds(board.box(id), list)) loose.add(id);
         }
-        for (const e of st.facts) if (!ids.has(e.rec.id) && !refs.has(e.rec.ref) && !(again.has(e.rec.ref) && replaced.has(e.region.polygon)) &&
-          check.places.has(e.region) && (!e.rec.other || check.places.has(e.rec.other))) facts.push(e);
         next = {loose};
       } else {
         // ---- full: steps()'s scan, keyed by item, recorded for the next run (whose objects cannot be told apart
@@ -694,20 +772,20 @@ globalThis.WaffleDRCPours = (() => {
         mode = "full";
         const byItem = records(K, doc, defs, on, null, st ? o.features : null, o.project);
         for (const list of byItem.values()) objects += list.length;
-        checked = yield* check.all(byItem, facts);
+        ({checked, runOf, links} = yield* check.all(byItem, facts));
         const loose = new Set(), boxes = new Map();
         if (st) for (const [id, list] of byItem) { if (!o.board) boxes.set(id, around(list)); else if (!holds(o.board.box(id), list)) loose.add(id); }
         if (st && !o.board) own = G.WaffleSpatial.boardObjects(order, boxes);
         next = {loose};
-        if (byItem.repeats) { out.push(...check.findings(facts).slice(0, cap)); st = null; return {...done(checked, mode), objects, why: "objects share an id"}; }
+        if (byItem.repeats) { out.push(...check.findings(facts, runOf).slice(0, cap)); st = null; return {...done(checked, mode), objects, why: "objects share an id"}; }
       }
-      out.push(...check.findings(facts).slice(0, cap));
+      out.push(...check.findings(facts, runOf).slice(0, cap));
       for (const e of facts) e.rec.f = null;
       // The first completed run of a session keeps its journal position and nothing else: a board that
       // is opened and only looked at holds no earlier copper. The next run is then a full one that keeps its
       // findings, so every later edit is re-checked incrementally.
       const read = {source, n: source.length, regions, polygons, rules};
-      st = st ? {doc, defs, inputs, seq: o.seq ?? null, cursor, rulesSig, polySig, types, reach, pours: all, own, read, facts, ...next} :
+      st = st ? {doc, defs, inputs, seq: o.seq ?? null, cursor, rulesSig, polySig, types, reach, pours: all, own, read, facts, links, ...next} :
         {cold: true, seq: o.seq ?? null, cursor};
       return {...done(checked, mode), objects, ...(why && mode === "full" && {why})};
     }

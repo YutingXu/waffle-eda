@@ -200,10 +200,10 @@ globalThis.WaffleChecks = (() => {
       x.type === "viasUnderSmd" ? "vip:" + (x.id || "") + "|" + (subject?.pad ?? "") + "|" + (vipLoc ? vipLoc[0] + "," + vipLoc[1] : "") : "");
     const rule = x.ruleName || "";
     const key = NET_KEYED.has(x.type) && net ? keyRaw(check, rule, "", "net:" + net) : keyRaw(check, rule, idStr, x.copper ? sig + "|" + x.copper : sig);
-    // Copper without a polygon has no id: what names it (x.copper, drc-pours.js) is in the key. Legacy ring waivers keep a whole part's scope.
+    // Copper without a polygon has no id: what names it (x.copper, drc-pours.js) is in the key, and was not before (when two regions, x.regions, had no finding). Legacy ring waivers keep a whole part's scope.
     // A waiver of an island's one short (before shorts were reported per pair of nets) still waives each
     // short of that island: the key that short had, from the ids of its island's least contact.
-    const keys = pad ? padAliases(check, rule, idStr, subject) : shortNets ? [subject.island ? keyOf(check, rule, subject.island) : keyRaw(check, rule, idStr)] : x.copper ? [keyRaw(check, rule, idStr, sig)] : null;
+    const keys = pad ? padAliases(check, rule, idStr, subject) : shortNets ? [subject.island ? keyOf(check, rule, subject.island) : keyRaw(check, rule, idStr)] : x.copper && !x.regions ? [keyRaw(check, rule, idStr, sig)] : null;
     return {key, keys};
   }
   const DRC_FIELDS = {
@@ -244,7 +244,7 @@ globalThis.WaffleChecks = (() => {
     if (present(x.detail)) v.detail = x.detail;
     if (x.waived) v.waiver = {id: x.waived.id, state: "holds"};
     // Other keys the same finding had (a waiver made under one of them still finds it).
-    if (check === ANNULAR_RING ? !!drcSubject(x)?.padKey : x.type === "short" && Array.isArray(drcSubject(x)?.nets)) Object.defineProperty(v, "keys", A.keys);
+    if (check === ANNULAR_RING ? !!drcSubject(x)?.padKey : x.type === "short" ? Array.isArray(drcSubject(x)?.nets) : x.copper && !x.regions) Object.defineProperty(v, "keys", A.keys);
     Object.defineProperty(v, "raw", {value: x, enumerable: false});
     return v;
   }

@@ -3432,6 +3432,14 @@ globalThis.WafflePolygonPour=(()=>{
     const gap=compiledFor(doc,defs,options).first("boardOutlineClearance",rules.kit.copperSubject(polygon,null,"polygon"))?.gap;
     return gap>s.boardClearance?{...s,boardClearance:gap}:s;
   }
+  function boardCutouts(doc){try{return (globalThis.WaffleBoardShape?.holes?.(doc)||[]).filter(h=>h.length>=3);}catch{return [];}}
+  // Whether a pour keeps its Board edge distance from a board cutout that lies beside its box. Its signature says so:
+  // older fills left such a cutout out.
+  function besideCutout(doc,s){
+    const d=s.boardClearance;if(!(d>0))return false;
+    const b=Waffle.bounds(s.outline),reach=b&&[b[0]-d,b[1]-d,b[2]+d,b[3]+d];
+    return !!b&&boardCutouts(doc).some(h=>{const q=Waffle.bounds(h);return !!q&&!areaOverlaps(q,b)&&areaOverlaps(q,reach);});
+  }
   function activeCopperRules(rules,type){
     const R=globalThis.WaffleRules;
     return (rules?.list||[]).filter(r=>(R?.ruleActive?R.ruleActive(rules,r):r.enabled!==false)&&(type?r.type===type:!r.type||copperRuleTypes.has(r.type)));
@@ -4760,10 +4768,11 @@ globalThis.WafflePolygonPour=(()=>{
       const n=board.length>>1;
       for(let i=0;i<n;i++){const j=(i+1)%n;obstacle([[board[2*i],board[2*i+1]],[board[2*j],board[2*j+1]]],0,P.boardClearance);}
     }
-    // Board cutouts (WaffleBoardShape.holes) are removed from the pour, with the board clearance around them.
-    for(const h of globals?(()=>{try{return globalThis.WaffleBoardShape?.holes?.(doc)||[];}catch{return [];}})():[]){
-      if(h.length<3)continue;const flat=h.flatMap(p=>[+p[0],+p[1]]);if(!near(boxOf(flat)))continue;add(CLS.O,flat);
-      if(P.boardClearance>0)for(let i=0;i<h.length;i++)obstacle([h[i],h[(i+1)%h.length]],0,P.boardClearance);
+    // Board cutouts (WaffleBoardShape.holes) are removed from the pour, with the board clearance around them, which
+    // reaches a pour the cutout itself does not.
+    for(const h of globals?boardCutouts(doc):[]){
+      const flat=h.flatMap(p=>[+p[0],+p[1]]),b=boxOf(flat),d=P.boardClearance+safe;if(near(b))add(CLS.O,flat);
+      if(P.boardClearance>0&&near([b[0]-d,b[1]-d,b[2]+d,b[3]+d]))for(let i=0;i<h.length;i++)obstacle([h[i],h[(i+1)%h.length]],0,P.boardClearance);
     }
     // Integer frame: 10 nm resolution unless the geometry is too large
     // for exact 2^24 coordinates.
@@ -7559,7 +7568,7 @@ globalThis.WafflePolygonPour=(()=>{
       const nearby=queryClearance&&s.clearance==null?[]:null;
       h.mix(version);h.mix(common[0]);h.mix(common[1]);
       if(changedFallback&&s.clearance==null&&!finite(options.clearance)&&!options.clearanceFor)h.value("native clearance fallback");
-      const {id,...rest}=s;h.value(rest);
+      const {id,...rest}=s;h.value(rest);if(besideCutout(doc,s))h.value("beside a board cutout");
       for(let start=0,page=0;start<items.length;start+=pageSize,page+=4){
         if(pages&&missesSignatureArea(pages,page,area))continue;
         const end=Math.min(start+pageSize,items.length);
@@ -7673,7 +7682,7 @@ globalThis.WafflePolygonPour=(()=>{
       const h=fastHasher(true);
       h.mix(5);h.mix(common[0]);h.mix(common[1]);
       if(changedFallback&&s.clearance==null&&!finite(options.clearance)&&!options.clearanceFor)h.value("native clearance fallback");
-      const {id,...rest}=s;h.value(rest);
+      const {id,...rest}=s;h.value(rest);if(besideCutout(doc,s))h.value("beside a board cutout");
       const head=h.words(),auto=autoConnections(s,autoRules);
       const rec=kept&&!auto?kept.get(p.id):null,same=!!rec&&rec.v===5&&rec.h0===head[0]&&rec.h1===head[1]&&!!changedIds&&!changedIds.has(p.id);
       let regionGap;
@@ -11197,7 +11206,7 @@ globalThis.WafflePolygonPour=(()=>{
     let smart=false;
     for(const p of polygons(doc)){const {outline,...s}=settings(p);h.value(p.id);h.value(s);h.value(outline);smart||=variableConnections(s,connectRules);}
     h.value(doc.outline||null);
-    {const ch=(()=>{try{return globalThis.WaffleBoardShape?.holes?.(doc)||null;}catch{return null;}})();if(ch?.length)h.value(ch);}
+    {const ch=boardCutouts(doc);if(ch.length)h.value(ch);}
     h.value(rules);
     if(smart)h.value(doc.stackup||null);
     return h.hex();

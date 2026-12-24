@@ -85,6 +85,51 @@ test("copper of no net that joins nets is one short that names them all, also th
   assert.deepEqual([pad(true), pad(false)], [["short h h A+B Top"], []]);
 });
 
+test("a run of no net is followed through tracks, vias and pads of no net, and reported once with what connectivity reports", () => {
+  const via = (id, x, y, net = "") => ({id, kind: "via", net, x, y, diameter: .6, drill: .3, layer: "Multi"}), a = track("a", "A", [[2, 2], [5, 2]]);
+  const all = b => batch(b).filter(v => v.type === "short"), shorts = b => all(b).map(v => (v.poured ? "poured " : "") + says(v).replace(/ (Top|Bottom|undefined)$/, ""));
+  const far = (net, layer) => region(net, [7, 1, 12, 3], {layer}), n = track("n", "", [[8, 2], [14, 2]]), b = track("b", "B", [[17, 2], [22, 2]]), under = track("b", "B", [[10, 2], [22, 2]], "Bottom");
+  assert.deepEqual(shorts(board([a, n, b], [region("", [4, 1, 9, 3]), region("", [13, 1, 18, 3])])), ["poured short null a A+B"], "by a track");
+  assert.deepEqual(shorts(board([a, via("v", 8, 2), under], [region("", [4, 1, 9, 3]), far("", "Bottom")])), ["poured short null a A+B"], "by a via");
+  assert.deepEqual(shorts(board([via("v", 8, 2), under], [region("A", [4, 1, 9, 3]), far("", "Bottom")])).length, 1, "from a region of a net");
+  assert.deepEqual(shorts(board([track("n", "", [[4, 2], [10, 2]]), track("b", "B", [[9, 1], [9, 5]])], [region("A", [1, 1, 5, 3])])), ["poured short n n A+B"], "a region and a track on one track");
+  assert.deepEqual(shorts(board([track("n", "", [[4, 2], [10, 2]]), track("m", "", [[10, 2], [10, 9]]), track("b", "B", [[9, 9], [14, 9]])], [region("A", [1, 1, 5, 3])])), ["poured short n n A+B"], "through a second track");
+  assert.deepEqual(shorts(board([track("n", "", [[4, 2], [10, 2]]), track("b", "B", [[9, 1], [9, 5]], "Bottom")], [region("A", [1, 1, 5, 3])])), [], "another layer");
+  // An unplated hole's lands are apart, whichever object reaches them.
+  const hole = plated => shorts(board([{id: "h", kind: "pad", number: "1", net: "", x: 10, y: 10, w: 3, h: 3, shape: "round", layer: "Multi", drill: 1, plated}, track("n", "", [[11.2, 10], [16, 10]]), track("b", "B", [[11.2, 10], [16, 10]], "Bottom")], [region("A", [15, 9, 20, 11])]));
+  assert.deepEqual([hole(true), hole(false)], [["poured short n n A+B"], []]);
+  // What the board's objects join themselves is one finding, connectivity's; a net that only the copper adds is another.
+  const tracks = [track("a", "A", [[2, 5], [5, 5]]), track("c", "C", [[5, 5], [8, 5]], "Bottom"), via("v", 5, 5)];
+  const same = [region("A", [1, 4, 5.1, 6]), region("C", [4.9, 4, 9, 6], {layer: "Bottom"})];
+  assert.deepEqual(shorts(board(tracks, same)), ["short v v A+C"]);
+  assert.deepEqual(shorts(board(tracks, [...same, region("D", [5, 5, 9, 9])])).filter(x => /v v/.test(x)), ["short v v A+C", "poured short v v A+C+D"]);
+  const b0 = board([a, n, b], [region("", [4, 1, 9, 3]), region("", [13, 1, 18, 3])]);
+  setRule(b0, "short", {allowed: true});
+  assert.deepEqual(shorts(b0), []);
+  assert.deepEqual(all(board([a, track("b", "B", [[8, 2], [14, 2]])], [region("", [4, 1, 9, 3])])).map(v => v.title), ["Poured copper (Top) (no net)"]);
+});
+
+test("copper in one box is told apart by its outline", () => {
+  const upper = [[4, 1], [9, 1], [4, 6]], lower = [[9, 1], [9, 6], [4, 6]], half = (net, ring) => C.region([ring], "Top", net, {});
+  const ends = [track("a", "A", [[2, 2], [4.5, 2]]), track("b", "B", [[8.5, 5], [12, 5]])];
+  assert.deepEqual(poured(board(ends, [half("", upper), half("", lower)])).filter(v => v.type === "short").map(says), ["short null a A+B Top"]);
+  const b = board([track("b", "B", [[4.5, 5], [8.8, 5]])], [half("A", upper), half("A", lower)]), found = poured(b);
+  assert.deepEqual(found.map(says), ["pourClearance null b A+B Top", "pourClearance null b A+B Top", "short null b A+B Top", "short null b A+B Top"]);
+  assert.equal(new Set(found.map(v => WaffleChecks.fromDRC(v, b.d.id).key)).size, 4);
+});
+
+test("a split plane keeps the clearance of the plane filled last, as its fill does", () => {
+  const plane = (id, net, box, clearance, pourIndex) => pour(id, net, box, {layer: "Inner 1", powerPlane: {sourceLayer: "PLANE1"}, clearance, pourIndex});
+  const split = (first, last) => board([plane("a", "A", [1, 1, 20, 29], first, 0), plane("b", "B", [20, 1, 39, 29], last, 1)]);
+  for (const [first, last] of [[.15, .15], [.3, .15], [.15, .3]]) {
+    const b = fill(split(first, last)), found = () => poured(b).map(v => [v.type, v.what, v.required].join(" "));
+    assert.equal(b.d.pcbDrawing.pours.length, 2);
+    assert.deepEqual(found(), [], first + " and " + last);
+    b.d.pcbDrawing.pours = [b.d.pcbDrawing.pours[0], region("B", [20.1, 1, 39, 29], {layer: "Inner 1", polygon: "b"})];
+    assert.deepEqual(found(), ["pourClearance Plane clearance " + last]);
+  }
+});
+
 test("poured copper keeps Board Outline Clearance to the outline and to a board cutout, and none is off the board", () => {
   const b = board([pour("p", "GND", [1, 5, 10, 15])], [region("GND", [.3, 5, 10, 15], {polygon: "p"}), region("A", [20, 20, 25, 29.4]), region("A", [38, 5, 44, 8]), region("A", [50, 5, 54, 8])], [edge(.5)]);
   const found = () => poured(b).map(v => says(v) + (v.actual == null ? "" : " " + +v.actual.toFixed(6)));
@@ -138,6 +183,27 @@ test("a waiver holds after a repour, on a pour and on copper with none, and cove
   assert.equal(kept.active.length + kept.waived.length, all.length);
 });
 
+test("a waiver made before such copper was named still covers it, and not a pair of regions", () => {
+  const b = board([track("t", "B", [[2, 5], [30, 5]]), pour("p", "GND", [2, 10, 8, 14], {clearance: .1})], [region("A", [4, 5.2, 8, 8]), region("GND", [2, 10, 8, 14], {polygon: "p"}), region("A", [8.1, 10, 12, 14])]);
+  const old = v => { const {copper, regions, ...rest} = v; return rest; }, is = what => poured(b).find(what);
+  WaffleDRCWaivers.add(b.d, old(is(v => v.otherId === "t")));
+  WaffleDRCWaivers.add(b.d, is(v => v.what === "Polygon clearance"));
+  const waived = list => list.map(x => says(x.violation || x.raw || x)).sort(), rows = poured(b).map(v => WaffleChecks.fromDRC(v, b.d.id));
+  assert.deepEqual(waived(WaffleDRCWaivers.split(b.d, poured(b)).waived), ["pourClearance null t A+B Top", "pourClearance p null GND Top"]);
+  assert.deepEqual(WaffleDRCWaivers.split(b.d, poured(b)).active.map(v => v.regions), [true]);
+  assert.equal(WaffleWaivers.match(b.p, rows).waived.length, 2);
+});
+
+test("copper with no pour keeps its name, and its waivers, over saving", () => {
+  // Corners on a 0.1 mil grid, each half way between two microns: the file rounds a region's bounds, not its outline.
+  const at = n => (2 * n + 1) * 25 * .00254, boxes = Array.from({length: 24}, (_, k) => { const x = 8 + 30 * (k % 6), y = 12 + 40 * (k >> 2); return [at(x), at(y), at(x + 33), at(y + 43)]; });
+  const b = board([], boxes.map((box, k) => region("N" + k % 5, box))), names = b => poured(b).map(v => v.type + " " + v.copper).sort();
+  const again = require("../support/native-cad.cjs").nativeRoundTrip(b.p), d = again.documents.find(d => d.kind === "pcb");
+  assert.notDeepEqual(d.pcbDrawing.pours.map(r => r.bounds), b.d.pcbDrawing.pours.map(r => r.bounds));
+  assert.ok(names(b).length > 10);
+  assert.deepEqual(names({p: again, d, defs: b.defs}), names(b));
+});
+
 test("checking the rules of one net finds a component's pads on it, beside copper and beside poured copper", () => {
   const def = {id: "chip", name: "Chip", pins: [], footprint: {pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}], shapes: []}};
   const part = {id: "u", kind: "part", def: "chip", ref: "U1", x: 10, y: 10, angle: 0, layer: "Top", pinNets: {"1": "VCC"}};
@@ -145,6 +211,13 @@ test("checking the rules of one net finds a component's pads on it, beside coppe
   const found = net => WaffleDRC.checkNets(b.d, b.defs, book(b), [net], {project: b.p}).violations.map(v => v.title);
   const beside = "Pad U1-1 (Top Layer) VCC ↔ Track (Top Layer) A", under = "Poured copper B (Top) ↔ Pad U1-1 (Top Layer) VCC";
   assert.deepEqual([found("VCC"), found("A"), found("B")], [[beside, under], [beside], [under]]);
+});
+
+test("a region whose stored copper cannot be read is left out, and what is near it is checked", () => {
+  const broken = region("B", [4, 4, 9, 9]);
+  broken.data = "/////".padEnd(broken.data.length, "A");
+  const b = board([track("t", "B", [[1, 1], [20, 1]])], [region("A", [1, .9, 8, 8]), broken], [edge(.3)]);
+  assert.deepEqual(poured(b).map(says), ["pourClearance null t A+B Top", "short null t A+B Top"]);
 });
 
 test("contact is what connectivity takes for contact", () => {
@@ -164,6 +237,13 @@ test("a refill keeps the Board Outline Clearance rule where a pour's own distanc
   assert.equal(PP.inspectCopper(b.d, b.defs, {project: b.p}).state, "stale");
   assert.equal(poured(b).length, 1);
   assert.deepEqual(poured(fill(b)), []);
+  // A cutout beside the pour's box, whose edge distance reaches into it.
+  const beside = own => cutouts(board([pour("p", "GND", [5, 5, 15, 15], own)], [], [edge(.4)]), rect(15.1, 8, 18, 12));
+  for (const own of [{}, {boardClearance: .4}]) {
+    const c = fill(beside(own));
+    assert.deepEqual(poured(c), []);
+    assert.ok(C.contours(c.d.pcbDrawing.pours[0])[0].length > 8, "the corner by the cutout is cut");
+  }
   const x = make([edge(.5)]), signed = boardClearance => { x.d.items = [{...x.d.items[0], boardClearance}]; return PP.polygonSignatures(x.d, x.defs, {project: x.p}).p; };
   assert.equal(signed(0), signed(.5), "a pour filled as with a distance of the rule's signs as that");
   assert.notEqual(signed(.5), signed(.7));
@@ -188,9 +268,33 @@ function online(b) {
   };
 }
 
+test("online, a run of no net follows an edit far from any poured copper, and a pair of regions one of them replaced", () => {
+  const move = (id, dx, dy) => b => { const i = b.d.items.find(i => i.id === id); i.points = i.points.map(q => [q[0] + dx, q[1] + dy]); };
+  const swap = (k, shape) => b => { b.d.pcbDrawing.pours = b.d.pcbDrawing.pours.map((r, n) => n === k ? C.region([shape], "Top", r.net, {}) : r); };
+  // (an arm on the side away from the other region)
+  const arm = x => [[20, 5], [x, 5], [x, 6], [26, 6], [26, 8], [20, 8]];
+  const b = board([track("n", "", [[4, 2], [10, 2]]), track("m", "", [[10, 2], [10, 20]]), track("b", "B", [[9, 20], [14, 20]])], [region("A", [1, 1, 5, 3]), C.region([arm(30)], "Top", "A", {}), region("B", [20, 8.1, 26, 12])]);
+  U.reset();
+  const check = online(b), near = "pourClearance null null A+B Top", bridge = "short n n A+B Top";
+  const now = edit => {
+    edit?.(b);
+    const {pours} = check();
+    assert.deepEqual(pours.violations, poured(b).map(({ruleSet, ...v}) => v));
+    return [pours.mode, pours.violations.map(says).filter(x => x === near || x === bridge)];
+  };
+  now(); now();
+  assert.deepEqual(now(move("b", 0, 5)), ["incremental", [near]]);
+  assert.deepEqual(now(move("b", 0, -5)), ["incremental", [near, bridge]]);
+  assert.deepEqual(now(move("m", 3, 0)), ["incremental", [near]]);
+  assert.deepEqual(now(move("m", -3, 0)), ["incremental", [near, bridge]]);
+  assert.deepEqual(now(swap(1, arm(32))), ["incremental", [near, bridge]]);
+  assert.deepEqual(now(swap(2, rect(19, 8.1, 26, 12))), ["incremental", [near, bridge]]);
+  assert.deepEqual(now(swap(2, rect(19, 8.3, 26, 12))), ["incremental", [bridge]]);
+});
+
 test("online equals the batch over random edits and refills of pours, regions, keep-outs, edges and copper of no net", () => {
   const modes = {full: 0, incremental: 0}, types = {};
-  for (let seed = 1; seed <= 6; seed++) {
+  for (let seed = 1; seed <= 9; seed++) {
     let s = seed * 7919;
     const rnd = n => (s = (s * 48271) % 2147483647) / 2147483647 * n, pick = l => l[Math.floor(rnd(l.length))], NETS = ["", "A", "B", "C"], LAYERS = ["Top", "Bottom"];
     const box = (w, h) => { const x = rnd(40 - w) - 1, y = rnd(30 - h) - 1; return [x, y, x + w, y + h].map(v => +v.toFixed(2)); };
@@ -210,6 +314,11 @@ test("online equals the batch over random edits and refills of pours, regions, k
       if (what < .15 && i.kind !== "polygon" && !i.keepout) i.net = pick(NETS);
       else if (what < .25 && loose.length) loose.splice(Math.floor(rnd(loose.length)), 1);
       else if (what < .35) loose.push(region(pick(NETS), box(3, 2), {layer: pick(LAYERS)}));
+      else if (what < .5 && loose.length) {
+        // (one end of a region moved: its copper elsewhere, and what was found there, stands)
+        const k = Math.floor(rnd(loose.length)), {net, layer, bounds: [x0, y0, x1, y1]} = loose[k], side = rnd(1) < .5;
+        loose[k] = region(net, side ? [x0 - rnd(1), y0, x1, y1] : [x0, y0, x1 + rnd(1), y1], {layer});
+      }
       else if (i.points) i.points = i.points.map(q => [q[0] + dx, q[1] + dy]); else { i.x += dx; i.y += dy; }
       if (rnd(1) < .7) refill();
       const now = check(), full = batch(b, {types: ["clearance", "short", "boardOutlineClearance"], limit: 1e6});

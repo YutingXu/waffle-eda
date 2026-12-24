@@ -71,9 +71,10 @@ globalThis.WaffleWaivers = (() => {
       const rule = v.ruleName || "", fallback = v.subject.padFallback;
       Object.defineProperty(out, "keys", {value: [...(fallback ? [keyOf(check, rule, ids, fallback)] : []), keyOf(check, rule, ids)], enumerable: false});
     }
-    // (as checks.js fromDRC: a short's key before shorts were per pair of nets, from its island's ids)
+    // (as checks.js fromDRC: a short's key before shorts were per pair of nets, from its island's ids, and one of copper
+    // without a polygon before what names that was in it)
     if (shortNets) Object.defineProperty(out, "keys", {value: [keyOf(check, v.ruleName || "", v.subject.island || ids)], enumerable: false});
-    else if (v.copper) Object.defineProperty(out, "keys", {value: [keyOf(check, v.ruleName || "", ids, sig)], enumerable: false});
+    else if (v.copper && !v.regions) Object.defineProperty(out, "keys", {value: [keyOf(check, v.ruleName || "", ids, sig)], enumerable: false});
     Object.defineProperty(out, "raw", {value: v, enumerable: false});
     return out;
   }
