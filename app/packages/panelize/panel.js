@@ -1154,9 +1154,48 @@ globalThis.WafflePanel = (() => {
     }
     return out;
   }
+  // The stack of the flat board, for STEP: that of its board with the most copper layers, with the regions, bends and
+  // stiffeners of every instance in their own places. note: the boards that have another stack than that one.
+  function placedStack(G, outer, defs) {
+    const S = WaffleStackup, RF = globalThis.WaffleRigidFlex, boards = [...new Set(G.instances.map(i => i.board))];
+    const resolved = new Map(RF && boards.map(b => [b, RF.regionsResolved(b, defs)])), all = [...resolved.values()];
+    if (!all.some(R => R.flexBoard)) return {stackup: boards[0]?.stackup};
+    const base = boards.reduce((a, b) => S.copperLayers(b, defs).length > S.copperLayers(a, defs).length ? b : a);
+    if (S.unreadable(base)) return {stackup: {...base.stackup, regions: [], bends: [], stiffeners: []}};
+    const {derived, ...main} = S.get(base, defs), stacks = new Map(), notes = [], regions = [], bends = [], stiffeners = [];
+    for (const {board, mirror, index, poly, transform: {at, layer}} of G.instances) {
+      const R = resolved.get(board), key = board.id + "|" + mirror;
+      const add = (list, row, fields) => list.push({id: index + "-" + list.length, name: row.name + "_" + index, ...fields});
+      if (!stacks.has(key)) {
+        const difference = stackDifference({board: base, defs}, {board, defs, mirror}) || S.unreadable(board).replace(/\.$/, "");
+        if (difference) notes.push(base.name + " and " + board.name + (mirror ? " (mirrored)" : "") + " have different layer stacks: " + difference + ". The model has one build-up, that of " + base.name + ".");
+        stacks.set(key, new Map(S.substacks(board, defs).slice(1).map((s, n) => [s.id, {...s, id: "s" + index + "-" + n,
+          layers: mirror ? s.layers.map(l => l.key ? {...l, key: layer(l.key)} : l).reverse() : s.layers}])));
+      }
+      for (const r of R.regions.length ? R.regions : [{name: board.name}]) add(regions, r, {stack: stacks.get(key).get(r.stack)?.id || "main", points: r.points?.map(at) || poly});
+      for (const b of R.bends) add(bends, b, {a: at(b.a), b: at(b.b), angle: mirror ? -b.angle : b.angle, radius: b.radius, width: b.autoWidth ? 0 : b.width, dynamic: b.dynamic, order: b.order});
+      for (const s of R.stiffeners) if (s.region == null) add(stiffeners, s, {side: layer(s.side), material: s.material, thickness: s.thickness, points: s.points.map(at)});
+    }
+    return {stackup: {...main, substacks: [...stacks.values()].flatMap(m => [...m.values()]), bends, stiffeners,
+      regions: all.some(R => R.split) ? [...regions, ...frameRegions(outer, G.profile.holes, regions)] : []}, note: notes.join(" ")};
+  }
+  // The material that is no board (rails and tabs), on the main stack. A region has no holes, so it is cut through the
+  // middle of each. Pieces under a micrometre wide are rounding.
+  function frameRegions(outer, gaps, regions) {
+    const out = [];
+    // The first group without the second, inside the third if there is one.
+    const cut = (...groups) => WafflePolygonPour.boolean(groups, w => w[0] !== 0 && w[1] === 0 && w[2] !== 0, 1e7);
+    for (const {outline, holes} of cut([outer], [...regions.map(r => r.points), ...gaps])) {
+      const [x0, y0, x1, y1] = A().bounds(outline), xs = holes.map(h => { const b = A().bounds(h); return (b[0] + b[2]) / 2; }).sort((a, b) => a - b);
+      const parts = !xs.length ? [{outline}] : [x0, ...xs].flatMap((x, i) => cut([outline], holes, [[[x, y0], [xs[i] ?? x1, y0], [xs[i] ?? x1, y1], [x, y1]]]));
+      for (const {outline: ring} of parts) if (2 * Math.abs(WaffleBoardShape.polyArea(ring)) > 1e-3 * WaffleGeometry.polylineLength([...ring, ring[0]]))
+        out.push({id: "frame-" + out.length, name: "Panel frame", stack: "main", points: ring.map(p => p.map(r6))});
+    }
+    return out;
+  }
   // The panel as an ordinary board document (kind "pcb"): what the canvas draws and STEP exports. options.copper
   // or silk (STEP): with the copper each board's own outputs plot, filled on that board where it is out of date. The panel
-  // is never poured as one board: it has another outline, and the stack and regions of its first board alone.
+  // is never poured as one board: it has another outline and other rules.
   function flatten(project, doc, defs, options = {}) {
     defs ||= new Map((project.library || []).map(d => [d.id, d]));
     const G = layout(project, doc, defs, options), items = [], pours = [], first = G.instances[0]?.board;
@@ -1188,7 +1227,9 @@ globalThis.WafflePanel = (() => {
     const flat = {id: doc.id + ":view", kind: "pcb", name: doc.name, grid: first?.grid || .25, items, outline: outer, notes: [], panelView: doc.id};
     const shape = globalThis.WaffleBoardShape ? shapeOf(G) : null;
     if (shape) flat.boardShape = shape;
-    if (first?.stackup) flat.stackup = first.stackup;
+    const {stackup, note} = options.canvas ? {stackup: first?.stackup} : placedStack(G, outer, defs);
+    if (stackup) flat.stackup = stackup;
+    if (note) flat.stackNote = note;
     const rules = first && globalThis.WaffleRules?.stored?.(first, project);
     if (rules) flat.rules = rules;  // the flattened panel is a board outside the project: it carries its rules
     if (pours.length) {

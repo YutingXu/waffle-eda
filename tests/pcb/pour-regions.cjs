@@ -10,7 +10,7 @@
 //     poured here before it did, reads stale;
 //   * the design rule check looks for the copper of a pour in such a region, and for its outline before it is poured;
 //   * signing a board again reads no region again, and an edit in place is still seen;
-//   * a panel's STEP file holds the copper of its boards, poured or not.
+//   * the 3D model of a panel holds the copper of its boards, poured or not, turned, mirrored or beside other boards.
 // Run: node tests/pcb/pour-regions.cjs, or scripts/test-jsc.sh pour-regions
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
@@ -323,24 +323,72 @@ console.log("ok - a pour ends where its layer ends, and passes a border its laye
 }
 
 // ---- a panel holds the copper of its boards: no pour is filled against the regions of one board in the panel's frame
+// What the 3D model of a document holds: the area of each copper layer, and as `board` the material seen from above.
+function modelled(project, doc, options = {}) {
+  let mesh; const out = {board: 0};
+  WaffleSTEP.build(project, doc, {copper: true, components: false, format: "glb", ...options, meshResult: m => mesh = m});
+  for (const {name, positions: v, indices} of mesh.parts) {
+    const layer = / copper$/.test(name) ? name.replace(" copper", "") : "board";
+    for (let i = 0; i < indices.length; i += 3) {
+      const [a, b, c] = [0, 1, 2].map(k => v.subarray ? v.subarray(3 * indices[i + k], 3 * indices[i + k] + 3) : v.slice(3 * indices[i + k], 3 * indices[i + k] + 3));
+      if (Math.abs(a[2] - b[2]) < 1e-6 && Math.abs(a[2] - c[2]) < 1e-6) out[layer] = (out[layer] || 0) + Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 4;
+    }
+  }
+  return out;
+}
 for (const [holds, one] of [[["Top", "Bottom"], 2016], [["Inner 1"], 936]]) {
   const b = board([pour("top", "Top")], {holds}), panel = WafflePanel.create(b.p, {board: b.d.id, rows: 2, cols: 2}), options = {copper: true, components: false, timestamp: "2025-01-01T00:00:00"};
   b.p.documents.push(panel);
-  const plotted = () => { const {project, doc} = WafflePanel.stepInput(b.p, panel, options); return WaffleFabOutputs.stepArtwork(project, doc).copper; };
+  const plotted = () => { const {project, doc} = WafflePanel.stepInput(b.p, panel, options); return {...WaffleFabOutputs.stepArtwork(project, doc).copper, top: modelled(project, doc).Top}; };
   const step = () => WafflePanel.step(b.p, panel, options), again = /filled again for this export/;
   const never = plotted(), first = step();
-  near(area(never.regions), 4 * one, .1, "a panel of boards never poured"); assert.equal(never.state, "filled");
+  // (2.3 mm² are the three fiducials on the rails.)
+  near(area(never.regions), 4 * one, .1, "a panel of boards never poured"); near(never.top, 4 * one + 2.3, .3, "and in its model"); assert.equal(never.state, "filled");
   assert.ok(first.notes.some(n => again.test(n)));
   assert.equal(b.d.pcbDrawing?.pours, undefined, "the board is not changed");
   fill(b);
   const stored = plotted(), second = step();
-  near(area(stored.regions), 4 * one, .1, "a panel of poured boards"); assert.equal(stored.state, "current");
+  near(area(stored.regions), 4 * one, .1, "a panel of poured boards"); near(stored.top, never.top, 1e-6, "and in its model"); assert.equal(stored.state, "current");
   assert.ok(!second.notes.some(n => again.test(n)));
   assert.deepEqual(second.data, first.data, "the STEP file is the same");
   b.d.stackup.regions[0].stack = "gone"; S.touch(b.d);
   assert.ok(step().notes.some(n => /do not cover the board exactly once/.test(n)), "and it says what a board's regions leave open");
   b.d.stackup.regions = {}; S.touch(b.d);
   assert.ok(step().notes.some(n => /Copper and silkscreen could not be analysed.*board regions cannot be read/.test(n)));
+}
+// Turned, mirrored and mixed boards: each keeps its copper, on the side it shows, and the panel its material.
+{
+  const wide = rect(0, 0, 60, 20), lines = [[[14, 0], [18, 20]], [[44, 0], [44, 20]]], all = ["Top", "Bottom", "Inner 1", "Inner 2"];
+  const make = (name, layers, o) => { const b = board(layers.map(l => pour(l, l, {}, rect(1, 1, (o?.outline || wide)[2][0] - 1, 19))), {outline: wide, lines, ...o}); b.d.name = name; return b; };
+  const flex = o => make("Hinge", ["Top", "Bottom", "Inner 1"], {holds: ["Top", "Inner 1"], ...o});
+  const plain = layers => { const b = make("Plain", ["Top", "Bottom"]), s = S.preset(layers); delete s.derived; for (const l of s.layers) if (l.type === "Plane") l.type = "Signal"; b.d.stackup = copy(s); return b; };
+  const other = () => make("Other", all, {holds: ["Inner 1", "Inner 2"]});
+  const differ = /have different layer stacks: .*The model has one build-up, that of Hinge\./;
+  for (const [what, first, second, params, words] of [["turned", flex(), null, {rows: 2, cols: 2, rotation: 90}], ["turned in alternate rows", flex(), null, {rows: 2, cols: 1, alternate: "rows"}],
+    ["mirrored", flex(), null, {rows: 1, cols: 2, cells: {"0,1": {mirror: true}}}], ["mirrored and turned", flex(), null, {rows: 1, cols: 2, rotation: 270, cells: {"0,0": {mirror: true}}}],
+    ["a slot from board to board", flex({outline: rect(0, 0, 40, 20), lines: [[[14, 0], [18, 20]]]}), null, {}],
+    ["edge to edge", flex(), null, {rows: 2, cols: 2, spacing: 0, separation: "vscore"}], ["rails all round", flex(), null, {rows: 2, cols: 2, rails: {top: true, bottom: true, left: true, right: true}}],
+    ["another flex stack", flex(), other(), {}], ["beside a rigid board", flex(), plain(4), {}], ["after a rigid board of two layers", plain(2), flex(), {}, differ], ["before one", flex(), plain(2), {}, differ]]) {
+    const {p} = first;
+    if (second) { second.d.id = "second"; p.documents.push(second.d); }
+    const panel = WafflePanel.create(p, {board: first.d.id, rows: 1, cols: 2, ...(second && {cells: {"0,1": {board: "second"}}}), fiducials: {enabled: false}, ...params});
+    p.documents.push(panel);
+    const want = {}, {project, doc} = WafflePanel.stepInput(p, panel, {copper: true, components: false}), got = modelled(project, doc);
+    for (const i of WafflePanel.layout(p, panel).instances) for (const [layer, size] of Object.entries(modelled(p, i.board))) if (layer !== "board") want[i.transform.layer(layer)] = (want[i.transform.layer(layer)] || 0) + size;
+    const {board: material, ...copper} = got;
+    assert.deepEqual(Object.keys(copper).sort(), Object.keys(want).sort(), what);
+    for (const layer of Object.keys(want)) near(copper[layer], want[layer], .1, what + ": " + layer);
+    const whole = {...doc, stackup: {...doc.stackup, regions: []}};
+    near(material, modelled({...project, documents: project.documents.map(d => d === doc ? whole : d)}, whole).board, material * 1e-3, what + ": the rails, tabs and boards");
+    const notes = WafflePanel.step(p, panel, {copper: true, components: false}).notes;
+    assert.equal(notes.some(n => (words || /different layer stacks|omitted there/).test(n)), !!words, what + ": " + notes.join(" "));
+  }
+  // Bends and stiffeners go with their boards.
+  const b = flex(), panel = WafflePanel.create(b.p, {board: b.d.id, rows: 1, cols: 2, cells: {"0,1": {mirror: true}}});
+  RF.addStiffener(b.d, {side: "Top", thickness: .2, points: rect(20, 5, 25, 15)}); RF.addBend(b.d, {a: [36, 0], b: [36, 20], angle: 90, radius: 1}); b.p.documents.push(panel);
+  const {doc} = WafflePanel.stepInput(b.p, panel, {}), R = RF.regionsResolved(doc), [one, two] = WafflePanel.layout(b.p, panel).instances.map(i => i.T);
+  assert.deepEqual(R.bends.map(x => [x.a, x.angle]), [[one([36, 0]), 90], [two([36, 0]), -90]]);
+  assert.deepEqual(R.stiffeners.map(x => [x.points[0], x.side]), [[one([20, 5]), "Top"], [two([20, 5]), "Bottom"]]);
 }
 console.log("ok - a panel's STEP file holds the copper of its boards");
 

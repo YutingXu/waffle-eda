@@ -270,6 +270,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   function flexRegions(doc, defs, datum, notes) {
     const none = {places: null, regions: null, stiffeners: []};
     let places, R;
+    if (doc.stackNote) notes.push(doc.stackNote); // a flat panel (panel.js placedStack)
     try { R = globalThis.WaffleRigidFlex?.regionsResolved(doc, defs); places = placesOf(doc, defs, datum); }
     catch (e) { notes.push("Rigid-flex regions could not be resolved: " + e.message); return none; }
     if (R?.unreadable) notes.push(R.unreadable + " The model uses a stack derived from the board.");
@@ -592,8 +593,9 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     if (regions) {
       // The board's material region by region: cutouts and drills across a region's edge cut each side of it.
       const depths = o.holes !== false && other.length ? material.cutterIndex(other) : null;
+      const drills = new Map(byBody.map(hs => [hs, drillLoops(hs).map(contourOf)]));
       function addRegion(r, name, area, hs) {
-        const drilled = material.carve(area, drillLoops(hs).map(contourOf));
+        const drilled = material.carve(area, drills.get(hs));
         const own = hs.filter(h => WaffleGeometry.inRingAt(h.x, -h.y, r.points)).length;
         addBody(name, areaPrisms(drilled, depths, [r.z0, r.z1]), own, {flex: r.flex});
         for (const [j, st] of r.stiffeners.entries()) addBody(name + " stiffener " + (j + 1), areaPrisms(drilled, null, [st.z0, st.z1]), own, {stiffener: true, color: COLORS.grey});

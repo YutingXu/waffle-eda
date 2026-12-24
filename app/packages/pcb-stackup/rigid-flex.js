@@ -280,8 +280,8 @@ globalThis.WaffleRigidFlex = (() => {
     const o = outline(doc);
     if (!stored.length) {const list = o ? [{id:"board", name:"Board", stack:"main", points:o.map(p => [p[0], p[1]]), implicit:true}] : []; return {stored, list, cover:coverage(list, o)};}
     const cover = coverage(stored, o), [one] = stored;
-    // One region is the whole board: any other outline is a new one, whatever its area.
-    const kept = !o || (stored.length > 1 ? cover.ok : one.points.length === o.length && one.points.every((p, i) => p[0] === o[i][0] && p[1] === o[i][1]));
+    // One region is the whole board: any other outline is a new one, whatever its area. A flat panel's regions are made with its outline.
+    const kept = !o || doc.panelView || (stored.length > 1 ? cover.ok : one.points.length === o.length && one.points.every((p, i) => p[0] === o[i][0] && p[1] === o[i][1]));
     const list = kept ? stored : followOutline(stored, o);
     return {stored, list, cover:list === stored ? cover : coverage(list, o)};
   });
