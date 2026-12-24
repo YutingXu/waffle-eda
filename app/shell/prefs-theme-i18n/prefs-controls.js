@@ -136,16 +136,17 @@ globalThis.WafflePrefsControls = (() => {
     });
     globalThis.addEventListener("resize", center);
   }
-  async function confirmDefaults(title) {
+  async function confirmDefaults({id, title}) {
     const WaffleI18n = globalThis.WaffleI18n, t = WaffleI18n.define({
       "prefs.restore.prompt": "Restore defaults for {page}?",
       "prefs.restore.explanation": "Every setting on the {page} page returns to its default. Your projects and the other pages are not changed.",
+      "prefs.restore.keyboard": "Every setting on the {page} page returns to its default, with the default key preset. Your custom shortcuts are kept, and your projects and the other pages are not changed.",
       "prefs.restore.action": "Restore defaults",
       "prefs.restore.complete": "Restored the defaults for {page}."
     });
     const page = WaffleI18n.text(title, ["prefs"]);
     const content = doc.createElement("p");
-    content.textContent = t("prefs.restore.explanation", {page});
+    content.textContent = t(id === "keyboard" ? "prefs.restore.keyboard" : "prefs.restore.explanation", {page});
     const accept = t("prefs.restore.action");
     const warning = WaffleShell.dialog({scope:"app", title:t("prefs.restore.prompt", {page}), body:[content],
       actions:[{label:WaffleI18n.text("Cancel", ["common"]), default:false}, {label:accept, variant:"danger", default:false}]});

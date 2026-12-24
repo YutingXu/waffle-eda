@@ -113,10 +113,10 @@ const app=path.join(__dirname,"../../app");
 // The shared app inventory is the same walk under Node and JavaScriptCore, which cannot list a directory.
 const modules=[...require("../support/app-source-paths.cjs").inventoryFrom().values()]
   .filter(rel=>rel.endsWith(".js")&&!rel.split("/").slice(0,-1).includes("vendor"));
-const SOURCES=modules.map(file=>({file,src:fs.readFileSync(path.join(app,file),"utf8")})).filter(m=>/localStorage/.test(m.src));
+const SOURCES=modules.map(file=>({file,src:fs.readFileSync(path.join(app,file),"utf8")})).filter(m=>/localStorage|WaffleShared/.test(m.src));
 assert.ok(SOURCES.length>=70,"modules using localStorage found: "+SOURCES.length);
 const lit=/"((?:atrium|waffle)[.\-][A-Za-z0-9._:\-]*)"/g;
-const cand=/localStorage|getItem|setItem|\b(?:const|let)\s+[A-Z_]*(?:KEY|STORE|PREFS?|VIEWS|SOURCES|RECENT|HINT|USER|CONFIG|PROVENANCE|DRAFT|HISTORY|SAVED|HEIGHT)\b|\b(?:key|KEY)\s*=\s*"atrium|ls\.(?:get|set)\(|=\s*(?:\([^)]*\)\s*=>\s*)?"(?:atrium|waffle)[.\-][A-Za-z0-9._\-]*[.:]"/;
+const cand=/localStorage|WaffleShared|getItem|setItem|\b(?:const|let)\s+[A-Z_]*(?:KEY|STORE|PREFS?|VIEWS|SOURCES|RECENT|HINT|USER|CONFIG|PROVENANCE|DRAFT|HISTORY|SAVED|HEIGHT)\b|\b(?:key|KEY)\s*=\s*"atrium|ls\.(?:get|set)\(|=\s*(?:\([^)]*\)\s*=>\s*)?"(?:atrium|waffle)[.\-][A-Za-z0-9._\-]*[.:]"/;
 const missing=[];
 for(const {file,src} of SOURCES){
   for(const line of src.split("\n"))if(cand.test(line))for(const m of line.matchAll(lit)){const k=m[1];if(!S.kind(k)&&!(k in LEFT_OUT))missing.push(file+": "+k);}
@@ -127,4 +127,17 @@ assert.deepEqual(missing,[],"register these in app/shell/prefs-theme-i18n/prefs-
 const all=SOURCES.filter(m=>m.file!=="shell/prefs-theme-i18n/prefs-storage.js").map(m=>m.src).join("\n");
 assert.ok(!all.includes('"'+gitSeenV1+'"'),"the old path-indexed history is retained only for reset");
 for(const k of registered)if(k!=="atrium.test.tool.v1"&&k!==gitSeenV1)assert.ok(all.includes('"'+k+'"'),k+" is registered but no module uses it");
+// What the user saved, and every window of the profile holds a copy of, is written through WaffleShared (theme.js), so that
+// no window writes its copy over another's change. The other stores of the user's own are read again before each write.
+const SHARED={"atrium-keymap-v1":"keymap","atrium.prefs":"prefs","atrium.theme":"theme","atrium.themes.user":"theme-library","atrium.pcbView.v1":"pcb-appearance","atrium.selmem.v1":"selection-memory",
+  "atrium.clipboard.v1":"clip-history","atrium.kicad-model-folders.v1":"kicad-models","atrium.extensions.v1":"extensions","atrium.ext.storage.":"extensions","atrium.query.favourites.v1":"query-view","atrium.suppliers":"bom-optimiser"};
+const READ_FIRST=["atrium.fabProfiles.v1","waffle.drawingTemplates.v1","waffle.schTemplates.v1","atrium.scripts.v1","atrium.libraries.v1","atrium.library-folders.v1","atrium.camera.views.v1"];
+for(const [k,why] of Object.entries(LEFT_OUT))if(/user content|per-document content|this machine's folders/.test(why))assert.ok(k in SHARED||READ_FIRST.includes(k),k+": write it through WaffleShared");
+for(const [k,name] of Object.entries(SHARED)){
+  const {file,src}=SOURCES.find(m=>m.file.endsWith("/"+name+".js"))||{},named=src&&/^[\w$]+$/.exec(new RegExp("([\\w$]+)\\s*=\\s*\""+k.replace(/\./g,"\\.")+"\"").exec(src)?.[1])?.[0];
+  assert.ok(named,name+".js names "+k);
+  const uses=k==="atrium.ext.storage."?/key = STORE \+ dataKey\(e\)[^]*WaffleShared\(key,/:new RegExp("WaffleShared(?:\\?\\.)?\\("+named+",");
+  assert.match(src,uses,file+" writes "+k+" through WaffleShared");
+  assert.doesNotMatch(src,new RegExp("(?:setItem|\\.set)\\("+named+"\\b"),file+" writes "+k+" in one way");
+}
 console.log("SHIM-OK prefs-storage");

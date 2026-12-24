@@ -532,7 +532,7 @@ KM.resetAll();assert.deepEqual(KM.conflicts(),[]);
 
 // ------------------------------------------------------------ persistence, import and export
 const store=memory();KM.useStorage(store);
-KM.setPreset("kicad");KM.addBinding("swap-components","Alt+W");KM.removeBinding("measure",0);
+KM.setPreset("kicad");KM.addBinding("swap-components","Alt+W");KM.removeBinding("measure",KM.bindingsFor("measure")[0]);
 const saved=JSON.parse(store.getItem("atrium-keymap-v1"));
 assert.equal(saved.preset,"kicad");assert.deepEqual(saved.bindings["swap-components"],[{key:"Alt+S"},{key:"Mod+Alt+S"},{key:"Alt+W"}]);
 assert.deepEqual(saved.bindings.measure,[]);
@@ -558,6 +558,30 @@ const h=WaffleEditorKeys.create(()=>{throw Error("extension commands run themsel
 h.handle(event("h",{altKey:true},"canvas"),{...pcb,documentId:"b"});assert.equal(ran,1);
 assert.throws(()=>KM.registerCommand({id:"undo"}),/built in/);
 reg.dispose();assert.equal(KM.resolve("Alt+H",pcb),null);
+// Whatever is wrong with a command's keys and contexts is said, a key that cannot be read is left out, and a clash names the command.
+{
+  const problems=(spec,id="ext.bad")=>{const h=KM.registerCommand({id,title:"Bad",owner:"acme.ext",...spec}),out=h.problems;h.dispose();return out;};
+  assert.deepEqual(problems({defaultKeys:"Alt+Shift+F20"}),[]);
+  assert.deepEqual(problems({defaultKeys:"Ctrl+Bogus"}),["Unknown key “Bogus”."]);assert.deepEqual(problems({defaultKeys:{key:"Alt+Shift+F20",when:"pcb &&"}}),["Context “pcb &&” ends early."]);
+  assert.deepEqual(problems({defaultKeys:{key:"Alt+Shift+F20",when:"pbc"}}),["Unknown context “pbc”."]);assert.deepEqual(problems({when:"selectoin"}),["Unknown context “selectoin”."]);
+  assert.deepEqual(problems({defaultKeys:"Ctrl+Z"}),["Control+Z also runs Undo."]);
+  assert.match(problems({defaultKeys:"P"}).join(),/^P is hidden by \d+ sequences, such as P, then \S+ \([^)]+\)\.$/);assert.deepEqual(problems({defaultKeys:"Ctrl+Z X"}),["Control+Z, then X hides Control+Z (Undo)."]);
+  const bad=KM.registerCommand({id:"ext.bad",title:"Bad",defaultKeys:["Ctrl+Bogus","Alt+Shift+F20"]});assert.deepEqual(KM.bindingsFor("ext.bad").map(b=>b.key),["Alt+Shift+F20"]);assert.deepEqual(KM.table().errors,[]);
+  // Another owner cannot take the command; its own owner may register it again, and an old handle does not remove the new one.
+  assert.throws(()=>KM.registerCommand({id:"ext.bad",title:"Mine",owner:"acme.ext"}),/belongs to Waffle/);bad.dispose();
+  const one=KM.registerCommand({id:"ext.own",title:"One",owner:"acme.ext"}),two=KM.registerCommand({id:"ext.own",title:"Two",owner:"acme.ext"});
+  assert.throws(()=>KM.registerCommand({id:"ext.own",title:"Mine",owner:"other.ext"}),/belongs to acme\.ext/);
+  one.dispose();assert.equal(KM.command("ext.own").title,"Two");two.dispose();assert.equal(KM.command("ext.own"),null);
+  for(const [name,key,text] of [["mac","Mod+Q",/^macOS keeps Command\+Q for itself\./],["mac","Mod+K Mod+H",/^macOS keeps Command\+H for itself\./],["mac","Ctrl+Alt+9 F11",/^macOS keeps F11 for itself\./],["linux","Alt+F8",/^The Linux desktop keeps Alt\+F8 for itself\./],["","Alt+F8",/^(?!.*keeps)/]]){KM.setPlatform(name);assert.match(KM.checkKey(key).problems.join(" "),text);}
+  KM.setPlatform("");
+  // checkKey and the list of clashes agree on every key that the user gives a command.
+  for(const p of KM.presets())for(const key of ["P","Mod+Z","Mod+K","Delete","Tab","Space","X X","Mod+Z Y"]){KM.setPreset(p.id);KM.setBindings("toggle-units",[{key}]);
+    const listed=KM.conflicts().filter(c=>[c.a.command,c.b.command].includes("toggle-units"));assert.equal(KM.checkKey(key,"","toggle-units").clashes.length,listed.length,p.id+" "+key);KM.resetAll();}
+  KM.setPreset("altium");
+}
+// A file that is not a key map changes nothing.
+KM.addBinding("save","F9");for(const file of ["{}","[]","not json",'{"format":"atrium-keys"}','{"format":"atrium-theme","bindings":{}}','{"name":"Dark","colors":{}}'])assert.throws(()=>KM.importJSON(file),/not a Waffle key map/,file);
+assert.ok(KM.bindingsFor("save").some(b=>b.key==="F9"));KM.resetAll();
 
 // ------------------------------------------------------------ no allocation on the hot path (structural)
 const t1=KM.table();assert.equal(KM.table(),t1,"the compiled table is reused until the map changes");
