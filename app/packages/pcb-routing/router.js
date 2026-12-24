@@ -1040,10 +1040,11 @@ globalThis.WaffleRouter = (() => {
       const declared = WaffleLayers.padLayer(parent, it);
       let lo, hi;
       if (declared === "Multi") { lo = 0; hi = 127; } else { const li = layerIndex(declared); if (li < 0) return finish(); lo = hi = li; }
-      const L=WaffleResolvedLand, c=WafflePCBAppearance.padCenter(it,parent), nominal=L.geometry(it);
-      const npth=it.drill>0&&(it.plated===false||it.holeOnly||nominal&&nominal.holeOnly);
+      const L=WaffleResolvedLand, hole=WafflePCBAppearance.padHole(it,parent), nominal=L.geometry(it);
+      const bore=net=>addCapsule(W,o,...hole.from,...hole.to,hole.r,...hole.span,net);
+      const npth=hole&&(it.plated===false||it.holeOnly||nominal&&nominal.holeOnly);
       rec.net=W.nid(netName);
-      if(npth){addCapsule(W,o,...c,...c,it.drill/2,0,127,HOLE);rec.kind="hole";return finish();}
+      if(npth){bore(HOLE);rec.kind="hole";return finish();}
       for(const layer of padPlanes(it,declared,W.padCopper)){
         const land=layer==null?nominal:L.geometry(it,layer);
         if(!land||land.holeOnly)continue;
@@ -1053,10 +1054,8 @@ globalThis.WaffleRouter = (() => {
         else for(const ring of land.shape==="custom"&&!convex(core)?globalThis.Waffle.triangulateRing(core):[core])
           addPolygon(W,o,ring,r,first,last,rec.net);
       }
-      const through=WaffleLayers.holeSpan(it,parent);
-      if(W.holes&&through)addCapsule(W,o,...c,...c,it.drill/2,...through,HOLE);
-      // (The barrel of a pad with its land on one layer is copper of its net on the others.)
-      if(through&&declared!=="Multi")addCapsule(W,o,...c,...c,it.drill/2,...through,rec.net);
+      if(W.holes&&hole)bore(HOLE);
+      if(hole?.bare)bore(rec.net);
       return finish();
     }
     return finish();

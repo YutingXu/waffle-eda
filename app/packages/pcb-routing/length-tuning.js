@@ -983,9 +983,10 @@ globalThis.WaffleLength = (() => {
       for (let k = 1; k < p.length; k++) capsule(t.net || "", t.id, k - 1, l, l, p[k - 1][0], p[k - 1][1], p[k][0], p[k][1], r, subjectOf(t));
     }
     function addPad(rec,pad,parent){
-      const subject=subjectOf({...pad,kind:"pad"},parent), {x,y,holeOnly}=rec;
-      if(pad.drill>0&&(holeOnly||rules?.holeClearance))
-        capsule(rec.net,rec.id,-1,rec.lo,rec.hi,x,y,x,y,pad.drill/2,{...subject,ck:"hole",mechanical:holeOnly});
+      const subject=subjectOf({...pad,kind:"pad"},parent), {holeOnly}=rec, hole=WafflePCBAppearance.padHole(pad,parent);
+      const bore=more=>capsule(rec.net,rec.id,-1,...hole.span,...hole.from,...hole.to,hole.r,subject&&{...subject,span:hole.span,...more});
+      if(hole&&(holeOnly||rules?.holeClearance))bore({ck:"hole",mechanical:holeOnly});
+      if(hole?.bare&&!holeOnly)bore();
       for(const {land,at,angle,mirror,lo,hi} of rec.lands){
         const {core,r}=WaffleResolvedLand.core(land,at,angle,mirror);
         if(core.length>2)polygon(rec.net,rec.id,lo,hi,core,r,subject);

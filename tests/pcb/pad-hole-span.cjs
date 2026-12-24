@@ -5,7 +5,7 @@
 // Run: node tests/pcb/pad-hole-span.cjs
 const assert = require("node:assert/strict");
 const H = require("./support/copper-truth/host.cjs"), {appFile} = require("../support/app-source-paths.cjs");
-for (const name of ["checks", "drc-certs", "drc-waivers", "drc-online", "autorouter"]) require(appFile(name + ".js"));
+for (const name of ["checks", "drc-certs", "drc-waivers", "drc-online", "autorouter", "length-tuning"]) require(appFile(name + ".js"));
 const A = Waffle, PP = WafflePolygonPour, L = WaffleLayers, R = WaffleRules;
 const rect = (a, b, c, d) => [[a, b], [c, b], [c, d], [a, d]], json = JSON.stringify;
 let n = 0; const ok = text => { n++; console.log("ok - " + text); };
@@ -140,15 +140,49 @@ ok("an unplated pad on one layer is an optional terminal, as one on Multi is");
   const b = board("top", []), route = WaffleRouter.route(b.d, b.defs, {net: "B", layer: "Bottom", from: [4, 10], to: [16, 10], project: b.p});
   const path = route.plan.add.flatMap(t => t.points.slice(1).map((q, i) => A.nearSegment([10, 10], t.points[i], q) - t.width / 2));
   assert.ok(route.ok && Math.min(...path) > .4 + .19, "the track keeps its gap from the hole's wall");
-  const seen = form => { const b = board(form, [], {plated: false}), out = []; WaffleAutorouter.eachCopper(b.d, b.defs, s => out.push([s.kind, s.layers, s.net, s.shape.r])); return out; };
-  assert.deepEqual(seen("top"), [["hole", "all", "", .4]]); assert.deepEqual(seen("top"), seen("removed"));
   for (const part of [false, true]) for (const form of ["top", "removed"]) { const b = board(form, [track("A", "Bottom", [[10, 10], [17, 10]]), mate], {part}), t = WaffleTopology.analyze(b.d, b.defs, "A"); assert.deepEqual([t.shape, t.loads.length], ["chain", 1]); }
   // The topology joins a drilled pad on every layer, also one that names a layer that is no copper.
   for (const part of [false, true]) for (const plated of [true, false]) for (const layer of ["Mechanical", "Top mask"]) {
     const b = board("top", [track("A", "Bottom", [[10, 10], [17, 10]]), mate], {part, plated, layer}), [net] = H.mcp(H.reopen(b.p), "topology", {nets: ["A"]}).result.nets;
     assert.deepEqual([net.shape, net.loads.length, net.unconnected], ["chain", 1, []], `a ${part ? "part's" : "free"} drilled pad on ${layer}`);
   }
-  ok("the routers and the net's topology see the hole on every layer");
+  ok("the interactive router and the net's topology see the hole on every layer");
+}
+{
+  // Another net's track on Bottom past the hole, by each tool that lays tracks: it keeps the rule's gap from the hole's
+  // wall, round or slotted, and the barrel of a plated pad with no land there is copper of its net, not of that one.
+  const pin = (net, id, layer, x, y, more) => ({id, kind: "pad", net, number: "1", layer, x, y, w: 1, h: 1, drill: 0, angle: 0, shape: "rect", ...more});
+  const toWall = ({d, defs}, items) => {
+    const pad = d.items[0], part = pad.kind === "part" ? pad : null, p = part ? defs.get("hole").footprint.pads[0] : pad, axis = WafflePCBAppearance.padDrillCore(p, part), [a, z] = [axis[0], axis.at(-1)];
+    const gap = (q, r, width) => WaffleGeometry.segmentDistance(q, r, a, z) - (p.drill + width) / 2;
+    return Math.min(...items.flatMap(t => t.kind === "via" ? [gap([t.x, t.y], [t.x, t.y], t.diameter)] : t.points.slice(1).map((q, i) => gap(t.points[i], q, t.width))));
+  };
+  const LONG = {w: 5, slotLength: 4}, holes = [false, true].flatMap(part => [{}, LONG, {...LONG, slotAngle: 35}].flatMap(o => [{part, ...o}, {part, plated: false, ...o}]));
+  for (const o of holes) for (const form of ["top", "removed"]) {
+    const name = `the hole of a ${hostName(o)}${o.slotAngle ? ", turned" : ""} (${form})`, dx = o.slotLength ? 1.2 : 0;
+    const b = board(form, [pin("B", "S1", "Bottom", 10 + dx, 4), pin("B", "S2", "Bottom", 10 + dx, 16)], o);
+    const auto = WaffleAutorouter.routeBoard(b.d, b.defs, {project: b.p}).add;
+    assert.ok(auto.length && toWall(b, auto) > .2 - 1e-3, `the autorouter and ${name}: ${toWall(b, auto)}`);
+    const by = WaffleRouter.route(b.d, b.defs, {net: "B", layer: "Bottom", from: [10 + dx, 4], to: [10 + dx, 16], project: b.p});
+    assert.ok(by.ok && toWall(b, by.plan.add) > .2 - 1e-3, `the interactive router and ${name}: ${toWall(b, by.plan.add)}`);
+    // Tuned tracks: what they may cross, along the hole's axis.
+    const clear = (net, x, y) => WaffleLength.clearanceFor(b.d, b.defs, {net, layer: "Bottom", clearance: .2, gap: 0})(x - .01, y, x + .01, y, .1);
+    const [a, z] = (axis => [axis[0], axis.at(-1)])(WafflePCBAppearance.padDrillCore(o.part ? b.defs.get("hole").footprint.pads[0] : b.d.items[0], o.part ? b.d.items[0] : null));
+    for (const [x, y] of [a, z]) assert.ok(!clear("B", x, y) && !clear("B", x, y + .55) && clear("B", x, y + 2.5), `length tuning and ${name}`);
+  }
+  // The pad's own net is routed from its land: a track that ends at the barrel where there is no land is not joined to it.
+  for (const o of [{}, LONG]) for (const form of ["top", "removed"]) {
+    const b = board(form, [track("A", "Bottom", [[10, 10], [10, 6]]), pin("A", "S1", "Bottom", 17, 10)], o); assert.equal(joined(b).airwires, 2);
+    WaffleAutorouter.apply(b.d, WaffleAutorouter.routeBoard(b.d, b.defs, {project: b.p})); assert.equal(joined(b).airwires, 0, "both connections are routed"); assert.deepEqual(said(batch(b)), []);
+  }
+  // Drill to drill, at a slot's end: a via has to go between the end and the pin beside it.
+  for (const form of ["top", "multi"]) for (const plated of [true, false]) {
+    const rules = R.migrate(R.defaults()), h = rules.list.find(r => r.type === "holeToHole"); h.enabled = true; h.gap = .9;
+    const b = board(form, [pin("B", "S1", "Top", 13.6, 10), pin("B", "S2", "Bottom", 13.6, 10)], {...LONG, plated, rules});
+    const vias = WaffleAutorouter.routeBoard(b.d, b.defs, {project: b.p}).add.filter(i => i.kind === "via");
+    assert.ok(vias.length); for (const v of vias) assert.ok(toWall(b, [{...v, diameter: v.drill}]) > .9 - 1e-3, `the drills of a via and a slot (${form}): ${toWall(b, [{...v, diameter: v.drill}])}`);
+  }
+  ok("autorouter, interactive router and length tuning keep their gap from its wall, also from a slot's");
 }
 
 // ---------------------------------------------------------------- stored copper from before
@@ -188,6 +222,13 @@ function before(b) {
   const count = r => json(r).match(/Hole clearance/g)?.length || 0;
   assert.ok(count(findings(start)) > 0, "drc reports the hole in the copper");
   assert.equal(count(findings(H.mcp(start, "pour", {action: "repour"}).project)), 0, "and not after a fill");
-  ok("MCP: drc and pour");
+  // The default autoroute, straight across the drill if it did not see it.
+  const pin = (id, y) => ({id, kind: "pad", net: "B", number: "1", layer: "Bottom", x: 10, y, w: 1, h: 1, drill: 0, angle: 0, shape: "rect"});
+  for (const part of [false, true]) {
+    const {result, project} = H.mcp(H.reopen(board("top", [pin("S1", 5), pin("S2", 15)], {part}).p), "autoroute", {}), tracks = H.boardOf(project).items.filter(i => i.kind === "track" && i.layer === "Bottom");
+    assert.equal(result.routed, 1); assert.ok(tracks.length);
+    for (const t of tracks) t.points.slice(1).forEach((q, i) => assert.ok(A.nearSegment([10, 10], t.points[i], q) - .4 - t.width / 2 > .2 - 1e-3, "autoroute goes round the drill"));
+  }
+  ok("MCP: drc, pour and autoroute");
 }
 console.log(`pad-hole-span: ${n} checks passed`);

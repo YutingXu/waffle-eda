@@ -307,7 +307,7 @@ function WaffleRouteCore(geometry = globalThis.WaffleGeometry) {
     for (const n of routed) vhMax = Math.max(vhMax, nets[n].vh || 0);
     const holeIdx = holeGap ? bucketIndex(bx0 - 5, by0 - 5, bx1 + 5, by1 + 5, Math.max(1, 6 * g)) : null;
     if (holeGap) for (const h of job.holes || []) {
-      const S = {k: 0, c: [h[0], h[1]], r: 0, hr: h[2]};
+      const S = h.length > 3 ? {k: 1, c: [h[0], h[1], h[3], h[4]], r: 0, hr: h[2]} : {k: 0, c: [h[0], h[1]], r: 0, hr: h[2]};
       S.bb = box(S); holeIdx.add(S);
       cellsNear(S, h[2] + vhMax / 2 + holeGap, cell => { vblk[cell] = -1; });
     }
@@ -1232,7 +1232,7 @@ function WaffleRouteCore(geometry = globalThis.WaffleGeometry) {
         // Hole to hole, any net (the same net's other vias included).
         if (!hit && holeGap && S.via) {
           const x = S.c[0], y = S.c[1];
-          holeIdx.query(S.bb, vhMax + holeGap + 1, h => { if (Math.hypot(h.c[0] - x, h.c[1] - y) < S.vh / 2 + h.hr + holeGap - 1e-6) { hit = h; return true; } return false; });
+          holeIdx.query(S.bb, vhMax + holeGap + 1, h => { if (ptCore(x, y, h) < S.vh / 2 + h.hr + holeGap - 1e-6) { hit = h; return true; } return false; });
           if (!hit) didx.query(S.bb, vhMax + holeGap + 1, o => { if (o !== S && o.via && Math.hypot(o.c[0] - x, o.c[1] - y) < S.vh / 2 + o.vh / 2 + holeGap - 1e-6) { hit = o; return true; } return false; });
         }
         if (hit) bad.push({d, with: hit});
@@ -1450,9 +1450,10 @@ globalThis.WaffleAutorouter = (() => {
     return [x / n, y / n];
   }
   // Copper and keep-out of a board as plain shapes. Callback per object:
-  // fn({shape, layers:"all"|[names]|{from,to}, net, kind, id, item, parent, pad, hole})
+  // fn({shape, layers:"all"|[names]|{from,to}, net, kind, id, item, parent, pad})
+  // Kind "hole" is a drill: of no net when unplated, of its pad's net where the barrel has no land on some layer.
   function eachCopper(doc, defs, fn) {
-    const At = A(), {padLayer}=WaffleLayers, {padPlanes}=globalThis.WafflePCBAppearance;
+    const At = A(), {padLayer}=WaffleLayers, {padPlanes,padHole}=globalThis.WafflePCBAppearance;
     let cuCache = null;
     const copper = () => cuCache ??= globalThis.WaffleStackup?.copperLayers(doc,defs) || ["Top","Bottom"];
     const isCopper = k => copperIndex(k) >= 0;
@@ -1490,17 +1491,16 @@ globalThis.WaffleAutorouter = (() => {
       const w = p.w ?? p.diameter, h = p.h ?? p.diameter;
       if (!(w > 0 && h > 0)) return;
       const plated = p.plated !== false && !(p.drill >= Math.min(w, h) - 1e-9) && !/^mechanical/i.test(layer);
-      if (p.drill > 0 && !plated) {
-        const c = parent ? At.world([p.x, p.y], parent) : [p.x, p.y];
-        fn({shape: {k: 0, c, r: p.drill / 2}, layers: "all", net: "", kind: "hole", id, item: p, parent, slot});
-        return;
-      }
+      const hole = padHole(p, parent);
+      const bore = net => fn({shape: hole.from === hole.to ? {k: 0, c: hole.from, r: hole.r} : {k: 1, c: [...hole.from, ...hole.to], r: hole.r}, layers: "all", net, kind: "hole", id, item: p, parent, slot});
+      if (hole && !plated) { bore(""); return; }
       if (p.kind === "via") { emitVia(p, parent, net, id, slot); return; }
       if(layer!=="Multi"&&!isCopper(layer))return;
       for(const key of padPlanes(p,layer,copper)){
         const shape=padShape(p,parent,key), plane=key??layer;
         if(shape)fn({shape,layers:plane==="Multi"?"all":[plane],net,kind:"pad",id,item:p,parent,slot,pad:true});
       }
+      if(hole?.bare)bore(net);
     }
     function line(s, parent, id, net, slot) {
       const layer = s.layer || parent?.layer;
@@ -1625,18 +1625,21 @@ globalThis.WaffleAutorouter = (() => {
       // Drilled holes for the hole-to-hole rule: unplated holes, plated pads and vias.
       const drill = o.kind === "hole" ? 2 * o.shape.r : (o.kind === "via" || o.kind === "pad") ? +(o.item?.drill || 0) : 0;
       if (drill > 0) {
-        const c = o.shape.k === 0 ? o.shape.c : padCentre(o.shape), key = c[0].toFixed(4) + "," + c[1].toFixed(4);
-        if (!holeSeen.has(key)) { holeSeen.add(key); holes.push([c[0], c[1], drill / 2]); }
+        const axis = o.kind === "hole" ? o.shape.c : globalThis.WafflePCBAppearance.padDrillCore(o.item, o.parent).flat();
+        const key = padCentre({c: axis}).map(v => v.toFixed(4)).join();
+        if (!holeSeen.has(key)) { holeSeen.add(key); holes.push([axis[0], axis[1], drill / 2, ...axis.slice(2)]); }
       }
       const lm = copperMask(o.layers, layers, layerBit, allMask);
       if (!lm && o.kind !== "hole") return;
       const id = netId.get(o.net) ?? 0;
-      const rec = {k: o.shape.k, c: o.shape.c, r: o.shape.r, lm: lm || allMask, net: o.kind === "keepout" || o.kind === "hole" ? 0 : id, clr: nets[id]?.c ?? baseClr};
+      const rec = {k: o.shape.k, c: o.shape.c, r: o.shape.r, lm: lm || allMask, net: o.kind === "keepout" ? 0 : id, clr: nets[id]?.c ?? baseClr};
       if (o.kind === "keepout" && o.item.keepoutRestrictions != null) {
         if (!At.keepoutBlocks(o.item,"track") && !At.keepoutBlocks(o.item,"via")) return;
         rec.blockTrack = At.keepoutBlocks(o.item,"track"); rec.blockVia = At.keepoutBlocks(o.item,"via");
       }
       obstacles.push(rec);
+      // (A hole is only kept clear of: a track that meets a barrel without a land there is not joined to it.)
+      if (o.kind === "hole") return;
       if (!byId.has(o.id)) byId.set(o.id, []);
       byId.get(o.id).push({index: obstacles.length - 1, kind: o.kind, pad: !!o.pad, shape: o.shape, net: o.net, label: o.parent ? o.parent.ref + "." + (o.item.number ?? "?") : o.kind === "pad" ? "Pad " + (o.item.number || "") : o.kind});
     });
@@ -1669,7 +1672,7 @@ globalThis.WaffleAutorouter = (() => {
     {
       const b = At.bounds(obstacles.flatMap(o => { const q = G.box(o); return [[q[0], q[1]], [q[2], q[3]]]; })) || [0, 0, 1, 1];
       const idx = G.bucketIndex(b[0] - 1, b[1] - 1, b[2] + 1, b[3] + 1, 2);
-      obstacles.forEach((o, i) => { if (o.net > 0) idx.add({k: o.k, c: o.c, r: o.r, i, net: o.net, lm: o.lm}); });
+      obstacles.forEach((o, i) => { if (o.net > 0 && meta[i]) idx.add({k: o.k, c: o.c, r: o.r, i, net: o.net, lm: o.lm}); });
       for (const rec of idx.all) idx.query(rec.bb, 1e-6, other => {
         if (other.i <= rec.i || other.net !== rec.net || !(other.lm & rec.lm)) return false;
         if (G.shapeDist(rec, other) <= 1e-6) parent[root(other.i)] = root(rec.i);
@@ -1678,11 +1681,11 @@ globalThis.WaffleAutorouter = (() => {
     }
     const islandMembers = new Map();
     obstacles.forEach((o, i) => {
-      if (o.net <= 0) return;
       const r = root(i), m = meta[i];
+      if (o.net <= 0 || !m) return;
       if (!islandMembers.has(r)) islandMembers.set(r, []);
       const list = islandMembers.get(r);
-      if (m?.pad || m?.kind === "via") list.push({obs: i, x: o.k === 0 ? o.c[0] : (G.box(o)[0] + G.box(o)[2]) / 2, y: o.k === 0 ? o.c[1] : (G.box(o)[1] + G.box(o)[3]) / 2, lm: o.lm, pad: true});
+      if (m.pad || m.kind === "via") list.push({obs: i, x: o.k === 0 ? o.c[0] : (G.box(o)[0] + G.box(o)[2]) / 2, y: o.k === 0 ? o.c[1] : (G.box(o)[1] + G.box(o)[3]) / 2, lm: o.lm, pad: true});
       else if (o.k === 1) { list.push({obs: i, x: o.c[0], y: o.c[1], lm: o.lm, pad: false}); list.push({obs: i, x: o.c[2], y: o.c[3], lm: o.lm, pad: false}); }
     });
     const terms = [], termKey = new Map(), conns = [], skipped = [];
