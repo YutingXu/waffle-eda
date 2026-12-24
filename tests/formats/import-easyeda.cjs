@@ -132,6 +132,33 @@ const pinAt = (doc, defs, ref, n, kind) => {
   assert.deepEqual([c.byPin.get(id + "/1"), c.byPin.get(id + "/2")], ["SIG", "GND"]);
   console.log("PASS EasyEDA Pro archive: ZIP, board outline, footprints from the project library, pads, nets, pours, symbols and wires");
 }
+// ------------------------------------------------------------------ Pro: physical layers, stiffeners and own layers
+{
+  // Thicknesses are in mil. A V2 board lists its layers from top to bottom, a V3 board numbers them.
+  const phys = [[3, null, 0, null, null], [5, "", 1.063, 3.3, .02], [1, null, .472, null, null], [361, "FR4", .984, 4.5, 0], [2, null, .472, null, null], [6, "", 1.063, 3.3, .02]];
+  const layers = [[1, "TOP", "Top Layer"], [2, "BOTTOM", "Bottom Layer"], [59, "BOTTOM_STIFFENER", "Bottom Stiffener Layer"], [71, "CUSTOM", "Fold lines"], [72, "CUSTOM", "Custom2"]];
+  const area = [["R", 0, 100, 200, 100, 0, 0]];
+  const v2 = [["DOCTYPE", "PCB", "1.8"], ...layers.map(l => ["LAYER", ...l, 3, "#fff", 1, "#777", .5]), ...phys.map(p => ["LAYER_PHYS", ...p, 1]),
+    ["LINE", "e1", 0, "", 71, 0, 0, 200, 0, 5, 0], ["FPC_FILL", "e2", 0, 59, "Polyimide", .1, area, 0]].map(r => JSON.stringify(r)).join("\n");
+  const rec = (type, id, data, ticket) => JSON.stringify({type, id, ticket}) + "||" + JSON.stringify(data) + "|";
+  const v3 = [rec("DOCHEAD", "DOCHEAD", {docType: "PCB", uuid: "a", client: "c"}, 1), ...layers.map(([layerId, layerType, layerName]) => rec("LAYER", JSON.stringify(["LAYER", layerId]), {layerId, layerType, layerName, use: true}, 2)),
+    ...phys.map(([id, material, thickness, permittivity, lossTangent], i) => rec("LAYER_PHYS", JSON.stringify(["LAYER_PHYS", id]), {material, thickness, permittivity, lossTangent, zIndex: i}, 3)).reverse(),
+    rec("LINE", "e1", {netName: "", layerId: 71, startX: 0, startY: 0, endX: 200, endY: 0, width: 5}, 4), rec("FPC_FILL", "e2", {layerId: 59, material: "Polyimide", thickness: .1, path: area}, 5)].join("\n");
+  for (const [name, text] of [["flex.epcb", v2], ["flex.epcb2", v3]]) {
+    const doc = I.readSet([{name, bytes: enc.encode(text)}])[0].documents[0];
+    assert.deepEqual(doc.stackup.layers.filter(l => l.type !== "Overlay").map(l => [l.type, l.thickness, l.dk]),
+      [["Solder Mask", .027, 3.3], ["Signal", .012, undefined], ["Dielectric", .025, 4.5], ["Signal", .012, undefined], ["Solder Mask", .027, 3.3]], name);
+    assert.deepEqual(doc.items.map(i => [i.kind, i.layer, !!i.fill]), [["graphic", "Mechanical 2", false], ["graphic", "Mechanical 3", true]], name);
+    assert.deepEqual(doc.layerNames, {"Mechanical 2": "Fold lines", "Mechanical 3": "Bottom Stiffener Layer"}, name);
+    assert.equal(doc.stackup.main, undefined, "the file does not say that it is flex");
+    for (const want of [/^Stiffeners of the file: Polyimide 0\.1 mm on Bottom Stiffener Layer$/, /uses EasyEDA's stiffener layers.*turn on Flex/, /layer "Fold lines" \(Mechanical 2\), layer "Bottom Stiffener Layer"/])
+      assert.ok(doc.notes.some(n => want.test(n)), name + " " + want);
+  }
+  const bare = I.readSet([{name: "bare.epcb", bytes: enc.encode(v2.split("\n").filter(l => !l.includes("PHYS")).join("\n"))}])[0].documents[0];
+  assert.equal(bare.stackup, undefined);
+  assert.ok(bare.notes.some(n => /gives no thickness/.test(n)));
+}
+
 // ------------------------------------------------------------------ Pro V3 and V4: .eprj3 folders and .epro2 archives
 {
   const names = ["sch/Main/Amplifier.esch2", "sch/Main/Input.esch2", "pcb/Main board.epcb2"];

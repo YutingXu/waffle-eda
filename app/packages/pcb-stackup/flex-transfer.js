@@ -1,6 +1,7 @@
 "use strict";
-// Rigid-flex data in files of other tools: the wording that names it, and the reference drawing the exporters
-// add for tools whose files have no field for it. It reads doc.stackup as stored (stackup.js cleanExtras).
+// Rigid-flex data in files of other tools: the wording that names it, the reference drawing the exporters
+// add for tools whose files have no field for it, and what an importer says of a flex build that the file
+// only draws. It reads doc.stackup as stored (stackup.js cleanExtras).
 globalThis.WaffleFlexTransfer = (() => {
   const SHOWN = 6;
   function listed(count, noun, names = []) {
@@ -45,5 +46,27 @@ globalThis.WaffleFlexTransfer = (() => {
     }
     return out;
   }
-  return Object.freeze({summary, loss, drawing});
+  // What people name a stiffener ("Stiffener", "Stiffner", "STIFFINER") or a bend, in a layer name or a text.
+  const DRAWN = /sti+f+[ei]?n+[ei]?r|(^|[^a-z])(bend|fold)(s|ing|lines?)?([^a-z]|$)/i;
+  // Sentences for a board read from a tool whose files have no field for flex. Nothing is turned into flex data:
+  // the user decides, in one step each. (The history worker reads boards without the stack's owner or notes.)
+  function importNotes(doc, library, tool) {
+    const out = [], layers = doc.stackup && !doc.stackup.main?.flex && globalThis.WaffleStackup ? WaffleStackup.flexMaterials(doc.stackup) : [];
+    if (layers.length) out.push("The layer stack has flex materials (" + layers.join(", ") + "), but " + tool + " files do not say that a board is flex. If this one is, turn on Flex for the stack in the Layer Stack Manager");
+    const found = new Map(), names = doc.layerNames || {}, called = l => names[l] ? "\"" + names[l] + "\" (" + l + ")" : l;
+    const drawn = new Set(Object.keys(names).filter(l => DRAWN.test(names[l])));
+    const see = o => {
+      const key = drawn.has(o.layer) ? "layer " + called(o.layer) : typeof o.text === "string" && DRAWN.test(o.text) ? "text on " + called(o.layer) : "";
+      if (key) found.set(key, (found.get(key) || 0) + 1);
+    };
+    doc.items.forEach(see);
+    for (const def of library) def.footprint?.shapes?.forEach(see);
+    if (found.size) {
+      const rows = [...found].map(([key, n]) => key + (n > 1 ? " (" + n + ")" : ""));
+      out.push("Stiffeners and bend lines drawn as graphics or text stay drawings: " + rows.slice(0, SHOWN).join(", ") + (rows.length > SHOWN ? ", and " + (rows.length - SHOWN) + " more" : "") +
+        ". For the rules, the 3D view and the fabrication files, draw them again with Add stiffener and Add bend line in Design › Board planning");
+    }
+    return out;
+  }
+  return Object.freeze({summary, loss, drawing, importNotes});
 })();
