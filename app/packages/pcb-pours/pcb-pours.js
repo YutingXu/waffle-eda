@@ -950,7 +950,7 @@ globalThis.WafflePCBPours=(()=>{
       if(scratch&&scratch.turn!==turn)throw Error("edgeBands: the scratch holds another region now");
       if(contact&&(x<bounds[0]||x>bounds[2]||y<bounds[1]||y>bounds[3]))return false;
       at[0]=x;at[1]=y;odd=false;
-      if(rows){const k=band(y);if(k===k)rows.walk(0,k,0,k,meet);return odd;}
+      if(rows){const k=band(y);if(globalThis.WaffleGeometry.safeCell(k))rows.walk(0,k,0,k,meet);return odd;}
       for(const edge of lists.get(band(y))||[]){
         if(!contact&&edges[edge+4]<x)break;
         meet(edge);

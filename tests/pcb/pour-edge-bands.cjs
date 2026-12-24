@@ -28,7 +28,7 @@ for (let k = 0; k < 150; k++) cases.push(random(1 + rnd(4), k % 3 ? 6 : 60));
 const kept = {}, contact = {};
 let inside = 0, asked = 0;
 cases.forEach((rings, k) => {
-  const pts = [[NaN, 1], [1, NaN], [1e6, 0], [0, -1e6]];
+  const pts = [[NaN, 1], [1, NaN], [1, Infinity], [1, -Infinity], [1e6, 0], [0, -1e6]];
   for (const r of rings) for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) pts.push([r[i], r[i + 1]], [(r[i] + r[j]) / 2, (r[i + 1] + r[j + 1]) / 2], [r[i] - 1e-9, r[i + 1]], [r[i] + .25, r[i + 1] + .25]);
   for (let i = 0; i < 40; i++) pts.push([(rnd(90) - 45) / 4, (rnd(90) - 45) / 4]);
   const h = [.5, 1, 3.7][k % 3], plain = edgeBands(rings, h), own = edgeBands(rings, h, undefined, kept), fresh = edgeBands(rings, h, undefined, {});

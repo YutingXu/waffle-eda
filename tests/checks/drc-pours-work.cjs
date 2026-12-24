@@ -7,7 +7,7 @@ require(root + "/tests/e2e/modules.cjs").load(root);
 const {appFile} = require(root + "/tests/support/app-source-paths.cjs");
 for (const m of ["nav-common", "spatial", "drc-pours"]) { const f = appFile(m + ".js"); delete require.cache[require.resolve(f)]; require(f); }
 if (!globalThis.makeWaffleBenchmarkBoard) require(root + "/tests/pcb/dense-board.js");
-const D = WaffleDRCPours, P = WafflePolygonPour, R = WaffleRules;
+const D = WaffleDRCPours, P = WafflePolygonPour, P0 = WafflePCBPours, R = WaffleRules;
 const run = it => { let r = it.next(); while (!r.done) r = it.next(); return r.value; };
 
 // A dense board of n by n vias, tracks and parts under a pour on each side.
@@ -36,6 +36,16 @@ function dense(n, polygons = 1) {
   };
   const edges = () => doc.pcbDrawing.pours.reduce((n, r) => n + WafflePCBPours.contours(r).reduce((m, c) => m + (c.length >> 1), 0), 0);
   return {p, doc, defs, rules, session, pour, check, move, edges, verify: () => D.verify(doc, defs, rules, {project: p})};
+}
+
+// Twelve vias in a row along a wide board, each in a void of the copper, and the first low at the copper's edge.
+function inARow() {
+  const row = dense(4), {doc} = row;
+  doc.outline = [[0, 0], [300, 0], [300, 20], [0, 20]];
+  doc.items = [P.make([[1, 1], [299, 1], [299, 19], [1, 19]], {id: "wide", net: "N0", layer: "Top", clearance: .2, removeDeadCopper: false}),
+    ...Array.from({length: 12}, (_, k) => ({id: "row" + k, kind: "via", layer: "Multi", net: "N1", x: 12 + 25 * k, y: k ? 14 : 1.9, diameter: .6, drill: .3}))];
+  row.pour(0);
+  return row;
 }
 
 {
@@ -69,14 +79,10 @@ function dense(n, polygons = 1) {
     found.push(whole.violations.length);
   }
   assert.ok(found[1] > 0 && found.at(-1) > 50, "the moved objects are too near: " + found);
-  // Objects in a row along a wide board, each in a void of the copper, and one low at the copper's edge: on a coarse
-  // map the row is its last line. An object alone needs the edges near it, not the whole length of a long one.
-  const row = dense(4), {doc} = row;
-  doc.outline = [[0, 0], [300, 0], [300, 20], [0, 20]];
-  doc.items = [P.make([[1, 1], [299, 1], [299, 19], [1, 19]], {id: "wide", net: "N0", layer: "Top", clearance: .2, removeDeadCopper: false}),
-    ...Array.from({length: 12}, (_, k) => ({id: "row" + k, kind: "via", layer: "Multi", net: "N1", x: 12 + 25 * k, y: k ? 14 : 1.9, diameter: .6, drill: .3}))];
-  const wide = D.session();
-  row.pour(0); row.check([], wide); row.check([], wide);
+  // On a coarse map the row of vias is its last line. An object alone needs the edges near it, not the whole length of
+  // a long one.
+  const row = inARow(), wide = D.session();
+  row.check([], wide); row.check([], wide);
   const cells = {n: 0}, plain = WaffleGeometry;
   globalThis.WaffleGeometry = {...plain, boxGrid: size => { const g = plain.boxGrid(size); return {...g, get held() { return g.held; }, get cells() { return g.cells; }, insert(id, x0, y0, x1, y1) { cells.n += (Math.floor(x1 / size) - Math.floor(x0 / size) + 1) * (Math.floor(y1 / size) - Math.floor(y0 / size) + 1); g.insert(id, x0, y0, x1, y1); }}; }};
   const inRow = D.session({keep: 0});
@@ -112,7 +118,28 @@ function dense(n, polygons = 1) {
   const small = D.session({keep: 1});
   b.check([], small); b.check([], small);
   assert.equal(grids(() => b.check(b.move(3, .01), small)), 1, "arrays past the bound are let go");
-  b.check([...b.doc.items.map(i => i.id)]);
+  // (the bands a containment test reads may be of more edges than the object is near: those of every void beside it)
+  const row = inARow(), some = D.session({keep: 256});
+  row.check([], some); row.check([], some); row.check(["row3"], some);
+  assert.ok(grids(() => row.check(["row3"], some)) > 0, "the bands count to the bound");
+  // The bands too are read into one scratch, for each region again.
+  const bands = P0.edgeBands, scratches = new Set();
+  let asked = 0;
+  globalThis.WafflePCBPours = {...P0, edgeBands: (...a) => { asked++; scratches.add(a[3]); return bands(...a); }};
+  try { b.check(b.doc.items.map(i => i.id)); } finally { globalThis.WafflePCBPours = P0; }
+  assert.ok(asked > 1 && scratches.size === 1 && !scratches.has(undefined), asked + " regions in " + scratches.size + " scratches");
+  {
+    // Two islands, and a via put deep in each after they were poured: each is inside its own.
+    const two = dense(4), {doc} = two, via = (id, x) => ({id, kind: "via", layer: "Multi", net: "N1", x, y: 10, diameter: .6, drill: .3});
+    doc.outline = [[0, 0], [60, 0], [60, 20], [0, 20]];
+    doc.items = [0, 30].map(x => P.make([[x + 1, 1], [x + 29, 1], [x + 29, 19], [x + 1, 19]], {id: "island" + x, net: "N0", layer: "Top", clearance: .2, removeDeadCopper: false}));
+    two.pour(0); two.check(); two.check();
+    doc.items = [...doc.items, via("a", 15), via("b", 45)];
+    const r = two.check(["a", "b"]);
+    assert.equal(r.mode, "incremental");
+    assert.deepEqual(r.violations.map(v => v.id + " " + v.otherId), ["island0 a", "island30 b"]);
+    assert.deepEqual(r.violations, two.verify().violations);
+  }
   // One run stops half way, another runs, and the first goes on.
   const at = {project: b.p, key: "k", seq: 90, changes: null}, first = b.session.steps(b.doc, b.defs, b.rules, at);
   let r = first.next(), n = 0;
