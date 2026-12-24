@@ -401,6 +401,7 @@ globalThis.WaffleRevisionsUI = (() => {
     async function runChecks() {
       rel.review = null; rel.busy = true; report("Running the checks…"); paint();
       try {
+        await host?.settle?.(); // what is laid is checked and released too
         const unchanged = c.guard(), {job, variants, draft} = rel;
         const check = () => {
           if (!d.open || job !== rel.job || variants !== rel.variants) throw Error("The release settings changed. Run the checks again.");
@@ -519,6 +520,7 @@ globalThis.WaffleRevisionsUI = (() => {
       check();
       const unchanged = G.WaffleProjectSession.capture(host, {revision: true});
       const snapshot = parks ? await snapshotReady(c.live(), check) : {};
+      await host.settle?.(); // what is live on the canvas goes into the draft it was begun in
       check();
       if (!unchanged()) continue;
       return make(snapshot);

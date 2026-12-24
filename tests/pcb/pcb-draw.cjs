@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 for (const m of ["lazy", "model", "parts", "spatial", "pcb-appearance", "pcb-pours", "pcb-text-rich", "pcb-text", "board-shape", "board-shape-editing", "polygon-pour", "keymap", "router", "autorouter", "pcb-edit",
   "connectivity", "rules", "zip", "stackup", "kicad-export", "fab-outputs", "canvas", "pcb-draw", "pcb-draw-ui"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, D = WafflePCBDraw, DU = WafflePCBDrawUI, PP = WafflePolygonPour;
-const follow = d => WaffleBoardEdit.followDimensions(d);
+const follow = d => WaffleBoardEdit.followDimensions(null, [{doc: d}]).flatMap(h => h.items);
 const close = (a, b, msg, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, msg + ": " + a + " vs " + b);
 const board = () => { const p = WaffleParts.example(); return {p, d: p.documents.find(x => x.kind === "pcb"), defs: new Map(p.library.map(x => [x.id, x]))}; };
 
