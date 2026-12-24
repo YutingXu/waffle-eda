@@ -52,7 +52,7 @@ globalThis.WaffleDesignQueryGeometry = (() => {
           previous?.seq === next?.seq && previous?.outer === next?.outer &&
           previous?.library === next?.library && sameLayers) return frame;
       const changes = sameSource && previous && next && previous.outer === next.outer && previous.library === next.library &&
-        store.recordedChanges(doc, previous.seq);
+        store.recordedChanges?.(doc, previous.seq);
       const stackUntouched = () => !!owners && !!changes?.ids &&
         [...changes.ids].every(id => !owners.get(id)?.shapesStack && !(changes.items.has(id) && shapesStack(changes.items.get(id))));
       const sameStack = !changes?.ids?.size || !stackKeys.layers ||
