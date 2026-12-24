@@ -634,7 +634,7 @@ globalThis.WaffleInsights = (() => {
     // where the copper itself differs: none when regions were replaced by ones of the same shape
     // (what a region links to may still differ), null when the pour module cannot say where;
     // layers the same boxes by layer ([{layer, boxes}]).
-    const poursOf = doc => doc.kind === "pcb" ? (doc.pcbDrawing?.pours || []).slice() : null;
+    const poursOf = doc => doc.kind === "pcb" ? WaffleCopper.regions(doc).slice() : null;
     function copperChange(before, after) {
       if (!before || !after) return null;
       let same = before.length === after.length;
