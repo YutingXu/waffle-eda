@@ -520,6 +520,7 @@ globalThis.WaffleThemes = (() => {
   // ------------------------------------------------------------------ user and extension themes
   const USER = "atrium.themes.user";
   const mine = () => [...registry.values()].filter(e => e.source === "user");
+  const saved = new Set(); // the themes this window stored, as text
   let foreign = []; // stored themes that this version cannot use, kept as they are
   const shared = globalThis.WaffleShared(USER, {
     read(text) {
@@ -543,9 +544,13 @@ globalThis.WaffleThemes = (() => {
     if (!v.ok) throw Error(v.errors.join(" "));
     if (id != null && !/^user:[\w.-]{1,64}$/.test(id)) throw Error("A user theme id starts with user:.");
     let own = id;
-    shared.change(() => {
-      // Made again on another window's themes, it is there already or takes the next free id.
-      if (!id && !(own && JSON.stringify(registry.get(own)?.doc) === JSON.stringify(v.doc))) {
+    saved.add(JSON.stringify(v.doc));
+    shared.change(heard => {
+      const there = own && registry.get(own);
+      // Made again on another window's themes, a new one keeps its id, and what was changed in it since. Only when the other
+      // window gave that id to a theme of its own at the same moment does this one take the next free id.
+      if (!id && there && (heard || saved.has(JSON.stringify(there.doc)))) return;
+      if (!id && (there || !own)) {
         const base = own = "user:" + slug(v.doc.name);
         for (let n = 2; registry.has(own); n++) own = base + "-" + n;
       }

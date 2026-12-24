@@ -271,9 +271,9 @@ globalThis.WaffleClipHistory = (() => {
     if (e.data.length > SAVE_ENTRY) throw Error("This selection exceeds the 2 MB limit for saved snippets.");
     if (!e.pinned && entries.filter(x => x.pinned).length >= SIZE.max) throw Error("Unpin a clipboard entry before saving another snippet.");
     const before = {name:e.name, pinned:e.pinned};
-    shared.change(() => { Object.assign(held(e), {name:next, pinned:true}); });
+    shared.change(() => { Object.assign(held(e), {name:next, pinned:true}); }, 0);
     if (kept.get(id) !== mark(e)) {
-      shared.change(() => { const own = find(id); if (own) Object.assign(own, before); });
+      shared.change(() => { const own = find(id); if (own) Object.assign(own, before); }, 0);
       throw Error("There is not enough room to save this snippet.");
     }
     changed();
@@ -283,8 +283,8 @@ globalThis.WaffleClipHistory = (() => {
   function clear(all = false) { discard(e => all || !e.pinned); }
   function discard(which) {
     shared.sync();
-    const gone = entries.filter(which);
-    shared.change(() => { entries = entries.filter(e => !which(e)); }, LATER);
+    const gone = entries.filter(which), ids = new Set(gone.map(e => e.id));
+    shared.change(() => { entries = entries.filter(e => !ids.has(e.id)); }, LATER);
     gone.forEach(forget); changed();
     return gone.length > 0;
   }
@@ -318,9 +318,9 @@ globalThis.WaffleClipHistory = (() => {
       notice = !ok ? "The clipboard history is too large to keep after a restart." :
         written.skipped.some(e => e.pinned) ? "Some pinned clips are too large to keep after a restart; they stay pinned until Waffle closes." : "";
       // Over the storage quota: keep the pinned entries only.
-      if (!ok) try { pinnedOnly = true; save(); } finally { pinnedOnly = false; }
+      if (!ok) try { pinnedOnly = true; save(0); } finally { pinnedOnly = false; }
     }});
-  const save = () => shared.change(() => {}), schedule = () => shared.change(() => {}, LATER);
+  const save = ms => shared.change(() => {}, ms);
   // An entry of this window, back in the history if another window's change took it out meanwhile.
   function held(e) { const own = find(e.id); if (!own) entries.unshift(e); return own || e; }
   function serialise() {
@@ -870,7 +870,7 @@ globalThis.WaffleClipHistory = (() => {
       detail.id = box.id + "-help"; box.setAttribute("aria-describedby", detail.id); k.append(kl, detail);
       g.append(k);
     }});
-    P.on?.("clipboard.", ({key}) => { if (key === PREF_SIZE) { trim(); changed(); } schedule(); });
+    P.on?.("clipboard.", ({key}) => { if (key === PREF_SIZE) { trim(); changed(); } save(LATER); });
   }
 
   // ------------------------------------------------------------------ install

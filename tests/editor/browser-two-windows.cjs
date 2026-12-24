@@ -68,6 +68,49 @@ const EXTENSIONS = {"atrium.extensions.v1": JSON.stringify([EXTENSION("x.store")
       await Promise.all([A.evaluate(many, "a"), B.evaluate(many, "b")]); await A.waitForTimeout(700);
       for (const page of [A, B]) assert.deepEqual(await page.evaluate(() => { const out = []; for (const w of "ab") for (let n = 0; n < 60; n++) if (WafflePrefs.get("test." + w + n) !== n) out.push(w + n); return out; }), []);
     });
+    await test("a window that is busy while the others change things", async () => {
+      const C = await open(context), show = page => page.evaluate(() => ["pcb.grid", "general.units", "pcb.viaDiameter", "pcb.viaDrill", "pcb.trackWidth", "pcb.hud"].map(k => WafflePrefs.get(k)));
+      for (const [others, change] of [[[A, A], () => WafflePrefs.set("pcb.hud", true)], [[A, C], () => WaffleNavHost.act("toggle-left")]]) {
+        await B.evaluate(() => { WafflePrefs.reset(["general.units", "pcb.viaDiameter", "pcb.viaDrill", "pcb.hud"]); WafflePrefs.set({"pcb.grid": .5, "pcb.trackWidth": .7}); }); await A.waitForTimeout(2500);
+        // Its own change comes at the end of the busy time; the layout's is stored by a timer that comes due in it.
+        const busy = B.evaluate(change => { const work = () => { const end = Date.now() + 3000; while (Date.now() < end); }, run = (0, eval)("(" + change + ")"); if (/act/.test(change)) { run(); return new Promise(done => setTimeout(() => { work(); done(); }, 20)); } work(); run(); }, change + "");
+        await A.waitForTimeout(500); await others[0].evaluate(() => WafflePrefs.set("pcb.grid", .1)); await A.waitForTimeout(450); await others[1].evaluate(() => WafflePrefs.set("general.units", "mil"));
+        await A.waitForTimeout(450); await others[0].evaluate(() => WafflePrefs.set("pcb.viaDiameter", .9)); await others[1].evaluate(() => WafflePrefs.set("pcb.viaDrill", .4)); await busy; await A.waitForTimeout(700);
+        for (const page of [A, B, C]) assert.deepEqual((await show(page)).slice(0, 5), [.1, "mil", .9, .4, .7]);
+      }
+      assert.equal((await show(A))[5], false); await C.close();
+      await A.evaluate(() => WafflePrefs.set({"pcb.grid": .5, "pcb.trackWidth": .4, "pcb.viaDiameter": .8, "general.units": "mil"})); await A.waitForTimeout(300);
+    });
+    await test("clips cleared just before the other window stores", async () => {
+      const clip = async (page, name, pin) => page.evaluate(([name, pin]) => { const e = WaffleClipHistory.recordText(name); if (pin) WaffleClipHistory.pin(e.id, true); }, [name, pin]);
+      await clip(A, "old"); await A.evaluate(() => WaffleClipHistory.clear()); await A.waitForTimeout(500); await clip(A, "copied after clearing"); await clip(B, "b pin", true); await A.waitForTimeout(700);
+      const names = await A.evaluate(() => WaffleClipHistory.list().map(e => e.name)); assert.ok(names.includes("copied after clearing") && names.includes("b pin") && !names.includes("old"), names.join());
+    });
+    await test("a new theme changed just before the other window stores", async () => {
+      const theme = (name, accent) => ({"atrium-theme": 1, name, type: "dark", colors: {accent}});
+      await A.evaluate(([one, two]) => WaffleThemes.saveUser(two, WaffleThemes.saveUser(one)), [theme("Own", "#ff8800"), theme("Own", "#00ff00")]); await A.waitForTimeout(200); await B.evaluate(t => WaffleThemes.saveUser(t), theme("Other", "#0000ff")); await A.waitForTimeout(700);
+      const own = page => page.evaluate(() => WaffleThemes.list().filter(t => t.name === "Own").map(t => [t.id, WaffleThemes.document(t.id, {flatten: false}).colors.accent]));
+      for (const page of [A, B]) assert.deepEqual(await own(page), [["user:own", "#00ff00"]]);
+      await A.evaluate(t => WaffleThemes.saveUser(t), theme("Edited", "#ff8800")); await A.waitForTimeout(300); await B.evaluate(t => WaffleThemes.saveUser(t, "user:edited"), theme("Edited", "#00ff00")); await A.waitForTimeout(700);
+      for (const page of [A, B]) assert.deepEqual(await page.evaluate(() => WaffleThemes.list().filter(t => t.name === "Edited").map(t => t.id)), ["user:edited"]);
+      const at = Date.now() + 250, now = ([t, at]) => { while (Date.now() < at); WaffleThemes.saveUser(t); };
+      await Promise.all([A.evaluate(now, [theme("Same", "#111111"), at]), B.evaluate(now, [theme("Same", "#222222"), at])]); await A.waitForTimeout(900);
+      for (const page of [A, B]) assert.deepEqual(await page.evaluate(() => WaffleThemes.list().filter(t => t.name === "Same").map(t => WaffleThemes.document(t.id, {flatten: false}).colors.accent).sort()), ["#111111", "#222222"], "two themes made at the same moment under one name");
+    });
+    await test("a deleted layout stays deleted when the other window changes something", async () => {
+      const layouts = page => page.evaluate(() => Object.keys(WafflePrefs.get("workbench.layouts") || {}).join());
+      await A.evaluate(() => { const l = WafflePrefs.get("workbench.layout") || {}; WafflePrefs.set("workbench.layouts", {one: l, two: l}); }); await A.waitForTimeout(1300); await A.evaluate(() => WaffleNavHost.act("layout-manage"));
+      await A.getByRole("button", {name: "Delete one"}).click(); await A.waitForTimeout(100); await B.evaluate(() => WafflePrefs.set("pcb.snapRadius", 9)); await A.waitForTimeout(200);
+      for (const page of [A, B]) assert.equal(await layouts(page), "two"); await A.evaluate(() => document.querySelectorAll("dialog[open]").forEach(d => d.close()));
+    });
+    await test("each window keeps its own layout for boards and for sheets", async () => {
+      const context = await profile({"atrium.prefs": JSON.stringify({...PREFS, values: {...PREFS.values, "general.layoutByKind": true}})}), A = await open(context), B = await open(context);
+      const go = async (page, kind) => { await page.evaluate(kind => WaffleNavHost.selectDocument(WaffleNavHost.project().documents.find(d => d.kind === kind).id), kind); await page.waitForTimeout(400); };
+      const hidden = page => page.evaluate(() => ["left", "right"].filter(s => document.body.classList.contains("hide-" + s)).join());
+      for (const page of [A, B]) { await go(page, "schematic"); await go(page, "pcb"); } const start = await hidden(A), turned = side => ["left", "right"].filter(s => start.includes(s) !== (s === side)).join();
+      await A.evaluate(() => WaffleNavHost.act("toggle-right")); await A.waitForTimeout(300); await go(A, "schematic"); await A.waitForTimeout(1000); await B.evaluate(() => WaffleNavHost.act("toggle-left")); await B.waitForTimeout(1200); await go(A, "pcb");
+      assert.equal(await hidden(A), turned("right")); assert.equal(await hidden(B), turned("left")); await context.close();
+    });
     await test("a window opened later has them all", async () => {
       const C = await open(context);
       for (const [name, S] of Object.entries(STORES)) for (const n of [0, 1, 2, 3]) assert.ok(await C.evaluate(S.has, n), name + ", change " + n);
@@ -81,6 +124,10 @@ const EXTENSIONS = {"atrium.extensions.v1": JSON.stringify([EXTENSION("x.store")
       for (const page of [A, B]) for (const [k, v] of [["a", 1], ["b", 2], ["c", 3], ["d", 4]]) assert.equal(await run(page, "get", k), v, k);
       await Promise.all([A.evaluate(() => WaffleExtensions.setEnabled("x.store", false)), B.evaluate(() => WaffleExtensions.setEnabled("x.other", false))]); await A.waitForTimeout(300);
       assert.deepEqual(await index(), {"x.store": false, "x.other": false, "x.later": true});
+      // One window updates an extension, and the other, which still has the old version, switches it.
+      await A.evaluate(([manifest, main]) => WaffleExtensions.install({"waffle-extension.json": JSON.stringify(manifest), "main.js": main}, {acknowledged: true}), [{...EXTENSION("x.store").manifest, version: "2.0.0"}, MAIN]); await A.waitForTimeout(1200);
+      await B.evaluate(() => WaffleExtensions.setEnabled("x.store", true)); await B.evaluate(() => WaffleExtensions.setEnabled("x.store", false)); await A.waitForTimeout(300);
+      assert.equal(await A.evaluate(() => JSON.parse(localStorage.getItem("atrium.extensions.v1")).find(r => r.manifest.id === "x.store").manifest.version), "2.0.0"); assert.equal((await index())["x.store"], false);
       await A.evaluate(() => WaffleExtensions.uninstall("x.other")); await B.evaluate(() => WaffleExtensions.setEnabled("x.other", true)); await A.waitForTimeout(300);
       assert.deepEqual(await index(), {"x.store": false, "x.later": true}, "one removed in a window is not put back by the other"); await context.close();
     });
@@ -120,7 +167,7 @@ const EXTENSIONS = {"atrium.extensions.v1": JSON.stringify([EXTENSION("x.store")
       const bad = Object.fromEntries(Object.values(STORES).map(S => [S.key, '{"cut off'])), context = await profile(bad), page = await open(context);
       for (const S of Object.values(STORES)) assert.equal(await page.evaluate(k => localStorage.getItem(k), S.key), '{"cut off', S.key + " is left until something is changed");
       for (const [name, S] of Object.entries(STORES)) {
-        await page.evaluate(S.set, 1); await page.waitForTimeout(S.wait || 0); assert.ok(await page.evaluate(S.has, 1), name);
+        await page.evaluate(S.set, 1); await page.waitForTimeout(S.wait || 60); assert.ok(await page.evaluate(S.has, 1), name);
         assert.deepEqual(await page.evaluate(k => [localStorage.getItem(k + ".unread"), localStorage.getItem(k).startsWith('{"cut')], S.key), ['{"cut off', false], name + ": the text is kept beside the new one");
       }
       await context.close();

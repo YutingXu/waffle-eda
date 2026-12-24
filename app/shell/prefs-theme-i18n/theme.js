@@ -10,35 +10,46 @@
 //   text()          what to store (null: nothing; undefined: leave what is stored)
 //   changed()       the copy now holds another window's change
 //   after(ok)       a write was tried: whether it is stored
-//   change(fn, ms)  the one way to write: fn changes the copy as it is stored now, and it is stored, `ms` later if given.
-//                   False when it could not be. fn may run again, so it says what to change and does nothing else.
+//   change(fn, ms)  the one way to write: fn changes the copy as it is stored now, and it is stored `ms` later. False when
+//                   it cannot be; whether there was room shows only with 0, at once. fn may run again, so it says what to
+//                   change and does nothing else: fn(true) when the other window may have made its change on this one.
 //   sync()          takes over what another window has stored by now
-// A window sees another's write a moment late, or seconds late while it is busy, so two can store on the same old text, and
-// the last one stays. That window then hears of the other's text while its own is stored: it makes its changes again on the
-// other's. So it does, whatever is stored, with those of the last second (of two such changes to one thing, the later one
-// stays), and with those not stored yet, because storage is full or `ms` runs.
+// While a window is busy it hears nothing, and storage still shows it the old text. So a change is stored in a turn of its
+// own, after what the others stored meanwhile was heard, and it is made again on that. Two windows can then store on the same
+// old text only at the same moment. The last one stays, and that window hears of the other's text while its own is stored: it
+// makes its changes again on the other's. So it does, whatever is stored, with those of the last second (of two such changes
+// to one thing, the later one stays), and with those not stored yet, because storage is full or `ms` runs.
 // A stored text that cannot be read is kept under "<key>.unread" when it is replaced.
 globalThis.WaffleShared = (key, {read, text, changed, after, storage = () => globalThis.localStorage}) => {
-  let seen, unread = null, own = [], timer; // own: {fn, at: when it was stored}, those the other windows may not have seen
+  const TURN = globalThis.addEventListener ? 20 : 0; // a host without windows stores at once
+  let seen, unread = null, own = []; // own: {fn, at: when it was stored}, those the other windows may not have seen
+  let wrote = 0, timer, due = 0; // when this window stored `seen`, or 0: another did
   const at = () => { try { return storage() || null; } catch { return null; } };
   const stored = () => { try { return at().getItem(key) ?? null; } catch { return undefined; } };
-  const recent = ms => own = own.filter(c => !(Date.now() - c.at > ms));
-  const later = ms => { globalThis.clearTimeout?.(timer); timer = globalThis.setTimeout(store, ms); };
-  function sync(now = stored(), ms = 1000) {
+  function later(ms, run = turn) {
+    const then = Date.now() + ms;
+    if (timer && due <= then) return;
+    globalThis.clearTimeout?.(timer); due = then; timer = globalThis.setTimeout(run, ms);
+  }
+  // A timer that is late has waited for a busy window, and may come before what waited with it.
+  function turn() { timer = undefined; if (Date.now() - due > TURN) later(TURN, store); else store(); }
+  const recent = when => { own = own.filter(c => !(when - c.at > 1000)); };
+  function sync(now = stored()) {
     const first = seen === undefined;
     if (now === undefined || now === seen) return;
-    seen = now;
+    seen = now; wrote = 0;
     try { read(now); unread = null; } catch { unread = now; return; }
-    if (recent(ms).length) {
+    recent(Date.now());
+    if (own.length) {
       const without = text();
-      for (const c of own) try { c.fn(); } catch { /* silent: probe: what it changes is gone there */ }
-      if (text() !== without && !timer) later(50);
+      for (const c of own) try { c.fn(!!c.at); } catch { /* silent: probe: what it changes is gone there */ }
+      if (text() !== without && !timer) later(250);
     }
     if (!first) changed?.();
   }
   function store() {
-    globalThis.clearTimeout?.(timer); timer = undefined;
     sync();
+    globalThis.clearTimeout?.(timer); timer = undefined;
     if (seen === undefined) return false;
     const now = text();
     if (now === undefined) return false;
@@ -46,25 +57,27 @@ globalThis.WaffleShared = (key, {read, text, changed, after, storage = () => glo
       if (now !== seen) {
         if (unread != null) at().setItem(key + ".unread", unread);
         if (now == null) at().removeItem(key); else at().setItem(key, now);
+        wrote = Date.now();
       }
     } catch { after?.(false); return false; }
     seen = now; unread = null;
-    for (const c of recent(30000)) c.at ??= Date.now();
+    for (const c of own) c.at ??= Date.now();
     after?.(true); return true;
   }
-  function change(fn, ms) {
+  function change(fn, ms = TURN) {
     sync(); fn();
     if (at()) own = [...own.slice(-999), {fn}];
     if (!ms) return store();
-    later(ms); return true;
+    later(ms); return stored() !== undefined;
   }
   globalThis.addEventListener?.("storage", e => {
     if (e.key !== key && e.key !== null) return;
-    const now = stored();
-    if (e.key === null || now === undefined || now !== seen || e.newValue === now || !own.some(c => c.at)) { sync(now); return; }
-    sync(e.newValue, 30000); seen = now;
-    for (const c of own) c.at = undefined; // they are to be stored again, once the others that wait are heard
-    if (!timer) later(0);
+    const now = stored(), when = wrote;
+    if (e.key === null || !when || now !== seen || e.newValue === now) { sync(now); return; }
+    // What another window stored just before this one did, on the same old text. Others may follow: the last one counts.
+    recent(when); for (const c of own) c.at = undefined;
+    sync(e.newValue); seen = now; wrote = when;
+    later(TURN);
   });
   globalThis.addEventListener?.("pagehide", () => { if (timer) store(); });
   return {change, sync:() => sync()};
@@ -783,7 +796,7 @@ globalThis.WafflePref = (() => {
     const P = globalThis.WafflePrefs;
     if (P) { try { return P.set(key, value); } catch { return get(key); } }
     early ??= globalThis.WaffleShared(STORE, {text:() => JSON.stringify(held), read(text) { held = parse(text); }});
-    early.change(() => { held ??= {format:FORMAT, version:1, values:{}, migrate:true}; held.values[key] = value; });
+    early.change(() => { held ??= {format:FORMAT, version:1, values:{}, migrate:true}; held.values[key] = value; }, 0); // prefs.js reads what is stored
     return value;
   }
   return Object.freeze({get, set, envelope, parse, legacyValue});

@@ -784,12 +784,17 @@ globalThis.WaffleDock = (() => {
       if (!L) return;
       const o = snapshot(); L.hide = o.hide;
       lastSaved = JSON.stringify(o); setPref(PREF, o);
-      if (pref(AUTO, false) && kindSeen) setPref(SLOTS, {...(pref(SLOTS, {}) || {}), [kindSeen]: o});
+      if (pref(AUTO, false) && kindSeen) keepKind(kindSeen, o);
     }, 150);
   }
   let lastSaved = "";
+  // This window's layout for each kind of document. What is stored counts when a window opens.
+  let kinds = pref(SLOTS, null) || {};
+  function keepKind(kind, layout) {kinds = {...kinds, [kind]: layout}; setPref(SLOTS, kinds);}
   // A layout from Import Settings applies at once. One that another window stored is that window's own arrangement.
   function prefChanged({key, value, remote}) {
+    if (key === SLOTS && !remote) kinds = value || {};
+    if (key === AUTO && remote) kinds = {};
     if (key === PREF && !remote && value && JSON.stringify(value) !== lastSaved) apply(value, {quiet: true});
     if (key === NAMED || key === AUTO || key === "butter.query") syncMenus();
   }
@@ -1624,10 +1629,10 @@ globalThis.WaffleDock = (() => {
   const kindObserver = new MutationObserver(() => {
     const k = D.body.dataset.kind || ""; if (k === kindSeen) return;
     const was = kindSeen;
-    if (pref(AUTO, false) && was && L) {clearTimeout(saveTimer); setPref(SLOTS, {...(pref(SLOTS, {}) || {}), [was]: snapshot()});}
+    if (pref(AUTO, false) && was && L) {clearTimeout(saveTimer); keepKind(was, snapshot());}
     kindSeen = k;
     if (pref(AUTO, false) && k && was) {
-      const slot = (pref(SLOTS, {}) || {})[k];
+      const slot = kinds[k];
       if (slot) apply(slot, {quiet: true, name: slot.name && builtinName(slot.name)}); else applyBuiltin(k === "pcb" ? "pcb" : "schematic");
       info("Layout for " + (k === "pcb" ? "boards" : "schematics") + ": " + (L.name || "custom") + " (Window › Layouts)");
     } else if ([...reg.values()].some(p => p.transient && p.scope && p.scope !== "any")) {
@@ -1637,7 +1642,7 @@ globalThis.WaffleDock = (() => {
   // Turning the switch on starts each kind from its built-in layout; later changes are kept per kind.
   function setAuto(v) {
     setPref(AUTO, v);
-    if (v) {setPref(SLOTS, {}); const k = D.body.dataset.kind; if (k) applyBuiltin(k === "pcb" ? "pcb" : "schematic");}
+    if (v) {kinds = {}; setPref(SLOTS, kinds); const k = D.body.dataset.kind; if (k) applyBuiltin(k === "pcb" ? "pcb" : "schematic");}
     syncMenus();
     info(v ? "Layouts now follow the document kind: " + (L.name || "custom") + "." : "Layouts no longer follow the document kind.");
   }

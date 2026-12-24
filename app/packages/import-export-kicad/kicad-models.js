@@ -39,7 +39,7 @@ globalThis.WaffleKiCadModels = (() => {
       picked = {name: handle.name, kind: "directory"};
     }
     const previous = mappings[variable];
-    const kept = shared.change(() => { mappings[variable] = picked; }); changed();
+    const kept = shared.change(() => { mappings[variable] = picked; }, 0); changed();
     if (!kept) throw Error("The model folder is used until Waffle closes. It could not be remembered.");
     await forgetUnused(previous);
     return true;
@@ -51,7 +51,7 @@ globalThis.WaffleKiCadModels = (() => {
   }
   async function remove(variable) {
     const removed = mappings[variable];
-    const kept = shared.change(() => { delete mappings[variable]; }); changed();
+    const kept = shared.change(() => { delete mappings[variable]; }, 0); changed();
     if (!kept) throw Error("The model folder is back after a restart. Its removal could not be stored.");
     if (removed?.kind === "directory") await (await db())?.del("handles", KEY + variable);
     await forgetUnused(removed);

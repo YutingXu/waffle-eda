@@ -78,19 +78,19 @@ globalThis.WafflePrefs = (() => {
     return s;
   }
   const json = v => { try { return JSON.parse(JSON.stringify(v)); } catch { return undefined; } };
-  function get(key) { return key == null ? {...DEFAULTS, ...values} : read(values, key); }
+  // Callers may edit what they get.
+  function get(key) { const v = key == null ? {...DEFAULTS, ...values} : read(values, key); return typeof v === "object" ? json(v) : v; }
   const read = (from, key) => Object.hasOwn(from, key) ? from[key] : key.startsWith("butter.") ? GRADUATED.includes(key.slice(7)) : DEFAULTS[key];
   const changed = () => ({...values}), same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   let shared;
   function put(key, v) { delete foreign[key]; if (key in DEFAULTS && same(v, DEFAULTS[key])) delete values[key]; else values[key] = v; }
-  function save(change) {
+  function save(change, ms) {
     const span = storage && globalThis.WaffleDiagnostics?.performance?.begin("settings","save");
-    let kept = false;
-    const run = () => { kept = shared.change(change); if (!kept) throw Error("Not stored."); };
-    try { if (span) span.run(run); else run(); } catch {}
+    let kept;
+    const run = () => { if (!(kept = shared.change(change, ms))) throw Error("Not stored."); };
+    try { span ? span.run(run) : run(); } catch {}
     tell(); return kept;
   }
-  // What changed since the last time.
   let told = {};
   function tell(remote = false) {
     const was = told; told = changed();
@@ -136,7 +136,7 @@ globalThis.WafflePrefs = (() => {
     const sp = older(SCH_PLACE), moves = typeof sp.autoIncrement === "boolean";
     if (moves) old["general.autoIncrement"] = sp.autoIncrement;
     if (!raw?.migrate && !Object.keys(old).length) return;
-    const kept = save(() => { for (const [k, v] of Object.entries(old)) if (!(k in values)) put(k, clean(k, v)); });
+    const kept = save(() => { for (const [k, v] of Object.entries(old)) if (!(k in values)) put(k, clean(k, v)); }, 0);
     if (moves && kept) { delete sp.autoIncrement; try { storage.setItem(SCH_PLACE, JSON.stringify(sp)); } catch {} }
   }
   function exportJSON() {
