@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../geometry/copper.js");
 // WaffleUndoStore: undo for editor.js as per-object deltas. A step costs what it changed, and undo
 // or redo patches the live project in place, so caches keyed by object identity (the canvas
 // index, connectivity) only see the objects the step touched.
@@ -1422,7 +1423,6 @@ globalThis.WaffleUndoStore = (() => {
   const docVersions = new WeakMap(), definitionVersions = new WeakMap();
   const definitionVersion = def => definitionVersions.get(def) || 0;
   let familyVersion = epochBase;
-  const POUR_KEYS = new Set(["pours", "pourSignatures", "pourSignatureVersion", "importedPourSignature", "sourceHatchSignature"]); // pcbDrawing keys a repour writes (canvas.js too)
   const jend = () => jbase + jlog.length;
   // The definitions each library record changed, one entry per library version: dlog[k] holds the ids
   // of the definitions (added, removed or changed in place) of the record that made version dbase + k + 1.
@@ -1535,7 +1535,7 @@ globalThis.WaffleUndoStore = (() => {
     if (r.t === "r" || r.t === "s" && r.node.t === "l" || r.t === "k" && (!r.node.doc || r.node.doc === r.node && r.key === "items")) return gap();
     const n = r.node, d = n.doc?.ref;
     if (!d || n.path !== "items" || r.t === "k") {
-      const pour = n.sh || r.t === "k" && (n.path === "pcbDrawing" ? (POUR_KEYS.has(r.key)||globalThis.WafflePourMarker?.isKey(r.key)) : n.path === "" && r.key === "sourcePourSignature");
+      const pour = n.sh || r.t === "k" && (n.path === "pcbDrawing" ? WaffleCopper.isDerived(r.key) : n.path === "" && r.key === "sourcePourSignature");
       if (!pour) outer++;
       if (d) {
         bumpDocument(d, pour ? "pours" : "outer", pour ? null : n.path === "" ? r.key : n.path.split(".", 1)[0]);

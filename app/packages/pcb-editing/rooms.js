@@ -307,11 +307,7 @@ globalThis.WaffleRooms = (() => {
   function repour(doc, defs, ids) {
     const P = globalThis.WafflePolygonPour;
     if (P?.apply && defs) {try {P.apply(doc, defs, {only:ids}); return true;} catch {}}
-    const pours = doc.pcbDrawing?.pours;
-    if (Array.isArray(pours)) {
-      const s = new Set(ids), kept = pours.filter(r => !s.has(r.polygon));
-      if (kept.length) doc.pcbDrawing.pours = kept; else {delete doc.pcbDrawing.pours; delete doc.pcbDrawing.pourSignatures; delete doc.sourcePourSignature;}
-    }
+    WaffleCopper.drop(doc, ids);
     return false;
   }
 
