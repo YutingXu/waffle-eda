@@ -31,7 +31,7 @@
   },
   "kernel/model/net-ties.js": {
    "count": 1,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "why": "own() of a part's stored pinNets, a plain object in a packed row too."
   },
   "kernel/model/packed-board.js": {
    "count": 5,
@@ -130,7 +130,7 @@
    "why": "Search options, not a row."
   },
   "packages/editor-tools/variants.js": {
-   "count": 5,
+   "count": 6,
    "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
   },
   "packages/erc/erc.js": {
@@ -191,7 +191,7 @@
   },
   "packages/pcb-editing/pcb-appearance.js": {
    "count": 4,
-   "why": "A definition's via, an outline as computed, a part's own label, and a text as drawn (placeText), which the design and refill workers do not ask for. The design rule worker does: not yet moved."
+   "why": "A definition's via, an outline as computed, a part's own label, and a footprint's text as placed (placeText), whose row's own text goes through plain."
   },
   "packages/pcb-editing/via-fence.js": {
    "count": 4,
@@ -278,8 +278,8 @@
    "why": "Channel updates of the page's own rows."
   },
   "packages/schematic-authoring/sch-appearance.js": {
-   "count": 5,
-   "why": "A sheet's fields and text styles, on the page. The board's workers read only its negation marks, for the text on copper."
+   "count": 6,
+   "why": "A sheet's fields, text styles and items as drawn, on the page. The board's workers read only its negation marks, for the text on copper."
   },
   "packages/schematic-authoring/sch-objects.js": {
    "count": 7,
@@ -315,7 +315,7 @@
   },
   "shared/geometry-graphics/vectorize.js": {
    "count": 2,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "why": "Options of a trace, not rows."
   },
   "shared/parsers/altium-records.js": {
    "count": 4,

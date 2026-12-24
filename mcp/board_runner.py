@@ -217,7 +217,7 @@ MODULES = ModuleTable({
     "vectorize": _app("shared/geometry-graphics/vectorize", "geometry"),
     "pcb-text-rich": _app("packages/pcb-editing/pcb-text-rich", "vectorize"),
     "stroke-font": _app("shared/geometry-graphics/stroke-font"),
-    "pcb-text": _app("packages/pcb-editing/pcb-text", "pcb-appearance", "stroke-font", "pcb-text-rich"),
+    "pcb-text": _app("packages/pcb-editing/pcb-text", "pcb-appearance", "packed-board", "stroke-font", "pcb-text-rich"),
     "designator-place": _app("packages/pcb-placement/designator-place", "model", "pcb-text"),
     "path-record": _app("shared/geometry-graphics/path-record"),
     "pdf": _app("shared/pdf-fonts/pdf", "geometry", "path-record"),

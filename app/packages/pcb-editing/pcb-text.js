@@ -267,6 +267,9 @@ globalThis.WafflePCBText = (() => {
   const projectValue = Symbol("resolved PCB project text");
   const sourceLetters=Symbol("saved PCB lettering"),letterKeys=new WeakMap(),sourceViews=new WeakMap();
   let nextLetterKey=0;
+  // What is drawn in place of item: fields, and the rest as item has them. A packed row (WafflePackedBoard) cannot be
+  // inherited from, so its plain copy is.
+  const shownAs=(item,fields)=>Object.assign(Object.create(globalThis.WafflePackedBoard.plain(item)),fields);
   function withLetters(item,doc){
     const index=item.sourceTextBox?.letterSet;
     if(!Number.isInteger(index))return item;
@@ -275,7 +278,7 @@ globalThis.WafflePCBText = (() => {
     const old=sourceViews.get(item);
     if(old?.[sourceLetters]===letters)return old;
     if(!letterKeys.has(letters))letterKeys.set(letters,++nextLetterKey);
-    const view=Object.assign(Object.create(item),{[sourceLetters]:letters});
+    const view=shownAs(item,{[sourceLetters]:letters});
     sourceViews.set(item,view);return view;
   }
   function importedGrid(item,box,height) {
@@ -565,7 +568,7 @@ globalThis.WafflePCBText = (() => {
     let text = projText ? A().projectText(project, item.text) : item.text;
     if (inlineField) text = globalThis.WaffleNoteFields.resolveInlineText(text, project, doc);
     const view=text===item.text ? item : prior?.view!==item && prior?.view.text===text ? prior.view :
-      Object.assign(Object.create(item), {text,[projectValue]:true});
+      shownAs(item, {text,[projectValue]:true});
     projectViews.set(item,{project,doc,revision:cacheKey,expression:item.text,view});
     return view;
   }

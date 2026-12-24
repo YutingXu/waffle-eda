@@ -2,7 +2,7 @@
 // What the workers that hold a board packed (app/kernel/model/packed-board.js) are checked with: the design
 // worker (app/shell/loader-workers/design-worker.js) and the refill worker (app/packages/pcb-pours/live-pour-worker.js).
 //   guard(G)      from then on every packed row of the global G throws on a whole-row expression ({...row},
-//                 Object.keys and the rest, JSON.stringify, structuredClone), and its nested values and points
+//                 Object.keys and the rest, Object.create, JSON.stringify, structuredClone), and its nested values and points
 //                 cannot be written. Every test that runs a packed mirror calls it: a worker shipped without
 //                 it would read such a row as an empty object. (for…in and "key" in row do not reach it:
 //                 tests/workers/whole-rows.cjs counts those in the source.) A row with a symbol key, which the
@@ -45,7 +45,7 @@ function guard(G = globalThis) {
     define(v, "whole row", {get: refuse, enumerable: true});
     return prevent(v);
   };
-  for (const [owner, name] of [...["keys", "values", "entries", "getOwnPropertyNames", "getOwnPropertyDescriptors", "hasOwn"].map(n => [Object, n]), [Reflect, "ownKeys"]]) {
+  for (const [owner, name] of [...["keys", "values", "entries", "getOwnPropertyNames", "getOwnPropertyDescriptors", "hasOwn", "create"].map(n => [Object, n]), [Reflect, "ownKeys"]]) {
     const was = owner[name];
     owner[name] = (v, ...rest) => is(v) ? refuse() : was(v, ...rest);
   }
