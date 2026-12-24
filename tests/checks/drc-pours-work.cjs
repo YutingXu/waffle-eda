@@ -34,7 +34,7 @@ function dense(n, polygons = 1) {
     doc.items = doc.items.map((i, k) => i.kind === "polygon" || k % step || ids.length >= n ? i : (ids.push(i.id), i.points ? {...i, points: i.points.map(q => [q[0] + dx, q[1]])} : {...i, x: i.x + dx}));
     return ids;
   };
-  const edges = () => doc.pcbDrawing.pours.reduce((n, r) => n + WafflePCBPours.contours(r).reduce((m, c) => m + (c.length >> 1), 0), 0);
+  const edges = () => WaffleCopper.regions(doc).reduce((n, r) => n + WafflePCBPours.contours(r).reduce((m, c) => m + (c.length >> 1), 0), 0);
   return {p, doc, defs, rules, session, pour, check, move, edges, verify: () => D.verify(doc, defs, rules, {project: p})};
 }
 
@@ -98,7 +98,7 @@ function inARow() {
   let measured = 0;
   for (const v of b.verify().violations) {
     if (measured >= 60) break;
-    const region = b.doc.pcbDrawing.pours.find(r => r.polygon === v.id), rings = WafflePCBPours.contours(region), idx = K.copperIndex(region.layer);
+    const region = WaffleCopper.regions(b.doc).find(r => r.polygon === v.id), rings = WafflePCBPours.contours(region), idx = K.copperIndex(region.layer);
     const every = {inside: (x, y) => D.inside(x, y, rings), query(box, fn) { rings.forEach((ring, r) => { for (let i = 0; 2 * i < ring.length; i++) fn(r, i); }); }};
     const least = Math.min(...features.get(v.otherId).filter(f => f.net !== region.net && idx >= f.span[0] && idx <= f.span[1]).map(f => D.gapTo(f, rings, every, v.required).d));
     assert.ok(Math.abs(least - v.actual) < 1e-9, v.title + ": " + v.actual + ", " + least);
@@ -185,7 +185,7 @@ function inARow() {
       try { session ??= D.session(); ops.n = 0; r = run(session.steps(doc, defs, rules, at)); } finally { globalThis.WaffleGeometry = plain; }
       const n = ops.n + session.looks();
       // (that count left out the one look at each region)
-      if (main) assert.ok(n > 0 && n <= share * main + doc.pcbDrawing.pours.length, name + ", " + what + ": " + n + " operations, " + main + " before");
+      if (main) assert.ok(n > 0 && n <= share * main + WaffleCopper.regions(doc).length, name + ", " + what + ": " + n + " operations, " + main + " before");
       return r;
     };
     check("first", []);
@@ -193,7 +193,7 @@ function inARow() {
   }
   // A bus of n tall tracks beside a via: each void has two sides the height of the board.
   for (const [n, tall, whole, one, refill] of [[64, 100, 209964, 986, 982], [200, 300, 2258275, 2761, 2745], [2000, 400, 38226003, 26272, 26269]]) {
-    const pour = (doc, rules) => { doc.pcbDrawing = {...doc.pcbDrawing, pours: P.repourAll(doc, defs, {rules, reuse: false}).regions}; };
+    const pour = (doc, rules) => { doc.outline = rect(-1, -1, 21 + n * .6, tall + 1); doc.pcbDrawing = {...doc.pcbDrawing, pours: P.repourAll(doc, defs, {rules, reuse: false}).regions}; };
     const b = shape("a bus of " + n, [polygon(0, 0, 20 + n * .6, tall), ...Array.from({length: n}, (_, k) => ({id: "t" + k, kind: "track", layer: "Top", net: "S" + k, width: .15, points: [[10 + k * .6, 5], [10 + k * .6, tall - 5]]})), via("v", 4, tall / 2)], pour);
     b.check("the whole check", [], whole);
     for (let k = 0; k < 2; k++) assert.equal(b.check("one via moved", b.move("v", .02), one).mode, "incremental");

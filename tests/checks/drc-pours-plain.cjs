@@ -63,7 +63,7 @@ function gap(f, rings, need, cell) {
 function plain({doc, defs, rules, p}) {
   const C = R.compiled(doc, {rules, defs, project: p}), CR = C.byType.clearance, reach = Math.max(...CR.map(K.clearanceMax)), wide = Math.max(1, reach * 4), out = new Map();
   const features = K.extract(doc, defs, {planeHoles: true, copperOnly: true}).copper;
-  for (const r of doc.pcbDrawing.pours) {
+  for (const r of WaffleCopper.regions(doc)) {
     if (!r.count) continue;
     const idx = K.copperIndex(r.layer), polygon = doc.items.find(i => i.id === r.polygon), pour = K.copperSubject(polygon, null, "polygon"), b = r.bounds;
     const rings = P0.contours(r).map(c => Array.from({length: c.length >> 1}, (_, i) => [c[2 * i], c[2 * i + 1]])), from = (v, low) => Math.max(Math.floor(v / wide), Math.floor((low - reach) / wide));
@@ -106,7 +106,7 @@ function copper({r, size, x0}, polygon, k) {
   return P0.regionLike(null, rings, k === 2 ? "Bottom" : "Top", "GND", {polygon});
 }
 function item(b) {
-  const {r, doc} = b, id = "i" + b.n++, net = r.pick(NETS), region = r.pick(doc.pcbDrawing.pours), ring = r.pick(P0.contours(region)), i = r.int(ring.length >> 1), j = (i + 1) % (ring.length >> 1), t = r.pick([0, .5, r()]);
+  const {r, doc} = b, id = "i" + b.n++, net = r.pick(NETS), region = r.pick(WaffleCopper.regions(doc)), ring = r.pick(P0.contours(region)), i = r.int(ring.length >> 1), j = (i + 1) % (ring.length >> 1), t = r.pick([0, .5, r()]);
   // On an edge of the copper or a vertex of it, or up to a little beyond the clearance from there.
   const x = ring[2 * i] + t * (ring[2 * j] - ring[2 * i]) + r.pick([0, r.range(-1, 1)]), y = ring[2 * i + 1] + t * (ring[2 * j + 1] - ring[2 * i + 1]) + r.pick([0, r.range(-1, 1)]), layer = r.pick(["Top", "Bottom"]);
   switch (r.int(8)) {
@@ -146,7 +146,7 @@ for (let seed = 1; seed <= 90; seed++) {
   const b = board(seed), {r, doc, defs, p} = b;
   // How many regions an incremental check reads for the objects changed: those within reach of one.
   const near = ids => { const features = K.extract(doc, defs, {planeHoles: true, copperOnly: true}).copper.filter(f => ids.includes(f.id)), reach = Math.max(...R.compiled(doc, {rules: b.rules, defs, project: p}).byType.clearance.map(K.clearanceMax));
-    return doc.pcbDrawing.pours.filter(({bounds: q}) => features.some(({box}) => box[0] <= q[2] + reach && box[2] >= q[0] - reach && box[1] <= q[3] + reach && box[3] >= q[1] - reach)).length; };
+    return WaffleCopper.regions(doc).filter(({bounds: q}) => features.some(({box}) => box[0] <= q[2] + reach && box[2] >= q[0] - reach && box[1] <= q[3] + reach && box[3] >= q[1] - reach)).length; };
   const check = (ids, what, poured = true) => {
     const got = run(b.session.steps(doc, defs, b.rules, {project: p, key: "k", seq: b.seq++, changes: {ids: new Set(ids), items: new Map(doc.items.filter(i => ids.includes(i.id)).map(i => [i.id, i]))}})), want = plain(b);
     assert.deepEqual(text(got), want, "seed " + seed + ": " + what);
@@ -162,7 +162,7 @@ for (let seed = 1; seed <= 90; seed++) {
     if (pour) b.pour();
     check(ids, "step " + step + ", " + ids.length + " objects changed", pour);
   }
-  doc.pcbDrawing = {...doc.pcbDrawing, pours: doc.pcbDrawing.pours.map((r, k) => k === 2 ? copper(b, "under", k) : r)};
+  doc.pcbDrawing = {...doc.pcbDrawing, pours: WaffleCopper.regions(doc).map((r, k) => k === 2 ? copper(b, "under", k) : r)};
   assert.ok(run(b.session.steps(doc, defs, b.rules, {project: p, key: "k", seq: b.seq, changes: {ids: new Set(), items: new Map()}})).checked <= 1, "one pour changed: no other is read");
   // (another clearance: the arrays of the run before are of another cell)
   b.rules = R.migrate({...b.rules, list: b.rules.list.map(x => x.type === "clearance" ? {...x, gap: x.gap * 3} : x)});
