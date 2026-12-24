@@ -820,6 +820,7 @@ globalThis.WaffleDRCOnline = (() => {
         violations = violations.filter(v => !T.includes(v.type)).concat(r.violations);
         violations = thermalChecks(violations, due, geo);
         violations = pourKeepouts(violations, state.pourRegions ? new Set([...replaced, ...due.polygons]) : null);
+        violations = pourLayers(violations);
         state.pourRegions = regions;
         return violations;
       };
@@ -882,6 +883,14 @@ globalThis.WaffleDRCOnline = (() => {
         }
         const mine = v => v.type === "clearance" && v.what === "Keep-out" && (ids ? ids.has(v.id) : polygons.has(v.id)) && owners.has(v.otherId), kept = violations.filter(v => !mine(v));
         return polygons.size && owners.size ? kept.concat(runDrc(WaffleCopper.part(doc, items), defs, rules, state.compiled, hint?.project, ["clearance"], {scopeDoc: doc}).violations.filter(mine)) : kept;
+      };
+      // Region Layer Availability reads the copper of the pours, on a board with regions (rigid-flex.js): a refill
+      // checks them all again, also one that was only an outline and now holds no copper.
+      const pourLayers = violations => {
+        const pours = doc.stackup?.regions?.length && types().includes("flexLayers") ? doc.items.filter(i => i.kind === "polygon") : [];
+        if (!pours.length) return violations;
+        const ids = new Set(pours.map(i => i.id)), mine = v => v.type === "flexLayers" && ids.has(v.id);
+        return violations.filter(v => !mine(v)).concat(runDrc(WaffleCopper.part(doc, pours), defs, rules, state.compiled, hint?.project, ["flexLayers"], {scopeDoc: doc}).violations.filter(mine));
       };
       // What changed objects make due for those checks: the polygons among them and the nets they are and
       // were on (a part's pins, and a footprint pad's own net where the part names none). (A moved keep-out

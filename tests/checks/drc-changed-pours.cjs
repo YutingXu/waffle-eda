@@ -5,6 +5,7 @@
 // by a refill; after every step the persistent engine's Polygon Connect, keep-out, Creepage and Return Path
 // findings equal a fresh engine's full check, field for field. Midway the engine is seeded from a Manual DRC
 // that kept fewer findings per rule than Polygon Connect found (as a batch keeps 2,000), as the editor does.
+// Then the board is split into regions, one without Bottom: Region Layer Availability follows the refill too.
 const assert = require("node:assert/strict");
 const {resolve} = require("node:path");
 const root = resolve(__dirname, "../..");
@@ -12,7 +13,7 @@ const {appFile} = require(resolve(root, "tests/support/app-source-paths.cjs"));
 for (const m of ["model", "nav-common", "spatial", "connectivity", "rules", "drc", "checks", "drc-online", "drc-view", "shell/problems-diagnostics/problem-marks",
   "drc-markers", "drc-certs", "waivers", "drc-waivers", "undo-store", "pcb-appearance", "stackup", "viastack", "board-shape", "pcb-pours",
   "polygon-pour", "stroke-font", "vectorize", "pcb-text-rich", "pcb-text", "pcb-draw", "kernel/geometry/mask-openings", "kernel/geometry/resolved-geometry-curves",
-  "kernel/geometry/geometry-material", "kernel/geometry/resolved-geometry", "parts", "drc-pours"])
+  "kernel/geometry/geometry-material", "kernel/geometry/resolved-geometry", "parts", "drc-pours", "rigid-flex"])
   require(appFile(m + ".js"));
 require(resolve(root, "tests/pcb/dense-board.js"));
 const P = WafflePolygonPour, U = WaffleUndoStore, R = WaffleRules, V = WaffleDRCView;
@@ -50,7 +51,7 @@ function hint(engine) {
     library: v.library, pours: v.pours, floor: v.floor, project: p, journal: U,
     geometry: WaffleResolvedGeometry.read({kind: "editor", project: p, root: doc})};
 }
-const AFFECTED = new Set(["polygonConnect", "creepage", "returnPath"]);
+const AFFECTED = new Set(["polygonConnect", "creepage", "returnPath", "flexLayers"]);
 const affected = list => list.filter(v => AFFECTED.has(v.type) || v.type === "clearance" && v.what === "Keep-out")
   .map(v => JSON.stringify(Object.keys(v).sort().map(key => [key, v[key]]))).sort();
 let seed = 7;
@@ -101,6 +102,30 @@ try {
     for (const c of checked) if (c) counts.narrowed++; else counts.whole++;
   }
 } finally { R.drc = drc0; }
+// ---- a region without Bottom under copper poured before the split, then a pour drawn there, then the refill
+{
+  const S = WaffleStackup, RF = WaffleRigidFlex, st = S.preset(4), copper = st.layers.filter(S.isCopper);
+  delete st.derived;
+  for (const l of st.layers) if (l.type === "Plane") l.type = "Signal";
+  st.substacks = [{id: "flex", name: "Flex", flex: true, layers: S.flexLayers(["Top", "Inner 1"], copper)}];
+  doc.stackup = st;
+  RF.splitRegion(doc, {a: [30, -1], b: [30, 31]});
+  RF.assignStack(doc, RF.regionsResolved(doc).regionAt([35, 15]).id, "flex");
+  doc.items.push({id: "run", kind: "track", net: "A", layer: "Bottom", width: .2, points: [[32, 29], [38, 29]]});
+  const check = (what, expected, mode) => {
+    U.touch(p); U.sync(p);
+    const online = persistent.update(doc, defs, rules(), hint(persistent)), fresh = V.online({budget: 30});
+    if (mode) assert.equal(online.mode, mode, what);
+    assert.deepEqual(affected(online.violations), affected(fresh.update(doc, defs, rules(), hint(fresh)).violations), what + ": as a full check");
+    assert.deepEqual(online.violations.filter(v => v.type === "flexLayers" && ["bottom", "bottomB", "run", "late", "gone"].includes(v.id)).map(v => v.id).sort(), expected, what);
+  };
+  check("copper from before the split", ["bottom", "run"]);
+  // (bottomB ends at the border; gone lies in the region alone, so nothing of it can be poured)
+  doc.items.push(P.make(rect(20, 22, 36, 28), {id: "late", net: "B", layer: "Bottom", pourIndex: 2}), P.make(rect(32, 4, 38, 9), {id: "gone", net: "C", layer: "Bottom", pourIndex: 3}));
+  check("pours not poured yet", ["bottom", "gone", "late", "run"], "incremental");
+  P.apply(doc, defs, {project: p});
+  check("the refill", ["run"], "copper");
+}
 assert.ok(counts.starved > 0, "starved thermals are found: " + JSON.stringify(counts));
 assert.ok(counts.keepout > 0, "keep-out findings on poured copper are found: " + JSON.stringify(counts));
 assert.ok(counts.seededCapped > 0, "a seed from a Manual DRC over the cap is covered: " + JSON.stringify(counts));

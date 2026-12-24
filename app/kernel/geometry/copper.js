@@ -104,6 +104,12 @@ globalThis.WaffleCopper = (() => {
     return {regions, left: [...out].map(([id, reason]) => ({id, why: reason}))};
   }
   const regions = doc => read(doc).regions;
+  // The ids of the pours that were poured, also one whose copper is all gone: every other pour is only an outline.
+  function evaluated(doc) {
+    const d = doc.pcbDrawing, ids = new Set([...Object.keys(d?.pourSignatures || {}), ...(unverified(d) || NONE), ...ownersOf(regions(doc))]);
+    if (d) for (const p of doc.items || NONE) if (p.kind === "polygon" && p.copperBasis) ids.add(p.id);
+    return ids;
+  }
   // Whether all the copper a board has is artwork without a pour, which no edit makes stale.
   const isArtwork = doc => { const {regions} = read(doc); return regions.length > 0 && !doc.pcbDrawing.sourceFill && regions.every(r => r.polygon == null); };
 
@@ -147,6 +153,6 @@ globalThis.WaffleCopper = (() => {
   // Whether a save needs the pour engine: for that evidence, or to verify an import's own fill.
   const savedByEngine = doc => doc.pcbDrawing?.sourceFill === true || certified(doc);
 
-  return Object.freeze({isDerived, markKey, unverified, setUnverified, part, read, regions, isArtwork, replace, drop, certified, savedByEngine});
+  return Object.freeze({isDerived, markKey, unverified, setUnverified, part, read, regions, evaluated, isArtwork, replace, drop, certified, savedByEngine});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleCopper;

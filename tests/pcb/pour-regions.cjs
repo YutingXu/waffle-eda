@@ -8,6 +8,8 @@
 //     repour, the Pours panel, MCP and every output, for copper filled now and for stored copper;
 //   * a cutout just outside the box a pour works in keeps the board clearance too, and only the copper of such a pour,
 //     poured here before it did, reads stale;
+//   * the design rule check looks for the copper of a pour in such a region, and for its outline before it is poured;
+//   * signing a board again reads no region again, and an edit in place is still seen;
 //   * a panel's STEP file holds the copper of its boards, poured or not.
 // Run: node tests/pcb/pour-regions.cjs, or scripts/test-jsc.sh pour-regions
 const assert = require("node:assert/strict");
@@ -302,6 +304,60 @@ for (const [holds, one] of [[["Top", "Bottom"], 2016], [["Inner 1"], 936]]) {
   assert.ok(step().notes.some(n => /Copper and silkscreen could not be analysed.*board regions cannot be read/.test(n)));
 }
 console.log("ok - a panel's STEP file holds the copper of its boards");
+
+// ---- the design rule check: copper in a region without its layer, not the outline that reaches into it
+{
+  const found = b => WaffleRules.drc(b.d, b.defs, undefined, {project: b.p, types: ["flexLayers"]}).violations.map(v => v.id).sort();
+  const old = (b, ids) => { const st = b.d.stackup; delete b.d.stackup; for (const i of b.d.items) i.layer = "Top"; fill(b); b.d.stackup = st; assert.deepEqual(found(b), ids); };
+  // Slanted borders, also without board clearance, where the copper ends on them.
+  const lines = [[[15, 0], [18.37, 40]], [[45, 0], [41.13, 40]]];
+  for (const boardClearance of [0, .5]) {
+    const b = board([pour("top", "Top", {boardClearance}), pour("in", "Inner 1", {boardClearance}), pour("gone", "Top", {boardClearance}, rect(25, 5, 35, 9)), pour("shut", "Top", {shelved: true})], {lines});
+    assert.deepEqual(found(b), ["gone", "top"], "before it is poured a pour has the outline alone");
+    fill(b);
+    assert.equal(of(b, "gone").length, 0);
+    assert.deepEqual(found(b), [], "the copper ends where its layer ends");
+    const region = of(b, "top")[0], stored = b.d.pcbDrawing.pours;
+    b.d.pcbDrawing.pours = stored.map(r => r === region ? {...region, data: "AAAA"} : r);
+    assert.deepEqual(found(b), ["top"], "copper that cannot be read vouches for nothing");
+  }
+  // Copper from before the split, across the region and all around one inside it, until it is poured again.
+  const across = board([pour("top", "Top")], {lines});
+  old(across, ["top"]); fill(across); assert.deepEqual(found(across), []);
+  const corner = board([pour("top", "Top", {}, rect(2, 2, 17, 9))], {lines});
+  old(corner, ["top"]); fill(corner); assert.deepEqual(found(corner), []);
+  const inner = board([pour("top", "Top")], {lines: [], flexAt: []}), [whole] = RF.regions(inner.d);
+  inner.d.stackup.regions = [whole, {id: "island", name: "Island", stack: "flex", points: rect(25, 15, 35, 25)}].map(({implicit, ...r}) => r); S.touch(inner.d);
+  old(inner, ["top"]); fill(inner);
+  assert.ok(!covers(of(inner, "top"), 30, 20) && covers(of(inner, "top"), 10, 20));
+  assert.deepEqual(found(inner), []);
+}
+console.log("ok - the design rule check reads the copper of a pour, not its outline");
+
+// ---- signing keeps what it read of the regions, and sees every edit in place
+{
+  const make = lines => { const b = board([0, 1, 2, 3].map(k => pour("p" + k, k % 2 ? "Top" : "Bottom", {pourIndex: k, boardClearance: .3}, rect(5 + 10 * k, 5, 14 + 10 * k, 35))), lines); fill(b); return b; };
+  const b = make(), one = make({lines: [], flexAt: []}), round = Math.round;
+  const sign = x => P.polygonSignatures(x.d, x.defs, {project: x.p});
+  // (the polygon booleans that find where a layer ends round every point they are given)
+  const rounded = f => { let n = 0; Math.round = x => { n++; return round(x); }; try { f(); } finally { Math.round = round; } return n; };
+  S.touch(b.d); sign(one);
+  const first = rounded(() => sign(b)), again = rounded(() => sign(b)), least = rounded(() => sign(one));
+  assert.ok(first > least && again === least, `signing again costs what it does with one region: ${first}, then ${again}, and ${least}`);
+  b.d.items[0].points[1][0] += .5;
+  const moved = rounded(() => sign(b));
+  assert.ok(moved > least && moved - least < (first - least) / 2, `one pour's edit reads the regions for it alone: ${moved} of ${first}`);
+  const fresh = () => { const p = copy(b.p); return {p, d: p.documents.find(x => x.kind === "pcb"), defs: b.defs}; };
+  const flex = b.d.stackup.regions.find(g => g.stack === "flex");
+  for (const [what, edit] of [["a pour's corner", () => { b.d.items[1].points[2][1] -= 1; }], ["a pour's layer", () => { b.d.items[2].layer = "Inner 1"; }],
+    ["a pour's board clearance", () => { b.d.items[0].boardClearance = 2; }], ["the outline", () => { b.d.outline[1][0] = b.d.outline[2][0] = 44; }],
+    ["a region's border", () => { for (const q of flex.points) if (q[0] === 15) q[0] = 13; S.touch(b.d); }], ["a region's stack", () => { flex.stack = "main"; S.touch(b.d); }]]) {
+    const was = sign(b); edit();
+    const now = sign(b);
+    assert.notDeepEqual(now, was, what); assert.deepEqual(now, sign(fresh()), what + " is seen where it is edited in place");
+  }
+}
+console.log("ok - signing reads the regions once, and again after an edit");
 
 // ---- the page loads the module on demand: until it is there nothing vouches for the copper, then it reads as it is
 require("../support/async-suite.cjs")(async () => {

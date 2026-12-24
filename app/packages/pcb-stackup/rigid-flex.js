@@ -88,14 +88,35 @@ globalThis.WaffleRigidFlex = (() => {
     for (const [A, B] of [[P, Q], [Q, P]]) for (let i = 0, j = A.length - 1; i < A.length; j = i++) if (segInside(A[j], A[i], B)) return true;
     // Coincident boundaries (P == Q, or P inside Q sharing every edge): probe
     // just inside each edge of P.
+    return !!nearEdge(P, m => inside(m, P) && inside(m, Q));
+  }
+  // The first point just inside the middle of an edge of P that ok accepts, or null.
+  function nearEdge(P, ok) {
     const sgn = Math.sign(area(P)) || 1;
     for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
       const a = P[j], b = P[i], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
       if (!(len > TOUCH)) continue;
       const k = 10 * TOUCH / len * sgn, m = [(a[0] + b[0]) / 2 - (b[1] - a[1]) * k, (a[1] + b[1]) / 2 + (b[0] - a[0]) * k];
-      if (inside(m, P) && inside(m, Q)) return true;
+      if (ok(m)) return m;
     }
-    return false;
+    return null;
+  }
+  // Does poured copper (a stored region) hold any of poly, whose box is
+  // [x0, y0, x1, y1]?
+  function copperIn(region, poly, [x0, y0, x1, y1]) {
+    const G = globalThis.WaffleGeometry, meets = (a, b, c, d) => a <= x1 && c >= x0 && b <= y1 && d >= y0;
+    // With no edge of the copper inside poly, one point there answers for all of it.
+    const at = nearEdge(poly, m => strictlyInside(m, poly));
+    let covered = false;
+    if (at) for (const q of G.pouredCopper(globalThis.WafflePCBPours, region).each(meets)) {
+      if (!q) continue;
+      for (let i = 0, j = q.length - 2; i < q.length; j = i, i += 2) {
+        if (meets(Math.min(q[i], q[j]), Math.min(q[i + 1], q[j + 1]), Math.max(q[i], q[j]), Math.max(q[i + 1], q[j + 1])) &&
+          segInside([q[j], q[j + 1]], [q[i], q[i + 1]], poly)) return true;
+      }
+      if (G.inFlatRing(at[0], at[1], q)) covered = !covered;
+    }
+    return covered;
   }
 
   // Split a simple polygon along segment ab. Every stretch of ab inside the
@@ -416,11 +437,18 @@ globalThis.WaffleRigidFlex = (() => {
           const r = first("flexLayers", p);
           if (r) flag(r, {id:p.id, title:p.label + " in " + g.name, detail:"Pad layer " + label(p.span[0]) + " does not exist in region " + g.name, at:p.at});
         }
+        // A pour ends where its layer ends, whatever its outline: its copper is what is in a region. One that was
+        // never poured, or whose copper cannot be read, has the outline alone.
+        const poured = WaffleCopper.evaluated(doc), copper = WaffleCopper.regions(doc);
+        const pourIn = (poly, pb, g) => {
+          if (poured.has(poly.id)) try {return copper.some(c => c.polygon === poly.id && copperIn(c, g.points, g.box));} catch {/* silent: probe (the outline answers below) */}
+          return boxesMeet(pb, g.box) && areaOverlap(poly.points, g.points);
+        };
         for (const poly of doc.items) {
-          if (poly.kind !== "polygon" || poly.cutout || !Array.isArray(poly.points) || poly.points.length < 3 || !(Math.abs(area(poly.points)) > EPS)) continue;
+          if (poly.kind !== "polygon" || poly.cutout || poly.shelved || !Array.isArray(poly.points) || poly.points.length < 3 || !(Math.abs(area(poly.points)) > EPS)) continue;
           const li = S().copperIndex(poly.layer), pb = box(poly.points);
           for (const g of missing) {
-            if (li < 0 || g.copperIndex.has(li) || !boxesMeet(pb, g.box) || !areaOverlap(poly.points, g.points)) continue;
+            if (li < 0 || g.copperIndex.has(li) || !pourIn(poly, pb, g)) continue;
             const r = first("flexLayers", {net:poly.net || "", layer:poly.layer, span:[li, li]});
             if (r) flag(r, {id:poly.id, title:"Polygon " + (poly.name || poly.id) + " in " + g.name, detail:"Pour layer " + label(li) + " does not exist in region " + g.name, at:poly.points[0]});
           }

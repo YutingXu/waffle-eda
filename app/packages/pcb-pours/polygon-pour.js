@@ -4079,8 +4079,18 @@ globalThis.WafflePolygonPour=(()=>{
     }
     return q;
   }
-  // The regions of a split board: null (one stack), {error} (they cannot be read) or {regions, whole}. lost: a region
-  // of a stack the board does not have. whole: the regions cover the board exactly once, by stacks it has.
+  // The answer `asked` (a Map) keeps for these inputs, else read()'s.
+  function answered(asked,inputs,read){
+    const h=fastHasher();h.value(inputs);
+    const key=h.hex();
+    if(!asked.has(key)){if(asked.size>=1024)asked.clear();asked.set(key,read());}
+    return asked.get(key);
+  }
+  // The regions of a split board: null (one stack), {error} (they cannot be read) or {regions, whole, ends}. lost: a
+  // region of a stack the board does not have. whole: the regions cover the board exactly once, by stacks it has.
+  // ends: what layerEnds said of a pour (a refill of any pour signs them all). Kept by the object regionsResolved gives
+  // for the board's stack and outline.
+  const regionsOf=new WeakMap();
   function boardRegions(doc,defs){
     if(!splitBoard(doc))return null;
     const G=globalThis,st=doc.stackup;
@@ -4093,9 +4103,12 @@ globalThis.WafflePolygonPour=(()=>{
       return {error:e.message};
     }
     if(!R.split)return null;
+    const kept=regionsOf.get(R);if(kept)return kept;
     const unknown=new Set(st.regions.filter(r=>r?.stack!=null&&!R.stacks.includes(r.stack)).map(r=>r.id));
     const regions=R.regions.filter(r=>r.points.every(p=>finite(p?.[0])&&finite(p?.[1]))).map(r=>({points:plainRing(r.points),layers:new Set(r.copper.map(WaffleLayers.keyed)),lost:unknown.has(r.id)}));
-    return {regions,whole:Array.isArray(doc.outline)&&doc.outline.length>=3&&R.coverage.ok&&!unknown.size&&regions.length===R.regions.length};
+    const read={regions,whole:Array.isArray(doc.outline)&&doc.outline.length>=3&&R.coverage.ok&&!unknown.size&&regions.length===R.regions.length,ends:new Map()};
+    regionsOf.set(R,read);
+    return read;
   }
   const wideIsland=({outline:q})=>Math.abs(ringArea2(q))>SAFE*q.reduce((s,p,i)=>s+Math.hypot(p[0]-q[(i+1)%q.length][0],p[1]-q[(i+1)%q.length][1]),0);
   const forwards=flat=>signedArea(flat)<0?reversed(flat):flat;
@@ -4124,9 +4137,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(!(P.boardClearance>0)||!list.length)return false;
     const W=workBox(doc,P.outline),reach=clipBox(W.work,P.boardClearance+1);
     const near=list.filter(({box})=>areaOverlaps(box,reach)&&!areaOverlaps(box,W.work));if(!near.length)return false;
-    const key=JSON.stringify([P.outline,W.work,P.boardClearance,P.arcApproximation]);
-    if(!beside.has(key)){if(beside.size>=1024)beside.clear();beside.set(key,near.some(({ring})=>meetsEdge(ring,P,W)));}
-    return beside.get(key);
+    return answered(beside,[P.outline,W.work,P.boardClearance,P.arcApproximation],()=>near.some(({ring})=>meetsEdge(ring,P,W)));
   }
   // layerEnds(doc, defs, P): null where the layer of the pour P (settings) is there all over it, else
   //   {islands, signed, uncertain}: the areas without the layer that reach the pour ([{outline, holes}], mm), what of
@@ -4137,7 +4148,11 @@ globalThis.WafflePolygonPour=(()=>{
     const B=boardRegions(doc,defs);
     if(!B)return null;
     if(B.error)return {error:"The board regions cannot be read ("+B.error+"), so the pour cannot tell where "+P.layer+" exists."};
-    const W=workBox(doc,P.outline),{poly,board,work}=W,c=P.boardClearance,layer=WaffleLayers.keyed(P.layer);
+    const layer=WaffleLayers.keyed(P.layer);
+    return answered(B.ends,[layer,P.outline,P.boardClearance,P.arcApproximation],()=>endsIn(doc,B,P,layer));
+  }
+  function endsIn(doc,B,P,layer){
+    const W=workBox(doc,P.outline),{poly,board,work}=W,c=P.boardClearance;
     if(!(work[0]<work[2]&&work[1]<work[3]))return null;
     // Only the regions in reach of the pour: they are what it signs, so one far away must not move a joined corner.
     const reach=clipBox(work,c+1),regions=B.regions.filter(r=>areaOverlaps(boxOf(r.points.flat()),reach));
@@ -8691,7 +8706,7 @@ globalThis.WafflePolygonPour=(()=>{
     // A moved upstream outline can lose a current dependency while its retained copper still
     // occupies the old site. A result calculated against its intended position is unverified too.
     const deps=pourDependencies(ctx.doc,ctx.defs,ctx.list,ctx.options,ctx.previous);
-    const eligible=evaluatedPours(ctx.doc),selected=ctx.options.only?new Set(ctx.options.only):null,ids=[];
+    const eligible=WaffleCopper.evaluated(ctx.doc),selected=ctx.options.only?new Set(ctx.options.only):null,ids=[];
     forwardMarkPrerequisites(ctx.list,deps,(p,j)=>!ctx.unavailable[j]&&(!selected||eligible.has(p.id)||selected.has(p.id)),i=>ctx.unavailable[i],(p,j)=>{
       ctx.unavailable[j]=1;
       if(stats[p.id]){
@@ -9831,7 +9846,7 @@ globalThis.WafflePolygonPour=(()=>{
 
     if(cachedOnly===true)return null;
     const context=project===options.project?options:{...options,project};
-    const source=sourceMode(doc),evaluated=evaluatedPours(doc);
+    const source=sourceMode(doc),evaluated=WaffleCopper.evaluated(doc);
     const active=polygons(doc);
     const unpoured=active.filter(p=>!evaluated.has(p.id)).map(p=>p.id);
     const owners=Object.create(null);
@@ -9969,7 +9984,7 @@ globalThis.WafflePolygonPour=(()=>{
   // old position of a moved object through the pour signatures.)
   function affected(doc,ids,defs,options={}){
     const reach=ruleReach(pourRules(doc,options),options);
-    const list=polygons(doc),poured=evaluatedPours(doc);
+    const list=polygons(doc),poured=WaffleCopper.evaluated(doc);
     const byId=new Map((doc.items||[]).map(i=>[i.id,i])),hit=new Set();
     const after=p=>{const k=list.indexOf(p);for(const q of list.slice(k))if(q===p||q.layer===p.layer&&poured.has(q.id))hit.add(q.id);};
     for(const id of ids||[]){
@@ -10165,7 +10180,7 @@ globalThis.WafflePolygonPour=(()=>{
   }
 
   function pendingPlanes(doc){
-    const evaluated=evaluatedPours(doc);
+    const evaluated=WaffleCopper.evaluated(doc);
     return polygons(doc).filter(p=>p.powerPlane&&!evaluated.has(p.id)).map(p=>p.id);
   }
 
@@ -10245,13 +10260,7 @@ globalThis.WafflePolygonPour=(()=>{
   const known=new Map();
   function noteKnown(){for(const d of live.host?.project?.()?.documents||[])if(d.kind==="pcb"&&!known.has(d.id))known.set(d.id,new Set((d.items||[]).filter(i=>i.kind==="polygon").map(i=>i.id)));}
   const added=(doc,id)=>{const k=known.get(doc.id);if(!k||k.has(id))return false;const i=(doc.items||[]).find(x=>x.id===id);return !!i&&!i.shelved&&!i.cutout;}; // known pours first: no item scan per pour
-  function evaluatedPours(doc){
-    const d=doc.pcbDrawing,ids=new Set([...Object.keys(d?.pourSignatures||{}),...(WaffleCopper.unverified(d)||[])]);
-    if(d)for(const p of doc.items||[])if(p.kind==="polygon"&&p.copperBasis)ids.add(p.id);
-    for(const r of WaffleCopper.regions(doc))if(r.polygon!=null)ids.add(r.polygon);
-    return ids;
-  }
-  function eligibleStale(doc,staleIds,evaluated=evaluatedPours(doc)){
+  function eligibleStale(doc,staleIds,evaluated=WaffleCopper.evaluated(doc)){
     if(!staleIds.length)return [];
     return staleIds.filter(id=>evaluated.has(id)||added(doc,id));
   }
@@ -10367,7 +10376,7 @@ globalThis.WafflePolygonPour=(()=>{
     // The usual source-adoption path handles those edits with its provenance checks.
     if(drawing?.sourceFill||drawing?.pourSignatureVersion===3||
       (doc.items||[]).some(i=>i.sourcePour!=null))return {unsupported:true};
-    const options=heldRules(doc,{project,area,mirrorSignatures,slices:true,reuse:false,ruleSet}),keep=new Set(known),evaluated=evaluatedPours(doc);
+    const options=heldRules(doc,{project,area,mirrorSignatures,slices:true,reuse:false,ruleSet}),keep=new Set(known),evaluated=WaffleCopper.evaluated(doc);
     const eligible=id=>evaluated.has(id)||!keep.has(id);
     const basis=yield* pauses(polygonBasisSteps(doc,defs,options,SLICE_CHUNK));
     let sigs=yield* pauses(regionSignatureSteps(basis,drawing?.pours||[],SLICE_CHUNK));
@@ -11184,7 +11193,7 @@ globalThis.WafflePolygonPour=(()=>{
     const ready=regions=>({state:regions.length?"current":"none",regions,filled:[],pending:[],imported,...said});
     if(!report.source&&!report.stale.length&&!report.unpoured.length&&!report.reason)return ready(report.regions);
     const active=polygons(doc);
-    const evaluated=evaluatedPours(doc);
+    const evaluated=WaffleCopper.evaluated(doc);
     if(options.evaluatedOnly)for(const i of doc.items)if(i.sourcePour!=null)evaluated.add(i.sourcePour);
     const requested=ids=>options.evaluatedOnly?ids.filter(id=>evaluated.has(id)):ids;
     const pending=ids=>({state:"pending",regions:null,filled:[],pending:ids,imported});
@@ -11886,7 +11895,7 @@ globalThis.WafflePolygonPour=(()=>{
       return;
     }
     tiles.building=null;tiles.quick=false;tiles.full=false;
-    const evaluated=mirror?evaluatedPours(doc):null;
+    const evaluated=mirror?WaffleCopper.evaluated(doc):null;
     // A mirror preview reads only the edited objects, so it is for boards where an edit changes no
     // other object's rules: no automatic connect styles, and rule scopes the kit can narrow (each
     // preview then asks the table what the edit touched; anything beyond the edited objects and the
@@ -11959,7 +11968,7 @@ globalThis.WafflePolygonPour=(()=>{
       tiles.warm=null;
       if(tiles.state||tiles.building||tiles.busy||!liveEnabled()||tileDragging()||H!==live.host||
           H.doc?.()!==doc||H.project?.()!==project||H.revision?.()!==rev||!mirrorTileBoard(doc,project))return;
-      const active=polygons(doc),evaluated=evaluatedPours(doc),autoRules=hasConnectRules(pourRules(doc,{project}),"auto");
+      const active=polygons(doc),evaluated=WaffleCopper.evaluated(doc),autoRules=hasConnectRules(pourRules(doc,{project}),"auto");
       if(active.some(p=>!evaluated.has(p.id)||autoConnections(settings(p),autoRules))||!narrowScopes(doc,H.defs(),project))return;
       tileRebuild();
     });
