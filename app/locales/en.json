@@ -4993,6 +4993,7 @@
   "thermal.over_limit": "Over limit",
   "thermal.overlay": "Overlay",
   "thermal.part": "Part",
+  "thermal.pdn_all_rails": "PDN, all rails",
   "thermal.pdn_analyser_currents": "PDN analyser currents",
   "thermal.pdn_i_r_losses": "PDN I²R losses",
   "thermal.pdn_losses_need_the_pdn_analyzer_module": "PDN losses need the PDN Analyzer module.",

@@ -150,6 +150,42 @@ const rules = (props, extra = {}) => {
   assert.equal(mcp.rows.length, 1); assert.equal(mcp.rows[0].id, "t1"); assert.equal(mcp.rows[0].current_basis, "pdn");
   log("PDN-driven: t1 carries " + v[0].current.actual + " A (fails), t2 0.2 A (passes); check() " + chk.summary.ms + " ms");
 }
+// ---- 6b. rails that share a track or feed each other: the larger of each rail alone and all rails together
+{
+  // Two rails between parts at x 10 and x 60, returning over one 1 mm GND track g. The second supply's return point is
+  // reached by gl only, the second load's by gr. fed: the second supply is a regulator fed by 5V.
+  const pads = [pad(1, 0, 0, 2, 2), pad(2, 0, 6, 2, 2), pad(3, 6, 0, 2, 2)], defs3 = new Map([["c", {id: "c", name: "c", footprint: {pads, shapes: []}}]]);
+  const place = (ref, x, y, pinNets) => ({...part(ref, ref, x, y, ""), def: "c", pinNets}), track = (id, net, width, points) => ({id, kind: "track", net, layer: "Top", width, points});
+  const rails = fed => {
+    const x2 = fed ? 40 : 10, d = {...board(.25), outline: [[0, 0], [70, 0], [70, 35], [0, 35]], items: [place("J1", 10, 10, {1: "5V", 2: "GND"}), place("U1", 60, 10, {1: "5V", 2: "GND"}),
+      place("J2", x2, 22, {1: "3V3", 2: "GND", ...(fed ? {3: "5V"} : {})}), place("U2", 60, 22, {1: "3V3", 2: "GND"}),
+      track("s1", "5V", 3, [[10, 10], [60, 10]]), track("s2", "3V3", 3, [[x2, 22], [60, 22]]), track("g", "GND", 1, [[10, 16], [60, 16]]), track("gr", "GND", 4, [[60, 16], [65, 16], [65, 28], [60, 28]]),
+      ...(fed ? [track("in", "5V", 1, [[46, 22], [46, 10]]), track("gl", "GND", 2, [[40, 28], [40, 16]])] : [track("gl", "GND", 4, [[10, 16], [5, 16], [5, 28], [10, 28]])])]};
+    d.pdn = P.normalize({nets: [["5V", 5, "J1", "U1"], ["3V3", 3.3, "J2", "U2"]].map(([net, voltage, ref, load]) => ({net, voltage, source: {ref}, loads: [{ref: load, current: 1.5}], returnNet: "GND"}))});
+    return d;
+  };
+  const checked = d => { const r = C.check(d, defs3, {source: "pdn", max_rise: 10}); return {...r, by: Object.fromEntries(r.rows.map(x => [x.id, x]))}; };
+  const two = checked(rails(false));
+  near(two.by.g.current, 3, .01, "a track that two rails share carries both");
+  assert.deepEqual([two.by.g.ok, two.by.g.together, two.violations.map(v => v.id)], [false, true, ["g"]]);
+  assert.match(two.violations[0].detail, /^3\.00 A \(PDN, all rails together\) raises/);
+  assert.ok(two.by.gl.current > 1.5 && !two.by.gl.together, "the return to the second supply keeps its own rail's current, which the rails together do not show (" + two.by.gl.current + " A)");
+  assert.equal(two.by.s1.together, false, "a supply that feeds no other is as it is alone");
+  const fed = checked(rails(true)), iin = 1.5 * 3.3 / (.88 * 5);
+  near(fed.by.in.current, iin, .01, "the track into a regulator carries its input current");
+  assert.deepEqual([fed.by.s1, fed.by.in].map(r => r.together), [true, true]);
+  assert.ok(fed.by.s1.current > 1.5 + iin, "and the supply before it both");
+  near(fed.by.g.current, 3.05, .02, "a shared return in a cascade"); assert.equal(fed.by.g.ok, false);
+  // Solves: rails 4, and those that differ with all rails together: the shared return, and a supply that feeds another. The total is said right.
+  const run = (d, refuse) => { const said = []; let act = WaffleJobs.start("thermal.capacity", {doc: d, defs: defs3, opts: {source: "pdn"}}); while (act.do === "ask") { said.push(act.progress.done + "/" + act.progress.total); act = WaffleJobs.answer(act.id, act.request.id, said.length === refuse ? {error: Error("Too many cells.")} : {value: P.core.compute(act.request.input)}); } return {said, value: act.value}; }, solves = d => run(d).said;
+  assert.deepEqual(solves(rails(false)), ["0/5", "1/5", "2/5", "3/5", "4/5"]); assert.equal(solves(rails(true)).length, 6);
+  const apart = rails(false); apart.pdn.nets[1].returnNet = ""; assert.equal(solves(apart).length, 3, "rails that share nothing need no more solves");
+  const refused = run(rails(false), 3), g = refused.value.rows.find(r => r.id === "g"); // the second supply
+  assert.deepEqual([refused.said.length, g.together, g.ok, refused.value.summary.railsNotSolved], [3, false, true, [{net: "3V3", reason: "Too many cells."}]], "a rail the solver refuses adds no current to the shared track");
+  const host = {project: () => ({documents: [rails(false)], library: [], rules: null}), board: p => p.documents[0], defsOf: () => defs3};
+  assert.deepEqual(Object.fromEntries(C.headless({source: "pdn"}, host).rows.map(r => [r.id, r.pdn_rails])), {g: "together", gl: "alone", gr: "alone", s1: "alone", s2: "alone"});
+  log("Shared tracks: two 1.5 A rails over one GND track are checked at " + two.by.g.current.toFixed(2) + " A, a regulator's input at " + fed.by.in.current.toFixed(2) + " A");
+}
 // ---- 7. the PDN current cache is keyed on the solver input: any edit the solve sees misses it
 {
   // J1 and U1 have a VBUS pin and a GND pin; each net has a direct track and a detour, and GND is the return net.
@@ -189,7 +225,7 @@ const rules = (props, extra = {}) => {
   let built = 0, serialised = 0;
   const stringify = JSON.stringify, counted = fn => {
     built = serialised = 0;
-    globalThis.WafflePDN = {...P, job: (...a) => (built++, P.job(...a)), analyze: (...a) => (built += 2, P.analyze(...a))};
+    globalThis.WafflePDN = {...P, job: (...a) => (built++, P.job(...a)), prepareSystem: (...a) => { const plan = P.prepareSystem(...a); built += plan.solves; return plan; }};
     JSON.stringify = (...a) => (serialised++, stringify(...a));
     try { return fn(); } finally { globalThis.WafflePDN = P; JSON.stringify = stringify; }
   };

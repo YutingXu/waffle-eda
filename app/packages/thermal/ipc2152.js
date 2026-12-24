@@ -212,7 +212,9 @@ globalThis.WaffleIPC2152 = (() => {
   // ---------------------------------------------------------------- PDN currents
   // Per-object currents from the PDN Analyzer setups saved with the board (doc.pdn): tracks
   // (max |I| over their pieces; wide tracks on the grid: J·w·t sampled along the centreline) and
-  // vias (barrel current). Cached per board. With a journal's versions of the board and of all it
+  // vias (barrel current). Each is the larger of two solves: of its rail alone, and of all rails together
+  // (together: true), which adds up what the rails share but takes the return points of separate supplies as
+  // one, so that a return to the second supply can show no current. Cached per board. With a journal's versions of the board and of all it
   // reads (other documents, project, library), the key is those versions with the items array and
   // defs, and a hit builds nothing. The journal is the caller's (opts.journal: the one the DRC engine
   // reads, the undo store on the main thread or the board mirror's in the DRC worker), else the undo
@@ -242,12 +244,24 @@ globalThis.WaffleIPC2152 = (() => {
     const stamp = journalStamp(doc, opts.journal), hit = !opts.fresh && pdnCache.get(doc);
     if (stamp && hit?.stamp === stamp && hit.items === doc.items && hit.defs === defs) return hit.out;
     const saved = P.read(doc), setup = saved.nets.filter(n => n.enabled);
-    const jobs = setup.map(n => { const j = which => { try { return P.job(doc, defs, n, saved, which); } catch (e) { return e.message; } }; return [j("supply"), n.returnNet ? j("return") : null]; });
-    const fp = stamp ? null : fingerprint([saved, jobs]);
+    const lost = (n, reason) => { out.failed.push({net: n.net || "(no net)", reason}); out.notes.push("PDN " + n.net + ": " + reason); };
+    for (const n of setup) if (!n.net) lost(n, "Choose the power net.");
+    const plan = P.prepareSystem(doc, defs, saved, {autoUpstream: true, onFail: (n, e) => lost(n, e.message)});
+    // A rail that feeds no other and shares no return is the same job alone and together, solved once.
+    const together = [], rails = setup.flatMap(n => {
+      const s = plan?.supplyJobs.get(n.id), r = plan?.returnJobs.find(x => x.rails.some(y => y.id === n.id)), feeds = s?.loads.some(l => l.derivedFrom);
+      if (!s) return [];
+      const alone = which => { try { return P.job(doc, defs, n, saved, which); } catch (e) { return e.message; } };
+      if (feeds) together.push(s.job);
+      if (r?.job && (feeds || r.rails.length > 1) && !together.includes(r.job)) together.push(r.job);
+      return [{rail: n, jobs: [feeds ? alone("supply") : s.job, r && (feeds || r.rails.length > 1 ? alone("return") : r.job || r.error)]}];
+    });
+    const jobs = [...rails.map(r => r.jobs), together];
+    const fp = stamp ? null : fingerprint([saved, out.failed, jobs]);
     if (fp && hit?.fp === fp) return hit.out;
     const entry = {stamp, items: doc.items, defs, fp, out};
     if (!setup.length) { out.notes.push("No PDN analyser setup is saved with this board (Tools › PDN analyser…), so there are no analysed currents."); pdnCache.set(doc, entry); return out; }
-    const put = (map, id, v) => { const p = map.get(id); if (!p || v.current > p.current) map.set(id, v); };
+    const put = (map, id, v) => { const p = map.get(id); if (!p || v.current > p.current * (v.together ? 1 + 1e-9 : 1)) map.set(id, v); };
     const tMap = new Map(P.copperStack(doc, defs).map(l => [l.key, l.t]));
     const nets = new Set(jobs.flat().map(j => j?.meta?.net)), lines = (doc.items || []).filter(it => it.kind === "track" && nets.has(it.net) && !it.fill && Array.isArray(it.points))
       .map(({id, net, layer, width, points}) => ({id, net, layer: layer || "Top", width, points: points.map(p => [p[0], p[1]])}));
@@ -256,22 +270,24 @@ globalThis.WaffleIPC2152 = (() => {
     const total = jobs.flat().filter(j => j?.meta).length;
     let done = 0;
     const solve = function* (j) {
-      if (typeof j === "string") return j;
+      if (!j?.meta) return j;
       yield {progress: {label: j.meta.net, done: done++, total}};
       try { return yield* WaffleCopperSolver.step("pdn.solve", j); } catch (e) { return e.message; }
     };
-    for (const [ni, n] of setup.entries()) {
-      const supply = yield* solve(jobs[ni][0]);
-      if (typeof supply === "string") { out.failed.push({net: n.net || "(no net)", reason: supply}); out.notes.push("PDN " + n.net + ": " + supply); continue; }
-      out.ran = true;
-      for (const res of [supply, jobs[ni][1] && (yield* solve(jobs[ni][1]))]) {
+    let refused = false; // the solver refused a supply: the rails together carry its current, so they are not used
+    for (const {rail, jobs: list, ...set} of [...rails, {jobs: together, together: true}]) {
+      if (set.together && refused) break;
+      for (const [k, j] of list.entries()) {
+        const res = yield* solve(j);
+        if (rail && !k && typeof res === "string") { lost(rail, res); refused = true; break; }
         if (!res || typeof res === "string") continue;
+        out.ran = true;
         const m = res.meta, ids = m.ids, ch = res.chain;
         out.nets.add(m.net);
         for (let k = 0; k < ch.n; k++) {
           const cur = Math.abs(ch.i[k]);
           if (!(cur === cur)) continue;
-          put(out.tracks, ids.tracks[ch.track[k]], {current: cur, at: [(ch.geo[4 * k] + ch.geo[4 * k + 2]) / 2, (ch.geo[4 * k + 1] + ch.geo[4 * k + 3]) / 2], net: m.net});
+          put(out.tracks, ids.tracks[ch.track[k]], {current: cur, at: [(ch.geo[4 * k] + ch.geo[4 * k + 2]) / 2, (ch.geo[4 * k + 1] + ch.geo[4 * k + 3]) / 2], net: m.net, ...set});
         }
         // Wide tracks (on the grid): sample J along the centreline.
         const wide = new Set(), trackIndex = new Map(ids.tracks.map((id, k) => [id, k]));
@@ -293,9 +309,9 @@ globalThis.WaffleIPC2152 = (() => {
               if (j > best) { best = j; at = [x, y]; }
             }
           }
-          if (at) put(out.tracks, it.id, {current: best * it.width * t, at, net: m.net, sampled: true});
+          if (at) put(out.tracks, it.id, {current: best * it.width * t, at, net: m.net, sampled: true, ...set});
         }
-        res.pads.forEach((p, k) => { const id = ids.pads[k]; if (id?.via && p.sections.length) put(out.vias, id.id, {current: Math.abs(p.i), at: id.at, net: m.net}); });
+        res.pads.forEach((p, k) => { const id = ids.pads[k]; if (id?.via && p.sections.length) put(out.vias, id.id, {current: Math.abs(p.i), at: id.at, net: m.net, ...set}); });
       }
     }
     pdnCache.set(doc, entry);
@@ -328,7 +344,7 @@ globalThis.WaffleIPC2152 = (() => {
       pdn = true;
       rows.push(P => {
         const hit = (kind === "via" ? P.vias : P.tracks).get(id), an = hit?.current || 0, current = Math.max(req, an);
-        return current > 0 ? make({current, basis: an >= req && an > 0 ? "pdn" : "required", at: hit?.at || null}) : null;
+        return current > 0 ? make({current, ...(an >= req && an > 0 ? {basis: "pdn", together: !!hit.together} : {basis: "required"}), at: hit?.at || null}) : null;
       });
     };
     // Tracks: per segment, the worst one is the row.
@@ -346,7 +362,7 @@ globalThis.WaffleIPC2152 = (() => {
         let at = c.at;
         if (!at) { let bi = 1, bl = -1; for (let s = 1; s < points.length; s++) { const a = points[s - 1], b = points[s], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l > bl) { bl = l; bi = s; } } const a = points[bi - 1], b = points[bi]; at = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; }
         return {kind: "track", id, net, layer: key, label: "Track (" + layerName(key) + ") " + net, width, thickness: L.t, internal: L.internal,
-          current: c.current, basis: c.basis, allowed: res.current, rise, maxRise: r.maxRise, method: res.method, at, rule: r.rule || null, ok: c.current <= res.current * (1 + 1e-9)};
+          current: c.current, basis: c.basis, together: c.together, allowed: res.current, rise, maxRise: r.maxRise, method: res.method, at, rule: r.rule || null, ok: c.current <= res.current * (1 + 1e-9)};
       });
     }
     // Vias: the barrel.
@@ -359,7 +375,7 @@ globalThis.WaffleIPC2152 = (() => {
       const {id, net, x, y} = it, drill = +it.drill || .3, plating = (+r.plating || 25) / 1000;
       add(r, net, "via", id, c => {
         const v = via({drill, plating, rise: r.maxRise, current: c.current, method: r.method === "ipc2221" ? "ipc2221" : "ipc2152"});
-        return {kind: "via", id, net, layer: "Multi", label: "Via " + net, drill: v.drill, plating, current: c.current, basis: c.basis, allowed: v.current, rise: v.rise,
+        return {kind: "via", id, net, layer: "Multi", label: "Via " + net, drill: v.drill, plating, current: c.current, basis: c.basis, together: c.together, allowed: v.current, rise: v.rise,
           maxRise: r.maxRise, method: v.method, at: [x, y], rule: r.rule || null, ok: c.current <= v.current * (1 + 1e-9)};
       });
     }
@@ -397,7 +413,7 @@ globalThis.WaffleIPC2152 = (() => {
     const collected = collect(doc, defs, {ruleFor, set});
     return rowsOf(collected, collected.pdn ? pdnCurrents(doc, defs, {journal}) : null);
   }
-  const detailOf = x => fmtA(x.current) + (x.basis === "pdn" ? " (PDN)" : "") + " raises this " + (x.kind === "via" ? "via barrel (" + r4(x.drill) + " mm hole, " + r4(x.plating * 1000) + " µm)" : x.kind === "pad" ? "pad (" + r4(x.width) + " mm wide)" : r4(x.width) + " mm track") +
+  const detailOf = x => fmtA(x.current) + (x.together ? " (PDN, all rails together)" : x.basis === "pdn" ? " (PDN)" : "") + " raises this " + (x.kind === "via" ? "via barrel (" + r4(x.drill) + " mm hole, " + r4(x.plating * 1000) + " µm)" : x.kind === "pad" ? "pad (" + r4(x.width) + " mm wide)" : r4(x.width) + " mm track") +
     " by " + fmtT(x.rise) + " > " + x.maxRise + " °C; it carries " + fmtA(x.allowed) + " at " + x.maxRise + " °C (" + METHODS[x.method] + ")";
 
   // ---------------------------------------------------------------- DRC hook (rules.js currentCapacity)
@@ -462,7 +478,7 @@ globalThis.WaffleIPC2152 = (() => {
     const p = host.project(), doc = host.board(p, a.document_id), defs = host.defsOf(p);
     const r = check(doc, defs, a, p), lim = a.max_rows ?? 100;
     const row = x => ({kind: x.kind, id: x.id, net: x.net, layer: x.layer, ...(x.width != null ? {width_mm: r4(x.width)} : {}), ...(x.drill != null ? {drill_mm: r4(x.drill), plating_um: r4(x.plating * 1000)} : {}),
-      current_a: r4(x.current), current_basis: x.basis, allowed_a: r4(x.allowed), rise_c: r4(x.rise), max_rise_c: x.maxRise, method: x.method, at: x.at ? [r4(x.at[0]), r4(x.at[1])] : null, rule: x.rule, ok: x.ok});
+      current_a: r4(x.current), current_basis: x.basis, ...(x.basis === "pdn" ? {pdn_rails: x.together ? "together" : "alone"} : {}), allowed_a: r4(x.allowed), rise_c: r4(x.rise), max_rise_c: x.maxRise, method: x.method, at: x.at ? [r4(x.at[0]), r4(x.at[1])] : null, rule: x.rule, ok: x.ok});
     const rows = a.only_failing ? r.rows.filter(x => !x.ok) : r.rows;
     return {document_id: doc.id, units: {length: "mm", current: "A", temperature: "°C"},
       model: "IPC-2152 universal chart with copper-weight, board-thickness, plane and conductivity modifiers (NinjaCalc curve fits), or the Brooks & Adam fit, or IPC-2221; vias as the plated barrel pi*(d+t)*t on the baseline chart. Each conductor is treated as isolated in still air.",
