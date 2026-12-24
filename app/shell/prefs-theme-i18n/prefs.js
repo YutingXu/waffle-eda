@@ -191,8 +191,7 @@ globalThis.WafflePrefs = (() => {
   // Editor state a preference drives directly (WaffleNavHost.setPref); the menu toggles for the
   // same state write back through WafflePref.set, so both stay in step.
   const LIVE = /^(pcb\.(rerouteOnDrag|smartGuides|hud|designatorsFollow|trackWidth|showRatsnest)|schematic\.hopOvers|routing\.liveReturnPath)$/;
-  // Where each preference is read. tests/prefs-wiring.cjs checks every key a page shows is listed
-  // here and that each file named reads that key; "prefs.js" readers are checked by behaviour.
+  // Where each preference is read (tests/editor/prefs-wiring.cjs: every key a page shows is here, and each file reads it).
   const RP = "shell/prefs-theme-i18n/prefs.js", RF = "packages/pcb-routing/route-feel.js", RA = Object.freeze(["kernel/runtime/adaptive.js"]);
   const READERS = Object.freeze({
     "general.units": ["shell/workbench/editor.js", "packages/editor-tools/templates.js"], "general.autosave": ["shell/project-io-staging/autosave.js", "shell/project-io-staging/folder-drafts.js"], "general.autosaveMinutes": ["shell/project-io-staging/folder-drafts.js"],
@@ -204,7 +203,7 @@ globalThis.WafflePrefs = (() => {
     "pcb.rerouteOnDrag": ["shell/workbench/editor.js"], "pcb.smartGuides": ["shell/workbench/editor.js"], "pcb.hud": ["shell/workbench/editor.js"], "pcb.showRatsnest": ["shell/workbench/editor.js"], "pcb.designatorsFollow": ["shell/workbench/editor.js"],
     "pcb.trackWidth": ["packages/pcb-routing/router.js", "shell/workbench/editor.js"], "pcb.viaDiameter": ["packages/pcb-routing/router.js"], "pcb.viaDrill": ["packages/pcb-routing/router.js"], "pcb.importRules": ["packages/translator-worker/import-rules.js"],
     "pcb.livePours": ["packages/pcb-pours/polygon-pour.js"], "pcb.livePourDrag": ["packages/pcb-pours/polygon-pour.js"],
-    "routing.spaceCyclesCorner": [RF], "routing.padEntry": [RF], "routing.snapLabels": [RF], "routing.cornerGlyph": [RF],
+    "routing.spaceCyclesCorner": [RF, "shell/commands-keymap/keymap.js"], "routing.padEntry": [RF], "routing.snapLabels": [RF], "routing.cornerGlyph": [RF],
     "routing.cornerStyle": [RF], "routing.conflictMode": [RF], "routing.glossEffort": [RF], "routing.pushVias": [RF], "routing.neckDown": [RF], "routing.jitterTolerance": [RF], "routing.liveReturnPath": [RF, "packages/si/return-path.js"],
     "routing.dragReroute": ["packages/pcb-routing/drag-reroute.js"], "routing.dragRerouteCap": ["packages/pcb-routing/drag-reroute.js"], "routing.dragRerouteDepth": ["packages/pcb-routing/drag-reroute.js"],
     "checks.courtyard": ["packages/drc/rules.js"], "library.starterInNewProjects": ["shell/workbench/start-page.js"], "general.layoutByKind": ["shell/workbench/dock.js"], "keyboard.peekCheatsheet": ["packages/onboarding-compat/vscode-keys.js"],

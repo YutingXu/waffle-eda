@@ -25,9 +25,10 @@ globalThis.WaffleMacrosUI = (() => {
   function available(id) {
     try { B.resolve(id, "macro"); return true; } catch { return false; }
   }
-  function shortcut(binding) {
-    if (!binding) return null;
-    try { return G.WaffleShortcut.render(binding, {variant:"inline"}); } catch { return K.el("span", "ui-row-meta", binding); }
+  // The macro's key now: the user can move it from Keyboard Shortcuts. An off workspace's macros have no command.
+  function shortcut(m) {
+    const key = G.WaffleKeymap.hintKey(P + "alias." + m.alias);
+    return key ? G.WaffleShortcut.render(key, {variant:"inline"}) : undefined;
   }
   async function renderCatalogue() {
     const {records} = await read("list");
@@ -43,7 +44,7 @@ globalThis.WaffleMacrosUI = (() => {
       const missing = m.steps.filter(s => !available(s.command));
       const detail = [m.alias, m.steps.length + (m.steps.length === 1 ? " step" : " steps"), m.selectionOnly && "needs a selection",
         missing.length && "uses " + commandTitle(missing[0].command) + ", which is off"].filter(Boolean).join(" · ");
-      const row = K.row({title:m.name, detail, meta:shortcut(m.shortcut) ?? undefined, state:missing.length ? "broken" : undefined, role:"listitem",
+      const row = K.row({title:m.name, detail, meta:shortcut(m), state:missing.length ? "broken" : undefined, role:"listitem",
         actions:[K.button("Run…", {variant:"quiet", size:"sm", disabled:!!missing.length, run:() => run(m)}),
           U.more("More actions for " + m.name, [{label:"Edit", run:() => edit(m)}, {label:"Step through…", enabled:!missing.length, run:() => run(m, {stepwise:true})},
             {label:"Export…", run:() => exportMacro(m)}, "-", {label:"Delete…", run:() => remove(m)}])]});

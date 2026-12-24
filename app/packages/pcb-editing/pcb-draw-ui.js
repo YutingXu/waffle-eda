@@ -63,34 +63,30 @@ globalThis.WafflePCBDrawUI = (() => {
   const bends = s => s.def.kind === "poly" || s.def.kind === "line";
   function prompt(s) {
     const n = s.pts.length, k = s.def.kind;
-    // The keys that the chosen set gives a command in this tool; a command without one is left out.
-    const facts = {tool: "pcb-draw", count: 0, canProperties: true, rotatable: !!turning(s), corners: bends(s), takesBack: !bends(s)};
-    const key = action => WaffleKeymap.hintFor(action, "pcb", facts), says = (action, does) => key(action) ? " " + key(action) + " " + does + "." : "";
-    const enter = key("place-at-pointer");
-    const corners = says("route-back", "removes the last vertex") + " " + CORNER_NAMES[prefs.corner] + "." + says("route-bend", "flips the corner") + says("route-mode", "changes the mode");
+    const corners = "[ {route-back} removes the last vertex.] " + CORNER_NAMES[prefs.corner] + ".[ {route-bend} flips the corner.][ {route-mode} changes the mode.]";
     if (s.def.group === "polygon-slice") {
       const scope = s.sliceIds?.length ? " (" + s.sliceIds.length + " selected)" : "";
       const gapNote = prefs.slice.gap > 0 ? " · gap " + fmt(prefs.slice.gap) : "";
-      return (n ? "Click to add a slice corner. Right-click, double-click" + (enter ? " or " + enter : "") + " slices." : "Click to start the slice line" + scope + ".") + gapNote + says("tool-properties", "sets the gap width") + corners + " Esc cancels.";
+      return (n ? "Click to add a slice corner. Right-click, double-click[ or {place-at-pointer}] slices." : "Click to start the slice line" + scope + ".") + gapNote + "[ {tool-properties} sets the gap width.]" + corners + " Esc cancels.";
     }
-    const tail = says("tool-properties", "opens the properties") + " Esc ends.";
+    const tail = "[ {tool-properties} opens the properties.] Esc ends.";
     switch (k) {
-      case "point": return "Click to place a pad." + says("rotate-ccw", "rotates") + tail;
+      case "point": return "Click to place a pad.[ {rotate-ccw} rotates.]" + tail;
       case "rect": return (n ? "Click the opposite corner." : "Click the first corner.") + (s.def.group === "board-cutout" ? " Esc ends." : tail);
-      case "poly": return (n < 3 ? "Click to add vertices." : "Click the first vertex, double-click" + (enter ? ", " + enter : "") + " or Esc to close.") + corners;
-      case "line": return (n ? "Click to add a corner. Right-click" + (enter ? ", " + enter : "") + " or Esc finishes." : "Click the start of the line.") + corners;
-      case "arc-center": return ["Click the arc centre.", "Click the start point (radius).", "Click the end point." + says("rotate-ccw", "reverses the direction")][n] + tail;
-      case "arc-edge": return (n ? "Click the end point." + says("rotate-ccw", "flips the side") : "Click the start point.") + tail;
+      case "poly": return (n < 3 ? "Click to add vertices." : "Click the first vertex, double-click[, {place-at-pointer}] or Esc to close.") + corners;
+      case "line": return (n ? "Click to add a corner. Right-click[, {place-at-pointer}] or Esc finishes." : "Click the start of the line.") + corners;
+      case "arc-center": return ["Click the arc centre.", "Click the start point (radius).", "Click the end point.[ {rotate-ccw} reverses the direction.]"][n] + tail;
+      case "arc-edge": return (n ? "Click the end point.[ {rotate-ccw} flips the side.]" : "Click the start point.") + tail;
       case "arc-3pt": return ["Click the start point.", "Click the end point.", "Click a point on the arc."][n] + tail;
       case "dim": {
         const t = s.def.dim;
         if (t === "radial") return (n ? "Click to place the leader." : "Click an arc, via or round pad, or the centre.") + tail;
-        if (t === "angular") return ["Click the vertex.", "Click a point on the first leg.", "Click a point on the second leg.", "Click to place the arc." + says("rotate-ccw", "picks the outer angle")][n] + tail;
-        return ["Click the first point.", "Click the second point.", "Click to place the dimension line." + (t === "linear" ? says("rotate-ccw", "toggles horizontal / vertical") : "")][n] + tail;
+        if (t === "angular") return ["Click the vertex.", "Click a point on the first leg.", "Click a point on the second leg.", "Click to place the arc.[ {rotate-ccw} picks the outer angle.]"][n] + tail;
+        return ["Click the first point.", "Click the second point.", "Click to place the dimension line." + (t === "linear" ? "[ {rotate-ccw} toggles horizontal / vertical.]" : "")][n] + tail;
       }
       case "measure": return n ? "Click the second object." : "Click the first object to measure clearance from. Esc clears.";
-      case "board": return "Drag vertices to reshape, midpoints to add a vertex (Alt: arc), edges to move them." + says("delete", "removes the hovered vertex") + " Esc ends.";
-      case "room": return s.room ? "Drag vertices to reshape, midpoints to add a vertex, edges to move them." + says("delete", "removes the hovered vertex") + " Click another room to switch, Esc ends." : "Click inside a room to edit its shape. Esc ends.";
+      case "board": return "Drag vertices to reshape, midpoints to add a vertex (Alt: arc), edges to move them.[ {delete} removes the hovered vertex.] Esc ends.";
+      case "room": return s.room ? "Drag vertices to reshape, midpoints to add a vertex, edges to move them.[ {delete} removes the hovered vertex.] Click another room to switch, Esc ends." : "Click inside a room to edit its shape. Esc ends.";
     }
     return "";
   }
@@ -236,7 +232,7 @@ globalThis.WafflePCBDrawUI = (() => {
   function closePoly(s, leaving) {
     const pts = cleanPoints(s.pts);
     if (pts.length < 3) { refuse(s, "A polygon needs at least three distinct vertices."); return; }
-    if (selfIntersects(pts)) { refuse(s, "The outline crosses itself.", " Backspace removes vertices; Esc twice discards it."); return; }
+    if (selfIntersects(pts)) { refuse(s, "The outline crosses itself.", "[ {route-back} removes vertices.] Esc twice discards it."); return; }
     if (Math.abs(area(pts)) < 1e-9) { refuse(s, "The outline encloses no area."); return; }
     s.pts = []; s.refs = [];
     if (s.def.group === "pour") {
@@ -251,7 +247,7 @@ globalThis.WafflePCBDrawUI = (() => {
       }
       const dlg = PU.open({...base, doc: d, defs: H.defs(), outline: pts});
       // Cancel keeps the drawn outline so it can be closed again or edited.
-      dlg?.addEventListener?.("close", () => { if (count() === before && active() === s && !s.pts.length) { s.pts = pts; s.kept = true; H.info("Pour cancelled; the outline is kept. Enter reopens the properties, Esc discards it."); H.redraw(); } }, {once: true});
+      dlg?.addEventListener?.("close", () => { if (count() === before && active() === s && !s.pts.length) { s.pts = pts; s.kept = true; H.info("Pour cancelled; the outline is kept.[ {place-at-pointer} reopens the properties.] Esc discards it."); H.redraw(); } }, {once: true});
       H.info("Polygon outline drawn: set its properties. Then click to draw another, or Esc."); H.redraw(); return;
     }
     if (s.def.group === "cutout") {
@@ -1214,7 +1210,7 @@ globalThis.WafflePCBDrawUI = (() => {
       b.onclick = () => { const d = H.doc(); if (!d.outline?.length) { H.info("Set the board perimeter first."); return; } globalThis.WafflePolygonPourUI?.open({...pourBase(), doc: d, outline: d.outline.map(p => [...p])}); };
       sec.append(b);
     }
-    sec.append(el("p", prompt(s), "pcbdraw-hint"));
+    const hint = el("p", null, "pcbdraw-hint"); hint.append(...WaffleNavCommon.shortcutParts(prompt(s))); sec.append(hint);
     panel.append(sec); return true;
   }
   function openProperties() {

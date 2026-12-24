@@ -10,8 +10,8 @@ const DEF = {id: "r", name: "R", category: "R", prefix: "R", value: "1k", symbol
   shapes: [{kind: "path", points: [[-G, -1], [G, -1], [G, 1], [-G, 1]], closed: true}]},
   footprint: {pads: [{number: "1", x: -1, y: 0, w: .8, h: 1, shape: "rect", layer: "Top"}, {number: "2", x: 1.5, y: 0, w: .8, h: 1, shape: "rect", layer: "Top"}], shapes: []}};
 // A command without a key and without an entry of its own on a sheet: there it opens the board and checks that. The
-// sheet's own check, Validate project (ERC), is on Tools.
-const NO_ENTRY = {schematic: ["drc"], pcb: []};
+// sheet's own check, Validate project (ERC), is on Tools. "rotate" is Classic's own name for Rotate clockwise, which has a key and the entry.
+const NO_ENTRY = {schematic: ["rotate", "drc"], pcb: ["rotate"]};
 
 (async () => {
   const browser = await require("../support/playwright.cjs").chromium.launch({channel: "chrome"});
@@ -87,7 +87,7 @@ const NO_ENTRY = {schematic: ["drc"], pcb: []};
 
     // While tuning: the prompt names the keys of the set, and each key changes the value it names in the properties.
     const values = async () => { await page.keyboard.press("Tab"); await page.waitForSelector("dialog[open]"); const v = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll("dialog[open] label")].map(l => [l.textContent.trim(), (l.control || l.querySelector("input"))?.value]))); await page.keyboard.press("Escape"); await wait(); return v; };
-    const PROMPT = {kicad: "4/3 amplitude, 2/1 gap, ,/. mitre, [/] rounding", altium: ",/. amplitude, 3/4 gap, 1/2 mitre, [/] rounding", classic: "1/2 amplitude, 3/4 gap, ,/. mitre, [/] rounding"};
+    const PROMPT = {kicad: "4/3: amplitude. 2/1: gap. ,/.: mitre. [/]: rounding.", altium: ",/.: amplitude. 3/4: gap. 1/2: mitre. [/]: rounding.", classic: "1/2: amplitude. 3/4: gap. ,/.: mitre. [/]: rounding."};
     const KEYS = {kicad: {3: "amplitude-up", 4: "amplitude-down", 1: "gap-up", 2: "gap-down", ",": "miter-down", ".": "miter-up"}, altium: {",": "amplitude-down", ".": "amplitude-up", 3: "gap-down", 4: "gap-up", 1: "miter-down", 2: "miter-up"}, classic: {1: "amplitude-down", 2: "amplitude-up", 3: "gap-down", 4: "gap-up", ",": "miter-down", ".": "miter-up"}};
     for (const [set, keys] of Object.entries(KEYS)) {
       await open("pcb", set, []); await page.evaluate(() => WaffleNavHost.act("length-tune")); await wait(150);
@@ -101,7 +101,7 @@ const NO_ENTRY = {schematic: ["drc"], pcb: []};
       }
       await leave();
     }
-    await open("pcb", "altium", []); await page.evaluate(() => WaffleNavHost.act("length-tune-phase")); await wait(150); assert.match((await see()).status, / ,\/\. distance, 3\/4 tolerance, \[\/\] rounding, .+ properties\.$/); await leave();
+    await open("pcb", "altium", []); await page.evaluate(() => WaffleNavHost.act("length-tune-phase")); await wait(150); assert.match((await see()).status, / ,\/\.: distance\. 3\/4: tolerance\. \[\/\]: rounding\. .+ properties\.$/); await leave();
     await open("pcb", "kicad", []); await page.keyboard.press("7"); await wait(100); await click([10, 30]); await to([35, 30], 5); await see(); await press("Control+l", "length-properties", "tuning", dialog(/tuning/i), 250); await leave();
 
     // With an object in hand.
