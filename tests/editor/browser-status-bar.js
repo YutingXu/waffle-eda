@@ -18,7 +18,7 @@ function publishReviewMarkers(on) {
   }));
   const violation = {type:"clearance", warning:true, title:"Footprint pad", id:footprint.id, at:[footprint.x,footprint.y]};
   const slot = "browser-marker-fixture";
-  WaffleChecks.publish(sheet.id, slot, on ? findings : [], row => WaffleChecks.fromERC(row));
+  WaffleChecks.publish(sheet.id, slot, on ? findings : [], row => WaffleERCFindings.fromERC(row));
   WaffleChecks.publish(board.id, slot, on ? [violation] : [], row => WaffleDRCFindings.fromDRC(row, board));
   h.invalidate();
   return {pin, sheet:sheet.id, board:board.id};

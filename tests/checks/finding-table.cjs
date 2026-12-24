@@ -11,7 +11,7 @@ if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 globalThis.CFB = require(appFile("shared/encoding-crypto/vendor/cfb.min.js"));
 for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "board-shape", "stackup", "viastack", "pcb-appearance", "pcb-pours", "polygon-pour",
   "component-classes", "query", "import-link", "source-file", "sch-import", "altium-rules", "pcb-import", "io", "connectivity", "net-intent", "signals", "rules", "altium-rule-conversion", "import-rules",
-  "stroke-font", "vectorize", "pcb-text-rich", "pcb-text", "pcb-draw", "drc", "checks", "packages/drc/finding-table"]) require(appFile(m + ".js"));
+  "stroke-font", "vectorize", "pcb-text-rich", "pcb-text", "pcb-draw", "drc", "drc-findings", "checks", "packages/drc/finding-table"]) require(appFile(m + ".js"));
 require("../pcb/dense-board.js");
 const R = WaffleRules, T = WaffleFindingTable, K = WaffleChecks;
 const json = v => JSON.stringify(v, (k, x) => x === undefined ? "\u0000undefined" : Number.isNaN(x) ? "\u0000NaN" : Object.is(x, -0) ? "\u0000-0" : x);

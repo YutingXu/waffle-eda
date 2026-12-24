@@ -96,7 +96,7 @@ globalThis.WaffleChecksCross = (() => {
   }
   // The schematic net of each component pin (ref/pin), from the live ERC compile when there is one.
   function schematicNets(p) {
-    const hier = K().live?.().result?.hierarchy, out = new Map();
+    const hier = K().state?.("erc")?.hierarchy, out = new Map();
     for (const n of hier?.nets || []) for (const x of n.pins) out.set(up(x.ref) + "/" + x.pin.number, n.name);
     return out;
   }
@@ -316,7 +316,7 @@ globalThis.WaffleChecksCross = (() => {
       if ((WaffleFindings.RANK[v.severity] ?? 9) < (WaffleFindings.RANK[b.severity] ?? 9)) b.severity = v.severity;
     };
     if (d.kind === "schematic") {
-      const graph = C.live?.().result?.graphs?.find(g => g.doc === d), byRef = partsByRef(d, refs);
+      const graph = C.state?.("erc")?.graphs?.find(g => g.doc === d), byRef = partsByRef(d, refs);
       // (Layout findings are published under a board or the project: the sheets' own layers are not read.)
       const scopes = new Set(["project", ...p.documents.filter(x => x.kind === "pcb").map(x => x.id)]);
       for (const v of C.violations({domain: "layout", scopes})) {

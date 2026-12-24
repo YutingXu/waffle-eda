@@ -10,7 +10,7 @@ const assert = require("node:assert/strict"), {appFile} = require("../support/ap
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "rooms", "stackup", "impedance", "pcb-pours", "pcb-appearance", "zip",
   "vectorize", "pcb-text-rich", "pcb-text", "query-exchange", "altium-rules", "pcb-draw", "component-classes", "query", "net-intent", "signals", "rules", "length-tuning", "design-query-record",
-  "design-query-parser", "design-query-geometry", "design-query-context", "design-query-index", "design-query", "viastack", "polygon-pour", "pour-manager", "connectivity", "drc", "drc-pours", "checks",
+  "design-query-parser", "design-query-geometry", "design-query-context", "design-query-index", "design-query", "viastack", "polygon-pour", "pour-manager", "connectivity", "drc", "drc-pours",
   "import-link", "source-file", "sch-import", "pcb-import", "io", "save-cache", "bom", "altium-rule-conversion", "import-rules", "fab-outputs", "undo-store", "geometry", "land-contours", "edit-summary",
   "dfa", "project-session", "proposal", "via-fence", "plane-planner"]) require(appFile(m + ".js"));
 const {nativeRoundTrip} = require("../support/native-cad.cjs");

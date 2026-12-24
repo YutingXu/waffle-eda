@@ -14,9 +14,10 @@ const assert = require("node:assert/strict");
 const {nativeCADCases}=require("../support/native-cad.cjs");
 const {publicPiDP}=require("../support/public-pidp.cjs");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
-for (const m of ["model", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "board-shape", "stackup", "pcb-appearance", "pcb-pours", "altium-rules",
+globalThis.WafflePref = {get: (k, d) => d};
+for (const m of ["i18n", "model", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "board-shape", "stackup", "pcb-appearance", "pcb-pours", "altium-rules",
   "pcb-draw", "component-classes", "rules", "signals", "viastack", "polygon-pour", "net-ties", "connectivity", "messages", "erc", "drc", "undo-store", "eco",
-  "fab-presets", "packages/fab-outputs/presets/jlcpcb", "pcb-text-rich", "pcb-text", "vectorize", "dfm", "insights", "insights-pcb", "insights-sch", "drc-fixes", "diagnostics", "checks", "drc-view"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "fab-presets", "packages/fab-outputs/presets/jlcpcb", "pcb-text-rich", "pcb-text", "vectorize", "dfm", "insights", "insights-pcb", "insights-sch", "drc-fixes", "diagnostics", "drc-findings", "erc-findings", "checks", "erc-live", "drc-view"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
 const K = WaffleChecks, A = Waffle, U = WaffleUndoStore, E = WaffleERC, R = WaffleRules;
 let passed = 0;
@@ -83,7 +84,7 @@ test("adapters keep every finding of every engine on the corpus, with stable pos
       for (const v of ins) { assert.equal(v.severity, "hint"); assert.ok(WaffleFindings.check(v.check), v.check); }
     }
     const e = E.run(p), problems = e.messages.filter(m => ["Fatal", "Error", "Warning"].includes(m.class) && m.check);
-    const ev = e.messages.map(m => K.fromERC(m)).filter(Boolean);
+    const ev = e.messages.map(m => WaffleERCFindings.fromERC(m)).filter(Boolean);
     assert.equal(ev.length, problems.length, label + ": every ERC problem converts, Info rows do not");
     for (const v of ev) { assert.ok(WaffleFindings.check(v.check), v.check); assert.equal(v.domain, "schematic"); assert.ok(["fatal", "error", "warning"].includes(v.severity)); }
     total += ev.length;
@@ -104,7 +105,7 @@ test("the store publishes lazily and filters by document, source, domain and sev
   assert.equal(K.publish("b1", "drc", list, adapt), false, "the same list publishes nothing");
   assert.deepEqual(K.violations({severity: "warning"}).map(v => v.check), ["layout.unrouted"]);
   const s = K.summary({doc: "b1"}); assert.equal(s.error, 1); assert.equal(s.warning, 1);
-  K.publish("project", "erc", [{class: "Warning", check: "unconnectedPins", text: "Unconnected pin U1-1", documentId: "s1", objectId: "u1", point: [0, 0]}], m => K.fromERC(m));
+  K.publish("project", "erc", [{class: "Warning", check: "unconnectedPins", text: "Unconnected pin U1-1", documentId: "s1", objectId: "u1", point: [0, 0]}], m => WaffleERCFindings.fromERC(m));
   assert.equal(K.violations({domain: "schematic"}).length, 1); assert.equal(K.violations({doc: "s1"}).length, 1);
   K.clear("b1"); assert.equal(K.violations({domain: "layout"}).length, 0);
   K.clear();
@@ -193,11 +194,11 @@ test("acuteAngle and viasUnderSmd key, merge and shadow per corner and per via/p
 
 test("ERC keys: structured, not the message text; net-wide DRC keyed on the net", () => {
   const e1 = {class: "Warning", check: "danglingWires", text: "Unconnected wire end on net Net-7", sig: "end:0", documentId: "S", objectId: "W1", point: [0, 0]};
-  assert.equal(K.fromERC(e1).key, K.fromERC({...e1, text: "Unconnected wire end on net Net-8"}).key, "an auto net renumbered by an unrelated edit keeps the key");
-  assert.notEqual(K.fromERC(e1).key, K.fromERC({...e1, sig: "end:1"}).key, "the two ends of one wire are two findings");
+  assert.equal(WaffleERCFindings.fromERC(e1).key, WaffleERCFindings.fromERC({...e1, text: "Unconnected wire end on net Net-8"}).key, "an auto net renumbered by an unrelated edit keeps the key");
+  assert.notEqual(WaffleERCFindings.fromERC(e1).key, WaffleERCFindings.fromERC({...e1, sig: "end:1"}).key, "the two ends of one wire are two findings");
   // A real wire dangling at both ends.
   const sheet = {kind: "schematic", id: "s", name: "S", items: [{kind: "wire", id: "w", points: [[0, 0], [10, 0]]}]};
-  const keys = E.run({format: "atrium", name: "P", library: [], documents: [sheet]}).messages.filter(m => m.check === "danglingWires").map(m => K.fromERC(m).key);
+  const keys = E.run({format: "atrium", name: "P", library: [], documents: [sheet]}).messages.filter(m => m.check === "danglingWires").map(m => WaffleERCFindings.fromERC(m).key);
   assert.equal(new Set(keys).size, 2);
   const len = (id, title) => WaffleDRCFindings.fromDRC({type: "matchedLengths", ruleName: "DDR", id, actual: 48, required: 49, limit: "min", title}, "B");
   const a = len("T1", "Net A against longest 50 mm"), b = len("T7", "Net A against longest 52 mm");
@@ -417,7 +418,7 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
     assert.ok(live.some(v => v.text.includes("R3")));
 
     // Compile: its findings keep their severity while live; a new finding is a hint until the next Compile.
-    K.compiled(project.value, E.run(project.value));
+    WaffleERCLive.compiled(project.value, E.run(project.value));
     assert.ok(K.violations({source: "erc"}).every(v => v.severity !== "hint"), "Compile reports at the configured severity");
     sheet.items.push({kind: "part", id: "r4", def: "res", ref: "R4", x: 120, y: 0, angle: 0}); U.touch(project.value); U.sync(project.value); emit("change"); drain();
     const after = K.violations({source: "erc"});
@@ -483,6 +484,14 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
     WafflePower.efficient = () => false;
     for (const f of powerFns) f({visible:true, efficient:false});
     panes.value = [sheet, board]; emit("panes"); drain();
+
+    // An import swaps the project with a "change" alone, and Compile can finish before the scheduler sees it.
+    const imported = A.clone(project.value);
+    project.value = imported; panes.value = [imported.documents[0], imported.documents[1]];
+    U.touch(imported); U.sync(imported);
+    WaffleERCLive.compiled(imported, E.run(imported));
+    emit("change"); drain();
+    assert.ok(K.violations({source: "erc"}).some(v => v.text.includes("R101")), "a swapped project is checked again after its findings were cleared");
 
     let closed = 0, completed = 0;
     K.scheduler.client({id:"owned-check", key:d => "owned:" + d.id, manual:true, docs:() => [], due:() => false,

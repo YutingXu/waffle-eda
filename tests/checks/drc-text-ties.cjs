@@ -8,7 +8,7 @@
 const assert = require("node:assert/strict"), root = require("node:path").resolve(__dirname, "../..");
 require(root + "/tests/e2e/modules.cjs").load(root);
 const {appFile} = require(root + "/tests/support/app-source-paths.cjs");
-for (const m of ["nav-common", "spatial", "kernel/geometry/mask-openings", "drc-pours", "drc-certs", "drc-online", "checks", "waivers", "drc-waivers"]) {
+for (const m of ["nav-common", "spatial", "kernel/geometry/mask-openings", "drc-pours", "drc-certs", "drc-online", "drc-findings", "checks", "waivers", "drc-waivers"]) {
   const f = appFile(m + ".js"); delete require.cache[require.resolve(f)]; require(f);
 }
 const R = WaffleRules, O = WaffleDRCOnline, C = WaffleDRCCerts;
