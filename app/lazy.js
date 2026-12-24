@@ -510,6 +510,7 @@ globalThis.WaffleLazy = (() => {
   // Long calculations as jobs, and the trace of what ran; loaded with their first user.
   register("WaffleTrace", {scripts: ["kernel/trace/trace.js"], deps: []});
   register("WaffleJobs", {scripts: ["kernel/jobs/jobs.js"], deps: ["WaffleTrace"]});
+  register("WaffleJobHost", {scripts: ["shell/loader-workers/job-host.js"], deps: ["WaffleWorkerPool", "WaffleJobs"]});
   // PDN Analyzer & Thermal (copper-solver.js shared base + independent pdn / thermal packages).
   register("WaffleCopperSolver", {scripts: ["shared/geometry-graphics/copper-solver.js"], deps: ["WaffleWorkerPool", "WaffleLandContours", "WaffleElectricalMaterial"]});
   register("WafflePDN", {scripts: ["packages/pdn/pdn.js"], deps: ["WaffleCopperSolver", "WaffleNetIntent", "WaffleVariants", "WaffleSignals"]});
