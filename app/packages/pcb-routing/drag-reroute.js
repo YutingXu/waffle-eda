@@ -292,6 +292,9 @@ globalThis.WaffleDragReroute = (() => {
       mark = {n:W.n, pn:W.pn};
     }
     const sceneStale = () => !mark || W.n !== mark.n || W.pn !== mark.pn;
+    // The pads are where the tracks meet them (a part lifted in place, raised in 3D or brought back, and not turned or
+    // flipped: o.ends): every track stays as it stands.
+    const still = () => !dx && !dy && !o.ends;
     function plan(delta) {
       dx = finite(delta?.[0]) ? delta[0] : 0; dy = finite(delta?.[1]) ? delta[1] : 0;
       gen++;
@@ -299,7 +302,7 @@ globalThis.WaffleDragReroute = (() => {
       for (const c of conns) { c.cut = cutFor(c, reach); c.start = [c.pts[0][0] + dx, c.pts[0][1] + dy]; }
       shoves.clear(); order.length = 0;
       // Staleness first (latest-wins never starves a connection), then the stable priority.
-      queue = enabledNow() ? units.filter(u => u.live).sort((a, b) => (a.gen ?? -1) - (b.gen ?? -1) || a.prio - b.prio) : [];
+      queue = enabledNow() && !still() ? units.filter(u => u.live).sort((a, b) => (a.gen ?? -1) - (b.gen ?? -1) || a.prio - b.prio) : [];
       qi = 0;
       rebuild();
     }
@@ -553,8 +556,8 @@ globalThis.WaffleDragReroute = (() => {
       if (lastPreview) return lastPreview;
       const pushed = [], hidden = [], airwires = [];
       let routed = 0, rubber = 0, bad = 0, stale = 0, uncoupled = 0, stopped = 0;
-      const on = enabledNow();
-      for (const c of conns) {
+      const on = enabledNow(), [held, rigid] = still() ? [[], []] : [conns, rigidChains];
+      for (const c of held) {
         for (const x of c.items) hidden.push(x.item.id);
         const rest = restOf(c), h = headOf(c, false);
         if (!on) {
@@ -574,7 +577,7 @@ globalThis.WaffleDragReroute = (() => {
           rubber++; if (c.res?.timeout && c.res.gen === gen) stopped++;
         }
       }
-      for (const ch of rigidChains) for (const x of ch.items) {
+      for (const ch of rigid) for (const x of ch.items) {
         pushed.push({id:x.item.id, kind:"track", points:x.item.points.map(p => [p[0] + dx, p[1] + dy]), width:x.item.width, layer:x.item.layer, net:x.item.net || "", status:"rigid"});
         hidden.push(x.item.id);
       }
@@ -599,13 +602,13 @@ globalThis.WaffleDragReroute = (() => {
       parts.push(...left);
       lastPreview = {preview:[], pushed, hidden, vias:[], airwires, labels, status, mode:"drag", modeName:"Drag re-route",
         statusName:status === "ok" ? "Re-routed" : status === "partial" ? "Re-routing" : status === "timeout" ? "Stopped at the time limit" : "Violation",
-        statusText:conns.length || rigidChains.length || left.length ? "Drag re-route · " + parts.join(" · ") : "",
+        statusText:!still() && (conns.length || rigidChains.length || left.length) ? "Drag re-route · " + parts.join(" · ") : "",
         routed, rubber, stale, rigid:rigidChains.length, locked:locked.slice(), connections:conns.length, live:conns.filter(c => c.live).length,
         pending:pending(), shoved:shoves.size, gen, ms:last?.ms || 0, setupMs, enabled:on, delta:[dx, dy], box:box()};
       return lastPreview;
     }
     function lengthLabels(final) {
-      if (!lengthNets.size) return [];
+      if (still() || !lengthNets.size) return [];
       const out = [];
       for (const c of conns) {
         const L = lengthNets.get(c.netName); if (!L) continue;
@@ -663,6 +666,7 @@ globalThis.WaffleDragReroute = (() => {
     function commit(delta) {
       if (!alive) throw Error("This drag session has ended.");
       if (delta) { dx = finite(delta[0]) ? delta[0] : 0; dy = finite(delta[1]) ? delta[1] : 0; } else if (last) { dx = last.dx; dy = last.dy; }
+      if (still()) { finish(); return {add:[], remove:[], modify:[], routed:0, rubber:0, rigid:0, status:"ok", message:""}; }
       const t1 = now(), w1 = C.clock(), on = enabledNow(), buses = on ? busPlans() : [];
       const busIds = new Set(buses.flatMap(b => b.remove));
       // Everything, the over-cap connections included, for the final offset; then a quick gloss.
