@@ -1,6 +1,6 @@
 "use strict";
 // A pour never takes a default for a copper rule that cannot be asked. Rules measured from an object ("near U1") are
-// answered in the middle of an edit and before the journal has recorded one; where the object has no geometry the
+// answered in the middle of an edit or a drag and before the journal has recorded one; where the object has no geometry the
 // pour fails, keeps its copper, is not signed as current, and the outputs refuse. A board whose measured copper rules
 // were poured by a version that took the default is filled once more, and no other board is.
 // Run: node tests/pcb/pour-unanswered-rules.cjs
@@ -76,8 +76,38 @@ async function answerable() {
   U.record(d.project);
   assert.deepEqual(r.failed, []); assert.deepEqual(stale(d), [], "copper poured within an edit is current after it"); assert.ok(mark); assert.equal(globalThis.WaffleNavHost, host);
   assert.equal(area(WaffleCopper.regions(d.doc)), area(PP.repourAll(d.doc, d.defs, {project: d.project, reuse: false}).regions));
+  // Where the journal has no answer the board is measured as it stands: a drag or a pan is held over an edit it has
+  // not recorded, the pour is made inside an edit, the board is a copy of the project's.
+  const asked = (name, e) => {
+    const o = {project: e.project};
+    assert.equal(PP.inspectCopper(e.doc, e.defs, o).state, "current", name);
+    assert.equal(area(PP.outputCopper(e.doc, e.defs, o).regions), RIGHT, name + ": the outputs");
+    const all = PP.repourAll(e.doc, e.defs, {...o, reuse: false});
+    assert.deepEqual(all.failed, [], name); assert.equal(area(all.regions), RIGHT, name + ": Repour All");
+  };
+  const held = board(), gone = board([rule("clearance", "Wide gap", 1, "object near U9 within 3 mm", {gap: .9}), GAPS[1]]);
+  refill(held); follow(held);
+  const film = films(held);
+  globalThis.WaffleNavHost = {drag: () => ({kind: "pan"})};
+  try {
+    U.touch(held.project); asked("a pan over an unrecorded edit", held);
+    assert.equal(films(held), film, "a pan over an unrecorded edit: the film");
+    assert.equal(U.unrecorded(), true, "what is dragged is not recorded for it");
+    // An object that is not on the board is not there while a drag is held either: the rule governs nothing.
+    follow(gone); U.touch(gone.project);
+    const none = PP.repourAll(gone.doc, gone.defs, {project: gone.project, reuse: false});
+    assert.deepEqual(none.failed, []); assert.equal(area(none.regions), WRONG);
+  } finally { globalThis.WaffleNavHost = host; }
+  // At rest the journal's answer that it is gone stands: the rules are compiled once.
+  follow(gone);
+  const rules = globalThis.WaffleRules, stores = [];
+  globalThis.WaffleRules = {...rules, compiled: (doc, o) => { stores.push(o.store); return rules.compiled(doc, o); }};
+  try { assert.equal(area(PP.repourAll(gone.doc, gone.defs, {project: gone.project, reuse: false}).regions), WRONG); } finally { globalThis.WaffleRules = rules; }
+  assert.ok(stores.length); assert.ok(stores.every(s => s === undefined), "measured once");
+  follow(held); U.duringEdit(() => asked("inside an edit", held));
+  asked("a copy of the board", {...held, doc: clone(held.doc)});
   U.reset();
-  console.log("ok - a measured copper rule is answered before the journal has the edit, and within one");
+  console.log("ok - a measured copper rule is answered before the journal has the edit, within one, during a drag and on a copy");
 }
 
 async function unanswerable() {
@@ -105,7 +135,7 @@ async function unanswerable() {
   // The command says why.
   const c = board(), said = []; strip(c); follow(c);
   await PP.repour(c.doc, c.defs, {project: c.project}, fn => { fn(); U.record(c.project); }, m => said.push(m));
-  assert.match(said.at(-1), /design rule could not be applied \(Wide gap/);
+  assert.match(said.at(-1), /^The GND on Top pour kept its previous copper and stays stale: a design rule could not be applied \(Wide gap[^)]*\)[^)]*\)\.$/, "no other pour was repoured, and none is said to be");
   assert.equal(WaffleCopper.regions(c.doc).length, 0);
   U.reset();
   // Live pours try it once, not again and again, and pour once the rule can be asked.

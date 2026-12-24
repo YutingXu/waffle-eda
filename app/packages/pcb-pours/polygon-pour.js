@@ -3423,21 +3423,22 @@ globalThis.WafflePolygonPour=(()=>{
   // compile() leaves out a rule whose scope it cannot make. One that measures from an object without geometry, or
   // needs a compiler that is not loaded, might have governed the copper. (One that names nothing on the board, or
   // that cannot be read, governs none: the rule check reports it.)
-  function unanswered(compiled,types=scopeTypes){
-    const d=compiled?.diagnostics?.find(d=>types.includes(d.type)&&(d.code==="geometry"||d.code==="unavailable"));
+  function unanswered(compiled,types=scopeTypes,codes=["geometry","unavailable"]){
+    const d=compiled?.diagnostics?.find(d=>types.includes(d.type)&&codes.includes(d.code));
     return d?new RuleError(d.message):null;
   }
   // A scope measured from an object is read through the undo journal (design-query-geometry.js), which answers for
-  // a board at rest: what it has not recorded is recorded first. In the middle of an edit or a drag, for a copy of a
-  // board, or from an answer kept before dfa.js was there, it has none: the board is then measured as it stands, by
-  // a store of this compile's own.
+  // a board at rest: what it has not recorded is recorded first. In the middle of an edit, a drag or a pan, for a copy
+  // of a board, or from an answer kept before dfa.js was there, it has none: the board is then measured as it stands,
+  // by a store of this compile's own. (While the journal has no answer every object reads as gone, broken-reference.)
   function compileRules(doc,defs,options){
     const G=globalThis,J=G.WaffleUndoStore,rules=pourRules(doc,options),project=options?.project;
     const compile=store=>G.WaffleRules.compiled(doc,{rules,defs,project,...store});
     try{
       if(J?.unrecorded?.()&&WafflePCBPours.measuredCopper(rules)&&(!project||J.root?.()===project)&&!G.WaffleNavHost?.drag?.())J.sync?.();
-      const compiled=compile();
-      return J&&unanswered(compiled)?compile({store:{}}):compiled;
+      const compiled=compile(),again=["geometry","unavailable"];
+      if(J?.unrecorded?.()||J?.documentVersions&&!J.documentVersions(doc,undefined,true))again.push("broken-reference");
+      return J&&unanswered(compiled,scopeTypes,again)?compile({store:{}}):compiled;
     }catch(e){throw ruleError(e);}
   }
   function compiledFor(doc,defs,options){
@@ -8478,7 +8479,7 @@ globalThis.WafflePolygonPour=(()=>{
     const name=x=>x.name||((x.net||"no net")+" on "+x.layer);
     return (f.length===1?"The "+name(f[0])+" pour":f.length+" pours ("+f.slice(0,3).map(name).join(", ")+(f.length>3?", …":"")+")")+
       " kept "+(f.length===1?"its":"their")+" previous copper and stay"+(f.length===1?"s":"")+" stale: "+f[0].reason+
-      (result.blocked?.length?". Dependent pours kept their previous copper too.":". The other pours were repoured.");
+      (result.blocked?.length?". Dependent pours kept their previous copper too.":Object.values(result.stats?.polygons||{}).some(p=>p&&!p.failed)?". The other pours were repoured.":".");
   }
   const seconds=ms=>ms>=1000?Math.round(ms/1000)+" s":Math.round(ms)+" ms";
   const failureText=e=>e instanceof RuleError?"a design rule could not be applied ("+e.message.slice(0,160)+")"
