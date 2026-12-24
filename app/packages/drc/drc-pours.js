@@ -400,6 +400,17 @@ globalThis.WaffleDRCPours = (() => {
       return {runOf: e => runs.get(nodeAt(e)), links};
     };
   }
+  // What decides between regions and between facts (checker()), given each region's place in the board's list.
+  function placing(K, places) {
+    // Regions are compared once a pair, the larger by bounds (of two alike, the first by name: a refill may list them
+    // the other way round) measured with its edge grid.
+    const size = r => (r.bounds[2] - r.bounds[0]) * (r.bounds[3] - r.bounds[1]);
+    const first = (a, b) => { const x = whose(a), y = whose(b); return x < y ? 1 : x > y ? -1 : places.get(b) - places.get(a); };
+    // The place of a fact, for rank (rules.js); and the contacts among the facts, by place.
+    const placeOf = ({region, rec, v, touch}) => ({d: v ? v.actual : 0, at: v ? v.at : touch, first: places.get(region), second: rec.other ? places.get(rec.other) : rec.seq});
+    return {larger: (a, b) => size(a) - size(b) || first(a, b), placeOf,
+      contacts: facts => facts.filter(e => e.touch).map(e => ({e, place: placeOf(e)})).sort((a, b) => K.rank(a.place, b.place)).map(({e}) => e)};
+  }
   // One check of the board's poured copper, for a batch and the online session: what it reads once, region() and
   // outside() that measure, and findings() that turns what they found into violations. A fact found is {region, rec,
   // cx, cy} (rec: what the region was measured against; cx, cy: the cell of the region's scan that holds it) with
@@ -414,10 +425,7 @@ globalThis.WaffleDRCPours = (() => {
     const ties = G.WaffleNetTies?.drcTies?.(doc, defs) || null, places = new Map(regions.map((r, k) => [r, k]));
     const {pourOf, planeOf, planeGap, label, about} = naming(K, polygons);
     const edgeRecords = (edges?.features || []).map((f, k) => ({id: null, ref: EDGE + "#" + k, seq: k, f, edge: true, net: null, span: [0, 127], box: f.box}));
-    // Regions are compared once a pair, the larger by bounds (of two alike, the first by name: a refill may list them
-    // the other way round) measured with its edge grid.
-    const size = r => (r.bounds[2] - r.bounds[0]) * (r.bounds[3] - r.bounds[1]), first = (a, b) => { const x = whose(a), y = whose(b); return x < y ? 1 : x > y ? -1 : places.get(b) - places.get(a); };
-    const larger = (a, b) => size(a) - size(b) || first(a, b);
+    const {larger, placeOf, contacts} = placing(K, places);
     let byBox = null;
     const near = box => (byBox ??= G.WaffleSpatial.create(regions, r => r.bounds, cell)).query(box);
     const partners = r => (on.clearance || on.short) && readable(r) ? near(grown(r.bounds)).filter(o => o !== r && K.copperIndex(o.layer) === K.copperIndex(r.layer) &&
@@ -524,9 +532,6 @@ globalThis.WaffleDRCPours = (() => {
     }
     const scanOrder = (a, b) => a.cx - b.cx || a.cy - b.cy ||
       (a.rec.other ? places.get(a.rec.other) - places.get(b.rec.other) : (a.rec.id === b.rec.id ? 0 : index(a.rec.id) - index(b.rec.id)) || a.rec.seq - b.rec.seq);
-    // The place of a fact, for rank (rules.js); and the contacts among the facts, by place.
-    const placeOf = ({region, rec, v, touch}) => ({d: v ? v.actual : 0, at: v ? v.at : touch, first: places.get(region), second: rec.other ? places.get(rec.other) : rec.seq});
-    const contacts = facts => facts.filter(e => e.touch).map(e => ({e, place: placeOf(e)})).sort((a, b) => K.rank(a.place, b.place)).map(({e}) => e);
     // Sorts the facts, and follows the objects of no net that touch poured copper (tracer()).
     function joined(facts, source, kept) {
       facts.sort((a, b) => places.get(a.region) - places.get(b.region) || scanOrder(a, b));
