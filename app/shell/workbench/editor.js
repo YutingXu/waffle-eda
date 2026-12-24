@@ -14,7 +14,7 @@
   // i18n: the status text may be shown translated (i18n-dom.js); compare with both.
   const loadingStatus=()=>{const t=$("status")?.textContent;return t==="Loading…"||t===globalThis.WaffleI18n?.text?.("Loading…","status");};
   let project, current, defs, selected=null,tool="select",pending=null,ghostAngle=0,drag=null,pan=null,chain=[],routeNet="",routeWidth=globalThis.WafflePref?.get("pcb.trackWidth",.25)||.25,layer="Top",grid=true,highlight="",hidden=new Set(),refScale=1,showUnrouted=globalThis.WafflePref?.get("pcb.showRatsnest",true)!==false,focusedPart=null,swapFootprint=null;
-  let revision=0,authoredRevision=0,pointer=null,dirty=false,history=[],future=[],frame=0,openBusy=false,libraryTarget=null;
+  let revision=0,authoredRevision=0,pointer=null,dirty=false,dirtySaid=false,history=[],future=[],frame=0,openBusy=false,libraryTarget=null;
   let schematicNetHighlight=null;
   const emptyHighlightMembers={ids:new Set(),pins:[]};
   let dialog=null; // the open Component library (WaffleCatalogue.open builds it)
@@ -244,7 +244,7 @@
     layerMode=primarySaved?primarySaved.layerMode:entry.layerMode;
     refScale=primarySaved?primarySaved.refScale:entry.refScale;
     const restoredDirty=folder()?folder().dirty:entry.dirty;
-    dirty=restoredDirty;activeEntry.dirty=restoredDirty;
+    dirty=dirtySaid=restoredDirty;activeEntry.dirty=restoredDirty;
     const u=ensureUndo(entry);if(u)UNDO.use(u,folder()&&!restoredDirty?project:null);
     if(entry.defs){defs=entry.defs;defsKey=entry.defsKey;defsOuter=entry.defsOuter;defsTold=undefined;refreshDefs(false,false,false);}
     else refreshDefs(true);
@@ -578,14 +578,16 @@
   function isDirty(){if(folder())UNDO?.settleLater?.();return dirty;}
   // A call that leaves the state as it was (each edit of an unsaved project) leaves the title and the marker to
   // the frame, where they follow what else changed (the project's name, the other projects).
-  // was: what it was, for an edit that set the state before its journal (applyChange).
-  function dirtyState(v,forceShow=false,was=dirty){const changed=was!==v;if(changed)navEmit("dirty",v);/* doc-tabs: saved state */dirty=v;if(activeEntry)activeEntry.dirty=v;
-    if(!changed&&!forceShow){dirtyAsked=true;viewsLater();return;}
-    showDirty(forceShow,changed);}
-  function showDirty(forceShow=false,changed=false){dirtyAsked=false;
+  function dirtyState(v,forceShow=false){dirty=v;if(activeEntry)activeEntry.dirty=v;
+    if(dirtySaid===v&&!forceShow){dirtyAsked=true;viewsLater();return;}
+    showDirty(forceShow);}
+  // Tells the "dirty" listeners of a state they have not heard (dirtySaid), also when the edit that set it failed.
+  function showDirty(forceShow=false){dirtyAsked=false;const changed=dirtySaid!==dirty;
+    if(changed){dirtySaid=dirty;navEmit("dirty",dirty);/* doc-tabs: saved state */}
     const told=(dirty?"1":"0")+(hasAnyDirty()?"1":"0")+(starter?"s":"p")+workspaceProjects.length+current+"\n"+project.name,title=starter?"Waffle":(dirty?"• ":"")+project.name+" — Waffle";
     if(!forceShow&&told===dirtyTold&&document.title===title&&$("unsaved"))return;
-    syncHostDirty();dirtyTold=told;document.title=title;
+    dirtyTold=told;
+    syncHostDirty();document.title=title;
     // Status-bar marker for unsaved changes; click to save.
     let u=document.getElementById("unsaved");
     if(!u){const st=document.getElementById("status");if(st){
@@ -626,7 +628,8 @@
     const trace=globalThis.__waffleFrameTrace,started=trace?performance.now():0,wasDirty=dirty;
     advanceRevision(source!=="pours"&&!sameRevision);if(!derived)starter=false;
     // The unsaved mark and the recovery snapshot come before anything that can fail. A folder project's mark is its
-    // session's, which reads it from the journal. The "dirty" event, the title and the host follow the journal too.
+    // session's, which reads it from the journal. The "dirty" event, the title and the host follow the journal too, in
+    // the frame when the edit fails.
     const markDirty=!derived||wasDirty;
     if(!folder()){dirty=markDirty;if(activeEntry)activeEntry.dirty=dirty;}
     if(markDirty||persistDerived)autosaveAsked=true;
@@ -658,7 +661,7 @@
     if (!source && apart(()=>globalThis.WaffleWorkbench?.reviewScope?.(project,revision,scopeStep))) {if(folder())UNDO?.record(project,{fields:["rules"]});else UNDO?.touch(project,{fields:["rules"]});}
     apart(refreshDefs,false,source!=="pours");followAsked=markAsked=true;
     apart(refreshEdited,!source||source==="undo");
-    if(folder())apart(dirtyState,folder().recordedDirty);else apart(dirtyState,markDirty,false,wasDirty);
+    apart(dirtyState,folder()?folder().recordedDirty:markDirty);
     editPipeline?.resume();announceChange(shown?SHOWN:{source,touched});
     if(clearNet)navEmit("highlight");
     trace?.commit(started,performance.now());
@@ -826,7 +829,7 @@
   }
   function paintFrame(launch=false,measured=false){
     frame=0;
-    if(!measured&&(viewportVisible||launch)&&!homeFit)measurePanes();
+    if(!measured&&(viewportVisible||launch)&&!homeFit)apart(measurePanes);
     if(viewsOwed)flushChrome();if((!viewportVisible&&!launch)||homeFit)return;
     const trace=globalThis.__waffleFrameTrace;
     fitRevealed();globalThis.Waffle3D?.refresh?.();
@@ -1529,8 +1532,8 @@
     if(flushing)return;
     flushing=true;viewsOwed=false;
     try{
-      // The recovery snapshot is asked for before anything is drawn (and at the end for what a view made due), and
-      // each view is drawn by itself: one that fails stops neither the next, the listeners nor the paint.
+      // The recovery snapshot is asked for before anything is drawn, and each view is drawn by itself: one that fails
+      // stops neither the next, the listeners nor the paint.
       apart(scheduleAutosave);apart(followJournal);apart(showEdited);
       if(dirtyAsked)apart(showDirty);
       if(componentsAsked)apart(renderComponents);
@@ -1539,7 +1542,7 @@
         const events=[...framed];framed.clear();
         for(const [t,detail] of events)for(const f of frameListeners.get(t)||[])try{f(detail);}catch(e){globalThis.console?.error?.(e);}
       }
-      apart(prepareMark);apart(scheduleAutosave);
+      apart(prepareMark);
     }finally{flushing=false;}
     // What a view asked for while the views were drawn is drawn in the next frame.
     if(editedAsked||dirtyAsked||componentsAsked||chromePanel||chromeTools||framed.size)viewsLater();
@@ -2703,7 +2706,8 @@
     acting=1;
     try{return act0(a);}
     catch(e){
-      // (What is taken back here takes its unsaved mark with it; a folder project's follows the journal.)
+      // (What is taken back here takes its unsaved mark with it. A folder project keeps its mark: its session still
+      // holds the edit and the way back as unsaved.)
       if(history.length===n&&history[n-1]===top){project=revive(before);current=before.current;assignSelection(before.ids||[],before.selected);refreshDefs();refresh();if(!folder())dirtyState(wasDirty);}
       globalThis.WaffleDiagnostics?.failed(e);
       throw e;
