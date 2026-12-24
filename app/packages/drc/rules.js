@@ -2166,6 +2166,7 @@ globalThis.WaffleRules = (() => {
   // side is indexed. owner: a Uint32Array, an owner per feature; a pair of one owner is not visited.
   function pairs(F,reach,visit,split=null,owner=null){
     const n=F.length,two=split!=null;if(n<2)return 0;
+    const meet=(i,j)=>i<j?visit(F[i],F[j],i,j):visit(F[j],F[i],j,i);
     const first=two?split:n,from=two?split:0,same=owner?(i,j)=>owner[i]===owner[j]:()=>false;
     const sample=[],stride=Math.max(1,Math.floor(n/1024));
     for(let i=0;i<n;i+=stride){const b=F[i].box;sample.push(Math.max(b[2]-b[0],b[3]-b[1]));}
@@ -2182,7 +2183,7 @@ globalThis.WaffleRules = (() => {
       const p=two||owner?E.gridPairs(boxes,size,reach,split,owner):E.gridPairs(boxes,size,reach);
       let ok=!!p;
       if(ok&&(two||owner))for(let k=0;k<p.length;k+=2){if(two&&!(p[k]<split&&p[k+1]>=split)||same(p[k],p[k+1])){ok=false;break;}}
-      if(ok){for(let k=0;k<p.length;k+=2){const i=Math.min(p[k],p[k+1]),j=Math.max(p[k],p[k+1]);visit(F[i],F[j],i,j);}return p.length/2;}
+      if(ok){for(let k=0;k<p.length;k+=2)meet(p[k],p[k+1]);return p.length/2;}
     }
     const cells=new Map(),big=[],isBig=new Uint8Array(n),cell=v=>Math.floor(v/size);
     for(let i=0;i<n;i++){
@@ -2198,14 +2199,14 @@ globalThis.WaffleRules = (() => {
       const b=F[i].box,x0=cell(b[0]-reach),y0=cell(b[1]-reach),x1=cell(b[2]+reach),y1=cell(b[3]+reach);
       for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
         const c=cells.get((x+OFF)*SPAN+(y+OFF));if(!c)continue;
-        for(const j of c){if(j<=i||stamp[j]===i)continue;stamp[j]=i;if(same(i,j)||!near(b,F[j].box))continue;candidates++;visit(F[i],F[j],i,j);}
+        for(const j of c){if(j<=i||stamp[j]===i)continue;stamp[j]=i;if(same(i,j)||!near(b,F[j].box))continue;candidates++;meet(i,j);}
       }
     }
     for(const i of big){
       const second=i>=first,lo=two&&!second?split:0,hi=second?split:n;
       for(let j=lo;j<hi;j++){
         if(j===i||isBig[j]&&j<i||same(i,j)||!near(F[i].box,F[j].box))continue;
-        const x=Math.min(i,j),y=Math.max(i,j);candidates++;visit(F[x],F[y],x,y);
+        candidates++;meet(i,j);
       }
     }
     return candidates;

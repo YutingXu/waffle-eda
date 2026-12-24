@@ -110,7 +110,7 @@ globalThis.WaffleDRCOnline = (() => {
     // The findings this measures again, which go for the fresh ones: an edited object's, and those marked near the
     // edit (some depend on what lies beside them) between objects that are all here. One between others, which may
     // lie far from its mark, stays.
-    const here = new Set(items.map(i => i.id)), measured = id => id == null || here.has(id) || !onBoard(id);
+    const here = new Set(items.map(i => i.id)), measured = id => here.has(id) || !onBoard(id);
     const touches = v => partIds.has(v.id) || partIds.has(v.otherId) || (inDrop(v.at) || inDrop(v.otherAt)) && measured(v.id) && measured(v.otherId);
     return {fresh: r.violations.filter(v => touches(v) && !pairWideFinding(v)), runSet: new Set(effective), touches};
   }
