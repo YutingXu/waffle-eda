@@ -260,6 +260,20 @@ try{
     const narrow=ruled([rule("wide","width",1,'object in class "HV"',null,{min:.5}),rule("far","clearance",1,'object in class "HV"',"object",{gap:.4})],{doc:{sourceClasses}},[...tracks,...quiet]);
     assert.deepEqual(["min_clearance","min_track_width","min_hole_clearance","min_microvia_drill","min_text_height","min_text_thickness","min_resolved_spokes"].map(k=>narrow.limits[k]),[0,0,0,0,0,0,0]);
     const free=ruled([],{},quiet);
+    // The .kicad_dru holds what the project file cannot say: there a clearance replaces a zone's own, and says so again for the zone.
+    const zone=(clearance,more)=>({id:"z"+clearance,kind:"polygon",layer:"Top",net:"SEL",name:"z",points:box(5,2,40,30),closed:true,pourIndex:0,clearance,...more});
+    const all=(id,type,fields,at=9)=>rule(id,type,at,"object",type==="clearance"||type==="holeToHole"?"object":null,fields),names=b=>[...b.dru.matchAll(/^\(rule "(.*)"/gm)].map(m=>m[1]);
+    const stated=[all("all","clearance",{gap:.2}),rule("HV","clearance",5,'object in class "HV"',"object",{gap:.3}),all("w","width",{min:.1,preferred:.2}),all("v","viaStyle",{diameterMin:.4,diameterPreferred:.6,holeMin:.2,holePreferred:.3}),
+      all("h","holeSize",{min:.2}),all("hh","holeToHole",{gap:.25}),all("ring","annularRing",{min:.1}),all("edge","boardOutlineClearance",{gap:.3})];
+    const said=ruled(stated,{doc:{sourceClasses}},[...tracks,zone(.5,{clearanceMode:"minimum"})]);
+    assert.deepEqual([names(said),said.classes.find(c=>c.name==="HV").clearance],[["HV"],.3]);
+    assert.ok(!/constraint clearance/.test(said.dru)&&/constraint hole_clearance \(min 0\.3mm\)/.test(said.dru)&&said.limits.min_hole_clearance===.2,"KiCad fills up to a bare hole but for a hole clearance");
+    const near=ruled([rule("near","clearance",1,'object where net.name = "HV"','object where net.name = "HI"',{gap:.1}),...stated.slice(0,1)],{},[...tracks,zone(.5),zone(.05,{layer:"Bottom"})]);
+    assert.deepEqual(names(near),["Hole clearance (zones of 0.5mm)","all","all (zones of 0.5mm)","near","near (zones of 0.5mm)"]);
+    assert.match(near.dru,/B\.NetName == 'HI' && \(\(A\.Type == 'Zone' && A\.Clearance == 0\.5mm\) \|\| \(B\.Type == 'Zone' && B\.Clearance == 0\.5mm\)\)"\)\s*\(constraint clearance \(min 0\.5mm\)\)/);
+    // A rule stays over one that stays below it, and one that never holds is named.
+    const under=ruled([rule("top","width",1,'object where net.name = "HV"',null,{min:.1}),rule("most","width",2,"object",null,{min:.1,max:3}),rule("none","width",3,'object where net.name = "HI"',null,{min:.4})]);
+    assert.deepEqual([names(under),under.notes.filter(s=>/without effect.*\(none\)/.test(s)).length],[["most","top"],1]);
     assert.deepEqual(free.classes.map(c=>[c.clearance,c.diff_pair_gap,c.microvia_diameter]),[[0,0,undefined]]);
     if(process.env.KICAD_CLI)assert.deepEqual(free.drc().filter(t=>!/dangling|lib_|silk_/.test(t)),[]);
     // KiCad reads * and ? in a net's name, and no case: named where another net of the board is really caught.
@@ -289,6 +303,11 @@ try{
     const hole=(land,more)=>probe([part(10,10),inner],[{pads:[{number:"",x:0,y:0,w:2,h:2,shape:"round",layer:"Multi",drill:.6,plated:false,maskExpansion:.1,stackMode:"full",padStack:rows(land),...more}]}]).all("pad").map(p=>[p[2],one(p,"layers").slice(1).join(),one(p,"size")[1],!!one(p,"padstack")]);
     assert.deepEqual(hole(bare),[["np_thru_hole","F.Cu,F.Mask","2",false],["smd","B.Mask","0.8",false]]);
     assert.deepEqual(hole({w:1,h:1,shape:"round"},{tent:{bottom:true}}),[["np_thru_hole","F.Cu,In1.Cu,F.Mask","2",true]]);
+    // Across a slot a land no wider than it has copper at the ends, and a circle no longer than it is an oval to KiCad.
+    const end={w:3,h:1,shape:"round"},slot=(Top,rest,more)=>probe([part(10,10),inner],[{pads:[{number:"",x:0,y:0,...Top,layer:"Multi",drill:1,slotLength:3,plated:false,tent:{bottom:true},stackMode:"full",padStack:{Top,"Inner 1":rest,"Inner 2":rest,Bottom:rest},...more}]}]).all("pad").map(p=>[p[3],one(p,"layers").slice(1).join()]);
+    assert.deepEqual(slot({w:4,h:1,shape:"oval"},end,{plotLand:true}),[["oval","F.Cu,F.Mask"]]);
+    assert.deepEqual(slot({w:1,h:4,shape:"oval"},{...end,w:1,h:3},{plotLand:true,slotAngle:90}),[["oval","F.Cu,F.Mask"]]);
+    assert.deepEqual(slot({w:2.4,h:2.4,shape:"round"},end),[["oval","F.Cu,F.Mask"]]);
   }
   { // Pads that join a pour in another way than it does: a zone with reliefs on through-hole pads only where that says it,
     // else the pad's own zone_connect, and a note where one setting cannot say it.

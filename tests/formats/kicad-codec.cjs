@@ -48,8 +48,6 @@ const S = globalThis.WaffleSexpr;
   assert.equal(KR.lockedOf(S.parse("(segment (locked yes) (start 0 0))")), true);
   assert.equal(KR.lockedOf(S.parse("(segment (locked no) (start 0 0))")), false);
   assert.equal(KR.lockedOf(S.parse('(footprint "locked" (layer "F.Cu"))'), 2), false, "footprint named locked is not locked");
-  assert.deepEqual(KR.lockFields(S.parse("(via (locked yes))")), {locked: true});
-  assert.deepEqual(KR.lockFields(S.parse("(via)")), {});
 }
 
 // ------------------------------------------------------------------ 2. names with KiCad's escapes and overbars

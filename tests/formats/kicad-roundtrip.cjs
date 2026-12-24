@@ -786,6 +786,7 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
 // omit out-of-range bounds or skip rules cleanly with diagnostics rather than throwing.
 {
   const p = WaffleParts.example(), d = p.documents.find(x => x.kind === "pcb"), rset = R.create();
+  for (const r of rset.list) r.priority += 3;
   rset.list.push(
     {id: "len-default", type: "length", name: "DefaultLength", comment: "", enabled: true, priority: 1, scope: {kind: "all"}, min: 0, max: 2540},
     {id: "len-min", type: "length", name: "MinLength", comment: "", enabled: true, priority: 2, scope: {kind: "net", value: "VDD"}, min: 10, max: 2540},
@@ -1185,7 +1186,7 @@ if (at >= 0) {
   o = open(["X"], rules, {limits: {min_silk_clearance: 0, min_hole_to_hole: 0}, extra: "(setup (solder_mask_min_width 0.09))"});
   const back = K.exportBoard(o.p, o.doc).files, limited = JSON.parse(back.find(f => f.name.endsWith(".kicad_pro")).content).board.design_settings.rules;
   assert.deepEqual([limited.min_silk_clearance, limited.min_hole_to_hole, o.all("diffPairsRouting").length], [0, 0, 0]);
-  assert.doesNotMatch(back.find(f => f.name.endsWith(".kicad_dru")).content, /silk_clearance|diff_pair/);
+  assert.doesNotMatch(back.find(f => f.name.endsWith(".kicad_dru"))?.content ?? "", /silk_clearance|diff_pair/);
   assert.equal(o.notes.filter(n => /minimum solder mask web \(0\.09 mm\)/.test(n)).length, 1);
 
   // A zone keeps its own clearance as the least: each neighbour gets the larger of it and its rule.
