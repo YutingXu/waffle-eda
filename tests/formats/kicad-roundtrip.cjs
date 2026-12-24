@@ -1143,6 +1143,10 @@ if (at >= 0) {
   o = open(["X"], rules, {limits: {min_via_diameter: .5}, dru: `(rule "small" (constraint via_diameter (min 0.3mm)))`});
   assert.equal(R.resolver(o.doc, {project: o.p}).viaLimits("X").minDiameter, .3);
 
+  // A net or a class may be called what JavaScript calls its own.
+  o = open(["constructor", "valueOf"], [D, {...HV, name: "constructor"}], {patterns: [["constructor", "constructor"], ["valueOf", "constructor"]]});
+  assert.equal(o.gap("constructor", "Y"), .6);
+
   // Export writes each class's own values, also below Default's.
   o = open(["T1", "X", "Y"], rules, {patterns: [["T1", "Thin"], ["X", "HV"]]});
   const written = JSON.parse(K.exportBoard(o.p, o.doc).files.find(f => f.name.endsWith(".kicad_pro")).content).net_settings.classes;
@@ -1152,4 +1156,48 @@ if (at >= 0) {
   assert.deepEqual(pair.classes.filter(c => c.name !== "Default").sort((a, b) => a.priority - b.priority).map(c => [c.name, c.clearance, c.track_width]), [["HV", .6, 1], ["LV", .3, .5]]);
   assert.deepEqual(pair.netclass_patterns.map(p => p.netclass).sort(), ["HV", "LV"], "a net leaves in every class it came in");
   console.log("PASS KiCad net classes by priority, stored net names, pattern expressions and board limits");
+}
+
+// A selection of KiCad files says what it lacks, and a damaged file is refused or named.
+{
+  const board = extra => `(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user)) (net 0 "") (net 1 "A")
+    (segment (start 0 0) (end 5 0) (width 0.25) (layer "F.Cu") (net 1))
+    ${extra || ""})`;
+  const pro = JSON.stringify({net_settings: {classes: [{name: "Default", clearance: 1.5, track_width: .2}]}});
+  const sheet = extra => `(kicad_sch (version 20250114) (uuid "00000000-0000-4000-8000-000000000001") (paper "A4") ${extra || ""})`;
+  const read = (...files) => I.readSet(files.map(([name, text]) => file(name, text)));
+  const said = (results, pattern) => results.map(r => r.notes.filter(n => pattern.test(n)).length);
+  const gap = result => result.documents[0].rules.list.find(r => r.type === "clearance").gap;
+
+  // Only the project file with the board's name applies to it.
+  let r = read(["a.kicad_pcb", board()], ["b.kicad_pcb", board()], ["b.kicad_pro", pro]);
+  assert.deepEqual([gap(r[0]) === 1.5, gap(r[1])], [false, 1.5]);
+  assert.deepEqual(said(r, /a\.kicad_pro, which was not selected\. b\.kicad_pro is another board's/), [1, 0, 0]);
+  assert.deepEqual(said(read(["a.kicad_pcb", board()]), /Net classes and board limits were not read: .* a\.kicad_pro/), [1]);
+  assert.deepEqual(said(read(["a.kicad_pcb", board('(net_class "Default" "" (clearance 0.3) (trace_width 0.2))')]), /not read/), [0], "a KiCad 5 board holds its own classes");
+  // A rules file without its board, and a sheet without its file.
+  r = read(["a.kicad_pcb", board()], ["b.kicad_dru", '(version 1) (rule "far" (constraint clearance (min 8mm))) (rule "wide" (constraint track_width (min 1mm)))']);
+  assert.deepEqual(said(r, /rules were not read: no selected board is named b\.kicad_pcb/), [0, 1]);
+  const child = `(sheet (at 10 10) (size 20 10) (uuid "00000000-0000-4000-8000-000000000002") (property "Sheetname" "Power" (at 10 9 0)) (property "Sheetfile" "power.kicad_sch" (at 10 21 0)))`;
+  assert.deepEqual(said(read(["top.kicad_sch", sheet(child)]), /without their file: power\.kicad_sch/), [1]);
+  assert.deepEqual(said(read(["top.kicad_sch", sheet(child)], ["power.kicad_sch", sheet()]), /without their file/), [0, 0]);
+  // Every note reaches the import report once.
+  r = read(["old.kicad_pcb", board().replace("20240108", "20171130")]);
+  assert.deepEqual(said(r, /predates KiCad 6/), [1]);
+
+  // A file in the middle of a merge holds both sides: KiCad refuses it, and so does the import.
+  const merge = '<<<<<<< HEAD\n(gr_text "ours" (at 0 0) (layer "F.Cu"))\n=======\n(gr_text "theirs" (at 0 0) (layer "F.Cu"))\n>>>>>>> feature\n';
+  assert.throws(() => read(["a.kicad_pcb", board(merge)]), /a\.kicad_pcb — The file has unresolved merge conflict markers/);
+  assert.throws(() => read(["a.kicad_sch", sheet(merge)]), /merge conflict markers/);
+  assert.throws(() => read(["a.kicad_pcb", board()], ["a.kicad_pro", "{\n<<<<<<< HEAD\n}"]), /merge conflict markers/);
+  assert.throws(() => read(["a.kicad_pcb", board("stray")]), /"stray" stands between its records/);
+  assert.equal(read(["a.kicad_pcb", board('(gr_text "<<<<<<< not a marker" (at 0 0) (layer "F.Cu"))')])[0].documents[0].items.length, 2);
+
+  // A number that is no number drops its object, with a note, and never becomes another value.
+  const items = extra => { const [x] = read(["a.kicad_pcb", board(extra)]); return [x.documents[0].items.length - 1, x.notes.filter(n => /were skipped/.test(n)).length]; };
+  for (const bad of ['(segment (start 0 0) (end 5 0) (width -3) (layer "F.Cu") (net 1))', '(segment (start 0 0) (end 5 0) (width nan) (layer "F.Cu") (net 1))',
+    '(via (at 1 1) (size nan) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1))', '(zone (net 1) (layer "F.Cu") (polygon (pts (xy 0 0) (xy nan 5) (xy 5 5) (xy 5 0))))'])
+    assert.deepEqual(items(bad), [0, 1], bad);
+  assert.deepEqual(items('(via (at 1 1) (layers "F.Cu" "B.Cu") (net 1))'), [1, 0], "a size left out has KiCad's default");
+  console.log("PASS KiCad selections name what is missing; merge conflicts and damaged numbers");
 }

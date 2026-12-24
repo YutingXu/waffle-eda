@@ -1025,7 +1025,9 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   status.push(12);
 
   // 13 (Low) newer KiCad formats are flagged.
-  assert.ok(I.read("kicad-future-version.kicad_pcb", bin("kicad-future-version.kicad_pcb")).notes.some(n => /newer KiCad \(format 20991231\)/.test(n)));
+  const future = text => I.read("kicad-future-version.kicad_pcb", enc.encode(text)).notes.filter(n => /newer KiCad \(format 20991231\).*hologram\./.test(n)).length;
+  const known = new TextDecoder().decode(bin("kicad-future-version.kicad_pcb"));
+  assert.deepEqual([future(known), future(known.replace("(gr_rect", "(hologram (at 1 1))\n(gr_rect"))], [0, 1], "only when a record is not recognised");
   status.push(13);
 
   // Fixed during the review: unterminated end tag, SVG "Z n" loops, ZIP pre-allocation, prototype keys.

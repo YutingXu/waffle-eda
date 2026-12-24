@@ -249,7 +249,7 @@ if (globalThis.WaffleTranslators) {
   const zones = doc.items.filter(i => i.kind === "polygon"), keepout = doc.items.find(i => i.kind === "graphic" && i.keepout);
   assert.deepEqual(zones.map(z => [z.layer, !!z.locked]), [["Top", true], ["Bottom", true]], "each layer's pour of a locked zone");
   assert.equal(keepout.locked, true, "a rule area");
-  assert.deepEqual(doc.notes.filter(n => /lock/i.test(n)), ["Locks on objects inside footprints not kept (2)",
+  assert.deepEqual(doc.notes.filter(n => /^Locks/.test(n)), ["Locks on objects inside footprints not kept (2)",
     "Locks on board outline drawings not kept: the board shape has no lock"]);
   const def = result.library.find(d => d.footprint.pads.length && d.footprint.shapes.length);
   assert.ok([...def.footprint.pads, ...def.footprint.shapes].every(p => !("locked" in p)), "a footprint's pads and drawings carry no lock");
