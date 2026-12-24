@@ -109,6 +109,20 @@ function board(){
   RF.splitRegion(doc,{a:[30,-1],b:[30,21]});RF.splitRegion(doc,{a:[-1,10],b:[30,10]});const main=lines().find(l=>l.regions.length===3);
   assert.throws(()=>RF.removeSplit(doc,main.id),/Other split lines meet this one/);assert.equal(RF.splitLines(RF.regionsResolved(A.sheet("pcb","Empty"))).length,0);
 }
+// Board Planning's labels never cover each other and stay at their object; the ones without room come as the view zooms in.
+{
+  const doc=board();for(let x=2;x<60;x+=2)RF.splitRegion(doc,{a:[x,-1],b:[x,21]});
+  RF.addBend(doc,{a:[0,10],b:[2,10],radius:3});RF.addStiffener(doc,{side:"Bottom",thickness:.2,points:[[10,2],[20,2],[20,18],[10,18]]});RF.addStiffener(doc,{side:"Top",thickness:.3,points:[[30,2],[50,2],[50,18],[30,18]]});
+  const labels=(scale,selected)=>{const out=[],rects=[],ctx=new Proxy({},{get:(_,k)=>k==="measureText"?t=>({width:6*t.length}):k==="fillText"?(...a)=>out.push(a):k==="fillRect"?(...a)=>rects.push(a):()=>{},set:()=>true});
+    RF.drawPlanning(ctx,doc,{scale,dpr:1,selected,worldToScreen:p=>[p[0]*scale,p[1]*scale]});
+    assert.equal(out.length,rects.length);for(let i=0;i<rects.length;i++)for(let j=0;j<i;j++){const [a,b,c,d]=rects[i],[e,f,g,h]=rects[j];assert.ok(a+c<=e||e+g<=a||b+d<=f||f+h<=b,out[i][0]+" covers "+out[j][0]+" at "+scale);}
+    for(const [,x,y] of out)assert.ok(x>=-120&&x<=60*scale+120&&y>=-40&&y<=20*scale+40);return out.map(o=>o[0]);};
+  const far=labels(10),near=labels(200),regs=RF.regionsResolved(doc).regions;
+  assert.ok(far.length<regs.length);assert.deepEqual(regs.filter(g=>!near.some(t=>t.startsWith(g.name))).map(g=>g.name),[]);
+  assert.ok(near.some(t=>t==="Stiffener 1 · Bottom · 0.2 mm")&&near.some(t=>t==="Stiffener 2 · Top · 0.3 mm"));
+  assert.ok(far.some(t=>/Bottom/.test(t))&&far.some(t=>/Top/.test(t)),"far out a stiffener still says its side");
+  const hidden=regs.find(g=>!far.some(t=>t.startsWith(g.name)));assert.ok(labels(10,[hidden.id]).some(t=>t.startsWith(hidden.name)),"the selected object keeps its label");
+}
 // Segment distance in mm, including origins where reconstructing a global
 // nearest point would round off the perpendicular distance.
 {

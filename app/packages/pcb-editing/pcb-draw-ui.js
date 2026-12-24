@@ -576,13 +576,13 @@ globalThis.WafflePCBDrawUI = (() => {
       if (vdrag) return {delete: live.cancel};
       const s = active();
       if (!s) {
-        const it = hover?.type === "vertex" && outlineNow(), list = plannedList(), own = {};
-        if (list.length) { own.delete = () => removePlanned(list); own.nudge = by => movePlanned(list, H.boardStep(by).map(v => v * H.doc().grid)); }
-        if (it && hover.id === it.id && !(it.open && it.points.length < 3)) own.delete = () => removeVertex(it);
-        const any = plannedObjects(), all = movable(any), at = any.length && H.pointer?.(), under = at && (plannedAt(at, 6 / H.view().scale()) || plannedAround(at));
-        if (all.length) own["select-all"] = () => pickPlanned(all);
-        if (under) own["select-at-pointer"] = () => pickPlanned([under]);
-        return own;
+        // Each is looked up when it is asked for.
+        return {
+          get delete() { const it = hover?.type === "vertex" && outlineNow(), list = plannedList(); if (it && hover.id === it.id && !(it.open && it.points.length < 3)) return () => removeVertex(it); return list.length ? () => removePlanned(list) : undefined; },
+          get nudge() { const list = plannedList(); return list.length ? by => movePlanned(list, H.boardStep(by).map(v => v * H.doc().grid)) : undefined; },
+          get "select-all"() { const all = movable(plannedObjects()); return all.length ? () => pickPlanned(all) : undefined; },
+          get "select-at-pointer"() { const at = plannedObjects().length && H.pointer?.(), o = at && (plannedAt(at, 6 / H.view().scale()) || plannedAround(at)); return o ? () => pickPlanned([o]) : undefined; }
+        };
       }
       const turn = turning(s), kind = s.def.kind, own = {"tool-properties": openProperties};
       if (turn) { own["rotate-ccw"] = () => { turn(-90); H.redraw(); }; own["rotate-cw"] = () => { turn(90); H.redraw(); }; }
