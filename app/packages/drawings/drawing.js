@@ -59,7 +59,7 @@ globalThis.WaffleDrawing = (() => {
   const TABLE_TYPES = Object.freeze(["drill-table", "layer-stack", "stackup-legend", "impedance-table", "bom", "notes", "revisions"]);
   const OPTION_KEYS = {board: ["drillSymbols", "caption", "breaks"], assembly: ["designators", "values", "pads", "caption", "breaks"], isometric: ["caption"],
     "drill-table": ["layerPairs", "compact"], "layer-stack": ["overlay"], "stackup-legend": ["overlay", "spans", "mil"], "impedance-table": [],
-    bom: ["rows"], notes: ["width"], section: ["zscale", "caption"], detail: ["caption"]};
+    bom: ["rows"], notes: ["width", "flex"], section: ["zscale", "caption"], detail: ["caption"]};
   const WEIGHTS = ["thin", "medium", "thick", "heavy"], STYLES = ["solid", "dashed", "chain", "dotted"];
   const ANCHOR_KINDS = new Set(["corner", "vertex", "cutout", "hole", "part", "arc", "point"]);
   const DEFAULT_NOTES = ["Board material and thickness: see the layer stack table.", "Dimensions are in millimetres. Hole sizes are finished sizes.",
@@ -365,7 +365,9 @@ globalThis.WaffleDrawing = (() => {
       D.sheets = want.map((k, i) => ({id: newId(), name: k === "asm" ? "Assembly" : "Fabrication", size: opts.size || D.sheets[i]?.size || baseSize, orientation: opts.orientation || D.sheets[i]?.orientation || baseOrientation, titleBlock: true}));
       targets = want.map((k, i) => ({sh: D.sheets[i], sheetIndex: i, k}));
     }
+    const flex = (() => { try { return ctx.geometry({}).flex; } catch { return null; } })();
     if (!D.notes.length) D.notes = (preset === "fabrication-full" && globalThis.WaffleDrawingTemplates?.FAB_NOTES ? globalThis.WaffleDrawingTemplates.FAB_NOTES : DEFAULT_NOTES).map(t => ({id: newId(), text: t}));
+    if (flex && D.notes.length && [DEFAULT_NOTES.at(-1), globalThis.WaffleDrawingTemplates?.FAB_NOTES.at(-1)].includes(D.notes.at(-1).text)) D.notes.at(-1).text = globalThis.WaffleDrawingTemplates.FLEX_NOTE;
     if (!D.revisions.length) D.revisions = [{id: newId(), rev: "A", date: (date instanceof Date ? date : new Date()).toISOString().slice(0, 10), description: "Initial release", by: ""}];
     const fitRight = (v, maxX) => {
       const b = boxOf(v), w = b[2] - b[0], avail = maxX - v.x;
@@ -406,12 +408,13 @@ globalThis.WaffleDrawing = (() => {
         const db = fitRight(drill, maxX);
         D.views.push(drill);
         if (fabFull) {
-          const leg = {id: newId(), sheet: sh.id, type: "stackup-legend", x: right, y: db[3] + 8, scale: .85, options: {spans: true}};
-          const lb = fitRight(leg, maxX);
-          D.views.push(leg);
-          const imp = {id: newId(), sheet: sh.id, type: "impedance-table", x: right, y: lb[3] + 8, scale: .85, options: {}};
-          fitRight(imp, maxX);
-          D.views.push(imp);
+          // One legend for each stack the board is made with, above the title block.
+          const several = flex && ctx.geometry(view).stacks.length > 1 ? ctx.geometry(view).stacks : [null], room = z.h - m - titleBlockSize(sh, sheetIndex).h - 40 - db[3];
+          const legs = several.map(s => ({id: newId(), sheet: sh.id, type: "stackup-legend", x: right, y: 0, scale: .85, options: {spans: true, ...(s ? {substack: s.id} : {})}}));
+          const imp = {id: newId(), sheet: sh.id, type: "impedance-table", x: right, y: 0, scale: .85, options: {}};
+          const stackUp = () => [...legs, imp].reduce((y, v) => { v.y = r4(y + 8); return fitRight(v, maxX)[3]; }, db[3]) - db[3];
+          for (let high = stackUp(); several.length > 1 && high > room && legs[0].scale > .4; high = stackUp()) for (const v of [...legs, imp]) v.scale = r4(v.scale - .05);
+          D.views.push(...legs, imp);
         } else {
           const ls = {id: newId(), sheet: sh.id, type: "layer-stack", x: right, y: db[3] + 8, scale: 1, options: {}};
           fitRight(ls, maxX);
@@ -424,7 +427,7 @@ globalThis.WaffleDrawing = (() => {
         const notesBaseW = Math.min(150, aw * .45);
         const availLeft = rev.x - (m + 8) - 6;
         const notesW = availLeft >= 40 ? Math.min(notesBaseW, availLeft) : Math.max(40, Math.min(notesBaseW, aw - 16));
-        const notes = {id: newId(), sheet: sh.id, type: "notes", x: m + 8, y: vb[3] + 12, scale: 1, options: {width: notesW}};
+        const notes = {id: newId(), sheet: sh.id, type: "notes", x: m + 8, y: vb[3] + 12, scale: 1, options: {width: notesW, ...(flex ? {flex: true} : {})}};
         D.views.push(notes, rev);
         // A callout from the last note to the board's upper-right corner.
         const note = D.notes.at(-1);

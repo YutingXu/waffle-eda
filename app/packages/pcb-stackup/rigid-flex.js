@@ -1109,9 +1109,9 @@ globalThis.WaffleRigidFlex = (() => {
   // size}], with `at` the middle of the text in the stroke font, whose characters are as wide as high.
   // A label takes the longest of its texts that has room; the notes (fabNotes) give the rest.
   // Stiffeners are S1, S2, … in both. In a panel, `mirror` tells that the board lies bottom side up and `place` maps
-  // its points; labels stay readable from the bottom or the right. `board` goes before the region names.
-  function drawingLabels(R, {mirror = false, place = null, board = ""} = {}) {
-    const out = [], taken = [], clear = b => !taken.some(t => b[0] < t[2] && t[0] < b[2] && b[1] < t[3] && t[1] < b[3]);
+  // its points; labels stay readable from the bottom or the right. `board` goes before the region names. `avoid`: boxes to keep clear of.
+  function drawingLabels(R, {mirror = false, place = null, board = "", avoid = []} = {}) {
+    const out = [], taken = [...avoid], clear = b => !taken.some(t => b[0] < t[2] && t[0] < b[2] && b[1] < t[3] && t[1] < b[3]);
     const along = (a, b, half) => {
       const n = Math.max(1, Math.ceil(dist(a, b) / half));
       return Array.from({length:n + 1}, (_, k) => {const x = a[0] + (b[0] - a[0]) * k / n, y = a[1] + (b[1] - a[1]) * k / n; return [x - half, y - half, x + half, y + half];});
