@@ -373,7 +373,8 @@ globalThis.WaffleBoardEdit = (() => {
     return done;
   }
   /**
-   * Run after an edit, inside the same undo step: regenerate the mirrored definitions whose original changed, then
+   * Run after an edit, inside the same undo step: take the copper of pours that are gone off the board
+   * (WaffleCopper.drop), regenerate the mirrored definitions whose original changed, then
    * plan what follows the edit and do it. Returns {mirrors: [defs], teardrops: [ids removed or made again], rebuilt: [ids],
    * followed: [the objects changed, which the edit names to the undo journal], library: [every library definition
    * changed, old and new], meanders}. o: as followPlan() takes it.
@@ -383,8 +384,9 @@ globalThis.WaffleBoardEdit = (() => {
   const mirrorsAt = new WeakMap();
   function settle(doc, project, defs, o) {
     const out = {mirrors: [], teardrops: [], rebuilt: [], followed: [], library: []};
-    if (!project?.library) return out;
     const pcb = doc?.kind === "pcb";
+    if (pcb) WaffleCopper.drop(doc);
+    if (!project?.library) return out;
     // A mirrored footprint follows its original in the library and the board's count of inner layers. An
     // edit that names objects alone changes neither, on a board whose layers come from its stackup
     // (without one, the count is read from the objects): the mirrors stand as the last settle left them.

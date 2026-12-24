@@ -518,7 +518,7 @@ globalThis.WafflePCBDraw = (() => {
   function pourFeatures(doc, poly) {
     const out = [];
     if (!globalThis.WafflePCBPours) return out;
-    for (const r of doc?.pcbDrawing?.pours || []) if (r.polygon === poly.id) try { out.push(pouredFeature(r, r.layer || poly.layer)); } catch { continue; }
+    for (const r of WaffleCopper.regions(doc)) if (r.polygon === poly.id) try { out.push(pouredFeature(r, r.layer || poly.layer)); } catch { continue; }
     return out;
   }
   function graphicFeatures(shape, layers, frame) {

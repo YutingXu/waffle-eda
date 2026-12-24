@@ -54,7 +54,7 @@ globalThis.WaffleDRCWorker = (() => {
     const sent = state.sent || new Map();
     state.sent = new Map([...(named ? [[request.have, named]] : [...sent].slice(-2)), [mark, numbers]]);
     // A list no longer kept gives its memory back now: this thread's heap does not grow with it, so a collection may be long in coming.
-    for (const [m, list] of sent) if (!state.sent.has(m)) list.buffer.transfer?.(0);
+    for (const [m, list] of sent) if (!state.sent.has(m)) Waffle.freeBuffer(list.buffer);
     return {...out, mark, partial:!!known};
   }
   // stopped(): the editor cancelled this request. Only the certificate store, which is idle work

@@ -186,7 +186,7 @@ globalThis.WaffleIPC2152 = (() => {
     // Planes: Plane layers, and copper layers that carry a polygon or pour (solid copper).
     const solid = new Set([...out.values()].filter(l => l.type === "Plane").map(l => l.key));
     for (const i of doc.items || []) if (i.kind === "polygon" && !i.cutout && !i.keepout && out.has(i.layer)) solid.add(i.layer);
-    for (const r of doc.pcbDrawing?.pours || []) if (out.has(r.layer)) solid.add(r.layer);
+    for (const r of WaffleCopper.regions(doc)) if (out.has(r.layer)) solid.add(r.layer);
     for (const l of out.values()) {
       let best = 0;
       for (const k of solid) if (k !== l.key) { const d = Math.abs(out.get(k).z - l.z); if (d > 0 && (!best || d < best)) best = d; }

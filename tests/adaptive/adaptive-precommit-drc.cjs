@@ -701,7 +701,7 @@ test("11. previewTentative measures nothing against stale pcbDrawing.pours, and 
   const seenPourCounts = [];
   Rules.drc = (subDoc, dDefs, dRules, dOpts) => {
     // (a type that reads only which layers are poured has them)
-    if (!Rules.types[dOpts.types[0]].pouredLayers) seenPourCounts.push(subDoc.pcbDrawing?.pours?.length ?? -1);
+    if (Rules.rulesReadingPours([{type: dOpts.types[0]}]).get(dOpts.types[0]) !== "layers") seenPourCounts.push(subDoc.pcbDrawing?.pours?.length ?? -1);
     return origDrc(subDoc, dDefs, dRules, dOpts);
   };
   let res;

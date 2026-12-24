@@ -282,6 +282,7 @@ globalThis.WaffleDrawingUI = (() => {
     const t = TOOLS[action];
     if (t[0] === "callout" && !d.drawing.notes.length) { H.info("Add a note first (Properties › Notes)."); return; }
     if (["section", "detail", "break"].includes(t[0]) && !d.drawing.views.some(v => V().BOARD_TYPES.has(v.type))) { H.info("Add a board or assembly view first (Place › Drawing view…)."); return; }
+    if (H.mayStart?.() === false) return;
     H.settle();
     H.addLiveTool?.(live);
     setTool(t[0], t[1]);
@@ -609,6 +610,7 @@ globalThis.WaffleDrawingUI = (() => {
   function addView(host, preset, tables) {
     const d = liveDoc();
     if (!d) { host.info("Open a drawing first: Project › Add drawing…"); return; }
+    if (host.mayStart?.() === false) return;
     const types = tables ? TABLE_TYPES : VIEW_TYPES;
     void modal(tables ? "Add table" : "Add drawing view", K => {
       const type = selectOf(types.map(t => [t, VIEW_LABELS[t] + (t === "section" || t === "detail" ? " (draw it on a board view)" : "")]), preset || types[0], tables ? "Table" : "View");

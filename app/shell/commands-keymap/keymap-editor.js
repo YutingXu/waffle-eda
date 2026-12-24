@@ -79,16 +79,20 @@ globalThis.WaffleKeymapEditor = (() => {
 
     // The footer status is the last message, or else the hint for the current filter.
     const line=K.statusLine(""),lineText=line.querySelector(".ui-status-text");
+    const GONE="That shortcut has changed meanwhile. Nothing was changed.";
     let note="",hint="";
     const showStatus=()=>{lineText.textContent=note||hint;};
-    let recording=null,pending=0,off=()=>{};
+    // `editing`: a shortcut being recorded or a context being typed. `pressed`: the pointer is down, and its click is to come.
+    // The table is not drawn again under either: a change of the key map meanwhile makes it stale, and it is drawn after that.
+    let editing=null,pressed=false,stale=false,pending=0,off=()=>{};
+    const live=new AbortController();
     // Enter in the search or a select changes nothing, as before the builder: Close is not the Enter default.
     const d=WaffleShell.dialog({scope:"app", title:"Keyboard shortcuts",label:"Keyboard shortcuts editor",className:"keymap-dialog",size:"large",height:720,
       // The preset select stays at the head's end: at 880 px the band cannot hold it beside the search whole.
       headActions:[presetPick],toolbar:[searchWrap,seg,scope],body:[pane],status:line,initialFocus:search,
       actions:[{label:"Import…",role:"utility",run:()=>importKeys().then(()=>false)},{label:"Export…",role:"utility",run:()=>exportKeys().then(()=>false)},restore,
         {label:"Close",role:"primary",default:false}],
-      onClose:()=>{stopRecording();off();clearTimeout(pending);I.setOpen(null);ctx.onClose?.();}});
+      onClose:()=>{stopEditing();off();live.abort();clearTimeout(pending);I.setOpen(null);ctx.onClose?.();}});
     I.setOpen(d);
     function status(t){note=t||"";showStatus();}
     function issues(){
@@ -100,8 +104,8 @@ globalThis.WaffleKeymapEditor = (() => {
       rail.replaceChildren();
       const addItem=(id,label,n,opts={})=>{
         const r=K.row({title:label,meta:K.count(n,opts.danger&&n>0?{tone:"danger",strong:true}:{}),checked:activeCat===id,
-          run:()=>{if(activeCat===id)return;activeCat=id;render();rail.querySelector('.km-cat[aria-checked="true"]')?.focus({preventScroll:true});}});
-        r.classList.add("km-cat");r.dataset.cat=id;
+          run:()=>{if(activeCat===id)return;activeCat=id;render();}});
+        r.classList.add("km-cat");r.dataset.key=id;
         rail.append(r);
       };
       addItem("__all__","All categories",allCount);
@@ -112,7 +116,9 @@ globalThis.WaffleKeymapEditor = (() => {
         for(const [cat,n] of catCounts)addItem(cat,cat,n);
       }
     }
-    function render(){
+    const render=()=>K.keepFocus(pane,draw);
+    function draw(){
+      stopEditing();clearTimeout(pending);stale=false;
       const q=search.value.trim().toLowerCase(),kind=scope.value,problems=issues(),t=api.table();
       const spokenQuery=q.replace(/\bctrl\b/g,"control").replace(/\bcmd\b/g,"command");
       const conflictTotal=new Set([...problems.values()].flat()).size;
@@ -191,7 +197,8 @@ globalThis.WaffleKeymapEditor = (() => {
     }
     // One row per command: its name over its id, each binding a library .ui-shortcut-chip (click to re-record, × to
     // remove), each context one quiet button that edits it (muted static text when unbound), then its actions.
-    function row(cmd,recs,title,modified,flagged){
+    function row(cmd,shown,title,modified,flagged){
+      const recs=shown.map(({key,when})=>({key,when})); // what the row's controls change: it follows an edit made here
       const tr=el("tr");tr.dataset.command=cmd.id;
       const name=el("td",null,"km-name"),nameText=el("span",null,"ui-row-text");
       nameText.append(el("span",title,"ui-row-title"),el("span",cmd.id,"ui-row-detail"));
@@ -202,14 +209,13 @@ globalThis.WaffleKeymapEditor = (() => {
       recs.forEach((rec,n)=>{
         const expr=api.contextOf(cmd.when,rec.when),words=api.describeWhen(expr);
         const chip=el("span",null,"ui-chip ui-shortcut-chip"),keys=el("button",null,"ui-shortcut-edit");keys.type="button";
-        keys.dataset.binding=String(rec.index);
         const spoken=bindings[n];
         keys.append(WaffleShortcut.render(rec.key, {variant:"inline"}));
         keys.setAttribute("aria-label","Change "+spoken+" for "+title+(words?", "+words:""));
         keys.title=summary+(words||"Always")+(expr?" ("+expr+")":"")+"\nClick to record a new key.";
-        keys.onclick=()=>record(tr,keyCell,cmd,rec.index,rec);
-        chip.append(keys,button("×",()=>{api.removeBinding(cmd.id,rec.index);status("Removed "+spoken+" from "+title+".");},"ui-chip-remove","Remove "+spoken+" for "+title));
-        if(flagged[n]){const why=flagged[n].map(c=>c.message).join("\n");chip.dataset.invalid="true";keys.title=why+"\n"+keys.title;keys.setAttribute("aria-description",why);tr.dataset.state="conflict";}
+        keys.onclick=()=>record(tr,keyCell,cmd,rec,keys);
+        chip.append(keys,button("×",()=>status(api.removeBinding(cmd.id,rec)?"Removed "+spoken+" from "+title+".":GONE),"ui-chip-remove","Remove "+spoken+" for "+title));
+        if(flagged[n]){const why=api.checkKey(rec.key,rec.when,cmd.id).problems.join(" ");chip.dataset.invalid="true";keys.title=why+"\n"+keys.title;keys.setAttribute("aria-description",why);tr.dataset.state="conflict";}
         chips.append(chip);
       });
       if(!recs.length)chips.append(el("span","Not set","ui-shortcut-none"));
@@ -223,20 +229,20 @@ globalThis.WaffleKeymapEditor = (() => {
       for(const [w,rec] of contexts){
         const expr=api.contextOf(cmd.when,w),words=api.describeWhen(expr);
         const label="Edit the context of "+api.display(rec.key,true)+": "+(expr||"always");
-        const b=K.button(words||"Always",{variant:"quiet",size:"sm",title:words?words+"\n"+label:label,run:()=>editWhen(whenCell,cmd,rec)});
+        const b=K.button(words||"Always",{variant:"quiet",size:"sm",title:words?words+"\n"+label:label,run:()=>editWhen(whenCell,cmd,rec,b)});
         b.setAttribute("aria-label",label);b.classList.add("km-ctx");whenWrap.append(b);
       }
       whenCell.append(whenWrap);
       // + shows on hover and keyboard focus (always on touch); a modified command keeps its User badge and reset in view.
       const act=el("td",null,"km-actions"),reveal=el("span",null,"ui-row-actions");reveal.dataset.reveal="";
       if(modified)act.append(K.badge("User","accent"));
-      const add=K.iconButton("plus","Add a key for "+title,{size:"sm",run:()=>record(tr,keyCell,cmd,-1,null)});
+      const add=K.iconButton("plus","Add a key for "+title,{size:"sm",run:()=>record(tr,keyCell,cmd,null,add)});
       add.classList.add("km-add");reveal.append(add);act.append(reveal);
       if(modified){const kept=el("span",null,"ui-row-actions");kept.append(K.iconButton("undo","Reset "+title,{size:"sm",run:()=>{api.resetCommand(cmd.id);status(title+" reset.");}}));act.append(kept);}
       tr.append(name,keyCell,whenCell,act);return tr;
     }
-    function record(tr,cell,cmd,index,rec){
-      stopRecording();
+    function record(tr,cell,cmd,rec,opener){
+      stopEditing();
       const chords=[],presses=[],box=el("span",null,"ui-shortcut-recorder"),keysOut=el("span"),help=el("small");
       const title=cmd.titles?.[scope.value]||cmd.title,prevState=tr.dataset.state||"";
       help.append("Press keys · ",WaffleShortcut.render("Enter",{variant:"inline"})," · ",WaffleShortcut.render("Escape",{variant:"inline"}));
@@ -244,22 +250,18 @@ globalThis.WaffleKeymapEditor = (() => {
       box.setAttribute("role","group");box.setAttribute("aria-label","Recording a shortcut for "+title);box.setAttribute("aria-describedby",help.id);
       box.title="Press keys, Enter to finish, Escape to cancel";
       keysOut.setAttribute("aria-live","polite");
-      box.append(keysOut,help);box.tabIndex=-1;cell.replaceChildren(box);tr.dataset.state="recording";box.focus();
+      const chips=[...cell.childNodes];
+      box.append(keysOut,help);box.tabIndex=-1;cell.replaceChildren(box);tr.dataset.state="recording";
       let timer=0;
       const finish=()=>{
-        stopRecording();
+        stopEditing();opener.focus();
         try{
-          if(!chords.length){render();return;}
+          if(!chords.length)return;
           const text=chords.join(" "),press=presses.join(" ");
-          if(index>=0)api.replaceBinding(cmd.id,index,text,rec?.when,press);else api.addBinding(cmd.id,text,rec?.when??"",press);
-          const mine=api.conflicts().filter(c=>c.a.command===cmd.id&&c.a.key===api.normalize(text)||c.b.command===cmd.id&&c.b.key===api.normalize(text));
-          status((mine.length?"⚠ ":"")+title+": "+api.display(text,true)+(mine.length?". "+mine.map(c=>c.message).join(" "):"."));
-        }catch(e){status(e.message);render();}
-        finally{
-          const current=[...body.querySelectorAll("tr[data-command]")].find(row=>row.dataset.command===cmd.id);
-          const opener=current?.querySelector(index>=0?'[data-binding="'+index+'"]':".km-add");
-          (opener||current?.querySelector(".km-add")||search).focus();
-        }
+          if(!rec)api.addBinding(cmd.id,text,"",press);else if(!api.replaceBinding(cmd.id,rec,text,rec.when,press)){status(GONE);return;}
+          const {problems}=api.checkKey(text,rec?.when,cmd.id);
+          status((problems.length?"⚠ ":"")+[title+": "+api.display(text,true)+".",...problems].join(" "));
+        }catch(e){status(e.message);}
       };
       const onKey=e=>{
         e.preventDefault();e.stopPropagation();
@@ -272,24 +274,39 @@ globalThis.WaffleKeymapEditor = (() => {
         // A chord with Ctrl/Cmd/Alt usually stands alone; plain keys wait for more of a sequence.
         timer=setTimeout(finish,chords.length>=4?0:/^(Mod|Ctrl|Alt|Meta)\+/.test(c)&&chords.length===1?900:1300);
       };
-      d.addEventListener("keydown",onKey,true);
-      recording={stop(){clearTimeout(timer);d.removeEventListener("keydown",onKey,true);if(prevState)tr.dataset.state=prevState;else delete tr.dataset.state;}};
+      box.onkeydown=onKey;
+      editing={stop(){clearTimeout(timer);cell.replaceChildren(...chips);if(prevState)tr.dataset.state=prevState;else delete tr.dataset.state;}};
+      // The keyboard going elsewhere in Waffle cancels it. The row takes its keys back in place: what was clicked stays there.
+      box.onblur=()=>{if(doc.activeElement!==box&&box.isConnected)stopEditing();};
+      box.focus();
     }
-    function stopRecording(){if(recording){recording.stop();recording=null;}}
-    function editWhen(cell,cmd,rec){
+    function stopEditing(){if(editing){const {stop}=editing;editing=null;stop();if(stale)later();}}
+    function editWhen(cell,cmd,rec,opener){
+      stopEditing();
       const input=el("input",null,"ui-field");input.value=rec.when;input.placeholder="e.g. pcb && !placing";input.setAttribute("aria-label","Context for "+cmd.title);
-      cell.replaceChildren(input);input.focus();
-      input.onkeydown=e=>{
-        if(e.key==="Enter"){e.preventDefault();e.stopPropagation();try{api.setWhen(cmd.id,rec.index,input.value);status("Context updated.");}catch(err){status(err.message);input.focus();}}
-        else if(e.key==="Escape"){e.preventDefault();e.stopPropagation();render();}
+      const shown=[...cell.childNodes];cell.replaceChildren(input);input.focus();
+      const own=editing={stop(){cell.replaceChildren(...shown);}};
+      // Leaving the field saves it, as Enter does. One that cannot be read stays open, with the reason.
+      const save=()=>{
+        const when=input.value.trim();
+        try{if(when!==rec.when){const done=api.setWhen(cmd.id,rec,when);if(done)rec.when=when;status(done?"Context updated.":GONE);}stopEditing();}
+        catch(err){input.setAttribute("aria-invalid","true");status(err.message);}
       };
-      input.onblur=()=>{if(input.isConnected)render();};
+      input.onkeydown=e=>{
+        if(e.key!=="Enter"&&e.key!=="Escape")return;
+        e.preventDefault();e.stopPropagation();
+        if(e.key==="Enter")save();else stopEditing();
+        if(!input.isConnected)opener.focus();
+      };
+      input.onblur=()=>{if(editing===own&&doc.activeElement!==input)save();};
     }
     async function importKeys(){
       try{
         const file=ctx.pickFile?await ctx.pickFile([".waffle-keys",".json"]):await pick();
         if(!file)return;
-        const problems=api.importJSON(typeof file==="string"?file:await file.text());
+        const map=api.readMap(typeof file==="string"?file:await file.text());
+        if(I.userCount()&&!await WaffleShell.confirm("Your custom shortcuts and the key preset are replaced with the ones in this file.",{title:"Import key bindings?",scope:"app",confirmLabel:"Import",danger:true}))return;
+        const problems=api.importJSON(map);
         presetPick.value=I.presetName();status(problems.length?"Key bindings imported. "+problems.join(" "):"Key bindings imported.");
       }catch(e){status("Import failed: "+e.message);}
     }
@@ -305,9 +322,12 @@ globalThis.WaffleKeymapEditor = (() => {
         status("Exported "+name+".");
       }catch(e){status("Export failed: "+e.message);}
     }
-    const later=()=>{clearTimeout(pending);pending=setTimeout(render,60);};
-    search.oninput=later;scope.onchange=render;
-    off=api.onChange(()=>{if(!recording)render();});
+    const refresh=()=>{if(editing||pressed)stale=true;else render();};
+    const later=()=>{clearTimeout(pending);pending=setTimeout(refresh,60);};
+    search.oninput=()=>{stopEditing();later();};scope.onchange=render;
+    for(const type of ["pointerdown","pointerup","pointercancel"])
+      doc.addEventListener(type,()=>{pressed=type==="pointerdown";if(!pressed&&stale)later();},{capture:true,signal:live.signal});
+    off=api.onChange(refresh);
     if(ctx.kind==="pcb"||ctx.kind==="schematic")scope.value=ctx.kind;
     if(ctx.query)search.value=ctx.query;
     render();

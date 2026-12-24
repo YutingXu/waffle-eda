@@ -3,8 +3,9 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // The rule check of poured copper: every region of the board's copper (a pour's, or an imported one with no pour)
 // against all other copper, other regions, keep-outs and the board's edge. The rules engine (rules.js drc) checks
-// everything else and leaves these rule types to this check for poured copper (rules.js pourChecks). A shelved pour and
-// a cutout have no copper. A pour that needs a fill is checked by the copper it has.
+// everything else and leaves these rule types to this check for poured copper (rules.js pourChecks). The regions are
+// those WaffleCopper gives: a pour that is deleted, shelved or a cutout has none. A pour that needs a fill is checked
+// by the copper it has.
 //
 //   WaffleDRCPours.verify(doc, defs, rules, {project, regions?, types?, limit}) → {violations, checked, ms}
 //   WaffleDRCPours.steps(...)   the same as a generator for idle slices (a yield after setup, after each
@@ -245,8 +246,7 @@ globalThis.WaffleDRCPours = (() => {
     if (ok === undefined) { try { ok = P().contours(r).length > 0; } catch { ok = false; } READABLE.set(r, ok); }
     return ok;
   }
-  // The board's poured copper: a shelved pour and a cutout have none.
-  const pouredOf = (list, polygons) => list.filter(r => { const p = polygons.get(r?.polygon); return !!r?.count && !p?.shelved && !p?.cutout; });
+  const pouredOf = list => list.filter(r => !!r?.count);
   // Which of the rule types checked here (rules.js pourChecks; types: a caller's fewer) a rule of the board is of.
   const judged = (C, types = R().pourChecks(null)) => Object.fromEntries(types.map(t => [t, !!C.byType[t]?.length]));
   // The bounds of records.
@@ -553,7 +553,7 @@ globalThis.WaffleDRCPours = (() => {
     const t0 = Date.now(), K = R()?.kit, out = [], cap = o.limit ?? 2000, facts = [];
     const done = (checked, more) => ({violations: out, checked, ms: Date.now() - t0, ...more});
     if (!K || !P()?.contours || doc?.kind !== "pcb") return done(0);
-    const polygons = polygonsOf(doc), regions = pouredOf(o.regions || doc.pcbDrawing?.pours || [], polygons);
+    const polygons = polygonsOf(doc), regions = pouredOf(o.regions || WaffleCopper.regions(doc));
     if (!regions.length && !polygons.size) return done(0);
     if (G.WafflePolygonPour?.queryPending(doc, {project: o.project, rules: o.compiled?.set ?? rules})) return done(0, {pending: true});
     const C = o.compiled ?? R().compiled(doc, {rules, defs, project: o.project, ...(o.journal && {store: o.journal})}), on = judged(C, o.types);
@@ -641,10 +641,10 @@ globalThis.WaffleDRCPours = (() => {
       const kinds = new Set();
       if (S) for (const x of S.objects.values()) { if (x.was) kinds.add(x.was.kind); if (x.now) kinds.add(x.now.kind); }
       const held = !!S?.outside && !!st?.read && st.doc === doc && st.defs === defs;
-      const source = doc.pcbDrawing?.pours || [];
+      const source = WaffleCopper.regions(doc);
       const keepPolygons = held && !kinds.has("polygon"), polygons = keepPolygons ? st.read.polygons : polygonsOf(doc);
       const keepPours = held && !S.outside.pours && st.read.source === source && st.read.n === source.length;
-      const all = keepPours ? st.pours : source.slice(), regions = keepPours && keepPolygons ? st.read.regions : pouredOf(all, polygons);
+      const all = keepPours ? st.pours : source.slice(), regions = keepPours ? st.read.regions : pouredOf(all);
       if (!regions.length && !polygons.size) { st = null; return done(0, "full"); }
       if (G.WafflePolygonPour?.queryPending(doc, {project: o.project, rules})) return {violations: out, checked: 0, ms: 0, pending: true};
       const cursor = env ? S?.cursor ?? E.cursor(doc, env) : null, here = S ?? (cursor && E.of(doc, cursor, env));

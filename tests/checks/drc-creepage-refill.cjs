@@ -73,5 +73,31 @@ assert.equal(r.mode,"incremental");
 const edited = fullCheck();
 assert.ok(edited.length > 0 && edited[0].actual !== full[0].actual);
 assert.deepEqual(creep(r.violations).map(key).sort(),edited.map(key).sort(),"an authored edit retains the fresh board-wide findings");
+
+// A Creepage rule that measures from an object, and an edit undone before the next check: the check has no
+// changed object to go by, and the refill after it is measured with the rule as it binds the board now.
+{
+  PR.edit(p, b => { b.list.find(x => x.id === "creep-1").scope = {languageVersion: 1, source: "object near gnd within 60 mm"}; });
+  pcb.items.find(i => i.id === "hv").points = rect(5, 5, 45, 25);
+  pcb.items.push(gone);
+  // (as live pours refill: only the poured copper is written)
+  const live = () => { PP.apply(pcb, defs, {project: p, derived: true}); U.record(p); };
+  const near = R.stored(pcb, p), checked = () => { const v = U.documentVersions(pcb, p, true), {seq, ids, items} = U.recordedChanges(pcb, E.at());
+    return E.update(pcb, defs, near, {from: E.at(), to: seq, ids, items, outer: [v.floor, v.outer, v.project, v.library].join("/"), library: v.library, floor: v.floor, pours: v.pours, project: p, journal: U}); };
+  live(); checked();
+  pcb.items.splice(pcb.items.indexOf(gone), 1);
+  U.record(p);
+  assert.equal(creep(checked().violations).length, 0, "before the refill the pour is where it was");
+  const history = [], future = [], before = U.mark(p);
+  pcb.items.push(track("far", "OBST", [[50, 38], [55, 38]]));
+  U.checkpoint(history, future, before, "add"); U.record(p);
+  assert.ok(U.jump(history, future, U.mark(p), -1)); U.record(p);
+  live();
+  r = checked();
+  assert.equal(r.mode, "copper", "nothing but the copper changed since the last check");
+  const want = creep(R.drc(pcb, defs, near, {project: p, types: V.online().types(), limit: 5000}).violations);
+  assert.ok(want.length >= 1, "the refilled pour is too close to ground");
+  assert.deepEqual(creep(r.violations).map(key).sort(), want.map(key).sort(), "the refill after an undone edit is measured with the rule's scope");
+}
 U.reset();
 console.log("ok - a refill re-runs Creepage Distance: the pour that refilled closer to ground is marked without another edit");

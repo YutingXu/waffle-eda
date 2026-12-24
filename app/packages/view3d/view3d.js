@@ -2010,7 +2010,7 @@ void main(){
     // ---- commands (keys routed by the editor while this pane shows 3D)
     // What works on the covered 2D view itself: its camera, cursor, grid and layers, and the dialogs that end in a placement
     // there. A tool, a paste and a placement are refused where the editor starts them (only2D in editor.js), so none is listed.
-    const BLOCKED = /^(camera[:-].+|view-back|view-forward|place-at-pointer|select-at-pointer|cursor-step|nudge|lasso-select|grid|grid-next|grid-picker|grid-custom|layer-mode|layer-controls|view-config|tool-properties|polygon-pour|polygon-combine|polygon-subtract|library|logo|waffle-.+)$/;
+    const BLOCKED = /^(camera[:-].+|view-back|view-forward|place-at-pointer|select-at-pointer|cursor-step|nudge|grid|grid-next|grid-picker|grid-custom|layer-mode|layer-controls|view-config|tool-properties|polygon-pour|polygon-combine|polygon-subtract|library|logo|waffle-.+)$/;
     const EDIT = /^(move-object|rotate|rotate-ccw|rotate-cw|flip-side|view3d-move|view3d-snap-face|view3d-rotate)$/;
     // True when the 3D view answers for the command, also when it refuses it: the 2D editor must not then run it.
     function command(a, param) {

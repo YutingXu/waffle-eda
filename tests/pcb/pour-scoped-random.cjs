@@ -235,7 +235,7 @@ function workerRefill(ed, doc, mirror, area, mirrorSignatures, keeper, scoped) {
       for (const key of ["importedPourSignature", "sourceHatchSignature", "pourSignatures", "pourSignatureVersion"]) {
         if (Object.hasOwn(v.drawing, key)) drawing[key] = v.drawing[key]; else delete drawing[key];
       }
-      WafflePourMarker.write(drawing, v.unverified);
+      WaffleCopper.setUnverified(drawing, v.unverified);
       if (v.drawing.pours) drawing.pours = v.drawing.pours; else delete drawing.pours;
       if (v.stamp) doc.sourcePourSignature = v.stamp; else delete doc.sourcePourSignature;
     });
@@ -760,6 +760,43 @@ async function runRegressionTests() {
     assert.ok(doc && defs);
   }
 
+  // An edit undone before anything reads the board (seed 13's case): the journal has moved on and names no
+  // changed object, and a rule that measures from an anchor still clears its copper in Repour All.
+  {
+    const ed = editor(makeScopedBoard()), doc = ed.project.documents.find(d => d.kind === "pcb"), item = id => doc.items.find(i => i.id === id);
+    const copper = (d, project) => PP.repourAll(d, defsOf(project), {project, reuse: false}).regions.map(x => JSON.stringify(x));
+    const stale = () => PP.inspectCopper(doc, defsOf(ed.project), {project: ed.project}).stale;
+    ed.derive(() => { PP.apply(doc, defsOf(ed.project), {project: ed.project, reuse: false}); });
+    const edits = {
+      added: () => { doc.items.push({id: "far", kind: "track", layer: "Top", net: "OTHER", width: .2, points: [[60, 40], [62, 40]]}); },
+      removed: () => { doc.items.splice(doc.items.indexOf(item("bg-t-50")), 1); },
+      moved: () => { item("bg-t-50").points = item("bg-t-50").points.map(([x, y]) => [x + 1, y]); },
+    };
+    for (const [name, apply] of Object.entries(edits)) {
+      assert.deepEqual(stale(), [], name + ": the copper is current before the edit");
+      ed.edit(apply);
+      assert.ok(ed.go(-1));
+      assert.deepEqual(stale(), [], "an object " + name + " and the edit undone: the copper is current");
+      const other = structuredClone(ed.project);
+      assert.deepEqual(copper(doc, ed.project), copper(other.documents.find(d => d.kind === "pcb"), other), "an object " + name + " and the edit undone: Repour All makes the copper of a board just opened");
+    }
+  }
+
+  // Another project is opened and its pours begin before the journal follows it: the run holds rules compiled
+  // before that, and a rule that measures from an anchor still clears its copper (the board is the same one).
+  {
+    const made = async attach => {
+      const project = makeScopedBoard(), doc = project.documents.find(d => d.kind === "pcb");
+      U.reset();
+      let slices = 0;
+      const result = await PP.repourParallel(doc, defsOf(project), {project, reuse: false, beforeSlice() { if (!slices++ && attach) { U.reset(project); U.mark(project); assert.equal(U.root(), project); } }}, null);
+      assert.ok(slices > 0, "the run gave way before it poured");
+      return result.regions.map(x => JSON.stringify(x));
+    };
+    assert.deepEqual(await made(true), await made(false), "the journal begins to follow the board during a refill: the same copper");
+    U.reset();
+  }
+
   // 2. Rule-driven polygonConnect style: "auto" (top-level & kinds) + disabled ruleSet handling
   for (const kindAuto of [false, true]) {
     const project = makeScopedBoard();
@@ -1098,7 +1135,7 @@ async function runRegressionTests() {
 }
 
 require("../support/async-suite.cjs")(async () => {
-  const seeds = quick ? [1, 2] : [1, 2, 3, 4];
+  const seeds = quick ? [1, 2] : [1, 2, 3, 4, 13];
   const steps = quick ? 20 : 45;
   for (const seed of seeds) runWorkerRandomOracle(seed, steps);
   await runLiveTileAndTransportTests();

@@ -84,9 +84,9 @@ const doc=board([via("v1",25,20,"GND"),via("v2",15,15,"VCC"),gnd,vcc,bot,cut]),d
   // VCC now pours first; GND pours around it, so GND's copper excludes VCC's square.
   const g=M.rows(doc,defs).find(x=>x.id===gnd.id);assert.ok(g.area<46*36-100,"GND pours around VCC: "+g.area);
 }
-// Shelving strips the copper at once; enabling makes it unpoured until repoured.
+// Shelving takes the copper with the edit; enabling makes it unpoured until repoured.
 {
-  M.setField(doc,bot.id,"enabled",false);assert.equal(bot.shelved,true);
+  M.setField(doc,bot.id,"enabled",false);WaffleBoardEdit.settle(doc,null,defs);assert.equal(bot.shelved,true);
   assert.equal(doc.pcbDrawing.pours.some(r=>r.polygon===bot.id),false);
   assert.equal(M.rows(doc,defs).find(x=>x.id===bot.id).state,"shelved");
   M.setField(doc,bot.id,"enabled",true);assert.equal(bot.shelved,false);

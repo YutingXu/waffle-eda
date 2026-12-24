@@ -7,7 +7,7 @@
 //   WafflePourManager.setField(doc, id, key, value) -> mutates one polygon (validated); call inside edit()
 //   WafflePourManager.reorder(doc, ids)             -> pour order follows ids (priority 1 first)
 //   WafflePourManager.move(doc, ids, step)          -> moves those pours up (-1) or down (+1) in pour order
-//   WafflePourManager.shelve(doc, ids, on)          -> shelves (strips copper) or restores; returns the changed ids
+//   WafflePourManager.shelve(doc, ids, on)          -> shelves (its copper goes with the edit, WaffleCopper) or restores; returns the changed ids
 //   WafflePourManager.affected(doc, ids)            -> ids plus the poured pours after them on their layers
 //   WafflePourManager.repour(doc, defs, ids|null, o)-> WafflePolygonPour.apply result
 globalThis.WafflePourManager = (() => {
@@ -36,7 +36,7 @@ globalThis.WafflePourManager = (() => {
       .sort((a, b) => (!!a.item.cutout - !!b.item.cutout) || P.settings(a.item).pourIndex - P.settings(b.item).pourIndex || a.index - b.index).map(e => e.item);
   }
   function rows(doc, defs, o = {}) {
-    const P = PP(), list = order(doc), pours = doc.pcbDrawing?.pours || [];
+    const P = PP(), list = order(doc), pours = WaffleCopper.regions(doc);
     const failed = P.failures(doc), refills = P.refills(doc);
     let report = o.report;
     if(!report)try { report = P.inspectCopper(doc, defs, o); } catch { /* copper could not be verified */ }
@@ -81,8 +81,6 @@ globalThis.WafflePourManager = (() => {
     if (next[prop] === null) delete next[prop];
     PP().validate(next);
     if (next[prop] === undefined) delete p[prop]; else p[prop] = next[prop];
-    // Shelving removes the pour's copper at once (Altium Shelve); un-shelving leaves it to repour.
-    if (key === "enabled" && !value) PP().strip(doc, [id]);
     touched?.push(p);
     return p;
   }
@@ -118,7 +116,7 @@ globalThis.WafflePourManager = (() => {
   // The pours to repour with `ids`: each one and every poured pour after it in pour order on its
   // layer (a cutout affects every pour on its layer). Mirrors WafflePCBDraw.affectedPours.
   function affected(doc, ids) {
-    const P = PP(), list = P.polygons(doc), poured = new Set((doc.pcbDrawing?.pours || []).map(r => r.polygon).filter(v => v != null)), out = new Set();
+    const P = PP(), list = P.polygons(doc), poured = new Set(WaffleCopper.regions(doc).map(r => r.polygon).filter(v => v != null)), out = new Set();
     for (const id of ids) {
       const poly = (doc.items || []).find(i => i.id === id && i.kind === "polygon");
       if (!poly) continue;
@@ -146,7 +144,7 @@ globalThis.WafflePourManager = (() => {
   function thumbnail(doc, id, w = 64, h = 44) {
     const p = find(doc, id), b = bounds(p), pad = Math.max(b[2] - b[0], b[3] - b[1]) * 0.06 + 0.01;
     const vb = [b[0] - pad, b[1] - pad, b[2] - b[0] + 2 * pad, b[3] - b[1] + 2 * pad].map(v => +v.toFixed(4));
-    const regions = (doc.pcbDrawing?.pours || []).filter(r => r.polygon === id);
+    const regions = WaffleCopper.regions(doc).filter(r => r.polygon === id);
     const outline = PP().outline(p).map((q, i) => (i ? "L" : "M") + (+q[0]).toFixed(4) + " " + (+q[1]).toFixed(4)).join("") + "Z";
     const sw = (vb[2] + vb[3]) / 120;
     return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + vb.join(" ") + '" width="' + w + '" height="' + h + '" preserveAspectRatio="xMidYMid meet" aria-hidden="true">' +

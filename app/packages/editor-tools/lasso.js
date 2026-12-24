@@ -75,9 +75,8 @@ globalThis.WaffleLasso = (() => {
   function refresh() { if (session) session.hits = preview(); hint(); host.redraw(); }
   function mark() { const pane = activePane(); if (pane) host.setCursor?.("lasso", "crosshair", {canvas: pane.canvas, layer: "mode"}); }
   function start() {
-    if (session) stop(false);
+    if (host.addLiveTool?.(mode) === false) return;
     session = {points: [], cursor: null, dragging: false, down: null, mode: "replace", hits: [], doc: host.currentId()};
-    host.addLiveTool?.(mode);
     mark();
     hint();
   }

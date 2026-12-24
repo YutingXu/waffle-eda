@@ -587,7 +587,7 @@ globalThis.WaffleThermal = (() => {
       r => index.has(r.layer),
       (r, rings) => { L[index.get(r.layer)].shapes.push(rings); own.add(index.get(r.layer)); if (r.polygon == null) pourLayer.add(r.layer); },
       r => notes.push("A pour region on " + r.layer + " could not be read.")
-    ) || {poured: new Set(), missingReader: Boolean(doc.pcbDrawing?.pours?.length)};
+    ) || {poured: new Set(), missingReader: WaffleCopper.regions(doc).length > 0};
     if (missingReader) notes.push("Poured copper could not be read; polygons are assumed solid.");
     let assumed = 0;
     const vias = [];

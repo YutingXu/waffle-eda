@@ -214,12 +214,19 @@ function note(engine, name, mode, why) {
   m[label] = (m[label] || 0) + 1;
 }
 // limit: the findings each check keeps per rule (WaffleDRCOnline.create's), for every engine of the run.
-function run(label, S, {seed, steps, only, noJournal = true, limit}) {
+// undone: every change is an edit of the board's objects and its undo, which no engine is asked between.
+function run(label, S, {seed, steps, only, noJournal = true, limit, undone}) {
   const r = rng(seed * 7919 + 13), {doc, project, defs} = S;
   U.reset(); U.touch(project); U.sync(project);
   const history = [], future = [];
   const journal = {go(n) { if (!U.jump(history, future, U.mark(project), n)) return false; U.touch(project); U.sync(project); return true; }};
-  const ops = (S.custom ? S.custom(r, journal) : operations(S, r, journal)).filter(([name]) => !only || only.includes(name));
+  let ops = (S.custom ? S.custom(r, journal) : operations(S, r, journal)).filter(([name]) => !only || only.includes(name));
+  if (undone) ops = ops.filter(op => op[2] === true).map(([name, apply]) => [name + ", undone", () => {
+    const before = U.mark(project);
+    if (apply() === false) return false;
+    U.checkpoint(history, future, before, name); U.record(project);
+    return journal.go(-1);
+  }, null]);
   const rulesNow = () => R.stored(doc, project) || R.defaults();
   // The engines, as drc-view.js drives them: online DRC and the pour session each read the journal
   // from their own position. A second engine is handed no journal at all.
@@ -338,6 +345,10 @@ for (const [n, kind] of ["sets", "near", "bound", "room", "values", "every"].ent
   }
   assert.ok(total.found.drc > 0 && total.found.pours > 0, "the board has findings to compare " + JSON.stringify(total.found));
   console.log("  " + JSON.stringify(total));
+});
+
+test("an edit undone before the engines read the board: a scope that measures from an anchor still holds", () => {
+  for (const kind of ["near", "bound"]) for (const seed of [71, 72]) run(kind, small(rng(seed), kind), {seed, steps: quick ? 12 : 25, undone: true});
 });
 
 test("a board of thousands of objects with every kind of scope", () => {

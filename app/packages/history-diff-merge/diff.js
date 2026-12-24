@@ -955,8 +955,7 @@ globalThis.WaffleDiff = (() => {
   // Poured copper of a board per "layer \0 net \0 polygon" (the polygon id through `canon`, so a
   // re-imported pour with another id pairs up): {layer, net, polygon, regions, rings, undecoded}.
   function pourGroups(doc, canon) {
-    const groups = new Map(), pours = doc?.pcbDrawing?.pours;
-    if (!Array.isArray(pours)) return groups;
+    const groups = new Map(), pours = WaffleCopper.regions(doc);
     for (const r of pours) {
       if (!r || typeof r !== "object") continue;
       const polygon = r.polygon == null ? "" : canon(r.polygon), key = (r.layer || "") + "\u0000" + (r.net || "") + "\u0000" + polygon;
@@ -1101,11 +1100,7 @@ globalThis.WaffleDiff = (() => {
   function drawingRest(d) {
     if (!plain(d)) return d ?? null;
     const out = {};
-    if (!globalThis.WafflePourMarker && (Object.hasOwn(d,"pourUnverified") || Object.hasOwn(d,"wafflePourUnverified"))) {
-      if (typeof require === "function") require("../../kernel/geometry/pour-marker.js");
-      else if (typeof importScripts === "function") importScripts("../../kernel/geometry/pour-marker.js");
-    }
-    const marker = globalThis.WafflePourMarker?.key(d);
+    const marker = WaffleCopper.markKey(d);
     for (const k of Object.keys(d)) if (k !== marker && !POUR_DERIVED.has(k)) out[k] = d[k];
     return out;
   }

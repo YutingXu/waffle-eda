@@ -82,81 +82,71 @@ globalThis.WafflePCBAppearance = (() => {
     const flat=s=>String(s).replace(/[\s_-]/g,"").toLowerCase(),want=flat(value);
     return layerKeys(copper).find(k=>flat(k)===want||flat(name(k))===want)??null;
   }
-  // Persistence and change notification.
+  // Persistence and change notification. A worker has no store: it is sent the colours it needs.
   const listeners=new Set();
-  function save(){
-    try{globalThis.localStorage?.setItem(STORE,JSON.stringify(overrides));}catch{}
-  }
-  function load(){
-    let raw=null;
-    try{raw=globalThis.localStorage?.getItem(STORE);}catch{}
-    if(!raw)return;
-    let data;try{data=JSON.parse(raw);}catch{return;}
-    if(!data || typeof data!=="object")return;
+  const shared=globalThis.WaffleShared?.(STORE,{changed:()=>notify("reset"),text:()=>JSON.stringify(overrides),read(text){
+    const data=JSON.parse(text||"{}");if(!data || typeof data!=="object")throw Error("These are not layer colours.");
+    clear();
     for(const [k,v] of Object.entries(data.colors||{}))if(typeof v==="string"&&hex.test(v))overrides.colors[k]=v;
-    for(const [k,v] of Object.entries(data.system||{}))if(Object.hasOwn(defaultSystem,k)&&typeof v==="string"&&hex.test(v)){overrides.system[k]=v;system[k]=v;}
-    themeSync(false);
+    for(const [k,v] of Object.entries(data.system||{}))if(Object.hasOwn(defaultSystem,k)&&typeof v==="string"&&hex.test(v))overrides.system[k]=v;
     for(const [k,v] of Object.entries(data.opacity||{})){
-      if(!Number.isFinite(v))continue;
-      const o=Math.max(0,Math.min(1,v));
-      if(Object.hasOwn(defaultOpacity,k)){overrides.opacity[k]=o;opacity[k]=o;}
-      else if(layerKey(k)&&o<1){overrides.opacity[k]=o;layerOpacity[k.slice(LAYER.length)]=o;}
+      const o=Number.isFinite(v)?Math.max(0,Math.min(1,v)):1;
+      if(Object.hasOwn(defaultOpacity,k)?Number.isFinite(v):layerKey(k)&&o<1)overrides.opacity[k]=o;
     }
+    derive();
+  }});
+  function clear(){for(const own of Object.values(overrides))for(const k of Object.keys(own))delete own[k];}
+  // What shows: the user's own values over the theme's and the defaults.
+  function derive(){
+    themeSync(false);
+    for(const k of Object.keys(defaultOpacity))opacity[k]=overrides.opacity[k]??defaultOpacity[k];
+    for(const k of Object.keys(layerOpacity))delete layerOpacity[k];
+    for(const [k,o] of Object.entries(overrides.opacity))if(layerKey(k))layerOpacity[k.slice(LAYER.length)]=o;
   }
-  function changed(kind){
-    save();
+  function notify(kind){
     for(const fn of listeners){try{fn(kind);}catch{}}
     try{
       if(typeof globalThis.dispatchEvent==="function"&&typeof CustomEvent==="function")
         globalThis.dispatchEvent(new CustomEvent("atrium-pcb-appearance",{detail:{kind}}));
     }catch{}
   }
+  function change(kind,edit){
+    const run=()=>{edit();derive();};
+    if(shared)shared.change(run);else run();
+    notify(kind);return true;
+  }
+  const setOwn=(own,key,value,usual)=>{if(value===usual)delete own[key];else own[key]=value;};
   function setColor(layer,value){
     value=String(value||"").toLowerCase();
     if(!hex.test(value))return false;
-    if(value===defaultColor(layer))delete overrides.colors[layer];else overrides.colors[layer]=value;
-    changed("color");return true;
+    return change("color",()=>setOwn(overrides.colors,layer,value,defaultColor(layer)));
   }
   function setSystem(key,value){
     value=String(value||"").toLowerCase();
     if(!Object.hasOwn(defaultSystem,key)||!hex.test(value))return false;
-    system[key]=value;
-    if(value===baseSystem(key))delete overrides.system[key];else overrides.system[key]=value;
-    changed("system");return true;
+    return change("system",()=>setOwn(overrides.system,key,value,baseSystem(key)));
   }
   function setOpacity(key,value){
     if(layerKey(key))return setLayerOpacity(key.slice(LAYER.length),value);
     if(!Object.hasOwn(defaultOpacity,key)||!Number.isFinite(+value))return false;
-    const v=Math.max(0,Math.min(1,+value));opacity[key]=v;
-    if(v===defaultOpacity[key])delete overrides.opacity[key];else overrides.opacity[key]=v;
-    changed("opacity");return true;
+    return change("opacity",()=>setOwn(overrides.opacity,key,Math.max(0,Math.min(1,+value)),defaultOpacity[key]));
   }
   function setLayerOpacity(layer,value){
     if(typeof layer!=="string"||!layer||layer.length>=80-LAYER.length||!Number.isFinite(+value))return false;
-    const v=Math.max(0,Math.min(1,+value));
-    if(v===1){delete layerOpacity[layer];delete overrides.opacity[LAYER+layer];}
-    else{layerOpacity[layer]=v;overrides.opacity[LAYER+layer]=v;}
-    changed("opacity");return true;
+    return change("opacity",()=>setOwn(overrides.opacity,LAYER+layer,Math.max(0,Math.min(1,+value)),1));
   }
   const layerAlpha=layer=>layerOpacity[layer]??1;
-  function reset(){
-    for(const k of Object.keys(overrides.colors))delete overrides.colors[k];
-    for(const k of Object.keys(overrides.system))delete overrides.system[k];
-    for(const k of Object.keys(overrides.opacity))delete overrides.opacity[k];
-    for(const k of Object.keys(layerOpacity))delete layerOpacity[k];
-    for(const k of Object.keys(defaultSystem))system[k]=baseSystem(k);Object.assign(opacity,defaultOpacity);
-    changed("reset");
-  }
+  function reset(){change("reset",clear);}
   function onChange(fn){listeners.add(fn);return ()=>listeners.delete(fn);}
   // Replace the theme's system colours; unknown keys and non-hex values are ignored.
   // Notifies ("theme") only when an effective colour changed.
-  function themeSync(notify){
+  function themeSync(tell){
     let moved=false;
     for(const k of Object.keys(defaultSystem)){
       const v=overrides.system[k]??baseSystem(k);
       if(system[k]!==v){system[k]=v;moved=true;}
     }
-    if(moved&&notify)changed("theme");
+    if(moved&&tell)notify("theme");
     return moved;
   }
   function setThemeBase(palette){
@@ -168,7 +158,7 @@ globalThis.WafflePCBAppearance = (() => {
       const c=String(v||"").toLowerCase();
       if(Object.hasOwn(defaultSystem,k)&&hex.test(c))themeBase[k]=c;
     }
-    const moved=themeSync(true);if(layersMoved&&!moved)changed("theme");return moved||layersMoved;
+    const moved=themeSync(true);if(layersMoved&&!moved)notify("theme");return moved||layersMoved;
   }
   // Render with another theme's colours (theme thumbnails): no events, nothing saved, user overrides ignored.
   function withPalette(palette,fn){
@@ -185,7 +175,7 @@ globalThis.WafflePCBAppearance = (() => {
   const isCustomSystem=key=>Object.hasOwn(overrides.system,key);
   const isCustom=layer=>Object.hasOwn(overrides.colors,layer);
   try{setThemeBase(globalThis.WaffleTheme?.canvasPalette?.("pcb"));}catch{}
-  load();
+  shared?.sync();
 
   // A row selects geometry fields; the authored pad and its drill remain unchanged.
   const hasPadRows=p=>!!(p.padStack && p.stackMode && p.stackMode!=="simple");
