@@ -684,7 +684,7 @@ module.exports = async function propertiesKeep(browser) {
         h.select([]); h.flushChrome(); await __quiet();
         for (const id of ["fg1", "fx1", "fq1"]) { h.select([id]); h.flushChrome(); await __quiet(); }
         h.select([]); h.flushChrome(); await __quiet();
-        return {nets: nets.slice(0, 2), dim: !!dim, arc: !!Waffle.pathArc(items.find(i => i.id === "fg6")), keepout: items.filter(i => WafflePCBAppearance.isKeepout(i)).map(i => i.id).join()};
+        return {nets: nets.slice(0, 2), dim: !!dim, arc: !!Waffle.pathArc(items.find(i => i.id === "fg6")), keepout: items.filter(i => WaffleLayers.isKeepout(i)).map(i => i.id).join()};
       });
       assert.equal(made.arc, true, "the test's curve is a curve"); assert.equal(made.keepout, "fg8,fg9,fg10,fg15", "the test's keep-outs are keep-outs");
       await to(["fg1"], null, "a line on the silkscreen");
@@ -810,7 +810,7 @@ module.exports = async function propertiesKeep(browser) {
         for (let k = 0; k < 260 && bad.length < 3; k++) {
           const what = rnd(14), id = pool[rnd(pool.length)], o = d.items.find(i => i.id === id), drawn = o.kind === "graphic" && !o.dimension;
           const edit = (fn, label) => __walk(fn, label, o);
-          if (what === 0 && drawn && !WafflePCBAppearance.isKeepout(o)) await edit(() => { o.layer = ["Top", "Bottom", "Silk", "Mechanical", "Bottom silk"][rnd(5)]; if (!/^(Top|Bottom)$/.test(o.layer)) delete o.net; }, "Layer");
+          if (what === 0 && drawn && !WaffleLayers.isKeepout(o)) await edit(() => { o.layer = ["Top", "Bottom", "Silk", "Mechanical", "Bottom silk"][rnd(5)]; if (!/^(Top|Bottom)$/.test(o.layer)) delete o.net; }, "Layer");
           else if (what === 1 && drawn && /^(Top|Bottom)$/.test(o.layer)) await edit(() => { if (o.net) delete o.net; else o.net = "WALK"; }, "Net");
           else if (what === 2 && drawn) await edit(() => { o.width = o.width === .15 ? .25 : .15; }, "Width");
           else if (what === 3) await edit(() => { if (o.locked) delete o.locked; else o.locked = true; }, "Lock");
@@ -818,7 +818,7 @@ module.exports = async function propertiesKeep(browser) {
           else if (what === 5 && o.kind === "label") await edit(() => { o.text = o.text.includes("\n") ? "Single" : o.text + "\nmore"; }, "Text");
           else if (what === 6 && o.kind === "label") await edit(() => { if (o.font) delete o.font; else o.font = "truetype"; }, "Font");
           else if (what === 7 && o.kind === "polygon" && o.cutout) await edit(() => { o.name = o.name ? "" : "Named"; if (!o.name) delete o.name; }, "Name");
-          else if (what === 8 && drawn && o.points.length > 2 && !WafflePCBAppearance.isKeepout(o)) await edit(() => { if (o.fill) delete o.fill; else o.fill = true; }, "Fill");
+          else if (what === 8 && drawn && o.points.length > 2 && !WaffleLayers.isKeepout(o)) await edit(() => { if (o.fill) delete o.fill; else o.fill = true; }, "Fill");
           else if (what === 10 && o.kind === "pad") await edit(() => { if (o.drill > 0) { o.drill = 0; o.layer = "Top"; delete o.slotLength; } else { o.drill = .7; o.layer = "Multi"; } }, "Hole");
           else if (what === 11 && o.kind === "pad") await edit(() => { o.shape = ["rect", "round", "roundrect", "oval"][rnd(4)]; o.w = .8 + rnd(5) * .2; o.net = o.net ? "" : "WALK"; }, "Shape");
           else if (what === 12 && o.kind === "pad") await edit(() => { if (o.noPaste) delete o.noPaste; else o.noPaste = true; if (o.plated === false) delete o.plated; else o.plated = false; o.maskExpansion = rnd(3) * .05; }, "Openings");

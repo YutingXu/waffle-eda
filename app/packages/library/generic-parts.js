@@ -44,7 +44,7 @@ globalThis.WaffleGenericParts = (() => {
 
   // Hashing, digests and what a generic definition is: generic-definitions.js (loaded with the app).
   if (!globalThis.WaffleGenericDefinitions && typeof require === "function") require("./generic-definitions.js");
-  const {fnv, hash, canonical, digestOf, isGeneric, customised} = globalThis.WaffleGenericDefinitions;
+  const {fnv, hash, canonical, digestOf, digestInKeys, isGeneric, customised} = globalThis.WaffleGenericDefinitions;
 
   // ------------------------------------------------------------------ values
   // Engineering notation: 4k7, 4.7k, 4.7 kΩ, 100n, 100nF, 2u2, 2.2µH, 4R7, R10, 0R, 1M, 1meg, 16MHz,
@@ -873,7 +873,7 @@ globalThis.WaffleGenericParts = (() => {
       let state = "current";
       if (d.generic.v !== VERSION) state = "other-version";
       else if (customised(d)) state = "customised";
-      else { try { const spec = {...d.generic}; delete spec.digest; delete spec.fields; delete spec.v; if (digestOf(make(spec, project)) !== d.generic.digest) state = "stale"; } catch { state = "unknown"; } }
+      else { try { const spec = {...d.generic}; delete spec.digest; delete spec.fields; delete spec.v; if (digestInKeys(make(spec, project)) !== digestInKeys(d)) state = "stale"; } catch { state = "unknown"; } }
       return {def_id: d.id, family: d.generic.family, package: d.generic.package || null, state};
     });
   }

@@ -483,6 +483,54 @@ class Authoring(unittest.TestCase):
         self.assertIn("Main", refused)
         self.assertIn("source pcb", refused)
 
+    def test_layers_by_any_name(self):
+        # Every tool that takes a layer takes it by its Altium name too, and refuses a name that is no layer of the board.
+        path = self.dir / "Layers.waffle"
+        tracks = [{"id": "t%d" % i, "kind": "track", "layer": layer, "net": "A", "width": 0.2, "points": [[2, 2 + i], [8, 2 + i]]} for i, layer in enumerate(["Top", "Bottom Layer"])]
+        write_design(path, {"name": "Layers", "library": [], "documents": [{"id": "pcb", "kind": "pcb", "name": "Board", "outline": [[0, 0], [20, 0], [20, 20], [0, 20]], "items": tracks}]})
+        t = self.server(path).tool
+        ends = {"from": {"x": 10, "y": 10}, "to": {"x": 15, "y": 10}, "net": "B"}
+        bus = {"starts": [{"x": 10, "y": 12}, {"x": 10, "y": 13}], "nets": ["D0", "D1"], "to": [15, 12.5], "width": 0.2}
+        calls = (("list_items", {}, "layer", lambda r: [i["id"] for i in r["items"]]), ("run_command", {"command": "select"}, "args", lambda r: r["ids"]),
+                 ("route_connection", ends, "layer", lambda r: r["layer"]), ("suggest_route", ends, "layer", lambda r: r["alternatives"][0]["layers"]),
+                 ("multi_route", bus, "layer", lambda r: r["layer"]), ("propose_routing", {}, "layers", lambda r: r["mode"]),
+                 ("render", {"format": "svg"}, "hidden_layers", lambda r: r["sha256"]), ("field_solve", {}, "layer", lambda r: r["geometry"]["key"]))
+        for tool, args, field, read in calls:
+            given = lambda layer: {**args, field: {"args": {"layer": layer}}.get(field, [layer] if field.endswith("s") else layer)}
+            by_key = read(t(tool, given("Bottom")))
+            self.assertEqual(read(t(tool, given("Bottom Layer"))), by_key, tool)
+            if tool != "propose_routing":
+                self.assertNotEqual(read(t(tool, given("Top"))), by_key, tool)
+            if tool not in ("multi_route", "propose_routing"):
+                self.assertIn('"Nonsense" is no layer', t(tool, given("Nonsense"), error=True), tool)
+
+    def test_rules_by_any_layer_name(self):
+        # The layers inside a rule (its values by layer, the layers it leaves out) and the planes of a stack-up, by their Altium names too.
+        track = {"id": "t", "kind": "track", "layer": "Top", "net": "A", "width": 0.2, "points": [[3, 2], [9, 2]]}
+        part = {"id": "p", "kind": "part", "def": "def", "ref": "J1", "value": "", "layer": "Top", "x": 12, "y": 12, "angle": 0, "pinNets": {"1": "A"}}
+        definition = {"id": "def", "name": "Pad", "prefix": "J", "pins": [{"number": "1", "name": "1", "x": 0, "y": 0}], "footprint": {"name": "Pad", "pads": [{"number": "1", "x": 0, "y": 0, "w": 1, "h": 1, "shape": "rect"}], "shapes": []}}
+        for kind, rule in (("width", lambda layer: {"layers": {layer: {"widthMin": 0.3}}}), ("routingLayers", lambda layer: {"excluded": [layer]})):
+            for layer in ("Top", "Top Layer"):
+                path = self.dir / (kind + layer.replace(" ", "") + ".waffle")
+                write_design(path, {"name": "Rules", "library": [definition], "documents": [{"id": "pcb", "kind": "pcb", "name": "Board", "outline": [[0, 0], [20, 0], [20, 20], [0, 20]], "items": [track, part]}]})
+                t = self.server(path, allow_write=True).tool
+                t("propose_rule_change", {"mode": "write", "changes": [{"action": "add", "type": kind, "name": "R", "set": rule(layer)}]})
+                self.assertIn(kind, [i["type"] for i in t("run_drc", {"all_checks": True, "limit": 50})["items"]], layer)
+        self.assertEqual(*(t("propose_planes", {"mode": "plan", "stackup": {layer: "A"}})["summary"] for layer in ("Top", "Top Layer")))
+        # A stack-up change: its drill pairs, its copper and where the objects of a removed layer go.
+        path = self.dir / "Stack.waffle"
+        for top, inner in (("Top", "Inner 1"), ("Top Layer", "Mid-Layer 1"), ("F.Cu", "In1.Cu")):
+            write_design(path, {"name": "Stack", "library": [], "documents": [{"id": "pcb", "kind": "pcb", "name": "Board", "outline": [[0, 0], [20, 0], [20, 20], [0, 20]], "items": [track, dict(track, id="inner", layer="Inner 1", points=[[3, 9], [9, 9]])]}]})
+            s = self.server(path, allow_write=True).tool
+            s("stackup_propose", {"preset": "4", "drill_pairs": [{"from": top, "to": inner}], "mode": "write"})
+            self.assertEqual(s("stackup_get")["drill_pairs"], [{"from": "Top", "to": "Inner 1"}], top)
+            self.assertIn("A drill pair needs two copper layers", s("stackup_propose", {"preset": "4", "drill_pairs": [{"from": top, "to": "Nonsense"}], "mode": "write"}, error=True))
+            layers = [dict(l, source={"Top": top, "Bottom": "Bottom"}[l["key"]]) if l.get("key") else l for l in s("stackup_get")["layers"] if l.get("key") not in ("Inner 1", "Inner 2")]
+            layers = [{k: v for k, v in l.items() if k in ("type", "name", "thickness", "source")} for l in layers if l["type"] != "Dielectric"]
+            layers.insert(next(i for i, l in enumerate(layers) if l.get("source") == top) + 1, {"type": "Dielectric", "name": "Core", "thickness": 1.5, "dielectric": "Core"})
+            s("stackup_propose", {"layers": layers, "moves": {inner: top, "Inner 2": top}, "mode": "write"})
+            self.assertEqual([i["layer"] for i in read_design(path)["documents"][0]["items"]], ["Top", "Top"], top)
+
     def test_empty_documents_project_clear_error(self):
         path = self.dir / "ZeroDocs.waffle"
         write_design(path, {"name": "ZeroDocs", "library": [], "documents": []})

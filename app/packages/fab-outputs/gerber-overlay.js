@@ -290,7 +290,7 @@ globalThis.WaffleGerberOverlay = (() => {
     const model = mc?.model;
     if (!model?.extents) return false;
     const boxOf = layer => U().entryBox(layer?.entry);
-    const outline = state.layers.find(l => l.entry?.group === "Profile" || l.entry?.pcbLayer === "Mechanical 1")
+    const outline = state.layers.find(l => l.entry?.group === "Profile" || l.entry?.pcbLayer === "Mechanical")
       || state.layers.find(l => l.visible && boxOf(l))
       || state.layers.find(l => boxOf(l));
     const box = boxOf(outline) || U().unionBoxes(state.layers.map(boxOf).filter(Boolean));

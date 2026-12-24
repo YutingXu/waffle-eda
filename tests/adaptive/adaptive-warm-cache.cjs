@@ -350,6 +350,7 @@ function createGpuSandbox(adaptiveObj, panelObj = undefined) {
   const world = {
     Waffle: globalThis.Waffle,
     WaffleGeometryCurves: globalThis.WaffleGeometryCurves,
+    WaffleLayers: globalThis.WaffleLayers,
     WafflePCBAppearance: globalThis.WafflePCBAppearance,
     WaffleAdaptive: adaptiveObj,
     WafflePanel: panelObj,

@@ -334,7 +334,7 @@ test("demo board sweep: every segment slides without changing connectivity or ad
   const bad = b => WaffleRules.drc(b, lib, b.rules || undefined).violations.filter(v => ["clearance", "short"].includes(v.type)).length;
   const aw0 = aw(board), bad0 = bad(board), before = JSON.stringify(board);
   let runs = 0;
-  for (const t of board.items.filter(i => i.kind === "track" && WafflePCBAppearance.index(i.layer) >= 0)) for (let k = 0; k + 1 < t.points.length; k++) for (const mode of ["walkaround", "push"]) for (const d of [0, 0.2, -0.2]) {
+  for (const t of board.items.filter(i => i.kind === "track" && WaffleLayers.index(i.layer) >= 0)) for (let k = 0; k + 1 < t.points.length; k++) for (const mode of ["walkaround", "push"]) for (const d of [0, 0.2, -0.2]) {
     const s = R.slideSession(board, lib, {id:t.id, seg:k, mode});
     if (s.refused) continue;
     const plan = s.commit({offset:d}), after = clone(board);

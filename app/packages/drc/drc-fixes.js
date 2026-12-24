@@ -41,7 +41,7 @@ globalThis.WaffleDRCFixes = (() => {
   const clone = v => JSON.parse(JSON.stringify(v));
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const r4 = v => Math.round(v * 1e4) / 1e4 + 0;
-  const SILK = new Set(["Silk", "Bottom silk", "Top Overlay", "Bottom Overlay"]);
+  const SILK = new Set(["Silk", "Bottom silk"]);
   function closest(p, a, b) {
     const dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy;
     const t = l ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l)) : 0;

@@ -6,12 +6,12 @@
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "zip", "fab-outputs", "connectivity", "rules", "router", "edit-selection", "smart-guides", "via-fence", "pcb-edit", "teardrops", "sch-author"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("./dense-board.js");
-const A = Waffle, B = WaffleBoardEdit, E = WafflePCBEdit, T = WaffleTeardrops, PCB = WafflePCBAppearance;
+const A = Waffle, B = WaffleBoardEdit, E = WafflePCBEdit, T = WaffleTeardrops;
 const now = typeof performance !== "undefined" ? () => performance.now() : () => Date.now();
 const close = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-6, msg + ": " + a + " vs " + b);
 const board = p => p.documents.find(d => d.kind === "pcb");
 const defsOf = p => new Map(p.library.map(d => [d.id, d]));
-const padWorld = (part, defs) => (defs.get(part.def).footprint.pads).map(p => ({n: p.number, at: A.world([p.x, p.y], part), layer: PCB.padLayer(part, p)}));
+const padWorld = (part, defs) => (defs.get(part.def).footprint.pads).map(p => ({n: p.number, at: A.world([p.x, p.y], part), layer: WaffleLayers.padLayer(part, p)}));
 
 // ---------------------------------------------------------------- flip
 {
@@ -32,11 +32,11 @@ const padWorld = (part, defs) => (defs.get(part.def).footprint.pads).map(p => ({
   }
   assert.deepEqual(u1.refAt, [-1, -2]);
   const silk = defs2.get(u1.def).footprint.shapes.find(s => s.style === "silk");
-  if (silk) assert.equal(PCB.shapeLayer(u1, silk), "Bottom silk");
+  if (silk) assert.equal(WaffleLayers.shapeLayer(u1, silk), "Bottom silk");
   // Through-hole pads stay multilayer.
   B.flip(d, proj, [j.id]);
   const defs3 = defsOf(proj);
-  for (const p of defs3.get(j.def).footprint.pads) assert.equal(PCB.padLayer(j, p), "Multi");
+  for (const p of defs3.get(j.def).footprint.pads) assert.equal(WaffleLayers.padLayer(j, p), "Multi");
   // Flipping back returns the original definition and geometry; the mirror is reused.
   B.flip(d, proj, [u1.id]);
   assert.equal(u1.def, origDef); assert.equal(u1.layer, undefined, "Top is the default side: layer is left unset"); assert.equal(u1.angle, 90);
