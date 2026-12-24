@@ -1793,17 +1793,7 @@ globalThis.WaffleStackupUI = (() => {
       // What is already typed in the next field stays: applying it, or leaving the field, paints.
       if (!repaint || pressed || typing && typing === document.activeElement || [...regionsBody.querySelectorAll("input")].some(x => globalThis.WaffleNumericFields?.draft(x))) return;
       repaint = false;
-      // The keyboard stays on the same control: the add rows are kept as they are, and a table's field is found again by
-      // its object and column. After a row was removed it goes to the one that took its place.
-      const on = regionsBody.contains(document.activeElement) ? /** @type {HTMLElement} */ (document.activeElement) : null;
-      const tr = /** @type {HTMLTableRowElement} */ (on?.closest("tr[data-row]"));
-      const cell = on?.closest("td")?.cellIndex, at = tr?.rowIndex, label = tr?.closest("table").getAttribute("aria-label");
-      paintRegions();
-      if (!on) return;
-      if (on.isConnected) {on.focus(); return;}
-      const rows = [...regionsBody.querySelectorAll("table")].find(t => t.getAttribute("aria-label") === label)?.tBodies[0].rows || [];
-      const row = [...rows].find(r => tr && r.dataset.row === tr.dataset.row) || rows[Math.min(at - 1, rows.length - 1)];
-      (row?.cells[cell]?.querySelector("input,select,button") || regionsBody.querySelector("input"))?.focus();
+      K.keepFocus(regionsBody, paintRegions);
     }
     regionsBody.addEventListener("input", e => {typing = e.target;}, true);
     regionsBody.addEventListener("change", () => {typing = null;}, true);
@@ -1848,7 +1838,7 @@ globalThis.WaffleStackupUI = (() => {
         const t = el("table", null, "ui-table stk-table", {"aria-label":label}), th = el("tr"), thd = el("thead"), tb = el("tbody");
         for (const h of heads) th.append(el("th", h.replace("#", ""), h.startsWith("#") ? "is-number" : null, {scope:"col"}));
         thd.append(th); t.append(thd, tb);
-        return [t, id => {const tr = el("tr", null, "stk-row", {"data-row":id}); tb.append(tr); return [tr, n => {const c = el("td"); c.append(n); tr.append(c); return c;}];}];
+        return [t, id => {const tr = el("tr", null, "stk-row", {"data-key":id}); tb.append(tr); return [tr, n => {const c = el("td"); c.append(n); tr.append(c); return c;}];}];
       };
       // A table's field: a name or other text, a length in the board's unit, or a plain number.
       /** @type {(value:string, label:string, set:(q:any) => any, kind?:string, options?:{unit?:string, placeholder?:string, optional?:boolean}) => any} */
