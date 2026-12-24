@@ -29,9 +29,20 @@ globalThis.WaffleFlexDRC = (() => {
   const pointBox = (p, r = 0) => [p[0] - r, p[1] - r, p[0] + r, p[1] + r];
 
   // ---------------------------------------------------------------- flexRouting
-  // Is point p on a copper feature of the board (rules.js), or within r of it?
-  const covers = (f, p, r = 0) => f.regions?.some(g => RF().geometry.inside(p, g.outer) && !g.holes.some(h => RF().geometry.inside(p, h))) ||
-    (f.pieces || [f]).some(q => RF().geometry.gap([p], q.core) <= q.radius + r + EPS);
+  // Is point p on a shape (a core: a point, a segment or a polygon, grown by reach), or on a copper feature of the board (rules.js) or within r of it?
+  function onShape(p, core, reach) {
+    const {pointSegmentDistance:far} = globalThis.WaffleGeometry, n = core.length;
+    if (n < 3) return far(p, core[0], core[n - 1]) <= reach;
+    if (RF().geometry.inside(p, core)) return true;
+    for (let i = 0, j = n - 1; i < n; j = i++) if (far(p, core[j], core[i]) <= reach) return true;
+    return false;
+  }
+  function covers(f, p, r = 0) {
+    const b = f.box, m = r + 2 * EPS;
+    if (p[0] < b[0] - m || p[0] > b[2] + m || p[1] < b[1] - m || p[1] > b[3] + m) return false;
+    if (f.regions?.some(g => RF().geometry.inside(p, g.outer) && !g.holes.some(h => RF().geometry.inside(p, h)))) return true;
+    return f.pieces ? f.pieces.some(q => onShape(p, q.core, q.radius + r + EPS)) : onShape(p, f.core, f.radius + r + EPS);
+  }
   const onLayer = (f, li) => f.span[0] <= li && li <= f.span[1], oneNet = (a, b) => !a.net || !b.net || a.net === b.net;
   // Where a path that starts on a land leaves it: the point, the direction and the straight run left there; null when it never does.
   function leaves(points, land) {
@@ -46,32 +57,45 @@ globalThis.WaffleFlexDRC = (() => {
   // track just past the land. The Teardrops tool makes none on a track wider than TAPER of the land: it needs none.
   const PAST = 0.03, BESIDE = 0.01, TAPER = 0.855;
   function teardrops(R, {geo, first, flag, pairs}) {
-    const flexAt = p => {const g = R.regionAt(p); return g?.flex ? g : null;}, ends = [];
+    const flexAt = p => {const g = R.regionAt(p); return g?.flex ? g : null;}, {box, boxesMeet} = RF().geometry, joints = [], told = new Map(), on = [];
     const lands = geo.copper.filter(f => (f.kind === "pad" || f.kind === "via") && flexAt(f.at));
-    if (lands.length) for (const t of geo.tracks) {
-      if (t.points.length < 2 || !t.span || t.span[0] !== t.span[1] || !first("flexRouting", t)?.requireTeardrops) continue;
-      for (const points of [t.points, [...t.points].reverse()]) ends.push({t, points, box:pointBox(points[0]), joints:[]});
+    if (!lands.length) return;
+    // The lands by place, at most 64 cells across the largest: most track ends lie on none.
+    const grid = globalThis.WaffleGeometry.boxGrid(lands.reduce((m, {box:b}) => Math.max(m, (b[2] - b[0]) / 64, (b[3] - b[1]) / 64), 0.5));
+    lands.forEach(({box:b}, k) => grid.insert(k, b[0], b[1], b[2], b[3]));
+    for (const t of geo.tracks) {
+      if (t.points.length < 2 || !t.span || t.span[0] !== t.span[1]) continue;
+      for (let n = 0; n < 2; n++) {
+        const last = n === 1, end = last ? t.points.at(-1) : t.points[0];
+        on.length = 0;
+        grid.query(end[0] - EPS, end[1] - EPS, end[0] + EPS, end[1] + EPS, k => {
+          const land = lands[k], size = land.kind === "via" ? 2 * land.radius : Math.min(land.item.w, land.item.h);
+          if (t.width < TAPER * size && onLayer(land, t.span[0]) && oneNet(t, land) && covers(land, end)) on.push(k);
+        });
+        if (!on.length || !first("flexRouting", t)?.requireTeardrops) continue;
+        const points = last ? [...t.points].reverse() : t.points;
+        for (const k of on.sort((p, q) => p - q)) {
+          const land = lands[k], j = leaves(points, land);
+          if (!j) continue;
+          const past = [j.at[0] + j.u[0] * PAST, j.at[1] + j.u[1] * PAST], h = t.width / 2 + BESIDE;
+          joints.push({...j, t, land, points, sides:[h, -h].map(k => [past[0] - j.u[1] * k, past[1] + j.u[0] * k]), box:pointBox(past, h)});
+        }
+      }
     }
-    if (!ends.length) return;
-    pairs(ends.concat(lands), EPS, (e, land) => {
-      const {t} = e, size = land.kind === "via" ? 2 * land.radius : Math.min(land.item.w, land.item.h);
-      if (t.width >= TAPER * size || !onLayer(land, t.span[0]) || !oneNet(t, land) || !covers(land, e.points[0])) return;
-      const j = leaves(e.points, land);
-      if (!j) return;
-      const past = [j.at[0] + j.u[0] * PAST, j.at[1] + j.u[1] * PAST], h = t.width / 2 + BESIDE;
-      e.joints.push({...j, t, land, points:e.points, sides:[h, -h].map(k => [past[0] - j.u[1] * k, past[1] + j.u[0] * k]), box:pointBox(past, h)});
-    }, ends.length);
-    const joints = ends.flatMap(e => e.joints), told = new Map();
-    if (joints.length) pairs(joints.concat(geo.copper), 0, (j, f) => {
+    if (!joints.length) return;
+    // The copper that can widen a joint: of a net or an object that has one, on the layer of one, near them.
+    const nets = new Set(joints.map(j => j.t.net)), objs = new Set(joints.map(j => j.land.obj)), layers = [...new Set(joints.map(j => j.t.span[0]))], all = box(joints.flatMap(j => [[j.box[0], j.box[1]], [j.box[2], j.box[3]]]));
+    const near = geo.copper.filter(f => (nets.has(f.net) || objs.has(f.obj)) && boxesMeet(f.box, all) && layers.some(l => onLayer(f, l)));
+    pairs(joints.concat(near), 0, (j, f) => {
       if (j.sides.length && f.obj !== j.t.obj && onLayer(f, j.t.span[0]) && (f.net === j.t.net || f.obj === j.land.obj)) j.sides = f.teardrop && covers(f, j.at) ? [] : j.sides.filter(p => !covers(f, p));
     }, joints.length);
     for (const {t, land, points, at, u, sides} of joints) {
       if (!sides.length) continue;
       // Tracks over one another leave a land by one joint.
-      const near = told.get(land) || told.set(land, []).get(land);
-      if (near.some(o => o.layer === t.span[0] && dist(o.at, at) < 0.01 && o.u[0] * u[0] + o.u[1] * u[1] > 0.99)) continue;
-      const n = near.filter(o => o.t === t).length, g = flexAt(land.at), via = land.kind === "via";
-      near.push({at, u, t, layer:t.span[0]});
+      const others = told.get(land) || told.set(land, []).get(land);
+      if (others.some(o => o.layer === t.span[0] && dist(o.at, at) < 0.01 && o.u[0] * u[0] + o.u[1] * u[1] > 0.99)) continue;
+      const n = others.filter(o => o.t === t).length, g = flexAt(land.at), via = land.kind === "via";
+      others.push({at, u, t, layer:t.span[0]});
       flag(first("flexRouting", t), {id:t.id, check:"teardrop", also:[land.id], place:(via ? "" : RF().inPart(land)) + (n ? "#" + n : ""), was:land.at,
         title:t.label + " at " + (via ? "Via" : "Pad " + (land.parent ? (land.parent.ref || land.parent.id) + "-" + land.item.number : land.item.number || land.id)) + " in " + g.name,
         detail:"Warning: no teardrop where the track leaves the " + (via ? "via" : "pad") + " in flex region " + g.name + "; " + remedy(t, land, points), at, severity:"warning", warning:true});
