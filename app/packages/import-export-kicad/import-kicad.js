@@ -1586,7 +1586,7 @@ globalThis.WaffleKiCadImport = (() => {
     return members;
   }
 
-  function finishProjectReport(project, selectedBoards) {
+  function finishProjectReport(project, selectedBoards, defs) {
     const evidence = projectReports.get(project);
     if (!evidence) return;
     projectReports.delete(project);
@@ -1630,9 +1630,11 @@ globalThis.WaffleKiCadImport = (() => {
       if (key === "meta") continue;
       if(key==="rules"&&v&&typeof v==="object")for(const [rule,value] of Object.entries(object(v))){
         const kept = selectedBoards && project.limits[BOARD_LIMITS[rule]] != null;
-        const laser = kept && value > 0 && (rule === "min_through_hole_diameter" || rule === "min_hole_to_hole") && selectedBoards.some(d => d.items.some(i => i.kind === "via" && i.fromLayer));
-        audit.record("board-rule", !kept ? "dropped" : laser ? "approximated" : "kept", "board/design_settings/rules/" + rule, null, !kept ? "This KiCad project constraint has no imported native rule." :
-          laser ? "KiCad leaves micro vias out of this check; Waffle includes them." : undefined);
+        const holes = kept && value > 0 && ["min_through_hole_diameter", "min_hole_to_hole"].includes(rule);
+        const extra = holes && [selectedBoards.some(d => d.items.some(i => i.kind === "via" && i.fromLayer)) && "micro vias",
+          rule === "min_hole_to_hole" && selectedBoards.some(d => d.items.some(i => i.kind === "part" && A.placedFootprint(defs, i, d)?.pads.some(pad => pad.slotLength))) && "slots"].filter(Boolean).join(" and ");
+        audit.record("board-rule", !kept ? "dropped" : extra ? "approximated" : "kept", "board/design_settings/rules/" + rule, null, !kept ? "This KiCad project constraint has no imported native rule." :
+          extra ? "KiCad leaves " + extra + " out of this check; Waffle includes them." : undefined);
       }
       else audit.record("board-setting", "dropped", "board/design_settings/" + key, null, unsupported);
     }
@@ -2031,7 +2033,7 @@ globalThis.WaffleKiCadImport = (() => {
       if (customFor.has(board)) applyCustomRules(board, customFor.get(board), own);
     }
     for (const board of verifiedFills) board.sourcePourSignature = pours.signature(board, defs);
-    for (const r of results) if (r.kicadProject) finishProjectReport(r.kicadProject, r.kicadProject === project && projectBoards.length > 0 && projectBoards);
+    for (const r of results) if (r.kicadProject) finishProjectReport(r.kicadProject, r.kicadProject === project && projectBoards.length > 0 && projectBoards, defs);
     channels(docs, results, tree);
     for (const r of results) { delete r.kicadInstances; delete r.kicadInstanceList; }
     // What linking had to say belongs to the file it said it about.

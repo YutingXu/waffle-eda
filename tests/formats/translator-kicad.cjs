@@ -440,3 +440,11 @@ print(json.dumps([{'path': p, 'bytes': base64.b64encode(reader.bytes(tree[p])).d
     file("Ten.kicad_sym", '(kicad_symbol_lib (version 20251024) (generator "kicad_symbol_editor") (generator_version "10.0") (symbol "S" (property "Reference" "U" (at 0 0 0)) (property "Footprint" "Ten" (at 0 0 0)) (symbol "S_1_1" (pin passive line (at 0 0 0) (length 1) (name "1") (number "1")))))')]);
   assert.deepEqual(report.notes.filter(n => /newer|not recognise/i.test(n)), []);
 }
+// KiCad's hole-to-hole check (kicad-cli 10.0.9) skips slots; the report says that Waffle's does not.
+{
+  const reasons = drill => WaffleTranslators.import([file("h.kicad_pro", JSON.stringify({board: {design_settings: {rules: {min_hole_to_hole: .25}}}})),
+    file("h.kicad_pcb", `(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal)) (net 0 "") (footprint "L:H" (layer "F.Cu") (at 5 5) (pad "1" thru_hole oval (at 0 0) (size 2 4) (drill ${drill}) (layers "*.Cu"))))`)])
+    .report.kinds.find(k => k.kind === "board-rule").references.map(r => r.reason);
+  assert.deepEqual(reasons("oval 1 2"), ["KiCad leaves slots out of this check; Waffle includes them."]);
+  assert.deepEqual(reasons("1"), [undefined]);
+}
