@@ -83,6 +83,8 @@ for (let k = 0; k < 2000; k++) {
 }
 // A NaN gap does not replace a measured one.
 assert.equal(closestSegments([0,5],[NaN,5],[0,0],[10,0]).d, 5);
+// Nor does a number replace a NaN gap met first.
+assert.equal(closestSegments([NaN,5],[0,5],[0,0],[10,0]).d, NaN);
 
 const P = [[1,0],[3,0]], Q = [[0,2],[4,2]];
 assert.deepEqual(WafflePCBDraw.featureGap({pts:P},{pts:Q}),{d:2,pa:[1,0],pb:[1,2]});

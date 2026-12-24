@@ -154,7 +154,8 @@ function inARow() {
     let step = it.next(), ways = 0;
     while (!step.done) { if (step.value.region && step.value.part) ways++; step = it.next(); }
     assert.equal(step.value.mode, "incremental");
-    assert.ok(ways >= 2 && ways % 2 === 0, "times it gave way at a region: " + ways);
+    assert.ok(step.value.checked > 0);
+    assert.equal(ways, 2 * step.value.checked, "times it gave way at a region");
   }
   // One run stops half way, another runs, and the first goes on.
   const at = {project: b.p, key: "k", seq: 90, changes: null}, first = b.session.steps(b.doc, b.defs, b.rules, at);

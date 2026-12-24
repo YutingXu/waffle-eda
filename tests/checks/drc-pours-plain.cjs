@@ -122,12 +122,13 @@ function item(b) {
   }
 }
 // An edge a little nearer than the clearance, on each side of one via, wherever the cells of the search begin.
-{
-  const doc = Waffle.sheet("pcb", "sides"), rules = R.migrate({...R.defaults(), defaults: {...R.defaults().defaults, clearance: .2}});
+// (at .35 the cells are .7 wide, and 29 * .7 / .7 is a little less than 29)
+for (const clear of [.2, .35]) {
+  const doc = Waffle.sheet("pcb", "sides"), rules = R.migrate({...R.defaults(), defaults: {...R.defaults().defaults, clearance: clear}});
   let checks = 0;
   for (let k = 0; k < 40; k++) for (const [ux, uy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-    const x = 20 + k * .05, y = 20 + k * .05, near = .3 + .185, at = (a, b) => [x + a * ux - b * uy, y + a * uy + b * ux];
-    doc.items = [P.make([[0, 0], [60, 0], [60, 60], [0, 60]], {id: "P", net: "GND", layer: "Top", clearance: .2}), {id: "v", kind: "via", layer: "Multi", net: "A", x, y, diameter: .6, drill: .3}];
+    const x = 20 + k * .05, y = 20 + k * .05, near = .3 + clear - .015, at = (a, b) => [x + a * ux - b * uy, y + a * uy + b * ux];
+    doc.items = [P.make([[0, 0], [60, 0], [60, 60], [0, 60]], {id: "P", net: "GND", layer: "Top", clearance: clear}), {id: "v", kind: "via", layer: "Multi", net: "A", x, y, diameter: .6, drill: .3}];
     doc.pcbDrawing = {...doc.pcbDrawing, pours: [P0.regionLike(null, [[at(near, -5), at(near + 9, -5), at(near + 9, 5), at(near, 5)]], "Top", "GND", {polygon: "P"})]};
     const session = D.session(), ids = new Set(["v"]), items = new Map([["v", doc.items[1]]]);
     let r;
@@ -139,7 +140,7 @@ function item(b) {
     const own = run(session.steps({...doc, items: [doc.items[0], items.get("v")]}, new Map(), rules, {key: "k", seq: 3, changes: {ids, items}}));
     assert.deepEqual([own.violations.length, own.checked], [0, 1], "copper of the pour's own net: the region counts as checked");
   }
-  console.log("ok - an edge just inside the clearance is found on every side (" + checks + ")");
+  console.log("ok - an edge just inside the clearance is found on every side (" + checks + " at a clearance of " + clear + ")");
 }
 const totals = {findings: 0, holes: 0, full: 0, incremental: 0};
 for (let seed = 1; seed <= 90; seed++) {
