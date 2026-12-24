@@ -45,7 +45,7 @@ globalThis.WaffleDRCPours = (() => {
   // neighbour queries, and the check's own points for containment (pointTable). A run fills one table for each region
   // in turn (what it held before is gone), so a check of many regions makes no list, key or box for an edge.
   // read(rings) takes every edge; read(copper, near) those whose cells meet the cells of `near` (reachOf), inside
-  // whose boxes alone a query may then be made. The points of all features to be measured are given first (points.add),
+  // whose boxes alone a query then finds every edge. The points of all features to be measured are given first (points.add),
   // and prepare(way) answers for them, a step at a time.
   function edgeTable(cell) {
     const geometry = G.WaffleGeometry, grid = geometry.boxGrid(cell), points = pointTable(), more = (a, n) => { const b = new Int32Array(Math.max(n, 2 * a.length)); b.set(a); return b; };
@@ -366,7 +366,8 @@ globalThis.WaffleDRCPours = (() => {
   const FAR = Object.freeze({d: Infinity, at: null, first: 0, second: 0});
   const nearer = (best, d, at) => { const place = {d, at, first: 0, second: 0}; return R().kit.rank(place, best) < 0 ? place : best; };
   // The gap between two poured regions, as {d, at} (at: null where they are need apart or more): one with its rings and
-  // edge grid, the other's copper (geometry.js pouredCopper) read within area (boxes). Two whose edges do not meet overlap only where one holds the other.
+  // edge grid, the other's copper (geometry.js pouredCopper) read within area (boxes): what is nearer elsewhere
+  // may be missed. Two whose edges do not meet overlap only where one holds the other.
   function pouredGap(rings, grid, copper, need, area) {
     const {closestSegments} = G.WaffleGeometry, first = copper.first, x = rings[0][0], y = rings[0][1];
     if (grid.inside(first[0], first[1])) return {d: 0, at: [first[0], first[1]]};
