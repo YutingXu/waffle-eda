@@ -568,15 +568,16 @@ globalThis.WaffleContextMenu = (() => {
   function open(host, x, y, opts = {}) {
     const doc=host.doc();
     if (opts.hit?.doc && opts.hit.doc !== doc) return null;
-    if(doc.kind==="drawing"||doc.kind==="panel"){
-      const input=globalThis.WaffleCanvasInput,canvas=host.canvas(),view=host.view();
-      const local=opts.hit?.pick?opts.hit:input?.documentHit(doc,opts.hit?.point,view.scale());
-      if(local?.pick){
-        local.pick();
-        const list=[{label:tx("Properties"),enabled:true,run:()=>showProperties({host})},
-          {label:tx("Zoom to selected object"),enabled:!!local.box,run:()=>input.zoomBox({canvas,view},local.box,()=>host.redraw())}];
-        return popup({host, isCurrent:canvasTarget(host)},list,tx(local.label),x,y,opts.returnFocus||canvas,false,false,!!opts.pointer);
-      }
+    // What a drawing, a panel or Board Planning keeps outside the document's items is picked by its own editor,
+    // which loads WaffleCanvasInput.
+    const input=globalThis.WaffleCanvasInput,canvas=host.canvas(),view=host.view();
+    const local=opts.hit?.pick?opts.hit:input?.documentHit(doc,opts.hit?.point,view.scale());
+    if(local?.pick){
+      local.pick();
+      const list=[{label:tx("Properties"),enabled:true,run:()=>showProperties({host})},
+        {label:tx("Zoom to selected object"),enabled:!!local.box,run:()=>input.zoomBox({canvas,view},local.box,()=>host.redraw())},
+        ...(local.remove?[{label:tx("Layer stack manager…"),action:"stackup",enabled:true},SEP,{label:tx("Delete"),action:"delete",enabled:true,run:local.remove}]:[])];
+      return popup({host, isCurrent:canvasTarget(host)},list,tx(local.label),x,y,opts.returnFocus||canvas,false,false,!!opts.pointer);
     }
     const ctx = lastCtx = context(host, opts), list = resolve(TYPES[ctx.type] || TYPES.object, ctx);
     return popup(ctx, list, headOf(ctx), x, y, opts.returnFocus || host.canvas(), false, false, !!opts.pointer);

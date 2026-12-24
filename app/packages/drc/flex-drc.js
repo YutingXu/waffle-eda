@@ -225,9 +225,9 @@ globalThis.WaffleFlexDRC = (() => {
 
   // Called by WaffleRules.drc on a flex board with {model (its resolved regions), geo, active(type), first(type, o),
   // flag(rule, v), paths (copperPaths), pairs, stackNets}. stackNets: a set of nets checks the stacks of those alone, null checks all but stacks.
-  function drc(doc, defs, {model:R, ...api}) {
+  const drc = (doc, defs, {model:R, ...api}) => RF().indexed(() => {
     if (api.active("flexRouting")) routing(doc, defs, R, api);
     if (api.active("flexBuild")) build(doc, defs, R, api);
-  }
+  });
   return Object.freeze({drc, anchors});
 })();

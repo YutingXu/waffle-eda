@@ -580,7 +580,7 @@ globalThis.WaffleViaStack = (() => {
   function applyPairs(doc, defs, o = {}) {
     const S = globalThis.WaffleStackup;
     if (!S) throw Error("The layer stack module is not loaded.");
-    S.guard?.(doc);
+    S.guard(doc);
     const c = hdiConfig(doc, defs), stack = JSON.parse(JSON.stringify(S.get(doc, defs))), pairs = definedPairs(doc, defs);
     const keep = o.replace ? [] : (stack.drillPairs || []).filter(p => spanStatus(doc, p.from, p.to, defs, c, pairs).ok);
     const list = [...keep];
