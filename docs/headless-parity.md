@@ -443,7 +443,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `move-object` | Move object | shell/commands-keymap/keymap.js | `move_component` |
 | `move-panel` | Move panel… | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `move-properties` | Properties of the moving object | packages/schematic-authoring/altium-tools.js registerAction | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
-| `move-selection` | Move selection | packages/onboarding-compat/altium-keys.js registerAction | `move_component` |
+| `move-selection` | Move selection | shell/commands-keymap/keymap.js | `move_component` |
 | `multichannel` | Multichannel… | project | `replicate_layout` |
 | `navigator-panel` | Navigator | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Navigator: list_nets, list_components and query. |
 | `net-click` |  | packages/onboarding-compat/altium-keys.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). render highlight draws a net. |
