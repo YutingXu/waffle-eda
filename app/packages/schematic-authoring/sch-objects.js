@@ -94,13 +94,17 @@ globalThis.WaffleSchObjects = (() => {
     return /\[[^\]]*\.\.[^\]]*\]|\[\s*\]|\{\s*\}/.test(s) || s.split("[").length !== s.split("]").length || s.split("{").length !== s.split("}").length;
   }
   // Member pairs joined when two differently named buses meet: vectors by index (D[0..7] on DATA[0..15]:
-  // D3 = DATA3), or on KiCad sheets (byPosition) counted from the low end (D[4..7] on Q[0..3]: D4 = Q0);
-  // groups by member name (A{TX RX} on B{TX RX}).
-  function busAlias(a, b, byPosition = false) {
+  // D3 = DATA3), groups by member name (A{TX RX} on B{TX RX}).
+  function busAlias(a, b) {
     if (!isBus(a) || !isBus(b) || busKind(a) !== busKind(b)) return [];
-    const low = t => byPosition && busRange(t)?.lo || 0, from = low(a), to = low(b);
-    const other = new Map(busParts(b).map(([n, k]) => [to ? k - to : k, n]));
-    return busParts(a).map(([n, k]) => [n, other.get(from ? k - from : k)]).filter(([n, m]) => m && m !== n);
+    const other = new Map(busParts(b).map(([n, k]) => [k, n]));
+    return busParts(a).map(([n, k]) => [n, other.get(k)]).filter(([n, m]) => m && m !== n);
+  }
+  // Where each member of a bus sits in it as KiCad counts, in the order of busMembers: a vector's from its
+  // low end (D[4..7] on Q[0..3]: D4 = Q0), a group's by member name. KiCad joins nothing to a vector of one.
+  function busSlots(text) {
+    const range = busRange(text);
+    return range?.width === 1 ? [] : busParts(text).map(([, k]) => range ? k - range.lo : k);
   }
   // Buses joined by their vertices, with the bus names on them: net labels, ports, off sheet
   // connectors and sheet entries that sit on a bus segment. [{names:[{name, item, entry?}], buses}]
@@ -1277,7 +1281,7 @@ globalThis.WaffleSchObjects = (() => {
   function partParameters(panel, part, def, c) {
     addControls(panel, (ui, target) => ui.partParameters(target, part, def, c, toolHost), c.info);
   }
-  return {floating, linkable, KINDS, DIRECTIVE_KINDS, DIRECTIVE_TYPES, DIRECTIVE_COLORS, NOERC_SYMBOLS, POWER, POWER_TITLES, IO, offsheetIO:A.offsheetIO, SIDES, INK, COMMANDS, LABELS, kindLabel, isBus, busGroup:group, busMembers, busWidth, busKind, busRange, busMalformed, busAlias, busNetworks,
+  return {floating, linkable, KINDS, DIRECTIVE_KINDS, DIRECTIVE_TYPES, DIRECTIVE_COLORS, NOERC_SYMBOLS, POWER, POWER_TITLES, IO, offsheetIO:A.offsheetIO, SIDES, INK, COMMANDS, LABELS, kindLabel, isBus, busGroup:group, busMembers, busWidth, busKind, busRange, busMalformed, busAlias, busSlots, busNetworks,
     isFrame, frameBounds, frameContents, maskedIds, maskedExport, blanketContains, blanketPerimeter, blanketNets, grips, reflow, resizeAt, entryWires, withEntryWires, resizeBox, entryPort, COMPONENT_KINDS, componentKind, notElectrical, repeatOf, repeatEntry, entryPoint, entryAngle, busEntryEnd,
     hotspots, netSources, portShape, directiveText, box, hit, entryBox, entryAt, edgeAt, validateItem, draw, text, textWidth, hops, hopPath, shownParams, drawParams, make, powerStyleFor, isPort, portsOf, layoutEntries,
     fitSymbol, syncEntries, handles, command, click, preview, finish, rotatable, upright, turnable, floatingTurns, cancel, active, dblclick, inspector,
