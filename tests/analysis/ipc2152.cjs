@@ -112,6 +112,8 @@ const rules = (props, extra = {}) => {
   const placedPad = WaffleDesignQueryRecord.create('pad where pin.number = "1" and x > 40mm');
   assert.deepEqual(R.drc(board(2.5),defs,rules({scope:placedPad}),{types:["currentCapacity"]}).violations.map(v=>v.id),["u1"]);
   assert.equal(neck.length, 2, "both 0.6 mm pads are necks"); assert.ok(neck.every(v => /pad \(0.6 mm wide\)/.test(v.detail)));
+  const ofNet = net => R.drc(board(2.5), defs, rules({}), {types: ["currentCapacity"], netFilter: [net]}).total;
+  assert.deepEqual([ofNet("VBUS"), ofNet("GND")], [2, 0], "a check of the net finds its components' pads");
   assert.equal(R.drc(board(2.5), defs, rules({checkPads: false}), {types: ["currentCapacity"]}).violations.length, 0, "pads off");
   defs.set("p2", {id: "p2", name: "p2", footprint: {pads: [pad(1, 0, 0, 3, 3)], shapes: []}});
   // A via in the path: 0.3 mm barrel cannot take 3 A at 10 °C; a 1 mm hole can.

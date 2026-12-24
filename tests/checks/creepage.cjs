@@ -225,6 +225,11 @@ test("rule: Creepage Distance checks confirmed voltages in DRC (unified violatio
   assert.deepEqual(u.measure, {actual: 1, required: 4, limit: "min", unit: "mm"});
   assert.equal(u.objects.length, 2, "both tracks, for cross-probe"); assert.ok(u.at[0].point.every(Number.isFinite));
   assert.equal(WaffleChecks.check("layout.creepage").ruleTypes[0], "creepage", "in the check registry");
+  // A check of one net finds the pair from either side, also where the other is a component's pad.
+  const P = withRule(project([track("DCLINK", [[5, 10], [40, 10]]), {id: "r1", kind: "part", def: "two", ref: "R1", value: "1k", x: 20, y: 12, angle: 0, pinNets: {"1": "GND", "2": "SDA"}}],
+    {signals: tagStore([{name: "HV", params: {voltage: 400}}], {DCLINK: "HV"})}));
+  const ofNet = net => R.drc(P.pcb, DEFS, R.stored(P.pcb, P.p), {project: P.p, types: ["creepage"], netFilter: [net]}).total;
+  assert.deepEqual(["DCLINK", "GND", "SDA"].map(ofNet), [2, 1, 1]);
   // Unknown nets not checked: the SDA pair goes.
   const S = withRule(project(items(), {signals: tagStore([{name: "HV", params: {voltage: 400}}], {DCLINK: "HV"})}), {unknown: "skip"});
   assert.deepEqual(drc(S).map(x => x.title), ["Track (Top Layer) DCLINK ↔ Track (Top Layer) GND"]);

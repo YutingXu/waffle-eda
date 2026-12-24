@@ -363,7 +363,7 @@ globalThis.WaffleRigidFlex = (() => {
     if (!R.split) return;
     const {geo, active, first, flag, notes} = api, regs = R.regions, flexRegs = regs.filter(r => r.flex);
     const key = i => i === 0 ? "Top" : i === 127 ? "Bottom" : "Inner " + i;
-    const label = i => globalThis.WaffleRules?.layerLabel?.(key(i)) || key(i);
+    const {layerLabel, kit: {subjectNets}} = globalThis.WaffleRules, label = i => layerLabel(key(i));
     if (!R.coverage.ok) notes.push("Board regions cover " + R.coverage.regionArea.toFixed(2) + " mm² of a " + R.coverage.boardArea.toFixed(2) + " mm² outline" +
       (R.coverage.overlaps ? ", " + R.coverage.overlaps + " overlapping pair" + (R.coverage.overlaps === 1 ? "" : "s") : "") + (R.coverage.outside ? ", " + R.coverage.outside + " outside the outline" : "") +
       "; split the outline so every area has one region.");
@@ -414,7 +414,7 @@ globalThis.WaffleRigidFlex = (() => {
           const g = R.regionAt(p.at);
           if (!g || g.copperIndex.has(p.span[0])) continue;
           const r = first("flexLayers", p);
-          if (r) flag(r, {id:p.id, title:p.label + " in " + g.name, detail:"Pad layer " + label(p.span[0]) + " does not exist in region " + g.name, at:p.at});
+          if (r) flag(r, {id:p.id, title:p.label + " in " + g.name, detail:"Pad layer " + label(p.span[0]) + " does not exist in region " + g.name, at:p.at, subject:subjectNets(p)});
         }
         for (const poly of doc.items) {
           if (poly.kind !== "polygon" || poly.cutout || !Array.isArray(poly.points) || poly.points.length < 3 || !(Math.abs(area(poly.points)) > EPS)) continue;
@@ -450,10 +450,10 @@ globalThis.WaffleRigidFlex = (() => {
       const holeR = Math.max(h.radius || 0, maxBdDia / 2);
       // The land (hole plus annular ring) or back-drill bore reaching into flex counts, not only the centre.
       const rad = Math.max(holeR, (h.radius || 0) + (h.ring > 0 ? h.ring : 0)), at = R.regionAt(h.at), g = at?.flex ? at : flexRegs.find(f => inBox(h.at, f.box, rad) && circleIn(h.at, rad, f.points));
-      if (g?.flex && !r.allowInFlex) {flag(r, {id:h.id, title:h.what + " hole " + h.label, detail:"Plated hole " + (inside(h.at, g.points) ? "inside" : "overlapping") + " flex region " + g.name, at:h.at}); continue;}
+      if (g?.flex && !r.allowInFlex) {flag(r, {id:h.id, title:h.what + " hole " + h.label, detail:"Plated hole " + (inside(h.at, g.points) ? "inside" : "overlapping") + " flex region " + g.name, at:h.at, subject:subjectNets(h)}); continue;}
       for (const b of R.bends) {
         const d = segDist(h.at, b.a, b.b) - holeR - b.width / 2;
-        if (d < r.bendKeepout - EPS) {flag(r, {id:h.id, title:h.what + " hole " + h.label + " near " + b.name, what:"Distance to bend zone", actual:Math.max(0, d), required:r.bendKeepout, limit:"min", at:h.at}); break;}
+        if (d < r.bendKeepout - EPS) {flag(r, {id:h.id, title:h.what + " hole " + h.label + " near " + b.name, what:"Distance to bend zone", actual:Math.max(0, d), required:r.bendKeepout, limit:"min", at:h.at, subject:subjectNets(h)}); break;}
       }
     }
     // Components and pads in bend zones.

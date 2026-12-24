@@ -134,6 +134,10 @@ const gndItems=[part("c2","C2","C_0402",20,20,{"1":"VDD","2":"GND"}),part("u2","
   const v=out.violations.filter(x=>x.type==="polygonConnect");
   assert.equal(v.length,1);assert.equal(v[0].id,"tp");assert.match(v[0].detail,/Starved thermal: 1 of 4 relief spokes connected, minimum 2/);
   assert.equal(out.rules.find(r=>r.type==="polygonConnect").count,1);
+  // The same pad in a component: a check of the net finds it.
+  doc.items[0]=part("tp","TP1","one",20,20,{"1":"GND"});defs.set("one",{id:"one",name:"one",footprint:{shapes:[],pads:[{...tp,x:0,y:0,net:undefined}]}});
+  PP.apply(doc,defs);
+  assert.deepEqual(["GND","SIG0"].map(net=>R.drc(doc,defs,doc.rules,{types:["polygonConnect"],netFilter:[net]}).violations.map(v=>v.id)),[["tp"],[]]);
   doc.items[2].points[0][0]=16.5;
   assert.ok(R.drc(doc,defs,doc.rules,{types:["polygonConnect"]}).notes.some(n=>/out of date/.test(n)),"stale pours are not checked");
 }

@@ -73,10 +73,11 @@ assert.ok(R.categories.includes("Rigid-Flex"));
 {
   const doc=board();
   const fp={id:"fp",name:"FPC",footprint:{shapes:[],pads:[{x:0,y:0,w:.6,h:1.5,number:"1",shape:"rect",layer:"Top"},{x:.95,y:0,w:.6,h:1.5,number:"2",shape:"rect",layer:"Top"},{x:3,y:0,w:.6,h:1.5,number:"3",shape:"rect",layer:"Top"}]}};
-  doc.items.push({id:"J1",kind:"part",def:"fp",ref:"J1",value:"",x:45,y:15,angle:0,pinNets:{}});
+  doc.items.push({id:"J1",kind:"part",def:"fp",ref:"J1",value:"",x:45,y:15,angle:0,pinNets:{1:"A",2:"B",3:"C"}});
   const out=R.drc(doc,new Map([["fp",fp]]),rules,{types:["flexBuild"]});
   assert.deepEqual(out.violations.map(v=>[v.id,v.severity]),[["J1","warning"]]);
   assert.match(out.violations[0].detail,/0\.150 mm of coverlay/);
+  assert.deepEqual(["A","B","C"].map(net=>R.drc(doc,new Map([["fp",fp]]),rules,{types:["flexBuild"],netFilter:[net]}).total),[1,1,0],"a check of one net finds the web beside its pad");
 }
 // A track passing a back-drilled via on its back-drilled layer does not need a teardrop there.
 {

@@ -104,7 +104,7 @@ globalThis.WaffleSameNetClearance = (() => {
     if (queryLocal && (isOutgoingContinuation(K, a, b, g, need, queryLocal) || isOutgoingContinuation(K, b, a, g, need, queryLocal))) return null;
     return {
       r, id: a.id, otherId: b.id, title: a.label + " ↔ " + b.label + " (same net)", what: "Same-net clearance",
-      actual: g.d, required: need, limit: "min", at: g.at || a.at, otherAt: g.at || b.at,
+      actual: g.d, required: need, limit: "min", at: g.at || a.at, otherAt: g.at || b.at, subject: K.subjectNets(a),
       ...(r.objects ? {kinds: [a.ck, b.ck]} : null)
     };
   }

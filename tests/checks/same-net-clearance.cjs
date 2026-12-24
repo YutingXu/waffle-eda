@@ -115,6 +115,8 @@ const pad = (id, net, x, y, w = 1, h = 1, shape = "rect", layer = "Top") => ({id
   const bCheck = makeBoard([part], [snRule({gap: 0.2, ignoreFootprintPadPairs: false})], defs);
   const fullV = R.drc(bCheck.doc, defs, bCheck.rules, {types: ["sameNetClearance"]}).violations;
   assert.equal(fullV.length, 1, "full DRC flags same-footprint pads when ignoreFootprintPadPairs=false");
+  const ofNet = net => R.drc(bCheck.doc, defs, bCheck.rules, {types: ["sameNetClearance"], netFilter: [net]}).total;
+  assert.deepEqual([ofNet("GND"), ofNet("SIG")], [1, 0], "a check of the net finds its component's pads");
 }
 
 // 5. Object-kind clearance matrix override

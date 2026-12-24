@@ -812,7 +812,7 @@ globalThis.WaffleCreepage = (() => {
     if (r.note) ctx.notes?.push(r.note);
     for (const x of r.findings) {
       ctx.flag(x.rule, {id: x.a.id ?? null, otherId: x.b.id ?? null, title: x.a.label + " ↔ " + x.b.label, what: x.kind === "clearance" ? "Clearance" : "Creepage",
-        actual: x.actual, required: x.required, limit: "min", at: x.at, otherAt: x.at, net: x.a.net, detail: messageOf(x) + " (" + x.req.refs + ")"});
+        actual: x.actual, required: x.required, limit: "min", at: x.at, otherAt: x.at, net: x.a.net, subject: R().kit.subjectNets(x.a, x.b), detail: messageOf(x) + " (" + x.req.refs + ")"});
     }
     return r.stats.pairs || 0;
   }

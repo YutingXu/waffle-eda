@@ -2315,8 +2315,9 @@ globalThis.WaffleRules = (() => {
     });
     return out;
   }
-  // The nets of the two objects of a finding: a part's pad has none that its item names.
-  const bothNets=(a,b)=>({nets:[...new Set([a.net,b.net])].filter(Boolean).sort()});
+  // A finding's subject: the nets of the copper it measured. A finding names its objects by item, and a part's item
+  // does not say which of its pads was measured (violationNets reads these).
+  const subjectNets=(...measured)=>({nets:[...new Set(measured.map(f=>f.net))].filter(Boolean).sort()});
   const shortFindings=(doc,defs,rules,conn,options={})=>connectionFindings(shortFlags,doc,defs,rules,conn,options);
   const unroutedFindings=(doc,defs,rules,conn,options={})=>connectionFindings(unroutedFlags,doc,defs,rules,conn,options);
   // Which net(s) a board's items and DRC violations belong to: shared by net-scoped DRC and incremental cache updates.
@@ -2530,7 +2531,7 @@ globalThis.WaffleRules = (() => {
           const need=clearanceGap(r,a.ck,b.ck);
           if(a.box[0]-b.box[2]>=need||b.box[0]-a.box[2]>=need||a.box[1]-b.box[3]>=need||b.box[1]-a.box[3]>=need)return;
           const g=pieceGap(a,b,need);if(g.d+EPS>=need)return;
-          best(found,pairKey(a.obj,b.obj),{r,id:a.id,otherId:b.id,title:a.label+" ↔ "+b.label,actual:g.d,required:need,limit:"min",at:g.at,otherAt:g.at,subject:bothNets(a,b),...(r.objects?{kinds:[a.ck,b.ck]}:null)});
+          best(found,pairKey(a.obj,b.obj),{r,id:a.id,otherId:b.id,title:a.label+" ↔ "+b.label,actual:g.d,required:need,limit:"min",at:g.at,otherAt:g.at,subject:subjectNets(a,b),...(r.objects?{kinds:[a.ck,b.ck]}:null)});
         });
         // Hole cells of the matrix: drilled holes against copper of other nets (the hole's
         // own pad or via is skipped). Only rules that set a hole cell check holes.
@@ -2540,7 +2541,7 @@ globalThis.WaffleRules = (() => {
             if(h.obj===c.obj||h.net===c.net||h.span[1]<c.span[0]||c.span[1]<h.span[0]||ties&&h.net&&ties.skip(h,c))return;
             const r=R.clearanceRule(h,c),need=clearanceLimit(r,h.ck,c.ck);if(need==null)return;
             const g=pieceGap(h,c,need);if(g.d+EPS>=need)return;
-            best(found,pairKey(h.obj,c.obj)+.5,{r,id:h.id,otherId:c.id,title:"Hole of "+h.label+" ↔ "+c.label,what:"Hole clearance",actual:g.d,required:need,limit:"min",at:g.at,otherAt:c.at||g.at,subject:bothNets(h,c),kinds:["hole",c.ck]});
+            best(found,pairKey(h.obj,c.obj)+.5,{r,id:h.id,otherId:c.id,title:"Hole of "+h.label+" ↔ "+c.label,what:"Hole clearance",actual:g.d,required:need,limit:"min",at:g.at,otherAt:c.at||g.at,subject:subjectNets(h,c),kinds:["hole",c.ck]});
           },F.length);
         }
         for(const {r,...v} of found.values())flag(r,v);
@@ -2591,13 +2592,13 @@ globalThis.WaffleRules = (() => {
     }
     if(active("holeSize"))for(const h of geo.holes){
       const r=R.first("holeSize",h);if(!r)continue;const d=h.radius*2;
-      if(r.min!=null&&d+EPS<r.min)flag(r,{id:h.id,title:h.label,what:"Hole",actual:d,required:r.min,limit:"min",at:h.at});
-      else if(r.max!=null&&d-EPS>r.max)flag(r,{id:h.id,title:h.label,what:"Hole",actual:d,required:r.max,limit:"max",at:h.at});
+      if(r.min!=null&&d+EPS<r.min)flag(r,{id:h.id,title:h.label,what:"Hole",actual:d,required:r.min,limit:"min",at:h.at,subject:subjectNets(h)});
+      else if(r.max!=null&&d-EPS>r.max)flag(r,{id:h.id,title:h.label,what:"Hole",actual:d,required:r.max,limit:"max",at:h.at,subject:subjectNets(h)});
     }
     if(active("annularRing"))for(const h of geo.holes){
       if(h.ring==null)continue;const r=R.first("annularRing",h);
       if(r&&h.ring+EPS<r.min){
-        const actual=Math.max(0,h.ring),subject={ring:actual};
+        const actual=Math.max(0,h.ring),subject={ring:actual,...subjectNets(h)};
         if(h.padIndex!=null)Object.assign(subject,{padIndex:h.padIndex},A.footprintPadKeys(h.parent.def,h.item,h.padIndex,h.padCount));
         flag(r,{id:h.id,title:h.label,what:"Annular ring",actual,required:r.min,limit:"min",at:h.at,subject});
       }
@@ -2611,11 +2612,11 @@ globalThis.WaffleRules = (() => {
         const touches=a.span[1]===b.span[0]||b.span[1]===a.span[0];
         if(touches&&dist(a.at,b.at)<=EPS){
           if(r.allowStackedMicrovias===false&&micro(a)&&micro(b))
-            flag(r,{id:a.id,otherId:b.id,title:a.label+" ↔ "+b.label,detail:"Stacked microvias are disallowed",at:a.at});
+            flag(r,{id:a.id,otherId:b.id,title:a.label+" ↔ "+b.label,detail:"Stacked microvias are disallowed",at:a.at,subject:subjectNets(a,b)});
           return;
         }
         const {d,at}=gap(a,b);if(d+EPS>=r.gap)return;
-        best(found,pairKey(a.obj,b.obj),{r,id:a.id,otherId:b.id,title:a.what+" hole "+a.label+" ↔ "+b.what+" hole "+b.label,actual:d,required:r.gap,limit:"min",at,otherAt:b.at});
+        best(found,pairKey(a.obj,b.obj),{r,id:a.id,otherId:b.id,title:a.what+" hole "+a.label+" ↔ "+b.what+" hole "+b.label,actual:d,required:r.gap,limit:"min",at,otherAt:b.at,subject:subjectNets(a,b)});
       });
       for(const {r,...v} of found.values())flag(r,v);
     }
@@ -2779,7 +2780,7 @@ globalThis.WaffleRules = (() => {
             for(const t of P.thermals(view,defs,{project:options.project,compiled,connect:cx??=P.connectContext(doc,defs,{project:options.project,compiled})})){
               const r=R.first("polygonConnect",{net:t.net,layer:t.layer,span:sideSpan(t.layer),component:t.component});if(!r)continue;
               if(t.connected<r.minEntries)flag(r,{id:t.id,title:t.label+" ("+layerLabel(t.layer)+") "+t.net,
-                detail:"Starved thermal: "+t.connected+" of "+t.entries+" relief spokes connected, minimum "+r.minEntries,at:t.at,connected:t.connected,entries:t.entries,required:r.minEntries});
+                detail:"Starved thermal: "+t.connected+" of "+t.entries+" relief spokes connected, minimum "+r.minEntries,at:t.at,connected:t.connected,entries:t.entries,required:r.minEntries,subject:subjectNets(t)});
             }
             options.thermalsBy?.set(polygon.id,violations.slice(start));
           }
@@ -2856,13 +2857,13 @@ globalThis.WaffleRules = (() => {
     for(const c of C){
       if(off.has(c.obj))continue;const at=c.at||c.core[0],out=edges.off(at);off.set(c.obj,out);
       const r=out&&R.first("boardOutlineClearance",c);
-      if(r?.gap>0)found.set(c.obj,{r,id:c.id,title:c.label+out,what:"Board edge",actual:0,required:r.gap,limit:"min",at});
+      if(r?.gap>0)found.set(c.obj,{r,id:c.id,title:c.label+out,what:"Board edge",actual:0,required:r.gap,limit:"min",at,subject:subjectNets(c)});
     }
     stats.candidates+=pairs(C.concat(E),reach,(c,e)=>{
       if(off.get(c.obj))return;
       const r=R.first("boardOutlineClearance",c);if(!r)return;
       const g=pieceGap(c,e,r.gap);if(g.d+EPS>=r.gap)return;
-      const p=found.get(c.obj);if(!p||g.d<p.actual)found.set(c.obj,{r,id:c.id,title:c.label+" ↔ "+e.label,what:"Board edge",actual:g.d,required:r.gap,limit:"min",at:g.at});
+      const p=found.get(c.obj);if(!p||g.d<p.actual)found.set(c.obj,{r,id:c.id,title:c.label+" ↔ "+e.label,what:"Board edge",actual:g.d,required:r.gap,limit:"min",at:g.at,subject:subjectNets(c)});
     },C.length);
     for(const {r,...v} of found.values())flag(r,v);
     if(!legend)return;
@@ -3458,7 +3459,7 @@ globalThis.WaffleRules = (() => {
       size:()=>held.size
     });
   }
-  const kit=Object.freeze({featureTable,boardInputs,inputMoved,membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,boardEdges,bothNets,thermalTargets,EPS});
+  const kit=Object.freeze({featureTable,boardInputs,inputMoved,membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,boardEdges,subjectNets,thermalTargets,EPS});
   return {kit,defaults,validate,setAside,check,make,placeRule,precedence,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,normalize,effective,drc,shortFindings,unroutedFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,

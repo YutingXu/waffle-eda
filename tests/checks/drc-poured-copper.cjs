@@ -10,7 +10,7 @@ const {resolve} = require("node:path");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["model", "nav-common", "spatial", "net-ties", "connectivity", "altium-rules", "component-classes", "net-intent", "signals", "design-query-record", "rules", "project-rules", "drc", "checks", "drc-online", "drc-view",
   "waivers", "drc-waivers", "undo-store", "pcb-appearance", "stackup", "viastack", "board-shape", "pcb-pours", "polygon-pour", "stroke-font", "vectorize", "pcb-text-rich", "pcb-text", "pcb-draw",
-  "kernel/geometry/mask-openings", "kernel/geometry/resolved-geometry-curves", "kernel/geometry/geometry-material", "kernel/geometry/resolved-geometry", "parts", "drc-pours"]) require(appFile(m + ".js"));
+  "kernel/geometry/mask-openings", "kernel/geometry/resolved-geometry-curves", "kernel/geometry/geometry-material", "kernel/geometry/resolved-geometry", "parts", "drc-pours", "z-clearance"]) require(appFile(m + ".js"));
 const PP = WafflePolygonPour, C = WafflePCBPours, U = WaffleUndoStore, R = WaffleRules, rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
@@ -211,6 +211,26 @@ test("checking the rules of one net finds a component's pads on it, beside coppe
   const found = net => WaffleDRC.checkNets(b.d, b.defs, book(b), [net], {project: b.p}).violations.map(v => v.title);
   const beside = "Pad U1-1 (Top Layer) VCC ↔ Track (Top Layer) A", under = "Poured copper B (Top) ↔ Pad U1-1 (Top Layer) VCC";
   assert.deepEqual([found("VCC"), found("A"), found("B")], [[beside, under], [beside], [under]]);
+});
+
+test("checking the rules of one net finds a component's pads on it under every rule that measures a pad", () => {
+  const land = {y: 0, w: 1, h: 1}, def = {id: "chip", name: "Chip", pins: [], footprint: {shapes: [], pads: [
+    {...land, number: "1", x: 0, shape: "rect", layer: "Top"}, {...land, number: "2", x: 3, shape: "round", layer: "Multi", drill: .9}, {...land, number: "3", x: 1.5, shape: "rect", layer: "Top"}]}};
+  const part = (id, x, y) => ({id, kind: "part", def: "chip", ref: id.toUpperCase(), x, y, angle: 0, layer: "Top", pinNets: {"1": "A", "2": "B", "3": "D"}});
+  const keepout = {id: "k", kind: "graphic", layer: "Top", net: "", width: 0, fill: true, closed: true, keepout: true, points: rect(9.8, 9.8, 11.7, 10.2)};
+  const b = board([part("u1", .6, 5), part("u2", 10, 10), part("u3", -5, 20), keepout, {id: "v", kind: "via", net: "C", x: 13.9, y: 10, diameter: .4, drill: .2, layer: "Multi"},
+    track("below", "C", [[1, 5], [1, 5.4]], "Bottom")], [region("E", [9, 9.5, 11, 10.5], {layer: "Bottom"})],
+    [edge(.3), ["annularRing", {min: .2}], ["holeSize", {min: 1, max: 3}], ["holeToHole", {gap: .5}], ["zClearance", {gap: 2, adjacentOnly: false, pours: true}]], {defs: [def]});
+  const id = v => v.type + " " + v.title, all = batch(b);
+  const found = net => WaffleDRC.checkNets(b.d, b.defs, book(b), [net], {project: b.p}).violations.map(id);
+  const pin = {A: 1, B: 2}, named = (type, net) => all.filter(v => v.type === type && v.title.includes(`-${pin[net]} (`)).map(id);
+  for (const [type, net, count] of [["boardOutlineClearance", "A", 2], ["boardOutlineClearance", "B", 1], ["annularRing", "B", 3], ["holeSize", "B", 3], ["holeToHole", "B", 1], ["zClearance", "A", 2]]) {
+    assert.equal(named(type, net).length, count, type + " of net " + net);
+    assert.deepEqual(found(net).filter(t => t.startsWith(type + " ")), named(type, net), type + " of net " + net);
+  }
+  // A part has one finding for a keep-out, with the nets of all its pads in it and of no other pad.
+  const held = ["clearance U2 pad in keep-out (Top)"];
+  assert.deepEqual(["A", "D", "B"].map(net => found(net).filter(t => /keep-out/.test(t))), [held, held, []]);
 });
 
 test("a region whose stored copper cannot be read is left out, and what is near it is checked", () => {

@@ -208,7 +208,7 @@ globalThis.WaffleFlexDRC = (() => {
           if (gap > EPS && gap < r.minWeb - EPS) {
             count++;
             flag(r, {id:p.a.owner, title:"Coverlay web " + p.a.label + " – " + q.a.label + " (" + side + ")", detail:"Warning: " + gap.toFixed(3) + " mm of coverlay between the openings in " + p.g.name + " (minimum " + r.minWeb + " mm); space the pads or gang the openings",
-              at:[(p.a.at[0] + q.a.at[0]) / 2, (p.a.at[1] + q.a.at[1]) / 2], severity:"warning", warning:true});
+              at:[(p.a.at[0] + q.a.at[0]) / 2, (p.a.at[1] + q.a.at[1]) / 2], severity:"warning", warning:true, subject:globalThis.WaffleRules.kit.subjectNets(p.a, q.a)});
           }
         }
         if (count >= 500) notes.push("Coverlay web check stopped after 500 findings.");

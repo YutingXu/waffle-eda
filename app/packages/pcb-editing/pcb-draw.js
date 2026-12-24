@@ -553,11 +553,11 @@ globalThis.WafflePCBDraw = (() => {
     } else if (i.kind === "part") {
       const fp = Waffle.placedFootprint(defs, i, doc);   // the footprint the part draws
       for (const p of fp?.pads || []) for (const f of padFeatures(p, i, doc, defs)) {
-        out.push({...f, restriction:p.kind === "via" ? "via" : p.drill > 0 ? "throughPad" : "smdPad"});
+        out.push({...f, net: WafflePCBAppearance.padNet(p, i), restriction:p.kind === "via" ? "via" : p.drill > 0 ? "throughPad" : "smdPad"});
       }
       const frame = WaffleGeometryCurves.artworkFrame(i);
       for (const s of fp?.shapes || []) if (!s.cutout && !isKeepout(s) && isCopper(s.layer))
-        for (const f of graphicFeatures(s, [s.layer], frame)) out.push({...f, restriction: s.fill ? "copper" : "track"});
+        for (const f of graphicFeatures(s, [s.layer], frame)) out.push({...f, net: s.net, restriction: s.fill ? "copper" : "track"});
     } else if (i.kind === "label") {
       const b = globalThis.WafflePCBText?.hitBox?.(i);
       if (Array.isArray(b) && b.length === 4) out.push({pts: [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]], r: 0, filled: true, layers: [i.layer]});
@@ -747,10 +747,17 @@ globalThis.WafflePCBDraw = (() => {
         }
       }
       for (const x of candidates) {
+        // One row for the item, where it first touches; a part's names the net of each pad that does.
         let hit = null;
-        for (const f of fs) if ((hit = keepoutHit(x, f))) break;
+        const nets = new Set();
+        for (const f of fs) {
+          const net = f.net ?? i.net;
+          if (hit && (!net || nets.has(net))) continue;
+          const g = keepoutHit(x, f);
+          if (g) { hit ??= g; if (net) nets.add(net); }
+        }
         if (!hit) continue;
-        out.push(keepoutRow(i.id, (i.kind === "part" ? (i.ref || "Component") + " pad" : LABEL[i.kind] || i.kind) + (i.net ? " " + i.net : ""), x, hit));
+        out.push({...keepoutRow(i.id, (i.kind === "part" ? (i.ref || "Component") + " pad" : LABEL[i.kind] || i.kind) + (i.net ? " " + i.net : ""), x, hit), subject: {nets: [...nets].sort()}});
         if (out.length >= cap) return out;
       }
     }

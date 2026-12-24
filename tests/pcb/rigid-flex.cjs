@@ -213,6 +213,10 @@ const ids=(d,types=flexTypes,lib=new Map())=>R.drc(d,lib,R.create(),{types}).vio
   // flexCopper only for layers the flex region has (flexLayers reports the others).
   d=split3();d.items.push({id:"inner",kind:"polygon",layer:"Inner 1",net:"GND",points:[[22,1],[38,1],[38,4],[22,4]],closed:true});assert.deepEqual(ids(d),["flexLayers:inner"]);
   d=split3();d.items.push({id:"vOut",kind:"via",x:19.8,y:10,diameter:.6,drill:.3,layer:"Multi",net:"S"});assert.deepEqual(ids(d),["flexVias:vOut"],"land overlaps flex");
+  // A check of one net finds a component's pads: a hole in the flex region, and a land on a layer it does not have.
+  const conn={id:"conn",name:"Conn",footprint:{shapes:[],pads:[{number:"1",x:0,y:0,w:1,h:1,drill:.5,shape:"round",layer:"Multi"},{number:"2",x:3,y:0,w:1,h:1,shape:"rect",layer:"Inner 1"}]}};
+  d=split3();d.items.push({id:"J1",kind:"part",def:"conn",ref:"J1",value:"",x:30,y:10,angle:0,layer:"Top",pinNets:{1:"A",2:"B"}});
+  assert.deepEqual(["A","B","C"].map(net=>R.drc(d,new Map([["conn",conn]]),R.create(),{types:["flexVias","flexLayers"],netFilter:[net]}).violations.map(v=>v.type+":"+v.id)),[["flexVias:J1"],["flexLayers:J1"],[]]);
   d=split3();d.items.push({id:"vClear",kind:"via",x:19,y:10,diameter:.6,drill:.3,layer:"Multi",net:"S"});assert.deepEqual(ids(d),[]);
   d=split3();RF.addBend(d,{a:[25,10],b:[45,10],angle:90,radius:5});assert.deepEqual(ids(d),["bendRadius:bend-1"]);
   assert.match(R.drc(d,new Map(),R.create(),{types:flexTypes}).violations[0].detail,/runs into rigid region/);
