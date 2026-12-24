@@ -200,7 +200,7 @@ require("../support/async-suite.cjs")(async () => {
   let atRest;
   const byWindow = async c => { const p = Waffle.clone(atRest); c.write(p); await H.replaceProject(p, {force: true, dirty: false, workspaceMirror: true, document: H.currentId()}); };
   // Another program's, in the project's folder: one commit for each change, with no wait for the window to read it.
-  const manifest = "Live.waffle";
+  const manifest = "Live.waffle", place = ({path}) => path === manifest ? 2 : path.startsWith("assets/") ? 0 : 1;   // (in a save's order)
   const byDisk = async (...changes) => {
     const session = H.folderProject(), {grant} = session, p = Waffle.clone(atRest), reads = [];
     const files = () => {
@@ -210,7 +210,9 @@ require("../support/async-suite.cjs")(async () => {
     let was = files();
     for (const c of changes) {
       c.write(p);
-      const now = files(), plan = [...now].filter(([path, data]) => was.get(path) !== data).map(([path, data]) => ({path, data})), {lease} = await WaffleHost.folderReadLease({grant});
+      const now = files(), gone = [...was.keys()].filter(path => !now.has(path)).map(path => ({path, remove: true}));
+      const plan = [...gone, ...[...now].filter(([path, data]) => was.get(path) !== data).map(([path, data]) => ({path, data}))].sort((a, b) => place(a) - place(b));
+      const {lease} = await WaffleHost.folderReadLease({grant});
       for (const row of plan) row.expected = was.has(row.path) ? (await WaffleHost.folderRead({grant, lease, paths: [row.path]})).files[0].sha256 : null;
       await WaffleHost.folderCommit({grant, manifest, plan});
       reads.push(session.synchronize([], true));
