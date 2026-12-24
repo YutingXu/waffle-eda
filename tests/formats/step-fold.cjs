@@ -167,3 +167,33 @@ const box=r=>r.bbox.map(v=>+v.toFixed(3));
     }
   }
 }
+
+// L-shaped flex, a bend on each arm: a strip that ends at the corner of the outline has the other arm beside it. Every
+// strip of the plan is curved in the file, with the volume it has there, and copper over the board's edge bends with it.
+{
+  const {random}=require("../pcb/support/copper-truth/boards.cjs"),solid=({verts,faces})=>faces.flat().reduce((v,r)=>{for(let i=1;i+1<r.length;i++){const [a,b,c]=[verts[r[0]],verts[r[i]],verts[r[i+1]]];v+=(a[0]*(b[1]*c[2]-b[2]*c[1])-a[1]*(b[0]*c[2]-b[2]*c[0])+a[2]*(b[0]*c[1]-b[1]*c[0]))/6;}return v;},0);
+  const boards=[{w:9.5,c:26,h:48,da:2,db:3.5,ra:3.5,rb:1.5},{w:8,c:21.5,h:47,da:2,db:2,ra:4,rb:1.5}];
+  for(let seed=1;seed<=60;seed++){const r=random(seed),pick=(a,b)=>a+Math.floor(r()*((b-a)*2+1))/2;boards.push({w:pick(6,14),c:pick(20,40),h:pick(30,50),da:pick(1,4),db:pick(1,4),ra:pick(1,4),rb:pick(1,4)});}
+  const make=({w,c,h,da,db,ra,rb})=>{
+    const doc=A.sheet("pcb","L"),st=ST.preset(2);delete st.derived;doc.outline=[[0,0],[c+w,0],[c+w,h],[c,h],[c,w],[0,w]];
+    doc.stackup=ST.normalize({version:1,main:{name:"FPC",flex:true},layers:ST.flexLayers(["Top","Bottom"],st.layers.filter(ST.isCopper))});
+    RF.addBend(doc,{name:"A",a:[c-da,0],b:[c-da,w],angle:90,radius:ra});RF.addBend(doc,{name:"B",a:[c,w+db],b:[c+w,w+db],angle:90,radius:rb});
+    doc.items.push({id:"over",kind:"track",layer:"Top",net:"A",width:1,points:[[4,0],[c-2,0]]});
+    return {doc,p:{name:"L",documents:[doc],library:[]}};
+  };
+  for(const spec of boards){
+    const {doc,p}=make(spec),P=F.plan(doc,new Map()),m=S.model(p,doc,{fold:1,copper:true}),label=JSON.stringify(spec);
+    for(const b of P.bends.filter(b=>b.folds)){
+      const planned=P.pieces.filter(q=>q.strip===b.index).reduce((s,q)=>s+q.area,0)*m.board.thickness;
+      near(m.board.bodies.filter(q=>q.zone===b.name).reduce((s,q)=>s+solid(q.poly),0)/planned,1,.02,label+" bend "+b.name);
+    }
+    assert.doesNotMatch(m.notes.join(" "),/stays flat in this file/);
+    const [step,view]=[m,F.fold(S.mesh(S.model(p,doc,{copper:true})).parts,{doc,project:p,t:1})].map(x=>x===m?S.mesh(m).parts:x);
+    for(const kind of ["board","copper"]){const [a,b]=[step,view].map(l=>{const o=[1/0,1/0,1/0,-1/0,-1/0,-1/0];for(const q of l)if(q.kind===kind)q.positions.forEach((v,i)=>{o[i%3]=Math.min(o[i%3],v);o[3+i%3]=Math.max(o[3+i%3],v);});return o;});a.forEach((v,i)=>near(v,b[i],.03,label+" "+kind+" "+i));}
+  }
+  // A strip the export cannot bend is named.
+  const {doc,p}=make(boards[0]),plan=F.plan,own=globalThis.WaffleFlexFold,P=plan(doc,new Map()),strip=P.pieces.find(q=>q.strip!=null);
+  globalThis.WaffleFlexFold={...own,plan:()=>({...P,pieces:[...P.pieces,{...strip,rings:[strip.rings[0].map(([x,y])=>[x,y-200])]}]})};
+  try{assert.match(S.model(p,doc,{fold:1}).notes.join(" "),new RegExp(P.bends[strip.strip].name+" stays flat in this file"));}
+  finally{globalThis.WaffleFlexFold=own;}
+}

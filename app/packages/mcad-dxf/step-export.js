@@ -937,10 +937,13 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       } catch (e) { if (!(e instanceof TriangulationError)) throw e; }
       return best;
     }
+    // The strips of each bend as the plan cut them, by their stretch along the line. The export bends these and no others.
+    for (const z of zones) z.strips = P.pieces.filter(p => p.strip === z.b.index).map(p => range(p.rings[0].map(q => uOf(z, q))));
+    const past = (z, [u0, u1]) => band(z, -z.hw, z.hw, [u0 - 0.01, u1 + 0.01]), bent = new Set();
     // The part of a bend an island lies in, or null where the bend's strip does not reach it (material beside the line).
     function curved(z, rings) {
-      const chain = F.chainAt(P, inner(rings)), last = chain.at(-1);
-      return last?.zone && last.index === z.b.index ? {z, chain, rings, u: range(rings[0].map(p => uOf(z, p)))} : null;
+      const piece = P.piece(inner(rings));
+      return piece?.strip === z.b.index && piece.chain.length ? {z, piece, chain: piece.chain, rings, u: range(rings[0].map(p => uOf(z, p)))} : null;
     }
     // The folded solids of a flat prism: [{prism}] where the board stays flat, [{poly, zone}] along a bend zone.
     function foldPrism(prism) {
@@ -950,10 +953,11 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       const whole = near.length ? resolvedArea(prism.loops) : null, strips = [];
       let area = whole;
       for (const z of near) {
-        const [inBand] = material.split(area, [band(z, -z.hw, z.hw, range(corners.map(p => uOf(z, p))).map((u, i) => u + (i ? 1 : -1)))]);
-        const bent = inBand.map(i => curved(z, [i.outer, ...i.holes].map(pointsOf))).filter(Boolean);
-        if (!bent.length) continue;
-        const cuts = bent.map(b => band(z, -z.hw, z.hw, [b.u[0] - 0.01, b.u[1] + 0.01]));
+        const [lo, hi] = range(corners.map(p => uOf(z, p))), cuts = z.strips.filter(u => u[1] > lo && u[0] < hi).map(u => past(z, u));
+        // Copper or ink past the edge of the board bends with the strip it hangs over.
+        const [inBand] = material.split(area, [band(z, -z.hw, z.hw, [lo - 1, hi + 1])]), beside = cuts.length ? material.split(inBand, cuts)[1] : inBand;
+        for (const i of beside) { const over = curved(z, [i.outer, ...i.holes].map(pointsOf)); if (over) cuts.push(past(z, over.u)); }
+        if (!cuts.length) continue;
         const [strip, rest] = material.split(area, cuts);
         area = rest;
         strips.push(...strip.map(i => curved(z, [i.outer, ...i.holes].map(pointsOf)) || {still: i}));
@@ -964,7 +968,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         const M = Array.from(F.matrixAt(P, inner([island.outer, ...island.holes].map(pointsOf)), t, states));
         for (const flat of areaPrisms([island], null, [prism.z0, prism.z1], undefined, true)) out.push({prism: {...flat, matrix: M}});
       }
-      for (const strip of strips) if (!strip.still) out.push(...foldStrip(strip, prism));
+      for (const strip of strips) if (!strip.still) { bent.add(strip.piece); out.push(...foldStrip(strip, prism)); }
       return out;
     }
     // Chords of the bend: each slice of the strip is linear between the planes that cut it, so its faces along the board are flat.
@@ -1000,6 +1004,8 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       const {prism, ...rest} = b;
       bodies.push(...foldPrism(prism).map((piece, i) => ({...rest, ...piece, name: b.name + (i ? " " + (i + 1) : ""), holes: 0, flex: b.flex || !!piece.poly})));
     }
+    for (const z of zones) if (P.pieces.some(p => p.strip === z.b.index && p.chain.length && !bent.has(p)))
+      notes.add(z.b.name + " stays flat in this file, although the 3D view folds it. Move the bend line a little and export again.");
     board.bodies = bodies;
     board.folded = {t, bends: active.length, step: stepDeg, solids: bodies.length};
     // Components: the fold at the part origin.
