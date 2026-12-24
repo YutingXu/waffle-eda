@@ -114,6 +114,17 @@ for (const [name, core] of cores) withCore(core, () => {
     near(within(of(b, "plane"), flex), 0, 1e-9, name + ": a plane ends with its layer");
     assert.ok(area(of(b, "plane")) > 1190);
   }
+  // ---- an outline made larger on every side after the split: what is in no region is a ring around the regions
+  {
+    const all = rect(-9, -9, 69, 49), b = board([pour("top", "Top", {boardClearance: .5}, all), pour("in", "Inner 1", {boardClearance: .5}, all)], {lines: [[[30, 0], [30, 40]]], flexAt: [[45, 10]]});
+    b.d.outline = rect(-5, -5, 65, 45);
+    const made = fill(b).stats.polygons;
+    for (const [id, x] of [["top", 29.5], ["in", 59.5]]) {
+      near(area(of(b, id)), (x - .5) * 39, .02, name + ": the regions inside the ring keep their copper on " + id);
+      near(within(of(b, id), rect(.5, .5, x, 39.5).flat()), (x - .5) * 39, .02, name + ": and the ring holds none");
+      assert.match(made[id].warning, /do not cover the board exactly once/);
+    }
+  }
 });
 if (engine) for (const fields of [{}, {boardClearance: .4}, {fillMode: "hatched"}, {fillMode: "outline"}, {neckWidth: .4}]) {
   const made = cores.map(([, core]) => withCore(core, () => { const b = board([pour("top", "Top", fields), via("v", 15.2, 20), via("w", 8, 9, "SIG")], {lines: [[[13.37, 0], [21.13, 40]], [[45, 0], [45, 40]]]}); fill(b); return b.d.pcbDrawing.pours; }));
