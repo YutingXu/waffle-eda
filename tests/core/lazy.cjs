@@ -132,7 +132,7 @@ for (const f of ["packages/eco-netlist/eco.js", "packages/pcb-editing/rooms.js",
 assert.deepEqual(L.board(), ["WaffleStackup", "WaffleViaStack", "WafflePolygonPour", "WafflePolygonPourUI", "WaffleRooms", "WaffleRules", "WafflePCBDraw", "WafflePCBDrawUI"]);
 for (const a of ["room-move", "rooms-fit", "rooms-lock", "rooms-show", "room-delete"]) assert.deepEqual(L.forAction(a, "pcb"), ["WaffleRooms"], a);
 assert.deepEqual(L.forAction("eco", "schematic"), ["WaffleECOView", "WaffleRooms"]);
-assert.deepEqual(L.forAction("save", "pcb"), ["WaffleECO"], "saving writes the sorted ECO file format");
+assert.equal(L.forAction("save", "pcb"), null, "a save waits for no code in the editor's gate, where Escape or a tool could withdraw it");
 assert.deepEqual(L.validatorsFor({documents: [{kind: "pcb"}]}), ["WaffleRules"]);
 assert.deepEqual(L.validatorsFor({rules: {}, documents: [{kind: "schematic"}]}), ["WaffleRules"]);
 const scopeBook=(scope,extra={})=>({version:3,list:[{id:"rule",type:"ercUnconnectedPins",enabled:true,scope,...extra}]});

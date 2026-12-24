@@ -701,7 +701,6 @@ globalThis.WaffleLazy = (() => {
   on(["WaffleArrange", "WaffleRooms"], "arrange-room");
   on(["WaffleSupportPlaceUI"], "place-decoupling", "place-terminations", "place-support");
   on(["WaffleLibrary"], "component-new");
-  on(["WaffleECO"], "save");
   on(["WaffleECOView"], "sync-settings");
   on(["WaffleRules"], "repour", "repour-selected");
   on({pcb: ["WaffleViaStack","WaffleRules"]}, "via");

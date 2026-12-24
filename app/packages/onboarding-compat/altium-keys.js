@@ -242,9 +242,9 @@ globalThis.WaffleAltiumKeys = (() => {
     }
   }
   async function areaSelect(outside) {
-    const a = await host.pickPoint((outside ? "Select Outside Area" : "Select Inside Area") + ": click the first corner.");
+    const a = await host.pickPoint((outside ? "Select Outside Area" : "Select Inside Area") + ": click the first corner.", {reads:true});
     if (!a) return;
-    const b = await host.pickPoint("Click the opposite corner.", {from:a});
+    const b = await host.pickPoint("Click the opposite corner.", {from:a, reads:true});
     if (!b) return;
     const box = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
     const d = host.doc(), defs = host.defs();
@@ -311,7 +311,7 @@ globalThis.WaffleAltiumKeys = (() => {
   async function selectNetPick() {
     const nets = netsNow();
     if (nets.length) return selectNet(...nets);
-    const p = await host.pickPoint("Select Net: click an object on the net. Escape cancels."); if (!p) return;
+    const p = await host.pickPoint("Select Net: click an object on the net. Escape cancels.", {reads:true}); if (!p) return;
     const at = raw(p), hit = host.hitAt(at), net = hit && X()?.targetAt(host.doc(), host.defs(), hit, at)?.net;
     if (!net) {host.info("That object is not on a net."); return;}
     selectNet(net);
