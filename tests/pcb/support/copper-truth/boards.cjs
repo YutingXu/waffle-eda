@@ -54,12 +54,13 @@ const OBSTACLES = {
 // Two parts of one pad each on a net, a source and a load for the drop analysis.
 const joined = (c, net, layer = "Top") => { for (const x of [3, 9]) c.add({kind: "part", def: "one", ref: "P" + c.next(), value: "", x: c.x + x, y: c.y + 6, angle: 0, layer, pinNets: {1: net}}); };
 const SCENES = {
-  // Two tracks at a gap below the rule, above it, or crossing, or joined by a track of no net.
+  // Two tracks at a gap below the rule, above it, or crossing, or joined by a track or a filled drawing of no net.
   "tracks"(c) {
-    const g = c.turn([.1, .3, "cross", "bridge"]); c.say("track gap " + g);
-    if (g === "bridge") { track(c, "", [[5, 2], [5, 8]]); track(c, c.net("B"), [[2, 6], [9, 6]]); }
+    const g = c.turn([.1, .3, "cross", "bridge", "drawing"]); c.say("track gap " + g);
+    if (g === "bridge") track(c, "", [[5, 2], [5, 8]]);
+    if (g === "drawing") c.add({kind: "graphic", net: "", layer: "Top", closed: true, fill: true, width: 0, points: rect(c.x + 4, c.y + 3, c.x + 6, c.y + 7)});
     track(c, c.net("A"), [[2, 4], [9, 4]]);
-    if (g === "cross") track(c, c.net("B"), [[5, 2], [5, 8]]); else if (g !== "bridge") track(c, c.net("B"), [[2, 4.3 + g], [9, 4.3 + g]]);
+    track(c, c.net("B"), g === "cross" ? [[5, 2], [5, 8]] : typeof g === "string" ? [[2, 6], [9, 6]] : [[2, 4.3 + g], [9, 4.3 + g]]);
     pad(c, c.net("A"), 9, 4); pad(c, c.net("A"), 9, 9);
   },
   // A pour whose own clearance is below or above the rule, around four things of another net.
@@ -93,10 +94,11 @@ const SCENES = {
     if (beside === "keep-out") c.add({kind: "graphic", layer: "Keepout", closed: true, fill: true, width: 0, points: rect(c.x + 4, c.y + 4, c.x + 6, c.y + 6)});
     if (beside === "second") { c.region(rect(8.5, 2, 11, 9), {net: c.net("C"), layer}); track(c, c.net("B"), [[6, 5], [10, 5]], layer); }
   },
-  // Stored copper without a pour that joins two parts round an opening, a track over it on the other side, and a sliver of it.
+  // Stored copper without a pour that joins two parts round an opening, a track over it on the other side, a sliver of it, and a pour as thin.
   "joined by a region"(c) {
     c.say("joined by a region"); c.say("region with an opening"); c.say("sliver of copper"); joined(c, "GND"); track(c, c.net("S"), [[2, 4], [10, 4]], "Bottom");
     c.region(rect(1, 3, 11, 9), {net: "GND"}, [rect(5, 3.4, 7, 8.6)]); c.region(rect(1, 10.5, 11, 10.55), {net: c.net("T")});
+    c.pour(rect(1, 11, 11, 11.05), {net: c.net("U"), layer: "Bottom"});
   },
   // Copper of no net round the pads of two parts, which takes their heat.
   "round warm parts"(c) {
@@ -132,11 +134,14 @@ const SCENES = {
     c.say("pour of no net"); c.say("track over copper of no net"); track(c, c.net("S"), [[4, 6], [8, 6]]);
     c.pour(rect(3, 3, 9, 9), {net: "", layer: "Bottom", clearance: .3, pourIndex: 0}); c.pour(rect(1, 1, 11, 11), {net: "GND", layer: "Bottom", clearance: .3, pourIndex: 1});
   },
-  // Two pads joined by nothing but a pour, on an inner layer through a via in each pad.
+  // Two pads joined by nothing but a pour, on an inner layer through a via in each pad that ends there. A second pour of
+  // the net joins two vias, one with a track on the other side of the board.
   "joined by a pour"(c) {
     const side = c.turn(["Top", "Bottom", "Inner"]), layer = c.on(side), how = c.turn(["direct", "relief", "hatched"]); c.say("joined by a pour on " + side); if (how === "hatched") c.say("hatched pour on its own");
-    joined(c, c.net("A"), side === "Inner" ? "Top" : layer); if (side === "Inner") for (const x of [3, 9]) OBSTACLES.via(c, c.net("A"), x, 6);
+    joined(c, c.net("A"), side === "Inner" ? "Top" : layer); if (side === "Inner") for (const x of [3, 9]) c.add({kind: "via", net: c.net("A"), layer: "Multi", fromLayer: "Top", toLayer: layer, x: c.x + x, y: c.y + 6, diameter: .8, drill: .4});
     c.pour(rect(1, 3, 11, 9), {net: c.net("A"), layer, clearance: .3, ...(how === "hatched" ? {fillMode: "hatched", hatchWidth: .3, hatchPitch: 1, connectStyle: "direct"} : {connectStyle: how})});
+    for (const x of [3, 9]) OBSTACLES.via(c, c.net("A"), x, 10.25);
+    c.pour(rect(1, 9.5, 11, 11), {net: c.net("A"), layer, clearance: .3}); track(c, c.net("A"), [[3, 10.25], [6, 10.25]], side === "Bottom" ? "Top" : "Bottom");
   },
   // Two pads joined by a filled drawing, and perhaps a track of another net over it.
   "joined by a drawing"(c) {
@@ -209,7 +214,7 @@ const SCENES = {
   },
 };
 // Every state a scene can say. The suite fails when one was never reached, or when a scene says one that is not here.
-const STATES = ["track gap 0.1", "track gap 0.3", "track gap cross", "track gap bridge", "pour on Top", "pour on Bottom", "pour on Inner", "pour with a net", "pour of no net", ...Object.keys(OBSTACLES).map(o => "beside " + o), "own clearance below the rule", "own clearance above the rule",
+const STATES = ["track gap 0.1", "track gap 0.3", "track gap cross", "track gap bridge", "track gap drawing", "pour on Top", "pour on Bottom", "pour on Inner", "pour with a net", "pour of no net", ...Object.keys(OBSTACLES).map(o => "beside " + o), "own clearance below the rule", "own clearance above the rule",
   "stale pour", "stale pour of no net", "pour with its net cleared", "pour with its net changed", "pour with an object moved", "edit left unfilled", "edit filled again", "set by script", "set by editor", "region without a pour", "region of no net", "region crossed", "region near", "region keep-out", "region second", "region bridge", "region on Top", "region on Bottom", "region on Inner", "joined by a region", "region with an opening", "sliver of copper", "pour of no net round parts", "region of no net round parts", "never poured", "pour over a region",
   "same-net pours overlap", "hatched pour", "connect styles differ", "equal pour order", "pour order", "other-net pours overlap", "track over copper of no net", "joined by a pour on Top", "joined by a pour on Bottom", "joined by a pour on Inner", "hatched pour on its own", "joined by a drawing", "drawing crossed", "shelved pour", "one of two pours of a net shelved", "delete undone", "deleted pour",
   "deleted by mcp", "deleted by editor", "deleted by editor and undo", "deleted by editor, undo and redo", "emptied pour", "shelved plane", "plane layer", "copper at the board edge", "drilled pad on one layer",

@@ -81,7 +81,7 @@ const depth = (x, y, s) => inRings(x, y, s.rings) ? edgesOf(s).reduce((m, [p, q]
 function insideOf(s) {
   for (const ring of s.rings) for (let i = 0; i < ring.length; i++) {
     const a = ring[i], b = ring[(i + 1) % ring.length], dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
-    if (len > .3) for (const side of [.1, -.1]) { const q = [(a[0] + b[0]) / 2 - dy / len * side, (a[1] + b[1]) / 2 + dx / len * side]; if (inRings(...q, s.rings)) return q; }
+    if (len > .3) for (const side of [.1, -.1, .02, -.02]) { const q = [(a[0] + b[0]) / 2 - dy / len * side, (a[1] + b[1]) / 2 + dx / len * side]; if (inRings(...q, s.rings)) return q; }
   }
   return s.rings[0][0];
 }

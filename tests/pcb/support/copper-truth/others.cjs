@@ -53,7 +53,7 @@ function equals(v) {
   const owned = new Set(d.items.filter(i => live(i) && !i.powerPlane && filled.has(i.id)).map(i => i.id));
   if (owned.size && !empty.length && !v.waits) {
     const q = without(new Set()), e = H.boardOf(q); e.items = e.items.filter(i => !owned.has(i.id)); H.orphan(e, r => owned.has(r.polygon));
-    list.push(["poured copper is kept without its pour", ["drop analysis", "signal integrity", "manufacturing check", "temperature map"], q]);
+    list.push(["poured copper is kept without its pour", ["drop analysis", "signal integrity", "temperature map"], q]);
   }
   const none = d.items.filter(i => live(i) && !i.net);
   if (none.length && !v.waits) list.push(["a pour of no net is taken away", ["signal integrity"], without(new Set(none.map(i => i.id)))]);
@@ -82,9 +82,9 @@ function unequals(v) {
     // Any other copper area hides what one does to the heat a track sheds.
     if (under && !v.b.plane) ask(what + " under a track, the only one, is taken away", ["current capacity"], () => keep(() => false, () => false), () => keep(mine, i => i.id === t.id));
     if (t.id !== null && t.net && vias.some(h => h.net === t.net && h.hole.layers.includes(layer) && within(...h.at) && !v.items.some(o => o !== h && o.net === t.net && Ref.gapOf(o.layers[layer] || [], [h.hole.shape], 1) === 0)))
-      ask("the pours that join a via are taken away", ["via stubs"], () => keep(r => r.net !== t.net || r.layer !== layer, i => i.net !== t.net || i.layer !== layer));
+      ask(`the pours that join a via on ${layer.replace(/ .*/, "")} are taken away`, ["via stubs"], () => keep(r => r.net !== t.net || r.layer !== layer, i => i.net !== t.net || i.layer !== layer));
     if (!t.net && warm.some(i => i.layer === layer && within(i.x, i.y))) ask(what + " of no net round a warm part is taken away", ["temperature map"], gone);
-    if (t.id === null && Math.min(box[2] - box[0], box[3] - box[1]) < .06) ask("a sliver of copper without a pour is taken away", ["manufacturing check"], gone);
+    if (Math.min(box[2] - box[0], box[3] - box[1]) < .06) ask(`a sliver of ${t.id === null ? "copper without a pour" : "poured copper"} is taken away`, ["manufacturing check"], gone);
   }
   return list;
 }

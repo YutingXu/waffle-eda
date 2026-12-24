@@ -65,7 +65,7 @@ function differences(film, layer, image, must, may) {
 function lostHow(v, t, layer) {
   const pours = v.wanted.filter(i => i !== t.owner && i.kind === "polygon" && !i.cutout && !i.shelved && i.net === t.net && i.layer === layer);
   if (t.what.startsWith("region")) return t.what + (taken(v, t) ? " that a fill took off the board" : pours.length && v.waits ? " with a pour of its net on the layer, while a pour needs a fill" : "");
-  if (t.owner && pours.length) return t.what + " with another of its net on the layer";
+  if (t.owner && pours.some(i => Ref.gapOf(t.layers[layer], [{k: "poly", rings: [i.points]}], 1) === 0)) return t.what + " with another of its net on the layer";
   if (t.hole && v.wanted.some(i => i.powerPlane && i.shelved && i.layer === layer)) return t.what + " on a layer with a shelved plane";
   return t.what;
 }
