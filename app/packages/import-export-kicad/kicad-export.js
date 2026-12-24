@@ -6,7 +6,7 @@ if (!globalThis.WaffleMaskOpenings && typeof require === "function") require("..
 if (!globalThis.WaffleFlexTransfer && typeof require === "function") require("../pcb-stackup/flex-transfer.js");
 if (!globalThis.WaffleRigidFlex && typeof require === "function") require("../pcb-stackup/rigid-flex.js");
 globalThis.WaffleKiCad = (() => {
-  const A=Waffle, KR=globalThis.WaffleKiCadRecords, {fracture,arcThrough,lock,regionHoles,notebook,stacked}=globalThis.WaffleKiCadFootprint;
+  const A=Waffle, KR=globalThis.WaffleKiCadRecords, {fracture,arcThrough,lock,regionHoles,notebook,stacked,opening,onLayer}=globalThis.WaffleKiCadFootprint;
   const uid=KR.uid, q=KR.q, n=KR.n, point=KR.point, angle=KR.waffleAngleToKiCadStr, at=KR.at;
   const nameFor=KR.nameFor;
   const docFor=(p,d)=>typeof d==="string"?p.documents.find(v=>v.id===d):d;
@@ -318,7 +318,7 @@ globalThis.WaffleKiCad = (() => {
     function netCopper(o,parent,l,key){
       const place=ring=>parent?ring.map(p=>A.world(p,parent)):ring;
       if(o.points && !o.fill && o.width>0){
-        segments(place(o.closed?[...o.points,o.points[0]]:o.points),o.width,l,o.net,key,parent?"":lock(o));
+        segments(place(o.closed?[...o.points,o.points[0]]:o.points),o.width,l,o.net,key,parent?"":lock(o),null,opening(o,l));
         if(parent)addNote("Net-assigned footprint lines became board segments and move independently of their footprint.");
       }else if(o.fill&&copperZone(o,l,key,place)){
         if(parent)addNote("Net-assigned footprint copper became board zones and moves independently of its footprint.");
@@ -336,21 +336,23 @@ globalThis.WaffleKiCad = (() => {
     // What only KiCad 9's version of the file holds; without any of it the file stays readable by KiCad 6.
     const drilled=doc.items.flatMap(i=>i.kind==="part"?A.placedFootprint(defs,i,doc)?.pads||[]:i.kind==="pad"||i.kind==="via"?[i]:[]);
     const openVias=drilled.some(o=>o.kind==="via"&&viaFaces(o).some(Boolean)),stacks=drilled.some(o=>stacked(target,o));
-    target.modern=openVias||stacks;
-    if(target.modern)addNote("This board needs KiCad 9 or later: only its format holds "+[stacks&&"pads and vias with a land of their own on each layer",openVias&&"vias open in the solder mask"].filter(Boolean).join(" and ")+".");
-    function segments(points,width,layer,net,key,locked="",source){
+    const openLines=doc.items.some(i=>(i.kind==="part"?A.placedFootprint(defs,i,doc)?.shapes||[]:[i]).some(o=>opening(o,standardLayer(o.layer))!==undefined));
+    target.modern=openVias||stacks||openLines;
+    if(target.modern)addNote("This board needs KiCad 9 or later: only its format holds "+[stacks&&"pads and vias with a land of their own on each layer",openVias&&"vias open in the solder mask",openLines&&"solder mask openings that follow a track or drawing"].filter(Boolean).join(", ")+".");
+    function segments(points,width,layer,net,key,locked="",source,open){
       if(!isCu(layer)||!(width>0)){addNote("Tracks with an unresolved copper layer or zero width omitted.");return;}
       for(let i=1,first=true;i<points.length;i++){
         const a=point(points[i-1]),b=point(points[i]);if(a===b)continue;
         const id=first?own(source,key+"/segment/"+i):stamp(key+"/segment/"+i);first=false;
-        boardObjects.push("(segment"+locked+" (start "+a+") (end "+b+") (width "+n(width)+") (layer "+q(layer)+") (net "+(netId.get(net)||0)+") "+id+")");counts.segments++;
+        boardObjects.push("(segment"+locked+" (start "+a+") (end "+b+") (width "+n(width)+") "+onLayer(layer,open)+" (net "+(netId.get(net)||0)+") "+id+")");counts.segments++;
       }
     }
     function track(o){
       const layer=standardLayer(o.layer);if(!layer)addNote("Track on unsupported layer "+String(o.layer||"(unset)")+" omitted.");
-      const through=isCu(layer)&&o.width>0&&arcThrough(o);
-      if(through){boardObjects.push("(arc"+lock(o)+" "+through+" (width "+n(o.width)+") (layer "+q(layer)+") (net "+(netId.get(o.net)||0)+") "+own(o,o.id+"/arc")+")");counts.arcs++;return;}
-      segments(o.points,o.width,layer,o.net,KR.keyOf(o,repeated),lock(o),o);
+      if(Number.isFinite(o.pasteExpansion))addNote("Solder paste openings over tracks and drawings were left out.");
+      const through=isCu(layer)&&o.width>0&&arcThrough(o),open=opening(o,layer);
+      if(through){boardObjects.push("(arc"+lock(o)+" "+through+" (width "+n(o.width)+") "+onLayer(layer,open)+" (net "+(netId.get(o.net)||0)+") "+own(o,o.id+"/arc")+")");counts.arcs++;return;}
+      segments(o.points,o.width,layer,o.net,KR.keyOf(o,repeated),lock(o),o,open);
     }
     // On a board with an open via, each via names the faces its mask covers.
     function tenting(o){

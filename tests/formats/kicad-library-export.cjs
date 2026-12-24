@@ -890,6 +890,13 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
     assert.equal(model(single)[1], defs[0].footprint.model3d.file);
     assert.ok(single.diagnostics.some(d => /not part of a single \.kicad_mod file.*\(NAMED\)/.test(d)));
   }
+  {
+    const open = {id: "O", name: "O", pins: [], symbol: {lines: [], pins: []}, footprint: {name: "OPEN", pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect"}],
+      shapes: [{kind: "line", layer: "Top", width: .5, points: [[0, 0], [3, 0]], maskExpansion: .1}]}}, r = LE.exportFootprint(open);
+    assert.match(r.content, /\(layers "F\.Cu" "F\.Mask"\) \(solder_mask_margin 0\.1\)/, "the mask opens along a line of the footprint");
+    assert.match(r.content, /\(version 20241229\)/); assert.ok(r.diagnostics.some(d => /mask openings.*KiCad 9.*\(OPEN\)/.test(d)), r.diagnostics.join("\n"));
+    assert.equal(LI.readFootprint(r.content, {file: "OPEN.kicad_mod"}).def.footprint.shapes.find(s => s.points && s.layer === "Top").maskExpansion, .1);
+  }
   console.log("PASS pin maps, names, attributes, footprint links and 3D models of a written library");
 }
 

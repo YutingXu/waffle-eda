@@ -143,6 +143,20 @@ try{
     assert.deepEqual([at({}),at({align:"center"}),at({align:"right"}),at({justify:"center"})],["left bottom","bottom","right bottom",undefined]);
   }
   console.log("PASS footprint keep-outs and cut-outs are rule areas; regions keep their holes and strokes");
+  { // The solder mask opens along a track and a drawing as far as each says; the paste over one is named.
+    const line=(kind,y,o)=>({kind,layer:"Top",width:1,points:[[5,y],[15,y]],...o});
+    const r=probe([line("track",5,{net:"A",maskExpansion:.25}),line("track",10,{net:"A"}),line("graphic",15,{maskExpansion:0}),line("graphic",20,{layer:"Bottom",maskExpansion:-.1,pasteExpansion:0}),line("track",25,{net:"A",maskExpansion:-.5})]);
+    const film=v=>[one(v,"layers")?.slice(1).join(" ")??one(v,"layer")[1],one(v,"solder_mask_margin")?.[1]];
+    assert.deepEqual(r.all("segment").map(film),[["F.Cu F.Mask","0.25"],["F.Cu",undefined],["F.Cu",undefined]]);
+    assert.deepEqual(r.all("gr_line").filter(v=>film(v)[0]!=="Edge.Cuts").map(film),[["F.Cu F.Mask","0"],["B.Cu B.Mask","-0.1"]]);
+    assert.equal(one(r.tree,"version")[1],"20241229");
+    assert.ok(r.notes.some(s=>/KiCad 9 or later.*follow a track or drawing/.test(s))&&r.notes.some(s=>/paste openings over tracks/.test(s)),r.notes.join("\n"));
+    if(process.env.KICAD_CLI){
+      const file=path.join(temp,"open.kicad_pcb"),out=path.join(temp,"open-F_Mask.gts");fs.writeFileSync(file,r.out.content);
+      const p=cp.spawnSync(process.env.KICAD_CLI,["pcb","export","gerbers","--no-x2","-l","F.Mask","-o",temp+path.sep,file],{encoding:"utf8"});assert.equal(p.status,0,p.stderr);
+      assert.deepEqual([...fs.readFileSync(out,"utf8").matchAll(/%ADD\d+C,([\d.]+)\*%/g)].map(m=>+m[1]).sort(),[1,1.5],"KiCad opens both, no other");
+    }
+  }
   { // An edge of the outline too short for KiCad joins its neighbours; the outline stays closed.
     const S=WaffleBoardShape,ring=[[0,0],[60,0],[60,40],[59.999998,40.000001],[0,40]],line=(a,i)=>({kind:"line",a,b:ring[(i+1)%5]});
     const d={outline:[...ring,ring[0]]};d.boardShape={version:1,contour:ring.map(line),cutouts:[],sig:S.signature(d.outline)};

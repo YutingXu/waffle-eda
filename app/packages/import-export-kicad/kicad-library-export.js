@@ -13,7 +13,7 @@ if (!globalThis.WaffleSchAppearance && typeof require === "function") require(".
 // symbol / footprint) or an array of Waffle library definitions.
 globalThis.WaffleKiCadLibraryExport = (() => {
   const A = () => globalThis.Waffle;
-  const KR = globalThis.WaffleKiCadRecords, {writer, stacked, notebook, model, rectangle, footprintModels, noBom} = globalThis.WaffleKiCadFootprint;
+  const KR = globalThis.WaffleKiCadRecords, {writer, stacked, opening, notebook, model, rectangle, footprintModels, noBom} = globalThis.WaffleKiCadFootprint;
   const q = KR.q, r4 = KR.r4, uid = KR.uid;
   const point4 = KR.point4, pts = KR.pts;
   const at = KR.at, stroke = KR.stroke, fill = KR.fill, effects = KR.effects, property = KR.property;
@@ -518,8 +518,10 @@ globalThis.WaffleKiCadLibraryExport = (() => {
     const shapes = fp.shapes || [];
     const written = {pads: 0, graphics: 0, keepouts: 0};
     const target = {library: true, note: report, id: key => KR.uuid(uid(pattern + key)), counts: written, copper: ["*.Cu"], layer: raw => KR.waffleLayerToKiCad(raw, {wildcards: false})};
-    target.modern = pads.some(pad => stacked(target, pad));
-    if (target.modern) report("Footprints with a pad land of their own on each layer need KiCad 9 or later: only its format holds them.", pattern);
+    const stacks = pads.some(pad => stacked(target, pad)), open = shapes.some(s => opening(s, target.layer(s.layer)) !== undefined);
+    target.modern = stacks || open;
+    if (stacks) report("Footprints with a pad land of their own on each layer need KiCad 9 or later: only its format holds them.", pattern);
+    if (open) report("Footprints with solder mask openings over their copper lines need KiCad 9 or later: only its format holds them.", pattern);
     // Bounding box for default Reference/Value positions (iterative to avoid stack overflow).
     let minY = Infinity, maxY = -Infinity;
     const trackY = y => { if (inRange(y)) { if (y < minY) minY = y; if (y > maxY) maxY = y; } };

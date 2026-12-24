@@ -14,7 +14,7 @@ if (!globalThis.WaffleNetTies && typeof require === "function") require("../../k
 // `file` is the file being written:
 //   library      a .kicad_mod (KiCad 8 stroke and uuid records) or a board (KiCad 6 width and tstamp records)
 //   note(s, name) a loss or change, for the export notes, and the object it is about
-//   modern       written in KiCad 9's version, which pad stacks (stacked) and via tenting need
+//   modern       written in KiCad 9's version, which pad stacks (stacked), via tenting and mask openings (opening) need
 //   id(key)      the id record of the object written under a key
 //   counts       pads, graphics and keepouts written
 //   copper       the file's copper layers for a rule area on all of them
@@ -157,9 +157,16 @@ globalThis.WaffleKiCadFootprint = (() => {
   const regionHoles = o => { const region = globalThis.WaffleBoardShape?.regionOf(o); return region ? WaffleBoardShape.flatten(region).cutouts : []; };
 
   const netId = (file, net) => file.netId?.(net) || 0;
-  const tail = (file, layer, width, fill, key) => file.library
-    ? KR.stroke(width, "solid") + (fill ? " (fill " + fill + ")" : "") + " (layer " + q(layer) + ") " + file.id(key)
-    : "(layer " + q(layer) + ") (width " + n(width) + ")" + (fill ? " (fill " + fill + ")" : "") + " " + file.id(key);
+  // How far the solder mask opens past a line on outer copper (pcb-appearance.js traceOpenings), or undefined.
+  // KiCad holds it from version 9 on, as the line's second layer.
+  function opening(o, layer) {
+    const [, side] = /^([FB])\.Cu$/.exec(layer || "") || [];
+    return side && WafflePCBAppearance.traceOpenings(o, side === "F" ? "Top" : "Bottom").some(film => / mask$/.test(film.layer)) ? o.maskExpansion : undefined;
+  }
+  const onLayer = (layer, open) => open === undefined ? "(layer " + q(layer) + ")" : "(layers " + q(layer) + " " + q(layer[0] + ".Mask") + ") (solder_mask_margin " + n(open) + ")";
+  const tail = (file, layer, width, fill, key, open) => file.library
+    ? KR.stroke(width, "solid") + (fill ? " (fill " + fill + ")" : "") + " " + onLayer(layer, open) + " " + file.id(key)
+    : onLayer(layer, open) + " (width " + n(width) + ")" + (fill ? " (fill " + fill + ")" : "") + " " + file.id(key);
 
   // A text that turns with its footprint writes "unlocked" inside its position, the one place every
   // KiCad from 6 on reads it; a bare word after (at) stops KiCad 8 and later loading the board.
@@ -266,13 +273,15 @@ globalThis.WaffleKiCadFootprint = (() => {
     let ps = o.points || [];
     if (ps.length < 2) { note("Drawings of a kind KiCad has no record for were omitted: " + (o.kind || "unnamed") + ".", parent?.ref); return []; }
     if (!ps.every(okPt)) { note("Drawings with invalid or out-of-range coordinates omitted."); return []; }
+    const open = opening(o, layer);
+    if (isCu(layer) && Number.isFinite(o.pasteExpansion)) note("Solder paste openings over tracks and drawings were left out.", parent?.ref);
     const through = !o.closed && !o.fill && arcThrough(o);
-    if (through) return ["(" + stem + "arc" + locked + " " + through + " " + tail(file, layer, width, null, key) + ")"];
+    if (through) return ["(" + stem + "arc" + locked + " " + through + " " + tail(file, layer, width, null, key, open) + ")"];
     // An open path whose ends meet is written as a polygon, without its last point; a polygon keeps the
     // points it has (one read from KiCad with its first point repeated reads back the same).
     const loop = ps.length > 2 && samePoint(ps[0], ps.at(-1));
     const corners = library && rectangle(ps, o.closed || o.fill);
-    if (corners) return ["(" + stem + "rect (start " + point(corners) + ") (end " + point(corners.slice(2)) + ") " + tail(file, layer, width, fill, key) + ")"];
+    if (corners) return ["(" + stem + "rect (start " + point(corners) + ") (end " + point(corners.slice(2)) + ") " + tail(file, layer, width, fill, key, open) + ")"];
     if (loop && !o.fill && !o.closed) ps = ps.slice(0, -1);
     const holes = area ? regionHoles(o) : [];
     if (holes.length) {
@@ -280,13 +289,13 @@ globalThis.WaffleKiCadFootprint = (() => {
       return ["(" + stem + "poly" + locked + " " + pts(fracture([ps, ...holes])) + " " + tail(file, layer, 0, fill, key) + ")",
         ...(width > 0 ? ["(" + stem + "poly" + locked + " " + ring(ps) + " " + tail(file, layer, width, "none", key + "/outline") + ")"] : [])];
     }
-    if ((o.fill || o.closed || loop) && ps.length >= 3) return ["(" + stem + "poly" + locked + " " + pts(ps) + " " + tail(file, layer, width, fill, key) + ")"];
+    if ((o.fill || o.closed || loop) && ps.length >= 3) return ["(" + stem + "poly" + locked + " " + pts(ps) + " " + tail(file, layer, width, fill, key, open) + ")"];
     const lines = [];
     for (let i = 1; i < ps.length; i++) {
       // A line that starts where it ends is a dot KiCad plots; inside a path it adds nothing.
       if (ps.length > 2 && samePoint(ps[i - 1], ps[i])) continue;
       // The first line is the object's own record (its UUID, when read from KiCad); the rest derive theirs.
-      lines.push("(" + stem + "line" + locked + " (start " + point(ps[i - 1]) + ") (end " + point(ps[i]) + ") " + tail(file, layer, width, null, lines.length ? key + "/line/" + i : key) + ")");
+      lines.push("(" + stem + "line" + locked + " (start " + point(ps[i - 1]) + ") (end " + point(ps[i]) + ") " + tail(file, layer, width, null, lines.length ? key + "/line/" + i : key, open) + ")");
     }
     return lines;
   }
@@ -456,6 +465,6 @@ globalThis.WaffleKiCadFootprint = (() => {
   const xyz = v => "(xyz " + v.map(n).join(" ") + ")";
   const model = m => "(model " + q(m.file) + (m.hidden ? " (hide yes)" : "") + "\n    (offset " + xyz(m.offset) + ")\n    (scale " + xyz(m.scale) + ")\n    (rotate " + xyz(m.rotation) + ")\n  )";
   const writer = file => Object.fromEntries(Object.entries({pad, viaStack, graphic, text, zone, ruleArea, attributes, netTies}).map(([name, write]) => [name, (...args) => write(file, ...args)]));
-  return Object.freeze({fracture, writer, stacked, notebook, model, footprintModels, regionHoles, rectangle, arcThrough, lock, noBom});
+  return Object.freeze({fracture, writer, stacked, opening, onLayer, notebook, model, footprintModels, regionHoles, rectangle, arcThrough, lock, noBom});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleKiCadFootprint;

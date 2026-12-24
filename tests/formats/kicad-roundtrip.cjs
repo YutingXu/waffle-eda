@@ -683,7 +683,7 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
 }
 
 // The build of a flex board without its flex marks: coverlay with its adhesive is KiCad's mask layer, an adhesive
-// between copper layers adds to the dielectric, a dielectric keeps its colour, and drawing layers keep their names.
+// between copper layers is a sheet of the dielectric, a dielectric keeps its colour, and drawing layers keep their names.
 {
   const p = A.project("Flex"), d = A.sheet("pcb", "Flex"), l = (type, name, thickness, more = {}) => ({type, name, thickness, material: type === "Signal" ? "Copper" : type, ...more});
   p.documents = [d];
@@ -695,9 +695,9 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   const saved = K.exportBoard(p, d), back = reimport(saved).board;
   assert.match(saved.content, /"User\.3" user "B\.Stiffener"\)/);
   assert.deepEqual(back.layerNames, d.layerNames);
-  assert.deepEqual(back.stackup.layers.filter(x => x.type !== "Overlay").map(x => [x.type, x.thickness]), [["Coverlay", .0375], ["Signal", .018], ["Dielectric", .037], ["Signal", .018], ["Solder Mask", .02]]);
+  assert.deepEqual(back.stackup.layers.filter(x => x.type !== "Overlay").map(x => [x.type, x.thickness]), [["Coverlay", .0375], ["Signal", .018], ["Dielectric", .012], ["Dielectric", .025], ["Signal", .018], ["Solder Mask", .02]]);
   assert.equal(back.stackup.layers.find(x => x.type === "Coverlay").material, "Kapton HN coverlay");
-  assert.equal(back.stackup.layers.find(x => x.type === "Dielectric").color, "Polyimide");
+  assert.equal(back.stackup.layers.find(x => x.material === "PP").color, "Polyimide");
   console.log("PASS KiCad flex build: coverlay, adhesive and dielectric colour, and the names of drawing layers");
 }
 
