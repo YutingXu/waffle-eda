@@ -2588,7 +2588,7 @@
       drag.reroute=null;dragPreview=null;
       const detach=drag.detach ?? (!pcb() && (e.ctrlKey||e.metaKey) && !globalThis.WaffleSchObjects?.isFrame(drag.item));
       drag.detach=detach;
-      drag.translation=makeTranslation(drag.frameOnly ?? (e.ctrlKey||e.metaKey),detach,drag.items);drag.alt=!!e.altKey;
+      drag.translation=makeTranslation(drag.frameOnly??=!!(e.ctrlKey||e.metaKey),detach,drag.items);drag.alt??=!!e.altKey;
       drag.beforePolys=schSnapshot(doc(),drag.translation.affected);
       attachReroute(drag,true);
       // The router is still loading: the track waits where it is (the drop waits too) and slides once it arrives.
@@ -2915,14 +2915,14 @@
   const gripAt=(item,p,tolerance=7/view.scale())=>globalThis.WaffleSchObjects?.resizeAt?.(item,p,tolerance,doc(),defs);
   // Takes up a move, a text or a grip that an edit interrupted (clearForEdit), at the pointer that steers it (at: where the
   // 3D view last had it). turns: turns and flips to make again. (The grip can be gone from its place.)
-  function holdAgain({kind,t,resize,item,origin,start,id,at,ids,detach,frameOnly,corner,pick,sticky,shift,finishing,lastDelta},turns){
+  function holdAgain({kind,t,resize,item,origin,start,id,at,ids,detach,frameOnly,corner,pick,sticky,shift,alt,by,done,finishing,lastDelta},turns){
     if(kind==="text"){drag={kind,id,t,item,start,origin,before:null};liftText();}
     else if(kind==="resize"){const grip=gripAt(item,resize.grip.at,1e-6);if(grip)beginResize(item,grip,id,start);}
-    else beginHeld(item,origin,{id,ids,detach,frameOnly,corner,pick,sticky,shift});
+    else beginHeld(item,origin,{id,ids,detach,frameOnly,corner,pick,sticky,shift,alt,done});
     for(const turn of turns)if(drag)turn();
     if(finishing){if(drag&&(drag.before||liftDrag()))shiftDrag(drag,lastDelta);}   // (It lies where it was dropped.)
     else if(id==="3d"){if(drag&&(drag.before||liftDrag())&&at)drag3D.move(...at);}
-    else if(drag&&pointer)followPointer(pointer,view.worldToScreen(pointer),{shiftKey:shift});
+    else if(drag&&pointer)followPointer(pointer,view.worldToScreen(pointer),by||{shiftKey:shift});
   }
   function dropSticky(){
     const d=drag,picked=tool==="move-object";endDrag(false);
@@ -3092,7 +3092,7 @@
     lift(){if(liftDrag())return drag.items.map(i=>i.id);drag3DEnded?.();return null;},
     move(p,free){drag.at=[p,free];shiftDrag(drag,gridDelta(drag,p,free?0:moveStep()));},
     turn(op){installPCBEdit();pcbEdit.transform(op);},
-    change:run=>pcbEditContext.turnDrag(run),
+    change:run=>pcbEditContext.turnDrag(run,()=>drag3D.change(run)),
     // Runs now, or once the router the tracks need has loaded, if the drag still stands then.
     ready(run){
       const own=drag3DEnded,go=()=>{if(drag3DEnded!==own||drag.finishing)return;if(drag.reroutePending)drag.rerouteLoad.then(go);else run();};
@@ -3135,6 +3135,7 @@
   }
   // What a drag that changes the document as it goes does for the pointer at p. It can end there: nothing to take hold of.
   function followPointer(p,s,e){
+    drag.by=e;   // with the keys held, for a drag put back to go on as it was (holdAgain)
     if(drag.kind==="move")moveDrag(p,s,e);
     else if(!drag.before&&Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])<=3)return;
     else if(drag.kind==="resize")resizeDrag(p,e);
