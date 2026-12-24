@@ -114,32 +114,30 @@ globalThis.WaffleLibrarySources = (() => {
       .map(r => ({t: "table", symbol, nickname: str(S.val(r, "name"), 256), uri: str(S.val(r, "uri"), 4096)}))
       .filter(r => r.nickname && !r.nickname.includes(":") && r.uri);
   }
+  // The folder path a table entry names, seen from a folder of the listing; null above the listing's root.
+  function resolvePath(from, uri) {
+    const out = from.split("/").filter(Boolean);
+    for (const s of uri.split("/")) if (s === "..") { if (!out.length) return null; out.pop(); } else if (s && s !== ".") out.push(s);
+    return out.join("/");
+  }
+  // The file or folder that is one KiCad library: a .kicad_sym, a .kicad_symdir, or the folder of the footprints.
+  const kicadLibraryPath = p => /\.kicad_mod$/i.test(p) || /\.kicad_symdir$/i.test(dirOf(p)) ? dirOf(p) : p;
   function tableAliases(files, root, report) {
     const paths = new Set(), aliases = new Map();
-    const libraryPath = p => /\.(?:pretty|kicad_symdir)$/i.test(dirOf(p)) ? dirOf(p) : p;
-    for (const [p, file] of Object.entries(files)) if (file.kind === "kicad-sym" || file.kind === "kicad-mod") paths.add(libraryPath(p));
+    for (const [p, file] of Object.entries(files)) if (file.kind === "kicad-sym" || file.kind === "kicad-mod") paths.add(kicadLibraryPath(p));
     for (const [p, file] of Object.entries(files)) {
       if (file.kind !== "kicad-table") continue;
-      const dir = dirOf(p);
-      for (const row of file.rows) {
-        const {symbol, nickname} = row;
-        const uri = row.uri.replace(/\\/g, "/"), varPrefix = /^\$\{([^}]+)\}\//.exec(uri), rest = varPrefix ? uri.slice(varPrefix[0].length) : uri;
-        const kind = symbol ? "SYMBOL" : "FOOTPRINT", sub = symbol ? "symbols" : "footprints";
-        const accepted = !varPrefix || /^(KIPRJMOD|KIPROJMOD)$/.test(varPrefix[1]) || new RegExp("^KICAD[0-9]*_" + kind + "_DIR$").test(varPrefix[1]);
+      for (const {symbol, nickname, uri: source} of file.rows) {
+        const uri = source.replace(/\\/g, "/"), variable = /^\$\{([^}]+)\}\//.exec(uri), rest = variable ? uri.slice(variable[0].length) : uri;
+        const standard = variable && new RegExp("^KICAD[0-9]*_" + (symbol ? "SYMBOL" : "FOOTPRINT") + "_DIR$").test(variable[1]);
         const local = root && rest.startsWith(root + "/") ? rest.slice(root.length + 1) : rest;
-        let resolved;
-        if (accepted && !local.startsWith("/") && !/[:$]/.test(local) && !local.split("/").includes("..") &&
-            (symbol ? /\.kicad_sym(?:dir)?$/i : /\.pretty$/i).test(local)) {
-          const rel = local.split("/").filter(s => s && s !== ".").join("/");
-          const candidates = dir ? [dir + "/" + rel, rel] : [rel];
-          if (varPrefix && varPrefix[1].startsWith("KICAD")) candidates.push(sub + "/" + rel);
-          resolved = candidates.find(p => paths.has(p));
-        }
+        const known = (!variable || standard || /^(KIPRJMOD|KIPROJMOD)$/.test(variable[1])) && !local.startsWith("/") && !/[:$]/.test(local);
+        const resolved = known && [dirOf(p), "", ...(standard ? [symbol ? "symbols" : "footprints"] : [])].map(from => resolvePath(from, local)).find(p => p && paths.has(p));
         if (resolved) { if (!aliases.has(resolved)) aliases.set(resolved, nickname); }
         else if (report.tableMissing.length < 50) report.tableMissing.push({table: p, nickname});
       }
     }
-    return p => aliases.get(libraryPath(p));
+    return p => aliases.get(kicadLibraryPath(p));
   }
   function altiumRows(kind, bytes, path) {
     const IO = globalThis.WaffleIO;
@@ -262,8 +260,6 @@ globalThis.WaffleLibrarySources = (() => {
   const stubSymbol = (pins, parts, alt) => ({pins: (pins || []).map(([number, name, a]) => ({number, name, x: 0, y: 0, ...(a != null ? {alt: !!a} : {})})), shapes: [], ...(parts > 1 ? {parts} : {}), ...(alt ? {alternate: true} : {})});
   const stubFootprint = (name, pads, m3, height) => ({name, pads: (pads || []).map(([number, th]) => ({number, x: 0, y: 0, w: 1, h: 1, drill: th ? .5 : 0})),
     shapes: [], ...(m3 ? {model3d: {}} : {}), ...heightFields(height)});
-  const kicadPrefix = ref => String(ref || "U").replace(/[?\d]+$/, "").replace(/[^A-Za-z#_]/g, "") || "U";
-  const categoryOf = lib => String(lib || "").replace(/_/g, " ").trim();
   function folderCredit(library, path, kind) {
     if (!path) return null;
     for (let dir = dirOf(path); ; dir = dirOf(dir)) {
@@ -316,9 +312,9 @@ globalThis.WaffleLibrarySources = (() => {
           }
         }
         else if (f.kind === "kicad-sym") {
-          const lib = alias(path) || r.lib;
-          if (!kicadSyms.has(lib)) kicadSyms.set(lib, new Map());
-          const m = kicadSyms.get(lib); if (!m.has(r.n)) m.set(r.n, {...r, path});
+          const from = kicadLibraryPath(path);
+          if (!kicadSyms.has(from)) kicadSyms.set(from, new Map());
+          const m = kicadSyms.get(from); if (!m.has(r.n)) m.set(r.n, {...r, lib: alias(path) || r.lib, path});
         } else if (f.kind === "kicad-mod") {
           const fp = {...r, lib: alias(path) || r.lib, path, digest: f.sha256};
           pushMap(kicadFps, (fp.lib + ":" + r.n).toUpperCase(), fp);
@@ -338,9 +334,13 @@ globalThis.WaffleLibrarySources = (() => {
     const used = new Set();
     // KiCad: derived symbols take their parent's pins; footprints pair inside this folder (KI().matcher).
     const find = KI().matcher([...kicadFps.values()].flat(), {name: f => f.n, library: f => f.lib, pads: f => f.pads.map(([number]) => number), geometry: f => f.geo || f.digest});
-    for (const [lib, symbols] of kicadSyms) for (const r of symbols.values()) {
+    const entries = new Set();
+    for (const [from, symbols] of kicadSyms) for (const r of symbols.values()) {
+      // Two files can hold a library of one name: each symbol extends its own file's, and only the first has the plain ID.
+      const {lib} = r, entry = lib + ":" + r.n, id = hid(libId, "kicad", entry, ...(entries.has(entry) ? [from] : []));
+      entries.add(entry);
       const chain = KI().chainOf({name: r.n, extends: r.x, row: r}, n => { const p = symbols.get(n); return p ? {name: p.n, extends: p.x, row: p} : null; });
-      if (!chain) { report.errors.push({file: r.path, message: lib + ":" + r.n + " extends a missing symbol."}); continue; }
+      if (!chain) { report.errors.push({file: r.path, message: entry + " extends a missing symbol."}); continue; }
       const root = chain[chain.length - 1].row;
       if (chain.some(c => c.row.power)) { report.power++; continue; }
       const {want, chosen: fp, hits, ambiguous, byFilter, alternates} = find({footprint: r.fp || chain.find(c => c.row.fp)?.row.fp, pins: root.pins.map(([number]) => number),
@@ -350,15 +350,15 @@ globalThis.WaffleLibrarySources = (() => {
         report.paired++;
       } else {
         report.symbolOnly++;
-        if (ambiguous) report.ambiguous.push({symbol:lib + ":" + r.n,footprint:want,files:hits.map(hit => hit.path)});
-        else if (want) report.unmatched.push({symbol: lib + ":" + r.n, footprint: want});
+        if (ambiguous) report.ambiguous.push({symbol:entry,footprint:want,files:hits.map(hit => hit.path)});
+        else if (want) report.unmatched.push({symbol: entry, footprint: want});
       }
       const pick = k => r[k] || chain.find(c => c.row[k])?.row[k] || "";
       const props = Object.assign(Object.create(null), ...chain.slice().reverse().map(c => c.row.props));
       const params = KI().searchParameters(props);
-      defs.push({id: hid(libId, "kicad", lib + ":" + r.n), name: IK().plain(r.n), prefix: kicadPrefix(pick("ref")), value: props.Value || IK().plain(r.n), category: categoryOf(lib), description: pick("d"), parameters: params,
+      defs.push({id, name: IK().plain(r.n), prefix: KI().prefixOf(pick("ref")), value: props.Value || IK().plain(r.n), category: KI().categoryOf(lib), description: pick("d"), parameters: params,
         state: "draft", symbol: stubSymbol(root.pins, root.parts, root.alt || r.alt), ...(fp ? {footprint: stubFootprint(fp.n, fp.pads, fp.m3), footprintName: fp.n} : want ? {footprintName: want.split(":").pop()} : {}),
-        stub: {kind: "kicad", entry: lib + ":" + r.n, assets: chain.map(c => c.row.asset), files: [...new Set(chain.map(c => c.row.path))], ...(fp ? {footprint: fp.path, footprintLibrary: fp.lib} : {}),
+        stub: {kind: "kicad", entry, assets: chain.map(c => c.row.asset), files: [...new Set(chain.map(c => c.row.path))], ...(fp ? {footprint: fp.path, footprintLibrary: fp.lib} : {}),
           ...(byFilter ? {byFilter} : {}), ...(alternates.length ? {alternates: alternates.map(f => ({footprint: f.path, footprintLibrary: f.lib}))} : {})}});
     }
     for (const group of kicadFps.values()) for (const fp of group) {
@@ -366,7 +366,7 @@ globalThis.WaffleLibrarySources = (() => {
       report.footprintOnly++;
       // The previous index used the last matching file for the unsuffixed ID.
       const id = fp === group.at(-1) ? hid(libId, "kicad-fp", fp.lib + ":" + fp.n) : hid(libId, "kicad-fp", fp.lib + ":" + fp.n, fp.path);
-      defs.push({id, name: fp.n, prefix: "U", value: fp.n, category: categoryOf(fp.lib) || "KiCad footprints", description: fp.d,
+      defs.push({id, name: fp.n, prefix: "U", value: fp.n, category: fp.lib ? KI().categoryOf(fp.lib) : "KiCad footprints", description: fp.d,
         parameters: fp.kw ? {Keywords: fp.kw} : {}, state: "draft", footprint: stubFootprint(fp.n, fp.pads, fp.m3), stub: {kind: "kicad", entry: fp.lib + ":" + fp.n, files: [], footprint: fp.path, footprintLibrary: fp.lib}});
     }
     // Altium: a SchLib symbol joins the PcbLib footprint of the name its model gives, inside this folder only.

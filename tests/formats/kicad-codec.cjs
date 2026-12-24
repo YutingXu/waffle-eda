@@ -132,7 +132,7 @@ const S = globalThis.WaffleSexpr;
   const fits = (filter, name) => !!LI.matcher([name], {name: n => n, library: () => "", pads: () => ["1"], geometry: n => n})({fpFilters: [filter], pins: ["1"]}).chosen;
   for (const [pattern, name, want] of [
     ["SOIC*8*", "soic-8_3.9x4.9mm", true], ["R_0?05*", "R_0605_1612", true], ["R_0?05*", "R_0603_1608", false],
-    ["a.*b[0]+$", "A.*B[0]+$", true], ["a.*b", "axxb", false], ["***", "anything", true]
+    ["a.*b[0]+$", "A.*B[0]+$", true], ["a.*b", "axxb", false], ["***", "anything", true], ["Package_SO:SOIC*8*", "Package_SO:SOIC-8", true]
   ]) assert.equal(fits(pattern, name), want, pattern + " on " + name);
 
   // A pattern that costs a backtracking matcher exponential time, then a filter over 256 characters and one past the 64th, which are not read.
