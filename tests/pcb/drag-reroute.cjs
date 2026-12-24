@@ -385,6 +385,29 @@ test("diff pairs stay coupled at their gap", () => {
   const au = audit(after.items, qd, .15); assert.ok(au.worst >= -1e-6, JSON.stringify(au));
 });
 
+test("tracks stay as they stand while what holds them is in its place, before the first offset and brought back, in every mode", () => {
+  // Beside the QFN, a part with a track between its own two pads: that one is carried along.
+  const {board, defs:qd} = qfnBoard(4, {extra:[{id:"P", kind:"part", def:"d2", x:0, y:9, angle:0, pinNets:{1:"L", 2:"L"}},
+    {id:"span", kind:"track", net:"L", layer:"Top", width:.2, points:[[-1, 9], [1, 9]]}]});
+  const L0 = globalThis.WaffleLength, parts = new Map([...qd, ...defs]);
+  globalThis.WaffleLength = {targetFor:() => ({target:6, tolerance:.1}), matchLength:() => ({length:6})};
+  try {
+    for (const o of [{}, {cap:3}, {dragMode:"shift"}, {enabled:false}, {mode:"push"}, {lengths:true}]) {
+      const told = [], s = D.dragSession(board, parts, ["U1", "P"], {...o, onUpdate:p => told.push(p)}), label = JSON.stringify(o);
+      assert.ok(s.state.connections === 16 && s.state.rigid === 1, label);
+      s.setShift(true);
+      for (const p of [s.preview(), ...told]) assert.deepEqual([p.pushed, p.hidden, p.airwires, p.labels, p.statusText], [[], [], [], [], ""], label);
+      assert.deepEqual(s.lengthLabels(), [], label);
+      s.move([.5, .5]); const p = s.flush();
+      assert.equal(p.hidden.length, 17, label); assert.match(p.statusText, /^Drag re-route/, label);
+      assert.equal(p.labels.length > 0, !!o.lengths, label);
+      s.move([0, 0]); const back = s.flush();
+      assert.deepEqual([back.pushed, back.hidden, back.airwires, back.labels, back.statusText], [[], [], [], [], ""], label + " brought back");
+      const {add, remove, modify, message} = s.commit(); assert.deepEqual([add, remove, modify, message, s.alive], [[], [], [], "", false], label + " dropped in its place");
+    }
+  } finally { globalThis.WaffleLength = L0; }
+});
+
 test("On with Shift: tracks stretch until Shift is held, then re-route", () => {
   const {board, defs:qd} = qfnBoard(4);
   const s = D.dragSession(board, qd, ["U1"], {dragMode:"shift"});

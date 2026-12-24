@@ -287,18 +287,21 @@ globalThis.WaffleFolderProjectUI = (() => {
     const timing = globalThis.WaffleDiagnostics?.performance?.begin("project","load");
     const U = globalThis.WaffleUndoStore;
     let session, fileSession, journal, off, subscribed, outcome = "failed", lost = 0;
-    // What the folder puts into the project the editor shows enters its undo store as an outside change, behind the
-    // step of a drag under way.
-    function enter(project, apply, changed) {
-      if (ctx.project() === project) lost += U.reconcile(project, apply, {...changed, held:ctx.host().drag?.()?.before}); else apply();
+    // What the folder puts into the project the editor shows enters its undo store as an outside change. A drag makes way
+    // for a change on disk. What is read late is only added, one after another while the window is in use: it enters
+    // behind the step of the drag (held).
+    function enter(project, apply, changed, late = false) {
+      if (ctx.project() !== project) apply();
+      else if (late) lost += U.reconcile(project, apply, {...changed, held:ctx.host().drag?.()?.before});
+      else ctx.outside(() => { lost += U.reconcile(project, apply, changed); });
     }
-    function install({result,old,list,at,project,batch}) {
+    function install({result,old,list,at,project,external,batch}) {
       const owner = old || result.owner, block = result.kind === "block", library = result.kind === "library", mutate = () => {
         if (old) globalThis.WaffleFolderProject.update(old, result.owner); else list.splice(at,0,owner);
         if (block) project.layoutBlocks = list;
       };
       if (batch) mutate();
-      else enter(project, mutate, block ? {fields:["layoutBlocks"]} : {doc: !library && old || null, library: library && [owner], structureChanged: !old && !library});
+      else enter(project, mutate, block ? {fields:["layoutBlocks"]} : {doc: !library && old || null, library: library && [owner], structureChanged: !old && !library}, !external);
       return owner;
     }
     function prepareOwner(owner) {
@@ -321,15 +324,15 @@ globalThis.WaffleFolderProjectUI = (() => {
         holding:() => ctx.session() === session && globalThis.WaffleLeaveProject.holding(ctx.host(),{reason:"activate",settled:true}),
         pendingDownload:fromSave && ctx.host().isDirty(),
         restoreDraft:options => restoreDraft(ctx,options),
-        installDefinitions:(project,apply,ids) => enter(project,apply,{library:ids ?? true}),
+        installDefinitions:(project,apply,ids) => enter(project,apply,{library:ids ?? true},true),
         installSettings:(project,apply) => enter(project,apply,{fields:true}),
         lostSteps:() => { const steps = lost; lost = 0; return steps; },
         // Documents removed outside Waffle leave the editor's project as an outside change enters it. When the
         // shown document is one of them, the first open tab left, else the first document, shows instead.
         uninstall(project,apply,ids) {
-          const definitions = project.library.filter(d => ids.includes(d.id));
+          const definitions = project.library.filter(d => ids.includes(d.id)), shown = ctx.project() === project && ids.includes(ctx.current());
           enter(project,apply,{structureChanged:true,library:definitions.length > 0 && definitions});
-          if (ctx.project() !== project || !ids.includes(ctx.current())) return;
+          if (!shown) return;
           const next = tabs(session,null)[0] || session.documents()[0];
           if (next) ctx.host().selectDocument(next.id);
         },
