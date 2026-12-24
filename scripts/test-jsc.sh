@@ -42,6 +42,7 @@ for test_path in $test_paths; do
     apricot-native-pidp-scopes) reason="writes and reopens physical project, model and retained-source files in a Node temporary directory" ;;
     ai) reason="requires Node filesystem writes and a child process" ;;
     import-worker|live-pour-worker|live-pour-solvers|live-pour-messages|pour-scoped-random) reason="requires Node worker threads" ;;
+    copper-truth) reason="reads downloaded boards from the home directory and waits for scripts with Node timers (the Node inventory runs it)" ;;
     pour-partition-pool|pour-worker-source) reason="requires Node structuredClone transfers and node:vm (the Node inventory runs it)" ;;
     diff-worker) reason="requires URL to place diff-worker.js beside diff.js (the Node inventory runs it)" ;;
     cursor-ownership) reason="walks app/ with fs.readdirSync to scan the sources (the Node inventory runs it)" ;;
@@ -64,6 +65,8 @@ for test_path in $test_paths; do
     native-palette-extension-detail) reason="requires Node to build and drive the macOS AppKit/WKWebView harness" ;;
     window-workspace) reason="requires Web Crypto's crypto.randomUUID, which WKWebView has and the JavaScriptCore shell lacks (the Node inventory runs it)" ;;
     pour-prep-release) reason="requires Node's v8 and vm to expose gc for its release checks (the Node inventory runs it)" ;;
+    pour-compact-copper) reason="requires Node's v8 and vm to expose gc (the Node inventory runs it)" ;;
+    pour-freed-rings|pour-area-solvers) reason="names each kept map from the app's files with Node's fs to report what still reaches a freed ring (the Node inventory runs it)" ;;
     design-worker-near) reason="requires Node's v8 and vm to expose gc and process.memoryUsage for its memory checks (the Node inventory runs it)" ;;
     design-worker-packed) reason="requires Node's v8 and vm to run the worker in its own global and to expose gc (the Node inventory runs it)" ;;
     whole-rows) reason="lists the workers' files with a Python child process (the Node inventory runs it)" ;;

@@ -167,8 +167,8 @@
     activeEntry.history=history;activeEntry.future=future;
   }
   const {rotateScope:rotateProjectScope,onProjectScope,hasNativeFolder,hasOtherNativeFolder,hasOtherNativeBindings,find:findProjectEntry}=workspace;
-  const entryDirty=e=>workspace.entryDirty(e,dirty);
-  const hasAnyDirty=()=>workspace.hasAnyDirty(dirty);
+  const entryDirty=e=>workspace.entryDirty(e,isDirty());
+  const hasAnyDirty=()=>workspace.hasAnyDirty(isDirty());
   function syncHostDirty(){
     if(!globalThis.WaffleHost?.setDirty)return;
     const editors=!!globalThis.WaffleLeaveProject.unsaved(navHost,{reason:"close",settled:true});
@@ -648,7 +648,7 @@
     refreshDefs(false,source!=="pours");followAsked=markAsked=true;
     const markDirty=!derived||wasDirty;
     if(markDirty||persistDerived)autosaveAsked=true;
-    refreshEdited(!source||source==="undo");dirtyState(folder()?folder().dirty:markDirty);editPipeline?.resume();announceChange(shown?SHOWN:{source,touched});
+    refreshEdited(!source||source==="undo");dirtyState(folder()?folder().recordedDirty:markDirty);editPipeline?.resume();announceChange(shown?SHOWN:{source,touched});
     if(clearNet)navEmit("highlight");
     trace?.commit(started,performance.now());
   }
@@ -3455,7 +3455,8 @@
   };
   function cancelInput(){pendingInput=[];coldContacts.clear();canvasInput?.clear();}
   addEventListener("blur",()=>{cancelInput();rightPress=null;endPan();});
-  document.addEventListener("visibilitychange",()=>{if(document.hidden)cancelInput();});
+  // (A frame asked for before the page was hidden does not run: what it owes is done now, and later edits take the timer.)
+  document.addEventListener("visibilitychange",()=>{if(document.hidden){cancelInput();if(viewFrame)flushChrome();}});
   function bindCanvas(c){
     const pane=()=>panes.find(p=>p.canvas===c),mine=()=>c===canvas,gesture=()=>pan||drag;
     c.addEventListener("pointerdown",e=>{const p=pane();if(!p?.view)return;if(!mine()){if(e.button!==0&&e.button!==1&&e.button!==2)return;activatePane(p);}pointerDown(e);});
@@ -3792,7 +3793,7 @@
     }else fallback();
   });
   const flushParkedProjects=(reason="exit")=>workspace.flushParked(reason,dirty,info);
-  window.addEventListener("pagehide",()=>{if(dirty)persist();flushParkedProjects("exit");});
+  window.addEventListener("pagehide",()=>{if(isDirty())persist();flushParkedProjects("exit");});
   matchMedia("(max-width:620px)").addEventListener?.("change",e=>{
     document.body.classList.toggle("hide-left",e.matches);document.body.classList.toggle("hide-right",e.matches);syncTools();draw();});
   const pcbEditContext={doc,defs:()=>defs,
