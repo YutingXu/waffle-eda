@@ -169,7 +169,7 @@ globalThis.WaffleMessages = (() => {
   // A finding's row is kept from one publication to the next while its finding is (the check store keeps
   // the findings a check did not replace), the unit and the document names are the same: the rows of a
   // publication are those of the one before, with rows made for the findings that came. A row whose check
-  // had no title of its own yet (the module that names it not loaded: checks.js title() gives the id) is
+  // had no title of its own yet (the module that names it not loaded: findings.js title() gives the id) is
   // made again once the title changes; a finding listed twice keeps a row for each place; a waiver to review
   // keeps its row while it shows the same.
   let rowCache = null;

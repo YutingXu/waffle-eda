@@ -17,7 +17,7 @@
 //   WaffleChecksCross.intentSource({id, run(project, board, env) → findings})
 //   A finding: {check?: "cross.intent.<what>", severity?: error|warning|hint, text, signal?, net?, objects?:
 //   [{doc, id}], at?: [{doc, point}], measure?: {actual, required, limit, unit}, sig?}. env: {scopeEnv,
-//   model, defs}. Keys follow checks.js: check + objects + sig (no positions).
+//   model, defs}. Keys follow findings.js: check + objects + sig (no positions).
 //
 // Projection: a problem is shown in the document that owns its objects and, aggregated, in the other
 // editor: board problems on a net as one badge at that net's labels on each sheet ("GND: 3
@@ -30,26 +30,14 @@ globalThis.WaffleChecksCross = (() => {
   const CHECKS = [["cross.sync", "WaffleECO", ["warning"]], ["cross.pinMatrix", "WaffleERC", ["error", "warning"]],
     ["cross.intent", "WaffleSignals", ["error", "warning", "hint"]], ["cross.footprintPins", "WaffleChecks", ["warning"]]]
     .map(([id, module, tiers]) => ({id, domains: ["schematic", "layout"], tiers, module, incremental: "project", cost: id === "cross.sync" ? "heavy" : "cheap"}));
-  // They compare the sheets with the boards: a request for some documents, or for one domain, has nothing for them.
-  WaffleFindings.provide({id: "cross", label: "Cross-domain checks", order: 30, reads: ["schematic", "pcb"], per: "project", checks: CHECKS, finding: v => v,
-    wanted: request => request.whole && request.domains.length === 2 && (!request.checks?.length || request.checks.some(c => c.startsWith("cross"))),
-    run({project, request}) { const r = run(project, {checks: request.checks}); return {raw: r.list, notes: r.notes}; }});
-  const r3 = v => Math.round(v * 1000) / 1000 + 0;
-  const pt = p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]) ? [r3(p[0]), r3(p[1])] : null;
   const up = s => String(s ?? "").trim().toUpperCase();
 
   // ---------------------------------------------------------------- findings → violations
   function fromCross(x) {
     if (!x?.check) return null;
-    const objects = (x.objects || []).filter(o => o?.id), at = (x.at || []).map(a => ({doc: a.doc ?? null, point: pt(a.point)})).filter(a => a.point);
-    const primary = x.doc ?? objects[0]?.doc ?? at[0]?.doc ?? null;
-    const v = {key: WaffleFindings.keyOf(x.check, x.rule || "", (x.keyObjects || objects).map(o => (o.doc ?? "") + "/" + o.id), x.sig ?? x.text), check: x.check, source: "cross", severity: x.severity || "warning",
-      domain: x.domain || "schematic", doc: primary, objects, at, text: String(x.text || "")};
-    if (x.subject) v.subject = x.subject;
-    if (x.measure) v.measure = x.measure;
-    if (x.origin) v.origin = x.origin;
-    Object.defineProperty(v, "raw", {value: x, enumerable: false});
-    return v;
+    const objects = (x.objects || []).filter(o => o?.id), at = (x.at || []).map(a => ({doc: a.doc ?? null, point: WaffleFindings.point(a.point)})).filter(a => a.point);
+    return WaffleFindings.make({key: WaffleFindings.keyOf(x.check, x.rule || "", (x.keyObjects || objects).map(o => (o.doc ?? "") + "/" + o.id), x.sig ?? x.text), check: x.check, source: "cross", severity: x.severity || "warning",
+      domain: x.domain || "schematic", doc: x.doc ?? objects[0]?.doc ?? at[0]?.doc ?? null, objects, at, text: x.text, subject: x.subject, measure: x.measure, origin: x.origin}, x);
   }
 
   // ---------------------------------------------------------------- the checks
@@ -470,6 +458,13 @@ globalThis.WaffleChecksCross = (() => {
       K().focus(h, b.problems[0]); // cross-probe to the problem in its own document
     }, true);
   }
+  // They compare the sheets with the boards: a request for some documents, or for one domain, has nothing for them.
+  WaffleFindings.provide({id: "cross", label: "Cross-domain checks", order: 30, reads: ["schematic", "pcb"], per: "project", checks: CHECKS, finding: v => v,
+    run({project, request}) {
+      if (!request.whole || request.domains.length !== 2 || request.checks?.length && !request.checks.some(c => c.startsWith("cross"))) return null;
+      const r = run(project, {checks: request.checks});
+      return {raw: r.list, notes: r.notes};
+    }});
   G.WaffleNavCommon?.ready?.(h => { if (K()) attach(h); });
   return Object.freeze({run, fromCross, intentSource, projected, badgeAt, attach, versionsOf});
 })();

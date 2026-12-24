@@ -122,38 +122,6 @@ globalThis.WaffleChecks = (() => {
       measure: i.actual != null && i.required != null ? {actual: i.actual, required: i.required, limit: i.limit || "min", unit: i.unit || "mm"} : null}, i);
   }
 
-  F.provide({id: "erc", order: 0, reads: ["schematic"], per: "project", checks: ERC_CHECKS, finding: m => fromERC(m),
-    title: rest => G.WaffleERC?.CHECKS?.find(c => c.id === rest)?.name || live.result?.titles?.[rest] || (rest === "pinMatrix" ? "Connection matrix" : ""),
-    wanted: (request, sheets) => sheets.length > 0 && F.mayTake(request.checks, "schematic."),
-    run({project}, sheets) {
-      const E = G.WaffleERC, ids = new Set(sheets.map(d => d.id));
-      return E ? {raw: E.run(project).messages.filter(m => !m.documentId || ids.has(m.documentId))} : null;
-    }});
-  const isFab = id => id.startsWith("layout.fab");
-  F.provide({id: "dfm", label: "DFM", order: 20, reads: ["pcb"], checks: DFM_CHECKS, finding: (i, d, result) => fromDFM(i, d, result.preset),
-    title: rest => G.WaffleDFM?.CHECKS?.find(c => "fab." + c.id === rest)?.title,
-    wanted: (request, d) => !!(d.fabPreset?.id || request.fab || request.checks?.some(c => isFab(c) || F.mergesOf(F.mergedId(c))?.some(isFab))),
-    // A board with no fab preset is checked against the plain one nearest its layers.
-    run({project, defs}, d) {
-      const D = G.WaffleDFM, FP = G.WaffleFabPresets, preset = d.fabPreset?.id || FP?.list?.().filter(x => !x.variant).sort((x, y) => Math.abs(x.layers - 2) - Math.abs(y.layers - 2))[0]?.id;
-      const lim = D && preset && (D.limitsFor?.(project, d) || FP?.limits?.(preset));
-      return lim ? {raw: D.run(d, defs, lim, {project}).issues, preset} : null;
-    }});
-  F.provide({id: "insights", label: "insights", order: 40, reads: ["schematic", "pcb"], finding: fromInsight,
-    // (with the checks other modules add to Design Insights: placeholder-parts.js ...)
-    grows: /\.hint\./, checks: () => [...HINT_CHECKS, ...(G.WaffleInsights?.checks?.() || []).map(c => ({id: hintCheck(c), tiers: ["hint"], module: "WaffleInsights", incremental: c.scope || "doc", cost: c.heavy ? "heavy" : "cheap"}))
-      .filter(c => !HINT_CHECKS.some(h => h.id === c.id))],
-    title: rest => G.WaffleInsights?.check?.(rest.slice(5))?.title || rest.slice(5),
-    wanted: request => request.hints !== false,
-    run({project, defs}, d) { const I = G.WaffleInsights; return I ? {raw: I.analyze(project, d, defs).insights} : null; },
-    // A dismissed hint is kept with the insights (project.insights), not as a waiver.
-    waive(project, v, {note, date}) {
-      const I = G.WaffleInsights;
-      if (!I) throw Error("Design Insights are not loaded.");
-      return I.dismiss(project, v.raw, {note, date: date.slice(0, 10)});
-    }});
-  const EMPTY = Object.freeze([]);
-
   // ---------------------------------------------------------------- the live store
   const layers = new Map(), listeners = new Set();
   let revision = 0, notifying = false, shadow = {read: false, set: null, version: 0};
@@ -1183,6 +1151,36 @@ globalThis.WaffleChecks = (() => {
     if (typeof document !== "undefined" && !registerPrefs()) G.WaffleLazy?.need?.("WafflePrefs")?.then?.(registerPrefs, e => h.info?.(e.message));
     scheduler.plan("erc");
   }
+
+  // ---------------------------------------------------------------- the engines (their converters are above)
+  F.provide({id: "erc", order: 0, reads: ["schematic"], per: "project", checks: ERC_CHECKS, finding: m => fromERC(m),
+    title: rest => G.WaffleERC?.CHECKS?.find(c => c.id === rest)?.name || live.result?.titles?.[rest] || (rest === "pinMatrix" ? "Connection matrix" : ""),
+    run({project, request}, sheets) {
+      const E = G.WaffleERC, ids = new Set(sheets.map(d => d.id));
+      return E && sheets.length && F.mayTake(request.checks, "schematic.") ? {raw: E.run(project).messages.filter(m => !m.documentId || ids.has(m.documentId))} : null;
+    }});
+  const isFab = id => id.startsWith("layout.fab");
+  F.provide({id: "dfm", label: "DFM", order: 20, reads: ["pcb"], checks: DFM_CHECKS, finding: (i, d, result) => fromDFM(i, d, result.preset),
+    title: rest => G.WaffleDFM?.CHECKS?.find(c => "fab." + c.id === rest)?.title,
+    // A board with no fab preset is checked only when asked, against the plain one nearest its layers.
+    run({project, defs, request}, d) {
+      if (!d.fabPreset?.id && !request.fab && !request.checks?.some(c => isFab(c) || F.mergesOf(F.mergedId(c))?.some(isFab))) return null;
+      const D = G.WaffleDFM, FP = G.WaffleFabPresets, preset = d.fabPreset?.id || FP?.list?.().filter(x => !x.variant).sort((x, y) => Math.abs(x.layers - 2) - Math.abs(y.layers - 2))[0]?.id;
+      const lim = D && preset && (D.limitsFor?.(project, d) || FP?.limits?.(preset));
+      return lim ? {raw: D.run(d, defs, lim, {project}).issues, preset} : null;
+    }});
+  F.provide({id: "insights", label: "insights", order: 40, reads: ["schematic", "pcb"], finding: fromInsight,
+    // (with the checks other modules add to Design Insights: placeholder-parts.js ...)
+    grows: /\.hint\./, checks: () => [...HINT_CHECKS, ...(G.WaffleInsights?.checks?.() || []).map(c => ({id: hintCheck(c), tiers: ["hint"], module: "WaffleInsights", incremental: c.scope || "doc", cost: c.heavy ? "heavy" : "cheap"}))
+      .filter(c => !HINT_CHECKS.some(h => h.id === c.id))],
+    title: rest => G.WaffleInsights?.check?.(rest.slice(5))?.title || rest.slice(5),
+    run({project, defs, request}, d) { const I = G.WaffleInsights; return I && request.hints !== false ? {raw: I.analyze(project, d, defs).insights} : null; },
+    // A dismissed hint is kept with the insights (project.insights), not as a waiver.
+    waive(project, v, {note, date}) {
+      const I = G.WaffleInsights;
+      if (!I) throw Error("Design Insights are not loaded.");
+      return I.dismiss(project, v.raw, {note, date: date.slice(0, 10)});
+    }});
 
   return Object.freeze({shadowed, fromERC, fromInsight, fromDFM,
     publish, clear, violations, summary, problemReport, meta, sources, on, revision: () => revision, shadowVersion: () => (shadows(), shadow.version),

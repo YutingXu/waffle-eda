@@ -14,18 +14,22 @@
 // A check is {id, source (its engine), ruleTypes, domains, tiers, module, incremental, cost, origin?, title?} and,
 // when it asks the same physical question as another engine's check:
 //   into   the check it merges into (its own id stays valid in filters and MCP)
-//   spot   on the check merged into: (finding) → which spot of the objects it is about, when they can have several
+//   spot   on the check merged into: (finding) → which spot of the objects it is about, when they can have several (it
+//          also says which hints a reported finding hides)
 //
-// provide({id, finding, checks, ...}): one engine.
+// provide({id, finding, checks, ...}): one engine, taken whole or refused. It registers as its file loads, before the
+// first findings are published: a check that merges changes how those already counted are. The file calls it last, so
+// one that stops on the way can run again.
 //   checks    its checks, or a function that lists them
 //   grows     (pattern) the ids that function may add later: it is asked again for one nobody has yet
-//   finding   (raw, doc, result) → finding or null; doc: the document, or its id
+//   finding   (raw, doc, result) → finding or null; doc: the document or its id, null from an engine that reads them all
 //   run       ({project, defs, request, env}, document or documents) → {raw, notes?, diagnostics?, ...}, or null when it did
-//             not check. order, reads (document kinds) and per ("document" | "project") say when run() calls it on what
-//   wanted    (request, document or documents) → whether it takes part in this request
+//             not check, or the request does not ask for it. order (also which of two equal findings a merge keeps),
+//             reads (document kinds) and per ("document" | "project") say when run() calls it on what
 //   label     names it in the note a failed run leaves; without one its error ends the whole run
 //   title     (check id without its domain) → display title
-//   waive     (project, finding, {note, date}) → id, when the engine keeps its own store of accepted findings
+//   waive     (project, finding, {note, date}) → id, when the engine keeps its own store of accepted findings, which
+//             waivers.js must read too (records())
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 globalThis.WaffleFindings = (() => {
   const TIERS = Object.freeze(["fatal", "error", "warning", "hint"]), RANK = Object.freeze({fatal: 0, error: 1, warning: 2, hint: 3});
@@ -66,9 +70,6 @@ globalThis.WaffleFindings = (() => {
   const MERGES = new Map(), INTO = new Map(); // a check → the ids merged into it; one of those → the check
   let ordered = [];
   function own(engine, spec) {
-    if (!ID.test(spec?.id || "")) throw Error("A check needs a namespaced id (schematic.*, layout.* or cross.*).");
-    const held = CHECKS.get(spec.id);
-    if (held) throw Error("Two engines report the check " + spec.id + ": " + held.source + " and " + engine.id + ".");
     CHECKS.set(spec.id, Object.freeze({domains: [spec.id.split(".")[0]], incremental: "doc", cost: "cheap", ...spec, source: engine.id,
       ruleTypes: Object.freeze([...(spec.ruleTypes || [])]), tiers: Object.freeze([...(spec.tiers || ["error", "warning"])])}));
     if (spec.into) { INTO.set(spec.id, spec.into); MERGES.set(spec.into, [...(MERGES.get(spec.into) || []), spec.id]); }
@@ -76,8 +77,15 @@ globalThis.WaffleFindings = (() => {
   function provide(spec) {
     if (!spec?.id || typeof spec.finding !== "function") throw Error("A check engine needs an id and finding().");
     if (ENGINES.has(spec.id)) throw Error("Two check engines are called " + spec.id + ".");
-    const engine = Object.freeze({order: 0, reads: EMPTY, per: "document", ...spec});
-    for (const c of (typeof engine.checks === "function" ? engine.checks() : engine.checks) || []) own(engine, c);
+    const engine = Object.freeze({order: 0, reads: EMPTY, per: "document", ...spec}), list = (typeof engine.checks === "function" ? engine.checks() : engine.checks) || [], ids = new Set();
+    if (engine.run && !(engine.reads?.length && engine.reads.every(kind => Object.hasOwn(DOMAIN_OF, kind)) && ["document", "project"].includes(engine.per)))
+      throw Error("The check engine " + engine.id + " needs the kinds of document it reads (schematic, pcb), and per document or project.");
+    for (const c of list) {
+      if (!ID.test(c?.id || "")) throw Error("A check needs a namespaced id (schematic.*, layout.* or cross.*).");
+      if (CHECKS.has(c.id) || ids.has(c.id)) throw Error("Two engines report the check " + c.id + ": " + (CHECKS.get(c.id)?.source || engine.id) + " and " + engine.id + ".");
+      ids.add(c.id);
+    }
+    for (const c of list) own(engine, c);
     ENGINES.set(engine.id, engine);
     ordered = [...ENGINES.values()].sort((a, b) => a.order - b.order);
     return engine;
@@ -215,19 +223,18 @@ globalThis.WaffleFindings = (() => {
 
   // ---------------------------------------------------------------- one run of every engine
   // request: {documents (those to read), whole (they are the whole project), domains, checks?, ...}: the rest is for the
-  // engines' wanted() and run(). env: what the host lends them. Returns the findings unmerged, in the engines' order:
+  // engines' run(). env: what the host lends them. Returns the findings unmerged, in the engines' order:
   // neighbours that read the same documents one by one take turns on each, so a document's findings stay together.
   function run(project, request, env = {}) {
     const context = {project, defs: new Map((project.library || []).map(d => [d.id, d])), request, env};
     const out = {list: [], notes: [], diagnostics: [], documents: new Set(), engines: new Set()};
     const one = (engine, target, docs) => {
-      if (engine.wanted && !engine.wanted(request, target)) return;
       try {
         const result = engine.run(context, target);
         if (!result) return;
         out.engines.add(engine.id);
         for (const d of docs) out.documents.add(d);
-        for (const raw of result.raw) { const v = engine.finding(raw, target, result); if (v) out.list.push(v); }
+        for (const raw of result.raw) { const v = engine.finding(raw, engine.per === "document" ? target : null, result); if (v) out.list.push(v); }
         out.notes.push(...result.notes || EMPTY);
         out.diagnostics.push(...result.diagnostics || EMPTY);
       } catch (e) {

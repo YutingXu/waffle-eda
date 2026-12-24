@@ -827,12 +827,14 @@ globalThis.WaffleLazy = (() => {
     if (!files.length) return Promise.resolve(globalThis[n]);
     if (!doc()?.createElement) return Promise.reject(Error(n + " is not loaded."));
     const flight = {passive:!measure, span:measure ? beginLoad(n) : null, promise:null};
-    flight.promise = Promise.all([...files.map(script), ...(m.css || []).map(sheet)]).then(() => {
+    const runs = files.map(script);
+    flight.promise = Promise.all([...runs, ...(m.css || []).map(sheet)]).then(() => {
       loads.delete(n);
       const failed = missing(m);
       if (failed.length) {
-        // Its script stopped before it defined its global (a dependency had not loaded): the next need() runs it again.
-        for (const src of failed) scripts.delete(src);
+        // Its script stopped before it defined its global (a dependency had not loaded): the next need() runs it again,
+        // unless one has already.
+        for (const src of failed) if (scripts.get(src) === runs[files.indexOf(src)]) scripts.delete(src);
         flight.span?.end("failed");
         throw Error(n + " did not load.");
       }

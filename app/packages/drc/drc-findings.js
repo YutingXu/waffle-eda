@@ -103,12 +103,12 @@ globalThis.WaffleDRCFindings = (() => {
 
   F.provide({id: "drc", label: "DRC", order: 10, reads: ["pcb"], checks: CHECKS, finding: fromDRC,
     title: rest => G.WaffleRules?.types?.[rest]?.title || G.WaffleDRCFixes?.EXTRA?.[rest]?.title,
-    wanted: request => !!G.WaffleRules && F.mayTake(request.checks, "layout."),
     // env.drcOf(board, options): the host's batch check of a board.
     run({env, request}, d) {
+      if (!G.WaffleRules || !F.mayTake(request.checks, "layout.")) return null;
       const result = env.drcOf(d, request.checks?.length ? {checkMode: "all"} : undefined), taken = type => F.takes(request.checks, "layout." + type);
       return {raw: result.violations, diagnostics: result.complete === false && !request.fab ?
-        result.diagnostics.filter(x => taken(x.type) || x.type === "clearance" && taken("pourClearance")).map(x => ({...x, document_id: d.id})) : []};
+        (result.diagnostics || []).filter(x => taken(x.type) || x.type === "clearance" && taken("pourClearance")).map(x => ({...x, document_id: d.id})) : []};
     }});
   return Object.freeze({fromDRC, tally});
 })();

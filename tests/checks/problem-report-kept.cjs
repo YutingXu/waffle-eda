@@ -13,7 +13,7 @@ if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "diagnostics", "checks"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const K = WaffleChecks;
 const project = {name: "Report", documents: [{id: "b1", kind: "pcb", items: []}, {id: "b2", kind: "pcb", items: []}]};
-// Checks that merge (MERGES in checks.js) and ones that do not.
+// Checks that merge (into, findings.js) and ones that do not.
 const merged = ["layout.holeToHole", "layout.fab.holeToHole", "layout.silkToMask", "layout.fab.silkPad", "layout.hint.silk", "layout.acuteAngle", "layout.fab.acid", "layout.hint.acuteAngle", "layout.viasUnderSmd", "layout.hint.viaInPad"];
 const plain = ["layout.clearance", "layout.width", "layout.unrouted"];
 const severities = ["fatal", "error", "warning", "hint"];

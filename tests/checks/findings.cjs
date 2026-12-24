@@ -15,13 +15,17 @@ F.provide(engine("size", [{id: "layout.size"}], {order: 2, label: "Size", run: (
 assert.throws(() => F.provide(engine("size", [])), /Two check engines are called size/);
 assert.throws(() => F.provide(engine("other", [{id: "layout.size"}])), /Two engines report the check layout\.size: size and other/);
 assert.throws(() => F.provide({id: "none"}), /needs an id and finding/);
-assert.equal(F.engine("other"), null, "an engine that is refused is not registered");
+assert.throws(() => F.provide(engine("other", [{id: "layout.new", into: "layout.size"}, {id: "layout.size"}])), /Two engines report the check layout\.size/);
+assert.throws(() => F.provide(engine("other", [{id: "layout.new"}, {id: "layout.new"}])), /Two engines report the check layout\.new: other and other/);
+for (const o of [{reads: undefined}, {reads: []}, {reads: ["board"]}, {per: "sheet"}])
+  assert.throws(() => F.provide(engine("other", [{id: "layout.new"}], {run: () => null, ...o})), /other needs the kinds of document it reads/, "one that run() could never call");
+assert.deepEqual([F.engine("other"), F.check("layout.new"), F.mergesOf("layout.size")], [null, null, undefined], "an engine that is refused leaves nothing behind");
 assert.equal(F.check("layout.size").source, "size");
 
 // ---- a list that grows after the engine registered, and titles
 const names = ["layout.fit"];
 F.provide(engine("fit", () => names.map(id => ({id, ...(id === "layout.fit" ? {into: "layout.size"} : {})})), {order: 1, grows: /^layout\./, title: rest => rest === "late" ? "Came late" : "", label: "Fit",
-  wanted: request => !request.quick, run: (c, d) => d.name === "bad" ? (() => { throw Error("no fit"); })() : {raw: [{check: "layout.fit", id: "a", severity: "warning"}], notes: [d.name + " fitted"]}}));
+  run: (c, d) => c.request.quick ? null : d.name === "bad" ? (() => { throw Error("no fit"); })() : {raw: [{check: "layout.fit", id: "a", severity: "warning"}], notes: [d.name + " fitted"]}}));
 assert.equal(F.check("layout.late"), null);
 names.push("layout.late", "not a check id", "layout.size");
 assert.deepEqual([F.title("layout.late"), F.title("layout.size"), F.title("layout.unknown")], ["Came late", "size", "layout.unknown"]);
@@ -35,8 +39,14 @@ assert.deepEqual(got.list.map(v => [v.doc, v.check, v.objects[0].id]), [["good",
 assert.deepEqual([got.notes, [...got.engines], [...got.documents]], [["good fitted", "bad: Fit: no fit"], ["fit", "size"], [good, bad]]);
 assert.deepEqual([...F.run(p, {...all, quick: true}).engines], ["size"]);
 assert.equal(F.run(p, {...all, domains: ["schematic"]}).list.length, 0, "a board is read only for the layout domain");
-F.provide(engine("strict", [{id: "layout.strict"}], {order: 3, per: "project", wanted: request => !!request.strict, run() { throw Error("cannot check"); }}));
+const two = {documents: [board("one", "a"), board("two", "a")], library: []};
+assert.deepEqual(F.run(two, {...all, documents: two.documents}).list.map(v => v.doc + " " + v.check), ["one layout.fit", "one layout.size", "two layout.fit", "two layout.size"], "engines that read the same documents take turns on each");
+const whole = [];
+F.provide(engine("strict", [{id: "layout.strict"}], {order: 3, per: "project", finding: (x, doc) => (whole.push(doc), null),
+  run({request}, docs) { if (request.strict) throw Error("cannot check"); return request.every ? {raw: docs} : null; }}));
 assert.throws(() => F.run(p, {...all, strict: true}), /cannot check/, "an engine without a label ends the run");
+assert.ok(F.run(p, {...all, every: true}).engines.has("strict"));
+assert.deepEqual(whole, [null, null], "a finding of an engine that reads every document comes with none");
 
 // ---- one finding per question: the stricter one, which answers to both keys
 const merged = F.merge(got.list);
@@ -58,7 +68,7 @@ assert.equal(globalThis.WaffleChecks, undefined);
 const keys = {
   acuteAngle: [{id: "t1", otherId: "t2", at: [1, 2]}, "layout.acuteAngle:a2b362711401e7eb"],
   viasUnderSmd: [{id: "t1", otherId: "t2", at: [1, 2], otherAt: [3, 4], subject: {pad: "1"}}, "layout.viasUnderSmd:59b238f8b50fb1f2"],
-  clearance: [{id: "t1", otherId: "t2", at: [1, 2]}, "layout.clearance:8a250bcafd548738"],
+  clearance: [{id: "t2", otherId: "t1", at: [1, 2]}, "layout.clearance:8a250bcafd548738"], // (whichever object is named first)
   short: [{id: "t1", otherId: "t2", subject: {nets: ["A", "B"], island: ["t1", "t2"]}}, "layout.short:1ba744dd73c0ef21"],
   annularRing: [{id: "t1", subject: {padKey: "p1", padFallback: "f"}, actual: .1, required: .2}, "layout.annularRing:ee9030eb4d800f13"]};
 for (const [type, [x, key]] of Object.entries(keys)) {

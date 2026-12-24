@@ -692,6 +692,8 @@ test("schematic-only edit invalidation, NET_SCOPED_TYPES recompile, netSubDocume
   // A net's own words are its key: one with spaces is read whole from the title.
   const spaced = title => WaffleDRCFindings.fromDRC({type: "viaCount", id: "wv1", title, at: [5, 0]}, "b").key;
   assert.equal(spaced("Net CLK 25M has 4 vias (max 2)"), WaffleFindings.keyOf("layout.viaCount", "", [], "net:CLK 25M"));
+  assert.equal(WaffleDRCFindings.fromDRC({type: "fabricationTestpointUsage", ruleName: "R", id: "z", title: "Net CLK 25M missing fabrication testpoint"}, "b").key,
+    "layout.fabricationTestpointUsage:23a65fb6c9a7a17c", "saved with waivers");
 
   const pEmit = R.create();
   pEmit.diffPairs = [{name: "DP", positive: "DP_P", negative: "DP_N"}];
