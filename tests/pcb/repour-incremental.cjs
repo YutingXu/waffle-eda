@@ -31,7 +31,7 @@ function board(variant){
     const x=1+rnd()*38,y=1+rnd()*24,net=pick(NETS),r=rnd();
     if(r<.35)d.items.push({id:id(),kind:"via",x,y,diameter:.6,drill:.3,layer:"Multi",net});
     else if(r<.65)d.items.push({id:id(),kind:"track",layer:pick(["Top","Top","Bottom"]),width:.25,net,points:[[x,y],[x+1+rnd()*3,y+(rnd()-.5)*2],[x+2+rnd()*4,y+(rnd()-.5)*3]]});
-    else if(r<.75)d.items.push({id:id(),kind:"pad",x,y,w:1.2,h:.8,shape:pick(["rect","round","roundrect"]),layer:pick(["Top","Bottom"]),net});
+    else if(r<.75)d.items.push({id:id(),kind:"pad",x,y,w:1.2,h:.8,shape:pick(["rect","round","roundrect"]),layer:pick(["Top","Bottom"]),net,...(k%2?{drill:.5}:{})});
     else d.items.push({id:id(),kind:"part",def:pick(["std-r","std-c"]),x,y,angle:pick([0,90,45]),ref:pick(["R","C","Q","U"])+k,pinNets:{"1":pick(NETS),"2":pick(NETS)}});
   }
   const ps=[

@@ -16,7 +16,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path"), os = require("node:os");
 const {appFile} = require("../tests/support/app-source-paths.cjs");
 const O = require("../tests/support/pour-oracle.cjs");
-for (const m of ["lazy", "geometry", "land-contours", "nav-common", "undo-store", "edit-summary", "design-query-record", "design-query-parser", "design-query-geometry", "design-query-context", "design-query-index", "design-query", "length-tuning", "rooms"]) require(appFile(m + ".js"));
+for (const m of ["lazy", "i18n", "geometry", "land-contours", "nav-common", "undo-store", "edit-summary", "design-query-record", "design-query-parser", "design-query-geometry", "design-query-context", "design-query-index", "design-query", "length-tuning", "rooms"]) require(appFile(m + ".js"));
 const args = process.argv.slice(2), flag = n => args.includes(n);
 const U = WaffleUndoStore, E = WaffleEditSummary, R = WaffleRules, K = R.kit, A = Waffle;
 const TYPES = ["clearance", "polygonConnect", "width"];

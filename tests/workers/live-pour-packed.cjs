@@ -77,6 +77,7 @@ function dense(n) {
   Object.assign(pads[6], {shape: "roundrect", roundrectRadiusRatio: .3});
   Object.assign(pads[8], {shape: "custom", poly: [[-.4, -.3], [.4, -.3], [.2, .3]]});
   Object.assign(pads[10], {stackMode: "tmb", layer: "Multi", drill: .3, padStack: {Mid: {w: .4, h: .4, shape: "round"}, Bottom: {w: .7, h: .5}}});
+  Object.assign(pads[12], {drill: .3}); // its land on one layer, its hole through all
   Object.assign(tracks[4], {closed: true, fill: true, points: rect(tracks[4].points[0][0], tracks[4].points[0][1], tracks[4].points[0][0] + 1, tracks[4].points[0][1] + .8)});
   Object.assign(tracks[9], {arc: {kind: "arc", c: [tracks[9].points[0][0], tracks[9].points[0][1]], r: 1, start: 0, end: 120}});
   Object.assign(tracks[14], {width: .2 + 1 / 3e7}); // off the 1e-6 mm grid
