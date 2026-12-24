@@ -1718,12 +1718,12 @@ globalThis.WaffleSI = (() => {
   //   K.start(items)           reads the board's drawn copper, capacitors and widths once
   //   K.context()*             a context of the whole board (with the drawn copper K read); what
   //                            netSteps(ctx, net, {keep: true}) finds is kept by K.record(ctx, net, res)
-  //   K.follow(change, view, again)  marks what an edit can change, and returns {ret, pair, xt}:
+  //   K.follow(change, view)   marks what an edit can change, and returns {ret, pair, xt}:
   //                            the nets whose reference events or return paths, whose pair, and
   //                            whose crosstalk it can change; null when the analysis must start
   //                            again (a Plane layer turns solid or stops being solid, the stack or
-  //                            the pairs changed). again: the edits followed since the last follow
-  //                            a pass ended on are marked again (a pass that stopped before it ended)
+  //                            the pairs changed). change starts where the last follow ended: what it marked
+  //                            stays marked until K.net has worked it out, in whichever pass
   //   K.net(view, net)*        the net's {events, returns, crosstalk, diff}; diff is read from the
   //                            pair's lengths and uncoupled pieces alone (diffPairOf lite)
   //   view    the board as the caller's pass sees it: itemsIn(boxes, keep, kinds, any) and netItems(net)
@@ -1773,7 +1773,7 @@ globalThis.WaffleSI = (() => {
     //        xks: Map id → Set of segment places (XT), runs: Set of layers whose run changed,
     //        all: bits for every object, result}
     const nets = new Map();
-    const K = {token: null, prev: null, since: [], followed: null, facts, opts, read: 0};
+    const K = {token: null, prev: null, cursor: null, pours: null, followed: null, facts, opts, read: 0};
     for (const k of keys) mgMax = Math.max(mgMax, maxGapFor(base, k));
     const push = (m, k, v) => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
     const fresh = () => ({tracks: null, vias: null, stale: null, segs: null, xks: null, runs: null, all: SEG | XT | VIA, result: null});
@@ -2133,6 +2133,7 @@ globalThis.WaffleSI = (() => {
       const rows = res.returns.filter(used);
       suggestFor(ctx, rows);
       for (const r of rows) push(N.vias ??= new Map(), r.via, r);
+      N.partials = (ctx.viasByNet.get(net) || []).filter(v => !(v.span[0] === 0 && v.span[1] === last)).length;
       N.result = {events: res.events.filter(x => x.kind !== "no-reference"), returns: rows, crosstalk: res.crosstalk, diff: lite(res.diff)};
       nets.set(net, N);
       // The partner's pieces the pair was read with give the partner's reference events and runs.
@@ -2149,7 +2150,7 @@ globalThis.WaffleSI = (() => {
     const sameRows = (a, b) => !!a && a.length === b.length && a.every((x, k) => { const y = b[k]; return x.kind === y.kind && x.via === y.via && x.at[0] === y.at[0] && x.at[1] === y.at[1] &&
       x.from === y.from && x.to === y.to && refsText(x.refsFrom) === refsText(y.refsFrom) && refsText(x.refsTo) === refsText(y.refsTo) && (x.kind !== "missing-via" || "sug" in x); });
     // ---- marking what an edit changes
-    function follow(change, view, again) {
+    function follow(change, view) {
       // (the pass's context for the rules, which the nets the pass reads share: K.pc)
       const ret = new Set(), xtN = new Set(), pairN = new Set(), pc = K.pc = passCtx(), layers = new Set(), all = [];
       K.bc = null; B.rank = view.rank;
@@ -2434,10 +2435,7 @@ globalThis.WaffleSI = (() => {
         if (hit) xtN.add(x);
       }
       B.settle();
-      const kept = all.filter(d => d.segs || d.holes || d.cap || d.drawn || d.obsBox);
-      for (const d of kept) mark(d);
-      if (again) for (const d of K.since) mark(d);
-      K.since = again ? K.since.concat(kept) : kept;
+      for (const d of all) mark(d);
       // A Plane layer that turns solid, or stops being solid, or whose solid net changes, reads
       // differently as a whole.
       for (const k of keys) if (typeOf.get(k) === "Plane" && (layers.has(k) || planes.get(k))) {
@@ -2462,8 +2460,8 @@ globalThis.WaffleSI = (() => {
       }
       return {ret, pair: pairN, xt: xtN};
     }
-    K.follow = (change, view, again) => {
-      const sets = follow(change, view, again);
+    K.follow = (change, view) => {
+      const sets = follow(change, view);
       if (!sets) { K.dead = true; nets.clear(); aggr.clear(); sugs.clear(); victims.clear(); }
       return sets;
     };
@@ -2513,7 +2511,6 @@ globalThis.WaffleSI = (() => {
       // partial vias pass hdiChains' limit, or come back under it, has every via read again.
       const spanOf = v => viaSpan(v, order, last), partials = own.v.filter(v => { const sp = spanOf(v); return !(sp[0] === 0 && sp[1] === last); });
       if (N.partials !== undefined && (N.partials > 400) !== (partials.length > 400)) for (const v of own.v) mine.via.add(v);
-      N.partials = partials.length;
       if (partials.length <= 400) {
         const todo = partials.filter(v => mine.via.has(v)), joined = new Set(todo);
         while (todo.length) {
@@ -2653,7 +2650,7 @@ globalThis.WaffleSI = (() => {
         for (const v of asking) suggestFor(sc, N.vias.get(v.id));
       }
       // Done: the marks are cleared and the result put together from every object of the net.
-      N.stale = null; N.segs = null; N.xks = null; N.runs = null; N.all = 0;
+      N.stale = null; N.segs = null; N.xks = null; N.runs = null; N.all = 0; N.partials = partials.length;
       const events = [], contrib = [], returns = [];
       for (const t of own.t) {
         const T = N.tracks?.get(t.id);

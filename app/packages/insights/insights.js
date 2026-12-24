@@ -703,8 +703,10 @@ globalThis.WaffleInsights = (() => {
         if (!old) n++;
         const x = next.item;
         if (old && old !== x && !at.has(x) && at.has(old)) at.set(x, at.get(old));
-        const L = at.get(x);
-        if (L === undefined || items[place(L)] !== x) (tail ??= new Set()).add(x);
+        // (its label may be one from another place in the list, where it stood before it was taken out: the search
+        // can meet it all the same, but then it is not between its neighbours')
+        const L = at.get(x), k = L === undefined ? -1 : place(L);
+        if (items[k] !== x || k > 0 && !(at.get(items[k - 1]) < L) || at.get(items[k + 1]) <= L) (tail ??= new Set()).add(x);
       }
       if (n !== items.length) { st.order = null; return null; }
       if (tail) {
@@ -911,6 +913,12 @@ globalThis.WaffleInsights = (() => {
       else st.owed = new Set();
       const v = views(st, full ? new Map() : new Map(updates.map(([id, , , next]) => [id, next])), doc);
       const change = {edits, dirty, kinds, copper: refill};
+      // What changed since the position of another pass (its cursor and pours), as change: a pass that stopped leaves
+      // the indexes where they were, but not what a check keeps beside them. null when the journal cannot say.
+      const since = (from, before) => {
+        const s = E.of(doc, from, env);
+        return s && {edits: [...s.objects].map(([id, o]) => ({id, was: o.was, now: o.now})), copper: copperChange(before, pours)};
+      };
       // The net classes and pairs the rules give (ctx.netClassMap, ctx.pairs) read the rules, the
       // signals model and the board's net names: an earlier pass's are kept while the rules stand
       // (known), the netlist index has the same generation and no edit brings in a net.
@@ -919,7 +927,7 @@ globalThis.WaffleInsights = (() => {
       // The lands kept from earlier passes, but those of the objects this pass changed (all on a full pass).
       if (full || !st.lands) { st.lands = new Map(); st.landBoxes = new Map(); }
       else for (const id of dirty) { st.lands.delete(id); st.landBoxes.delete(id); }
-      const ctx = context(project, doc, defs, {...opts, memo: st.memo, sheetMemo, due, ...v, ruleFacts, lands: kind === "pcb" ? st.lands : null, landBoxes: kind === "pcb" ? st.landBoxes : null, pass: env ? {from: full ? null : passFrom, to: passTo} : null, change: full ? null : change});
+      const ctx = context(project, doc, defs, {...opts, memo: st.memo, sheetMemo, due, ...v, ruleFacts, lands: kind === "pcb" ? st.lands : null, landBoxes: kind === "pcb" ? st.landBoxes : null, pass: env ? {from: full ? null : passFrom, to: passTo, cursor, pours, since} : null, change: full ? null : change});
       if (boxes && boxes.length > 24) boxes = [boxes.reduce((u, b) => union(u, b), null)];
       const hit = list => !!kinds && [...kinds].some(k => list.includes(k));
       // Whether an edit concerns a check at all: a pour check reads the poured regions and the objects of

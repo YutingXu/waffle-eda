@@ -446,6 +446,8 @@ globalThis.WaffleInsightsPCB = (() => {
     f.reference = row => G.WaffleReturnPath?.reference?.(row) ?? null;
     return f;
   }
+  // Where the kept analysis stands: the pass it followed last, and the edits and poured copper that pass saw.
+  const at = (K, p) => { K.token = p.to; K.cursor = p.cursor; K.pours = p.pours; };
   // The kept analysis brought to this pass by its edits: per check the nets to read again
   // ({ret, pair, xt}), or null when it cannot follow them (the check then runs whole, which starts
   // the analysis again).
@@ -455,10 +457,14 @@ globalThis.WaffleInsightsPCB = (() => {
     if (K.followed?.token === p.to) return K.followed.sets;
     let sets = null;
     if (K.sig === JSON.stringify(siOptions(ctx)) && p.from && (K.token === p.from || K.prev === p.from)) {
-      // A pass that stopped before it ended left the analysis one pass ahead: the edits are followed again.
-      const again = K.token !== p.from;
-      try { sets = K.follow(change, viewOf(ctx), again); } catch (e) { ctx.notes.push("Return paths: " + e.message); sets = null; }
-      if (sets) { if (!again) K.prev = K.token; K.token = p.to; }
+      // A pass that stopped before it ended left the analysis ahead of the engine's findings: it follows what
+      // changed since that pass, and the nets that pass was to read again are still to be read.
+      const ahead = K.token !== p.from;
+      try { const own = ahead ? p.since(K.cursor, K.pours) : change; sets = own && K.follow(own, viewOf(ctx)); } catch (e) { ctx.notes.push("Return paths: " + e.message); sets = null; }
+      if (sets) {
+        if (ahead) for (const k of Object.keys(sets)) for (const n of K.followed.sets[k]) sets[k].add(n); else K.prev = K.token;
+        at(K, p);
+      }
     }
     if (!sets) K.dead = true;
     K.followed = {token: p.to, sets};
@@ -483,7 +489,7 @@ globalThis.WaffleInsightsPCB = (() => {
         k.sig = JSON.stringify(siOptions(ctx));
         k.start(ctx.doc.items);
         ctx._si = yield* k.context();
-        k.token = ctx.pass.to; k.prev = null; k.followed = {token: ctx.pass.to, sets: null};
+        at(k, ctx.pass); k.prev = null; k.followed = {token: ctx.pass.to, sets: null};
         ctx.memo.set("si.kept", k);
         ctx._siKept = k;
       } else ctx._si = yield* SI.contextSteps(ctx.doc, ctx.defs, o);

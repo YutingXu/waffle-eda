@@ -107,8 +107,17 @@ function editor(project) {
 const SI_CHECKS = ["returnPlane", "diffPair", "crosstalk"];
 function client(ed, docOf) {
   const e = I.engine();
-  return {e, pass() { return drain(e.update(ed.project, docOf(), defs, {store: U}, {prefs: false, checks: SI_CHECKS})); }};
+  const start = opts => e.update(ed.project, docOf(), defs, {store: U}, {prefs: false, checks: SI_CHECKS, ...opts});
+  // stop: a pass left after n steps, let go or returned (back), with a clock that has it yield wherever it can.
+  // True when it ended before that.
+  return {e, pass: opts => drain(start(opts)), stop(n, back = false, opts) {
+    const real = performance.now;
+    let t = performance.now();
+    performance.now = () => t += 5;
+    try { const it = start(opts); while (n-- > 0) if (it.next().done) return true; if (back) it.return(); return false; } finally { performance.now = real; }
+  }};
 }
+const standing = (c, doc) => keptOf(c, doc)?.token === c.e.state(doc.id).token;
 const keptOf = (c, doc) => c.e.state(doc.id)?.memo?.get("si.kept") || null;
 
 // ---------------------------------------------------------------- what is compared
@@ -213,16 +222,19 @@ function refill(s) {
 }
 
 const how = new Map();
-function soak(label, count, seed, steps, {poured = false} = {}) {
+// stops: some edits are followed by a pass that is left part way and by another edit.
+function soak(label, count, seed, steps, {poured = false, stops = false} = {}) {
   const B = makeProject(count, seed), ed = editor(B.project), docOf = () => ed.project.documents[0], c = client(ed, docOf);
   const s = {ed, get doc() { return docOf(); }};
   if (poured) { for (const i of s.doc.items) if (i.kind === "polygon") i.removeDeadCopper = false; ed.edit(() => { PP.apply(s.doc, defs, {project: ed.project}); }); }
   const r = rng(seed * 7 + 1), list = ops(B, s);
   if (poured) list.push(["refill", () => refill(s) > 0]);
-  let res = c.pass(), most = same(label + " open", res, ed, s.doc), checked = 0;
+  let res = c.pass(), most = same(label + " open", res, ed, s.doc), checked = 0, stopped = 0;
   for (let step = 1; step <= steps; step++) {
     let kind, guard = 0;
-    do kind = pick(r, list); while (!kind[1](r) && ++guard < 20);
+    const edit = () => { do kind = pick(r, list); while (!kind[1](r) && ++guard < 20); };
+    edit();
+    while (stops && r() < .4) { if (!c.stop(1 + Math.floor(r() * 40), r() < .5)) stopped++; edit(); }
     const K0 = keptOf(c, s.doc), read0 = K0?.read ?? 0, items = s.doc.items.length;
     res = c.pass();
     const where = label + " seed " + seed + " step " + step + " (" + kind[0] + ")", K = keptOf(c, s.doc);
@@ -231,17 +243,18 @@ function soak(label, count, seed, steps, {poured = false} = {}) {
     // An incremental pass the analysis followed reads the objects around the edit, not the board.
     if (res.mode === "incremental" && K === K0 && K && !K.dead) { h.kept++; h.read.push(K.read - read0); if (count >= 2000 && !/delete|definition|net|span|split|polygon|cutout|filled|refill|undo|redo|rename|replace|put back/.test(kind[0])) assert.ok(K.read - read0 < items / 4, where + ": read " + (K.read - read0) + " objects of " + items); }
     most = Math.max(most, same(where, res, ed, s.doc));
-    checked += kept(where, c, ed, s.doc);
+    // (after a pass that stopped and an edit since undone, the analysis can stand elsewhere: the next pass moves it)
+    if (!stops || standing(c, s.doc)) checked += kept(where, c, ed, s.doc);
   }
   // What the analysis keeps after the edits is what one started on the final board keeps.
   const K = keptOf(c, s.doc);
-  if (K && !K.dead) {
+  if (K && !K.dead && standing(c, s.doc)) {
     const fresh = client(ed, docOf);
     fresh.pass();
     const a = K.stats(), b = keptOf(fresh, s.doc).stats();
     for (const k of ["tracks", "vias", "contributions", "sugs", "aggressors", "links", "victimNets", "caps", "drawn", "bigHoles"]) assert.equal(a[k], b[k], label + " seed " + seed + ": kept " + k + " " + a[k] + ", a fresh analysis keeps " + b[k]);
   }
-  console.log("  " + label + " seed " + seed + ": " + steps + " steps, up to " + most + " insights, " + checked + " kept nets compared");
+  console.log("  " + label + " seed " + seed + ": " + steps + " steps, up to " + most + " insights, " + checked + " kept nets compared" + (stops ? ", " + stopped + " passes stopped" : ""));
   return most;
 }
 
@@ -671,6 +684,87 @@ test("a pass that stops before it ends: what it worked out with an edit since un
   s.ed.edit(() => { sv.x = 21; sv.y = 10.5; }, s.on([sv])); stop(); stop();
   s.ed.go(-1); s.check("undone after two passes that stopped");
 });
+// make: the board, whose first pass ends (opening: is the one stopped); first: an edit, whose pass is stopped after
+// its first step, its second, and so on to its last; then: the next edit (none: the same pass again). Every pass that
+// ends finds what a fresh one does, in its order, and so does the one after a small edit elsewhere.
+function stoppedAnywhere(where, make, first, then, opening = false) {
+  for (let n = 1, ended = false; !ended; n++) for (const back of [false, true]) {
+    const s = session(make), at = where + ", stopped at step " + n;
+    if (!opening) s.c.pass();
+    const K = keptOf(s.c, s.doc);
+    first(s);
+    if (ended = s.c.stop(n, back)) { assert.ok(n > 4, where + ": the pass has steps to stop at"); break; }
+    then?.(s);
+    same(at, s.c.pass(), s.ed, s.doc);
+    if (!opening) assert.ok(keptOf(s.c, s.doc) === K && !K.dead, at + ": the analysis is followed, not started again");
+    const far = track("far", "LED_EN", "Top", [[5, 38], [9, 38]]);
+    s.ed.edit(() => { s.doc.items.push(far); }, s.on([far])); s.check(at + ", and an edit elsewhere");
+  }
+}
+test("a pass stopped at any step leaves nothing the next pass takes for its own", () => {
+  // CLK0 beside SDA, 0.25 mm apart; CLK3 changes layer at v1, with a stitching via 1 mm off; a pair of tracks.
+  const board = () => plainBoard([track("c0", "CLK0", "Top", [[5, 10], [25, 10], [45, 10]], .15), track("s0", "SDA", "Top", [[5, 10.4], [45, 10.4]], .15),
+    track("t1", "CLK3", "Top", [[5, 20], [20, 20]]), {id: "v1", kind: "via", net: "CLK3", x: 20, y: 20, diameter: .6, drill: .3, layer: "Multi"}, track("t2", "CLK3", "Inner 2", [[20, 20], [40, 20]]),
+    {id: "sv", kind: "via", net: "GND", x: 21, y: 20.5, diameter: .6, drill: .3, layer: "Multi"},
+    track("p", "USB_P", "Top", [[5, 30], [30, 30], [45, 30]]), track("n", "USB_N", "Top", [[5, 30.35], [30, 30.35], [45, 30.35]])]);
+  const change = (id, f) => s => { const i = s.doc.items.find(i => i.id === id); s.ed.edit(() => f(i), s.on([i])); }, undo = s => s.ed.go(-1);
+  const add = s => { const t = track("n0", "RESET", "Top", [[5, 9.6], [45, 9.6]], .15); s.ed.edit(() => { s.doc.items.push(t); }, s.on([t])); };
+  const bend = change("c0", t => { t.points[1] = [25, 14]; });
+  stoppedAnywhere("a bend, then the same pass", board, bend);
+  stoppedAnywhere("a bend undone", board, bend, undo);
+  stoppedAnywhere("a bend, then another point", board, bend, change("c0", t => { t.points[1] = [25, 10]; t.points[0] = [5, 9.9]; }));
+  stoppedAnywhere("a track added and undone", board, add, undo);
+  stoppedAnywhere("a track added and undone, and its neighbour changed", board, add, s => { undo(s); s.c.pass(); change("s0", t => { t.points[1] = [44, 10.4]; })(s); });
+  stoppedAnywhere("a net changed and undone", board, change("c0", t => { t.net = "CLK1"; }), undo);
+  stoppedAnywhere("a stitching via moved and undone", board, change("sv", v => { v.x = 30; }), undo);
+  stoppedAnywhere("a pair's track bent and undone", board, change("n", t => { t.points[1] = [30, 33]; }), undo);
+  stoppedAnywhere("a track added, then another changed elsewhere", board, add, change("p", t => { t.points[2] = [44, 30]; }));
+  stoppedAnywhere("the first pass, and a bend undone", board, bend, undo, true);
+  stoppedAnywhere("two passes stopped", board, bend, s => { change("s0", t => { t.points[1] = [30, 10.4]; })(s); s.c.stop(6); undo(s); });
+});
+test("a refill whose pass stopped, put back: the copper is read as it is", () => {
+  // The GND plane under CLK0 poured with a hole in it, and without.
+  const board = () => { const p = plainBoard([track("c0", "CLK0", "Top", [[5, 10], [45, 10]], .15), {id: "cut", kind: "polygon", net: "GND", layer: "Inner 1", cutout: true, points: rect(20, 8, 24, 12)}]), d = p.documents[0];
+    for (const i of d.items) if (i.kind === "polygon") i.removeDeadCopper = false;
+    PP.apply(d, defs, {project: p}); return p; };
+  let whole, holed;
+  const pours = list => s => s.ed.derive(() => { s.doc.pcbDrawing.pours = list(s); });
+  stoppedAnywhere("a hole filled and opened", board, s => {
+    holed = s.doc.pcbDrawing.pours; const d = JSON.parse(JSON.stringify(s.doc)); d.items = d.items.filter(i => i.id !== "cut"); delete d.pcbDrawing;
+    PP.apply(d, defs, {project: s.ed.project}); whole = holed.map(r => r.layer === "Inner 1" ? d.pcbDrawing.pours.find(q => q.layer === "Inner 1") : r);
+    pours(() => whole)(s);
+  }, pours(() => holed));
+});
+test("a net that comes to more partial vias than chains are read for has every via read again, though a pass stopped", () => {
+  // 200 layer changes of CLK1, each a blind via and a buried one on it; with one more partial via, none is a chain.
+  // With that comes a track on another layer, whose pieces the pass works out before the vias' rows.
+  const partial = (id, x, y, fromLayer, toLayer) => ({id, kind: "via", net: "CLK1", x, y, diameter: .4, drill: .2, layer: "Multi", fromLayer, toLayer});
+  const s = session(() => plainBoard(Array.from({length: 200}, (_, i) => { const x = 3 + i % 20 * 2.6, y = 2 + Math.floor(i / 20) * 3;
+    return [partial("a" + i, x, y, "Top", "Inner 2"), partial("b" + i, x + .1, y, "Inner 2", "Bottom"), track("t" + i, "CLK1", "Top", [[x - 1, y], [x, y]], .15), track("u" + i, "CLK1", "Bottom", [[x + .1, y], [x + 1.2, y]], .15)]; }).flat()));
+  const more = [partial("extra", 57, 38, "Top", "Inner 2"), track("long", "CLK1", "Inner 2", [[2, 35], [40, 35]], .15)];
+  const add = () => s.ed.edit(() => { s.doc.items.push(...more); }, s.on(more)), take = () => s.ed.edit(() => { for (const i of more) s.doc.items.splice(s.doc.items.indexOf(i), 1); }, s.on(more));
+  s.check("open"); add(); s.check("one more partial via"); take(); s.check("taken out");
+  for (let n = 1; ; n++) {
+    add(); if (s.c.stop(n)) break;
+    s.ed.edit(() => { more[0].x -= .01; }, s.on([more[0]])); s.check("one more, its pass stopped at step " + n);
+    take(); s.c.pass();
+  }
+});
+test("an object put back at another place in the list is read there", () => {
+  // USB_P is two tracks, p1 and p2, in the middle of a list of 17; the finding of the pair's lengths names the first
+  // of them in the list. One is taken out and put back at each place around the other.
+  const others = (from, n) => Array.from({length: n}, (_, k) => track("x" + (from + k), "LED_EN", "Bottom", [[5, 20 + from + k], [9, 20 + from + k]]));
+  const make = lead => () => { const p = plainBoard([]), d = p.documents[0];
+    d.items.push(...others(0, lead - d.items.length), track("n", "USB_N", "Top", [[5, 10], [45, 10]]), track("p1", "USB_P", "Top", [[5, 10.35], [10, 10.35]]), track("p2", "USB_P", "Top", [[10, 10.35], [20, 10.35]]), ...others(lead, 14 - lead));
+    p.signals = {version: 1, tags: [], nets: {}, signals: [{id: "s-usb", name: "USB", kind: "diff", legs: [{polarity: 1, nets: ["USB_P"]}, {polarity: -1, nets: ["USB_N"]}]}]}; SG.attach(p); return p; };
+  for (const lead of [5, 6, 7]) for (const id of ["p1", "p2"]) for (let k = lead; k < lead + 5; k++) {
+    const s = session(make(lead)), items = () => s.doc.items, x = items().find(i => i.id === id), edit = f => s.ed.edit(f, s.on([x]));
+    s.c.pass(); edit(() => { x.width = .21; }); s.c.pass();
+    edit(() => { items().splice(items().indexOf(x), 1); }); s.c.pass();
+    edit(() => { items().splice(k, 0, x); });
+    assert.ok(s.check(id + " put back at " + k + " of a list with " + lead + " before the pair").insights.some(f => f.check === "diffPair" && f.objects.some(o => o === "p1" || o === "p2")), "the pair's lengths are found");
+  }
+});
 test("wide tracks: a moved aggressor finds the victims its coupling reaches, edge to edge", () => {
   const s = session(() => plainBoard([track("v", "CLK0", "Top", [[5, 10], [45, 10]], 1), track("a", "SDA", "Top", [[5, 11.2], [45, 11.2]], 1)]));
   let res = s.check("open");
@@ -971,6 +1065,10 @@ test("a small board: the kept analysis equals a fresh one after every random edi
 });
 test("a small board with poured planes and refills", () => {
   for (const seed of seeds(2)) soak("poured", 250, 50 + seed, steps, {poured: true});
+});
+test("small boards with passes left part way between the edits", () => {
+  // (seeds whose passes went wrong while a stopped pass left the analysis ahead of the findings)
+  for (const [seed, poured] of [[1000, false], [1012, true], [1018, true], [1033, true]].slice(0, quick ? 2 : 4)) soak("stopped", 60 + seed % 4 * 60, seed, steps, {poured, stops: true});
 });
 test("an 8-layer board with pours on signal and plane layers: refill-heavy random edits", () => {
   for (const seed of seeds(2)) soak2("refills", quick ? 150 : 250, 500 + seed, quick ? 20 : 40);
