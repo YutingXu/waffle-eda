@@ -109,6 +109,17 @@ async function testToolWindow(browser) {
     }));
     assert.deepEqual(carried, {scrollTop: 120, focusInTool: true}, "tear-off keeps the scroll offset and moves focus into the tool");
 
+    // A key sequence goes on in the window: its next key is the app's, as long as it waits.
+    await page.evaluate(() => WaffleKeymap.setPreset("vscode"));
+    const zen = () => page.evaluate(() => document.body.classList.contains("dock-zen"));
+    for (const [what, between, on] of [["Z alone", null, false], ["Ctrl+K, a press, Z", () => popupPage.mouse.click(5, 5), false], ["Ctrl+K Z", () => {}, true], ["Ctrl+K Z again", () => {}, false]]) {
+      await popupPage.locator(".tearoff-btn").focus();
+      if (between) { await popupPage.keyboard.press("ControlOrMeta+k"); assert.equal(await page.evaluate(() => WaffleNavHost.sequencePending()), true, what); await between(); }
+      await popupPage.keyboard.press("z"); await frames(page, 2);
+      assert.equal(await zen(), on, what); assert.equal(await page.evaluate(() => WaffleNavHost.sequencePending()), false, what);
+    }
+    await page.evaluate(() => WaffleKeymap.setPreset("altium"));
+
     // 4. Verify icon-bank, computed CSS, overlay scrollbar, select popup, live theme sync, live callback, and zero quirks.
     const visualCheck = await popupPage.evaluate(() => {
       const root = document.querySelector('[data-tool-surface="tearoff-test-tool"]');

@@ -61,7 +61,6 @@ Library: `.ui-icon-button`, `WaffleUIKit.iconButton`. Used in 60 files.
 | --- | --- |
 | `.cm-tool` | `packages/drc/constraints.css` |
 | `.dv-tool` | `packages/history-diff-merge/diff-view.css` |
-| `.fe-tool` | `packages/library/library-panel.css` |
 | `.fr-tool` | `packages/schematic-authoring/sch-place.css` |
 | `.pv-tool` | `packages/panelize/panel.css` |
 | `.status-tool` | `shell/workbench/context-menu.css`, `style.css` |
