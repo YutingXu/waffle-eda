@@ -1709,9 +1709,9 @@ globalThis.WaffleAPI = (() => {
       "storage.get": [N, key => store.get(String(key)) ?? null],
       "storage.set": [N, (key, value) => {
         if (!jsonSafe(value) || JSON.stringify(value).length > 262144) throw Error("Storage values must be JSON data under 256 KB.");
-        store.set(String(key), clone(value)); store.flush?.(); return true;
+        store.set(String(key), clone(value)); return true;
       }],
-      "storage.delete": [N, key => { store.delete(String(key)); store.flush?.(); return true; }],
+      "storage.delete": [N, key => { store.delete(String(key)); return true; }],
       "storage.keys": [N, () => [...store.keys()]],
       "settings.get": [N, key => { const s = options.settings?.() || {}; return key == null ? s : s[key] ?? null; }],
       "files.export": [F, (name, text) => {

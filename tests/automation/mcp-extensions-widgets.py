@@ -349,6 +349,16 @@ class ExtensionsAndWidgetsTests(Client, unittest.TestCase):
         ro_get = self.tool("notebook_widgets", {"action": "get", "widget_id": wid})
         self.assertEqual(ro_get["view"]["rows"][0]["cells"][0]["text"], "1 complete")
 
+    def test_command_with_a_context(self):
+        # `when` is read by the key map here too, in the state of the document the command runs in.
+        source = ROOT / "extensions" / "examples" / "net-length-report"
+        self.open_project(make_sample(self.root / "context", "Sensor.waffle"), "--extension", str(source))
+        kinds = {d["kind"]: d["id"] for d in self.tool("project_summary")["documents"]}
+        board = self.tool("run_extension_command", {"command": "netLengths.export", "document_id": kinds["pcb"]})
+        self.assertEqual([f["name"] for f in board["exported_files"]], ["net-lengths.csv"])
+        sheet = self.tool("run_extension_command", {"command": "netLengths.export", "document_id": kinds["schematic"]})
+        self.assertFalse(sheet.get("exported_files"), "a board command does nothing on a sheet")
+
     def test_builtin_widgets_and_v1_table_in_list_notebook(self):
         sample = make_sample(self.root / "widgets_builtin", "Sensor.waffle")
         self.open_project(sample, "--allow-write")

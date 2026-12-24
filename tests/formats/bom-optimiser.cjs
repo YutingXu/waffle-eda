@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict");
-require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/packages/bom/bom.js");require("../../app/packages/bom/bom-optimiser.js");
+require("../../app/shell/prefs-theme-i18n/theme.js");require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/packages/bom/bom.js");require("../../app/packages/bom/bom-optimiser.js");
 require("../../app/shared/encoding-crypto/uuid-v7.js");require("../../app/kernel/transactions/undo-store.js");
 const A=Waffle,B=WaffleBOM,O=WaffleBOMOptimiser;
 // Apply and Assign run as the editor records them: from the parts they hand back, with the undo journal's
@@ -258,9 +258,11 @@ require("../support/async-suite.cjs")(async()=>{
   // Stubs refuse rather than guess.
   await O.provider("lcsc",{}).search("C1525").then(()=>assert.ok(false),()=>{});
   // Settings never carry an imported catalogue.
-  const store={v:null,getItem(){return this.v;},setItem(k,v){this.v=v;}};
-  O.saveSettings({providers:{"jlc-library":{enabled:true,catalogue:cat},mouser:{apiKey:"k"}}},store);
-  assert.ok(!store.v.includes("C1525")&&O.loadSettings(store).providers.mouser.apiKey==="k");
+  const store=new Map([[O.SETTINGS_KEY,JSON.stringify({providers:{mouser:{apiKey:"k"}},later:1})]]);
+  globalThis.localStorage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v)};
+  O.changeSettings(s=>{(s.providers["jlc-library"]||={}).enabled=true;});
+  assert.deepEqual(JSON.parse(store.get(O.SETTINGS_KEY)).providers,{mouser:{apiKey:"k"},"jlc-library":{enabled:true}});
+  assert.equal(JSON.parse(store.get(O.SETTINGS_KEY)).later,1);assert.equal(O.loadSettings().providers.mouser.apiKey,"k");
   // Optimised export report.
   const rep=O.report(proj,an2,{costing:null,date:"2026-11-18",created:"2026-11-18T00:00:00Z"});
   assert.ok(rep.rows.length===an2.summary.lineItems||rep.rows.length<=an2.summary.lineItems);

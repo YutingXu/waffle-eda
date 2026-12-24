@@ -115,7 +115,7 @@ function replay(rec, sequence, state, mac, target = state.canvas ? canvas : pane
 
 // Navigator is captured when the formatter loads. Use separate realms to check OS
 // names instead of using the dispatch table's Mac/PC toggle for presentation.
-const keymapSource = readFileSync(appFile("keymap.js"), "utf8");
+const keymapSource = ["theme.js", "keymap.js"].map(name => readFileSync(appFile(name), "utf8")).join("\n");
 const shortcutSource = readFileSync(appFile("shell/ui/shortcut.js"), "utf8");
 const arrowMarks = {Up: "↑", Down: "↓", Left: "←", Right: "→"};
 const macKeyMarks = {...arrowMarks, Enter: "⏎", Escape: "esc", Tab: "⇥", Backspace: "⌫", Delete: "⌦",

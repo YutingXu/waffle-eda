@@ -59,9 +59,9 @@ mod abi {
     }
 
     // The ABI revision engine/bridge.js accepts (exact match). 4 added `pour_component`, 6 the
-    // two sides and owners of `pairs_grid`.
+    // two sides and owners of `pairs_grid`, 7 the closed flag of mode 4's holes.
     #[no_mangle]
-    extern "C" fn engine_version() -> u32 { 6 }
+    extern "C" fn engine_version() -> u32 { 7 }
 
     #[no_mangle]
     extern "C" fn in_f64(slot: u32, n: u32) -> *mut f64 { input(&mut state().f64_in, slot, n) }
@@ -201,8 +201,7 @@ mod abi {
     // Mode 2 forces a snap witnessed in another group. Mode 3 takes the
     // reassembled records in i32_in[2] and finishes the original task.
     // Modes 4 and 5 are island shaping's two per-island steps on their own (pour::erode,
-    // pour::dilate): the task's shapes name the islands, the words go to i32_out[0] and mode 4's
-    // areas to f64_out[0].
+    // pour::dilate): the task's shapes name the islands, the words go to i32_out[0].
     #[no_mangle]
     extern "C" fn pour_component(mode: u32) -> i32 {
         if !(1..=5).contains(&mode) { return -1; }
@@ -228,9 +227,8 @@ mod abi {
             };
         }
         if mode == 4 || mode == 5 {
-            let result = if mode == 4 { pour::erode(&task) } else { pour::dilate(&task).map(|words| (words, Vec::new())) };
-            return match result {
-                Ok((words, areas)) => { s.i32_out[0] = words; s.f64_out[0] = areas; 0 }
+            return match if mode == 4 { pour::erode(&task) } else { pour::dilate(&task) } {
+                Ok(words) => { s.i32_out[0] = words; 0 }
                 Err(e) => code(e),
             };
         }

@@ -1088,19 +1088,15 @@ globalThis.WaffleBOMOptimiser = (() => {
   // ------------------------------------------------------------- settings
   const SETTINGS_KEY = "atrium.suppliers", CACHE_KEY = "atrium.suppliers.cache";
   const DEFAULT_SETTINGS = {version: 1, providers: {}, quantity: 10, jlc: {enabled: false, extendedFee: 3}, sessionCache: true};
-  function loadSettings(storage = globalThis.localStorage) {
-    let v = null;
-    try { v = JSON.parse(storage?.getItem(SETTINGS_KEY) || "null"); } catch {}
-    const s = {...DEFAULT_SETTINGS, ...(v && typeof v === "object" ? v : {})};
-    s.providers = s.providers && typeof s.providers === "object" ? s.providers : {};
-    s.jlc = {...DEFAULT_SETTINGS.jlc, ...(s.jlc || {})};
-    return s;
+  let settings = settingsOf({});
+  function settingsOf(v) {
+    if (!v || typeof v !== "object") throw Error("These are not supplier settings.");
+    return {...DEFAULT_SETTINGS, ...v, providers: v.providers && typeof v.providers === "object" ? v.providers : {}, jlc: {...DEFAULT_SETTINGS.jlc, ...v.jlc}};
   }
-  function saveSettings(s, storage = globalThis.localStorage) {
-    const copy = JSON.parse(JSON.stringify({...s, providers: Object.fromEntries(Object.entries(s.providers || {}).map(([k, v]) => {
-      const {catalogue, ...rest} = v || {}; return [k, rest]; }))}));
-    try { storage?.setItem(SETTINGS_KEY, JSON.stringify(copy)); return true; } catch { return false; }
-  }
+  const shared = globalThis.WaffleShared?.(SETTINGS_KEY, {read(text) { settings = settingsOf(JSON.parse(text || "{}")); }, text: () => JSON.stringify(settings)});
+  function loadSettings() { shared?.sync(); return settings; }
+  // `edit` changes the settings as they are stored now.
+  function changeSettings(edit) { return shared.change(() => edit(settings)); }
 
   // ---------------------------------------------------------------- cache
   const memoCache = new Map();
@@ -1477,7 +1473,6 @@ globalThis.WaffleBOMOptimiser = (() => {
     // A proposal's confidence is a library badge: safe in success, check in warning, advice neutral.
     const tagBadge = (text, kind) => { const b = el("span", text, "ui-badge bomopt-tag"); const tone = {safe: "success", check: "warning"}[kind]; if (tone) b.dataset.tone = tone; return b; };
     const K = globalThis.WaffleUIKit;
-    const settings = loadSettings();
     const catalogue = {value: null, name: ""};
     let analysis = null, chosen = new Set(), pricing = null, costing = null, busy = null;
     // The proposals and checks beside the suppliers and cost: a split layout, so it fills the dialog's body.
@@ -1581,30 +1576,30 @@ globalThis.WaffleBOMOptimiser = (() => {
 
     // ---------------------------------------------------------- cost side
     function paintCost() {
+      const settings = loadSettings();
       const qty = K.field({type: "number", value: String(settings.quantity || 10), label: "Build quantity"}); qty.min = "1"; qty.step = "1";
-      qty.onchange = () => { settings.quantity = Math.max(1, Math.floor(Number(qty.value) || 1)); qty.value = settings.quantity; saveSettings(settings); recost(); };
-      const jlc = K.checkbox("JLC assembly · extended fee", {checked: !!settings.jlc.enabled, onChange: on => { settings.jlc.enabled = on; saveSettings(settings); recost(); }});
+      qty.onchange = () => { const n = Math.max(1, Math.floor(Number(qty.value) || 1)); qty.value = n; changeSettings(s => { s.quantity = n; }); recost(); };
+      const jlc = K.checkbox("JLC assembly · extended fee", {checked: !!settings.jlc.enabled, onChange: on => { changeSettings(s => { s.jlc.enabled = on; }); recost(); }});
       const fee = K.field({type: "number", value: String(settings.jlc.extendedFee), label: "Fee per unique extended part"}); fee.min = "0"; fee.step = "0.5";
-      fee.onchange = () => { settings.jlc.extendedFee = Math.max(0, Number(fee.value) || 0); saveSettings(settings); recost(); };
+      fee.onchange = () => { const n = Math.max(0, Number(fee.value) || 0); changeSettings(s => { s.jlc.extendedFee = n; }); recost(); };
       // Boards and the fee keep the number width; the fee follows its checkbox on one line.
       const fees = el("div", null, "bomopt-fee"), boards = el("span"); fees.append(jlc, fee); boards.append(qty);
       const suppliers = [...registry.values()].map(def => {
-        const conf = settings.providers[def.id] || (settings.providers[def.id] = {});
-        if (def.id === "jlc-library") conf.catalogue = catalogue.value;
-        const ready = def.configured(conf);
+        const conf = settings.providers[def.id] || {}, change = edit => changeSettings(s => edit(s.providers[def.id] ||= {}));
+        const ready = def.configured({...conf, catalogue: catalogue.value});
         const state = def.stub ? "Unavailable" : !def.network ? (catalogue.value ? catalogue.value.kept + " parts" : "No file") : ready ? "Key set" : "Needs key";
         const row = el("div", null, "bomopt-supplier");
         row.append(K.checkbox(def.name, {checked: !!conf.enabled && !def.stub, disabled: !!def.stub, detail: def.stub ? def.note : undefined, meta: state,
-          onChange: on => { conf.enabled = on; saveSettings(settings); paintCost(); }}));
+          onChange: on => { change(c => { c.enabled = on; }); paintCost(); }}));
         if (conf.enabled && def.fields.length) {
           const keys = el("div", null, "bomopt-keys");
           for (const f of def.fields) {
             const input = K.field({type: /secret|key/i.test(f.key) ? "password" : "text", value: conf[f.key] || "", placeholder: f.label, label: def.name + " " + f.label});
             input.autocomplete = "off";
-            input.onchange = () => { conf[f.key] = input.value.trim(); saveSettings(settings); };
+            input.onchange = () => { const value = input.value.trim(); change(c => { c[f.key] = value; }); };
             keys.append(input);
           }
-          keys.append(quiet("Forget key", () => { for (const f of def.fields) delete conf[f.key]; saveSettings(settings); paintCost(); }));
+          keys.append(quiet("Forget key", () => { change(c => { for (const f of def.fields) delete c[f.key]; }); paintCost(); }));
           row.append(keys);
         }
         if (def.id === "jlc-library" && conf.enabled) row.append(quiet(catalogue.value ? "Replace CSV…" : "Import CSV…", importCatalogue));
@@ -1623,10 +1618,11 @@ globalThis.WaffleBOMOptimiser = (() => {
         K.section("Suppliers", {}, ...suppliers), actions, out);
       paintResults(out);
     }
-    function sessionStore() { try { return settings.sessionCache ? globalThis.sessionStorage : null; } catch { return null; } }
+    function sessionStore() { try { return loadSettings().sessionCache ? globalThis.sessionStorage : null; } catch { return null; } }
     function activeProviders() {
-      return [...registry.values()].filter(d => !d.stub && settings.providers[d.id]?.enabled && d.configured({...settings.providers[d.id], catalogue: catalogue.value}))
-        .map(d => provider(d.id, {settings: {...settings.providers[d.id], catalogue: catalogue.value}, fetch: host.fetch}));
+      const {providers} = loadSettings();
+      return [...registry.values()].filter(d => !d.stub && providers[d.id]?.enabled && d.configured({...providers[d.id], catalogue: catalogue.value}))
+        .map(d => provider(d.id, {settings: {...providers[d.id], catalogue: catalogue.value}, fetch: host.fetch}));
     }
     async function importCatalogue() {
       let file = null;
@@ -1670,7 +1666,7 @@ globalThis.WaffleBOMOptimiser = (() => {
     function recost(lines) {
       if (!pricing) return;
       lines = lines || optimisedLines(analysis, [...chosen]);
-      costing = cost(lines, pricing, {boards: settings.quantity, jlc: settings.jlc});
+      const {quantity, jlc} = loadSettings(); costing = cost(lines, pricing, {boards: quantity, jlc});
       const out = right.querySelector(".bomopt-results");
       if (out) paintResults(out);
     }
@@ -1751,5 +1747,5 @@ globalThis.WaffleBOMOptimiser = (() => {
     parseText, parseValueToken, formatValue, canonicalComment, packageOf, eSeries, nearest, netVoltage, dominates, specOf,
     providers: registry, provider, register, queryFor, price, cost, priceAt, assignments, assign, matchParts, jlcCatalogue, priceList, lifecycle, money,
     parse: {mouser: mouserParts, digikey: digikeyParts, nexar: nexarParts},
-    loadSettings, saveSettings, clearCache, SETTINGS_KEY, SERIES};
+    loadSettings, changeSettings, clearCache, SETTINGS_KEY, SERIES};
 })();
