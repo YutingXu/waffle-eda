@@ -3,7 +3,7 @@
 // @ts-ignore CommonJS entry point. Browser and worker loaders declare these files.
 if (typeof module !== "undefined" && typeof require === "function") {
   for (const name of ["kernel/records/design-query-record","packages/calculations/calculation-intent","packages/calculations/calculation-core","kernel/records/note-fields","packages/query/query-fields",
-    "packages/query/design-query-parser","packages/query/design-query-geometry","packages/query/design-query-context","packages/query/design-query-index"]) require("../../" + name + ".js");
+    "packages/query/design-query-parser","packages/dfm-dfa/dfa","packages/query/design-query-geometry","packages/query/design-query-context","packages/query/design-query-index"]) require("../../" + name + ".js");
 }
 globalThis.WaffleDesignQuery = (() => {
   const G = globalThis, R = G.WaffleDesignQueryRecord, parser = G.WaffleDesignQueryParser;
@@ -500,10 +500,7 @@ globalThis.WaffleDesignQuery = (() => {
     const modules=new Map();
     function inspect(node) {
       if(!node)return;
-      if(node.type==="near" && !ctx.hasGeometryProvider) {
-        if(!G.WaffleRules) modules.set("WaffleRules",["packages/drc/rules"]);
-        if(!G.WaffleDFA) modules.set("WaffleDFA",["packages/drc/rules","packages/dfm-dfa/dfa"]);
-      }
+      if(node.type==="near" && !ctx.hasGeometryProvider && !G.WaffleRules) modules.set("WaffleRules",["packages/drc/rules"]);
       if(parsed.kind==="net" && node.type==="compare" && node.field?.toLowerCase()==="length" && ctx.canReadField("length") && !G.WaffleLength)
         modules.set("WaffleLength",["packages/pcb-routing/length-tuning"]);
       if(node.arg)inspect(node.arg);

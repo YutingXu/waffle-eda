@@ -273,7 +273,7 @@ globalThis.WaffleLazy = (() => {
     WaffleDesignQueryParser: {scripts:["packages/query/design-query-parser.js"]},
     WaffleQueryPresentation: {scripts:["packages/query/query-presentation.js"]},
     WaffleDesignQuery: {scripts:["packages/query/design-query-parser.js","packages/query/design-query-geometry.js","packages/query/design-query-context.js","packages/query/design-query-index.js","packages/query/design-query.js"],
-      deps:["WaffleDesignQueryRecord","WaffleQueryFields","WaffleQueryPresentation","WaffleEditSummary"]},
+      deps:["WaffleDesignQueryRecord","WaffleQueryFields","WaffleQueryPresentation","WaffleEditSummary","WaffleDFA"]},
     WaffleQueryService: {scripts:["packages/query/query-service.js"],deps:["WaffleDesignQuery","WaffleQueryLint","WaffleFormat2Closure","WaffleMultichannel","WaffleQueryPresentation"]},
     WaffleQueryFieldUI: {scripts:["packages/query/query-field-ui.js"],css:["packages/query/query-field-ui.css"],deps:["WaffleQueryFields"]},
     WaffleQueryExchange: {scripts:["packages/query/query-exchange.js"], deps:["WaffleDesignQueryRecord"]},
@@ -326,7 +326,7 @@ globalThis.WaffleLazy = (() => {
     WaffleTestpointManager: {scripts: ["packages/drc/testpoint-manager.js"], deps: ["WaffleRules", "WaffleMoreRules"]},
     WaffleDRC: {scripts: ["packages/drc/drc.js"], deps: ["WaffleConnectivity", "WaffleImpedance", "WaffleRules", "WafflePCBDraw", "WaffleZClearance", "WaffleSameNetClearance", "WaffleMoreRules", "WaffleFlexDRC", "WafflePCBTextRich", "WaffleMaskOpenings"]},
     // DFA spacing matrix (dfa.js): the dfaSpacing DRC rule and the live placement overlay.
-    WaffleDFA: {scripts: ["packages/dfm-dfa/dfa.js"], deps: ["WaffleRules"]},
+    WaffleDFA: {scripts: ["packages/dfm-dfa/dfa.js"], deps: ["WaffleDesignQueryRecord"]},
     WaffleViaFence: {scripts: ["packages/pcb-editing/via-fence.js"], deps: ["WaffleRouter", "WaffleBoardShapeAuthoring"]},
     WaffleViaFenceUI: {scripts: ["packages/pcb-editing/via-fence-ui.js"], css: ["packages/pcb-editing/via-fence.css"], deps: ["WaffleViaFence"]},
     WaffleProposal: {scripts: ["kernel/transactions/proposal.js"]},

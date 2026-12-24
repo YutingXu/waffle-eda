@@ -106,7 +106,7 @@ MODULES = ModuleTable({
     "calculation-intent": _app("packages/calculations/calculation-intent"),
     "query-fields": _app("packages/query/query-fields", "model", "calculation-core", "note-fields"),
     "design-query-parser": _app("packages/query/design-query-parser", "design-query-record", "calculation-intent"),
-    "design-query-geometry": _app("packages/query/design-query-geometry", "spatial", "board-shape"),
+    "design-query-geometry": _app("packages/query/design-query-geometry", "spatial", "board-shape", "dfa"),
     "design-query-context": _app("packages/query/design-query-context", "query-fields", "design-query-geometry"),
     "design-query-index": _app("packages/query/design-query-index", "design-query-context", "edit-summary"),
     "design-query": _app("packages/query/design-query", "design-query-parser", "design-query-index"),
@@ -327,7 +327,7 @@ MODULES = ModuleTable({
     "impedance": _app("packages/impedance/impedance", "stackup-materials", optional=True),
     # Impedance plan (app/packages/impedance/impedance-plan.js): per-layer solutions and ranked fixes for an impedance spec.
     "impedance-plan": _app("packages/impedance/impedance-plan", "stackup", "impedance", "rigid-flex", optional=True),
-    "dfa": _app("packages/dfm-dfa/dfa", "rules", optional=True),
+    "dfa": _app("packages/dfm-dfa/dfa", "model", "design-query-record"),
     "constraints": _app("packages/drc/constraints", "rules", "stackup", "impedance", "dfa", "length", "creepage", optional=True),
     # Optional modules: skipped when this build does not include them.
     "z-clearance": _app("packages/drc/z-clearance", "geometry", "rules", "stackup", optional=True),

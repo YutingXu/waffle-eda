@@ -181,9 +181,10 @@ globalThis.WaffleDesignQueryGeometry = (() => {
     }
 
     function partExtent(item) {
-      const D = globalThis.WaffleDFA;
       const defs = currentDefs(), def = defs?.get(item.def), fp = Waffle.placedFootprint(defs, item, doc);
-      if (!D || !fp) return null;
+      if (!fp) return null;
+      // No test for the module: this answer is kept, and "no extent" for want of it would drop a near rule (#776).
+      const D = globalThis.WaffleDFA;
       // DFA caches its outline by definition identity. Use a fresh identity per placed footprint, and when
       // the definition journal advances, including an in-place library edit. The copy carries only the
       // part's placed footprint, so DFA's reads (with or without the item) see that footprint.

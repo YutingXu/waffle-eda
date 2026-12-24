@@ -313,7 +313,9 @@ globalThis.WaffleNavCommon = (() => {
     const list = document.querySelector('.work-menu[data-menu="' + menu + '"] .menu-items');
     if (!list || list.querySelector('[data-action="' + action + '"]')) return list?.querySelector('[data-action="' + action + '"]') || null;
     const b = el("button", globalThis.WaffleI18n?.text?.(text, "menu") ?? text); b.type = "button"; b.setAttribute("role", checkable ? "menuitemcheckbox" : "menuitem"); b.dataset.action = action; // i18n: menu label
-    if (scope) b.dataset.scope = scope;
+    // Hidden at once on another kind of document: the command palette lists what is not hidden.
+    const kind = document.body.dataset.kind;
+    if (scope) { b.dataset.scope = scope; b.hidden = !!kind && scope !== kind; }
     if (checkable) {
       const state = String(!!checked);
       b.dataset.checkable = "true";
