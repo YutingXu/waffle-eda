@@ -441,8 +441,47 @@ for (const big of [false, true]) {
   const e = editor(board(8000));
   for (let k = 0; k < 40; k++) e.edit(p => { for (const i of I(p)) if (i.kind === "track") i.width += .001; });
   const st = U.stats();
-  assert.ok(st.bytes <= st.budget, "trimmed to the budget: " + st.bytes + " of " + st.budget);
-  assert.ok(e.history.length >= 1 && e.history.length < 40, "oldest steps dropped: " + e.history.length);
+  assert.ok(st.history <= st.budget, "trimmed to the budget: " + st.history + " of " + st.budget);
+  assert.ok(e.history.length > 1 && e.history.length < 40, "oldest steps dropped: " + e.history.length);
+  budgetMB = 64;
+}
+// The budget is for the steps. The journal's copy of the project, which dropping steps cannot free, is apart from it: a
+// project larger than the budget keeps its steps (#817), and the steps are still held to the budget.
+{
+  budgetMB = 4;
+  const note = "n".repeat(1000), large = board(4000);
+  for (const i of I(large)) i.note = note + i.id;
+  const e = editor(large), move = k => e.edit(p => { I(p)[k].width = k; });
+  for (let k = 1; k <= 30; k++) move(k);
+  let st = U.stats();
+  assert.ok(st.shadow > st.budget, "the copy alone is larger than the budget: " + st.shadow);
+  assert.equal(e.history.length, 30, "every step is kept");
+  assert.ok(st.history < 100000 && st.bytes === st.history + st.shadow, "small steps cost little: " + json(st));
+  // A document that only moves is held by the project, not by the step.
+  e.edit(p => { p.documents.reverse(); });
+  move(31);
+  assert.equal(e.history.length, 32, "moving the board among the documents drops no step");
+  for (let k = 0; k < 6; k++) e.edit(p => { for (const i of I(p).slice(0, 1000)) i.note = note + k + i.id; });
+  st = U.stats();   // (as the last checkpoint trimmed it: its own edit is recorded after)
+  assert.ok(st.history <= st.budget && e.history.length > 1 && e.history.length < 6, "large steps are held to it: " + e.history.length + ", " + st.history);
+  budgetMB = 64;
+}
+// A sheet counts with what it holds when it goes, not with what it held when the journal first saw it: sheets read late
+// and then deleted are held by their steps alone, so the budget must see them. The copy's own size follows every edit,
+// undo and redo.
+{
+  budgetMB = 4;
+  const p = board(10), sheet = n => ({id: "late" + n, kind: "schematic", name: "Late " + n, items: []}), late = Array.from({length: 20}, (_, n) => sheet(n));
+  p.documents.push(...late);
+  const e = editor(p), whole = () => { U.sync(); const now = U.stats().shadow, other = U.create(); other.record(e.project); assert.equal(now, other.stats().shadow, "the copy's size is that of a copy made now"); other.dispose(); };
+  U.sync(p);
+  for (const d of late) U.reconcile(p, () => { for (let i = 0; i < 1000; i++) d.items.push({id: d.id + "-" + i, kind: "text", text: "x".repeat(1000)}); }, {doc: d});
+  whole();
+  for (const d of late) e.edit(q => { q.documents.splice(q.documents.indexOf(d), 1); });
+  const st = U.stats();
+  assert.ok(st.history > 3e6 && st.history <= st.budget, "the deleted sheets count: " + st.history);
+  assert.ok(e.history.length > 1 && e.history.length < 5, "and the oldest are let go: " + e.history.length);
+  whole(); e.go(-2); whole(); e.go(1); whole();
   budgetMB = 64;
 }
 // ---- the 25.6k-object board: cost proportional to the edit ------------------------------------------

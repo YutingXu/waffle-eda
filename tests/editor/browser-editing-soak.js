@@ -277,8 +277,8 @@ async function sample(s, start) {
     detached = detachedNodes.reduce((count, tree) => count + tree.retainedNodeIds.length, 0);
   } finally { await inspector.detach(); }
   const u = await page.evaluate(model => {
-    const {bytes, shadow, budget, records} = WaffleUndoStore.stats(), {history, future} = WaffleNavHost.undoSteps();
-    const result = {undoBytes: bytes, shadowBytes: shadow, undoBudget: budget, records, steps: history.length, redoSteps: future.length};
+    const {history: undoBytes, shadow, budget, records} = WaffleUndoStore.stats(), {history, future} = WaffleNavHost.undoSteps();
+    const result = {undoBytes, shadowBytes: shadow, undoBudget: budget, records, steps: history.length, redoSteps: future.length};
     if (model === "schematic") {
       const engine = WaffleInsightsUI.engine();
       result.indexedSheets = WaffleNavHost.project().documents.filter(d => d.kind === "schematic" && engine.state(d.id)).length;

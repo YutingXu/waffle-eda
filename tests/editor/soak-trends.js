@@ -29,6 +29,7 @@ function assess(samples, seconds, model, stepLimit) {
   check("heapMiB", 6);
   check("domNodes", 64);
   check("detachedNodes", 8);
+  // undoBytes is what the steps hold; the journal's copy of the project (shadowBytes) is reported apart.
   // Below both limits a new undoable edit deliberately adds storage. Test the store's upper
   // bounds at every checkpoint and its steady-state trend once the history has filled.
   const full = s => s.steps >= stepLimit || s.undoBytes >= s.undoBudget;
@@ -40,8 +41,7 @@ function assess(samples, seconds, model, stepLimit) {
   check("frameP95", Math.max(2, .2 * median(early.map(s => s.frameP95))));
   const frameP95 = percentile(tail.flatMap(s => s.frames), .95);
   if (frameP95 > 34) failures.push("sustained " + model + " pan p95 exceeds 34 ms");
-  // The irreducible current-model shadow can exceed a deliberately small history setting.
-  const excess = Math.max(0, ...samples.map(s => s.undoBytes - Math.max(s.undoBudget, s.shadowBytes)));
+  const excess = Math.max(0, ...samples.map(s => s.undoBytes - s.undoBudget));
   const history = {budgetBytes: samples[0].undoBudget, stepLimit, peakSteps: Math.max(...samples.map(s => s.steps)),
     peakBytes: Math.max(...samples.map(s => s.undoBytes)), firstAtLimitSecond: samples.find(full)?.t ?? null};
   return {tailSamples: tail.length, firstTailSecond: tail[0].t, lastSecond: tail.at(-1).t,
