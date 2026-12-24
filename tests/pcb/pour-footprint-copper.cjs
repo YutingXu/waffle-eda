@@ -4,8 +4,10 @@
 //   * a tab over a pad, a chain of segments from it, a circle: a pour of the pad's net joins them, a pour of another
 //     net keeps its clearance, and the poured copper check finds nothing in either;
 //   * copper that reaches no pad, another layer's pad or only the drill has no net, and both pours clear it;
+//   * copper and keep-outs on Multi are on every copper layer: each layer's pour reads them;
 //   * a net tie's copper has the tie's first net;
-//   * copper poured round a pad's own tab reads stale, and a pour of another net keeps its signature.
+//   * copper poured round a pad's own tab, or over Multi copper, reads stale, and a pour it does not change keeps its
+//     signature; so does copper that came with the board, whatever its rules, and films are made of that copper.
 const assert = require("node:assert/strict"), {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["model", "parts", "spatial", "pcb-appearance", "pcb-pours", "pcb-text-rich", "pcb-text", "stackup", "net-intent", "signals", "query", "net-ties", "land-contours",
   "rules", "project-rules", "viastack", "board-shape", "polygon-pour", "drc-pours", "undo-store"]) require(appFile(m + ".js"));
@@ -22,18 +24,23 @@ const region = (points, more) => ({kind: "path", layer: "Top", width: 0, fill: t
 const PARTS = {
   tab: {shapes: [region(rect(0, -.4, 3, .4))], at: [[2.5, 0]], net: "A"},
   chain: {shapes: [line([[0, 0], [0, 3]]), line([[0, 3], [3, 3]]), region(rect(2.8, 2.5, 4, 3.5))], at: [[0, 2], [2, 3], [3.8, 3]], net: "A"},
-  circle: {shapes: [{kind: "circle", layer: "Top", x: 1, y: 0, r: .8, width: .3}], at: [[1.8, 0]], net: "A"},
+  circle: {shapes: [{kind: "circle", layer: "Top", x: 1, y: 0, r: .8, width: .3}], at: [[1.8, 0]], net: "A", noFeature: true}, // (a footprint's circle is no feature of the rules)
   apart: {shapes: [region(rect(2, -.4, 3, .4))], at: [[2.5, 0]], net: null},
-  behind: {shapes: [region(rect(0, -.4, 3, .4), {layer: "Bottom"})], at: [[2.5, 0]], net: null, layer: "Bottom"},
-  multi: {shapes: [line([[0, 0], [0, 4]], {layer: "Multi"})], at: [], net: "A"}, // (a pour does not read it)
+  behind: {shapes: [region(rect(0, -.4, 3, .4), {layer: "Bottom"})], at: [[2.5, 0]], net: null, layers: ["Bottom"]},
+  multi: {shapes: [line([[0, 0], [0, 4]], {layer: "Multi"})], at: [[0, 3]], net: "A", layers: ["Top", "Bottom"]},
+  multiArea: {shapes: [region(rect(0, -.4, 3, .4), {layer: "Multi"})], at: [[2.5, 0]], net: "A", layers: ["Top", "Bottom"]},
+  multiApart: {shapes: [line([[3, 0], [3, 4]], {layer: "Multi"})], at: [[3, 3]], net: null, layers: ["Top", "Bottom"]},
+  multiNamed: {shapes: [line([[3, 0], [3, 4]], {layer: "Multi", net: "B"})], at: [[3, 3]], net: "B", layers: ["Top", "Bottom"]},
+  multiCircle: {shapes: [{kind: "circle", layer: "Multi", x: 3, y: 0, r: .8, width: .3}], at: [[3, 0]], net: null, layers: ["Top", "Bottom"], noFeature: true},
+  multiKeepout: {shapes: [region(rect(2, -.4, 3, .4), {layer: "Multi", keepout: true})], at: [[2.5, 0]], net: null, layers: ["Top", "Bottom"], noFeature: true},
   drilled: {pads: [pad("1", 0, 0, {layer: "Multi", shape: "round", w: 3, h: 3, drill: 2})], shapes: [region(rect(-.2, -.2, .2, .2))], at: [[0, 0]], net: null},
   tie: {footprint: {netTie: true, netTieGroups: [["1", "2"]]}, pads: [pad("1", 0, 0), pad("2", 4, 0)], shapes: [line([[0, 0], [4, 0]])], at: [[2, 0]], net: "A", nets: {1: "A", 2: "B"}, tie: true},
 };
-function board(kind, net, angle = 0) {
+function board(kind, net, angle = 0, layer = PARTS[kind].layers?.[0] || "Top") {
   const project = Waffle.project("Footprint copper"), doc = project.documents.find(d => d.kind === "pcb"), k = PARTS[kind];
-  project.library.push({id: "chip", name: kind, footprint: {name: kind, pads: k.pads || [pad("1", 0, 0)], shapes: k.shapes, ...k.footprint}});
+  project.library.push({id: "chip", name: kind, footprint: {name: kind, pads: k.pads || [pad("1", 0, 0)], shapes: Waffle.clone(k.shapes), ...k.footprint}});
   doc.outline = rect(0, 0, 40, 40);
-  doc.items = [Object.assign(P.make(rect(1, 1, 39, 39), {layer: k.layer || "Top", net, clearance: GAP, connectStyle: "direct", removeDeadCopper: false}), {id: "pour"}),
+  doc.items = [Object.assign(P.make(rect(1, 1, 39, 39), {layer, net, clearance: GAP, connectStyle: "direct", removeDeadCopper: false}), {id: "pour"}),
     {id: "part", kind: "part", def: "chip", ref: "E1", value: "", x: 20, y: 20, angle, layer: "Top", pinNets: k.nets || {1: "A"}}];
   WaffleSignals.attach(project);
   const b = {project, doc, defs: new Map(project.library.map(d => [d.id, d])), kind: k};
@@ -46,17 +53,22 @@ const gap = (b, [x, y]) => { let d = Infinity; for (const r of b.doc.pcbDrawing.
 const nets = b => WaffleRules.kit.extract(b.doc, b.defs, {project: b.project, copperOnly: true}).copper.filter(f => f.id === "part" && f.kind !== "pad" && f.kind !== "text").map(f => f.net);
 
 test("a pour of a pad's net joins the pad's own tab, a pour of another net clears it, and the design rules agree", () => {
-  for (const kind of Object.keys(PARTS)) for (const angle of [0, 30]) {
-    const k = PARTS[kind], what = [kind, angle].join(" ");
-    if (!k.at.length) continue;
+  for (const kind of Object.keys(PARTS)) for (const angle of [0, 30]) for (const layer of PARTS[kind].layers || ["Top"]) {
+    const k = PARTS[kind], what = [kind, angle, layer].join(" ");
     for (const net of ["A", "OTHER"]) {
-      const b = board(kind, net, angle);
+      const b = board(kind, net, angle, layer);
       fill(b);
-      if (kind !== "circle") assert.deepEqual([...new Set(nets(b))], [k.net || ""], what + ": the rules' net"); // (a footprint's circle is no feature of the rules)
+      if (!k.noFeature) assert.deepEqual([...new Set(nets(b))], [k.net || ""], what + ": the rules' net");
       for (const at of b.points) {
         const joined = net === k.net;
         assert.equal(covered(b, at), joined, what + ", poured with " + net + ": copper at " + at);
         if (!joined) assert.ok(gap(b, at) >= GAP - 1e-3, what + ": cleared");
+      }
+      // An import's own copper is joined to the same shapes.
+      if (net === k.net && !k.noFeature) {
+        const {pours} = b.doc.pcbDrawing, links = () => JSON.stringify(pours.map(r => r.links.map(String).sort())), poured = links();
+        assert.ok(poured.includes("part,shape0"), what);
+        P.linkStored(b.doc, b.defs, pours);assert.equal(links(), poured, what + ": links");
       }
       const found = WaffleDRCPours.verify(b.doc, b.defs, WaffleRules.defaults(), {project: b.project}).violations;
       assert.deepEqual(found.map(v => v.title), [], what + ", poured with " + net);
@@ -65,7 +77,7 @@ test("a pour of a pad's net joins the pad's own tab, a pour of another net clear
   }
 });
 
-test("copper from before reads stale round a pad's own tab only", () => {
+test("copper from before reads stale round a pad's own tab and over Multi copper, and nowhere else", () => {
   // The signatures of these boards while a pour cleared the tab.
   const before = {A: "5:05b5fab31d25ceb9", OTHER: "5:cdd9a5aa64e1e758"};
   for (const net of ["A", "OTHER"]) {
@@ -73,11 +85,51 @@ test("copper from before reads stale round a pad's own tab only", () => {
     b.doc.pcbDrawing.pourSignatures = {pour: before[net]};b.doc.items[0].copperBasis.inputs = before[net];
     assert.deepEqual(P.stale(b.doc, b.defs, {project: b.project}), net === "A" ? ["pour"] : [], net);
   }
-  // The net of a Multi shape changes no pour's copper: the signature stands as it was before.
-  const multi = {Top: "5:ee62370008b3b0a2", Bottom: "5:6ca2c847d074dbc3"};
+  // Copper on Multi was not read: a pour on any layer that filled over it.
+  const multi = {Top: "5:ee62370008b3b0a2", Bottom: "5:6ca2c847d074dbc3"}, unreadMulti = {farTop: "5:cc61d81d48022111", farBottom: "5:09608adafaa051b0",
+    bareTop: "5:ff4c02931ad29ca9", bareBottom: "5:e5524d3460d1a108"};
   for (const layer of ["Top", "Bottom"]) {
-    const b = board("multi", "A");b.doc.items[0].layer = layer;fill(b);
-    assert.equal(b.doc.pcbDrawing.pourSignatures.pour, multi[layer], "a Multi line on the pad, poured on " + layer);
+    const b = board("multi", "A", 0, layer), before = {pour: multi[layer]};fill(b);
+    b.doc.pcbDrawing.pourSignatures = before;b.doc.items[0].copperBasis.inputs = before.pour;
+    assert.deepEqual(P.stale(b.doc, b.defs, {project: b.project}), ["pour"], "a Multi line on the pad, poured on " + layer);
+    // One it does not reach, and a line that draws nothing.
+    for (const unread of ["far", "bare"]) {
+      const c = board("multi", "OTHER", 0, layer), shape = c.project.library.at(-1).footprint.shapes[0];
+      if (unread === "far") c.doc.items[0].points = rect(1, 1, 14, 14); else shape.width = 0;
+      fill(c);const signed = c.doc.pcbDrawing.pourSignatures.pour;
+      assert.equal(signed, unreadMulti[unread + layer], unread + " " + layer);
+    }
+  }
+});
+
+test("copper that came with the board stays current, films are made of it, and a repour here signs what it read", () => {
+  // The signatures of these boards from before: the pour's, the same under a query's rule (which signs the gap of each
+  // object too), and the import's stamp of that board.
+  const before = {tab: ["5:05b5fab31d25ceb9", "5:d16c0d07874fb123", "1a1bd2e482edef12"], multi: ["5:ee62370008b3b0a2", "5:b8d49c0d069ff709", "d21e72d15ddb4e9d"],
+    multiApart: ["5:b35c597eef9b30cc", "5:2ff2d50b80e94027", "30042d38927ff8ca"], tie: ["5:598d2c484da77262", "5:496d58b9cabeb7a3", "a73b964fdff23a83"]};
+  const rule = (id, priority, gap, scope) => ({id, type: "clearance", name: id, enabled: true, priority, gap, scope, scope2: {kind: "all"}});
+  for (const kind of Object.keys(before)) for (const queried of [false, true]) {
+    const b = board(kind, "A"), options = {project: b.project}, what = kind + (queried ? " under a query's rule" : "");
+    if (queried) {
+      b.project.rules = {version: 3, units: "mm", list: [rule("all", 2, .2, {kind: "all"}), rule("query", 1, .5, {languageVersion: 1, source: 'object.net = "A"'})]};
+      delete b.doc.items[0].clearance;
+    }
+    fill(b);
+    const drawing = b.doc.pcbDrawing, here = {...drawing.pourSignatures}, came = {pour: before[kind][+queried]};
+    for (const r of drawing.pours) r.source = "altium";
+    drawing.pourSignatures = {...came};b.doc.items[0].copperBasis.inputs = came.pour;
+    assert.deepEqual(P.polygonSignatures(b.doc, b.defs, options), came, what);
+    assert.deepEqual(P.stale(b.doc, b.defs, options), [], what);
+    const films = P.outputCopper(b.doc, b.defs, {...options, solve: true});
+    assert.equal(films.state, "current", what);
+    assert.ok(films.regions.length && films.regions.every((r, n) => r === drawing.pours[n]), what + ": the films' copper");
+    // An import that is not adopted yet is verified by the stamp of its board.
+    if (queried) assert.equal(WafflePCBPours.signature({...b.doc, pcbDrawing: {...drawing, sourceFill: true}}, b.defs, b.project), before[kind][2], what + ": the import's stamp");
+    fill(b);
+    assert.ok(b.doc.pcbDrawing.pours.every(r => r.source === undefined));
+    assert.deepEqual(b.doc.pcbDrawing.pourSignatures, here, what + ": poured here");
+    assert.notEqual(here.pour, came.pour, what);
+    assert.deepEqual(P.stale(b.doc, b.defs, options), []);
   }
 });
 

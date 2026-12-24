@@ -4,6 +4,7 @@
 // in its own font, on its own side, showing what its field shows.
 //   * the clearance on every side, and no more than asked, for board, footprint and annotation text;
 //   * copper poured for a box guessed from the text's length reads stale, and no other pour's signature moves;
+//   * copper that came with the board stays current, and films are made of it, until its pour is poured here;
 //   * so does copper round a text whose ink moved on the board though its own outline did not change;
 //   * a field that shows something else makes the pour stale though the text was not edited: through undo, a saved
 //     project and the editor's kept signing, and a refill of the changed rows gives a full repour's copper;
@@ -97,6 +98,12 @@ test("copper from before reads stale where a text reaches it, and every other po
   for (const id in before) find(b, id).copperBasis.inputs = before[id];
   assert.deepEqual(stale(b), ["top"]);
   assert.equal(P.outputCopper(b.doc, b.defs, {project: b.project, solve: false}).state, "pending", "no film is made of it");
+  // The same copper when it came with the board (source) is not this engine's: it is current, and films are made of it.
+  const {pours} = b.doc.pcbDrawing;
+  for (const r of pours) r.source = "altium";
+  assert.deepEqual(stale(b), []);
+  const films = P.outputCopper(b.doc, b.defs, {project: b.project, solve: true});
+  assert.equal(films.state, "current");assert.ok(films.regions.every((r, n) => r === pours[n]));
   // A property of the ink alone, which the text's signed fields do not hold.
   fill(b);find(b, "text").justify = "bottom-right";
   assert.deepEqual(stale(b), ["top"]);
