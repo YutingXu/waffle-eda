@@ -177,6 +177,19 @@ const projOf = (name, documents, library = []) => ({format: "atrium", version: 1
   assert.equal(ECO.execute(projCol, pCol1).failed, 0);
   assert.equal(ECO.plan(projCol).changes.filter(c => c.action === "pcbRule").length, 0);
 
+  // With two boards, a directive rule is each board's from its own update: a rule both share stays the other's.
+  const second = pcbDoc("b-col-2", "Second"); projCol.documents.push(second);
+  const two = () => [pcbCol, second].map(d => PR.forBoard(projCol, d).list.filter(r => r.type === "width").map(r => [r.name, r.min, r.priority]));
+  const before = two();
+  assert.equal(before[1].length, before[0].length, "the second board reads the first one's rules");
+  projCol.documents[0].items.find(i => i.directiveKind === "rule").rules[0].min = 0.45;
+  const planOne = ECO.plan(projCol, {board: pcbCol.id}), planTwo = () => ECO.plan(projCol, {board: second.id});
+  assert.equal(ECO.execute(projCol, planOne).failed, 0);
+  assert.deepEqual(two(), [before[0].map(r => r[0] === "UserWidth 2" ? [r[0], 0.45, r[2]] : r), before[1]], "one board's update leaves the other's rules");
+  assert.equal(ECO.execute(projCol, planTwo()).failed, 0);
+  assert.deepEqual(two()[1], two()[0]);
+  for (const d of [pcbCol, second]) assert.equal(ECO.plan(projCol, {board: d.id}).changes.filter(c => c.action === "pcbRule").length, 0);
+
   // 3c. Oversized multi-net directive reports clean issue instead of throwing.
   const manyItems = [
     SO.make("blanket", [0, 0], {w: 500, h: 500}),
