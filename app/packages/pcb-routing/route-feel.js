@@ -648,7 +648,7 @@ globalThis.WaffleRouteFeel = (() => {
   // 5 while routing (Altium's Follow Mouse Trail): the head follows the path the cursor took rather than the
   // shortest way to it. Per route; it starts off.
   function followKey(session) {
-    if (!session?.toggleFollow) return session ? "Following the cursor applies to single-track routing." : "Start a route[, then press {route-follow}|first] to follow the cursor.";
+    if (!session?.toggleFollow) return session ? "Following the cursor applies to single-track routing." : "Start a route[, then press {route-follow}| first] to follow the cursor.";
     return session.toggleFollow() ? "Follow the cursor: on. The route follows the path you move along." : "Follow the cursor: off. The route takes the shortest way to the cursor.";
   }
   // Timing Vision's live numbers while routing (timing-vision.js hands them over instead of a pop-up).

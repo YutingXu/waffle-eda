@@ -336,7 +336,7 @@ globalThis.WaffleAltiumTools = (() => {
   // Shift+Space and Tab while moving (M S, M D or a held drag).
   function cornerMode() {
     const g = host.drag?.();
-    if (!g || g.kind !== "move") {info("[{move-corner-mode} changes the corner mode|The corner mode changes] while moving objects[ ({move-selection} or {drag-object})]."); return;}
+    if (!g || g.kind !== "move") {info("Start moving objects first[ ({drag-object})], then change the corner mode."); return;}
     if (g.segment) {info("Wire segments keep their own corners."); return;}
     g.corner = CORNERS[(CORNERS.indexOf(g.corner ?? null) + 1) % CORNERS.length];
     info("Move corner mode: " + CORNER_NAMES[g.corner] + ".[ {move-corner-mode} cycles.]");

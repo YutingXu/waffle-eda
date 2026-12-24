@@ -11,7 +11,7 @@ const DEF = {id: "r", name: "R", prefix: "R", value: "", symbol: {pins: PADS.map
 // the one for a part in the hand.)
 const STARTS = {
   pcb: [["route"], ["pcb-pad"], ["pcb-region", [30, 10]], ["pcb-region", [30, 10], [35, 10], [35, 14]], ["pcb-line", [30, 10]], ["pcb-pour-cutout", [30, 10]], ["polygon-pour", [30, 10]],
-    ["pcb-arc-center", [30, 10], [34, 10]], ["pcb-arc-edge", [30, 10]], ["pcb-dim-linear", [30, 10], [36, 10]], ["tune"], ["net-click"], ["place"], ["flip-board"], ["mirror-x"], ["hud"], ["net-colours"]],
+    ["pcb-arc-center", [30, 10], [34, 10]], ["pcb-arc-edge", [30, 10]], ["pcb-dim-linear", [30, 10], [36, 10]], ["tune"], ["net-click"], ["place"], ["flip-board"], ["mirror-x"], ["hud"], ["net-colours"], ["move-corner-mode"], ["route-follow"]],
   schematic: [["route"], ["place"], ["sch-power"], ["sch-port"], ["sch-offsheet"], ["sch-directive-netclass"], ["select-physical"]]
 };
 const SETS = ["altium", "classic", "kicad", "vscode", "allegro", "modern", "rts", "moved", "exchanged", "en-XA"];
@@ -50,12 +50,13 @@ const SETS = ["altium", "classic", "kicad", "vscode", "allegro", "modern", "rts"
         const h = WaffleNavHost; for (let n = 0; n < 4; n++) h.executeKey("escape");
         document.querySelector("dialog[open]")?.close();
         const p = Waffle.project("Texts", [def]), d = p.documents.find(d => d.kind === kind), board = kind === "pcb"; d.grid = 1;
-        d.items = [{id: "a", kind: "part", def: "r", ref: "R1", value: "", link: "a", x: 20, y: 20, angle: 0, pinNets: {}, ...(board && {layer: "Top"})}, ...(board ? [{id: "t", kind: "track", net: "A", layer: "Top", width: .25, points: [[5, 30], [55, 30]]}] : [])];
+        d.items = [{id: "a", kind: "part", def: "r", ref: "R1", value: "", link: "a", x: 20, y: 20, angle: 0, pinNets: {}, ...(board && {layer: "Top"})}, ...(board ? [{id: "t", kind: "track", net: "A", layer: "Top", width: .25, points: [[5, 30], [55, 30]]}] : [{id: "j", kind: "junction", x: 40, y: 10}])];
         if (board) d.outline = [[0, 0], [60, 0], [60, 40], [0, 40]];
         await h.replaceProject(p, {force: true, copy: true}); h.selectDocument(d.id); h.setTool("select"); h.view().restoreCamera({...h.view().camera(), cx: 30, cy: 20, scale: 14}); h.canvas().focus();
       }, {kind, def: DEF});
       await wait(); await page.mouse.move(...await at(clicks.at(-1) || [30, 14])); await run(() => { texts.length = 0; });
-      if (action === "net-click") { await page.keyboard.down("ControlOrMeta"); await click([10, 30]); await page.keyboard.up("ControlOrMeta"); }
+      if (action === "route-follow") await run(() => { WaffleNavHost.act("route"); WaffleNavHost.executeKey("route-follow"); });
+      else if (action === "net-click") { await page.keyboard.down("ControlOrMeta"); await click([10, 30]); await page.keyboard.up("ControlOrMeta"); }
       else await run(({action, def}) => { if (action === "place") WaffleNavHost.placeDef(WaffleNavHost.project().library.find(d => d.id === def) || WaffleNavHost.defs().get(def), WaffleNavHost.doc().kind); else WaffleNavHost.act(action); }, {action: action === "tune" ? "length-tune" : action, def: "r"});
       await wait(120); for (const p of clicks) await click(p);
       // The commands of the text on show, and the key that it gave each.
@@ -86,12 +87,19 @@ const SETS = ["altium", "classic", "kicad", "vscode", "allegro", "modern", "rts"
         }
       }
     }
+    // In the hand, a part turns with the key that changes the corners of a junction: the text names it for the junction only.
+    for (const set of SETS.slice(0, 7)) for (const [kind, object, key] of [["pcb", [20, 20], ""], ["schematic", [20, 20], ""], ["schematic", [40, 10], "Shift+Space"]]) {
+      await keys(set); await start(kind, ["drag-object"]); await wait(200); await click(object); await page.mouse.move(...await at([object[0] + 4, object[1] + 2]), {steps: 3}); await wait();
+      const [said, shown] = await run(key => { WaffleNavHost.act("move-corner-mode"); ran.length = 0; return [document.querySelector("#status").textContent, key && WaffleKeymap.display(key)]; }, key);
+      if (!said.startsWith("Move corner mode: ") || (key ? !said.includes(shown + " cycles") : said.includes("cycles"))) failures.push([set, kind, object, said].join(" "));
+      if (key) { await press(key); await wait(30); if (await run(() => ran.at(-1)) !== "move-corner-mode") failures.push([set, kind, object, key, "runs", await run(() => ran.join())].join(" ")); }
+    }
     // The menu entry shows the key of what it runs, in the map as it is.
     await keys("moved"); await start("pcb", ["hud"]); await page.locator('.work-menu[data-menu="edit"] > summary').click();
     const [badge, key] = await run(() => { const n = document.querySelector('.work-menu[data-menu="edit"] [data-action="rotate-cw"]'); return [n.dataset.hint, WaffleKeymap.display(WaffleKeymap.hintKey("rotate-cw", "pcb"))]; });
     assert.ok(key && badge === key, "Rotate selection shows " + badge + ", not " + key);
     const silent = Object.entries(STARTS).flatMap(([kind, list]) => list.map(([a]) => kind + " " + a)).filter(x => !named.has(x));
-    assert.deepEqual(silent, [], "these texts name no key"); assert.deepEqual(failures, []); assert.deepEqual(errors, []);
+    assert.deepEqual(failures, []); assert.deepEqual(silent, [], "these texts name no key"); assert.deepEqual(errors, []);
     console.log("PASS " + pressed + " keys named by the status texts of tools, in " + SETS.length + " key maps, each run the command they are named for.");
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

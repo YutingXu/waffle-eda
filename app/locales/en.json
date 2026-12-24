@@ -2238,7 +2238,7 @@
   "keys.no_closed_document_to_reopen": "No closed document to reopen.",
   "keys.only_one_document_is_open": "Only one document is open.",
   "keys.open_documents": "Open documents",
-  "keys.open_documents_release_ctrl_to_switch_esc_to_can": "Open documents · release Ctrl to switch, Esc to cancel",
+  "keys.open_documents_release_the_keys_to_switch_esc_to": "Open documents · release the keys to switch, Esc to cancel",
   "keys.pcb_layout": "PCB layout",
   "keys.rename_designator_or_net": "Rename designator or net",
   "keys.routing": "Routing",

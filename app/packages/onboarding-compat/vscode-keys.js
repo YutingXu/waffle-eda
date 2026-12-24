@@ -79,7 +79,7 @@ globalThis.WaffleVSKeys = (() => {
     if (!sw) {
       const box = el("div", "ui-popover vsk-switch"), ul = el("ul", "ui-list");
       ul.setAttribute("role", "listbox"); ul.setAttribute("aria-label", t("Open documents"));
-      box.append(el("div", "vsk-switch-head", t("Open documents · release Ctrl to switch, Esc to cancel")), ul); doc.body.append(box);
+      box.append(el("div", "vsk-switch-head", t("Open documents · release the keys to switch, Esc to cancel")), ul); doc.body.append(box);
       sw = {box, ul, list, at: 0};
       const up = e => { if (e.key === "Control" || e.key === "Meta" || e.key === "Alt") finish(true); };
       const key = e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(false); } else if (e.key === "Enter") { e.preventDefault(); finish(true); } };
@@ -169,8 +169,8 @@ globalThis.WaffleVSKeys = (() => {
 
   // ------------------------------------------------------------------ cheat sheet overlay
   // The live key map, grouped by context: Single keys (tool letters such as W, R, V, with or without Shift), Global,
-  // Schematic, PCB, Routing, Chords (sequences), and Lists, whose keys work in the one list that has the keyboard. A row
-  // with a key that another row also has says where it applies.
+  // Schematic, PCB, Routing, Chords (sequences), and Lists, whose keys work in the one list that has the keyboard. A key
+  // that another command also has says where it applies, and the keys of a command that apply in other places have a row each.
   const GROUPS = ["Single keys", "Global", "Schematic", "PCB", "Routing", "Chords", "Lists"];
   function sheet(kind) {
     const K = KM(), groups = new Map(GROUPS.map(g => [g, new Map()])), users = new Map();
@@ -181,13 +181,17 @@ globalThis.WaffleVSKeys = (() => {
         : /^(Shift\+)?[A-Z]$/.test(rec.key) ? "Single keys"
         : k.pcb && k.schematic ? "Global" : k.pcb ? "PCB" : "Schematic";
       const rows = groups.get(g), title = rec.label && g === "Chords" ? rec.command.title : rec.command.titles?.[kind] || rec.command.title;
-      const row = rows.get(rec.id) || {id: rec.id, title, keys: [], where: []};
-      if (!row.keys.includes(rec.key)) row.keys.push(rec.key);
-      const where = users.get(rec.key).size > 1 && (K.describeWhen(K.contextOf(rec.command.when, rec.when)) || t("Everywhere else"));
-      if (where && !row.where.includes(where)) row.where.push(where);
+      const row = rows.get(rec.id) || {id: rec.id, title, keys: new Map()};
+      const where = users.get(rec.key).size > 1 ? K.describeWhen(K.contextOf(rec.command.when, rec.when)) || t("Everywhere else") : "";
+      row.keys.set(rec.key, (row.keys.get(rec.key) || new Set()).add(where));
       rows.set(rec.id, row);
     }
-    return GROUPS.map(g => ({group: g, rows: [...groups.get(g).values()]})).filter(x => x.rows.length);
+    const byPlace = ({id, title, keys}) => {
+      const places = new Map();
+      for (const [key, at] of keys) { const where = [...at].join("; "); places.set(where, [...places.get(where) || [], key]); }
+      return [...places].map(([where, keys]) => ({id, title, keys, where}));
+    };
+    return GROUPS.map(g => ({group: g, rows: [...groups.get(g).values()].flatMap(byPlace)})).filter(x => x.rows.length);
   }
   // A pending sequence prefix (P, T W …): its continuations, from the keys typed in the last 2 s.
   let typed = [];
@@ -259,7 +263,7 @@ globalThis.WaffleVSKeys = (() => {
         for (const r of g.rows) {
           const dt = el("dt", null, r.title), dd = el("dd");
           for (const key of r.keys) { const kb = el("span", "kcs-keys"); kb.append(WaffleShortcut.render(key)); dd.append(kb); }
-          if (r.where?.length) dt.append(el("small", "kcs-where", r.where.join("; ")));
+          if (r.where) dt.append(el("small", "kcs-where", r.where));
           const wrap = el("div", "kcs-row"); wrap.dataset.q = [r.title, r.id, ...r.keys.flatMap(k => [k, K.display(k), K.display(k, true)])].join(" ").toLowerCase(); wrap.append(dt, dd); dl.append(wrap);
         }
         col.append(dl); body.append(col);

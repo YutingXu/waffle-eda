@@ -718,10 +718,15 @@ KM.setBindings("fit",[{key:"F"}]);assert.notEqual(KM.table(),t1);KM.resetAll();
 {
   KM.setPreset("altium");
   const {sheet}=WaffleVSKeys,rows=kind=>sheet(kind).flatMap(g=>g.rows.map(r=>({...r,group:g.group}))),row=(kind,id)=>rows(kind).find(r=>r.id===id);
-  assert.match(row("pcb","route-bend").where.join(),/while routing/i);assert.ok(row("pcb","rotate-ccw").where.length,"Space is on more than one row");
-  assert.deepEqual(row("pcb","save").where,[],"Ctrl+S is on one");
+  assert.match(row("pcb","route-bend").where,/while routing/i);assert.ok(row("pcb","rotate-ccw").where,"Space is on more than one row");
+  assert.equal(row("pcb","save").where,"","Ctrl+S is on one");
+  // Keys that apply in other places have a row each: here the two corner commands exchange theirs while a board is routed.
+  globalThis.WafflePref={get:(k,d)=>k==="routing.spaceCyclesCorner"||d};KM.setPlatform();
+  const corners=id=>rows("pcb").filter(r=>r.id===id).map(r=>[r.keys.join(),/^On boards, while routing$/.test(r.where)]);
+  assert.deepEqual(corners("route-bend"),[["Space",false],["Shift+Space",true]]);assert.deepEqual(corners("route-mode"),[["Shift+Space",false],["Space",true]]);
+  delete globalThis.WafflePref;KM.setPlatform();
   const list=KM.registerCommand({id:"test-list",title:"Rename in the list",focus:"views",when:"pcb",defaultKeys:"F2"});
-  assert.equal(row("pcb","test-list").group,"Lists");assert.match(row("pcb","test-list").where.join(),/Saved views list/);list.dispose();
+  assert.equal(row("pcb","test-list").group,"Lists");assert.match(row("pcb","test-list").where,/Saved views list/);list.dispose();
 }
 // The shortcuts pages show a key with a backtick in it as such a key: two backticks around it, each with a space.
 for(const page of ["shortcuts.md","keymap-modern-mac.md"])assert.doesNotMatch(require("node:fs").readFileSync(require("node:path").join(__dirname,"../../docs",page),"utf8"),/```|[^ `]``/,page);

@@ -1223,10 +1223,11 @@ globalThis.WaffleKeymap = (() => {
     return "";
   }
   // The key of a command that a sentence names: the one that works now, else at rest or with the `facts` given, else in
-  // the first state of such a document where the command has one.
+  // the first state of such a document where the command has one. With an object in hand there is no such later state: the
+  // key would do something else to it.
   function sentenceKey(id,kind=host()?.doc?.()?.kind,facts){
-    const h=facts?null:host(),now=h?.keyState&&h.doc()?.kind===kind?keyIn(id,h.keyState({target:h.canvas()})):"";
-    return now||hintKey(id,kind,facts)||(table().byCommand.get(id)?.length?contexts().filter(s=>s.kind===kind&&s.canvas).reduce((key,s)=>key||keyIn(id,s),""):"");
+    const h=facts?null:host(),now=h?.keyState&&h.doc()?.kind===kind?h.keyState({target:h.canvas()}):null;
+    return now&&keyIn(id,now)||hintKey(id,kind,facts)||(!now?.carrying&&!now?.dragging&&table().byCommand.get(id)?.length?contexts().filter(s=>s.kind===kind&&s.canvas).reduce((key,s)=>key||keyIn(id,s),""):"");
   }
   // A sentence names a command, not its key: "Click to start routing.[ {route-bend} changes the corner direction.]".
   // What stands in brackets goes when a command in it has no key ("[press {drc}|run a check]": then the second part stays);

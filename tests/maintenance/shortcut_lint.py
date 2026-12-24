@@ -37,21 +37,24 @@ MENU_LABEL = re.compile(r"(?<![\w$.])label\s*:")
 MENU_ADVICE = ("a menu command names its own key. Give it the keymap `action` instead "
                "(register a list's keys with WaffleKeymap.registerCommand `focus`, as app/lazy.js LIST_COMMANDS does)")
 
-# A sentence that names a key the user can move: in a chord, after "press", before what it does, or as a sequence or a
-# function key in parentheses. A letter alone in parentheses is a key after what a control does, as in "Fit view (F)", and a
-# unit or a name elsewhere, as in "Voltage (V)" and "Target (B)". "Tab width" and "R and C" name no key.
+# A sentence that names a key the user can move: in a chord, after "press", "use" or "release", before a colon or what it
+# does, beside a {command}, or in parentheses. A letter alone in parentheses is a key after what a control does, as in "Fit
+# view (F)", and a unit or a name elsewhere, as in "Voltage (V)" and "Target (B)". "Tab width", "R and C" and "Layer A shows
+# copper" name no key.
 NAMED = r"F(?:[1-9]|1\d|2[0-4])|Space(?:bar)?|Tab|Backspace|Delete|Home|End|Page ?(?:Up|Down)|[A-Z](?:,? [A-Z\d])+"
 MOVABLE = rf"(?:{NAMED}|[A-Z\d*+\[\],./])"
 DOES = (r"(?:accept|add|change|clear|close|cycle|delete|draw|drop|edit|end|finish|fit|flip|go|hide|keep|mirror|move|name|open|pan|"
-        r"pick|place|remove|restore|reverse|rotate|route|select|show|splits?|start|step|stop|switch(?:e)?|take|toggle|turn|undo|undoe|zoom)s")
+        r"pick|place|remove|restore|reverse|rotate|route|select|show|splits?|start|step|stop|switch(?:e)?|take|toggle|turn|undo|undoe|zoom|rename)s")
 DO = (r"(?:Accept|Add|Change|Choose|Clear|Close|Copy|Cycle|Delete|Draw|Edit|End|Find|Finish|Fit|Flip|Go|Hide|Hold|Keep|Lock|Measure|Mirror|"
       r"Move|Open|Pan|Paste|Pick|Pin|Place|Remove|Rename|Reset|Reverse|Rotate|Route|Select|Show|Start|Step|Stop|Swap|Switch|Toggle|Turn|"
       r"Undo|Unlock|Unpin|Use|Zoom)")
 SENTENCE_KEY = re.compile(
     rf"(?<![\w{{+-])(?:{MOD}|[⌘⌃⌥⇧])(?:\s*[+/]\s*(?:{MOD}|[⌘⌃⌥⇧]))*\s*\+\s*(?:{MOVABLE}|[a-z])(?![\w}}])|[⌘⌃⌥⇧]+{MOVABLE}(?!\w)"
-    rf"|\b(?:[Pp]ress(?:es|ing)?|[Hh]it|[Tt]ap|[Hh]old|key)\s+{MOVABLE}(?![\w'’}}-])"
-    rf"|(?<![\w{{.+(-])(?:{NAMED}|[A-Z*+])(?: key)? (?:again )?{DOES}\b"
-    r"|\((?:F(?:[1-9]|1\d|2[0-4])|[A-Z](?:,? [A-Z\d])+)\)"
+    rf"|\b(?:[Pp]ress(?:es|ing)?|[Hh]it|[Tt]ap|[Hh]old|key)\s+(?:the )?(?:{MOVABLE}(?![\w'’}}-])|[a-z](?= to\b))"
+    rf"|\b(?:[Uu]se|[Tt]ype|[Rr]elease)\s+(?:the )?(?:(?:{NAMED})(?![\w'’}}-])|[A-Z\d](?= to\b))|\b[Rr]elease {MOD} to\b"
+    rf"|(?<![\w{{.+(-])(?:{NAMED})(?: key)? (?:again )?{DOES}\b|(?:^|[.!?;,:·\[]|\b(?:and|or|then|while)) ?[A-Z*+](?: key)? (?:again )?{DOES}\b"
+    rf"|(?:^|[.!?;,·\[] ?)(?:F\d+|Space(?:bar)?|Tab|Backspace): [a-z]|\}} or {MOVABLE}(?!\w)"
+    rf"|\((?:{NAMED})(?:(?:,| or| /) (?:{NAMED}))*\)"
     rf"|(?:^|[.!?\[] ?){DO}\b[^.()\"“]*\([A-Z*/]\)")
 SLOT = re.compile(r"\{([\w:.-]+)\}")
 SECTION = re.compile(r"\[([^\[\]]*\{[\w:.-]+\}[^\[\]]*)\]")
@@ -60,7 +63,8 @@ PRESETS = "app/shell/commands-keymap/keymap-presets.js"  # Its notes on each set
 # Texts about keys that no command has, or about another program or key set than the one in use: so many in each file.
 OWN_TEXT = {
     "app/packages/eco-netlist/netlist-view.js": (1, "Tab moves the focus"),
-    "app/packages/editor-tools/clip-history.js": (3, "the clipboard history's own keys"),
+    "app/packages/editor-tools/clip-history.js": (4, "the clipboard history's own keys"),
+    "app/packages/editor-tools/variants-ui.js": (1, "the variants table's own key"),
     "app/packages/fab-outputs/gerber-diff.js": (1, "the Gerber comparison's own keys"),
     "app/packages/fab-outputs/gerber-view.js": (2, "the Gerber viewer's own keys"),
     "app/packages/history-diff-merge/diff-view.js": (11, "the comparison's own keys"),
@@ -69,8 +73,9 @@ OWN_TEXT = {
     "app/packages/onboarding-compat/tutorial.js": (1, "a key of KiCad"),
     "app/packages/pcb-editing/component-classes-ui.js": (1, "the + button"),
     "app/packages/review/review-annotate.js": (2, "Annotate mode's own keys"),
+    "app/packages/view3d/view3d-edit.js": (2, "Snap face's own keys"),
     "app/shell/navigation/nets-table.js": (2, "the nets list's own keys"),
-    "app/shell/palette-search/palette-view.js": (1, "aria-keyshortcuts"),
+    "app/shell/palette-search/palette-view.js": (2, "the palette's own keys"),
     "app/shell/prefs-theme-i18n/prefs-routing.js": (1, "the name of a preference about Space"),
 }
 
@@ -208,6 +213,16 @@ def sentences(path, source):
             yield match.start(), match[1] or match[2]
 
 
+def run_on(path, source):
+    """Lines of the sentences where words run together, or stand two spaces apart, with or without the keys in [brackets]."""
+    for at, text in sentences(path, source):
+        for pick in (0, 1) if "\n" not in text and SECTION.search(text) else ():
+            filled = SECTION.sub(lambda m: "\0" + (m[1].split("|") + [""])[pick] + "\0", text)
+            if re.search(r"[\w.,;:!?)}]\0+[\w{]| \0+ ", filled):
+                yield 1 + source.count("\n", 0, at)
+                break
+
+
 def sentence_keys(path, source):
     """Lines of the sentences that name a movable key themselves."""
     return [1 + source.count("\n", 0, at) for at, text in sentences(path, source) if SENTENCE_KEY.search(text)]
@@ -265,6 +280,7 @@ def check(root, app):
                 out += [f"{path}:{line}: {SENTENCE_ADVICE}." for line in found]
             elif len(found) < allowed:
                 out.append(f"{path}: names {len(found)} keys in its texts; OWN_TEXT still allows {allowed}.")
+            out += [f"{path}:{line}: the words around a [part with a key] run together, or are two spaces apart." for line in run_on(path, text)]
             out += [f"{path}:{line}: {{{name}}} in a sentence is not a command." for line, name in unknown_commands(path, text, ids)]
         out += [f"{path}:{line}: {message}. Use WaffleShortcut.render." for line, message in problems(path, text)]
         if path.startswith("app/") and path.endswith(".js"):
@@ -309,6 +325,12 @@ def self_test():
     assert sentence_keys("app/example.js", said) == [2, 3, 4, 5, 7, 8]
     assert sentence_keys("app/index.html", '<b title="Place via (P, V)">x</b><p>Press Q to go on.</p>') == [1, 1]
     assert not sentence_keys("app/example.js", good)
+    for text in ("while moving (M S or M D)", "release Ctrl to switch", "Space: rotate, Tab: edit", "Use F5 to refresh.", "Rotate (Space)", "Type 5 to follow",
+                 "F2 renames it", "Press the L key", "Press r to rotate", "Press {route-bend} or Q to go on", "Click, and Q switches units"):
+        assert sentence_keys("app/example.js", repr(text)), text
+    for text in ("Layer A shows copper", "Pin A shows one", "Net Z starts here", "Use A and B", "Release the button to place", "Type: resistor"):
+        assert not sentence_keys("app/example.js", repr(text)), text
+    assert list(run_on("app/example.js", """a("Start a route[, then press {x-y}|first] to go.");\nb("Go.[ {x-y} turns.] Now[ ({x-y})].");\nc("Go [{x-y}] now.");""")) == [1, 3]
     ids = command_ids(['K.registerCommand({id: "route-bend"}); K.registerCommand({id: "undo", key: "bus-next"});'])
     assert not list(unknown_commands("app/example.js", good + 'info("[{bus:next}] {name}[ {n}]", {n: 2})', ids))
     assert [name for _, name in unknown_commands("app/example.js", 'info("A.[ {route-bnd} turns.][ ({redo})]")', ids)] == ["redo", "route-bnd"]

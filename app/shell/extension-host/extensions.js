@@ -2840,7 +2840,11 @@ globalThis.WaffleExtensions = (() => {
       const contributions = [
         ...(c.commands || []).map(x => ["Command", x.title + "  (" + x.command + (x.when ? ", when " + x.when : "") + ")"]),
         ...Object.entries(c.menus || {}).flatMap(([menu, items]) => items.map(x => ["Menu · " + menu, x.title || registry?.commands.get(x.command)?.title || x.command])),
-        ...(c.keybindings || []).map(x => { const v = el("span", null, "ui-prop-value"); const key = WaffleKeymap.hintKey(x.command) || x.key; v.append(WaffleShortcut.render(key, {variant:"inline"}), " → ", x.command); return ["Key", v]; }),
+        // The keys as the user has them; while the extension is off, those that it asks for.
+        ...[...new Set((c.keybindings || []).map(x => x.command))].map(id => {
+          const v = el("span", null, "ui-prop-value"), keys = WaffleKeymap.command(id) ? WaffleKeymap.bindingsFor(id) : c.keybindings.filter(x => x.command === id);
+          v.append(...keys.length ? keys.flatMap((x, i) => [i ? " / " : "", WaffleShortcut.render(x.key, {variant:"inline"})]) : ["None"], " → ", id); return ["Key", v];
+        }),
         ...(c.panels || []).map(x => ["Panel", x.title + (x.location === "dialog" ? " (floating)" : " (right dock)")])
       ];
       if (contributions.length) detail.append(K.section("Contributions", {}, ...contributions.map(([key, value]) => K.propRow(key, value))));
