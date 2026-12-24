@@ -616,6 +616,12 @@ globalThis.WaffleFolderProjectEngine = (() => {
       }
       return {project:root.project};
     }
+    // The order every folder host installs a new project in: attachments, then the files that name them, then the
+    // manifest. A save that is interrupted then never leaves a file naming an attachment the folder lacks.
+    function installOrder(rows, manifestPath) {
+      const place = ({path}) => path === manifestPath ? 2 : path.startsWith("assets/") ? 0 : 1;
+      return rows.slice().sort((a,b) => place(a) - place(b));
+    }
     function copyPlan({files,plan,original,manifest:target}) {
       const rows = new Map(files.map(row => [row.path,row]));
       for (const change of plan) {
@@ -643,7 +649,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
       const rename = new Set([...rows.keys()].map(codec.pathKey));
       if (rename.has(codec.pathKey(target))) throw Error("The folder manifest name collides with a project member.");
       rows.set(target,{...manifestRow,path:target});
-      return [...rows.values()].map(({path,data,bytes,text}) =>
+      return installOrder([...rows.values()],target).map(({path,data,bytes,text}) =>
         ({path,expected:null,data:data ?? dataOf(bytes || utf8.encode(text))}));
     }
     function conversionMembers() {
@@ -897,10 +903,10 @@ globalThis.WaffleFolderProjectEngine = (() => {
           const digests = rows.map(r => ({path:r.path,sha256:codec.sha256(r.bytes)}));
           digests.push(...(m.extraMembers || []));
           rows.push({path:manifestPath,bytes:codec.serialize(root)});
-          const plan = [
+          const plan = installOrder([
             ...(m.extras || []).map(({path,expected,text,data}) => ({path,expected,data:data ?? dataOf(utf8.encode(text))})),
             ...rows.map(({path,bytes}) => ({path,expected:null,data:dataOf(bytes)}))
-          ];
+          ],manifestPath);
           return {plan,projectId:root.header.id,version:model.projectVersion(root,digests,conversion.files)};
         }
         default: throw Error("Unknown folder project worker action " + op + ".");
