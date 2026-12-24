@@ -10,7 +10,12 @@
 //
 // Every value in a data file is either plain or {v, src, q?} (src names an entry of `sources`, which
 // carries the URL and the date it was read) or {v, unverified:true, note} (a conservative default the
-// source pages did not confirm). The UI shows both.
+// source pages did not confirm). The UI shows both. A preset read later than the rest of its file has its own
+// dataVersion, retrieved and sources, so that adding it does not mark boards on the older presets as out of date.
+//
+// A stackup with main.flex is a flexible circuit: the board's main stack becomes flex and the preset adds the
+// flex rules. Bend lines, stiffeners and a single region stay; a board with several regions or substacks keeps
+// its own stack.
 //
 //   WaffleFabPresets.define(data)              register a vendor file (the loaders call this)
 //   WaffleFabPresets.load(vendor) -> Promise    lazy-load a vendor file in the app
@@ -19,6 +24,7 @@
 //   WaffleFabPresets.apply(project, doc, id, {defs})  apply inside the caller's undoable edit; idempotent
 //   WaffleFabPresets.update(doc)               the recorded preset against the current data (diff)
 //   WaffleFabPresets.limits(doc | id)          numeric DFM limits for WaffleDFM
+//   WaffleFabPresets.nearest(doc, layers, vendor)     the preset to check a board against when it records none
 //   WaffleFabPresets.outputLayout(vendor)      the order-upload layout output-jobs.js reads
 //   WaffleFabPresets.headless(op, args, env)   MCP: list_fab_presets, apply_fab_preset
 //
@@ -33,7 +39,7 @@ globalThis.WaffleFabPresets = (() => {
   const round = v => Math.round(v * 1e6) / 1e6 + 0;
   const clone = o => JSON.parse(JSON.stringify(o));
   const data = new Map();
-  const fail = m => { throw Error(m); };
+  const fail = m => { throw Object.assign(Error(m), {quiet:true}); }; // a refusal: the caller shows the reason
 
   // ---------------------------------------------------------------- data files
   function readData(raw) {
@@ -113,8 +119,8 @@ globalThis.WaffleFabPresets = (() => {
       const key = d.vendor + "|" + d.dataVersion + "|" + id;
       if (!cache.has(key)) {
         const p = resolveIn(d, id);
-        p.vendor = d.vendor; p.dataVersion = d.dataVersion; p.retrieved = d.retrieved; p.notice = d.notice;
-        p.sources = clone(d.sources);
+        p.vendor = d.vendor; p.dataVersion ??= d.dataVersion; p.retrieved ??= d.retrieved; p.notice = d.notice;
+        p.sources = clone({...d.sources, ...p.sources});
         p.hash = hash(JSON.stringify(canon(p)));
         cache.set(key, Object.freeze(p));
       }
@@ -123,6 +129,13 @@ globalThis.WaffleFabPresets = (() => {
     return null;
   }
   const list = () => [...data.values()].flatMap(d => d.presets.map(p => get(p.id)));
+  const flexible = p => !!p.stackup?.main?.flex;
+  // The preset nearest a board's copper count, flexible for a flexible board where there is one. Variants are left out.
+  function nearest(doc, layers, vendor) {
+    const all = list().filter(p => !p.variant && (!vendor || p.vendor === vendor)), flex = !!doc?.stackup?.main?.flex;
+    const same = all.filter(p => flexible(p) === flex);
+    return (same.length ? same : all).sort((a, b) => Math.abs(a.layers - layers) - Math.abs(b.layers - layers))[0] || null;
+  }
   function canon(v) {
     if (Array.isArray(v)) return v.map(canon);
     if (!plain(v)) return v;
@@ -148,12 +161,12 @@ globalThis.WaffleFabPresets = (() => {
     walk(p, "");
     return out;
   }
-  // The source of one value: {url, title, retrieved, quote} or {unverified, note}.
+  // The source of one value: {url, title, retrieved, quote, note} or {unverified, note}.
   function sourceOf(p, x) {
     if (!plain(x)) return null;
     if (x.unverified) return {unverified: true, note: x.note || ""};
     const s = x.src && p.sources?.[x.src];
-    return s ? {url: s.url, title: s.title, retrieved: s.retrieved, quote: x.q || ""} : null;
+    return s ? {url: s.url, title: s.title, retrieved: s.retrieved, quote: x.q || "", note: x.note || ""} : null;
   }
   // Numeric DFM limits of a preset (or of the preset recorded on a board).
   function limits(ref) {
@@ -162,7 +175,7 @@ globalThis.WaffleFabPresets = (() => {
     const L = {};
     for (const [k, x] of Object.entries(p.limits)) L[k] = val(x);
     L.layers = p.layers;
-    L.thickness = val(p.build?.thickness);
+    L.thickness = val(p.build?.thickness); L.material = val(p.build?.material);
     L.minSize = val(p.board?.minSize); L.maxSize = val(p.board?.maxSize);
     for (const [k, x] of Object.entries(p.capabilities || {})) L[k] = val(x);
     L.preset = p.id; L.name = p.name; L.vendor = p.vendor;
@@ -197,17 +210,25 @@ globalThis.WaffleFabPresets = (() => {
   const layerText = l => l.name + " · " + l.type + (l.dielectric ? " (" + l.dielectric + ")" : "") + " · " + round(l.thickness) + " mm" + (l.dk ? " · Dk " + l.dk : "");
   function stackPlan(project, doc, defs, p) {
     const S = ST(), before = S.get(doc, defs), oldKeys = S.copperLayers(doc, defs);
-    if (before.substacks?.length || before.regions?.length || before.bends?.length)
-      return {ok: false, skipped: true, problems: ["The board has rigid-flex substacks or regions: the preset leaves its layer stack alone. Apply the stack-up in the Layer Stack Manager."], changes: []};
+    if (before.substacks?.length || before.regions?.length > 1)
+      return {ok: false, skipped: true, problems: [flexible(p)
+        ? "The board has rigid-flex substacks or regions. This preset is one flexible stack, not a rigid-flex build, so it leaves the board's layer stack alone."
+        : "The board has rigid-flex substacks or regions: the preset leaves its layer stack alone. Apply the stack-up in the Layer Stack Manager."], changes: []};
     const layers = stackLayers(p), cu = layers.filter(S.isCopper);
     cu.forEach((l, i) => { const was = i === 0 ? "Top" : i === cu.length - 1 ? "Bottom" : S.keyAt(i, cu.length); if (oldKeys.includes(was)) l.source = was; });
     const presetProfiles = profilesFor(p, layers), ours = new Set(presetProfiles.map(x => x.id));
     const keep = oldKeys.length === cu.length ? (before.impedanceProfiles || []).filter(x => !ours.has(x.id)) : [];
-    const result = S.plan(doc, defs, layers, {project, drillPairs: [], extras: {impedanceProfiles: [...keep, ...presetProfiles]}});
+    // Bend lines, stiffeners, a region and custom materials name no copper layer: they stay as they are.
+    const flex = flexible(p), turned = flex === !!before.main?.flex ? null : flex ? "flexible" : "rigid";
+    // A name of the user's own stays with the stack; one a preset gave goes with it.
+    const name = list().some(x => x.stackup?.main?.name === before.main?.name) ? p.stackup.main?.name : before.main?.name || p.stackup.main?.name;
+    const extras = {...before, main: turned ? {name, flex} : before.main, impedanceProfiles: [...keep, ...presetProfiles]};
+    const result = S.plan(doc, defs, layers, {project, drillPairs: [], extras});
     if (!result.ok) return {ok: false, problems: result.problems, changes: []};
     const next = result.stackup;
     next.source = "preset:" + p.id;
     const a = before.layers, b = next.layers, changes = [];
+    if (turned) changes.push({kind: "changed", from: "Board · " + (flex ? "Rigid" : "Flexible"), text: "Board · " + (flex ? "Flexible" : "Rigid")});
     for (let i = 0; i < Math.max(a.length, b.length); i++) {
       const x = a[i], y = b[i];
       if (!x) changes.push({kind: "added", text: layerText(y)});
@@ -216,14 +237,13 @@ globalThis.WaffleFabPresets = (() => {
     }
     const was = JSON.stringify(canon(stripDerived(doc.stackup || null))), now = JSON.stringify(canon(stripDerived(next)));
     if (was !== now && !changes.length) changes.push({kind: "changed", text: "Impedance profiles and stack-up settings"});
-    return {ok: true, problems: [], changes, same: was === now, result, layers: S.copperLayers({...doc, stackup: next}, defs).length,
+    return {ok: true, problems: [], changes, same: was === now, turned, result, layers: S.copperLayers({...doc, stackup: next}, defs).length,
       thickness: round(next.layers.reduce((s, l) => s + (l.thickness || 0), 0))};
   }
   function stripDerived(st) { if (!st) return null; const c = clone(st); delete c.derived; return c; }
 
   // ---------------------------------------------------------------- rules
   const R = () => globalThis.WaffleRules || fail("Design rules are unavailable in this build.");
-  const COVERED = ["clearance", "width", "viaStyle", "holeSize", "annularRing", "holeToHole", "boardOutlineClearance", "solderMask", "silkToMask"];
   function ruleRecords(p) {
     const L = limits(p), short = p.vendor, Rs = R();
     const scopes = globalThis.WaffleDesignQueryRecord;
@@ -244,6 +264,14 @@ globalThis.WaffleFabPresets = (() => {
       base("mask", "solderMask", "Solder Mask Expansion", {expansion: L.maskExpansion}),
       base("silk", "silkToMask", "Silk To Mask", {gap: L.silkToPad})
     ];
+    if (flexible(p)) {
+      const [static1, static2, staticMulti] = L.bendStatic, [dynamic1, dynamic2, dynamicMulti] = L.bendDynamic;
+      out.push(base("flexvias", "flexVias", "Flex Via Keepout", {allowInFlex: true, bendKeepout: L.viaToBend}),
+        base("bend", "bendRadius", "Minimum Bend Radius", {static1, static2, staticMulti, dynamic1, dynamic2, dynamicMulti}),
+        base("bendparts", "bendKeepout", "Bend Zone Components", {keepout: L.partToBend, padKeepout: L.padToBend}),
+        base("stiffeners", "stiffener", "Stiffener Placement", {padMargin: L.stiffenerBeyondPad}),
+        base("coverlay", "flexBuild", "Flex Construction", {coverlayExpansion: L.maskExpansion, minWeb: L.maskWeb, stiffenerGap: L.stiffenerToBend}));
+    }
     // Plated component holes have their own (larger) ring: a query-scoped rule ahead of the via ring.
     out.splice(5, 0, {...base("pthring", "annularRing", "Annular Ring (PTH)", {min: L.pthRing}, scopes.create("pad")), priority: 0});
     return out;
@@ -253,7 +281,11 @@ globalThis.WaffleFabPresets = (() => {
   const otherSet = r => typeof r.set === "string" && r.set.toLowerCase() !== "default";
   function rulesPlan(project, doc, p) {
     const rules = R(), key = rules.presetRuleKey;
-    const current = rules.migrate(rules.stored(doc, project)), records = ruleRecords(p), covered = new Set(records.map(r => r.type));
+    const current = rules.migrate(rules.stored(doc, project)), records = ruleRecords(p), own = new Set(records.map(r => r.type));
+    // A type only the last preset covered (the flex rules) goes back to Waffle's default rule.
+    const left = new Set(current.list.filter(r => key(r)?.startsWith("fp-") && !otherSet(r) && !own.has(r.type)).map(r => r.type));
+    if (left.size) records.push(...rules.create().list.filter(r => left.has(r.type)));
+    const covered = new Set(records.map(r => r.type));
     const kept = [], replaced = [];
     const sig = r => r.type + "|" + JSON.stringify(r.scope) + "|" + JSON.stringify(r.scope2 || null);
     for (const r of current.list) {
@@ -272,7 +304,7 @@ globalThis.WaffleFabPresets = (() => {
       while (names.has(name.toLowerCase())) name = r.name + " " + n++;
       names.add(name.toLowerCase());
       const exact = priorKeys.get(r.presetKey);
-      const previous = exact?.type === r.type ? exact : priorSlots.get(sig(r));
+      const previous = !r.presetKey ? null : exact?.type === r.type ? exact : priorSlots.get(sig(r));
       let id = previous?.id ?? r.id;
       while (ids.has(id)) id = r.id + "-" + n++;
       ids.add(id);
@@ -301,7 +333,7 @@ globalThis.WaffleFabPresets = (() => {
   function recordOf(p) {
     return {format: FORMAT, version: VERSION, vendor: p.vendor, id: p.id, name: p.name, dataVersion: p.dataVersion, hash: p.hash};
   }
-  function boardChecks(doc, p) {
+  function boardChecks(doc, p, stack) {
     const out = [], L = limits(p), ol = Array.isArray(doc?.outline) ? doc.outline : [];
     if (ol.length >= 3) {
       const xs = ol.map(q => q[0]), ys = ol.map(q => q[1]), w = round(Math.max(...xs) - Math.min(...xs)), h = round(Math.max(...ys) - Math.min(...ys));
@@ -309,6 +341,10 @@ globalThis.WaffleFabPresets = (() => {
       if (L.maxSize && (a > Math.max(...L.maxSize) || b > Math.min(...L.maxSize))) out.push({level: "error", text: "The board (" + w + " × " + h + " mm) is larger than " + L.maxSize.join(" × ") + " mm."});
       if (L.minSize && (a < Math.max(...L.minSize) || b < Math.min(...L.minSize))) out.push({level: "warning", text: "The board (" + w + " × " + h + " mm) is smaller than " + L.minSize.join(" × ") + " mm."});
     } else out.push({level: "info", text: "The board has no outline yet: size limits are " + (L.minSize || []).join(" × ") + " to " + (L.maxSize || []).join(" × ") + " mm."});
+    if (stack?.turned === "rigid") {
+      const st = ST().get(doc), n = st.bends?.length || 0;
+      out.push({level: "warning", text: "This preset turns the flexible board rigid." + (n ? " Its " + (n === 1 ? "bend line stays" : n + " bend lines stay") + ", but a rigid board cannot bend." : "")});
+    }
     return out;
   }
   // Profile and preset previews are local to the project and board they read.
@@ -336,7 +372,7 @@ globalThis.WaffleFabPresets = (() => {
     const rules = rulesPlan(project, doc, p), stack = o.stackup === false ? null : stackPlan(project, doc, defs, p);
     const record = recordOf(p), recordSame = JSON.stringify(doc.fabPreset || null) === JSON.stringify(record);
     const noop = rules.same && (!stack || !stack.ok || stack.same) && recordSame;
-    return bindPlan(project, doc, {preset: p, record, recordSame, rules, stack, board: boardChecks(doc, p), unverified: unverified(p), noop,
+    return bindPlan(project, doc, {preset: p, record, recordSame, rules, stack, board: boardChecks(doc, p, stack), unverified: unverified(p), noop,
       summary: summaryOf(rules, stack, recordSame)});
   }
   // noun: what the dialog calls a preset ("profile"); headless results keep "preset".
@@ -346,6 +382,7 @@ globalThis.WaffleFabPresets = (() => {
     if (n("changed")) bits.push(n("changed") + " changed");
     if (n("removed")) bits.push(n("removed") + " removed");
     if (stack?.ok && !stack.same) bits.push("layer stack: " + stack.changes.length + " change" + (stack.changes.length === 1 ? "" : "s"));
+    if (stack?.turned) bits.push("the board becomes " + stack.turned);
     if (stack && !stack.ok) bits.push("layer stack not changed");
     if (!recordSame) bits.push(noun + " recorded on the board");
     return bits.join(", ") || "Nothing to change: the board already uses this " + noun + ".";
@@ -375,7 +412,8 @@ globalThis.WaffleFabPresets = (() => {
     if (pl.noop) return {changed: false, summary: pl.summary, preset: pl.preset.id};
     if (!pl.rules.same) {
       const rules = R();
-      rules.store(doc, project, rules.materializePresetRules(pl.rules.rules, rules.stored(doc, project)));
+      // A preset is the choice of one board (doc.fabPreset): the others keep the rules they share with it.
+      rules.store(doc, project, rules.materializePresetRules(pl.rules.rules, rules.stored(doc, project)), undefined, {alone:true});
     }
     const moved = pl.stack?.ok && !pl.stack.same ? ST().apply(doc, defs, pl.stack.result, touched) : 0;
     doc.fabPreset = pl.record;
@@ -470,7 +508,9 @@ globalThis.WaffleFabPresets = (() => {
   const LIMIT_ROWS = [["track", "Min track"], ["space", "Min spacing"], ["viaDrill", "Min via drill"], ["viaDiameter", "Min via diameter"], ["pthRing", "Min PTH annular ring"],
     ["minHole", "Min hole"], ["npthMin", "Min NPTH"], ["npthSlotMin", "Min unplated slot"], ["pthSlotMin", "Min plated slot"], ["holeToHolePad", "Pad hole to hole"],
     ["edgeClearance", "Copper to routed edge"], ["vScoreClearance", "Copper to V-score"], ["maskWeb", "Min solder mask web"], ["silkWidth", "Min silkscreen line"],
-    ["silkHeight", "Min text height"], ["silkToPad", "Silkscreen to pad"], ["drillTolPlus", "Drill tolerance (+)"], ["acidTrapAngle", "Acid-trap angle"]];
+    ["silkHeight", "Min text height"], ["silkToPad", "Silkscreen to pad"], ["drillTolPlus", "Drill tolerance (+)"], ["acidTrapAngle", "Acid-trap angle", v => v + "°"],
+    ["bendStatic", "Static bend radius, 1 / 2 / 3+ layers", v => v.join(" / ") + " × thickness"], ["bendDynamic", "Dynamic bend radius, 1 / 2 / 3+ layers", v => v.join(" / ") + " × thickness"], ["viaToBend", "Via to bend zone"],
+    ["partToBend", "Component to bend zone"], ["padToBend", "Pad to bend zone"], ["stiffenerToBend", "Stiffener to bend zone"], ["stiffenerBeyondPad", "Stiffener edge beyond pads"]];
   // A library table: header cells, then rows of cells (text or nodes). Number columns are end-aligned.
   function table(head, rows, numbers = []) {
     const t = el("table", null, "ui-table fps-table"), thead = el("thead"), hr = el("tr"), tb = el("tbody");
@@ -551,11 +591,11 @@ globalThis.WaffleFabPresets = (() => {
         main.append(K.section("Layer stack" + (p.stackup?.name ? ": " + p.stackup.name : ""), {}, ...stack));
       }
       // Limits with their sources.
-      const limits = LIMIT_ROWS.filter(([k]) => p.limits[k] != null).map(([k, label]) => {
+      const limits = LIMIT_ROWS.filter(([k]) => p.limits[k] != null).map(([k, label, format = fmtMM]) => {
         const x = p.limits[k], s = sourceOf(p, x), v = val(x), source = el("span");
         if (s?.unverified) source.textContent = "Unverified: " + s.note;
-        else if (s) source.append(s.quote ? "“" + s.quote + "” " : "", el("span", s.title + ", " + s.retrieved, "fps-src", {title: s.url}));
-        return [label, (k === "acidTrapAngle" ? v + "°" : fmtMM(v)) + (s?.unverified ? " ⚠" : ""), source];
+        else if (s) source.append(s.quote ? "“" + s.quote + "” " : "", el("span", s.title + ", " + s.retrieved, "fps-src", {title: s.url}), s.note ? " " + s.note : "");
+        return [label, format(v) + (s?.unverified ? " ⚠" : ""), source];
       });
       const outs = p.outputs || {}, files = [];
       if (outs.gerber) files.push(["Gerber", val(outs.gerber.format) + (val(outs.gerber.x2) ? " with X2" : ", no X2 attributes") + ", " + val(outs.gerber.units) + ", Protel names (.GTL, .GBL, .GTS…), flat " + val(outs.gerber.zip)]);
@@ -608,6 +648,6 @@ globalThis.WaffleFabPresets = (() => {
     });
   }
   globalThis.WaffleNavCommon?.ready?.(attach);
-  return Object.freeze({FORMAT, VERSION, VENDORS, define, readData, load, loadAll, vendors, get, list, unverified, sourceOf, limits, plan, apply, update, recordOf,
+  return Object.freeze({FORMAT, VERSION, VENDORS, define, readData, load, loadAll, vendors, get, list, nearest, unverified, sourceOf, limits, plan, apply, update, recordOf,
     bindPlan, checkPlan, outputLayout, releaseSet, pnpAssemblerFor, profilesFor, ruleRecords, headless, open, manager, attach, val, hash});
 })();

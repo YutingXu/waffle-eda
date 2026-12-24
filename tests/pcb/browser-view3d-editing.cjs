@@ -58,15 +58,20 @@ async function session(browser, efficiency, body, init = () => {}) {
     const act = async a => { await page.evaluate(a => { WaffleNavHost.act(a); }, a); await frame(); };
     const state = () => page.evaluate(() => ({items: JSON.parse(JSON.stringify(WaffleNavHost.doc().items)), steps: WaffleNavHost.undoSteps().history.length, status: document.querySelector("#status").textContent,
       selection: [...WaffleNavHost.selection()], tool: WaffleNavHost.tool(), camera: (({cx, cy, scale, flipped}) => [cx, cy, scale, flipped])(WaffleNavHost.view().camera())}));
-    async function open(items, selection = [], defs = [DEF]) {
-      await page.evaluate(async ({items, selection, defs}) => {
+    // flex: the board is flexible, has a bend line, and shares the project with a rigid board that has the same objects.
+    async function open(items, selection = [], defs = [DEF], flex = false) {
+      await page.evaluate(async ({items, selection, defs, flex}) => {
         globalThis.Waffle3D?.close();
         const project = Waffle.project("3D", defs), d = project.documents.find(x => x.kind === "pcb");
         Object.assign(d, {grid: .5, outline: [[0, 0], [60, 0], [60, 40], [0, 40]], stackup: WaffleStackup.preset(4), items});
+        if (flex) {
+          project.documents.push({...structuredClone(d), id: Waffle.id(), name: "Rigid"});
+          d.name = "Flex"; d.stackup.main = {name: "Flex", flex: true}; WaffleRigidFlex.addBend(d, {a: [45, 0], b: [45, 40]}, new Map());
+        }
         await WaffleNavHost.openProject(project); await WaffleNavHost.selectDocument(d.id);
         const v = WaffleNavHost.view(); v.restoreCamera({...v.camera(), cx: 30, cy: 20, scale: 14, rotation: 0, flipped: false}); WaffleNavHost.redraw();
         WaffleNavHost.select(selection, selection[0]); WaffleNavHost.canvas().focus();
-      }, {items: JSON.parse(JSON.stringify(items)), selection, defs});
+      }, {items: JSON.parse(JSON.stringify(items)), selection, defs, flex});
       await frame();
     }
     const open3D = async () => {
@@ -176,11 +181,36 @@ async function sameAs2D({page, frame, key, act, state, open, open3D, at2, at3, s
     assert.deepEqual((await state()).items, before.items); assert.equal(await page.evaluate(() => Waffle3D.isOpen()), false);
   });
   await check("a folded board refuses every edit", async () => {
-    const [items, selected] = BOARDS["a routed part"]; await open(items, selected); await open3D();
+    const [items, selected] = BOARDS["a routed part"]; await open(items, selected, [DEF], true); await open3D();
     await act("view3d-move"); await page.evaluate(() => [...Waffle3D.viewers.values()][0].fold(1, false));
     for (const a of ["rotate", "rotate-cw", "rotate-ccw", "flip-side", "view3d-rotate", "view3d-move", "move-object", "view3d-snap-face"]) { await act(a); assert.match((await state()).status, /folded/, a); }
     for (const k of ["Space", "l"]) { await key(k); assert.match((await state()).status, /folded/, k); }
     const s = await state(); assert.deepEqual(s.items, items); assert.equal(s.steps, 0); assert.equal(s.tool, "select");
+  });
+  await check("Fold says which bends cannot fold as drawn", async () => {
+    await open(BOARDS["one part"][0], [], [DEF], true);
+    await page.evaluate(() => WaffleNavHost.edit(() => { const d = WaffleNavHost.doc(); WaffleRigidFlex.editBend(d, d.stackup.bends[0].id, {b: [45, 36]}, new Map()); }));
+    await open3D(); await act("view3d-fold");
+    const hud = page.locator(".v3d-hud"), view = page.locator('.v3d-bar button', {hasText: /^View$/});
+    assert.match(await hud.textContent(), /does not cut across its flex region, so it cannot fold/);
+    await view.click();
+    assert.match(await page.locator(".v3d-pop .ui-notice[data-tone=warning]").textContent(), /cannot fold\. Extend the bend line/);
+    await page.evaluate(() => [...Waffle3D.viewers.values()][0].togglePop(false)); await act("view3d-fold"); assert.equal(await hud.textContent(), "", "a flat board has nothing to say");
+  });
+  await check("a folded flex board leaves the other board of its project flat and editable", async () => {
+    await open(BOARDS["one part"][0], ["a"], [DEF], true); await open3D();
+    const viewer = () => page.evaluate(() => { const v = [...Waffle3D.viewers.values()][0], b = [...v.root.querySelectorAll("button")].find(b => /^(Unf|F)old$/.test(b.textContent)); return {fold: v.foldState(), button: b.hidden ? null : b.textContent}; });
+    const show = async name => {
+      await page.evaluate(name => WaffleNavHost.selectDocument(WaffleNavHost.project().documents.find(d => d.name === name).id), name);
+      if (!await page.evaluate(() => Waffle3D.isOpen())) await open3D();
+      await page.waitForFunction(name => { const v = [...Waffle3D.viewers.values()][0]; return v?.doc().name === name && v.lastMatrices && !v.pending(); }, name); await frame();
+    };
+    await act("view3d-fold"); assert.deepEqual(await viewer(), {fold: 1, button: "Unfold"});
+    await show("Rigid"); assert.deepEqual(await viewer(), {fold: 0, button: null});
+    await page.evaluate(() => WaffleNavHost.select(["a"], "a")); const angle = (await state()).items[0].angle || 0;
+    await page.evaluate(() => [...Waffle3D.viewers.values()][0].ensureEdit()); await act("rotate-cw");
+    const s = await state(); assert.doesNotMatch(s.status, /folded/); assert.notEqual(s.items[0].angle || 0, angle, "turned in 3D");
+    await show("Flex"); assert.deepEqual(await viewer(), {fold: 1, button: "Unfold"}, "the flex board is as it was left");
   });
   if (onlyTable) return;
 

@@ -1165,7 +1165,7 @@ globalThis.WaffleChecks = (() => {
     // A board with no fab preset is checked only when asked, against the plain one nearest its layers.
     run({project, defs, request}, d) {
       if (!d.fabPreset?.id && !request.fab && !request.checks?.some(c => isFab(c) || F.mergesOf(F.mergedId(c))?.some(isFab))) return null;
-      const D = G.WaffleDFM, FP = G.WaffleFabPresets, preset = d.fabPreset?.id || FP?.list?.().filter(x => !x.variant).sort((x, y) => Math.abs(x.layers - 2) - Math.abs(y.layers - 2))[0]?.id;
+      const D = G.WaffleDFM, FP = G.WaffleFabPresets, preset = d.fabPreset?.id || FP?.nearest?.(d, 2)?.id;
       const lim = D && preset && (D.limitsFor?.(project, d) || FP?.limits?.(preset));
       return lim ? {raw: D.run(d, defs, lim, {project}).issues, preset} : null;
     }});

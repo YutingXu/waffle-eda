@@ -345,6 +345,16 @@ const sample6L = [
   close(parsed.summary.totalThicknessMm, 0.01016 * 2 + 0.035 * 2 + 0.018 * 2 + 0.2 * 2 + 1.1, 1e-6);
 }
 
+// DIELTYPE 4 is a flexible film: a coverlay outside the copper, the core between copper layers.
+{
+  const layer = (i, name, id, fields) => `LAYER_V8_${i}NAME=${name}|LAYER_V8_${i}LAYERID=${id}|` + fields.split("|").map(f => `LAYER_V8_${i}${f}`).join("|");
+  const film = "DIELTYPE=4|DIELHEIGHT=0.025mm|DIELMATERIAL=Polyimide|DIELCONST=3.4";
+  const {stackup} = P.parse(["STACKUPVERSION=1", layer(0, "Top Solder", 16973834, film), layer(1, "Top Layer", 16777217, "COPTHICK=0.018mm"),
+    layer(2, "Dielectric 1", 17039361, film), layer(3, "Bottom Layer", 16842751, "COPTHICK=0.018mm")].join("|"));
+  assert.deepEqual(stackup.layers.map(l => [l.type, l.dielectric, l.material]),
+    [["Coverlay", undefined, "Polyimide"], ["Signal", undefined, "Copper"], ["Dielectric", "Core", "Polyimide"], ["Signal", undefined, "Copper"]]);
+}
+
 // 4. Error handling.
 assert.throws(() => P.parse(""), /No Altium V8 stackup records/);
 assert.throws(() => P.parse("STACKUPVERSION=1|LAYERMASTERSTACK_V8NAME=Empty"), /No layers found/);
