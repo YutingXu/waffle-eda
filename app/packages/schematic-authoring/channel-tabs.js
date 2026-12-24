@@ -169,17 +169,24 @@ globalThis.WaffleChannelTabs = (() => {
   }
   const hide = () => { if (barRefs) barRefs.bar.hidden = true; };
 
+  // The project leaves the editor. The same one shown again (a workspace window's refresh after an edit, a save that
+  // reopens its folder) is a new object and keeps the tabs chosen, which are ids.
+  let scoped = null;
+  function leaveWith(host, scope) {
+    const st = stateFor(host);
+    scope.add(detail => {
+      st.tabSig = st.tabInstSig = st.viewCache = st.crossRefCache = null; hide();
+      if (detail?.sameProject) stateFor(host).activeByDoc = st.activeByDoc;
+    });
+  }
+
   function sync(host) {
     if (!host) return;
     syncCrossRefMenu();
     const doc = host.doc?.(), project = host.project?.();
     if (!doc || doc.kind !== "schematic" || !project) { hide(); return; }
     const st = stateFor(host, project);
-    if (!st.scopeBound) {
-      st.scopeBound = true;
-      const cleanup = () => { st.tabSig = st.tabInstSig = st.viewCache = st.crossRefCache = null; hide(); };
-      if (host.onProjectScope) host.onProjectScope(s => s.add(cleanup)); else host.on?.("replace", cleanup);
-    }
+    if (scoped !== host) { scoped = host; host.onProjectScope(scope => leaveWith(host, scope)); }
     const insts = instancesForDoc(project, doc), curId = st.activeByDoc.get(doc.id) || null;
     if (curId && !insts.some(i => i.id === curId)) setActiveInstance(host, doc.id, null);
     if (insts.length < 2) { st.tabSig = st.tabInstSig = null; hide(); return; }
