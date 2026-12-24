@@ -713,6 +713,46 @@ console.log("PASS editable KiCad sheets, cross-file identities, ordinary and bak
       same("off-sheet connectors under other parents", p);
     }
     {
+      // One name of two kinds, which KiCad would join by its own rules where Waffle's scope keeps them apart, and
+      // apart where Waffle joins them. Each sheet: {tags: [[kind, name]], below: [[sheet, entry, name at the entry]]}.
+      const cases = {
+        "a label named as a global port": ["global", {Top: {tags: [["netlabel", "LB"]], below: [["A", "PO", "LB"], ["B"]]}, A: {tags: [["port", "PO"]]}, B: {tags: [["port", "PO"], ["netlabel", "LB"]]}}],
+        "one global port under two symbols": ["global", {Top: {tags: [["netlabel", "LB"]], below: [["A", "PO", "LB"], ["B", "PO", "LB"]]}, A: {tags: [["port", "PO"]]}, B: {tags: [["port", "PO"]]}}],
+        "a port named as a power net": ["global", {Top: {tags: [["power", "VCC"]], below: [["A"], ["B"]]}, A: {tags: [["port", "VCC"]]}, B: {tags: [["port", "VCC"]]}}],
+        "an off-sheet connector named as a power net": ["hierarchical", {Top: {tags: [["power", "VCC"]], below: [["A"], ["B"]]}, A: {tags: [["offsheet", "VCC"]]}, B: {tags: [["offsheet", "VCC"]]}}],
+        "three kinds of one name on flat sheets": ["flat", {Top: {tags: [["power", "VCC"]]}, A: {tags: [["port", "VCC"]]}, B: {tags: [["port", "VCC"], ["offsheet", "VCC"]]}}]
+      };
+      for (const [name, [scope, plan]] of Object.entries(cases)) {
+        const p = project(scope, ...Object.keys(plan)), sheet = n => p.documents.find(d => d.name === n);
+        let ref = 0;
+        for (const [n, {tags, below = []}] of Object.entries(plan)) {
+          for (const [k, [kind, text]] of tags.entries()) tag(sheet(n), place(p, sheet(n), "R" + ++ref, 20 + 20 * k)[0], kind, text, kind === "port" ? {io: "bidirectional"} : {});
+          for (const [k, [low, entry, label]] of below.entries()) {
+            const s = symbol(sheet(n), sheet(low), 60, 100 + 40 * k, entry ? [entry] : []);
+            if (label) tag(sheet(n), WaffleSchObjects.entryPoint(s, s.entries[0]), "netlabel", label);
+          }
+        }
+        same(name, p);
+      }
+    }
+    {
+      // A hidden power pin whose net has a space joins the power symbol of that net, and no label of another.
+      const p = project("global", "Top"), [top] = p.documents;
+      p.library.push({id: "ic", name: "IC", prefix: "U", value: "IC", category: "x", description: "", parameters: {}, symbol: {shapes: [], pins: [{x: 0, y: 0, number: "1", name: "V X", hidden: true, electrical: 7}, {x: 10.16, y: 0, number: "2", name: "A", electrical: 4}]}});
+      place(p, top, "U1", 20, 40, {def: "ic"});
+      tag(top, place(p, top, "R1", 60)[0], "power", "V X"); tag(top, place(p, top, "R2", 80)[0], "netlabel", "V_X");
+      same("a hidden power pin with a space", p);
+    }
+    {
+      // What the sheets of an export share is worked out once, not for each sheet.
+      const p = project("global", "Top", "A", "B"), S = WaffleKiCadSchematic, plan = S.exportPlan;
+      for (const [k, sheet] of p.documents.entries()) place(p, sheet, "R" + (k + 1), 20);
+      let plans = 0;
+      S.exportPlan = q => { plans++; return plan(q); };
+      try { written(p); } finally { S.exportPlan = plan; }
+      assert.equal(plans, 1);
+    }
+    {
       // KiCad moves a sheet pin beyond the sheet's edge onto it, where two of them join.
       const p = project("hierarchical", "Top", "Child"), [top, low] = p.documents, s = symbol(top, low, 60, 100, ["A", "B", "C"], {h: 7.62});
       for (const [k, e] of s.entries.entries()) {
