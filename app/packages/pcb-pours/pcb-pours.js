@@ -216,6 +216,15 @@ globalThis.WafflePCBPours=(()=>{
     if(x<0)out[--at]=45;
     return out.length-at;
   }
+  // The names other than keys that copper rules give the layer they are for (on layer "Top Layer"). An earlier build found
+  // nothing on a layer named so, and poured without the rule: a signature takes these names in, so that copper is not
+  // current. Rules that name their layers by key are signed as they were.
+  const COPPER_RULES=new Set(["clearance","polygonConnect","width"]);
+  function signScopeLayers(value,rules){
+    const names=(rules?.list||[]).filter(r=>r.enabled!==false&&COPPER_RULES.has(r.type)).flatMap(r=>[r.scope,r.scope2])
+      .flatMap(s=>s?globalThis.WaffleDesignQueryRecord?.layerNames(s)||[]:[]).filter(n=>WaffleLayers.keyed(n)!==n);
+    if(names.length)value(["scope layers",...names]);
+  }
   const projectOf=doc=>[globalThis.WaffleSignals?.projectOf?.(doc),globalThis.WaffleNavHost?.project?.()].find(x=>x?.documents?.includes(doc));
   function signature(doc,defs,project,verify=false,ruleBook,publication){const g=signatureSteps(doc,defs,Infinity,project,verify,ruleBook,publication);let r=g.next();while(!r.done)r=g.next();return r.value;}
   function* signatureSteps(doc,defs,chunk=Infinity,project,verify=false,ruleBook,publication,memo=null){
@@ -259,7 +268,7 @@ globalThis.WafflePCBPours=(()=>{
     const simpleScope=s=>["all","net","layer"].includes(globalThis.WaffleDesignQueryRecord?.toSelector(s)?.kind);
     const used=new Map();
     const G=globalThis,p=doc.rules&&!ruleBook?null:project??projectOf(doc),b=p?.rules,rules=ruleBook??doc.rules??(b&&{...b,list:b.list.filter(r=>!/^erc[A-Z]/.test(r.type)&&(!r.boards||r.boards.includes(doc.id)))})??null;
-    value(doc.outline);value(rules);if(rules?.list?.some(r=>[r.scope,r.scope2].some(s=>s&&!simpleScope(s))))value(signalScope(doc,p));
+    value(doc.outline);value(rules);signScopeLayers(value,rules);if(rules?.list?.some(r=>[r.scope,r.scope2].some(s=>s&&!simpleScope(s))))value(signalScope(doc,p));
     const variable=((doc.items||[]).some(i=>i.kind==="polygon"&&(i.connectStyle==="auto"||i.viaConnectStyle==="auto"))||
       rules?.list?.some(r=>r.type==="polygonConnect"&&r.enabled!==false&&(r.style&&r.style!=="polygon"||Object.values(r.kinds||{}).some(k=>k.style&&k.style!=="polygon"))));
     if(doc.boardShape?.cutouts?.length){text("cutouts");value(doc.boardShape.cutouts);}
@@ -1400,7 +1409,7 @@ globalThis.WafflePCBPours=(()=>{
   }
   // The rings of a region and their boxes are cached (at most decoded again from their runs to be read).
   const cached=region=>{const e=decoded.get(region);return !!e&&sameGeometry(e,region)||cachedShare(region)===1;};
-  const api={read,numberDigits,signalScope,signature,signatureSteps,textDigest,matchesSignature,heldStamp,heldStampSteps,storeSignature,contours,storedRings,edgeBands,contourEdges,contourSegments,nativeContours,paint,paintWith,warm,release,region,regionLike,regionAgain,paintHook:null,displayHook:null,lod:LOD,lodRings,lodRingsAt,simplify,copperChange,
+  const api={read,numberDigits,signalScope,signScopeLayers,signature,signatureSteps,textDigest,matchesSignature,heldStamp,heldStampSteps,storeSignature,contours,storedRings,edgeBands,contourEdges,contourSegments,nativeContours,paint,paintWith,warm,release,region,regionLike,regionAgain,paintHook:null,displayHook:null,lod:LOD,lodRings,lodRingsAt,simplify,copperChange,
     table,runsOf,ringBoxes,eachRing,cached,view,viewDamage,
     copperOf,withCopper,isCopper,heldField,heldFields,dataKey,sameData,dataLength,hasData,fieldsOf,runLookup,runIds,fromRuns,runMessage,runRecord,copperRuns,copperArcs,copperBytes,copperRunSizes,copperDelta,copperText,arcsText,runStats:()=>({runs:runCache.size,vertices:runVertices,pathVertices:runPathVertices,lodVertices,regionPaths:paths.size})};
   return api;

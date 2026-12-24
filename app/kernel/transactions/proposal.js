@@ -279,16 +279,23 @@ globalThis.WaffleProposal = (() => {
 
   // The proposal with the model's layer keys: one drafted from the files, or by a caller who writes "Top Layer", names
   // layers as they do. The proposal itself when it holds keys only.
-  const PATTERNS = new Set(["footprint", "footprints"]), BOOKS = new Set(["rules", "ruleSets"]);
+  const PATTERNS = new Set(["footprint", "footprints"]);
   function inLayerKeys(proposal, p) {
     const L = globalThis.WaffleLayers, kinds = new Map();
     if (proposal?.version !== 2 || !Array.isArray(proposal.ops)) return proposal;
     for (const d of p.documents) kinds.set(d.id, d.kind);
     for (const o of proposal.ops) if (o?.op === "add" && o.target === "document") kinds.set(o.value?.id, o.value?.kind);
     const row = v => plain(v) ? L.withLayers(v, L.keyed) : v;
+    // What is added keeps the names its file had (WaffleLayers.keep): its copper, its waivers and the digest of a
+    // generated footprint were made over them.
+    const board = v => {
+      const names = {}, next = L.readSettings({...clone(v), items: v.items.map(i => plain(i) ? L.read(i, i.id, names) : i)});
+      L.keep(next, names);
+      return next;
+    };
     const owner = {
-      document: v => plain(v) && v.kind === "pcb" && Array.isArray(v.items) ? L.readSettings(bare({...clone(v), items: v.items.map(row)})) : v,
-      library: v => plain(v) ? bare(L.readDefinition(clone(v))) : v};
+      document: v => plain(v) && v.kind === "pcb" && Array.isArray(v.items) ? board(v) : v,
+      library: v => plain(v) ? L.readDefinition(clone(v)) : v};
     let changed = false;
     const ops = proposal.ops.map(o => {
       if (!plain(o)) return o;
@@ -298,8 +305,8 @@ globalThis.WaffleProposal = (() => {
           out[k] = o.target !== "item" ? owner[o.target]?.(o[k]) ?? o[k] : kinds.get(o.document) === "pcb" ? row(o[k]) : o[k];
         if (o.target === "item" && out.value === o.value && out.before === o.before) return o;
       } else {
-        if (!Array.isArray(o.path) || !(o.target === "item" ? kinds.get(o.document) === "pcb" : o.target === "project" ? BOOKS.has(o.path[0]) : o.target === "library" ? PATTERNS.has(o.path[0]) : kinds.get(o.id) === "pcb" && L.SETTINGS.includes(o.path[0]))) return o;
-        const read = o.target === "item" ? row : o.target === "library" ? owner.library : v => L[o.target === "project" ? "readRules" : "readSettings"](clone(v));
+        if (!Array.isArray(o.path) || !(o.target === "item" ? kinds.get(o.document) === "pcb" : o.target === "project" ? L.BOOKS.includes(o.path[0]) : o.target === "library" ? PATTERNS.has(o.path[0]) : kinds.get(o.id) === "pcb" && L.SETTINGS.includes(o.path[0]))) return o;
+        const read = o.target === "item" ? row : o.target === "library" ? v => bare(owner.library(v)) : v => L[o.target === "project" ? "readRules" : "readSettings"](clone(v));
         // The value where its path puts it in the owner, read as the owner is, and taken out again.
         let path = o.path, same = true;
         for (const k of ["before", "after"]) if (own(o, k)) {
@@ -318,7 +325,7 @@ globalThis.WaffleProposal = (() => {
     });
     return changed ? {...proposal, ops} : proposal;
   }
-  // (The names a file had, beside the keys: not part of what a proposal says of an object.)
+  // (The names a file had, beside the keys: not part of what two objects are compared by.)
   const bare = ({layerSpellings, ...v}) => v;
 
   // Check the proposal's structure and project binding. Preview checks all live

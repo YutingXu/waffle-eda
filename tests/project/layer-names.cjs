@@ -75,7 +75,10 @@ function design(name, itemName = name) {
   const p = A.project("Layers", [definition(name)]), d = p.documents.find(x => x.kind === "pcb");
   p.id = "project"; p.documents = [d]; d.id = "board"; d.name = "Board"; d.outline = rect(0, 0, 30, 20);
   d.stackup = {version: 1, layers: WaffleStackup.preset("4").layers.map(l => l.key ? {...l, key: name(l.key)} : l), drillPairs: [{from: name("Top"), to: name("Inner 1")}],
+    backdrillPairs: [{side: "bottom", toLayer: name("Inner 1"), stubMax: .15}, {side: "top", stopLayer: name("Inner 2")}, {from: name("Bottom"), to: name("Inner 2")}],
     impedanceProfiles: [{id: "p50", name: "50R", type: "single", target: 50, tolerance: 10, layers: {[name("Top")]: {enabled: true, reference: [null, name("Inner 1")], width: .35, etch: 0}}}]};
+  d.timing = {viaDelays: {pairs: {[name("Top") + "|" + name("Inner 1")]: 7}}};
+  for (const [owner, id] of [[d, "own"], [p, "shared"]]) owner.viaTemplates = {version: 1, list: [{id, name: id, diameter: .6, drill: .3, fromLayer: name("Top"), toLayer: name("Inner 1"), ...stacked(name, {diameter: .6}, {diameter: .5})}]};
   p.rules = rules(name); p.ruleSets = {version: 1, sets: [{name: "Shop", rules: WaffleRules.normalize({list: p.rules.list})}]};
   if (itemName) d.items = items(itemName);
   return p;
@@ -99,7 +102,8 @@ function outcome(p) {
     drc: text(WaffleRules.drc(d, defs, WaffleRules.effective(d, p), {project: p, limit: 1000, connections: () => connections}).violations.map(v => [v.type, v.actual ?? null, v.id, v.otherId ?? ""])).map(([type, actual, ...ids]) => [type, actual, ...ids.sort()].join()).sort(),
     nets: text([connections.airwires?.length ?? null, connections.shorts?.length ?? null, connections.islands?.length ?? null]),
     pours: P.stale(d, defs, {project: p}).length,
-    profiles: WaffleStackup.impedanceProfiles(d, defs), sets: p.ruleSets.sets.map(set => set.rules.list.map(r => [r.type, r.layers, r.excluded]))
+    profiles: WaffleStackup.impedanceProfiles(d, defs), backdrills: WaffleStackup.backdrillPairs(d, defs),
+    delays: d.timing.viaDelays.pairs, templates: ["own", "shared"].map(id => WaffleViaStack.applyTemplate({id: "v", kind: "via"}, WaffleViaStack.find(d, id, p))), sets: p.ruleSets.sets.map(set => set.rules.list.map(r => [r.type, r.layers, r.excluded]))
   };
 }
 
@@ -107,7 +111,8 @@ function outcome(p) {
 function renamed(p, name) {
   const next = copy(p), from = design(name);
   next.library = from.library; boardOf(next).stackup = from.documents[0].stackup; boardOf(next).items = from.documents[0].items;
-  next.rules = from.rules; next.ruleSets = from.ruleSets;
+  boardOf(next).viaTemplates = from.documents[0].viaTemplates;
+  for (const field of ["rules", "ruleSets", "viaTemplates"]) next[field] = from[field];
   return next;
 }
 function readFiles(files, manifest) {
@@ -161,7 +166,7 @@ function earlier(width = .1) {
   P.apply(d, defs, {project: p, reuse: false});
   const violation = {type: "silkToMask", id: "note", otherId: "legend", title: "Legend"};
   WaffleDRCWaivers.add(d, violation, {note: "Agreed.", holds: "until-changed"});
-  return {p, d, defs, hash: WaffleRelease.designHash(p)};
+  return {p, d, defs, hash: WaffleRelease.designHash(p), rulesHash: WaffleRelease.rulesHash(p, d)};
 }
 const opened = old => ready(A.validate(copy(old.p)));
 const text = bytes => new TextDecoder().decode(bytes), named = bytes => text(bytes).split("Mechanical 1").length - 1;
@@ -183,6 +188,7 @@ async function main() {
   const wanted = outcome(design(plain));
   for (const type of ["width", "routingLayers"]) assert.ok(wanted.drc.some(v => v.startsWith(type + ",")), type);
   assert.equal(wanted.profiles[0].layers.Top.width, .35);
+  assert.deepEqual(wanted.backdrills.filter(b => b.defined).map(b => [b.side, b.toLayer]), [["top", "Inner 2"], ["bottom", "Inner 1"], ["bottom", "Inner 2"]]);
   assert.ok(wanted.drc.length > 3 && Object.keys(wanted.files).length > 8, "the board has something to compare");
   for (const [door, open] of Object.entries(DOORS)) {
     const keys = outcome(open(plain));
@@ -230,6 +236,7 @@ async function main() {
   check("its stored copper, waiver and release hash hold", () => {
     held(at, "opened");
     assert.equal(WaffleRelease.designHash(opened(old)), old.hash);
+    assert.equal(WaffleRelease.rulesHash(opened(old), boardOf(old.p)), old.rulesHash);
     const {d} = at, note = d.items.find(i => i.id === "note"), width = note.width;
     note.width = .3;
     assert.deepEqual(WaffleDRCWaivers.list(d).map(w => w.current), [false], "a changed object still ends its waiver");
@@ -291,7 +298,8 @@ async function main() {
   });
   check("an edit does not sign the board over its names again", () => {
     const edits = (d, look) => { for (let k = 0; k < 4; k++) { move(d, 5 + k / 4); look(k); } };
-    // Copper this session filled, and filled again after each edit, here and as the refill worker does.
+    // Copper this session filled, and filled again after each edit, here and as the refill worker does. (Not covered: the
+    // page marks what its worker filled in the same way when it commits it.)
     for (const worker of [false, true]) {
       const p = opened(earlier(worker ? .22 : .24)), d = boardOf(p), defs = defsOf(p), options = {project: p};
       P.apply(d, defs, {...options, reuse: false});
@@ -360,11 +368,19 @@ async function main() {
     WaffleProposal.apply(p, WaffleProposal.build(next, stack, {allowV1: false}).proposal);
     assert.deepEqual(boardOf(p).items.find(i => i.id === "blind").padStack, {Top: {diameter: .8}});
   });
+  check("a board that a proposal adds keeps its copper and its waiver", () => {
+    const from = earlier(.3), {p: next} = from, p = opened({p: {...next, library: [], documents: [{...design(plain, null).documents[0], id: "other"}]}});
+    for (const after of [next, opened(from)]) {
+      const q = copy(p); WaffleProposal.apply(q, WaffleProposal.build(q, {...copy(q), library: after.library, documents: [...copy(q.documents), after.documents[0]]}, {allowV1: false}).proposal);
+      ready(A.validate(q)); held({project: q, d: q.documents[1], defs: defsOf(q)}, "added");
+    }
+  });
   check("the names a board had are no difference between two of its revisions", () => {
     const p = opened(old); delete boardOf(p).drcWaivers; // (The waiver is over the names.)
     const having = names => { const q = copy(p); for (const o of [boardOf(q), q.library[0]]) { delete o.layerSpellings; if (names) o.layerSpellings = names; } return q; };
     const keys = having(), other = having({"Mechanical 1": ["note"]});
     const {summary} = WaffleDiff.compare(p, keys); assert.ok(summary.identical, summary.text);
+    const rulesInKeys = copy(p); delete rulesInKeys.layerSpellings; assert.ok(p.layerSpellings); assert.deepEqual(WaffleProposal.diff(p, rulesInKeys), []);
     assert.deepEqual(WaffleRevisionReview.compare(keys, p).rows, []);
     assert.deepEqual(WaffleMerge3.merge(keys, p, other).conflicts, []);
     assert.equal(WafflePlacement.matchingDefinition(keys.library, p.library[0]), keys.library[0]);
@@ -394,14 +410,43 @@ async function main() {
   check("a rule set file is read by any name", () => {
     const text = JSON.stringify(WaffleRules.normalize({list: rules(k => SPELLINGS[k][0]).list})), [set] = WaffleRuleSets.importText(text, "Shop.json");
     assert.deepEqual(set.rules.list.find(r => r.id === FREE).excluded, ["Bottom"]); assert.deepEqual(Object.keys(set.rules.list.find(r => r.id === WIDE).layers), ["Top"]);
+    // Import rules in the rules editor.
+    assert.deepEqual(WaffleRules.fromFile(WaffleRules.validate(JSON.parse(text))).list, set.rules.list);
+  });
+  check("copper poured before a rule's layer was read by its name is stale once", () => {
+    const Q = WaffleDesignQueryRecord, scopes = name => [Q.selector("layer", name), Q.create('object where layer = "' + name + '"'), Q.create("object on layer '" + name + "' and not in net 'none'")];
+    // An earlier build knew the keys alone.
+    const keysOnly = {key: k => L.name(k) !== k || L.index(k) >= 0 ? k : null, keyed: k => k};
+    for (const [name, was] of [["Top Layer", ["pour"]], ["F.Cu", ["pour"]], ["Top", []]]) for (const [n, scope] of scopes(name).entries()) for (const signatureVersion of [5, 4]) {
+      const say = [name, n, signatureVersion].join(), p = design(plain, null), d = boardOf(p), defs = defsOf(p);
+      d.items = [{id: "t", kind: "track", layer: "Top", net: "A", width: .2, points: [[4, 5], [14, 5]]}, {id: "pour", kind: "polygon", layer: "Top", net: "GND", points: rect(1, 1, 29, 19), connectStyle: "direct", removeDeadCopper: false}];
+      p.rules = {...p.rules, list: [WaffleRules.make("clearance", "Wide", {id: WIDE, priority: 1, gap: 1, scope}), ...WaffleRules.migrate(WaffleRules.defaults()).list.map(r => r.type === "clearance" ? {...r, priority: 2} : r)]};
+      ready(p);
+      withLayers(keysOnly, () => {
+        P.apply(d, defs, {project: p, reuse: false});
+        if (signatureVersion === 4) { d.pcbDrawing.pourSignatures = P.polygonSignatures(d, defs, {project: p, signatureVersion}); d.pcbDrawing.pourSignatureVersion = 4; for (const i of d.items) delete i.copperBasis; }
+      });
+      const q = opened({p}), b = boardOf(q), own = defsOf(q);
+      // The gap above the track, where the hole around it ends: the rule asks for 1 mm, the one below it for .2.
+      const gap = () => Math.round(10 * (Math.max(...[...WafflePCBPours.contours(b.pcbDrawing.pours[0])[1]].filter((y, k) => k % 2)) - 5.1)) / 10;
+      assert.deepEqual(P.stale(b, own, {project: q}), was, say); assert.equal(WafflePCBPours.matchesSignature(b, own, q), !was.length, say); assert.equal(gap(), was.length ? .2 : 1, say);
+      P.apply(b, own, {project: q}); assert.equal(gap(), 1, say);
+      const again = opened({p: q}); assert.deepEqual(P.stale(boardOf(again), defsOf(again), {project: again}), [], say);
+    }
+    assert.deepEqual(Q.layerNames({source: 'object where net.name = "on layer \\" F.Cu" and (on layer Top or layer.name != "A b")'}), ["Top", "A b"]);
+    assert.deepEqual(Q.toSelector(Q.selector("layer", "F.Cu")), {kind: "layer", value: "Top"}); assert.deepEqual(Q.toSelector(Q.selector("net", "F.Cu")), {kind: "net", value: "F.Cu"});
   });
   check("a generated footprint of an earlier build is not one edited by hand", () => {
     const p = design(plain, null), def = WaffleGenericParts.make({family: "connector", ...WaffleConnectorGen.defaults("cardedge")}, p), G = WaffleGenericDefinitions;
     const edge = def.footprint.shapes.find(s => s.layer === "Mechanical"); edge.layer = "Mechanical 1"; def.generic.digest = G.digestOf(def);
-    p.library = [def]; A.validate(p);
+    const sent = copy(def); p.library = [def]; A.validate(p);
     assert.equal(edge === def.footprint.shapes.find(s => s.layer === "Mechanical"), false);
     const state = () => [G.customised(def), G.removable(p, def), WaffleGenericParts.check(p)[0].state];
     assert.deepEqual(state(), [false, true, "current"]);
+    for (const from of [{...copy(p), library: [copy(sent)]}, copy(p)]) { // From the file, and from the project that has it open.
+      const q = A.validate(design(plain, null)); q.library = []; WaffleProposal.apply(q, WaffleProposal.build(q, {...copy(q), library: from.library}, {allowV1: false}).proposal);
+      assert.deepEqual([G.customised(q.library[0]), G.removable(q, q.library[0])], [false, true]);
+    }
     def.footprint.shapes[0].width = .3; assert.deepEqual(state(), [true, false, "customised"]);
   });
   check("a filter and a query take the name too", () => {

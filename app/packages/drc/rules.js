@@ -598,6 +598,8 @@ globalThis.WaffleRules = (() => {
     for(const type of ORDER)if(!LEGACY.some(([t])=>t===type))list.push(...standard(type));
     return normalize({list});
   }
+  // A rule file someone picked, its layers read by any name they go by.
+  const fromFile=data=>WaffleLayers.readRules({rules:migrate(data)}).rules;
   const create=()=>migrate(defaults());
   // Older presets used their template key as the saved ID.
   const presetRuleKey=r=>r.presetKey??(/^(?:fab|fp)-/.test(r.id)?r.id:undefined);
@@ -3428,7 +3430,7 @@ globalThis.WaffleRules = (() => {
   }
   const kit=Object.freeze({featureTable,membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,thermalTargets,EPS});
   return {kit,defaults,validate,setAside,check,make,placeRule,precedence,scopeCopy,presetRuleKey,materializePresetRules,
-    create,migrate,normalize,effective,drc,shortFindings,unroutedFindings,netLengths,staleTeardrops,fillPieces,
+    create,migrate,fromFile,normalize,effective,drc,shortFindings,unroutedFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,
     compiled:compiledRules,outsideReads,sameOutsideReads,reportInput,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
     expansion,expansionResolver,maskRuleResolver,checkSelected,checkMode,OPT_IN,NET_WIDE,NET_SCOPED_TYPES,BATCH_ONLY,itemNetIndex,updateNetIndex,violationNets,expandNetClosure,netSubDocument,describe,constraintText,constraintLabel,sentence,scopeQuery,layerLabel,scopeCoverage,

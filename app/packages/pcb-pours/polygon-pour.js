@@ -7518,7 +7518,7 @@ globalThis.WafflePolygonPour=(()=>{
       mine.basis.set(SIGNED_ROWS,{order:mine.order,count:doc.items.length,items,boxes,words,layerOf,pages,pageSize,at,changedAt:new Uint8Array(items.length),marks:[],gen:0});
     }else if(held){held.pages=pages;held.pageSize=pageSize;}
     const rules=pourRules(doc,options);
-    const base=fastHasher(projectPrecision);base.value(doc.outline||null);{const ch=globalThis.WaffleBoardShape?.holes?.(doc);if(ch?.length)base.value(ch);}base.value(rules);
+    const base=fastHasher(projectPrecision);base.value(doc.outline||null);{const ch=globalThis.WaffleBoardShape?.holes?.(doc);if(ch?.length)base.value(ch);}base.value(rules);WafflePCBPours.signScopeLayers(v=>base.value(v),rules);
     const reach=ruleReach(rules,options);
     if(reach.override!=null)base.value(["clearance",reach.override]);
     scopeDependencies(base,doc,rules,options,defs,true);

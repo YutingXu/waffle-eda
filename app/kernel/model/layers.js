@@ -103,9 +103,11 @@ globalThis.WaffleLayers = (() => {
     keep(def,spellings);
     return def;
   }
-  // What a board stores beside its objects, by field, with to(name) for every layer: the stack-up with its drill pairs
-  // and impedance profiles, poured copper and imported labels, length tuning and the names its designer gave its layers.
+  // What a board stores beside its objects, by field, with to(name) for every layer: the stack-up with its drill pairs,
+  // backdrill pairs and impedance profiles, poured copper and imported labels, length tuning, via templates, via delays and
+  // the names its designer gave its layers.
   const placed=to=>row=>row&&typeof row==="object"?withLayers(row,to):row;
+  const templates=(library,to)=>library?.list?withField(library,"list",each(library.list,placed(to))):library;
   const settings={
     stackup(stack,to){
       const at=(...ends)=>row=>row?ends.reduce((r,k)=>r[k]==null?r:withField(r,k,to(r[k])),row):row;
@@ -115,6 +117,9 @@ globalThis.WaffleLayers = (() => {
       const profile=p=>p?.layers?withField(p,"layers",fieldsBy(readFields(p.layers,to),reference)):p;
       let out=layers(stack.substacks?withField(stack,"substacks",each(stack.substacks,layers)):stack);
       if(out.drillPairs)out=withField(out,"drillPairs",each(out.drillPairs,at("from","to")));
+      // (The side a backdrill enters from is top or bottom, or the layer there. Its stop has had three names.)
+      const backdrill=row=>at(...["toLayer","stopLayer","to"],...(/^(top|bottom)$/.test(row?.from)?[]:["from"]))(row);
+      if(out.backdrillPairs)out=withField(out,"backdrillPairs",each(out.backdrillPairs,backdrill));
       return out.impedanceProfiles?withField(out,"impedanceProfiles",each(out.impedanceProfiles,profile)):out;
     },
     pcbDrawing(drawing,to){
@@ -124,6 +129,9 @@ globalThis.WaffleLayers = (() => {
       return labels===out.annotations?out:{...out,annotations:labels};
     },
     lengthTuning:(tuning,to)=>tuning.meanders?withField(tuning,"meanders",each(tuning.meanders,placed(to))):tuning,
+    viaTemplates:templates,
+    // (The delay of a via by its two layers, as "Top|Inner 1".)
+    timing:(timing,to)=>timing.viaDelays?.pairs?withField(timing,"viaDelays",withField(timing.viaDelays,"pairs",readFields(timing.viaDelays.pairs,pair=>pair.split("|").map(to).join("|")))):timing,
     layerNames:readFields
   };
   const SETTINGS=Object.freeze(Object.keys(settings));
@@ -145,15 +153,19 @@ globalThis.WaffleLayers = (() => {
     const left=each(rule.excluded,to);
     return left===rule.excluded?out:{...out,excluded:[...new Set(left)]};
   }
-  // The project's rule book and its rule sets with toOf(row) for each rule; row: where layerSpellings has the names of that rule.
+  // The project's rule book, its rule sets and its via templates with toOf(row) for each rule and for the templates; row:
+  // where layerSpellings has their names.
   const booksWith=(project,toOf)=>{
     const list=(book,at)=>book?.list?withField(book,"list",each(book.list,rule=>{const to=rule&&toOf(at+rule.id);return to?ruleWith(rule,to):rule;})):book;
-    const out=project.rules?withField(project,"rules",list(project.rules,"rules/")):project,sets=out.ruleSets;
+    let out=project.rules?withField(project,"rules",list(project.rules,"rules/")):project;
+    const sets=out.ruleSets,to=out.viaTemplates&&toOf("viaTemplates");
+    if(to)out=withField(out,"viaTemplates",templates(out.viaTemplates,to));
     return sets?.sets?withField(out,"ruleSets",withField(sets,"sets",each(sets.sets,set=>set?.rules?withField(set,"rules",list(set.rules,"ruleSets/"+set.name+"/")):set))):out;
   };
+  const BOOKS=Object.freeze(["rules","ruleSets","viaTemplates"]);
   function readRules(project){
     const spellings={},next=booksWith(project,row=>reader(row,spellings));
-    for(const field of ["rules","ruleSets"])if(next[field]!==project[field])project[field]=next[field];
+    for(const field of BOOKS)if(next[field]!==project[field])project[field]=next[field];
     keep(project,spellings);
     return project;
   }
@@ -309,7 +321,7 @@ globalThis.WaffleLayers = (() => {
   const partialSpan=p=>index(p.fromLayer)>=0 && index(p.toLayer)>=0 && !throughSpan(p);
   // (Text on the Keep-Out Layer is text: it keeps nothing out.)
   const isKeepout=item=>!!item&&(item.keepout===true||item.layer==="Keepout"||/^keep-?out/i.test(item.layer||""))&&item.kind!=="part"&&item.kind!=="label";
-  return Object.freeze({index,name,keys,key,boardKey,keyed,keyedList,readFields,withLayers,read,keep,readDefinition,SETTINGS,readSettings,readRules,readProject,
+  return Object.freeze({index,name,keys,key,boardKey,keyed,keyedList,readFields,withLayers,read,keep,readDefinition,SETTINGS,readSettings,BOOKS,readRules,readProject,
     itemAsWritten,settingsAsWritten,definitionAsWritten,documentAsWritten,projectAsWritten,spellingsOf,named,asWritten,signed,unknownNotes,
     padLayer,boardLayer,overlay,shapeLayer,copperInterval,copperSpan,onLayer,throughSpan,partialSpan,isKeepout});
 })();

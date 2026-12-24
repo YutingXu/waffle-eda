@@ -7,7 +7,7 @@ globalThis.WaffleRulesEditor = (() => {
   const A=globalThis.Waffle;
   const {kit:{compile,extract,EPS},types:TYPES,categories:CATEGORIES,scopeKinds:SCOPE_KINDS,clearanceKey:clearKey,
     units:{parse:parseLength,format:formatLength,value:lengthValue,initial:initialUnit,remember:rememberUnit},
-    validate,migrate,normalize,stored,effective,make,placeRule,ruleActive,ruleSetOf,DEFAULT_RULE_SET,BATCH_ONLY,scopeQuery,layerLabel,
+    validate,migrate,fromFile,normalize,stored,effective,make,placeRule,ruleActive,ruleSetOf,DEFAULT_RULE_SET,BATCH_ONLY,scopeQuery,layerLabel,
     constraintLabel,sentence,
     ALL_CHECK_TYPES,BUILTIN_CHECKS,CHECKABLE_TYPES,isCheckableType,ORDER,MAX_LENGTH,CLEAR_KINDS,CK_INDEX,CONNECT_KINDS,CONNECT_KEYS,layerValueKey,
     boardLayers,boardNets,canonical,checkField,checkLength,checkRanges,emptyScopes,optedIn,sideSpan,newId,cmp,own,plain,setOwn}=globalThis.WaffleRules;
@@ -1063,7 +1063,7 @@ globalThis.WaffleRulesEditor = (() => {
         status.textContent=imported.length+" source rules loaded. Use a minimum or add rules, then Apply to keep the source rules for this board.";return;
       }
       const content=f.text?await f.text():typeof f.arrayBuffer==="function"?new TextDecoder().decode(await f.arrayBuffer()):new TextDecoder().decode(f.bytes||[]);
-      const data=validate(JSON.parse(content));working=migrate(data);select({kind:"root"});
+      const data=validate(JSON.parse(content));working=fromFile(data);select({kind:"root"});
       status.textContent="Imported "+f.name+(data.version===1?" (version 1, converted to rule records)":"")+". Apply to store these rules in the project.";
     }
     // The footer, as a document tab's: Import rules… and Export rules… and the status line, then Save and run DRC,

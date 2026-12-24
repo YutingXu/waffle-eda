@@ -140,6 +140,7 @@ function makeFourLayerEvalKit() {
   rules.list.push(
     {id: A.id(), type: "clearance", name: "U1_Keep", enabled: true, priority: 1, scope: {kind: "component", value: "U1"}, scope2: {kind: "all"}, min: 0.2},
     {id: A.id(), type: "clearance", name: "SW_Query", enabled: true, priority: 2, scope: {languageVersion: 1, source: 'object where net.name = "SW" or net.name = "SW_AUX" or component.designator = "U1"'}, scope2: {kind: "all"}, min: 0.25},
+    {id: A.id(), type: "clearance", name: "SW_Layer", enabled: true, priority: 3, scope: {languageVersion: 1, source: 'object where net.name = "SW" and (on layer "Mid-Layer 1" or on layer In1.Cu)'}, scope2: {kind: "all"}, min: 0.25},
   );
   WaffleRules.store(pcb, p, rules);
   p.signals = {
@@ -205,7 +206,7 @@ assert.equal(block.counts.keepouts, 1, "inductor keepout extracted");
 assert.ok(block.layersUsed.includes("Inner 1"));
 assert.ok(block.schematic && block.schematic.items.some(i => i.kind === "part" && i.ref === "U1"));
 assert.equal(block.rules.impedanceSpecs.length, 1, "RF_CLK 50-ohm signal spec extracted");
-assert.equal(block.rules.rules.length, 2, "component-scoped and query-scoped rules extracted");
+assert.equal(block.rules.rules.length, 3, "component-scoped and query-scoped rules extracted");
 assert.equal(block.blobs?.[STEP_SHA], "ISO-10303-21;STEP-IC-BUCK", "3D STEP blob extracted with block");
 
 // 1b. Copper selection takes only the selected parts' nets plus, when asked, vias on pour or plane nets,
@@ -341,6 +342,7 @@ assert.equal(
   'object where net.name = "BUCK_SW" or net.name = "SW_AUX" or component.designator = "U4"',
   "token-aware query remapping replaces exact quoted literals only",
 );
+assert.equal(targetRules.list.find(r => /SW_Layer/.test(r.name || "")).scope.source, 'object where net.name = "BUCK_SW" and (on layer "Bottom" or on layer Bottom)', "a layer goes where it is mapped by any of its names");
 
 // Verify exact 90 deg rotation around anchor U1 -> U4 at (45, 35)
 assert.deepEqual([u4.x, u4.y, u4.angle, u4.locked], [45, 35, 90, true]);

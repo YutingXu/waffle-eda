@@ -1,5 +1,6 @@
 "use strict";
 // The native format can validate and copy a scope without loading the query compiler or calculation UI.
+if (!globalThis.WaffleLayers && typeof require === "function") require("../model/layers.js");
 globalThis.WaffleDesignQueryRecord = (() => {
   const languageVersion = 1;
   const sourceLimit = 2000;
@@ -101,6 +102,15 @@ globalThis.WaffleDesignQueryRecord = (() => {
       ...(instanceId ? {instanceId} : {})}});
     return refs;
   }
+  // The layers a scope's text names, as it writes them: on layer "Top Layer", layer.name = 'F.Cu', on layer Top.
+  function layerNames(scope) {
+    const names = [], text = typeof scope?.source === "string" ? scope.source : "";
+    const named = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(\bon\s+layer|\blayer(?:\.name)?\s*(?:=|!=|<>|like\b))\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^\s()"',;]+))/gis;
+    // (A quoted name that follows no layer is passed over whole, with whatever its text says.)
+    for (const [, layer, ...name] of text.matchAll(named)) if (layer) names.push(name.find(n => n !== undefined));
+    return names;
+  }
+  // (The value of a layer is its key, whatever name the text has.)
   function toSelector(scope) {
     if (!valid(scope) || scope.bindings?.length) return null;
     if (isAll(scope)) return {kind:"all"};
@@ -111,7 +121,7 @@ globalThis.WaffleDesignQueryRecord = (() => {
       const quoted = text.slice(prefix.length);
       if (!/^"(?:[^"\\]|\\["\\])*"$/su.test(quoted)) continue;
       const value = quoted.slice(1, -1).replace(/\\(["\\])/g, "$1");
-      if (identifier(value)) return {kind, value};
+      if (identifier(value)) return {kind, value: kind === "layer" ? globalThis.WaffleLayers.keyed(value) : value};
     }
     return null;
   }
@@ -124,6 +134,6 @@ globalThis.WaffleDesignQueryRecord = (() => {
       return !kind || kind === "query" || kind === "netclass" || kind === "componentclass";
     });
   }
-  return Object.freeze({languageVersion, sourceLimit, create, valid, copy, quote, selector, fromSelector, toSelector, isAll, isFuture,
+  return Object.freeze({languageVersion, sourceLimit, create, valid, copy, quote, selector, fromSelector, toSelector, layerNames, isAll, isFuture,
     ercUsesBoardScopes, savedLimit, savedId, validSaved, references});
 })();

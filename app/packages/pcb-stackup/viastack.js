@@ -1117,10 +1117,14 @@ globalThis.WaffleViaStack = (() => {
     return via;
   }
   function exportLibrary(doc) {return JSON.stringify({format:"atrium-via-templates", version:1, ...cleanLibrary(library(doc))}, null, 2);}
-  function importLibrary(doc, text, mode = "merge") {
+  // The templates of a via template file. It can have any name of a layer.
+  function readLibrary(text) {
     const raw = typeof text === "string" ? JSON.parse(text) : text;
     if (raw?.format !== "atrium-via-templates") throw Error("Choose a Waffle via template file.");
-    const lib = cleanLibrary(raw), target = library(doc, true);
+    return cleanLibrary(WaffleLayers.readSettings({viaTemplates:raw}).viaTemplates);
+  }
+  function importLibrary(doc, text, mode = "merge") {
+    const lib = readLibrary(text), target = library(doc, true);
     if (mode === "replace") {target.list = lib.list; target.defaults = lib.defaults; return lib.list.length;}
     for (const t of lib.list) {target.list = target.list.filter(x => x.id !== t.id); target.list.push(t);}
     return lib.list.length;
@@ -1341,7 +1345,7 @@ globalThis.WaffleViaStack = (() => {
 
   return Object.freeze({MODES, SHAPES, IPC, BUILTIN, MICRO_DRILL, copperIndex, spanOf, spanKind, inSpan, keysOf, modeOf, padOn, diameterOn, minDiameter, extremes,
     display, sync, setMode, backdrillsOf, setBackdrillSide, patchBackdrillSide, defaultBackdrillStop, backdrillOn, backdrilled, covered, ipcCode, maskOpening, implications, isMicrovia, drillSpans, backdrillStop, physical, measure, ringRule, validate, check,
-    cleanTemplate, applyTemplate, fromVia, cleanLibrary, library, templates, find, addTemplate, updateTemplate, duplicateTemplate, removeTemplate,
+    cleanTemplate, applyTemplate, fromVia, cleanLibrary, readLibrary, library, templates, find, addTemplate, updateTemplate, duplicateTemplate, removeTemplate,
     setDefault, defaultFor, place, exportLibrary, importLibrary, describe, hasMark, markGeometry, paintMarks, section,
     hdi:Object.freeze({cleanConfig:cleanHdi, config:hdiConfig, set:setHdi, name:hdiName, stages, laminations, spanStatus, recommendedPairs, applyPairs,
       usableSpans, chain, routeSpan, smdPads, viasInPads, stacks:viaStacks, drc:hdiDrc, notes:hdiNotes, laserLike}),

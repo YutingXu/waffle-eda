@@ -61,7 +61,7 @@ MODULES = ModuleTable({
     "format-2-codec": _app("kernel/format2/format-2-codec", "source-file"),
     "format-2-units": _app("kernel/format2/format-2-units", "base64", "geometry"),
     "format-2-values": _app("kernel/format2/format-2-values", "format-2-units"),
-    "design-query-record": _app("kernel/records/design-query-record"),
+    "design-query-record": _app("kernel/records/design-query-record", "layers"),
     "link-record": _app("kernel/records/link-record", "uuid-v7"),
     "datasheet-record": _app("kernel/records/datasheet-record"),
     "links": _app("packages/slides-views/links", "link-record", "model", "hierarchy", "datasheet-record", "design-query-record", "calculation-records"),

@@ -517,6 +517,19 @@ class Authoring(unittest.TestCase):
                 t("propose_rule_change", {"mode": "write", "changes": [{"action": "add", "type": kind, "name": "R", "set": rule(layer)}]})
                 self.assertIn(kind, [i["type"] for i in t("run_drc", {"all_checks": True, "limit": 50})["items"]], layer)
         self.assertEqual(*(t("propose_planes", {"mode": "plan", "stackup": {layer: "A"}})["summary"] for layer in ("Top", "Top Layer")))
+        # A stack-up change: its drill pairs, its copper and where the objects of a removed layer go.
+        path = self.dir / "Stack.waffle"
+        for top, inner in (("Top", "Inner 1"), ("Top Layer", "Mid-Layer 1"), ("F.Cu", "In1.Cu")):
+            write_design(path, {"name": "Stack", "library": [], "documents": [{"id": "pcb", "kind": "pcb", "name": "Board", "outline": [[0, 0], [20, 0], [20, 20], [0, 20]], "items": [track, dict(track, id="inner", layer="Inner 1", points=[[3, 9], [9, 9]])]}]})
+            s = self.server(path, allow_write=True).tool
+            s("stackup_propose", {"preset": "4", "drill_pairs": [{"from": top, "to": inner}], "mode": "write"})
+            self.assertEqual(s("stackup_get")["drill_pairs"], [{"from": "Top", "to": "Inner 1"}], top)
+            self.assertIn("A drill pair needs two copper layers", s("stackup_propose", {"preset": "4", "drill_pairs": [{"from": top, "to": "Nonsense"}], "mode": "write"}, error=True))
+            layers = [dict(l, source={"Top": top, "Bottom": "Bottom"}[l["key"]]) if l.get("key") else l for l in s("stackup_get")["layers"] if l.get("key") not in ("Inner 1", "Inner 2")]
+            layers = [{k: v for k, v in l.items() if k in ("type", "name", "thickness", "source")} for l in layers if l["type"] != "Dielectric"]
+            layers.insert(next(i for i, l in enumerate(layers) if l.get("source") == top) + 1, {"type": "Dielectric", "name": "Core", "thickness": 1.5, "dielectric": "Core"})
+            s("stackup_propose", {"layers": layers, "moves": {inner: top, "Inner 2": top}, "mode": "write"})
+            self.assertEqual([i["layer"] for i in read_design(path)["documents"][0]["items"]], ["Top", "Top"], top)
 
     def test_empty_documents_project_clear_error(self):
         path = self.dir / "ZeroDocs.waffle"

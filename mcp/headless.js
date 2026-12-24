@@ -737,6 +737,9 @@ globalThis.WaffleHeadless = (() => {
     }
     const result = ST.plan(doc, defs, layers, {moves: a.moves, drillPairs: a.drill_pairs, project: p});
     if (!result.ok) fail(result.problems.join(" "));
+    const copper = result.stackup.layers.filter(ST.isCopper).map(l => l.key);
+    for (const {from, to} of a.drill_pairs || []) if (from === to || !copper.includes(from) || !copper.includes(to))
+      fail("A drill pair needs two copper layers of the new stack (" + copper.join(", ") + "), not " + from + " to " + to + ".");
     const renumbered = [...result.map].filter(([x, y]) => x !== y).map(([from, to]) => ({from, to}));
     if (a.plan_only) return {ok: true, renumbered, layers: result.stackup.layers.length, copper_layers: result.stackup.layers.filter(ST.isCopper).length};
     const moved = ST.apply(doc, defs, result);
@@ -2271,11 +2274,17 @@ globalThis.WaffleHeadless = (() => {
   const LAYER_FIELDS = new Set(["layer", "layers", "fromLayer", "toLayer", "hidden_layers", "excluded"]);
   // Tables by layer: the values of a width or pair rule, and the nets of propose_planes.
   const LAYER_TABLES = new Set(["layers", "stackup"]);
-  function inLayerKeys(args) {
+  // Tables from one layer to another, and the fields that are layers in the rows of a list.
+  const LAYER_MAPS = new Set(["moves", "layer_map"]);
+  const LAYER_ROWS = {layers: new Set(["key", "source"]), drill_pairs: new Set(["from", "to"])};
+  function inLayerKeys(args, fields = LAYER_FIELDS) {
+    const {keyed, readFields} = WaffleLayers;
     for (const [k, v] of Object.entries(args)) {
-      if (typeof v === "string") { if (LAYER_FIELDS.has(k)) args[k] = WaffleLayers.keyed(v); }
-      else if (LAYER_FIELDS.has(k) && Array.isArray(v) && v.every(l => typeof l === "string")) args[k] = [...new Set(v.map(WaffleLayers.keyed))];
-      else if (k !== "items" && v && typeof v === "object") args[k] = inLayerKeys(LAYER_TABLES.has(k) && !Array.isArray(v) ? WaffleLayers.readFields(v, WaffleLayers.keyed) : v);
+      if (typeof v === "string") { if (fields.has(k)) args[k] = keyed(v); }
+      else if (k === "items" || !v || typeof v !== "object") continue;
+      else if (Array.isArray(v)) args[k] = fields.has(k) && v.every(l => typeof l === "string") ? [...new Set(v.map(keyed))] : inLayerKeys(v, LAYER_ROWS[k] || fields);
+      else if (LAYER_MAPS.has(k)) args[k] = Object.fromEntries(Object.entries(readFields(v, keyed)).map(([from, to]) => [from, keyed(to)]));
+      else args[k] = inLayerKeys(LAYER_TABLES.has(k) ? readFields(v, keyed) : v, fields);
     }
     return args;
   }

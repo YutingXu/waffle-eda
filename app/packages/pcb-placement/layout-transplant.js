@@ -172,7 +172,7 @@ globalThis.WaffleLayoutTransplant = (() => {
       const val = unquote(lit);
       if (ctx === "component" && compMap && Object.hasOwn(compMap, val)) return quoteAs(compMap[val], lit[0]);
       if (ctx === "net" && netMap && netMap.has(val)) return quoteAs(netMap.get(val), lit[0]);
-      if (ctx === "layer" && layerMap && Object.hasOwn(layerMap, val)) return quoteAs(layerMap[val], lit[0]);
+      if (ctx === "layer" && layerMap && Object.hasOwn(layerMap, WaffleLayers.keyed(val))) return quoteAs(layerMap[WaffleLayers.keyed(val)], lit[0]);
       return lit;
     });
     // Also remap unquoted native Design Query clauses like `in net SW` or `in component U1`.
@@ -186,8 +186,8 @@ globalThis.WaffleLayoutTransplant = (() => {
         const next = compMap[ident];
         return kw + " " + (/^[A-Za-z_][A-Za-z0-9_]*$/.test(next) ? next : quoteAs(next, '"'));
       }
-      if (k === "on layer" && layerMap && Object.hasOwn(layerMap, ident)) {
-        const next = layerMap[ident];
+      if (k === "on layer" && layerMap && Object.hasOwn(layerMap, WaffleLayers.keyed(ident))) {
+        const next = layerMap[WaffleLayers.keyed(ident)];
         return kw + " " + (/^[A-Za-z_][A-Za-z0-9_]*$/.test(next) ? next : quoteAs(next, '"'));
       }
       return whole;
