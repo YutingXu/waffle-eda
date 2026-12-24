@@ -950,6 +950,10 @@ globalThis.WaffleRules = (() => {
       return {anchors,names,usesParts:[...own].some(k=>PART_RELATIONS.has(k)),bound,length:own.has("field:length"),dependencies:own};
     }
     const recheckBoardItems = recheckOf(Object.values(byType).flat(),dependencies);
+    // Whether the compile can still be asked: a scope that measures from an anchor answers on the frame
+    // of the board it was compiled on alone (design-query.js plan.current).
+    const nearby = Object.values(byType).flat().flatMap(r=>[r.scopePlan,r.scope2Plan]).filter(p=>p?.dependencies.some(k=>k.startsWith("geometry:")));
+    const current = () => nearby.every(p=>p.current());
     function recheckFor(types){
       const rows=[],seen=new Set();
       const add=t=>{if(seen.has(t))return;seen.add(t);for(const r of byType[t]||[])rows.push(r);};
@@ -1125,7 +1129,7 @@ globalThis.WaffleRules = (() => {
         distances,roomNames,object,objects:objectLeaves.size>0,objectAnchors:[...new Set([...objectLeaves.values()].flatMap(l=>l.anchors))].sort(),holds};
     }
 
-    return {set,byType,first,viaStyle,either,pair,directed,clearanceRule,clearanceReady,classes,pairs,pairOfNet,pairClasses,matcher,profiles,signals:env,dependencies,diagnostics,measurementIssues,recheckBoardItems,recheckFor,members};
+    return {set,byType,first,viaStyle,either,pair,directed,clearanceRule,clearanceReady,classes,pairs,pairOfNet,pairClasses,matcher,profiles,signals:env,dependencies,diagnostics,measurementIssues,current,recheckBoardItems,recheckFor,members};
   }
 
   // ---------------------------------------------------------------- query API
@@ -1215,6 +1219,8 @@ globalThis.WaffleRules = (() => {
     if(!S?.outside||S.outside.any)return false;
     const R=old.compiled,read=R.recheckBoardItems;
     if(read.length&&S.objects.size)return false;
+    // A scope that could not be bound may bind now: the object it names came, or came back with an undo.
+    if(R.diagnostics.length&&S.objects.size)return false;
     // A part that came, went, or changed its designator, definition or pins rebinds what names it
     // (component classes, signals, a designator two parts shared).
     let hasPart=false;
@@ -1224,8 +1230,9 @@ globalThis.WaffleRules = (() => {
       hasPart=true;
       if(!was||!now||was.ref!==now.ref||was.def!==now.def||JSON.stringify(was.pinNets||null)!==JSON.stringify(now.pinNets||null))return false;
     }
-    // A scope that reads geometry, another object or a measurement took them as they stood when compiled.
-    if(S.objects.size&&frozenChanged(R,S,hasPart))return false;
+    // A scope that reads geometry, another object or a measurement took them as they stood when compiled, or
+    // when it was first asked: an edit and its undo leave no object changed, and may have stood in between.
+    if(frozenChanged(R,S,hasPart))return false;
     if(hasPart){
       if(signalsOf(board,project,options)!==(R.signals||null))return false;
       if(read.usesParts){
@@ -1277,7 +1284,7 @@ globalThis.WaffleRules = (() => {
         try{S=E.of(board,old.cursor,env);}catch{S=null;}
         if(compileStands(old,S,board,options.project,storeEnv)){old.seq=at.seq;old.stamp=at.stamp.text;old.cursor=S.cursor;stands=true;}
       }
-      if(stands&&(!dragging||dragProof(old.compiled,board,options.project,old.classes,storeEnv)))return old.compiled;
+      if(stands&&old.compiled.current()&&(!dragging||dragProof(old.compiled,board,options.project,old.classes,storeEnv)))return old.compiled;
     }
     const compiled=fresh(),classes=compiled.recheckBoardItems.usesParts?classesOf(board,options.project,storeEnv):null;
     // One made during a drag that read what the drag moved is not the compile of the journal's position.

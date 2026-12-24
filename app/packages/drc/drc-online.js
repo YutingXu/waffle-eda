@@ -963,14 +963,15 @@ globalThis.WaffleDRCOnline = (() => {
           changedItems = new Map(changedItems);
           for (const id of named) {const item = state.order.get(id); if (item) {changedItems.set(id, item); dirty.add(id);}}
         }
-        // The rules as they bind the board now: a scope prepared for an earlier position is not reused.
-        if (!given.compiled) {
-          const bound = S.compiled(given) ?? R().compiled(doc,{rules,defs,project:hint?.project,...(reader.store ? {store: reader.store} : null)});
-          if (bound.diagnostics.length) return incomplete();
-          state.compiled = bound;
-        }
       } else if (bridge && !rulesRun && S.outside?.keys?.has?.("*")) {
         return rebuild("other document changed");
+      }
+      // The rules as they bind the board now: a scope prepared for an earlier position is not reused. An
+      // edit and its undo leave no object changed, and end a scope that measures all the same.
+      if (!given.compiled && (dirty.size || !state.compiled.current())) {
+        const bound = S.compiled(given) ?? R().compiled(doc,{rules,defs,project:hint?.project,...(reader.store ? {store: reader.store} : null)});
+        if (bound.diagnostics.length) return rebuild("rule scope incomplete");
+        state.compiled = bound;
       }
       // (kept with the parts still pending, until the last part)
       const due = dueOf(dirty, S, changedItems, state.thermalDue ? {polygons: new Set(state.thermalDue.polygons), nets: new Set(state.thermalDue.nets)} : undefined);

@@ -48,7 +48,7 @@ globalThis.WaffleDesignQueryGeometry = (() => {
       if (sameSource && current.count === frame.count && current.revision === frame.revision &&
           previous?.seq === next?.seq && previous?.floor === next?.floor && previous?.outer === next?.outer &&
           previous?.library === next?.library && sameLayers) return frame;
-      const changes = sameSource && sameLayers && previous && next && previous.outer === next.outer && previous.library === next.library &&
+      const changes = sameSource && previous && next && previous.outer === next.outer && previous.library === next.library &&
         store.recordedChanges(doc, previous.seq);
       const stackSafeLayer = l => !l || l === "Top" || l === "Bottom" || l === "Multi";
       const stackUntouched = () => {
@@ -65,17 +65,17 @@ globalThis.WaffleDesignQueryGeometry = (() => {
         store.onlyRecordedItemUpdates?.(doc, previous.seq, (a, b) => a.layer === b.layer && a.fromLayer === b.fromLayer &&
           a.toLayer === b.toLayer && a.def === b.def) ||
         stackUntouched();
-      if (changes?.ids && sameStack) {
-        for (const id of changes.ids) {
-          projected.delete(id);
-          if (owners) {
-            removeOwner(id);
-            if (changes.items.has(id)) addOwner(changes.items.get(id));
-          }
+      // (Another copper layer gives a stacked land another shape. The objects and their names stay.)
+      if (!changes?.ids || !sameStack || !sameLayers) {
+        projected.clear(); definitions.clear(); stackKeys = {}; index = undefined;
+        if (!changes?.ids) owners = names = undefined;
+      }
+      if (changes?.ids) for (const id of changes.ids) {
+        projected.delete(id);
+        if (owners) {
+          removeOwner(id);
+          if (changes.items.has(id)) addOwner(changes.items.get(id));
         }
-      } else {
-        projected.clear(); definitions.clear(); stackKeys = {};
-        owners = names = index = undefined;
       }
       return frame = current;
     }
@@ -483,6 +483,8 @@ globalThis.WaffleDesignQueryGeometry = (() => {
       const cap = radius + radius * 2e-12 + 1e-12;
       return {ok:true, bounds:spatialBounds(raw, radius), basis:anchor.basis,
         dependencies:["item:" + doc.id + "/" + anchor.item.id, ...(anchor.item.def ? ["definition:" + anchor.item.def] : [])],
+        // The anchor was measured on this frame of the board: past it, matches() answers nothing.
+        current:() => sync() === snapshot,
         matches(subject) {
           const d = sync() === snapshot ? distance(subject, anchor, cap) : null;
           if (d == null) return null;
