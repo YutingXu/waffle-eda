@@ -106,7 +106,7 @@ globalThis.WaffleDiff = (() => {
   const layerOf = i => i.layer || (i.kind === "via" ? (i.fromLayer && i.toLayer ? i.fromLayer + "–" + i.toLayer : "Multi") : "");
   const options = o => {
     const out = {...DEFAULTS, ...(o || {})};
-    out.ignore = new Set(["id", "layerSpellings", ...(out.ignoreFields || []), ...(out.ignoreMetadata ? META_ITEM : [])]);
+    out.ignore = new Set(["id", "layerSpellings", "copperBasis", ...(out.ignoreFields || []), ...(out.ignoreMetadata ? META_ITEM : [])]);
     out.skipKinds = new Set(out.ignoreKinds || []);
     out.stages = new Set(out.match || DEFAULTS.match);
     return out;
@@ -1402,7 +1402,7 @@ globalThis.WaffleDiff = (() => {
           before: ra, after: rb, idSuffix: "pcbDrawing", text: what + " " + b.name + ": pcbDrawing " + fmt(ra) + " → " + fmt(rb), geometry: null, match: m, fields: ["pcbDrawing"]});
       }
       // Poured copper by geometry: a re-encoded or re-poured unchanged board is no change at all.
-      // Its signatures (pourSignatures, sourcePourSignature) are derived and never compared.
+      // Its signatures (pourSignatures, sourcePourSignature, a pour's copperBasis) are derived and never compared.
       const poured = pourChanges(a, b, canonA, copperTol, M.motions.get(a.id));
       if (o.ignorePourFill) suppressed.pourFill += poured.length;
       else for (const pc of poured) {
