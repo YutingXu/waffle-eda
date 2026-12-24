@@ -7474,13 +7474,17 @@ globalThis.WafflePolygonPour=(()=>{
   // otherwise now signs it in one more word, so its fill from before reads stale and a changed field makes it stale; every
   // other pour signs as it did.
   const SIGNED_INK=Symbol("ink");
-  // One row's: {layer, box, value} of a text (box: its ink and the box it was guessed in), or {layer, box, shape} of a shape.
+  // One row's: {layer, box, value} of a text (box: its ink and the box it was guessed in; value: where its ink lies on the
+  // board), or {layer, box, shape} of a shape.
   function inkOf(row,doc,defs,options){
-    const out=copperTexts(row,doc,defs,options).filter(t=>t.source.text).map(({source,layer,parent,frame,ink})=>{
-      const at=world(+source.x||0,+source.y||0,frame),m=(String(source.text).length+1)*(+source.size||1);
-      return {layer,source,parent,ink,box:boxOf([at[0]-m,at[1]-m,at[0]+m,at[1]+m,...ink?ink.corners.flat():[]]),
-        value:[layer,frame?[frame.x,frame.y,frame.angle||0]:null,source.x,source.y,source.angle||0,ink&&ink.box.map(v=>Math.round(v*1e6))]};
-    });
+    const out=[];
+    for(const {source,layer,role,parent,frame,ink} of copperTexts(row,doc,defs,options)){
+      const s=+source.size||.75,w=String(source.text||"").length*s*.65,at={x:+source.x||0,y:+source.y||0,angle:source.angle||0};
+      const guessed=role==="text"&&w>0&&!(frame&&source.keepout)?[[0,-s],[w,-s],[w,.2*s],[0,.2*s]].map(q=>world(...world(...q,at),frame)):[];
+      const corners=[...guessed,...ink?ink.corners:[]];
+      if(corners.length)out.push({layer,source,parent,ink,box:boxOf(corners.flat()),
+        value:[layer,ink&&ink.corners.map(q=>q.map(v=>Math.round(v*1e6))).sort((p,q)=>p[0]-q[0]||p[1]-q[1])]});
+    }
     if(row.kind!=="part")return out;
     const own=partFp(defs,row,doc)?.shapes;
     if(own?.length)WaffleLandContours.partShapes(row,defs,doc).forEach((s,j)=>{

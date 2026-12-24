@@ -4,6 +4,7 @@
 // in its own font, on its own side, showing what its field shows.
 //   * the clearance on every side, and no more than asked, for board, footprint and annotation text;
 //   * copper poured for a box guessed from the text's length reads stale, and no other pour's signature moves;
+//   * so does copper round a text whose ink moved on the board though its own outline did not change;
 //   * a field that shows something else makes the pour stale though the text was not edited: through undo, a saved
 //     project and the editor's kept signing, and a refill of the changed rows gives a full repour's copper;
 //   * an edit elsewhere works no ink out again, and a missing text module is refused.
@@ -85,10 +86,11 @@ test("a pour keeps its clearance from the plotted ink of every text on its coppe
 });
 
 test("copper from before reads stale where a text reaches it, and every other pour keeps its signature", () => {
-  const b = board([label("text", 10, 10, "WWWWWWWWWW"), {id: "via", kind: "via", layer: "Multi", net: "A", x: 20, y: 20, diameter: .8, drill: .4}]);
+  // ("off" runs away from the bottom pour, 7 mm beside it)
+  const b = board([label("text", 10, 10, "WWWWWWWWWW"), label("off", 47, 10, "WWWWWWWWWW", {layer: "Bottom", mirrored: false}), {id: "via", kind: "via", layer: "Multi", net: "A", x: 20, y: 20, diameter: .8, drill: .4}]);
   fill(b);
   // The signatures the engine gave this board while it cleared the guessed box.
-  const before = {"top": "5:926956917f662679", "bottom": "5:0d4a8c9f44d6810f", "apart": "5:2aeedba6e63bffe2"}, now = b.doc.pcbDrawing.pourSignatures;
+  const before = {"top": "5:926956917f662679", "bottom": "5:714b4a411796af0f", "apart": "5:2aeedba6e63bffe2"}, now = b.doc.pcbDrawing.pourSignatures;
   assert.equal(now.bottom, before.bottom);assert.equal(now.apart, before.apart);
   b.doc.pcbDrawing.pourSignatures = {...before};
   for (const id in before) find(b, id).copperBasis.inputs = before[id];
@@ -97,6 +99,22 @@ test("copper from before reads stale where a text reaches it, and every other po
   // A property of the ink alone, which the text's signed fields do not hold.
   fill(b);find(b, "text").justify = "bottom-right";
   assert.deepEqual(stale(b), ["top"]);
+});
+
+test("a text turned to stay upright makes the pour stale where its ink moves, and only there", () => {
+  // (centred, the half turn leaves the text's own frame as it was; descenders change sides on the board, capitals do not)
+  const b = board([label("text", 20, 20, "gjpqy", {angle: 180, justify: "center"})]);
+  for (const upright of [true, false]) {
+    fill(b);assert.deepEqual(stale(b), []);
+    find(b, "text").upright = upright;
+    assert.deepEqual(stale(b), ["top"], "upright " + upright);
+    fill(b);clears(b, "text", "Top", 180);
+  }
+  find(b, "text").text = "TEST";fill(b);
+  const poured = JSON.stringify(b.doc.pcbDrawing.pours);
+  find(b, "text").upright = true;
+  assert.deepEqual(stale(b), [], "the same rectangle");
+  fill(b);assert.equal(JSON.stringify(b.doc.pcbDrawing.pours), poured);
 });
 
 // The editor's journal and its kept signing, over fields of another part, of the project, and the part's own.
