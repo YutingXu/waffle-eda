@@ -467,9 +467,9 @@ globalThis.WaffleTableEditor=(()=>{
       frame=requestAnimationFrame(()=>{frame=0;if(!sameViewport(paintedViewport,viewportBox()))schedulePaint();});
     };
     // The same project shown again (a workspace window's refresh after each edit) keeps the dialog: the change after
-    // that replace reads the table there again, and closes it if the table is gone. Another project closes it.
+    // that replace reads the table there again, and closes it if the table is gone.
     const offChange=host.on?.("change",()=>{if(follow){follow=false;project=host.project();doc=host.doc();}refresh(!host.revision);}),offDoc=host.on?.("document",()=>{if(!follow&&!get())dialog.close();}),
-      offProj=host.on?.("replace",detail=>{if(detail?.sameProject)follow=true;else dialog.close();});
+      offProj=host.on?.("replace",detail=>{if(detail?.sameProject)follow=true;});
     const offFlag=G.WafflePrefs.on("butter.tables",()=>{if(G.WafflePrefs.get("butter.tables")!==true)dialog.close();});
     const offPower=G.WafflePower?.onChange(s=>{if(s.visible)queueQuery();});
     const offQueries=G.WafflePrefs.on("butter.query",()=>{latestQuery=undefined;queueQuery();});

@@ -954,9 +954,9 @@ globalThis.WaffleRulesEditor = (() => {
           if(adopted.size)doc.appliedSourceRuleRecords=[...adopted].sort((a,b)=>a-b);
           else delete doc.appliedSourceRuleRecords;
         }
-      // The rule book, the board's own fields (its source rules, its stored copper's signature), what was
-      // typed in the fields and, on the other boards, what a rule edit writes: no object's content.
-      },undefined,[...P.touched(project),{doc,items:[],fields:true},{fields:true}]);
+      // The project's fields (the rule book, what was typed in the fields) and the board's own (its source rules, its
+      // stored copper's signature): no object's content.
+      },undefined,[{doc,items:[],fields:true},{fields:true}]);
       if(fieldDrafts.size){fieldDrafts.clear();globalThis.WaffleNumericFields.attachHost(globalThis.WaffleNavHost);}
       if(writesRules)openedRules=stored(doc,project);
       calcBase=copyRules(calcRules);calcDefaultsBase={...calcDefaults};

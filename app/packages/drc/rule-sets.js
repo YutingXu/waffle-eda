@@ -151,9 +151,8 @@ globalThis.WaffleRuleSets = (() => {
 
   // ---------------------------------------------------------------- project store
   // What save() and remove() write, as the undo journal's hint: the project's rule sets. Making a set
-  // active also stores the board's rules (what WaffleProjectRules.touched names).
-  const SETS = [{fields: ["ruleSets"]}];
-  const rulesTouched = project => globalThis.WaffleProjectRules.touched(project);
+  // active also stores the board's rules.
+  const SETS = [{fields: ["ruleSets"]}], RULES = [{fields: ["rules"]}];
   const store = (project, create) => {
     if (!project.ruleSets && create) project.ruleSets = {version: VERSION, sets: []};
     return project.ruleSets || null;
@@ -346,12 +345,12 @@ globalThis.WaffleRuleSets = (() => {
         const s = selected && get(project(), selected);
         if (!s) return;
         let x = null;
-        Waffle.editOrThrow(ctx, () => { x = F.edit(board(), project(), r => F.addSet(r, s)); }, undefined, rulesTouched(project()));
+        Waffle.editOrThrow(ctx, () => { x = F.edit(board(), project(), r => F.addSet(r, s)); }, undefined, RULES);
         paint(); say(x.set.name + " added to the board as a rule set (" + x.rules + " rules).");
       })}] : []),
       {label: "Make active", role: "primary", default: false, title: "Copy the selected set into the board rules", run: keepOpen(() => {
         if (!selected) return;
-        Waffle.editOrThrow(ctx, () => activate(project(), board(), selected), undefined, [...rulesTouched(project()), ...SETS]);
+        Waffle.editOrThrow(ctx, () => activate(project(), board(), selected), undefined, [...RULES, ...SETS]);
         paint(); say(selected + " is now the active rule set of " + (board().name || "the board") + ". Run the design rule check to see its violations.");
       })}];
     const pane = tab => tab === "board" ? boardPane : libSplit;

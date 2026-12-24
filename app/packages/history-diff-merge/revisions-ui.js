@@ -9,19 +9,18 @@
 //   compareWith(ctx)    Compare with a revision…: picks a revision, opens the visual diff (diff-view.js)
 //   newFrom(ctx)        Start a new revision… (an open draft is parked)  ·  release(ctx)  Release revision…
 //   switchDraft(ctx, ref) / deleteDraft(ctx, ref)   open or delete a parked draft
-// A new draft, a switch, a release and a delete are refused in a live collaboration session: the frozen chunks are
-// one shared value a session cannot carry past 1 MB (collab-crdt.js), and a switch would replace everyone's design.
-//   blocked(p)          called by WaffleRevisions.guard when an edit hits a released revision
+// A live collaboration session shares the design with its one open draft, not the board revisions: every change of a
+// revision is refused in it (alone, below), except the open draft's notes.
+//   blocked()           called by WaffleRevisions.guard when an edit hits a released revision
 // No hover pop-ups: everything is a click, a key or a visible line of text (its dialogs opt out of cut-text tooltips).
 globalThis.WaffleRevisionsUI = (() => {
   const G = globalThis, RV = () => G.WaffleRevisions;
   const T = G.WaffleI18n.define({
     "revisions.frozen_copy_lost": "Rev {letter} is marked {status}, but its frozen copy was not saved: Waffle 0.8.0 to 0.8.6 did not keep it. Start a new revision to continue editing.",
-    "revisions.release_live": "Leave the live session to release a revision: board revisions are not shared in a session, so the other editors would not have it.",
     "revisions.load_failed": "The frozen revisions could not be read: {message}",
     "revisions.unavailable": "Rev {letter} is unavailable: {reason}",
     "revisions.unavailable_row": "Unavailable",
-    "revisions.live": "Leave the live session to start, open, relabel, release or delete a draft: board revisions are not shared in a session, so the others would not have it.",
+    "revisions.live": "Leave the live session to change board revisions: they are not shared in a session, so the others would not have the change.",
     "revisions.new_draft": "New draft",
     "revisions.new_draft_title": "Park Rev {letter} with its edits and start a new draft from the working design",
     "revisions.table": "Revisions",
@@ -84,27 +83,30 @@ globalThis.WaffleRevisionsUI = (() => {
     };
     const info = m => (ctx?.info || host?.info)?.(m);
     // One undo step, allowed through the read-only gate (these are the revision operations).
-    // touched: what fn changes, for the undo journal (the project fields the operation writes).
-    const edit = (fn, label, touched) => {
+    // touched: what fn changes, for the undo journal (the project fields the operation writes). Null: it was refused.
+    // shared: the change is one of the design, which a live session carries. A command that first asks or reads calls
+    // alone() before that, so its refusal comes at once.
+    const alone = () => { if (G.WaffleCollabLive?.active?.()) throw Error(T("revisions.live")); };
+    const edit = (fn, label, touched, shared) => {
       if (!current()) return;
+      if (!shared) alone();
       let out;
-      G.WaffleRevisionRecord.allow(() => { const run = () => { out = fn(live()); }; if (host?.edit) host.edit(run, label, touched); else if (typeof ctx?.edit === "function") ctx.edit(run, undefined, touched); else run(); }, live());
+      G.WaffleRevisionRecord.allow(() => { const run = () => { out = fn(live()); }; if ((host?.edit ? host.edit(run, label, touched) : typeof ctx?.edit === "function" ? ctx.edit(run, undefined, touched) : run()) === false) out = null; }, live());
       sync(true);
       return out;
     };
     // A draft is parked, opened or started from the whole design: a folder project first reads every document and
     // definition, and the frozen revisions' chunks.
     const whole = async () => {
+      alone();
       const check = guard();
       await host.requireProjectClosure?.({purpose: "release"});
       check();
       await host.requireRevisions?.();
       check();
     };
-    return {live, info, edit, current, guard, whole, exportFile: ctx?.exportFile || host?.exportFile};
+    return {live, info, alone, edit, current, guard, whole, exportFile: ctx?.exportFile || host?.exportFile};
   }
-  // A live collaboration session refuses starting, opening, releasing or deleting a draft (see the header).
-  const inSession = () => !!G.WaffleCollabLive?.active?.();
   // What a whole-design change touches: every document, the library and the project's fields.
   const DESIGN = () => host?.touchedAll;
 
@@ -156,9 +158,8 @@ globalThis.WaffleRevisionsUI = (() => {
     for (const b of actions.children) delete /** @type {HTMLElement} */ (b).dataset.size; // the notice sizes its actions
     banner.replaceChildren(el("span", null, "ui-dot", {"aria-hidden": "true", "data-tone": "success"}), text, actions);
   }
-  function blocked(p) {
+  function blocked() {
     sync(true);
-    host?.info?.(RV().message(p));
     if (banner && hasDOM()) { banner.classList.remove("is-cue"); void banner.offsetWidth; banner.classList.add("is-cue"); }
   }
 
@@ -178,8 +179,8 @@ globalThis.WaffleRevisionsUI = (() => {
     const line = () => message ? K.statusLine(message, {tone: bad ? "danger" : null}) : stats || null;
     const report = (m, error) => { message = m || ""; bad = !!error; d.update({status: line()}); };
     const transition = {...ctx, info: m => { c.info(m); report(m); }};
-    const run = (fn, label, done, touched) => { try { const r = c.edit(fn, label, touched); report(done ? done(r) : ""); } catch (e) { report(e.message, true); } paint(); };
-    const d = G.WaffleShell.dialog({title: "Board revisions", size: "large", frame: "banded", labelWidth: 120, className: "revisions-dialog"});
+    const run = (fn, label, done, touched, shared) => { try { const r = c.edit(fn, label, touched, shared); if (r === null) throw Error(T("revisions.edit_refused")); report(done ? done(r) : ""); } catch (e) { report(e.message, true); } paint(); };
+    const d = G.WaffleShell.dialog({scope: "app", title: "Board revisions", size: "large", frame: "banded", labelWidth: 120, className: "revisions-dialog"});
     d.dataset.noCutTooltip = "";
     // Escape in the release flow goes back to the overview.
     d.addEventListener("keydown", e => {
@@ -195,7 +196,10 @@ globalThis.WaffleRevisionsUI = (() => {
         (parked ? " · " + T("revisions.parked_count", {count: parked}) : "") : "Revision tracking is off for this project";
       stats = view === "overview" && revs.length ? plural(revs.length, "revision") + " stored in " + size(st.bytes) + ": each revision keeps only the parts of the design that changed." : "";
       const [body, actions] = view === "release" ? releaseView(p) : w ? overview(p, w, revs) : start(p);
+      // A repaint replaces the fields. The one with the focus keeps it: the next Enter must not press a button.
+      const active = document.activeElement, name = d.contains(active) && active.matches(".ui-field") && active.getAttribute("aria-label");
       d.update({body, actions, meta, status: line()});
+      if (name) [...d.querySelectorAll(".ui-field")].find(field => field.getAttribute("aria-label") === name)?.focus({preventScroll: true});
     }
     const frozen = (...content) => K.section(T("revisions.table"), {}, ...content);
 
@@ -230,7 +234,7 @@ globalThis.WaffleRevisionsUI = (() => {
       notes.setAttribute("aria-label", "Revision notes");
       notes.placeholder = "What changed in this revision (shown in the release and in =RevisionNotes)";
       notes.value = w.notes || "";
-      if (w.status === "draft") notes.onchange = () => run(q => R.setNotes(q, notes.value), "Edit revision notes", () => "Notes saved.", REVISION);
+      if (w.status === "draft") notes.onchange = () => run(q => R.setNotes(q, notes.value), "Edit revision notes", () => "Notes saved.", REVISION, true);
       else notes.readOnly = true;
       const started = [w.date, R.fromLabel(p, w) ? "from " + R.fromLabel(p, w) : ""].filter(Boolean).join(" · "), status = K.el("span", "ui-prop-value");
       status.append(chipOf(w.status));
@@ -241,7 +245,6 @@ globalThis.WaffleRevisionsUI = (() => {
         // Enter commits the field only (the dialog's default button is Close); the status chip follows the edit.
         const commit = () => {
           if (label.value.trim().toUpperCase() === w.letter) return;
-          if (inSession()) { report(T("revisions.live"), true); label.value = w.letter; return; }
           run(q => R.relabel(q, null, label.value), "Relabel revision", r => T("revisions.label_saved", {letter: r.letter}), REVISION);
           sync(true);
         };
@@ -398,6 +401,7 @@ globalThis.WaffleRevisionsUI = (() => {
     async function runChecks() {
       rel.review = null; rel.busy = true; report("Running the checks…"); paint();
       try {
+        await host?.settle?.(); // what is laid is checked and released too
         const unchanged = c.guard(), {job, variants, draft} = rel;
         const check = () => {
           if (!d.open || job !== rel.job || variants !== rel.variants) throw Error("The release settings changed. Run the checks again.");
@@ -417,8 +421,6 @@ globalThis.WaffleRevisionsUI = (() => {
     async function doRelease(letter) {
       const {review, job, variants, outputs} = rel;
       if (rel.busy || !review) return;
-      // The frozen chunks are one project value a live session cannot carry past 1 MB (collab-crdt.js): no release there.
-      if (inSession()) { report(T("revisions.release_live"), true); return; }
       const overrides = Object.entries(review.overrides).filter(([, r]) => r && r.trim().length >= 3).map(([check, reason]) => ({check, reason: reason.trim()}));
       if (rel.draft !== draftKey(R.working(c.live())) || review.stamp !== stampNow()) {
         report(T("revisions.checks_stale"), true); paint(); return;
@@ -429,7 +431,7 @@ globalThis.WaffleRevisionsUI = (() => {
         review.check();
         checkEditors();
         if (reviewPending()) throw Error(T("revisions.review_first"));
-        if (inSession()) throw Error(T("revisions.release_live"));
+        c.alone();
       };
       try {
         check();
@@ -507,18 +509,18 @@ globalThis.WaffleRevisionsUI = (() => {
     const held = G.WaffleLeaveProject.holding(host, {settled: true});
     if (held) throw Error("Finish editing " + held + " before changing board revisions.");
   }
-  async function parkingEdit(c, parks, ref, make) {
+  async function parkingEdit(c, parks, make) {
     const before = c.live().revision;
     const check = () => {
       if (!c.current() || before !== c.live().revision) throw Error("The design changed. Reopen Board revisions and try again.");
       checkEditors();
-      if ((parks || ref) && inSession()) throw Error(T("revisions.live"));
       if (reviewPending()) throw Object.assign(Error(T("revisions.review_first")), {quiet: true});
     };
     for (let attempt = 0; attempt < 3; attempt++) {
       check();
       const unchanged = G.WaffleProjectSession.capture(host, {revision: true});
       const snapshot = parks ? await snapshotReady(c.live(), check) : {};
+      await host.settle?.(); // what is live on the canvas goes into the draft it was begun in
       check();
       if (!unchanged()) continue;
       return make(snapshot);
@@ -530,11 +532,10 @@ globalThis.WaffleRevisionsUI = (() => {
     const c = ctxOf(ctx), R = RV(), w = R.working(c.live());
     if (ref === undefined) return pick(ctx, "Start a new revision", "Start the next revision from", true, r => newFrom(ctx, r));
     const parks = R.isDraft(w);
-    if ((parks || ref) && inSession()) { c.info(T("revisions.live")); return null; }
     try {
       await c.whole();
       const src = ref ? R.find(c.live(), ref) : null;
-      const r = await parkingEdit(c, parks, ref, opts => c.edit(q => R.newFrom(q, src || ref, opts), src ? "New revision from " + src.letter : "New revision", src || parks ? DESIGN() : REVISION));
+      const r = await parkingEdit(c, parks, opts => c.edit(q => R.newFrom(q, src || ref, opts), src ? "New revision from " + src.letter : "New revision", src || parks ? DESIGN() : REVISION));
       if (!r) throw Error(T("revisions.edit_refused"));
       const source = R.fromLabel(c.live(), r), from = source ? " from " + source : "";
       c.info(parks ? T("revisions.started", {letter: r.letter, from, parked: w.letter}) : "Rev " + r.letter + " is a draft" + from + ". Edit away.");
@@ -545,11 +546,10 @@ globalThis.WaffleRevisionsUI = (() => {
   // Open a parked draft; the open one is parked. One undo step.
   async function switchDraft(ctx = {}, ref) {
     const c = ctxOf(ctx), R = RV(), w = R.working(c.live());
-    if (inSession()) { c.info(T("revisions.live")); return null; }
     try {
       await c.whole();
       const target = R.find(c.live(), ref);
-      const r = await parkingEdit(c, R.isDraft(w), ref, opts => c.edit(q => R.switchTo(q, target || ref, opts), "Open revision " + (target?.letter || ref), DESIGN()));
+      const r = await parkingEdit(c, R.isDraft(w), opts => c.edit(q => R.switchTo(q, target || ref, opts), "Open revision " + (target?.letter || ref), DESIGN()));
       if (!r) throw Error(T("revisions.edit_refused"));
       c.info(R.isDraft(w) ? T("revisions.opened", {letter: r.letter, parked: w.letter}) : T("revisions.opened_only", {letter: r.letter}));
       host?.moduleLoaded?.();
@@ -560,12 +560,11 @@ globalThis.WaffleRevisionsUI = (() => {
   async function deleteDraft(ctx = {}, ref) {
     const c = ctxOf(ctx), R = RV(), r = R.find(c.live(), ref);
     if (!r) return null;
-    if (inSession()) { c.info(T("revisions.live")); return null; }
-    const check = c.guard();
-    if (!await G.WaffleShell.confirm(T("revisions.delete_confirm", {letter: r.letter}), {title: T("revisions.delete_heading"), confirmLabel: T("revisions.delete"), danger: true})) return null;
     try {
+      c.alone();
+      const check = c.guard();
+      if (!await G.WaffleShell.confirm(T("revisions.delete_confirm", {letter: r.letter}), {title: T("revisions.delete_heading"), confirmLabel: T("revisions.delete"), danger: true})) return null;
       check();
-      if (inSession()) throw Error(T("revisions.live"));
       if (!c.edit(q => R.remove(q, r), "Delete revision " + r.letter, [{fields: ["revisions"]}])) throw Error(T("revisions.edit_refused"));
       c.info(T("revisions.deleted", {letter: r.letter}));
       return r;

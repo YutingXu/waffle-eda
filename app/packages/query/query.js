@@ -632,7 +632,7 @@ globalThis.WaffleQuery = (() => {
   // ------------------------------------------------------------------ headless (MCP)
   function headless(project, a = {}) {
     const docs = project?.documents || [];
-    const doc = a.document_id != null ? docs.find(d => d.id === a.document_id || d.name === a.document_id) : project && A().boardSelection(project, {}).board || docs[0];
+    const doc = a.document_id != null ? A().findDocument(project, a.document_id) : project && A().boardSelection(project, {}).board || docs[0];
     if (!doc) throw Error(a.document_id != null ? "The project has no document " + a.document_id + "." : "The project has no documents.");
     if (doc.kind === "panel") throw Error("Choose a schematic or PCB document.");
     const text = String(a.expression ?? "");

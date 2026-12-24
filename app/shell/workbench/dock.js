@@ -1071,7 +1071,7 @@ globalThis.WaffleDock = (() => {
 
   // ---- dialogs (Save Current…, Manage…, Move Panel…)
   const kit = () => globalThis.WaffleLazy.need("WaffleUIKit");
-  function dialog(opts) {return globalThis.WaffleShell.dialog({size: "small", labelWidth: 120, ...opts});}
+  function dialog(opts) {return globalThis.WaffleShell.dialog({size: "small", labelWidth: 120, scope: "app", ...opts});}
   async function saveDialog() {
     const K = await kit();
     const input = K.field({value: L.name && !BUILTINS[Object.keys(BUILTINS).find(k => BUILTINS[k].name === L.name)] ? L.name : "", placeholder: "My layout", label: "Layout name"});

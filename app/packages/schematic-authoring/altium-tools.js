@@ -273,23 +273,28 @@ globalThis.WaffleAltiumTools = (() => {
     return n;
   }
   function applyAlign(o) {
-    const plan = alignPlan(host.doc(), host.defs(), host.selection(), o);
+    // The dialog names the sides as the screen shows them.
+    const on = {};
+    for (const [axis, how, gap] of [["x", o.h, o.hGap], ["y", o.v, o.vGap]]) {
+      const [to, as] = globalThis.WaffleGuides.onBoard(axis, how, host.boardStep);
+      Object.assign(on, to === "x" ? {h:as, hGap:gap} : {v:as, vGap:gap});
+    }
+    const plan = alignPlan(host.doc(), host.defs(), host.selection(), on);
     applyPlan(plan, "Align", o.grid);
   }
   async function spacing(axis, sign) {
     const current = WaffleProjectSession.capture(host, {document:true, revision:true});
     const L = globalThis.WaffleLazy; if (!globalThis.WaffleGuides && L) await L.need("WaffleGuides");
     if (!current()) return;
-    const d = host.doc(), ids = host.selection();
-    const gap = currentGap(d, host.defs(), ids, axis); if (gap == null) return;
+    const d = host.doc(), ids = host.selection(), [to] = globalThis.WaffleGuides.onBoard(axis, "", host.boardStep);
+    const gap = currentGap(d, host.defs(), ids, to); if (gap == null) return;
     const next = Math.max(0, gap + sign * d.grid);
-    applyPlan(alignPlan(d, host.defs(), ids, axis === "x" ? {h:"gap", hGap:next} : {v:"gap", vGap:next}), (sign > 0 ? "Increase " : "Decrease ") + (axis === "x" ? "horizontal" : "vertical") + " spacing");
+    applyPlan(alignPlan(d, host.defs(), ids, to === "x" ? {h:"gap", hGap:next} : {v:"gap", vGap:next}), (sign > 0 ? "Increase " : "Decrease ") + (axis === "x" ? "horizontal" : "vertical") + " spacing");
   }
 
   // U A M: the autorouter dialog with the room's components chosen.
   async function autorouteRoom() {
     const d = host.doc();
-    if (d.kind !== "pcb") {info("Auto Route Room works on a board layout."); return;}
     if (!(d.rooms || []).length) {info("This board has no rooms. Place one with Design › Rooms › Place rectangular room, or use Auto route › Component…."); return;}
     const current = WaffleProjectSession.capture(host, {document:true, revision:true});
     const L = globalThis.WaffleLazy; if (!globalThis.WaffleRooms && L) await L.need("WaffleRooms").catch(() => {});

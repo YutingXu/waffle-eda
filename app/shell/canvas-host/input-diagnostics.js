@@ -83,7 +83,7 @@ globalThis.WaffleInputDiagnostics = (() => {
     const foot = el("div", null, "work-actions"), start = el("div", null, "ui-split-foot-start"), end = el("div", null, "ui-split-foot-end");
     start.append(pause, share); end.append(close); foot.append(start, end);
     d.append(title, detail, log, foot);
-    globalThis.WaffleShell?.adoptDialog?.(d, {title, body: [detail, log], actions: foot, modeless: true, initialFocus: close});
+    globalThis.WaffleShell?.adoptDialog?.(d, {title, body: [detail, log], actions: foot, modeless: true, scope: "app", initialFocus: close});
     // Bottom right, clear of the canvas centre; the editor stays usable underneath.
     d.style.cssText = "position:fixed;inset:auto 16px 16px auto;margin:0;z-index:50";
     /** @param {"start" | "read"} [operation] */

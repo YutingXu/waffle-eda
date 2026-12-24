@@ -3,7 +3,6 @@
 // drawings. The engine is WaffleAutoplace (autoplace.js), which the MCP server and WaffleAPI load without this file, and
 // WafflePlanePlanner; app/index.html registers this file to load after them.
 globalThis.WaffleAutoplaceUI = (() => {
-  const A = () => globalThis.Waffle;
   const {STRATEGIES, ORDER, propose, applyMoves, stale, preview, boxesFor, round, norm, bbox, _internal: {localBoxes, rotBox}} = globalThis.WaffleAutoplace;
 
   // ------------------------------------------------------------------ dialogs (browser)
@@ -39,14 +38,6 @@ globalThis.WaffleAutoplaceUI = (() => {
     }
     return svg;
   }
-  function boardOf(h) {
-    const d = h.doc();
-    if (d?.kind === "pcb") return d;
-    const b = A().currentBoard(h.project());
-    if (!b) throw Error("Open a board layout first.");
-    h.selectDocument?.(b.id);
-    return b;
-  }
   // Both dialogs are a settings rail beside the drawing (the library's rail and stage) at the large size.
   function workspace(K, rail) {
     const side = el("div", null, "ui-workspace-controls"), blocks = el("div"), well = el("div", null, "ui-cad-well autoplace-well"), stage = el("div", null, "ui-workspace-stage"), body = el("div", null, "ui-split-workspace");
@@ -59,7 +50,7 @@ globalThis.WaffleAutoplaceUI = (() => {
 
   // Both dialogs apply to the board they were opened on, in its project and draft, or not at all (cmd).
   async function openPlacement(h) {
-    const doc = boardOf(h), defs = h.defs(), sel = new Set(h.selection?.() || []), cmd = WaffleProjectSession.command(h);
+    const doc = h.doc(), defs = h.defs(), sel = new Set(h.selection?.() || []), cmd = WaffleProjectSession.command(h);
     const K = await WaffleLazy.need("WaffleUIKit");
     if (!cmd.isCurrent()) return null;
     const selectedParts = doc.items.filter(i => i.kind === "part" && sel.has(i.id)).map(i => i.id);
@@ -117,7 +108,7 @@ globalThis.WaffleAutoplaceUI = (() => {
       } catch (e) { d.update({status: e.message}); }
       return false;
     };
-    d = WaffleShell.dialog({title: "Auto place · " + doc.name, size: "large", height: 640, labelWidth: 120, className: "autoplace-dialog", body: [body], initialFocus: scope, scope: "project",
+    d = WaffleShell.dialog({title: "Auto place · " + doc.name, size: "large", height: 640, labelWidth: 120, className: "autoplace-dialog", body: [body], initialFocus: scope,
       toolbar: [K.toolbarField("Place", scope), K.toolbarField("Strategy", strategy), K.toolbarField("Seed", seed), rotation],
       actions: [{label: "Compute", run: compute}, {label: "Cancel", role: "dismiss"}, apply], onClose: () => preview.clear()});
     compute();
@@ -126,7 +117,7 @@ globalThis.WaffleAutoplaceUI = (() => {
 
   const LAYER_COLORS = ["#d4553a", "#3a7bd4", "#c9a227", "#4caf50", "#9c27b0", "#00897b", "#e91e63", "#795548"];
   async function openPlanes(h) {
-    const doc = boardOf(h), defs = h.defs(), cmd = WaffleProjectSession.command(h);
+    const doc = h.doc(), defs = h.defs(), cmd = WaffleProjectSession.command(h);
     const PL = globalThis.WafflePlanePlanner;
     if (!PL) { h.info?.("Plane planning is unavailable in this build."); return null; }
     const K = await WaffleLazy.need("WaffleUIKit");
@@ -156,7 +147,7 @@ globalThis.WaffleAutoplaceUI = (() => {
       catch (e) { d.update({status: e.message}); return false; }
       h.info?.("Power planes · " + (made?.polygons.length || 0) + " pour" + ((made?.polygons.length || 0) === 1 ? "" : "s") + " created");
     };
-    d = WaffleShell.dialog({title: "Plan power planes · " + doc.name, size: "large", labelWidth: 120, className: "autoplace-dialog", body: [body], status: planned.summary, scope: "project",
+    d = WaffleShell.dialog({title: "Plan power planes · " + doc.name, size: "large", labelWidth: 120, className: "autoplace-dialog", body: [body], status: planned.summary,
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Create pours", role: "primary", default: false, run: create}], onClose: () => preview.clear()});
     return d;
   }

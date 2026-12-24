@@ -26,6 +26,7 @@ module.exports = async function liveTools(browser) {
     catch (e) { failures.push(name + ": " + e.message.split("\n").filter(Boolean).slice(0, 8).join(" ")); }
   };
   const wait = ms => page.waitForTimeout(ms);
+  const inPage = (run, arg) => page.evaluate(run, arg);
   const act = async (a, ms = 100) => { await page.evaluate(a => { WaffleNavHost.act(a); }, a); await wait(ms); };
   const key = async (k, ms = 80) => { await page.keyboard.press(k); await wait(ms); };
   const undo = () => key("ControlOrMeta+z");
@@ -380,6 +381,64 @@ module.exports = async function liveTools(browser) {
     await setup(BOARD); await page.evaluate(() => WaffleNavHost.setLayer("Silk")); await act("via"); assert.match(await status(), /^Vias go on copper: the layer is now Top/); assert.equal(await tool(), "via");
     await setup([], [], "schematic"); await act("via"); assert.match(await status(), /^Open a board layout first/); assert.equal(await tool(), "select");
   });
+  // Every board tool, on a key of its own with no condition, as a person can give a command one.
+  const BOARD_TOOLS = ["via", "route-diffpair", "route-bus", "length-tune", "length-tune-pair", "length-tune-skew", "length-tune-phase", "polygon-pour", "repour", "via-fence", "fence-edge", "fence-regenerate",
+    "arrange-board", "arrange-room", "arrange-rect", "autoplace-proposal", "plan-power-planes", "designators-place", "teardrops", "autoroute-all", "unroute-all", "fanout", "logo", "waffle-icon", "room-move", "rooms-fit", "rooms-show", "room-delete", "room-replicate"];
+  const onKey = action => inPage(a => { globalThis.boardKey?.dispose(); globalThis.boardKey = WaffleKeymap.registerCommand({id:"test:board-tool", title:"Board tool", action:a, defaultKeys:["F7"]}); }, action);
+  const front = () => inPage(() => ({kind:WaffleNavHost.doc().kind, id:WaffleNavHost.currentId(), tool:WaffleNavHost.tool(), open:document.querySelectorAll("dialog[open], .ui-tool").length}));
+  await check("board tools started on a sheet, a drawing or without a board ask for a board and change nothing", async () => {
+    const draws = await inPage(async () => { await WaffleLazy.need(["WafflePCBDrawUI", "WaffleRooms", "WaffleDrawing"]); return WafflePCBDrawUI.ACTIONS; }); assert.ok(draws.length > 25);
+    for (const where of ["a sheet", "a drawing", "no board"]) {
+      await setup([part("a", "J1", 10, 10)], ["a"], "schematic");
+      if (where === "no board") await inPage(() => { const h = WaffleNavHost; h.edit(() => { const p = h.project(); p.documents = p.documents.filter(d => d.kind !== "pcb"); }, undefined, h.touchedAll); h.select(["a"], "a"); });
+      if (where === "a drawing") { await inPage(() => { const h = WaffleNavHost, p = h.project(), d = WaffleDrawing.create(p, {board:p.documents.find(d => d.kind === "pcb").id, preset:"blank"}); h.edit(() => { p.documents.push(d); }, undefined, h.touchedAll); h.selectDocument(d.id); }); await wait(200); }
+      const picked = where === "a drawing" ? [] : ["a"];
+      const before = await front(), items = await held(), depth = await steps(); assert.equal(before.kind, where === "a drawing" ? "drawing" : "schematic");
+      for (const a of [...draws, ...BOARD_TOOLS]) {
+        await onKey(a); await inPage(() => { WaffleNavHost.info("-"); WaffleNavHost.canvas().focus(); }); await key("F7", 0);
+        assert.equal(await status(), "Open a board layout first.", a + " on " + where); assert.deepEqual(await front(), before, a + " on " + where);
+      }
+      await wait(200); assert.deepEqual(await front(), before, where); assert.equal(await status(), "Open a board layout first."); assert.equal(await held(), items); assert.equal(await steps(), depth);
+      assert.deepEqual(await inPage(() => WaffleNavHost.selection()), picked, "the selection stays");
+    }
+  });
+  await check("a board tool refused during a wire leaves the wire in hand", async () => {
+    for (const a of ["pcb-pad", "repour", "autoroute-all"]) {   // one that edits would otherwise end the wire first
+      await setup([], [], "schematic"); await key("Control+w", 150); assert.equal(await tool(), "route"); await click([5, 5]); await move([15, 5]); const depth = await steps();
+      await onKey(a); await key("F7"); assert.match(await status(), /^Open a board layout first\./, a); assert.equal(await tool(), "route"); assert.equal(await steps(), depth);
+      await click([20, 5]); await key("Escape"); await key("Escape"); assert.equal(await inPage(() => WaffleNavHost.doc().items.filter(i => i.kind === "wire").length), 1, a + ": the wire goes on");
+    }
+  });
+  await check("on a board the same keys start the tool; Measure works on a sheet", async () => {
+    await setup(BOARD); for (const [a, t] of [["pcb-pad", "pcb-draw"], ["measure-primitives", "pcb-draw"], ["route-diffpair", "route-diffpair"], ["length-tune", "length-tune"], ["via", "via"]]) { await onKey(a); await key("F7", 200); assert.equal(await tool(), t, a); await key("Escape"); await key("Escape"); }
+    await key("p", 30); await key("p", 150); assert.equal(await tool(), "pcb-draw", "P P"); await key("Escape");
+    await setup([], [], "schematic"); await key("r", 30); await key("m", 150); assert.equal(await tool(), "measure"); assert.equal((await front()).kind, "schematic");
+    await click([5, 5]); await click([15, 5]); assert.match(await status(), /^Sheet distance 10\.16 mm/); await key("Escape");
+    await inPage(() => globalThis.boardKey.dispose());
+  });
+  await check("a window or hint about a board opens that board for its tools", async () => {
+    // Two boards: the one asked for is not the one a bare command would find.
+    const two = async () => { await setup([], [], "schematic"); return inPage(async () => { const h = WaffleNavHost, b = JSON.parse(JSON.stringify(h.project().documents.find(d => d.kind === "pcb"))); b.id = "board2"; b.name = "Second";
+      h.edit(() => { h.project().documents.push(b); }, undefined, h.touchedAll); await WaffleLazy.need(["WaffleSyncStatus", "WaffleMultichannelUI", "WaffleRooms"]); return h.currentId(); }); };
+    const sheet = await two(), back = () => inPage(id => { WaffleNavHost.selectDocument(id); }, sheet);
+    await inPage(() => { WaffleSyncStatus.hint({board:"board2"}); }); await page.locator(".sync-hint-link").click(); await wait(400);
+    assert.equal((await front()).id, "board2", "the placement hint"); assert.match(await status(), /arrange/i);
+    // The Board shape window in a window of its own stays open over a sheet. The pencil is on a selected cutout.
+    await inPage(async () => { const h = WaffleNavHost; await WaffleLazy.need(["WaffleBoardShapeUI", "WaffleBoardShapeEditing"]);
+      h.edit(() => { const S = WaffleBoardShape, d = h.doc(); S.apply(d, WaffleBoardShapeEditing.addCutout(S.current(d), S.rect({x:20, y:20, width:5, height:5}).contour), "test"); }, undefined, h.touchedAll); h.act("board-cutouts"); });
+    const [shape] = await Promise.all([page.waitForEvent("popup"), page.getByRole("button", {name:"Pop out to window"}).click()]);
+    await shape.locator(".bsh-cutout-row").click();
+    for (const [name, does] of [["Draw rectangle", /^Place rectangular board cutout/], ["Draw polygon", /^Place polygonal board cutout/], ["Edit vertices", /^Edit board shape/], ["Edit outline vertices", /^Edit board shape/]]) {
+      await back(); await wait(150); assert.equal((await front()).kind, "schematic"); await shape.getByRole("button", {name, exact:true}).click(); await wait(300);
+      assert.equal((await front()).id, "board2", name); assert.equal(await tool(), "pcb-draw", name); assert.match(await status(), does, name);
+    }
+    await act("select"); await shape.close(); await wait(150);
+    // The board the Multichannel window reads: the first one, while a sheet is in front.
+    const first = await inPage(() => { const h = WaffleNavHost, b = h.project().documents.find(d => d.kind === "pcb"); h.selectDocument(b.id); h.edit(() => { WaffleRooms.add(b, {name:"R1", points:[[0, 0], [20, 0], [20, 20], [0, 20]]}); }, undefined, h.touchedAll); return b.id; });
+    await back(); await inPage(() => { WaffleNavHost.act("multichannel"); }); await page.locator("dialog[open] button", {hasText:"Copy room formats"}).click();
+    await page.locator("dialog[open]", {has:page.getByText("Reference room", {exact:true})}).waitFor(); assert.equal((await front()).id, first, "Multichannel");
+    await key("Escape");
+  });
   await check("a rubber stamp keeps how it was mirrored and turned for the next copy", async () => {
     await setup([part("a", "J1", 10, 10)], ["a"], "schematic"); await act("copy"); await act("rubber-stamp", 200); await move([20, 12]); await key("x");
     await click([20, 12]); await click([30, 12]); await click([40, 12]); await key("Escape");
@@ -655,7 +714,6 @@ module.exports = async function liveTools(browser) {
 
   // ------------------------------------------------------------ one Escape, one thing (editor.js liveTools)
   // Each module's own drag: set up, where it starts and ends, and what the drop would have changed.
-  const inPage = (run, arg) => page.evaluate(run, arg);
   const selected = () => inPage(() => WaffleNavHost.selection().join());
   const press = async (from, to) => { await move(from); await page.mouse.down(); await move([(from[0] + to[0]) / 2, (from[1] + to[1]) / 2]); await move(to); };
   const canvasPoint = p => inPage(p => { const b = WaffleNavHost.canvas().getBoundingClientRect(); return WaffleNavHost.view().screenToWorld([p[0] - b.left, p[1] - b.top]); }, p);
@@ -680,7 +738,7 @@ module.exports = async function liveTools(browser) {
   }
   async function panelDrag() {
     await setup(PAIR);
-    await inPage(() => { const h = WaffleNavHost, p = h.project(), d = WafflePanel.create(p, p.documents.find(d => d.kind === "pcb"), {cols:2, rows:2}); h.edit(() => { if (!p.documents.includes(d)) p.documents.push(d); }, undefined, [{doc:d, items:[], fields:true}]); h.selectDocument(d.id); });
+    await inPage(() => { const h = WaffleNavHost, p = h.project(), d = WafflePanel.create(p, {board:p.documents.find(d => d.kind === "pcb").id, cols:2, rows:2}); h.edit(() => { if (!p.documents.includes(d)) p.documents.push(d); }, undefined, [{doc:d, items:[], fields:true}]); h.selectDocument(d.id); });
     await wait(300); await act("fit", 400);
     const from = await inPage(() => { const h = WaffleNavHost; return WafflePanelUI.handles(WafflePanel.layout(h.project(), h.doc())).find(g => g.kind === "gapx").at; });
     return [from, [from[0] + 8, from[1]]];

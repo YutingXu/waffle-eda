@@ -59,7 +59,7 @@ function makeBoardFixture() {
     document: () => project.documents.find(d => d.id === doc.id),
     currentProject: () => project,
     defsOf,
-    info: () => {},
+    info: () => {}, boardTurn: deg => deg,
     edit(fn, label, touchedFn) {
       const before = U.mark(project, {current: doc.id});
       U.duringEdit(fn);
@@ -893,6 +893,7 @@ function buildWorldScene(project, doc) {
   u1.model3d = {rotation: [0, 0, 90]};
   defU1.model3d = {file: "ic-native.step", model: nativeModelRef, flip: "y", offset: [0, 0, 0.4], rotation: [0, 0, 0]};
   near(E.readPartStandoff(u1, defU1), 0.4, 1e-6, "readPartStandoff merges defM3 offset into transform-only override");
+  U.touch(project); U.record(project);
 
   ctx.undo();
   assert.equal(u1.model3d, undefined, "undo cleanly removed instance model3d override");

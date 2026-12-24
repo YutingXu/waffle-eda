@@ -153,25 +153,46 @@ globalThis.WaffleProjectSession = (() => {
       (!revision || authoredRevision(host) === stamp) && (!document || (host.currentId?.() === docId && host.doc?.() === doc));
   }
 
+  // Whether the project and draft in front now are in front still, through edits and Undo.
+  function inFront(host) {
+    const held = holdDraft(host);
+    return () => {
+      const owner = held();
+      return !!owner && owner.id === host.activeProjectId();
+    };
+  }
+
+  // Runs stop once, as soon as isCurrent() is false: by default when the project or draft in front now is left.
+  // The events are every way that happens: another project (replace), a draft opened by an edit or Undo (change)
+  // or by another window of the folder (folder-owner). Returns the function that ends the wait.
+  function whenLeft(host, stop, isCurrent = inFront(host)) {
+    const offs = ["replace", "change", "folder-owner"].map(event => host.on(event, () => {
+      if (isCurrent()) return;
+      end();
+      stop();
+    }));
+    function end() { for (const off of offs.splice(0)) off(); }
+    return end;
+  }
+
   // Commands keep their exact document across lazy loads and edits. A tab that
   // checks its own target can follow navigation within the same project object.
   // Live tools that re-read targets after undo can instead hold the session.
   // whileCurrent(fn, refused) is fn while the command is current; afterwards it changes nothing, says why and returns
   // `refused`. edit is guarded so: a refused edit returns false, as a locked or read-only one does.
+  // editDocument(doc, fields, fn) edits those fields of one document, whichever tab is in front, under its own locks.
   function command(host, {live = false, document = true, edit = host.edit} = {}) {
-    const session = live && holdDraft(host);
-    const isCurrent = live ? () => {
-      const owner = session();
-      return !!owner && owner.id === host.activeProjectId();
-    } : capture(host, {document});
+    const isCurrent = live ? inFront(host) : capture(host, {document});
     const whileCurrent = (fn, refused) => (...args) => {
       if (isCurrent()) return fn(...args);
       host.info?.("The project or document changed.");
       return refused;
     };
+    const guarded = whileCurrent((...args) => edit.apply(host, args), false);
     return {project: host.project(), doc: host.doc(), defs: host.defs?.(), info: host.info, lastInfo: host.lastInfo, isCurrent, whileCurrent,
       authoredRevision: () => authoredRevision(host),
-      edit: whileCurrent((...args) => edit.apply(host, args), false)};
+      edit: guarded,
+      editDocument: (doc, fields, fn) => guarded(fn, undefined, [{doc, items: [], fields}], {documents: [doc.id]})};
   }
 
   function create(project, currentId, o = {}) {
@@ -273,5 +294,5 @@ globalThis.WaffleProjectSession = (() => {
     };
   }
 
-  return Object.freeze({create, find, hold, holdDraft, capture, command, authoredRevision, createScope, createCacheStore, isNativeFolderSession, isNativeImportSession, untitledName, untitled});
+  return Object.freeze({create, find, hold, holdDraft, capture, command, whenLeft, authoredRevision, createScope, createCacheStore, untitledName, untitled});
 })();

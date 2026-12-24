@@ -42,13 +42,16 @@
 // every replica keeps the same ones).
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 if (!globalThis.WaffleLayers && typeof require === "function") require("../model/layers.js");
+if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("../records/revision-record.js");
 globalThis.WaffleCollabCRDT = (() => {
   const Layers = globalThis.WaffleLayers;
   const LIB = "#library", DOCS = "#documents", COMPAT = "atriumCompat", FORMAT_KEYS = new Set(["format", "formatVersion", "version", "compatibleWith"]);
-  // Project fields each window keeps to itself: the board revisions and their chunks (revisions.js), read from its own
-  // folder. They can pass the 1 MB a value may carry, and a session refuses every revision change (revisions-ui.js), so
-  // a session never sends them, ignores them from an older peer and leaves them where they are when it patches.
-  const LOCAL_KEYS = new Set(["revisions", "revisionStore", "revisionsUnavailable", "revisionAssets"]);
+  // The project fields that are not registers of the session: the lists of objects, and the board revisions with their
+  // chunks, which each window reads from its own folder. Those can pass the 1 MB a value may carry, and a session refuses
+  // every revision change (revisions-ui.js), so a session never sends them, ignores them from an older peer and leaves
+  // them where they are when it patches. Every loop over a project's fields takes sharedKeys.
+  const UNSHARED = new Set(["documents", "library", ...globalThis.WaffleRevisionRecord.history]);
+  const sharedKeys = (...projects) => new Set(projects.flatMap(Object.keys).filter(k => !UNSHARED.has(k)));
   const maxAuthors = 256;
   const LIMITS = Object.freeze({ops: 20000, value: 1 << 20, depth: 24, id: 128, key: 64, log: 4000, points: 100000, undo: 200,
     authors: maxAuthors, writers: maxAuthors + 1, clock: 2 ** 48, skew: 1e6, gap: 40000, objects: 2e6});
@@ -474,6 +477,8 @@ globalThis.WaffleCollabCRDT = (() => {
       }
       return false;
     }
+    // The definitions in use: by the parts of the documents shown, by the variants' alternates, and by the mirrored
+    // copies of these.
     function references() {
       if (referencedDefs) return referencedDefs;
       referencedDefs = new Map();
@@ -485,18 +490,27 @@ globalThis.WaffleCollabCRDT = (() => {
       for (const x of objs.values()) {
         if (!directlyVisible(x)) continue;
         if (x.parent === LIB) use(x.f.get("mirrorOf")?.v, "mirror");
-        else if (x.f.get("kind")?.v === "part") use(x.f.get("def")?.v, objs.get(x.parent)?.f.get("kind")?.v);
+        else if (x.f.get("kind")?.v === "part") {
+          const doc = objs.get(x.parent);
+          if (doc && visible(doc)) use(x.f.get("def")?.v, doc.f.get("kind")?.v);
+        }
       }
+      const variants = meta.get("variants")?.v;
+      for (const variant of Array.isArray(variants) ? variants : [])
+        for (const part of Object.values(isObj(variant?.parts) ? variant.parts : {}))
+          for (const kind of ["schematic", "pcb"]) use(part?.alternate?.def, kind);
       // A retained mirror may itself use a mirrored definition.
       for (const id of referencedDefs.keys()) use(objs.get(id)?.f.get("mirrorOf")?.v, "mirror");
       return referencedDefs;
     }
+    // Only a part, a definition or a document (as it is, or as op places it) decides which definitions are in use.
+    const bearsOnUse = (x, op) => [x?.parent, op?.p].some(p => p === LIB || p === DOCS) || x?.f.get("kind")?.v === "part" || op?.f?.kind === "part";
     function visible(x) {
       if (directlyVisible(x)) return true;
+      // One that something still uses stays, whoever took it out.
+      if (x.parent === LIB) return references().has(x.id);
       if (!x.creations || ![...x.creations].some(([t, m]) => !m.on && x.tags.has(t) && !x.tomb.has(t))) return false;
-      if (x.parent === DOCS) {
-        for (const id of kids.get(x.id) || []) if (directlyVisible(objs.get(id))) return true;
-      } else if (x.parent === LIB) return references().has(x.id);
+      if (x.parent === DOCS) for (const id of kids.get(x.id) || []) if (directlyVisible(objs.get(id))) return true;
       return false;
     }
     const geometryField = k => k === "symbol" || k === "footprint";
@@ -512,10 +526,10 @@ globalThis.WaffleCollabCRDT = (() => {
       return reg.v;
     }
     // Undo can make a document, symbol or corner visible only while other work
-    // needs it. Patch that dependency when a later edit changes its projection.
+    // needs it, and so can the removal of a definition. Patch that dependency when a later edit changes its projection.
     function trackContainer(x) {
       if (x.parent !== DOCS && x.parent !== LIB && !conditionalContainers.has(x.id)) return;
-      const withheld = x.creations && [...x.creations].some(([t, m]) => !m.on && x.tags.has(t) && !x.tomb.has(t));
+      const withheld = x.parent === LIB ? !directlyVisible(x) : x.creations && [...x.creations].some(([t, m]) => !m.on && x.tags.has(t) && !x.tomb.has(t));
       const geometry = x.geometry && [...x.geometry.keys()].some(k => !x.f.get(k)?.v && x.f.get(k)?.writers?.some(w => w.at !== w.c));
       if (withheld || geometry) conditionalContainers.add(x.id); else conditionalContainers.delete(x.id);
     }
@@ -539,7 +553,7 @@ globalThis.WaffleCollabCRDT = (() => {
         const x = objs.get(op.o), kind = op.t === "undo" ? op.a : op.t;
         if (conditionalPaths.has(op.o)) ids.add(op.o);
         for (const id of [op.o, x?.parent, op.p, op.move?.p?.v, x?.f.get("def")?.v]) if (conditionalContainers.has(id)) ids.add(id);
-        if (kind === "add" || kind === "rem" || kind === "set" && ["kind", "def", "mirrorOf"].includes(op.k)) definitions = true;
+        if ((kind === "add" || kind === "rem") && bearsOnUse(x, op) || kind === "set" && ["kind", "def", "mirrorOf"].includes(op.k) || kind === "meta" && op.k === "variants") definitions = true;
       }
       if (definitions) for (const id of conditionalContainers) if (objs.get(id).parent === LIB) ids.add(id);
       return new Map([...ids].map(id => [id, dependencyState(id)]));
@@ -578,6 +592,11 @@ globalThis.WaffleCollabCRDT = (() => {
       } else extra.add(r + ":" + n);
     }
 
+    // The one writer of the project's registers.
+    function setMeta(k, reg) {
+      if (UNSHARED.has(k)) return false;
+      meta.set(k, reg); return true;
+    }
     // Applies one checked operation (local or remote). Returns the touched object id.
     function apply(op) {
       if (seen(op.ts.r, op.n)) return null;
@@ -587,13 +606,14 @@ globalThis.WaffleCollabCRDT = (() => {
       const rewind = op.t === "undo", kind = rewind ? op.a : op.t;
       const rank = rewind ? op.rank : op.ts.c;
       if (kind === "meta") {
+        if (op.k === "variants") referencedDefs = null;
         // The file's format stamp belongs to the session's owner (the host): anyone else's change of it
         // is counted as seen and has no effect, the same on every replica (security review N4).
-        if (FORMAT_KEYS.has(op.k) && owner !== undefined && op.ts.r !== owner || LOCAL_KEYS.has(op.k)) { stats.filtered++; return null; }
-        meta.set(op.k, writeReg(meta.get(op.k), op.v, op.ts, rank)); return "#meta";
+        if (FORMAT_KEYS.has(op.k) && owner !== undefined && op.ts.r !== owner ||
+            !setMeta(op.k, writeReg(meta.get(op.k), op.v, op.ts, rank))) { stats.filtered++; return null; }
+        return "#meta";
       }
-      const x = obj(op.o); x.ver++;
-      referencedDefs = null;
+      const x = obj(op.o), bore = bearsOnUse(x); x.ver++;
       if (!rewind && kind !== "add" && kind !== "rem") noteEdit(x, op.ts);
       switch (kind) {
         case "add":
@@ -636,6 +656,7 @@ globalThis.WaffleCollabCRDT = (() => {
         case "del": seqDelete(seqOf(x, op.k), op.e, op.ts, rewind ? op.on : true); break;
         case "pset": seqSet(seqOf(x, op.k), op.e, op.v, op.ts, rank); break;
       }
+      if (bore || bearsOnUse(x)) referencedDefs = null;
       if (kind === "add" || kind === "rem" || kind === "set" && geometryField(op.k)) trackContainer(x);
       if (rewind && kind === "ins" && op.k === "points") trackPath(x);
       if (isReviewRow(x.id)) return "#meta";
@@ -967,21 +988,22 @@ globalThis.WaffleCollabCRDT = (() => {
     // ---- local edits ---------------------------------------------------------------------
     function stamp(op) { op.ts = {c: ++clock, r: replica}; op.n = ++seqNo; return op; }
     // Operations that turn the current state into `next` (the editor's project after a local edit).
-    function diff(next) {
-      const ops = [], cur = raw();
+    // unused: definitions and documents (id -> canon) that next still lists, though not as an edit (see commit).
+    function diff(next, unused) {
+      const ops = [], cur = raw(), listed = list => unused?.size ? list.filter(o => !unused.has(o.id) || unused.get(o.id) !== canon(o)) : list;
       if (hidden.size) {
         const keep = list => list.filter(o => !hidden.has(o.id));
         cur.library = keep(cur.library);
         cur.documents = keep(cur.documents).map(d => ({...d, items: keep(d.items)}));
       }
       diffMeta(ops, cur, next);
-      diffList(ops, LIB, cur.library, next.library || [], false);
-      diffList(ops, DOCS, cur.documents, next.documents || [], true);
+      diffList(ops, LIB, cur.library, listed(next.library || []), false);
+      diffList(ops, DOCS, cur.documents, listed(next.documents || []), true);
       return ops;
     }
     function diffMeta(ops, cur, next) {
-      for (const k of new Set([...Object.keys(cur), ...Object.keys(next)])) {
-        if (k === "documents" || k === "library" || k === COMPAT || LOCAL_KEYS.has(k)) continue;
+      for (const k of sharedKeys(cur, next)) {
+        if (k === COMPAT) continue;
         if (k === "review") {
           const a = reviewRows(cur.review), b = reviewRows(next.review);
           if (a && b) {
@@ -1350,23 +1372,26 @@ globalThis.WaffleCollabCRDT = (() => {
     // verify: the last commit could not confirm that the replica holds the editor's project, so
     // the next one compares the whole project (diff) before relying on a journal range again.
     let verify = false;
-    /** @param {any} next @param {{recordUndo?: boolean, updates?: Array<{doc:string, before:any, after:any, tableEdit?:{id:string, before:any, after:any, beforeJSON:string, afterJSON:string, beforeVersion?:object, afterVersion?:object}}>, structure?: Array<{doc:string, items:any[], added:any[], removed:string[]}>, reconcile?: (ops:any[]) => boolean | Set<string>, full?: boolean}} [options] */
-    function commit(next, {recordUndo = true, updates, structure, reconcile, full = false} = {}) {
+    /** @param {any} next @param {{recordUndo?: boolean, followed?: Array<{doc:any, items:any[]}>, updates?: Array<{doc:string, before:any, after:any, tableEdit?:{id:string, before:any, after:any, beforeJSON:string, afterJSON:string, beforeVersion?:object, afterVersion?:object}}>, structure?: Array<{doc:string, items:any[], added:any[], removed:string[]}>, reconcile?: (ops:any[]) => Set<string>, full?: boolean, after?: {batch:any, project:any}}} [options] */
+    function commit(next, {recordUndo = true, followed, updates, structure, reconcile, full = false, after} = {}) {
+      // followed: what a peer's change took along here, all that differs right after its patch. No Undo step has it, and
+      // those there stay.
+      if (followed) updates = followed.flatMap(({doc, items}) => items.map(after => ({doc: doc.id, before: objs.has(after.id) ? fields(objs.get(after.id)) : null, after})));
+      // after: the batch committed just before and the project it was made from, with no patch since. What its author's
+      // Undo took back and that batch left without use is still in next: listing it unchanged is no edit.
+      const left = new Set(after?.batch?.related?.filter(id => !visible(objs.get(id))));
+      const unused = left.size ? new Map([...after.project.library, ...after.project.documents].filter(o => left.has(o.id)).map(o => [o.id, canon(o)])) : null;
       const tableOps = full || structure?.length ? null : diffTableEdit(next, updates), /** @type {ScopedOps} */ scoped = full ? null : tableOps ?? diffUpdates(next, updates, structure);
-      let ops = scoped && !verify ? scoped : diff(next), shape = ops === scoped && scoped.check ? scoped : null;
-      // A precise rollback can reject whole items and their children.
-      // Looking at the live editor again could capture a later, unfinished drag.
-      // A structural rollback can also change membership, order and dependencies.
-      if (ops.length && reconcile) {
-        const rejected = reconcile(ops);
-        if (rejected instanceof Set && ops === scoped) ops = scoped.filter(op => !rejected.has(operationTarget(op)));
-        else if (rejected) { ops = diff(next); shape = null; }
-      }
+      let ops = scoped && !verify ? scoped : diff(next, unused);
+      const shape = ops === scoped && scoped.check ? scoped : null;
+      // The objects a peer holds stay as they are shared, with their children; the caller patches them back into next.
+      const refused = ops.length ? reconcile?.(ops) : null;
+      if (refused?.size) ops = ops.filter(op => !refused.has(operationTarget(op)));
       if (!ops.length) { verify = false; return null; }
       // The editor's lists this commit reshaped and that matched the view before it (see synced).
       const lists = shape && view && stale && !stale.size && viewDocs ? structure.map(e => [e.items, viewDocs.get(e.doc)])
         .filter(([list, d]) => d && synced.get(list) === (shapes.get(d) || 0)) : [];
-      const related = local(ops, recordUndo);
+      const related = local(ops, recordUndo && !followed);
       // A structural or legacy edit can be unrepresentable (for example an owner-only format
       // field): confirm on what this commit touched that the replica now holds the editor's
       // project; when it does not, the next commit compares the whole project.
@@ -1617,7 +1642,7 @@ globalThis.WaffleCollabCRDT = (() => {
             value = {v: reviewHead(value.v), ts: value.ts};
           }
         }
-        meta.set(k, joinReg(meta.get(k), value));
+        setMeta(k, joinReg(meta.get(k), value));
       }
       const importFloor = (r, n) => floor.set(r, Math.max(floor.get(r) || 0, n));
       // A snapshot never raises this replica's own counter: edits "by us" that we never made are forged.
@@ -1750,10 +1775,12 @@ globalThis.WaffleCollabCRDT = (() => {
           else x.f.set(k, {v: clone(v), ts});
         }
       };
-      for (const [k, v] of Object.entries(p)) if (k !== "documents" && k !== "library" && !LOCAL_KEYS.has(k) && v !== undefined) {
+      for (const k of sharedKeys(p)) {
+        const v = p[k];
+        if (v === undefined) continue;
         const rows = k === "review" ? reviewRows(v) : null;
-        if (rows) { seedReview(rows, ts); meta.set(k, {v:clone(reviewHead(v)),ts}); }
-        else meta.set(k, {v: clone(v), ts});
+        if (rows) { seedReview(rows, ts); setMeta(k, {v:clone(reviewHead(v)),ts}); }
+        else setMeta(k, {v: clone(v), ts});
       }
       const lk = spread((p.library || []).length); (p.library || []).forEach((d, i) => add(d, LIB, lk[i], false));
       const dk = spread(p.documents.length);
@@ -1788,7 +1815,8 @@ globalThis.WaffleCollabCRDT = (() => {
       // project, or (current) the touched objects of a view that validated whole. A plan writes
       // copies, so neither the editor nor the view can change the other.
       const hint = cellPatchHints.get(touched), p = current(hint?.item), touch = touched ? new Set(touched) : null;
-      const full = {apply: () => patchLists(target, p, touch, observers)};
+      // revision: the open board revision the patch leaves, for the session to compare with its own.
+      const {revision} = p, full = {revision, apply: () => patchLists(target, p, touch, observers)};
       if (!touch || !sameIds(target.documents, p.documents) || !sameIds(target.library, p.library)) return full;
       for (let i = 0; i < p.library.length; i++) {
         const def = p.library[i];
@@ -1796,8 +1824,7 @@ globalThis.WaffleCollabCRDT = (() => {
       }
       // Project keys (callers' touched sets do not name them: compare them all).
       const top = [];
-      for (const k of new Set([...Object.keys(target), ...Object.keys(p)])) {
-        if (k === "documents" || k === "library") continue;
+      for (const k of sharedKeys(target, p)) {
         if (!own(p, k)) top.push([k]);
         else if (!own(target, k) || canon(target[k]) !== canon(p[k])) top.push([k, p[k]]);
       }
@@ -1872,7 +1899,7 @@ globalThis.WaffleCollabCRDT = (() => {
         if (items.length || changed) scopes.push({doc, items});
       }
       if (top.length && !scopes.length) scopes.push({doc: target.documents[0], items: []});
-      return {scopes, apply() {
+      return {scopes, revision, apply() {
         for (const [k, v] of top) if (v === undefined) delete target[k]; else target[k] = clone(v);
         for (const [doc, want] of docWrites) {
           for (const k of Object.keys(doc)) if (k !== "items" && !own(want, k)) delete doc[k];
@@ -1941,8 +1968,10 @@ globalThis.WaffleCollabCRDT = (() => {
     }
     function patchLists(target, p, touch, observers) {
       const t = id => !touch || touch.has(id);
-      for (const k of Object.keys(target)) if (k !== "documents" && k !== "library" && !LOCAL_KEYS.has(k) && !own(p, k)) delete target[k];
-      for (const [k, v] of Object.entries(p)) if (k !== "documents" && k !== "library" && (!own(target, k) || canon(target[k]) !== canon(v))) target[k] = clone(v);
+      for (const k of sharedKeys(target, p)) {
+        if (!own(p, k)) delete target[k];
+        else if (!own(target, k) || canon(target[k]) !== canon(p[k])) target[k] = clone(p[k]);
+      }
       const sync = (list, want, inner, docId) => {
         const have = new Map((list || []).map(o => [o.id, o]));
         const observe = touch && observers?.get(docId);
@@ -1990,5 +2019,5 @@ globalThis.WaffleCollabCRDT = (() => {
     };
   }
 
-  return Object.freeze({create, canon, between, spread, seqEdits, checkOp, cleanValue, reviewOperation, LIMITS, LIB, DOCS});
+  return Object.freeze({create, canon, between, spread, checkOp, cleanValue, reviewOperation, LIMITS, LIB, DOCS});
 })();

@@ -1,10 +1,11 @@
 "use strict";
 // The notebook, calculator and export readers share the same authored value and persistent
 // address. Resolving a saved address never consults its former designator or display label.
+if (!globalThis.WafflePackedBoard && typeof require === "function") require("../model/packed-board.js");
 globalThis.WaffleNoteFields = (() => {
   const lower = s => String(s ?? "").trim().toLowerCase();
   const scalar = v => typeof v === "string" || typeof v === "number" && Number.isFinite(v);
-  const own = (o,k) => !!o && Object.hasOwn(o,k);
+  const own = (o,k) => !!o && globalThis.WafflePackedBoard.has(o,k);
   const nameOf = i => String(i.ref || i.name || i.text || i.id);
   const docsOf = p => p.documents || [];
   const fieldName = k => ({value:"Value",description:"Description",revision:"Revision",title:"Title",currentdate:"CurrentDate",name:"Name",designator:"Designator"})[lower(k)] || k;
@@ -647,5 +648,5 @@ globalThis.WaffleNoteFields = (() => {
     const m=/^\s*=(Title|CurrentDate|Revision|ProjectName)\s*$/i.exec(text);
     return m ? ({title:"sheet.Title",currentdate:"sheet.CurrentDate",revision:"project.Revision",projectname:"project.Name"})[lower(m[1])] : null;
   }
-  return Object.freeze({parse,resolve,complete,completeForOwner,ownerFields,dotTrigger,scanInlineRefs,resolveInlineText,referencedNames,namesOf,shownNames,shownIndex,follow,remap,rebaseTarget,key,altium,formatSignal,partType});
+  return Object.freeze({parse,resolve,complete,completeForOwner,ownerFields,dotTrigger,scanInlineRefs,resolveInlineText,namesOf,shownNames,shownIndex,follow,remap,rebaseTarget,key,altium,formatSignal,partType});
 })();

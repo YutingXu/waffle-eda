@@ -181,11 +181,11 @@ globalThis.WafflePCBAppearance = (() => {
     if(layer==null)return p;
     if(p.kind==="via"){
       const land=globalThis.WaffleViaStack?.padOn(p,layer);
-      return land?{...p,...land,w:land.diameter,h:land.diameter}:p;
+      return land?{...globalThis.WafflePackedBoard.plain(p),...land,w:land.diameter,h:land.diameter}:p;
     }
     const row=padStackRow(p,layer,copperLayers);
     if(!row)return p;
-    return {...p,w:row.w??p.w??p.diameter,h:row.h??p.h??p.diameter,
+    return {...globalThis.WafflePackedBoard.plain(p),w:row.w??p.w??p.diameter,h:row.h??p.h??p.diameter,
       shape:row.shape??p.shape,roundrectRadiusRatio:row.roundrectRadiusRatio??p.roundrectRadiusRatio,
       x:row.x??p.x,y:row.y??p.y,angle:row.angle??p.angle,poly:row.poly??p.poly};
   }
@@ -198,7 +198,7 @@ globalThis.WafflePCBAppearance = (() => {
     const land=effectivePad(p,active);
     if(!land.holeOnly&&(land.w??land.diameter)>0&&(land.h??land.diameter)>0)return land;
     if(!(p.drill>0))return land;
-    return {...p,w:p.drill,h:p.drill,shape:"round",holeOnly:true};
+    return {...globalThis.WafflePackedBoard.plain(p),w:p.drill,h:p.drill,shape:"round",holeOnly:true};
   }
   function visible(layer,item,opts){
     if (opts.visibleLayers && (!opts.visibleLayers.includes(layer) || layer==="Multi" && item && !onLayer(layer,opts.layer,item))) return false;

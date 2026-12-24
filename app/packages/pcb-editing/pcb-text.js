@@ -557,7 +557,7 @@ globalThis.WafflePCBText = (() => {
     if (inlineField) {
       // (a board opened from a folder and not yet edited: its clean folder's verified versions)
       const U = globalThis.WaffleUndoStore, v = U?.documentVersions?.(doc, project) ?? U?.verifiedDocumentVersions?.(doc, project);
-      cacheKey = v ? `${v.items}:${v.others}:${v.library}:${v.parameters}:${v.project}:${hasNF ? 1 : 0}` : null;
+      cacheKey = v ? `${v.items}:${v.outer}:${v.others}:${v.library}:${v.parameters}:${v.project}:${hasNF ? 1 : 0}` : null;
     }
     const prior=projectViews.get(item);
     if (cacheKey!=null && prior?.project===project && prior.doc===doc && prior.revision===cacheKey && prior.expression===item.text) return prior.view;
@@ -568,7 +568,10 @@ globalThis.WafflePCBText = (() => {
     projectViews.set(item,{project,doc,revision:cacheKey,expression:item.text,view});
     return view;
   }
-  function clearCache() { layoutCache.clear(); itemCache = new WeakMap(); glyphExtents = new WeakMap(); }
+  // A number for what changes the lettering of every text at once: the glyph source, and the module that draws it.
+  let glyphChanges = 0;
+  const lettering = () => glyphChanges * 2 + (globalThis.WafflePCBTextRich ? 1 : 0);
+  function clearCache() { glyphChanges++; layoutCache.clear(); itemCache = new WeakMap(); glyphExtents = new WeakMap(); }
   function layoutItem(item, layer) {
     const p = props(item, layer), text = String(item.text ?? ""), key = signature(text, p);
     const hit = itemCache.get(item);
@@ -695,6 +698,20 @@ globalThis.WafflePCBText = (() => {
     if(source.keepout || source.cutout || layer==="Drill drawing" && /^\.(?:legend|drilltable)$/i.test(String(source.text||"").trim()))return null;
     const text=placedInscription(source,doc,project,{frame,layer,def});
     return text.text ? {text,ink:toPrimitives(text,{layer,keepHoles:true})} : null;
+  }
+  // What an object's texts on these layers print, read without making their ink: undefined where it prints none, ""
+  // where its row and definition say it all, else each text's lettering (signature) and place. With the same key and
+  // the same lettering() the ink is the same.
+  function inkKey(item, doc, project, defs, on) {
+    let key;
+    for(const {source,layer,frame,def,role} of placedTexts(item,doc,defs,on)){
+      key??="";
+      const own=frame?A().special(source,frame,def):source;
+      if(role==="text" && !hasDynamicText(own) && !own.sourceTextBox)continue;
+      const text=placedInscription(source,doc,project,{frame,layer,def});
+      key+=[signature(String(text.text??""),props(text,layer)),layer,text.x,text.y,text.angle].join("\u0002")+"\u0003";
+    }
+    return key;
   }
   function collect({item,doc,project,defs,emit,diagnose}) {
     if(!item)return;
@@ -921,6 +938,6 @@ globalThis.WafflePCBText = (() => {
   }
 
   return {CAP, ADVANCE, GLYPH, JUSTIFY, glyphSource, glyphs, glyph, supported, strokeText, textUnits,
-    props, layout, layoutItem, hasProjectText, hasDynamicText, projectItem, withLetters, toPrimitives, physicalInk, placedTexts, placedInk, collect, hitBox, paintBox, hitDistance, corners, draw, kicad, valid, inspector,
+    props, layout, layoutItem, hasProjectText, hasDynamicText, projectItem, withLetters, toPrimitives, physicalInk, placedTexts, placedInk, inkKey, lettering, collect, hitBox, paintBox, hitDistance, corners, draw, kicad, valid, inspector,
     setGlyphSource: src => { richText(true).setGlyphSource(src); }, signature, clearCache};
 })();

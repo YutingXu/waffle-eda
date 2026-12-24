@@ -516,7 +516,10 @@ function failed() {
   const twin = {...Waffle.clone(doc.items.at(-1))};
   doc.items.push(twin); via.x += .5;
   project.parameters = {...project.parameters, Revision: "B"};
-  U.record(project, {fields: ["parameters"]});
+  // The twin and the moved via are left out of the declaration on purpose, which a strict run refuses.
+  const verify = globalThis.ATRIUM_UNDO_VERIFY;
+  globalThis.ATRIUM_UNDO_VERIFY = false;
+  try { U.record(project, {fields: ["parameters"]}); U.sync(); } finally { globalThis.ATRIUM_UNDO_VERIFY = verify; }
   hold();
   assert.throws(() => S.read(project, doc), /duplicate authored item IDs/, "a duplicate id is refused");
   unchanged("after a rebuild met a duplicate id");

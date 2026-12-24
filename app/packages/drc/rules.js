@@ -3401,30 +3401,32 @@ globalThis.WaffleRules = (() => {
     }
     return {update,touches,digest};
   }
-  // A thread's copper features of a board, made once for its consumers (the certificate store, the pour
-  // clearance session): extract()'s copper and holes of one item, with {project, planeHoles: true}, kept
-  // while the item is the same object (an edit gives a board mirror a new row) and the board's other inputs
-  // are the same (key(k): a change of k, the journal's versions outside the objects, drops every entry; layers(s):
-  // the board's copper layers as the online engine keeps them, {layers}, which another list replaces, and drops them too).
-  // The features are shared: a consumer reads them and keeps what it derives elsewhere.
+  // A thread's copper features of a board, for its consumers (the certificate store, the pour clearance
+  // session): extract()'s copper and holes of one item, with {project, planeHoles: true}, made when they are
+  // read. A consumer keeps the item's row (an edit gives a board mirror a new row) and what it needs of each
+  // feature between checks, its box above all, and asks for the feature again: the same row under the same
+  // inputs gives the same features. At most FEATURE_ITEMS items' are held, so a pass over the
+  // whole board goes through its features without holding them all; the thread lets them go after each request
+  // (release()). layers(s): the board's copper layers as the online engine keeps them, {layers}; another list lets
+  // them go too, and stack() names it: a stacked via or pad has a land on each, so a place in an item's list holds
+  // while the item's row and stack() are the same. The features are shared: a consumer writes to none.
+  const FEATURE_ITEMS=8192;
   function featureTable(){
-    let key,stackKeys={};
-    const held=new Map(),NONE=Object.freeze([]);
+    let stackKeys={};
+    const held=new Map(),NONE=Object.freeze([]),release=()=>held.clear();
     return Object.freeze({
-      key(k){if(k!==key){key=k;held.clear();}},
-      layers(s){if(String(s.layers)!==String(stackKeys.layers))held.clear();stackKeys=s;},
+      layers(s){if(String(s.layers)!==String(stackKeys.layers))release();stackKeys=s;},
+      stack:()=>String(stackKeys.layers),
       of(doc,defs,item,project){
-        const e=held.get(item.id);
-        if(e&&e.row===item)return e;
+        let e=held.get(item);
+        if(e)return e;
         const g=extract(doc,defs,{items:[item],project,planeHoles:true,silk:false,stackKeys});
-        const n={row:item,copper:g.copper.length?g.copper:NONE,holes:g.holes.length?g.holes:NONE};
-        held.set(item.id,n);
-        return n;
+        e={copper:g.copper.length?g.copper:NONE,holes:g.holes.length?g.holes:NONE};
+        if(held.size>=FEATURE_ITEMS)held.clear();
+        held.set(item,e);
+        return e;
       },
-      // Entries of items the board no longer has (after many deletes).
-      prune(doc){if(held.size<=doc.items.length+1024)return;const ids=new Set(doc.items.map(i=>i.id));for(const id of held.keys())if(!ids.has(id))held.delete(id);},
-      // Every entry, when nothing holds the features.
-      release(){held.clear();},
+      release,
       size:()=>held.size
     });
   }

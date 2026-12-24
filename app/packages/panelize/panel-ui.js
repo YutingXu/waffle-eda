@@ -177,6 +177,7 @@ globalThis.WafflePanelUI = (() => {
     if (!hit) { if (state.sel || state.tab) { state.sel = null; state.tab = null; refreshInspector(); syncDialog(); H.redraw(); } return; }
     e.preventDefault(); e.stopPropagation();
     state.drag = {hit, pointerId:e.pointerId, start: p, doc: doc.id, base: PN().normalize(doc.panel), G0: G, moved: false, shift: e.shiftKey};
+    H.addLiveTool?.(held);
     if (hit.kind !== "cell") H.setCursor?.("panel-ui-drag", cursorFor(hit), {layer: "gesture"});
     try { H.canvas().setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
   }
@@ -234,7 +235,7 @@ globalThis.WafflePanelUI = (() => {
   }
   function clearHover() { if (!state.hover) return; state.hover = null; H.clearCursor?.("panel-ui"); H.redraw(); }
   function cancel() { if (!state.drag) return; state.drag = null; state.draft = null; H.clearCursor?.("panel-ui-drag"); H.redraw(); }
-  const held = {name: "panel edit", drag: true, live: () => !!state.drag, cancel() { cancel(); return H.info("Panel edit cancelled."); }}; // editor.js liveTools
+  const held = {name: "panel edit", drag: true, live: () => !!state.drag, holds: () => docById(state.drag.doc)?.panel, cancel() { cancel(); return H.info("Panel edit cancelled."); }}; // editor.js liveTools
   function onMove(e) {
     if (!H || !liveDoc()) return;
     if (state.drag) { if(state.drag.pointerId===e.pointerId){e.stopPropagation();dragTo(e);} return; }
@@ -765,7 +766,6 @@ globalThis.WafflePanelUI = (() => {
       state.sel = state.tab = null;
       clearHover(); cancel();
     };
-    host.addLiveTool?.(held);
     host.on?.("document", resetPanel);
     host.on?.("replace", d => { if (!d?.sameProject) resetPanel(); });
     document.addEventListener("pointerdown", onDown, true);

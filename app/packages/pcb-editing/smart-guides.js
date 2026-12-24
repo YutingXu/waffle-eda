@@ -500,7 +500,15 @@ globalThis.WaffleGuides = (() => {
     return {free, plan: {...plan, moves}, stuck: held?.length && !moves.length ? A.locks.message(held) : ""};
   }
 
-  function command(action,{doc,defs,selection,excluded,unit,info,promptValue,edit,unlocked,query,followDesignators}) {
+  /** An alignment along the screen's axis ("x" or "y"; how: "left", "hcenter", "distribute"…) as [axis, how] on the board.
+   *  step: the view's boardStep. A program names the board's own sides and does not come here. */
+  const ACROSS = {x: ["left", "hcenter", "right"], y: ["top", "vcenter", "bottom"]};
+  function onBoard(axis, how, step) {
+    const [dx, dy] = step(axis === "x" ? [1, 0] : [0, 1]), to = dx ? "x" : "y", k = ACROSS[axis].indexOf(how);
+    return [to, k < 0 ? how : ACROSS[to][dx + dy < 0 ? 2 - k : k]];
+  }
+
+  function command(action,{doc,defs,selection,excluded,unit,info,promptValue,edit,unlocked,query,followDesignators,boardStep}) {
     const ids = doc().items.filter(item => selection.has(item.id) && !excluded?.(item)).map(item => item.id);
     const grid = action === "align-grid", units = A.units;
     const run = all => {
@@ -522,13 +530,14 @@ globalThis.WaffleGuides = (() => {
       promptValue(row ? "Row pitch" : "Column pitch", units.format(doc().grid * 8, unit()), text => {
         const pitch = units.parse(text, unit());
         if (!(pitch > 0)) {info("Enter a pitch greater than zero."); return;}
-        run(array(doc(), defs(), ids, row ? "x" : "y", pitch));
+        run(array(doc(), defs(), ids, onBoard(row ? "x" : "y", "", boardStep)[0], pitch));
       }, "Apply", {unit:unit(), storageUnit:"mm", nanometres:true, min:.000001});
       return;
     }
-    run(grid ? alignToGrid(doc(), defs(), ids) : action.startsWith("distribute")
-      ? distribute(doc(), defs(), ids, action === "distribute-h" ? "x" : "y") : align(doc(), defs(), ids, action.slice(6)));
+    if (grid) {run(alignToGrid(doc(), defs(), ids)); return;}
+    const side = action.replace("align-", ""), [axis, how] = onBoard(side === "distribute-h" || ACROSS.x.includes(side) ? "x" : "y", side, boardStep);
+    run(side.startsWith("distribute") ? distribute(doc(), defs(), ids, axis) : align(doc(), defs(), ids, how));
   }
 
-  return {begin, draw, align, distribute, alignToGrid, array, applyPlan, unlockedPlan, outcome, command, itemBox, selection, style: STYLE};
+  return {begin, draw, align, distribute, alignToGrid, array, applyPlan, unlockedPlan, outcome, onBoard, command, itemBox, selection, style: STYLE};
 })();

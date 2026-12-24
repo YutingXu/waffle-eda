@@ -397,7 +397,7 @@ globalThis.WaffleReviewComments = (() => {
     const {project, mutable, touched, page} = env;
     const docOf = (p, id) => {
       if (id == null) return null;
-      return p.documents.find(d => d.id === id) || p.documents.find(d => d.name === id) || fail("The project has no document " + String(id).slice(0, 80) + ".");
+      return Waffle.findDocument(p, id) || fail("The project has no document " + String(id).slice(0, 80) + ".");
     };
     const round = v => Math.round(v * 1e4) / 1e4;
     const defsOf = p => new Map(p.library.map(d => [d.id, d]));

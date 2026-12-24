@@ -26,7 +26,7 @@ EXTRA_MODULES = ["shell/commands-keymap/keymap-presets.js", "lazy.js", "shell/pr
 
 HARNESS = r"""
 var APP = %(app)s, EXTRA = %(extra)s, FIXTURE = %(fixture)s;
-globalThis.navigator = {platform: "Linux"};
+globalThis.navigator = {platform: "Win32"};
 var NOOP = new Proxy(function () {}, {
   get: function (t, k) { return k === Symbol.toPrimitive ? function () { return ""; } : k === "then" ? undefined : NOOP; },
   apply: function () { return NOOP; }
@@ -92,11 +92,11 @@ out.allegro = KP.allegroDecisions || [];
 out.modern = (KP.modern || []).map(function (r) {
   var command = K.command(r[1]) || {}, ctx = K.contextOf(command.when, r[2]);
   return {key: K.normalize(r[0]), id: r[1], when: ctx, words: K.describeWhen(ctx),
-    title: command.title || r[1], lead: !!(r[5] && r[5].lead)};
+    title: command.title || r[1], lead: r.some(function (x) { return x && x.lead; })};
 });
 out.modernWhy = KP.modernWhy || {};
 out.modernLeftOff = KP.modernLeftOff || [];
-out.macReserved = KP.macReserved || [];
+out.macReserved = K.RESERVED.mac || [];
 PRINT(JSON.stringify(out));
 """
 
@@ -164,9 +164,9 @@ def command_rows(fixture=None):
 
 
 def fmt_key(key):
-    # "Mod+Shift+P" -> `Mod+Shift+P`; "P W" (sequence) -> `P` `W`
+    # "Mod+Shift+P" -> `Mod+Shift+P`; "P W" (sequence) -> `P` `W`; a backtick needs two around it
     parts = key.split(" ")
-    return " ".join("`%s`" % p.replace("|", "\\|") for p in parts)
+    return " ".join(("`` %s ``" if "`" in p else "`%s`") % p.replace("|", "\\|") for p in parts)
 
 
 def esc(text):
@@ -193,17 +193,23 @@ def render(data):
       "Double-click with the same modifier to cross-probe.")
     w("- Keys shown one after another, such as `P` `W`, are a **sequence**: press them one at a time, "
       "as in Altium Designer®. The status bar shows the possible next keys after a prefix.")
+    w("- If the character that `Shift` and a digit types has its own shortcut, that shortcut runs. On French keyboards, and "
+      "for 7 on German ones, add to a selection memory with `Mod+Shift` and the digit. On a Mac use Control+Shift for 3, 4 "
+      "and 5, because macOS takes ⇧⌘3 to ⇧⌘5 for screenshots.")
+    w("- Waffle 0.8.7 and earlier saved a recorded `Shift` and digit as the character, such as `!`. That shortcut runs instead "
+      "of the preset's `Shift+1`, and Keyboard Shortcuts cannot list the clash. To see it, remove that key in Keyboard Shortcuts and add it again.")
     w("- **Context** says where a binding applies (for example only on boards, or only while routing).")
     w("- Your bindings override preset bindings in the same context. A live sequence prefix still takes precedence "
       "over a single key. Keyboard Shortcuts flags both clashes and keys hidden by a sequence.")
     w("- Shortcuts contributed by bundled extensions apply while those extensions are enabled.")
     w("- Commands without a key are still reachable from the menus and Quick Search "
-      "(`Mod+Shift+P` or F1).")
+      "(`Mod+Shift+P`, or F1 except in KiCad-like).")
     w("")
     w("Presets: " + ", ".join("[%s](#%s)" % (p["title"], anchor(p["title"])) for p in data["presets"]) + ".")
     w("")
     w("*Waffle Classic* keeps the defaults from before the Altium chord pass (R rotates, + and − zoom, Ctrl+D opens "
-      "layer controls, no E, A, C or U prefixes). *KiCad-like* builds on Waffle Classic. *Allegro-like* builds on the "
+      "layer controls, no E, A, C or U prefixes). *KiCad-like* builds on Waffle Classic with the "
+      "keys of KiCad 10 for the commands that Waffle has; on boards D still starts the Altium sequences, and G drags. *Allegro-like* builds on the "
       "default; *Modern (Mac)* has its own table (see [keymap-modern-mac.md](keymap-modern-mac.md)). Choose a preset in "
       "Preferences › Keyboard › Key preset or under Learn on the start page.")
     w("")
@@ -353,7 +359,7 @@ def render_modern(data):
     for k, reason in data.get("modernLeftOff") or []:
         w("| %s | %s |" % (esc(k), esc(reason)))
     w("")
-    w("Never bound (checked by tests/editor/keymap.cjs): " + ", ".join("`%s`" % k for k in data.get("macReserved") or []) + ".")
+    w("Never bound (checked by tests/editor/keymap.cjs): " + ", ".join(fmt_key(k) for k in data.get("macReserved") or []) + ".")
     w("")
     return "\n".join(out)
 

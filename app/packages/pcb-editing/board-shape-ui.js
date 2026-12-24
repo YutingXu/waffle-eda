@@ -553,10 +553,12 @@ globalThis.WaffleBoardShapeUI = (() => {
             }
           }
 
-          const runCanvasTool = action => {
+          // Popped out, the window stays open over a sheet: its tools draw on its own board.
+          const runCanvasTool = async action => {
             const h = NH();
-            if (h?.act) h.act(action);
-            else say("Canvas draw tools are unavailable in this build.", "error");
+            if (!h?.act) { say("Canvas draw tools are unavailable in this build.", "error"); return; }
+            await h.selectDocument(first.id);
+            if (!closed && ctx.isCurrent?.() !== false && h.currentId() === first.id) h.act(action);
           };
 
           function paint() {

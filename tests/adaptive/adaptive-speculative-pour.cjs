@@ -1330,7 +1330,7 @@ async function main() {
       dimension(refs, more) {
         const item = globalThis.WafflePCBDraw.dimensionItem("aligned", [[0, 0], [9, 4]], {offset: 2, refs});
         doc.items.push(Object.assign(item, {id: "dim"}, more));
-        globalThis.WaffleBoardEdit.followDimensions(doc, project);
+        globalThis.WaffleBoardEdit.followDimensions(project, [{doc}]);
       }};
   }
   const B = globalThis.WaffleBoardEdit, text = JSON.stringify, rows = list => [...list].sort((a, b) => a.id < b.id ? -1 : 1);

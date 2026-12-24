@@ -109,7 +109,7 @@ async function boardRevisions(page) {
   });
   for (const why of await reasons.all()) await why.fill("Bench board");
   await dialog.getByRole("button", {name: "Release Rev A", exact: true}).click();
-  await dialog.getByText(/Leave the live session to release/).waitFor();
+  await dialog.getByText(/Leave the live session to change board revisions/).waitFor();
   await page.evaluate(() => {
     window.WaffleCollabLive = window.previousLive;
     delete window.previousLive;
@@ -308,8 +308,8 @@ async function mergeSwitch(page) {
     const h = WaffleNavHost;
     h.edit(() => { h.project().name = "Unsaved edit"; }, "Rename replacement", [{fields:["name"]}]);
   });
-  await confirm.click();
-  await dialog.getByText(/working design changed/).waitFor();
+  await confirm.waitFor({state:"detached"});
+  await dialog.waitFor({state:"detached"});
   assert.deepEqual(await page.evaluate(() => [WaffleNavHost.project().name, WaffleNavHost.isDirty()]), ["Unsaved edit", true]);
   await page.evaluate(() => WaffleNavHost.act("undo"));
   assert.equal(await page.evaluate(() => WaffleNavHost.project().name), "Replacement");

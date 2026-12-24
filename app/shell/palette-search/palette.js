@@ -341,7 +341,7 @@ globalThis.WafflePalette = (() => {
     const k = kind();
     if (commandCache && commandCache.kind === k) return commandCache.list;
     const KM = globalThis.WaffleKeymap, menus = menuActions(), out = [], seen = new Set();
-    const state = {kind:k, tool:"select", interactive:false, selected:true, selectionCount:1, canvas:true, __assume:true};
+    const state = {...KM?.stateOf({kind:k, canvas:true, count:1}), __assume:true};
     for (const cmd of KM?.commands?.() || []) {
       if (/^(?:power|menu):/.test(cmd.id) || globalThis.WaffleExtensionPalette?.shortcutId?.(cmd.id) === cmd.id || HIDDEN.has(cmd.id) || HIDDEN.has(cmd.action) || cmd.category === "Cursor" || cmd.palette === false) continue;
       if (cmd.whenTest && !cmd.whenTest(state, true)) continue;
