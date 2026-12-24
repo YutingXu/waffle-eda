@@ -1477,7 +1477,10 @@ globalThis.WaffleHeadless = (() => {
         const plan = P.guarded(p, command, ops), prepared = P.prepare(p, plan, Waffle.validate);
         if (P.editsRelease(p, prepared.project)) return readOnly(p); // dispatch judges what is kept, and a plan keeps nothing
         if (mode !== "plan") {
-          S.work = prepared.project; touched();
+          S.work = prepared.project;
+          // It shares what the command left alone with the saved project, and the next steps may edit it in place (mutable).
+          if (a.pipeline && p === S.base) { S.work = scratch(); globalThis.WaffleSignals?.attach?.(S.work); }
+          touched();
           if (!a.pipeline && p === S.base)
             S.checkedButter = {ops, itemPositions:prepared.itemPositions,
               incremental:!!prepared.itemPositions && ops.every(op => !P.equal(op.before, op.after) &&

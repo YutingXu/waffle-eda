@@ -556,37 +556,47 @@ Resistor "10k" R1
         write_design(self.path, design)
 
         def write(tool, args):
-            """Write one edit to the design: its dimension ends on its parts. Returns whether they moved."""
+            """Write one edit to the design: its dimension ends on its parts. Returns where they are."""
             r = self.cli(tool, dict(args, mode="write"), "--allow-write", "--enable-butter", "numericFields")
             self.assertEqual(r.returncode, 0, r.stderr)
             items = {i["id"]: i for i in next(d for d in read_design(self.path)["documents"] if d["id"] == self.pcb)["items"]}
             self.assertEqual(items["span"]["points"], ends(items))
-            return ends(items) != before
+            return ends(items)
         move = {"document_id": self.pcb, "component": "R1", "dx": 3, "dy": 1}
+        number = {"command": "butter.numericFields.set", "args": {"source": "3 mm", "target": {
+            "scope": "item", "documentId": self.pcb, "itemId": "b-R1", "path": ["x"]}}}
         for tool, args in (("propose_placement", {"document_id": self.pcb, "scope": "all", "constraints": {"rip_up": True}, "seed": 3}),
                            ("place_support_components", {"document_id": self.pcb, "scope": "all"}),
                            ("import_mcad_changes", {"document_id": self.pcb, "text": idf, "format": "idf", "accept": "all"}),
                            ("move_component", move), ("pipeline", {"steps": [{"tool": "move_component", "args": move}, {"tool": "annotate", "args": {}}]}),
                            ("run_script", {"code": "await api.transaction('Move', tx => tx.update('b-R1', {x: 3, y: 4}));"}),
-                           ("run_command", {"command": "butter.numericFields.set", "args": {"source": "3 mm", "target": {
-                               "scope": "item", "documentId": self.pcb, "itemId": "b-R1", "path": ["x"]}}})):
+                           ("run_command", number)):
             with self.subTest(tool):
                 write_design(self.path, design)
-                self.assertTrue(write(tool, args), "control: a part it stands on moved")
+                self.assertNotEqual(write(tool, args), before, "control: a part it stands on moved")
+        # In a pipeline each step edits what the one before it left, whatever tool that was, and no step's move is lost.
+        then = {"tool": "move_component", "args": {"document_id": self.pcb, "component": "C2", "dx": 2, "dy": 2}}
+        for tool, args in (("run_command", number), ("move_component", {**move, "dy": 0}),
+                           ("run_script", {"code": "await api.transaction('Move', tx => tx.update('b-R1', {x: 3}));"})):
+            with self.subTest("pipeline", first=tool):
+                write_design(self.path, design)
+                r1, c2 = write("pipeline", {"steps": [{"tool": tool, "args": args}, then]})
+                self.assertNotEqual(r1, before[0])
+                self.assertEqual([round(v, 6) for v in c2], [round(v + 2, 6) for v in before[1]])
         with self.subTest("apply_proposal"):
             write_design(self.path, design)
             r = self.cli("propose_component_edits", {"changes": [{"component_id": "b-R1", "field": "x", "value": 3}]})
             self.assertEqual(r.returncode, 0, r.stderr)
             file = {"file": Path(json.loads(r.stdout)["proposal_file"]).name}
             review = json.loads(self.cli("apply_proposal", file).stdout)
-            self.assertTrue(write("apply_proposal", {**file, **{k: review[k] for k in ("proposal_sha256", "source_sha256")}}))
+            self.assertNotEqual(write("apply_proposal", {**file, **{k: review[k] for k in ("proposal_sha256", "source_sha256")}}), before)
         moved = set()
         for name, args, mode, must in self.cases():
             on_track = {"ids", "track"} & set(args)  # this board has no tracks
             if must and mode in ("plan", "proposal") and args.get("document_id") == self.pcb and name in C.COMMANDS and not on_track:
                 with self.subTest(command=name, args=args):
                     write_design(self.path, design)
-                    if write("run_command", {"command": name, "args": args}):
+                    if write("run_command", {"command": name, "args": args}) != before:
                         moved.add(name)
         self.assertGreaterEqual(moved, {"room", "align_to_grid", "swap_components"})
         write_design(self.path, design)
