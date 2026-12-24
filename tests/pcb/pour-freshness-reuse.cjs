@@ -43,6 +43,25 @@ const oldGap = A.clone(project);
   assert.notEqual(signature(copy),original);
   via.x = -5; via.y = -9;
   assert.equal(signature(copy),original,"a via moved through the origin has left the copper");
+  // One pad taken in place through rows that a weaker content number (rowWord) reads as the row before.
+  const pad = {id:"pad",kind:"pad",angle:0,shape:"rect",layer:"Top",net:"POWER"};
+  copy.items[copy.items.indexOf(via)] = pad;
+  previous = "";
+  for (const [why,...steps] of [
+    ["the first lane is the same",{x:2.3,y:11,angle:271},{x:2.4,y:7.7,angle:256}],
+    ["the second lane is the same",{x:3.2,y:6.8,angle:0},{x:3.4,y:10.6}],
+    ["a sign needs the shift after a number",{x:10.75,y:7.9,angle:120},{x:-10.75,y:-7.9}],
+    ["a value goes from one field to another",{x:5,y:9,angle:0},{w:1},{w:undefined,h:1},{h:undefined,diameter:1},{diameter:undefined,drill:1}],
+    ["values of other types",...[0,false,"",null,false,1,true,2,null,"2",2,""].map(plated => ({plated}))],
+    ["another net, and none",{net:"SENSE"},{net:""},{net:false}],
+    ["a coordinate that is no number",{points:[[0,4],[9,5]]},{points:[["",4],[9,5]]},{points:[[null,4],[9,5]]}],
+  ]) for (const step of steps) {
+    Object.assign(pad,step);
+    const current = signature(copy), at = why + ": " + JSON.stringify(step);
+    assert.equal(current,signature(A.clone(copy)),at);
+    assert.notEqual(current,previous,at);
+    previous = current;
+  }
 }
 
 const points = track.points;

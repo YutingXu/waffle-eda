@@ -269,6 +269,10 @@ test("shape: kept while an edit only adds to or takes from named nets; a new or 
     same(edit(() => board.items.splice(board.items.findIndex(i => i.id === "a2"), 1)), "a track taken from a net still named");
     moved(edit(() => board.items.push(t("e", "SE", 6))), "a track on a new net");
     moved(edit(() => board.items.splice(board.items.findIndex(i => i.id === "e"), 1)), "the last track of a net taken");
+    same(edit(() => board.items.push(t("a2b", "SA", 6))), "a second track on a named net");
+    const on = () => ["SA", "SB"].map(n => F.names.get(n).board), were = on();
+    same(edit(() => { board.items.find(i => i.id === "a2b").net = "SB"; }), "a track's net changed in place to another named net");
+    assert.deepEqual(on(), [were[0] - 1, were[1] + 1]);
     moved(edit(() => { part.pinNets = {"1": "SD", "2": "SB", "3": "SC"}; }), "a pin moved to a named net (SA keeps its track)");
     assert.deepEqual([...F.names.keys()].sort(), ["+48V", "GND", "SA", "SB", "SC", "SD"].filter(n => F.names.has(n)).sort(), "no name came or went");
     moved(edit(() => { part.value = "inlet"; }), "a part's value");

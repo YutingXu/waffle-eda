@@ -7401,8 +7401,9 @@ globalThis.WafflePolygonPour=(()=>{
     for(let k=0;k<geometryFields.length;k++){
       const x=i[geometryFields[k]],text=typeof x==="string",number=typeof x==="number";
       if(x===undefined)continue;
-      // ~k marks what is no number, so a number equal to a content hash or a length still differs.
-      F64[0]=number?x:text?x.length:x===null?2:typeof x==="object"?contentWord(x):+x;
+      // ~k marks what is no number, so a number equal to a content hash still differs. A text's length goes in
+      // as ~length, below zero: "" would otherwise be the same as false.
+      F64[0]=number?x:text?~x.length:x===null?2:typeof x==="object"?contentWord(x):+x;
       const low=U32[0],high=U32[1];
       a=Math.imul(a^(number?k:~k),A);a=Math.imul(a^low,A);a=Math.imul(a^high,A);a^=a>>>15;
       b=Math.imul(b^high,B);b^=b>>>13;b=Math.imul(b^low,B);b^=b>>>15;
@@ -11402,7 +11403,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(Array.isArray(v)&&v.length&&Array.isArray(v[0])&&v[0].length===2){
       let i=0;
       for(;i<v.length;i++){
-        const q=v[i];if(!Array.isArray(q)||q.length!==2)break;
+        const q=v[i];if(!Array.isArray(q)||q.length!==2||typeof q[0]!=="number"||typeof q[1]!=="number")break;
         F64[0]=q[0];a=Math.imul(a^U32[0],16777619);b=(Math.imul(b,33)^U32[1])|0;
         F64[0]=q[1];a=Math.imul(a^U32[1],16777619);b=(Math.imul(b,33)^U32[0])|0;
       }
