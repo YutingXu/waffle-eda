@@ -103,6 +103,17 @@ const CATEGORIES=["Routing"];
               "cmd.single": "Single",
           })
 
+catalogue = X.Catalogue()
+X.harvest_plurals(catalogue, '''const count = (n, one, many = one + "s") => globalThis.WaffleI18n?.plural?.(n, one, many) ?? n + one;
+    say(count(n, "PDF file")); say(WaffleI18n.plural(pins.length, "pin") + ", " + globalThis.WaffleI18n.plural(n, "tip is", "tips are"));
+    say(WaffleI18n.plural(n, noun)); say(other.plural(n, "net"));''', "app/x.js", {})
+check("counted nouns are harvested from a local helper and from direct calls",
+      catalogue.messages(), {
+          "plural.pdf_file": "{count, plural, one {# PDF file} other {# PDF files}}",
+          "plural.pin": "{count, plural, one {# pin} other {# pins}}",
+          "plural.tip_is": "{count, plural, one {# tip is} other {# tips are}}",
+      })
+
 menu = '<button role="menuitem" data-action="right" data-command-label data-scope="pcb">Old caption</button>'
 check("an existing shared caption follows the command while preserving placement",
       X.project_command_labels(menu, {"right": "Board < right & up"}),

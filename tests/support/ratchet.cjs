@@ -38,8 +38,9 @@ function grown(file) {
 }
 
 // The failure for counts that fell: one line with the command that writes the smaller baseline, then the keys.
-const lower = fallen => fallen.length + " count(s) fell below the baseline (cases were fixed): run node tests/support/ratchet.cjs --update " +
-  "tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs tests/core/guarded-edits.cjs tests/core/code-size.cjs tests/core/layer-direction.cjs tests/core/headless-code.cjs and commit the smaller baseline; --update only lowers counts.\n" + fallen.join("\n");
+const CORE = "tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs tests/core/guarded-edits.cjs tests/core/code-size.cjs tests/core/layer-direction.cjs tests/core/headless-code.cjs";
+const lower = (fallen, checks = CORE) => fallen.length + " count(s) fell below the baseline (cases were fixed): run node tests/support/ratchet.cjs --update " +
+  checks + " and commit the smaller baseline; --update only lowers counts.\n" + fallen.join("\n");
 
 module.exports = {settle, grown, lower};
 

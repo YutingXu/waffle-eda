@@ -216,7 +216,7 @@ function structure(tok) {
     for (let o = up[s]; o > stop; o = up[o]) if (P(o, "{") && conditional(o)) return false;
     return true;
   };
-  return {match, fns, owner, evaluating, when, inFlow, unconditional, exprEnd, P, I};
+  return {match, up, fns, owner, evaluating, when, inFlow, unconditional, exprEnd, P, I};
 }
 
 // ---- The calls -------------------------------------------------------------------------------

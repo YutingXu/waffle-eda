@@ -66,6 +66,8 @@ globalThis.WaffleOutputJobs = (() => {
   const str = v => typeof v === "string";
   const clone = v => JSON.parse(JSON.stringify(v));
   const fail = m => { throw Error(m); };
+  // Plain English, not WaffleI18n.plural: summaries go into the README and reports, and release-preview.js reads their numbers.
+  const count = (n, one, many = one + "s") => n + " " + (n === 1 ? one : many);
   const odbAvailable = opts => opts?.odbEnabled === true || (opts?.odbEnabled !== false && (globalThis.WafflePrefs ?? globalThis.WafflePref)?.get("butter.odb") !== false);
 
   // ---------------------------------------------------------------- catalogue
@@ -500,7 +502,7 @@ globalThis.WaffleOutputJobs = (() => {
       if (waived.length && W.reportSection) data = data.replace("</body></html>", W.reportSection(waived) + "</body></html>");
     } else data = JSON.stringify({board: doc.name, total: result.total, rules: result.rules, notes: result.notes, violations: result.violations.map(v => ({type: v.type, rule: v.ruleName, title: v.title, at: v.at || null})),
       waived: waived.map(({violation: v, waiver: w}) => ({type: v.type, rule: v.ruleName, title: v.title, at: v.at || null, waiver_id: w.id, note: w.note || ""}))}, null, 2) + "\n";
-    return threshold({files: [{name, data}], warnings, summary: result.total + " violation" + (result.total === 1 ? "" : "s") + (waived.length ? " (" + waived.length + " waived)" : "") + ", " + result.rules.length + " rules"},
+    return threshold({files: [{name, data}], warnings, summary: count(result.total, "violation") + (waived.length ? " (" + waived.length + " waived)" : "") + ", " + count(result.rules.length, "rule")},
       result.total, opt.failOver, ["rule violation", "rule violations"]);
   }
   const jobFiles = r => r.files.map(f => ({name:f.name, data:f.text ?? f.bytes}));
@@ -522,10 +524,9 @@ globalThis.WaffleOutputJobs = (() => {
         documentId:ctx.board.id,panelId:ctx.panel?.id,odbEnabled:true};
       const named=opt.name ? safe(expand(opt.name,ctx.vars)) : null;
       if (named && !/\.tgz$/i.test(named)) fail("Name the ODB++ output with a .tgz extension.");
-      const count=(n,one,many)=>globalThis.WaffleI18n?.plural?.(n,one,many)??n+" "+(n===1?one:many);
       const done=(files,stats,warnings)=>({
         files:named?files.map(f=>({...f,name:named})):files,warnings,
-        summary:"Design 8.1 · "+count(stats.layers,"layer","layers")+" · "+count(Object.keys(stats.steps).length,"step","steps")
+        summary:"Design 8.1 · "+count(stats.layers,"layer")+" · "+count(Object.keys(stats.steps).length,"step")
       });
       if (ctx.translate) return after(ctx.translate(ctx.project,o),r=>done(jobFiles(r),r.details.stats,r.details.warnings));
       const ODB=need("WaffleODB","ODB++ Design export (odb.js)");
@@ -554,9 +555,9 @@ globalThis.WaffleOutputJobs = (() => {
         if (opt.pack) {
           const zipName = expand(opt.pack, ctx.vars) || "Gerber.zip";
           return {files:[{name:zipName, data:WaffleZip.create(r.files, {date:ctx.date})}], warnings:r.warnings,
-            summary:layers + " layers, " + drills + " drill files in " + zipName};
+            summary:count(layers, "layer") + ", " + count(drills, "drill file") + " in " + zipName};
         }
-        return {files:r.files, warnings:r.warnings, summary:layers + " Gerber layers, " + drills + " drill files"};
+        return {files:r.files, warnings:r.warnings, summary:count(layers, "Gerber layer") + ", " + count(drills, "drill file")};
       });
     }),
     pnp: translatedBy("fabrication", (ctx, opt) => {
@@ -578,12 +579,12 @@ globalThis.WaffleOutputJobs = (() => {
       };
       return fabFiles(ctx, {origin:opt.origin}, ["pnp"], o, r => {
         if (opt.name) r.files.forEach(f => { f.name = expand(opt.name, ctx.vars); });
-        return {files:r.files, warnings:r.warnings.filter(w => /pick and place|Do-not-populate/i.test(w)), summary:r.parts + " placements"};
+        return {files:r.files, warnings:r.warnings.filter(w => /pick and place|Do-not-populate/i.test(w)), summary:count(r.parts, "placement")};
       });
     }),
     assembly: translatedBy("fabrication", (ctx, opt) => {
       return fabFiles(ctx, {}, ["assembly"], {pnp:false, readme:false, assemblyTop:opt.top !== false, assemblyBottom:opt.bottom !== false}, r =>
-        ({files:r.files, warnings:[], summary:r.files.length + " drawing" + (r.files.length === 1 ? "" : "s")}));
+        ({files:r.files, warnings:[], summary:count(r.files.length, "drawing")}));
     }),
     bom(ctx, opt) {
       const B = need("WaffleBOM", "The bill of materials (bom.js)"), format = ["csv", "xlsx", "html"].includes(opt.format) ? opt.format : "csv";
@@ -604,16 +605,16 @@ globalThis.WaffleOutputJobs = (() => {
       }
       const data = format === "xlsx" ? B.xlsx(r) : format === "html" ? B.html(r) : B.csv(r, {bom: style === "default"});
       const name = opt.name ? expand(opt.name, ctx.vars).replace(/\.(csv|xlsx|html)$/i, "") + "." + format : B.fileName(ctx.project.name, format);
-      return {files: [{name, data}], warnings, bom: bomSnapshot(rows), summary: r.lineCount + " lines, " + r.totalParts + " parts" + (opt.view ? " (view " + opt.view + ")" : "")};
+      return {files: [{name, data}], warnings, bom: bomSnapshot(rows), summary: count(r.lineCount, "line") + ", " + count(r.totalParts, "part") + (opt.view ? " (view " + opt.view + ")" : "")};
     },
     step: translatedBy(stepFormat, (ctx, opt) => {
       const S = need("WaffleSTEP", "3D export (step-export.js)"), o = {format: stepFormat(opt), timestamp: ctx.date.toISOString().slice(0, 19)};
       for (const [k, v] of Object.entries({components: "components", copper: "copper", silkscreen: "silk", vias: "vias", generated: "generated", boardColor: "boardColor", minHole: "minHole"}))
         if (opt[k] !== undefined && opt[k] !== null) o[v] = opt[k];
       if (ctx.translate) return after(ctx.translate(ctx.project, {...o, documentId:ctx.board.id, panelId:ctx.panel?.id}), r =>
-        ({files:jobFiles(r), warnings:r.details.notes, summary:(o.format === "glb" ? "glTF" : "STEP") + ", " + r.details.stats.parts + " components"}));
+        ({files:jobFiles(r), warnings:r.details.notes, summary:(o.format === "glb" ? "glTF" : "STEP") + ", " + count(r.details.stats.parts, "component")}));
       const r = ctx.panel ? need("WafflePanel", "Panelization (panel.js)").step(ctx.project, ctx.panel, o) : S.build(ctx.project, ctx.board, o);
-      return {files: [{name: r.name, data: r.data}], warnings: r.notes || [], summary: (o.format === "glb" ? "glTF" : "STEP") + ", " + (r.stats?.parts ?? 0) + " components"};
+      return {files: [{name: r.name, data: r.data}], warnings: r.notes || [], summary: (o.format === "glb" ? "glTF" : "STEP") + ", " + count(r.stats?.parts ?? 0, "component")};
     }),
     kicad: translatedBy("kicad", (ctx, opt) => {
       const files = [], warnings = [], sheets = opt.sheets === false ? [] : documentsOf(ctx, "schematic");
@@ -630,7 +631,7 @@ globalThis.WaffleOutputJobs = (() => {
           files.push(primary);
           warnings.push(...(r.details.diagnostics || []).map(m => doc.kind === "schematic" ? doc.name + ": " + m : m));
         };
-        const finish = () => ({files, warnings:[...new Set(warnings)], summary:files.length + " file" + (files.length === 1 ? "" : "s")});
+        const finish = () => ({files, warnings:[...new Set(warnings)], summary:count(files.length, "file")});
         let pending;
         for (const doc of docs) {
           const write = () => {
@@ -649,7 +650,7 @@ globalThis.WaffleOutputJobs = (() => {
         while (files.some(f => f.name === name)) name = name.replace(/(\.kicad_sch)$/, "_" + d.id + "$1");
         files.push({name, data: s.content}); warnings.push(...(s.diagnostics || []).map(m => d.name + ": " + m));
       }
-      return {files, warnings: [...new Set(warnings)], summary: files.length + " file" + (files.length === 1 ? "" : "s")};
+      return {files, warnings: [...new Set(warnings)], summary: count(files.length, "file")};
     }),
     ipc2581: translatedBy("ipc2581", (ctx, opt) => {
       const X = need("WaffleIPC2581", "IPC-2581 export (ipc2581.js)");
@@ -657,14 +658,14 @@ globalThis.WaffleOutputJobs = (() => {
       if (ctx.translate) return after(ctx.translate(ctx.project, {...o, documentId:ctx.board.id, panelId:ctx.panel?.id}), r => {
         const {stats, warnings, revision, check} = r.details;
         return {files:jobFiles(r), warnings:[...new Set([...warnings, ...check.warnings])],
-          summary:"rev " + revision + ": " + stats.components + " components, " + stats.pads + " pads, " + stats.holes + " holes, structural check passed"};
+          summary:"rev " + revision + ": " + count(stats.components, "component") + ", " + count(stats.pads, "pad") + ", " + count(stats.holes, "hole") + ", structural check passed"};
       });
       const r = X.build(ctx.project, ctx.board, {...o, model:fabModel(ctx), date:ctx.date});
       const c = X.check(r.content);
       const warnings = [...new Set(r.warnings)];
       if (!c.ok) return {files: [{name: r.name, data: r.content}], warnings, status: "error", message: "The IPC-2581 file failed the structural check: " + c.errors.slice(0, 3).join("; "), summary: "structural check failed"};
       return {files: [{name: r.name, data: r.content}], warnings: [...warnings, ...c.warnings],
-        summary: "rev " + r.revision + ": " + r.stats.components + " components, " + r.stats.pads + " pads, " + r.stats.holes + " holes, structural check passed"};
+        summary: "rev " + r.revision + ": " + count(r.stats.components, "component") + ", " + count(r.stats.pads, "pad") + ", " + count(r.stats.holes, "hole") + ", structural check passed"};
     }),
     ipc356: translatedBy("ipc356", (ctx, opt) => {
       const X = need("WaffleIPC356", "IPC-D-356 export (ipc356.js)");
@@ -676,14 +677,14 @@ globalThis.WaffleOutputJobs = (() => {
       if (ctx.translate) return after(ctx.translate(ctx.project, {...o, documentId:ctx.board.id, panelId:ctx.panel?.id}), r => {
         const {stats, warnings, check} = r.details;
         return {files:rename(jobFiles(r)), warnings:[...new Set([...warnings, ...check.warnings])],
-          summary:stats.records + " test points, " + stats.nets + " nets, format check passed"};
+          summary:count(stats.records, "test point") + ", " + count(stats.nets, "net") + ", format check passed"};
       });
       const r = X.build(ctx.project, ctx.board, {...o, model:fabModel(ctx), date:ctx.date});
       const c = X.check(r.content);
       const warnings = [...new Set([...r.warnings, ...c.warnings])];
       if (!c.ok) return {files: rename([{name: r.name, data: r.content}]), warnings, status: "error", message: "The IPC-D-356A file failed validation: " + c.errors.slice(0, 3).join("; "), summary: "validation failed"};
       return {files: rename([{name: r.name, data: r.content}]), warnings,
-        summary: r.stats.records + " test points, " + r.stats.nets + " nets, format check passed"};
+        summary: count(r.stats.records, "test point") + ", " + count(r.stats.nets, "net") + ", format check passed"};
     }),
     pdf(ctx, opt) {
       // WafflePrint.exportPDF (print.js: schematic sheets and board layer sets
@@ -696,7 +697,7 @@ globalThis.WaffleOutputJobs = (() => {
       const finish = r => {
         const items = (Array.isArray(r) ? r : [r]).filter(Boolean).map((x, i) => x instanceof Uint8Array || str(x)
           ? {name: base + (i ? "-" + (i + 1) : "") + ".pdf", data: x} : {name: x.name || base + ".pdf", data: x.data ?? x.bytes ?? x.content, warnings: x.notes || x.warnings});
-        return {files: items.map(x => ({name: x.name, data: x.data})), warnings: items.flatMap(x => x.warnings || []), summary: items.length + " PDF file" + (items.length === 1 ? "" : "s")};
+        return {files: items.map(x => ({name: x.name, data: x.data})), warnings: items.flatMap(x => x.warnings || []), summary: count(items.length, "PDF file")};
       };
       const o = {attachments:!!(ctx.preparePDF || globalThis.WaffleNetlistText), ...opt, date: ctx.date, title: ctx.project.name, board: covered(ctx).board?.id, signal: ctx.signal};
       if (ctx.namedBoard) o.documents = ctx.project.documents.filter(covered(ctx).hasDocument).map(d => d.id);
@@ -713,13 +714,13 @@ globalThis.WaffleOutputJobs = (() => {
       if (!want.length) return {files: [], warnings: [], status: "skipped", message: "No drawing shows " + ctx.board.name + ".", summary: "skipped"};
       const r = DR.build(ctx.project, {documents: want, paper: opt.paper || undefined, date: ctx.date, board: covered(ctx).board?.id});
       const base = opt.name ? expand(opt.name, ctx.vars).replace(/\.pdf$/i, "") : safe(ctx.vars.project) + "-Drawings";
-      return {files: [{name: base + ".pdf", data: r.bytes()}], warnings: r.notes, summary: r.pages.length + " page" + (r.pages.length === 1 ? "" : "s") + ", embedded font"};
+      return {files: [{name: base + ".pdf", data: r.bytes()}], warnings: r.notes, summary: count(r.pages.length, "page") + ", embedded font"};
     },
     notes(ctx, opt) {
       const PN = need("WafflePanel", "Order notes (panel.js)"), vendor = opt.vendor || (ctx.fabProfile && layout(ctx.fabProfile)?.vendor) || "";
       const r = PN.orderNotes(ctx.project, ctx.panel || ctx.board, {board: ctx.board.id, date: ctx.date, vendor, fabProfile: ctx.fabProfile || undefined});
       const name = expand(opt.name || layout(vendor)?.orderNotes || "{stem}-Order-Notes.txt", ctx.vars);
-      return {files: [{name, data: r.text}], warnings: [], summary: r.facts.layers + " layers, min track " + (r.facts.minTrack ?? "n/a") + " mm" + (ctx.panel ? ", panel " + ctx.panel.name : "")};
+      return {files: [{name, data: r.text}], warnings: [], summary: count(r.facts.layers, "layer") + ", min track " + (r.facts.minTrack ?? "n/a") + " mm" + (ctx.panel ? ", panel " + ctx.panel.name : "")};
     },
     drc(ctx, opt) {
       const R = need("WaffleRules", "Design rules (rules.js)"), doc = ctx.board;
@@ -736,7 +737,7 @@ globalThis.WaffleOutputJobs = (() => {
       const data = opt.format === "json" ? JSON.stringify({passed: r.passed, complete:r.complete, diagnostics:r.diagnostics, summary: r.summary, counts: r.counts,
         messages: rows.map(m => ({class: m.class, check: m.check, text: m.text, document: m.documentId ?? null}))}, null, 2) + "\n"
         : htmlReport("Electrical Rule Check", ctx, r.summary || "", ["Class", "Check", "Message"], rows.map(m => [m.class, m.check, m.text]));
-      return threshold({files: [{name, data}], warnings: [], summary: counted.length + " " + (opt.level === "Warning" ? "warnings or errors" : "errors") + ", " + rows.length + " messages"}, counted.length, opt.failOver, ["ERC message", "ERC messages"]);
+      return threshold({files: [{name, data}], warnings: [], summary: (opt.level === "Warning" ? count(counted.length, "warning or error", "warnings or errors") : count(counted.length, "error")) + ", " + count(rows.length, "message")}, counted.length, opt.failOver, ["ERC message", "ERC messages"]);
     }
   };
   // BOM cost: one line per BOM row, priced from the parts' own parameters. Lines with no price are
@@ -755,7 +756,7 @@ globalThis.WaffleOutputJobs = (() => {
     });
     const missing = rows.length - priced, warnings = missing ? [missing + " of " + rows.length + " BOM line" + (rows.length === 1 ? "" : "s") + " have no unit price (add a \"Unit Price\" parameter, or use BOM › Optimise)."] : [];
     const head = ["Designators", "Comment", "MPN", "Per board", "Quantity", "Unit price" + (cur ? " (" + cur + ")" : ""), "Extended" + (cur ? " (" + cur + ")" : "")];
-    const summary = (priced ? "total " + money(total) + (cur ? " " + cur : "") + " for " + boards + " board" + (boards === 1 ? "" : "s") : "no prices") + ", " + priced + "/" + rows.length + " lines priced";
+    const summary = (priced ? "total " + money(total) + (cur ? " " + cur : "") + " for " + count(boards, "board") : "no prices") + ", " + priced + "/" + count(rows.length, "line") + " priced";
     const name = safe(ctx.project.name) + " BOM cost." + (opt.format === "csv" ? "csv" : "html");
     const data = opt.format === "csv" ? [head, ...lines, ["Total", "", "", "", "", "", money(total)]].map(r => r.map(c => B.csvCell ? B.csvCell(c) : String(c)).join(",")).join("\r\n") + "\r\n"
       : htmlReport("BOM cost", ctx, summary, head, [...lines, ["Total", "", "", "", "", "", money(total)]]);
@@ -941,7 +942,7 @@ globalThis.WaffleOutputJobs = (() => {
     lines.push("", "Check with: shasum -a 256 -c SHA256SUMS (macOS) or sha256sum -c SHA256SUMS (Linux), from this folder.", "");
     const files = [{name: "README.txt", data: lines.join("\n")}];
     if (opt.sums !== false) files.push({name: "SHA256SUMS", data: sums.map(r => r.sha + "  " + r.path).join("\n") + "\n"});
-    return {files, warnings: [], summary: sums.length + " files listed with SHA-256"};
+    return {files, warnings: [], summary: count(sums.length, "file") + " listed with SHA-256"};
   }
   function finish(run, opts, started) {
     const {ctx, set, report} = run;

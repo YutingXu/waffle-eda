@@ -34,6 +34,7 @@ globalThis.WaffleLibraryStore = (() => {
   const obj = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const clone = v => JSON.parse(JSON.stringify(v));
   const SHA = /^[0-9a-f]{64}$/;
+  const count = (n, one) => globalThis.WaffleI18n?.plural?.(n, one) ?? n + " " + one + (n === 1 ? "" : "s");
 
   // ------------------------------------------------------------------ lifecycle states
   const LIFECYCLE_STATES = Object.freeze(["draft", "review", "released", "deprecated", "obsolete"]);
@@ -427,7 +428,7 @@ globalThis.WaffleLibraryStore = (() => {
       const pins = pinNumbers(def), pads = padNumbers(def), {noPad, noPin} = globalThis.WaffleLibraryPairing.difference(pins, pads, activePinMap);
       const A = globalThis.Waffle;
       const expected = activePinMap ? new Set(pins.flatMap(n => A?.padsForPin ? A.padsForPin(def, n) : Object.hasOwn(activePinMap, n) ? (activePinMap[n] || []) : [n])).size : pins.length;
-      if (expected !== pads.length && (!activePinMap || noPad.length || noPin.length)) add("warning", "count", pins.length + " pins but " + pads.length + " pads.");
+      if (expected !== pads.length && (!activePinMap || noPad.length || noPin.length)) add("warning", "count", count(pins.length, "pin") + " but " + count(pads.length, "pad") + ".");
       if (noPad.length) add("error", "unmapped-pin", "Pins without a pad: " + noPad.slice(0, 12).join(", ") + (noPad.length > 12 ? "…" : "") + ".");
       if (noPin.length) add(noPin.every(n => /^(EP|PAD|TAB|MH|MP|M\d*|0)$/i.test(n)) ? "warning" : "error", "unmapped-pad", "Pads without a pin: " + noPin.slice(0, 12).join(", ") + (noPin.length > 12 ? "…" : "") + ".");
     }

@@ -509,8 +509,9 @@ def harvest_plurals(cat, src, r, claimed):
     # The selection inspector receives pcb-edit's plural function from its host.
     if r == "app/packages/pcb-editing/pcb-selection-inspector.js":
         helpers.append(("plural", False))
+    helpers.append((r"WaffleI18n\??\.plural(?:\?\.)?", False))  # a direct call
     for name, es in helpers:
-        for m in re.finditer(r"(?<![\w.])" + name + r"\(", src):
+        for m in re.finditer(r"(?<![\w.])(?:globalThis\.)?" + name + r"\(", src):
             args = call_args(src, m.end() - 1)
             if not args or len(args) < 2:
                 continue
