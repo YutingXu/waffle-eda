@@ -2,6 +2,7 @@
 if (!globalThis.WaffleKiCadRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/kicad-records.js"); else if (typeof require === "function") require("../../shared/parsers/kicad-records.js"); }
 if (!globalThis.WaffleKiCadFootprint) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../packages/import-export-kicad/kicad-footprint.js"); else if (typeof require === "function") require("../../packages/import-export-kicad/kicad-footprint.js"); }
 if (!globalThis.WaffleSchAppearance && typeof require === "function") require("../schematic-authoring/sch-appearance.js");
+if (!globalThis.WaffleSchCurves && typeof require === "function") require("../schematic-authoring/sch-curves.js");
 // Native KiCad 8/9 library writers (.kicad_sym symbol libraries and .kicad_mod footprints)
 // built on the shared bidirectional WaffleKiCadRecords codec.
 //
@@ -24,7 +25,7 @@ globalThis.WaffleKiCadLibraryExport = (() => {
   const MOD_VERSION = "20240108";
   const GENERATOR = "waffle";
   const GENERATOR_VERSION = "1.0";
-  const EXTRA_MODES = "KiCad supports at most 2 symbol body styles (Normal and De Morgan); additional display mode pins and shapes were omitted.";
+  const ANGLED = {alwaysAngle: true, rawAngle: true, precision: 4};
 
   const extractDefs = (input, field) => {
     const raw = Array.isArray(input) ? input : (input?.library || []);
@@ -134,6 +135,100 @@ globalThis.WaffleKiCadLibraryExport = (() => {
     return {entries, defToPattern};
   }
 
+  // ---------------------------------------------------------------- the units of a symbol
+  // A symbol's units, pins and artwork, for a library and for the symbols a sheet embeds (kicad-schematic.js).
+  // local: a point of the symbol in KiCad's frame; pinAt: the connection point of pin n there; mode: the one display
+  // mode to write, past the two KiCad has; passive: the indices of power pins written as passive; note(text);
+  // pinSeen(status, index, pin, reason) -> {lines, flags (how pin names and numbers show), pins, shapes}
+  function symbolUnits(def, name, {local = symP, pinAt = n => local([def.symbol.pins[n].x, def.symbol.pins[n].y]), mode = null, passive, note, pinSeen = () => {}}) {
+    const {shapes = [], pins = []} = def.symbol, units = A.unitCount(def) || 1, many = units > 1, two = mode == null && displayModesOf(def.symbol).length > 1;
+    const sections = new Map(), count = {pins: 0, shapes: 0}, pinText = A.pinTextShown(def, pins), shown = [];
+    // Unit 0 holds what every unit has, body style 0 what both styles have.
+    const unitOf = o => many && o.part > 0 ? o.part : 0;
+    const styleOf = o => { const m = itemDisplayMode(o); return mode != null ? m == null || m === mode ? 1 : null : !two ? m >= 2 ? null : 1 : m == null ? 0 : m < 2 ? m + 1 : null; };
+    const put = (unit, style, line) => { const k = unit + "_" + style; if (!sections.has(k)) sections.set(k, []); sections.get(k).push(line); };
+    const place = (p, o, style = styleOf(o)) => point4(p) + "|" + unitOf(o) + "|" + style, usable = (pin, n) => styleOf(pin) != null && !!String(pin.number ?? "") && okPt([pin.x, pin.y]) && okPt(pinAt(n));
+    // The line from a pin to the body is KiCad's pin: the shortest end of an open path that starts there and runs
+    // straight. Pins stacked at one point share it. A pin of both body styles whose lines differ is written in each.
+    const ends = new Set(pins.flatMap((pin, n) => !pin.hidden && usable(pin, n) ? (styleOf(pin) ? [styleOf(pin)] : [0, 1, 2]).map(style => place(pinAt(n), pin, style)) : [])), leads = new Map(), cut = new Map();
+    const curve = s => A.pathArc(s) || WaffleSchCurves.arc(s) || WaffleSchCurves.bezier(s);
+    for (const s of shapes) {
+      if (s.kind !== "path" || styleOf(s) == null || s.closed || s.fill || !(s.points?.length > 1) || !s.points.every(okPt) || curve(s)) continue;
+      const path = s.points.map(local);
+      for (const [end, next] of [[0, 1], [path.length - 1, path.length - 2]]) {
+        const [a, b] = [path[end], path[next]], key = place(a, s), length = Math.hypot(b[0] - a[0], b[1] - a[1]), level = Math.abs(b[1] - a[1]) < 1e-4;
+        if (!ends.has(key) || ends.has(place(b, s)) || samePt(a, b) || !level && Math.abs(b[0] - a[0]) >= 1e-4) continue;
+        const angle = level ? (b[0] > a[0] ? 0 : 180) : b[1] > a[1] ? 90 : 270, best = leads.get(key);
+        if (best && r4(best.length) === r4(length) && best.angle === angle) best.drawn.push([s, end]); // each stacked pin's own
+        else if (!best || length < best.length) leads.set(key, {drawn: [[s, end]], length, angle});
+      }
+    }
+    for (const [n, pin] of pins.entries()) {
+      const drop = (text, reason) => { if (text) note(text); pinSeen("dropped", n, pin, reason); };
+      if (styleOf(pin) == null) { drop("", "KiCad supports at most 2 symbol body styles (Normal and De Morgan)."); continue; }
+      if (!String(pin.number ?? "")) { drop("Unnumbered electrical pins were omitted. Their source artwork remains visible.", "Unnumbered pin omitted from KiCad symbol."); continue; }
+      if (!usable(pin, n)) { drop("Pins with non-finite or out-of-range coordinates were omitted.", "Pin coordinates are non-finite or out of range."); continue; }
+      const p = pinAt(n), style = styleOf(pin), text = pinText.get(pin), size = v => posOr(v, 1.27), leadIn = style => pin.hidden ? null : leads.get(place(p, pin, style));
+      const swap = String(pin.partSwapGroup ?? "").trim(), swapped = swap && swap !== "0" ? "Pin part-swap groups have no KiCad schematic counterpart and were omitted." : undefined;
+      if (swapped) note(swapped);
+      if (!pin.hidden) shown.push({name: pin.name ? text.name : null, number: text.number});
+      for (const at of !style && !leadIn(0) && (leadIn(1) || leadIn(2)) ? [1, 2] : [style]) {
+        const lead = leadIn(at);
+        for (const [shape, end] of lead?.drawn || []) cut.set(shape, [...cut.get(shape) || [], end]);
+        // An inversion bubble takes its width off the drawn line (Waffle.pinArt).
+        const length = lead ? lead.drawn[0][0].pinArt && pin.length || lead.length : 0;
+        put(many ? unitOf(pin) : 1, at, "(pin " + (passive?.has(n) ? "passive" : KR.wafflePinElectricalToKiCad(pin)) + " " + KR.wafflePinStyleToKiCad(pin) + " " + KR.at(p, lead?.angle || 0, ANGLED) +
+          " (length " + r4(length) + ")" + (pin.hidden ? " hide" : "") + " (name " + q(pin.name ? overbars(pin.name) : "~") + " " + effects({size: size(pin.nameSize), hide: !!pin.name && !text.name, precision: 4}) +
+          ") (number " + q(String(pin.number)) + " " + effects({size: size(pin.numberSize), hide: !text.number, precision: 4}) + "))");
+      }
+      count.pins++;
+      pinSeen(swapped ? "approximated" : "kept", n, pin, swapped);
+    }
+    for (const s of shapes) {
+      const style = styleOf(s);
+      // KiCad draws a pin's name, its bubble and its clock wedge from the pin.
+      if (style == null || A.isPinText(s) || s.pinArt && s.style === "body") continue;
+      const add = line => { put(unitOf(s), style, line); count.shapes++; }, ink = " " + stroke(nonNegOr(s.width, 0), "default", {precision: 4}) + " " + fill(s.fill ? "background" : "none") + ")";
+      if (s.kind === "path") {
+        if (!(s.points?.length > 1) || !s.points.every(okPt)) { note("Symbol paths with non-finite or invalid coordinates were omitted."); continue; }
+        const bezier = WaffleSchCurves.bezier(s);
+        if (bezier?.length % 3 === 1 && bezier.every(okPt)) {
+          for (let k = 0; k + 3 < bezier.length; k += 3) add("(bezier " + pts(bezier.slice(k, k + 4).map(local), {precision: 4}) + ink);
+          continue;
+        }
+        // The start, middle and end of the arc the path follows, footprint-style (model.js pathArc) or the symbol editor's.
+        const pArc = A.pathArc(s), sArc = !pArc && WaffleSchCurves.arc(s), on = deg => [sArc.x + sArc.r * Math.cos(deg * Math.PI / 180), sArc.y + sArc.r * Math.sin(deg * Math.PI / 180)];
+        const arc = pArc && Math.abs(A.arcSweep(pArc)) < 359.999 ? [s.points[0], A.arcPoint(pArc, pArc.start + A.arcSweep(pArc) / 2), s.points.at(-1)] :
+          sArc && Math.abs(sArc.end - sArc.start) < 359.999 ? [sArc.start, (sArc.start + sArc.end) / 2, sArc.end].map(on) : null;
+        if (arc?.every(okPt)) {
+          const [from, mid, to] = arc.map(p => point4(local(p)));
+          add("(arc (start " + from + ") (mid " + mid + ") (end " + to + ")" + ink);
+          continue;
+        }
+        const path = s.points.map(local).filter((_, n) => !cut.get(s)?.includes(n)), rect = path.length > 1 && rectangle(path, s.closed || s.fill);
+        if (path.length < 2) continue;
+        if ((s.closed || s.fill) && !samePt(path[0], path.at(-1))) path.push(path[0]);
+        add(rect ? "(rectangle (start " + point4([rect[0], rect[3]]) + ") (end " + point4([rect[2], rect[1]]) + ")" + ink : "(polyline " + pts(path, {precision: 4}) + ink);
+      } else if (s.kind === "circle") {
+        if (!okPt([s.x, s.y]) || !inRange(s.r) || !(s.r > 0)) { note("Symbol circles with non-finite or invalid geometry were omitted."); continue; }
+        add("(circle (center " + point4(local([s.x, s.y])) + ") (radius " + r4(s.r) + ")" + ink);
+      } else if (s.kind === "text" && s.text) {
+        if (!okPt([s.x, s.y])) { note("Symbol text with non-finite or out-of-range coordinates was omitted."); continue; }
+        // Waffle's text stands on its baseline.
+        const [p, along] = [[s.x, s.y], [s.x + 1, s.y]].map(local), angle = n360(Math.round(Math.atan2(along[1] - p[1], along[0] - p[0]) * 180 / Math.PI - finOr(s.angle, 0)));
+        add("(text " + q(s.text) + " " + at(p, angle * 10, ANGLED) + " " + effects({size: posOr(s.size, 1.27), justify: s.align === "center" ? "bottom" : s.align === "right" ? "right bottom" : "left bottom", precision: 4}) + ")");
+      } else if (s.kind && s.kind !== "text") note("Unsupported symbol shape " + s.kind + " omitted.");
+    }
+    // An empty unit is still one of the part's.
+    if (many) for (let u = 1; u <= units; u++) if (![...sections.keys()].some(k => k.startsWith(u + "_"))) sections.set(u + "_1", []);
+    // KiCad shows or hides pin names, and pin numbers, for a whole symbol; a hidden pin shows neither. A pin without a name has none to hide.
+    const named = shown.filter(p => p.name != null), mixed = list => new Set(list.map(Boolean)).size > 1;
+    if (mixed(named.map(p => p.name)) || mixed(shown.map(p => p.number))) note("KiCad shows or hides pin names and numbers for a whole symbol. Symbols that hide only some of them show them all in KiCad.");
+    const order = k => { const [u, m] = k.split("_"); return u * 10 + +m; };
+    return {...count, flags: [...(shown.length && !shown.some(p => p.number) ? ["(pin_numbers hide)"] : []), shown.length && !shown.some(p => p.name) ? "(pin_names (offset 0) hide)" : "(pin_names (offset 0.508))"],
+      lines: [...sections].sort(([a], [b]) => order(a) - order(b)).flatMap(([k, body]) => ["(symbol " + q(name + "_" + k), ...body.map(line => "  " + line), ")"])};
+  }
+
   // ---------------------------------------------------------------- .kicad_sym library writer
   function exportSymLib(input, options = {}) {
     const project = Array.isArray(input) ? options.project || null : input;
@@ -163,191 +258,13 @@ globalThis.WaffleKiCadLibraryExport = (() => {
 
     const symbolBlocks = [];
     for (const {def, symName} of namedDefs) {
-      const sym = def.symbol;
-      const shapes = sym.shapes || [];
-      const pins = sym.pins || [];
-      const pinText = A.pinTextShown(def, pins);
-      const multiUnit = sym.parts > 1;
-      const modes = displayModesOf(sym);
-      const hasAlt = modes.length > 1;
-      const styleOf = o => {
-        const m = itemDisplayMode(o);
-        if (m != null && m >= 2) return null;
-        if (!hasAlt) return 1;
-        return m == null ? 0 : m === 0 ? 1 : 2;
-      };
-      const unitOf = o => multiUnit && o.part > 0 ? o.part : 0;
-      let omittedExtraModes = 0;
-
-      const sections = new Map();
-      const putSec = (unit, style, line) => {
-        const key = unit + "_" + style;
-        if (!sections.has(key)) sections.set(key, []);
-        sections.get(key).push(line);
-      };
-
-      // Detect 2-point cardinal pin lead segments in Waffle coordinates (Y-down),
-      // then convert endpoints to KiCad symbol coordinates (Y-up) for angle & length.
-      const usedLeads = new Set();
-      const leadIndices = [];
-      for (let i = 0; i < shapes.length; i++) {
-        const s = shapes[i];
-        if (styleOf(s) == null) continue;
-        if (s.kind === "path" && !s.arc && !s.closed && !s.fill && Array.isArray(s.points) && s.points.length === 2 &&
-            okPt(s.points[0]) && okPt(s.points[1]) && !samePt(s.points[0], s.points[1])) {
-          leadIndices.push(i);
-        }
-      }
-
-      const pinAtKey = p => point4(symP([p.x, p.y])) + "|" + unitOf(p);
-      const pinCoords = new Set(pins.filter(p => !p.hidden && inRange(p.x) && inRange(p.y) && styleOf(p) != null).map(pinAtKey));
-
-      for (const [pinIdx, pin] of pins.entries()) {
-        const pStyle = styleOf(pin), object = (def.id || symName) + "/Pin[" + pinIdx + "]", drop = (note, name, reason) => { report(note); onFeature?.("Pin", "dropped", object + name, reason); };
-        if (pStyle == null) {
-          omittedExtraModes++;
-          drop(EXTRA_MODES, " " + (pin.number ?? ""), "KiCad supports at most 2 symbol body styles (Normal and De Morgan).");
-          continue;
-        }
-        if (pin.number == null || pin.number === "") { drop("Unnumbered electrical pins were omitted.", "", "Unnumbered pin omitted from KiCad symbol."); continue; }
-        if (!okPt([pin.x, pin.y])) { drop("Pins with non-finite or out-of-range coordinates were omitted.", " " + pin.number, "Pin coordinates are non-finite or out of range."); continue; }
-        const hotW = [pin.x, pin.y];
-        const pUnit = multiUnit ? unitOf(pin) : 1;
-        const pMode = itemDisplayMode(pin);
-        let kAngle = 0, length = 0;
-
-        if (!pin.hidden) {
-          const cands = [];
-          for (const k of leadIndices) {
-            if (usedLeads.has(k)) continue;
-            const sh = shapes[k];
-            if (unitOf(sh) !== unitOf(pin)) continue;
-            const shMode = itemDisplayMode(sh);
-            if (hasAlt && shMode != null && pMode != null && shMode !== pMode) continue;
-            const m0 = samePt(sh.points[0], hotW), m1 = samePt(sh.points[1], hotW);
-            if (!m0 && !m1) continue;
-            const other = m0 ? sh.points[1] : sh.points[0];
-            // Must be cardinal (horizontal or vertical) and not terminate on another pin.
-            if (Math.abs(other[0] - hotW[0]) >= 1e-4 && Math.abs(other[1] - hotW[1]) >= 1e-4) continue;
-            const otherKey = point4(symP(other)) + "|" + unitOf(pin);
-            if (pinCoords.has(otherKey)) continue;
-            const dist = Math.hypot(other[0] - hotW[0], other[1] - hotW[1]);
-            if (inRange(dist)) cands.push({k, other, dist});
-          }
-          if (cands.length) {
-            cands.sort((a, b) => a.dist - b.dist);
-            const best = cands[0];
-            usedLeads.add(best.k);
-            const aK = symP(hotW), bK = symP(best.other);
-            length = best.dist;
-            kAngle = Math.abs(bK[1] - aK[1]) <= 1e-4 ? (bK[0] > aK[0] ? 0 : 180) : (bK[1] > aK[1] ? 90 : 270);
-          } else if (inRange(pin.length) && pin.length > 0) {
-            length = pin.length;
-            kAngle = n360(-finOr(pin.angle, 0));
-          }
-        }
-
-        const elec = KR.wafflePinElectricalToKiCad(pin);
-        const pShape = KR.wafflePinStyleToKiCad(pin);
-        const hotK = symP(hotW);
-        const pinName = pin.name ? overbars(pin.name) : "~";
-        const nameSize = posOr(pin.nameSize, 1.27);
-        const numSize = posOr(pin.numberSize, 1.27);
-        const hidePin = pin.hidden ? " hide" : "";
-        const hideName = !pin.name || pinText.get(pin).name ? "" : " hide";
-        const hideNum = pinText.get(pin).number ? "" : " hide";
-        const hasPartSwapGroup = pin.partSwapGroup != null && String(pin.partSwapGroup).trim() !== "" && String(pin.partSwapGroup).trim() !== "0";
-        if (hasPartSwapGroup) report("Pin part-swap groups have no KiCad schematic counterpart and were omitted.");
-        putSec(pUnit, pStyle,
-          "(pin " + elec + " " + pShape + " " + at(hotK, kAngle, {alwaysAngle: true, rawAngle: true, precision: 4}) +
-          " (length " + r4(length) + ")" + hidePin +
-          " (name " + q(pinName) + " (effects (font (size " + r4(nameSize) + " " + r4(nameSize) + "))" + hideName + "))" +
-          " (number " + q(String(pin.number)) + " (effects (font (size " + r4(numSize) + " " + r4(numSize) + "))" + hideNum + ")))"
-        );
-        counts.pins++;
-        onFeature?.("Pin", hasPartSwapGroup ? "approximated" : "kept", object + " " + pin.number,
-          hasPartSwapGroup ? "Pin part-swap groups have no KiCad schematic counterpart and were omitted." : undefined);
-      }
-
-      // Export body shapes (rectangles, polylines, arcs, circles, beziers, text).
-      const C = globalThis.WaffleSchCurves;
-      for (let i = 0; i < shapes.length; i++) {
-        if (usedLeads.has(i)) continue;
-        const s = shapes[i];
-        const unit = unitOf(s), style = styleOf(s);
-        if (style == null) {
-          omittedExtraModes++;
-          report(EXTRA_MODES);
-          continue;
-        }
-        const fillStr = fill(s.fill ? "background" : "none");
-        const strokeStr = stroke(nonNegOr(s.width, 0), "default", {precision: 4});
-
-        if (s.kind === "path") {
-          if (!Array.isArray(s.points) || s.points.length < 2 || !s.points.every(okPt)) {
-            report("Symbol paths with non-finite or invalid coordinates were omitted.");
-            continue;
-          }
-          const bez = C?.bezier?.(s);
-          if (bez && bez.length >= 4 && (bez.length - 1) % 3 === 0 && bez.every(okPt)) {
-            for (let k = 0; k + 3 < bez.length; k += 3) {
-              putSec(unit, style, "(bezier " + pts(bez.slice(k, k + 4).map(symP), {precision: 4}) + " " + strokeStr + " " + fillStr + ")");
-              counts.shapes++;
-            }
-            continue;
-          }
-          // The start, middle and end of the arc the path follows, footprint-style (model.js pathArc) or the symbol editor's.
-          const pArc = A.pathArc(s), sArc = !pArc && C?.arc?.(s), ptAt = deg => [sArc.x + sArc.r * Math.cos(deg * Math.PI / 180), sArc.y + sArc.r * Math.sin(deg * Math.PI / 180)];
-          const arc = pArc && Math.abs(A.arcSweep(pArc)) < 359.999 ? [s.points[0], A.arcPoint(pArc, pArc.start + A.arcSweep(pArc) / 2), s.points.at(-1)] :
-            sArc && Math.abs(sArc.end - sArc.start) < 359.999 ? [sArc.start, (sArc.start + sArc.end) / 2, sArc.end].map(ptAt) : null;
-          if (arc?.every(okPt)) {
-            const [from, mid, to] = arc.map(v => point4(symP(v)));
-            putSec(unit, style, "(arc (start " + from + ") (mid " + mid + ") (end " + to + ") " + strokeStr + " " + fillStr + ")");
-            counts.shapes++;
-            continue;
-          }
-          const kPts = s.points.map(symP);
-          const rect = rectangle(kPts, s.closed || s.fill);
-          if (rect) {
-            putSec(unit, style, "(rectangle (start " + point4([rect[0], rect[3]]) + ") (end " + point4([rect[2], rect[1]]) + ") " + strokeStr + " " + fillStr + ")");
-            counts.shapes++;
-            continue;
-          }
-          const outPts = kPts.slice();
-          if ((s.closed || s.fill) && !samePt(outPts[0], outPts[outPts.length - 1])) outPts.push(outPts[0]);
-          putSec(unit, style, "(polyline " + pts(outPts, {precision: 4}) + " " + strokeStr + " " + fillStr + ")");
-          counts.shapes++;
-        } else if (s.kind === "circle") {
-          if (!inRange(s.x) || !inRange(s.y) || !inRange(s.r) || !(s.r > 0)) {
-            report("Symbol circles with non-finite or invalid geometry were omitted.");
-            continue;
-          }
-          const cK = symP([s.x, s.y]);
-          putSec(unit, style, "(circle (center " + point4(cK) + ") (radius " + r4(s.r) + ") " + strokeStr + " " + fillStr + ")");
-          counts.shapes++;
-        } else if (s.kind === "text" && s.text) {
-          if (A.isPinText(s)) continue;
-          if (!inRange(s.x) || !inRange(s.y)) {
-            report("Symbol text with non-finite or out-of-range coordinates was omitted.");
-            continue;
-          }
-          const pK = symP([s.x, s.y]);
-          const deg = n360(-finOr(s.angle, 0));
-          const align = s.align === "center" ? "" : s.align === "right" ? "right" : "left";
-          putSec(unit, style, "(text " + q(s.text) + " " + at(pK, Math.round(deg * 10), {alwaysAngle: true, rawAngle: true, precision: 4}) + " " +
-            effects({size: posOr(s.size, 1.27), justify: align, precision: 4}) + ")");
-          counts.shapes++;
-        } else if (s.kind) {
-          report("Unsupported symbol shape " + s.kind + " omitted.");
-        }
-      }
-
-      if (modes.length > 2 && omittedExtraModes === 0) {
-        report("KiCad supports at most 2 symbol body styles (Normal and De Morgan); additional display modes were omitted.");
-      }
+      const {pins = [], shapes = []} = def.symbol, object = def.id || symName;
+      const units = symbolUnits(def, symName, {note: report, pinSeen: onFeature && ((status, n, pin, reason) => onFeature("Pin", status, object + "/Pin[" + n + "] " + (pin.number ?? ""), reason))});
+      if (displayModesOf(def.symbol).length > 2) report("KiCad supports at most 2 symbol body styles (Normal and De Morgan); additional display mode pins and shapes were omitted.");
+      counts.pins += units.pins; counts.shapes += units.shapes;
 
       // Reference and value stand above and below the symbol.
-      const drawn = list => list.filter(o => styleOf(o) != null), [top, bottom] = heights(drawn(pins).filter(p => okPt([p.x, p.y])).map(p => p.y), drawn(shapes)) || [-2.54, 2.54];
+      const drawn = list => list.filter(o => !(itemDisplayMode(o) >= 2)), [top, bottom] = heights(drawn(pins).filter(p => okPt([p.x, p.y])).map(p => p.y), drawn(shapes)) || [-2.54, 2.54];
 
       // Footprint property resolution.
       const primaryFp = primaryFootprintOf(def);
@@ -384,42 +301,23 @@ globalThis.WaffleKiCadLibraryExport = (() => {
       }
       counts.properties += propLines.length;
 
-      // KiCad shows or hides pin names, and pin numbers, for a whole symbol; a hidden pin shows neither.
-      const exportedPins = pins.filter(p => styleOf(p) != null && !p.hidden), named = exportedPins.filter(p => p.name);
-      const mixed = (list, k) => list.some(p => pinText.get(p)[k]) && list.some(p => !pinText.get(p)[k]);
-      const hideAllNames = exportedPins.length > 0 && named.every(p => !pinText.get(p).name);
-      const hideAllNumbers = exportedPins.length > 0 && exportedPins.every(p => !pinText.get(p).number);
-      if (mixed(named, "name") || mixed(exportedPins, "number"))
-        report("KiCad shows or hides pin names and numbers for a whole symbol. Symbols that hide only some of them show them all in KiCad.");
       const isGraphical = def.componentKind === "graphical";
       const headerFlags = [
-        hideAllNumbers ? "(pin_numbers hide)" : null,
-        "(pin_names (offset " + (hideAllNames ? "0) hide" : "0.508)") + ")",
+        ...units.flags,
         "(exclude_from_sim " + (isGraphical ? "yes" : "no") + ")",
         "(in_bom " + (noBom(def) ? "no" : "yes") + ")",
         "(on_board " + (isGraphical ? "no" : "yes") + ")"
-      ].filter(Boolean);
-
-      // An empty unit is still one of the part's.
-      if (multiUnit) for (let u = 1; u <= sym.parts; u++) if (![...sections.keys()].some(key => key.startsWith(u + "_"))) sections.set(u + "_1", []);
-      const sortedKeys = [...sections.keys()].sort((a, b) => {
-        const [au, as] = a.split("_").map(Number), [bu, bs] = b.split("_").map(Number);
-        return au - bu || as - bs;
-      });
-      const subBlocks = sortedKeys.map(k => {
-        const body = sections.get(k);
-        return "    (symbol " + q(symName + "_" + k) + "\n" + body.map(line => "      " + line).join("\n") + "\n    )";
-      });
+      ];
 
       symbolBlocks.push([
         "  (symbol " + q(symName),
         ...headerFlags.map(f => "    " + f),
         ...propLines.map(p => "    " + p),
-        ...subBlocks,
+        ...units.lines.map(line => "    " + line),
         "  )"
       ].join("\n"));
       counts.symbols++;
-      onFeature?.("Library symbol", "kept", def.id || symName);
+      onFeature?.("Library symbol", "kept", object);
     }
 
     const content = [
@@ -593,7 +491,7 @@ globalThis.WaffleKiCadLibraryExport = (() => {
   }
 
   return Object.freeze({
-    exportSymLib, exportFootprint, exportModLib
+    exportSymLib, exportFootprint, exportModLib, symbolUnits
   });
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleKiCadLibraryExport;

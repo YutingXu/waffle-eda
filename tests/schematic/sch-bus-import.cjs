@@ -398,6 +398,13 @@ let real = 0;
     same("a wire named as the member of a sheet pin that names its bus", rams(["A[0..1]"], "A0", "D0"), ["R1.1 R10.1", "R2.1 R20.1"]);
     same("buses join by the one that names them", {"root.kicad_sch": top([line("bus", [20, 80], [60, 80]), text("label", "A[0..1]", 20, 80), text("label", "B[0..3]", 40, 80), text("label", "C[4..7]", 60, 80),
       ...["A0", "B0", "B3", "C7"].flatMap((l, n) => [R("R" + (n + 1), 20 + 10 * n), text("label", l, 20 + 10 * n)])])}, ["R1.1 R2.1"]);
+    // A sheet pin's vector counts through the members of a group; a pin's bus does not meet a label with one member's name.
+    const through = (pin, group, above, below) => ({"root.kicad_sch": top([child(1, "a.kicad_sch", [pin]), line("bus", [100, 55], [60, 55]), text("label", group, 70, 55), ...above.flatMap((l, n) => [R("R" + (n + 1), 20 + 10 * n), text("label", l, 20 + 10 * n)])]),
+      "a.kicad_sch": file([...below.flatMap((l, n) => [R("R1" + n, 50 + 20 * n, S(1)), text("label", l, 50 + 20 * n)]), text("hierarchical_label", pin, 150, 100), line("bus", [150, 100], [170, 100])])});
+    same("a sheet pin's vector on a group", through("C[4..6]", "K{NB NA X}", ["K.NA", "K.NB", "K.X"], ["C4", "C5", "C6"]), ["R1.1 R11.1", "R10.1 R2.1", "R12.1 R3.1"]);
+    same("a sheet pin's vector on a group with a vector", through("C[0..2]", "K{B[0..1] X}", ["K.B0", "K.B1", "K.X"], ["C0", "C1", "C2"]), ["R1.1 R10.1", "R11.1 R2.1", "R12.1 R3.1"]);
+    for (const [pin, member] of [["{NA NB}", "NB"], ["N[0..1]", "N1"]]) same("a sheet pin " + pin + " over the label " + member, {"root.kicad_sch": top([child(1, "a.kicad_sch", [pin]), R("R1", 20), text("label", member, 20)]),
+      "a.kicad_sch": file([R("R2", 50, S(1)), text("hierarchical_label", member, 50)])}, []);
 
     // Global names that meet through a sheet pin stay two nets, and the one higher in the hierarchy holds.
     const supply = (above, below) => ({"root.kicad_sch": top([child(1, "a.kicad_sch", ["VIN"]), text(...above, 100, 55), R("R1", 20), text(...above, 20), R("R2", 40), text(...below, 40)]),
@@ -412,6 +419,9 @@ let real = 0;
     same("two global names on one wire are one net", {"root.kicad_sch": top([R("R1", 20), text("global_label", "VDD", 20), text("global_label", "+3V3", 20), R("R2", 40), text("global_label", "VDD", 40), R("R3", 60), text("global_label", "+3V3", 60)])}, ["R1.1 R2.1 R3.1"]);
     same("a sheet pin without a label joins the wires whose second name is the pin's", {"root.kicad_sch": top([child(1, "a.kicad_sch", ["EN"]), R("R1", 20), text("label", "EN", 20), text("global_label", "PWR_EN", 20)]),
       "a.kicad_sch": file([R("R2", 50, S(1)), text("hierarchical_label", "EN", 50)])}, ["R1.1 R2.1"]);
+    same("a local label names a net before a hierarchical one, also when it comes later in the alphabet", {"root.kicad_sch": top([child(1, "a.kicad_sch")]),
+      "a.kicad_sch": file([child(2, "b.kicad_sch", ["EN"]), R("R1", 20, S(1)), text("label", "RUN", 20), text("hierarchical_label", "EN", 20)]),
+      "b.kicad_sch": file([R("R2", 50, S(1), S(2)), text("hierarchical_label", "EN", 50)])}, ["R1.1 R2.1"]);
 
     // A sheet added to a KiCad project joins its nets by the same rules.
     {

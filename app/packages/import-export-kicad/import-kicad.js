@@ -220,16 +220,17 @@ globalThis.WaffleKiCadImport = (() => {
     return {edges, points: edges.flatMap(e => e.kind === "line" ? [e.a] : G().arc3(e.a, e.m, e.b).slice(0, -1))};
   }
   // A graphic primitive -> {points, closed, fill, edges?} or {circle:{c,r}} or null.
+  // Before KiCad 6 a polygon, and a shape without a line, were filled unsaid.
   function primitive(n) {
-    const kind = String(n[0]).replace(/^(fp_|gr_)/, "");
+    const kind = String(n[0]).replace(/^(fp_|gr_)/, ""), fill = one(n, "fill") ? fillOn(n) : kind === "poly" || !(strokeWidth(n) > 0);
     if (kind === "line") return {points: [requiredPoint(one(n, "start")), requiredPoint(one(n, "end"))], closed: false};
     if (kind === "rect") {
       const a = requiredPoint(one(n, "start")), b = requiredPoint(one(n, "end")), r = num(val(n, "radius"), 0);
-      return r > 0 ? {...roundedRect(a, b, r), closed: true, fill: fillOn(n)} : {points: [a, [b[0], a[1]], b, [a[0], b[1]]], closed: true, fill: fillOn(n)};
+      return {...(r > 0 ? roundedRect(a, b, r) : {points: [a, [b[0], a[1]], b, [a[0], b[1]]]}), closed: true, fill};
     }
     if (kind === "circle") {
       const c = requiredPoint(one(n, "center")), e = requiredPoint(one(n, "end"));
-      return {circle: {c, r: Math.hypot(e[0] - c[0], e[1] - c[1])}, fill: fillOn(n)};
+      return {circle: {c, r: Math.hypot(e[0] - c[0], e[1] - c[1])}, fill};
     }
     if (kind === "arc") {
       const s = requiredPoint(one(n, "start")), mid = one(n, "mid"), e = requiredPoint(one(n, "end"));
@@ -245,7 +246,7 @@ globalThis.WaffleKiCadImport = (() => {
       const exact = {kind: "arc", c: P(s), r, start: -a0, end: -(a0 + angle), ccw: angle < 0};
       return {points, closed: false, arc: {a: points[0], m: points[Math.floor(points.length / 2)], b: points.at(-1), exact}};
     }
-    if (kind === "poly") { const p = pts(n); return p.length >= 2 ? {points: p, closed: p.length > 2, fill: fillOn(n)} : null; }
+    if (kind === "poly") { const p = pts(n); return p.length >= 2 ? {points: p, closed: p.length > 2, fill} : null; }
     if (kind === "curve" || kind === "bezier") { const p = pts(n); return p.length ? {points: bezier(p), closed: false} : null; }
     return null;
   }
@@ -712,7 +713,7 @@ globalThis.WaffleKiCadImport = (() => {
       // the schematic) as the KiCad footprint library import keeps it (library-import-kicad.js).
       const attrs = (one(fp, "attr") || []).slice(1).map(String);
       if (attrs.includes("dnp")) item.dnp = true;
-      if (attrs.includes("exclude_from_bom")) item.excludeFromBOM = true;
+      if (attrs.includes("exclude_from_bom") || attrs.includes("virtual")) item.excludeFromBOM = true; // KiCad 5's "virtual"
       if (attrs.includes("board_only") && !Object.hasOwn(params, "Board only")) F().put(params, "Board only", "yes");
       if (Object.keys(params).length) item.parameters = params;
       function readFootprintItem(k, padNotes) {
@@ -1079,13 +1080,12 @@ globalThis.WaffleKiCadImport = (() => {
     const edges = ring => ring.map((a, i) => ({kind: "line", a, b: ring[(i + 1) % ring.length]}));
     return WaffleBoardShapeSources.cutInContours(edges(outline), holes.map(edges))?.map(e => e.a) ?? outline;
   }
-  // A custom pad's primitive as a drawn shape. Before KiCad 6 a polygon, and a shape without a line, were filled unsaid.
+  // A custom pad's primitive as a drawn shape.
   function padPrimitive(n) {
     const prim = primitive(n), width = strokeWidth(n);
     if (!prim) return null;
-    const fill = one(n, "fill") ? prim.fill : n[0] === "gr_poly" || !(width > 0);
-    return prim.circle ? {kind: "circle", x: prim.circle.c[0], y: prim.circle.c[1], r: prim.circle.r, width, fill} :
-      {kind: "path", points: prim.points, ...drawnArc(prim.arc), closed: prim.closed, width, fill: prim.closed && fill, strokeOutline: true};
+    return prim.circle ? {kind: "circle", x: prim.circle.c[0], y: prim.circle.c[1], r: prim.circle.r, width, fill: prim.fill} :
+      {kind: "path", points: prim.points, ...drawnArc(prim.arc), closed: prim.closed, width, fill: !!prim.closed && prim.fill, strokeOutline: true};
   }
   // The pad numbers a footprint's own copper joins (net-ties.js), written (net_tie_pad_groups "1, 2" "3, 4").
   function netTieOf(fp) {
@@ -1420,7 +1420,7 @@ globalThis.WaffleKiCadImport = (() => {
     const observePin = ({k, pins}) => {
       if (!audit) return;
       const pin = pins[0];
-      const reason = reasons(!Object.hasOwn(ELECTRICAL, k[1]) || ["power_in", "power_out", "free", "no_connect"].includes(k[1]) || k[2] !== "line" ?
+      const reason = reasons(!Object.hasOwn(ELECTRICAL, k[1]) || ["power_in", "power_out", "free", "no_connect"].includes(k[1]) || pin.kicadPinStyle ?
         "KiCad pin type or pin-end artwork is simplified in the native symbol." : "", pin.alternates ? "Alternate functions keep their names, not their pin types." : "");
       audit.record("pin", reason ? "approximated" : "kept", k, pin, reason);
     };
@@ -1428,7 +1428,8 @@ globalThis.WaffleKiCadImport = (() => {
       if (!isL(k)) continue;
       const shapeIndex = audit && shapes.length;
       const tag = {...(parts > 1 && unit > 0 ? {part: unit} : {}), ...(styles > 1 && style > 0 ? {...(style <= 2 ? {alt: style === 2} : {}), ...(styles > 2 ? {displayMode: style - 1} : {})} : {})};
-      const head = k[0], width = strokeWidth(k), fill = fillOn(k);
+      const head = k[0], fill = fillOn(k), width = Math.max(0, strokeWidth(k)); // below 0 KiCad draws the fill alone
+      if (strokeWidth(k) < 0 && !fill) { audit?.record("graphic", "dropped", k, null, "KiCad does not draw a shape without a line and a fill."); continue; }
       if (isPrivate(k)) { audit?.record(head === "text" ? "label" : "graphic", "dropped", k, null, "KiCad shows private artwork only in its symbol editor."); continue; }
       if (head === "polyline" || head === "bezier") {
         const p = head === "bezier" ? bezierPath(pts(k).map(map)) : {points: pts(k).map(map)};
@@ -1469,18 +1470,20 @@ globalThis.WaffleKiCadImport = (() => {
         const hideName = namesHidden || hidden(one(k, "name")), hideNumber = numbersHidden || hidden(one(k, "number"));
         const [hx, hy] = map(c), inner = map(body), alternates = [...new Set(all(k, "alternate").map(x => unescape(x[1] ?? "")).filter(Boolean))];
         const {electrical, kicadElectrical} = KR.kicadPinElectricalToWaffle(k[1]);
-        const kicadPinStyle = KR.kicadPinStyleToWaffle(k[2]);
+        const direction = map([-Math.cos(ang), -Math.sin(ang)]).map(v => Math.round(v) + 0), kicadPinStyle = KR.kicadPinStyleToWaffle(k[2]);
+        // A bubble and a clock wedge are the shared pin art (Waffle.pinArt), as the Symbol Editor draws them.
+        const marks = /^(inverted)?_?(clock)?$/.exec(kicadPinStyle);
         const pins = pinNumbers(number).map(number => ({
           x: hx, y: hy, number, name, hidden: isHidden, electrical,
           ...(kicadElectrical && KR.PIN_ELECTRICAL_TO_KICAD[electrical] !== kicadElectrical ? {kicadElectrical} : {}),
-          ...(kicadPinStyle !== "line" ? {kicadPinStyle} : {}),
+          ...(marks ? {...(marks[1] ? {inverted: true} : {}), ...(marks[2] ? {clock: true} : {}), length: len, orientation: Object.keys(A.PIN_DIR).find(key => A.same(A.PIN_DIR[key], direction))} : kicadPinStyle !== "line" ? {kicadPinStyle} : {}),
           ...(hideName ? {hideName} : {}), ...(hideNumber ? {hideNumber} : {}), ...(alternates.length ? {alternates} : {}),
           ...tag
         }));
         const shown = {name: hideName ? "" : overlined(name), number: hideNumber ? "" : pins.length > 1 ? stackLabel(number, pins) : number};
         const drawn = {k, unit, style, pins,
-          lead: !isHidden && len > 0 && {kind: "path", style: "body", points: [[hx, hy], inner], closed: false, fill: false, width: 0, ...tag},
-          text: !isHidden && (shown.name || shown.number) && {start: inner, end: [hx, hy], direction: map([-Math.cos(ang), -Math.sin(ang)]).map(v => Math.round(v) + 0), ...shown, ...tag}};
+          lead: isHidden || !(len > 0) ? null : marks ? A.pinArt(pins[0], direction, len, tag) : [{kind: "path", style: "body", points: [[hx, hy], inner], closed: false, fill: false, width: 0, ...tag}],
+          text: !isHidden && (shown.name || shown.number) && [{start: inner, end: [hx, hy], direction, ...shown, ...tag}]};
         drawnPins.push(drawn);
         if (style <= 1) observePin(drawn);
       }
@@ -1493,8 +1496,8 @@ globalThis.WaffleKiCadImport = (() => {
     if (styles > 1) { shareStylePins(drawnPins, styles); for (const d of drawnPins) if (d.style > 1) observePin(d); }
     const text = [];
     for (const d of drawnPins) {
-      if (d.lead) shapes.push(d.lead);
-      if (d.text) text.push(d.text);
+      shapes.push(...d.lead || []);
+      text.push(...d.text || []);
     }
     const symbol = {shapes, pins: drawnPins.flatMap(d => d.shared ? [] : d.pins)};
     if (parts > 1) symbol.parts = parts;
@@ -1511,17 +1514,17 @@ globalThis.WaffleKiCadImport = (() => {
   function shareStylePins(drawnPins, styles) {
     const groups = new Map();
     for (const d of [...drawnPins].sort((a, b) => a.style - b.style)) if (d.style > 0) {
-      const p = d.pins[0], key = JSON.stringify([d.unit, p.x, p.y, d.pins.map(q => q.number), p.name, p.electrical, p.hidden]);
+      const p = d.pins[0], key = JSON.stringify([d.unit, p.x, p.y, d.pins.map(q => q.number), p.name, p.electrical, p.hidden, p.inverted, p.clock, p.kicadPinStyle]);
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(d);
     }
     const untag = x => { delete x.alt; delete x.displayMode; };
-    const drawing = x => JSON.stringify([x?.points, x?.start, x?.name, x?.number]);
+    const drawing = list => JSON.stringify(list?.map(x => [x.points, x.x, x.y, x.start, x.name, x.number]));
     for (const [first, ...others] of groups.values()) {
       if (others.length !== styles - 1 || new Set([first, ...others].map(d => d.style)).size !== styles) continue;
       first.pins.forEach(untag);
       for (const part of ["lead", "text"]) if (first[part] && others.every(d => drawing(d[part]) === drawing(first[part]))) {
-        untag(first[part]);
+        first[part].forEach(untag);
         for (const d of others) d[part] = null;
       }
       for (const d of others) { d.shared = true; d.pins = first.pins; }
