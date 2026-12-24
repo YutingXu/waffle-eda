@@ -1003,8 +1003,9 @@ globalThis.WaffleKiCadImport = (() => {
     if (styles > 64) throw Error("A symbol declares more than 64 body styles.");
     const styleNames = (one(lib, "body_styles") || []).slice(1).filter(n => typeof n === "string" && n !== "demorgan");
     if (audit) for (const {s} of sections) audit.children(s, audit.address(s));
-    const observePin = ({k, pins: [pin]}) => {
+    const observePin = ({k, pins}) => {
       if (!audit) return;
+      const pin = pins[0];
       const reason = reasons(!Object.hasOwn(ELECTRICAL, k[1]) || ["power_in", "power_out", "free", "no_connect"].includes(k[1]) || k[2] !== "line" ?
         "KiCad pin type or pin-end artwork is simplified in the native symbol." : "", pin.alternates ? "Alternate functions keep their names, not their pin types." : "");
       audit.record("pin", reason ? "approximated" : "kept", k, pin, reason);
@@ -1245,7 +1246,7 @@ globalThis.WaffleKiCadImport = (() => {
         doc.items.push(item);
         // KiCad joins a hidden power-input pin to the global net of its name. A
         // zero-length named wire on the pin makes that connection explicit.
-        const placedPins = entry.implicit.length ? A.gate(def.symbol, item).pins : [];
+        const placedPins = entry.implicit.length ? A.gate(def.symbol, /** @type {any} */ (item)).pins : [];
         for (const {pin, name: net} of entry.implicit) {
           if (!placedPins.includes(pin)) continue;
           const at = A.world([pin.x, pin.y], item).map(r4);

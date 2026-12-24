@@ -333,7 +333,7 @@ globalThis.WaffleLibraryImportKiCad = (() => {
       return {want, chosen, hits, ambiguous, byFilter, alternates, broad};
     };
   }
-  // Gives a symbol's definition its footprint, the switchable alternates and the footprint's own fields.
+  // Gives a symbol's definition its footprint (returned), the switchable alternates and the footprint's own fields.
   // The symbol's fields and BOM choice come first, as when KiCad updates a board from its schematic.
   function attach(def, footprint, alternates = []) {
     const {Keywords, "Board only": boardOnly, ...fields} = footprint.parameters || {};
@@ -346,7 +346,7 @@ globalThis.WaffleLibraryImportKiCad = (() => {
       def.footprints = [def.footprint, ...alternates.map(alt => alt.footprint)].map(clone);
       def.activeFootprint = def.footprint.name;
     }
-    return def;
+    return def.footprint;
   }
   // Joins parsed symbols to parsed footprints. symbols: [{def, footprint: "Lib:Name", fpFilters?, file}], footprints:
   // [{def, library, file, notes?}]. File › Open, the Library panel import and MCP.
@@ -354,7 +354,8 @@ globalThis.WaffleLibraryImportKiCad = (() => {
     const report = {components: 0, paired: 0, symbolOnly: 0, footprintOnly: 0, identical: [], ambiguous: [], unmatched: [], unused: [], mismatches: [], skipped: 0,
       filtered: [], broad: [], notes: [], models: {referenced: 0, components: 0}, power: o.power || 0, derived: o.derived || 0};
     const used = new Set(), library = [], losses = noteGroups(), selected = o.observers && new Set();
-    const find = matcher(footprints, {name: f => f.def.footprint.name || f.def.name, library: f => f.library, pads: f => P().padsOf(f.def.footprint), geometry: f => geometry(f.def.footprint)});
+    const nameOf = f => f.def.footprint.name || f.def.name;
+    const find = matcher(footprints, {name: nameOf, library: f => f.library, pads: f => P().padsOf(f.def.footprint), geometry: f => geometry(f.def.footprint)});
     report.models.referenced = footprints.filter(f => f.def.footprint.model3d).length;
     function remember(def, files) {
       o.libraryOrigins?.set(def.id, files.map(f => ({name: f.name, ...(f.path ? {path: f.path} : {}), ...(f.sha256 ? {sha256: f.sha256} : {})})));
@@ -368,7 +369,7 @@ globalThis.WaffleLibraryImportKiCad = (() => {
       else if (hits.length > 1) report.identical.push({footprint: want, files});
       else if (want && !chosen) report.unmatched.push({symbol: s.def.name, footprint: want});
       if (broad && !chosen) report.broad.push(s.def.name);
-      if (byFilter) report.filtered.push({symbol: s.def.name, footprint: chosen.def.footprint.name, others: alternates.length});
+      if (byFilter) report.filtered.push({symbol: s.def.name, footprint: nameOf(chosen), others: alternates.length});
       const origin = o.observers?.get(s.def);
       if (origin && want) {
         const field = S().all(origin.entry.node, "property").find(p => p[1] === "Footprint");
@@ -379,11 +380,11 @@ globalThis.WaffleLibraryImportKiCad = (() => {
       }
       const def = clone(s.def), taken = chosen ? [chosen, ...alternates] : [];
       if (chosen) {
-        attach(def, chosen.def, alternates.map(alt => alt.def));
+        const footprint = attach(def, chosen.def, alternates.map(alt => alt.def));
         for (const f of [...hits, ...taken]) used.add(f);
-        for (const f of taken) { selected?.add(f); for (const note of f.notes || []) losses.add(note, f.def.footprint.name); }
-        if (def.footprint.model3d) report.models.components++;
-        const {noPad, noPin} = P().difference(P().pinsOf(def), P().padsOf(def.footprint));
+        for (const f of taken) { selected?.add(f); for (const note of f.notes || []) losses.add(note, nameOf(f)); }
+        if (footprint.model3d) report.models.components++;
+        const {noPad, noPin} = globalThis.WaffleLibraryPairing.difference(P().pinsOf(def), P().padsOf(footprint));
         if (noPad.length || noPin.length) report.mismatches.push({name: def.name, noPad, noPin});
         report.paired++;
       } else report.symbolOnly++;
@@ -394,9 +395,9 @@ globalThis.WaffleLibraryImportKiCad = (() => {
     if (o.footprints !== false) for (const f of footprints) {
       if (used.has(f)) continue;
       selected?.add(f);
-      report.unused.push({footprint: f.def.footprint.name, file: baseName(f.file?.path || f.file?.name)});
+      report.unused.push({footprint: nameOf(f), file: baseName(f.file?.path || f.file?.name)});
       if (existing.some(d => same(d.source, f.def.source))) { report.skipped++; continue; }
-      for (const note of f.notes || []) losses.add(note, f.def.footprint.name);
+      for (const note of f.notes || []) losses.add(note, nameOf(f));
       library.push(clone(f.def));
       if (o.libraryOrigins) remember(f.def, [f.file]);
       report.footprintOnly++;

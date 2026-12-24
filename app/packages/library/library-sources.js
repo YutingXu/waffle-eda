@@ -503,7 +503,8 @@ globalThis.WaffleLibrarySources = (() => {
         for (const p of s.files) for (const e of get(p)) entries.push({entry: e, file: {name: p, sha256: sha256(p)}, parentOnly: e.name !== name});
         const read = K.buildLibraries(new Map([[lib, entries]])), built = read.symbols.find(x => x.name === name);
         if (!built) throw Error("The symbol " + s.entry + " could not be read.");
-        def = footprints.length ? K.attach(built.def, footprints[0].def, footprints.slice(1).map(f => f.def)) : built.def;
+        def = built.def;
+        if (footprints.length) K.attach(def, footprints[0].def, footprints.slice(1).map(f => f.def));
         notes = [...read.notes, ...(s.byFilter ? ["Its footprint " + def.footprint.name + " was chosen by the symbol's footprint filter. Check it"] : []), ...notes];
       }
       losses.set(stub.stub, notes.map(note => note.replace(/\.$/, "")));
