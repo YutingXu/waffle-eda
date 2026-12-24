@@ -477,6 +477,8 @@ globalThis.WaffleQueryService = (() => {
       rememberPair(a,b);
     }
     function rememberPair(a,b) {
+      // A check may ask which rule would hold against an object the board does not have: that is no candidate pair.
+      if (a.imagined || b.imagined) return;
       const one = ref(a), two = ref(b);
       if (!one || !two) { unqualifiedPair = true; return; }
       const ordered = [one,two].sort((x,y) => I.order(idOf(x),idOf(y)));

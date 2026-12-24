@@ -1289,6 +1289,12 @@
   function choose(id,center=false){single(id);const i=active();if(center&&i){
     const at=view.worldToScreen(i.points?i.points[0]:[i.x,i.y]);if(at[0]<30||at[1]<30||at[0]>canvas.clientWidth-30||at[1]>canvas.clientHeight-30)view.pan(canvas.clientWidth/2-at[0],canvas.clientHeight/2-at[1]);}
     chromeLater("selection");draw();}
+  // A place in the middle of the view, and its object selected; without an object, documentId says whose place it is.
+  function locatePoint(id,point,documentId){
+    if(!id&&documentId)selectDocument(documentId);
+    choose(id);
+    const at=view.worldToScreen(point);glide(()=>view.pan(canvas.clientWidth/2-at[0],canvas.clientHeight/2-at[1]));canvas.focus();draw();
+  }
   function amend(fn,label,touched,scope){
     if(revisionBlocked())return false;
     const {ended,resume}=clearForEdit(touched);
@@ -2448,7 +2454,7 @@
       },
       connections:()=>view.boardConnectivity(doc(),defs),
       showUnrouted:()=>showUnrouted,toggleUnrouted:()=>{showUnrouted=!showUnrouted;inspect();draw();navEmit("unrouted");},
-      locate:front.whileCurrent((id,point)=>{choose(id);const at=view.worldToScreen(point);glide(()=>view.pan(canvas.clientWidth/2-at[0],canvas.clientHeight/2-at[1]));canvas.focus();draw();}),
+      locate:front.whileCurrent(locatePoint),
       select:front.whileCurrent(locateDocumentItem),selection:()=>[...selectedIds],currentProject:()=>project,
       showCatalogue:front.whileCurrent(k=>{swapFootprint=null;showLibrary(k);}),exportFile:WaffleIO.exportFile,pickFile:WaffleIO.pickFile,
       units:unit(),documentKind:()=>doc().kind,placeDef:front.whileCurrent((def,k)=>{placeDefinition(def,k,true);}),
@@ -4050,7 +4056,7 @@
     centerOn(p){glide(()=>view.restoreCamera({...view.camera(),cx:p[0],cy:p[1]}));pointer=p;keyboardPoint=true;writeCoords(p);canvas.focus();draw();},
     messageContext:()=>({project,currentProject:()=>project,info,exportFile:WaffleIO.exportFile,
       select:id=>{const owner=project.documents.find(d=>d.items.some(i=>i.id===id));if(owner&&owner.id!==current)selectDocument(owner.id);choose(id,true);},
-      locate:(id,point)=>{choose(id);const at=view.worldToScreen(point);glide(()=>view.pan(canvas.clientWidth/2-at[0],canvas.clientHeight/2-at[1]));canvas.focus();draw();}}),
+      locate:locatePoint}),
     redraw,redrawPourLOD,invalidate({overlay=false}={}){navVersion++;if(overlay)drawPointer();else draw();},
     invalidateDocument(id,artwork=false,changed){
       for(const p of panes)if((p===activePane?current:p.docId)===id){

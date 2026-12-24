@@ -152,6 +152,10 @@ class BatchDRC(unittest.TestCase):
                 filtered = drc(rules=["clearance"])
                 self.assertEqual([row["what"] for row in filtered["items"]], kinds)
                 self.assertEqual(filtered["items"], [row for row in full["items"] if row["type"] == "pourClearance"])
+                board = next(d["id"] for d in model["documents"] if d["kind"] == "pcb")
+                issues = self.tool(client, manifest, "check_board_rules", {"document_id": board})["items"]
+                self.assertEqual([(row["title"], row["required"]) for row in issues if row["rule"] == "clearance"],
+                                 [(row["title"], row["required"]) for row in filtered["items"]])
                 clearance_rule = [{"id": "clearance-1", "name": "Clearance", "type": "clearance", "count": 2}]
                 self.assertEqual(filtered["rules"], clearance_rule)
                 for rule in ("CLEARANCE", "clearance-1"):

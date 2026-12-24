@@ -152,7 +152,7 @@ MODULES = ModuleTable({
     # Stored pour islands join copper only while WafflePolygonPour is loaded (connectivity.js contactRegions).
     "connectivity": _app("packages/connectivity/connectivity", "model", "pcb-appearance", "net-ties", "engine-core", "polygon-pour"),
     "revision-review": _app("packages/review/revision-review", "model"),
-    "board-runner": (HERE / "board-runner.js", ("model", "net-intent", "altium-rules", "rules", "signals", "blocks", "connectivity", "revision-review", "query"), False),
+    "board-runner": (HERE / "board-runner.js", ("model", "net-intent", "altium-rules", "rules", "drc-pours", "signals", "blocks", "connectivity", "revision-review", "query"), False),
     "variants": _app("packages/editor-tools/variants", "model"),
     "multichannel": _app("packages/schematic-authoring/multichannel", "model", "sch-objects", "hierarchy", "spatial", optional=True),  # spatial: Copy Room Formats screens copies
     "rooms": _app("packages/pcb-editing/rooms", "model", optional=True),

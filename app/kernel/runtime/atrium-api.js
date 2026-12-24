@@ -641,7 +641,7 @@ globalThis.WaffleAPI = (() => {
   // reported by features.list() and fail with a clear message.
   const modules = {
     bom: () => globalThis.WaffleBOM,
-    drc: () => globalThis.WaffleDRC?.batch || (!globalThis.WaffleLazy && globalThis.WaffleRules?.drc),
+    drc: () => globalThis.WaffleDRC?.batch || (!globalThis.WaffleLazy && globalThis.WaffleRules?.checkBoard),
     erc: () => globalThis.WaffleERC?.run,
     annotate: () => globalThis.WaffleAnnotate?.plan,
     pour: () => globalThis.WafflePolygonPour?.apply,

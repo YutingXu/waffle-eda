@@ -1996,8 +1996,8 @@ globalThis.WaffleDiff = (() => {
         const run = (ix, d, p) => { try { return WaffleRules.check(d, ix.defs, WaffleRules.stored(d, p) || WaffleRules.defaults()).issues; } catch { return null; } };
         const ia = run(IA, Aa.doc, before), ib = run(IB, B.doc, after);
         if (!ia || !ib) continue;
-        const keyA = v => [v.rule, [canonA(v.id), v.otherId ? canonA(v.otherId) : ""].sort().join("+")].join("|");
-        const keyB = v => [v.rule, [v.id, v.otherId || ""].sort().join("+")].join("|");
+        const keyA = v => [v.rule, [v.id ? canonA(v.id) : "", v.otherId ? canonA(v.otherId) : "", v.copper || ""].sort().join("+")].join("|");
+        const keyB = v => [v.rule, [v.id || "", v.otherId || "", v.copper || ""].sort().join("+")].join("|");
         const ca = new Map(); for (const v of ia) { const k = keyA(v); ca.set(k, (ca.get(k) || []).concat([v])); }
         const cb = new Map(); for (const v of ib) { const k = keyB(v); cb.set(k, (cb.get(k) || []).concat([v])); }
         const shapeFor = (ix, objId, docKind) => { const e = ix.items.get(objId); return e ? shapeOf(e.item, geom(ix, e.item, docKind), docKind) : null; };

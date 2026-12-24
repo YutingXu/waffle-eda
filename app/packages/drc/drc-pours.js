@@ -506,7 +506,7 @@ globalThis.WaffleDRCPours = (() => {
       // An internal plane's clearance is the source's Plane Clearance, not a Clearance rule value (against()).
       if (!(Number.isFinite(p.clearance) && p.clearance > 0) || p.cutout || p.shelved || p.keepout || p.powerPlane) continue;
       const idx = K.copperIndex(p.layer); if (idx == null) continue;
-      const r = C.clearanceRule(K.copperSubject(p, null, "polygon"), {net: "\u0000other", span: [idx, idx], kind: "track", ck: "track", layer: p.layer}); if (!r) continue;
+      const r = C.clearanceRule(K.copperSubject(p, null, "polygon"), {imagined: true, net: "\u0000other", span: [idx, idx], kind: "track", ck: "track", layer: p.layer}); if (!r) continue;
       const need = K.clearanceGap(r, "poly", "track");
       if (p.clearance + K.EPS < need) out.push({type: TYPE, typeTitle: TITLE, ruleId: r.id, ruleName: r.name, id: p.id, what: "Polygon clearance",
         title: "Polygon " + (p.name || named(p.net)) + " (" + p.layer + ") clearance " + p.clearance + " mm is below the rule", actual: p.clearance, required: need, limit: "min", at: p.points?.[0] || null,

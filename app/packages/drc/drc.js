@@ -5,8 +5,6 @@
 // them on the board and exports an HTML report.
 globalThis.WaffleDRC = (() => {
   const R=()=>globalThis.WaffleRules;
-  // WaffleDRC.run(board, defs, rules?, options?) — same as WaffleRules.drc.
-  const run=(doc,defs,rules,options)=>R().drc(doc,defs,rules,options);
 
   // The modules an editor-thread check of these rules needs: the rule query compiler and the
   // optional rule modules (WaffleRules.modulesFor). Undefined when everything is loaded. An optional
@@ -79,5 +77,5 @@ globalThis.WaffleDRC = (() => {
       "<p class=total>Rule violations: <b>"+result.total+"</b></p><table><thead><tr><th>Rule</th><th class=n>Count</th></tr></thead><tbody>"+rows+"</tbody></table>"+
       (result.notes.length?"<ul>"+result.notes.map(n=>"<li>"+esc(n)+"</li>").join("")+"</ul>":"")+sections+"</body></html>";
   }
-  return {run,batch,checkNets,prepare,report,message};
+  return {batch,checkNets,prepare,report,message};
 })();

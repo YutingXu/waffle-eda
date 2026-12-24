@@ -3036,6 +3036,7 @@
   "messages.sort_by": "Sort by",
   "messages.source": "Source",
   "messages.spreadsheet_csv": "Spreadsheet (.csv)",
+  "messages.this_document_no_longer_exists_compile_again_to": "This document no longer exists. Compile again to refresh the messages.",
   "messages.this_message_has_no_object_to_locate": "This message has no object to locate.",
   "messages.this_object_no_longer_exists_compile_again_to_re": "This object no longer exists. Compile again to refresh the messages.",
   "messages.time": "Time",

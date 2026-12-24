@@ -251,6 +251,10 @@ test("checking the rules of one net finds a component's pads on it, beside coppe
   const found = net => WaffleDRC.checkNets(b.d, b.defs, book(b), [net], {project: b.p}).violations.map(v => v.title);
   const beside = "Pad U1-1 (Top Layer) VCC ↔ Track (Top Layer) A", under = "Poured copper B (Top) ↔ Pad U1-1 (Top Layer) VCC";
   assert.deepEqual([found("VCC"), found("A"), found("B")], [[beside, under], [beside], [under]]);
+  // The online engine's check of a net, also where the DRC panel's module is not loaded.
+  const panel = WaffleDRC, engine = WaffleDRCOnline.create(), net = () => engine.checkNets(b.d, b.defs, book(b), "VCC", {project: b.p}).violations.map(v => v.title);
+  assert.deepEqual(net(), [beside, under]);
+  try { globalThis.WaffleDRC = undefined; assert.deepEqual(net(), [beside, under]); } finally { globalThis.WaffleDRC = panel; }
 });
 
 test("checking the rules of one net finds a component's pads on it under every rule that measures a pad", () => {
@@ -507,11 +511,43 @@ test("of thousands of regions only those near each other are compared, and a ref
 });
 
 require("../support/async-suite.cjs")(async () => {
-  for (const m of ["design-query", "query-service", "diff", "diff-model"]) require(appFile(m + ".js"));
+  for (const m of ["design-query", "query-service", "diff", "diff-model", "drc-fixes", "drc-inspector", "fab-presets", "fab-profiles", "merge-ui"]) require(appFile(m + ".js"));
   test("the preview of a Clearance rule lists what poured copper breaks", () => {
     const b = later(), rule = book(b).list.find(r => r.type === "clearance");
     const {violations} = WaffleQueryService.applicability(rule.id, {project: b.p, documentId: b.d.id, enabled: true});
     assert.deepEqual(violations.map(v => [v.type, v.id, v.otherId].join(" ")).sort(), ["clearance p k", "pourClearance p t"]);
+  });
+  test("the preview of a Clearance rule does not count what a check only imagines as a candidate", () => {
+    const previewed = b => { const rule = book(b).list.find(r => r.type === "clearance"), {coverage, diagnostics, winners} = WaffleQueryService.applicability(rule.id, {project: b.p, documentId: b.d.id, enabled: true}); return [coverage, diagnostics, winners.rows.map(w => w.id)]; };
+    // A pour is asked for the rule beside any other net's copper where it keeps a distance of its own, and a teardrop of no track for its own rule.
+    assert.deepEqual(previewed(fill(board([pour("p", "GND", [2, 2, 12, 12], {clearance: .3}), track("t", "B", [[20, 5], [20, 9]])]))), ["check-candidates", [], ["p"]]);
+    const drop = {id: "drop", kind: "graphic", teardrop: true, teardropTrack: "gone", net: "A", layer: "Top", closed: true, fill: true, points: [[8, 0], [9, 0], [8, 1]]};
+    assert.deepEqual(previewed(board([drop])).slice(0, 2), ["check-candidates", []]);
+    // Copper without a polygon is on the board and cannot be named: the preview says so.
+    assert.equal(previewed(board([track("t", "B", [[8, 5], [8, 7]])], [region("A", [8.2, 4, 12, 8])]))[0], "scope-only");
+  });
+  test("the checks of clearance, width and vias alone, and the comparison with a fab, find what poured copper breaks", () => {
+    const b = later();
+    assert.deepEqual(R.check(b.d, b.defs, book(b)).issues.map(i => [i.rule, i.id, i.otherId, i.source].join(" ")).sort(), ["clearance p k Clearance", "clearance p t Clearance"]);
+    const fab = WaffleFabProfiles.compare(b.d, WaffleFabProfiles.BUILTIN[0], {project: b.p, defs: b.defs});
+    assert.deepEqual([fab.byType.clearance, fab.drc.violations.map(v => [v.type, v.id, v.otherId].join(" ")).sort()], [2, ["clearance p k", "pourClearance p t"]]);
+  });
+  test("pieces of copper with no pour are told apart where findings of two checks are compared", () => {
+    // The track leaves one region of net A for the other.
+    const items = [track("t", "B", [[4, 5], [4, 7]])], b = board(items, [region("A", [3, 4, 5, 8]), region("A", [13, 4, 15, 8])]), before = Waffle.clone(b.p), was = poured(b);
+    b.d.items[0].points = [[14, 5], [14, 7]];
+    const now = poured(b), types = ["pourClearance", "short"], key = WaffleDRCFixes.findingKey;
+    assert.deepEqual([was.map(v => v.type), now.map(v => v.type)], [types, types]);
+    for (const [i, v] of was.entries()) {
+      assert.notEqual(key(v), key(now[i]));
+      assert.equal(WaffleDRCInspector.relocate(v, now), null);
+      assert.equal(WaffleDRCInspector.relocate(now[i], poured(b)).copper, now[i].copper);
+    }
+    const delta = (x, y) => WaffleDiff.compare(x, y, {drc: true, validate: false}).changes.filter(c => c.category === "drc").map(c => c.kind).sort();
+    assert.deepEqual(delta(before, b.p), ["drc.fixed", "drc.new"]);
+    const renamed = Waffle.clone(b.p);
+    renamed.name = "The same board";
+    assert.deepEqual(delta(b.p, renamed), []);
   });
   globalThis.requestIdleCallback ??= fn => setTimeout(fn, 0);
   const b = later(), model = WaffleDiffModel.create(b.before, b.p);
@@ -519,5 +555,7 @@ require("../support/async-suite.cjs")(async () => {
   const {added, fixed} = await model.drcDelta();
   assert.deepEqual([added.map(v => v.type).sort(), fixed], [["clearance", "pourClearance", "short"], []]);
   console.log("ok - the comparison of two designs lists what poured copper newly breaks");
-  console.log(passed + 1 + " poured copper tests passed");
+  assert.equal((await WaffleMergeUI.checks(b.p)).drc, 3);
+  console.log("ok - a merge counts what poured copper breaks");
+  console.log(passed + 2 + " poured copper tests passed");
 });

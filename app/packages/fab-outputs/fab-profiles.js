@@ -401,7 +401,7 @@ globalThis.WaffleFabProfiles = (() => {
     let drc = null;
     try {
       const cand = applyProfile(board, p, {mode:"replace", project:o.project, templates:false}).rules;
-      drc = R().drc(board, defs, cand, {types:TYPES, limit:o.limit ?? 50, connections:null});
+      drc = R().checkBoard(board, defs, cand, {types:TYPES, limit:o.limit ?? 50, connections:null});
     } catch (e) {say("warning", "The rule check could not run: " + e.message);}
     const byType = {};
     if (drc) for (const r of drc.rules) byType[r.type] = (byType[r.type] || 0) + r.count;

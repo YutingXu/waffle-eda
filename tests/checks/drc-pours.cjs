@@ -161,7 +161,7 @@ test("batch tallies regular and poured copper under the same rule and cap", () =
   const d = pour(board(.1), .2), D = WaffleDRC, defs = new Map(), book = rules(.2);
   d.items.push({id: "late", kind: "via", net: "SIG", layer: "Multi", x: 15, y: 5, diameter: .6, drill: .3},
     {id: "sig2", kind: "track", net: "OTHER", layer: "Top", width: .25, points: [[8, 10.3], [22, 10.3]]});
-  const types = ["clearance"], base = D.run(d, defs, book, {types}), pours = P.verify(d, defs, book, {types}).violations;
+  const types = ["clearance"], base = WaffleRules.drc(d, defs, book, {types}), pours = P.verify(d, defs, book, {types}).violations;
   assert.ok(base.violations.length && pours.length > 1);
   let reported;
   const recording = WaffleDiagnostics.startPerformance();

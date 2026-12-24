@@ -61,7 +61,7 @@ assert.ok(A.validate(JSON.parse(JSON.stringify(project))));
 }
 
 // ---- DRC report names the set -----------------------------------------------------------------
-const result = WaffleDRC.run(doc, new Map(project.library.map(d => [d.id, d])), R.stored(doc, project));
+const result = WaffleDRC.batch(doc, new Map(project.library.map(d => [d.id, d])), R.stored(doc, project));
 const html = WaffleDRC.report(result, {board: doc.name, project: project.name, rules: R.effective(doc, project), ruleSet: RS.label(project, doc), date: new Date(0)});
 assert.match(html, /rule set House rules/);
 assert.doesNotMatch(WaffleDRC.report(result, {board: doc.name, date: new Date(0)}), /rule set/);

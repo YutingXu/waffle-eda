@@ -177,4 +177,22 @@ globalThis.WaffleNavHost = null;
 showFailedDrc("Open a board in the editor to run Design Rule Check.");
 assert.equal(emptyText(), "Open a board in the editor to run Design Rule Check.");
 
-console.log("PASS messages-status: failed DRC status clears on edit, document/project change, reopen, and clean Online DRC recovery");
+// 11. Findings of poured copper that is no object of the board have a place and the copper's name: Locate goes to the
+// place, and Show in Messages finds the row of the same copper after a re-check.
+{
+  const calls = [], said = [], finding = copper => ({type: "pourClearance", ruleName: "Clearance", id: null, copper});
+  const row = (copper, point) => ({class: "Error", text: copper, documentId: "b3", objectId: null, point, drc: finding(copper)});
+  const ctx = {project, info: text => said.push(text), select: id => calls.push(["select", id]), locate: (...a) => calls.push(a)};
+  const button = document.querySelectorAll("button").find(b => b.textContent === "Locate"), press = () => { button.onclick(); return calls.splice(0); };
+  WaffleMessages.show(ctx, {title: "Review", group: "Review", detail: true, messages: [{class: "Info", text: "two found"}, row("copper:a", [1, 2]), row("copper:b", [3, 4])]});
+  assert.equal(button.disabled, false);
+  assert.deepEqual(press(), [[null, [1, 2], "b3"]], "the first row that can be gone to is chosen");
+  assert.equal(WaffleMessages.revealProblem(finding("copper:b")), true);
+  assert.deepEqual(press(), [[null, [3, 4], "b3"]]);
+  const [info, first] = WaffleMessages.shownRows();
+  assert.equal(WaffleMessages.locate(info), false);
+  assert.equal(WaffleMessages.locate({...first, documentId: "gone"}), false);
+  assert.deepEqual([calls, said], [[], ["This message has no object to locate.", "This document no longer exists. Compile again to refresh the messages."]]);
+}
+
+console.log("PASS messages-status: failed DRC status clears on edit, document/project change, reopen, and clean Online DRC recovery; Locate goes to a place without an object");

@@ -297,6 +297,15 @@ for(const f of ["bom","drc","connectivity","rules","length"])assert.ok(features.
 assert.ok(!features.includes("route"),"absent modules are not advertised");
 assert.throws(()=>api.route(),/unavailable/);
 const drc=api.drc();assert.ok(Array.isArray(drc.violations));assert.ok(Number.isFinite(drc.total));
+{ // Without the DRC panel's module too, the check reads poured copper.
+  assert.equal(globalThis.WaffleDRC,undefined);
+  for(const m of ["pcb-pours/pcb-pours","drc/drc-pours"])require("../../app/packages/"+m+".js");
+  const p=A.clone(base),d=p.documents.find(d=>d.kind==="pcb"),[x,y]=track.points[0];
+  d.sourcePourSignature="0".repeat(16);
+  d.pcbDrawing={annotations:{},...d.pcbDrawing,pours:[WafflePCBPours.region([[[x-1,y-1],[x+1,y-1],[x+1,y+1],[x-1,y+1]]],track.layer,"POURED",{})]};
+  const {violations}=API.headless(p,{extension:{id:"script",permissions:API.SCRIPT_PERMISSIONS}}).api.drc();
+  assert.ok(violations.some(v=>v.poured&&[v.id,v.otherId].includes(track.id)),"the poured copper beside a track");
+}
 assert.ok(api.bom().rows.length>0);
 assert.equal(api.rules.query("clearance",{net:"GND",layer:"Top"}).gap,.2);
 assert.ok(api.query.connectivity().nets.some(n=>n.name==="GND"));

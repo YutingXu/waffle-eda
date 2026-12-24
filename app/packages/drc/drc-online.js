@@ -1093,7 +1093,7 @@ globalThis.WaffleDRCOnline = (() => {
       const project = nwOpts.project ?? (sameDoc ? state.project : null), compiled = nwOpts.compiled ?? (sameDoc ? state.compiled : null);
       const netIdx = nwOpts.netIndex ?? (sameDoc ? (state.netIndex ??= R().itemNetIndex?.(doc) ?? null) : null);
       const callOpts = {...nwOpts, project, ...(compiled ? {compiled} : null), ...(netIdx ? {netIndex: netIdx} : null)};
-      const r = globalThis.WaffleDRC?.checkNets ? globalThis.WaffleDRC.checkNets(doc, defs, rules, targetNets, callOpts) : R().drc(doc, defs, rules, {...callOpts, netFilter: targetNets, scopes: false});
+      const r = globalThis.WaffleDRC?.checkNets ? globalThis.WaffleDRC.checkNets(doc, defs, rules, targetNets, callOpts) : R().checkBoard(doc, defs, rules, {...callOpts, netFilter: targetNets, scopes: false});
       if (sameDoc && nwOpts.updateNetWide !== false && r.checkedNets?.length) {
         const updatedTypes = new Set((nwOpts.types || netScoped()).filter(t => netWideSet().has(t) && (unrouted || t !== "unrouted")));
         if (updatedTypes.size) state.netWide = spliceNetWide(doc, state.netWide, r.violations, new Set(r.checkedNets), updatedTypes, netIdx, compiled, project);

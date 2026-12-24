@@ -11,7 +11,7 @@ globalThis.WaffleDiffWorker = (() => {
       try {
         importScripts("../query/design-query-worker-modules.js");
         importScripts(...globalThis.WaffleDesignQueryWorkerModules.map(([, file]) => file),
-          "../drc/altium-rules.js", "../pcb-editing/pcb-appearance.js", "../../kernel/geometry/land-contours.js", "../pcb-editing/pcb-draw.js", "../pcb-editing/component-classes.js", "../insights/net-intent.js", "../drc/rules.js", "../../kernel/records/project-rules.js", "../../kernel/model/signals.js");
+          "../drc/altium-rules.js", "../pcb-editing/pcb-appearance.js", "../../kernel/geometry/land-contours.js", "../pcb-editing/pcb-draw.js", "../pcb-editing/component-classes.js", "../insights/net-intent.js", "../drc/rules.js", "../pcb-pours/pcb-pours.js", "../../kernel/model/spatial.js", "../drc/drc-pours.js", "../../kernel/records/project-rules.js", "../../kernel/model/signals.js");
       } catch { /* DRC delta is skipped */ }
     }
   }

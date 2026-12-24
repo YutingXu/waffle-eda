@@ -5,7 +5,7 @@
 // the instructions, the Altium/KiCad tracks, pause on another project, resume, and the string table.
 const assert = require("node:assert/strict");
 for (const m of ["project-session", "model", "parts", "sch-objects", "hierarchy", "net-ties", "connectivity", "altium-rules", "pcb-appearance", "pcb-draw", "component-classes",
-  "query", "stackup", "viastack", "polygon-pour", "rooms", "rules", "pcb-edit", "eco", "sch-author", "annotate", "messages", "multichannel", "erc",
+  "query", "stackup", "viastack", "polygon-pour", "rooms", "rules", "spatial", "drc-pours", "pcb-edit", "eco", "sch-author", "annotate", "messages", "multichannel", "erc",
   "router", "diffpair", "autorouter", "library-panel", "footprint-wizard", "starter-library", "templates", "zip", "pcb-pours", "variants", "bom", "rigid-flex",
   "board-shape", "step-export", "fab-outputs", "impedance", "z-clearance", "flex-drc", "drc", "keymap", "tutorial"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const T = WaffleTutorial, A = Waffle;
@@ -104,6 +104,12 @@ const run = async () => {
   assert.ok(f.pour, "GND pour");
   assert.equal(c.ran.drc.errors, 0, "DRC zero");
   assert.equal(c.ran.erc.errors, 0, "ERC zero");
+  {
+    // Its rule check reads poured copper as the command does: here copper of another net over the pour's.
+    const ran = {}, pcb = {...f.pcb, pcbDrawing: {...f.pcb.pcbDrawing, pours: [...f.pcb.pcbDrawing.pours, WafflePCBPours.region([f.outline], "Top", "OTHER", {})]}};
+    await T.STEPS.find(s => s.id === "drc").skip({need: async name => globalThis[name], host, ran, show() {}}, {...f, pcb}, {check() {}});
+    assert.ok(ran.drc.errors > 0);
+  }
   assert.ok(host.exported.length === 1 && /\.zip$/.test(host.exported[0].name) && host.exported[0].size > 1000, JSON.stringify(host.exported));
   assert.ok(host.acts.includes("compile") && host.acts.includes("drc"), "checks also run the real command (Messages)");
   assert.ok(events.includes("done:led") && events.includes("finished"));

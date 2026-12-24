@@ -285,4 +285,27 @@ assert.ok(tVisible < 300, "40 visible rows " + tVisible + " ms");
 assert.ok(tAll < 3000, "all 3000 rows " + tAll + " ms");
 const tp = Date.now(), ph = BM.rows("physical"); for (const r of ph) BM.metrics("physical", r).heavy(); const tPhys = Date.now() - tp;
 assert.ok(tPhys < 2000, "physical " + tPhys + " ms");
+// ---- the Spacing tab's Check clearance counts what poured copper breaks, by the classes of its nets -------------
+{
+  const {appFile} = require("../support/app-source-paths.cjs"), dom = require("../library/support/mini-dom.cjs").createMiniDOM({syncRaf: true});
+  const before = Object.fromEntries(["document", "requestAnimationFrame", "ResizeObserver"].map(k => [k, globalThis[k]]));
+  globalThis.document = dom.doc; globalThis.requestAnimationFrame = fn => { fn(); return 0; };
+  try {
+    for (const m of ["nav-common", "dialog", "shell/ui/kit", "windowed-table", "pcb-pours", "drc-pours", "constraints-view"]) require(appFile(m + ".js"));
+    const box = (x, y, X, Y) => [[[x, y], [X, y], [X, Y], [x, Y]]], set = R.create();
+    set.netClasses = {Power: ["VCC"], Fast: ["CLK"]};
+    // Copper of VCC over a track of CLK, and beside copper of a net in no class.
+    const board = {kind: "pcb", id: "b", name: "Board", outline: box(0, 0, 40, 30)[0], items: [track("t", "CLK", "Top", .2, [[4, 5], [4, 7]])],
+      pcbDrawing: {annotations: {}, pours: [WafflePCBPours.region(box(3, 4, 5, 8), "Top", "VCC", {}), WafflePCBPours.region(box(5.05, 4, 9, 8), "Top", "GND", {})]}};
+    const p = {name: "P", library: [], documents: [board]};
+    R.store(board, p, set);
+    const tool = WaffleConstraintsView.open({project: p, doc: board, defs, info() {}, edit: fn => { fn(); return true; }});
+    const press = text => tool.querySelectorAll("button").find(b => b.textContent === text).onclick();
+    press("Spacing"); press("Check clearance");
+    const table = tool.querySelectorAll("table").find(t => t.getAttribute("aria-label") === "Class-to-class clearance"), rows = table.querySelectorAll("tr"), names = rows[0].querySelectorAll("th").map(x => x.textContent);
+    const counts = {};
+    for (const row of rows.slice(1)) row.children.forEach((cell, k) => { const n = cell.querySelector(".cm-hits.fail"); if (n) counts[row.children[0].textContent + " " + names[k]] = n.textContent; });
+    assert.deepEqual(counts, {"All Power": "1", "Fast Power": "1"});
+  } finally { Object.assign(globalThis, before); }
+}
 console.log("constraints: nets, classes, pairs, groups, physical, spacing, templates, CSV, MCP OK; 25.6k objects: index+rows " + tRows + " ms, 40 rows " + tVisible + " ms, all 3000 " + tAll + " ms, physical " + tPhys + " ms");

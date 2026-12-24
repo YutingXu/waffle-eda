@@ -615,7 +615,8 @@ globalThis.WaffleConstraintsView = (() => {
         const netOf = new Map(); for (const i of doc.items) if (i.net) netOf.set(i.id, i.net);
         clearanceHits = new Map();
         for (const v of out.violations) {
-          const a = byNet.get(netOf.get(v.id)) || ["All"], b = byNet.get(netOf.get(v.otherId)) || ["All"];
+          // (copper without a polygon is no object: the finding tells its net)
+          const [m, n] = v.copper ? v.subject.nets : [netOf.get(v.id), netOf.get(v.otherId)], a = byNet.get(m) || ["All"], b = byNet.get(n) || ["All"];
           for (const x of a) for (const y of b) { const k = [x, y].sort().join("\u0001"); clearanceHits.set(k, (clearanceHits.get(k) || 0) + 1); }
         }
         say(out.total + " clearance violation" + (out.total === 1 ? "" : "s") + " (" + out.stats.ms + " ms)." , out.total > 0);

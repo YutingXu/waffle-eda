@@ -42,7 +42,7 @@ globalThis.WaffleDRCInspector = (() => {
   // A problem in the check store's shape (a schematic one); a DRC violation has its own object.
   const unified = v => !!v && typeof v.key === "string" && typeof v.check === "string" && Array.isArray(v.objects);
   function navigable(docId) { return K()?.navigable ? K().navigable(docId, host) : (V()?.violations?.(docId) || []).filter(v => v.type !== "unrouted" && (v.at || v.otherAt)); }
-  const key = v => !v ? "" : unified(v) ? v.key : v.type + "|" + (v.ruleName || "") + "|" + [v.id, v.otherId].filter(Boolean).sort().join("|") + (v.subject?.clearanceKey ? "|" + v.subject.clearanceKey : "") + (v.subject?.pad != null ? "|pad:" + v.subject.pad : "");
+  const key = v => !v ? "" : unified(v) ? v.key : v.type + "|" + (v.ruleName || "") + "|" + [v.id, v.otherId, v.copper].filter(Boolean).sort().join("|") + (v.subject?.clearanceKey ? "|" + v.subject.clearanceKey : "") + (v.subject?.pad != null ? "|pad:" + v.subject.pad : "");
   // The same violation after online DRC re-checked: identity, else rule + objects (nearest point).
   function relocate(v, list) {
     if (!v) return null;

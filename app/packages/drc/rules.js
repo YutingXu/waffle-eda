@@ -2613,7 +2613,7 @@ globalThis.WaffleRules = (() => {
       if(globalThis.WafflePCBDraw?.keepoutViolations)for(const v of WafflePCBDraw.keepoutViolations(doc,defs,{limit:Infinity}))flag(R.byType.clearance[0],{...v,limit:"min"});
       // Teardrops left behind by an edit to their track, pad or via.
       if(!options.legacyLabels)for(const t of staleTeardrops(doc,defs)){
-        const r=R.clearanceRule({net:t.net,layer:t.layer,span:sideSpan(t.layer)},{net:"",layer:t.layer,span:sideSpan(t.layer)})||R.byType.clearance[0];
+        const r=R.clearanceRule({imagined:true,net:t.net,layer:t.layer,span:sideSpan(t.layer)},{imagined:true,net:"",layer:t.layer,span:sideSpan(t.layer)})||R.byType.clearance[0];
         flag(r,{id:t.id,title:"Stale teardrop ("+layerLabel(t.layer)+")"+(t.net?" "+t.net:""),what:"Stale teardrop",detail:"Stale teardrop: "+t.reason+". Add teardrops again (Tools → Teardrops) or delete it.",at:t.at,stale:true});
       }
     }
@@ -3046,16 +3046,16 @@ globalThis.WaffleRules = (() => {
       if(worst){const {r,...v}=worst;flag(r,v);}
     }
   }
-  // Legacy check: clearance, width and via rules only. Issue records keep the
-  // version 1 keys: rule is "clearance", "trackWidth", "viaDrill" or "viaDiameter".
+  // Legacy check: clearance (poured copper's too), width and via rules only. Issue records keep the version 1 keys:
+  // rule is "clearance", "trackWidth", "viaDrill" or "viaDiameter". copper names poured copper without a polygon.
   function check(doc,defs,rules=defaults()) {
     validate(rules,{allowFuture:true,allowUnknown:true});
     if(doc.kind!=="pcb")throw Error("Open a PCB layout to check board rules.");
-    const out=drc(doc,defs,rules,{types:["clearance","width","viaStyle"],legacyLabels:true,limit:Infinity});
-    const key=v=>v.type==="clearance"?"clearance":v.type==="width"?"trackWidth":v.field==="diameter"?"viaDiameter":"viaDrill";
+    const out=checkBoard(doc,defs,rules,{types:["clearance","width","viaStyle"],legacyLabels:true,limit:Infinity});
+    const key=v=>v.type==="clearance"||v.type==="pourClearance"?"clearance":v.type==="width"?"trackWidth":v.field==="diameter"?"viaDiameter":"viaDrill";
     const issues=out.violations.map(v=>{
-      const issue={rule:key(v),id:v.id,title:v.title,actual:v.actual,required:v.required,source:v.source};
-      if(v.otherId)issue.otherId=v.otherId;if(v.limit==="max")issue.limit="max";
+      const issue={rule:key(v),id:v.id,title:v.title,actual:v.actual,required:v.required,source:v.source??v.ruleName};
+      if(v.otherId)issue.otherId=v.otherId;if(v.copper)issue.copper=v.copper;if(v.limit==="max")issue.limit="max";
       return issue;
     });
     issues.sort((a,b)=>(a.actual-a.required)-(b.actual-b.required));
