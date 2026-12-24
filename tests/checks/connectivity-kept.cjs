@@ -428,14 +428,12 @@ function drags(size, steps, seed) {
   assert.ok(asNow > steps * .5 && asRecorded > 0, "drags: most unrecorded changes send the pass to the full inspection (" + asNow + " of " + steps + "), those of kept geometry do not (" + asRecorded + ")");
   console.log("ok - drags: " + steps + " unrecorded changes beside an edit, " + asNow + " answered by the full inspection, " + asRecorded + " as recorded");
 }
-// A definition changed in place and not recorded: its parts' prints stand and their copper does not. The
-// pass that meets one is answered whole, and the outdated graph goes: the passes after it are kept again.
-function changedDefinition() {
-  const d = A.sheet("pcb", "Definition"), def = {id: "def", name: "def", footprint: {pads: [{number: "1", kind: "pad", shape: "rect", x: 0, y: 0, w: 1, h: 1, layer: "Top"}], shapes: []}};
+// A part U1 (a pad of net A at 0, one of net C at 5) and a via of net B at 9, their passes against the full inspection.
+function partAndVia() {
+  const d = A.sheet("pcb", "Definition"), pad = (n, x) => ({number: String(n), kind: "pad", shape: "rect", x, y: 0, w: 1, h: 1, layer: "Top"}), def = {id: "def", name: "def", footprint: {pads: [pad(1, 0), pad(2, 5)], shapes: []}};
   const defs = new Map([["def", def]]), project = {documents: [d], library: [def]}, cache = new WeakMap();
-  const v = {id: "v", kind: "via", x: 5, y: 0, net: "B", diameter: .6, drill: .3, layer: "Multi"};
-  d.items.push({id: "u", kind: "part", def: "def", ref: "U1", x: 0, y: 0, angle: 0, layer: "Top", pinNets: {"1": "A"}}, v);
-  U.reset(); U.mark(project);
+  const u = {id: "u", kind: "part", def: "def", ref: "U1", x: 0, y: 0, angle: 0, layer: "Top", pinNets: {"1": "A", "2": "C", "3": "D"}}, v = {id: "v", kind: "via", x: 9, y: 0, net: "B", diameter: .6, drill: .3, layer: "Multi"};
+  d.items.push(u, v); U.reset(); U.mark(project);
   const check = label => {
     const work = L.stages(d, defs, U, cache); let s = work.next(), slices = 0;
     while (!s.done) { slices++; s = work.next(); }
@@ -444,15 +442,70 @@ function changedDefinition() {
     return [s.value.shorts.length, slices];
   };
   check("first");
-  const c = cache.get(d);
+  return {d, u, v, def, defs, project, cache, pad, check, open: () => L.stages(d, defs, U, cache)};
+}
+// A definition changed in place and not recorded: its parts' prints stand and their copper does not. The
+// pass that meets one is answered whole, and the outdated graph goes: the passes after it are kept again.
+function changedDefinition() {
+  const {d, v, def, project, cache, check} = partAndVia(), c = cache.get(d);
   def.footprint.pads[0].x = .4; v.x = -.7; U.record(project, {doc: d, items: [v]});
   assert.equal(check("its pad moved off the via, unrecorded")[0], 0);
   assert.ok(cache.get(d) !== c, "definition: the outdated graph went");
   U.record(project); check("recorded");
   v.x = .2; U.record(project, {doc: d, items: [v]});
   assert.deepEqual(check("the via on the pad"), [1, 1], "definition: kept again");
+  // (a change that leaves the box of every pad there was; the via comes onto the pads of nets A and D)
+  for (const [label, change, shorts] of [["a pad more", (pads, pad) => pads.push(pad(3, 1.05)), 2], ["a pad fewer", pads => pads.pop(), 1], ["a pad on the other side", pads => { pads[0].layer = "Bottom"; }, 0]]) {
+    const s = partAndVia();
+    if (label === "a pad on the other side") Object.assign(s.v, {kind: "track", layer: "Top", width: .2, points: [[9, 0], [12, 0]]}), U.record(s.project), s.check("a track");
+    change(s.def.footprint.pads, s.pad);
+    if (s.v.points) s.v.points = [[.4, 0], [.4, 3]]; else s.v.x = .4;
+    U.record(s.project, {doc: s.d, items: [s.v]});
+    assert.equal(s.check(label + ", unrecorded")[0], shorts, "definition: " + label);
+  }
+  // Recorded, and its part gone before the next pass: the part's copper is not read again.
+  let s = partAndVia();
+  s.v.x = 0; U.record(s.project); assert.equal(s.check("the via on the part")[0], 1);
+  s.def.footprint.pads[0].w = 1.1; U.record(s.project); s.d.items.shift(); U.record(s.project);
+  assert.equal(s.check("the definition changed and the part gone")[0], 0);
+  // Recorded, read by a pass cut short, and put back: the parts that pass read are read again.
+  s = partAndVia();
+  s.v.x = 1.2; U.record(s.project); assert.equal(s.check("the via beside the part")[0], 0);
+  s.def.footprint.pads[0].w = 2; U.record(s.project); const work = s.open(); work.next(); work.return();
+  s.def.footprint.pads[0].w = 1; U.record(s.project);
+  assert.equal(s.check("the definition put back after a pass cut short")[0], 0);
   U.reset();
-  console.log("ok - a definition changed in place beside an edit");
+  console.log("ok - a definition changed in place beside an edit, with its part gone, and put back after a pass cut short");
+}
+// A pass left open while the board is edited and then run on (its answer is of no board, and may be missing):
+// it never ends with an error, and the passes after it are the full inspection's.
+function lateRun() {
+  const twin = (v, id, x) => ({...v, id, x}), edits = {
+    comes: ({d, v}) => { const n = twin(v, "n", 9.1); d.items.push(n); return [n]; },
+    goes: ({d}) => d.items.splice(1, 1),
+    "goes and another comes": ({d, v}) => { const n = twin(v, "n", 5); d.items.splice(1, 1); d.items.push(n); return [v, n]; },
+    "is replaced": ({d, v}) => { const n = twin(v, "v", .1); d.items[1] = n; return [v, n]; },
+    moves: ({v}) => { v.x = 5; return [v]; }};
+  for (const [name, change] of Object.entries(edits)) {
+    const s = partAndVia(), {d, u, v, project} = s, record = items => U.record(project, {doc: d, items});
+    v.x = .2; record([v]); let work = s.open(); work.next(); work.return();   // (nothing is kept: the next pass assembles the board)
+    work = s.open(); work.next();
+    record(change(s));
+    while (!work.next().done);
+    s.check("a via " + name + " during a pass"); u.x += .01; record([u]); s.check("the edit after a via " + name);
+  }
+  U.reset();
+  console.log("ok - a pass run on after an edit made while it waited");
+}
+// Only the two endings of a pass that met a change give way to the full inspection: any other error surfaces.
+function errorsSurface() {
+  const {d, v, project, open, check} = partAndVia();
+  v.x = 8; U.record(project, {doc: d, items: [v]});
+  v.toJSON = () => { throw Error("not to be read"); };   // (the pass prints an object it reads; the full inspection does not)
+  assert.throws(() => { const work = open(); while (!work.next().done); }, /not to be read/, "an error in a pass surfaces");
+  delete v.toJSON; check("after the error");
+  U.reset();
+  console.log("ok - an error in a pass surfaces");
 }
 // A joined net of thousands of anchors has no airwire tree; the edit that splits it makes the tree and is
 // answered from what was kept, as are the edits after it, Undo and Redo among them.
@@ -484,6 +537,8 @@ compact();
 joinedNet(3000);
 drags(12, quick ? 150 : 400, 21);
 changedDefinition();
+lateRun();
+errorsSurface();
 tieCases();
 tieGroups(6, quick ? 200 : 600, 31, "a row of ties");
 tieGroups(300, quick ? 120 : 300, 32, "hundreds of ties");

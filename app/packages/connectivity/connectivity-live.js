@@ -1094,7 +1094,9 @@ globalThis.WaffleConnectivityLive = (() => {
   const sameRead=(r,seq,docv,doc,options,linked,ties,copper)=>!!r&&!!docv&&sameCopper(r.copper,copper)&&r.seq===seq&&r.floor===docv.floor&&r.pours===docv.pours&&r.library===docv.library&&r.project===docv.project&&
     r.parameters===docv.parameters&&r.others===docv.others&&r.outer===docv.outer&&r.items===doc.items&&r.length===doc.items.length&&r.options===(options?.project??null)&&r.rules===options?.rules&&r.linked===linked&&r.ties===ties;
   // A pass; null when it has no answer (the caller takes the full pass). One that met an unrecorded change
-  // leaves its graph as a pass cut short does; an outdated graph goes.
+  // leaves its graph as a pass cut short does: until the journal names that object, every later pass meets it
+  // again, wherever its edit is, and has no answer either (the ratsnest and the short check wait for a drag's
+  // end). An outdated graph goes.
   function* inspectStages(doc,defs,journal,cache=caches,options){
     try{return yield* passStages(doc,defs,journal,cache,options);}
     catch(e){
@@ -1123,10 +1125,10 @@ globalThis.WaffleConnectivityLive = (() => {
     const delta=journal?.recordedChanges?.(doc,c.seq)??journal?.changed(doc,c.seq),outer=journal?.outer(),docv=journal?.documentVersions?.(doc,undefined,true)??null;
     // The last pass's reading of everything but the objects stands while the journal counts no change
     // outside them, or only changes of library definitions it names (libraryParts: the parts of those
-    // whose copper print changed; a change that is not geometric reaches none).
-    const prints=[];let libraryParts=null;
+    // read with another copper print; a change that is not geometric reaches none).
+    let libraryParts=null;
     let stands=c.journal===journal&&c.outer===outer&&c.defs===defs;
-    if(!stands&&c.journal===journal&&c.docv&&docv&&c.printOf&&journal.definitionsChanged){
+    if(!stands&&c.journal===journal&&c.docv&&docv&&journal.definitionsChanged){
       const v0=c.docv,named=docv.floor===v0.floor&&docv.outer===v0.outer&&docv.project===v0.project&&docv.parameters===v0.parameters?
         (docv.library===v0.library?new Map():journal.definitionsChanged(v0.library)):null;
       if(named){
@@ -1136,8 +1138,9 @@ globalThis.WaffleConnectivityLive = (() => {
           // (a definition this board did not read, or whose id changed: read whole)
           if(id===undefined){if(defs.get(d?.id)===d&&!c.byDef.has(d.id))continue;stands=false;break;}
           if(id!==d.id||defs.get(id)!==d){stands=false;break;}
+          // (by each part's record: a pass cut short may have read some with a change since put back)
           const now=printNumber(d);
-          if(now!==c.printOf.get(id)){prints.push([id,now]);for(const i of c.byDef.get(id)||[])libraryParts.add(i);}
+          for(const i of c.byDef.get(id)||[])if(c.items.get(i).def!==now)libraryParts.add(i);
         }
       }
     }
@@ -1158,7 +1161,7 @@ globalThis.WaffleConnectivityLive = (() => {
         const here=[...delta.items.values()];
         if(here.every(i=>c.items.has(i)))touched=here;
       }
-      if(touched&&libraryParts?.size){const named=new Set(touched);for(const i of libraryParts)if(!named.has(i)&&c.items.has(i))touched.push(i);}
+      if(touched&&libraryParts?.size){const named=new Set([...touched,...went||[]]);for(const i of libraryParts)if(!named.has(i))touched.push(i);}
     }
     const local=!!touched;
     // Pours that join copper change the islands of every net they reach when their state changes
@@ -1192,7 +1195,7 @@ globalThis.WaffleConnectivityLive = (() => {
       if(v===undefined){
         const d=defs.get(id),k=d&&numbers.get(d);
         v=!d?0:k&&libv!=null&&k[0]===libv?k[1]:printNumber(d);
-        if(d){prints.push([id,v]);idOf.set(d,id);if(libv!=null)numbers.set(d,[libv,v]);}
+        if(d){idOf.set(d,id);if(libv!=null)numbers.set(d,[libv,v]);}
         defPrints.set(id,v);
       }
       return v;
@@ -1300,7 +1303,6 @@ globalThis.WaffleConnectivityLive = (() => {
       c.kept=keeping;c.last=keeping?base:null;c.ties=ties;c.linked=linked;c.pourVersion=pourVersion;
       c.journal=journal;c.seq=delta?.seq;c.outer=outer;c.defs=defs;c.docItems=doc.items;c.docv=docv;
       c.scanSeq=delta?.seq??null;c.scanJournal=journal;c.scanDefs=defs;c.scanDocv=docv;
-      c.printOf||=new Map();for(const [id,v] of prints)c.printOf.set(id,v);
       return result;
     }
     if(kept){
@@ -1322,9 +1324,14 @@ globalThis.WaffleConnectivityLive = (() => {
       }
     }
     if(local){
-      for(let n=0;n<doc.items.length;n++){
+      // (a caller can run the pass on after an edit made while it waited: a list that is not the records'
+      // any more is for the next pass. A copy, as it can change at each wait)
+      const list=doc.items.slice();
+      if(list.length!==c.items.size)return;
+      for(let n=0;n<list.length;n++){
         if(n&&(n&2047)===0){yield;if(!current())return;}
-        const i=doc.items[n],r=c.items.get(i);
+        const r=c.items.get(list[n]);
+        if(!r)return;
         r.index=n;order.push(r);gather(r);
       }
     }
