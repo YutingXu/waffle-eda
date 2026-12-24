@@ -80,11 +80,13 @@ globalThis.WaffleKiCadSchematic = (() => {
         report("Pin part-swap groups have no KiCad schematic counterpart and were omitted.");
       const style = KR.wafflePinStyleToKiCad(pin), shown = pinText.get(pin);
       if (!pin.hidden) written.push({named: shown.name && !!pin.name, unnamed: !shown.name && !!pin.name, numbered: shown.number, unnumbered: !shown.number});
-      put(sec(pin), "(pin " + type + " " + style + " " + pos(p, lead?.angle || 0) + " (length " + rounded(lead?.length || 0) +
+      const length = lead ? symbol.shapes[lead.path].pinArt && pin.length || lead.length : 0;
+      put(sec(pin), "(pin " + type + " " + style + " " + pos(p, lead?.angle || 0) + " (length " + rounded(length) +
         ")" + (pin.hidden ? " hide" : "") + " (name " + q(pin.name || "~") + " " + effects(1.27, "", !!pin.name && !shown.name) + ") (number " + q(pin.number) + " " + effects(1.27, "", !shown.number) + "))");
     }
     for (const [index,s] of symbol.shapes.entries()) {
-      if (!activeMode(s)) continue;
+      // KiCad draws a pin's bubble and clock wedge from its style.
+      if (!activeMode(s) || s.pinArt && s.style === "body") continue;
       const fill = "(fill (type " + (s.fill ? "background" : "none") + "))";
       if (s.kind === "path") {
         const path = paths[index].filter((_,j)=>!trim.get(index)?.has(j));

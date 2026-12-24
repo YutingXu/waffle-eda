@@ -548,7 +548,9 @@ console.log("PASS editable KiCad sheets, cross-file identities, ordinary and bak
   const made = {id: "made", name: "Made", prefix: "U", ...WaffleLibrary.buildSymbol({shapes: [], pins: [
     {number: "1", name: "HID", x: -7.62, y: 0, orientation: "left", length: 2.54, hideName: true},
     {number: "2", name: "VIS", x: 7.62, y: 0, orientation: "right", length: 2.54, hideNumber: true}]})};
-  const defs = [WaffleStarterLibrary.defs().find(d => /^Resistor/.test(d.name)), made, {...kicad, id: "kicad"}, WaffleParts.catalogue.find(d => d.id === "std-r")];
+  const marked = {id: "marked", name: "Marked", prefix: "U", ...WaffleLibrary.buildSymbol({shapes: [], pins: [
+    {number: "1", name: "Q", x: 7.62, y: 0, orientation: "right", length: 2.54, inverted: true}, {number: "2", name: "CK", x: -7.62, y: 0, orientation: "left", length: 2.54, clock: true}]})};
+  const defs = [marked, WaffleStarterLibrary.defs().find(d => /^Resistor/.test(d.name)), made, {...kicad, id: "kicad"}, WaffleParts.catalogue.find(d => d.id === "std-r")];
   const project = A.project("Pins", defs), sheet = project.documents.find(d => d.kind === "schematic");
   defs.forEach((d, k) => sheet.items.push({id: "p" + k, kind: "part", def: d.id, ref: "U" + (k + 1), value: "v", x: 50.8 + k * 25.4, y: 50.8, angle: 0, pinNets: {}}));
   const out = K.exportSheet(project, sheet), libs = child(parse(out.content), "lib_symbols");
@@ -559,6 +561,10 @@ console.log("PASS editable KiCad sheets, cross-file identities, ordinary and bak
   assert.deepEqual(shown("Waffle:Resistor_0402"), [["1", false, true], ["2", false, true]], "starter resistor: numbers shown, names hidden");
   assert.deepEqual(shown("Waffle:Made"), [["1", false, true], ["2", true, false]], "Symbol Editor hidden name and hidden number");
   assert.deepEqual(shown("Waffle:Resistor"), [["1", false, false], ["2", false, false]], "a part with no pin text shows none");
+  // KiCad draws a pin's bubble and wedge from its style, on a line of the pin's whole length.
+  const units = children(libs.find(s => Array.isArray(s) && s[1] === "Waffle:Marked"), "symbol");
+  assert.deepEqual(units.flatMap(u => children(u, "pin")).map(p => [p[2], child(p, "length")[1]]), [["inverted", "2.54"], ["clock", "2.54"]]);
+  assert.equal(units.flatMap(u => [...children(u, "circle"), ...children(u, "polyline")]).length, 0, "no second bubble or wedge as artwork");
   assert.deepEqual(shown("Waffle:MIX"), [["1", false, true], ["2", true, false], ["3", true, true]], "a KiCad import keeps its own");
   assert.equal(children(libs.find(s => Array.isArray(s) && s[1] === "Waffle:MIX"), "symbol").flatMap(u => children(u, "text")).length, 0, "its drawn names are written once, on the pins");
   const back = WaffleKiCadImport.readSheet(out.name, out.content).library.find(d => d.name === "MIX");
