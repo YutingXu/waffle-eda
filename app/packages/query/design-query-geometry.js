@@ -50,12 +50,11 @@ globalThis.WaffleDesignQueryGeometry = (() => {
       const sameLayers = !stackKeys.layers || previous?.pours === next?.pours;
       if (sameSource && current.count === frame.count && current.revision === frame.revision &&
           previous?.seq === next?.seq && previous?.outer === next?.outer &&
-          previous?.library === next?.library && sameLayers) return frame;
-      // The journal has begun to follow a board it did not know, as after another project is opened, and names no
-      // edit of it: the board is the one measured, so what holds this frame (a pour under way) can still ask.
-      // What was kept of its objects is read again: an object changed before the journal began is not named.
-      const followed = frame && !frame.store && !previous && next && next.seq === next.floor && current.items === frame.items &&
-        current.count === frame.count && current.defs === frame.defs && current.revision === frame.revision;
+          previous?.library === next?.library && sameLayers) {
+        // (Copper poured since is noted: with no stacked land measured, it changes nothing that was.)
+        frame.state = next;
+        return frame;
+      }
       const changes = sameSource && previous && next && previous.outer === next.outer && previous.library === next.library &&
         store.recordedChanges?.(doc, previous.seq);
       const stackUntouched = () => !!owners && !!changes?.ids &&
@@ -76,7 +75,7 @@ globalThis.WaffleDesignQueryGeometry = (() => {
           if (changes.items.has(id)) addOwner(changes.items.get(id));
         }
       }
-      return frame = followed ? Object.assign(frame, current) : current;
+      return frame = current;
     }
 
     function inScope(ref) {
@@ -474,19 +473,27 @@ globalThis.WaffleDesignQueryGeometry = (() => {
     }
 
     function prepareNear({anchor:target, mode = "body", radius}) {
-      const snapshot = sync();
-      const anchor = snapshot && resolveAnchor(target, mode);
+      let at = sync(), anchor = at && resolveAnchor(target, mode);
       if (!anchor) return {ok:false, diagnostic:{code:"geometry", message:"The bound object has no available geometry in this view."}};
       if (!Number.isFinite(radius) || radius < 0)
         return {ok:false, diagnostic:{code:"geometry", message:"A nearby distance must be finite and nonnegative."}};
-      const raw = featureBounds(anchor.features);
       const cap = radius + radius * 2e-12 + 1e-12;
-      return {ok:true, bounds:spatialBounds(raw, radius), basis:anchor.basis,
+      // The anchor as the board is now. A scope is held past edits, undos and refills (compiled rules, a pour under
+      // way): asked on another frame than the one it measured, it measures its one object again. Where that has
+      // gone, or the board has, asking fails, for "no match" would be read as an answer. In the middle of an edit,
+      // and for who may not read the board, the answer is unknown (null).
+      const measured = () => {
+        const now = sync(), store = typeof journal === "function" ? journal() : journal;
+        if (!now && (canRead?.() === false || store?.root?.()?.documents?.includes(doc))) return null;
+        if (now !== at) { anchor = now && resolveAnchor(target, mode); at = now; }
+        if (!anchor) throw Error("The nearby anchor is unavailable in this view.");
+        return anchor;
+      };
+      return {ok:true, basis:anchor.basis,
+        get bounds() { const now = measured(); return now ? spatialBounds(featureBounds(now.features), radius) : undefined; },
         dependencies:["item:" + doc.id + "/" + anchor.item.id, ...(anchor.item.def ? ["definition:" + anchor.item.def] : [])],
-        // The anchor was measured on this frame of the board: past it, matches() answers nothing.
-        current:() => sync() === snapshot,
         matches(subject) {
-          const d = sync() === snapshot ? distance(subject, anchor, cap) : null;
+          const d = distance(subject, measured(), cap);
           if (d == null) return null;
           if (d === Infinity) return false;
           return d <= radius || d - radius <= 1e-12 * Math.max(d, radius);

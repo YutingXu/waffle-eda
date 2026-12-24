@@ -115,10 +115,10 @@ globalThis.WaffleDesignQuery = (() => {
         cacheKey=JSON.stringify([record,revision,verTuple,ctx.schemaRevision,ctx.domain,ctx.instanceId || "",ctx.definitionId || "",!!supplied.allowUnknown]);
       }
       const hit=plans.get(cacheKey);
-      if(hit && (!ownerReusable || hit.library===ctx.project.library) && hit.result.plan.authorized() && hit.result.plan.current())return hit.result;
+      if(hit && (!ownerReusable || hit.library===ctx.project.library) && hit.result.plan.authorized())return hit.result;
     }
     const kind = parsed.kind, hints = [], references = [], deps = new Set(), terms = [], comparisons = [], measurements=[], ranges=new Map();
-    const boundOccurrences=new Map(), nearby=[];
+    const boundOccurrences=new Map();
     const safeTarget=target=>{
       const ref={};
       for(const key of ["scope","id","kind","name","projectId","docId","itemId","signalId","entityId","pinId","definitionId","instanceId","parameterId","field"])
@@ -283,9 +283,8 @@ globalThis.WaffleDesignQuery = (() => {
         const near = ctx.geometry?.prepareNear?.({anchor,mode:n.mode,radius:mm,kind});
         if (!near?.ok) fail(near?.diagnostic?.code || "geometry",near?.diagnostic?.message || "The required geometry is unavailable.",n.nameSpan);
         deps.add("geometry:" + n.mode);
-        nearby.push(near);
         for (const key of near.dependencies || []) deps.add(key);
-        if (positive && near.bounds) terms.push({type:"spatial",bounds:near.bounds});
+        if (positive && near.bounds) terms.push({type:"spatial",get bounds(){return near.bounds;}});
         const absent=missing("physical geometry",n.span);
         const layers=[...new Set([...inherited].map(node=>bind("layer",node.name,node.nameSpan).name))];
         measurements.push(Object.freeze({mode:n.mode,basis:near.basis || null,span:n.span,radiusMm:mm,layers:Object.freeze(layers),
@@ -419,9 +418,6 @@ globalThis.WaffleDesignQuery = (() => {
         rowAllowed,
         test:row=>asTruth(evaluate(row)),matches:row=>evaluate(row)===true,
         requiredMissing:row=>{const v=evaluate(row);return typeof v==="object" ? v : null;}};
-      // Whether its distances can still be asked: each was measured on one frame of the board
-      // (design-query-geometry.js), and answers nothing once that has moved on.
-      plan.current=()=>nearby.every(near=>near.current?.() ?? true);
       plan.authorized=()=>ctx.canReadDoc(ctx.doc?.id) &&
         (kind !== "net" || ctx.canReadField("net") && ctx.canReadField("net.name")) &&
         [...deps].every(k=>(!k.startsWith("field:") || ctx.canReadField(k.slice(6))) &&

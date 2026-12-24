@@ -103,7 +103,7 @@ for (const [kind, list] of Object.entries(boards)) for (const seed of quick ? [1
     const held = callers.map(o => R.compiled(doc, o));
     if (apply() === undefined) continue;
     U.checkpoint(history, future, before, name); U.record(project);
-    if (step % 2) for (const c of held) says(c, doc);
+    if (step % 2) for (const c of held) try { says(c, doc); } catch (e) { assert.match(e.message, /anchor is unavailable/); }
     assert.ok(U.jump(history, future, U.mark(project), -1), name + " is undone"); U.record(project);
     undone++; if (!U.recordedSides(doc, at).sides.length) unnamed++;
     callers.forEach((o, k) => assert.equal(says(R.compiled(doc, o), doc), says(afresh(doc, o), doc),
@@ -125,6 +125,32 @@ assert.ok(undone > (quick ? 40 : 300) && unnamed > (quick ? 5 : 60), JSON.string
   assert.ok(U.jump(history, future, U.mark(project), -1)); U.record(project);
   assert.ok(near(), "the anchor is back, and the rule with it");
   assert.equal(says(R.compiled(doc, o), doc), says(afresh(doc, o), doc));
+}
+// A rule whose scope names nothing is not compiled again for each edit, only for one that may give it its object.
+{
+  const S = B.board(rng(7), [...named(), rule("clearance", "near", "object near Nothing within 6 mm", {scope2: rec("object"), gap: .45})]), {doc, project} = S, o = {defs, project};
+  const store = book(doc, project), track = doc.items.find(i => i.kind === "track"), part = doc.items.find(i => i.kind === "part");
+  U.reset(); store(); U.touch(project); U.sync(project);
+  let last = R.compiled(doc, o);
+  assert.ok(last.diagnostics.length);
+  const again = change => { change(); U.touch(project); U.record(project); const now = R.compiled(doc, o), fresh = now !== last; last = now; return fresh; };
+  assert.equal(again(() => { track.points = track.points.map(([x, y]) => [x + .5, y]); }), false, "a track moved");
+  assert.equal(again(() => { part.x += 1; }), false, "a part moved");
+  assert.equal(again(() => { part.value = "typed"; }), false, "a value typed");
+  assert.equal(again(() => { doc.items.push({...track, id: "came"}); }), true, "an object came");
+  assert.equal(again(() => { doc.items.pop(); }), true, "an object went");
+  assert.equal(again(() => { track.name = "Nothing"; }), true, "an object was named");
+  assert.equal(last.diagnostics.length, 0, "and the scope is bound");
+}
+// One whose anchor has no geometry may have it after any edit.
+{
+  const S = B.board(rng(7), [...named(), rule("clearance", "near", 'object near "Fence" within 6 mm', {scope2: rec("object"), gap: .45})]), {doc, project} = S, o = {defs, project};
+  const store = book(doc, project), track = doc.items.find(i => i.kind === "track"), points = track.points;
+  track.name = "Fence"; track.points = [points[0]];
+  U.reset(); store(); U.touch(project); U.sync(project);
+  assert.deepEqual(R.compiled(doc, o).diagnostics.map(d => d.code), ["geometry"]);
+  track.points = points; U.touch(project); U.record(project);
+  assert.equal(R.compiled(doc, o).diagnostics.length, 0, "the track has its line, and the rule its scope");
 }
 // The poured copper alone (live pours write no object) can bring the board another copper layer, where a
 // stacked land has another shape: what measured one measures again. The rules' compile and a query's own plan

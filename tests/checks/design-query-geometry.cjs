@@ -108,7 +108,7 @@ const loop = (l,b,r,t) => [[l,b],[r,b],[r,t],[l,t]];
   const before = U.mark(project);
   anchor.x += 10; anchor.ref = "U8";
   U.checkpoint(history,future,before,"Move and rename"); U.record(project,{doc,items:[anchor]});
-  assert.equal(first.matches(read("old")),null,"a plan from another revision cannot publish geometry");
+  assert.deepEqual([first.matches(read("old")),first.matches(read("new"))],[false,true],"a plan from another revision measures its anchor again");
   assert.deepEqual(indexed(),["new"]);
   assert.equal(inspect().matches(read("new")),true);
   assert.equal(g.resolveRef({family:"anchor",name:"U3"}).diagnostic.code,"broken-reference");
@@ -139,30 +139,8 @@ const loop = (l,b,r,t) => [[l,b],[r,b],[r,t],[l,t]];
   const old = near(), subject = {id:"via"};
   assert.equal(old.matches(subject),false);
   doc.pcbDrawing.pours.push({layer:"Inner 1"}); pours++;
-  assert.equal(old.matches(subject),null);
+  assert.equal(old.matches(subject),true,"a scope held past it measures again");
   assert.equal(near().matches(subject),true,"derived copper layer changes refresh cached via lands");
-}
-
-// The journal begins to follow a board that was measured without one (a project just opened). It is the same board
-// only while the journal names no edit of it.
-for (const [name,change,want,wantNew] of [["nothing changed",() => {},true,true],
-  ["an edit since",({doc,project,moved}) => {U.mark(project); moved.x = 1; U.record(project,{doc,items:[moved]});},null,true],
-  ["an object added before the journal began",({doc}) => {doc.items.push(pad("late",1,0));},null,true],
-  ["an object moved in place before it began",({near}) => {near.x = 40;},false,false]]) {
-  const definition = {id:"definition",footprint:{pads:[basePad]}}, anchor = part("anchor","U3",definition.id,0,0), near = pad("near",1,0), moved = pad("moved",30,0);
-  const doc = {id:"followed",kind:"pcb",items:[anchor,near,moved]}, project = {id:"followed-project",documents:[doc],library:[definition]};
-  let store;
-  const g = G.create({doc,defs:new Map([[definition.id,definition]]),journal:() => store}), held = g.prepareNear({anchor,radius:2});
-  assert.equal(held.matches({id:"near"}),true);
-  assert.equal(held.matches({id:"moved"}),false);
-  const edits = name === "an edit since";
-  if (!edits) change({doc,project,near,moved});
-  U.reset(project); U.mark(project); store = U;
-  if (edits) change({doc,project,near,moved});
-  assert.equal(held.matches({id:"near"}),want,name + ": the scope measured before the journal began");
-  assert.equal(held.current(),want !== null,name);
-  assert.equal(g.prepareNear({anchor,radius:2}).matches({id:edits ? "moved" : "near"}),wantNew,name + ": a scope measured now");
-  U.reset();
 }
 
 {
@@ -188,14 +166,14 @@ for (const [name,change,want,wantNew] of [["nothing changed",() => {},true,true]
       item.x += 5;
       assert.equal(old.matches(initial),null,"the new disk view must finish adoption first");
     },{doc});
-    assert.equal(old.matches(initial),null);
+    assert.equal(old.matches(initial),false,"then the anchor is measured where it is");
     const current = g.prepareNear({anchor:item,radius:0});
     assert.equal(current.matches(replacement),true);
     assert.equal(U.documentVersions(doc,project,true),null);
     assert.equal(U.stats().shadow,0);
     U.mark(project);
     assert.ok(U.documentVersions(doc,project,true));
-    assert.equal(current.matches(replacement),null);
+    assert.equal(current.matches(replacement),true);
     assert.equal(g.prepareNear({anchor:item,radius:0}).matches(replacement),true);
   } finally { U.reset(); }
 }
@@ -290,7 +268,7 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(first.matches({id:firstPad.id}),true);
   firstPad.x = 3;
   assert.equal(G.context(project,doc,{...options,revision:2}),g);
-  assert.equal(first.matches({id:firstPad.id}),null,"an old numeric revision stays stale after a headless edit");
+  assert.equal(first.matches({id:firstPad.id}),false,"an old numeric revision is measured again after a headless edit");
   assert.equal(g.prepareNear({anchor:bound,radius:0}).matches({id:firstPad.id}),false);
 
   const allowed = {documentIds:new Set([doc.id])};
