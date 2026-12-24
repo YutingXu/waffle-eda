@@ -1648,6 +1648,38 @@ class ToolWindowGate:
         return clamped_x, clamped_y, clamped_w, clamped_h
 
 
+def editor_shortcuts(editor, is_open, script_error):
+    """The keys that the page may use before the window does, as in the Windows host."""
+    held = None
+
+    def offer(event, fields, fallback):
+        """Give the key to the page first, and run `fallback` when nothing there used it."""
+        nonlocal held
+        repeat, held = held == event.keyval, event.keyval
+        key = event.copy()  # GTK reuses the event once this handler returns
+
+        def offered(view, result, _unused=None):
+            nonlocal held
+            try:
+                used = view.run_javascript_finish(result).get_js_value().to_boolean()
+            except script_error:
+                used = False
+            if not used and not repeat and is_open():
+                held = None  # a menu takes the keyboard, so the release may never reach this window
+                fallback(key)
+
+        editor.run_javascript(
+            "(() => { const target = document.activeElement || document.body; "
+            "return !!target && !target.dispatchEvent(new KeyboardEvent('keydown', "
+            + json.dumps({**fields, "repeat": repeat, "bubbles": True, "cancelable": True}) + ")); })()", None, offered, None)
+
+    def released(_widget, _event):
+        nonlocal held
+        held = None
+        return False
+    return offer, released
+
+
 def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, windows, recent, application, startup_link=None, workspace=None):
     manager = WebKit2.UserContentManager()
     manager.register_script_message_handler("atriumHost")
@@ -3887,35 +3919,9 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         # The same route as a project named on the command line: the page asks for "open".
         editor.run_javascript("window.dispatchEvent(new CustomEvent('atrium-command',{detail:'open'}))", None, None, None)
 
-    held_key = None
-
-    def offer_editor_shortcut(event, fields, fallback):
-        """Give the key to the page first, as the Windows host does, and run `fallback` when nothing there used it."""
-        nonlocal held_key
-        repeat, held_key = held_key == event.keyval, event.keyval
-        key = event.copy()  # GTK reuses the event once this handler returns
-
-        def offered(view, result, _unused=None):
-            nonlocal held_key
-            try:
-                used = view.run_javascript_finish(result).get_js_value().to_boolean()
-            except GLib.Error:
-                used = False
-            if not used and not repeat and window in windows:
-                held_key = None  # a menu takes the keyboard, so the release may never reach this window
-                fallback(key)
-
-        editor.run_javascript(
-            "(() => { const target = document.activeElement || document.body; "
-            "return !!target && !target.dispatchEvent(new KeyboardEvent('keydown', "
-            + json.dumps({**fields, "repeat": repeat, "bubbles": True, "cancelable": True}) + ")); })()", None, offered, None)
-
-    def key_released(_widget, _event):
-        nonlocal held_key
-        held_key = None
-        return False
-    window_handlers.append(window.connect("key-release-event", key_released))
-    window_handlers.append(window.connect("focus-out-event", key_released))
+    offer_editor_shortcut, release_key = editor_shortcuts(editor, lambda: window in windows, GLib.Error)
+    window_handlers.append(window.connect("key-release-event", release_key))
+    window_handlers.append(window.connect("focus-out-event", release_key))
 
     def pause_extensions(_widget, event):
         control = event.state & Gdk.ModifierType.CONTROL_MASK and event.state & Gdk.ModifierType.SHIFT_MASK
