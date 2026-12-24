@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleRegionLimits && typeof require === "function") require("../pcb-routing/region-limits.js");
 // Smart placement of support components (Tools › Component placement › Place decoupling,
 // Place Terminations, Place Support Components; MCP place_support_components).
 //
@@ -477,7 +478,12 @@ globalThis.WaffleSupportPlace = (() => {
       layers: flip && layers !== "all" ? layers.map(l => A().pcbMirror.layer(l, inner)) : layers}));
   }
   const viaKeptOut = (M, v) => M.keepouts.some(k => A().keepoutBlocks(k.k, "via") &&
-    hits([v.at[0] - v.diameter / 2, v.at[1] - v.diameter / 2, v.at[0] + v.diameter / 2, v.at[1] + v.diameter / 2], k.box));
+    hits([v.at[0] - v.diameter / 2, v.at[1] - v.diameter / 2, v.at[0] + v.diameter / 2, v.at[1] + v.diameter / 2], k.box)) || regionForbids(M, v);
+  // Does a flex region, a bend or a region without an outer layer forbid through via v (region-limits.js)?
+  function regionForbids(M, v) {
+    const limits = globalThis.WaffleRegionLimits.of(M.board, M.defs);
+    return !!limits?.viaDenial(limits.vias(globalThis.WaffleRules.resolver(M.board, {project: M.project, defs: M.defs}), v.net, 0, 127), v.at, v.diameter / 2, v.drill / 2);
+  }
   // A suggested ground via just beyond the ground pad, along the outward direction.
   function viaFor(part, pads, nearPad, c, dir, ground) {
     const g = pads.find(p => p !== nearPad && p.net === ground);

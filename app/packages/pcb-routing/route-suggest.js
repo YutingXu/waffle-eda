@@ -530,7 +530,7 @@ globalThis.WaffleRouteSuggest = (() => {
           if (!res.ok || !it.points.every(p => C.insideOutline(W, p[0], p[1]))) return {ok: false, reason: "a shoved track would violate a clearance"};
         } else if (it.kind === "via") {
           const nid = W.netIds.has(it.net) ? W.netIds.get(it.net) : it.net ? 1e9 : C.NONET;
-          if (!C.viaParts(it).every(pt => C.viaClear(W, rules, nid, it.net || "", [it.x, it.y], pt.diameter / 2, pt.lo, pt.hi, false, own ?? -2)))
+          if (!C.viaParts(it).every(pt => C.viaClear(W, rules, nid, it.net || "", [it.x, it.y], pt.diameter / 2, pt.drill / 2, pt.lo, pt.hi, false, own ?? -2)))
             return {ok: false, reason: "a shoved via would violate a clearance"};
         }
       }

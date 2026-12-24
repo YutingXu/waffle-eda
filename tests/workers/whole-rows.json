@@ -22,8 +22,8 @@
    "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
   },
   "kernel/model/layers.js": {
-   "count": 4,
-   "why": "Rows read from a file or written to one, and a board as its file was read against its own later rows. The design worker calls none of those: it asks for keys, spans and the layer of a pad."
+   "count": 3,
+   "why": "A backdrill's sides, and a board as its file was read against its own later rows, which only the page holds (signed.reads). withLayers copies a row through plain."
   },
   "kernel/model/model.js": {
    "count": 31,
@@ -54,7 +54,7 @@
    "why": "A binding of a note, not a row."
   },
   "kernel/records/project-rules.js": {
-   "count": 11,
+   "count": 9,
    "why": "Rule and book records, not rows."
   },
   "kernel/records/revision-record.js": {
@@ -100,6 +100,10 @@
   "packages/drc/finding-table.js": {
    "count": 2,
    "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+  },
+  "packages/drc/flex-drc.js": {
+   "count": 1,
+   "why": "A coverlay opening made by coverlayOpenings, not a board row."
   },
   "packages/drc/more-rules.js": {
    "count": 7,
@@ -182,7 +186,7 @@
    "why": "Segments of a contour, not rows."
   },
   "packages/pcb-editing/component-classes.js": {
-   "count": 5,
+   "count": 2,
    "why": "Class records and options, not rows."
   },
   "packages/pcb-editing/pcb-appearance.js": {
@@ -222,8 +226,8 @@
    "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
   },
   "packages/pcb-stackup/rigid-flex.js": {
-   "count": 1,
-   "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
+   "count": 4,
+   "why": "hasOwnProperty.call(o, k) is the module's own helper for stack layers; the others copy bend lines and stiffeners of doc.stackup, which are never board rows."
   },
   "packages/pcb-stackup/stackup.js": {
    "count": 6,
@@ -302,7 +306,7 @@
    "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
   },
   "packages/view3d/flex-fold.js": {
-   "count": 3,
+   "count": 2,
    "why": "Not yet moved: only the design rule worker loads it, and its rows are still plain."
   },
   "shared/geometry-graphics/vectorize.js": {
