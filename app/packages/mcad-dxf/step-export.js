@@ -283,21 +283,22 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   // Rigid-flex regions (rigid-flex.js): each becomes flat bodies at the height of its own stack (material.places);
   // free-standing stiffeners are extra solids on any board.
   function flexRegions(doc, defs, datum, notes) {
-    const none = {places: null, regions: null, stiffeners: []};
+    const none = {places: null, regions: null, stiffeners: [], cover: null};
     let places, R;
     try { R = globalThis.WaffleRigidFlex?.regionsResolved(doc, defs); places = placesOf(doc, defs, datum); }
     catch (e) { notes.push("Rigid-flex regions could not be resolved: " + e.message); return none; }
     if (R?.unreadable) notes.push(R.unreadable + " The model uses a stack derived from the board.");
-    if (!places) return none;
+    const cover = R?.regions[0]?.coverColor || null;
+    if (!places) return {...none, cover};
     const solid = s => ({name: s.name, side: s.side, z0: datum.top - s.z1, z1: datum.top - s.z0}), loopOf = points => orient(polyLoop(points.map(up)), true);
     const stiffeners = R.stiffeners.filter(s => s.region == null).map(s => ({...solid(s), loop: loopOf(s.points)}));
-    if (!places.split) return {places, regions: null, stiffeners};
+    if (!places.split) return {places, regions: null, stiffeners, cover};
     const regions = R.regions.map(r => {
       const {body} = places.list.find(s => s.id === r.stack);
-      return {name: String(r.name), points: r.points, loop: loopOf(r.points), z0: body[0], z1: body[1], flex: r.flex, stiffeners: r.stiffeners.filter(s => s.thickness > 0).map(solid)};
+      return {name: String(r.name), points: r.points, loop: loopOf(r.points), z0: body[0], z1: body[1], flex: r.flex, cover: r.coverColor, stiffeners: r.stiffeners.filter(s => s.thickness > 0).map(solid)};
     });
     notes.push("Rigid-flex region outlines are exported as polygons" + (R.bends.length ? "; flex regions are exported flat and bends are not folded." : "."));
-    return {places, regions, stiffeners};
+    return {places, regions, stiffeners, cover};
   }
   // Model and standoff offsets are relative to the component's seating face: a stiffener under its origin, else the
   // outside surface of the foil for a flat footprint with a land, else the bare board. Heights are the place's own.
@@ -589,7 +590,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const material = globalThis.WaffleGeometryMaterial;
     const view = checkedView(doc, o.geometryView), needsBores = o.holes !== false || o.copper;
     const datum = datumOf(doc, defs, view);
-    const {places, regions, stiffeners} = flexRegions(doc, defs, datum, notes), substrate = datum.substrate;
+    const {places, regions, stiffeners, cover} = flexRegions(doc, defs, datum, notes), substrate = datum.substrate;
     const t = substrate?.[1] ?? 0;
     if (!substrate) note("The physical stack depth is unresolved.");
     const {shapes, cuts, exact} = boardShape(doc, notes), [profile, ...islands] = shapes;
@@ -610,7 +611,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       function addRegion(r, name, area, hs) {
         const drilled = material.carve(area, drillLoops(hs).map(contourOf));
         const own = hs.filter(h => WaffleGeometry.inRingAt(h.x, -h.y, r.points)).length;
-        addBody(name, areaPrisms(drilled, depths, [r.z0, r.z1]), own, {flex: r.flex});
+        addBody(name, areaPrisms(drilled, depths, [r.z0, r.z1]), own, {flex: r.flex, cover: r.cover});
         for (const [j, st] of r.stiffeners.entries()) addBody(name + " stiffener " + (j + 1), areaPrisms(drilled, null, [st.z0, st.z1]), own, {stiffener: true, color: COLORS.grey});
       }
       // A region holds every piece of the board inside it; what stands in a cutout is added to it.
@@ -633,10 +634,10 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         const name = i ? "PCB island " + i : "PCB";
         const prism = {loops: [outer, ...cutouts], z0: substrate[0], z1: t};
         if (cutDepths) for (const p of resolvedPrisms(prism, cutDepths)) {
-          bodies.push({name, flex: false, prism: p, holes: Math.max(0, p.loops.length - prism.loops.length)});
+          bodies.push({name, flex: false, cover, prism: p, holes: Math.max(0, p.loops.length - prism.loops.length)});
         } else {
           prism.loops.push(...drillLoops(byBody[i]));
-          bodies.push({name, flex: false, prism, holes: byBody[i].length});
+          bodies.push({name, flex: false, cover, prism, holes: byBody[i].length});
         }
       }
     }
@@ -799,12 +800,12 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     }
 
     const artwork = prepareArtwork(project, doc, o, note);
-    const {layers, layerWarnings} = artworkLayers(datum, places, all, o, artwork, note).next().value;
+    const {layers, layerWarnings} = artworkLayers(datum, places, cover, all, o, artwork, note).next().value;
     const fold = foldOf(o.fold);
     if (fold > 0) applyFold(doc, defs, fold, board, parts, layers, notes, o);
     delete notes.add;
     const scene = {version: VERSION, units: "mm", up: "Z", name, board, parts, layers, notes, layerWarnings, options: o};
-    physicalInputs.set(scene, {project, doc, defs, datum, places, bores: all, boreView: needsBores ? view : null});
+    physicalInputs.set(scene, {project, doc, defs, datum, places, cover, bores: all, boreView: needsBores ? view : null});
     return scene;
   }
 
@@ -823,7 +824,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const places = refresh ? placesOf(doc, inputs.defs, datum) : inputs.places;
     const bores = o.copper && refresh ? [...view.bores()] : inputs.bores;
     const artwork = prepareArtwork(project, doc, o, () => {});
-    const result = yield* artworkLayers(datum, places, bores, o, artwork, () => {}, pause);
+    const result = yield* artworkLayers(datum, places, inputs.cover, bores, o, artwork, () => {}, pause);
     artwork?.view.assertCurrent();
     return result;
   }
@@ -845,7 +846,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     } catch (error) { note("Copper and silkscreen could not be analysed: " + error.message); }
     return null;
   }
-  function* artworkLayers(datum, places, bores, o, artwork, note, pause) {
+  function* artworkLayers(datum, places, cover, bores, o, artwork, note, pause) {
     const layers = [], layerWarnings = [];
     if (!artwork) return {layers, layerWarnings};
     const {view, copper} = artwork;
@@ -854,14 +855,16 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const index = o.copper && bores.length ? material.cutterIndex(bores) : null;
 
     // zOf gives the layer's height in one stack: a feature across regions of different stacks is cut at their seam.
-    const main = {copper: datum.copper, body: datum.substrate, foil: {Top: "Top", Bottom: "Bottom"}}, stacks = places?.list || [main];
+    const main = {copper: datum.copper, body: datum.substrate, foil: {Top: "Top", Bottom: "Bottom"}, cover}, stacks = places?.list || [main];
     function* add(name, key, kind, side, color, zOf, everywhere = true) {
       if (!stacks.some(zOf) || requested && !requested.has(key)) return;
-      const lost = new Set();
-      const solids = (feature, area, cut, artwork) => places ? places.cut(area, zOf).flatMap(({area, z}) => {
+      // The viewport tints covered copper by what covers it, so there it is cut where that changes.
+      const heightOf = o.maskOpenings && kind === "copper" ? s => { const z = zOf(s); return z && s.cover ? [...z, s.cover] : z; } : zOf;
+      const lost = new Set(), tint = (z, prisms) => { if (z[2]) for (const p of prisms) p.cover = z[2]; return prisms; };
+      const solids = (feature, area, cut, artwork) => places ? places.cut(area, heightOf).flatMap(({area, z}) => {
         if (!z) lost.add(feature);
-        return z ? areaPrisms(area, cut, z, undefined, artwork) : [];
-      }) : areaPrisms(area, cut, zOf(main), undefined, artwork);
+        return z ? tint(z, areaPrisms(area, cut, z, undefined, artwork)) : [];
+      }) : tint(heightOf(main), areaPrisms(area, cut, zOf(main), undefined, artwork));
       const cut = kind === "copper" ? index : null, features = [];
       let signed = false;
       for (const feature of view.features({layer:key})) {
@@ -891,7 +894,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         }
         if (pause?.()) { yield; view.assertCurrent(); }
       }
-      if (prisms.length) layers.push({name, key, kind, side, color, prisms});
+      for (const cover of new Set(prisms.map(p => p.cover))) layers.push({name, key, kind, side, color, cover, prisms: prisms.filter(p => p.cover === cover)});
       if (lost.size && everywhere) {
         // The land of a drill is on every layer the board has where it is; any other shape is missing something.
         const keyOf = ({owner, member}) => JSON.stringify([owner, member]), drilled = new Set([...view.bores()].map(b => keyOf(b.key)));
@@ -1159,7 +1162,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     let triangles = 0;
     for (const b of m.board.bodies) {
       const buf = new Buf(); triangles += b.poly ? polyMesh(b.poly, buf) : prismMesh(b.prism, tol, buf);
-      parts.push(finish(buf, {name: b.name, kind: b.stiffener ? "stiffener" : "board", color: b.color || m.board.color, matrix: Float32Array.from(IDENTITY), holes: b.holes}));
+      parts.push(finish(buf, {name: b.name, kind: b.stiffener ? "stiffener" : "board", color: b.color || m.board.color, cover: b.cover, matrix: Float32Array.from(IDENTITY), holes: b.holes}));
     }
     const shared = new Map();
     for (const p of m.parts) {
@@ -1224,7 +1227,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
           layerWarnings.push(message);
         }
       }
-      if (buf.i.length) parts.push(finish(buf, {name: l.name, kind: l.kind, side: l.side, layerKey: l.key, color: l.color, matrix: Float32Array.from(IDENTITY)}));
+      if (buf.i.length) parts.push(finish(buf, {name: l.name, kind: l.kind, side: l.side, layerKey: l.key, color: l.color, cover: l.cover, matrix: Float32Array.from(IDENTITY)}));
     }
     return {parts, layerWarnings, stats: {parts: parts.length, triangles, shared: shared.size, ms: Math.round((now() - t0) * 10) / 10}, folded: m.board.folded || null};
   }

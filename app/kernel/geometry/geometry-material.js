@@ -60,7 +60,7 @@ globalThis.WaffleGeometryMaterial = (() => {
         const body = main ? substrate : d.length ? up(d[0].z0, d.at(-1).z1) : up(r.zTop, r.zBottom), all = [body, ...keys.values()].filter(Boolean);
         const order = [...keys.keys()], first = order[0], last = order.at(-1);
         const foil = {Top: keys.get(first)?.[1] > body[1] ? first : null, Bottom: keys.get(last)?.[0] < body[0] ? last : null};
-        stacks.set(r.stack, s = {id: r.stack, flex: r.flex, copper: keys, body, foil,
+        stacks.set(r.stack, s = {id: r.stack, flex: r.flex, cover: r.coverColor, copper: keys, body, foil,
           z: [Math.min(...all.map(z => z[0])), Math.max(...all.map(z => z[1]))], regions: []});
       }
       s.regions.push(r); stackOf.set(r, s);
@@ -77,8 +77,9 @@ globalThis.WaffleGeometryMaterial = (() => {
       return !faces.length ? null : side === "Top" ? Math.max(...faces.map(z => z[1])) : Math.min(...faces.map(z => z[0]));
     }
     let edges = null, asked = null, height = null, flat = false;
-    const same = (a, b) => a === b || a && b && a[0] === b[0] && a[1] === b[1];
+    const same = (a, b) => a === b || a && b && a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
     // An area cut where a layer changes height: [{area, z}] with z = heightOf(stack), null where that stack has no such layer.
+    // z is [z0, z1] and may end with what else to tell apart, such as the colour over it.
     function cut(area, heightOf) {
       // A layer's shapes come one after the other with the same heightOf.
       if (heightOf !== asked) {

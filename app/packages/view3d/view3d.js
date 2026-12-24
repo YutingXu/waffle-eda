@@ -14,7 +14,7 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 // built and uploaded on demand while visible and deleted on close.
 // Pressing 3 draws the board and component bodies at once; copper, silk and mask openings follow
 // in time-sliced tasks (layerJob) and STEP bodies from a worker, both cancelled when the view hides.
-// Covered copper takes the mask colour; bare copper shows only at mask openings (stencil).
+// Covered copper takes the mask or coverlay colour; bare copper shows only at mask openings (stencil).
 // The first camera looks straight down over the 2D framing; the last one is kept per document
 // (storeCamera: in memory, and in a folder project's local workspace state).
 //
@@ -203,7 +203,7 @@ globalThis.Waffle3D = (() => {
         byArray.set(p.positions, b); batches.push(b);
         cpuBytes += p.positions.byteLength + p.normals.byteLength + p.indices.byteLength + (p.walls?.byteLength || 0);
       }
-      const M = p.matrix, inst = {kind: p.kind, bodyRecord: p.bodyRecord, id: p.id || null, ref: p.ref || p.name, side: p.side || null, layerKey: p.layerKey || null, color: p.color, opacity: p.opacity, matrix: M,
+      const M = p.matrix, inst = {kind: p.kind, bodyRecord: p.bodyRecord, id: p.id || null, ref: p.ref || p.name, side: p.side || null, layerKey: p.layerKey || null, color: p.color, cover: p.cover, opacity: p.opacity, matrix: M,
         inv: invert(M), box: globalThis.WaffleGeometry.affine3D.bounds(M, b.box), batch: b, boundsOnly: !!p.boundsOnly};
       b.instances.push(inst); triangles += p.indices.length / 3;
       if (p.kind === "component" && !p.sub) parts.push(inst);
@@ -1480,14 +1480,14 @@ void main(){
       return opt.components && (opt.sides === "all" || x.side === opt.sides);
     }
     function colors() {
-      const mask = rgb(opt.mask, [0.05, 0.33, 0.15]), covered = coveredCopper(mask), selC = rgb(cssVar("--v3d-selection") || "#3d8bff", [0.24, 0.55, 1]), errC = rgb(cssVar("--error") || "#f0706a", [0.94, 0.44, 0.42]);
+      const mask = rgb(opt.mask, [0.05, 0.33, 0.15]), over = x => x.cover ? rgb(x.cover, mask) : mask, selC = rgb(cssVar("--v3d-selection") || "#3d8bff", [0.24, 0.55, 1]), errC = rgb(cssVar("--error") || "#f0706a", [0.94, 0.44, 0.42]);
       scene.flagged = globalThis.WaffleMCADPanel?.clearance?.(built.doc)?.flagged;
       const boardAlpha = opt.xray ? Math.min(opt.boardOpacity, 0.22) : opt.boardOpacity;
       for (const b of scene.batches) {
         const list = [];
         for (const x of b.instances) {
           if (!visibleInst(x)) continue;
-          let c = x.kind === "board" ? mask : x.kind === "copper" && opt.board ? covered : x.color || [0.5, 0.5, 0.5], a = x.kind === "board" || (x.kind === "stiffener" && opt.xray) ? boardAlpha : x.kind === "enclosure" ? 0.3 : x.opacity ?? 1;
+          let c = x.kind === "board" ? over(x) : x.kind === "copper" && opt.board ? coveredCopper(over(x)) : x.color || [0.5, 0.5, 0.5], a = x.kind === "board" || (x.kind === "stiffener" && opt.xray) ? boardAlpha : x.kind === "enclosure" ? 0.3 : x.opacity ?? 1;
           if (x.id && (coll.ids.has(x.id) || scene.flagged?.has(x.id))) c = c.map((v, i) => v * 0.2 + errC[i] * 0.8);
           if (x.id && selected.has(x.id)) c = c.map((v, i) => v * 0.35 + selC[i] * 0.65);
           if (x === hover) c = c.map(v => v + (1 - v) * 0.28);

@@ -529,7 +529,9 @@ globalThis.WaffleRigidFlex = (() => {
     const stiffeners = layers.filter(l => l.type === "Stiffener").map(l => ({side:layers.indexOf(l) < first ? "Top" : "Bottom", material:l.material, thickness:l.thickness, z0:l.z0, z1:l.z1}));
     const zTop = body.length ? body[0].z0 : 0, zBottom = body.length ? body.at(-1).z1 : 0;
     const coverlay = {Top:layers.slice(0, first).some(l => l.type === "Coverlay"), Bottom:layers.slice(last + 1).some(l => l.type === "Coverlay")};
-    return {layers, copper:cu.map(l => l.key), zTop, zBottom, thickness:zBottom - zTop, stiffeners, coverlay};
+    // The colour of its coverlay material, or of plain polyimide coverlay.
+    const film = sub.layers.find(l => l.type === "Coverlay"), M = globalThis.WaffleStackupMaterials, coverColor = film ? (M.find(film.material, "mask")?.color || M.find("coverlay-pi", "mask").color) : null;
+    return {layers, copper:cu.map(l => l.key), zTop, zBottom, thickness:zBottom - zTop, stiffeners, coverlay, coverColor};
   }
   const cache = new WeakMap();
   // Cheap content checksum of the outline: in-place vertex moves change it.
@@ -558,7 +560,7 @@ globalThis.WaffleRigidFlex = (() => {
       const f = facts.get(r.stack) || main;
       return {id:r.id, name:r.name || r.id, stack:f.id, stackName:f.name, flex:f.flex, fixed:false, implicit:list.length === 1 && f === main, points:r.points, box:box(r.points), area:Math.abs(area(r.points)),
         zTop:f.zTop, zBottom:f.zBottom, thickness:f.thickness, copper:f.copper, copperIndex:new Set(f.copper.map(k => S().copperIndex(k))),
-        layers:f.layers, stiffeners:f.stiffeners, coverlay:f.coverlay};
+        layers:f.layers, stiffeners:f.stiffeners, coverlay:f.coverlay, coverColor:f.coverColor};
     });
     // The region chosen to stay flat; the choice rests while that region is flexible and others are rigid (fixRegion).
     const flat = regs.find((r, i) => list[i].fixed && (!r.flex || regs.every(g => g.flex)));

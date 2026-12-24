@@ -704,6 +704,27 @@ async function viewerLifetime(){
       assert.doesNotMatch(hud.textContent,/failed/);
       failed.close();run(timers);
     }
+    // Coverlay has the colour of its material, on the board and on the copper under it, also where one track runs from under
+    // the solder mask to under the coverlay; the mask colour of the view is for solder mask.
+    {
+      gl=mockGL(2).gl;
+      const S2=WaffleStackup,board=Waffle.sheet("pcb","Flex"),st=S2.preset(4);delete st.derived;board.outline=[[0,0],[40,0],[40,10],[0,10]];
+      st.substacks=[{id:"flex",name:"Flex",flex:true,layers:S2.flexLayers(["Top","Bottom"],st.layers.filter(S2.isCopper))}];
+      board.stackup=JSON.parse(JSON.stringify(st));S2.splitRegion(board,{a:[20,-1],b:[20,11]});
+      const flex=WaffleRigidFlex.regions(board).find(g=>g.points.some(p=>p[0]>30));S2.assignStack(board,flex.id,"flex");
+      board.items.push({id:"t",kind:"track",points:[[5,5],[35,5]],width:1,layer:"Top",net:"A"});
+      const shown=board=>{
+        const view=V.open({doc:board,stage:elt(),project:{...project,documents:[board]},revision:()=>1});run(timers);run(frames);
+        const all=view.scene().batches.flatMap(b=>b.instances.filter(x=>x.kind==="board"||x.kind==="copper").map(x=>[x.kind,Math.round(x.box[0]),Math.round(x.box[3]),x.rgba.slice(0,3).map(v=>Math.round(v*255))]));
+        view.close();run(timers);return all.sort((a,b)=>a[0].localeCompare(b[0])||a[1]-b[1]);
+      };
+      const lift=c=>c.map((v,i)=>Math.round((v*.68/255+[.83,.68,.32][i]*.32)*255)),green=[13,84,38],amber=[179,118,44];
+      const got=shown(board),near=(a,b)=>a.every((v,i)=>Math.abs(v-b[i])<=1);
+      assert.deepEqual(got.map(x=>x.slice(0,3)),[["board",0,20],["board",20,40],["copper",5,20],["copper",20,35]]);
+      for(const [i,c] of [green,amber,lift(green),lift(amber)].entries())assert.ok(near(got[i][3],c),got[i]+" is not "+c);
+      S2.assignStack(board,flex.id,"main");
+      for(const x of shown(board))assert.ok(near(x[3],x[0]==="board"?green:lift(green)),"a board without coverlay keeps the mask colour: "+x);
+    }
     const previousHost=globalThis.WaffleNavHost;
     let completeGeometry;
     install("WaffleNavHost",{project:()=>project,boardGeometry:()=>null,

@@ -1621,12 +1621,12 @@ globalThis.WaffleCollision3D = (() => {
       }
     }
 
-    // The folded board against itself (flex-fold.js).
+    // The folded board against itself (flex-fold.js), told first.
     if (B.folded && opts.board !== false) {
       const F = globalThis.WaffleFlexFold, r = rules ? rules.find(x => x.board !== false && x.fold !== "flat") : null;
-      if (!rules || r) for (const {names, at, p} of F.through(F.plan(doc, defs), B.t)) {
+      if (!rules || r) for (const {names, at, p} of F.through(F.plan(doc, defs), B.t).reverse()) {
         const [a, b] = names.map((ref, k) => ({id: null, ref, side: "Board", board: true, xy: at[k]}));
-        findings.push({a, b, rule: r, board: true, kind: "self", actual: 0, required: 0, penetration: 0, at: at[0], otherAt: at[1], at3d: p, otherAt3d: p, folded: true, foldProgress: B.t, geometry: "board"});
+        findings.unshift({a, b, rule: r, board: true, kind: "self", actual: 0, required: 0, penetration: 0, at: at[0], otherAt: at[1], at3d: p, otherAt3d: p, folded: true, foldProgress: B.t, geometry: "board"});
       }
     }
 
