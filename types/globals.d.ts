@@ -966,6 +966,7 @@ declare var WaffleKeymap: WaffleGen<"WaffleKeymap">; // app/keymap.js
 declare var WaffleKeymapEditor: WaffleGen<"WaffleKeymapEditor">; // app/keymap-editor.js
 declare var WaffleKeymapPresets: WaffleGen<"WaffleKeymapPresets">; // app/keymap-presets.js
 declare var WaffleKiCad: WaffleGen<"WaffleKiCad">; // app/kicad-export.js
+declare var WaffleKiCadFootprint: WaffleGen<"WaffleKiCadFootprint">; // app/packages/import-export-kicad/kicad-footprint.js
 declare var WaffleKiCadImport: WaffleGen<"WaffleKiCadImport">; // app/import-kicad.js
 declare var WaffleKiCadLibraryExport: WaffleGen<"WaffleKiCadLibraryExport">; // app/packages/import-export-kicad/kicad-library-export.js
 declare var WaffleKiCadLibraryUI: WaffleGen<"WaffleKiCadLibraryUI">; // app/packages/import-export-kicad/kicad-library-ui.js
