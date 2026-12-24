@@ -577,9 +577,8 @@ const ZONE = {
     hatch:{outside:HATCH},
     priority:{held:every((v, t) => t.pourIndex === -+v)},
     connect_pads:{held:every((v, t) => v === "yes" ? t.connectStyle === "direct" : v === "no" ? t.connectStyle === "none" : false), reason:/through-hole pads only are not kept/i},
-    // KiCad fills at the larger of the zone's clearance and its net class's.
-    "connect_pads.clearance":{outside:ruleArea, held:every((v, t, e, ctx) => t.kind === "graphic" ? +N(v) === 0 : near(t.clearance, N(v)) ||
-      t.clearance > +N(v) && rule(ctx, "clearance", r => near(r.gap, t.clearance)))},
+    // KiCad fills at the larger of the zone's clearance and the rules'.
+    "connect_pads.clearance":{outside:ruleArea, held:every((v, t) => t.kind === "graphic" ? +N(v) === 0 : near(t.clearance, N(v)) && t.clearanceMode === "minimum")},
     min_thickness:{outside:ruleArea, held:every((v, t) => t.kind === "graphic" || near(t.neckWidth, N(v)))},
     filled_areas_thickness:{outside:ruleArea, held:(v, ts) => v === "no"},
     fill:{held:(v, ts, e, ctx) => yes(v) === fillOf(ts, ctx, e).length > 0},

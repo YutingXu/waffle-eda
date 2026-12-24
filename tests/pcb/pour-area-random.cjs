@@ -127,7 +127,8 @@ function ops(docOf, island = false) {
     ["paste 4", (ed, r) => { const doc = docOf(ed), start = Math.floor(r() * doc.items.length), src = doc.items.slice(start, start + 8).filter(i => ["track", "via", "part"].includes(i.kind)).slice(0, 4); if (!src.length) return false;
       ed.edit(() => { for (const s of src) { const c = JSON.parse(JSON.stringify(s)); c.id = fresh(s.kind); if (c.points) c.points = c.points.map(q => [q[0] + .7, q[1] + 1.3]); else { c.x += .7; c.y += 1.3; } if (c.ref) c.ref += "_" + uid; doc.items.push(c); } }); return true; }],
     ["pour outline", (ed, r) => { const p = pick(r, polys(ed)); if (!p) return false; ed.edit(() => { const k = Math.floor(r() * p.points.length); p.points = p.points.map((q, j) => j === k ? [q[0] + nudge(r, 3), q[1] + nudge(r, 3)] : q); }); return true; }],
-    ["pour clearance", (ed, r) => { const p = pick(r, polys(ed)); if (!p) return false; ed.edit(() => { if (p.clearance) delete p.clearance; else p.clearance = .12; }); return true; }],
+    ["pour clearance", (ed, r) => { const p = pick(r, polys(ed)); if (!p) return false; ed.edit(() => {
+      if (p.clearanceMode) { delete p.clearance; delete p.clearanceMode; } else if (p.clearance) Object.assign(p, {clearance: pick(r, [.12, .4]), clearanceMode: "minimum"}); else p.clearance = .12; }); return true; }],
     ["connect style", (ed, r) => { const p = pick(r, polys(ed)); if (!p) return false; ed.edit(() => { if (r() < .5) p.connectStyle = pick(r, ["relief", "direct", "none", "auto"]); else { p.viaConnectStyle = pick(r, ["relief", "direct"]); p.reliefConductorWidth = pick(r, [.2, .254, .3]); } }); return true; }],
     ["neck width", (ed, r) => { const p = pick(r, polys(ed)); if (!p) return false; ed.edit(() => { if (p.neckWidth) delete p.neckWidth; else p.neckWidth = pick(r, [.2, .4]); }); return true; }],
     // Along outlines and split lines (where two pours' outlines coincide): the long rings of the

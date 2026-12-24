@@ -95,8 +95,8 @@ function makeScopedBoard() {
   // Overlapping pours: Top GND & SIG (depends on earlier), Bottom GND & SIG
   doc.items = [
     Object.assign(PP.make(rect(2, 2, 78, 58), {layer: "Top", net: "GND", pourIndex: 0, clearance: null, removeDeadCopper: true}), {id: "poly-top-gnd"}),
-    Object.assign(PP.make(rect(10, 8, 52, 42), {layer: "Top", net: "SIG", pourIndex: 1, clearance: null, removeDeadCopper: false}), {id: "poly-top-sig"}),
-    Object.assign(PP.make(rect(4, 4, 76, 56), {layer: "Bottom", net: "GND", pourIndex: 2, clearance: null, removeDeadCopper: false}), {id: "poly-bot-gnd"}),
+    Object.assign(PP.make(rect(10, 8, 52, 42), {layer: "Top", net: "SIG", pourIndex: 1, clearance: .3, clearanceMode: "minimum", removeDeadCopper: false}), {id: "poly-top-sig"}),
+    Object.assign(PP.make(rect(4, 4, 76, 56), {layer: "Bottom", net: "GND", pourIndex: 2, clearance: .1, clearanceMode: "minimum", removeDeadCopper: false}), {id: "poly-bot-gnd"}),
     Object.assign(PP.make(rect(28, 22, 70, 52), {layer: "Bottom", net: "PWR_A", pourIndex: 3, clearance: null, removeDeadCopper: false}), {id: "poly-bot-pwr"}),
     // Anchor for `near` distance rule + parts for InComponentClass & SeriesPins signals
     {id: "anchor-u1", kind: "part", def: thDef.id, layer: "Top", x: 20, y: 20, angle: 0, ref: "U1", pinNets: {1: "GND", 2: "SIG"}},
