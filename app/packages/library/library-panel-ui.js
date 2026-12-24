@@ -24,20 +24,12 @@ globalThis.WaffleLibraryPanelUI = (() => {
       return b;
     },
     shortcut(control, text, key, suffix) { WaffleNavCommon.shortcutTitle(control, text, key, suffix); return control; },
-    editorTool(text, key, fn) {
-      const b = ui.button(text, fn, "fe-tool", "quiet");
-      b.setAttribute("aria-label", text);
-      b.append(WaffleShortcut.render(key, {variant:"inline"}));
-      return ui.shortcut(b, text, key);
-    },
-    editorKeys(rotate) {
-      const group = ui.el("span", null, "fe-keys");
-      for (const [text, key] of [["Save", "Mod+S"], ["Undo", "Mod+Z"], [rotate, "Space"], ["Fit", "F"], ["Cancel tool", "Escape"]]) {
+    editorKeys(group, keys) {
+      group.replaceChildren(...keys.filter(([, key]) => key).map(([text, key]) => {
         const pair = ui.el("span", text + " ");
         pair.append(WaffleShortcut.render(key));
-        group.append(pair);
-      }
-      return group;
+        return pair;
+      }));
     },
     activationKey(e) {
       return (e.key === "Enter" || e.key === " ") && !e.altKey && !e.ctrlKey && !e.metaKey &&
@@ -280,7 +272,7 @@ globalThis.WaffleLibraryPanelUI = (() => {
       }, {passive: false});
       let panFrom = null;
       canvas.addEventListener("pointerdown", e => {
-        if (e.button === 1 || e.button === 2 || (e.button === 0 && s.spaceDown)) { panFrom = [e.clientX, e.clientY]; canvas.setPointerCapture?.(e.pointerId); e.preventDefault(); e.stopImmediatePropagation(); }
+        if (e.button === 1 || e.button === 2 || (e.button === 0 && globalThis.WaffleNavHost.panHeld())) { panFrom = [e.clientX, e.clientY]; canvas.setPointerCapture?.(e.pointerId); e.preventDefault(); e.stopImmediatePropagation(); }
       });
       canvas.addEventListener("pointermove", e => { if (!panFrom) return; s.pan(e.clientX - panFrom[0], e.clientY - panFrom[1]); panFrom = [e.clientX, e.clientY]; e.stopImmediatePropagation(); });
       canvas.addEventListener("pointerup", e => { if (panFrom) { panFrom = null; e.stopImmediatePropagation(); } });

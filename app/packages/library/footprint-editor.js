@@ -135,14 +135,15 @@ globalThis.WaffleFootprintEditor = (() => {
   // The tool rail: the tools as the rows of a list, one to a line with its key at the end (the chosen one pressed),
   // then what the editor adds under them (layers, grid, gates).
   function buildToolbar(ui, el, tools, ariaLabel, setTool) {
-    const K = globalThis.WaffleUIKit, bar = el("div", null, "ui-workspace-controls"), toolButtons = new Map();
+    const K = globalThis.WaffleUIKit, bar = el("div", null, "ui-workspace-controls"), toolButtons = new Map(), letters = [];
     const rows = tools.map(([id, label, key]) => {
-      const b = K.row({title: label, meta: key, selected: false, run: () => setTool(id)});
-      ui.shortcut(b, label, key); b.setAttribute("aria-label", label); b.dataset.tool = id; toolButtons.set(id, b);
+      const meta = el("span", null, "ui-row-meta"), b = K.row({title: label, meta, selected: false, run: () => setTool(id)});
+      letters.push([b, label, key, meta]); b.setAttribute("aria-label", label); b.dataset.tool = id; toolButtons.set(id, b);
       return b;
     });
     bar.append(K.list(rows, {role: "toolbar", label: ariaLabel}));
-    return {bar, toolButtons};
+    const nameTools = taken => { for (const [b, label, key, meta] of letters) { const shown = taken(key) ? "" : key; meta.textContent = shown; ui.shortcut(b, label, shown); } };
+    return {bar, toolButtons, nameTools};
   }
   // The editor's frame. As a dialog it is the builder's workspace dialog, titled "<editor> · <object>", its footer the key
   // hints, then Save and place · Cancel · Save. As a document tab (asTab) the tab names it, so it has no head, and its
@@ -150,7 +151,7 @@ globalThis.WaffleFootprintEditor = (() => {
   // there are unsaved changes (the editor's refresh). Enter in a field commits the field, never Save. mount(body) puts
   // the editor in the frame, show() opens the tab; setTitle names the object.
   function editorFrame(ui, el, {asTab, tabId, icon, editor, className, rotateLabel, onSave, onSavePlace, onCancel}) {
-    const keys = ui.editorKeys(rotateLabel);
+    const keys = el("span", null, "fe-keys");
     const place = {label: "Save and place", run: () => { onSavePlace(); return false; }};
     const save = {label: "Save", role: "primary", default: false, run: () => { onSave(); return false; }};
     let dlg, title, mount;
@@ -170,8 +171,11 @@ globalThis.WaffleFootprintEditor = (() => {
       mount = body => dlg.update({body: [body]});
     }
     dlg.dataset.labelWidth = "96";
-    ui.shortcut(save.button, "Save", "Mod+S");
-    return {dlg, mount, saveButton: save.button, placeButton: place.button, setTitle: name => { title.textContent = editor + " · " + name; },
+    const nameKeys = keyOf => {
+      ui.shortcut(save.button, "Save", keyOf("save"));
+      ui.editorKeys(keys, [["Save", keyOf("save")], ["Undo", keyOf("undo")], [rotateLabel, keyOf("rotate-ccw")], ["Fit", keyOf(["fit", "fit-document"])], ["Cancel tool", "Escape"]]);
+    };
+    return {dlg, mount, nameKeys, saveButton: save.button, placeButton: place.button, setTitle: name => { title.textContent = editor + " · " + name; },
       show: () => { if (asTab) ui.showSurface(dlg); }}; // the dialog is open already
   }
   // Puts back a drag that a lost pointer, Escape, Delete or Undo ends, with what was selected. False with none in the hand.
@@ -196,26 +200,51 @@ globalThis.WaffleFootprintEditor = (() => {
       else o.tryClose();
       e.preventDefault();
     }, true);
+    const K = globalThis.WaffleKeymap, host = globalThis.WaffleNavHost, fit = () => o.stage.fit();
+    // What the editor does for the key map's commands at this moment. One that it cannot do now leaves the key to the
+    // editor's own letters.
+    const able = () => {
+      const own = o.commands();
+      return {save: () => o.save(false), undo: () => o.doUndo(), redo: () => o.doUndo(false), "select-all": o.selectAll,
+        delete: (o.dragging() || o.hasSelection()) && (() => { if (!o.cancelDrag()) o.onDelete(); }),
+        fit, "fit-objects": fit, "fit-document": fit, "zoom-in": () => o.stage.zoom(1.25), "zoom-out": () => o.stage.zoom(.8), "zoom-at": by => o.stage.zoom(by, o.pointer()),
+        "pan-hold": (_, e) => host?.holdPan(e), ...own, rotate: own["rotate-cw"]};
+    };
+    // The editor for the contexts of the key map, which knows the tools of a sheet.
+    const facts = can => ({kind: "schematic", canvas: true, tool: o.placing() ? "place" : "select", held: o.placing() || o.dragging(), count: o.hasSelection() ? 1 : 0, rotatable: !!can.rotate, takesBack: !!can.delete});
+    // A key alone: the sequences of a key set begin with letters that are tools here. In a field only Save has its key.
+    function binding(e, state, can, field) {
+      const accept = ({command: {action, reach}}) => !!can[action] && (!field || reach >= K.REACH.fields), n = K.nodeFor(K.table().root, e, state, !field, accept);
+      return n && K.firstPass(n.bindings, state, !field, accept);
+    }
     dlg.addEventListener("keydown", e => {
-      if (o.ui.activationKey(e) || e.key === "Escape") return;
-      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName), mod = e.metaKey || e.ctrlKey, k = e.key, low = k.toLowerCase();
-      if (mod && low === "s") { e.preventDefault(); o.save(false); return; }
+      if (e.defaultPrevented || e.isComposing || e.key === "Process" || o.ui.activationKey(e) || e.key === "Escape") return;
+      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName), mod = e.metaKey || e.ctrlKey, k = e.key;
+      const can = able(), state = K.stateOf(facts(can)), rec = binding(e, state, can, typing);
+      if (rec) {
+        const {action, param} = rec.command, run = () => { const act = able()[action]; if (act) act(param, e); };
+        e.preventDefault();
+        if (e.repeat && !rec.repeatable) return;
+        // As on the board: at rest a key that also means Pan turns when it is let go; what is in the hand turns at once.
+        if (action.startsWith("rotate") && !state.carrying && host && K.pansToo(e, state)) host.holdPan(e, run); else run();
+        return;
+      }
       if (typing) { o.onTypingKey?.(e, k); return; }
-      if (mod && low === "z") { e.preventDefault(); o.doUndo(!e.shiftKey); return; }
-      if (mod && low === "y") { e.preventDefault(); o.doUndo(false); return; }
-      if (k === " ") { e.preventDefault(); o.onSpace(); return; }
       if (k === "Enter") { if (o.onEnter()) e.preventDefault(); return; }
-      if (mod && low === "a") { e.preventDefault(); o.selectAll(); return; }
-      if (k === "Delete" || k === "Backspace") { e.preventDefault(); if (!o.cancelDrag()) o.onDelete(); return; }
       if (k.startsWith("Arrow")) { e.preventDefault(); o.onArrow(k, e.shiftKey); return; }
-      if (o.onExtra?.(e, k, mod)) return;
-      if (mod || e.altKey) return;
-      const tk = o.tools.find(([, , key]) => key === k.toUpperCase())?.[0];
-      if (tk) { e.preventDefault(); o.setTool(tk); return; }
-      if (low === "f") { e.preventDefault(); o.stage.fit(); return; }
-      if (k === "+" || k === "=") o.stage.zoom(1.25);
-      else if (k === "-") o.stage.zoom(.8);
+      if (o.onExtra?.(e, k.toLowerCase(), mod) || mod || e.altKey) return;
+      const letter = k.toUpperCase(), tool = o.tools.find(([, , key]) => key === letter)?.[0], act = tool ? () => o.setTool(tool) : can[o.letters?.[letter]];
+      if (act) { e.preventDefault(); act(); }
     });
+    // The keys that the chosen set has now, in the footer, on Save and beside the tools: a letter that the set always
+    // takes (N for the grid, KiCad-like) names no tool.
+    const keyOf = (ids, at) => [].concat(ids).map(id => K.hintKey(id, "schematic", at)).find(key => key && !key.includes(" ")) || "";
+    const rest = {...facts({}), tool: "select", held: false, count: 0};
+    const taken = letter => { const {delete: _, ...can} = able(); for (const id in can) if (/^(?:rotate|mirror)/.test(id)) delete can[id]; return !!binding({key: letter, code: "Key" + letter}, K.stateOf(rest), can); };
+    const nameKeys = () => { o.frame.nameKeys(keyOf); o.nameTools(taken); o.onKeys?.(keyOf); };
+    nameKeys();
+    dlg.addEventListener("close", K.onChange(nameKeys), {once: true});
+    return keyOf;
   }
   const undoCommands = (kind, detail, undo, redo, doUndo) => [
     ...(undo.length ? [{key: "cmd:" + kind + ":undo", kind: "command", label: "Undo", detail, run: () => doUndo()}] : []),
@@ -1426,6 +1455,7 @@ globalThis.WaffleFootprintEditor = (() => {
       reveal: ctx.asTab ? () => globalThis.WaffleDocViews.show(tabId) : null});
     const change = (fn, keepSelection = true) => hist.change(fn, keepSelection ? null : clearSelection);
     const {undo, redo, doUndo, tryClose} = hist;
+    const hasSelection = () => !!(selection.pads.size || selection.shapes.size);
     const selectedPads = () => [...selection.pads].map(i => fp().pads[i]).filter(Boolean);
     const selectedShapes = () => [...selection.shapes].map(i => fp().shapes[i]).filter(Boolean);
 
@@ -1436,7 +1466,7 @@ globalThis.WaffleFootprintEditor = (() => {
       ["polygon", "Polygon", "O"], ["pasteWindow", "Paste window", "W"], ["text", "Text", "T"],
       ["renumber", "Renumber", "N"], ["measure", "Measure", "M"]
     ];
-    const {bar, toolButtons} = buildToolbar(ui, el, TOOLS, "Footprint tools", setTool);
+    const {bar, toolButtons, nameTools} = buildToolbar(ui, el, TOOLS, "Footprint tools", setTool);
     const layerSel = el("select", null, "ui-field"); layerSel.setAttribute("aria-label", "Drawing layer"); layerSel.title = "Layer for lines, arcs, rectangles, circles, polygons and text";
     for (const [k, l] of Object.entries(LAYERS)) layerSel.add(new Option(l.label, k));
     layerSel.onchange = () => { drawLayer = layerSel.value; };
@@ -1451,7 +1481,6 @@ globalThis.WaffleFootprintEditor = (() => {
     rebuildActiveLayers();
     activeSel.onchange = () => { activeLayer = activeSel.value; stage.render(); };
     const gridSel = el("select", null, "ui-field"); gridSel.setAttribute("aria-label", "Grid");
-    ui.shortcut(gridSel, "Cycle the snap grid", "G", " on the canvas");
     const GRIDS = [.01, .025, .05, .1, .125, .25, .5, .635, 1, 1.27, 2.54];
     for (const g of GRIDS) gridSel.add(new Option(g + " mm", g));
     gridSel.value = grid; gridSel.onchange = () => { grid = +gridSel.value; };
@@ -1960,7 +1989,7 @@ globalThis.WaffleFootprintEditor = (() => {
     // Moving: grid snap, plus smart guides on pad centres (WaffleGuides) when available.
     function beginMove(h) {
       const pads = selectedPads(), anchor = h.type === "pad" ? [fp().pads[h.index].x, fp().pads[h.index].y] : (() => { const s = fp().shapes[h.index]; return s.points ? s.points[0] : [s.x, s.y]; })();
-      drag = {move: true, start: pointer, anchor, before: snapshot(), selection, moved: false};
+      drag = {move: true, hit: h, start: pointer, anchor, before: snapshot(), selection, moved: false};
       guideSession = null;
       if (globalThis.WaffleGuides && pads.length) {
         const items = fp().pads.map((p, i) => ({id: "p" + i, kind: "pad", x: p.x, y: p.y, w: p.w, h: p.h, angle: p.angle || 0}));
@@ -2002,13 +2031,20 @@ globalThis.WaffleFootprintEditor = (() => {
 
     // ---------------- keyboard
     bindEditorKeys(dlg, {
-      ui, canvas, tools: TOOLS, stage, doUndo, save, tryClose, cancelDrag,
+      ui, canvas, frame, tools: TOOLS, nameTools, stage, doUndo, save, tryClose, cancelDrag,
+      letters: {X: "mirror-x", Y: "mirror-y"}, // where nothing is in the hand too
+      onKeys: keyOf => ui.shortcut(gridSel, "Cycle the snap grid", keyOf("grid-next"), " on the canvas"),
+      placing: () => tool === "pad", dragging: () => !!drag, pointer: () => screenPointer,
+      commands() {
+        const some = hasSelection() && (!drag || drag.move), turn = deg => tool === "pad" ? () => { template.angle = ((template.angle || 0) + deg + 360) % 360; renderProps(); stage.render(); } : some && (() => rotateSelection(deg));
+        return {"rotate-ccw": turn(-90), "rotate-cw": turn(90), "mirror-x": some && (() => mirrorSelection(0)), "mirror-y": some && (() => mirrorSelection(1)),
+          "grid-next": by => { const n = GRIDS.length; grid = GRIDS[(GRIDS.indexOf(grid) + (by === -1 ? n - 1 : 1)) % n]; gridSel.value = grid; hint.textContent = "Grid " + grid + " mm"; }};
+      },
       getTool: () => tool, setTool, getDrawing: () => drawing, cancelDrawing: () => { drawing = null; stage.render(); },
-      hasSelection: () => selection.pads.size || selection.shapes.size,
+      hasSelection,
       clearSelection: () => { clearSelection(); renderProps(); stage.render(); },
       selectAll: () => { selection = {pads: new Set(fp().pads.keys()), shapes: new Set(fp().shapes.keys())}; renderProps(); stage.render(); },
       onTypingKey: (e, k) => { if (k === "Enter" && tool === "array" && e.target.closest(".ed-props")) { e.preventDefault(); createArray(); } },
-      onSpace: () => { if (tool === "pad") { template.angle = ((template.angle || 0) + 90) % 360; stage.render(); } else rotateSelection(90); },
       onEnter: () => {
         if (drawing) { finishDrawing(); return true; }
         if (tool === "renumber") { setTool("select"); return true; }
@@ -2021,24 +2057,25 @@ globalThis.WaffleFootprintEditor = (() => {
         change(() => { for (const p of selectedPads()) movePadWithStack(p, d[0], d[1]); for (const sh of selectedShapes()) moveShape(sh, d[0], d[1]); });
       },
       onExtra: (e, k, mod) => {
-        if (mod && k.toLowerCase() === "d") { e.preventDefault(); duplicateSelection(); return true; }
+        if (mod && k === "d") { e.preventDefault(); duplicateSelection(); return true; }
         if (mod || e.altKey) return false;
         if (k === "3") { e.preventDefault(); setViewMode(viewMode === "2d" ? "split" : viewMode === "split" ? "3d" : "2d"); return true; }
-        if (k === "g" || k === "G") { e.preventDefault(); grid = GRIDS[(GRIDS.indexOf(grid) + (k === "g" ? 1 : GRIDS.length - 1)) % GRIDS.length]; gridSel.value = grid; hint.textContent = "Grid " + grid + " mm"; return true; }
-        if ((k === "x" || k === "y") && (selection.pads.size + selection.shapes.size)) { e.preventDefault(); mirrorSelection(k === "x" ? 0 : 1); return true; }
         return false;
       }
     });
-    dlg.addEventListener("keydown", e => { if (e.key === " " && e.target === canvas) stage.spaceDown = true; });
-    dlg.addEventListener("keyup", e => { if (e.key === " ") stage.spaceDown = false; });
+    // A turn or a mirror is one step to undo. In the middle of a drag it is part of the drag, which goes on from there.
+    function turned(fn) {
+      if (!drag) { change(fn); return; }
+      const {before, selection: was, hit: h} = drag;
+      fn(); beginMove(h); Object.assign(drag, {before, selection: was, moved: true}); invalidate3D(); stage.render();
+    }
     function selectionCentre() {
       const b = A.bounds([...selectedPads().map(p => [p.x, p.y]), ...selectedShapes().flatMap(s => { const r = shapeBox(s); return r ? [[r[0], r[1]], [r[2], r[3]]] : []; })]);
       return b ? [A.snap((b[0] + b[2]) / 2, grid), A.snap((b[1] + b[3]) / 2, grid)] : [0, 0];
     }
     function rotateSelection(deg) {
-      if (!selection.pads.size && !selection.shapes.size) return;
       const c = selectionCentre(), rot = p => { const q = A.rotate([p[0] - c[0], p[1] - c[1]], deg); return [r6(q[0] + c[0]), r6(q[1] + c[1])]; };
-      change(() => {
+      turned(() => {
         for (const p of selectedPads()) rotatePadWithStack(p, rot, deg);
         for (const s of selectedShapes()) {
           if (s.points) {
@@ -2050,7 +2087,7 @@ globalThis.WaffleFootprintEditor = (() => {
     }
     function mirrorSelection(axis) {
       const c = selectionCentre(), f = p => axis === 0 ? [r6(2 * c[0] - p[0]), p[1]] : [p[0], r6(2 * c[1] - p[1])];
-      change(() => {
+      turned(() => {
         for (const p of selectedPads()) mirrorPadWithStack(p, f, axis);
         for (const s of selectedShapes()) {
           if (s.points) {

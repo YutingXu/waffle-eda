@@ -1,7 +1,8 @@
 "use strict";
 // Tools take commands, not keys (editor.js liveTools commands), pressed for real in every key set and in one with its own
 // odd keys: board drawing turns, bends, takes back, finishes and names the keys it has there; Lasso and Annotate leave
-// the selection alone; a held key and Caps Lock change nothing. And the key for Pan: held with a drag it pans in every
+// the selection alone; a held key and Caps Lock change nothing; the footprint and symbol editors go by the key set, then
+// by their own letters; and the key for Pan: held with a drag it pans in every
 // tool and turns nothing, tapped it turns once, and it is over when the window or the page goes.
 // Run: node tests/editor/browser-tool-commands.cjs (NODE_PATH for Playwright Core). ONLY=<text> runs the checks whose name contains it.
 const assert = require("node:assert/strict"), path = require("node:path");
@@ -14,7 +15,11 @@ const SETS = {altium: SPACE, vscode: SPACE, rts: SPACE, classic: {...SPACE, cw: 
   kicad: {...SPACE, ccw: ["Space", "r"], cw: ["Shift+Space", "Shift+R"], bend: ["Space", "/"], mode: ["Shift+Space", "ControlOrMeta+/"]},
   modern: {ccw: ["ControlOrMeta+r", "r"], cw: ["ControlOrMeta+Shift+R", "Shift+R"], bend: ["Shift+Space"], mode: ["m"], back: ["Backspace", "Delete"], pan: "Space"},
   own: {ccw: ["F9"], cw: ["Shift+F9"], bend: ["k"], mode: ["Shift+K"], back: ["y"], pan: "F8"}};
-const OWN = {"rotate-ccw": "F9", "rotate-cw": "Shift+F9", "route-bend": "K", "route-mode": "Shift+K", "route-back": "Y", delete: "Y", "pan-hold": "F8"};
+const OWN = {"rotate-ccw": "F9", "rotate-cw": "Shift+F9", "route-bend": "K", "route-mode": "Shift+K", "route-back": "Y", delete: "Y", "pan-hold": "F8", undo: "F7", redo: "Shift+F7", save: "F6", "select-all": "Q", fit: "F4", "zoom-in": "F3", "grid-next": "J"};
+// Per set, in a library editor: what turns the selection at rest and in the hand, fits and steps the grid. ("own" binds each to its odd key alone.)
+const LIB = {altium: {}, vscode: {}, rts: {}, classic: {cw: ["Shift+Space", "r"]}, allegro: {ccw: ["Space", "Control+r"], fit: "F2"},
+  kicad: {ccw: ["Space", "r"], cw: ["Shift+Space", "Shift+R"], fit: "Home", grid: "n"}, modern: {ccw: ["ControlOrMeta+r"], cw: ["ControlOrMeta+Shift+R"], hand: "r", fit: "ControlOrMeta+0", mirror: "Shift+H"},
+  own: {ccw: ["F9"], cw: ["Shift+F9"], fit: "F4", grid: "j", undo: "F7", all: "q", del: "y", zoom: "F3", save: "F6", pan: "F8"}};
 
 (async () => {
   const browser = await require("../support/playwright.cjs").chromium.launch({channel: "chrome"}), failures = [], errors = [];
@@ -125,6 +130,61 @@ const OWN = {"rotate-ccw": "F9", "rotate-cw": "Shift+F9", "route-bend": "K", "ro
           await key(back); await key("Enter"); assert.deepEqual(await lines(), [2], "one point taken back"); await click([(P[0][0] + P[1][0]) / 2, P[0][1]]); await key(back); assert.deepEqual(await lines(), [], "the selected line goes");
         }
       }
+    });
+    // The library editors: one pad, or one pin, at the origin and selected.
+    const lib = async (kind, select = true) => {
+      await run(async ([kind, select]) => {
+        await WaffleLazy.need(["WaffleLibrary", "WaffleUIKit", "WaffleFootprintEditor", "WaffleSymbolEditor"]);
+        globalThis.lib?.dialog.close(); globalThis.saved = 0;
+        const pad = kind === "footprint", pads = [{number: "1", x: 0, y: 0, w: 2, h: 1, shape: "rect", angle: 0}, {number: "2", x: 4, y: 0, w: 1, h: 1, shape: "rect", angle: 0}], pins = [{number: "1", name: "A", x: 0, y: 0, orientation: "left", length: 5.08, electrical: 4}];
+        const def = {id: "lib", name: "L", prefix: "U", value: "", state: "draft", footprint: {name: "L", pads, shapes: []}, symbol: {pins, shapes: []}}, L = globalThis.lib = (pad ? WaffleFootprintEditor : WaffleSymbolEditor).open({def, library: [def], commit: () => { saved++; }});
+        globalThis.libState = () => { const p = pad ? L.draft.footprint.pads : L.model.pins, d = L.dialog; return {n: p.length, x: p[0]?.x, angle: p[0] && (pad ? p[0].angle || 0 : ["left", "up", "right", "down"].indexOf(p[0].orientation) * 90),
+          tool: d.querySelector("[data-tool][aria-pressed=true]").dataset.tool, grid: d.querySelector("select[aria-label=Grid]")?.value, scale: L.stage.scale(), at: L.stage.toScreen([0, 0]).map(Math.round).join(), open: d.open, saved,
+          hint: d.querySelector(".fe-hint").textContent, keys: d.querySelector(".fe-keys").innerText, letters: [...d.querySelectorAll("[data-tool] .ui-row-meta")].map(n => n.textContent).join("")}; };
+        L.dialog.querySelector(".fe-canvas").focus();
+      }, [kind, select]);
+      await wait(120);
+      if (select) { const [x, y] = await libAt(); await page.mouse.click(x, y); await wait(); }
+    };
+    const libAt = (dx = 0, dy = 0) => run(([dx, dy]) => { const r = lib.dialog.querySelector(".fe-canvas").getBoundingClientRect(), p = lib.stage.toScreen([0, 0]); return [r.left + p[0] + dx, r.top + p[1] + dy]; }, [dx, dy]);
+    const state = () => run(() => libState());
+    const libDrag = async (from, to) => { await page.mouse.move(...from); await page.mouse.down(); await page.mouse.move(...to, {steps: 4}); await page.mouse.up(); await wait(); };
+    for (const [set, {ccw = ["Space"], cw = ["Shift+Space"], hand = ccw[0], fit = "f", grid = "g", undo = "ControlOrMeta+z", all = "ControlOrMeta+a", del = "Delete", zoom = "+", save = "ControlOrMeta+s", mirror, pan = "Space"}] of Object.entries(LIB)) for (const kind of ["footprint", "symbol"]) {
+      const pads = kind === "footprint";
+      await check(set + ", " + kind + " editor", async () => {
+        await keys(set); await lib(kind);
+        const shown = await run(at => WaffleKeymap.hintFor("rotate-ccw", "schematic"), 0), names = (await state()).keys; assert.ok(names.replace(/\s/g, "").includes((pads ? "Rotate" : "Rotatepin") + shown.replace(/\s/g, "")), "the footer names the key: " + names);
+        for (const [list, by] of [[ccw, 270], [cw, 90]]) for (const k of list) {
+          const was = (await state()).angle, both = k === pan; await hold(k, 3, async () => assert.equal((await state()).angle, both ? was : (was + by) % 360, k + ", down")); assert.equal((await state()).angle, (was + by) % 360, k + ", held, turns once");
+        }
+        const before = await state(); await page.keyboard.down(pan); await page.keyboard.down(pan); await libDrag(await libAt(150, 120), await libAt(190, 150)); await page.keyboard.up(pan); await wait();
+        const after = await state(); assert.notEqual(after.at, before.at, "Pan moves the view"); assert.deepEqual([after.angle, after.x, after.n], [before.angle, before.x, before.n], "and nothing else");
+        await key(fit); assert.notEqual((await state()).at, after.at, "Fit"); const {scale} = await state(); await key(zoom); assert.ok((await state()).scale > scale, "Zoom in");
+        // In the hand it turns at once, stays turned, and all of it is one step to undo.
+        await key(fit); await page.mouse.move(...await libAt()); const {angle, x} = await state(); await page.mouse.down(); await page.mouse.move(...await libAt(260, 0), {steps: 4}); await page.keyboard.down(hand); assert.equal((await state()).angle, (angle + 270) % 360, "in the hand"); await page.keyboard.up(hand);
+        await page.mouse.move(...await libAt(300, 0), {steps: 3}); await page.mouse.up(); await wait(); const put = await state(); assert.equal(put.angle, (angle + 270) % 360, "kept by the drop"); assert.notEqual(put.x, x);
+        await key(undo); assert.deepEqual(await state().then(s => [s.angle, s.x]), [angle, x], "one step");
+        if (pads) {
+          const g = (await state()).grid; await key(grid); assert.notEqual((await state()).grid, g, "Grid"); await key("Shift+" + grid.toUpperCase()); if (set !== "own") assert.equal((await state()).grid, g, "and back");
+          for (const k of [mirror || "x", ...(mirror ? [] : ["x"])]) { await key(all); const {x} = await state(); await key(k); assert.notEqual((await state()).x, x, k + " mirrors"); }
+        }
+        await key(all); await key(del); assert.equal((await state()).n, 0, "all of it goes"); await key(undo); assert.ok((await state()).n > 0);
+        // Nothing is selected: a letter of a command that has nothing to do is the tool's, and what the set takes names no tool.
+        for (const [k, tool] of [["r", "rect"], ["p", pads ? "pad" : "pin"], ["v", "select"], ...(pads ? [] : [["g", "polygon"], ["n", "pin-array"]])]) { await key(k); assert.equal((await state()).tool, tool, k); }
+        assert.equal((await state()).letters.includes("N"), !pads || set !== "kicad", (await state()).letters);
+        await key("p"); const inHand = await run(() => WaffleKeymap.hintFor("rotate-ccw", "schematic", {tool: "place", held: true, count: 0})); if (!pads) assert.ok((await state()).hint.includes(inHand), (await state()).hint);
+        await key(hand); await page.locator("dialog[open] .fe-canvas").click({position: {x: 400, y: 100}}); await wait(); assert.equal(await run(() => { const p = lib.draft?.footprint.pads.at(-1) || lib.model.pins.at(-1); return p.angle ?? p.orientation; }), pads ? 270 : "down", "what is to be placed turns at once"); await key("Escape"); await key(undo);
+        await key(save); assert.deepEqual(await state().then(s => [s.saved, s.open]), [1, false], "Save");
+      });
+    }
+    await check("library editors: Caps Lock, a field, a key set changed, a release that never comes", async () => {
+      await keys("altium"); await lib("footprint");
+      const {grid} = await state(), press = (k, code) => run(([key, code]) => { lib.dialog.querySelector(".fe-canvas").dispatchEvent(new KeyboardEvent("keydown", {key, code, bubbles: true, cancelable: true})); }, [k, code]);
+      await press("G", "KeyG"); assert.ok(+(await state()).grid > +grid, "G steps up"); await key("ControlOrMeta+a"); await press("X", "KeyX"); assert.equal(await run(() => lib.dialog.unsaved()), true, "X mirrors");
+      await run(() => WaffleKeymap.setPreset("kicad")); assert.match((await state()).keys, /Fit[^F]*Home/); assert.ok(!(await state()).letters.includes("N")); await run(() => WaffleKeymap.setPreset("altium")); assert.ok((await state()).letters.includes("N"));
+      const at = (await state()).at; await page.keyboard.down("Space"); await run(() => dispatchEvent(new Event("blur"))); await libDrag(await libAt(150, 120), await libAt(190, 150)); await page.keyboard.up("Space"); await wait(); assert.deepEqual(await state().then(s => [s.at, s.angle]), [at, 0], "neither pans nor turns");
+      const field = page.locator("dialog.fe-dialog[open] .ed-props input").first(); await field.focus(); const n = (await state()).n; for (const k of ["g", "Delete", "Space"]) await key(k); assert.equal((await state()).n, n); await key("ControlOrMeta+s"); assert.equal((await state()).open, false, "Save has its key in a field");
+      assert.equal(await run(() => document.querySelectorAll("dialog.fe-dialog, dialog.se-dialog").length), 0);
     });
     // One set for the rest: Space there means both.
     await keys("altium");
