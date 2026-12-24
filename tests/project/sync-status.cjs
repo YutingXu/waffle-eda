@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
-for (const module of ["model", "hierarchy", "undo-store", "power", "component-families", "eco", "edit-pipeline", "sync-status"]) require(require("../support/app-source-paths.cjs").appFile(module));
+for (const module of ["model", "hierarchy", "undo-store", "project-session", "power", "component-families", "eco", "edit-pipeline", "sync-status"]) require(require("../support/app-source-paths.cjs").appFile(module));
 
 const A = Waffle, U = WaffleUndoStore, S = WaffleSyncStatus, E = WaffleECO, hierarchy = WaffleHierarchy;
 const symbol = (id, x) => ({id, name: id, prefix: "U", symbol: {pins: [{number: "1", name: "Pin", x, y: 0}], shapes: []},
@@ -22,7 +22,7 @@ board.items.push({...A.instantiate(project, shared, [10, 10], 0, placed), id: "b
   {...A.instantiate(project, defs.get("other"), [15, 15], 0, unrelated), id: "board-unrelated"},
   {id: "route", kind: "track", layer: "Top", net: "SIGNAL", width: .2, points: [[10, 10], [10, 11]]});
 
-let revision = 0, plans = 0;
+let revision = 0, refills = 0, plans = 0;
 const graphReads = [];
 globalThis.WaffleHierarchy = {...hierarchy, local(d, ds) { graphReads.push(d.id); return hierarchy.local(d, ds); }};
 globalThis.WaffleECO = {...E, planAsync(p, o, current) { plans++; return E.planAsync(p, o, current); }};
@@ -59,7 +59,7 @@ let activeProject = project, activeBoard = board, activeDefs = defs, pipeline;
 globalThis.setTimeout = () => 0;
 globalThis.document = {querySelector: () => null};
 try {
-  S.install({project: () => activeProject, doc: () => activeBoard, defs: () => activeDefs, revision: () => revision,
+  S.install({project: () => activeProject, doc: () => activeBoard, defs: () => activeDefs, revision: () => revision, authoredRevision: () => revision - refills,
     stageEdit: (...args) => pipeline?.stage(...args),
     on: (event, fn) => hostListeners.set(event, fn), onEdit: fn => hostListeners.set("edit", fn), addRenderer() {}});
 } finally { globalThis.setTimeout = timer; delete globalThis.document; }
@@ -229,6 +229,38 @@ require("../support/async-suite.cjs")(async () => {
     await Promise.resolve(); await Promise.resolve();
     assert.equal(S.state().count, fullPlan().length);
     assert.equal(plans, previousPlans + 1);
+
+    // Copper that lands while a check waits or runs leaves it: one comparison, of what the design is. An edit the
+    // refill's record brings in while the comparison runs is compared again.
+    const refill = () => {
+      board.pcbDrawing.pours = [{net: "GND", layer: "Top", data: String(revision)}];
+      revision++; refills++; U.record(project, {doc: board, items: [], fields: ["pcbDrawing", "sourcePourSignature"]});
+      hostListeners.get("edit")({source: "pours"});
+    };
+    edit(() => { board.pcbDrawing = {annotations: {}, pours: []}; });
+    await S.refresh();
+    let compare;
+    const settled = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
+    globalThis.WaffleECO = {...engine, planAsync: async (p, o, current) => { plans++; await new Promise(resolve => { compare = resolve; }); return E.planAsync(p, o, current); }};
+    for (const hidden of [false, true]) {
+      const from = plans;
+      edit(() => { shared.symbol.pins[0].x = hidden ? 9 : 2; });
+      hostListeners.get("edit")({});
+      const wait = timers.keys().next().value;
+      refill();
+      assert.equal(timers.keys().next().value, wait, "the check that waits is not put off");
+      runOne(timers); runOne(idle); await settled();
+      assert.equal(plans, from + 1);
+      if (hidden) { route.net = "HIDDEN"; U.touch(project); U.sync(project); idle.clear(); } // (the journal's own idle turn)
+      refill(); refill(); compare(); await settled();
+      if (hidden) { runOne(timers); runOne(idle); await settled(); compare(); await settled(); }
+      assert.equal(plans, from + (hidden ? 2 : 1), hidden ? "the edit is compared" : "the comparison goes on over the refills");
+      assert.equal(timers.size + idle.size, 0);
+      assertStatus(project, board, S.state());
+      refill();
+      assert.equal(timers.size + idle.size, 0, "a finished check stands when copper lands");
+    }
+    globalThis.WaffleECO = undefined;
 
     const frame = [], view = {timeRemaining: () => 8};
     pipeline = WaffleEditPipeline.create({...WaffleIdle, afterFrame: fn => frame.push(fn)},

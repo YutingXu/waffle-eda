@@ -10,10 +10,15 @@ globalThis.WaffleDesignWorker = (() => {
   // A journal record committed without an editor revision (Undo store sync, disk or peer) moves the mirror too.
   function position(host, epoch) {
     const store = journal();
-    return {project:host.project(), revision:host.revision(), disk:store?.reconciledVersion?.(), recorded:store?.recordedVersion?.(), epoch};
+    return {project:host.project(), revision:host.revision(), authored:G.WaffleProjectSession.authoredRevision(host), disk:store?.reconciledVersion?.(), recorded:store?.recordedVersion?.(), epoch};
   }
-  function same(a,b) {
-    return a && a.project === b.project && a.revision === b.revision && a.disk === b.disk && a.recorded === b.recorded && a.epoch === b.epoch;
+  // The requests whose readers use nothing of poured copper: a sheet's own (hierarchy, ERC, insights, Navigator, nets,
+  // connections) and the comparison of the sheets with a board. A refill that lands moves the revision and neither the
+  // authored one nor the journal's counts: they go on, and read a mirror that is behind in copper alone. Any other
+  // request (Query, Find, creepage) may meet a poured region, and reads the design with its copper as it is now.
+  const readsCopper = operation => !operation.startsWith("schematic-") && operation !== "eco-compare";
+  function same(a,b,copper=true) {
+    return a && a.project === b.project && (copper ? a.revision === b.revision : a.authored === b.authored) && a.disk === b.disk && a.recorded === b.recorded && a.epoch === b.epoch;
   }
   function* rows(type, values, index) {
     for (let at=0; at<values.length; at+=batchSize) yield {type,index,rows:values.slice(at,at+batchSize)};
@@ -91,13 +96,13 @@ globalThis.WaffleDesignWorker = (() => {
       const itemsChanged = !sameDoc || before.version.items !== version.items || gap && before.items !== doc.items;
       const edits = sameDoc && itemsChanged && !gap && store.orderedItemChanges?.(doc,before.version.seq,id=>before.ids.has(id));
       if (!sameDoc || itemsChanged && !edits) {
-        const ids = new Set();
+        const ids = new Set(), regions = regionsOf(doc);
         yield {type:"document",index,fields:fieldsOf(doc),pours:version?.pours};
         for (const batch of rows("items",doc.items || [],index)) {
           for (const row of batch.rows) ids.add(row.id);
           yield batch;
         }
-        next.documents.set(doc.id,{doc,version,ids,items:doc.items,regions:regionsOf(doc)});
+        next.documents.set(doc.id,{doc,version,ids,items:doc.items,regions});
         continue;
       }
       const entry = {doc,version,ids:before.ids,items:doc.items,regions:before.regions};
@@ -105,8 +110,9 @@ globalThis.WaffleDesignWorker = (() => {
       // Its fields changed and its objects did not (a refill, a board setting): the worker keeps the
       // objects it has, with their indexes, and takes the fields in place.
       if (!sameFields) {
-        yield fieldsMessage(index,doc,version,before.regions);
+        // (Noted as they are sent: a refill can land before the stream goes on.)
         entry.regions = regionsOf(doc);
+        yield fieldsMessage(index,doc,version,before.regions);
       }
       if (edits) {
         const added = new Set(edits.append.map(row=>row.id)), changes = [];
@@ -129,7 +135,7 @@ globalThis.WaffleDesignWorker = (() => {
     let worker=null, mirror=null, filling=null, epoch=0, generation=0, sequence=0, retire=0, kept=null;
     const embedded=G.location?.protocol==="file:" && !G.WaffleHost;
     const jobs=new Map(), warmedKeys=new Set();
-    const current = where => same(where,position(host,epoch)) && !host.drag?.()?.before;
+    const current = (where,copper) => same(where,position(host,epoch),copper) && !host.drag?.()?.before;
     function finish(job,error,result) {
       if (!jobs.delete(job.id)) return;
       clearTimeout(job.timer);
@@ -158,7 +164,7 @@ globalThis.WaffleDesignWorker = (() => {
     // would wait for an answer nobody asks for again. A job its caller still wants is asked again as things are now.
     function askAgain(job) {
       const at=position(host,epoch);
-      if (same(at,job.where) || !same({...at,disk:job.where.disk,recorded:job.where.recorded},job.where) ||
+      if (same(at,job.where) || !same({...at,disk:job.where.disk,recorded:job.where.recorded},job.where,job.copper) ||
         !current(at) || job.isCurrent?.()===false) return false;
       if (job.sent) worker?.postMessage({type:"cancel",id:job.id});
       jobs.delete(job.id);
@@ -197,7 +203,9 @@ globalThis.WaffleDesignWorker = (() => {
         if (data.type==="sync-error") {close(Error(data.error));return;}
         const job=jobs.get(data.id);
         if (!job || data.generation!==job.generation) return;
-        if (!current(job.where) || job.isCurrent?.()===false) {if (!askAgain(job)) cancel(job);return;}
+        if (!current(job.where,job.copper) || job.isCurrent?.()===false) {if (!askAgain(job)) cancel(job);return;}
+        // The worker stops what it runs when newer copper is sent for another request.
+        if (data.name==="AbortError" && askAgain(job)) return;
         if (data.type==="progress") {
           try { job.onProgress?.(data.result); }
           catch (error) { cancel(job,error); }
@@ -208,15 +216,15 @@ globalThis.WaffleDesignWorker = (() => {
       };
       return opened;
     }
-    async function seed(where) {
-      if (same(mirror?.where,where)) return mirror.generation;
-      if (same(filling?.where,where)) return filling.promise;
+    // The copy of the design a request reads: one that is being sent, the one the worker holds, or a new one.
+    function seed(where,copper) {
+      for (const held of [filling,mirror]) if (same(held?.where,where,copper)) return held;
       const next={where,generation:same(kept?.where,where) ? kept.generation : ++generation,documents:new Map(),membership:[]};
       filling=next;
       const messages=snapshot(where,mirror,next,next.generation);
       function wanted() {
-        if (filling!==next || !current(where)) return false;
-        for (const job of jobs.values()) if (same(job.where,where) && job.isCurrent?.()!==false) return true;
+        if (filling!==next) return false;
+        for (const job of jobs.values()) if (job.where===where && current(where,job.copper) && job.isCurrent?.()!==false) return true;
         return false;
       }
       next.promise=(async()=>{
@@ -249,23 +257,26 @@ globalThis.WaffleDesignWorker = (() => {
           if (filling===next) filling=null;
         }
       })();
-      return next.promise;
+      return next;
     }
     host.on?.("replace",()=>{epoch++;warmedKeys.clear();close();});
     host.on?.("folder-owner",()=>{epoch++;cancelWarm();warmedKeys.clear();for (const job of jobs.values()) cancel(job);});
-    host.on?.("change",()=>{cancelWarm();warmedKeys.clear();for (const job of jobs.values()) if (!current(job.where)) cancel(job);});
+    host.on?.("change",()=>{cancelWarm();warmedKeys.clear();for (const job of jobs.values())
+      if (!same(job.where,position(host,epoch),job.copper) || job.isCurrent?.()===false) cancel(job);});
     host.on?.("document",()=>{cancelWarm();});
     host.on?.("panes",()=>{cancelWarm();});
     function ask(job) {
-      const where=job.where=position(host,epoch), id=job.id=++sequence;
-      job.sent=false;job.generation=undefined;
+      const id=job.id=++sequence;
+      job.where=position(host,epoch);job.sent=false;job.generation=undefined;
       clearTimeout(retire);
       jobs.set(id,job);
       clearTimeout(job.timer);
       job.timer=setTimeout(()=>close(Error("The design worker stopped responding.")),timeoutMs);
-      seed(where).then(generation=>{
+      const copy=seed(job.where,job.copper);
+      job.where=copy.where;
+      copy.promise.then(generation=>{
         if (!jobs.has(id)) return;
-        if (!current(where) || job.isCurrent?.()===false) {if (!askAgain(job)) cancel(job);return;}
+        if (!current(job.where,job.copper) || job.isCurrent?.()===false) {if (!askAgain(job)) cancel(job);return;}
         job.generation=generation;
         job.span?.start();
         worker.postMessage({type:"run",id,generation,operation:job.operation,args:job.args,...(job.coalesce && {coalesce:true})});
@@ -277,7 +288,7 @@ globalThis.WaffleDesignWorker = (() => {
       if (!where.project || !current(where) || signal?.aborted || isCurrent?.()===false) return Promise.reject(abort());
       return new Promise((resolve,reject)=>{
         const span=G.WaffleDiagnostics?.performance?.queue("workers",operation);
-        const job={operation,args,coalesce,resolve,reject,signal,isCurrent,onProgress,span,abort:()=>cancel(job)};
+        const job={operation,copper:readsCopper(operation),args,coalesce,resolve,reject,signal,isCurrent,onProgress,span,abort:()=>cancel(job)};
         signal?.addEventListener("abort",job.abort,{once:true});
         ask(job);
       });

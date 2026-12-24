@@ -2,6 +2,7 @@
 // WaffleLiveSchematic listens to its host once. A project switch drops the live state (its "replace"
 // listener), and the state made for the next project adds no listener of its own.
 const assert = require("node:assert/strict");
+require("../../app/kernel/runtime/project-session.js");
 require("../../app/packages/schematic-authoring/live-schematic.js");
 
 const listeners = new Map();
@@ -26,4 +27,21 @@ for (const name of ["Beta", "Gamma", "Delta"]) {
   leave(L.request(host));
 }
 assert.deepEqual(counts(), {change: 1, replace: 1, "folder-owner": 1, document: 1}, "three switches add no listeners");
+// Copper that lands moves the revision and no object: the request goes on. An edit ends it, and so does a refused edit
+// that is taken back (it moves the revision alone, and the journal's count), which can leave other objects.
+let revision = 0, authored = 0, recorded = "1";
+Object.assign(host, {revision: () => revision, authoredRevision: () => authored});
+globalThis.WaffleUndoStore = {reconciledVersion: () => 0, recordedVersion: () => recorded};
+let asked = 0, signal;
+globalThis.WaffleDesignWorker = {run: (h, operation, args, o) => { asked++; signal = o.signal; return new Promise(() => {}); }};
+for (const [what, move, kept] of [["a refill", () => { revision++; }, true], ["an edit", () => { revision++; authored++; }, false],
+  ["a refused edit", () => { revision++; recorded += "+"; }, false], ["a refill with an edit nobody announced", () => { revision++; recorded += "+"; }, false]]) {
+  project = {name: what}; emit("replace"); asked = 0;
+  leave(L.request(host)); const first = signal;
+  move(); emit("change"); leave(L.request(host));
+  assert.deepEqual([first.aborted, asked], [!kept, kept ? 1 : 2], what);
+}
+recorded = undefined; leave(L.request(host));
+const unknown = signal; revision++; emit("change");
+assert.ok(unknown.aborted, "without a journal every change ends it");
 console.log("PASS live schematic listens to its host once across project switches");

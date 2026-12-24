@@ -253,7 +253,7 @@
   "packages/insights/insights-sch.js|catch": 1,
   "packages/insights/insights-ui.js|.catch": 2,
   "packages/insights/insights-ui.js|catch": 7,
-  "packages/insights/insights-ui.js|dependency": 17,
+  "packages/insights/insights-ui.js|dependency": 16,
   "packages/insights/insights.js|catch": 21,
   "packages/insights/naming.js|.catch": 1,
   "packages/insights/naming.js|catch": 2,

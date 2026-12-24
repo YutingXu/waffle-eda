@@ -34,6 +34,8 @@
 //     An iterator that yields a promise resumes when its background result is ready.
 //     dispatch(phase): start in a microtask after the edit, ahead of its frame (a request to a worker);
 //     yields(doc): not this time, the task keeps its place in the edit pipeline's phase.
+//     reads(doc): the versions of what a pass reads (null: not known), for a client that reads no poured
+//     copper: a refill that lands and leaves them as they were neither drops nor plans its work again.
 //   scheduler.plan(id?, o)   scheduler.cancel(id?)   scheduler.stats()
 globalThis.WaffleChecks = (() => {
   const G = globalThis, F = G.WaffleFindings, now = () => G.performance?.now?.() ?? Date.now(), r3 = ms => Math.round(ms * 1000) / 1000;
@@ -440,6 +442,18 @@ globalThis.WaffleChecks = (() => {
         c.deferred.clear();
       }
     }
+    // What a client reads, as its pass was planned or began. A refill can land with an edit nobody announced yet
+    // (a folder records it first), so the versions decide, not the refill's word.
+    const noteReads = (c, d) => { if (c.reads) c.noted.set(d, c.reads(d)); };
+    function unmoved(c, o) {
+      if (!c.reads || c.enabled && !c.enabled()) return false;
+      try {
+        return (c.docs?.() || []).every(d => {
+          const was = c.noted.get(d);
+          return was != null && was === c.reads(d) && (c.timer?.docs.includes(d) || c.tasks.get(c.key(d))?.d === d || !c.due(d, o));
+        });
+      } catch { return false; } // silent: probe (the plan that follows asks the same, and reports it)
+    }
     // Plan a client's work after an edit: drop what is in flight (a newer edit abandons it), then queue
     // each document that is due after the client's debounce.
     // o.since (an edit's number, edits): a client given work since that edit (a forced pass asked for after it,
@@ -450,11 +464,12 @@ globalThis.WaffleChecks = (() => {
         if (c.manual) continue; // queued by its owner (queue()), never re-planned or dropped by an edit
         if (o.since != null && (c.timer?.edit >= o.since || [...c.tasks.values()].some(t => t.edit >= o.since))) continue;
         if (o.navigation && c.keepOnNavigation?.()) continue;
+        if (o.refill && unmoved(c, o)) continue;
         cancel(c.id);
         if (c.enabled && !c.enabled()) continue;
         if (!visible()) { c.waiting = true; continue; }
         let docs;
-        try { docs = (c.docs?.() || []).filter(d => c.due(d, o)); } catch (e) { G.console?.warn?.("Checks", c.id, e); continue; }
+        try { docs = (c.docs?.() || []).filter(d => { noteReads(c, d); return c.due(d, o); }); } catch (e) { G.console?.warn?.("Checks", c.id, e); continue; }
         if (!docs.length) continue;
         const gen = c.gen, wait = o.now ? 0 : Math.max(0, +c.delay?.(o) || 0);
         const fire = () => {
@@ -506,7 +521,7 @@ globalThis.WaffleChecks = (() => {
           // The task reads the current slice through this view (each slice is a new deadline).
           const view = {timeRemaining: () => task.slice.timeRemaining(), expired: () => task.slice.expired(), get phase() { return phase; }};
           task.span?.start();
-          try { task.it = c.start(d, view, task.o); } catch (e) {
+          try { noteReads(c, d); task.it = c.start(d, view, task.o); } catch (e) {
             task.span?.end("failed"); G.console?.warn?.("Checks", c.id, e); removeTask(c, key, task); return;
           }
           stats.runs++;
@@ -577,7 +592,7 @@ globalThis.WaffleChecks = (() => {
       if (!spec?.id || typeof spec.start !== "function" || typeof spec.due !== "function" || typeof spec.key !== "function") throw Error("A check client needs id, key, due and start.");
       const old = clients.get(spec.id);
       if (old) cancel(old.id);
-      const c = {unrecorded: "idle", ...spec, tasks: new Map(), deferred: new Map(), timer: null, heavyTimer: 0, gen: 0, waiting: false};
+      const c = {unrecorded: "idle", ...spec, tasks: new Map(), noted: new WeakMap(), deferred: new Map(), timer: null, heavyTimer: 0, gen: 0, waiting: false};
       clients.set(c.id, c);
       return c;
     }
@@ -604,16 +619,18 @@ globalThis.WaffleChecks = (() => {
       // edit (painted with it, not in a frame of their own). The edits made after it and before the next frame
       // are planned once, in that frame: one check request carries them all, and at most one leaves between two
       // frames.
-      let owed = false, sent = false, post = null;
+      let owed = false, sent = false, post = null, edited = false; // edited: an owed change is more than a landed refill
       // (In a task of its own, a failure is reported as a listener's is, not thrown.)
       const planEdits = () => {
         if (!owed) return;
-        owed = false; sent = true;
-        try { if (bindProject()) notifyDocument(true); pruneLayers(); clearTimeout(replacementPlan); replacementPlan = 0; if (host === h) plan(null, {since: edits}); }
+        const refill = !edited && !replacementPlan;
+        owed = edited = false; sent = true;
+        try { const replaced = bindProject(); if (replaced) notifyDocument(true); pruneLayers(); clearTimeout(replacementPlan); replacementPlan = 0; if (host === h) plan(null, {since: edits, refill: refill && !replaced}); }
         catch (e) { G.console?.error?.(e); }
       };
-      h.on?.("change", () => {
+      h.on?.("change", detail => {
         edits++;
+        if (detail?.source !== "pours") edited = true;
         if (owed) return;
         owed = true;
         if (sent) return;

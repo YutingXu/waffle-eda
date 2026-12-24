@@ -2,7 +2,7 @@
 
 const assert=require("node:assert/strict");
 const messages=[];
-let clock=0, onRun=null, terminated=0;
+let clock=0, onRun=null, onPost=null, terminated=0, held=null; // held: the replies wait here while it is a list
 // The client's wait before it lets an unused worker go is held here and run by hand: {fn, ms} while it is set.
 const wait=globalThis.setTimeout, stop=globalThis.clearTimeout;
 let idleWait=null;
@@ -13,15 +13,19 @@ Object.defineProperty(globalThis,"performance",{configurable:true,value:{now:()=
 globalThis.WaffleWorkerPool={script() {
   return {terminate() {terminated++;},postMessage(packet) {
     messages.push(packet);
+    onPost?.(packet);
     if (packet.type==="run" && onRun) {const change=onRun;onRun=null;change();}
-    if (packet.type==="run") Promise.resolve().then(()=>this.onmessage({data:{
-      type:"result",id:packet.id,generation:packet.generation,
+    if (packet.type!=="run") return;
+    const reply=error=>this.onmessage({data:{
+      type:"result",id:packet.id,generation:packet.generation,...error,
       result:packet.operation==="query-warm" ? {documentId:packet.args?.documentId,warmed:packet.args?.kinds || ["part","net"]} : packet.generation
-    }}));
+    }});
+    if (held) held.push(reply); else Promise.resolve().then(()=>reply());
   }};
 }};
 const stamp={floor:0,assembly:7,pours:2,outer:1,items:1};
 globalThis.WaffleUndoStore={projectDocumentVersions:project=>project.documents.map(()=>({...stamp}))};
+require("../../app/kernel/runtime/project-session.js");
 require("../../app/shell/loader-workers/design-worker-client.js");
 
 function host() {
@@ -329,6 +333,100 @@ require("../support/async-suite.cjs")(async()=>{
     await run(loaded);
     assert.deepEqual(messages.map(m=>m.type),["begin","updates","commit","run"]);
     assert.deepEqual(messages[0].fields.revisionStore,{chunk:"text"});
+    // A refill that lands: a request that reads no poured copper goes on, one that may read it is cancelled as by an
+    // edit, and neither misses an edit that the refill's own record brings into the journal.
+    {
+      const listeners=[], project=Waffle.project("Poured"), [sheet,board]=project.documents;
+      for (let i=0;i<300;i++) sheet.items.push({id:"label"+i,kind:"text",text:"A",x:i,y:0});
+      const region=name=>({net:name,layer:"Top",polygon:"p",data:name});
+      board.pcbDrawing={annotations:{},pours:["a","b","c"].map(region),pourSignatures:{p:"0"}};
+      let revision=1, authored=1;
+      const h={project:()=>project,revision:()=>revision,authoredRevision:()=>authored,on:(name,fn)=>{if (name==="change") listeners.push(fn);}};
+      U.reset(project);U.sync(project);
+      const land=pours=>{
+        board.pcbDrawing.pours=pours;board.pcbDrawing.pourSignatures={p:String(++revision)};
+        U.record(project,{doc:board,items:[],fields:["pcbDrawing","sourcePourSignature"]});
+        for (const fn of listeners) fn({source:"pours"});
+      };
+      const refill=()=>land([board.pcbDrawing.pours.at(-1),region("n"+revision)]);
+      const change=text=>{sheet.items[0].text=text;U.touch(project);U.sync(project);};
+      const edit=text=>{change(text);revision++;authored++;for (const fn of listeners) fn({});};
+      const ask=(operation,o)=>WaffleDesignWorker.run(h,operation,{docId:sheet.id},o), types=()=>messages.map(m=>m.type);
+      // What the worker holds of the board's regions after these messages (design-worker.js refield).
+      let regions=[];
+      const receive=()=>{
+        for (const m of messages.splice(0)) {
+          if (m.type==="document" && m.fields.kind==="pcb") regions=m.fields.pcbDrawing.pours.map(r=>r.net);
+          if (m.type==="fields" && m.regions) {let k=0;const old=regions;regions=Array.from(m.regions.keep,at=>at<0 ? m.regions.fresh[k++].net : old[at]);}
+        }
+      };
+      messages.length=0;
+      const first=await ask("schematic-live");receive();
+      for (const operation of ["schematic-live","schematic-insights","eco-compare"]) {
+        onRun=()=>{refill();refill();refill();};
+        assert.equal(await stopped(ask(operation)),null,operation+" goes on over three refills");
+        assert.deepEqual(types(),["run"],"asked once, of the copy the worker has");messages.length=0;
+        onRun=()=>edit(operation);
+        assert.equal(await stopped(ask(operation)),"AbortError","an edit cancels it");
+        onRun=()=>{refill();edit(operation+" 2");refill();};
+        assert.equal(await stopped(ask(operation)),"AbortError","also one between two refills");
+        onRun=()=>{sheet.items[1].text=operation;U.touch(project);U.sync(project);refill();};
+        assert.equal(await stopped(ask(operation)),"AbortError","and one nobody announced");
+        messages.length=0;
+        assert.equal(await stopped(ask(operation)),null);
+        assert.equal(messages.find(m=>m.type==="updates")?.rows[0][1].text,operation,"the next request reads it");
+        messages.length=0;
+      }
+      held=[];
+      const followed=ask("schematic-nets",{isCurrent:(at=>()=>revision===at)(revision)});
+      while (!held.length) await new Promise(resolve=>wait(resolve,0));
+      refill();
+      assert.equal(await stopped(followed),"AbortError","a caller that follows the revision itself is told at once");
+      held=null;
+      for (const operation of ["query-search","find-search","pcb-creepage-evidence"]) {
+        onRun=refill;
+        assert.equal(await stopped(ask(operation)),"AbortError",operation+" may read copper");
+      }
+      messages.length=0;
+      assert.ok(await ask("query-search")>first,"and reads the newest");
+      assert.ok(types().includes("fields"));
+      // A copy is sent in slices: copper that lands between two of them neither stops it nor is lost.
+      for (const type of ["begin","document","fields"]) {
+        if (type==="fields") {board.grid=.5;U.record(project);revision++;authored++;}
+        else {U.reset();elapse();regions=[];U.sync(project);}
+        messages.length=0;
+        let landed=0;
+        onPost=m=>{if (m.type===type && (type!=="document" || m.fields.kind==="pcb")) {onPost=null;landed++;refill();}};
+        assert.equal(await stopped(ask("schematic-live")),null);
+        assert.equal(landed,1);
+        assert.equal(types().filter(type=>type==="begin").length,1);
+        await ask("query-search");receive();
+        assert.deepEqual(regions,board.pcbDrawing.pours.map(r=>r.net),"the worker has the board's own regions: "+type);
+      }
+      // Newer copper sent for a search stops what the worker runs: that is asked again, once.
+      messages.length=0;held=[];
+      const settle=async()=>{for (let i=0;i<40;i++) await new Promise(resolve=>wait(resolve,0));};
+      const check=ask("schematic-live");
+      await settle();refill();
+      const search=ask("query-search");
+      await settle();
+      assert.deepEqual(types(),["run","begin","fields","commit","run"]);
+      const [checked,searched]=held.splice(0);
+      checked({result:undefined,error:"The design request was cancelled.",name:"AbortError"});searched();
+      await settle();
+      assert.equal(messages.at(-1).operation,"schematic-live");
+      assert.equal(messages.at(-1).generation,await search);
+      for (const reply of held.splice(0)) reply();
+      assert.equal(await check,await search);
+      // One that joins a copy another request is being sent follows it when a search needs newer copper.
+      edit("joined");
+      const joined=ask("schematic-live");refill();
+      const later=ask("query-search"), both=ask("schematic-insights");
+      await settle();
+      for (const reply of held.splice(0)) reply();
+      held=null;
+      assert.equal(await joined,await later);assert.equal(await both,await later);
+    }
     U.reset();
     globalThis.WaffleUndoStore=stub;
   }
