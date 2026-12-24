@@ -138,7 +138,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `board-cutouts` | Board cutouts… | design | `set_board_outline` |
 | `board-dimensions` | Edit dimensions… | design | `set_board_outline` |
 | `board-edit-vertices` | Edit outline vertices | design | `set_board_outline` |
-| `board-properties` |  | packages/onboarding-compat/altium-keys.js registerAction | interactive only: opens the Properties panel on a double-clicked object; headless edits use run_command. |
+| `board-properties` | Properties of the selected object | packages/onboarding-compat/altium-keys.js registerAction | interactive only: opens the Properties panel on a double-clicked object; headless edits use run_command. |
 | `board-shape` | Define from selected objects… | design | `set_board_outline` |
 | `board-wizard` | Board wizard… | design | `set_board_outline` |
 | `bom` | Bill of materials… | reports | `generate_bom` |
@@ -443,7 +443,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `move-object` | Move object | shell/commands-keymap/keymap.js | `move_component` |
 | `move-panel` | Move panel… | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `move-properties` | Properties of the moving object | packages/schematic-authoring/altium-tools.js registerAction | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
-| `move-selection` | Move selection | packages/onboarding-compat/altium-keys.js registerAction | `move_component` |
+| `move-selection` | Move selection | shell/commands-keymap/keymap.js | `move_component` |
 | `multichannel` | Multichannel… | project | `replicate_layout` |
 | `navigator-panel` | Navigator | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Navigator: list_nets, list_components and query. |
 | `net-click` |  | packages/onboarding-compat/altium-keys.js registerAction | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). render highlight draws a net. |

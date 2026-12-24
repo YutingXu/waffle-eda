@@ -130,6 +130,7 @@ PDN = "app/packages/pdn/pdn.js"
 ADAPTER_OWNERS = {("BR01", COPPER_SOLVER): ("WaffleSolverServe", "WaffleSolverClient")}
 ADAPTER_OWNERS["LA04", "app/packages/tables/table-visual.js"] = ("projectedCell",)
 
+KEYMAP = "app/shell/commands-keymap/keymap.js"
 LIBRARY_PANEL = "app/packages/library/library-panel.js"
 LIBRARY_PANEL_UI = "app/packages/library/library-panel-ui.js"
 RELEASE = "app/shell/project-io-staging/release.js"
@@ -191,7 +192,8 @@ ADAPTERS = {
         "app/packages/drc/drc-markers.js app/packages/schematic-authoring/sch-markers.js"),
     "BR03": adapter_sites("pipe-frames.js", r'\b(?:readSync|writeSync|writevSync)\s*\(',
         """mcp/board-runner.js mcp/headless.js"""),
-    "CQ01": adapter_sites("sharedGroups", r"""\[\s*["']P W["']\s*,\s*["']route["']""", "app/shell/commands-keymap/keymap-presets.js"),
+    "CQ01": {**adapter_sites("sharedGroups", r"""\[\s*["']P W["']\s*,\s*["']route["']""", "app/shell/commands-keymap/keymap-presets.js"),
+             **adapter_sites("sharedGroups:G", r"\bDEFAULTS\s*\.\s*slice\b", KEYMAP)},
     "HS06": adapter_sites("labelTranslator", r'\bfunction\s+t\s*\(', "app/shell/prefs-theme-i18n/theme-editor.js"),
     "QA01": adapter_sites("chrome_cdp", r'Sec-WebSocket-Key|\b0x81\b',
         """scripts/collab-demo.py scripts/gpu-pixels.sh scripts/perf-canvas.sh scripts/perf-gpu.sh
@@ -1014,7 +1016,7 @@ LISTENERS = "h.onEdit(d => index()); h.on?.('change', refresh); function refresh
 # legacy mirror's artwork corrected: Waffle.placedFootprint(defs, part, doc), the one owner. Reading
 # def.footprint for a placed part draws, exports or checks the default under a part that names another
 # footprint; Waffle.resolveFootprint on the stored definition skips the legacy-mirror correction.
-PLACED_ROOTS = ("app", "mcp")
+SCRIPT_ROOTS = ("app", "mcp")
 # A stored definition looked up by a placed part: get(x.def), defOf(defs, x.def), libDef(env, x.def), defs[x.def].
 PLACED_LOOKUP = r"(?:(?:\w|\.|\?\.)*\s*\(\s*(?:[\w.]+\s*,\s*)?\w+\.def\s*\)|[\w.]+\s*(?:\?\.)?\[\s*\w+\.def\s*\])"
 PLACED_INLINE = re.compile(r"(?:\(\s*(?:[\w.]+\s*,\s*)?[\w.]+\.def\s*\)|\[\s*\w+\.def\s*\])\s*\??\.\s*footprint\b(?!s|Name)|"
@@ -1073,16 +1075,129 @@ def placed_footprint_findings(path, source):
             yield offsets[n], "placed part reads def.footprint; ask Waffle.placedFootprint(defs, part, doc)"
 
 
-def placed_footprint_scan(root):
+# A document is found by its ID or name through Waffle.findDocument(project, ref, kind): the ID wins, a name
+# matches in any letter case, and a name that several documents share is refused. Any other lookup by name is a
+# copy of that rule. This follows a list of documents through filter, sort and the like and through the
+# variables that hold it. A callback that picks documents (find, filter, some) may not read a name at all; a loop
+# or a map may not compare one or key a table by it. A document handed to a helper that reads its name,
+# or taken by its index, is not seen.
+DOCUMENT_LIST = re.compile(r"\b(?:\w*[dD]ocuments(?:\s*\(\s*\))?|docs|\w*[sS]heets|\w*[bB]oards|doc(?:ument)?sOf\s*\([^()]*\))(?![\w$(])")
+LIST_END = re.compile(r"(?:\s*(?:\|\||\?\?)\s*\[\s*\])?[\s)\]]*")
+LIST_CALL = re.compile(r"\??\.\s*(\w+)\s*\(")
+LIST_HOLDER = re.compile(r"([\w$]+)\s*=\s*(?:Array\s*\.\s*from\s*\()?[\[(.\s]*(?:[\w$]+\s*(?:\(\s*\))?\s*\??\.\s*)*$")
+LIST_LOOP = re.compile(r"\bfor\s*\(\s*(?:const|let|var)\s+(\{[^{}]*\}|[\w$]+)\s+of\s[^;{}]*$")
+LIST_KEEPS = {"filter", "slice", "sort", "toSorted", "reverse", "toReversed", "concat", "values"}
+LIST_PICKS = {"find", "findLast", "findIndex", "findLastIndex", "filter", "some", "every"}
+LIST_WALKS = {"map", "flatMap", "forEach"}
+CALLBACK = re.compile(r"\s*(?:async\s+)?(?:function\b\s*\w*\s*)?\(?\s*(?P<v>\{[^{}]*\}|[A-Za-z_$][\w$]*)[^=(){]*\)?\s*(?:=>|\{)")
+NAMES_SEARCHED = re.compile(r"\s*\??\.\s*(?:indexOf|lastIndexOf|includes|find(?:Last)?(?:Index)?|some)\s*\(")
+# A name beside an equality, given to a lookup, in an array that is searched, or the key of a pair or a table.
+NAME_COMPARED = (r"{0}(?:[\s)]|(?:\|\||\?\?)\s*(?:\"[^\"]*\"|'[^']*')?\s*(?=\))|\??\.\s*\w+\s*\(\s*\))*[!=]==?|"
+                 r"(?:[!=]==?\s*|\b(?:includes|has|get|indexOf)\s*\(\s*|^\s*\[\s*)(?:[\w.]*\(\s*)*{0}|"
+                 r"\[[^\[\]]*{0}[^\[\]]*\]\s*(?:\??\.\s*(?:includes|indexOf|some)\b|(?:\?\?|\|\|)?=(?!=))")
+# Lines that compare a name for another purpose, or match loosely on purpose.
+DOCUMENT_NAME_READS = {
+    # Queries, note fields and mentions match text someone is typing. A name that fits no document or several
+    # has its own answer there, a hint or unresolved text, where Waffle.findDocument would throw.
+    "app/kernel/records/note-fields.js": (
+        "docsOf(project).filter(d=>d.id===query.sheet||lower(d.name)===lower(query.sheet))", "lower(d.name)!==lower(query.sheet)) continue;",
+        "docsOf(project).find(d=>d.id===q.sheet || lower(d.name)===lower(q.sheet))"),
+    "app/packages/query/design-query-context.js": ("(d.id === name || d.name === name)) matches.push([d,d]);",),
+    "app/packages/query/query-lint.js": ("lower(d.name) === lower(parsed.sheet)",),
+    "app/packages/notebook-authoring/mentions.js": ('if (lower(d.name) === key) return {kind: "sheet"',),
+    "app/packages/slides-views/links.js": ("doc.name.toLowerCase() === token",),
+    # Is the name taken?
+    "app/shell/commands-keymap/commands-headless.js": ('fail("A document is already named "', 'if (p.documents.some(d => d !== doc && String(d.name || "").toLowerCase() === key))'),
+    "app/shell/project-io-staging/editor-files.js": ("if (folder.documents().some(d => d.id !== id && d.kind === kind",),
+    # Did this document's name change since it was read or drawn?
+    "app/kernel/model/signals.js": ("hit.items === sheet.items && hit.name === sheet.name",),
+    "app/shell/palette-search/search-index.js": ("ds.name !== d.name + SEP + d.kind",),
+    "app/shell/navigation/navigator-panel.js": ("c.doc !== d || c.name !== d.name",),
+    "app/shell/workbench/workbench.js": ("if(label.textContent!==doc.name)",),
+    # Sheets that are not documents: a drawing's own and a spreadsheet's.
+    "app/packages/drawings/drawing.js": ("D.sheets.find(s => s.id === ref || s.name === ref)",),
+    "app/packages/library/library-import-dblib.js": ("sheets.find(s => norm(s.name) === norm(opts.sheet))", "state.xlsx.sheets.find(s => s.name === state.sheetName)"),
+}
+
+
+def listed_documents(source):
+    """(start, end, parameter, method) of every callback and loop body that takes documents from a list."""
+    lists, held = [(m.start(), m.end()) for m in DOCUMENT_LIST.finditer(source)], set()
+    while lists:
+        start, at = lists.pop()
+        loop = LIST_LOOP.search(source, max(0, start - 200), start)
+        if loop:
+            body = end_of(source, source.index("(", loop.start()), ")")
+            body += re.match(r"\s*", source[body:]).end()  # a block, or one statement
+            end = end_of(source, body, "}") if source[body:body + 1] == "{" else source.find(";", body) % (len(source) + 1)
+            yield body, end, loop[1], "for"
+        while True:
+            at = LIST_END.match(source, at).end()
+            call = LIST_CALL.match(source, at)
+            if not call:
+                break
+            end = end_of(source, call.end() - 1, ")")
+            taken = CALLBACK.match(source, call.end(), end)
+            if taken and call[1] in LIST_PICKS | LIST_WALKS:
+                searched = call[1] == "map" and NAMES_SEARCHED.match(source, end)
+                yield taken.end(), end - 1, taken["v"], "find" if searched else call[1]
+            if call[1] not in LIST_KEEPS:
+                break
+            at = end
+        holder = LIST_HOLDER.search(source, max(0, start - 200), start)
+        if holder and not call and re.match(r"[,;}\w]|$", source[at:at + 1]) and (holder.start(), at) not in held:
+            held.add((holder.start(), at))
+            depth, block = 0, at  # to the end of the enclosing block
+            while block < len(source) and depth >= 0:
+                depth += (source[block] in "({[") - (source[block] in ")}]")
+                block += 1
+            uses = re.compile(r"(?<![\w$.])" + re.escape(holder[1]) + r"(?![\w$(])")
+            lists += [(m.start(), m.end()) for m in uses.finditer(source, at, block)]
+
+
+def document_name_findings(path, raw):
+    """Offsets of a listed document's name compared outside the owner."""
+    if path == MODEL or not DOCUMENT_LIST.search(raw):
+        return
+    allowed, source, hits = DOCUMENT_NAME_READS.get(path, ()), IGNORED.sub(lambda m: blank(m[0]), raw), set()
+    for start, end, taken, method in listed_documents(source):
+        if taken.startswith("{"):
+            field = re.search(r"[{,]\s*name\b\s*(?::\s*([\w$]+))?", taken)
+            if not field:
+                continue
+            name = r"(?<![\w$.])" + re.escape(field[1] or "name") + r"\b(?!\s*:)"
+        else:
+            name = r"(?<![\w$.])" + re.escape(taken) + r"\s*\??\.\s*name\b"
+        for hit in re.finditer(name if method in LIST_PICKS else NAME_COMPARED.replace("{0}", name), source[start:end]):
+            hits.add(start + hit.start())
+    for at in sorted(hits):
+        line = raw[raw.rfind("\n", 0, at) + 1:].split("\n", 1)[0]
+        if not any(snippet in line for snippet in allowed):
+            yield at, "a document looked up by name; ask Waffle.findDocument(project, ref, kind)"
+
+
+CHORD = re.compile(r"(?:\*\s*16|<<\s*4)\s*[+|]")
+
+
+def key_reader_findings(path, raw):
+    """A key press finds its command through WaffleKeymap.nodeFor, which knows the readings of a layout."""
+    if path == KEYMAP or "eventKey" not in raw:
+        return
+    for match in CHORD.finditer(IGNORED.sub(lambda m: blank(m[0]), raw)):
+        yield match.start(), "a chord made from eventKey(); find the command with WaffleKeymap.nodeFor"
+
+
+def repository_scan(root):
+    """The rules that hold in every script of app/ and mcp/, not at listed sites."""
     failed = False
-    for base in PLACED_ROOTS:
-        for file in sorted((root / base).rglob("*.js")):
+    for base in SCRIPT_ROOTS:
+        for file in sorted(f for f in (root / base).rglob("*") if f.suffix in (".js", ".cjs", ".mjs")):
             rel = file.relative_to(root).as_posix()
             if "/vendor/" in rel or rel.startswith("app/extensions/packages/") or rel.endswith("source.js"):
                 continue
             source = file.read_text(encoding="utf-8", errors="replace")
-            for index, reason in placed_footprint_findings(rel, source):
-                print(f"{rel}:{source.count(chr(10), 0, index) + 1}: placed footprint: {reason}")
+            for index, reason in (*placed_footprint_findings(rel, source), *document_name_findings(rel, source), *key_reader_findings(rel, source)):
+                print(f"{rel}:{source.count(chr(10), 0, index) + 1}: {reason}")
                 failed = True
     return failed
 
@@ -1204,6 +1319,7 @@ def controls():
         ("LA04", "app/packages/tables/table-visual.js",
          "function projectedCell(s,rows,r,c){return T.merged(s,rows[r].id,s.columns[c].id);} function draw(){return projectedCell(s,rows,r,c);}",
          "const merge=T.merged(s,shown.rows[r].id,s.columns[c].id);"),
+        ("CQ01", KEYMAP, "return {sharedGroups:G};", "const place = DEFAULTS.slice(0, 25);"),
         ("CQ02", "app/shell/workbench/context-menu.js", "WaffleKeymap.documentFitEntry()",
          '["Fit document", "fit-document"]'),
         ("CQ02", "native/macos/main.swift", 'webView.evaluateJavaScript("window.WaffleKeymap.documentFitRegistration()")',
@@ -1287,6 +1403,21 @@ def controls():
     stackup = "app/packages/pcb-stackup/stackup.js"
     if list(placed_footprint_findings(stackup, "const def = defs?.get?.(p.def);\nif (def?.footprint && !seen.has(def)) {seen.add(def); out.push(def);}")):
         raise SystemExit("single-owner placed footprint control failed: definition editor")
+    asked = 'const doc = Waffle.findDocument(p, a.document_id, "pcb"); const used = new Set(p.documents.map(d => d.name)); for (const d of docs) print(d.name);'
+    for copy in ("p.documents.find(d => d.id === ref || d.name === ref);", "(p.documents || []).find(d =>\n  d.kind === kind && (d.name ?? \"\").toLowerCase() === low\n);",
+                 'p.documents.filter(d => d.kind === "pcb").find(function (d) { return same(d.name, ref); });', "host.documents().some(x => refs.includes(x.name));",
+                 "p.documents.find(({id, name: n}) => id === ref || n === ref);", "docs.findIndex((d, i) => [d.id, d.name].includes(ref));",
+                 'const all = project.documents.filter(d => d.kind === "schematic");\nuse(all); scope.map(x => all.find(d => d.id === x) || all.find(d => up(d.name) === up(x)));',
+                 "p.documents.map(d => d.name).indexOf(ref);", "for (const d of project.documents) { if (d.name !== ref) continue; use(d); }",
+                 "for (const {id, name} of docs) if (lower(name) === key) return id;", "const byName = new Map(docsOf(p).map(d => [d.name, d]));",
+                 "for (const d of docs) byName[d.name] = d;"):
+        if list(document_name_findings(EDITOR, asked)) or not list(document_name_findings(EDITOR, asked + "\n" + copy)):
+            raise SystemExit("single-owner document name control failed: " + copy)
+    keys = "app/shell/workbench/start-page.js"
+    asked = "const n = keymap.nodeFor(keymap.table().root, e, s, true); if (keymap.eventKey(e) < 0) return;"
+    for copy in ("const n = root.get(key * 16 + keymap.eventMask(e, key));", "const chord = keymap.eventKey(e) << 4 | mods;"):
+        if list(key_reader_findings(keys, asked)) or not list(key_reader_findings(keys, asked + "\n" + copy)):
+            raise SystemExit("single-owner key reader control failed: " + copy)
     kit = {
         "KIT01": ("if ((ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) odd = !odd;", "if (K.crosses(x, y, ax, ay, bx, by)) odd = !odd;"),
         "KIT02": ("while (parent[i] !== i) i = parent[i] = parent[parent[i]];", "const r = sets.find(i);"),
@@ -1345,7 +1476,7 @@ def main():
                 print(f"{path}:{source.count(chr(10), 0, index) + 1}: {row}: {reason}")
                 failed = True
     if not args.row and not args.path:
-        failed = placed_footprint_scan(args.root) or failed
+        failed = repository_scan(args.root) or failed
     if not args.row:
         for finding in kit_findings(args.root):
             print(finding)

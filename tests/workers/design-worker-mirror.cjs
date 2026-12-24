@@ -2,10 +2,11 @@
 // The design worker's mirror (app/shell/loader-workers/design-worker.js): a board's fields replaced in
 // place, with the poured regions the sender did not send again taken from the ones held here.
 // Node: node tests/workers/design-worker-mirror.cjs
-const assert=require("node:assert/strict");
+const assert=require("node:assert/strict"),path=require("node:path");
 const posted=[];
 globalThis.postMessage=message=>posted.push(message);
-globalThis.importScripts=()=>{};
+globalThis.importScripts=(...files)=>{for (const file of files) if (file.endsWith("packed-board.js")) require(path.join(__dirname,"../../app/shell/loader-workers",file));};
+require("../support/packed-mirror.cjs").guard();
 require("../../app/shell/loader-workers/design-worker.js");
 const send=data=>globalThis.onmessage({data});
 const settle=()=>new Promise(resolve=>setTimeout(resolve,0));

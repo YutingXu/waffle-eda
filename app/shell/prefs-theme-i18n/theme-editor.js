@@ -70,7 +70,7 @@ globalThis.WaffleThemeEditor = (() => {
     }}), side);
     // One status line for the dialog's life: a live region is announced only if it exists before its text arrives.
     const line = k.statusLine("");
-    const d = WaffleShell.dialog({title: t("Customise theme"), size: "large", status: line, height: 640, labelWidth: 160, className: "the-dialog",
+    const d = WaffleShell.dialog({scope: "app", title: t("Customise theme"), size: "large", status: line, height: 640, labelWidth: 160, className: "the-dialog",
       toolbar: [k.toolbarField(t("Name"), name), k.toolbarField(t("Based on"), base), "->", searchWrap], body: [body],
       initialFocus: () => name,
       actions: [

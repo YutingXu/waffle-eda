@@ -347,6 +347,8 @@ interface WaffleModelAPI {
     byName(project: Project, name: string): AssemblyVariant | null;
     find(project: Project, ref: VariantRef): AssemblyVariant | null;
     current(project: Project, requested?: VariantRef): AssemblyVariant | null;
+    /** What an output that follows the active variant says when that variant is gone, else "". */
+    lost(project: Project): string;
     outputVariant(project: Project, requested?: VariantRef): AssemblyVariant | null;
     forOutput(project: Project, requested?: VariantRef): Project;
   };
@@ -438,6 +440,10 @@ interface WaffleModelAPI {
   /** What a board expects: its sheets, the keys other shared boards hold, and whether it expects a part of its sheets. */
   boardExpects(project: Project, board: WaffleDocument | DocumentBase, scope?: "*" | string[]): {sheets: Set<string>; away: {links: Set<string>; refs: Set<string>} | null; print: string;
     expects(part: {link?: string; links?: readonly string[]; ref?: string}): boolean};
+  /** What an output or a command for one board is about: its documents, the parts it expects and the findings on some documents. No board: the whole project. */
+  coverage(project: Project, board: WaffleDocument | DocumentBase | null | undefined): {board: WaffleDocument | DocumentBase | null; sheets: Set<string> | null;
+    hasDocument(doc: WaffleDocument | DocumentBase): boolean; hasPart(part: {link?: string; links?: readonly string[]; ref?: string}): boolean;
+    concerns(documents: (WaffleDocument | DocumentBase | undefined)[]): boolean};
   connectivity(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, nodes?: [string, string][] | null): SheetConnectivity;
   sheetEntry(project: Project, doc: WaffleDocument | DocumentBase, defs?: Map<string, Definition>, host?: any): any;
   sheetNets(project: Project, doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, host?: any): SheetConnectivity;
@@ -657,6 +663,7 @@ declare var WaffleODB: WaffleGen<"WaffleODB">; // app/odb.js
 declare var WaffleODBCard: WaffleGen<"WaffleODBCard">; // app/packages/fab-outputs/release-odb.js
 declare var WaffleODBData: WaffleGen<"WaffleODBData">; // app/odb-eda.js
 declare var WaffleOverlayScroll: WaffleGen<"WaffleOverlayScroll">; // app/shell/ui/overlay-scroll.js
+declare var WafflePackedBoard: WaffleGen<"WafflePackedBoard">; // app/kernel/model/packed-board.js
 declare var WafflePackedStore: WaffleGen<"WafflePackedStore">; // app/kernel/model/packed-store.js
 declare var WafflePaneHost: WaffleGen<"WafflePaneHost">; // app/shell/workbench/pane-host.js
 declare var WaffleParameterManager: WaffleGen<"WaffleParameterManager">; // app/packages/schematic-authoring/parameter-manager.js

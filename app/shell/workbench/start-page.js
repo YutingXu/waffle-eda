@@ -417,7 +417,7 @@ globalThis.WaffleStartPage = (() => {
         }
         target.append(line);
       }
-      guidePanel = WaffleShell.dialog({title:"Getting started", body:[body], frame:"banded", className:"sp-guide"});
+      guidePanel = WaffleShell.dialog({scope:"app", title:"Getting started", body:[body], frame:"banded", className:"sp-guide"});
     } catch (error) {
       if (dialog.open && opened === generation) status(error.message, true);
     }
@@ -542,7 +542,7 @@ globalThis.WaffleStartPage = (() => {
     globalThis.WaffleNavCommon?.shortcutTitle(skip, "Continue to editor", "Escape");
     rightHead.append(skip);
     d.append(body);
-    WaffleShell.adoptDialog(d, {title, body, defaultAction:false});
+    WaffleShell.adoptDialog(d, {title, body, scope:"app", defaultAction:false});
 
     const keymap = globalThis.WaffleKeymap, shortcuts = new Map();
     for (const b of [fresh, openProject]) {
@@ -574,12 +574,9 @@ globalThis.WaffleStartPage = (() => {
       }
       if (!keymap) return;
       if (!(e.metaKey || e.ctrlKey || e.altKey) && e.target.closest("input,textarea,select,[contenteditable]")) return;
-      const key = keymap.eventKey(e);
-      if (key < 0) return;
-      const kind = host()?.doc?.()?.kind || "schematic";
-      const bindings = keymap.table().root.get(key * 16 + keymap.eventMask(e, key))?.bindings || [];
-      const command = keymap.firstPass(bindings, {kind, tool:"select", documentId:"welcome"}, true);
-      const action = shortcuts.get(command?.command?.action || command?.id);
+      const state = keymap.stateOf({kind: host()?.doc?.()?.kind || "schematic", canvas: true});
+      const command = keymap.firstPass(keymap.nodeFor(keymap.table().root, e, state, true)?.bindings || [], state, true);
+      const action = shortcuts.get(command?.command.action);
       if (action) {e.preventDefault(); action.b.click();}
     });
     d.addEventListener("dragover", e => { e.preventDefault(); });

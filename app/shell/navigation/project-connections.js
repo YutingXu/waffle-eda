@@ -25,7 +25,7 @@ globalThis.WaffleProjectConnections = (() => {
       {value:setting, label:"Net identifier scope", name:"project-net-scope"});
     const source = H().sourceAutomatic(project) ? node("p", "Altium selected Automatic. This working copy keeps " + name(setting) + " as you edit. Select Automatic to follow future changes.") : null;
     const dialog = globalThis.WaffleShell.dialog({
-      title:"Cross-sheet connections", scope:"project",
+      title:"Cross-sheet connections",
       body:[source, K.section("Net identifier scope", {quiet:true}, scope), node("p", "Power ports connect globally in every mode except Strict-hierarchical.")],
       actions:[{label:"Cancel", role:"dismiss"}, {label:"Apply", role:"primary", run() {
         const chosen = scope.querySelector("input:checked")?.value;

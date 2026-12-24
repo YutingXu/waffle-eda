@@ -257,10 +257,10 @@ globalThis.WaffleEditSelection = (() => {
     const beforePolys=W?.wireSnapshot(doc,defs,gone,query)||[];
     A.takeItems(doc,ids);
     const pruned=beforePolys.length?W.finish(doc,defs,[],{beforePolys,query,invalidate}):[];
-    const meanders=doc.kind==="pcb" && A.pruneOrphanMeanders(doc,ids);
+    if(doc.kind==="pcb")A.pruneOrphanMeanders(doc,ids);
     const rules=targets.some(i=>i.calculation?.primaryAssertionId||i.calculation?.assertions?.length);
     if(rules)globalThis.WaffleCalculations?.syncRules(project);
-    return {pruned,touched:[{doc,items:[...gone,...pruned],...(meanders?{fields:["lengthTuning"]}:null)},...(rules?[{fields:["rules"]}]:[])]};
+    return {pruned,touched:[{doc,items:[...gone,...pruned]}]};
   }
   function netChange(doc,want,now){
     const items=new Map(doc.items.map(i=>[i.id,i]));

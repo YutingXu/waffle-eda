@@ -37,7 +37,8 @@ globalThis.WaffleCalculations = (() => {
     if (G.location?.protocol === "file:" && !G.WaffleCalculationWorkerSource) {
       return G.WaffleLazy.need("WaffleCalculationWorkerSource").then(() => request(task, signal));
     }
-    if (!G.WaffleWorkerPool) return Promise.resolve().then(() => {
+    // Node has no Worker, also when another module brought the pool.
+    if (!G.WaffleWorkerPool || !G.Worker) return Promise.resolve().then(() => {
       if (signal?.aborted) throw abort();
       return graph().task(task);
     });

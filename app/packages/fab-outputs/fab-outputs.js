@@ -2409,8 +2409,9 @@ globalThis.WaffleFabOutputs = (() => {
         outcome = "completed";
         return result;
       } catch (error) {
-        if (download.signal.aborted || error?.name === "AbortError") outcome = "cancelled";
-        throw error;
+        if (!download.signal.aborted && error?.name !== "AbortError") throw error;
+        outcome = "cancelled";
+        throw Object.assign(Error("Cancelled."), {name: "AbortError"});
       } finally { timing?.end(outcome); }
     }
     // A file and the full ZIP use the same settled analysis and revision checks.

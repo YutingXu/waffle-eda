@@ -21,7 +21,7 @@ globalThis.WaffleKeymapEditor = (() => {
     presetPick.onchange=()=>{api.setPreset(presetPick.value);status("Preset: "+I.presetTitle(presetPick.value)+". Your own bindings still apply on top.");};
     const restore={label:"Restore defaults…",role:"utility",run:async()=>{
       if(!I.userCount())return false;
-      if(globalThis.WaffleShell?.confirm&&!await globalThis.WaffleShell.confirm("Remove all of your key bindings and return to the preset?",{title:"Restore defaults for keyboard shortcuts?",confirmLabel:"Restore defaults",danger:true}))return false;
+      if(globalThis.WaffleShell?.confirm&&!await globalThis.WaffleShell.confirm("Remove all of your key bindings and return to the preset?",{title:"Restore defaults for keyboard shortcuts?",scope:"app",confirmLabel:"Restore defaults",danger:true}))return false;
       api.resetAll();status("All bindings reset to the preset.");return false;
     }};
 
@@ -83,7 +83,7 @@ globalThis.WaffleKeymapEditor = (() => {
     const showStatus=()=>{lineText.textContent=note||hint;};
     let recording=null,pending=0,off=()=>{};
     // Enter in the search or a select changes nothing, as before the builder: Close is not the Enter default.
-    const d=WaffleShell.dialog({title:"Keyboard shortcuts",label:"Keyboard shortcuts editor",className:"keymap-dialog",size:"large",height:720,
+    const d=WaffleShell.dialog({scope:"app", title:"Keyboard shortcuts",label:"Keyboard shortcuts editor",className:"keymap-dialog",size:"large",height:720,
       // The preset select stays at the head's end: at 880 px the band cannot hold it beside the search whole.
       headActions:[presetPick],toolbar:[searchWrap,seg,scope],body:[pane],status:line,initialFocus:search,
       actions:[{label:"Import…",role:"utility",run:()=>importKeys().then(()=>false)},{label:"Export…",role:"utility",run:()=>exportKeys().then(()=>false)},restore,

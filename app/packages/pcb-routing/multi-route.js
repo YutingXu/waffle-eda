@@ -173,7 +173,6 @@ globalThis.WaffleMultiRoute = (() => {
   async function interactive() {
     if (!host) return;
     const d = host.doc?.();
-    if (d?.kind !== "pcb") { host.info("Open a board layout to multi-route."); return; }
     const ids = host.selection?.() || [];
     const nets = new Set(d.items.filter(i => ids.includes(i.id) && i.net && (i.kind === "track" || i.kind === "via")).map(i => i.net));
     if (nets.size < 2) { host.info("Interactive Multi-Routing: select tracks or vias on two or more nets first, then run it again."); return; }
