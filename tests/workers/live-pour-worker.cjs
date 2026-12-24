@@ -1010,7 +1010,7 @@ async function basisOfOtherCopper(how) {
     await quiet("an edit no pour reads", 0);
     H.edit(() => {sig.x = x + 1;}); await quiet("moved away again", 1);
     H.edit(() => {sig.x = x;}); await quiet("put back again", 1);
-    assert.deepEqual(pour.copperBasis, healed, "the same copper keeps its basis");
+    assert.equal(pour.copperBasis, healed, "the same copper keeps its basis, as the same object: the row is not written again");
     // Undo and Redo give the basis back with the copper it is of.
     for (let k = 0; k < 5; k++) H.jump(-1);
     await quiet("undone to the first copper", 0);
