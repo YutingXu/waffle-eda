@@ -288,9 +288,8 @@ globalThis.WaffleFolderProjectUI = (() => {
     const U = globalThis.WaffleUndoStore;
     let session, fileSession, journal, off, subscribed, outcome = "failed", lost = 0;
     // What the folder puts into the project the editor shows enters its undo store as an outside change. A drag makes way
-    // for a change on disk (makeWay). What is read late is only added, one after another while the window is in use:
-    // it enters behind the step of the drag (held).
-    const makeWay = (project, run) => ctx.project() === project ? ctx.outside(run) : run();
+    // for a change on disk. What is read late is only added, one after another while the window is in use: it enters
+    // behind the step of the drag (held).
     function enter(project, apply, changed, late = false) {
       if (ctx.project() !== project) apply();
       else if (late) lost += U.reconcile(project, apply, {...changed, held:ctx.host().drag?.()?.before});
@@ -319,7 +318,7 @@ globalThis.WaffleFolderProjectUI = (() => {
         await H.folderClose?.({grant:folder.grant});
         return false;
       }
-      session = await globalThis.WaffleFolderProject.open(folder,{host:H,install,outside:makeWay,prepareOwner,signal,
+      session = await globalThis.WaffleFolderProject.open(folder,{host:H,install,prepareOwner,signal,
         // This project's own journal records the edit it left for later, whichever project is in front.
         settle:() => journal?.settleLater(),
         holding:() => ctx.session() === session && globalThis.WaffleLeaveProject.holding(ctx.host(),{reason:"activate",settled:true}),
@@ -331,13 +330,11 @@ globalThis.WaffleFolderProjectUI = (() => {
         // Documents removed outside Waffle leave the editor's project as an outside change enters it. When the
         // shown document is one of them, the first open tab left, else the first document, shows instead.
         uninstall(project,apply,ids) {
-          const definitions = project.library.filter(d => ids.includes(d.id));
-          makeWay(project,() => {
-            enter(project,apply,{structureChanged:true,library:definitions.length > 0 && definitions});
-            if (ctx.project() !== project || !ids.includes(ctx.current())) return;
-            const next = tabs(session,null)[0] || session.documents()[0];
-            if (next) ctx.host().selectDocument(next.id);
-          });
+          const definitions = project.library.filter(d => ids.includes(d.id)), shown = ctx.project() === project && ids.includes(ctx.current());
+          enter(project,apply,{structureChanged:true,library:definitions.length > 0 && definitions});
+          if (!shown) return;
+          const next = tabs(session,null)[0] || session.documents()[0];
+          if (next) ctx.host().selectDocument(next.id);
         },
         ignoredStores:async () => (await WaffleLazy.need("WaffleImportSidecars")).ignoreText,
         prepareSidecars:async options => (await WaffleLazy.need("WaffleProjectArchiveUI")).sidecarPlan({host:ctx.host(),fileSession,...options})});
