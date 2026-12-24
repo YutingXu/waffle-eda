@@ -3495,10 +3495,10 @@ globalThis.WafflePolygonPour=(()=>{
   // (Without the rules module there is no rule to ask: a pour then goes by its own settings and 0.2 mm.)
   class RuleError extends Error{}
   const ruleError=e=>e instanceof RuleError?e:new RuleError(String(e?.message||e));
-  // compile() leaves out a rule whose scope it cannot make. One that measures from an object without geometry, or
-  // needs a compiler that is not loaded, might have governed the copper. (One that names nothing on the board, or
-  // that cannot be read, governs none: the rule check reports it.)
-  function unanswered(compiled,types=scopeTypes,codes=["geometry","unavailable"]){
+  // compile() leaves out a rule whose scope it cannot make. One that measures from an object without geometry, names
+  // more than one object, or needs a compiler that is not loaded, might have governed the copper. (One that names
+  // nothing on the board, or that cannot be read, governs none: the rule check reports it.)
+  function unanswered(compiled,types=scopeTypes,codes=["geometry","unavailable","ambiguous-reference"]){
     const d=compiled?.diagnostics?.find(d=>types.includes(d.type)&&codes.includes(d.code));
     return d?new RuleError(d.message):null;
   }
@@ -8545,9 +8545,13 @@ globalThis.WafflePolygonPour=(()=>{
   // budget) keeps its previous copper: pourSteps under guard returns the regions the pour had
   // before the run, and the run goes on with the others. apply() keeps that pour's old signature,
   // and marks its result and dependent copper unverified. failures(doc) names the failed solve for Design Insights
-  // (pourFailed) until it repours.
+  // (pourFailed) until it repours, or an Undo brings back the copper from before it: the mark goes with it, and
+  // returns with Redo.
   const FAILED=new WeakMap();
-  const failures=doc=>FAILED.get(doc)||{};
+  function failures(doc){
+    const book=FAILED.get(doc),marked=book&&WaffleCopper.unverified(doc.pcbDrawing);
+    return marked?Object.fromEntries(Object.entries(book).filter(([id])=>marked.includes(id))):{};
+  }
   // The last refill of each pour this session ({id: {at (epoch ms), ms (solve and encode)}}), for the
   // Pours panel. Not stored in the document: a save or undo never changes because of it.
   const REFILLS=new WeakMap();
@@ -8558,6 +8562,7 @@ globalThis.WafflePolygonPour=(()=>{
     for(const id of repoured){const st=result.stats?.polygons?.[id];if(st&&!st.failed)book[id]={at,ms:+(st.ms||0)};}
     REFILLS.set(doc,book);
   }
+  // Called before the run's own marks are written: a failure an Undo took back is not carried on.
   function noteFailures(doc,result){
     if(!doc||!result)return;
     const book={...failures(doc)};
@@ -9388,6 +9393,7 @@ globalThis.WafflePolygonPour=(()=>{
       const value=repoured.has(id)?signatures[id]:old[id];
       if(value!=null)next[id]=value;
     }
+    if(!options.detached){noteFailures(doc,result);noteRefills(doc,result,repoured);}
     WaffleCopper.replace(doc,{pours:all,signatures:next,version:SIGNATURE_VERSION,unverified:result.unverified,stamp:plan.sig||doc.sourcePourSignature,
       imported:kept.length?imported:undefined});
     WaffleLayers.signed.made([plan.sig,...[...repoured].map(id=>signatures[id])],doc,defs,copperProject(doc,options));
@@ -9397,7 +9403,6 @@ globalThis.WafflePolygonPour=(()=>{
       globalThis.WaffleUndoStore?.wrote?.(repourHint(doc, [...bases.keys()]));
     }
     // options.detached (outputCopper): a copy for outputs; the document's regions keep their canvas caches.
-    if(!options.detached){noteFailures(doc,result);noteRefills(doc,result,repoured);}
     if(!options.detached){globalThis.WafflePCBPours?.release?.(previous,all);globalThis.WaffleCanvasFast?.releasePours?.(previous,all);releaseReuse(doc);}
     return result;
   }
@@ -10487,13 +10492,12 @@ globalThis.WafflePolygonPour=(()=>{
     if(!still())return false;
     if(!error&&!marked.length)return true;
     if(marked.length)H.derive(()=>{
-      const drawing=doc.pcbDrawing||={annotations:{}};
-      WaffleCopper.setUnverified(drawing,marked);
       if(error){
         // Keep failed inputs dormant. An ordinary pause can retry on resume.
         const eligible=new Set(marked);
         noteFailures(doc,{failed:all.filter(id=>eligible.has(id)).map(id=>({id,reason:error})),signatures});
       }
+      WaffleCopper.setUnverified(doc.pcbDrawing||={annotations:{}},marked);
     },{source:"pours",touched:hintFor(doc),persistDerived:true});
     const rev=H.revision();
     if(error){
@@ -10785,10 +10789,10 @@ globalThis.WafflePolygonPour=(()=>{
         if(!still())return;
         const start=now();
         publishLiveCopper(H,doc,()=>{
+          noteFailures(doc,r);noteRefills(doc,r,new Set(r.ids));
           WaffleCopper.replace(doc,{pours:r.hasPours?regions:null,signatures:r.drawing.pourSignatures,version:r.drawing.pourSignatureVersion,
             imported:r.drawing.importedPourSignature,unverified:r.unverified,stamp:r.stamp});
           WaffleLayers.signed.made([r.stamp,...r.ids.map(id=>r.drawing.pourSignatures?.[id])],doc,defs,project);
-          noteFailures(doc,r);noteRefills(doc,r,new Set(r.ids));
           globalThis.WafflePCBPours?.release?.(previous,regions);
           globalThis.WaffleCanvasFast?.releasePours?.(previous,regions);
         });
