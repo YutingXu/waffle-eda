@@ -553,8 +553,9 @@ globalThis.WaffleDragReroute = (() => {
       if (lastPreview) return lastPreview;
       const pushed = [], hidden = [], airwires = [];
       let routed = 0, rubber = 0, bad = 0, stale = 0, uncoupled = 0, stopped = 0;
-      const on = enabledNow();
-      for (const c of conns) {
+      // Until the first offset (a part lifted in place, or raised in 3D) nothing is planned: the board shows the tracks as they stand.
+      const on = enabledNow(), [held, rigid] = gen ? [conns, rigidChains] : [[], []];
+      for (const c of held) {
         for (const x of c.items) hidden.push(x.item.id);
         const rest = restOf(c), h = headOf(c, false);
         if (!on) {
@@ -574,7 +575,7 @@ globalThis.WaffleDragReroute = (() => {
           rubber++; if (c.res?.timeout && c.res.gen === gen) stopped++;
         }
       }
-      for (const ch of rigidChains) for (const x of ch.items) {
+      for (const ch of rigid) for (const x of ch.items) {
         pushed.push({id:x.item.id, kind:"track", points:x.item.points.map(p => [p[0] + dx, p[1] + dy]), width:x.item.width, layer:x.item.layer, net:x.item.net || "", status:"rigid"});
         hidden.push(x.item.id);
       }
@@ -599,13 +600,13 @@ globalThis.WaffleDragReroute = (() => {
       parts.push(...left);
       lastPreview = {preview:[], pushed, hidden, vias:[], airwires, labels, status, mode:"drag", modeName:"Drag re-route",
         statusName:status === "ok" ? "Re-routed" : status === "partial" ? "Re-routing" : status === "timeout" ? "Stopped at the time limit" : "Violation",
-        statusText:conns.length || rigidChains.length || left.length ? "Drag re-route · " + parts.join(" · ") : "",
+        statusText:gen && (conns.length || rigidChains.length || left.length) ? "Drag re-route · " + parts.join(" · ") : "",
         routed, rubber, stale, rigid:rigidChains.length, locked:locked.slice(), connections:conns.length, live:conns.filter(c => c.live).length,
         pending:pending(), shoved:shoves.size, gen, ms:last?.ms || 0, setupMs, enabled:on, delta:[dx, dy], box:box()};
       return lastPreview;
     }
     function lengthLabels(final) {
-      if (!lengthNets.size) return [];
+      if (!gen || !lengthNets.size) return [];
       const out = [];
       for (const c of conns) {
         const L = lengthNets.get(c.netName); if (!L) continue;
