@@ -154,10 +154,10 @@ change as usual.
 Without a table to remove, a return from 2.1 to 2.0 is always refused. So are an
 unsupported version, a new required token other than the table's and, outside a
 project that already has a table, an unknown field in a changed optional record.
-Recovery of an interrupted save follows the rule of the first attempt, and also
-finishes a save that an earlier version acknowledged. In a conflict review,
-keeping the file on disk for every path is always accepted, because it overwrites
-nothing. Required document capabilities follow their own owner and manifest
+Recovery decides again from the files it finds, and also finishes a save that an
+earlier version acknowledged. In a conflict review, keeping the file on disk for
+every path is accepted while this version can write the project, because it
+overwrites nothing. Required document capabilities follow their own owner and manifest
 rules. One list of cases holds
 the three native writers and the browser tests' stand-in hosts to this:
 `native/tests/host-conformance/cases.json`.

@@ -1329,8 +1329,10 @@ final class FolderTransactions {
     private func ordinarySave(_ base: Data?, _ desired: Data, _ paths: [String]) throws -> Bool {
         guard try AdditiveFile.ordinary(base,desired) else { return false }
         return try !paths.contains { path in
-            guard Self.nativeOwner(path), let dir = try tree.parent(path),
-                  let file = try regular(dir,(path as NSString).lastPathComponent) else { return false }
+            // A new name that differs only in letter case finds the old file, which its own removal in the plan covers.
+            let name = (path as NSString).lastPathComponent
+            guard Self.nativeOwner(path), let dir = try tree.parent(path), try spellings(dir,name).contains(name),
+                  let file = try regular(dir,name) else { return false }
             return try !AdditiveFile.regular(Self.header(file))
         }
     }

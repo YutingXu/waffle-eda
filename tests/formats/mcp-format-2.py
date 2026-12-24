@@ -943,8 +943,9 @@ class FolderTests(unittest.TestCase):
           if (change === 'rename') sheet.name = 'Renamed';
           if (change === 'sheet') after.documents.push({...structuredClone(sheet), id:'01952010-a000-7000-8000-0000000000aa', name:'Output', items:[]});
           if (change === 'part') after.library.push({...structuredClone(after.library[0]), id:'second-part'});
-          if (change === 'setting' || change === 'table-setting') after.netClasses = [{id:'01952010-a000-7000-8000-0000000000bb', name:'Power', nets:[]}];
+          if (change.endsWith('setting')) after.netClasses = [{id:'01952010-a000-7000-8000-0000000000bb', name:'Power', nets:[]}];
           if (change === 'table-query') after.savedQueries = after.savedQueries.map(query => ({...query, name:'Renamed'}));
+          if (change.startsWith('untable')) for (const doc of after.documents) doc.items = doc.items.filter(item => !item.widget);
           if (change.startsWith('table')) sheet.items.push(M.document(M.parse(fs.readFileSync(tables)), {name:'Table'}).items.find(item => item.widget));
           WaffleFormat2Closure.verify(root, read).then(({sha256, members}) => {
             const packet = WaffleProposal.build(before,after,{source_sha256:sha256,allowV1:false}).proposal;
@@ -954,9 +955,10 @@ class FolderTests(unittest.TestCase):
         """
 
         def check(change, guarded):
-            folder = shutil.copytree(self.reference, self.temp / f"{self._testMethodName}-{change}-{guarded}")
-            manifest = folder / self.manifest.name
-            with_rows(manifest, *known, *([UNKNOWN_ROW] if guarded else []))
+            source = table.parent if change.startswith("untable") else self.reference
+            folder = shutil.copytree(source, self.temp / f"{self._testMethodName}-{change}-{guarded}")
+            manifest = next(folder.glob("*.waffle"))
+            with_rows(manifest, *(known if source is self.reference else []), *([UNKNOWN_ROW] if guarded else []))
             before = self.authored(folder)
             (folder / "edit.waffle-ai").write_bytes(subprocess.check_output(["node", "-e", script, str(manifest), change, str(table)]))
             with MCP(manifest, self.env, "--allow-write") as connection:
@@ -969,11 +971,11 @@ class FolderTests(unittest.TestCase):
                     return
                 connection.tool("apply_proposal", args)
             self.assertNotEqual(self.authored(folder), before)
-            if change != "table-query":
+            if not change.endswith("query") and source is self.reference:
                 self.assertIn(known[0], manifest.read_bytes().splitlines(keepends=True))
             self.assertTrue(self.cli(manifest, "project_summary")["file_revision"])
 
-        cases = [(change, guarded) for change in ("rename", "sheet", "part", "setting", "table-setting", "table-query") for guarded in (False, True)]
+        cases = [(change, guarded) for change in ("rename", "sheet", "part", "setting", "table-setting", "table-query", "untable-setting") for guarded in (False, True)]
         with ThreadPoolExecutor(4) as pool:
             runs = [(case, pool.submit(check, *case)) for case in cases]
         for case, run in runs:

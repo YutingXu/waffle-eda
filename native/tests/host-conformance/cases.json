@@ -3373,5 +3373,207 @@
    "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\",\"requires\":[\"notebook.table.v1\"],\"tableBaseVersion\":\"2.1\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"projectSetting\",\"id\":\"n1\",\"key\":\"notes\",\"value\":\"New\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\",\"requires\":[\"notebook.table.v1\"]}\n",
    "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.1\",\"id\":\"s1\",\"requires\":[\"notebook.table.v1\"]}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
   }
+ },
+ {
+  "id": "commit-2-1-renames-sheet-in-letter-case",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "docs/format-2.md, transactions: a sheet can be renamed to its own name in other letter case, in a 2.1 project too.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Power.wsch",
+       "expected": "$current",
+       "remove": true
+      },
+      {
+       "path": "power.wsch",
+       "expected": null,
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+      },
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"power\",\"path\":\"power.wsch\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": true
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"savedQuery\",\"id\":\"01900000-0000-7000-8000-000000000007\",\"value\":{\"id\":\"01900000-0000-7000-8000-000000000007\",\"name\":\"Narrow\",\"query\":{\"languageVersion\":1,\"source\":\"track where width < 0.2 mm\"},\"columns\":[\"width\"],\"scope\":{}}}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"power\",\"path\":\"power.wsch\"}\n",
+   "Sensor/power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  }
+ },
+ {
+  "id": "commit-table-project-renames-sheet-in-letter-case",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "docs/format-2.md, transactions: a sheet can be renamed to its own name in other letter case, in a project with a table too.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\",\"requires\":[\"notebook.table.v1\"]}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\",\"requires\":[\"notebook.table.v1\"]}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.1\",\"id\":\"s1\",\"requires\":[\"notebook.table.v1\"]}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Power.wsch",
+       "expected": "$current",
+       "remove": true
+      },
+      {
+       "path": "power.wsch",
+       "expected": null,
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.1\",\"id\":\"s1\",\"requires\":[\"notebook.table.v1\"]}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+      },
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\",\"requires\":[\"notebook.table.v1\"]}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"power\",\"path\":\"power.wsch\",\"requires\":[\"notebook.table.v1\"]}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": true
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\",\"requires\":[\"notebook.table.v1\"]}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"power\",\"path\":\"power.wsch\",\"requires\":[\"notebook.table.v1\"]}\n",
+   "Sensor/power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.1\",\"id\":\"s1\",\"requires\":[\"notebook.table.v1\"]}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  }
+ },
+ {
+  "id": "replay-letter-case-rename-before-the-first-file",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "docs/format-2.md, transactions: a sheet can be renamed to its own name in other letter case. A save cut short before its first file is finished when the project opens.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Power.wsch",
+       "expected": "$current",
+       "remove": true
+      },
+      {
+       "path": "power.wsch",
+       "expected": null,
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+      },
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"power\",\"path\":\"power.wsch\"}\n"
+      }
+     ]
+    },
+    "env": {
+     "WAFFLE_FOLDER_KILL": "before-install:0"
+    },
+    "expect": {
+     "saved": true
+    }
+   },
+   {
+    "command": "open",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "expect": {
+     "ok": true
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"power\",\"path\":\"power.wsch\"}\n",
+   "Sensor/power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  }
+ },
+ {
+  "id": "replay-table-project-letter-case-rename-before-the-first-file",
+  "message": "folderCommit",
+  "baseline": false,
+  "why": "docs/format-2.md, transactions: a sheet can be renamed to its own name in other letter case. A save cut short before its first file is finished when the project opens.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\",\"requires\":[\"notebook.table.v1\"]}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Power\",\"path\":\"Power.wsch\",\"requires\":[\"notebook.table.v1\"]}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.1\",\"id\":\"s1\",\"requires\":[\"notebook.table.v1\"]}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Power.wsch",
+       "expected": "$current",
+       "remove": true
+      },
+      {
+       "path": "power.wsch",
+       "expected": null,
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.1\",\"id\":\"s1\",\"requires\":[\"notebook.table.v1\"]}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+      },
+      {
+       "path": "Sensor.waffle",
+       "expected": "$current",
+       "text": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\",\"requires\":[\"notebook.table.v1\"]}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"power\",\"path\":\"power.wsch\",\"requires\":[\"notebook.table.v1\"]}\n"
+      }
+     ]
+    },
+    "env": {
+     "WAFFLE_FOLDER_KILL": "before-install:0"
+    },
+    "expect": {
+     "saved": true
+    }
+   },
+   {
+    "command": "open",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "expect": {
+     "ok": true
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.1\",\"id\":\"p1\",\"name\":\"Sensor\",\"requires\":[\"notebook.table.v1\"]}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"power\",\"path\":\"power.wsch\",\"requires\":[\"notebook.table.v1\"]}\n",
+   "Sensor/power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.1\",\"id\":\"s1\",\"requires\":[\"notebook.table.v1\"]}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  }
  }
 ]

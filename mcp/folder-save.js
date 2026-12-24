@@ -29,13 +29,17 @@ globalThis.WaffleMCPFolderSave = (() => {
     if (file?.readOnly) throw readOnly();
   }
 
+  function knowsRows({root, manifest}) {
+    if (manifest.members.some(ref => ref.kind === "opaque")) return false;
+    for (const row of root.records()) if (root.isOpaque(row.id)) return false;
+    return true;
+  }
   // Whether this version knows every row of a 2.1 manifest: the project then saves as a 2.0 one does, by the rule of the
   // folder writers (docs/format-versioning.md). An edit of a member that is itself newer keeps to its known fields.
   function ordinary(saved, ops) {
     const {root, manifest, files} = saved, {header} = root;
     if (header.formatVersion !== "2.1" || header.requires?.length || header.compatibleWith !== undefined || header.tableBaseVersion !== undefined ||
-        manifest.members.some(ref => ref.kind === "opaque")) return false;
-    for (const row of root.records()) if (root.isOpaque(row.id)) return false;
+        !knowsRows(saved)) return false;
     const edited = new Set(ops.filter(op => op.target !== "project").map(op => P.memberOwner(op)));
     const blocks = ops.some(op => op.target === "project" && op.path[0] === "layoutBlocks");
     return !manifest.members.some(ref => (edited.has(ref.id) || blocks && ref.kind === "block") && files.get(ref.path)?.newer);
@@ -301,8 +305,8 @@ globalThis.WaffleMCPFolderSave = (() => {
         for (const field of metadataFields) metadata[field] = after[field];
         edits = M.manifestEdits(root, metadata, {revisionPacks});
       }
-      if (additive) { // beside an unknown row, a first or last table changes nothing else in the manifest
-        if (tableTransition ? metadataFields.size : edits.header || edits.put.some(row => !F.isOptionalManifestKind(row.kind)) ||
+      if (additive && !tableTransition) {
+        if (edits.header || edits.put.some(row => !F.isOptionalManifestKind(row.kind)) ||
             edits.remove.some(id => !F.isOptionalManifestKind(root.get(id)?.kind))) throw readOnly();
       }
       if (membershipChanged) {
@@ -326,6 +330,12 @@ globalThis.WaffleMCPFolderSave = (() => {
       }
       const delta = F.applyDelta(root, edits);
       if (membershipChanged) F.manifestMembers(delta.file);
+      // The writers' guard: beside what this version does not know, a first or last table changes nothing else in the manifest.
+      if (edits.featureChange && root.header.formatVersion === "2.1" && delta.file.header.formatVersion === "2.1" && (additive || !knowsRows(saved))) {
+        const table = ref => ref?.requires?.includes(edits.featureChange) === true;
+        const moved = [...originalRefs].filter(([id, ref]) => refs.has(id) && table(ref) !== table(refs.get(id)));
+        if (metadataFields.size || edits.remove.length || edits.put.length > moved.length) throw readOnly();
+      }
       if (delta.changedRows || delta.headerChanged) plan.push(changed(manifestPath, delta));
     }
     plan.unshift(...packWrites);

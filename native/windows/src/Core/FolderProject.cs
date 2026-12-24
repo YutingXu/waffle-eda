@@ -638,8 +638,9 @@ namespace Waffle.Windows
             var name = disk.Spelling(e.Path);
             if (name != null && name != FolderStorage.Name(e.Path))
             {
-                if (e.Desired == null && d.Plan.Any(n => n.Expected == null && n.Desired != null && n.Path.Equals(e.Path, StringComparison.OrdinalIgnoreCase) &&
-                    FolderStorage.Name(n.Path) == name)) return null;
+                // The two rows of a rename in letter case only: each finds the other's file before or after the install.
+                if (d.Plan.Any(n => (e.Desired == null ? n.Expected == null && n.Desired != null : e.Expected == null && n.Desired == null) &&
+                    n.Path.Equals(e.Path, StringComparison.OrdinalIgnoreCase) && FolderStorage.Name(n.Path) == name)) return null;
                 throw new FolderConflict(e.Path);
             }
             return disk.Hash(e.Path, out _);
