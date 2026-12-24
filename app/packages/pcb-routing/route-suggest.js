@@ -478,8 +478,7 @@ globalThis.WaffleRouteSuggest = (() => {
     if (tipQuery === S.query && tipAllowsTab === allowsTab) return tipKey;
     tipQuery = S.query; tipAllowsTab = allowsTab;
     const K = globalThis.WaffleKeymap, H = host(), id = "route-suggest-accept";
-    const state = {kind: H?.doc?.()?.kind, tool: H?.tool?.(), canvas: true,
-      interactive: true, suggestion: visible(), suggestTab: allowsTab, canProperties: !!H?.routeSessionNow?.()};
+    const state = K?.stateOf({kind: H?.doc?.()?.kind, tool: H?.tool?.(), canvas: true, suggestion: visible(), suggestTab: allowsTab});
     const key = K?.bindingsFor(id).find(binding => K.resolve(binding.key, state) === id)?.key;
     return tipKey = K?.display(key) || "";
   }

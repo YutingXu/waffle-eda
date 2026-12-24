@@ -963,7 +963,7 @@ void main(){
       viewButton("2D", "Back to 2D layout", ["view-2d"], back2D, "v3d-2d"));
     const keys = globalThis.WaffleKeymap;
     function updateShortcuts() {
-      const state = {kind: "pcb", tool: "select", canvas: true, view3d: true};
+      const state = keys.stateOf({kind: "pcb", canvas: true, view3d: true});
       for (const {b, label, actions} of shortcutButtons) {
         const key = actions.flatMap(a => keys.bindingsFor(a)).find(({key}) => actions.includes(keys.resolve(key, state)))?.key;
         globalThis.WaffleNavCommon?.shortcutTitle(b, label, key);
