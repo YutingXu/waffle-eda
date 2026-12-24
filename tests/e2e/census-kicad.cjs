@@ -262,7 +262,9 @@ const at = (pos, ang) => ({held:(v, t, e) => {
 const num = get => ({held:(v, t, e, ctx) => near(get(t, e, ctx), N(v))});
 const eq = get => ({held:(v, t, e, ctx) => get(t, e, ctx) === v});
 const flagHeld = get => ({held:(v, t, e, ctx) => !!get(t, e, ctx) === yes(v)});
-const layerField = {held:(v, t, e, ctx) => layerOk(ctx, e, t, v)};
+// Two source layers that land on one layer are told apart no more, which an import note says by their names.
+const JOINED = e => e.fields.layer && RegExp("^Objects on (?:.* and )?" + String(e.fields.layer).replace(/\W/g, "\\$&") + "(?: and .*)? import on one layer, ");
+const layerField = {held:(v, t, e, ctx) => layerOk(ctx, e, t, v), note:JOINED};
 const uuid = {outside:ID};
 // A free object, a zone and a footprint hold their lock in the editor's own field. An object inside a
 // footprint (pad, drawing, text, field) and a board-outline drawing have no lock in Waffle: an unlocked one
@@ -322,7 +324,7 @@ const GRAPHIC = {
   },
   fields:{
     start:{held:(v, t) => !!t}, end:{held:(v, t) => !!t}, mid:{held:(v, t) => !!t}, center:{held:(v, t) => !!t}, pts:{held:(v, t) => !!t},
-    layer:{held:(v, t, e, ctx) => v === "Edge.Cuts" ? !!t?.contour : layerOk(ctx, e, t, v)},
+    layer:{held:(v, t, e, ctx) => v === "Edge.Cuts" ? !!t?.contour : layerOk(ctx, e, t, v), note:JOINED},
     "stroke.width":{held:(v, t, e) => e.fields.layer !== "Edge.Cuts" && near(t.width, N(v)), outside:e => e.fields.layer === "Edge.Cuts" && EDGE_STROKE},
     "stroke.type":{held:(v, t, e) => (v === "solid" || v === "default") && !t.dash && !t.lineStyle, outside:e => e.fields.layer === "Edge.Cuts" && EDGE_STROKE, reason:/dash style is drawn as a solid line/i},
     fill:{held:(v, t, e) => e.fields.layer !== "Edge.Cuts" && !!t.fill === (v === "solid" || v === "yes"), outside:e => e.fields.layer === "Edge.Cuts" && EDGE_STROKE},
@@ -340,7 +342,7 @@ const FP_GRAPHIC = {
     return claim(ctx, def?.footprint?.shapes || [], graphicTest(e));
   },
   fields:{...GRAPHIC.fields,
-    layer:{held:(v, t, e, ctx) => v === "Edge.Cuts" ? !!t?.contour : layerOk(ctx, e, t, v)},
+    layer:{held:(v, t, e, ctx) => v === "Edge.Cuts" ? !!t?.contour : layerOk(ctx, e, t, v), note:JOINED},
     locked:{...CHILD_LOCK, note:e => e.fields.layer === "Edge.Cuts" ? EDGE_LOCK : null}}
 };
 
