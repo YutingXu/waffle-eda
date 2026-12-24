@@ -228,13 +228,13 @@ globalThis.WaffleCommandsHeadless = (() => {
   function flexState(p, doc, defs) {
     const RF = globalThis.WaffleRigidFlex, S = globalThis.WaffleStackup, R = RF.regionsResolved(doc, defs), [main, ...subs] = S.substacks(doc, defs);
     const points = list => list.map(q => q.map(v => round(v, 6)));
-    const ratios = globalThis.WaffleRules.resolver(doc, {project: p})("bendRadius", {net: "", span: [0, 127]}) || undefined;
+    const ratios = RF.bendRatios(doc, p);
     return {main: {name: main.name, flex: main.flex}, substacks: subs.map(s => ({id: s.id, name: s.name, flex: s.flex})),
       regions: R.regions.map(r => ({id: r.id, name: r.name, substack: r.stack, flex: r.flex, ...(r.fixed && {fixed: true}), copper: r.copper, thickness: round(r.thickness), area: round(r.area),
         ...(r.implicit ? {whole_board: true} : {points: points(r.points)})})),
-      bends: R.bends.map((b, i) => ({id: b.id, name: b.name, line: points([b.a, b.b]), radius: b.radius,
+      bends: R.bends.map(b => ({id: b.id, name: b.name, line: points([b.a, b.b]), radius: b.radius,
         minimum_radius: b.flex ? round(RF.minBendRadius(b.thickness, b.copperCount, b.dynamic, ratios).radius) : null, angle: b.angle,
-        width: round(b.width), ...(doc.stackup.bends[i].width > 0 ? {} : {auto_width: true}), order: b.order, dynamic: b.dynamic, region: b.region})),
+        width: round(b.width), ...(b.autoWidth && {auto_width: true}), order: b.order, dynamic: b.dynamic, region: b.region})),
       stiffeners: R.stiffeners.map(s => ({...(s.region == null ? {id: s.id, name: s.name, points: points(s.points)} : {region: s.region}), side: s.side, material: s.material, thickness: round(s.thickness)}))};
   }
   // Region polygons are stored only when they tile the outline: WaffleRigidFlex cuts a list that does not again from the
@@ -254,8 +254,10 @@ globalThis.WaffleCommandsHeadless = (() => {
   }
   const ends = ({line, ...c}) => line?.length > 2 ? fail("line has " + line.length + " points; a bend line has two.") : {...c, ...(line && {a: line[0], b: line[1]})};
   const ok = r => r.ok ? r : fail(r.problem);
+  // The bend lines and free-shape stiffeners of the board, as flexState lists them.
+  const bendsOf = x => x.RF.regionsResolved(x.doc, x.defs).bends, stiffenersOf = x => x.RF.regionsResolved(x.doc, x.defs).stiffeners.filter(s => s.region == null);
   const BEND = ["name", "line", "radius", "angle", "width", "order", "dynamic"], STIFFENER = ["name", "side", "points", "material", "thickness"];
-  // The changes of flex_setup: the fields each takes besides action, and what it does (x: {RF, S, doc, defs}).
+  // The changes of flex_setup: the fields each takes besides action, and what it does (x: {RF, S, doc, defs, project}).
   const FLEX_CHANGES = {
     split_region: [["line", "id"], (x, c) => { const {split, created} = ok(x.RF.splitRegion(x.doc, c.line, {defs: x.defs, region: c.id != null && flexRow(x.RF.regions(x.doc), c.id, "board region")})); return {split, created}; }],
     set_regions: [["regions"], (x, c) => { setFlexRegions(x, c.regions); }],
@@ -267,12 +269,12 @@ globalThis.WaffleCommandsHeadless = (() => {
       return {id};
     }],
     merge_regions: [["ids"], (x, c) => ({id: ok(x.RF.mergeRegions(x.doc, c.ids.map(id => flexRow(x.RF.regions(x.doc), id, "board region", "ids")), x.defs)).region})],
-    add_bend: [BEND, (x, c) => ({id: x.RF.addBend(x.doc, ends(c), x.defs).id})],
-    edit_bend: [["id", ...BEND], (x, c) => ({id: x.RF.editBend(x.doc, flexRow(x.doc.stackup?.bends || [], c.id, "bend line"), ends(c), x.defs).id})],
-    delete_bend: [["id"], (x, c) => { const id = flexRow(x.doc.stackup?.bends || [], c.id, "bend line"); x.RF.removeBend(x.doc, id); return {id}; }],
+    add_bend: [BEND, (x, c) => ({id: x.RF.addBend(x.doc, ends(c), x.defs, x.project).id})],
+    edit_bend: [["id", ...BEND], (x, c) => ({id: x.RF.editBend(x.doc, flexRow(bendsOf(x), c.id, "bend line"), ends(c), x.defs).id})],
+    delete_bend: [["id"], (x, c) => { const id = flexRow(bendsOf(x), c.id, "bend line"); x.RF.removeBend(x.doc, id); return {id}; }],
     add_stiffener: [STIFFENER, (x, c) => ({id: x.RF.addStiffener(x.doc, c, x.defs).id})],
-    edit_stiffener: [["id", ...STIFFENER], (x, c) => ({id: x.RF.editStiffener(x.doc, flexRow(x.doc.stackup?.stiffeners || [], c.id, "free-shape stiffener"), c, x.defs).id})],
-    delete_stiffener: [["id"], (x, c) => { const id = flexRow(x.doc.stackup?.stiffeners || [], c.id, "free-shape stiffener"); x.RF.removeStiffener(x.doc, id); return {id}; }]
+    edit_stiffener: [["id", ...STIFFENER], (x, c) => ({id: x.RF.editStiffener(x.doc, flexRow(stiffenersOf(x), c.id, "free-shape stiffener"), c, x.defs).id})],
+    delete_stiffener: [["id"], (x, c) => { const id = flexRow(stiffenersOf(x), c.id, "free-shape stiffener"); x.RF.removeStiffener(x.doc, id); return {id}; }]
   };
 
   const revisionCommand = name => ({run(p, a, host) {
@@ -979,7 +981,7 @@ globalThis.WaffleCommandsHeadless = (() => {
     // ---------------------------------------------------------------- flex and rigid-flex (rigid-flex.js)
     // The caller discards its copy when a change is refused, so a list applies completely or not at all.
     flex_setup: {readWhen: a => !a?.changes, run(p, a) {
-      const x = {RF: need("WaffleRigidFlex", "packages/pcb-stackup/rigid-flex.js"), S: need("WaffleStackup", "packages/pcb-stackup/stackup.js"), doc: docOf(p, a, "pcb"), defs: defsOf(p)};
+      const x = {RF: need("WaffleRigidFlex", "packages/pcb-stackup/rigid-flex.js"), S: need("WaffleStackup", "packages/pcb-stackup/stackup.js"), doc: docOf(p, a, "pcb"), defs: defsOf(p), project: p};
       const applied = (a.changes || []).map((c, i) => {
         const [takes, change] = FLEX_CHANGES[c.action], extra = Object.keys(c).filter(k => k !== "action" && !takes.includes(k));
         try {
