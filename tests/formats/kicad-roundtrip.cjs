@@ -813,7 +813,7 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   assert.match(seen.find(s => s.id === maskRule.id)?.reason || "", /2147\.483647/);
   assert.match(out.content, /\(pad_to_mask_clearance 0\)/);
   assert.ok(out.diagnostics.some(m => /Solder mask expansion exceeds KiCad's ±2147\.483647 mm range/.test(m)));
-  assert.ok(out.diagnostics.some(m => /1 design rule not transferred: constraint bounds exceed KiCad's ±2147\.483647 mm range\./.test(m)));
+  assert.ok(out.diagnostics.some(m => /1 design rule not transferred: constraint bounds exceed KiCad's ±2147\.483647 mm range \(/.test(m)));
   assert.ok(out.diagnostics.some(m => /Constraint bounds exceeding KiCad's ±2147\.483647 mm range were omitted\./.test(m)));
   const imported = reimport(out);
   assert.ok(imported.board, "re-imports and validates cleanly");

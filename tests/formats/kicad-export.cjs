@@ -84,13 +84,14 @@ const box=(x,y,w,h)=>[[x,y],[x+w,y],[x+w,y+h],[x,y+h]];
 const holed=(outer,...holes)=>{const S=WaffleBoardShape,edges=p=>p.map((a,i)=>({kind:"line",a,b:p[(i+1)%p.length]}));
   return {points:outer,closed:true,fill:true,regionShape:{version:1,contour:edges(outer),cutouts:holes.map(edges),sig:S.signature(outer)}};};
 let probes=0;
-function probe(items,footprints=[],patch={}){
+function probe(items,footprints=[],patch={},project={}){
   const p=A.project("Probe"),d=A.sheet("pcb","Probe");
   d.outline=[[0,0],[60,0],[60,40],[0,40],[0,0]];d.items=items.map((o,i)=>({id:"o"+i,...o}));Object.assign(d,patch);
-  p.library=footprints.map((f,i)=>({id:"f"+i,name:"F"+i,prefix:"U",symbol:{pins:[],shapes:[]},footprint:{name:"F"+i,pads:[],shapes:[],...f}}));p.documents=[d];
+  p.library=footprints.map((f,i)=>({id:"f"+i,name:"F"+i,prefix:"U",symbol:{pins:[],shapes:[]},footprint:{name:"F"+i,pads:[],shapes:[],...f}}));p.documents=[d];Object.assign(p,project);
   const out=K.exportBoard(p,d),tree=parse(out.content);
   const drc=()=>{
     const file=path.join(temp,"probe"+probes+++".kicad_pcb"),report=file+".json";fs.writeFileSync(file,out.content);
+    for(const f of out.files)fs.writeFileSync(file.replace(/\.kicad_pcb$/,path.extname(f.name)),f.content);
     const r=cp.spawnSync(process.env.KICAD_CLI,["pcb","drc","--format","json","--severity-all","-o",report,file],{encoding:"utf8"});assert.equal(r.status,0,r.stderr||r.error?.message);
     return JSON.parse(fs.readFileSync(report,"utf8")).violations.map(v=>v.type);
   };
@@ -142,6 +143,17 @@ try{
     assert.deepEqual([at({}),at({align:"center"}),at({align:"right"}),at({justify:"center"})],["left bottom","bottom","right bottom",undefined]);
   }
   console.log("PASS footprint keep-outs and cut-outs are rule areas; regions keep their holes and strokes");
+  { // An edge of the outline too short for KiCad joins its neighbours; the outline stays closed.
+    const S=WaffleBoardShape,ring=[[0,0],[60,0],[60,40],[59.999998,40.000001],[0,40]],line=(a,i)=>({kind:"line",a,b:ring[(i+1)%5]});
+    const d={outline:[...ring,ring[0]]};d.boardShape={version:1,contour:ring.map(line),cutouts:[],sig:S.signature(d.outline)};
+    const edges=probe([],[],d).all("gr_line").map(e=>[one(e,"start"),one(e,"end")].map(v=>v.slice(1).map(Number)));
+    assert.equal(edges.length,4);edges.forEach(([,end],i)=>assert.deepEqual(end,edges[(i+1)%4][0]));
+  }
+  { // A zone keeps the narrowest copper its pour leaves; one without copper, or of an outline alone, is named.
+    const pour=(o,y)=>({kind:"polygon",layer:"Top",net:"A",points:box(5,y,10,5),...o}),r=probe([pour({name:"NECK",neckWidth:.5},5),pour({name:"PLAIN"},12),pour({name:"LINE",fillMode:"outline"},19)]);
+    assert.deepEqual(r.all("zone").map(z=>+one(z,"min_thickness")[1]),[.5,.25,.25]);
+    assert.ok(r.notes.some(s=>/without saved copper.*\(NECK, PLAIN, LINE\)/.test(s))&&r.notes.some(s=>/outline alone.*\(LINE\)/.test(s)),r.notes.join("\n"));
+  }
   const hole={kind:"pad",number:"1",x:0,y:0,shape:"round",w:3,h:3,drill:1,angle:0,layer:"Multi"},version=r=>+one(r.tree,"version")[1];
   const inside={kind:"track",layer:"Inner 1",width:.2,points:[[1,1],[2,1]]},padsOf=pads=>probe([part(20,20),inside],[{pads}]);
   { // A land of its own on each layer is KiCad 9's pad stack; the file says so, and only then.
@@ -183,6 +195,24 @@ try{
     if(process.env.KICAD_CLI)open.drc();
   }
   console.log("PASS pad stacks, holes with any land, closed paste and mask openings and open vias export as they are plotted");
+  { // Rules between groups of classes keep their distance in KiCad's words; what it has no words for is named.
+    const {appFile}=require("../support/app-source-paths.cjs");for(const f of ["query","altium-rules","signals","rules"])require(appFile(f+".js"));
+    const R=WaffleRules,Q=WaffleDesignQueryRecord,rule=(id,type,priority,scope,scope2,fields)=>({id,type,name:id,enabled:true,priority,scope:Q.create(scope),...(scope2?{scope2:Q.create(scope2)}:{}),...fields});
+    const tracks=[["HV",5],["HI",10],["SEL",15],["D+",20],["DD",25]].map(([net,y])=>({kind:"track",layer:"Top",net,width:.2,points:[[5,y],[15,y]]}));
+    const rules={format:"atrium-rules",version:2,units:"mm",list:[
+      rule("isolation","clearance",1,'object where in class "HV" or in class "HI"','object where not (in class "HV" or in class "HI") and net.name != "DD"',{gap:7}),
+      rule("vias only","clearance",2,'via where in class "SEL"',"object",{gap:.3}),rule("near U1","clearance",3,'object where component.designator = "U1"',"object",{gap:3}),
+      rule("own choice","polygonConnect",1,"object",null,{style:"polygon"}),rule("all","clearance",4,"object","object",{gap:.2})]};
+    const sourceClasses=[["HV","HV"],["HI","HI"],["SEL","SEL"],["PAIR","D+"]].map(([name,net])=>"RECORD=Class|NAME="+name+"|KIND=0|SUPERCLASS=FALSE|M0="+net);
+    const r=probe(tracks,[],{sourceClasses},{rules}),dru=r.out.files.find(f=>/dru$/.test(f.name)).content,condition=name=>one(items(parse("(d "+dru+")"),"rule").find(v=>v[1]===name)||[],"condition")?.[1];
+    assert.equal(condition("isolation"),"(A.NetClass == 'HV' || A.NetClass == 'HI') && (!(B.NetClass == 'HV' || B.NetClass == 'HI') && (B.NetName != 'DD' && B.NetName != ''))");
+    assert.equal(condition("vias only"),"A.Type == 'Via' && A.NetClass == 'SEL'");
+    assert.equal(condition("near U1"),undefined);assert.ok(r.notes.some(s=>/^1 design rule not transferred: .*\(near U1\)\.$/.test(s)),r.notes.join("\n"));
+    assert.ok(!/thermal|zone_connection/.test(dru)&&!r.notes.some(s=>/own choice/.test(s)),"a rule that leaves the choice to the pour is no rule");
+    assert.deepEqual(JSON.parse(r.out.files.find(f=>/pro$/.test(f.name)).content).net_settings.netclass_patterns.find(p=>p.netclass==="PAIR").pattern,"D\\+","a net's name is no expression");
+    if(process.env.KICAD_CLI)assert.deepEqual(r.drc().filter(t=>t==="clearance").length,1,"KiCad holds HI from SEL, 5 mm apart");
+  }
+  console.log("PASS rules over several net classes, exact net names, and every rule left out by name");
   const demo=path.join(temp,"demo.kicad_pcb"),rotated=path.join(temp,"rotated.kicad_pcb");
   fs.writeFileSync(demo,result.content);fs.writeFileSync(rotated,output.content);
   if(process.env.KICAD_CLI){const p=cp.spawnSync(process.env.KICAD_CLI,["pcb","export","svg","--layers","F.Cu","-o",path.join(temp,"demo.svg"),demo],{encoding:"utf8"});assert.equal(p.status,0,p.stderr||p.error?.message);}

@@ -37,14 +37,40 @@ globalThis.WaffleKiCad = (() => {
     const sq=s=>/['"\\]/.test(s)?null:"'"+s+"'";
     const pairNets=name=>{const p=pairs.find(x=>x.name===name);return p?[p.positive,p.negative]:[];};
     const netsCond=(nets,X)=>nets.length&&nets.every(sq)?"("+nets.map(v=>X+".NetName == "+sq(v)).join(" || ")+")":null;
-    function condition(s,X){
-      if(!s)return null;
-      if(s.kind==="all")return "";
-      if(s.kind==="net")return sq(s.value)?X+".NetName == "+sq(s.value):null;
-      if(s.kind==="netclass")return /^all nets$/i.test(s.value)&&!classes[s.value]?X+".NetName != ''":sq(s.value)?X+".NetClass == "+sq(s.value):null;
-      if(s.kind==="diffpair")return netsCond(pairNets(s.value),X);
-      if(s.kind==="diffpairclass")return netsCond((pairClasses[s.value]||[]).flatMap(pairNets),X);
+    // One membership or name as a KiCad test of side X ("" for everything), or null where KiCad has none.
+    function test(kind,value,X){
+      if(kind==="all")return "";
+      if(kind==="net")return sq(value)?X+".NetName == "+sq(value):null;
+      if(kind==="netclass")return /^all nets$/i.test(value)&&!classes[value]?X+".NetName != ''":sq(value)?X+".NetClass == "+sq(value):null;
+      if(kind==="diffpair")return netsCond(pairNets(value),X);
+      if(kind==="diffpairclass")return netsCond((pairClasses[value]||[]).flatMap(pairNets),X);
       return null;
+    }
+    const OBJECTS={via:"Via",track:"Track",arc:"Track",pad:"Pad",polygon:"Zone"};
+    // KiCad 10 binds || before &&, its manual gives both one precedence: every group stands in brackets.
+    function expression(node,X){
+      const group=op=>{const parts=[...new Set(node.args.map(arg=>expression(arg,X)))];return parts.some(v=>!v)?null:parts.length>1?"("+parts.join(op)+")":parts[0];};
+      if(node.type==="or")return group(" || ");
+      if(node.type==="and")return group(" && ");
+      if(node.type==="not"){const arg=expression(node.arg,X);return arg?named(node.arg,X,arg[0]==="("?"!"+arg:/^\w\.\w+ == /.test(arg)?arg.replace(" == "," != "):"!("+arg+")"):null;}
+      if(node.type==="relation")return test(node.family,node.name,X);
+      if(node.type!=="compare"||!["=","!="].includes(node.op)||!["text","word"].includes(node.right.type))return null;
+      const field=String(node.field).toLowerCase(),object=field==="kind"&&OBJECTS[node.value.toLowerCase()];
+      const is=field==="net.name"?test("net",node.value,X):object?X+".Type == '"+object+"'":null;
+      return is&&node.op==="!="?named(node,X,is.replace(" == "," != ")):is;
+    }
+    // An object without a net has no name to differ from another (design-query.js), where KiCad's is empty.
+    function named(node,X,is){
+      const asks=o=>o.type==="compare"?String(o.field).toLowerCase()==="net.name":[o.arg,...(o.args||[])].some(v=>v&&asks(v));
+      return asks(node)?"("+is+" && "+X+".NetName != '')":is;
+    }
+    function condition(scope,X){
+      const one=scopes.toSelector(scope);
+      if(one)return test(one.kind,one.value,X);
+      const query=scope.bindings?.length?null:WaffleDesignQueryParser.parse(scope.source);
+      if(!query?.ok||query.kind!=="object"&&!OBJECTS[query.kind])return null;
+      const where=query.ast?expression(query.ast,X):"",type=query.kind==="object"?"":X+".Type == '"+OBJECTS[query.kind]+"'";
+      return where==null?null:[type,where].filter(Boolean).join(" && ");
     }
     // KiCad has one hole clearance for the board. A rule whose only cells are one gap for every Hole pair states it.
     const holeGap=r=>{const cells=Object.entries(r.objects||{}),gap=cells[0]?.[1];
@@ -84,7 +110,11 @@ globalThis.WaffleKiCad = (() => {
     }
     const SKIP=new Set(["short","unrouted","routingTopology","routingPriority","routingCorners","fanoutControl","solderMask","pasteMask"]);
     const rules=[],skipped=new Map(),seen=new Set();
-    const skip=(r,why)=>{skipped.set(why,(skipped.get(why)||0)+1);observer?.observed(doc,r,"Design rule","dropped",why);};
+    // A rule left out is named: a clearance KiCad does not hold can be a safety distance.
+    const skip=(r,why,kind="")=>{
+      const key=JSON.stringify([why,kind]);if(!skipped.has(key))skipped.set(key,[]);skipped.get(key).push(r.name||r.type);
+      observer?.observed(doc,r,"Design rule","dropped",why+(kind?" ("+kind+")":""));
+    };
     for(const r of [...list].sort((a,b)=>b.priority-a.priority)){
       if(SKIP.has(r.type)){
         if(observer){
@@ -96,20 +126,27 @@ globalThis.WaffleKiCad = (() => {
         }
         continue;
       }
+      // A connection rule that leaves the choice to the pour is what KiCad does without one.
+      if(r.type==="polygonConnect"&&r.style==="polygon"){
+        if(byType(r.type).some(o=>o.priority>r.priority&&o.style!=="polygon"))skip(r,"pours that keep their own connection where another rule sets one");
+        else observer?.observed(doc,r,"Design rule","kept","Every zone carries its own connection.");
+        continue;
+      }
       const noteAt=notes.length,clipped={value:false},body=constraints(r,clipped);
       if(!body.length){
         notes.length=noteAt;
-        skip(r,clipped.value?"constraint bounds exceed KiCad's ±2147.483647 mm range":"rule types KiCad has no constraint for ("+(R.types[r.type]?.title||r.type)+")");
+        if(clipped.value)skip(r,"constraint bounds exceed KiCad's ±2147.483647 mm range");
+        else skip(r,"rule types KiCad has no constraint for",R.types[r.type]?.title||r.type);
         continue;
       }
       if(clipped.value)notes.push("Constraint bounds exceeding KiCad's ±2147.483647 mm range were omitted.");
       const viaHole=r.type==="holeSize"&&!r.scope.bindings?.length&&/^via(?=\s|$)/i.test(r.scope.source);
       const firstScope=viaHole?scopes.create(r.scope.source.replace(/^via/i,"object")):r.scope;
-      const side1=scopes.toSelector(firstScope),side2=r.scope2&&scopes.toSelector(r.scope2);
+      const side1=scopes.toSelector(firstScope);
       const layer=side1?.kind==="layer"?layerName(side1.value):null;
       if(side1?.kind==="layer"&&!layer){skip(r,"rules scoped to non-copper layers");continue;}
-      const a=side1?.kind==="layer"?"":condition(side1,"A"),b=r.scope2?(side2?.kind==="layer"?null:condition(side2,"B")):"";
-      if(a==null||b==null){skip(r,"rules scoped to components, component classes, queries or names with quotes");continue;}
+      const a=side1?.kind==="layer"?"":condition(firstScope,"A"),b=r.scope2?condition(r.scope2,"B"):"";
+      if(a==null||b==null){skip(r,"rules scoped to what a KiCad condition cannot say (components, component classes, layers with other terms, geometry or names with quotes)");continue;}
       const via=viaHole||r.type==="viaStyle"&&body.some(x=>x.startsWith("(constraint hole_size"))?"A.Type == 'Via'":"";
       // A KiCad track_width constraint binds every track it matches: a pair rule not scoped to a pair's
       // nets binds pair members only.
@@ -119,14 +156,17 @@ globalThis.WaffleKiCad = (() => {
       observer?.observed(doc,r,"Design rule",noteAt===notes.length?"kept":"approximated",notes[noteAt]);
       rules.push("(rule "+q(name)+(cond?"\n  (condition "+q(cond)+")":"")+(layer?"\n  (layer "+q(layer)+")":"")+body.map(x=>"\n  "+x).join("")+")");
     }
-    for(const [why,k] of skipped)notes.push(k+" design rule"+(k===1?"":"s")+" not transferred: "+why+".");
+    for(const [key,names] of skipped){
+      const [why,kind]=JSON.parse(key),k=names.length,shown=names.slice(0,12).join(", ")+(k>12?" and "+(k-12)+" more":"");
+      notes.push(k+" design rule"+(k===1?"":"s")+" not transferred: "+why+" ("+(kind&&kind.replace(/\W/g,"")!==shown?kind+": "+shown:kind||shown)+").");
+    }
     // Net classes: each class's clearance, track width, via and pair sizes as the rules give them for one of its nets.
     // A probe net that belongs to the class (and to no net-specific rule) reads the class's values.
     // A KiCad routing class applies to every object on its net. A component, layer, bound
     // reference or two independently scoped clearance partners cannot set this class-wide size.
     const netRules = {...set,list:list.filter(r => {
       const first = scopes.toSelector(r.scope), second = r.scope2 && scopes.toSelector(r.scope2);
-      return condition(first,"A") !== null && (!r.scope2 || condition(second,"B") !== null &&
+      return condition(r.scope,"A") !== null && (!r.scope2 || condition(r.scope2,"B") !== null &&
         (first?.kind === "all" || second?.kind === "all"));
     })};
     const PROBE="\u0000kicad-class-probe",probe=new Map();
@@ -202,7 +242,8 @@ globalThis.WaffleKiCad = (() => {
         solder_mask_clearance:mask},
       track_widths:[],via_dimensions:[],diff_pair_dimensions:[]}},
       meta:{filename:base+".kicad_pro",version:1},
-      net_settings:{classes:kicadClasses,meta:{version:3},netclass_patterns:patterns},
+      // KiCad reads a pattern as a wildcard and as a regular expression; a net's own name is neither.
+      net_settings:{classes:kicadClasses,meta:{version:3},netclass_patterns:patterns.map(({netclass,pattern})=>({netclass,pattern:pattern.replace(/[\\^$.|?*+()[\]]/g,"\\$&")}))},
       sheets:[],text_variables:{}};
     const dpNames=pairs.filter(p=>!/(?:[_\-.]?(?:P|N)|\+|-)$/i.test(p.positive)||!/(?:[_\-.]?(?:P|N)|\+|-)$/i.test(p.negative));
     if(pairs.length)notes.push(pairs.length+" differential pair"+(pairs.length===1?"":"s")+" exported as rules on their nets."+(dpNames.length?" KiCad pairs nets by name (…P/…N or …+/…−); rename "+dpNames.slice(0,3).map(p=>p.name).join(", ")+(dpNames.length>3?" …":"")+" for its router.":""));
@@ -348,7 +389,8 @@ globalThis.WaffleKiCad = (() => {
       try{const r=curves.project(edges,FILL_CHORD,{closed:true});if(r.length>1&&A.same(r[0],r.at(-1)))r.pop();return r;}
       catch{chorded.value=true;return stored;}
     };
-    const pourName=region=>{const p=doc.items.find(i=>i.id===region.polygon);return p?.name||((p?.net||region.net||"No Net")+" on "+(p?.layer||region.layer||"?"));};
+    // A pour, or the pour of a poured region.
+    const pourName=o=>{const p=o.kind==="polygon"?o:doc.items.find(i=>i.id===o.polygon);return p?.name||((p?.net||o.net||"No Net")+" on "+(p?.layer||o.layer||"?"));};
     function storedFill(region){
       try{
         const stored=WafflePCBPours.contours(region).map(xy=>{const r=[];for(let i=0;i<xy.length;i+=2)r.push([xy[i],xy[i+1]]);return r;});
@@ -377,6 +419,7 @@ globalThis.WaffleKiCad = (() => {
       if(!isCu(l)){addNote("Polygon pours on layers KiCad cannot map omitted.");return;}
       let pts=(o.points||[]).slice();if(pts.length>3&&point(pts[0])===point(pts.at(-1)))pts.pop();
       if(pts.length<3){addNote("Polygon pours with fewer than three vertices omitted.");return;}
+      if(o.fillMode==="outline")addNote("KiCad has no pours of an outline alone: it fills them solid at the next refill.",pourName(o));
       if(o.shelved)addNote("Shelved polygon pours export as unfilled zones. KiCad has no shelving; refill or delete them there.");
       const style=o.connectStyle||"relief";
       if(style==="auto")addNote("Pours with the Auto (smart) connect style use thermal reliefs in KiCad. Per-pad direct connections need a zone_connection rule or pad override there.");
@@ -385,10 +428,11 @@ globalThis.WaffleKiCad = (() => {
       if(o.reliefEntries===2||o.reliefAngle===45)addNote("Two-spoke and 45° thermal reliefs export as KiCad's default four-spoke reliefs.");
       const clearance=o.clearance??rule("clearance",{net:o.net||"",layer:o.layer})?.gap??.2;
       const fills=pours.filter(r=>r.polygon===o.id&&r.layer===o.layer).map(storedFill).filter(Boolean).map(r=>[l,r]);
+      if(!fills.length&&!o.shelved)addNote("Pours without saved copper are empty until KiCad fills its zones (Edit › Fill All Zones, B).",pourName(o));
       const island=o.removeDeadCopper===false?1:o.islandAreaThreshold>0?2:0;
       const hatched=o.fillMode==="hatched";
       boardObjects.push(zone({key:KR.keyOf(o,repeated),layers:[l],net:o.net,locked:o.locked,name:o.name||"",priority:priorityOf(o.pourIndex),connect:CONNECT[style]||"",clearance,
-        minThickness:Math.min(.25,Math.max(.01,o.minPrimLength||.25)),outline:pts,fills,
+        minThickness:o.neckWidth>0?o.neckWidth:Math.min(.25,Math.max(.01,o.minPrimLength||.25)),outline:pts,fills,
         fill:{gap:o.reliefAirGap??.254,bridge:o.reliefConductorWidth??.254,island,islandArea:o.islandAreaThreshold,
           hatch:hatched?{width:o.hatchWidth||.15,gap:Math.max(.01,(o.hatchPitch||.5)-(o.hatchWidth||.15)),angle:o.hatchAngle??45}:null}}));
       counts.zones++;if(fills.length)counts.zoneFills+=fills.length;
@@ -505,13 +549,13 @@ globalThis.WaffleKiCad = (() => {
     if(exact){
       // Exact board shape: Edge.Cuts lines, arcs (start/mid/end) and circles, cutouts included.
       const S=WaffleBoardShape;
-      [exact.contour,...(exact.cutouts||[])].forEach(c=>c.forEach(g=>{
-        let head;
-        if(g.kind==="arc"){
-          const w=S.sweep(g);
-          head=Math.abs(w)>359.999?"(gr_circle (center "+point(g.c)+") (end "+point(S.pointAt(g.c,g.r,g.start))+")":
-            "(gr_arc (start "+point(S.head(g))+") (mid "+point(S.pointAt(g.c,g.r,g.start+w/2))+") (end "+point(S.tail(g))+")";
-        }else{const a=point(g.a),b=point(g.b);if(a===b)return;head="(gr_line (start "+a+") (end "+b+")";}
+      // KiCad calls an outline with edges under a micrometre malformed: they are left out, and each other edge ends where the next begins.
+      const kept=c=>c.length<2?c:c.filter(g=>g.kind==="arc"?Math.abs(S.sweep(g))*Math.PI/180*g.r>1e-3:Math.hypot(g.b[0]-g.a[0],g.b[1]-g.a[1])>1e-3);
+      [exact.contour,...(exact.cutouts||[])].map(kept).forEach(c=>c.forEach((g,i)=>{
+        const whole=g.kind==="arc"&&Math.abs(S.sweep(g))>359.999,next=S.head(c[(i+1)%c.length]),end=Math.hypot(next[0]-S.tail(g)[0],next[1]-S.tail(g)[1])<1e-2?next:S.tail(g);
+        const head=whole?"(gr_circle (center "+point(g.c)+") (end "+point(S.pointAt(g.c,g.r,g.start))+")":
+          g.kind==="arc"?"(gr_arc (start "+point(S.head(g))+") (mid "+point(S.pointAt(g.c,g.r,g.start+S.sweep(g)/2))+") (end "+point(end)+")":
+          "(gr_line (start "+point(g.a)+") (end "+point(end)+")";
         boardObjects.push(head+' (layer "Edge.Cuts") (width 0.05) '+edgeStamp(head)+")");counts.outlineEdges++;
       }));
     }else if(doc.outline?.length>=3){

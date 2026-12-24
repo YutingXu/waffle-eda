@@ -264,6 +264,7 @@ globalThis.WaffleKiCadFootprint = (() => {
       return ["(" + stem + "circle" + locked + " (center " + point([o.x, o.y]) + ") (end " + point([o.x + o.r, o.y]) + ") " + tail(file, layer, width, fill, key) + ")"];
     }
     let ps = o.points || [];
+    if (ps.length < 2) { note("Drawings of a kind KiCad has no record for were omitted: " + (o.kind || "unnamed") + ".", parent?.ref); return []; }
     if (!ps.every(okPt)) { note("Drawings with invalid or out-of-range coordinates omitted."); return []; }
     const through = !o.closed && !o.fill && arcThrough(o);
     if (through) return ["(" + stem + "arc" + locked + " " + through + " " + tail(file, layer, width, null, key) + ")"];
