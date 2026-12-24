@@ -240,7 +240,7 @@
   "packages/import-export-altium/altium-stackup.js|catch": 1,
   "packages/import-export-altium/io.js|catch": 1,
   "packages/import-export-altium/library-import-altium.js|catch": 1,
-  "packages/import-export-altium/pcb-import.js|catch": 28,
+  "packages/import-export-altium/pcb-import.js|catch": 25,
   "packages/import-export-altium/sch-import.js|catch": 2,
   "packages/import-export-eagle-easyeda/export-eagle.js|catch": 1,
   "packages/import-export-eagle-easyeda/export-easyeda.js|catch": 2,
