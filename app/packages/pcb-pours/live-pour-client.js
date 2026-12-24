@@ -447,7 +447,10 @@ globalThis.WaffleLivePourClient = (() => {
       for (const id of r.transport?.removed || []) mirror.ids.delete(id);
       const versions = versionsFor(project, journal);
       const version = versions?.find(([d]) => d === doc)?.[1];
-      Object.assign(mirror, {versions,seq:version?.seq,pourVersion:version?.pours,defs,
+      // The worker takes the copper it sent as its own, not a polygon's new basis (r.bases): the next
+      // request sends every row changed since this one, those polygons among them.
+      const seq = r.bases?.length ? mirror.seq : version?.seq;
+      Object.assign(mirror, {versions,seq,pourVersion:version?.pours,defs,
         pours:doc.pcbDrawing?.pours,pourRows:doc.pcbDrawing?.pours?.slice(),pourRuns:null,signatures:doc.pcbDrawing?.pourSignatures,unverified:WaffleCopper.unverified(doc.pcbDrawing),stamp:doc.sourcePourSignature});
     }
     // probe: with stale pours, the reply is {engine:true} and nothing is solved (the caller loads the engine first).
