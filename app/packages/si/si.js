@@ -1728,8 +1728,8 @@ globalThis.WaffleSI = (() => {
   //                            pair's lengths and uncoupled pieces alone (diffPairOf lite)
   //   view    the board as the caller's pass sees it: itemsIn(boxes, keep, kinds, any) and netItems(net)
   //           in the board's order (any: in any order), rank(item) an object's place in it, has(net)
-  //   change  {edits: [{id, was, now}], copper}: each side {item, box(which)} or null, and after a
-  //           refill {before, after, boxes} (WaffleInsights' change)
+  //   change  {edits: [{id, was, now}], copper, placed}: each side {item, box(which)} or null, after a
+  //           refill {before, after, boxes}, and whether an object came to its place in the list (WaffleInsights' change)
   const SEG = 1, XT = 2, VIA = 4, SUG = 8, BREAK = Object.freeze({coupled: true}), CAPCELL = 8;
   // The kinds of object a question asks the view about (view.itemsIn).
   const TRACKS = ["track"], VIAS = ["via"], HOLED = ["via", "part", "pad"], HOLED_TRACKS = ["via", "part", "pad", "track"];
@@ -2370,9 +2370,10 @@ globalThis.WaffleSI = (() => {
         let was = e.was ? describe(e.was) : null, now = sides[ei];
         const item = e.now?.item;
         // A track that keeps its net and its number of segments changes only the segments whose ends,
-        // width or layer changed (ks): those alone are worked out again, and what is around them marked.
+        // width or layer changed (ks): those alone are worked out again, and what is around them marked. (One put at
+        // another place in the list is read as a new one: a via takes the direction of the first track it meets.)
         let ks = null;
-        if (was?.segs && now?.segs && was.kind === "track" && now.kind === "track" && was.net === now.net && was.segs.length === now.segs.length) {
+        if (was?.segs && now?.segs && !change.placed?.(item) && was.kind === "track" && now.kind === "track" && was.net === now.net && was.segs.length === now.segs.length) {
           ks = new Set();
           for (let j = 0; j < now.segs.length; j++) { const p = was.segs[j], q = now.segs[j]; if (p.k !== q.k || p.layer !== q.layer || p.w !== q.w || p.a[0] !== q.a[0] || p.a[1] !== q.a[1] || p.b[0] !== q.b[0] || p.b[1] !== q.b[1]) ks.add(q.k); }
         }

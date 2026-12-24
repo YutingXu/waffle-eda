@@ -912,12 +912,24 @@ globalThis.WaffleInsights = (() => {
       if (!full) st = {...st, found: new Map(st.found), owed: new Set(st.owed || [])};
       else st.owed = new Set();
       const v = views(st, full ? new Map() : new Map(updates.map(([id, , , next]) => [id, next])), doc);
-      const change = {edits, dirty, kinds, copper: refill};
+      // The objects that came into the list, or to another place in it, since a position (placed(item): all of them
+      // where the journal cannot say): one put back as it was reads the same on both sides of its edit, but a check
+      // that takes the first of several can find another first.
+      const placedSince = seq => { let m; return item => { if (m === undefined) m = env.store.placedItems?.(doc, seq) ?? null; return !m || m.has(item); }; };
+      const change = {edits, dirty, kinds, copper: refill, placed: full ? null : placedSince(S.from)};
       // What changed since the position of another pass (its cursor and pours), as change: a pass that stopped leaves
       // the indexes where they were, but not what a check keeps beside them. null when the journal cannot say.
       const since = (from, before) => {
         const s = E.of(doc, from, env);
-        return s && {edits: [...s.objects].map(([id, o]) => ({id, was: o.was, now: o.now})), copper: copperChange(before, pours)};
+        return s && {edits: [...s.objects].map(([id, o]) => ({id, was: o.was, now: o.now})), copper: copperChange(before, pours), placed: placedSince(from.seq)};
+      };
+      // Whether the board has left the position this pass reads it at (an edit or a refill came while it ran): what
+      // is read from then on is of no position the next pass can follow from. Once so, it stays so.
+      let left = false;
+      const moved = () => {
+        if (left || !cursor) return left;
+        const c = E.cursor(doc, {...env, settle: false});
+        return left = !c || c.seq !== cursor.seq || c.stamp?.pours !== cursor.stamp?.pours;
       };
       // The net classes and pairs the rules give (ctx.netClassMap, ctx.pairs) read the rules, the
       // signals model and the board's net names: an earlier pass's are kept while the rules stand
@@ -925,9 +937,14 @@ globalThis.WaffleInsights = (() => {
       const gen = kind === "pcb" ? signalsGen(project, doc) : null;
       const ruleFacts = !full && st.ruleFacts?.gen === gen && [...nets].every(n => st.ix.byNet.has(n)) ? st.ruleFacts : {gen};
       // The lands kept from earlier passes, but those of the objects this pass changed (all on a full pass).
+      // (and those of the pass before, where that one stopped: an object only it saw has left again)
       if (full || !st.lands) { st.lands = new Map(); st.landBoxes = new Map(); }
-      else for (const id of dirty) { st.lands.delete(id); st.landBoxes.delete(id); }
-      const ctx = context(project, doc, defs, {...opts, memo: st.memo, sheetMemo, due, ...v, ruleFacts, lands: kind === "pcb" ? st.lands : null, landBoxes: kind === "pcb" ? st.landBoxes : null, pass: env ? {from: full ? null : passFrom, to: passTo, cursor, pours, since} : null, change: full ? null : change});
+      else {
+        const stood = docs.get(doc.id);
+        for (const ids of [dirty, stood.reading || []]) for (const id of ids) { st.lands.delete(id); st.landBoxes.delete(id); }
+        stood.reading = dirty; st.reading = null;
+      }
+      const ctx = context(project, doc, defs, {...opts, memo: st.memo, sheetMemo, due, ...v, ruleFacts, lands: kind === "pcb" ? st.lands : null, landBoxes: kind === "pcb" ? st.landBoxes : null, pass: env ? {from: full ? null : passFrom, to: passTo, cursor, pours, since, moved} : null, change: full ? null : change});
       if (boxes && boxes.length > 24) boxes = [boxes.reduce((u, b) => union(u, b), null)];
       const hit = list => !!kinds && [...kinds].some(k => list.includes(k));
       // Whether an edit concerns a check at all: a pour check reads the poured regions and the objects of
@@ -998,6 +1015,8 @@ globalThis.WaffleInsights = (() => {
         if (dropped) patch(prev, dropped, found, gone, added);
         else { const s = filled(check.scope, found); if (!full) swap(prev, s, gone, added); st.found.set(check.id, s); }
       }
+      // (a pass the board changed under read some of it as it was for a moment: what it found is found again)
+      if (moved()) for (const [check] of results) st.owed.add(check.id);
       // Checks switched off since the last run.
       const on = new Set(active.map(c => c.id));
       for (const k of [...st.found.keys()]) if (!on.has(k)) st.found.delete(k);

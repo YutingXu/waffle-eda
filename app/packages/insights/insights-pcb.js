@@ -448,6 +448,21 @@ globalThis.WaffleInsightsPCB = (() => {
   }
   // Where the kept analysis stands: the pass it followed last, and the edits and poured copper that pass saw.
   const at = (K, p) => { K.token = p.to; K.cursor = p.cursor; K.pours = p.pours; };
+  // Steps that read the board into the kept analysis. Where the board left the pass's position before the reading was
+  // done (pass.moved), what they read is not of the position K stands at, and an edit undone since leaves nothing to
+  // follow it by: K is dropped, and the next pass starts it again. (The editor stops a pass its edits overtake, so
+  // this is for a caller that steps on.) Asked after each slice: a net left part way has kept some of it already.
+  function* reading(ctx, K, steps) {
+    let s = null;
+    try {
+      for (;;) {
+        s = steps.next();
+        if (ctx.pass?.moved()) K.dead = true;
+        if (s.done) return s.value;
+        yield s.value;
+      }
+    } finally { if (s && !s.done) steps.return(); }
+  }
   // The kept analysis brought to this pass by its edits: per check the nets to read again
   // ({ret, pair, xt}), or null when it cannot follow them (the check then runs whole, which starts
   // the analysis again).
@@ -466,7 +481,7 @@ globalThis.WaffleInsightsPCB = (() => {
         at(K, p);
       }
     }
-    if (!sets) K.dead = true;
+    if (!sets || p.moved()) { K.dead = true; sets = null; }
     K.followed = {token: p.to, sets};
     return sets;
   }
@@ -488,7 +503,7 @@ globalThis.WaffleInsightsPCB = (() => {
         const k = SI.kept(ctx.doc, ctx.defs, {...o, suggest: suggester(ctx)});
         k.sig = JSON.stringify(siOptions(ctx));
         k.start(ctx.doc.items);
-        ctx._si = yield* k.context();
+        ctx._si = yield* reading(ctx, k, k.context());
         at(k, ctx.pass); k.prev = null; k.followed = {token: ctx.pass.to, sets: null};
         ctx.memo.set("si.kept", k);
         ctx._siKept = k;
@@ -502,8 +517,8 @@ globalThis.WaffleInsightsPCB = (() => {
     if (!ctx._siNets.has(net)) {
       let r = null;
       try {
-        if (ctx._si) { r = yield* G.WaffleSI.netSteps(ctx._si, net, {keep: !!ctx._siKept}); ctx._siKept?.record(ctx._si, net, r); }
-        else r = yield* ctx._siKept.net(viewOf(ctx), net);
+        if (ctx._si) { const K = ctx._siKept, steps = G.WaffleSI.netSteps(ctx._si, net, {keep: !!K}); r = yield* K ? reading(ctx, K, steps) : steps; K?.record(ctx._si, net, r); }
+        else r = yield* reading(ctx, ctx._siKept, ctx._siKept.net(viewOf(ctx), net));
       } catch (e) { ctx.notes.push(net + ": " + e.message); r = null; }
       ctx._siNets.set(net, r);
     }
