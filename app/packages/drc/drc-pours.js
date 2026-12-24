@@ -384,6 +384,12 @@ globalThis.WaffleDRCPours = (() => {
   // The stored regions with copper to check. Copper of no net counts: it keeps the rule from every net's
   // copper, but is not measured against other copper of no net (rules.js extract).
   const poured = r => !!r?.count, named = net => net || "(no net)";
+  // How far a region's neighbours are searched, and the cells of the objects and of the copper's edges. The cells go by
+  // the rules that hold for every object: a wide rule for a few objects does not make them coarse for all.
+  function distances(K, CR, planeReach) {
+    const most = rules => Math.max(planeReach, ...rules.map(K.clearanceMax)), usual = most(CR.filter(r => K.allScope(r.scope) && K.allScope(r.scope2)));
+    return {reach: most(CR), cell: Math.max(1, usual * 4), gcell: Math.max(.5, usual * 2)};
+  }
   // A polygon's own clearance below the rule: its fill keeps less than the rule asks everywhere it is tight.
   function settings(K, C, polygons, emit) {
     for (const p of polygons) {
@@ -466,14 +472,14 @@ globalThis.WaffleDRCPours = (() => {
     // Measured scopes, invalid gaps and nonstandard bounds also need the ordinary path.
     const zero = !planeReach && !K.needsClearancePairs(CR) &&
       regions.every(r => Array.isArray(r.bounds) && r.bounds.length === 4 && r.bounds.every(Number.isFinite));
-    const reach = zero ? 0 : Math.max(planeReach, ...CR.map(K.clearanceMax));
+    const {reach, cell, gcell} = distances(K, zero ? [] : CR, planeReach);
     const F = zero ? [] : cleared(K, doc, defs);
     // Features by box in a coarse grid, so each region visits its neighbourhood only.
-    const cell = Math.max(1, reach * 4), fgrid = new Map(), fk = (x, y) => x * 73856093 ^ y * 19349663;
+    const fgrid = new Map(), fk = (x, y) => x * 73856093 ^ y * 19349663;
     F.forEach((f, n) => { for (let x = Math.floor(f.box[0] / cell); x <= Math.floor(f.box[2] / cell); x++) for (let y = Math.floor(f.box[1] / cell); y <= Math.floor(f.box[3] / cell); y++) { const k = fk(x, y); let l = fgrid.get(k); if (!l) fgrid.set(k, l = []); l.push(n); } });
     const ties = zero ? null : G.WaffleNetTies?.drcTies?.(doc, defs) || null, best = new Map();
     let checked = 0, work = 0;
-    const grid = zero ? null : edgeTable(Math.max(.5, reach * 2)), holes = holeCells(K, CR);
+    const grid = zero ? null : edgeTable(gcell), holes = holeCells(K, CR);
     yield {part: true};
     for (const region of regions) {
       const idx = K.copperIndex(region.layer);
@@ -615,7 +621,7 @@ globalThis.WaffleDRCPours = (() => {
         planeIds.add(p.id);
         if (Number.isFinite(p.clearance)) planeReach = Math.max(planeReach, p.clearance);
       }
-      const reach = Math.max(planeReach, ...CR.map(K.clearanceMax)), cell = Math.max(1, reach * 4), gcell = Math.max(.5, reach * 2);
+      const {reach, cell, gcell} = distances(K, CR, planeReach);
       const keepTies = held && !kinds.has("part") && !S.outside.library;
       const ties = keepTies ? st.read.ties : G.WaffleNetTies?.drcTies?.(doc, defs) || null;
       const rulesSig = held && !S.outside.any && st.read.rules === rules ? st.rulesSig : JSON.stringify(rules);

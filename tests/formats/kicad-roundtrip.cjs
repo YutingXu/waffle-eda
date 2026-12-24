@@ -1215,6 +1215,11 @@ if (at >= 0) {
   PP.apply(o.doc, defsOf(o.p), {project: o.p});
   assert.deepEqual(openingsOf(o), [1.3, 1.6, 1.6, 1.6, 1.6, 2.2, 2.2, 2.2, 2.4, 3.6], "the last is a land as narrow as its hole, but longer");
   assert.equal(o.notes.filter(n => /Clearances of single pads were not imported.*: U3, \?$/.test(n)).length, 1, o.notes.join("\n"));
+  // Pads of the same numbers and clearance share one rule, whatever their part.
+  const same = ref => fitted(ref, 25 + 5 * ref.length, "", land(1, 0, "(clearance 0.8)") + land(2, 5, "(clearance 0.8)") + land(3, 10));
+  o = open(["Y"], rules, {extra: same("U") + same("UU") + same("UUU")});
+  assert.deepEqual(o.doc.rules.list.filter(r => r.id.startsWith("KiCadPad-")).map(r => [r.gap, r.scope.source]),
+    [[.8, 'pad where (pin.number = "1" or pin.number = "2") and (component.designator = "U" or component.designator = "UU" or component.designator = "UUU")']]);
   // A via diameter rule below the board minimum applies, as KiCad does with it.
   o = open(["X"], rules, {limits: {min_via_diameter: .5}, dru: `(rule "small" (constraint via_diameter (min 0.3mm)))`});
   assert.equal(R.resolver(o.doc, {project: o.p}).viaLimits("X").minDiameter, .3);

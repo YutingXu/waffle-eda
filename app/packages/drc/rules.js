@@ -728,12 +728,12 @@ globalThis.WaffleRules = (() => {
   const needsMeasurement = plan => plan?.dependencies?.some(k=>k.startsWith("geometry:")||k.startsWith("rule:")||k==="field:length");
   // What a scope reads of its subject, by its plan's dependencies. netRead: the net alone (its name,
   // class, pair, signal or tag; a bound name, reference:, reads nothing of the subject). keyRead: what
-  // a rule subject's key holds (compile() subjectKey): also its kind, layer, designator and component
-  // class, and the signal fields of its net. Every other dependency (a geometry, a measurement, a rule
+  // a rule subject's key holds (compile() subjectKey): also its kind, layer, designator, pad number and
+  // component class, and the signal fields of its net. Every other dependency (a geometry, a measurement, a rule
   // value, an xSignal, a room, a pad, a polygon, a sheet, any other field, a part type) reads more.
   const NET_READS = new Set(["field:net.name","field:net","relation:net","relation:netclass","relation:diffpair","relation:diffpairclass","relation:signal","relation:tag","kind:object"]);
   const KEY_READS = new Set([...NET_READS,"field:hasnet","field:hasNet","field:signal","field:signal.name","field:polarity","field:paired","derived:signals",
-    "relation:layer","field:layer","field:layer.name","relation:component","relation:componentclass","field:component","field:component.designator","field:designator","field:ref"]);
+    "relation:layer","field:layer","field:layer.name","relation:component","relation:componentclass","field:component","field:component.designator","field:designator","field:ref","field:pin","field:pin.number"]);
   const PART_TYPE_KINDS = new Set(["kind:resistor","kind:capacitor","kind:inductor","kind:led"]);
   const netRead = k => k.startsWith("reference:") || NET_READS.has(k);
   const keyRead = k => netRead(k) || KEY_READS.has(k) || k.startsWith("kind:") && !PART_TYPE_KINDS.has(k);
@@ -855,13 +855,16 @@ globalThis.WaffleRules = (() => {
     // (its layers come from its hole or its layer pair).
     // Each question (first, either, pair) keeps its own answers: either() tries both scopes both ways
     // round and pair() the scopes in order, so one pair key can have a different answer for each.
+    // The pad number is in the keys once a keyed scope reads one: the pads of a net share a key otherwise.
     const answers=new Map();
+    let byPin=false;
     function keyed(type,question){
       let m=answers.get(type);
       // (Scopes that read nothing, All, answer at once: a key would cost more than it saves.)
       if(m===undefined){
         const plans=byType[type].flatMap(r=>[r.scopePlan,r.scope2Plan]).filter(Boolean);
         answers.set(type,m=plans.some(p=>p.dependencies.length)&&plans.every(p=>p.dependencies.every(keyRead))?{first:new Map(),either:new Map(),pair:new Map()}:null);
+        if(m&&!byPin)byPin=plans.some(p=>p.dependencies.some(k=>k==="field:pin"||k==="field:pin.number"));
       }
       return m&&m[question];
     }
@@ -875,7 +878,7 @@ globalThis.WaffleRules = (() => {
       const named=(v,field)=>v&&typeof v==="object"?"\u0003"+v[field]:v;
       // JSON keeps "" apart from an absent field (null and undefined are one: every reader takes both as absent).
       return JSON.stringify([queryContext?queryContext.kindOf(o):k,k,o.name,item.name,item.text,named(o.net,"name"),item.net,o.pair,o.layer,item.layer,span?.[0],span?.[1],
-        named(o.component,"ref"),(o.part||item).ref,o.designator,item.designator,o.xSignal,o.package]);
+        named(o.component,"ref"),(o.part||item).ref,o.designator,item.designator,o.xSignal,o.package,byPin?o.pin??o.number??item.number:null]);
     }
     const pairKey=(a,b)=>{const x=subjectKey(a),y=x==null?null:subjectKey(b);return y==null?null:x<y?x+"\u0002"+y:y+"\u0002"+x;};
     function remember(type,question,key,ask){
@@ -922,8 +925,21 @@ globalThis.WaffleRules = (() => {
       if(u!==false&&v!==false){if(u===null)missing(r,"scope",p,b);if(v===null)missing(r,"scope2",q,a);}
       return false;
     }
+    // Where every scope of a type is for all objects or names pads or vias (kinds), a pair of other objects has the
+    // first rule for all objects (rule), whatever else the two are: most pairs of a board, asked without a key.
+    const byKind=new Map();
+    function kindsRead(type){
+      let m=byKind.get(type);
+      if(m===undefined){
+        const all=r=>allScope(r.scope)&&allScope(r.scope2),named=byType[type].flatMap(r=>[[r.scope,r.scopePlan],[r.scope2,r.scope2Plan]]).filter(([s])=>!allScope(s)).map(([,plan])=>plan.kind);
+        byKind.set(type,m=named.length&&named.every(k=>k==="pad"||k==="via")&&!byType[type].some(r=>r.measured)?{kinds:new Set(named),rule:byType[type].find(all)??null}:null);
+      }
+      return m;
+    }
     function pair(type,a,b){
-      const r=remember(type,"pair",keyed(type,"pair")&&pairKey(a,b),()=>byType[type].find(r=>pairMatches(r,a,b))??null);
+      const k=kindsRead(type);
+      const r=k&&!k.kinds.has(queryContext.kindOf(a))&&!k.kinds.has(queryContext.kindOf(b))?k.rule:
+        remember(type,"pair",keyed(type,"pair")&&pairKey(a,b),()=>byType[type].find(r=>pairMatches(r,a,b))??null);
       if(r?.ignoreFootprintPadPairs&&a.kind==="pad"&&b.kind==="pad"&&a.ck!=="hole"&&b.ck!=="hole"&&a.id!=null&&a.id===b.id&&a.component&&a.component===b.component)return null;
       return r;
     }
@@ -2537,11 +2553,28 @@ globalThis.WaffleRules = (() => {
     const pairedClearance=active("clearance")&&needsClearancePairs(R.byType.clearance);
     if(active("clearance")){
       const CR=R.byType.clearance;
+      // The Clearance rules that name each object: in a scope that is not every object, or one that must measure. A pair
+      // of which neither object is named has the first of the other rules.
+      const sides=CR.map(r=>[r,...!allScope(r.scope)?[r.m1]:[],...!allScope(r.scope2)?[r.m2]:[]]),named=new Map();
+      const everyone=sides.filter(s=>s.length===1).map(([r])=>r),some=sides.filter(s=>s.length>1);
+      const namedBy=o=>{
+        let l=some.length?named.get(o):some;
+        if(!l)named.set(o,l=some.filter(([r,...tests])=>r.measured||tests.some(test=>test(o))).map(([r])=>r));
+        return l;
+      };
+      const ruleOf=(a,b)=>namedBy(a).length||namedBy(b).length||everyone[0]?.ignoreFootprintPadPairs?R.clearanceRule(a,b):everyone[0];
+      // The pairs of a list that a rule can hold apart, at most most(rule). Each box grows by what the rules can ask of its
+      // object beyond the least they ask of any, so that one wide rule does not widen the search around every object.
+      const within=(list,most,visit,split)=>{
+        const rest=Math.max(0,...everyone.map(most)),asked=list.map(o=>namedBy(o).reduce((v,r)=>Math.max(v,most(r)),rest)),reach=asked.reduce((a,b)=>Math.min(a,b),Infinity);
+        const grown=list.map((o,i)=>{const e=asked[i]-reach,b=o.box;return e>0?{box:[b[0]-e,b[1]-e,b[2]+e,b[3]+e]}:o;});
+        stats.candidates+=pairs(grown,reach,(a,b,i,j)=>visit(list[i],list[j],i,j),split);
+      };
       if(pairedClearance){
-        const F=geo.copper,found=new Map(),reach=Math.max(...CR.map(clearanceMax));
-        stats.candidates+=pairs(F,reach,(a,b,i,j)=>{
+        const F=geo.copper,found=new Map();
+        within(F,clearanceMax,(a,b,i,j)=>{
           if(a.net===b.net||(netSet&&!netSet.has(a.net)&&!netSet.has(b.net))||a.span[1]<b.span[0]||b.span[1]<a.span[0]||ties&&ties.skip(a,b))return;
-          const r=R.clearanceRule(a,b);if(!r)return;
+          const r=ruleOf(a,b);if(!r)return;
           const need=clearanceGap(r,a.ck,b.ck);
           if(a.box[0]-b.box[2]>=need||b.box[0]-a.box[2]>=need||a.box[1]-b.box[3]>=need||b.box[1]-a.box[3]>=need)return;
           const g=pairGap(a,b,need);if(g.d+EPS>=need)return;
@@ -2550,10 +2583,9 @@ globalThis.WaffleRules = (() => {
         // Hole cells of the matrix: drilled holes against copper of other nets (the hole's
         // own pad or via is skipped). Only rules that set a hole cell check holes.
         if(geo.holes.length&&CR.some(r=>r.objects&&Object.keys(r.objects).some(k=>k.endsWith("-hole")))){
-          const H=F.concat(geo.holes),hreach=Math.max(0,...CR.map(r=>Math.max(0,...Object.keys(r.objects||{}).filter(k=>k.endsWith("-hole")).map(k=>r.objects[k]))));
-          stats.candidates+=pairs(H,hreach,(c,h,i,j)=>{
+          within(F.concat(geo.holes),r=>Math.max(0,...Object.keys(r.objects||{}).filter(k=>k.endsWith("-hole")).map(k=>r.objects[k])),(c,h,i,j)=>{
             if(h.obj===c.obj||h.net===c.net||h.span[1]<c.span[0]||c.span[1]<h.span[0]||ties&&h.net&&ties.skip(h,c))return;
-            const r=R.clearanceRule(h,c),need=clearanceLimit(r,h.ck,c.ck);if(need==null)return;
+            const r=ruleOf(h,c),need=clearanceLimit(r,h.ck,c.ck);if(need==null)return;
             const g=pieceGap(h,c,need);if(g.d+EPS>=need)return;
             best(found,pairKey(h.obj,c.obj)+.5,{r,id:h.id,otherId:c.id,title:"Hole of "+h.label+" ↔ "+c.label,what:"Hole clearance",actual:g.d,required:need,limit:"min",at:g.at,otherAt:c.at||g.at,kinds:["hole",c.ck]},c,h,i,j);
           },F.length);

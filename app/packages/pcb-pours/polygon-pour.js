@@ -3634,6 +3634,14 @@ globalThis.WafflePolygonPour=(()=>{
       (type||rule.type==="clearance"||rule.type==="polygonConnect")&&
       [rule.scope,rule.scope2].some(s=>s?.languageVersion===1&&!globalThis.WaffleDesignQueryRecord?.toSelector(s)));
   }
+  // Whether those Clearance scopes compare only what an object's own row says and signs: its kind, designator and
+  // pad number (the import writes a KiCad pad's clearance so). The rows and the rules then say every gap.
+  const ROW_SCOPE=/^(?:[\s()=]|"(?:[^"\\]|\\.)*"|\b(?:object|pad|via|track|where|and|or|not|component\.designator|pin\.number)\b)*$/i;
+  function rowScopes(rules){
+    const Q=globalThis.WaffleDesignQueryRecord;
+    return needsScopeTrace(rules,"clearance")&&activeCopperRules(rules,"clearance").every(rule=>
+      [rule.scope,rule.scope2].every(s=>s?.languageVersion!==1||Q?.toSelector(s)||!s.bindings?.length&&ROW_SCOPE.test(s.source)));
+  }
   function scopedBoardView(doc,defs,options){
     // The drawing copy has no entry in the editor journal. Spatial anchors, signals and
     // parameter declarations belong to the actual board used for this solve.
@@ -7520,15 +7528,21 @@ globalThis.WafflePolygonPour=(()=>{
   // names are copies made for this pass, and a part is signed with its footprint's names: nothing kept by row is read.
   function* writtenSteps(doc,defs,options,chunk){
     const project=copperProject(doc,options),written=WaffleLayers.asWritten(doc,defs,project);
-    return written&&(yield* polygonSignatureSteps(written.doc,written.defs,{...options,project,rules:written.rules(pourRules(doc,options)),asWritten:true,
+    return written&&(yield* polygonSignatureSteps(written.doc,written.defs,{...options,project,rules:written.rules(pourRules(doc,options)),traced:true,
       area:undefined,keepBasis:undefined,keepItemHashes:undefined,itemHashes:undefined,mirrorSignatures:options.mirrorSignatures&&new WeakMap()},chunk));
   }
+  // An earlier build traced the scopes of a board whose signatures now end with BY_ROW: one of its is signed once more so.
+  const BY_ROW="r";
   function* namedSteps(doc,defs,options,now,chunk){
-    if(options.signatureVersion===4||options.asWritten||!WaffleLayers.named(doc,defs,copperProject(doc,options)))return;
+    if(options.signatureVersion===4||options.traced)return;
+    const named=WaffleLayers.named(doc,defs,copperProject(doc,options)),byRow=Object.values(now)[0]?.endsWith(BY_ROW);
+    if(!named&&!byRow)return;
     const {signed}=WaffleLayers,stored=storedSignatures(doc.pcbDrawing);
     const all=polygons(doc).flatMap(p=>[[p.id,p.copperBasis?.inputs],[p.id,stored[p.id]]]).filter(([,signature])=>typeof signature==="string");
-    const open=all.filter(([id,signature])=>signed.open(signature,now[id],doc)),old=open.length?yield* writtenSteps(doc,defs,options,chunk):null;
-    for(const [id,signature] of open)signed.settle(signature,now[id],old[id]===signature);
+    const open=all.filter(([id,signature])=>(named||!signature.endsWith(BY_ROW))&&signed.open(signature,now[id],doc)),old=[];
+    if(open.length&&named)old.push(yield* writtenSteps(doc,defs,options,chunk));
+    if(open.length&&byRow)old.push(yield* polygonSignatureSteps(doc,defs,{...options,traced:true,area:undefined,keepBasis:undefined,keepItemHashes:undefined},chunk));
+    for(const [id,signature] of open)signed.settle(signature,now[id],old.some(o=>o?.[id]===signature));
     signed.release(doc,all.map(([,signature])=>signature));
   }
   // Copper signed by an earlier build is read before staleFromSignatures compares it.
@@ -7644,7 +7658,9 @@ globalThis.WafflePolygonPour=(()=>{
     const reach=ruleReach(doc,rules,options);
     if(reach.override!=null)base.value(["clearance",reach.override]);
     scopeDependencies(base,doc,rules,options,defs,true);
-    const queryClearance=needsScopeTrace(rules,"clearance")&&!finite(options.clearance)&&!options.clearanceFor;
+    // (A board's source stamp, and a signature of an earlier build, trace them all: options.traced.)
+    const byRow=version===5&&!options.sourceInputs&&!options.traced&&rowScopes(rules);
+    const queryClearance=!byRow&&needsScopeTrace(rules,"clearance")&&!finite(options.clearance)&&!options.clearanceFor;
     const common=base.words(),connectRules=projectPrecision&&hasConnectRules(rules),autoRules=projectPrecision&&hasConnectRules(rules,"auto");
     // Older fills could use a native rule list's serialized mirror after a scoped miss.
     // Only invalidate inherited fills whose old fallback could differ from the normal gap.
@@ -7682,7 +7698,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(changedAt&&held)for(const k of marked)dirty.push([boxes[4*k],boxes[4*k+1],boxes[4*k+2],boxes[4*k+3]]);
       else if(changedAt)for(let k=0;k<items.length;k++)if(changedAt[k])dirty.push([boxes[4*k],boxes[4*k+1],boxes[4*k+2],boxes[4*k+3]]);
     }
-    /** @type {any} */(basis).version=version;
+    /** @type {any} */(basis).version=version;/** @type {any} */(basis).byRow=byRow;
     if(version===5)return yield* sumBasisSteps({doc,defs,options,list,basis,items,boxes,words,layerOf,pages,pageSize,reach,common,connectRules,autoRules,queryClearance,changedFallback,
       connect,kept,changedIds,changedRow,changedAt,dirty,held,marked,oldRows,oldVals,oldLayers,tally,chunk,genBefore,table:mine?.basis.get(SIGNED_ROWS)||null});
     for(const p of list){
@@ -7950,7 +7966,7 @@ globalThis.WafflePolygonPour=(()=>{
         for(const r of byPolygon.get(q.id)||[])if(reachesArea(r,area))clears(r,q);
       }
       if(removesNecks(settings(p))&&nestedIslands(byPolygon.get(p.id)))h.value("necks of nested islands");
-      out[p.id]=(basis.version||SIGNATURE_VERSION)+":"+h.hex();
+      out[p.id]=(basis.version||SIGNATURE_VERSION)+":"+h.hex()+(basis.byRow?BY_ROW:"");
       if(!regions||byPolygon.has(p.id)){
         if(layer)layer.push(p);else earlier.set(p.layer,[p]);
       }

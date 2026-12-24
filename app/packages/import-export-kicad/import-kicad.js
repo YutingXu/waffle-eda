@@ -2231,28 +2231,34 @@ globalThis.WaffleKiCadImport = (() => {
     board.rules=restoreRuleOrigins(R.normalize({...set,list:rules}),[...rules,...board.rules.list]);
   }
   // A pad's clearance, or its footprint's, comes before every class and custom rule; of two such pads the larger
-  // counts, and the board's minimum holds. A rule names pads by designator and number.
+  // counts, and the board's minimum holds. A rule names pads by designator and number; parts whose pads of the same
+  // numbers keep one clearance share it.
   const padClearances=new WeakMap();
   function padClearanceRules(board,limits={},ruleName) {
     const Q=globalThis.WaffleDesignQueryRecord, own=padClearances.get(board)??new Map(), scopes=new Map(), unclear=[], list=[];
     const twins=new Map(), same=part=>JSON.stringify(own.get(part));
     if(own.size)for(const part of partsOf(board)){const key=part.ref;twins.set(key,twins.has(key)&&twins.get(key)!==same(part)?null:same(part));}
     for(const [part,pads] of own){
-      const gaps=Object.entries(pads), whole=gaps.every(([,gap])=>gap===gaps[0][1]);
+      const gaps=Object.entries(pads), whole=gaps.every(([,gap])=>gap===gaps[0][1]), numbers=new Map();
       for(const [number,gap] of whole?gaps.slice(0,1):gaps){
         if(gap===0)continue;
         if(!part.ref||!twins.get(part.ref)||!(gap>0)){unclear.push((part.ref||"?")+(whole?"":" pad "+(number||"without a number")));continue;}
         const value=Math.max(gap,limits.minimumClearance??0);
-        if(!scopes.has(value))scopes.set(value,new Set());
-        scopes.get(value).add("component.designator = "+Q.quote(part.ref)+(whole?"":" and pin.number = "+Q.quote(number)));
+        if(!numbers.has(value))numbers.set(value,[]);
+        if(!whole)numbers.get(value).push("pin.number = "+Q.quote(number));
+      }
+      for(const [value,pins] of numbers){
+        const key=JSON.stringify(pins.sort()),byPins=scopes.get(value)??new Map(),group=byPins.get(key)??{pins,parts:new Set()};
+        group.parts.add("component.designator = "+Q.quote(part.ref));
+        scopes.set(value,byPins.set(key,group));
       }
     }
     if(unclear.length)board.notes.push("Clearances of single pads were not imported where a designator and pad number do not name the pad alone: "+named(unclear));
-    for(const [gap,terms] of [...scopes].sort(([a],[b])=>b-a)){
-      // (A query holds 2,000 characters and 600 words.)
-      const texts=[];
-      for(const term of terms)if(texts.length&&texts.at(-1).length+term.length<=1500)texts.push(texts.pop()+" or "+term);else texts.push(term);
-      for(const text of texts)list.push(makeRule("KiCadPad-clearance-"+(list.length+1),ruleName("KiCad pad clearance "+gap+" mm"),"clearance",0,Q.create("pad where "+text),
+    // (A query holds 2,000 characters and 600 words.)
+    const pack=(terms,most)=>terms.reduce((texts,term)=>{if(texts.length&&texts.at(-1).length+term.length<=most)texts.push(texts.pop()+" or "+term);else texts.push(term);return texts;},[]);
+    for(const [gap,byPins] of [...scopes].sort(([a],[b])=>b-a)){
+      const terms=[...byPins.values()].flatMap(({pins,parts})=>pins.length?pack(pins,700).flatMap(some=>pack([...parts],700).map(these=>"("+some+") and ("+these+")")):[...parts]);
+      for(const text of pack(terms,1500))list.push(makeRule("KiCadPad-clearance-"+(list.length+1),ruleName("KiCad pad clearance "+gap+" mm"),"clearance",0,Q.create("pad where "+text),
         {gap,objects:holeCells(Math.max(gap,limits.holeClearance??0))}));
     }
     return list;

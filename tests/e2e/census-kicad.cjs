@@ -490,8 +490,9 @@ const joinedBy = (code, pads, ctx) => { const all = pads.flatMap(e => joinsOf(e,
 function clearanceHeld(v, pads, ctx) {
   const least = +(ctx.entries.find(x => x.kind === "kicad_pro/board/design_settings/rules")?.fields.min_clearance ?? 0);
   return +N(v) === 0 || pads.length > 0 && pads.every(e => {
-    const part = "component.designator = " + JSON.stringify(ctx.target.get(footprintOf(e))?.ref), pad = part + " and pin.number = " + JSON.stringify(e.fields.type === "np_thru_hole" ? "" : e.fields.number);
-    return rule(ctx, "clearance", r => near(r.gap, Math.max(+N(v), least)) && /^pad where /.test(r.scope.source) && r.scope.source.slice(10).split(" or ").some(t => t === part || t === pad));
+    const is = {"component.designator":ctx.target.get(footprintOf(e))?.ref, "pin.number":e.fields.type === "np_thru_hole" ? "" : e.fields.number};
+    const names = node => node.args ? node.args[node.type === "or" ? "some" : "every"](names) : node.op === "=" && node.value === is[node.field];
+    return rule(ctx, "clearance", r => near(r.gap, Math.max(+N(v), least)) && /^pad where /.test(r.scope.source) && names(WaffleDesignQueryParser.parse(r.scope.source).ast));
   });
 }
 const PAD = {
