@@ -3290,7 +3290,7 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertEqual(next(d for d in kicad["documents"] if d["kind"] == "pcb")["pours"], 1)
         self.assertNotIn("rules", board)
         ground_scope = {"languageVersion": 1, "source": 'object where net.name = "GND"'}
-        self.assertTrue(any(r["type"] == "width" and r["scope"] == ground_scope and r["min"] == 0.5
+        self.assertTrue(any(r["type"] == "width" and r["scope"] == ground_scope and (r["min"], r["preferred"]) == (0.15, 0.5)
                             for r in saved["rules"]["list"]))
         provenance, = retained_provenance(Path(kicad["path"]))
         document_by_source = {row["values"]["sourceName"]: row["id"] for row in provenance["fields"]
