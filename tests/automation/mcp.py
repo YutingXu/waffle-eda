@@ -1373,6 +1373,26 @@ class HeadlessToolTests(HeadlessFixture):
                 self.assertEqual(regions(name), 1)
                 self.assertEqual(copper(), ids[1:])
 
+    def test_pour_clears_the_ink_of_copper_text_and_joins_a_pads_own_tab(self):
+        def pour(n, net, y, height):
+            return {"id": n, "kind": "polygon", "layer": "Top", "net": net, "clearance": .3, "connectStyle": "direct", "removeDeadCopper": False, "pourIndex": 0,
+                    "points": [[2, y], [18, y], [18, y + height], [2, y + height]]}
+
+        chip = {"id": "chip", "name": "Chip", "parameters": {}, "footprint": {
+            "name": "Chip", "pads": [{"number": "1", "x": 0, "y": 0, "w": 1, "h": 1, "shape": "rect", "layer": "Top"}],
+            "shapes": [{"kind": "path", "layer": "Top", "width": .4, "points": [[0, -6], [0, 6]]}]}}
+        # The text runs across the first pour, further than its length times a letter's usual width: it parts the copper.
+        # The tab runs across the second, from its pad, and does not.
+        board = {"id": self.pcb, "kind": "pcb", "name": "Text", "grid": .25, "notes": [], "outline": [[0, 0], [50, 0], [50, 40], [0, 40]], "items": [
+            pour("texts", "GND", 2, 10), {"id": "label", "kind": "label", "layer": "Top", "x": 1.5, "y": 8, "angle": 0, "size": 2, "text": "W" * 12},
+            pour("tabs", "A", 20, 10), {"id": "part", "kind": "part", "def": "chip", "ref": "E1", "value": "", "x": 10, "y": 25, "angle": 0, "layer": "Top", "pinNets": {"1": "A"}}]}
+        write_design(self.path, {"format": "atrium", "version": 1, "name": "Text", "library": [chip], "documents": [board], "rules": rules_book(.15)})
+        self.start("--allow-write")
+        self.tool("pour_polygons", {"mode": "write", "source_sha256": revision(self.path)})
+        saved = next(d for d in read_design(self.path)["documents"] if d["kind"] == "pcb")
+        names = {i["id"]: i.get("net") for i in saved["items"] if i["kind"] == "polygon"}
+        self.assertEqual(sorted(names[r["polygon"]] for r in saved["pcbDrawing"]["pours"]), ["A", "GND", "GND"])
+
     def test_fabrication_nc_origin_and_atomic_range_check(self):
         board = next(d for d in self.design["documents"] if d["id"] == self.pcb)
         board.update(origin=[10, 30], outline=[[0, 0], [40, 0], [40, 40], [0, 40]],

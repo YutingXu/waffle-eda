@@ -1,0 +1,187 @@
+"use strict";
+// Text on copper and the pour round it. A pour keeps its clearance from the rectangle the plotted ink fills,
+// square cornered as Altium stores its fills: the ink the films plot and the design rules measure (WafflePCBText),
+// in its own font, on its own side, showing what its field shows.
+//   * the clearance on every side, and no more than asked, for board, footprint and annotation text;
+//   * copper poured for a box guessed from the text's length reads stale, and no other pour's signature moves;
+//   * a field that shows something else makes the pour stale though the text was not edited: through undo, a saved
+//     project and the editor's kept signing, and a refill of the changed rows gives a full repour's copper;
+//   * an edit elsewhere works no ink out again, and a missing text module is refused.
+const assert = require("node:assert/strict"), {appFile} = require("../support/app-source-paths.cjs");
+for (const m of ["model", "parts", "spatial", "pcb-appearance", "pcb-pours", "pcb-text-rich", "pcb-text", "vectorize", "stackup", "net-intent", "signals", "query",
+  "hierarchy", "note-fields", "rules", "project-rules", "viastack", "board-shape", "polygon-pour", "undo-store"]) require(appFile(m + ".js"));
+const {nativeRoundTrip} = require("../support/native-cad.cjs");
+const P = WafflePolygonPour, I = P._internal, T = WafflePCBText, U = WaffleUndoStore;
+const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
+const GAP = .3, only = process.argv[2]; // (a case's name runs that case alone)
+let passed = 0;
+const test = (name, run) => { if (only && !name.includes(only)) return; run(); passed++; console.log("ok - " + name); };
+
+function board(items, library = []) {
+  const project = Waffle.project("Text on copper"), doc = project.documents.find(d => d.kind === "pcb");
+  const pour = (id, layer, k, ...at) => Object.assign(P.make(rect(...at), {layer, net: "GND", clearance: GAP, removeDeadCopper: false, pourIndex: k}), {id});
+  project.library.push(...library);
+  doc.outline = rect(0, 0, 60, 40);
+  doc.items = [pour("top", "Top", 0, 1, 1, 40, 39), pour("bottom", "Bottom", 1, 1, 1, 40, 39), pour("apart", "Top", 2, 45, 1, 59, 39), ...items];
+  WaffleSignals.attach(project);
+  return {project, doc, defs: new Map(project.library.map(d => [d.id, d]))};
+}
+const fill = b => P.apply(b.doc, b.defs, {project: b.project, reuse: false});
+const stale = b => P.stale(b.doc, b.defs, {project: b.project});
+const find = (b, id) => b.doc.items.find(i => i.id === id);
+const label = (id, x, y, text, more) => ({id, kind: "label", layer: "Top", x, y, angle: 0, size: 2, text, ...more});
+// A row's plotted ink on a layer (WafflePCBText.collect, what the films are made of): edges, each with its reach.
+function ink(b, id, layer) {
+  const out = [], one = e => { assert.equal(e.kind ?? "line", "line"); return [e.a ?? e[0], e.b ?? e[1]]; };
+  T.collect({item: find(b, id), doc: b.doc, project: b.project, defs: b.defs, diagnose() {}, emit(member, role, on, shape) {
+    if (on !== layer) return;
+    if (shape.kind === "stroke") for (const e of shape.centerline) out.push([...one(e), shape.width / 2]);
+    else for (const i of shape.islands) for (const e of i.outer) out.push([...one(e), 0]);
+  }});
+  assert.ok(out.length, id + " prints on " + layer);
+  return out;
+}
+const copperEdges = (b, layer) => b.doc.pcbDrawing.pours.filter(r => r.layer === layer).flatMap(r => P.rings(r).flatMap(q => {
+  const out = []; for (let i = 0, j = q.length - 2; i < q.length; j = i, i += 2) out.push([[q[j], q[j + 1]], [q[i], q[i + 1]]]); return out;
+}));
+const covered = (b, layer, x, y) => b.doc.pcbDrawing.pours.some(r => r.layer === layer && P.rings(r).filter(q => I.core.pointInRing(x, y, q) === 1).length % 2 === 1);
+// The pour clears the row's text by the clearance and takes no more: the opening's sides stand at it, seen along the
+// text (angle: the text's own turn on the board), and its corners are square.
+function clears(b, id, layer = "Top", angle = 0) {
+  const drawn = ink(b, id, layer), edges = copperEdges(b, layer);
+  let least = Infinity;
+  for (const [p, q, reach] of drawn) for (const [u, v] of edges) least = Math.min(least, WaffleGeometry.closestSegments(p, q, u, v).d - reach);
+  assert.ok(least > GAP - 2e-4, id + ": the copper stands " + least + " mm from the ink");
+  const c = Math.cos(-angle * Math.PI / 180), s = Math.sin(-angle * Math.PI / 180), turn = ([x, y]) => [x * c - y * s, x * s + y * c], back = ([x, y]) => [x * c + y * s, y * c - x * s];
+  const at = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const [p, q, r] of drawn) for (const e of [p, q]) { const [x, y] = turn(e); at[0] = Math.min(at[0], x - r); at[1] = Math.min(at[1], y - r); at[2] = Math.max(at[2], x + r); at[3] = Math.max(at[3], y + r); }
+  const out = GAP + .02, on = GAP - .02, mx = (at[0] + at[2]) / 2, my = (at[1] + at[3]) / 2;
+  for (const [x, y, want] of [[at[0] - out, my, true], [at[2] + out, my, true], [mx, at[1] - out, true], [mx, at[3] + out, true],
+    [at[0] - on, at[1] - on, false], [at[2] + on, at[1] - on, false], [at[0] - on, at[3] + on, false], [at[2] + on, at[3] + on, false], [mx, my, false]])
+    assert.equal(covered(b, layer, ...back([x, y])), want, id + ": copper at " + back([x, y]).map(v => v.toFixed(3)));
+  return at;
+}
+// A glyph source for TrueType text where there is no canvas: wide letters, their feet below the baseline.
+const glyphs = {available: () => true, metrics: () => ({cap: .7, descent: .2, cell: 1.2}), advance: (key, s) => s.length * 1.1, glyph: () => [{outer: [[0, .1], [1, .1], [1, -.7], [0, -.7]], holes: []}]};
+const chip = {id: "chip", name: "Chip", parameters: {}, footprint: {name: "Chip", pads: [{number: "1", x: 0, y: 4, w: 1, h: 1, shape: "rect", layer: "Top"}],
+  shapes: [{kind: "text", layer: "Top", x: -4, y: 0, angle: 0, size: 1.4, text: ".Designator"}]}};
+const part = (id, x, y, more) => ({id, kind: "part", def: "chip", ref: "U1", value: "10k", x, y, angle: 0, layer: "Top", pinNets: {}, ...more});
+
+test("a pour keeps its clearance from the plotted ink of every text on its copper, and takes no more", () => {
+  T.setGlyphSource(glyphs);
+  const b = board([
+    label("long", 4, 5, "WWWWWWWWWWWWWWWWWWWWMM", {size: 1.5}), label("thin", 4, 10, "illiillii.,;:i"), label("right", 38, 13, "RIGHT", {justify: "bottom-right"}),
+    label("wide", 4, 17, "TRUETYPE", {font: "truetype"}), label("turned", 30, 30, "Turned gy", {angle: 30}), label("kicad", 4, 22, "Kicad_jy", {strokeFont: "kicad", width: .4}),
+    label("mirrored", 38, 6, "MIRRORED", {layer: "Bottom"}), label("under", 10, 30, "BACK gj", {layer: "Bottom", angle: 90}),
+    part("own", 12, 30), part("noted", 24, 22, {def: "bare", ref: "NOTE12345", boardLabels: [{field: "ref", at: [-3, 0], angle: 0, size: 1.6, layer: "Top"}]}),
+  ], [chip, {id: "bare", name: "Bare", footprint: {name: "Bare", pads: [], shapes: []}}]);
+  fill(b);
+  for (const id of ["long", "thin", "right", "wide", "kicad", "own", "noted"]) clears(b, id);
+  clears(b, "turned", "Top", 30);
+  assert.ok(clears(b, "mirrored", "Bottom")[2] < 38.2, "mirrored text runs left from its place");
+  clears(b, "under", "Bottom", 90);
+  assert.deepEqual(stale(b), []);
+  T.setGlyphSource(null);
+});
+
+test("copper from before reads stale where a text reaches it, and every other pour keeps its signature", () => {
+  const b = board([label("text", 10, 10, "WWWWWWWWWW"), {id: "via", kind: "via", layer: "Multi", net: "A", x: 20, y: 20, diameter: .8, drill: .4}]);
+  fill(b);
+  // The signatures the engine gave this board while it cleared the guessed box.
+  const before = {"top": "5:926956917f662679", "bottom": "5:0d4a8c9f44d6810f", "apart": "5:2aeedba6e63bffe2"}, now = b.doc.pcbDrawing.pourSignatures;
+  assert.equal(now.bottom, before.bottom);assert.equal(now.apart, before.apart);
+  b.doc.pcbDrawing.pourSignatures = {...before};
+  for (const id in before) find(b, id).copperBasis.inputs = before[id];
+  assert.deepEqual(stale(b), ["top"]);
+  assert.equal(P.outputCopper(b.doc, b.defs, {project: b.project, solve: false}).state, "pending", "no film is made of it");
+  // A property of the ink alone, which the text's signed fields do not hold.
+  fill(b);find(b, "text").justify = "bottom-right";
+  assert.deepEqual(stale(b), ["top"]);
+});
+
+// The editor's journal and its kept signing, over fields of another part, of the project, and the part's own.
+test("a field that shows something else makes the pour stale, and undo makes it current again", () => {
+  const b = board([label("shows", 6, 8, "=C1.Value"), label("named", 6, 20, ".Revision"), part("cap", 50, 20, {ref: "C1", value: "1u"}), part("own", 12, 30)], [chip]);
+  b.project.parameters = {Revision: "A"};
+  const back = [], forward = [], edit = f => { U.checkpoint(back, forward, U.mark(b.project)); f(); U.record(b.project); };
+  U.reset();U.mark(b.project);
+  assert.equal(T.projectItem(find(b, "named"), b.project, null, b.doc).text, "A");
+  edit(() => fill(b));
+  const kept = () => I.signedKept(b.doc, b.defs, b.project);
+  const poured = {...b.doc.pcbDrawing.pourSignatures};
+  assert.deepEqual(kept().signatures, poured);
+  for (const [what, change] of [["another part's value", () => { find(b, "cap").value = "4.7u/25V"; }], ["a project parameter", () => { b.project.parameters = {Revision: "AB3 long"}; }],
+    ["the part's own designator", () => { find(b, "own").ref = "U1234"; }]]) {
+    edit(change);
+    const signed = P.polygonSignatures(b.doc, b.defs, {project: b.project});
+    assert.notEqual(signed.top, poured.top, what);assert.equal(signed.apart, poured.apart, what);
+    if (!what.includes("own")) assert.equal(signed.bottom, poured.bottom, what); // (a part's designator is in the signature of every pour it reaches)
+    assert.deepEqual(kept().signatures, signed, what + ": the kept signing");
+    assert.deepEqual(stale(b).filter(id => id !== "bottom" || !what.includes("own")), ["top"], what);
+    const copy = {...b, doc: {...b.doc, items: b.doc.items, pcbDrawing: {...b.doc.pcbDrawing}}};
+    fill(copy);for (const id of ["shows", "named", "own"]) clears(copy, id);
+    assert.ok(U.jump(back, forward, U.mark(b.project), -1));
+    assert.deepEqual(stale(b), [], what + " undone");
+    assert.deepEqual(kept().signatures, poured, what + " undone: the kept signing");
+  }
+  // Saved and opened again: the same copper, still current.
+  const saved = nativeRoundTrip(b.project), doc = saved.documents.find(d => d.kind === "pcb"), defs = new Map(saved.library.map(d => [d.id, d]));
+  WaffleSignals.attach(saved);
+  assert.deepEqual(P.stale(doc, defs, {project: saved}), [], "a saved project's copper is current");
+  doc.items.find(i => i.id === "cap").value = "4.7u/25V";
+  assert.deepEqual(P.stale(doc, defs, {project: saved}), ["top"]);
+  U.reset();
+});
+
+// As the refill worker runs its jobs (live-pour-worker.js refill): the changed rows, those the change touched, a log.
+test("a refill of changed rows gives a full repour's copper, and an edit elsewhere works no ink out again", () => {
+  const b = board([label("shows", 6, 8, "=C1.Value"), label("plain", 6, 20, "PLAIN"), part("cap", 50, 20, {ref: "C1", value: "1u"}), part("own", 12, 30),
+    ...Array.from({length: 60}, (_, k) => ({id: "via" + k, kind: "via", layer: "Multi", net: k % 3 ? "A" : "GND", x: 20 + k % 10 * 1.7, y: 20 + Math.floor(k / 10) * 2.6, diameter: .8, drill: .4}))], [chip]);
+  const area = {sessions: new Map(), basis: new Map(), dirtyBoxes: null, changedItems: null, order: 0, position: id => { const k = b.doc.items.findIndex(i => i.id === id); return k < 0 ? null : k; }};
+  const table = I.scopeTable(), log = {log: null, unlisted: false}, mirrorSignatures = new WeakMap();let jobs = 0;
+  function refill(ids, change) {
+    const boxes = ids?.map(id => I.itemBox(find(b, id), b.defs));
+    // (a mirror replaces the row an edit changes)
+    for (const id of ids || []) { const k = area.position(id); b.doc.items[k] = {...b.doc.items[k]}; }
+    change?.();
+    if (ids) for (const id of ids) boxes.push(I.itemBox(find(b, id), b.defs));
+    Object.assign(area, {changedItems: ids ? new Set(ids) : null, dirtyBoxes: ids ? boxes : null, rowBoxes: !!ids, narrowed: undefined, since: undefined});
+    const rows = ids && new Map(ids.map(id => [id, find(b, id)])), touched = I.scopeTouched(table, b.doc, b.defs, b.project, ids ? {ids: area.changedItems, items: rows} : null);
+    if (touched) { for (const id of touched) area.changedItems.add(id); area.narrowed = true; }
+    I.logJob(log, area, ++jobs, b.doc, b.defs, area.position);
+    const listed = ids && [...area.changedItems], g = I.liveWorkerSteps(b.doc, b.defs, {project: b.project, known: new Set(), failed: {}, area, mirrorSignatures});
+    const {placedBox} = T, worked = []; // (the texts whose ink this job works out)
+    T.placedBox = (placed, ...rest) => { worked.push(placed.source.id ?? placed.source.text); return placedBox(placed, ...rest); };
+    let r = g.next();
+    try { while (!r.done) r = r.value?.task ? g.next(I.core.solve(r.value.task)) : g.next(); } finally { T.placedBox = placedBox; }
+    assert.deepEqual(r.value.failed || [], []);
+    if (r.value.drawing) b.doc.pcbDrawing = r.value.drawing;
+    const full = {...b, doc: {...b.doc, items: b.doc.items.slice(), pcbDrawing: {...b.doc.pcbDrawing, pours: []}}};fill(full);
+    assert.equal(JSON.stringify(b.doc.pcbDrawing.pours), JSON.stringify(full.doc.pcbDrawing.pours), "job " + jobs + ": a full repour's copper");
+    assert.deepEqual(b.doc.pcbDrawing.pourSignatures, full.doc.pcbDrawing.pourSignatures, "job " + jobs + ": and signatures");
+    return {ids: r.value.ids, listed, worked};
+  }
+  fill(b);refill(null, () => { find(b, "via1").x += .1; });refill(["via0"], () => { find(b, "via0").x += .1; });
+  let job = refill(["cap"], () => { find(b, "cap").value = "4.7u/25V"; });
+  assert.ok(job.ids.includes("top"), "the pour round the text that shows the value fills again");
+  assert.ok(job.listed.includes("shows"), "and the text counts as changed");
+  clears(b, "shows");
+  refill(["own"], () => { find(b, "own").ref = "U98765"; });clears(b, "own");
+  refill(["plain"], () => { find(b, "plain").x += 1.3; });clears(b, "plain");
+  refill(["plain"], () => { find(b, "plain").font = "truetype"; });
+  // An edit elsewhere on the board: the rows' ink is in the kept index and the kept preparation.
+  refill(["via7"], () => { find(b, "via7").x += .2; }); // (a pour the last edit left alone catches up with it here)
+  assert.deepEqual(refill(["via7"], () => { find(b, "via7").x += .2; }).worked, []);
+  assert.deepEqual(refill(["cap"], () => { find(b, "cap").value = "9"; }).worked.length > 0, true);
+  assert.deepEqual(new Set(refill(["plain"], () => { find(b, "plain").y += .2; }).worked), new Set(["plain"]));
+});
+
+test("a pour with text on its copper is refused without the text module, and one without text is poured", () => {
+  const with_ = board([label("text", 10, 10, "TEXT")]), without = board([label("silk", 10, 10, "TEXT", {layer: "Silk"})]);
+  globalThis.WafflePCBText = undefined;
+  try {
+    assert.throws(() => fill(with_), /text module is not loaded/);
+    fill(without);assert.equal(without.doc.pcbDrawing.pours.length, 3);
+  } finally { globalThis.WafflePCBText = T; }
+});
+console.log(passed + " pour-copper-text tests passed");

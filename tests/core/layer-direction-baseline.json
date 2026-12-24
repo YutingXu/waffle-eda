@@ -21,7 +21,7 @@
   "kernel/geometry/geometry-material.js|packages/pcb-pours/polygon-pour.js": 1,
   "kernel/geometry/geometry-material.js|packages/pcb-stackup/stackup.js": 1,
   "kernel/geometry/geometry-material.js|packages/pcb-stackup/viastack.js": 1,
-  "kernel/geometry/land-contours.js|WafflePCBAppearance": 5,
+  "kernel/geometry/land-contours.js|WafflePCBAppearance": 4,
   "kernel/geometry/land-contours.js|WaffleResolvedLand": 8,
   "kernel/geometry/land-contours.js|WaffleStackup": 1,
   "kernel/geometry/land-contours.js|packages/pcb-editing/pcb-appearance.js": 1,

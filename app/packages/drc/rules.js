@@ -1587,22 +1587,6 @@ globalThis.WaffleRules = (() => {
     }
     return best;
   }
-  // Copper features that meet: on a shared layer, at no gap (what Clearance reports as 0 mm).
-  const touching=(a,b)=>a.span[0]<=b.span[1]&&b.span[0]<=a.span[1]&&
-    a.box[0]<=b.box[2]+EPS&&b.box[0]<=a.box[2]+EPS&&a.box[1]<=b.box[3]+EPS&&b.box[1]<=a.box[3]+EPS&&pieceGap(a,b,EPS).d<=EPS;
-  // The nets a part's copper shapes of no net take (extract): owner maps each of their features to its shape; a shape
-  // takes the net of the first land (lands: the part's netted pad copper, in pad order) it reaches through touching copper.
-  function padNets(lands,owner){
-    const L=lands.length,land=new Map(lands.map((f,i)=>[f,i])),node=f=>land.get(f)??L+owner.get(f),links=new Map();
-    const link=(x,y)=>{const l=links.get(x);if(l)l.push(y);else links.set(x,[y]);};
-    pairs([...lands,...owner.keys()],EPS,(a,b)=>{const x=node(a),y=node(b);if(x!==y&&(x>=L||y>=L)&&touching(a,b)){link(x,y);link(y,x);}});
-    const nets=new Map();
-    for(let i=0;i<L;i++){
-      const queue=[i];
-      for(let k=0;k<queue.length;k++)for(const y of links.get(queue[k])||[])if(y>=L&&!nets.has(y-L)){nets.set(y-L,lands[i].net);queue.push(y);}
-    }
-    return nets;
-  }
   const bare=(core,radius)=>feature(null,core,radius);
   function feature(base,core,radius){
     const b=A.bounds(core);
@@ -1973,24 +1957,12 @@ globalThis.WaffleRules = (() => {
         else copperTexts(item);
       }
       else if(item.kind==="part") {
-        const fp=A.placedFootprint(defs,item,doc),first=geo.copper.length;
+        const fp=A.placedFootprint(defs,item,doc);
         (fp?.pads||[]).forEach((p,n,pads)=>{if(!holesOnly||p.drill>0)copper({...p,kind:"pad"},item,n,pads.length);});
         if(holesOnly)continue;
-        // Net-tie bridge copper (net-ties.js) carries the tie's first net, so other nets keep their clearance from it.
-        // Other footprint copper of no net is the copper of the part's pad it reaches, directly or through the part's
-        // other shapes (an antenna drawn as segments leaving its feed pad, a tab over a pad), as connectivity joins
-        // them; reaching none, it stays of no net. The shapes are read once of no net, and again with their nets.
-        const tie=globalThis.WaffleNetTies?.bridgeNet(item,defs),shapes=fp?.shapes||[],lands=geo.copper.slice(first).filter(f=>f.net);
-        if(tie||!lands.length)shapes.forEach((s,j)=>shape(tie&&!s.net&&s.layer?{...s,net:tie}:s,item,j));
-        else{
-          const {objects,unassigned,excluded}=geo,at=geo.copper.length,owner=new Map();
-          shapes.forEach((s,j)=>{const k=geo.copper.length;shape(s,item,j);if(!s.net&&s.layer)for(const f of geo.copper.slice(k))owner.set(f,j);});
-          const nets=owner.size?padNets(lands,owner):null;
-          if(nets?.size){
-            Object.assign(geo,{objects,unassigned,excluded});geo.copper.length=at;
-            shapes.forEach((s,j)=>shape(nets.has(j)?{...s,net:nets.get(j)}:s,item,j));
-          }
-        }
+        // Each shape with the net its copper has, so other nets keep their clearance from a net tie's bridge and from a
+        // pad's own tab.
+        WaffleLandContours.partShapes(item,defs,doc).forEach((s,j)=>shape(s,item,j));
         copperTexts(item);
       }
     }

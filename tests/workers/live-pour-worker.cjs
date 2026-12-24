@@ -855,6 +855,38 @@ async function rejectedResult() {
   }
 }
 
+// Text on copper: the worker clears the ink the editor plots, whatever the edit that changed what the text shows, and
+// letters a leading backslash as the editor's preference has it.
+async function copperText() {
+  P.live.reset();U.reset();
+  const project = Waffle.project("Text on copper"), doc = project.documents.find(d => d.kind === "pcb"), defs = new Map(), listeners = new Map();
+  const find = id => doc.items.find(i => i.id === id), text = (id, y, text) => ({id, kind:"label", layer:"Top", x:4, y, angle:0, size:2, text});
+  doc.outline = rect(0,0,60,40);
+  doc.items = [P.make(rect(1,1,59,39),{id:"pour",net:"GND",layer:"Top",clearance:.3}), text("shows",8,"=C1.Value"), text("bar",16,"\\RESET"),
+    {id:"cap",kind:"part",def:"none",ref:"C1",value:"1u",x:50,y:30,angle:0,layer:"Top",pinNets:{}}, {id:"via",kind:"via",layer:"Multi",net:"GND",x:30,y:30,diameter:.8,drill:.4}];
+  WaffleSignals.attach(project);P.apply(doc,defs,{project,reuse:false});
+  let rev = 0, fills = 0;
+  const change = source => {U.record(project);rev++;listeners.get("change")?.({source});};
+  const before = requests, single = WaffleSchAppearance.singleNegation();
+  U.mark(project);P.live.setMode("live");
+  P.live.attach({project:() => project, doc:() => doc, defs:() => defs, revision:() => rev, on:(event,fn) => listeners.set(event,fn),
+    onEdit(f, o) {return this.on("change",f,o);}, derive(fn) {fn();fills++;change("pours");}});
+  try {
+    for (const [what, edit] of [["a value another part's text shows", () => {find("cap").value = "4.7u/25V";}], ["the text's own size", () => {find("shows").size = 2.5;}],
+      ["no single backslash negation", () => {WaffleSchAppearance.singleNegation(false,true);find("bar").x += .5;}]]) {
+      const had = fills;
+      edit();change();
+      assert.equal((await P.settle(doc,defs,{project})).state,"current",what);
+      assert.equal(fills,had + 1,what + ": the pour filled once");
+      const copy = JSON.parse(JSON.stringify(project)), fresh = copy.documents.find(d => d.kind === "pcb");
+      WaffleSignals.attach(copy);P.apply(fresh,defs,{project:copy,reuse:false});
+      assert.deepEqual(doc.pcbDrawing.pours,fresh.pcbDrawing.pours,what + ": a full repour's copper");
+      assert.deepEqual(doc.pcbDrawing.pourSignatures,P.polygonSignatures(doc,defs,{project}),what + ": which the editor signs as the worker did");
+    }
+    assert.ok(requests > before,"the refill worker filled it");
+  } finally {WaffleSchAppearance.singleNegation(single,true);}
+}
+
 async function drcCopperDelta() {
   require(resolve(app,"drc-worker-source.js"));
   require(appFileFrom(app,"drc-pours.js"));
@@ -899,7 +931,7 @@ async function drcCopperDelta() {
 const cases = [
   [main], [dormantScope],
   ...["timeout","manual","occluded"].map(mode => [interruptedRefill, mode]),
-  [rejectedResult], [drcCopperDelta]
+  [rejectedResult], [copperText], [drcCopperDelta]
 ];
 require("../support/async-suite.cjs")(() => (async () => {
   for (const [check, fixture] of cases) await check(fixture);

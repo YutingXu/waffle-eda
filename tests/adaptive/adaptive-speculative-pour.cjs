@@ -28,6 +28,7 @@ load([
   "parts",
   "spatial",
   "pcb-appearance",
+  "sch-appearance",
   "pcb-pours",
   "board-shape",
   "polygon-pour",

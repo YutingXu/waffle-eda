@@ -9,8 +9,8 @@
    "why": "Segments of a contour, not rows."
   },
   "kernel/geometry/land-contours.js": {
-   "count": 2,
-   "why": "A pad's outline as computed, not its row."
+   "count": 3,
+   "why": "A pad's outline as computed, and a definition's pad (joinedShapes), not a board's row."
   },
   "kernel/geometry/mask-openings.js": {
    "count": 2,
@@ -267,6 +267,10 @@
   "packages/schematic-authoring/multichannel.js": {
    "count": 4,
    "why": "Channel updates of the page's own rows."
+  },
+  "packages/schematic-authoring/sch-appearance.js": {
+   "count": 5,
+   "why": "A sheet's fields and text styles, on the page. The board's workers read only its negation marks, for the text on copper."
   },
   "packages/schematic-authoring/sch-objects.js": {
    "count": 7,

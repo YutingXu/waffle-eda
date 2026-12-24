@@ -692,12 +692,25 @@ globalThis.WafflePCBText = (() => {
     for(const row of PCB.partText(doc,item,def))if(!on || on(row.text.layer))
       yield {source:row.text,member:row.member,layer:row.text.layer,role:"legend",authoredDegrees:row.authoredDegrees};
   }
-  // A placed text's lettering and plotted ink (keepHoles), or null where it prints nothing.
-  function placedInk(placed, doc, project) {
-    const {source,layer,frame,def}=placed;
+  // A placed text's lettering, or null where it prints nothing.
+  function placedText({source,layer,frame,def}, doc, project) {
     if(source.keepout || source.cutout || layer==="Drill drawing" && /^\.(?:legend|drilltable)$/i.test(String(source.text||"").trim()))return null;
     const text=placedInscription(source,doc,project,{frame,layer,def});
-    return text.text ? {text,ink:toPrimitives(text,{layer,keepHoles:true})} : null;
+    return text.text ? text : null;
+  }
+  // The same with its plotted ink (keepHoles).
+  function placedInk(placed, doc, project) {
+    const text=placedText(placed,doc,project);
+    return text && {text,ink:toPrimitives(text,{layer:placed.layer,keepHoles:true})};
+  }
+  // The rectangle that ink fills, without making the ink: in the text's own frame, and its corners on the board. null
+  // where the text prints nothing. For copper, so a module still to load is refused, not read as other ink.
+  function placedBox(placed, doc, project) {
+    const text=placedText(placed,doc,project), l=text && layoutItem(text,placed.layer);
+    if(l?.pending)throw Error("The text module for TrueType, barcode and knockout text is not loaded.");
+    if(!l || !l.strokes.length && !l.polygons.length)return null;
+    const frame=frameOf(text);
+    return {box:l.box,corners:rect(...l.box).map(q=>world(q,frame))};
   }
   // What an object's texts on these layers print, read without making their ink: undefined where it prints none, ""
   // where its row and definition say it all, else each text's lettering (signature) and place. With the same key and
@@ -938,6 +951,6 @@ globalThis.WafflePCBText = (() => {
   }
 
   return {CAP, ADVANCE, GLYPH, JUSTIFY, glyphSource, glyphs, glyph, supported, strokeText, textUnits,
-    props, layout, layoutItem, hasProjectText, hasDynamicText, projectItem, withLetters, toPrimitives, physicalInk, placedTexts, placedInk, inkKey, lettering, collect, hitBox, paintBox, hitDistance, corners, draw, kicad, valid, inspector,
+    props, layout, layoutItem, hasProjectText, hasDynamicText, projectItem, withLetters, toPrimitives, physicalInk, placedTexts, placedInk, placedBox, inkKey, lettering, collect, hitBox, paintBox, hitDistance, corners, draw, kicad, valid, inspector,
     setGlyphSource: src => { richText(true).setGlyphSource(src); }, signature, clearCache};
 })();

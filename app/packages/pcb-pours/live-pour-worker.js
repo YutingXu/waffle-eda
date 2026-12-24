@@ -338,7 +338,10 @@
     }
     if (rows.length || runs.length) post({type:"regions", id, rows, runs});
   }
-  function ensureServices(variant, length) {
+  function ensureServices({variant, length, negation}) {
+    // Text on copper is lettered as the editor letters it (Preferences, Single "\" negation).
+    const S = G.WaffleSchAppearance;
+    if (negation !== undefined && S && S.singleNegation() !== negation) S.singleNegation(negation, true);
     // Mirror the optional measurement services available to Repour All in the
     // editor. Opened rule libraries already load the shared query compiler.
     if (length && !G.WaffleLength) importScripts("../pcb-routing/length-tuning.js");
@@ -389,13 +392,13 @@
     else delete d.sourcePourSignature;
   }
   async function speculateRefill(message) {
-    const {id, overlay, removed = [], known, failed, variant, length} = message;
+    const {id, overlay, removed = [], known, failed} = message;
     specPending = null;
     if (!project || !project.documents?.[board]) {
       G.postMessage({type:"result", id, speculative:true, skipped:true});
       return;
     }
-    ensureServices(variant, length);
+    ensureServices(message);
     const doc = project.documents[board], P = G.WafflePolygonPour;
     const savedItems = doc.items, byId = index(savedItems), rows = [];
     doc.items = savedItems.slice();
@@ -435,8 +438,8 @@
     }
   }
   async function refill(message) {
-    const {id, known, failed, incremental, variant, length} = message;
-    ensureServices(variant, length);
+    const {id, known, failed, incremental} = message;
+    ensureServices(message);
     versions = null;
     if (message.rescope && (!G.WaffleEditSummary || G.WaffleUndoStore !== journal)) {
       // Fallback when no edit summary journal is installed on this thread.
