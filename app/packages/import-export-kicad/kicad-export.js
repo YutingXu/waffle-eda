@@ -429,6 +429,35 @@ globalThis.WaffleKiCad = (() => {
     const priorityOf=v=>exactPriority?-(+v||0):pourIndices.length-1-pourIndices.indexOf(+v||0);
     const topPriority=exactPriority?Math.max(0,...pourIndices.map(v=>-v))+1:pourIndices.length;
     const CONNECT={direct:"yes",none:"no"};
+    // How each pad joins the pours of its net (polygon-pour.js connections), as KiCad says it: a zone has reliefs
+    // on through-hole pads only where that is its nearest setting, and a pad has its own zone_connect where that
+    // is not enough. One setting of a pad is for all its zones: a pad they join in different ways goes by theirs.
+    const drilledOnly=new Set(),zoneConnect=new Map();
+    function padConnections(){
+      const zones=doc.items.filter(o=>o.kind==="polygon"&&!o.cutout&&o.net&&isCu(standardLayer(o.layer)));
+      if(!zones.some(o=>Object.keys(o.connectOverrides||{}).length))return;
+      const engine=globalThis.WafflePolygonPour,pads=new Map();
+      if(!engine)throw Error("Load the polygon pour engine before exporting this board.");
+      const options={project,connect:engine.connectContext(doc,defs,{project})};
+      for(const o of zones){
+        const own=o.connectStyle==="direct"||o.connectStyle==="none"?o.connectStyle:"relief",split=d=>d.kind==="th"?"relief":"direct";
+        const keyOf=d=>d.id+"/"+d.slot,joins=engine.connections(doc,defs,o,options),list=joins.filter(d=>d.kind!=="via").map(d=>({d,style:d.source==="auto"?own:d.style}));
+        if(joins.some(d=>d.kind==="via"&&d.source==="override"&&d.style!=="direct"))addNote("KiCad zones always join vias directly: another via connect style was not transferred.");
+        // A connect rule is below a pad's own setting, but above the zone's.
+        const ruled=new Map((o.connectOverrides?engine.connections(doc,defs,{...o,connectOverrides:undefined},options):joins).filter(d=>d.source==="rule").map(d=>[keyOf(d),d.style]));
+        const others=by=>list.filter(({d,style})=>!ruled.has(keyOf(d))&&style!==by(d)).length,partly=own==="relief"&&others(split)<others(()=>own);
+        if(partly)drilledOnly.add(o.id);
+        for(const {d,style} of list){
+          const key=keyOf(d);if(!pads.has(key))pads.set(key,{label:d.label,styles:new Set(),plain:true});
+          const p=pads.get(key);p.styles.add(style);p.plain&&=style===(ruled.get(key)??(partly?split(d):own));
+        }
+      }
+      for(const [key,p] of pads)if(!p.plain){
+        if(p.styles.size===1)zoneConnect.set(key,["none","relief","direct"].indexOf([...p.styles][0]));
+        else addNote("Pads that join the pours of their net in different ways follow each zone's own setting in KiCad.",p.label);
+      }
+    }
+    padConnections();
     function pour(o){
       if(o.cutout){boardObjects.push(...ruleArea(o,null,KR.keyOf(o,repeated)));return;}
       const l=standardLayer(o.layer);
@@ -439,7 +468,6 @@ globalThis.WaffleKiCad = (() => {
       if(o.shelved)addNote("Shelved polygon pours export as unfilled zones. KiCad has no shelving; refill or delete them there.");
       const style=o.connectStyle||"relief";
       if(style==="auto")addNote("Pours with the Auto (smart) connect style use thermal reliefs in KiCad. Per-pad direct connections need a zone_connection rule or pad override there.");
-      if(o.connectOverrides&&Object.keys(o.connectOverrides).length)addNote("Per-pad pour connect overrides are not transferred. Set pad zone connections in KiCad.");
       if((o.viaConnectStyle||"direct")!=="direct")addNote("KiCad zones always join vias directly: another via connect style was not transferred.");
       if(o.reliefEntries===2||o.reliefAngle===45)addNote("Two-spoke and 45° thermal reliefs export as KiCad's default four-spoke reliefs.");
       const clearance=o.clearance??rule("clearance",{net:o.net||"",layer:o.layer})?.gap??.2;
@@ -447,7 +475,7 @@ globalThis.WaffleKiCad = (() => {
       if(!fills.length&&!o.shelved)addNote("Pours without saved copper are empty until KiCad fills its zones (Edit › Fill All Zones, B).",pourName(o));
       const island=o.removeDeadCopper===false?1:o.islandAreaThreshold>0?2:0;
       const hatched=o.fillMode==="hatched";
-      boardObjects.push(zone({key:KR.keyOf(o,repeated),layers:[l],net:o.net,locked:o.locked,name:o.name||"",priority:priorityOf(o.pourIndex),connect:CONNECT[style]||"",clearance,
+      boardObjects.push(zone({key:KR.keyOf(o,repeated),layers:[l],net:o.net,locked:o.locked,name:o.name||"",priority:priorityOf(o.pourIndex),connect:drilledOnly.has(o.id)?"thru_hole_only":CONNECT[style]||"",clearance,
         minThickness:o.neckWidth>0?o.neckWidth:Math.min(.25,Math.max(.01,o.minPrimLength||.25)),outline:pts,fills,
         fill:{gap:o.reliefAirGap??.254,bridge:o.reliefConductorWidth??.254,island,islandArea:o.islandAreaThreshold,
           hatch:hatched?{width:o.hatchWidth||.15,gap:Math.max(.01,(o.hatchPitch||.5)-(o.hatchWidth||.15)),angle:o.hatchAngle??45}:null}}));
@@ -553,7 +581,7 @@ globalThis.WaffleKiCad = (() => {
       for(const p of pads){
         const i=padIndex++;
         if(p.kind==="via"){via({...p,net:padNet(item,p)},A.world([p.x,p.y],frame),fk+"/via/"+i);addNote("Footprint-owned vias became board vias.");continue;}
-        const tokens=pad(p,frame,[p.x,p.y],fk+"/pad/"+i,source || (!item.angle && !mirror ? p : undefined));
+        const tokens=pad(p,frame,[p.x,p.y],fk+"/pad/"+i,source || (!item.angle && !mirror ? p : undefined),zoneConnect.get(item.id+"/"+(wrapper?0:"pad"+i)));
         if(!tokens.length && wrapper)return;
         for(const token of tokens)lines.push("  "+token);
       }

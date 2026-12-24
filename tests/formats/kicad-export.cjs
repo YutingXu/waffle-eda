@@ -228,6 +228,34 @@ try{
     assert.deepEqual(JSON.parse(r.out.files.find(f=>/pro$/.test(f.name)).content).net_settings.netclass_patterns.find(p=>p.netclass==="PAIR").pattern,"D\\+","a net's name is no expression");
     if(process.env.KICAD_CLI)assert.deepEqual(r.drc().filter(t=>t==="clearance").length,1,"KiCad holds HI from SEL, 5 mm apart");
   }
+  { // Pads that join a pour in another way than it does: a zone with reliefs on through-hole pads only where that says it,
+    // else the pad's own zone_connect, and a note where one setting cannot say it.
+    const R=WaffleRules;for(const f of ["net-intent","component-classes","rooms","polygon-pour"])require(require("../support/app-source-paths.cjs").appFile(f+".js"));
+    const lands=[["1",0],["2",3,.6],["3",6],["4",9,.6],["5",12],["5",15]].map(([number,x,drill])=>({number,x,y:0,w:1.2,h:1.2,shape:"rect",layer:drill?"Multi":"Top",drill:drill||0}));
+    const pinNets=Object.fromEntries(["1","2","3","4","5"].map(n=>[n,"GND"])),pour=(id,more)=>({id,kind:"polygon",layer:"Top",net:"GND",name:id,points:box(5,5,40,20),closed:true,connectStyle:"relief",pourIndex:0,...more});
+    const joined=(pours,more=[],project)=>{
+      const r=probe([part(15,15,{pinNets}),...more,...pours],[{pads:lands}],{},project);
+      return {...r,zones:r.all("zone").map(z=>one(z,"connect_pads").slice(1).filter(v=>!Array.isArray(v))[0]||""),
+        pads:r.all("pad").map(p=>one(p,"zone_connect")?.[1]??""),told:r.notes.filter(s=>/join/.test(s))};
+    };
+    const smd={"o0:1":"direct","o0:3":"direct","o0:5":"direct"};
+    let r=joined([pour("a",{connectOverrides:smd})]);
+    assert.deepEqual([r.zones,r.pads,r.told],[["thru_hole_only"],["","","","","",""],[]]);
+    if(process.env.KICAD_CLI)assert.ok(!r.drc().includes("starved_thermal"));
+    r=joined([pour("a",{connectOverrides:{...smd,"o0:2":"none","o0:#5":"relief"}})]);
+    assert.deepEqual([r.zones,r.pads,r.told],[["thru_hole_only"],["","0","","","","1"],[]],"one pad of two with a number, by its place");
+    r=joined([pour("a",{connectOverrides:{"o0:4":"direct"}})]);
+    assert.deepEqual([r.zones,r.pads],[[""],["","","","2","",""]]);
+    r=joined([pour("a",{connectOverrides:{"o0:1":"none","o0:4":"direct"}}),pour("b",{layer:"Bottom",connectOverrides:{"o0:4":"direct"}})]);
+    assert.deepEqual([r.zones,r.pads,r.told],[["",""],["0","","","2","",""],[]],"a pad's zones agree");
+    r=joined([pour("a",{connectOverrides:{"o0:4":"direct"}}),pour("b",{layer:"Bottom"})]);
+    assert.deepEqual([r.zones,r.pads,r.told.length],[["",""],["","","","","",""],1],"they do not");assert.match(r.told[0],/U1-4/);
+    r=joined([pour("a",{connectOverrides:{o1:"relief"}})],[{kind:"via",x:20,y:20,diameter:.8,drill:.4,net:"GND"}]);
+    assert.ok(r.told.some(s=>/vias directly/.test(s)));
+    // A connect rule is above KiCad's zone setting, so each overridden pad says it itself.
+    r=joined([pour("a",{connectOverrides:smd})],[],{rules:{format:"atrium-rules",version:2,units:"mm",list:[R.make("polygonConnect","C",{id:"c",style:"relief"})]}});
+    assert.deepEqual([r.zones,r.pads],[[""],["2","","2","","2","2"]]);
+  }
   console.log("PASS rules over several net classes, exact net names, and every rule left out by name");
   const demo=path.join(temp,"demo.kicad_pcb"),rotated=path.join(temp,"rotated.kicad_pcb");
   fs.writeFileSync(demo,result.content);fs.writeFileSync(rotated,output.content);

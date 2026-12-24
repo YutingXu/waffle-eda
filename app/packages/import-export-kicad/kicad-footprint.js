@@ -394,7 +394,8 @@ globalThis.WaffleKiCadFootprint = (() => {
   }
 
   // A pad's records: the pad at p in its footprint, then a paste pad for each of its stencil openings.
-  function pad(file, o, parent, p, key, source) {
+  // zoneConnect: KiCad's code for how it joins the zones of its net, where that is not by the zone's own setting.
+  function pad(file, o, parent, p, key, source, zoneConnect) {
     const {note, id} = file, name = [parent.ref, o.number].filter(Boolean).join(" pad ") || "unnamed";
     const d = o.drill || 0, layer = o.layer || (d > 0 ? "Multi" : parent.layer || "Top"), l = KR.waffleLayerToKiCad(layer, {technical: false, wildcards: false});
     // A slot (slotLength along slotAngle from the pad's X axis) is KiCad's oval drill, sized along the
@@ -431,7 +432,8 @@ globalThis.WaffleKiCadFootprint = (() => {
     const turned = (parent.angle || 0) + (Number.isFinite(o.angle) ? o.angle : 0);
     const out = ["(pad " + q(npth ? "" : o.number ?? "") + " " + type + " " + shape + " " + at(p, turned + turn, source && !turn ? file.precision?.angle(source) : undefined) + " (size " + point(size) + ")" + drill + " (layers " + layers.map(q).join(" ") + ")" +
       (net ? " (net " + netId(file, net) + " " + q(net) + ")" : "") +
-      (film ? "" : (maskClosed ? "" : margin(file, o.maskExpansion, file.film?.mask, "solder_mask_margin")) + (d > 0 || noPaste || apertures.length ? "" : margin(file, o.pasteExpansion, file.film?.paste, "solder_paste_margin"))) + extra + stack + " " + id(key) + ")"];
+      (film ? "" : (maskClosed ? "" : margin(file, o.maskExpansion, file.film?.mask, "solder_mask_margin")) + (d > 0 || noPaste || apertures.length ? "" : margin(file, o.pasteExpansion, file.film?.paste, "solder_paste_margin"))) +
+      (zoneConnect == null ? "" : " (zone_connect " + zoneConnect + ")") + extra + stack + " " + id(key) + ")"];
     apertures.forEach((a, i) => {
       const off = A.rotate([a.x, a.y], Number.isFinite(o.angle) ? o.angle : 0), place = [p[0] + off[0], p[1] + off[1]];
       if (okPt(place)) out.push('(pad "" smd rect ' + at(place, turned) + " (size " + point([a.w, a.h]) + ") (layers " + q(surf + "Paste") + ") " + id(key + "/paste/" + i) + ")");
