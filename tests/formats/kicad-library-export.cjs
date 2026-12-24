@@ -779,3 +779,18 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
   assert.match(LE.exportSymLib([none]).content, /\(pin_numbers hide\)[\s\S]*\(pin_names \(offset 0\) hide\)/, "and are written back");
   console.log("PASS pin names and numbers export as the sheet shows them; KiCad originals keep their own");
 }
+
+// ------------------------------------------------------------------ Faults KiCad finds in a written footprint
+// The records are the board writer's (kicad-footprint.js, tests/formats/kicad-export.cjs); these are a library file's own.
+{
+  const mod = (footprint, def = {}) => { const r = LE.exportFootprint({id: "d", name: "Probe", prefix: "U", symbol: {pins: [], shapes: []}, footprint: {name: "Probe", pads: [], shapes: [], ...footprint}, ...def}); return {...r, tree: S.parse(r.content)}; };
+  const box = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+  { // Keep-outs and polygon cut-outs are rule areas in the footprint's own coordinates, never copper.
+    const r = mod({shapes: [{kind: "path", layer: "Top", keepout: true, points: box(1, 1, 4, 2), closed: true, fill: true, width: .05}, {kind: "path", layer: "Multi", cutout: true, points: box(6, 0, 2, 2), closed: true, width: .05}]});
+    const zones = S.all(r.tree, "zone");
+    assert.equal(S.all(r.tree, "fp_poly").length + S.all(r.tree, "fp_rect").length, 0);
+    assert.deepEqual(zones.map(z => (S.one(z, "layer") || S.one(z, "layers")).slice(1)), [["F.Cu"], ["*.Cu"]]);
+    assert.deepEqual(S.all(S.one(S.one(zones[0], "polygon"), "pts"), "xy").map(c => c.slice(1).map(Number)), box(1, 1, 4, 2));
+  }
+  console.log("PASS footprint keep-outs and cut-outs are rule areas in a library file");
+}

@@ -2,18 +2,19 @@
 if (!globalThis.WaffleKiCadRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/kicad-records.js"); else if (typeof require === "function") require("../../shared/parsers/kicad-records.js"); }
 if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 if (!globalThis.WafflePCBText && typeof require === "function") require("../pcb-editing/pcb-text.js");
+if (!globalThis.WafflePCBDraw && typeof require === "function") require("../pcb-editing/pcb-draw.js");
 // The one writer of what a KiCad footprint holds: pads, graphics, text, rule areas, 3D models and
 // attributes. kicad-export.js writes them inside a placed footprint of a board, kicad-library-export.js
 // inside a .kicad_mod file. The board's own graphics and zones are the same records.
 //
-//   WaffleKiCadFootprint.writer(file) -> {pad, graphic, text, zone, keepoutRules}
+//   WaffleKiCadFootprint.writer(file) -> {pad, graphic, text, zone, ruleArea}
 //
 // `file` is the file being written:
 //   library      a .kicad_mod (KiCad 8 stroke and uuid records) or a board (KiCad 6 width and tstamp records)
 //   note(s)      a loss or change, for the export notes
 //   id(key)      the id record of the object written under a key
 //   counts       pads, graphics and keepouts written
-//   copper       the file's copper layers, top to bottom
+//   copper       the file's copper layers for a rule area on all of them
 //   layer(raw)   a drawing layer's KiCad name, or null
 //   netId(net), padNet(part, pad), film {mask, paste}: the board's nets and mask and paste margins
 //   netCopper(o, part, layer, key)   a board's records for a drawing on copper with a net
@@ -134,6 +135,9 @@ globalThis.WaffleKiCadFootprint = (() => {
     return {models, nonStepCount, unreferencedStepCount};
   }
 
+  // The holes of a region that still follows its exact shape, as rings of points.
+  const regionHoles = o => { const region = globalThis.WaffleBoardShape?.regionOf(o); return region ? WaffleBoardShape.flatten(region).cutouts : []; };
+
   const netId = (file, net) => file.netId?.(net) || 0;
   const tail = (file, layer, width, fill, key) => file.library
     ? KR.stroke(width, "solid") + (fill ? " (fill " + fill + ")" : "") + " (layer " + q(layer) + ") " + file.id(key)
@@ -147,9 +151,9 @@ globalThis.WaffleKiCadFootprint = (() => {
       (o.hide ? " hide" : "") + " " + KR.effects({...o, hide: false}) + " " + file.id(o.key) + ")";
   }
 
-  // A zone: a pour, copper with a net, or (keepout) a rule area.
+  // A zone: a pour, copper with a net, or (keepout) a rule area. KiCad reads an outline after the first as a hole.
   function zone(file, o) {
-    const net = o.net || "", layers = o.layers.length > 1 ? "(layers " + o.layers.map(q).join(" ") + ")" : "(layer " + q(o.layers[0]) + ")";
+    const net = o.net || "", one = o.layers.length === 1 && o.layers[0] !== "*.Cu", layers = "(" + (one ? "layer " : "layers ") + o.layers.map(q).join(" ") + ")";
     const parts = ["(zone" + lock(o) + " (net " + netId(file, net) + ") (net_name " + q(net) + ") " + layers + " " + file.id(o.key)];
     if (o.name) parts.push("(name " + q(o.name) + ")");
     parts.push("(hatch edge 0.5)");
@@ -161,9 +165,24 @@ globalThis.WaffleKiCadFootprint = (() => {
     parts.push("(fill" + (filled ? " yes" : "") + (f.hatch ? " (mode hatch)" : "") + " (thermal_gap " + n(f.gap ?? .5) + ") (thermal_bridge_width " + n(f.bridge ?? .5) + ")" +
       (f.island != null ? " (island_removal_mode " + f.island + ")" + (f.island === 2 ? " (island_area_min " + n(f.islandArea) + ")" : "") : "") +
       (f.hatch ? " (hatch_thickness " + n(f.hatch.width) + ") (hatch_gap " + n(f.hatch.gap) + ") (hatch_orientation " + n(f.hatch.angle) + ")" : "") + ")");
-    parts.push("(polygon " + ring(o.outline) + ")");
+    for (const outline of [o.outline, ...(o.holes || [])]) parts.push("(polygon " + ring(outline) + ")");
     if (filled) for (const [layer, points] of o.fills) parts.push("(filled_polygon (layer " + q(layer) + ") " + ring(points) + ")");
     return parts.join(" ") + ")";
+  }
+  // Keep-outs (pcb-draw.js) and polygon cut-outs: rule areas on their copper layer, or on every copper layer.
+  // A placed footprint's rule area has board coordinates, a library file's its own.
+  function ruleArea(file, o, parent, key) {
+    const {note, library} = file, cut = o.cutout === true, all = cut ? o.layer === "Multi" : o.keepout !== true;
+    const layer = all ? null : KR.waffleLayerToKiCad(o.layer || parent?.layer, {technical: false, wildcards: false});
+    if (!all && !isCu(layer)) { note((cut ? "Polygon cut-outs" : "Keep-outs") + " on layers KiCad cannot map omitted."); return []; }
+    const disk = o.kind === "circle" && o.r > 0 && A.arcProjection({c: [o.x, o.y], r: o.r + (o.width || 0) / 2, start: 0, end: 360, ccw: true}).slice(0, -1);
+    const outlines = (disk ? [disk] : cut ? [o.points || []] : WafflePCBDraw.keepoutOutlines(o)).filter(points => points.length > 2);
+    if (!outlines.length) { note((cut ? "Polygon cut-outs" : "Keep-outs") + " without an area omitted."); return []; }
+    note(cut ? "Polygon pour cut-outs became KiCad rule areas that forbid copper pours." : "Keepout objects became KiCad keep-out rule areas.");
+    const place = points => parent && !library ? points.map(p => A.world(p, parent)) : points;
+    file.counts.keepouts += outlines.length;
+    return outlines.map((outline, i) => zone(file, {key: i ? key + "/keepout/" + i : key, layers: all ? file.copper : [layer], outline: place(outline), holes: regionHoles(o).map(place),
+      name: cut ? o.name : "", clearance: 0, locked: !parent && o.locked, keepout: cut ? "(tracks allowed) (vias allowed) (pads allowed) (copperpour not_allowed) (footprints allowed)" : keepoutRules(file, o)}));
   }
   // A keep-out's restrictions (model.js keepoutBlocks) as KiCad's. KiCad has one pad restriction: it
   // blocks pads when the keep-out blocks either kind.
@@ -202,18 +221,7 @@ globalThis.WaffleKiCadFootprint = (() => {
   }
   function records(file, o, parent, key, exactText) {
     const {library, note} = file;
-    // Keep-outs (pcb-draw.js): KiCad keep-out rule areas on their copper layer, or on all copper layers.
-    if (!parent && (o.keepout === true || /^keep-?out/i.test(o.layer || ""))) {
-      const all = o.keepout !== true, outlines = globalThis.WafflePCBDraw?.keepoutOutlines?.(o) || (o.fill && o.points?.length > 2 ? [o.points] : []);
-      const one = all ? null : KR.waffleLayerToKiCad(o.layer, {technical: false, wildcards: false});
-      if (!all && !isCu(one)) { note("Keep-outs on layers KiCad cannot map omitted."); return []; }
-      note(outlines.length ? "Keepout objects became KiCad keep-out rule areas." : "Keepout tracks and arcs need pcb-draw.js to export as rule areas; omitted.");
-      // A zone names its copper layers: "*.Cu" is a pad's wildcard, an undefined layer on a zone.
-      return outlines.map((outline, i) => {
-        file.counts.keepouts++;
-        return zone(file, {key: i ? key + "/keepout/" + i : key, layers: all ? file.copper : [one], outline, clearance: 0, locked: o.locked, keepout: keepoutRules(file, o)});
-      });
-    }
+    if (o.keepout === true || o.cutout === true || /^keep-?out/i.test(o.layer || "")) return ruleArea(file, o, parent, key);
     const lettered = o.kind === "text" || o.kind === "label";
     // Footprint special strings become KiCad text variables, resolved per footprint. On a board, one laid
     // out by its source's text box is drawn with its part's own text.
@@ -231,7 +239,9 @@ globalThis.WaffleKiCadFootprint = (() => {
       if (!okPt([o.x, o.y])) { note("Text with invalid or out-of-range coordinates omitted."); return []; }
       return o.text ? lettering(file, o, parent, layer, key, exactText) : [];
     }
-    const width = inRange(o.width) && o.width >= 0 ? o.width : /CrtYd$/.test(layer) ? .05 : .12, fill = o.fill ? "solid" : "none";
+    // A filled outline is its area alone unless it is stroked too (resolved-geometry-curves.js artworkInk); a disk always is.
+    const area = o.fill && o.kind !== "circle" && o.points?.length > 2;
+    const width = area && !o.strokeOutline ? 0 : inRange(o.width) && o.width >= 0 ? o.width : /CrtYd$/.test(layer) ? .05 : .12, fill = o.fill ? "solid" : "none";
     if (o.kind === "circle") {
       if (!okPt([o.x, o.y]) || !(o.r > 0) || !inRange(o.x + o.r)) { note("Circles with invalid or out-of-range geometry omitted."); return []; }
       return ["(" + stem + "circle" + locked + " (center " + point([o.x, o.y]) + ") (end " + point([o.x + o.r, o.y]) + ") " + tail(file, layer, width, fill, key) + ")"];
@@ -246,6 +256,12 @@ globalThis.WaffleKiCadFootprint = (() => {
     const corners = library && rectangle(ps, o.closed || o.fill);
     if (corners) return ["(" + stem + "rect (start " + point(corners) + ") (end " + point(corners.slice(2)) + ") " + tail(file, layer, width, fill, key) + ")"];
     if (loop && !o.fill && !o.closed) ps = ps.slice(0, -1);
+    const holes = area ? regionHoles(o) : [];
+    if (holes.length) {
+      // KiCad's polygon has no holes of its own: they join its outline by a cut, and a stroke would follow the cut.
+      return ["(" + stem + "poly" + locked + " " + pts(fracture([ps, ...holes])) + " " + tail(file, layer, 0, fill, key) + ")",
+        ...(width > 0 ? ["(" + stem + "poly" + locked + " " + ring(ps) + " " + tail(file, layer, width, "none", key + "/outline") + ")"] : [])];
+    }
     if ((o.fill || o.closed || loop) && ps.length >= 3) return ["(" + stem + "poly" + locked + " " + pts(ps) + " " + tail(file, layer, width, fill, key) + ")"];
     const lines = [];
     for (let i = 1; i < ps.length; i++) {
@@ -350,7 +366,7 @@ globalThis.WaffleKiCadFootprint = (() => {
   // A 3D model's record (footprintModels).
   const xyz = v => "(xyz " + v.map(n).join(" ") + ")";
   const model = m => "(model " + q(m.file) + (m.hidden ? " (hide yes)" : "") + "\n    (offset " + xyz(m.offset) + ")\n    (scale " + xyz(m.scale) + ")\n    (rotate " + xyz(m.rotation) + ")\n  )";
-  const writer = file => Object.fromEntries(Object.entries({pad, graphic, text, zone, keepoutRules}).map(([name, write]) => [name, (...args) => write(file, ...args)]));
-  return Object.freeze({fracture, writer, model, footprintModels, rectangle, arcThrough, lock});
+  const writer = file => Object.fromEntries(Object.entries({pad, graphic, text, zone, ruleArea}).map(([name, write]) => [name, (...args) => write(file, ...args)]));
+  return Object.freeze({fracture, writer, model, footprintModels, regionHoles, rectangle, arcThrough, lock});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleKiCadFootprint;

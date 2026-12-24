@@ -189,7 +189,7 @@ MODULES = ModuleTable({
     "rule-scope-demand": _app("kernel/records/rule-scope-demand"),
     "polygon-pour": _app("packages/pcb-pours/polygon-pour", "project-session", "rule-scope-demand", "geometry", "model", "pcb-appearance", "pcb-pours", "board-shape", "stackup", "rules", "engine-core", "rooms", "dfa", "viastack"),
     "pour-manager": _app("packages/pcb-pours/pour-manager", "polygon-pour", "pcb-edit"),
-    "kicad-footprint": _app("packages/import-export-kicad/kicad-footprint", "kicad-records", "model", "pcb-appearance", "pcb-text"),
+    "kicad-footprint": _app("packages/import-export-kicad/kicad-footprint", "kicad-records", "model", "pcb-appearance", "pcb-text", "pcb-draw", "board-shape"),
     "kicad-export": _app("packages/import-export-kicad/kicad-export", "kicad-records", "kicad-footprint", "model", "stackup", "pcb-draw", "rules", "pcb-pours", "pcb-appearance",
                         "pcb-text", "designator-place", "board-shape", "zip", "variants", "sexpr"),
     "kicad-library-export": _app("packages/import-export-kicad/kicad-library-export", "kicad-records", "kicad-footprint", "model", "pcb-appearance", "sch-curves", "board-shape", "zip", "sexpr"),

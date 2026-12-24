@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict"),crypto=require("node:crypto"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),cp=require("node:child_process");
-require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/packages/import-export-kicad/kicad-export.js");
+require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/packages/import-export-kicad/kicad-export.js");require("../../app/kernel/geometry/board-shape-core.js");
 const A=Waffle,K=WaffleKiCad;
 function parse(text){
   const tokens=text.match(/\(|\)|"(?:\\.|[^"\\])*"|[^()\s]+/g),stack=[[]];
@@ -79,7 +79,55 @@ const csv=K.exportBOM(synthetic,b).content;assert.ok(csv.includes('"R""1","10k",
   console.log("PASS a pour fill over the curve engine's point limit is saved from its stored vertices, and named in the report");
 }
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),"atrium-kicad-"));
+// A board of these items, exported: its records, its notes, and (with KICAD_CLI) the DRC violations KiCad finds in it.
+const box=(x,y,w,h)=>[[x,y],[x+w,y],[x+w,y+h],[x,y+h]];
+const holed=(outer,...holes)=>{const S=WaffleBoardShape,edges=p=>p.map((a,i)=>({kind:"line",a,b:p[(i+1)%p.length]}));
+  return {points:outer,closed:true,fill:true,regionShape:{version:1,contour:edges(outer),cutouts:holes.map(edges),sig:S.signature(outer)}};};
+let probes=0;
+function probe(items,footprints=[],patch={}){
+  const p=A.project("Probe"),d=A.sheet("pcb","Probe");
+  d.outline=[[0,0],[60,0],[60,40],[0,40],[0,0]];d.items=items.map((o,i)=>({id:"o"+i,...o}));Object.assign(d,patch);
+  p.library=footprints.map((f,i)=>({id:"f"+i,name:"F"+i,prefix:"U",symbol:{pins:[],shapes:[]},footprint:{name:"F"+i,pads:[],shapes:[],...f}}));p.documents=[d];
+  const out=K.exportBoard(p,d),tree=parse(out.content);
+  const drc=()=>{
+    const file=path.join(temp,"probe"+probes+++".kicad_pcb"),report=file+".json";fs.writeFileSync(file,out.content);
+    const r=cp.spawnSync(process.env.KICAD_CLI,["pcb","drc","--format","json","--severity-all","-o",report,file],{encoding:"utf8"});assert.equal(r.status,0,r.stderr||r.error?.message);
+    return JSON.parse(fs.readFileSync(report,"utf8")).violations.map(v=>v.type);
+  };
+  return {out,tree,drc,notes:out.diagnostics,all:name=>{const found=[];(function walk(v){if(Array.isArray(v)){if(v[0]===name)found.push(v);v.forEach(walk);}})(tree);return found;}};
+}
+const corners=v=>items(one(v,"pts"),"xy").map(c=>c.slice(1).map(Number));
+const part=(x,y,more={})=>({kind:"part",def:"f0",ref:"U1",value:"",x,y,angle:0,layer:"Top",pinNets:{},...more});
 try{
+  { // Keep-outs and polygon cut-outs inside a footprint are rule areas where the part lies, never copper.
+    const fp={shapes:[{kind:"path",layer:"Top",keepout:true,style:"body",width:.05,...holed(box(1,1,4,2))},
+      {kind:"path",layer:"Multi",cutout:true,style:"body",width:.05,points:box(6,0,2,2),closed:true},{kind:"circle",layer:"Keepout",x:-3,y:0,r:1,width:.2}]};
+    const r=probe([part(20,20,{angle:90}),{kind:"track",layer:"Top",net:"A",width:.2,points:[[15,23],[25,23]]}],[fp]),zones=r.all("zone");
+    assert.equal(r.all("fp_poly").length,0,"no copper polygon");assert.equal(zones.length,3);assert.equal(r.out.counts.keepouts,3);
+    assert.deepEqual(corners(one(zones[0],"polygon")),box(1,1,4,2).map(p=>A.world(p,{x:20,y:20,angle:90})),"on the board, KiCad reads a footprint's rule area in board coordinates");
+    assert.deepEqual(one(zones[0],"layer").slice(1),["F.Cu"]);assert.deepEqual(one(zones[1],"layers").slice(1),["F.Cu","B.Cu"]);
+    assert.deepEqual(one(zones[1],"keepout").slice(1).map(v=>v.join(" ")),["tracks allowed","vias allowed","pads allowed","copperpour not_allowed","footprints allowed"]);
+    assert.ok(r.notes.some(s=>/cut-outs became KiCad rule areas/.test(s))&&r.notes.some(s=>/Keepout objects became/.test(s)));
+    if(process.env.KICAD_CLI)assert.ok(r.drc().includes("items_not_allowed"),"KiCad finds the track in the footprint's keep-out");
+  }
+  { // A region keeps its holes: on a net, without one, on silkscreen and in a footprint. A stroked outline keeps its stroke.
+    const region=holed(box(5,5,20,10),box(10,8,4,4)),cross={kind:"track",layer:"Top",net:"B",width:.2,points:[[11,10],[13,10]]};
+    const r=probe([{kind:"graphic",layer:"Top",net:"A",width:0,...region},cross]),[zone]=r.all("zone");
+    assert.deepEqual(items(zone,"polygon").map(corners),[box(5,5,20,10),box(10,8,4,4)],"the zone's hole");
+    assert.ok(Math.abs(Math.abs(WaffleKiCadRecords.signedArea(corners(one(zone,"filled_polygon"))))-184)<1e-6,"and its saved copper");
+    if(process.env.KICAD_CLI)assert.ok(!r.drc().some(t=>/short|clearance/.test(t)),"another net lies clear in the hole");
+    for(const layer of ["Top","Top mask","Silk"])assert.equal(corners(probe([{kind:"graphic",layer,width:.4,...region}]).all("gr_poly")[0]).length,11,layer+": the hole joins the outline by a cut");
+    assert.equal(corners(probe([part(0,0)],[{shapes:[{kind:"path",layer:"Silk",width:0,...region}]}]).all("fp_poly")[0]).length,11);
+    const inPart=probe([part(30,10,{angle:90})],[{shapes:[{kind:"path",layer:"Top",net:"A",width:0,points:box(0,0,4,2),closed:true,fill:true}]}]);
+    assert.deepEqual(corners(one(inPart.all("zone")[0],"polygon")),box(0,0,4,2).map(p=>A.world(p,{x:30,y:10,angle:90})),"a footprint's copper with a net is a board zone where the part lies");
+    const stroked=probe([{kind:"graphic",layer:"Top",net:"A",width:1,strokeOutline:true,points:box(5,5,20,10),closed:true,fill:true}]);
+    assert.deepEqual([stroked.all("zone").length,stroked.all("segment").map(s=>+one(s,"width")[1])],[1,[1,1,1,1]],"tracks along a stroked outline");
+  }
+  { // A filled area is its outline alone; its stored line width only counts when it is stroked too.
+    const width=o=>+one(probe([{kind:"graphic",layer:"Silk",points:box(5,5,4,4),closed:true,...o}]).all("gr_poly")[0],"width")[1];
+    assert.deepEqual([width({fill:true,width:.05}),width({fill:true,width:.05,strokeOutline:true}),width({width:.05})],[0,.05,.05]);
+  }
+  console.log("PASS footprint keep-outs and cut-outs are rule areas; regions keep their holes and strokes");
   const demo=path.join(temp,"demo.kicad_pcb"),rotated=path.join(temp,"rotated.kicad_pcb");
   fs.writeFileSync(demo,result.content);fs.writeFileSync(rotated,output.content);
   if(process.env.KICAD_CLI){const p=cp.spawnSync(process.env.KICAD_CLI,["pcb","export","svg","--layers","F.Cu","-o",path.join(temp,"demo.svg"),demo],{encoding:"utf8"});assert.equal(p.status,0,p.stderr||p.error?.message);}

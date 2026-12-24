@@ -535,7 +535,7 @@ globalThis.WaffleKiCadLibraryExport = (() => {
     if (attrs.length) lines.push("  (attr " + attrs.join(" ") + ")");
 
     const drawn = {pads: 0, graphics: 0, keepouts: 0};
-    const file = writer({library: true, note: report, id: key => KR.uuid(uid(pattern + key)), counts: drawn, copper: ["F.Cu", "B.Cu"], layer: raw => KR.waffleLayerToKiCad(raw, {wildcards: false})});
+    const file = writer({library: true, note: report, id: key => KR.uuid(uid(pattern + key)), counts: drawn, copper: ["*.Cu"], layer: raw => KR.waffleLayerToKiCad(raw, {wildcards: false})});
     const frame = {layer: "Top"};
     shapes.forEach((s, i) => lines.push(...file.graphic(s, frame, "/shape/" + i).map(row => "  " + row)));
     for (const [i, pad] of pads.entries()) {

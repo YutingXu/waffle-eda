@@ -2,7 +2,7 @@
 if (!globalThis.WaffleKiCadRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/kicad-records.js"); else if (typeof require === "function") require("../../shared/parsers/kicad-records.js"); }
 if (!globalThis.WaffleKiCadFootprint) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../packages/import-export-kicad/kicad-footprint.js"); else if (typeof require === "function") require("../../packages/import-export-kicad/kicad-footprint.js"); }
 globalThis.WaffleKiCad = (() => {
-  const A=Waffle, KR=globalThis.WaffleKiCadRecords, {fracture,arcThrough,lock}=globalThis.WaffleKiCadFootprint;
+  const A=Waffle, KR=globalThis.WaffleKiCadRecords, {fracture,arcThrough,lock,regionHoles}=globalThis.WaffleKiCadFootprint;
   const uid=KR.uid, q=KR.q, n=KR.n, point=KR.point, angle=KR.waffleAngleToKiCadStr, at=KR.at;
   const nameFor=KR.nameFor;
   const docFor=(p,d)=>typeof d==="string"?p.documents.find(v=>v.id===d):d;
@@ -265,17 +265,18 @@ globalThis.WaffleKiCad = (() => {
     const kicadDefinition=def=>!!def&&(/\.kicad_(pcb|mod)$/i.test(def.sourceName||"")||def.source?.kind==="kicad-footprint");
     const R=globalThis.WaffleRules,ruleOf=(()=>{try{return R?.resolver?R.resolver(doc,{project}):null;}catch{return null;}})();
     const rule=(type,o)=>{try{return ruleOf?.(type,o)||null;}catch{return null;}};
-    // Drawings on copper with a net have no KiCad graphic: they become tracks, or zones of exactly their copper.
+    // Drawings on copper with a net have no KiCad graphic: they become tracks, or zones of exactly their copper (with tracks along a stroked outline).
     function netCopper(o,parent,l,key){
+      const place=ring=>parent?ring.map(p=>A.world(p,parent)):ring;
       if(o.points && !o.fill && o.width>0){
-        let ps=o.closed?[...o.points,o.points[0]]:o.points;
-        if(parent){ps=ps.map(p=>A.world(p,parent));addNote("Net-assigned footprint lines became board segments and move independently of their footprint.");}
-        segments(ps,o.width,l,o.net,key,parent?"":lock(o));
-      }else if(!parent&&o.fill&&copperZone(o,l,key)){}
-      else addNote("Net-assigned copper fills or graphics without a native routed equivalent omitted.");
+        segments(place(o.closed?[...o.points,o.points[0]]:o.points),o.width,l,o.net,key,parent?"":lock(o));
+        if(parent)addNote("Net-assigned footprint lines became board segments and move independently of their footprint.");
+      }else if(o.fill&&copperZone(o,l,key,place)){
+        if(parent)addNote("Net-assigned footprint copper became board zones and moves independently of its footprint.");
+      }else addNote("Net-assigned copper fills or graphics without a native routed equivalent omitted.");
     }
     // The records of one footprint or board drawing (kicad-footprint.js), over what only a board has.
-    const {pad,graphic,text,zone,keepoutRules}=globalThis.WaffleKiCadFootprint.writer({note:addNote,id:stamp,counts,copper:copperLayers,doc,precision:observer?.precision,
+    const {pad,graphic,text,zone,ruleArea}=globalThis.WaffleKiCadFootprint.writer({note:addNote,id:stamp,counts,copper:copperLayers,doc,precision:observer?.precision,
       layer:raw=>technical?fieldLayer(raw):standardLayer(raw),netId:net=>netId.get(net),padNet,netCopper,
       // The board's mask and paste margins: the rules for no object in particular, KiCad's setup values in designRules.
       film:{mask:rule("solderMask",{})?.expansion??0,paste:rule("pasteMask",{})?.expansion??0}});
@@ -349,15 +350,11 @@ globalThis.WaffleKiCad = (() => {
     const topPriority=exactPriority?Math.max(0,...pourIndices.map(v=>-v))+1:pourIndices.length;
     const CONNECT={direct:"yes",none:"no"};
     function pour(o){
-      const allCu=o.cutout&&o.layer==="Multi",l=allCu?null:standardLayer(o.layer);
-      if(!allCu&&!isCu(l)){addNote("Polygon pours on layers KiCad cannot map omitted.");return;}
+      if(o.cutout){boardObjects.push(...ruleArea(o,null,KR.keyOf(o,repeated)));return;}
+      const l=standardLayer(o.layer);
+      if(!isCu(l)){addNote("Polygon pours on layers KiCad cannot map omitted.");return;}
       let pts=(o.points||[]).slice();if(pts.length>3&&point(pts[0])===point(pts.at(-1)))pts.pop();
       if(pts.length<3){addNote("Polygon pours with fewer than three vertices omitted.");return;}
-      if(o.cutout){
-        const layers=allCu?copperLayers:[l];
-        boardObjects.push(zone({key:KR.keyOf(o,repeated),layers,outline:pts,name:o.name||"",clearance:0,locked:o.locked,keepout:"(tracks allowed) (vias allowed) (pads allowed) (copperpour not_allowed) (footprints allowed)"}));
-        counts.keepouts++;addNote("Polygon pour cut-outs became KiCad rule areas that forbid copper pours.");return;
-      }
       if(o.shelved)addNote("Shelved polygon pours export as unfilled zones. KiCad has no shelving; refill or delete them there.");
       const style=o.connectStyle||"relief";
       if(style==="auto")addNote("Pours with the Auto (smart) connect style use thermal reliefs in KiCad. Per-pad direct connections need a zone_connection rule or pad override there.");
@@ -377,12 +374,14 @@ globalThis.WaffleKiCad = (() => {
     }
     // Net-assigned filled copper (fills, regions, teardrops) has no KiCad graphic with a net:
     // it becomes a top-priority solid zone whose stored fill is exactly the source copper.
-    function copperZone(o,l,key){
+    function copperZone(o,l,key,place){
       let pts=(o.points||[]).slice();if(pts.length>3&&point(pts[0])===point(pts.at(-1)))pts.pop();
       if(pts.length<3)return false;
+      pts=place(pts);const holes=regionHoles(o).map(place);
       const teardrop=o.teardrop===true||/^teardrop:/.test(o.groupId||"");
       boardObjects.push(zone({key,layers:[l],net:o.net,locked:o.locked,name:teardrop?"Teardrop":"",priority:topPriority,connect:"yes",clearance:rule("clearance",{net:o.net,layer:o.layer})?.gap??.2,
-        minThickness:.01,outline:pts,fills:[[l,pts]],fill:{island:1}}));
+        minThickness:.01,outline:pts,holes,fills:[[l,fracture([pts,...holes])]],fill:{island:1}}));
+      if(o.strokeOutline&&o.width>0)segments([...pts,pts[0]],o.width,l,o.net,key+"/outline",lock(o));
       counts.zones++;counts.zoneFills++;
       if(teardrop){counts.teardrops++;addNote("Teardrops became small solid zones with their exact copper. KiCad 7+ can regenerate native teardrops (Edit › Edit Teardrops).");}
       else addNote("Net-assigned copper fills and regions became solid zones with their exact copper.");
