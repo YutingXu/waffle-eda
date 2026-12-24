@@ -295,12 +295,35 @@ assert.match(S.export(project,pcb,{deterministic:true,components:false}).split("
   assert.equal(bodies.length,2);
   const flex=bodies.find(b=>b.flex),rigid=bodies.find(b=>!b.flex);
   assert.ok(flex.prism.z1-flex.prism.z0<rigid.prism.z1-rigid.prism.z0,"flex is thinner");
-  // z follows rigid-flex.js: substacks line up on their shared copper layer (z measured down from the master top).
-  const R=WaffleStackup.regionsResolved(d,defs).regions.find(x=>x.flex),t=m.board.thickness;
-  assert.ok(Math.abs(flex.prism.z1-(t-R.zTop))<1e-9&&Math.abs(flex.prism.z0-(t-R.zBottom))<1e-9,"flex z range from the resolved substack");
+  // z follows rigid-flex.js: substacks line up on their shared copper layer (depths are measured down from the main stack's
+  // top). A region's body is its dielectrics, as the board's is, so the copper lies on it where it can be seen.
+  const R=WaffleStackup.regionsResolved(d,defs).regions.find(x=>x.flex),pi=R.layers.filter(l=>l.type==="Dielectric"),top=WaffleGeometryMaterial.datum(d,defs).top;
+  assert.ok(Math.abs(flex.prism.z1-(top-pi[0].z0))<1e-9&&Math.abs(flex.prism.z0-(top-pi.at(-1).z1))<1e-9,"flex z range from the resolved substack");
+  assert.equal(rigid.prism.z0,0);assert.equal(rigid.prism.z1,S.model(WaffleParts.example()).board.thickness,"a rigid region is the board it was");
   assert.equal(bodies.reduce((s,b)=>s+b.holes,0),m.board.holes.length,"every hole is in one region");
   const c=checkStepShell(S.parse(S.step(m,{deterministic:true})));assert.equal(c.solids,m.board.bodies.length);
   for(const p2 of S.mesh(m).parts)meshCheck(p2,m.board.bodies.find(b=>b.name===p2.name)?.holes??0);
+}
+
+// ---- Rigid-flex: copper, ink and parts at the height of the stack they lie on, and parts on a stiffener -----
+{
+  const ST=WaffleStackup,RF=WaffleRigidFlex,d=Waffle.sheet("pcb","Heights"),st=ST.preset(4);delete st.derived;
+  d.outline=[[0,0],[60,0],[60,20],[0,20]];
+  st.substacks=[{id:"flex",name:"Flex",flex:true,layers:ST.flexLayers(["Top","Bottom"],st.layers.filter(ST.isCopper))}];
+  st.regions=[{id:"L",name:"L",stack:"main",points:[[0,0],[30,0],[30,20],[0,20]]},{id:"X",name:"X",stack:"flex",points:[[30,0],[60,0],[60,20],[30,20]]}];
+  d.stackup=ST.normalize(JSON.parse(JSON.stringify(st)));RF.addStiffener(d,{name:"S",side:"Bottom",thickness:.3,material:"FR-4",points:[[50,1],[59,1],[59,19],[50,19]]});
+  const def={id:"r",name:"R",prefix:"R",footprint:{name:"R",height:1,pads:[{number:"1",x:-1,y:0,w:.8,h:1},{number:"2",x:1,y:0,w:.8,h:1}],shapes:[]}},p={name:"Heights",documents:[d],library:[def]};
+  const part=(id,x,layer)=>({id,kind:"part",def:"r",ref:id,x,y:10,angle:0,layer});
+  d.items.push(part("RT",10,"Top"),part("RB",10,"Bottom"),part("XT",40,"Top"),part("XB",40,"Bottom"),part("SB",55,"Bottom"),
+    {id:"t",kind:"track",layer:"Top",net:"",width:.3,points:[[5,4],[55,4]]},{id:"b",kind:"track",layer:"Bottom",net:"",width:.3,points:[[5,4],[55,4]]});
+  const m=S.model(p,d,{copper:true,silk:true}),seat=id=>m.parts.find(x=>x.ref===id).matrix[14],near=(a,b,what)=>assert.ok(Math.abs(a-b)<1e-6,what+": "+a+" for "+b);
+  const bodies=Object.fromEntries(m.board.bodies.map(b=>[b.name,b.prism])),prisms=key=>m.layers.find(l=>l.key===key).prisms;
+  // Copper touches the face of the body under it, on both sides, and none of it is inside or away from it.
+  for(const [key,z] of [["Top",b=>b.z1],["Bottom",b=>b.z0-.035]])for(const q of prisms(key)){
+    const xs=q.loops[0].flatMap(e=>[e.a[0]]),b=Math.max(...xs)<=30.001?bodies.L:bodies.X;if(key==="Bottom")assert.ok(b===bodies.L||Math.min(...xs)>=29.999,"copper is cut where it changes height");near(q.z0,z(b),key+" copper on "+(b===bodies.L?"rigid":"flex"));}
+  assert.ok(bodies.X.z0>1&&prisms("Bottom").some(q=>q.z0>1),"the flex underside is not the board's");
+  near(seat("RT"),bodies.L.z1+.035,"rigid top");near(seat("RB"),-.035,"rigid bottom");near(seat("XT"),bodies.X.z1+.035,"flex top");near(seat("XB"),bodies.X.z0-.035,"flex bottom");
+  near(seat("SB"),bodies.S.z0,"on the stiffener");near(bodies.S.z1-bodies.S.z0,.3,"stiffener");assert.ok(bodies.S.z1<bodies.X.z0-.035,"under the copper and coverlay");
 }
 
 // ---- Pour regions: ring 0 is the outer contour and the rest are its holes, whatever their winding --

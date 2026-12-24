@@ -115,6 +115,24 @@ test("Place Support Components keeps parts and vias out of the keep-outs that re
   delete globalThis.WafflePCBDraw;
   try { assert.throws(() => run(bits.via), /pcb-draw\.js/, "without the board drawing module it says so"); } finally { globalThis.WafflePCBDraw = D; }
 });
+// Flex regions of a rigid-flex board take support parts, but no ground via where the Flex Via Keepout rule forbids it.
+test("Place Support Components puts no ground via in a flex region", () => {
+  require(require("../support/app-source-paths.cjs").appFile("rigid-flex.js"));
+  const T = WaffleStackup, run = flex => {
+    const q = structuredClone(p), b = boardOf(q), defs = defsOf(q), at = ref => b.items.find(i => i.kind === "part" && i.ref === ref);
+    for (const [ref, x] of [["U1", 25], ["J1", 4], ["J2", 46]]) A.transformPart(b, at(ref), defs.get(at(ref).def), {x, y: 20, angle: 0});
+    const st = JSON.parse(JSON.stringify(T.preset(4))); delete st.derived;
+    st.substacks = [{id: "flex", name: "Flex", flex: true, layers: T.flexLayers(["Top", "Bottom"], st.layers.filter(T.isCopper))}];
+    const [x0, y0, x1, y1] = A.bounds(b.outline), rect = (y0, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+    st.regions = [{id: "a", name: "Tail", stack: flex ? "flex" : "main", points: rect(y0, 15)}, {id: "b", name: "Body", stack: "main", points: rect(15, y1)}];
+    b.stackup = st;
+    const r = S.apply(q, b, S.propose(q, b, {set: "support"}), {vias: true}), placed = new Set(r.touched.items.map(i => i.id));
+    return {vias: r.vias, rows: WaffleRules.drc(b, defs, WaffleRules.create(), {types: ["flexVias"]}).violations.filter(v => placed.has(v.id)).length};
+  };
+  const rigid = run(false), flex = run(true);
+  assert.equal(flex.rows, 0);
+  assert.ok(flex.vias > 0 && flex.vias < rigid.vias, JSON.stringify([flex, rigid]));
+});
 // A keep-out drawn in the MCU's footprint (a band along its left side, every layer) applies where U1 is placed:
 // turned, and mirrored with it on the bottom side, where its support parts follow it.
 test("Place Support Components keeps parts out of the keep-outs drawn in a placed footprint", () => {
