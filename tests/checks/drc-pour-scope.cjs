@@ -119,6 +119,33 @@ try {
   console.log("ok - a check near an edit reads the copper of a pour far from it");
 }
 
+// Flex Copper Hatching reads of the copper only which pours were filled solid for want of hatch openings: it runs once on
+// the whole board after a refill that changes that, and not after another refill.
+{
+  const RF = WaffleRigidFlex, S = WaffleStackup, board = Waffle.sheet("pcb", "Flex"), lib = new Map();
+  const {derived, ...stack} = S.preset(4), copper = stack.layers.filter(S.isCopper);
+  board.outline = rect(0, 0, 60, 20);
+  board.stackup = {...stack, substacks: [{id: "flex", name: "Flex", flex: true, layers: S.flexLayers(["Top", "Bottom"], copper)}]};
+  S.assignStack(board, RF.regions(board).find(g => RF.geometry.inside([30, 10], g.points)).id, "flex");
+  board.items = [{id: "hatched", kind: "polygon", layer: "Top", net: "GND", points: rect(22, 1, 38, 4), closed: true, fillMode: "hatched"}];
+  const filled = (right, solid) => { board.pcbDrawing = {pours: [WafflePCBPours.region([rect(22, 1, right, 4)], "Top", "GND", {polygon: "hatched", ...(solid && {hatchSkipped: true})})]}; };
+  const E = V.online(), rules = R.create(), ran = [];
+  let seq = 0;
+  const refill = (right, solid) => {
+    filled(right, solid); seq++; ran.length = 0;
+    return E.update(board, lib, rules, {from: seq > 1 ? seq - 1 : null, to: seq, ids: seq > 1 ? new Set() : null, items: seq > 1 ? new Map() : null, outer: "o", pours: seq})
+      .violations.filter(v => v.type === "flexCopper").map(v => v.id);
+  };
+  R.drc = (d, f, r, o) => { ran.push(...(o?.types ?? [])); return drc0(d, f, r, o); };
+  try {
+    assert.deepEqual(refill(38, false), []);
+    assert.deepEqual([refill(37, true), ran.filter(t => t === "flexCopper").length], [["hatched"], 1], "filled solid");
+    assert.deepEqual([refill(36, true), ran.filter(t => t === "flexCopper").length], [["hatched"], 0], "other copper, solid as before");
+    assert.deepEqual([refill(36, false), ran.filter(t => t === "flexCopper").length], [[], 1], "hatched again");
+  } finally { R.drc = drc0; }
+  console.log("ok - a pour that a refill fills solid is checked for flex hatching once");
+}
+
 // Deleting or shelving a pour takes its copper off the board with the edit (board-edit.js settle). To the journal that
 // is a change of the copper and not of the board's settings, so the online check, Undo's too, stays near the edit.
 {
