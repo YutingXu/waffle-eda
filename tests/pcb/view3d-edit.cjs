@@ -220,6 +220,22 @@ function buildWorldScene(project, doc) {
       near(doc.items.find(i => i.id === r1.id).model3d.offset[2], 1.5, 1e-6);
     } else { assert.deepEqual(calls.at(-1), ["end", true]); assert.match(said.at(-1), /3D model or STEP body/); }
   }
+  // On a rigid-flex board a part dragged from the rigid onto the flex, and turned over there, seats on the flex.
+  ctrl.onKeyDown(ev("keydown", {key: "z"}));
+  doc.items = JSON.parse(start);
+  const K = WaffleStackup, st = K.preset(4); delete st.derived;
+  st.substacks = [{id: "flex", name: "Flex", flex: true, layers: K.flexLayers(["Top", "Bottom"], st.layers.filter(K.isCopper))}];
+  const b = A.docBounds(doc, ctx.defsOf()), edge = b[2] + 1, box = (x, X) => [[x, b[1] - 20], [X, b[1] - 20], [X, b[3] + 20], [x, b[3] + 20]];
+  doc.outline = box(b[0] - 5, edge + 80);
+  doc.stackup = K.normalize({...JSON.parse(JSON.stringify(st)), regions: [{id: "R", name: "R", stack: "main", points: box(b[0] - 5, edge)}, {id: "X", name: "X", stack: "flex", points: box(edge, edge + 80)}]});
+  built = buildWorldScene(project, doc);
+  press(); pull(edge - b[0] + 5, 0);
+  matchesRebuild("onto the flex");
+  const M = WaffleGeometryMaterial, flex = M.places(doc, ctx.defsOf(), M.datum(doc, ctx.defsOf())).list.find(s => s.flex);
+  for (const i of instances(r1.id)) near(i.box[2], flex.copper.get("Top")[1], 1e-3, "on the flex copper");
+  ctrl.command("flip-side");
+  for (const i of instances(r1.id)) near(i.box[5], flex.copper.get("Bottom")[0], 1e-3, "under the flex copper");
+  ctrl.command("escape");
   ctrl.dispose();
 }
 
