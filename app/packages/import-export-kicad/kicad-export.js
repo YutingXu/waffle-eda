@@ -71,10 +71,13 @@ globalThis.WaffleKiCad = (() => {
       }
       if(node.type==="or")return group(" || ");
       if(node.type==="and")return group(" && ");
-      if(node.type==="not"){const arg=expression(node.arg,X);return arg?named(node.arg,X,arg[0]==="("?"!"+arg:/^\w\.\w+ == /.test(arg)?arg.replace(" == "," != "):"!("+arg+")"):null;}
+      if(node.type==="not"){const arg=expression(node.arg,X);return arg&&!/\.(memberOf|Pad_)/.test(arg)?named(node.arg,X,arg[0]==="("?"!"+arg:/^\w\.\w+ == /.test(arg)?arg.replace(" == "," != "):"!("+arg+")"):null;}
       if(node.type==="relation")return test(node.family,node.name,X);
       if(node.type!=="compare"||!["=","!="].includes(node.op)||!["text","word"].includes(node.right.type))return null;
       const field=String(node.field).toLowerCase();
+      // A pad of a part by number, as the import's pad clearances name it. KiCad reads * and ? as wildcards.
+      const pad={"component.designator":v=>X+".memberOfFootprint("+v+")","pin.number":v=>X+".Pad_Number == "+v}[field];
+      if(pad)return node.op==="="&&sq(node.value)&&!/[*?]/.test(node.value)?pad(sq(node.value)):null;
       const is=field==="net.name"?test("net",node.value,X):field==="kind"?objects(node.value.toLowerCase(),X):null;
       return is&&node.op==="!="?named(node,X,is.replace(" == "," != ")):is;
     }
@@ -91,10 +94,10 @@ globalThis.WaffleKiCad = (() => {
       const where=query.ast?expression(query.ast,X):"",type=query.kind==="object"?"":objects(query.kind,X);
       return where==null?null:[type,where].filter(Boolean).join(" && ");
     }
-    // KiCad has one hole clearance for the board. A rule whose only cells are one gap for every Hole pair states it.
+    // KiCad has one hole clearance for the board, and rules that set another. A rule whose only cells are one gap for every Hole pair states it.
     const holeGap=r=>{const cells=Object.entries(r.objects||{}),gap=cells[0]?.[1];
       return cells.length===R.clearanceKinds.length-1&&cells.every(([key,v])=>key.endsWith("-hole")&&v===gap)?gap:null;};
-    const gaps=byType("clearance"),holeClearance=gaps.length&&gaps.every(r=>holeGap(r)===holeGap(gaps[0]))?holeGap(gaps[0]):null;
+    const gaps=byType("clearance"),holeClearance=gaps.length&&gaps.every(r=>holeGap(r)!=null)?Math.min(...gaps.map(holeGap)):null;
     const ZONE={direct:"solid",relief:"thermal_reliefs",none:"none"};
     function constraints(r,clipped){
       const range=(lo,opt,hi)=>[["min",lo],["opt",opt],["max",hi]].flatMap(([tag,v])=>{
@@ -104,7 +107,7 @@ globalThis.WaffleKiCad = (() => {
       }).join(" ");
       const c=[],add=(kind,body)=>{if(body)c.push("(constraint "+kind+" "+body+")");};
       switch(r.type){
-        case "clearance":add("clearance",range(r.gap));if(holeClearance==null&&r.objects&&Object.keys(r.objects).length)notes.push("Clearance object-kind matrices export as the rule's single clearance value. Add per-type rules (A.Type == 'Via' …) in KiCad if needed.");break;
+        case "clearance":add("clearance",range(r.gap));if(holeClearance!=null&&holeGap(r)>holeClearance)add("hole_clearance",range(holeGap(r)));if(holeClearance==null&&r.objects&&Object.keys(r.objects).length)notes.push("Clearance object-kind matrices export as the rule's single clearance value. Add per-type rules (A.Type == 'Via' …) in KiCad if needed.");break;
         case "width":if(r.impedanceProfile)notes.push("Width rules linked to an impedance profile export their stored values; KiCad does not read Waffle profiles.");add("track_width",range(r.min,r.preferred,r.max));break;
         case "viaStyle":add("via_diameter",range(r.diameterMin,r.diameterPreferred,r.diameterMax));add("hole_size",range(r.holeMin,r.holePreferred,r.holeMax));break;
         case "holeSize":add("hole_size",range(r.min,null,r.max));break;
