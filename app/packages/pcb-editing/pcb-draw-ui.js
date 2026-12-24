@@ -297,7 +297,7 @@ globalThis.WafflePCBDrawUI = (() => {
   function flexEdit(run) {
     const d = H.doc(), kept = planned;
     try { return H.edit(() => run(globalThis.WaffleRigidFlex, d, H.defs()), undefined, stackHint(d)) !== false; }
-    catch (e) { planned = kept; if (session) session.said = e.message; H.info(e.message); return false; }
+    catch (e) { planned = kept; if (kept.length) H.inspect?.(); if (session) session.said = e.message; H.info(e.message); return false; }
   }
   function placeFlex(s, pts) {
     let made;
@@ -308,7 +308,7 @@ globalThis.WafflePCBDrawUI = (() => {
     })) return;
     if (s.def.ends) placed(made.name + " added (" + made.angle + "°, inside radius " + fmt(made.radius) + "); select it to edit it in Properties");
     else if (s.def.kind === "poly") placed(made.name + " added on the " + made.side.toLowerCase() + " side (" + made.material + ", " + fmt(made.thickness) + ")");
-    else { stop(); H.info("Region split. Assign substacks in Layer stack manager › Board regions."); }
+    else { stop(); H.info("Region split. Select a region " + (substacks().some(x => x.flex) ? "to choose its substack in Properties." : "to name it. To make one flexible, add a flex substack with New flex… in the Layer stack manager.")); }
   }
   function placeBoardCutout(s, pts) {
     const S = globalThis.WaffleBoardShape, E = globalThis.WaffleBoardShapeEditing, d = H.doc();
@@ -576,9 +576,13 @@ globalThis.WafflePCBDrawUI = (() => {
       if (vdrag) return {delete: live.cancel};
       const s = active();
       if (!s) {
-        const it = hover?.type === "vertex" && outlineNow(), o = plannedNow();
-        if (it && hover.id === it.id && it.kind !== "bends") return {delete: () => removeVertex(it)};
-        return o ? {delete: () => removePlanned(o)} : null;
+        // Each is looked up when it is asked for.
+        return {
+          get delete() { const it = hover?.type === "vertex" && outlineNow(), list = plannedList(); if (it && hover.id === it.id && !(it.open && it.points.length < 3)) return () => removeVertex(it); return list.length ? () => removePlanned(list) : undefined; },
+          get nudge() { const list = plannedList(); return list.length ? by => movePlanned(list, H.boardStep(by).map(v => v * H.doc().grid)) : undefined; },
+          get "select-all"() { const all = movable(plannedObjects()); return all.length ? () => pickPlanned(all) : undefined; },
+          get "select-at-pointer"() { const at = plannedObjects().length && H.pointer?.(), o = at && (plannedAt(at, 6 / H.view().scale()) || plannedAround(at)); return o ? () => pickPlanned([o]) : undefined; }
+        };
       }
       const turn = turning(s), kind = s.def.kind, own = {"tool-properties": openProperties};
       if (turn) { own["rotate-ccw"] = () => { turn(-90); H.redraw(); }; own["rotate-cw"] = () => { turn(90); H.redraw(); }; }
@@ -610,7 +614,7 @@ globalThis.WafflePCBDrawUI = (() => {
     if (dim === "angular") return () => { s.reflex = !s.reflex; H.info(s.reflex ? "Outer angle" : "Inner angle"); };
   }
   function removeVertex(it) {
-    try { applyPoints(it, deleteVertex(it.points, hover.index), "Vertex removed"); }
+    try { applyPoints(it, it.open ? it.points.filter((_, k) => k !== hover.index) : deleteVertex(it.points, hover.index), "Vertex removed"); }
     catch (err) { H.info(err.message); }
     hover = null; clearHandleCursor();
   }
@@ -624,64 +628,115 @@ globalThis.WafflePCBDrawUI = (() => {
     return editable(it) && !it.locked ? it : null;
   }
 
-  // ---------- board planning: bend lines and stiffeners are picked, reshaped and deleted on the board
-  // They live in the layer stack, so they are selected here and not among the board's items. The selection
-  // ends when another object, or nothing, is selected (the "selection" event).
-  let planned = null;
-  // {kind: "bends" | "stiffeners", id, row, points}. Stiffener layers of a substack take their region's outline.
+  // ---------- board planning: bend lines, stiffeners, split lines and regions are picked, moved, reshaped and deleted on the board
+  // They live in the layer stack, so they are selected here and not among the board's items: {kind, id} each. The
+  // selection ends when another object, or nothing, is selected (the "selection" event).
+  let planned = [];
+  const PLANNED = {
+    bends: {title: "Bend line", hint: "Drag the line or an end to move it.", edit: "editBend", remove: "removeBend", shape: (RF, d, o, p, defs) => RF.editBend(d, o.id, {a: p[0], b: p[1]}, defs)},
+    stiffeners: {title: "Stiffener", hint: "Drag inside it to move it, a vertex or an edge to reshape it.", edit: "editStiffener", remove: "removeStiffener", shape: (RF, d, o, points, defs) => RF.editStiffener(d, o.id, {points}, defs)},
+    splits: {title: "Split line", hint: "Drag the line or an end to move it.", remove: "removeSplit", shape: (RF, d, o, points, defs) => RF.moveSplit(d, o.id, points, defs)},
+    regions: {title: "Board region", hint: "Drag a split line to change its shape.", edit: "editRegion", remove: "removeRegion"}
+  };
+  // {kind, id, row, points, open}: open for a line. Stiffener layers of a substack take their region's outline.
   function plannedObjects() {
     if (!H || !isPcb() || H.tool() !== "select" || !globalThis.WaffleRigidFlex.planning()) return [];
-    const R = globalThis.WaffleRigidFlex.regionsResolved(H.doc(), H.defs());
-    return [...R.bends.map(row => ({kind: "bends", id: row.id, row, points: [row.a, row.b]})),
-      ...R.stiffeners.filter(s => s.region == null).map(row => ({kind: "stiffeners", id: row.id, row, points: row.points}))];
+    const RF = globalThis.WaffleRigidFlex, R = RF.regionsResolved(H.doc(), H.defs()), all = (kind, rows, points, open) => rows.map(row => ({kind, id: row.id, row, points: points(row), open}));
+    return [...all("bends", R.bends, b => [b.a, b.b], true), ...all("stiffeners", R.stiffeners.filter(s => s.region == null), s => s.points),
+      ...all("splits", RF.splitLines(R), l => l.points, true), ...all("regions", R.regions, g => g.points)];
   }
-  const plannedNow = () => planned && plannedObjects().find(o => o.kind === planned.kind && o.id === planned.id) || null;
+  const same = (p, q) => p.kind === q.kind && p.id === q.id;
+  const plannedList = () => planned.length ? plannedObjects().filter(o => planned.some(p => same(p, o))) : [];
+  const plannedNow = () => { const list = plannedList(); return list.length === 1 ? list[0] : null; };
+  // What a move takes: a region follows its split lines.
+  const movable = list => list.filter(o => o.kind !== "regions");
+  // The line or outline within reach of p.
   function plannedAt(p, reach) {
     let best = null;
-    for (const o of plannedObjects()) for (let k = o.points.length > 2 ? 0 : 1; k < o.points.length; k++) {
+    for (const o of movable(plannedObjects())) for (let k = o.open ? 1 : 0; k < o.points.length; k++) {
       const d = segPoint(p, o.points.at(k - 1), o.points[k]);
       if (d <= reach) { reach = d; best = o; }
     }
     return best;
   }
-  function pickPlanned(o) {
-    H.select([]);
-    planned = o; hover = null; H.inspect?.(); H.redraw();
-    H.info(o.row.name + " selected. " + plannedHint(o));
+  // The stiffener or region around p, where no object of the board lies.
+  function plannedAround(p) {
+    const inside = globalThis.WaffleRigidFlex.geometry.inside, list = plannedObjects().filter(o => !o.open && inside(p, o.points));
+    if (!list.length) return null;
+    const [x, y] = H.view().worldToScreen(p), c = H.canvas(), r = c.getBoundingClientRect();
+    return H.hit?.(c, x + r.left, y + r.top)?.item ? null : list[0];
   }
-  const plannedHint = o => (o.kind === "bends" ? "Drag the line or an end to move it." : "Drag a vertex or an edge to reshape it.") + "[ {delete} removes it.]";
-  function removePlanned(o) {
-    if (flexEdit((RF, d) => RF[o.kind === "bends" ? "removeBend" : "removeStiffener"](d, o.id))) { H.select([]); H.info(o.row.name + " deleted"); }
+  function pickPlanned(list) {
+    H.select([]);
+    planned = list.map(({kind, id}) => ({kind, id})); hover = null; H.inspect?.(); H.redraw();
+    if (list.length) H.info(plannedName(list) + " selected. " + plannedHint(list));
+  }
+  const togglePlanned = o => { const list = plannedList(); pickPlanned(list.some(p => same(p, o)) ? list.filter(p => !same(p, o)) : [...list, o]); };
+  const plannedName = list => list.length === 1 ? list[0].row.name : list.length + " planning objects";
+  const plannedHint = list => (list.length > 1 ? "Drag one to move them." : PLANNED[list[0].kind].hint) + "[ {delete} removes " + (list.length > 1 ? "them" : "it") + ".]";
+  // After a change to the regions: the bend lines it left in a rigid one.
+  function plannedEdit(run) {
+    const stiff = () => globalThis.WaffleRigidFlex.regionsResolved(H.doc(), H.defs()).bends.filter(b => b.region && !b.flex), was = new Set(stiff().map(b => b.id));
+    if (!flexEdit(run)) return null;
+    const now = stiff().filter(b => !was.has(b.id)).map(b => b.name);
+    return now.length ? ". " + now.join(", ") + (now.length > 1 ? " now lie" : " now lies") + " in a rigid region, which does not bend" : "";
+  }
+  function removePlanned(list) {
+    let done = null;
+    const order = Object.keys(PLANNED), note = plannedEdit((RF, d, defs) => {
+      for (const o of [...list].sort((p, q) => order.indexOf(p.kind) - order.indexOf(q.kind))) {
+        const R = list.length > 1 && RF.regionsResolved(d, defs), m = o.kind === "splits" && mid(o.points[0], o.points[1]);
+        // Regions that joined gave the lines beside them other ids, and may have taken one of the list with them.
+        const now = !R || o.kind === "bends" || o.kind === "stiffeners" ? o : o.kind === "regions" ? R.regions.find(g => g.id === o.id) : RF.splitLines(R).find(l => l.points.some((p, k) => k && segPoint(m, l.points[k - 1], p) < 1e-6));
+        if (now) done = RF[PLANNED[o.kind].remove](d, now.id, defs);
+      }
+    });
+    if (note == null) return;
+    H.select([]);
+    const [o] = list;
+    H.info((list.length > 1 ? plannedName(list) + " deleted" : o.kind === "splits" ? "Split line deleted. " + done.gone.name + " is now part of " + done.into.name :
+      o.kind === "regions" ? o.row.name + " deleted. Its area is now part of " + done.into.name : o.row.name + " deleted") + note);
+  }
+  // One undo step for all. Of split lines the one ahead goes first, so that none runs into the next.
+  function movePlanned(list, [dx, dy]) {
+    const items = movable(list);
+    if (!items.length) { H.info("A region has no place of its own. Drag a split line beside it."); return; }
+    const ahead = o => o.kind === "splits" ? Math.max(...o.points.map(p => p[0] * dx + p[1] * dy)) : -Infinity;
+    const note = plannedEdit((RF, d, defs) => { for (const o of items.sort((p, q) => ahead(q) - ahead(p) || 0)) PLANNED[o.kind].shape(RF, d, o, o.points.map(p => [p[0] + dx, p[1] + dy]), defs); });
+    if (note != null) H.info(plannedName(items) + " moved" + note);
+    H.redraw();
   }
   // Fields the schema refuses go back to what the board has.
   function setPlanned(o, fields) {
-    const done = flexEdit((RF, d, defs) => RF[o.kind === "bends" ? "editBend" : "editStiffener"](d, o.id, fields, defs));
-    if (done) H.info(o.row.name + " changed"); else H.inspect?.();
-    return done;
+    const note = plannedEdit((RF, d, defs) => RF[PLANNED[o.kind].edit](d, o.id, fields, defs));
+    if (note != null) H.info(o.row.name + " changed" + note); else H.inspect?.();
   }
-  // The hook of WaffleCanvasInput.documentHit: what the menu, touch and Zoom to Selected Object act on.
+  // The hook of WaffleCanvasInput.documentHit: what the menu, touch and Zoom to Selected Object act on. One of several
+  // selected objects stands for them all.
   function inputAt(point, scale) {
-    const o = point ? plannedAt(point, 6 / scale) : plannedNow();
-    return o && {item: {id: o.id, kind: o.kind}, box: A().bounds(o.points), label: o.row.name, pick: () => pickPlanned(o), remove: () => removePlanned(o)};
+    const now = plannedList(), o = point ? plannedAt(point, 6 / scale) || plannedAround(point) : now[0];
+    if (!o) return null;
+    const list = now.some(p => same(p, o)) ? now : [o];
+    return {item: {id: o.id, kind: o.kind}, box: A().bounds(list.flatMap(p => p.points)), label: plannedName(list), pick: () => pickPlanned(list), remove: () => removePlanned(list)};
   }
-  const outlineNow = () => selectedEditable() || plannedNow();
+  const outlineNow = () => { const it = selectedEditable() || plannedNow(); return it?.kind === "regions" ? null : it; };
   // Handles shown at this zoom: vertices at least 6 px apart, midpoints on edges of 16 px or more. A line of two points has no midpoint.
-  function visibleHandles(points, toScreen) {
+  function visibleHandles(points, toScreen, open) {
     const out = [], n = points.length; let last = null;
     for (let k = 0; k < n; k++) {
       const a = toScreen(points[k]), b = toScreen(points[(k + 1) % n]);
       if (!last || Math.hypot(a[0] - last[0], a[1] - last[1]) >= 6) { out.push({type: "vertex", index: k, at: points[k], s: a}); last = a; }
-      if (n > 2 && Math.hypot(b[0] - a[0], b[1] - a[1]) >= 16) { const m = mid(points[k], points[(k + 1) % n]); out.push({type: "mid", index: k, at: m, s: toScreen(m)}); }
+      if (n > 2 && !(open && k === n - 1) && Math.hypot(b[0] - a[0], b[1] - a[1]) >= 16) { const m = mid(points[k], points[(k + 1) % n]); out.push({type: "mid", index: k, at: m, s: toScreen(m)}); }
     }
     return out;
   }
-  function handleAt(points, p, px = 7) {
+  function handleAt(points, p, open) {
     const v = H.view(), s = v.worldToScreen(p);
-    let best = null, bd = px;
-    for (const h of visibleHandles(points, v.worldToScreen)) { const t = h.s, d = Math.hypot(t[0] - s[0], t[1] - s[1]); if (d <= bd + (h.type === "vertex" ? .5 : 0)) { bd = d; best = {type: h.type, index: h.index, at: h.at}; } }
+    let best = null, bd = 7;
+    for (const h of visibleHandles(points, v.worldToScreen, open)) { const t = h.s, d = Math.hypot(t[0] - s[0], t[1] - s[1]); if (d <= bd + (h.type === "vertex" ? .5 : 0)) { bd = d; best = {type: h.type, index: h.index, at: h.at}; } }
     if (best) return best;
     const tol = 5 / v.scale(), n = points.length;
-    for (let k = 0; k < n; k++) if (segPoint(p, points[k], points[(k + 1) % n]) <= tol) return {type: "edge", index: k, at: p};
+    for (let k = 0; k < (open ? n - 1 : n); k++) if (segPoint(p, points[k], points[(k + 1) % n]) <= tol) return {type: "edge", index: k, at: p};
     return null;
   }
   function dragPoints(d, q) {
@@ -694,9 +749,13 @@ globalThis.WafflePCBDrawUI = (() => {
   // One undo step: the new outline and, for a polygon, the repour of every pour it affects
   // (Altium's polygon modify). Synchronous, so undo, redo and other edits never interleave.
   function applyPoints(it, pts, msg) {
-    const check = it.kind === "bends" ? null : outlineProblem(pts);
+    const check = it.open ? null : outlineProblem(pts);
     if (check) { H.info(check + " Nothing changed."); H.redraw(); return; }
-    if (it.row) { if (setPlanned(it, it.kind === "bends" ? {a: pts[0], b: pts[1]} : {points: pts})) H.info(it.kind === "bends" ? it.row.name + " moved" : msg + " · " + it.row.name); H.redraw(); return; }
+    if (it.row) {
+      const note = plannedEdit((RF, d, defs) => PLANNED[it.kind].shape(RF, d, it, pts, defs));
+      if (note != null) H.info((it.open ? it.row.name + " moved" : msg + " · " + it.row.name) + note);
+      H.redraw(); return;
+    }
     let res = null;
     try {
       const d = H.doc(), hint = pouring(d);
@@ -732,7 +791,7 @@ globalThis.WafflePCBDrawUI = (() => {
       if (room) for (const h of visibleHandles(room.points,H.view().worldToScreen)) consider(h.at,null);
     } else {
       const item = outlineNow();
-      if (item) for (const h of visibleHandles(item.points,H.view().worldToScreen)) consider(h.at,item.row?null:item);
+      if (item) for (const h of visibleHandles(item.points,H.view().worldToScreen,item.open)) consider(h.at,item.row?null:item);
     }
   }
   function boardDrag(d, q) {
@@ -806,7 +865,9 @@ globalThis.WafflePCBDrawUI = (() => {
   // ---------- pointer
   function worldOf(e) { const c = H.canvas(), b = c.getBoundingClientRect(); return H.view().screenToWorld([e.clientX - b.left, e.clientY - b.top]); }
   const ours = e => H && e.target === H.canvas?.() && isPcb();
+  let tap = null, box = null;
   function onPointerDown(e) {
+    tap = null;
     if (!ours(e) || e.button !== 0 || H.panHeld?.()) return;
     const touch=e.pointerType==="touch", alt=e.altKey && !touch;
     if (touch && (e.ctrlKey || e.shiftKey)) return;
@@ -818,10 +879,21 @@ globalThis.WafflePCBDrawUI = (() => {
     }
     if (s?.def.kind === "room") { roomPick(s, p); swallow(e); grab(e); return; }
     if (s) { if (alt) return; swallow(e); grab(e, false); click(snapped(p), p); return; }
-    const it = !H.drag?.() && outlineNow(), h = it && handleAt(it.points, p);
+    const add = e.shiftKey || e.ctrlKey || e.metaKey, it = !H.drag?.() && outlineNow(), h = it && !(it.row && add) && handleAt(it.points, p, it.open);
     if (!h) {
-      const o = !alt && !e.shiftKey && !e.ctrlKey && !e.metaKey && plannedAt(p, 6 / H.view().scale());
-      if (o) { pickPlanned(o); swallow(e); grab(e, false); }
+      // A line or an outline is taken at once and moves with the pointer. Inside a stiffener or a region the press may
+      // also be the start of a selection box, so that one is taken when the pointer goes up in place.
+      const o = !alt && plannedAt(p, 6 / H.view().scale()), around = !alt && !o && plannedAround(p), now = plannedList(), on = q => now.some(n => same(n, q));
+      if (o && add) { togglePlanned(o); swallow(e); grab(e, false); return; }
+      if (o || around && !add && around.kind === "stiffeners" && on(around)) {
+        const one = o || around;
+        if (!on(one)) pickPlanned([one]);
+        const list = plannedList();
+        // A straight line moves square to itself, which keeps its ends on the board's edges.
+        vdrag = list.length === 1 && one.open && one.points.length === 2 ? {id: one.id, plan: one, h: {type: "edge", index: 0}, pts: one.points, origin: snapped(p), preview: null, moved: false}
+          : {group: list, origin: snapped(p), preview: null, moved: false};
+        swallow(e); grab(e);
+      } else if (around) tap = {o: around, add, at: [e.clientX, e.clientY]};
       return;
     }
     vdrag = {id: it.id, plan: it.row && it, h, pts: it.points.map(q => q.slice()), origin: snapped(p), alt, preview: null, moved: false};
@@ -837,14 +909,14 @@ globalThis.WafflePCBDrawUI = (() => {
     if (vdrag) {
       const q = snapped(p);
       vdrag.moved = vdrag.moved || dist(q, vdrag.origin) > 1e-9;
-      try { vdrag.preview = vdrag.board ? boardDrag(vdrag, q) : dragPoints(vdrag, q); } catch { /* keep the last valid preview */ }
+      try { vdrag.preview = vdrag.board ? boardDrag(vdrag, q) : vdrag.group ? [q[0] - vdrag.origin[0], q[1] - vdrag.origin[1]] : dragPoints(vdrag, q); } catch { /* keep the last valid preview */ }
       H.redraw(); return;
     }
     const s = active();
     if (s) { H.redraw(); return; }
     // Hover feedback over handles of the selected editable item.
     if (H.tool?.() !== "select" || H.drag?.()) { setHandleCursor(null, e); return; }
-    const it = outlineNow(), h = it && handleAt(it.points, p);
+    const it = outlineNow(), h = it && handleAt(it.points, p, it.open);
     const next = h ? {...h, id: it.id} : null;
     if ((next?.type) !== (hover?.type) || next?.index !== hover?.index) { hover = next; H.redraw(); }
     setHandleCursor(h, e);
@@ -855,7 +927,20 @@ globalThis.WafflePCBDrawUI = (() => {
     if (next?.type !== hover?.type || next?.ref?.index !== hover?.ref?.index || next?.ref?.contour !== hover?.ref?.contour) { hover = next; H.redraw(); }
     setHandleCursor(h, e);
   }
+  // The editor's selection box ended: in Board Planning it takes the bend lines, stiffeners and split lines inside it, or
+  // where there are none the board's objects.
+  function boxPlanned() {
+    if (!box) return;
+    const {area: [x0, y0, x1, y1], kept} = box, to = H.view().worldToScreen;
+    box = null;
+    const list = movable(plannedObjects()).filter(o => o.points.map(to).every(([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1));
+    if (list.length || kept.length) pickPlanned([...kept, ...list.filter(o => !kept.some(p => same(p, o)))]);
+  }
   function onPointerUp(e) {
+    const press = tap, held = H?.drag?.(), marquee = held?.kind === "box" && held.moved;
+    tap = null;
+    if (press && !marquee) { if (press.add) togglePlanned(press.o); else pickPlanned([press.o]); return; }
+    if (marquee && ours(e) && plannedObjects().length) box = {area: A().bounds([held.origin, worldOf(e)].map(H.view().worldToScreen)), kept: plannedList()};
     if (!vdrag) return;
     const d = vdrag; vdrag = null;
     swallow(e);
@@ -867,6 +952,7 @@ globalThis.WafflePCBDrawUI = (() => {
       catch (err) { H.info(err.message); }
       H.redraw(); return;
     }
+    if (d.group) { movePlanned(d.group, d.preview); return; }
     if (d.room) { roomPoints(d.room, d.preview, d.h.type === "vertex" ? "Room vertex moved" : d.h.type === "mid" ? "Room vertex added" : "Room edge moved"); H.redraw(); return; }
     const it = d.plan || H.doc().items.find(i => i.id === d.id); if (!it) return;
     applyPoints(it, d.preview, d.h.type === "vertex" ? "Vertex moved" : d.h.type === "mid" ? (d.alt ? "Edge made an arc" : "Vertex added") : "Edge moved");
@@ -885,7 +971,8 @@ globalThis.WafflePCBDrawUI = (() => {
       return;
     }
     if (H.tool() !== "select") return;
-    if (plannedNow() && plannedAt(worldOf(e), 6 / H.view().scale())) { swallow(e); globalThis.WaffleWorkbench.revealPanel("properties"); return; }
+    const at = worldOf(e);
+    if (plannedNow() && (plannedAt(at, 6 / H.view().scale()) || plannedAround(at))) { swallow(e); globalThis.WaffleWorkbench.revealPanel("properties"); return; }
     const hit = H.hit?.(H.canvas(), e.clientX, e.clientY)?.item;
     if (hit?.kind !== "polygon" || hit.cutout || !globalThis.WafflePolygonPourUI?.open) return;
     swallow(e);
@@ -902,10 +989,10 @@ globalThis.WafflePCBDrawUI = (() => {
     ctx.fillStyle = "rgba(20,24,28,.82)"; ctx.fillRect(x + 8, y - 22, w, 18);
     ctx.fillStyle = color; ctx.textBaseline = "middle"; ctx.fillText(text, x + 13, y - 13); ctx.restore();
   }
-  function drawHandles(ctx, info, pts, hot) {
+  function drawHandles(ctx, info, pts, hot, open) {
     ctx.save(); ctx.setTransform(info.dpr, 0, 0, info.dpr, 0, 0); ctx.lineWidth = 1;
     // Level of detail: crowded handles are thinned; vertices and midpoints each draw as one path.
-    const list = visibleHandles(pts, info.worldToScreen), vx = new Path2DLike(), mx = new Path2DLike();
+    const list = visibleHandles(pts, info.worldToScreen, open), vx = new Path2DLike(), mx = new Path2DLike();
     let hotHandle = null;
     for (const h of list) {
       if (hot && hot.type === h.type && hot.index === h.index) { hotHandle = h; continue; }
@@ -968,11 +1055,16 @@ globalThis.WafflePCBDrawUI = (() => {
       for (const p of [result.pa, result.pb]) { ctx.beginPath(); ctx.arc(p[0], p[1], 3 * px, 0, Math.PI * 2); ctx.fill(); }
       screenText(ctx, info, mid(result.pa, result.pb), result.text);
     }
+    if (vdrag?.group && vdrag.preview) {
+      ctx.strokeStyle = "#ffd400"; ctx.lineWidth = 1.5 * px; ctx.setLineDash([5 * px, 3 * px]);
+      for (const o of movable(vdrag.group)) { path(ctx, o.points.map(p => [p[0] + vdrag.preview[0], p[1] + vdrag.preview[1]]), !o.open); ctx.stroke(); }
+      ctx.setLineDash([]);
+    }
     const edit = !s && outlineNow();
     if (edit) {
       const pts = vdrag && !vdrag.board && vdrag.preview && vdrag.id === edit.id ? vdrag.preview : edit.points;
-      if (pts !== edit.points) { ctx.strokeStyle = selfIntersects(pts) ? "#ff3b30" : "#ffd400"; ctx.lineWidth = 1.5 * px; ctx.setLineDash([5 * px, 3 * px]); path(ctx, pts, true); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = .18; ctx.fillStyle = "#ffd400"; ctx.fill(); ctx.globalAlpha = 1; }
-      drawHandles(ctx, info, pts, vdrag ? null : hover?.id === edit.id ? hover : null);
+      if (pts !== edit.points) { ctx.strokeStyle = !edit.open && selfIntersects(pts) ? "#ff3b30" : "#ffd400"; ctx.lineWidth = 1.5 * px; ctx.setLineDash([5 * px, 3 * px]); path(ctx, pts, !edit.open); ctx.stroke(); ctx.setLineDash([]); if (!edit.open) { ctx.globalAlpha = .18; ctx.fillStyle = "#ffd400"; ctx.fill(); ctx.globalAlpha = 1; } }
+      drawHandles(ctx, info, pts, vdrag ? null : hover?.id === edit.id ? hover : null, edit.open);
     }
     if (s) paintSession(ctx, info, s, px);
     ctx.restore();
@@ -1099,15 +1191,18 @@ globalThis.WafflePCBDrawUI = (() => {
     ctx.moveTo(q[0] - 6 * px, q[1]); ctx.lineTo(q[0] + 6 * px, q[1]); ctx.moveTo(q[0], q[1] - 6 * px); ctx.lineTo(q[0], q[1] + 6 * px); ctx.stroke();
   }
   function render(d, info) {
-    if (!info?.active || d.kind !== "pcb") return null;
+    if (d.kind !== "pcb") return null;
+    const RF = globalThis.WaffleRigidFlex, lines = !RF.planning() && RF.outlined(d) && ((ctx, view) => { if (!view.options?.hidden?.has("Flex outlines")) { ctx.save(); ctx.globalAlpha = globalThis.WafflePCBAppearance.opacity.flex; RF.drawOutlines(ctx, d, view.scale, H.defs()); ctx.restore(); } });
+    if (!info?.active) return lines ? {overlay: lines} : null;
     const s = active(), out = {};
     if (s?.def.kind === "board") {
       const S = globalThis.WaffleBoardShape, shape = vdrag?.board && vdrag.preview ? vdrag.preview : S?.current(d);
       if (shape) { out.boardHandles = globalThis.WaffleBoardShapeEditing.vertices(shape); if (hover?.board && hover.type !== "edge") out.boardHandleActive = hover; }
     }
-    const shape = !s && outlineNow();
-    if (s || result || shape) out.overlay = paint;
-    if (shape?.row) out.planning = {selected: shape.id};
+    const chosen = s ? [] : plannedList();
+    const tools = s || result || vdrag?.group || !s && outlineNow();
+    if (tools || lines) out.overlay = lines && tools ? (ctx, view) => { lines(ctx, view); paint(ctx, view); } : lines || paint;
+    if (chosen.length) out.planning = {selected: chosen.map(o => o.id)};
     return Object.keys(out).length ? out : null;
   }
 
@@ -1208,11 +1303,15 @@ globalThis.WafflePCBDrawUI = (() => {
     H.inspect?.();
     if (dialog?.open && dialog._refresh) dialog._refresh();
   }
+  const substacks = () => globalThis.WaffleStackup.substacks(globalThis.WaffleStackup.get(H.doc(), H.defs()));
   const stiffenerFields = (o, put) => [{label: "Side", value: o.side, set: v => put("side", v), type: "select", values: [["Top", "Top"], ["Bottom", "Bottom"]]},
     {label: "Material", value: o.material, set: v => put("material", v.trim() || o.material), type: "text"},
     {label: "Thickness", value: o.thickness, set: v => put("thickness", v), type: "length", min: .001, max: 10}];
   function plannedFields(o) {
     const r = o.row, put = (key, v) => setPlanned(o, {[key]: v}), name = {label: "Name", value: r.name, set: v => put("name", v.trim() || r.name), type: "text"};
+    if (o.kind === "splits") return [];
+    if (o.kind === "regions") return [name, {label: "Substack", value: r.stack, set: v => put("stack", v), type: "select", values: substacks().map(s => [s.id, s.name])},
+      {label: "Stays flat", value: r.fixed, set: v => put("fixed", v), type: "check"}];
     if (o.kind === "stiffeners") return [name, ...stiffenerFields(r, put)];
     // Without a width of its own the zone is as wide as the bend needs, which the empty field shows.
     const own = globalThis.WaffleStackup.get(H.doc(), H.defs()).bends.find(b => b.id === o.id)?.width;
@@ -1294,9 +1393,13 @@ globalThis.WafflePCBDrawUI = (() => {
   /** Properties panel while a draw tool runs or a planning object is selected (editor inspect() hook). Returns true when shown. */
   function inspectTool(panel) {
     const hintOf = text => { const hint = el("p", null, "pcbdraw-hint"); hint.append(...WaffleNavCommon.shortcutParts(text)); return hint; };
-    const s = active(), o = !s && plannedNow(); if (!s && !o) return false;
-    const sec = el("section", null, "inspect-section pcbdraw-tool"); sec.append(el("h3", o ? o.kind === "bends" ? "Bend line" : "Stiffener" : s.def.title.replace(/^Place /, "")));
-    if (o) { for (const f of plannedFields(o)) field(sec, f).dataset.planned = f.label; sec.append(hintOf(plannedHint(o))); panel.append(sec); return true; }
+    const s = active(), list = s ? [] : plannedList(), o = list[0]; if (!s && !o) return false;
+    const sec = el("section", null, "inspect-section pcbdraw-tool"); sec.append(el("h3", o ? list.length > 1 ? plannedName(list) : PLANNED[o.kind].title : s.def.title.replace(/^Place /, "")));
+    if (o) {
+      if (list.length === 1) for (const f of plannedFields(o)) field(sec, f).dataset.planned = f.label;
+      const about = list.length > 1 ? "" : o.kind === "splits" ? o.row.name + ". " : o.kind === "regions" && !substacks().some(x => x.flex) ? "To make it flexible, add a flex substack with New flex… in the Layer stack manager, then choose it here. " : "";
+      sec.append(hintOf(about + plannedHint(list))); panel.append(sec); return true;
+    }
     for (const f of toolFields(s)) field(sec, f);
     if (s.def.group === "keepout") {
       renderKeepoutRestrictions(sec, prefs.keepout.restrictions ?? KEEPOUT_ALL, (key, on) => {
@@ -1660,9 +1763,10 @@ globalThis.WafflePCBDrawUI = (() => {
     installed = true;
     host.addRenderer(render);
     host.addLiveTool?.(live);
-    host.on("selection", () => { planned = null; hover = null; clearHandleCursor(); });
+    host.on("move-end", boxPlanned);
+    host.on("selection", () => { planned = []; hover = null; clearHandleCursor(); });
     host.on("layer", () => { prefs.line.layer = null; prefs.copper.layer = null; prefs.cutout.layer = null; });
-    const resetDraw = () => { session = null; planned = null; vdrag = null; result = null; hover = null; clearHandleCursor(); };
+    const resetDraw = () => { session = null; planned = []; tap = box = null; vdrag = null; result = null; hover = null; clearHandleCursor(); };
     host.on("document", resetDraw);
     if (host.onProjectScope) host.onProjectScope(scope => scope.add(resetDraw));
     else host.on("replace", resetDraw);
@@ -1694,7 +1798,7 @@ globalThis.WafflePCBDrawUI = (() => {
       click(at);
       if (net && session) session.net = net;
       H.redraw();
-    }, inspectTool, inspectItem, inputAt, openProperties, touchGrips, get session() { return active(); }, get inspected() { return active() || plannedNow(); }, get result() { return result; }
+    }, inspectTool, inspectItem, inputAt, openProperties, touchGrips, get session() { return active(); }, get inspected() { return active() || plannedList()[0]; }, get result() { return result; }
   };
   globalThis.WaffleNavCommon?.ready?.(install);
   return api;

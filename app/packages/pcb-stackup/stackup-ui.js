@@ -7,7 +7,7 @@ if (!globalThis.WaffleRigidFlex && typeof require === "function") (0, require)("
 globalThis.WaffleStackupUI = (() => {
   const {VERSION, OZ, PRESETS, MAX_COPPER, DIELECTRICS, INSULATING, SOLVER_QUALITIES, SOLVER_POLICY, LEGACY_POLICY, isCopper, hasDkType, hasDfType, round, sum, keyAt, weight, copperIndex, blank, preset, normalize, problems,
     get, total, copperOf, drillPairs, backdrillPairs, usage, describe, plan, apply, substacks, flexLayers,
-    r4, policyLimits, fabLimits, fieldSignature, profileGeom, profileGeomOpts, compareKey, packFieldResult, resolveProfileLayer, unreadable} = globalThis.WaffleStackup;
+    r4, policyLimits, fabLimits, fieldSignature, profileGeom, profileGeomOpts, compareKey, packFieldResult, resolveProfileLayer, unreadable, flexCopper} = globalThis.WaffleStackup;
 
   // ---- Layer Stack Manager dialog ----
   function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
@@ -55,6 +55,8 @@ globalThis.WaffleStackupUI = (() => {
       const v = units ? units.value(mm, unit, unit === "mil" ? 2 : 3) : round(mm, 3);
       return Number(v).toFixed(unit === "mil" ? 1 : 3) + " " + unit;
     };
+    // A width the app worked out, short enough for its field.
+    const showAuto = mm => units ? String(units.value(mm, unit, unit === "mil" ? 1 : 3)) : String(round(mm, 3));
     const parse = text => units ? units.parse(text, unit) : Number(text);
     const both = mm => units ? units.format(mm, "mm", 3) + " (" + units.format(mm, "mil", 1) + ")" : round(mm, 3) + " mm";
     const start = get(doc, defs);
@@ -132,7 +134,7 @@ globalThis.WaffleStackupUI = (() => {
     const badges = [symBadge];
     if (start.derived) {const b = K.badge("Default stack", "accent"); b.title = "Default stack · not yet saved with this board"; badges.unshift(b);}
     const importBtn = button("Import…", () => importStackupFile(), "", "Import an Altium .stackup file", {ariaLabel:"Import…", size:"sm"});
-    const presetsBtn = K.menuButton("Presets", () => view ? [{label:"Flex · 1 layer (Top)", run:() => usePreset("flex1")}, {label:"Flex · 2 layers (Top, Bottom)", run:() => usePreset("flex2")}]
+    const presetsBtn = K.menuButton("Presets", () => view ? [1, 2].map(n => ({label:"Flex · " + n + " layer" + (n > 1 ? "s" : "") + " (" + sharedRows(n).map(keyOfRow).join(", ") + ")", run:() => useFlexPreset(n)}))
       : PRESETS.map(p => ({label:p.label, run:() => usePreset(p.id)})), {title:"Apply a preset stack"});
     const TABS = [["stackup", "Stackup"], ["vias", "Via types"], ["impedance", "Impedance"], ["regions", "Board regions"]];
     const panels = Object.fromEntries(TABS.map(([id]) => [id, el("div", null, "stk-panel stk-panel-" + id)]));
@@ -214,7 +216,7 @@ globalThis.WaffleStackupUI = (() => {
 
     // Substack and layer commands (the toolbar band), and a substack's own name, flex and delete when there are substacks.
     const subSelect = K.select([], {label:"Substack"});
-    const newFlexBtn = button("New flex…", () => newSub(), "", "Add a two-layer flex substack sharing the outer copper layers", {variant:"quiet", size:"sm"});
+    const newFlexBtn = button("New flex…", () => newSub(), "", "Add a flex substack sharing the two copper layers in the middle of the stack", {variant:"quiet", size:"sm"});
     const addMenuItems = () => [
       {label:"Signal layer", run:() => insert(1, "Signal")},
       {label:"Plane layer", run:() => insert(1, "Plane")},
@@ -251,11 +253,12 @@ globalThis.WaffleStackupUI = (() => {
     subSelect.onchange = () => {view = subs.find(s => s.id === subSelect.value) || null; editingCell = null; selected = cur().find(r => isCopper(rowLayer(r))) || cur()[0]; paintSubBar(); paintRows();};
     subName.onchange = () => {const v = subName.value.trim().slice(0, 80); if (view) view.name = v || view.name; else mainInfo.name = v; changed(); paintSubBar();};
     subFlex.onchange = () => {(view || mainInfo).flex = subFlex.checked; changed(); paintSubBar();};
+    const stackLabel = s => s.name + (s.flex && !/flex/i.test(s.name) ? " · flex" : "");
     function paintSubBar() {
       subSelect.replaceChildren();
       const mainName = mainInfo.name || (subs.length && !mainInfo.flex ? "Rigid" : "Main");
-      option(subSelect, "main", mainName + (mainInfo.flex ? " · flex" : subs.length ? " (Rigid)" : " (main)"), !view);
-      for (const s of subs) option(subSelect, s.id, s.name + (s.flex ? " · flex" : ""), view === s);
+      option(subSelect, "main", mainInfo.flex ? stackLabel({name:mainName, flex:true}) : mainName + (/^main$/i.test(mainName) ? "" : " (main)"), !view);
+      for (const s of subs) option(subSelect, s.id, stackLabel(s), view === s);
       subName.value = view ? view.name : mainName;
       subFlex.checked = view ? view.flex : mainInfo.flex;
       delSub.disabled = !view; delSub.hidden = !subs.length;
@@ -270,13 +273,19 @@ globalThis.WaffleStackupUI = (() => {
       rows = [...kept.slice(0, a), ...made.slice(0, 2), ...kept.slice(a, b).flatMap(r => cu.indexOf(r) >= 0 && core.length ? [r, core.shift()] : [r]), ...made.slice(2), ...kept.slice(b)];
       editingCell = null; selected = cu[0]; changed(); paintRows(); say("The main stack uses coverlay and polyimide.", "");
     }
+    // A flex build-up on the middle copper of the main stack, on n of its layers.
+    const sharedRows = n => flexCopper(copperRows()).slice(0, n);
+    const flexBuild = refs => flexLayers(refs.map(keyOfRow), refs.map(r => ({...r.layer, key:keyOfRow(r)}))).map(l => ({uid:++uid, layer:{...l}, ref:isCopper(l) ? refs.find(r => keyOfRow(r) === l.key) : null}));
     function newSub() {
-      const cu = copperRows(), refs = [cu[0], cu.at(-1)], ids = new Set(["main", ...subs.map(s => s.id)]);
+      const refs = sharedRows(2), ids = new Set(["main", ...subs.map(s => s.id)]);
       let n = subs.length + 1; while (ids.has("flex-" + n)) n++;
-      const layers = flexLayers(refs.map(keyOfRow), refs.map(r => ({...r.layer, key:keyOfRow(r)})));
-      const s = {id:"flex-" + n, name:"Flex " + n, flex:true, rows:layers.map(l => ({uid:++uid, layer:{...l}, ref:isCopper(l) ? refs.find(r => keyOfRow(r) === l.key) : null}))};
+      const s = {id:"flex-" + n, name:"Flex " + n, flex:true, rows:flexBuild(refs)};
       subs.push(s); view = s; editingCell = null; selected = s.rows.find(r => r.ref); changed(); paintSubBar(); paintRows();
-      say(s.name + " added. Assign it to board regions on the Board Regions tab.", "");
+      // The flex runs on through the rigid parts, so the main stack needs the same dielectric between these layers (design check flexBuild).
+      const between = (list, own) => {const [i, j] = refs.map(r => list.findIndex(l => own(l) === r)); return Math.round(list.slice(i + 1, j).reduce((sum, l) => sum + l.layer.thickness, 0) * 1000);};
+      const flexCore = between(s.rows, l => l.ref), mainCore = between(rows, l => l);
+      say(s.name + " added on " + refs.map(r => r.layer.name).join(" and ") + ". " + (flexCore === mainCore ? "" : "It has " + flexCore + " µm between them and the main stack " + mainCore + " µm; make them equal. ") + (copperRows().length > 2 ? "" : "The rigid parts then have no copper of their own; for that, start from 4 layers. ") + (tab === "regions" ? "Choose it as a region's substack below." : "Assign it to a region on the Board regions tab."), "");
+      if (tab === "regions") paintRegions();
     }
     function deleteSub() {
       if (!view) return;
@@ -337,6 +346,8 @@ globalThis.WaffleStackupUI = (() => {
       const list = cur(), spans = view ? [] : resolvedSpans(), trs = [...tbody.children];
       viaHead.hidden = viaCol.hidden = !!view;
       if (view || !list.length) return;
+      // After the rows themselves changed the table still shows the old ones: painting them (paintRows) draws this again.
+      if (trs.length !== list.length || trs.some((tr, i) => tr.dataset.uid !== String(list[i].uid))) return;
       if (!trs[0]?.offsetHeight) {if (retry) setTimeout(() => {if (!dialogClosed && trs[0]?.isConnected) paintViaColumn(false);}); return;}
       const top = trs[0].offsetTop, mid = tr => tr.offsetTop - top + tr.offsetHeight / 2;
       // The drawing spans the rows less the cell's own hairline, so the cell adds nothing to the rows' heights.
@@ -980,12 +991,10 @@ globalThis.WaffleStackupUI = (() => {
       mainPane.prepend(moveNotice);
       if (others.length) target.focus();
     }
+    function useFlexPreset(n) {
+      view.rows = flexBuild(sharedRows(n)); selected = view.rows[0]; changed(); paintRows(); say("Applied the " + (n === 1 ? "one" : "two") + "-layer flex preset to " + view.name + ".", "");
+    }
     function usePreset(id) {
-      if (view) {
-        const cu = copperRows(), refs = id === "flex1" ? [cu[0]] : [cu[0], cu.at(-1)];
-        view.rows = flexLayers(refs.map(keyOfRow), refs.map(r => ({...r.layer, key:keyOfRow(r)}))).map(l => ({uid:++uid, layer:{...l}, ref:isCopper(l) ? refs.find(r => keyOfRow(r) === l.key) : null}));
-        selected = view.rows[0]; changed(); paintRows(); say("Applied the " + (id === "flex1" ? "one" : "two") + "-layer flex preset to " + view.name + ".", ""); return;
-      }
       const p = preset(id), cu = p.layers.filter(isCopper), n = cu.length, old = copperRows();
       const next = p.layers.map(l => ({uid:++uid, layer:{...l}, orig:null}));
       const nextCu = next.filter(r => isCopper(r.layer));
@@ -1784,9 +1793,17 @@ globalThis.WaffleStackupUI = (() => {
       // What is already typed in the next field stays: applying it, or leaving the field, paints.
       if (!repaint || pressed || typing && typing === document.activeElement || [...regionsBody.querySelectorAll("input")].some(x => globalThis.WaffleNumericFields?.draft(x))) return;
       repaint = false;
-      const controls = () => [...regionsBody.querySelectorAll("input,select,button")], at = controls().indexOf(document.activeElement);
+      // The keyboard stays on the same control: the add rows are kept as they are, and a table's field is found again by
+      // its object and column. After a row was removed it goes to the one that took its place.
+      const on = regionsBody.contains(document.activeElement) ? /** @type {HTMLElement} */ (document.activeElement) : null;
+      const tr = /** @type {HTMLTableRowElement} */ (on?.closest("tr[data-row]"));
+      const cell = on?.closest("td")?.cellIndex, at = tr?.rowIndex, label = tr?.closest("table").getAttribute("aria-label");
       paintRegions();
-      if (at >= 0) controls()[at]?.focus();
+      if (!on) return;
+      if (on.isConnected) {on.focus(); return;}
+      const rows = [...regionsBody.querySelectorAll("table")].find(t => t.getAttribute("aria-label") === label)?.tBodies[0].rows || [];
+      const row = [...rows].find(r => tr && r.dataset.row === tr.dataset.row) || rows[Math.min(at - 1, rows.length - 1)];
+      (row?.cells[cell]?.querySelector("input,select,button") || regionsBody.querySelector("input"))?.focus();
     }
     regionsBody.addEventListener("input", e => {typing = e.target;}, true);
     regionsBody.addEventListener("change", () => {typing = null;}, true);
@@ -1796,11 +1813,13 @@ globalThis.WaffleStackupUI = (() => {
       const over = new AbortController(), end = () => {over.abort(); setTimeout(() => {pressed = false; repaintRegions();});};
       for (const type of ["pointerup", "pointercancel"]) window.addEventListener(type, end, {signal:over.signal, capture:true});
     });
+    // Whether a region can be made flexible by choosing another substack.
+    const flexible = () => mainInfo.flex || subs.some(s => s.flex);
     function splitAt(axis, value) {
       if (!Number.isFinite(value)) {say("Enter where to split the board.", "error"); return;}
       const [x0, y0, x1, y1] = RF.geometry.box(doc.outline || []);
       flexEdit(b => RF.splitRegion(b, axis === "x" ? [[value, y0], [value, y1]] : [[x0, value], [x1, value]], {defs}),
-        r => "Split " + r.split.length + " region" + (r.split.length === 1 ? "" : "s") + ". Assign substacks below.");
+        r => "Split " + r.split.length + " region" + (r.split.length === 1 ? "" : "s") + ". " + (flexible() ? "Assign substacks below." : "To make one flexible, choose New flex… below, then give the region that substack."));
     }
     // Split by coordinate and merge: the Board regions tab's toolbar.
     const coord = (label, placeholder) => {const box = K.field({unit, label, placeholder}), input = box.querySelector("input"); input.inputMode = "decimal"; input.dataset.unit = unit; return [box, input];};
@@ -1809,7 +1828,10 @@ globalThis.WaffleStackupUI = (() => {
       tools.regions.push(K.toolbarField("Split at " + axis.toUpperCase(), box), button("Split", () => splitAt(axis, parse(i.value)), "", "Split the regions crossed by a " + (axis === "x" ? "vertical" : "horizontal") + " line", {variant:"quiet", size:"sm"}));
       if (axis === "x") tools.regions.push(sep());
     }
-    tools.regions.push(spacer(), button("Merge all", () => {flex.regions = []; keepRegions(); changed(); paintRegions();}, "", "Return to one region on the main stack", {variant:"quiet", size:"sm"}));
+    tools.regions.push(spacer(), button("Merge all", () => {
+      flex.regions = []; keepRegions(); changed(); paintRegions();
+      say("The board is one region on the main stack." + (flex.bends.length && !mainInfo.flex ? " Its bend lines stay: remove them below if the board does not bend." : ""), "");
+    }, "", "Return to one region on the main stack", {variant:"quiet", size:"sm"}));
     // The regions that make one shape with this one.
     function mergeItems(g, regions) {
       const items = regions.filter(o => o.id !== g.id && RF.mergeRegions(draftDoc(), [g.id, o.id], defs).ok)
@@ -1826,7 +1848,7 @@ globalThis.WaffleStackupUI = (() => {
         const t = el("table", null, "ui-table stk-table", {"aria-label":label}), th = el("tr"), thd = el("thead"), tb = el("tbody");
         for (const h of heads) th.append(el("th", h.replace("#", ""), h.startsWith("#") ? "is-number" : null, {scope:"col"}));
         thd.append(th); t.append(thd, tb);
-        return [t, () => {const tr = el("tr", null, "stk-row"); tb.append(tr); return [tr, n => {const c = el("td"); c.append(n); tr.append(c); return c;}];}];
+        return [t, id => {const tr = el("tr", null, "stk-row", {"data-row":id}); tb.append(tr); return [tr, n => {const c = el("td"); c.append(n); tr.append(c); return c;}];}];
       };
       // A table's field: a name or other text, a length in the board's unit, or a plain number.
       /** @type {(value:string, label:string, set:(q:any) => any, kind?:string, options?:{unit?:string, placeholder?:string, optional?:boolean}) => any} */
@@ -1851,7 +1873,7 @@ globalThis.WaffleStackupUI = (() => {
         const add = button(text, () => {
           const v = xy.map(([, x]) => parse(x.value));
           if (!v.every(Number.isFinite)) {say(what + ": enter both points.", "error"); return;}
-          if (flexEdit(b => make(b, v.slice(0, 2), v.slice(2))) !== false) for (const [, x] of xy) x.value = "";
+          if (flexEdit(b => make(b, v.slice(0, 2), v.slice(2))) !== false) {for (const [, x] of xy) x.value = ""; xy[0][1].focus();} // ready for the next one
         }, "", null, {size:"sm"});
         return [K.propRow(from, pair(xy[0], xy[1])), K.propRow(to, pair(xy[2], xy[3])), K.propRow("", add)];
       })();
@@ -1859,9 +1881,9 @@ globalThis.WaffleStackupUI = (() => {
       regionsBody.append(el("p", "Board regions split the outline; each uses one substack. Draw split lines, bend lines and stiffeners on the board with Design › Board planning, or enter them here."));
       const [t, regionRow] = table("Board regions", ["Region", "Substack", "#Area", "Copper layers", "#Thickness", "Stays flat", "Notes", ""]);
       for (const g of res.regions) {
-        const [tr, td] = regionRow(), names = g.stiffeners.map(x => x.side + " stiffener " + show(x.thickness) + " " + unit);
+        const [tr, td] = regionRow(g.id), names = g.stiffeners.map(x => x.side + " stiffener " + show(x.thickness) + " " + unit);
         td(txt(g.name, "Region name", q => flexEdit(b => RF.setRegions(b, RF.regions(b).map(r => r.id === g.id ? {...r, name:q.slice(0, 80) || r.name} : r), defs))));
-        td(K.select(subsList.map(x => [x.id, x.name + (x.flex ? " · flex" : "")]), {value:g.stack, label:"Substack of " + g.name, onChange:v => flexEdit(b => {RF.assignStack(b, g.id, v, defs);})}));
+        td(K.select(subsList.map(x => [x.id, stackLabel(x)]), {value:g.stack, label:"Substack of " + g.name, onChange:v => flexEdit(b => {RF.assignStack(b, g.id, v, defs);})}));
         tr.append(el("td", g.area.toFixed(1) + " mm²", "is-number"), el("td", g.copper.join(", ")), el("td", show(g.thickness) + " " + unit, "is-number"));
         // One region stays flat and the rest fold around it (flex-fold.js); without a choice it is the largest rigid one.
         const flat = K.checkbox("", {checked:g.fixed, onChange:v => flexEdit(b => RF.fixRegion(b, g.id, v, defs))}).querySelector("input");
@@ -1870,7 +1892,7 @@ globalThis.WaffleStackupUI = (() => {
         tr.append(el("td", [g.flex ? "Flex" : "Rigid", ...names].join(" · ")));
         td(res.regions.length > 1 ? rowActions(K.menuButton("Merge with", () => mergeItems(g, res.regions), {title:"Merge " + g.name + " with a region beside it"})) : "");
       }
-      const regions = K.section("Regions", {}, t);
+      const regions = K.section("Regions", {actions:res.regions.length > 1 && !flexible() ? [button("New flex…", newSub, "", newFlexBtn.title, {ariaLabel:"New flex…", variant:"quiet", size:"sm"})] : []}, t);
       if (gone.length) regions.append(warn("Outside the board outline, and dropped when you save: " + gone.join(", ") + "."));
       if (!res.coverage.ok) regions.append(warn("Regions cover " + res.coverage.regionArea.toFixed(1) + " of " + res.coverage.outlineArea.toFixed(1) + " mm². Redo the splits so every area has exactly one region."));
 
@@ -1878,13 +1900,13 @@ globalThis.WaffleStackupUI = (() => {
       bt.classList.add("stk-bends");
       const bends = K.section("Bend lines", {}, bt), r = RF.bendRatios(doc, project), xy = p => show(p[0]) + ", " + show(p[1]);
       for (const b of res.bends) {
-        const [tr, td] = bendRow(), set = k => q => flexEdit(board => {RF.editBend(board, b.id, {[k]:q}, defs);}), own = flex.bends.find(x => x.id === b.id);
+        const [tr, td] = bendRow(b.id), set = k => q => flexEdit(board => {RF.editBend(board, b.id, {[k]:q}, defs);}), own = flex.bends.find(x => x.id === b.id);
         td(txt(b.name, "Bend name", q => set("name")(q || b.name)));
         tr.append(el("td", res.regions.find(g => g.id === b.region)?.name || "Outside"), el("td", xy(b.a)), el("td", xy(b.b)));
         td(txt(String(b.angle), "Bend angle", set("angle"), "number", {unit:"°"}));
         td(txt(show(b.radius), "Inside bend radius", set("radius"), "length"));
         // Without a width of its own the zone is as wide as the bend needs, which the empty field shows.
-        td(txt(own.width ? show(own.width) : "", "Bend zone width", set("width"), "length", {placeholder:show(b.width), optional:true}));
+        td(txt(own.width ? show(own.width) : "", "Bend zone width", set("width"), "length", {placeholder:showAuto(b.width), optional:true}));
         // Fold order (flex-fold.js): lower folds first in the 3D view; empty folds with the first group.
         td(txt(b.order ? String(b.order) : "", "Fold order", q => set("order")(q || null), "number", {optional:true}));
         const dyn = K.checkbox("", {checked:b.dynamic, onChange:set("dynamic")}).querySelector("input");
@@ -1895,12 +1917,14 @@ globalThis.WaffleStackupUI = (() => {
         td(removeBtn("bend", b.name, board => {RF.removeBend(board, b.id);}));
         if (b.zoneRadius + 1e-6 < b.radius) bends.append(warn(b.name + ": a " + show(b.width) + " " + unit + " zone bends the board to an inside radius of " + show(round(b.zoneRadius, 3)) + " " + unit + ", not " + show(b.radius) + " " + unit + ". That radius needs a zone of " + show(round(b.arcLength, 3)) + " " + unit + "."));
       }
+      const stiff = res.bends.filter(b => b.region && !b.flex);
+      if (stiff.length) bends.append(warn(stiff.map(b => b.name).join(", ") + (stiff.length === 1 ? " lies" : " lie") + " in a rigid region, which does not bend. Remove " + (stiff.length === 1 ? "it" : "them") + ", or give the region a flex substack."));
       if (!res.bends.length) bends.append(K.empty({title:"No bend lines", text:"Draw one on the board, or add one by its two ends."}));
       bends.append(...byPoints("Bend line", "From", "To", "Add bend", (board, a, b) => RF.addBend(board, {a, b}, defs, project)));
 
       const [vt, stiffRow] = table("Stiffeners", ["Name", "Side", "Material", "Thickness", "#Size", ""]), stiffeners = K.section("Stiffeners", {}, vt);
       for (const s of flex.stiffeners) {
-        const [tr, td] = stiffRow(), set = k => q => flexEdit(board => {RF.editStiffener(board, s.id, {[k]:q}, defs);}), [x0, y0, x1, y1] = RF.geometry.box(s.points);
+        const [tr, td] = stiffRow(s.id), set = k => q => flexEdit(board => {RF.editStiffener(board, s.id, {[k]:q}, defs);}), [x0, y0, x1, y1] = RF.geometry.box(s.points);
         td(txt(s.name, "Stiffener name", q => set("name")(q || s.name)));
         td(K.select(["Top", "Bottom"], {value:s.side, label:"Side of " + s.name, onChange:set("side")}));
         td(txt(s.material, "Stiffener material", q => set("material")(q || s.material)));

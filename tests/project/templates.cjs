@@ -47,6 +47,10 @@ const run = async () => {
   const flex = S.substacks(S.stored(rf)).find(s => s.flex), thick = flex.layers.reduce((t, l) => t + (l.thickness || 0), 0);
   assert.ok(bend.radius >= RF.minBendRadius(thick, flex.layers.filter(S.isCopper).length, false).radius && bend.radius >= 1.95, "bend radius " + bend.radius + " vs " + thick);
   assert.deepEqual(RF.regions(rf).map(g => g.name).sort(), ["Flex tail", "Left rigid", "Right rigid"]);
+  // It can be built: the flex is the middle copper pair, and its core runs on through the rigid ends.
+  const core = s => s.layers.slice(s.layers.findIndex(l => l.key === "Inner 1"), s.layers.findIndex(l => l.key === "Inner 2") + 1).map(l => [l.type, l.material, l.thickness]);
+  assert.deepEqual(flex.layers.filter(S.isCopper).map(l => l.key), ["Inner 1", "Inner 2"]); assert.deepEqual(core(flex), core(S.stored(rf)));
+  assert.deepEqual([2, 3, 4, 6, 8].map(n => S.flexCopper(Array.from({length: n}, (_, i) => i + 1))), [[1, 2], [1, 2], [2, 3], [3, 4], [4, 5]], "new flex takes the middle pair");
 
   // ---- Flexible circuit: the whole board is flex, on the fab preset's stack and rules, and its bend meets them.
   const fpc = built["fpc-2l"].documents[1], fst = S.stored(fpc);
@@ -56,12 +60,13 @@ const run = async () => {
   assert.ok(fst.bends[0].radius >= ratio * fst.layers.reduce((t, l) => t + l.thickness, 0));
   assert.equal(WaffleFabPresets.plan(built["fpc-2l"], fpc, "jlcpcb-2l-fpc", {defs: defsOf(built["fpc-2l"])}).noop, true);
 
-  // ---- Impedance profiles: 50 Ω and 90 Ω on both outer layers, and on the copper of the flex.
+  // ---- Impedance profiles: 50 Ω and 90 Ω on two layers, solved on every substack that has them.
   for (const id of ["4l-impedance", "rigid-flex"]) {
     const pcb = built[id].documents[1], st = S.stored(pcb), minWidth = R.stored(pcb, built[id]).list.find(r => r.type === "width")?.min ?? .09;
     const profiles = S.impedanceProfiles(pcb);
+    for (const sub of S.substacks(st)) assert.ok(profiles.every(p => sub.layers.some(l => p.layers[l.key])), id + ": " + sub.id + " has a layer with every profile");
     assert.ok(profiles.some(p => p.type === "single" && p.target === 50) && profiles.some(p => p.type === "diff" && p.target === 90), id + " has 50 Ω and 90 Ω profiles");
-    for (const p of profiles) for (const sub of S.substacks(st)) for (const key of sub.id === "main" ? ["Top", "Bottom"] : sub.layers.filter(S.isCopper).map(l => l.key)) {
+    for (const p of profiles) for (const key of Object.keys(p.layers)) for (const sub of S.substacks(st).filter(s => s.layers.some(l => l.key === key))) {
       const v = S.profileValues(pcb, p.id, key, null, sub.id);
       assert.ok(v && !v.error, id + " " + p.id + " " + key + " on " + sub.id + ": " + v?.error);
       assert.ok(v.solved && v.within, id + " " + p.id + " solves to its target");
