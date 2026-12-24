@@ -485,10 +485,12 @@ globalThis.WaffleODB = (() => {
       t.add("A "+pos(at)+" "+pos(at)+" "+pos(xy.raw(f.c))+" "+t.symbol("r"+xy.aperture(f.width))+" "+polarity+" 0 "+direction({ccw:true}));
     } else if (f.t==="region") plotRegion(t,f,xy,polarity);
     else if (f.t==="pour") {
-      G.WafflePCBPours.contourSegments(f, f.rings).forEach((ring,i)=>{
-        const rows = ring.some(g => g.kind === "arc") ? contour(ring,xy.raw) : pointRing(ring.map(g => g.a),xy.raw);
-        surface(t,rows,[],i?"N":"P");
+      const [outer,...holes]=G.WafflePCBPours.contourSegments(f, f.rings).map((ring,i)=>{
+        const cut=!!f.cut?.has(i), type=cut ? "H" : "I";
+        return {cut, rows:ring.some(g => g.kind === "arc") ? contour(ring,xy.raw,type) : pointRing(ring.map(g => g.a),xy.raw,type)};
       });
+      surface(t,outer.rows,holes.filter(h=>h.cut).map(h=>h.rows));
+      for (const hole of holes) if (!hole.cut) surface(t,hole.rows,[],"N");
     }
   }
   function drillRows(t,group,xy,electrical,layer) {

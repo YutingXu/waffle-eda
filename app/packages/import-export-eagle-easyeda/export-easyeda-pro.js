@@ -248,7 +248,7 @@ globalThis.WaffleEasyEDAProWriter = (() => {
       const pcbAttr=(parent,key,val,l=3,x=null,y=null,show=false)=>["ATTR",id(),0,parent,l,x,y,key,String(val??""),0,+show,"default",45,6,0,0,3,0,0,0,0,0];
       for(const i of d.items){
         c.check();owner=i;let ok=true,why;
-        if(i.kind==="keepout" || i.keepout===true || i.layer==="Keepout"){
+        if(i.kind==="keepout" || i.keepout===true || i.layer==="Keepout" || i.kind==="polygon" && i.cutout){
           add(i.kind,"dropped","EasyEDA Pro export has no board keepout or cutout primitive.");continue;
         }
         const net=String(i.net || "");if(net)nets.add(net);
