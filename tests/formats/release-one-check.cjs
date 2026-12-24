@@ -101,42 +101,85 @@ require("../support/async-suite.cjs")(async () => {
     globalThis.WaffleNavHost = host;
   }
 
-  // Loaded modules, the day, copper made Waffle's own, and a result that read what had loaded so far.
+  // What the checks read besides the design. When it changes, Board revisions checks again, so a finding the checks shown
+  // did not have stops the release, and File > Release refuses. Neither records a gate its own DRC report contradicts.
   {
-    const p = flawed(), board = boardOf(p), raw = () => WaffleRules.reportInput(board, {project: p, limit: 200, keep: 2000}).raw;
-    const again = async kept => (await counted(() => WaffleRules.reportInput(board, {project: p, kept}))).runs;
-    let kept = raw();
-    assert.equal(await again(kept), 0);
-    const absent = WaffleRules.readModules.find(name => !globalThis[name] && /Topology|ViaFence|ParallelSegment/.test(name));
-    globalThis[absent] = {};
-    try { assert.equal(await again(kept), 1, absent + " loaded since"); } finally { delete globalThis[absent]; }
-    const RealDate = Date;
-    globalThis.Date = class extends RealDate { constructor(...a) { super(...(a.length ? a : [RealDate.now() + 864e5])); } };
-    try { assert.equal(await again(kept), 1, "another day"); } finally { globalThis.Date = RealDate; }
+    const p = flawed(), board = boardOf(p), set = job({format: "json"}, {gates: {erc: false, bom: false, git: false}}), run = WaffleDRC.run, RealDate = Date;
     board.pcbDrawing = {...board.pcbDrawing, sourceFill: true};
-    kept = raw();
-    delete board.pcbDrawing.sourceFill;
-    assert.equal(await again(kept), 1, "imported copper adopted since");
-    // A 3D model or an enclosure that loads: the component clearance and enclosure checks read what is loaded.
-    let models = 0, enclosure = null;
-    globalThis.WaffleSTEPImport = {assetsLoaded: () => models};
-    globalThis.WaffleMCADStep = {current: () => enclosure};
+    open(p);
+    let found = false, pending, copper = "pending", models = 0, enclosure = null, language = "en";
+    const saved = Object.fromEntries(["WaffleSTEPImport", "WaffleMCADStep", "WafflePolygonPour", "WaffleI18n"].map(k => [k, globalThis[k]]));
+    globalThis.WaffleSTEPImport = {...saved.WaffleSTEPImport, assetsLoaded: () => models};
+    globalThis.WaffleMCADStep = {...saved.WaffleMCADStep, current: () => enclosure};
+    globalThis.WafflePolygonPour = {...saved.WafflePolygonPour, inspectCopper: () => ({state: copper, stale: [], owners: {}})};
+    globalThis.WaffleI18n = {...saved.WaffleI18n, locale: () => language};
+    WaffleDRC.run = () => { runs++; const violations = found ? [{ruleId: "r", ruleName: "Rule", type: "width", title: "Found now", id: "thin1"}] : [];
+      return {total: violations.length, violations, rules: [], notes: [], stats: {candidates: 0, ...(pending && {copperPending: copper})}}; };
+    const absent = WaffleRules.readModules.find(name => !globalThis[name] && /Topology|ViaFence|ParallelSegment/.test(name));
+    const kinds = {
+      "a rule module loads": [() => { globalThis[absent] = {}; }, () => { delete globalThis[absent]; }],
+      "a 3D model loads": [() => { models++; }],
+      "a 3D model loads during": [() => { models++; }],
+      "an enclosure loads": [() => { enclosure = {digest: "lid"}; }],
+      "imported copper is adopted": [() => { delete board.pcbDrawing.sourceFill; }],
+      "the day changes": [() => { globalThis.Date = class extends RealDate { constructor(...a) { super(...(a.length ? a : [RealDate.now() + 864e5])); } }; }, () => { globalThis.Date = RealDate; }],
+      "the language changes": [() => { language = "de"; }],
+      "waiting copper is verified": [() => { copper = "current"; pending = false; }],
+    };
+    const opts = {date};
     try {
-      kept = raw();
-      assert.equal(await again(kept), 0);
-      models++;
-      assert.equal(await again(kept), 1, "a 3D model loaded since");
-      kept = raw();
-      enclosure = {digest: "lid"};
-      assert.equal(await again(kept), 1, "an enclosure loaded since");
-    } finally { delete globalThis.WaffleSTEPImport; delete globalThis.WaffleMCADStep; }
-    // Copper waiting for its verification: what the check could not say then, it may say now.
-    const pour = globalThis.WafflePolygonPour;
+      for (const [kind, [change, undo]] of Object.entries(kinds)) {
+        found = false; copper = "pending"; pending = /copper is verified/.test(kind);
+        const review = () => R.preflightAsync(frozen(p), set, {date});
+        const same = await counted(async () => R.release(frozen(p), set, {...opts, preflight: await review(), recheck: true}));
+        assert.equal(same.runs, pending ? 3 : 1, kind + ": nothing changed yet");
+        const kept = await R.release(frozen(p), set, {...opts, preflight: await review()});
+        assert.ok(kept.ok, kind + ": File > Release goes on while nothing changed, also with copper that stays unverified");
+        const preflight = await review();
+        assert.equal(preflight.checks.find(c => c.id === "drc").status, "pass");
+        if (/during/.test(kind)) {
+          // An output of the same job loads models too (STEP, GLB): a DRC report made after it checks again.
+          const during = await counted(() => R.release(frozen(p), set, {...opts, preflight, recheck: true, progress: change}));
+          assert.equal(during.runs, 1, kind + " while the outputs are made");
+          await assert.rejects(R.release(frozen(p), set, {...opts, preflight}), /changed since pre-flight/);
+          continue;
+        }
+        const ungated = job({format: "json"}, {gates: {...set.gates, drc: false}}), free = await R.preflightAsync(frozen(p), ungated, {date});
+        change(); found = true;
+        try {
+          assert.ok(await R.release(frozen(p), ungated, {...opts, preflight: free}), kind + ": a job without the rule check is not refused");
+          await assert.rejects(R.release(frozen(p), set, {...opts, preflight, recheck: true}), /Pre-flight failed: Design rules/, kind + ": Board revisions");
+          await assert.rejects(R.release(frozen(p), set, {...opts, preflight}), /changed since pre-flight/, kind + ": File > Release");
+          assert.throws(() => R.releaseSync(frozen(p), set, {...opts, preflight}), /changed since pre-flight/, kind);
+        } finally { undo?.(); }
+      }
+    } finally { WaffleDRC.run = run; globalThis.Date = RealDate; for (const [k, v] of Object.entries(saved)) if (v === undefined) delete globalThis[k]; else globalThis[k] = v; globalThis.WaffleNavHost = host; }
+  }
+
+  // The check says when poured copper waits for its verification, and in which state.
+  {
+    const p = flawed(), board = boardOf(p), pour = globalThis.WafflePolygonPour;
     WaffleRules.store(board, p, {format: "atrium-rules", version: 2, units: "mm", list: [{id: "mod", type: "modifiedPolygon", name: "Modified Polygon", comment: "", enabled: true, priority: 1,
       scope: WaffleDesignQueryRecord.selector("all"), allowModified: false, allowShelved: false}]});
     board.items.push({id: "pour", kind: "polygon", layer: "Top", net: "GND", points: [[0, 0], [5, 0], [5, 5]]});
-    globalThis.WafflePolygonPour = {...pour, inspectCopper: () => ({state: "pending", stale: [], owners: {}})};
-    try { kept = raw(); assert.equal(await again(kept), 1, "copper verified since"); } finally { globalThis.WafflePolygonPour = pour; }
+    try {
+      for (const state of ["pending", "unknown", "current"]) {
+        globalThis.WafflePolygonPour = {...pour, inspectCopper: () => ({state, stale: [], owners: {}})};
+        assert.equal(WaffleRules.reportInput(board, {project: p}).raw.all.stats.copperPending, state === "current" ? undefined : state);
+      }
+    } finally { globalThis.WafflePolygonPour = pour; }
+  }
+
+  // A result kept after its project closed (release history) does not keep the project.
+  if (typeof process?.versions?.node === "string") {
+    require("node:v8").setFlagsFromString("--expose-gc");
+    const gc = require("node:vm").runInNewContext("gc"), results = [];
+    const closed = await (async () => { const p = flawed(); open(p); results.push((await R.preflightAsync(p, job(), {date})).checks); return new WeakRef(p); })();
+    const next = flawed(); open(next); // module memos follow the last project
+    await R.preflightAsync(next, job(), {date});
+    for (let i = 0; i < 20 && closed.deref(); i++) { await new Promise(done => setTimeout(done, 10)); gc(); }
+    assert.equal(closed.deref(), undefined, results.length + " kept result holds its closed project");
+    globalThis.WaffleNavHost = host;
   }
 
   // A variant's package reports on its own copy of the design, which the gate did not check.
@@ -148,23 +191,23 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(out.runs, 2, "the base package uses the gate's check, the variant's makes its own");
   }
 
-  // Every lazily loaded module that rules.js, or a module it checks with, names is in the list or is here with its reason.
+  // Every lazily loaded module that a script of the check, or of a module it checks with, names is in the list or is here with its reason.
   {
     const NOT_READ = {
       "the check itself, or applied by each reader": "WaffleRules WaffleDRCWaivers",
-      "editor views, panels and motion": "WaffleUIKit WaffleLayer WafflePourPreview WafflePourAnim WaffleCanvasFast WaffleQuery WaffleMotion WafflePCBTextInspector WaffleQueryPresentation WaffleQueryFields WaffleQueryFilter WaffleBoardEdit WaffleChecks WaffleCamera WaffleConnectionPreview WaffleCrossProbe WaffleMentions WaffleMessages WaffleViaStackUI",
+      "editor views, panels and motion": "WaffleUIKit WaffleLayer WafflePourPreview WafflePourAnim WaffleCanvasFast WaffleQuery WaffleMotion WafflePCBTextInspector WaffleQueryPresentation WaffleQueryFields WaffleQueryFilter WaffleBoardEdit WaffleChecks WaffleCamera WaffleConnectionPreview WaffleCrossProbe WaffleMentions WaffleMessages WaffleViaStackUI WaffleContextMenu WaffleNumericFields WaffleSelectPopup WaffleMotionUI WaffleSignalsPanel WaffleInsights",
+      "edits and routes": "WaffleBoardShapeAuthoring WaffleBoardShapeEditing WafflePinSwap WaffleRouteSuggest WafflePCBEdit WaffleDesignators WaffleDesignatorPlan WaffleTeardrops",
+      "the electrical rules of the rule book": "WaffleERC",
       "schedules work or runs it elsewhere": "WaffleWorkerPool WaffleLivePourClient WaffleAdaptive WaffleAdaptiveSensors WaffleTranslatorClient",
       "the same answer, kept up to date": "WaffleConnectivityLive",
-      "import, export and tables": "WaffleBase64 WaffleImportFormats WaffleFabOutputs WaffleImportReports WafflePanel WafflePickAndPlace WaffleTableData",
+      "import, export and tables": "WaffleBase64 WaffleXML WaffleBoardShapeSources WaffleImportFormats WaffleFabOutputs WaffleImportReports WafflePanel WafflePickAndPlace WaffleTableData",
     };
     require(appFile("lazy"));
     const lazy = new Set(WaffleLazy.modules()), known = new Set([...WaffleRules.readModules, ...Object.values(NOT_READ).flatMap(s => s.split(" "))]);
-    const names = file => new Set(fs.readFileSync(file, "utf8").replace(/\/\/[^\n]*/g, "").match(/\bWaffle[A-Z]\w*/g));
-    const text = file => fs.readFileSync(appFile(file), "utf8");
-    const source = name => { const files = WaffleLazy.files([name]); return appFile(files.find(f => new RegExp("globalThis\\." + name + "\\s*=[^=]").test(text(f))) || files.at(-1)); };
     const listed = WaffleRules.readModules.filter(name => lazy.has(name));
     assert.ok(listed.length > 40);
-    const read = new Set([appFile("rules"), ...listed.map(source)].flatMap(f => [...names(f)]));
+    // Every script of those modules and of the ones they need, so a read in a companion file counts too.
+    const read = new Set(WaffleLazy.files(["WaffleRules", ...listed]).flatMap(file => fs.readFileSync(appFile(file), "utf8").replace(/\/\/[^\n]*/g, "").match(/\bWaffle[A-Z]\w*/g) || []));
     assert.deepEqual([...read].filter(name => lazy.has(name) && !known.has(name)), [], "add it to READ_MODULES in rules.js, or here with the reason");
   }
   console.log("PASS release-one-check: one full check per release, the same bytes, and another check when anything it read can have changed");

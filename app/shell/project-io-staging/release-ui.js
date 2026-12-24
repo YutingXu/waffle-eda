@@ -675,6 +675,9 @@ globalThis.WaffleReleaseUI = (() => {
         if (!active()) return;
         const git = await gitState(project);
         if (!active()) return;
+        // Loaded before the checks, not after: a module that loads can change what they read.
+        await needModules(set);
+        if (!active()) return;
         const unsaved = !!host?.isDirty?.();
         const checked = await R().preflightAsync(project, set, {git, unsaved});
         if (!active()) return;
@@ -762,7 +765,6 @@ globalThis.WaffleReleaseUI = (() => {
       stopRun(); busy = true; paintActions();
       const ac = new AbortController(); run = {abort: () => ac.abort()};
       const set = clone(current.set), checked = pre;
-      await needModules(set);
       try {
         if (!active() || ac.signal.aborted) return;
         if (checked !== pre) throw Error("The design or job changed. Run the checks again.");

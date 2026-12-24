@@ -14,8 +14,8 @@
 //   blocking(checks, overrides)     -> the failed checks no override covers
 //   release(project, set, opts)     -> Promise<{name, ok, packages, files, record}>: one package per variant,
 //       each with release.json (files, SHA-256, tool version, git commit, rules hash, waivers, gates,
-//       overrides) and RELEASE.md. opts: preflight (a preflightAsync result, refused when the design, job or git
-//       state changed since; recheck: true checks again instead), date, revision, variants, overrides [{check, reason}], notes,
+//       overrides) and RELEASE.md. opts: preflight (a preflightAsync result, refused when the design, job, git
+//       state or anything else the checks read changed since; recheck: true checks again instead), date, revision, variants, overrides [{check, reason}], notes,
 //       git, unsaved, cache (createCache()), worker (true: DOM-free outputs in release-worker.js),
 //       signal (AbortSignal), progress(e), files (false: names only).
 //   list(project) / add(project, record)   project.releases (newest last, at most 200)
@@ -245,7 +245,7 @@ globalThis.WaffleRelease = (() => {
     let total = 0;
     for (const board of boards) {
       const {result, waived, raw} = R.reportInput(board, {project, limit: 200, keep});
-      if (keep) measured(board, raw);
+      measured(board, raw);
       total += result.total;
       for (const v of result.violations) items.push({
         text: (boards.length > 1 ? board.name + ": " : "") + (v.ruleName ? v.ruleName + ": " : "") + (v.title || v.what || v.type),
@@ -380,34 +380,40 @@ globalThis.WaffleRelease = (() => {
     const current = host ? WaffleProjectSession.capture(host, {revision:true}) : null;
     return {current, key:checkKey(project, set, opts)};
   }
-  // History may retain a result after the project closes. Keep the session
-  // predicate and its project alive only while both inputs are reachable.
+  // History may retain a result after the project closes. Keep the session predicate, what the
+  // checks read and their project alive only while both inputs are reachable.
   const reviewedProject = project => openIn(project)?.project() ?? project;
   function remember(checks, project, approval) {
     reviewed.set(checks, new WeakMap([[reviewedProject(project), approval]]));
   }
-  // The approval of these checks for this release, while the design and the job are the reviewed ones. source: the
-  // project the caller released; project: the one being released, a private copy of source when no editor has it open.
+  // The approval of these checks for this release, while they would read what they read then. source: the project
+  // the caller released; project: the one being released, a private copy of source when no editor has it open.
   function approval(checks, project, set, opts, source) {
     const prior = reviewed.get(checks)?.get(reviewedProject(source));
-    return prior && prior.current?.() !== false && prior.key === checkKey(openIn(source)?.authoredRevision ? source : project, set, opts) ? prior : null;
+    return prior && prior.current?.() !== false && prior.key === checkKey(openIn(source)?.authoredRevision ? source : project, set, opts) && prior.reading.stands() ? prior : null;
   }
-  // What each result read, by its checks: the DRC of each board, for the DRC reports of the same release, and same(),
-  // whether the design is still as it was read. A pour that lands changes the copper without an authored edit.
-  const readings = new WeakMap();
-  function unmoved(project) {
-    const host = openIn(project);
-    if (!host) return () => true; // A private copy, or one whose content hash is compared (checkKey).
-    const held = WaffleProjectSession.capture(host), view = host.revision?.();
-    return () => view !== undefined && globalThis.WaffleNavHost === host && held() && host.revision() === view;
+  // What the checks are about to read of the boards they check, and the one judge of whether they would read it again.
+  // drc: the check of each board, for the DRC reports of the same release. stands(): nothing the checks read changed
+  // without an edit (WaffleRules.surroundings), and copper that waited for verification still does. same(): the checks
+  // would also give the same result: no derived pour landed (it is no authored edit, and a release settles pours
+  // itself, so it refuses none), and no copper waits.
+  function readingOf(project, boards) {
+    const host = openIn(project), held = host && WaffleProjectSession.capture(host), view = host?.revision?.(), drc = new Map();
+    const surroundings = b => globalThis.WaffleRules?.surroundings(b), before = new Map(boards.map(b => [b, surroundings(b)]));
+    const checked = () => boards.filter(b => drc.has(b.id)), waiting = b => drc.get(b.id).all.stats?.copperPending;
+    const copper = b => WafflePolygonPour.inspectCopper(b, new Map(project.library.map(d => [d.id, d])), {project}).state;
+    const stands = () => checked().every(b => surroundings(b) === before.get(b) && (!waiting(b) || copper(b) === waiting(b)));
+    // Without a host: a private copy, or a project whose content hash is compared (checkKey).
+    const unmoved = () => !host || view !== undefined && globalThis.WaffleNavHost === host && held() && host.revision() === view;
+    return {drc, stands, same: () => unmoved() && !checked().some(waiting) && stands()};
   }
   function preflight(project, ref, opts = {}) {
-    const selected = plan(project, ref, opts);
-    const result = evaluate(project, selected, opts);
-    if (!opts.reportOnly) remember(result.checks, project, review(project, selected.set, opts));
+    const selected = plan(project, ref, opts), reading = readingOf(project, selected.sourceBoards);
+    const result = evaluate(project, selected, opts, reading);
+    if (!opts.reportOnly) remember(result.checks, project, {...review(project, selected.set, opts), reading});
     return result;
   }
-  function evaluate(project, selected, opts) {
+  function evaluate(project, selected, opts, {drc} = readingOf(project, selected.sourceBoards)) {
     const {set, sourceBoards} = selected, about = Waffle.coverage(project, set.board != null ? selected.board : null);
     const off = set.gates || {}, choice = opts.variants ?? set.variants;
     let tgts, checked, selectionError;
@@ -421,22 +427,20 @@ globalThis.WaffleRelease = (() => {
       if (off[id] === false) return check(id, GATE_LABEL[id], "skip", "Turned off for this job set.");
       try { return fn(); } catch (e) { return check(id, GATE_LABEL[id], "fail", "The check could not run: " + e.message); }
     };
-    const drc = new Map(), same = unmoved(project);
     const checks = [run("drc", () => drcCheck(project, sourceBoards, J().drcReportLimit(set), (board, raw) => drc.set(board.id, raw))), run("erc", () => ercCheck(project, about, opts.calculationSnapshot)), run("bom", () => bomCheck(project, selected, tgts)),
       selectionError || run("variants", () => variantCheck(project, checked)), run("placeholders", () => placeholderCheck(project, set, about)), run("git", () => gitCheck(opts)),
       // fab-presets: DFM against the board's fab preset (dfm.js); absent when no preset applies.
       ...(globalThis.WaffleDFM?.releaseGate ? [run("dfm", () => WaffleDFM.releaseGate(project, set, check))].filter(Boolean) : []), outputsCheck(set)];
     // The release dialog can add override reasons, never rewrite a reviewed result.
     checks.forEach(Object.freeze);
-    readings.set(checks, {drc, same});
     return {...scopeOf(selected), checks: Object.freeze(checks), ok: !checks.some(c => c.status === "fail"), targets: tgts};
   }
   async function preflightAsync(project, ref, opts = {}) {
     const selected = plan(project, ref, opts), prior = review(project, selected.set, opts);
     const calculationSnapshot = await prepareChecks(project, selected, opts);
     if (prior.current?.() === false || prior.key !== checkKey(project, selected.set, opts)) fail("The design changed during pre-flight. Run the checks again.");
-    const result = evaluate(project, selected, {...opts, calculationSnapshot});
-    remember(result.checks, project, prior);
+    const reading = readingOf(project, selected.sourceBoards), result = evaluate(project, selected, {...opts, calculationSnapshot}, reading);
+    remember(result.checks, project, {...prior, reading});
     return result;
   }
   async function prepareChecks(project, {set, sourceBoards}, opts) {
@@ -755,9 +759,9 @@ globalThis.WaffleRelease = (() => {
     if (!prior && reviewed.has(opts.preflight?.checks))
       fail("The design or job changed since pre-flight. Run the checks again.");
     const designH = designHash(project);
-    const pf = prior ? opts.preflight : evaluate(project, selected, opts);
+    const reading = prior?.reading ?? readingOf(project, sourceBoards), pf = prior ? opts.preflight : evaluate(project, selected, opts, reading);
     // The DRC report reads the check the gate made. Not for a variant's copy of the design, which that check did not read.
-    const read = readings.get(pf.checks), ruleChecks = (p, doc) => p === project && read.same() ? read.drc.get(doc.id) : undefined;
+    const ruleChecks = (p, doc) => p === project && reading.same() ? reading.drc.get(doc.id) : undefined;
     const overrides = (opts.overrides || []).filter(o => o && str(o.check) && str(o.reason) && o.reason.trim()).map(o => ({check: o.check, reason: o.reason.trim().slice(0, 500)}));
     const blocked = blocking(pf.checks, overrides);
     if (str(opts.toolVersion) && /^[\w.+-]{1,40}$/.test(opts.toolVersion)) hostVersion = opts.toolVersion;
@@ -832,7 +836,7 @@ globalThis.WaffleRelease = (() => {
     const changed = "The design changed while preparing the release.";
     return captureRun(source, ref, opts, {changed}, async ({project, selected, current, run, stats}) => {
       const checks = opts.preflight?.checks;
-      if (opts.recheck && reviewed.has(checks) && !(approval(checks, project, selected.set, opts, source) && readings.get(checks).same())) opts = {...opts, preflight: null};
+      if (opts.recheck && reviewed.has(checks) && !approval(checks, project, selected.set, opts, source)?.reading.same()) opts = {...opts, preflight: null};
       if (!reviewed.has(opts.preflight?.checks)) opts = {...opts, calculationSnapshot: await prepareChecks(project, selected, opts)};
       if (!current()) fail(changed);
       const g = steps(project, selected, opts, source);
