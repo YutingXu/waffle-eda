@@ -223,7 +223,8 @@ globalThis.WaffleMacrosUI = (() => {
       const {result} = await apply("save", {macro:record});
       if (editing !== e) return;
       editing = null; lastDraft = null;
-      outcome = K.notice({tone:"success", text:"Saved " + result.macro.name + ". Run it from the / palette as " + result.macro.alias + "."});
+      const clash = G.WaffleMacros.keyProblems(result.macro);
+      outcome = K.notice({tone:clash.length ? "warning" : "success", text:["Saved " + result.macro.name + ". Run it from the / palette as " + result.macro.alias + ".", ...clash].join(" ")});
     } catch (error) {
       const message = error.message;
       e.error = {title:error.code === "alias_conflict" ? "Alias in use." : "Not saved.", message,

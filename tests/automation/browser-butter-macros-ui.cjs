@@ -59,6 +59,14 @@ async function walk(browser, profile, shots) {
     await panel.getByRole("button", {name:"Save macro"}).click();
     await panel.locator(".ui-row", {hasText:"Widen tracks"}).waitFor();
 
+    // A shortcut that another command has is saved, and the notice names that command.
+    await page.evaluate(() => WaffleMacrosUI.edit({format:"waffle-macro", version:1, name:"Find thin", alias:"find-thin", parameters:[],
+      steps:[{command:"butter.macros.set-track-width", args:{width:0.4}}]}, {draft:true}));
+    await panel.getByRole("textbox", {name:"Shortcut"}).fill("Ctrl+F");
+    await panel.getByRole("button", {name:"Save macro"}).click();
+    await panel.locator('.ui-notice[data-tone=warning]', {hasText:"Saved Find thin. Run it from the / palette as find-thin. Control+F also runs Find"}).waitFor();
+    await page.evaluate(async () => { const {result} = await WaffleButter.run("butter.macros.list"); await WaffleButterEditor.apply("butter.macros.remove", {id:result.records.find(m => m.alias === "find-thin").id}); WaffleMacrosUI.render(); });
+
     // An alias conflict on a second macro, and a macro whose command is off.
     await page.evaluate(() => WaffleMacrosUI.edit({format:"waffle-macro", version:1, name:"Also widen", alias:"widen", parameters:[],
       steps:[{command:"butter.macros.set-track-width", args:{width:0.4}}]}, {draft:true}));
