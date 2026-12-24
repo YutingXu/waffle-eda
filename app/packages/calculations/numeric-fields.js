@@ -189,6 +189,8 @@ globalThis.WaffleNumericFields = (() => {
     try {value=core.as(result,storage);display=core.format(result,unit || undefined);}
     catch (_) { return error("This field requires " + (unit || "a dimensionless number") + ". The expression gives " + (result.unit || "a different dimension") + ".",span,"dimension"); }
     if (spec.nanometres) value = Math.round(value * 1e6) / 1e6;
+    // Angles are held in radians, and the way there and back takes 60° to 59.99999999999999°.
+    if (/^(°|deg)/.test(storage)) value = Number(value.toPrecision(15));
     if (!Number.isFinite(value)) return error("The number is outside the field range.",span,"range");
     if (spec.integer && !Number.isInteger(value)) return error("Enter a whole number.",span,"range");
     if (value < (spec.min ?? -Infinity) || value > (spec.max ?? Infinity))

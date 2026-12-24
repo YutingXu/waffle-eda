@@ -690,7 +690,7 @@ globalThis.WafflePCBEdit = (() => {
     // Ctrl (Cmd on macOS) held suspends object snap everywhere, as it does while dragging.
     const modifiers = e => { modHeld = !!(e.ctrlKey || e.metaKey); };
     for (const type of ["keydown", "keyup", "pointermove", "pointerdown"]) globalThis.addEventListener?.(type, modifiers, true);
-    globalThis.addEventListener?.("blur", () => { modHeld = false; });
+    ctx.onLost(() => { modHeld = false; });
     const st = {get held() { return held; }, get hud() { return hud; }};
 
     // ---------- overlay canvas (HUD + snap mark); redrawn alone, never the board
@@ -865,10 +865,13 @@ globalThis.WafflePCBEdit = (() => {
       const d = ctx.doc(), mode = ctx.mode(), drag = ctx.drag();
       if (mode === "hand") { hold(op); return; }
       if (mode === "select" && drag) return;   // another gesture holds the pointer
-      // The router knows which tracks belong to what is dragged: while it loads, the turn waits for it.
+      const again = () => transformSelection(op);
+      // The router knows which tracks belong to what is dragged: while it loads, the turn waits for it. (It is one of
+      // the drag's already, for a drag put back meanwhile to take up again.)
       if (mode === "drag" && drag.reroutePending) {
         ctx.info("Loading…");
-        drag.rerouteLoad.then(() => { if (ctx.drag() === drag) transformSelection(op); });
+        (drag.turns ??= []).push(again);
+        drag.rerouteLoad.then(() => { if (ctx.drag() !== drag) return; drag.turns.splice(drag.turns.indexOf(again), 1); again(); });
         return;
       }
       const free = unlocked(mode === "drag" ? drag.ids : ctx.selection()); if (!free) return;
@@ -879,7 +882,7 @@ globalThis.WafflePCBEdit = (() => {
       if (mode === "drag") left = ctx.turnDrag(riders => {
         plan = transformPlan(d, ctx.defs(), ids, {...op, riders});   // from where the drag began
         return hintOf(d, applyTransform(d, ctx.project(), plan, ctx.defs()), plan);
-      }, () => transformSelection(op));
+      }, again);
       else {
         let changed;
         if (ctx.edit(() => {
@@ -898,12 +901,8 @@ globalThis.WafflePCBEdit = (() => {
       if (!held.turn && !held.mirror) held = null;
       const {plan} = pose();
       if (plan && (plan.problem || !plan.steps.length)) { held = was; ctx.info(transformText(ctx.doc(), plan)); return; }
-      if (op.mirror || plan?.kept.length) ctx.info([op.mirror ? held?.mirror ? flippedText() : "Flipped back." : "", plan ? keptText(plan.kept) : ""].filter(Boolean).join(" "));
+      if (op.mirror || plan?.kept.length) ctx.info([op.mirror ? held?.mirror ? "Flipped to the other side.[ Press {flip-side} to flip it back.]" : "Flipped back." : "", plan ? keptText(plan.kept) : ""].filter(Boolean).join(" "));
       ctx.draw();
-    }
-    function flippedText() {
-      const key = globalThis.WaffleKeymap?.hintFor("flip-side", "pcb", {held: true});
-      return "Flipped to the other side." + (key ? " Press " + key + " to flip it back." : "");
     }
     // The objects in the hand as they would land: {items, defs, bounds}.
     function pose() {
@@ -1057,8 +1056,7 @@ globalThis.WafflePCBEdit = (() => {
           if (!ctx.pcb()) return true;
           const v = ctx.view(); if (!v.setFlipped) { ctx.info("This build cannot flip the board."); return true; }
           v.setFlipped(!v.flipped()); ctx.onFlipBoard?.(v.flipped()); syncSnapButton(); ctx.draw();
-          const hint = globalThis.WaffleKeymap?.hintFor("flip-board", "pcb");
-          ctx.info(v.flipped() ? "Viewing from the bottom (mirrored)." + (hint ? " " + hint + " flips back." : "") : "Viewing from the top.");
+          ctx.info(v.flipped() ? "Viewing from the bottom (mirrored).[ {flip-board} flips back.]" : "Viewing from the top.");
           return true;
         }
         case "lock": case "unlock": {
@@ -1074,7 +1072,7 @@ globalThis.WafflePCBEdit = (() => {
         case "find-similar": if (ctx.pcb()) openPropertiesDialog(ui => ui.findSimilarDialog()); else if (d?.kind === "schematic") schSimilar(); return true;
         case "snap-object": changeSnap("objects", !snapPrefs.objects); ctx.info("Object snap " + (snapPrefs.objects ? "on" : "off") + "."); return true;
         case "snap-options": openPropertiesDialog(ui => ui.snapPopover(document.querySelector('[data-action="snap-options"]'))); return true;
-        case "hud": hud = !hud; if (!hud) { overlay && overlayCanvas && overlay.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height); } else paintOverlay(); { const key = globalThis.WaffleKeymap?.hintFor("hud", "pcb"); ctx.info("Heads-up display " + (hud ? "on" : "off") + (key ? " (" + key + ")" : "") + "."); return true; }
+        case "hud": hud = !hud; if (!hud) { overlay && overlayCanvas && overlay.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height); } else paintOverlay(); ctx.info("Heads-up display " + (hud ? "on" : "off") + "[ ({hud})]."); return true;
         case "teardrops":
           if (globalThis.WaffleTeardrops) WaffleTeardrops.open({...WaffleProjectSession.command(ctx), selection: [...ctx.selection()]});
           else ctx.info("This feature is unavailable in this build.");

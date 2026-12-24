@@ -630,6 +630,15 @@ globalThis.WaffleImpedance = (() => {
     return {ee, delay:PS_PER_MM * Math.sqrt(ee)};
   }
 
-  return Object.freeze({solve, synthesize, geometry, delayFallback, dispersion, dielectricAt, roughnessFactor, kRatio, ETA0, PS_PER_MM,
+  // Every model here takes its reference planes as solid copper. The note for the board's reference layers (copper
+  // keys) that hold a hatched pour, or null. A hatched pour that was poured solid (hatchSkipped) is solid.
+  function hatchedReferenceNote(doc, keys) {
+    const solid = new Set((doc ? WaffleCopper.regions(doc) : []).filter(p => p.hatchSkipped).map(p => p.polygon));
+    const on = new Set((doc?.items || []).filter(i => i.kind === "polygon" && i.fillMode === "hatched" && !i.cutout && !i.shelved && !solid.has(i.id)).map(i => i.layer));
+    const hit = [...new Set(keys)].filter(k => on.has(k));
+    return hit.length ? "The reference copper on " + hit.join(" and ") + " is hatched. Impedance is calculated for a solid plane, so the real impedance is higher." : null;
+  }
+
+  return Object.freeze({solve, synthesize, geometry, delayFallback, hatchedReferenceNote, dispersion, dielectricAt, roughnessFactor, kRatio, ETA0, PS_PER_MM,
     models:Object.freeze({microstrip, coupledMicro, kjModes, cpwg, stripCohn, stripWheeler, coupledStripAir, coupledBase, coupledRange})});
 })();

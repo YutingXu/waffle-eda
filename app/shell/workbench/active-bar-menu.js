@@ -6,7 +6,7 @@
 // Choosing an item runs it and makes it the button's face (sticky flyouts, bars.js).
 globalThis.WaffleActiveBarMenu = (() => {
   const G = globalThis, D = G.document;
-  let fly = null, owner = null;
+  let fly = null, owner = null, back = null;
   const kind = () => D.body.dataset.kind || "schematic";
   function close(refocus = true, instant = false) {
     if (!fly) return;
@@ -16,8 +16,8 @@ globalThis.WaffleActiveBarMenu = (() => {
     else f.remove();
     owner?.setAttribute("aria-expanded", "false");
     owner?.removeAttribute("aria-controls");
-    if (refocus) owner?.focus();
-    owner = null;
+    if (refocus) back?.focus();
+    owner = back = null;
   }
   function open(button) {
     const switching = !!fly?.isConnected;
@@ -25,7 +25,7 @@ globalThis.WaffleActiveBarMenu = (() => {
     if (!button.dataset.toolGroup) return null;
     const menu = fly = D.createElement("div"), k = kind();
     menu.id = "active-bar-flyout";
-    owner = button; button.setAttribute("aria-expanded", "true"); button.setAttribute("aria-controls", menu.id);
+    owner = button; back = G.WaffleShell.opener(button); button.setAttribute("aria-expanded", "true"); button.setAttribute("aria-controls", menu.id);
     const list = G.WaffleBars?.flyout(button, k) ?? G.WaffleActiveBar.rows(button.dataset.toolGroup, k);
     Promise.resolve(list).then(items => {
       if (fly !== menu) return;

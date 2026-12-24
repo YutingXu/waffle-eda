@@ -1,7 +1,7 @@
 "use strict";
 // Findings held as columns (app/packages/drc/finding-table.js): every finding of a full check of real and
 // generated boards reads back from its table equal to itself, key for key in the same order, and gives the
-// same Problems row (checks.js fromDRC: key, text with its title, objects, points, measure). Titles of pair
+// same Problems row (drc-findings.js fromDRC: key, text with its title, objects, points, measure). Titles of pair
 // findings ("A ↔ B") are held as their two parts and read back with the same arrow.
 // Run: node tests/checks/finding-table.cjs
 const assert = require("node:assert/strict");
@@ -11,7 +11,7 @@ if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 globalThis.CFB = require(appFile("shared/encoding-crypto/vendor/cfb.min.js"));
 for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "board-shape", "stackup", "viastack", "pcb-appearance", "pcb-pours", "polygon-pour",
   "component-classes", "query", "import-link", "source-file", "sch-import", "altium-rules", "pcb-import", "io", "connectivity", "net-intent", "signals", "rules", "altium-rule-conversion", "import-rules",
-  "stroke-font", "vectorize", "pcb-text-rich", "pcb-text", "pcb-draw", "drc", "checks", "packages/drc/finding-table"]) require(appFile(m + ".js"));
+  "stroke-font", "vectorize", "pcb-text-rich", "pcb-text", "pcb-draw", "drc", "drc-findings", "checks", "packages/drc/finding-table"]) require(appFile(m + ".js"));
 require("../pcb/dense-board.js");
 const R = WaffleRules, T = WaffleFindingTable, K = WaffleChecks;
 const json = v => JSON.stringify(v, (k, x) => x === undefined ? "\u0000undefined" : Number.isNaN(x) ? "\u0000NaN" : Object.is(x, -0) ? "\u0000-0" : x);
@@ -25,7 +25,7 @@ function roundTrip(list, what) {
     assert.deepStrictEqual(w, v, what + ": finding " + k);
     assert.equal(json(w), json(v), what + ": finding " + k + " as text");
     if (typeof v.title === "string" && v.title.includes(T.SEP)) arrows++;
-    const a = K.fromDRC(v, "doc"), b = K.fromDRC(w, "doc");
+    const a = WaffleDRCFindings.fromDRC(v, "doc"), b = WaffleDRCFindings.fromDRC(w, "doc");
     assert.equal(json(b), json(a), what + ": the Problems row of finding " + k);
     assert.deepEqual(b.keys, a.keys, what + ": the other keys (waivers) of finding " + k);
   }

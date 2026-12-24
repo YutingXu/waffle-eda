@@ -370,7 +370,7 @@ test("Tab accepts the whole suggestion as one undo step; Shift+Tab cycles; Escap
       K.setBindings("toggle-units", ["Tab"]);
       assert.equal(K.resolve("Tab", st), "toggle-units", "user binding takes priority over a suggested route");
     } finally { K.resetCommand("route-suggest-dismiss"); K.resetCommand("toggle-units"); }
-    // Preferences › Route Suggestions › Tab key: Always routing properties.
+    // Preferences › Route Suggestions › Properties key: Always routing properties.
     globalThis.WafflePrefs = {get: k => k === "routing.suggestTab" ? "altium" : undefined};
     assert.equal(K.resolve("Tab", st), "tool-properties");
     assert.equal(K.resolve("Alt+Enter", st), "route-suggest-accept");

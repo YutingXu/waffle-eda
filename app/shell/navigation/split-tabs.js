@@ -79,8 +79,7 @@ globalThis.WaffleSplitTabs = (() => {
     const ps = panes();
     if (ps.length < 2) {
       ps[0]?.canvas.focus();
-      const hint = globalThis.WaffleKeymap?.hintFor("split-toggle", host.doc().kind);
-      host.info("There is one pane. " + (hint ? hint + " splits the editor." : "Use Window › Split right to open a second pane."));
+      host.info("There is one pane. [{split-toggle} splits the editor.|Use Window › Split right to open a second pane.]");
       return;
     }
     const k = Math.max(0, ps.findIndex(p => p.active)), n = wrap ? (k + step + ps.length) % ps.length : Math.max(0, Math.min(ps.length - 1, k + step));

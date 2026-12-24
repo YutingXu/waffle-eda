@@ -5,7 +5,7 @@
 // part added on the other (auto, and the new part follows the rename), comments, deletes against
 // edits, document-level fields, keyed ordering, the driver entry point and the file layout.
 const assert = require("node:assert/strict"), path = require("node:path");
-for (const name of ["model", "parts", "eco", "merge3"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
+for (const name of ["model", "parts", "eco", "stackup", "rigid-flex", "merge3"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const M = globalThis.WaffleMerge3;
 const clone = v => JSON.parse(JSON.stringify(v));
 
@@ -414,6 +414,113 @@ function run() {
     assert.equal(combos, 35 * 35);
     console.log("merge3: cross-document matrix, " + combos + " merges, " + conflicted + " with a conflict on the moved item");
   }
+  // 12. Rigid-flex boards: whatever two branches do to the stack, the merge is a stack that reads and whose regions tile
+  // the board, or one conflict where either side is. Regions are checked against points of the outline.
+  {
+    const S = WaffleStackup, RF = WaffleRigidFlex, none = new Map(), copperOf = d => d.stackup.layers.filter(S.isCopper);
+    const W = 60, H = 20, line = (x, y0 = 0, y1 = H) => ({a: [x, y0], b: [x, y1]});
+    const flat = () => {
+      const p = Waffle.project("Rigid-flex", []), d = pcb(p), stack = S.preset(4);
+      p.documents = [d]; d.outline = [[0, 0], [W, 0], [W, H], [0, H]]; delete stack.derived;
+      d.stackup = clone({...stack, substacks: [{id: "flex", name: "Flex 2L", flex: true, layers: S.flexLayers(["Top", "Bottom"], stack.layers.filter(S.isCopper))}]});
+      return p;
+    };
+    const rigidFlex = () => {
+      const p = flat(), d = pcb(p);
+      RF.splitRegion(d, line(20)); RF.splitRegion(d, line(40));
+      RF.assignStack(d, RF.regionsResolved(d).regionAt([30, 10]).id, "flex");
+      return p;
+    };
+    let count = 0;
+    const innerFlex = d => {
+      const id = "inner-" + ++count, rows = d.stackup.substacks ||= [], more = rows.filter(s => /^Inner/.test(s.name)).length;
+      rows.push({id, name: "Inner flex" + (more ? " " + (more + 1) : ""), flex: true, layers: S.flexLayers(["Inner 1", "Inner 2"], copperOf(d))}); S.touch(d);
+      return id;
+    };
+    const twoLayers = d => {
+      const plan = S.plan(d, none, S.preset(2).layers.map(l => S.isCopper(l) ? {...l, source: l.key} : l), {});
+      assert.deepEqual(plan.problems, []); S.apply(d, none, plan);
+    };
+    const regionAt = (d, x) => RF.regionsResolved(d).regionAt([x, H / 2]).id;
+    function sound(project, what) {
+      const st = pcb(project).stackup, seen = S.normalize(st), ids = new Set(["main", ...(seen.substacks || []).map(s => s.id)]);
+      const d = pcb(project), regions = st.regions?.length ? RF.regions(d) : [];
+      for (const r of st.regions || []) assert.ok(ids.has(r.stack), what + ": " + r.name + " has its substack");
+      assert.ok(regions.filter(r => r.fixed).length < 2, what + ": one region stays flat");
+      if (regions.length) for (let x = .37; x < W; x += .97) for (const y of [.53, 7.1, 13.3, 19.6]) if (WaffleGeometry.inRing([x, y], d.outline))
+        assert.equal(regions.filter(r => WaffleGeometry.inRing([x, y], r.points)).length, 1, what + ": one region at " + x + "," + y);
+      for (const list of ["substacks", "regions", "bends", "stiffeners"])
+        assert.equal(new Set((st[list] || []).map(r => r.name)).size, (st[list] || []).length, what + ": distinct names in " + list);
+    }
+    function branches(what, base, ours, theirs, expected) {
+      const o = clone(base), t = clone(base);
+      ours(pcb(o)); theirs(pcb(t));
+      const r = M.merge(base, o, t), whole = r.conflicts.filter(c => c.path.at(-1) === "stackup");
+      if (expected != null) assert.deepEqual(r.conflicts.map(c => [c.label, c.reason || ""]), expected ? [["Layer stack", expected]] : [], what);
+      sound(r.project, what);
+      if (whole.length) {
+        assert.equal(r.conflicts.filter(c => c.path.includes("stackup")).length, 1, what + ": the stack is one choice");
+        assert.equal(whole[0].both, false);
+        const others = r.conflicts.filter(c => c !== whole[0]);
+        for (const side of ["ours", "theirs"]) for (const other of others.length ? ["ours", "theirs"] : [side])
+          sound(M.resolve(r, {[whole[0].id]: side, ...Object.fromEntries(others.map(c => [c.id, other]))}), what + " " + side + ", the rest " + other);
+      }
+      return {r, o, t, stack: side => pcb(side ? M.resolve(r, {[r.conflicts[0].id]: side}) : r.project).stackup};
+    }
+    const split = x => d => RF.splitRegion(d, line(x)), bend = x => d => RF.addBend(d, {...line(x), radius: 3});
+    {
+      const thin = d => { d.stackup.layers.find(l => l.key === "Top").thickness = .07; bend(10)(d); };
+      const m = branches("both split a flat board", flat(), split(20), d => { split(40)(d); thin(d); }, "Board regions overlap.");
+      assert.deepEqual([m.stack("ours").regions, m.stack("theirs").regions], [pcb(m.o).stackup.regions, pcb(m.t).stackup.regions]);
+      for (const side of ["ours", "theirs"]) assert.deepEqual([m.stack(side).layers.find(l => l.key === "Top").thickness, m.stack(side).bends.length], [.07, 1], "their other edits stay with either choice");
+      branches("both split a flat board, the other way", flat(), split(40), split(20), "Board regions overlap.");
+    }
+    const lost = "Inner flex: copper layer GND must share a copper layer of the main stack.", usesInner = d => RF.assignStack(d, regionAt(d, 10), innerFlex(d));
+    branches("a substack on inner copper, a main stack of 2 layers", rigidFlex(), usesInner, twoLayers, lost);
+    branches("the other way", rigidFlex(), twoLayers, usesInner, lost);
+    branches("a substack deleted, a region given it", flat(), d => { delete d.stackup.substacks; S.touch(d); }, d => { split(20)(d); RF.assignStack(d, regionAt(d, 10), "flex"); });
+    branches("each side fixes a region", rigidFlex(), d => RF.fixRegion(d, regionAt(d, 10), true), d => RF.fixRegion(d, regionAt(d, 50), true), "More than one region is set to stay flat.");
+    assert.equal(branches("each side splits another region", rigidFlex(), split(10), split(50), "").stack().regions.length, 5);
+    {
+      const m = branches("each side adds a bend and a stiffener", rigidFlex(), d => { bend(26)(d); RF.addStiffener(d, {side: "Top", points: [[1, 1], [5, 1], [5, 5]], thickness: .2}); },
+        d => { bend(33)(d); RF.addStiffener(d, {side: "Bottom", points: [[51, 1], [55, 1], [55, 5]], thickness: .2}); }, "");
+      assert.deepEqual([m.stack().bends, m.stack().stiffeners].map(rows => rows.map(r => r.name)), [["Bend 1", "Bend 2"], ["Stiffener 1", "Stiffener 2"]]);
+      assert.deepEqual(m.r.renumbered.map(r => [r.noun, r.from, r.to]), [["bend", "Bend 1", "Bend 2"], ["stiffener", "Stiffener 1", "Stiffener 2"]]);
+      assert.equal(m.r.changes.find(c => c.status === "renumbered").label, "bend Bend 1 → Bend 2");
+    }
+    // A board without regions or substacks merges as it did, and without the module.
+    {
+      const base = flat(), ours = clone(base), theirs = clone(base), saved = globalThis.WaffleRigidFlex;
+      delete pcb(base).stackup.substacks; delete pcb(ours).stackup.substacks; delete pcb(theirs).stackup.substacks;
+      pcb(ours).stackup.layers[2].thickness = .05; pcb(theirs).stackup.main = {name: "Core", flex: false};
+      delete globalThis.WaffleRigidFlex;
+      assert.equal(M.merge(base, ours, theirs).conflicts.length, 0);
+      const flex = flat(), a = clone(flex), b = clone(flex);
+      pcb(a).stackup.layers[2].thickness = .05; pcb(b).stackup.main = {name: "Core", flex: false};
+      assert.throws(() => M.merge(flex, a, b), /needs the rigid-flex module/);
+      globalThis.WaffleRigidFlex = saved;
+    }
+    // Random branches (seeded).
+    let seed = 20261224, conflicted = 0;
+    const rnd = n => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return Math.floor(seed / 2 ** 32 * n); };
+    const EDITS = [d => split(3 + rnd(54) + .5)(d), d => bend(2 + rnd(56))(d), d => { if (copperOf(d).length === 4) usesInner(d); },
+      d => { if (copperOf(d).length === 4 && !(d.stackup.substacks || []).some(s => s.layers.some(l => /^Inner/.test(l.key)))) twoLayers(d); },
+      d => { const g = RF.regions(d)[rnd(RF.regions(d).length)]; if (g.stack === "main") RF.fixRegion(d, g.id, true); },
+      d => { const g = RF.regions(d)[rnd(RF.regions(d).length)], s = d.stackup.substacks || []; RF.assignStack(d, g.id, s.length && rnd(3) ? s[rnd(s.length)].id : "main"); },
+      d => { const g = RF.regions(d); if (g.length > 1) RF.mergeRegions(d, g.slice(0, 2).map(r => r.id)); },
+      d => { const g = RF.regions(d); if (!g[0].implicit) RF.setRegions(d, g.map((r, i) => i === 0 ? {...r, name: "Head " + rnd(3) + " " + r.id.slice(-4)} : r)); },
+      d => { const used = new Set((d.stackup.regions || []).map(r => r.stack)); d.stackup.substacks = (d.stackup.substacks || []).filter(s => used.has(s.id)); S.touch(d); },
+      d => { d.stackup.layers[2].thickness = [.018, .035, .07][rnd(3)]; S.touch(d); },
+      d => { const w = 45 + 10 * rnd(3); d.outline = [[0, 0], [w, 0], [w, H], [0, H]]; }];
+    const edits = n => d => { for (let i = 0; i < n; i++) EDITS[rnd(EDITS.length)](d); };
+    for (let i = 0; i < 400; i++) {
+      const base = i % 3 ? rigidFlex() : flat();
+      const {r} = branches("random merge " + i, base, edits(1 + rnd(3)), edits(1 + rnd(3)));
+      if (r.conflicts.length) conflicted++;
+    }
+    assert.ok(conflicted > 40 && conflicted < 360, conflicted + " of 400 in conflict");
+    console.log("merge3: 400 random rigid-flex merges, " + conflicted + " with a conflict");
+  }
   // 11. Speed: 20k labels, half moved to another sheet on one side, while the other edits one.
   {
     const design = Waffle.project("Moves", WaffleParts.catalogue), first = sch(design), N = 20000;
@@ -430,6 +537,25 @@ function run() {
     assert.deepEqual(r.project.documents[1].items.slice(-4).map(i => [i.id, i.text]), [["L3", "edited"], ["L2", "t2"], ["L1", "t1"], ["L0", "t0"]], "in our order, with their edit");
     console.log("merge3: 20k labels, 10k moved across sheets, merged in " + ms + " ms");
     assert.ok(ms < 20000);
+  }
+  // The boards a rule leaves out are a set: each side taking one board off a rule merges to both off, with no choice to make.
+  {
+    const design = clone(base), rule = {id: "r1", type: "clearance", name: "Clearance", enabled: true, priority: 1, gap: .2};
+    design.rules = {format: "atrium-rules", version: 3, units: "mm", list: [rule, {...rule, id: "r2", name: "Two", boards: ["a", "b"]}]};
+    const ours = clone(design), theirs = clone(design);
+    ours.rules.list[0].exceptBoards = ["a"]; theirs.rules.list[0].exceptBoards = ["b"];
+    ours.rules.list[1].boards = ["b"]; theirs.rules.list[1].boards = ["a", "b", "c"];
+    let r = M.merge(design, ours, theirs);
+    assert.equal(r.conflicts.length, 0);
+    assert.deepEqual([r.project.rules.list[0].exceptBoards.slice().sort(), r.project.rules.list[1].boards.slice().sort()], [["a", "b"], ["b", "c"]]);
+    // Each side taking a different board off a rule for two leaves it none: that is a choice.
+    theirs.rules.list[1].boards = ["a"];
+    assert.equal(M.merge(design, ours, theirs).conflicts.length, 1);
+    // A value changed on both sides is still one.
+    ours.rules.list[0].gap = .3; theirs.rules.list[0].gap = .4; theirs.rules.list[1].boards = ["a", "b"];
+    r = M.merge(design, ours, theirs);
+    assert.equal(r.conflicts.length, 1);
+    assert.deepEqual(r.project.rules.list[0].exceptBoards.slice().sort(), ["a", "b"]);
   }
   // 6. Speed: two sides each moving 200 parts of a 25.6k-object board.
   {

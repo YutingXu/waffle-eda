@@ -258,6 +258,36 @@ class RealDocumentMerge(unittest.TestCase):
         self.assert_clean_merge(repo, repo.merge(), left, right, expected)
         self.assertEqual(repo.settings(), settings)
 
+    def test_opt_in_checks_a_stack_both_branches_changed(self):
+        # Every record merges by itself; whether the layers and substacks fit together is asked of the whole stack.
+        def layer(id, order, value):
+            return {"kind": "layer", "id": id, "order": order, "value": value}
+
+        copper = {"material": "Copper", "thickness": 35_000, "type": "Signal"}
+        core = {"dielectric": "Core", "dk": "4.8", "material": "FR-4", "name": "Core", "thickness": 200_000, "type": "Dielectric"}
+
+        def inner(prefix):
+            rows = [(core, "M"), ({**copper, "key": "Inner 1", "name": "L2"}, "N"), (core, "O"), ({**copper, "key": "Inner 2", "name": "L3"}, "P")]
+            return {f"{prefix}{i}": layer(f"{prefix}{i}", order, value) for i, (value, order) in enumerate(rows)}
+
+        repo = DesignRepo(self.scratch / "opt-in-stack", self.env)
+        self.install(repo)
+        ours, theirs = {**repo.base, **inner("a")}, {**repo.base, **inner("b")}
+        left, right = repo.history(ours, theirs)
+        result = repo.merge()
+        self.assert_conflict_stages(repo, result, left, right, ours, theirs)
+        self.assertIn(b"layer stack: ", result.stderr)
+        self.assertIn(b"need a dielectric between them", result.stderr)
+
+        repo = DesignRepo(self.scratch / "opt-in-stack-fits", self.env)
+        self.install(repo)
+        top, settings = repo.base["board/layer/3"], repo.base["board/settings"]
+        flex = {"flex": True, "id": "flex", "name": "Flex", "layers": [{**copper, "key": "Top", "name": "Top Layer"}]}
+        ours = {**repo.base, top["id"]: {**top, "value": {**top["value"], "thickness": 70_000}}}
+        theirs = {**repo.base, settings["id"]: {**settings, "value": {**settings["value"], "stackup": {**settings["value"]["stackup"], "substacks": [flex]}}}}
+        left, right = repo.history(ours, theirs)
+        self.assert_clean_merge(repo, repo.merge(), left, right, {**theirs, top["id"]: ours[top["id"]]})
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

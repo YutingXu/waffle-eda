@@ -13,6 +13,7 @@ const automation = require("../support/dialog-geometry-automation.cjs");
 const root = path.join(__dirname, "../..");
 const sample = path.join(root, "extensions/examples/silk-labels");
 const manifest = JSON.parse(fs.readFileSync(path.join(sample, "waffle-extension.json"), "utf8"));
+manifest.contributes.keybindings = ["Ctrl+Alt+Shift+F8", "Ctrl+Alt+Shift+F9"].map(key => ({command:"silkLabels.generate", key}));
 const samplePackage = Buffer.from(JSON.stringify({manifest, files:{"main.js":fs.readFileSync(path.join(sample, "main.js"), "utf8")}}));
 
 async function demo(browser) {
@@ -86,8 +87,20 @@ async function installConsent(browser) {
     const live = await page.evaluate(id => WaffleExtensions.permissions(id).live, manifest.id);
     assert.equal(live["read:project"], true);
     assert.equal(live["propose:edits"], false, "an unticked permission is not granted");
+    // Its details show the keys as the user has them: one row for the command, whatever kind of document it is for.
+    const row = m.locator('.ui-manager-side [data-extension="' + manifest.id + '"]'), other = m.locator('.ui-manager-side [data-extension="waffle.ai-assistant"]');
+    const keys = async list => {
+      if (list) await page.evaluate(list => WaffleKeymap.setBindings("silkLabels.generate", list), list);
+      await other.click(); await row.click();
+      const text = m.locator(".ui-prop-row", {hasText:"→ silkLabels.generate"}); await text.first().waitFor();
+      return text.evaluateAll(rows => rows.map(r => r.querySelector(".ui-prop-value").textContent.replace(/\s/g, "")));
+    };
+    const shown = keys => page.evaluate(keys => [(keys.map(key => WaffleKeymap.display(key) + WaffleKeymap.display(key, true)).join("/") || "None") + "→silkLabels.generate"], keys);
+    assert.deepEqual(await keys(), await shown(["Ctrl+Alt+Shift+F8", "Ctrl+Alt+Shift+F9"]));
+    assert.deepEqual(await keys([{key:"Alt+F9"}]), await shown(["Alt+F9"]), "a key that was changed");
+    assert.deepEqual(await keys([]), await shown([]), "a key that was removed");
     // Uninstall (on the detail bar) asks first, then removes it.
-    await m.locator('.ui-manager-side [data-extension="' + manifest.id + '"]').click();
+    await row.click();
     await button(m.locator(".ui-manager-bar"), "Uninstall").click();
     await button(dialog(page, "Uninstall " + manifest.name), "Uninstall").click();
     await page.waitForFunction(id => !WaffleExtensions.list().some(e => e.id === id), manifest.id);

@@ -87,7 +87,7 @@ globalThis.WafflePaletteView = (() => {
     new:"new", open:"open", save:"save", "save-all":"save", "save-as":"save", "save-copy":"save", undo:"undo", redo:"redo",
     cut:"select", copy:"select", paste:"plus", delete:"delete", "zoom-in":"plus", "zoom-out":"minus",
     fit:"fit", "fit-objects":"fit", "fit-document":"fit", grid:"grid", "grid-picker":"grid", "toggle-units":"measure",
-    rotate:"rotate", "camera-turn-reset":"rotate", "camera-turn-right":"rotate", "camera-turn-left":"rotate",
+    rotate:"rotate", "rotate-cw":"rotate", "camera-turn-reset":"rotate", "camera-turn-right":"rotate", "camera-turn-left":"rotate",
     route:"route", via:"via", "polygon-pour":"polygon", "pcb-pour-cutout":"polygon", pan:"pan", "new-schematic":"schematic", "new-pcb":"board", "new-drawing":"drawing",
     preferences:"settings", "keyboard-shortcuts":"command", "export-pdf":"drawing", print:"drawing"
   };

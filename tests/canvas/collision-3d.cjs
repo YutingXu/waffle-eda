@@ -132,6 +132,13 @@ function flexBoard(angle,hA,hB,xA=12,xB=88){
   near(f.actual,Math.hypot(dx,dz),1e-6,"GJK distance of the boxes (axis aligned here)");
   assert.equal(C.check(doc,defs,{gap:.25,vertical:.25,t:1,board:false}).findings.length,0);
 }
+// Parts under the flex sit on the flex, not at the bottom of the rigid board: folded in half they face each other across
+// the bend, clear of the board they sit on. The copper they sit on is deeper than the bend's inside by coverlay and adhesive.
+{
+  const {doc,defs}=flexBoard(-180,1,1,36,64);for(const i of doc.items)i.layer="Bottom";
+  for(const t of [0,1])assert.deepEqual(kinds(C.check(doc,defs,{gap:0,vertical:0,t})),[],"parts under the flex, folded "+t);
+  const [a,b]=C.bodies(doc,defs,{t:1}).list.sort((a,b)=>a.box[2]-b.box[2]);near(b.box[2]-a.box[5],2*(2+.0125+.025)-2,1e-6,"what the bend leaves between them");
+}
 // GJK sanity: unit cubes 2 mm apart, touching, overlapping.
 {
   const cube=(x,y,z)=>{const o=[];for(let i=0;i<8;i++)o.push(x+(i&1),y+(i>>1&1),z+(i>>2&1));return o;};

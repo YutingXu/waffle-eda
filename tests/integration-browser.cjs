@@ -11,6 +11,7 @@ const path=require("node:path");
 const {pathToFileURL}=require("node:url");
 const {chromium,errors:{TimeoutError}}=require("./support/playwright.cjs");
 const {windowPanel,showPanel,closeTab}=require("./support/window-panels.cjs");
+const {onDrawing}=require("./support/frame-keyboard.cjs");
 const {readProjectZIP}=require("./support/browser-native-project.cjs");
 const {projectFromRecords}=require("./support/native-cad.cjs");
 
@@ -513,6 +514,7 @@ async function importSurfaces(browser){
   await require("./formats/browser-import-demand.js")(browser);
   await require("./formats/browser-import-report-only.js")(browser);
   await require("./pcb/browser-pour-open-connectivity.js")(browser);
+  await require("./pcb/browser-near-rule-open.js")(browser);
   await require("./formats/browser-translator-surfaces.js")(browser);
   await require("./pcb/browser-placement-identity.js")(browser);
   await require("./formats/browser-translator-exchange.js")(browser);
@@ -755,7 +757,8 @@ async function main(){
     await waitFor(messages,{state:"hidden"});
     await waitFor(messagesTab,{state:"hidden"});
     await waitForFunction(page,()=>!WaffleMessages.isOpen() &&
-      document.activeElement?.matches('#properties [data-dock-tab="properties"][aria-selected="true"]'));
+      document.querySelector('#properties [data-dock-tab="properties"][aria-selected="true"]'));
+    await waitForFunction(page,onDrawing);
     await page.locator("#project-name").click({button:"right"});
     await waitFor(page.getByRole("menuitem",{name:"Add existing to project…",exact:true}));
     assert.equal(await page.locator(".nav-menu-portal > .nav-menu [aria-haspopup=menu]",{hasText:"Add new to project"}).count(),1);

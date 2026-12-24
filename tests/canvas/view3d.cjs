@@ -318,6 +318,11 @@ function mockGL(version,{exts={},samples=4,allocateVertexArray=()=>true}={}){
   assert.equal(R.draw({...frame(),opaque:replacement.batches}),calls,"restored visibility resumes the same batch");
   assert.equal(replacement.batches[0].gl.vao,retainedVAO,"hide/show inside capacity preserves the binding");
   R.upload(scene);assert.equal(R.live(),scene.batches.length*3,"re-upload releases the old buffers first");
+  // A folded board says which vertices are on its walls: their normals no longer tell. The rest reads the constant.
+  const bent=V.buildScene({parts:meshed.parts.map(p=>p.kind==="board"?{...p,walls:new Float32Array(p.positions.length/3).fill(1)}:p)});
+  R.upload(bent);for(const b of bent.batches){for(const x of b.instances)x.rgba=[1,1,1,1];R.instances(b,b.instances);}
+  const from=mk.log.drawStates.length;R.draw({...frame(),opaque:bent.batches});
+  bent.batches.forEach((b,i)=>{const s=mk.log.drawStates[from+i];assert.equal(!!b.walls,b.kind==="board");assert.equal(!!s.enabled[7],!!b.walls);if(b.walls)assert.equal(s.attributes[7][0],b.gl.wall);});
   R.dispose();
   assert.equal(R.live(),0);assert.equal(mk.live.size,0,"every GL object is deleted on close");assert.equal(mk.log.created,mk.log.deleted);assert.ok(mk.log.lost,"the context is released");
 }

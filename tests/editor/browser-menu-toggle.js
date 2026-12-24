@@ -1,7 +1,7 @@
 "use strict";
 
 // Every button that opens a menu toggles it: a second press on the same button closes the menu and it
-// stays closed (no close-then-reopen flash), Escape closes it and gives the keyboard back to the button,
+// stays closed (no close-then-reopen flash), Escape closes it and gives the keyboard back (to the button, or to the drawing from the frame around it),
 // and a press on another menu button switches menus. Panel toggles (Window › Panels, their shortcuts and
 // the status bar's Problems count) close an open panel the same way.
 //
@@ -81,7 +81,10 @@ function stateOf(input) {
   const surfaces = [...document.querySelectorAll(".nav-menu:not(.nav-submenu), .ui-select-list, .ui-popover")].filter(live).length;
   const det = t.tagName === "SUMMARY" ? t.parentElement : null, list = det?.querySelector(":scope > .menu-items");
   const details = !!det?.open && !list?.inert;
-  const open = t.getAttribute("aria-expanded") === "true" || details, focus = document.activeElement === t;
+  const open = t.getAttribute("aria-expanded") === "true" || details;
+  // (The bars around the drawing give the keyboard back to it: browser-frame-focus.cjs.)
+  const framed = t.closest(".appbar,.editor-tabbar,.pane-tabs,.dock-tabs,.active-bar,.v3d-bar,.layer-bar,.statusbar") && !t.closest("dialog");
+  const focus = document.activeElement === (framed ? document.getElementById("canvas") : t);
   if (waitFor === "open") return open || surfaces > before;
   if (waitFor === "switched") return open && surfaces === 1;
   if (waitFor === "focus") return !open && !surfaces && focus;
@@ -133,7 +136,7 @@ async function fileMenuFocus(browser) {
       assert.equal(await page.evaluate(() => !!globalThis.WaffleContextMenu), false, "the lazy menu module is still held");
       await page.keyboard.press("Escape");
       assert.equal(await file.getAttribute("aria-expanded"), "false", "Escape closes File on its first open");
-      assert.ok(await file.evaluate(node => node === document.activeElement), "Escape gives focus back to File");
+      assert.equal(await page.evaluate(() => document.activeElement.id), "canvas", "Escape gives the keyboard to the drawing");
       await press();
       assert.equal(await file.getAttribute("aria-expanded"), "true");
       await press();
@@ -174,7 +177,7 @@ async function pressTwice(page, profile, t, failures) {
   return true;
 }
 
-// Escape closes the menu and the keyboard returns to its button.
+// Escape closes the menu and the keyboard returns to its button, or to the drawing from a button of the frame around it.
 async function escapeCloses(page, t, failures) {
   const node = page.locator('[data-menu-probe="' + t.probe + '"]');
   assert.ok(await page.evaluate(retag, t), "ready to press " + t.label);
@@ -184,7 +187,7 @@ async function escapeCloses(page, t, failures) {
   await page.waitForFunction(stateOf, {probe:t.probe, waitFor:"focus"});
   const after = await page.evaluate(stateOf, t.probe);
   if (after.open) failures.push("Escape leaves " + t.label + " (" + t.key + ") open");
-  else if (!after.focus) failures.push("Escape on " + t.label + " (" + t.key + ") does not return focus to its button");
+  else if (!after.focus) failures.push("Escape on " + t.label + " (" + t.key + ") does not return the keyboard");
 }
 
 async function sweep(page, profile, scope, seen, failures, stats) {
@@ -283,7 +286,7 @@ async function details(browser) {
     for (let k = 0; k < 5; k++) { await frames(page, 2); assert.equal(await isOpen("messages"), false, "a second press on the Problems count closes Messages"); }
     await problems.click();
     await page.waitForFunction(() => globalThis.WaffleMessages?.isOpen?.());
-    assert.deepEqual(failures, [], "Escape closes each menu and returns focus to its button");
+    assert.deepEqual(failures, [], "Escape closes each menu and returns the keyboard");
     assert.deepEqual(errors, [], "no page errors");
   } finally {
     await context.close();

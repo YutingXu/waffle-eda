@@ -555,8 +555,7 @@ globalThis.WaffleODB = (() => {
     };
     const subs=S.substacks(stack);
     const rf=G.WaffleRigidFlex?.regionsResolved?.(model.doc,model.defs)||null;
-    const hasStiffener=subs.some(s=>s.layers.some(r=>r.type==="Stiffener"));
-    const isRigidFlex=Boolean(stack.substacks?.length || stack.regions?.length || stack.bends?.length || hasStiffener);
+    const isRigidFlex=Boolean(rf?.flexBoard);
     const flex=!!stack.main?.flex;
     const flexCopper=new Set(subs.filter(s=>s.flex).flatMap(s=>s.layers.filter(S.isCopper).map(l=>l.key)));
     const surfaceLayers={
@@ -688,6 +687,8 @@ globalThis.WaffleODB = (() => {
     const nodeLayers=new Map();
 
     add("component-top","comp_+_top","COMPONENT");
+    const ownStiffener=side=>rf?.stiffeners.some(s=>s.region==null && s.side===side);
+    if (ownStiffener("Top")) outer("Stiffener",false);
     add("Top paste","paste_top","SOLDER_PASTE",{ref:"Top"});
     if (!nodes.has("Silk")) outer("Overlay",false);
     for (const id of ordered) {
@@ -707,6 +708,7 @@ globalThis.WaffleODB = (() => {
       nodeLayers.set(id,layer);
     }
     if (!nodes.has("Bottom silk")) outer("Overlay",true);
+    if (ownStiffener("Bottom")) outer("Stiffener",true);
     add("Bottom paste","paste_bottom","SOLDER_PASTE",{ref:"Bottom"});
     add("component-bottom","comp_+_bot","COMPONENT");
     for (const {id,row} of mainEntries) materials.push({layer:nodeLayers.get(id),row});
@@ -813,8 +815,6 @@ globalThis.WaffleODB = (() => {
     if (stepAttrs.length) files.set(root+"attrlist",text([xy.units,...stepAttrs]));
     const groups=new Map(schema.drills.get(model).map(({row,group})=>[row,group]));
     const films=schema.films.get(model);
-    const coverlay=schema.layers.some(l=>l.subtype==="COVERLAY") ?
-      G.WaffleRigidFlex?.fabLayers(model.doc,model.defs,{coverlayOnly:true})?.layers : [];
     for (const layer of schema.layers) {
       if (layer.type==="COMPONENT") continue;
       const path=root+"layers/"+layer.name+"/", attributes=[];
@@ -841,7 +841,7 @@ globalThis.WaffleODB = (() => {
         // A repeated board contributes its profile for reference and no machining paths.
         if (!options.panelId || model.panel) profileStroke(t,profile,settings.profileWidth,xy);
       } else if (layer.subtype==="COVERLAY") {
-        const film=coverlay?.find(f=>f.key===layer.key);
+        const film=model.flex?.layers.find(f=>f.key===layer.key);
         if (!film && !schema.rigidFlex) throw Error("ODB++ cannot resolve "+layer.key.toLowerCase()+" openings for "+model.doc.name+".");
         // Write the shared film's pad openings as clockwise clearance islands.
         for (const opening of film?.openings||[]) {
@@ -851,14 +851,13 @@ globalThis.WaffleODB = (() => {
         }
       } else if (layer.subtype==="STIFFENER") {
         const side=layer.side==="BOTTOM"?"Bottom":"Top";
-        for (const reg of rfStep?.regions||[]) {
-          const st=reg.stiffeners.find(s=>s.side===side);
-          if (!st) continue;
-          const fields=[t.attr(".stiffener"),t.attr(".region_name")+"="+t.str(reg.name)];
+        for (const st of rfStep?.stiffeners||[]) {
+          if (st.side!==side) continue;
+          const fields=[t.attr(".stiffener"),t.attr(".region_name")+"="+t.str(st.name)];
           const stMat=st.material?odbText(st.material):"";
           if (stMat) fields.push(t.attr(".stiffener_material")+"="+t.str(stMat));
           if (st.thickness!=null) fields.push(t.attr(".stiffener_thickness")+"="+xy.dimension(st.thickness));
-          surface(t,pointRing(cwPoints(reg.points),xy.raw),[],"P",";"+fields.join(","));
+          surface(t,pointRing(cwPoints(st.points),xy.raw),[],"P",";"+fields.join(","));
         }
       } else if (layer.subtype==="RIGID_FLEX") {
         for (const reg of rfStep?.regions||[]) {

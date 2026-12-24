@@ -6,7 +6,8 @@
 // (and schematic problems onto the board) as one badge per net or component.
 // Run: scripts/test-jsc.sh checks-cross   (or node tests/checks/checks-cross.cjs)
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "nav-common", "sch-objects", "hierarchy", "net-ties", "multichannel", "messages", "erc", "net-intent", "signals", "eco", "undo-store", "problem-marks", "checks", "sch-markers", "eco-findings", "checks-cross"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+globalThis.WafflePref = {get: (k, d) => d};
+for (const m of ["i18n", "model", "parts", "nav-common", "sch-objects", "hierarchy", "net-ties", "multichannel", "messages", "erc", "net-intent", "signals", "eco", "undo-store", "problem-marks", "drc-findings", "erc-findings", "checks", "erc-live", "sch-markers", "eco-findings", "checks-cross"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const K = WaffleChecks, X = WaffleChecksCross, E = WaffleERC;
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
@@ -26,7 +27,7 @@ function design() {
 
 test("footprint pads without symbol pins, and the board net the schematic keeps apart", () => {
   const p = design();
-  K.compiled(p, E.run(p)); // the schematic nets the matrix check compares with
+  WaffleERCLive.compiled(p, E.run(p)); // the schematic nets the matrix check compares with
   const r = X.run(p), by = c => r.list.filter(v => v.check === c);
   const fp = by("cross.footprintPins");
   assert.equal(fp.length, 1, "one finding per symbol/footprint pair");
@@ -37,9 +38,9 @@ test("footprint pads without symbol pins, and the board net the schematic keeps 
   assert.equal(pm[0].severity, "error"); assert.equal(pm[0].subject.net, "OUT1");
   // When the schematic joins them too, ERC reports it and the board check stays quiet.
   p.documents[0].items[3].text = "OUT1";
-  K.compiled(p, E.run(p));
+  WaffleERCLive.compiled(p, E.run(p));
   assert.equal(X.run(p).list.filter(v => v.check === "cross.pinMatrix").length, 0);
-  for (const v of r.list) { assert.ok(K.check(v.check), v.check); assert.ok(v.key.startsWith(v.check + ":")); }
+  for (const v of r.list) { assert.ok(WaffleFindings.check(v.check), v.check); assert.ok(v.key.startsWith(v.check + ":")); }
 });
 
 test("sync differences: what Update PCB would change", () => {
@@ -127,9 +128,9 @@ test("intent: the adapter seam for other modules' intent checks", () => {
 test("projection: board problems as one badge per net on the sheet, schematic problems on the footprint", () => {
   const p = design(), sheet = p.documents[0], board = p.documents[1];
   const host = {project: () => p, docById: id => p.documents.find(d => d.id === id), doc: () => sheet};
-  K.clear(); K.compiled(p, E.run(p));
+  K.clear(); WaffleERCLive.compiled(p, E.run(p));
   K.publish("b", "drc", [{type: "clearance", ruleName: "Clearance", id: "t1", at: [20, 10], actual: .1, required: .2, title: "Track ↔ Pad"},
-    {type: "width", ruleName: "Width", id: "t1", at: [20, 10], actual: .1, required: .15, title: "Track"}], v => K.fromDRC(v, "b"));
+    {type: "width", ruleName: "Width", id: "t1", at: [20, 10], actual: .1, required: .15, title: "Track"}], v => WaffleDRCFindings.fromDRC(v, "b"));
   const sch = X.projected(host, sheet);
   const net = sch.find(b => b.label === "OUT1");
   assert.ok(net, "a badge at the OUT1 label: " + JSON.stringify(sch.map(b => b.label)));
@@ -153,18 +154,18 @@ test("multichannel: channel designators find their schematic part in the pin che
   p.documents.unshift({kind: "schematic", id: "top", name: "Top", items: [WaffleSchObjects.make("sheetsymbol", [40, 0], {name: "Repeat(CH,1,2)", sheet: "s"})]});
   sheet.items = sheet.items.filter(i => i.id !== "su2" && i.id !== "lab2");
   board.items = [{...board.items[0], id: "bu1", ref: "U1_CH1", link: undefined}, {...board.items[0], id: "bu2", ref: "U1_CH2", x: 30, link: undefined}];
-  K.clear(); K.compiled(p, E.run(p));
+  K.clear(); WaffleERCLive.compiled(p, E.run(p));
   try {
     const fp = X.run(p).list.filter(v => v.check === "cross.footprintPins");
     assert.equal(fp.length, 1, "U1_CH1's footprint is checked against U1's symbol");
     assert.deepEqual(fp[0].objects.map(o => o.id), ["su1", "bu1"]);
-    K.publish("b", "drc", [{type: "clearance", ruleName: "Clearance", id: "bu2", at: [30, 10], actual: .1, required: .2, title: "Pad"}], v => K.fromDRC(v, "b"));
+    K.publish("b", "drc", [{type: "clearance", ruleName: "Clearance", id: "bu2", at: [30, 10], actual: .1, required: .2, title: "Pad"}], v => WaffleDRCFindings.fromDRC(v, "b"));
     assert.deepEqual(X.projected(host, sheet).filter(b => b._partId).map(b => [b._partId, b.label]), [["su1", "U1_CH2"]], "a problem on U1_CH2 badges U1's symbol");
     K.publish("s", "erc", [{key: "erc|su1", check: "schematic.test", source: "erc", severity: "warning", domain: "schematic", doc: "s", objects: [{doc: "s", id: "su1"}], at: [], text: "U1 warning"}], v => v);
     assert.deepEqual(X.projected(host, board).map(b => b.label).sort(), ["U1_CH1", "U1_CH2"], "a problem on U1 badges every channel's footprint");
     // A board that keeps the plain designator still matches the repeated sheet's symbol (WaffleHierarchy.boardRefs).
     board.items = [{...board.items[0], ref: "U1"}];
-    K.clear(); K.compiled(p, E.run(p));
+    K.clear(); WaffleERCLive.compiled(p, E.run(p));
     assert.deepEqual(X.run(p).list.filter(v => v.check === "cross.footprintPins").map(v => v.objects.map(o => o.id)), [["su1", "bu1"]], "plain U1 is checked against U1's symbol");
   } finally { K.clear(); }
 });
@@ -177,10 +178,10 @@ test("PCB projection ignores board-owned ERC and pending schematic hints without
   assert.ok(orphan && own, "the fixture generates a real board-owned mismatch and a real sheet warning");
   K.clear();
   try {
-    K.publish("project", "erc", [orphan, own], m => K.fromERC(m, {live:true}));
+    K.publish("project", "erc", [orphan, own], m => WaffleERCFindings.fromERC(m, {live:true}));
     assert.deepEqual(K.violations({source:"erc"}).map(v => v.severity), ["hint", "hint"]);
     assert.deepEqual(X.projected(host, board), [], "pending findings do not draw error badges on the board");
-    K.compiled(p, {...result, messages:[orphan, own]});
+    WaffleERCLive.compiled(p, {...result, messages:[orphan, own]});
     const compiled = K.violations({source:"erc"});
     assert.ok(compiled.some(v => v.doc === board.id && v.severity === "warning"), "board-owned warning remains in Problems");
     assert.deepEqual(X.projected(host,board).map(b => [b.label,b.severity,b.problems[0].doc]), [["U1","warning",sheet.id]]);
@@ -195,9 +196,9 @@ test("coarse PCB badges preserve member labels, rank real findings and repair an
   board.items[0].x = 8.25; board.items[1].x = 10.75;
   let renderer;
   const host = {project:() => p,docById:id => p.documents.find(d => d.id === id), addRenderer:fn => {renderer = fn;}};
-  const warning = K.fromERC({class:"Warning",check:"boardMismatch",documentId:sheet.id,objectId:"su1",text:"One warning"});
-  const error = K.fromERC({class:"Error",check:"boardMismatch",documentId:sheet.id,objectId:"su1",text:"One error"});
-  const shared = {...K.fromERC({class:"Warning",check:"boardMismatch",documentId:other.id,objectId:"su2",text:"Shared warning"}),
+  const warning = WaffleERCFindings.fromERC({class:"Warning",check:"boardMismatch",documentId:sheet.id,objectId:"su1",text:"One warning"});
+  const error = WaffleERCFindings.fromERC({class:"Error",check:"boardMismatch",documentId:sheet.id,objectId:"su1",text:"One error"});
+  const shared = {...WaffleERCFindings.fromERC({class:"Warning",check:"boardMismatch",documentId:other.id,objectId:"su2",text:"Shared warning"}),
     objects:[{doc:other.id,id:"su2"},{doc:sheet.id,id:"su1"}]};
   const rect = {left:25,top:30,width:1200,height:650};
   const canvas = {getBoundingClientRect:() => rect};

@@ -736,8 +736,7 @@ globalThis.WaffleECOView = (() => {
         reportBox.append(node("h3","Executed: "+result.applied+" applied"+(result.failed?", "+result.failed+" failed":"")+(result.skipped?", "+result.skipped+" skipped":"")));
         const bad=result.rows.filter(r=>r.state==="failed");
         if(bad.length){const ul=node("ul");for(const r of bad.slice(0,20))ul.append(node("li",r.object+": "+r.message));reportBox.append(ul);}
-        const undo=globalThis.WaffleKeymap?.hintFor?.("undo","pcb");
-        reportBox.append(node("p","Undo"+(undo?" ("+undo+")":"")+" reverts the whole update. ECO file › Report changes… saves this list.","eco-why"));
+        const why=node("p",null,"eco-why");why.append(...WaffleNavCommon.shortcutParts("Undo[ ({undo})] reverts the whole update. ECO file › Report changes… saves this list."));reportBox.append(why);
       }
       notes.hidden=!current?.issues.length;notesSum.textContent=(current?.issues.length||0)+" note"+(current?.issues.length===1?"":"s")+" (not changed)";
       notesList.replaceChildren(...(current?.issues||[]).slice(0,500).map(i=>node("li",i)));

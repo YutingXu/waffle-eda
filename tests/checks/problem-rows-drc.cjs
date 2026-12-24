@@ -1,5 +1,5 @@
 "use strict";
-// DRC Problems rows (shell/problems-diagnostics/checks.js fromDRC): a board holds one for every finding and
+// DRC Problems rows (packages/drc/drc-findings.js fromDRC): a board holds one for every finding and
 // most are only counted, so a row's derived fields (key, objects, points, text, subject, measure, other keys)
 // are read from its finding when asked. Each row here equals, as text and field by field, the row the eager
 // version made (expected below, from it): the same fields in the same order, the same key and waiver keys.
@@ -7,7 +7,7 @@
 // Run: node tests/checks/problem-rows-drc.cjs
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
-for (const m of ["model", "checks"]) require(appFile(m + ".js"));
+for (const m of ["model", "drc-findings", "checks"]) require(appFile(m + ".js"));
 const K = WaffleChecks;
 const cases = [{"type":"clearance","ruleId":"r1","ruleName":"Rule","source":"Rule","id":"a","otherId":"b","title":"A ↔ B","at":[1.23456,2],"otherAt":[1.23456,2],"actual":0.1,"required":0.2,"limit":"min"},{"type":"clearance","ruleId":"r1","ruleName":"Rule","source":"Rule","id":"a","otherId":"b","title":"A ↔ B","at":[1.23456,2],"otherAt":[3,4],"detail":"","ruleSet":"S","waived":{"id":"w1"}},{"type":"unrouted","id":"t","title":"Net GND between U1 and U2","at":[0,0]},{"type":"length","id":"t","title":"Net CLK","actual":3,"required":2,"limit":"max"},{"type":"delay","id":"t","title":"Net D0 against longest","delay":{"actual":1,"required":2,"limit":"max"}},{"type":"annularRing","id":"p","title":"Pad","subject":{"padKey":"k1","padFallback":"f1","padIndex":2,"ring":0.1},"actual":0.1,"required":0.15},{"type":"annularRing","id":"p","title":"Pad","subject":{"padKey":""}},{"type":"short","id":"a","otherId":"b","title":"Short","subject":{"nets":["A","B"],"island":["x","y"]}},{"type":"short","id":"a","title":"Short","subject":{"nets":["A"]}},{"type":"acuteAngle","id":"t","title":"Acute","at":[1,2]},{"type":"viasUnderSmd","id":"v","title":"Via","at":[1,2],"otherAt":[3,4],"subject":{"pad":"1"}},{"type":"silkToMask","id":"s","title":"Silk","subject":{"legendPrimitive":"p1"}},{"type":"componentClearance","id":"c","otherId":"d","title":"3D","subject":{"clearanceKey":"ck"}},{"type":"width","id":"t","title":"Track","warning":true,"xSignal":"XS","typeTitle":"Width","ruleName":""},{"type":"width","id":"t","net":"N1","title":"Track","at":null,"otherAt":[1,1]},{"type":"polygonConnect","id":"p","title":"Pad","detail":"Starved thermal","subject":null},{"type":"clearance","id":"a","otherId":"a","title":"self","subject":""}];
 const expected = [
@@ -29,23 +29,23 @@ const expected = [
   {"json": "{\"key\":\"layout.polygonConnect:1408c7970b8781d5\",\"check\":\"layout.polygonConnect\",\"source\":\"drc\",\"severity\":\"error\",\"domain\":\"layout\",\"doc\":\"doc\",\"objects\":[{\"doc\":\"doc\",\"id\":\"p\",\"role\":\"a\"}],\"at\":[],\"text\":\"polygonConnect: Pad\",\"detail\":\"Starved thermal\"}", "keys": null},
   {"json": "{\"key\":\"layout.clearance:162d9b960b8783e4\",\"check\":\"layout.clearance\",\"source\":\"drc\",\"severity\":\"error\",\"domain\":\"layout\",\"doc\":\"doc\",\"objects\":[{\"doc\":\"doc\",\"id\":\"a\",\"role\":\"a\"}],\"at\":[],\"text\":\"clearance: self\"}", "keys": null}];
 cases.forEach((x, k) => {
-  const v = K.fromDRC(x, "doc"), want = expected[k];
+  const v = WaffleDRCFindings.fromDRC(x, "doc"), want = expected[k];
   assert.equal(JSON.stringify(v), want.json, "row " + k + " (" + x.type + ") as text");
   assert.deepEqual(v.keys ?? null, want.keys, "row " + k + " waiver keys");
   assert.equal(v.raw, x, "row " + k + " keeps its finding");
   assert.equal(JSON.stringify({...v}), want.json, "row " + k + " copied");
   assert.equal(v.check, "layout." + x.type);
   // Read once, a field is the row's own: the same value on every read, the fields in the same order.
-  const fresh = K.fromDRC(x, "doc"), keys = Object.keys(fresh), objects = fresh.objects;
+  const fresh = WaffleDRCFindings.fromDRC(x, "doc"), keys = Object.keys(fresh), objects = fresh.objects;
   assert.equal(fresh.objects, objects, "row " + k + " keeps what it read");
   assert.deepEqual(Object.keys(fresh), keys, "row " + k + " fields in their order after a read");
-  assert.equal(JSON.stringify(structuredClone(K.fromDRC(x, "doc"))), want.json, "row " + k + " cloned");
+  assert.equal(JSON.stringify(structuredClone(WaffleDRCFindings.fromDRC(x, "doc"))), want.json, "row " + k + " cloned");
 });
 // A written field is the row's own value from then on.
-const v = K.fromDRC(cases[0], "doc");
+const v = WaffleDRCFindings.fromDRC(cases[0], "doc");
 v.text = "changed"; v.objects = [];
 assert.equal(v.text, "changed"); assert.deepEqual(v.objects, []);
 assert.ok(JSON.stringify(v).includes('"text":"changed"'));
 // The arrow of a pair title reads back as it was.
-assert.ok(K.fromDRC(cases[0], "doc").text.endsWith("A ↔ B"));
+assert.ok(WaffleDRCFindings.fromDRC(cases[0], "doc").text.endsWith("A ↔ B"));
 console.log("ok - " + cases.length + " DRC Problems rows equal the eager rows, field for field");

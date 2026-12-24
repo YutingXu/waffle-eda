@@ -172,6 +172,12 @@ const track = (id, width, points, o = {}) => ({id, net: "SIG", layer: "Top", wid
   assert.deepEqual(slot(10.15, 10.36), [.21], "over-threshold void lies between sample points");
   assert.deepEqual(missing(fill("reference", 0, 16.2)), [9.8], "off-grid copper edge");
   assert.deepEqual(missing(fill("reference", 0, 30)), [], "fully backed track");
+  // A hatched reference is noted: the widths come from a solid plane.
+  const pour = {id: "gnd", kind: "polygon", layer: "Inner 1", net: "GND", points: b.outline};
+  const notes = (...items) => { b.items = [sig, ...items]; return R.drc(b, defs, rules).notes.filter(n => /hatched/.test(n)); };
+  assert.deepEqual(notes({...pour, fillMode: "hatched"}), ["The reference copper on Inner 1 is hatched. Impedance is calculated for a solid plane, so the real impedance is higher."]);
+  assert.deepEqual(notes(pour), []);
+  assert.deepEqual(notes(pour, {...pour, id: "far", layer: "Bottom", fillMode: "hatched"}), [], "a hatched pour on a layer that is no reference");
 }
 
 console.log("PASS impedance checks: window, neck-down budget, missing reference, reference change, untargeted layer, DRC adapter.");

@@ -346,8 +346,8 @@ namespace Waffle.Windows.Tests
                 var mixedWithQuery = mixed.Insert(mixed.IndexOf('\n')+1,optional);
                 p.Commit(Request(Change(manifest,baseRoot,optionalRoot)),out var saveQuery); saveQuery(); p.Recover();
                 Throws(() => p.Commit(Request(Change(member,owner2,owner21),
-                    Change(manifest,optionalRoot,mixedWithQuery.Replace("Pinned query","Altered query"))),out _),
-                    "newer Waffle writer","promotion cannot change a saved query");
+                    Change(manifest,optionalRoot,mixedWithQuery.Replace("\"Pinned query\"","\"Pinned query\",\"future\":1"))),out _),
+                    "newer Waffle writer","promotion cannot give a saved query a field this version lacks");
                 p.Commit(Request(Change(member,owner2,owner21),Change(manifest,optionalRoot,mixedWithQuery)),out var promote); promote(); p.Recover();
                 Check(Same(mixedWithQuery,owner21),"promotion retains the exact optional row");
                 p.Commit(Request(Change(manifest,mixedWithQuery,mixed)),out var deleteQuery); deleteQuery(); p.Recover();

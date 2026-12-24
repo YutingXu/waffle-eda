@@ -199,9 +199,9 @@ globalThis.Waffle3D = (() => {
       if (!p.indices?.length) continue;
       let b = byArray.get(p.positions);
       if (!b) {
-        b = {kind: p.kind, side: p.side || null, layerKey: p.layerKey || null, name: p.name, positions: p.positions, normals: p.normals, indices: p.indices, box: boxOf(p.positions), instances: [], gl: null};
+        b = {kind: p.kind, side: p.side || null, layerKey: p.layerKey || null, name: p.name, positions: p.positions, normals: p.normals, indices: p.indices, walls: p.walls || null, box: boxOf(p.positions), instances: [], gl: null};
         byArray.set(p.positions, b); batches.push(b);
-        cpuBytes += p.positions.byteLength + p.normals.byteLength + p.indices.byteLength;
+        cpuBytes += p.positions.byteLength + p.normals.byteLength + p.indices.byteLength + (p.walls?.byteLength || 0);
       }
       const M = p.matrix, inst = {kind: p.kind, bodyRecord: p.bodyRecord, id: p.id || null, ref: p.ref || p.name, side: p.side || null, layerKey: p.layerKey || null, color: p.color, opacity: p.opacity, matrix: M,
         inv: invert(M), box: globalThis.WaffleGeometry.affine3D.bounds(M, b.box), batch: b, boundsOnly: !!p.boundsOnly};
@@ -254,19 +254,20 @@ globalThis.Waffle3D = (() => {
 
   // ---------------------------------------------------------------- GL
   const VS = `
-attribute vec3 aPos;attribute vec3 aNor;attribute vec4 aM0;attribute vec4 aM1;attribute vec4 aM2;attribute vec4 aM3;attribute vec4 aCol;
-uniform mat4 uVP;varying vec3 vN;varying vec3 vW;varying vec4 vC;
-void main(){mat4 M=mat4(aM0,aM1,aM2,aM3);vec4 w=M*vec4(aPos,1.0);vW=w.xyz;vN=mat3(M)*aNor;vC=aCol;gl_Position=uVP*w;}`;
+attribute vec3 aPos;attribute vec3 aNor;attribute vec4 aM0;attribute vec4 aM1;attribute vec4 aM2;attribute vec4 aM3;attribute vec4 aCol;attribute float aWall;
+uniform mat4 uVP;varying vec3 vN;varying vec3 vW;varying vec4 vC;varying float vWall;
+void main(){vWall=aWall;mat4 M=mat4(aM0,aM1,aM2,aM3);vec4 w=M*vec4(aPos,1.0);vW=w.xyz;vN=mat3(M)*aNor;vC=aCol;gl_Position=uVP*w;}`;
   const FS = `
 precision highp float;
 uniform vec3 uEye;uniform vec3 uLight;uniform vec3 uHemi;uniform vec4 uClip;uniform float uEdge;uniform vec4 uCore;
-varying vec3 vN;varying vec3 vW;varying vec4 vC;
+varying vec3 vN;varying vec3 vW;varying vec4 vC;varying float vWall;
 void main(){
   if(uClip.x+uClip.y+uClip.z!=0.0&&dot(vW,uClip.xyz)>uClip.w)discard;
   vec3 N=normalize(vN);vec3 V=normalize(uEye-vW);vec3 base=vC.rgb;
   // Back faces are only visible through a section: paint them as the cut material.
   if(!gl_FrontFacing){gl_FragColor=vec4(uCore.a>0.0?uCore.rgb*0.8:vC.rgb*0.5,vC.a);return;}
-  if(uCore.a>0.0&&abs(N.z)<0.5)base=uCore.rgb;
+  // A board's walls show its core. A folded board says which they are (vWall); a flat one's stand upright.
+  if(uCore.a>0.0&&(vWall<0.0?abs(N.z)<0.5:vWall>0.5))base=uCore.rgb;
   float hemi=0.5+0.5*dot(N,uHemi);vec3 amb=mix(vec3(0.30,0.30,0.33),vec3(0.62,0.63,0.66),hemi);
   float diff=max(dot(N,uLight),0.0);float spec=pow(max(dot(N,normalize(uLight+V)),0.0),40.0)*0.22;
   float rim=mix(1.0-uEdge,1.0,pow(abs(dot(N,V)),0.55));
@@ -307,11 +308,11 @@ void main(){
       prog = gl.createProgram();
       if (!prog) throw Error("3D program could not be created.");
       gl.attachShader(prog, vs); gl.attachShader(prog, fs);
-      ["aPos", "aNor", "aM0", "aM1", "aM2", "aM3", "aCol"].forEach((n, i) => gl.bindAttribLocation(prog, i, n));
+      ["aPos", "aNor", "aM0", "aM1", "aM2", "aM3", "aCol", "aWall"].forEach((n, i) => gl.bindAttribLocation(prog, i, n));
       gl.linkProgram(prog);
       if (!gl.getProgramParameter(prog, gl.LINK_STATUS) && !gl.isContextLost()) throw Error("3D program: " + gl.getProgramInfoLog(prog));
       for (const n of ["uVP", "uEye", "uLight", "uHemi", "uClip", "uEdge", "uCore"]) U[n] = gl.getUniformLocation(prog, n);
-      gl.useProgram(prog); enableAttributes();
+      gl.useProgram(prog); enableAttributes(); gl.vertexAttrib1f(7, -1);
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
       samples = gl.getParameter(gl.SAMPLES) || 0;
       stencilAvailable = (gl.getContextAttributes?.()?.stencil ?? true) && gl.getParameter(gl.STENCIL_BITS) > 0;
@@ -327,14 +328,14 @@ void main(){
       const previous = new Map(batches.map(b => [b.positions, b]));
       for (const b of scene.batches) {
         const old = previous.get(b.positions);
-        if (old?.gl && old.normals === b.normals && old.indices === b.indices) {
+        if (old?.gl && old.normals === b.normals && old.indices === b.indices && old.walls === b.walls) {
           b.gl = old.gl; old.gl = null;
           continue;
         }
         // WebGL2 reserves 0xffff for primitive restart with UNSIGNED_SHORT.
         const narrow = b.indices instanceof Uint32Array && b.positions.length / 3 <= 0xffff && b.indices.every(i => i < 0xffff);
         const indices = narrow ? new Uint16Array(b.indices) : b.indices;
-        b.gl = {pos: buffer(gl.ARRAY_BUFFER, b.positions), nor: buffer(gl.ARRAY_BUFFER, b.normals), idx: buffer(gl.ELEMENT_ARRAY_BUFFER, indices),
+        b.gl = {pos: buffer(gl.ARRAY_BUFFER, b.positions), nor: buffer(gl.ARRAY_BUFFER, b.normals), wall: b.walls && buffer(gl.ARRAY_BUFFER, b.walls), idx: buffer(gl.ELEMENT_ARRAY_BUFFER, indices),
           indexType: narrow ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT,
           inst: null, cap: 0, count: 0, data: null, vao: null};
       }
@@ -374,6 +375,7 @@ void main(){
       }
       gl.bindBuffer(gl.ARRAY_BUFFER, g.pos); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
       gl.bindBuffer(gl.ARRAY_BUFFER, g.nor); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+      if (g.wall) { gl.enableVertexAttribArray(7); gl.bindBuffer(gl.ARRAY_BUFFER, g.wall); gl.vertexAttribPointer(7, 1, gl.FLOAT, false, 0, 0); } else gl.disableVertexAttribArray(7);
       gl.bindBuffer(gl.ARRAY_BUFFER, g.inst);
       for (let k = 0; k < 4; k++) gl.vertexAttribPointer(2 + k, 4, gl.FLOAT, false, 80, k * 16);
       gl.vertexAttribPointer(6, 4, gl.FLOAT, false, 80, 64);
@@ -421,7 +423,7 @@ void main(){
     function release() {
       for (const b of batches) {
         if (!b.gl) continue;
-        dropVertexArray(b.gl); drop(b.gl.pos); drop(b.gl.nor); drop(b.gl.idx); drop(b.gl.inst); b.gl = null;
+        dropVertexArray(b.gl); drop(b.gl.pos); drop(b.gl.nor); drop(b.gl.wall); drop(b.gl.idx); drop(b.gl.inst); b.gl = null;
       }
       batches = [];
     }
@@ -892,6 +894,7 @@ void main(){
     if (!R) { openingSpan?.end("failed"); fallback(v); return v; }
 
     const opt = loadOptions();
+    let toldStack = null; // the last stack whose fault was told
     let scene = null, built = {doc: null, revision: null, project: null, mesh: null, layers: null}, cam = null, anim = null;
     let rafId = 0, dirty = true, colorsDirty = true, sceneDirty = false;
     let renderedSize = null, renderedDpr, queuedDraw = null, openingReady = false;
@@ -975,8 +978,20 @@ void main(){
     // ---- rigid-flex fold (flex-fold.js): bend lines fold in their fold order; t 0 flat, 1 folded.
     const foldBtn = button("Fold", "Fold the flex bends in fold order", () => command("view3d-fold"));
     foldBtn.hidden = true; foldBtn.setAttribute("aria-pressed", "false"); bar.insertBefore(foldBtn, optBtn);
-    const fold = {t: 0, anim: null, notes: []};
+    // The pane's board can change: each board keeps its own fold, and one without bend lines is flat.
+    const fold = {t: 0, anim: null, board: null, project: null}, folds = new Map();
     let foldSrc = null;
+    const foldPlan = () => { try { return globalThis.WaffleFlexFold.plan(foldSrc.d, new Map((foldSrc.project?.library || []).map(x => [x.id, x]))); } catch { return null; } };
+    const foldLabel = to => { foldBtn.setAttribute("aria-pressed", String(to > 0)); foldBtn.textContent = to > 0 ? "Unfold" : "Fold"; };
+    function foldBoard(d, project, has) {
+      if (fold.board !== d.id || fold.project !== project) {
+        // Boards of two projects can have the same id.
+        if (fold.project === project) folds.set(fold.board, fold.anim ? fold.anim.to : fold.t); else folds.clear();
+        fold.board = d.id; fold.project = project; fold.anim = null; fold.t = folds.get(d.id) || 0;
+      }
+      if (!has) { fold.anim = null; fold.t = 0; }
+      foldBtn.hidden = !has; foldLabel(fold.anim ? fold.anim.to : fold.t);
+    }
     // ---- collisions (collision-3d.js) and the folded STEP preview
     const collBtn = button("Collisions", "Show colliding component bodies (Component Clearance rule)", () => command("view3d-collisions"));
     collBtn.setAttribute("aria-pressed", "false"); bar.insertBefore(collBtn, optBtn);
@@ -1097,37 +1112,38 @@ void main(){
       const all = [...c.meshed.parts, ...(layers || [])], F = globalThis.WaffleFlexFold, ref3d = globalThis.WaffleMCADStep?.sceneParts?.(d) || []; // the MCAD enclosure (mcad-step.js) never folds
       let has = false;
       try { has = !!F?.hasBends(d); } catch { has = false; }
-      foldBtn.hidden = !has;
+      foldBoard(d, project, has);
       if (!has || !(fold.t > 0)) return all.concat(ref3d);
-      try { return F.fold(all, {doc: d, project, thickness: c.model.board.thickness, t: fold.t}).concat(ref3d); }
-      catch (e) { hud.textContent = "Fold failed: " + e.message; return all.concat(ref3d); }
+      try { return F.fold(all, {doc: d, project, t: fold.t}).concat(ref3d); }
+      catch (e) { ctx.info?.("The board could not be folded: " + e.message); return all.concat(ref3d); }
     }
     function refold() {
       if (!foldSrc || v.closed || preview) return;
       if (!visible()) { sceneDirty = true; return; }
       const {c, d, project, layers} = foldSrc;
       scene = buildScene({parts: foldedParts(c, d, project, layers)}); scene.hasLayers = !!layers; scene.notes = layers ? c.model.notes.concat(c.layerWarnings) : c.model.notes; scene.thickness = c.model.board.thickness;
-      R.upload(scene); colorsDirty = true; editCtrl?.onSceneRebuild?.(); invalidate(); collisionsSoon();
+      R.upload(scene); colorsDirty = true; editCtrl?.onSceneRebuild?.(); hudText(); invalidate(); collisionsSoon();
     }
     function setFold(t, animate) {
       const to = Math.max(0, Math.min(1, +t || 0));
       if (to > 0 && editCtrl?.mode?.()) editCtrl.setMode(null);
-      foldBtn.setAttribute("aria-pressed", String(to > 0)); foldBtn.textContent = to > 0 ? "Unfold" : "Fold";
+      foldLabel(to);
       if (!animate || reducedMotion() || !globalThis.requestAnimationFrame) { fold.anim = null; fold.t = to; refold(); return fold.t; }
-      const groups = (() => { try { return globalThis.WaffleFlexFold.plan(foldSrc.d, null, {thickness: foldSrc.c.model.board.thickness}).groups; } catch { return 1; } })();
-      fold.anim = {from: fold.t, to, start: now(), ms: 900 * Math.max(1, groups) * Math.abs(to - fold.t)};
+      fold.anim = {from: fold.t, to, start: now(), ms: 900 * (foldPlan()?.groups || 1) * Math.abs(to - fold.t)};
       requestFrame();
       return to;
     }
+    let popBack = optBtn;
     function togglePop(force, restoreFocus = false) {
       const open = force ?? pop.hidden, surface = globalThis.WaffleSurfaceMotion;
       // The popover is built from the UI kit (lazy); it opens once the kit is there.
       if (open && !globalThis.WaffleUIKit) { globalThis.WaffleLazy?.need?.("WaffleUIKit").then(() => togglePop(force, restoreFocus)); return; }
+      if (open) popBack = globalThis.WaffleShell?.opener?.(optBtn) || optBtn;
       if (surface) surface.popover(pop, open);
       else pop.hidden = !open;
       optBtn.setAttribute("aria-expanded", String(open));
       if (!pop.hidden) { renderPop(); pop.querySelector(".ui-section :is(input,select,button)")?.focus({preventScroll: true}); }
-      else if (restoreFocus) optBtn.focus({preventScroll: true});
+      else if (restoreFocus) popBack.focus({preventScroll: true});
     }
     function back2D() {
       ctx.activate?.();
@@ -1197,7 +1213,8 @@ void main(){
         const fs = K.slider({value: fold.t, min: 0, max: 1, step: 0.01, label: "Fold sequence", output: v => Math.round(v * 100) + " %", onInput: v => setFold(v, false)});
         const previewButton = small(preview ? "Back to the live model" : "Preview folded STEP", "Write the STEP export at this fold (fully folded when flat) and show it read back", () => { command("view3d-step-preview"); renderPop(); }, "preview");
         previewButton.setAttribute("aria-pressed", String(!!preview));
-        body.push(section("Rigid-flex", K.propRow("Fold", fs), buttons(previewButton)));
+        const notes = foldPlan()?.notes || [];
+        body.push(section("Rigid-flex", K.propRow("Fold", fs), ...(notes.length ? [K.notice({tone: "warning", items: notes})] : []), buttons(previewButton)));
       }
       const shortcut = globalThis.WaffleKeymap?.hintKey?.("measure", "pcb"), measureLabel = "Measure the distance between two points";
       const measureButton = small(measure ? "Stop measuring" : "Measure", null, () => { toggleMeasure(); renderPop(); }, "measure");
@@ -1392,6 +1409,11 @@ void main(){
         const unchanged = built.mesh === c && built.layers === layers && built.bodyRevision === c.bodyRevision;
         built = {doc: d, revision, project, mesh: c, layers, bodyRevision: c.bodyRevision};
         if (wantLayers() && !layersCurrent(c)) layersSoon(c, d, project);
+        if (d.stackup && toldStack !== d.stackup) {
+          toldStack = d.stackup;
+          const why = globalThis.WaffleStackup?.unreadable(d);
+          if (why) ctx.info?.(why + " The 3D view shows a stack derived from the board.");
+        }
         bodiesSoon(c, d);
         modelsSoon(c, d, project);
         externalModelsSoon(c, d, project).catch(() => { c.external.clear(); });
@@ -1691,7 +1713,10 @@ void main(){
       }
       if (hover) { const it = docOf()?.items?.find(i => i.id === hover.id); hud.textContent = [hover.ref, it?.value, hover.side, hover.boundsOnly ? "model box" : "", coll.ids.has(hover.id) ? "collides" : ""].filter(Boolean).join(" · "); return; }
       const warnings = (built.mesh?.layers && wantLayers() ? built.mesh.layerWarnings : []).concat(built.mesh?.bodyWarnings || []);
-      const text = preview ? preview.text : coll.text || (warnings.length > 1 ? warnings[0] + " " + (warnings.length - 1) + " more shapes could not be displayed." : warnings[0]) || "";
+      // What the fold could not do as drawn; the view options list all of it.
+      const bends = !preview && fold.t > 0 && foldSrc && foldPlan()?.notes || [], more = bends.length - 1;
+      const text = preview ? preview.text : coll.text || [warnings.length > 1 ? warnings[0] + " " + (warnings.length - 1) + " more shapes could not be displayed." : warnings[0],
+        more > 0 ? bends[0] + " View lists " + more + " more " + (more === 1 ? "note" : "notes") + " on bends." : bends[0]].filter(Boolean).join(" ");
       const busy = !text && showProgress && pendingText();
       if (!busy) { hud.textContent = text; return; }
       // The library's status line: a small spinner and what is still on its way (docs/ui-library.md#progress).

@@ -25,7 +25,7 @@ globalThis.WaffleSchObjectTools = (() => {
     state = {mode, opts, points:[], angle:opts.angle || 0, direction:opts.direction};
     // The status bar's tool name (editor toolName) was set before this state existed: name it now.
     {const tv = typeof document !== "undefined" && document.getElementById("tool-value"); if (tv) tv.textContent = "Place " + (COMMANDS["sch-" + mode] || {sheetsymbol:"sheet symbol", busentry:"bus entry", entry:"sheet entry", textframe:"text frame", harnessconnector:"harness connector", harnessentry:"harness entry", signalharness:"signal harness", compilemask:"compile mask", directive:"directive"}[mode] || mode).toLowerCase();}
-    ctx.info((prompt || "Click to place " + (COMMANDS["sch-" + mode] || mode).toLowerCase() + ".") + (mode === "frame" ? " Escape cancels." : (globalThis.WaffleSchObjects.floatingTurns() && ctx.keyHint?.("rotate-ccw", "rotates") || "") + " Escape or right-click ends."));
+    ctx.info((prompt || "Click to place " + (COMMANDS["sch-" + mode] || mode).toLowerCase() + ".") + (mode === "frame" ? " Escape cancels." : (globalThis.WaffleSchObjects.floatingTurns() ? "[ {rotate-ccw} rotates.]" : "") + " Escape or right-click ends."));
     ctx.draw();
   }
   async function editNotebookObject(owner, item) {
@@ -57,12 +57,12 @@ globalThis.WaffleSchObjectTools = (() => {
       // Tab on the cursor edits the net, name and style (with power presets).
       case "sch-power": {
         const r = globalThis.WaffleSchPlace?.power?.() || {text:"GND", style:"gnd"};
-        begin("power", {text:r.text, style:Object.hasOwn(POWER, r.style) ? r.style : "gnd", ...(r.styleChosen ? {styleChosen:true} : {})}, "Click to place " + r.text + ". Tab edits the net and style;");
+        begin("power", {text:r.text, style:Object.hasOwn(POWER, r.style) ? r.style : "gnd", ...(r.styleChosen ? {styleChosen:true} : {})}, "Click to place " + r.text + ".[ {tool-properties} edits the net and style.]");
         return;
       }
       case "sch-port": case "sch-offsheet": {
         const port = a === "sch-port", text = globalThis.WaffleSchPlace?.lastName?.(port ? "port" : "offsheet") || (port ? "PORT1" : "NET1");
-        begin(port ? "port" : "offsheet", {text, io:"unspecified"}, "Click to place " + text + ". Tab edits the name and I/O type;");
+        begin(port ? "port" : "offsheet", {text, io:"unspecified"}, "Click to place " + text + ".[ {tool-properties} edits the name and I/O type.]");
         return;
       }
       case "sch-sheet-symbol": return withForms((forms, host) => forms.sheetSymbol(host, begin));
@@ -74,13 +74,13 @@ globalThis.WaffleSchObjectTools = (() => {
       case "sch-signal-harness": begin("signalharness", {}, "Click to start the signal harness. Click adds a corner; double-click, Escape or right-click finishes."); return;
       case "sch-noerc": begin("noerc", {}, "Click a pin or wire end to place a No ERC marker."); return;
       case "sch-directive-netclass":
-        begin("directive", {directiveKind:"netClass", netClass:"Power"}, "Click a wire, pin, bus or blanket to place a Net Class directive. Tab edits;");
+        begin("directive", {directiveKind:"netClass", netClass:"Power"}, "Click a wire, pin, bus or blanket to place a Net Class directive.[ {tool-properties} edits it.]");
         return;
       case "sch-directive-diffpair":
-        begin("directive", {directiveKind:"diffPair", diffPair:""}, "Click a wire, pin or blanket to place a Differential Pair directive. Tab edits;");
+        begin("directive", {directiveKind:"diffPair", diffPair:""}, "Click a wire, pin or blanket to place a Differential Pair directive.[ {tool-properties} edits it.]");
         return;
       case "sch-directive-rule":
-        begin("directive", {directiveKind:"rule", rules:[{type:"width", min:0.25, preferred:0.5, max:1}]}, "Click a wire, pin, bus or blanket to place a PCB Rule directive. Tab edits;");
+        begin("directive", {directiveKind:"rule", rules:[{type:"width", min:0.25, preferred:0.5, max:1}]}, "Click a wire, pin, bus or blanket to place a PCB Rule directive.[ {tool-properties} edits it.]");
         return;
       case "sch-compile-mask": begin("compilemask", {}, "Click the first corner, then the opposite corner of the compile mask."); return;
       case "sch-blanket": begin("blanket", {}, "Click the first corner, then the opposite corner of the blanket."); return;
@@ -226,13 +226,13 @@ globalThis.WaffleSchObjectTools = (() => {
         globalThis.WaffleSchPlace?.placed(s.mode, o);
         break;
       }
-      case "port": case "offsheet": push(make(s.mode, p, {...o, angle:s.angle})); globalThis.WaffleSchPlace?.placed(s.mode, o); ctx.info(o.text + " next. Tab edits; Escape or right-click ends."); break;
+      case "port": case "offsheet": push(make(s.mode, p, {...o, angle:s.angle})); globalThis.WaffleSchPlace?.placed(s.mode, o); ctx.info(o.text + " next.[ {tool-properties} edits it.] Escape or right-click ends."); break;
       case "busentry": {const f = fitEntry(p, s.angle); push(make("busentry", f.at, {angle:f.angle})); break;}
       case "noerc": push(make("noerc", p)); break;
       case "directive": {
         const item = make("directive", p, {...o, angle:s.angle});
         ctx.edit(() => ctx.doc().items.push(item), "Place directive", [item]);
-        ctx.info(S.directiveText(item) + " placed. Tab edits; Escape or right-click ends.");
+        ctx.info(S.directiveText(item) + " placed.[ {tool-properties} edits it.] Escape or right-click ends.");
         break;
       }
       case "text": push({id:A.id(), kind:"label", x:p[0], y:p[1], text:o.text, ...(s.angle ? {angle:s.angle} : {})}); break;

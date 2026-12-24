@@ -16,7 +16,7 @@ globalThis.WaffleSelectPopup = (() => {
     if (doc) fn({type: "attach", doc, win: G.window || G});
     return () => {};
   };
-  let list = null, field = null, active = -1, rows = [], typed = "", typedAt = 0, cleanup = null;
+  let list = null, field = null, back = null, active = -1, rows = [], typed = "", typedAt = 0, cleanup = null;
 
   const snap = (v, w) => { const r = (w || G).devicePixelRatio || 1; return Math.round(v * r) / r; };
   function items(select) {
@@ -118,17 +118,17 @@ globalThis.WaffleSelectPopup = (() => {
   }
   function close(refocus) {
     if (!list) return;
-    const select = field, box = list;
+    const select = field, box = list, to = back;
     try {
       cleanup?.(); cleanup = null;
       try { if (box.popover === "manual" && box.matches(":popover-open")) box.hidePopover(); } catch {}
       box.remove();
     } finally {
-      list = null; field = null; rows = []; active = -1;
+      list = null; field = null; back = null; rows = []; active = -1;
     }
     if (select) {
       select.removeAttribute("aria-expanded"); select.removeAttribute("aria-controls");
-      if (refocus) select.focus({preventScroll: true});
+      if (refocus) to.focus({preventScroll: true});
     }
   }
   function onKey(e) {
@@ -151,11 +151,12 @@ globalThis.WaffleSelectPopup = (() => {
     } else { e.stopPropagation(); if (e.key === "Delete" || e.key === "Backspace" || e.metaKey || e.ctrlKey) e.preventDefault(); return; }
     e.preventDefault(); e.stopPropagation();
   }
-  function open(select) {
+  // `opener`: who has the keyboard when the list closes (WaffleShell.opener).
+  function open(select, opener = select) {
     if (list) { const same = field === select; close(same); if (same) return; }
     if (!select || select.disabled || select.multiple || select.size > 1 || !select.isConnected) return;
     const d = docOf(select) || doc, w = winOf(d);
-    field = select;
+    field = select; back = opener;
     list = build(select);
     (select.closest("dialog[open]") || select.closest("[popover]") || d.body).append(list);
     if (list.popover === "manual") try { list.showPopover(); } catch {}

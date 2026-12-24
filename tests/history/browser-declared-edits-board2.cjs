@@ -33,11 +33,12 @@ const need = (page, names) => page.evaluate(names => WaffleLazy.need(names), nam
 const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 
 const sections = {
-  // Board planning: a split line makes two board regions, a bend line a bend. Both live in the layer stack.
+  // Board planning: a split line makes two board regions, a bend line a bend, an outline a stiffener. All live in the layer stack.
   async rigidFlex(page) {
-    await need(page, ["WaffleRigidFlex"]);
-    await step(page, "split a board region", async () => { await act(page, "split-region"); await click(page, [20, -2]); await click(page, [20, 32]); await page.waitForFunction(() => WaffleNavHost.doc().stackup?.regions?.length === 2); });
+    await need(page, ["WafflePCBDrawUI", "WaffleRigidFlex"]);
+    await step(page, "split a board region", async () => { await act(page, "split-region"); await click(page, [20, -2]); await click(page, [20, 32]); await page.keyboard.press("Enter"); await page.waitForFunction(() => WaffleNavHost.doc().stackup?.regions?.length === 2); });
     await step(page, "add a bend line", async () => { await act(page, "add-bend-line"); await click(page, [30, -2]); await click(page, [30, 32]); await page.waitForFunction(() => WaffleNavHost.doc().stackup?.bends?.length === 1); });
+    await step(page, "add a stiffener", async () => { await act(page, "add-stiffener"); for (const p of [[22, 5], [28, 5], [28, 15]]) await click(page, p); await page.keyboard.press("Enter"); await page.waitForFunction(() => WaffleNavHost.doc().stackup?.stiffeners?.length === 1); });
   },
 
   // The Layer Stack Manager: a thickness (the stack alone), then the copper layers in the other order

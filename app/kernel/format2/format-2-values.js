@@ -1,7 +1,7 @@
 "use strict";
 // The native byte model uses physical units. The current editor still uses mm and degrees.
 globalThis.WaffleFormat2Values = (() => {
-  const U = globalThis.WaffleFormat2Units, TURN = 360 * U.NDEG_PER_DEG;
+  const U = globalThis.WaffleFormat2Units, TURN = 360 * U.NDEG_PER_DEG, HALF = TURN / 2;
   const lengths = new Set([
     "x", "y", "z", "w", "h", "r", "grid", "width", "height", "size", "fontWidth", "radius", "diameter", "thickness",
     "drill", "drillX", "drillY", "slot", "slotLength", "pitch", "step", "offset", "spacing", "length",
@@ -73,6 +73,20 @@ globalThis.WaffleFormat2Values = (() => {
       return result;
     });
   }
+  // A bend's angle is a fold, not an orientation: +90 folds up and -90 down. `angle` is stored as every clockwise angle
+  // is, in [0, 360), where a fold of up to half a turn keeps its direction; bendAngle, signed, says which way a half turn
+  // goes and counts only beside one. A reader without it folds a half turn up.
+  function encodeFold(bend, stored) {
+    if (stored.angle === HALF && bend.angle < 0) stored.bendAngle = -HALF;
+    return stored;
+  }
+  function decodeFold(stored, bend) {
+    if (!jsonObject(stored) || typeof stored.angle !== "number") return bend;
+    const down = stored.angle < HALF || stored.angle === HALF && stored.bendAngle === -HALF;
+    bend.angle = U.degrees(down ? -stored.angle : TURN - stored.angle) || 0;
+    delete bend.bendAngle;
+    return bend;
+  }
   const arcShape = v => v.kind === "arc" && Array.isArray(v.c) && typeof v.r === "number";
   function encode(value, key = "", path = [], onResidual, geometry = true, stackup = false) {
     if (key.startsWith("x-")) return value;
@@ -80,11 +94,12 @@ globalThis.WaffleFormat2Values = (() => {
     if (Array.isArray(value)) {
       if (geometry && vectors.has(key)) return mapArray(value, (v, p) => physical(v, "length", p, onResidual), path);
       if (geometry && key === "rotation") return mapArray(value, (v, p) => physical(v, "angle", p, onResidual), path);
+      const folds = geometry && stackup && key === "bends";
       return value.map((part, index) => {
         path.push(index);
         const result = encode(part, "", path, onResidual, geometry, nextStackup);
         path.pop();
-        return result;
+        return folds && jsonObject(part) ? encodeFold(part, result) : result;
       });
     }
     if (typeof value === "number") {
@@ -128,7 +143,11 @@ globalThis.WaffleFormat2Values = (() => {
     if (Array.isArray(value)) {
       if (geometry && vectors.has(key)) return decodeVector(value, U.mm);
       if (geometry && key === "rotation") return decodeVector(value, U.degrees);
-      return value.map(part => decode(part, "", false, geometry, undefined, nextStackup, false));
+      const folds = geometry && stackup && key === "bends";
+      return value.map(part => {
+        const result = decode(part, "", false, geometry, undefined, nextStackup, false);
+        return folds ? decodeFold(part, result) : result;
+      });
     }
     if (typeof value === "number") {
       if (geometry && lengths.has(key)) return U.mm(value);

@@ -172,6 +172,65 @@ test("copper saved round a text that shows another board's or a drawing's field 
   }
 });
 
+// A drilled pad with its land on Top alone, whose hole a pour on another layer used to fill across, with text on copper.
+// Per pour: the text and the hole reach "bottom", the hole alone "inner", the text alone "beside". "top" is on the land's
+// layer, and the part's note on that layer lies off the board.
+const oneLand = {id: "one", name: "One land", footprint: {name: "One", pads: [{number: "1", x: 0, y: 0, w: 1.6, h: 1.6, drill: .8, shape: "round", layer: "Top"}],
+  shapes: [{kind: "text", layer: "Bottom", x: -3, y: 3, angle: 0, size: 1.4, text: "=C1.Value"}]}};
+function drilledBoard(queried) {
+  const more = (id, layer, k, ...at) => Object.assign(P.make(rect(...at), {layer, net: "GND", clearance: GAP, removeDeadCopper: false, pourIndex: k}), {id});
+  const b = board([more("inner", "Inner 1", 3, 1, 1, 40, 39), more("beside", "Bottom", 4, 45, 1, 59, 39), label("alone", 57, 10, "WWWW", {layer: "Bottom"}),
+    part("holed", 20, 20, {def: "one", pinNets: {1: "A"}, boardLabels: [{field: "ref", at: [0, 30], angle: 0, size: 1.6, layer: "Top"}]}),
+    part("cap", 55, 34, {def: "bare", ref: "C1", value: "100n/50V"})], [oneLand, {id: "bare", name: "Bare", footprint: {name: "Bare", pads: [], shapes: []}}]);
+  b.doc.stackup = WaffleStackup.preset(4);
+  if (queried) {
+    const all = WaffleDesignQueryRecord.selector("all"), rule = (id, priority, gap, scope) => ({id, type: "clearance", name: id, enabled: true, priority, gap, scope, scope2: all});
+    b.project.rules = {version: 3, units: "mm", list: [rule("all", 2, GAP, all), rule("query", 1, .5, {languageVersion: 1, source: "object where net.name = 'A'"})]};
+    for (const i of b.doc.items) if (i.kind === "polygon") delete i.clearance;
+  }
+  return b;
+}
+
+test("a pour that both a one-layer pad's hole and a text reach needs one fill, and copper that came with the board none", () => {
+  // The signatures of this board before either was read, and from the build that read the hole alone.
+  const before = {neither: [{top: "5:2b3509233cd80501", bottom: "5:d824c730b090af20", apart: "5:024617dd384d6e1f", inner: "5:bee6023f5fab0e41", beside: "5:93b1cb152004d3a3"},
+      {top: "5:136932de7069e11c", bottom: "5:b998722ddfee0355", apart: "5:d24ed7b8f0ba2fe8", inner: "5:ba3287fedcba7cf6", beside: "5:4d21612a5800f3f6"}],
+    hole: [{top: "5:2b3509233cd80501", bottom: "5:1312cbb83352f468", apart: "5:024617dd384d6e1f", inner: "5:8f9c36bfec2617c9", beside: "5:93b1cb152004d3a3"},
+      {top: "5:136932de7069e11c", bottom: "5:48fda4823d3bc17c", apart: "5:d24ed7b8f0ba2fe8", inner: "5:cd3e694a0ec1f33c", beside: "5:4d21612a5800f3f6"}]};
+  for (const queried of [false, true]) for (const build of ["neither", "hole"]) {
+    const b = drilledBoard(queried), options = {project: b.project}, what = build + (queried ? " under a query's rule" : ""), old = before[build][+queried];
+    fill(b);
+    const drawing = b.doc.pcbDrawing, here = drawing.pourSignatures, late = build === "hole" ? ["bottom", "beside"] : ["bottom", "inner", "beside"];
+    const sign = to => { drawing.pourSignatures = {...to}; for (const id in to) find(b, id).copperBasis.inputs = to[id]; };
+    for (const id in old) assert.equal(here[id] === old[id], !late.includes(id), what + ": the signature of " + id);
+    sign(old);assert.deepEqual(new Set(stale(b)), new Set(late), what);
+    // Copper that came with the board is current with the signatures it was adopted with, which no build's words changed.
+    for (const r of drawing.pours) r.source = "altium";
+    sign(before.neither[+queried]);
+    assert.deepEqual(P.polygonSignatures(b.doc, b.defs, options), before.neither[+queried], what + ": imported");
+    assert.deepEqual(stale(b), [], what + ": imported");
+    assert.equal(P.outputCopper(b.doc, b.defs, {...options, solve: true}).state, "current");
+    fill(b);assert.deepEqual(b.doc.pcbDrawing.pourSignatures, here);assert.deepEqual(stale(b), [], what + ": once");
+    const saved = nativeRoundTrip(b.project), doc = saved.documents.find(d => d.kind === "pcb");WaffleSignals.attach(saved);
+    assert.deepEqual(P.stale(doc, new Map(saved.library.map(d => [d.id, d])), {project: saved}), [], what + ": opened again");
+    for (const id of ["holed", "alone"]) clears({...b, doc: {...b.doc, pcbDrawing: {pours: b.doc.pcbDrawing.pours}}}, id, "Bottom");
+    assert.ok(!covered(b, "Inner 1", 20, 20) && !covered(b, "Bottom", 20, 20), "the hole is clear");
+  }
+});
+
+test("a field that shows nothing now, on a part with such a hole, is signed alike by the kept signing and a full one", () => {
+  const b = drilledBoard(true), back = [], forward = [], edit = f => { U.checkpoint(back, forward, U.mark(b.project)); f(); U.record(b.project); };
+  U.reset();U.mark(b.project);edit(() => fill(b));
+  const kept = () => I.signedKept(b.doc, b.defs, b.project).signatures, full = () => P.polygonSignatures(b.doc, b.defs, {project: b.project}), poured = {...b.doc.pcbDrawing.pourSignatures};
+  assert.deepEqual(kept(), poured);
+  for (const value of ["", "1u", "100n/50V"]) {
+    edit(() => { find(b, "cap").value = value; });
+    assert.deepEqual(kept(), full(), JSON.stringify(value));
+    assert.deepEqual(stale(b), value === "100n/50V" ? [] : ["bottom"], JSON.stringify(value));
+  }
+  U.reset();
+});
+
 // As the refill worker runs its jobs (live-pour-worker.js refill): the changed rows, those the change touched, a log.
 test("a refill of changed rows gives a full repour's copper, and an edit elsewhere works no ink out again", () => {
   const b = board([label("shows", 6, 8, "=C1.Value"), label("plain", 6, 20, "PLAIN"), part("cap", 50, 20, {ref: "C1", value: "1u"}), part("own", 12, 30),

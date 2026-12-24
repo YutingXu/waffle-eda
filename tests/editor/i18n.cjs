@@ -70,7 +70,7 @@ if (nav) Object.defineProperty(globalThis, "navigator", nav); else delete global
 const read = f => JSON.parse(fs.readFileSync(require("../support/app-source-paths.cjs").appFileFrom(app, "locales", f), "utf8"));
 const en = read("en.json"), xa = read("en-XA.json"), keys = Object.keys(en).filter(k => k[0] !== "@");
 assert.ok(keys.length > 900, "the shell is extracted: " + keys.length + " keys");
-const boardStatus = ["status.region_split_assign_substacks_in_layer_stack_man", "status.set_the_board_perimeter_first"];
+const boardStatus = ["status.set_the_board_perimeter_first"];
 for (const k of ["menu.file", "menu.new_project_more", "cmd.new", "cmd.history-object", "status.ready",
   "common.cancel", "prefs.general", "start.blank_project", "prefs.language", ...boardStatus])
   assert.ok(k in en, "en.json has " + k);
@@ -143,6 +143,7 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(D.translate("Cancel", ["prefs"]), xa["common.cancel"], "every scope has the common buttons");
   assert.equal(D.translate("Sensor board", ["shell"]), "Sensor board", "data is left alone");
   assert.equal(D.translate("12.5 mm", ["status"]), "12.5 mm");
+  assert.equal(D.translate(xa["prefs.units_key_help"]), xa["prefs.units_key_help"], "a translated template stays translated outside its namespace");
   assert.equal(I.text("Ready", "status"), xa["status.ready"], "text() uses the DOM module's lookup");
   // Every menu item in index.html that is not data has a translation.
   const html = fs.readFileSync(path.join(app, "index.html"), "utf8");

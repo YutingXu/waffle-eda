@@ -9,6 +9,7 @@ const {checkStepShell}=require("../support/step-shell.cjs");
 for(const m of ["model","parts","pcb-appearance","pcb-pours","rules","stackup","board-shape","rigid-flex","zip","fab-outputs","step-export","flex-fold","step-import"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const S=WaffleSTEP,ST=WaffleStackup,RF=WaffleRigidFlex,F=WaffleFlexFold,SI=WaffleSTEPImport,A=Waffle;
 const log=(...a)=>(globalThis.console?.log||globalThis.print||(()=>{}))(...a);
+const topOf=(p,doc)=>WaffleGeometryMaterial.datum(doc,new Map(p.library.map(d=>[d.id,d]))).top;
 const near=(a,b,e,m)=>assert.ok(Math.abs(a-b)<=e,(m?m+": ":"")+a+" vs "+b);
 
 function project(bends){
@@ -52,8 +53,8 @@ const box=r=>r.bbox.map(v=>+v.toFixed(3));
   // Flat spans 100 mm; folded 90° the far end stands up: shorter in x, taller in z.
   near(rf.bbox[3]-rf.bbox[0],100,1e-3);assert.ok(rF.bbox[3]-rF.bbox[0]<80,"folded is shorter");assert.ok(rF.bbox[5]>30,"folded stands up: "+rF.bbox[5]);
   // The folded export matches the 3D view's fold at the far end (U2 rides the fold).
-  const P=F.plan(doc,new Map(p.library.map(d=>[d.id,d])),{}),far=P.fixed===P.piece([10,15])?[85,15]:[15,15];
-  const m=S.model(p,doc,{fold:1}),u=m.parts.find(x=>x.ref===(far[0]>50?"U2":"U1")),want=F.pointAt(P,[far[0],-far[1],m.board.thickness],1).p;
+  const P=F.plan(doc,new Map(p.library.map(d=>[d.id,d]))),far=P.fixed===P.piece([10,15])?[85,15]:[15,15];
+  const m=S.model(p,doc,{fold:1}),u=m.parts.find(x=>x.ref===(far[0]>50?"U2":"U1")),want=F.pointAt(P,[far[0],-far[1],topOf(p,doc)-ST.layerDepths(doc.stackup).find(l=>l.row.key==="Top").z],1).p;
   for(let k=0;k<3;k++)near(u.matrix[12+k],want[k],1e-6,"component origin follows the fold");
   assert.ok(Math.abs(u.matrix[10])<1e-6,"the far part stands vertical");
   assert.match(fold.notes.join(" "),/Folded at 100 %/);
@@ -74,16 +75,95 @@ const box=r=>r.bbox.map(v=>+v.toFixed(3));
   // Far end level again and raised: the top bound is the far rigid end.
   assert.equal(r.stats.solids,c.solids);
 }
-// An embedded STEP model rides the fold too; a hole inside the bend zone is left out with a note.
+// An embedded STEP model rides the fold too; a hole inside the bend zone is cut through the curved solids.
 {
   const {project:p,doc}=project([{a:[50,0],b:[50,30],angle:90,radius:3,name:"B1"}]);
   const stepText=S.export({name:"M",documents:[(()=>{const d=A.sheet("pcb","M");d.outline=[[-2,-2],[2,-2],[2,2],[-2,2]];return d;})()],library:[]},null,{deterministic:true});
   p.library.push({id:"m",name:"M",prefix:"U",footprint:{name:"M",pads:[{number:"1",x:0,y:0,w:1,h:1}],model3d:{stepText,offset:[0,0,0],rotation:[0,0,0]}}});
   doc.items.push({id:"m1",kind:"part",def:"m",ref:"M1",x:10,y:10,angle:0},{id:"hz",kind:"via",x:50,y:15,diameter:.8,drill:.4});
   const out=S.build(p,doc,{deterministic:true,fold:1}),c=checkStepShell(S.parse(out.text),{folded:true}),r=SI.tessellate(out.text);
-  assert.match(out.notes.join(" "),/hole or cutout crossing a bend zone/);
-  const P=F.plan(doc,new Map(p.library.map(d=>[d.id,d])),{}),m=S.model(p,doc,{fold:1}),mp=m.parts.find(x=>x.ref==="M1"),want=F.pointAt(P,[10,-10,m.board.thickness],1).p;
+  assert.doesNotMatch(out.notes.join(" "),/omitted/);
+  const board=o=>vol({parts:S.mesh(S.model(p,doc,{fold:1,...o}),{tolerance:1e-4}).parts.filter(q=>q.kind==="board")});
+  near(board({holes:false})-board({}),Math.PI*(.04*.05+2*.09*1.51),2e-3,"all three holes");
+  const P=F.plan(doc,new Map(p.library.map(d=>[d.id,d]))),m=S.model(p,doc,{fold:1}),mp=m.parts.find(x=>x.ref==="M1"),want=F.pointAt(P,[10,-10,topOf(p,doc)-ST.layerDepths(doc.stackup).find(l=>l.row.key==="Top").z],1).p;
   assert.notEqual(P.piece([10,15]),P.fixed,"the left end folds");for(let k=0;k<3;k++)near(mp.matrix[12+k],want[k],1e-6,"model origin follows the fold");
   assert.ok(r.stats.solids>=c.solids-1,"merged model solids read back");log("with a STEP model:",JSON.stringify(c),out.notes.length,"notes");
 }
+// An all-flex board has no regions: it folds all the same, and a stiffener with its own outline is a body of its own.
+{
+  const doc=A.sheet("pcb","FPC"),p={name:"FPC",documents:[doc],library:[]};doc.outline=[[0,0],[60,0],[60,12],[0,12]];
+  const st=ST.preset(2);delete st.derived;
+  doc.stackup=ST.normalize({version:1,main:{name:"FPC",flex:true},layers:ST.flexLayers(["Top","Bottom"],st.layers.filter(ST.isCopper)),bends:[{id:"b",name:"B",a:[30,0],b:[30,12],angle:90,radius:2}]});
+  const before=SI.tessellate(S.build(p,doc,{deterministic:true}).text);
+  RF.addStiffener(doc,{name:"Tail",side:"Bottom",thickness:.3,material:"FR-4",points:[[48,1],[59,1],[59,11],[48,11]]});
+  const text=S.build(p,doc,{deterministic:true}).text,flat=SI.tessellate(text),fold=S.build(p,doc,{deterministic:true,fold:1}),folded=SI.tessellate(fold.text);
+  checkStepShell(S.parse(text),{folded:true});checkStepShell(S.parse(fold.text),{folded:true});
+  assert.equal(flat.stats.solids,before.stats.solids+1);near(vol(flat)-vol(before),11*10*.3,1e-3,"stiffener volume");
+  // It lies on the face of the coverlay: under the copper and coverlay the board's own solid leaves out.
+  const L=RF.regionsResolved(doc,new Map()).regions[0].layers,base=L.filter(l=>l.type==="Dielectric").at(-1).z1;
+  near(before.bbox[2]-flat.bbox[2],L.at(-1).z1-base+.3,1e-5,"below the board");assert.ok(L.at(-1).z1-base>.05);
+  // A hole across its edge cuts the stiffener as it cuts the board.
+  doc.items.push({id:"v",kind:"via",x:48.3,y:6,diameter:1.6,drill:1,layer:"Multi",net:"S"});
+  const cut=S.build(p,doc,{deterministic:true});checkStepShell(S.parse(cut.text),{folded:true});
+  const past=Math.acos(-.3/.5)*.25+.3*Math.sqrt(.25-.09); // the part of the hole over the stiffener, whose edge is 0.3 mm left of its centre
+  near(vol(flat)-vol(SI.tessellate(cut.text)),Math.PI*.25*L.find(l=>l.type==="Dielectric").thickness+past*.3,2e-3,"the hole in the board and in the stiffener");
+  assert.ok(folded.bbox[5]-folded.bbox[2]>20,"folded: "+box(folded));
+}
 
+// Bends that take only part of the board or do not have the width they need: the export folds as the 3D view does.
+{
+  const comb=[[0,0],[60,0],[60,8],[25,8],[25,12],[60,12],[60,20],[0,20]],plain=[[0,0],[60,0],[60,20],[0,20]],B=(name,a,b,angle,radius)=>({name,a,b,angle,radius});
+  const extent=parts=>{const b=[Infinity,Infinity,Infinity,-Infinity,-Infinity,-Infinity];for(const {positions:P} of parts)P.forEach((v,i)=>{b[i%3]=Math.min(b[i%3],v);b[3+i%3]=Math.max(b[3+i%3],v);});return b;};
+  for(const [name,outline,bends,said] of [["one arm, beside the slot",comb,[B("A",[26,0],[26,8],90,2)],/A needs .* beside a slot/],["beside the rigid part",plain,[B("A",[20.6,0],[20.6,20],90,2)],/beside a rigid region/],
+    ["two askew",plain,[B("A",[30,0],[38,20],120,2),B("B",[50,0],[46,20],-60,1)],null]]){
+    const doc=A.sheet("pcb","Arms"),st=ST.preset(4),p={name:"Arms",documents:[doc],library:[]};delete st.derived;doc.outline=outline;
+    st.substacks=[{id:"flex",name:"Flex",flex:true,layers:ST.flexLayers(["Top","Bottom"],st.layers.filter(ST.isCopper))}];
+    st.regions=[{id:"L",name:"L",stack:"main",points:[[0,0],[20,0],[20,20],[0,20]]},{id:"X",name:"X",stack:"flex",points:[...outline.filter(q=>q[0]>0),[20,20],[20,0]]}];
+    doc.stackup=ST.normalize(JSON.parse(JSON.stringify(st)));for(const b of bends)RF.addBend(doc,b);
+    doc.items=[["t","Top",4],["b","Bottom",18]].map(([id,layer,y])=>({id,kind:"track",layer,net:"A",width:.4,points:[[5,y],[58,y]]}));
+    const o={deterministic:true,copper:true},view=F.fold(S.mesh(S.model(p,doc,o),{tolerance:1e-3}).parts,{doc,project:p,t:1}),m=S.model(p,doc,{...o,fold:1}),step=S.mesh(m,{tolerance:1e-3}).parts;
+    checkStepShell(S.parse(S.build(p,doc,{...o,fold:1}).text),{folded:true});
+    for(const kind of ["board","copper"]){const [a,b]=[step,view].map(list=>list.filter(q=>q.kind===kind));extent(a).forEach((v,i)=>near(v,extent(b)[i],.01,name+", "+kind+" "+i));near(vol({parts:a}),vol({parts:b}),.03,name+", "+kind);}
+    if(said)assert.match(m.notes.join(" "),said,"what the fold could not do is said");
+  }
+}
+
+// Random boards: rigid and flex regions side by side, cutouts, holes and tracks anywhere, also across a region's edge or
+// a bend. What a solid must hold is counted apart from it, line by line across the board: the length of each region that
+// no cutout or hole takes. Flat and folded solids are closed, and folding keeps the volume.
+{
+  const {random}=require("../pcb/support/copper-truth/boards.cjs");
+  for(let seed=1;seed<=8;seed++){
+    const r=random(seed),pick=(a,b,step)=>+(a+Math.floor(r()*((b-a)/step+1))*step).toFixed(3),H=20,xs=[0,pick(15,25,.5),pick(45,55,.5),80];
+    const doc=A.sheet("pcb","Random");doc.outline=[[0,0],[80,0],[80,H],[0,H]];
+    const st=ST.preset(4);delete st.derived;const cu=st.layers.filter(ST.isCopper),keys=r()<.5?["Top","Bottom"]:["Inner 1","Inner 2"];
+    st.substacks=[{id:"flex",name:"Flex",flex:true,layers:ST.flexLayers(keys,cu)}];
+    st.regions=[["L","main"],["X","flex"],["R","main"]].map(([id,stack],i)=>({id,name:id,stack,points:[[xs[i],0],[xs[i+1],0],[xs[i+1],H],[xs[i],H]]}));
+    doc.stackup=ST.normalize(JSON.parse(JSON.stringify(st)));
+    const bend=(xs[1]+xs[2])/2;RF.addBend(doc,{name:"B",a:[bend,0],b:[bend,H],angle:pick(-150,150,30)||90,radius:pick(1,3,.5)});
+    // Cutouts in the lower half, drills in the upper one, so that none meet.
+    const at=[xs[1],bend,xs[2],pick(5,75,.5)],cutouts=at.filter(()=>r()<.5).map(x=>{const w=pick(1,4,.5),y=pick(11,14,.5);return [x-w/2,y,x+w/2+.25,y+pick(1,4,.5)];}).filter((c,i,all)=>all.every((d,j)=>j>=i||c[0]>d[2]+.1||c[2]<d[0]-.1));
+    if(cutouts.length)WaffleBoardShape.apply(doc,{contour:WaffleBoardShape.polySegments(doc.outline,true),cutouts:cutouts.map(([a,b,c,d])=>WaffleBoardShape.polySegments([[a,b],[c,b],[c,d],[a,d]],true))},"test");
+    const drills=at.map((x,i)=>({x:x+pick(-.4,.4,.1),y:3+i*2,d:pick(.4,1.6,.2)}));
+    doc.items=drills.map((h,i)=>({id:"h"+i,kind:"via",x:h.x,y:h.y,diameter:h.d+.4,drill:h.d,net:""}));
+    const layer=keys[0],width=.4;doc.items.push({id:"t",kind:"track",layer,net:"A",width,points:[[5,1],[bend+pick(-2,6,.5),1]]});
+    const reach=doc.items.at(-1).points[1][0]-5,p={name:"Random",documents:[doc],library:[]};
+    const taken=y=>cutouts.filter(c=>y>c[1]&&y<c[3]).map(c=>[c[0],c[2]]).concat(drills.filter(h=>Math.abs(y-h.y)<h.d/2).map(h=>{const s=Math.sqrt(h.d*h.d/4-(y-h.y)**2);return [h.x-s,h.x+s];}));
+    const area=(a,b)=>{const n=8000;let sum=0;for(let k=0;k<n;k++)sum+=b-a-taken((k+.5)*H/n).reduce((s,[c,d])=>s+Math.max(0,Math.min(b,d)-Math.max(a,c)),0);return sum*H/n;};
+    const flatParts=S.mesh(S.model(p,doc,{}),{tolerance:1e-4}).parts,flexLayers=doc.stackup.substacks[0].layers,pi=flexLayers.filter(l=>l.type==="Dielectric").reduce((s,l)=>s+l.thickness,0);
+    const main=ST.layerDepths(doc.stackup).filter(l=>l.row.type==="Dielectric"),thick=[main.at(-1).end-main[0].z,pi+(flexLayers.filter(ST.isCopper).length>2?.035:0)];
+    ["L","X","R"].forEach((name,i)=>near(vol({parts:flatParts.filter(q=>q.name===name||q.name.startsWith(name+" "))}),area(xs[i],xs[i+1])*thick[i===1?1:0],.03,"seed "+seed+" region "+name));
+    for(const fold of [0,.5,1]){
+      const o={deterministic:true,copper:true,vias:true,fold},out=S.build(p,doc,o),m=S.model(p,doc,o);
+      checkStepShell(S.parse(out.text),{folded:true});
+      assert.doesNotMatch(out.notes.join(" "),/omitted|could not/);
+      const parts=S.mesh(m,{tolerance:1e-4}).parts;
+      near(vol({parts:parts.filter(q=>q.kind==="board")}),vol({parts:flatParts}),.05,"seed "+seed+" folded "+fold);
+      near(vol(SI.tessellate(out.text)),vol({parts}),.15,"seed "+seed+" STEP and mesh");
+      const copper=m.layers.find(l=>l.key===layer);
+      if(layer==="Top"){const only={...doc,items:doc.items.filter(i=>i.id==="t")},track=S.mesh(S.model({...p,documents:[only]},only,o),{tolerance:1e-4}).parts.find(q=>q.kind==="copper");
+        near(vol({parts:[track]}),(reach*width+Math.PI*width*width/4)*.035,2e-3,"seed "+seed+" the whole track at "+fold);}
+      else assert.ok(copper.prisms.length>=2,"inner copper on the outside of the flex");
+    }
+  }
+}

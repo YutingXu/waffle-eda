@@ -2,7 +2,7 @@
 // The user's own keys in the Keyboard shortcuts dialog, with real keys and clicks: a recording ends when the user goes
 // elsewhere, an import is checked and asked about before it replaces anything, a typed context is never lost, and what
 // is wrong with a key is said in one sentence. Then the menus of an extension follow the same contexts as its keys.
-// Run: node tests/editor/browser-shortcuts-dialog.cjs (NODE_PATH for Playwright Core).
+// Run: node tests/editor/browser-shortcuts-dialog.cjs (NODE_PATH for Playwright Core). ONLY=<text> runs the cases whose name contains it.
 const assert = require("node:assert/strict"), path = require("node:path");
 const {pathToFileURL} = require("node:url");
 
@@ -21,6 +21,7 @@ const {pathToFileURL} = require("node:url");
     const record = async id => { await row(id).hover(); await row(id).locator(".km-add").click(); await recorder.waitFor(); };
     // Each case starts from the set's own keys, in a dialog that has just been opened.
     const test = async (name, run, mac = false) => {
+      if (process.env.ONLY && !name.includes(process.env.ONLY)) return;
       try {
         await page.evaluate(() => document.querySelectorAll("dialog[open]").forEach(d => d.close())); await page.waitForFunction(() => !document.querySelector(".keymap-dialog"));
         await page.evaluate(mac => { WaffleKeymap.setPlatform(mac ? "mac" : ""); WaffleKeymap.resetAll(); WaffleKeymap.setPreset("altium"); WaffleKeymap.open({}); }, mac);
@@ -69,6 +70,41 @@ const {pathToFileURL} = require("node:url");
     await test("a settings file without a key map in it leaves the keys alone and says so", async () => {
       const r = await page.evaluate(() => { WaffleKeymap.addBinding("save", "F9"); return WafflePrefs.importSettings({format: "atrium-settings", version: 1, prefs: {}, keymap: {}}); });
       assert.ok((await keys("save")).includes("F9")); assert.match(r.skipped.join(), /key map/); assert.ok(!r.applied.includes("key map"));
+    });
+
+    await test("a run of new commands draws the list once, and the user's own change at once", async () => {
+      const r = await page.evaluate(async () => {
+        const row = () => document.querySelector('.keymap-dialog tr[data-command="toggle-units"]'), first = row(), out = {};
+        const all = Array.from({length: 20}, (_, i) => WaffleKeymap.registerCommand({id: "test.run-" + i, title: "Run " + i, defaultKeys: ["Mod+Alt+Shift+F" + (i % 12 + 1)]}));
+        out.held = row() === first; await new Promise(done => setTimeout(done, 400));
+        out.drawn = row() !== first && !!document.querySelector('.keymap-dialog tr[data-command="test.run-19"]');
+        const second = row(); WaffleKeymap.addBinding("toggle-units", "F9"); out.own = row() !== second;
+        all.forEach(c => c.dispose()); return out;
+      });
+      assert.deepEqual(r, {held: true, drawn: true, own: true});
+    });
+    await test("Import all settings asks once before it replaces custom keys", async () => {
+      const text = JSON.stringify({format: "atrium-settings", version: 1, prefs: {"pcb.snapRadius": 17}, keymap: JSON.parse(file)});
+      const settings = async (own, answer) => {
+        await page.evaluate(own => { document.querySelectorAll("dialog[open]").forEach(d => d.close()); WaffleKeymap.resetAll(); WaffleKeymap.setPreset("altium"); if (own) WaffleKeymap.addBinding("save", "F9"); WafflePrefs.reset(["pcb.snapRadius"]); }, own); await page.evaluate(() => WafflePrefs.open("general"));
+        const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", {name: "Import all settings…"}).click()]); await chooser.setFiles({name: "set.json", mimeType: "application/json", buffer: Buffer.from(text)});
+        const question = page.locator("dialog[open]").filter({hasText: "Your custom shortcuts and the key preset are replaced"}); if (answer) { await question.getByRole("button", {name: answer, exact: true}).click(); await question.waitFor({state: "detached"}).catch(() => {}); } await page.waitForTimeout(200); assert.equal(await question.count(), 0, "asked once at most");
+        assert.equal(await page.evaluate(() => WafflePrefs.get("pcb.snapRadius")), 17, "the other settings are imported"); return page.evaluate(() => [WaffleKeymap.preset(), document.querySelector("dialog[open]").textContent]);
+      };
+      let [preset, said] = await settings(true, "Cancel"); assert.equal(preset, "altium"); assert.ok((await keys("save")).includes("F9")); assert.match(said, /skipped key map \(your shortcuts are kept\)/);
+      [preset, said] = await settings(true, "Import"); assert.equal(preset, "kicad"); assert.deepEqual(await keys("undo"), ["F8"]); assert.match(said, /Imported set\.json: [^·]*key map/);
+      [preset] = await settings(false); assert.equal(preset, "kicad");
+    });
+    await test("what a held modifier key opens closes when its key-up is lost", async () => {
+      const lose = how => page.evaluate(how => { if (how === "blur") return dispatchEvent(new Event("blur")); Object.defineProperty(document, "hidden", {configurable: true, value: true}); document.dispatchEvent(new Event("visibilitychange")); delete document.hidden; }, how);
+      const at = () => page.evaluate(() => WaffleNavHost.doc().kind), switcher = page.locator(".vsk-switch"), next = () => page.locator('.work-menu[data-menu="window"] [data-action="doc-next"]');
+      await page.evaluate(async () => { document.querySelectorAll("dialog[open]").forEach(d => d.close()); await WaffleLazy.need("WaffleVSKeys"); const h = WaffleNavHost; for (const kind of ["schematic", "pcb"]) h.selectDocument(h.project().documents.find(d => d.kind === kind).id); h.canvas().focus(); });
+      for (const how of ["blur", "hidden page"]) {
+        const was = await at(); await page.keyboard.down("Control"); await lose(how); await page.locator('.work-menu[data-menu="window"] > summary').click(); await next().evaluate(n => n.click()); await page.waitForTimeout(200);
+        assert.equal(await switcher.count(), 0, how + ": the switcher stays open"); assert.notEqual(await at(), was, how + ": the menu entry goes to the next document"); await page.keyboard.up("Control");
+        // Open when the window is left, it closes without a switch.
+        const here = await at(); await page.keyboard.down("Control"); await page.evaluate(() => WaffleNavHost.act("doc-next")); await switcher.waitFor(); await lose(how); await switcher.waitFor({state: "detached"}); assert.equal(await at(), here); await page.keyboard.up("Control"); assert.equal(await at(), here);
+      }
     });
 
     const context = async text => { await page.evaluate(() => WaffleKeymap.setBindings("toggle-units", [{key: "F9"}])); await row("toggle-units").locator(".km-ctx").last().click(); await page.keyboard.type(text); };
@@ -130,13 +166,17 @@ const {pathToFileURL} = require("node:url");
         const p = Waffle.project("Keys", []), pcb = p.documents.find(d => d.kind === "pcb"); await WaffleNavHost.openProject(p); await WaffleNavHost.selectDocument(pcb.id);
         const X = WaffleExtensions, bar = (command, when) => ({command, title: command, when});
         globalThis.installing = X.install({"waffle-extension.json": JSON.stringify({id: "test.contexts", name: "Contexts", version: "1.0.0", apiVersion: 1, main: "main.js", permissions: ["ui:command"],
-          contributes: {commands: [{command: "ctx.go", title: "Go"}], menus: {tools: [bar("ctx.go", "pcb || schematic")], activeBar: [bar("ctx.go", "tool == measure"), bar("ctx.go", "pcb && !view3d")]}}}), "main.js": "exports.activate=()=>{}"}).then(() => "installed", e => e.message);
+          contributes: {commands: [{command: "ctx.go", title: "Go"}], keybindings: [{command: "ctx.go", key: "Alt+F9"}], menus: {tools: [bar("ctx.go", "pcb || schematic")], activeBar: [bar("ctx.go", "tool == measure"), bar("ctx.go", "pcb && !view3d")]}}}), "main.js": "exports.activate=()=>{}"}).then(() => "installed", e => e.message);
       });
       await page.locator("dialog.ext-consent[open], dialog[open]").last().getByRole("button", {name: /Install|Allow|Continue/}).first().click({timeout: 5000});
       assert.equal(await page.evaluate(() => installing), "installed");
       const tools = () => page.evaluate(() => [...document.querySelectorAll('.ext-tool[data-extension="test.contexts"]')].map(n => !n.hidden));
       const item = await page.evaluate(() => { const n = document.querySelector('.ext-menuitem[data-extension="test.contexts"]'), menu = n.closest("details.work-menu"); if (menu) menu.open = true; return new Promise(r => setTimeout(() => { const off = n.disabled; if (menu) menu.open = false; r(off); }, 100)); });
       assert.equal(item, false, "pcb || schematic is live on a board");
+      // Its menu entry shows its key, also after the user moved it.
+      const hint = () => page.evaluate(() => { WaffleKeymap.applyMenuHints(document.querySelector('.work-menu[data-menu="tools"]'), "pcb"); return document.querySelector('.ext-menuitem[data-extension="test.contexts"]').dataset.hint; });
+      const was = await hint(); await page.evaluate(() => WaffleKeymap.setBindings("ctx.go", ["Ctrl+F9"])); const now = await hint();
+      assert.ok(/F9/.test(was) && /F9/.test(now) && was !== now, "the extension's menu entry shows " + was + ", then " + now);
       const seen = {}, act = async a => { await page.evaluate(a => WaffleNavHost.act(a), a); await page.waitForTimeout(a === "view-3d" ? 2500 : 250); seen[a] = await tools(); };
       seen.start = await tools(); await act("measure"); await act("select"); await act("view-3d"); await act("view-2d");
       assert.deepEqual(seen, {start: [false, true], measure: [true, true], select: [false, true], "view-3d": [false, false], "view-2d": [false, true]});

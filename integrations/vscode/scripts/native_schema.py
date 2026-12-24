@@ -459,7 +459,9 @@ def metadata_defs():
     document = obj({
         "grid": PNM, "outline": seq(POINT), "notes": seq(TEXT), "origin": POINT, "thickness": PNM,
         "notesLayer": r("notesLayerValue"), "hopOvers": BOOL, "boardShape": r("boardShape"),
-        "stackup": obj({"version": POS, "layers": seq(r("layerValue")), "drillPairs": seq(obj())}),
+        "stackup": obj({"version": POS, "layers": seq(r("layerValue")), "drillPairs": seq(obj()),
+                        "bends": seq(obj({"a": POINT, "b": POINT, "angle": ANGLE,
+                                          "bendAngle": integer(-180 * 10**9, 180 * 10**9, "Written beside an angle of half a turn that folds down: -180 degrees.")}))}),
         "pcbDrawing": obj({"pours": seq(r("copperRegionValue")), "annotations": obj(), "nativeText": BOOL}),
         "bodyModels": seq(r("modelAliasValue")), "bodies3d": seq(r("bodyValue")),
         "panel": panel, "drawing": drawing, "sheet": r("sheetSettings"), "parameters": obj(),

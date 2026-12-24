@@ -47,7 +47,7 @@ globalThis.WaffleActiveBar = (() => {
   function cancel(refocus = true) {
     const b = want; want = null;
     b?.setAttribute("aria-expanded", "false");
-    if (refocus) b?.focus();
+    if (refocus && b) G.WaffleShell.opener(b).focus();
   }
   function open(button) {
     if (M()) return M().open(button);
@@ -75,7 +75,7 @@ globalThis.WaffleActiveBar = (() => {
     // import or Reset all that changes the bar or its faces redraws it, also before the bar code loads.
     const t = G.WaffleI18n?.define?.({"bars.toolbars": "Toolbars"}) || (() => "Toolbars");
     G.WaffleLazy.need("WafflePrefs").then(P => {
-      P.registerPage?.({id:"toolbars", title:t("bars.toolbars"), order:4.2, keywords:"toolbars active bar status bar customise customize buttons tools flyout overflow macros coordinates grid snap zoom problems",
+      P.registerPage?.({id:"toolbars", title:t("bars.toolbars"), order:4.2, follows:true, keywords:"toolbars active bar status bar customise customize buttons tools flyout overflow macros coordinates grid snap zoom problems",
         resetKeys:["workbench.bars", "workbench.barFaces", "workbench.statusBar"], render(c, api) {
           // A body Preferences discards before the page code loads (a search's) is not drawn.
           let stop = null, gone = false;
@@ -91,7 +91,7 @@ globalThis.WaffleActiveBar = (() => {
       const b = e.target.closest?.(".tool.has-flyout");
       if (!b || e.button !== 0) return;
       clearTimeout(pressTimer);
-      pressTimer = setTimeout(() => {suppress = true; open(b);}, 380);
+      pressTimer = setTimeout(() => {suppress = true; G.WaffleShell.focusEditor(); open(b);}, 380);
     });
     for (const t of ["pointerup", "pointerleave", "pointercancel"]) bar.addEventListener(t, () => clearTimeout(pressTimer));
     bar.addEventListener("click", e => {if (suppress) {suppress = false; e.preventDefault(); e.stopPropagation();}}, true);

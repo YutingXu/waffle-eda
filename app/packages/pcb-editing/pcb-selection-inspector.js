@@ -356,8 +356,8 @@ globalThis.WafflePCBSelectionInspector = (() => {
       const distance = K.field({type: "number", unit: "px", value: snapPrefs.radius, label: "Snap distance in pixels"}), n = distance.querySelector("input");
       n.min = "2"; n.max = "40";
       n.onchange = () => {changeSnap("radius", n.value); n.value = String(snapPrefs.radius);};
-      const listeners = new AbortController(), surface = globalThis.WaffleSurfaceMotion;
-      const pop = K.popover({title: "Snap options", onClose: () => { close(); anchor?.focus?.(); }, body: [check("grid", "Snap to grid"), objects,
+      const listeners = new AbortController(), surface = globalThis.WaffleSurfaceMotion, back = globalThis.WaffleShell.opener(anchor);
+      const pop = K.popover({title: "Snap options", onClose: () => { close(); back?.focus?.(); }, body: [check("grid", "Snap to grid"), objects,
         K.section("Object hotspots", {quiet: true}, ...[["pads", "Pad centres"], ["vias", "Via centres"], ["tracks", "Track vertices"], ["outline", "Board outline vertices"]].map(([k, label]) => check(k, label))),
         K.propRow("Distance", distance)]});
       pop.classList.add("pcb-edit-snap-pop");

@@ -105,8 +105,7 @@ globalThis.WaffleNetsPanel = (() => {
     C.setChecked("net-colours", override);
     globalThis.WaffleNetsTable?.syncOverride(override);
     host?.invalidate();
-    const key = globalThis.WaffleKeymap?.hintFor("net-colours", "pcb");
-    host?.info("Net colour override " + (override ? "on" : "off") + (key ? " (" + key + ")" : ""));
+    host?.info("Net colour override " + (override ? "on" : "off") + "[ ({net-colours})]");
   }
   function withTable(use) {
     if (globalThis.WaffleNetsTable) return use(WaffleNetsTable);

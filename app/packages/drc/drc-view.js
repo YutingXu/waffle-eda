@@ -225,12 +225,12 @@ globalThis.WaffleDRCView = (() => {
       // Most findings are only counted (tally), and get that form when they are listed.
       const held = new WeakMap();
       a = v => {
-        if (!v || typeof v !== "object") return K.fromDRC(v, d.id);
+        if (!v || typeof v !== "object") return WaffleDRCFindings.fromDRC(v, d.id);
         let x = held.get(v);
-        if (x === undefined) held.set(v, x = K.fromDRC(v, d.id));
+        if (x === undefined) held.set(v, x = WaffleDRCFindings.fromDRC(v, d.id));
         return x;
       };
-      adapters.set(d.id, Object.assign(a, {doc: d.id, tally: K.drcTally}));
+      adapters.set(d.id, Object.assign(a, {doc: d.id, tally: WaffleDRCFindings.tally}));
     }
     return a;
   }

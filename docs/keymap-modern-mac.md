@@ -189,7 +189,7 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `[` | Length tuning: sawtooth rounding − | While length tuning | Previous copper layer. |
 | `]` | Length tuning: sawtooth rounding + | While length tuning | Figma: ] and [ move through layers. Next copper layer (also while routing). |
 | `Shift+Space` | Corner mode while moving | Either while dragging or while moving or placing objects, not routing, nothing to rotate | While routing: which end the corner goes on (Altium's Space; Space pans here). While dragging: corner mode. |
-| `Tab` | Properties of the moving object | Canvas focused, either while moving or placing objects or while dragging or while placing, tool has no properties, not tuning | Properties of the active tool or the object being placed (routing width, via, component, net label, port); while length tuning, tuning properties. |
+| `Tab` | Properties of the moving object | Canvas focused, while a tool or a drag is under way, tool has no properties, not tuning | Properties of the active tool or the object being placed (routing width, via, component, net label, port); while length tuning, tuning properties. |
 | `Left` | Nudge selection left | Canvas focused, something selected, not placing | Figma: arrows nudge the selection. While placing: step the cursor. Nothing selected: pan. |
 | `Shift+Left` | Nudge selection left ×10 | Canvas focused, something selected, not placing | ×10. |
 | `Left` | Step cursor left | Canvas focused, while placing | Figma: arrows nudge the selection. While placing: step the cursor. Nothing selected: pan. |
@@ -214,7 +214,7 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Shift+Down` | Step cursor down ×10 | Canvas focused, while placing | ×10. |
 | `Down` | Pan view down | Canvas focused, nothing selected, not placing | As ←. |
 | `Shift+Down` | Pan view down (fast) | Canvas focused, nothing selected, not placing | ×10. |
-| `Space` | Pan while held | Always | Figma: hold Space and move to pan, in every tool. |
+| `Space` | Pan (hold and drag) | Always | Figma: hold Space and move to pan, in every tool. |
 | `Enter` | Place at cursor | Canvas focused, while placing | Finder: Return renames. With a selection, Enter edits its designator or net; while placing, it places at the keyboard cursor. |
 | `Enter` | Select at cursor | Canvas focused, not placing, keyboard cursor shown, with the Select tool | Finder: Return renames. With a selection, Enter edits its designator or net; while placing, it places at the keyboard cursor. |
 | `Shift+F10` | Object context menu | Canvas focused | Context menu (Windows convention). |

@@ -263,7 +263,8 @@ globalThis.WaffleImpedancePlan = (() => {
     const spec = a.spec ? {...a.spec, ...(a.profile ? {profile: a.profile} : null)} : a.profile ? {profile: a.profile} : fail("impedance_plan needs a spec or a profile.");
     const stack = ST.get(doc, env.defsOf(p));
     const out = plan(stack, spec, {limits: ST.fabLimits(doc), clearance: a.clearance});
-    return {document_id: doc.id, read_only: true, units: {length: "mm", z: "ohm", delay: "ps/mm"}, derived_stack: !!stack.derived, ...out};
+    const hatched = I().hatchedReferenceNote(doc, out.layers.flatMap(r => r.reference.filter(Boolean)));
+    return {document_id: doc.id, read_only: true, units: {length: "mm", z: "ohm", delay: "ps/mm"}, derived_stack: !!stack.derived, ...out, notes: hatched ? [hatched] : []};
   }
 
   return Object.freeze({plan, parseSpec, cleanSpec, headless});

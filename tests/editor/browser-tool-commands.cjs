@@ -72,7 +72,7 @@ const LIB = {altium: {}, vscode: {}, rts: {}, classic: {cw: ["Shift+Space", "r"]
       await keys(set);
       await check(set + ", pad", async () => {
         await setup(); await move([30, 10]); await act("pcb-pad");
-        const first = K.ccw[0], shown = await run(() => WaffleKeymap.hintFor("rotate-ccw", "pcb", {tool: "pcb-draw", count: 0}));
+        const first = K.ccw[0], shown = await run(() => WaffleKeymap.display(WaffleKeymap.hintKey("rotate-ccw", "pcb", {tool: "pcb-draw", count: 0})));
         assert.ok((await status()).includes(shown + " rotates"), "the prompt names the key: " + await status());
         for (const [list, by] of [[K.ccw, -90], [K.cw, 90]]) for (const k of list) { const was = (await shape()).angle; await key(k); assert.equal((await shape()).angle, (was + by + 360) % 360, k); }
         const was = (await shape()).angle; await hold(first, 3); assert.equal((await shape()).angle, (was + 270) % 360, first + ", held, turns once");
@@ -155,7 +155,7 @@ const LIB = {altium: {}, vscode: {}, rts: {}, classic: {cw: ["Shift+Space", "r"]
       const pads = kind === "footprint";
       await check(set + ", " + kind + " editor", async () => {
         await keys(set); await lib(kind);
-        const shown = await run(at => WaffleKeymap.hintFor("rotate-ccw", "schematic"), 0), names = (await state()).keys; assert.ok(names.replace(/\s/g, "").includes((pads ? "Rotate" : "Rotatepin") + shown.replace(/\s/g, "")), "the footer names the key: " + names);
+        const shown = await run(at => WaffleKeymap.display(WaffleKeymap.hintKey("rotate-ccw", "schematic")), 0), names = (await state()).keys; assert.ok(names.replace(/\s/g, "").includes((pads ? "Rotate" : "Rotatepin") + shown.replace(/\s/g, "")), "the footer names the key: " + names);
         for (const [list, by] of [[ccw, 270], [cw, 90]]) for (const k of list) {
           const was = (await state()).angle, both = k === pan; await hold(k, 3, async () => assert.equal((await state()).angle, both ? was : (was + by) % 360, k + ", down")); assert.equal((await state()).angle, (was + by) % 360, k + ", held, turns once");
         }
@@ -174,7 +174,7 @@ const LIB = {altium: {}, vscode: {}, rts: {}, classic: {cw: ["Shift+Space", "r"]
         // Nothing is selected: a letter of a command that has nothing to do is the tool's, and what the set takes names no tool.
         for (const [k, tool] of [["r", "rect"], ["p", pads ? "pad" : "pin"], ["v", "select"], ...(pads ? [] : [["g", "polygon"], ["n", "pin-array"]])]) { await key(k); assert.equal((await state()).tool, tool, k); }
         assert.equal((await state()).letters.includes("N"), !pads || set !== "kicad", (await state()).letters);
-        await key("p"); const inHand = await run(() => WaffleKeymap.hintFor("rotate-ccw", "schematic", {tool: "place", held: true, count: 0})); if (!pads) assert.ok((await state()).hint.includes(inHand), (await state()).hint);
+        await key("p"); const inHand = await run(() => WaffleKeymap.display(WaffleKeymap.hintKey("rotate-ccw", "schematic", {tool: "place", held: true, count: 0}))); if (!pads) assert.ok((await state()).hint.includes(inHand), (await state()).hint);
         await key(hand); await page.locator("dialog[open] .fe-canvas").click({position: {x: 400, y: 100}}); await wait(); assert.equal(await run(() => { const p = lib.draft?.footprint.pads.at(-1) || lib.model.pins.at(-1); return p.angle ?? p.orientation; }), pads ? 270 : "down", "what is to be placed turns at once"); await key("Escape"); await key(undo);
         await key(save); assert.deepEqual(await state().then(s => [s.saved, s.open]), [1, false], "Save");
       });
@@ -265,6 +265,17 @@ const LIB = {altium: {}, vscode: {}, rts: {}, classic: {cw: ["Shift+Space", "r"]
     await check("in the hand it turns at once", async () => {
       await setup("pcb", ["a"]); await page.mouse.move(...await at([20, 20])); await page.mouse.down(); await page.mouse.move(...await at([26, 24]), {steps: 4}); await page.keyboard.down("Space"); await wait();
       assert.equal(await run(() => WaffleNavHost.panHeld()), false); await page.mouse.up(); await page.keyboard.up("Space"); await wait(); assert.equal(await angle(), 270);
+    });
+    await check("Space in a file from 0.8.7 where Pan has one more key", async () => {
+      const file = {format: "atrium-keys", version: 1, preset: "altium", bindings: {"pan-hold": [{key: "Space", when: "!routing && !rotatable"}, {key: "Q"}]}};
+      await run(file => { WaffleKeymap.importJSON(file); }, file);
+      for (const kind of ["pcb", "schematic"]) {
+        await setup(kind, ["a"]); await key("Space"); assert.equal(await angle(), 270, "tapped, on a " + kind); await pans("Space", "on a " + kind); await pans("q", "Q on a " + kind);
+        await setup(kind); await act("move-object"); await click([20, 20]); await move([24, 22]); await key("Space"); await click([24, 22]); assert.equal(await angle(), 270, "Move Object, on a " + kind); await key("Escape");
+      }
+      await run(async def => { const h = WaffleNavHost; await WaffleLazy.need("WaffleLibraryPanelUI"); globalThis.ed = WaffleLibraryPanelUI.openFootprintEditor({currentProject: h.project, edit: h.edit, info: h.info}, def); }, DEF); await wait(300);
+      const pads = () => run(() => JSON.stringify(ed.draft.footprint.pads.map(p => [p.x, p.y].map(n => Math.round(n * 100) / 100 + 0)))), was = await pads(); await run(() => ed.dialog.querySelector("canvas").focus());
+      await key("ControlOrMeta+a"); await key("Space"); assert.notEqual(await pads(), was, "tapped, in the footprint editor"); await run(() => ed.dialog.close()); await keys("altium");
     });
     await check("a release that never comes", async () => {
       for (const [how, turned] of [["blur", 0], ["hidden", 0], ["Meta", 270]]) for (const ids of [[], ["a"]]) {

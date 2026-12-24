@@ -159,7 +159,7 @@ globalThis.WaffleSchMarkers = (() => {
   const markerAt = (pane, x, y) => groupAt(pane, x, y)?.rep || null;
   // One status-bar line while a marker is hovered (no pop-up).
   const setLine = text => P().hoverStatus("erc", text);
-  const statusText = v => (v.severity === "hint" ? "Hint (" + (v.hint || "problem") + " after Compile)" : v.severity[0].toUpperCase() + v.severity.slice(1)) + " · " + K().title(v.check) + ": " + v.text;
+  const statusText = v => (v.severity === "hint" ? "Hint (" + (v.hint || "problem") + " after Compile)" : v.severity[0].toUpperCase() + v.severity.slice(1)) + " · " + G.WaffleFindings.title(v.check) + ": " + v.text;
   const busy = () => { try { return host.tool() !== "select" || !!host.drag?.(); } catch { return false; } };
   const paneOf = c => host?.panes?.().find(p => p.canvas === c) || null;
   function attach(h) {

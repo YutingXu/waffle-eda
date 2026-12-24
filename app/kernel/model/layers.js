@@ -315,6 +315,15 @@ globalThis.WaffleLayers = (() => {
     const span=copperInterval(item.fromLayer,item.toLayer,lookup);
     return span[0]>=0 && span[0]!==span[1] ? span : null;
   }
+  // The copper layers the drill of a pad or via passes through, whether or not it has a land there: a via's span, and
+  // every layer for a pad on Multi or on one copper layer (its land is there, its hole goes through the board). null
+  // without a drill, and for a pad on a layer that is no copper. What a back-drill takes away is WaffleViaStack's.
+  function holeSpan(item,parent){
+    if(!(item.drill>0))return null;
+    if(item.kind==="via")return copperSpan(item);
+    const layer=padLayer(parent,item);
+    return layer==="Multi"||index(layer)>=0?copperSpan(null):null;
+  }
   function onLayer(layer,active,item){
     if(layer===active)return true;
     const c=index(active);
@@ -331,5 +340,5 @@ globalThis.WaffleLayers = (() => {
   const isKeepout=item=>!!item&&(item.keepout===true||item.layer==="Keepout"||/^keep-?out/i.test(item.layer||""))&&item.kind!=="part"&&item.kind!=="label";
   return Object.freeze({index,name,keys,key,boardKey,keyed,keyedList,readFields,withLayers,footprintWith,read,keep,readDefinition,SETTINGS,readSettings,BOOKS,readRules,readProject,
     itemAsWritten,settingsAsWritten,definitionAsWritten,documentAsWritten,projectAsWritten,spellingsOf,named,asWritten,signed,unknownNotes,
-    padLayer,boardLayer,overlay,shapeLayer,copperInterval,copperSpan,onLayer,throughSpan,partialSpan,isKeepout});
+    padLayer,boardLayer,overlay,shapeLayer,copperInterval,copperSpan,holeSpan,onLayer,throughSpan,partialSpan,isKeepout});
 })();

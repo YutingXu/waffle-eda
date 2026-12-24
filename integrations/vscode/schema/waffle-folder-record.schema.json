@@ -2441,6 +2441,29 @@
               "items": {
                 "type": "object"
               }
+            },
+            "bends": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "a": {
+                    "$ref": "#/$defs/pointNm"
+                  },
+                  "b": {
+                    "$ref": "#/$defs/pointNm"
+                  },
+                  "angle": {
+                    "$ref": "#/$defs/clockwiseAngle"
+                  },
+                  "bendAngle": {
+                    "type": "integer",
+                    "minimum": -180000000000,
+                    "maximum": 180000000000,
+                    "description": "Written beside an angle of half a turn that folds down: -180 degrees."
+                  }
+                }
+              }
             }
           }
         },

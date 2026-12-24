@@ -353,7 +353,7 @@ globalThis.WaffleAutorouterV2 = (() => {
     const ends = new Map();
     const key = (x, y) => x.toFixed(5) + "," + y.toFixed(5);
     for (const t of out.add) if (t.kind === "track") for (const q of [t.points[0], t.points[t.points.length - 1]]) { const k = t.net + "|" + key(q[0], q[1]); if (!ends.has(k)) ends.set(k, new Set()); ends.get(k).add(t.layer); }
-    const keys = c.keys, next = [];
+    const keys = c.keys, next = [], limits = AR().regionLimits(work, defs, rules, () => 0);
     let changed = 0;
     for (const v of out.add) {
       if (v.kind !== "via" || v.fromLayer || v.microvia || fanIds.has(v.id)) { next.push(v); continue; }
@@ -367,7 +367,8 @@ globalThis.WaffleAutorouterV2 = (() => {
       if (!sp || sp.staggered || parts.some(q => (q.extra?.diameter ?? v.diameter) > v.diameter + 1e-9)) { next.push(v); continue; }
       if (parts.some(q => {
         const a = AR().copperIndex(q.fromLayer), b = AR().copperIndex(q.toLayer);
-        return !rules.permitsVia(v.net,{...v,...q.extra},[v.x,v.y],a >= 0 && b >= 0 ? [Math.min(a,b),Math.max(a,b)] : [0,127]);
+        const span = a >= 0 && b >= 0 ? [Math.min(a,b),Math.max(a,b)] : [0,127], via = {...v,...q.extra};
+        return !rules.permitsVia(v.net,via,[v.x,v.y],span) || !!limits?.viaDenial(v.net,[v.x,v.y],via.diameter,via.drill,span);
       })) { next.push(v); continue; }
       parts.forEach((q, i) => {
         const nv = {...v, id: i ? globalThis.Waffle.id() : v.id};

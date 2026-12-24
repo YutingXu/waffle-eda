@@ -28,6 +28,10 @@ const defs = new Map();
   close(n.zMax, want, .01);
   assert.equal(n.target, 50); assert.equal(n.source, "default");
   close(n.worstDev, (want - 50) / 50 * 100, .01, "deviation from the default target");
+  // Impedance over a hatched reference is solved for a solid plane, and the report says so.
+  const report = fillMode => SI.analyze(board([{...poly("g1", "GND", "Inner 1", 0, 0, 60, 40), fillMode}, poly("g2", "GND", "Inner 2", 0, 0, 60, 40), track("t1", "SIG", "Top", .2, [[5, 5], [25, 5]])]), defs);
+  assert.deepEqual(report("hatched").notes.filter(x => /hatched/.test(x)), ["The reference copper on Inner 1 is hatched. Impedance is calculated for a solid plane, so the real impedance is higher."]);
+  assert.ok(!report("solid").notes.some(x => /hatched/.test(x)));
   // Inner stripline between Inner 1 and Inner 2 is not possible here (no signal layer between):
   // a Bottom track references Inner 2.
   const doc2 = board([poly("g2", "GND", "Inner 2", 0, 0, 60, 40), track("b1", "B", "Bottom", .15, [[5, 5], [25, 5]])]);

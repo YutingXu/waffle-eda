@@ -13,19 +13,23 @@ for (const m of ["model", "altium-rules", "query", "rules", "connectivity", "drc
 const FP = WaffleFabPresets, ST = WaffleStackup, I = WaffleImpedance, J = WaffleOutputJobs, MIL = .0254;
 const APP = path.join(__dirname, "../../app"), GOLD = path.join(__dirname, "../goldens/fab-presets");
 const text = d => typeof d === "string" ? d : new TextDecoder().decode(d);
+const clone = v => JSON.parse(JSON.stringify(v));
 const date = new Date(Date.UTC(2026, 10, 19, 12, 0, 0));
 const json = JSON.parse(fs.readFileSync(path.join(APP, "packages", "fab-outputs", "presets", "jlcpcb.json"), "utf8"));
 
 // ---- data: format, every value sourced or marked unverified, loader in step with the JSON
 assert.equal(json.format, "atrium-fab-preset"); assert.equal(json.version, 1); assert.match(json.retrieved, /^\d{4}-\d{2}-\d{2}$/);
 for (const [k, s] of Object.entries(json.sources)) { assert.match(s.url, /^https:\/\//, k); assert.match(s.retrieved, /^\d{4}-\d{2}-\d{2}$/, k); }
-(function walk(o, where) {
-  if (Array.isArray(o)) return o.forEach((x, i) => walk(x, where + "[" + i + "]"));
+(function walk(o, where, sources) {
+  if (Array.isArray(o)) return o.forEach((x, i) => walk(x, where + "[" + i + "]", sources));
   if (!o || typeof o !== "object") return;
-  if ("v" in o) assert.ok(o.unverified === true ? typeof o.note === "string" && o.note.length > 10 : json.sources[o.src] || o.note, where + ": a value needs a source or an unverified note");
-  if ("src" in o && o.src !== null) assert.ok(json.sources[o.src], where + ": unknown source " + o.src);
-  for (const [k, v] of Object.entries(o)) if (k !== "sources") walk(v, where + "." + k);
-})(json, "jlcpcb");
+  if ("v" in o) assert.ok(o.unverified === true ? typeof o.note === "string" && o.note.length > 10 : sources[o.src] || o.note, where + ": a value needs a source or an unverified note");
+  if ("src" in o && o.src !== null) assert.ok(sources[o.src], where + ": unknown source " + o.src);
+  // A preset reads its file's sources and its own, and a variant its base's.
+  const own = FP.get(o.id)?.sources || sources;
+  for (const [k, v] of Object.entries(o)) if (k !== "sources") walk(v, where + "." + k, own);
+})(json, "jlcpcb", json.sources);
+for (const p of FP.list()) for (const [k, s] of Object.entries(p.sources)) { assert.match(s.url, /^https:\/\//, p.id + " " + k); assert.match(s.retrieved, /^\d{4}-\d{2}-\d{2}$/, p.id + " " + k); }
 const loader = fs.readFileSync(path.join(APP, "packages", "fab-outputs", "presets", "jlcpcb.js"), "utf8");
 assert.deepEqual(JSON.parse(loader.slice(loader.indexOf("define(") + 7, loader.lastIndexOf(");"))), json, "jlcpcb.js is generated from jlcpcb.json (scripts/fab-presets.py)");
 assert.throws(() => FP.readData({...json, version: 2}), /newer Waffle/);
@@ -186,6 +190,81 @@ for (const source of ["track", "footprint"]) {
   FP.apply(p, doc, pl, {defs});
   assert.equal(ST.copperLayers(doc, defs).length, 2); assert.equal(doc.fabPreset.id, "jlcpcb-4l");
 }
+// ---- flexible circuits
+const FPC = FP.list().filter(p => p.stackup.main?.flex);
+assert.deepEqual(FPC.map(p => p.id), ["jlcpcb-2l-fpc", "jlcpcb-2l-fpc-0.12", "jlcpcb-2l-fpc-0.19", "jlcpcb-2l-fpc-0.2", "jlcpcb-4l-fpc"]);
+for (const p of FPC) {
+  const L = p.stackup.layers.filter(l => l.type !== "Overlay"), cu = L.filter(ST.isCopper), t = L.reduce((s, l) => s + l.thickness, 0);
+  assert.deepEqual([L[0], L[1], L.at(-2), L.at(-1)].map(l => l.type), ["Coverlay", "Adhesive", "Adhesive", "Coverlay"], p.id);
+  assert.ok(L.filter(l => l.type === "Dielectric").every(l => l.material === "Polyimide" && l.dielectric === "Core"), p.id);
+  assert.equal(cu.length, p.layers, p.id);
+  assert.ok(Math.abs(t - FP.val(p.build.thickness)) <= .0065, p.id + " is " + t + " mm thick");
+  // Track and spacing follow the copper weight: 3, 3.5 and 4 mil for 12, 18 and 35 um.
+  const min = {.012: 3 * .0254, .018: 3.5 * .0254, .035: 4 * .0254}[cu[0].thickness], lim = FP.limits(p);
+  assert.ok(lim.track >= min - 1e-9 && lim.track - min < .002 && lim.space === lim.track, p.id + " track " + lim.track);
+}
+assert.equal(two.dataVersion, json.dataVersion, "the rigid presets keep their own data version");
+assert.equal(FP.get("jlcpcb-4l-fpc").retrieved, "2026-12-23");
+assert.match(FP.sourceOf(FPC[0], FPC[0].limits.edgeClearance).note, /stricter/);
+const flexRules = (p, doc) => Object.fromEntries(WaffleRules.stored(doc, p).list.filter(r => ["flexVias", "bendRadius", "bendKeepout", "stiffener", "flexBuild"].includes(r.type)).map(r => [r.type, r]));
+const bendLine = {id: "b1", name: "Fold", a: [20, -100], b: [20, 100], angle: 90, radius: 2, dynamic: false};
+{
+  // A flexible board with a bend line, one region, a material and a stiffener takes the stack and keeps them.
+  const p = sample(), doc = boardOf(p), defs = defsOf(p);
+  const extras = {main: {name: "Tail", flex: true}, bends: [bendLine], regions: [{id: "r1", name: "Tail", stack: "main", points: [[0, 0], [30, 0], [30, 20], [0, 20]]}],
+    stiffeners: [{id: "s1", name: "Connector", side: "Bottom", material: "Polyimide", thickness: .2, points: [[0, 0], [5, 0], [5, 5], [0, 5]]}]};
+  doc.stackup = ST.normalize({...ST.preset(2), ...extras});
+  // What the stack-up module carries over when the layers are replaced.
+  const carried = ST.plan(doc, defs, ST.get(doc, defs).layers.map(l => ({...l, source: l.key})), {project: p, drillPairs: [], extras: doc.stackup});
+  assert.ok(carried.ok, JSON.stringify(carried.problems));
+  const before = JSON.parse(JSON.stringify(carried.stackup));
+  const pl = FP.plan(p, doc, "jlcpcb-2l-fpc", {defs});
+  assert.ok(pl.stack.ok, pl.stack.problems.join()); assert.equal(pl.stack.turned, null);
+  FP.apply(p, doc, pl, {defs});
+  for (const k of ["main", "bends", "regions", "stiffeners"]) assert.deepEqual(doc.stackup[k], before[k], k + " stays");
+  assert.ok(doc.stackup.layers.some(l => l.type === "Coverlay"));
+  const r = flexRules(p, doc);
+  assert.deepEqual([r.flexBuild.coverlayExpansion, r.flexBuild.minWeb, r.flexVias.bendKeepout, r.bendRadius.static1, r.bendRadius.static2, r.bendRadius.staticMulti], [.1, .5, 1, 6, 12, 15]);
+  // Distances to the bend, and the stiffener beyond the pads, each with the page it came from.
+  assert.deepEqual([r.bendKeepout.keepout, r.bendKeepout.padKeepout, r.flexBuild.stiffenerGap, r.stiffener.padMargin], [2.5, 1.5, 2.5, 1]);
+  for (const k of ["partToBend", "padToBend", "stiffenerToBend", "stiffenerBeyondPad"]) { const l = FP.get("jlcpcb-2l-fpc").limits[k]; assert.ok(l.q && FP.get("jlcpcb-2l-fpc").sources[l.src], k); }
+  assert.equal(FP.plan(p, doc, "jlcpcb-2l-fpc", {defs}).noop, true, "re-applying changes nothing");
+  Waffle.validate(JSON.parse(JSON.stringify(p)));
+  // The rules reach the check: a 0.8 mm bend is under 12 x 0.104 mm.
+  const bend = radius => { doc.stackup = {...doc.stackup, bends: [{...doc.stackup.bends[0], radius}]}; return WaffleRules.drc(doc, defs, WaffleRules.stored(doc, p), {connections: null, project: p}).violations.filter(v => v.type === "bendRadius"); };
+  const saved = doc.stackup, at = [bend(.8), bend(2)];
+  assert.equal(at[0].length, 1); assert.match(at[0][0].ruleName, /^JLCPCB/); assert.equal(at[1].length, 0);
+  // Several stacks: the preset leaves them alone and says why.
+  doc.stackup = ST.normalize({...saved, substacks: [{id: "fx", name: "Flex", flex: true, layers: saved.layers}]});
+  const no = FP.plan(p, doc, "jlcpcb-2l-fpc", {defs});
+  assert.equal(no.stack.ok, false); assert.match(no.stack.problems[0], /not a rigid-flex build/); assert.match(no.summary, /layer stack not changed/);
+  doc.stackup = ST.normalize({...saved, regions: [before.regions[0], {...before.regions[0], id: "r2", name: "Head", points: [[30, 0], [50, 0], [50, 20], [30, 20]]}]});
+  assert.match(FP.plan(p, doc, "jlcpcb-2l-fpc", {defs}).stack.problems[0], /substacks or regions/);
+}
+{
+  // Turning a flexible board rigid, and back, is a stated change; the flex rules go back to Waffle's.
+  const p = sample(), doc = boardOf(p), defs = defsOf(p);
+  FP.apply(p, doc, "jlcpcb-2l", {defs});
+  const there = FP.plan(p, doc, "jlcpcb-4l-fpc", {defs});
+  assert.equal(there.stack.turned, "flexible"); assert.deepEqual(there.stack.changes[0], {kind: "changed", from: "Board · Rigid", text: "Board · Flexible"});
+  FP.apply(p, doc, there, {defs});
+  assert.equal(ST.copperLayers(doc, defs).length, 4); assert.deepEqual(doc.stackup.main, {name: "Flex", flex: true});
+  doc.stackup = {...doc.stackup, bends: [bendLine]};
+  const back = FP.plan(p, doc, "jlcpcb-2l", {defs});
+  assert.match(back.summary, /the board becomes rigid/); assert.deepEqual(back.stack.changes[0], {kind: "changed", from: "Board · Flexible", text: "Board · Rigid"});
+  assert.ok(back.board.some(b => b.level === "warning" && /flexible board rigid\. Its bend line stays/.test(b.text)));
+  FP.apply(p, doc, back, {defs});
+  assert.ok(!doc.stackup.main?.flex); assert.equal(doc.stackup.bends.length, 1);
+  const r = flexRules(p, doc), std = Object.fromEntries(WaffleRules.create().list.map(x => [x.type, x]));
+  assert.equal(r.flexBuild.minWeb, std.flexBuild.minWeb); assert.equal(r.bendKeepout.keepout, std.bendKeepout.keepout); assert.equal(r.bendKeepout.padKeepout, undefined); assert.equal(r.stiffener.padMargin, undefined); assert.equal(r.flexVias.allowInFlex, false); assert.ok(!/JLCPCB/.test(r.flexBuild.name));
+  assert.equal(FP.plan(p, doc, "jlcpcb-2l", {defs}).noop, true);
+  // The user's own name for the stack stays through both turns.
+  FP.apply(p, doc, "jlcpcb-2l-fpc", {defs}); doc.stackup = {...doc.stackup, main: {name: "Tail", flex: true}};
+  for (const id of ["jlcpcb-2l", "jlcpcb-2l-fpc"]) FP.apply(p, doc, id, {defs});
+  assert.deepEqual(doc.stackup.main, {name: "Tail", flex: true});
+}
+// The preset a board is checked against when it records none follows its kind and layer count.
+assert.deepEqual([[{}, 2], [{}, 5], [{stackup: {main: {flex: true}}}, 2], [{stackup: {main: {flex: true}}}, 6]].map(([d, n]) => FP.nearest(d, n).id), ["jlcpcb-2l", "jlcpcb-4l", "jlcpcb-2l-fpc", "jlcpcb-4l-fpc"]);
 // ---- updated preset data: the board is told, with a diff to adopt it
 {
   const p = sample(), doc = boardOf(p), defs = defsOf(p);
@@ -317,7 +396,7 @@ assert.ok(solverChecks >= 2, "the field solver checked the published points");
 // and the widths match the recorded values (tests/goldens/fab-presets/impedance.json).
 {
   const gold = JSON.parse(fs.readFileSync(path.join(GOLD, "impedance.json"), "utf8")), got = {};
-  for (const p of FP.list().filter(x => x.layers >= 4 && !/enig/.test(x.id))) {
+  for (const p of FP.list().filter(x => x.impedance && x.layers >= 4 && !/enig/.test(x.id))) {
     const proj = sample(), doc = boardOf(proj), defs = defsOf(proj);
     FP.apply(proj, doc, p.id, {defs});
     got[p.id] = {};
@@ -330,6 +409,56 @@ assert.ok(solverChecks >= 2, "the field solver checked the published points");
   assert.deepEqual(got, gold, "impedance widths");
   // JLC04161H-7628 50 Ω outer microstrip is about 0.35 mm (14 mil) with JLCPCB's inputs.
   assert.ok(Math.abs(got["jlcpcb-4l"]["jlc-se50 Top"] - .356) < .02);
+}
+// ---- two boards in a project: a preset is one board's choice, for its rules, stack and outputs
+{
+  const A = Waffle, p = A.project("Product"), host = boardOf(p), tail = A.sheet("pcb", "Tail"), defs = defsOf(p), PR = WaffleProjectRules;
+  Object.assign(host, {name: "Host", outline: [[0, 0], [60, 0], [60, 40], [0, 40]]}); tail.outline = [[0, 0], [60, 0], [60, 20], [0, 20]]; p.documents.push(tail);
+  const read = d => JSON.stringify(WaffleRules.stored(d, p).list.map(({id, ...r}) => r)), rule = (d, type) => WaffleRules.stored(d, p).list.filter(r => r.type === type);
+  const fresh = read(tail);
+  FP.apply(p, host, "jlcpcb-2l", {defs});
+  assert.equal(read(tail), fresh, "a preset on the first board leaves the second one's rules");
+  const rigid = read(host), shared = PR.book(p).list.filter(r => !r.boards && !r.exceptBoards).length;
+  FP.apply(p, tail, "jlcpcb-2l-fpc", {defs});
+  assert.equal(read(host), rigid); assert.equal(host.stackup?.main?.flex, undefined);
+  assert.equal(rule(tail, "bendRadius").length, 1); assert.match(rule(tail, "bendRadius")[0].name, /^JLCPCB/); assert.doesNotMatch(rule(host, "bendRadius")[0].name, /^JLCPCB/);
+  assert.ok(shared > 0 && PR.book(p).list.some(r => !r.boards && !r.exceptBoards), "what neither preset covers stays shared");
+  for (const d of [host, tail]) assert.equal(FP.plan(p, d, d.fabPreset.id, {defs}).noop, true, d.name + " is on its preset");
+  // Back to a rigid preset: the flex rules of this board only return to the defaults.
+  const both = JSON.stringify(p), saved = JSON.parse(both); A.validate(saved);
+  const again = saved.documents.find(d => d.name === "Tail"), other = saved.documents.find(d => d.name === "Host");
+  FP.apply(saved, again, "jlcpcb-2l", {defs: defsOf(saved)});
+  assert.equal(JSON.stringify(WaffleRules.stored(other, saved).list.map(({id, ...r}) => r)), rigid); assert.equal(WaffleRules.stored(again, saved).list.filter(r => /FPC/.test(r.comment || "")).length, 0);
+  A.validate(JSON.parse(JSON.stringify(saved)));
+  // Every board takes a preset in turn: the last one too, and what it changes is still what a board added later starts from.
+  const line = A.project("Family"), all = [boardOf(line), ...["B", "C", "D"].map(n => A.sheet("pcb", n))], ids = ["jlcpcb-2l-fpc", "jlcpcb-2l", "jlcpcb-4l", "jlcpcb-2l-fpc"];
+  line.documents.push(...all.slice(1)); for (const d of all) d.outline = [[0, 0], [60, 0], [60, 20], [0, 20]];
+  const list = d => JSON.stringify(WaffleRules.stored(d, line).list.map(({id, ...r}) => r));
+  all.forEach((d, i) => {
+    const rest = all.filter(x => x !== d), before = rest.map(list), plan = FP.plan(line, d, ids[i], {defs});
+    FP.apply(line, d, plan, {defs});
+    assert.deepEqual(rest.map(list), before, d.name + " takes its preset alone");
+    assert.equal(list(d), JSON.stringify(plan.rules.rules.list.map(({id, ...r}) => r)), d.name + " reads what the preview showed");
+  });
+  for (const [i, d] of all.entries()) assert.equal(FP.plan(line, d, ids[i], {defs}).noop, true, d.name + " is on its preset");
+  // A rule of one board's preset, given to another that has its own of that name: both stay editable.
+  const two = clone(WaffleRules.stored(all[1], line)), mine = two.list.find(r => r.type === "clearance" && /^JLCPCB/.test(r.name));
+  WaffleRules.store(all[1], line, two, new Map([[mine.id, {boards: [all[1].id, all[3].id], exceptBoards: null}]]));
+  for (const d of [all[1], all[3]]) { const set = clone(WaffleRules.stored(d, line)); set.list.find(r => r.type === "clearance").gap = .33; WaffleRules.store(d, line, set); }
+  FP.apply(line, all[3], ids[3], {defs}); A.validate(JSON.parse(JSON.stringify(line)));
+  // A profile is one board's choice too.
+  const flexRules = read(tail), profile = WaffleFabProfiles.list().find(x => !/jlc/i.test(x.id));
+  WaffleFabProfiles.install(host, WaffleFabProfiles.applyProfile(host, profile.id, {project: p}), p);
+  assert.notEqual(read(host), rigid); assert.equal(read(tail), flexRules, "a profile on the rigid board leaves the flex board's rules");
+  // Outputs: only the flex board has flex layers, and one panel does not hold both boards.
+  WaffleRigidFlex.addStiffener(tail, {side: "Bottom", material: "Polyimide", thickness: .2, points: [[50, 0], [60, 0], [60, 20], [50, 20]]}, defs);
+  const layers = d => (WaffleFabOutputs.analyse(p, d.id).flex?.layers || []).map(l => l.key);
+  assert.deepEqual(layers(host), []); assert.ok(layers(tail).includes("Bottom stiffener"));
+  const names = d => J.run(p, {name: "Fab", board: d.id, outputs: [{kind: "gerber"}]}, {date}).files.map(f => f.name).filter(n => /\.(GCT|GCB|GSTB)$/i.test(n)).length;
+  assert.deepEqual([names(host), names(tail)], [0, 3], "an output job for each board");
+  const panel = WafflePanel.create(p, {board: host.id, rows: 1, cols: 2, cells: {"0,1": {board: tail.id}}}); p.documents.push(panel);
+  assert.throws(() => WafflePanel.build(p, panel, {date}), /Tail is a flexible board and Host is rigid.*its own panel/);
+  panel.panel.cells = {}; assert.ok(WafflePanel.build(p, panel, {date}).files.length, "the rigid board alone");
 }
 // ---- the new-project step: File › New / start page templates that start with a preset
 require("../support/async-suite.cjs")(async () => {

@@ -277,6 +277,8 @@ globalThis.WaffleWelcome = (() => {
     eagle: ["Eagle / Fusion Electronics", "Modern keys: one-letter tools and a command palette first; the wheel zooms."],
     new: ["New to PCB design", "Waffle's default keys, which the tutorial and guides use; the wheel zooms."]
   };
+  // A text that names a key, before WaffleKeymap.parts fills in the live one.
+  const t = text => G.WaffleI18n.text(text, ["start"]);
   const KEY_PREVIEW = [["route", "pcb", "Route a track"], ["library", "schematic", "Place a component"], ["fit-document", "pcb", "Fit the view"], ["command-palette", "pcb", "Every command"]];
   // Coming from: on the start page a card of options, selects and a preview; in the dialog (inDialog) radio rows,
   // the presets as property rows and the keys as keycaps, each under its section head.
@@ -290,7 +292,7 @@ globalThis.WaffleWelcome = (() => {
     const keys = el("dl", "wl-keys");
     const fill = () => {
       keys.replaceChildren();
-      for (const [id, kind, text] of KEY_PREVIEW) { let k = ""; try { k = K()?.hintFor?.(id, kind) || ""; } catch {} keys.append(el("dt", null, k || "—"), el("dd", null, text)); }
+      for (const [id, kind, text] of KEY_PREVIEW) keys.append(el("dt", null, K()?.phrase("[{" + id + "}|—]", {kind})), el("dd", null, text));
     };
     ui.syncs.push(fill); fill();
     b.append(fine, preview("Keys with this preset", keys));
@@ -367,7 +369,9 @@ globalThis.WaffleWelcome = (() => {
     };
     const f = el("div", "wl-fields");
     f.append(select("units", "pcbGrid", "Board grid", grids), select("units", "schGrid", "Schematic grid", schGrids));
-    b.append(f, el("p", "wl-note", "For new projects and sheets. Q switches the units of an open project."));
+    const note = el("p", "wl-note"), keys = () => note.replaceChildren(...G.WaffleNavCommon.shortcutParts(t("For new projects and sheets.[ {toggle-units} switches the units of an open project.]")));
+    ui.syncs.push(keys); keys();
+    b.append(f, note);
     const svgNS = "http://www.w3.org/2000/svg", s = doc.createElementNS(svgNS, "svg"), cap = el("figcaption");
     s.setAttribute("viewBox", "0 0 160 60"); s.setAttribute("class", "wl-gridpic"); s.setAttribute("aria-hidden", "true");
     const draw = () => {
@@ -391,7 +395,7 @@ globalThis.WaffleWelcome = (() => {
       dl.replaceChildren();
       for (const [k, v] of [["Wheel", scroll ? "Scrolls the view up and down" : "Zooms at the " + (value("mouse", "zoomAt") === "centre" ? "centre" : "pointer")],
         [mod + "+wheel", "Zooms"], ["Shift+wheel", "Scrolls sideways"], ["Right-drag", "Pans (a right-click without moving opens the menu)"],
-        ["Middle-drag, Space+drag", "Pans"], ["Side buttons", "Previous and next view"], ["Tilt or thumb wheel", "Pans sideways"],
+        [K()?.phrase(t("Middle-drag[, hold {pan-hold} and drag]")), "Pans"], ["Side buttons", "Previous and next view"], ["Tilt or thumb wheel", "Pans sideways"],
         ["Trackpad", "Pinch zooms at the fingers; two fingers pan"]]) dl.append(el("dt", null, k), el("dd", null, v));
     };
     ui.syncs.push(fill); fill();
