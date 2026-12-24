@@ -196,6 +196,7 @@ module.exports = async function panelsMenu(browser) {
       await closed("properties");
       const st = await side();
       assert.ok(st.right > 0 && !st.hideRight && await front(page, "components"), "Components keeps the right side bar open: " + JSON.stringify(st));
+      await page.waitForFunction(() => document.activeElement?.matches('[data-dock-tab="components"]')); // closed with a key, the next tab has the keyboard
     };
     await page.locator('#document-tabs [data-kind="pcb"]').first().click();
     await closeProperties();

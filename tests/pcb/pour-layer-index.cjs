@@ -1,7 +1,7 @@
 "use strict";
 // The by-layer item index of a repour run (polygon-pour.js itemsByLayer): a pour prepared from its
 // layer's list gives exactly the task it gives from the whole board, shape for shape. Boards with
-// parts on both sides, through and surface pads, vias, tracks, labels and filled graphics on several
+// parts on both sides, through and surface pads, drilled pads with a land on one layer, vias, tracks, labels and filled graphics on several
 // layers, keep-out layer tracks, a footprint keep-out shape, and cutout polygons on one layer and on
 // Multi; pours on four layers. The lists are also short: a layer's list leaves out what is on the
 // other layers.
@@ -31,9 +31,10 @@ function board(seed) {
   for (let n = 0; n < 12; n++) { const [x, y] = at(); d.items.push({id: "gf" + n, kind: "graphic", layer: layers[n % 4], net: "N" + (n % 9), fill: true, width: 0, points: rect(x, y, x + 1.5, y + 1)}); }
   for (let n = 0; n < 8; n++) { const [x, y] = at(); d.items.push({id: "sm" + n, kind: "pad", layer: n % 2 ? "Bottom" : "Top", net: "N" + (n % 9), x, y, w: 1, h: .7, shape: "rect"}); }
   for (let n = 0; n < 8; n++) { const [x, y] = at(); d.items.push({id: "th" + n, kind: "pad", layer: "Multi", net: "N" + (n % 9), x, y, w: 1.4, h: 1.4, drill: .7, shape: "round"}); }
+  for (let n = 0; n < 8; n++) { const [x, y] = at(); d.items.push({id: "od" + n, kind: "pad", layer: layers[n % 4], net: "N" + (n % 9), x, y, w: 1.4, h: 1.4, drill: .7, shape: "round"}); }
   for (let n = 0; n < 6; n++) { const [x, y] = at(); d.items.push({...PP.make(rect(x, y, x + 3, y + 2), {layer: n % 2 ? "Multi" : layers[n % 4]}), id: "cut" + n, cutout: true}); }
   // A part whose footprint carries a keep-out shape and a silk shape.
-  const def = {...defs.values().next().value, id: "ko-part", footprint: {pads: [{number: "1", x: -1, y: 0, w: .8, h: .8, shape: "rect", layer: "Top"}, {number: "2", x: 1, y: 0, w: 1.2, h: 1.2, drill: .6, shape: "round", layer: "Multi"}],
+  const def = {...defs.values().next().value, id: "ko-part", footprint: {pads: [{number: "1", x: -1, y: 0, w: .8, h: .8, shape: "rect", layer: "Top"}, {number: "2", x: 1, y: 0, w: 1.2, h: 1.2, drill: .6, shape: "round", layer: "Multi"}, {number: "3", x: 0, y: 1, w: .9, h: .9, drill: .5, shape: "round", layer: "Inner 1"}],
     shapes: [{kind: "path", layer: "Keepout", keepout: true, width: .2, points: [[-2, -1.5], [2, -1.5]]}, {kind: "path", style: "silk", width: .15, points: [[-2, 1.5], [2, 1.5]]}]}};
   defs.set(def.id, def);
   for (let n = 0; n < 6; n++) { const [x, y] = at(); d.items.push({id: "kp" + n, kind: "part", def: def.id, ref: "K" + n, x, y, angle: n * 30, layer: n % 2 ? "Bottom" : "Top", pinNets: {"1": "N1", "2": "N2"}}); }
