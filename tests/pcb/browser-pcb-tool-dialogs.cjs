@@ -358,6 +358,13 @@ async function test(browser) {
     await type("Bend zone width", ""); await dialog.getByText(/zone bends the board/).waitFor({state: "detached"});
     await dialog.getByLabel("Bend name", {exact: true}).fill("Fold"); await page.keyboard.press("Tab"); await page.waitForTimeout(100);
     assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Bend angle", "Tab goes on to the next field");
+    // Typing on at once in the next field, while the field before is still being applied, keeps both; an angle is kept as typed.
+    for (const [width, order] of [[5, 2], [6, 3], [7, 4]]) {
+      await dialog.getByLabel("Bend zone width", {exact: true}).fill(String(width)); await page.keyboard.press("Tab"); await page.keyboard.type(String(order)); await page.keyboard.press("Tab"); await page.waitForTimeout(100);
+      assert.deepEqual([await dialog.getByLabel("Bend zone width", {exact: true}).inputValue(), await dialog.getByLabel("Fold order", {exact: true}).inputValue()], [String(width), String(order)]);
+    }
+    await type("Bend zone width", ""); await type("Fold order", ""); await type("Bend angle", 60); await page.waitForTimeout(100);
+    assert.equal(await dialog.getByLabel("Bend angle", {exact: true}).inputValue(), "60");
     // An edit ended by a press on another control: the press counts, and coordinates typed so far stay.
     for (const [k, v] of Object.entries({X1: at(.1), Y1: my, X2: at(.3), Y2: y1})) await type("Stiffener " + k + " in mm", v);
     await dialog.getByLabel("Region name", {exact: true}).first().fill("Head");
