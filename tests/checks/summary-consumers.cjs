@@ -9,7 +9,7 @@
 // footprint, rule, layer, library and parameter edits, an edit of another document, a journal that
 // starts over), what each reader holds must equal what a reader started from nothing holds:
 //   Design Insights   its findings (every field shown), its net index, grid and boxes
-//   DRC fix extras    its findings (as a set), its net members, grid and boxes
+//   DRC fix extras    its findings (as a set), its net members and the board's objects and boxes it keeps
 //   query index       the answers of indexed queries against a scan of the board
 //   signals           the netlist index (parts, pins by net) and the model built from it
 // Readers run at different intervals, so some read one step and some a range of several, and
@@ -142,8 +142,8 @@ const boxText = b => b ? b.map(v => Math.round(v * 1e6) / 1e6).join(",") : "none
 const shown = x => JSON.stringify([x.key, x.check, x.severity, x.title, x.message, x.why, x.objects, x.at, x.net, x.netPair, x.line, x.land, x.box, x.layer, x.value, x.subject, x.fix?.label, x.dismissalKeys]);
 const insightsState = x => ({nets: byKey(x.nets), grid: byKey(x.cells), big: x.big.join(","),
   boxes: sorted([...x.boxes].map(([id, b]) => id + " " + boxText(b))).join("\n"), live: sorted(x.live.keys()).join(",")});
-const extrasState = st => ({members: byKey(st.members), grids: sorted([...st.grids].map(([n, g]) => n + ": " + g.cells.map(byKey).join(" | ") + " | " + sorted(g.big).join(","))).join("\n"),
-  items: sorted([...st.items].map(([id, e]) => id + " " + boxText(e.box))).join("\n")});
+const extrasState = st => ({members: byKey(st.members), loose: sorted([...st.loose].map(([id, b]) => id + " " + boxText(b))).join("\n"),
+  objects: [...st.own.order.ranks().keys()].sort().map(id => id + " " + boxText(st.own.box(id))).join("\n"), size: st.own.size()});
 const netlist = X => ({parts: sorted(X.parts.keys()).join(","), pins: sorted([...X.pinsOf].map(([net, l]) => net + " = " + sorted(l.map(e => e.id + "/" + e.pin)).join(","))).join("\n")});
 const QUERIES = ["IsTrack", "IsVia", "IsPad", "IsComponent", "InNet('N1')", "InNet('GND') And OnLayer('Top')", "Width > 0.25mm", "net", "net where name = \"N3\"", "pad where net.name = \"N2\"",
   "resistor", "capacitor", "pad where hasNet", "pad where pin.number = \"2\"", "part where value = \"1k\"", "IsPad And InNet('GND')", "object where component.designator = \"R3\"", "part where designator = \"U5\""];
@@ -181,8 +181,8 @@ async function run(label, count, {seed, steps, checks, script}) {
     tally.extras[st === last ? "incremental" : "full"]++; last = st; list = got;
     assert.deepEqual(sorted(got.map(v => JSON.stringify(v))), sorted(F.checks(doc, defs).map(v => JSON.stringify(v))), where + ": the findings equal a full pass");
     const fresh = F.extras(); fresh.update(doc, defs, null);
-    assert.deepEqual(extrasState(st), extrasState(fresh.state()), where + ": the net members, grid and boxes equal a fresh engine's");
-    for (const [id, x] of st.items) assert.equal(x.item, fresh.state().items.get(id).item, where + ": " + id + " is the live object");
+    assert.deepEqual(extrasState(st), extrasState(fresh.state()), where + ": the net members and the objects' boxes equal a fresh engine's");
+    for (const i of doc.items) assert.equal(st.own.order.get(i.id), i, where + ": " + i.id + " is the live object");
   }]); };
   insights(1); insights(4); extras(1); extras(3);
   readers.push([1, "query", async (step, kind) => {
