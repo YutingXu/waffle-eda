@@ -623,6 +623,21 @@ console.log("PASS editable KiCad sheets, cross-file identities, ordinary and bak
   console.log("PASS a library and a sheet write a KiCad symbol as it was read: arcs, pin shapes and lines of each body style, fills and text");
 }
 {
+  // The Release worker has only the scripts of its list, no require: a sheet whose symbol holds an arc is written there.
+  const vm = require("node:vm"), outputs = path.dirname(require("../support/app-source-paths.cjs").appFile("release-worker-modules.js"));
+  const worker = vm.createContext({console, TextEncoder, TextDecoder, URL, performance, crypto: globalThis.crypto, setTimeout, clearTimeout, structuredClone, atob, btoa});
+  worker.importScripts = (...files) => { for (const f of files) vm.runInContext(fs.readFileSync(path.resolve(outputs, f), "utf8"), worker, {filename: f}); };
+  worker.importScripts("../query/design-query-worker-modules.js", "./release-worker-modules.js");
+  vm.runInContext("for (const [name, file] of WaffleReleaseWorkerModules) if (!globalThis[name]) importScripts(file)", worker);
+  const written = vm.runInContext(`(() => {
+    const project = WaffleParts.example(), sheet = project.documents.find(d => d.kind === "schematic");
+    project.library.find(d => d.symbol?.shapes?.length).symbol.shapes.push({kind: "path", style: "body", points: [[0, 0], [1, -1], [2, 0]], closed: false, width: .2, arc: {x: 1, y: 0, r: 1, start: 180, end: 360}});
+    return WaffleKiCadSchematic.exportSheet(project, sheet).content;
+  })()`, worker);
+  assert.match(written, /\(arc \(start /);
+  console.log("PASS the Release worker writes a KiCad sheet with the scripts of its list");
+}
+{
   // KiCad 10 writes pins stacked at one point as one pin with a list of numbers, and moves pins between body styles.
   // The nets below are kicad-cli's (10.0.9); KICAD_CLI runs it again.
   const {pinNumbers} = WaffleKiCadImport;
