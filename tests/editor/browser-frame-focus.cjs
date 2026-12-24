@@ -157,7 +157,21 @@ const FRAME = {board: ".appbar,.editor-tabbar,.dock-tabs,.active-bar,.layer-bar,
         if (kind === "Footprint") {
           await press(dialog.locator(".fe-layers-list label").first()); assert.ok(await has(), "a layer's box: the keyboard is at " + await at()); await press(dialog.locator(".fe-layers-list input").first()); assert.ok(await has(), "a layer's box");
           await press(dialog.getByLabel("Grid", {exact: true})); await key("Escape"); assert.ok(await has(), "a list, closed: the keyboard is at " + await at());
+          // After a click on a view the drawing that is shown has the keyboard, so Undo works there; a button pressed with a key keeps it.
+          const pads = () => run(() => ed.draft.footprint.pads.length), views = name => dialog.locator(".fe-status button").filter({hasText: new RegExp("^" + name + "$")});
+          const view = async name => { await press(views(name)); assert.ok(await run(() => { const n = document.activeElement; return n.localName === "canvas" && n.getClientRects().length > 0; }), name + ": the keyboard is at " + await at()); };
+          for (const [from, to] of [["2D", "3D"], ["3D", "2D"], ["3D", "Split 3D"], ["Split 3D", "3D"]]) {
+            await view(from); const n = await pads(); await run(() => ed.change(() => { ed.draft.footprint.pads.length = 1; })); assert.equal(await pads(), 1); await view(to); await key("ControlOrMeta+z"); assert.equal(await pads(), n, "Undo after " + from + ", " + to);
+          }
+          await views("2D").focus(); await key("Enter"); assert.ok(await views("2D").evaluate(n => n === document.activeElement), "with a key, the button keeps it"); await view("2D");
         }
+        // Tab stays on the drawing while an outline is unfinished, and moves on from the inspector and the tools.
+        await press(button("polygon")); for (const x of [.3, .4]) await page.mouse.click(box.x + box.width * x, box.y + box.height * .3); await key("Tab"); assert.ok(await has(), kind + ": Tab in an outline gives the keyboard to " + await at());
+        for (const from of [button("polygon"), dialog.locator(".ed-props input:visible").first()]) {
+          await from.focus();
+          for (let n = 0; n < 8 && !await has(); n++) { const was = await page.evaluateHandle(() => document.activeElement); await key("Tab"); assert.equal(await was.evaluate(n => n === document.activeElement), false, kind + ": Tab stops at " + await at()); }
+        }
+        await canvas.focus(); await key("Escape"); await key("Escape");
         // Held Pan after a click on Select moves the view and not the pads; Tab in a drag leaves the keyboard where it is.
         await key("ControlOrMeta+a"); await press(button("select")); const drawn = () => run(() => JSON.stringify(ed.model || ed.draft.footprint)), before = await drawn(), pan = async (x, y, held) => { await page.mouse.move(x, y); if (held) await page.keyboard.down("Space"); await page.mouse.down(); await page.mouse.move(x + 40, y + 30, {steps: 5}); };
         await pan(...mid, true); await page.mouse.up(); await page.keyboard.up("Space"); await wait(); assert.equal(await drawn(), before, kind + ": Space held pans");

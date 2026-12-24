@@ -231,7 +231,7 @@ globalThis.WaffleFootprintEditor = (() => {
         return;
       }
       if (typing) { o.onTypingKey?.(e, k); return; }
-      if (k === "Tab" && (o.dragging() || o.getDrawing())) { e.preventDefault(); return; } // the keyboard stays until it is done
+      if (k === "Tab" && e.target === o.canvas && (o.dragging() || o.getDrawing())) { e.preventDefault(); return; } // the keyboard stays until it is done
       if (k === "Enter") { if (o.onEnter()) e.preventDefault(); return; }
       if (k.startsWith("Arrow")) { e.preventDefault(); o.onArrow(k, e.shiftKey); return; }
       if (o.onExtra?.(e, k.toLowerCase(), mod) || mod || e.altKey) return;
@@ -1531,9 +1531,11 @@ globalThis.WaffleFootprintEditor = (() => {
     const viewBtns = new Map();
     function setViewMode(mode) {
       viewMode = ["2d", "split", "3d"].includes(mode) ? mode : "2d";
+      const at = canvas.ownerDocument.activeElement;
       stageWrap.dataset.view = viewMode;
       canvas.hidden = viewMode === "3d";
       pane3d.hidden = viewMode === "2d";
+      if (stageWrap.contains(at) && !at.getClientRects().length) (viewMode === "3d" ? canvas3d : canvas).focus({preventScroll: true}); // the drawing keeps the keyboard
       for (const [m, b] of viewBtns) b.setAttribute("aria-pressed", String(m === viewMode));
       if (viewMode !== "2d") {
         cam3d.target = getScene3D().center;
