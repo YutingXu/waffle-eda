@@ -323,6 +323,8 @@ MODULES = ModuleTable({
     "via-fence": _app("packages/pcb-editing/via-fence", "geometry", "rules", "stackup", optional=True),
     "via-stubs": _app("packages/pcb-stackup/via-stubs", "rules", "stackup", "viastack", optional=True),
     "si": _app("packages/si/si", "rules", "stackup", "impedance", "rigid-flex", "pcb-pours", optional=True),
+    "trace": _app("kernel/trace/trace"),
+    "jobs": _app("kernel/jobs/jobs", "trace"),
     "copper-solver": _app("shared/geometry-graphics/copper-solver", "electrical-material", "land-contours", optional=True),
     "pdn": _app("packages/pdn/pdn", "model", "copper-solver", "stackup", "pcb-pours", optional=True),
     # Thermal: IPC-2152 current capacity (also the Current Capacity DRC rule) and the temperature rise map.
