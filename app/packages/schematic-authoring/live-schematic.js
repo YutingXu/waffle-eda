@@ -3,12 +3,13 @@
 globalThis.WaffleLiveSchematic = (() => {
   const G = globalThis, states = new WeakMap(), bound = new WeakSet(); // bound: the hosts listened to
   const cancelled = () => Object.assign(Error("The schematic request was superseded."), {name: "AbortError"});
-  const journal = version => G.WaffleUndoStore?.[version]?.(), epoch = () => journal("reconciledVersion");
+  const journal = () => G.WaffleUndoStore, epoch = () => journal()?.reconciledVersion?.(), settled = host => journal()?.settledVersion?.(host.project());
   const visible = () => G.WafflePower?.visible?.() !== false;
   // The result holds live objects. Copper that lands moves the revision and none of them; a refused edit that is taken
-  // back moves only the revision too, and can replace them, which the journal's count shows.
+  // back moves only the revision too, and can replace them, which the journal's count shows
+  // (null, and nothing is shown, while a change waits to be recorded).
   const sameDesign = (host, s) => host.revision?.() === s.revision ||
-    s.recorded !== undefined && G.WaffleProjectSession.authoredRevision(host) === s.authored && journal("recordedVersion") === s.recorded;
+    s.settled != null && G.WaffleProjectSession.authoredRevision(host) === s.authored && settled(host) === s.settled;
   const matches = (host, s) => host.project() === s.project && sameDesign(host, s) && host.defs?.() === s.defs && epoch() === s.epoch;
   const current = (host, s) => !s.controller.signal.aborted && matches(host, s);
 
@@ -22,7 +23,7 @@ globalThis.WaffleLiveSchematic = (() => {
       const invalidate = () => { const cur = states.get(host); if (cur && !matches(host, cur)) { cur.controller.abort(); states.delete(host); } };
       for (const name of ["change", "replace", "folder-owner", "document"]) host.on?.(name, invalidate);
     }
-    state = {project: host.project(), revision: host.revision?.(), authored: G.WaffleProjectSession.authoredRevision(host), recorded: journal("recordedVersion"), defs: host.defs?.(), epoch: epoch(), controller: new AbortController()};
+    state = {project: host.project(), revision: host.revision?.(), authored: G.WaffleProjectSession.authoredRevision(host), settled: settled(host), defs: host.defs?.(), epoch: epoch(), controller: new AbortController()};
     states.set(host, state);
     return state;
   }

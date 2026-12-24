@@ -38,12 +38,13 @@ function editor() {
       if (record) { U.checkpoint(past, ahead, before); U.record(project); } else U.touch(project);
       announce({}); if (frame) h.frame();
     },
-    refill({folder = false, frame = true} = {}) {
+    // named: false, as the first refill of an imported pour: it says nothing of what it changed, and waits to be recorded.
+    refill({folder = false, frame = true, named = true} = {}) {
       if (folder) U.sync(project);
       copper++;
       board.pcbDrawing.pours = [{layer: "Top", net: "GND", polygon: "p", data: String(copper)}]; board.pcbDrawing.pourSignatures = {p: String(copper)};
       revision++;
-      U.record(project, {doc: board, items: [], fields: ["pcbDrawing", "sourcePourSignature"]});
+      if (named) U.record(project, {doc: board, items: [], fields: ["pcbDrawing", "sourcePourSignature"]}); else U.touch(project, undefined);
       announce({source: "pours"}); if (frame) h.frame();
     },
     // One slice of a task (no time left: one step of it), or all that is left of it.
@@ -102,6 +103,27 @@ test("an edit announced with a refill, before it or after it starts the check ag
   h.edit(() => h.sheet.items.push(part(3))); h.slice("erc:live"); h.refill(); h.slice("erc:live");
   h.edit(() => h.sheet.items.push(part(4))); h.finish("erc:live");
   assert.equal(passes, 2); upToDate(h, "an edit after the refill");
+});
+
+test("the journal's settled count: the same over a refill, other after an edit, null while something waits", () => {
+  const h = editor(), at = () => U.settledVersion(h.project), first = at();
+  assert.ok(first != null); assert.equal(U.settledVersion({...h.project}), null, "another project");
+  h.refill(); assert.equal(at(), first);
+  h.refill({named: false}); assert.equal(at(), null); assert.equal(U.recordedVersion(), first, "the plain count does not say so");
+  U.sync(h.project); assert.equal(at(), first, "it was copper alone");
+  h.board.items.pop(); h.refill({named: false}); assert.equal(at(), null); U.sync(h.project);
+  assert.ok(at() != null && at() !== first, "it took an object of the board");
+});
+
+test("an edit hidden behind a refill that waits to be recorded is found, during a pass and after it", () => {
+  for (const running of [true, false]) for (const recorded of [true, false]) {
+    const h = editor(); attachERC(h);
+    h.edit(() => h.sheet.items.push(part(3)));
+    if (running) h.slice("erc:live"); else h.finish("erc:live");
+    h.sheet.items.push(part(4)); h.refill({named: false}); if (recorded) U.sync(h.project);
+    h.finish("erc:live");
+    assert.equal(passes, 2, [running, recorded].join()); assert.ok(shown().some(text => text.includes("R4"))); upToDate(h, "the hidden edit");
+  }
 });
 
 test("an edit nobody announced is found when the refill records it, during a pass and after it", () => {
@@ -169,20 +191,21 @@ require("../support/async-suite.cjs")(async () => {
   try {
     const h = editor(); K.attach(h.host); WaffleChecksCross.attach(h.host);
     S.plan("cross", {now: true}); await settle(h);
-    for (const hidden of [false, true]) {
-      plans = 0; h.edit(() => h.sheet.items.push(part(hidden ? 5 : 3)));
+    for (const [hidden, named] of [[false, true], [true, true], [true, false]]) {
+      const [seen, unseen] = named ? [5, 6] : [7, 8];
+      plans = 0; h.edit(() => h.sheet.items.push(part(hidden ? seen : 3)));
       S.plan("cross", {now: true}); h.slice("cross:live"); await turn();
       assert.equal(plans, 1);
       if (hidden) {
         // The comparison ends before the frame that plans the refill: what it found is not shown.
-        h.refill({frame: false}); h.sheet.items.push(part(6)); U.touch(h.project); h.refill({folder: true, frame: false});
+        h.refill({frame: false}); h.sheet.items.push(part(unseen)); U.touch(h.project); h.refill({folder: named, named, frame: false});
         await settle(h);
-        assert.doesNotMatch(missing(), /R5/);
+        assert.doesNotMatch(missing(), RegExp("R" + seen));
         h.frame(); S.plan("cross", {now: true}); // (its 0.8 s wait)
       } else h.refill();
       await settle(h);
       assert.equal(plans, hidden ? 2 : 1, hidden ? "the hidden edit is compared" : "the comparison goes on");
-      assert.match(missing(), hidden ? /R6/ : /R3/);
+      assert.match(missing(), hidden ? RegExp("R" + unseen) : /R3/);
     }
   } finally { globalThis.WaffleECO = engine; S.reset(); U.reset(); }
   console.log(passed + 1 + " refill tests passed");

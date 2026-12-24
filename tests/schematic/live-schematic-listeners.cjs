@@ -29,13 +29,14 @@ for (const name of ["Beta", "Gamma", "Delta"]) {
 assert.deepEqual(counts(), {change: 1, replace: 1, "folder-owner": 1, document: 1}, "three switches add no listeners");
 // Copper that lands moves the revision and no object: the request goes on. An edit ends it, and so does a refused edit
 // that is taken back (it moves the revision alone, and the journal's count), which can leave other objects.
-let revision = 0, authored = 0, recorded = "1";
+let revision = 0, authored = 0, recorded = "1", waiting = false;
 Object.assign(host, {revision: () => revision, authoredRevision: () => authored});
-globalThis.WaffleUndoStore = {reconciledVersion: () => 0, recordedVersion: () => recorded};
+globalThis.WaffleUndoStore = {reconciledVersion: () => 0, recordedVersion: () => recorded, settledVersion: () => waiting ? null : recorded};
 let asked = 0, signal;
 globalThis.WaffleDesignWorker = {run: (h, operation, args, o) => { asked++; signal = o.signal; return new Promise(() => {}); }};
 for (const [what, move, kept] of [["a refill", () => { revision++; }, true], ["an edit", () => { revision++; authored++; }, false],
-  ["a refused edit", () => { revision++; recorded += "+"; }, false], ["a refill with an edit nobody announced", () => { revision++; recorded += "+"; }, false]]) {
+  ["a refused edit", () => { revision++; recorded += "+"; }, false], ["a refill with an edit nobody announced", () => { revision++; recorded += "+"; }, false],
+  ["a refill that waits to be recorded", () => { revision++; waiting = true; }, false], ["one after it, still waiting", () => { revision++; }, false]]) {
   project = {name: what}; emit("replace"); asked = 0;
   leave(L.request(host)); const first = signal;
   move(); emit("change"); leave(L.request(host));

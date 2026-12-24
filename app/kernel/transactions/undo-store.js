@@ -1567,6 +1567,7 @@ globalThis.WaffleUndoStore = (() => {
     for (let k = rem.length - 1; k >= 0; k--) jot(d, rem[k][1], rem[k][2], false, undefined, rem[k][0]);
     for (const op of ins) jot(d, op[1], undefined, true, op[2], op[0]);
   }
+  const recordedVersion = () => jend() + "/" + outer + "/" + familyVersion;
   function duringEdit(fn) { editing++; try { return fn(); } finally { editing--; } }
   function versionsOf(doc) {
     const v = docVersions.get(doc);
@@ -2929,7 +2930,11 @@ globalThis.WaffleUndoStore = (() => {
     },
     unrecorded: () => dirty || !!scope && !later, outer: () => outer, libraryVersion: () => libraryVersion, libraryChanges, reconciledVersion: () => diskEpoch, reconcile,
     // Advances with every committed record (items, outer and family browsing), with or without an editor revision.
-    recordedVersion: () => jend() + "/" + outer + "/" + familyVersion,
+    recordedVersion,
+    // The same count, or null while it does not say what the live project is: an edit or a refill that named nothing
+    // waits to be recorded (touch), or another project is held. Two reads that agree and are not null prove that
+    // nothing was recorded or is owed between them but poured copper. documentVersions() is null under the same test.
+    settledVersion: project => canReadVersions(project) ? recordedVersion() : null,
     reset};
   // A declared edit of objects alone, recorded when the journal is next read (recordLater). The editor's frame
   // reads it (settleLater), and so does every call of this API before that: whoever reads the journal finds the

@@ -403,6 +403,32 @@ require("../support/async-suite.cjs")(async()=>{
         await ask("query-search");receive();
         assert.deepEqual(regions,board.pcbDrawing.pours.map(r=>r.net),"the worker has the board's own regions: "+type);
       }
+      // A refill that names nothing (an imported pour's hatch tracks leave the board's objects in place) and waits to be
+      // recorded, between two messages of the copy: the rows move under it, so the copy is dropped and sent again.
+      for (const operation of ["schematic-live","eco-compare"]) for (const [recorded,waiting] of [[false],[true],[false,true]]) {
+        for (let i=0;i<400;i++) board.items.push({id:operation+recorded+i,kind:"track",layer:"Top",net:"N",width:1,points:[[i,0],[i,1]],...(i%2 && i<200 && {sourcePour:"p"})});
+        U.reset();elapse();U.sync(project);
+        if (waiting) U.touch(project,undefined); // (one before it waits too: two unknown states are not the same state)
+        let sent=0,held=null,next=null;
+        onPost=m=>{
+          if (m.type==="begin" || m.type==="discard") next=null;
+          if (m.type==="document" && m.fields.kind==="pcb") next=[];
+          if (m.type==="commit") held=next || held;
+          if (m.type!=="items" || m.index!==project.documents.indexOf(board)) return;
+          next.push(...m.rows.map(row=>row.id));
+          if (++sent!==2) return;
+          board.items=Object.assign(board.items,{length:board.items.filter(i=>i.sourcePour==null).reduce((n,i)=>(board.items[n]=i,n+1),0)});
+          board.pcbDrawing.pours=[region("whole")];revision++;U.touch(project,undefined);
+          for (const fn of listeners) fn({source:"pours"});
+          if (recorded) U.sync(project);
+        };
+        assert.equal(await stopped(ask(operation)),"AbortError",operation+" does not go on over changes nobody named");
+        assert.equal(held,null,"nor is the copy committed");
+        U.sync(project);
+        assert.equal(await stopped(ask(operation)),null);onPost=null;
+        assert.deepEqual(held,board.items.map(i=>i.id),"the next copy has every object");
+      }
+      U.reset();elapse();U.sync(project);await ask("schematic-live");
       // Newer copper sent for a search stops what the worker runs: that is asked again, once.
       messages.length=0;held=[];
       const settle=async()=>{for (let i=0;i<40;i++) await new Promise(resolve=>wait(resolve,0));};

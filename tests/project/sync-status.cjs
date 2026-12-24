@@ -232,9 +232,9 @@ require("../support/async-suite.cjs")(async () => {
 
     // Copper that lands while a check waits or runs leaves it: one comparison, of what the design is. An edit the
     // refill's record brings in while the comparison runs is compared again.
-    const refill = () => {
+    const refill = (named = true) => { // named: false, one that says nothing of what it changed and waits to be recorded
       board.pcbDrawing.pours = [{net: "GND", layer: "Top", data: String(revision)}];
-      revision++; refills++; U.record(project, {doc: board, items: [], fields: ["pcbDrawing", "sourcePourSignature"]});
+      revision++; refills++; if (named) U.record(project, {doc: board, items: [], fields: ["pcbDrawing", "sourcePourSignature"]}); else U.touch(project, undefined);
       hostListeners.get("edit")({source: "pours"});
     };
     edit(() => { board.pcbDrawing = {annotations: {}, pours: []}; });
@@ -259,6 +259,26 @@ require("../support/async-suite.cjs")(async () => {
       assertStatus(project, board, S.state());
       refill();
       assert.equal(timers.size + idle.size, 0, "a finished check stands when copper lands");
+    }
+    // The same with a refill that waits to be recorded, for a comparison that knew its versions and for one that began
+    // while an edit was unrecorded and knew none.
+    for (const known of [true, false]) {
+      const from = plans;
+      edit(() => { shared.symbol.pins[0].x = known ? 2 : 9; });
+      hostListeners.get("edit")({}); runOne(timers);
+      const run = idle.values().next().value;
+      if (!known) U.touch(project);
+      assert.equal(!!U.documentVersions(board, project), known);
+      run(); idle.clear(); await settled();
+      U.sync(project);
+      assert.equal(plans, from + 1);
+      route.net = known ? "UNNAMED" : "UNKNOWN"; refill(false);
+      compare(); await settled();
+      U.sync(project); idle.clear(); // (the journal's own turn)
+      runOne(timers); runOne(idle); await settled(); compare(); await settled();
+      assert.equal(plans, from + 2, "the edit is compared");
+      assertStatus(project, board, S.state());
+      assert.equal(timers.size + idle.size, 0);
     }
     globalThis.WaffleECO = undefined;
 

@@ -9,16 +9,19 @@ globalThis.WaffleDesignWorker = (() => {
   const journal = () => G.WaffleUndoStore;
   // A journal record committed without an editor revision (Undo store sync, disk or peer) moves the mirror too.
   function position(host, epoch) {
-    const store = journal();
-    return {project:host.project(), revision:host.revision(), authored:G.WaffleProjectSession.authoredRevision(host), disk:store?.reconciledVersion?.(), recorded:store?.recordedVersion?.(), epoch};
+    const store = journal(), project = host.project();
+    return {project, revision:host.revision(), authored:G.WaffleProjectSession.authoredRevision(host), disk:store?.reconciledVersion?.(), recorded:store?.recordedVersion?.(), settled:store?.settledVersion?.(project), epoch};
   }
   // The requests whose readers use nothing of poured copper: a sheet's own (hierarchy, ERC, insights, Navigator, nets,
-  // connections) and the comparison of the sheets with a board. A refill that lands moves the revision and neither the
-  // authored one nor the journal's counts: they go on, and read a mirror that is behind in copper alone. Any other
-  // request (Query, Find, creepage) may meet a poured region, and reads the design with its copper as it is now.
+  // connections) and the comparison of the sheets with a board. They go on over a refill that lands, and read a mirror
+  // that is behind in copper alone, when the journal proves that only copper changed: its settled count stands, and so
+  // does the authored revision. A refill can do more and say nothing of it (an imported pour's hatch tracks leave the
+  // board's objects): until the journal has recorded it nothing is proved, and the full revision counts. Any other request
+  // (Query, Find, creepage) may meet a poured region, and reads the design with its copper as it is now.
   const readsCopper = operation => !operation.startsWith("schematic-") && operation !== "eco-compare";
   function same(a,b,copper=true) {
-    return a && a.project === b.project && (copper ? a.revision === b.revision : a.authored === b.authored) && a.disk === b.disk && a.recorded === b.recorded && a.epoch === b.epoch;
+    return a && a.project === b.project && (a.revision === b.revision ||
+      !copper && a.settled != null && a.settled === b.settled && a.authored === b.authored) && a.disk === b.disk && a.recorded === b.recorded && a.epoch === b.epoch;
   }
   function* rows(type, values, index) {
     for (let at=0; at<values.length; at+=batchSize) yield {type,index,rows:values.slice(at,at+batchSize)};

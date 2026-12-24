@@ -38,10 +38,10 @@ const UI = WaffleInsightsUI, check = WaffleInsights.enabledChecks("schematic").f
 const announce = detail => { for (const f of now) f(detail); };
 const frame = () => { for (const f of framed) f(); };
 const edit = text => { sheet.items[0].text = text; U.touch(project); U.sync(project); revision++; authored++; announce({}); frame(); };
-const refill = hidden => {
-  if (hidden) { sheet.items[0].text = hidden; U.touch(project); U.sync(project); }
+const refill = (hidden, named = true) => { // named: false, a refill that says nothing of what it changed and waits to be recorded
+  if (hidden) { sheet.items[0].text = hidden; U.touch(project); if (named) U.sync(project); }
   board.pcbDrawing.pours = [{net: "GND", layer: "Top", data: String(++copper)}]; revision++;
-  U.record(project, {doc: board, items: [], fields: ["pcbDrawing", "sourcePourSignature"]});
+  if (named) U.record(project, {doc: board, items: [], fields: ["pcbDrawing", "sourcePourSignature"]}); else U.touch(project, undefined);
   announce({source: "pours"});
 };
 async function settle() {
@@ -76,5 +76,14 @@ require("../support/async-suite.cjs")(async () => {
 
   refill(); refill("hidden 2"); fix();
   assert.equal(edits, 1, "a Fix of findings from before the hidden edit is not applied"); assert.equal(said.length, 1);
+
+  frame(); await settle(); reply("three"); await settle();
+  asked = 0; edit("four"); await settle();
+  refill(); refill("hidden 4", false); reply("four"); await settle();
+  assert.deepEqual(shows(), ["three"], "nor while the refill waits to be recorded");
+  frame(); await settle(); reply("hidden 4"); await settle();
+  assert.deepEqual(shows(), ["hidden 4"]);
+  refill("hidden 5", false); fix();
+  assert.equal(edits, 1); assert.equal(said.length, 2);
   console.log("PASS a sheet's insights and their Fix stand over a refill and not over an edit it records");
 }, {exit: true});
