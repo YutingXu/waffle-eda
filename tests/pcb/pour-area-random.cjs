@@ -29,7 +29,8 @@ for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "board-s
 walk?.loaded();
 require("../pcb/dense-board.js");
 const A = Waffle, U = WaffleUndoStore, PP = WafflePolygonPour, I = PP._internal;
-const quick = process.argv.includes("--quick"), large = process.argv.includes("--large");
+// (This file's own suite takes the quick run's steps under JavaScriptCore: with all of them it reaches a suite's time limit there.)
+const quick = process.argv.includes("--quick") || part === "area" && !process.versions.node, large = process.argv.includes("--large");
 const arcRuns = {found: 0, tested: 0};
 function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 const pick = (r, list) => list[Math.floor(r() * list.length)];
