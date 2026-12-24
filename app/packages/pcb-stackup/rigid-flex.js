@@ -896,42 +896,49 @@ globalThis.WaffleRigidFlex = (() => {
   let planning = false;
   const setPlanning = on => {planning = !!on; return planning;};
   const isPlanning = () => planning;
-  const TINTS = ["rgba(86,156,214,.30)", "rgba(206,145,120,.34)", "rgba(181,206,168,.32)", "rgba(197,134,192,.32)", "rgba(220,220,170,.30)", "rgba(78,201,176,.30)"];
+  // Cold tints for rigid stacks and warm ones for flex stacks; the stacks of a kind take its tints in turn.
+  const TINTS = {rigid:["rgba(86,156,214,.30)", "rgba(78,201,176,.30)", "rgba(181,206,168,.32)"], flex:["rgba(206,145,120,.34)", "rgba(220,220,170,.30)", "rgba(197,134,192,.32)"]};
   // Draws regions as tinted areas and bends as dashed lines with labels.
-  // ctx is in world transform; view = {scale, dpr, worldToScreen, selected, line}.
+  // ctx is in world transform; view = {scale, dpr, worldToScreen, selected}: selected is the id of a bend line or stiffener.
   function drawPlanning(ctx, doc, view, defs) {
     let R;
     try {R = regionsResolved(doc, defs);} catch {return;}
-    const tint = id => TINTS[Math.max(0, R.stacks.indexOf(id)) % TINTS.length];
+    const tints = new Map(), used = {rigid:0, flex:0};
+    for (const id of R.stacks) {
+      const g = R.regions.find(r => r.stack === id), kind = g?.flex ? "flex" : "rigid";
+      if (g) tints.set(id, TINTS[kind][used[kind]++ % TINTS[kind].length]);
+    }
     const px = 1 / view.scale;
     ctx.save();
     for (const g of R.regions) {
       ctx.beginPath();
       g.points.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]));
       ctx.closePath();
-      ctx.fillStyle = tint(g.stack); ctx.fill();
-      ctx.lineWidth = (g.id === view.selected ? 2.5 : 1.2) * px; ctx.strokeStyle = g.flex ? "#e8c46a" : "#9cdcfe"; ctx.setLineDash([]); ctx.stroke();
+      ctx.fillStyle = tints.get(g.stack); ctx.fill();
+      ctx.lineWidth = 1.2 * px; ctx.strokeStyle = g.flex ? "#e8c46a" : "#9cdcfe"; ctx.setLineDash([]); ctx.stroke();
     }
     for (const s of R.stiffeners) if (s.region == null) {
       ctx.beginPath(); s.points.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath();
-      ctx.setLineDash([2 * px, 2 * px]); ctx.lineWidth = 1.2 * px; ctx.strokeStyle = "#d4d4d4"; ctx.stroke();
+      ctx.setLineDash([2 * px, 2 * px]); ctx.lineWidth = (s.id === view.selected ? 2.5 : 1.2) * px; ctx.strokeStyle = "#d4d4d4"; ctx.stroke();
     }
     for (const b of R.bends) {
       ctx.beginPath(); ctx.moveTo(b.zone[0][0], b.zone[0][1]);
       for (const p of b.zone.slice(1)) ctx.lineTo(p[0], p[1]);
       ctx.closePath(); ctx.fillStyle = "rgba(232,196,106,.12)"; ctx.fill();
       ctx.beginPath(); ctx.moveTo(b.a[0], b.a[1]); ctx.lineTo(b.b[0], b.b[1]);
-      ctx.setLineDash([6 * px, 4 * px]); ctx.lineWidth = 1.6 * px; ctx.strokeStyle = "#f2cc60"; ctx.stroke();
-    }
-    if (view.line?.a && view.line?.b) {
-      ctx.beginPath(); ctx.moveTo(view.line.a[0], view.line.a[1]); ctx.lineTo(view.line.b[0], view.line.b[1]);
-      ctx.setLineDash([4 * px, 3 * px]); ctx.lineWidth = 1.4 * px; ctx.strokeStyle = "#ffffff"; ctx.stroke();
+      ctx.setLineDash([6 * px, 4 * px]); ctx.lineWidth = (b.id === view.selected ? 3 : 1.6) * px; ctx.strokeStyle = "#f2cc60"; ctx.stroke();
     }
     ctx.restore();
     // Labels in screen space.
     ctx.save(); ctx.setTransform(view.dpr || 1, 0, 0, view.dpr || 1, 0, 0);
     ctx.font = "500 11px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-    const tag = (text, at, ink) => {const [x, y] = view.worldToScreen(at), w = ctx.measureText(text).width + 10; ctx.fillStyle = "rgba(30,30,30,.82)"; ctx.fillRect(x - w / 2, y - 9, w, 18); ctx.fillStyle = ink; ctx.fillText(text, x, y);};
+    // A label that would cover an earlier one moves below it.
+    const tags = [];
+    const tag = (text, at, ink) => {
+      let [x, y] = view.worldToScreen(at); const w = ctx.measureText(text).width + 10;
+      for (let over; (over = tags.find(t => Math.abs(t.x - x) < (t.w + w) / 2 && Math.abs(t.y - y) < 19));) y = over.y + 20;
+      tags.push({x, y, w}); ctx.fillStyle = "rgba(30,30,30,.82)"; ctx.fillRect(x - w / 2, y - 9, w, 18); ctx.fillStyle = ink; ctx.fillText(text, x, y);
+    };
     for (const g of R.regions) tag(g.name + " · " + g.stackName + (g.flex ? " (flex)" : ""), [(g.box[0] + g.box[2]) / 2, (g.box[1] + g.box[3]) / 2], g.flex ? "#f2cc60" : "#d4d4d4");
     // Bend labels sit near the start of the line, clear of the region label at the centre.
     for (const b of R.bends) {

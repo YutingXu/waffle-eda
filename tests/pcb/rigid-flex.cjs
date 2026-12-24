@@ -588,4 +588,15 @@ for(const m of ["connectivity","router","diffpair","drag-reroute","bus-route","m
     assert.ok(p.add.length>20&&p.stats.reasons.flex>0);legal(rf,p,"via fence");
   }
 }
+// Board planning tints a region by the kind of its stack, in any order of the stacks.
+{
+  const tints=d=>{
+    const fills=[],ctx=new Proxy({},{get:(o,k)=>k==="fill"?()=>fills.push(o.fillStyle):k==="measureText"?t=>({width:6*t.length}):o[k]??(()=>{}),set:(o,k,v)=>(o[k]=v,true)});
+    RF.drawPlanning(ctx,d,{scale:10,worldToScreen:p=>p},new Map());return fills.slice(0,RF.regionsResolved(d,new Map()).regions.length);
+  };
+  const mixed=board(),all=board(),points=x=>[[x,0],[x+30,0],[x+30,20],[x,20]];
+  mixed.stackup.regions=[{id:"a",name:"A",stack:"main",points:points(0)},{id:"b",name:"B",stack:"flex",points:points(30)}];S.touch(mixed);
+  all.stackup.main={flex:true};all.stackup.regions=[{id:"a",name:"A",stack:"main",points:points(0)},{id:"b",name:"B",stack:"main",points:points(30)}];S.touch(all);
+  const [rigid,flex]=tints(mixed);assert.notEqual(rigid,flex);assert.deepEqual(tints(all),[flex,flex],"a flex main stack has a flex tint");
+}
 console.log("PASS rigid-flex: substacks, regions, bends, z-ranges, DRC (layers, vias, bend zones, crossings, IPC-2223 radius, hatching, stiffeners), fab layers, impedance profiles in rules, key remapping, routers.");
