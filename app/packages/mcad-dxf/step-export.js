@@ -626,7 +626,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     }
     const name = String(doc.name || project.name || "Board");
     const materialHoles = o.holes !== false && shaped.length ? holes.concat(shaped.filter(h => bodyOf(h) >= 0)) : holes;
-    const board = {name, color: o.boardColor, thickness: t, top: datum.top, z0: 0, z1: t, bodies, holes: materialHoles,
+    const board = {name, color: o.boardColor, thickness: t, z0: 0, z1: t, bodies, holes: materialHoles,
       bores: all, cutouts: profile.cutouts.length, exact};
 
     const parts = [], models = new Map();
@@ -909,7 +909,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const F = globalThis.WaffleFlexFold, RF = globalThis.WaffleRigidFlex;
     if (!F?.hasBends?.(doc) || !RF) { if (F == null && doc?.stackup?.bends?.length) notes.add("The fold needs the rigid-flex fold module; the board was exported flat."); return; }
     let P;
-    try { P = F.plan(doc, defs, {thickness: board.top}); } catch (e) { notes.add("The fold could not be planned (" + e.message + "); the board was exported flat."); return; }
+    try { P = F.plan(doc, defs); } catch (e) { notes.add("The fold could not be planned (" + e.message + "); the board was exported flat."); return; }
     const states = F.stateOf(P, t), active = P.bends.filter(b => states[b.index]);
     for (const n of P.notes) notes.add(n);
     if (!active.length) return;
@@ -936,13 +936,11 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       } catch (e) { if (!(e instanceof TriangulationError)) throw e; }
       return best;
     }
-    // Whether zone z curves an island: its points do not all share the motion of its middle.
+    // The part of a bend an island lies in, or null where the bend's strip does not reach it (material beside the line).
     function curved(z, rings) {
-      const at = inner(rings), chain = F.chainAt(P, at), M = F.matrixAt(P, at, t, states);
-      const bends = rings[0].some(p => dist3(F.pointAt(P, [p[0], -p[1], 0], t, states, chain).p, xform(M, [p[0], -p[1], 0])) > 1e-6);
-      return bends ? {z, chain, rings, u: range(rings[0].map(p => uOf(z, p)))} : null;
+      const chain = F.chainAt(P, inner(rings)), last = chain.at(-1);
+      return last?.zone && last.index === z.b.index ? {z, chain, rings, u: range(rings[0].map(p => uOf(z, p)))} : null;
     }
-    const dist3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
     // The folded solids of a flat prism: [{prism}] where the board stays flat, [{poly, zone}] along a bend zone.
     function foldPrism(prism) {
       const flat = flattenLoop(prism.loops[0], 0.01), corners = [];

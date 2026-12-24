@@ -297,7 +297,7 @@ assert.match(S.export(project,pcb,{deterministic:true,components:false}).split("
   assert.ok(flex.prism.z1-flex.prism.z0<rigid.prism.z1-rigid.prism.z0,"flex is thinner");
   // z follows rigid-flex.js: substacks line up on their shared copper layer (depths are measured down from the main stack's
   // top). A region's body is its dielectrics, as the board's is, so the copper lies on it where it can be seen.
-  const R=WaffleStackup.regionsResolved(d,defs).regions.find(x=>x.flex),pi=R.layers.filter(l=>l.type==="Dielectric"),top=m.board.top;
+  const R=WaffleStackup.regionsResolved(d,defs).regions.find(x=>x.flex),pi=R.layers.filter(l=>l.type==="Dielectric"),top=WaffleGeometryMaterial.datum(d,defs).top;
   assert.ok(Math.abs(flex.prism.z1-(top-pi[0].z0))<1e-9&&Math.abs(flex.prism.z0-(top-pi.at(-1).z1))<1e-9,"flex z range from the resolved substack");
   assert.equal(rigid.prism.z0,0);assert.equal(rigid.prism.z1,S.model(WaffleParts.example()).board.thickness,"a rigid region is the board it was");
   assert.equal(bodies.reduce((s,b)=>s+b.holes,0),m.board.holes.length,"every hole is in one region");

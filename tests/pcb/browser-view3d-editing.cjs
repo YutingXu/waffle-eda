@@ -187,6 +187,16 @@ async function sameAs2D({page, frame, key, act, state, open, open3D, at2, at3, s
     for (const k of ["Space", "l"]) { await key(k); assert.match((await state()).status, /folded/, k); }
     const s = await state(); assert.deepEqual(s.items, items); assert.equal(s.steps, 0); assert.equal(s.tool, "select");
   });
+  await check("Fold says which bends cannot fold as drawn", async () => {
+    await open(BOARDS["one part"][0], [], [DEF], true);
+    await page.evaluate(() => WaffleNavHost.edit(() => { const d = WaffleNavHost.doc(); WaffleRigidFlex.editBend(d, d.stackup.bends[0].id, {b: [45, 36]}, new Map()); }));
+    await open3D(); await act("view3d-fold");
+    const hud = page.locator(".v3d-hud"), view = page.locator('.v3d-bar button', {hasText: /^View$/});
+    assert.match(await hud.textContent(), /does not cut across its flex region, so it cannot fold/);
+    await view.click();
+    assert.match(await page.locator(".v3d-pop .ui-notice[data-tone=warning]").textContent(), /cannot fold\. Extend the bend line/);
+    await page.evaluate(() => [...Waffle3D.viewers.values()][0].togglePop(false)); await act("view3d-fold"); assert.equal(await hud.textContent(), "", "a flat board has nothing to say");
+  });
   await check("a folded flex board leaves the other board of its project flat and editable", async () => {
     await open(BOARDS["one part"][0], ["a"], [DEF], true); await open3D();
     const viewer = () => page.evaluate(() => { const v = [...Waffle3D.viewers.values()][0], b = [...v.root.querySelectorAll("button")].find(b => /^(Unf|F)old$/.test(b.textContent)); return {fold: v.foldState(), button: b.hidden ? null : b.textContent}; });

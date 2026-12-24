@@ -1493,22 +1493,22 @@ globalThis.WaffleView3DMeasureLayers = (() => {
 
   function extractBoardLoops(doc) {
     const BS = globalThis.WaffleBoardShape;
-    const loops = [];
+    const loops = [], upRing = points => cleanFlatRing(points.flatMap(p => [p[0], -p[1]]));
     if (BS) {
       let shape = null;
       try { shape = BS.current ? BS.current(doc, {fitArcs: true}) : BS.fresh?.(doc); } catch { shape = null; }
       if (shape?.contour?.length) {
-        const ring = flattenEdgesToUpRing(shape.contour, 0.05);
-        if (ring && ring.length >= 6) loops.push({ring, kind: "Board"});
+        const ring = upRing(BS.flattenContour(shape.contour, 0.05));
+        if (ring.length >= 6) loops.push({ring, kind: "Board"});
         for (const cut of BS.profileCutouts?.(shape) || []) {
-          const cr = flattenEdgesToUpRing(cut.contour, 0.05);
-          if (cr && cr.length >= 6) loops.push({ring: cr, kind: "Cutout"});
+          const cr = upRing(BS.flattenContour(cut.contour, 0.05));
+          if (cr.length >= 6) loops.push({ring: cr, kind: "Cutout"});
         }
         return loops;
       }
     }
     if (Array.isArray(doc?.outline) && doc.outline.length >= 3) {
-      const flat = cleanFlatRing(doc.outline.flatMap(p => [p[0], -p[1]]));
+      const flat = upRing(doc.outline);
       if (flat.length >= 6) loops.push({ring: flat, kind: "Board"});
     }
     return loops;
@@ -1526,13 +1526,12 @@ globalThis.WaffleView3DMeasureLayers = (() => {
     const points = [], edges = [], components = [];
     const stats = {pads: 0, vias: 0, holes: 0, boardVertices: 0, boardEdges: 0, bodyVertices: 0, bodyEdges: 0, bodyFaces: 0};
 
-    const foldThickness = opts.scene?.thickness || opts.thickness || elevations.totalThickness;
     const places = elevations.places;
     // A copper layer's z range at a board point; none where the stack there has no such layer.
     const layerZ = (entry, at) => { const place = places?.at(at); return place ? place.copper.get(entry.key) : [entry.z0, entry.z1]; };
     const layerSnapVisible = layer => !isInnerKey(layer) || (includeInner && !hiddenInner.has(layer));
     const foldPlan = opts.foldT > 0 && globalThis.WaffleFlexFold?.hasBends?.(doc)
-      ? (() => { try { return globalThis.WaffleFlexFold.plan(doc, defs, {thickness: foldThickness}); } catch { return null; } })()
+      ? (() => { try { return globalThis.WaffleFlexFold.plan(doc, defs); } catch { return null; } })()
       : null;
     const foldStates = foldPlan ? globalThis.WaffleFlexFold.stateOf(foldPlan, opts.foldT) : null;
     const mapPt = p => foldPlan ? globalThis.WaffleFlexFold.pointAt(foldPlan, p, opts.foldT, foldStates).p : p;
@@ -1645,7 +1644,9 @@ globalThis.WaffleView3DMeasureLayers = (() => {
             points.push({point: a, kind: "board-vertex", priority: SNAP_PRIORITY["board-vertex"], label: loopKind + " corner (" + faceName + ")", layer: faceName});
             stats.boardVertices++;
             if (z !== zj) continue;
-            edges.push({a, b, kind: "board-edge", priority: SNAP_PRIORITY["board-edge"], label: loopKind + " edge (" + faceName + ")", layer: faceName});
+            // An edge that runs through a bend follows its curve.
+            const run = foldPlan ? globalThis.WaffleFlexFold.cutSegment(foldPlan, [ring[2 * i], -ring[2 * i + 1]], [ring[2 * j], -ring[2 * j + 1]]).slice(1, -1).map(p => mapPt([p[0], -p[1], z])) : [];
+            [...run, b].forEach((p, k) => edges.push({a: k ? run[k - 1] : a, b: p, kind: "board-edge", priority: SNAP_PRIORITY["board-edge"], label: loopKind + " edge (" + faceName + ")", layer: faceName}));
             stats.boardEdges++;
           }
         }

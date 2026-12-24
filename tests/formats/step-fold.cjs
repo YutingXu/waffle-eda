@@ -9,6 +9,7 @@ const {checkStepShell}=require("../support/step-shell.cjs");
 for(const m of ["model","parts","pcb-appearance","pcb-pours","rules","stackup","board-shape","rigid-flex","zip","fab-outputs","step-export","flex-fold","step-import"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const S=WaffleSTEP,ST=WaffleStackup,RF=WaffleRigidFlex,F=WaffleFlexFold,SI=WaffleSTEPImport,A=Waffle;
 const log=(...a)=>(globalThis.console?.log||globalThis.print||(()=>{}))(...a);
+const topOf=(p,doc)=>WaffleGeometryMaterial.datum(doc,new Map(p.library.map(d=>[d.id,d]))).top;
 const near=(a,b,e,m)=>assert.ok(Math.abs(a-b)<=e,(m?m+": ":"")+a+" vs "+b);
 
 function project(bends){
@@ -52,8 +53,8 @@ const box=r=>r.bbox.map(v=>+v.toFixed(3));
   // Flat spans 100 mm; folded 90° the far end stands up: shorter in x, taller in z.
   near(rf.bbox[3]-rf.bbox[0],100,1e-3);assert.ok(rF.bbox[3]-rF.bbox[0]<80,"folded is shorter");assert.ok(rF.bbox[5]>30,"folded stands up: "+rF.bbox[5]);
   // The folded export matches the 3D view's fold at the far end (U2 rides the fold).
-  const P=F.plan(doc,new Map(p.library.map(d=>[d.id,d])),{thickness:S.model(p,doc,{}).board.top}),far=P.fixed===P.piece([10,15])?[85,15]:[15,15];
-  const m=S.model(p,doc,{fold:1}),u=m.parts.find(x=>x.ref===(far[0]>50?"U2":"U1")),want=F.pointAt(P,[far[0],-far[1],m.board.top-ST.layerDepths(doc.stackup).find(l=>l.row.key==="Top").z],1).p;
+  const P=F.plan(doc,new Map(p.library.map(d=>[d.id,d]))),far=P.fixed===P.piece([10,15])?[85,15]:[15,15];
+  const m=S.model(p,doc,{fold:1}),u=m.parts.find(x=>x.ref===(far[0]>50?"U2":"U1")),want=F.pointAt(P,[far[0],-far[1],topOf(p,doc)-ST.layerDepths(doc.stackup).find(l=>l.row.key==="Top").z],1).p;
   for(let k=0;k<3;k++)near(u.matrix[12+k],want[k],1e-6,"component origin follows the fold");
   assert.ok(Math.abs(u.matrix[10])<1e-6,"the far part stands vertical");
   assert.match(fold.notes.join(" "),/Folded at 100 %/);
@@ -84,7 +85,7 @@ const box=r=>r.bbox.map(v=>+v.toFixed(3));
   assert.doesNotMatch(out.notes.join(" "),/omitted/);
   const board=o=>vol({parts:S.mesh(S.model(p,doc,{fold:1,...o}),{tolerance:1e-4}).parts.filter(q=>q.kind==="board")});
   near(board({holes:false})-board({}),Math.PI*(.04*.05+2*.09*1.51),2e-3,"all three holes");
-  const P=F.plan(doc,new Map(p.library.map(d=>[d.id,d])),{thickness:S.model(p,doc,{}).board.top}),m=S.model(p,doc,{fold:1}),mp=m.parts.find(x=>x.ref==="M1"),want=F.pointAt(P,[10,-10,m.board.top-ST.layerDepths(doc.stackup).find(l=>l.row.key==="Top").z],1).p;
+  const P=F.plan(doc,new Map(p.library.map(d=>[d.id,d]))),m=S.model(p,doc,{fold:1}),mp=m.parts.find(x=>x.ref==="M1"),want=F.pointAt(P,[10,-10,topOf(p,doc)-ST.layerDepths(doc.stackup).find(l=>l.row.key==="Top").z],1).p;
   assert.notEqual(P.piece([10,15]),P.fixed,"the left end folds");for(let k=0;k<3;k++)near(mp.matrix[12+k],want[k],1e-6,"model origin follows the fold");
   assert.ok(r.stats.solids>=c.solids-1,"merged model solids read back");log("with a STEP model:",JSON.stringify(c),out.notes.length,"notes");
 }
@@ -107,6 +108,24 @@ const box=r=>r.bbox.map(v=>+v.toFixed(3));
   const past=Math.acos(-.3/.5)*.25+.3*Math.sqrt(.25-.09); // the part of the hole over the stiffener, whose edge is 0.3 mm left of its centre
   near(vol(flat)-vol(SI.tessellate(cut.text)),Math.PI*.25*L.find(l=>l.type==="Dielectric").thickness+past*.3,2e-3,"the hole in the board and in the stiffener");
   assert.ok(folded.bbox[5]-folded.bbox[2]>20,"folded: "+box(folded));
+}
+
+// Bends that take only part of the board or do not have the width they need: the export folds as the 3D view does.
+{
+  const comb=[[0,0],[60,0],[60,8],[25,8],[25,12],[60,12],[60,20],[0,20]],plain=[[0,0],[60,0],[60,20],[0,20]],B=(name,a,b,angle,radius)=>({name,a,b,angle,radius});
+  const extent=parts=>{const b=[Infinity,Infinity,Infinity,-Infinity,-Infinity,-Infinity];for(const {positions:P} of parts)P.forEach((v,i)=>{b[i%3]=Math.min(b[i%3],v);b[3+i%3]=Math.max(b[3+i%3],v);});return b;};
+  for(const [name,outline,bends,said] of [["one arm, beside the slot",comb,[B("A",[26,0],[26,8],90,2)],/A needs .* beside a slot/],["beside the rigid part",plain,[B("A",[20.6,0],[20.6,20],90,2)],/beside a rigid region/],
+    ["two askew",plain,[B("A",[30,0],[38,20],120,2),B("B",[50,0],[46,20],-60,1)],null]]){
+    const doc=A.sheet("pcb","Arms"),st=ST.preset(4),p={name:"Arms",documents:[doc],library:[]};delete st.derived;doc.outline=outline;
+    st.substacks=[{id:"flex",name:"Flex",flex:true,layers:ST.flexLayers(["Top","Bottom"],st.layers.filter(ST.isCopper))}];
+    st.regions=[{id:"L",name:"L",stack:"main",points:[[0,0],[20,0],[20,20],[0,20]]},{id:"X",name:"X",stack:"flex",points:[...outline.filter(q=>q[0]>0),[20,20],[20,0]]}];
+    doc.stackup=ST.normalize(JSON.parse(JSON.stringify(st)));for(const b of bends)RF.addBend(doc,b);
+    doc.items=[["t","Top",4],["b","Bottom",18]].map(([id,layer,y])=>({id,kind:"track",layer,net:"A",width:.4,points:[[5,y],[58,y]]}));
+    const o={deterministic:true,copper:true},view=F.fold(S.mesh(S.model(p,doc,o),{tolerance:1e-3}).parts,{doc,project:p,t:1}),m=S.model(p,doc,{...o,fold:1}),step=S.mesh(m,{tolerance:1e-3}).parts;
+    checkStepShell(S.parse(S.build(p,doc,{...o,fold:1}).text),{folded:true});
+    for(const kind of ["board","copper"]){const [a,b]=[step,view].map(list=>list.filter(q=>q.kind===kind));extent(a).forEach((v,i)=>near(v,extent(b)[i],.01,name+", "+kind+" "+i));near(vol({parts:a}),vol({parts:b}),.03,name+", "+kind);}
+    if(said)assert.match(m.notes.join(" "),said,"what the fold could not do is said");
+  }
 }
 
 // Random boards: rigid and flex regions side by side, cutouts, holes and tracks anywhere, also across a region's edge or
