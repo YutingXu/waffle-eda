@@ -406,8 +406,7 @@ globalThis.WaffleSplitFollow = (() => {
     if (!b) {
       b = G.document.createElement("button"); b.type = "button"; b.className = "pane-follow ui-chrome-action ui-chrome-action-compact"; b.dataset.hover = "bright"; b.dataset.action = "split-follow";
       b.append(eye());
-      b.addEventListener("click", e => {e.stopPropagation(); setFollow(!follow); P0()?.canvas?.focus?.();});
-      b.addEventListener("pointerdown", e => e.preventDefault());   // the active pane keeps focus
+      b.addEventListener("click", e => {e.stopPropagation(); setFollow(!follow);});
     }
     const close = strip.querySelector(".pane-arrange, .pane-close");
     if (close && b.nextSibling !== close) close.before(b); else if (!close && b.parentElement !== strip) strip.append(b);
@@ -432,8 +431,7 @@ globalThis.WaffleSplitFollow = (() => {
     host.registerAction("split-counterpart", counterpart);
     host.registerAction("split-follow", () => {
       if (!pair()) {
-        const key = globalThis.WaffleKeymap?.hintFor?.("split-counterpart", host.doc().kind);
-        host.info(follow ? "Follow works in a schematic and board split. " + (key ? key + " opens it." : "Use Window › Split with schematic or board.") : "Follow will show clicks in the other pane once a schematic | board split is open.");
+        host.info(follow ? "Follow works in a schematic and board split. [{split-counterpart} opens it.|Use Window › Split with schematic or board.]" : "Follow will show clicks in the other pane once a schematic | board split is open.");
         setFollow(!follow, true); return;
       }
       setFollow(!follow);

@@ -284,7 +284,7 @@ globalThis.WaffleRouteHabits = (() => {
   const ROWS = [
     ["routing.suggest", "Suggest routes (ghost completions)", "Preview a rule-checked route as you work."],
     ["routing.suggestOn", "Show suggestions", "Include previews while hovering.", [["hover", "On hover and while routing"], ["start", "Only after starting a route"]]],
-    ["routing.suggestTab", "Tab key", "Accept a preview or open properties.", [["ghost", "Accepts a shown suggestion"], ["altium", "Always routing properties (Altium)"]]],
+    ["routing.suggestTab", "Properties key", "What {tool-properties} does while a route is suggested.[ {route-suggest-accept} always accepts it.]", [["ghost", "Accepts a shown suggestion"], ["altium", "Always routing properties (Altium)"]]],
     ["routing.suggestNext", "Suggest the next connection after accepting", null],
     ["routing.habits", "Learn my routing habits", "Learn from your routes while respecting design rules."],
     ["routing.habitsScope", "Keep habits", null, [["user", "For me, across projects"], ["project", "Per project"]]]
@@ -307,13 +307,8 @@ globalThis.WaffleRouteHabits = (() => {
         const ctl = el("span", "prf-control"); ctl.append(input); wrap.append(l, ctl);
       }
       if (help) {
-        const h = el("small", "prf-help", help); h.id = id + "-help"; input.setAttribute("aria-describedby", h.id); wrap.append(h);
-        if (key === "routing.suggestTab") {
-          const K = globalThis.WaffleKeymap;
-          const extra = K?.bindingsFor("route-suggest-accept").find(binding => binding.key !== "Tab" && !binding.when)?.key;
-          const d = c.ownerDocument || globalThis.document;
-          if (extra) h.append(" ", WaffleShortcut.render(extra, {variant: "inline", doc: d}));
-        }
+        const h = el("small", "prf-help"); h.id = id + "-help"; input.setAttribute("aria-describedby", h.id); wrap.append(h);
+        h.append(...WaffleNavCommon.shortcutParts(help, {}, {kind: "pcb", facts: {tool: "route", count: 0, suggestion: true, suggestTab: false}}));
       }
       g.append(wrap);
     }

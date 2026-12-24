@@ -562,8 +562,8 @@ globalThis.WaffleSymbolEditor = (() => {
     function showHelp() {
       const help = {
         select: "Click to select, drag to move on the 2.54 mm grid. Double-click a pin to rename it.",
-        pin: "." + (rotateKey && " {rotate} turns it.") + " The next pin follows below.",
-        "pin-array": "Click to place a bus / array of pins." + (rotateKey && " {rotate} rotates pin orientation."),
+        pin: ".[ {rotate} turns it.] The next pin follows below.",
+        "pin-array": "Click to place a bus / array of pins.[ {rotate} rotates pin orientation.]",
         rect: "Click two corners.",
         roundrect: "Click two corners for a rounded rectangle.",
         line: "Click points. Double-click or press {enter} to finish.",

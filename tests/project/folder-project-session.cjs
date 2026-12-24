@@ -328,10 +328,13 @@ require("../support/async-suite.cjs")(async () => {
       await assert.rejects(p.discardDocument(board.id,putBack),/changed during review/);
       assert.deepEqual([part().x,p.dirty],[3,true],"a discard does not take an edit made after it");
     });
-    const fs = require("node:fs"), app = require("node:path").resolve(__dirname,"../../app");
-    const raw = fs.readdirSync(app,{recursive:true}).filter(file => file.endsWith(".js"))
-      .flatMap(file => (fs.readFileSync(app + "/" + file,"utf8").match(/\.recordedDirty\b/g) || []).map(() => file.replaceAll("\\","/")));
-    assert.deepEqual(raw,["shell/workbench/editor.js"],"only the edit itself reads the unsaved state without the edit that waits");
+    // (Node alone lists a folder: the JavaScriptCore shell cannot, and the Node inventory runs this suite too.)
+    if (process.versions.node) {
+      const fs = require("node:fs"), app = require("node:path").resolve(__dirname,"../../app");
+      const raw = fs.readdirSync(app,{recursive:true}).filter(file => file.endsWith(".js"))
+        .flatMap(file => (fs.readFileSync(app + "/" + file,"utf8").match(/\.recordedDirty\b/g) || []).map(() => file.replaceAll("\\","/")));
+      assert.deepEqual(raw,["shell/workbench/editor.js"],"only the edit itself reads the unsaved state without the edit that waits");
+    }
     console.log("PASS Save, Save As, a review, a discard and an outside change see an edit whose record waits");
   }
   {

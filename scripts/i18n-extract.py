@@ -208,8 +208,12 @@ CAMEL = re.compile(r"^[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]*)+$")
 NOT_PROSE = re.compile(r"^(?:[\w.-]+\.(?:js|css|json|md|html|svg|png|atrium|atrlib|zip|txt)|[.#\[][\w-]|\w+:\S|[A-Z_]{2,}[\w]*$)")
 
 
+KEY_SECTION = re.compile(r"\[([^\[\]|]*\{[\w:-]+\}[^\[\]|]*)(?:\|[^\[\]]*)?\]")
+
+
 def ui_like(s):
-    t = s.strip()
+    # "Click to start.[ {route-bend} changes the corner.]" names a command, whose key is filled in after the translation.
+    t = KEY_SECTION.sub(lambda m: re.sub(r"\{[\w:-]+\}", "", m[1]), s).strip()
     if len(t) < 2 or not re.search(r"[A-Za-z]", t) or "\n" in t:
         return False
     first = re.search(r"[A-Za-z]", t).group(0)
