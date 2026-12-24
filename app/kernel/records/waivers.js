@@ -30,7 +30,7 @@
 //   remove(project, ids)  keep(project, id, violation?)  removeStale(project, violations?)
 //   match(project, violations)               {active, waived: [{violation, waiver}], stale: [record], states}
 //   state(record, project, violation?)       "holds" | "stale" | "unused"
-//   canWaive(violation)  signature(item)  diff(before, after)
+//   canWaive(violation)  signature(item)  signatures(doc, item)  diff(before, after)
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 globalThis.WaffleWaivers = (() => {
   const G = globalThis, K = () => G.WaffleChecks;
@@ -48,6 +48,12 @@ globalThis.WaffleWaivers = (() => {
   // Waiver signatures are saved: the digest must not change.
   const hash = s => WaffleGeometry.fnvDjb2(s).map(lane => lane.toString(16).padStart(8, "0")).join("");
   function signature(item, kind = "pcb") { return item ? hash(JSON.stringify((kind === "schematic" ? SCH_FIELDS : PCB_FIELDS).map(k => item[k] ?? null))) : null; }
+  // The signatures an object's waiver may hold: its own, and that of its layer names as the file has them, for a waiver
+  // made before they were read as keys.
+  function signatures(doc, item) {
+    const kind = doc.kind === "schematic" ? "schematic" : "pcb", written = WaffleLayers.itemAsWritten(doc, item);
+    return [signature(item, kind), ...(written !== item ? [signature(written, kind)] : [])];
+  }
   // checks.js keyOf, for a DRC violation when checks.js is not loaded (headless runners).
   const keyOf = (check, rule, ids, sig) => K()?.keyOf ? K().keyOf(check, rule, ids, sig) : check + ":" + hash(String(rule ?? "") + "|" + [...new Set(ids)].sort().join(",") + "|" + String(sig ?? ""));
   // A violation in the unified shape (checks.js), from a DRC violation when given one.
@@ -140,7 +146,7 @@ globalThis.WaffleWaivers = (() => {
       if (!item) return false;
       if (exact) {
         const g = rec.record?.geometry;
-        if (plain(g) && g[o.id] != null && g[o.id] !== signature(item, d.kind === "schematic" ? "schematic" : "pcb")) return false;
+        if (plain(g) && g[o.id] != null && !signatures(d, item).includes(g[o.id])) return false;
       }
     }
     return true;
@@ -317,5 +323,5 @@ globalThis.WaffleWaivers = (() => {
   // and the dismissed insights. No object's content. doc: the one board a board-side call is scoped to.
   const touched = (project, doc) => [...(doc ? [] : [{fields: ["waivers", "insights"]}]), ...boards(project, doc).map(d => ({doc: d, items: [], fields: ["drcWaivers"]}))];
 
-  return Object.freeze({HOLDS, STORE_VERSION, records, waive, remove, keep, removeStale, match, state, canWaive, signature, diff, validBoard, touched});
+  return Object.freeze({HOLDS, STORE_VERSION, records, waive, remove, keep, removeStale, match, state, canWaive, signature, signatures, diff, validBoard, touched});
 })();

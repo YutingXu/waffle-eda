@@ -7,7 +7,7 @@
 globalThis.WaffleViaStackUI = (() => {
   const {EPS, MODES, SHAPES, IPC, IPC_IDS, BUILTIN, FIELDS, TEMPLATES, plain, round, copy, spanOf, keysOf, layersIn, modeOf, setMode, sync, ipcOf, ipcCode, ipcApplies,
     backdrilled, backdrillsOf, defaultBackdrillStop, patchBackdrillSide, setBackdrillSide, isMicrovia, physical, validate, section, describe,
-    cleanTemplate, applyTemplate, fromVia, cleanLibrary, templates, find, addTemplate} = globalThis.WaffleViaStack;
+    cleanTemplate, applyTemplate, fromVia, cleanLibrary, readLibrary, templates, find, addTemplate} = globalThis.WaffleViaStack;
 
   // ---------------------------------------------------------------- dialogs
   function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
@@ -256,8 +256,7 @@ globalThis.WaffleViaStackUI = (() => {
     const importBtn = K.button("Import…", {variant:"quiet", size:"sm", run:async () => {
       try {
         const text = await loadText(ctx, [".waffle-vias", ".json"]); if (text == null || ctx.isCurrent?.() === false) return;
-        const raw = JSON.parse(text); if (raw?.format !== "atrium-via-templates") throw Error("Choose a Waffle via template file.");
-        const inc = cleanLibrary(raw);
+        const inc = readLibrary(text);
         for (const t of inc.list) {lib.list = lib.list.filter(x => x.id !== t.id); lib.list.push(t);}
         touch(); ctx.info?.(inc.list.length + " via templates imported");
       } catch (e) {ctx.info?.(e.message);}

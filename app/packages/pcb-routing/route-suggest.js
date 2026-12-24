@@ -20,7 +20,7 @@ globalThis.WaffleRouteSuggest = (() => {
   // Suggestions start on the current layer when it is copper, else on the first copper layer that is shown.
   const startLayer = H => {
     const l = H?.activeLayer?.();
-    if (!globalThis.WafflePCBAppearance?.index || WafflePCBAppearance.index(l) >= 0) return l;
+    if (WaffleLayers.index(l) >= 0) return l;
     const copper = H?.copperLayers?.() || [], hidden = H?.hiddenLayers?.();
     return copper.find(k => !hidden?.has?.(k)) || copper[0] || "Top";
   };
@@ -520,7 +520,7 @@ globalThis.WaffleRouteSuggest = (() => {
         if (it.kind === "track" && Array.isArray(it.points) && it.points.length > 1) {
           W.scene.set(ow, {kind: "track", points: it.points, width: it.width, layer: it.layer, net: rec.net});
         } else if (it.kind === "via") {
-          const span = globalThis.WafflePCBAppearance?.copperSpan?.(it) || [0, 127];
+          const span = WaffleLayers.copperSpan(it) || [0, 127];
           W.scene.set(ow, {kind: "via", x: it.x, y: it.y, diameter: finite(it.diameter) ? it.diameter : 0.6, lo: span[0], hi: span[1], net: rec.net});
         }
       }

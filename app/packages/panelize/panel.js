@@ -1067,7 +1067,7 @@ globalThis.WafflePanel = (() => {
   function occurrenceItem(item, inst, originalDefs, mappedDefs) {
     const {layer, inner, mirror, turn} = inst.transform, M = A().pcbMirror;
     const PCB = globalThis.WafflePCBAppearance;
-    const out = A().transformItem(item, inst.transform, PCB.boardLayer);
+    const out = A().transformItem(item, inst.transform, WaffleLayers.boardLayer);
     out.id = occurrenceId(inst,item.id);
     if (item.groupId) out.groupId = occurrenceId(inst,item.groupId);
     delete out.locked;

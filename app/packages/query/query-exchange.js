@@ -247,16 +247,11 @@ globalThis.WaffleQueryExchange = (() => {
   const sourceBools = {IsTeardrop:"IsTeardrop", InPolygon:"InPolygon", IsLocked:"IsLocked", IsThruHole:"IsThruHole", IsSMD:"IsSMDPad", IsSMDPad:"IsSMDPad", OnSignal:"OnSignal", OnMid:"OnMid", OnOutside:"OnOutside", OnMultiLayer:"OnMultiLayer"};
   const sourceFields = {Width:"Width", HoleSize:"HoleDiameter", PadIsPlated:"PadIsPlated", CompPinCount:"CompPinCount",
     Diameter:"ViaDiameter", Designator:"Designator", Comment:"Comment", Name:"Name", Text:"Text", Rotation:"Rotation", Length:"Length"};
-  const LAYER_ALIASES = {top:"Top", toplayer:"Top", fcu:"Top", bottom:"Bottom", bottomlayer:"Bottom", bcu:"Bottom",
-    topoverlay:"Silk", silk:"Silk", topsilk:"Silk", silkscreen:"Silk", topsilkscreen:"Silk", bottomoverlay:"Bottom silk", bottomsilk:"Bottom silk", bottomsilkscreen:"Bottom silk",
-    topsolder:"Top mask", topmask:"Top mask", topsoldermask:"Top mask", bottomsolder:"Bottom mask", bottommask:"Bottom mask", bottomsoldermask:"Bottom mask",
-    toppaste:"Top paste", bottompaste:"Bottom paste", multilayer:"Multi", multi:"Multi", mechanical:"Mechanical", keepout:"Keepout", keepoutlayer:"Keepout"};
+  // The layer a query names: a key, a display name or another program's name (WaffleLayers.key), and Altium's Internal
+  // Plane 2 as its inner layer. Any other name is itself.
   function layerKey(name) {
-    const raw = String(name ?? "").trim(), k = raw.toLowerCase().replace(/[\s_.\-]+/g, "");
-    if (Object.hasOwn(LAYER_ALIASES, k)) return LAYER_ALIASES[k];
-    const m = /^(?:midlayer|mid|inner|in|internalplane|plane)(\d{1,3})$/.exec(k);
-    if (m && +m[1] >= 1 && +m[1] <= 126) return "Inner " + (+m[1]);
-    return raw;
+    const raw = String(name ?? "").trim(), plane = /^(?:internal[\s_.-]*)?plane[\s_.-]*(\d{1,3})$/i.exec(raw);
+    return WaffleLayers.keyed(plane ? "Inner " + +plane[1] : raw);
   }
   const lengths = new Set(["Width","HoleSize","Diameter","X","Y","Length"]);
   const text = value => globalThis.WaffleDesignQueryRecord?.quote?.(String(value)) ?? ('"' + String(value).replace(/\\/g,"\\\\").replace(/"/g,'\\"') + '"');

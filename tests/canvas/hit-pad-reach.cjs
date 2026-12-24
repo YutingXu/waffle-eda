@@ -38,7 +38,7 @@ function nearest(part, p, layer) {
   const q = A.rotate([p[0] - part.x, p[1] - part.y], -(part.angle || 0)); if (part.mirror) q[0] = -q[0];
   let best = Infinity;
   for (const pad of pads) {
-    const g = PCB.padGeometry(pad, layer, PCB.padLayer(part, pad));
+    const g = PCB.padGeometry(pad, layer, WaffleLayers.padLayer(part, pad));
     let d = g && !g.holeOnly ? L.distance(g, q, [g.x, g.y]) : Infinity;
     if (pad.drill > 0) {
       const core = pad.slotLength > pad.drill ? A.drillCore(pad, [pad.x, pad.y], pad.angle || 0) : null;

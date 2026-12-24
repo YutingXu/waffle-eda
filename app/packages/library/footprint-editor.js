@@ -2385,11 +2385,11 @@ globalThis.WaffleFootprintEditor = (() => {
           field(pr, "Height", sh.size ?? .8, v => change(() => { sh.size = v; }), {number: true, min: .05}); field(pr, "Rotation °", sh.angle ?? 0, v => change(() => { sh.angle = v; }), {number: true, unit: "deg"});
           field(s, "Align", sh.align || "left", v => change(() => { sh.align = v; }), {values: ["left", "center", "right"]});
         }
-        if (WafflePCBAppearance.isKeepout(sh)) renderKeepoutRestrictions(s, [sh]);
+        if (WaffleLayers.isKeepout(sh)) renderKeepoutRestrictions(s, [sh]);
       } else if (shapes.length > 1) {
         const s = section(props, shapes.length + " shapes");
         field(s, "Layer", "", v => v && change(() => shapes.forEach(sh => { for (const k of ["style", "layer", "width", "keepout"]) delete sh[k]; Object.assign(sh, layerShape(v)); })), {values: [["", "—"], ...Object.entries(LAYERS).map(([k, l]) => [k, l.title])]});
-        if (shapes.every(WafflePCBAppearance.isKeepout)) renderKeepoutRestrictions(s, shapes);
+        if (shapes.every(WaffleLayers.isKeepout)) renderKeepoutRestrictions(s, shapes);
       }
       if (!pads.length && !shapes.length) footprintProps();
       else if (!pads.length) quickAddSection();

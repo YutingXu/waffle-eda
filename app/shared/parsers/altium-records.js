@@ -424,7 +424,8 @@ globalThis.WaffleAltiumRecords = (() => {
   // ---------------------------------------------------------------- bidirectional layer & enum tables
   const LAYER_BY_BYTE = dict({
     1: "Top", 32: "Bottom", 33: "Silk", 34: "Bottom silk", 35: "Top paste", 36: "Bottom paste",
-    37: "Top mask", 38: "Bottom mask", 55: "Drill guide", 56: "Keepout", 73: "Drill drawing", 74: "Multi"
+    37: "Top mask", 38: "Bottom mask", 55: "Drill guide", 56: "Keepout", 57: "Mechanical",
+    73: "Drill drawing", 74: "Multi"
   });
   const LAYER_TO_NAME = dict({
     Top: "TOP", Bottom: "BOTTOM", Silk: "TOPOVERLAY", "Bottom silk": "BOTTOMOVERLAY",
@@ -443,7 +444,7 @@ globalThis.WaffleAltiumRecords = (() => {
     TOPOVERLAY: "Silk", BOTTOMOVERLAY: "Bottom silk", MULTILAYER: "Multi",
     KEEPOUT: "Keepout", KEEPOUTLAYER: "Keepout",
     TOPSOLDER: "Top mask", BOTTOMSOLDER: "Bottom mask", TOPPASTE: "Top paste", BOTTOMPASTE: "Bottom paste",
-    DRILLGUIDE: "Drill guide", DRILLDRAWING: "Drill drawing"
+    DRILLGUIDE: "Drill guide", DRILLDRAWING: "Drill drawing", MECHANICAL1: "Mechanical"
   });
   // Altium V7 extended layer IDs (verified across pcb-import.js, pcb-patch.js, and real binary files).
   const V7_LAYER_BY_BYTE = dict({
@@ -705,25 +706,25 @@ globalThis.WaffleAltiumRecords = (() => {
   function pcbLayerFromAltium(n) {
     if ((typeof n === "number" && Number.isInteger(n)) || (typeof n === "string" && /^\d+$/.test(n))) {
       const k = Number(n);
-      return LAYER_BY_BYTE[k] || (k > 1 && k < 32 ? "Inner " + (k - 1) : k >= 57 && k <= 72 ? "Mechanical " + (k - 56) : "Layer " + k);
+      return LAYER_BY_BYTE[k] || (k > 1 && k < 32 ? "Inner " + (k - 1) : k > 57 && k <= 72 ? "Mechanical " + (k - 56) : "Layer " + k);
     }
     const s = String(n || "").trim().toUpperCase().replace(/[ _-]/g, "");
     if (LAYER_FROM_NAME[s]) return LAYER_FROM_NAME[s];
     if (/^MID(?:LAYER)?([1-9]|[1-9]\d|1[01]\d|12[0-6])$/.test(s)) return "Inner " + /\d+/.exec(s)[0];
-    if (/^MECHANICAL([1-9]|1[0-6])$/.test(s)) return "Mechanical " + /\d+/.exec(s)[0];
+    if (/^MECHANICAL([2-9]|1[0-6])$/.test(s)) return "Mechanical " + /\d+/.exec(s)[0];
     return n || "Unknown";
   }
   function pcbLayerToName(l) {
     if (LAYER_TO_NAME[l]) return LAYER_TO_NAME[l];
     if (/^Inner ([1-9]|[12]\d|30)$/.test(l || "")) return "MID" + l.slice(6);
-    if (/^Mechanical ([1-9]|1[0-6])$/.test(l || "")) return "MECHANICAL" + l.slice(11);
+    if (/^Mechanical ([2-9]|1[0-6])$/.test(l || "")) return "MECHANICAL" + l.slice(11);
     if (/^PLANE([1-9]|1[0-6])$/i.test(l || "")) return String(l).toUpperCase();
     return null;
   }
   function pcbLayerToByte(l) {
     if (LAYER_TO_BYTE[l]) return LAYER_TO_BYTE[l];
     if (/^Inner ([1-9]|[12]\d|30)$/.test(l || "")) return 1 + Number(l.slice(6));
-    if (/^Mechanical ([1-9]|1[0-6])$/.test(l || "")) return 56 + Number(l.slice(11));
+    if (/^Mechanical ([2-9]|1[0-6])$/.test(l || "")) return 56 + Number(l.slice(11));
     if (/^PLANE([1-9]|1[0-6])$/i.test(l || "")) return 38 + Number(String(l).slice(5));
     return 0;
   }
