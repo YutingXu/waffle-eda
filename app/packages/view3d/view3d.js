@@ -892,6 +892,7 @@ void main(){
     if (!R) { openingSpan?.end("failed"); fallback(v); return v; }
 
     const opt = loadOptions();
+    let toldStack = null; // the last stack whose fault was told
     let scene = null, built = {doc: null, revision: null, project: null, mesh: null, layers: null}, cam = null, anim = null;
     let rafId = 0, dirty = true, colorsDirty = true, sceneDirty = false;
     let renderedSize = null, renderedDpr, queuedDraw = null, openingReady = false;
@@ -1403,6 +1404,11 @@ void main(){
         const unchanged = built.mesh === c && built.layers === layers && built.bodyRevision === c.bodyRevision;
         built = {doc: d, revision, project, mesh: c, layers, bodyRevision: c.bodyRevision};
         if (wantLayers() && !layersCurrent(c)) layersSoon(c, d, project);
+        if (d.stackup && toldStack !== d.stackup) {
+          toldStack = d.stackup;
+          const why = globalThis.WaffleStackup?.unreadable(d);
+          if (why) ctx.info?.(why + " The 3D view shows a stack derived from the board.");
+        }
         bodiesSoon(c, d);
         modelsSoon(c, d, project);
         externalModelsSoon(c, d, project).catch(() => { c.external.clear(); });

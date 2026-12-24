@@ -299,7 +299,7 @@ globalThis.WafflePCBDrawUI = (() => {
   function placeFlex(s, pts) {
     let made;
     if (!flexEdit((RF, d, defs) => {
-      if (s.def.ends) made = RF.addBend(d, {a: pts[0], b: pts[1]}, defs);
+      if (s.def.ends) made = RF.addBend(d, {a: pts[0], b: pts[1]}, defs, H.project());
       else if (s.def.kind === "poly") made = RF.addStiffener(d, {...stiffenerOpts(), points: pts}, defs);
       else if (!(made = RF.splitRegion(d, pts, {defs})).ok) throw Object.assign(Error(made.problem), {quiet: true});
     })) return;

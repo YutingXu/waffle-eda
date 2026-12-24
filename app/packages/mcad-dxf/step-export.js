@@ -271,6 +271,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     if (!globalThis.WaffleRigidFlex) return {regions: null, stiffeners: []};
     let R;
     try { R = WaffleRigidFlex.regionsResolved(doc, defs); } catch (e) { notes.push("Rigid-flex regions could not be resolved: " + e.message); return {regions: null, stiffeners: []}; }
+    if (R.unreadable) notes.push(R.unreadable + " The model uses a stack derived from the board.");
     const face = R.split ? null : R.regions[0]?.layers.find(l => datum.copper.get(l.key)), t = face ? face.z0 + datum.copper.get(face.key)[1] : datum.nominal;
     const solid = s => ({name: s.name, side: s.side, z0: t - s.z1, z1: t - s.z0, material: s.material || ""}), list = R.regions;
     const stiffeners = R.stiffeners.filter(s => s.region == null).map(s => ({...solid(s), loop: orient(polyLoop(s.points.map(up)), true)}));

@@ -14,7 +14,8 @@ globalThis.WaffleFlexTransfer = (() => {
     if (stack.main?.flex) parts.push("the flex setting of the main stack (" + name(stack.main) + ")");
     if (subs.length) parts.push(listed(subs.length, "substack", subs.map(s => name(s) + (s.flex ? ", flex" : ", rigid"))));
     for (const [key, noun] of [["regions", "board region"], ["bends", "bend line"], ["stiffeners", "stiffener"]])
-      if (rows(key).length) parts.push(listed(rows(key).length, noun, rows(key).map(name)));
+      // One region on the main stack is the whole board, kept for its bend lines to follow the outline by.
+      if (rows(key).length && !(key === "regions" && rows(key).length === 1 && rows(key)[0].stack === "main")) parts.push(listed(rows(key).length, noun, rows(key).map(name)));
     const layers = [stack, ...subs].flatMap(s => s.layers || []);
     for (const type of ["Coverlay", "Adhesive", "Stiffener"]) {
       const n = layers.filter(l => l.type === type).length;

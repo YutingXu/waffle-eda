@@ -174,9 +174,9 @@ const doc=board(),defs=new Map();
     assert.equal(RF.geometry.inside(witness,apertures[0].poly),shape==="oblong","F5 coverlay aperture "+shape);
   }
   doc.items=pcbItems;
-  // Fabrication notes: build-ups, the bend with its IPC-2223 minimum, coverlay and stiffener.
+  // Fabrication notes: build-ups, the bend with its minimum radius, coverlay and stiffener.
   const notes=fab.notes.join("\n");
-  assert.match(notes,/^RIGID-FLEX FABRICATION NOTES/);assert.match(notes,/Flex build-up "Flex"/);assert.match(notes,/Bend B1: 90 deg, inside radius 0.5 mm, static \(IPC-2223 minimum/);
+  assert.match(notes,/^RIGID-FLEX FABRICATION NOTES/);assert.match(notes,/Flex build-up "Flex"/);assert.match(notes,/Bend B1: 90 deg, inside radius 0.5 mm, static \(minimum 1.95 mm = 10x/);
   assert.match(notes,/Coverlay on top and bottom/);assert.match(notes,/Stiffeners: Bottom FR-4 0.3 mm/);
   assert.deepEqual(RF.fabNotes(A.sheet("pcb","none"),lib),[]);
   console.log("rigid-flex DRC "+ms.toFixed(1)+" ms");
@@ -635,5 +635,135 @@ for(const m of ["connectivity","router","diffpair","drag-reroute","bus-route","m
   mixed.stackup.regions=[{id:"a",name:"A",stack:"main",points:points(0)},{id:"b",name:"B",stack:"flex",points:points(30)}];S.touch(mixed);
   all.stackup.main={flex:true};all.stackup.regions=[{id:"a",name:"A",stack:"main",points:points(0)},{id:"b",name:"B",stack:"main",points:points(30)}];S.touch(all);
   const [rigid,flex]=tints(mixed);assert.notEqual(rigid,flex);assert.deepEqual(tints(all),[flex,flex],"a flex main stack has a flex tint");
+}
+// A saved stack this version cannot read: the reason is told, nothing about it can be edited and it stays as saved.
+{
+  require(require("../support/app-source-paths.cjs").appFile("step-export.js"));
+  const faults={
+    "newer version":[st=>{st.version=2;},/newer version of Waffle/],
+    "newer layer type in a substack":[st=>{st.substacks[0].layers.push({type:"Shield film",name:"EMI",thickness:.02});},/newer version of Waffle/],
+    "substack on a copper layer the main stack lost":[st=>{st.substacks[0].layers.find(l=>l.key==="Bottom").key="Inner 5";},/can't be read: Flex: copper layer .* must share/],
+    "substack layer without a thickness":[st=>{st.substacks[0].layers[0].thickness=0;},/can't be read: Flex: layer 1 needs a thickness/]
+  };
+  for(const [name,[fault,why]] of Object.entries(faults)) {
+    const doc=board();RF.splitRegion(doc,{a:[20,0],b:[20,20]});RF.splitRegion(doc,{a:[40,0],b:[40,20]});
+    RF.assignStack(doc,RF.regionAt(doc,[30,10]).id,"flex");
+    const bend=RF.addBend(doc,{a:[30,0],b:[30,20],radius:3}).id,stiff=RF.addStiffener(doc,{side:"Top",points:[[0,0],[9,0],[9,9]],thickness:.2}).id;
+    assert.equal(S.unreadable(doc),"");
+    fault(doc.stackup);S.touch(doc);
+    const saved=JSON.stringify(doc.stackup),[a,b]=RF.regions(doc).map(g=>g.id);
+    assert.match(S.unreadable(doc),why,name);assert.equal(S.stored(doc),null);
+    for(const edit of [()=>RF.splitRegion(doc,{a:[10,0],b:[10,20]}),()=>RF.setRegions(doc,RF.regions(doc)),()=>RF.assignStack(doc,a,"main"),()=>RF.fixRegion(doc,b,true),
+      ()=>RF.addBend(doc,{a:[33,0],b:[33,20],radius:3}),()=>RF.editBend(doc,bend,{angle:45}),()=>RF.removeBend(doc,bend),
+      ()=>RF.addStiffener(doc,{side:"Top",points:[[0,0],[9,0],[9,9]],thickness:.2}),()=>RF.editStiffener(doc,stiff,{thickness:.3}),()=>RF.removeStiffener(doc,stiff),()=>S.guard(doc)])
+      assert.throws(edit,e=>e.quiet===true&&why.test(e.message),name+": "+edit);
+    const plan=S.plan(doc,new Map(),S.preset(2).layers);assert.equal(plan.ok,false);assert.match(plan.problems[0],why);
+    assert.equal(JSON.stringify(doc.stackup),saved,name+": the saved stack is unchanged");
+    const p=A.project("x");p.documents=[doc];
+    assert.ok(R.drc(doc,new Map(),R.create()).notes.some(n=>why.test(n)),name+": DRC says it");
+    assert.ok(WaffleSTEP.model(p,doc,{}).notes.some(n=>why.test(n)),name+": the 3D model says it");
+  }
+  assert.equal(S.unreadable(A.sheet("pcb","x")),"");
+}
+// Regions, bends and stiffeners after the outline changes, against straight lines worked out here.
+{
+  let seed=7;const rnd=()=>{seed=(seed+0x6D2B79F5)|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return ((t^t>>>14)>>>0)/4294967296;},r=(a,b)=>a+(b-a)*rnd(),cpu=()=>{const u=process.cpuUsage();return (u.user+u.system)/1000;};
+  const plain=o=>{const d=A.sheet("pcb","F");d.outline=o;const st=S.preset(4);delete st.derived;st.substacks=[{id:"flex",name:"Flex",flex:true,layers:S.flexLayers(["Top","Bottom"],st.layers.filter(S.isCopper))}];d.stackup=S.normalize(st);return d;};
+  // A board with slots from both long edges, their mouths beside split lines x = at + tilt*y, which so run through slot corners.
+  const slotted=(W,H,lines,chance)=>{
+    const top=[],bottom=[];
+    for(const {at,tilt} of lines)for(const [edge,y] of [[top,0],[bottom,H]])if(rnd()<chance){const w=r(1,3),h=r(2,H*.35),x=at+tilt*y-(rnd()<.5?w:0)+r(-.2,.2);edge.push(y?[[x+w,H],[x+w,H-h],[x,H-h],[x,H]]:[[x,0],[x,h],[x+w,h],[x+w,0]]);}
+    return [[0,0],...top.flat(),[W,0],[W,H],...bottom.reverse().flat(),[0,H]];
+  };
+  // Every point keeps its substack, also beside a sliver that a split line cut off at a slot's corner.
+  let boards=0,slivers=0;
+  for(let n=0;n<1500;n++) {
+    const W=r(60,110),H=r(16,40),lines=[1,2,3].slice(0,1+Math.floor(r(0,3))).map((k,i,all)=>({at:W*(k+r(-.2,.2))/(all.length+1),tilt:r(-.12,.12)})),d=plain(slotted(W,H,lines,.8));
+    for(const l of lines)RF.splitRegion(d,{a:[l.at-l.tilt,-1],b:[l.at+l.tilt*(H+1),H+1]});
+    for(const g of RF.regions(d))if(rnd()<.5)RF.assignStack(d,g.id,"flex");
+    const before=RF.regionsResolved(d);assert.ok(before.coverage.ok,"split board "+n);const wide=before.regions.filter(g=>g.area>9);
+    if(wide.length<=lines.length)continue;
+    boards++;if(wide.length<before.regions.length)slivers++;
+    const e=structuredClone(d);e.outline=slotted(W+r(-3,12),H+r(-2,8),lines,.2);
+    const after=RF.regionsResolved(e);assert.ok(after.coverage.ok,"board "+n);
+    for(let i=0;i<40;i++){const p=[r(0,W),r(0,H)],g=wide.find(x=>RF.geometry.inside(p,x.points)),h=after.regionAt(p);if(g&&h)assert.equal(h.stack,g.stack,"board "+n+" at "+p);}
+  }
+  assert.ok(boards>1000&&slivers>500,boards+" boards, "+slivers+" with slivers");
+  // A bend line drawn from edge to edge still reaches both edges, on an all-flex board and on one with regions.
+  for(let n=0;n<200;n++) {
+    const quad=()=>[[0,r(-4,4)],[80,r(-4,4)],[80,r(16,30)],[0,r(16,30)]],on=(o,x)=>[[x,o[0][1]+(o[1][1]-o[0][1])*x/80],[x,o[3][1]+(o[2][1]-o[3][1])*x/80]],x=r(30,75),d=plain(quad());
+    if(n%2)RF.splitRegion(d,{a:[25,-9],b:[25,40]});
+    const [a,b]=on(d.outline,x),id=RF.addBend(d,{a,b,radius:2}).id;
+    for(let k=0;k<2;k++) {
+      d.outline=quad();
+      const bend=RF.regionsResolved(d).bends[0],want=on(d.outline,x);
+      [bend.a,bend.b].forEach((p,i)=>assert.ok(Math.hypot(p[0]-want[i][0],p[1]-want[i][1])<2e-3,"bend "+n+": "+p+" for "+want[i]));
+      RF.editBend(d,id,{angle:45+k});
+    }
+  }
+  // One stored region is the whole board, whatever the new outline measures.
+  for(const o of [[[100,0],[140,0],[140,20],[100,20]],[[0,0],[20,0],[20,40],[0,40]]]) {
+    const d=plain([[0,0],[40,0],[40,20],[0,20]]);RF.assignStack(d,"board","flex");d.outline=o;
+    assert.deepEqual(RF.regionsResolved(d).regions.map(g=>[g.stack,g.points]),[["flex",o]]);
+  }
+  // Outlines of thousands of points: the areas on each side of the split lines, and no time to speak of.
+  {
+    const wavy=(n,k)=>Array.from({length:n},(_,i)=>{const t=i/n*2*Math.PI,q=1+.05*Math.sin(40*t);return [50+(50+k)*q*Math.cos(t),20+(20+k)*q*Math.sin(t)];}),d=plain(wavy(4000,0)),start=cpu();
+    for(const x of [20,40,60,80])assert.ok(RF.splitRegion(d,{a:[x,-9],b:[x,60]}).ok);
+    RF.assignStack(d,RF.regionAt(d,[50,20]).id,"flex");d.outline=wavy(4000,3);
+    const R=RF.regionsResolved(d),took=cpu()-start;
+    assert.ok(R.coverage.ok);assert.equal(R.regions.length,5);
+    for(let i=0;i<400;i++){const p=[r(0,100),r(0,40)],g=R.regionAt(p);if(g)assert.equal(g.stack,p[0]>40&&p[0]<60?"flex":"main");}
+    assert.ok(took<2500,"4000 points: "+took.toFixed(0)+" ms");
+    const m=RF.mergeRegions(d,R.regions.slice(0,2).map(g=>g.id));assert.ok(m.ok||/share an edge/.test(m.problem));
+  }
+}
+// Stored rows: ids stay apart, one region stays flat, what a newer version wrote is kept, and a row without a shape stays where it is.
+{
+  const defs=new Map(),line=x=>({a:[x,0],b:[x,20]}),box=(x,y,w,h)=>[[x,y],[x+w,y],[x+w,y+h],[x,y+h]];
+  const doc=board();RF.splitRegion(doc,{a:[20,0],b:[20,20]});RF.splitRegion(doc,{a:[40,0],b:[40,20]});
+  const flexId=RF.regionAt(doc,[30,10]).id;RF.assignStack(doc,flexId,"flex");
+  const st=doc.stackup;
+  st.bends=[null,{id:"b",name:"One",...line(28),radius:3,angle:30,shade:"red"},{id:"b",name:"Two",...line(32),radius:3},{name:"Bad",a:[1,1],b:[1,1]},{name:"Three",...line(34),radius:3},{id:"b-2",name:"Four",...line(36),radius:3}];
+  st.stiffeners=[{id:"s",name:"S1",side:"Top",points:box(2,2,5,5),thickness:.2,glue:{kind:"PSA"}},{id:"s",name:"S2",side:"Top",points:box(10,2,5,5),thickness:.2}];
+  st.regions=st.regions.map((g,i)=>({...g,fixed:true,mark:i}));st.main={name:"Rigid",flex:false,tone:1};st.substacks[0].tone=2;S.touch(doc);
+  const rows=()=>RF.regionsResolved(doc,defs).bends,at=name=>rows().find(b=>b.name===name);
+  assert.equal(at("One").id,"b");assert.equal(at("Four").id,"b-2");assert.equal(new Set(rows().map(b=>b.id)).size,4);
+  assert.equal(new Set(RF.regionsResolved(doc,defs).stiffeners.map(s=>s.id)).size,2);
+  assert.equal(S.stored(doc).regions.filter(g=>g.fixed).length,1);
+  assert.ok(R.drc(doc,defs,R.create()).notes.includes("Saved without a usable shape and not checked: 1 bend line."));
+  const two=at("Two").id;RF.editBend(doc,two,{angle:45});
+  assert.deepEqual([at("One").angle,at("Two").angle],[30,45]);
+  RF.removeBend(doc,at("Two").id);assert.deepEqual(rows().map(b=>b.name),["One","Three","Four"]);
+  assert.equal(doc.stackup.bends.find(b=>b?.name==="Bad").name,"Bad","a row without a shape stays in the file");
+  RF.editBend(doc,"b",{radius:4});RF.editStiffener(doc,"s",{thickness:.3});RF.splitRegion(doc,{a:[10,0],b:[10,20]});
+  const now=S.stored(doc);
+  assert.equal(now.bends[0].shade,"red");assert.deepEqual(now.stiffeners[0].glue,{kind:"PSA"});assert.ok(now.regions.every(g=>g.mark!=null));
+  assert.equal(now.main.tone,1);assert.equal(now.substacks[0].tone,2);
+  const plan=S.plan(doc,defs,now.layers.map(l=>({...l,source:l.key})));assert.ok(plan.ok);assert.equal(plan.stackup.bends[0].shade,"red");assert.equal(plan.stackup.main.tone,1);
+  // The region that stays flat is a rigid one while there is one.
+  const rigid=RF.regionAt(doc,[50,10],defs).id,fixed=()=>RF.regionsResolved(doc,defs).regions.filter(g=>g.fixed).map(g=>g.id);
+  RF.fixRegion(doc,rigid,true,defs);assert.deepEqual(fixed(),[rigid]);
+  RF.assignStack(doc,rigid,"flex");assert.deepEqual(fixed(),[]);RF.assignStack(doc,rigid,"main");assert.deepEqual(fixed(),[rigid]);
+  // What does not belong on the board is refused and leaves the stack as it was.
+  const saved=JSON.stringify(doc.stackup),stiff=points=>()=>RF.addStiffener(doc,{side:"Top",points,thickness:.2});
+  for(const [edit,why] of [[stiff(box(200,0,9,9)),/off the board/],[stiff([[0,0],[9,9],[9,0],[0,12]]),/crosses itself/],[()=>RF.editStiffener(doc,"s",{points:box(200,0,9,9)}),/off the board/],
+    [()=>RF.addBend(doc,{a:[90,0],b:[90,20],radius:3}),/off the board/],[()=>RF.editBend(doc,"b",{a:[70,0],b:[70,20]}),/off the board/]])
+    assert.throws(edit,e=>e.quiet===true&&why.test(e.message));
+  assert.equal(JSON.stringify(doc.stackup),saved);
+  RF.addStiffener(doc,{side:"Top",points:doc.outline.map(p=>[...p]),thickness:.2});RF.addStiffener(doc,{side:"Top",points:box(-3,-3,99,40),thickness:.2});
+  // The outline moved from under a stiffener and a bend: both are named, and can still be changed.
+  doc.stackup.stiffeners.push({id:"far",name:"Far",side:"Top",points:box(200,0,9,9),thickness:.2});S.touch(doc);
+  assert.ok(R.drc(doc,defs,R.create()).notes.includes("Stiffener Far: it lies off the board."));
+  assert.equal(RF.editStiffener(doc,"far",{thickness:.4}).thickness,.4);
+}
+// A new bend takes the ratio of the board's own Bend Radius rule.
+{
+  const doc=board();RF.assignStack(doc,"board","flex");
+  const p=A.project("x");p.documents=[doc];p.rules=R.create();
+  const thick=RF.regionsResolved(doc).regions[0].thickness,rule=p.rules.list.find(r=>r.type==="bendRadius");
+  Object.assign(rule,{static2:25});
+  assert.ok(Math.abs(RF.addBend(doc,{a:[30,0],b:[30,20]},undefined,p).radius-Math.max(1,Math.ceil(thick*250-1e-6)/10))<1e-9);
+  assert.match(RF.fabNotes(doc,undefined,undefined,p).join("\n"),/\(minimum [\d.]+ mm = 25x/);
 }
 console.log("PASS rigid-flex: substacks, regions, bends, z-ranges, DRC (layers, vias, bend zones, crossings, IPC-2223 radius, hatching, stiffeners), fab layers, impedance profiles in rules, key remapping, routers.");

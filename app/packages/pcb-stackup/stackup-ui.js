@@ -7,7 +7,7 @@ if (!globalThis.WaffleRigidFlex && typeof require === "function") (0, require)("
 globalThis.WaffleStackupUI = (() => {
   const {VERSION, OZ, PRESETS, MAX_COPPER, DIELECTRICS, INSULATING, SOLVER_QUALITIES, SOLVER_POLICY, LEGACY_POLICY, isCopper, hasDkType, hasDfType, round, sum, keyAt, weight, copperIndex, blank, preset, normalize, problems,
     get, total, copperOf, drillPairs, backdrillPairs, usage, describe, plan, apply, substacks, flexLayers,
-    r4, policyLimits, fabLimits, fieldSignature, profileGeom, profileGeomOpts, compareKey, packFieldResult, resolveProfileLayer} = globalThis.WaffleStackup;
+    r4, policyLimits, fabLimits, fieldSignature, profileGeom, profileGeomOpts, compareKey, packFieldResult, resolveProfileLayer, unreadable} = globalThis.WaffleStackup;
 
   // ---- Layer Stack Manager dialog ----
   function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
@@ -68,8 +68,8 @@ globalThis.WaffleStackupUI = (() => {
     let editingCell = null; // {uid, field} when inline-editing a cell in the flat grid
     // Substacks: their copper rows point at the main-stack row they share (ref),
     // so they follow it when the main stack is reordered or renumbered.
-    const mainInfo = {name:start.main?.name || "", flex:!!start.main?.flex};
-    let subs = (start.substacks || []).map(s => ({id:s.id, name:s.name, flex:!!s.flex,
+    const mainInfo = {...start.main, name:start.main?.name || "", flex:!!start.main?.flex};
+    let subs = (start.substacks || []).map(s => ({...s, id:s.id, name:s.name, flex:!!s.flex,
       rows:s.layers.map(l => ({uid:++uid, layer:{...l}, ref:isCopper(l) ? byKey(l.key) : null})).filter(r => !isCopper(r.layer) || r.ref)}));
     let view = null;
     const cur = () => view ? view.rows : rows;
@@ -98,9 +98,9 @@ globalThis.WaffleStackupUI = (() => {
     // The edited stack-up as a stored record (keys as they will be saved).
     function extras() {
       const out = {}, live = r => r && rows.includes(r) ? keyOfRow(r) : null;
-      if (mainInfo.name || mainInfo.flex) out.main = {name:mainInfo.name || "Main", flex:mainInfo.flex};
-      if (subs.length) out.substacks = subs.map(s => ({id:s.id, name:s.name, flex:s.flex,
-        layers:s.rows.filter(r => !r.ref || rows.includes(r.ref)).map(r => r.ref
+      if (mainInfo.name || mainInfo.flex) out.main = {...mainInfo, name:mainInfo.name || "Main"};
+      if (subs.length) out.substacks = subs.map(({rows:own, ...s}) => ({...s,
+        layers:own.filter(r => !r.ref || rows.includes(r.ref)).map(r => r.ref
           ? {type:r.ref.layer.type, name:r.ref.layer.name, material:"Copper", thickness:r.ref.layer.thickness, key:live(r.ref),
             ...(r.ref.layer.foil ? {foil:r.ref.layer.foil} : null), ...(r.ref.layer.roughness ? {roughness:r.ref.layer.roughness} : null)}
           : {...r.layer})}));
@@ -120,9 +120,11 @@ globalThis.WaffleStackupUI = (() => {
     const serializeBdPairs = (validRows = rows) => bdPairsState.filter(p => validRows.includes(p.stop)).map(p => ({side:p.side, toLayer:keyOfRow(p.stop), stubMax:p.stubMax, oversize:p.oversize, ...(p.diameter ? {diameter:p.diameter} : null)}));
     const draft = () => normalize({version:VERSION, ...(stackSource ? {source:stackSource} : {}), layers:rows.map(r => ({...r.layer})), drillPairs:[],
       backdrillPairs:serializeBdPairs(rows), ...extras()});
-    const draftDoc = () => ({kind:"pcb", name:doc.name, outline:doc.outline, boardShape:doc.boardShape, items:[], notes:[], stackup:draft()});
-    // Regions drawn on an earlier outline show, and are saved, as they lie on the present one.
-    if (flex.regions.length) {const board = draftDoc(); RF.setRegions(board, RF.regions(board), defs); flex = flexOf(board.stackup);}
+    const draftDoc = () => ({...doc, items:[], notes:[], stackup:draft()});
+    // Regions drawn on an earlier outline show, and are saved, as they lie on the present one; bend lines keep the
+    // regions they follow it by.
+    const keepRegions = () => {if (flex.regions.length || flex.bends.length) {const board = draftDoc(); RF.setRegions(board, RF.regions(board), defs); flex = flexOf(board.stackup);}};
+    keepRegions();
 
     // The head: the board after the title, the Default stack and symmetry badges, Import… and the Presets menu.
     let d = null;
@@ -145,7 +147,7 @@ globalThis.WaffleStackupUI = (() => {
       if (!text) moveNotice?.remove();
       d?.update({status:statusLine()});
     }
-    let moveNotice = null;
+    let moveNotice = null, importNotice = null;
     let solveEpoch = 0, solveDebounce = null, dialogClosed = false, fieldRun = null;
     function cancelFieldSolve() {solveEpoch++; clearTimeout(solveDebounce); solveDebounce = null; fieldRun = null;}
     function changed() {dirty = true; cancelFieldSolve(); paintSummary(); paintInspector();}
@@ -1053,7 +1055,10 @@ globalThis.WaffleStackupUI = (() => {
       if (initial) dirty = true;
       else {changed(); paintSubBar(); paintRows(); paintVias(); if (tab === "impedance") paintImpedance(); if (tab === "regions") paintRegions();}
       const title = parsed?.summary?.name || impStack.main?.name || "stackup";
-      say("Imported " + title + " (" + nextCu.length + " copper layers" + (profiles.length ? ", " + profiles.length + " impedance profile" + (profiles.length === 1 ? "" : "s") : "") + ")." + kept + (impWarnings.length ? " " + impWarnings[0] : "") + " Click Save stackup to apply.", "");
+      say("Imported " + title + " (" + nextCu.length + " copper layers" + (profiles.length ? ", " + profiles.length + " impedance profile" + (profiles.length === 1 ? "" : "s") : "") + ")." + kept + (impWarnings.length ? " See the import notes above the table." : "") + " Click Save stackup to apply.", "");
+      importNotice?.remove();
+      importNotice = impWarnings.length ? K.notice({tone:"warning", title:"Import notes:", text:impWarnings.join(" ")}) : null;
+      if (importNotice) mainPane.prepend(importNotice);
       return true;
     }
     async function importStackupFile() {
@@ -1760,7 +1765,6 @@ globalThis.WaffleStackupUI = (() => {
     // Board regions tab: the regions, bend lines and stiffeners.
     const regionsBody = el("div", null, "stk-regions");
     panels.regions.append(regionsBody);
-    const ratios = () => WaffleRules.resolver(doc, {project})("bendRadius", {});
     // One edit by WaffleRigidFlex on the draft board; what it refuses is said and changes nothing.
     function flexEdit(run, said) {
       let done;
@@ -1805,7 +1809,7 @@ globalThis.WaffleStackupUI = (() => {
       tools.regions.push(K.toolbarField("Split at " + axis.toUpperCase(), box), button("Split", () => splitAt(axis, parse(i.value)), "", "Split the regions crossed by a " + (axis === "x" ? "vertical" : "horizontal") + " line", {variant:"quiet", size:"sm"}));
       if (axis === "x") tools.regions.push(sep());
     }
-    tools.regions.push(spacer(), button("Merge all", () => {flex.regions = []; changed(); paintRegions();}, "", "Return to one region on the main stack", {variant:"quiet", size:"sm"}));
+    tools.regions.push(spacer(), button("Merge all", () => {flex.regions = []; keepRegions(); changed(); paintRegions();}, "", "Return to one region on the main stack", {variant:"quiet", size:"sm"}));
     // The regions that make one shape with this one.
     function mergeItems(g, regions) {
       const items = regions.filter(o => o.id !== g.id && RF.mergeRegions(draftDoc(), [g.id, o.id], defs).ok)
@@ -1870,9 +1874,9 @@ globalThis.WaffleStackupUI = (() => {
       if (gone.length) regions.append(warn("Outside the board outline, and dropped when you save: " + gone.join(", ") + "."));
       if (!res.coverage.ok) regions.append(warn("Regions cover " + res.coverage.regionArea.toFixed(1) + " of " + res.coverage.outlineArea.toFixed(1) + " mm². Redo the splits so every area has exactly one region."));
 
-      const [bt, bendRow] = table("Bend lines", ["Name", "Region", "From", "To", "Angle", "Inside radius", "Zone width", "Fold order", "Dynamic", "IPC-2223 minimum", ""]);
+      const [bt, bendRow] = table("Bend lines", ["Name", "Region", "From", "To", "Angle", "Inside radius", "Zone width", "Fold order", "Dynamic", "Minimum radius", ""]);
       bt.classList.add("stk-bends");
-      const bends = K.section("Bend lines", {}, bt), r = ratios(), xy = p => show(p[0]) + ", " + show(p[1]);
+      const bends = K.section("Bend lines", {}, bt), r = RF.bendRatios(doc, project), xy = p => show(p[0]) + ", " + show(p[1]);
       for (const b of res.bends) {
         const [tr, td] = bendRow(), set = k => q => flexEdit(board => {RF.editBend(board, b.id, {[k]:q}, defs);}), own = flex.bends.find(x => x.id === b.id);
         td(txt(b.name, "Bend name", q => set("name")(q || b.name)));
@@ -1885,14 +1889,14 @@ globalThis.WaffleStackupUI = (() => {
         td(txt(b.order ? String(b.order) : "", "Fold order", q => set("order")(q || null), "number", {optional:true}));
         const dyn = K.checkbox("", {checked:b.dynamic, onChange:set("dynamic")}).querySelector("input");
         dyn.setAttribute("aria-label", "Dynamic flexing"); td(dyn);
-        const need = b.flex ? RF.minBendRadius(b.thickness, b.copperCount, b.dynamic, r || undefined) : null;
+        const need = b.flex ? RF.minBendRadius(b.thickness, b.copperCount, b.dynamic, r) : null;
         tr.append(el("td", need ? show(need.radius) + " " + unit + " (" + need.ratio + "×)" : b.region ? "Rigid region" : "—", need && Math.min(b.radius, b.zoneRadius) + 1e-6 < need.radius ? "stk-warn" : "",
           need ? {title:need.ratio + " times the region's " + show(b.thickness) + " " + unit + " thickness"} : undefined));
         td(removeBtn("bend", b.name, board => {RF.removeBend(board, b.id);}));
         if (b.zoneRadius + 1e-6 < b.radius) bends.append(warn(b.name + ": a " + show(b.width) + " " + unit + " zone bends the board to an inside radius of " + show(round(b.zoneRadius, 3)) + " " + unit + ", not " + show(b.radius) + " " + unit + ". That radius needs a zone of " + show(round(b.arcLength, 3)) + " " + unit + "."));
       }
       if (!res.bends.length) bends.append(K.empty({title:"No bend lines", text:"Draw one on the board, or add one by its two ends."}));
-      bends.append(...byPoints("Bend line", "From", "To", "Add bend", (board, a, b) => RF.addBend(board, {a, b}, defs)));
+      bends.append(...byPoints("Bend line", "From", "To", "Add bend", (board, a, b) => RF.addBend(board, {a, b}, defs, project)));
 
       const [vt, stiffRow] = table("Stiffeners", ["Name", "Side", "Material", "Thickness", "#Size", ""]), stiffeners = K.section("Stiffeners", {}, vt);
       for (const s of flex.stiffeners) {
@@ -1978,6 +1982,9 @@ globalThis.WaffleStackupUI = (() => {
     d.addEventListener("keydown", e => {if (e.key === "Escape") closeRequest();}, true);
     d.addEventListener("cancel", closeRequest, true);
     paintViaColumn();
+    const why = unreadable(doc), {skipped} = RF.regionsResolved(doc, defs);
+    if (skipped) say("Saved without a usable shape, and dropped when you save: " + skipped + ".", "error");
+    if (why) say(why + " The stack shown is derived from the board, and the saved one can't be changed here.", "error");
     return d;
   }
 
