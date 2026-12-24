@@ -266,7 +266,9 @@ globalThis.WaffleKiCadImport = (() => {
     // The layers whose objects land on each key: two of them can share one (User.1 and Dwgs.User on Mechanical 1).
     const used = new Map();
     const layer = name => { const k = key(name); if (k) used.set(k, (used.get(k) || new Set()).add(name)); return k; };
-    return {key, layer, used, copperNames: ["F.Cu", ...inner, "B.Cu"], planes};
+    // The zone fills kept as artwork on each layer.
+    const artwork = new Map();
+    return {key, layer, used, artwork, copperNames: ["F.Cu", ...inner, "B.Cu"], planes};
   }
   const isCopper = KR.isWaffleCopperLayer;
   const thicknessOf = (n, fallback) => { const v = num(val(n, "thickness"), 0); return v > 0 && v < 10 ? v : fallback; };
@@ -795,6 +797,8 @@ globalThis.WaffleKiCadImport = (() => {
       if (applyBoardExpansions(doc, margins)) boardExpansions.set(doc, margins);
       if (audit) observeBoardSettings(audit, t, L, doc, marginFields);
     }
+    if (L.artwork.size) notes.add([...L.artwork.values()].reduce((a, b) => a + b) + " stored zone fill(s) on non-copper layers imported as artwork (" +
+      [...L.artwork].map(([key, n]) => WaffleLayers.name(key) + " " + n).join(", ") + ")");
     for (const [key, names] of L.used) if (names.size > 1) notes.add("Objects on " + [...names].sort().join(" and ") + " import on one layer, " + WaffleLayers.name(key));
     const knownPads = doc.items.filter(i => i.kind === "part").length;
     notes.add("Imported " + knownPads + " footprints, " + doc.items.filter(i => i.kind === "track").length + " tracks, " +
@@ -858,23 +862,24 @@ globalThis.WaffleKiCadImport = (() => {
     }
   }
   function observeZone(audit, k, doc, first, storedFills, footprintOwned, libraryFootprint) {
-    const item = doc.items[first], keepout = !!one(k, "keepout");
+    const item = doc.items[first], keepout = !!one(k, "keepout"), placement = one(k, "placement");
     const kind = keepout ? "keepout" : "polygon";
     const fill = one(k, "fill"), smoothing = val(fill, "smoothing"), hatchExtras = ["hatch_smoothing_level", "hatch_smoothing_value", "hatch_border_algorithm", "hatch_min_hole_area"]
       .filter(f => one(fill, f) && !(f !== "hatch_border_algorithm" && num(val(fill, f)) === 0));
     const reason = libraryFootprint ? "A library footprint cannot retain a board-level pour or keepout." :
-      !item ? "The zone has no usable contour on a supported copper layer." : reasons(
+      !item ? "The zone has no usable contour on a copper layer, or no stored fill on another." : reasons(
         footprintOwned ? "The zone becomes a board object and no longer moves with the footprint." : "",
         keepout && val(one(k, "keepout"), "footprints") === "not_allowed" ? "The rule area's footprint restriction is not kept." : "",
         keepout && val(k, "name") ? "The rule area's name is not kept." : "",
-        !keepout && one(fill, "hatch_orientation") && num(val(fill, "hatch_orientation")) !== item.hatchAngle ? "Hatch orientation is mapped to an available native angle." : "",
+        !keepout && item.kind === "polygon" && one(fill, "hatch_orientation") && num(val(fill, "hatch_orientation")) !== item.hatchAngle ? "Hatch orientation is mapped to an available native angle." : "",
         !keepout && one(k, "connect_pads")?.[1] === "thru_hole_only" ? "Thermal reliefs on through-hole pads only are not kept: SMD pads get reliefs too." : "",
         !keepout && num(val(fill, "island_removal_mode"), 0) === 2 ? "The island area limit is not kept (island_area_min " + (val(fill, "island_area_min") ?? "unset") +
           " mm²): KiCad keeps unconnected islands above it, and the pour removes every unconnected island." : "",
         !keepout && typeof smoothing === "string" && smoothing !== "none" ? "Corner smoothing (" + smoothing + ") is not applied when the pour is refilled." : "",
         !keepout && hatchExtras.length ? "Hatch fill settings are not kept (" + hatchExtras.join(", ") + ")." : "",
         !keepout && one(one(k, "attr"), "teardrop") ? "A KiCad teardrop zone imports as an ordinary pour." : "",
-        all(k, "polygon").length > 1 ? "Only the first source contour becomes the editable polygon." : "",
+        !keepout && item.kind === "graphic" ? "A zone off copper imports as filled artwork, its stored fill: it does not refill." : "",
+        placement && flag(placement, "enabled") ? "The rule area's placement link is not kept (" + placement.filter(n => isL(n) && n[0] !== "enabled").map(n => n[0] + " " + n[1]).join(", ") + ")." : "",
         curved(one(k, "polygon") || []) ? tessellated : "");
     audit.record(kind, !item || libraryFootprint ? "dropped" : reason ? "approximated" : "kept", k, libraryFootprint ? null : item, reason);
     if (!libraryFootprint) audit.produced("pcb", k, doc.items, first);
@@ -897,9 +902,12 @@ globalThis.WaffleKiCadImport = (() => {
     }
     return out;
   }
+  const polygonEngine = () => {
+    if (!globalThis.WafflePolygonPour && typeof require === "function") require("../pcb-pours/polygon-pour.js");
+    return WafflePolygonPour;
+  };
   // Drawn shapes as the copper they make together: the outline of each separate piece.
   function fuse(shapes) {
-    if (!globalThis.WafflePolygonPour && typeof require === "function") require("../pcb-pours/polygon-pour.js");
     const curves = WaffleGeometryCurves, tolerance = .002, rings = [];
     const add = (edges, hole) => {
       const ring = curves.project(edges, tolerance, {closed: true}).slice(0, -1);
@@ -912,8 +920,11 @@ globalThis.WaffleKiCadImport = (() => {
         for (const hole of area.holes) add(hole, true);
       }
     });
-    return WafflePolygonPour.boolean([rings], ([winding]) => winding !== 0, 1e6).map(({outline, holes}) => cutHoles(outline, holes));
+    return polygonEngine().boolean([rings], ([winding]) => winding !== 0, 1e6).map(({outline, holes}) => cutHoles(outline, holes));
   }
+  // Rings with others cut out of them, as one outline for each separate piece.
+  const areaOf = (rings, cutouts) => polygonEngine().boolean([rings, cutouts], ([ring, cutout]) => ring !== 0 && cutout === 0, 1e6)
+    .map(({outline, holes}) => cutHoles(outline, holes).map(P));
   // An outline with its holes joined to it by a cut, as KiCad and Gerber regions draw one.
   function cutHoles(outline, holes) {
     if (!holes.length) return outline;
@@ -1077,8 +1088,10 @@ globalThis.WaffleKiCadImport = (() => {
   // KiCad's rule-area restrictions as the editor's keep-out kinds (model.js keepoutBits).
   const KEEPOUT_KINDS = {vias: ["via"], tracks: ["track"], copperpour: ["copper"], pads: ["smdPad", "throughPad"]};
   function readZone(k, doc, L, netOf, notes, storedFills) {
-    const outline = one(k, "polygon"), points = outline ? pts(outline).map(P) : [];
-    if (points.length < 3) return;
+    const [outline, ...cutouts] = all(k, "polygon").map(p => pts(p).map(P)).filter(p => p.length >= 3);
+    if (!outline) return;
+    // The outlines after the first are cut out of it, for this zone alone. A cutout across the edge can divide it.
+    const outlines = cutouts.length ? areaOf([outline], cutouts) : [outline];
     const layers = [val(k, "layer"), ...(one(k, "layers") || []).slice(1)].filter(Boolean)
       .flatMap(l => KR.expandLayerWildcard(l, L.copperNames));
     const net = unescape(val(k, "net_name") ?? "") || netOf(one(k, "net"));
@@ -1090,9 +1103,12 @@ globalThis.WaffleKiCadImport = (() => {
       // editor's keep-out mask (model.js keepoutBits); all five blocked is the unmasked keep-out.
       const cu = [...new Set(layers.map(L.layer).filter(isCopper))], every = L.copperNames.map(L.layer).every(l => cu.includes(l));
       const mask = Object.entries(KEEPOUT_KINDS).reduce((m, [name, kinds]) => val(keep, name) === "not_allowed" ? kinds.reduce((b, kind) => b | A.keepoutBits[kind], m) : m, 0);
-      const area = {...sourceIdentity(k), kind: "graphic", points: [...points, points[0]], width: 0, closed: true, fill: true, ...(mask !== Object.values(A.keepoutBits).reduce((a, b) => a | b, 0) ? {keepoutRestrictions: mask} : {}), ...lockFields(k)};
-      if (cu.length > 1 && every) doc.items.push({id: A.id(), ...area, layer: "Keepout"});
-      else for (const l of cu) doc.items.push({id: A.id(), ...area, layer: l, keepout: true});
+      const area = {...sourceIdentity(k), kind: "graphic", width: 0, closed: true, fill: true, ...(mask !== Object.values(A.keepoutBits).reduce((a, b) => a | b, 0) ? {keepoutRestrictions: mask} : {}), ...lockFields(k)};
+      for (const ring of outlines) {
+        const points = [...ring, ring[0]];
+        if (cu.length > 1 && every) doc.items.push({id: A.id(), ...area, points, layer: "Keepout"});
+        else for (const l of cu) doc.items.push({id: A.id(), ...area, points, layer: l, keepout: true});
+      }
       notes.add("Rule areas (keepouts) import as keep-out areas");
       return;
     }
@@ -1107,9 +1123,19 @@ globalThis.WaffleKiCadImport = (() => {
     // to the copper it touches when the board is first inspected
     // (WafflePolygonPour.adopt). Refilling (Repour) regenerates it.
     const fills = all(k, "filled_polygon").map(f => ({layer: L.layer(val(f, "layer") ?? layers[0]), ring: pts(f).map(P), ...(storedFills ? {source: f} : {})})).filter(f => f.ring.length >= 3);
-    for (const ln of layers) {
-      const l = L.layer(ln);
-      if (!isCopper(l)) continue;
+    for (const ln of layers) for (const points of outlines) {
+      const l = L.layer(ln), own = fills.filter(f => f.layer === l && (outlines.length === 1 || WaffleGeometry.inRing(f.ring[0], points)));
+      if (!isCopper(l)) {
+        // No pour refills on a silkscreen, mask or drawing layer: the zone's stored fill is the artwork.
+        for (const {ring, source} of own) {
+          const art = {...sourceIdentity(k), id: A.id(), kind: "graphic", points: [...ring, ring[0]], closed: true, fill: true, width: 0, layer: l, ...lockFields(k)};
+          doc.items.push(art);
+          storedFills?.set(source, art);
+        }
+        if (own.length) L.artwork.set(l, (L.artwork.get(l) || 0) + own.length);
+        else notes.add("Zones on " + ln + " without a stored fill were omitted. Fill them in KiCad to keep them");
+        continue;
+      }
       // KiCad fills higher priorities first; Waffle pours lower pour indices first.
       const item = {id: A.id(), kind: "polygon", points, closed: true, layer: l, net, name: String(val(k, "name") || ""),
         pourIndex: priority ? -priority : 0, connectStyle: style, viaConnectStyle: "direct", pourOverSameNet: true,
@@ -1130,7 +1156,6 @@ globalThis.WaffleKiCadImport = (() => {
         item.hatchAngle = [0, 45, 90].reduce((b, a) => Math.abs(n360(ho) % 180 - a) < Math.abs(n360(ho) % 180 - b) ? a : b, 45);
       }
       doc.items.push(item);
-      const own = fills.filter(f => f.layer === l);
       if (own.length && globalThis.WafflePCBPours?.region) {
         const drawing = doc.pcbDrawing ||= {annotations: {}};
         (drawing.pours ||= []).push(...own.map(f => {
@@ -1141,7 +1166,7 @@ globalThis.WaffleKiCadImport = (() => {
         drawing.sourceFill = true;
       }
     }
-    notes.add(fills.length ? "Zones import as polygon pours with their stored fill, which counts for connectivity until you repour" : "Zones import as unpoured polygon pours. Repour them before fabrication");
+    if (layers.some(l => isCopper(L.layer(l)))) notes.add(fills.length ? "Zones import as polygon pours with their stored fill, which counts for connectivity until you repour" : "Zones import as unpoured polygon pours. Repour them before fabrication");
   }
 
   // ------------------------------------------------------------ schematics

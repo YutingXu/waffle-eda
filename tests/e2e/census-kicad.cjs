@@ -550,7 +550,7 @@ function zoneTargets(e, ctx) {
   const outline = ctx.entries.find(x => x.parent === e && /\/polygon$/.test(x.kind));
   const pts = pointsOf(outline?.fields.pts);
   if (!pts.length) return null;
-  const d = ctx.doc(e.file), match = t => (t.points || []).length >= pts.length && pts.every((p, k) => same(t.points[k], p));
+  const d = ctx.doc(e.file), match = t => (t.points || []).length >= pts.length && pts.every(p => t.points.some(q => same(q, p)));
   const keep = e.fields["keepout.tracks"] !== undefined || Object.keys(e.fields).some(k => k.startsWith("keepout"));
   const list = d.items.filter(i => keep ? i.kind === "graphic" && (i.keepout || i.layer === "Keepout") : i.kind === "polygon").filter(i => !ctx.used.has(i) && match(i));
   for (const t of list) ctx.used.add(t);
@@ -609,9 +609,10 @@ function sameSet(ts, e, ctx) {
   const want = zoneCopper(e, ctx).sort(), got = [...new Set(ts.flatMap(t => t.layer === "Keepout" ? all : [t.layer]))].sort();
   return JSON.stringify(want) === JSON.stringify(got);
 }
+// The zone's outline and its cutouts, joined into one outline.
 const ZONE_POLYGON = {
-  locate:(e, ctx) => ctx.target.get(e.parent) && e.parent.node.filter(c => isL(c) && c[0] === "polygon")[0] === e.node ? ctx.target.get(e.parent) : null,
-  fields:{pts:{held:(v, ts) => !!ts}}, reason:/only the first source contour/i  // on the zone's own record
+  locate:(e, ctx) => ctx.target.get(e.parent),
+  fields:{pts:{held:every((v, t) => pointsOf(v).every(p => t.points.some(q => same(q, p))))}}
 };
 const ZONE_FILL = {
   locate(e, ctx) {

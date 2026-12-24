@@ -443,7 +443,7 @@ globalThis.WaffleKiCad = (() => {
       const style=o.connectStyle||"relief";
       if(style==="auto")addNote("Pours with the Auto (smart) connect style use thermal reliefs in KiCad. Per-pad direct connections need a zone_connection rule or pad override there.");
       if(o.connectOverrides&&Object.keys(o.connectOverrides).length)addNote("Per-pad pour connect overrides are not transferred. Set pad zone connections in KiCad.");
-      if((o.viaConnectStyle||"direct")!==(style==="none"?"none":"direct")&&style!=="auto")addNote("KiCad zones connect vias like pads: a separate via connect style was not transferred.");
+      if((o.viaConnectStyle||"direct")!=="direct")addNote("KiCad zones always join vias directly: another via connect style was not transferred.");
       if(o.reliefEntries===2||o.reliefAngle===45)addNote("Two-spoke and 45° thermal reliefs export as KiCad's default four-spoke reliefs.");
       const clearance=o.clearance??rule("clearance",{net:o.net||"",layer:o.layer})?.gap??.2;
       const fills=pours.filter(r=>r.polygon===o.id&&r.layer===o.layer).map(storedFill).filter(Boolean).map(r=>[l,r]);
