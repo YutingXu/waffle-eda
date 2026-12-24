@@ -1530,7 +1530,8 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     return buildModel(model(project, requested, opts), opts);
   }
   function buildModel(m, opts) {
-    const t0 = now(), base = m.name.replace(/[\\/:*?"<>|\x00-\x1f]/g, "-").trim() || "Board";
+    // The folded and the flat model of a board are two files: "Board.step", "Board folded.step", "Board folded 50 percent.step".
+    const t0 = now(), t = m.board.folded?.t, base = (m.name.replace(/[\\/:*?"<>|\x00-\x1f]/g, "-").trim() || "Board") + (t ? " folded" + (t < 1 ? " " + Math.round(t * 100) + " percent" : "") : "");
     const counts = {holes: m.board.holes.length, parts: m.parts.length, layers: m.layers.length};
     if (opts.format === "glb") {
       const modelMesh = opts.modelMesh || ((asset, text) => typeof asset === "object" && text ? globalThis.WaffleSTEPImport?.ensure(text) : null);
@@ -1539,7 +1540,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       return {name: base + ".glb", data, notes: m.notes, stats: {...meshed.stats, ...counts, bytes: data.length, ms: Math.round((now() - t0) * 10) / 10}};
     }
     // The reader's limit keeps its peak memory bounded (about 26 bytes of heap per byte of STEP): say when Waffle cannot open the file again.
-    const text = step(m, opts), mb = n => (n / 1048576).toFixed(1), limit = reader.LIMITS.bytes;
+    const text = step(m, t ? {fileName: base + ".step", ...opts} : opts), mb = n => (n / 1048576).toFixed(1), limit = reader.LIMITS.bytes;
     const notes = text.length > limit ? [...m.notes, "The STEP file is " + mb(text.length) + " MB, over the " + mb(limit) + " MB Waffle reads: MCAD tools open it, Waffle cannot import it again."] : m.notes;
     return {name: base + ".step", data: text, text, notes, stats: {...step.last, ...counts, ms: Math.round((now() - t0) * 10) / 10}};
   }

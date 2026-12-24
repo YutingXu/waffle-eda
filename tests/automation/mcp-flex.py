@@ -108,8 +108,9 @@ class Flex(Client, unittest.TestCase):
         self.assertEqual({r["stack"] for r in self.call("impedance_plan", {"spec": "50"})["layers"]}, {"main", "flex"})
         # The fold: the far end of the board stands up from the plane of the flat one.
         heights = []
-        for fold in (0, 1):
-            step = Path(self.call("export_step", {"fold": fold})["path"]).read_text(encoding="utf-8")
+        models = [Path(self.call("export_step", {"fold": fold})["path"]) for fold in (0, 1)]
+        self.assertEqual(models[1].name, models[0].stem + " folded.step", "two files")
+        for step in (m.read_text(encoding="utf-8") for m in models):
             points = [line.split("(", 2)[2].split(")")[0].split(",") for line in step.splitlines() if "CARTESIAN_POINT(" in line]
             heights.append(max(float(p[2]) for p in points if len(p) == 3) - min(float(p[2]) for p in points if len(p) == 3))
         self.assertLess(heights[0], 2)

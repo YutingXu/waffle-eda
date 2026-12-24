@@ -33,6 +33,10 @@ const box=r=>r.bbox.map(v=>+v.toFixed(3));
 {
   const {project:p,doc}=project([{a:[50,0],b:[50,30],angle:90,radius:3,name:"B1"}]);
   const flat=S.build(p,doc,{deterministic:true}),fold=S.build(p,doc,{deterministic:true,fold:"folded"});
+  // Two files, for every caller: the dialog, output jobs and MCP.
+  const names=["flat","folded",.5].flatMap(fold=>["step","glb"].map(format=>S.build(p,doc,{deterministic:true,fold,format}))).map(f=>f.name.replace(doc.name,"B"));
+  assert.deepEqual(names,["B.step","B.glb","B folded.step","B folded.glb","B folded 50 percent.step","B folded 50 percent.glb"]);
+  assert.match(fold.text,/FILE_NAME\('[^']* folded\.step'/);
   const cf=checkStepShell(S.parse(flat.text),{folded:true}),cF=checkStepShell(S.parse(fold.text),{folded:true});
   const broken=S.parse(fold.text);
   const reversed=[...broken.entities.values()].find(entity=>{
