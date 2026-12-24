@@ -738,6 +738,22 @@ function make4LayerProject() {
   const farSnap = foldedTargets.points.find(p => p.id === "v-far" && p.layer === "Top");
   assert.ok(farSnap, "folded far via Top snap exists");
   vnear(farSnap.point, farTopExpected, 1e-4, "folded snap point matches rendered mesh fold neutral axis identically");
+
+  // Edges through the bend follow it: a point on the board's side in the middle of the bend lies on one.
+  for (const x of [48, 50, 51.5]) {
+    const p = F.pointAt(plan, [x, 0, flexZ0], 1).p, off = foldedTargets.edges.filter(e => e.kind === "board-edge").map(e => {
+      const d = e.b.map((v, k) => v - e.a[k]), t = Math.max(0, Math.min(1, d.reduce((s, v, k) => s + v * (p[k] - e.a[k]), 0) / d.reduce((s, v) => s + v * v, 0)));
+      return Math.hypot(...p.map((v, k) => v - e.a[k] - d[k] * t));
+    });
+    assert.ok(Math.min(...off) < 0.02, "the nearest edge passes " + Math.min(...off) + " mm from the side of the bent board at x = " + x);
+  }
+  assert.equal(foldedTargets.points.filter(p => p.kind === "board-vertex").length, flatTargets.points.filter(p => p.kind === "board-vertex").length, "a curved edge has no extra corners");
+
+  // An outline with arcs, as most flex boards have, is measured too.
+  const BS = WaffleBoardShape, round = [BS.line([3, 0], [37, 0]), BS.arc([37, 3], 3, 90, 0, false), BS.line([40, 3], [40, 20]), BS.line([40, 20], [0, 20]), BS.line([0, 20], [0, 3]), BS.arc([3, 3], 3, 180, 90, false)];
+  const rounded = A.sheet("pcb", "Rounded"); BS.apply(rounded, {contour: round, cutouts: []}, "test");
+  const corners = ML.extractSnapTargets({documents: [rounded], library: []}, rounded, {thickness: 1.6}).points.filter(p => p.kind === "board-vertex").map(p => p.point);
+  assert.ok(corners.some(p => Math.hypot(p[0] - 40, p[1] + 3) < 1e-6) && corners.every(p => p[0] < 37 || p[1] < -3 || Math.abs(Math.hypot(p[0] - 37, p[1] + 3) - 3) < 1e-6), "the corners lie on the arc");
 }
 
 // 6.3 [HIGH] Direct inner-copper fallback: arc item.c + ccw, pour antipad preservation, mirrored pad angle

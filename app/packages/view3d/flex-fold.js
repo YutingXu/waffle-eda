@@ -112,7 +112,7 @@ globalThis.WaffleFlexFold = (() => {
           const m = (along(b, p) + along(b, q)) / 2;
           if (full.some(f => m > f[0] - 1e-3 && m < f[1] + 1e-3)) hangs = true; else beside = true;
         });
-        if (hangs && beside) why = "the material beside its line";
+        if (hangs && beside) why = "a slot or a wider part of the flex";
         return hangs;
       }), hit = rigid.length && area.length ? common(area, rigid) : [];
       if (hit.some(solid)) why = "a rigid region";
@@ -152,7 +152,7 @@ globalThis.WaffleFlexFold = (() => {
       if (!next) continue;
       const u = [0, b.axis.length, along(b, next.a), along(b, next.b)], lo = Math.min(...u), hi = Math.max(...u), a = at(b, lo, 0);
       next.joined = b.index;
-      Object.assign(b, {a, b:at(b, hi, 0), axis:{...b.axis, origin:a, length:hi - lo}});
+      [b.b, b.a, b.axis] = [at(b, hi, 0), a, {...b.axis, origin:a, length:hi - lo}];
     }
   }
 
@@ -172,7 +172,7 @@ globalThis.WaffleFlexFold = (() => {
     const grid = gridOf([...outer.flat(), ...R.bends.flatMap(b => [b.a, b.b])]), board = grid.without([outer.map(r => directed(r))], [holes.map(r => directed(r))]);
     const rigid = R.regions.filter(g => !g.flex).map(g => [directed(g.points)]);
     const said = [], flat = new Set(), stays = (b, why) => {flat.add(b.index); if (why) said.push(b.name + why);};
-    const bends = R.bends.map((b, index) => ({...b, index}));
+    const bends = R.bends.map((bend, index) => ({...bend, index}));
     joinLines(bends);
     const sides = bends.map(b => {
       const region = R.regions.find(g => g.id === b.region);
@@ -188,7 +188,7 @@ globalThis.WaffleFlexFold = (() => {
     });
     // Every round leaves at least one more bend flat, until the rest fold without tearing the board.
     for (;;) {
-      const P = tree(R, grid, board, bends.map(b => ({...b, order:b.order || 0, folds:false, sign:1, zUp:top - b.neutralZ})), sides, flat);
+      const P = tree(R, grid, board, bends.map(bend => ({...bend, order:bend.order || 0, folds:false, sign:1, zUp:top - bend.neutralZ})), sides, flat);
       if (!P.torn) return {...P, notes:[...said, ...P.notes]};
       for (const [b, why] of P.torn) stays(b, why);
     }
@@ -219,10 +219,10 @@ globalThis.WaffleFlexFold = (() => {
         return [...own.map(piece(b.index)), ...without([...inside, ...without([p.rings], band)], own).map(piece(null))];
       });
       const a = at(b, 0, (hi.h - lo.h) / 2), c = at(b, b.axis.length, (hi.h - lo.h) / 2);
-      Object.assign(b, {a, b:c, width, axis:{...b.axis, origin:a}});
+      [b.a, b.b, b.width, b.axis] = [a, c, width, {...b.axis, origin:a}];
     }
     // Pieces touch only along the ends of strips. A strip is left on the side its other end lies on.
-    const sideOf = (p, [e, f]) => p.strip == null ? 0 : Math.sign(across(bends[p.strip], [(e[0] + f[0]) / 2, (e[1] + f[1]) / 2]));
+    const sideOf = (p, edge) => p.strip == null ? 0 : Math.sign(across(bends[p.strip], [0, 1].map(k => (edge[0][k] + edge[1][k]) / 2)));
     for (const {b} of strips) for (const s of [-b.width / 2, b.width / 2]) {
       const ends = [];
       for (const p of pieces) eachEdge(p.rings, (v, w) => {
@@ -262,11 +262,11 @@ globalThis.WaffleFlexFold = (() => {
     for (const b of bends) b.group = Math.max(0, orders.indexOf(b.order));
     const P = {bends, pieces, fixed, groups:Math.max(1, orders.length), notes};
     // Two ways round to one place must bring it to one position, all the way through the fold.
-    const times = Array.from({length:P.groups * 2}, (_, k) => stateOf(P, (k + 1) / P.groups / 2));
+    const moments = Array.from({length:P.groups * 2}, (_, k) => stateOf(P, (k + 1) / P.groups / 2));
     for (const p of pieces) for (const l of p.links) {
       if (!p.chain) continue;
       const one = chainAlong(p, l.out), two = chainAlong(l.to, l.into);
-      if (one === two || times.every(st => [[l.edge[0], 0], [l.edge[1], 0], [l.edge[0], 1]].every(([e, z]) => {
+      if (one === two || moments.every(st => [[l.edge[0], 0], [l.edge[1], 0], [l.edge[0], 1]].every(([e, z]) => {
         const [u, v] = [one, two].map(chain => pointAt(P, [e[0], -e[1], z], 0, st, chain).p);
         return Math.hypot(u[0] - v[0], u[1] - v[1], u[2] - v[2]) < 0.01;
       }))) continue;
@@ -323,18 +323,26 @@ globalThis.WaffleFlexFold = (() => {
     states.rigid = new Map();
     return states;
   }
-  // The motion at a flat model point: the full turns of the strips it lies past, after the part turn of the one it lies in.
-  function motionAt(states, chain, p) {
+  // The full turns of the strips a point lies past, and the part turn of the one it lies in (null: none), which comes first.
+  function pastOf(states, chain) {
     let M = states.rigid.get(chain);
     if (!M) {
       M = STILL;
       for (const s of chain) if (!s.zone && states[s.index]) M = times(M, (s.back ? states[s.index].back : states[s.index]).full);
       states.rigid.set(chain, M);
     }
-    const last = chain.at(-1), st = last?.zone ? states[last.index] : null;
-    if (!st) return M;
-    const w = last.back ? st.back : st, c = Math.max(0, Math.min(st.w, (p[0] - st.o[0]) * w.n[0] + (p[1] - st.o[1]) * w.n[1] + st.hw));
-    return times(M, turn(w, c, st.sg * c / st.Re));
+    return M;
+  }
+  function turnIn(states, chain, x, y) {
+    const last = chain[chain.length - 1], st = last?.zone ? states[last.index] : null;
+    if (!st) return null;
+    const w = last.back ? st.back : st, c = Math.max(0, Math.min(st.w, (x - st.o[0]) * w.n[0] + (y - st.o[1]) * w.n[1] + st.hw));
+    return turn(w, c, st.sg * c / st.Re);
+  }
+  // The motion at a flat model point.
+  function motionAt(states, chain, p) {
+    const past = pastOf(states, chain), within = turnIn(states, chain, p[0], p[1]);
+    return within ? times(past, within) : past;
   }
   // The folded position of a model point (x, y up, z up) and the motion that takes it there.
   function pointAt(P, p, t, states = stateOf(P, t), chain = chainAt(P, [p[0], -p[1]])) {
@@ -420,15 +428,25 @@ globalThis.WaffleFlexFold = (() => {
     if (!(t > 0) || !hasBends(doc)) return parts;
     const P = plan(doc, ctx.defs || new Map((ctx.project?.library || []).map(d => [d.id, d]))), states = stateOf(P, t);
     if (!states.some(Boolean)) return parts;
-    const {point, direction} = globalThis.WaffleGeometry.affine3D;
+    // Moves vertex k of a mesh in place: a board has hundreds of thousands, at every frame of the animation.
+    const move = (M, pos, nor, k) => {
+      const x = pos[k], y = pos[k + 1], z = pos[k + 2], u = nor[k], v = nor[k + 1], w = nor[k + 2];
+      for (let r = 0; r < 3; r++) {
+        pos[k + r] = M[r] * x + M[4 + r] * y + M[8 + r] * z + M[12 + r];
+        nor[k + r] = M[r] * u + M[4 + r] * v + M[8 + r] * w;
+      }
+    };
     return parts.map(part => {
       if (part.kind === "component") return {...part, matrix:new Float32Array(times(matrixAt(P, [part.matrix[12], -part.matrix[13]], t, states), part.matrix))};
       if (!part.positions?.length) return part;
       const {g, chains, walls} = prepared(part, P), pos = new Float32Array(g.positions), nor = new Float32Array(g.normals);
+      let chain = null, past = null;
       for (let v = 0, k = 0; v < chains.length; v++, k += 3) {
         if (!chains[v].length) continue;
-        const p = [pos[k], pos[k + 1], pos[k + 2]], M = motionAt(states, chains[v], p);
-        pos.set(point(M, p), k); nor.set(direction(M, [nor[k], nor[k + 1], nor[k + 2]]), k);
+        if (chains[v] !== chain) past = pastOf(states, chain = chains[v]);
+        const within = turnIn(states, chain, pos[k], pos[k + 1]);
+        if (within) move(within, pos, nor, k);
+        if (past !== STILL) move(past, pos, nor, k);
       }
       return {...part, positions:pos, normals:nor, indices:g.indices, ...(walls && {walls})};
     });
