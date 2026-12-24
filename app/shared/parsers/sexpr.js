@@ -2,7 +2,7 @@
 if (!globalThis.WaffleBase64 && typeof require === "function") require("../encoding-crypto/base64.js");
 // Shared infrastructure for the KiCad, Eagle and EasyEDA importers.
 //
-// WaffleSexpr parses S-expression text (KiCad 6–9 .kicad_sch/.kicad_pcb) into
+// WaffleSexpr parses S-expression text (.kicad_sch, .kicad_pcb and the other KiCad files) into
 // nested arrays: (head a "b" (c)) -> ["head","a","b",["c"]]. Quoted strings and
 // bare atoms both become strings; numbers are read on demand with num().
 //
@@ -11,8 +11,7 @@ if (!globalThis.WaffleBase64 && typeof require === "function") require("../encod
 //   read(name, bytes)        -> {documents, library, notes} for one file
 //   readSet([{name, bytes}]) -> one result per file, in order, after cross-file
 //                               linking (KiCad project settings, sheet references)
-// Everything is written from the publicly documented file formats; see
-// tests/import-*.cjs for the synthetic fixtures that pin the behaviour.
+// Everything is written from the publicly documented file formats.
 globalThis.WaffleSexpr = (() => {
   const CONFLICT = "The file has unresolved merge conflict markers (<<<<<<<). Resolve the merge, then import it again.";
   const MAX_DEPTH = 256, MAX_TEXT = 512 * 1024 * 1024, MAX_LISTS = 20000000;
@@ -307,7 +306,7 @@ globalThis.WaffleImportFormats = (() => {
   }
   // Points along an arc in the coordinates given, `sweep` degrees from angle `start`.
   // Import-wide geometry budget: every generated or parsed point is spent from it, so a
-  // small file cannot expand into gigabytes of arcs, polygons or zones (review finding 1).
+  // small file cannot expand into gigabytes of arcs, polygons or zones.
   const BUDGET = 2000000, budget = {used: 0};
   function fatal(message) { const e = Error(message); e.fatal = true; return e; }
   // Library indexing reads many small files one by one: each starts with a full budget.
@@ -447,7 +446,7 @@ globalThis.WaffleImportFormats = (() => {
     return fallback();
     function fallback() {
       // Chaining of flattened primitives; the largest closed loop is the board. Path ends are
-      // indexed in a 0.01 mm hash grid, so each step is O(1) (review finding 6).
+      // indexed in a 0.01 mm hash grid, so each step is O(1).
       if (edges.length > 200000) {
         if (observe) edges.forEach((_, i) => observe(i, "dropped", "The outline exceeds the tracing limit."));
         return ["The board outline has too many edges (" + edges.length + ") to trace; draw it as fewer primitives."];
@@ -574,7 +573,7 @@ globalThis.WaffleImportFormats = (() => {
   // Stores value under a content-supplied key on a model object; refuses "__proto__".
   const put = (o, k, v) => { if (k === "__proto__") return false; o[k] = v; return true; };
   // Glob (* and ?) match without regular expressions: O(n·m), no backtracking blow-up.
-  // `cost` (optional {steps, max}) caps the total work of many matches (review finding 7).
+  // `cost` (optional {steps, max}) caps the total work of many matches.
   function wildcard(pattern, text, cost) {
     const p = String(pattern).slice(0, 256), t = String(text).slice(0, 255);
     let pi = 0, ti = 0, star = -1, mark = 0;
@@ -629,7 +628,7 @@ globalThis.WaffleImportFormats = (() => {
   }
 
   // Runs one object's import; a missing or malformed required value skips that object
-  // with a note instead of failing the file (review finding 10). Budget and size errors
+  // with a note instead of failing the file. Budget and size errors
   // still stop the import.
   function guard(notes, fn) {
     try { return fn(); }

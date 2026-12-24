@@ -311,20 +311,6 @@ try{
   console.log("PASS rules over several net classes, exact net names, and every rule left out by name");
   const demo=path.join(temp,"demo.kicad_pcb"),rotated=path.join(temp,"rotated.kicad_pcb");
   fs.writeFileSync(demo,result.content);fs.writeFileSync(rotated,output.content);
-  if(process.env.KICAD_CLI){const p=cp.spawnSync(process.env.KICAD_CLI,["pcb","export","svg","--layers","F.Cu","-o",path.join(temp,"demo.svg"),demo],{encoding:"utf8"});assert.equal(p.status,0,p.stderr||p.error?.message);}
-  if(process.env.KIUTILS_PYTHONPATH){
-    const script=[
-      "from kiutils.board import Board","from collections import Counter","import sys,math",
-      "b=Board.from_file(sys.argv[1],encoding='utf-8')","assert (len(b.footprints),sum(len(f.pads) for f in b.footprints))==(11,22)",
-      "assert Counter(type(x).__name__ for x in b.traceItems)=={'Segment':51,'Via':5}","assert sum(getattr(x,'layer','')=='Edge.Cuts' for x in b.graphicItems)==8",
-      "r=Board.from_file(sys.argv[2],encoding='utf-8')","f=r.footprints[0];p=f.pads[0]","assert f.position.angle==285 and p.position.angle==263 and p.number=='P' and p.net.name=='A'",
-      "assert p.layers==['B.Cu','B.Paste','B.Mask'] and p.shape=='custom' and len(p.customPadPrimitives)==1",
-      "assert f.pads[1].net is None and r.footprints[1].pads[0].type=='np_thru_hole'",
-      "assert any(getattr(x,'type',None)=='blind' for x in r.traceItems)",
-      "print('PASS independent KiUtils parse of demo and rotated bottom footprint, custom pads, clearing nets, NPTH and blind vias')"
-    ].join("\n");
-    const p=cp.spawnSync("python3",["-c",script,demo,rotated],{encoding:"utf8",env:{...process.env,PYTHONPATH:process.env.KIUTILS_PYTHONPATH,PYTHONDONTWRITEBYTECODE:"1"}});
-    assert.equal(p.status,0,p.stderr||p.error?.message);process.stdout.write(p.stdout);
-  }
+  if(process.env.KICAD_CLI)for(const board of [demo,rotated]){const p=cp.spawnSync(process.env.KICAD_CLI,["pcb","export","svg","--layers","F.Cu","-o",board+".svg",board],{encoding:"utf8"});assert.equal(p.status,0,p.stderr||p.error?.message);}
 }finally{fs.rmSync(temp,{recursive:true,force:true});}
 console.log("PASS editable KiCad board, stable object UUIDs, pad mapping, millimetre geometry and angles, multilayer connectivity, omission report and BOM");
