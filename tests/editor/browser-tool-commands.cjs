@@ -266,6 +266,17 @@ const LIB = {altium: {}, vscode: {}, rts: {}, classic: {cw: ["Shift+Space", "r"]
       await setup("pcb", ["a"]); await page.mouse.move(...await at([20, 20])); await page.mouse.down(); await page.mouse.move(...await at([26, 24]), {steps: 4}); await page.keyboard.down("Space"); await wait();
       assert.equal(await run(() => WaffleNavHost.panHeld()), false); await page.mouse.up(); await page.keyboard.up("Space"); await wait(); assert.equal(await angle(), 270);
     });
+    await check("Space in a file from 0.8.7 where Pan has one more key", async () => {
+      const file = {format: "atrium-keys", version: 1, preset: "altium", bindings: {"pan-hold": [{key: "Space", when: "!routing && !rotatable"}, {key: "Q"}]}};
+      await run(file => { WaffleKeymap.importJSON(file); }, file);
+      for (const kind of ["pcb", "schematic"]) {
+        await setup(kind, ["a"]); await key("Space"); assert.equal(await angle(), 270, "tapped, on a " + kind); await pans("Space", "on a " + kind); await pans("q", "Q on a " + kind);
+        await setup(kind); await act("move-object"); await click([20, 20]); await move([24, 22]); await key("Space"); await click([24, 22]); assert.equal(await angle(), 270, "Move Object, on a " + kind); await key("Escape");
+      }
+      await run(async def => { const h = WaffleNavHost; await WaffleLazy.need("WaffleLibraryPanelUI"); globalThis.ed = WaffleLibraryPanelUI.openFootprintEditor({currentProject: h.project, edit: h.edit, info: h.info}, def); }, DEF); await wait(300);
+      const pads = () => run(() => JSON.stringify(ed.draft.footprint.pads.map(p => [p.x, p.y].map(n => Math.round(n * 100) / 100 + 0)))), was = await pads(); await run(() => ed.dialog.querySelector("canvas").focus());
+      await key("ControlOrMeta+a"); await key("Space"); assert.notEqual(await pads(), was, "tapped, in the footprint editor"); await run(() => ed.dialog.close()); await keys("altium");
+    });
     await check("a release that never comes", async () => {
       for (const [how, turned] of [["blur", 0], ["hidden", 0], ["Meta", 270]]) for (const ids of [[], ["a"]]) {
         await setup("pcb", ids); await page.keyboard.down("Space"); await wait(); assert.ok(await run(() => WaffleNavHost.panHeld()), how);

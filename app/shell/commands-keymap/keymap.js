@@ -72,20 +72,26 @@ globalThis.WaffleKeymap = (() => {
   }
   // The chords that one keydown can stand for, in the order they are tried; -1 for none. First what the layout types,
   // and then the key it is typed with, where Ctrl, ⌘ or Alt is held. The key comes first with Ctrl or ⌘ and Shift, on
-  // the digit row (Ctrl+3 is that also where 3 types ", but - zooms out), and (`own`) where the user bound it: that is
-  // how Waffle 0.8.7 and earlier read and recorded a key.
+  // the digit row (Ctrl+3 is that also where 3 types ", but - zooms out), and (`own` 1) where the user bound it: that is
+  // how Waffle 0.8.7 and earlier read and recorded a key. On the digit row what is typed comes first where the user bound
+  // that (`own` -1).
   const READINGS=4;
   function reading(e,n,own){
     if(n===2)return shiftedDigit(e);
     if(n===3)return held(e)?placed(e):-1;
-    const typed=typedChord(e),first=own||typed<0||held(e)&&(e.shiftKey||e.code?.startsWith("Digit")&&e.key!=="-");
+    const typed=typedChord(e),first=own===1||typed<0||held(e)&&(e.shiftKey||own!==-1&&e.code?.startsWith("Digit")&&e.key!=="-");
     if(n&&(typed<0||!held(e)&&!e.altKey))return -1;
     if(first===!!n)return typed;
     const k=eventKey(e);return k<0?-1:k*16+eventMask(e,k);
   }
+  // Which of the two readings the user bound: 1 for the key, -1 for what it types, 0 for neither.
+  function ownReading(map,e,test){
+    const bound=n=>!!map.get(reading(e,n,1))?.any.some(r=>r.source==="user"&&test(r));
+    return bound(0)?1:bound(1)?-1:0;
+  }
   // The node of `map` for one keydown: of the first reading that has a command now, or else of the first with a node.
   function nodeFor(map,e,s,c,accept){
-    const own=!!map.get(reading(e,0,true))?.any.some(r=>r.source==="user"&&(!accept||accept(r))&&r.test(s,c));
+    const own=ownReading(map,e,r=>(!accept||accept(r))&&r.test(s,c));
     let first;
     for(let n=0;n<READINGS;n++){
       const at=map.get(reading(e,n,own));
@@ -159,7 +165,7 @@ globalThis.WaffleKeymap = (() => {
   function chordFromEvent(e,before=false){
     if(eventKey(e)<0)return null;
     // The name of the key that the press finds. One that already is the user's keeps its name, so the two show as a clash.
-    const root=table().root,own=before||!!root.get(reading(e,0,true))?.any.some(r=>r.source==="user");
+    const root=table().root,own=before?1:ownReading(root,e,()=>true);
     let n=before?READINGS:0;
     while(n<READINGS&&!root.has(reading(e,n,own)))n++;
     const chord=reading(e,n<READINGS?n:0,own),i=chord>>4,parts=[],primary=mac?META:CTRL;let m=chord&15;
@@ -1074,7 +1080,19 @@ globalThis.WaffleKeymap = (() => {
   }
 
   // ---------------------------------------------------------------- runtime helpers (no allocation)
-  function firstPass(list,s,c,accept){for(let i=0;i<list.length;i++)if((!accept||accept(list[i]))&&list[i].test(s,c))return list[i];return null;}
+  // The first of a key's commands that runs now. One key turns when tapped and pans when held (editor.js holdPan), so Rotate
+  // is found before Pan, whichever of the two the user set.
+  const TURNS=/^rotate(?:-c?cw)?$/;
+  function firstPass(list,s,c,accept){
+    let pan=null;
+    for(let i=0;i<list.length;i++){
+      const r=list[i];
+      if(pan&&!TURNS.test(r.id)||accept&&!accept(r)||!r.test(s,c))continue;
+      if(r.id!=="pan-hold")return r;
+      pan=r;
+    }
+    return pan;
+  }
   const anyPass=(list,s,c,accept)=>firstPass(list,s,c,accept)!==null;
   const live=(n,s,c,accept)=>anyPass(n.any,s,c,accept);
   const isPrefix=(n,s,c,accept)=>n.children!==null&&anyPass(n.desc,s,c,accept);
@@ -1158,8 +1176,8 @@ globalThis.WaffleKeymap = (() => {
   // Same keys with overlapping contexts are conflicts; a sequence prefix that hides a
   // shorter binding is a shadow warning. A focused list's keys meet only that list's keys.
   const apart=(a,b)=>a.command.focus!==b.command.focus;
-  // One key turns the selection when tapped and pans when held (editor.js holdPan): that is no conflict.
-  const tapped=(a,b)=>a.id==="pan-hold"&&/^rotate(?:-c?cw)?$/.test(b.id);
+  // Pan and Rotate on one key both work (firstPass): that is no conflict.
+  const tapped=(a,b)=>a.id==="pan-hold"&&TURNS.test(b.id);
   const clash=(a,b)=>a.id!==b.id&&!apart(a,b)&&!tapped(a,b)&&!tapped(b,a)&&(a.source==="user"||b.source==="user"||a.command.priority===b.command.priority)&&overlap(a,b);
   const hides=(a,b)=>!b.lead&&!apart(a,b)&&overlap(a,b); // sequence `a` starts with the key of `b`
   function conflicts(){
