@@ -124,8 +124,7 @@ globalThis.WaffleStackup = (() => {
   }
 
   // ---- Validation ----
-  function cleanLayer(raw, n) {
-    const where = "Layer " + (n + 1);
+  function cleanLayer(raw, where) {
     if (!obj(raw) || !TYPES.includes(raw.type)) throw Error(where + " has an unknown type.");
     const thickness = Number(raw.thickness);
     if (!Number.isFinite(thickness) || thickness < 0 || thickness > 10) throw Error(where + " has an invalid thickness.");
@@ -168,19 +167,35 @@ globalThis.WaffleStackup = (() => {
     }
     return keepUnknown(layer, raw, LAYER_KEYS);
   }
-  // Forward compatibility: fields a newer Waffle wrote on a layer or the stack are carried through
-  // normalize (so through every stack edit) unchanged. A stack of a newer version, or with a layer
-  // type this build doesn't know, can't be read: the board shows a derived stack (stored() is null)
-  // and every writer refuses (guard), so the saved stack stays untouched.
+  // Forward compatibility: fields a newer Waffle wrote on the stack or on any row of it (layers, drill
+  // pairs, substacks, regions, bends, stiffeners) are carried through normalize (so through
+  // every stack edit) unchanged. A stack of a newer version, with a layer type
+  // this build doesn't know, or with a fault normalize names can't be read: the board shows a derived
+  // stack (stored() is null), unreadable() says why, and every writer refuses (guard), so the saved
+  // stack stays untouched.
   const LAYER_KEYS = ["type", "name", "material", "materialId", "thickness", "dielectric", "dk", "df", "dkFreq", "dispersion", "dkTable",
     "glassStyle", "resinPct", "color", "conductivity", "rfLossFactor", "foil", "roughness", "key", "source", "orig", "uid"]; // the last three: editor rows
   function keepUnknown(o, raw, known) {
     for (const k of Object.keys(raw)) if (!known.includes(k) && !Object.hasOwn(o, k) && k !== "__proto__") o[k] = JSON.parse(JSON.stringify(raw[k] ?? null));
     return o;
   }
-  const newerStack = raw => obj(raw) && (typeof raw.version === "number" && raw.version > VERSION || Array.isArray(raw.layers) && raw.layers.some(l => obj(l) && typeof l.type === "string" && !TYPES.includes(l.type)));
+  const newerStack = raw => obj(raw) && (typeof raw.version === "number" && raw.version > VERSION ||
+    [raw, ...(Array.isArray(raw.substacks) ? raw.substacks : [])].some(s => Array.isArray(s?.layers) && s.layers.some(l => obj(l) && typeof l.type === "string" && !TYPES.includes(l.type))));
+  // Why the board's saved stack can't be read, as a sentence; "" when it can or there is none.
+  function unreadable(doc) {
+    const raw = doc?.stackup;
+    if (raw == null) return "";
+    if (newerStack(raw)) return "This board's layer stack was saved by a newer version of Waffle.";
+    try {normalize(raw); return "";}
+    catch (error) {return "This board's layer stack can't be read: " + error.message;} // silent: probe (the caller says it)
+  }
+  function refusalOf(doc) {
+    const why = unreadable(doc);
+    return why && why + " This version can't change it; it shows a stack derived from the board and keeps the saved one unchanged.";
+  }
   function guard(doc) {
-    if (newerStack(doc?.stackup)) throw Error("This board's layer stack was saved by a newer version of Waffle. This version can't change it; it shows a stack derived from the board and keeps the saved one unchanged.");
+    const why = refusalOf(doc);
+    if (why) throw Object.assign(Error(why), {quiet:true});
   }
   // Problems with the order of layers, as sentences. Empty when valid.
   // A substack (minCopper 1) may be a single-sided flex.
@@ -212,7 +227,7 @@ globalThis.WaffleStackup = (() => {
       if (!obj(p) || !keys.includes(p.from) || !keys.includes(p.to) || p.from === p.to) continue;
       const [from, to] = copperIndex(p.from) < copperIndex(p.to) ? [p.from, p.to] : [p.to, p.from];
       if (seen.has(from + "|" + to)) continue;
-      seen.add(from + "|" + to); out.push({from, to});
+      seen.add(from + "|" + to); out.push(keepUnknown({from, to}, p, ["from", "to"]));
     }
     return out;
   }
@@ -234,7 +249,7 @@ globalThis.WaffleStackup = (() => {
       const sm = num(p.stubMax, 0, 10, 4); if (sm != null) entry.stubMax = sm;
       const ov = num(p.oversize, 0, 5, 4); if (ov != null) entry.oversize = ov;
       const dia = num(p.diameter, 0, 10, 4); if (dia != null && dia > 0) entry.diameter = dia;
-      out.push(entry);
+      out.push(keepUnknown(entry, p, ["side", "from", "to", "toLayer", "stopLayer", "stubMax", "oversize", "diameter"]));
     }
     return out.sort((a, b) => (a.side === "bottom" ? 1 : 0) - (b.side === "bottom" ? 1 : 0) || copperIndex(a.toLayer) - copperIndex(b.toLayer));
   }
@@ -242,7 +257,7 @@ globalThis.WaffleStackup = (() => {
   function normalize(raw) {
     if (!obj(raw) || !Array.isArray(raw.layers)) throw Error("The layer stack is not readable.");
     if (raw.version != null && raw.version !== VERSION) throw Error("This layer stack was saved by a newer version of Waffle.");
-    const layers = raw.layers.map(cleanLayer), issues = problems(layers);
+    const layers = raw.layers.map((l, i) => cleanLayer(l, "Layer " + (i + 1))), issues = problems(layers);
     if (issues.length) throw Error(issues[0]);
     const stack = finishStack({version:VERSION, layers, drillPairs:[]});
     const cuKeys = stack.layers.filter(isCopper).map(l => l.key);
@@ -251,7 +266,7 @@ globalThis.WaffleStackup = (() => {
     if (bdPairs.length) stack.backdrillPairs = bdPairs;
     if (typeof raw.source === "string") stack.source = raw.source.slice(0, 40);
     Object.assign(stack, cleanExtras(raw, stack));
-    return keepUnknown(stack, raw, ["version", "layers", "drillPairs", "backdrillPairs", "source", "derived", ...EXTRAS]);
+    return keepUnknown(stack, raw, STACK_KEYS);
   }
 
   // ---- Rigid-flex and impedance extras ----
@@ -261,18 +276,18 @@ globalThis.WaffleStackup = (() => {
     const name = str(raw?.name) || "Substack " + (n + 2);
     if (!obj(raw) || !Array.isArray(raw.layers)) throw Error(name + " is not readable.");
     const layers = raw.layers.map((l, i) => {
-      const c = cleanLayer(l, i);
+      const c = cleanLayer(l, name + ": layer " + (i + 1));
       if (!isCopper(c)) return c;
       if (!keys.includes(l.key)) throw Error(name + ": copper layer " + (c.name || i + 1) + " must share a copper layer of the main stack.");
       const m = master.find(x => x.key === l.key);
-      return {type:m.type, name:m.name, material:m.material, thickness:m.thickness, key:l.key,
-        ...(m.foil ? {foil:m.foil} : null), ...(m.roughness ? {roughness:JSON.parse(JSON.stringify(m.roughness))} : null)};
+      return keepUnknown({type:m.type, name:m.name, material:m.material, thickness:m.thickness, key:l.key,
+        ...(m.foil ? {foil:m.foil} : null), ...(m.roughness ? {roughness:JSON.parse(JSON.stringify(m.roughness))} : null)}, l, LAYER_KEYS);
     });
     const issue = problems(layers, 1)[0];
     if (issue) throw Error(name + ": " + issue);
     const ck = layers.filter(isCopper).map(l => copperIndex(l.key));
     if (ck.some((v, i) => i && v <= ck[i - 1])) throw Error(name + ": shared copper layers must keep the main stack order.");
-    return {id:str(raw.id, 64) || "substack-" + (n + 1), name, flex:!!raw.flex, layers};
+    return keepUnknown({id:str(raw.id, 64) || "substack-" + (n + 1), name, flex:!!raw.flex, layers}, raw, ["id", "name", "flex", "layers"]);
   }
   const PROFILE_TYPES = ["single", "diff", "cpw", "cpw-diff"];
   const SOLVER_QUALITIES = Object.freeze(["fast", "normal", "fine"]);
@@ -351,44 +366,63 @@ globalThis.WaffleStackup = (() => {
     }
     return p;
   }
-  // One bend line or free-standing stiffener (rigid-flex.js), or null when it has no usable shape.
-  const cleanFlex = (key, raw, i = 0) => !obj(raw) ? null : key === "bends" ? cleanBend(raw, i) : cleanStiffener(raw, i);
+  // The stack's board regions, bend lines or free-standing stiffeners (rigid-flex.js) as every reader and edit
+  // takes them, each in its place in the list: null for a row without a usable shape. An id is missing or
+  // repeated only in a damaged or merged file: such a row gets one that no other row was saved with.
+  const FLEX_ROWS = {regions:cleanRegion, bends:cleanBend, stiffeners:cleanStiffener};
+  function flexRows(key, list) {
+    const rows = (Array.isArray(list) ? list : []).map((r, i) => obj(r) ? FLEX_ROWS[key](r, i) : null);
+    const saved = new Set(list?.map?.(r => str(r?.id, 64))), seen = new Set();
+    let fixed = false;
+    rows.forEach((row, i) => {
+      if (!row) return;
+      const own = str(list[i].id, 64);
+      if (!own || seen.has(own)) {while (saved.has(row.id)) row.id += "-2"; saved.add(row.id);}
+      seen.add(row.id);
+      if (key !== "regions") return;
+      row.name ||= row.id;
+      // One region at most stays flat (rigid-flex.js fixRegion).
+      if (row.fixed && fixed) delete row.fixed;
+      fixed ||= !!row.fixed;
+    });
+    return rows;
+  }
+  const cleanFlex = (key, raw) => flexRows(key, [raw])[0];
+  function cleanRegion(r, i) {
+    if (!Array.isArray(r.points) || r.points.length < 3 || !r.points.every(pt)) return null;
+    return keepUnknown({id:str(r.id, 64) || "region-" + (i + 1), name:str(r.name) || "", stack:str(r.stack, 64) || "main", ...(r.fixed ? {fixed:true} : null), points:r.points.map(q => [+q[0], +q[1]])},
+      r, ["id", "name", "stack", "fixed", "points"]);
+  }
+  // Waffle 0.8.8 and earlier read a saved fold of -90 as 270, and wrote it so to proposals and other files of plain values.
+  const foldAngle = v => !Number.isFinite(v) ? 90 : v > 180 && v < 360 ? round(v - 360, 9) : Math.max(-180, Math.min(180, v));
   function cleanBend(b, i) {
     if (!pt(b.a) || !pt(b.b) || +b.a[0] === +b.b[0] && +b.a[1] === +b.b[1]) return null;
-    return {id:str(b.id, 64) || "bend-" + (i + 1), name:str(b.name) || "Bend " + (i + 1),
-      a:[+b.a[0], +b.a[1]], b:[+b.b[0], +b.b[1]], angle:Number.isFinite(+b.angle) ? Math.max(-180, Math.min(180, +b.angle)) : 90,
+    return keepUnknown({id:str(b.id, 64) || "bend-" + (i + 1), name:str(b.name) || "Bend " + (i + 1),
+      a:[+b.a[0], +b.a[1]], b:[+b.b[0], +b.b[1]], angle:foldAngle(+b.angle),
       radius:+b.radius > 0 && +b.radius <= 1000 ? +b.radius : 1, width:+b.width >= 0 && +b.width <= 1000 ? +b.width : 0, dynamic:!!b.dynamic,
-      ...(Number.isInteger(+b.order) && +b.order >= 1 && +b.order <= 99 ? {order:+b.order} : {})};
+      ...(Number.isInteger(+b.order) && +b.order >= 1 && +b.order <= 99 ? {order:+b.order} : {})},
+      b, ["id", "name", "a", "b", "angle", "radius", "width", "dynamic", "order"]);
   }
   function cleanStiffener(s, i) {
     const thickness = num(s.thickness, 1e-3, 10);
     if (!Array.isArray(s.points) || s.points.length < 3 || !s.points.every(pt) || !thickness || !["Top", "Bottom"].includes(s.side)) return null;
-    return {id:str(s.id, 64) || "stiffener-" + (i + 1), name:str(s.name) || "Stiffener " + (i + 1), side:s.side, material:str(s.material) || FLEX.stiffener.material,
-      thickness:round(thickness), points:s.points.map(q => [+q[0], +q[1]])};
+    return keepUnknown({id:str(s.id, 64) || "stiffener-" + (i + 1), name:str(s.name) || "Stiffener " + (i + 1), side:s.side, material:str(s.material) || FLEX.stiffener.material,
+      thickness:round(thickness), points:s.points.map(q => [+q[0], +q[1]])}, s, ["id", "name", "side", "material", "thickness", "points"]);
   }
   function cleanExtras(raw, stack) {
     const out = {}, cu = copperOf(stack), keys = cu.map(l => l.key);
-    if (obj(raw.main) && (str(raw.main.name) || raw.main.flex)) out.main = {name:str(raw.main.name) || "Main", flex:!!raw.main.flex};
+    if (obj(raw.main) && (str(raw.main.name) || raw.main.flex)) out.main = keepUnknown({name:str(raw.main.name) || "Main", flex:!!raw.main.flex}, raw.main, ["name", "flex"]);
     if (Array.isArray(raw.substacks) && raw.substacks.length) {
       const subs = raw.substacks.map((s, i) => cleanSubstack(s, i, keys, cu)), ids = new Set(["main"]);
       for (const s of subs) {while (ids.has(s.id)) s.id += "-2"; ids.add(s.id);}
       out.substacks = subs;
     }
     const ids = new Set(["main", ...(out.substacks || []).map(s => s.id)]);
-    if (Array.isArray(raw.regions) && raw.regions.length) {
-      const seen = new Set(), fixed = raw.regions.find(r => r?.fixed);
-      out.regions = raw.regions.filter(r => obj(r) && Array.isArray(r.points) && r.points.length >= 3 && r.points.every(pt)).map((r, i) => {
-        let id = str(r.id, 64) || "region-" + (i + 1);
-        while (seen.has(id)) id += "-2";
-        seen.add(id);
-        return {id, name:str(r.name) || id, stack:ids.has(r.stack) ? r.stack : "main", ...(r === fixed ? {fixed:true} : null), points:r.points.map(q => [+q[0], +q[1]])};
-      });
-      if (!out.regions.length) delete out.regions;
-    }
-    for (const key of ["bends", "stiffeners"]) {
-      const rows = (Array.isArray(raw[key]) ? raw[key] : []).map((r, i) => cleanFlex(key, r, i)).filter(Boolean);
+    for (const key of Object.keys(FLEX_ROWS)) {
+      const rows = flexRows(key, raw[key]).filter(Boolean);
       if (rows.length) out[key] = rows;
     }
+    for (const r of out.regions || []) if (!ids.has(r.stack)) r.stack = "main";
     if (Array.isArray(raw.impedanceProfiles) && raw.impedanceProfiles.length) {
       const seen = new Set();
       out.impedanceProfiles = raw.impedanceProfiles.map((p, i) => cleanProfile(p, i, keys)).filter(p => p && !seen.has(p.id) && seen.add(p.id));
@@ -402,6 +436,7 @@ globalThis.WaffleStackup = (() => {
     return out;
   }
   const EXTRAS = ["main", "substacks", "regions", "bends", "stiffeners", "impedanceProfiles", "materials"];
+  const STACK_KEYS = ["version", "layers", "drillPairs", "backdrillPairs", "source", "derived", ...EXTRAS];
   // Copy of the extras with copper keys renamed by `target` (null drops a key).
   function remapExtras(stack, target) {
     const out = {};
@@ -713,7 +748,7 @@ globalThis.WaffleStackup = (() => {
   // the copper must run Top, Inner 1…n, Bottom, each used layer must face one of its own type (signal or
   // plane), and a used drill pair the stack defines must have its mirror defined too.
   function mirrorProblem(doc, defs, {layers = [], spans = [], backdrills = []} = {}) {
-    if (doc?.stackup != null && !stored(doc)) return "its layer stack cannot be read";
+    if (unreadable(doc)) return "its layer stack cannot be read";
     const stack = get(doc, defs), copper = copperOf(stack), n = copper.length - 2;
     if (copper.some((l, i) => l.key !== (i === 0 ? "Top" : i === n + 1 ? "Bottom" : "Inner " + i))) return "its copper layers do not run Top, Inner 1… Bottom";
     const flip = k => globalThis.Waffle.pcbMirror.layer(k, n), type = new Map(copper.map(l => [l.key, l.type]));
@@ -773,6 +808,8 @@ globalThis.WaffleStackup = (() => {
   // receives its objects. opts.drillPairs, when given, uses the new keys.
   // Returns {ok, problems, stackup, map}; nothing is changed until apply().
   function plan(doc, defs, nextLayers, opts = {}) {
+    const why = refusalOf(doc);
+    if (why) return {ok:false, problems:[why]};
     const issues = [], before = get(doc, defs), oldKeys = copperOf(before).map(l => l.key);
     let stack;
     try {
@@ -813,13 +850,14 @@ globalThis.WaffleStackup = (() => {
       if (shared) issues.push("Footprint " + (def.name || def.id) + " has copper on a renumbered layer and is also used by another document.");
     }
     if (collapsed) issues.push(collapsed + " blind or buried via" + (collapsed === 1 ? "" : "s") + " would start and end on the same layer. Change their spans first.");
-    const keys = newCu.map(l => l.key);
-    stack.drillPairs = cleanPairs(opts.drillPairs ?? (before.drillPairs || []).map(p => ({from:target(p.from), to:target(p.to)})), keys);
-    const nextBdPairs = cleanBackdrillPairs(opts.backdrillPairs ?? (before.backdrillPairs || []).map(p => ({...p, toLayer:target(p.toLayer)})), keys);
+    const keys = newCu.map(l => l.key), carried = (list, to) => (list || []).map(p => ({...p, ...to(p)}));
+    stack.drillPairs = cleanPairs(opts.drillPairs ?? carried(before.drillPairs, p => ({from:target(p.from), to:target(p.to)})), keys);
+    const nextBdPairs = cleanBackdrillPairs(opts.backdrillPairs ?? carried(before.backdrillPairs, p => ({toLayer:target(p.toLayer)})), keys);
     if (nextBdPairs.length) stack.backdrillPairs = nextBdPairs; else delete stack.backdrillPairs;
     // Substacks, profiles, regions and bends: given in the new keys, or carried over.
     try {Object.assign(stack, cleanExtras(opts.extras ?? remapExtras(before, target), stack));}
     catch (error) {issues.push(error.message);}
+    keepUnknown(stack, before, STACK_KEYS);
     for (const [k, v] of map) if (v === null) map.delete(k);
     return issues.length ? {ok:false, problems:issues} : {ok:true, problems:[], stackup:stack, map};
   }
@@ -1323,9 +1361,9 @@ globalThis.WaffleStackup = (() => {
     return {copper:copperTable, stackup:["(stackup", ...lines.map(s => "  " + s), ")"], thickness:total(stack)};
   }
 
-  return Object.freeze({VERSION, OZ, TYPES, PRESETS, UNASSIGNED_PLANE, guard, newerStack, copperIndex, keyAt, weight, isCopper, isReferenceNet, copperFill, referenceCopper, references, boardNets, planeNet, build, preset, blank, normalize, problems,
+  return Object.freeze({VERSION, OZ, TYPES, PRESETS, UNASSIGNED_PLANE, unreadable, guard, copperIndex, keyAt, weight, isCopper, isReferenceNet, copperFill, referenceCopper, references, boardNets, planeNet, build, preset, blank, normalize, problems,
     stored, derive, get, flexMaterials, copperLayers, thickness, layerDepths, layerInfo, drillPairs, backdrillPairs, mirrorProblem, usage, describe, plan, apply, kicad,
-    substacks, flexLayers, cleanFlex, impedanceProfiles, profileValues, profileAlong, stackAt, signature, revision, touch, resolveProfileLayer, fieldSignature, packFieldResult, delay, pairDelay,
+    substacks, flexLayers, flexRows, cleanFlex, impedanceProfiles, profileValues, profileAlong, stackAt, signature, revision, touch, resolveProfileLayer, fieldSignature, packFieldResult, delay, pairDelay,
     fabLimits, SOLVER_POLICY, LEGACY_POLICY, DEFAULT_FAB,
     // Shared with the Layer Stack Manager dialog (stackup-ui.js).
     MAX_COPPER, DIELECTRICS, INSULATING:Object.freeze({has:type => INSULATING.has(type)}), SOLVER_QUALITIES, hasDkType, hasDfType, round, sum, total, copperOf, r4,
