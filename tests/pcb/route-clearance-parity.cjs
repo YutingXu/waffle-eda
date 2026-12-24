@@ -48,7 +48,7 @@ route(ic, neg, .7, true, fp);
 route(track("other", [[-.3, 0], [.3, 0]], "OTHER"), neg, .7, false);
 const far = {kind: "pcb", items: [{id: "far", kind: "via", layer: "Multi", net: "OTHER", x: 3, y: 0, diameter: .3, drill: .15}], rules: matrix("via-via", 3)};
 const wrld = R.world(far, defs), ruled = R.core.rulesFor(far);
-assert.equal(R.core.viaClear(wrld, ruled, 99, "SIG", [0, 0], .2, 0, 127, false), false, "large pair rule extends the spatial lookup");
+assert.equal(R.core.viaClear(wrld, ruled, 99, "SIG", [0, 0], .2, .1, 0, 127, false), false, "large pair rule extends the spatial lookup");
 function tune(obstacle, rules) {
   const b = {kind: "pcb", items: [track("sig", [[0, 0], [30, 0]]), obstacle], rules};
   const before = JSON.stringify(b);
