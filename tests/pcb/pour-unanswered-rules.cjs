@@ -239,6 +239,9 @@ function savedWrong() {
   for (const r of own.doc.pcbDrawing.pours) r.source = "artwork";
   const sums = () => [PP.polygonSignatures(own.doc, own.defs, {project: own.project}).top, B.signature(own.doc, own.defs, own.project), B.artworkSignature(own.doc, own.defs, own.project)];
   assert.deepEqual(sums(), asBefore(sums), "imported copper keeps its stamps");
+  // Nor does the stamp such artwork is held against say anything of a pour made beside it.
+  const beside = board(), artwork = () => B.artworkSignature(beside.doc, beside.defs, beside.project); refill(beside);
+  assert.equal(artwork(), asBefore(artwork)); assert.equal(B.heldArtwork(artwork(), beside.doc, beside.defs, beside.project), artwork());
   U.reset();
   console.log("ok - copper saved with a measured rule is filled once more, every other stamp stays");
 }

@@ -71,7 +71,7 @@ globalThis.WaffleSavedViews = (() => {
     const finish = matches => ({id, documentId:doc.id, name:record.name,
       status:selected.missingSelection.length || matches && matches.status !== "complete" ? "partial" : "ready",
       camera:copy(record.camera), viewport:copy(record.viewport),
-      ...(record.layers ? {layers:copy(record.layers)} : {}), ...selected,
+      ...(record.layers ? {layers:{...record.layers,hidden:G.WaffleLayers.keyedList(record.layers.hidden),active:G.WaffleLayers.keyed(record.layers.active)}} : {}), ...selected,
       ...(record.netHighlight ? {netHighlight:record.netHighlight} : {}),
       ...(matches ? {filter:{...matches, authoredScope:record.filter.scope, mask:record.filter.mask, highlight:record.filter.highlight}} : {})});
     return filter?.then ? filter.then(finish) : finish(filter);

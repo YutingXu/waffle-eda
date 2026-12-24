@@ -233,7 +233,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   const shapes = [
     {kind: "graphic", layer: "Silk", width: .2, points: [[1, 1], [1, 1]]},
     {kind: "graphic", layer: "Mechanical 9", width: .0127, points: [[2, 1], [2.0000762, 1.0000508]]},
-    {kind: "graphic", layer: "Mechanical 1", width: 0, points: [[3, 1], [3.7, 1]]}];
+    {kind: "graphic", layer: "Mechanical", width: 0, points: [[3, 1], [3.7, 1]]}];
   project.library.push({id: "strokes", name: "Strokes", footprint: {name: "STROKES", pads: [], shapes}});
   board.items.push({id: "u1", kind: "part", def: "strokes", ref: "U1", value: "Strokes", x: 10, y: -10, angle: 0, layer: "Top"});
   const out = X.exportBoard(project, board), back = WaffleIO.read(out.name, out.bytes);

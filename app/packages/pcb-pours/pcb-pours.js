@@ -217,6 +217,7 @@ globalThis.WafflePCBPours=(()=>{
     if(x<0)out[--at]=45;
     return out.length-at;
   }
+  const COPPER_RULES=new Set(["clearance","polygonConnect","width"]);
   // Whether an active rule that shapes a pour has a scope measured from an object ("near U1 within 3 mm"). Read from
   // the record alone, so a stamp is the same whether or not the query compiler is loaded. (A board's own rules keep
   // their sets in `keys`, the compiled ones do not.)
@@ -224,9 +225,18 @@ globalThis.WafflePCBPours=(()=>{
   function measuredCopper(rules){
     if(!Array.isArray(rules?.list))return false;
     const off=new Set((rules.ruleSets||rules.keys?.ruleSets||[]).filter(s=>s.enabled===false).map(s=>String(s.name).toLowerCase()));
-    return rules.list.some(r=>["clearance","polygonConnect","width"].includes(r.type)&&r.enabled&&!off.has(String(r.set||"default").toLowerCase())&&
+    return rules.list.some(r=>COPPER_RULES.has(r.type)&&r.enabled&&!off.has(String(r.set||"default").toLowerCase())&&
       [r.scope,r.scope2].some(s=>typeof s?.source==="string"&&NEAR.test(s.source.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/gs," _ "))));
   }
+  // The names other than keys that copper rules give the layer they are for (on layer "Top Layer"). An earlier build found
+  // nothing on a layer named so, and poured without the rule: a signature takes these names in, so that copper is not
+  // current. Rules that name their layers by key are signed as they were.
+  function signScopeLayers(value,rules){
+    const names=(rules?.list||[]).filter(r=>r.enabled!==false&&COPPER_RULES.has(r.type)).flatMap(r=>[r.scope,r.scope2])
+      .flatMap(s=>s?globalThis.WaffleDesignQueryRecord?.layerNames(s)||[]:[]).filter(n=>WaffleLayers.keyed(n)!==n);
+    if(names.length)value(["scope layers",...names]);
+  }
+  const projectOf=doc=>[globalThis.WaffleSignals?.projectOf?.(doc),globalThis.WaffleNavHost?.project?.()].find(x=>x?.documents?.includes(doc));
   function signature(doc,defs,project,verify=false,ruleBook,publication){const g=signatureSteps(doc,defs,Infinity,project,verify,ruleBook,publication);let r=g.next();while(!r.done)r=g.next();return r.value;}
   function* signatureSteps(doc,defs,chunk=Infinity,project,verify=false,ruleBook,publication,memo=null){
     // The stamp's two running words, in a typed array: as variables of this function, read by the
@@ -268,16 +278,18 @@ globalThis.WafflePCBPours=(()=>{
     }
     const simpleScope=s=>["all","net","layer"].includes(globalThis.WaffleDesignQueryRecord?.toSelector(s)?.kind);
     const used=new Map();
-    const G=globalThis,p=doc.rules&&!ruleBook?null:project??[G.WaffleSignals?.projectOf?.(doc),G.WaffleNavHost?.project?.()].find(x=>x?.documents?.includes(doc)),b=p?.rules,rules=ruleBook??doc.rules??(b&&{...b,list:b.list.filter(r=>!/^erc[A-Z]/.test(r.type)&&(!r.boards||r.boards.includes(doc.id)))})??null;
-    value(doc.outline);value(rules);if(rules?.list?.some(r=>[r.scope,r.scope2].some(s=>s&&!simpleScope(s))))value(signalScope(doc,p));
+    const G=globalThis,p=doc.rules&&!ruleBook?null:project??projectOf(doc),b=p?.rules,rules=ruleBook??doc.rules??(b&&{...b,list:b.list.filter(r=>!/^erc[A-Z]/.test(r.type)&&(!r.boards||r.boards.includes(doc.id)))})??null;
+    value(doc.outline);value(rules);signScopeLayers(value,rules);if(rules?.list?.some(r=>[r.scope,r.scope2].some(s=>s&&!simpleScope(s))))value(signalScope(doc,p));
     const variable=((doc.items||[]).some(i=>i.kind==="polygon"&&(i.connectStyle==="auto"||i.viaConnectStyle==="auto"))||
       rules?.list?.some(r=>r.type==="polygonConnect"&&r.enabled!==false&&(r.style&&r.style!=="polygon"||Object.values(r.kinds||{}).some(k=>k.style&&k.style!=="polygon"))));
     if(doc.boardShape?.cutouts?.length){text("cutouts");value(doc.boardShape.cutouts);}
     if(variable){text("stackup");value(doc.stackup||null);}
     const scoped=rules?.list?.some(r=>r.type==="clearance"&&[r.scope,r.scope2].some(s=>s&&!simpleScope(s)));
     if(scoped){text("copper scopes");value(doc.componentClasses);value(doc.rooms);value(signalScope(doc,p));}
-    // As each pour's own signature says (polygon-pour.js regionSignatureSteps). Copper that came with the board was not poured here.
-    if(api.measuredCopper(rules)&&doc.pcbDrawing?.sourceFill!==true&&doc.pcbDrawing?.pours?.some(r=>r.polygon!=null&&r.source===undefined))text("measured copper scopes");
+    // As each pour's own signature says (polygon-pour.js regionSignatureSteps). Copper that came with the board was not poured
+    // here, and a view without the board's pours (withoutPours) says nothing of copper that was.
+    if(api.measuredCopper(rules)&&doc.pcbDrawing?.sourceFill!==true&&doc.pcbDrawing?.pours?.some(r=>r.polygon!=null&&r.source===undefined)&&
+      doc.items.some(i=>i.kind==="polygon"))text("measured copper scopes");
     if(doc.pcbDrawing?.sourceFill===true){
       const engine=G.WafflePolygonPour;
       const custom=engine?.needsScopeTrace?engine.needsScopeTrace(rules):rules?.list?.some(r=>r.enabled!==false&&
@@ -340,13 +352,24 @@ globalThis.WafflePCBPours=(()=>{
     return stamp;
   }
   // The signature of the board without its pours, which the artwork of an import is held against once a repour has
-  // written the board's own (pcbDrawing.importedPourSignature). It says nothing of copper poured here.
-  const artworkSignature=(doc,defs,project,rules)=>api.signature({...doc,items:doc.items.filter(i=>i.kind!=="polygon"),
-    ...(doc.pcbDrawing&&{pcbDrawing:{...doc.pcbDrawing,pours:undefined}})},defs,project,false,rules);
+  // written the board's own (pcbDrawing.importedPourSignature); heldArtwork: that signature if `stamp` is one of it (heldStamp).
+  const withoutPours=doc=>({...doc,items:doc.items.filter(i=>i.kind!=="polygon")});
+  const artworkSignature=(doc,defs,project,rules)=>api.signature(withoutPours(doc),defs,project,false,rules);
+  const heldArtwork=(stamp,doc,defs,project,rules)=>stamp?heldStamp(stamp,withoutPours(doc),defs,project,false,rules):null;
   // The board's stored copper was poured on exactly this board (its signature still holds).
   function matchesSignature(doc,defs,project,rules,publication){
-    const saved=doc.sourcePourSignature??doc.pcbDrawing?.sourceHatchSignature;
-    return !!saved&&saved===api.signature(doc,defs,project,true,rules,publication);
+    return !!heldStamp(doc.sourcePourSignature??doc.pcbDrawing?.sourceHatchSignature,doc,defs,project,true,rules,publication);
+  }
+  // The board's signature if `stamp` is one of the same board: this one, or the one its objects gave with the layer names
+  // they had before they were read as keys. null for a stamp of another board.
+  function heldStamp(...a){const g=heldStampSteps(...a);let r=g.next();while(!r.done)r=g.next();return r.value;}
+  function* heldStampSteps(stamp,doc,defs,project,verify,rules,publication,chunk=Infinity){
+    if(!stamp)return null;
+    const signed=WaffleLayers.signed,now=yield* api.signatureSteps(doc,defs,chunk,project,verify,rules,publication);
+    const board=[doc,defs,project||projectOf(doc)];
+    const written=now&&WaffleLayers.named(...board)&&signed.open(stamp,now,doc)?WaffleLayers.asWritten(...board):null;
+    if(written)signed.settle(stamp,now,stamp===(yield* api.signatureSteps(written.doc,written.defs,chunk,written.project,verify,rules&&written.rules(rules))));
+    return signed.holds(stamp,now)?now:null;
   }
   function storeSignature(doc,defs,project){
     const drawing=doc.pcbDrawing,stamp=api.signature(doc,defs,project);
@@ -804,7 +827,7 @@ globalThis.WafflePCBPours=(()=>{
       for(const e of runCache.values())if(e.run&&e.rings){if(e.used<=old)e.rings=null;else more=true;}
       if(more)ringsLater();
     },RING_AGE);
-    ringTimer.unref?.();
+    ringTimer?.unref?.();
   }
   // The rings of a region held as runs, read where they are stored: nothing is decoded or kept but where each
   // ring is. Its vertices are numbered ring after ring, each ring's first once more after its last, so that edge
@@ -1408,7 +1431,7 @@ globalThis.WafflePCBPours=(()=>{
   }
   // The rings of a region and their boxes are cached (at most decoded again from their runs to be read).
   const cached=region=>{const e=decoded.get(region);return !!e&&sameGeometry(e,region)||cachedShare(region)===1;};
-  const api={read,numberDigits,signalScope,measuredCopper,signature,signatureSteps,textDigest,artworkSignature,matchesSignature,storeSignature,contours,storedRings,edgeBands,contourEdges,contourSegments,nativeContours,paint,paintWith,warm,release,region,regionLike,regionAgain,paintHook:null,displayHook:null,lod:LOD,lodRings,lodRingsAt,simplify,copperChange,
+  const api={read,numberDigits,signalScope,signScopeLayers,measuredCopper,signature,signatureSteps,textDigest,artworkSignature,heldArtwork,matchesSignature,heldStamp,heldStampSteps,storeSignature,contours,storedRings,edgeBands,contourEdges,contourSegments,nativeContours,paint,paintWith,warm,release,region,regionLike,regionAgain,paintHook:null,displayHook:null,lod:LOD,lodRings,lodRingsAt,simplify,copperChange,
     table,runsOf,ringBoxes,eachRing,cached,view,viewDamage,
     copperOf,withCopper,isCopper,heldField,heldFields,dataKey,sameData,dataLength,hasData,fieldsOf,runLookup,runIds,fromRuns,runMessage,runRecord,copperRuns,copperArcs,copperBytes,copperRunSizes,copperDelta,copperText,arcsText,runStats:()=>({runs:runCache.size,vertices:runVertices,pathVertices:runPathVertices,lodVertices,regionPaths:paths.size})};
   return api;

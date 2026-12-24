@@ -622,16 +622,13 @@ globalThis.WafflePickAndPlace = (() => {
   // component body at arbitrary component rotations (e.g. 30°, 45°) and under
   // bottom-side mirroring (item.mirror or def.mirrorOf).
   function isCopperLayer(layer) {
-    if (!layer) return false;
-    if (layer === "Top" || layer === "Bottom" || layer === "Multi") return true;
-    const PCB = globalThis.WafflePCBAppearance;
-    return PCB?.index ? PCB.index(layer) >= 0 : /^Inner\s+\d+$/i.test(layer);
+    return layer === "Multi" || WaffleLayers.index(layer) >= 0;
   }
 
   function classifyPad(p, item, side) {
     const PCB = globalThis.WafflePCBAppearance;
     const L = globalThis.WaffleResolvedLand;
-    const layer = PCB?.padLayer ? PCB.padLayer(item, p) : (p.layer || (p.drill > 0 ? "Multi" : side || "Top"));
+    const layer = WaffleLayers.padLayer(item, p);
     const d = p.drill > 0 ? p.drill : 0;
     const eff = L?.effective ? L.effective(p, side) : null;
     const land = L?.geometry ? (L.geometry(p, side) || L.geometry(p, layer)) : null;

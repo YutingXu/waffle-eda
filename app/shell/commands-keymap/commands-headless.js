@@ -33,13 +33,7 @@ globalThis.WaffleCommandsHeadless = (() => {
   const NEAR_KEYS = {hole: "drill", holeSize: "drill", drillSize: "drill", rotation: "angle"};
   // The IDs of new items the server generated (WaffleUUID's format): an ID the caller chose is design text.
   const newIds = items => items.map(i => i.id).filter(globalThis.WaffleUUID.isV7);
-  // A board's layer keys (WafflePCBAppearance, with the copper of its stack): key(name) -> the key or null; list for a refusal.
-  // A layer an item of the board already carries is its own key, so an item read from the board adds back on its layer.
-  function layersOf(doc, defs) {
-    const PA = need("WafflePCBAppearance", "packages/pcb-editing/pcb-appearance.js"), copper = need("WaffleStackup", "packages/pcb-stackup/stackup.js").copperLayers(doc, defs);
-    let carried = null;
-    return {key: name => PA.canonicalLayer(name, copper) ?? ((carried ??= new Set(doc.items.map(i => i.layer))).has(name) ? name : null), list: PA.layerKeys(copper).filter(k => !/^Mechanical \d+$/.test(k)).join(", ") + ", Mechanical 2 to Mechanical 32"};
-  }
+  const layersOf = (doc, defs) => need("WaffleStackup", "packages/pcb-stackup/stackup.js").layerNames(doc, defs);
   // A part's designator where the board draws it now, in the frame part.designator keeps (designator-place.js): the reference
   // WafflePCBAppearance.partText draws while it shows (an imported label, refAt or the default anchor), centred on the ink
   // WafflePCBText measures. A reference the board hides (an imported hidden label) is found too and comes back
@@ -228,9 +222,10 @@ globalThis.WaffleCommandsHeadless = (() => {
       const doc = docOf(p, a, null, a.kinds && impliedKind(a.kinds, i => "kinds[" + i + "]", true)), defs = defsOf(p), kinds = a.kinds ? new Set(a.kinds) : null;
       const box = a.within;
       const PE = kinds && need("WafflePCBEdit", "packages/pcb-editing/pcb-edit.js");
+      const layer = a.layer != null && doc.kind === "pcb" ? layersOf(doc, defs).read(a.layer) : a.layer;
       const hits = doc.items.filter(i => {
         if (kinds && !kinds.has(i.kind) && !kinds.has(PE.kindOf(i, doc.kind))) return false;
-        if (a.layer != null && (i.layer || (i.kind === "part" ? "Top" : "")) !== a.layer) return false;
+        if (layer != null && (i.layer || (i.kind === "part" ? "Top" : "")) !== layer) return false;
         if (a.net != null && i.net !== a.net && !Object.values(i.pinNets || {}).includes(a.net)) return false;
         if (a.locked != null && (i.locked === true) !== a.locked) return false;
         if (box) {
@@ -404,10 +399,13 @@ globalThis.WaffleCommandsHeadless = (() => {
         if ((i.kind === "graphic" || i.kind === "polygon") && Object.hasOwn(i, "isKeepout"))
           fail(i.kind + " item[" + idx + "]: use keepout: true (and optional keepoutRestrictions: 0..31), not isKeepout.");
         // Only a layer key the board plots is stored (an unknown one never reaches a Gerber); a display or Altium name maps to its key.
-        if (doc.kind === "pcb" && i.layer != null) {
-          const key = boardLayers.key(i.layer);
-          if (!key) fail("items[" + idx + "].layer " + JSON.stringify(i.layer) + " is no layer of " + doc.name + ". Its layers: " + boardLayers.list + ".");
-          if (key !== i.layer) { layers.push({item: idx, given: i.layer, layer: key}); i.layer = key; }
+        if (boardLayers) {
+          Object.assign(i, WaffleLayers.withLayers(i, name => {
+            const key = boardLayers.read(name, "items[" + idx + "].layer");
+            if (key !== name) layers.push({item: idx, given: name, layer: key});
+            return key;
+          }));
+          if (i.kind === "part" && i.layer != null && i.layer !== "Top" && i.layer !== "Bottom") fail("items[" + idx + "].layer must be Top or Bottom: a part is on a side of the board.");
         }
         if (["track", "wire", "graphic", "bus"].includes(i.kind) && !ptsOk(i.points, 2))
           fail(i.kind + " item[" + idx + "]: requires points as [[x, y], ...] with at least 2 points" + (i.kind === "track" || i.kind === "graphic" ? " (or arc)" : "") + ".");

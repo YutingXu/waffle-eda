@@ -10,7 +10,7 @@ const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["model", "pcb-appearance"]) require(appFile(m + ".js"));
 const code = fs.readFileSync(path.join(__dirname, "../../app/shell/canvas-host/canvas-gpu.js"), "utf8"), sceneExport = "{render, damage, stats,";
 assert.ok(code.includes(sceneExport));
-const context = vm.createContext({Waffle, WafflePCBAppearance});
+const context = vm.createContext({Waffle, WaffleLayers, WafflePCBAppearance});
 vm.runInContext(code.replace(sceneExport, "{buffer, push, writeSlot, mark, kill, reorder, upload, trimBuffer, render, damage, stats,"), context);
 const gpu = context.WaffleCanvasGPU;
 

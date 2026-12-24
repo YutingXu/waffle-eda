@@ -109,7 +109,7 @@ async function terminals() {
   const point = doc.items.find(item => item.ref === "TP1");
   assert.deepEqual(WaffleBoardEdit.flip(doc,flipped,[point.id]),[point]);
   const defs = definitions(flipped), geometry = Waffle.pins(point,defs.get(point.def),"pcb");
-  assert.deepEqual(geometry.map(pad=>WafflePCBAppearance.padLayer(point,pad)),["Top","Multi"]);
+  assert.deepEqual(geometry.map(pad=>WaffleLayers.padLayer(point,pad)),["Top","Multi"]);
   for (const [layer,slots] of [["Top",[0,1]],["Bottom",[1]]]) {
     const source = 'pad where on layer ' + layer + ' and component.designator = "TP1"';
     const opts = {...options,project:flipped,revision:"flipped"};

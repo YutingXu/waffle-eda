@@ -229,7 +229,7 @@ test("a tally of what parts read from their definitions follows library changes 
     const T = libraryBoard(seed, size), {doc, project} = T;
     let defs = T.defs(), rev = 0, behindGap = false;
     const host = {doc: () => doc, defs: () => defs, revision: () => rev, project: () => project};
-    const others = () => { const names = new Set(["Silk", "Multi", "Mechanical", "Keepout"]), other = l => l && WafflePCBAppearance.index(l) < 0;
+    const others = () => { const names = new Set(["Silk", "Multi", "Mechanical", "Keepout"]), other = l => l && WaffleLayers.index(l) < 0;
       for (const i of doc.items) { if (other(i.layer)) names.add(i.layer); if (i.kind === "part") { const fp = defs.get(i.def)?.footprint; for (const x of [...fp?.shapes || [], ...fp?.pads || []]) if (other(x.layer)) names.add(x.layer); } }
       return sorted(names); };
     const every = E.tally({keys, outside: () => false, definitions: true}), behind = E.tally({keys, outside: () => false, definitions: true});
@@ -361,7 +361,7 @@ test("routing layers, other layers and class names are kept from edit to edit an
     const T = setup(seed), {doc, project} = T;
     let rev = 0;
     const host = {doc: () => doc, defs: () => defs, revision: () => rev, project: () => project};
-    const others = () => { const names = new Set(["Silk", "Multi", "Mechanical", "Keepout"]), other = l => l && WafflePCBAppearance.index(l) < 0;
+    const others = () => { const names = new Set(["Silk", "Multi", "Mechanical", "Keepout"]), other = l => l && WaffleLayers.index(l) < 0;
       for (const i of doc.items) { if (other(i.layer)) names.add(i.layer); if (i.kind === "part") { const fp = defs.get(i.def)?.footprint; for (const x of [...fp?.shapes || [], ...fp?.pads || []]) if (other(x.layer)) names.add(x.layer); } }
       return sorted(names); };
     let lastLayers = C.routingLayers(doc, defs, {project});
