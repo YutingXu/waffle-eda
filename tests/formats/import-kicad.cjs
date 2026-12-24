@@ -852,6 +852,14 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   const texts = read.library.flatMap(d => d.footprint?.shapes || []).filter(s => s.kind === "text").map(s => s.text);
   assert.deepEqual(texts, [".Designator", ".Comment", "%R and more"], "%R and %V are the footprint's fields; other text is as written");
   console.log("PASS KiCad 5 footprint texts %R and %V read as the part's designator and value");
+  // A KiCad 5 polygon says nothing about its fill and is filled, a line-width circle is not, and "virtual" means out of the BOM.
+  const logo = `(module Logo (layer F.Cu) (attr virtual) (fp_poly (pts (xy 0 0) (xy 2 0) (xy 1 1)) (layer F.SilkS) (width 0.1))
+    (fp_circle (center 0 0) (end 1 0) (layer F.SilkS) (width 0.1)) (fp_circle (center 0 0) (end 1 0) (layer F.SilkS) (width 0)))`;
+  const filled = d => d.footprint.shapes.filter(s => s.layer === "Silk").map(s => !!s.fill);
+  const old = WaffleLibraryImportKiCad.readFootprint(logo, {file: "Logo.kicad_mod"}).def;
+  const [placedLogo] = I.readSet([file("Logo.kicad_pcb", `(kicad_pcb (version 20171130) (layers (0 F.Cu signal) (37 F.SilkS user)) ${logo.replace("(attr", "(at 5 5) (attr")})`)]);
+  assert.deepEqual([filled(old), filled(placedLogo.library[0])], [[true, false, true], [true, false, true]]);
+  assert.deepEqual([old.excludeFromBOM, old.parameters["Board only"], placedLogo.documents[0].items.find(i => i.kind === "part").excludeFromBOM], [true, undefined, true]);
 }
 
 {

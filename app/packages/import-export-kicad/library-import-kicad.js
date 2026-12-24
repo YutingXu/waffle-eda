@@ -243,12 +243,10 @@ globalThis.WaffleLibraryImportKiCad = (() => {
       if (!o.deferDefinition) audit.record("footprint-definition", "kept", "footprint " + entry, fp);
     }
     const tags = str(S().val(t, "tags")).trim(), descr = str(S().val(t, "descr")).trim();
-    const attr = (S().one(t, "attr") || []).slice(1).map(String);
     const prefix = PREFIX.find(([re]) => re.test(entry))?.[1] || "U";
     const def = {id: id(), name: entry, description: descr, category: library ? categoryOf(library) : "KiCad footprints", prefix, value: entry, footprint: fp,
       parameters: tags ? {Keywords: tags} : {}, state: "draft", source: {...sourceOf("kicad-footprint", {name: o.path || name, sha256: o.sha256}, (library ? library + ":" : "") + entry), date: today()}};
     for (const [key, value] of Object.entries(placed?.parameters || {})) if (!Object.hasOwn(def.parameters, key)) def.parameters[key] = str(value);
-    if (attr.includes("virtual")) def.parameters["Board only"] = "yes";
     if (placed?.excludeFromBOM) def.excludeFromBOM = true;
     // Hostile numbers (non-finite or absurd coordinates) drop the object, as in design imports.
     F()?.scrub?.({library: [def], notes: []}, o.fidelity);

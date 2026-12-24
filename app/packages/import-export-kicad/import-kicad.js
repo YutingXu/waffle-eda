@@ -213,16 +213,17 @@ globalThis.WaffleKiCadImport = (() => {
     return {edges, points: edges.flatMap(e => e.kind === "line" ? [e.a] : G().arc3(e.a, e.m, e.b).slice(0, -1))};
   }
   // A graphic primitive -> {points, closed, fill, edges?} or {circle:{c,r}} or null.
+  // Before KiCad 6 a polygon, and a shape without a line, were filled unsaid.
   function primitive(n) {
-    const kind = String(n[0]).replace(/^(fp_|gr_)/, "");
+    const kind = String(n[0]).replace(/^(fp_|gr_)/, ""), fill = one(n, "fill") ? fillOn(n) : kind === "poly" || !(strokeWidth(n) > 0);
     if (kind === "line") return {points: [requiredPoint(one(n, "start")), requiredPoint(one(n, "end"))], closed: false};
     if (kind === "rect") {
       const a = requiredPoint(one(n, "start")), b = requiredPoint(one(n, "end")), r = num(val(n, "radius"), 0);
-      return r > 0 ? {...roundedRect(a, b, r), closed: true, fill: fillOn(n)} : {points: [a, [b[0], a[1]], b, [a[0], b[1]]], closed: true, fill: fillOn(n)};
+      return {...(r > 0 ? roundedRect(a, b, r) : {points: [a, [b[0], a[1]], b, [a[0], b[1]]]}), closed: true, fill};
     }
     if (kind === "circle") {
       const c = requiredPoint(one(n, "center")), e = requiredPoint(one(n, "end"));
-      return {circle: {c, r: Math.hypot(e[0] - c[0], e[1] - c[1])}, fill: fillOn(n)};
+      return {circle: {c, r: Math.hypot(e[0] - c[0], e[1] - c[1])}, fill};
     }
     if (kind === "arc") {
       const s = requiredPoint(one(n, "start")), mid = one(n, "mid"), e = requiredPoint(one(n, "end"));
@@ -238,7 +239,7 @@ globalThis.WaffleKiCadImport = (() => {
       const exact = {kind: "arc", c: P(s), r, start: -a0, end: -(a0 + angle), ccw: angle < 0};
       return {points, closed: false, arc: {a: points[0], m: points[Math.floor(points.length / 2)], b: points.at(-1), exact}};
     }
-    if (kind === "poly") { const p = pts(n); return p.length >= 2 ? {points: p, closed: p.length > 2, fill: fillOn(n)} : null; }
+    if (kind === "poly") { const p = pts(n); return p.length >= 2 ? {points: p, closed: p.length > 2, fill} : null; }
     if (kind === "curve" || kind === "bezier") { const p = pts(n); return p.length ? {points: bezier(p), closed: false} : null; }
     return null;
   }
@@ -710,7 +711,7 @@ globalThis.WaffleKiCadImport = (() => {
       // the schematic) as the KiCad footprint library import keeps it (library-import-kicad.js).
       const attrs = (one(fp, "attr") || []).slice(1).map(String);
       if (attrs.includes("dnp")) item.dnp = true;
-      if (attrs.includes("exclude_from_bom")) item.excludeFromBOM = true;
+      if (attrs.includes("exclude_from_bom") || attrs.includes("virtual")) item.excludeFromBOM = true; // KiCad 5's "virtual"
       if (attrs.includes("board_only") && !Object.hasOwn(params, "Board only")) F().put(params, "Board only", "yes");
       if (Object.keys(params).length) item.parameters = params;
       function readFootprintItem(k, padNotes) {
@@ -1083,13 +1084,12 @@ globalThis.WaffleKiCadImport = (() => {
     const edges = ring => ring.map((a, i) => ({kind: "line", a, b: ring[(i + 1) % ring.length]}));
     return WaffleBoardShapeSources.cutInContours(edges(outline), holes.map(edges))?.map(e => e.a) ?? outline;
   }
-  // A custom pad's primitive as a drawn shape. Before KiCad 6 a polygon, and a shape without a line, were filled unsaid.
+  // A custom pad's primitive as a drawn shape.
   function padPrimitive(n) {
     const prim = primitive(n), width = strokeWidth(n);
     if (!prim) return null;
-    const fill = one(n, "fill") ? prim.fill : n[0] === "gr_poly" || !(width > 0);
-    return prim.circle ? {kind: "circle", x: prim.circle.c[0], y: prim.circle.c[1], r: prim.circle.r, width, fill} :
-      {kind: "path", points: prim.points, ...drawnArc(prim.arc), closed: prim.closed, width, fill: prim.closed && fill, strokeOutline: true};
+    return prim.circle ? {kind: "circle", x: prim.circle.c[0], y: prim.circle.c[1], r: prim.circle.r, width, fill: prim.fill} :
+      {kind: "path", points: prim.points, ...drawnArc(prim.arc), closed: prim.closed, width, fill: !!prim.closed && prim.fill, strokeOutline: true};
   }
   // The pad numbers a footprint's own copper joins (net-ties.js), written (net_tie_pad_groups "1, 2" "3, 4").
   function netTieOf(fp) {
