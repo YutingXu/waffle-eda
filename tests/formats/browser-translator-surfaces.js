@@ -358,12 +358,17 @@ async function checkFormat2(browser) {
     assert.equal(pending.folder,false);
     assert.equal(pending.dirty,true);
     assert.equal(pending.pending.translator,"kicad");
-    await page.getByRole("button",{name:"Save",exact:true}).click();
-    await page.getByRole("dialog",{name:/Save “.*” as a Waffle project/}).waitFor();
+    // Opened with the mouse, the dialog gives the keyboard back to the report over the drawing; opened with a key, to the button.
+    const save=page.getByRole("button",{name:"Save",exact:true}), ask=page.getByRole("dialog",{name:/Save “.*” as a Waffle project/});
+    await save.click();await ask.waitFor();
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(()=>WaffleNavHost.importSession()?.state==="unsaved");
+    assert.equal(await view(page).evaluate(report=>report.contains(document.activeElement)),true);
+    await save.press("Enter");await ask.waitFor();
     await page.keyboard.press("Escape");
     await page.waitForFunction(()=>WaffleNavHost.importSession()?.state==="unsaved");
     assert.equal(await page.evaluate(()=>WaffleNavHost.importSession().id),pending.pending.id);
-    assert.equal(await page.getByRole("button",{name:"Save",exact:true}).evaluate(button=>button===document.activeElement),true);
+    assert.equal(await save.evaluate(button=>button===document.activeElement),true);
     await page.evaluate(async()=>{
       const h=WaffleNavHost, sheet=h.documentRefs().find(d=>d.kind==="schematic");
       await h.selectDocument(sheet.id);

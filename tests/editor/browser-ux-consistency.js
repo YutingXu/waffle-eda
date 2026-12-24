@@ -2,6 +2,7 @@
 
 const assert = require("node:assert/strict"), path = require("node:path"), {pathToFileURL} = require("node:url");
 const {closeTab} = require("../support/window-panels.cjs");
+const {onDrawing} = require("../support/frame-keyboard.cjs");
 
 module.exports = async function uxConsistency(browser) {
   for (const theme of ["light", "dark"]) {
@@ -88,7 +89,7 @@ module.exports = async function uxConsistency(browser) {
       assert.ok(await dlg.isVisible(), "Preferences stays open while its search had text");
       await page.keyboard.press("Escape");
       await dlg.waitFor({state:"hidden"});
-      await page.waitForFunction(() => document.activeElement?.matches('details[data-menu="file"] > summary'));
+      await page.waitForFunction(onDrawing);
 
       await choose("window", "library-panel");
       // Import library files… is in the source bar's "Add library" menu.
