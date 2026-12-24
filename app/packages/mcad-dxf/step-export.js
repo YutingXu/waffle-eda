@@ -962,7 +962,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       if (area === whole && !strips.length) out.push({prism: {...prism, matrix: Array.from(F.matrixAt(P, inner([corners]), t, states))}});
       else for (const island of [...area, ...still]) {
         const M = Array.from(F.matrixAt(P, inner([island.outer, ...island.holes].map(pointsOf)), t, states));
-        for (const p of areaPrisms([island], null, [prism.z0, prism.z1], undefined, true)) out.push({prism: {...p, matrix: M}});
+        for (const flat of areaPrisms([island], null, [prism.z0, prism.z1], undefined, true)) out.push({prism: {...flat, matrix: M}});
       }
       for (const strip of strips) if (!strip.still) out.push(...foldStrip(strip, prism));
       return out;
