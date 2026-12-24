@@ -118,7 +118,7 @@ globalThis.WaffleCalculationChecks = (() => {
           unit: scopeIssue ? undefined : result?.unit, warnings, inputs: scopeIssue ? [] : (inputs || []).map(p => p.target).filter(Boolean)};
         if (scopeIssue) detail.scopeDiagnostic = scopeIssue;
         const predicate = JSON.stringify([source.clause.source, (source.clause.bindings || []).map(b => [b.name, b.target])]);
-        const meaning = G.WaffleChecks?.hash?.(predicate);
+        const meaning = G.WaffleFindings?.hash?.(predicate);
         out.push({class: LEVEL[severity] || "Error", source: "Compiler", check: CHECK, severity, ruleId: r.id, ruleName: r.name,
           origin: r.origin, objectId: blockId, documentId, document: source.doc.name, point: [source.item.x, source.item.y],
           sig: JSON.stringify([r.id, blockId, id, instanceId]), meaning, detail, time,
