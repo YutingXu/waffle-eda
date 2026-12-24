@@ -601,6 +601,7 @@ async function main(){
     if(process.argv.includes("--view3d-editing-only")){await require("./pcb/browser-view3d-editing.cjs")(browser);return;}
     if(process.argv.includes("--track-slide-only")){await require("./pcb/browser-track-slide.js")(browser);return;}
     if(process.argv.includes("--live-tools-only")){await require("./pcb/browser-live-tools.cjs")(browser);return;}
+    if(process.argv.includes("--live-commands-only")){await require("./editor/browser-live-commands.cjs")(browser);return;}
     if(process.argv.includes("--command-edits-only")){await require("./editor/browser-command-edits.cjs")(browser);return;}
     if(process.argv.includes("--panel-edits-only")){await require("./editor/browser-panel-edits.cjs")(browser);return;}
     if(process.argv.includes("--bus-reroute-only")){await require("./pcb/browser-bus-reroute.cjs")(browser);return;}
@@ -929,6 +930,7 @@ async function main(){
     await require("./pcb/browser-route-corridor.js")(browser);
     await require("./pcb/browser-polygon-actions.cjs")(browser);
     await require("./pcb/browser-live-tools.cjs")(browser);
+    await require("./editor/browser-live-commands.cjs")(browser);
     await require("./editor/browser-command-edits.cjs")(browser);
     await require("./editor/browser-panel-edits.cjs")(browser);
     await require("./pcb/browser-board-cutouts.cjs")(browser);

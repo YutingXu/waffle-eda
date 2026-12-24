@@ -4,7 +4,7 @@ globalThis.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 // View Configuration overrides persist in localStorage; isolate the test from any real store.
 const store=new Map(),storage={getItem:k=>store.has(k)?store.get(k):null,setItem:(k,v)=>store.set(k,String(v)),removeItem:k=>store.delete(k)};
 Object.defineProperty(globalThis,"localStorage",{value:storage,configurable:true,writable:true});
-for(const m of ["model","source-file","pcb-import","altium-rules","io","spatial","connectivity","pcb-appearance","canvas"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+for(const m of ["theme","model","source-file","pcb-import","altium-rules","io","spatial","connectivity","pcb-appearance","canvas"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const PCB=WafflePCBAppearance;
 function recorder(){
   const marks=[],stack=[];let path=[];

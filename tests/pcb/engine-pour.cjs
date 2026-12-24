@@ -515,10 +515,10 @@ assert.deepEqual(clean(withEngine(false, () => core.solve(packed))), clean(engin
     for (const j of [4, 9]) obstacles.push(bar(-50, 400 + j * pitch + 350, span + 50, 400 + j * pitch + 390));
     const outline = {cls: 0, sign: 1, tags: null, ring: Int32Array.from([0, 0, span, 0, span, span, 0, span])};
     // A ring-shaped obstacle clear of the others: the copper inside it is an island within a convex
-    // hole of the copper around it. A small obstacle comes and goes in that island; with it there the
-    // island has a convex hole of its own, which counts in the outer copper's hole (shapedSolve step
-    // 3), so the outer copper's erosion is grown again although the copper itself did not change.
-    const well = [disc(2, 7800, 3620, 150, 24, 1), {...disc(2, 7800, 3620, 110, 24, 1), sign: -1}], plug = disc(2, 7800, 3620, 40, 12, 1);
+    // hole of the copper around it. An obstacle in that island comes and goes, small (the island has a
+    // hole of its own) and as large as the island (it is gone): the outer copper's erosion is grown
+    // again when its hole gets or loses its island, although the outer copper itself did not change.
+    const well = [disc(2, 7800, 3620, 150, 24, 1), {...disc(2, 7800, 3620, 110, 24, 1), sign: -1}], plugs = [[], [disc(2, 7800, 3620, 40, 12, 1)], [disc(2, 7800, 3620, 130, 12, 1)]];
     const earlier = [disc(6, 2 * pitch, 8 * pitch, 900, 40, null), bar(10 * pitch, 5 * pitch, 13 * pitch, 5 * pitch + 700), disc(6, 11 * pitch + 200, 11 * pitch + 300, 500, 24, null)].map(sh => ({...sh, cls: 6, tags: null}));
     const anchors = [];
     for (let i = 0; i < side; i += 2) for (let j = 0; j < side; j += 3) { const x = 400 + i * pitch + 260, y = 400 + j * pitch + 260; anchors.push(Int32Array.from([x, y, x + 30, y, x + 30, y + 30, x, y + 30])); }
@@ -536,7 +536,7 @@ assert.deepEqual(clean(withEngine(false, () => core.solve(packed))), clean(engin
         else obstacles[at] = moved;
       }
       // Stage 1's copper, as stage 2 takes it: every ring of its islands in class 0.
-      const first = engine.pourSolve({shapes: copy([outline, ...obstacles, ...well, ...(step % 20 >= 10 ? [plug] : [])]), K: 6, hasBoard: false, anchors: [], removeDead: false, minArea: 0, minSize: 0}), shapes = [];
+      const first = engine.pourSolve({shapes: copy([outline, ...obstacles, ...well, ...plugs[Math.floor(step / 7) % 3]]), K: 6, hasBoard: false, anchors: [], removeDead: false, minArea: 0, minSize: 0}), shapes = [];
       for (const isl of first.islands) { shapes.push({cls: 0, sign: 1, ring: isl.ring, tags: isl.tags}); for (const h of isl.holes) shapes.push({cls: 0, sign: 1, ring: h.ring, tags: h.tags}); }
       const task = {shapes: [...shapes, ...copy(earlier)], K, hasBoard: false, anchors, removeDead: step % 3 !== 0, minArea: step % 4 === 1 ? 40000 : 0, minSize: 0, morph};
       const cache = {previous: kept, next: new Map(), content: true, stats: counts, witness: false};

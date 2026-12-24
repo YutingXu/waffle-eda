@@ -108,7 +108,7 @@ const loop = (l,b,r,t) => [[l,b],[r,b],[r,t],[l,t]];
   const before = U.mark(project);
   anchor.x += 10; anchor.ref = "U8";
   U.checkpoint(history,future,before,"Move and rename"); U.record(project,{doc,items:[anchor]});
-  assert.equal(first.matches(read("old")),null,"a plan from another revision cannot publish geometry");
+  assert.deepEqual([first.matches(read("old")),first.matches(read("new"))],[false,true],"a plan from another revision measures its anchor again");
   assert.deepEqual(indexed(),["new"]);
   assert.equal(inspect().matches(read("new")),true);
   assert.equal(g.resolveRef({family:"anchor",name:"U3"}).diagnostic.code,"broken-reference");
@@ -139,7 +139,7 @@ const loop = (l,b,r,t) => [[l,b],[r,b],[r,t],[l,t]];
   const old = near(), subject = {id:"via"};
   assert.equal(old.matches(subject),false);
   doc.pcbDrawing.pours.push({layer:"Inner 1"}); pours++;
-  assert.equal(old.matches(subject),null);
+  assert.equal(old.matches(subject),true,"a scope held past it measures again");
   assert.equal(near().matches(subject),true,"derived copper layer changes refresh cached via lands");
 }
 
@@ -166,14 +166,14 @@ const loop = (l,b,r,t) => [[l,b],[r,b],[r,t],[l,t]];
       item.x += 5;
       assert.equal(old.matches(initial),null,"the new disk view must finish adoption first");
     },{doc});
-    assert.equal(old.matches(initial),null);
+    assert.equal(old.matches(initial),false,"then the anchor is measured where it is");
     const current = g.prepareNear({anchor:item,radius:0});
     assert.equal(current.matches(replacement),true);
     assert.equal(U.documentVersions(doc,project,true),null);
     assert.equal(U.stats().shadow,0);
     U.mark(project);
     assert.ok(U.documentVersions(doc,project,true));
-    assert.equal(current.matches(replacement),null);
+    assert.equal(current.matches(replacement),true);
     assert.equal(g.prepareNear({anchor:item,radius:0}).matches(replacement),true);
   } finally { U.reset(); }
 }
@@ -268,7 +268,7 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(first.matches({id:firstPad.id}),true);
   firstPad.x = 3;
   assert.equal(G.context(project,doc,{...options,revision:2}),g);
-  assert.equal(first.matches({id:firstPad.id}),null,"an old numeric revision stays stale after a headless edit");
+  assert.equal(first.matches({id:firstPad.id}),false,"an old numeric revision is measured again after a headless edit");
   assert.equal(g.prepareNear({anchor:bound,radius:0}).matches({id:firstPad.id}),false);
 
   const allowed = {documentIds:new Set([doc.id])};

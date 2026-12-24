@@ -1190,6 +1190,7 @@ globalThis.WaffleRules = (() => {
   const signalsOf=(board,project,o)=>{try{return globalThis.WaffleSignals?.scopeEnv?.(board,project,o)||null;}catch{return null;}};
   const classesOf=(board,project,o)=>{try{return globalThis.WaffleComponentClasses?.map?.(board,project,o)||null;}catch{return null;}};
   const partFacts=p=>p?.kind==="part"?JSON.stringify([p.ref,p.pinNets,p.parameters,p.def,p.link]):"";
+  const knownBy=i=>i?JSON.stringify([i.ref,i.name]):"";
   function frozenChanged(R,S,hasPart){
     for(const k of R.dependencies||[]){
       if(k.startsWith("geometry:")||k.startsWith("measurement:"))return true;
@@ -1215,6 +1216,10 @@ globalThis.WaffleRules = (() => {
     if(!S?.outside||S.outside.any)return false;
     const R=old.compiled,read=R.recheckBoardItems;
     if(read.length&&S.objects.size)return false;
+    // A scope that could not be bound may bind now, when an object came, went or changed what it is known by, or,
+    // where its anchor had no geometry, was edited at all.
+    if(R.diagnostics.length)for(const x of S.objects.values())
+      if(R.diagnostics.some(d=>d.code==="geometry")||knownBy(x.was?.item)!==knownBy(x.now?.item))return false;
     // A part that came, went, or changed its designator, definition or pins rebinds what names it
     // (component classes, signals, a designator two parts shared).
     let hasPart=false;
@@ -1224,8 +1229,9 @@ globalThis.WaffleRules = (() => {
       hasPart=true;
       if(!was||!now||was.ref!==now.ref||was.def!==now.def||JSON.stringify(was.pinNets||null)!==JSON.stringify(now.pinNets||null))return false;
     }
-    // A scope that reads geometry, another object or a measurement took them as they stood when compiled.
-    if(S.objects.size&&frozenChanged(R,S,hasPart))return false;
+    // A scope that reads geometry, another object or a measurement took them as they stood when compiled, or
+    // when it was first asked: an edit and its undo leave no object changed, and may have stood in between.
+    if(frozenChanged(R,S,hasPart))return false;
     if(hasPart){
       if(signalsOf(board,project,options)!==(R.signals||null))return false;
       if(read.usesParts){
@@ -1311,7 +1317,7 @@ globalThis.WaffleRules = (() => {
   // them alone that builds no overlay: overlay ink, legend ink (a part's text and footprint, text, or an
   // object on an overlay layer) and pad mask openings. Vias give no opening: no check measures one.
   function featuresOf(doc,defs,items){
-    const geo=extract({...doc,items},defs,{silk:false}),out=new Set();
+    const geo=extract(WaffleCopper.part(doc,items),defs,{silk:false}),out=new Set();
     if(geo.overlay)out.add("silk");
     if(items.some(i=>i.kind==="part"||i.kind==="label"||i.kind==="text"||SILK.has(i.layer)))out.add("legend");
     if(geo.pads.length)out.add("openings");
@@ -2448,7 +2454,7 @@ globalThis.WaffleRules = (() => {
       else if(defs?.size)for(const d of defs.values())if(d?.footprint?.pads?.some(p=>p.net&&netSet.has(p.net))){for(const i of netIndex.parts||[])push(i);break;}
       if(netIndex.rank&&items.length>1)items.sort((a,b)=>(netIndex.rank.get(a.id)??Infinity)-(netIndex.rank.get(b.id)??Infinity));
     }else for(const i of doc?.items||[])if(i&&(i.kind==="part"||(i.net&&netSet.has(i.net))||(keepUnassigned&&!i.net)))push(i);
-    return {...doc,items};
+    return WaffleCopper.part(doc,items);
   }
   // WaffleRules.drc(board, defs, rules?, {types, limit, connections, legacyLabels})
   // types: rule types to run (default all). limit: violations kept per rule.
@@ -2742,7 +2748,7 @@ globalThis.WaffleRules = (() => {
     if(flexBoard&&[...RIGID_FLEX].some(active))WaffleRigidFlex.check(doc,defs,{geo,active:t=>active(t)&&RIGID_FLEX.has(t),first:(t,o)=>R.first(t,o),flag,notes});
     if(flexBoard&&(active("flexRouting")||active("flexBuild"))){const FD=globalThis.WaffleFlexDRC;if(FD)FD.drc(doc,defs,{geo,active,first:(t,o)=>R.first(t,o),flag,notes});else notes.push("Flex routing and construction checks need the flex DRC module (flex-drc.js).");}
     // Starved thermals: obstacles that cut relief spokes below the rule minimum.
-    if(active("polygonConnect")&&R.byType.polygonConnect.some(r=>r.minEntries>0)&&(doc.pcbDrawing?.pours||[]).some(r=>r.polygon!=null)){
+    if(active("polygonConnect")&&R.byType.polygonConnect.some(r=>r.minEntries>0)&&WaffleCopper.regions(doc).some(r=>r.polygon!=null)){
       const P=globalThis.WafflePolygonPour;
       if(!P)notes.push("Polygon connect checks need the polygon pour module.");
       else{
@@ -2756,7 +2762,7 @@ globalThis.WaffleRules = (() => {
           // the polygons' nets, not the polygons times every object. options.thermalPolygons (ids): only
           // these; options.thermalsBy (a Map): each checked polygon's findings.
           const regions=new Map(),only=options.thermalPolygons;let cx=null;
-          for(const g of doc.pcbDrawing.pours)if(g.polygon!=null)(regions.get(g.polygon)||regions.set(g.polygon,[]).get(g.polygon)).push(g);
+          for(const g of WaffleCopper.regions(doc))if(g.polygon!=null)(regions.get(g.polygon)||regions.set(g.polygon,[]).get(g.polygon)).push(g);
           const targets=thermalTargets(doc,defs,doc===scopeDoc?(netIdx??=itemNetIndex(scopeDoc)):itemNetIndex(doc));
           // (in pour order, as thermals() walks the board's polygons)
           const order=doc.items.filter(i=>i.kind==="polygon"&&regions.has(i.id)&&(!only||only.has(i.id))).map(i=>[P.settings(i).pourIndex,i]).sort((a,b)=>a[0]-b[0]);

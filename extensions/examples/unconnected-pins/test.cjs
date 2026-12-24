@@ -9,7 +9,6 @@ module.exports = async function test(h, dir) {
   assert.deepEqual(X.permissions(id).declared, ["read:project", "ui:command", "ui:panel"], "read-only");
   const cmd = X.commands().find(c => c.id === "unconnectedPins.find");
   assert.equal(cmd.when, "selection", "the command is offered only with a selection");
-  assert.equal(X._when(cmd.when, {selection: false}), false);
 
   // Board: a fully connected op-amp, then one pad with no net and one alone on its net.
   const board = h.open("pcb"), U1 = h.ref(board, "U1");

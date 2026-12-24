@@ -12,32 +12,31 @@
 globalThis.WaffleSelectionMemory = (() => {
   const STORE = "atrium.selmem.v1", SLOTS = 9, MAX_IDS = 20000, MAX_DOCS = 64, TAP_MS = 400;
   const host = () => globalThis.WaffleNavHost;
-  let mem = load(), panel = null, lastTap = null;
+  let mem = {}, panel = null, lastTap = null;
 
   // ---------------------------------------------------------------- model (pure on `mem`)
-  function load() {
-    try {
-      const o = JSON.parse(globalThis.localStorage?.getItem(STORE) || "{}"), out = {};
-      for (const [doc, slots] of Object.entries(o && typeof o === "object" ? o : {})) {
-        if (!slots || typeof slots !== "object") continue;
-        const s = {};
-        for (const [n, ids] of Object.entries(slots)) if (+n >= 1 && +n <= SLOTS && Array.isArray(ids)) s[n] = ids.filter(x => typeof x === "string").slice(0, MAX_IDS);
-        out[doc] = s;
-      }
-      return out;
-    } catch { return {}; }
-  }
-  function save() {
-    const ids = Object.keys(mem);
-    if (ids.length > MAX_DOCS) for (const k of ids.slice(0, ids.length - MAX_DOCS)) delete mem[k];
-    try { globalThis.localStorage?.setItem(STORE, JSON.stringify(mem)); } catch {}
-  }
+  const shared = globalThis.WaffleShared(STORE, {changed: () => render(), text: () => JSON.stringify(mem), read(text) {
+    const o = JSON.parse(text || "{}"), out = {};
+    if (!o || typeof o !== "object") throw Error("These are not selection memories.");
+    for (const [doc, slots] of Object.entries(o)) {
+      if (!slots || typeof slots !== "object") continue;
+      const s = {};
+      for (const [n, ids] of Object.entries(slots)) if (+n >= 1 && +n <= SLOTS && Array.isArray(ids)) s[n] = ids.filter(x => typeof x === "string").slice(0, MAX_IDS);
+      out[doc] = s;
+    }
+    mem = out;
+  }});
+  shared.sync();
   const slot = (doc, n) => mem[doc]?.[n] || [];
+  // `ids`: what the slot holds from now on, made from what it held.
   function put(doc, n, ids) {
-    const s = mem[doc] || {};
-    if (ids.length) s[n] = [...new Set(ids)].slice(0, MAX_IDS); else delete s[n];
-    delete mem[doc]; if (Object.keys(s).length) mem[doc] = s;
-    save(); render();
+    shared.change(() => {
+      const s = mem[doc] || {}, next = ids(slot(doc, n));
+      if (next.length) s[n] = [...new Set(next)].slice(0, MAX_IDS); else delete s[n];
+      delete mem[doc]; if (Object.keys(s).length) mem[doc] = s;
+      for (const k of Object.keys(mem).slice(0, -MAX_DOCS)) delete mem[k];
+    });
+    render();
   }
   // IDs that still exist in the document (deleted objects drop out quietly).
   const alive = (d, ids) => { const have = new Set(d.items.map(i => i.id)); return ids.filter(id => have.has(id)); };
@@ -46,10 +45,9 @@ globalThis.WaffleSelectionMemory = (() => {
   function store(n, add) {
     const H = host(); if (!H?.doc) return;
     const d = H.doc(), sel = H.selection();
-    if (!sel.length && !add) { put(d.id, n, []); H.info?.("Selection memory " + n + " cleared."); return; }
+    if (!sel.length && !add) { put(d.id, n, () => []); H.info?.("Selection memory " + n + " cleared."); return; }
     if (!sel.length) { H.info?.("Select objects first, then add them to memory " + n + "."); return; }
-    const ids = add ? [...alive(d, slot(d.id, n)), ...sel] : sel;
-    put(d.id, n, ids);
+    put(d.id, n, held => add ? [...alive(d, held), ...sel] : sel);
     H.info?.((add ? "Added to" : "Stored in") + " selection memory " + n + ": " + count(slot(d.id, n).length) + "." + shortcutText("selmem-recall-" + n, " recalls it."));
   }
   function recall(n) {
@@ -114,7 +112,7 @@ globalThis.WaffleSelectionMemory = (() => {
         act("fit", "Fly the camera to memory " + n, () => flyTo(d, held), key("selmem-recall-" + n), " twice"));
       if (sel) actions.push(act("save", "Store the selection in memory " + n, () => store(n, false), key("selmem-store-" + n)),
         act("plus", "Add the selection to memory " + n, () => store(n, true), key("selmem-add-" + n)));
-      if (held.length) actions.push(act("delete", "Clear memory " + n, () => put(d.id, n, [])));
+      if (held.length) actions.push(act("delete", "Clear memory " + n, () => put(d.id, n, () => [])));
       const row = K.row({title: held.length ? count(held.length) : "Empty", detail: held.length ? summary(d, held) : null,
         icon: WaffleShortcut.render(String(n)), selected: n === pick, actions});
       row.dataset.slot = String(n);
@@ -151,5 +149,5 @@ globalThis.WaffleSelectionMemory = (() => {
   }
   if (globalThis.WaffleNavCommon?.ready && globalThis.document) globalThis.WaffleNavCommon.ready(attach);
 
-  return {store, recall, show, slot, put, isOpen, _reset() { mem = {}; save(); }};
+  return {store, recall, show, slot, put, isOpen, _reset() { shared.change(() => { mem = {}; }); }};
 })();

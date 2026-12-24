@@ -1,6 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+require("../../app/shell/prefs-theme-i18n/theme.js");
 require("../../app/shell/commands-keymap/command-broker.js");
 for (const name of ["uuid-v7","model","proposal","undo-store","sch-objects","history-panel","history-edits",
     "visual-history","nav-common","history-session","selection-clipboard","paste-plan","edit-selection",

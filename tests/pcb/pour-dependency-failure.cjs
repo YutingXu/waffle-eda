@@ -202,7 +202,7 @@ async function main() {
   assert.deepEqual(oldAndFailed.doc.items.filter(i => i.copperBasis).map(i => i.id), ["independent"]);
   initial(opaque.doc,opaque.project);
   assert.deepEqual(P.stale(opaque.doc,defs,{project:opaque.project}), []);
-  assert.equal(globalThis.WafflePourMarker.read(opaque.doc.pcbDrawing),undefined);
+  assert.equal(globalThis.WaffleCopper.unverified(opaque.doc.pcbDrawing),undefined);
   assert.deepEqual(opaque.doc.pcbDrawing.pourUnverified,oldValue);
   assert.deepEqual(opaque.doc.pcbDrawing.wafflePourUnverified,oldFallback);
   console.log("old optional drawing metadata survives ordinary saves, actual failure and recovery");

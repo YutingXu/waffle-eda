@@ -5,6 +5,84 @@
 // <html>; theme.css holds the token blocks. Load this file in <head>, after the
 // stylesheets, so the saved theme is applied before the first paint. Every DOM access
 // is guarded: headless hosts (JavaScriptCore, no document) get the pure functions.
+// WaffleShared: one text in localStorage that every window of this profile reads and writes. Its owner keeps a parsed copy:
+//   read(text)      replaces the copy with what is stored (null: nothing is); throws, before it changes any, when it cannot
+//   text()          what to store (null: nothing; undefined: leave what is stored)
+//   changed()       the copy now holds another window's change
+//   after(ok)       a write was tried: whether it is stored
+//   change(fn, ms)  the one way to write: fn changes the copy as it is stored now, and it is stored `ms` later. False when
+//                   it cannot be; whether there was room shows only with 0, at once. fn may run again, so it says what to
+//                   change and does nothing else: fn(true) when the other window may have made its change on this one.
+//   sync()          takes over what another window has stored by now
+// While a window is busy it hears nothing, and storage still shows it the old text. So a change is stored in a turn of its
+// own, after what the others stored meanwhile was heard, and it is made again on that. Two windows can then store on the same
+// old text only at the same moment, or when a busy one stores with 0. The last one stays, and that window hears of the
+// other's text while its own is stored: it makes its changes again on the other's. So it does, whatever is stored, with those
+// of the last second (of two such changes to one thing, the later one stays), and with those not stored yet, because storage
+// is full or `ms` runs.
+// A stored text that cannot be read is kept under "<key>.unread" when it is replaced.
+globalThis.WaffleShared = (key, {read, text, changed, after, storage = () => globalThis.localStorage}) => {
+  const TURN = globalThis.addEventListener ? 20 : 0; // a host without windows stores at once
+  let seen, unread = null, own = []; // own: {fn, at: when it was stored}, those the other windows may not have seen
+  let wrote = 0, timer, due = 0; // when this window stored `seen`, or 0: another did
+  const at = () => { try { return storage() || null; } catch { return null; } };
+  const stored = () => { try { return at().getItem(key) ?? null; } catch { return undefined; } };
+  function later(ms, run = turn) {
+    const then = Date.now() + ms;
+    if (timer && due <= then) return;
+    globalThis.clearTimeout?.(timer); due = then; timer = globalThis.setTimeout(run, ms);
+  }
+  // A timer that is late has waited for a busy window, and may come before what waited with it.
+  function turn() { timer = undefined; if (Date.now() - due > TURN) later(TURN, store); else store(); }
+  const recent = when => { own = own.filter(c => !(when - c.at > 1000)); };
+  function sync(now = stored()) {
+    const first = seen === undefined;
+    if (now === undefined || now === seen) return;
+    seen = now; wrote = 0;
+    try { read(now); unread = null; } catch { unread = now; return; }
+    recent(Date.now());
+    if (own.length) {
+      const without = text();
+      for (const c of own) try { c.fn(!!c.at); } catch { /* silent: probe: what it changes is gone there */ }
+      if (text() !== without && !timer) later(250);
+    }
+    if (!first) changed?.();
+  }
+  function store() {
+    sync();
+    globalThis.clearTimeout?.(timer); timer = undefined;
+    if (seen === undefined) return false;
+    const now = text();
+    if (now === undefined) return false;
+    try {
+      if (now !== seen) {
+        if (unread != null) at().setItem(key + ".unread", unread);
+        if (now == null) at().removeItem(key); else at().setItem(key, now);
+        wrote = Date.now();
+      }
+    } catch { after?.(false); return false; }
+    seen = now; unread = null;
+    for (const c of own) c.at ??= Date.now();
+    after?.(true); return true;
+  }
+  function change(fn, ms = TURN) {
+    sync(); fn();
+    if (at()) own = [...own.slice(-999), {fn}];
+    if (!ms) return store();
+    later(ms); return stored() !== undefined;
+  }
+  globalThis.addEventListener?.("storage", e => {
+    if (e.key !== key && e.key !== null) return;
+    const now = stored(), when = wrote;
+    if (e.key === null || !when || now !== seen || e.newValue === now) { sync(now); return; }
+    // What another window stored just before this one did, on the same old text. Others may follow: the last one counts.
+    recent(when); for (const c of own) c.at = undefined;
+    sync(e.newValue); seen = now; wrote = when;
+    later(TURN);
+  });
+  globalThis.addEventListener?.("pagehide", () => { if (timer) store(); });
+  return {change, sync:() => sync()};
+};
 globalThis.WaffleTheme = (() => {
   const STORE = "atrium.theme", FORMAT = 1;
   const doc = globalThis.document;
@@ -362,7 +440,8 @@ globalThis.WaffleTheme = (() => {
 
   // ------------------------------------------------------------------ state
   let storage = (() => { try { return globalThis.localStorage || null; } catch { return null; } })();
-  let settings = clone(DEFAULTS);
+  // `own` is what is stored. `settings` is what shows: the same, or a choice that is only previewed.
+  let own = clone(DEFAULTS), settings = own;
   const listeners = new Set();
   const media = (() => {
     try { return typeof globalThis.matchMedia === "function" ? globalThis.matchMedia("(prefers-color-scheme: light)") : null; }
@@ -428,18 +507,15 @@ globalThis.WaffleTheme = (() => {
     library = L.need("WaffleThemes").then(() => apply("resolve"), () => { library = null; });
   }
 
-  function load() {
-    loadCache();
-    let raw = null;
-    try { raw = storage?.getItem(STORE); } catch {}
-    if (!raw) { settings = clone(DEFAULTS); return; }
-    try { settings = validate(JSON.parse(raw)).value; } catch { settings = clone(DEFAULTS); }
-  }
-  function save() {
-    try {
-      if (JSON.stringify(settings) === JSON.stringify(DEFAULTS)) storage?.removeItem?.(STORE);
-      else storage?.setItem(STORE, JSON.stringify(settings));
-    } catch {}
+  const share = () => globalThis.WaffleShared(STORE, {storage:() => storage,
+    read(raw) { const shown = settings === own; own = raw ? validate(JSON.parse(raw)).value : clone(DEFAULTS); if (shown) settings = own; },
+    text() { const t = JSON.stringify(own); return t === JSON.stringify(DEFAULTS) ? null : t; },
+    changed() { if (settings === own) { loadCache(); apply("remote"); } }});
+  let shared = share();
+  function load() { loadCache(); shared.sync(); }
+  function keep(make) {
+    shared.change(() => { const shown = settings === own; own = make(); if (shown) settings = own; });
+    settings = own;
   }
   const effectivePreset = (s = settings) => s.followSystem ? (systemPrefersLight() ? s.systemLight : s.systemDark) : s.preset;
 
@@ -547,19 +623,22 @@ globalThis.WaffleTheme = (() => {
 
   // ------------------------------------------------------------------ API
   function get() { return clone(settings); }
-  // Merge a partial settings object; invalid input throws with every problem listed.
-  function set(partial, {persist = true, reason = "change"} = {}) {
+  function merge(from, partial) {
     if (!plain(partial)) throw Error("Theme settings must be an object.");
-    const merged = {...settings, ...partial,
-      canvas:{...settings.canvas, ...(plain(partial.canvas) ? partial.canvas : {})},
-      tokens:"tokens" in partial ? partial.tokens : settings.tokens};
+    const merged = {...from, ...partial,
+      canvas:{...from.canvas, ...(plain(partial.canvas) ? partial.canvas : {})},
+      tokens:"tokens" in partial ? partial.tokens : from.tokens};
     if ("preset" in partial && !("followSystem" in partial)) merged.followSystem = false;
     // Choosing a preset drops an imported theme's colours (and its name) unless they come along.
     if ("preset" in partial && !("tokens" in partial)) { merged.tokens = {}; if (!("name" in partial)) delete merged.name; }
     const r = validate(merged);
     if (!r.ok) throw Error(r.errors.join(" "));
-    settings = r.value;
-    if (persist) save();
+    return r.value;
+  }
+  // Merge a partial settings object; invalid input throws with every problem listed. Without `persist` it is a preview,
+  // until the next choice that is kept or revert().
+  function set(partial, {persist = true, reason = "change"} = {}) {
+    if (persist) keep(() => merge(own, partial)); else settings = merge(settings, partial);
     if (Object.keys(partial).length === 1 && "motion" in partial) {
       // The open panel previews this change. Repainting palettes and cross-fading the
       // entire window here would obscure the difference between the motion levels.
@@ -573,7 +652,8 @@ globalThis.WaffleTheme = (() => {
     const family = familyOf(effectivePreset()) || "dark";
     return set({preset:family === "dark" ? settings.systemLight : settings.systemDark, followSystem:false});
   }
-  function reset() { settings = clone(DEFAULTS); save(); apply("reset"); return get(); }
+  function revert() { settings = own; apply("revert"); }
+  function reset() { keep(() => clone(DEFAULTS)); apply("reset"); return get(); }
   function exportJSON(s = settings) {
     const out = {"atrium-theme":FORMAT, ...clone(s)};
     if (!Object.keys(out.tokens || {}).length) delete out.tokens;
@@ -588,7 +668,7 @@ globalThis.WaffleTheme = (() => {
     return r.value;
   }
   function importJSON(text) {
-    settings = parseJSON(text); save(); apply("import"); return get();
+    const read = parseJSON(text); keep(() => read); apply("import"); return get();
   }
   function onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 
@@ -675,11 +755,11 @@ globalThis.WaffleTheme = (() => {
   return Object.freeze({
     STORE, FORMAT, PRESETS, PRESET_IDS, ACCENTS, TOKENS, OPTIONAL, SCOPED, SCOPE_SELECTOR, DENSITY, FONT_SIZES, MOTIONS, DEFAULTS,
     LIBRARY, CACHE, CACHE_VERSION, isThemeId, isHighContrast, familyOf, baseOf, themeName, register, entry:id => entryOf(id), useResolver(fn) { resolver = typeof fn === "function" ? fn : null; },
-    fontRow, appearancePage, get, set, setPreset, toggle, reset, effectivePreset:() => effectivePreset(), tokensFor, inlineTokens, canvasPalette,
+    fontRow, appearancePage, get, set, setPreset, toggle, revert, reset, effectivePreset:() => effectivePreset(), tokensFor, inlineTokens, canvasPalette,
     derive, accentRoles, validate, exportJSON, importJSON, parseJSON, onChange, open, run, apply:() => apply("apply"),
     color:Object.freeze({rgba, hex, normalize, luminance, contrast, mix, over, ensureContrast, bestInk}),
     // Tests: a storage object and a stand-in for prefers-color-scheme.
-    useStorage(s) { storage = s; load(); },
+    useStorage(s) { storage = s; settings = own = clone(DEFAULTS); shared = share(); load(); },
     setSystemPreference(light) { systemPrefersLight = () => !!light; }
   });
 })();
@@ -697,9 +777,10 @@ globalThis.WafflePref = (() => {
   function envelope(storage = ls()) {
     try { return JSON.parse(storage?.getItem(STORE) || "null"); } catch { return null; }
   }
-  function raw() {
-    const o = envelope();
-    return o?.format === FORMAT && o.values && typeof o.values === "object" ? o : null;
+  function parse(text) {
+    const o = text ? JSON.parse(text) : null;
+    if (text && !(o?.format === FORMAT && o.values && typeof o.values === "object")) throw Error("These are not Waffle preferences.");
+    return o;
   }
   function legacyValue(key, storage) {
     const values = envelope(storage)?.values;
@@ -708,18 +789,17 @@ globalThis.WafflePref = (() => {
   }
   function get(key, fallback) {
     const P = globalThis.WafflePrefs;
-    const v = P ? P.get(key) : raw()?.values?.[key];
+    const v = P ? P.get(key) : legacyValue(key);
     return v === undefined ? fallback : v;
   }
+  let early, held;
   function set(key, value) {
     const P = globalThis.WafflePrefs;
     if (P) { try { return P.set(key, value); } catch { return get(key); } }
-    try {
-      const o = raw() || {format:FORMAT, version:1, values:{}, migrate:true};
-      o.values[key] = value; ls()?.setItem(STORE, JSON.stringify(o));
-    } catch {}
+    early ??= globalThis.WaffleShared(STORE, {text:() => JSON.stringify(held), read(text) { held = parse(text); }});
+    early.change(() => { held ??= {format:FORMAT, version:1, values:{}, migrate:true}; held.values[key] = value; }, 0); // prefs.js reads what is stored
     return value;
   }
-  return Object.freeze({get, set, envelope, legacyValue});
+  return Object.freeze({get, set, envelope, parse, legacyValue});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WafflePref;
