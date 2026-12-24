@@ -42,7 +42,7 @@ globalThis.WaffleViewConfig=(()=>{
           }
         }
       }
-      for(const r of doc.pcbDrawing?.pours||[])add(r.layer);
+      for(const r of WaffleCopper.regions(doc))add(r.layer);
     }
     names.add("Top");names.add("Bottom");names.add("Mechanical");
     for(const k of standardOther)names.add(k);

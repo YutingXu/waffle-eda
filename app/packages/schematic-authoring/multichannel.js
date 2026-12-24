@@ -738,11 +738,11 @@ globalThis.WaffleMultichannel = (() => {
     if (!RU?.resolver) throw Error("Copy room formats needs the design rules module (rules.js) to keep copied routing clear of the copper that stays.");
     const K = RU.kit, rules = RU.resolver(board, {project}), reach = rules.clearanceMax, far = r => [r.box[0] - reach, r.box[1] - reach, r.box[2] + reach, r.box[3] + reach];
     // The copies' copper features, and the copper that stays near them: tracks and vias not removed, pads of parts that do not move.
-    const made = K.extract({...board, items:routed}, defs, {copperOnly:true}).copper, near = WaffleSpatial.create(made, far);
+    const made = K.extract(WaffleCopper.part(board, routed), defs, {copperOnly:true}).copper, near = WaffleSpatial.create(made, far);
     const gone = new Set([...plan.remove, ...plan.moves.map(m => m.id)]);
     const box = i => {const b = A().bounds(i.kind === "part" ? R().partPoints(i, defs.get(i.def)) : R().itemPoints(i)), w = (i.width || 0) / 2; return b && [b[0] - w, b[1] - w, b[2] + w, b[3] + w];};
     const stays = board.items.filter(i => (i.kind === "track" || i.kind === "via" || i.kind === "part" || i.kind === "pad") && !gone.has(i.id) && (b => b && near.query(b).length)(box(i)));
-    const index = WaffleSpatial.create(K.extract({...board, items:stays}, defs, {copperOnly:true}).copper, f => f.box);
+    const index = WaffleSpatial.create(K.extract(WaffleCopper.part(board, stays), defs, {copperOnly:true}).copper, f => f.box);
     // (a rule that cannot be read yet asks for the widest gap; no rule, for none)
     const need = (f, o) => {const v = rules.clearanceBetween(f, o); return v === undefined ? reach : v || 0;};
     const meets = (f, o) => {if (o.net === f.net || o.span[1] < f.span[0] || f.span[1] < o.span[0]) return false; const d = K.pieceGap(f, o, reach).d; return d <= 0 || d < need(f, o);};
@@ -769,8 +769,7 @@ globalThis.WaffleMultichannel = (() => {
     const gone = new Set(plan.remove);
     if (gone.size) {
       for (let k = board.items.length - 1; k >= 0; k--) if (gone.has(board.items[k].id)) {items.push(board.items[k]); board.items.splice(k, 1);}
-      const pours = board.pcbDrawing?.pours;
-      if (Array.isArray(pours)) {const kept = pours.filter(r => !gone.has(r.polygon)); if (kept.length) board.pcbDrawing.pours = kept; else delete board.pcbDrawing.pours;}
+      WaffleCopper.drop(board, gone);
     }
     for (const i of plan.add) {const made = A().clone(i); board.items.push(made); items.push(made);}
     const rooms = new Map(R().list(board).map(r => [r.id, r]));
