@@ -279,7 +279,10 @@ try{
     // One that shrinks a via's opening to nothing closes it, and a pad's own zero margin holds in every KiCad.
     const mask=(expansion,item)=>ruled([rule("mask","solderMask",1,"object",null,{expansion})],{},[{x:5,y:5,net:"A",...item}]),via={kind:"via",diameter:.6,drill:.3,tent:{top:false,bottom:false}};
     assert.deepEqual([-.4,.1].map(v=>+one(mask(v,via).tree,"version")[1]),[20211014,20241229]);
-    assert.equal(one(mask(.1,{kind:"pad",number:"1",w:2,h:2,shape:"rect",layer:"Top",maskExpansion:0}).all("pad")[0],"solder_mask_margin")[1],"0.000001");
+    const flat={kind:"pad",number:"1",x:5,y:5,w:2,h:2,shape:"rect",layer:"Top",net:"A"},margin=r=>one(r.all("pad")[0],"solder_mask_margin")?.[1];
+    assert.equal(margin(mask(.1,{...flat,maskExpansion:0})),"0.000001");
+    const scoped=ruled([rule("others","solderMask",1,'object where not net.name = "B"',null,{expansion:.2}),rule("mask","solderMask",2,"object",null,{expansion:.1})],{},[{...flat,maskExpansion:.2}]);
+    assert.deepEqual([one(one(scoped.tree,"setup"),"pad_to_mask_clearance")[1],margin(scoped)],["0.1","0.2"],"a pad's margin is told from the one the board's setup has");
   }
   { // An unplated hole with copper on some layers names them: KiCad plots none of it when a land in its pad stack is the hole.
     const bare={w:.6,h:.6,shape:"round"},rows=land=>({Top:{w:2,h:2,shape:"round"},"Inner 1":land,"Inner 2":bare,Bottom:bare}),inner={kind:"track",layer:"Inner 1",width:.2,points:[[1,1],[2,1]]};

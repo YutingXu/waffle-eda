@@ -25,7 +25,7 @@ globalThis.WaffleKiCad = (() => {
   // (components, component classes, Altium queries) are left out with a note.
   const mm=v=>n(v)+"mm";
   function designRules(doc,project,netNames,base,observer){
-    const R=globalThis.WaffleRules,notes=[],out={setup:"(pad_to_mask_clearance 0)",files:[],notes};
+    const R=globalThis.WaffleRules,notes=[],out={setup:"(pad_to_mask_clearance 0)",film:{mask:0,paste:0},files:[],notes};
     if(!R?.effective)return out;
     let set;try{set=R.effective(doc,project);}catch(e){notes.push("Design rules could not be read ("+e.message+"); none were transferred.");return out;}
     if (observer?.usedFeatures) for (const r of set.list) if (r.enabled===false)
@@ -272,7 +272,7 @@ globalThis.WaffleKiCad = (() => {
     const rawMask=rule0("solderMask")?.expansion??0,rawPaste=rule0("pasteMask")?.expansion??0;
     const mask=inRange(rawMask)?rawMask:(notes.push("Solder mask expansion exceeds KiCad's ±2147.483647 mm range and was reset to 0."),0);
     const paste=inRange(rawPaste)?rawPaste:(notes.push("Paste mask expansion exceeds KiCad's ±2147.483647 mm range and was reset to 0."),0);
-    out.setup="(pad_to_mask_clearance "+n(mask)+")"+(paste?" (pad_to_paste_clearance "+n(paste)+")":"");
+    out.film={mask,paste};out.setup="(pad_to_mask_clearance "+n(mask)+")"+(paste?" (pad_to_paste_clearance "+n(paste)+")":"");
     if(byType("solderMask").length>1||byType("pasteMask").length>1)notes.push("Scoped solder and paste mask expansion rules are not transferred; the board-wide values are.");
     const pro={board:{design_settings:{defaults:{},rules:{min_clearance:floor("clearance","gap"),min_track_width:floor("width","min"),min_hole_clearance:holeClearance??0,
         min_via_diameter:viaFloor,min_through_hole_diameter:floor("holeSize","min"),min_microvia_diameter:0,min_microvia_drill:0,
@@ -353,6 +353,7 @@ globalThis.WaffleKiCad = (() => {
     const kicadDefinition=def=>!!def&&(/\.kicad_(pcb|mod)$/i.test(def.sourceName||"")||def.source?.kind==="kicad-footprint");
     const R=globalThis.WaffleRules,ruleOf=(()=>{try{return R?.resolver?R.resolver(doc,{project}):null;}catch{return null;}})();
     const rule=(type,o)=>{try{return ruleOf?.(type,o)||null;}catch{return null;}};
+    const base=observer?.fileStem?.(doc)||nameFor(doc.name,""),design=designRules(doc,project,names.slice(1),base,observer);
     // Drawings on copper with a net have no KiCad graphic: they become tracks, or zones of exactly their copper (with tracks along a stroked outline).
     function netCopper(o,parent,l,key){
       const place=ring=>parent?ring.map(p=>A.world(p,parent)):ring;
@@ -371,8 +372,7 @@ globalThis.WaffleKiCad = (() => {
     const target={note:addNote,id:stamp,counts,copper:copperLayers,doc,precision:observer?.precision,
       layer:raw=>technical?fieldLayer(raw):standardLayer(raw),netId:net=>netId.get(net),padNet,netCopper,
       planes:WaffleCopper.planeLayers(doc),covered:(o,parent,face)=>!opened(o,parent,face),
-      // The board's mask and paste margins: the rules for no object in particular, KiCad's setup values in designRules.
-      film:{mask:rule("solderMask",{})?.expansion??0,paste:rule("pasteMask",{})?.expansion??0}};
+      film:design.film};
     const {pad,viaStack,graphic,text,zone,ruleArea,attributes,netTies}=globalThis.WaffleKiCadFootprint.writer(target);
     // What only KiCad 9's version of the file holds; without any of it the file stays readable by KiCad 6.
     const drilled=doc.items.flatMap(i=>i.kind==="part"?A.placedFootprint(defs,i,doc)?.pads||[]:i.kind==="pad"||i.kind==="via"?[i]:[]);
@@ -677,8 +677,6 @@ globalThis.WaffleKiCad = (() => {
       boardObjects.push(zone({key:"pour/"+i,layers:[l],net:r.net,name:"Imported fill",priority:0,connect:"yes",clearance:rule("clearance",{net:r.net||"",layer:r.layer})?.gap??.2,outline:outer,fills:[[l,f]],fill:{island:1}}));
       counts.zones++;counts.zoneFills++;addNote("Read-only imported pour fills became zones around their outer edge, filled with the imported copper. A KiCad refill pours them again from that outline.");
     });
-    const base=observer?.fileStem?.(doc)||nameFor(doc.name,"");
-    const design=designRules(doc,project,names.slice(1),base,observer);
     for(const m of design.notes)addNote(m);
     const defaultThickness=(()=>{try{const t=globalThis.WaffleStackup?.thickness?.(doc,defs);return t>0?t:1.6;}catch{return 1.6;}})();
     const setup=design.setup+(openVias?" (tenting none)":"");
