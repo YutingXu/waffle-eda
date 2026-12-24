@@ -35,7 +35,8 @@
 //
 //   WaffleFlexFold.hasBends(doc)                 -> bends exist
 //   WaffleFlexFold.plan(doc, defs)               -> {bends, pieces, fixed, groups, notes, piece}, kept until the board changes
-//       bends[i]: the resolved bend; a, b, axis and width are the strip as it folds (folds false: it stays flat)
+//       bends[i]: the resolved bend; a, b, axis and width are the strip as it folds (folds false: it stays flat; joined:
+//       it is part of the line of that other bend)
 //       pieces[i]: {rings, box, area, strip (index of the bend that curves it, or null), chain}
 //   WaffleFlexFold.chainAt(plan, [x, y])         -> the bends that move a board point, nearest the fixed part
 //       first: [{index, name, zone, back}]. zone: the point lies in that bend's strip (only ever the last one);
@@ -120,9 +121,9 @@ globalThis.WaffleFlexFold = (() => {
     const result = (fit, why) => ({b, side, h:fit.h, area:fit.area, why, part});
     const wide = within(full.length ? want : 0);
     if (!wide.why) return result(wide, "");
-    // What hangs on the line changes only at a corner of the board or of a rigid region.
+    // What hangs on the line changes only at a corner of the board or of a rigid region; end just short of it.
     const stops = [];
-    eachEdge([...wide.area, ...wide.hit].flat(), p => {const s = across(b, p) * side; if (s > on && s < want - on) stops.push(s);});
+    eachEdge([...wide.area, ...wide.hit].flat(), p => {const s = across(b, p) * side; if (s > 2 * on && s < want) stops.push(s - on);});
     stops.sort((x, y) => x - y);
     let lo = -1, hi = stops.length, fit = {h:0, area:[]}, next = wide;
     while (hi - lo > 1) {const k = (lo + hi) >> 1, w = within(stops[k]); if (w.why) {hi = k; next = w;} else {lo = k; fit = w;}}
@@ -138,6 +139,21 @@ globalThis.WaffleFlexFold = (() => {
       best = Math.min(best, Math.max(a, c), t > 0 && t < 1 ? a + (d - a) * t : 1);
     });
     return best;
+  }
+
+  // Bend lines that run on from each other and fold alike are one line cut at region borders (Altium splits a
+  // line that way where regions overlap). The longest takes in the others, which are marked with its index (joined).
+  function joinLines(bends) {
+    const list = bends.filter(b => b.angle).sort((p, q) => q.axis.length - p.axis.length);
+    for (const b of list) if (b.joined == null) for (let more = true; more;) {
+      const next = list.find(c => c !== b && c.joined == null && c.angle === b.angle && c.radius === b.radius && c.order === b.order && [c.a, c.b].every(p => Math.abs(across(b, p)) < 1e-3) &&
+        Math.max(along(b, c.a), along(b, c.b)) > -0.06 && Math.min(along(b, c.a), along(b, c.b)) < b.axis.length + 0.06);
+      more = !!next;
+      if (!next) continue;
+      const u = [0, b.axis.length, along(b, next.a), along(b, next.b)], lo = Math.min(...u), hi = Math.max(...u), a = at(b, lo, 0);
+      next.joined = b.index;
+      Object.assign(b, {a, b:at(b, hi, 0), axis:{...b.axis, origin:a, length:hi - lo}});
+    }
   }
 
   // ---------------------------------------------------------------- plan
@@ -157,9 +173,11 @@ globalThis.WaffleFlexFold = (() => {
     const rigid = R.regions.filter(g => !g.flex).map(g => [directed(g.points)]);
     const said = [], flat = new Set(), stays = (b, why) => {flat.add(b.index); if (why) said.push(b.name + why);};
     const bends = R.bends.map((b, index) => ({...b, index}));
+    joinLines(bends);
     const sides = bends.map(b => {
       const region = R.regions.find(g => g.id === b.region);
-      if (!region) stays(b, " lies outside every board region.");
+      if (b.joined != null) stays(b);
+      else if (!region) stays(b, " lies outside every board region.");
       else if (!region.flex) stays(b, " lies in the rigid region " + region.name + ", so it does not fold.");
       else if (!b.angle) stays(b);
       if (flat.has(b.index)) return null;
@@ -190,12 +208,16 @@ globalThis.WaffleFlexFold = (() => {
     for (const {b, ends} of strips) {
       const [lo, hi] = ends, width = lo.h + hi.h, why = [...new Set([lo.why, hi.why])].filter(Boolean).join(" and ");
       if (!(width > 1e-3)) return {torn:[[b, " has no room to bend beside " + why + ", so it stays flat."]]};
-      if (width < b.width - 1e-3) notes.push(b.name + " needs " + mm(b.width) + " to bend and " + why + " leaves " + mm(width) + ", so it folds at an inside radius of " +
+      if (width < b.width - 1e-3) notes.push(b.name + " needs " + mm(b.width) + " to bend but only " + mm(width) + " fits beside " + why + ", so it folds at an inside radius of " +
         mm(Math.max(0, width / (Math.abs(b.angle) * DEG) - b.thickness / 2)) + " instead of " + mm(b.zoneRadius) + ". Move the bend line, or widen the flex around it.");
-      // The pieces its line crosses are cut along both ends of the strip; what hangs on the line is the strip.
+      // The piece its line crosses is cut along both ends of the strip; what then hangs on the line is the strip.
       const crossed = island => ends.some(e => e.h > 0 && crossings([island], b, e.side, on).full.length), band = bandOf(b, span, -lo.h, hi.h);
-      pieces = pieces.flatMap(p => p.strip != null || !crossed(p.rings) ? [p] : [...without([p.rings], band).map(piece(null)),
-        ...common([p.rings], band).map(island => piece(crossed(island) ? b.index : null)(island))]);
+      pieces = pieces.flatMap(p => {
+        if (p.strip != null || !crossed(p.rings)) return [p];
+        const inside = common([p.rings], band), own = inside.filter(crossed);
+        // The rest is taken from the cut pieces, whose corners the strip shares.
+        return [...own.map(piece(b.index)), ...without([...inside, ...without([p.rings], band)], own).map(piece(null))];
+      });
       const a = at(b, 0, (hi.h - lo.h) / 2), c = at(b, b.axis.length, (hi.h - lo.h) / 2);
       Object.assign(b, {a, b:c, width, axis:{...b.axis, origin:a}});
     }
