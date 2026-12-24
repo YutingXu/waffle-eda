@@ -84,7 +84,7 @@ globalThis.WaffleRegionLimits = (() => {
       }
       if (!worst) return "";
       const one = nets.size === 1;
-      return (one ? [...nets][0] || "The track" : nets.size + " nets") + (one ? " runs" : " run") + " through " + (bendsOf.size === 1 ? globalThis.WaffleRigidFlex.bendLabel([...bendsOf][0]) : bendsOf.size + " bends") +
+      return (nets.size === 1 ? [...nets][0] || "The track" : nets.size + " nets") + (one ? " runs" : " run") + " through " + (bendsOf.size === 1 ? globalThis.WaffleRigidFlex.bendLabel([...bendsOf][0]) : bendsOf.size + " bends") +
         " at a wrong angle, " + (one ? "" : "up to ") + worst.off.toFixed(0) + "° from perpendicular (limit " + worst.limit + "°)";
     }
     // Where a via of `net` ending on copper indices lo and hi may not stand: [{points, r, hole, why}]. Its
