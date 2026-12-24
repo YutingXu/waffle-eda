@@ -732,7 +732,9 @@ console.log("PASS editable KiCad sheets, cross-file identities, ordinary and bak
             if (label) tag(sheet(n), WaffleSchObjects.entryPoint(s, s.entries[0]), "netlabel", label);
           }
         }
-        same(name, p);
+        const {files} = same(name, p);
+        // KiCad gives a wire with two global names one of them, so every global label holds the net's own name.
+        if (/global port$/.test(name)) assert.deepEqual([...new Set([...files.values()].flatMap(f => children(f, "global_label").map(l => l[1])))], ["LB"]);
       }
     }
     {
@@ -741,7 +743,8 @@ console.log("PASS editable KiCad sheets, cross-file identities, ordinary and bak
       p.library.push({id: "ic", name: "IC", prefix: "U", value: "IC", category: "x", description: "", parameters: {}, symbol: {shapes: [], pins: [{x: 0, y: 0, number: "1", name: "V X", hidden: true, electrical: 7}, {x: 10.16, y: 0, number: "2", name: "A", electrical: 4}]}});
       place(p, top, "U1", 20, 40, {def: "ic"});
       tag(top, place(p, top, "R1", 60)[0], "power", "V X"); tag(top, place(p, top, "R2", 80)[0], "netlabel", "V_X");
-      same("a hidden power pin with a space", p);
+      const {root} = same("a hidden power pin with a space", p);
+      assert.deepEqual(children(root, "global_label").map(l => l[1]), ["V X"], "a label joins it, as KiCad reads a space in a pin's name as an underscore");
     }
     {
       // What the sheets of an export share is worked out once, not for each sheet.
