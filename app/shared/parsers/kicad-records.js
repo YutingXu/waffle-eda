@@ -65,7 +65,6 @@ globalThis.WaffleKiCadRecords = (() => {
   const flagOf = (nd, word) => isL(nd) && (nd.includes(word) || (oneOf(nd, word)?.[1] === "yes"));
   // A source lock, in each way KiCad writes one: bare "locked" (KiCad 6-7), "(locked)", or "(locked yes)" (KiCad 8+).
   const lockedOf = (nd, from = 1) => isL(nd) && (nd.slice(from).includes("locked") || (l => !!l && (l.length === 1 || l[1] === "yes"))(oneOf(nd, "locked")));
-  const lockFields = (nd, from = 1) => lockedOf(nd, from) ? {locked: true} : {};
   const strokeWidth = nd => numOf(valOf(nd, "width") ?? valOf(oneOf(nd, "stroke"), "width"), 0);
   function fillOn(nd) {
     const f = oneOf(nd, "fill");
@@ -370,7 +369,7 @@ globalThis.WaffleKiCadRecords = (() => {
   return Object.freeze({
     KICAD_MAX,
     r4, n, q, point, point4, pts, at, stroke, fill, effects, property, uuid, tstamp, locked,
-    lockedOf, lockFields, strokeWidth, fillOn, textSize, hidden, unescapeString, plain,
+    lockedOf, strokeWidth, fillOn, textSize, hidden, unescapeString, plain,
     n360, normAngle, waffleAngleToKiCadStr, symPointFromKiCad, symPointToKiCad,
     uid,
     TECH_LAYERS, TECH_FROM_KICAD, PAD_FILMS_FROM_KICAD,
