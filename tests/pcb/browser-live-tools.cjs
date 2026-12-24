@@ -429,7 +429,7 @@ module.exports = async function liveTools(browser) {
     // The Board shape window in a window of its own stays open over a sheet. The pencil is on a selected cutout.
     await inPage(async () => { const h = WaffleNavHost; await WaffleLazy.need(["WaffleBoardShapeUI", "WaffleBoardShapeEditing"]);
       h.edit(() => { const S = WaffleBoardShape, d = h.doc(); S.apply(d, WaffleBoardShapeEditing.addCutout(S.current(d), S.rect({x:20, y:20, width:5, height:5}).contour), "test"); }, undefined, h.touchedAll); h.act("board-cutouts"); });
-    const [shape] = await Promise.all([page.waitForEvent("popup"), page.getByRole("button", {name:"Pop out to window"}).click()]);
+    const [shape] = await Promise.all([page.waitForEvent("popup"), page.getByRole("button", {name:/^Pop out .+ to window$/}).click()]);
     await shape.locator(".bsh-cutout-row").click();
     for (const [name, does] of [["Draw rectangle", /^Place rectangular board cutout/], ["Draw polygon", /^Place polygonal board cutout/], ["Edit vertices", /^Edit board shape/], ["Edit outline vertices", /^Edit board shape/]]) {
       await back(); await wait(150); assert.equal((await front()).kind, "schematic"); await shape.getByRole("button", {name, exact:true}).click(); await wait(300);
