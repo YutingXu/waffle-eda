@@ -92,9 +92,10 @@ globalThis.WafflePaletteActions = (() => {
     const saved = source ? project.library.find(d => library.sameLibrary(source, d.libraryRef) && d.libraryRef.id === def.id) : defs?.get(def.id);
     if (saved && !isPlaceableDef(saved, defs)) throw Error(obsoleteMessage(saved, defs));
     const at = anchor(ctx);
-    return add(ctx, "Place " + (def.name || "component"), () => {
+    let said = "";
+    const placed = add(ctx, "Place " + (def.name || "component"), () => {
       if (saved) def = saved;
-      else if (source) def = library.addFromLibrary(source, def, project);
+      else if (source) ({def, said} = library.addComponent(source, def, project));
       else {def = model().clone(def); project.library.push(def);}
       const part = model().instantiate(project, def, at);
       if (value != null) part.value = value;
@@ -104,6 +105,8 @@ globalThis.WafflePaletteActions = (() => {
       if (request.part?.parameters) part.parameters = model().clone(request.part.parameters);
       return part;
     }, saved ? null : () => [def]);
+    if (placed && said) host.info(def.name + " placed. " + said);
+    return placed;
   }
   const icons = {
     "sch-port":"junction", "sch-netlabel":"label", "sch-power":"junction", "sch-offsheet":"schematic", "sch-sheetsymbol":"schematic",
@@ -248,7 +251,7 @@ globalThis.WafflePaletteActions = (() => {
       const existing = c.host.project().documents.find(d => d.id === childId && d.kind === "schematic" && d !== c.host.doc());
       if (!existing && childId !== "*new") throw Error("The selected child sheet is unavailable.");
       return add(c, "Place sheet symbol", (_, p) => {
-        const child = existing || model().sheet("schematic", nonempty(v?.newName, "Sheet " + (sheets.length + 2)));
+        const child = existing || model().projectSheet(p, nonempty(v?.newName, "Sheet " + (sheets.length + 2)), c.host.doc());
         if (!existing) p.documents.push(child);
         const item = S.make("sheetsymbol", at, {name:nonempty(v?.name, "U_" + child.name.replace(/\s+/g, "_")), sheet:child.id});
         item.entries = S.layoutEntries(S.portsOf(child)); S.fitSymbol(item, {snug:true}); return item;

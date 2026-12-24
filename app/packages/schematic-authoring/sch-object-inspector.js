@@ -248,7 +248,7 @@ globalThis.WaffleSchObjectInspector = (() => {
         const actions = el("div", null, "inspect-actions");
         if (child) actions.append(button("Open " + child.name, () => descend(item, null, c)), button("Sync entries", () => command("sch-sync-entries", {...c, selected:() => item})));
         else actions.append(button("Create child sheet", () => {
-          const d = A.sheet("schematic", item.name.replace(/^U_/, "") || "Sheet"), {entryPort} = globalThis.WaffleSchObjects;
+          const d = A.projectSheet(project, item.name.replace(/^U_/, "") || "Sheet", c.doc()), {entryPort} = globalThis.WaffleSchObjects;
           item.entries.forEach((e, n) => d.items.push(make("port", [0, n * grid * 2], {text:entryPort(e.name), io:e.io})));
           edit(() => {c.project().documents.push(d); item.sheet = d.id;}, [{doc:c.doc(), items:[item]}, {doc:d, items:[], fields:true}]);
         }));

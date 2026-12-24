@@ -1863,7 +1863,7 @@ globalThis.WaffleLayoutTransplant = (() => {
         const usedNames = new Set(targetProject.documents.map(d => d.name));
         let base = block.name || "Transplanted block", name = base, k = 2;
         while (usedNames.has(name)) name = base + " (" + (k++) + ")";
-        sheet = A().sheet("schematic", name);
+        sheet = A().projectSheet(targetProject, name);
         sheet.grid = block.schematic.grid || 2.54;
         targetProject.documents.push(sheet);
       }
