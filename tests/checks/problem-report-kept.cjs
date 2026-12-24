@@ -18,7 +18,7 @@ const merged = ["layout.holeToHole", "layout.fab.holeToHole", "layout.silkToMask
 const plain = ["layout.clearance", "layout.width", "layout.unrouted"];
 const severities = ["fatal", "error", "warning", "hint"];
 const adapt = x => ({...x, objects: x.objects.map(id => ({id, doc: x.doc}))});
-// A board's DRC adapter tallies the findings that merge with no other engine's (drcTally): the report counts
+// A board's DRC adapter tallies the findings that merge with no other engine's (WaffleDRCFindings.tally): the report counts
 // them without their rows. made: the findings an adapter that tallies was asked for.
 const made = new Set();
 const boards = Object.fromEntries(["b1", "b2"].map(doc => [doc, Object.assign(x => (made.add(x), adapt(x)), {doc, tally: x => plain.includes(x.check) ? x.severity : null})]));
@@ -78,10 +78,10 @@ for (const [size, steps, seed0] of [[12, 400, 3], [2500, 60, 9]]) {
 // A hint is shadowed by what a board's findings report about its object, read from the ones that merge alone.
 {
   for (const doc of ["b1", "b2", "project"]) K.clear(doc);
-  const real = Object.assign(x => (made.add(x), K.fromDRC(x, "b1")), {doc: "b1", tally: K.drcTally});
+  const real = Object.assign(x => (made.add(x), WaffleDRCFindings.fromDRC(x, "b1")), {doc: "b1", tally: WaffleDRCFindings.tally});
   const found = [{type: "clearance", id: "c", otherId: "d", at: [0, 0]}, {type: "silkToMask", id: "s", at: [1, 1]}, {type: "unrouted", id: "u"}, {type: "width", id: "w", warning: true}];
-  assert.deepEqual(found.map(K.drcTally), ["error", null, "warning", "warning"]);
-  assert.deepEqual(found.map(x => K.fromDRC(x, "b1").severity), ["error", "error", "warning", "warning"]);
+  assert.deepEqual(found.map(WaffleDRCFindings.tally), ["error", null, "warning", "warning"]);
+  assert.deepEqual(found.map(x => WaffleDRCFindings.fromDRC(x, "b1").severity), ["error", "error", "warning", "warning"]);
   made.clear();
   K.publish("b1", "drc", found, real);
   const hint = id => ({check: "layout.hint.silk", source: "insights", domain: "layout", doc: "b1", objects: [{doc: "b1", id}], at: []});

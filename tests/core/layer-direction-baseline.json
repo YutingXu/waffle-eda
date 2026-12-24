@@ -119,8 +119,6 @@
   "kernel/records/project-rules.js|WaffleRules": 1,
   "kernel/records/table-data.js|WaffleCalculationCore": 1,
   "kernel/records/table-data.js|WaffleNumericFields": 2,
-  "kernel/records/waivers.js|WaffleChecks": 1,
-  "kernel/records/waivers.js|WaffleInsights": 1,
   "kernel/runtime/adaptive.js|WafflePref": 2,
   "kernel/runtime/adaptive.js|WafflePrefs": 2,
   "kernel/runtime/atrium-api.js|WaffleAnnotate": 3,

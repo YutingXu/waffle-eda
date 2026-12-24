@@ -179,13 +179,13 @@ globalThis.WaffleMessages = (() => {
     if (!by) rowCache.sources.set(v.check, by = new Map());
     let s = by.get(v.ruleName);
     if (s !== undefined) return s;
-    const title = C.title(v.check);
+    const title = WaffleFindings.title(v.check);
     s = title + (v.ruleName && v.ruleName !== title ? " · " + v.ruleName : "");
     if (!untitled(v.check, title)) by.set(v.ruleName, s);
     return s;
   }
   // (rowCache.titles: a row made with its check's id for a title, and that title)
-  const titled = (C, m) => {const title = C.title(m.problem.check); if (untitled(m.problem.check, title)) rowCache.titles.set(m, title); return m;};
+  const titled = (C, m) => {const title = WaffleFindings.title(m.problem.check); if (untitled(m.problem.check, title)) rowCache.titles.set(m, title); return m;};
   function activeRow(C, v, docs, unit) {
     const m = {class:SEV_CLASS[v.severity] || "Info", source:sourceOf(C, v)};
     Object.defineProperty(m, "text", ROW_FIELDS.text); TEXT_UNIT.set(m, unit);
@@ -196,7 +196,7 @@ globalThis.WaffleMessages = (() => {
     m.no = 0; m.group = "Problems";
     return titled(C, m);
   }
-  const waivedRow = (C, v, docs, unit) => titled(C, {class:"Info", source:"Waived · " + C.title(v.check), text:problemText(v, unit) + (v.raw?.waived?.note ? " · " + v.raw.waived.note : ""),
+  const waivedRow = (C, v, docs, unit) => titled(C, {class:"Info", source:"Waived · " + WaffleFindings.title(v.check), text:problemText(v, unit) + (v.raw?.waived?.note ? " · " + v.raw.waived.note : ""),
     document:docs.get(v.doc) || "", documentId:v.doc, objectId:v.objects[0]?.id || null, point:v.at[0]?.point || null, time:null, problem:v, waivedRow:true, no:0, group:"Problems"});
   // What a Problems row shows (not its time): two lists that show the same keep the time of the first.
   const shownValue = x => x == null ? "" : String(x);
@@ -221,7 +221,7 @@ globalThis.WaffleMessages = (() => {
     const inDomain = v => !state.domain || v.domain === state.domain;
     const all = state.domain || state.fab ? report.active.filter(v => inDomain(v) && (!state.fab || v.origin?.kind === "fab" || v.fab)) : report.active;
     const stale = report.stale.filter(r => !state.domain || (r.check || "").startsWith(state.domain === "layout" ? "layout." : "schematic."));
-    const rows = new Array(all.length), retitled = m => {const title = kept.titles.get(m); return title !== undefined && C.title(m.problem.check) !== title;};
+    const rows = new Array(all.length), retitled = m => {const title = kept.titles.get(m); return title !== undefined && WaffleFindings.title(m.problem.check) !== title;};
     for (let n = 0; n < all.length; n++) {
       const v = all[n];
       let m = kept.active.get(v);
@@ -235,7 +235,7 @@ globalThis.WaffleMessages = (() => {
     }
     const stales = new Map();
     for (const r of stale) {
-      const text = (r.title || C.title(r.check)) + (r.note ? " · " + r.note : "") + " · its objects changed or the value got worse", objectId = r.objects[0]?.id || null, point = r.record?.at || null;
+      const text = (r.title || WaffleFindings.title(r.check)) + (r.note ? " · " + r.note : "") + " · its objects changed or the value got worse", objectId = r.objects[0]?.id || null, point = r.record?.at || null;
       const shown = JSON.stringify([r.id, text, r.doc, objectId, point]);
       let m = kept.stale.get(shown);
       if (m) m.staleWaiver = r;

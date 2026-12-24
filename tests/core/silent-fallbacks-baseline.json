@@ -665,7 +665,7 @@
   "shell/prefs-theme-i18n/theme.js|dependency": 3,
   "shell/problems-diagnostics/checks-cross.js|catch": 6,
   "shell/problems-diagnostics/checks.js|.catch": 3,
-  "shell/problems-diagnostics/checks.js|catch": 17,
+  "shell/problems-diagnostics/checks.js|catch": 12,
   "shell/problems-diagnostics/diagnostics.js|catch": 6,
   "shell/problems-diagnostics/messages.js|catch": 7,
   "shell/problems-diagnostics/performance-diagnostics.js|catch": 4,

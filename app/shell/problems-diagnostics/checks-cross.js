@@ -27,9 +27,13 @@
 // to a problem of the component whose badge is drawn.
 globalThis.WaffleChecksCross = (() => {
   const G = globalThis, K = () => G.WaffleChecks;
-  for (const [id, module, tiers] of [["cross.sync", "WaffleECO", ["warning"]], ["cross.pinMatrix", "WaffleERC", ["error", "warning"]],
-    ["cross.intent", "WaffleSignals", ["error", "warning", "hint"]], ["cross.footprintPins", "WaffleChecks", ["warning"]]])
-    K().register({id, source: "cross", domains: ["schematic", "layout"], tiers, module, incremental: "project", cost: id === "cross.sync" ? "heavy" : "cheap"});
+  const CHECKS = [["cross.sync", "WaffleECO", ["warning"]], ["cross.pinMatrix", "WaffleERC", ["error", "warning"]],
+    ["cross.intent", "WaffleSignals", ["error", "warning", "hint"]], ["cross.footprintPins", "WaffleChecks", ["warning"]]]
+    .map(([id, module, tiers]) => ({id, domains: ["schematic", "layout"], tiers, module, incremental: "project", cost: id === "cross.sync" ? "heavy" : "cheap"}));
+  // They compare the sheets with the boards: a request for some documents, or for one domain, has nothing for them.
+  WaffleFindings.provide({id: "cross", label: "Cross-domain checks", order: 30, reads: ["schematic", "pcb"], per: "project", checks: CHECKS, finding: v => v,
+    wanted: request => request.whole && request.domains.length === 2 && (!request.checks?.length || request.checks.some(c => c.startsWith("cross"))),
+    run({project, request}) { const r = run(project, {checks: request.checks}); return {raw: r.list, notes: r.notes}; }});
   const r3 = v => Math.round(v * 1000) / 1000 + 0;
   const pt = p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]) ? [r3(p[0]), r3(p[1])] : null;
   const up = s => String(s ?? "").trim().toUpperCase();
@@ -39,7 +43,7 @@ globalThis.WaffleChecksCross = (() => {
     if (!x?.check) return null;
     const objects = (x.objects || []).filter(o => o?.id), at = (x.at || []).map(a => ({doc: a.doc ?? null, point: pt(a.point)})).filter(a => a.point);
     const primary = x.doc ?? objects[0]?.doc ?? at[0]?.doc ?? null;
-    const v = {key: K().keyOf(x.check, x.rule || "", (x.keyObjects || objects).map(o => (o.doc ?? "") + "/" + o.id), x.sig ?? x.text), check: x.check, source: "cross", severity: x.severity || "warning",
+    const v = {key: WaffleFindings.keyOf(x.check, x.rule || "", (x.keyObjects || objects).map(o => (o.doc ?? "") + "/" + o.id), x.sig ?? x.text), check: x.check, source: "cross", severity: x.severity || "warning",
       domain: x.domain || "schematic", doc: primary, objects, at, text: String(x.text || "")};
     if (x.subject) v.subject = x.subject;
     if (x.measure) v.measure = x.measure;
@@ -321,7 +325,7 @@ globalThis.WaffleChecksCross = (() => {
         badges.set(key, b = {at, problems: [], label, severity: v.severity, ...meta});
       } else if (!at) return;
       b.problems.push(v);
-      if ((C.SEV_RANK[v.severity] ?? 9) < (C.SEV_RANK[b.severity] ?? 9)) b.severity = v.severity;
+      if ((WaffleFindings.RANK[v.severity] ?? 9) < (WaffleFindings.RANK[b.severity] ?? 9)) b.severity = v.severity;
     };
     if (d.kind === "schematic") {
       const graph = C.live?.().result?.graphs?.find(g => g.doc === d), byRef = partsByRef(d, refs);
@@ -372,14 +376,14 @@ globalThis.WaffleChecksCross = (() => {
     }
     const list = [...badges.values()].map(b => {
       const where = d.kind === "schematic" ? "on the board" : "on the schematic";
-      return {...b, count: b.problems.length, text: b.label + ": " + b.problems.length + " problem" + (b.problems.length === 1 ? "" : "s") + " " + where + " (" + [...new Set(b.problems.map(v => C.title(v.check)))].slice(0, 3).join(", ") + ")"};
+      return {...b, count: b.problems.length, text: b.label + ": " + b.problems.length + " problem" + (b.problems.length === 1 ? "" : "s") + " " + where + " (" + [...new Set(b.problems.map(v => WaffleFindings.title(v.check)))].slice(0, 3).join(", ") + ")"};
     });
     cache.byDoc.set(d.id, list);
     return visibleSchematicBadges(d, list);
   }
   // Board badges (schematic problems of a component); sheets draw theirs in sch-markers.js.
   let planFor;
-  const badgeScore = b => -(K().SEV_RANK[b.severity] ?? 9);
+  const badgeScore = b => -(WaffleFindings.RANK[b.severity] ?? 9);
   const badgeReaches = ({screen:[x,y], radius}, [left,top,right,bottom]) =>
     x + radius >= left && x - radius <= right && y + radius >= top && y - radius <= bottom;
   function boardBadgePlan(d, frame, list) {
