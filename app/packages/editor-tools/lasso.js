@@ -55,10 +55,10 @@ globalThis.WaffleLasso = (() => {
 
   // ------------------------------------------------------------------ interactive tool
   let host = null, session = null;
-  // editor.js liveTools. Once the outline has a point, Delete takes the last one back and leaves the selection alone.
+  // editor.js liveTools. Delete takes back the last point, and with none does nothing: the selection is left alone.
   const mode = {name: "lasso", mode: true, live: () => !!session, get drag() { return !!session?.down; }, cancel: () => stop(false),
-    get commands() { return session?.points.length ? {delete: takeBack} : null; }};
-  function takeBack() { if (!session.down) { session.points.pop(); refresh(); } }
+    get commands() { return session ? {delete: takeBack} : null; }};
+  function takeBack() { if (!session.down && session.points.length) { session.points.pop(); refresh(); } }
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   function modeOf(e) { return e.ctrlKey || e.metaKey ? "remove" : e.shiftKey ? "add" : "replace"; }
   function activePane() { return host.panes().find(p => p.active) || null; }
