@@ -28,7 +28,7 @@ function board(bends){
   assert.equal(P.bends[0].folds,true);assert.equal(P.groups,1);
   // The fixed piece is a rigid end; the far end's chain holds the bend.
   const left=P.piece([10,15]),right=P.piece([90,15]);
-  assert.ok(left.rigid&&right.rigid);
+  assert.ok(left&&right&&left!==right);
   const fixedLeft=P.fixed===left;
   assert.equal((fixedLeft?left:right).chain.length,0);assert.deepEqual((fixedLeft?right:left).chain.map(b=>b.name),["B1"]);
   const far=fixedLeft?90:10,sgn=fixedLeft?1:-1,b=P.bends[0],hw=b.width/2,z0=b.zUp;
