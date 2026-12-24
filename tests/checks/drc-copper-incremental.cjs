@@ -17,7 +17,7 @@ const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const P = require("../support/app-source-paths.cjs");
 for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "board-shape", "stackup", "pcb-pours", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals",
-  "rules", "viastack", "polygon-pour", "connectivity", "connectivity-live", "drc", "drc-pours", "checks", "drc-view", "undo-store"]) require(P.appFile(m + ".js"));
+  "rules", "viastack", "polygon-pour", "connectivity", "connectivity-live", "drc", "drc-pours", "drc-findings", "checks", "drc-view", "undo-store"]) require(P.appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
 require("../pcb/dense-board.js");
 const A = Waffle, R = WaffleRules, V = WaffleDRCView, U = WaffleUndoStore, PP = WafflePolygonPour, DP = WaffleDRCPours;

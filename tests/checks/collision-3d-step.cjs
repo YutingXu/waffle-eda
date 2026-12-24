@@ -11,7 +11,7 @@ for (const m of [
   "component-classes", "query", "rules", "stackup", "board-shape", "rigid-flex",
   "zip", "fab-outputs", "step-export", "flex-fold", "step-import", "collision-3d",
   "pcb-edit", "mcad-xml", "mcad", "mcad-idx", "mcad-step",
-  "nav-common", "checks", "waivers", "drc-waivers", "problem-marks", "drc-markers", "drc-inspector",
+  "nav-common", "drc-findings", "checks", "waivers", "drc-waivers", "problem-marks", "drc-markers", "drc-inspector",
   "drc", "drc-fixes", "drc-online", "drc-worker"
 ]) require(appFile(m + ".js"));
 

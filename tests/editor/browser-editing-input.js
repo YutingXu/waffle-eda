@@ -253,7 +253,7 @@ async function contextSelectNet(page) {
 async function canvasContextMenu(page) {
   await toKind(page, "pcb");
   await page.waitForFunction(() => {
-    const checks = globalThis.WaffleChecks?.live();
+    const checks = globalThis.WaffleERCLive?.live();
     return checks?.project === WaffleNavHost.project() && checks.result && !globalThis.WaffleDRCView?.status();
   });
   const {parts, empty, markersVisible} = await page.evaluate(async () => {
