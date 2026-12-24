@@ -9,7 +9,7 @@ const {resolve} = require("node:path");
 const {appFile} = require(resolve(__dirname, "../support/app-source-paths.cjs"));
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "nav-common", "spatial", "connectivity", "rules", "undo-store", "edit-summary", "pcb-appearance", "stackup", "viastack", "board-shape", "pcb-pours",
-  "polygon-pour", "stroke-font", "vectorize", "note-fields", "pcb-text-rich", "pcb-text", "pcb-draw", "kernel/geometry/mask-openings", "kernel/geometry/resolved-geometry-curves",
+  "polygon-pour", "stroke-font", "vectorize", "calculation-intent", "calculation-core", "note-fields", "query-fields", "pcb-text-rich", "pcb-text", "pcb-draw", "kernel/geometry/mask-openings", "kernel/geometry/resolved-geometry-curves",
   "kernel/geometry/geometry-material", "kernel/geometry/resolved-geometry", "parts", "net-ties", "drc-certs", "drc-pours", "checks", "drc", "drc-online", "drc-fixes", "drc-worker"])
   require(appFile(m + ".js"));
 const PP = WafflePolygonPour, DP = WaffleDRCPours, F = WaffleDRCFixes, R = WaffleRules, K = R.kit, U = WaffleUndoStore;
