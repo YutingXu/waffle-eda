@@ -253,10 +253,10 @@ globalThis.WaffleKiCad = (() => {
   }
   function exportBoard(project,requested,observer){
     const doc=docFor(project,requested);if(doc?.kind!=="pcb")throw Error("Choose a PCB layout to export.");
-    const defs=new Map(project.library.map(d=>[d.id,d])),notes=notebook(),nets=new Set(),inner=new Set();
+    const defs=new Map(project.library.map(d=>[d.id,d])),notes=notebook(),nets=new Set(),inner=new Set(),users=new Set();
     const counts={footprints:0,components:0,standalonePads:0,pads:0,vias:0,segments:0,arcs:0,graphics:0,outlineEdges:0,zones:0,zoneFills:0,keepouts:0,teardrops:0,dimensions:0};
     const addNote=observer?observer.diagnostics(notes.add):notes.add;
-    const markLayer=l=>{const mapped=standardLayer(l),m=/^In(\d+)\.Cu$/.exec(mapped||"");if(m)inner.add(+m[1]);};
+    const markLayer=l=>{const mapped=standardLayer(l),m=/^In(\d+)\.Cu$/.exec(mapped||"");if(m)inner.add(+m[1]);if(/^User\.\d\d$/.test(mapped))users.add(mapped);};
     const padNet=(part,pad)=>part?.pinNets?.[pad.number]??pad.net??"";
     for(const item of doc.items){
       if(item.net)nets.add(item.net);[item.layer,item.fromLayer,item.toLayer].forEach(markLayer);
@@ -274,10 +274,11 @@ globalThis.WaffleKiCad = (() => {
     if(innerWanted>30)addNote("KiCad supports at most 32 copper layers: this board has "+(innerWanted+2)+"; In31.Cu and deeper were left out, so objects on Inner 31 and below are missing.");
     const layerList=[[0,"F.Cu","signal"]];
     for(let i=1;i<=innerCount;i++)layerList.push([i,"In"+i+".Cu",useStack?stack.copper[i][2]:"signal"]);
-    layerList.push([31,"B.Cu","signal"],...tech.map((l,i)=>[32+i,l,"user"]));
+    const drawing=[...tech,...[...users].sort()];
+    layerList.push([31,"B.Cu","signal"],...drawing.map((l,i)=>[32+i,l,"user"]));
     // The designer's names of the drawing layers.
     const userNames=new Map();
-    for(const [key,name] of Object.entries(doc.layerNames||{})){const l=fieldLayer(key);if(name&&tech.includes(l))userNames.set(l,name);}
+    for(const [key,name] of Object.entries(doc.layerNames||{})){const l=fieldLayer(key);if(name&&drawing.includes(l))userNames.set(l,name);}
     const copperLayers=layerList.filter(([,name])=>isCu(name)).map(([,name])=>name);
     const rows=[],boardObjects=[];
     const schematicLinks=new Map(),boardLinkCounts=new Map();
@@ -424,7 +425,7 @@ globalThis.WaffleKiCad = (() => {
       const style=o.connectStyle||"relief";
       if(style==="auto")addNote("Pours with the Auto (smart) connect style use thermal reliefs in KiCad. Per-pad direct connections need a zone_connection rule or pad override there.");
       if(o.connectOverrides&&Object.keys(o.connectOverrides).length)addNote("Per-pad pour connect overrides are not transferred. Set pad zone connections in KiCad.");
-      if((o.viaConnectStyle||"direct")!==(style==="none"?"none":"direct")&&style!=="auto")addNote("KiCad zones connect vias like pads: a separate via connect style was not transferred.");
+      if((o.viaConnectStyle||"direct")!=="direct")addNote("KiCad zones always join vias directly: another via connect style was not transferred.");
       if(o.reliefEntries===2||o.reliefAngle===45)addNote("Two-spoke and 45° thermal reliefs export as KiCad's default four-spoke reliefs.");
       const clearance=o.clearance??rule("clearance",{net:o.net||"",layer:o.layer})?.gap??.2;
       const fills=pours.filter(r=>r.polygon===o.id&&r.layer===o.layer).map(storedFill).filter(Boolean).map(r=>[l,r]);

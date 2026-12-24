@@ -303,7 +303,7 @@ MODULES = ModuleTable({
     "source-copy": _app("packages/translator-worker/source-copy", "altium-io", "sch-patch", "pcb-patch"),
     # Imported board rules (import_design source_rules "use"): Altium source rules -> doc.rules, stale pours repoured.
     "import-rules": _app("packages/translator-worker/import-rules", "rules", "altium-rule-conversion", "polygon-pour", optional=True),
-    "import-formats": (None, ("sexpr", "import-kicad", "library-import-kicad", "import-eagle", "import-easyeda", "import-link", "board-shape-sources", "stackup", "hierarchy", "altium-io", "format-2-model"), False),
+    "import-formats": (None, ("sexpr", "polygon-pour", "import-kicad", "library-import-kicad", "import-eagle", "import-easyeda", "import-link", "board-shape-sources", "stackup", "hierarchy", "altium-io", "format-2-model"), False),
     "netlist": _app("packages/eco-netlist/netlist", "model", "hierarchy", optional=True),
     "dxf": _app("packages/mcad-dxf/dxf", "model", "board-shape", optional=True),
     "mcad": _app("packages/mcad-dxf/mcad", "model", "board-shape", "board-edit", "step-export", "stackup", optional=True),

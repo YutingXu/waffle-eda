@@ -404,7 +404,7 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   const fpPad = number => fp.pads.find(q => q.number === number);
   fpPad("6").poly = notch.map(v => [...v]);
   assert.deepEqual(anchorOf(pad(parse(K.exportBoard(forms.project, forms.board).content), "U9", "6")), [[.01, .01], "circle"], "an anchor cut by its outline is not written");
-  assert.equal(fpPad("7").poly.length, 4, "the same pad read from a file is the anchor and the outline together");
+  assert.deepEqual([fpPad("7").poly.length, fpPad("7").poly.filter(v => Math.abs(v[1] - .25) < 1e-6).length], [8, 2], "the same pad read from a file is the anchor and the outline together: the notch stops at the anchor");
   // A chamfer of half the short side reaches the middle of that side.
   for (const [number, corners] of [["8", ["top_left", "top_right"]], ["9", ["top_left", "bottom_left"]]])
     assert.deepEqual([f(number)[3], nums(f(number), "size"), nums(f(number), "chamfer_ratio"), kids(f(number), "chamfer")[0].slice(1)], ["roundrect", [2, 1], [.5], corners]);

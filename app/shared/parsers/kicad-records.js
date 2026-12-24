@@ -256,8 +256,9 @@ globalThis.WaffleKiCadRecords = (() => {
     if (edgeCuts && name === "Edge.Cuts") return "Edge.Cuts";
     const inner = /^In(\d+)\.Cu$/.exec(name);
     if (inner) return "Inner " + inner[1];
-    const user = /^User\.(\d+)$/.exec(name);
-    if (user) return "Mechanical " + (user[1] === "1" ? USER_1 : user[1]);
+    // User.2 to User.10 have the mechanical layer of their number. The next take the numbers no KiCad layer has.
+    const user = +/^User\.(\d+)$/.exec(name)?.[1];
+    if (user) return "Mechanical " + (user === 1 ? USER_1 : user <= 10 ? user : Math.min(USER_1 - 1, user + 9));
     return Object.hasOwn(TECH_FROM_KICAD, name) ? TECH_FROM_KICAD[name] : null;
   }
   function waffleLayerToKiCad(raw, {technical = true, wildcards = true} = {}) {
@@ -267,9 +268,9 @@ globalThis.WaffleKiCadRecords = (() => {
     if (Object.hasOwn(STANDARD_TO_KICAD, raw)) return STANDARD_TO_KICAD[raw];
     const cu = /^(?:inner|mid(?:\s*layer)?)\s*(\d+)$/i.exec(raw);
     if (cu && +cu[1] > 0 && +cu[1] <= 30) return "In" + (+cu[1]) + ".Cu";
-    const ml = /^mechanical\s*(\d+)$/i.exec(raw);
-    if (ml && +ml[1] === USER_1) return "User.1";
-    if (ml && +ml[1] >= 2 && +ml[1] <= 9) return "User." + (+ml[1]);
+    const ml = +/^mechanical\s*(\d+)$/i.exec(raw)?.[1];
+    if (ml === USER_1) return "User.1";
+    if (ml >= 2 && ml <= 10 || ml >= 20 && ml < USER_1) return "User." + (ml <= 10 ? ml : ml - 9);
     return null;
   }
   function expandLayerWildcard(name, copperNames = ["F.Cu", "B.Cu"]) {
