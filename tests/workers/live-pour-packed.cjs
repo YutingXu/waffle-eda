@@ -85,6 +85,14 @@ function dense(n) {
   board.items.push(pour("top", [1, 1, w - 1, h - 1], {net: "GND", layer: "Top", pourIndex: 0}), pour("bottom", [1, 1, w - 1, h - 1], {net: "PWR", layer: "Bottom", pourIndex: 1, removeDeadCopper: false}),
     pour("hatched", [w / 4, h / 4, w / 2, h / 2], {net: "A", layer: "Top", pourIndex: 2, fillMode: "hatched"}), pour("inner", [2, 2, w - 2, h - 2], {net: "GND", layer: "Inner 1", pourIndex: 3}),
     {id: "void", kind: "polygon", cutout: true, layer: "Top", points: rect(5, 5, 9, 8)});
+  // Beside them, with room around each: a pour that keeps off the tracks of its own net, which its relief spokes
+  // cross, with an arc, a slot without a barrel and a via's land of its own corners; and one that cuts necks, with an
+  // island in the hole of another.
+  const x = w + 1, row = (id, kind, fields) => ({id, kind, ...fields}), arc = {kind: "arc", c: [x + 9, 3], r: 2, start: 0, end: 120, ccw: true}; board.outline = rect(0, 0, w + 14, h);
+  board.items.push(row("own pad", "pad", {number: "1", layer: "Top", net: "GND", x: x + 3, y: 3, w: 1, h: 1, shape: "rect"}), row("own track", "track", {layer: "Top", net: "GND", width: .2, points: [[x + 3, 3], [x + 6, 3], [x + 6, 6]]}),
+    row("arc", "track", {layer: "Top", net: "A", width: .2, arc, points: A.arcProjection(arc)}), row("slot", "pad", {number: "", layer: "Multi", net: "", x: x + 3, y: 9, w: .6, h: .6, shape: "round", drill: .6, slotLength: 3, plated: false}),
+    row("corners", "via", {layer: "Multi", net: "PWR", x: x + 9, y: 9, diameter: .9, drill: .3, shape: "roundrect", roundrectRadiusRatio: .05}), row("ring", "track", {layer: "Top", net: "A", width: .2, closed: true, points: rect(x + 3, 16, x + 8, 21)}),
+    pour("own net", [x, 1, x + 12, 12], {net: "GND", layer: "Top", pourIndex: 6, pourOverSameNet: false}), pour("nested", [x, 13, x + 12, 25], {net: "B", layer: "Top", pourIndex: 7, neckWidth: .2, removeDeadCopper: false}));
   project.documents = [board, ...project.documents.filter(d => d.kind !== "pcb")]; project.library = WaffleParts.catalogue.map(d => structuredClone(d));
   return project;
 }
@@ -110,7 +118,7 @@ function imported() {
   board.pcbDrawing = {annotations: {}, pours: [artwork("Top", "", 3, 3, 4, 4), artwork("Top", "", 10, 7, 14, 11), artwork("Bottom", "FREE", 20, 5, 22, 7)]};
   return signed(project);
 }
-const boards = [["generated", () => dense(24), 34], ["census", census, 32], ["named", named, 20], ["imported", imported, 24], ["example", () => WaffleParts.example(), 14],
+const boards = [["generated", () => dense(24), 30], ["census", census, 32], ["named", named, 20], ["imported", imported, 24], ["example", () => WaffleParts.example(), 14],
   ...["import/demo.kicad_pcb", "census/kicad/census.kicad_pcb"].map(f => [f, () => load(path.join(__dirname, "../fixtures", f)), 14]),
   ...(quick ? [] : ["oak-bw1097/PCB/BW1097.PcbDoc", "imx8m-mini-som/iMX8M_CPU.PcbDoc", "odrive-v3/PCB.PcbDoc"].map(f => path.join(corpus, f)).filter(f => fs.existsSync(f)).map(f => [path.basename(f), () => load(f), 8]))];
 
@@ -128,6 +136,7 @@ async function session(name, project, steps) {
   const go = n => { assert.ok(U.jump(previous, future, U.mark(project), n)); emit(); };
   const one = kinds => { const list = board.items.filter(i => kinds.includes(i.kind) && !i.cutout); return list[Math.floor(r() * list.length)]; };
   const shift = i => { const d = r() < .5 ? .25 : r() / 3; if (i.points) i.points = i.points.map(([x, y]) => [x + d, y - d]); else { i.x += d; i.y -= d; } };
+  const live = () => board.items.filter(i => i.kind === "polygon" && !i.cutout && !i.shelved), size = p => { const [a, b, c, d] = A.bounds(p.points); return (c - a) * (d - b); };
   const copper = ["track", "via", "pad", "part"], nets = [...new Set(board.items.map(i => i.net).filter(Boolean)), "NEW"];
   const edits = {
     move: () => host.edit(() => shift(one(copper))),
@@ -140,30 +149,38 @@ async function session(name, project, steps) {
     layer: () => host.edit(() => { const i = one(["track"]) ?? one(["part"]); i.layer = i.layer === "Top" ? "Bottom" : "Top"; }),
     repour: () => host.edit(() => P.apply(board, defs, {project, reuse: false})),
     outline: () => host.edit(() => { const p = one(["polygon"]); p.points = p.points.map(([x, y], k) => k ? [x, y] : [x + .3, y + .3]); }),
-    // A row longer than a message, whose points follow in pieces.
-    long: () => host.edit(() => { const p = one(["polygon"]), [x, y] = p.points[0]; p.points = [...p.points, ...Array.from({length: 9000}, (_, k) => [x + .5 * Math.sin(k / 3000), y + .5 * k / 9000])]; }),
-    // A pour's copper that is left on the board when its pour is gone, shelved or a cutout is no reader's.
+    // A row longer than a message, whose points follow in pieces: the smallest pour's, whose refills are slow after it.
+    // This edit and those below it are made once.
+    long: () => host.edit(() => { const p = live().reduce((a, b) => size(b) < size(a) ? b : a), [x, y] = p.points[0]; p.points = [...p.points, ...Array.from({length: 9000}, (_, k) => [x + .5 * Math.sin(k / 3000), y + .5 * k / 9000])]; }),
+    // The rules of the project, so every pour is refilled: before any is taken away.
+    rule: () => host.edit(() => { const set = WaffleRules.defaults(); set.defaults.clearance = .23 + Math.floor(r() * 3) / 20; WaffleRules.store(board, project, set); }),
+    // A pour's copper that is left on the board when its pour is gone, shelved or a cutout is no reader's. The largest
+    // pour stays, and nothing as large on its layer becomes a cutout, so there is copper to the end.
     ...Object.fromEntries([["gone", (p, k) => board.items.splice(k, 1)], ["shelved", p => { p.shelved = true; }], ["cutout", p => { p.cutout = true; }]].map(([what, change]) => [what, () => {
-      const pours = board.items.filter(i => i.kind === "polygon" && !i.cutout && !i.shelved); if (pours.length < 3) return edits.move();
+      const all = live(), most = all.reduce((a, b) => size(b) > size(a) ? b : a);
+      const pours = all.filter(p => p.layer !== most.layer || size(p) < size(most)); if (all.length < 3 || !pours.length) return edits.move();
       const p = pours[Math.floor(r() * pours.length)]; host.edit(() => change(p, board.items.indexOf(p)));
     }])),
     each: () => host.edit(() => { for (let k = 0; k < 10; k++) shift(board.items[turn++ % board.items.length]); }),
-    rule: () => host.edit(() => { board.rules = {format: "atrium-rules", version: 1, units: "mm", defaults: {clearance: .15 + Math.floor(r() * 4) / 20, trackWidth: .2, viaDrill: .3}, nets: {}}; }),
     replace: () => host.edit(() => { board.items = structuredClone(board.items); project.library = [...project.library]; })
   };
   sent = []; answers = [];
   P.live.setMode("live"); P.live.attach(host); P.live.useWorker(true);
   const names = Object.keys(edits), told = [];
   for (let k = 0; k < Math.max(steps, names.length); k++) {
-    const what = k < names.length ? names[k] : name === "census" ? "each" : names[Math.floor(r() * (names.length - 6))];
+    const what = k < names.length ? names[k] : name === "census" ? "each" : names[Math.floor(r() * (names.length - 7))];
     edits[what]();
     const out = await P.settle(board, defs, {project});
     assert.equal(out.state, "current", name + ": " + what);
     told.push(what);
+    if (what === "rule") for (const id of ["own net", "nested"].filter(id => board.items.some(i => i.id === id))) assert.ok(answers.findLast(m => m.type === "result").result.ids.includes(id), name + ": the rule refills " + id);
     if (["generated", "imported"].includes(name) && k % 5 === 0) {
       const copy = structuredClone(project), whole = copy.documents.find(d => d.kind === "pcb");
       WaffleSignals.attach(copy); P.apply(whole, new Map(copy.library.map(d => [d.id, d])), {project: copy, reuse: false});
-      assert.deepEqual(JSON.parse(JSON.stringify(board.pcbDrawing.pours)), JSON.parse(JSON.stringify(whole.pcbDrawing.pours)), name + ", " + what + ": the copper of a full repour");
+      // (the copper and the signature of a pour that was taken away stay on the board)
+      const signs = whole.pcbDrawing.pourSignatures, signatures = board.pcbDrawing.pourSignatures, poured = board.pcbDrawing.pours.filter(r => r.polygon == null || r.polygon in signs);
+      assert.deepEqual(JSON.parse(JSON.stringify(poured)), JSON.parse(JSON.stringify(whole.pcbDrawing.pours)), name + ", " + what + ": the copper of a full repour");
+      assert.deepEqual(Object.fromEntries(Object.keys(signs).map(id => [id, signatures[id]])), signs, name + ", " + what + ": signed as a full repour signs it");
     }
   }
   P.live.reset();
@@ -174,6 +191,15 @@ async function session(name, project, steps) {
 {
   const {library, documents: [board]} = census(), defs = new Map(library.map(d => [d.id, d])), packed = WafflePackedBoard.make(1), box = P._internal.itemBox;
   for (const row of board.items) assert.deepEqual(box(packed.add(row), defs), box(row, defs), "the box of " + row.id);
+}
+
+// The slot of a pad without a barrel is cleared along its length, and a via's land has the corners of its own ratio: held
+// to the board, since every worker below reads the two by the same code.
+{
+  const [board] = signed(dense(16)).documents, row = id => board.items.find(i => i.id === id), {x, y, slotLength} = row("slot"), via = row("corners");
+  const copper = x => board.pcbDrawing.pours.filter(r => r.polygon === "own net").some(r => WafflePCBPours.contours(r).filter(c => P._internal.pointInRing(x, y, c) > 0).length % 2);
+  for (const side of [-1, 1]) assert.deepEqual([.1, .5].map(d => copper(x + side * (slotLength / 2 + d))), [false, true], "the pour ends at the slot's clearance");
+  assert.equal(WaffleResolvedLand.geometry(via, "Top").r, via.diameter * via.roundrectRadiusRatio);
 }
 
 require("../support/async-suite.cjs")(async () => {
