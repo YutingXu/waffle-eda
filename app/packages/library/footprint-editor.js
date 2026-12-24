@@ -207,7 +207,7 @@ globalThis.WaffleFootprintEditor = (() => {
       const own = o.commands();
       return {save: () => o.save(false), undo: () => o.doUndo(), redo: () => o.doUndo(false), "select-all": o.selectAll,
         delete: (o.dragging() || o.hasSelection()) && (() => { if (!o.cancelDrag()) o.onDelete(); }),
-        fit, "fit-objects": fit, "fit-document": fit, "zoom-in": () => o.stage.zoom(1.25), "zoom-out": () => o.stage.zoom(.8), "zoom-at": by => o.stage.zoom(by, o.pointer()),
+        fit, "fit-objects": fit, "fit-document": fit, "zoom-in": () => o.stage.zoom(1.25), "zoom-out": () => o.stage.zoom(.8), "zoom-at": by => o.stage.zoom(by, o.pointer() || undefined),
         "pan-hold": (_, e) => host?.holdPan(e), ...own, rotate: own["rotate-cw"]};
     };
     // The editor for the contexts of the key map, which knows the tools of a sheet.
@@ -217,6 +217,7 @@ globalThis.WaffleFootprintEditor = (() => {
       const accept = ({command: {action, reach}}) => !!can[action] && (!field || reach >= K.REACH.fields), n = K.nodeFor(K.table().root, e, state, !field, accept);
       return n && K.firstPass(n.bindings, state, !field, accept);
     }
+    dlg.keyState = () => K.stateOf(facts(able())); // also for the keys of the palettes (paletteSurface)
     dlg.addEventListener("keydown", e => {
       if (e.defaultPrevented || e.isComposing || e.key === "Process" || o.ui.activationKey(e) || e.key === "Escape") return;
       const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName), mod = e.metaKey || e.ctrlKey, k = e.key;
@@ -244,7 +245,6 @@ globalThis.WaffleFootprintEditor = (() => {
     const nameKeys = () => { o.frame.nameKeys(keyOf); o.nameTools(taken); o.onKeys?.(keyOf); };
     nameKeys();
     dlg.addEventListener("close", K.onChange(nameKeys), {once: true});
-    return keyOf;
   }
   const undoCommands = (kind, detail, undo, redo, doUndo) => [
     ...(undo.length ? [{key: "cmd:" + kind + ":undo", kind: "command", label: "Undo", detail, run: () => doUndo()}] : []),

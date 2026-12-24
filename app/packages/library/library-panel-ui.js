@@ -163,16 +163,19 @@ globalThis.WaffleLibraryPanelUI = (() => {
         })),
         ...Object.fromEntries(Object.entries(actions).filter(([name]) => !["commands", "pins", "select"].includes(name)))
       };
+      // The keys that the chosen set has for the palettes. Quick search is here the search of what can be placed.
+      const palettes = {"command-palette": "command-palette", "insert-palette": "insert-palette", search: "insert-palette"};
       dialog.addEventListener("keydown", e => {
         if (e.isComposing || e.repeat || e.defaultPrevented) return;
         const field = e.target.isContentEditable || e.target.closest?.("input, textarea, select, [role=textbox]");
-        const slash = !field && e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey;
-        if (!slash && e.key !== "F1" && !(e.key.toLowerCase() === "p" && e.shiftKey && (e.metaKey || e.ctrlKey))) {
+        const K = globalThis.WaffleKeymap, state = dialog.keyState?.() || K.stateOf({kind: "schematic", canvas: true});
+        const rec = K.firstPass(K.nodeFor(K.table().root, e, state, !field)?.bindings || [], state, !field), palette = palettes[rec?.id];
+        if (!palette || field && rec.command.reach < K.REACH.fields) {
           if (!field) globalThis.WaffleExtensionPalette?.surfaceShortcut(e, surface);
           return;
         }
         e.preventDefault(); e.stopPropagation();
-        globalThis.WaffleNavCommon.openPaletteAction(slash ? "insert-palette" : "command-palette", null, {target:e.target});
+        globalThis.WaffleNavCommon.openPaletteAction(palette, null, {target:e.target});
       }, true);
       const launcher = document.querySelector("#editor-panes > .palette-insert-launch").cloneNode(true);
       launcher.removeAttribute("title");

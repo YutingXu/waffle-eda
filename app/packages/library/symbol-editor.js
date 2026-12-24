@@ -349,8 +349,8 @@ globalThis.WaffleSymbolEditor = (() => {
     const frame = SH.editorFrame(ui, el, {asTab: !!ctx.asTab, tabId, icon: "schematic", editor: "Symbol editor", className: "se-dialog", rotateLabel: "Rotate pin",
       onSave: () => save(false), onSavePlace: () => save(true), onCancel: () => tryClose()});
     const {dlg, saveButton, placeButton} = frame, K = globalThis.WaffleUIKit;
-    const rotateKey = () => keyOf("rotate-ccw", {tool: "place", held: true, count: 0});
-    const shortcutText = text => WaffleNavCommon.shortcutParts(text, {enter: "Enter", escape: "Escape", rotate: rotateKey()});
+    let rotateKey = ""; // what turns a pin in the hand, in the chosen key set
+    const shortcutText = text => WaffleNavCommon.shortcutParts(text, {enter: "Enter", escape: "Escape", rotate: rotateKey});
     let tool = "select", gate = 1, displayMode = 0, selection = {pins: new Set(), shapes: new Set()}, pointer = [0, 0], screenPointer = null, drag = null, drawing = null;
     let template = {number: "1", name: "", electrical: 4, length: 2 * G, orientation: "left"}, tab = "props";
     let roundRectRadius = 1.27;
@@ -556,10 +556,14 @@ globalThis.WaffleSymbolEditor = (() => {
       if (id === "pin-array") pinArrayOpts.startNumber = nextPinNumber();
       for (const [k, b] of toolButtons) b.setAttribute("aria-pressed", String(k === id));
       canvas.style.cursor = id === "select" ? "default" : "crosshair";
+      showHelp();
+      renderSide(); stage.render();
+    }
+    function showHelp() {
       const help = {
         select: "Click to select, drag to move on the 2.54 mm grid. Double-click a pin to rename it.",
-        pin: "." + (rotateKey() && " {rotate} turns it.") + " The next pin follows below.",
-        "pin-array": "Click to place a bus / array of pins." + (rotateKey() && " {rotate} rotates pin orientation."),
+        pin: "." + (rotateKey && " {rotate} turns it.") + " The next pin follows below.",
+        "pin-array": "Click to place a bus / array of pins." + (rotateKey && " {rotate} rotates pin orientation."),
         rect: "Click two corners.",
         roundrect: "Click two corners for a rounded rectangle.",
         line: "Click points. Double-click or press {enter} to finish.",
@@ -569,9 +573,8 @@ globalThis.WaffleSymbolEditor = (() => {
         ellipse: "Click two bounding-box corners for an ellipse (edit start/end angles for an elliptical arc).",
         bezier: "Click 4 control points (start, ctrl 1, ctrl 2, end). Press {enter} after 4+ points.",
         text: "Click to place text."
-      }[id];
-      hint.replaceChildren(id === "pin" ? "Click to place pin " + template.number : "", ...shortcutText(help || ""));
-      renderSide(); stage.render();
+      }[tool];
+      hint.replaceChildren(tool === "pin" ? "Click to place pin " + template.number : "", ...shortcutText(help || ""));
     }
     const nextPinNumber = () => FE.nextNumber(model.pins);
     const localPoint = e => SH.localPoint(canvas, e);
@@ -703,8 +706,9 @@ globalThis.WaffleSymbolEditor = (() => {
       }
       renderSide(); stage.render();
     }
-    const keyOf = SH.bindEditorKeys(dlg, {
+    SH.bindEditorKeys(dlg, {
       ui, canvas, frame, tools: TOOLS, nameTools, stage, doUndo, save, tryClose, cancelDrag,
+      onKeys: keyOf => { const key = keyOf("rotate-ccw", {tool: "place", held: true, count: 0}); if (key !== rotateKey) { rotateKey = key; showHelp(); } },
       placing: pinInHand, dragging: () => !!drag, pointer: () => screenPointer,
       commands: () => { const turns = pinInHand() || selection.pins.size > 0 && (!drag || drag.move); return {"rotate-ccw": turns && (() => turn(-1)), "rotate-cw": turns && (() => turn(1))}; },
       getTool: () => tool, setTool, getDrawing: () => drawing, cancelDrawing: () => { drawing = null; stage.render(); },
