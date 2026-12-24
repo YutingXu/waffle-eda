@@ -208,7 +208,7 @@ globalThis.WaffleI18nDOM = (() => {
       if (en.short != null) c.short = pick("cmd." + c.id + ".short", en.short);
       if (en.titles) c.titles = Object.fromEntries(Object.entries(en.titles).map(([k, v]) => [k, pick("cmd." + c.id + "." + k, v)]));
     }
-    try { K.setPlatform(K.mac); } catch {} // drops the compiled table's cached sequence hints
+    try { K.setPlatform(); } catch {} // drops the compiled table's cached sequence hints
   }
 
   // ------------------------------------------------------------------ switching

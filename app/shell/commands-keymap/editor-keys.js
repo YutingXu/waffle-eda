@@ -67,7 +67,7 @@ globalThis.WaffleEditorKeys = (() => {
       }
       if(k===SPACE&&!canvas&&e.target?.closest?.("button,summary,[role=button]"))return false;
       // Let native controls keep their focus and activation keys unless the map owns them.
-      const tab=e.key==="Tab"&&!(m&MODS)&&!s.canProperties&&!s.tuning&&!s.dragging&&!s.sticky;
+      const tab=e.key==="Tab"&&!(m&MODS)&&!s.interactive&&!s.dragging&&!s.carrying;
       const activate=k===KM.ENTER&&!canvas&&e.target?.closest?.("a[href],button,summary,[role=button],[role^=menuitem]");
       if(!tab&&!activate)return true;
       const n=KM.nodeFor(KM.table().root,e,s,canvas);
