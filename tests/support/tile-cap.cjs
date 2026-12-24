@@ -17,23 +17,23 @@ function board(doc) {
 }
 function vertices(doc) {
   const P = WafflePolygonPour;
-  return doc.pcbDrawing.pours.reduce((n, r) => n + P.rings(r).reduce((m, ring) => m + ring.length / 2, 0), 0);
+  return WaffleCopper.regions(doc).reduce((n, r) => n + P.rings(r).reduce((m, ring) => m + ring.length / 2, 0), 0);
 }
 // host: doc(), edit(fn). settled(): no refill or tile pass under way. defs, options: of a full repour.
 // With a stand-in tile worker: holdTiles() holds its replies until the function it returns is called;
 // tileWorkers(): how many run; staged(): tile previews staged so far.
 async function run({host, settled, defs, options, holdTiles = null, tileWorkers = null, staged = null}) {
-  const P = WafflePolygonPour, T = P.tiles, doc = () => host.doc();
-  const patched = () => P.displayPours(doc()) !== doc().pcbDrawing.pours;
+  const P = WafflePolygonPour, T = P.tiles, doc = () => host.doc(), copper = () => WaffleCopper.regions(doc());
+  const patched = () => P.displayPours(doc()) !== copper();
   const until = async (test, label) => { for (let k = 0; k < 6000 && !test(); k++) await wait(2); assert.ok(test(), label); };
   const strip = regions => JSON.stringify(regions.map(({layer, net, polygon, count, data, arcs, links}) => ({layer, net, polygon, count, data, arcs, links})));
-  const exact = label => assert.equal(strip(doc().pcbDrawing.pours), strip(P.repourAll(JSON.parse(JSON.stringify(doc())), defs, {...options, reuse:false}).regions), label);
+  const exact = label => assert.equal(strip(copper()), strip(P.repourAll(JSON.parse(JSON.stringify(doc())), defs, {...options, reuse:false}).regions), label);
   // One edit through its refill. Returns whether a patch was shown on the way.
   async function edit(fn, label) {
-    const before = doc().pcbDrawing.pours;
+    const before = copper();
     let shown = false;
     host.edit(() => fn(doc()));
-    await until(() => { shown ||= patched(); return doc().pcbDrawing.pours !== before && settled(); }, label + ": refilled");
+    await until(() => { shown ||= patched(); return copper() !== before && settled(); }, label + ": refilled");
     assert.ok(!patched(), label + ": the stored copper alone once it is exact");
     exact(label + ": exact copper");
     return shown;
