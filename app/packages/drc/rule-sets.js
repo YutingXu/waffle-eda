@@ -20,7 +20,7 @@ globalThis.WaffleRuleSets = (() => {
   const FORMAT = "atrium-rule-set", VERSION = 1, MAX_TEXT = 8 * 1024 * 1024, MAX_SETS = 200;
   const plain = o => o !== null && typeof o === "object" && !Array.isArray(o);
   const own = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
-  const fail = m => { throw Error(m); };
+  const fail = m => { throw Object.assign(Error(m), {quiet:true}); }; // a refusal: the caller shows the reason
   const R = () => globalThis.WaffleRules || fail("Design rules are unavailable in this build.");
   const validName = s => typeof s === "string" && !!s.trim() && s === s.trim() && s.length <= 128 && !/[\u0000-\u001f]/.test(s);
   const clone = v => JSON.parse(JSON.stringify(v));
@@ -239,7 +239,7 @@ globalThis.WaffleRuleSets = (() => {
       r.presetKey = old && project.rules ? old.presetKey : key;
       used.add(r.id);
     }
-    R().store(doc, project, rules);
+    R().store(doc, project, rules, undefined, {alone:true}); // the active set is this board's
     const s = store(project, true);
     s.active = {...(s.active || {}), [doc.id]: set.name};
     return set;

@@ -12,7 +12,7 @@
 //
 // Nothing else stores rules: boards have no rules of their own in a file, and net classes, pairs and their
 // classes are the signal model's (signals.js). A project without project.rules has the default book. Rule ids
-// are unique per board (two boards may each keep their "clearance-1").
+// are unique in the book, rule names on each board as it reads them.
 //
 //   WaffleProjectRules.validate(book, invalid?, lenient?)
 //   WaffleProjectRules.book(project)        the stored book, else the default one (the same object until an edit)
@@ -20,7 +20,9 @@
 //                                            (memoised until the board's rule inputs change)
 //   WaffleProjectRules.erc(project, book?)  the ERC settings the unscoped ERC rules give (WaffleERC.stored shape)
 //   WaffleProjectRules.edit(project, fn)    fn(book) on a copy, validated, stored (the caller's edit step)
-//   WaffleProjectRules.store(project, board, set, extras?, {alone}?)  a board's rules become `set` (setBoard + edit)
+//   WaffleProjectRules.store(project, board, set, extras?, {alone}?)  a board's rules become `set` (setBoard + edit);
+//                                            alone: for this board only, whichever rules it shares with others
+//   WaffleProjectRules.dropBoards(project, ids)  boards left the project: their own rules go with them
 //   WaffleProjectRules.absorb(project, docs) imported boards' rules (doc.rules) and net scope hints join the book
 //   WaffleProjectRules.types / ercType(id)  rule type metadata: domains, where, defaultSeverity
 // Lazy (loaded with WaffleRules).
@@ -28,8 +30,8 @@ globalThis.WaffleProjectRules = (() => {
   const G = globalThis, VERSION = 3;
   const R = () => G.WaffleRules || fail("Design rules are not loaded.");
   const plain = o => o !== null && typeof o === "object" && !Array.isArray(o);
-  const clone = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
-  const fail = m => { throw Error(m); };
+  const clone = v => v == null || typeof v === "string" || typeof v === "boolean" || Number.isFinite(v) ? v : JSON.parse(JSON.stringify(v));
+  const fail = m => { throw Object.assign(Error(m), {quiet:true}); }; // a refusal: the caller shows the reason
   const SEVERITIES = ["fatal", "error", "warning", "hint", "off"], WHERE = ["schematic", "layout", "both"];
   const V3_FIELDS = ["severity", "where", "boards", "exceptBoards", "sheets", "origin"];
   const KEY_FIELDS = ["ruleSets", "netCurrents", "classCurrents"];
@@ -179,7 +181,7 @@ globalThis.WaffleProjectRules = (() => {
   }
   function fresh() {
     const d = R().migrate(R().defaults());
-    return {format: "atrium-rules", version: VERSION, units: "mm", list: clone(d.list), ...(Object.keys(pickKeys(d)).length ? {keys: pickKeys(d)} : {})};
+    return {format: "atrium-rules", version: VERSION, units: "mm", list: d.list, ...(Object.keys(pickKeys(d)).length ? {keys: pickKeys(d)} : {})};
   }
   // The version 2 set a board reads. Undo can replay an edit into the same book and rule objects.
   const views = new WeakMap();
@@ -246,6 +248,14 @@ globalThis.WaffleProjectRules = (() => {
     return result;
   }
   // ------------------------------------------------------------------ writing
+  // A rule may outlive the last definition of its rule set (its board left, or dropped the set): each board that
+  // reads the rule takes the set as it reads it, and a rule no board reads leaves the set.
+  function defineSets(project, b) {
+    const known = new Set([b.keys, ...Object.values(b.boardKeys || {})].flatMap(k => k?.ruleSets || []).map(s => String(s.name).toLowerCase()));
+    const lost = b.list.filter(r => r.set && !isErc(r.type) && !known.has(r.set.toLowerCase()));
+    for (const d of lost.length ? boardsOf(project) : []) if (lost.some(layoutRule(d))) b.boardKeys = {...b.boardKeys, [d.id]:pickKeys(forBoard(project, d, b))};
+    for (const r of lost) if (!boardsOf(project).some(d => layoutRule(d)(r))) delete r.set;
+  }
   // fn(book) on a copy; the result is validated and becomes project.rules. The caller wraps it in its edit
   // step (editor) or mutation (MCP), so it is one undo step.
   function edit(project, fn) {
@@ -253,34 +263,33 @@ globalThis.WaffleProjectRules = (() => {
     if (project.atriumCompat?.top?.rules) fail("The project rules in this file were saved by a newer Waffle. Edit them there; this version keeps them unchanged.");
     const previous = book(project), implicit = project.rules == null, b = clone(previous), result = fn(b);
     b.version = VERSION;
+    views.delete(b); // fn may have read a board's view of the copy before it changed
+    defineSets(project, b);
     const records = G.WaffleDesignQueryRecord, newer = !!project.atriumCompat?.newer;
-    const prior = new Map(previous.list.map(r => [JSON.stringify([r.id, boardGroup(r)]), r]));
     for (const r of b.list) for (const key of ["scope", "scope2"]) {
       const scope = r[key];
       if (!scope || records.valid(scope)) continue;
       if (scope.kind && scope.languageVersion === undefined) { r[key] = R().scopeCopy(scope); continue; }
-      const saved = prior.get(JSON.stringify([r.id, boardGroup(r)]))?.[key];
-      if (!(records.isFuture(scope) || newer && records.valid(scope, {allowUnknown:true})) || JSON.stringify(scope) !== JSON.stringify(saved))
+      const saved = previous.list.some(q => q.id === r.id && JSON.stringify(q[key]) === JSON.stringify(scope));
+      if (!saved || !(records.isFuture(scope) || newer && records.valid(scope, {allowUnknown:true})))
         fail((r.name || r.type) + " has an invalid or unsupported native " + key + ".");
     }
     validate(b, undefined, false, {allowUnknownScopes:newer});
-    if (implicit) {
-      const defaults = new Map(previous.list.map(rule => [rule.id, rule.type])), authored = new Map();
-      for (const rule of b.list) if (defaults.has(rule.id)) {
-        const id = G.Waffle.id();
-        if (!rule.origin && defaults.get(rule.id) === rule.type) rule.origin = {kind:"default", key:rule.id};
-        if (!authored.has(rule.id)) authored.set(rule.id, []);
-        authored.get(rule.id).push(rule); rule.id = id;
-      }
-      for (const doc of boardsOf(project)) {
-        if (!Array.isArray(doc.drcWaivers)) continue;
-        for (const waiver of doc.drcWaivers) {
-          const matching = authored.get(waiver?.ruleId)?.filter(rule => appliesToBoard(rule, doc.id) && (!waiver.rule || rule.name === waiver.rule));
-          if (matching?.length === 1) waiver.ruleId = matching[0].id;
-        }
-      }
+    // The defaults stored for the first time and a board's own copy of a rule get ids of their own, and waivers follow.
+    const defaults = new Map(implicit ? previous.list.map(rule => [rule.id, rule.type]) : []), holders = new Map();
+    for (const rule of b.list) {
+      if (isErc(rule.type)) continue;
+      const id = rule.id, same = holders.get(id);
+      if (same) same.push(rule); else holders.set(id, [rule]);
+      if (!same && !defaults.has(id)) continue;
+      if (!rule.origin && defaults.get(id) === rule.type) rule.origin = {kind:"default", key:id};
+      rule.id = G.Waffle.id();
     }
-    views.delete(b); // fn may have read a board's view of the copy before it changed
+    for (const doc of boardsOf(project)) for (const waiver of Array.isArray(doc.drcWaivers) ? doc.drcWaivers : []) {
+      const matching = holders.get(waiver?.ruleId)?.filter(rule => appliesToBoard(rule, doc.id) && (!waiver.rule || rule.name === waiver.rule));
+      if (matching?.length === 1 && matching[0].id !== waiver.ruleId) waiver.ruleId = matching[0].id;
+    }
+    views.delete(b);
     project.rules = b;
     // Remember which source rows became editable. A later deletion or board-scope
     // change must survive export even when the final imported rule was removed.
@@ -318,37 +327,47 @@ globalThis.WaffleProjectRules = (() => {
     for (const [index, rule] of updates.entries()) if (!used.has(index)) result.push(rule);
     return result;
   }
+  const ranked = list => list.slice().sort((x, y) => (x.priority ?? 1) - (y.priority ?? 1));
+  const byType = list => { const m = new Map(); for (const r of list) if (m.has(r.type)) m.get(r.type).push(r); else m.set(r.type, [r]); return m; };
+  // One order of `rules` that keeps each of `orders`, or null when they contradict each other.
+  function ordered(rules, orders) {
+    const before = new Map(rules.map(r => [r, []])), state = new Map(), out = [];
+    for (const order of orders) order.forEach((r, i) => { if (i) before.get(r).push(order[i - 1]); });
+    const visit = r => {
+      if (state.has(r)) return state.get(r);
+      state.set(r, false);
+      for (const first of before.get(r)) if (!visit(first)) return false;
+      out.push(r); state.set(r, true);
+      return true;
+    };
+    return rules.every(visit) ? out : null;
+  }
+  // Rule `r` as the other boards keep it when board `id` leaves it, and that board's own copy (edit() gives it an id).
+  const withoutBoard = (r, id) => r.boards ? {...r, boards:r.boards.filter(x => x !== id)} : {...r, exceptBoards:[...(r.exceptBoards || []), id]};
+  const ownCopy = ({exceptBoards, ...r}, id) => ({...r, boards:[id]});
   // The rules that apply to `board` become `set` (a version 2 set as the editor keeps it); `extras` maps a rule
-  // id to its v3 fields {severity, where, boards, origin}. Rules shared with other boards are the project's:
-  // editing them here edits them for every board they apply to. Rules of other boards and ERC rules stay.
-  function setBoard(b, project, board, set, extras = new Map()) {
-    const applies = layoutRule(board);
-    const mine = new Map(b.list.filter(applies).map(r => [r.id, r]));
-    const kept = [];
-    // Replacing a board's imported types must preserve the old rules on sibling boards.
-    const addedTypes = board ? new Set(set.list.filter(r => !mine.has(r.id) && extras.get(r.id)?.origin?.board === board.id).map(r => r.type)) : new Set();
-    if (board && addedTypes.size) {
-      const incoming = new Set(set.list.map(r => r.id));
-      for (const r of mine.values()) if (addedTypes.has(r.type) && !incoming.has(r.id)) {
-        if (!r.boards) kept.push({...r, exceptBoards:[...(r.exceptBoards || []), board.id]});
-        else {
-          const other = r.boards.filter(id => id !== board.id);
-          if (other.length) kept.push({...r, boards:other});
-        }
-      }
-    }
+  // id to its v3 fields {severity, where, boards, origin}. ERC rules and what other boards read stay, but for the
+  // edits of a shared rule: it is the project's, and editing it here edits it for every board it applies to.
+  // alone: a shared rule the set changes or leaves out stays the others', and this board gets its own instead.
+  // The types a set imports for its board are always replaced that way. migrated: `set` is what migrate() returned.
+  function setBoard(b, project, board, set, extras = new Map(), {alone = false, migrated = false} = {}) {
+    const applies = layoutRule(board), boards = boardsOf(project), others = boards.filter(d => d.id !== board?.id);
     const baseline = forBoard(project, board, b), prior = new Map(baseline.list.map(r => [r.id, r]));
-    const edited = R().migrate(set).list;
-    const reprioritized = new Set(edited.filter(r => r.priority !== prior.get(r.id)?.priority).map(r => r.type));
-    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b), boards = boardsOf(project);
-    const next = edited.map(r => {
+    const mine = new Map(b.list.filter(applies).map(r => [r.id, r])), edited = (migrated ? set : R().migrate(set)).list, ids = new Set(edited.map(r => r.id));
+    const same = (x, y) => x === y || typeof x === "object" && typeof y === "object" && JSON.stringify(x) === JSON.stringify(y), shared = r => others.some(d => appliesToBoard(r, d.id));
+    const imported = new Set(board ? edited.filter(r => !mine.has(r.id) && extras.get(r.id)?.origin?.board === board.id).map(r => r.type) : []);
+    const apart = type => !!board && (alone || imported.has(type));
+    // A board added later reads the project-wide rules: a type keeps one set of them. The last board to read them changes
+    // them; while another board reads some, what this board changes becomes its own.
+    const elsewhere = type => b.list.some(r => r.type === type && !r.boards && (!applies(r) || shared(r)));
+    // What other boards read, in order, before the edit; what comes in the place of a rule; this board's rules in order.
+    const read = others.map(d => ranked(b.list.filter(layoutRule(d)))), place = new Map(), fresh = new Set(), late = new Set(), next = [];
+    for (const r of edited) {
       const was = mine.get(r.id), view = prior.get(r.id), x = extras.get(r.id) || {};
-      const rec = was?.type === r.type ? {...was} : clone(r);
-      if (view?.type === r.type) {
-        for (const k of new Set([...Object.keys(view), ...Object.keys(r)])) {
-          if (same(r[k], view[k]) && !(k === "priority" && reprioritized.has(r.type))) continue;
-          if (r[k] === undefined) delete rec[k]; else rec[k] = clone(r[k]);
-        }
+      let rec = {...(was?.type === r.type ? was : r)}; // migrate() returned copies
+      if (view?.type === r.type) for (const k of new Set([...Object.keys(view), ...Object.keys(r)])) {
+        if (k === "priority" || same(r[k], view[k])) continue;
+        if (r[k] === undefined) delete rec[k]; else rec[k] = clone(r[k]);
       }
       for (const k of V3_FIELDS) {
         const v = Object.hasOwn(x, k) ? x[k] : was?.[k];
@@ -356,16 +375,101 @@ globalThis.WaffleProjectRules = (() => {
         if (v == null || Array.isArray(v) && !v.length) delete rec[k];
         else rec[k] = clone(v);
       }
-      if (board && !rec.origin?.board && rec.boards && !same(rec.boards, was?.boards) && rec.boards.length === boards.length) delete rec.boards;
-      return rec;
-    });
-    b.list = replaceRules(b.list, applies, [...kept, ...next]);
+      if (board && !rec.origin?.board && rec.boards && !same(rec.boards, was?.boards) && boards.every(d => rec.boards.includes(d.id))) delete rec.boards;
+      if (!was) {
+        if (alone && others.length && !rec.boards) {
+          const last = !elsewhere(r.type) && [...mine.values()].find(q => q.type === r.type && !q.boards && !shared(q));
+          if (last) rec.exceptBoards = [...last.exceptBoards]; else rec = ownCopy(rec, board.id);
+        }
+        fresh.add(rec);
+      } else {
+        const theirs = shared(was), copy = apart(r.type) && !same(rec, was) && (theirs || alone && others.length && !was.boards && elsewhere(r.type));
+        if (copy) rec = ownCopy(rec, board.id);
+        place.set(was, copy && theirs ? [withoutBoard(was, board.id), rec] : [rec]);
+      }
+      if (others.some(d => layoutRule(d)(rec) && !(was && layoutRule(d)(was)))) late.add(rec);
+      next.push(rec);
+    }
+    // What the set leaves out goes, but for what other boards read, and a project-wide rule only this board's own replace:
+    // a board added later reads it.
+    const wants = byType(next), owned = type => !!wants.get(type)?.every(r => r.boards) && !elsewhere(type);
+    for (const r of mine.values()) if (!ids.has(r.id)) place.set(r, apart(r.type) && (shared(r) || !r.boards && owned(r.type)) ? [withoutBoard(r, board.id)] : []);
+    b.list = b.list.flatMap(r => place.get(r) || [r]).concat([...fresh]);
+    const rows = byType(ranked(b.list.filter(r => r.where !== "schematic")));
+    for (const [type, want] of wants) arrange(type, want, rows.get(type));
+    // A rule this edit brings to another board, or to one added later, keeps its name there; one the board already has
+    // under that name is numbered.
+    const given = new Set(next);
+    for (const d of [...others, {id:null}]) {
+      const names = new Set(next.filter(layoutRule(d)).map(r => r.name.toLowerCase()));
+      for (const r of b.list) if (names.has(r.name?.toLowerCase()) && layoutRule(d)(r) && !given.has(r)) {
+        const base = r.name.slice(0, 120).trimEnd(), taken = new Set(b.list.map(q => q.name?.toLowerCase()));
+        for (let n = 2; taken.has(r.name.toLowerCase()); n++) r.name = base + " " + n;
+      }
+    }
     const keys = pickKeys(set);
     if (same(keys, pickKeys(baseline))) return b;
-    const multi = board && boards.length > 1;
-    if (!multi) { if (Object.keys(keys).length) b.keys = keys; else delete b.keys; if (boards.length <= 1) delete b.boardKeys; }
-    else { b.boardKeys = {...(b.boardKeys || {}), [board.id]: keys}; if (!Object.keys(keys).length) delete b.boardKeys[board.id]; if (!Object.keys(b.boardKeys).length) delete b.boardKeys; }
+    if (!board || !others.length) { if (Object.keys(keys).length) b.keys = keys; else delete b.keys; if (!others.length) delete b.boardKeys; return b; }
+    // What the project has and this board does not is stored empty: an absent key reads the project's.
+    for (const k of KEY_FIELDS) if (b.keys?.[k] && !keys[k]) keys[k] = k === "ruleSets" ? [] : {};
+    b.boardKeys = {...b.boardKeys, [board.id]: keys};
+    if (!Object.keys(keys).length || same(keys, b.keys)) delete b.boardKeys[board.id];
+    if (!Object.keys(b.boardKeys).length) delete b.boardKeys;
     return b;
+
+    // The priorities of a type's rules (`rows`, in order), so that this board reads them as the set has them (`want`)
+    // and each other board as before. Saved priorities stay when they already say so.
+    function arrange(type, want, rows) {
+      const wanted = new Set(want), now = rows.filter(r => wanted.has(r));
+      if (!want.some(r => fresh.has(r) || late.has(r)) && now.every((r, i) => r === want[i])) return;
+      if (!others.length) { want.forEach((r, i) => { r.priority = i + 1; }); return; }
+      let orders = others.map((d, i) => read[i].flatMap(r => (place.get(r) || [r]).filter(q => q.type === type && layoutRule(d)(q))));
+      // A new rule put first is first on every board. Any other rule new to a board comes after what that board reads,
+      // unless a rule it comes before here is among them.
+      const kept = want.findIndex(r => !fresh.has(r)), top = new Set(kept < 0 ? want : want.slice(0, kept)), base = [...top, ...rows.filter(r => !top.has(r))];
+      if (want.some(r => late.has(r))) others.forEach((d, i) => {
+        const held = new Set(orders[i]), longer = orders.slice();
+        longer[i] = [...orders[i], ...want.filter(r => late.has(r) && !top.has(r) && !held.has(r) && layoutRule(d)(r))];
+        if (ordered(base, [want, ...longer])) orders = longer;
+      });
+      const tries = [orders];
+      if (!board) tries.push([]);
+      else if (!apart(type)) {
+        // Shared rules changed places: they do so on every board, around the rules that are not this board's.
+        const rank = new Map(want.map((r, i) => [r, i]));
+        tries.push(orders.map(list => {
+          const moved = list.filter(r => rank.has(r)).sort((x, y) => rank.get(x) - rank.get(y));
+          return list.map(r => rank.has(r) ? moved.shift() : r);
+        }));
+      }
+      for (const orders of tries) {
+        const order = ordered(base, [want, ...orders]);
+        if (order) { order.forEach((r, i) => { r.priority = i + 1; }); return; }
+      }
+      // No one order gives every board its own: this board keeps the type for itself.
+      want.forEach((r, i) => {
+        const own = shared(r) ? ownCopy(r, board.id) : r;
+        if (own !== r) { b.list.splice(b.list.indexOf(r), 1, withoutBoard(r, board.id), own); next[next.indexOf(r)] = own; }
+        own.priority = i + 1;
+      });
+    }
+  }
+  // Boards `ids` left the project: their own rules and keys go with them, the project's rules stay.
+  function dropBoards(project, ids) {
+    const gone = new Set(ids), rules = project?.rules, names = r => [...(r.boards || []), ...(r.exceptBoards || [])];
+    if (!plain(rules) || project.atriumCompat?.top?.rules || !rules.list.some(r => names(r).some(id => gone.has(id))) && !ids.some(id => rules.boardKeys?.[id])) return;
+    edit(project, b => {
+      b.list = b.list.flatMap(r => {
+        const out = {...r};
+        for (const k of ["boards", "exceptBoards"]) if (r[k]) {
+          out[k] = r[k].filter(id => !gone.has(id));
+          if (!out[k].length) delete out[k];
+        }
+        return r.boards && !out.boards ? [] : [out];
+      });
+      for (const id of ids) delete b.boardKeys?.[id];
+      if (b.boardKeys && !Object.keys(b.boardKeys).length) delete b.boardKeys;
+    });
   }
   function setNetScope(project, value, origin = null) {
     const H = G.WaffleHierarchy;
@@ -403,30 +507,11 @@ globalThis.WaffleProjectRules = (() => {
     if (Object.keys(current).length) b.calculationTolerances = current;
     else delete b.calculationTolerances;
   }
-  // Rule `r` as the project's other boards keep it when board `id` gets its own, or null when no other board reads it.
-  function withoutBoard(project, r, id) {
-    if (!boardsOf(project).some(d => d.id !== id && appliesToBoard(r, d.id))) return null;
-    return r.boards ? {...r, boards:r.boards.filter(x => x !== id)} : {...r, exceptBoards:[...(r.exceptBoards || []), id]};
-  }
-  // Board `board` reads `set`, and the other boards keep what they read: a shared rule the set changes or
-  // leaves out stays theirs, and what the set has instead is this board's. What it leaves alone stays shared.
-  function setBoardAlone(b, project, board, set) {
-    const multi = boardsOf(project).length > 1, mine = layoutRule(board);
-    const now = new Map(forBoard(project, board, b).list.map(r => [r.id, JSON.stringify(r)])), next = new Map(R().migrate(set).list.map(r => [r.id, JSON.stringify(r)]));
-    const here = new Map(multi ? [...next].filter(([id, r]) => now.get(id) !== r).map(([id]) => [id, {boards:[board.id]}]) : []);
-    b.list = b.list.flatMap(r => {
-      const theirs = mine(r) && now.get(r.id) !== next.get(r.id) && withoutBoard(project, r, board.id);
-      if (!theirs) return [r];
-      const {exceptBoards, ...own} = clone(r);
-      return next.has(r.id) ? [theirs, {...own, boards:[board.id]}] : [theirs];
-    });
-    return setBoard(b, project, board, set, here);
-  }
   // A board's rules become `set`, as one edit. Class and pair keys the set carries go to the signal model.
   // alone: rules it shares with other boards change for this board only.
-  function store(project, board, set, extras, {alone = false} = {}) {
+  function store(project, board, set, extras, options) {
     if (board != null && (!project || G.Waffle.findDocument(project, board, "pcb") !== board)) fail("Choose a board layout in this project.");
-    edit(project, b => alone && board ? setBoardAlone(b, project, board, set) : setBoard(b, project, board, set, extras));
+    edit(project, b => setBoard(b, project, board, set, extras, options));
     classes(project, board, set);
   }
   function classes(project, board, set) {
@@ -435,15 +520,6 @@ globalThis.WaffleProjectRules = (() => {
     if (!Object.keys(keys).length) return;
     if (!S?.applyClasses) fail("Signals are not loaded: net classes and pairs can't be changed.");
     S.applyClasses(project, board, keys);
-  }
-  // Board `d` reads `set` and nothing else changes: rules it shared with other boards stay theirs.
-  function own(b, project, d, set) {
-    const ids = boardsOf(project).map(x => x.id), others = ids.filter(id => id !== d.id), mine = layoutRule(d);
-    b.list = b.list.flatMap(r => { if (!mine(r)) return [r]; const rest = (r.boards || ids).filter(id => id !== d.id); return rest.length ? [{...r, boards: rest}] : []; });
-    b.list.push(...set.list.map(r => others.length ? {...clone(r), boards: [d.id]} : clone(r)));
-    const keys = pickKeys(set);
-    if (!others.length) { if (Object.keys(keys).length) b.keys = keys; else delete b.keys; delete b.boardKeys; }
-    else if (Object.keys(keys).length) b.boardKeys = {...(b.boardKeys || {}), [d.id]: keys};
   }
   // Imported documents (WaffleImportLink.reconcile): each board's rules (an importer writes doc.rules on the
   // documents it returns) become that board's rules in the book, its class keys the signal model's; a source
@@ -465,7 +541,7 @@ globalThis.WaffleProjectRules = (() => {
         if (Array.isArray(d.drcWaivers)) for (const waiver of d.drcWaivers) {
           if (ids.has(waiver?.ruleId)) rebind.push([waiver, ids.get(waiver.ruleId)]);
         }
-        own(b, project, d, set);
+        setBoard(b, project, d, set, new Map(set.list.map(r => [r.id, {origin:r.origin}])), {alone:true, migrated:true});
       }
     });
     for (const [waiver, id] of rebind) waiver.ruleId = id;
@@ -476,7 +552,7 @@ globalThis.WaffleProjectRules = (() => {
     return boards.length;
   }
 
-  return Object.freeze({VERSION, SEVERITIES, WHERE, CLASS_KEYS, CALCULATION, types, ercType, isErc, appliesToBoard, withoutBoard, layoutRule, validate, setAside, strip, book, forBoard, erc, ercFallbacks, sourceDocument, originRecords, edit, setBoard, setErc, setNetScope, setCalculationOptions, store, absorb,
+  return Object.freeze({VERSION, SEVERITIES, WHERE, CLASS_KEYS, CALCULATION, types, ercType, isErc, appliesToBoard, layoutRule, validate, setAside, strip, book, forBoard, erc, ercFallbacks, sourceDocument, originRecords, edit, setBoard, setErc, setNetScope, setCalculationOptions, store, dropBoards, absorb,
     LEVEL_SEVERITY, SEVERITY_LEVEL});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleProjectRules;

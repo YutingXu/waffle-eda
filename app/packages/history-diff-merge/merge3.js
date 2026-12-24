@@ -57,6 +57,14 @@ globalThis.WaffleMerge3 = (() => {
     }
     return true;
   }
+  // The boards a rule leaves out or is for (project-rules.js) are a set: what each side took out or put in counts.
+  // Undefined when the value is no such set, or when nothing would be left of it.
+  function boardSet(key, b, o, t) {
+    if (key !== "exceptBoards" && key !== "boards" || ![b, o, t].every(v => Array.isArray(v) ? v.every(id => typeof id === "string") : v === undefined && key === "exceptBoards")) return undefined;
+    const has = (v, id) => !!v?.includes(id), all = [...new Set([...o || [], ...t || []])];
+    const out = all.filter(id => has(b, id) ? has(o, id) && has(t, id) : true);
+    return out.length ? out : undefined;
+  }
   // Documents and other objects that hold id-keyed lists merge entry by entry, never as one object.
   const container = o => Object.values(o).some(v => Array.isArray(v) && v.length && keyed(v));
   // What an object is called: its kind (or its collection, "library") and its name.
@@ -209,6 +217,8 @@ globalThis.WaffleMerge3 = (() => {
       if (isObj(o) && isObj(t)) return object(isObj(b) ? b : {}, o, t, path, prefer, record);
       if ((Array.isArray(o) || o === undefined) && (Array.isArray(t) || t === undefined) && keyed(b) && keyed(o) && keyed(t) && (o || t))
         return collection(b || [], o || [], t || [], path, prefer, record);
+      const set = boardSet(path[path.length - 1], b, o, t);
+      if (set) return set;
       if (record) conflict(path, b, o, t, null);
       return clone(prefer === "theirs" ? t : o);
     }
@@ -293,6 +303,7 @@ globalThis.WaffleMerge3 = (() => {
           for (const f of sub) out.push(k + "[" + f + "]");
           continue;
         }
+        if (boardSet(k, b[k], o[k], t[k])) continue;
         out.push(k);
       }
       return out;

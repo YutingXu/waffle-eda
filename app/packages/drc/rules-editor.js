@@ -62,7 +62,8 @@ globalThis.WaffleRulesEditor = (() => {
     }
     const allBoards=project.documents.filter(x=>x.kind==="pcb");
     const book=P?P.book(project):null,extras=new Map();
-    if(book)for(const r of book.list)if(!P.isErc(r.type)&&r.where!=="schematic"&&P.appliesToBoard(r,doc.id)){const x={};for(const k of ["severity","where","boards","exceptBoards","origin"])if(r[k]!==undefined)x[k]=JSON.parse(JSON.stringify(r[k]));extras.set(r.id,x);}
+    const readExtras=book=>{extras.clear();for(const r of book.list)if(!P.isErc(r.type)&&r.where!=="schematic"&&P.appliesToBoard(r,doc.id)){const x={};for(const k of ["severity","where","boards","exceptBoards","origin"])if(r[k]!==undefined)x[k]=JSON.parse(JSON.stringify(r[k]));extras.set(r.id,x);}};
+    if(book)readExtras(book);
     const copyRules=rules=>JSON.parse(JSON.stringify(rules));
     let ercWork=book?copyRules(book.list.filter(r=>P.isErc(r.type)&&r.type!==P.CALCULATION)):[];
     const calcRules=book?copyRules(book.list.filter(r=>r.type===P.CALCULATION)):[],calcDefaults={...book?.calculationTolerances};
@@ -922,6 +923,7 @@ globalThis.WaffleRulesEditor = (() => {
         if(nextCheckSel)doc.ruleCheckSelection=nextCheckSel;
         else delete doc.ruleCheckSelection;
       };
+      let ids=null;
       if(writesRules||sourcesChanged||checkSelChanged)A.editOrThrow(ctx,()=>{
         let adopted;
         if(sourcesChanged){
@@ -932,6 +934,9 @@ globalThis.WaffleRulesEditor = (() => {
           // The project rule book: this board's rules and the schematic rules.
           const commit=()=>{
             P.edit(project,b=>{P.setBoard(b,project,doc,JSON.parse(json),extras);P.setErc(b,[...ercWork,...b.list.filter(r=>r.type===P.CALCULATION)]);});
+            // The default rules, and this board's own copy of a shared rule, are stored under new ids; names are unique here.
+            const now=new Map(stored(doc,project).list.map(r=>[r.name,r.id]));
+            ids=new Map(data.list.map(r=>[r.id,now.get(r.name)]));
             applyCheckSel();
           };
           if(!sourcesChanged&&sourceAdoption?.rules===json&&sourceAdoption.extras===extrasNow)adoptSourcePours(doc,project,ctx.defs,commit);
@@ -939,7 +944,8 @@ globalThis.WaffleRulesEditor = (() => {
         }else if(checkSelChanged){
           applyCheckSel();
         }
-        for(const {target,entry} of fieldDrafts.values())globalThis.WaffleNumericFields.remember(project,target,entry);
+        const at=t=>({...t,ruleId:ids.get(t.ruleId)??t.ruleId});
+        for(const {target,entry} of fieldDrafts.values())globalThis.WaffleNumericFields.remember(project,at(target),entry&&{...entry,target:at(entry.target)});
         if(calculationChanged)P.edit(project,b=>P.setCalculationOptions(b,calcRules,calcBase,calcDefaults,calcDefaultsBase));
         if(adopted){
           if(sources.length!==openedSources.length||sources.some((line,i)=>line!==openedSources[i]))doc.sourceRulesReplaced=true;
@@ -959,8 +965,13 @@ globalThis.WaffleRulesEditor = (() => {
       },undefined,[{doc,items:[],fields:true},{fields:true}]);
       if(fieldDrafts.size){fieldDrafts.clear();globalThis.WaffleNumericFields.attachHost(globalThis.WaffleNavHost);}
       if(writesRules)openedRules=stored(doc,project);
+      if(ids&&[...ids].some(([from,to])=>from!==to)){
+        working=migrate(openedRules);readExtras(P.book(project));
+        if(sel.kind==="rule")sel={...sel,id:ids.get(sel.id)??sel.id};
+        paintTree();paintPane();
+      }
       calcBase=copyRules(calcRules);calcDefaultsBase={...calcDefaults};
-      baseline=json;savedDraft=snapshot();extrasBase=extrasNow;ercBase=ercNow;checkSelBase=checkSelNow;sourceAdoption=null;return true;
+      baseline=JSON.stringify(normalize(working));extrasBase=JSON.stringify([...extras]);savedDraft=snapshot();ercBase=ercNow;checkSelBase=checkSelNow;sourceAdoption=null;return true;
     }
     // ---- project rule fields: severity, and (with several boards) the boards a rule applies to
     function v3Fields(r){

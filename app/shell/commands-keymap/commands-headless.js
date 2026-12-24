@@ -736,6 +736,7 @@ globalThis.WaffleCommandsHeadless = (() => {
           fail("Cannot delete " + doc.name + ": referenced by " + other.kind + " " + other.name + ".");
       }
       p.documents = p.documents.filter(d => d !== doc);
+      if (doc.kind === "pcb" && p.rules) need("WaffleProjectRules", "kernel/records/project-rules.js").dropBoards(p, [doc.id]);
       return {document_id: doc.id, kind: doc.kind, name: doc.name, remaining: p.documents.length};
     }},
     rename_project: {run(p, a) {

@@ -431,6 +431,25 @@ function run() {
     console.log("merge3: 20k labels, 10k moved across sheets, merged in " + ms + " ms");
     assert.ok(ms < 20000);
   }
+  // The boards a rule leaves out are a set: each side taking one board off a rule merges to both off, with no choice to make.
+  {
+    const design = clone(base), rule = {id: "r1", type: "clearance", name: "Clearance", enabled: true, priority: 1, gap: .2};
+    design.rules = {format: "atrium-rules", version: 3, units: "mm", list: [rule, {...rule, id: "r2", name: "Two", boards: ["a", "b"]}]};
+    const ours = clone(design), theirs = clone(design);
+    ours.rules.list[0].exceptBoards = ["a"]; theirs.rules.list[0].exceptBoards = ["b"];
+    ours.rules.list[1].boards = ["b"]; theirs.rules.list[1].boards = ["a", "b", "c"];
+    let r = M.merge(design, ours, theirs);
+    assert.equal(r.conflicts.length, 0);
+    assert.deepEqual([r.project.rules.list[0].exceptBoards.slice().sort(), r.project.rules.list[1].boards.slice().sort()], [["a", "b"], ["b", "c"]]);
+    // Each side taking a different board off a rule for two leaves it none: that is a choice.
+    theirs.rules.list[1].boards = ["a"];
+    assert.equal(M.merge(design, ours, theirs).conflicts.length, 1);
+    // A value changed on both sides is still one.
+    ours.rules.list[0].gap = .3; theirs.rules.list[0].gap = .4; theirs.rules.list[1].boards = ["a", "b"];
+    r = M.merge(design, ours, theirs);
+    assert.equal(r.conflicts.length, 1);
+    assert.deepEqual(r.project.rules.list[0].exceptBoards.slice().sort(), ["a", "b"]);
+  }
   // 6. Speed: two sides each moving 200 parts of a 25.6k-object board.
   {
     require("../pcb/dense-board.js");
