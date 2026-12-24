@@ -445,7 +445,7 @@ globalThis.WaffleFolderProjectUI = (() => {
         checkRecovery();
       };
       // (Closing the project can end a drag: that edit is recorded, for the draft, before the session stops listening.)
-      ctx.adopt(session, () => { journal.settleLater(); off(); subscribed(); return session.close().catch(() => {}); }, {fromSave, nativeHost:H === globalThis.WaffleHost});
+      ctx.adopt(session, () => { journal?.settleLater(); off(); subscribed(); return session.close().catch(() => {}); }, {fromSave, nativeHost:H === globalThis.WaffleHost});
       journal = U.currentInstance();
       if (session.dirty) ctx.dirty(true);
       fileSession = editor.fileSession();
