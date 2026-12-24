@@ -141,6 +141,10 @@ assert.ok(undone > (quick ? 40 : 300) && unnamed > (quick ? 5 : 60), JSON.string
   assert.equal(again(() => { doc.items.pop(); }), true, "an object went");
   assert.equal(again(() => { track.name = "Nothing"; }), true, "an object was named");
   assert.equal(last.diagnostics.length, 0, "and the scope is bound");
+  assert.equal(again(() => { delete track.name; }), true, "its name went");
+  assert.ok(last.diagnostics.length);
+  assert.equal(again(() => { track.ref = "Nothing"; }), true, "it got a designator");
+  assert.equal(last.diagnostics.length, 0, "which binds the scope as well");
 }
 // One whose anchor has no geometry may have it after any edit.
 {

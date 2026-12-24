@@ -1190,7 +1190,7 @@ globalThis.WaffleRules = (() => {
   const signalsOf=(board,project,o)=>{try{return globalThis.WaffleSignals?.scopeEnv?.(board,project,o)||null;}catch{return null;}};
   const classesOf=(board,project,o)=>{try{return globalThis.WaffleComponentClasses?.map?.(board,project,o)||null;}catch{return null;}};
   const partFacts=p=>p?.kind==="part"?JSON.stringify([p.ref,p.pinNets,p.parameters,p.def,p.link]):"";
-  const knownBy=i=>i?JSON.stringify([i.kind,i.ref,i.name,i.net])+partFacts(i):"";
+  const knownBy=i=>i?JSON.stringify([i.ref,i.name]):"";
   function frozenChanged(R,S,hasPart){
     for(const k of R.dependencies||[]){
       if(k.startsWith("geometry:")||k.startsWith("measurement:"))return true;
