@@ -35,12 +35,15 @@ const SPELLINGS = {
 const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
 // A Top-Middle-Bottom stack: its middle row is no layer, and is Mid by any name.
 const stacked = (name, outer, mid) => ({stackMode: "tmb", padStack: {[name("Top")]: outer, Mid: mid, [name("Bottom")]: outer}});
+const body = (name, layer) => ({type: "extruded", modelType: "0", layer: name(layer), side: "Top", ownerSide: "Top", sourceRecord: "", identifier: "", modelId: "", at: [0, 0], angle: 0, dz: 0, minZ: 0, maxZ: 1,
+  rotation: [0, 0, 0], rings: [rect(-1, -1, 1, 1)]});
 function definition(name) {
   return {id: "def", name: "Tile", prefix: "U", footprint: {name: "Tile",
     pads: [{number: "1", x: -1.5, y: 0, w: 1, h: 1, shape: "rect"}, {number: "2", x: 1.5, y: 0, w: 1, h: 1, shape: "rect", layer: name("Top")},
       {number: "3", x: 0, y: 1.5, w: 1.6, h: 1.6, drill: .8, plated: true, shape: "round", layer: name("Multi"), ...stacked(name, {w: 1.6, h: 1.6}, {w: 1.2, h: 1.2})}],
     shapes: [{kind: "path", layer: name("Silk"), width: .15, points: [[-2, -1], [2, -1]]}, {kind: "path", layer: name("Mechanical"), width: .1, points: [[-2, 1], [2, 1]]},
-      {kind: "path", layer: name("Mechanical 2"), width: .1, points: [[-2, 1.2], [2, 1.2]]}]}};
+      {kind: "path", layer: name("Mechanical 2"), width: .1, points: [[-2, 1.2], [2, 1.2]]}],
+    bodyModelVersion: 1, bodies3d: [body(name, "Mechanical"), body(name, "Mechanical 2")]}};
 }
 // Items an earlier build could not read by these names: copper of three nets that cross or touch, a blind via, a pour
 // with a cutout, a keep-out with a track through it, legend over a pad, mask and paste artwork, a part on the bottom.
@@ -61,7 +64,7 @@ function items(name) {
     at("mask", "graphic", "Top mask", {width: .2, fill: true, closed: true, points: rect(2, 14, 4, 16)}),
     at("paste", "graphic", "Top paste", {width: .2, fill: true, closed: true, points: rect(5, 14, 7, 16)}),
     at("fab", "graphic", "Mechanical 2", {width: .2, points: [[2, 18], [8, 18]]}),
-    at("part", "part", "Bottom", {def: "def", ref: "U1", value: "Tile", x: 18, y: 14, angle: 0, showRef: false, pinNets: {1: "C", 2: "A", 3: "C"}})
+    at("part", "part", "Bottom", {def: "def", ref: "U1", value: "Tile", x: 18, y: 14, angle: 0, showRef: false, pinNets: {1: "C", 2: "A", 3: "C"}, bodies3d: [body(name, "Mechanical")]})
   ];
 }
 // A rule book with a width for one layer and no routing on another.
@@ -74,6 +77,7 @@ function rules(name) {
 function design(name, itemName = name) {
   const p = A.project("Layers", [definition(name)]), d = p.documents.find(x => x.kind === "pcb");
   p.id = "project"; p.documents = [d]; d.id = "board"; d.name = "Board"; d.outline = rect(0, 0, 30, 20);
+  d.bodyModelVersion = 1; d.bodies3d = [body(name, "Mechanical")];
   d.stackup = {version: 1, layers: WaffleStackup.preset("4").layers.map(l => l.key ? {...l, key: name(l.key)} : l), drillPairs: [{from: name("Top"), to: name("Inner 1")}],
     backdrillPairs: [{side: "bottom", toLayer: name("Inner 1"), stubMax: .15}, {side: "top", stopLayer: name("Inner 2")}, {from: name("Bottom"), to: name("Inner 2")}],
     impedanceProfiles: [{id: "p50", name: "50R", type: "single", target: 50, tolerance: 10, layers: {[name("Top")]: {enabled: true, reference: [null, name("Inner 1")], width: .35, etch: 0}}}]};
@@ -102,6 +106,8 @@ function outcome(p) {
     drc: text(WaffleRules.drc(d, defs, WaffleRules.effective(d, p), {project: p, limit: 1000, connections: () => connections}).violations.map(v => [v.type, v.actual ?? null, v.id, v.otherId ?? ""])).map(([type, actual, ...ids]) => [type, actual, ...ids.sort()].join()).sort(),
     nets: text([connections.airwires?.length ?? null, connections.shorts?.length ?? null, connections.islands?.length ?? null]),
     pours: P.stale(d, defs, {project: p}).length,
+    bodies: [...WaffleAltiumExport.exportBoard(p, d).content.matchAll(/RECORD=ComponentBody[^\r\n]*?\|LAYER=([^|]*)/g)].map(m => m[1]),
+    libraryBodies: [...new TextDecoder("latin1").decode(WaffleAltiumExport.exportPcbLib(p, {name: "Tile"}).bytes).matchAll(/V7_LAYER=([^|\0]*)\|[^\0]{0,200}?ARCRESOLUTION/g)].map(m => m[1]),
     profiles: WaffleStackup.impedanceProfiles(d, defs), backdrills: WaffleStackup.backdrillPairs(d, defs),
     delays: d.timing.viaDelays.pairs, templates: ["own", "shared"].map(id => WaffleViaStack.applyTemplate({id: "v", kind: "via"}, WaffleViaStack.find(d, id, p))), sets: p.ruleSets.sets.map(set => set.rules.list.map(r => [r.type, r.layers, r.excluded]))
   };
@@ -110,7 +116,7 @@ function outcome(p) {
 // The empty board with its library, its stack-up and its objects as someone else names their layers.
 function renamed(p, name) {
   const next = copy(p), from = design(name);
-  next.library = from.library; boardOf(next).stackup = from.documents[0].stackup; boardOf(next).items = from.documents[0].items;
+  next.library = from.library; boardOf(next).bodies3d = from.documents[0].bodies3d; boardOf(next).stackup = from.documents[0].stackup; boardOf(next).items = from.documents[0].items;
   boardOf(next).viaTemplates = from.documents[0].viaTemplates;
   for (const field of ["rules", "ruleSets", "viaTemplates"]) next[field] = from[field];
   return next;
@@ -188,6 +194,7 @@ async function main() {
   const wanted = outcome(design(plain));
   for (const type of ["width", "routingLayers"]) assert.ok(wanted.drc.some(v => v.startsWith(type + ",")), type);
   assert.equal(wanted.profiles[0].layers.Top.width, .35);
+  assert.deepEqual([wanted.bodies, wanted.libraryBodies], [["MECHANICAL1", "MECHANICAL1"], ["MECHANICAL1", "MECHANICAL2"]]);
   assert.deepEqual(wanted.backdrills.filter(b => b.defined).map(b => [b.side, b.toLayer]), [["top", "Inner 2"], ["bottom", "Inner 1"], ["bottom", "Inner 2"]]);
   assert.ok(wanted.drc.length > 3 && Object.keys(wanted.files).length > 8, "the board has something to compare");
   for (const [door, open] of Object.entries(DOORS)) {
@@ -201,7 +208,7 @@ async function main() {
   }
 
   const old = earlier(), files = folder(old);
-  assert.deepEqual([...files.values()].map(named), [0, 2, 1], "the board and its library have the name");
+  assert.deepEqual([...files.values()].map(named), [0, 4, 2], "the board and its library have the name");
   const store = WaffleBrowserProject.create("Layers.waffle", files);
   const reopen = async () => {
     const open = await session(store);
@@ -223,7 +230,9 @@ async function main() {
     const {d, open} = at;
     assert.equal(d.items.find(i => i.id === "note").layer, "Mechanical");
     assert.deepEqual(d.layerNames, {Mechanical: "Board Shape"});
-    assert.equal(open.project.library[0].footprint.shapes[1].layer, "Mechanical");
+    const [def] = open.project.library;
+    assert.equal(def.footprint.shapes[1].layer, "Mechanical");
+    assert.deepEqual([def.footprint, d.items.find(i => i.id === "part"), d].map(owner => owner.bodies3d[0].layer), Array(3).fill("Mechanical"));
     assert.deepEqual(open.project.rules.list.find(r => r.id === WIDE).layers, {Top: {widthMin: .3}});
     assert.equal(open.dirty, false);
   });
@@ -247,17 +256,17 @@ async function main() {
   {
     const edit = async change => { const {d, open} = at, n = d.items.findIndex(i => i.id === "note"); d.items[n] = {...d.items[n], ...change};
       open.record([{id: "board", kind: "pcb", put: [JSON.stringify(d.items[n])]}]); await open.save({all: true}); };
-    await edit({layer: "Mechanical 2"}); assert.equal(inFile(), 1);
+    await edit({layer: "Mechanical 2"}); assert.equal(inFile(), 3);
     await edit({layer: "Mechanical"});
     const hash = WaffleRelease.designHash(at.project);
     at = await reopen(); held(at, "an object moved off the layer and back");
-    assert.equal(WaffleRelease.designHash(at.project), hash); assert.equal(inFile(), 2);
+    assert.equal(WaffleRelease.designHash(at.project), hash); assert.equal(inFile(), 4);
     const {items, ...settings} = at.d; void items;
     at.d.grid = settings.grid = .4; at.open.record([{id: "board", kind: "pcb", settings}]);
     const after = WaffleRelease.designHash(at.project);
     await at.open.save({all: true}); at = await reopen(); held(at, "the board's settings changed");
-    assert.equal(at.d.grid, .4); assert.equal(WaffleRelease.designHash(at.project), after); assert.equal(inFile(), 2);
-    assert.deepEqual(filesOf(at.project).map(([, bytes]) => named(bytes)), [0, 2, 1]);
+    assert.equal(at.d.grid, .4); assert.equal(WaffleRelease.designHash(at.project), after); assert.equal(inFile(), 4);
+    assert.deepEqual(filesOf(at.project).map(([, bytes]) => named(bytes)), [0, 4, 2]);
     assert.match(text(filesOf(at.project)[0][1]), /"Top Layer"/, "and its rules");
     // The project's own settings, with those rules.
     const rows = () => text(fileBytes("Layers.waffle")).split("Top Layer").length - 1, before = rows();

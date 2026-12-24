@@ -982,7 +982,7 @@ globalThis.WaffleLibrary = (() => {
       WaffleFootprintWizard.checkPreset(a.family, a.preset);
       def = WaffleFootprintWizard.generate({family: a.family, ...(a.preset ? {preset: a.preset} : {}), density: a.density || "B", ...(a.dims || {}), symbol: a.add_symbol !== false});
     } else if (isObj(a.footprint)) {
-      const fp = JSON.parse(JSON.stringify(a.footprint));
+      let fp = JSON.parse(JSON.stringify(a.footprint));
       const finite = n => typeof n === "number" && Number.isFinite(n);
       const LAYER_HINTS = {
         "crtyd": "Mechanical 15", "f.crtyd": "Mechanical 15", "b.crtyd": "Mechanical 16", "courtyard": "Mechanical 15",
@@ -1036,12 +1036,12 @@ globalThis.WaffleLibrary = (() => {
           if (hint) throw Error(at + ".layer: unsupported layer " + JSON.stringify(s.layer) + " (use " + JSON.stringify(hint) + "; canonical layers: Silk, Bottom silk, Top, Bottom, Mechanical 13, Mechanical 15, Keepout).");
         }
       }
-      for (const field of ["pads", "shapes"]) fp[field] = (fp[field] || []).map((row, i) => WaffleLayers.withLayers(row, name => {
+      fp = WaffleLayers.footprintWith({...fp, shapes: fp.shapes || []}, (field, i) => name => {
         const key = WaffleLayers.key(name);
         if (!key) throw Error("footprint." + field + "[" + i + "].layer: " + JSON.stringify(name) + " is no layer.");
         return key;
-      }));
-      fp.pads = fp.pads.map(p => ({drill: 0, angle: 0, shape: "roundrect", ...p, number: String(p.number ?? "")}));
+      });
+      fp.pads = (fp.pads || []).map(p => ({drill: 0, angle: 0, shape: "roundrect", ...p, number: String(p.number ?? "")}));
       def = {id: A.id(), name: a.name || fp.name || "Footprint", prefix: a.prefix || "U", value: "", category: "Footprints", footprint: fp};
       if (!fp.name) fp.name = def.name;
       if (a.add_symbol) { const s = symbolForFootprint(fp, {prefix: def.prefix}); if (s) { def.symbol = s.symbol; if (s.schDrawing) def.schDrawing = s.schDrawing; } }

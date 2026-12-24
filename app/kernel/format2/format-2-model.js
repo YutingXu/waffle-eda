@@ -579,6 +579,8 @@ globalThis.WaffleFormat2Model = (() => {
             const {links, ...sourceRegion} = value;
             geometry = sourceRegion;
           }
+          // The addresses in saved imports are made over the name that earlier builds gave Mechanical 1.
+          geometry = Layers.withLayers(geometry, key => key === "Mechanical" ? Layers.name(key) : key);
           const digest = exactAddress(geometry, exact);
           const occurrence = duplicates.get(digest) ?? 0;
           duplicates.set(digest, occurrence + 1);

@@ -50,8 +50,8 @@ globalThis.WaffleLayers = (() => {
   const each=(list,f)=>{if(!Array.isArray(list))return list;const next=list.map(f);return next.some((r,i)=>r!==list[i])?next:list;};
   const withField=(owner,k,value)=>value===owner[k]?owner:{...owner,[k]:value};
   const fieldsBy=(map,f)=>Object.keys(map).reduce((out,k)=>withField(out,k,f(map[k])),map);
-  // A row (a board object, a footprint's pad or shape, a label row) with to(name) for every layer it names: the
-  // row itself when that changes nothing, else a copy. (Mid, in the stack of a pad or via, is every layer between the
+  // A row (a board object, a footprint's pad or shape, a label row, a 3D body) with to(name) for every layer
+  // it names: the row itself when that changes nothing, else a copy. (Mid, in the stack of a pad or via, is every layer between the
   // outer two: a row of the stack, no layer.)
   function withLayers(row,to){
     let out=row;
@@ -66,16 +66,16 @@ globalThis.WaffleLayers = (() => {
       else if(b.toLayer!=null)set("backdrill",inner(b));
       else if(sides.some(([k,v])=>v!==b[k]))set("backdrill",Object.fromEntries(sides));
     }
-    for(const k of ["boardLabels","hiddenBoardLabels"])if(row[k])set(k,each(row[k],inner));
+    for(const k of ["boardLabels","hiddenBoardLabels","bodies3d"])if(row[k])set(k,each(row[k],inner));
     return out;
   }
-  // The names a board's objects and settings, or a definition's pads and shapes, had before they were read as keys:
+  // The names a board's objects and settings, or the rows of a definition's footprints, had before they were read as keys:
   // layerSpellings = {name: [row]}, a row being an object's ID, a setting's field or a place in the footprint. The field
   // is never saved: a save writes the names again (itemAsWritten, settingsAsWritten, definitionAsWritten), so the
   // file and the session name a layer alike. Signatures made over the names are compared with it (asWritten).
   // Most rows name their layers by key: those cost three lookups and no copy.
   const isKey=value=>value==null||known.has(value);
-  const inKeys=row=>isKey(row.layer)&&isKey(row.fromLayer)&&isKey(row.toLayer)&&!row.padStack&&!row.backdrill&&!row.boardLabels&&!row.hiddenBoardLabels;
+  const inKeys=row=>isKey(row.layer)&&isKey(row.fromLayer)&&isKey(row.toLayer)&&!row.padStack&&!row.backdrill&&!row.boardLabels&&!row.hiddenBoardLabels&&!row.bodies3d;
   const reader=(id,spellings)=>name=>{
     const k=keyed(name);
     if(k!==name){const list=spellings[name]||=[];if(list.at(-1)!==id)list.push(id);}
@@ -95,16 +95,21 @@ globalThis.WaffleLayers = (() => {
     for(const [name,list] of Object.entries(spellings))all[name]=[...new Set([...all[name]||[],...list])];
     owner.layerSpellings=all;
   };
+  // A footprint's rows, by field, and a footprint with toOf(field, n) for each of them (null: as it is): the footprint
+  // itself when that changes nothing.
+  const ROWS=["pads","shapes","bodies3d"];
+  const footprintWith=(fp,toOf)=>fp&&ROWS.reduce((out,field)=>withField(out,field,each(fp[field],(row,i)=>{
+    const to=row&&toOf(field,i);return to?withLayers(row,to):row;})),fp);
   const footprints=def=>[["footprint",def.footprint],...(Array.isArray(def.footprints)?def.footprints:[]).map((fp,i)=>["footprints/"+i,fp])];
   function readDefinition(def){
     if(!def||typeof def!=="object")return def;
     const spellings={};
-    for(const [at,fp] of footprints(def))for(const field of ["pads","shapes"])readList(fp,field,spellings,(_,i)=>at+"/"+field+"/"+i);
+    for(const [at,fp] of footprints(def))for(const field of ROWS)readList(fp,field,spellings,(_,i)=>at+"/"+field+"/"+i);
     keep(def,spellings);
     return def;
   }
-  // What a board stores beside its objects, by field, with to(name) for every layer: the stack-up with its drill pairs,
-  // backdrill pairs and impedance profiles, poured copper and imported labels, length tuning, via templates, via delays and
+  // What a board stores beside its objects, by field, with to(name) for every layer: its own 3D bodies, the stack-up
+  // with its drill pairs, backdrill pairs and impedance profiles, poured copper and imported labels, length tuning, via templates, via delays and
   // the names its designer gave its layers.
   const placed=to=>row=>row&&typeof row==="object"?withLayers(row,to):row;
   const templates=(library,to)=>library?.list?withField(library,"list",each(library.list,placed(to))):library;
@@ -130,6 +135,7 @@ globalThis.WaffleLayers = (() => {
     },
     lengthTuning:(tuning,to)=>tuning.meanders?withField(tuning,"meanders",each(tuning.meanders,placed(to))):tuning,
     viaTemplates:templates,
+    bodies3d:(bodies,to)=>each(bodies,placed(to)),
     // (The delay of a via by its two layers, as "Top|Inner 1".)
     timing:(timing,to)=>timing.viaDelays?.pairs?withField(timing,"viaDelays",withField(timing.viaDelays,"pairs",readFields(timing.viaDelays.pairs,pair=>pair.split("|").map(to).join("|")))):timing,
     layerNames:readFields
@@ -236,8 +242,7 @@ globalThis.WaffleLayers = (() => {
   function definitionAsWritten(def,only){
     if(!def?.layerSpellings)return def;
     const {layerSpellings,...out}=def;
-    const pattern=(fp,at)=>fp&&{...fp,...Object.fromEntries(["pads","shapes"].filter(f=>Array.isArray(fp[f])).map(f=>
-      [f,fp[f].map((row,i)=>itemAsWritten(def,row,only,at+"/"+f+"/"+i))]))};
+    const pattern=(fp,at)=>footprintWith(fp,(field,i)=>writer(def,at+"/"+field+"/"+i,only));
     if(def.footprint)out.footprint=pattern(def.footprint,"footprint");
     if(Array.isArray(def.footprints))out.footprints=def.footprints.map((fp,i)=>pattern(fp,"footprints/"+i));
     return out;
@@ -321,7 +326,7 @@ globalThis.WaffleLayers = (() => {
   const partialSpan=p=>index(p.fromLayer)>=0 && index(p.toLayer)>=0 && !throughSpan(p);
   // (Text on the Keep-Out Layer is text: it keeps nothing out.)
   const isKeepout=item=>!!item&&(item.keepout===true||item.layer==="Keepout"||/^keep-?out/i.test(item.layer||""))&&item.kind!=="part"&&item.kind!=="label";
-  return Object.freeze({index,name,keys,key,boardKey,keyed,keyedList,readFields,withLayers,read,keep,readDefinition,SETTINGS,readSettings,BOOKS,readRules,readProject,
+  return Object.freeze({index,name,keys,key,boardKey,keyed,keyedList,readFields,withLayers,footprintWith,read,keep,readDefinition,SETTINGS,readSettings,BOOKS,readRules,readProject,
     itemAsWritten,settingsAsWritten,definitionAsWritten,documentAsWritten,projectAsWritten,spellingsOf,named,asWritten,signed,unknownNotes,
     padLayer,boardLayer,overlay,shapeLayer,copperInterval,copperSpan,onLayer,throughSpan,partialSpan,isKeepout});
 })();

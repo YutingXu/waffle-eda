@@ -163,6 +163,7 @@ async function pairedRepour() {
   await assert.rejects(()=>copy(saved.model,older.retained),/retained precision/,
     "a proof from the edited conversion cannot impersonate the source");
   await emptyStoredPolygon(dir);
+  await importOfAnEarlierBuild();
   await advancedEdits(dir);
   console.log("PASS paired Altium source and native repour keep independent precision, certified contours, owner and original bytes");
 }
@@ -194,6 +195,47 @@ async function advancedEdits(dir) {
   assert.ok(uRe.model.documents[0].items.find(i=>i.kind==="part"&&i.ref===part.ref).unionId);
   assert.equal(uRe.model.documents[0].items.find(i=>i.kind==="part"&&i.ref===part.ref).unionId,
     uRe.model.documents[0].items.find(i=>i.id!==part.id&&i.unionId&&i.unionId===uRe.model.documents[0].items.find(x=>x.kind==="part"&&x.ref===part.ref).unionId).unionId);
+}
+// The board with one layer of its footprints' artwork and its 3D bodies on Mechanical 1.
+function onMechanical1(bytes) {
+  const file=WaffleSourceFile.open(bytes),replacements=new Map(),field="V7_LAYER=MECHANICAL";
+  for(const [stream,layer] of [["Tracks6/Data",58],["ComponentBodies6/Data",62],["ShapeBasedComponentBodies6/Data",62]]){
+    const data=file.read(stream).slice(),v=new DataView(data.buffer);
+    for(let pos=0,end;pos<data.length;pos=end){
+      end=pos+5+v.getUint32(pos+1,true);
+      if(data[pos+5]!==layer)continue;
+      data[pos+5]=57;
+      const record=Buffer.from(data.buffer,pos,end-pos),at=record.indexOf(field);
+      if(at>=0)record.write("1",at+field.length);
+    }
+    replacements.set(stream,data);
+  }
+  return file.write(replacements);
+}
+// Earlier builds stored Mechanical 1 by that name, and addressed the exact values of a shape or a body over it.
+async function importOfAnEarlierBuild() {
+  const source={name,bytes:onMechanical1(original.bytes)};
+  const imported=received(await C.import([source],{translator:"altium"})),saved=reopenAltium(imported,source,undefined,{loadModels:false});
+  const addresses=new Set(exactRows(saved.retained.exactValues).map(row=>row.property.split("/")).filter(p=>p[1]==="footprint"&&p[2]==="shapes").map(p=>p[3]));
+  assert.equal(WaffleSourceFile.sha256(new TextEncoder().encode([...addresses].sort().join())),"8dd1324c7727dee111eb922e25046d129a3ff9001c00305c1159b20edc39f05a","the addresses are the ones of an earlier build");
+  const boardOf=p=>p.documents.find(d=>d.kind==="pcb"),older=structuredClone(saved.model),b=boardOf(older);
+  const named=row=>WaffleLayers.withLayers(row,k=>k==="Mechanical"?"Mechanical 1":k),count=()=>JSON.stringify(older).split('"Mechanical 1"').length-1;
+  b.items=b.items.map(named);
+  for(const def of older.library)def.footprint.shapes=def.footprint.shapes.map(named);
+  assert.equal(count(),92+23+4,"footprint shapes, bodies and the board's own artwork");
+  const inputs=WafflePolygonPour.polygonSignatures(b,new Map(older.library.map(d=>[d.id,d])),{project:older});
+  for(const p of b.items)if(p.copperBasis){assert.notEqual(inputs[p.id],p.copperBasis.inputs);p.copperBasis={...p.copperBasis,inputs:inputs[p.id]};}
+  Waffle.validate(older);
+  const copy=model=>C.export("altium-source-copy",model,{documentId:b.id,provenance:[saved.retained],original:source});
+  assert.deepEqual((await copy(older)).files[0].bytes,source.bytes,"the board that nobody edited");
+  // (The first edit changes one of the two pours: the other keeps the fill Altium stored.)
+  for(const edit of [items=>{items.find(i=>i.kind==="track"&&i.layer==="Top"&&!i.sourcePour).width+=.0254;},
+    items=>{const part=items.find(i=>i.kind==="part"&&i.ref==="U1");assert.ok(part.bodies3d.length);part.x+=2.54;}]) {
+    const edited=model=>{const m=structuredClone(model);edit(boardOf(m).items);return copy(m);};
+    const {files,details}=await edited(older),now=await edited(saved.model);
+    assert.deepEqual(Array.from(details.diagnostics),Array.from(now.details.diagnostics));
+    assert.deepEqual(files[0].bytes,now.files[0].bytes,"an edit writes what it writes on a board imported now");
+  }
 }
 async function emptyStoredPolygon(dir) {
   // If another polygon on the board had 0 stored islands and gains copper after an edit, it stays retained/stale instead of aborting the copy.

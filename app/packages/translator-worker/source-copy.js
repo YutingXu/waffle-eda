@@ -1104,6 +1104,9 @@ globalThis.WaffleSourceCopy = (() => {
     if(!engine || !archive)return {...none,stale:["the pour engine is not loaded"]};
     // Without the project the engine cannot read the board's rules, so its fill would not be the outputs' fill.
     if(!project)return {...none,stale:["the project's design rules were not given"]};
+    // The stored fill was signed over the layer names of the file, which these definitions no longer have beside their keys.
+    const names=new Map(project.library.map(d=>[d.id,d.layerSpellings]));
+    defs=new Map([...defs].map(([id,d])=>[id,names.get(id)?{...d,layerSpellings:names.get(id)}:d]));
     let current;
     try{current=engine.outputCopper(poured,defs,{project,evaluatedOnly:true});}
     catch(error){return {...none,stale:[error.message]};}
