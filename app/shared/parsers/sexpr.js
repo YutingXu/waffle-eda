@@ -591,6 +591,8 @@ globalThis.WaffleImportFormats = (() => {
         if (g.pads) g.pads = keep(g.pads, p => okXY(p) && fin(p.w) && p.w > 0 && fin(p.h) && p.h > 0 && (p.drill == null || fin(p.drill) && p.drill >= 0) &&
           (p.poly == null || Array.isArray(p.poly) && p.poly.every(okPoint)));
       }
+      // The text of a skipped pin goes with it.
+      if (def.schDrawing?.pins) def.schDrawing.pins = def.schDrawing.pins.filter(t => okPoint(t.start) && okPoint(t.end));
     }
     for (const doc of result.documents || []) {
       for (const i of doc.items) if (i.kind === "part") { str(i, "ref", "U?"); str(i, "value"); }

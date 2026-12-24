@@ -203,6 +203,8 @@ const run = async () => {
       {mutable: () => project, touched() {}});
     assert.deepEqual(project.library.filter(d => d.symbol).map(view), [...by.values()]);
     for (const message of lost) assert.ok(answer.untrusted_design_text.notes.includes(message + ": Rich."), message);
+    const far = K.readSymbols(`(kicad_symbol_lib (version 20241209) (symbol "Far" (property "Reference" "U") (symbol "Far_1_1" ${pin(1, 0)} ${pin(2, 1e12)})))`).symbols[0].def;
+    assert.deepEqual([far.symbol.pins.map(p => p.number), A.shownPinText(far).map(t => t.number)], [["1"], ["1"]], "a pin with an absurd position goes with its text");
     console.log("PASS one pairing for chosen files, folders and MCP: file names, duplicates, filters, stacked pins, BOM flags, fields and named losses");
   }
 
