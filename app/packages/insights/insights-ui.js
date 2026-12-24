@@ -471,7 +471,7 @@ globalThis.WaffleInsightsUI = (() => {
   function onDown(e) {
     if (!host || !enabled || e.defaultPrevented) return;
     if (card && !card.hidden && card.contains(e.target)) return;
-    if (e.target?.tagName !== "CANVAS" || e.button !== 0 || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey) { return; }
+    if (e.target?.tagName !== "CANVAS" || e.button !== 0 || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey || host.panHeld?.()) return;
     const p = paneOf(e.target), ins = p && !busy() ? markerAt(p, e.clientX, e.clientY) : null;
     if (!ins) { if (cardFor) closeCard({later: true}); return; }
     e.preventDefault(); e.stopPropagation();

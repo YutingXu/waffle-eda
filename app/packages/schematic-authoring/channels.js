@@ -3208,6 +3208,7 @@ globalThis.WaffleSchChannels = (() => {
         return lastPillBoxes.find(p => p.docId === d.id && sx >= p.rect[0] - padX && sx <= p.rect[0] + p.rect[2] + padX && sy >= p.rect[1] - padY && sy <= p.rect[1] + p.rect[3] + padY) || null;
       };
       const onDown = e => {
+        const panHeld = !!HOST.panHeld?.();
         if (explosion && !explosion.reduced) {
           const pane = activePane();
           if (pane && e.target === pane.canvas) stopExplosion();
@@ -3216,14 +3217,14 @@ globalThis.WaffleSchChannels = (() => {
         if (openCard && !insideCard(openCard, e.target)) {
           const pane = activePane();
           const onCanvas = !!pane && e.target === pane.canvas;
-          // A press that pans or zooms the canvas (another button, touch, the Pan tool) leaves the card open.
-          const panning = onCanvas && (e.button !== 0 || e.pointerType === "touch" || HOST.tool?.() === "pan");
+          // A press that pans or zooms the canvas (another button, touch, the Pan tool or its key) leaves the card open.
+          const panning = onCanvas && (panHeld || e.button !== 0 || e.pointerType === "touch" || HOST.tool?.() === "pan");
           if (!panning && !(onCanvas && pillAt(pane, e))) {
             if (groupPopover) closeGroupPopover();
             if (session) closeSession();
           }
         }
-        if (!picker && e.button === 0) {
+        if (!picker && e.button === 0 && !panHeld) {
           const pane = activePane();
           if (pane && e.target === pane.canvas) {
             const hitPill = pillAt(pane, e);
@@ -3239,7 +3240,7 @@ globalThis.WaffleSchChannels = (() => {
         const pane = activePane();
         if (!pane || e.target !== pane.canvas) return;
         if (e.button === 2) { e.preventDefault(); e.stopPropagation(); stopPicker(false); return; }
-        if (e.button !== 0) return;
+        if (e.button !== 0 || panHeld) return;
         e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.();
         const p = worldAt(pane, e);
         if (!picker.a) {
@@ -3291,7 +3292,8 @@ globalThis.WaffleSchChannels = (() => {
             HOST.redrawOverlay?.();
           }
         }
-        if (!picker || !picker.a || picker.followStop) return;
+        // (A drag that began with another press pans.)
+        if (!picker || !picker.a || picker.followStop || e.buttons && !picker.downScreen) return;
         const pane = activePane();
         if (!pane) return;
         e.stopPropagation();

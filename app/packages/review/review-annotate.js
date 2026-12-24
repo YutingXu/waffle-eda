@@ -475,7 +475,7 @@ globalThis.WaffleReviewAnnotate = (() => {
   function onDown(e) {
     if (!on || e.button !== 0) return;
     const pane = activePane(e.target);
-    if (!pane) return;
+    if (!pane || host.panHeld?.()) return;
     // A comment pin under the pointer opens its thread (review-comments-ui.js handles the click).
     if (RCUI().pinAt?.(pane, e.clientX, e.clientY)) return;
     e.preventDefault(); e.stopImmediatePropagation();
@@ -548,7 +548,7 @@ globalThis.WaffleReviewAnnotate = (() => {
     if (S.drag) dropArea();
     else if (S.locked) { closeComposer(); unlock(); }
     else exit();
-  }};
+  }, get commands() { return on ? {delete: () => host.info("Nothing is deleted while you annotate. Escape ends Annotate mode.")} : null; }};
   function onKey(e) {
     const t = e.target;
     if (!on || t !== document.body && t?.tagName !== "CANVAS" && t !== document.documentElement) return;

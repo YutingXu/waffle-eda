@@ -33,18 +33,19 @@ function edits(h, set, f, text) {
 
 // The commands whose keys changed on purpose since 0.8.7, by set, in key or in context. All others have the keys they had there,
 // and some gained one. A map from 0.8.7 has the new key at once where the user left the old one alone (`turned`).
-const NUDGE = ["left", "right", "up", "down"].flatMap(d => ["nudge-" + d, "nudge-" + d + "-10"]), HELD = ["mirror-x", "mirror-y", "flip-side", "view-config"];
+const NUDGE = ["left", "right", "up", "down"].flatMap(d => ["nudge-" + d, "nudge-" + d + "-10"]), HELD = ["mirror-x", "mirror-y", "flip-side", "view-config"],
+  DRAWN = ["delete", "route-back", "route-bend", "route-mode"]; // also the corners of a line drawn on a board
 // Altium's tuning keys: amplitude and mitre exchanged theirs. KiCad's own keys: the commands that had them, and those that moved to one.
 const TUNING = {"length-amplitude-down": ",", "length-amplitude-up": ".", "length-miter-down": "1", "length-miter-up": "2"}, DIRECTIONS = ["left", "right", "up", "down"];
 const KICAD = {"paste-special": "Mod+Shift+V", "rotate-ccw": "R", "rotate-cw": "Shift+R", lock: "L", unlock: "L", "swap-variant-pick": "F", via: "Mod+Shift+V>Mod+Shift+X", "sch-power": "P", "sch-port": "H", "sch-offsheet": "Mod+L",
   "sch-sheet-symbol": "S", "sch-bus": "B", "sch-bus-entry": "Z", "sch-noerc": "Q", "sch-text": "T", "sch-line": "I", "sch-hierarchy-up": "Alt+Up Alt+Backspace", "pcb-pour-cutout": "Shift+C", "route-bend": "/",
   "length-amplitude-down": "4", "length-amplitude-up": "3", "length-gap-down": "2", "length-gap-up": "1", "length-properties": "Mod+L", "zoom-out": "F2>Mod+-", "zoom-in-pointer": "F1", "zoom-out-pointer": "F2",
   "layer-mode": "H", "layer-next": "+", "layer-prev": "-", ...Object.fromEntries(DIRECTIONS.flatMap(d => { const arrow = d[0].toUpperCase() + d.slice(1); return [["cursor-" + d + "-10", "Mod+" + arrow], ["camera-pan-" + d, "Shift+" + arrow]]; }))};
-const ON_PURPOSE = {altium: ["deselect", "label", "move-corner-mode", "move-properties", ...Object.keys(TUNING), ...HELD, ...NUDGE], classic: ["deselect", "label", ...HELD, ...NUDGE],
+const ON_PURPOSE = {altium: ["deselect", "label", "move-corner-mode", "move-properties", ...Object.keys(TUNING), ...DRAWN, "pan-hold", ...HELD, ...NUDGE], classic: ["deselect", "label", ...DRAWN, "pan-hold", ...HELD, ...NUDGE],
   kicad: ["align-left", "annotate", "command-palette", "cross-probe", "distribute-h", "distribute-v", "drc", "duplicate", "fit-document", "flip-board", "insert-palette", "junction", "label", "lasso-select", "layer-controls",
     "library", "pan", "query-clear", "rotate", "rotate-cw", "route", "swap-library", "swap-variant-pick", "via", "zoom-in", "zoom-out", ...["power", "port", "offsheet", "sheet-symbol", "sheet-entry", "bus", "bus-entry", "noerc", "text",
-    "textframe", "note", "line", "rect", "arc", "polygon", "image", "hierarchy-up"].map(x => "sch-" + x), ...["amplitude-down", "amplitude-up", "gap-down", "gap-up"].map(x => "length-" + x), ...DIRECTIONS.map(d => "cursor-" + d + "-10"), ...HELD, ...NUDGE],
-  allegro: ["command-bar", "label", "move-corner-mode", "move-properties", "rubber-stamp", ...Object.keys(TUNING), ...HELD, ...NUDGE], modern: ["move-corner-mode", "move-properties", "rotate-ccw", "rotate-cw", "route", ...HELD]};
+    "textframe", "note", "line", "rect", "arc", "polygon", "image", "hierarchy-up"].map(x => "sch-" + x), ...["amplitude-down", "amplitude-up", "gap-down", "gap-up"].map(x => "length-" + x), ...DIRECTIONS.map(d => "cursor-" + d + "-10"), ...DRAWN, "pan-hold", ...HELD, ...NUDGE],
+  allegro: ["command-bar", "label", "move-corner-mode", "move-properties", "rubber-stamp", ...Object.keys(TUNING), ...DRAWN, "pan-hold", ...HELD, ...NUDGE], modern: ["move-corner-mode", "move-properties", "rotate-ccw", "rotate-cw", "route", ...DRAWN, ...HELD]};
 ON_PURPOSE.vscode = ON_PURPOSE.rts = ON_PURPOSE.altium;
 const theirs = {}, ours = {}, like = r => r.replace("Ctrl+", "Mod+").split(" [")[0];
 for (const s of SETS) {
@@ -58,7 +59,13 @@ const passed = (set, id, list) => (PASSED_ON[set]?.[id]?.split(" ") || []).flatM
   const [from, to = from] = word.split(">"), had = theirs[set][id];
   return had.length && !had.some(r => list.includes(r) && (from === to || keyOf(r) === from)) ? [] : ours[set][id].filter(r => keyOf(r) === to && !list.includes(r) && !had.some(o => like(o) === to));
 });
-const turned = (set, id, list) => [...list.flatMap(r => theirs[set][id].includes(r) && !ours[set][id].includes(r) ? ours[set][id].find(n => like(n) === like(r)) ?? [] : r), ...list.length ? passed(set, id, list) : []];
+// The contexts that have grown since. A key the user gave a command, with the context that the set's own key had there, has the new one.
+const LINE = ["routing", "routing || corners"], ARROWS = ["canvas && selection", "(canvas || view3d) && selection"];
+const GROWN = {"route-bend": LINE, "route-mode": LINE, "route-back": LINE, delete: ["!placing && selection", "!placing && selection || takesBack"], ...Object.fromEntries(NUDGE.map(id => [id, ARROWS])),
+  ...Object.fromEntries(["mirror-x", "mirror-y"].map(id => [id, ["schematic && (selection || placing || dragging)", "schematic && (selection || placing || carrying)"]])),
+  "move-corner-mode": ["(dragging || sticky) && !routing && !rotatable", "(dragging || carrying) && !routing && !rotatable"], "move-properties": ["canvas && (dragging || sticky) && !canProperties && !tuning", "canvas && (carrying || dragging || placing) && !canProperties && !tuning"]};
+const grown = (set, id, r) => { const [was, is] = GROWN[id] || [], has = (list, when) => list.some(o => o.endsWith(" [" + when + "]")); return r === keyOf(r) + " [" + was + "]" && !ours[set][id].includes(r) && has(theirs[set][id], was) && has(ours[set][id], is) ? keyOf(r) + " [" + is + "]" : r; };
+const turned = (set, id, list) => [...list.flatMap(r => theirs[set][id].includes(r) && !ours[set][id].includes(r) ? ours[set][id].find(n => like(n) === like(r)) ?? [] : grown(set, id, r)), ...list.length ? passed(set, id, list) : []];
 
 // ---- 1. A key added or removed in one set holds in every set, also after an edit there; other keys keep their flags
 for (const from of SETS) {
@@ -127,14 +134,33 @@ now.read(JSON.stringify({format: "atrium-keys", version: 1, preset: "classic", b
 same(rows(N, "nudge-left"), [X]); N.setPreset("altium"); assert.ok(rows(N, "nudge-left").includes("Mod+Left [(canvas || view3d) && selection]"));
 // Mod+arrow, replaced in a set that had it in 0.8.7 or in a build before these keys, leaves the Ctrl+arrow of the other two sets. There it can be removed too.
 for (const set of SETS.filter(s => /^(altium|vscode|allegro|rts)$/.test(s))) for (const id of ["nudge-left", "nudge-up-10"]) {
-  const key = id === "nudge-left" ? "Left" : "Shift+Up", when = " [canvas && selection]", context = set => ours[set][id][0].slice(keyOf(ours[set][id][0]).length);
-  const row = {key: "Mod+" + key, when: "canvas && selection"}, x = {key: X, when: row.when};
+  const key = id === "nudge-left" ? "Left" : "Shift+Up", context = set => ours[set][id][0].slice(keyOf(ours[set][id][0]).length);
+  const row = {key: "Mod+" + key, when: "canvas && selection"}, x = {key: X, when: row.when}, own = X + " [" + ARROWS[1] + "]";
   O.resetAll(); O.setPreset(set); O.replaceBinding(id, 0, X);
   for (const text of [old.text(), JSON.stringify({format: "atrium-keys", version: 1, preset: set, bindings: {[id]: [x]}, changes: {[id]: {list: [x], add: [{...x, at: 0}], remove: [row]}}})])
     for (const other of ["classic", "kicad"]) {
-      const here = context(other); now.read(text); same(rows(N, id), [X + when]); N.setPreset(other); same(rows(N, id).sort(), [X + when, "Ctrl+" + key + here].sort(), id + " in " + other + ", replaced in " + set);
-      N.removeBinding(id, rows(N, id).indexOf("Ctrl+" + key + here)); now.read(now.text()); same(rows(N, id), [X + when]); N.setPreset(set); same(rows(N, id), [X + when]);
+      const here = context(other); now.read(text); same(rows(N, id), [own]); N.setPreset(other); same(rows(N, id).sort(), [own, "Ctrl+" + key + here].sort(), id + " in " + other + ", replaced in " + set);
+      N.removeBinding(id, rows(N, id).indexOf("Ctrl+" + key + here)); now.read(now.text()); same(rows(N, id), [own]); N.setPreset(set); same(rows(N, id), [own]);
     }
+}
+// A key moved in 0.8.7, or in a build from before these contexts, to one of its own works in the board drawing tools as the set's own
+// key does, in every set, also after an edit and a restart, and 0.8.7 still reads it. A context that the user wrote stays: there any
+// other than the set's own, and here that one too.
+{
+  const drawing = facts => ({kind: "pcb", tool: "pcb-draw", canvas: true, interactive: true, canProperties: true, ...facts}), LAST = "Ctrl+Alt+F18";
+  for (const set of SETS) for (const [id, fact] of [["route-bend", "corners"], ["route-mode", "corners"], ["route-back", "corners"], ["delete", "takesBack"]]) {
+    const [was, is] = GROWN[id], runs = K => K.resolve(X, id === "delete" ? {kind: "pcb", tool: "select", canvas: true, selected: true, selectionCount: 1} : {kind: "pcb", tool: "route", canvas: true, interactive: true});
+    O.resetAll(); O.setPreset(set); O.setBindings(id, [{key: X, when: was}]);
+    const before = theirs[set][id].map(r => ({key: keyOf(r), when: r.slice(keyOf(r).length + 2, -1)})), x = {key: X, when: was};
+    const later = JSON.stringify({format: "atrium-keys", version: 1, preset: set, bindings: {[id]: [x]}, changes: {[id]: {list: [x], add: [x], remove: before}}});
+    for (const [from, text] of [["0.8.7", old.text()], ["a build before these contexts", later]]) {
+      const m = [id, set, from].join(", "); now.read(text); assert.equal(N.resolve(X, drawing({[fact]: true})), id, m); assert.equal(N.resolve(X, drawing()), null, m); assert.equal(runs(N), id, m);
+      for (const other of SETS) { N.setPreset(other); assert.equal(N.resolve(X, drawing({[fact]: true})), id, m + ", in " + other); }
+      N.setPreset(set); N.addBinding(id, LAST); now.read(now.text()); assert.ok(rows(N, id).includes(X + " [" + is + "]"), m + ", edited"); old.read(now.text()); assert.equal(runs(O), id, m + ", back in 0.8.7");
+      N.setWhen(id, rows(N, id).indexOf(X + " [" + is + "]"), was); now.read(now.text()); assert.ok(rows(N, id).includes(X + " [" + was + "]"), m + ", with a context of the user's own");
+    }
+    O.resetAll(); O.setPreset(set); O.setBindings(id, [{key: X, when: "pcb && " + was}]); now.read(old.text()); assert.ok(rows(N, id).includes(X + " [pcb && " + was + "]"));
+  }
 }
 // Mod+arrow becomes Ctrl+arrow, and the other way round, in Waffle Classic and KiCad-like as in any set.
 for (const mac of [true, false]) for (const set of ["classic", "kicad"]) {
@@ -259,7 +285,7 @@ for (const set of SETS) {
   for (const set of SETS) for (const id of ids) if (id !== "save") {
     const acts = [["a key added", () => N.addBinding(id, X)], ...ours[set][id].flatMap((r, i) => [[r + " removed", () => N.removeBinding(id, i), r], [r + " replaced", () => N.replaceBinding(id, i, X), r]])];
     for (const [what, act, gone] of acts) {
-      now.read(JSON.stringify({format: "atrium-keys", version: 1, preset: set, bindings: {}})); act(); const here = rows(N, id).sort();
+      now.read(JSON.stringify({format: "atrium-keys", version: 1, preset: set, bindings: {}})); act(); const here = rows(N, id).map(r => grown(set, id, r)).sort(); // (Allegro's F7, moved to X)
       old.read(now.text()); O.addBinding("save", "F9"); now.read(old.text()); const back = rows(N, id).sort(); trips++;
       if (JSON.stringify(back) === JSON.stringify(here)) continue;
       same(back, [...here, gone].sort(), [set, id, what, "through 0.8.7"].join(", ")); (returned[set] ??= new Set()).add(id);
