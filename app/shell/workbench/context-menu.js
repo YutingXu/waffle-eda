@@ -334,7 +334,7 @@ globalThis.WaffleContextMenu = (() => {
   }
   function fixes() {return globalThis.WaffleDRCFixesUI || null;}
   // A violation can be waived when it names an object (drc-waivers.js keeps rule + object IDs).
-  function waivable(v) {return !!v && !!v.type && !!(v.id || v.otherId);}
+  function waivable(v) {return !!v && !!v.type && !!(v.id || v.otherId || v.copper);}
   // Repour this pour: select it (the trigger usually has) and run repour-selected.
   function repourThis(ctx) {
     if (ctx.item?.id && !ctx.sel.includes(ctx.item.id)) ctx.host.select([ctx.item.id], ctx.item.id);

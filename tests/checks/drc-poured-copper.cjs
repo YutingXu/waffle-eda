@@ -194,7 +194,7 @@ test("a waiver made before such copper was named still covers it, and not a pair
   assert.equal(WaffleWaivers.match(b.p, rows).waived.length, 2);
 });
 
-test("copper with no pour keeps its name, and its waivers, over saving", () => {
+test("copper with no pour keeps its name over saving", () => {
   // Corners on a 0.1 mil grid, each half way between two microns: the file rounds a region's bounds, not its outline.
   const at = n => (2 * n + 1) * 25 * .00254, boxes = Array.from({length: 24}, (_, k) => { const x = 8 + 30 * (k % 6), y = 12 + 40 * (k >> 2); return [at(x), at(y), at(x + 33), at(y + 43)]; });
   const b = board([], boxes.map((box, k) => region("N" + k % 5, box))), names = b => poured(b).map(v => v.type + " " + v.copper).sort();
@@ -202,6 +202,35 @@ test("copper with no pour keeps its name, and its waivers, over saving", () => {
   assert.notDeepEqual(d.pcbDrawing.pours.map(r => r.bounds), b.d.pcbDrawing.pours.map(r => r.bounds));
   assert.ok(names(b).length > 10);
   assert.deepEqual(names({p: again, d, defs: b.defs}), names(b));
+});
+
+test("a finding that only copper with no pour is in can be waived, also after saving, until that copper changes", () => {
+  // A: near the edge and near B. The copper of no net joins C and D.
+  const b = board([], [region("A", [.1, 2, 6, 8]), region("B", [6.05, 2, 12, 8]), region("", [20, 2, 24, 8]), region("C", [23, 2, 28, 8]), region("D", [18, 2, 21, 8])], [edge(.4)]);
+  const kinds = list => list.map(v => v.type + " " + v.subject.nets.join("+")).sort(), found = poured(b);
+  const every = ["boardOutlineClearance A", "pourClearance A+B", "pourClearance C", "pourClearance D", "short C+D"];
+  assert.deepEqual(kinds(found), every);
+  assert.ok(found.every(v => v.id == null && v.otherId == null && WaffleDRCWaivers.canWaive(v) && WaffleWaivers.canWaive(v)));
+  const [first, ...rest] = found, rows = b => poured(b).map(v => WaffleChecks.fromDRC(v, b.d.id));
+  WaffleDRCWaivers.add(b.d, first, {note: "intended"});
+  assert.deepEqual(WaffleDRCWaivers.split(b.d, poured(b)).waived.map(x => x.violation.copper), [first.copper], "one waiver covers one finding");
+  for (const v of rest) WaffleWaivers.waive(b.p, WaffleChecks.fromDRC(v, b.d.id), {});
+  const again = require("../support/native-cad.cjs").nativeRoundTrip(b.p), saved = {p: again, d: again.documents.find(d => d.kind === "pcb"), defs: b.defs};
+  for (const x of [b, saved]) {
+    assert.deepEqual(kinds(WaffleDRCWaivers.split(x.d, poured(x)).waived.map(w => w.violation)), every);
+    assert.equal(WaffleWaivers.match(x.p, rows(x)).active.length, 0);
+    assert.deepEqual([WaffleRules.reportInput(x.d, {project: x.p}).waived.length, WaffleDRCWaivers.list(x.d, poured(x)).filter(w => w.state === "holds").length], [5, 5]);
+  }
+  // Nearer the edge than it was waived at, by the board's outline; then other copper in the place of A.
+  saved.d.outline = rect(.05, 0, 40, 30);
+  assert.deepEqual(kinds(WaffleDRCWaivers.split(saved.d, poured(saved)).active), ["boardOutlineClearance A"]);
+  saved.d.outline = rect(0, 0, 40, 30);
+  saved.d.pcbDrawing.pours = saved.d.pcbDrawing.pours.map(r => r.net === "A" ? region("A", [.1, 2, 6, 9]) : r);
+  assert.deepEqual(kinds(WaffleDRCWaivers.split(saved.d, poured(saved)).active), ["boardOutlineClearance A", "pourClearance A+B"]);
+  assert.equal(WaffleDRCWaivers.list(saved.d, poured(saved)).filter(w => w.state === "unused").length, 2);
+  // A finding that names neither an object nor such copper has nothing to hold a waiver to.
+  const {copper, ...bare} = first;
+  assert.throws(() => WaffleDRCWaivers.add(b.d, bare), /names no object/);
 });
 
 test("checking the rules of one net finds a component's pads on it, beside copper and beside poured copper", () => {

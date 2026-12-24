@@ -19,12 +19,12 @@
 //   list(doc)                     -> waivers, each with current (objects unchanged), holds and state
 //   split(doc, violations)        -> {active, waived:[{violation, waiver}]}
 //   stale(doc, violations?)       -> waivers that no longer hold; prune(doc, violations?) removes them (explicitly)
-//   canWaive(violation)           -> true when the violation names an object
+//   canWaive(violation)           -> true when the violation names an object, or poured copper without a polygon
 //   reportSection(waived, unit)   -> HTML section for a DRC report
 globalThis.WaffleDRCWaivers = (() => {
   const W = () => globalThis.WaffleWaivers, NOTE = 500;
   const ids = v => [...new Set([v?.id, v?.otherId].filter(x => typeof x === "string" && x))].sort();
-  function canWaive(v) {return !!v && !!v.type && ids(v).length > 0;}
+  function canWaive(v) {return !!v && !!v.type && (ids(v).length > 0 || !!v.copper);}
   const all = doc => Array.isArray(doc?.drcWaivers) ? doc.drcWaivers.filter(w => W().validBoard(w)) : [];
   const scope = doc => ({documents:[doc]});
   // What add(), remove() and keep() write, for the edit around them: the board's list of waivers.
@@ -45,12 +45,12 @@ globalThis.WaffleDRCWaivers = (() => {
       return {...w, type:String(w.check || "").replace(/^layout\./, ""), rule:w.rule ?? "", current, holds:r?.holds || "until-changed", state:m.states.get(w.id) || "stale"};
     });
   }
-  // Violations that name a waived object are matched; the rest stay active without being looked at again.
+  // Violations that name a waived object, or waived copper, are matched; the rest stay active without being looked at again.
   function split(doc, violations) {
     const ws = all(doc);
     if (!ws.length) return {active:violations, waived:[]};
     // (a short also by the ids of its island's one short of earlier versions, which a waiver may name)
-    const named = new Set(ws.flatMap(w => w.objects)), candidates = violations.filter(v => canWaive(v) && (named.has(v.id) || named.has(v.otherId) || v.subject?.island?.some(id => named.has(id))));
+    const named = new Set(ws.flatMap(w => w.objects.length ? w.objects : w.copper)), candidates = violations.filter(v => canWaive(v) && (named.has(v.id) || named.has(v.otherId) || named.has(v.copper) || v.subject?.island?.some(id => named.has(id))));
     if (!candidates.length) return {active:violations, waived:[]};
     const m = W().match(scope(doc), candidates, {doc}), hit = new Map(m.waived.map(x => [x.violation, x.waiver]));
     const active = [], waived = [];

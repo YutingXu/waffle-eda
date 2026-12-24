@@ -18,7 +18,8 @@
 //
 // Storage is where the objects live (docs/format-versioning.md):
 //   board waivers   doc.drcWaivers = [{id, key, check, holds, objects: [id], geometry, note, created, title,
-//                   rule?, ruleId?, at?, measure?: {actual, required, limit, unit}, author?}]
+//                   rule?, ruleId?, at?, measure?: {actual, required, limit, unit}, author?, copper?}]
+//                   (copper: what names poured copper without a polygon, drc-pours.js, where there is no object)
 //   schematic       project.waivers = {version: 1, list: [{id, key, check, holds, objects: [{doc, id}],
 //                   geometry, note, created, title?, author?, measure?}]} (ERC, cross-domain)
 //   hints           project.insights (insights.js dismissals and muted checks), read through records().
@@ -85,11 +86,13 @@ globalThis.WaffleWaivers = (() => {
     return out;
   }
   const idsOf = v => [...new Set((v.objects || []).map(o => o.id).filter(str))].sort();
-  function canWaive(v) { const u = unified(v); return !!u && idsOf(u).length > 0 && u.source !== "insights" ? true : !!u && u.source === "insights"; }
+  // What names the copper of a finding of poured copper that has no polygon, so no id. It is in the finding's key.
+  const copperOf = v => str(v?.raw?.copper) && v.raw.copper ? v.raw.copper : null;
+  function canWaive(v) { const u = unified(v); return !!u && (u.source === "insights" || idsOf(u).length > 0 || !!copperOf(u)); }
   const holdsFor = v => v?.measure && Number.isFinite(v.measure.actual) && Number.isFinite(v.measure.required) ? "while-not-worse" : "until-changed";
 
   // ---------------------------------------------------------------- stores
-  const validBoard = w => plain(w) && str(w.id) && str(w.key) && str(w.check) && Array.isArray(w.objects) && w.objects.length > 0 && w.objects.every(str) && plain(w.geometry);
+  const validBoard = w => plain(w) && str(w.id) && str(w.key) && str(w.check) && Array.isArray(w.objects) && (w.objects.length > 0 || str(w.copper)) && w.objects.every(str) && plain(w.geometry);
   const validProject = w => plain(w) && str(w.id) && str(w.key) && str(w.check) && Array.isArray(w.objects) && w.objects.every(o => plain(o) && str(o.id));
   function projectStore(project) {
     const s = project?.waivers;
@@ -220,8 +223,8 @@ globalThis.WaffleWaivers = (() => {
       if (!I?.dismiss) throw Error("Design Insights are not loaded.");
       return {id: I.dismiss(project, v.raw, {note, date: date.slice(0, 10)}), store: "insights"};
     }
-    const ids = idsOf(v);
-    if (!ids.length) throw Error("This violation names no object, so it cannot be waived. Ignore until next check hides it for this session.");
+    const ids = idsOf(v), copper = ids.length ? null : copperOf(v);
+    if (!ids.length && !copper) throw Error("This violation names no object, so it cannot be waived. Ignore until next check hides it for this session.");
     const measure = v.measure && Number.isFinite(v.measure.actual) ? {actual: v.measure.actual, required: v.measure.required ?? null, limit: v.measure.limit || "min", unit: v.measure.unit || "mm"} : null;
     if (v.domain === "layout" && v.objects.every(ob => ob.doc === v.doc)) {
       const d = docOf(project, v.doc) || (o.doc?.id === v.doc ? o.doc : null);
@@ -242,7 +245,7 @@ globalThis.WaffleWaivers = (() => {
       }
       if (list.length >= MAX) throw Error("This board already has " + MAX + " waivers.");
       const at = v.at?.[0]?.point;
-      const w = {id: newId(), key: v.key, check: v.check, holds, ...(rule ? {rule} : {}), objects: ids, geometry, note, created: date, title: String(raw.title || v.text || "").slice(0, 300), ...(at ? {at: [+at[0], +at[1]]} : {}),
+      const w = {id: newId(), key: v.key, check: v.check, holds, ...(rule ? {rule} : {}), objects: ids, ...(copper ? {copper} : {}), geometry, note, created: date, title: String(raw.title || v.text || "").slice(0, 300), ...(at ? {at: [+at[0], +at[1]]} : {}),
         ...(measure ? {measure} : {}), ...(o.author ? {author: String(o.author).slice(0, 80)} : {})};
       if (raw.ruleId || v.ruleId) w.ruleId = String(raw.ruleId || v.ruleId);
       list.push(w);
