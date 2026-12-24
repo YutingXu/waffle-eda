@@ -342,10 +342,12 @@ globalThis.WaffleStackup = (() => {
   }
   // One bend line or free-standing stiffener (rigid-flex.js), or null when it has no usable shape.
   const cleanFlex = (key, raw, i = 0) => !obj(raw) ? null : key === "bends" ? cleanBend(raw, i) : cleanStiffener(raw, i);
+  // Waffle 0.8.8 and earlier read a saved fold of -90 as 270, and wrote it so to proposals and other files of plain values.
+  const foldAngle = v => !Number.isFinite(v) ? 90 : v > 180 && v < 360 ? round(v - 360, 9) : Math.max(-180, Math.min(180, v));
   function cleanBend(b, i) {
     if (!pt(b.a) || !pt(b.b) || +b.a[0] === +b.b[0] && +b.a[1] === +b.b[1]) return null;
     return {id:str(b.id, 64) || "bend-" + (i + 1), name:str(b.name) || "Bend " + (i + 1),
-      a:[+b.a[0], +b.a[1]], b:[+b.b[0], +b.b[1]], angle:Number.isFinite(+b.angle) ? Math.max(-180, Math.min(180, +b.angle)) : 90,
+      a:[+b.a[0], +b.a[1]], b:[+b.b[0], +b.b[1]], angle:foldAngle(+b.angle),
       radius:+b.radius > 0 && +b.radius <= 1000 ? +b.radius : 1, width:+b.width >= 0 && +b.width <= 1000 ? +b.width : 0, dynamic:!!b.dynamic,
       ...(Number.isInteger(+b.order) && +b.order >= 1 && +b.order <= 99 ? {order:+b.order} : {})};
   }

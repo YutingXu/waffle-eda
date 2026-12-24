@@ -17,6 +17,43 @@ function board(){
   doc.stackup=JSON.parse(JSON.stringify(st));
   return doc;
 }
+// A bend is a signed fold: -90 is not 270. Every angle comes back from the project file as it was, half a turn down apart
+// from half a turn up, and the comparison tells them apart.
+{
+  for(const m of ["source-file","format-2-codec","format-2-units","format-2-values","format-2-model","diff"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+  const F=WaffleFormat2,M=WaffleFormat2Model,text=file=>new TextDecoder().decode(F.serialize(file));
+  const doc=board(),project=A.project("Folds",[]);project.documents=[doc];
+  let seed=7;const rnd=()=>(seed=(Math.imul(seed,1103515245)+12345)>>>0)/2**32;
+  const angles=[90,-90,-45,180,-180,-10,0,-1e-9,1e-9,-179.999999999,179.999999999,...Array.from({length:300},(_,i)=>Number((360*rnd()-180).toFixed(i%10)))];
+  doc.stackup.bends=angles.map((angle,i)=>({id:"b"+i,name:"Bend "+(i+1),a:[30,0],b:[30,20],angle,radius:3,width:0,dynamic:false}));
+  const saved=M.fromEditor(project).files.find(f=>f.file.header.kind==="pcb").file,open=M.document(M.parse(text(saved)),{name:"Flex"});
+  assert.deepEqual(open.stackup.bends.map(b=>b.angle),angles);
+  assert.deepEqual(RF.regionsResolved(open).bends.map(b=>b.angle),angles);
+  assert.ok(open.stackup.bends.every(b=>!("bendAngle" in b)));
+  const stored=JSON.parse(text(saved).split("\n").find(l=>l.includes('"bends"'))).value.stackup.bends;
+  for(const [i,b] of stored.entries())assert.ok(b.angle>=0&&b.angle<360e9&&("bendAngle" in b)===(angles[i]===-180),"the file keeps the unsigned angle older versions read");
+  // An edit of another setting keeps the line as it is; a new angle takes the direction mark away.
+  const next=JSON.parse(JSON.stringify(open)),was=angles.indexOf(-180);
+  next.stackup.bends[was].angle=90;
+  const edited=JSON.parse(text(F.edit(saved,M.documentEdits(saved,next,{settings:true,settingsBefore:open}))).split("\n").find(l=>l.includes('"bends"'))).value.stackup.bends;
+  assert.deepEqual(edited.map((b,i)=>i===was?{...b,angle:180e9,bendAngle:-180e9}:b),stored);
+  assert.deepEqual([edited[was].angle,"bendAngle" in edited[was]],[270e9,false]);
+  // The mark an older version left beside an angle it changed counts for nothing.
+  const stale=text(saved).replace('"angle":180000000000,"b":[30000000,20000000],"bendAngle"','"angle":270000000000,"b":[30000000,20000000],"bendAngle"');
+  assert.notEqual(stale,text(saved));
+  assert.equal(M.document(M.parse(stale),{name:"Flex"}).stackup.bends[was].angle,90);
+  // Other angles are orientations and stay in [0, 360).
+  doc.items.push({id:"t",kind:"label",text:"T",x:1,y:1,angle:-90,size:1,layer:"Silk"});
+  assert.equal(M.document(M.fromEditor(project).files.find(f=>f.file.header.kind==="pcb").file,{name:"Flex"}).items[0].angle,270);
+  // Plain values an earlier version wrote after reading -90 as 270.
+  assert.deepEqual([270,317.7,359,181,360,-200,"x"].map(angle=>S.cleanFlex("bends",{a:[0,0],b:[0,1],angle}).angle),[-90,-42.3,-1,-179,180,-180,90]);
+  const up=JSON.parse(JSON.stringify(project)),down=JSON.parse(JSON.stringify(project));up.documents[0].stackup.bends[0].angle=180;down.documents[0].stackup.bends[0].angle=-180;
+  assert.ok(WaffleDiff.compare(up,down).changes.some(c=>c.kind==="board.stackup"));
+  // The folds of the fixture every later version has to read alike.
+  const at=require("node:path").join(__dirname,"../fixtures/format-2/folded-bends/Tail.wpcb");
+  assert.deepEqual(M.document(M.parse(require("node:fs").readFileSync(at,"utf8")),{name:"Tail"}).stackup.bends.map(b=>[b.name,b.angle]),
+    [["Up",90],["Down",-90],["Half turn up",180],["Half turn down",-180]]);
+}
 // Segment distance in mm, including origins where reconstructing a global
 // nearest point would round off the perpendicular distance.
 {

@@ -205,6 +205,18 @@ globalThis.WaffleRigidFlex = (() => {
     }
     return {boardArea, regionArea, overlaps, outside:out, ok:!overlaps && !out && (!o || Math.abs(regionArea - boardArea) <= 1e-6 * Math.max(1, regionArea))};
   }
+  // Why a board's stack and regions do not fit together, as a sentence, or "". Edits keep them fitting; a merge of two
+  // edited stacks may not (merge3.js, format-2-git.js).
+  function misfit(doc) {
+    let stack;
+    try {stack = S().normalize(doc.stackup);} catch (error) {return error.message;} // silent: probe (the message is the answer)
+    const ids = new Set(S().substacks(stack).map(s => s.id)), regs = [doc.stackup.regions ?? []].flat();
+    const lost = [...regs, ...doc.stackup.impedanceProfiles || []].find(r => r?.stack && !ids.has(r.stack));
+    if (lost) return (lost.name || lost.id) + " uses a substack the board does not have.";
+    if (regs.filter(r => r?.fixed).length > 1) return "More than one region is set to stay flat.";
+    const {ok, overlaps} = tiling(doc).cover;
+    return ok ? "" : overlaps ? "Board regions overlap." : "Board regions do not cover the board outline.";
+  }
   // Regions cut from an earlier outline, cut again from this one. The edges
   // regions share are the split lines: each is run on to the new board edge
   // where it ended on the old one, and every piece takes the region it had on
@@ -941,7 +953,7 @@ globalThis.WaffleRigidFlex = (() => {
     ctx.restore();
   }
 
-  return Object.freeze({regions, setRegions, splitRegion, mergeRegions, splitPolygon, assignStack, fixRegion, addBend, editBend, removeBend, addStiffener, editStiffener, removeStiffener,
+  return Object.freeze({regions, misfit, setRegions, splitRegion, mergeRegions, splitPolygon, assignStack, fixRegion, addBend, editBend, removeBend, addStiffener, editStiffener, removeStiffener,
     regionsResolved, regionAt, stacksAlong, piecesAlong, minBendRadius, bansVias, unmarkedFlex, sharedEdges, RATIOS, check, filmLayer, fabLayers, coverlayOpenings, fabNotes, setPlanning, planning:isPlanning, drawPlanning,
     geometry:Object.freeze({area, inside, box, segDist, segSegDist, convexOverlap, polyOverlap, areaOverlap, segInside}), has:own});
 })();
