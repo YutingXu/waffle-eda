@@ -974,7 +974,7 @@ globalThis.WaffleKiCadImport = (() => {
       pad.shape = "custom"; pad.poly = poly.map(P); pad.w = r4(2 * m[0]); pad.h = r4(2 * m[1]);
     };
     if (shape === "roundrect" || shape === "chamfered_rect") {
-      const rr = num(val(k, "roundrect_rratio"), shape === "roundrect" ? .25 : 0), cr = shape === "chamfered_rect" ? num(val(k, "chamfer_ratio"), .2) : 0;
+      const rr = num(val(k, "roundrect_rratio"), shape === "roundrect" ? .25 : 0), cr = num(val(k, "chamfer_ratio"), 0);
       const names = {top_left: "tl", top_right: "tr", bottom_right: "br", bottom_left: "bl"};
       const corners = (one(k, "chamfer") || []).slice(1).filter(c => Object.hasOwn(names, c)).map(c => names[c]);
       // KiCad's corner ratio is Waffle's roundrectRadiusRatio: radius over the short side, at most one half.

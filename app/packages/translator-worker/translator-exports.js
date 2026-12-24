@@ -134,7 +134,7 @@ globalThis.WaffleTranslatorExports = (() => {
       precision,
       notebook:(doc,item)=>art.get(doc.id)?.get(item.id),
       diagnostics(note) {
-        return message => { if (messages) messages.add(message); return note(message); };
+        return (message, name) => { if (messages) messages.add(message); return note(message, name); };
       },
       observed(doc,item,kind,status,reason) {
         item = precision?.original(item) || item;
@@ -253,7 +253,7 @@ globalThis.WaffleTranslatorExports = (() => {
       }
       if (modResult) {
         for (const f of modResult.files) {
-          files.push({name: f.name, text: f.content});
+          files.push(f.bytes ? {name: f.name, bytes: f.bytes} : {name: f.name, text: f.content});
           outputs.push({name: f.name, counts: f.counts});
         }
         for (const [k, v] of Object.entries(modResult.counts || {})) mergedCounts[k] = (mergedCounts[k] || 0) + v;

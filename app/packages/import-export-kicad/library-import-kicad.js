@@ -194,13 +194,14 @@ globalThis.WaffleLibraryImportKiCad = (() => {
   // ------------------------------------------------------------------ footprints
   // KiCad 3D model reference -> Waffle model3d {file, offset, rotation, scale?}. The STEP twin of a VRML
   // file is preferred (Waffle reads STEP); the path keeps KiCad's ${KICAD*_3DMODEL_DIR} variable, which
-  // the 3D view resolves through the model folder the user set (resolveModel).
+  // the 3D view resolves through the model folder the user set (resolveModel). KiCad turns a model the
+  // other way round (step-export.js eulerPlacement).
   function model3d(node) {
     const m = S().one(node, "model");
     if (!m || typeof m[1] !== "string" || !m[1].trim()) return null;
     const xyz = (head, f = 1) => { const k = S().one(S().one(m, head), "xyz"); return k ? [1, 2, 3].map(i => r4(S().num(k[i]) * f)) : null; };
     const file = str(m[1]).trim().replace(/\.wrl$/i, ".step");
-    const offset = xyz("offset") || xyz("at", 25.4) || [0, 0, 0], rotation = xyz("rotate") || [0, 0, 0], scale = xyz("scale");
+    const offset = xyz("offset") || xyz("at", 25.4) || [0, 0, 0], rotation = xyz("rotate", -1)?.map(v => v || 0) || [0, 0, 0], scale = xyz("scale");
     const out = {file, offset, rotation, source: "kicad"};
     if (scale && scale.some(v => Math.abs(v - 1) > 1e-6)) out.scale = scale;
     if (S().flag(m, "hide")) out.hidden = true;

@@ -1363,10 +1363,9 @@ globalThis.WaffleStackup = (() => {
       lines.push("(layer " + q(name(l)) + " (type \"copper\") (thickness " + num(l.thickness) + "))");
       if (i === n - 1) return;
       const between = list.slice(list.indexOf(l) + 1, list.indexOf(cu[i + 1])).filter(v => INSULATING.has(v.type));
-      const h = sum(between.map(v => v.thickness)), main = between.find(v => v.type === "Dielectric") || between[0];
-      const dk = sum(between.map(v => v.thickness * (v.dk || CORE.dk))) / h, df = sum(between.map(v => v.thickness * (v.df ?? CORE.df))) / h;
-      lines.push("(layer " + q("dielectric " + ++d) + " (type " + q(main.dielectric === "Prepreg" ? "prepreg" : "core") + ") " + (main.color ? "(color " + q(main.color) + ") " : "") + "(thickness " + num(h) + ") (material " + q(main.material || "FR4") +
-        ") (epsilon_r " + num(dk) + ") (loss_tangent " + num(df) + "))");
+      const main = between.find(v => v.type === "Dielectric") || between[0];
+      const sheet = v => (v.color ? "(color " + q(v.color) + ") " : "") + "(thickness " + num(v.thickness) + ") (material " + q(v.material || "FR4") + ") (epsilon_r " + num(v.dk || CORE.dk) + ") (loss_tangent " + num(v.df ?? CORE.df) + ")";
+      lines.push("(layer " + q("dielectric " + ++d) + " (type " + q(main.dielectric === "Prepreg" ? "prepreg" : "core") + ") " + between.map(sheet).join(" addsublayer ") + ")");
     });
     if (bottom.mask) lines.push(bottom.mask);
     if (bottom.silk) lines.push(bottom.silk);

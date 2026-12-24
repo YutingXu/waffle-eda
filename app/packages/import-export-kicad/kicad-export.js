@@ -1,11 +1,13 @@
 "use strict";
 if (!globalThis.WaffleKiCadRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/kicad-records.js"); else if (typeof require === "function") require("../../shared/parsers/kicad-records.js"); }
-if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
+if (!globalThis.WaffleKiCadFootprint) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../packages/import-export-kicad/kicad-footprint.js"); else if (typeof require === "function") require("../../packages/import-export-kicad/kicad-footprint.js"); }
+if (!globalThis.WaffleViaStack && typeof require === "function") require("../../packages/pcb-stackup/viastack.js");
+if (!globalThis.WaffleMaskOpenings && typeof require === "function") require("../../kernel/geometry/mask-openings.js");
 if (!globalThis.WaffleFlexTransfer && typeof require === "function") require("../pcb-stackup/flex-transfer.js");
 if (!globalThis.WaffleRigidFlex && typeof require === "function") require("../pcb-stackup/rigid-flex.js");
 globalThis.WaffleKiCad = (() => {
-  const A=Waffle, KR=globalThis.WaffleKiCadRecords;
-  const uid=KR.uid, q=KR.q, KICAD_MAX=KR.KICAD_MAX, n=KR.n, point=KR.point, angle=KR.waffleAngleToKiCadStr, at=KR.at;
+  const A=Waffle, KR=globalThis.WaffleKiCadRecords, {fracture,arcThrough,lock,regionHoles,notebook,stacked,opening,onLayer}=globalThis.WaffleKiCadFootprint;
+  const uid=KR.uid, q=KR.q, n=KR.n, point=KR.point, angle=KR.waffleAngleToKiCadStr, at=KR.at;
   const nameFor=KR.nameFor;
   const docFor=(p,d)=>typeof d==="string"?p.documents.find(v=>v.id===d):d;
   const symbolUuid=KR.symbolUuid;
@@ -14,57 +16,6 @@ globalThis.WaffleKiCad = (() => {
   // KiCad footprint field layers use the importer's technical-layer projection.
   const fieldLayer=layer=>KR.waffleLayerToKiCad(layer,{technical:true,wildcards:false});
   const signedArea=KR.signedArea;
-  // The ring is a linked list (next[], one node per output vertex) and the edges that can cross a
-  // horizontal ray sit in y bands, so each hole looks at the edges of one band instead of the whole
-  // ring, and nothing is copied per hole. The bridge edge is the one the plain scan picks: the
-  // crossing with the largest x at or left of the hole, the first in ring order on a tie (ord[]
-  // keeps ring order: keys between neighbours, renumbered when a gap runs out).
-  function fracture(rings){
-    const list=rings.filter(r=>r.length>=3);if(!list.length)return null;
-    const areas=list.map(signedArea);
-    let o=0;for(let i=1;i<list.length;i++)if(Math.abs(areas[i])>Math.abs(areas[o]))o=i;
-    const outer=list[o].slice();
-    if(areas[o]<0)outer.reverse();
-    const minX=r=>r.reduce((m,p)=>Math.min(m,p[0]),Infinity);
-    const holes=list.filter((_,i)=>i!==o).map((r,i)=>{const h=r.slice();if(areas[i<o?i:i+1]>0)h.reverse();return h;}).sort((a,b)=>minX(a)-minX(b));
-    if(!holes.length)return outer;
-    let total=outer.length;for(const h of holes)total+=h.length+3;
-    const pt=new Array(total),next=new Int32Array(total),ord=new Float64Array(total);let n=0;
-    let y0=Infinity,y1=-Infinity;
-    for(const r of [outer,...holes])for(const p of r){if(p[1]<y0)y0=p[1];if(p[1]>y1)y1=p[1];}
-    const NB=Math.max(1,Math.min(65536,total>>3)),bh=(y1-y0)/NB||1,band=y=>{const b=Math.floor((y-y0)/bh);return b<0?0:b>=NB?NB-1:b;};
-    const bands=new Array(NB);
-    // The edge that starts at node k (k -> next[k]); horizontal edges never cross a ray.
-    const index=k=>{const a=pt[k][1],b=pt[next[k]][1];if(a===b)return;for(let i=band(a<b?a:b),e=band(a<b?b:a);i<=e;i++)(bands[i]||(bands[i]=[])).push(k);};
-    for(const p of outer){pt[n]=p;next[n]=n+1;ord[n]=n;n++;}
-    next[n-1]=0;
-    for(let k=0;k<n;k++)index(k);
-    const renumber=()=>{let k=0,i=0;do{ord[k]=i++;k=next[k];}while(k!==0);};
-    for(const h of holes){
-      let mi=0;for(let i=1;i<h.length;i++)if(h[i][0]<h[mi][0]||h[i][0]===h[mi][0]&&h[i][1]<h[mi][1])mi=i;
-      const M=h[mi],my=M[1],mx=M[0];let bx=0,bk=-1;
-      for(const k of bands[band(my)]||[]){
-        const p=pt[k],q=pt[next[k]];
-        if((p[1]>my)===(q[1]>my))continue;
-        const x=p[0]+(my-p[1])*(q[0]-p[0])/(q[1]-p[1]);
-        if(x<=mx&&(bk<0||x>bx||x===bx&&ord[k]<ord[bk])){bx=x;bk=k;}
-      }
-      if(bk<0)continue;
-      // bk -> I -> hole from M round to M -> I -> old next.
-      const I=[bx,my],after=next[bk],m=h.length+3,start=n;
-      pt[n++]=I;for(let i=mi;i<h.length;i++)pt[n++]=h[i];for(let i=0;i<mi;i++)pt[n++]=h[i];pt[n++]=M;pt[n++]=I;
-      for(let k=start;k<n-1;k++)next[k]=k+1;
-      next[n-1]=after;next[bk]=start;
-      let lo=ord[bk],hi=after===0?lo+m+1:ord[after],step=(hi-lo)/(m+1);
-      if(!(step>Math.abs(hi)*1e-14&&lo+m*step<hi)){renumber();lo=ord[bk];hi=after===0?lo+m+1:ord[after];step=(hi-lo)/(m+1);}
-      for(let k=start,j=1;k<n;k++,j++)ord[k]=lo+j*step;
-      // bk's edge now ends at I, on the old edge: its bands still cover it. The new edges join the index.
-      for(let k=start;k<n;k++)index(k);
-    }
-    const ring=new Array(n);let k=0,i=0;do{ring[i++]=pt[k];k=next[k];}while(k!==0);
-    ring.length=i;
-    return ring;
-  }
   const tech=KR.TECH_LAYERS;
   const isCu=KR.isKiCadCopperLayer;
   // ---- design rules: .kicad_pro net classes and board minimums, .kicad_dru custom rules ----
@@ -86,21 +37,47 @@ globalThis.WaffleKiCad = (() => {
     const sq=s=>/['"\\]/.test(s)?null:"'"+s+"'";
     const pairNets=name=>{const p=pairs.find(x=>x.name===name);return p?[p.positive,p.negative]:[];};
     const netsCond=(nets,X)=>nets.length&&nets.every(sq)?"("+nets.map(v=>X+".NetName == "+sq(v)).join(" || ")+")":null;
-    function condition(s,X){
-      if(!s)return null;
-      if(s.kind==="all")return "";
-      if(s.kind==="net")return sq(s.value)?X+".NetName == "+sq(s.value):null;
-      if(s.kind==="netclass")return /^all nets$/i.test(s.value)&&!classes[s.value]?X+".NetName != ''":sq(s.value)?X+".NetClass == "+sq(s.value):null;
-      if(s.kind==="diffpair")return netsCond(pairNets(s.value),X);
-      if(s.kind==="diffpairclass")return netsCond((pairClasses[s.value]||[]).flatMap(pairNets),X);
+    // One membership or name as a KiCad test of side X ("" for everything), or null where KiCad has none.
+    function test(kind,value,X){
+      if(kind==="all")return "";
+      if(kind==="net")return sq(value)?X+".NetName == "+sq(value):null;
+      if(kind==="netclass")return /^all nets$/i.test(value)&&!classes[value]?X+".NetName != ''":sq(value)?X+".NetClass == "+sq(value):null;
+      if(kind==="diffpair")return netsCond(pairNets(value),X);
+      if(kind==="diffpairclass")return netsCond((pairClasses[value]||[]).flatMap(pairNets),X);
       return null;
+    }
+    const OBJECTS={via:"Via",track:"Track",arc:"Track",pad:"Pad",polygon:"Zone"};
+    // KiCad 10 binds || before &&, its manual gives both one precedence: every group stands in brackets.
+    function expression(node,X){
+      const group=op=>{const parts=[...new Set(node.args.map(arg=>expression(arg,X)))];return parts.some(v=>!v)?null:parts.length>1?"("+parts.join(op)+")":parts[0];};
+      if(node.type==="or")return group(" || ");
+      if(node.type==="and")return group(" && ");
+      if(node.type==="not"){const arg=expression(node.arg,X);return arg?named(node.arg,X,arg[0]==="("?"!"+arg:/^\w\.\w+ == /.test(arg)?arg.replace(" == "," != "):"!("+arg+")"):null;}
+      if(node.type==="relation")return test(node.family,node.name,X);
+      if(node.type!=="compare"||!["=","!="].includes(node.op)||!["text","word"].includes(node.right.type))return null;
+      const field=String(node.field).toLowerCase(),object=field==="kind"&&OBJECTS[node.value.toLowerCase()];
+      const is=field==="net.name"?test("net",node.value,X):object?X+".Type == '"+object+"'":null;
+      return is&&node.op==="!="?named(node,X,is.replace(" == "," != ")):is;
+    }
+    // An object without a net has no name to differ from another (design-query.js), where KiCad's is empty.
+    function named(node,X,is){
+      const asks=o=>o.type==="compare"?String(o.field).toLowerCase()==="net.name":[o.arg,...(o.args||[])].some(v=>v&&asks(v));
+      return asks(node)?"("+is+" && "+X+".NetName != '')":is;
+    }
+    function condition(scope,X){
+      const one=scopes.toSelector(scope);
+      if(one)return test(one.kind,one.value,X);
+      const query=scope.bindings?.length?null:WaffleDesignQueryParser.parse(scope.source);
+      if(!query?.ok||query.kind!=="object"&&!OBJECTS[query.kind])return null;
+      const where=query.ast?expression(query.ast,X):"",type=query.kind==="object"?"":X+".Type == '"+OBJECTS[query.kind]+"'";
+      return where==null?null:[type,where].filter(Boolean).join(" && ");
     }
     // KiCad has one hole clearance for the board. A rule whose only cells are one gap for every Hole pair states it.
     const holeGap=r=>{const cells=Object.entries(r.objects||{}),gap=cells[0]?.[1];
       return cells.length===R.clearanceKinds.length-1&&cells.every(([key,v])=>key.endsWith("-hole")&&v===gap)?gap:null;};
     const gaps=byType("clearance"),holeClearance=gaps.length&&gaps.every(r=>holeGap(r)===holeGap(gaps[0]))?holeGap(gaps[0]):null;
     const layerName=l=>{const m=/^Inner (\d+)$/.exec(l||"");return l==="Top"?"F.Cu":l==="Bottom"?"B.Cu":m?"In"+m[1]+".Cu":null;};
-    const inRange=v=>Number.isFinite(v)&&Math.abs(v)<=KICAD_MAX;
+    const inRange=v=>Number.isFinite(v)&&Math.abs(v)<=KR.KICAD_MAX;
     const ZONE={direct:"solid",relief:"thermal_reliefs",none:"none"};
     function constraints(r,clipped){
       const range=(lo,opt,hi)=>[["min",lo],["opt",opt],["max",hi]].flatMap(([tag,v])=>{
@@ -133,7 +110,11 @@ globalThis.WaffleKiCad = (() => {
     }
     const SKIP=new Set(["short","unrouted","routingTopology","routingPriority","routingCorners","fanoutControl","solderMask","pasteMask"]);
     const rules=[],skipped=new Map(),seen=new Set();
-    const skip=(r,why)=>{skipped.set(why,(skipped.get(why)||0)+1);observer?.observed(doc,r,"Design rule","dropped",why);};
+    // A rule left out is named: a clearance KiCad does not hold can be a safety distance.
+    const skip=(r,why,kind="")=>{
+      const key=JSON.stringify([why,kind]);if(!skipped.has(key))skipped.set(key,[]);skipped.get(key).push(r.name||r.type);
+      observer?.observed(doc,r,"Design rule","dropped",why+(kind?" ("+kind+")":""));
+    };
     for(const r of [...list].sort((a,b)=>b.priority-a.priority)){
       if(SKIP.has(r.type)){
         if(observer){
@@ -145,20 +126,27 @@ globalThis.WaffleKiCad = (() => {
         }
         continue;
       }
+      // A connection rule that leaves the choice to the pour is what KiCad does without one.
+      if(r.type==="polygonConnect"&&r.style==="polygon"){
+        if(byType(r.type).some(o=>o.priority>r.priority&&o.style!=="polygon"))skip(r,"pours that keep their own connection where another rule sets one");
+        else observer?.observed(doc,r,"Design rule","kept","Every zone carries its own connection.");
+        continue;
+      }
       const noteAt=notes.length,clipped={value:false},body=constraints(r,clipped);
       if(!body.length){
         notes.length=noteAt;
-        skip(r,clipped.value?"constraint bounds exceed KiCad's ±2147.483647 mm range":"rule types KiCad has no constraint for ("+(R.types[r.type]?.title||r.type)+")");
+        if(clipped.value)skip(r,"constraint bounds exceed KiCad's ±2147.483647 mm range");
+        else skip(r,"rule types KiCad has no constraint for",R.types[r.type]?.title||r.type);
         continue;
       }
       if(clipped.value)notes.push("Constraint bounds exceeding KiCad's ±2147.483647 mm range were omitted.");
       const viaHole=r.type==="holeSize"&&!r.scope.bindings?.length&&/^via(?=\s|$)/i.test(r.scope.source);
       const firstScope=viaHole?scopes.create(r.scope.source.replace(/^via/i,"object")):r.scope;
-      const side1=scopes.toSelector(firstScope),side2=r.scope2&&scopes.toSelector(r.scope2);
+      const side1=scopes.toSelector(firstScope);
       const layer=side1?.kind==="layer"?layerName(side1.value):null;
       if(side1?.kind==="layer"&&!layer){skip(r,"rules scoped to non-copper layers");continue;}
-      const a=side1?.kind==="layer"?"":condition(side1,"A"),b=r.scope2?(side2?.kind==="layer"?null:condition(side2,"B")):"";
-      if(a==null||b==null){skip(r,"rules scoped to components, component classes, queries or names with quotes");continue;}
+      const a=side1?.kind==="layer"?"":condition(firstScope,"A"),b=r.scope2?condition(r.scope2,"B"):"";
+      if(a==null||b==null){skip(r,"rules scoped to what a KiCad condition cannot say (components, component classes, layers with other terms, geometry or names with quotes)");continue;}
       const via=viaHole||r.type==="viaStyle"&&body.some(x=>x.startsWith("(constraint hole_size"))?"A.Type == 'Via'":"";
       // A KiCad track_width constraint binds every track it matches: a pair rule not scoped to a pair's
       // nets binds pair members only.
@@ -168,14 +156,17 @@ globalThis.WaffleKiCad = (() => {
       observer?.observed(doc,r,"Design rule",noteAt===notes.length?"kept":"approximated",notes[noteAt]);
       rules.push("(rule "+q(name)+(cond?"\n  (condition "+q(cond)+")":"")+(layer?"\n  (layer "+q(layer)+")":"")+body.map(x=>"\n  "+x).join("")+")");
     }
-    for(const [why,k] of skipped)notes.push(k+" design rule"+(k===1?"":"s")+" not transferred: "+why+".");
+    for(const [key,names] of skipped){
+      const [why,kind]=JSON.parse(key),k=names.length,shown=names.slice(0,12).join(", ")+(k>12?" and "+(k-12)+" more":"");
+      notes.push(k+" design rule"+(k===1?"":"s")+" not transferred: "+why+" ("+(kind&&kind.replace(/\W/g,"")!==shown?kind+": "+shown:kind||shown)+").");
+    }
     // Net classes: each class's clearance, track width, via and pair sizes as the rules give them for one of its nets.
     // A probe net that belongs to the class (and to no net-specific rule) reads the class's values.
     // A KiCad routing class applies to every object on its net. A component, layer, bound
     // reference or two independently scoped clearance partners cannot set this class-wide size.
     const netRules = {...set,list:list.filter(r => {
       const first = scopes.toSelector(r.scope), second = r.scope2 && scopes.toSelector(r.scope2);
-      return condition(first,"A") !== null && (!r.scope2 || condition(second,"B") !== null &&
+      return condition(r.scope,"A") !== null && (!r.scope2 || condition(r.scope2,"B") !== null &&
         (first?.kind === "all" || second?.kind === "all"));
     })};
     const PROBE="\u0000kicad-class-probe",probe=new Map();
@@ -251,7 +242,8 @@ globalThis.WaffleKiCad = (() => {
         solder_mask_clearance:mask},
       track_widths:[],via_dimensions:[],diff_pair_dimensions:[]}},
       meta:{filename:base+".kicad_pro",version:1},
-      net_settings:{classes:kicadClasses,meta:{version:3},netclass_patterns:patterns},
+      // KiCad reads a pattern as a wildcard and as a regular expression; a net's own name is neither.
+      net_settings:{classes:kicadClasses,meta:{version:3},netclass_patterns:patterns.map(({netclass,pattern})=>({netclass,pattern:pattern.replace(/[\\^$.|?*+()[\]]/g,"\\$&")}))},
       sheets:[],text_variables:{}};
     const dpNames=pairs.filter(p=>!/(?:[_\-.]?(?:P|N)|\+|-)$/i.test(p.positive)||!/(?:[_\-.]?(?:P|N)|\+|-)$/i.test(p.negative));
     if(pairs.length)notes.push(pairs.length+" differential pair"+(pairs.length===1?"":"s")+" exported as rules on their nets."+(dpNames.length?" KiCad pairs nets by name (…P/…N or …+/…−); rename "+dpNames.slice(0,3).map(p=>p.name).join(", ")+(dpNames.length>3?" …":"")+" for its router.":""));
@@ -261,9 +253,9 @@ globalThis.WaffleKiCad = (() => {
   }
   function exportBoard(project,requested,observer){
     const doc=docFor(project,requested);if(doc?.kind!=="pcb")throw Error("Choose a PCB layout to export.");
-    const defs=new Map(project.library.map(d=>[d.id,d])),notes=new Map(),nets=new Set(),inner=new Set(),users=new Set();
+    const defs=new Map(project.library.map(d=>[d.id,d])),notes=notebook(),nets=new Set(),inner=new Set(),users=new Set();
     const counts={footprints:0,components:0,standalonePads:0,pads:0,vias:0,segments:0,arcs:0,graphics:0,outlineEdges:0,zones:0,zoneFills:0,keepouts:0,teardrops:0,dimensions:0};
-    const note=m=>notes.set(m,(notes.get(m)||0)+1), addNote=observer?observer.diagnostics(note):note;
+    const addNote=observer?observer.diagnostics(notes.add):notes.add;
     const markLayer=l=>{const mapped=standardLayer(l),m=/^In(\d+)\.Cu$/.exec(mapped||"");if(m)inner.add(+m[1]);if(/^User\.\d\d$/.test(mapped))users.add(mapped);};
     const padNet=(part,pad)=>part?.pinNets?.[pad.number]??pad.net??"";
     for(const item of doc.items){
@@ -320,47 +312,56 @@ globalThis.WaffleKiCad = (() => {
     const kicadBoard=/\.kicad_pcb$/i.test(doc.sourceName||"");
     let technical=kicadBoard;
     const kicadDefinition=def=>!!def&&(/\.kicad_(pcb|mod)$/i.test(def.sourceName||"")||def.source?.kind==="kicad-footprint");
-    const omitLayer=(raw,what)=>{let mapped=what==="Graphic"&&technical?fieldLayer(raw):standardLayer(raw);if(!mapped)addNote(what+" on unsupported layer "+String(raw||"(unset)")+" omitted.");return mapped;};
-    function effect(size,align="",style) {
-      const face=style?.font==="truetype" && style.family?" (face "+q(style.family)+")":"";
-      const thickness=style?.width > 0?" (thickness "+n(style.width)+")":style?"":" (thickness "+n(Math.min(.15,size/6))+")";
-      const spacing=style?.lineSpacing?" (line_spacing "+n(style.lineSpacing*3/5)+")":"";
-      const font="(font"+face+" (size "+n(size)+" "+n(style?.fontWidth ?? size)+")"+thickness+
-        (style?.bold?" bold":"")+(style?.italic?" italic":"")+spacing+")";
-      return "(effects "+font+(align?" (justify "+align+")":"")+")";
+    const R=globalThis.WaffleRules,ruleOf=(()=>{try{return R?.resolver?R.resolver(doc,{project}):null;}catch{return null;}})();
+    const rule=(type,o)=>{try{return ruleOf?.(type,o)||null;}catch{return null;}};
+    // Drawings on copper with a net have no KiCad graphic: they become tracks, or zones of exactly their copper (with tracks along a stroked outline).
+    function netCopper(o,parent,l,key){
+      const place=ring=>parent?ring.map(p=>A.world(p,parent)):ring;
+      if(o.points && !o.fill && o.width>0){
+        segments(place(o.closed?[...o.points,o.points[0]]:o.points),o.width,l,o.net,key,parent?"":lock(o),null,opening(o,l));
+        if(parent)addNote("Net-assigned footprint lines became board segments and move independently of their footprint.");
+      }else if(o.fill&&copperZone(o,l,key,place)){
+        if(parent)addNote("Net-assigned footprint copper became board zones and moves independently of its footprint.");
+      }else addNote("Net-assigned copper fills or graphics without a native routed equivalent omitted.");
     }
-    // A lock is KiCad 6's bare word straight after the record's head, before a gr_text's text, which the
-    // importer reads in each form KiCad writes (import-kicad.js lockedOf).
-    const lock=o=>o?.locked===true?" "+KR.locked(true):"";
-    function segments(points,width,layer,net,key,locked="",source){
+    // Solder mask over a via: KiCad before 9 has one setting for the board, which covers them (the plotter's default too).
+    const M=globalThis.WaffleMaskOpenings,maskRules=M.rulesFor(doc,project);
+    const viaFaces=o=>M.FACES.map(face=>M.via(o,null,face,maskRules)).map(c=>c&&!M.decide(c,M.DEFAULTS).covered?c:null);
+    // The records of one footprint or board drawing (kicad-footprint.js), over what only a board has.
+    const target={note:addNote,id:stamp,counts,copper:copperLayers,doc,precision:observer?.precision,
+      layer:raw=>technical?fieldLayer(raw):standardLayer(raw),netId:net=>netId.get(net),padNet,netCopper,
+      // The board's mask and paste margins: the rules for no object in particular, KiCad's setup values in designRules.
+      film:{mask:rule("solderMask",{})?.expansion??0,paste:rule("pasteMask",{})?.expansion??0}};
+    const {pad,viaStack,graphic,text,zone,ruleArea,attributes,netTies}=globalThis.WaffleKiCadFootprint.writer(target);
+    // What only KiCad 9's version of the file holds; without any of it the file stays readable by KiCad 6.
+    const drilled=doc.items.flatMap(i=>i.kind==="part"?A.placedFootprint(defs,i,doc)?.pads||[]:i.kind==="pad"||i.kind==="via"?[i]:[]);
+    const openVias=drilled.some(o=>o.kind==="via"&&viaFaces(o).some(Boolean)),stacks=drilled.some(o=>stacked(target,o));
+    const openLines=doc.items.some(i=>(i.kind==="part"?A.placedFootprint(defs,i,doc)?.shapes||[]:[i]).some(o=>opening(o,standardLayer(o.layer))!==undefined));
+    target.modern=openVias||stacks||openLines;
+    if(target.modern)addNote("This board needs KiCad 9 or later: only its format holds "+[stacks&&"pads and vias with a land of their own on each layer",openVias&&"vias open in the solder mask",openLines&&"solder mask openings that follow a track or drawing"].filter(Boolean).join(", ")+".");
+    function segments(points,width,layer,net,key,locked="",source,open){
       if(!isCu(layer)||!(width>0)){addNote("Tracks with an unresolved copper layer or zero width omitted.");return;}
       for(let i=1,first=true;i<points.length;i++){
         const a=point(points[i-1]),b=point(points[i]);if(a===b)continue;
         const id=first?own(source,key+"/segment/"+i):stamp(key+"/segment/"+i);first=false;
-        boardObjects.push("(segment"+locked+" (start "+a+") (end "+b+") (width "+n(width)+") (layer "+q(layer)+") (net "+(netId.get(net)||0)+") "+id+")");counts.segments++;
+        boardObjects.push("(segment"+locked+" (start "+a+") (end "+b+") (width "+n(width)+") "+onLayer(layer,open)+" (net "+(netId.get(net)||0)+") "+id+")");counts.segments++;
       }
     }
-    // A path that still follows its arc (model.js pathArc) is one KiCad arc through its start,
-    // middle and end. A full circle has no such record and keeps its chords. So does a sliver whose
-    // three points, at the file's precision, no longer give its radius to 0.02 %: its sagitta is then
-    // under 8 um and its chords lie within 2 um of it.
-    // A point as written: an arc's middle settles where a reader fits the written ends back to it.
-    const written=p=>[+n(p[0]),+n(p[1])];
-    function arcThrough(o){
-      const g=A.pathArc(o);
-      if(!g)return null;
-      const [a,b]=[o.points[0],o.points.at(-1)].map(written);
-      const m=KR.settledMid(a,A.arcPoint(g,g.start+A.arcSweep(g)/2),b,written);
-      const twice=Math.abs((m[0]-a[0])*(b[1]-a[1])-(m[1]-a[1])*(b[0]-a[0])),side=(p,q)=>Math.hypot(q[0]-p[0],q[1]-p[1]);
-      return twice>0&&Math.abs(side(a,m)*side(m,b)*side(a,b)/(2*twice)-g.r)<=g.r*2e-4?"(start "+point(a)+") (mid "+point(m)+") (end "+point(b)+")":null;
+    function track(o){
+      const layer=standardLayer(o.layer);if(!layer)addNote("Track on unsupported layer "+String(o.layer||"(unset)")+" omitted.");
+      if(Number.isFinite(o.pasteExpansion))addNote("Solder paste openings over tracks and drawings were left out.");
+      const through=isCu(layer)&&o.width>0&&arcThrough(o),open=opening(o,layer);
+      if(through){boardObjects.push("(arc"+lock(o)+" "+through+" (width "+n(o.width)+") "+onLayer(layer,open)+" (net "+(netId.get(o.net)||0)+") "+own(o,o.id+"/arc")+")");counts.arcs++;return;}
+      segments(o.points,o.width,layer,o.net,KR.keyOf(o,repeated),lock(o),o,open);
     }
-    function track(o,layer){
-      const through=isCu(layer)&&o.width>0&&arcThrough(o);
-      if(through){boardObjects.push("(arc"+lock(o)+" "+through+" (width "+n(o.width)+") (layer "+q(layer)+") (net "+(netId.get(o.net)||0)+") "+own(o,o.id+"/arc")+")");counts.arcs++;return;}
-      segments(o.points,o.width,layer,o.net,KR.keyOf(o,repeated),lock(o),o);
+    // On a board with an open via, each via names the faces its mask covers.
+    function tenting(o){
+      const open=viaFaces(o),covered=["front","back"].filter((_,i)=>!open[i]);
+      if(open.some(c=>c&&Math.abs((c.ownExpansion??c.ruleExpansion??maskRules?.defaultExpansion??target.film.mask)-target.film.mask)>1e-6))addNote("KiCad opens the solder mask over a via by the board's expansion: vias with one of their own take it.");
+      return covered.length?" (tenting "+covered.join(" ")+")":"";
     }
     function via(o,p,key){
-      if(o.stackMode||o.padStack||o.backdrill||(o.ipc4761&&o.ipc4761!=="none"))addNote("Via stacks (per-layer lands, back-drill, IPC-4761) export as plain vias at the nominal diameter. Recreate them in KiCad.");
+      if(o.backdrill||(o.ipc4761&&o.ipc4761!=="none"))addNote("Via back-drill and IPC-4761 protection are not transferred. Recreate them in KiCad.");
       if(!(o.diameter>0)||!(o.drill>0)||o.drill>=o.diameter){addNote("Vias without a valid drill and annular ring omitted.");return;}
       const hasSpan=o.fromLayer!=null||o.toLayer!=null;
       let a=hasSpan?standardLayer(o.fromLayer):"F.Cu",b=hasSpan?standardLayer(o.toLayer):"B.Cu";
@@ -368,11 +369,9 @@ globalThis.WaffleKiCad = (() => {
       const ord=l=>l==="F.Cu"?0:l==="B.Cu"?31:+l.slice(2,-3);
       if(ord(a)>ord(b))[a,b]=[b,a];const blind=a!=="F.Cu"||b!=="B.Cu";
       if(blind)addNote("Blind or buried via spans are preserved. Confirm via construction and drill technology.");
-      boardObjects.push("(via"+(blind?" blind":"")+lock(o)+" "+at(p)+" (size "+n(o.diameter)+") (drill "+n(o.drill)+") (layers "+q(a)+" "+q(b)+") (net "+(netId.get(o.net)||0)+") "+own(o,key)+")");counts.vias++;
+      boardObjects.push("(via"+(blind?" blind":"")+lock(o)+" "+at(p)+" (size "+n(o.diameter)+") (drill "+n(o.drill)+") (layers "+q(a)+" "+q(b)+")"+(openVias?tenting(o):"")+" (net "+(netId.get(o.net)||0)+")"+viaStack(o)+" "+own(o,key)+")");counts.vias++;
     }
     // ---- zones: polygon pours, cut-outs, net-assigned copper fills and teardrops ----
-    const R=globalThis.WaffleRules,ruleOf=(()=>{try{return R?.resolver?R.resolver(doc,{project}):null;}catch{return null;}})();
-    const rule=(type,o)=>{try{return ruleOf?.(type,o)||null;}catch{return null;}};
     // The copper a zone is saved with is what the fabrication outputs plot (polygon-pour.js
     // outputCopper), as the Altium writer saves it: the stored fill when it is the exact fill for the
     // board as it stands, else that fill made on a copy. A zone never poured stays unfilled.
@@ -383,8 +382,6 @@ globalThis.WaffleKiCad = (() => {
       if(archive?.matchesSignature(doc,defs,project))return stored;
       throw Error("Stored polygon copper could not be verified. Load the polygon pour engine before exporting this board.");
     })();
-    // A KiCad outline closes itself: a last point on the first is written once (read back, it doubled).
-    const ring=pts=>"(pts "+(pts.length>3&&point(pts[0])===point(pts.at(-1))?pts.slice(0,-1):pts).map(p=>"(xy "+point(p)+")").join(" ")+")";
     const MAX_FILL_POINTS=400000;let fillPoints=0;
     // A pour region keeps its true arcs as runs over sparse vertices (pcb-pours.js contourEdges), and the
     // Gerber plots them as arcs. A filled_polygon holds points only, so each arc is written as chords within
@@ -395,7 +392,8 @@ globalThis.WaffleKiCad = (() => {
       try{const r=curves.project(edges,FILL_CHORD,{closed:true});if(r.length>1&&A.same(r[0],r.at(-1)))r.pop();return r;}
       catch{chorded.value=true;return stored;}
     };
-    const pourName=region=>{const p=doc.items.find(i=>i.id===region.polygon);return p?.name||((p?.net||region.net||"No Net")+" on "+(p?.layer||region.layer||"?"));};
+    // A pour, or the pour of a poured region.
+    const pourName=o=>{const p=o.kind==="polygon"?o:doc.items.find(i=>i.id===o.polygon);return p?.name||((p?.net||o.net||"No Net")+" on "+(p?.layer||o.layer||"?"));};
     function storedFill(region){
       try{
         const stored=WafflePCBPours.contours(region).map(xy=>{const r=[];for(let i=0;i<xy.length;i+=2)r.push([xy[i],xy[i+1]]);return r;});
@@ -417,34 +415,14 @@ globalThis.WaffleKiCad = (() => {
     const exactPriority=pourIndices.every(v=>Number.isInteger(v)&&v<=0);
     const priorityOf=v=>exactPriority?-(+v||0):pourIndices.length-1-pourIndices.indexOf(+v||0);
     const topPriority=exactPriority?Math.max(0,...pourIndices.map(v=>-v))+1:pourIndices.length;
-    function zone(o){
-      const net=o.net||"",lay=o.layers.length>1?"(layers "+o.layers.map(q).join(" ")+")":"(layer "+q(o.layers[0])+")";
-      const parts=["(zone"+lock(o)+" (net "+(netId.get(net)||0)+") (net_name "+q(net)+") "+lay+" "+stamp(o.key)];
-      if(o.name)parts.push("(name "+q(o.name)+")");
-      parts.push("(hatch edge 0.5)");
-      if(o.priority)parts.push("(priority "+o.priority+")");
-      parts.push("(connect_pads"+(o.connect?" "+o.connect:"")+" (clearance "+n(o.clearance??0)+"))","(min_thickness "+n(o.minThickness??.25)+")");
-      // Without "no" KiCad reads a copper zone as KiCad 5's, its fill outlines stroked min_thickness wide.
-      if(o.keepout)parts.push("(keepout "+o.keepout+")");else parts.push("(filled_areas_thickness no)");
-      const f=o.fill||{},filled=!o.keepout&&o.fills?.length;
-      parts.push("(fill"+(filled?" yes":"")+(f.hatch?" (mode hatch)":"")+" (thermal_gap "+n(f.gap??.5)+") (thermal_bridge_width "+n(f.bridge??.5)+")"+
-        (f.island!=null?" (island_removal_mode "+f.island+")"+(f.island===2?" (island_area_min "+n(f.islandArea)+")":""):"")+
-        (f.hatch?" (hatch_thickness "+n(f.hatch.width)+") (hatch_gap "+n(f.hatch.gap)+") (hatch_orientation "+n(f.hatch.angle)+")":"")+")");
-      parts.push("(polygon "+ring(o.outline)+")");
-      if(filled)for(const [l,pts] of o.fills)parts.push("(filled_polygon (layer "+q(l)+") "+ring(pts)+")");
-      boardObjects.push(parts.join(" ")+")");
-    }
     const CONNECT={direct:"yes",none:"no"};
     function pour(o){
-      const allCu=o.cutout&&o.layer==="Multi",l=allCu?null:standardLayer(o.layer);
-      if(!allCu&&!isCu(l)){addNote("Polygon pours on layers KiCad cannot map omitted.");return;}
+      if(o.cutout){boardObjects.push(...ruleArea(o,null,KR.keyOf(o,repeated)));return;}
+      const l=standardLayer(o.layer);
+      if(!isCu(l)){addNote("Polygon pours on layers KiCad cannot map omitted.");return;}
       let pts=(o.points||[]).slice();if(pts.length>3&&point(pts[0])===point(pts.at(-1)))pts.pop();
       if(pts.length<3){addNote("Polygon pours with fewer than three vertices omitted.");return;}
-      if(o.cutout){
-        const layers=allCu?copperLayers:[l];
-        zone({key:KR.keyOf(o,repeated),layers,outline:pts,name:o.name||"",clearance:0,locked:o.locked,keepout:"(tracks allowed) (vias allowed) (pads allowed) (copperpour not_allowed) (footprints allowed)"});
-        counts.keepouts++;addNote("Polygon pour cut-outs became KiCad rule areas that forbid copper pours.");return;
-      }
+      if(o.fillMode==="outline")addNote("KiCad has no pours of an outline alone: it fills them solid at the next refill.",pourName(o));
       if(o.shelved)addNote("Shelved polygon pours export as unfilled zones. KiCad has no shelving; refill or delete them there.");
       const style=o.connectStyle||"relief";
       if(style==="auto")addNote("Pours with the Auto (smart) connect style use thermal reliefs in KiCad. Per-pad direct connections need a zone_connection rule or pad override there.");
@@ -453,23 +431,26 @@ globalThis.WaffleKiCad = (() => {
       if(o.reliefEntries===2||o.reliefAngle===45)addNote("Two-spoke and 45° thermal reliefs export as KiCad's default four-spoke reliefs.");
       const clearance=o.clearance??rule("clearance",{net:o.net||"",layer:o.layer})?.gap??.2;
       const fills=pours.filter(r=>r.polygon===o.id&&r.layer===o.layer).map(storedFill).filter(Boolean).map(r=>[l,r]);
+      if(!fills.length&&!o.shelved)addNote("Pours without saved copper are empty until KiCad fills its zones (Edit › Fill All Zones, B).",pourName(o));
       const island=o.removeDeadCopper===false?1:o.islandAreaThreshold>0?2:0;
       const hatched=o.fillMode==="hatched";
-      zone({key:KR.keyOf(o,repeated),layers:[l],net:o.net,locked:o.locked,name:o.name||"",priority:priorityOf(o.pourIndex),connect:CONNECT[style]||"",clearance,
-        minThickness:Math.min(.25,Math.max(.01,o.minPrimLength||.25)),outline:pts,fills,
+      boardObjects.push(zone({key:KR.keyOf(o,repeated),layers:[l],net:o.net,locked:o.locked,name:o.name||"",priority:priorityOf(o.pourIndex),connect:CONNECT[style]||"",clearance,
+        minThickness:o.neckWidth>0?o.neckWidth:Math.min(.25,Math.max(.01,o.minPrimLength||.25)),outline:pts,fills,
         fill:{gap:o.reliefAirGap??.254,bridge:o.reliefConductorWidth??.254,island,islandArea:o.islandAreaThreshold,
-          hatch:hatched?{width:o.hatchWidth||.15,gap:Math.max(.01,(o.hatchPitch||.5)-(o.hatchWidth||.15)),angle:o.hatchAngle??45}:null}});
+          hatch:hatched?{width:o.hatchWidth||.15,gap:Math.max(.01,(o.hatchPitch||.5)-(o.hatchWidth||.15)),angle:o.hatchAngle??45}:null}}));
       counts.zones++;if(fills.length)counts.zoneFills+=fills.length;
       if(o.pourOverSameNet===false)addNote("Pours that do not pour over same-net copper export with KiCad's default, which does.");
     }
     // Net-assigned filled copper (fills, regions, teardrops) has no KiCad graphic with a net:
     // it becomes a top-priority solid zone whose stored fill is exactly the source copper.
-    function copperZone(o,l,key){
+    function copperZone(o,l,key,place){
       let pts=(o.points||[]).slice();if(pts.length>3&&point(pts[0])===point(pts.at(-1)))pts.pop();
       if(pts.length<3)return false;
+      pts=place(pts);const holes=regionHoles(o).map(place);
       const teardrop=o.teardrop===true||/^teardrop:/.test(o.groupId||"");
-      zone({key,layers:[l],net:o.net,locked:o.locked,name:teardrop?"Teardrop":"",priority:topPriority,connect:"yes",clearance:rule("clearance",{net:o.net,layer:o.layer})?.gap??.2,
-        minThickness:.01,outline:pts,fills:[[l,pts]],fill:{island:1}});
+      boardObjects.push(zone({key,layers:[l],net:o.net,locked:o.locked,name:teardrop?"Teardrop":"",priority:topPriority,connect:"yes",clearance:rule("clearance",{net:o.net,layer:o.layer})?.gap??.2,
+        minThickness:.01,outline:pts,holes,fills:[[l,fracture([pts,...holes])]],fill:{island:1}}));
+      if(o.strokeOutline&&o.width>0)segments([...pts,pts[0]],o.width,l,o.net,key+"/outline",lock(o));
       counts.zones++;counts.zoneFills++;
       if(teardrop){counts.teardrops++;addNote("Teardrops became small solid zones with their exact copper. KiCad 7+ can regenerate native teardrops (Edit › Edit Teardrops).");}
       else addNote("Net-assigned copper fills and regions became solid zones with their exact copper.");
@@ -491,187 +472,7 @@ globalThis.WaffleKiCad = (() => {
       }
       if(d.export===false)return [];
       addNote("Radial and angular dimensions (and dimensions on copper) export as plain lines, arrows and text.");
-      return D.dimensionPrimitives(o).flatMap((p,i)=>graphic({...p,dimension:undefined,...(o.locked===true?{locked:true}:{})},null,key+"/dim/"+i));
-    }
-    // A text that turns with its footprint writes "unlocked" inside its position, the one place every
-    // KiCad from 6 on reads it; a bare word after (at) stops KiCad 8 and later loading the board.
-    function text(which,label,p,a,l,size,key,align="",hide=false,exact,style,locked=""){
-      const head=which==="board"?"gr_text":"fp_text "+which,place=at(p,a,exact);
-      return "("+head+locked+" "+q(label)+" "+(style?.upright===false?place.slice(0,-1)+" unlocked)":place)+" (layer "+q(l)+")"+
-        (hide?" hide":"")+" "+effect(size,align,style)+" "+stamp(key)+")";
-    }
-    // A keep-out's restrictions (model.js keepoutBlocks) as KiCad's. KiCad has one pad restriction: it
-    // blocks pads when the keep-out blocks either kind.
-    function keepoutRules(o){
-      const blocks=kind=>A.keepoutBlocks(o,kind),on=b=>b?"not_allowed":"allowed";
-      if(blocks("smdPad")!==blocks("throughPad"))addNote("Keep-outs that block only SMD or only through-hole pads block all pads in KiCad.");
-      return "(tracks "+on(blocks("track"))+") (vias "+on(blocks("via"))+") (pads "+on(blocks("smdPad")||blocks("throughPad"))+") (copperpour "+on(blocks("copper"))+") (footprints allowed)";
-    }
-    function graphic(o,parent,key,exactText=false){
-      // Keep-outs (pcb-draw.js): KiCad keep-out rule areas on their copper layer, or on all copper layers.
-      if(!parent&&(o.keepout===true||/^keep-?out/i.test(o.layer||""))){
-        const all=o.keepout!==true,outlines=globalThis.WafflePCBDraw?.keepoutOutlines?.(o)||(o.fill&&o.points?.length>2?[o.points]:[]);
-        if(!all&&!isCu(standardLayer(o.layer))){addNote("Keep-outs on layers KiCad cannot map omitted.");return [];}
-        addNote(outlines.length?"Keepout objects became KiCad keep-out rule areas.":"Keepout tracks and arcs need pcb-draw.js to export as rule areas; omitted.");
-        // A zone names its copper layers: "*.Cu" is a pad's wildcard, an undefined layer on a zone.
-        const layers=all?copperLayers:[standardLayer(o.layer)];
-        outlines.forEach((poly,i)=>{counts.graphics++;counts.keepouts++;zone({key:i?key+"/keepout/"+i:key,layers,outline:poly,clearance:0,locked:o.locked,
-          keepout:keepoutRules(o)});});
-        return [];
-      }
-      if(!parent&&o.dimension){const out=dimension(o,key);if(out)return out;}
-      // Footprint special strings become KiCad text variables, resolved per footprint.
-      if(parent&&(o.kind==="text"||o.kind==="label")&&/^\.(?:designator|comment)$/i.test(o.text)){
-        const ref=/^\.designator$/i.test(o.text);
-        o={...o,text:o.sourceTextBox?String(parent[ref?"ref":"value"]||""):ref?"${REFERENCE}":"${VALUE}"};
-      }
-      // A footprint's drawings have no lock of their own (the importer reports a source one).
-      const stem=parent?"fp_":"gr_",side=parent?.layer==="Bottom"?"B.":"F.",locked=parent?"":lock(o);
-      const l=o.layer?omitLayer(o.layer,"Graphic"):o.style==="package"?side+"Fab":side+"SilkS";
-      if(!l)return [];
-      if(isCu(l)&&o.net){
-        if(o.points && !o.fill && o.width>0){
-          let ps=o.closed?[...o.points,o.points[0]]:o.points;
-          if(parent){ps=ps.map(p=>A.world(p,parent));addNote("Net-assigned footprint lines became board segments and move independently of their footprint.");}
-          segments(ps,o.width,l,o.net,key,locked);
-        }else if(!parent&&o.fill&&copperZone(o,l,key)){}
-        else addNote("Net-assigned copper fills or graphics without a native routed equivalent omitted.");
-        return [];
-      }
-      const common="(layer "+q(l)+") (width "+n(o.width??.12)+")";
-      if((o.kind==="text"||o.kind==="label")&&globalThis.WafflePCBText){
-        // Stroke text and TrueType text in a named face stay editable KiCad text; barcode, framed and
-        // knockout text become filled polygons identical to the Gerber regions.
-        o=WafflePCBText.withLetters(o,doc);
-        const textLayer={layer:parent?o.layer:o.layer||"Silk"};
-        const k=exactText?{mode:"poly",...WafflePCBText.toPrimitives(o,textLayer)}:WafflePCBText.kicad(o,textLayer);
-        if(k.mode==="poly"){
-          const out=[];
-          k.regions.forEach((r,i)=>{counts.graphics++;out.push("("+stem+"poly"+locked+" (pts "+r.map(p=>"(xy "+point(p)+")").join(" ")+") (layer "+q(l)+") (width 0) (fill solid) "+stamp(key+"/poly/"+i)+")");});
-          k.strokes.forEach((st,i)=>{for(let j=1;j<st.points.length;j++){counts.graphics++;out.push("("+stem+"line"+locked+" (start "+point(st.points[j-1])+") (end "+point(st.points[j])+") (layer "+q(l)+") (width "+n(st.width)+") "+stamp(key+"/stroke/"+i+"/"+j)+")");}});
-          return out;
-        }
-        if(k.note)addNote(k.note);
-        const a=(parent?.angle||0)+(o.angle||0);
-        const justify=(o.justify==null?(o.align==="center"?"":o.align==="right"?"right bottom":"left bottom")+(k.mirror?" mirror":""):k.justify).trim();
-        counts.graphics++;
-        return ["("+(parent?"fp_text user":"gr_text"+locked)+" "+q(o.text)+" "+at([o.x,o.y],a,!parent?observer?.precision?.angle(o):undefined)+" (layer "+q(l)+") (effects (font"+(k.face?" (face "+q(k.face)+")":"")+" (size "+n(k.size)+" "+n(k.fontWidth ?? k.size)+") (thickness "+n(o.width>0?o.width:Math.min(.15,k.size/6))+")"+(o.bold?" bold":"")+(k.italic?" italic":"")+")"+(justify?" (justify "+justify+")":"")+") "+stamp(key)+")"];
-      }
-      if(o.kind==="text"||o.kind==="label"){
-        const a=(parent?.angle||0)+(o.angle||0),align=o.align==="center"?"":o.align==="right"?"right bottom":"left bottom";counts.graphics++;
-        return [text(parent?"user":"board",o.text,[o.x,o.y],a,l,o.size||.75,key,align,false,!parent?observer?.precision?.angle(o):undefined,undefined,locked)];
-      }
-      if(o.kind==="circle"){
-        counts.graphics++;return ["("+stem+"circle"+locked+" (center "+point([o.x,o.y])+") (end "+point([o.x+o.r,o.y])+") "+common+" (fill "+(o.fill?"solid":"none")+") "+stamp(key)+")"];
-      }
-      const through=!o.closed&&!o.fill&&arcThrough(o);
-      if(through){counts.graphics++;return ["("+stem+"arc"+locked+" "+through+" "+common+" "+stamp(key)+")"];}
-      let ps=o.points||[];
-      // An open path whose ends meet is written as a polygon, without its last point; a polygon keeps the
-      // points it has (one read from KiCad with its first point repeated reads back the same).
-      const loop=ps.length>2&&point(ps[0])===point(ps.at(-1));
-      if(loop&&!o.fill&&!o.closed)ps=ps.slice(0,-1);
-      if((o.fill||o.closed||loop)&&ps.length>=3){
-        counts.graphics++;return ["("+stem+"poly"+locked+" (pts "+ps.map(p=>"(xy "+point(p)+")").join(" ")+") "+common+" (fill "+(o.fill?"solid":"none")+") "+stamp(key)+")"];
-      }
-      const lines=[];
-      for(let i=1;i<ps.length;i++){
-        // A line that starts where it ends is a dot KiCad plots; inside a path it adds nothing.
-        if(ps.length>2&&point(ps[i-1])===point(ps[i]))continue;
-        // The first line is the object's own record (its UUID, when read from KiCad); the rest derive theirs.
-        lines.push("("+stem+"line"+locked+" (start "+point(ps[i-1])+") (end "+point(ps[i])+") "+common+" "+stamp(lines.length?key+"/line/"+i:key)+")");counts.graphics++;
-      }
-      return lines;
-    }
-    // A custom outline that is exactly one of KiCad's parametric pads is written as that pad (the
-    // importer holds a trapezoid and a chamfered rectangle as their outlines): a centred rectangle,
-    // a trapezoid (size and rect_delta), or a rectangle with equal 45 degree chamfers on some corners.
-    const parametricPad=KR.parametricPad;
-    // The board's mask and paste margins (the rules for no object in particular, KiCad's setup values in
-    // designRules). A pad whose own margin
-    // differs writes it; KiCad reads a pad's zero margin as the board's before KiCad 9.
-    const boardFilm={mask:rule("solderMask",{})?.expansion??0,paste:rule("pasteMask",{})?.expansion??0};
-    const margin=(v,board,name)=>{
-      if(!Number.isFinite(v)||Math.abs(v)>100||Math.abs(v-board)<1e-9)return "";
-      if(v===0){addNote("Pads with no mask or paste margin on a board with one take the board's in KiCad before KiCad 9.");return "";}
-      return " ("+name+" "+n(v)+")";
-    };
-    function pad(o,parent,p,key,source){
-      const w=o.w,h=o.h,d=o.drill||0,net=padNet(parent,o);
-      if(!(w>0&&h>0)||d<0||d>Math.min(w,h)+.000001){addNote("Pads with inconsistent copper or drill dimensions omitted.");return [];}
-      const npth=d>0&&(o.plated===false||o.layer==="Mechanical"||(o.plated!==true&&!net&&!o.number&&Math.abs(w-d)<1e-6&&Math.abs(h-d)<1e-6));
-      if(npth&&net){addNote("Mechanical holes with a net omitted. Resolve their plating in the source design.");return [];}
-      const layer=o.layer||(d>0?"Multi":parent.layer||"Top"),l=standardLayer(layer);
-      const type=npth?"np_thru_hole":d>0?"thru_hole":"smd";
-      const film=type==="smd"&&["F.Paste","B.Paste","F.Mask","B.Mask"].includes(l);
-      if(type==="smd" && !film && (!isCu(l)||layer==="Multi")){addNote("Surface pads on unresolved copper layers omitted.");return [];}
-      const surf=l?.startsWith("F.")?"F.":l?.startsWith("B.")?"B.":"";
-      const maskOf=side=>o.tent?.[side]!==true;
-      const pasteAps=(!film&&!(d>0)&&surf&&o.noPaste!==true&&Array.isArray(o.pasteApertures))
-        ?o.pasteApertures.filter(ap=>ap&&Number.isFinite(ap.x)&&Number.isFinite(ap.y)&&Number.isFinite(ap.w)&&Number.isFinite(ap.h)&&ap.w>0&&ap.h>0&&Math.abs(ap.x)<=KICAD_MAX&&Math.abs(ap.y)<=KICAD_MAX&&ap.w<=KICAD_MAX&&ap.h<=KICAD_MAX)
-        :[];
-      const hasPasteAps=pasteAps.length>0;
-      const layers=film?[l]:d>0?["*.Cu",...(maskOf("top")&&maskOf("bottom")?["*.Mask"]:maskOf("top")?["F.Mask"]:maskOf("bottom")?["B.Mask"]:[])]
-        :surf?[l,...(o.noPaste===true||hasPasteAps?[]:[surf+"Paste"]),...(maskOf(surf==="F."?"top":"bottom")?[surf+"Mask"]:[])]:[l];
-      if(d>0 && !npth && layer!=="Multi")addNote("Drilled pads use through plating on all copper layers. Confirm their source pad stacks.");
-      const s=(o.shape||"round").toLowerCase();
-      // A slot (slotLength along slotAngle from the pad's X axis) is KiCad's oval drill, sized along the
-      // pad's axes. Off-axis slots in a round or polygon pad turn the pad and counter-turn its outline.
-      const slot=d>0&&o.slotLength>d+1e-6,across=slot?(((o.slotAngle||0)%180)+180)%180:0;
-      let turn=slot&&Math.abs(across-90)>1e-6&&across>1e-6&&180-across>1e-6?o.slotAngle:0;
-      const spin=v=>turn?A.rotate(v,-turn):v;
-      // The land engine names the shape (pcb-appearance.js padShape): a round pad with unequal sides is
-      // a capsule, which is KiCad's oval. A true ellipse and an octagon have no KiCad pad, and neither
-      // has a capsule whose slot is at an angle to it: that pad turns with its slot.
-      const land=WaffleResolvedLand.shape(s,w,Math.abs(w-h)<.000001?w:h,true),outline=land==="custom"&&Array.isArray(o.poly)&&o.poly.length>2?o.poly:null;
-      const native=outline&&!turn&&!o.sourceAnchor?parametricPad(outline):null;
-      let shape,extra="",size=[w,h];
-      if(land==="rect")shape="rect";
-      else if(land==="roundrect"){shape="roundrect";extra=" (roundrect_rratio "+n(A.padCornerRatio(o))+")";}
-      else if(land==="circle")shape="circle";
-      else if(land==="obround"&&!turn)shape="oval";
-      else if(native)({shape,size,extra}=native);
-      else if(outline){
-        // Custom polygon pads (footprint editor, KiCad and EasyEDA imports): one polygon primitive, so
-        // the copper is exactly the stored outline, around the source's own anchor while that still
-        // lies within it (import-kicad.js sourceAnchor, model.js landWithin), else around a minimal one.
-        shape="custom";
-        const a=o.sourceAnchor,round=a?.shape!=="rect",kept=a&&a.w>0&&a.h>0&&Math.min(a.w,a.h)>=d&&(round||!turn)&&A.landWithin(round,a.w,a.h,outline);
-        const anchor=Math.max(d,.01);size=kept?[a.w,a.h]:[anchor,anchor];
-        extra=" (options (clearance outline) (anchor "+(kept&&!round?"rect":"circle")+")) (primitives (gr_poly (pts "+outline.map(v=>"(xy "+point(spin(v))+")").join(" ")+") (width 0) (fill yes)))";
-      }
-      else if(land==="ellipse"||land==="octagon"||land==="obround"){
-        // A polygon keeps the envelope of a shape KiCad has no pad for.
-        shape="custom";let vertices;
-        if(land==="obround"){
-          // Two half circles of the short side's radius, on the ends of the long axis.
-          const r=Math.min(w,h)/2,l=Math.max(w,h)/2-r,cap=i=>(i%33)*Math.PI/32+(i<33?-1:1)*Math.PI/2;
-          vertices=Array.from({length:66},(_,i)=>A.rotate([(i<33?l:-l)+r*Math.cos(cap(i)),r*Math.sin(cap(i))],w>h?0:90));
-          addNote("Capsule pads with a slot at an angle to their sides use 64-sided custom outlines.");
-        }else if(land==="octagon"){
-          const t=Math.min(w,h)*.25,x=w/2,y=h/2;vertices=[[-x+t,-y],[x-t,-y],[x,-y+t],[x,y-t],[x-t,y],[-x+t,y],[-x,y-t],[-x,-y+t]];
-        }else{vertices=Array.from({length:64},(_,i)=>[w/2*Math.cos(i*Math.PI/32),h/2*Math.sin(i*Math.PI/32)]);addNote("Elliptical pads with unequal axes use 64-sided custom outlines.");}
-        const anchor=Math.max(d,Math.min(w,h)*.25);size=[anchor,anchor];
-        extra=" (options (clearance outline) (anchor circle)) (primitives (gr_poly (pts "+vertices.map(v=>"(xy "+point(spin(v))+")").join(" ")+") (width 0) (fill yes)))";
-      }else{addNote("Unsupported pad shape "+s+" omitted.");return [];}
-      if(turn&&shape!=="circle"&&shape!=="custom"){turn=0;addNote("Slots at an angle to a rectangular pad's sides follow the nearest pad axis. Check their drill in KiCad.");}
-      const along=!slot||(turn?true:across<45||across>135);
-      const drill=!d?"":slot?" (drill oval "+(along?n(o.slotLength)+" "+n(d):n(d)+" "+n(o.slotLength))+")":" (drill "+n(d)+")";
-      counts.pads++;
-      const out=["(pad "+q(npth?"":o.number??"")+" "+type+" "+shape+" "+at(p,(parent.angle||0)+(o.angle||0)+turn,source&&!turn?observer?.precision?.angle(source):undefined)+" (size "+point(size)+")"+drill+" (layers "+layers.map(q).join(" ")+")"+(net?" (net "+netId.get(net)+" "+q(net)+")":"")+
-        (film?"":margin(o.maskExpansion,boardFilm.mask,"solder_mask_margin")+(d>0||o.noPaste===true||hasPasteAps?"":margin(o.pasteExpansion,boardFilm.paste,"solder_paste_margin")))+extra+" "+stamp(key)+")"];
-      if(hasPasteAps){
-        const padAng=o.angle||0,globalAng=(parent.angle||0)+padAng;
-        for(let j=0;j<pasteAps.length;j++){
-          const ap=pasteAps[j];
-          const off=padAng?A.rotate([ap.x,ap.y],padAng):[ap.x,ap.y];
-          const pos=[p[0]+off[0],p[1]+off[1]];
-          if(!Number.isFinite(pos[0])||!Number.isFinite(pos[1])||Math.abs(pos[0])>KICAD_MAX||Math.abs(pos[1])>KICAD_MAX)continue;
-          counts.pads++;
-          out.push('(pad "" smd rect '+at(pos,globalAng)+" (size "+point([ap.w,ap.h])+") (layers "+q(surf+"Paste")+") "+stamp(key+"/paste/"+j)+")");
-        }
-      }
-      return out;
+      return D.dimensionPrimitives(o).flatMap((p,i)=>graphic({...p,...(o.locked===true?{locked:true}:{})},null,key+"/dim/"+i));
     }
     const usedRefs=new Set(doc.items.filter(i=>i.kind==="part").map(i=>i.ref.toUpperCase()));
     let freeIndex=0;
@@ -696,11 +497,7 @@ globalThis.WaffleKiCad = (() => {
       const box=A.bounds(A.symbolPoints(g))||[0,0,0,0],localRef=flip(item.refAt)||[(box[0]+box[2])/2,box[1]-.7],localValue=flip(item.valueAt)||[(box[0]+box[2])/2,box[3]+1];
       if(wrapper)lines.push("  (attr exclude_from_bom exclude_from_pos_files)");
       else{
-        // The attributes the model holds. Do not populate is KiCad 8's attribute: left out, the part is in
-        // KiCad's BOM and position files; KiCad 6 and 7 do not know the word.
-        const attr=[item.parameters?.["Board only"]==="yes"?"board_only":"",item.excludeFromBOM===true?"exclude_from_bom":"",item.dnp===true?"dnp":""].filter(Boolean);
-        if(attr.length)lines.push("  (attr "+attr.join(" ")+")");
-        if(item.dnp===true)addNote("Do-not-populate parts carry KiCad 8's footprint attribute: KiCad 6 and 7 cannot open the board.");
+        lines.push(...[...attributes(item,g,def),...netTies(def,g)].map(row=>"  "+row));
         // The part's own fields (manufacturer, supplier, footprint filters ...), as the importer reads them.
         for(const [k,v] of Object.entries(item.parameters||{}))if(k!=="Board only"&&!/^(Reference|Value|Footprint|Datasheet|Description)$/.test(k)&&typeof v==="string"&&v)lines.push("  (property "+q(k)+" "+q(v)+")");
       }
@@ -710,14 +507,15 @@ globalThis.WaffleKiCad = (() => {
         .filter(a=>typeof a.upright==="boolean").map(a=>[a.field,a]));
       function componentField(field, which, local, layer, size, hide, show) {
         const row=fields.get(field), sourceLayer=row && fieldLayer(row.layer);
-        const key=fk+"/"+field, value=item[field]||"";
-        if(!sourceLayer)return text(which,value,local,0,layer,size,key,"",hide);
+        const key=fk+"/"+field, value=item[field]||"", head="fp_text "+which;
+        if(!sourceLayer)return text({head,text:value,at:local,layer,key,size,thickness:Math.min(.15,size/6),hide});
         const anchor=appearance.textJustification(row);
         const [vertical,horizontal]=anchor==="center"?[]:anchor.split("-");
         const justify=[horizontal==="center"?"":horizontal,vertical==="middle"?"":vertical,appearance.textMirrored(row,row.layer)?"mirror":""].filter(Boolean).join(" ");
         const hidden=wrapper || show===false || (field==="ref" && !!placed) ||
           (item.hiddenBoardLabels?.includes(row) && show!==true);
-        return text(which,value,flip(row.at),(item.angle||0)+row.angle,sourceLayer,row.size,key,justify,hidden,undefined,row);
+        return text({head,text:value,at:flip(row.at),angle:(item.angle||0)+row.angle,upright:row.upright,layer:sourceLayer,key,hide:hidden,justify,
+          face:row.font==="truetype"&&row.family,size:row.size,fontWidth:row.fontWidth,thickness:row.width,bold:row.bold,italic:row.italic,lineSpacing:row.lineSpacing&&row.lineSpacing*3/5});
       }
       lines.push("  "+componentField("ref","reference",localRef,side+"SilkS",.68,wrapper||item.showRef===false||!!native||!!placed,item.showRef),
         "  "+componentField("value","value",localValue,side+"Fab",.8,true,item.showValue));
@@ -754,21 +552,20 @@ globalThis.WaffleKiCad = (() => {
     if(exact){
       // Exact board shape: Edge.Cuts lines, arcs (start/mid/end) and circles, cutouts included.
       const S=WaffleBoardShape;
-      [exact.contour,...(exact.cutouts||[])].forEach(c=>c.forEach(g=>{
-        let head;
-        if(g.kind==="arc"){
-          const w=S.sweep(g);
-          head=Math.abs(w)>359.999?"(gr_circle (center "+point(g.c)+") (end "+point(S.pointAt(g.c,g.r,g.start))+")":
-            "(gr_arc (start "+point(S.head(g))+") (mid "+point(S.pointAt(g.c,g.r,g.start+w/2))+") (end "+point(S.tail(g))+")";
-        }else{const a=point(g.a),b=point(g.b);if(a===b)return;head="(gr_line (start "+a+") (end "+b+")";}
+      // KiCad calls an outline with edges under a micrometre malformed: they are left out, and each other edge ends where the next begins.
+      const kept=c=>c.length<2?c:c.filter(g=>g.kind==="arc"?Math.abs(S.sweep(g))*Math.PI/180*g.r>1e-3:Math.hypot(g.b[0]-g.a[0],g.b[1]-g.a[1])>1e-3);
+      [exact.contour,...(exact.cutouts||[])].map(kept).forEach(c=>c.forEach((g,i)=>{
+        const whole=g.kind==="arc"&&Math.abs(S.sweep(g))>359.999,next=S.head(c[(i+1)%c.length]),end=Math.hypot(next[0]-S.tail(g)[0],next[1]-S.tail(g)[1])<1e-2?next:S.tail(g);
+        const head=whole?"(gr_circle (center "+point(g.c)+") (end "+point(S.pointAt(g.c,g.r,g.start))+")":
+          g.kind==="arc"?"(gr_arc (start "+point(S.head(g))+") (mid "+point(S.pointAt(g.c,g.r,g.start+S.sweep(g)/2))+") (end "+point(end)+")":
+          "(gr_line (start "+point(g.a)+") (end "+point(end)+")";
         boardObjects.push(head+' (layer "Edge.Cuts") (width 0.05) '+edgeStamp(head)+")");counts.outlineEdges++;
       }));
     }else if(doc.outline?.length>=3){
-      const pts=doc.outline.slice();if(point(pts[0])===point(pts.at(-1)))pts.pop();
+      const pts=doc.outline.filter((v,i,all)=>{const last=all.at(i-1);return Math.hypot(v[0]-last[0],v[1]-last[1])>1e-3;});
       if(A.validOutline && !A.validOutline(pts))addNote("The perimeter is invalid. Its editable edges require repair in KiCad.");
       for(let i=0;i<pts.length;i++){
-        const a=point(pts[i]),b=point(pts[(i+1)%pts.length]);if(a===b)continue;
-        const head="(gr_line (start "+a+") (end "+b+")";
+        const head="(gr_line (start "+point(pts[i])+") (end "+point(pts[(i+1)%pts.length])+")";
         boardObjects.push(head+' (layer "Edge.Cuts") (width 0.05) '+edgeStamp(head)+")");counts.outlineEdges++;
       }
     }else addNote("No closed board outline available.");
@@ -780,11 +577,13 @@ globalThis.WaffleKiCad = (() => {
         if(g)footprint(o,g,false,undefined,isPrimary);else addNote("Components without a footprint omitted.");
       }else if(o.kind==="pad"){
         let ref;do{ref="ATR_PAD"+(++freeIndex);}while(usedRefs.has(ref));usedRefs.add(ref);
+        // The lands of a pad stack keep their place about the pad.
+        const rows=o.padStack&&Object.fromEntries(Object.entries(o.padStack).map(([layer,row])=>[layer,{...row,x:(row.x??o.x)-o.x,y:(row.y??o.y)-o.y}]));
         footprint({id:o.id,ref,value:"Board pad",x:o.x,y:o.y,angle:0,layer:o.layer==="Bottom"?"Bottom":"Top",pinNets:{},...(o.locked===true?{locked:true}:{})},
-          {name:"BoardPad",shapes:[],pads:[{...o,x:0,y:0}]},true,o);
+          {name:"BoardPad",shapes:[],pads:[{...o,x:0,y:0,...(rows?{padStack:rows}:{})}]},true,o);
       }else if(o.kind==="via")via(o,[o.x,o.y],o.id);
-      else if(o.kind==="track")track(o,omitLayer(o.layer,"Track"));
-      else if(o.kind==="graphic"||o.kind==="label")boardObjects.push(...graphic(o,null,KR.keyOf(o,repeated)));
+      else if(o.kind==="track")track(o);
+      else if(o.kind==="graphic"||o.kind==="label"){const key=KR.keyOf(o,repeated);boardObjects.push(...(o.dimension&&dimension(o,key)||graphic(o,null,key)));}
       else if(o.kind==="polygon")pour(o);
       else addNote("Unsupported board item "+o.kind+" omitted.");
     }
@@ -803,15 +602,16 @@ globalThis.WaffleKiCad = (() => {
       const sizes=rings.map(x=>Math.abs(signedArea(x)));let big=0;for(let k=1;k<rings.length;k++)if(sizes[k]>sizes[big])big=k;
       const outer=rings[big]||[],f=storedFill(r);
       if(outer.length<3||!f)return;
-      zone({key:"pour/"+i,layers:[l],net:r.net,name:"Imported fill",priority:0,connect:"yes",clearance:rule("clearance",{net:r.net||"",layer:r.layer})?.gap??.2,outline:outer,fills:[[l,f]],fill:{island:1}});
+      boardObjects.push(zone({key:"pour/"+i,layers:[l],net:r.net,name:"Imported fill",priority:0,connect:"yes",clearance:rule("clearance",{net:r.net||"",layer:r.layer})?.gap??.2,outline:outer,fills:[[l,f]],fill:{island:1}}));
       counts.zones++;counts.zoneFills++;addNote("Read-only imported pour fills became zones around their outer edge, filled with the imported copper. A KiCad refill pours them again from that outline.");
     });
     const base=observer?.fileStem?.(doc)||nameFor(doc.name,"");
     const design=designRules(doc,project,names.slice(1),base,observer);
     for(const m of design.notes)addNote(m);
     const defaultThickness=(()=>{try{const t=globalThis.WaffleStackup?.thickness?.(doc,defs);return t>0?t:1.6;}catch{return 1.6;}})();
-    const header=['(kicad_pcb (version 20211014) (generator waffle)','  (general (thickness '+n(stack?stack.thickness:doc.thickness??defaultThickness)+'))','  (paper "A4")','  (title_block (title '+q(doc.name)+') (comment 1 "Editable Waffle interchange. Verify stackup and design rules before fabrication."))','  (layers',
-      ...layerList.map(([id,l,t])=>"    ("+id+" "+q(l)+" "+t+(userNames.has(l)?" "+q(userNames.get(l)):"")+")"),"  )",...(useStack?["  (setup",...stack.stackup.map(l=>"    "+l),"    "+design.setup,"  )"]:["  (setup "+design.setup+")"]),
+    const setup=design.setup+(openVias?" (tenting none)":"");
+    const header=['(kicad_pcb (version '+(target.modern?20241229:20211014)+') (generator waffle)','  (general (thickness '+n(stack?stack.thickness:doc.thickness??defaultThickness)+'))','  (paper "A4")','  (title_block (title '+q(doc.name)+') (comment 1 "Editable Waffle interchange. Verify stackup and design rules before fabrication."))','  (layers',
+      ...layerList.map(([id,l,t])=>"    ("+id+" "+q(l)+" "+t+(userNames.has(l)?" "+q(userNames.get(l)):"")+")"),"  )",...(useStack?["  (setup",...stack.stackup.map(l=>"    "+l),"    "+setup,"  )"]:["  (setup "+setup+")"]),
       ...names.map((name,i)=>"  (net "+i+" "+q(name)+")")];
     const content=[...header,...rows.map(row=>"  "+row),...boardObjects.map(row=>"  "+row),")",""].join("\n");
     const librarySources=new Set(doc.items.filter(i=>i.kind==="part").map(i=>defs.get(i.def)?.sourceName).filter(s=>s&&s!==doc.sourceName));
@@ -820,11 +620,11 @@ globalThis.WaffleKiCad = (() => {
     if(design.files.length)diagnostics.push("Design rules travel in "+design.files.map(f=>f.ext).join(" and ")+" next to the board (net classes, board minimums and custom rules). Save them with the same name in the same folder, or use the KiCad project (.zip) export.");
     else diagnostics.push("Waffle design rules are not transferred to KiCad. Recreate and verify them before fabrication.");
     if(doc.sourceRules?.length)diagnostics.push("The source design's original rule records ("+doc.sourceRules.length+") are not transferred; only Waffle's rules are.");
-    diagnostics.push("Mask and paste openings use the board-wide expansion"+(useStack?"":"; the physical stackup and dielectric properties are not represented")+". Per-pad overrides are not transferred.");
+    diagnostics.push("Mask and paste openings use the board-wide expansion"+(useStack?"":"; the physical stackup and dielectric properties are not represented")+", or a pad's own where it has one.");
     if(stack&&!useStack)diagnostics.push("The layer stack was not written because KiCad needs an even number of copper layers matching the board objects.");
     if(!stack&&doc.thickness==null)diagnostics.push("No layer stack is saved for this board, so the KiCad board uses the default stack thickness of "+n(defaultThickness)+" mm shown in the Layer Stack Manager. Save the stack there to export its layers.");
     if(!useStack&&innerCount>Math.max(maxInner,stackInner))diagnostics.push("An unused inner copper layer was included to make an even KiCad layer stack.");
-    for(const [msg,count] of notes)diagnostics.push(msg+(count>1?" ("+count+" instances)":""));
+    diagnostics.push(...notes.list());
     return {name:base+".kicad_pcb",content,diagnostics,counts,files:design.files.map(f=>({name:base+f.ext,content:f.content}))};
   }
   function exportBOM(project,requested){

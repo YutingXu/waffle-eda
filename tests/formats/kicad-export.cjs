@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict"),crypto=require("node:crypto"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),cp=require("node:child_process");
-require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/packages/import-export-kicad/kicad-export.js");
+require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/packages/import-export-kicad/kicad-export.js");require("../../app/kernel/geometry/board-shape-core.js");
 const A=Waffle,K=WaffleKiCad;
 function parse(text){
   const tokens=text.match(/\(|\)|"(?:\\.|[^"\\])*"|[^()\s]+/g),stack=[[]];
@@ -79,7 +79,156 @@ const csv=K.exportBOM(synthetic,b).content;assert.ok(csv.includes('"R""1","10k",
   console.log("PASS a pour fill over the curve engine's point limit is saved from its stored vertices, and named in the report");
 }
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),"atrium-kicad-"));
+// A board of these items, exported: its records, its notes, and (with KICAD_CLI) the DRC violations KiCad finds in it.
+const box=(x,y,w,h)=>[[x,y],[x+w,y],[x+w,y+h],[x,y+h]];
+const holed=(outer,...holes)=>{const S=WaffleBoardShape,edges=p=>p.map((a,i)=>({kind:"line",a,b:p[(i+1)%p.length]}));
+  return {points:outer,closed:true,fill:true,regionShape:{version:1,contour:edges(outer),cutouts:holes.map(edges),sig:S.signature(outer)}};};
+let probes=0;
+function probe(items,footprints=[],patch={},project={}){
+  const p=A.project("Probe"),d=A.sheet("pcb","Probe");
+  d.outline=[[0,0],[60,0],[60,40],[0,40],[0,0]];d.items=items.map((o,i)=>({id:"o"+i,...o}));Object.assign(d,patch);
+  p.library=footprints.map((f,i)=>({id:"f"+i,name:"F"+i,prefix:"U",symbol:{pins:[],shapes:[]},footprint:{name:"F"+i,pads:[],shapes:[],...f}}));p.documents=[d];Object.assign(p,project);
+  const out=K.exportBoard(p,d),tree=parse(out.content);
+  const drc=()=>{
+    const file=path.join(temp,"probe"+probes+++".kicad_pcb"),report=file+".json";fs.writeFileSync(file,out.content);
+    for(const f of out.files)fs.writeFileSync(file.replace(/\.kicad_pcb$/,path.extname(f.name)),f.content);
+    const r=cp.spawnSync(process.env.KICAD_CLI,["pcb","drc","--format","json","--severity-all","-o",report,file],{encoding:"utf8"});assert.equal(r.status,0,r.stderr||r.error?.message);
+    return JSON.parse(fs.readFileSync(report,"utf8")).violations.map(v=>v.type);
+  };
+  return {out,tree,drc,notes:out.diagnostics,all:name=>{const found=[];(function walk(v){if(Array.isArray(v)){if(v[0]===name)found.push(v);v.forEach(walk);}})(tree);return found;}};
+}
+const corners=v=>items(one(v,"pts"),"xy").map(c=>c.slice(1).map(Number));
+const part=(x,y,more={})=>({kind:"part",def:"f0",ref:"U1",value:"",x,y,angle:0,layer:"Top",pinNets:{},...more});
 try{
+  { // Keep-outs and polygon cut-outs inside a footprint are rule areas where the part lies, never copper.
+    const fp={shapes:[{kind:"path",layer:"Top",keepout:true,style:"body",width:.05,...holed(box(1,1,4,2))},
+      {kind:"path",layer:"Multi",cutout:true,style:"body",width:.05,points:box(6,0,2,2),closed:true},{kind:"circle",layer:"Keepout",x:-3,y:0,r:1,width:.2}]};
+    const r=probe([part(20,20,{angle:90}),{kind:"track",layer:"Top",net:"A",width:.2,points:[[15,23],[25,23]]}],[fp]),zones=r.all("zone");
+    assert.equal(r.all("fp_poly").length,0,"no copper polygon");assert.equal(zones.length,3);assert.equal(r.out.counts.keepouts,3);
+    assert.deepEqual(corners(one(zones[0],"polygon")),box(1,1,4,2).map(p=>A.world(p,{x:20,y:20,angle:90})),"on the board, KiCad reads a footprint's rule area in board coordinates");
+    assert.deepEqual(one(zones[0],"layer").slice(1),["F.Cu"]);assert.deepEqual(one(zones[1],"layers").slice(1),["F.Cu","B.Cu"]);
+    assert.deepEqual(one(zones[1],"keepout").slice(1).map(v=>v.join(" ")),["tracks allowed","vias allowed","pads allowed","copperpour not_allowed","footprints allowed"]);
+    assert.ok(r.notes.some(s=>/cut-outs became KiCad rule areas/.test(s))&&r.notes.some(s=>/Keepout objects became/.test(s)));
+    if(process.env.KICAD_CLI)assert.ok(r.drc().includes("items_not_allowed"),"KiCad finds the track in the footprint's keep-out");
+  }
+  { // A region keeps its holes: on a net, without one, on silkscreen and in a footprint. A stroked outline keeps its stroke.
+    const region=holed(box(5,5,20,10),box(10,8,4,4)),cross={kind:"track",layer:"Top",net:"B",width:.2,points:[[11,10],[13,10]]};
+    const r=probe([{kind:"graphic",layer:"Top",net:"A",width:0,...region},cross]),[zone]=r.all("zone");
+    assert.deepEqual(items(zone,"polygon").map(corners),[box(5,5,20,10),box(10,8,4,4)],"the zone's hole");
+    assert.ok(Math.abs(Math.abs(WaffleKiCadRecords.signedArea(corners(one(zone,"filled_polygon"))))-184)<1e-6,"and its saved copper");
+    if(process.env.KICAD_CLI)assert.ok(!r.drc().some(t=>/short|clearance/.test(t)),"another net lies clear in the hole");
+    for(const layer of ["Top","Top mask","Silk"])assert.equal(corners(probe([{kind:"graphic",layer,width:.4,...region}]).all("gr_poly")[0]).length,11,layer+": the hole joins the outline by a cut");
+    assert.equal(corners(probe([part(0,0)],[{shapes:[{kind:"path",layer:"Silk",width:0,...region}]}]).all("fp_poly")[0]).length,11);
+    const inPart=probe([part(30,10,{angle:90})],[{shapes:[{kind:"path",layer:"Top",net:"A",width:0,points:box(0,0,4,2),closed:true,fill:true}]}]);
+    assert.deepEqual(corners(one(inPart.all("zone")[0],"polygon")),box(0,0,4,2).map(p=>A.world(p,{x:30,y:10,angle:90})),"a footprint's copper with a net is a board zone where the part lies");
+    const stroked=probe([{kind:"graphic",layer:"Top",net:"A",width:1,strokeOutline:true,points:box(5,5,20,10),closed:true,fill:true}]);
+    assert.deepEqual([stroked.all("zone").length,stroked.all("segment").map(s=>+one(s,"width")[1])],[1,[1,1,1,1]],"tracks along a stroked outline");
+  }
+  { // A filled area is its outline alone; its stored line width only counts when it is stroked too.
+    const width=o=>+one(probe([{kind:"graphic",layer:"Silk",points:box(5,5,4,4),closed:true,...o}]).all("gr_poly")[0],"width")[1];
+    assert.deepEqual([width({fill:true,width:.05}),width({fill:true,width:.05,strokeOutline:true}),width({width:.05})],[0,.05,.05]);
+  }
+  { // A part says how it is mounted, by its pads, and which of them a net tie joins.
+    const land=(number,x,more)=>({kind:"pad",number,x,y:0,shape:"rect",w:1,h:1,drill:0,angle:0,layer:"Top",...more}),bridge={kind:"path",layer:"Top",width:.4,points:[[0,0],[2,0]]};
+    const attr=r=>r.all("attr").map(a=>a.slice(1).join(" "))[0];
+    const smd=probe([part(20,20)],[{pads:[land("1",0),land("2",2),land("2",2,{drill:.4,layer:"Multi"})]}]);
+    assert.equal(attr(smd),"smd");assert.equal(attr(probe([part(20,20,{excludeFromBOM:true})],[{pads:[land("1",0,{drill:.4,layer:"Multi"})]}])),"through_hole exclude_from_bom");
+    assert.equal(attr(probe([part(20,20)],[{pads:[land("",0,{drill:1,layer:"Multi",plated:false})]}])),undefined);
+    const tie=probe([part(20,20,{pinNets:{1:"A",2:"B"}})],[{netTie:true,pads:[land("1",0),land("2",2)],shapes:[bridge]}]);
+    assert.deepEqual(tie.all("net_tie_pad_groups").map(g=>g.slice(1)),[["1,2"]]);
+    if(process.env.KICAD_CLI)assert.ok(!tie.drc().some(t=>/short|clearance/.test(t)),"KiCad takes the tie as meant");
+  }
+  { // Text stands where Waffle draws it: one that is only centred stands on its lower edge.
+    const at=o=>one(one(probe([{kind:"label",layer:"Silk",text:"H",x:5,y:5,size:2,width:.2,...o}]).all("gr_text")[0],"effects"),"justify")?.slice(1).join(" ");
+    assert.deepEqual([at({}),at({align:"center"}),at({align:"right"}),at({justify:"center"})],["left bottom","bottom","right bottom",undefined]);
+  }
+  console.log("PASS footprint keep-outs and cut-outs are rule areas; regions keep their holes and strokes");
+  { // The solder mask opens along a track and a drawing as far as each says; the paste over one is named.
+    const line=(kind,y,o)=>({kind,layer:"Top",width:1,points:[[5,y],[15,y]],...o});
+    const r=probe([line("track",5,{net:"A",maskExpansion:.25}),line("track",10,{net:"A"}),line("graphic",15,{maskExpansion:0}),line("graphic",20,{layer:"Bottom",maskExpansion:-.1,pasteExpansion:0}),line("track",25,{net:"A",maskExpansion:-.5})]);
+    const film=v=>[one(v,"layers")?.slice(1).join(" ")??one(v,"layer")[1],one(v,"solder_mask_margin")?.[1]];
+    assert.deepEqual(r.all("segment").map(film),[["F.Cu F.Mask","0.25"],["F.Cu",undefined],["F.Cu",undefined]]);
+    assert.deepEqual(r.all("gr_line").filter(v=>film(v)[0]!=="Edge.Cuts").map(film),[["F.Cu F.Mask","0"],["B.Cu B.Mask","-0.1"]]);
+    assert.equal(one(r.tree,"version")[1],"20241229");
+    assert.ok(r.notes.some(s=>/KiCad 9 or later.*follow a track or drawing/.test(s))&&r.notes.some(s=>/paste openings over tracks/.test(s)),r.notes.join("\n"));
+    if(process.env.KICAD_CLI){
+      const file=path.join(temp,"open.kicad_pcb"),out=path.join(temp,"open-F_Mask.gts");fs.writeFileSync(file,r.out.content);
+      const p=cp.spawnSync(process.env.KICAD_CLI,["pcb","export","gerbers","--no-x2","-l","F.Mask","-o",temp+path.sep,file],{encoding:"utf8"});assert.equal(p.status,0,p.stderr);
+      assert.deepEqual([...fs.readFileSync(out,"utf8").matchAll(/%ADD\d+C,([\d.]+)\*%/g)].map(m=>+m[1]).sort(),[1,1.5],"KiCad opens both, no other");
+    }
+  }
+  { // An edge of the outline too short for KiCad joins its neighbours; the outline stays closed.
+    const S=WaffleBoardShape,ring=[[0,0],[60,0],[60,40],[59.999998,40.000001],[0,40]],line=(a,i)=>({kind:"line",a,b:ring[(i+1)%5]});
+    const d={outline:[...ring,ring[0]]};d.boardShape={version:1,contour:ring.map(line),cutouts:[],sig:S.signature(d.outline)};
+    for(const board of [d,{outline:d.outline}]){
+      const edges=probe([],[],board).all("gr_line").map(e=>[one(e,"start"),one(e,"end")].map(v=>v.slice(1).map(Number)));
+      assert.equal(edges.length,4);edges.forEach(([,end],i)=>assert.deepEqual(end,edges[(i+1)%4][0]));
+    }
+  }
+  { // A zone keeps the narrowest copper its pour leaves; one without copper, or of an outline alone, is named.
+    const pour=(o,y)=>({kind:"polygon",layer:"Top",net:"A",points:box(5,y,10,5),...o}),r=probe([pour({name:"NECK",neckWidth:.5},5),pour({name:"PLAIN"},12),pour({name:"LINE",fillMode:"outline"},19)]);
+    assert.deepEqual(r.all("zone").map(z=>+one(z,"min_thickness")[1]),[.5,.25,.25]);
+    assert.ok(r.notes.some(s=>/without saved copper.*\(NECK, PLAIN, LINE\)/.test(s))&&r.notes.some(s=>/outline alone.*\(LINE\)/.test(s)),r.notes.join("\n"));
+  }
+  const hole={kind:"pad",number:"1",x:0,y:0,shape:"round",w:3,h:3,drill:1,angle:0,layer:"Multi"},version=r=>+one(r.tree,"version")[1];
+  const inside={kind:"track",layer:"Inner 1",width:.2,points:[[1,1],[2,1]]},padsOf=pads=>probe([part(20,20),inside],[{pads}]);
+  { // A land of its own on each layer is KiCad 9's pad stack; the file says so, and only then.
+    const row=(w,more={})=>({w,h:w,shape:"round",...more}),stack=(Top,Mid,Bottom)=>({...hole,stackMode:"tmb",padStack:{Top,Mid,Bottom}});
+    const r=padsOf([{...stack(row(3),row(1.5),{w:2,h:4,shape:"rect",angle:90}),net:"A"}]),pad=r.all("pad")[0],[stacked]=items(pad,"padstack");
+    assert.deepEqual(items(stacked,"layer").map(l=>[l[1],one(l,"shape")[1],...one(l,"size").slice(1).map(Number)]),[["Inner","circle",1.5,1.5],["B.Cu","rect",4,2]],"a land turned against its pad is written along the pad");
+    assert.equal(version(r),20241229);assert.ok(r.notes.some(s=>/needs KiCad 9 or later/.test(s)));
+    const plain=padsOf([hole,stack(row(3),row(3),row(3))]);
+    assert.deepEqual([version(plain),plain.all("padstack").length,plain.notes.some(s=>/KiCad 9/.test(s))],[20211014,0,false],"equal lands need no stack");
+    const moved=row(3,{x:.5,y:0}),offset=padsOf([{...stack(moved,moved,moved),angle:90}]);
+    assert.deepEqual([one(one(offset.all("pad")[0],"drill"),"offset").slice(1).map(Number),version(offset)],[[0,-.5],20211014],"a land off its hole is the drill's offset, along the pad's axes");
+    const gone=padsOf([stack(row(3),{w:0,h:0,shape:"round"},row(2))]);
+    assert.equal(+one(items(one(gone.all("pad")[0],"padstack"),"layer")[0],"size")[1],1,"a layer without a land gets one the drill takes");
+    const inner=probe([{kind:"via",x:5,y:5,diameter:1,drill:.4,net:"A",stackMode:"tmb",padStack:{Top:{diameter:1},Mid:{diameter:.6},Bottom:{diameter:.8}}},inside]);
+    assert.deepEqual(items(one(inner.all("via")[0],"padstack"),"layer").map(l=>[l[1],+one(l,"size")[1]]),[["In1.Cu",.6],["In2.Cu",.6],["B.Cu",.8]]);
+    if(process.env.KICAD_CLI)for(const board of [r,gone,offset,inner])assert.ok(!board.drc().includes("padstack_invalid"));
+    assert.ok(padsOf([{...hole,backdrill:{side:"bottom",toLayer:"Inner 1",drill:1.4}}]).notes.some(s=>/back-drill of a pad.*U1 pad 1/.test(s)),"named, not silent");
+  }
+  { // Every hole is written, whatever its land: smaller than the drill, unplated with a net, or none.
+    const types=o=>{const r=padsOf([{...hole,...o}]),[pad]=r.all("pad");return [pad[2],+one(pad,"size")[1],+one(pad,"drill")[1],one(pad,"net")?.[2]||"",r.notes.some(s=>/omitted/.test(s))];};
+    assert.deepEqual(types({drill:3.4,plated:false}),["np_thru_hole",3,3.4,"",false]);
+    assert.deepEqual(types({drill:3.4,net:"A"}),["thru_hole",3,3.4,"A",false]);
+    assert.deepEqual(types({plated:false,net:"A"}),["np_thru_hole",3,1,"A",false]);
+    assert.deepEqual(types({plated:false,holeOnly:true}),["np_thru_hole",1,1,"",false],"no land: the drill's size");
+  }
+  { // A margin that closes an opening leaves its layer out; one that only shrinks it is written.
+    const flat=o=>{const [pad]=padsOf([{...hole,drill:0,w:1,h:1,layer:"Top",...o}]).all("pad");return [one(pad,"layers").slice(1).join(" "),one(pad,"solder_paste_margin")?.[1],one(pad,"solder_mask_margin")?.[1]];};
+    assert.deepEqual(flat({pasteExpansion:-999}),["F.Cu F.Mask",undefined,undefined]);
+    assert.deepEqual(flat({pasteExpansion:-.1}),["F.Cu F.Paste F.Mask","-0.1",undefined]);
+    assert.deepEqual(flat({maskExpansion:-.5}),["F.Cu F.Paste",undefined,undefined]);
+  }
+  { // A via open in the solder mask says so in KiCad 9's file, and then every via does.
+    const via=(x,tent)=>({kind:"via",x,y:5,diameter:.6,drill:.3,net:"A",...(tent?{tent}:{})});
+    const open=probe([via(5,{top:false,bottom:true}),via(8,{top:false,bottom:false}),via(11)]);
+    assert.deepEqual(open.all("via").map(v=>one(v,"tenting")?.slice(1)),[["back"],undefined,["front","back"]]);
+    assert.deepEqual([version(open),one(one(open.tree,"setup"),"tenting")?.[1]],[20241229,"none"]);
+    const closed=probe([via(5,{top:true,bottom:true}),via(11)]);
+    assert.deepEqual([version(closed),closed.all("tenting").length],[20211014,0],"covered vias are what every KiCad draws");
+    if(process.env.KICAD_CLI)open.drc();
+  }
+  console.log("PASS pad stacks, holes with any land, closed paste and mask openings and open vias export as they are plotted");
+  { // Rules between groups of classes keep their distance in KiCad's words; what it has no words for is named.
+    const {appFile}=require("../support/app-source-paths.cjs");for(const f of ["query","altium-rules","signals","rules"])require(appFile(f+".js"));
+    const R=WaffleRules,Q=WaffleDesignQueryRecord,rule=(id,type,priority,scope,scope2,fields)=>({id,type,name:id,enabled:true,priority,scope:Q.create(scope),...(scope2?{scope2:Q.create(scope2)}:{}),...fields});
+    const tracks=[["HV",5],["HI",10],["SEL",15],["D+",20],["DD",25]].map(([net,y])=>({kind:"track",layer:"Top",net,width:.2,points:[[5,y],[15,y]]}));
+    const rules={format:"atrium-rules",version:2,units:"mm",list:[
+      rule("isolation","clearance",1,'object where in class "HV" or in class "HI"','object where not (in class "HV" or in class "HI") and net.name != "DD"',{gap:7}),
+      rule("vias only","clearance",2,'via where in class "SEL"',"object",{gap:.3}),rule("near U1","clearance",3,'object where component.designator = "U1"',"object",{gap:3}),
+      rule("own choice","polygonConnect",1,"object",null,{style:"polygon"}),rule("all","clearance",4,"object","object",{gap:.2})]};
+    const sourceClasses=[["HV","HV"],["HI","HI"],["SEL","SEL"],["PAIR","D+"]].map(([name,net])=>"RECORD=Class|NAME="+name+"|KIND=0|SUPERCLASS=FALSE|M0="+net);
+    const r=probe(tracks,[],{sourceClasses},{rules}),dru=r.out.files.find(f=>/dru$/.test(f.name)).content,condition=name=>one(items(parse("(d "+dru+")"),"rule").find(v=>v[1]===name)||[],"condition")?.[1];
+    assert.equal(condition("isolation"),"(A.NetClass == 'HV' || A.NetClass == 'HI') && (!(B.NetClass == 'HV' || B.NetClass == 'HI') && (B.NetName != 'DD' && B.NetName != ''))");
+    assert.equal(condition("vias only"),"A.Type == 'Via' && A.NetClass == 'SEL'");
+    assert.equal(condition("near U1"),undefined);assert.ok(r.notes.some(s=>/^1 design rule not transferred: .*\(near U1\)\.$/.test(s)),r.notes.join("\n"));
+    assert.ok(!/thermal|zone_connection/.test(dru)&&!r.notes.some(s=>/own choice/.test(s)),"a rule that leaves the choice to the pour is no rule");
+    assert.deepEqual(JSON.parse(r.out.files.find(f=>/pro$/.test(f.name)).content).net_settings.netclass_patterns.find(p=>p.netclass==="PAIR").pattern,"D\\+","a net's name is no expression");
+    if(process.env.KICAD_CLI)assert.deepEqual(r.drc().filter(t=>t==="clearance").length,1,"KiCad holds HI from SEL, 5 mm apart");
+  }
+  console.log("PASS rules over several net classes, exact net names, and every rule left out by name");
   const demo=path.join(temp,"demo.kicad_pcb"),rotated=path.join(temp,"rotated.kicad_pcb");
   fs.writeFileSync(demo,result.content);fs.writeFileSync(rotated,output.content);
   if(process.env.KICAD_CLI){const p=cp.spawnSync(process.env.KICAD_CLI,["pcb","export","svg","--layers","F.Cu","-o",path.join(temp,"demo.svg"),demo],{encoding:"utf8"});assert.equal(p.status,0,p.stderr||p.error?.message);}

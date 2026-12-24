@@ -306,14 +306,15 @@ globalThis.WaffleKiCadRecords = (() => {
 
   const PAD_SHAPES_FROM_KICAD = dict({
     circle: "round", rect: "rect", oval: "oval", roundrect: "roundrect",
-    trapezoid: "rect", chamfered_rect: "rect", custom: "rect"
+    trapezoid: "rect", custom: "rect",
+    chamfered_rect: "rect" // never KiCad's: Waffle's own files up to 0.8.7 name a chamfered roundrect so
   });
   const PAD_SHAPES_TO_KICAD = dict({
     round: "circle", circle: "circle",
     rect: "rect", rectangle: "rect",
     oval: "oval", obround: "oval",
     roundrect: "roundrect", rounded: "roundrect", roundedrect: "roundrect", roundedrectangle: "roundrect",
-    custom: "custom", trapezoid: "trapezoid", chamfered_rect: "chamfered_rect"
+    custom: "custom", trapezoid: "trapezoid"
   });
   function kicadPadShapeToWaffle(shape, {preserveSpecial = false} = {}) {
     if (preserveSpecial && (shape === "custom" || shape === "trapezoid" || shape === "chamfered_rect")) return shape;
@@ -325,7 +326,7 @@ globalThis.WaffleKiCadRecords = (() => {
     return Object.hasOwn(PAD_SHAPES_TO_KICAD, s) ? PAD_SHAPES_TO_KICAD[s] : "rect";
   }
 
-  // Signed polygon area (Y-down positive = CW) and parametric pad recognition (trapezoid / chamfered_rect / rect).
+  // Signed polygon area (Y-down positive = CW) and parametric pad recognition (trapezoid / chamfered roundrect / rect).
   function signedArea(r) {
     let s = 0;
     const len = r.length;
@@ -360,7 +361,7 @@ globalThis.WaffleKiCadRecords = (() => {
     const {sx: fx, sy: fy} = cut[0], c = Y - Math.max(...poly.filter(v => eq(v[0], fx * X) && v[1] * fy > -E).map(v => v[1] * fy), -Infinity);
     if (!(c > E && c <= Math.min(X, Y) + E) || !cut.every(k => has(k.sx * X, k.sy * (Y - c)) && has(k.sx * (X - c), k.sy * Y)) ||
       !eq(Math.abs(signedArea(poly)), 4 * X * Y - cut.length * c * c / 2)) return null;
-    return {shape: "chamfered_rect", size: [2 * X, 2 * Y], extra: " (roundrect_rratio 0) (chamfer_ratio " + n(c / (2 * Math.min(X, Y))) + ") (chamfer " + cut.map(k => k.name).join(" ") + ")"};
+    return {shape: "roundrect", size: [2 * X, 2 * Y], extra: " (roundrect_rratio 0) (chamfer_ratio " + n(c / (2 * Math.min(X, Y))) + ") (chamfer " + cut.map(k => k.name).join(" ") + ")"};
   }
 
   // ---------------------------------------------------------------- schematic pin electrical types & styles

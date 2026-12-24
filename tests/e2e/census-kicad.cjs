@@ -435,12 +435,13 @@ function pasteHeld(t, e, ctx) {
   return films.every(film => { const own = openingOf(e, ctx, film); return !!own && near(own.w, w + 2 * grown(w)) && near(own.h, h + 2 * grown(h)); });
 }
 const corners = (w, h) => ({top_left:[-w / 2, -h / 2], top_right:[w / 2, -h / 2], bottom_right:[w / 2, h / 2], bottom_left:[-w / 2, h / 2]});
+const chamfered = e => +N(e.fields.chamfer_ratio ?? 0) > 0 && [].concat(e.fields.chamfer || []).length > 0;
 function chamferHeld(t, e) {
-  const [w, h] = sizeOf(e), c = N(e.fields.chamfer_ratio ?? 0.2) * Math.min(w, h), cut = [].concat(e.fields.chamfer || []);
+  const [w, h] = sizeOf(e), c = N(e.fields.chamfer_ratio ?? 0) * Math.min(w, h), rounded = +N(e.fields.roundrect_rratio ?? 0.25) > 0, cut = [].concat(e.fields.chamfer || []);
   if (t.shape !== "custom" || !t.poly) return false;
   for (const [name, [x, y]] of Object.entries(corners(w, h))) {
     const sx = -Math.sign(x), sy = -Math.sign(y), hit = q => t.poly.some(p => same(p, q, 1e-4));
-    if (cut.includes(name) ? !(hit([x + sx * c, y]) && hit([x, y + sy * c])) : !hit([x, y])) return false;
+    if (cut.includes(name) ? !(hit([x + sx * c, y]) && hit([x, y + sy * c])) : !rounded && !hit([x, y])) return false;
   }
   return true;
 }
@@ -486,8 +487,8 @@ const PAD = {
       if (v === "circle") return t.shape === "round";
       if (v === "rect") return t.shape === "rect";
       if (v === "oval") return t.shape === "oval";  // both are a capsule: a rectangle with its short sides rounded
+      if (chamfered(e)) return chamferHeld(t, e);
       if (v === "roundrect") return t.shape === "roundrect" || +N(e.fields.roundrect_rratio ?? 0.25) === 0 && t.shape === "rect";
-      if (v === "chamfered_rect") return chamferHeld(t, e);
       if (v === "trapezoid") return trapezoidHeld(t, e);
       if (v === "custom") return t.shape === "custom";
       return false;
@@ -497,7 +498,7 @@ const PAD = {
       const [w, h] = v.map(Number), s = e.fields.shape;
       if (s === "trapezoid") return trapezoidHeld(t, e);
       if (s === "custom") return t.shape === "custom";
-      if (s === "chamfered_rect") return chamferHeld(t, e);
+      if (chamfered(e)) return chamferHeld(t, e);
       const drill = t.drill || 0;
       return near(t.w, Math.max(w, drill > Math.min(w, h) ? drill : 0)) && near(t.h, Math.max(h, drill > Math.min(w, h) ? drill : 0));
     }},
@@ -517,7 +518,7 @@ const PAD = {
       return (part?.pinNets?.[e.fields.number] ?? "") === n || !e.fields.number && !n;
     }},
     roundrect_rratio:{held:(v, t, e) => +v === 0 ? !t.roundrectRadiusRatio : near(t.roundrectRadiusRatio, Math.min(0.5, +v), 1e-6)},
-    chamfer_ratio:{held:(v, t, e) => chamferHeld(t, e)}, chamfer:{held:(v, t, e) => chamferHeld(t, e)},
+    chamfer_ratio:{held:(v, t, e) => !chamfered(e) || chamferHeld(t, e)}, chamfer:{held:(v, t, e) => !chamfered(e) || chamferHeld(t, e)},
     rect_delta:{held:(v, t, e) => trapezoidHeld(t, e)},
     "options.anchor":{held:(v, t) => t.shape === "custom"},
     // A custom pad's clearance follows its stored outline: KiCad's "outline", and its "convexhull" when that outline is convex.
