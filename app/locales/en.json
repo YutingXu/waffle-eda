@@ -4156,6 +4156,8 @@
   "shell.table": "Table",
   "shell.text": "Text",
   "shell.tool_close": "Close {title}",
+  "shell.tool_float": "Float {title}",
+  "shell.tool_popout": "Pop out {title} to window",
   "shell.undo": "Undo",
   "shell.via": "Via",
   "shell.view_controls": "View controls",

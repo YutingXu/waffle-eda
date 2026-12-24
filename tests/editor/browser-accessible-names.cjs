@@ -43,31 +43,44 @@ const RESTORED = [
   {surface:"AI integration", role:"DisclosureTriangle", name:"Client configuration"},
 ];
 
+// What an element shows, then what it shows after a touch: the buttons of every row, not only of the one under the pointer.
+async function dumps(page, session, selector) {
+  const touch = on => page.evaluate(on => {
+    if (on) document.documentElement.dataset.pointer = "touch"; else delete document.documentElement.dataset.pointer;
+  }, on);
+  const shown = [await dumpSurface(session, selector) || []];
+  await touch(true);
+  try { shown.push(await dumpSurface(session, selector) || []); }
+  finally { await touch(false); }
+  return shown;
+}
+
 async function audit(page, session, surface) {
   const selector = `[data-geometry-surface="${surface.id}"]`;
-  const shown = [await dumpSurface(session, selector) || []];
+  const shown = await dumps(page, session, selector);
   // The rules editor replaces its pane on each tree selection, after the dialog has opened.
   if (surface.name === "Rules and constraints") {
     for (const name of ["Check selection", "PolygonConnect"]) {
       await page.locator(selector).getByRole("treeitem", {name, exact:true}).click();
-      shown.push(await dumpSurface(session, selector + " .rules-pane"));
+      shown.push(...await dumps(page, session, selector + " .rules-pane"));
     }
   }
   const controls = shown.flat();
   const restored = RESTORED.filter(entry => entry.surface === surface.name &&
     controls.some(control => control.role === entry.role && control.name === entry.name));
-  return {faults:[...unnamed(controls).map(controlHint), ...shown.flatMap(alikeHints)], restored};
+  return {faults:[...new Set([...unnamed(controls).map(controlHint), ...shown.flatMap(alikeHints)])], restored};
 }
 
-// The whole window, once in each state that repeats a control: docks on every side with several groups, two floating
-// panels, the panels that list rows (two rows each), and two panes whose tabs overflow.
+// The whole window, once in each state that repeats a control: docks on every side with several groups, two searches,
+// two tools docked and floating, the panels that list rows (two rows each), two floating panels, and two panes whose
+// tabs overflow.
 async function windows(page, session, report) {
   const settle = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
   const look = async (action, ready) => {
     await page.locator(ready).first().waitFor();
     await settle();
-    const controls = await dumpSurface(session, "body");
-    report.dialogs.push({name:"Window", context:"window", action, faults:alikeHints(controls), restored:[]});
+    const shown = await dumps(page, session, "body");
+    report.dialogs.push({name:"Window", context:"window", action, faults:[...new Set(shown.flatMap(alikeHints))], restored:[]});
   };
   const move = (id, target) => page.evaluate(([id, target]) => { WaffleDock.moveTo(id, target); }, [id, target]);
   const act = action => page.evaluate(action => { void WaffleNavHost.act(action); }, action);
@@ -79,19 +92,45 @@ async function windows(page, session, report) {
   await move("messages", {area:"bottom"});
   await look("docks, Navigator and Messages", ".msg-panel");
 
+  await act("library-panel");
+  await move("library", {area:"right"});
+  for (const panel of [".panel-navp", ".panel-library"]) await page.locator(`${panel} .ui-search > input`).first().fill("R");
+  await look("two searches", ".panel-library .ui-search-clear");
+
+  for (const action of ["component-classes", "thermal-map"]) await act(action);
+  const tools = page.locator("[data-tool-surface]");
+  await tools.nth(1).waitFor();
+  await look("two floating tools", "[data-tool-surface]");
+  const ids = await tools.evaluateAll(list => list.map(tool => tool.dataset.toolSurface));
+  await move(ids[0], {area:"right"});
+  await move(ids[1], {area:"bottom"});
+  await look("two docked tools", "[data-tool-surface]");
+  for (const id of ids) await page.evaluate(id => WaffleToolSurface.get(id).close(), id);
+
+  // Two links and two clips of unnamed tracks, whose automatic names are the same.
+  await page.evaluate(async () => {
+    WafflePrefs.set("butter.links", true);
+    await WaffleLazy.need("WaffleLinksDesktop");
+    const host = WaffleNavHost, ids = host.doc().items.filter(item => item.kind === "track" && WaffleLinkRecord.id(item.id)).map(item => item.id);
+    for (const target of ids.slice(1, 3))
+      await WaffleButterEditor.apply("butter.links.create", {sourceId:ids[0], url:WaffleLinks.format({projectId:host.project().id, objectId:target})});
+    WaffleDock.reveal("properties");
+    host.select([ids[0]], ids[0]);
+  });
+  await look("two links", "#inspector .intel-links .ui-row:nth-child(2)");
+  await act("clipboard-panel");
+  await page.evaluate(async () => {
+    const host = WaffleNavHost, ids = host.doc().items.filter(item => item.kind === "track").map(item => item.id);
+    for (const id of ids.slice(0, 2)) { host.select([id], id); await host.act("copy"); }
+  });
+  await look("two clips", ".clip-item:nth-child(2)");
+
   await page.evaluate(async () => {
     WafflePrefs.set("butter.savedViews", true);
     for (const name of ["Copper probe", "Whole board"]) await WaffleButterEditor.apply("butter.savedViews.capture", {name});
     await WaffleKeymap.command("butter.savedViews.panel").run();
   });
-  const views = page.locator(".panel-views [data-pane=views] .ui-row");
-  await views.nth(1).click();
-  await views.first().click({modifiers:["ControlOrMeta"]}); // a selected row shows its actions
-  await look("two saved views", ".panel-views [data-pane=views] .ui-row[aria-selected=true]:nth-child(2)");
-
-  await page.evaluate(() => { for (const name of ["Bench note", "Order number"]) WaffleClipHistory.recordText(name); });
-  await act("clipboard-panel");
-  await look("two clips", ".clip-item:nth-child(2)");
+  await look("two saved views", ".panel-views [data-pane=views] .ui-row:nth-child(2)");
 
   await page.evaluate(async () => {
     WafflePrefs.set("butter.query", true);

@@ -110,7 +110,7 @@ globalThis.WaffleLinksUI = (() => {
     if (focused) summary.focus({preventScroll:true});
     if (details.open) await populate();
   }
-  async function linkRow(record, {showSource = false} = {}) {
+  async function linkRow(record, number, {showSource = false} = {}) {
     let status;
     try { status = await read("status", {recordId:record.id}); } catch (error) { status = {status:"partial", message:error.message}; }
     const broken = status.status !== "found";
@@ -119,7 +119,7 @@ globalThis.WaffleLinksUI = (() => {
     const title = showSource ? label(record.source) + " → " + (record.label ?? label(target)) : record.label ?? label(target);
     const detail = broken ? REASONS[status.status] ?? "This link cannot be resolved." : [kindName(target.kind), where].filter(Boolean).join(" · ");
     const actions = broken ? [K.button("Inspect…", {variant:"quiet", size:"sm", run:() => inspectBroken(record, status)})] :
-      [U.more("Link actions", [{label:"Open", run:() => openAddress(record.target)}, {label:"Copy link", run:() => copyAddress(target)},
+      [U.more("More actions for link " + number + ", " + title, [{label:"Open", run:() => openAddress(record.target)}, {label:"Copy link", run:() => copyAddress(target)},
         {label:"Rebind…", run:() => rebind(record)}, "-", {label:"Remove…", run:() => removeLink(record)}])];
     const row = K.row({title, detail, state:broken ? "broken" : undefined, actions, role:"listitem",
       meta:broken ? K.badge(status.status === "partial" ? "Not checked" : "Broken", status.status === "partial" ? "warning" : "danger") : undefined});
@@ -138,7 +138,7 @@ globalThis.WaffleLinksUI = (() => {
   const forgetUnlinked = () => { unlinked = null; };
   async function outgoing(project, subject, actions, records = outgoingRecords(project, subject)) {
     const rows = [];
-    for (const r of records) rows.push(await linkRow(r));
+    for (const r of records) rows.push(await linkRow(r, rows.length + 1));
     return K.section("Links from here", {quiet:true, level:4, actions:[K.count(records.length), ...actions]},
       rows.length ? K.list(rows, {role:"list"}) : K.empty({text:"No stored links start here."}));
   }
@@ -174,7 +174,7 @@ globalThis.WaffleLinksUI = (() => {
   async function projectLinks() {
     const page = await read("list", {offset:0, limit:shown});
     const rows = [];
-    for (const r of page.rows) rows.push(await linkRow(r, {showSource:true}));
+    for (const r of page.rows) rows.push(await linkRow(r, rows.length + 1, {showSource:true}));
     const nodes = [rows.length ? K.list(rows, {role:"list"}) : K.empty({text:"No stored links yet. Select an object and choose Add link."})];
     if (page.total > rows.length) nodes.push(K.button("Show more", {variant:"quiet", size:"sm", run:() => { shown += PAGE; refresh(); }}));
     return {nodes, total:page.total};
