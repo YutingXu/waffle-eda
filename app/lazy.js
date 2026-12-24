@@ -170,7 +170,7 @@ globalThis.WaffleLazy = (() => {
     WaffleRegionLimits: {scripts: ["packages/pcb-routing/region-limits.js"], deps: ["WaffleRigidFlex"]},
     // Flex routing/construction DRC (flex-drc.js) and the 3D fold of bend lines (flex-fold.js).
     WaffleFlexDRC: {scripts: ["packages/drc/flex-drc.js"], deps: ["WaffleRigidFlex"]},
-    WaffleFlexFold: {scripts: ["packages/view3d/flex-fold.js"], deps: ["WaffleRigidFlex"]},
+    WaffleFlexFold: {scripts: ["packages/view3d/flex-fold.js"], deps: ["WaffleRigidFlex", "WaffleGeometryMaterial"]},
     WaffleDXF: {scripts: ["packages/mcad-dxf/dxf.js"], deps: ["WafflePCBDraw", "WaffleBoardShapeAuthoring"]},
     // The first board frame uses board-shape-core.js. Import, edit and output
     // tools extend that same geometry API when they need to construct a shape.

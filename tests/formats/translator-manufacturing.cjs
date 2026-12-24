@@ -77,6 +77,19 @@ for (const id of ["idx","idf"]) {
   assert.equal(back.provenance.mechanical.design.parts.length, r.details.stats.parts);
   assert.ok(back.provenance.mechanical.design.board.outline.length > 2);
 }
+{
+  // What each exchange carries of a rigid-flex board is in its report.
+  const p = structuredClone(mc), d = p.documents.find(x => x.kind === "pcb");
+  const xs = d.outline.map(q => q[0]), ys = d.outline.map(q => q[1]), mid = (Math.min(...xs) + Math.max(...xs)) / 2;
+  WaffleRigidFlex.splitRegion(d, [[mid, Math.min(...ys) - 1], [mid, Math.max(...ys) + 1]]);
+  const n = WaffleRigidFlex.regionsResolved(d, new Map()).regions.length;
+  WaffleRigidFlex.addStiffener(d, {name:"Tail", side:"Bottom", thickness:.3, material:"FR-4", points:[[1,1],[4,1],[4,4],[1,4]]});
+  assert.ok(n > 1);
+  const idx = T.export("idx", p, {date}), idf = T.export("idf", p, {date});
+  assert.deepEqual([row(idx, "Board region").kept, row(idx, "Stiffener").kept, row(idf, "Board region").dropped, row(idf, "Stiffener").dropped], [n,1,n,1]);
+  const back = T.import([file(idx.files[0].name, idx.files[0].text)], {translator:"idx"});
+  assert.deepEqual([row(back, "Board region").kept, row(back, "Stiffener").kept, row(back, "IDX geometry")?.dropped || 0], [n,1,0]);
+}
 const blank = Waffle.project("Missing outline"), blankBefore = JSON.stringify(blank);
 for (const id of ["idx","idf"])
   assert.throws(() => T.export(id,blank,{date,captureBaseline:true}),

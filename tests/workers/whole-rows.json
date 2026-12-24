@@ -301,7 +301,7 @@
    "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
   },
   "packages/view3d/flex-fold.js": {
-   "count": 3,
+   "count": 2,
    "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
   },
   "shared/geometry-graphics/vectorize.js": {
