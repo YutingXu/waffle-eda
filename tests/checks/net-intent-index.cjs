@@ -275,6 +275,12 @@ test("shape: kept while an edit only adds to or takes from named nets; a new or 
     const r = {id: "bp2", kind: "part", def: "two", ref: "R9", value: "", x: 0, y: 0, angle: 0, pinNets: {"1": "SA", "2": "SB"}};
     moved(edit(() => board.items.push(r)), "a two-pin part on named nets");
     assert.equal(edit(() => { r.x = 5; }), F, "a part moved: the facts are kept");
+    const places = F => ["SA", "SB"].map(n => [F.names.get(n).board, F.boardPins.get(n)?.size || 0]);
+    const before = places(F), at = board.items.indexOf(r);
+    moved(edit(() => { board.items[at] = t("bp2", "SA", 7); }), "a track in the place of a part, under its id");
+    assert.deepEqual(places(F), [[before[0][0], before[0][1] - 1], [before[1][0] - 1, before[1][1] - 1]]);
+    moved(edit(() => { board.items[at] = r; }), "the part again");
+    assert.deepEqual(places(F), before);
   } finally { U.reset(); globalThis.WaffleUndoStore = undefined; }
 });
 test("MCP: conventions and completion read as the Naming view does", () => {

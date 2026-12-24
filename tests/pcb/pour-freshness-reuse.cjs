@@ -36,6 +36,13 @@ const oldGap = A.clone(project);
     previous = current;
   }
   assert.equal(previous,original);
+  // The signature words of a via are the same at (x, y) and at (-x, -y); its box is not, and the
+  // copper reaches only one of them.
+  const via = {id:"via",kind:"via",x:5,y:9,diameter:.6,drill:.3,layer:"Multi",net:"POWER"};
+  copy.items.push(via);
+  assert.notEqual(signature(copy),original);
+  via.x = -5; via.y = -9;
+  assert.equal(signature(copy),original,"a via moved through the origin has left the copper");
 }
 
 const points = track.points;
