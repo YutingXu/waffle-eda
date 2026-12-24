@@ -920,7 +920,7 @@
   };
   const laid=()=>liveTools.find(t=>!t.mode&&t.live()),showing=()=>liveTools.some(t=>t.viewOnly&&t.live());
   // What the newest tool or mode that offers it does for a command, if any does. No other command can be offered.
-  const TOOL_COMMANDS=new Set(["rotate-ccw","rotate-cw","mirror-x","mirror-y","route-bend","route-mode","route-back","delete","tool-properties","place-at-pointer"]);
+  const TOOL_COMMANDS=new Set(["rotate-ccw","rotate-cw","mirror-x","mirror-y","route-bend","route-mode","route-back","delete","tool-properties","place-at-pointer","nudge","select-all"]);
   function toolCommand(action){
     if(action==="rotate")action="rotate-cw";
     if(!TOOL_COMMANDS.has(action)||in3D(activePane)||showing())return undefined;
@@ -2679,7 +2679,7 @@
       throw e;
     }finally{acting=0;}
   }
-  function act0(a){globalThis.WaffleMotion?.action?.(a);(UNDO||=globalThis.WaffleUndoStore)?.action(a);const own=/^rotate/.test(a)&&toolCommand(a);if(own){own();return;}if(in3D(activePane)&&Waffle3D.command(a,activePane.stage)||refused(a))return;
+  function act0(a){globalThis.WaffleMotion?.action?.(a);(UNDO||=globalThis.WaffleUndoStore)?.action(a);const own=/^(?:rotate|select-all)/.test(a)&&toolCommand(a);if(own){own();return;}if(in3D(activePane)&&Waffle3D.command(a,activePane.stage)||refused(a))return;
     // Shift+C clears the Filter and the net highlight; Select Net picks a net when none is in scope.
     if(a==="query-clear")a="highlight-filter-clear";else if(a==="select-net")a="select-net-pick";
     if(a==="drc"||a==="erc")globalThis.WaffleAdaptiveSensors?.noteAction?.(a);
@@ -3580,8 +3580,8 @@
   function executeKey(action,param=undefined,nextChord=null){
     if(drag?.finishing&&action!=="escape")return afterDocumentGesture(()=>executeKey(action,param,nextChord));
     if(keyEvent&&globalThis.WaffleRouteFeel&&useRouter())WaffleRouteFeel.spaceTapped(action,keyEvent);
-    const own=param===undefined&&toolCommand(action);
-    if(own){own();return;}
+    const own=(param===undefined||action==="nudge")&&toolCommand(action);
+    if(own){own(param);return;}
     if(action==="escape"&&escapeLoading()||in3D(activePane)&&Waffle3D.command(action,activePane.stage,param)||refused(action))return;
     // At rest a key that also means Pan turns when it is let go. What is in the hand turns at once.
     if(/^rotate(?:-c?cw)?$/.test(action)&&keyEvent&&tool==="select"&&!drag&&!carrying()&&!in3D(activePane)&&WaffleKeymap.pansToo(keyEvent,keyState(keyEvent))){
@@ -3747,7 +3747,7 @@
     const docView=!!(e.target?.closest?.(".doc-view:not([hidden])")
       || (document.body.classList.contains("document-view-active") && (e.target===document.body||e.target===document.documentElement||e.target===canvas)));
     return Object.assign(WaffleKeymap.stateOf({
-      kind:doc().kind,documentId:current,canvas:!docView&&e.target===canvas,tool,count:selectedIds.size,field:!!fieldSel,held:carrying(),
+      kind:doc().kind,documentId:current,canvas:!docView&&e.target===canvas,tool,count:selectedIds.size||+!!toolCommand("nudge"),field:!!fieldSel,held:carrying(),
       dragging:drag?.kind==="move"&&!!drag.before,sticky:!!drag?.sticky,tuning:!!lengthSession,cursorAt:keyboardPoint,view3d:in3D(activePane),bus:!!routeSession?.bus,get rotatable(){return canRotate();},
       get corners(){return !!toolCommand("route-bend");},get takesBack(){return !!toolCommand("delete");},get canProperties(){return !!toolCommand("tool-properties");},
       get allLocked(){return selectedIds.size>0&&selectedItems().every(A.locks.is);}}),{

@@ -154,8 +154,8 @@ globalThis.WaffleViewConfig=(()=>{
       layerModeShortcuts();
     }
     const doc=value(ctx?.doc);
-    body.append(K.section("Object visibility",{quiet:true},...[["track","Tracks"],["pad","Pads"],["via","Vias"],["pour","Polygons","Source pours"]]
-      .map(([key,label,layer])=>opacityRow(K,key,label,layer&&doc?.pcbDrawing?.pours?.length?eye([layer],label.toLowerCase()):null))));
+    body.append(K.section("Object visibility",{quiet:true},...[["track","Tracks"],["pad","Pads"],["via","Vias"],["pour","Polygons",doc?.pcbDrawing?.pours?.length&&"Source pours"],...globalThis.WaffleRigidFlex?.outlined(doc)?[["flex","Regions and bends","Flex outlines"]]:[]]
+      .map(([key,label,layer])=>opacityRow(K,key,label,layer?eye([layer],label.toLowerCase()):null))));
     themeSection(K,body);
   }
   // Canvas colours and the UI theme: the theme can supply system colours (a black

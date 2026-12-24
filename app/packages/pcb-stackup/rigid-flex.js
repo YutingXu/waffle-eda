@@ -289,21 +289,17 @@ globalThis.WaffleRigidFlex = (() => {
     const {ok, overlaps} = tiling(doc).cover;
     return ok ? "" : overlaps ? "Board regions overlap." : "Board regions do not cover the board outline.";
   }
-  // Regions cut from an earlier outline, cut again from this one. The edges
-  // regions share are the split lines: each is run on to the new board edge
-  // where it ended on the old one, and every piece takes the region it had on
-  // that side. Regions that were no clean tiling are returned as they are.
-  function followOutline(regs, o) {
-    if (regs.length === 1) return [{...regs[0], points:o.map(p => [p[0], p[1]])}];
+  // The edges regions share, {a, b, left, right} with left and right the places of the regions in the list, and the
+  // lines they form; joined: the regions these lines connect to the first. Null for regions that overlap.
+  function seamLines(regs) {
     const seams = [], joined = new Set([0]);
     for (let i = 0; i < regs.length; i++) for (let j = i + 1; j < regs.length; j++) {
-      if (areaOverlap(regs[i].points, regs[j].points)) return regs;
+      if (areaOverlap(regs[i].points, regs[j].points)) return null;
       const P = regs[i].points, left = area(P) > 0 ? i : j;
       for (const [a, b] of sharedEdges(P, regs[j].points)) seams.push({a, b, left, right:i + j - left});
     }
     // A region that touches no other leaves a gap the split lines cannot explain.
     for (let n = 0; n !== joined.size;) {n = joined.size; for (const {left, right} of seams) if (joined.has(left) || joined.has(right)) joined.add(left).add(right);}
-    if (joined.size < regs.length) return regs;
     // Seams that run on through a point form one line; at a T the stem ends on the line it meets.
     const lines = [], used = new Set(), flip = s => ({...s, a:s.b, b:s.a, left:s.right, right:s.left}), ends = pointsAt(seams.flatMap(s => [s.a, s.b]));
     const next = (line, i) => {
@@ -326,6 +322,30 @@ globalThis.WaffleRigidFlex = (() => {
       while (next(aft.at(-1), aft));
       lines.push([...aft.slice(1).reverse().map(flip), ...fore]);
     });
+    return {seams, lines, joined, flip};
+  }
+  // How much of piece P's edge each region has beside it, by the split lines in cut. The lines themselves decide, by their
+  // length and the size of the region: a split line can leave a sliver at a slot. Where a line was run on or moved
+  // (run), it counts only for a piece nothing else borders. left and right are one region or several.
+  function bordering(P, cut, size) {
+    const votes = new Map(), up = area(P) > 0;
+    for (const s of cut) near(P, box([s.a, s.b]), 1e-5, (j, i) => {
+      const e = sharedEdge(P[j], P[i], s.a, s.b);
+      if (!e) return;
+      const along = (P[i][0] - P[j][0]) * (s.b[0] - s.a[0]) + (P[i][1] - P[j][1]) * (s.b[1] - s.a[1]) > 0;
+      for (const r of [along === up ? s.left : s.right].flat()) votes.set(r, (votes.get(r) || 0) + dist(...e) * size[r] * (s.run ? 1e-6 : 1));
+    });
+    return votes;
+  }
+  // Regions cut from an earlier outline, cut again from this one. The edges
+  // regions share are the split lines: each is run on to the new board edge
+  // where it ended on the old one, and every piece takes the region it had on
+  // that side. Regions that were no clean tiling are returned as they are.
+  function followOutline(regs, o) {
+    if (regs.length === 1) return [{...regs[0], points:o.map(p => [p[0], p[1]])}];
+    const found = seamLines(regs);
+    if (!found || found.joined.size < regs.length) return regs;
+    const {seams, lines, flip} = found;
     // Did p lie on the old board edge: does an edge no two regions share start or pass there?
     const atEdge = p => regs.some(({points:P}) => near(P, [p[0], p[1], p[0], p[1]], 1e-5, (j, i) => {
       const v = P[j], w = P[i];
@@ -351,15 +371,7 @@ globalThis.WaffleRigidFlex = (() => {
     for (let n = 0; n !== pieces.length;) {n = pieces.length; for (const path of paths) pieces = pieces.flatMap(P => splitAlong(P, [path[0].a, ...path.map(s => s.b)]));}
     const cut = paths.flat(), ids = [], out = [], size = regs.map(r => Math.sqrt(Math.abs(area(r.points))));
     for (const P of pieces.sort((p, q) => Math.abs(area(q)) - Math.abs(area(p)))) {
-      const votes = new Map(), up = area(P) > 0;
-      // The split lines themselves decide, by their length and the size of the region beside them: a split line can leave a
-      // sliver at a slot. Where a line was run on, it counts only for a piece nothing else borders.
-      for (const s of cut) near(P, box([s.a, s.b]), 1e-5, (j, i) => {
-        const e = sharedEdge(P[j], P[i], s.a, s.b);
-        if (!e) return;
-        const along = (P[i][0] - P[j][0]) * (s.b[0] - s.a[0]) + (P[i][1] - P[j][1]) * (s.b[1] - s.a[1]) > 0, r = along === up ? s.left : s.right;
-        votes.set(r, (votes.get(r) || 0) + dist(...e) * size[r] * (s.run ? 1e-6 : 1));
-      });
+      const votes = bordering(P, cut, size);
       // No split line reaches this piece: the region most of it lay in.
       if (!votes.size) regs.forEach((r, i) => votes.set(i, P.filter(p => inside(p, r.points) || onEdge(p, r.points)).length + Math.abs(area(r.points)) * 1e-9));
       const r = regs[[...votes].sort((p, q) => q[1] - p[1])[0][0]], again = ids.some(v => v.id === r.id), id = again ? pieceId(ids.concat(regs), r.id) : r.id;
@@ -431,16 +443,11 @@ globalThis.WaffleRigidFlex = (() => {
     st.regions = S().flexRows("regions", list.map(({implicit, ...r}) => r)).filter(Boolean);
     S().touch(doc);
   }
-  // Join neighbouring regions into the first of them, which keeps its name and
-  // substack. Returns {ok, region, problem}.
-  const mergeRegions = (doc, ids, defs) => indexed(() => {
-    const all = regions(doc), list = ids.map(id => all.find(r => r.id === id));
-    const missing = list.findIndex(r => !r);
-    if (missing >= 0) return {ok:false, problem:"Unknown board region " + ids[missing] + "."};
-    if (new Set(ids).size < 2) return {ok:false, problem:"Choose two or more regions to merge."};
-    // Every edge of every region in one winding, cut at the others' corners: an edge two regions share appears
+  // The outline of polygons that touch along edges as one, or null when they make no single one without a hole.
+  function union(polys) {
+    // Every edge of every polygon in one winding, cut at the others' corners: an edge two of them share appears
     // once each way and drops out; what is left is the outline of the whole.
-    const rings = list.map(r => area(r.points) > 0 ? r.points : [...r.points].reverse()), edges = [];
+    const rings = polys.map(P => area(P) > 0 ? P : [...P].reverse()), edges = [];
     for (const P of rings) for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
       const a = P[j], b = P[i], on = [];
       for (const Q of rings) near(Q, box([a, b]), 1e-5, (l, k) => {const c = Q[k]; if (dist(c, a) > 1e-5 && dist(c, b) > 1e-5 && segDist(c, a, b) < 1e-5) on.push(c);});
@@ -451,11 +458,21 @@ globalThis.WaffleRigidFlex = (() => {
     const starts = pointsAt(edges.map(e => e.a)), left = edges.filter(e => !starts(e.b).some(k => dist(e.a, edges[k].b) < 1e-5)), points = [], used = new Set();
     const from = left.length ? pointsAt(left.map(e => e.a)) : null;
     for (let k = left.length ? 0 : undefined; k !== undefined; k = from(left[k].b).find(n => !used.has(n))) {used.add(k); points.push(left[k].a);}
-    // Left-over edges are a second ring; a corner passed twice joins two regions by a point only.
-    if (used.size < left.length || !points.length || points.some(p => from(p).length > 1)) return {ok:false, problem:"These regions do not share an edge, or together they surround another region. Merge regions that touch."};
-    const straight = points.filter((p, i) => segDist(p, points[(i || points.length) - 1], points[(i + 1) % points.length]) > 1e-6);
+    // Left-over edges are a second ring; a corner passed twice joins two of them by a point only.
+    if (used.size < left.length || !points.length || points.some(p => from(p).length > 1)) return null;
+    return points.filter((p, i) => segDist(p, points[(i || points.length) - 1], points[(i + 1) % points.length]) > 1e-6);
+  }
+  // Join neighbouring regions into the first of them, which keeps its name and
+  // substack. Returns {ok, region, problem}.
+  const mergeRegions = (doc, ids, defs) => indexed(() => {
+    const all = regions(doc), list = ids.map(id => all.find(r => r.id === id));
+    const missing = list.findIndex(r => !r);
+    if (missing >= 0) return {ok:false, problem:"Unknown board region " + ids[missing] + "."};
+    if (new Set(ids).size < 2) return {ok:false, problem:"Choose two or more regions to merge."};
+    const joined = union(list.map(r => r.points));
+    if (!joined) return {ok:false, problem:"These regions do not share an edge, or together they surround another region. Merge regions that touch."};
     const gone = new Set(ids.slice(1));
-    setRegions(doc, all.filter(r => !gone.has(r.id)).map(r => r === list[0] ? {...r, points:straight, fixed:list.some(x => x.fixed)} : r), defs);
+    setRegions(doc, all.filter(r => !gone.has(r.id)).map(r => r === list[0] ? {...r, points:joined, fixed:list.some(x => x.fixed)} : r), defs);
     return {ok:true, region:ids[0]};
   });
   function assignStack(doc, regionId, stackId, defs) {
@@ -474,6 +491,98 @@ globalThis.WaffleRigidFlex = (() => {
     if (!g) throw Error("Unknown board region " + regionId + ".");
     if (on && g.flex && all.some(r => !r.flex)) throw refusal(g.name + " is flexible. Choose a rigid region to stay flat.");
     setRegions(doc, regions(doc).map(r => ({...r, fixed:r.id === regionId ? !!on : !!r.fixed && !on})), defs);
+  }
+  // The split lines of the resolved regions R: {id, name, points, regions: the places of those beside it, seams}.
+  const splitCache = new WeakMap();
+  function splitLines({regions:regs}) {
+    let out = splitCache.get(regs);
+    if (out) return out;
+    const ids = new Map();
+    out = regs.length < 2 ? [] : indexed(() => seamLines(regs)?.lines || []).map(seams => {
+      const path = [seams[0].a, ...seams.map(s => s.b)], beside = [...new Set(seams.flatMap(s => [s.left, s.right]))].sort((p, q) => p - q), names = beside.map(i => regs[i].name);
+      const key = "split:" + beside.map(i => regs[i].id).join(":"), n = (ids.get(key) || 0) + 1;
+      ids.set(key, n);
+      return {id:n > 1 ? key + ":" + n : key, name:"Split line between " + names.slice(0, -1).join(", ") + " and " + names.at(-1), regions:beside, seams,
+        points:path.filter((p, i) => !i || i === path.length - 1 || segDist(p, path[i - 1], path[i + 1]) > 1e-6)};
+    });
+    splitCache.set(regs, out);
+    return out;
+  }
+  function splitLine(doc, id, defs) {
+    const all = regionsResolved(doc, defs).regions, line = splitLines({regions:all}).find(s => s.id === id);
+    if (!line) throw Error("Unknown split line " + id + ".");
+    return {all, line, list:line.regions.map(i => all[i])};
+  }
+  // Moves or reshapes a split line, given the points it runs through, in its own order. Its ends run on, or back, to the edge of the regions
+  // beside it; lines that end on it follow; each region keeps its side. Bend lines across a region still reach its edges.
+  const moveSplit = (doc, id, points, defs) => indexed(() => {
+    const {all, line, list} = splitLine(doc, id, defs), whole = union(list.map(r => r.points));
+    if (!whole) throw refusal("This split line cannot move, because the regions beside it surround another one.");
+    for (let i = 1; i < points.length; i++) for (let j = i + 2; j < points.length; j++) if (cross(points[i - 1], points[i], points[j - 1], points[j])) throw refusal("The split line would cross itself.");
+    const nowhere = () => refusal("The split line would not cross the board between these regions.");
+    const along = (p, d, step) => [p[0] + d[0] * step, p[1] + d[1] * step], past = 1e-3; // mm: a cut crosses the edge it ends on
+    const end = (from, p) => {
+      const d = unit(from, p);
+      if (onEdge(p, whole)) return along(p, d, past);
+      const within = inside(p, whole), at = within ? p : from, step = !within && !inside(from, whole) ? null : ray(at, d, whole);
+      if (step == null) throw nowhere();
+      return along(at, d, step + past);
+    };
+    const two = points.length === 2 ? mid(...points) : null, path = [end(two || points[1], points[0]), ...points.slice(1, -1), end(two || points.at(-2), points.at(-1))];
+    const cut = path.slice(1).map((b, i) => ({a:path[i], b, left:[...new Set(line.seams.map(s => s.left))], right:[...new Set(line.seams.map(s => s.right))], run:true}));
+    // The other lines between these regions, each run on to where this one now is when it ended on it.
+    const closed = [...path, ...path.slice(1, -1).reverse()], onOld = p => line.seams.some(s => segDist(p, s.a, s.b) < 1e-5), paths = [path], beside = new Set(line.regions);
+    const reach = (from, p) => {const d = unit(from, p), step = onOld(p) ? ray(from, d, closed) : null; return step == null ? along(p, d, past) : along(from, d, step + past);};
+    for (const other of splitLines({regions:all})) if (other !== line) {
+      const run = other.seams.filter(s => beside.has(s.left) && beside.has(s.right));
+      if (!run.length) continue;
+      const pts = [run[0].a, ...run.map(s => s.b)];
+      pts.splice(0, 1, reach(pts[1], pts[0])); pts.splice(-1, 1, reach(pts.at(-2), pts.at(-1)));
+      paths.push(pts); run.forEach((s, i) => cut.push({...s, a:pts[i], b:pts[i + 1]}));
+    }
+    let pieces = [whole];
+    for (let n = 0; n !== pieces.length;) {n = pieces.length; for (const p of paths) pieces = pieces.flatMap(P => splitAlong(P, p));}
+    const size = all.map(r => Math.sqrt(r.area)), next = new Map();
+    for (const P of pieces) {const [best] = [...bordering(P, cut, size)].sort((p, q) => q[1] - p[1]); if (best) next.set(all[best[0]].id, P);}
+    const lost = list.filter(r => !next.has(r.id));
+    if (lost.length) throw lost.length < list.length ? refusal("The split line would leave no room for " + lost.map(r => r.name).join(" and ") + ".") : nowhere();
+    if (pieces.length > list.length) throw refusal("The split line would cut a region into separate pieces.");
+    reshape(doc, regions(doc).map(r => next.has(r.id) ? {...r, points:next.get(r.id)} : r), defs);
+  });
+  // Stores regions whose split lines moved, and runs each bend line that crossed its region from edge to edge on to the new edges.
+  function reshape(doc, list, defs) {
+    const was = regions(doc), at = (regs, p) => regs.find(r => inside(p, r.points)) || null;
+    setRegions(doc, list, defs);
+    const st = doc.stackup;
+    if (st.bends?.length) st.bends = rewrite(st, "bends", b => {
+      const m = mid(b.a, b.b), old = at(was, m), now = at(list, m);
+      return old && old.id === now?.id ? reachEdges(b, [old], () => now) : b;
+    });
+    S().touch(doc);
+  }
+  // Without a split line the regions beside it are one, with the name and substack of the larger. Returns {into, gone}, resolved.
+  function removeSplit(doc, id, defs) {
+    const {line, list} = splitLine(doc, id, defs);
+    if (line.regions.length > 2) throw refusal("Other split lines meet this one. Delete those first, or delete a region.");
+    const [into, gone] = list.sort((p, q) => q.area - p.area), done = mergeRegions(doc, [into.id, gone.id], defs);
+    if (!done.ok) throw refusal(done.problem);
+    return {into, gone};
+  }
+  // A region that goes leaves its area to the neighbour it shares the longest edge with. Returns {into, gone}, resolved.
+  function removeRegion(doc, id, defs) {
+    const all = regionsResolved(doc, defs).regions, gone = all.find(r => r.id === id);
+    if (!gone) throw Error("Unknown board region " + id + ".");
+    if (all.length < 2) throw refusal("The board keeps at least one region.");
+    const beside = all.filter(r => r !== gone).map(r => ({r, length:sharedEdges(gone.points, r.points).reduce((s, e) => s + dist(...e), 0)})).filter(n => n.length).sort((p, q) => q.length - p.length);
+    const into = beside.find(n => mergeRegions(doc, [n.r.id, id], defs).ok)?.r;
+    if (!into) throw refusal(gone.name + " cannot go, because no neighbour can take its area. Delete or move a split line first.");
+    return {into, gone};
+  }
+  // Changes a region's name, substack (stack) or whether it stays flat (fixed).
+  function editRegion(doc, id, fields, defs) {
+    if (own(fields, "stack")) assignStack(doc, id, fields.stack, defs);
+    if (own(fields, "fixed")) fixRegion(doc, id, fields.fixed, defs);
+    if (own(fields, "name")) setRegions(doc, regions(doc).map(r => r.id === id ? {...r, name:fields.name} : r), defs);
   }
   // A refusal the user is told about; the editor does not count it as a failure (quiet).
   const refusal = text => Object.assign(Error(text), {quiet:true}), THICK = [1e-3, 10]; // mm, as stackup.js cleanStiffener
@@ -1219,58 +1328,79 @@ globalThis.WaffleRigidFlex = (() => {
   const isPlanning = () => planning;
   // Cold tints for rigid stacks and warm ones for flex stacks; the stacks of a kind take its tints in turn.
   const TINTS = {rigid:["rgba(86,156,214,.30)", "rgba(78,201,176,.30)", "rgba(181,206,168,.32)"], flex:["rgba(206,145,120,.34)", "rgba(220,220,170,.30)", "rgba(197,134,192,.32)"]};
+  const trace = (ctx, points, closed) => {ctx.beginPath(); points.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); if (closed) ctx.closePath();};
+  // Split lines, stiffener outlines and bend lines, in world coordinates; those in chosen (a set of ids) are drawn heavier.
+  function drawLines(ctx, R, px, chosen) {
+    const line = (points, closed, id, ink, dash, width) => {trace(ctx, points, closed); ctx.setLineDash(dash.map(v => v * px)); ctx.lineWidth = (chosen?.has(id) ? 3 : width) * px; ctx.strokeStyle = ink; ctx.stroke();};
+    for (const l of splitLines(R)) line(l.points, false, l.id, "#9cdcfe", [], 1.2);
+    for (const s of R.stiffeners) if (s.region == null) line(s.points, true, s.id, "#d4d4d4", [2, 2], 1.2);
+    for (const b of R.bends) line([b.a, b.b], false, b.id, "#f2cc60", [6, 4], 1.6);
+    ctx.setLineDash([]);
+  }
+  // The same over the normal 2D view of a board that has any.
+  const outlined = doc => {const st = doc.stackup; return !!st && (st.regions?.length > 1 || st.bends?.length > 0 || st.stiffeners?.length > 0);};
+  function drawOutlines(ctx, doc, scale, defs) {
+    let R;
+    try {R = regionsResolved(doc, defs);} catch {return;}
+    ctx.save(); drawLines(ctx, R, 1 / scale); ctx.restore();
+  }
   // Draws regions as tinted areas and bends as dashed lines with labels.
-  // ctx is in world transform; view = {scale, dpr, worldToScreen, selected}: selected is the id of a bend line or stiffener.
+  // ctx is in world transform; view = {scale, dpr, worldToScreen, selected}: selected has the ids of the selected objects.
   function drawPlanning(ctx, doc, view, defs) {
     let R;
     try {R = regionsResolved(doc, defs);} catch {return;}
-    const tints = new Map(), used = {rigid:0, flex:0};
+    const tints = new Map(), used = {rigid:0, flex:0}, chosen = new Set([view.selected ?? []].flat());
     for (const id of R.stacks) {
       const g = R.regions.find(r => r.stack === id), kind = g?.flex ? "flex" : "rigid";
       if (g) tints.set(id, TINTS[kind][used[kind]++ % TINTS[kind].length]);
     }
     const px = 1 / view.scale;
     ctx.save();
-    for (const g of R.regions) {
-      ctx.beginPath();
-      g.points.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]));
-      ctx.closePath();
+    for (const g of [...R.regions].sort((p, q) => chosen.has(p.id) - chosen.has(q.id))) {
+      trace(ctx, g.points, true); ctx.setLineDash([]);
       ctx.fillStyle = tints.get(g.stack); ctx.fill();
-      ctx.lineWidth = 1.2 * px; ctx.strokeStyle = g.flex ? "#e8c46a" : "#9cdcfe"; ctx.setLineDash([]); ctx.stroke();
+      ctx.lineWidth = (chosen.has(g.id) ? 3 : 1.2) * px; ctx.strokeStyle = g.flex ? "#e8c46a" : "#9cdcfe"; ctx.stroke();
     }
-    for (const s of R.stiffeners) if (s.region == null) {
-      ctx.beginPath(); s.points.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath();
-      ctx.setLineDash([2 * px, 2 * px]); ctx.lineWidth = (s.id === view.selected ? 2.5 : 1.2) * px; ctx.strokeStyle = "#d4d4d4"; ctx.stroke();
-    }
-    for (const b of R.bends) {
-      ctx.beginPath(); ctx.moveTo(b.zone[0][0], b.zone[0][1]);
-      for (const p of b.zone.slice(1)) ctx.lineTo(p[0], p[1]);
-      ctx.closePath(); ctx.fillStyle = "rgba(232,196,106,.12)"; ctx.fill();
-      ctx.beginPath(); ctx.moveTo(b.a[0], b.a[1]); ctx.lineTo(b.b[0], b.b[1]);
-      ctx.setLineDash([6 * px, 4 * px]); ctx.lineWidth = (b.id === view.selected ? 3 : 1.6) * px; ctx.strokeStyle = "#f2cc60"; ctx.stroke();
-    }
+    for (const b of R.bends) {trace(ctx, b.zone, true); ctx.fillStyle = "rgba(232,196,106,.12)"; ctx.fill();}
+    drawLines(ctx, R, px, chosen);
     ctx.restore();
-    // Labels in screen space.
+    // Labels in screen space, the selected objects' first. One that would cover another moves aside or is left out, as is
+    // one much wider than its region: they come as the view zooms in.
     ctx.save(); ctx.setTransform(view.dpr || 1, 0, 0, view.dpr || 1, 0, 0);
     ctx.font = "500 11px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-    // A label that would cover an earlier one moves below it.
-    const tags = [];
-    const tag = (text, at, ink) => {
-      let [x, y] = view.worldToScreen(at); const w = ctx.measureText(text).width + 10;
-      for (let over; (over = tags.find(t => Math.abs(t.x - x) < (t.w + w) / 2 && Math.abs(t.y - y) < 19));) y = over.y + 20;
-      tags.push({x, y, w}); ctx.fillStyle = "rgba(30,30,30,.82)"; ctx.fillRect(x - w / 2, y - 9, w, 18); ctx.fillStyle = ink; ctx.fillText(text, x, y);
+    const tags = [], first = rows => [...rows].sort((p, q) => chosen.has(q.id) - chosen.has(p.id) || (q.area || 0) - (p.area || 0));
+    const tag = (id, texts, places, room, ink) => {
+      for (const text of texts) {
+        const w = ctx.measureText(text).width + 10;
+        if (w > room && !chosen.has(id)) continue;
+        for (const at of places) {
+          const [x, y] = view.worldToScreen(at);
+          if (tags.some(t => Math.abs(t.x - x) < (t.w + w) / 2 + 2 && Math.abs(t.y - y) < 20)) continue;
+          tags.push({x, y, w}); ctx.fillStyle = "rgba(30,30,30,.82)"; ctx.fillRect(x - w / 2, y - 9, w, 18); ctx.fillStyle = ink; ctx.fillText(text, x, y);
+          return;
+        }
+      }
     };
-    for (const g of R.regions) tag(g.name + " · " + g.stackName + (g.flex ? " (flex)" : ""), [(g.box[0] + g.box[2]) / 2, (g.box[1] + g.box[3]) / 2], g.flex ? "#f2cc60" : "#d4d4d4");
-    // Bend labels sit near the start of the line, clear of the region label at the centre.
-    for (const b of R.bends) {
-      const t = Math.min(b.axis.length * 0.15, 40 / view.scale), d = b.axis.direction, n = b.axis.normal, off = b.width / 2 + 16 / view.scale;
-      tag(b.name + " · " + b.angle + "° · R " + b.radius + " mm", [b.a[0] + d[0] * t + n[0] * off, b.a[1] + d[1] * t + n[1] * off], "#f2cc60");
+    const middle = b => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], wide = b => Math.max(b[2] - b[0], b[3] - b[1]) * view.scale;
+    for (const g of first(R.regions)) {
+      const c = middle(g.box), at = inside(c, g.points) ? c : g.points.map((p, i) => mid(p, g.points[(i + 2) % g.points.length])).find(p => strictlyInside(p, g.points)) || c;
+      tag(g.id, [g.name + " · " + g.stackName + (g.flex && !/flex/i.test(g.stackName) ? " (flex)" : ""), g.name], [at], wide(g.box) + 40, g.flex ? "#f2cc60" : "#d4d4d4");
+    }
+    // Bend labels sit near an end of the line, clear of the region label at the centre.
+    for (const b of first(R.bends)) {
+      const L = b.axis.length, d = b.axis.direction, n = b.axis.normal, off = b.width / 2 + 16 / view.scale, near = Math.min(L * 0.15, 40 / view.scale);
+      const places = [near, L - near, L / 2].flatMap(t => [off, -off].map(o => [b.a[0] + d[0] * t + n[0] * o, b.a[1] + d[1] * t + n[1] * o]));
+      tag(b.id, [b.name + " · " + b.angle + "° · R " + b.radius + " mm", b.name], places, L * view.scale + 160, "#f2cc60");
+    }
+    for (const s of first(R.stiffeners)) if (s.region == null) {
+      const [x, y] = middle(s.box), h = 14 / view.scale;
+      tag(s.id, [s.name + " · " + s.side + " · " + number3(s.thickness) + " mm", s.name + " · " + s.side], [[x, s.box[3] - h], [x, s.box[1] + h], [x, y], [x, s.box[3] + h], [x, s.box[1] - h]], wide(s.box) + 160, "#d4d4d4");
     }
     ctx.restore();
   }
 
   return Object.freeze({regions, misfit, setRegions, splitRegion, mergeRegions, splitPolygon, assignStack, fixRegion, addBend, editBend, removeBend, addStiffener, editStiffener, removeStiffener,
-    regionsResolved, regionAt, stacksAlong, piecesAlong, minBendRadius, bendRatios, bansVias, unmarkedFlex, sharedEdges, RATIOS, check, REGION_DRAWING, filmLayer, fabLayers, coverlayOpenings, drawingLabels, fabNotes, setPlanning, planning:isPlanning, drawPlanning,
+    splitLines, moveSplit, removeSplit, removeRegion, editRegion, regionsResolved, regionAt, stacksAlong, piecesAlong, minBendRadius, bendRatios, bansVias, unmarkedFlex, sharedEdges, RATIOS, check, REGION_DRAWING, filmLayer, fabLayers, coverlayOpenings, drawingLabels, fabNotes, setPlanning, planning:isPlanning, drawPlanning, outlined, drawOutlines,
     cutouts:holes, copperPaths, indexed,
     geometry:Object.freeze({area, inside:inRing, box, segDist, segSegDist, convexOverlap, polyOverlap, areaOverlap, segInside, cuts, gap, boxesMeet}), has:own});
 })();

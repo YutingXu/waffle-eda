@@ -28,7 +28,7 @@ globalThis.WafflePCBAppearance = (() => {
     hole:"#2c2e33", padHole:"#1d6d8c", drillEdge:"#9c9c9c", dim:"#545454", selection:"#ffffff",
     connection:"#b4b4b4", origin:"#e8e8e8", padText:"#fffffe", marquee:"#4f9bff"
   });
-  const defaultOpacity=Object.freeze({track:1,pad:1,via:1,pour:.55});
+  const defaultOpacity=Object.freeze({track:1,pad:1,via:1,pour:.55,flex:.8});
   const overrides={colors:{},system:{},opacity:{}};
   // System colours the UI theme supplies (WaffleTheme.canvasPalette("pcb")), e.g. a
   // black workspace for high contrast. They sit between the Altium defaults and the

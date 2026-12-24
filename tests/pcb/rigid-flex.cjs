@@ -54,6 +54,61 @@ function board(){
   assert.deepEqual(M.document(M.parse(require("node:fs").readFileSync(at,"utf8")),{name:"Tail"}).stackup.bends.map(b=>[b.name,b.angle]),
     [["Up",90],["Down",-90],["Half turn up",180],["Half turn down",-180]]);
 }
+// Split lines as objects: a line moves, lines that end on it follow, every region keeps its side. Against which side of each
+// line a point lies on, which needs no polygons.
+{
+  let seed=11;const rnd=(a,b)=>a+(b-a)*((seed=(Math.imul(seed,1103515245)+12345)>>>0)/2**32);
+  const side=([a,b],p)=>(b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0])>0;
+  const cross=([a,b],[c,d])=>{const u=[b[0]-a[0],b[1]-a[1]],v=[d[0]-c[0],d[1]-c[1]],k=u[0]*v[1]-u[1]*v[0],t=((c[0]-a[0])*v[1]-(c[1]-a[1])*v[0])/k;return [a[0]+u[0]*t,a[1]+u[1]*t];};
+  for(let n=0;n<60;n++){
+    const doc=A.sheet("pcb","Splits"),W=100,H=60;doc.outline=[[0,0],[W,0],[W,H],[0,H]];doc.stackup=JSON.parse(JSON.stringify(S.preset(4)));
+    const main=()=>[[rnd(25,75),0],[rnd(25,75),H]],was=main(),now=main(),stems=[[],[]];
+    assert.ok(RF.splitRegion(doc,was).ok);
+    // Up to two lines end on it from either side, with 15 mm between them so that they cannot meet.
+    for(const [k,x] of [[0,0],[1,W]])for(const y of [15,40].slice(0,Math.floor(rnd(0,3)))){
+      const line=[[x,y+rnd(-5,5)],[50,y+rnd(-5,5)]],at=cross(line,was);
+      assert.ok(RF.splitRegion(doc,[line[0],at],{extend:1e-3}).ok);stems[k].push([line[0],at]);
+    }
+    const key=(p,line)=>{const k=side(line,p)?0:1;return k+":"+stems[k].map(s=>+side(s,p)).join("");},names=new Map(),R0=RF.regionsResolved(doc);
+    const inner=()=>[rnd(.1,W-.1),rnd(.1,H-.1)];
+    for(let i=0;i<400;i++){const p=inner(),g=R0.regionAt(p).id;if(names.has(key(p,was)))assert.equal(names.get(key(p,was)),g);names.set(key(p,was),g);}
+    const lines=RF.splitLines(R0),line=lines.find(l=>l.seams.length===1+stems[0].length+stems[1].length||l.regions.length===2+stems[0].length+stems[1].length);
+    assert.equal(lines.length,1+stems[0].length+stems[1].length);
+    // The ends are given short of the board's edge or past it, and run on or back to it.
+    const f=rnd(.05,.2)*(n%2?1:-1),d=[now[1][0]-now[0][0],now[1][1]-now[0][1]],given=[[now[0][0]+d[0]*f,now[0][1]+d[1]*f],[now[1][0]-d[0]*f,now[1][1]-d[1]*f]];
+    RF.moveSplit(doc,line.id,line.points[0][1]<line.points.at(-1)[1]?given:given.reverse());
+    const R=RF.regionsResolved(doc);
+    assert.ok(R.coverage.ok,"the regions tile the board");assert.equal(R.regions.length,R0.regions.length);
+    for(let i=0;i<400;i++){const p=inner();if([now,...stems.flat()].some(([a,b])=>Math.abs((b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0]))/Math.hypot(b[0]-a[0],b[1]-a[1])<.01))continue;
+      const g=R.regionAt(p);if(names.has(key(p,now)))assert.equal(g.id,names.get(key(p,now)),"board "+n+" at "+p);}
+    assert.equal(RF.splitLines(R).find(l=>l.id===line.id)?.regions.length,line.regions.length,"it is the same split line after the move");
+  }
+}
+{
+  const doc=board();RF.splitRegion(doc,{a:[20,-1],b:[20,21]});RF.splitRegion(doc,{a:[40,-1],b:[40,21]});
+  const regs=()=>RF.regionsResolved(doc).regions,named=n=>regs().find(g=>g.name===n),at=x=>RF.regionAt(doc,[x,10]),lines=()=>RF.splitLines(RF.regionsResolved(doc));
+  RF.editRegion(doc,at(10).id,{name:"Left"});RF.editRegion(doc,at(30).id,{name:"Tail",stack:"flex"});RF.editRegion(doc,at(50).id,{name:"Right",fixed:true});
+  assert.deepEqual(regs().map(g=>[g.name,g.stack,g.fixed]).sort(),[["Left","main",false],["Right","main",true],["Tail","flex",false]]);
+  // A bend across the tail, along it, still reaches the edges of its region.
+  RF.addBend(doc,{name:"Along",a:[20,10],b:[40,10],radius:3});RF.addBend(doc,{name:"Across",a:[30,0],b:[30,20],radius:3});
+  const line=x=>lines().find(l=>l.points.every(p=>Math.abs(p[0]-x)<1e-6)),bend=n=>RF.regionsResolved(doc).bends.find(b=>b.name===n),move=(l,points)=>RF.moveSplit(doc,l.id,l.points[0][1]<l.points.at(-1)[1]?points:points.reverse());
+  move(line(40),[[44,0],[44,20]]);
+  assert.deepEqual([bend("Along"),bend("Across")].map(b=>[b.a,b.b].map(p=>p.map(v=>Math.round(v*1e6)/1e6))),[[[20,10],[44,10]],[[30,0],[30,20]]]);
+  close(named("Tail").area,480,1e-6);
+  const before=JSON.stringify(doc.stackup);
+  assert.throws(()=>move(line(44),[[10,0],[10,20]]),/no room for|not cross/);assert.throws(()=>move(line(44),[[80,0],[80,20]]),/not cross/);
+  assert.equal(JSON.stringify(doc.stackup),before,"a refused move changes nothing");
+  // A corner in the line. Deleting the line gives its area to the larger region; a region goes to the neighbour with the longest edge.
+  move(line(44),[[44,0],[50,10],[44,20]]);assert.equal(lines().length,2);close(named("Tail").area,540,1e-6);
+  const copy=JSON.parse(JSON.stringify(doc.stackup)),bent=lines().find(l=>l.points.length===3);
+  assert.deepEqual(Object.values(RF.removeSplit(doc,bent.id)).map(g=>g.name),["Tail","Right"]);assert.deepEqual(regs().map(g=>g.name).sort(),["Left","Tail"]);assert.ok(RF.regionsResolved(doc).coverage.ok);
+  doc.stackup=copy;S.touch(doc);
+  assert.deepEqual(Object.values(RF.removeRegion(doc,named("Tail").id)).map(g=>g.name),["Right","Tail"]);
+  RF.removeRegion(doc,named("Left").id);assert.throws(()=>RF.removeRegion(doc,regs()[0].id),/at least one region/);
+  // Lines that meet are not joined by guess.
+  RF.splitRegion(doc,{a:[30,-1],b:[30,21]});RF.splitRegion(doc,{a:[-1,10],b:[30,10]});const main=lines().find(l=>l.regions.length===3);
+  assert.throws(()=>RF.removeSplit(doc,main.id),/Other split lines meet this one/);assert.equal(RF.splitLines(RF.regionsResolved(A.sheet("pcb","Empty"))).length,0);
+}
 // Segment distance in mm, including origins where reconstructing a global
 // nearest point would round off the perpendicular distance.
 {
