@@ -1059,6 +1059,10 @@ if (at >= 0) {
   assert.deepEqual(gapOf("A.NetName == 'hv'"), [3, 0]);
   assert.deepEqual(gapOf("A.hasNetclass('hv')"), [.6, 0]);
   assert.deepEqual(gapOf("A.NetName == '/A{slash}B'", "/A/B"), [3, 0]);
+  // A footprint and a pad number name pads; a clearance to holes counts with the clearance it stands beside.
+  const named = open(rule("r", "A.Type == 'Pad' && (A.memberOfFootprint('U1') && A.Pad_Number == '2')", "clearance (min 0.7mm)) (constraint hole_clearance (min 0.9mm)"));
+  const own = named.list.find(r => r.name === "r");
+  assert.deepEqual([own.scope.source, own.gap, own.objects["track-hole"], named.named], ['object where kind = "pad" and component.designator = "U1" and pin.number = "2"', .7, .9, 0]);
   const twins = open(rule("r", "A.NetName == 'hv'", "clearance (min 3mm)"), {nets: ["HV", "hv", "X"]});
   assert.deepEqual([twins.gap("HV", "X"), twins.gap("hv", "X")], [3, 3], "both nets the comparison matches");
   // KiCad applies none of these: they are left out and named.

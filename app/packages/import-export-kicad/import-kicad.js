@@ -2051,12 +2051,13 @@ globalThis.WaffleKiCadImport = (() => {
   }
 
   // KiCad applies later custom rules first. A condition translates when it is a list of terms joined
-  // by &&, each about one side (A or B) and made of exact class, net and object-type tests; anything
-  // else (geometry, wildcards, the Default class) is diagnosed at the constraint.
+  // by &&, each about one side (A or B) and made of exact class, net, footprint, pad number and
+  // object-type tests; anything else (geometry, wildcards, the Default class) is diagnosed at the constraint.
   // KiCad's Track type covers arc tracks. Its == ignores case (hasNetclass does not): spelled(kind, name, exact)
   // gives the board's names for one. && beside || needs brackets here: KiCad's manual gives the two one
   // precedence, while KiCad 10 binds || first.
-  const CONDITION_KINDS={via:'kind = "via"',track:'(kind = "track" or kind = "arc")',pad:'kind = "pad"',zone:'kind = "polygon"'};
+  const CONDITION_KINDS={__proto__:null,via:'kind = "via"',track:'(kind = "track" or kind = "arc")',pad:'kind = "pad"',zone:'kind = "polygon"'};
+  const PAD_CONDITIONS={__proto__:null,memberoffootprint:"component.designator",pad_number:"pin.number"};
   function conditionTerms(condition,spelled) {
     const tokens=condition.match(/'[^'\\]*'|\|\||&&|[!=]=|[!()]|[AB]\.\w+|\S/gi)||[];
     let at=0;
@@ -2064,20 +2065,22 @@ globalThis.WaffleKiCadImport = (() => {
     const text=()=>/^'.*'$/.test(tokens[at]??"")?tokens[at++].slice(1,-1):fail();
     function atom() {
       const field=/^([AB])\.(\w+)$/i.exec(tokens[at++]??"")||fail(), side=field[1].toUpperCase(), name=field[2].toLowerCase();
-      let equal=true, value, exact=false;
-      if(name==="hasnetclass"){need("(");value=text();need(")");exact=true;}
+      const exact=name==="hasnetclass";
+      let equal=true, value;
+      if(exact||name==="memberoffootprint"){need("(");value=text();need(")");}
       else{equal=take("==")||!need("!=");value=text();}
       if(name==="type"){
         const kind=CONDITION_KINDS[value.toLowerCase()]??fail();
         return {side,query:(equal?"":"not ")+kind,via:equal&&kind===CONDITION_KINDS.via};
       }
-      const kind=name==="netclass"||name==="hasnetclass"?"netclass":name==="netname"?"net":fail();
-      // A wildcard, or a net name an object without a net would have to answer for, has no exact native test.
-      if(!value||value!==value.trim()||value.length>(kind==="netclass"?128:512)||value==="__proto__"||
-         kind==="netclass"&&/^default$/i.test(value)||/[*?]/.test(value)||!equal&&kind==="net")fail();
+      const Q=globalThis.WaffleDesignQueryRecord, kind=name==="netclass"||exact?"netclass":name==="netname"?"net":null, own=PAD_CONDITIONS[name];
+      // A wildcard, or a name an object without a net, footprint or number would have to answer for, has no exact native test.
+      if(!kind&&!own||!value&&name!=="pad_number"||value!==value.trim()||value.length>(kind==="netclass"?128:512)||value==="__proto__"||
+         kind==="netclass"&&/^default$/i.test(value)||/[*?]/.test(value)||!equal&&kind!=="netclass")fail();
+      if(own)return {side,query:own+" = "+Q.quote(value),some:true};
       const names=spelled(kind,value,exact)??fail();
-      const tests=names.map(n=>globalThis.WaffleDesignQueryRecord.selector(kind,n).source.replace(/^object (where )?/,""));
-      return {side,query:(equal?"":"not ")+(tests.length>1?"("+tests.join(" or ")+")":tests[0]),net:kind==="net",
+      const tests=names.map(n=>Q.selector(kind,n).source.replace(/^object (where )?/,""));
+      return {side,query:(equal?"":"not ")+(tests.length>1?"("+tests.join(" or ")+")":tests[0]),some:kind==="net",
         selector:equal&&names.length===1?{kind,value:names[0]}:null};
     }
     function unary() {
@@ -2086,13 +2089,13 @@ globalThis.WaffleKiCadImport = (() => {
       // Before a comparison KiCad's ! negates the property alone, which is never the test it looks like.
       if(tokens[at]!=="("&&!/^[AB]\.hasNetclass$/i.test(tokens[at]??""))fail();
       const inner=joined(unary()," and ");
-      return inner.net?fail():[{side:inner.side,query:"not ("+inner.query+")"}];
+      return inner.some?fail():[{side:inner.side,query:"not ("+inner.query+")"}];
     }
     // Terms joined into one test. Both sides in one "or" or "not" cannot be split between two scopes.
     function joined(terms,word) {
       if(terms.length===1)return terms[0];
       if(terms.some(t=>t.side!==terms[0].side))fail();
-      return {side:terms[0].side,net:terms.some(t=>t.net),query:"("+terms.map(t=>t.query).join(word)+")"};
+      return {side:terms[0].side,some:terms.some(t=>t.some),query:"("+terms.map(t=>t.query).join(word)+")"};
     }
     function any() {
       const operands=[unary()], word=tokens[at];
@@ -2152,16 +2155,13 @@ globalThis.WaffleKiCadImport = (() => {
     const spelled=(kind,name,exact)=>exact?[classNamed(name)]:spellings[kind].get(name.toLowerCase())??(kind==="netclass"?[name]:netName(name)===name?[unescape(name)]:null);
     function add(type,scope,fields,name){
       const same=known(type,scope,fields);
-      if(same){
-        // The repeated class rule takes the custom rule's place in the order, above the custom rules before it.
-        if((type==="clearance"||type==="width")&&!raised.has(same.id)){raised.add(same.id);list.push({...same,priority:priority++});}
-        return;
-      }
-      push(type,scope,fields,name);
+      if(!same)return push(type,scope,fields,name);
+      // The repeated class rule takes the custom rule's place in the order, above the custom rules before it.
+      if((type==="clearance"||type==="width")&&!raised.has(same.id)){raised.add(same.id);return list[list.push({...same,priority:priority++})-1];}
     }
     function push(type,scope,fields,name){
       const id="KiCadConstraint-"+priority;
-      list.push(makeRule(id,ruleName(name||"KiCad custom constraint "+priority),type,priority++,scope,fields));
+      return list[list.push(makeRule(id,ruleName(name||"KiCad custom constraint "+priority),type,priority++,scope,fields))-1];
     }
     // A width constraint without a preferred width keeps the one each class routes with.
     function addWidth(scope,{min,opt,max}){
@@ -2184,12 +2184,15 @@ globalThis.WaffleKiCadImport = (() => {
       const audit=source.audit, sides=customScope(val(entry,"condition"),spelled), layer=one(entry,"layer"), severity=val(entry,"severity");
       const unsupportedScope=layer?"layer":severity&&severity!=="error"?"severity":!sides||all(entry,"condition").length>1?"condition":null;
       audit?.children(entry,audit.address(entry));
+      let gapRule;
       for(const c of all(entry,"constraint")){
         let reason, approximation;
         const kind=c[1], isDiameter=kind==="via_diameter", isHole=kind==="hole_size", isGap=kind==="clearance", isWidth=kind==="track_width";
+        // The clearance to holes that a rule sets next to its clearance is in that rule's hole cells.
+        const isHoleGap=kind==="hole_clearance"&&!!gapRule;
         if(!board)reason="No uniquely matching selected .kicad_pcb board.";
-        else if(!isDiameter&&!isHole&&!isGap&&!isWidth)reason="Unsupported custom constraint: "+kind+".";
-        else if(unsupportedScope||!isGap&&(!sides.single||isWidth&&sides.via))reason="Unsupported custom rule "+(unsupportedScope??"condition")+".";
+        else if(!isDiameter&&!isHole&&!isGap&&!isWidth&&!isHoleGap)reason="Unsupported custom constraint: "+kind+".";
+        else if(unsupportedScope||!isGap&&!isHoleGap&&(!sides.single||isWidth&&sides.via))reason="Unsupported custom rule "+(unsupportedScope??"condition")+".";
         else if(list.length+set.list.length>=4998)reason="The native rule book limit was reached.";
         else{
           const lengths=F().dict();
@@ -2203,10 +2206,11 @@ globalThis.WaffleKiCadImport = (() => {
           }
           const {min,opt,max}=lengths;
           const floor=min??(isWidth?minimumWidth??0:max==null?undefined:isHole?minimumHole??0:minimumDiameter>0?minimumDiameter:undefined);
-          if(Object.keys(lengths).length===0||isGap&&min==null||max!=null&&floor!=null&&floor>max)reason="Invalid or conflicting "+kind+" bounds.";
+          if(Object.keys(lengths).length===0||(isGap||isHoleGap)&&min==null||max!=null&&floor!=null&&floor>max)reason="Invalid or conflicting "+kind+" bounds.";
           if(!reason){
             const scope=sides.single;
-            if(isGap)add("clearance",sides.scope,{scope2:sides.scope2,gap:min,objects},String(entry[1]??"").trim().slice(0,120).trim());
+            if(isHoleGap)gapRule.objects=holeCells(Math.max(min,holeClearance??0));
+            else if(isGap)gapRule=add("clearance",sides.scope,{scope2:sides.scope2,gap:min,objects},String(entry[1]??"").trim().slice(0,120).trim());
             else if(isWidth)addWidth(scope,lengths);
             else if(isDiameter){
               if(floor!=null||max!=null)add("viaStyle",scope,{diameterMin:floor,diameterMax:max});
