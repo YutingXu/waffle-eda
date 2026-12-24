@@ -299,6 +299,37 @@ globalThis.WaffleGeometry = (() => {
       }
       return {insert, remove, walk, query, clear, get cells() { return cells; }, get held() { return ids.length; }};
     }
+    // A closed path of edges that holes are joined to one by one. span(edge) is an edge's lowest and highest y.
+    // level(y, visit) calls visit(edge, i) for each edge that may meet the level y, found by rows, so a hole need
+    // not look at the whole path. split(i, parts) puts parts in the place of edge i, the first within its span.
+    // after(i) is the next edge and its number, and edges() lists the path in order.
+    function joinPath(outer, holes, span) {
+      let lo = Infinity, hi = -Infinity, count = 0;
+      for (const ring of [outer, ...holes]) for (const edge of ring) {
+        const [a, b] = span(edge);
+        lo = Math.min(lo, a); hi = Math.max(hi, b); count++;
+      }
+      const list = outer.slice(), next = list.map((_, i) => i + 1 < list.length ? i + 1 : 0), rows = boxGrid((hi - lo) / Math.sqrt(count) || 1);
+      const place = i => { const [a, b] = span(list[i]); rows.insert(i, 0, a, 0, b); };
+      for (const i of list.keys()) place(i);
+      return {
+        level(y, visit) { rows.query(0, y, 0, y, i => visit(list[i], i)); },
+        after: i => [list[next[i]], next[i]],
+        split(i, parts) {
+          list[i] = parts[0];
+          for (const part of parts.slice(1)) {
+            next.push(next[i]);
+            i = next[i] = list.push(part) - 1;
+            place(i);
+          }
+        },
+        edges() {
+          const out = list.slice(0, 1);
+          for (let i = next[0]; i; i = next[i]) out.push(list[i]);
+          return out;
+        }
+      };
+    }
     // The broad phase of the DRC (rules.js pairs(), with its twin engine/src/pairs.rs): visit(i, j) for
     // each pair of boxes (x0, y0, x1, y1 at 4 i) within reach, in the order those visit them while their
     // cell keys stay exact (below 2^53). A box over more than 4096 cells, or whose reach has a cell bound
@@ -411,7 +442,7 @@ globalThis.WaffleGeometry = (() => {
       return (a >>> 0).toString(36) + "." + (b >>> 0).toString(36);
     }
     return {tolerance, crosses, inRing, inRingAt, inFlatRing, orientAt, orient, strictCrossing, pointSegmentDistanceSquared,
-      pointSegmentDistance, projectPointOnSegment, segmentDistanceSquared, segmentDistance, closestSegments, closestEnd, nearest, safeCell, boxGrid, boxPairs,
+      pointSegmentDistance, projectPointOnSegment, segmentDistanceSquared, segmentDistance, closestSegments, closestEnd, nearest, safeCell, boxGrid, joinPath, boxPairs,
       unionFind, keyedUnionFind, fnv1a, fnvDjb2, textDigest};
   }
   // The STEP export worker embeds only the independent placement operations.
