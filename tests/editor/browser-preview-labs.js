@@ -33,13 +33,13 @@ async function blankEditor(browser,url) {
       const host=WaffleNavHost, doc=host.doc(), row={id:Waffle.id(),kind:"netlabel",x:15,y:15,text:"Isolated"};
       host.edit(()=>doc.items.push(row),"Place net label",[row]);return row.id;
     });
-    await page.waitForFunction(id=>globalThis.WaffleChecks?.live().result?.messages.some(m=>m.objectId===id),label);
+    await page.waitForFunction(id=>globalThis.WaffleERCLive?.live().result?.messages.some(m=>m.objectId===id),label);
     await page.evaluate(id=>{
-      globalThis.testERCBeforeRemoval=WaffleChecks.live().result;
+      globalThis.testERCBeforeRemoval=WaffleERCLive.live().result;
       WaffleNavHost.select([id],id);WaffleNavHost.act("delete");
     },label);
     await page.waitForFunction(id=>{
-      const result=WaffleChecks.live().result;
+      const result=WaffleERCLive.live().result;
       return WaffleNavHost.doc().items.length===0 && result && result!==testERCBeforeRemoval && !result.messages.some(m=>m.objectId===id);
     },label);
     console.log("Blank editor defers compiler loading; the first edit runs ERC and the last deletion clears its findings");

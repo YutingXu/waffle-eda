@@ -2,7 +2,7 @@
 // WaffleChecks: one live store and one scheduler for every design check in both editors, Check Design, and the MCP
 // check commands (docs/design/unified-rules-and-checks.md §2). Lazy (app/lazy.js): the online DRC view and Design
 // Insights load it as a dependency; nothing here is eager. What a finding and a check are, how engines register and
-// how their findings merge: kernel/findings/findings.js.
+// how their findings merge: kernel/findings/findings.js; what an engine brings to the page: engine(), below.
 //
 // The ids of the checks (§2.1), never renamed:
 //   layout.<rule type>       a DRC rule type (rules.js TYPES), plus layout.netAntennae, layout.courtyard (off by default)
@@ -35,14 +35,6 @@
 //     dispatch(phase): start in a microtask after the edit, ahead of its frame (a request to a worker);
 //     yields(doc): not this time, the task keeps its place in the edit pipeline's phase.
 //   scheduler.plan(id?, o)   scheduler.cancel(id?)   scheduler.stats()
-//
-// Live ERC (§2.3 step 5): the schematic checks re-run after the edit frame through
-// the design worker (headless hosts slice WaffleERC.steps). Each sheet's connectivity graph is
-// cached by its journal version. Until
-// Compile reports a finding it shows at the hint tier (quiet violet, no red while wiring); a finding
-// the last Compile reported keeps its configured severity. Preferences › Design checks › Live
-// schematic severities ("checks.liveSeverity": hint | real) shows real severities at once.
-if (!globalThis.WaffleDRCFindings && typeof require === "function") require("../../packages/drc/drc-findings.js");
 globalThis.WaffleChecks = (() => {
   const G = globalThis, F = G.WaffleFindings, now = () => G.performance?.now?.() ?? Date.now(), r3 = ms => Math.round(ms * 1000) / 1000;
   const WaffleI18n = G.WaffleI18n || {define: m => (k, a) => m[k].replace(/\{(\w+)\}/g, (s, n) => a?.[n] ?? s)};
@@ -52,12 +44,6 @@ globalThis.WaffleChecks = (() => {
     "checks.status.many": "{count} problems",
     "checks.status.open": "{summary}. Open Problems.",
     "checks.pref.title": "Design checks",
-    "checks.pref.live": "Live checking",
-    "checks.pref.live_severity": "Live schematic severities",
-    "checks.pref.live_hint": "Hints until compile",
-    "checks.pref.live_real": "Real severities while editing",
-    "checks.pref.live_help": "Show hints until compile confirms a finding.",
-    "checks.pref.live_erc": "Check the schematic while editing",
     "checks.pref.layout": "Layout checks",
     "checks.pref.courtyard": "Report footprints without a courtyard",
     "checks.pref.courtyard_help": "Off by default: Altium does not check this, and many imported footprints have no courtyard."
@@ -65,20 +51,15 @@ globalThis.WaffleChecks = (() => {
   const pref = (k, d) => { try { const v = G.WafflePref?.get?.(k, d); return v ?? d; } catch { return d; } };
   const efficient = () => { try { return !!G.WafflePower?.efficient?.(); } catch { return false; } };
 
-  // ---------------------------------------------------------------- the engines of ERC, DFM and Design Insights
-  // Their checks, and each one's report as a finding (kernel/findings/findings.js). DRC's are packages/drc/drc-findings.js,
-  // the cross-domain ones checks-cross.js. ">" names the check of another engine that asks the same question (into).
+  // ---------------------------------------------------------------- the engines of DFM and Design Insights
+  // Their checks, and each one's report as a finding (kernel/findings/findings.js). ERC's and DRC's are in their packages
+  // (erc-findings.js, drc-findings.js), the cross-domain ones in checks-cross.js. ">" names the check of another engine
+  // that asks the same question (into).
   const into = (id, domain) => id ? {into: domain + "." + id} : {};
   const DFM_CHECKS = "acid>acuteAngle sliver maskSliver maskWeb maskTrace ring>annularRing silkPad>silkToMask drillCopper drillEdge holeToHole>holeToHole minHole slot thermal panel text".split(" ").map(s => {
     const [id, to] = s.split(">");
     return {id: "layout.fab." + id, module: "WaffleDFM", cost: "heavy", origin: "fab", ...into(to, "layout")};
   });
-  const ERC_IDS = ("duplicateDesignators unannotated missingFootprint obsoletePart floatingInputs unconnectedPins singlePinNets multipleNames netTies duplicateNets floatingLabels " +
-    "floatingPower danglingWires noDriver duplicateGate missingPowerGate unplacedGate mismatchedPartParams duplicatePinNumbers offGrid boardMismatch missingSheet hierarchyLoop " +
-    "unmatchedEntries unconnectedSheetEntry busWidth busSlice pinMatrix hierarchy calculationAssertion").split(" ");
-  // Rule types (project-rules.js): erc<Check> per check, ercPinMatrix for the matrix; "hierarchy" has none.
-  const ercRuleType = id => id === "pinMatrix" ? "ercPinMatrix" : id === "hierarchy" ? null : "erc" + id.charAt(0).toUpperCase() + id.slice(1);
-  const ERC_CHECKS = ERC_IDS.map(id => ({id: "schematic." + id, ruleTypes: ercRuleType(id) ? [ercRuleType(id)] : [], domains: id === "boardMismatch" ? ["schematic", "layout"] : ["schematic"], tiers: F.TIERS, module: "WaffleERC", incremental: "project"}));
   const HINTS = {layout: "neck:pour:heavy returnPlane:net:heavy acuteAngle>acuteAngle:area stub:net widthCurrent:net thermalCurrent:net viaInPad>viasUnderSmd:area decap:net diffPair:net:heavy crosstalk:net:heavy silk>silkToMask:area ringMin>annularRing:area edgeCopper>boardOutlineClearance:area",
     schematic: "netTypo:doc decoupling:doc i2cPullup:doc wireNearPin:doc singlePin>singlePinNets:doc floatingInput>floatingInputs:doc"};
   const hintCheck = x => (x.kind === "pcb" ? "layout" : "schematic") + ".hint." + (x.check || x.id);
@@ -86,22 +67,6 @@ globalThis.WaffleChecks = (() => {
     const [name, incremental, heavy] = s.split(":"), [id, to] = name.split(">");
     return {id: domain + ".hint." + id, tiers: ["hint"], module: "WaffleInsights", incremental, cost: heavy ? "heavy" : "cheap", ...into(to, domain)};
   }));
-  const ercCheck = m => "schematic." + (m.check === "matrix" ? "pinMatrix" : m.check);
-
-  // ERC Messages rows {class, check, text, documentId, objectId, point}; Info rows (summary, notices) are not violations.
-  const ERC_SEV = {Fatal: "fatal", Error: "error", Warning: "warning"};
-  // The identity of an ERC finding: its object and what erc.js says it is about (pin number, wire end,
-  // gate, the net names a user gave); the text (designators, auto net names) only when there is no sig.
-  const ercKey = (m, check = ercCheck(m)) => F.keyRaw(check, m.ruleId || "", typeof m.objectId === "string" ? m.objectId : "", m.sig ?? m.text);
-  function fromERC(m, o = {}) {
-    if (!m || !ERC_SEV[m.class] || !m.check) return null;
-    const check = ercCheck(m), d = m.documentId ?? null, q = F.point(m.point), key = ercKey(m, check);
-    const real = m.severity || ERC_SEV[m.class], severity = o.live && !(o.compiled?.has?.(key)) && !o.real ? "hint" : real;
-    return F.make({key, check, source: "erc", severity, domain: "schematic", doc: d,
-      objects: m.objectId ? [{doc: d, id: m.objectId}] : [], at: q ? [{doc: d, point: q}] : [], text: m.text,
-      ruleId: m.ruleId, ruleName: m.ruleName, origin: m.origin, detail: m.detail,
-      ...(severity !== real ? {hint: real} : {})}, m);
-  }
   // Design Insights {check, kind, severity: tip|advice, message, objects, at, doc, sig, key, net?}.
   function fromInsight(x) {
     if (!x || !x.check) return null;
@@ -529,7 +494,7 @@ globalThis.WaffleChecks = (() => {
         task.cancel = null;
         if (!visible()) { c.deferred.set(key, {task, phase}); return; }
         if (!task.it) {
-          const store = U();
+          const store = G.WaffleUndoStore;
           if (store?.unrecorded?.()) {
             const unrecorded = typeof c.unrecorded === "function" ? c.unrecorded(d) : c.unrecorded;
             if (unrecorded === "sync" && phase === "idle") { store.sync?.(); queue(c, d, "idle", more); return; }
@@ -633,7 +598,6 @@ globalThis.WaffleChecks = (() => {
         cancel();
         clear();
         lastProblems = null; projected = {revision:-1, docs:new Map()};
-        Object.assign(live, {project:null, versions:null, result:null, compiled:new Set(), compiledAt:null, compiledResult:null, cache:null, ms:0});
         return true;
       };
       // The work after an edit is planned in a task of its own, right after the edit's: the edit's task does not
@@ -692,166 +656,6 @@ globalThis.WaffleChecks = (() => {
       stats: () => ({...stats, last: {...stats.last}, armed: [...clients.values()].filter(c => c.timer || c.heavyTimer).map(c => c.id)}), reset() { cancel(); clients.clear(); host = project = null; attached = false; }});
   })();
 
-  // ---------------------------------------------------------------- live ERC (schematic checks while editing)
-  const live = {project: null, versions: null, result: null, compiled: new Set(), compiledAt: null, ms: 0};
-  const liveSeverity = () => pref("checks.liveSeverity", "hint") === "real";
-  const liveOn = () => pref("checks.liveErc", true) !== false;
-  const hasEditor = (h = scheduler.host()) => typeof document !== "undefined" && !!h && G.WaffleNavHost === h;
-  // What live ERC reads: every sheet (items and other fields), the boards' parts (Components missing
-  // from schematic or board), the library and the project settings (project.erc).
-  function versionsOf(p) {
-    const store = U(), out = [], editor = hasEditor();
-    const docs = p?.documents || [];
-    const versions = store?.projectDocumentVersions?.(p, editor);
-    if (!versions && (editor || store?.projectDocumentVersions)) return null;
-    let boardScopes;
-    for (const [index, d] of docs.entries()) {
-      if (d.kind !== "schematic" && d.kind !== "pcb") continue;
-      const v = versions?.[index] ?? store?.documentVersions?.(d, p);
-      if (!v) return null;
-      // Scoped ERC rules can read class membership on the board. Ordinary checks read its components.
-      if (d.kind === "pcb") boardScopes ??= editor ? G.WaffleDesignQueryRecord?.ercUsesBoardScopes(p) ?? !!p.rules :
-        !!G.WaffleERC?.usesBoardScopes?.(p);
-      const stamp = d.kind === "pcb" && !boardScopes
-        ? "p" + (editor ? v.assembly : partsVersion(d))
-        : v.items + "/" + v.outer;
-      out.push(d.id + ":" + stamp);
-    }
-    const v0 = versions?.[0] ?? (docs[0] && store?.documentVersions?.(docs[0], p));
-    const gen = G.WaffleCalculations?.generationOf(p, scheduler.host()?.revision?.()) || 0;
-    return v0 ? out.join(",") + "|" + v0.floor + "|" + v0.library + "|" + v0.project + "|" + gen : null;
-  }
-  const U = () => G.WaffleUndoStore;
-  // A board's components as ERC reads them, kept per board and re-read only when the journal shows a
-  // component changed (or the journal has a gap).
-  const partsState = new WeakMap();
-  function partsVersion(d) {
-    const store = U();
-    let st = partsState.get(d);
-    if (st && st.seq != null) {
-      const ch = store?.recordedChanges?.(d, st.seq, 4096);
-      if (ch?.ids && ch.seq != null) {
-        let touched = false;
-        for (const id of ch.ids) { if (st.ids.has(id) || ch.items.get(id)?.kind === "part") { touched = true; break; } }
-        st.seq = ch.seq;
-        if (!touched) return st.sig;
-      }
-    }
-    const parts = d.items.filter(i => i.kind === "part");
-    const sig = F.hash(parts.map(i => i.id + "|" + i.ref + "|" + (i.link || "") + "|" + i.def).join(","));
-    partsState.set(d, {seq: store?.recordedChanges?.(d, null)?.seq ?? null, ids: new Set(parts.map(i => i.id)), sig});
-    return sig;
-  }
-  const ercAdapt = m => fromERC(m, {live: true, compiled: live.compiled, real: liveSeverity()});
-  function publishERC(p, result, o = {}) {
-    if (o.compiled) {
-      live.compiled = new Set(result.messages.map(m => ERC_SEV[m.class] && m.check ? ercKey(m) : null).filter(Boolean));
-      live.compiledResult = result;
-      live.compiledAt = Date.now();
-    }
-    live.result = result;
-    // A new adapter per publish so a change of the compiled set or the preference re-derives the severities.
-    const adapt = m => ercAdapt(m);
-    publish("project", "erc", result.messages, adapt, {summary: result.summary, counts: result.counts, compiled: live.compiledAt, ms: live.ms});
-  }
-  function ercClient(h) {
-    let loading = null, planned = null;
-    const editor = () => hasEditor(h);
-    const foreground = () => editor() ? G.WaffleHierarchy?.foregroundSchematic?.(h) : G.WaffleHierarchy?.canRefreshAfterFrame?.(h);
-    const ready = p => {
-      const L=G.WaffleLazy;
-      const needed = editor() ? (!G.WaffleLiveSchematic ? "WaffleLiveSchematic" : null) :
-        !G.WaffleProjectRules && L?.modules?.().includes("WaffleRules") ? "WaffleRules" :
-        !G.WaffleERC?.steps ? "WaffleERC" :
-        !G.WaffleDesignQuery && L?.needsRuleQuery?.(p.rules,"schematic") ? "WaffleDesignQuery" : null;
-      if (!needed) return true;
-      if (L?.need && L.modules?.().includes(needed) && !loading)
-        loading=L.need(needed).then(()=>{loading=null;scheduler.plan("erc",{now:true});},()=>{loading=null;});
-      return false;
-    };
-    scheduler.client({id: "erc", key: () => "erc:live", efficiency: true,
-      phase: () => foreground() ? "rules" : "idle",
-      dispatch: phase => editor() && phase === "rules" && !U()?.unrecorded?.(),
-      delay: () => efficient() ? 1500 : 0,
-      enabled: () => liveOn(),
-      docs: () => { const p = h.project?.(); return p?.documents?.some(d => d.kind === "schematic") ? [p] : []; },
-      keepOnNavigation() {
-        const p = h.project?.();
-        return planned?.project === p && planned.versions != null && planned.versions === versionsOf(p) &&
-          (scheduler.pending("erc", p) || live.project === p && live.versions === planned.versions);
-      },
-      due(p) {
-        // An unused blank project has no findings to publish. Once a pass has run,
-        // keep checking through the last deletion so old diagnostics are cleared.
-        if (live.project !== p && !G.WaffleERC?.steps && !p.erc && !p.rules && !p.ruleSets &&
-            !p.documents.some(d => (d.kind === "schematic" || d.kind === "pcb") && d.items?.length)) return false;
-        if (!ready(p)) return false;
-        const v = versionsOf(p);
-        planned = {project:p, versions:v};
-        return live.project !== p || v == null || v !== live.versions;
-      },
-      *start(p, slice) {
-        if (slice.phase === "rules" && !foreground()) yield scheduler.WAIT;
-        while (h.drag?.()?.before) yield scheduler.WAIT;
-        const E = G.WaffleERC, t0 = now(), store = U(), worker = editor();
-        if (!worker && store?.unrecorded?.()) store.sync?.(p);
-        const versions = versionsOf(p); // what this pass reads
-        const journal = store?.outer?.(), revision = h.revision?.();
-        const retry = () => { queueMicrotask(() => {if (h.project?.() === p) scheduler.plan("erc");}); };
-        planned = {project:p, versions};
-        if (live.project !== p) { live.project = p; live.compiled = new Set(); live.compiledAt = null; live.cache = new WeakMap(); }
-        const calculationSnapshot = G.WaffleCalculations?.knownSnapshot(p, revision);
-        let result;
-        if (worker) {
-          const controller = new AbortController();
-          try { result = yield G.WaffleLiveSchematic.check(h, {calculationSnapshot, signal:controller.signal}); }
-          catch (error) {
-            if (error?.name !== "AbortError") throw error;
-            return retry();
-          } finally { controller.abort(); }
-        } else {
-          const v0 = p.documents[0] && store?.documentVersions?.(p.documents[0], p);
-          const it = E.steps(p, {cache: live.cache, stamp: v0 ? v0.floor + "/" + v0.library + "/" + v0.project : null,
-            calculationSnapshot, publishHierarchy:false});
-          for (;;) {
-            while (h.drag?.()?.before) yield scheduler.WAIT;
-            if (h.project?.() !== p) return;
-            if (journal !== store?.outer?.() || revision !== h.revision?.()) return retry();
-            const step = it.next();
-            if (step.done) {result = step.value; break;}
-            yield;
-          }
-        }
-        while (h.drag?.()?.before) yield scheduler.WAIT;
-        if (h.project?.() !== p) return;
-        const current = versionsOf(p);
-        // The edit journal can settle while the worker runs. A certified input
-        // must still match, and a newer calculation snapshot needs a new pass.
-        if (revision !== h.revision?.() || versions != null && versions !== current ||
-            (calculationSnapshot?.generation ?? 0) !== (G.WaffleCalculations?.generationOf(p, revision) || 0)) return retry();
-        if (!worker && result.hierarchy) G.WaffleHierarchy?.publish?.(p, result.hierarchy);
-        planned = {project:p, versions:current};
-        live.ms = r3(now() - t0);
-        live.versions = current;
-        publishERC(p, result);
-        return result;
-      }});
-    h.on?.("folder-owner", () => scheduler.plan("erc"));
-    // Leaving a project releases what the live check kept for it. A blank project plans no pass of
-    // its own, so nothing else would replace the plan and the pass state of the project just closed.
-    h.on?.("replace", () => {
-      const p = h.project?.();
-      if (planned && planned.project !== p) planned = null;
-      if (live.project && live.project !== p) {
-        live.project = null; live.versions = null; live.result = null; live.compiledResult = null;
-        live.compiled = new Set(); live.compiledAt = null; live.cache = new WeakMap();
-      }
-    });
-  }
-
-  // Compile (C C) reports through here too: the same checks, at their configured severity.
-  function compiled(p, result) { if (!p || !result) return; live.project = p; live.versions = versionsOf(p); live.cache ||= new WeakMap(); publishERC(p, result, {compiled: true}); }
-
   // ---------------------------------------------------------------- going to a problem (both editors)
   const need = names => { const L = G.WaffleLazy; const miss = [].concat(names).filter(n => !G[n] && L?.modules?.().includes(n)); return miss.length && L?.need ? L.need(miss) : Promise.resolve(); };
   // The problems F8 / Shift+F8 step through on a document: a board's online DRC markers, a sheet's ERC problems.
@@ -906,10 +710,9 @@ globalThis.WaffleChecks = (() => {
     const current = () => valid() && h.doc() === target;
     const report = e => { if (current()) h.info?.(e.message); };
     const ctx = {...(h.messageContext?.() || {}), info: h.info};
-    if (domains.includes("schematic") && p.documents.some(d => d.kind === "schematic")) {
-      await need(["WaffleERCUI", "WaffleMessages"]);
-      if (!current()) return;
-      try { await G.WaffleERCUI.compile({...ctx, isCurrent: current}); } catch (e) { report(e); }
+    for (const {id, domain, check} of engines.values()) {
+      if (!check || !domains.includes(domain) || !p.documents.some(d => F.engine(id).reads.includes(d.kind))) continue;
+      await check({...ctx, isCurrent: current});
       if (!current()) return;
     }
     if (domains.includes("layout")) {
@@ -1062,44 +865,33 @@ globalThis.WaffleChecks = (() => {
   function prefsPage(P) {
     P.registerPage({id: "checks", title: t("checks.pref.title"), order: 2.65, keywords: "drc erc compile live checking hints severity problems waivers online courtyard",
       render(c, api) {
-        const g = api.group(c, t("checks.pref.live"));
-        const row = api.el("div", "prf-row prf-check"); row.dataset.search = t("checks.pref.live_erc").toLowerCase();
-        const box = api.el("input", "ui-switch"); box.type = "checkbox"; box.setAttribute("role", "switch"); box.id = "prf-checks-live-erc"; box.checked = liveOn();
-        box.onchange = () => P.set("checks.liveErc", box.checked);
-        const l = api.el("label", "ui-switch-row"); l.htmlFor = box.id; l.append(box, api.el("span", null, t("checks.pref.live_erc"))); row.append(l);
-        const r = api.el("div", "prf-row"); r.dataset.search = t("checks.pref.live_severity").toLowerCase();
-        const label = api.el("label", "prf-label", t("checks.pref.live_severity")), s = api.el("select", "ui-field"); s.id = "prf-checks-live-severity"; label.htmlFor = s.id;
-        for (const [v, text] of [["hint", t("checks.pref.live_hint")], ["real", t("checks.pref.live_real")]]) { const o = api.el("option", null, text); o.value = v; s.append(o); }
-        s.value = liveSeverity() ? "real" : "hint"; s.onchange = () => P.set("checks.liveSeverity", s.value);
-        const ctl = api.el("span", "prf-control"), help = api.el("small", "prf-help", t("checks.pref.live_help"));
-        help.id = s.id + "-help"; s.setAttribute("aria-describedby", help.id); ctl.append(s); r.append(label, ctl, help);
-        g.append(row, r);
+        for (const e of engines.values()) e.preferences?.(c, api, P);
         api.row(api.group(c, t("checks.pref.layout")), "checks.courtyard", t("checks.pref.courtyard"), t("checks.pref.courtyard_help"), {keywords: "missing courtyard footprint"});
       }});
     P.on?.("checks.", ({key}) => {
-      if (key === "checks.liveSeverity" && live.result && live.project) publishERC(live.project, live.result);
-      // Live checking off: the last Compile's findings stay (at their severity); live ones go.
       // Missing Courtyard on or off: its findings join or leave the current DRC results; nothing else is checked again.
       if (key === "checks.courtyard") G.WaffleDRCView?.retype?.("courtyard");
-      if (key === "checks.liveErc") {
-        if (liveOn()) scheduler.plan("erc", {now: true});
-        else {
-          scheduler.cancel("erc");
-          if (live.compiledResult && live.project) publishERC(live.project, live.compiledResult);
-          else clear("project", "erc");
-        }
-      }
+      for (const e of engines.values()) e.preference?.(key);
     });
   }
   function registerPrefs() { const P = G.WafflePrefs; if (!P?.registerPage) return false; prefsPage(P); return true; }
 
   // ---------------------------------------------------------------- install
+  // What an engine brings to the page beside its checks (F.provide), all of it optional; registered as its file loads:
+  //   attach(host)   its clients of the scheduler    state() → the last result, for the checks that read it (checks-cross.js)
+  //   domain, check(context)   its run in Check Design, when that covers the domain and a document it reads
+  //   preferences(container, api, prefs), preference(key)   its rows on the Design checks page; one of its keys changed
+  const engines = new Map();
+  function engine(spec) {
+    engines.set(spec.id, spec);
+    if (attachedTo) spec.attach?.(attachedTo);
+  }
   let attachedTo = null;
   function attach(h) {
     if (!h || attachedTo === h) return;
     attachedTo = h;
     scheduler.attach(h);
-    ercClient(h);
+    for (const e of engines.values()) e.attach?.(h);
     G.WaffleSchMarkers?.attach?.(h);
     h.registerAction?.("check-design", () => checkDesign(h));
     h.registerAction?.("show-problems", () => G.WaffleMessages?.open(h.messageContext?.(), {view:"problems", domain:null, fab:false, waived:false}));
@@ -1149,16 +941,9 @@ globalThis.WaffleChecks = (() => {
       if (b && drc) { drc.before(b); b.title = "Every check: Compile (ERC), design rules (DRC) and the fab's limits (DFM), listed in Messages › Problems"; }
     }
     if (typeof document !== "undefined" && !registerPrefs()) G.WaffleLazy?.need?.("WafflePrefs")?.then?.(registerPrefs, e => h.info?.(e.message));
-    scheduler.plan("erc");
   }
 
   // ---------------------------------------------------------------- the engines (their converters are above)
-  F.provide({id: "erc", order: 0, reads: ["schematic"], per: "project", checks: ERC_CHECKS, finding: m => fromERC(m),
-    title: rest => G.WaffleERC?.CHECKS?.find(c => c.id === rest)?.name || live.result?.titles?.[rest] || (rest === "pinMatrix" ? "Connection matrix" : ""),
-    run({project, request}, sheets) {
-      const E = G.WaffleERC, ids = new Set(sheets.map(d => d.id));
-      return E && sheets.length && F.mayTake(request.checks, "schematic.") ? {raw: E.run(project).messages.filter(m => !m.documentId || ids.has(m.documentId))} : null;
-    }});
   const isFab = id => id.startsWith("layout.fab");
   F.provide({id: "dfm", label: "DFM", order: 20, reads: ["pcb"], checks: DFM_CHECKS, finding: (i, d, result) => fromDFM(i, d, result.preset),
     title: rest => G.WaffleDFM?.CHECKS?.find(c => "fab." + c.id === rest)?.title,
@@ -1182,8 +967,8 @@ globalThis.WaffleChecks = (() => {
       return I.dismiss(project, v.raw, {note, date: date.slice(0, 10)});
     }});
 
-  return Object.freeze({shadowed, fromERC, fromInsight, fromDFM,
+  return Object.freeze({shadowed, fromInsight, fromDFM,
     publish, clear, violations, summary, problemReport, meta, sources, on, revision: () => revision, shadowVersion: () => (shadows(), shadow.version),
-    scheduler, attach, compiled, live: () => ({...live, compiled: live.compiled.size}), liveSeverity, t, focus, inspect, navigable, checkDesign, publishDFM, headless});
+    scheduler, attach, engine, state: id => engines.get(id)?.state?.() || null, t, focus, inspect, navigable, checkDesign, publishDFM, headless});
 })();
 globalThis.WaffleNavCommon?.ready?.(h => globalThis.WaffleChecks.attach(h));
