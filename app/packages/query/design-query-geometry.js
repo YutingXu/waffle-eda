@@ -51,6 +51,11 @@ globalThis.WaffleDesignQueryGeometry = (() => {
       if (sameSource && current.count === frame.count && current.revision === frame.revision &&
           previous?.seq === next?.seq && previous?.outer === next?.outer &&
           previous?.library === next?.library && sameLayers) return frame;
+      // The journal has begun to follow a board it did not know, as after another project is opened, and names no
+      // edit of it: the board is the one measured, so what holds this frame (a pour under way) can still ask.
+      // What was kept of its objects is read again: an object changed before the journal began is not named.
+      const followed = frame && !frame.store && !previous && next && next.seq === next.floor && current.items === frame.items &&
+        current.count === frame.count && current.defs === frame.defs && current.revision === frame.revision;
       const changes = sameSource && previous && next && previous.outer === next.outer && previous.library === next.library &&
         store.recordedChanges?.(doc, previous.seq);
       const stackUntouched = () => !!owners && !!changes?.ids &&
@@ -71,7 +76,7 @@ globalThis.WaffleDesignQueryGeometry = (() => {
           if (changes.items.has(id)) addOwner(changes.items.get(id));
         }
       }
-      return frame = current;
+      return frame = followed ? Object.assign(frame, current) : current;
     }
 
     function inScope(ref) {

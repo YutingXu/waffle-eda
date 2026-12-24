@@ -143,6 +143,28 @@ const loop = (l,b,r,t) => [[l,b],[r,b],[r,t],[l,t]];
   assert.equal(near().matches(subject),true,"derived copper layer changes refresh cached via lands");
 }
 
+// The journal begins to follow a board that was measured without one (a project just opened). It is the same board
+// only while the journal names no edit of it.
+for (const [name,change,want,wantNew] of [["nothing changed",() => {},true,true],
+  ["an edit since",({doc,project,moved}) => {U.mark(project); moved.x = 1; U.record(project,{doc,items:[moved]});},null,true],
+  ["an object added before the journal began",({doc}) => {doc.items.push(pad("late",1,0));},null,true],
+  ["an object moved in place before it began",({near}) => {near.x = 40;},false,false]]) {
+  const definition = {id:"definition",footprint:{pads:[basePad]}}, anchor = part("anchor","U3",definition.id,0,0), near = pad("near",1,0), moved = pad("moved",30,0);
+  const doc = {id:"followed",kind:"pcb",items:[anchor,near,moved]}, project = {id:"followed-project",documents:[doc],library:[definition]};
+  let store;
+  const g = G.create({doc,defs:new Map([[definition.id,definition]]),journal:() => store}), held = g.prepareNear({anchor,radius:2});
+  assert.equal(held.matches({id:"near"}),true);
+  assert.equal(held.matches({id:"moved"}),false);
+  const edits = name === "an edit since";
+  if (!edits) change({doc,project,near,moved});
+  U.reset(project); U.mark(project); store = U;
+  if (edits) change({doc,project,near,moved});
+  assert.equal(held.matches({id:"near"}),want,name + ": the scope measured before the journal began");
+  assert.equal(held.current(),want !== null,name);
+  assert.equal(g.prepareNear({anchor,radius:2}).matches({id:edits ? "moved" : "near"}),wantNew,name + ": a scope measured now");
+  U.reset();
+}
+
 {
   const definition = {id:"definition",footprint:{pads:[basePad],courtyard:[1,-.5,2,.5]}};
   const item = part("u","U3",definition.id,0,0), initial = pad("p",1.5,0), replacement = pad("q",6.5,0);

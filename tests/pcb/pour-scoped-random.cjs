@@ -782,6 +782,21 @@ async function runRegressionTests() {
     }
   }
 
+  // Another project is opened and its pours begin before the journal follows it: the run holds rules compiled
+  // before that, and a rule that measures from an anchor still clears its copper (the board is the same one).
+  {
+    const made = async attach => {
+      const project = makeScopedBoard(), doc = project.documents.find(d => d.kind === "pcb");
+      U.reset();
+      let slices = 0;
+      const result = await PP.repourParallel(doc, defsOf(project), {project, reuse: false, beforeSlice() { if (!slices++ && attach) { U.reset(project); U.mark(project); assert.equal(U.root(), project); } }}, null);
+      assert.ok(slices > 0, "the run gave way before it poured");
+      return result.regions.map(x => JSON.stringify(x));
+    };
+    assert.deepEqual(await made(true), await made(false), "the journal begins to follow the board during a refill: the same copper");
+    U.reset();
+  }
+
   // 2. Rule-driven polygonConnect style: "auto" (top-level & kinds) + disabled ruleSet handling
   for (const kindAuto of [false, true]) {
     const project = makeScopedBoard();
