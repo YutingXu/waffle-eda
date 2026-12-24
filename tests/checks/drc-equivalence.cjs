@@ -70,10 +70,13 @@ const got = {dense: summary(dense, denseDefs), altium: summary(board, altiumDefs
 // before (64f95b5d6f3d805c). Un-Routed Net findings carry their net (net) since #351, for the net-wide
 // splice (rules.js violationNets); every other field stands (before: b5894fa3aaf0778a, b827946604301473).
 // The Altium board's one netless object is now checked for clearance; its note says so (before: d606e55dc45a2fb2).
+// Clearance rows of the Altium board stand in board order, not in the order the search met them: 20 of the 54 moved,
+// no value or place did (before: 0f8f5e0ac2bde179). The order was Waffle's own: Altium's report of this board
+// (altium-reports-reva.json) lists the Clearance rule with 0 violations.
 // The pour engine loads the text modules, so this set has them: its note now says what the legend's mask check still
-// lacks, not that glyphs were missing. Every violation stands (before: 30fd5e70bce13501, 0f8f5e0ac2bde179).
+// lacks, not that glyphs were missing. Every violation stands (before: 30fd5e70bce13501, f0a51eb8bc281645).
 const EXPECTED = {dense: {violations: 5417, total: 31220, drc: "859fb67604eddebd", connectivity: "7c701882ebcd83c1"},
-  altium: {violations: 54, total: 54, drc: "0dc11b49b5bb0fee", connectivity: "78066be112fa0ae6"}};
+  altium: {violations: 54, total: 54, drc: "9d06a7472bf8d1aa", connectivity: "78066be112fa0ae6"}};
 if (process.argv.includes("--print") || !EXPECTED) { console.log(JSON.stringify(got)); }
 else assert.deepEqual(got, EXPECTED);
 console.log("drc-equivalence (" + (WaffleEngine.available ? "Rust/WebAssembly kernels" : "JS") + "): dense " + got.dense.total + " violations, Altium fixture " + got.altium.total + " violations; digests match");

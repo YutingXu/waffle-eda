@@ -1190,6 +1190,7 @@ globalThis.WaffleRules = (() => {
   const signalsOf=(board,project,o)=>{try{return globalThis.WaffleSignals?.scopeEnv?.(board,project,o)||null;}catch{return null;}};
   const classesOf=(board,project,o)=>{try{return globalThis.WaffleComponentClasses?.map?.(board,project,o)||null;}catch{return null;}};
   const partFacts=p=>p?.kind==="part"?JSON.stringify([p.ref,p.pinNets,p.parameters,p.def,p.link]):"";
+  const knownBy=i=>i?JSON.stringify([i.ref,i.name]):"";
   function frozenChanged(R,S,hasPart){
     for(const k of R.dependencies||[]){
       if(k.startsWith("geometry:")||k.startsWith("measurement:"))return true;
@@ -1215,6 +1216,10 @@ globalThis.WaffleRules = (() => {
     if(!S?.outside||S.outside.any)return false;
     const R=old.compiled,read=R.recheckBoardItems;
     if(read.length&&S.objects.size)return false;
+    // A scope that could not be bound may bind now, when an object came, went or changed what it is known by, or,
+    // where its anchor had no geometry, was edited at all.
+    if(R.diagnostics.length)for(const x of S.objects.values())
+      if(R.diagnostics.some(d=>d.code==="geometry")||knownBy(x.was?.item)!==knownBy(x.now?.item))return false;
     // A part that came, went, or changed its designator, definition or pins rebinds what names it
     // (component classes, signals, a designator two parts shared).
     let hasPart=false;
@@ -1224,8 +1229,9 @@ globalThis.WaffleRules = (() => {
       hasPart=true;
       if(!was||!now||was.ref!==now.ref||was.def!==now.def||JSON.stringify(was.pinNets||null)!==JSON.stringify(now.pinNets||null))return false;
     }
-    // A scope that reads geometry, another object or a measurement took them as they stood when compiled.
-    if(S.objects.size&&frozenChanged(R,S,hasPart))return false;
+    // A scope that reads geometry, another object or a measurement took them as they stood when compiled, or
+    // when it was first asked: an edit and its undo leave no object changed, and may have stood in between.
+    if(frozenChanged(R,S,hasPart))return false;
     if(hasPart){
       if(signalsOf(board,project,options)!==(R.signals||null))return false;
       if(read.usesParts){
@@ -1587,6 +1593,19 @@ globalThis.WaffleRules = (() => {
     }
     return best;
   }
+  // Two features in an order the board's order of objects does not change: by the id of their object, then by
+  // their place in it. pairGap measures in that order, for a distance's last bits and the point where two shapes
+  // overlap depend on which is measured from.
+  const inOrder=(a,b)=>a.id<b.id||a.id===b.id&&a.obj<=b.obj;
+  const pairGap=(a,b,limit)=>inOrder(a,b)?pieceGap(a,b,limit):pieceGap(b,a,limit);
+  // Which place of a pair of objects is reported, for the check and the certificate store: the closest, and of
+  // equally close ones (the strokes of a text that a track crosses are all at 0 mm) the least x, then the least y;
+  // at one point (two vias with a land on every layer) the features listed first in their objects, which list their
+  // lands from the top. Never the first one visited: that depends on the grid, and so on which part of the board is
+  // checked. No two places of a pair rank the same, so neither do two rules.
+  // x, y: {d, at, first, second}; first, second: the features' places, in the order of inOrder.
+  const rank=(x,y)=>x.d-y.d||(x.at?0:1)-(y.at?0:1)||(x.at?x.at[0]-y.at[0]||x.at[1]-y.at[1]:0)||
+    x.first-y.first||x.second-y.second;
   const bare=(core,radius)=>feature(null,core,radius);
   function feature(base,core,radius){
     const b=A.bounds(core);
@@ -2118,13 +2137,14 @@ globalThis.WaffleRules = (() => {
 
   const noLegend=()=>({features:[],unavailable:0});
 
-  // Uniform-grid broad phase. Calls visit(a,b) once for each pair whose boxes are
-  // within `reach`. Very large features are compared with every other feature.
+  // Uniform-grid broad phase. Calls visit(a,b,i,j) once for each pair whose boxes are within `reach`, a=F[i]
+  // before b=F[j] in F. Very large features are compared with every other feature.
   // split: F[0..split) and F[split..) are two sides; only pairs across them are visited, as
   // visit(first side, second side), in the order the whole list visits them, and only the second
   // side is indexed. owner: a Uint32Array, an owner per feature; a pair of one owner is not visited.
   function pairs(F,reach,visit,split=null,owner=null){
     const n=F.length,two=split!=null;if(n<2)return 0;
+    const meet=(i,j)=>i<j?visit(F[i],F[j],i,j):visit(F[j],F[i],j,i);
     const first=two?split:n,from=two?split:0,same=owner?(i,j)=>owner[i]===owner[j]:()=>false;
     const sample=[],stride=Math.max(1,Math.floor(n/1024));
     for(let i=0;i<n;i+=stride){const b=F[i].box;sample.push(Math.max(b[2]-b[0],b[3]-b[1]));}
@@ -2141,7 +2161,7 @@ globalThis.WaffleRules = (() => {
       const p=two||owner?E.gridPairs(boxes,size,reach,split,owner):E.gridPairs(boxes,size,reach);
       let ok=!!p;
       if(ok&&(two||owner))for(let k=0;k<p.length;k+=2){if(two&&!(p[k]<split&&p[k+1]>=split)||same(p[k],p[k+1])){ok=false;break;}}
-      if(ok){for(let k=0;k<p.length;k+=2)visit(F[p[k]],F[p[k+1]]);return p.length/2;}
+      if(ok){for(let k=0;k<p.length;k+=2)meet(p[k],p[k+1]);return p.length/2;}
     }
     const cells=new Map(),big=[],isBig=new Uint8Array(n),cell=v=>Math.floor(v/size);
     for(let i=0;i<n;i++){
@@ -2157,14 +2177,14 @@ globalThis.WaffleRules = (() => {
       const b=F[i].box,x0=cell(b[0]-reach),y0=cell(b[1]-reach),x1=cell(b[2]+reach),y1=cell(b[3]+reach);
       for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
         const c=cells.get((x+OFF)*SPAN+(y+OFF));if(!c)continue;
-        for(const j of c){if(j<=i||stamp[j]===i)continue;stamp[j]=i;if(same(i,j)||!near(b,F[j].box))continue;candidates++;visit(F[i],F[j]);}
+        for(const j of c){if(j<=i||stamp[j]===i)continue;stamp[j]=i;if(same(i,j)||!near(b,F[j].box))continue;candidates++;meet(i,j);}
       }
     }
     for(const i of big){
       const second=i>=first,lo=two&&!second?split:0,hi=second?split:n;
       for(let j=lo;j<hi;j++){
         if(j===i||isBig[j]&&j<i||same(i,j)||!near(F[i].box,F[j].box))continue;
-        candidates++;if(second)visit(F[j],F[i]);else visit(F[i],F[j]);
+        candidates++;meet(i,j);
       }
     }
     return candidates;
@@ -2475,33 +2495,39 @@ globalThis.WaffleRules = (() => {
     // Scopes that match nothing (full runs only: online DRC checks a part of the board).
     const empty=!coverage?[]:emptyScopes(doc,defs,R,geo,r=>ruleActive(set,r)&&CHECKED.has(r.type)&&!RIGID_FLEX.has(r.type),legend);
     for(const e of empty)notes.push(coverageNote(e));
-    const best=(map,key,v)=>{const p=map.get(key);if(!p||v.actual<p.actual)map.set(key,v);};
+    // i, j: where a and b stand in the list searched.
+    const best=(map,key,v,a,b,i,j)=>{
+      const p=map.get(key),swap=!inOrder(a,b),place={d:v.actual,at:v.at,first:swap?j:i,second:swap?i:j};
+      if(!p||rank(place,p.place)<0)map.set(key,{...v,place});
+    };
+    const flagBest=found=>{for(const {r,place,...v} of found)flag(r,v);};
     const pairKey=(a,b)=>Math.min(a,b)*67108864+Math.max(a,b);
     const pairedClearance=active("clearance")&&needsClearancePairs(R.byType.clearance);
     if(active("clearance")){
       const CR=R.byType.clearance;
       if(pairedClearance){
         const F=geo.copper,found=new Map(),reach=Math.max(...CR.map(clearanceMax));
-        stats.candidates+=pairs(F,reach,(a,b)=>{
+        stats.candidates+=pairs(F,reach,(a,b,i,j)=>{
           if(a.net===b.net||(netSet&&!netSet.has(a.net)&&!netSet.has(b.net))||a.span[1]<b.span[0]||b.span[1]<a.span[0]||ties&&ties.skip(a,b))return;
           const r=R.clearanceRule(a,b);if(!r)return;
           const need=clearanceGap(r,a.ck,b.ck);
           if(a.box[0]-b.box[2]>=need||b.box[0]-a.box[2]>=need||a.box[1]-b.box[3]>=need||b.box[1]-a.box[3]>=need)return;
-          const g=pieceGap(a,b,need);if(g.d+EPS>=need)return;
-          best(found,pairKey(a.obj,b.obj),{r,id:a.id,otherId:b.id,title:a.label+" ↔ "+b.label,actual:g.d,required:need,limit:"min",at:g.at,otherAt:g.at,...(r.objects?{kinds:[a.ck,b.ck]}:null)});
+          const g=pairGap(a,b,need);if(g.d+EPS>=need)return;
+          best(found,pairKey(a.obj,b.obj),{r,id:a.id,otherId:b.id,title:a.label+" ↔ "+b.label,actual:g.d,required:need,limit:"min",at:g.at,otherAt:g.at,...(r.objects?{kinds:[a.ck,b.ck]}:null)},a,b,i,j);
         });
         // Hole cells of the matrix: drilled holes against copper of other nets (the hole's
         // own pad or via is skipped). Only rules that set a hole cell check holes.
         if(geo.holes.length&&CR.some(r=>r.objects&&Object.keys(r.objects).some(k=>k.endsWith("-hole")))){
           const H=F.concat(geo.holes),hreach=Math.max(0,...CR.map(r=>Math.max(0,...Object.keys(r.objects||{}).filter(k=>k.endsWith("-hole")).map(k=>r.objects[k]))));
-          stats.candidates+=pairs(H,hreach,(c,h)=>{
+          stats.candidates+=pairs(H,hreach,(c,h,i,j)=>{
             if(h.obj===c.obj||h.net===c.net||h.span[1]<c.span[0]||c.span[1]<h.span[0]||ties&&h.net&&ties.skip(h,c))return;
             const r=R.clearanceRule(h,c),need=clearanceLimit(r,h.ck,c.ck);if(need==null)return;
             const g=pieceGap(h,c,need);if(g.d+EPS>=need)return;
-            best(found,pairKey(h.obj,c.obj)+.5,{r,id:h.id,otherId:c.id,title:"Hole of "+h.label+" ↔ "+c.label,what:"Hole clearance",actual:g.d,required:need,limit:"min",at:g.at,otherAt:c.at||g.at,kinds:["hole",c.ck]});
+            best(found,pairKey(h.obj,c.obj)+.5,{r,id:h.id,otherId:c.id,title:"Hole of "+h.label+" ↔ "+c.label,what:"Hole clearance",actual:g.d,required:need,limit:"min",at:g.at,otherAt:c.at||g.at,kinds:["hole",c.ck]},c,h,i,j);
           },F.length);
         }
-        for(const {r,...v} of found.values())flag(r,v);
+        // In board order, as the certificate store lists them.
+        flagBest([...found].sort((x,y)=>x[0]-y[0]).map(x=>x[1]));
       }
       if(CR.some(r=>r.objects&&Object.keys(r.objects).some(k=>/(^|-)poly(-|$)/.test(k))))notes.push("Clearance matrix cells for polygons are kept for Altium round trips; polygon pours use their own clearance.");
       // Keep-outs (pcb-draw.js): copper touching a keep-out on a shared layer.
@@ -2563,7 +2589,7 @@ globalThis.WaffleRules = (() => {
     if(active("holeToHole")){
       const reach=Math.max(...R.byType.holeToHole.map(r=>r.gap)),found=new Map(),stack=globalThis.WaffleViaStack;
       let keys;const micro=h=>h.kind==="via"&&(stack?stack.isMicrovia(h.item,keys??=stack.keysOf(doc,null,defs)):h.item.microvia===true);
-      stats.candidates+=pairs(geo.holes,reach,(a,b)=>{
+      stats.candidates+=pairs(geo.holes,reach,(a,b,i,j)=>{
         if(a.span[1]<b.span[0]||b.span[1]<a.span[0])return;
         const r=R.either("holeToHole",a,b);if(!r)return;
         const touches=a.span[1]===b.span[0]||b.span[1]===a.span[0];
@@ -2572,10 +2598,10 @@ globalThis.WaffleRules = (() => {
             flag(r,{id:a.id,otherId:b.id,title:a.label+" ↔ "+b.label,detail:"Stacked microvias are disallowed",at:a.at});
           return;
         }
-        const {d,at}=gap(a,b);if(d+EPS>=r.gap)return;
-        best(found,pairKey(a.obj,b.obj),{r,id:a.id,otherId:b.id,title:a.what+" hole "+a.label+" ↔ "+b.what+" hole "+b.label,actual:d,required:r.gap,limit:"min",at,otherAt:b.at});
+        const {d,at}=pairGap(a,b,r.gap);if(d+EPS>=r.gap)return;
+        best(found,pairKey(a.obj,b.obj),{r,id:a.id,otherId:b.id,title:a.what+" hole "+a.label+" ↔ "+b.what+" hole "+b.label,actual:d,required:r.gap,limit:"min",at,otherAt:b.at},a,b,i,j);
       });
-      for(const {r,...v} of found.values())flag(r,v);
+      flagBest(found.values());
     }
     if(active("fabricationTestpoint")){
       for(const o of geo.testpoints){
@@ -2642,16 +2668,16 @@ globalThis.WaffleRules = (() => {
         }
       }
       const reach=Math.max(...R.byType.silkToMask.map(r=>r.gap))+Math.max(0,...openings.map(o=>o.expansion)),found=new Map();
-      stats.candidates+=pairs(geo.silk.concat(openings),reach,(s,p)=>{
+      stats.candidates+=pairs(geo.silk.concat(openings),reach,(s,p,i,j)=>{
         if(p.side!==s.side)return;
         const r=R.either("silkToMask",p,s);if(!r)return;
         // Existing native rules keep their documented outline-offset measurement and marker.
         const legacy=r.exposedCopper==null,surface=legacy?p.land:r.exposedCopper?p.exposed:p;
         if(!surface||legacy&&p.land.maskOnly)return;
         const g=pieceGap(s,surface,r.gap+(legacy?p.expansion:0)),d=legacy?Math.max(0,g.d-p.expansion):g.d;if(d+EPS>=r.gap)return;
-        best(found,pairKey(s.obj,p.obj),{r,id:s.id,otherId:p.id,title:s.label+" ↔ "+(r.exposedCopper?"exposed copper of ":"mask opening of ")+p.label,actual:d,required:r.gap,limit:"min",at:g.at,otherAt:p.at});
+        best(found,pairKey(s.obj,p.obj),{r,id:s.id,otherId:p.id,title:s.label+" ↔ "+(r.exposedCopper?"exposed copper of ":"mask opening of ")+p.label,actual:d,required:r.gap,limit:"min",at:g.at,otherAt:p.at},s,p,i,j);
       },geo.silk.length);
-      for(const {r,...v} of found.values())flag(r,v);
+      flagBest(found.values());
     }
     if(active("silkToMask")){
       if(!outlineInk&&legend.unavailable)notes.push(legend.unavailable+" overlay text objects had missing or substituted glyph geometry.");
@@ -2662,13 +2688,13 @@ globalThis.WaffleRules = (() => {
     if(active("silkToSilk")&&geo.silk.length){
       const reach=Math.max(...R.byType.silkToSilk.map(r=>r.gap)),found=new Map(),owners=new Map();
       const owner=Uint32Array.from(geo.silk,f=>owners.get(f.group)??owners.set(f.group,owners.size).get(f.group));
-      stats.candidates+=pairs(geo.silk,reach,(a,b)=>{
+      stats.candidates+=pairs(geo.silk,reach,(a,b,i,j)=>{
         if(a.side!==b.side||a.free&&b.free)return;
         const r=R.either("silkToSilk",a,b);if(!r)return;
-        const g=pieceGap(a,b,r.gap);if(g.d+EPS>=r.gap)return;
-        best(found,pairKey(a.obj,b.obj),{r,id:a.id,otherId:b.id,title:a.label+" ↔ "+b.label,actual:g.d,required:r.gap,limit:"min",at:g.at,otherAt:g.at});
+        const g=pairGap(a,b,r.gap);if(g.d+EPS>=r.gap)return;
+        best(found,pairKey(a.obj,b.obj),{r,id:a.id,otherId:b.id,title:a.label+" ↔ "+b.label,actual:g.d,required:r.gap,limit:"min",at:g.at,otherAt:g.at},a,b,i,j);
       },null,owner);
-      for(const {r,...v} of found.values())flag(r,v);
+      flagBest(found.values());
     }
     if(active("short")||active("unrouted")){
       let conn=null;
@@ -3409,7 +3435,7 @@ globalThis.WaffleRules = (() => {
       size:()=>held.size
     });
   }
-  const kit=Object.freeze({featureTable,boardInputs,inputMoved,membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,thermalTargets,EPS});
+  const kit=Object.freeze({featureTable,boardInputs,inputMoved,membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,rank,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,thermalTargets,EPS});
   return {kit,defaults,validate,setAside,check,make,placeRule,precedence,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,normalize,effective,drc,shortFindings,unroutedFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,

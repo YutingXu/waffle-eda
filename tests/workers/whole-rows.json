@@ -101,7 +101,7 @@
    "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
   },
   "packages/drc/rules.js": {
-   "count": 56,
+   "count": 54,
    "why": "Rule records, violations, rule subjects and pads of definitions; extract(), which spreads a row, gets plain(row) from the design worker's one caller (design-query-geometry.js copperFor). The refill and design rule workers call it with rows: not yet moved."
   },
   "packages/drc/same-net-clearance.js": {
