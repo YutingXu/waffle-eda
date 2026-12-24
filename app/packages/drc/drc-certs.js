@@ -6,7 +6,7 @@
 // REACH, the largest gap a Clearance rule has asked for since the store was built: any other pair keeps every
 // rule. It holds the rule and gap the pair must keep, and the pair's distance when it was measured, which it is
 // when the boxes are nearer than that gap; the gap between the boxes, a lower bound, keeps the others. So only a
-// measured pair can be a finding, and its closest point is measured again when the finding is made.
+// measured pair can be a finding, and only a pair that has been one keeps its closest point.
 //
 // An edit makes the certificates of the changed items again (local broad phase over a grid of feature boxes, exact
 // narrow phase on the neighbours); every other pair is as it was.
@@ -229,13 +229,20 @@ globalThis.WaffleDRCCerts = (() => {
     // The order a pair is held and measured in (rules.js pairGap): no edit of the board's order changes it.
     const before = (i, j) => {const a = featRow[i].id, b = featRow[j].id; return a < b || a === b && featOrd[i] < featOrd[j];};
     const bad = p => (PF.at(p) & EXACT) !== 0 && QD.at(PQ.at(p)) + X.EPS < GAP[PV.at(p)];
-    // The exact distance of pair p. Its closest point is not held: pointOf measures it again, from the same feature.
+    // The closest point of each pair that has been a finding, until its copper changes: a rule edit lists every finding
+    // again. Other pairs hold none, as pointOf can measure it from the same features.
+    const closest = new Map();
+    const pointOf = p => {
+      let at = closest.get(p);
+      if (!at) closest.set(p, at = X.pieceGap(feat(PA.at(p)), feat(PB.at(p)), band).at);
+      return [at[0], at[1]];
+    };
+    // The exact distance of pair p.
     function exact(p, a, b) {
       const {d} = X.pieceGap(a, b, band), q = PQ.at(p);
       PF.set(p, d < band ? EXACT : FAR);
       if (d < band) {if (q < 0) PQ.set(p, QD.push(d)); else QD.set(q, d);}
     }
-    const pointOf = (a, b) => {const {at} = X.pieceGap(a, b, band); return [at[0], at[1]];};
     // The rule and gap of pair p under rules c again (index: each Clearance rule's place in them). It is measured, and
     // true returned, when its bound does not keep the gap.
     function resolve(p, c, index) {
@@ -258,7 +265,7 @@ globalThis.WaffleDRCCerts = (() => {
         next = nextOf(p, f);
         if (PF.at(p) & DEAD) {release(p); continue;}
         if (bad(p)) out = null;
-        PF.set(p, DEAD); dead++;
+        PF.set(p, DEAD); dead++; closest.delete(p);
       }
       HEAD.set(f, -1);
     }
@@ -434,6 +441,7 @@ globalThis.WaffleDRCCerts = (() => {
       if (out) return out;
       const hits = [];
       for (let p = 0; p < PA.n; p++) if (bad(p) && !(ties && ties.skip(feat(PA.at(p)), feat(PB.at(p))))) hits.push(p);
+      if (closest.size > 2 * hits.length) for (const p of closest.keys()) if (!bad(p)) closest.delete(p);
       return out = format(hits);
     }
     // The results that involve these items (every pair of their objects): what an edit of them changed,
@@ -459,7 +467,7 @@ globalThis.WaffleDRCCerts = (() => {
         // One result per object pair (a pad, a whole track), as the batch DRC takes it. It names them in board order.
         const i = PA.at(p), j = PB.at(p), oa = featObj[i], ob = featObj[j], k = Math.min(oa, ob) * 67108864 + Math.max(oa, ob), was = best.get(k);
         const v = {p, d: QD.at(PQ.at(p)), at: null, first: featOrd[i], second: featOrd[j]};
-        if (was?.d === v.d) for (const x of [was, v]) x.at ??= pointOf(feat(PA.at(x.p)), feat(PB.at(x.p))); // (the point ranks equally close pairs)
+        if (was?.d === v.d) for (const x of [was, v]) x.at ??= pointOf(x.p); // (the point ranks equally close pairs)
         if (!was || X.rank(v, was) < 0) best.set(k, v);
       }
       const list = [...best.values()];
@@ -472,7 +480,7 @@ globalThis.WaffleDRCCerts = (() => {
       const out = new Array(list.length);
       for (let n = 0; n < list.length; n++) {
         const {p, i, j, d} = list[n], a = feat(i), b = feat(j), r = CR[RULE[PV.at(p)]];
-        const at = list[n].at ?? (i === PA.at(p) ? pointOf(a, b) : pointOf(b, a));
+        const at = list[n].at ?? pointOf(p);
         // WaffleRules.drc's fields, in its order.
         const o = {type: r.type, ruleId: r.id, ruleName: r.name, source: r.label || r.name};
         if (ruleSets) o.ruleSet = ruleSetOf(r);
