@@ -295,7 +295,7 @@ globalThis.WaffleCanvasFast = (() => {
   const sameSet = (a, b) => { if (a.size !== b.size) return false; for (const x of a) if (!b.has(x)) return false; return true; };
   // The poured copper a board frame shows, and the boxes where it changed since a copy (pcb-pours.js
   // view, viewDamage); null: repaint the whole frame.
-  const pourView = doc => doc.kind === "pcb" ? globalThis.WafflePCBPours?.view?.(doc.pcbDrawing?.pours) ?? null : null;
+  const pourView = doc => doc.kind === "pcb" ? globalThis.WafflePCBPours?.view?.(WaffleCopper.regions(doc)) ?? null : null;
   function pourDamage(a, b, k) {
     if (!a && !b) return [];
     return a && b ? globalThis.WafflePCBPours.viewDamage(a, b, k) : null;

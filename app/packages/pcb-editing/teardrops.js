@@ -311,7 +311,7 @@ globalThis.WaffleTeardrops = (() => {
     // 3. The objects near the shapes, then the shapes again with the clearance check against them.
     const hits = boxGrid(boxes), copper = LC?.copperLookup?.(doc, defs), cache = new Map();
     const near = !copper ? cand.items : doc.items.filter(i => { if (!WORLD.has(i.kind)) return false; const b = copperBox(i, defs, copper, cache); return !b || hits(b); });
-    const sub = {...doc, items: near}, pairs = [];
+    const sub = WaffleCopper.part(doc, near), pairs = [];
     for (const g of groups.values()) {
       const p = plan(sub, defs, {...settings(g), rules, strict: true});
       out.skipped.push(...p.skipped);

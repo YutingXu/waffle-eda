@@ -1,0 +1,152 @@
+"use strict";
+// The poured copper a board stores (doc.pcbDrawing.pours): whose each region is, what its owner's evidence is kept
+// under, and the writer that replaces or removes it. A region is
+//   owned      by the pour on the board that region.polygon names;
+//   ownerless  without a polygon: artwork an import brought. It stands until the copper of a pour of its net covers it;
+//   left       copper of a pour that is deleted, shelved or a cutout. No reader is given it, and the next edit of the
+//              board removes it (board-edit.js settle).
+globalThis.WaffleCopper = (() => {
+  // The fields of pcbDrawing that a repour writes (isDerived: with the mark of unverified pours).
+  const FIELDS = Object.freeze(["pours", "pourSignatures", "pourSignatureVersion", "importedPourSignature", "sourceHatchSignature"]);
+  const NONE = Object.freeze([]), NOTHING_LEFT = Object.freeze({regions: NONE, left: NONE});
+
+  // ---- the pours whose copper is not verified
+  // Native 2.0 could retain arbitrary optional drawing metadata under these names.
+  // Keep an older owner's value and use a versioned free slot only after a real failure.
+  const mark = "wafflePourUnverified", markFormat = "waffle.pour-unverified/1";
+  const isMark = key => key === "pourUnverified" || typeof key === "string" && key.startsWith(mark) && /^wafflePourUnverified(?:[1-9][0-9]*)?$/.test(key);
+  const isDerived = key => FIELDS.includes(key) || isMark(key);
+  const isIds = value => Array.isArray(value) && value.every(id => typeof id === "string" && id) && new Set(value).size === value.length;
+  function markKey(drawing) {
+    if (!drawing) return;
+    if (isIds(drawing.pourUnverified)) return "pourUnverified";
+    if (!Object.hasOwn(drawing, "pourUnverified") && !Object.hasOwn(drawing, mark)) return;
+    return Object.keys(drawing).find(key => key !== "pourUnverified" && isMark(key) &&
+      drawing[key]?.format === markFormat && isIds(drawing[key].owners));
+  }
+  function unverified(drawing) {
+    const key = markKey(drawing);
+    return key === "pourUnverified" ? drawing[key] : key ? drawing[key].owners : undefined;
+  }
+  function setUnverified(drawing, owners) {
+    let key = markKey(drawing);
+    if (!owners.length) { if (key) delete drawing[key]; return; }
+    if (!key && !Object.hasOwn(drawing, "pourUnverified")) key = "pourUnverified";
+    if (!key) {
+      key = mark;
+      for (let n = 1; Object.hasOwn(drawing, key); n++) key = mark + n;
+    }
+    drawing[key] = key === "pourUnverified" ? owners : {format: markFormat, owners};
+  }
+
+  // ---- whose copper it is
+  const why = item => item.kind !== "polygon" ? "deleted" : item.cutout ? "cutout" : item.shelved ? "shelved" : null;
+  // A part of a board: the board with only `items` of its objects, as a check near an edit reads it. Its copper is the
+  // whole board's, whose pours say which of it is left. (A board sent without its objects holds none that is left.)
+  const boards = new WeakMap(), boardOf = doc => boards.get(doc) || doc;
+  function part(doc, items) {
+    const view = {...doc, items};
+    boards.set(view, boardOf(doc));
+    return view;
+  }
+  // Where each board's pours were last found in its list, and the ids no object had while the list and the undo
+  // journal's count of its changes stand: neither is searched for again.
+  const places = new WeakMap(), absent = new WeakMap(), kept = new WeakMap();
+  function absentFrom(doc, items) {
+    const J = globalThis.WaffleUndoStore, now = J?.documentVersions?.(doc), version = now ? now.floor + "/" + now.items : J?.verifiedDocumentVersion?.(doc) ?? null;
+    let seen = absent.get(doc);
+    if (version == null || seen?.version !== version || seen.items !== items || seen.length !== items.length) {
+      seen = {version, items, length: items.length, ids: new Set()};
+      if (version != null) absent.set(doc, seen);
+    }
+    return seen.ids;
+  }
+  // id -> why no pour of the board owns copper under it ("deleted", "shelved", "cutout"), for the ids that have none.
+  function gone(doc, ids) {
+    const out = new Map(), {items} = doc, lost = [];
+    if (!items) return out;
+    let at = places.get(doc);
+    if (!at) places.set(doc, at = new Map());
+    for (const id of ids) {
+      const item = items[at.get(id)], reason = item?.id === id ? why(item) : "deleted";
+      if (reason) out.set(id, reason);
+      if (reason === "deleted") lost.push(id);
+    }
+    if (!lost.length) return out;
+    const none = absentFrom(doc, items);
+    if (lost.every(id => none.has(id))) return out;
+    for (let k = 0; k < items.length; k++) {
+      const id = items[k]?.id;
+      if (out.get(id) !== "deleted") continue;
+      at.set(id, k);
+      const reason = why(items[k]);
+      if (reason) out.set(id, reason); else out.delete(id);
+    }
+    for (const id of lost) if (out.get(id) === "deleted") none.add(id);
+    return out;
+  }
+  function ownersOf(regions) {
+    const ids = new Set();
+    for (const r of regions || NONE) if (r.polygon != null) ids.add(r.polygon);
+    return ids;
+  }
+  // {regions, left: [{id, why}]}. regions holds the stored objects, and is the stored list itself when nothing is left
+  // out. While the same regions are left out it is the same list again.
+  function read(doc) {
+    const stored = doc?.pcbDrawing?.pours;
+    if (!Array.isArray(stored) || !stored.length) return NOTHING_LEFT;
+    const out = gone(boardOf(doc), ownersOf(stored));
+    if (!out.size) return {regions: stored, left: NONE};
+    let regions = stored.filter(r => !out.has(r.polygon));
+    const last = kept.get(doc);
+    if (last?.length === regions.length && last.every((r, k) => r === regions[k])) regions = last;
+    else kept.set(doc, regions);
+    return {regions, left: [...out].map(([id, reason]) => ({id, why: reason}))};
+  }
+  const regions = doc => read(doc).regions;
+  // Whether all the copper a board has is artwork without a pour, which no edit makes stale.
+  const isArtwork = doc => { const {regions} = read(doc); return regions.length > 0 && !doc.pcbDrawing.sourceFill && regions.every(r => r.polygon == null); };
+
+  // ---- the writer
+  // The stored copper with what its owners' evidence and the board stamp say of it, all of it replaced.
+  function replace(doc, {pours, signatures, version, imported, unverified: marked, stamp}) {
+    const drawing = doc.pcbDrawing ||= {annotations: {}};
+    const put = (into, key, value) => { if (value === undefined) delete into[key]; else into[key] = value; };
+    delete drawing.sourceFill;
+    delete drawing.sourceHatchSignature;
+    put(drawing, "importedPourSignature", imported);
+    put(drawing, "pours", pours?.length ? pours : undefined);
+    put(doc, "sourcePourSignature", pours?.length ? stamp : undefined);
+    const signed = signatures && Object.keys(signatures).length > 0;
+    put(drawing, "pourSignatures", signed ? signatures : undefined);
+    put(drawing, "pourSignatureVersion", signed ? version : undefined);
+    if (marked) setUnverified(drawing, marked);
+  }
+  // Removes the copper of the pours `ids` with its evidence; without ids, of every pour that is deleted, shelved or a
+  // cutout, and says so to the undo journal. pcbDrawing stays the object it is: the journal counts a change of the
+  // copper and not of the board's settings, after which every check reads the whole board again.
+  function drop(doc, ids) {
+    const d = doc?.pcbDrawing, marked = unverified(d) || NONE;
+    if (!d) return;
+    if (!ids) ids = gone(doc, new Set([...ownersOf(d.pours), ...Object.keys(d.pourSignatures || {}), ...marked])).keys();
+    ids = new Set(ids);
+    if (!ids.size) return;
+    const items = doc.items.filter(i => ids.has(i.id) && i.copperBasis), left = (d.pours || NONE).filter(r => !ids.has(r.polygon));
+    const all = Object.entries(d.pourSignatures || {}), signatures = all.filter(([id]) => !ids.has(id));
+    if (!items.length && left.length === (d.pours?.length || 0) && signatures.length === all.length && !marked.some(id => ids.has(id))) return;
+    for (const i of items) delete i.copperBasis;
+    if (left.length) d.pours = left; else { delete d.pours; delete doc.sourcePourSignature; }
+    if (!left.some(r => r.polygon == null)) delete d.importedPourSignature;
+    if (signatures.length) d.pourSignatures = Object.fromEntries(signatures);
+    else { delete d.pourSignatures; delete d.pourSignatureVersion; }
+    if (marked.length) setUnverified(d, marked.filter(id => !ids.has(id)));
+    globalThis.WaffleUndoStore?.wrote?.({doc, items, fields: ["pcbDrawing", "sourcePourSignature"]});
+  }
+  // Whether a save has evidence of this board's copper to write again over the values it rounds.
+  const certified = doc => doc.kind === "pcb" && !!(doc.pcbDrawing?.pourSignatures || doc.sourcePourSignature);
+  // Whether a save needs the pour engine: for that evidence, or to verify an import's own fill.
+  const savedByEngine = doc => doc.pcbDrawing?.sourceFill === true || certified(doc);
+
+  return Object.freeze({isDerived, markKey, unverified, setUnverified, part, read, regions, isArtwork, replace, drop, certified, savedByEngine});
+})();
+if (typeof module !== "undefined") module.exports = globalThis.WaffleCopper;

@@ -134,7 +134,7 @@ globalThis.WaffleSI = (() => {
   const isCutout = i => i.kind === "polygon" && !!i.cutout && !i.shelved && Array.isArray(i.points) && i.points.length >= 3;
   function copperSources(doc, planeDoc) {
     const pours = new Map(), fills = new Map(), cutouts = new Map(), add = (m, k, v) => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
-    for (const r of doc.pcbDrawing?.pours || []) add(pours, r.layer, r);
+    for (const r of WaffleCopper.regions(doc)) add(pours, r.layer, r);
     const srcDoc = planeDoc || doc;
     for (const i of srcDoc.items || []) {
       if (isFill(i)) add(fills, i.layer, i);
@@ -710,7 +710,7 @@ globalThis.WaffleSI = (() => {
     }
     const copper = new Map(), kept = options.copper instanceof Map ? options.copper : null, trust = kept && options.trust instanceof Set ? options.trust : null;
     let pours = options.pours;
-    if (!pours) { pours = new Map(); for (const r of doc.pcbDrawing?.pours || []) push(pours, r.layer, r); }
+    if (!pours) { pours = new Map(); for (const r of WaffleCopper.regions(doc)) push(pours, r.layer, r); }
     let boardNets = options.boardNets || null;
     const getBoardNets = () => (boardNets ??= St.boardNets(planeDoc));
     function* layerSteps(key) {
@@ -782,7 +782,7 @@ globalThis.WaffleSI = (() => {
     });
   }
   // The layers of the board whose power and ground copper is plane-like (WaffleStackup.referenceCopper).
-  const returnCopper = ctx => ctx.returnCopper ??= S().referenceCopper(ctx.doc.pcbDrawing?.pours, ctx.doc.items, POWER.test, ctx.doc.outline);
+  const returnCopper = ctx => ctx.returnCopper ??= S().referenceCopper(WaffleCopper.regions(ctx.doc), ctx.doc.items, POWER.test, ctx.doc.outline);
   // The part of the centre line a→b over power or ground copper on layer k (0 to 1).
   function underTrack(ctx, k, a, b) {
     const C = ctx.layer(k);
@@ -1810,7 +1810,7 @@ globalThis.WaffleSI = (() => {
     }
     function readPours() {
       pours.clear(); pourNets = new Set();
-      for (const r of doc.pcbDrawing?.pours || []) { push(pours, r.layer, r); if (r.net) pourNets.add(r.net); }
+      for (const r of WaffleCopper.regions(doc)) { push(pours, r.layer, r); if (r.net) pourNets.add(r.net); }
     }
     // The board's analysed segments and plated holes, kept from pass to pass, which answer the
     // neighbour searches (near, nearNet, holesNear) as a context of the whole board would: the same

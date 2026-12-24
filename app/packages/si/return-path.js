@@ -261,8 +261,8 @@ globalThis.WaffleReturnPath = (() => {
   // active routing layer (via WaffleSI.copperIndex), keeping per-frame pointer evaluation sub-millisecond.
   const liveCaches = new WeakMap();
   const pourSigOf = doc => {
-    const p = doc?.pcbDrawing?.pours;
-    if (!p?.length) return "0";
+    const p = WaffleCopper.regions(doc);
+    if (!p.length) return "0";
     let h = p.length;
     for (let i = 0; i < p.length; i++) h = Math.imul(h ^ ((p[i].count || 0) + i * 31), 16777619);
     return p.length + ":" + (h >>> 0);
