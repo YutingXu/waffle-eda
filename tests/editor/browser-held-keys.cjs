@@ -61,7 +61,7 @@ const SETS = ["altium", "classic", "kicad", "vscode", "allegro", "rts"];
     }
     // The states of the other tools, and those the key map knows: a tool without a fact of its own counts as Measure.
     for (const kind of ["schematic", "pcb"]) {
-      await open(kind, "altium"); const [x, y] = await point(), tools = {schematic: ["route", "label", "pan", "measure", "junction"], pcb: ["route", "route-diffpair", "via", "pan", "measure", "length-tune", "move-object"]}[kind];
+      await open(kind, "altium"); const [x, y] = await point(), tools = {schematic: ["route", "label", "pan", "measure", "junction"], pcb: ["route", "route-diffpair", "via", "pan", "measure", "length-tune", "move-object", "pcb-pad", "pcb-line", "pcb-fill", "lasso-select"]}[kind];
       for (const tool of tools) { await act(tool); await note(kind + ", " + tool); await page.mouse.click(x, y); await wait(); await note(kind + ", " + tool + ", clicked"); await act("escape"); await act("escape"); await act("select"); }
       await page.evaluate(() => WaffleNavHost.select(["a"], "a")); await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 50, y + 30, {steps: 4}); await note(kind + ", dragging"); await page.mouse.up(); await note(kind + ", dropped");
       await page.mouse.click(x + 300, y + 200); await note(kind + ", nothing selected");

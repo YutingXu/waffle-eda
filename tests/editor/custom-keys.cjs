@@ -33,18 +33,19 @@ function edits(h, set, f, text) {
 
 // The commands whose keys changed on purpose since 0.8.7, by set, in key or in context. All others have the keys they had there,
 // and some gained one. A map from 0.8.7 has the new key at once where the user left the old one alone (`turned`).
-const NUDGE = ["left", "right", "up", "down"].flatMap(d => ["nudge-" + d, "nudge-" + d + "-10"]), HELD = ["mirror-x", "mirror-y", "flip-side", "view-config"];
+const NUDGE = ["left", "right", "up", "down"].flatMap(d => ["nudge-" + d, "nudge-" + d + "-10"]), HELD = ["mirror-x", "mirror-y", "flip-side", "view-config"],
+  DRAWN = ["delete", "route-back", "route-bend", "route-mode"]; // also the corners of a line drawn on a board
 // Altium's tuning keys: amplitude and mitre exchanged theirs. KiCad's own keys: the commands that had them, and those that moved to one.
 const TUNING = {"length-amplitude-down": ",", "length-amplitude-up": ".", "length-miter-down": "1", "length-miter-up": "2"}, DIRECTIONS = ["left", "right", "up", "down"];
 const KICAD = {"paste-special": "Mod+Shift+V", "rotate-ccw": "R", "rotate-cw": "Shift+R", lock: "L", unlock: "L", "swap-variant-pick": "F", via: "Mod+Shift+V>Mod+Shift+X", "sch-power": "P", "sch-port": "H", "sch-offsheet": "Mod+L",
   "sch-sheet-symbol": "S", "sch-bus": "B", "sch-bus-entry": "Z", "sch-noerc": "Q", "sch-text": "T", "sch-line": "I", "sch-hierarchy-up": "Alt+Up Alt+Backspace", "pcb-pour-cutout": "Shift+C", "route-bend": "/",
   "length-amplitude-down": "4", "length-amplitude-up": "3", "length-gap-down": "2", "length-gap-up": "1", "length-properties": "Mod+L", "zoom-out": "F2>Mod+-", "zoom-in-pointer": "F1", "zoom-out-pointer": "F2",
   "layer-mode": "H", "layer-next": "+", "layer-prev": "-", ...Object.fromEntries(DIRECTIONS.flatMap(d => { const arrow = d[0].toUpperCase() + d.slice(1); return [["cursor-" + d + "-10", "Mod+" + arrow], ["camera-pan-" + d, "Shift+" + arrow]]; }))};
-const ON_PURPOSE = {altium: ["deselect", "label", "move-corner-mode", "move-properties", ...Object.keys(TUNING), ...HELD, ...NUDGE], classic: ["deselect", "label", ...HELD, ...NUDGE],
+const ON_PURPOSE = {altium: ["deselect", "label", "move-corner-mode", "move-properties", ...Object.keys(TUNING), ...DRAWN, "pan-hold", ...HELD, ...NUDGE], classic: ["deselect", "label", ...DRAWN, "pan-hold", ...HELD, ...NUDGE],
   kicad: ["align-left", "annotate", "command-palette", "cross-probe", "distribute-h", "distribute-v", "drc", "duplicate", "fit-document", "flip-board", "insert-palette", "junction", "label", "lasso-select", "layer-controls",
     "library", "pan", "query-clear", "rotate", "rotate-cw", "route", "swap-library", "swap-variant-pick", "via", "zoom-in", "zoom-out", ...["power", "port", "offsheet", "sheet-symbol", "sheet-entry", "bus", "bus-entry", "noerc", "text",
-    "textframe", "note", "line", "rect", "arc", "polygon", "image", "hierarchy-up"].map(x => "sch-" + x), ...["amplitude-down", "amplitude-up", "gap-down", "gap-up"].map(x => "length-" + x), ...DIRECTIONS.map(d => "cursor-" + d + "-10"), ...HELD, ...NUDGE],
-  allegro: ["command-bar", "label", "move-corner-mode", "move-properties", "rubber-stamp", ...Object.keys(TUNING), ...HELD, ...NUDGE], modern: ["move-corner-mode", "move-properties", "rotate-ccw", "rotate-cw", "route", ...HELD]};
+    "textframe", "note", "line", "rect", "arc", "polygon", "image", "hierarchy-up"].map(x => "sch-" + x), ...["amplitude-down", "amplitude-up", "gap-down", "gap-up"].map(x => "length-" + x), ...DIRECTIONS.map(d => "cursor-" + d + "-10"), ...DRAWN, "pan-hold", ...HELD, ...NUDGE],
+  allegro: ["command-bar", "label", "move-corner-mode", "move-properties", "rubber-stamp", ...Object.keys(TUNING), ...DRAWN, "pan-hold", ...HELD, ...NUDGE], modern: ["move-corner-mode", "move-properties", "rotate-ccw", "rotate-cw", "route", ...DRAWN, ...HELD]};
 ON_PURPOSE.vscode = ON_PURPOSE.rts = ON_PURPOSE.altium;
 const theirs = {}, ours = {}, like = r => r.replace("Ctrl+", "Mod+").split(" [")[0];
 for (const s of SETS) {
