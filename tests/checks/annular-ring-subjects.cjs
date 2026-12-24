@@ -4,6 +4,9 @@ const assert = require("node:assert/strict");
 for (const m of ["model", "design-query-record", "project-rules", "rules", "viastack", "dfm", "insights", "insights-pcb", "checks", "waivers", "undo-store"])
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const R = WaffleRules, Q = WaffleDesignQueryRecord, K = WaffleChecks, U = WaffleUndoStore, W = WaffleWaivers;
+// Waivers take findings: DRC's violations as drc-waivers.js hands them over, and those left active back as they came.
+const waive = (p, v, o) => W.waive(p, WaffleDRCFindings.fromDRC(v, o.doc), o);
+const match = (p, list, o) => { const m = W.match(p, list.map(v => WaffleDRCFindings.fromDRC(v, o.doc)), o); return {...m, active: m.active.map(v => v.raw)}; };
 const check = "layout.annularRing";
 const ringRule = (min, scope = Q.selector("all")) => ({id: "ring", type: "annularRing", name: "Design ring", enabled: true, priority: 1, scope, min});
 const limits = {viaRing: .05, pthRing: .1, preset: "test-fab"};
@@ -22,7 +25,7 @@ function findings(p, fab = limits) {
   const dfm = WaffleDFM.run(d, defs, fab, {project: p, checks: ["ring"]}).issues;
   const hints = WaffleInsights.analyze(p, d, defs, {prefs: false, checks: ["ringMin"]}).insights;
   K.clear();
-  K.publish(d.id, "drc", drc, x => K.fromDRC(x, d));
+  K.publish(d.id, "drc", drc, x => WaffleDRCFindings.fromDRC(x, d));
   K.publish(d.id, "dfm", dfm, x => K.fromDFM(x, d, fab.preset));
   K.publish(d.id, "insights", hints, K.fromInsight);
   return {drc, dfm, hints, problems: K.problemReport(p).active.filter(x => x.check === check)};
@@ -128,49 +131,38 @@ test("new waivers target one drill, and saved component-wide waivers still apply
   const p = project([part()], ringRule(.11), [pad("1", 0, 1.16), pad("1", 4, 1.16)]);
   const {drc} = findings(p);
   const doc = p.documents[0];
-  const single = W.waive(p, drc[0], {doc, holds: "always"});
-  assert.equal(single.key, K.fromDRC(drc[0], doc).key);
-  assert.deepEqual(W.match(p, drc, {doc}).active, [drc[1]]);
+  const single = waive(p, drc[0], {doc, holds: "always"});
+  assert.equal(single.key, WaffleDRCFindings.fromDRC(drc[0], doc).key);
+  assert.deepEqual(match(p, drc, {doc}).active, [drc[1]]);
   assert.equal(W.remove(p, single.id), 1);
 
   const legacy = {...drc[0]};
   delete legacy.subject;
-  const broad = W.waive(p, legacy, {doc, holds: "always"});
-  assert.equal(W.match(p, drc, {doc}).active.length, 0);
+  const broad = waive(p, legacy, {doc, holds: "always"});
+  assert.equal(match(p, drc, {doc}).active.length, 0);
   assert.equal(W.remove(p, broad.id), 1);
-
-  // The raw DRC waiver adapter also runs in processes where checks.js is absent.
-  try {
-    delete globalThis.WaffleChecks;
-    const saved = W.waive(p, drc[0], {doc, holds: "always"});
-    assert.equal(saved.key, single.key);
-    assert.deepEqual(W.match(p, drc, {doc}).active, [drc[1]]);
-    assert.equal(W.remove(p, saved.id), 1);
-    assert.equal(W.waive(p, legacy, {doc, holds: "always"}).key, broad.key);
-    assert.equal(W.match(p, drc, {doc}).active.length, 0);
-  } finally { globalThis.WaffleChecks = K; }
 });
 
 test("a fallback pad waiver goes stale on reorder and survives first native identity assignment", () => {
   const pads = [pad("1", 0, 1.16), pad("2", 4, 1.16)];
   const p = project([part()], ringRule(.11), pads), doc = p.documents[0];
   const first = findings(p).drc[0];
-  const saved = W.waive(p, first, {doc});
+  const saved = waive(p, first, {doc});
   pads.reverse();
   const reordered = findings(p).drc;
-  assert.equal(W.match(p, reordered, {doc, complete: () => true}).states.get(saved.id), "stale");
-  assert.deepEqual(W.match(p, reordered, {doc}).active, reordered);
+  assert.equal(match(p, reordered, {doc, complete: () => true}).states.get(saved.id), "stale");
+  assert.deepEqual(match(p, reordered, {doc}).active, reordered);
 
   pads.reverse();
   pads.forEach((pad, index) => Object.assign(pad, {nativeId: "pad-" + index, nativeIdOwner: "f"}));
-  const identified = findings(p).drc, converted = W.match(p, identified, {doc});
+  const identified = findings(p).drc, converted = match(p, identified, {doc});
   assert.deepEqual(converted.active, [identified[1]], "a waiver saved before IDs were assigned still finds its original slot");
   assert.equal(W.remove(p, saved.id), 1);
-  const nativeWaiver = W.waive(p, identified[0], {doc});
+  const nativeWaiver = waive(p, identified[0], {doc});
   pads.reverse();
   const nativeReordered = findings(p).drc;
-  assert.deepEqual(W.match(p, nativeReordered, {doc}).active, [nativeReordered[0]]);
-  assert.equal(K.fromDRC(nativeReordered[1], doc).key, nativeWaiver.key, "the durable pad's key travels with it");
+  assert.deepEqual(match(p, nativeReordered, {doc}).active, [nativeReordered[0]]);
+  assert.equal(WaffleDRCFindings.fromDRC(nativeReordered[1], doc).key, nativeWaiver.key, "the durable pad's key travels with it");
 });
 
 test("a worsening drill keeps a legacy broad waiver stale regardless of finding order", () => {
@@ -178,11 +170,11 @@ test("a worsening drill keeps a legacy broad waiver stale regardless of finding 
   const p = project([part()], ringRule(.11), pads), doc = p.documents[0];
   const broad = {...findings(p).drc[0]};
   delete broad.subject;
-  const saved = W.waive(p, broad, {doc});
+  const saved = waive(p, broad, {doc});
   pads[0].w = .1 + 1;
   const {drc} = findings(p);
   for (const order of [drc, [...drc].reverse()]) {
-    const result = W.match(p, order, {doc});
+    const result = match(p, order, {doc});
     assert.equal(result.states.get(saved.id), "stale");
     assert.deepEqual(result.active, [drc[0]]);
   }

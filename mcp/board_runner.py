@@ -347,8 +347,10 @@ MODULES = ModuleTable({
     "drc": _app("packages/drc/drc", "rules", "connectivity", "length", "via-fence", "via-stubs", "ipc2152", "z-clearance", "same-net-clearance", "more-rules", "flex-drc", "collision-3d", "query", "xsignals", "topology", "parallel-segment", "return-path", "impedance-checks", "creepage",
                 "pcb-appearance", "pcb-text", "designator-place", "mask-openings", optional=True),
     "drc-fixes": _app("packages/drc/drc-fixes", "rules", "edit-summary"),
-    "waivers": _app("kernel/records/waivers", "geometry", "model", optional=True),
-    "drc-waivers": _app("packages/drc/drc-waivers", "model", "waivers", optional=True),
+    "findings": _app("kernel/findings/findings", "geometry"),
+    "waivers": _app("kernel/findings/waivers", "findings", "model", optional=True),
+    "drc-findings": _app("packages/drc/drc-findings", "findings"),
+    "drc-waivers": _app("packages/drc/drc-waivers", "model", "waivers", "drc-findings", optional=True),
     # Design diff (diff_designs and the run_command diff commands); signals: model-level signal and tag diffs (format 1.4).
     "diff": _app("packages/history-diff-merge/diff", "base64", "geometry", "model", "sch-objects", "hierarchy", "multichannel", "component-match", "board-shape", "signals", "waivers", "net-intent", "notebook"),
     "fab-profiles": _app("packages/fab-outputs/fab-profiles", "rules", "fab-presets-jlcpcb", optional=True),  # JLC profiles are the sourced presets
