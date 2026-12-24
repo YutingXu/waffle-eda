@@ -1331,7 +1331,6 @@ declare function importScripts(...urls: string[]): void;
 declare function WaffleFieldSolverServe(scope: any, api: any): void;
 declare function WaffleCopperRasterCore(): any;
 declare function WaffleSolverServe(scope: any, core: any): void;
-declare function WaffleSolverClient(job: any, options: any, adapt: any): { promise: Promise<any>; cancel: () => void };
 declare function WafflePDNCore(cu?: any): any;
 /** JavaScriptCore's shell clock (tests under scripts/test-jsc.sh), in seconds. */
 declare function preciseTime(): number;

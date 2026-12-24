@@ -9,7 +9,7 @@ for (const m of ["model", "stackup", "pcb-pours", "board-shape-core", "net-inten
 let here = false;
 const CS = WaffleCopperSolver, now = (kind, input) => { here = true; try { return WaffleJobs.runNow(kind, input); } finally { here = false; } };
 globalThis.WaffleCopperSolver = {...CS, core: {...CS.core, pcg: (...a) => { if (!here) throw Error("The page solved."); return CS.core.pcg(...a); }}};
-for (const m of ["pdn", "variants"]) require(appFile(m + ".js"));
+for (const m of ["pdn", "variants", "thermal"]) require(appFile(m + ".js"));
 globalThis.WaffleDiagnostics = {performance: {queue: () => ({start() {}, ready() {}, end() {}})}};
 require("../../app/shell/loader-workers/job-host.js");
 const P = WafflePDN, S = WaffleStackup, T = WaffleTrace, H = WaffleJobHost;
@@ -42,7 +42,9 @@ function edit(doc) {
 
 const RUNS = [
   ["pdn.rail", d => ({doc: d, defs, net: d.pdn.nets[0], setup: P.read(d), opts: {includeAC: true}}), 2],
-  ["pdn.system", d => ({doc: d, defs, setup: P.read(d), opts: {includeAC: true, autoUpstream: true}}), 5]
+  ["pdn.system", d => ({doc: d, defs, setup: P.read(d), opts: {includeAC: true, autoUpstream: true}}), 5],
+  ["thermal.map", d => ({doc: d, defs, setup: WaffleThermal.normalize({pitch: 1})}), 6],
+  ["thermal.map", d => ({doc: d, defs, setup: WaffleThermal.normalize({pitch: 1, coupled: true, maxCoupledIter: 3, coupledTolC: .01})}), 18]
 ];
 async function check([kind, input, requests]) {
   const want = same(now(kind, input(board())));
@@ -72,6 +74,7 @@ async function check([kind, input, requests]) {
 
 (async () => {
   for (const run of RUNS) await check(run);
+  assert.ok(page.started.every(w => !w.source.includes("importScripts(")), "each worker came from the solvers' own text");
   refuse = true; // a page that blocks the solver's own text: the packaged files answer the same
   for (const [kind, input] of RUNS) assert.equal(same((await H.run(kind, input(board())).done).value), same(now(kind, input(board()))), kind + ": the packaged worker answers the same");
   refuse = false; quiet("packaged workers");

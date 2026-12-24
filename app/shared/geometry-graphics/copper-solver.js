@@ -181,98 +181,12 @@ function WaffleSolverServe(scope, cores) {
       const core = cores[msg.work];
       let last = 0;
       const value = core.compute(msg.job, v => { const t = Date.now(); if (t - last > 80) { last = t; scope.postMessage({type: "progress", id: msg.id, value: v}); } });
-      scope.postMessage({type: "result", id: msg.id, value}, core.transfers(value));
+      scope.postMessage({type: "result", id: msg.id, value}); // copied: taking a buffer away makes every later solve in this worker slower
     } catch (error) {
       scope.postMessage({type: "error", id: msg.id, message: String(error && error.message || error)});
     }
   };
   scope.postMessage({type: "ready"});
-}
-
-// One worker or one foreground solve, with a single terminal transition.
-function WaffleSolverClient(job, {onProgress, foreground = false} = {}, adapt) {
-  const perf = globalThis.WaffleDiagnostics?.performance;
-  const span = perf?.queue("analysis", "compute");
-  let cancel, timer, worker, fallbackSpan, settled = false;
-  const meta = job.meta;
-  const promise = new Promise((resolve, reject) => {
-    function release() {
-      clearTimeout(timer);
-      const active = worker;
-      worker = null;
-      if (active) {
-        active.onmessage = active.onerror = null;
-        active.terminate();
-      }
-    }
-    function finish(error, result, cancelled = false) {
-      if (settled) return;
-      settled = true;
-      try {
-        release();
-        if (error) {
-          const outcome = cancelled ? "cancelled" : "failed";
-          fallbackSpan?.end(outcome);
-          span?.end(outcome);
-          reject(error);
-        } else {
-          const value = Object.assign(result, {meta});
-          fallbackSpan?.end();
-          span?.ready();
-          span?.end();
-          resolve(value);
-        }
-      } catch (failure) {
-        fallbackSpan?.end("failed");
-        span?.end("failed");
-        reject(error || failure);
-      }
-    }
-    cancel = () => finish(Error("Cancelled."), null, true);
-    const progress = value => { if (!settled) onProgress?.(value); };
-    const fore = () => {
-      timer = setTimeout(() => {
-        if (settled) return;
-        span?.start();
-        if (!foreground) fallbackSpan = perf?.begin("analysis", "fallback");
-        try { finish(null, adapt.compute(job, progress)); } catch (error) { finish(error); }
-      }, 0);
-    };
-    let active;
-    try { active = foreground ? null : adapt.makeWorker(); }
-    catch (error) { finish(error); return; }
-    if (!active) { fore(); return; }
-    worker = active;
-    let ready = false;
-    function fallback() {
-      if (worker !== active || ready) return;
-      release();
-      adapt.markBroken();
-      fore();
-    }
-    timer = setTimeout(fallback, 4000);
-    active.onmessage = ({data}) => {
-      if (worker !== active) return;
-      if (data.type === "ready" && !ready) {
-        ready = true;
-        clearTimeout(timer);
-        span?.start();
-        const {meta: _meta, ...plain} = job, message = {type: "solve", id: 1, work: adapt.work, job: plain};
-        try {
-          const transfers = adapt.transfers?.(plain);
-          if (transfers) active.postMessage(message, transfers); else active.postMessage(message);
-        } catch (error) { finish(error); }
-      } else if (data.type === "progress") progress(data.value);
-      else if (data.type === "result") finish(null, data.value);
-      else if (data.type === "error") finish(Error(data.message));
-    };
-    active.onerror = event => {
-      event.preventDefault?.();
-      if (worker !== active) return;
-      if (ready) finish(Error(event.message || adapt.failed)); else fallback();
-    };
-  });
-  return {promise, cancel};
 }
 
 // One solve of a job body (WaffleJobs). job.meta is for the page: it stays here and goes back on the result.
@@ -316,5 +230,5 @@ globalThis.WaffleCopperSolver = (() => {
   }
 
   return Object.freeze({RHO20, ALPHA, rhoAt, ipc2221K, ipc2221Current, copperStack, paletteRamp, sampleTempField: core.sampleTempField, core,
-    coreFactory: WaffleCopperRasterCore, serve: WaffleSolverServe, step: WaffleSolverStep, runSolver: WaffleSolverClient});
+    coreFactory: WaffleCopperRasterCore, serve: WaffleSolverServe, step: WaffleSolverStep});
 })();

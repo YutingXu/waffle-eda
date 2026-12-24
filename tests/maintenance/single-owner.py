@@ -128,7 +128,7 @@ def adapter_sites(owner, retired, paths):
 SOLVER_LISTENER = r"\bWaffleThermalServe\b|\.\s*on(?:message|error)\s*="
 COPPER_SOLVER = "app/shared/geometry-graphics/copper-solver.js"
 PDN = "app/packages/pdn/pdn.js"
-ADAPTER_OWNERS = {("BR01", COPPER_SOLVER): ("WaffleSolverServe", "WaffleSolverClient")}
+ADAPTER_OWNERS = {("BR01", COPPER_SOLVER): ("WaffleSolverServe",)}
 ADAPTER_OWNERS["LA04", "app/packages/tables/table-visual.js"] = ("projectedCell",)
 
 KEYMAP = "app/shell/commands-keymap/keymap.js"
@@ -184,10 +184,10 @@ ADAPTERS = {
         "app/packages/fab-outputs/ipc2581.js"),
     "BR01": {
         **adapter_sites("WaffleSolverServe(", SOLVER_LISTENER, COPPER_SOLVER),
-        **adapter_sites("runSolver(", SOLVER_LISTENER, f"{PDN} app/packages/thermal/thermal.js"),
+        **adapter_sites("WaffleCopperSolver.step(", SOLVER_LISTENER, "app/packages/thermal/thermal.js"),
+        **adapter_sites("CS.step(", SOLVER_LISTENER, PDN),
         **adapter_sites('WaffleSolverServe(self, {"pdn.solve": WafflePDNCore', SOLVER_LISTENER, "app/packages/pdn/pdn-worker.js"),
-        **adapter_sites('WaffleSolverServe(self, {"thermal.solve": WaffleThermalCore', SOLVER_LISTENER, "app/packages/thermal/thermal-worker.js"),
-        **adapter_sites("WaffleSolverServe(self, WaffleThermalCore", r"\bWaffleThermalServe\b", "tests/workers/worker-start-probe.js"),
+        **adapter_sites('WaffleSolverServe(self, {"pdn.solve": WafflePDNCore(raster), "thermal.solve": WaffleThermalCore', SOLVER_LISTENER, "app/packages/thermal/thermal-worker.js"),
     },
     "MH04": adapter_sites("hoverStatus(", r"(?<![\w-])(?:status-drc-hover|drc-hovering)(?![\w-])",
         "app/packages/drc/drc-markers.js app/packages/schematic-authoring/sch-markers.js"),
@@ -271,7 +271,7 @@ ADAPTERS.update({
 
 ADAPTERS.update({
     "BR02": adapter_sites("WaffleWorkerPool.blobWorker(", r'\bURL\.revokeObjectURL\s*\(',
-        "app/packages/impedance/field-solver.js app/packages/pdn/pdn.js app/packages/thermal/thermal.js"
+        "app/packages/impedance/field-solver.js app/shell/loader-workers/job-host.js"
         " app/packages/mcad-dxf/step-import.js app/packages/mcad-dxf/step-export.js"),
     "LA04": {
         **adapter_sites("V.projectedCell(", r'\bT\.merged\(\s*state\s*,\s*row\.id\s*,\s*col\.id',
@@ -1440,13 +1440,11 @@ def controls():
          r"function findRecords(text) { return text.search(/\bDATA\s*;/); }"),
         ("XF03", "app/packages/fab-outputs/ipc2581.js", 'return xml.parse(String(text), {profile:"ipc"});',
          'function nextTag(text, i) { return text.indexOf("<", i); }'),
-        ("BR01", COPPER_SOLVER, "function WaffleSolverServe(scope) { scope.onmessage = receive; } "
-         "function WaffleSolverClient(worker) { worker.onerror = fail; } "
-         "runSolver: WaffleSolverClient;",
+        ("BR01", COPPER_SOLVER, "function WaffleSolverServe(scope) { scope.onmessage = receive; } serve: WaffleSolverServe(",
          "function runLocally(worker) { worker.onmessage = receive; }"),
-        ("BR01", "app/packages/thermal/thermal.js", "return WaffleCopperSolver.runSolver(j, options, {transfers(plain) { return plain.q.map(a => a.buffer); }});",
+        ("BR01", "app/packages/thermal/thermal.js", 'const res = yield* WaffleCopperSolver.step("thermal.solve", iterJob);',
          "function useLocalWorker(active) { active.onerror = fail; }"),
-        ("BR01", "app/packages/thermal/thermal-worker.js", 'WaffleSolverServe(self, {"thermal.solve": WaffleThermalCore(WaffleCopperRasterCore())});',
+        ("BR01", "app/packages/thermal/thermal-worker.js", 'WaffleSolverServe(self, {"pdn.solve": WafflePDNCore(raster), "thermal.solve": WaffleThermalCore(raster)});',
          "function WaffleThermalServe(scope) { scope.onmessage = receive; }"),
         ("MH04", "app/packages/drc/drc-markers.js", 'P.hoverStatus("drc", busy(host) ? null : statusText(item, "mm"));',
          'function writeStatus(text) { document.querySelector(".status-drc-hover").textContent = text; }'),
