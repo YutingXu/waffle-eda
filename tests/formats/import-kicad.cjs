@@ -1077,6 +1077,27 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   assert.deepEqual([tent(20240108, "(pcbplotparams (viasonmask true))"), tent(20240108, "(pcbplotparams (viasonmask false))")], [{top: false, bottom: false}, undefined], "an unset opening is a tented via");
   const settings = read(20260206, via, "(tenting (front no) (back yes)) (filling no) (aux_axis_origin 1 1)");
   assert.deepEqual(settings.rows.filter(r => r.kind === "board-setting").map(r => r.status), ["kept", "kept", "kept", "dropped"], "the via settings that are applied are not reported as lost");
+  // How a pad joins a zone: its own zone_connect, else its footprint's, else the zone's setting. Each pour names the
+  // pads that differ from its own style, by place where pads of one number differ among themselves.
+  const zone = (connect, z = "") => `(zone (net 1) (net_name "GND") (layer "F.Cu") (connect_pads ${connect} (clearance 0.2)) (min_thickness 0.2) (fill yes (thermal_gap 0.3) (thermal_bridge_width 0.3))
+    (polygon (pts (xy 0 0) (xy 30 0) (xy 30 9) (xy 0 9))) ${z})`;
+  const land = (number, type, x, more = "") => `(pad "${number}" ${type} rect (at ${x} 0) (size 1 1) ${type === "smd" ? '(layers "F.Cu")' : '(drill 0.5) (layers "*.Cu")'} (net 1 "GND") ${more})`;
+  const placed = (ref, x, body, more = "") => `(footprint "T:${ref}" (layer "F.Cu") (at ${x} 5) ${more} (property "Reference" "${ref}" (at 0 0) (layer "F.SilkS")) ${body})`;
+  const joins = (connect, z) => {
+    const r = read(20240108, '(net 0 "") (net 1 "GND")' + placed("U1", 3, land(1, "smd", 0) + land(2, "thru_hole", 2) + land("", "smd", 4)) +
+      placed("U2", 12, land(1, "smd", 0) + land(2, "smd", 2, "(zone_connect 0)") + land(3, "thru_hole", 4, "(zone_connect 3)") + land(4, "smd", 6, "(zone_connect 3)"), "(zone_connect 1)") +
+      placed("U3", 22, land(5, "smd", 0) + land(5, "smd", 2, "(zone_connect 0)")) + placed("U4", 27, '(pad "1" smd rect (at 0 0) (size 1 1) (layers "B.Cu") (net 1 "GND") (zone_connect 2))') + zone(connect, z));
+    const refs = new Map(r.doc.items.filter(i => i.kind === "part").map(i => [i.id, i.ref])), pour = r.doc.items.find(i => i.kind === "polygon");
+    return {...r, pour, named: Object.fromEntries(Object.entries(pour.connectOverrides || {}).map(([k, v]) => [refs.get(k.split(":")[0]) + ":" + k.split(":")[1], v]))};
+  };
+  const partly = joins("thru_hole_only");
+  assert.deepEqual([partly.pour.connectStyle, partly.named], ["relief", {"U1:1": "direct", "U1:#2": "direct", "U2:2": "none", "U2:4": "direct", "U3:#0": "direct", "U3:#1": "none"}]);
+  assert.deepEqual(joins("").named, {"U2:2": "none", "U2:4": "direct", "U3:#1": "none"});
+  assert.deepEqual(joins("yes").named, {"U2:1": "relief", "U2:2": "none", "U2:3": "relief", "U3:#1": "none"});
+  assert.deepEqual(joins("no").named, {"U2:1": "relief", "U2:3": "relief", "U2:4": "direct"});
+  assert.ok(partly.rows.every(r => r.kind === "part" || !/connect|reliefs/i.test(r.reason || "")) && partly.doc.notes.some(n => /without a zone.*\(U4 pad 1\)/.test(n)), partly.doc.notes.join("\n"));
+  const filled = joins("thru_hole_only", '(filled_polygon (layer "F.Cu") (pts (xy 0 0) (xy 30 0) (xy 30 9) (xy 0 9)))');
+  assert.equal(filled.doc.sourcePourSignature, WafflePCBPours.signature(filled.doc, new Map(filled.library.map(d => [d.id, d]))), "the stored fill is of the board with its pad settings");
   // One pad number, two nets: the placement holds one, and the report names the pad.
   const shared = read(20240108, `(net 0 "") (net 1 "A") (net 2 "B") (footprint "T:X" (layer "F.Cu") (at 5 5) (property "Reference" "X1" (at 0 0) (layer "F.SilkS"))
     (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "A")) (pad "1" smd rect (at 2 0) (size 1 1) (layers "F.Cu") (net 2 "B")))`);

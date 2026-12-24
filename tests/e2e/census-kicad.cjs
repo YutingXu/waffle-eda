@@ -477,6 +477,15 @@ function primitivesHeld(v, t, e, ctx) {
     return points.length > 0 && points.every(q => pieces.some(piece => { const [x, y] = turned(q, a); return inside(turned([x + t.x - piece.x, y + t.y - piece.y], -a), piece.poly); }));
   });
 }
+// How a pad joins the pours of its net on its layers: zone_connect 0, 1 and 2, or 3 for reliefs on through-hole pads alone.
+const joinStyle = (e, code) => +code === 3 ? e.fields.type === "thru_hole" ? "relief" : "direct" : ["none", "relief", "direct"][code];
+function joinsOf(e, ctx) {
+  const pad = ctx.target.get(e), id = ctx.target.get(footprintOf(e))?.id + ":", net = boardNet(netName(ctx, e, e.fields.net));
+  if (!pad || !net) return [];
+  return ctx.doc(e.file).items.filter(i => i.kind === "polygon" && i.net === net && (pad.layer === "Multi" || pad.layer === i.layer))
+    .map(pour => ({pour, style:pour.connectOverrides?.[id + "#" + padsOf(e, ctx).indexOf(pad)] ?? pour.connectOverrides?.[id + pad.number] ?? pour.connectStyle}));
+}
+const joinedBy = (code, pads, ctx) => { const all = pads.flatMap(e => joinsOf(e, ctx).map(j => j.style === joinStyle(e, code))); return all.length > 0 && all.every(Boolean); };
 const PAD = {
   locate:padTarget,
   fields:{
@@ -524,6 +533,8 @@ const PAD = {
     // A custom pad's clearance follows its stored outline: KiCad's "outline", and its "convexhull" when that outline is convex.
     "options.clearance":{held:(v, t) => t.shape === "custom" && (v === "outline" || v === "convexhull" && convex(t.poly)), reason:/not of its convex hull/i},
     primitives:{held:primitivesHeld},
+    zone_connect:{held:(v, t, e, ctx) => joinedBy(v, [e], ctx), outside:e => !boardNet([].concat(e.fields.net ?? "").at(-1)) && "A pad without a net joins no zone.",
+      note:e => new RegExp("zone connections without a zone of the pad's net are not kept.* pad " + e.fields.number + "[,) ]", "i")},
     solder_mask_margin:{held:(v, t) => near(t.maskExpansion, N(v), 1e-6)},
     solder_paste_margin:{held:(v, t, e, ctx) => pasteHeld(t, e, ctx)},
     solder_paste_margin_ratio:{held:(v, t, e, ctx) => pasteHeld(t, e, ctx)},
@@ -576,7 +587,9 @@ const ZONE = {
     locked:{held:every((v, t) => !!t.locked === yes(v))},
     hatch:{outside:HATCH},
     priority:{held:every((v, t) => t.pourIndex === -+v)},
-    connect_pads:{held:every((v, t) => v === "yes" ? t.connectStyle === "direct" : v === "no" ? t.connectStyle === "none" : false), reason:/through-hole pads only are not kept/i},
+    connect_pads:{held:every((v, t, e, ctx) => v === "yes" ? t.connectStyle === "direct" : v === "no" ? t.connectStyle === "none" : v === "thru_hole_only" && t.connectStyle === "relief" &&
+      ctx.entries.filter(x => /\/pad$/.test(x.kind) && x.file === e.file && x.fields.zone_connect === undefined && footprintOf(x).fields.zone_connect === undefined)
+        .every(x => joinsOf(x, ctx).every(j => j.pour !== t || j.style === joinStyle(x, 3))))},
     // KiCad fills at the larger of the zone's clearance and its net class's.
     "connect_pads.clearance":{outside:ruleArea, held:every((v, t, e, ctx) => t.kind === "graphic" ? +N(v) === 0 : near(t.clearance, N(v)) ||
       t.clearance > +N(v) && rule(ctx, "clearance", r => near(r.gap, t.clearance)))},
@@ -661,6 +674,7 @@ const FOOTPRINT = {
     "attr.board_only":{held:(v, t) => t.parameters?.["Board only"] === "yes"},
     "attr.allow_missing_courtyard":{reason:/DRC exemptions are not kept \([^)]*allow_missing_courtyard/i},
     "attr.allow_soldermask_bridges":{reason:/DRC exemptions are not kept \([^)]*allow_soldermask_bridges/i},
+    zone_connect:{held:(v, t, e, ctx) => joinedBy(v, ctx.entries.filter(x => /\/pad$/.test(x.kind) && footprintOf(x) === e && x.fields.zone_connect === undefined), ctx)},
     solder_mask_margin:{held:(v, t, e, ctx) => inherited(e, ctx, "solder_mask_margin", p => near(p.t.maskExpansion, N(v), 1e-6))},
     solder_paste_margin:{held:(v, t, e, ctx) => inherited(e, ctx, "solder_paste_margin", p => pasteHeld(p.t, p.e, ctx))},
     solder_paste_ratio:{held:(v, t, e, ctx) => inherited(e, ctx, "solder_paste_ratio", p => pasteHeld(p.t, p.e, ctx))},
