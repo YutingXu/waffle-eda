@@ -111,7 +111,7 @@ globalThis.WafflePrefsControls = (() => {
   // controls: in another window, by a key, a menu or code. What is being pressed or typed on it is finished first, and so
   // is a field that does not take what was typed. A page or section that keeps itself current is registered with `follows`.
   function follow(main, {on, shown, shows, redraw}) {
-    const K = globalThis.WaffleKeymap, revision = () => K?.table().bindingRevision;
+    const K = globalThis.WaffleKeymap, revision = () => K?.revision;
     let keys = revision(), acting = false, pressed = false, typed = null, stale = false, timer = 0;
     function draw() {
       if (!shown()) { stale = false; return; }

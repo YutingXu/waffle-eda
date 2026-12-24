@@ -1454,6 +1454,8 @@ globalThis.WaffleKeymap = (() => {
     },
     conflicts,kinds,hintKey,phrase,parts,menuHintKey,applyMenuHints,resolve,pansToo,focusBinding,
     onChange(fn){listeners.add(fn);return ()=>listeners.delete(fn);},
+    // Goes up when the keys change, not when a command comes or goes.
+    get revision(){return bindingRevision;},
     // Drops what was compiled, such as sequence hints in another language. Tests: choose the platform ("mac" or true,
     // "linux") and a storage object.
     setPlatform(name){

@@ -72,6 +72,17 @@ const {pathToFileURL} = require("node:url");
       assert.ok((await keys("save")).includes("F9")); assert.match(r.skipped.join(), /key map/); assert.ok(!r.applied.includes("key map"));
     });
 
+    await test("a run of new commands draws the list once, and the user's own change at once", async () => {
+      const r = await page.evaluate(async () => {
+        const row = () => document.querySelector('.keymap-dialog tr[data-command="toggle-units"]'), first = row(), out = {};
+        const all = Array.from({length: 20}, (_, i) => WaffleKeymap.registerCommand({id: "test.run-" + i, title: "Run " + i, defaultKeys: ["Mod+Alt+Shift+F" + (i % 12 + 1)]}));
+        out.held = row() === first; await new Promise(done => setTimeout(done, 400));
+        out.drawn = row() !== first && !!document.querySelector('.keymap-dialog tr[data-command="test.run-19"]');
+        const second = row(); WaffleKeymap.addBinding("toggle-units", "F9"); out.own = row() !== second;
+        all.forEach(c => c.dispose()); return out;
+      });
+      assert.deepEqual(r, {held: true, drawn: true, own: true});
+    });
     await test("Import all settings asks once before it replaces custom keys", async () => {
       const text = JSON.stringify({format: "atrium-settings", version: 1, prefs: {"pcb.snapRadius": 17}, keymap: JSON.parse(file)});
       const settings = async (own, answer) => {

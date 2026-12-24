@@ -325,7 +325,9 @@ globalThis.WaffleKeymapEditor = (() => {
     search.oninput=()=>{stopEditing();later();};scope.onchange=render;
     for(const type of ["pointerdown","pointerup","pointercancel"])
       doc.addEventListener(type,()=>{pressed=type==="pointerdown";if(!pressed&&stale)later();},{capture:true,signal:live.signal});
-    off=api.onChange(later);
+    // A change of the keys shows at once. A run of commands that register while the app loads draws once.
+    let revision=api.revision;
+    off=api.onChange(()=>{const same=api.revision===revision;revision=api.revision;if(same)later();else refresh();});
     if(ctx.kind==="pcb"||ctx.kind==="schematic")scope.value=ctx.kind;
     if(ctx.query)search.value=ctx.query;
     render();
