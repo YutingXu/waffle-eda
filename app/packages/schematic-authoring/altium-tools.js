@@ -190,11 +190,11 @@ globalThis.WaffleAltiumTools = (() => {
 
   async function selectTouching() {
     const d = host.doc(); if (d.kind === "panel") return;
-    const a = await host.pickPoint("Select Touching Line: click the start of the line. Escape cancels."); if (!a) return;
+    const a = await host.pickPoint("Select Touching Line: click the start of the line. Escape cancels.", {reads:true}); if (!a) return;
     linePick = a; const c = host.canvas(), move = () => host.redraw();
     c.addEventListener("pointermove", move);
     let b;
-    try {b = await host.pickPoint("Click the end of the line: everything it touches is selected.");}
+    try {b = await host.pickPoint("Click the end of the line: everything it touches is selected.", {reads:true});}
     finally {c.removeEventListener("pointermove", move); linePick = null; host.redraw();}
     if (!b) return;
     const hits = new Set(touching(host.doc(), host.defs(), a, b, {tol:tolerance()})), ids = host.picked(host.doc().items.filter(i => hits.has(i.id)));
@@ -207,7 +207,7 @@ globalThis.WaffleAltiumTools = (() => {
     const usable = i => copperItem(i) || i.kind === "pad" || i.kind === "part";
     let seeds = host.selection().filter(id => usable(d.items.find(i => i.id === id) || {}));
     if (!seeds.length) {
-      const p = await host.pickPoint(what + ": click a track, via or pad. Escape cancels."); if (!p) return;
+      const p = await host.pickPoint(what + ": click a track, via or pad. Escape cancels.", {reads:true}); if (!p) return;
       const hit = host.hitAt(raw(p));
       if (!hit || !usable(hit)) {info("Click a track, via or pad."); return;}
       seeds = [hit.id];

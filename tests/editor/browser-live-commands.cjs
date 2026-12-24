@@ -4,10 +4,12 @@
 //   1. a held move, Move Object, a paste and a route stay in the hand unless the command edits, starts a tool or a mode,
 //      opens a dialog, undoes or cancels; one with a document setting (the grid) leaves them too;
 //   2. in the 3D view no tool, mode or placement starts;
-//   3. on a released board nothing changes, nothing that edits starts, and the refusal is the last thing said;
+//   3. on a released board nothing changes, nothing that edits starts or asks for a point, and the refusal is the last
+//      thing said and opens no dialog;
 //   4. at most one mode is ever live.
 // Then with real keys and presses: a grid step in a turned move, a grid chosen in the dialog with the button down,
-// everything selected during a move, Escape and other tools while a command loads, the 3D view, and a released board.
+// everything selected during a move, Escape and other tools while a command loads, a save among them, the 3D view, and a
+// released board and drawing.
 // Run: node tests/editor/browser-live-commands.cjs (NODE_PATH for Playwright Core). ONLY=<text> runs the checks whose name contains it.
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -34,6 +36,8 @@ const ENDS = new Set([
   "compile", "eco", "eco-reverse", "output-jobs", "drc", "erc", "annotate", "board-channel-overrides", "board-cutouts", // they read the finished design
   "layer-next", "layer-prev" // (a route ends on a layer without copper)
 ]);
+// Commands that ask for a point and change nothing: a released design takes them.
+const PICKS = ["select-inside", "select-outside", "select-touching", "select-connection", "select-physical", "select-net", "route-corridor"];
 
 // In the page: the commands of one editor, a fresh design, each state, and what is live.
 const PAGE = async ({DEF, ITEMS, leaves}) => {
@@ -147,9 +151,9 @@ module.exports = async function liveCommands(browser) {
     });
     assert.ok(ran > 200, "control: " + ran + " commands ran"); assert.deepEqual(bad, []);
   });
-  for (const kind of ["pcb", "schematic"]) await table(kind + ": a released board refuses, and says so last", async () => {
-    const {refused, bad} = await inPage(async kind => {
-      const H = WaffleNavHost, bad = [], rest = [], refused = [], ids = kind === "pcb" ? ["r1", "r2", "t", "v", "p"] : ["r1", "r2", "w"];
+  for (const kind of ["pcb", "schematic"]) for (const some of [true, false]) await table(kind + ": a released board refuses, and says so last" + (some ? "" : ", with nothing selected"), async () => {
+    const {refused, bad} = await inPage(async ({kind, some, picks}) => {
+      const H = WaffleNavHost, bad = [], rest = [], refused = [], ids = !some ? [] : kind === "pcb" ? ["r1", "r2", "t", "v", "p"] : ["r1", "r2", "w"];
       await T.setup(kind); const rows = (await T.commands(kind)).filter(c => !/^(?:undo|redo)$/.test(c.action));
       const each = async (rows, released, seen) => {
         let was = null;
@@ -164,8 +168,8 @@ module.exports = async function liveCommands(browser) {
       await each(rows, true, (c, changed, begun) => {
         const tool = H.tool(), text = T.status();
         if (changed) bad.push(c.action + " changed the design");
-        if (begun || !/^(?:select|pan|measure|pick-point)$/.test(tool) && c.action !== "measure-primitives") bad.push(c.action + " began: " + tool + " " + begun + " " + text);
-        if (/read-only/.test(text)) refused.push(c.action); else rest.push(c);
+        if (begun || !/^(?:select|pan|measure)$/.test(tool) && c.action !== "measure-primitives" && !(tool === "pick-point" && picks.includes(c.action))) bad.push(c.action + " began: " + tool + " " + begun + " " + text);
+        if (/read-only/.test(text)) { refused.push(c.action); if (T.dialog() && c.action !== "revision-release") bad.push(c.action + " was refused and opened a dialog"); } else rest.push(c);
       });
       // What was not refused does not edit a draft either.
       const edits = [], ask = async (c, released) => { await T.setup(kind, {ids, released}); await T.wait(150); const was = T.design(); H.info("-"); H.executeKey(c.action, c.param); await T.wait(8); return [T.design() !== was, T.status()]; };
@@ -174,8 +178,8 @@ module.exports = async function liveCommands(browser) {
       for (const c of edits) { const [changed] = await ask(c, false), [, said] = await ask(c, true); if (changed && !/read-only/.test(said)) bad.push(c.action + " changes a draft, and on a released one says: " + said); }
       await T.setup(kind);
       return {refused, bad};
-    }, kind);
-    assert.ok(refused.length > 40, "control: refused: " + refused); assert.deepEqual(bad, []);
+    }, {kind, some, picks:PICKS});
+    assert.ok(refused.length > (some ? 40 : 20), "control: refused: " + refused); assert.deepEqual(bad, []);
   });
 
   // ------------------------------------------------------------ with real keys and presses
@@ -218,6 +222,15 @@ module.exports = async function liveCommands(browser) {
       await page.mouse.up(); await wait(150); assert.equal(await others(), rest); await act("undo"); assert.deepEqual(await item("r1"), [10, 10, 0]); assert.equal(await others(), rest);
     });
   }
+  // (A drag that a module holds, too: a vertex of a pour.)
+  for (const [what, kind, id, from] of [["a move", "pcb", "r1", [10, 10]], ["a move", "schematic", "r1", [10, 10]], ["a vertex", "pcb", "p", [30, 2]]]) await check(kind + ": Escape in a dialog opened with " + what + " in the hand closes the dialog alone", async () => {
+    await inPage(([kind, id]) => T.setup(kind, {ids:[id]}), [kind, id]); const was = await inPage(() => T.design());
+    await move(from); await page.mouse.down(); await move([from[0] + 2, from[1] + 2]); await move([from[0] + 4, from[1] + 2]);
+    const held = await inPage(() => T.live()); assert.match(held, /move|vertex|shape/, "control: it is held");
+    await byKeys("grid-custom"); await page.locator("dialog[open] input").first().waitFor(); await key("Escape", 250);
+    assert.equal(await inPage(() => T.dialog()), false, "one press closes it"); assert.equal(await inPage(() => T.live()), held, await status());
+    await page.mouse.up(); await wait(150); assert.notEqual(await inPage(() => T.design()), was, "it lands");
+  });
   await check("a grid chosen while routing leaves the route", async () => {
     await inPage(async () => { await T.setup("pcb"); await T.START.route(); }); await typeGrid();
     assert.equal(await grid(), 2); assert.equal(await inPage(() => WaffleNavHost.liveTool()?.name), "route");
@@ -226,7 +239,7 @@ module.exports = async function liveCommands(browser) {
   // A command whose code is still on its way until loaded().
   const slow = (...names) => inPage(names => {
     const real = globalThis.lazyInUse ||= globalThis.WaffleLazy, held = new Map(names.map(n => { let done; const p = new Promise(r => { done = r; }); return [n, {p, done}]; }));
-    globalThis.WaffleLazy = {...real, has:list => ![list].flat().some(n => held.has(n)) && real.has(list), need:(list, o) => Promise.all([real.need(list, o), ...[list].flat().map(n => held.get(n)?.p)])};
+    globalThis.WaffleLazy = {...real, has:list => ![list].flat().some(n => held.has(n)) && real.has(list), need:(list, o) => Promise.all([real.need(list, o), ...[list].flat().map(n => held.get(n)?.p)]).then(r => r[0])};
     globalThis.loaded = async name => { held.get(name).done(); held.delete(name); await T.wait(60); if (!held.size) globalThis.WaffleLazy = real; };
   }, names);
   const loaded = name => inPage(name => globalThis.loaded(name), name);
@@ -251,6 +264,29 @@ module.exports = async function liveCommands(browser) {
       await loaded(first); await loaded(first === "WaffleLasso" ? "WafflePinSwap" : "WaffleLasso"); assert.deepEqual(await inPage(() => T.modes()), ["swap"], first + " arrives first");
     }
   });
+  // (Its own code: the save, and what the first save of a session once waited for.)
+  for (const then of ["escape", "measure", "select", "shortcuts"]) await table("a first save is written whatever comes next: " + then, async () => {
+    await inPage(async () => { await T.setup("pcb"); WaffleNavHost.edit(() => { WaffleNavHost.doc().grid = 1; }); const write = WaffleIO.exportFile; WaffleIO.exportFile = function (...a) { T.written = (T.written || 0) + 1; return write.apply(this, a); }; });
+    await slow("WaffleECO", "WaffleFolderProjectUI"); await key("ControlOrMeta+s", 40);
+    if (then === "escape") await key("Escape", 40); else await act(then, 300);
+    await loaded("WaffleECO"); await loaded("WaffleFolderProjectUI");
+    await page.waitForFunction(() => T.written, null, {timeout:6000}).catch(async () => { throw Error("nothing was written: " + await status()); });
+  });
+  await check("a report that loads opens beside the tool taken up meanwhile, and Escape still withdraws it", async () => {
+    await inPage(() => T.setup("pcb")); await slow("WaffleBOMUI"); await act("bom"); assert.equal(await status(), "Loading…", "control: it loads"); await act("measure");
+    await loaded("WaffleBOMUI"); await inPage(() => T.until(T.dialog, "open")); assert.equal(await inPage(() => WaffleNavHost.tool()), "measure");
+    await inPage(() => T.setup("pcb")); await slow("WaffleBOMUI"); await act("bom"); await key("Escape"); assert.equal(await status(), "The command that was loading was cancelled.");
+    await loaded("WaffleBOMUI"); await wait(200); assert.equal(await inPage(() => T.dialog()), false);
+  });
+  await check("a pour that loads leaves the tool taken up meanwhile", async () => {
+    await inPage(() => T.setup("pcb")); await slow("WafflePCBDrawUI"); await act("polygon-pour"); assert.equal(await status(), "Loading…", "control: it loads"); await act("measure");
+    await loaded("WafflePCBDrawUI"); await wait(100); assert.deepEqual(await inPage(() => [WaffleNavHost.tool(), T.dialog()]), ["measure", false]);
+  });
+  await check("Tune Bus Group with nothing to tune leaves the tool", async () => {
+    await inPage(async () => { await T.setup("pcb"); await WaffleLazy.need(["WaffleMultiRoute", "WaffleLength"]); const H = WaffleNavHost; H.edit(() => { H.doc().items.push(...[0, 1].map(n => ({id:"b" + n, kind:"track", layer:"Top", width:.15, net:"D" + n, points:[[10, 30 + n * 3], [40, 30 + n * 3]]}))); }); H.select(["b0", "b1"]); });
+    await slow("WaffleLength"); await act("bus-tune-group"); await act("measure"); await inPage(() => WaffleNavHost.select(["b0", "b1"])); await loaded("WaffleLength"); await wait(200);
+    assert.match(await status(), /^Every member is already within/); assert.equal(await inPage(() => WaffleNavHost.tool()), "measure");
+  });
   await check("a command that loads starts nothing under a dialog opened meanwhile", async () => {
     await inPage(() => T.setup("pcb")); await slow("WaffleLasso"); await act("lasso-select"); await act("shortcuts", 300); assert.ok(await inPage(() => T.dialog()), "control: a dialog is open");
     await loaded("WaffleLasso"); assert.deepEqual(await inPage(() => T.modes()), []); await key("Escape", 250); assert.equal(await inPage(() => T.dialog()), false, "Escape is the dialog's");
@@ -270,6 +306,52 @@ module.exports = async function liveCommands(browser) {
     assert.match(await status(), /read-only/); assert.equal(await inPage(() => !!WaffleNavHost.drag()), false); await page.mouse.up(); await wait(60);
     assert.equal(await inPage(() => T.design()), was); assert.match(await status(), /read-only/);
     await act("measure"); assert.equal(await inPage(() => WaffleNavHost.tool()), "measure"); await act("move-object"); assert.match(await status(), /read-only/);
+  });
+
+  await check("a refusal does not hide what the next key says", async () => {
+    // (Both keys in one task, as from a queue behind a busy page.)
+    const said = await inPage(async () => {
+      await T.setup("pcb", {released:true}); WaffleNavHost.act("route"); const first = T.status();
+      document.body.dispatchEvent(new KeyboardEvent("keydown", {key:"Shift", bubbles:true})); WaffleNavHost.act("measure"); return [first, T.status()];
+    });
+    assert.match(said[0], /read-only/); assert.equal(said[1], "Click the first measurement point.");
+  });
+  await check("a released board: an Insert row of the palette clicks no other tool", async () => {
+    for (const row of ["pcb-track", "pcb-polygon"]) {
+      const live = await inPage(async row => {
+        await T.setup("pcb", {released:true}); await WaffleLazy.need(["WafflePalette", "WafflePCBDrawUI"]); await WaffleLazy.need("WafflePaletteActions");
+        const H = WaffleNavHost, base = {host:H, kind:"pcb", docId:H.doc().id, point:[20, 30], selection:[]}, context = {...base, ...WafflePaletteActions.context(H, base)};
+        H.act("measure-primitives"); if (row === "pcb-track") H.act("measure");
+        const tool = H.tool(); await WafflePaletteActions.entries(context).find(e => e.key === "insert:" + row).run({context}); await T.wait(60);
+        return [tool, H.tool(), H.liveTool()?.name || "", T.status()];
+      }, row);
+      assert.match(live[3], /read-only/, row); assert.equal(live[1], live[0], row + " leaves the tool"); assert.equal(live[2], "", row + " set a point of it");
+      await page.mouse.click(...await at([25, 30])); assert.doesNotMatch(await status(), /distance/i, row + ": the first point is the user's");
+    }
+    await inPage(() => T.setup("pcb"));
+  });
+  await check("a released board: the 3D modes do not begin", async () => {
+    await inPage(async () => { await T.setup("pcb", {released:true}); WaffleNavHost.act("view-3d"); await T.until(() => WaffleNavHost.in3D(), "in 3D"); }); await wait(300);
+    for (const a of ["move-object", "view3d-move", "view3d-snap-face"]) { await inPage(() => WaffleNavHost.info("-")); await act(a, 250); assert.match(await status(), /read-only/, a); }
+    await inPage(async () => { await T.setup("pcb"); WaffleNavHost.act("view-3d"); await T.until(() => WaffleNavHost.in3D(), "in 3D"); }); await wait(300);
+    await act("move-object", 250); assert.match(await status(), /^3D Move mode/, "control: a draft takes it"); await inPage(() => T.setup("pcb"));
+  });
+  const TOOLS = ["drawing-dim-linear", "drawing-dim-radial", "drawing-dim-ordinate", "drawing-text", "drawing-line", "drawing-table", "drawing-view"];
+  const drawing = released => inPage(async released => {
+    await WaffleLazy.need(["WaffleDrawing", "WaffleDrawingUI"]); await T.setup("pcb");
+    const H = WaffleNavHost, p = JSON.parse(JSON.stringify(H.project())), d = WaffleDrawing.create(p, {preset:"empty", name:"Drawing"}); d.id = "drawing"; p.documents.push(d);
+    if (released) p.revision = {id:"rA", letter:"A", status:"released", date:"2026-01-01"};
+    await H.replaceProject(p, {force:true, copy:true}); H.selectDocument("drawing"); await T.until(() => H.doc().id === "drawing", "the drawing");
+  }, released);
+  await table("a released drawing: no tool begins and no table or view is asked for", async () => {
+    for (const released of [false, true]) for (const a of TOOLS) {
+      await drawing(released); await act(a, 150); const begun = await inPage(() => !!WaffleNavHost.liveTool() || T.dialog());
+      assert.equal(begun, !released, a + (released ? ", released: " : ", a draft: ") + await status()); if (released) assert.match(await status(), /read-only/, a);
+    }
+  });
+  await check("a drawing tool stays when a command asked before it arrives", async () => {
+    await drawing(false); await slow("WaffleLasso"); await act("lasso-select"); assert.equal(await status(), "Loading…", "control: it loads"); await act("drawing-line", 150); await loaded("WaffleLasso");
+    assert.deepEqual(await inPage(() => [T.modes(), WaffleNavHost.liveTool()?.name]), [[], "line"]);
   });
 
   // The owner answers later, with a new copy of the project: a drag, which holds objects of the old one, ends whole.

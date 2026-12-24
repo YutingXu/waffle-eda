@@ -2426,7 +2426,7 @@ globalThis.WaffleBusRoute = (() => {
     if (!host) return;
     const valid = captureBoard();
     await globalThis.WaffleLazy?.need?.(["WaffleLength"]).catch(() => null);
-    if (!valid() || host.addLiveTool?.(tuneMode) === false) return;
+    if (!valid()) return;
     const d = host.doc?.();
     const nets = netsToTune(host.selectedItems());
     let r;
@@ -2434,6 +2434,7 @@ globalThis.WaffleBusRoute = (() => {
     const hops = rec?.hops?.length > 1 ? rec.hops.map(h => h.filter(id => d.items.some(i => i.id === id))) : null;
     try { r = tuneGroup(d, host.defs(), nets, {project: host.project(), ...(hops ? {hops} : {})}); } catch (e) { host.info(e.message); return; }
     if (!r.plan.modify.length) { host.info(r.ok ? "Every member is already within ±" + r.tolerance + " mm" + (r.hops ? " on every hop." : " of " + r.target.toFixed(3) + " mm.") : "Nothing to tune: " + r.report + "."); return; }
+    if (host.addLiveTool?.(tuneMode) === false || !valid()) return;
     clearTunePreview();
     const byId = new Map(d.items.map(i => [i.id, i]));
     tunePreview = {tracks: r.plan.modify.map(m => ({points: m.points, width: byId.get(m.id)?.width || 0.15}))};

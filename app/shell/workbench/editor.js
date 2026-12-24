@@ -8,8 +8,8 @@
   const {el} = WaffleNavCommon;
   let said="",refusedFor="";
   function info(text) {text=refusedFor||text;said=text;const node=$("status");if(node&&node.textContent!==text)node.textContent=text;return text;}
-  // Why an edit was refused. It stands until the command that made the edit has finished: most commands report what
-  // they did without asking whether it was accepted.
+  // Why an edit was refused. It stands until the command that made the edit has finished, or the next key or press:
+  // most commands report what they did without asking whether it was accepted.
   function refuse(text){refusedFor=text;info(text);setTimeout(()=>{refusedFor="";});return false;}
   // i18n: the status text may be shown translated (i18n-dom.js); compare with both.
   const loadingStatus=()=>{const t=$("status")?.textContent;return t==="Loading…"||t===globalThis.WaffleI18n?.text?.("Loading…","status");};
@@ -762,9 +762,14 @@
   // One animation frame renders every pane that needs it. draw() marks the active pane;
   // the inactive pane renders only when its own inputs change (see renderOther).
   let activeDirty=false, viewportVisible=globalThis.WafflePower?.visible?.()!==false;
-  // The commands that wait for their code (waitForAction), oldest first, and the order of the one that runs after its wait.
-  const lazyWaiting=new Map();let commandsAsked=0,replaying=0;
+  // The commands that wait for their code (waitForAction), the one that runs after its wait, and when the tool in hand
+  // was asked for.
+  const lazyWaiting=new Map();let commandsAsked=0,replaying=null,startedAt=0;
   const modalDialog=()=>!!document.querySelector("dialog:modal");
+  // Whether a command that has waited must leave the canvas alone: a tool was taken up, or a dialog opened, since it
+  // was asked. What it does without the canvas (an export, a report, a check) it still does.
+  const late=(wait=replaying)=>!!wait&&(wait.order<startedAt||!wait.under&&modalDialog());
+  function noteStart(){if(replaying)startedAt=replaying.order;else {startedAt=++commandsAsked;takeBack("view-3d");}}
   const editPipeline=globalThis.WaffleEditPipeline?.create(globalThis.WaffleIdle,()=>viewportVisible);
   let rendererPref;
   function renderedBoard(pane){
@@ -935,6 +940,7 @@
   let panelAct=null;
   for(const type of ["pointerdown","pointerup","click","dblclick","change","input","submit","keydown","focusout","drop","paste","close","toggle"])addEventListener(type,e=>{
     const t=e.target;
+    if(type==="keydown"||type==="pointerdown")refusedFor="";
     if(!e.isTrusted||!(t instanceof Element))return;
     const canvas=t instanceof HTMLCanvasElement&&(panes.some(p=>p.canvas===t)||globalThis.WaffleCanvasInput?.surface(t));
     panelAct=canvas||t===document.body||t===document.documentElement?null:e;
@@ -1040,10 +1046,11 @@
   var pickResolve=null,pickFrom=null;
   // What a command's pickPoint gives once its project, draft or document is gone.
   const NO_POINT=Promise.resolve(null);
-  // o.from draws a rectangle from that corner to the pointer while picking (area selections, Arrange).
+  // o.from draws a rectangle from that corner to the pointer while picking (area selections, Arrange); o.reads: as for
+  // setTool.
   function pickPoint(prompt,o){
     const signal=o?.signal;if(signal?.aborted)return Promise.resolve(null);
-    if(setTool("pick-point")===false)return Promise.resolve(null);
+    if(setTool("pick-point",o)===false)return Promise.resolve(null);
     pickFrom=o?.from||null;info(prompt||"Click a point.");canvas.focus();
     return new Promise(resolve=>{
       const abort=()=>{if(pickResolve===finish)setTool("select");};
@@ -1058,11 +1065,11 @@
   // second window the owner answers for the files.
   function readOnly(){if(revisionBlocked())return true;const why=mirrorWorkspace()?"":whyClosed([current]);return !!why&&!refuse(why);}
   // The gate of every tool, paste, placement and mode: false, said why, when the view or the document refuses it (edits:
-  // it changes the design). What does start withdraws the commands still loading.
-  function mayStart(edits=true){if(only2D()||edits&&readOnly())return false;takeBack();return true;}
-  const READING=new Set(["pan","measure","pick-point"]);
+  // it changes the design), or when it comes late.
+  function mayStart(edits=true){if(late()||only2D()||edits&&readOnly())return false;noteStart();return true;}
+  const READING=new Set(["pan","measure"]);
   // False when the document or its view refuses the tool; the caller then starts nothing and adds no prompt. (reads: a
-  // module's tool that measures.)
+  // module's tool that measures, or a point picked for a command that changes nothing.)
   function setTool(t,{reads=false}={}){if(doc().kind==="drawing"&&t!=="select"&&t!=="pan"){info("A drawing shows views of the board. Use Place › Drawing view… and the dimension tools, or the Properties panel.");return false;}if(doc().kind==="panel"&&t!=="select"&&t!=="pan"){info("A panel shows its boards. Edit them in their own layout, or change the panel with Tools › Panelize….");return false;}if(t!=="select"&&!mayStart(!reads&&!READING.has(t)))return false;const at=pointer;resetTools();pointer=at;useTool(t);globalThis.WaffleAdaptiveSensors?.noteTool?.(t,doc().kind);if(t!=="select"&&t!=="pick-point")single(null);info(t==="route"?(pcb()?"Click to start routing. Space changes the corner direction.":"Click a pin to start a wire."+keyHint("route-bend","changes the corner direction")):t==="move-object"?"Click the object to move.":t==="measure"?"Click the first measurement point.":t==="select"?"Ready":"Escape returns to Select.");syncTools();inspect();draw();}
   // " Space rotates.", with the key the chosen key set gives the action; nothing when it has none.
   function keyHint(action,does){const key=globalThis.WaffleKeymap?.hintFor(action,doc().kind);return key?" "+key+" "+does+".":"";}
@@ -2397,7 +2404,7 @@
   }
   function workflowContext(action,live=false){
     document.querySelectorAll(".project-tools[open]").forEach(e=>e.open=false);
-    if(action!=="messages"&&action!=="library-panel"){resetTools();syncTools();}   // (they only show a panel)
+    if(action!=="messages"&&action!=="library-panel")endTool();   // (they only show a panel)
     const session=folder(), apply=session&&(action==="eco"||action==="eco-reverse"||action.startsWith("annotate"))?(...args)=>FUI().atomicEdit(session,()=>edit(...args)):edit;
     // The Rules tab checks its original board even when another canvas is active.
     const target=PS.command(navHost,{edit:apply,live,document:action!=="rules"&&action!=="import-rules"});
@@ -2439,6 +2446,8 @@
       preview:p=>{fencePreview=p;draw();},select:target.whileCurrent(selectItems)};
   }
   function selectItems(ids){assignSelection(ids);inspect();syncTools();draw();}
+  // For a command that reads the finished design. One that comes late leaves the tool taken up since.
+  function endTool(){if(!late()){resetTools();syncTools();}}
   function boardCommand(action,name,run){
     const feature=globalThis[name];
     if(!feature){
@@ -2447,7 +2456,7 @@
       return;
     }
     const selection=[...selectedIds];
-    resetTools();syncTools();
+    endTool();
     const target=PS.command(navHost);
     return run(feature,{...target,selection,pickPoint:target.whileCurrent(pickPoint,NO_POINT),select:target.whileCurrent(selectItems)});
   }
@@ -2456,31 +2465,30 @@
   function waitForAction(a,names,run,was){
     if(lazyWaiting.get(a)?.current())return true;
     takeBack(a);
-    const L=globalThis.WaffleLazy,current=PS.capture(navHost,{document:true}),wait={order:replaying||++commandsAsked,was,current,under:modalDialog()};
+    const L=globalThis.WaffleLazy,current=PS.capture(navHost,{document:true}),wait={order:replaying?.order??++commandsAsked,was,current,under:replaying?.under??modalDialog()};
     if(a==="view-3d"){
       const pane=activePane,board=doc();
       Object.assign(wait,{pane,release:editPipeline?.holdIdle(250),current:()=>current()&&pane===activePane&&board===doc()&&viewportVisible});
     }
     lazyWaiting.set(a,wait);info("Loading…");
-    // (A dialog opened meanwhile has the floor: nothing starts under it.)
     const take=()=>{
-      const wanted=lazyWaiting.get(a)===wait,runs=wanted&&wait.current()&&(wait.under||!modalDialog());
+      const wanted=lazyWaiting.get(a)===wait,runs=wanted&&wait.current()&&!(a==="view-3d"&&late(wait));
       if(wanted)takeBack(a);
       return runs;
     };
     (names.then?names:L.isDiagnosticAction?.(a)?L.need(names,{measure:false}):L.need(names)).then(()=>{
       attachExtensions();
       if(!take())return;
-      replaying=wait.order;
-      try{run(a);}finally{replaying=0;}
+      replaying=wait;
+      try{run(a);}finally{replaying=null;}
       syncChecks();
     },e=>{if(take())info(e.message);});
     return true;
   }
-  // Withdraws a command that waits for its code: the one named, or every one asked before what starts now. True when there was one.
+  // Withdraws a command that waits for its code: the one named, or every one. True when there was one.
   function takeBack(a){
     let last=null;
-    for(const [name,wait] of lazyWaiting)if(a?name===a:wait.order<(replaying||Infinity)){lazyWaiting.delete(name);wait.release?.();last=wait;}
+    for(const [name,wait] of lazyWaiting)if(!a||name===a){lazyWaiting.delete(name);wait.release?.();last=wait;}
     if(last&&!lazyWaiting.size&&loadingStatus())info(last.current()&&last.was||"Ready");
     return !!last;
   }
@@ -2665,7 +2673,7 @@
       if(corridorHere()){routeCorridor=null;syncChecks();info("Route corridor cleared.");draw();break;}
       const d=doc(),set=c=>{if(!c.points){info(c.message);return;}routeCorridor={docId:d.id,room:c.room,item:c.item};syncChecks();draw();info("Routes stay inside the "+c.name+". Run Route in Corridor again to clear it.");};
       // Nothing selected: click inside a room, as Move Room and Arrange Within Room ask (rooms.js pickRoom).
-      if(!selectedIds.size&&globalThis.WaffleRooms?.list(d).length){pickPoint("Route in Corridor: click inside a room. Escape cancels.").then(p=>{if(p&&doc()===d)set(WaffleRouteFeel.corridorOf(d,{point:pointer||p}));});break;}
+      if(!selectedIds.size&&globalThis.WaffleRooms?.list(d).length){pickPoint("Route in Corridor: click inside a room. Escape cancels.",{reads:true}).then(p=>{if(p&&doc()===d)set(WaffleRouteFeel.corridorOf(d,{point:pointer||p}));});break;}
       set(WaffleRouteFeel.corridorOf(d,{ids:[...selectedIds]}));break;}
     case "drag-reroute-toggle":dragPrefs.enabled=!dragPrefs.enabled;prefOut("pcb.rerouteOnDrag",dragPrefs.enabled);info(dragPrefs.enabled?"Re-route on component drag: on (up to "+dragPrefs.maxConnections+" connections)":"Re-route on component drag: off");break;
     case "length-tune":case "length-tune-pair":case "length-tune-skew":case "length-tune-phase":
@@ -2729,7 +2737,7 @@
       wireAtCursor=true;canvas.focus();
       if(at)clickTool(at);
       break;}
-    case "select":takeBack();setTool(a);break;
+    case "select":noteStart();setTool(a);break;
     case "pan":case "label":setTool(a);break;
     case "route":
       if(pcb()&&layer&&!isCopperLayer(layer)){
@@ -3519,6 +3527,7 @@
     return {doc:doc(),defs,defsOf:()=>defs,project:owner,stage:p.stage||$("canvas-stage"),info,revision:()=>revision,document:()=>paneDoc()||null,currentProject:()=>project,units:unit,
       alive:()=>panes.includes(p)&&project===owner,holdIdle:editPipeline?.holdIdle,view2d:()=>p.view?.camera(),folder:()=>project===owner?folder():ownerFolder,activate:()=>{if(p!==activePane&&panes.includes(p))activatePane(p);},closed:()=>draw(),exportFile:WaffleIO.exportFile,
       edit:(fn,label,touched)=>{if(p!==activePane&&panes.includes(p))activatePane(p);return edit(fn,label,touched);},
+      readOnly:()=>{if(p!==activePane&&panes.includes(p))activatePane(p);return readOnly();},
       only2D,refused,boardTurn,drag:drag3D,
       selection:()=>{const d=paneDoc();return !d?[]:p===activePane?[...selectedIds]:linkedIds(d,doc(),selectedIds);},
       // What a press on an object selects in 3D. The filter counts; the layers hidden in 2D do not.
@@ -3547,7 +3556,7 @@
         if(newest?.drag||newest?.mode&&!toolNewest){newest.cancel();return;}
         if(!moved&&finishStage())return;
         endDrag(true);setTool("select");if(!moved)choose(null);return;}
-      case "deselect":takeBack();setTool("select");choose(null);return;
+      case "deselect":noteStart();setTool("select");choose(null);return;
       case "fit-document":case "fit-objects":{
         const scope=action==="fit-document"?"document":pcb()?"board":"objects";
         glide(()=>{view.fit(doc(),defs,scope);refScale=view.scale()||1;});draw();return;}
@@ -3739,12 +3748,12 @@
   // A tool in its own window takes the keys a docked one does: true when a command took this one.
   const toolShortcut=e=>shortcuts.handle(e,{...keyState(e),docked:true});
   // A command that is still loading, then the drag in the hand, takes Escape before a 3D tool or anything open over the
-  // canvas (but a dialog, under which nothing starts), and before a finger's contact is let go (canvas-input.js).
+  // canvas, and before a finger's contact is let go (canvas-input.js). In a dialog Escape is the dialog's.
   // Listeners on the window still hear it: extensions.js counts each one.
   addEventListener("keydown",e=>{
-    if(e.key!=="Escape"||e.isComposing)return;
+    if(e.key!=="Escape"||e.isComposing||modalDialog())return;
     const inHand=heldDrag();
-    if(!inHand&&(!drag||drag.sticky||drag.finishing)&&(!lazyWaiting.size||modalDialog()))return;
+    if(!inHand&&(!drag||drag.sticky||drag.finishing)&&!lazyWaiting.size)return;
     e.preventDefault();e.stopPropagation();clearShortcuts();
     if(escapeLoading())return;
     if(inHand)inHand.cancel();else executeKey("escape");
@@ -3857,7 +3866,7 @@
     return WaffleLazy.need(modules).then(install);
   }
   const navHost={
-    in3D:covered3D,only2D,cursorTo,unlocked,
+    in3D:covered3D,only2D,mayStart,cursorTo,unlocked,
     setField(items,key,value,o){
       // A sheet that has just opened may still be loading its transform.
       if((o?.doc||doc()).kind==="schematic"&&["x","y","angle","mirror","vertex"].includes(key)&&!globalThis.WaffleSchPlace){
