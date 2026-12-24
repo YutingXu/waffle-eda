@@ -270,14 +270,13 @@ test("outputs verify poured copper before they are made", () => {
 
 function observePourWork(d, rules, options = {}) {
   const source = WafflePCBPours;
-  const counts = {extract:0,contours:0,edgeBands:0};
+  const counts = {extract:0,contours:0,grids:0}, geometry = WaffleGeometry;
+  globalThis.WaffleGeometry = {...geometry,boxGrid(...args){if(new Error().stack.includes("edgeTable"))counts.grids++;return geometry.boxGrid(...args);}};
   globalThis.WaffleRules = {...R,kit:{...R.kit,extract(...args){
     counts.extract++;return R.kit.extract(...args);
   }}};
   globalThis.WafflePCBPours = {...source,contours(...args){
     counts.contours++;return source.contours(...args);
-  },edgeBands(...args){
-    counts.edgeBands++;return source.edgeBands(...args);
   }};
   try {
     const it = P.steps(d, new Map(), rules, options), checked = [];
@@ -286,7 +285,7 @@ function observePourWork(d, rules, options = {}) {
       if (result.value.region && !result.value.part) checked.push(result.value.region);
     }
     return {counts,checked,result:result.value};
-  } finally {globalThis.WafflePCBPours=source;globalThis.WaffleRules=R;}
+  } finally {globalThis.WafflePCBPours=source;globalThis.WaffleRules=R;globalThis.WaffleGeometry=geometry;}
 }
 
 test("the check counts the copper regions it can read, and none while a rule query is loading", () => {
@@ -302,7 +301,7 @@ test("the check counts the copper regions it can read, and none while a rule que
   try {
     const pending=observePourWork(d,rules(0),options);
     assert.deepEqual(pending.result,{violations:[],checked:0,ms:0,pending:true});
-    assert.deepEqual(pending.counts,{extract:0,contours:0,edgeBands:0});
+    assert.deepEqual(pending.counts,{extract:0,contours:0,grids:0});
   } finally {globalThis.WafflePolygonPour=PP;}
   assert.equal(WafflePolygonPour.queryPending,prior);
 });
@@ -340,7 +339,7 @@ test("positive object cells and scoped polygon rules still use the normal cleara
     const d=pour(board(.1),0);
     const q=observePourWork(d,set);
     assert.equal(q.counts.extract,1);
-    assert.ok(q.counts.edgeBands>0);
+    assert.ok(q.counts.grids>0);
     assert.ok(q.result.violations.some(v=>v.what==="Polygon clearance" && v.required===.2));
     assert.ok(q.result.violations.some(v=>v.what==="Pour clearance" && v.otherId==="sig" && v.required===.2));
   }
@@ -400,6 +399,17 @@ test("an internal plane checks its barrel clearance beyond a zero or smaller glo
     [["contact","Hole clearance"],["near-edge","Hole clearance"]]);
 });
 
+test("a query of a region's edges gives each edge near a box once, by columns", () => {
+  const ring = Float64Array.from([0, 0, 10, 0, 10, 10, 0, 10]), grid = P.edgeGrid([ring, Float64Array.from([4, 4, 6, 4, 6, 6, 4, 6])], 1), seen = [];
+  grid.query([-1, -1, 11, 11], (r, i) => { seen.push(r + ":" + i); });
+  assert.deepEqual(seen, ["0:0", "0:3", "0:2", "1:0", "1:3", "1:2", "1:1", "0:1"]);
+  grid.query([3, 3, 4.5, 4.5], (r, i) => { seen.push(r + ":" + i); });
+  assert.deepEqual(seen.slice(8), ["1:0", "1:3"]);
+  const many = Float64Array.from(Array.from({length: 700}, (_, k) => [k < 350 ? k * .02 : 7 - (k - 350) * .02, k < 350 ? 0 : 5]).flat()), all = [];
+  P.edgeGrid([many], 1).query([-1, -1, 8, 6], (r, i) => { all.push(i); });
+  assert.deepEqual(all.sort((a, b) => a - b), Array.from({length: 700}, (_, k) => k), "however many there are");
+});
+
 test("invalid matrix entries and measured zero scopes stay on the existing pair path", () => {
   const d=pour(board(),0), book=rules(0), defs=new Map();
   delete d.items[0].clearance;
@@ -439,7 +449,7 @@ test("the banded inside test gives the full scan's answer, on vertices and edges
   let seed = 7; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
   let checked = 0;
   for (const rings of sets) for (const h of [.5, 1, .37]) {
-    const fast = P.bands(rings, h), pts = [];
+    const fast = P.edgeGrid(rings, h).inside, pts = [];
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const ring of rings) for (let i = 0; i + 1 < ring.length; i += 2) { const x = ring[i], y = ring[i + 1]; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); if (i % 6 === 0) pts.push([x, y]); }
     for (const ring of rings) for (let i = 0; i + 3 < ring.length; i += 10) pts.push([(ring[i] + ring[i + 2]) / 2, (ring[i + 1] + ring[i + 3]) / 2]);
@@ -459,6 +469,24 @@ test("verification runs in small steps (a large region is many idle slices)", ()
   const once = P.verify(d, new Map(), rules(.2));
   assert.ok(n > 6, "steps: " + n);
   assert.deepEqual(r.value.violations, once.violations);
+});
+
+test("a track with no usable place takes no other finding of the pours with it", () => {
+  const via = k => ({id: "v" + k, kind: "via", net: "SIG", layer: "Multi", x: 2 + k % 9 * 2, y: 2 + Math.floor(k / 9) * 1.5, diameter: .6, drill: .3});
+  const copper = [[1, 1], [21, 1], [21, 17], [1, 17]], R0 = rules(.2);
+  for (const count of [1, 80]) for (const first of [[NaN, 5], [5, NaN], [5]]) {
+    const d = Waffle.sheet("pcb", "damaged"), session = P.session();
+    d.items = [{...PP.make(copper, {net: "GND", layer: "Top"}), id: "poly"}, ...Array.from({length: count}, (_, k) => via(k))];
+    d.pcbDrawing = {...d.pcbDrawing, pours: [WafflePCBPours.regionLike(null, [copper], "Top", "GND", {polygon: "poly"})]};
+    const sound = P.verify(d, new Map(), R0).violations;
+    assert.equal(sound.length, 2 * count, "each via is too near and a short");
+    const track = {id: "t", kind: "track", net: "SIG", layer: "Top", width: .2, points: [first, [5, 8]]};
+    d.items.push(track);
+    const check = seq => { const it = session.steps(d, new Map(), R0, {key: "k", seq, changes: {ids: new Set(["t"]), items: new Map([["t", track]])}}); let r = it.next(); while (!r.done) r = it.next(); return r.value; };
+    const online = [0, 1, 2].map(check);
+    assert.deepEqual(online.map(r => r.mode), ["full", "full", "incremental"]);
+    for (const r of [P.verify(d, new Map(), R0), ...online]) assert.deepEqual(r.violations, sound, count + " vias, a track from " + first);
+  }
 });
 
 test("pour gaps treat drill holes as voids rather than solid copper", () => {

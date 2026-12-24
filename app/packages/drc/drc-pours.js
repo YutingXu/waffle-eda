@@ -9,7 +9,8 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
 //
 //   WaffleDRCPours.verify(doc, defs, rules, {project, regions?, types?, limit}) → {violations, checked, ms}
 //   WaffleDRCPours.steps(...)   the same as a generator for idle slices (a yield after setup, after each
-//                               region's edge index and every 64 features; no step is long on a 25k board)
+//                               region's edge index, every 64 features and every SLICE operations; no step is
+//                               long on a 25k board)
 //   WaffleDRCPours.session()    online: steps() re-checking only what changed since its last run (below);
 //                               its result adds {mode, objects, why}: "full" or "incremental", the copper
 //                               objects it checked, and why a full run was one
@@ -34,158 +35,340 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
 globalThis.WaffleDRCPours = (() => {
   const G = globalThis, R = () => G.WaffleRules, P = () => G.WafflePCBPours;
   const TYPE = "pourClearance", TITLE = "Pour Clearance";
+  // How much a check does to find which of its points lie in copper before it gives way: points taken and put in order,
+  // rings and edges read, points tested. One count for all regions of a run, so many small ones make no step each.
+  const SLICE = 1 << 16;
 
   // ---------------------------------------------------------------- geometry
   const inside=(x,y,rings)=>rings.reduce((odd,ring)=>odd!==G.WaffleGeometry.inFlatRing(x,y,ring),false);
-  const bandsOf=(rings,h)=>P().edgeBands(rings,h).inside;
-  // The region's edges in a uniform grid, for neighbour queries.
+  // The edges of a region near what is checked, in the shared grid (WaffleGeometry.boxGrid, on typed arrays) for
+  // neighbour queries, and the check's own points for containment (pointTable). A run fills one table for each region
+  // in turn (what it held before is gone), so a check of many regions makes no list, key or box for an edge.
+  // read(rings) takes every edge; read(copper, near) those whose cells meet the cells of `near` (reachOf), inside
+  // whose boxes alone a query may then be made. The points of all features to be measured are given first (points.add),
+  // and prepare(way) answers for them, a step at a time.
+  function edgeTable(cell) {
+    const geometry = G.WaffleGeometry, grid = geometry.boxGrid(cell), points = pointTable(), more = (a, n) => { const b = new Int32Array(Math.max(n, 2 * a.length)); b.set(a); return b; };
+    let source = null, count = 0, ringOf = new Int32Array(256), edgeOf = new Int32Array(256), seen = new Int32Array(256), stamp = 0, visit = null;
+    const once = e => { if (seen[e] === stamp) return; seen[e] = stamp; visit(ringOf[e], edgeOf[e]); };
+    function read(from, near = null) {
+      grid.clear();
+      count = 0;
+      const rings = near ? from.where(near.meets, true) : from;
+      source = near ? from.each : () => from;
+      for (let r = 0; r < rings.length; r++) {
+        const ring = rings[r], n = ring.length >> 1;
+        for (let i = 0; i < n; i++) {
+          const j = i + 1 < n ? i + 1 : 0, ax = ring[2 * i], ay = ring[2 * i + 1], bx = ring[2 * j], by = ring[2 * j + 1];
+          let x0 = ax < bx ? ax : bx, x1 = ax < bx ? bx : ax, y0 = ay < by ? ay : by, y1 = ay < by ? by : ay;
+          if (near) {
+            if (!near.hits(x0, y0, x1, y1)) continue;
+            // (its cells beyond the boxes' are never asked for)
+            const b = near.box;
+            if (x0 < b[0]) x0 = b[0]; if (y0 < b[1]) y0 = b[1]; if (x1 > b[2]) x1 = b[2]; if (y1 > b[3]) y1 = b[3];
+          }
+          if (count === ringOf.length) { ringOf = more(ringOf, count + 1); edgeOf = more(edgeOf, count + 1); }
+          ringOf[count] = r; edgeOf[count] = i;
+          // (x and y change places: the grid walks its rows first, and a query here goes by columns)
+          grid.insert(count++, y0, x0, y1, x1);
+        }
+      }
+      if (seen.length < count) seen = new Int32Array(ringOf.length); else seen.fill(0, 0, count);
+      stamp = 0;
+      return rings;
+    }
+    // Each edge once per query, in the cells' order (columns, then rows) and each cell's in the rings' order.
+    function query(b, fn) {
+      stamp++;
+      visit = fn;
+      grid.walk(b[1], b[0], b[3], b[2], once);
+      visit = null;
+    }
+    return {read, query, points, prepare: way => points.answer(source, way), inside: points.has};
+  }
+  // The region's edges in a uniform grid, for neighbour queries, and its bands for containment at any point.
   function edgeGrid(rings, cell) {
-    const m = new Map(), key = (x, y) => x * 73856093 ^ y * 19349663;
-    for (let r = 0; r < rings.length; r++) {
-      const ring = rings[r], n = ring.length >> 1;
-      for (let i = 0; i < n; i++) {
-        const j = (i + 1) % n, x0 = Math.min(ring[2 * i], ring[2 * j]), x1 = Math.max(ring[2 * i], ring[2 * j]), y0 = Math.min(ring[2 * i + 1], ring[2 * j + 1]), y1 = Math.max(ring[2 * i + 1], ring[2 * j + 1]);
-        for (let x = Math.floor(x0 / cell); x <= Math.floor(x1 / cell); x++) for (let y = Math.floor(y0 / cell); y <= Math.floor(y1 / cell); y++) {
-          const k = key(x, y); let l = m.get(k); if (!l) m.set(k, l = []); l.push(r, i);
+    const table = edgeTable(cell);
+    let bands = null;
+    table.read(rings);
+    const prepare = () => { bands ??= P().edgeBands(rings, cell); };
+    return {inside: (x, y) => { prepare(); return bands.inside(x, y); }, prepare, query: table.query};
+  }
+  // Which of the points of a check lie in a region's copper (even-odd, by rays towards +x), all known before the first
+  // is asked for. The points are the index: they lie in as many rows as there are points, sorted by x in each, and
+  // every edge of the rings a ray can meet comes by once, for the points in its rows up to its right end. So the work
+  // is the edges of those rings and the points beside them, however far an edge reaches, and no edge is kept.
+  // answer() gives way (yields `way`) each SLICE of work. Until it is done has() answers for no point, and start()
+  // begins again; a run abandoned meanwhile takes its table with it.
+  function pointTable() {
+    const {crosses} = G.WaffleGeometry, more = (a, n) => { const b = new a.constructor(Math.max(n, 2 * a.length)); b.set(a); return b; };
+    // xs, ys: the points as given. X, Y, ODD: by row, then x; row k's are from[k] to from[k + 1]. full[k]: the first
+    // row from k on that has any.
+    let n = 0, xs = new Float64Array(64), ys = new Float64Array(64), X = new Float64Array(0), Y = X, ODD, from, full, order;
+    let rows = 0, scale = 0, x0 = 0, y0 = 0, y1 = 0, looks = 0, due = SLICE, ready = false;
+    const row = y => rows > 1 ? Math.min(rows - 1, Math.floor((y - y0) * scale)) : 0;
+    // Begins a slice. tired(): whether one is over, `more` done elsewhere counted, and the next begins.
+    const rest = () => (due = looks + SLICE, true), tired = (more = 0) => (due -= more) <= looks && rest();
+    // The largest x at which a ray may still meet an edge (past rounding).
+    const right = (ax, bx) => (ax > bx ? ax : bx) + 1e-9 * (1 + Math.abs(ax) + Math.abs(bx));
+    function start() { n = rows = 0; ready = false; }
+    // (A point with no place, of a damaged item, is left out: has().)
+    function add(x, y) {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+      due--;
+      if (n === xs.length) { xs = more(xs, n + 1); ys = more(ys, n + 1); }
+      xs[n] = x; ys[n++] = y;
+    }
+    function* sort(way) {
+      x0 = y0 = Infinity; y1 = -Infinity;
+      for (let i = 0; i < n; i++) { if (xs[i] < x0) x0 = xs[i]; if (ys[i] < y0) y0 = ys[i]; if (ys[i] > y1) y1 = ys[i]; }
+      rows = y1 - y0 > 1e-6 && y1 - y0 < Infinity ? n : 1;
+      scale = rows > 1 ? rows / (y1 - y0) : 0;
+      if (X.length < xs.length) { X = new Float64Array(xs.length); Y = new Float64Array(xs.length); ODD = new Uint8Array(xs.length); order = new Int32Array(xs.length); from = new Int32Array(xs.length + 2); full = new Int32Array(xs.length + 1); }
+      else { ODD.fill(0, 0, n); from.fill(0, 0, rows + 2); }
+      // (from[k + 2] counts row k's; filling the rows then moves from[k + 1] from row k's first to its end)
+      for (let i = 0; i < n; i++) from[row(ys[i]) + 2]++;
+      for (let k = 2; k <= rows; k++) from[k + 1] += from[k];
+      for (let i = 0; i < n; i++) order[from[row(ys[i]) + 1]++] = i;
+      // Each row by x: runs of 1, 2, 4 and so on are merged, the left one from X, which is still free. (All points may
+      // lie in one row, and a sort of the language's own cannot give way.)
+      for (let k = 0; k < rows; k++) for (let run = 1, end = from[k + 1]; from[k] + run < end; run *= 2) for (let a = from[k], b = a + run; b < end; a += 2 * run, b = a + run) {
+        looks++;
+        if (xs[order[b - 1]] <= xs[order[b]]) { if (tired()) yield way; continue; }
+        const stop = Math.min(b + run, end);
+        X.set(order.subarray(a, b));
+        for (let to = a, l = 0, r = b; l < run;) {
+          looks++;
+          order[to++] = r < stop && xs[order[r]] < xs[X[l]] ? order[r++] : X[l++];
+          if (tired()) yield way;
         }
       }
+      for (let i = 0; i < n; i++) { X[i] = xs[order[i]]; Y[i] = ys[order[i]]; }
+      full[rows] = rows;
+      for (let k = rows - 1; k >= 0; k--) full[k] = from[k] < from[k + 1] ? k : full[k + 1];
     }
-    let fast = null;
-    return {inside: (x, y) => (fast ??= bandsOf(rings, cell))(x, y), prepare() { fast ??= bandsOf(rings, cell); }, query: gridQuery(m, cell, key, rings)};
-  }
-  // Each edge once per query, in the cells' order: an edge is marked by the query's stamp, at its place
-  // among the rings' edges.
-  const gridQuery = (m, cell, key, rings) => {
-    let at = null, seen = null, stamp = 0;
-    return (b, fn) => {
-      if (!at) { at = new Uint32Array(rings.length + 1); for (let r = 0; r < rings.length; r++) at[r + 1] = at[r] + (rings[r].length >> 1); seen = new Uint32Array(at[rings.length]); }
-      if (++stamp === 0xffffffff) { seen.fill(0); stamp = 1; }
-      for (let x = Math.floor(b[0] / cell); x <= Math.floor(b[2] / cell); x++) for (let y = Math.floor(b[1] / cell); y <= Math.floor(b[3] / cell); y++) {
-        const l = m.get(key(x, y)); if (!l) continue;
-        for (let k = 0; k < l.length; k += 2) { const e = at[l[k]] + l[k + 1]; if (seen[e] === stamp) continue; seen[e] = stamp; fn(l[k], l[k + 1]); }
-      }
-    };
-  };
-  // edgeGrid() for queries inside `area` (boxes) only: the edges whose cells meet the area's cells, in edgeGrid's
-  // order, so every query inside the area visits the same edges in the same order, and the rings they are of (and
-  // the outline, whose first vertex gapTo reads). Its containment test is the same crossing test as edgeBands(),
-  // over the rings that can cross the ray. An online re-check near a few objects reads the rings near them, not the
-  // whole region (copper: geometry.js pouredCopper).
-  function localGrid(copper, cell, area) {
-    const m = new Map(), key = (x, y) => x * 73856093 ^ y * 19349663, at = v => Math.floor(v / cell);
-    const cells = area.map(b => b.map(at)), hits = (x0, y0, x1, y1) => cells.some(c => x0 <= c[2] && x1 >= c[0] && y0 <= c[3] && y1 >= c[1]);
-    const rings = copper.where((x0, y0, x1, y1) => hits(at(x0), at(y0), at(x1), at(y1)), true);
-    for (let r = 0; r < rings.length; r++) {
-      const ring = rings[r], n = ring.length >> 1;
-      for (let i = 0; i < n; i++) {
-        const j = (i + 1) % n, x0 = Math.min(ring[2 * i], ring[2 * j]), x1 = Math.max(ring[2 * i], ring[2 * j]), y0 = Math.min(ring[2 * i + 1], ring[2 * j + 1]), y1 = Math.max(ring[2 * i + 1], ring[2 * j + 1]);
-        const cx0 = at(x0), cx1 = at(x1), cy0 = at(y0), cy1 = at(y1);
-        if (!hits(cx0, cy0, cx1, cy1)) continue;
-        for (let x = cx0; x <= cx1; x++) for (let y = cy0; y <= cy1; y++) {
-          const k = key(x, y); let l = m.get(k); if (!l) m.set(k, l = []); l.push(r, i);
+    // Whether a ray from one of the points can meet these bounds.
+    function met(ax, ay, bx, by) {
+      looks++;
+      const end = right(ax, bx);
+      if (by < y0 || ay > y1 || end < x0) return false;
+      if (n === 1) return true;
+      for (let k = row(ay > y0 ? ay : y0), last = row(by); k <= last; k = full[k + 1])
+        for (let p = from[k], stop = from[k + 1]; p < stop && X[p] <= end; p++) { looks++; if (Y[p] >= ay && Y[p] <= by) return true; }
+      return false;
+    }
+    // An edge against the points of a row from p on, up to its right end or the end of this slice: where to go on, or last.
+    function flip(p, last, end, ax, ay, bx, by) {
+      const stop = Math.min(last, p + due - looks);
+      for (; p < stop && X[p] <= end; p++) { looks++; if (crosses(X[p], Y[p], ax, ay, bx, by)) ODD[p] ^= 1; }
+      return p < stop ? last : p;
+    }
+    // rings(met): the region's rings one by one, with null for one that is known not to meet.
+    function* answer(rings, way) {
+      if (n) yield* sort(way);
+      if (n) for (const ring of rings(met)) {
+        if (tired()) yield way;
+        if (ring) for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+          const ax = ring[i], ay = ring[i + 1], bx = ring[j], by = ring[j + 1], lo = ay < by ? ay : by, hi = ay < by ? by : ay;
+          looks++;
+          if (tired()) yield way;
+          if (n === 1) { if (crosses(X[0], Y[0], ax, ay, bx, by)) ODD[0] ^= 1; continue; }
+          if (hi < y0 || lo > y1) continue;
+          const end = right(ax, bx);
+          if (end < x0) continue;
+          for (let k = row(lo > y0 ? lo : y0), last = row(hi); k <= last; k = full[k + 1]) {
+            looks++;
+            for (let p = from[k]; p < from[k + 1];) { p = flip(p, from[k + 1], end, ax, ay, bx, by); if (tired()) yield way; }
+          }
         }
       }
+      ready = true;
     }
-    const localInside = (x, y) => inside(x, y, copper.where((x0, y0, x1, y1) => y0 <= y && y1 > y && x1 >= x));
-    return {rings, grid: {inside: localInside, prepare() {}, query: gridQuery(m, cell, key, rings)}};
+    // The answer for a point given. (One with no place is in no copper: a ray from it crosses each ring an even number of
+    // times, or none of its edges.)
+    function has(x, y) {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+      if (!ready) throw Error("pointTable: asked before the answer was complete");
+      let k = rows && y >= y0 && y <= y1 ? row(y) : -1, a = k < 0 ? 0 : from[k], b = k < 0 ? 0 : from[k + 1];
+      const end = b;
+      while (a < b) { k = (a + b) >> 1; if (X[k] < x) a = k + 1; else b = k; }
+      while (a < end && X[a] === x && Y[a] !== y) a++;
+      if (!(a < end && X[a] === x)) throw Error("pointTable: a point that was not given");
+      return ODD[a] === 1;
+    }
+    return {start, add, answer, has, tired, get looks() { return looks; }};
   }
-  // Which of two places is reported (rules.js rank): the nearer, and of equally near ones never the first one found,
-  // which would depend on the grid.
-  const FAR = Object.freeze({d: Infinity, at: null, first: 0, second: 0});
-  const nearer = (best, d, at) => { const place = {d, at, first: 0, second: 0}; return R().kit.rank(place, best) < 0 ? place : best; };
+  // Where the boxes of a check are, asked of each ring and edge of a region: hits(x0, y0, x1, y1), whether bounds
+  // meet the grid cells of a box. The boxes are marked on a map, whose sums answer for any bounds at once: a coarse
+  // one when they lie far apart, which also says yes of some bounds that only pass near a box (that costs a look at
+  // an edge no query asks for). meets() is hits() for a ring's bounds: of up to SOME boxes a coarse yes is compared
+  // with each, for it costs a look at every edge of the ring.
+  function reachOf(cell) {
+    const at = v => Math.floor(v / cell);
+    let n = 0, cells = new Float64Array(64), box = [0, 0, 0, 0], unit = 1, w = 0, h = 0, x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    let sum = new Float64Array(0), looks = 0;
+    const SOME = 128, SIDE = 256;
+    const column = c => Math.floor((c - x0) / unit), line = c => Math.floor((c - y0) / unit);
+    function hits(a, b, c, d) {
+      const ax = at(a), ay = at(b), bx = at(c), by = at(d);
+      looks++;
+      if (ax > x1 || bx < x0 || ay > y1 || by < y0) return false;
+      const i0 = column(Math.max(ax, x0)), i1 = column(Math.min(bx, x1)) + 1, j0 = line(Math.max(ay, y0)) * w, j1 = (line(Math.min(by, y1)) + 1) * w;
+      return sum[j1 + i1] - sum[j0 + i1] - sum[j1 + i0] + sum[j0 + i0] > 0;
+    }
+    function among(ax, ay, bx, by) {
+      for (let k = 0; k < 4 * n; k += 4) { looks++; if (ax <= cells[k + 2] && bx >= cells[k] && ay <= cells[k + 3] && by >= cells[k + 1]) return true; }
+      return false;
+    }
+    const meets = (a, b, c, d) => hits(a, b, c, d) && (unit === 1 || n === 1 || n > SOME || among(at(a), at(b), at(c), at(d)));
+    function start() { n = 0; x0 = y0 = Infinity; x1 = y1 = -Infinity; }
+    function add(b, by) {
+      if (4 * n + 4 > cells.length) { const c = new Float64Array(2 * cells.length); c.set(cells); cells = c; }
+      const k = 4 * n++;
+      cells[k] = at(b[0] - by); cells[k + 1] = at(b[1] - by); cells[k + 2] = at(b[2] + by); cells[k + 3] = at(b[3] + by);
+      if (cells[k] < x0) x0 = cells[k]; if (cells[k + 1] < y0) y0 = cells[k + 1]; if (cells[k + 2] > x1) x1 = cells[k + 2]; if (cells[k + 3] > y1) y1 = cells[k + 3];
+    }
+    function ready() {
+      box = [x0 * cell, y0 * cell, (x1 + 1) * cell, (y1 + 1) * cell];
+      const side = Math.min(SIDE, 8 * Math.ceil(Math.sqrt(n)));
+      unit = Math.max(1, Math.ceil(Math.max(x1 - x0 + 1, y1 - y0 + 1) / side));
+      w = column(x1) + 3; h = line(y1) + 3;
+      if (sum.length < w * h) sum = new Float64Array(w * h); else sum.fill(0, 0, w * h);
+      // The corners of each box, one line and column in. Summed once they say how many boxes cover each cell, and
+      // summed again how many of all cells up to each.
+      for (let k = 0; k < 4 * n; k += 4) {
+        const i0 = column(cells[k]) + 1, i1 = column(cells[k + 2]) + 2, j0 = (line(cells[k + 1]) + 1) * w, j1 = (line(cells[k + 3]) + 2) * w;
+        sum[j0 + i0]++; sum[j0 + i1]--; sum[j1 + i0]--; sum[j1 + i1]++;
+      }
+      for (let pass = 0; pass < 2; pass++) {
+        for (let k = 1; k < w * h; k++) if (k % w) sum[k] += sum[k - 1];
+        for (let k = w; k < w * h; k++) sum[k] += sum[k - w];
+      }
+      return api;
+    }
+    const api = {start, add, ready, hits, meets, get box() { return box; }, get looks() { return looks; }};
+    return api;
+  }
+  // gapTo's numbers while it measures one feature: the gap found, its place, a bore's nearest axis point, a point of
+  // copper (borePlace, copperPoint).
+  const M = new Float64Array(7), GAP = 0, AX = 1, AY = 2, FX = 3, FY = 4, CX = 5, CY = 6, Q = [0, 0], CLEAR = Object.freeze({d: Infinity, at: null});
+  // Takes a gap and its place in place of those in M: the nearer and, of equally near ones, the place of the least x,
+  // then y (rules.js rank), never the first one found, which would depend on the grid.
+  function closer(d, x, y) {
+    if (d < M[GAP] || d === M[GAP] && (x < M[AX] || x === M[AX] && y < M[AY])) { M[GAP] = d; M[AX] = x; M[AY] = y; }
+  }
+  // How far a point is from a bore's axis, whose nearest point is left in M.
+  function boreGap(p, x, y) {
+    const a = p.boreAxis ? p.boreAxis[0] : p.at, b = p.boreAxis ? p.boreAxis.at(-1) : p.at, dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+    const t = l2 < 1e-18 ? 0 : Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / l2));
+    M[FX] = l2 < 1e-18 ? a[0] : a[0] + t * dx; M[FY] = l2 < 1e-18 ? a[1] : a[1] + t * dy;
+    return Math.hypot(x - M[FX], y - M[FY]);
+  }
+  // The place `r` from the bore's axis towards x, y, which is d from it.
+  function borePlace(p, x, y, d, r) {
+    const fx = M[FX], fy = M[FY];
+    let nx = 1, ny = 0;
+    if (d > 1e-9) { nx = (x - fx) / d; ny = (y - fy) / d; }
+    else {
+      const a = p.boreAxis ? p.boreAxis[0] : p.at, b = p.boreAxis ? p.boreAxis.at(-1) : p.at, dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy);
+      if (l > 1e-9) { nx = -dy / l; ny = dx / l; }
+    }
+    M[CX] = fx + nx * r; M[CY] = fy + ny * r;
+  }
+  // The points gapTo asks a region's copper about for a feature, into the region's table.
+  function askOf(points, f) {
+    for (const p of f.pieces || [f]) { copperPoint(p); points.add(M[CX], M[CY]); }
+  }
+  // A point of a feature's copper, in M: its core's first vertex, or one past its bore.
+  function copperPoint(p) {
+    const c = p.core;
+    let k = 0, d = 0;
+    if (p.bore) {
+      d = boreGap(p, c[0][0], c[0][1]);
+      for (let i = 1; i < c.length; i++) { const e = boreGap(p, c[i][0], c[i][1]); if (e > d) { k = i; d = e; } }
+      if (!(d >= p.bore)) {
+        d = boreGap(p, c[k][0], c[k][1]);
+        borePlace(p, c[k][0], c[k][1], d, (p.bore + d + p.radius) / 2);
+        return;
+      }
+    }
+    M[CX] = c[k][0]; M[CY] = c[k][1];
+  }
+  // Whether two spans on x and two on y are farther apart than `far` (plain comparisons: this is asked of every edge).
+  function apart(ax0, ay0, ax1, ay1, bx0, by0, bx1, by1, far) {
+    const gx = ax0 > bx1 ? ax0 - bx1 : bx0 > ax1 ? bx0 - ax1 : 0, gy = ay0 > by1 ? ay0 - by1 : by0 > ay1 ? by0 - ay1 : 0;
+    return gx * gx + gy * gy > far * far;
+  }
   // The gap between a DRC feature (convex pieces grown by a radius) and the poured region.
   function gapTo(f, rings, grid, need) {
-    const project = (q, u, v) => {
-      const dx = v[0] - u[0], dy = v[1] - u[1], l2 = dx * dx + dy * dy;
-      if (l2 < 1e-18) return u;
-      const t = Math.max(0, Math.min(1, ((q[0] - u[0]) * dx + (q[1] - u[1]) * dy) / l2));
-      return [u[0] + t * dx, u[1] + t * dy];
-    };
-    const boreDist = (p, pt) => {
-      const ax = p.boreAxis || [p.at], f0 = project(pt, ax[0], ax.at(-1));
-      return {f: f0, d: Math.hypot(pt[0] - f0[0], pt[1] - f0[1])};
-    };
-    const boreNormal = p => {
-      const ax = p.boreAxis || [p.at], dx = ax.at(-1)[0] - ax[0][0], dy = ax.at(-1)[1] - ax[0][1], l = Math.hypot(dx, dy);
-      return l > 1e-9 ? [-dy / l, dx / l] : [1, 0];
-    };
-    const copperPoint = p => {
-      if (!p.bore) return p.core[0];
-      let far = p.core[0], bd = boreDist(p, far);
-      for (let i = 1; i < p.core.length; i++) {
-        const cur = boreDist(p, p.core[i]);
-        if (cur.d > bd.d) { far = p.core[i]; bd = cur; }
-      }
-      if (bd.d >= p.bore) return far;
-      const n = bd.d > 1e-9 ? [(far[0] - bd.f[0]) / bd.d, (far[1] - bd.f[1]) / bd.d] : boreNormal(p);
-      const r = (p.bore + bd.d + p.radius) / 2;
-      return [bd.f[0] + n[0] * r, bd.f[1] + n[1] * r];
-    };
-    if (f.regions && rings.length) {
-      const inRing = G.WaffleGeometry.inRing, q = [rings[0][0], rings[0][1]];
+    const outline = rings[0], K = R().kit, {closestEnd, nearest} = G.WaffleGeometry;
+    if (f.regions && outline) {
+      const inRing = G.WaffleGeometry.inRing, q = [outline[0], outline[1]];
       if (f.regions.some(({outer, holes}) => inRing(q, outer) && !holes.some(h => inRing(q, h)))) return {d: 0, at: q};
     }
-    const pieces = f.pieces || [f], bound = {d: Infinity};
-    let best = FAR;
-    for (const p of pieces) {
-      const K = R().kit, cp = copperPoint(p);
-      // Copper of the feature inside the poured area, or the area inside the feature.
-      if ((!p.bore || boreDist(p, cp).d >= p.bore) && (grid?.inside ? grid.inside(cp[0], cp[1]) : inside(cp[0], cp[1], rings))) return {d: 0, at: cp};
-      if (p.core.length > 2 && rings.length) {
-        const q = [rings[0][0], rings[0][1]];
-        if ((!p.bore || boreDist(p, q).d >= p.bore) && K.containsConvex(q, p.core)) return {d: 0, at: q};
-      }
-      const reach = p.radius + Math.min(need, best.d);
+    M[GAP] = Infinity;
+    let p = null, cx0 = 0, cy0 = 0, cx1 = 0, cy1 = 0, sides = 0;
+    const box = [0, 0, 0, 0];
+    const edge = (r, i) => {
+      const ring = rings[r], j = 2 * i + 2 < ring.length ? i + 1 : 0, ax = ring[2 * i], ay = ring[2 * i + 1], bx = ring[2 * j], by = ring[2 * j + 1];
       // (An edge whose bounds are farther from the core's, or a side's from the edge's, than the nearest found,
       // past rounding, cannot be nearer.)
-      let cx0 = Infinity, cy0 = Infinity, cx1 = -Infinity, cy1 = -Infinity;
-      for (const q of p.core) { if (q[0] < cx0) cx0 = q[0]; if (q[0] > cx1) cx1 = q[0]; if (q[1] < cy0) cy0 = q[1]; if (q[1] > cy1) cy1 = q[1]; }
-      grid.query([p.box[0] - need, p.box[1] - need, p.box[2] + need, p.box[3] + need], (r, i) => {
-        const ring = rings[r], n = ring.length >> 1, j = (i + 1) % n;
-        if (!p.bore && best.d < Infinity) {
-          const ax = ring[2 * i], ay = ring[2 * i + 1], bx = ring[2 * j], by = ring[2 * j + 1];
-          const gx = Math.max(0, Math.min(ax, bx) - cx1, cx0 - Math.max(ax, bx)), gy = Math.max(0, Math.min(ay, by) - cy1, cy0 - Math.max(ay, by));
-          if (Math.hypot(gx, gy) - p.radius > best.d + 1e-9) return;
-        }
-        const a = [ring[2 * i], ring[2 * i + 1]], b = [ring[2 * j], ring[2 * j + 1]];
-        if (p.bore) {
-          const da = boreDist(p, a), db = boreDist(p, b);
-          if (da.d < p.bore && db.d < p.bore) {
-            const far = da.d >= db.d ? {pt: a, ...da} : {pt: b, ...db}, d = Math.max(0, p.bore - far.d);
-            if (d <= best.d) {
-              const dir = far.d > 1e-9 ? [(far.pt[0] - far.f[0]) / far.d, (far.pt[1] - far.f[1]) / far.d] : boreNormal(p);
-              const off = (p.bore + far.d) / 2;
-              best = nearer(best, d, [far.f[0] + off * dir[0], far.f[1] + off * dir[1]]);
-            }
-            return;
+      const ex0 = ax < bx ? ax : bx, ey0 = ay < by ? ay : by, ex1 = ax < bx ? bx : ax, ey1 = ay < by ? by : ay;
+      if (!p.bore && M[GAP] < Infinity && apart(ex0, ey0, ex1, ey1, cx0, cy0, cx1, cy1, M[GAP] + p.radius + 1e-9)) return;
+      if (p.bore) {
+        const da = boreGap(p, ax, ay), db = boreGap(p, bx, by);
+        if (da < p.bore && db < p.bore) {
+          const first = da >= db, d = Math.max(0, p.bore - (first ? da : db));
+          if (d <= M[GAP]) {
+            const x = first ? ax : bx, y = first ? ay : by, off = boreGap(p, x, y);
+            borePlace(p, x, y, off, (p.bore + off) / 2);
+            closer(d, M[CX], M[CY]);
           }
+          return;
         }
-        for (let e = 0, ne = K.sideCount(p); e < ne; e++) {
-          const sa = K.sideA(p, e), sb = K.sideB(p, e);
-          if (best.d < Infinity) {
-            const gx = Math.max(0, Math.min(a[0], b[0]) - Math.max(sa[0], sb[0]), Math.min(sa[0], sb[0]) - Math.max(a[0], b[0]));
-            const gy = Math.max(0, Math.min(a[1], b[1]) - Math.max(sa[1], sb[1]), Math.min(sa[1], sb[1]) - Math.max(a[1], b[1]));
-            if (Math.hypot(gx, gy) - p.radius > best.d + 1e-9) continue;
-          }
-          // (Past a gap found, the closest pair is sought below it, with room for rounding: a pair no nearer
-          // gives the bound back, and the gap is compared as before.)
-          if (best.d < Infinity) bound.d = best.d + p.radius + 1e-9;
-          const c = best.d < Infinity ? G.WaffleGeometry.closestSegments(sa, sb, a, b, bound) : G.WaffleGeometry.closestSegments(sa, sb, a, b);
-          if (c === bound) continue;
-          const d = Math.max(0, c.d - p.radius);
-          if (d <= best.d) best = nearer(best, d, [(c.pa[0] + c.pb[0]) / 2, (c.pa[1] + c.pb[1]) / 2]);
-        }
-      });
-      void reach;
-      if (!best.d) return best;
+      }
+      for (let e = 0; e < sides; e++) {
+        const sa = K.sideA(p, e), sb = K.sideB(p, e), px = sa[0], py = sa[1], qx = sb[0], qy = sb[1], found = M[GAP] < Infinity;
+        if (found && apart(ex0, ey0, ex1, ey1, px < qx ? px : qx, py < qy ? py : qy, px < qx ? qx : px, py < qy ? qy : py, M[GAP] + p.radius + 1e-9)) continue;
+        // (Past a gap found, the closest pair is sought below it, with room for rounding: a pair no nearer
+        // gives none, and the gap is compared as before.)
+        const end = closestEnd(px, py, qx, qy, ax, ay, bx, by, found ? M[GAP] + p.radius + 1e-9 : Infinity, !found);
+        if (!end) continue;
+        const d = nearest[0] > p.radius ? nearest[0] - p.radius : 0;
+        if (!(d <= M[GAP])) continue;
+        const x = end === 1 ? px : end === 2 ? qx : end === 3 ? ax : end === 4 ? bx : nearest[1], y = end === 1 ? py : end === 2 ? qy : end === 3 ? ay : end === 4 ? by : nearest[2];
+        closer(d, (x + nearest[1]) / 2, (y + nearest[2]) / 2);
+      }
+    };
+    const pieces = f.pieces, count = pieces ? pieces.length : 1;
+    for (let k = 0; k < count; k++) {
+      p = pieces ? pieces[k] : f;
+      // Copper of the feature inside the poured area, or the area inside the feature.
+      copperPoint(p);
+      const x = M[CX], y = M[CY];
+      if ((!p.bore || boreGap(p, x, y) >= p.bore) && (grid.inside ? grid.inside(x, y) : inside(x, y, rings))) return {d: 0, at: [x, y]};
+      const core = p.core;
+      if (core.length > 2 && outline) {
+        Q[0] = outline[0]; Q[1] = outline[1];
+        if ((!p.bore || boreGap(p, Q[0], Q[1]) >= p.bore) && K.containsConvex(Q, core)) return {d: 0, at: [Q[0], Q[1]]};
+      }
+      cx0 = cy0 = Infinity; cx1 = cy1 = -Infinity;
+      for (let i = 0; i < core.length; i++) { const q = core[i]; if (q[0] < cx0) cx0 = q[0]; if (q[0] > cx1) cx1 = q[0]; if (q[1] < cy0) cy0 = q[1]; if (q[1] > cy1) cy1 = q[1]; }
+      sides = K.sideCount(p);
+      box[0] = p.box[0] - need; box[1] = p.box[1] - need; box[2] = p.box[2] + need; box[3] = p.box[3] + need;
+      grid.query(box, edge);
+      if (!M[GAP]) break;
     }
-    return best;
+    return M[GAP] < Infinity ? {d: M[GAP], at: [M[AX], M[AY]]} : CLEAR;
   }
 
+  // Which of two places of poured regions is reported (rules.js rank), as closer().
+  const FAR = Object.freeze({d: Infinity, at: null, first: 0, second: 0});
+  const nearer = (best, d, at) => { const place = {d, at, first: 0, second: 0}; return R().kit.rank(place, best) < 0 ? place : best; };
   // The gap between two poured regions, as {d, at} (at: null where they are need apart or more): one with its rings and
-  // edge grid, the other's copper read within area (boxes). Two whose edges do not meet overlap only where one holds the other.
-  function pouredGap(rings, grid, region, need, area) {
-    const {pouredCopper, closestSegments} = G.WaffleGeometry, copper = pouredCopper(P(), region), first = copper.first, x = rings[0][0], y = rings[0][1];
+  // edge grid, the other's copper (geometry.js pouredCopper) read within area (boxes). Two whose edges do not meet overlap only where one holds the other.
+  function pouredGap(rings, grid, copper, need, area) {
+    const {closestSegments} = G.WaffleGeometry, first = copper.first, x = rings[0][0], y = rings[0][1];
     if (grid.inside(first[0], first[1])) return {d: 0, at: [first[0], first[1]]};
     if (inside(x, y, copper.where((x0, y0, x1, y1) => y0 <= y && y1 > y && x1 >= x))) return {d: 0, at: [x, y]};
     const meets = (x0, y0, x1, y1) => area.some(b => x0 <= b[2] && x1 >= b[0] && y0 <= b[3] && y1 >= b[1]);
@@ -411,6 +594,43 @@ globalThis.WaffleDRCPours = (() => {
     return {larger: (a, b) => size(a) - size(b) || first(a, b), placeOf,
       contacts: facts => facts.filter(e => e.touch).map(e => ({e, place: placeOf(e)})).sort((a, b) => K.rank(a.place, b.place)).map(({e}) => e)};
   }
+  // What a run of the check reads copper with: the tables that hold one region after another (none outlives the run).
+  // reach, cell, gcell: checker()'s; planeOf: naming()'s; holes: some Clearance rule has a hole cell.
+  function reader({reach, cell, gcell, planeOf, holes}) {
+    const table = edgeTable(gcell), areas = reachOf(gcell), {points} = table;
+    let listed = 0;
+    // The records of a list whose boxes meet a box: of many, by an index, for every region asks.
+    const finder = list => {
+      if (list.length > 64) { const at = G.WaffleSpatial.create(list, rec => rec.box, cell); return q => at.query(q); }
+      return q => (listed += list.length, list).filter(({box}) => !(box[0] > q[2] || box[2] < q[0] || box[1] > q[3] || box[3] < q[1]));
+    };
+    // A region's rings, a step at a time, for measuring it against records (list) and other regions (others, their
+    // copper): its edges into the table, and the answers for the points gapTo() and pouredGap() ask it about. near:
+    // null for all of the region's copper, else the boxes, beside those of the records, that the edges are read near.
+    function* read(r, copper, list, others, near, way) {
+      if (near) {
+        areas.start();
+        for (const {box} of list) areas.add(box, reach);
+        for (const box of near) areas.add(box, 0);
+      }
+      const before = areas.looks, rings = near ? table.read(copper, areas.ready()) : table.read(copper);
+      // (a re-check of many small regions does not give way at each)
+      if (points.tired(areas.looks - before) || !near) yield way;
+      points.start();
+      for (const {f} of list) {
+        if (f.keepout) continue;
+        const plane = f.planeHole && planeOf(r);
+        if (!plane) askOf(points, f);
+        if (f.planeHole && (plane || holes)) askOf(points, f.planeHole);
+        if (points.tired()) yield way;
+      }
+      for (const {first} of others) points.add(first[0], first[1]);
+      yield* table.prepare(way);
+      if (!near) yield way;
+      return rings;
+    }
+    return {table, finder, read, looks: () => areas.looks + points.looks + listed};
+  }
   // One check of the board's poured copper, for a batch and the online session: what it reads once, region() and
   // outside() that measure, and findings() that turns what they found into violations. A fact found is {region, rec,
   // cx, cy} (rec: what the region was measured against; cx, cy: the cell of the region's scan that holds it) with
@@ -426,14 +646,15 @@ globalThis.WaffleDRCPours = (() => {
     const {pourOf, planeOf, planeGap, label, about} = naming(K, polygons);
     const edgeRecords = (edges?.features || []).map((f, k) => ({id: null, ref: EDGE + "#" + k, seq: k, f, edge: true, net: null, span: [0, 127], box: f.box}));
     const {larger, placeOf, contacts} = placing(K, places);
-    let byBox = null;
+    const {table, finder, read, looks} = reader({reach, cell, gcell, planeOf, holes: on.clearance && rules("clearance").some(r => K.clearanceLimit(r, "poly", "hole") > 0)});
+    let byBox = null, work = 0;
     const near = box => (byBox ??= G.WaffleSpatial.create(regions, r => r.bounds, cell)).query(box);
     const partners = r => (on.clearance || on.short) && readable(r) ? near(grown(r.bounds)).filter(o => o !== r && K.copperIndex(o.layer) === K.copperIndex(r.layer) &&
       (o.polygon == null || o.polygon !== r.polygon) && ((o.net || "") !== (r.net || "") || on.short && !o.net) && readable(o)) : NONE;
 
     // A poured region against one object: found(fact) for a gap below the Clearance rule and for a contact with
     // copper of another net. A hole's violation (what "Hole clearance") is kept apart from its land's (keyOf()).
-    function against(r, idx, rings, grid, rec, found) {
+    function against(r, idx, rings, rec, found) {
       const {f} = rec, b = r.bounds, net = r.net || "", hole = f.ck === "hole", pour = pourOf(r);
       if (idx < f.span[0] || idx > f.span[1] || ties && ties.skip(pour, f)) return false;
       // (a hole of another net with a land on this layer: the land's finding covers it)
@@ -448,7 +669,7 @@ globalThis.WaffleDRCPours = (() => {
       const need = !rule ? 0 : plane && Number.isFinite(plane.clearance) && plane.clearance >= 0 ? plane.clearance : K.clearanceGap(rule, "poly", f.ck);
       const violation = (g, need, what) => tooNear(K, r, rule, f.id, label(r) + " ↔ " + f.label + (what === "Hole clearance" ? " hole" : ""), what, g, need,
         {otherAt: f.at || g.at, ...about(r, [r.net, f.net])});
-      const g = gapTo(plane ? f.planeHole : f, rings, grid, touches ? Math.max(need, 2 * CONTACT) : need);
+      const g = gapTo(plane ? f.planeHole : f, rings, table, touches ? Math.max(need, 2 * CONTACT) : need);
       const v = rule && violation(g, need, plane ? "Plane clearance" : hole ? "Hole clearance" : "Pour clearance");
       if (v) found({v});
       if (touches && g.d <= CONTACT) found({touch: g.at, label: f.label});
@@ -457,7 +678,7 @@ globalThis.WaffleDRCPours = (() => {
       // wherever that reaches past its land (as the pour engine cuts it), where the rule authors
       // one (rules.js clearanceLimit: no Hole cell, no hole clearance).
       const holeNeed = !plane && f.planeHole ? K.clearanceLimit(rule, "poly", "hole") ?? 0 : 0;
-      const w = holeNeed > need + K.EPS && violation(gapTo(f.planeHole, rings, grid, holeNeed), holeNeed, "Hole clearance");
+      const w = holeNeed > need + K.EPS && violation(gapTo(f.planeHole, rings, table, holeNeed), holeNeed, "Hole clearance");
       if (w) found({v: w});
       return true;
     }
@@ -471,10 +692,10 @@ globalThis.WaffleDRCPours = (() => {
     // A pour is filled right up to it, so an edge with arcs is near enough only beyond what its sides may be off by.
     const edgeRule = r => C.first("boardOutlineClearance", pourOf(r)), edgeNeed = (r, rule) => { const own = planeOf(r)?.boardClearance; return Number.isFinite(own) ? own : rule.gap; };
     const edgeFinding = (r, rule, title, g, need) => tooNear(K, r, rule, null, label(r) + title, "Board edge", g, need, {type: "boardOutlineClearance", typeTitle: R().types.boardOutlineClearance.title, ...about(r)});
-    function nearEdge(r, rings, grid, rec, found) {
+    function nearEdge(r, rings, rec, found) {
       const rule = edgeRule(r), need = rule ? edgeNeed(r, rule) : 0;
       if (!(need > 0)) return false;
-      const g = gapTo(rec.f, rings, grid, need), v = g.d + edges.slack < need && edgeFinding(r, rule, " ↔ " + rec.f.label, g, need);
+      const g = gapTo(rec.f, rings, table, need), v = g.d + edges.slack < need && edgeFinding(r, rule, " ↔ " + rec.f.label, g, need);
       if (v) found({v});
       return true;
     }
@@ -485,12 +706,12 @@ globalThis.WaffleDRCPours = (() => {
       if (v) facts.push({region: r, rec: {ref: EDGE, edge: true, seq: LAST}, cx: LAST, cy: 0, v});
     }
     // Two poured regions of a layer, within area (boxes) where one is given: the first with its rings and grid.
-    function between(r, idx, rings, grid, {other, area}, found) {
+    function between(r, idx, rings, {other, area}, copper, found) {
       const a = pourOf(r), b = pourOf(other), sameNet = (r.net || "") === (other.net || "");
       if (ties && ties.skip(a, b)) return;
       const rule = on.clearance && !sameNet ? C.clearanceRule(a, b) : null, plane = rule && planeGap(r, other), need = rule ? plane ?? K.clearanceGap(rule, "poly", "poly") : 0;
       if (!rule && !on.short) return;
-      const g = pouredGap(rings, grid, other, Math.max(need, on.short ? 2 * CONTACT : 0), area || [grown(r.bounds)]);
+      const g = pouredGap(rings, table, copper, Math.max(need, on.short ? 2 * CONTACT : 0), area || [grown(r.bounds)]);
       if (!g.at) return;
       const [x, y] = whose(r) < whose(other) ? [r, other] : [other, r];
       const v = rule && tooNear(K, x, rule, y.polygon ?? null, label(x) + " ↔ " + label(y), plane == null ? "Pour clearance" : "Plane clearance", g, need,
@@ -498,35 +719,34 @@ globalThis.WaffleDRCPours = (() => {
       if (v) found({v});
       if (on.short && g.d <= CONTACT) found({touch: g.at});
     }
-    // One region against records in the region's scan order (its cells by x then y, then the board order) and
-    // against other regions (pairs), with the whole region's edge grid, or one around what it is measured against.
-    // Gives whether the region holds copper that was read.
-    function* region(r, recs, pairs, facts, whole) {
+    // One region against the records near it (find) in the region's scan order (its cells by x then y, then the board
+    // order) and against other regions (pairs), with all of the region's edges (whole) or those around what it is
+    // measured against. Gives whether the region holds copper that was read.
+    function* region(r, find, pairs, facts, whole) {
       const idx = K.copperIndex(r.layer);
       if (idx == null) return false;
       const b = r.bounds, rx0 = Math.floor((b[0] - reach) / cell), ry0 = Math.floor((b[1] - reach) / cell);
-      const list = recs.filter(({box, net, span}) => !(box[0] > b[2] + reach || box[2] < b[0] - reach || box[1] > b[3] + reach || box[3] < b[1] - reach) &&
-        (net !== (r.net || "") || on.short && !net) && idx >= span[0] && idx <= span[1]);
+      const met = find ? find(grown(b)) : NONE;
       // An online re-check reads only the regions near what it re-checks.
-      if (!whole && !list.length && !pairs.length) return false;
-      if (!readable(r)) return false;
+      if (!whole && !met.length && !pairs.length || !readable(r)) return false;
+      const list = met.filter(({net, span}) => (net !== (r.net || "") || on.short && !net) && idx >= span[0] && idx <= span[1]);
       const copper = whole ? P().contours(r) : G.WaffleGeometry.pouredCopper(P(), r);
       if (!list.length && !pairs.length) return true;
-      const {rings, grid} = whole ? {rings: copper, grid: edgeGrid(copper, gcell)} :
-        localGrid(copper, gcell, list.map(({box}) => grown(box)).concat(pairs.flatMap(({other, area}) => area || [grown(other.bounds)])));
-      if (whole) { yield {region: r, part: true}; grid.prepare(); yield {region: r, part: true}; }
+      // (each let go once compared: it holds the rings read of it)
+      const others = pairs.map(({other}) => G.WaffleGeometry.pouredCopper(P(), other)), way = {region: r, part: true};
+      const rings = yield* read(r, copper, list, others, whole ? null : pairs.flatMap(({other, area}) => area || [grown(other.bounds)]), way);
       const order = list.map(rec => ({region: r, rec, cx: Math.max(Math.floor(rec.box[0] / cell), rx0), cy: Math.max(Math.floor(rec.box[1] / cell), ry0)})).sort(scanOrder);
       const keep = e => x => facts.push({...e, ...x});
-      let work = 0, feature = null;
+      let feature = null;
       for (const e of order) {
         const found = keep(e), {rec} = e;
-        const measured = rec.edge ? nearEdge(r, rings, grid, rec, found) : rec.f.keepout ? inKeepout(r, feature ??= rec.f.draw.pouredFeature(r), rec, found) : against(r, idx, rings, grid, rec, found);
-        if (measured && ++work % 64 === 0) yield {region: r, part: true};   // a large region takes many slices
+        const measured = rec.edge ? nearEdge(r, rings, rec, found) : rec.f.keepout ? inKeepout(r, feature ??= rec.f.draw.pouredFeature(r), rec, found) : against(r, idx, rings, rec, found);
+        if (measured && ++work % 64 === 0) yield way;   // a large region takes many slices
       }
       for (const pair of pairs) {
         const [region, other] = whose(r) < whose(pair.other) ? [r, pair.other] : [pair.other, r];
-        between(r, idx, rings, grid, pair, keep({region, rec: {other}, cx: LAST, cy: LAST}));
-        yield {region: r, part: true};
+        between(r, idx, rings, pair, others.shift(), keep({region, rec: {other}, cx: LAST, cy: LAST}));
+        yield way;
       }
       return true;
     }
@@ -539,15 +759,15 @@ globalThis.WaffleDRCPours = (() => {
     }
     // Every region against every record: gives the regions read, and joined()'s answer.
     function* all(recs, facts) {
-      const list = [...recs.values()].flat().concat(edgeRecords), spatial = G.WaffleSpatial.create(list, rec => rec.box, cell);
+      const list = [...recs.values()].flat().concat(edgeRecords), find = finder(list);
       let checked = 0;
       yield {part: true};
       for (const r of regions) {
         outside(r, facts);
-        if (yield* region(r, spatial.query(grown(r.bounds)), partners(r).filter(o => larger(r, o) > 0).map(other => ({other})), facts, true)) checked++;
+        if (yield* region(r, find, partners(r).filter(o => larger(r, o) > 0).map(other => ({other})), facts, true)) checked++;
         yield {region: r};
       }
-      return {checked, ...yield* joined(facts, {of: ref => recs.get(itemOf(ref)).filter(rec => rec.ref === ref), near: spatial.query})};
+      return {checked, ...yield* joined(facts, {of: ref => recs.get(itemOf(ref)).filter(rec => rec.ref === ref), near: find})};
     }
     // One finding per pour (per region, of copper without one) and object, at the place that ranks first, in the order of the
     // regions and their scans (joined() has sorted them); then the Short-Circuit findings of the contacts, by place.
@@ -561,7 +781,7 @@ globalThis.WaffleDRCPours = (() => {
         .map(v => ({...v, poured: true, layer, ...(loose.length && {copper: [...new Set(loose)].join(" ")})})));
       return [...on.clearance ? ownClearances(K, C, polygons) : [], ...[...best.values()].map(({v}) => v), ...shorts];
     }
-    return {reach, cell, gcell, edgeRecords, grown, near, partners, larger, region, outside, all, joined, findings, places};
+    return {reach, cell, gcell, edgeRecords, grown, near, partners, larger, region, outside, all, joined, findings, places, finder, looks};
   }
   function* steps(doc, defs, rules, o = {}) {
     const t0 = Date.now(), K = R()?.kit, out = [], cap = o.limit ?? 2000, facts = [];
@@ -597,7 +817,7 @@ globalThis.WaffleDRCPours = (() => {
   // A run re-checks the copper objects of the changed items, of the items the scope table names
   // (rules.js membership), the objects within the rule's reach of copper that changed
   // (WafflePCBPours.copperChange) and every finding of a polygon whose regions were replaced,
-  // against the regions near them (localGrid), and replaced regions against the poured copper near what
+  // against the regions near them (edgeTable, reachOf), and replaced regions against the poured copper near what
   // changed of either (pairsOf). Anything else or anything unknown (a first run,
   // other inputs, rules, polygons, a scope answer of all) is a full run.
   // The session is updated only when a run completes, so an abandoned run changes nothing; a run
@@ -605,8 +825,11 @@ globalThis.WaffleDRCPours = (() => {
   // Objects are keyed by item and rank among the item's copper objects (steps(): the object index),
   // and findings are ordered as steps() orders them: by their first violating region, then the first
   // grid cell of that region's scan holding the object, then the object's place on the board.
+  // Each run has tables of its own for the copper it reads (edgeTable, reachOf), and none outlives it.
   function session() {
-    let st = null;
+    // looks: the comparisons the last completed run made with boxes, edges and points, and of points in order, before
+    // it measured a gap (tests).
+    let st = null, looks = 0;
     // Whether a box of the board's objects holds an object's copper; one it does not hold is asked of every query.
     // (To 1e-6 mm: a finding is short of its clearance by more than EPS, ten times that, so its box is found.)
     const holds = (b, recs) => !!b && recs.every(({box}) => b[0] - 1e-6 <= box[0] && b[1] - 1e-6 <= box[1] && b[2] + 1e-6 >= box[2] && b[3] + 1e-6 >= box[3]);
@@ -758,10 +981,11 @@ globalThis.WaffleDRCPours = (() => {
         objects = both.length;
         const before = new Set(st.read.regions), pairs = all === st.pours ? new Map() : pairsOf(check, regions, copper.changes, before);
         yield {part: true};
+        const any = both.length ? check.finder(both) : null, changed = recs === both ? any : recs.length ? check.finder(recs) : null;
         for (const r of regions) {
-          const list = replaced.has(r.polygon) ? both : recs, compared = pairs.get(r) || NONE;
+          const find = replaced.has(r.polygon) ? any : changed, compared = pairs.get(r) || NONE;
           if (!before.has(r)) check.outside(r, facts);
-          if ((list.length || compared.length) && (yield* check.region(r, list, compared, facts, false))) checked++;
+          if ((find || compared.length) && (yield* check.region(r, find, compared, facts, false))) checked++;
         }
         for (const e of st.facts) if (!ids.has(e.rec.id) && !refs.has(e.rec.ref) && !(again.has(e.rec.ref) && replaced.has(e.region.polygon)) &&
           check.places.has(e.region) && (!e.rec.other || check.places.has(e.rec.other))) facts.push(e);
@@ -793,6 +1017,7 @@ globalThis.WaffleDRCPours = (() => {
         next = {loose};
         if (byItem.repeats) { out.push(...check.findings(facts, runOf).slice(0, cap)); st = null; return {...done(checked, mode), objects, why: "objects share an id"}; }
       }
+      looks = check.looks();
       out.push(...check.findings(facts, runOf).slice(0, cap));
       for (const e of facts) e.rec.f = null;
       // The first completed run of a session keeps its journal position and nothing else: a board that
@@ -803,9 +1028,9 @@ globalThis.WaffleDRCPours = (() => {
         {cold: true, seq: o.seq ?? null, cursor};
       return {...done(checked, mode), objects, ...(why && mode === "full" && {why})};
     }
-    return {steps: run, reset() { st = null; }, since: () => st?.seq ?? null,
+    return {steps: run, reset() { st = null; }, looks: () => looks, since: () => st?.seq ?? null,
       size: () => st && !st.cold ? {items: st.own?.size() ?? 0, findings: st.facts.length} : null};
   }
 
-  return Object.freeze({TYPE, TITLE, verify, steps, session, gapTo, inside, edgeGrid, bands: bandsOf});
+  return Object.freeze({TYPE, TITLE, verify, steps, session, gapTo, inside, pointTable, edgeGrid});
 })();
