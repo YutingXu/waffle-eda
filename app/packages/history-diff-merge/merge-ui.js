@@ -107,6 +107,7 @@ globalThis.WaffleMergeUI = (() => {
     const K = G.WaffleUIKit || await G.WaffleLazy.need("WaffleUIKit");
     // Field captions as Compare shows them.
     const {fieldLabel} = G.WaffleDiffModel || await G.WaffleLazy.need("WaffleDiffModel");
+    if (!G.WaffleRigidFlex && [o.base, o.ours, o.theirs].some(p => p.documents?.some(d => M().flexStack(d.stackup)))) await G.WaffleLazy.need("WaffleRigidFlex");
     if (!current()) return null;
     const result = M().merge(o.base, o.ours, o.theirs, {nativeConflicts:o.nativeConflicts});
     const labels = {base: "Base", ours: "Ours", theirs: "Theirs", ...(o.labels || {})};
@@ -123,7 +124,7 @@ globalThis.WaffleMergeUI = (() => {
       note: oneKind && (kinds.has("modified-both") ? "Each was changed on both sides." : oneKind + ".")}, conflictList);
     const renames = Object.entries({...result.renames.ours, ...result.renames.theirs}), renum = result.renumbered || [];
     if (renames.length) conflicts.querySelector(".ui-section-head").after(el("p", "Net renames carried into the other side's new objects: " + renames.map(([a, b]) => a + " → " + b).join(", "), "ui-section-note"));
-    if (renum.length) conflicts.querySelector(".ui-section-head").after(el("p", "Both sides added the same designator; theirs renumbered: " + renum.slice(0, 12).map(r => r.from + " → " + r.to).join(", ") + (renum.length > 12 ? " …" : ""), "ui-section-note"));
+    if (renum.length) conflicts.querySelector(".ui-section-head").after(el("p", "Both sides added the same designator or name; theirs renumbered: " + renum.slice(0, 12).map(r => r.from + " → " + r.to).join(", ") + (renum.length > 12 ? " …" : ""), "ui-section-note"));
     const merged = result.changes.slice(0, 400).map(c => K.row({title: c.label, detail: [c.status, c.docName].filter(Boolean).join(" · "),
       meta: c.side === "both" ? "Both" : c.side === "ours" ? "Ours" : "Theirs"}));
     if (result.changes.length > 400) merged.push(K.row({title: "… and " + (result.changes.length - 400) + " more"}));
@@ -181,7 +182,7 @@ globalThis.WaffleMergeUI = (() => {
         return;
       }
       const title = el("h3", [noun(c), c.name].filter(Boolean).join(" "), "ui-section-title");
-      const about = el("p", [c.docName, (STATUS[c.status] || c.status).toLowerCase(), c.fields?.length ? "conflicting: " + c.fields.join(", ") : ""].filter(Boolean).join(" · "), "mg-about");
+      const about = el("p", [c.docName, (STATUS[c.status] || c.status).toLowerCase(), c.fields?.length ? "conflicting: " + c.fields.join(", ") : "", c.reason && "merged together: " + c.reason].filter(Boolean).join(" · "), "mg-about");
       const cols = el("div", null, "mg-cols");
       const picture = sketch(c);
       if (picture) {
