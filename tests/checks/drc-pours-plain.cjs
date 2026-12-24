@@ -1,7 +1,8 @@
 "use strict";
 // The pour clearance check (app/packages/drc/drc-pours.js) against a plain one written here: every edge of every
 // region against every feature, with no map, grid, point table or pruning, and with its own distances. The findings
-// must be the same to the bit, their places too, on random boards through edits, refills and whole checks.
+// must be the same to the bit, their places too, on random boards through edits, refills and whole checks. Before that,
+// the check's table of points (pointTable) against the crossing of every edge, and what it does between two steps.
 // Run: node tests/checks/drc-pours-plain.cjs
 const assert = require("node:assert/strict"), root = require("node:path").resolve(__dirname, "../..");
 require(root + "/tests/e2e/modules.cjs").load(root);
@@ -141,6 +142,76 @@ for (const clear of [.2, .35]) {
     assert.deepEqual([own.violations.length, own.checked], [0, 1], "copper of the pour's own net: the region counts as checked");
   }
   console.log("ok - an edge just inside the clearance is found on every side (" + checks + " at a clearance of " + clear + ")");
+}
+{
+  // Which points lie in copper: the table against inside(), on rings and points that lie on their vertices, right ends,
+  // edges and level edges, one rounding step to either side of them, in one row, far off, and nowhere.
+  const r = random(7), table = D.pointTable(), n = {points: 0, inside: 0, ways: 0, none: 0};
+  const next = v => { if (!v) return r.pick([5e-324, -5e-324]); const f = new Float64Array([v]), b = new BigInt64Array(f.buffer); b[0] += r() < .5 ? 1n : -1n; return f[0]; };
+  for (let k = 0; k < 5000; k++) {
+    const o = r.pick([0, 0, 1e3, -1e6, 1e9]), oy = r.pick([0, o, -o]), s = r.pick([.001, 1, 10, 500]), snap = r() < .5 ? v => Math.round(v * 4 / s) * s / 4 : v => v, big = k % 500 === 0;
+    const rings = Array.from({length: r.pick([1, 1, 2, 12])}, () => {
+      const m = r.pick([1, 2, 3, 4, 9, 60, big ? 5000 : 30]), cx = r.range(-s, s), cy = r.range(-s, s), q = s * r.pick([.05, .5, 1.5]), g = [];
+      for (let i = 0; i < m; i++) { const a = i / m * 2 * Math.PI, z = q * (r() < .5 ? 1 : r()); g.push(o + snap(cx + z * Math.cos(a)), oy + snap(cy + z * Math.sin(a) * r.pick([1, 1, 0]))); }
+      return Float64Array.from(r() < .2 ? [...g, g[0], g[1]] : g);
+    });
+    const flat = r() < .15 ? oy + snap(r.range(-s, s)) : null, pts = Array.from({length: r.pick([1, 1, 2, 3, 20, big ? 4000 : 50])}, () => {
+      const g = r.pick(rings), a = 2 * r.int(g.length >> 1), b = (a + 2) % g.length, t = r(), on = [g[a] + t * (g[b] - g[a]), g[a + 1] + t * (g[b + 1] - g[a + 1])];
+      const p = r.pick([[g[a], g[a + 1]], [Math.max(g[a], g[b]), g[a + 1]], [(g[a] + g[b]) / 2, (g[a + 1] + g[b + 1]) / 2], on, [next(on[0]), on[1]], [r.range(o - 2 * s, o + 2 * s), g[a + 1]],
+        [o + snap(r.range(-2 * s, 2 * s)), oy + snap(r.range(-2 * s, 2 * s))], [next(g[a]), g[a + 1]], [g[a], next(g[a + 1])], [0, -0]]);
+      return flat == null ? p : [p[0], flat + (r() < .3 ? r.pick([0, 1e-7, 9e-7]) : 0)];
+    });
+    if (r() < .1) pts.push([o + 40 * s, oy + 4000 * s]);
+    // (an edge from far to the left ends here: its crossing, near that end, may be rounded to beyond it)
+    if (r() < .5) { const x = s * r() * .001, y = oy + s * r(), far = x - s * r.range(1, 900); rings.push(Float64Array.of(far, y - s, x, y, far, y + s * r())); for (const past of [0, 1e-16, 1e-15, 1e-14, 1e-13]) pts.push([x + past * s, next(y)], [x + past * s, y + r.range(-1e-13, 1e-13) * s]); }
+    if (r() < .1) pts.push(r.pick([[1e308, -1e308], [-1e308, oy]]), [o, 1e308]);
+    // (a damaged item's: it is no error, and spoils no other point's answer)
+    if (r() < .2) { pts.push(r.pick([[NaN, oy], [o, NaN], [Infinity, oy], [-Infinity, rings[0][1]], [o, undefined], [o, -Infinity]])); n.none++; }
+    const boxes = rings.map(g => { const x = g.filter((_, i) => !(i % 2)), y = g.filter((_, i) => i % 2); return [Math.min(...x), Math.min(...y), Math.max(...x), Math.max(...y)]; });
+    table.start();
+    for (const q of pts) table.add(...q);
+    for (const way of table.answer(r() < .3 ? () => rings : met => rings.map((g, i) => met(...boxes[i]) ? g : null), "way")) { assert.equal(way, "way"); n.ways++; }
+    for (const q of pts) { const is = D.inside(...q, rings); assert.equal(table.has(...q), is, "rings " + k + ", point " + q); n.points++; if (is) n.inside++; }
+    // (one never given is a mistake of the caller)
+    const [x, y] = pts[0];
+    if (Number.isFinite(x + y) && !pts.some(q => q[0] === x + s && q[1] === y)) assert.throws(() => table.has(x + s, y), /not given/);
+    for (const q of pts.slice(-3)) { table.start(); table.add(...q); for (const way of table.answer(() => rings, 1)) n.ways += way; assert.equal(table.has(...q), D.inside(...q, rings), "rings " + k + ", point " + q + " alone"); }
+  }
+  assert.ok(n.inside > 5000 && n.ways > 20 && n.none > 500, JSON.stringify(n));
+  console.log("ok - the table of points answers as the crossing of every edge does: " + JSON.stringify(n));
+}
+{
+  // The table gives way after a fixed amount of work, whatever is large: the points of one row in no order, the edges of
+  // one ring, how many rings there are, those beside a crowded row that no point meets. (What it may do beyond that is
+  // to look for a point that one ring meets.) Until it is done it answers for none, and it can begin again half way.
+  const SLICE = 65536, r = random(3), slots = (n, y0, y1) => Array.from({length: n}, (_, k) => Float64Array.of(20 + k, y0, 20.1 + k, y0, 20.1 + k, y1, 20 + k, y1));
+  const row = (n, y = () => 50) => Array.from({length: n}, (_, k) => [r.range(0, 10), y(k)]), comb = Float64Array.from({length: 400000}, (_, i) => i % 2 ? i % 4 === 1 ? 40 : 60 : 10 + i * 1e-5);
+  const bounds = g => { const b = [Infinity, Infinity, -Infinity, -Infinity]; g.forEach((v, i) => { b[i % 2] = Math.min(b[i % 2], v); b[2 + i % 2] = Math.max(b[2 + i % 2], v); }); return b; };
+  const cases = {"a crowded row": [row(100000), [comb.slice(0, 40)], 4e6], "a row in order": [row(150000).sort((a, b) => a[0] - b[0]), [comb.slice(0, 8)], 8e5], "tall slots beside a row": [row(4000), slots(1000, 2, 98), 9e6], "one point beside a comb": [[[5, 50]], [comb], 2.1e5], "many points beside a comb": [row(20), [comb], 5e6],
+    "many small rings": [row(20), slots(200000, 45, 48), 2.1e5], "rings that no point of the row meets": [[...row(4000, k => 50 + k * 1e-6), [5, 3000]], slots(1000, 50.1, 50.5), 4.1e6]};
+  for (const [name, [pts, rings, most]] of Object.entries(cases)) {
+    const table = D.pointTable(), boxes = rings.map(bounds), lie = met => rings.map((g, k) => met(...boxes[k]) ? g : null), some = pts.filter((_, k) => k % Math.ceil(pts.length / 10) === 0);
+    let look = 0;
+    const one = function* (met) { for (let k = 0; k < rings.length; k++) { const from = table.looks, meets = met(...boxes[k]); look = Math.max(look, table.looks - from); yield meets ? rings[k] : null; } };
+    table.start(); for (const q of pts) table.add(...q);
+    let was = table.looks, longest = 0, ways = 0;
+    const cut = () => { longest = Math.max(longest, table.looks - was); was = table.looks; }, first = was;
+    for (const way of table.answer(one, "way")) { cut(); if (!ways++) assert.throws(() => table.has(...pts[0]), /complete/, name + ", " + way); }
+    cut();
+    const total = was - first;
+    assert.ok(longest <= SLICE + look + 2 && ways <= Math.ceil((total + pts.length) / SLICE), name + ": " + longest + " at once, " + ways + " times, of " + total);
+    assert.ok(ways && total < most, name + ": " + total);
+    for (const q of some) assert.equal(table.has(...q), D.inside(...q, rings), name);
+    // Stopped half way and begun again with other points beside other copper: nothing of the first is left.
+    table.start(); for (const q of pts) table.add(...q);
+    for (let it = table.answer(lie, 0), k = 0; k <= ways >> 1; k++) it.next();
+    table.start(); for (const q of [[15, 50], [25, 50.5], [5, 50]]) table.add(...q);
+    assert.throws(() => table.has(15, 50), /complete/);
+    const other = [Float64Array.of(0, 0, 16, 0, 16, 100, 0, 100)];
+    for (const way of table.answer(() => other)) assert.fail("a small answer gives way: " + way);
+    assert.deepEqual([[15, 50], [25, 50.5], [5, 50]].map(q => table.has(...q)), [true, false, true], name);
+  }
+  console.log("ok - the table of points gives way after a fixed amount of work, and begins again half way");
 }
 const totals = {findings: 0, holes: 0, full: 0, incremental: 0};
 for (let seed = 1; seed <= 90; seed++) {

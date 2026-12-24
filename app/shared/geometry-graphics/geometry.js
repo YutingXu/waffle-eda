@@ -537,11 +537,12 @@ globalThis.WaffleGeometry = (() => {
     return part;
   }
   /**
-   * A poured region for a check near it, which decodes only the copper it reaches: {outline, first, count, box, where}.
+   * A poured region for a check near it, which decodes only the copper it reaches: {outline, first, count, box, where, each}.
    * outline: the bounds of its outline (the first ring); first: that ring's first vertex; count: its vertices; box: the
    * bounds of all rings; where(hits, always): the rings, in order, whose bounds hits(x0, y0, x1, y1) holds for (as it
-   * then must for any bounds around those), and the outline in any case with `always`. (A region held as text is one
-   * part, decoded at once.) pours: the pour module (WafflePCBPours).
+   * then must for any bounds around those), and the outline in any case with `always`; each(hits): where(hits) ring by ring,
+   * with null for one whose bounds do not meet, for a caller that stops between them. (A region held as text is one part,
+   * decoded at once.) pours: the pour module (WafflePCBPours).
    */
   function pouredCopper(pours, region) {
     const copper = pours.copperOf(region), read = [];
@@ -555,7 +556,12 @@ globalThis.WaffleGeometry = (() => {
       });
       return out;
     };
-    return {outline: [...parts[0].boxes.subarray(0, 4)], first: parts[0].first, count: parts.reduce((n, p) => n + p.count, 0), box: unionBox(parts.map(p => p.box)), where};
+    function* each(hits) {
+      for (const [j, {box, boxes: b, read: decode}] of parts.entries()) {
+        if (hits(...box)) for (let k = 0; 4 * k < b.length; k++) yield hits(b[4 * k], b[4 * k + 1], b[4 * k + 2], b[4 * k + 3]) ? (read[j] ??= decode())[k] : null;
+      }
+    }
+    return {outline: [...parts[0].boxes.subarray(0, 4)], first: parts[0].first, count: parts.reduce((n, p) => n + p.count, 0), box: unionBox(parts.map(p => p.box)), where, each};
   }
   return {...base, simplifyPolyline, polylineLength, polylineDistance, pouredCopper, create, createAffine3D, affine3D: createAffine3D()};
 })();

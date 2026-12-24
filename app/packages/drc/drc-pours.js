@@ -8,7 +8,8 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
 //
 //   WaffleDRCPours.verify(doc, defs, rules, {project, regions?, polygons?, limit}) → {violations, checked, ms}
 //   WaffleDRCPours.steps(...)   the same as a generator for idle slices (a yield after setup, after each
-//                               region's edge index and every 64 features; no step is long on a 25k board)
+//                               region's edge index, every 64 features and every SLICE operations; no step is
+//                               long on a 25k board)
 //   WaffleDRCPours.session()    online: steps() re-checking only what changed since its last run (below);
 //                               its result adds {mode, objects, why}: "full" or "incremental", the copper
 //                               objects it checked, and why a full run was one
@@ -27,6 +28,9 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
 globalThis.WaffleDRCPours = (() => {
   const G = globalThis, R = () => G.WaffleRules, P = () => G.WafflePCBPours;
   const TYPE = "pourClearance", TITLE = "Pour Clearance";
+  // How much a check does to find which of its points lie in copper before it gives way: points taken and put in order,
+  // rings and edges read, points tested. One count for all regions of a run, so many small ones make no step each.
+  const SLICE = 1 << 16;
 
   // ---------------------------------------------------------------- geometry
   const inside=(x,y,rings)=>rings.reduce((odd,ring)=>odd!==G.WaffleGeometry.inFlatRing(x,y,ring),false);
@@ -35,7 +39,7 @@ globalThis.WaffleDRCPours = (() => {
   // in turn (what it held before is gone), so a check of many regions makes no list, key or box for an edge.
   // read(rings) takes every edge; read(copper, near) those whose cells meet the cells of `near` (reachOf), inside
   // whose boxes alone a query may then be made. The points of all features to be measured are given first (points.add),
-  // and prepare() answers for them.
+  // and prepare(way) answers for them, a step at a time.
   function edgeTable(cell) {
     const geometry = G.WaffleGeometry, grid = geometry.boxGrid(cell), points = pointTable(), more = (a, n) => { const b = new Int32Array(Math.max(n, 2 * a.length)); b.set(a); return b; };
     let source = null, count = 0, ringOf = new Int32Array(256), edgeOf = new Int32Array(256), seen = new Int32Array(256), stamp = 0, visit = null;
@@ -43,7 +47,7 @@ globalThis.WaffleDRCPours = (() => {
     function read(from, near = null) {
       release();
       const rings = near ? from.where(near.meets, true) : from;
-      source = near ? from.where : () => from;
+      source = near ? from.each : () => from;
       for (let r = 0; r < rings.length; r++) {
         const ring = rings[r], n = ring.length >> 1;
         for (let i = 0; i < n; i++) {
@@ -74,7 +78,7 @@ globalThis.WaffleDRCPours = (() => {
     }
     // Lets the region go, and says how many entries the longest of its lists has room for (an edge is in a cell at least).
     function release() { grid.clear(); count = 0; source = null; return Math.max(grid.held, points.held); }
-    return {cell, read, query, points, prepare: () => points.answer(source), inside: points.has, release};
+    return {cell, read, query, points, prepare: way => points.answer(source, way), inside: points.has, release};
   }
   // The region's edges in a uniform grid, for neighbour queries, and its bands for containment at any point.
   function edgeGrid(rings, cell) {
@@ -88,24 +92,31 @@ globalThis.WaffleDRCPours = (() => {
   // is asked for. The points are the index: they lie in as many rows as there are points, sorted by x in each, and
   // every edge of the rings a ray can meet comes by once, for the points in its rows up to its right end. So the work
   // is the edges of those rings and the points beside them, however far an edge reaches, and no edge is kept.
+  // answer() gives way (yields `way`) each SLICE of work. Until it is done has() answers for no point, and start()
+  // begins again; a run abandoned meanwhile takes its table with it.
   function pointTable() {
     const {crosses} = G.WaffleGeometry, more = (a, n) => { const b = new a.constructor(Math.max(n, 2 * a.length)); b.set(a); return b; };
     // xs, ys: the points as given. X, Y, ODD: by row, then x; row k's are from[k] to from[k + 1]. full[k]: the first
     // row from k on that has any.
     let n = 0, xs = new Float64Array(64), ys = new Float64Array(64), X = new Float64Array(0), Y = X, ODD, from, full, order;
-    let rows = 0, scale = 0, x0 = 0, y0 = 0, y1 = 0, looks = 0;
-    const row = y => Math.min(rows - 1, Math.floor((y - y0) * scale));
+    let rows = 0, scale = 0, x0 = 0, y0 = 0, y1 = 0, looks = 0, due = SLICE, ready = false;
+    const row = y => rows > 1 ? Math.min(rows - 1, Math.floor((y - y0) * scale)) : 0;
+    // Begins a slice. tired(): whether one is over, `more` done elsewhere counted, and the next begins.
+    const rest = () => (due = looks + SLICE, true), tired = (more = 0) => (due -= more) <= looks && rest();
     // The largest x at which a ray may still meet an edge (past rounding).
     const right = (ax, bx) => (ax > bx ? ax : bx) + 1e-9 * (1 + Math.abs(ax) + Math.abs(bx));
-    function start() { n = rows = 0; }
+    function start() { n = rows = 0; ready = false; }
+    // (A point with no place, of a damaged item, is left out: has().)
     function add(x, y) {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+      due--;
       if (n === xs.length) { xs = more(xs, n + 1); ys = more(ys, n + 1); }
       xs[n] = x; ys[n++] = y;
     }
-    function sort() {
+    function* sort(way) {
       x0 = y0 = Infinity; y1 = -Infinity;
       for (let i = 0; i < n; i++) { if (xs[i] < x0) x0 = xs[i]; if (ys[i] < y0) y0 = ys[i]; if (ys[i] > y1) y1 = ys[i]; }
-      rows = y1 - y0 > 1e-6 ? n : 1;
+      rows = y1 - y0 > 1e-6 && y1 - y0 < Infinity ? n : 1;
       scale = rows > 1 ? rows / (y1 - y0) : 0;
       if (X.length < xs.length) { X = new Float64Array(xs.length); Y = new Float64Array(xs.length); ODD = new Uint8Array(xs.length); order = new Int32Array(xs.length); from = new Int32Array(xs.length + 2); full = new Int32Array(xs.length + 1); }
       else { ODD.fill(0, 0, n); from.fill(0, 0, rows + 2); }
@@ -113,7 +124,19 @@ globalThis.WaffleDRCPours = (() => {
       for (let i = 0; i < n; i++) from[row(ys[i]) + 2]++;
       for (let k = 2; k <= rows; k++) from[k + 1] += from[k];
       for (let i = 0; i < n; i++) order[from[row(ys[i]) + 1]++] = i;
-      for (let k = 0; k < rows; k++) if (from[k + 1] - from[k] > 1) order.subarray(from[k], from[k + 1]).sort((a, b) => xs[a] - xs[b]);
+      // Each row by x: runs of 1, 2, 4 and so on are merged, the left one from X, which is still free. (All points may
+      // lie in one row, and a sort of the language's own cannot give way.)
+      for (let k = 0; k < rows; k++) for (let run = 1, end = from[k + 1]; from[k] + run < end; run *= 2) for (let a = from[k], b = a + run; b < end; a += 2 * run, b = a + run) {
+        looks++;
+        if (xs[order[b - 1]] <= xs[order[b]]) { if (tired()) yield way; continue; }
+        const stop = Math.min(b + run, end);
+        X.set(order.subarray(a, b));
+        for (let to = a, l = 0, r = b; l < run;) {
+          looks++;
+          order[to++] = r < stop && xs[order[r]] < xs[X[l]] ? order[r++] : X[l++];
+          if (tired()) yield way;
+        }
+      }
       for (let i = 0; i < n; i++) { X[i] = xs[order[i]]; Y[i] = ys[order[i]]; }
       full[rows] = rows;
       for (let k = rows - 1; k >= 0; k--) full[k] = from[k] < from[k + 1] ? k : full[k + 1];
@@ -128,26 +151,38 @@ globalThis.WaffleDRCPours = (() => {
         for (let p = from[k], stop = from[k + 1]; p < stop && X[p] <= end; p++) { looks++; if (Y[p] >= ay && Y[p] <= by) return true; }
       return false;
     }
-    // rings(met): the region's rings, those that do not meet left out where that is known.
-    function answer(rings) {
-      if (!n) return;
-      sort();
-      const read = rings(met);
-      if (n === 1) { ODD[0] = inside(X[0], Y[0], read) ? 1 : 0; for (const ring of read) looks += ring.length >> 1; return; }
-      for (const ring of read) for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
-        const ax = ring[i], ay = ring[i + 1], bx = ring[j], by = ring[j + 1], lo = ay < by ? ay : by, hi = ay < by ? by : ay;
-        looks++;
-        if (hi < y0 || lo > y1) continue;
-        const end = right(ax, bx);
-        if (end < x0) continue;
-        for (let k = row(lo > y0 ? lo : y0), last = row(hi); k <= last; k = full[k + 1]) {
+    // An edge against the points of a row from p on, up to its right end or the end of this slice: where to go on, or last.
+    function flip(p, last, end, ax, ay, bx, by) {
+      const stop = Math.min(last, p + due - looks);
+      for (; p < stop && X[p] <= end; p++) { looks++; if (crosses(X[p], Y[p], ax, ay, bx, by)) ODD[p] ^= 1; }
+      return p < stop ? last : p;
+    }
+    // rings(met): the region's rings one by one, with null for one that is known not to meet.
+    function* answer(rings, way) {
+      if (n) yield* sort(way);
+      if (n) for (const ring of rings(met)) {
+        if (tired()) yield way;
+        if (ring) for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+          const ax = ring[i], ay = ring[i + 1], bx = ring[j], by = ring[j + 1], lo = ay < by ? ay : by, hi = ay < by ? by : ay;
           looks++;
-          for (let p = from[k], stop = from[k + 1]; p < stop && X[p] <= end; p++) { looks++; if (crosses(X[p], Y[p], ax, ay, bx, by)) ODD[p] ^= 1; }
+          if (tired()) yield way;
+          if (n === 1) { if (crosses(X[0], Y[0], ax, ay, bx, by)) ODD[0] ^= 1; continue; }
+          if (hi < y0 || lo > y1) continue;
+          const end = right(ax, bx);
+          if (end < x0) continue;
+          for (let k = row(lo > y0 ? lo : y0), last = row(hi); k <= last; k = full[k + 1]) {
+            looks++;
+            for (let p = from[k]; p < from[k + 1];) { p = flip(p, from[k + 1], end, ax, ay, bx, by); if (tired()) yield way; }
+          }
         }
       }
+      ready = true;
     }
-    // The answer for a point given.
+    // The answer for a point given. (One with no place is in no copper: a ray from it crosses each ring an even number of
+    // times, or none of its edges.)
     function has(x, y) {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+      if (!ready) throw Error("pointTable: asked before the answer was complete");
       let k = rows && y >= y0 && y <= y1 ? row(y) : -1, a = k < 0 ? 0 : from[k], b = k < 0 ? 0 : from[k + 1];
       const end = b;
       while (a < b) { k = (a + b) >> 1; if (X[k] < x) a = k + 1; else b = k; }
@@ -155,7 +190,7 @@ globalThis.WaffleDRCPours = (() => {
       if (!(a < end && X[a] === x)) throw Error("pointTable: a point that was not given");
       return ODD[a] === 1;
     }
-    return {start, add, answer, has, get held() { return xs.length; }, get looks() { return looks; }};
+    return {start, add, answer, has, rest, tired, get held() { return xs.length; }, get looks() { return looks; }};
   }
   // Where the boxes of a check are, asked of each ring and edge of a region: hits(x0, y0, x1, y1), whether bounds
   // meet the grid cells of a box. The boxes are marked on a map, whose sums answer for any bounds at once: a coarse
@@ -390,14 +425,16 @@ globalThis.WaffleDRCPours = (() => {
     const holeNeed = !plane && f.planeHole ? K.clearanceLimit(r, "poly", "hole") ?? 0 : 0;
     return holeNeed > need + K.EPS ? report(gapTo(f.planeHole, rings, grid, holeNeed), holeNeed, "Hole clearance", true) : false;
   }
-  // The points of every feature that pair() may measure against a region (holes: some rule has a hole cell).
-  function ask(points, K, planeIds, holes, region, idx, features) {
+  // The points of every feature that pair() may measure against a region (holes: some rule has a hole cell), a step at
+  // a time as prepare().
+  function* ask(points, K, planeIds, holes, region, idx, features, way) {
     points.start();
     for (const f of features) {
       if (idx < f.span[0] || idx > f.span[1] || f.net === (region.net || "") && !(f.ck === "hole" && f.plated === false)) continue;
       const plane = f.planeHole && planeIds.has(region.polygon);
       if (!plane) askOf(points, f);
       if (f.planeHole && (plane || holes)) askOf(points, f.planeHole);
+      if (points.tired()) yield way;
     }
   }
   const holeCells = (K, CR) => CR.some(r => K.clearanceLimit(r, "poly", "hole") > 0);
@@ -447,18 +484,18 @@ globalThis.WaffleDRCPours = (() => {
       if (!rings?.length) continue;
       // Still count the same readable copper regions and yield between them.
       if (zero) { checked++; yield {region}; continue; }
-      const pour = pourOf(region), b = region.bounds, seen = new Set();
+      const pour = pourOf(region), b = region.bounds, seen = new Set(), way = {region, part: true};
       grid.read(rings);
-      yield {region, part: true};
+      yield way;
       for (let x = Math.floor((b[0] - reach) / cell); x <= Math.floor((b[2] + reach) / cell); x++) for (let y = Math.floor((b[1] - reach) / cell); y <= Math.floor((b[3] + reach) / cell); y++)
         for (const n of fgrid.get(fk(x, y)) || []) seen.add(n);
-      ask(grid.points, K, planeIds, holes, region, idx, [...seen].map(n => F[n]));
-      grid.prepare();
-      yield {region, part: true};
+      yield* ask(grid.points, K, planeIds, holes, region, idx, [...seen].map(n => F[n]), way);
+      yield* grid.prepare(way);
+      yield way;
       for (const n of seen) {
         const f = F[n], v = pair(K, C, ties, planeIds, reach, region, idx, pour, rings, grid, f, polygons);
         if (v === null) continue;
-        if (++work % 64 === 0) yield {region, part: true};   // a large region takes many slices
+        if (++work % 64 === 0) yield way;   // a large region takes many slices
         if (!v) continue;
         const key = pairKey(region.polygon, f.obj, v), prev = best.get(key);
         if (!prev || v.actual < prev.actual) best.set(key, v);
@@ -503,7 +540,7 @@ globalThis.WaffleDRCPours = (() => {
   function session({keep = 1 << 17} = {}) {
     // spare: the edge table and the map of boxes the last completed run read regions into. A run takes them, so one
     // begun while another is under way has its own. looks: the comparisons the last completed run made with boxes,
-    // edges and points before it measured a gap (tests).
+    // edges and points, and of points in order, before it measured a gap (tests).
     let st = null, spare = null, looks = 0;
     const cellsOf = (box, cell) => [Math.floor(box[0] / cell), Math.floor(box[1] / cell), Math.floor(box[2] / cell), Math.floor(box[3] / cell)];
     // Copper object records by item (an item's copper objects are consecutive); null when an id repeats (keys
@@ -622,8 +659,9 @@ globalThis.WaffleDRCPours = (() => {
       const scanOrder = (a, b) => a.cx - b.cx || a.cy - b.cy || (a.rec.id === b.rec.id ? 0 : itemIndex(a.rec.id) - itemIndex(b.rec.id)) || a.rec.seq - b.rec.seq;
       const holes = holeCells(K, CR), {table, areas} = spare?.table.cell === gcell ? spare : {table: edgeTable(gcell), areas: reachOf(gcell)};
       spare = null;
+      table.points.rest();
       const looked = areas.looks + table.points.looks;
-      let listed = 0;
+      let listed = 0, work = 0;
       // The records of a list whose boxes meet a box: of many, by an index, for every region asks.
       const finder = list => {
         if (list.length > 64) { const at = G.WaffleSpatial.create(list, rec => rec.box, cell); return q => at.query(q); }
@@ -650,16 +688,16 @@ globalThis.WaffleDRCPours = (() => {
           // (a barrel wider than its land is a record of its own: ordered())
           for (const {rec} of order) areas.add(rec.box, reach);
         }
-        const pour = pourOf(r), rings = full ? table.read(copper) : table.read(copper, areas.ready());
-        yield {region: r, part: true};
-        ask(table.points, K, planeIds, holes, r, idx, order.map(e => e.rec.f));
-        table.prepare();
-        yield {region: r, part: true};
-        let work = 0;
+        const pour = pourOf(r), before = areas.looks, rings = full ? table.read(copper) : table.read(copper, areas.ready()), way = {region: r, part: true};
+        // (a re-check of many small regions does not give way at each)
+        if (table.points.tired(areas.looks - before) || full) yield way;
+        yield* ask(table.points, K, planeIds, holes, r, idx, order.map(e => e.rec.f), way);
+        yield* table.prepare(way);
+        if (full) yield way;
         for (const e of order) {
           const v = pair(K, C, ties, planeIds, reach, r, idx, pour, rings, table, e.rec.f, polygons);
           if (v === null) continue;
-          if (++work % 64 === 0) yield {region: r, part: true};
+          if (++work % 64 === 0) yield way;
           if (v) found(e, v);
         }
         return true;
@@ -783,5 +821,5 @@ globalThis.WaffleDRCPours = (() => {
       size: () => st && !st.cold ? {items: st.own?.size() ?? 0, findings: st.entries.size} : null};
   }
 
-  return Object.freeze({TYPE, TITLE, verify, steps, session, gapTo, inside, edgeGrid});
+  return Object.freeze({TYPE, TITLE, verify, steps, session, gapTo, inside, pointTable, edgeGrid});
 })();

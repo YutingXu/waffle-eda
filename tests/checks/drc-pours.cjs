@@ -468,6 +468,24 @@ test("verification runs in small steps (a large region is many idle slices)", ()
   assert.deepEqual(r.value.violations, once.violations);
 });
 
+test("a track with no usable place takes no other finding of the pours with it", () => {
+  const via = k => ({id: "v" + k, kind: "via", net: "SIG", layer: "Multi", x: 2 + k % 9 * 2, y: 2 + Math.floor(k / 9) * 1.5, diameter: .6, drill: .3});
+  const copper = [[1, 1], [21, 1], [21, 17], [1, 17]], R0 = rules(.2);
+  for (const count of [1, 80]) for (const first of [[NaN, 5], [5, NaN], [5]]) {
+    const d = Waffle.sheet("pcb", "damaged"), session = P.session();
+    d.items = [{...PP.make(copper, {net: "GND", layer: "Top"}), id: "poly"}, ...Array.from({length: count}, (_, k) => via(k))];
+    d.pcbDrawing = {...d.pcbDrawing, pours: [WafflePCBPours.regionLike(null, [copper], "Top", "GND", {polygon: "poly"})]};
+    const sound = P.verify(d, new Map(), R0).violations;
+    assert.equal(sound.length, count);
+    const track = {id: "t", kind: "track", net: "SIG", layer: "Top", width: .2, points: [first, [5, 8]]};
+    d.items.push(track);
+    const check = seq => { const it = session.steps(d, new Map(), R0, {key: "k", seq, changes: {ids: new Set(["t"]), items: new Map([["t", track]])}}); let r = it.next(); while (!r.done) r = it.next(); return r.value; };
+    const online = [0, 1, 2].map(check);
+    assert.deepEqual(online.map(r => r.mode), ["full", "full", "incremental"]);
+    for (const r of [P.verify(d, new Map(), R0), ...online]) assert.deepEqual(r.violations, sound, count + " vias, a track from " + first);
+  }
+});
+
 test("pour gaps treat drill holes as voids rather than solid copper", () => {
   const encodeIsland = (layer, net, pts) => {
     const v = new DataView(new ArrayBuffer(4 + 16 * pts.length));
