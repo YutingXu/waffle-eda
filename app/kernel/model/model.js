@@ -3,6 +3,7 @@ globalThis.Waffle = (() => {
   if (!globalThis.WaffleUUID && typeof require === "function") require("../../shared/encoding-crypto/uuid-v7.js");
   if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("../records/revision-record.js");
   if (!globalThis.WaffleLayers && typeof require === "function") require("./layers.js");
+  if (!globalThis.WaffleCopper && typeof require === "function") require("../geometry/copper.js");
   if (!globalThis.WafflePackedBoard && typeof require === "function") require("./packed-board.js");
   let allocateId = globalThis.WaffleUUID.next;
   const id = () => allocateId();

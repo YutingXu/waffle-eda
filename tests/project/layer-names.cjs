@@ -349,15 +349,28 @@ async function main() {
       assert.ok(WafflePCBPours.matchesSignature(d, defs, p)); assert.equal(signed, 3);
     } finally { WafflePCBPours.signatureSteps = sign; }
   });
+  // That project with artwork of an import beside its pour, which has a stamp of its own.
+  const withArtwork = width => {
+    const was = earlier(width), {pcbDrawing: drawing} = was.d, [region] = drawing.pours;
+    region.source = "altium"; drawing.pours.push({...copy(region), polygon: undefined, layer: "Bottom", net: "FREE"});
+    drawing.importedPourSignature = WafflePCBPours.artworkSignature(was.d, was.defs, was.p);
+    return was;
+  };
+  check("imported copper is as fresh after a repour and a save that rounds the board as before them", () => {
+    const fresh = p => P.outputCopper(boardOf(p), defsOf(p), {project: p}).imported.fresh, width = p => boardOf(p).items.find(i => i.id === "note").width;
+    for (const [moved, off] of [[false, .3123456789], [true, .3223456789]]) {
+      const p = opened(withArtwork(off)), d = boardOf(p);
+      if (moved) move(d, 9);
+      P.apply(d, defsOf(p), {project: p, reuse: false}); assert.equal(fresh(p), !moved);
+      const files = new Map(filesOf(p)), back = ready(readFiles(files, files.get("Layers.waffle")));
+      assert.notEqual(width(back), width(p), "the file rounds the width"); assert.equal(fresh(back), !moved);
+    }
+  });
   check("a change of rules keeps imported copper", () => {
-    const was = earlier(.16), {d: before} = was, region = before.pcbDrawing.pours[0];
-    region.source = "altium"; before.pcbDrawing.pours.push({...copy(region), polygon: undefined, layer: "Bottom", net: "FREE"});
-    const base = d => ({...d, items: d.items.filter(i => i.kind !== "polygon")});
-    before.pcbDrawing.importedPourSignature = WafflePCBPours.signature(base(before), was.defs, was.p, false);
-    const p = opened(was), d = boardOf(p), defs = defsOf(p), current = () => {
+    const p = opened(withArtwork(.16)), d = boardOf(p), defs = defsOf(p), current = () => {
       const {state, imported, stale} = P.inspectCopper(d, defs, {project: p});
       assert.deepEqual([state, imported.fresh, stale], ["current", true, []]);
-      assert.ok(WafflePCBPours.matchesSignature(d, defs, p)); assert.ok(WafflePCBPours.heldStamp(d.pcbDrawing.importedPourSignature, base(d), defs, p));
+      assert.ok(WafflePCBPours.matchesSignature(d, defs, p)); assert.ok(WafflePCBPours.heldArtwork(d.pcbDrawing.importedPourSignature, d, defs, p));
     };
     current();
     P.adoptRuleTransition(d, defs, {project: p}, () => {
@@ -541,4 +554,4 @@ async function main() {
     assert.deepEqual(WaffleAltiumTools.connection(d, defsOf(p), ["part"]).map(i => i.id ?? i), ["joined"]);
   });
 }
-main().then(() => console.log("Layer names passed."), error => { console.error(error); process.exitCode = 1; });
+require("../support/async-suite.cjs")(() => main().then(() => console.log("Layer names passed.")));

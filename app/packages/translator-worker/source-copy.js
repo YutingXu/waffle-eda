@@ -514,7 +514,7 @@ globalThis.WaffleSourceCopy = (() => {
     const doc=project?.documents.find(d=>d.id===id), drawing=doc?.pcbDrawing, engine=globalThis.WafflePolygonPour;
     if (!drawing || drawing.sourceFill || drawing.pourSignatures || !engine) return new Set();
     const retained=new Set((drawing.pours || []).filter(r=>Object.hasOwn(r,"source")).map(r=>r.polygon));
-    const unverified=new Set(globalThis.WafflePourMarker?.read(drawing));
+    const unverified=new Set(WaffleCopper.unverified(drawing));
     const owners=doc.items.filter(p=>p.kind==="polygon" && !p.cutout && !p.shelved && p.copperBasis && !retained.has(p.id) && !unverified.has(p.id));
     if (!owners.length) return new Set();
     WaffleLayers.signed.again();
@@ -567,7 +567,7 @@ globalThis.WaffleSourceCopy = (() => {
       Object.hasOwn(signatures,i.id) && typeof signatures[i.id]==="string" && !retained.has(i.id)).map(i=>i.id));
   }
   function sourceDrawing(drawing, hatch, repoured) {
-    const marker=globalThis.WafflePourMarker?.key(drawing);
+    const marker=WaffleCopper.markKey(drawing);
     if(marker)drawing=without(drawing,new Set([marker]));
     const islands=drawing?.pours?.some(r=>r.polygon!=null && r.source==="altium");
     if(!drawing||!hatch&&!islands&&!repoured.size)return drawing;

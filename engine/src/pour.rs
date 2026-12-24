@@ -1195,7 +1195,8 @@ impl RingIndex {
     }
 }
 
-struct Poly { ring: Vec<f64>, tags: Vec<i32>, area: f64, bx: [f64; 4], holes: Vec<Poly>, links: Vec<u32>, index: RingIndex }
+/// closed: a hole of an erosion that is one convex hole of its island grown (`erode_island`).
+struct Poly { ring: Vec<f64>, tags: Vec<i32>, area: f64, bx: [f64; 4], holes: Vec<Poly>, links: Vec<u32>, index: RingIndex, closed: bool }
 
 fn contains(a: &[f64; 4], b: &[f64; 4]) -> bool { a[0] <= b[0] && a[1] <= b[1] && a[2] >= b[2] && a[3] >= b[3] }
 
@@ -1266,7 +1267,7 @@ fn islands(rings: Vec<Traced>) -> Vec<Poly> {
     for t in rings {
         let a = area2(&t.ring) / 2.0;
         let bx = box_of(&t.ring);
-        let p = Poly { area: a.abs(), bx, index: RingIndex::new(&t.ring), ring: t.ring, tags: t.tags, holes: Vec::new(), links: Vec::new() };
+        let p = Poly { area: a.abs(), bx, index: RingIndex::new(&t.ring), ring: t.ring, tags: t.tags, holes: Vec::new(), links: Vec::new(), closed: false };
         if a > 0.0 { outers.push(p) } else { holes.push(p) }
     }
     // An outer that contains a hole's box contains the box's lower left corner: its cell's outers.
@@ -1480,33 +1481,8 @@ fn area2_i(r: &[i32]) -> f64 {
     s
 }
 
-/// JS `holeOf`: for each point, the index of the first hole of E (in E's order) holding it, or -1.
-fn hole_of(e: &[Poly], pts: &[(f64, f64)]) -> (Vec<i64>, usize) {
-    let holes: Vec<&Poly> = e.iter().flat_map(|isl| isl.holes.iter()).collect();
-    let mut out = vec![-1i64; pts.len()];
-    if holes.is_empty() { return (out, 0); }
-    let mut w = 1f64;
-    for h in &holes { w = js_max(w, js_max(h.bx[2] - h.bx[0], h.bx[3] - h.bx[1])); }
-    let c = js_max(16.0, js_min(w, 4_194_304.0));
-    let mut cells: Map<(i64, i64), Vec<u32>> = Map::default();
-    for (id, h) in holes.iter().enumerate() {
-        let (ex, ey) = ((h.bx[2] / c).floor() as i64, (h.bx[3] / c).floor() as i64);
-        let mut cx = (h.bx[0] / c).floor() as i64;
-        while cx <= ex {
-            let mut cy = (h.bx[1] / c).floor() as i64;
-            while cy <= ey { cells.entry((cx, cy)).or_default().push(id as u32); cy += 1; }
-            cx += 1;
-        }
-    }
-    for (i, &(px, py)) in pts.iter().enumerate() {
-        let Some(l) = cells.get(&((px / c).floor() as i64, (py / c).floor() as i64)) else { continue };
-        for &id in l {
-            let b = &holes[id as usize].bx;
-            if px >= b[0] && px <= b[2] && py >= b[1] && py <= b[3] && point_in_ring(px, py, &holes[id as usize].ring) > 0 { out[i] = id as i64; break; }
-        }
-    }
-    (out, holes.len())
-}
+/// The lowest vertex of a ring (x, then y).
+fn lowest(points: impl Iterator<Item = (i64, i64)>) -> (i64, i64) { points.min().unwrap_or((0, 0)) }
 
 fn rings_of(e: &[Poly]) -> Vec<Vec<i32>> {
     let mut out = Vec::new();
@@ -1514,21 +1490,28 @@ fn rings_of(e: &[Poly]) -> Vec<Vec<i32>> {
     out
 }
 
-/// One island's erosion by the template (JS `shapeIslands`, the first loop): the island less its
-/// complement grown by T. `own`: the island's outer ring, then its holes. Returns the islands of the
-/// erosion and, for each convex hole (its index among the holes), twice the area of the hole grown by T.
-fn erode_island(own: &[&[i32]], t: &[i32], margin_t: i32, blocked: bool) -> Result<(Vec<Poly>, Vec<(usize, f64)>), Error> {
+/// One island's erosion by the template (JS `erosion`): the island less its complement grown by T.
+/// `own`: the island's outer ring, then its holes. A hole of the islands that come out is `closed`
+/// when it is exactly one convex hole H of this island grown by T. H's grown ring is connected, so a
+/// hole that holds H's first vertex and has the grown ring's area is that ring; the two then share
+/// their lowest vertex.
+fn erode_island(own: &[&[i32]], t: &[i32], margin_t: i32, blocked: bool) -> Result<Vec<Poly>, Error> {
     let outer = convolution(&box_slit(&reversed_ring(own[0]), margin_t), t, false);
     let holes: Vec<Vec<i32>> = own[1..].iter().map(|h| convolution(h, t, true)).collect();
-    let mut reps = Vec::new();
-    for (k, h) in own[1..].iter().enumerate() {
+    let mut grown: Map<(i64, i64), Vec<(f64, f64, f64)>> = Map::default();
+    for (h, c) in own[1..].iter().zip(&holes) {
         let ring: Vec<f64> = h.iter().map(|&v| v as f64).collect();
-        if convex_ring(&ring) { reps.push((k, area2_i(&holes[k]))); }
+        if convex_ring(&ring) { grown.entry(lowest(c.chunks_exact(2).map(|p| (p[0] as i64, p[1] as i64)))).or_default().push((ring[0], ring[1], area2_i(c))); }
     }
     let mut sh: Vec<Shape> = own.iter().map(|r| Shape { cls: 0, sign: 1.0, ring: r, tags: None }).collect();
     sh.push(Shape { cls: 1, sign: 1.0, ring: &outer, tags: None });
     for h in &holes { sh.push(Shape { cls: 1, sign: 1.0, ring: h, tags: None }); }
-    Ok((overlay(&sh, 2, &|w: &[i32]| w[0] > 0 && w[1] == 0, blocked)?, reps))
+    let mut out = overlay(&sh, 2, &|w: &[i32]| w[0] > 0 && w[1] == 0, blocked)?;
+    for h in out.iter_mut().flat_map(|isl| isl.holes.iter_mut()) {
+        let at = lowest(h.ring.chunks_exact(2).map(|p| (p[0] as i64, p[1] as i64)));
+        h.closed = grown.get(&at).is_some_and(|l| l.iter().any(|&(x, y, area)| -area2(&h.ring) == area && point_in_ring(x, y, &h.ring) > 0));
+    }
+    Ok(out)
 }
 
 /// One island of the erosion grown by U (JS `shapeIslands`, the second loop): its outer ring's
@@ -1558,15 +1541,14 @@ fn shape_islands(found: Vec<Poly>, m: &Morph, blocked: bool) -> Result<Vec<Poly>
     }
     // Erosion, island by island.
     let mut e: Vec<Poly> = Vec::new();
-    let mut reps: Vec<(f64, f64, f64)> = Vec::new();
     let mut at = 0usize;
     for isl in &found {
         let own: Vec<&[i32]> = rings[at..at + 1 + isl.holes.len()].iter().map(|r| r.as_slice()).collect();
         at += 1 + isl.holes.len();
-        let (part, convex) = erode_island(&own, m.t, margin_t, blocked)?;
-        for (k, area) in convex { reps.push((isl.holes[k].ring[0], isl.holes[k].ring[1], area)); }
-        e.extend(part);
+        e.extend(erode_island(&own, m.t, margin_t, blocked)?);
     }
+    // Every island's first vertex, for the closed holes that have another island inside (JS `bareHole`).
+    let firsts: Vec<[f64; 4]> = found.iter().map(|isl| [isl.ring[0], isl.ring[1], isl.ring[0], isl.ring[1]]).collect();
     drop(found);
     let p_shapes = || rings.iter().zip(tags.iter()).map(|(r, t)| Shape { cls: 0, sign: 1.0, ring: r, tags: Some(t) });
     if m.mode == 2 {
@@ -1576,18 +1558,15 @@ fn shape_islands(found: Vec<Poly>, m: &Morph, blocked: bool) -> Result<Vec<Poly>
         for r in &m.keep { fin.push(Shape { cls: 2, sign: 1.0, ring: r, tags: None }); }
         return overlay(&fin, 3, &shaped_inside(false), blocked);
     }
-    let pts: Vec<(f64, f64)> = reps.iter().map(|r| (r.0, r.1)).collect();
-    let (hole_at, nh) = hole_of(&e, &pts);
-    let (mut count, mut area) = (vec![0u32; nh], vec![0f64; nh]);
-    for (i, &h) in hole_at.iter().enumerate() { if h >= 0 { count[h as usize] += 1; area[h as usize] = reps[i].2; } }
-    let mut skip = Vec::with_capacity(nh);
-    for isl in &e { for h in &isl.holes { let id = skip.len(); skip.push(count[id] == 1 && -area2(&h.ring) == area[id]); } }
+    let islands = BoxGrid::new(&firsts, firsts.len(), 512);
+    let bare = |h: &Poly| h.closed && (firsts.len() < 2 || !islands.any(&h.bx, |k| {
+        let (x, y, b) = (firsts[k][0], firsts[k][1], &h.bx);
+        x > b[0] && x < b[2] && y > b[1] && y < b[3] && point_in_ring(x, y, &h.ring) > 0
+    }));
     let margin = 2 * reach_of(m.u) + 4;
     let mut grown: Vec<Vec<i32>> = Vec::new();
-    let mut hid = 0usize;
     for isl in &e {
-        let mut kept = Vec::new();
-        for h in &isl.holes { if !skip[hid] { kept.push(int_ring(&h.ring)); } hid += 1; }
+        let kept: Vec<Vec<i32>> = isl.holes.iter().filter(|h| !bare(h)).map(|h| int_ring(&h.ring)).collect();
         let kept: Vec<&[i32]> = kept.iter().map(|r| r.as_slice()).collect();
         grown.extend(dilate_island(&int_ring(&isl.ring), &kept, m.u, margin, blocked)?);
     }
@@ -1626,26 +1605,23 @@ fn shaping<'a, 'b>(task: &'b Task<'a>) -> Result<&'b Morph<'a>, Error> {
 
 /// The erosion of each island of `task.shapes` (`ring_islands`) by `task.morph.t`, the first loop
 /// of `shape_islands` on its own. The words: per island, the count of its erosion's islands, then
-/// each as [ring length, ring, hole count, (length, ring)...]; then the count of its convex holes
-/// and their indices among its holes. The numbers: for each such hole, in order, twice the area of
-/// the hole grown by T. An island's erosion depends on that island alone, so a caller may keep it.
-pub fn erode(task: &Task) -> Result<(Vec<i32>, Vec<f64>), Error> {
+/// each as [ring length, ring, hole count, (closed, length, ring)...]. An island's erosion depends
+/// on that island alone, so a caller may keep it.
+pub fn erode(task: &Task) -> Result<Vec<i32>, Error> {
     let m = shaping(task)?;
     let margin_t = 2 * reach_of(m.t) + 4;
-    let (mut words, mut areas) = (Vec::new(), Vec::new());
+    let mut words = Vec::new();
     let put = |words: &mut Vec<i32>, r: &[f64]| { words.push(r.len() as i32); words.extend(r.iter().map(|&v| to_i32(v))); };
     for own in ring_islands(task)? {
-        let (part, convex) = erode_island(&own, m.t, margin_t, BLOCKED)?;
+        let part = erode_island(&own, m.t, margin_t, BLOCKED)?;
         words.push(part.len() as i32);
         for isl in &part {
             put(&mut words, &isl.ring);
             words.push(isl.holes.len() as i32);
-            for h in &isl.holes { put(&mut words, &h.ring); }
+            for h in &isl.holes { words.push(h.closed as i32); put(&mut words, &h.ring); }
         }
-        words.push(convex.len() as i32);
-        for (k, area) in convex { words.push(k as i32); areas.push(area); }
     }
-    Ok((words, areas))
+    Ok(words)
 }
 
 /// Each island of `task.shapes` (an island of the erosion with the holes Remove Necks keeps) grown
@@ -2116,18 +2092,17 @@ mod tests {
         let (copper, _) = solve(&plain(None)).unwrap();
         let mut rings: Vec<(i32, &[i32], &[i32])> = Vec::new();
         for isl in &copper { rings.push((0, &isl.ring.ring, &isl.ring.tags)); for h in &isl.holes { rings.push((1, &h.ring, &h.tags)); } }
-        let (words, areas) = erode(&stage(&rings.iter().map(|&(c, r, _)| (c, r)).collect::<Vec<_>>(), &t, &u)).unwrap();
-        // One island of the copper, its erosion in two pieces (the neck is gone), one convex hole.
+        let words = erode(&stage(&rings.iter().map(|&(c, r, _)| (c, r)).collect::<Vec<_>>(), &t, &u)).unwrap();
+        // One island of the copper, its erosion in two pieces (the neck is gone), one closed hole (the
+        // convex hole grown by T): Remove Necks leaves it out.
         let mut at = 0usize;
         let take = |at: &mut usize| { let n = words[*at] as usize; *at += 1; let r = &words[*at..*at + n]; *at += n; r };
         assert_eq!(copper.len(), 1);
         let pieces = words[at]; at += 1;
         assert_eq!(pieces, 2);
-        let mut eroded: Vec<(i32, &[i32])> = Vec::new();
-        for _ in 0..pieces { eroded.push((0, take(&mut at))); let holes = words[at]; at += 1; for _ in 0..holes { let _grown_hole = take(&mut at); } }
-        assert_eq!((words[at], words[at + 1], areas.len()), (1, 0, 1));
-        assert_eq!(at + 2, words.len());
-        // The only hole of the erosion is the convex hole grown by T: Remove Necks skips it.
+        let (mut eroded, mut closed): (Vec<(i32, &[i32])>, i32) = (Vec::new(), 0);
+        for _ in 0..pieces { eroded.push((0, take(&mut at))); let holes = words[at]; at += 1; for _ in 0..holes { assert_eq!(words[at], 1); at += 1; let _grown_hole = take(&mut at); closed += 1; } }
+        assert_eq!((closed, at), (1, words.len()));
         let grown = dilate(&stage(&eroded, &t, &u)).unwrap();
         let mut fin: Vec<Shape> = rings.iter().map(|&(_, r, t)| Shape { cls: 0, sign: 1.0, ring: r, tags: Some(t) }).collect();
         let mut at = 0usize;
@@ -2136,6 +2111,18 @@ mod tests {
         for r in &added { fin.push(Shape { cls: 1, sign: 1.0, ring: r, tags: None }); }
         let last = Task { shapes: fin, k: 3, has_board: false, anchors: vec![], remove_dead: false, min_area: 0.0, min_size: 0.0, morph: None, inside: 1 };
         assert_eq!(solve(&last).unwrap().0, whole);
+        // The same plate as an island in the square hole of a frame, with the frame first and last in
+        // the task: the neck goes there too, and the plate's copper is what it is alone.
+        let (out, inn) = (vec![-300, -500, 1300, -500, 1300, 900, -300, 900], vec![-100, -300, -100, 700, 1100, 700, 1100, -300]);
+        for frame_first in [true, false] {
+            let frame = || vec![Shape { cls: 0, sign: 1.0, ring: &out, tags: None }, Shape { cls: 0, sign: 1.0, ring: &inn, tags: None }];
+            let mut shapes = if frame_first { frame() } else { Vec::new() };
+            shapes.extend(cut());
+            if !frame_first { shapes.extend(frame()); }
+            let (both, _) = solve(&Task { shapes, ..plain(Some(Morph { mode: 1, t: &t, u: &u, keep: vec![] })) }).unwrap();
+            assert_eq!(both.len(), 1 + whole.len(), "frame first: {frame_first}");
+            assert!(whole.iter().all(|isl| both.contains(isl)), "frame first: {frame_first}");
+        }
         // The three-class predicate takes exactly three classes and no shaping of its own.
         assert!(matches!(solve(&Task { k: 6, ..solve_shell(&poly, 1) }), Err(Error::Invalid)));
         assert!(matches!(solve(&Task { inside: 3, ..solve_shell(&poly, 0) }), Err(Error::Invalid)));

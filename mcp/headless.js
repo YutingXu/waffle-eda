@@ -825,6 +825,7 @@ globalThis.WaffleHeadless = (() => {
         const key = POUR_SETTINGS[k] || fail("Unknown pour setting " + k + ". Settings: " + Object.keys(POUR_SETTINGS).join(", ") + ".");
         for (const id of ids) { M.setField(doc, id, key, key === "enabled" ? !v : v, undefined, defs); changed++; }
       }
+      settled(p, doc);
     }
     if (action === "list") return {document_id: doc.id, polygons: polygons.length, pours: summary()};
     if (action === "move_up" || action === "move_down") {
@@ -837,12 +838,12 @@ globalThis.WaffleHeadless = (() => {
     if (action === "shelve" || action === "restore") {
       const done = M.shelve(doc, ids, action === "shelve");
       changed += done.length;
-      if (action === "shelve" || !done.length) { if (changed) touched(); return {document_id: doc.id, polygons: polygons.length, changed, [action === "shelve" ? "shelved" : "restored"]: done, pours: summary()}; }
+      if (action === "shelve" || !done.length) { if (changed) settled(p, doc); return {document_id: doc.id, polygons: polygons.length, changed, [action === "shelve" ? "shelved" : "restored"]: done, pours: summary()}; }
       only = done;
     } else if (action === "repour_stale") {
       const f = PP.failures(doc), st = new Set(PP.stale(doc, defs, {project: p}));
       only = polygons.filter(x => !x.cutout && !x.shelved && (st.has(x.id) || f[x.id])).map(x => x.id);
-      if (!only.length) return {document_id: doc.id, polygons: polygons.length, regions: (doc.pcbDrawing?.pours || []).length, poured: [], pours: summary(), up_to_date: true};
+      if (!only.length) return {document_id: doc.id, polygons: polygons.length, regions: WaffleCopper.regions(doc).length, poured: [], pours: summary(), up_to_date: true};
     } else if (action !== "repour") fail("Unknown pour action " + action + ".");
     // Given IDs: those pours and the poured pours after them on their layers (Repour Selected).
     const r = only ? PP.repourOne(doc, defs, only, {project:p}) : PP.apply(doc, defs, {project:p});
@@ -1429,7 +1430,7 @@ globalThis.WaffleHeadless = (() => {
       return result.read_only_revision ? result : wrap(out, result);
     }
     Waffle.validate(copy);
-    S.work = copy; touched();
+    adoptWork(copy);
     return wrap(out);
   }
 
@@ -1660,9 +1661,11 @@ globalThis.WaffleHeadless = (() => {
   function adopt(a, body) {
     const next = Waffle.validate(JSON.parse(body));
     if (!S.base) fail("Load the saved project first.");
-    S.work = next; touched();
+    adoptWork(next);
     return {};
   }
+  // A whole project becomes the working copy: the copper of pours it no longer holds goes, as after an edit (WaffleCopper).
+  function adoptWork(p) { for (const doc of p.documents) if (doc.kind === "pcb") WaffleCopper.drop(doc); S.work = p; touched(); }
   function applyProposal(a, body) {
     const proposal = JSON.parse(body), P = WaffleProposal, p = design();
     if (proposal.source_sha256 !== S.digest) fail("The saved project changed since this proposal was drafted. Generate a fresh proposal.");
@@ -1679,7 +1682,7 @@ globalThis.WaffleHeadless = (() => {
         if (WaffleRevisionRecord.refused(e)) return readOnly(p);
         throw e;
       }
-      S.work = copy; touched(); return {};
+      adoptWork(copy); return {};
     }
     let total, items;
     if (proposal.version === 1) {
@@ -2132,7 +2135,7 @@ globalThis.WaffleHeadless = (() => {
       const p = project(), doc = board(p, a.document_id), ST = need("WaffleStackup", "packages/pcb-stackup/stackup.js"), layers = ST.get(doc, defsOf(p)).layers;
       const layer = ST.layerNames(doc, defsOf(p)).read(a.layer);
       // (the references are the layers that carry return copper on either side, as si_analysis reads them)
-      const copper = ST.referenceCopper(doc.pcbDrawing?.pours, doc.items, need("WaffleNetIntent", "packages/insights/net-intent.js").isSupply, doc.outline);
+      const copper = ST.referenceCopper(WaffleCopper.regions(doc), doc.items, need("WaffleNetIntent", "packages/insights/net-intent.js").isSupply, doc.outline);
       const g = need("WaffleImpedance", "packages/impedance/impedance.js").geometry(layers, layer, ST.references(layers, layer, copper));
       if (!g) fail("Layer " + a.layer + " has no impedance geometry in the stack-up.");
       geom = {...g, ...geom};

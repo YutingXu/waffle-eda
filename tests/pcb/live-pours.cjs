@@ -233,7 +233,7 @@ async function incremental() {
     const before=JSON.stringify(d.pcbDrawing);PP.apply(d,defs,{});assert.equal(JSON.stringify(d.pcbDrawing),before,"a repour of current copper is byte-identical");
     d.items.push(makeVia(10,10,"SIG"));assert.equal(PP.current(d,defs),false,"an edit under a pour makes it stale");
     PP.apply(d,defs,{});d.items.push(PP.make(rect(2,2,6,6),{net:"GND",layer:"Bottom",pourIndex:5}));assert.equal(PP.current(d,defs),false,"a pour never poured");
-    PP.apply(d,defs,{});d.pcbDrawing.pours.push({layer:"Top",net:"GND",points:[0,0,1,0,1,1]});assert.equal(PP.current(d,defs),false,"imported copper is replaced by Repour All");
+    PP.apply(d,defs,{});const cu=d.pcbDrawing.pours.find(r=>r.net==="GND"),[x,y]=cu.bounds;d.pcbDrawing.pours.push(WafflePCBPours.region([rect(x+1,y+1,x+2,y+2)],cu.layer,"GND"));assert.equal(PP.current(d,defs),false,"imported copper is replaced by Repour All");
   }
   // 9. Main-thread budget on a 4-layer board with 10 pours: one track move.
   {
@@ -963,7 +963,7 @@ const CASES = {
   "pour-fade-hold": {run: fadeHold, modules:tileModules, engine:true},
   "pour-tiles-live": {run: exactTiles, modules:[...tileModules, "bom", "fab-outputs", "edit-pipeline"], engine:true},
   "repour-pooled": {run: pooled, modules:tileModules, engine:true},
-  "pour-task-lifetime": {run: taskLifetime, modules:["pour-marker"]},
+  "pour-task-lifetime": {run: taskLifetime, modules:["copper"]},
   "pour-idle-solve": {run: idleSolve, modules:[...tileModules, "worker-pool", "checks"], engine:true}
 };
 

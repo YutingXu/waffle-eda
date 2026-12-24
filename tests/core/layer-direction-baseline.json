@@ -9,7 +9,7 @@
   "kernel/format2/folder-project-engine.js|shell/project-io-staging/project-archive.js": 1,
   "kernel/format2/format-2-closure.js|WaffleImportSidecars": 2,
   "kernel/format2/format-2-model.js|WaffleNotebookImageFormat": 2,
-  "kernel/format2/format-2-model.js|WafflePCBPours": 3,
+  "kernel/format2/format-2-model.js|WafflePCBPours": 2,
   "kernel/format2/format-2-model.js|WafflePolygonPour": 3,
   "kernel/format2/format-2-model.js|WaffleTranslatorProvenance": 2,
   "kernel/format2/format-2-model.js|packages/notebook-authoring/notebook-image-format.js": 1,

@@ -3,8 +3,8 @@ if (!globalThis.WaffleBase64 && typeof require === "function") require("../../sh
 // Project members project to the editor's existing typed model. Filesystem grants belong to callers.
 globalThis.WaffleFormat2Model = (() => {
   const G = globalThis, F = G.WaffleFormat2, V = G.WaffleFormat2Values, U = G.WaffleFormat2Units;
-  if (!G.WafflePourMarker && typeof require === "function") require("../geometry/pour-marker.js");
-  if (!G.WafflePourMarker && typeof importScripts === "function") importScripts("../../kernel/geometry/pour-marker.js");
+  if (!G.WaffleCopper && typeof require === "function") require("../geometry/copper.js");
+  if (!G.WaffleCopper && typeof importScripts === "function") importScripts("../../kernel/geometry/copper.js");
   if (!G.WaffleRevisionRecord && typeof require === "function") require("../records/revision-record.js");
   if (!G.WaffleRevisionRecord && typeof importScripts === "function") importScripts("../../kernel/records/revision-record.js");
   if (!G.WaffleLayers && typeof require === "function") require("../model/layers.js");
@@ -667,7 +667,7 @@ globalThis.WaffleFormat2Model = (() => {
     const settingsKind = "documentSettings";
     const settings = {kind: settingsKind, id: settingsId,
       value: V.encode(values, "", [], residual(state, doc.id, doc.id, settingsKind))};
-    const sheet = sheetSettings(doc), unverified = new Set(G.WafflePourMarker.read(doc.pcbDrawing));
+    const sheet = sheetSettings(doc), unverified = new Set(G.WaffleCopper.unverified(doc.pcbDrawing));
     let header = typed(doc.kind, doc.id, sheet ? {sheet} : {});
     if (doc.items.some(tableItem)) header = F.withTable(header,true);
     // An item's record is made as the file takes it, so the document's records are never all held twice. A model the
@@ -812,12 +812,12 @@ globalThis.WaffleFormat2Model = (() => {
     const rows = [];
     // A retained basis must not certify known unverified contours in an older reader either.
     // For an item-only save that could restore a removed basis, consult the saved settings.
-    let unverified = settings ? new Set(G.WafflePourMarker.read(doc?.pcbDrawing)) : null;
+    let unverified = settings ? new Set(G.WaffleCopper.unverified(doc?.pcbDrawing)) : null;
     const acceptedBases = copperBases?.length ? new Map(copperBases) : null;
     function savedUnverified() {
       for (const row of base.records(new Set(["documentSettings"]))) {
         const drawing = projectedRecord(base,row.id,row).value?.pcbDrawing;
-        return new Set(G.WafflePourMarker.read(V.decode(drawing)));
+        return new Set(G.WaffleCopper.unverified(V.decode(drawing)));
       }
       return new Set();
     }
@@ -1852,6 +1852,11 @@ globalThis.WaffleFormat2Model = (() => {
     if (!G.WafflePolygonPour) fail("Load the copper geometry verifier before saving a filled polygon.");
     return G.WafflePolygonPour;
   }
+  // The owner of the board stamp (pcb-pours.js), which the engine loads. A page that shows stored copper has it.
+  function boardStamp() {
+    if (!G.WafflePCBPours) copperEngine();
+    return G.WafflePCBPours;
+  }
   function adoptSourceCopper(project) {
     if (project.documents.some(d => d.pcbDrawing?.sourceFill === true)) copperEngine().adoptSourceCopper(project);
   }
@@ -1861,13 +1866,14 @@ globalThis.WaffleFormat2Model = (() => {
     const current = new Map();
     // Verified source hatches already have per-polygon bases after adoption. Reissue only
     // contour-backed board stamps here. A raw hatch awaiting repair keeps its original stamp.
-    const stamped = G.WafflePCBPours ? project.documents.filter(doc => doc.kind === "pcb" && doc.sourcePourSignature) : [];
-    const boards = project.documents.filter(doc => doc.kind === "pcb" && doc.pcbDrawing?.pourSignatures);
-    if (!boards.length && !stamped.length) return current;
+    const certified = project.documents.filter(G.WaffleCopper.certified);
+    if (!certified.length) return current;
+    const stamped = certified.filter(doc => doc.sourcePourSignature), boards = certified.filter(doc => doc.pcbDrawing?.pourSignatures);
     const defs = new Map(project.library.map(d => [d.id, d]));
-    current.stamps = new Set(stamped.filter(doc => G.WafflePCBPours.matchesSignature(doc, defs, project)).map(doc => doc.id));
-    if (!boards.length) return current;
-    const engine = copperEngine();
+    current.stamps = new Set(stamped.filter(doc => boardStamp().matchesSignature(doc, defs, project)).map(doc => doc.id));
+    current.artwork = new Set(stamped.filter(doc =>
+      boardStamp().heldArtwork(doc.pcbDrawing?.importedPourSignature, doc, defs, project)).map(doc => doc.id));
+    const engine = boards.length ? copperEngine() : null;
     for (const board of boards) {
       const verified = new Set(engine.inspectCopper(board, defs, {project}).verified);
       const owners = new Set(board.pcbDrawing.pours?.map(r => r.polygon));
@@ -1879,7 +1885,7 @@ globalThis.WaffleFormat2Model = (() => {
     return current;
   }
   function certifyCopper(current, result) {
-    if (![...current.values()].some(ids => ids.length) && !current.stamps?.size) return;
+    if (![...current.values()].some(ids => ids.length) && !current.stamps?.size && !current.artwork?.size) return;
     const engine = [...current.values()].some(ids => ids.length) ? copperEngine() : null;
     const {project: native, members} = manifest(result.manifest);
     const names = new Map(members.map(m => [m.id, m.name])), files = new Map();
@@ -1892,20 +1898,25 @@ globalThis.WaffleFormat2Model = (() => {
     }
     const nativeDefs = new Map(native.library.map(d => [d.id, d]));
     const boards = new Map();
-    for (const documentId of new Set([...current.keys(), ...(current.stamps || [])])) {
+    for (const documentId of new Set([...current.keys(), ...(current.stamps || []), ...(current.artwork || [])])) {
       const member = files.get(documentId), board = member.value ?? document(member.file, {name: names.get(documentId)});
       native.documents.push(board); // Inherited rules require the board to belong to this project.
       boards.set(documentId, board);
     }
-    for (const documentId of current.stamps || []) {
+    for (const documentId of new Set([...(current.stamps || []), ...(current.artwork || [])])) {
       const member = files.get(documentId), board = boards.get(documentId);
       const settings = member.value ?? [...member.file.records()].find(row => row.kind === "documentSettings");
-      const stamp = G.WafflePCBPours.signature(board, nativeDefs, native);
-      if (!settings || !stamp || stamp === board.sourcePourSignature) continue;
-      board.sourcePourSignature = stamp;
+      const stamp = current.stamps.has(documentId) && boardStamp().signature(board, nativeDefs, native) || board.sourcePourSignature;
+      const artwork = current.artwork.has(documentId) && boardStamp().artworkSignature(board, nativeDefs, native) || board.pcbDrawing?.importedPourSignature;
+      if (!settings || stamp === board.sourcePourSignature && artwork === board.pcbDrawing?.importedPourSignature) continue;
+      const put = values => {
+        values.sourcePourSignature = stamp;
+        if (artwork) values.pcbDrawing.importedPourSignature = artwork;
+        return values;
+      };
+      put(board);
       if (member.value) continue;
-      const values = {...V.decode(settings.value), sourcePourSignature: stamp};
-      member.file = F.edit(member.file, {put: [{...settings, value: V.encode(values)}]});
+      member.file = F.edit(member.file, {put: [{...settings, value: V.encode(put(V.decode(settings.value)))}]});
     }
     for (const [documentId, ids] of current) {
       const member = files.get(documentId), board = boards.get(documentId);

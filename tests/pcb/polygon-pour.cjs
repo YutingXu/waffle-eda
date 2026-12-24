@@ -267,12 +267,12 @@ const track=(pts,net,width=.25,layer="Top")=>({id:id(),kind:"track",points:pts,w
   const proj={format:"atrium",version:1,name:"x",library:[],documents:[{...doc,rules:undefined,items:doc.items.filter(i=>i.kind!=="polygon")}]};
   let valid=true;try{Waffle.validate(JSON.parse(JSON.stringify(proj)));}catch(e){valid=e.message;}
   ok(valid===true,"stored regions pass Waffle.validate: "+valid);
-  // imported pours kept while board unchanged
+  // imported copper stays, whatever the board does
   const imp={layer:"Bottom",net:"GND",bounds:[0,0,1,1],count:1,data:PP.encode([[0,0,1,0,1,1]],"Bottom","GND").data};
   const d2=board([via(10,10,"GND")],undefined,{});d2.pcbDrawing={annotations:{},pours:[imp]};d2.sourcePourSignature=WafflePCBPours.signature(d2,defs);
   const p2=PP.make(rect(0,0,50,40),{net:"GND"});d2.items.push(p2);
   PP.apply(d2,defs);ok(d2.pcbDrawing.pours.length===2&&d2.pcbDrawing.pours[0]===imp,"imported region kept when only polygons changed");
-  d2.items[0].x=11;PP.apply(d2,defs);ok(d2.pcbDrawing.pours.length===1,"stale imported region dropped");
+  d2.items[0].x=11;PP.apply(d2,defs);ok(d2.pcbDrawing.pours.length===2&&d2.pcbDrawing.pours[0]===imp,"and when other objects changed");
   ok(PP.validate(p2)===p2,"validate");
 }
 // 7. booleans
@@ -360,8 +360,8 @@ const doc=board([via(5,5,"GND"),via(35,5,"VCC"),a,b]);
 PP.apply(doc,null);const before=doc.pcbDrawing.pours.filter(r=>r.polygon===a.id);
 b.points[0][0]=31;const res=PP.repourAll(doc,null,{only:[b.id]});
 ok(res.regions.filter(r=>r.polygon===a.id)[0]===before[0]&&res.stats.polygons[b.id]&&!res.stats.polygons[a.id],"repour selected");
-PP.strip(doc,[a.id]);ok(doc.pcbDrawing.pours.every(r=>r.polygon===b.id),"strip");
-PP.strip(doc,[b.id]);ok(!doc.pcbDrawing.pours&&!doc.sourcePourSignature,"strip all clears");
+WaffleCopper.drop(doc,[a.id]);ok(doc.pcbDrawing.pours.every(r=>r.polygon===b.id),"drop");
+WaffleCopper.drop(doc,[b.id]);ok(!doc.pcbDrawing.pours&&!doc.sourcePourSignature,"dropping all clears");
 // cutout and keepout
 const c=PP.make(rect(5,5,10,10),{cutout:true});const k={id:"k",kind:"track",points:[[12,0],[12,40]],width:.2,layer:"Keepout"};
 const g=PP.make(rect(0,0,50,40),{net:"GND"});

@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 
 for (const mod of [
-  "uuid-v7", "base64", "pour-marker", "model", "edit-summary", "geometry", "resolved-geometry-curves", "stackup-materials",
+  "uuid-v7", "base64", "copper", "model", "edit-summary", "geometry", "resolved-geometry-curves", "stackup-materials",
   "pcb-appearance", "pcb-pours", "pcb-draw", "pcb-edit", "placement", "rooms",
   "stackup", "impedance", "impedance-plan", "spatial", "net-intent", "signals",
   "component-classes", "design-query-record", "calculation-intent", "design-query-parser",

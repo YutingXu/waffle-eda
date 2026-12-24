@@ -1270,7 +1270,7 @@ globalThis.WaffleAPI = (() => {
       if (ST) {
         if (!NI) throw Error("simulation.channel needs the net intent module (net-intent.js) for the reference layers.");
         // (each layer's references: the layers that carry return copper on either side, as si_analysis reads them)
-        const st = ST.get(d, D), layers = st.layers || [], copper = ST.referenceCopper(d.pcbDrawing?.pours, d.items, NI.isSupply, d.outline);
+        const st = ST.get(d, D), layers = st.layers || [], copper = ST.referenceCopper(WaffleCopper.regions(d), d.items, NI.isSupply, d.outline);
         let z = 0, er = 0, h = 0;
         const out = [];
         for (const l of layers) {
@@ -1717,9 +1717,9 @@ globalThis.WaffleAPI = (() => {
       "storage.get": [N, key => store.get(String(key)) ?? null],
       "storage.set": [N, (key, value) => {
         if (!jsonSafe(value) || JSON.stringify(value).length > 262144) throw Error("Storage values must be JSON data under 256 KB.");
-        store.set(String(key), clone(value)); store.flush?.(); return true;
+        store.set(String(key), clone(value)); return true;
       }],
-      "storage.delete": [N, key => { store.delete(String(key)); store.flush?.(); return true; }],
+      "storage.delete": [N, key => { store.delete(String(key)); return true; }],
       "storage.keys": [N, () => [...store.keys()]],
       "settings.get": [N, key => { const s = options.settings?.() || {}; return key == null ? s : s[key] ?? null; }],
       "files.export": [F, (name, text) => {

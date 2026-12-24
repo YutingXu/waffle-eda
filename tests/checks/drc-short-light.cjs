@@ -11,7 +11,7 @@ const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const P = require("../support/app-source-paths.cjs");
 for (const m of ["model", "parts", "nav-common", "spatial", "board-shape", "stackup", "pcb-appearance", "net-ties", "viastack", "connectivity", "connectivity-live", "rules",
-  "undo-store", "edit-summary", "query", "query-view", "problem-marks", "drc-markers"]) require(P.appFile(m + ".js"));
+  "undo-store", "edit-summary", "query", "theme", "query-view", "problem-marks", "drc-markers"]) require(P.appFile(m + ".js"));
 const A = Waffle, U = WaffleUndoStore, L = WaffleConnectivityLive, R = WaffleRules, Q = WaffleQuery, V = WaffleQueryView, M = WaffleDRCMarkers;
 const quick = process.argv.includes("--quick");
 let passed = 0;

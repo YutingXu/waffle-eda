@@ -354,6 +354,7 @@ globalThis.WaffleRouteSuggest = (() => {
     // The worker reads a board copy outside the project, so it carries the board's rules (project-rules.js).
     const board = {};
     for (const k of Object.keys(doc)) if (k !== "items" && k !== "bodyModels") board[k] = doc[k];
+    if (board.pcbDrawing?.pours) board.pcbDrawing = {...board.pcbDrawing, pours: WaffleCopper.regions(doc)};
     const rules = globalThis.WaffleRules?.stored?.(doc, project); if (rules) board.rules = rules;
     const ids = new Set(); for (const it of items) if (it.kind === "part") ids.add(it.def);
     const pair = pairFor(doc, defs, q.net, q, project);
@@ -394,7 +395,7 @@ globalThis.WaffleRouteSuggest = (() => {
       if (id !== S.wantSeq) { finishTrace("cancelled", false, current); return; }
       let r;
       current?.attempt?.start();
-      try { r = globalThis.WaffleRouter.core.realtime(() => E().suggest({...b.board, items: b.items}, b.defs, {...b.query, budgetMs: 40}, options)); }
+      try { r = globalThis.WaffleRouter.core.realtime(() => E().suggest(WaffleCopper.part(b.board, b.items), b.defs, {...b.query, budgetMs: 40}, options)); }
       catch (error) { finishTrace("failed", false, current); throw error; }
       finishTrace(r?.timeout ? "cancelled" : "completed", true, current);
       show(r, id, false);

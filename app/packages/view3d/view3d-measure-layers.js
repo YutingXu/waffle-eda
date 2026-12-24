@@ -132,7 +132,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
         for (const s of fp?.shapes || []) see(s.layer);
       }
     }
-    for (const r of doc?.pcbDrawing?.pours || []) see(r.layer);
+    for (const r of WaffleCopper.regions(doc)) see(r.layer);
     const maxInner = [...set].reduce((m, k) => { const idx = copperIndex(k); return idx > 0 && idx < 127 ? Math.max(m, idx) : m; }, 0);
     for (let i = 1; i <= maxInner; i++) set.add("Inner " + i);
     return [...set].sort(byCopperOrder);
@@ -681,7 +681,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
         const VS = globalThis.WaffleViaStack;
         const LAND = globalThis.WaffleResolvedLand;
         const keys = elevations.ordered.map(e => e.key);
-        const layerPours = (doc?.pcbDrawing?.pours || []).filter(p => p.layer === entry.key);
+        const layerPours = WaffleCopper.regions(doc).filter(p => p.layer === entry.key);
         const inViaSpan = via => {
           if (VS?.inSpan) return VS.inSpan(via, entry.key) && !VS.backdrilled?.(via, entry.key);
           const a = copperIndex(via.fromLayer || "Top"), b = copperIndex(via.toLayer || "Bottom");
