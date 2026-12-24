@@ -72,7 +72,7 @@ globalThis.WaffleExtensionPalette = (() => {
     const km = globalThis.WaffleKeymap, key = km.eventKey(event), table = km.table(), prefix = surfacePrefixes.get(surface);
     if (key < 0 || key === km.MODIFIER) return false;
     surfacePrefixes.delete(surface);
-    const ctx = {kind: surface.kind, canvas: true, tool: "select"};
+    const ctx = km.stateOf({kind: surface.kind, canvas: true});
     const node = (prefix?.table === table && prefix.node.children && km.nodeFor(prefix.node.children, event, ctx, true)) || km.nodeFor(table.root, event, ctx, true);
     if (!node) return false;
     if (km.isPrefix(node, ctx, true)) {

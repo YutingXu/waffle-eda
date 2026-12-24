@@ -35,6 +35,7 @@ LABELS = {
     "board-cutouts": ["Board cutouts…"],
     "board-dimensions": ["Edit dimensions…"],
     "board-edit-vertices": ["Edit outline vertices", "Edit board shape vertices"],
+    "board-properties": ["Properties of the selected object"],
     "board-shape": ["Define from selected objects…"],
     "board-wizard": ["Board wizard…"],
     "bom": ["Bill of materials…"],
