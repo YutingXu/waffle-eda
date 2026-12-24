@@ -1775,14 +1775,18 @@ globalThis.WaffleStackupUI = (() => {
       // after a click under way has landed: the press that ends an edit may be on a control in here.
       repaint = true; setTimeout(repaintRegions);
     }
-    let repaint = false, pressed = false;
+    let repaint = false, pressed = false, typing = null;
     function repaintRegions() {
-      if (!repaint || pressed) return;
+      // What is already typed in the next field stays: applying it, or leaving the field, paints.
+      if (!repaint || pressed || typing && typing === document.activeElement || [...regionsBody.querySelectorAll("input")].some(x => globalThis.WaffleNumericFields?.draft(x))) return;
       repaint = false;
       const controls = () => [...regionsBody.querySelectorAll("input,select,button")], at = controls().indexOf(document.activeElement);
       paintRegions();
       if (at >= 0) controls()[at]?.focus();
     }
+    regionsBody.addEventListener("input", e => {typing = e.target;}, true);
+    regionsBody.addEventListener("change", () => {typing = null;}, true);
+    regionsBody.addEventListener("focusout", () => {setTimeout(repaintRegions);});
     regionsBody.addEventListener("pointerdown", () => {
       pressed = true;
       const over = new AbortController(), end = () => {over.abort(); setTimeout(() => {pressed = false; repaintRegions();});};
