@@ -1,10 +1,11 @@
 "use strict";
 if (!globalThis.WaffleStackupMaterials && typeof require === "function") require("../pcb-stackup/stackup-materials.js");
 if (!globalThis.WaffleFlexTransfer && typeof require === "function") require("../pcb-stackup/flex-transfer.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 // Altium V8 layer stack parser, for a standalone .stackup file (parse) and the Board6 record of a
 // rigid-flex PcbDoc, which holds the same keys (board).
 // Reads pipe-delimited Layer Stack Manager files (|KEY=VALUE|), maps Altium V8
-// layers, dielectrics, drill pairs (VIASPAN_V8), impedance profiles
+// layers (V9 rows where a PcbDoc has them), dielectrics, drill pairs (VIASPAN_V8), impedance profiles
 // (IMPEDANCEPROFILE_V8 + TRACEIMPEDANCE_V8), and rigid-flex substacks into
 // WaffleStackup records, preserving Altium profile GUIDs and building
 // `ruleLayers` for Altium per-layer rules (MIDLAYER1_MAXWIDTH, etc.).
@@ -130,6 +131,7 @@ globalThis.WaffleAltiumStackup = (() => {
   // DIELTYPE 4 is a flexible film. The rigid-flex board named at board() uses it for the coverlays and for the
   // polyimide between its copper layers alike, so its place in the stack (`between` copper) tells them apart.
   function mapLayerType(layer, warnings, between = false) {
+    if (parseBool(layer.ISSTIFFENER)) return {type: "Stiffener"};
     const typeId = (layer.TYPEID || "").toUpperCase();
     if (typeId && Object.hasOwn(TYPE_GUIDS, typeId)) return {...TYPE_GUIDS[typeId]};
 
@@ -138,13 +140,14 @@ globalThis.WaffleAltiumStackup = (() => {
     const mat = layer.$LSM$MATERIAL || layer.DIELMATERIAL || "";
     const lid = Number(layer.LAYERID);
 
+    if (lid === 0x01030006 || lid === 0x01030007) return {type: "Overlay"};
     if (between && dielType === "4") return {type: "Dielectric", dielectric: "Core"};
     if (/coverlay/i.test(name) || dielType === "4") return {type: "Coverlay"};
     if (/adhesive/i.test(name) || dielType === "5") return {type: "Adhesive"};
     if (/stiffener/i.test(name) || dielType === "6") return {type: "Stiffener"};
     if (/surface\s*finish|\b(?:enig|immersion\s*(?:gold|silver|tin)|hasl|osp)\b/i.test(name)) return {type: "Surface Finish"};
     if (/solder\s*(?:mask|resist)|\b(?:top|bottom)\s*solder\b/i.test(name) || dielType === "3" || lid === 0x0103000a || lid === 0x0103000b) return {type: "Solder Mask"};
-    if (/overlay|silkscreen|\bsilk\b/i.test(name) || lid === 0x01030006 || lid === 0x01030007) return {type: "Overlay"};
+    if (/overlay|silkscreen|\bsilk\b/i.test(name)) return {type: "Overlay"};
     if ((lid >= 0x01010001 && lid <= 0x0101ffff) || (lid >= 39 && lid <= 54)) return {type: "Plane"};
     if ((lid >= 0x01000001 && lid <= 0x0100ffff) || (lid >= 1 && lid <= 32)) return {type: "Signal"};
     if (dielType === "2" || (layer.COPTHICK == null && /pre-?preg/i.test(mat + " " + name))) return {type: "Dielectric", dielectric: "Prepreg"};
@@ -234,6 +237,18 @@ globalThis.WaffleAltiumStackup = (() => {
     return [...map.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v);
   }
 
+  // The layer records of a file. A PcbDoc of a newer Altium holds them twice: V9 rows with every layer and its
+  // ISSTIFFENER flag, and V8 rows for older versions, which leave out copper without thickness.
+  function layerRows(fields) {
+    const v9 = collectIndexed(fields, /^V9_STACK_LAYER(\d+)(_.+)$/);
+    if (!v9.length) return collectIndexed(fields, /^LAYER_V8_(\d+)(.+)$/);
+    return v9.map(raw => Object.fromEntries(Object.entries(raw).map(([k, v]) => [k.startsWith("_{") ? k : k.slice(1), v])));
+  }
+  // Is the layer part of substack `id` (upper case)? A PcbDoc lists every layer under every substack and sets
+  // CONTEXT=1 where the substack leaves it out: "No Stiffener" has 1 on both stiffeners and 0 on all else.
+  const contextOf = (raw, id) => String(raw["_" + id + "CONTEXT"] ?? "").trim();
+  const isMember = (raw, id) => contextOf(raw, id) !== "1" && Object.keys(raw).some(k => k.startsWith("_" + id));
+
   const parse = input => read(parseFields(decodeInput(input)));
   // `used`: the upper-case IDs of the substacks to read. The others are left out, with the layers only they hold.
   function read(fields, used = null) {
@@ -241,10 +256,9 @@ globalThis.WaffleAltiumStackup = (() => {
     if (!hasV8) throw Error("No Altium V8 stackup records found in the file.");
 
     const warnings = [];
-    const isMember = (raw, id) => Object.keys(raw).some(k => k.startsWith("_" + id));
     const inUse = raw => !used || [...used].some(id => isMember(raw, id)) || !Object.keys(raw).some(k => k.startsWith("_{")) ||
       isCopperType(mapLayerType(raw, []).type);
-    const rawLayers = collectIndexed(fields, /^LAYER_V8_(\d+)(.+)$/).filter(l => !isNonStackupLayer(l) && inUse(l));
+    const rawLayers = layerRows(fields).filter(l => !isNonStackupLayer(l) && inUse(l));
     if (!rawLayers.length) throw Error("No layers found in the Altium stackup file.");
 
     const rawSubstacks = collectIndexed(fields, /^LAYERSUBSTACK_V8_(\d+)(.+)$/)
@@ -256,27 +270,29 @@ globalThis.WaffleAltiumStackup = (() => {
         isFlex: parseBool(s.ISFLEX)
       })).filter(s => !used || used.has(s.idUpper));
 
-    // Determine main substack: first non-flex substack if index 0 is flex and another is rigid, else index 0.
-    const mainSub = rawSubstacks.length > 1 && rawSubstacks[0].isFlex
-      ? (rawSubstacks.find(s => !s.isFlex) || rawSubstacks[0])
-      : (rawSubstacks[0] || null);
+    // The main stack is the first substack with every copper layer, a rigid one before a flex one. When none has
+    // them all (single-sided flex), the main stack is made of the layers of all substacks and each stays a substack.
+    const copperRows = rawLayers.filter(l => isCopperType(mapLayerType(l, []).type)), listed = rawLayers.some(l => rawSubstacks.some(s => isMember(l, s.idUpper)));
+    const whole = rawSubstacks.filter(s => !listed || copperRows.every(l => isMember(l, s.idUpper)));
+    const mainSub = whole.find(s => !s.isFlex) || whole[0] || null;
     const extraSubs = rawSubstacks.filter(s => s !== mainSub);
 
     // The layer records of one stack, in order, with the names that stack gives them.
     const recordsOf = (raws, sub) => {
       const copper = raws.map(raw => isCopperType(mapLayerType(raw, []).type)), first = copper.indexOf(true), last = copper.lastIndexOf(true);
-      return raws.map((raw, i) => buildLayerRecord(raw, warnings, sub && raw["_" + sub.idUpper + "NAME"] || raw.NAME, i > first && i < last));
+      return raws.map((raw, i) => {
+        const layer = buildLayerRecord(raw, warnings, sub && raw["_" + sub.idUpper + "NAME"] || raw.NAME, i > first && i < last);
+        // The dielectric of a rigid part runs on over the inner copper of the flex, and one-sided flex has its base
+        // film under the copper. Outside the copper Waffle calls such a cover a coverlay.
+        if (!sub?.isFlex || layer.type !== "Dielectric" || i > first && i < last) return layer;
+        delete layer.dielectric;
+        warnings.push(layer.name + " lies outside the copper of " + sub.name + " and is imported as coverlay.");
+        return {...layer, type: "Coverlay"};
+      });
     };
 
-    // Build main stack layers: include layers belonging to mainSub (or all when single substack / no membership keys),
-    // plus any copper layer (WaffleStackup requires every substack copper layer to exist in the main stack).
-    const anyMainMembership = mainSub && rawLayers.some(l => isMember(l, mainSub.idUpper));
-    const mainRawLayers = [];
-    for (const raw of rawLayers) {
-      const mapped = mapLayerType(raw, []);
-      const inMain = !extraSubs.length || !anyMainMembership || isMember(raw, mainSub.idUpper) || isCopperType(mapped.type);
-      if (inMain) mainRawLayers.push(raw);
-    }
+    // A layer no substack lists at all (a file without membership keys) belongs to the main stack.
+    const mainRawLayers = !mainSub || !listed ? rawLayers : rawLayers.filter(l => isMember(l, mainSub.idUpper) || !Object.keys(l).some(k => k.startsWith("_{")));
 
     const mainLayers = recordsOf(mainRawLayers, mainSub);
 
@@ -437,6 +453,8 @@ globalThis.WaffleAltiumStackup = (() => {
     };
     if (mainSub && (mainSub.name || mainSub.isFlex)) {
       rawStackup.main = {name: mainSub.name || "Main", flex: mainSub.isFlex};
+    } else if (extraSubs.length) {
+      rawStackup.main = {name: (fields.LAYERMASTERSTACK_V8NAME || "All layers").trim(), flex: extraSubs.every(s => s.isFlex)};
     }
     if (substacks.length) rawStackup.substacks = substacks;
     if (impedanceProfiles.length) rawStackup.impedanceProfiles = impedanceProfiles;
@@ -456,7 +474,7 @@ globalThis.WaffleAltiumStackup = (() => {
     const guidToKeyObj = Object.create(null);
     for (const [g, k] of layerGuidToKey) guidToKeyObj[g] = k;
 
-    return {stackup, ruleLayers, layerGuidToKey: guidToKeyObj, substackIds: Object.fromEntries(subIdToWaffleId), summary, warnings};
+    return {stackup, ruleLayers, layerGuidToKey: guidToKeyObj, substackIds: Object.fromEntries(subIdToWaffleId), summary, warnings: [...new Set(warnings)]};
   }
 
   // The rigid-flex build of a PcbDoc: `fields` is its Board6 record, `rows` its board region records as
@@ -465,12 +483,14 @@ globalThis.WaffleAltiumStackup = (() => {
   // `outline` the board's. Returns null for a board without rigid-flex data, else {stackup, notes}; stackup is
   // null when the legacy stack has to stay.
   // What the field meanings rest on:
-  // - Substacks, their layers and the region's LAYERSTACKID: every Altium board in the local test corpus.
+  // - Substacks, their layers, CONTEXT and the region's LAYERSTACKID: every Altium board in the local test corpus,
+  //   and the thickness of each substack of nine public flex boards.
   // - ISFLEX, several regions and BENDINGLINE<n>=angle;radius;fold index;x1;y1;x2;y2 (degrees, then 1/10000 mil,
-  //   with the ends measured from the lower left corner of the region's extent): one public rigid-flex board,
+  //   with the ends measured from the lower left corner of the region's extent): public rigid-flex boards such as
   //   djb_v2_flex.PcbDoc of OpenSpeechPlatform (BSD-2-Clause), where all bend ends land on the region's edges.
   // - Radius, angle sign and fold index: Altium's public "Defining bending lines" page. The radius runs from the
-  //   bent surface to the bend's centre. The page does not say towards which side a positive angle folds.
+  //   bent surface to the bend's centre. The page does not say towards which side a positive angle folds. Fold
+  //   index 0 is a bend nobody gave an index.
   function board(fields, rows, legacy, outline) {
     const mm = globalThis.WaffleAltiumRecords.tickMM, id = v => String(v ?? "").trim().toUpperCase(), quoted = v => "\"" + String(v ?? "").slice(0, 80) + "\"";
     const subs = collectIndexed(fields, /^LAYERSUBSTACK_V8_(\d+)(.+)$/), named = new Set(rows.map(r => id(r.p.LAYERSTACKID)).filter(Boolean));
@@ -509,7 +529,7 @@ globalThis.WaffleAltiumStackup = (() => {
           unread.push("a bending line of region " + name + " (" + key + "=" + String(p[key]).slice(0, 80) + ")");
           continue;
         }
-        if (!(Number.isInteger(fold) && fold >= 1 && fold <= 99)) unread.push("the fold index of " + key + " of region " + name + " (" + parts[2].trim().slice(0, 20) + ")");
+        if (!(Number.isInteger(fold) && fold >= 0 && fold <= 99)) unread.push("the fold index of " + key + " of region " + name + " (" + parts[2].trim().slice(0, 20) + ")");
         const n = bends.length + 1;
         bends.push({id: "bend-" + n, name: "Bend " + n, a, b, angle, radius, width: 0, dynamic: false, order: fold});
       }
@@ -522,8 +542,11 @@ globalThis.WaffleAltiumStackup = (() => {
       stackup = globalThis.WaffleStackup.normalize({...legacy, main: parsed.stackup.main, substacks: parsed.stackup.substacks, regions, bends,
         layers: parsed.stackup.layers.map(l => ({...l, ...(l.key ? {planeNet: plane.get(l.key).planeNet, pullback: plane.get(l.key).pullback} : {})}))});
     } catch (error) { return fail(error.message.replace(/\.$/, "")); }
-    const context = collectIndexed(fields, /^LAYER_V8_(\d+)(.+)$/).filter(l => members.some(s => !["", "0"].includes((l["_" + id(s.ID) + "CONTEXT"] ?? "").trim())));
-    if (context.length) unread.push("the CONTEXT setting of " + context.map(l => quoted(l.NAME)).join(", ") + ", whose meaning is not documented");
+    const rowsOf = layerRows(fields).filter(l => !isNonStackupLayer(l)), quotedNames = list => list.map(l => quoted(l.NAME)).join(", ");
+    const context = rowsOf.filter(l => members.some(s => !["", "0", "1"].includes(contextOf(l, id(s.ID)))));
+    if (context.length) unread.push("the CONTEXT setting of " + quotedNames(context) + ", whose meaning is not known");
+    const idle = rowsOf.filter(l => Object.keys(l).some(k => k.startsWith("_{")) && !subs.some(s => isMember(l, id(s.ID))) && (l.DIELHEIGHT != null || l.COPTHICK != null));
+    if (idle.length) unread.push("the layer(s) " + quotedNames(idle) + ", which no substack uses");
     if (unused.length) unread.push(unused.length + " substack(s) no board region uses");
     notes.unshift("Rigid-flex data imported: " + globalThis.WaffleFlexTransfer.summary(stackup) + "." +
       (bends.length ? " Check the side each bend folds to: Altium's documentation does not say which side a positive angle means." : ""));
@@ -531,6 +554,207 @@ globalThis.WaffleAltiumStackup = (() => {
     return {stackup, notes};
   }
 
-  return Object.freeze({parse, board});
+  // In mm: how far two chordings of one arc lie apart (0.5 mil theirs, .005 ours), corners of one place in the file (four
+  // times that next to a ring, where they are about to move), the same point after that, and how far a corner can move
+  // along its line.
+  const NEAR = .03, CORNER = 5e-3, SAME = 1e-3, REACH = 1;
+  const dist = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]), next = (list, i) => list[(i + 1) % list.length];
+  const areaOf = ring => Math.abs(ring.reduce((sum, a, i) => sum + a[0] * next(ring, i)[1] - next(ring, i)[0] * a[1], 0) / 2);
+  const lengthOf = ring => ring.reduce((sum, p, i) => sum + dist(p, next(ring, i)), 0);
+  // How far along the unit vector d from p the line meets the segment ab, or null.
+  const hit = (p, d, a, b) => {
+    const e = [b[0] - a[0], b[1] - a[1]], w = [a[0] - p[0], a[1] - p[1]], det = d[0] * e[1] - d[1] * e[0], u = (w[0] * d[1] - w[1] * d[0]) / det;
+    return Math.abs(det) > 1e-9 && u > -1e-9 && u < 1 + 1e-9 ? (w[0] * e[1] - w[1] * e[0]) / det : null;
+  };
+  // The outline and the cutouts of a board, and how points and lines lie to them.
+  function boardRings(outline, cutouts) {
+    const foot = globalThis.WaffleGeometry.projectPointOnSegment;
+    const extent = globalThis.Waffle.bounds(outline), size = Math.max(1, (extent[2] - extent[0]) / 64, (extent[3] - extent[1]) / 64);
+    const index = () => {
+      const grid = globalThis.WaffleGeometry.boxGrid(size), items = [];
+      return {add(item, a, b) {grid.insert(items.push(item) - 1, Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1]));},
+        near(a, b, by, visit) {grid.query(Math.min(a[0], b[0]) - by, Math.min(a[1], b[1]) - by, Math.max(a[0], b[0]) + by, Math.max(a[1], b[1]) + by, id => {visit(items[id]);});}};
+    };
+    // The outline and the cutouts, each with the distance along it to every vertex.
+    const edges = index();
+    const rings = [outline, ...cutouts].map((points, k) => {
+      const at = [0];
+      points.forEach((a, i) => {const b = next(points, i); edges.add({k, i, a, b}, a, b); at.push(at[i] + dist(a, b));});
+      return {points, at, length: at.at(-1)};
+    });
+    // The rings a point is on: ring -> {d: distance, p: the place, s: how far along}.
+    const place = q => {
+      const found = new Map();
+      edges.near(q, q, NEAR, ({k, i, a, b}) => {
+        const on = foot(q, a, b), d = dist(on, q);
+        if (d > NEAR || found.get(k)?.d <= d) return;
+        const p = dist(on, a) < SAME ? a : dist(on, b) < SAME ? b : on;
+        found.set(k, {d, p, s: rings[k].at[i] + dist(a, p)});
+      });
+      return found;
+    };
+    const turn = (k, from, to) => {const L = rings[k].length, d = ((to - from) % L + L) % L; return d > L / 2 ? d - L : d;};
+    return {rings, edges, place, turn, index};
+  }
+  // A bend line ends on the edge of its region.
+  function endBends(stackup) {
+    for (const bend of stackup.bends || []) for (const [end, other] of [["a", "b"], ["b", "a"]]) {
+      const p = bend[end], q = bend[other], l = dist(p, q), d = [(p[0] - q[0]) / l, (p[1] - q[1]) / l];
+      let best = null;
+      for (const g of stackup.regions) g.points.forEach((a, i) => {
+        const t = hit(p, d, a, next(g.points, i));
+        if (t != null && Math.abs(t) < 2 * NEAR && !(Math.abs(t) >= Math.abs(best ?? Infinity))) best = t;
+      });
+      if (best) bend[end] = [p[0] + d[0] * best, p[1] + d[1] * best];
+    }
+  }
+
+  // Altium keeps each board region as a polygon of its own: its chords along an arc of the board edge are not ours,
+  // neighbours overlap by a few ticks, and a cutout belongs to no region. The regions of a board here are cut from
+  // its outline, cutouts included, and share their edges exactly (rigid-flex.js coverage). So every region is drawn
+  // again. First the corners and edges of neighbours become the same ones. Then a stretch along the outline or a cutout
+  // takes that ring's own points, and each corner where a split line ends on a ring moves there once, for all regions
+  // that have it. A cutout goes to the region with the longest stretch of its edge among those that touch it in one
+  // stretch (a region that touches it twice would close round its neighbours). Returns notes on what does not fit.
+  function fitRegions(doc) {
+    const stackup = doc.stackup, notes = [], outline = doc.outline, geometry = globalThis.WaffleGeometry, foot = geometry.projectPointOnSegment;
+    if (!stackup?.regions?.length || !(outline?.length >= 3)) return notes;
+    const real = stackup.regions.filter(g => areaOf(g.points) > NEAR * lengthOf(g.points) / 2);
+    if (real.length < stackup.regions.length) notes.push("Board regions without area left out: " + (stackup.regions.length - real.length) + ".");
+    stackup.regions = real;
+    if (!real.length) {delete stackup.regions; return notes;}
+
+    const flat = globalThis.WaffleBoardShape?.flattenContour;
+    const {rings, edges, place, turn, index} = boardRings(outline, flat ? (doc.boardShape?.cutouts || []).map(c => flat(c)) : []);
+    const nodes = index();
+    // The one point for all corners that lie together.
+    const node = (p, by) => {
+      let best = null;
+      nodes.near(p, p, by, q => {if (dist(p, q) < by && (!best || dist(p, q) < dist(p, best))) best = q;});
+      if (!best) nodes.add(best = [...p], p, p);
+      return best;
+    };
+    // A corner of one ring on an edge of another becomes a corner of both.
+    const share = (lists, by) => {
+      const corners = index();
+      for (const p of new Set(lists.flat())) corners.add(p, p, p);
+      return lists.map(points => points.flatMap((a, i) => {
+        const b = next(points, i), on = [];
+        corners.near(a, b, by, q => {if (dist(q, a) > by && dist(q, b) > by && dist(q, foot(q, a, b)) < by) on.push(q);});
+        return [a, ...on.sort((p, q) => dist(p, a) - dist(q, a))];
+      }));
+    };
+
+    // Where the line ab passes over a ring: a split line can leave the board for a moment at an arc.
+    const crossings = (a, b) => {
+      const at = [], l = dist(a, b), d = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+      edges.near(a, b, 0, e => {const t = hit(a, d, e.a, e.b); if (t > SAME && l - t > SAME) at.push(t);});
+      return at.sort((s, t) => s - t).map(t => node([a[0] + d[0] * t, a[1] + d[1] * t], SAME)).filter((p, i, all) => p !== a && p !== b && p !== all[i - 1]);
+    };
+    // Where the split line from q through p meets ring k, as points from the line to the ring. The nearest point on the
+    // ring would tilt the line. An arc that only comes near the line is joined to it at the next corner.
+    const meeting = (q, p, k) => {
+      const l = dist(p, q), d = [(p[0] - q[0]) / l, (p[1] - q[1]) / l], at = t => [p[0] + d[0] * t, p[1] + d[1] * t];
+      let best = null, close = null;
+      edges.near(p, p, REACH, ({k: ring, a, b}) => {
+        if (ring !== k) return;
+        const t = hit(p, d, a, b), w = [a[0] - p[0], a[1] - p[1]], s = w[0] * d[0] + w[1] * d[1], off = Math.abs(w[0] * d[1] - w[1] * d[0]);
+        if (t != null && t > -l && Math.abs(t) <= Math.min(REACH, Math.abs(best ?? REACH))) best = t;
+        if (off < NEAR && s > -l && Math.abs(s) <= Math.min(REACH, Math.abs(close?.s ?? REACH))) close = {s, a};
+      });
+      return best != null ? [place(at(best)).get(k).p] : close && [at(close.s), close.a];
+    };
+
+    // The regions with common corners, and for each of their edges the ring it lies on, or -1 for a split line.
+    const shared = share(real.map(g => g.points.map(p => node(p, place(p).size ? 4 * CORNER : CORNER)).filter((p, i, all) => p !== all[(i || all.length) - 1])), CORNER)
+      .map(points => points.flatMap((a, i) => [a, ...crossings(a, next(points, i))]));
+    const spots = new Map(shared.flat().map(p => [p, place(p)]));
+    const sides = shared.map(points => {
+      const ways = points.map((a, i) => {
+        const b = next(points, i), way = new Map();
+        // An edge is on a ring that runs with it, not on one that only passes its ends and its middle.
+        for (const [k, {s}] of place([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2])) if (spots.get(a).has(k) && spots.get(b).has(k)) {
+          const to = turn(k, spots.get(a).get(k).s, s), back = turn(k, s, spots.get(b).get(k).s);
+          if (Math.abs(to) + Math.abs(back) < 1.01 * dist(a, b) + 4 * NEAR) way.set(k, to + back);
+        }
+        return way;
+      });
+      let last = -1;
+      const pick = way => last = way.has(last) ? last : way.size ? Math.min(...way.keys()) : -1;
+      ways.forEach(pick);
+      return ways.map(way => ({k: pick(way), travel: way.get(last)}));
+    });
+    // Where each corner goes: along the split line that ends there, else to the nearest ring.
+    const moved = new Map();
+    shared.forEach((points, r) => points.forEach((p, i) => {
+      const n = points.length, before = sides[r][(i || n) - 1].k, after = sides[r][i].k;
+      if (before < 0 !== after < 0 && !moved.has(p)) {
+        const to = meeting(before < 0 ? points[(i || n) - 1] : next(points, i), p, Math.max(before, after));
+        if (to) moved.set(p, to);
+      }
+    }));
+    for (const [p, on] of spots) if (!moved.has(p)) moved.set(p, [[...on.values()].sort((a, b) => a.d - b.d)[0]?.p || p]);
+
+    // A region as stretches along a ring {k, from, travel, a, b} and split lines {k: -1, points}.
+    const drawn = shared.map((points, r) => {
+      const n = points.length, side = sides[r], start = side.findIndex(({k}, i) => k !== side[(i || n) - 1].k), out = [];
+      if (start < 0) return side[0].k < 0 ? [{k: -1, points: points.map(p => moved.get(p)[0])}] : [{k: side[0].k, whole: true}];
+      for (let c = 0; c < n; c++) {
+        const i = (start + c) % n, a = points[i], b = next(points, i), {k, travel} = side[i];
+        if (!c || out.at(-1).k !== k) out.push(k < 0 ? {k, points: [moved.get(a)[0]]} : {k, travel: 0, first: a});
+        const run = out.at(-1);
+        if (k < 0) run.points.push(moved.get(b)[0]);
+        else {run.travel += travel; run.last = b;}
+      }
+      for (const run of out) if (run.k >= 0) {
+        const s = p => (place(moved.get(p).at(-1)).get(run.k) || spots.get(p).get(run.k)).s, s0 = spots.get(run.first).get(run.k).s, s1 = spots.get(run.last).get(run.k).s;
+        run.from = s(run.first);
+        run.travel += turn(run.k, s1, s(run.last)) - turn(run.k, s0, run.from);
+        run.a = moved.get(run.first); run.b = moved.get(run.last);
+      }
+      return out;
+    });
+    const trace = run => {
+      const {points, at, length} = rings[run.k], way = Math.sign(run.travel), far = Math.abs(run.travel) - 1e-7;
+      const between = points.map((p, i) => ({p, gone: ((way * (at[i] - run.from)) % length + length) % length}));
+      return [...run.a, ...between.filter(v => v.gone > 1e-7 && v.gone < far).sort((v, w) => v.gone - w.gone).map(v => v.p), ...[...run.b].reverse()];
+    };
+
+    const taken = real.map(() => 0);
+    rings.forEach((ring, k) => {
+      if (!k || !ring.points.every(p => geometry.inRing(p, outline) || place(p).has(0))) return;
+      const once = drawn.map((runs, i) => ({i, on: runs.filter(run => run.k === k)})).filter(r => r.on.length === 1 && !r.on[0].whole)
+        .sort((a, b) => Math.abs(b.on[0].travel) - Math.abs(a.on[0].travel))[0];
+      if (!once) return;
+      once.on[0].travel -= Math.sign(once.on[0].travel) * ring.length;
+      taken[once.i] += areaOf(ring.points);
+    });
+    // Without the points that repeat, and the ones an edge only runs out to and back from.
+    const idle = (p, q, r) => dist(p, q) < 1e-9 || (q[0] - p[0]) * (r[0] - q[0]) + (q[1] - p[1]) * (r[1] - q[1]) < 0 && (dist(r, foot(r, p, q)) < 1e-9 || dist(p, foot(p, q, r)) < 1e-9);
+    const redrawn = share(drawn.map(runs => {
+      const out = [];
+      for (const p of runs[0].whole ? rings[runs[0].k].points : runs.flatMap(run => run.k < 0 ? run.points : trace(run))) {
+        while (out.length > 1 && idle(out.at(-2), out.at(-1), p)) out.pop();
+        if (!out.length || dist(out.at(-1), p) > 1e-9) out.push(p);
+      }
+      while (out.length > 3 && idle(out.at(-2), out.at(-1), out[0])) out.pop();
+      while (out.length > 3 && idle(out.at(-1), out[0], out[1])) out.shift();
+      return out;
+    }), SAME);
+    let odd = 0;
+    real.forEach((g, i) => {
+      if (redrawn[i].length >= 3 && Math.abs(areaOf(redrawn[i]) - areaOf(g.points) - taken[i]) <= NEAR * lengthOf(g.points)) g.points = redrawn[i].map(p => [...p]);
+      else odd++;
+    });
+    const covered = real.reduce((sum, g) => sum + areaOf(g.points), 0), whole = areaOf(outline);
+    if (odd || Math.abs(covered - whole) > 1e-6 * Math.max(1, whole))
+      notes.push("The board regions do not fill the board outline: they cover " + covered.toFixed(2) + " of " + whole.toFixed(2) + " mm\u00b2. Check them in Board planning.");
+    else if (real.length === 1) real[0].points = outline.map(p => [...p]);
+
+    endBends(stackup);
+    return notes;
+  }
+
+  return Object.freeze({parse, board, fitRegions});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAltiumStackup;
