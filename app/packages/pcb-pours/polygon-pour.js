@@ -7734,7 +7734,7 @@ globalThis.WafflePolygonPour=(()=>{
           slices:chunk!==Infinity,stats:{},traceClearance:gap=>h.value(gap)});
         regionGap=clearanceFor(doc,s,{...options,connect,defs,owner:p});
       }
-      basis.push({p,net:s.net,area,words:h.words(),regionGap});
+      basis.push({p,net:s.net,necks:removesNecks(s),area,words:h.words(),regionGap});
       if(chunk!==Infinity)yield;
     }
     return basis;
@@ -7826,7 +7826,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(same&&dirty&&dirty.every(b=>missesSignatureArea(b,0,area))){
         // (its sums hold for the table as this pass left it: no row of its area changed)
         rec.table=table;rec.gen=table?table.gen:0;
-        basis.push({p,net:s.net,area,words:rec.words,regionGap});
+        basis.push({p,net:s.net,necks:removesNecks(s),area,words:rec.words,regionGap});
         if(tally)tally.stood++;
         if(chunk!==Infinity)yield;
         continue;
@@ -7905,7 +7905,7 @@ globalThis.WafflePolygonPour=(()=>{
       const signed=f.words();
       if(R){R.words=signed;R.gen=table?table.gen:0;}
       else if(kept&&!auto)kept.set(p.id,{v:5,h0:head[0],h1:head[1],A,D,G,Dt,Gt,words:signed,table,gen:table?table.gen:0});
-      basis.push({p,net:s.net,area,words:signed,regionGap});
+      basis.push({p,net:s.net,necks:removesNecks(s),area,words:signed,regionGap});
       if(chunk!==Infinity)yield;
     }
     return basis;
@@ -7947,7 +7947,7 @@ globalThis.WafflePolygonPour=(()=>{
     const byPolygon=new Map(),earlier=new Map(),out={};
     const artwork=artworkOf(regions);
     if(regions)for(const r of regions)if(r.polygon!=null){let rows=byPolygon.get(r.polygon);if(!rows)byPolygon.set(r.polygon,rows=[]);rows.push(r);}
-    for(const {p,net,area,words,regionGap} of basis){
+    for(const {p,net,necks,area,words,regionGap} of basis){
       const h=fastHasher(true,words),areaKey=regions?area.join(","):null;
       // Only earlier copper on this layer that reaches the polygon enters the signature.
       const layer=earlier.get(p.layer);
@@ -7961,7 +7961,7 @@ globalThis.WafflePolygonPour=(()=>{
         if(!regions){if(regionGap)h.value(regionGap(q.net||"","poly",q));continue;}
         for(const r of byPolygon.get(q.id)||[])if(reachesArea(r,area))clears(r,q);
       }
-      if(removesNecks(settings(p))&&nestedIslands(byPolygon.get(p.id)))h.value("necks of nested islands");
+      if(necks&&nestedIslands(byPolygon.get(p.id)))h.value("necks of nested islands");
       out[p.id]=(basis.version||SIGNATURE_VERSION)+":"+h.hex();
       if(!regions||byPolygon.has(p.id)){
         if(layer)layer.push(p);else earlier.set(p.layer,[p]);
@@ -8166,7 +8166,7 @@ globalThis.WafflePolygonPour=(()=>{
     let areas=null;
     const cleared=r=>{
       const reach=areas?null:options.ruleReach||ruleReach(pourRules(doc,options),options);
-      areas||=list.map(p=>[p,settings(p).net,signatureArea(settings(p),reach)]);
+      areas||=list.map(p=>{const s=settings(p);return [p,s.net,signatureArea(s,reach)];});
       return areas.some(([p,net,area])=>p.layer===r.layer&&reachesArea(r,area)&&clearedArtwork(p,net,[r]).length>0);
     };
     return artwork.filter(r=>!Array.isArray(r.bounds)||!regions.some(g=>{
