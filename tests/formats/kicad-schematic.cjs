@@ -590,3 +590,51 @@ console.log("PASS editable KiCad sheets, cross-file identities, ordinary and bak
   assert.deepEqual(next, first, "an unnamed pin is written alike before and after a round trip");
   console.log("PASS KiCad sheet symbols show pin names and numbers as the Waffle sheet does");
 }
+{
+  // KiCad 10 writes pins stacked at one point as one pin with a list of numbers, and moves pins between body styles.
+  // The nets below are kicad-cli's (10.0.9); KICAD_CLI runs it again.
+  const {pinNumbers} = WaffleKiCadImport;
+  for (const [number, pins] of [["[1-3,5]", ["1", "2", "3", "5"]], ["[A1-A3]", ["A1", "A2", "A3"]], ["[01-03]", ["1", "2", "3"]], ["[A,B]", ["A", "B"]], ["[1-3,,5]", ["1", "2", "3", "5"]], ["[7]", ["7"]]])
+    assert.deepEqual(pinNumbers(number), pins, number);
+  for (const number of ["7", "1,2", "[]", "[1-", "[3-1]", "[A1-3]", "[A1-B2]", "[1A-3A]", "[1-2,x-y]"]) assert.deepEqual(pinNumbers(number), [number], number + " is an ordinary number");
+  const text = "(effects (font (size 1.27 1.27)))", pin = (number, name, x, y, angle, more = "") => `(pin passive line (at ${x} ${y} ${angle}) (length 2.54) ${more} (name "${name}" ${text}) (number "${number}" ${text}))`;
+  const symbol = (name, styles, sections) => `(symbol "x:${name}" ${styles} (in_bom yes) (on_board yes) (property "Reference" "U" (at 0 0 0) ${text}) (property "Value" "${name}" (at 0 0 0) ${text})
+    ${Object.entries(sections).map(([key, body]) => `(symbol "${name}_${key}" ${body})`).join(" ")})`;
+  const root = "aaaaaaaa-0000-4000-8000-000000000001";
+  const place = (name, ref, x, style) => `(symbol (lib_id "x:${name}") (at ${x} 50.8 0) (unit 1) (body_style ${style}) (in_bom yes) (on_board yes) (dnp no) (uuid "bbbbbbbb-0000-4000-8000-0000000000${ref.slice(1).padStart(2, "0")}")
+    (property "Reference" "${ref}" (at ${x} 40 0) ${text}) (property "Value" "${name}" (at ${x} 42 0) ${text}) (instances (project "pins" (path "/${root}" (reference "${ref}") (unit 1)))))`;
+  const label = (name, x, y) => `(label "${name}" (at ${x} ${y} 0) ${text} (uuid "cccccccc-0000-4000-8000-${name.padStart(12, "0").replace(/[^0-9a-f]/gi, "0")}"))`;
+  const source = `(kicad_sch (version 20260306) (generator "eeschema") (generator_version "10.0") (uuid "${root}") (paper "A4") (lib_symbols
+    ${symbol("Stack", "", {"1_1": pin("[1-3,5]", "~{GND}", -7.62, 0, 0) + pin("7", "A", 7.62, 0, 180, '(alternate "SDA" bidirectional line)') + '(text private "note" (at 0 0 0) (effects (font (size 1 1)))) (text "Out" (at 0 2 0) (effects (font (size 1 1)) (justify left bottom)))'})}
+    ${symbol("Gate", "(body_styles demorgan)", {"1_1": pin("1", "A", -7.62, 0, 0) + pin("2", "Y", 7.62, 0, 180), "1_2": pin("1", "A", -7.62, 2.54, 0) + pin("2", "Y", 7.62, 0, 180)})}
+    ${symbol("Three", '(body_styles "Plain" "Wide" "Tall")', {"1_1": pin("1", "A", -7.62, 0, 0), "1_2": pin("1", "A", -7.62, 2.54, 0), "1_3": pin("1", "A", -7.62, 5.08, 0)})})
+    ${place("Stack", "U1", 50.8, 1)} ${label("N1", 43.18, 50.8)} ${label("N2", 58.42, 50.8)}
+    ${place("Gate", "U2", 101.6, 1)} ${label("N3", 93.98, 50.8)} ${place("Gate", "U3", 152.4, 2)} ${label("N4", 144.78, 48.26)} ${label("N5", 160.02, 50.8)}
+    ${place("Three", "U4", 203.2, 3)} ${label("N6", 195.58, 45.72)} ${place("Three", "U5", 254, 2)} ${label("N7", 246.38, 48.26)}
+    (sheet_instances (path "/" (page "1"))))`;
+  const nets = {N1: ["U1.1", "U1.2", "U1.3", "U1.5"], N2: ["U1.7"], N3: ["U2.1"], N4: ["U3.1"], N5: ["U3.2"], N6: ["U4.1"], N7: ["U5.1"]};
+  const read = WaffleKiCadImport.readSheet("pins.kicad_sch", source), [sheet] = read.documents, defs = new Map(read.library.map(d => [d.id, d])), def = name => read.library.find(d => d.name === name);
+  const at = new Map(sheet.items.filter(i => i.kind === "netlabel").map(i => [[i.x, i.y].map(v => v.toFixed(2)).join(), i.text])), found = {};
+  for (const part of sheet.items.filter(i => i.kind === "part")) for (const p of A.gate(defs.get(part.def).symbol, part).pins) {
+    const name = at.get(A.world([p.x, p.y], part).map(v => v.toFixed(2)).join());
+    if (name) (found[name] ||= []).push(part.ref + "." + p.number);
+  }
+  assert.deepEqual(found, nets, "each placed style is wired where KiCad draws its pins");
+  assert.deepEqual(A.displayModesOf(def("Three").symbol).map(m => m.name ?? m), ["Plain", "Wide", "Tall"]);
+  assert.equal(def("Gate").symbol.pins.filter(p => p.number === "2").length, 1, "a pin both styles share is one pin");
+  assert.deepEqual(A.shownPinText(def("Stack")).map(t => [t.name, t.number]), [["G\\N\\D\\", "1-3,5"], ["A", "7"]], "names and numbers are the sheet's own pin text");
+  assert.deepEqual(def("Stack").symbol.pins.at(-1).alternates, ["SDA"]);
+  assert.deepEqual(def("Stack").symbol.shapes.filter(s => s.kind === "text").map(s => [s.text, s.x, s.y, s.align]), [["Out", 0, -2, "left"]], "private text stays in KiCad's symbol editor");
+  if (process.env.KICAD_CLI) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "waffle-pins-")), file = path.join(dir, "pins.kicad_sch"), out = path.join(dir, "pins.net");
+    try {
+      fs.writeFileSync(file, source);
+      const p = cp.spawnSync(process.env.KICAD_CLI, ["sch", "export", "netlist", "--format", "kicadsexpr", "-o", out, file], {encoding: "utf8"});
+      assert.equal(p.status, 0, p.stderr || p.error?.message);
+      const kicad = Object.fromEntries(children(child(parse(fs.readFileSync(out, "utf8")), "nets"), "net").map(n => [child(n, "name")[1].slice(1), children(n, "node").map(x => child(x, "ref")[1] + "." + child(x, "pin")[1]).sort()]));
+      assert.deepEqual(Object.fromEntries(Object.keys(nets).map(name => [name, kicad[name]])), nets);
+      console.log("PASS KiCad's own netlist has the same stacked and body-style pins");
+    } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+  }
+  console.log("PASS KiCad stacked pin numbers, body styles, pin text, alternate functions and private artwork import as KiCad reads them");
+}

@@ -49,8 +49,14 @@ globalThis.WaffleLibraryImportKiCad = (() => {
   // The same loss in many symbols or footprints is one note that names them.
   function noteGroups() {
     const groups = new Map();
-    return {add(message, name) { if (!groups.has(message)) groups.set(message, new Set()); groups.get(message).add(name); },
-      list: () => [...groups].map(([message, names]) => message.replace(/\.$/, "") + ": " + few([...names]) + ".")};
+    return {
+      add(message, name) {
+        const key = message.replace(/( \(\d+\))?\.?$/, "");
+        if (!groups.has(key)) groups.set(key, new Set());
+        groups.get(key).add(name);
+      },
+      list: () => [...groups].map(([message, names]) => message + ": " + few([...names]) + ".")
+    };
   }
   // Pretty category from a KiCad library nickname: "Amplifier_Operational" -> "Amplifier Operational".
   const categoryOf = lib => String(lib || "").replace(/_/g, " ").trim() || "KiCad components";
@@ -218,9 +224,9 @@ globalThis.WaffleLibraryImportKiCad = (() => {
     if (!parsed?.footprint) throw Error(baseName(name) + " has no footprint.");
     const fp = parsed.footprint;
     fp.name = entry;
-    const [{items: [placed, ...areas]}] = board.documents, m3 = model3d(t);
+    const {items} = board.documents[0], placed = items.find(i => i.kind === "part"), m3 = model3d(t);
     // A rule area stays with the footprint as the keep-out the footprint editor draws. Other board objects have no place in one.
-    for (const area of areas) if (WaffleLayers.isKeepout(area)) {
+    for (const area of items) if (WaffleLayers.isKeepout(area)) {
       for (const key of ["id", "kicadSourceId", "locked"]) delete area[key];
       fp.shapes.push(Object.assign(area, {kind: "path", style: "body"}));
     }
