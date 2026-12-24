@@ -612,8 +612,8 @@ globalThis.WaffleKiCadLibraryExport = (() => {
       if (paths.has(key)) return paths.get(key);
       let bytes;
       try {
-        if (!key) throw Error("its file is not loaded");
-        bytes = WaffleImportFormats.stepBytes(data);
+        bytes = key && globalThis.WaffleImportFormats?.stepBytes(data);
+        if (!bytes) throw Error("its file is not loaded");
         if (total + bytes.length > 128 * 1048576) throw Error("the library's models exceed 128 MB");
       } catch (e) { report("A 3D model was left out (" + e.message + "): " + file + "."); return null; }
       total += bytes.length;

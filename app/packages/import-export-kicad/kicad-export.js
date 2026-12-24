@@ -559,11 +559,10 @@ globalThis.WaffleKiCad = (() => {
         boardObjects.push(head+' (layer "Edge.Cuts") (width 0.05) '+edgeStamp(head)+")");counts.outlineEdges++;
       }));
     }else if(doc.outline?.length>=3){
-      const pts=doc.outline.slice();if(point(pts[0])===point(pts.at(-1)))pts.pop();
+      const pts=doc.outline.filter((v,i,all)=>{const last=all.at(i-1);return Math.hypot(v[0]-last[0],v[1]-last[1])>1e-3;});
       if(A.validOutline && !A.validOutline(pts))addNote("The perimeter is invalid. Its editable edges require repair in KiCad.");
       for(let i=0;i<pts.length;i++){
-        const a=point(pts[i]),b=point(pts[(i+1)%pts.length]);if(a===b)continue;
-        const head="(gr_line (start "+a+") (end "+b+")";
+        const head="(gr_line (start "+point(pts[i])+") (end "+point(pts[(i+1)%pts.length])+")";
         boardObjects.push(head+' (layer "Edge.Cuts") (width 0.05) '+edgeStamp(head)+")");counts.outlineEdges++;
       }
     }else addNote("No closed board outline available.");

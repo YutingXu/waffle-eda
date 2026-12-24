@@ -146,8 +146,10 @@ try{
   { // An edge of the outline too short for KiCad joins its neighbours; the outline stays closed.
     const S=WaffleBoardShape,ring=[[0,0],[60,0],[60,40],[59.999998,40.000001],[0,40]],line=(a,i)=>({kind:"line",a,b:ring[(i+1)%5]});
     const d={outline:[...ring,ring[0]]};d.boardShape={version:1,contour:ring.map(line),cutouts:[],sig:S.signature(d.outline)};
-    const edges=probe([],[],d).all("gr_line").map(e=>[one(e,"start"),one(e,"end")].map(v=>v.slice(1).map(Number)));
-    assert.equal(edges.length,4);edges.forEach(([,end],i)=>assert.deepEqual(end,edges[(i+1)%4][0]));
+    for(const board of [d,{outline:d.outline}]){
+      const edges=probe([],[],board).all("gr_line").map(e=>[one(e,"start"),one(e,"end")].map(v=>v.slice(1).map(Number)));
+      assert.equal(edges.length,4);edges.forEach(([,end],i)=>assert.deepEqual(end,edges[(i+1)%4][0]));
+    }
   }
   { // A zone keeps the narrowest copper its pour leaves; one without copper, or of an outline alone, is named.
     const pour=(o,y)=>({kind:"polygon",layer:"Top",net:"A",points:box(5,y,10,5),...o}),r=probe([pour({name:"NECK",neckWidth:.5},5),pour({name:"PLAIN"},12),pour({name:"LINE",fillMode:"outline"},19)]);

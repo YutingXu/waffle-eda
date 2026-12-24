@@ -894,7 +894,7 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
 }
 
 // The notes of a library export reach the user.
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   const saved = {}, stub = {WaffleTranslatorClient: {export: async () => ({files: [{name: "L.kicad_sym", text: "(x)"}], details: {name: "L.kicad_sym", diagnostics: ["Something was left out."]}})},
     WaffleShell: {dialog: o => { shown.push(o); }}, WaffleUIKit: {section: (title, options, ...body) => [title, ...body.map(p => p.textContent)]}, document: {createElement: () => ({})}};
   const shown = [], told = [];
@@ -906,4 +906,4 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
   assert.deepEqual(told, ["Exported L.kicad_sym"]);
   assert.deepEqual(shown.map(d => d.body), [[["L.kicad_sym", "Something was left out."]]]);
   console.log("PASS library export notes are shown");
-})().catch(error => { console.error(error); process.exitCode = 1; });
+});
