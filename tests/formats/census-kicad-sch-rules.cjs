@@ -49,6 +49,7 @@ const CASES = [
   [M, "symbol.unit", m => { part(m, "U1", 2).unit = 1; }],
   [M, "symbol.lib_id", m => { def(m, part(m, "R1")).name = "Other"; }],
   [M, "symbol.dnp", m => { for (const i of items(m)) if (i.kind === "part") i.dnp = !i.dnp; }],
+  [M, "symbol.in_bom", m => { for (const i of items(m)) if (i.kind === "part") i.excludeFromBOM = !i.excludeFromBOM; }],
   [M, "symbol/property.value", m => { part(m, "R1").value = "CHANGED"; }],
   [M, "symbol/property.at", m => { part(m, "R1").refAt[0] += 1; }],
   // library symbols
