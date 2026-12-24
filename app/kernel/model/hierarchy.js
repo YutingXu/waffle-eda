@@ -78,7 +78,10 @@ globalThis.WaffleHierarchy = (() => {
     const labelled = new Set(buses.flatMap(b => b.type === "entry" ? [] : b.members));
     for (const [first, ...others] of [...together.values()].map(l => l.sort(kicadSheetOrder))) {
       const slots = new Map(SO().busSlots(first.name).map((slot, n) => [slot, first.members[n]]));
-      for (const b of others) SO().busSlots(b.name).forEach((slot, n) => { if (slots.has(slot)) aliases.push([slots.get(slot), b.members[n]]); });
+      for (const b of others) SO().busSlots(b.name).forEach((slot, n) => {
+        const member = slots.get(slot) ?? (b.type === "entry" && Number.isInteger(slot) && first.members[slot]); // a pin's vector counts through a group
+        if (member) aliases.push([member, b.members[n]]);
+      });
       if (first.type === "entry") members(first.name).forEach((m, n) => { if (netNamed.has(m) || labelled.has(m)) aliases.push([first.members[n], m]); });
     }
     return aliases;
@@ -350,7 +353,10 @@ globalThis.WaffleHierarchy = (() => {
     const key = (inst, index) => make(inst.id + "#" + index);
     const named = (inst, name) => { const g = L(inst.doc).netNamed.get(name); return g === undefined ? make("V:" + inst.id + ":" + name) : key(inst, g); };
     const global = effective === "global", flat = effective === "flat", strictHier = effective === "strict-hierarchical", hier = effective === "hierarchical" || strictHier;
-    const portKeys = (inst, name) => [...(global || flat ? ["R:" + name] : []), ...(global || hier ? ["H:" + inst.id + ":" + name] : [])];
+    const sheetKey = (inst, name) => "H:" + inst.id + ":" + name;
+    const portKeys = (inst, name, own = name) => [...(global || flat ? ["R:" + name] : []), ...(global || hier ? [sheetKey(inst, own)] : [])];
+    // A KiCad sheet pin's bus meets only the hierarchical label with its whole name, not one with a member's name.
+    const busMember = (inst, bus, m) => kicadNets(inst.doc) ? JSON.stringify([bus, m]) : m;
     const offKey = (inst, name) => hier ? "O:" + (inst.parent?.id || "") + ":" + name : "O:" + name;
     const kicadWide = new Map();
     const wide = (inst, k, name) => {
@@ -380,20 +386,20 @@ globalThis.WaffleHierarchy = (() => {
           else if (s.type === "offsheet") J(k, offKey(inst, s.name));
         }
         if (kicadWide.has(k)) kicadWide.get(k).open = g.sources.some(s => s.type === "port" && !inst.symbol?.entries?.some(e => e.name === s.name));
-        if (!flat) for (const e of g.entries) for (const c of children(inst, e.symbol)) J(k, "H:" + c.id + ":" + e.entry.name);
+        if (!flat) for (const e of g.entries) for (const c of children(inst, e.symbol)) J(k, sheetKey(c, e.entry.name));
       }
       for (const b of loc.buses) {
         if (b.type === "entry") {
           const rep = repeatEntry(b.name), keys = rep ? [] : b.members.map(m => named(inst, m));
           if (!flat) for (const c of children(inst, b.symbol)) {
-            if (rep) { const k = named(inst, rep + (c.channel ? c.channel.number : "")); keys.push(k); J(k, "H:" + c.id + ":" + rep); }
-            else members(b.name).forEach((m, i) => J(keys[i], "H:" + c.id + ":" + m));
+            if (rep) { const k = named(inst, rep + (c.channel ? c.channel.number : "")); keys.push(k); J(k, sheetKey(c, rep)); }
+            else members(b.name).forEach((m, i) => J(keys[i], sheetKey(c, busMember(c, b.name, m))));
           }
           busLinks.push({inst, item: b.symbol, entry: b.entry, keys});
         } else {
           const keys = members(b.name).map(m => {
             const k = named(inst, m);
-            if (b.type === "port") for (const p of portKeys(inst, m)) J(k, p);
+            if (b.type === "port") for (const p of portKeys(inst, m, busMember(inst, b.name, m))) J(k, p);
             else if (projectWide(inst.doc, b.type, effective)) wide(inst, k, m);
             else if (b.type === "offsheet") J(k, offKey(inst, m));
             return k;
