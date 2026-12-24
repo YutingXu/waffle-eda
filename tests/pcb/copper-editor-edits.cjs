@@ -67,7 +67,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(stored(), after, "Redo of a drag");
   }
 
-  // A move on a coarse grid is seen: every step of 1 to 3 mm of a vertical track, a filled region and a cutout. The move
+  // A move on a coarse grid is seen: four moves of 1 or 2 mm of a vertical track, a filled region and a cutout. The move
   // writes the new points into the same object, and the coordinates often differ in their high bits alone.
   {
     const canvas = document.getElementById("canvas"), copy = v => JSON.parse(JSON.stringify(v)), item = () => H.doc().items.find(i => i.id === "o");
