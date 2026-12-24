@@ -375,7 +375,7 @@ globalThis.WaffleKiCadSchematic = (() => {
       }else if(i.kind==="junction"){
         const p=anchor(page([i.x,i.y]));joints.set(point(p),{p,id:i.id,item:i});
       }else if(tagOf(i)==="label"||tagOf(i)==="power"&&tagsOf("power",i.text)[0].kind==="label"){
-        if(tagOf(i)==="power")report("Under the Strict Hierarchical net scope a power port joins only its own sheet. KiCad's power symbols are global, so power ports were written as net labels.");
+        if(tagOf(i)==="power")report("KiCad's power symbols join across the project, so a power port that joins only its own sheet was written as a net label.");
         if(i.autoName)report("Pin-based automatic net names export as literal net labels. Review the net names in repeated channels.");
         const angle=positiveAngle(-(i.angle||0));
         addLabel(i.text,page([i.x,i.y]),self(i),Math.round(angle/90)*90%360);
