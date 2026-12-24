@@ -2744,8 +2744,9 @@ globalThis.WaffleRules = (() => {
       if(loose.length)notes.push("Rigid-flex rules were not evaluated: the layer stack has flex materials ("+loose.join(", ")+") but no part of it is marked as flex. Turn on Flex for the stack in the Layer Stack Manager. Not evaluated: "+flexTitles([...RIGID_FLEX])+".");
       else if(flexBoard&&bendRules){if(flexModel.flex&&!flexModel.bends.length)notes.push("The board has flex but no bend lines, so these rules had no bend to check: "+bendRules+". Draw the bend lines in Board planning.");}
     }
-    if(flexBoard)WaffleRigidFlex.check(doc,defs,{model:flexModel,geo,active:t=>active(t)&&RIGID_FLEX.has(t),first:(t,o)=>R.first(t,o),flag,notes});
-    if(flexBoard&&(active("flexRouting")||active("flexBuild"))){const FD=globalThis.WaffleFlexDRC;if(FD)FD.drc(doc,defs,{model:flexModel,geo,active,first:(t,o)=>R.first(t,o),flag,pairs,stackNets:options.stackNets});else notes.push("Flex routing and construction checks need the flex DRC module (flex-drc.js).");}
+    const paths=flexBoard&&(active("bendCrossing")||active("flexRouting"))?WaffleRigidFlex.copperPaths(geo):null;
+    if(flexBoard)WaffleRigidFlex.check(doc,defs,{model:flexModel,geo,paths,active:t=>active(t)&&RIGID_FLEX.has(t),first:(t,o)=>R.first(t,o),flag,notes});
+    if(flexBoard&&(active("flexRouting")||active("flexBuild"))){const FD=globalThis.WaffleFlexDRC;if(FD)FD.drc(doc,defs,{model:flexModel,geo,paths,active,first:(t,o)=>R.first(t,o),flag,pairs,stackNets:options.stackNets});else notes.push("Flex routing and construction checks need the flex DRC module (flex-drc.js).");}
     // Starved thermals: obstacles that cut relief spokes below the rule minimum.
     if(active("polygonConnect")&&R.byType.polygonConnect.some(r=>r.minEntries>0)&&(doc.pcbDrawing?.pours||[]).some(r=>r.polygon!=null)){
       const P=globalThis.WafflePolygonPour;

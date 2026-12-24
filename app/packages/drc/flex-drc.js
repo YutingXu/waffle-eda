@@ -53,10 +53,9 @@ globalThis.WaffleFlexDRC = (() => {
   }
   // ---------------------------------------------------------------- flexRouting
   function routing(doc, defs, R, api) {
-    const {geo, first, flag, pairs} = api, {inside} = RF().geometry;
+    const {geo, paths, first, flag, pairs} = api, {inside, box, boxesMeet} = RF().geometry;
     if (!R.regions.some(g => g.flex)) return;
-    const paths = RF().copperPaths(geo);
-    if (api.stackNets !== null) stacks(R, paths, api);
+    if (api.stackNets !== null) stacks(R, api);
     if (api.stackNets) return;
     // Teardrops on pads and vias in flex.
     const flexAt = p => {const g = R.regionAt(p); return g?.flex ? g : null;};
@@ -70,14 +69,13 @@ globalThis.WaffleFlexDRC = (() => {
       }
       return via.diameter || 0;
     };
-    const ends = [];
-    for (const t of geo.tracks) {
+    const lands = anchors(doc, defs).filter(a => a.size > 0 && flexAt(a.at)).map((a, k) => ({...a, k, box:pointBox(a.at, a.size / 2)})), ends = [];
+    if (lands.length) for (const t of geo.tracks) {
       if (t.points.length < 2 || !t.span || t.span[0] !== t.span[1]) continue;
       const r = first("flexRouting", t);
       if (r?.requireTeardrops) for (const at of [t.points[0], t.points.at(-1)]) ends.push({t, r, at, box:pointBox(at), land:null});
     }
     if (ends.length) {
-      const lands = anchors(doc, defs).filter(a => a.size > 0 && flexAt(a.at)).map((a, k) => ({...a, k, box:pointBox(a.at, a.size / 2)}));
       pairs(ends.concat(lands), EPS, (e, a) => {
         const {t} = e, li = t.span[0];
         if (li < a.span[0] || li > a.span[1] || e.land && e.land.k < a.k) return;
@@ -93,18 +91,19 @@ globalThis.WaffleFlexDRC = (() => {
     // Track ends and width changes inside bend zones. A track that goes on with the same width on the same
     // layer is a joint, not an end.
     if (!R.bends.length) return;
-    const stops = [];
+    const stops = [], zones = R.bends.map(b => box(b.zone));
     for (const t of paths) {
+      if (!zones.some(z => boxesMeet(t.box, z))) continue;
       const a = t.points[0], b = t.points.at(-1);
-      if (t.span[0] !== t.span[1] || dist(a, b) < EPS) continue;
+      if (t.of.span[0] !== t.of.span[1] || dist(a, b) < EPS) continue;
       for (const at of [a, b]) {const bend = R.bends.find(b => inside(at, b.zone)); if (bend) stops.push({t, at, bend, box:pointBox(at), joined:false, meets:false});}
     }
     pairs(stops, EPS, (p, q) => {
-      if (p.t === q.t || p.t.span[0] !== q.t.span[0] || dist(p.at, q.at) >= EPS) return;
+      if (p.t === q.t || p.t.of.span[0] !== q.t.of.span[0] || dist(p.at, q.at) >= EPS) return;
       p.meets = q.meets = true;
       if (Math.abs(p.t.width - q.t.width) < EPS) p.joined = q.joined = true;
     });
-    for (const {t, at, bend:b, joined, meets} of stops) {
+    for (const {t:{of:t}, at, bend:b, joined, meets} of stops) {
       const r = joined ? null : first("flexRouting", t);
       if (r?.bendTermination) flag(r, {id:t.id, title:t.label + " in " + b.name, detail:"Warning: track " + (meets ? "changes width" : "ends") + " inside the bend zone of " + b.name + "; keep tracks continuous and of one width through bends", at, severity:"warning", warning:true});
     }
@@ -113,18 +112,20 @@ globalThis.WaffleFlexDRC = (() => {
   // a different layer, within 20° of parallel; runs of the same layers and nets that meet are one stack.
   // Copper inside a footprint is the part's own and not a trace to move, so it is not counted.
   // api.stackNets: a set of nets, to measure the stacks of only those.
-  function stacks(R, paths, api) {
-    const {first, flag, pairs, stackNets} = api, {cuts, boxesMeet, segSegDist} = RF().geometry, regs = R.regions.filter(g => g.flex), segs = [], PARALLEL = Math.cos(20 * DEG);
-    for (const t of paths) {
-      if (t.parent || t.span[0] !== t.span[1] || !regs.some(g => boxesMeet(t.box, g.box))) continue;
+  function stacks(R, {paths, first, flag, pairs, stackNets}) {
+    const {cuts, boxesMeet, segSegDist} = RF().geometry, regs = R.regions.filter(g => g.flex), segs = [], layers = new Set(), PARALLEL = Math.cos(20 * DEG);
+    for (const {of:t, points, width, box} of paths) {
+      if (t.parent || t.span[0] !== t.span[1] || !regs.some(g => boxesMeet(box, g.box))) continue;
       const r = first("flexRouting", t);
       if (!r?.staggerLayers) continue;
-      for (let n = 1; n < t.points.length; n++) {
-        const a = t.points[n - 1], b = t.points[n], len = dist(a, b), h = t.width / 2;
-        if (len > EPS) segs.push({t, r, a, len, ux:(b[0] - a[0]) / len, uy:(b[1] - a[1]) / len, layer:t.span[0], k:segs.length, w:t.width,
+      layers.add(t.span[0]);
+      for (let n = 1; n < points.length; n++) {
+        const a = points[n - 1], b = points[n], len = dist(a, b), h = width / 2;
+        if (len > EPS) segs.push({t, r, a, len, ux:(b[0] - a[0]) / len, uy:(b[1] - a[1]) / len, layer:t.span[0], k:segs.length, w:width,
           box:[Math.min(a[0], b[0]) - h, Math.min(a[1], b[1]) - h, Math.max(a[0], b[0]) + h, Math.max(a[1], b[1]) + h]});
       }
     }
+    if (layers.size < 2) return;
     const runs = [];
     pairs(segs, 0, (p, q) => {
       if (p.layer === q.layer) return;
@@ -223,7 +224,7 @@ globalThis.WaffleFlexDRC = (() => {
   }
 
   // Called by WaffleRules.drc on a flex board with {model (its resolved regions), geo, active(type), first(type, o),
-  // flag(rule, v), pairs, stackNets}. stackNets: a set of nets checks the stacks of those alone, null checks all but stacks.
+  // flag(rule, v), paths (copperPaths), pairs, stackNets}. stackNets: a set of nets checks the stacks of those alone, null checks all but stacks.
   function drc(doc, defs, {model:R, ...api}) {
     if (api.active("flexRouting")) routing(doc, defs, R, api);
     if (api.active("flexBuild")) build(doc, defs, R, api);

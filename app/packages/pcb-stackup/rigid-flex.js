@@ -586,13 +586,14 @@ globalThis.WaffleRigidFlex = (() => {
     return core.length === 1 ? strictlyInside(core[0], P) : core.length === 2 ? !!segInside(core[0], core[1], P) : areaOverlap(core, P);
   }
   const pieces = f => f.pieces || [f];
-  // Every stroke of copper with its line of points: tracks, and lines and arcs drawn on the board or in a footprint.
+  // Every stroke of copper as {of (its first feature), points, width, box}: tracks, and lines and arcs drawn on the
+  // board or in a footprint.
   function copperPaths(geo) {
     const out = [];
     let last = null;
     for (const f of geo.copper) {
       if (f.kind !== "track" && f.kind !== "arc" || f.core.length !== 2) continue;
-      if (last?.obj !== f.obj) out.push(last = {...f, points:[f.core[0]], width:2 * f.radius});
+      if (last?.of.obj !== f.obj) {out.push(last = {of:f, points:[f.core[0], f.core[1]], width:2 * f.radius, box:f.box}); continue;}
       last.points.push(f.core[1]);
       const a = last.box, b = f.box;
       last.box = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
@@ -635,12 +636,12 @@ globalThis.WaffleRigidFlex = (() => {
     }
     return out;
   }
-  // Called by WaffleRules.drc with api = {model (the resolved regions), geo, active(type), first(type, o), flag(rule, v), notes}.
+  // Called by WaffleRules.drc with api = {model (the resolved regions), geo, paths (copperPaths), active(type), first(type, o), flag(rule, v), notes}.
   const CONNECTOR = /^(J|P|CN|CON|X|FPC)\d/i;
   function check(doc, defs, api) {
     const R = api.model ?? regionsResolved(doc, defs);
     if (!R.flexBoard) return;
-    const {geo, active, first, flag, notes} = api, regs = R.regions, flexRegs = regs.filter(r => r.flex);
+    const {geo, paths, active, first, flag, notes} = api, regs = R.regions, flexRegs = regs.filter(r => r.flex);
     const key = i => i === 0 ? "Top" : i === 127 ? "Bottom" : "Inner " + i;
     const label = i => globalThis.WaffleRules?.layerLabel?.(key(i)) || key(i);
     if (!R.coverage.ok) notes.push("Board regions cover " + R.coverage.regionArea.toFixed(2) + " mm² of a " + R.coverage.boardArea.toFixed(2) + " mm² outline" +
@@ -745,9 +746,9 @@ globalThis.WaffleRigidFlex = (() => {
       e.pads.push(p);
     }
     const center = b => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
+    const zones = R.bends.map(b => box(b.zone));
     // Components and pads in bend zones.
     if (active("bendKeepout") && R.bends.length) {
-      const zones = R.bends.map(b => box(b.zone));
       for (const e of parts.values()) {
         const r = first("bendKeepout", {net:"", component:e.part?.ref, span:[0, 127]});
         if (!r) continue;
@@ -760,10 +761,12 @@ globalThis.WaffleRigidFlex = (() => {
       }
     }
     // Copper crossing or following a bend at an angle, and sharp corners in flex.
-    if (active("bendCrossing")) for (const t of copperPaths(geo)) {
-      const r = first("bendCrossing", t);
+    if (active("bendCrossing")) for (const t of paths) {
+      if (t.points.length < 3 && !zones.some(z => boxesMeet(t.box, z))) continue;
+      const {id, label} = t.of, r = first("bendCrossing", t.of);
       if (!r) continue;
-      for (const b of R.bends) {
+      for (const [k, b] of R.bends.entries()) {
+        if (!boxesMeet(t.box, zones[k])) continue;
         let worst = null;
         for (let n = 1; n < t.points.length; n++) {
           const p = t.points[n - 1], q = t.points[n], len = dist(p, q);
@@ -775,7 +778,7 @@ globalThis.WaffleRigidFlex = (() => {
           const c = cross(p, q, b.a, b.b), m = c ? c.t : (span[0] + span[1]) / 2;
           worst = {off, crosses:!!c, at:[p[0] + (q[0] - p[0]) * m, p[1] + (q[1] - p[1]) * m]};
         }
-        if (worst) {flag(r, {id:t.id, title:t.label + (worst.crosses ? " across " : " along ") + b.name, detail:(worst.crosses ? "Crosses the bend line " : "Runs in the bend zone ") + worst.off.toFixed(1) + "° from perpendicular (limit " + r.tolerance + "°)", at:worst.at}); break;}
+        if (worst) {flag(r, {id, title:label + (worst.crosses ? " across " : " along ") + b.name, detail:(worst.crosses ? "Crosses the bend line " : "Runs in the bend zone ") + worst.off.toFixed(1) + "° from perpendicular (limit " + r.tolerance + "°)", at:worst.at}); break;}
       }
       if (r.cornerAngle > 0 && flexRegs.length) for (let n = 1; n + 1 < t.points.length; n++) {
         const a = t.points[n - 1], m = t.points[n], c = t.points[n + 1];
@@ -784,14 +787,14 @@ globalThis.WaffleRigidFlex = (() => {
         const turn = Math.acos(Math.max(-1, Math.min(1, (u[0] * v[0] + u[1] * v[1]) / (lu * lv)))) / DEG;
         if (turn < r.cornerAngle - 1e-6) continue;
         const g = R.regionAt(m);
-        if (g?.flex) {flag(r, {id:t.id, title:t.label + " corner in " + g.name, detail:"Warning: " + turn.toFixed(0) + "° corner in a flex region; prefer curved (arc) routing", at:m, severity:"warning", warning:true}); break;}
+        if (g?.flex) {flag(r, {id, title:label + " corner in " + g.name, detail:"Warning: " + turn.toFixed(0) + "° corner in a flex region; prefer curved (arc) routing", at:m, severity:"warning", warning:true}); break;}
       }
     }
     // Minimum bend radius (IPC-2223), in every flex region the bend zone reaches.
     if (active("bendRadius")) for (const b of R.bends) {
       const r = first("bendRadius", {net:"", span:[0, 127]});
       if (!r) break;
-      const zb = box(b.zone), reg = regs.find(x => x.id === b.region), bent = flexRegs.filter(g => g === reg || boxesMeet(zb, g.box) && areaOverlap(b.zone, g.points));
+      const zb = zones[R.bends.indexOf(b)], reg = regs.find(x => x.id === b.region), bent = flexRegs.filter(g => g === reg || boxesMeet(zb, g.box) && areaOverlap(b.zone, g.points));
       if (reg && !reg.flex) {flag(r, {id:b.id, title:"Bend " + b.name, detail:"Bend line in rigid region " + reg.name + " (" + reg.stackName + ")", at:b.a}); continue;}
       const rigidHit = regs.find(g => !g.flex && boxesMeet(box([b.a, b.b]), g.box) && segInside(b.a, b.b, g.points));
       if (rigidHit) flag(r, {id:b.id, title:"Bend " + b.name, detail:"Bend line runs into rigid region " + rigidHit.name + " (" + rigidHit.stackName + ")", at:segInside(b.a, b.b, rigidHit.points)});

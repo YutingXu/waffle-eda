@@ -328,9 +328,8 @@ globalThis.WaffleDRCOnline = (() => {
   function reachOf(rules) {
     let gap = 0, maskExpansion = 0, list = rules?.list || [];
     const maskReach = list.some(r => (r.type === "silkToMask" || r.type === "solderMaskSliver") && r.enabled !== false);
-    // (Bend Zone Components' keepouts are measured to the board's own bends, not to another object.)
     for (const r of list) if (r.enabled !== false) {
-      for (const k of ["gap", "clearance", "distance", "defaultGap", "bendKeepout", "minStagger"])
+      for (const k of ["gap", "clearance", "distance", "defaultGap", "keepout", "bendKeepout", "minStagger"])
         if (Number.isFinite(r[k])) gap = Math.max(gap, r[k]);
       if (r.type === "flexBuild" && Number.isFinite(r.minWeb)) gap = Math.max(gap, r.minWeb + 2 * (r.coverlayExpansion || 0));
       if (r.type === "dfaSpacing" && Array.isArray(r.matrix))
