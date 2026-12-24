@@ -1162,6 +1162,11 @@ if (at >= 0) {
   o = open(["X"], rules, {limits: {min_via_diameter: .5}, dru: `(rule "small" (constraint via_diameter (min 0.3mm)))`});
   assert.equal(R.resolver(o.doc, {project: o.p}).viaLimits("X").minDiameter, .3);
 
+  // A class rule is the project's own, also on a board that sets its mask margin.
+  const [masked] = I.readSet([file("n.kicad_pcb", '(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal)) (setup (pad_to_mask_clearance 0.07)) (net 0 ""))'), file("n.kicad_pro", JSON.stringify({net_settings: {classes: [D]}}))]);
+  assert.deepEqual(masked.documents[0].rules.list.filter(r => r.id.startsWith("KiCadClass-")).map(r => r.origin), [undefined]);
+  assert.equal(masked.documents[0].rules.list.find(r => r.type === "solderMask").expansion, .07);
+
   // A net or a class may be called what JavaScript calls its own.
   o = open(["constructor", "valueOf"], [D, {...HV, name: "constructor"}], {patterns: [["constructor", "constructor"], ["valueOf", "constructor"]]});
   assert.equal(o.gap("constructor", "Y"), .6);

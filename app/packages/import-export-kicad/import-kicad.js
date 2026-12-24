@@ -362,7 +362,7 @@ globalThis.WaffleKiCadImport = (() => {
     const rules = restoreRuleOrigins(R.migrate(doc.rules), doc.rules?.list);
     for (const rule of rules.list) {
       if (!R.kit.allScope(rule.scope)) continue;
-      if (!rule.id.startsWith("KiCadViaClass-")) rule.origin ??= {kind: "default", key: rule.id};
+      if (!/^KiCad(Class|Board)-/.test(rule.id)) rule.origin ??= {kind: "default", key: rule.id};
       if (rule.type === "solderMask" && margins.mask !== undefined) rule.expansion = margins.mask;
       if (rule.type === "pasteMask" && margins.paste !== undefined) rule.expansion = margins.paste;
     }
