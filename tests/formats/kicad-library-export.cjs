@@ -656,8 +656,7 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
   // C5: canonicalFootprintSig distinguishes differing bodies3d
   const bodyA = {id: "bA", name: "SAME_FP", footprint: {name: "SAME_FP", pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}], shapes: [], bodies3d: [{type: "step", file: "a.step", at: [0, 0], dz: 0}]}};
   const bodyB = {id: "bB", name: "SAME_FP", footprint: {name: "SAME_FP", pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}], shapes: [], bodies3d: [{type: "step", file: "b.step", at: [0, 0], dz: 1}]}};
-  const dedupBodies = LE.deduplicateFootprints([bodyA, bodyB]);
-  assert.equal(dedupBodies.entries.length, 2, "C5: footprints with different bodies3d are not collapsed");
+  assert.equal(LE.exportModLib([bodyA, bodyB]).counts.footprints, 2, "C5: footprints with different bodies3d are not collapsed");
   console.log("PASS Round-2 C3/C4/C5/C6 KiCad library export regressions (alternate footprints, displayModes, pasteApertures, bodies3d, partSwapGroup)");
 }
 
@@ -795,7 +794,7 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
     assert.match(r.content, /\(padstack \(mode front_inner_back\) \(layer "Inner" \(shape circle\) \(size 1.5 1.5\)\) \(layer "B.Cu" \(shape circle\) \(size 2 2\)\)\)/);
     assert.equal(S.one(r.tree, "version")[1], "20241229");
     assert.ok(r.diagnostics.some(d => /need KiCad 9 or later.*Probe/.test(d)));
-    assert.equal(S.one(mod({pads: [pad]}).tree, "version")[1], LE.MOD_VERSION);
+    assert.equal(S.one(mod({pads: [pad]}).tree, "version")[1], "20240108");
     const rect = {w: 3, h: 1.4, shape: "rect"}, slot = mod({pads: [{...pad, slotLength: 1.6, slotAngle: 30, stackMode: "tmb", padStack: {Top: row(3), Mid: rect, Bottom: rect}}]});
     assert.match(slot.content, /\(layer "Inner" \(shape custom\)/, "a rectangle keeps its angle in a pad turned to fit its slot");
     const high = mod({shapes: [{kind: "path", layer: "Mechanical 25", points: [[0, 0], [2, 0]], width: .1}]});

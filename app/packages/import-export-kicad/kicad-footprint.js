@@ -29,6 +29,17 @@ globalThis.WaffleKiCadFootprint = (() => {
   const inRange = v => Number.isFinite(v) && Math.abs(v) <= KR.KICAD_MAX;
   const okPt = p => Array.isArray(p) && inRange(p[0]) && inRange(p[1]);
   const samePoint = (a, b) => point(a) === point(b);
+  // The lowest and highest y among the heights and the points and circles of the drawings, or null.
+  function heights(ys, drawings) {
+    let low = Infinity, high = -Infinity;
+    const add = y => { if (inRange(y)) { low = Math.min(low, y); high = Math.max(high, y); } };
+    ys.forEach(add);
+    for (const o of drawings) {
+      if (Array.isArray(o.points)) { for (const p of o.points) if (okPt(p)) add(p[1]); }
+      else if (o.kind === "circle" && okPt([o.x, o.y]) && inRange(o.r) && o.r > 0) { add(o.y - o.r); add(o.y + o.r); }
+    }
+    return low <= high ? [low, high] : null;
+  }
   // The ring is a linked list (next[], one node per output vertex) and the edges that can cross a
   // horizontal ray sit in y bands, so each hole looks at the edges of one band instead of the whole
   // ring, and nothing is copied per hole. The bridge edge is the one the plain scan picks: the
@@ -458,6 +469,6 @@ globalThis.WaffleKiCadFootprint = (() => {
   const xyz = v => "(xyz " + v.map(n).join(" ") + ")";
   const model = m => "(model " + q(m.file) + (m.hidden ? " (hide yes)" : "") + "\n    (offset " + xyz(m.offset) + ")\n    (scale " + xyz(m.scale) + ")\n    (rotate " + xyz(m.rotation) + ")\n  )";
   const writer = file => Object.fromEntries(Object.entries({pad, viaStack, graphic, text, zone, ruleArea, attributes, netTies}).map(([name, write]) => [name, (...args) => write(file, ...args)]));
-  return Object.freeze({fracture, writer, stacked, opening, onLayer, notebook, model, footprintModels, regionHoles, rectangle, arcThrough, lock, noBom});
+  return Object.freeze({fracture, writer, stacked, opening, onLayer, notebook, model, footprintModels, regionHoles, rectangle, arcThrough, lock, noBom, inRange, okPt, heights});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleKiCadFootprint;
