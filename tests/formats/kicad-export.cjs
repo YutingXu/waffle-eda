@@ -282,8 +282,9 @@ try{
     // A mask rule covers pads as it covers vias.
     const covers=ruled([rule("mask","solderMask",1,"object",null,{expansion:.1,tentTop:true,tentBottom:false})],{},[{kind:"pad",number:"1",x:5,y:5,w:2,h:2,drill:1,shape:"round",layer:"Multi",net:"A"},{kind:"pad",number:"1",x:9,y:5,w:2,h:2,shape:"rect",layer:"Top",net:"A"}]);
     assert.deepEqual(covers.all("pad").map(p=>one(p,"layers").slice(1)),[["*.Cu","B.Mask"],["F.Cu","F.Paste"]]);
-    // A pad's own zero margin holds in every KiCad.
-    const mask=(expansion,item)=>ruled([rule("mask","solderMask",1,"object",null,{expansion})],{},[{x:5,y:5,net:"A",...item}]);
+    // One that shrinks a via's opening to nothing closes it, and a pad's own zero margin holds in every KiCad.
+    const mask=(expansion,item)=>ruled([rule("mask","solderMask",1,"object",null,{expansion})],{},[{x:5,y:5,net:"A",...item}]),via={kind:"via",diameter:.6,drill:.3,tent:{top:false,bottom:false}};
+    assert.deepEqual([-.4,.1].map(v=>+one(mask(v,via).tree,"version")[1]),[20211014,20241229]);
     assert.equal(one(mask(.1,{kind:"pad",number:"1",w:2,h:2,shape:"rect",layer:"Top",maskExpansion:0}).all("pad")[0],"solder_mask_margin")[1],"0.000001");
   }
   { // An unplated hole with copper on some layers names them: KiCad plots none of it when a land in its pad stack is the hole.

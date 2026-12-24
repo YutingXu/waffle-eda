@@ -365,7 +365,7 @@ globalThis.WaffleKiCad = (() => {
     }
     // Solder mask over a via: KiCad before 9 has one setting for the board, which covers them (the plotter's default too).
     const M=globalThis.WaffleMaskOpenings,maskRules=M.rulesFor(doc,project);
-    const opened=(o,parent,face)=>{const c=(o.kind==="via"?M.via:M.pad)(o,parent,face,maskRules);return c&&!M.decide(c,M.DEFAULTS).covered?c:null;};
+    const opened=(o,parent,face)=>{const c=(o.kind==="via"?M.via:M.pad)(o,parent,face,maskRules);return c&&M.aperture(c,o.kind==="via"?M.padGeom("circle",c.land,c.land):M.padLand(o,face),M.DEFAULTS,maskRules?.defaultExpansion)?c:null;};
     const viaFaces=o=>M.FACES.map(face=>opened(o,null,face));
     // The records of one footprint or board drawing (kicad-footprint.js), over what only a board has.
     const target={note:addNote,id:stamp,counts,copper:copperLayers,doc,precision:observer?.precision,
