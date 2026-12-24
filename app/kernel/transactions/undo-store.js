@@ -22,12 +22,11 @@ if (!globalThis.WaffleCopper && typeof require === "function") require("../geome
 // the project and is never on the path of an edit that follows idle time.
 //
 // Undo and redo replay records the store wrote: each puts back the value the shadow holds, so the
-// live project equals the shadow afterwards with nothing left to compare. Two cases are checked as
-// they are replayed, at the cost of what they put back: an element put back into its list is
-// patched to its recorded value when it changed after it left (play), and a container put back by
-// identity (a document, an object field of one, the project) is compared with its node, because
-// code that still held it may have changed it while it was out; such a change is recorded after
-// the undo (strays). Whatever the editor changes after an undo (it keeps the display units) it
+// live project equals the shadow afterwards with nothing left to compare. What comes back by identity was out
+// of the project and may have changed meanwhile (a copy made with {...old} shares its lists and objects with
+// it), so it is set to what the shadow holds, at the cost of what comes back: an element of a list as it is put
+// back (play), a container (a document, an object field of one, the project) by seat(). An object whose value is
+// right stays the same object. Whatever the editor changes after an undo (it keeps the display units) it
 // declares like any other change. With verification on (below), the first sync after an undo or
 // redo is a full comparison that must find nothing.
 //
@@ -218,7 +217,7 @@ globalThis.WaffleUndoStore = (() => {
         if (k > 0) more.set(run, [k, n]); else more.delete(run);
       });
     };
-    // (The records of a Redo state or a branch do not change while it is one: its coppers are listed once.)
+    // (The records of a Redo state or a branch are listed once, and again where jump() or cutTo() adds to them.)
     const count = list => { for (const c of list) pourSizes(c, (run, n) => { const e = more.get(run); more.set(run, [(e ? e[0] : 0) + 1, n]); }); };
     if (F) for (const f of F) if (f.recs) count(f.coppers ??= coppersIn(f.recs));
     for (const br of branches) count(br.coppers ??= coppersIn(branchRecs(br)));
@@ -253,7 +252,7 @@ globalThis.WaffleUndoStore = (() => {
   // what follows it is not recorded yet. uncompared: an edit was recorded since the whole project was last compared.
   let scope = null, only = null, editing = 0, told = [], open = false, uncompared = false;
   // library: declared syncs that compared every definition; defs: definitions a declared sync compared.
-  const vs = {scoped: 0, full: 0, structure: 0, told: 0, missed: 0, verified: 0, mismatch: 0, tableCells:0, tableSnapshots:0, library: 0, defs: 0, restored: 0, strays: 0};
+  const vs = {scoped: 0, full: 0, structure: 0, told: 0, missed: 0, verified: 0, mismatch: 0, tableCells:0, tableSnapshots:0, library: 0, defs: 0, restored: 0};
   const strict = () => G.ATRIUM_UNDO_VERIFY ?? G.process?.env?.ATRIUM_UNDO_VERIFY ?? verifyHints();
   function addScope(hint) {
     scope ??= {docs: new Map(), library: false, tableCells:new Map(), fields: new Map(), rest: false, orders: null, libraryOrder: false};
@@ -2036,6 +2035,8 @@ globalThis.WaffleUndoStore = (() => {
       if (dir > 0) { r.removed = rem; r.inserted = ins; } else { r.inserted = rem; r.removed = ins; }
     }
     journal(r, dir);
+    const came = broughtBack(r, dir);
+    for (const n of came) seat(n);
     if (r.t === "e") {
       const n=r.node,i=indexOf(n,r.ref),{before,after}=valuesOf(r);
       const to=dir>0?after:before,from=dir>0?before:after;
@@ -2084,24 +2085,41 @@ globalThis.WaffleUndoStore = (() => {
     if (dir > 0) for (const r of recs) { play(r, 1); stackEdit(r); }
     else for (let i = recs.length - 1; i >= 0; i--) { play(recs[i], -1); stackEdit(recs[i]); }
     index = new Map();
-    authored(recs, dir, true);
-    if (held) putBack(recs, dir);
-  }
-  // Containers the replay put back by identity (a key's object, a document, the project): code that
-  // held one while it was out may have changed it. Each one still in place is compared with its node,
-  // at the cost of what was put back, and a difference is kept for strays() to record after the
-  // restore, as a change made after it.
-  let strays = [];
-  function putBack(recs, dir) {
-    let nodes = null;
-    for (const r of recs) {
-      // (A record of the key order alone puts nothing back.)
-      if (r.t === "k") { const to = dir > 0 ? r.after : r.before; if (to?.t && r.before !== r.after) (nodes ??= new Set()).add(to); }
-      else if (r.t === "s" && r.node.t === "l") { for (const op of dir > 0 ? r.inserted : r.removed) if (op[2]?.t) (nodes ??= new Set()).add(op[2]); }
-      else if (r.t === "r") (nodes ??= new Set()).add(dir > 0 ? r.after : r.before);
+    if (held) {
+      const came = new Set();
+      for (const r of recs) for (const n of broughtBack(r, dir)) came.add(n);
+      for (const n of came) if (inPlace(n)) seat(n, true);
     }
-    if (!nodes) return;
-    for (const n of nodes) if (inPlace(n)) visit(n, strays);
+    authored(recs, dir, true);
+  }
+  // The containers a record puts back by identity (a key's object or list, a document, the project).
+  const NOTHING = [];
+  function broughtBack(r, dir) {
+    if (r.t === "r") return [dir > 0 ? r.after : r.before];
+    if (r.t === "k") { const to = dir > 0 ? r.after : r.before; return to?.t && r.before !== r.after ? [to] : NOTHING; }
+    return r.t === "s" && r.node.t === "l" ? (dir > 0 ? r.inserted : r.removed).map(op => op[2]).filter(v => v?.t) : NOTHING;
+  }
+  // Sets the live object of a container that comes back to what its node holds. In play(), before the next record
+  // writes in it: its lists hold the recorded elements, in an array of its own where the one it had has changed.
+  // deep, once the replay is done and the node is in its place: every value, too. v: what stands in its place now.
+  function seat(n, deep, v = n.ref) {
+    if (n.t !== "o") {
+      const R = n.refs, V = n.vals, holds = a => Array.isArray(a) && a.length === R.length && R.every((e, i) => a[i] === e);
+      n.ref = holds(v) ? v : holds(n.ref) ? n.ref : R.slice();
+      if (deep || n.t === "l") for (let i = 0; i < R.length; i++) {
+        if (V[i]?.t) seat(V[i], deep);
+        else if (deep && isObj(R[i]) && element(n, R[i], V[i]) !== V[i]) patch(R[i], V[i]);
+      }
+      return;
+    }
+    if (n.path && Object.isFrozen(n.ref)) n.ref = {...n.ref};   // (records write in it from now on)
+    const o = n.ref;
+    if (deep) for (const k of Object.keys(o)) if (!n.kids.has(k) && !skip(o[k]) && !untracked(n, k)) delete o[k];
+    for (const [k, kid] of n.kids) {
+      if (typeof kid === "object") { seat(kid, deep, o[k]); if (o[k] !== kid.ref) o[k] = kid.ref; }
+      else if (deep && (skip(o[k]) || js(o[k]) !== kid)) o[k] = JSON.parse(kid);   // (a missing field reads as null)
+    }
+    if (deep) orderKeys(n, [...n.kids.keys()], n.anchors);
   }
   // Whether a node is part of the shadow: reached from the root by its document and path.
   function inPlace(n) {
@@ -2115,13 +2133,6 @@ globalThis.WaffleUndoStore = (() => {
     if (at === n) return true;
     for (const k of n.path.split(".")) { at = at?.t === "o" ? at.kids.get(k) : undefined; if (at === n) return true; }
     return false;
-  }
-  // Records what putBack() found, after the restore.
-  function settleStrays() {
-    if (!strays.length) return;
-    vs.strays += strays.length;
-    const out = strays; strays = [];
-    commit(out);
   }
   function invert(r) {
     if(r.t==="e"){
@@ -2325,7 +2336,8 @@ globalThis.WaffleUndoStore = (() => {
     const max = budget(), copper = copperHeld(), over = () => recordBytes() + copper.bytes > max;
     while (over() && branches.length) copper.drop(branchRecs(branches.shift()));
     while (over() && history.length > 1) { history.shift(); dropBefore(history[0].pos, copper); }
-    dropBefore(history.length ? history[0].pos : end(), copper);
+    // (At the oldest state, what was derived since the undo that led there: Redo takes it back first.)
+    dropBefore(history.length ? history[0].pos : F?.length && liveFrom >= base ? liveFrom : end(), copper);
   }
   // copper (optional): a copperHeld() account the dropped branches leave (the log's own records leave
   // its account here).
@@ -2390,6 +2402,12 @@ globalThis.WaffleUndoStore = (() => {
       const k = Math.min(-n || 1, history.length);
       if (!k) return null;
       const target = history[history.length - k];
+      // Changes derived since the last undo stay with the state undone from. The redo state above it was reached
+      // without them: its records take them back first.
+      const above = future.at(-1);
+      if (above && liveFrom >= base && liveFrom < end()) {
+        above.recs = log.slice(liveFrom - base).reverse().map(invert).concat(above.recs); above.bytes = above.coppers = undefined;
+      }
       let top = end();
       here.pos = undefined;
       const moved = [here, ...history.splice(history.length - k + 1).reverse()];
@@ -2403,7 +2421,7 @@ globalThis.WaffleUndoStore = (() => {
         top = from; future.push(s); s.pos = undefined;
       }
       liveFrom = end(); liveAct = target.act; target.pos = undefined;
-      checkHash(target); settleStrays(); done(history); return target;
+      checkHash(target); done(history); return target;
     }
     const k = Math.min(n, future.length);
     if (!k) return null;
@@ -2425,7 +2443,7 @@ globalThis.WaffleUndoStore = (() => {
     append(all);
     motionEnd = jend();
     liveFrom = end(); liveAct = t.act;
-    checkHash(t); settleStrays(); done(history); return t;
+    checkHash(t); done(history); return t;
   }
   function nextBelow(moved, s, target) { const i = moved.indexOf(s); return moved[i + 1]?.pos ?? target.pos; }
   function done(history) { trimLater(history); settled = true; open = false; emit(); }
@@ -2443,7 +2461,7 @@ globalThis.WaffleUndoStore = (() => {
     motionSince = jend();
     append(path.back.map(invert).concat(path.forward));
     motionEnd = jend();
-    settleStrays(); done(history);
+    done(history);
     return {current: tip.current, selected: tip.selected, ids: tip.ids, fileSession: here.fileSession, imports: here.imports, projectEpoch: tip.projectEpoch, draft: tip.draft, act: liveAct};
   }
   // Back to a mark, discarding everything since (a failed edit, a cancelled drag, a read-only revert).
@@ -2460,7 +2478,6 @@ globalThis.WaffleUndoStore = (() => {
       return root.ref;
     }
     if (state.pos >= base && state.pos <= end()) cutTo(state.pos);
-    settleStrays();
     return root.ref;
   }
   // A refused local transaction was never authored. Roll it back without
@@ -2780,19 +2797,21 @@ globalThis.WaffleUndoStore = (() => {
       if(n?.table)return tableObject(n);
       if (!n?.t) return n?.sh ? fromShallow(n) : n;
       if (memo.has(n)) return memo.get(n);
-      const v = overrides.get(n) || n;
+      // A node that is not part of the shadow now is read from its values alone: its objects belong to the history
+      // (Don't Save puts what it reads here into the project), and may have changed since.
+      const v = overrides.get(n) || n, here = inPlace(n);
       let out;
       if (n.t === "a") {
-        if (v === n) return n.ref;
-        const liveIndex = new Map(n.refs.map((r,i) => [r,i]));
+        if (v === n && here) return n.ref;
+        const liveIndex = new Map(here ? n.refs.map((r,i) => [r,i]) : []);
         out = v.vals.map((entry,i) => entry === n.vals[liveIndex.get(v.refs[i])] ? v.refs[i] : value(entry));
       } else if (n.t === "l") {
         const docs = v.vals.map(value);
         out = v === n && docs.every((d,i) => d === n.refs[i]) ? n.ref : docs;
       } else {
-        out = v === n ? n.ref : {};
+        out = v === n && (here || n.depth === 0) ? n.ref : {};   // (the project: with the fields the journal leaves out)
         for (const [key,kid] of v.kids) {
-          const child = typeof kid === "string" && n.kids.get(key) === kid ? n.ref[key] : value(kid);
+          const child = here && typeof kid === "string" && n.kids.get(key) === kid ? n.ref[key] : value(kid);
           if (out === n.ref && child !== n.ref[key]) out = {...n.ref};
           if (out !== n.ref) Object.defineProperty(out,key,{value:child,writable:true,enumerable:true,configurable:true});
         }

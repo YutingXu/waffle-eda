@@ -318,43 +318,173 @@ globalThis.ATRIUM_UNDO_VERIFY = undefined;
     assert.equal(U.stats().missed, 1);
   } finally { globalThis.ATRIUM_UNDO_VERIFY = undefined; }
 }
-// A container that an edit replaced, changed by code that still held it while it was out, is compared
-// with its node when undo puts it back; the change is recorded after the restore, so the shadow stays
-// exact. The same for a document put back into the list, and for the project put back after an Open.
+// A container that an edit replaced, changed by code that still held it while it was out, comes back as the same
+// object with what the state held. The same for a document put back into the list, and for the project put back
+// after an Open.
 for (const big of [false, true]) {
   globalThis.ATRIUM_UNDO_VERIFY = "throw";
   try {
-    const e = editor(board(big ? 3000 : 40)), d = B(e.project), drawing = d.pcbDrawing, sheet = e.project.documents[0], first = e.project;
+    const e = editor(board(big ? 3000 : 40)), d = B(e.project), drawing = d.pcbDrawing, sheet = e.project.documents[0], wire = sheet.items[0], first = e.project;
     const s0 = json(e.project);
     e.edit(() => { d.pcbDrawing = {...drawing, extraKey: 1}; }); U.sync();
-    drawing.annotations = {late: true};            // the old drawing, changed while out
+    delete drawing.annotations; drawing.annotations = {late: true}; drawing.late = 1;   // the old drawing, changed while out
     e.go(-1);
     assert.equal(d.pcbDrawing, drawing, "the same object back");
-    assert.equal(U.stats().strays, 1, "its change is recorded after the restore");
-    const s1 = json(e.project);
-    assert.notEqual(s1, s0);
+    assert.equal(json(e.project), s0, "with what it held");
     e.edit(() => { I(e.project)[1].x = 5; }); e.go(-1);
-    assert.equal(json(e.project), s1, "a later undo returns to it");
+    assert.equal(json(e.project), s0, "a later undo returns to it");
     e.edit(() => { e.project.documents = e.project.documents.filter(x => x !== sheet); }); U.sync();
-    sheet.items.push({id: "late", kind: "wire", points: [[0, 0], [2, 2]]});
+    sheet.items.push({id: "late", kind: "wire", points: [[0, 0], [2, 2]]}); wire.points[1][0] = 9;
     sheet.name = "Renamed while out";
     e.go(-1);
-    assert.equal(e.project.documents[0], sheet);
-    assert.equal(U.stats().strays, 3);
-    const s2 = json(e.project);
+    assert.equal(e.project.documents[0], sheet); assert.equal(sheet.items[0], wire);
+    assert.equal(json(e.project), s0, "the document as it was");
     e.go(1); e.go(-1);
-    assert.equal(json(e.project), s2, "redo then undo");
+    assert.equal(json(e.project), s0, "redo then undo");
     e.edit(() => { const q = JSON.parse(json(e.project)); q.name = "Opened"; return q; }); U.sync();
-    first.name = "Changed after the Open";
+    first.name = "Changed after the Open"; I(first)[1].x = -1;
     e.go(-1);
     assert.equal(e.project, first);
-    assert.equal(U.stats().strays, 4);
+    assert.equal(json(e.project), s0, "the project as it was");
     assert.equal(U.stats().missed, 0, "the verification after each restore found nothing");
-    // Nothing changed while out: nothing recorded.
-    e.edit(() => { d.pcbDrawing = {...d.pcbDrawing, other: 2}; });
-    e.go(-1); e.go(1); e.go(-1);
-    assert.equal(U.stats().strays, 4);
   } finally { globalThis.ATRIUM_UNDO_VERIFY = undefined; }
+}
+// A container replaced by a copy of itself ({...old, size}) shares its lists and objects with that copy. What later
+// steps, Undo and Redo write into the one is not in the other: a switch to a branch, a Redo and an Undo bring back
+// what each state held, and a kept state reads as it was.
+{
+  const e = editor(board(20)), d = B(e.project), region = data => [{polygon: "g", data}];
+  const pours = data => () => { d.pcbDrawing.pours = region(data); };
+  const back = (step, state, what) => { step(); assert.equal(json(e.project), state, what); };
+  const tip = () => e.go(0, U.branches().at(-1).trees.at(-1));
+  // The board's drawing, replaced after its copper was poured; then other copper on another branch.
+  e.edit(pours("first"));
+  e.edit(() => { d.pcbDrawing = {...d.pcbDrawing, note: 1}; });
+  const poured = json(e.project);
+  e.go(-2); e.edit(pours("second"));
+  back(tip, poured, "a branch switch brings back the copper of that branch");
+  // A sheet's size changed, which copies its settings, then its title.
+  const s = e.project.documents.find(x => x.kind === "schematic");
+  e.edit(() => { s.sheet = {size: "A4", params: {Title: "First"}}; });
+  const first = json(e.project);
+  e.edit(() => { s.sheet = {...s.sheet, size: "A3"}; });
+  const sized = json(e.project);
+  e.edit(() => { s.sheet.params.Title = "Second"; });
+  const titled = json(e.project);
+  back(() => e.go(-1), sized, "Undo of the title");
+  back(() => e.go(-1), first, "Undo of the size keeps the title the sheet had");
+  back(() => e.go(2), titled, "Redo of both");
+  // A whole document, whose objects the copy goes on using.
+  e.edit(() => { const at = e.project.documents.indexOf(d); e.project.documents[at] = {...d, name: "Copy"}; });
+  e.edit(() => { I(e.project)[1].x = 77; B(e.project).pcbDrawing.pours.push(...region("third")); });
+  assert.equal(json(U.project(e.history.at(-2))), titled, "a kept state reads as it was");
+  back(() => e.go(-2), titled, "Undo of a replaced document and an edit to it");
+  // Its list changed, the document copied, and the list changed otherwise on another branch.
+  const board1 = B(e.project), replace = () => { const p = e.project; p.documents[p.documents.indexOf(B(p))] = {...B(p), name: "Copy"}; };
+  e.edit(() => { board1.items = board1.items.slice(2); }); e.edit(replace);
+  const shorter = json(e.project);
+  e.go(-2); e.edit(() => { board1.items = [...board1.items, {id: "more", kind: "track", points: []}]; });
+  back(tip, shorter, "a branch switch brings back the list of that branch");
+  // Its drawing's copper replaced before and after the copy, taken back at once.
+  const start = json(e.project), pour = data => () => { B(e.project).pcbDrawing.pours = region(data); };
+  e.edit(pour("before")); e.edit(replace); e.edit(pour("after"));
+  const end = json(e.project);
+  back(() => e.go(-3), start, "Undo across the copy");
+  back(() => e.go(3), end, "Redo across the copy");
+}
+// The same when what is under the copied level is copied too and the next one shared, for a project copied whole, and
+// for a container nothing can write to. A document that only moves keeps its list.
+{
+  const make = () => { const p = board(10); p.rules = {list: [], keys: {a: {width: 1}}}; p.documents[0].sheet = {size: "A4", params: {Title: "First"}}; B(p).pcbDrawing.annotations = {dims: [{id: "q", x: 1}]}; return p; };
+  for (const [what, copy, write, prepare] of [
+    ["annotations", p => { const d = B(p); d.pcbDrawing = {...d.pcbDrawing, annotations: {...d.pcbDrawing.annotations}, k: 1}; }, p => { B(p).pcbDrawing.annotations.dims[0].x = 9; }],
+    ["rules", p => { p.rules = {...p.rules, keys: {...p.rules.keys, b: 1}}; }, p => { p.rules.keys.a.width = 9; }],
+    ["the points of a copied list", p => { p.documents[1] = {...B(p), items: I(p).map(i => ({...i}))}; }, p => { I(p)[1].points[0][0] = 99; }],
+    ["a project", p => ({...p, name: "Copy"}), p => { p.documents[0].sheet.params.Title = "Second"; }],
+    ["a frozen sheet", p => { const s = p.documents[0]; s.sheet = {...s.sheet, size: "A3"}; }, p => { p.documents[0].sheet.params.Title = "Second"; }, p => { Object.freeze(p.documents[0].sheet); }]]) {
+    const project = make(), e = editor(project);
+    prepare?.(project);
+    const states = [json(e.project)];
+    for (const fn of [copy, write]) { e.edit(fn); states.push(json(e.project)); }
+    assert.equal(json(U.project(e.history[0])), states[0], what + ": the kept state");
+    let heard;
+    const off = U.onAuthored((records, dir, live) => { heard = json(live); });
+    e.go(-1); assert.equal(json(e.project), states[1], what + ": Undo");
+    e.go(-1); assert.equal(json(e.project), states[0], what + ": Undo again");
+    assert.equal(heard, states[0], what + ": what a listener reads");
+    e.go(2); assert.equal(json(e.project), states[2], what + ": Redo");
+    off();
+  }
+  const e = editor(make()), d = B(e.project), list = d.items;
+  e.edit(p => { p.documents = [d, p.documents[0], {...d, id: "copy"}]; }); U.sync();
+  assert.equal(d.items, list, "a document that moved keeps its list");
+}
+// A project that comes back keeps the frozen revisions' chunks, which the journal leaves out, and a field recorded as null.
+{
+  const p = board(5); p.revisionStore = {chunk: "v1"}; p.owner = null;
+  const e = editor(p); U.sync(p);
+  const before = json(p);
+  e.edit(q => ({...q, name: "Copy"})); U.sync();
+  delete p.owner;
+  e.go(-1);
+  assert.equal(e.project, p, "the same project object");
+  assert.deepEqual(p.revisionStore, {chunk: "v1"}, "the chunks stay");
+  assert.equal(p.owner, null, "a field recorded as null comes back");
+  assert.deepEqual(JSON.parse(json(p)), JSON.parse(before), "Undo of a project copy");
+}
+// What a kept state reads is not the history's own: Don't Save puts it into the project, where the next edit writes in it.
+{
+  const p = board(10); B(p).lengthTuning = {version: 1, targets: {"class:A": 10}, groups: []}; B(p).notesLayer = {id: "n", print: true};
+  const e = editor(p), d = B(p), states = [json(p)], step = fn => { e.edit(fn); states.push(json(p)); };
+  U.sync(p);
+  const saved = U.savedMark(p), before = d.lengthTuning, layer = d.notesLayer;
+  step(() => { d.lengthTuning = {...d.lengthTuning, groups: [{name: "G"}]}; d.notesLayer = {...d.notesLayer, print: false}; });
+  step(() => { const was = {...U.savedView(saved).doc("b1")}; for (const k of Object.keys(d)) delete d[k]; Object.assign(d, was); });
+  assert.equal(states[2], states[0], "Don't Save");
+  assert.notEqual(d.lengthTuning, before); assert.notEqual(d.lengthTuning.targets, before.targets, "a copy, all the way down"); assert.notEqual(d.notesLayer, layer);
+  step(() => { d.lengthTuning.targets["class:A"] = 20; });
+  assert.equal(json(U.project(e.history[0])), states[0], "the kept state after the next edit");
+  for (let i = 2; i >= 0; i--) { e.go(-1); assert.equal(json(p), states[i], "Undo to state " + i); }
+}
+// A refill after an Undo stays with the state undone from; the Redo states above it keep their own copper.
+{
+  const e = editor(board(20)), d = B(e.project), region = polygon => ({polygon, data: polygon});
+  d.pcbDrawing.pours = [region("a"), region("b")]; U.record(e.project);
+  e.edit(() => { I(e.project)[1].x = 50; });
+  e.edit(() => { d.pcbDrawing.pours.splice(0, 1, region("a2")); });
+  const top = json(e.project);
+  e.go(-1);
+  e.derive(() => { d.pcbDrawing.pours = [region("c")]; });
+  const refilled = json(e.project);
+  e.go(-1); e.go(1);
+  assert.equal(json(e.project), refilled, "Redo of the refilled state");
+  e.go(-1); e.go(2);
+  assert.equal(json(e.project), top, "Redo of the state above it: both islands, one refilled");
+}
+// The same at the oldest state, when the refill lands before the next frame.
+{
+  const e = editor(board(20)), d = B(e.project), region = polygon => ({polygon, data: polygon});
+  d.pcbDrawing.pours = [region("a"), region("b")]; U.record(e.project); U.prepareMark();
+  const oldest = json(e.project);
+  e.edit(() => { I(e.project)[1].x = 50; d.pcbDrawing.pours.splice(0, 1, region("a2")); });
+  const top = json(e.project);
+  e.go(-1); assert.equal(e.history.length, 0);
+  e.derive(() => { d.pcbDrawing.pours = [region("b9")]; }); U.sync();
+  U.prepareMark();
+  e.go(1); assert.equal(json(e.project), top, "Redo from the oldest state after a refill");
+  e.go(-1); assert.equal(json(e.project), oldest, "and Undo");
+}
+// A Redo state that takes a refill back first is measured again, with its copper.
+{
+  const e = editor(board(20)), d = B(e.project), size = "z".repeat(50000);
+  e.edit(() => { I(e.project)[1].x = 50; }); e.edit(() => { I(e.project)[1].x = 60; });
+  e.go(-1); U.stats();
+  e.derive(() => { d.pcbDrawing = {pours: [{polygon: "g", data: size}]}; d.name = size; });
+  e.go(-1);
+  const kept = U.stats().history;
+  assert.equal(U.copperBytes(), U.copperBytes(true), "the copper of the Redo states");
+  for (const s of e.future) s.bytes = s.coppers = undefined;
+  assert.equal(kept, U.stats().history, "the size of the Redo states");
 }
 // ---- derived changes: they belong to the step before them; redo restores the saved state -------------
 {
