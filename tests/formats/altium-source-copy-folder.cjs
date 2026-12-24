@@ -212,8 +212,8 @@ function onMechanical1(bytes) {
       end=pos+5+v.getUint32(pos+1,true);
       if(data[pos+5]!==layer)continue;
       data[pos+5]=57;
-      const record=Buffer.from(data.buffer,pos,end-pos),at=record.indexOf(field);
-      if(at>=0)record.write("1",at+field.length);
+      const at=String.fromCharCode(...data.subarray(pos,end)).indexOf(field);
+      if(at>=0)data[pos+at+field.length]="1".charCodeAt(0);
     }
     replacements.set(stream,data);
   }
