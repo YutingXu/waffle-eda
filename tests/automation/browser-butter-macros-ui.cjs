@@ -67,6 +67,17 @@ async function walk(browser, profile, shots) {
     await panel.locator('.ui-notice[data-tone=warning]', {hasText:"Saved Find thin. Run it from the / palette as find-thin. Control+F also runs Find"}).waitFor();
     await page.evaluate(async () => { const {result} = await WaffleButter.run("butter.macros.list"); await WaffleButterEditor.apply("butter.macros.remove", {id:result.records.find(m => m.alias === "find-thin").id}); WaffleMacrosUI.render(); });
 
+    // A changed alias keeps the shortcut, which does not clash with the command of the former alias.
+    await page.evaluate(async () => {
+      const {result} = await WaffleButterEditor.apply("butter.macros.save", {macro:{format:"waffle-macro", version:1, name:"One", alias:"one", shortcut:"Ctrl+Alt+9", steps:[{command:"butter.macros.set-track-width", args:{width:0.4}}]}});
+      WaffleMacrosUI.edit(result.macro);
+    });
+    await panel.getByLabel("Alias").fill("uno");
+    await panel.getByRole("button", {name:"Save", exact:true}).click();
+    await panel.locator(".ui-notice[data-tone=success]", {hasText:/^Saved One\. Run it from the \/ palette as uno\.$/}).waitFor();
+    assert.deepEqual(await page.evaluate(() => ["one", "uno"].map(alias => !!WaffleKeymap.command("butter.macros.alias." + alias))), [false, true]);
+    await page.evaluate(async () => { const {result} = await WaffleButter.run("butter.macros.list"); await WaffleButterEditor.apply("butter.macros.remove", {id:result.records.find(m => m.alias === "uno").id}); WaffleMacrosUI.render(); });
+
     // An alias conflict on a second macro, and a macro whose command is off.
     await page.evaluate(() => WaffleMacrosUI.edit({format:"waffle-macro", version:1, name:"Also widen", alias:"widen", parameters:[],
       steps:[{command:"butter.macros.set-track-width", args:{width:0.4}}]}, {draft:true}));

@@ -356,9 +356,8 @@ globalThis.WaffleMacros = (() => {
     return true;
   }
 
-  // The command of a macro, where its shortcut works, and whose keys that shortcut meets.
+  // The command of a macro, and where its shortcut works.
   const commandOf = macro => prefix + "alias." + macro.alias, scopeOf = macro => macro.selectionOnly ? "selection" : "";
-  const keyProblems = macro => macro.shortcut ? G.WaffleKeymap.checkKey(macro.shortcut, scopeOf(macro), commandOf(macro)).problems : [];
   const told = new Set();
   function clearKeys() {
     for (const {handle} of keys.values()) handle.dispose();
@@ -397,6 +396,12 @@ globalThis.WaffleMacros = (() => {
       const line = "Macro " + macro.name + ": " + text;
       if (!told.has(line)) {told.add(line); G.console?.warn?.(line);}
     }
+  }
+
+  // Whose keys the shortcut of a saved macro meets, once its command has it and the one of its former alias is gone.
+  async function keyProblems(macro) {
+    await syncEditor();
+    return keys.get(commandOf(macro))?.handle.problems ?? [];
   }
 
   function recordCurrent(id, args, result, mode, select = false) {
