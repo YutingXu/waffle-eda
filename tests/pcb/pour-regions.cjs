@@ -375,6 +375,7 @@ for (const [holds, one] of [[["Top", "Bottom"], 2016], [["Inner 1"], 936]]) {
     p.documents.push(panel);
     const want = {}, {project, doc} = WafflePanel.stepInput(p, panel, {copper: true, components: false}), got = modelled(project, doc);
     for (const i of WafflePanel.layout(p, panel).instances) for (const [layer, size] of Object.entries(modelled(p, i.board))) if (layer !== "board") want[i.transform.layer(layer)] = (want[i.transform.layer(layer)] || 0) + size;
+    assert.equal(RF.regionsResolved(doc).regions.length, doc.stackup.regions.length, what + ": no region runs on into a slot");
     const {board: material, ...copper} = got;
     assert.deepEqual(Object.keys(copper).sort(), Object.keys(want).sort(), what);
     for (const layer of Object.keys(want)) near(copper[layer], want[layer], .1, what + ": " + layer);
@@ -383,6 +384,11 @@ for (const [holds, one] of [[["Top", "Bottom"], 2016], [["Inner 1"], 936]]) {
     const notes = WafflePanel.step(p, panel, {copper: true, components: false}).notes;
     assert.equal(notes.some(n => (words || /different layer stacks|omitted there/).test(n)), !!words, what + ": " + notes.join(" "));
   }
+  // Slanted edges that meet the rails and tabs leave no crumbs of rounding.
+  const slant = flex({outline: [[0, 3.1], [40.7, 0], [37.3, 20.9], [1.7, 18.3]], lines: [[[14, 0], [18, 21]]]});
+  const four = WafflePanel.create(slant.p, {board: slant.d.id, rows: 2, cols: 2, cells: {"1,1": {mirror: true}}, rails: {top: false, bottom: false, left: true, right: true}});
+  slant.p.documents.push(four);
+  for (const g of WafflePanel.stepInput(slant.p, four, {}).doc.stackup.regions) assert.ok(flatArea(g.points.flat()) > .01, g.name);
   // Bends and stiffeners go with their boards.
   const b = flex(), panel = WafflePanel.create(b.p, {board: b.d.id, rows: 1, cols: 2, cells: {"0,1": {mirror: true}}});
   RF.addStiffener(b.d, {side: "Top", thickness: .2, points: rect(20, 5, 25, 15)}); RF.addBend(b.d, {a: [36, 0], b: [36, 20], angle: 90, radius: 1}); b.p.documents.push(panel);

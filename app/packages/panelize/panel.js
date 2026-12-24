@@ -1173,7 +1173,7 @@ globalThis.WafflePanel = (() => {
           layers: mirror ? s.layers.map(l => l.key ? {...l, key: layer(l.key)} : l).reverse() : s.layers}])));
       }
       for (const r of R.regions.length ? R.regions : [{name: board.name}]) add(regions, r, {stack: stacks.get(key).get(r.stack)?.id || "main", points: r.points?.map(at) || poly});
-      for (const b of R.bends) add(bends, b, {a: at(b.a), b: at(b.b), angle: mirror ? -b.angle : b.angle, radius: b.radius, width: b.autoWidth ? 0 : b.width, dynamic: b.dynamic, order: b.order});
+      for (const b of R.bends) add(bends, b, {a: at(b.a), b: at(b.b), angle: mirror ? -b.angle : b.angle, radius: b.radius, width: b.width, dynamic: b.dynamic, order: b.order});
       for (const s of R.stiffeners) if (s.region == null) add(stiffeners, s, {side: layer(s.side), material: s.material, thickness: s.thickness, points: s.points.map(at)});
     }
     return {stackup: {...main, substacks: [...stacks.values()].flatMap(m => [...m.values()]), bends, stiffeners,
