@@ -593,7 +593,7 @@ globalThis.WaffleSchPlace = (() => {
   }
 
   const ACTIONS = {"rotate-cw":90, "rotate-ccw":-90, "mirror-x":"x", "mirror-y":"y"};
-  function transformCommand(action, {doc, defs, tool, pending, paste, drag, field, selection, ghostAngle, setGhostAngle, liftDrag, unlocked, query,
+  function transformCommand(action, {doc, defs, tool, pending, paste, drag, field, ghostAngle, setGhostAngle, liftDrag, unlocked, query,
     edit, invalidateViews, draw, info}) {
     const by = ACTIONS[action], turn = typeof by === "number", done = report({items:[], kept:new Set()}, by).replace(/^.* is /, "").replace(".", "");
     const say = changed => {info(changed ? sentence(done) : "This object looks the same mirrored."); draw();};
@@ -618,7 +618,7 @@ globalThis.WaffleSchPlace = (() => {
     if (drag) {
       if (drag.kind !== "move" || drag.segment) {info("Finish the drag first."); return;}
       if (!drag.before && !liftDrag()) return;
-      const items = drag.translation.affected.filter(i => selection.has(i.id)), before = new Map(items.map(i => [i, {...i}])), kept = new Set();
+      const items = drag.translation.affected.filter(i => drag.ids.has(i.id)), before = new Map(items.map(i => [i, {...i}])), kept = new Set();
       // Its centre before the move, which the move then adds.
       const to = pointMap(by, centreOf(doc(), items, by).map((v, k) => r6(v - (drag.lastDelta?.[k] || 0))));
       drag.translation.turn(i => {const why = transformItem(i, by, to); if (why) kept.add(why);}, to);

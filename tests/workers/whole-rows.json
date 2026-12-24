@@ -93,7 +93,7 @@
    "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
   },
   "packages/drc/drc-pours.js": {
-   "count": 4,
+   "count": 3,
    "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
   },
   "packages/drc/finding-table.js": {

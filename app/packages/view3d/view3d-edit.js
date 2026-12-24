@@ -1107,7 +1107,7 @@ globalThis.WaffleView3DEdit = (() => {
         ctx.info?.(actionLabel + " is unavailable while the rigid-flex board is folded. Unfold to flat first.");
         return false;
       }
-      return true;
+      return !ctx.readOnly?.();
     }
 
     function cancelSnapHover() {

@@ -446,6 +446,23 @@ globalThis.WaffleInsightsPCB = (() => {
     f.reference = row => G.WaffleReturnPath?.reference?.(row) ?? null;
     return f;
   }
+  // Where the kept analysis stands: the pass it followed last, and the edits and poured copper that pass saw.
+  const at = (K, p) => { K.token = p.to; K.cursor = p.cursor; K.pours = p.pours; };
+  // Steps that read the board into the kept analysis. Where the board left the pass's position before the reading was
+  // done (pass.moved), what they read is not of the position K stands at, and an edit undone since leaves nothing to
+  // follow it by: K is dropped, and the next pass starts it again. (The editor stops a pass its edits overtake, so
+  // this is for a caller that steps on.) Asked after each slice: a net left part way has kept some of it already.
+  function* reading(ctx, K, steps) {
+    let s = null;
+    try {
+      for (;;) {
+        s = steps.next();
+        if (ctx.pass?.moved()) K.dead = true;
+        if (s.done) return s.value;
+        yield s.value;
+      }
+    } finally { if (s && !s.done) steps.return(); }
+  }
   // The kept analysis brought to this pass by its edits: per check the nets to read again
   // ({ret, pair, xt}), or null when it cannot follow them (the check then runs whole, which starts
   // the analysis again).
@@ -455,12 +472,16 @@ globalThis.WaffleInsightsPCB = (() => {
     if (K.followed?.token === p.to) return K.followed.sets;
     let sets = null;
     if (K.sig === JSON.stringify(siOptions(ctx)) && p.from && (K.token === p.from || K.prev === p.from)) {
-      // A pass that stopped before it ended left the analysis one pass ahead: the edits are followed again.
-      const again = K.token !== p.from;
-      try { sets = K.follow(change, viewOf(ctx), again); } catch (e) { ctx.notes.push("Return paths: " + e.message); sets = null; }
-      if (sets) { if (!again) K.prev = K.token; K.token = p.to; }
+      // A pass that stopped before it ended left the analysis ahead of the engine's findings: it follows what
+      // changed since that pass, and the nets that pass was to read again are still to be read.
+      const ahead = K.token !== p.from;
+      try { const own = ahead ? p.since(K.cursor, K.pours) : change; sets = own && K.follow(own, viewOf(ctx)); } catch (e) { ctx.notes.push("Return paths: " + e.message); sets = null; }
+      if (sets) {
+        if (ahead) for (const k of Object.keys(sets)) for (const n of K.followed.sets[k]) sets[k].add(n); else K.prev = K.token;
+        at(K, p);
+      }
     }
-    if (!sets) K.dead = true;
+    if (!sets || p.moved()) { K.dead = true; sets = null; }
     K.followed = {token: p.to, sets};
     return sets;
   }
@@ -482,8 +503,8 @@ globalThis.WaffleInsightsPCB = (() => {
         const k = SI.kept(ctx.doc, ctx.defs, {...o, suggest: suggester(ctx)});
         k.sig = JSON.stringify(siOptions(ctx));
         k.start(ctx.doc.items);
-        ctx._si = yield* k.context();
-        k.token = ctx.pass.to; k.prev = null; k.followed = {token: ctx.pass.to, sets: null};
+        ctx._si = yield* reading(ctx, k, k.context());
+        at(k, ctx.pass); k.prev = null; k.followed = {token: ctx.pass.to, sets: null};
         ctx.memo.set("si.kept", k);
         ctx._siKept = k;
       } else ctx._si = yield* SI.contextSteps(ctx.doc, ctx.defs, o);
@@ -496,8 +517,8 @@ globalThis.WaffleInsightsPCB = (() => {
     if (!ctx._siNets.has(net)) {
       let r = null;
       try {
-        if (ctx._si) { r = yield* G.WaffleSI.netSteps(ctx._si, net, {keep: !!ctx._siKept}); ctx._siKept?.record(ctx._si, net, r); }
-        else r = yield* ctx._siKept.net(viewOf(ctx), net);
+        if (ctx._si) { const K = ctx._siKept, steps = G.WaffleSI.netSteps(ctx._si, net, {keep: !!K}); r = yield* K ? reading(ctx, K, steps) : steps; K?.record(ctx._si, net, r); }
+        else r = yield* reading(ctx, ctx._siKept, ctx._siKept.net(viewOf(ctx), net));
       } catch (e) { ctx.notes.push(net + ": " + e.message); r = null; }
       ctx._siNets.set(net, r);
     }

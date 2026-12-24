@@ -3036,6 +3036,16 @@ globalThis.WaffleRules = (() => {
     else for(const i of doc.items){for(const l of [i.layer,i.fromLayer,i.toLayer])if(copperIndex(l)!=null)s.add(l);}
     return [...s].sort((a,b)=>copperIndex(a)-copperIndex(b));
   }
+  // What a check kept between edits (the online engine and its boxes, the pour clearance session, the track end
+  // checks) reads that no edited row says: by name, for a comparison at every update. One that moved is a whole pass.
+  //   copper layers: those in use and their order, from the stored stack or, without one, from every object,
+  //     footprint and pour. They say which lands a stacked via or pad has, however far away the edit is.
+  //   lettering: the glyph source and the module that draws it. A text's box and copper follow it.
+  //   board dependencies (key): what the journal counts (the library, the project, the board's own fields).
+  // layers: the board's, where a caller keeps them (drc-online.js layerKeeper).
+  const boardInputs=(doc,defs,{key=null,layers=boardLayers(doc,defs)}={})=>
+    ({"copper layers":String(layers),"lettering":globalThis.WafflePCBText?.lettering()??null,"board dependencies":key});
+  const inputMoved=(last,key)=>Object.keys(key).find(k=>last[k]!==key[k])??null;
 
   // The DRC feature kit (as WaffleConnectivity.kit): feature extraction, the broad phase, exact gaps and
   // rule resolution, for checks outside drc() (drc-pours.js, the certificate store) without source patches.
@@ -3408,15 +3418,13 @@ globalThis.WaffleRules = (() => {
   // inputs gives the same features. At most FEATURE_ITEMS items' are held, so a pass over the
   // whole board goes through its features without holding them all; the thread lets them go after each request
   // (release()). layers(s): the board's copper layers as the online engine keeps them, {layers}; another list lets
-  // them go too, and stack() names it: a stacked via or pad has a land on each, so a place in an item's list holds
-  // while the item's row and stack() are the same. The features are shared: a consumer writes to none.
+  // them go too. The features are shared: a consumer writes to none.
   const FEATURE_ITEMS=8192;
   function featureTable(){
     let stackKeys={};
     const held=new Map(),NONE=Object.freeze([]),release=()=>held.clear();
     return Object.freeze({
       layers(s){if(String(s.layers)!==String(stackKeys.layers))release();stackKeys=s;},
-      stack:()=>String(stackKeys.layers),
       of(doc,defs,item,project){
         let e=held.get(item);
         if(e)return e;
@@ -3430,7 +3438,7 @@ globalThis.WaffleRules = (() => {
       size:()=>held.size
     });
   }
-  const kit=Object.freeze({featureTable,membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,thermalTargets,EPS});
+  const kit=Object.freeze({featureTable,boardInputs,inputMoved,membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,thermalTargets,EPS});
   return {kit,defaults,validate,setAside,check,make,placeRule,precedence,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,fromFile,normalize,effective,drc,shortFindings,unroutedFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,

@@ -54,7 +54,7 @@ globalThis.WaffleDRCWorker = (() => {
     const sent = state.sent || new Map();
     state.sent = new Map([...(named ? [[request.have, named]] : [...sent].slice(-2)), [mark, numbers]]);
     // A list no longer kept gives its memory back now: this thread's heap does not grow with it, so a collection may be long in coming.
-    for (const [m, list] of sent) if (!state.sent.has(m)) list.buffer.transfer?.(0);
+    for (const [m, list] of sent) if (!state.sent.has(m)) Waffle.freeBuffer(list.buffer);
     return {...out, mark, partial:!!known};
   }
   // stopped(): the editor cancelled this request. Only the certificate store, which is idle work
@@ -103,14 +103,14 @@ globalThis.WaffleDRCWorker = (() => {
       return {result, netWide: result.netWide ?? engine.netWide?.(), nets: result.nets, checkedNets: result.checkedNets};
     }
     if (operation === "online") {
-      const result = engine.update(doc,defs,rules,hint);
+      const result = engine.update(doc,defs,rules,hint), board = engine.board(doc,version?.seq);
       const list = Object.keys(WaffleDRCFixes.EXTRA).some(online) ?
-        WaffleDRCFixes.online(doc,defs,result.violations,extras,{store:changes?.reader,project,settle:false})
+        WaffleDRCFixes.online(doc,defs,result.violations,extras,{store:changes?.reader,project,settle:false,board})
           .filter(v => online(v.type)) : result.violations;
       let copper;
       if (request.checkPours && online("clearance")) {
         const session = state.copper ??= WaffleDRCPours.session();
-        const steps = WaffleDRCOnline.pourSteps(session,doc,defs,rules,project,version,changes.reader,features,engine.order(doc,version?.seq));
+        const steps = WaffleDRCOnline.pourSteps(session,doc,defs,rules,project,version,changes.reader,features,board);
         let step = steps.next();
         while (!step.done) step = steps.next();
         copper = step.value;
