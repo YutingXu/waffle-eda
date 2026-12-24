@@ -33,6 +33,9 @@ globalThis.WaffleDesignQueryGeometry = (() => {
     const currentDefs = () => (typeof defs === "function" ? defs() : defs) || noDefinitions;
     let owners, names, frame, index, stackKeys = {};
 
+    const stackKinds = new Set(["via", "part", "pad", "polygon"]), outerLayers = new Set([undefined, null, "", "Top", "Bottom", "Multi"]);
+    const shapesStack = item => stackKinds.has(item.kind) || !outerLayers.has(item.layer);
+
     function sync() {
       if (!doc || doc.kind !== "pcb" || !K() || canRead?.() === false) return null;
       const store = typeof journal === "function" ? journal() : journal;
@@ -46,21 +49,12 @@ globalThis.WaffleDesignQueryGeometry = (() => {
       const sameSource = frame && current.items === frame.items && current.defs === frame.defs && store === frame.store && cold === frame.cold;
       const sameLayers = !stackKeys.layers || previous?.pours === next?.pours;
       if (sameSource && current.count === frame.count && current.revision === frame.revision &&
-          previous?.seq === next?.seq && previous?.floor === next?.floor && previous?.outer === next?.outer &&
+          previous?.seq === next?.seq && previous?.outer === next?.outer &&
           previous?.library === next?.library && sameLayers) return frame;
       const changes = sameSource && previous && next && previous.outer === next.outer && previous.library === next.library &&
         store.recordedChanges(doc, previous.seq);
-      const stackSafeLayer = l => !l || l === "Top" || l === "Bottom" || l === "Multi";
-      const stackUntouched = () => {
-        if (!owners || !changes?.ids) return false;
-        for (const id of changes.ids) {
-          const old = owners.get(id)?.item, nextItem = changes.items.get(id);
-          if (old && (old.kind === "via" || old.kind === "part" || old.kind === "pad" || old.kind === "polygon")) return false;
-          if (nextItem && (nextItem.kind === "via" || nextItem.kind === "part" || nextItem.kind === "pad" || nextItem.kind === "polygon")) return false;
-          if ((old && !stackSafeLayer(old.layer)) || (nextItem && !stackSafeLayer(nextItem.layer))) return false;
-        }
-        return true;
-      };
+      const stackUntouched = () => !!owners && !!changes?.ids &&
+        [...changes.ids].every(id => !owners.get(id)?.shapesStack && !(changes.items.has(id) && shapesStack(changes.items.get(id))));
       const sameStack = !changes?.ids?.size || !stackKeys.layers ||
         store.onlyRecordedItemUpdates?.(doc, previous.seq, (a, b) => a.layer === b.layer && a.fromLayer === b.fromLayer &&
           a.toLayer === b.toLayer && a.def === b.def) ||
@@ -89,7 +83,8 @@ globalThis.WaffleDesignQueryGeometry = (() => {
     function addOwner(item) {
       if (typeof item.id !== "string" || !inScope({id:item.id, docId:doc.id, occurrenceId:occurrence})) return;
       const keys = aliasesFor(item);
-      owners.set(item.id, {item, keys});
+      // An edited object is already as it is now when its edit is read: whether it named a layer is kept with it.
+      owners.set(item.id, {item, keys, shapesStack:shapesStack(item)});
       for (const name of keys) {
         if (!names.has(name)) names.set(name, new Set());
         names.get(name).add(item.id);

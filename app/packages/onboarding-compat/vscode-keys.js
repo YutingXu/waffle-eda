@@ -199,7 +199,7 @@ globalThis.WaffleVSKeys = (() => {
     typed.push({key: e.key.toUpperCase(), at: now});
   }
   function pending(raw = false, kind = doc.body.dataset.kind || "pcb") {
-    const K = KM(), s = {kind, tool: "select", canvas: true, documentId: "d"};
+    const K = KM(), s = K.stateOf({kind, canvas: true});
     const keys = typed.filter(x => Date.now() - x.at < 2000).map(x => x.key);
     for (let i = 0; i < keys.length; i++) {
       const seq = keys.slice(i).join(" ");
