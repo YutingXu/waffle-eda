@@ -339,6 +339,25 @@ globalThis.WaffleHierarchy = (() => {
     return overruled;
   }
 
+  // The sheet entries without a port, the ports without an entry and the harness types that differ, into issues.
+  function entryIssues(insts, {L, children, issues}) {
+    for (const inst of insts) for (const s of symbolsOf(inst.doc)) for (const c of children(inst, s)) {
+      if (c.channel?.index) continue;
+      const ports = new Set(), portHarness = new Map(), childLoc = L(c.doc);
+      for (const g of childLoc.nets) for (const src of g.sources) if (src.type === "port") ports.add(src.name);
+      for (const b of childLoc.buses) if (b.type === "port") { ports.add(b.name); members(b.name).forEach(m => ports.add(m)); }
+      for (const hn of childLoc.harnessNets || []) for (const p of hn.ports) if (p.type === "port") { ports.add(p.name); portHarness.set(p.name, p.harnessType || ""); }
+      const entries = new Set((s.entries || []).map(e => repeatEntry(e.name) || e.name));
+      for (const e of s.entries || []) {
+        const n = repeatEntry(e.name) || e.name;
+        if (!ports.has(n) && !members(n).every(m => ports.has(m))) issues.push({kind: "unmatchedEntry", doc: inst.doc, item: s, entry: e, text: "Sheet entry " + e.name + " on " + s.name + " has no port on " + c.doc.name});
+        else if (String(e.harnessType || "").trim().toUpperCase() !== String(portHarness.get(n) || "").trim().toUpperCase())
+          issues.push({kind: "harnessTypeMismatch", doc: inst.doc, item: s, entry: e, text: "Harness type mismatch on " + e.name + " (" + (e.harnessType || "signal") + " vs " + (portHarness.get(n) || "signal") + " on " + c.doc.name + ")"});
+      }
+      for (const p of ports) if (!entries.has(p) && !isBusMember(p, entries)) issues.push({kind: "unmatchedPort", doc: c.doc, port: p, text: "Port " + p + " on " + c.doc.name + " has no sheet entry on " + s.name});
+    }
+  }
+
   // ------------------------------------------------------------------ compile
   function compile(project, opts = {}) {
     const span = globalThis.WaffleDiagnostics?.performance?.begin("schematic", "build");
@@ -479,21 +498,7 @@ globalThis.WaffleHierarchy = (() => {
       if (!byDoc.has(inst.doc.id)) byDoc.set(inst.doc.id, m);
     }
 
-    if (hier) for (const inst of insts) for (const s of symbolsOf(inst.doc)) for (const c of children(inst, s)) {
-      if (c.channel?.index) continue;
-      const ports = new Set(), portHarness = new Map(), childLoc = L(c.doc);
-      for (const g of childLoc.nets) for (const src of g.sources) if (src.type === "port") ports.add(src.name);
-      for (const b of childLoc.buses) if (b.type === "port") { ports.add(b.name); members(b.name).forEach(m => ports.add(m)); }
-      for (const hn of childLoc.harnessNets || []) for (const p of hn.ports) if (p.type === "port") { ports.add(p.name); portHarness.set(p.name, p.harnessType || ""); }
-      const entries = new Set((s.entries || []).map(e => repeatEntry(e.name) || e.name));
-      for (const e of s.entries || []) {
-        const n = repeatEntry(e.name) || e.name;
-        if (!ports.has(n) && !members(n).every(m => ports.has(m))) issues.push({kind: "unmatchedEntry", doc: inst.doc, item: s, entry: e, text: "Sheet entry " + e.name + " on " + s.name + " has no port on " + c.doc.name});
-        else if (String(e.harnessType || "").trim().toUpperCase() !== String(portHarness.get(n) || "").trim().toUpperCase())
-          issues.push({kind: "harnessTypeMismatch", doc: inst.doc, item: s, entry: e, text: "Harness type mismatch on " + e.name + " (" + (e.harnessType || "signal") + " vs " + (portHarness.get(n) || "signal") + " on " + c.doc.name + ")"});
-      }
-      for (const p of ports) if (!entries.has(p) && !isBusMember(p, entries)) issues.push({kind: "unmatchedPort", doc: c.doc, port: p, text: "Port " + p + " on " + c.doc.name + " has no sheet entry on " + s.name});
-    }
+    if (hier) entryIssues(insts, {L, children, issues});
     for (const link of busLinks) link.keys = [...new Set(link.keys.map(root))];
     return {scope, effective, instances: insts, roots, nets, busLinks, byDoc, byInstance, issues, netOf: pinLookup(byDoc, byInstance)};
   }
