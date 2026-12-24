@@ -208,7 +208,7 @@ globalThis.WaffleKiCadSchematic = (() => {
     function written(sheet, name) {
       const tag = sheet.names.get(name), nets = [...tag?.nets || []];
       if (sheet.doc.netNaming === "kicad" || !across(sheet, name) ||
-        !nets.some(n => mixed.has(n) || users.get(name).size > 1 && n.name !== name)) return {text: name};
+        !nets.some(n => mixed.has(n) || users.get(name).size > 1 && ownName(n) !== name)) return {text: name};
       if (!tag.bus && (nets.length > 1 || nets[0].sourceName === name) && nets.every(n => users.get(name).get(n).size === 1)) return {text: name, local: true};
       return tag.bus || nets.length > 1 ? {text: name, differs: true} : {text: ownName(nets[0])};
     }

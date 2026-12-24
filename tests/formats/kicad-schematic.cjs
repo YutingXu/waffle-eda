@@ -738,6 +738,17 @@ console.log("PASS editable KiCad sheets, cross-file identities, ordinary and bak
       }
     }
     {
+      // A power net of two names, beside net labels that have them: the net goes by one name on every sheet.
+      const p = project("hierarchical", "Top", "A", "B"), [top, a, b] = p.documents;
+      symbol(top, a, 60, 100); symbol(top, b, 60, 140);
+      tag(top, place(p, top, "R1", 20)[0], "power", "LB");
+      tag(a, place(p, a, "R2", 20)[0], "power", "VCC"); for (const n of [3, 4]) tag(a, place(p, a, "R" + n, 20 * n)[0], "netlabel", "LB");
+      const at = place(p, b, "R5", 20)[0]; tag(b, at, "power", "LB"); tag(b, at, "power", "VCC");
+      tag(top, place(p, top, "R6", 40)[0], "netlabel", "VCC"); tag(top, place(p, top, "R7", 60)[0], "netlabel", "VCC");
+      const {root, files} = same("a power net of two names", p), values = [root, ...files.values()].flatMap(f => children(f, "symbol")).filter(q => /^Atrium_Power/.test(child(q, "lib_id")[1])).map(q => children(q, "property").find(v => v[1] === "Value")[2]);
+      assert.deepEqual([...new Set(values)].length, 1, "one name: " + values);
+    }
+    {
       // A sheet entry on a wire with no name, beside a net that has the entry's name as its second one.
       const p = project("hierarchical", "Top", "Child"), [top, low] = p.documents, at = place(p, top, "R1", 20)[0];
       tag(top, at, "power", "VCC"); tag(top, at, "netlabel", "EN");
