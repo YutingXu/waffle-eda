@@ -802,7 +802,7 @@ function makeFabProject() {
       const customValInputs = dlg.findAll(n => n.tagName === "INPUT" && /Custom field .* value/.test(n.getAttribute("aria-label") || ""));
       const lastCustomIn = customValInputs.at(-1);
       lastCustomIn.focus();
-      const removeCustomBtns = dlg.findAll(n => n.tagName === "BUTTON" && n.getAttribute("aria-label") === "Remove custom field");
+      const removeCustomBtns = dlg.findAll(n => n.tagName === "BUTTON" && /^Remove custom field \d+$/.test(n.getAttribute("aria-label")));
       removeCustomBtns.at(-1).click();
       const layerChip = chips.find(n => n.textContent === "=LayerCount");
       layerChip.click();

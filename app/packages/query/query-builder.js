@@ -348,7 +348,7 @@ globalThis.WaffleQueryBuilder = (() => {
 
         const rmBtn = el("button", "ui-button ui-close qb-remove", "×");
         rmBtn.type = "button"; rmBtn.dataset.variant = "quiet"; rmBtn.dataset.size = "sm";
-        rmBtn.title = "Remove condition"; rmBtn.setAttribute("aria-label", "Remove condition");
+        rmBtn.title = "Remove condition " + (idx + 1); rmBtn.setAttribute("aria-label", rmBtn.title);
         rmBtn.onclick = () => {
           state.clauses.splice(idx, 1);
           paintClauses(state.clauses.length ? {row: Math.min(idx, state.clauses.length - 1), sel: ".qb-remove"} : {el: addBtn});

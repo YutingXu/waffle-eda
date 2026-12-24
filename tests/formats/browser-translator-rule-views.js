@@ -8,7 +8,7 @@ async function openRules(page){
   await item.locator(":scope > summary").click();
   await item.getByRole("menuitem",{name:"Rules…",exact:true}).click();
 }
-// A narrow Messages dock (the right dock) folds its header actions into ⋯ More actions (messages.js).
+// A narrow Messages dock (the right dock) folds its header actions into ⋯ More message actions (messages.js).
 // The header refits whenever its content changes (check results arrive from the background workers), so
 // the route seen can fold away before the press lands: then the other route is taken.
 async function messageAction(page,label){
@@ -17,7 +17,7 @@ async function messageAction(page,label){
   for(;;){
     try{
       if(await inline.isVisible())return await inline.click({timeout:1500});
-      await panel.getByRole("button",{name:"More actions",exact:true}).click({timeout:1500});
+      await panel.getByRole("button",{name:"More message actions",exact:true}).click({timeout:1500});
       return await page.getByRole("menuitem",{name:label,exact:true}).click({timeout:1500});
     }catch(error){
       if(error.name!=="TimeoutError" || Date.now()>deadline)throw error;

@@ -2,13 +2,14 @@
 
 // Every control in every surface the dialog geometry fixtures open has an accessible name: Chromium's accessibility
 // tree, not a hand-rolled name algorithm. The dialog migrations dropped names that main had set with setAttribute
-// ("aria-label"), which nothing caught. A control that had no name before them is listed with its reason in
+// ("aria-label"), which nothing caught. No two icon buttons shown together, there or in the whole window with its docks,
+// floating panels and split panes open, share both their icon and their name. An exception is listed with its reason in
 // accessible-names-allowed.json; the list may only shrink (an entry that no longer matches fails too).
-// Run with NODE_PATH for Playwright Core and CHROME if needed.
+// Run with NODE_PATH for Playwright Core and CHROME if needed; name a fixture group, or "window", to run it alone.
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {chromium} = require("../support/playwright.cjs");
-const {dumpSurface, unnamed} = require("../support/accessible-names.cjs");
+const {dumpSurface, unnamed, alike} = require("../support/accessible-names.cjs");
 const geometry = require("./browser-dialog-geometry.cjs");
 
 const allowed = require("./accessible-names-allowed.json");
@@ -20,6 +21,8 @@ function controlHint({role, hint}) {
   const classes = (hint.classes || []).filter(name => !/^is-|^has-/.test(name)).map(name => `.${name}`).join("");
   return `${role} ${hint.tag}${id}${classes}${hint.caption ? ` "${hint.caption}"` : ""}`;
 }
+
+const alikeHints = controls => alike(controls).map(([{name}]) => `buttons with one icon and one name "${name}"`);
 
 // Keep a few exact names as well. A dialog title instead of a table heading, or a toggle named
 // after every action in its summary, would otherwise pass the non-empty check.
@@ -42,22 +45,82 @@ const RESTORED = [
 
 async function audit(page, session, surface) {
   const selector = `[data-geometry-surface="${surface.id}"]`;
-  const controls = await dumpSurface(session, selector) || [];
+  const shown = [await dumpSurface(session, selector) || []];
   // The rules editor replaces its pane on each tree selection, after the dialog has opened.
   if (surface.name === "Rules and constraints") {
     for (const name of ["Check selection", "PolygonConnect"]) {
       await page.locator(selector).getByRole("treeitem", {name, exact:true}).click();
-      controls.push(...await dumpSurface(session, selector + " .rules-pane"));
+      shown.push(await dumpSurface(session, selector + " .rules-pane"));
     }
   }
+  const controls = shown.flat();
   const restored = RESTORED.filter(entry => entry.surface === surface.name &&
     controls.some(control => control.role === entry.role && control.name === entry.name));
-  return {unnamed:unnamed(controls).map(controlHint), restored};
+  return {faults:[...unnamed(controls).map(controlHint), ...shown.flatMap(alikeHints)], restored};
+}
+
+// The whole window, once in each state that repeats a control: docks on every side with several groups, two floating
+// panels, the panels that list rows (two rows each), and two panes whose tabs overflow.
+async function windows(page, session, report) {
+  const settle = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  const look = async (action, ready) => {
+    await page.locator(ready).first().waitFor();
+    await settle();
+    const controls = await dumpSurface(session, "body");
+    report.dialogs.push({name:"Window", context:"window", action, faults:alikeHints(controls), restored:[]});
+  };
+  const move = (id, target) => page.evaluate(([id, target]) => { WaffleDock.moveTo(id, target); }, [id, target]);
+  const act = action => page.evaluate(action => { void WaffleNavHost.act(action); }, action);
+  await page.evaluate(() => WaffleLazy.need(["WaffleDock", "WaffleButterEditor", "WaffleClipHistory", "WaffleQueryBuilder"]));
+
+  await act("navigator-panel");
+  await act("messages");
+  await page.locator(".msg-panel").waitFor();
+  await move("messages", {area:"bottom"});
+  await look("docks, Navigator and Messages", ".msg-panel");
+
+  await page.evaluate(async () => {
+    WafflePrefs.set("butter.savedViews", true);
+    for (const name of ["Copper probe", "Whole board"]) await WaffleButterEditor.apply("butter.savedViews.capture", {name});
+    await WaffleKeymap.command("butter.savedViews.panel").run();
+  });
+  const views = page.locator(".panel-views [data-pane=views] .ui-row");
+  await views.nth(1).click();
+  await views.first().click({modifiers:["ControlOrMeta"]}); // a selected row shows its actions
+  await look("two saved views", ".panel-views [data-pane=views] .ui-row[aria-selected=true]:nth-child(2)");
+
+  await page.evaluate(() => { for (const name of ["Bench note", "Order number"]) WaffleClipHistory.recordText(name); });
+  await act("clipboard-panel");
+  await look("two clips", ".clip-item:nth-child(2)");
+
+  await page.evaluate(async () => {
+    WafflePrefs.set("butter.query", true);
+    await WaffleKeymap.command("assist.design-query").run();
+  });
+  const query = page.locator(".panel-design-query");
+  await query.locator(".intel-query-source").fill("track where width > 0.2 mm and layer = \"F.Cu\"");
+  await query.getByRole("button", {name:"Builder", exact:true}).click();
+  await look("a query with two conditions", ".qb-row:nth-child(2)");
+
+  await move("clipboard", {area:"float", rect:{x:300, y:200, w:360, h:300}});
+  await move("messages", {area:"float", rect:{x:700, y:200, w:480, h:300}});
+  await look("two floating panels", ".dock-float:nth-child(2)");
+
+  await page.evaluate(async () => {
+    const project = Waffle.project("Sensor board", []);
+    project.documents = Array.from({length:12}, (_, index) => Waffle.sheet("schematic", `Sheet number ${index + 1}`));
+    await WaffleNavHost.replaceProject(project, {copy:true, force:true});
+    await WaffleNavHost.act("split-toggle");
+  });
+  await page.locator('.pane-tabs[data-pane="1"]').waitFor();
+  await page.evaluate(() => { for (const id of WaffleSplitTabs.groups[0].slice(0, 6)) WaffleSplitTabs.moveTab(0, 1, id); });
+  await page.locator('.pane-tabs[data-pane="0"] .ui-tab-overflow:not([hidden])').waitFor();
+  await look("two panes with more tabs than fit", '.pane-tabs[data-pane="1"] .ui-tab-overflow:not([hidden])');
 }
 
 // The surfaces the geometry suite opens, in its order: the shortcut surfaces and every dialog command of the four
 // editors with the core fixtures on one page, then each other fixture group on a fresh page.
-async function run(browser) {
+async function run(browser, only) {
   const report = {profile:profile.id, dialogs:[], unopened:[], errors:[], strays:[], controls:[], shortcuts:[],
     shortcutFailures:[], actionBatches:[], audit};
   const area = async (name, page, action) => {
@@ -65,7 +128,7 @@ async function run(browser) {
     catch (error) { report.errors.push(`${name}: ${error.message}`); }
     finally { await geometry.dismiss(page); }
   };
-  for (const group of geometry.fixtureGroups) {
+  for (const group of only ? [only] : ["window", ...geometry.fixtureGroups]) {
     const fixture = await geometry.openFixture(browser, profile), {page, session} = fixture;
     try {
       if (group === "core") {
@@ -73,6 +136,11 @@ async function run(browser) {
         await area("dialogs", page, async () => {
           if (!await page.locator("#doc-name", {hasText:"Sensor board"}).isVisible()) await geometry.demo(page);
           await geometry.dialogs(page, session, report, {}, null, async () => {});
+        });
+      } else if (group === "window") {
+        await area("window", page, async () => {
+          await geometry.demo(page);
+          await windows(page, session, report);
         });
       } else {
         await area(`fixture group ${group}`, page, async () => {
@@ -86,23 +154,23 @@ async function run(browser) {
       report.errors.push(...fixture.errors);
     }
   }
-  const found = report.dialogs.flatMap(surface => surface.unnamed.map(control => ({surface:`${surface.context} / ${surface.action}`, control})));
+  const found = report.dialogs.flatMap(surface => surface.faults.map(control => ({surface:`${surface.context} / ${surface.action}`, control})));
   const key = entry => `${entry.surface}\n${entry.control}`;
   const permitted = new Set(allowed.map(key)), seen = new Set(found.map(key));
-  const missing = [...new Map(found.filter(entry => !permitted.has(key(entry))).map(entry => [key(entry), entry])).values()];
-  const stale = allowed.filter(entry => !seen.has(key(entry)));
+  const fresh = [...new Map(found.filter(entry => !permitted.has(key(entry))).map(entry => [key(entry), entry])).values()];
+  const stale = only ? [] : allowed.filter(entry => !seen.has(key(entry)));
   const kept = new Set(report.dialogs.flatMap(surface => surface.restored));
-  const dropped = RESTORED.filter(entry => !kept.has(entry));
-  console.log(`${report.dialogs.length} surfaces, ${found.length} unnamed controls (${allowed.length} allowed), ` +
-    `${missing.length} new, ${stale.length} stale allow-list entries, ${dropped.length} restored names missing`);
-  for (const entry of missing) console.error(`unnamed: ${entry.surface} / ${entry.control}`);
-  for (const entry of stale) console.error(`no longer unnamed, remove from accessible-names-allowed.json: ${entry.surface} / ${entry.control}`);
+  const dropped = only ? [] : RESTORED.filter(entry => !kept.has(entry));
+  console.log(`${report.dialogs.length} surfaces, ${found.length} unnamed or alike controls (${allowed.length} allowed), ` +
+    `${fresh.length} new, ${stale.length} stale allow-list entries, ${dropped.length} restored names missing`);
+  for (const entry of fresh) console.error(`unnamed or alike: ${entry.surface} / ${entry.control}`);
+  for (const entry of stale) console.error(`no longer a fault, remove from accessible-names-allowed.json: ${entry.surface} / ${entry.control}`);
   for (const entry of dropped) console.error(`restored name missing: ${entry.surface} / ${entry.role} "${entry.name}"`);
   for (const error of report.errors) console.error(error);
-  assert.ok(report.dialogs.length > 550, `the fixtures opened ${report.dialogs.length} surfaces`);
+  if (!only) assert.ok(report.dialogs.length > 550, `the fixtures opened ${report.dialogs.length} surfaces`);
   assert.deepEqual(report.errors, [], "every fixture opened its surface");
-  assert.deepEqual(missing, [], "every control in an opened surface has an accessible name");
-  assert.deepEqual(stale, [], "the allow-list holds only controls that are still unnamed");
+  assert.deepEqual(fresh, [], "every control has an accessible name, and icon buttons that look alike say what they act on");
+  assert.deepEqual(stale, [], "the allow-list holds only controls that still need it");
   assert.deepEqual(dropped, [], "the restored names are still there");
 }
 
@@ -112,7 +180,7 @@ if (require.main === module) {
     const browser = await chromium.launch({...(process.env.CHROME ? {executablePath:process.env.CHROME} : {channel:"chrome"}),
       args:["--allow-file-access-from-files"]});
     const start = Date.now();
-    try { await run(browser); }
+    try { await run(browser, process.argv[2]); }
     finally {
       await browser.close();
       console.log(`accessible names: ${((Date.now() - start) / 1000).toFixed(1)} s (${path.basename(__filename)})`);

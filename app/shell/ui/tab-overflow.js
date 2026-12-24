@@ -27,11 +27,12 @@ globalThis.WaffleTabOverflow = (() => {
   const fade = strip => parseFloat(getComputedStyle(strip).getPropertyValue("--ui-tab-fade")) || 0;
   const endGroup = strip => strip.querySelector(":scope > .ui-tab-strip-end");
 
-  function moreButton() {
+  function moreButton(strip) {
     const wrap = doc.createElement("span"), b = doc.createElement("button");
     wrap.className = "ui-tab-overflow"; wrap.hidden = true;
     b.type = "button"; b.className = "ui-icon-button";
-    b.setAttribute("aria-label", "Open documents"); b.setAttribute("aria-haspopup", "menu"); b.setAttribute("aria-expanded", "false");
+    // A split has a strip in each pane; its number tells their ⋯ apart, as "Close pane 1" does beside it.
+    b.setAttribute("aria-label", "Open documents" + (strip.dataset.pane ? ", pane " + (+strip.dataset.pane + 1) : "")); b.setAttribute("aria-haspopup", "menu"); b.setAttribute("aria-expanded", "false");
     b.dataset.tooltipLabel = "Open documents";
     // The ⋯ every overflow menu uses (Projects, Messages, dock tab strips).
     const NS = "http://www.w3.org/2000/svg", icon = doc.createElementNS(NS, "svg"), dots = doc.createElementNS(NS, "g");
@@ -123,7 +124,7 @@ globalThis.WaffleTabOverflow = (() => {
 
   function watch(strip) {
     if (!strip?.matches?.(STRIPS) || state.has(strip)) {if (strip && state.has(strip)) refresh(strip); return;}
-    const s = {...moreButton(), selected: null, width: 0};
+    const s = {...moreButton(strip), selected: null, width: 0};
     state.set(strip, s);
     s.button.addEventListener("click", e => {e.stopPropagation(); menu(strip, s);});
     strip.addEventListener("scroll", () => refresh(strip), {passive: true});

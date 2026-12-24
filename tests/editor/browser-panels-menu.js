@@ -398,7 +398,7 @@ module.exports = async function panelsMenu(browser) {
       assert.deepEqual(st.size, [24, 24], "the ⋯ button is a 24 px control");
       assert.equal(st.radius, "6px", "the ⋯ button has the control radius");
       assert.ok(st.hidden.length > 0 && st.overflow === st.hidden.length && st.overInside, width + " px: the counted overflow button says how many tabs left: " + JSON.stringify(st));
-      assert.equal(st.overLabel, st.hidden.length + " more tab" + (st.hidden.length === 1 ? "" : "s"));
+      assert.equal(st.overLabel, st.hidden.length + " more tab" + (st.hidden.length === 1 ? "" : "s") + ", right side bar");
       assert.deepEqual(st.outside, [], width + " px: no tab runs under the strip's end");
       assert.ok(Object.entries(st.widths).every(([id, w]) => w >= Math.min(st.least, st.natural[id])), width + " px: shown tabs keep their minimum: " + JSON.stringify(st));
       assert.ok(st.shown.includes(st.active), width + " px: the active tab always shows");
@@ -445,7 +445,7 @@ module.exports = async function panelsMenu(browser) {
       return {shown:!!b.getClientRects().length && !b.closest("[hidden]"), label:b.getAttribute("aria-label"), tip:b.dataset.tooltipLabel,
         popup:b.getAttribute("aria-haspopup"), tab:b.tabIndex, end:Math.round(s.right - r.right), whole:[r.left, r.top, r.width, r.height].every(Number.isInteger)};
     });
-    assert.deepEqual(moreFace, {shown:true, label:"Panels", tip:"More panels", popup:"menu", tab:0, end:4, whole:true}, "⋯ stays at the strip's end without overflow");
+    assert.deepEqual(moreFace, {shown:true, label:"More panels, right side bar", tip:"More panels", popup:"menu", tab:0, end:4, whole:true}, "⋯ stays at the strip's end without overflow");
     // A closed panel chosen from ⋯ opens as a tab of this group; an open panel elsewhere comes to the front where it is.
     if (await open(page, "comments")) await windowPanel(page, "comments");
     const groupOf = id => page.evaluate(id => document.querySelector('[data-dock-panel="' + id + '"]')?.closest(".dock-group")?.dataset.dockGroup, id);

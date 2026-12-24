@@ -569,7 +569,9 @@ function cases(page) {
         await demo();
         await select("drawing");
         await runLoaded("drawing-title-block");
-        await dialog("Title block editor").getByRole("combobox", {name:"Title block style", exact:true}).waitFor();
+        const target = dialog("Title block editor");
+        await target.getByRole("combobox", {name:"Title block style", exact:true}).waitFor();
+        for (let rows = 0; rows < 2; rows++) await button(target, "Add field").click();
       },
     },
     {
@@ -590,7 +592,9 @@ function cases(page) {
         const outputs = dialog(/^Fabrication outputs · /);
         await outputs.getByRole("tab", {name:"Assembly", exact:true}).click();
         await button(outputs, "Overrides and preview…").click();
-        await dialog("Pick-and-place centroids and rotation offsets").getByRole("combobox").first().waitFor();
+        const target = dialog("Pick-and-place centroids and rotation offsets");
+        await target.getByRole("combobox").first().waitFor();
+        for (let rows = 0; rows < 2; rows++) await button(target, "Add rule").click();
       },
     },
     {

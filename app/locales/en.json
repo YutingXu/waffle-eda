@@ -3025,7 +3025,7 @@
   "messages.message_list": "Message list",
   "messages.messages": "Messages",
   "messages.messages_view": "Messages view",
-  "messages.more_actions": "More actions",
+  "messages.more_message_actions": "More message actions",
   "messages.net_pair": "{a} ↔ {b}",
   "messages.net_pair.hide": "Collapse",
   "messages.net_pair.hide_label": "Collapse findings for {pair}",

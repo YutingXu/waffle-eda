@@ -43,7 +43,7 @@ async function editorChrome(browser) {
             return out;
           })(),
           rail:document.querySelectorAll(".panel-rail").length,
-          dockMenu:!!document.querySelector("#properties .dock-tab-more[aria-label=Panels]")?.getClientRects().length,
+          dockMenu:!!document.querySelector('#properties .dock-tab-more[aria-label="More panels, right side bar"]')?.getClientRects().length,
         };
       });
       assert.equal(projects.header,32);

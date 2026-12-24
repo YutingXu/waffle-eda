@@ -294,7 +294,7 @@ async function functional(browser, server) {
     await merge.click();
     const details = view.locator(".hv-details");
     await details.locator(".hv-detail-title", {hasText: "Merge supply routing"}).waitFor();
-    const moreActions=details.getByRole("button",{name:"More actions",exact:true});
+    const moreActions=details.getByRole("button",{name:"More commit actions",exact:true});
     assert.equal(await moreActions.evaluate(button=>getComputedStyle(button,"::after").content),"none",
       "the ellipsis is the only menu indicator");
     await moreActions.click();

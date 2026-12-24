@@ -110,7 +110,7 @@ async function installConsent(browser) {
 // Every action main offered for a state is reachable without a right-click: the bar's buttons plus its More menu.
 async function reachable(page, m) {
   const bar = m.locator(".ui-manager-bar"), shown = await bar.locator(".ui-toolbar > button.ui-button").allTextContents();
-  await bar.getByRole("button", {name:"More actions", exact:true}).click();
+  await bar.getByRole("button", {name:"More extension actions", exact:true}).click();
   // The open menu: a menu that has just closed (the row's) is still fading out, inert, for its exit's length.
   const open = page.locator(".nav-menu[role=menu]:not([inert])");
   await open.getByRole("menuitem").first().waitFor();
