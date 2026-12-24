@@ -623,7 +623,7 @@ globalThis.WaffleRigidFlex = (() => {
   // Flex materials on a board nobody marked as flex: [layer names], empty when it is marked or has none.
   function unmarkedFlex(doc, defs) {
     if (regionsResolved(doc, defs).flexBoard) return [];
-    return S().get(doc, defs).layers.filter(l => l.type === "Coverlay" || l.type === "Dielectric" && /polyimide|kapton/i.test(l.material || "")).map(l => l.name);
+    return S().flexMaterials(S().get(doc, defs));
   }
   function regionAt(doc, p, defs) {return regionsResolved(doc, defs).regionAt(p);}
   // Substacks a path runs through: [{stack, region, regionName, at, length}],
@@ -691,9 +691,7 @@ globalThis.WaffleRigidFlex = (() => {
     const {geo, active, first, flag, notes} = api, regs = R.regions, flexRegs = regs.filter(r => r.flex);
     const key = i => i === 0 ? "Top" : i === 127 ? "Bottom" : "Inner " + i;
     const label = i => globalThis.WaffleRules?.layerLabel?.(key(i)) || key(i);
-    if (!R.coverage.ok) notes.push("Board regions cover " + R.coverage.regionArea.toFixed(2) + " mm² of a " + R.coverage.boardArea.toFixed(2) + " mm² outline" +
-      (R.coverage.overlaps ? ", " + R.coverage.overlaps + " overlapping pair" + (R.coverage.overlaps === 1 ? "" : "s") : "") + (R.coverage.outside ? ", " + R.coverage.outside + " outside the outline" : "") +
-      "; split the outline so every area has one region.");
+    if (!R.coverage.ok) notes.push(coverageProblem(R));
     if (R.coverage.gone.length) notes.push("Outside the board outline and not checked: board region" + (R.coverage.gone.length === 1 ? " " : "s ") + R.coverage.gone.join(", ") + ".");
     if (R.skipped) notes.push("Saved without a usable shape and not checked: " + R.skipped + ".");
     for (const s of R.stiffeners) {const why = s.region == null && misplaced(s, outline(doc)); if (why) notes.push("Stiffener " + s.name + ": " + why + ".");}
@@ -898,75 +896,171 @@ globalThis.WaffleRigidFlex = (() => {
   const flat = pts => pts.flatMap(p => [p[0], p[1]]);
   // Coverlay pad openings grow by the Flex Construction rule's expansion.
   const coverlayGrowth = (doc, project) => globalThis.WaffleRules?.query?.(doc, "flexBuild", {}, {project})?.coverlayExpansion ?? 0.1;
-  // The openings in one side's coverlay: every pad on that side grown by the rule, and every filled
-  // shape on that side's solder mask layer, drawn on the board or in a footprint, which makes a custom
-  // or ganged opening. [{poly, at, id, label, region, drawn}]: region is the one with coverlay under its
-  // centre, or else one it reaches into. An opening cuts every coverlay it covers.
+  // The openings in one side's coverlay, which is what the solder mask film opens there: every pad and
+  // every via that is not covered, grown by the rule, and the artwork drawn on that side's solder mask
+  // layer, on the board or in a footprint (a filled shape makes a custom or ganged opening, a line is
+  // cut in pieces along its length). [{poly, at, id, label, region, drawn}]: region is the one with
+  // coverlay under its centre, or else one it reaches into. An opening cuts every coverlay it covers.
+  // `options.skipped(id)` hears of the text on that layer, which is not cut into a coverlay.
   function coverlayOpenings(doc, defs, side, options = {}) {
     const R = regionsResolved(doc, defs), regs = R.regions.filter(g => g.coverlay[side]), out = [];
     if (!regs.length) return out;
-    const grow = options.expansion ?? coverlayGrowth(doc, options.project), L = WaffleResolvedLand, PCB = WafflePCBAppearance;
+    const grow = options.expansion ?? coverlayGrowth(doc, options.project), L = WaffleResolvedLand, PCB = WafflePCBAppearance, M = WaffleMaskOpenings, film = side + " mask";
+    const rules = M.rulesFor(doc, options.project);
     const add = (poly, at, id, label, drawn = false) => {
       const b = box(poly), near = regs.filter(g => boxesMeet(b, g.box)), region = near.find(g => inside(at, g.points)) || near.find(g => areaOverlap(poly, g.points));
       if (region) out.push({poly, at, id, label, region, drawn});
     };
-    const C = WaffleGeometryCurves, addShape = (s, layer, frame, id, label) => {
-      if (layer !== side + " mask" || !s.fill || s.keepout || s.cutout || C.artworkPolarity(s) === "clear") return;
-      C.artworkInk(s, s.width || 0, ink => {
-        if (ink.kind !== "region") return;
-        for (const {outer} of C.placeArea(ink.islands, frame)) {
-          const poly = C.project(outer, 0.005, {closed:true}).slice(0, -1), b = box(poly);
-          if (poly.length >= 3) add(poly, [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], id, label, true);
-        }
-      });
-    };
-    const addPad = (p, parent) => {
-      const layer = PCB.padLayer(parent, p);
-      if (layer !== "Multi" && layer !== side) return;
-      const source = L.geometry(p, side) ?? {...L.profile("circle", 0, 0, p.angle), x:p.x, y:p.y}, land = WaffleLandContours.expand(source, grow);
+    const addLand = (land, parent, id, label, drawn) => {
       if (!land || !(land.w > 0 && land.h > 0)) return;
       const {at, angle, mirror} = L.place(land, parent), frame = {x:at[0], y:at[1], angle, mirror};
-      add(WaffleLandContours.outline(land).map(q => Waffle.world(q, frame)), at, parent?.id || p.id, "Pad " + (parent ? (parent.ref || parent.id) + "-" : "") + (p.number || p.id));
+      add(WaffleLandContours.outline(land).map(q => Waffle.world(q, frame)), at, id, label, drawn);
+    };
+    const C = WaffleGeometryCurves, addInk = (s, frame, id, label) => C.artworkInk(s, s.width > 0 ? s.width : frame ? 0.15 : 0.18, ink => {
+      // A full turn is cut as two halves: neither has a hole.
+      const pieces = ink.kind === "region" ? ink.islands : C.strokePieces({...ink, centerline:ink.centerline.flatMap(e => Math.abs(e.sweep) >= 360 ? [{...e, sweep:180}, {...e, start:e.start + 180, sweep:180}] : [e])}, 0.005);
+      for (const {outer} of C.placeArea(pieces, frame)) {
+        const poly = C.project(outer, 0.005, {closed:true}).slice(0, -1), b = box(poly);
+        if (poly.length >= 3) add(poly, [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], id, label, true);
+      }
+    });
+    const addShape = (s, layer, part, id, label) => {
+      if (s.keepout || s.cutout) return;
+      const frame = part && C.artworkFrame(part);
+      for (const o of PCB.traceOpenings(s, layer)) if (o.layer === film) addInk(o, frame, id, label);
+      if (layer !== film || C.artworkPolarity(s) === "clear") return;
+      if (s.text != null) options.skipped?.(id); else addInk(s, frame, id, label);
+    };
+    const addPad = (p, parent) => {
+      const layer = PCB.padLayer(parent, p), id = parent?.id || p.id, via = p.kind === "via", label = (via ? "Via " : "Pad ") + (parent ? (parent.ref || parent.id) + "-" : "") + (p.number || p.id);
+      if (layer === film && !p.drill) return addLand(L.geometry(p), parent, id, label, true);
+      if (!via && !M.padFaces(layer, p.drill, PCB.index(layer) >= 0).includes(side)) return;
+      for (const {mask, land} of M.maskSeeds(p, parent, [side], rules)) if ((land.min || p.drill > 0) && !M.decide(mask, M.DEFAULTS).covered) addLand(WaffleLandContours.expand(land, grow), parent, id, label);
     };
     for (const i of doc.items) {
-      if (i.kind === "pad") addPad(i, null);
+      if (i.kind === "pad" || i.kind === "via") addPad(i, null);
       else if (i.kind === "part") {
         const fp = Waffle.placedFootprint(defs, i, doc);
         for (const p of fp?.pads || []) addPad(p, i);
-        for (const s of fp?.shapes || []) addShape(s, PCB.shapeLayer(i, s), C.artworkFrame(i), i.id, "Opening in " + (i.ref || i.id));
-      } else if (i.kind === "graphic") addShape(i, i.layer, null, i.id, "Opening " + (i.name || i.id));
+        for (const s of fp?.shapes || []) addShape(s, PCB.shapeLayer(i, s), i, i.id, "Opening in " + (i.ref || i.id));
+      } else if (i.kind === "graphic" || i.kind === "track" || i.kind === "label") addShape(i, i.layer, null, i.id, "Opening " + (i.name || i.id));
     }
     return out;
   }
-  // Gerber layers for coverlay, stiffeners and the region drawing. Returns
-  // null for a board without flex data. Features use the fab-outputs feature
-  // records ({t:"pour"|"region"|"stroke", ...}).
-  // File name and X2 function of a coverlay or stiffener film ("Top coverlay" … "Bottom stiffener").
-  function filmLayer(key) {
+  const REGION_DRAWING = "Rigid-flex regions";
+  // File name and X2 function of a coverlay or stiffener film ("Top coverlay" … "Bottom stiffener") or of
+  // the region drawing, which is written as mechanical layer `number` (fab-outputs.js regionDrawingNumber).
+  function filmLayer(key, number = 15) {
+    if (key === REGION_DRAWING) return {key, ext:"GM" + number, title:"Mechanical " + number + " (board regions and bend lines)", group:"Rigid-flex", fileFunction:"OtherDrawing,BoardRegions", polarity:"Positive"};
     const [side, kind] = key.split(" "), title = kind === "coverlay" ? "Coverlay" : "Stiffener";
     return {key, ext:(kind === "coverlay" ? "GC" : "GST") + side[0], title:side + " " + title, group:"Rigid-flex", fileFunction:"Other," + title + (side === "Top" ? "Top" : "Bot"), polarity:"Positive"};
   }
+  // Whether a region's stack gives its face a solder mask. A rigid stack that names neither mask nor
+  // coverlay takes the usual mask.
+  function masked(g, side) {
+    const cu = g.layers.map(isCopper), at = side === "Top" ? cu.indexOf(true) : cu.lastIndexOf(true), rows = side === "Top" ? g.layers.slice(0, at) : g.layers.slice(at + 1);
+    return rows.some(l => l.type === "Solder Mask") || !g.flex && !rows.some(l => l.type === "Coverlay");
+  }
+  const flipped = (side, mirror) => mirror ? side === "Top" ? "Bottom" : "Top" : side;
+  // The side a bend folds the board to: positive angles fold toward the top (flex-fold.js).
+  const foldSide = (b, mirror) => flipped(b.angle < 0 ? "Bottom" : "Top", mirror).toLowerCase();
+  const number3 = v => (+v).toFixed(3).replace(/\.?0+$/, "");
+  const stiffenerText = (s, mirror) => flipped(s.side, mirror).toLowerCase() + " side, " + (s.material || "material not set") + ", " + number3(s.thickness) + " mm";
+  // The angle of text along a direction, read from the bottom or the right: -90 to below 90.
+  function upright(dx, dy) {
+    const angle = Math.atan2(dy, dx) / DEG;
+    return angle < -90 - EPS ? angle + 180 : angle >= 90 - EPS ? angle - 180 : angle;
+  }
+  // The labels on the region drawing, each clear of the others and of the bend lines: [{text, at, angle,
+  // size}], with `at` the middle of the text in the stroke font, whose characters are as wide as high.
+  // A label takes the longest of its texts that has room; the notes (fabNotes) give the rest.
+  // Stiffeners are S1, S2, … in both. In a panel, `mirror` tells that the board lies bottom side up and `place` maps
+  // its points; labels stay readable from the bottom or the right. `board` goes before the region names.
+  function drawingLabels(R, {mirror = false, place = null, board = ""} = {}) {
+    const out = [], taken = [], clear = b => !taken.some(t => b[0] < t[2] && t[0] < b[2] && b[1] < t[3] && t[1] < b[3]);
+    const along = (a, b, half) => {
+      const n = Math.max(1, Math.ceil(dist(a, b) / half));
+      return Array.from({length:n + 1}, (_, k) => {const x = a[0] + (b[0] - a[0]) * k / n, y = a[1] + (b[1] - a[1]) * k / n; return [x - half, y - half, x + half, y + half];});
+    };
+    const put = (text, at, angle, size, boxes) => {out.push({text, at, angle, size}); taken.push(...boxes);};
+    for (const b of R.bends) taken.push(...along(b.a, b.b, 0.4), ...along(b.zone[0], b.zone[1], 0.1), ...along(b.zone[3], b.zone[2], 0.1));
+    for (const b of R.bends) {
+      const [dx, dy] = b.axis.direction, n = b.axis.normal, m = mid(b.a, b.b);
+      const text = [b.name + ": " + Math.abs(b.angle) + " deg to the " + foldSide(b, mirror) + ", R" + number3(b.radius), b.name + " to the " + foldSide(b, mirror), b.name].find((t, i) => i === 2 || Array.from(t).length * 0.8 <= b.axis.length);
+      const size = Math.min(0.8, Math.max(0.5, b.axis.length / Array.from(text).length));
+      const angle = upright(dx, dy), half = Array.from(text).length * size / 2;
+      const spots = [1, -1].map(sign => {
+        const off = sign * (b.width / 2 + 0.9), c = [m[0] + n[0] * off, m[1] + n[1] * off];
+        return {at:c, boxes:along([c[0] - dx * half, c[1] - dy * half], [c[0] + dx * half, c[1] + dy * half], size / 2)};
+      });
+      const spot = spots.find(s => s.boxes.every(clear)) || spots[0];
+      put(text, spot.at, angle, size, spot.boxes);
+    }
+    // The free place nearest the middle of a shape, level or upright.
+    const fit = (texts, shape, size) => {
+      const b = box(shape), c = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], STEPS = 8;
+      for (const text of texts) for (const angle of [0, -90]) {
+        const long = Array.from(text).length * size / 2 + size / 2, w = angle ? size * 0.7 : long, h = angle ? long : size * 0.7, room = [(b[2] - b[0]) / 2 - w, (b[3] - b[1]) / 2 - h];
+        if (room[0] < 0 || room[1] < 0) continue;
+        const spots = [];
+        for (let i = -STEPS; i <= STEPS; i++) for (let j = -STEPS; j <= STEPS; j++) spots.push([room[0] * i / STEPS, room[1] * j / STEPS]);
+        spots.sort((p, q) => Math.hypot(...p) - Math.hypot(...q));
+        for (const [x, y] of spots) {
+          const m = [c[0] + x, c[1] + y], f = [m[0] - w, m[1] - h, m[0] + w, m[1] + h];
+          if (clear(f) && [m, [f[0], f[1]], [f[2], f[1]], [f[2], f[3]], [f[0], f[3]]].every(p => inside(p, shape))) return put(text, m, angle, size, [f]);
+        }
+      }
+      const text = texts.at(-1), half = Array.from(text).length * size / 2;
+      put(text, c, 0, size, [[c[0] - half, c[1] - size / 2, c[0] + half, c[1] + size / 2]]);
+    };
+    R.stiffeners.forEach((s, i) => fit(["S" + (i + 1) + " " + flipped(s.side, mirror).toLowerCase() + " " + number3(s.thickness) + " mm", "S" + (i + 1)], s.points, 0.8));
+    for (const s of R.stiffeners) if (s.region == null) s.points.forEach((p, i) => taken.push(...along(p, s.points[(i + 1) % s.points.length], 0.1)));
+    for (const g of R.regions) fit([[board, g.name, "·", g.stackName], [board, g.name], [board || g.name]].map(t => t.filter(Boolean).join(" ")), g.points, 1);
+    if (place) for (const l of out) {
+      const a = place(l.at), b = place([l.at[0] + Math.cos(l.angle * DEG), l.at[1] + Math.sin(l.angle * DEG)]);
+      l.at = a; l.angle = upright(b[0] - a[0], b[1] - a[1]);
+    }
+    return out;
+  }
+  // What is wrong with the regions as a cover of the board, "" when every part of it has one region.
+  function coverageProblem(R) {
+    const c = R.coverage;
+    return c.ok ? "" : "Board regions cover " + c.regionArea.toFixed(2) + " mm² of a " + c.boardArea.toFixed(2) + " mm² outline" +
+      (c.overlaps ? ", " + c.overlaps + " overlapping pair" + (c.overlaps === 1 ? "" : "s") : "") + (c.outside ? ", " + c.outside + " outside the outline" : "") +
+      "; split the outline so every area has one region.";
+  }
+  // Gerber layers for coverlay, stiffeners and the region drawing. Returns
+  // null for a board without flex data. Features use the fab-outputs feature
+  // records ({t:"pour"|"region"|"stroke", ...}). coverOpenings: for each side whose stacks
+  // have no solder mask, what is open there, as mask film features. resolved: regionsResolved.
   function fabLayers(doc, defs, opts = {}) {
-    const R = regionsResolved(doc, defs), out = [];
+    const R = regionsResolved(doc, defs), out = [], warnings = [], coverOpenings = {}, text = new Set();
+    const wind = ring => area(ring) > 0 ? ring : ring.slice().reverse();
     for (const side of ["Top", "Bottom"]) {
-      const regs = R.regions.filter(g => g.coverlay[side]);
+      const regs = R.regions.filter(g => g.coverlay[side]), bare = R.flexBoard && !R.regions.some(g => masked(g, side));
+      if (!regs.length && !bare) continue;
+      // Openings may overlap (a ganged opening over its pads) or cross the region edge, so they are cut out of the coverlay
+      // together, all wound one way: a mirrored part's pad would otherwise cancel an opening over it.
+      const openings = coverlayOpenings(doc, defs, side, {project:opts.project, skipped:id => text.add(id)});
+      if (bare) coverOpenings[side] = [...R.regions.filter(g => !g.coverlay[side]).map(g => g.points), ...openings.map(o => o.poly)].map(points => ({t:"region", points}));
       if (!regs.length) continue;
-      // Openings may overlap (a ganged opening over its pads) or cross the region edge, so they are cut out of the coverlay together.
-      const openings = coverlayOpenings(doc, defs, side, {project:opts.project});
-      const features = regs.flatMap(g => WafflePolygonPour.boolean([[g.points], openings.filter(o => boxesMeet(box(o.poly), g.box)).map(o => o.poly)], w => w[0] !== 0 && w[1] === 0, 1e6))
+      const features = regs.flatMap(g => WafflePolygonPour.boolean([[g.points], openings.filter(o => boxesMeet(box(o.poly), g.box)).map(o => wind(o.poly))], w => w[0] !== 0 && w[1] === 0, 1e6))
         .map(p => ({t:"pour", fn:null, rings:[p.outline, ...p.holes].map(flat)}));
       out.push({...filmLayer(side + " coverlay"), features, openings});
     }
+    if (text.size) warnings.push("Text on a solder mask layer is not cut into the coverlay (" + text.size + " object" + (text.size === 1 ? "" : "s") + ").");
     for (const side of ["Top", "Bottom"]) {
       const list = R.stiffeners.filter(s => s.side === side);
-      if (list.length) out.push({...filmLayer(side + " stiffener"), features:list.map(s => ({t:"region", fn:null, points:s.points}))});
+      if (list.length) out.push({...filmLayer(side + " stiffener"), features:list.map(s => ({t:"region", fn:null, points:s.points, stiffener:{name:s.name, material:s.material, thickness:s.thickness}}))});
     }
-    if (!R.flexBoard) return out.length ? {layers:out, regionAt:R.regionAt, split:false, notes:[]} : null;
-    const lines = [], labels = [];
-    for (const g of R.regions) {
-      lines.push({t:"stroke", points:[...g.points, g.points[0]], width:0.1, fn:null});
-      labels.push({text:g.name + " · " + g.stackName, at:[(g.box[0] + g.box[2]) / 2, (g.box[1] + g.box[3]) / 2], angle:0, size:1});
-    }
+    if (R.skipped) warnings.push("Saved without a usable shape and not plotted: " + R.skipped + ".");
+    if (!R.flexBoard) return out.length || warnings.length ? {layers:out, regionAt:R.regionAt, split:false, notes:[], warnings, coverOpenings, resolved:R} : null;
+    const uncovered = coverageProblem(R), gone = R.coverage.gone;
+    if (uncovered) warnings.push(uncovered);
+    if (gone.length) warnings.push("Outside the board outline and not plotted: board region" + (gone.length === 1 ? " " : "s ") + gone.join(", ") + ".");
+    const lines = [];
+    for (const g of R.regions) lines.push({t:"stroke", points:[...g.points, g.points[0]], width:0.1, fn:null});
+    for (const s of R.stiffeners) if (s.region == null) lines.push({t:"stroke", points:[...s.points, s.points[0]], width:0.1, fn:null});
     for (const b of R.bends) {
       const len = b.axis.length, dash = 1, gap = 0.6;
       for (let s = 0; s < len; s += dash + gap) {
@@ -974,38 +1068,42 @@ globalThis.WaffleRigidFlex = (() => {
         lines.push({t:"stroke", points:[[b.a[0] + d[0] * s, b.a[1] + d[1] * s], [b.a[0] + d[0] * e, b.a[1] + d[1] * e]], width:0.15, fn:null});
       }
       for (const edge of [[b.zone[0], b.zone[1]], [b.zone[3], b.zone[2]]]) lines.push({t:"stroke", points:edge, width:0.05, fn:null});
-      const ang = -Math.atan2(b.axis.direction[1], b.axis.direction[0]) / DEG;
-      labels.push({text:b.name + " " + b.angle + "° R" + b.radius, at:[(b.a[0] + b.b[0]) / 2 + b.axis.normal[0] * (b.width / 2 + 0.5), (b.a[1] + b.b[1]) / 2 + b.axis.normal[1] * (b.width / 2 + 0.5)], angle:ang, size:0.8});
     }
-    // Fabrication notes for the flex build, as a text block under the board.
-    const notes = fabNotes(doc, defs, R, opts.project), o = outline(doc), ob = o ? box(o) : [0, 0, 0, 0];
-    notes.forEach((text, i) => labels.push({text, at:[ob[0] + 0.5 * text.length * 0.5, ob[3] + 4 + i * 1.6], angle:0, size:0.8, note:true}));
-    out.push({key:"Rigid-flex regions", ext:"GM15", title:"Mechanical 15 (board regions and bend lines)", group:"Rigid-flex", fileFunction:"OtherDrawing,BoardRegions", polarity:"Positive", features:lines, labels});
-    return {layers:out, regionAt:R.regionAt, split:R.split, notes};
+    out.push({...filmLayer(REGION_DRAWING, opts.drawing), features:lines, labels:drawingLabels(R)});
+    return {layers:out, regionAt:R.regionAt, split:R.split, notes:fabNotes(doc, defs, R, opts.project, opts), warnings, coverOpenings, resolved:R};
   }
-  // Rigid-flex fabrication notes (Readme and the Mechanical 15 drawing): the build-up of each
-  // substack in use, bend lines with radius, angle, fold order and the minimum of the Bend Radius rule,
+  // Rigid-flex fabrication notes (Readme, order notes and the region drawing): the build-up of each
+  // substack in use, bend lines with radius, side, fold order and the minimum of the Bend Radius rule,
   // coverlay and stiffeners, and the construction rules the design was checked against.
-  function fabNotes(doc, defs, R = regionsResolved(doc, defs), project = null) {
+  // options: drawing, the mechanical number of the region drawing; board, what a panel calls this
+  // board in the heading; mirror, for a board that lies bottom side up in the panel.
+  function fabNotes(doc, defs, R = regionsResolved(doc, defs), project = null, {drawing = 15, board = "", mirror = false} = {}) {
     if (!R.flexBoard) return [];
-    const f = v => (+v).toFixed(3).replace(/\.?0+$/, ""), lines = [(R.regions.every(g => g.flex) ? "FLEX" : "RIGID-FLEX") + " FABRICATION NOTES"], used = new Set(R.regions.map(g => g.stack)), ratios = bendRatios(doc, project);
+    const f = number3, lines = [(R.regions.every(g => g.flex) ? "FLEX" : "RIGID-FLEX") + " FABRICATION NOTES" + (board && " - " + board)], used = new Set(R.regions.map(g => g.stack)), ratios = bendRatios(doc, project);
+    const sides = test => ["Top", "Bottom"].filter(s => R.regions.some(g => test(g, flipped(s, mirror)))), named = list => list.join(" and ").toLowerCase();
+    const files = (list, ext) => list.map(s => ext + s[0]).join("/");
     let n = 1;
+    if (mirror) lines.push(n++ + ". This board lies bottom side up in the panel. The sides below are the sides of the panel.");
     for (const id of R.stacks) {
       if (!used.has(id)) continue;
       const g = R.regions.find(x => x.stack === id), names = R.regions.filter(x => x.stack === id).map(x => x.name).join(", ");
-      lines.push(n++ + ". " + (g.flex ? "Flex" : "Rigid") + " build-up \"" + g.stackName + "\" (" + names + "): " + g.copper.length + " copper layer" + (g.copper.length === 1 ? "" : "s") + ", " + f(g.thickness) + " mm finished.");
-      lines.push("   " + g.layers.filter(l => l.thickness > 0).map(l => l.name + (l.material ? " " + l.material : "") + " " + f(l.thickness * 1000) + " um").join(" / "));
+      lines.push(n++ + ". " + (g.flex ? "Flex" : "Rigid") + " build-up \"" + g.stackName + "\" (" + names + "): " + g.copper.length + " copper layer" + (g.copper.length === 1 ? "" : "s") + ", " + f(g.thickness) + " mm finished" + (g.stiffeners.length || R.stiffeners.some(s => s.region == null) ? " without stiffeners" : "") + ".");
+      lines.push("   Top side first" + (mirror ? ", with the board's own layer names" : "") + ": " + (mirror ? g.layers.slice().reverse() : g.layers).filter(l => l.thickness > 0).map(l => l.name + (l.material ? " " + l.material : "") + " " + f(l.thickness * 1000) + " um").join(" / "));
     }
     for (const b of R.bends) {
       const reg = R.regions.find(g => g.id === b.region), need = reg?.flex ? minBendRadius(reg.thickness, reg.copper.length, b.dynamic, ratios) : null;
-      lines.push(n++ + ". Bend " + b.name + ": " + b.angle + " deg, inside radius " + f(b.radius) + " mm, " + (b.dynamic ? "dynamic" : "static") + (b.order ? ", fold order " + b.order : "") +
+      lines.push(n++ + ". " + (/^bend/i.test(b.name) ? "" : "Bend ") + b.name + ": " + Math.abs(b.angle) + " deg toward the " + foldSide(b, mirror) + " side, inside radius " + f(b.radius) + " mm, " + (b.dynamic ? "dynamic" : "static") + (b.order ? ", fold order " + b.order : "") +
         (need ? " (minimum " + f(need.radius) + " mm = " + need.ratio + "x " + f(reg.thickness) + " mm)" : "") + "; bend zone " + f(b.width) + " mm.");
     }
-    const cov = ["Top", "Bottom"].filter(s => R.regions.some(g => g.coverlay[s]));
-    if (cov.length) lines.push(n++ + ". Coverlay on " + cov.join(" and ").toLowerCase() + " of the flex regions; openings per the coverlay Gerbers (GCT/GCB), pads grown " + f(coverlayGrowth(doc, project)) + " mm.");
-    const st = R.stiffeners.map(s => s.side + " " + (s.material || "stiffener") + " " + f(s.thickness) + " mm, " + s.name);
-    if (st.length) lines.push(n++ + ". Stiffeners: " + st.join("; ") + "; outlines per GSTT/GSTB, bonded with pressure-sensitive or thermoset adhesive.");
-    lines.push(n++ + ". Region outlines and bend lines per Mechanical 15 (GM15). Do not plate or drill in bend zones.");
+    const cov = sides((g, s) => g.coverlay[s]), bare = ["Top", "Bottom"].filter(s => !R.regions.some(g => masked(g, flipped(s, mirror))));
+    if (cov.length) lines.push(n++ + ". Coverlay on " + named(cov) + " of the flex regions; openings per the coverlay Gerbers (" + files(cov, "GC") + "), pads grown " + f(coverlayGrowth(doc, project)) + " mm.");
+    const covered = bare.filter(s => cov.includes(s)), open = bare.filter(s => !cov.includes(s));
+    if (covered.length) lines.push(n++ + ". No solder mask on " + named(covered) + "; a " + covered.map(s => s === "Top" ? "GTS" : "GBS").join(" or ") + " file, where one is supplied, repeats the coverlay openings.");
+    if (open.length) lines.push(n++ + ". No coverlay or solder mask on " + named(open) + ".");
+    const st = R.stiffeners.map((s, i) => "S" + (i + 1) + " " + s.name + " on the " + stiffenerText(s, mirror)), stSides = ["Top", "Bottom"].filter(s => R.stiffeners.some(x => flipped(x.side, mirror) === s));
+    if (st.length) lines.push(n++ + ". Stiffeners: " + st.join("; ") + ". Outlines per " + files(stSides, "GST") + ", bonded with pressure-sensitive or thermoset adhesive.");
+    const drawn = ["region outlines", ...(st.length ? ["stiffeners"] : []), ...(R.bends.length ? ["bend lines"] : [])];
+    lines.push(n++ + ". Mechanical " + drawing + " (GM" + drawing + ") shows the " + drawn.join(", ").replace(/, ([^,]*)$/, " and $1") + "." + (R.bends.length ? " Do not plate or drill in bend zones." : ""));
     lines.push(n++ + ". Copper in flex regions: rolled annealed copper preferred; planes hatched; tracks staggered across layers.");
     return lines;
   }
@@ -1067,6 +1165,6 @@ globalThis.WaffleRigidFlex = (() => {
   }
 
   return Object.freeze({regions, misfit, setRegions, splitRegion, mergeRegions, splitPolygon, assignStack, fixRegion, addBend, editBend, removeBend, addStiffener, editStiffener, removeStiffener,
-    regionsResolved, regionAt, stacksAlong, piecesAlong, minBendRadius, bendRatios, bansVias, unmarkedFlex, sharedEdges, RATIOS, check, filmLayer, fabLayers, coverlayOpenings, fabNotes, setPlanning, planning:isPlanning, drawPlanning,
+    regionsResolved, regionAt, stacksAlong, piecesAlong, minBendRadius, bendRatios, bansVias, unmarkedFlex, sharedEdges, RATIOS, check, REGION_DRAWING, filmLayer, fabLayers, coverlayOpenings, drawingLabels, fabNotes, setPlanning, planning:isPlanning, drawPlanning,
     geometry:Object.freeze({area, inside:inRing, box, segDist, segSegDist, convexOverlap, polyOverlap, areaOverlap, segInside}), has:own});
 })();

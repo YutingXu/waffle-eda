@@ -80,10 +80,10 @@ globalThis.WaffleStackup = (() => {
   function innerName(type, i, names) {
     return names?.[i] || (type === "Plane" ? "Internal Plane " + i : "Mid-Layer " + i);
   }
-  // A symmetric build-up near 1.6 mm. Dielectrics alternate prepreg and core
+  // A symmetric build-up near 1.6 mm, or of exactly `target` mm. Dielectrics alternate prepreg and core
   // from the outside in; cores take up what the copper, prepreg and solder
   // mask leave of the target thickness.
-  function build(kinds, names = []) {
+  function build(kinds, names = [], target = 0) {
     const n = kinds.length;
     if (n < 2 || n > MAX_COPPER) throw Error("A layer stack needs 2 to " + MAX_COPPER + " copper layers.");
     const copperT = kinds.map((t, i) => i === 0 || i === n - 1 || n <= 4 || t === "Plane" ? OZ : OZ / 2);
@@ -98,7 +98,17 @@ globalThis.WaffleStackup = (() => {
       if (i < n - 1) layers.push(dielectric(gaps[i], "Dielectric " + (i + 1), gaps[i] === "Core" ? core : prepreg));
     });
     layers.push(mask("Bottom"), overlay("Bottom"));
+    if (target > 0) fit(layers, target);
     return finishStack({version:VERSION, layers, drillPairs:[]});
+  }
+  // Bring a build-up to a stated total: the cores take the difference while they stay at 0.1 mm or more, then
+  // all dielectrics share it, and below 25 µm a dielectric every layer is thinner.
+  function fit(layers, target) {
+    const all = sum(layers.map(l => l.thickness)), diel = layers.filter(l => l.type === "Dielectric"), cores = diel.filter(l => l.dielectric === "Core");
+    const core = cores[0].thickness + (target - all) / cores.length, own = sum(diel.map(l => l.thickness)), left = target - (all - own);
+    if (core >= 0.1) for (const l of cores) l.thickness = round(core);
+    else if (left >= 0.025 * diel.length) for (const l of diel) l.thickness = round(l.thickness * left / own);
+    else for (const l of layers) l.thickness = round(l.thickness * target / all);
   }
   const S = "Signal", P = "Plane";
   const PRESETS = Object.freeze([
@@ -138,6 +148,7 @@ globalThis.WaffleStackup = (() => {
       if (tbl) layer.dkTable = tbl;
     }
     if (raw.type === "Dielectric") {
+      if (typeof raw.color === "string" && raw.color.trim()) layer.color = raw.color.trim().slice(0, 32);
       if (typeof raw.glassStyle === "string" && raw.glassStyle.trim()) layer.glassStyle = raw.glassStyle.trim().slice(0, 32);
       const rc = num(raw.resinPct, 10, 95, 2);
       if (rc != null) layer.resinPct = rc;
@@ -582,8 +593,10 @@ globalThis.WaffleStackup = (() => {
     if (v) innerMemo.set(doc, {items: doc.items, length: doc.items.length, defs, library: v.library, pours: v.pours, outer: v.outer, seq: v.seq, value: deepest});
     return deepest;
   }
+  // The stack of a board that stores none, as thick as the board says it is (doc.thickness, from a file
+  // that gives only the total).
   function derive(doc, defs, index) {
-    const stack = build(Array(deepestInner(doc, defs, index) + 2).fill("Signal"));
+    const stack = build(Array(deepestInner(doc, defs, index) + 2).fill("Signal"), [], doc?.thickness);
     stack.derived = true;
     return stack;
   }
@@ -594,6 +607,8 @@ globalThis.WaffleStackup = (() => {
   }
   const get = (doc, defs, index) => stored(doc) || derive(doc, defs, index);
   const copperOf = stack => stack.layers.filter(isCopper);
+  // Names of the layers only a flexible circuit has: coverlay, and dielectric whose material or colour is polyimide.
+  const flexMaterials = stack => stack.layers.filter(l => l.type === "Coverlay" || l.type === "Dielectric" && /polyimide|kapton/i.test(l.material + " " + (l.color || ""))).map(l => l.name);
   const copperLayers = (doc, defs, index) => copperOf(get(doc, defs, index)).map(l => l.key);
   const total = stack => round(sum(stack.layers.map(l => l.thickness)));
   const thickness = (doc, defs, stack = get(doc, defs)) => total(stack);
@@ -1318,10 +1333,13 @@ globalThis.WaffleStackup = (() => {
     if (n % 2) return {copper:copperTable, stackup:null, thickness:total(stack)};
     const lines = [], first = list.indexOf(cu[0]), last = list.indexOf(cu.at(-1));
     const outside = (side, layers) => {
-      const silk = layers.find(l => l.type === "Overlay"), m = layers.find(l => l.type === "Solder Mask");
+      // KiCad has no coverlay layer: coverlay and its adhesive are the mask layer of their side, named by its material.
+      const silk = layers.find(l => l.type === "Overlay"), film = layers.find(l => l.type === "Coverlay"), m = film || layers.find(l => l.type === "Solder Mask");
+      const h = film ? sum(layers.filter(l => l.type === "Coverlay" || l.type === "Adhesive").map(l => l.thickness)) : m?.thickness;
+      const material = film ? " (material " + q(/coverlay/i.test(film.material) ? film.material : (film.material + " coverlay").trim()) + ")" : "";
       const F = side === "Top" ? "F" : "B", word = side === "Top" ? "Top" : "Bottom";
       return {silk:silk ? "(layer " + q(F + ".SilkS") + " (type " + q(word + " Silk Screen") + "))" : null,
-        mask:m ? "(layer " + q(F + ".Mask") + " (type " + q(word + " Solder Mask") + ") (thickness " + num(m.thickness) + ")" + (m.dk ? " (epsilon_r " + num(m.dk) + ")" : "") + ")" : null};
+        mask:m ? "(layer " + q(F + ".Mask") + " (type " + q(word + " Solder Mask") + ") (thickness " + num(h) + ")" + material + (m.dk ? " (epsilon_r " + num(m.dk) + ")" : "") + ")" : null};
     };
     const top = outside("Top", list.slice(0, first)), bottom = outside("Bottom", list.slice(last + 1));
     if (top.silk) lines.push(top.silk);
@@ -1330,10 +1348,10 @@ globalThis.WaffleStackup = (() => {
     cu.forEach((l, i) => {
       lines.push("(layer " + q(name(l)) + " (type \"copper\") (thickness " + num(l.thickness) + "))");
       if (i === n - 1) return;
-      const between = list.slice(list.indexOf(l) + 1, list.indexOf(cu[i + 1])).filter(v => v.type === "Dielectric");
-      const h = sum(between.map(v => v.thickness)), main = between[0];
+      const between = list.slice(list.indexOf(l) + 1, list.indexOf(cu[i + 1])).filter(v => INSULATING.has(v.type));
+      const h = sum(between.map(v => v.thickness)), main = between.find(v => v.type === "Dielectric") || between[0];
       const dk = sum(between.map(v => v.thickness * (v.dk || CORE.dk))) / h, df = sum(between.map(v => v.thickness * (v.df ?? CORE.df))) / h;
-      lines.push("(layer " + q("dielectric " + ++d) + " (type " + q(main.dielectric === "Prepreg" ? "prepreg" : "core") + ") (thickness " + num(h) + ") (material " + q(main.material || "FR4") +
+      lines.push("(layer " + q("dielectric " + ++d) + " (type " + q(main.dielectric === "Prepreg" ? "prepreg" : "core") + ") " + (main.color ? "(color " + q(main.color) + ") " : "") + "(thickness " + num(h) + ") (material " + q(main.material || "FR4") +
         ") (epsilon_r " + num(dk) + ") (loss_tangent " + num(df) + "))");
     });
     if (bottom.mask) lines.push(bottom.mask);
@@ -1344,7 +1362,7 @@ globalThis.WaffleStackup = (() => {
   }
 
   return Object.freeze({VERSION, OZ, TYPES, PRESETS, UNASSIGNED_PLANE, unreadable, guard, copperIndex, keyAt, weight, isCopper, isReferenceNet, copperFill, referenceCopper, references, boardNets, planeNet, build, preset, blank, normalize, problems,
-    stored, derive, get, copperLayers, thickness, layerDepths, layerInfo, drillPairs, backdrillPairs, mirrorProblem, usage, describe, plan, apply, kicad,
+    stored, derive, get, flexMaterials, copperLayers, thickness, layerDepths, layerInfo, drillPairs, backdrillPairs, mirrorProblem, usage, describe, plan, apply, kicad,
     substacks, flexLayers, flexRows, cleanFlex, impedanceProfiles, profileValues, profileAlong, stackAt, signature, revision, touch, resolveProfileLayer, fieldSignature, packFieldResult, delay, pairDelay,
     fabLimits, SOLVER_POLICY, LEGACY_POLICY, DEFAULT_FAB,
     // Shared with the Layer Stack Manager dialog (stackup-ui.js).
