@@ -708,9 +708,9 @@ globalThis.WafflePCBDraw = (() => {
   const POUR_CONTACT = .005;
   function pouredKeepout(x) {
     if (x.poured) return x.poured;
-    const {f} = x, r = (f.r || 0) - POUR_CONTACT, [x0, y0, x1, y1] = x.box;
+    const {k, f, box, layers} = x, r = (f.r || 0) - POUR_CONTACT, [x0, y0, x1, y1] = box;
     const pts = r >= 0 ? f.pts : f.filled && !f.r && WaffleLandContours.expand({shape: "custom", poly: f.pts, w: x1 - x0, h: y1 - y0}, -POUR_CONTACT)?.poly;
-    return x.poured = pts ? {...x, f: {pts, holes: f.holes, filled: f.filled, r: Math.max(0, r)}} : x;
+    return x.poured = pts ? {k, box, layers, f: {pts, holes: f.holes, filled: f.filled, r: Math.max(0, r)}} : x;
   }
   /**
    * The copper a placer must not put a keep-out over, as keepoutViolations decides it (keepoutCopper, keepoutHit): the
