@@ -3044,7 +3044,7 @@ globalThis.WaffleRules = (() => {
   // layers: the board's, where a caller keeps them (drc-online.js layerKeeper).
   const boardInputs=(doc,defs,{key=null,layers=boardLayers(doc,defs)}={})=>
     ({"copper layers":String(layers),"lettering":globalThis.WafflePCBText?.lettering()??null,"board dependencies":key});
-  const inputMoved=(was,now)=>Object.keys(now).find(k=>was[k]!==now[k])??null;
+  const inputMoved=(last,key)=>Object.keys(key).find(k=>last[k]!==key[k])??null;
 
   // The DRC feature kit (as WaffleConnectivity.kit): feature extraction, the broad phase, exact gaps and
   // rule resolution, for checks outside drc() (drc-pours.js, the certificate store) without source patches.
