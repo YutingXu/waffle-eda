@@ -20,10 +20,12 @@ globalThis.WaffleSheetConnections = (() => {
       const other = new Set(members(b));
       return members(a).some(m => other.has(m));
     }
-    if (a.kind !== b.kind || a.name !== b.name) return false;
+    if (a.name !== b.name) return false;
+    if (H.projectWide(a.doc, a.kind, scope) && H.projectWide(b.doc, b.kind, scope)) return true;
+    if (a.kind !== b.kind) return false;
     if (a.kind === "port") return !hier;
     if (a.kind === "offsheet") return !hier || a.instance.parent === b.instance.parent;
-    return a.kind === "power" ? scope !== "strict-hierarchical" : a.kind === "label";
+    return a.kind === "label";
   }
 
   function ignoredText(source, t, scope) {

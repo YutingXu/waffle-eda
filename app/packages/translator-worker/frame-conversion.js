@@ -137,6 +137,7 @@ globalThis.WaffleFrameConversion = (() => {
     const child = A.sheet("schematic",uniqueName(title,new Set(project.documents.map(d => d.name))));
     if (makeId !== A.id) child.id = makeId();
     child.grid = doc.grid;
+    if (doc.netNaming === "kicad") child.netNaming = "kicad";
     if (doc.hopOvers) child.hopOvers = true;
     if (doc.sheet) child.sheet = A.clone(doc.sheet);
     const page = globalThis.WaffleSchAppearance?.pageBounds?.(child);

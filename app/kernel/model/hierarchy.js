@@ -14,6 +14,22 @@ globalThis.WaffleHierarchy = (() => {
   const sheetsOf = p => p.documents.filter(d => d.kind === "schematic");
   const symbolsOf = doc => doc.items.filter(i => i.kind === "sheetsymbol");
   const pushMap = (m, k, v) => { let l = m.get(k); if (!l) m.set(k, l = []); l.push(v); };
+  // A sheet read from KiCad keeps KiCad's net rules: off-sheet connectors (its global labels) and hidden
+  // power pins join by name across the project, as power ports do, and KICAD_RANK orders a net's names.
+  const kicadNets = doc => doc.netNaming === "kicad";
+  // A tag of this kind on this sheet names a net of the whole project.
+  const projectWide = (doc, kind, scope) => scope !== "strict-hierarchical" && (kind === "power" || kind === "offsheet" && kicadNets(doc));
+  const KICAD_RANK = {offsheet: 0, power: 1, label: 2, port: 2};
+  // KiCad's manual: global labels, then power symbols, then the local or hierarchical label highest in the
+  // hierarchy (local first), then alphabetical, with the sheet path in front of a name that is not global.
+  // On one level the name a labelled bus gives its member comes first (kicad-cli 10).
+  function kicadOrder(a, b) {
+    const rank = KICAD_RANK[a.type] - KICAD_RANK[b.type];
+    if (rank || KICAD_RANK[a.type] < 2) return rank || compareText(a.name, b.name);
+    return a.depth - b.depth || a.rank - b.rank || compareText(sheetPath(a.inst) + a.name, sheetPath(b.inst) + b.name);
+  }
+  const compareText = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+  const sheetPath = inst => inst.parent ? sheetPath(inst.parent) + inst.symbol.name + "/" : "/";
   const mcNaming = p => JSON.stringify(p.multichannel ?? null);
   const hierVer = p => globalThis.WaffleUndoStore?.hierarchyVersion?.(p);
 
@@ -60,7 +76,7 @@ globalThis.WaffleHierarchy = (() => {
         const keys = A.wireVertices(i.points).map(node);
         for (let n = 1; n < keys.length; n++) join(keys[0], keys[n]);
         wires.push([i, keys[0]]);
-        if (i.net) sources.push({key: keys[0], name: i.net, type: "label", item: i, order: order++});
+        if (i.net) sources.push({key: keys[0], name: i.net, type: i.implicitNet && kicadNets(doc) ? "power" : "label", item: i, order: order++});
       } else if (i.kind === "junction") {
         node([i.x, i.y]);
       } else if (i.kind === "sheetsymbol") {
@@ -111,7 +127,7 @@ globalThis.WaffleHierarchy = (() => {
     const aliases = [];
     for (const net of SO()?.busNetworks?.(doc) || []) {
       const names = [...new Set(net.names.map(n => repeatEntry(n.name) ? "" : n.name).filter(Boolean))];
-      for (let x = 0; x < names.length; x++) for (let y = x + 1; y < names.length; y++) aliases.push(...SO().busAlias(names[x], names[y]));
+      for (let x = 0; x < names.length; x++) for (let y = x + 1; y < names.length; y++) aliases.push(...SO().busAlias(names[x], names[y], kicadNets(doc)));
     }
     return {doc, nets, buses, aliases, harnessNets, harnessNetIndex, netNamed, netOfKey: k => parent.has(k) ? groups.get(root(k))?.index : undefined};
   }
@@ -278,7 +294,7 @@ globalThis.WaffleHierarchy = (() => {
     const named = (inst, name) => { const g = L(inst.doc).netNamed.get(name); return g === undefined ? make("V:" + inst.id + ":" + name) : key(inst, g); };
     const global = effective === "global", flat = effective === "flat", strictHier = effective === "strict-hierarchical", hier = effective === "hierarchical" || strictHier;
     const portKeys = (inst, name) => [...(global || flat ? ["R:" + name] : []), ...(global || hier ? ["H:" + inst.id + ":" + name] : [])];
-    const offKey = (inst, name) => hier ? "O:" + (inst.parent?.id || "") + ":" + name : "O:" + name;
+    const offKey = (inst, name) => projectWide(inst.doc, "offsheet", effective) ? "P:" + name : hier ? "O:" + (inst.parent?.id || "") + ":" + name : "O:" + name;
     const childInstances = new Map();
     for (const inst of insts) if (inst.parent) pushMap(childInstances, inst.parent.id + "|" + inst.symbol.id, inst);
     const children = (inst, symbol) => childInstances.get(inst.id + "|" + symbol.id) || [];
@@ -339,6 +355,8 @@ globalThis.WaffleHierarchy = (() => {
       if (g.names.length > 1) n.conflict = true;
       if (g.entries.length) n.hierarchical = true;
     }
+    for (const {inst, item, entry, keys} of busLinks) if (kicadNets(inst.doc) && !entry && isBus(item.text)) members(item.text).forEach((name, i) =>
+      groups.get(root(keys[i]))?.candidates.push({name, rank: 0, depth: inst.depth, order: [inst.order, 0], inst, type: sourceType(item)}));
     for (const [hk, info] of harnessFallbackNames) {
       const n = groups.get(root(hk));
       if (n) { n.hierarchical = true; n.candidates.push({name: info.name, rank: 4, depth: info.depth, order: [info.order, 0], inst: info.inst, type: "harness"}); }
@@ -347,13 +365,12 @@ globalThis.WaffleHierarchy = (() => {
     const used = new Map(), nets = [];
     for (const n of list) {
       if (n.pins.length < 2 && !n.wires && !n.candidates.length && !n.hierarchical) continue;
-      n.candidates.sort(cmp);
+      n.candidates.sort(n.candidates.every(c => kicadNets(c.inst.doc)) ? kicadOrder : cmp);
       const hint = n.hasAutoName ? autoNameOf(n) : null, best = hint?.best || n.candidates[0];
       let name;
       if (hint?.name) name = hint.name;
       else if (best) {
-        const isGlobalPower = best.type === "power" && !strictHier;
-        name = best.name + (!isGlobalPower && best.inst.suffix && (!global || best.type === "label" && best.inst.channelScope) ? best.inst.suffix : "");
+        name = best.name + (!projectWide(best.inst.doc, best.type, effective) && best.inst.suffix && (!global || best.type === "label" && best.inst.channelScope) ? best.inst.suffix : "");
       } else {
         const first = n.pins.slice().sort((a, b) => a.order[0] - b.order[0] || a.order[1] - b.order[1])[0];
         name = first ? A.autoNetName(first.doc, n.pins.map(p => [p.ref, p.pin.number])) || "Net-" + first.ref + "-" + first.pin.number : "Net-" + (nets.length + 1);
@@ -555,5 +572,5 @@ globalThis.WaffleHierarchy = (() => {
     }
     return out;
   }
-  return {SCOPES, dsu, joinSegments, local, instances, instancesCached, cleanRef, projectChannels, docSuffixes, stripChannelSuffix, channelRefsFor, channelInstance, boardRefs, boardMatch, effectiveScope, foregroundSchematic, canRefreshAfterFrame, scopeRule, withScope, scopeSetting, sourceAutomatic, compile, compileCached, publish, peek, invalidatePublished, parentOf, subtree, sheetNets, tree, sourceType};
+  return {SCOPES, dsu, joinSegments, local, instances, instancesCached, cleanRef, projectChannels, docSuffixes, stripChannelSuffix, channelRefsFor, channelInstance, boardRefs, boardMatch, effectiveScope, foregroundSchematic, canRefreshAfterFrame, scopeRule, withScope, scopeSetting, sourceAutomatic, compile, compileCached, publish, peek, invalidatePublished, parentOf, subtree, sheetNets, tree, sourceType, projectWide};
 })();

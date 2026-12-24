@@ -93,12 +93,14 @@ globalThis.WaffleSchObjects = (() => {
     if (!s || isBus(s) || repeatEntry(s) || /^\s*repeat\s*\(/i.test(s)) return false;
     return /\[[^\]]*\.\.[^\]]*\]|\[\s*\]|\{\s*\}/.test(s) || s.split("[").length !== s.split("]").length || s.split("{").length !== s.split("}").length;
   }
-  // Member pairs joined when two differently named buses meet (KiCad's rule): vectors by
-  // index (D[0..7] on DATA[0..15]: D3 = DATA3), groups by member name (A{TX RX} on B{TX RX}).
-  function busAlias(a, b) {
+  // Member pairs joined when two differently named buses meet: vectors by index (D[0..7] on DATA[0..15]:
+  // D3 = DATA3), or on KiCad sheets (byPosition) counted from the low end (D[4..7] on Q[0..3]: D4 = Q0);
+  // groups by member name (A{TX RX} on B{TX RX}).
+  function busAlias(a, b, byPosition = false) {
     if (!isBus(a) || !isBus(b) || busKind(a) !== busKind(b)) return [];
-    const other = new Map(busParts(b).map(([n, k]) => [k, n]));
-    return busParts(a).filter(([n, k]) => other.has(k) && other.get(k) !== n).map(([n, k]) => [n, other.get(k)]);
+    const low = t => byPosition && busRange(t)?.lo || 0, from = low(a), to = low(b);
+    const other = new Map(busParts(b).map(([n, k]) => [to ? k - to : k, n]));
+    return busParts(a).map(([n, k]) => [n, other.get(from ? k - from : k)]).filter(([n, m]) => m && m !== n);
   }
   // Buses joined by their vertices, with the bus names on them: net labels, ports, off sheet
   // connectors and sheet entries that sit on a bus segment. [{names:[{name, item, entry?}], buses}]

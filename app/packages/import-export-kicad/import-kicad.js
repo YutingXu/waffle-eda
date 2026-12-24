@@ -1310,6 +1310,7 @@ globalThis.WaffleKiCadImport = (() => {
     // expand to their members (sch-objects.js), and differently named buses drawn as one bus
     // alias their members (hierarchy.js), as in KiCad.
     doc.netScope = "hierarchical";
+    doc.netNaming = "kicad";
     const aliases = all(t, "bus_alias").map(a => [unescape(a[1]), (one(a, "members") || []).slice(1).map(unescape)]);
     if (aliases.length) notes.add("Bus aliases (" + aliases.length + ") " + (aliasReady() ? "are written out as their members in the bus names that use them" : "are not expanded: buses that use one connect only through their member labels"));
     doc.notes = notes.list();
