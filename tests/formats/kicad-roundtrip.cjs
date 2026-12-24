@@ -1000,3 +1000,59 @@ if (at >= 0) {
   assert.equal(R.resolver(strict.doc, {project: strict.p}).holeClearance, false, "no hole clearance is invented");
   console.log("PASS KiCad class widths, hole clearance and custom clearances between classes reach the design check and the export");
 }
+
+// Custom rules as KiCad 10.0.9's own check applies them (kicad-cli pcb drc names the winning rule), and none
+// of them stops the import.
+{
+  const classes = [["Default", .2, .25], ["HV", .6, 1], ["LV", .3, .3]].map(([name, clearance, track_width]) => ({name, clearance, track_width}));
+  const open = (dru, {limits = {}, nets = ["HV", "LV", "X", "/A{slash}B"], assign = {HV: "HV", LV: "LV"}} = {}) => {
+    const pcb = `(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+      (net 0 "") ${nets.map((n, i) => `(net ${i + 1} "${n}")`).join(" ")}
+      ${nets.map((n, i) => `(segment (start 5 ${5 + i * 5}) (end 15 ${5 + i * 5}) (width 0.25) (layer "F.Cu") (net ${i + 1}))`).join("\n")})`;
+    const p = A.project("Rules"), pro = {board: {design_settings: {rules: limits}}, net_settings: {classes, netclass_assignments: assign}};
+    const results = I.readSet([file("r.kicad_pcb", pcb), file("r.kicad_pro", JSON.stringify(pro)), file("r.kicad_dru", "(version 1)\n" + dru)]);
+    p.documents = results.flatMap(r => r.documents); p.library = results.flatMap(r => r.library);
+    WaffleImportLink.reconcile(p, p.documents); A.validate(p);
+    const doc = p.documents[0], rules = R.resolver(doc, {project: p}), on = net => ({net, kind: "track", ck: "track", layer: "Top"});
+    return {p, doc, gap: (a, b) => rules.clearanceBetween(on(a), on(b)), width: net => { const r = R.query(doc, "width", {net}, {project: p}); return [r.min, r.preferred, r.max ?? null]; },
+      named: doc.notes.filter(n => /^Clearance rule/.test(n)).length, list: doc.rules?.list ?? p.rules.list};
+  };
+  const rule = (name, condition, constraint) => `(rule "${name}" ${condition && `(condition "${condition}")`} (constraint ${constraint}))\n`;
+  const gapOf = (condition, a = "HV", min = "3mm") => { const o = open(rule("r", condition, `clearance (min ${min})`)); return [o.gap(a, "X"), o.named]; };
+
+  // Names: KiCad allows a repeated one, and one Waffle's own rules use.
+  let o = open(rule("a", "A.NetClass == 'HV'", "clearance (min 1mm)") + rule("a", "", "clearance (min 2mm)") + rule("clearance", "A.NetClass == 'LV'", "clearance (min 4mm)") +
+    ["1", "2"].map(n => rule("n".repeat(119) + " " + n, `A.NetName == 'X${n}'`, "clearance (min 5mm)")).join(""));
+  assert.deepEqual([o.gap("HV", "X"), o.gap("LV", "X"), o.gap("X1", "X")], [2, 4, 5], "repeated names keep every rule, and the later one wins");
+  assert.equal(new Set(o.list.map(r => r.name.toLowerCase())).size, o.list.length);
+
+  // KiCad's manual and program read && beside || differently: left out and named, unless brackets settle it.
+  assert.deepEqual(gapOf("A.NetClass == 'HV' || A.NetClass == 'LV' && A.Type == 'Via'"), [.6, 1]);
+  assert.deepEqual(gapOf("A.NetClass == 'HV' || (A.NetClass == 'LV' && A.Type == 'Via')"), [3, 0]);
+  assert.deepEqual(gapOf("A.NetClass == 'LV' && A.Type == 'Via' || A.NetClass == 'HV'"), [.6, 1]);
+  // == ignores case, hasNetclass does not; a net name is compared as KiCad stores it.
+  assert.deepEqual(gapOf("A.NetClass == 'hv'"), [3, 0]);
+  assert.deepEqual(gapOf("A.NetName == 'hv'"), [3, 0]);
+  assert.deepEqual(gapOf("A.hasNetclass('hv')"), [.6, 0]);
+  assert.deepEqual(gapOf("A.NetName == '/A{slash}B'", "/A/B"), [3, 0]);
+  const twins = open(rule("r", "A.NetName == 'hv'", "clearance (min 3mm)"), {nets: ["HV", "hv", "X"]});
+  assert.deepEqual([twins.gap("HV", "X"), twins.gap("hv", "X")], [3, 3], "both nets the comparison matches");
+  // KiCad applies none of these: they are left out and named.
+  assert.deepEqual(gapOf("A.Net == 'HV'"), [.6, 1]);
+  assert.deepEqual(gapOf("!A.Type == 'Via' && A.NetClass == 'HV'"), [.6, 1]);
+  assert.deepEqual(gapOf("A.NetClass == 'HV'", "HV", "0.5"), [.6, 1]);
+  assert.deepEqual(gapOf("!(A.Type == 'Via') && !A.hasNetclass('LV') && A.NetClass == 'HV'"), [3, 0]);
+  // A custom clearance replaces the board minimum, as a custom track width does.
+  assert.equal(open(rule("r", "", "clearance (min 0.1mm)"), {limits: {min_clearance: .4}}).gap("HV", "X"), .1);
+
+  // Widths against the board minimum.
+  o = open(rule("w", "A.NetClass == 'HV'", "track_width (opt 0.15mm)") + rule("m", "A.NetClass == 'LV'", "track_width (max 0.15mm)"), {limits: {min_track_width: .2}});
+  assert.deepEqual([o.width("HV"), o.width("LV")], [[.2, .2, null], [.2, .3, null]], "a preferred width is held to the board minimum, a maximum below it is left out");
+  // A board-wide width takes the place of the class widths: one rule each, however many nets.
+  const many = Array.from({length: 1700}, (_, i) => "N" + i), assign = Object.fromEntries(many.map(n => [n, "HV"]));
+  const wide = rule("one", "A.NetName == 'N0'", "track_width (min 0.5mm)") + rule("all", "", "track_width (min 0.127mm)");
+  const before = open("", {nets: many, assign}), after = open(wide, {nets: many, assign});
+  assert.deepEqual([after.width("N0"), after.width("N9"), after.width("X")], [[.127, 1, null], [.127, 1, null], [.127, .25, null]]);
+  assert.equal(after.list.length, before.list.length, "no rule is added");
+  console.log("PASS KiCad custom rules: names, brackets, letter case, units and board minimums as KiCad applies them");
+}
