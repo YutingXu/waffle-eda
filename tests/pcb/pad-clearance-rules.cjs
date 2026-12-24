@@ -9,7 +9,7 @@
 // Run: node tests/pcb/pad-clearance-rules.cjs
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
-for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "board-shape", "stackup", "pcb-pours", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes",
+for (const m of ["model", "net-ties", "parts", "nav-common", "findings", "spatial", "board-shape", "stackup", "pcb-pours", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes",
   "net-intent", "rules", "viastack", "polygon-pour", "connectivity", "drc", "checks", "drc-view", "drc-certs", "undo-store"]) require(appFile(m + ".js"));
 const P = WafflePolygonPour, R = WaffleRules, Q = WaffleDesignQueryRecord;
 const box = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];

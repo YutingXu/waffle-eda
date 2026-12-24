@@ -602,7 +602,8 @@ console.log("PASS editable KiCad sheets, cross-file identities, ordinary and bak
   }
   console.log("PASS a library and a sheet write a KiCad symbol as it was read: arcs, pin shapes and lines of each body style, fills and text");
 }
-{
+if (typeof URL === "undefined") console.log("SKIP the Release worker's scripts: JavaScriptCore alone has no worker globals");
+else {
   // The Release worker has only the scripts of its list, no require: a sheet whose symbol holds an arc is written there.
   const vm = require("node:vm"), outputs = path.dirname(require("../support/app-source-paths.cjs").appFile("release-worker-modules.js"));
   const worker = vm.createContext({console, TextEncoder, TextDecoder, URL, performance, crypto: globalThis.crypto, setTimeout, clearTimeout, structuredClone, atob, btoa});
