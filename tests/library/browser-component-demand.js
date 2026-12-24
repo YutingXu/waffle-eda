@@ -143,7 +143,7 @@ async function boardLayers(browser) {
     assert.equal(await page.locator(".layer-bar").getAttribute("data-mode"), "single");
     await opener.click(); await page.keyboard.press("Escape");
     assert.equal(await opener.getAttribute("aria-expanded"), "false");
-    assert.equal(await opener.evaluate(node => node === document.activeElement), true);
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "canvas", "opened with the mouse, the menu gives the keyboard back to the drawing");
     await page.evaluate(() => WaffleNavHost.act("layer-controls"));
     await page.waitForFunction(() => document.activeElement?.dataset.t === "Layers");
     assert.equal(requests.length, 1);

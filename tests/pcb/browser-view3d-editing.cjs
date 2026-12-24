@@ -41,6 +41,7 @@ async function session(browser, efficiency, body, init = () => {}) {
   const page = await browser.newPage({viewport: {width: 1440, height: 900}, reducedMotion: "reduce"});
   const errors = [], failures = [];
   page.on("pageerror", e => errors.push(e.message));
+  page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });   // what the editor catches in a frame
   page.setDefaultTimeout(30000);
   try {
     await page.addInitScript(efficiency => {
@@ -59,11 +60,11 @@ async function session(browser, efficiency, body, init = () => {}) {
     const state = () => page.evaluate(() => ({items: JSON.parse(JSON.stringify(WaffleNavHost.doc().items)), steps: WaffleNavHost.undoSteps().history.length, status: document.querySelector("#status").textContent,
       selection: [...WaffleNavHost.selection()], tool: WaffleNavHost.tool(), camera: (({cx, cy, scale, flipped}) => [cx, cy, scale, flipped])(WaffleNavHost.view().camera())}));
     // flex: the board is flexible, has a bend line, and shares the project with a rigid board that has the same objects.
-    async function open(items, selection = [], defs = [DEF], flex = false) {
-      await page.evaluate(async ({items, selection, defs, flex}) => {
+    async function open(items, selection = [], defs = [DEF], flex = false, board = {}) {
+      await page.evaluate(async ({items, selection, defs, flex, board}) => {
         globalThis.Waffle3D?.close();
         const project = Waffle.project("3D", defs), d = project.documents.find(x => x.kind === "pcb");
-        Object.assign(d, {grid: .5, outline: [[0, 0], [60, 0], [60, 40], [0, 40]], stackup: WaffleStackup.preset(4), items});
+        Object.assign(d, {grid: .5, outline: [[0, 0], [60, 0], [60, 40], [0, 40]], stackup: WaffleStackup.preset(4), items, ...board});
         if (flex) {
           project.documents.push({...structuredClone(d), id: Waffle.id(), name: "Rigid"});
           d.name = "Flex"; d.stackup.main = {name: "Flex", flex: true}; WaffleRigidFlex.addBend(d, {a: [45, 0], b: [45, 40]}, new Map());
@@ -71,7 +72,7 @@ async function session(browser, efficiency, body, init = () => {}) {
         await WaffleNavHost.openProject(project); await WaffleNavHost.selectDocument(d.id);
         const v = WaffleNavHost.view(); v.restoreCamera({...v.camera(), cx: 30, cy: 20, scale: 14, rotation: 0, flipped: false}); WaffleNavHost.redraw();
         WaffleNavHost.select(selection, selection[0]); WaffleNavHost.canvas().focus();
-      }, {items: JSON.parse(JSON.stringify(items)), selection, defs, flex});
+      }, {items: JSON.parse(JSON.stringify(items)), selection, defs, flex, board});
       await frame();
     }
     const open3D = async () => {
@@ -406,8 +407,11 @@ async function asDrawn({page, errors, frame, key, act, state, open, open3D, at2,
     await open(items, [], [BODY]); await open3D(); await drag(true, [20, 20], MOVE); const byMouse = await state();
     assert.deepEqual([byFinger.items, byFinger.status, byFinger.selection].map(v => JSON.stringify(v).replace(/"[0-9a-f-]{36}"/g, "0")), [byMouse.items, byMouse.status, byMouse.selection].map(v => JSON.stringify(v).replace(/"[0-9a-f-]{36}"/g, "0")));
   });
-  for (const [name, others] of Object.entries(TRACKS)) await check("a standoff drag changes the height alone, tracks " + name, async () => {
-    await open([raised, ...others], ["a"], [BODY]); await open3D(); await lift();
+  // (Matched tracks have their lengths worked out while the part is held.)
+  const MATCHED = {lengthTuning: {version: 1, targets: {}, groups: [{name: "G", members: ["A", "B"], tolerance: .03}]}};
+  const held = async () => { await page.waitForFunction(() => WaffleNavHost.drag().preview); assert.deepEqual(await page.evaluate(() => WaffleNavHost.drag().preview.hidden), [], "the tracks stay in sight"); await page.mouse.up(); };
+  for (const [name, others, board] of [...Object.entries(TRACKS), ["matched in length", TRACKS.square, MATCHED]]) await check("a standoff drag changes the height alone, tracks " + name, async () => {
+    await open([raised, ...others], ["a"], [BODY], false, board); await open3D(); await lift(board && held);
     const s = await state(), rest = list => plain(list).filter(i => i.id !== "a"), a = s.items.find(i => i.id === "a");
     assert.deepEqual(rest(s.items), plain(others)); assert.deepEqual([a.x, a.y, a.angle, a.bodies3d[0].minZ, a.bodies3d[0].maxZ, s.steps], [20, 20, 0, 1, 3, 1]); assert.match(s.status, /^Moved 1 component \(ΔZ \+1\.000 mm\)$/);
     await act("undo"); assert.deepEqual(plain((await state()).items), plain([raised, ...others]));

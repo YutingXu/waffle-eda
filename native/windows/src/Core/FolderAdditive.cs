@@ -23,6 +23,7 @@ namespace Waffle.Windows
         internal static readonly HashSet<string> LibraryRows = Names("librarySettings pin pad shape boardBody modelAlias");
         internal static readonly HashSet<string> BlockRows = Names(Items + " blockSettings blockLibrary");
         static readonly HashSet<string> BaselineProjectRows = Names("document library layoutBlock importIndex release projectSetting rule signal tag variant bomView outputJob reviewThread reviewReply");
+        static readonly HashSet<string> DocumentKinds = Names("schematic pcb drawing panel");
         static readonly HashSet<string> ProjectEnvelope = Names("kind id order value");
         static readonly Regex ProjectRecordId = new Regex(@"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z");
         static readonly Dictionary<string, string> OptionalProjectFields = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -71,16 +72,21 @@ namespace Waffle.Windows
             return row;
         }
 
-        internal static void VerifyProjectWrite(byte[] original, byte[] desired, string project, string path)
+        // A manifest write that reaches or leaves 2.1. "ordinary" is the decision made once for the whole save, its members
+        // included (OrdinarySave). Without it only recognized optional metadata may change, and every other line keeps its bytes.
+        internal static void VerifyProjectWrite(byte[] original, byte[] desired, string project, string path, bool ordinary, bool replaying = false)
         {
             var next = ProjectHeader(desired,project,path,out int to);
             var prior = original == null ? null : ProjectHeader(original,project,path,out _);
             int before = prior == null ? -1 : FolderFormat.Minor(prior.Values), after = FolderFormat.Minor(next.Values);
             if (after > 1) throw Refused();
             bool oldTable = TableProfile(prior?.Values), newTable = TableProfile(next.Values);
+            // A journal that an earlier version published without this check still has to be recovered.
+            if ((oldTable || newTable) && prior != null && !ordinary && !replaying &&
+                UnknownRows(original,project).Except(UnknownRows(desired,project)).Any()) throw Refused();
             if (!oldTable && !newTable)
             {
-                if (after == 1) PreserveOptionalProject(original,desired,project,path);
+                if (after == 1) PreserveOptionalProject(original,desired,project,path,ordinary);
                 else if (before > 0) throw Refused();
             }
             else if (oldTable && newTable)
@@ -92,8 +98,9 @@ namespace Waffle.Windows
                 var table = newTable ? next : prior;
                 var plain = newTable ? prior : next;
                 if (plain.Values.ContainsKey("compatibleWith") ||
-                    FolderFormat.Text(table.Values,"tableBaseVersion") != "2.1" && (newTable || !HasOptionalRows(original,project)))
+                    FolderFormat.Text(table.Values,"tableBaseVersion") != "2.1" && (newTable || !HasOptionalRows(desired,project)))
                     throw Refused();
+                if (ordinary) { PreserveOptionalProject(original,desired,project,path,true); return; }
                 var x = prior.Tokens(); var y = next.Tokens();
                 foreach (var key in new[] { "tableBaseVersion","requires","readerRequires" }) { x.Remove(key); y.Remove(key); }
                 if (!SameTokens(x,y)) throw Refused();
@@ -124,7 +131,7 @@ namespace Waffle.Windows
             {
                 if (before > 0 || next.Values.ContainsKey("tableBaseVersion")) throw Refused();
             }
-            else if (after != 0 || prior.Values.ContainsKey("tableBaseVersion") || HasOptionalRows(original,project)) throw Refused();
+            else if (after != 0 || prior.Values.ContainsKey("tableBaseVersion") || HasOptionalRows(ordinary ? desired : original,project)) throw Refused();
         }
 
         internal static void RequireWritable(Map header, string path, bool exactNativeCopy = false)
@@ -234,26 +241,32 @@ namespace Waffle.Windows
                 !AllowedProjectValue(value, Names("id " + fields))) throw Refused();
             return true;
         }
-        internal static void PreserveOptionalProject(byte[] original, byte[] desired, string project, string path)
-        {
-            Record Header(byte[] bytes, out int boundary)
+        static IEnumerable<string> UnknownRows(byte[] bytes, string project) =>
+            Records(bytes, Array.IndexOf(bytes, (byte)10) + 1, project).Where(row => row.Kind == "document" ?
+                !DocumentKinds.Contains(FolderFormat.Text(row.Values, "docKind") ?? "") :
+                !BaselineProjectRows.Contains(row.Kind) && !OptionalProjectFields.ContainsKey(row.Kind)).Select(row => row.Line);
+        // Whether this version knows both headers and every row: a 2.1 project then saves as a 2.0 one does.
+        internal static bool Ordinary(byte[] original, byte[] desired, string project) =>
+            (original == null || original.SequenceEqual(desired) ? new[] { desired } : new[] { original, desired }).All(bytes =>
             {
-                if (bytes == null || (boundary = Array.IndexOf(bytes, (byte)10)) <= 0 || bytes[bytes.Length - 1] != 10) throw Refused();
-                var record = new Record(FolderFormat.Utf8.GetString(bytes, 0, boundary));
-                if (record.Kind != "project" || record.Id != project) throw Refused();
-                RequireWritable(record.Values, path);
-                return record;
-            }
-            var next = Header(desired, out int nextBoundary);
+                Map header;
+                using (var stream = new MemoryStream(bytes, false)) header = FolderFormat.Header(stream);
+                int minor = FolderFormat.Minor(header);
+                return minor >= 0 && minor <= 1 && (TableProfile(header) || !header.ContainsKey("compatibleWith") && !header.ContainsKey("tableBaseVersion") &&
+                    (!header.TryGetValue("requires", out var flags) || flags is List<object> list && list.Count == 0)) && !UnknownRows(bytes, project).Any();
+            });
+        static void PreserveOptionalProject(byte[] original, byte[] desired, string project, string path, bool ordinary)
+        {
+            var next = ProjectHeader(desired, project, path, out int nextBoundary);
             if (FolderFormat.Minor(next.Values) != 1) throw Refused();
             if (original != null && original.SequenceEqual(desired)) return;
             int oldBoundary = -1;
             if (original != null)
             {
-                var prior = Header(original, out oldBoundary);
+                var prior = ProjectHeader(original, project, path, out oldBoundary);
                 int minor = FolderFormat.Minor(prior.Values);
                 if (minor > 1) throw Refused();
-                if (prior.Line != next.Line)
+                if (!ordinary && prior.Line != next.Line)
                 {
                     var a = prior.Tokens(); a.Remove("formatVersion");
                     var b = next.Tokens(); b.Remove("formatVersion");
@@ -271,14 +284,14 @@ namespace Waffle.Windows
                     var right = order >= 0 ? nextRows.Current : null;
                     if (left?.Line != right?.Line && !(original == null && BaselineProjectRows.Contains(right.Kind)))
                     {
-                        if (left != null && !KnownProjectRow(left) || right != null && !KnownProjectRow(right) ||
-                            left != null && right != null && left.Kind != right.Kind) throw Refused();
+                        bool was = KnownProjectRow(left ?? right), now = KnownProjectRow(right ?? left);
+                        if (!ordinary && !(was && now) || (was || now) && left != null && right != null && left.Kind != right.Kind) throw Refused();
                         changed = true;
                     }
                     if (order <= 0) oldRow = oldRows.MoveNext();
                     if (order >= 0) newRow = nextRows.MoveNext();
                 }
-                if (!changed) throw Refused();
+                if (!changed && !ordinary) throw Refused();
             }
         }
         internal static void Preserve(byte[] original, byte[] desired, string ownerId, string ownerKind, int minor, string projectId)
@@ -339,6 +352,16 @@ namespace Waffle.Windows
         void VerifyScope(WriteScope scope)
         {
             if (disk.Hash(Manifest, out _) != scope.Hash) throw new FolderConflict(Manifest);
+        }
+
+        // The one decision of a save: whether it takes the 2.0 path. A member that is itself newer keeps its scoped edits.
+        bool OrdinarySave(byte[] original, byte[] desired, string project, IEnumerable<string> paths)
+        {
+            if (desired == null || !FolderAdditive.Ordinary(original, desired, project)) return false;
+            foreach (var path in paths.Where(path => FolderFormat.Authored(path, Manifest) && !Auxiliary(path) && FolderFormat.MemberKind(path) != null))
+                using (var file = disk.Open(path))
+                    if (file != null && !FolderAdditive.RegularVersion(FolderFormat.Header(file))) return false;
+            return true;
         }
 
         // Read only the proposed first line on the common 2.0 whole-file save path.
@@ -408,20 +431,16 @@ namespace Waffle.Windows
             var scope = Scope(project);
             var projectPdfs = new List<(string Digest, long Length)>();
             byte[] nextRoot = null;
-            if (scope.Minor == 1 && plan.OfType<Map>().FirstOrDefault(row => FolderFormat.Text(row,"path") == Manifest) is Map root)
+            var paths = plan.OfType<Map>().Select(row => FolderFormat.Text(row,"path"));
+            if (scope.Minor == 1)
             {
-                using (var old = disk.Open(Manifest))
-                {
-                    var head = old == null ? null : FolderFormat.Header(old);
-                    var change = new Entry { Path=Manifest, Expected=FolderFormat.Text(root,"expected") };
-                    if (!root.ContainsKey("remove") && FolderAdditive.TableProfile(ProposedHeader(root,change,head,old?.Position ?? 0)))
-                    {
-                        var bytes = disk.Read(Manifest);
-                        if (bytes == null || FolderFormat.Sha(bytes) != change.Expected) throw new FolderConflict(Manifest);
-                        FolderAdditive.VerifyProjectWrite(bytes,Desired(root,change,bytes),project,Manifest);
-                        scope.Minor = 0;
-                    }
-                }
+                var original = disk.Read(Manifest);
+                if (original == null || FolderFormat.Sha(original) != scope.Hash) throw new FolderConflict(Manifest);
+                var root = plan.OfType<Map>().FirstOrDefault(row => FolderFormat.Text(row,"path") == Manifest);
+                var change = new Entry { Path=Manifest, Expected=root == null ? null : FolderFormat.Text(root,"expected") };
+                // A stale base is refused when the targets are compared, after any interrupted save has finished.
+                var proposed = change.Expected == scope.Hash ? Desired(root,change,original) : original;
+                if (OrdinarySave(original,proposed,project,paths) || proposed != null && FolderAdditive.TableProfile(First(proposed))) scope.Minor = 0;
             }
             int checkedCopies = 0;
             foreach (var item in plan)
@@ -452,16 +471,15 @@ namespace Waffle.Windows
                     {
                         var current = old == null ? null : FolderFormat.Header(old);
                         var next = ProposedHeader(row, entry, current, old?.Position ?? 0);
-                        if (FolderFormat.Minor(next) == 1 || FolderAdditive.TableProfile(current))
+                        if (FolderFormat.Minor(next) == 1 || FolderFormat.Minor(current) == 1)
                         {
                             var oldManifest = disk.Read(Manifest);
                             var proposed = Desired(row, entry, oldManifest);
-                            FolderAdditive.VerifyProjectWrite(oldManifest, proposed, project, Manifest);
+                            FolderAdditive.VerifyProjectWrite(oldManifest, proposed, project, Manifest, OrdinarySave(oldManifest, proposed, project, paths));
                             if (oldManifest == null || !oldManifest.SequenceEqual(proposed))
                                 nextRoot = proposed;
                             continue;
                         }
-                        if (scope.Minor != 0) throw FolderAdditive.Refused();
                     }
                 }
                 if (scope.Minor == 0)
@@ -503,36 +521,32 @@ namespace Waffle.Windows
 
         // The checksummed descriptor carries complete desired bytes and both hashes, so a
         // partial install can be verified without retaining the old working file separately.
-        void CheckInstallCompatibility(Descriptor descriptor)
+        void CheckInstallCompatibility(Descriptor descriptor, bool replaying)
         {
             var scope = Scope(descriptor.ProjectId);
             Dictionary<string, string> finalMembers = null;
             var finalTables = new HashSet<string>(StringComparer.Ordinal);
             byte[] nextRoot = null;
             var manifestEntry = descriptor.Plan.SingleOrDefault(e => e.Path == Manifest);
-            if (scope.Minor == 1 && manifestEntry?.Desired != null && manifestEntry.Expected == null && scope.Hash == manifestEntry.Desired)
-                scope.Minor = 0; // A just-created root may already be installed when recovery resumes.
-            if (manifestEntry != null && scope.Minor <= 1)
+            if (manifestEntry != null && manifestEntry.Desired == null) throw FolderAdditive.Refused();
+            // The manifest may already be installed when recovery resumes: the same rule then sees it on both sides.
+            var saved = disk.Read(Manifest);
+            var bytes = manifestEntry == null ? saved : disk.Read(Payload(descriptor, manifestEntry)) ?? throw FolderAdditive.Refused();
+            if (scope.Minor == 1 || scope.Minor == 0 && manifestEntry != null &&
+                (FolderFormat.Minor(First(bytes)) == 1 || saved != null && FolderFormat.Minor(First(saved)) == 1))
             {
-                if (manifestEntry.Desired == null) throw FolderAdditive.Refused();
-                var next = disk.Read(Payload(descriptor, manifestEntry));
-                if (next == null) throw FolderAdditive.Refused();
-                var header = First(next);
-                var original = disk.Read(Manifest);
-                if (FolderFormat.Minor(header) == 1 || original != null && FolderAdditive.TableProfile(First(original)))
+                bool ordinary = OrdinarySave(saved, bytes, descriptor.ProjectId, descriptor.Plan.Select(e => e.Path));
+                if (manifestEntry != null)
                 {
-                    string hash = original == null ? null : FolderFormat.Sha(original);
+                    string hash = saved == null ? null : FolderFormat.Sha(saved);
                     if (hash != manifestEntry.Expected && hash != manifestEntry.Desired) throw new FolderConflict(Manifest);
-                    FolderAdditive.VerifyProjectWrite(original, next, descriptor.ProjectId, Manifest);
-                    if (manifestEntry.Expected != manifestEntry.Desired) nextRoot = next;
-                    if (FolderAdditive.TableProfile(header)) scope.Minor = 0;
+                    FolderAdditive.VerifyProjectWrite(saved, bytes, descriptor.ProjectId, Manifest, ordinary, replaying);
+                    if (manifestEntry.Expected != manifestEntry.Desired) nextRoot = bytes;
                 }
-                else if (scope.Minor != 0) throw FolderAdditive.Refused();
+                if (ordinary || FolderAdditive.TableProfile(First(bytes))) scope.Minor = 0;
             }
             if (scope.Minor == 0)
             {
-                if (manifestEntry != null && manifestEntry.Desired == null) throw FolderAdditive.Refused();
-                var bytes = disk.Read(manifestEntry == null ? Manifest : Payload(descriptor, manifestEntry));
                 if (bytes == null) throw FolderFormat.Invalid("recovery manifest");
                 var header = First(bytes);
                 if (!FolderFormat.IsManifest(header) || FolderFormat.Minor(header) > 1 ||
@@ -548,7 +562,7 @@ namespace Waffle.Windows
                     string kind = FolderFormat.MemberKind(entry.Path);
                     if (kind == null || Auxiliary(entry.Path)) continue;
                     bool declared = finalMembers.TryGetValue(entry.Path, out var id);
-                    bool canReplayCopy = manifestEntry != null && NativeCopyOwner(entry.Path);
+                    bool canReplayCopy = replaying && manifestEntry != null && NativeCopyOwner(entry.Path);
                     if (entry.Expected != null)
                     {
                         bool exactNativeUndo = canReplayCopy && !declared && entry.Desired == null;

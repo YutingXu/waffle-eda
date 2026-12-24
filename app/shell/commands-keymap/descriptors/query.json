@@ -40,7 +40,7 @@
       "required": [],
       "modules": {
         "mcp": [
-          "dfa",
+          "rules",
           "length"
         ],
         "editor": [
@@ -122,7 +122,7 @@
       "required": [],
       "modules": {
         "mcp": [
-          "dfa",
+          "rules",
           "length"
         ],
         "editor": [
@@ -160,7 +160,7 @@
       "required": [],
       "modules": {
         "mcp": [
-          "dfa",
+          "rules",
           "length"
         ],
         "editor": [
@@ -242,7 +242,7 @@
       "required": [],
       "modules": {
         "mcp": [
-          "dfa",
+          "rules",
           "length"
         ],
         "editor": [

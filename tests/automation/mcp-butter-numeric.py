@@ -159,12 +159,11 @@ class NumericMCP(unittest.TestCase):
             result = self.tool(call, "run_command", options)
             return {**result, **result.get("untrusted_design_text", {})}
 
-        def board(moved=False):
+        def board():
             items = {i["id"]: i for d in read_design(manifest)["documents"] if d["id"] == "board" for i in d["items"]}
             via, held = items["v"], items["d"]["dimension"]["refs"][0]["at"]
             self.assertEqual([via["x"], via["y"]], held, "the dimension follows the via")
-            if moved:  # by a live number: it is drawn there too
-                self.assertEqual(items["d"]["points"][0], held)
+            self.assertEqual(items["d"]["points"][0], held, "and is drawn there")
             return held
 
         self.assertEqual(run(write, "set", grid, "= count(part) * 1 mm")["value"], 2)
@@ -184,12 +183,12 @@ class NumericMCP(unittest.TestCase):
         macro = {"format": "waffle-macro", "version": 1, "id": "01952010-a000-7000-8000-000000000001", "alias": "width", "name": "Width", "selectionOnly": False, "parameters": [],
                  "steps": [{"id": "01952010-a000-7000-8000-000000000002", "command": "butter.macros.set-track-width", "args": {"documentId": "board", "ids": ["t"], "width": .5}}]}
         self.tool(generic, "run_command", {"command": "butter.macros.run", "args": {"documentId": "board", "macro": macro}, "mode": "write"})
-        self.assertEqual(board(moved=True), [10, 4])
+        self.assertEqual(board(), [10, 4])
         expression = "= R5.Value / 1 kΩ * 1 mm"
         self.assertEqual(run(write, "set", grid, expression)["value"], 10)
         self.assertEqual(run(write, "set", value, "22 kΩ")["value"], 22000)
         self.assertEqual(run(write, "inspect", grid)["value"], 22)
-        self.assertEqual(board(moved=True), [22, 4])
+        self.assertEqual(board(), [22, 4])
         fresh = self.open_server("--read-only", manifest=manifest, engine=engine)
         self.assertEqual(run(fresh, "inspect", grid)["value"], 22)
         self.assertEqual(run(fresh, "evaluate", grid, expression)["value"], 22)
