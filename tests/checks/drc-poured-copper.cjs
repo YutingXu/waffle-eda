@@ -513,6 +513,7 @@ require("../support/async-suite.cjs")(async () => {
     const {violations} = WaffleQueryService.applicability(rule.id, {project: b.p, documentId: b.d.id, enabled: true});
     assert.deepEqual(violations.map(v => [v.type, v.id, v.otherId].join(" ")).sort(), ["clearance p k", "pourClearance p t"]);
   });
+  globalThis.requestIdleCallback ??= fn => setTimeout(fn, 0);
   const b = later(), model = WaffleDiffModel.create(b.before, b.p);
   await model.run({});
   const {added, fixed} = await model.drcDelta();
