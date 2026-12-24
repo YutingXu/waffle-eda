@@ -165,7 +165,7 @@ globalThis.WaffleRules = (() => {
     short:{pourCheck:true,reads:["*"],category:"Electrical",title:"Short-Circuit",altium:"ShortCircuit",two:true,
       help:"Reports copper that joins different nets. Uses the board connectivity graph.",fields:[{key:"allowed",label:"Allow short circuit",kind:"bool",def:false}]},
     // Current capacity (ipc2152.js): IPC-2152 current of tracks, pads (necks) and via barrels against an allowed temperature rise.
-    currentCapacity:{poured:()=>"features",reads:["*"],category:"Electrical",title:"Current Capacity",altium:"CurrentCapacity",help:"Each track segment, pad and via barrel of the nets in scope must carry the net's current within the allowed temperature rise: IPC-2152 (universal chart with copper-weight, board-thickness, plane and conductivity modifiers from the stack-up), the Brooks & Adam fit, or IPC-2221 for comparison. The current is the rule's own, else Net currents or Class currents; or the PDN Analyzer's analysed current per object (Tools › PDN Analyzer). Vias use the plated barrel cross-section. Each conductor is treated as isolated: Tools › Thermal › Temperature Rise Map shows the board as a whole.",
+    currentCapacity:{poured:()=>"features",pouredLayers:true,reads:["*"],category:"Electrical",title:"Current Capacity",altium:"CurrentCapacity",help:"Each track segment, pad and via barrel of the nets in scope must carry the net's current within the allowed temperature rise: IPC-2152 (universal chart with copper-weight, board-thickness, plane and conductivity modifiers from the stack-up), the Brooks & Adam fit, or IPC-2221 for comparison. The current is the rule's own, else Net currents or Class currents; or the PDN Analyzer's analysed current per object (Tools › PDN Analyzer). Vias use the plated barrel cross-section. Each conductor is treated as isolated: Tools › Thermal › Temperature Rise Map shows the board as a whole.",
       fields:[{key:"current",label:"Required current (A, 0 = Net or Class currents)",kind:"amps",def:0},I("maxRise","Allowed temperature rise (°C)",10,1,100),C("method","Method",[["ipc2152","IPC-2152 chart + modifiers"],["brooksAdam","IPC-2152 (Brooks & Adam fit)"],["ipc2221","IPC-2221 (legacy)"]],"ipc2152"),
         C("source","Current",[["rule","Required current"],["pdn","PDN Analyzer currents"],["both","Larger of the two"]],"rule"),B("checkVias","Check via barrels",true),B("checkPads","Check pads (necks)",true),I("plating","Via plating (µm)",25,5,100)]},
     // Creepage and clearance by working voltage (creepage.js): IEC 62368-1, IEC 60664-1 or IPC-2221B tables.
@@ -262,7 +262,7 @@ globalThis.WaffleRules = (() => {
       fields:[L("min","Min length",0),L("max","Max length",100,{optional:true,upper:MAX_ALTIUM_LENGTH})],ranges:[["min","max"]]},
     matchedLengths:{reads:["*"],category:"High Speed",title:"Matched Lengths",altium:"MatchedLengths",help:"Nets in scope must be within the tolerance of the longest net in the group. Scope it to a net class or differential pair class.",
       fields:[L("tolerance","Tolerance",.254),{key:"withinPair",label:"Check pairs within the pair (intra-pair skew)",kind:"bool",def:false},L("pairTolerance","Intra-pair tolerance",.127)]},
-    returnPathVia:{poured:()=>"board",reads:["*"],category:"High Speed",title:"Return Path Vias",altium:"ReturnPathVias",two:true,
+    returnPathVia:{poured:()=>"board",pouredLayers:true,reads:["*"],category:"High Speed",title:"Return Path Vias",altium:"ReturnPathVias",two:true,
       help:"Signal vias (first scope) that change reference planes need a via of a reference net (second scope; All means the ground nets) within the distance. Tools → Stitching → Return Path Vias adds the missing ones.",
       fields:[L("distance","Max distance to a return via",1)]},
     delay:{reads:["*"],category:"High Speed",title:"Propagation Delay",altium:"PropagationDelay",help:"Propagation delay of each net in picoseconds, from the layer stack: per-layer effective dielectric constant for tracks, vias as barrel plus pad capacitance (timing-vision.js). Allegro Propagation Delay.",
@@ -293,7 +293,7 @@ globalThis.WaffleRules = (() => {
       fields:[I("tolerance","Perpendicular tolerance (°)",10,0,89),I("cornerAngle","Warn on corners from (°, 0 = off)",30,0,180)]},
     bendRadius:{reads:["*"],category:"Rigid-Flex",title:"Minimum Bend Radius",altium:"MinimumBendRadius",help:"IPC-2223 (Rev. C/D guideline table) bend ratio: bend radius at least N times the finished flex thickness, by copper layer count and static or dynamic flexing. Dynamic defaults 100x/150x/200x; dynamic multilayer flex is not recommended.",
       fields:[I("static1","Static, 1 layer (×)",6),I("static2","Static, 2 layers (×)",10),I("staticMulti","Static, 3+ layers (×)",15),I("dynamic1","Dynamic, 1 layer (×)",100),I("dynamic2","Dynamic, 2 layers (×)",150),I("dynamicMulti","Dynamic, 3+ layers (×)",200)]},
-    flexCopper:{poured:()=>"board",reads:["*"],category:"Rigid-Flex",title:"Flex Copper Hatching",altium:"FlexCopperHatching",help:"Warns about solid polygon pours and plane layers in flex regions. Use the Hatched pour style there.",fields:[B("requireHatch","Require hatched copper in flex",true)]},
+    flexCopper:{poured:()=>"board",pouredLayers:true,reads:["*"],category:"Rigid-Flex",title:"Flex Copper Hatching",altium:"FlexCopperHatching",help:"Warns about solid polygon pours and plane layers in flex regions. Use the Hatched pour style there.",fields:[B("requireHatch","Require hatched copper in flex",true)]},
     stiffener:{reads:["*"],category:"Rigid-Flex",title:"Stiffener Placement",altium:"StiffenerPlacement",help:"Components on the same side as a stiffener, straddling a stiffener edge, or connectors and larger parts in flex without a stiffener behind them.",
       fields:[B("requireBacking","Require a stiffener behind connectors",true),I("minPads","…and parts with at least this many pads",6,1,10000)]},
     // Flex routing and construction (flex-drc.js).
@@ -1310,6 +1310,7 @@ globalThis.WaffleRules = (() => {
   // copper and the board's edge (drc() leaves it to that check). poured(rule): whether a check here reads the board's
   // regions for the rule, so that a refill runs it again: "board" where it reads the board alone, "features" where it
   // measures extracted features against them. rulesReadingPours(rules, types): the types read, with that answer.
+  // pouredLayers: of the regions it reads only which there are (layer, net, how filled), not where their copper lies.
   const POUR_CHECKS=Object.freeze(ORDER.filter(t=>TYPES[t].pourCheck));
   const pourChecks=(doc,options)=>POUR_CHECKS.filter(t=>checkSelected(doc,t,options));
   function rulesReadingPours(list,types=null){

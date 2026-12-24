@@ -2794,7 +2794,7 @@ globalThis.WafflePolygonPour=(()=>{
       const join=(a,b)=>{a=find(a);b=find(b);if(a!==b)parent[a<b?b:a]=a<b?a:b;};
       return {find,join};
     }
-    return {keptSolve,islandTest,pointIn,exteriorAt,ringEdit,clipMember,keptRows,unpackRows,edgePieces,piecesMeet,stuckWitness,unionFind,partitionSteps,solvePiece,componentSteps,windowPatch,shapeDigests,findWitnesses,ordinaryWitness,orient,edgeList,planarize,merge,classify,classifyRays,trace,simplify,area2,boxOf,pointInRing,islands,overlayRings,overlayInt,segmentsTouch,touches,pourInside,solve,solveSteps,keep,keepSolved,canonical,pack,unpack,spans,KeptShape,convolution,boxSlit,shapeIslands};
+    return {winSegment,keptSolve,islandTest,pointIn,exteriorAt,ringEdit,clipMember,keptRows,unpackRows,edgePieces,piecesMeet,stuckWitness,unionFind,partitionSteps,solvePiece,componentSteps,windowPatch,shapeDigests,findWitnesses,ordinaryWitness,orient,edgeList,planarize,merge,classify,classifyRays,trace,simplify,area2,boxOf,pointInRing,islands,overlayRings,overlayInt,segmentsTouch,touches,pourInside,solve,solveSteps,keep,keepSolved,canonical,pack,unpack,spans,KeptShape,convolution,boxSlit,shapeIslands};
   }
   // ------------------------------------------------------- tiled repour
   // PourTiles keeps each pour as a grid of square tiles in the pour's integer
@@ -3425,19 +3425,26 @@ globalThis.WafflePolygonPour=(()=>{
   }
   const scopeTypes=["clearance","polygonConnect","width"],copperRuleTypes=new Set(scopeTypes);
   // The settings a pour is filled with: s (settings()), its copper kept as far from the board's edge as the Board
-  // Outline Clearance rule asks where its own Board edge distance is less. An internal plane that has one keeps it.
+  // Outline Clearance rule asks where its own Board edge distance is less. An internal plane that has one keeps it,
+  // and a pour that no edge comes that near is filled, and signed, as it is without the rule.
   function edged(s,polygon,doc,defs,options){
     const rules=globalThis.WaffleRules;
     if(!rules?.compiled||polygon.powerPlane&&finite(polygon.boardClearance)||!pourRules(doc,options)?.list?.some(r=>r.type==="boardOutlineClearance"))return s;
     const gap=compiledFor(doc,defs,options).first("boardOutlineClearance",rules.kit.copperSubject(polygon,null,"polygon"))?.gap;
-    return gap>s.boardClearance?{...s,boardClearance:gap}:s;
+    return gap>s.boardClearance&&nearEdge(doc,s,gap)?{...s,boardClearance:gap}:s;
   }
   function boardCutouts(doc){try{return (globalThis.WaffleBoardShape?.holes?.(doc)||[]).filter(h=>h.length>=3);}catch{return [];}}
+  const boxWithin=(s,d)=>{const b=Waffle.bounds(s.outline);return b&&[b[0]-d,b[1]-d,b[2]+d,b[3]+d];};
+  // Whether a side of the board's outline or of a cutout comes within d of a pour's box.
+  function nearEdge(doc,s,d){
+    const reach=boxWithin(s,d);
+    return !!reach&&[doc.outline||[],...boardCutouts(doc)].some(ring=>ring.length>=3&&ring.some((q,k)=>{const p=ring.at(k-1);return CORE.winSegment(+p[0],+p[1],+q[0],+q[1],reach);}));
+  }
   // Whether a pour keeps its Board edge distance from a board cutout that lies beside its box. Its signature says so:
   // older fills left such a cutout out.
   function besideCutout(doc,s){
     const d=s.boardClearance;if(!(d>0))return false;
-    const b=Waffle.bounds(s.outline),reach=b&&[b[0]-d,b[1]-d,b[2]+d,b[3]+d];
+    const b=boxWithin(s,0),reach=boxWithin(s,d);
     return !!b&&boardCutouts(doc).some(h=>{const q=Waffle.bounds(h);return !!q&&!areaOverlaps(q,b)&&areaOverlaps(q,reach);});
   }
   function activeCopperRules(rules,type){

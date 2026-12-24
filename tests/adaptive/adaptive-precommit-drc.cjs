@@ -12,7 +12,7 @@ const {appFile} = require("../support/app-source-paths.cjs");
 
 for (const m of [
   "project-session", "model", "parts", "nav-common", "spatial", "connectivity", "design-query-record", "design-query-parser", "design-query", "design-query-geometry", "dfa",
-  "undo-store", "stackup", "board-edit", "rules", "drc", "pcb-draw", "pcb-edit", "problem-marks", "drc-markers", "drc-online", "drc-view"
+  "undo-store", "stackup", "board-edit", "rules", "ipc2152", "via-fence", "drc", "pcb-draw", "pcb-edit", "problem-marks", "drc-markers", "drc-online", "drc-view"
 ]) {
   require(appFile(m + ".js"));
 }
@@ -681,7 +681,7 @@ test("10. previewTentative compiles rules fresh via kit.compile and never shares
   assert.equal(committedCompiled.profiles.size, profilesBefore, "committed profiles must not be mutated");
 });
 
-test("11. previewTentative strips stale pcbDrawing.pours from sub-board without mutating doc", () => {
+test("11. previewTentative measures nothing against stale pcbDrawing.pours, and does not mutate doc", () => {
   const {doc, defs, rules, project} = makePcbFixture();
   const stalePours = [
     {
@@ -700,7 +700,8 @@ test("11. previewTentative strips stale pcbDrawing.pours from sub-board without 
   const origDrc = Rules.drc;
   const seenPourCounts = [];
   Rules.drc = (subDoc, dDefs, dRules, dOpts) => {
-    seenPourCounts.push(subDoc.pcbDrawing?.pours?.length ?? -1);
+    // (a type that reads only which layers are poured has them)
+    if (!Rules.types[dOpts.types[0]].pouredLayers) seenPourCounts.push(subDoc.pcbDrawing?.pours?.length ?? -1);
     return origDrc(subDoc, dDefs, dRules, dOpts);
   };
   let res;
@@ -1331,6 +1332,26 @@ test("22. a rule scoped by a distance holds in the preview when something follow
     assert.deepEqual(near(Rules.drc(doc, defs, rules, {project}).violations), ["trk-c via-a"]);
     assert.deepEqual(preview, ["trk-c via-a"], "the preview shows what the check after the drop finds");
   });
+});
+
+// Current Capacity and Return Path Vias read which layers are poured, not where that copper lies.
+test("23. a dragged track over its current limit, and a via with no return path, are reported as the full check reports them", () => {
+  const {doc, defs, project} = makePcbFixture(), all = {languageVersion: 1, source: "object"};
+  const rules = Rules.kit.migrate(Rules.defaults());
+  rules.list = [{id: "amps", name: "amps", type: "currentCapacity", enabled: true, priority: 1, scope: all, current: 5, maxRise: 10, method: "ipc2152", source: "rule", checkVias: true, checkPads: true, plating: 25},
+    {id: "return", name: "return", type: "returnPathVia", enabled: true, priority: 1, scope: all, scope2: globalThis.WaffleDesignQueryRecord.selector("net", "GND"), distance: 1}];
+  doc.stackup = globalThis.WaffleStackup.build(["Signal", "Signal", "Signal", "Signal"]);
+  doc.items = [{kind: "track", id: "top", net: "A", width: .2, layer: "Top", points: [[5, 15], [15, 15]]}, {kind: "track", id: "inner", net: "A", width: .2, layer: "Inner 2", points: [[15, 15], [25, 15]]},
+    {kind: "via", id: "via", net: "A", x: 15, y: 15, diameter: .6, drill: .3}, {kind: "via", id: "far", net: "GND", x: 35, y: -15, diameter: .6, drill: .3}];
+  const found = list => list.filter(v => ["top", "via"].includes(v.id)).map(v => [v.type, v.id, v.actual, v.required, v.detail]).sort();
+  const compare = () => {
+    const preview = found(Online.previewTentative(doc, defs, rules, ["top", "via"], {project, budgetMs: 5000}).violations);
+    assert.deepEqual(preview, found(Rules.drc(doc, defs, rules, {project}).violations));
+    return preview.map(v => v[0] + " " + v[1]);
+  };
+  assert.deepEqual(compare(), ["currentCapacity top", "currentCapacity via", "returnPathVia via"]);
+  doc.pcbDrawing = {pours: [{layer: "Inner 1", net: "GND", bounds: [-20, -20, 40, 20], count: 1}]};
+  assert.deepEqual(compare(), ["currentCapacity top", "currentCapacity via"], "the poured layer between them is the reference of both");
 });
 
 async function main() {

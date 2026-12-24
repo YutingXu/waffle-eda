@@ -1157,9 +1157,10 @@ globalThis.WaffleDRCOnline = (() => {
     if (budgetMs <= 0) return empty([...changedSet], true);
     const project = opts?.project, sourceRules = rulesApi.stored?.(doc, project);
     const rawRules = rules?.set && rules?.byType ? rules.set : (rules ?? sourceRules ?? rulesApi.defaults());
-    // (its board has no poured copper: the types that read it are left out)
-    const pouredAlways = pouredTypes({list: Object.keys(rulesApi.types).map(type => ({type}))});
-    let candidateTypes = localTypes(doc).filter(t => !pouredAlways.has(t));
+    // The poured copper is as it was before the drag. A type that measures it is left out; one that reads only which
+    // regions there are has them; the others get a board without them.
+    const readsPours = pouredTypes({list: Object.keys(rulesApi.types).map(type => ({type}))}), pouredLayers = t => !!rulesApi.types[t]?.pouredLayers;
+    let candidateTypes = localTypes(doc).filter(t => !readsPours.has(t) || pouredLayers(t));
     if (!candidateTypes.length) return empty([...changedSet]);
     const reach = reachOf(rawRules);
 
@@ -1213,7 +1214,7 @@ globalThis.WaffleDRCOnline = (() => {
       ? rulesApi.kit.compile((rulesApi.migrate || rulesApi.kit.migrate)(rawRules), {doc, defs, project, explicit: rawRules !== sourceRules})
       : rulesApi.compiled(doc, {rules: rawRules, defs, project});
     if (now() - t0 > budgetMs) return empty(foundChangedIds, true);
-    const sub = doc.pcbDrawing?.pours?.length ? {...doc, items: subItems, pcbDrawing: {...doc.pcbDrawing, pours: []}} : {...doc, items: subItems};
+    const near = {...doc, items: subItems}, sub = doc.pcbDrawing?.pours?.length ? {...near, pcbDrawing: {...doc.pcbDrawing, pours: []}} : near;
     const silk = orderedTypes.some(type => rulesApi.RULE_READS?.[type]?.includes("silk") ?? true);
     const geo = rulesApi.kit?.extract ? rulesApi.kit.extract(sub, defs, {project, ...(orderedTypes.includes("sameNetClearance") && {padSlots: true}), ...(!silk && {silk: false})}) : undefined;
     const inSearch = p => !!p && searchBoxes.some(b => C.inside(p, b));
@@ -1224,7 +1225,7 @@ globalThis.WaffleDRCOnline = (() => {
     for (const type of orderedTypes) {
       if (now() - t0 > budgetMs) { partial = true; break; }
       if (compiled.byType && !compiled.byType[type]?.length) continue;
-      const r = rulesApi.drc(sub, defs, rawRules, {
+      const r = rulesApi.drc(pouredLayers(type) ? near : sub, defs, rawRules, {
         compiled, scopeDoc: doc, project, types: [type], checkMode: "online", limit, ...(geo ? {geo} : null)
       });
       for (const v of r.violations || []) {

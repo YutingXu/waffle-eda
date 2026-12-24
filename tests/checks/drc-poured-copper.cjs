@@ -247,6 +247,20 @@ test("a refill keeps the Board Outline Clearance rule where a pour's own distanc
   const x = make([edge(.5)]), signed = boardClearance => { x.d.items = [{...x.d.items[0], boardClearance}]; return PP.polygonSignatures(x.d, x.defs, {project: x.p}).p; };
   assert.equal(signed(0), signed(.5), "a pour filled as with a distance of the rule's signs as that");
   assert.notEqual(signed(.5), signed(.7));
+  // Its signature holds the rule's distance only where an edge comes within it: another pour keeps the signature it had.
+  const raised = (outline, ...holes) => {
+    const b = board([pour("p", "GND", [15, 10, 25, 20])], [], [edge(.5)]);
+    if (holes.length) cutouts(b, ...holes); else b.d.outline = outline;
+    const [own, rule] = [0, .5].map(boardClearance => { b.d.items = [{...b.d.items[0], boardClearance}]; return [PP.polygonSignatures(b.d, b.defs, {project: b.p}).p, fill(b).d.pcbDrawing.pours.map(r => r.data)]; });
+    assert.deepEqual(own[1], rule[1], "the copper is that of the rule's distance either way");
+    return own[0] === rule[0];
+  };
+  const whole = rect(0, 0, 40, 30);
+  assert.equal(raised(whole), false, "the outline far away");
+  assert.equal(raised([[20, -10], [45, 15], [20, 40], [-5, 15]]), false, "a sloping outline, the boxes of whose sides hold the pour's corners");
+  assert.equal(raised(whole, rect(30, 10, 32, 20)), false, "a cutout far away");
+  assert.equal(raised(rect(14.6, 0, 40, 30)), true, "the outline within the rule's distance");
+  assert.equal(raised(whole, rect(25.4, 10, 27, 20)), true, "a cutout within it");
   assert.ok(Math.abs(fill(make([edge(.5)], {boardClearance: .7})).d.pcbDrawing.pours[0].bounds[0] - .7) < .01, "its own larger distance stands");
   assert.ok(Math.abs(fill(make([edge(.5)], {layer: "Inner 1", boardClearance: .2, powerPlane: {sourceLayer: "PLANE1"}})).d.pcbDrawing.pours[0].bounds[0] - .2) < .01, "a plane's pullback stands");
 });
