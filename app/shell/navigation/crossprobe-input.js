@@ -29,7 +29,7 @@ WaffleNavCommon.ready(host => {
   // Alt+click highlights the net in place; Alt+drag still pans.
   let alt = null, menuRequest = 0;
   document.addEventListener("pointerdown", e => {
-    alt = onCanvas(e) && e.altKey && e.button === 0 ? {x:e.clientX, y:e.clientY, c:e.target} : null;
+    alt = onCanvas(e) && e.altKey && e.button === 0 && !host.panHeld() ? {x:e.clientX, y:e.clientY, c:e.target} : null;
     menuRequest++;
   }, true);
   document.addEventListener("pointerup", e => {

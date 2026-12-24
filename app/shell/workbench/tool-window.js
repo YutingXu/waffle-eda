@@ -280,11 +280,12 @@ globalThis.WaffleToolWindow = (() => {
     }
   }
 
-  // Keys for the app, by the user's key map. Plain characters are the tool's own.
+  // Keys for the app, by the user's key map. Plain characters are the tool's own, but for the next key of a sequence.
   function forwardShortcut(e) {
-    if (e.key?.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) return;
+    const host = G.WaffleNavHost;
+    if (e.key?.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && (!host.sequencePending() || e.target?.closest?.(EDITABLE))) return;
     const page = G.document, at = page?.activeElement;
-    if (!G.WaffleNavHost?.toolShortcut?.(e)) return;
+    if (!host.toolShortcut(e)) return;
     e.stopPropagation();
     if (page.activeElement !== at) G.focus?.(); // Quick Search, Next part: the keyboard moved there.
   }
@@ -387,6 +388,10 @@ globalThis.WaffleToolWindow = (() => {
     childWin.addEventListener("beforeunload", onUnload);
     childWin.addEventListener("keydown", forwardShortcut, true);
     childWin.addEventListener("keydown", onChildEscape);
+    // As in the main window, a press or another window ends a key sequence.
+    const dropSequence = () => G.WaffleNavHost.clearShortcuts();
+    childWin.addEventListener("pointerdown", dropSequence, true);
+    childWin.addEventListener("blur", dropSequence);
     childWin.addEventListener("dragover", noDrop);
     childWin.addEventListener("drop", noDrop);
     childWin.addEventListener("resize", onResize);
@@ -395,6 +400,8 @@ globalThis.WaffleToolWindow = (() => {
       () => childWin.removeEventListener("beforeunload", onUnload),
       () => childWin.removeEventListener("keydown", forwardShortcut, true),
       () => childWin.removeEventListener("keydown", onChildEscape),
+      () => childWin.removeEventListener("pointerdown", dropSequence, true),
+      () => childWin.removeEventListener("blur", dropSequence),
       () => childWin.removeEventListener("dragover", noDrop),
       () => childWin.removeEventListener("drop", noDrop),
       () => childWin.removeEventListener("resize", onResize)
