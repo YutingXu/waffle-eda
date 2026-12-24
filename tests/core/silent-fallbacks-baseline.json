@@ -518,7 +518,7 @@
   "packages/tables/table-editor.js|dependency": 5,
   "packages/tables/table-formulas.js|catch": 1,
   "packages/thermal/ipc2152.js|catch": 6,
-  "packages/thermal/thermal-view.js|catch": 6,
+  "packages/thermal/thermal-view.js|catch": 5,
   "packages/thermal/thermal-view.js|dependency": 2,
   "packages/thermal/thermal.js|catch": 4,
   "packages/translator-worker/frame-conversion.js|catch": 2,
