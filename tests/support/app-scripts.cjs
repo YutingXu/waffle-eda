@@ -684,7 +684,21 @@ function offPage() {
   return offPageModel = out;
 }
 
+// offPage() and the headless scripts its patterns miss, for tests/core/headless-code.cjs: every app path in mcp/*.py
+// (tables with a helper of their own, the command broker and its features' handlers) and in a worker entry script
+// (design-worker.js loads through its own load()). silent-fallbacks.cjs keeps offPage(): it leaves the scripts there
+// out of its dependency counts, and these run in the page as well.
+function headlessScripts() {
+  const {files, source} = appScripts(), known = new Set(files), out = new Map(offPage()), mcp = path.join(app, "../mcp");
+  const add = (text, where) => {
+    for (const m of text.matchAll(/["']((?:shared|kernel|shell|packages)\/[\w./-]+?)(?:\.js)?["']/g)) if (known.has(m[1] + ".js") && !out.has(m[1] + ".js")) out.set(m[1] + ".js", where);
+  };
+  for (const name of fs.readdirSync(mcp).filter(n => n.endsWith(".py")).sort()) add(String(fs.readFileSync(path.join(mcp, name), "utf8")), "mcp/" + name);
+  for (const f of files) if (/-worker\.js$/.test(f)) add(source(f), f);
+  return out;
+}
+
 // The keys a script's own definitions of name give it, or null (for the self-tests).
 const exportKeys = (src, name) => { const tok = scan(src), got = definitionKeys({tok, S: structure(tok)}, name); return got && [...got]; };
-module.exports = {scan, structure, loaderBindings, literalNames, provided, defines, defineRe, REGISTERS, METHODS, LOADER, INLINE, appScripts, reads, readsOf, exportKeys, closure, offPage, GLOBAL};
+module.exports = {scan, structure, loaderBindings, literalNames, provided, defines, defineRe, REGISTERS, METHODS, LOADER, INLINE, appScripts, reads, readsOf, exportKeys, closure, offPage, headlessScripts, GLOBAL};
 
