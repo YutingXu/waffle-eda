@@ -57,16 +57,19 @@ globalThis.WaffleConnectionPreview = (() => {
   function setOccurrence(next) {
     const changed = occurrence?.docId !== next?.docId || occurrence?.instanceId !== next?.instanceId;
     occurrence = next;
-    if (changed) G.WaffleNetsTable?.schedule();
-    return changed;
+    if (changed) { G.WaffleNetsTable?.schedule(); host.instanceChanged(); }
+  }
+  // The channel whose tab is chosen on the open sheet, which a view that names no other one shows.
+  function tabOccurrence() {
+    const docId = host.currentId(), instanceId = G.WaffleChannelTabs?.activeInstance(host, docId);
+    return instanceId ? {docId, instanceId} : null;
   }
   function activateInstance(docId, instanceId) {
-    const changed = setOccurrence(instanceId ? {docId, instanceId} : null);
+    setOccurrence(instanceId ? {docId, instanceId} : null);
     updateLists();
-    if (changed && host?.highlight?.()) host.invalidate();
   }
   const location = () => ({occurrence, entry: focusEntry});
-  function restoreLocation(l) { setOccurrence(l?.occurrence || null); focusEntry = l?.entry || null; }
+  function restoreLocation(l) { setOccurrence(l?.occurrence || tabOccurrence()); focusEntry = l?.entry || null; }
   function setTarget(t) {
     setOccurrence(t.instance ? {docId: t.doc.id, instanceId: t.instance.id} : null);
     focusEntry = t.entry ? {docId: t.doc.id, itemId: t.item.id, entryId: t.entry.id} : null;
@@ -353,7 +356,7 @@ globalThis.WaffleConnectionPreview = (() => {
       if (t) { e.preventDefault(); open(t, false, true); }
     });
     h.on("document", () => {
-      close(); occurrence = null;
+      close(); setOccurrence(tabOccurrence());
       if (pendingProbe?.doc === h.doc()) { setTarget(pendingProbe); pendingProbe = null; refreshProperties(); }
       prepare();
     });

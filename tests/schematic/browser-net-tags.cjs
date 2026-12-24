@@ -3,11 +3,38 @@
 // net wherever a net label does. The context menu gives each the net menu under its own heading, the Signals
 // panel makes a signal from a selected off-sheet connector, the query helper offers their nets, a problem card names an off-sheet connector, an
 // object card keeps clear of a power port on the hovered wire's net, and Space turns a selected text or net
-// label (Altium: Space rotates the selected object) while it still pans with nothing turnable selected.
+// label (Altium: Space rotates the selected object) while it still pans with nothing turnable selected. On a sheet
+// placed twice, every view names the channel on view, however it was chosen.
 // node tests/schematic/browser-net-tags.cjs
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
+
+// The channel each view of a sheet placed twice shows (the fixture "Channels" below, part-r selected, Properties, List and Nets on view).
+const channelViews = page => page.evaluate(() => {
+  const host = WaffleNavHost, bar = document.getElementById("channel-tab-bar"), doc = host.doc();
+  const label = id => WaffleHierarchy.instancesCached(host.project()).instances.find(i => i.id === id)?.suffix ?? id ?? null;
+  return {
+    tab:bar.querySelector("[role=tab][aria-selected=true]").textContent, compiled:bar.querySelector(".channel-tab-meta").textContent,
+    palette:label(WaffleNavCommon.paletteInstance(host, doc.id)), calculation:label(WaffleCalculationActions.activeInstance(host, doc)),
+    properties:document.querySelector('#inspector [aria-label="Channel designator override"]')?.placeholder ?? null,
+    list:[...document.querySelectorAll(".pl-panel td")].find(td => /^SIG/.test(td.textContent))?.textContent,
+    nets:WaffleNetsPanel.rows().find(r => /^SIG/.test(r.name))?.name
+  };
+});
+async function showsChannel(page, channel, step, tab = channel) {
+  const suffix = channel && "_" + channel, net = "SIG" + (suffix || "");
+  const expected = {tab:tab || "Editor", compiled:tab ? "Compiled · " + tab : "2 compiled channels", palette:suffix, calculation:suffix,
+    properties:suffix && "R1" + suffix, list:net};
+  if (channel) expected.nets = net;
+  let views;
+  for (const until = Date.now() + 2000; Date.now() < until; await page.waitForTimeout(50)) {
+    views = await channelViews(page);
+    if (!channel) delete views.nets;
+    if (JSON.stringify(views) === JSON.stringify(expected)) break;
+  }
+  assert.deepEqual(views, expected, step + ": every view names " + (channel || "the source sheet"));
+}
 
 async function netTags(browser) {
   const page = await browser.newPage({viewport:{width:1280,height:880}}), errors = [];
@@ -111,21 +138,54 @@ async function netTags(browser) {
     assert.equal(await page.evaluate(() => WaffleNavHost.allowsHover(WaffleNavHost.canvas())), false, "Space with nothing selected holds the pan");
     await page.keyboard.up("Space");
 
-    // A sheet placed twice, instance 2 on view: the Signals panel and the object card read instance 2's net
-    // (WaffleHierarchy.sheetNets with WaffleNavCommon.paletteInstance), not instance 1's.
+    // A sheet placed twice: a tab, a return to the sheet, a jump and an edit that ends a channel each move every view.
     await page.evaluate(async () => {
-      const host = WaffleNavHost, S = WaffleSchObjects, project = Waffle.project("Channels", []), [top] = project.documents;
+      const host = WaffleNavHost, S = WaffleSchObjects, def = Waffle.clone(WaffleParts.catalogue.find(d => d.prefix === "R"));
+      const project = Waffle.project("Channels", [def]), [top] = project.documents;
       const sheet = {...Waffle.sheet("schematic", "Channel"), id:"channel"};
-      sheet.items.push({id:"wire-sig", kind:"wire", points:[[0, 0], [60, 0]]}, {id:"label-sig", kind:"netlabel", x:0, y:0, text:"SIG"});
+      sheet.items.push({id:"wire-sig", kind:"wire", points:[[0, 0], [60, 0]]}, {id:"label-sig", kind:"netlabel", x:0, y:0, text:"SIG"},
+        {...Waffle.instantiate(project, def, [30, 40]), id:"part-r", ref:"R1"});
       project.documents.splice(1, 0, sheet);
       top.items.push({...S.make("sheetsymbol", [100, 0], {name:"Repeat(CH,1,2)", sheet:"channel"}), id:"symbol"});
       await host.replaceProject(project, {copy:true, force:true});
-      await WaffleLazy.need(["WaffleChannelTabs", "WaffleMultichannel"]);
-      host.selectDocument("channel");
-      const two = WaffleHierarchy.compileCached(host.project(), {defs:host.defs()}).instances.filter(i => i.doc.id === "channel")[1];
-      WaffleChannelTabs.setActiveInstance(host, "channel", two.id);
+      await WaffleLazy.need(["WaffleChannelTabs", "WaffleMultichannel", "WaffleConnectionPreview", "WaffleCalculationActions", "WafflePCBList"]);
+      host.selectDocument("channel"); host.select(["part-r"], "part-r");
+      WafflePCBList.open({scope:"all"}); host.act("nets-panel");
+      WaffleDock.moveTo("pcb-list", {area:"bottom", mode:"end"}); WaffleDock.moveTo("nets", {area:"left", mode:"end"}); WaffleDock.reveal("properties");
       host.zoomTo([-10, -20, 80, 60]);
     });
+    const tab = name => page.locator("#channel-tab-bar [role=tab]", {hasText:name}).click();
+    const activate = channel => page.evaluate(channel => WaffleConnectionPreview.activateInstance("channel",
+      WaffleChannelTabs.instancesForDoc(WaffleNavHost.project(), WaffleNavHost.doc()).find(i => i.suffix === "_" + channel).id), channel);
+    const repeat = name => page.evaluate(name => {
+      const host = WaffleNavHost, top = host.project().documents[0], symbol = top.items.find(i => i.id === "symbol");
+      host.edit(() => { symbol.name = name; }, "Change channels", [{doc:top, items:[symbol]}]);
+    }, name);
+    await showsChannel(page, null, "the sheet opened");
+    for (const channel of ["CH1", "CH2"]) { await tab(channel); await showsChannel(page, channel, "the " + channel + " tab"); }
+    await page.evaluate(() => {
+      const host = WaffleNavHost;
+      host.selectDocument(host.project().documents[0].id); host.selectDocument("channel"); host.select(["part-r"], "part-r");
+    });
+    await showsChannel(page, "CH2", "leaving the sheet and returning");
+    const override = page.locator('#inspector [aria-label="Channel designator override"]');
+    await override.fill("R7"); await override.press("Enter");
+    assert.deepEqual(await page.evaluate(() => {
+      const host = WaffleNavHost, part = host.doc().items.find(i => i.id === "part-r");
+      return WaffleChannelTabs.instancesForDoc(host.project(), host.doc()).map(i => WaffleMultichannel.overrideOf(host.project(), i, part) || "");
+    }), ["", "R7"], "Channel ref is written to the channel on view");
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    await page.evaluate(() => WaffleNavHost.select(["part-r"], "part-r"));
+    await tab("CH1"); await activate("CH2"); await tab("CH2"); await showsChannel(page, "CH2", "a tab after a jump to its channel");
+    await repeat("Repeat(CH,1,1)");
+    await page.waitForFunction(() => document.getElementById("channel-tab-bar").hidden);
+    await repeat("Repeat(CH,1,2)"); await showsChannel(page, null, "the channel on view ended");
+    for (const channel of ["CH2", "CH1"]) { await activate(channel); await showsChannel(page, channel, "a jump to " + channel + " with no tab chosen", null); }
+    await page.evaluate(() => { WaffleNavHost.act("nets-panel"); WafflePCBList.toggle(false); });
+    await tab("CH2");
+
+    // Instance 2 on view: the Signals panel and the object card read instance 2's net
+    // (WaffleHierarchy.sheetNets with WaffleNavCommon.paletteInstance), not instance 1's.
     await page.evaluate(() => { WaffleNavHost.select(["label-sig"], "label-sig"); WaffleSignalsPanelUI.toggle(WaffleNavHost, true); });
     await page.locator(".sig-btn", {hasText:/^New$/}).first().click();
     assert.deepEqual(await page.evaluate(() => WaffleNavHost.project().signals?.signals?.map(s => s.legs[0].nets) ?? null), [["SIG_CH2"]],
@@ -137,7 +197,7 @@ async function netTags(browser) {
     const card = await page.locator("#waffle-tooltip").textContent();
     assert.ok(card.includes("SIG_CH2") && !card.includes("SIG_CH1"), "the object card names the net of the instance on view: " + card);
     assert.deepEqual(errors, []);
-    console.log("PASS net tags: net menu and heading, Signals panel, query helper nets, problem card name, object card clearance, Space rotates text and net labels and pans otherwise, instance 2 nets in the Signals panel and object card");
+    console.log("PASS net tags: net menu and heading, Signals panel, query helper nets, problem card name, object card clearance, Space rotates text and net labels and pans otherwise, one channel in every view of a repeated sheet, instance 2 nets in the Signals panel and object card");
   } finally {await page.close();}
 }
 

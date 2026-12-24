@@ -328,7 +328,7 @@ function dualGateDef(id = "dual-opamp", extraPins = []) {
   assert.equal(CT.compiledView(p, child, chInsts[0].id, defs).displayPart(chR).ref, chR.ref + "_CH1");
   assert.equal(CT.compiledView(p, child, chInsts[1].id, defs).displayPart(chR).ref, "R200");
   let rev = 1; const cache = new Map();
-  const host = {project: () => p, defs: () => defs, revision: () => rev, doc: () => child, projectCache: (k, init) => (cache.has(k) || cache.set(k, init()), cache.get(k))};
+  const host = {project: () => p, defs: () => defs, revision: () => rev, doc: () => child, projectCache: (k, init) => (cache.has(k) || cache.set(k, init()), cache.get(k)), instanceChanged() {}};
   CT.setActiveInstance(host, child.id, chInsts[0].id);
   const o1 = CT.canvasOptions(host, child), o2 = CT.canvasOptions(host, child);
   assert.ok(o1.compiledView && o1.compiledView === o2.compiledView);

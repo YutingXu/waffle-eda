@@ -458,7 +458,7 @@ globalThis.WafflePCBList = (() => {
   function attach(h) {
     host = h;
     host.registerAction("pcb-list", () => toggle());
-    host.on("change", schedule); host.on("document", schedule);
+    for (const event of ["change", "document", "instance"]) host.on(event, schedule);
     host.on("replace", () => { clearData(); schedule(); });
     host.onProjectScope?.(s => s.add(clearData));
     host.on("selection", () => { if (state.scope === "selection") schedule(); });

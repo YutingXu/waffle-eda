@@ -41,7 +41,7 @@ globalThis.WaffleChannelTabs = (() => {
     if (next) st.activeByDoc.set(docId, next); else st.activeByDoc.delete(docId);
     st.crossRefCache = st.viewCache = null;
     CP()?.activateInstance?.(docId, next);
-    host.invalidate?.(); host.refresh?.(true, false);
+    host.instanceChanged();
     return true;
   }
 
@@ -180,7 +180,7 @@ globalThis.WaffleChannelTabs = (() => {
       if (host.onProjectScope) host.onProjectScope(s => s.add(cleanup)); else host.on?.("replace", cleanup);
     }
     const insts = instancesForDoc(project, doc), curId = st.activeByDoc.get(doc.id) || null;
-    if (curId && !insts.some(i => i.id === curId)) st.activeByDoc.delete(doc.id);
+    if (curId && !insts.some(i => i.id === curId)) setActiveInstance(host, doc.id, null);
     if (insts.length < 2) { st.tabSig = st.tabInstSig = null; hide(); return; }
     const refs = ensureBar();
     if (!refs) return;
