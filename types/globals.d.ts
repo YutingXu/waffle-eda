@@ -183,6 +183,8 @@ interface WaffleModelAPI {
   withRevisionIds<T>(digest: string, read: () => T): T;
   /** A deep copy through JSON (drops undefined, functions, Maps). */
   clone<T>(value: T): T;
+  /** Gives a buffer's memory back now; every view of it has length 0 afterwards. */
+  freeBuffer(buffer: ArrayBuffer): void;
   /** Compare authored geometry independently of the native record identities used by links. */
   terminalGeometry<T extends object>(terminal: T): Omit<T, "nativeId" | "nativeIdOwner">;
   terminalId(owner: string, pin: {id?: unknown}, number: string, occurrence: number): string;
