@@ -51,6 +51,29 @@ const codes = c => c.items.map(i => i.code);
   assert.throws(() => P.build(p, d, {date}), /layer stack differs from region to region/);
 }
 
+// ---- flexible boards are held by bridge tabs: no V-score, no mouse bites, none of the limits of rigid boards ----
+{
+  const S = WaffleStackup, p = A.project("Tail", []), b = boardOf(p) || p.documents[p.documents.push(A.sheet("pcb", "Tail")) - 1];
+  b.outline = [[0, 0], [40, 0], [40, 30], [0, 30]];
+  b.stackup = S.normalize({version: 1, main: {name: "FPC", flex: true}, layers: S.flexLayers(["Top", "Bottom"], S.preset(2).layers)});
+  b.items.push({id: "t", kind: "track", layer: "Top", net: "A", width: .2, points: [[5, 5], [25, 5]]});
+  const made = P.headless(p, {op: "setup", document_id: b.id, date}), d = p.documents.find(x => x.kind === "panel"), flexCodes = () => P.check(p, d).items.filter(i => i.level !== "info").map(i => i.code);
+  assert.equal(made.fab_profile, "Flex"); assert.equal(d.panel.preset, "flex-frame"); assert.deepEqual(flexCodes(), [], "a new panel of a flex board starts from its preset and passes");
+  const r = P.build(p, d, {date}); gerbersClean(r); assert.equal(r.model.panel.bites.length, 0); assert.ok(r.model.panel.tabs.length >= 8);
+  assert.ok(!r.warnings.some(w => /flexible/.test(w))); assert.match(r.files.find(f => f.name.endsWith("-Panel.txt")).content, /tab routing, tabs without holes \(\d+ tabs 1 mm wide\)/);
+  const delivery = () => P.orderNotes(p, d, {vendor: "JLCPCB", date}).text, notes = delivery();
+  assert.match(notes, /tab routing, tabs without holes/); assert.match(notes, /flex-pcb-panels/); assert.doesNotMatch(notes, /mouse.bite|v-cut/i);
+  WaffleRigidFlex.addStiffener(b, {name: "S", side: "Bottom", material: "Stainless steel", thickness: .1, points: [[2, 2], [8, 2], [8, 8], [2, 8]]});
+  assert.deepEqual(flexCodes(), ["route-gap"], "steel stiffeners need more room"); d.panel.spacing = 3; assert.deepEqual(flexCodes(), []);
+  d.panel = P.normalize({...P.applyPreset(d.panel, "mousebite-5mm-rails"), spacing: 3, fabProfile: "jlcpcb-2l"});
+  assert.deepEqual(flexCodes(), ["flex-bites", "flex-tab", "flex-frame"]);
+  assert.ok(P.build(p, d, {date}).warnings.some(w => /mouse bites can start a tear/.test(w)), "the output says so as well");
+  d.panel = P.applyPreset(d.panel, "jlc-vscore-2x2"); assert.ok(flexCodes().includes("flex-vscore")); assert.match(delivery(), /cannot be V-scored/);
+  // The same panel of a rigid board keeps its profile and hears nothing of this.
+  b.stackup = S.normalize(S.preset(2)); assert.equal(P.check(p, d).profile, "jlcpcb-2l"); assert.ok(!flexCodes().some(c => c.startsWith("flex")));
+  assert.equal(P.startPreset(b, new Map()), "mousebite-5mm-rails");
+}
+
 // ---- a one-layer flex: a substack on one copper layer of a two-layer stack that no region uses ----
 {
   const S = WaffleStackup, p = A.project("One", []), b = boardOf(p) || p.documents[p.documents.push(A.sheet("pcb", "One")) - 1], cu = S.preset(2).layers.filter(S.isCopper), half = (x0, x1) => [[x0, 0], [x1, 0], [x1, 10], [x0, 10]];

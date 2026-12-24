@@ -137,12 +137,16 @@ globalThis.WaffleFabProfiles = (() => {
   // and the 2 mm V-line gap are from JLCPCB's panelization pages; copper-to-V-score clearance is
   // common practice (neither fab publishes one we could confirm) and the PCBWay routing gap is
   // from its capability page. Lengths in mm.
+  // Flex is for boards that are flexible throughout, whatever profile is chosen: the fab profiles describe
+  // rigid boards. Its values are those of JLCPCB's guide to flex panels, which are held by laser-cut bridge tabs only.
   const PANEL = Object.freeze({
     JLCPCB:Object.freeze({vendor:"JLCPCB", approximate:true, vScoreClearance:.4, vScoreMinPanel:Object.freeze([70, 70]), maxPanel:Object.freeze([475, 475]), vScoreLineGap:2,
       routeGap:1.6, minWeb:.3, biteHole:.6, bitePitch:.95,
       sources:Object.freeze(["https://jlcpcb.com/help/article/pcb-panelization", "https://jlcpcb.com/blog/v-cut-panelization-standards", "https://jlcpcb.com/blog/mouse-bite-panelization-guide"])}),
     PCBWay:Object.freeze({vendor:"PCBWay", approximate:true, vScoreClearance:.5, vScoreMinPanel:Object.freeze([70, 70]), maxPanel:Object.freeze([500, 500]), vScoreLineGap:2,
-      routeGap:1.6, minWeb:.3, biteHole:.6, bitePitch:.95, sources:Object.freeze(["https://www.pcbway.com/capabilities.html"])})
+      routeGap:1.6, minWeb:.3, biteHole:.6, bitePitch:.95, sources:Object.freeze(["https://www.pcbway.com/capabilities.html"])}),
+    Flex:Object.freeze({vendor:"JLCPCB", short:"JLCPCB flex panels", approximate:true, vScoreMinPanel:Object.freeze([0, 0]), minPanel:Object.freeze([70, 70]), maxPanel:Object.freeze([250, 500]),
+      routeGap:2, routeGapSteel:3, tabWidth:Object.freeze([.7, 1]), sources:Object.freeze(["https://jlcpcb.com/blog/design-guidelines-flex-pcb-panels"])})
   });
   // Panel limits for a profile id, a profile or a vendor name; null when none is known.
   function panelRules(id) {
