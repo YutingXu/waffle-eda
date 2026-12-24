@@ -56,12 +56,12 @@ const run = async () => {
   assert.ok(fst.bends[0].radius >= ratio * fst.layers.reduce((t, l) => t + l.thickness, 0));
   assert.equal(WaffleFabPresets.plan(built["fpc-2l"], fpc, "jlcpcb-2l-fpc", {defs: defsOf(built["fpc-2l"])}).noop, true);
 
-  // ---- Impedance profiles: 50 Ω and 90 Ω on both outer layers, solved on every substack.
+  // ---- Impedance profiles: 50 Ω and 90 Ω on both outer layers, and on the copper of the flex.
   for (const id of ["4l-impedance", "rigid-flex"]) {
     const pcb = built[id].documents[1], st = S.stored(pcb), minWidth = R.stored(pcb, built[id]).list.find(r => r.type === "width")?.min ?? .09;
     const profiles = S.impedanceProfiles(pcb);
     assert.ok(profiles.some(p => p.type === "single" && p.target === 50) && profiles.some(p => p.type === "diff" && p.target === 90), id + " has 50 Ω and 90 Ω profiles");
-    for (const p of profiles) for (const key of ["Top", "Bottom"]) for (const sub of S.substacks(st)) {
+    for (const p of profiles) for (const sub of S.substacks(st)) for (const key of sub.id === "main" ? ["Top", "Bottom"] : sub.layers.filter(S.isCopper).map(l => l.key)) {
       const v = S.profileValues(pcb, p.id, key, null, sub.id);
       assert.ok(v && !v.error, id + " " + p.id + " " + key + " on " + sub.id + ": " + v?.error);
       assert.ok(v.solved && v.within, id + " " + p.id + " solves to its target");
