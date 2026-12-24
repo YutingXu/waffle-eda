@@ -3,10 +3,12 @@
 // standard input, JSON lines out (the protocol of native/tests/folder-transaction). "create" asks
 // tests/support/editor-folders.cjs, which tests/integration/integration.cjs installs as WaffleHost;
 // "commit" and "read" run WaffleBrowserProject, the in-memory folder host behind it, on a copy of ROOT;
-// a commit writes the saved members back so the runner can compare the files.
+// a commit first passes tests/support/folder-host-rules.cjs, which every stand-in host applies, then writes
+// the saved members back so the runner can compare the files.
 const fs = require("node:fs");
 const path = require("node:path");
 const {appFile} = require("../../../tests/support/app-source-paths.cjs");
+const {nextFiles} = require("../../../tests/support/folder-host-rules.cjs");
 
 for (const name of ["model", "source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model",
   "format-2-closure", "import-sidecars", "project-archive", "browser-project", "folder-drafts"]) require(appFile(name + ".js"));
@@ -33,12 +35,13 @@ async function main() {
     const selected = await native.chooseProjectFolder({mode: command, ...(command === "create" ? {name: manifest} : {})});
     return output(selected), 0;
   }
-  const volume = WaffleBrowserProject.create(manifest, files(root));
+  const before = files(root), volume = WaffleBrowserProject.create(manifest, before);
   if (command === "read") {
     const {lease} = volume.host.folderReadLease({grant: volume.grant});
     return output(volume.host.folderRead({grant: volume.grant, lease, paths: request.paths})), 0;
   }
   if (command !== "commit") throw Error("Unknown command.");
+  nextFiles({...request, read: file => before.has(file) ? Buffer.from(before.get(file)) : null});
   const receipt = await volume.host.folderCommit({grant: volume.grant, manifest: request.manifest, plan: request.plan});
   output(receipt);
   const {lease} = volume.host.folderReadLease({grant: volume.grant});

@@ -513,6 +513,7 @@ async function importSurfaces(browser){
   await require("./formats/browser-import-demand.js")(browser);
   await require("./formats/browser-import-report-only.js")(browser);
   await require("./pcb/browser-pour-open-connectivity.js")(browser);
+  await require("./pcb/browser-near-rule-open.js")(browser);
   await require("./formats/browser-translator-surfaces.js")(browser);
   await require("./pcb/browser-placement-identity.js")(browser);
   await require("./formats/browser-translator-exchange.js")(browser);
