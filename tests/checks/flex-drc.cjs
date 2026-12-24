@@ -3,7 +3,7 @@
 // stacked traces, track ends in bend zones, bend-to-rigid transition, stiffener gap,
 // overlapping bend zones, bend lines that cannot fold, and coverlay webs.
 const assert=require("node:assert/strict");
-for(const m of ["model","rules","impedance","stackup","rigid-flex","flex-drc","mask-openings"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+for(const m of ["model","vectorize","pcb-text-rich","pcb-text","board-shape","rules","impedance","stackup","rigid-flex","flex-drc","mask-openings"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const S=WaffleStackup,RF=WaffleRigidFlex,R=WaffleRules,A=Waffle;
 const TYPES=["flexRouting","flexBuild"];
 
@@ -86,5 +86,132 @@ assert.ok(R.categories.includes("Rigid-Flex"));
     {id:"tBot",kind:"track",net:"V",points:[[38,25],[44,25]],width:.2,layer:"Bottom"}
   );
   assert.equal(R.drc(doc,new Map(),rules,{types:["flexRouting"]}).total,0,"back-drilled layer has no land needing a teardrop");
+}
+// The checks cut copper by region and by bend zone.
+const run=(doc,types,lib=new Map(),set=rules)=>R.drc(doc,lib,set,{types}).violations.map(v=>({...v,text:v.title+" | "+(v.detail||v.actual)}));
+const track=(id,points,layer="Top",net="S",width=.2)=>({id,kind:"track",net,points,width,layer});
+const line=(id,points,layer="Top",net="S")=>({id,kind:"graphic",layer,net,points,width:.2});
+const region=(id,x,y,w,h,layer="Top")=>({id,kind:"graphic",layer,net:"G",points:[[x,y],[x+w,y],[x+w,y+h],[x,y+h]],closed:true,fill:true,width:0});
+const ids=list=>[...new Set(list.map(v=>v.id))].sort();
+{
+  // A track, and a line, along the bend inside its zone; one across it; one beside the zone.
+  const doc=board();RF.addBend(doc,{a:[45,0],b:[45,30],angle:90,radius:2});
+  doc.items.push(track("along",[[45.5,5],[45.5,25]]),line("lineAlong",[[44.5,5],[44.5,25]]),track("across",[[35,3],[55,3]]),track("beside",[[52,5],[52,25]]),
+    track("slant",[[40,8],[50,14]]),track("turns",[[35,28],[44,28],[44,20],[55,20]]));
+  assert.deepEqual(ids(run(doc,["bendCrossing"])),["along","lineAlong","slant","turns"]);
+}
+{
+  // Every kind of copper on a layer that the region lacks, and solid copper drawn as regions.
+  const doc=board();
+  doc.items.push(track("track",[[20,3],[40,3]],"Inner 1"),line("line",[[35,6],[40,6]],"Inner 1"),region("region",25,8,10,3,"Inner 1"),
+    {id:"text",kind:"label",layer:"Inner 1",x:40,y:15,text:"HI",size:2},region("onRigid",5,8,10,3,"Inner 1"),region("solid",25,20,10,3,"Top"),region("solidRigid",5,20,10,3,"Top"));
+  assert.deepEqual(ids(run(doc,["flexLayers"])),["line","region","text","track"]);
+  assert.deepEqual(ids(run(doc,["flexCopper"])),["solid"]);
+}
+{
+  // The radius is judged in every flex region that the bend zone reaches.
+  const doc=board();RF.addBend(doc,{a:[59.8,0],b:[59.8,30],angle:90,radius:2});
+  const names=run(doc,["bendRadius"]).map(v=>v.title);
+  const flex=RF.regionsResolved(doc,new Map()).regions.filter(g=>g.flex);
+  const low=JSON.parse(JSON.stringify(rules)),r=low.list.find(x=>x.type==="bendRadius");
+  for(const k of ["static1","static2","staticMulti"])r[k]=50;
+  const hit=run(doc,["bendRadius"],new Map(),low).map(v=>v.title);
+  assert.equal(names.length,0,names.join());assert.equal(hit.length,2,hit.join(" | "));for(const g of flex)assert.ok(hit.some(t=>t.includes(" in "+g.name+" (")),g.name);
+}
+{
+  // A diagonal bend: a part in the corner of the zone's box is not near the zone; one on the zone is.
+  const doc=board();RF.addBend(doc,{a:[32,0],b:[58,30],angle:90,radius:1});
+  const fp={id:"r",name:"R",footprint:{shapes:[],pads:[{x:-.5,y:0,w:.5,h:.5,number:"1",shape:"rect",layer:"Top"},{x:.5,y:0,w:.5,h:.5,number:"2",shape:"rect",layer:"Top"}]}};
+  for(const [id,x,y] of [["far",55,4],["on",45,15]])doc.items.push({id,kind:"part",def:"r",ref:id,value:"",x,y,angle:0,pinNets:{}});
+  assert.deepEqual(ids(run(doc,["bendKeepout"],new Map([["r",fp]]))),["on"]);
+  // Pads can have a keepout of their own, stricter or looser than the parts'.
+  const set=JSON.parse(JSON.stringify(rules)),r=set.list.find(x=>x.type==="bendKeepout");
+  doc.items=[{id:"P",kind:"part",def:"r",ref:"P",value:"",x:52,y:8,angle:0,pinNets:{}}];
+  const near=(keepout,padKeepout)=>{r.keepout=keepout;if(padKeepout==null)delete r.padKeepout;else r.padKeepout=padKeepout;return run(doc,["bendKeepout"],new Map([["r",fp]]),R.validate(set)??set).length;};
+  assert.deepEqual([near(.1),near(20),near(.1,20),near(20,.1)],[0,1,1,1]);
+}
+{
+  // A bend may end at a cutout; one that ends in the flex cannot fold.
+  const doc=board(),B=globalThis.WaffleBoardShape,ring=p=>p.map((q,k)=>B.line(q,p[(k+1)%p.length]));
+  doc.boardShape={version:1,contour:ring(doc.outline),cutouts:[ring([[44,10],[46,10],[46,14],[44,14]])],sig:B.signature(doc.outline)};
+  RF.addBend(doc,{a:[45,0],b:[45,10],angle:90,radius:1,name:"To slot"});
+  assert.deepEqual(run(doc,["flexBuild"]).filter(v=>/cannot fold|can fold/.test(v.text)).map(v=>v.title),[]);
+  RF.addBend(doc,{a:[38,0],b:[38,10],angle:90,radius:1,name:"Short"});
+  assert.deepEqual(run(doc,["flexBuild"]).filter(v=>/can fold/.test(v.text)).map(v=>v.title),["Bend Short"]);
+}
+{
+  // Through-hole parts are soldered from the far side, surface pads from their own.
+  const th={id:"th",name:"H",footprint:{shapes:[],pads:[0,1,2,3,4,5,6].map(i=>({x:i*2.54-7.62,y:0,w:1.6,h:1.6,drill:1,number:String(i+1),shape:"round"}))}};
+  const sm={id:"sm",name:"S",footprint:{shapes:[],pads:[{x:-1,y:0,w:1,h:1,number:"1",shape:"rect",layer:"Top"},{x:1,y:0,w:1,h:1,number:"2",shape:"rect",layer:"Top"}]}};
+  const lib=new Map([["th",th],["sm",sm]]),set=JSON.parse(JSON.stringify(rules)),rule=set.list.find(x=>x.type==="stiffener");
+  const at=(def,side,stiff,margin,grow=3)=>{
+    const doc=board();doc.items=[def==="pad"?{id:"X",kind:"pad",x:45,y:15,w:1,h:1,shape:"rect",layer:"Top",net:"A",number:"1"}:{id:"X",kind:"part",def,ref:"J1",value:"",x:45,y:15,angle:0,pinNets:{},layer:side}];
+    const w=def==="th"?8.42:1.5;if(stiff)RF.addStiffener(doc,{side:stiff,thickness:.2,points:[[45-w-grow,10],[45+w+grow,10],[45+w+grow,20],[45-w-grow,20]]});
+    if(margin)rule.padMargin=margin;else delete rule.padMargin;
+    return run(doc,["stiffener"],lib,set).map(v=>(v.severity||"error")+": "+v.text);
+  };
+  assert.deepEqual(at("th","Top","Top"),[],"stiffener under a through-hole part");
+  assert.match(at("th","Top","Bottom").join(),/^error: .*solder side/);
+  assert.match(at("th","Bottom","Top").join(),/^error: .*solder side/);
+  assert.match(at("th","Top",null).join(),/^warning: .*without a top stiffener under it/);
+  assert.deepEqual(at("sm","Top","Bottom"),[]);
+  assert.match(at("sm","Top","Top").join(),/^error: .*same side/);
+  assert.match(at("pad","Top","Top").join(),/^error: Pad .*same side/);
+  assert.deepEqual(at("pad","Top","Bottom"),[]);
+  // The stiffener's edge beyond the pads, when the rule asks for it.
+  assert.deepEqual(at("sm","Top","Bottom",1,1.2),[]);assert.match(at("sm","Top","Bottom",1,.6).join(),/^error: Component J1 at Stiffener 1 \| 0\.6/);
+  assert.deepEqual(at("sm","Top","Bottom",0,.6),[]);
+}
+{
+  // Holes without plating are left out near bends, as the rule's help says; a plated pad without a ring is not.
+  const doc=board();RF.addBend(doc,{a:[45,0],b:[45,30],angle:90,radius:2});
+  const pad=(id,y,plated)=>({id,kind:"pad",x:45,y,w:1,h:1,drill:1,plated,shape:"round",layer:"All",number:id,net:""});
+  doc.items.push(pad("bare",5,false),pad("ringless",15,true));
+  assert.deepEqual(ids(run(doc,["flexVias"])),["ringless"]);
+  assert.match(R.types.flexVias.help,/Holes without plating are not checked/);
+}
+// Stacked traces against a reference that shares no code with the check: step along each upper trace and look
+// straight up and down for a lower one, then join the steps that lie close to each other.
+{
+  let seed=7;const rnd=()=>(seed=(seed*1103515245+12345)&0x7fffffff)/0x7fffffff,STEP=.02;
+  const cross=(p,u,a,b)=>{ // where the normal through p meets segment ab, as a distance from p, or null
+    const d=[b[0]-a[0],b[1]-a[1]],den=d[0]*u[0]+d[1]*u[1];if(Math.abs(den)<1e-12)return null;
+    const t=((p[0]-a[0])*u[0]+(p[1]-a[1])*u[1])/den;return t<0||t>1?null:Math.hypot(a[0]+d[0]*t-p[0],a[1]+d[1]*t-p[1]);};
+  const reference=items=>{
+    const segs=l=>items.filter(i=>i.layer===l).flatMap(i=>i.points.slice(1).map((q,n)=>({a:i.points[n],b:q,w:i.width}))),low=segs("Bottom"),steps=[];
+    for(const s of segs("Top")){
+      const len=Math.hypot(s.b[0]-s.a[0],s.b[1]-s.a[1]),u=[(s.b[0]-s.a[0])/len,(s.b[1]-s.a[1])/len],n=Math.max(1,Math.round(len/STEP));
+      for(let k=0;k<n;k++){
+        const p=[s.a[0]+u[0]*len*(k+.5)/n,s.a[1]+u[1]*len*(k+.5)/n];if(p[0]<30||p[0]>70)continue;
+        const over=low.some(q=>{const d=Math.hypot(q.b[0]-q.a[0],q.b[1]-q.a[1]),turn=Math.abs((q.b[0]-q.a[0])*u[0]+(q.b[1]-q.a[1])*u[1])/d;if(turn<Math.cos(20*Math.PI/180))return false;const g=cross(p,u,q.a,q.b);return g!=null&&g<(s.w+q.w)/2;});
+        if(over)steps.push({p,len:len/n});
+      }
+    }
+    const left=new Set(steps),out=[];
+    while(left.size){const first=left.values().next().value,todo=[first];left.delete(first);let sum=0;while(todo.length){const s=todo.pop();sum+=s.len;for(const o of left)if(Math.hypot(o.p[0]-s.p[0],o.p[1]-s.p[1])<=.2){left.delete(o);todo.push(o);}}out.push(sum);}
+    return out;
+  };
+  const limit=rules.list.find(r=>r.type==="flexRouting").minStackRun;let found=0;
+  for(let n=0;n<60;n++){
+    const doc=board(),items=[];
+    // Each pair of nets of its own: an upper chain, whole or in pieces, and a lower one that wanders off it.
+    const y0=5+rnd()*20,chain=(layer,off)=>{let x=22+rnd()*20,y=y0+off,points=[[x,y]];for(let k=0;k<7;k++){x+=.5+rnd()*5;y+=rnd()<.6?0:(rnd()-.5)*1.5;points.push([x,y]);}
+      const net=layer==="Top"?"P":"Q";if(rnd()<.5)items.push(track(layer+n,points,layer,net));else points.slice(1).forEach((q,k)=>items.push((k%2?track:line)(layer+n+"_"+k,[points[k],q],layer,net)));};
+    chain("Top",0);chain("Bottom",(rnd()-.5)*.3);doc.items.push(...items);
+    const want=reference(items),got=run(doc,["flexRouting"]).filter(v=>v.check==="stack").map(v=>+/for ([\d.]+) mm/.exec(v.detail)[1]).sort((a,b)=>a-b);
+    // Lengths agree to the reference's step; a stack that close to the limit may fall on either side of it.
+    const text="case "+n+": "+got+" against "+want.map(x=>x.toFixed(2)),over=by=>want.filter(x=>x>limit+by).length;
+    assert.ok(got.length>=over(.1)&&got.length<=over(-.1),text);
+    for(const x of got)assert.ok(want.some(w=>Math.abs(w-x)<.1),text);
+    for(const w of want)if(w>limit+.1)assert.ok(got.some(x=>Math.abs(w-x)<.1),text);
+    found+=got.length;
+  }
+  assert.ok(found>15,"the random boards have stacks: "+found);
+}
+// Near linear: many parallel traces over each other, each in short pieces.
+{
+  const time=n=>{const doc=board();for(let i=0;i<n;i++){const y=1+(i%70)*.4,x=31+Math.floor(i/70)*.4;doc.items.push(track("p"+i,[[x,y],[x+.4,y]],i%2?"Top":"Bottom","N"+i%70,.1));}const t=process.cpuUsage();R.drc(doc,new Map(),rules,{types:["flexRouting"]});const u=process.cpuUsage(t);return (u.user+u.system)/1000;};
+  time(500);const small=Math.min(time(1500),time(1500)),large=Math.min(time(6000),time(6000));
+  assert.ok(large<small*10+50,"6000 tracks "+large.toFixed(0)+" ms against "+small.toFixed(0)+" ms for 1500");
 }
 console.log("flex-drc ok");
