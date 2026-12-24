@@ -130,6 +130,7 @@ PDN = "app/packages/pdn/pdn.js"
 ADAPTER_OWNERS = {("BR01", COPPER_SOLVER): ("WaffleSolverServe", "WaffleSolverClient")}
 ADAPTER_OWNERS["LA04", "app/packages/tables/table-visual.js"] = ("projectedCell",)
 
+KEYMAP = "app/shell/commands-keymap/keymap.js"
 LIBRARY_PANEL = "app/packages/library/library-panel.js"
 LIBRARY_PANEL_UI = "app/packages/library/library-panel-ui.js"
 RELEASE = "app/shell/project-io-staging/release.js"
@@ -191,7 +192,8 @@ ADAPTERS = {
         "app/packages/drc/drc-markers.js app/packages/schematic-authoring/sch-markers.js"),
     "BR03": adapter_sites("pipe-frames.js", r'\b(?:readSync|writeSync|writevSync)\s*\(',
         """mcp/board-runner.js mcp/headless.js"""),
-    "CQ01": adapter_sites("sharedGroups", r"""\[\s*["']P W["']\s*,\s*["']route["']""", "app/shell/commands-keymap/keymap-presets.js"),
+    "CQ01": {**adapter_sites("sharedGroups", r"""\[\s*["']P W["']\s*,\s*["']route["']""", "app/shell/commands-keymap/keymap-presets.js"),
+             **adapter_sites("sharedGroups:G", r"\bDEFAULTS\s*\.\s*slice\b", KEYMAP)},
     "HS06": adapter_sites("labelTranslator", r'\bfunction\s+t\s*\(', "app/shell/prefs-theme-i18n/theme-editor.js"),
     "QA01": adapter_sites("chrome_cdp", r'Sec-WebSocket-Key|\b0x81\b',
         """scripts/collab-demo.py scripts/gpu-pixels.sh scripts/perf-canvas.sh scripts/perf-gpu.sh
@@ -1174,6 +1176,17 @@ def document_name_findings(path, raw):
             yield at, "a document looked up by name; ask Waffle.findDocument(project, ref, kind)"
 
 
+CHORD = re.compile(r"(?:\*\s*16|<<\s*4)\s*[+|]")
+
+
+def key_reader_findings(path, raw):
+    """A key press finds its command through WaffleKeymap.nodeFor, which knows the readings of a layout."""
+    if path == KEYMAP or "eventKey" not in raw:
+        return
+    for match in CHORD.finditer(IGNORED.sub(lambda m: blank(m[0]), raw)):
+        yield match.start(), "a chord made from eventKey(); find the command with WaffleKeymap.nodeFor"
+
+
 def repository_scan(root):
     """The rules that hold in every script of app/ and mcp/, not at listed sites."""
     failed = False
@@ -1183,7 +1196,7 @@ def repository_scan(root):
             if "/vendor/" in rel or rel.startswith("app/extensions/packages/") or rel.endswith("source.js"):
                 continue
             source = file.read_text(encoding="utf-8", errors="replace")
-            for index, reason in (*placed_footprint_findings(rel, source), *document_name_findings(rel, source)):
+            for index, reason in (*placed_footprint_findings(rel, source), *document_name_findings(rel, source), *key_reader_findings(rel, source)):
                 print(f"{rel}:{source.count(chr(10), 0, index) + 1}: {reason}")
                 failed = True
     return failed
@@ -1306,6 +1319,7 @@ def controls():
         ("LA04", "app/packages/tables/table-visual.js",
          "function projectedCell(s,rows,r,c){return T.merged(s,rows[r].id,s.columns[c].id);} function draw(){return projectedCell(s,rows,r,c);}",
          "const merge=T.merged(s,shown.rows[r].id,s.columns[c].id);"),
+        ("CQ01", KEYMAP, "return {sharedGroups:G};", "const place = DEFAULTS.slice(0, 25);"),
         ("CQ02", "app/shell/workbench/context-menu.js", "WaffleKeymap.documentFitEntry()",
          '["Fit document", "fit-document"]'),
         ("CQ02", "native/macos/main.swift", 'webView.evaluateJavaScript("window.WaffleKeymap.documentFitRegistration()")',
@@ -1399,6 +1413,11 @@ def controls():
                  "for (const d of docs) byName[d.name] = d;"):
         if list(document_name_findings(EDITOR, asked)) or not list(document_name_findings(EDITOR, asked + "\n" + copy)):
             raise SystemExit("single-owner document name control failed: " + copy)
+    keys = "app/shell/workbench/start-page.js"
+    asked = "const n = keymap.nodeFor(keymap.table().root, e, s, true); if (keymap.eventKey(e) < 0) return;"
+    for copy in ("const n = root.get(key * 16 + keymap.eventMask(e, key));", "const chord = keymap.eventKey(e) << 4 | mods;"):
+        if list(key_reader_findings(keys, asked)) or not list(key_reader_findings(keys, asked + "\n" + copy)):
+            raise SystemExit("single-owner key reader control failed: " + copy)
     kit = {
         "KIT01": ("if ((ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) odd = !odd;", "if (K.crosses(x, y, ax, ay, bx, by)) odd = !odd;"),
         "KIT02": ("while (parent[i] !== i) i = parent[i] = parent[parent[i]];", "const r = sets.find(i);"),

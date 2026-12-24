@@ -90,6 +90,7 @@ async function run(browser) {
     const getWidths = () => page.evaluate(ids => ids.map(id => WaffleNavHost.doc().items.find(i => i.id === id).width), ids);
     await page.evaluate(ids => WaffleNavHost.select(ids, ids[0]), ids);
     await page.waitForFunction(() => WaffleKeymap.command("butter.macros.alias.width-and-rules"));
+    assert.deepEqual(await page.evaluate(() => WaffleKeymap.bindingsFor("butter.macros.alias.width-and-rules")), [{key:"Alt+Shift+M", when:"", source:"user"}], "the shortcut is the user's own key");
     await page.locator("#canvas").focus();
     const bounds = await page.locator("#canvas").boundingBox();
     await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
