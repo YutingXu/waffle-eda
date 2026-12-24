@@ -106,7 +106,12 @@ globalThis.WafflePCB = (() => {
   }
   // Per-sheet classes are settled after linking: import-link.js settleComponentClasses.
   function props(s) { return WaffleAltiumRecords.properties(s, true, true); }
-  function asciiProps(s) { return WaffleAltiumRecords.asciiPropertyRecord(s, true, true); }
+  // An object on Mechanical 17 to 32 has Mechanical 16 as its LAYER and its own layer in LAYER_V7.
+  function asciiProps(s) {
+    const p = WaffleAltiumRecords.asciiPropertyRecord(s, true, true);
+    for (const k of ["LAYER", "DIMENSIONLAYER"]) if (WaffleAltiumRecords.highMechanical(p[k + "_V7"])) p[k] = p[k + "_V7"];
+    return p;
+  }
   // PCB ASCII contains a DXPRule and (in Designer's own Save As) a Protel
   // compatibility Rule with the same index. That copy can be disabled or have
   // a wider scope. Prefer the modern record regardless of their physical order.
@@ -723,9 +728,11 @@ globalThis.WafflePCB = (() => {
     }
     // Mechanical 17-32 have no V7 slot; the V8 table names them by LAYERID 0x1020000 + k. Their objects keep the
     // source layer name (MECHANICAL26), so their names are reported with them (highMechanical), not kept.
-    for(let n=0;p["LAYER_V8_"+n+"NAME"]!=null;n++){
-      const k=Number(p["LAYER_V8_"+n+"LAYERID"])-0x1020000,key="Mechanical "+k;
-      const raw=String(p["LAYER_V8_"+n+"NAME"]).replace(/[\x00-\x1f\x7f]/g,"").trim().slice(0,64);
+    // A file without that table names them in LAYERV7_<n>.
+    const table=p.LAYER_V8_0NAME!=null?"LAYER_V8_":"LAYERV7_";
+    for(let n=0;p[table+n+"NAME"]!=null;n++){
+      const k=Number(p[table+n+"LAYERID"])-0x1020000,key="Mechanical "+k;
+      const raw=String(p[table+n+"NAME"]).replace(/[\x00-\x1f\x7f]/g,"").trim().slice(0,64);
       if(k>=17&&k<=32&&raw&&raw.toLowerCase()!==key.toLowerCase())(out[HIGH]||={})["MECHANICAL"+k]=raw;
     }
     return out;

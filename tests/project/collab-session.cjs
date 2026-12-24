@@ -162,6 +162,36 @@ require("../support/async-suite.cjs")(async () => {
   say("ops", {from: HOST, catchUp: true, to: ME, ops: forgedOther.ops}, HOST);
   assert.equal(item("v1").diameter, 2, "the host's catch-up carries others' edits");
 
+  // A property of a board is one value: of two edits made at once one is kept, and the other's author is told what is lost.
+  {
+    for (const m of ["stackup", "rigid-flex", "diff"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+    const hosts = fn => { const p = hostReplica.project(); fn(p.documents[1]); const b = hostReplica.commit(p); return () => say("ops", clone(b), HOST); };
+    const told = async fn => { notes.length = 0; await fn(); for (let i = 0; i < 5; i++) await tick(); return notes.filter(n => /at the same time/.test(n)); };
+    const catchHostUp = () => { for (const m of sent.filter(m => m.kind === "ops")) hostReplica.receive(clone({from: ME, ops: m.body.ops.filter(op => op.ts.r === ME)}), {author: ME}); sent.length = 0; };
+    const bend = {id: "b1", name: "Fold", a: [5, 0], b: [5, 9], angle: 90, radius: 1, width: 0, dynamic: false}, plate = {id: "s1", name: "Plate", side: "Top", material: "FR-4", thickness: .2, points: [[0, 0], [2, 0], [2, 2]]};
+    const board = () => project.documents[1], stack = clone(globalThis.WaffleStackup.preset(2)); delete stack.derived;
+    hosts(d => { d.stackup = clone(stack); d.outline = [[0, 0], [20, 0], [20, 9], [0, 9]]; })();
+    sent.length = 0;
+    let late = hosts(d => { d.stackup.stiffeners = [plate]; });
+    assert.deepEqual(await told(() => edit(p => { p.documents[1].stackup.bends = [bend]; })), []);
+    // Clocks tie, so the replica id decides; the host's id is the higher one.
+    const one = await told(late);
+    assert.deepEqual([board().stackup.bends, board().stackup.stiffeners.length], [undefined, 1], "one stack is kept whole");
+    assert.deepEqual(one, ["Host changed " + board().name + " at the same time, and their version was kept. Not in it: Bend line Fold added. Make your change again if you still need it."]);
+    catchHostUp();
+    assert.deepEqual(await told(hosts(d => { d.stackup.stiffeners[0].thickness = .3; })), [], "told once");
+    edit(p => { p.documents[1].stackup.bends = [bend]; }); catchHostUp();
+    assert.deepEqual(await told(hosts(d => { d.stackup.bends = []; })), [], "someone who saw the change may undo it");
+    late = hosts(d => { d.outline = [[0, 0], [30, 0], [30, 9], [0, 9]]; });
+    edit(p => { p.documents[1].outline = [[0, 0], [20, 0], [20, 15], [0, 15]]; });
+    assert.match((await told(late))[0], /Not in it: Board outline of .* changed: 20 × 9 mm → 20 × 15 mm/, "so for every property of the board");
+    catchHostUp();
+    late = hosts(d => { d.pcbDrawing = {annotations: {}}; });
+    edit(p => { p.documents[1].pcbDrawing = {annotations: {"components/data#1": []}}; });
+    assert.deepEqual(await told(late), [], "the drawing that holds poured copper is no one's edit");
+    catchHostUp();
+  }
+
   // A shared-restore boundary from anyone but the host is ignored (it would retire personal undo).
   edit(() => { item("v1").y = 9; });
   assert.ok(S.r.canUndo(), "a personal edit to undo");
@@ -265,6 +295,7 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(item("v1").x, 77, "the guest's edit survived");
   // N4: the format stamp is the host's; Mallory's change of it is ignored.
   const stamp = project.formatVersion;
+  malReplica.receive({ops: clone(hostReplica.since(malReplica.vv()))});
   const malStamp = (() => { const q = malReplica.project(); q.formatVersion = "9.0"; q.name = "Stamped"; return malReplica.commit(q); })();
   say("ops", clone(malStamp), MAL);
   assert.equal(project.name, "Stamped");

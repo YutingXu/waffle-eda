@@ -428,7 +428,7 @@ globalThis.WaffleRigidFlex = (() => {
   function setRegions(doc, list, defs) {
     const st = storedStack(doc, defs);
     if (st.bends?.length) {const now = new Map(regionsResolved(doc, defs).bends.map(b => [b.id, b])); st.bends = rewrite(st, "bends", b => ({...b, a:now.get(b.id).a, b:now.get(b.id).b}));}
-    st.regions = S().flexRows("regions", list.map(({implicit, ...r}) => r)).filter(Boolean);
+    st.regions = S().keepUnread("regions", st.regions, S().flexRows("regions", list.map(({implicit, ...r}) => r)).filter(Boolean));
     S().touch(doc);
   }
   // Join neighbouring regions into the first of them, which keeps its name and
@@ -1081,8 +1081,16 @@ globalThis.WaffleRigidFlex = (() => {
     return left < BARE ? left : null;
   }
   const REGION_DRAWING = "Rigid-flex regions";
+  // The mechanical layer the fabrication outputs and the Altium export draw the regions and bend lines on: 15, or the next one that is
+  // not taken(n). A format with fewer layers gives its highest, and the drawing then takes a free one below 15.
+  function drawingNumber(taken, highest = Infinity) {
+    let n = 15;
+    while (taken(n)) n++;
+    if (n > highest) for (let k = 14; k > 1; k--) if (!taken(k)) return k;
+    return n;
+  }
   // File name and X2 function of a coverlay or stiffener film ("Top coverlay" … "Bottom stiffener") or of
-  // the region drawing, which is written as mechanical layer `number` (fab-outputs.js regionDrawingNumber).
+  // the region drawing, which is written as mechanical layer `number` (drawingNumber).
   function filmLayer(key, number = 15) {
     if (key === REGION_DRAWING) return {key, ext:"GM" + number, title:"Mechanical " + number + " (board regions and bend lines)", group:"Rigid-flex", fileFunction:"OtherDrawing,BoardRegions", polarity:"Positive"};
     const [side, kind] = key.split(" "), title = kind === "coverlay" ? "Coverlay" : "Stiffener";
@@ -1304,7 +1312,7 @@ globalThis.WaffleRigidFlex = (() => {
   }
 
   return Object.freeze({regions, misfit, setRegions, splitRegion, mergeRegions, splitPolygon, assignStack, fixRegion, addBend, editBend, removeBend, addStiffener, editStiffener, removeStiffener,
-    regionsResolved, builtStack, regionAt, stacksAlong, piecesAlong, minBendRadius, bendRatios, bansVias, unmarkedFlex, sharedEdges, RATIOS, check, REGION_DRAWING, filmLayer, fabLayers, coverlayOpenings, bareCoverlay, drawingLabels, fabNotes, setPlanning, planning:isPlanning, drawPlanning,
+    regionsResolved, builtStack, regionAt, stacksAlong, piecesAlong, minBendRadius, bendRatios, bansVias, unmarkedFlex, sharedEdges, RATIOS, check, REGION_DRAWING, drawingNumber, filmLayer, fabLayers, coverlayOpenings, bareCoverlay, drawingLabels, fabNotes, setPlanning, planning:isPlanning, drawPlanning,
     cutouts:holes, copperPaths, indexed,
     geometry:Object.freeze({area, inside:inRing, box, segDist, segSegDist, convexOverlap, polyOverlap, areaOverlap, segInside, cuts, gap, boxesMeet}), has:own});
 })();

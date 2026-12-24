@@ -1983,7 +1983,7 @@ globalThis.WaffleStackupUI = (() => {
     d.addEventListener("cancel", closeRequest, true);
     paintViaColumn();
     const why = unreadable(doc), {skipped} = RF.regionsResolved(doc, defs);
-    if (skipped) say("Saved without a usable shape, and dropped when you save: " + skipped + ".", "error");
+    if (skipped) say("Not shown here, and kept when you save, because this version of Waffle cannot read the shape: " + skipped + ".", "error");
     if (why) say(why + " The stack shown is derived from the board, and the saved one can't be changed here.", "error");
     return d;
   }
