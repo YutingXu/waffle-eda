@@ -118,7 +118,7 @@ globalThis.WaffleKeymapEditor = (() => {
     }
     const render=()=>K.keepFocus(pane,draw);
     function draw(){
-      stopEditing();clearTimeout(pending);stale=false;
+      stopEditing();clearTimeout(pending);stale=false;presetPick.value=I.presetName();
       const q=search.value.trim().toLowerCase(),kind=scope.value,problems=issues(),t=api.table();
       const spokenQuery=q.replace(/\bctrl\b/g,"control").replace(/\bcmd\b/g,"command");
       const conflictTotal=new Set([...problems.values()].flat()).size;
@@ -304,10 +304,8 @@ globalThis.WaffleKeymapEditor = (() => {
       try{
         const file=ctx.pickFile?await ctx.pickFile([".waffle-keys",".json"]):await pick();
         if(!file)return;
-        const map=api.readMap(typeof file==="string"?file:await file.text());
-        if(I.userCount()&&!await WaffleShell.confirm("Your custom shortcuts and the key preset are replaced with the ones in this file.",{title:"Import key bindings?",scope:"app",confirmLabel:"Import",danger:true}))return;
-        const problems=api.importJSON(map);
-        presetPick.value=I.presetName();status(problems.length?"Key bindings imported. "+problems.join(" "):"Key bindings imported.");
+        const problems=await api.importAsked(typeof file==="string"?file:await file.text());
+        if(problems)status(problems.length?"Key bindings imported. "+problems.join(" "):"Key bindings imported.");
       }catch(e){status("Import failed: "+e.message);}
     }
     function pick(){
@@ -327,7 +325,9 @@ globalThis.WaffleKeymapEditor = (() => {
     search.oninput=()=>{stopEditing();later();};scope.onchange=render;
     for(const type of ["pointerdown","pointerup","pointercancel"])
       doc.addEventListener(type,()=>{pressed=type==="pointerdown";if(!pressed&&stale)later();},{capture:true,signal:live.signal});
-    off=api.onChange(refresh);
+    // A change of the keys shows at once. A run of commands that register while the app loads draws once.
+    let revision=api.revision;
+    off=api.onChange(()=>{const same=api.revision===revision;revision=api.revision;if(same)later();else refresh();});
     if(ctx.kind==="pcb"||ctx.kind==="schematic")scope.value=ctx.kind;
     if(ctx.query)search.value=ctx.query;
     render();

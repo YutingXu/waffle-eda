@@ -8,7 +8,7 @@ const assert = require("node:assert/strict"), {appFile} = require("../support/ap
 globalThis.performance ??= {now: () => Date.now()};
 for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "board-shape", "rooms", "stackup", "pcb-pours", "pcb-appearance", "query-exchange", "altium-rules", "pcb-draw",
   "component-classes", "net-intent", "signals", "rules", "length-tuning", "design-query-record", "design-query-parser", "design-query-geometry", "design-query-context", "design-query-index",
-  "design-query", "viastack", "polygon-pour", "connectivity", "drc", "drc-pours", "checks", "undo-store", "geometry", "land-contours", "edit-summary", "dfa", "project-session"]) require(appFile(m + ".js"));
+  "design-query", "viastack", "polygon-pour", "connectivity", "drc", "drc-pours", "drc-findings", "checks", "undo-store", "geometry", "land-contours", "edit-summary", "dfa", "project-session"]) require(appFile(m + ".js"));
 const A = Waffle, R = WaffleRules, U = WaffleUndoStore, Q = WaffleDesignQuery, clone = v => JSON.parse(JSON.stringify(v));
 const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 const via = (id, x, y = 0, more) => ({id, kind: "via", layer: "Multi", net: id, x, y, diameter: .6, drill: .3, ...more});

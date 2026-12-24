@@ -48,20 +48,20 @@ function samples() {
   for (const kind of ["schematic", "pcb", "drawing", "panel"]) {
     const capture = {documentId: kind, kind, tool: "select", interactive: false, canvas: true,
       selected: false, selectionCount: 0, rotatable: false, cursorAt: false, canProperties: false,
-      tuning: false, view3d: false, carrying: false, dragging: false, sticky: false, suggestion: false, suggestTab: false, busRouting: false};
+      tuning: false, view3d: false, carrying: false, dragging: false, busy: false, sticky: false, suggestion: false, suggestTab: false, busRouting: false};
     for (const focus of [true, false]) {
       const idle = {...capture, canvas: focus};
       states.push(idle, {...idle, cursorAt: true}, {...idle, selectionCount: 1, selected: true},
         {...idle, selectionCount: 1, selected: true, rotatable: true}, {...idle, selectionCount: 2, selected: true});
       if (!["schematic", "pcb"].includes(kind)) continue;
-      const drag = {...idle, selectionCount: 1, selected: true, carrying: true, dragging: true};
-      states.push(drag, {...drag, sticky: true});
+      const drag = {...idle, selectionCount: 1, selected: true, carrying: true, dragging: true, busy: true};
+      states.push({...idle, busy: true}, drag, {...drag, sticky: true});
       for (const tool of ["pan", "route", "route-diffpair", "place", "label", "sch-place", "move-object",
         "via", "measure", "paste", "length-tune", "length-tune-pair"]) {
         if (kind === "schematic" && ["route-diffpair", "via", "length-tune", "length-tune-pair"].includes(tool)) continue;
         if (kind === "pcb" && tool === "sch-place") continue;
         const route = tool === "route" || tool === "route-diffpair";
-        const active = {...idle, tool, carrying: ["place", "sch-place", "move-object", "paste"].includes(tool), interactive: tool !== "pan", rotatable: ["place", "sch-place", "move-object"].includes(tool),
+        const active = {...idle, tool, carrying: ["place", "sch-place", "move-object", "paste"].includes(tool), interactive: tool !== "pan", busy: tool !== "pan", rotatable: ["place", "sch-place", "move-object"].includes(tool),
           canProperties: kind === "pcb" ? route || tool === "via" : ["place", "sch-place", "label"].includes(tool),
           tuning: tool.startsWith("length-tune")};
         states.push(active);
@@ -214,6 +214,8 @@ for (const preset of presets) {
           const {fired, claimed} = replay(record, sequence, state, mac);
           const last = fired.at(-1);
           if (claimed && last === record.id) seen = true;
+          // Space turns what is selected when it is tapped, and pans when it is held.
+          else if (record.id === "pan-hold" && /^rotate-/.test(last)) assert.ok(keymap.pansToo(keyEvent(record.key, sequence[0], mac, canvas), state), label);
           // A visible router suggestion may intentionally take priority over the ordinary key.
           else if (!record.command.priority && intents.get(last)?.priority) continue;
           else problems.push(`${label}: ${record.key} (${record.id}) in ${state.kind}/${state.tool} fired ${fired.join(", ") || "nothing"}`);

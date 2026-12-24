@@ -75,7 +75,7 @@ globalThis.WaffleActiveBar = (() => {
     // import or Reset all that changes the bar or its faces redraws it, also before the bar code loads.
     const t = G.WaffleI18n?.define?.({"bars.toolbars": "Toolbars"}) || (() => "Toolbars");
     G.WaffleLazy.need("WafflePrefs").then(P => {
-      P.registerPage?.({id:"toolbars", title:t("bars.toolbars"), order:4.2, keywords:"toolbars active bar status bar customise customize buttons tools flyout overflow macros coordinates grid snap zoom problems",
+      P.registerPage?.({id:"toolbars", title:t("bars.toolbars"), order:4.2, follows:true, keywords:"toolbars active bar status bar customise customize buttons tools flyout overflow macros coordinates grid snap zoom problems",
         resetKeys:["workbench.bars", "workbench.barFaces", "workbench.statusBar"], render(c, api) {
           // A body Preferences discards before the page code loads (a search's) is not drawn.
           let stop = null, gone = false;

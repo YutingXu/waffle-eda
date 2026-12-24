@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const mod of ["model","parts","board-shape","rooms","stackup","query-exchange","altium-rules","component-classes","pcb-draw",
-  "nav-common","spatial","connectivity","net-intent","signals","rules","altium-rule-conversion","project-rules","drc","checks","drc-view","drc-certs",
+  "nav-common","spatial","connectivity","net-intent","signals","rules","altium-rule-conversion","project-rules","drc","drc-findings","erc-findings","checks","drc-view","drc-certs",
   "sch-objects","hierarchy","net-ties","multichannel","messages","erc","undo-store","xsignals","pcb-import","io"]) require(require("../support/app-source-paths.cjs").appFile(mod+".js"));
 require("../support/drc-geometry.cjs");
 const R = WaffleRules, E = WaffleERC, U = WaffleUndoStore, rec = source => ({languageVersion:1,source}), defs = new Map();
