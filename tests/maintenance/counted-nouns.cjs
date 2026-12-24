@@ -1,10 +1,12 @@
 "use strict";
 // Counted nouns: a number joined to a fixed plural ("1 pins"). Counted here, in app/ and mcp/ scripts:
 //   n + " pins", `${n} pins`, n + (a ? " pins" : " pads") and a message "{count} pins", with n a count by its name,
-//   its .length or .size, or a number assigned to it in the file.
+//   its .length or .size, a member named like a result (r.placed, s.records), or a number assigned to it in the file
+//   (= 0, = x || 0).
 // Not counted: a statement (or the if around it) that compares the same n with 1, a message with a _one or .one
-// partner, a constant (MAX_SETS, 12), and NEVER_ONE below. Way out: WaffleI18n.plural(n, "pin"), guarded with English
-// beside it where MCP or a worker runs the script without the shim, or a _one and _other pair of messages.
+// partner, a constant (MAX_SETS, 12), a name with no such sign of a number, and NEVER_ONE below.
+// Way out: WaffleI18n.plural(n, "pin"), guarded with English beside it where MCP or a worker runs the script without
+// the shim, or a _one and _other pair of messages.
 // Known cases are in counted-nouns-baseline.json, which may only shrink (tests/support/ratchet.cjs). Node only: the
 // JavaScriptCore shim cannot list mcp/.
 const assert = require("node:assert/strict");
@@ -20,6 +22,7 @@ const NEVER_ONE = {
   "copper layers": "a board has at least two (stackup.js)",
 };
 const COUNT = /^(?:n|num|qty|quantity)$|^total|(?:count|total)$/i, LIMIT = /^(?:[A-Z][A-Z\d_]+|L|limits?)$/;
+const RESULT = /(?:ed|done|[a-hj-rtv-z]s)$/; // a member only: a plain name in -ed or -s is as often a word
 const WRAPPER = /^(?:String|Number|number|num|fmt|format|toLocaleString|toString)$/;
 // Words that end the noun's phrase, and words in -s that are not plural nouns.
 const BREAK = /^(?:of|the|a|an|in|to|from|with|and|or|on|at|for|by|that|are|were|have|not|per|is|was|has|does|its|as|always|no|mm|vs|canvas|needs|appears|applies|belongs|declares|extends|requires|returns|takes|overlaps)$/;
@@ -42,7 +45,7 @@ function joins(src) {
     if (P(k + 1, "++") || P(k - 1, "++")) numbers.add(t.v);
     else if (P(k + 1, "=") || P(k + 1, ":")) {
       const e = S.exprEnd(k + 2);
-      if (e === k + 2 && tok[e].t === "num" || size(e)) numbers.add(t.v);
+      if (tok[e]?.t === "num" && (e === k + 2 || P(e - 1, "||") || P(e - 1, "??")) || size(e)) numbers.add(t.v);
     }
   });
   const start = k => { // the first token of the operand that ends at k
@@ -61,8 +64,8 @@ function joins(src) {
     }
     if (size(b)) return [a, b];
     const v = tok[b].v;
-    if (!I(b) || /^(?:name|letter)$/.test(v) || LIMIT.test(v) || LIMIT.test(tok[a].v)) return null;
-    return COUNT.test(v) || numbers.has(v) || noun.split(/[ (]/).some(w => w.replace(/s$/, "") === v.replace(/s$/, "")) ? [a, b] : null;
+    if (!I(b) || /^(?:name|letter)$/.test(v) || tok.slice(a, b + 1).some(t => LIMIT.test(t.v))) return null;
+    return COUNT.test(v) || b > a && RESULT.test(v) || numbers.has(v) || noun.split(/[ (]/).some(w => w.replace(/s$/, "") === v.replace(/s$/, "")) ? [a, b] : null;
   };
   // Whether the statement up to token k, or one around it in the same function, compares the count with 1.
   const singular = (k, [a, b]) => {
@@ -103,10 +106,12 @@ assert.deepEqual(of('a.textContent = pins.length + " pins"; b(`${doc.items.lengt
   ["pins.length pins", "doc.items.length open pads", "r.count vias", "made.length pins"]);
 assert.deepEqual(of('let moved = 0; say(moved + " locked parts"); say((r.nets || []).length + " net(s)"); say(s.layers + " layers"); say(n + " " + (all ? "nets" : "parts"));'),
   ["moved locked parts", "(r.nets||[]).length net(s)", "s.layers layers", "n nets", "n parts"]);
+assert.deepEqual(of('say("Place " + s.placed + " vias"); say(stats.records + " test points"); say(`${v.done} iterations`); const hits = m.get(k) || 0; say(hits + " violations");'),
+  ["s.placed vias", "stats.records test points", "v.done iterations", "hits violations"]);
 assert.deepEqual(of('define({"a.row": "{count} rows", "a.net_one": "{count} net", "a.net_other": "{count} nets", "a.name": "{name} has pins"});'), ["{count} rows"]);
 assert.deepEqual(of('say(n === 1 ? "1 pin" : n + " pins"); if (v.length > 1) { const k = 0; say(v.length + " nets"); } if (n === 1) one(); else say(n + " pins");'), []);
 assert.deepEqual(of('say(v.length + " net" + (v.length === 1 ? "" : "s") + ", " + r.length + " rules"); if (n > 1) on(() => { say(n + " pins"); });'), ["r.length rules", "n pins"]);
-assert.deepEqual(of('say(name + " pins"); say(MAX_SETS + " sets"); say(12 + " pins"); say(n + " of the pins"); say(n + " ms"); say(plural(n, "pin")); say((k + 1) + " pins");'), []);
+assert.deepEqual(of('say(name + " pins"); say(MAX_SETS + " sets"); say(C.LIMITS.authors + " editors"); say(part.ref + " pins"); say(12 + " pins"); say(n + " of the pins"); say(n + " ms"); say(plural(n, "pin")); say((k + 1) + " pins");'), []);
 
 const {files, source} = appScripts(), mcp = path.join(__dirname, "../../mcp"), found = new Map();
 const scripts = [...files.map(f => ["app/" + f, source(f)]),
