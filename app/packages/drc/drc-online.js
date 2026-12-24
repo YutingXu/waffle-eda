@@ -622,7 +622,8 @@ globalThis.WaffleDRCOnline = (() => {
     const initState = (doc, defs, rules, rulesSig, deps, extra) => {
       const plane = planeKeeper(doc, defs);
       features?.layers(extra.stackKeys);
-      return state = {rulesSig, rulesObj: rules, lib: defs, ...deps, ...extra, certs: null, plane, planeSig: plane.text(), order: globalThis.WaffleSpatial.boardOrder(doc)};
+      return state = {rulesSig, rulesObj: rules, lib: defs, ...deps, ...extra, certs: null, plane, planeSig: plane.text(), order: globalThis.WaffleSpatial.boardOrder(doc),
+        inputs: R().kit.boardInputs(doc, defs, extra.stackKeys)};
     };
     // journal: the one this pass reads the board's edits from, for checks that cache on its versions
     // (Current Capacity's PDN currents).
@@ -755,9 +756,10 @@ globalThis.WaffleDRCOnline = (() => {
       // The objects by id and place, and the plane summary, follow the edits.
       state.order.follow(S.objects, reader.store.orderedItemChanges?.(doc, reader.cursor.seq, id => state.order.has(id)) ?? null);
       state.plane.follow(S.objects, !S.outside || S.outside.pours || state.copper !== deps.copper);
-      // A copper layer first used, or used no more, gives every stacked via and pad of the board another land.
+      // What no edited row says (rules.js boardInputs; the board dependencies were compared above).
       state.layers.follow(S.objects);
-      if (String(state.layers.list(defs)) !== String(state.stackKeys.layers)) return rebuild("copper layers changed");
+      const moved = R().kit.inputMoved(state.inputs, R().kit.boardInputs(doc, defs, {layers: state.layers.list(defs)}));
+      if (moved) return rebuild(moved + " changed");
       // The engine has read the journal up to here. A caller's journal that can now place the board
       // takes over from the engine's own (a board first checked before its journal knew it).
       const advance = () => {
@@ -1120,8 +1122,9 @@ globalThis.WaffleDRCOnline = (() => {
       violations:() => state?.violations || [], netWide:() => state?.netWide || [], preview, checkNets,
       types, at:() => state?.at, pending:() => (state?.pending || []).reduce((n, p) => n + p.length, 0),
       wantsStore, buildStore, store:() => state?.certs || null,
-      // The board's objects at journal position seq (WaffleSpatial.boardObjects), for the pour checker's and the extras' run at it.
-      board:(doc, seq) => state?.doc === doc && state.boxes && seq != null && state.at === seq ? globalThis.WaffleSpatial.boardObjects(state.order, state.boxes, spatialFor(state.boxes, unchanged)) : null,
+      // The board's objects at journal position seq (WaffleSpatial.boardObjects) and its copper layers, for the pour checker's and the extras' run at it.
+      board:(doc, seq) => state?.doc === doc && state.boxes && seq != null && state.at === seq ?
+        {...globalThis.WaffleSpatial.boardObjects(state.order, state.boxes, spatialFor(state.boxes, unchanged)), ...state.stackKeys} : null,
       // What the engine keeps of the board, for a test to compare with a fresh engine's: each object's extent.
       extents:() => state?.boxes || null};
   }

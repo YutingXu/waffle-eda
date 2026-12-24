@@ -117,6 +117,27 @@ test("a refill's new copper is compared with every object near it, wherever its 
   }
 });
 
+test("copper that comes within the rule of an object it does not reach is found", () => {
+  // The poured copper's edge moves by 0.1 mm toward a via, which stays outside the box of what changed.
+  const D = WaffleDRCOnline, defs = new Map(), doc = board(.2), book = R.migrate(rules(.2)), item = doc.items.find(i => i.id === "pour"), session = P.session();
+  const edge = x => PP.repourAll({...doc, items: [{...PP.make([[2, 2], [x, 2], [x, 12], [2, 12]], {net: item.net, layer: item.layer, clearance: .2, removeDeadCopper: false}), id: "pour"}]}, defs, {reuse: false}).regions;
+  doc.items = [item, {id: "v", kind: "via", net: "SIG", layer: "Multi", x: 10.55, y: 7, diameter: .6, drill: .3}];
+  let seq = 0;
+  const check = pours => {
+    doc.pcbDrawing = {...doc.pcbDrawing, pours};
+    const it = session.steps(doc, defs, book, {key: "board", seq: seq++, changes: {ids: new Set(), items: new Map()}, board: WaffleSpatial.boardObjects(WaffleSpatial.boardOrder(doc), new Map(doc.items.map(i => [i.id, D.extent(i, doc, defs)])))});
+    let step = it.next(); while (!step.done) step = it.next();
+    assert.deepEqual(step.value.violations, P.verify(doc, defs, book).violations);
+    return step.value;
+  };
+  const away = edge(10), close = edge(10.1);
+  assert.ok(away.length && close.length);
+  check(away); assert.equal(check(away).violations.length, 0);
+  for (const {boxes} of WafflePCBPours.copperChange(away, close).changes) for (const b of boxes) assert.ok(b[2] < 10.25, "the change is short of the via: " + b);
+  const r = check(close);
+  assert.deepEqual([r.mode, r.violations.map(v => v.otherId)], ["incremental", ["v"]]);
+});
+
 test("only rule scopes read by pour clearance invalidate its incremental index", () => {
   const scope = WaffleDesignQueryRecord.selector("componentclass", "All Components");
   for (const [type, expected] of [["matchedLengths", "incremental"], ["clearance", "full"]]) {

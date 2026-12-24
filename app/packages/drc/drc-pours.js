@@ -369,6 +369,7 @@ globalThis.WaffleDRCPours = (() => {
       return byItem;
     }
     // Whether a box of the board's objects holds an object's copper; one it does not hold is asked of every query.
+    // (To 1e-6 mm: a finding is short of its clearance by more than EPS, ten times that, so its box is found.)
     const holds = (b, recs) => !!b && recs.every(({box}) => b[0] - 1e-6 <= box[0] && b[1] - 1e-6 <= box[1] && b[2] + 1e-6 >= box[2] && b[3] + 1e-6 >= box[3]);
     const around = recs => recs.reduce((b, {box}) => [Math.min(b[0], box[0]), Math.min(b[1], box[1]), Math.max(b[2], box[2]), Math.max(b[3], box[3])], [Infinity, Infinity, -Infinity, -Infinity]);
     // Only Clearance rules, including the rules their predicates depend on, can change a pour finding.
@@ -435,12 +436,13 @@ globalThis.WaffleDRCPours = (() => {
       const narrow = !scope.all && !named.some(id => polygons.has(id));
       // The definitions are compared by the library version in o.key (the editor builds a new index
       // whenever the journal's outer count moves, with the same definitions).
-      const same = !!st && st.doc === doc && o.key != null && st.key === o.key && st.rulesSig === rulesSig &&
+      const inputs = K.boardInputs(doc, defs, {key: o.key, layers: o.board?.layers}), moved = st?.inputs && K.inputMoved(st.inputs, inputs);
+      const same = !!st && st.doc === doc && o.key != null && !moved && st.rulesSig === rulesSig &&
         st.polySig === polySig && st.reach === reach && st.planes === planeIds.size > 0 && ids instanceof Set && !st.cold && !o.board === !!st.own && narrow;
       const copper = same ? all === st.pours ? {changes: [], same: true} : P().copperChange?.(st.pours, all) : null;
       // Why this run is a full one (reported with its result).
       const why = copper ? null : !st ? "first run" : st.cold ? "the run that builds the index" : st.doc !== doc ? "another board" :
-        o.key == null || st.key !== o.key ? "board dependencies changed" : st.rulesSig !== rulesSig ? "rules changed" : st.polySig !== polySig ? "polygons changed" :
+        o.key == null ? "board dependencies changed" : moved ? moved + " changed" : st.rulesSig !== rulesSig ? "rules changed" : st.polySig !== polySig ? "polygons changed" :
         st.reach !== reach || st.planes !== planeIds.size > 0 ? "clearance reach changed" : !(ids instanceof Set) ? "change history unavailable" :
         scope.all ? "rule scopes: " + scope.why : !narrow ? "a rule scope names a pour" : !same ? "the board's objects from another reader" : "poured copper replaced";
       // Everything a run reads is taken when it starts (the regions, the extracted objects, the board
@@ -510,16 +512,17 @@ globalThis.WaffleDRCPours = (() => {
         const found = new Set();
         for (const {layer, boxes} of copper.changes) {
           const idx = K.copperIndex(layer);
+          if (idx == null) continue;   // (region() measures nothing there)
           for (const box of boxes) {
             const q = [box[0] - reach, box[1] - reach, box[2] + reach, box[3] + reach];
             // (of a part of many pads, those near the change alone: the others need no measuring again)
-            const hit = rec => (idx == null || idx >= rec.span[0] && idx <= rec.span[1]) &&
+            const hit = rec => idx >= rec.span[0] && idx <= rec.span[1] &&
               !(rec.box[0] > q[2] || rec.box[2] < q[0] || rec.box[1] > q[3] || rec.box[3] < q[1]);
-            for (const id of [...board.near([q[0] - 2e-6, q[1] - 2e-6, q[2] + 2e-6, q[3] + 2e-6]), ...st.loose]) {
+            for (const id of [...board.near(q), ...st.loose]) {
               if (found.has(id)) continue;
               // (a track on another layer has no copper here: its records are not made)
               const item = order.get(id), on = item?.kind === "track" ? K.copperIndex(item.layer) : null;
-              if (on != null && idx != null && on !== idx) continue;
+              if (on != null && on !== idx) continue;
               let every = true;
               for (const rec of recordsOf(id)) if (hit(rec)) again.add(rec.ref); else every = false;
               if (every) found.add(id);
@@ -587,7 +590,7 @@ globalThis.WaffleDRCPours = (() => {
       // is opened and only looked at holds no earlier copper. The next run is then a full one that keeps its
       // findings, so every later edit is re-checked incrementally.
       const read = {source, n: source.length, regions, polygons: board, ties, rules, position: positions};
-      st = st ? {doc, defs, key: o.key, seq: o.seq ?? null, cursor, rulesSig, polySig, reach, planes: planeIds.size > 0, pours: all, own, read, ...next} :
+      st = st ? {doc, defs, inputs, seq: o.seq ?? null, cursor, rulesSig, polySig, reach, planes: planeIds.size > 0, pours: all, own, read, ...next} :
         {cold: true, seq: o.seq ?? null, cursor};
       return {...done(checked, mode), objects, ...(why && mode === "full" && {why})};
     }

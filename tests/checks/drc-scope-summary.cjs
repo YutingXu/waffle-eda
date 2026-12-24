@@ -459,6 +459,29 @@ test("a signal rerouted by a part edit: the nets that joined or left a class are
   }
 });
 
+test("a net that joins a class by a part's edit has its pour findings, with no copper refilled and no track edited", () => {
+  const {doc, project, defs} = lane(), rules = R.stored(doc, project), cap = doc.items.find(i => i.ref === "C1"), nets = cap.pinNets;
+  for (const given of [true, false]) {
+    const engine = V.online(), session = DP.session();
+    cap.pinNets = {...nets, 2: "ALT"}; U.reset(); U.touch(project); U.sync(project);
+    const check = () => {
+      U.touch(project); U.sync(project);
+      const v = U.documentVersions(doc, project, true), ch = U.changed(doc, engine.at(), 8192);
+      engine.update(doc, defs, rules, {from: engine.at(), to: ch.seq, ids: ch.ids, items: ch.items, outer: [v.floor, v.outer, v.project, v.parameters, v.library].join("/"), library: v.library, pours: v.pours, floor: v.floor, project, journal: U});
+      const it = WaffleDRCOnline.pourSteps(session, doc, defs, rules, project, {...v, seq: ch.seq}, U, null, given ? engine.board(doc, ch.seq) : null);
+      let x = it.next(); while (!x.done) x = it.next();
+      assert.deepEqual(x.value.violations.map(key), DP.verify(doc, defs, rules, {project}).violations.map(key));
+      return x.value;
+    };
+    check(); const before = check().violations.map(key);
+    cap.pinNets = nets;
+    const r = check();
+    assert.equal(r.mode, "incremental");
+    assert.notDeepEqual(r.violations.map(key), before);
+    assert.ok(r.violations.some(v => v.otherId === "t-TX_P_C0" && v.ruleId === "tagged"), JSON.stringify(r.violations.map(v => [v.otherId, v.ruleId])));
+  }
+});
+
 test("a reader the scope table's memory no longer reaches checks the whole board, and says why", () => {
   const S = small(rng(21), "bound"), {doc, project, defs} = S;
   U.reset(); U.touch(project); U.sync(project);

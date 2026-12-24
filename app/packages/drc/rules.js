@@ -3035,6 +3035,16 @@ globalThis.WaffleRules = (() => {
     else for(const i of doc.items){for(const l of [i.layer,i.fromLayer,i.toLayer])if(copperIndex(l)!=null)s.add(l);}
     return [...s].sort((a,b)=>copperIndex(a)-copperIndex(b));
   }
+  // What a check kept between edits (the online engine and its boxes, the pour clearance session, the track end
+  // checks) reads that no edited row says: by name, for a comparison at every update. One that moved is a whole pass.
+  //   copper layers: those in use and their order, from the stored stack or, without one, from every object,
+  //     footprint and pour. They say which lands a stacked via or pad has, however far away the edit is.
+  //   lettering: the glyph source and the module that draws it. A text's box and copper follow it.
+  //   board dependencies (key): what the journal counts (the library, the project, the board's own fields).
+  // layers: the board's, where a caller keeps them (drc-online.js layerKeeper).
+  const boardInputs=(doc,defs,{key=null,layers=boardLayers(doc,defs)}={})=>
+    ({"copper layers":String(layers),"lettering":globalThis.WafflePCBText?.lettering()??null,"board dependencies":key});
+  const inputMoved=(was,now)=>Object.keys(now).find(k=>was[k]!==now[k])??null;
 
   // The DRC feature kit (as WaffleConnectivity.kit): feature extraction, the broad phase, exact gaps and
   // rule resolution, for checks outside drc() (drc-pours.js, the certificate store) without source patches.
@@ -3427,7 +3437,7 @@ globalThis.WaffleRules = (() => {
       size:()=>held.size
     });
   }
-  const kit=Object.freeze({featureTable,membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,thermalTargets,EPS});
+  const kit=Object.freeze({featureTable,boardInputs,inputMoved,membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,thermalTargets,EPS});
   return {kit,defaults,validate,setAside,check,make,placeRule,precedence,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,normalize,effective,drc,shortFindings,unroutedFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,

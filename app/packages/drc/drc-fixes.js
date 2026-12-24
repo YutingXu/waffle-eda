@@ -259,7 +259,8 @@ globalThis.WaffleDRCFixes = (() => {
     // nets ("" for none), a polygon or filled shape under its net when it has one. Nothing else is copper here.
     const copperNets = (item, nets) => item.kind === "part" || item.kind === "track" || item.kind === "via" || item.kind === "pad" ? nets :
       (item.kind === "polygon" || item.kind === "graphic" && item.fill) && nets[0] ? nets : NONE;
-    // What an end can touch of an object lies in its copper box.
+    // What an end can touch of an object lies in its copper box, on the copper layers of this position (st.copper:
+    // the edit summary's own reading of them can be from before the layer was first used).
     const reachBox = b => b && [b[0] - 1e-5, b[1] - 1e-5, b[2] + 1e-5, b[3] + 1e-5];
     const copperBox = (item, doc, defs) => reachBox(globalThis.WaffleEditSummary.box("copper", item, doc, defs, st.copper));
     const overlaps = (a, b) => !!a && !!b && a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
@@ -268,8 +269,9 @@ globalThis.WaffleDRCFixes = (() => {
     // The copper objects of the board by net (st.members). Where they are is asked of the board's objects
     // (WaffleSpatial.boardObjects), which has a box for each: the online engine's, or the extras' own (st.own). A
     // query is wider by the most an object's copper stands out of its box there (st.slack: vias and arcs do by a little).
-    // One that stands out by more than SLACK is kept with its box (st.loose) and asked of every query, and so is a
-    // polygon: its extent is its poured copper, which can lie within the outline an end is compared with, and moves with a refill.
+    // One that stands out by more than SLACK is kept with its box (st.loose), and so is a polygon: its extent is its
+    // poured copper, which can lie within the outline an end is compared with, and moves with a refill. An update that
+    // asks makes an index of these boxes for itself (board.loose).
     const SLACK = 1;
     function index(id, item, nets, box, board) {
       for (const n of nets) { let m = st.members.get(n); if (!m) st.members.set(n, m = new Set()); m.add(id); }
@@ -277,6 +279,7 @@ globalThis.WaffleDRCFixes = (() => {
       if (box && (item.kind === "polygon" || !(out <= SLACK))) st.loose.set(id, box);
       else st.slack = Math.max(st.slack, out);
       if (item.kind === "track") st.maxW = Math.max(st.maxW, (item.width || 0) / 2);
+      if (box) { const a = st.area; a[0] = Math.min(a[0], box[0]); a[1] = Math.min(a[1], box[1]); a[2] = Math.max(a[2], box[2]); a[3] = Math.max(a[3], box[3]); }
     }
     function unindex(id, nets) {
       for (const n of nets) { const m = st.members.get(n); if (m) { m.delete(id); if (!m.size) st.members.delete(n); } }
@@ -293,17 +296,19 @@ globalThis.WaffleDRCFixes = (() => {
       const visit = id => {
         if (!members.has(id) || !want(id, board.order.get(id))) return;
         let box = board.reach.get(id);
-        if (box === undefined) board.reach.set(id, box = st.loose.get(id) ?? copperBox(board.order.get(id), board.doc, board.defs));
+        if (box === undefined) board.reach.set(id, box = copperBox(board.order.get(id), board.doc, board.defs));
         if (!overlaps(box, b)) return;
         const level = LEVELS.findIndex(s => (Math.floor(box[2] / s) - Math.floor(box[0] / s) + 1) * (Math.floor(box[3] / s) - Math.floor(box[1] / s) + 1) <= 64), s = LEVELS[level];
         found.push({id, level: s ? level : LEVELS.length, x: s ? Math.floor(Math.max(b[0], box[0]) / s) : 0, y: s ? Math.floor(Math.max(b[1], box[1]) / s) : 0, late: st.late.get(id) ?? 0});
       };
-      // (a wide box, a pour's, holds much of the board and of every other net: the net's own objects are fewer)
-      if (Math.max(b[2] - b[0], b[3] - b[1]) > LEVELS[1]) for (const id of members) visit(id);
+      // (a large box, a pour's, holds objects of every net: the net's own can be fewer than its share of the board's)
+      const size = q => (q[2] - q[0]) * (q[3] - q[1]);
+      if (members.size < board.size() * size(b) / size(st.area)) for (const id of members) visit(id);
       else {
-        for (const id of st.loose.keys()) visit(id);
+        board.loose ??= globalThis.WaffleSpatial.create([...st.loose.keys()], id => st.loose.get(id), LEVELS[0]);
+        for (const id of board.loose.query(b)) visit(id);
         const w = st.slack;
-        for (const id of board.near([b[0] - w, b[1] - w, b[2] + w, b[3] + w])) if (!st.loose.has(id)) visit(id);
+        for (const id of board.near([b[0] - w, b[1] - w, b[2] + w, b[3] + w])) visit(id);
       }
       const rank = board.order.ranks();
       found.sort((p, q) => q.level - p.level || p.x - q.x || p.y - q.y || p.late - q.late || rank.get(p.id) - rank.get(q.id));
@@ -330,8 +335,8 @@ globalThis.WaffleDRCFixes = (() => {
       const ob = obsoletePartOf(doc, defs, part); if (ob) { st.byObsolete.set(id, ob); add(ob); }
     }
     // given: the board's objects at the journal's position (boardObjects); without them the extras keep their own.
-    function full(doc, defs, cursor, given) {
-      st = {cursor, defs, own: null, twice: false, members: new Map(), loose: new Map(), late: new Map(), turn: 0, slack: 0, maxW: 0,
+    function full(doc, defs, cursor, given, inputs) {
+      st = {cursor, defs, inputs, own: null, twice: false, members: new Map(), loose: new Map(), late: new Map(), turn: 0, slack: 0, area: [Infinity, Infinity, -Infinity, -Infinity], maxW: 0,
         byTrack: new Map(), byPart: new Map(), byObsolete: new Map(), out: [], at: new Map(), copper: WaffleLandContours.copperLookup(doc, defs)};
       const S = globalThis.WaffleEditSummary, court = courter(doc), seen = new Map(), boxes = new Map();
       const board = given || {box: id => boxes.get(id)};
@@ -390,7 +395,9 @@ globalThis.WaffleDRCFixes = (() => {
       const env = store ? {store, project: journal.project, defs, settle: journal.settle !== false} : null;
       const S = env && st?.cursor ? E.of(doc, st.cursor, env) : null, cursor = S ? S.cursor : env ? E.cursor(doc, env) : null;
       // (st.loose is by the boxes of the board's objects it was found with: given ones or its own.)
-      if (!st || st.twice || !journal?.board === !st.own || !S?.outside || defs !== st.defs || outsideMoved(S.outside)) full(doc, defs, cursor, journal?.board);
+      const inputs = R().kit.boardInputs(doc, defs, {layers: journal?.board?.layers});
+      if (!st || st.twice || !journal?.board === !st.own || !S?.outside || defs !== st.defs || outsideMoved(S.outside) || R().kit.inputMoved(st.inputs, inputs))
+        full(doc, defs, cursor, journal?.board, inputs);
       else if (S.objects.size) {
         // The board's objects at this position, and the reach boxes read of them in this update.
         if (st.own) st.own.order.follow(S.objects, store.orderedItemChanges?.(doc, st.cursor.seq, id => st.own.order.has(id)) ?? null);
@@ -408,7 +415,7 @@ globalThis.WaffleDRCFixes = (() => {
         for (const [id, o] of S.objects) {
           const was = o.was, live = o.now ? S.items.get(id) : null;
           const wasNets = was ? copperNets(was.item, was.nets) : NONE, nowNets = live ? copperNets(live, o.now.nets) : NONE;
-          const wasBox = wasNets.length ? reachBox(o.was.box()) : null, nowBox = nowNets.length ? reachBox(o.now.box()) : null;
+          const wasBox = wasNets.length ? copperBox(was.item, doc, defs) : null, nowBox = nowNets.length ? copperBox(live, doc, defs) : null;
           if (wasNets.length) unindex(id, wasNets);
           st.own?.set(id, live ? nowBox : undefined);
           st.late.set(id, ++st.turn);

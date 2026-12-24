@@ -103,6 +103,25 @@ function run(doc, defs, project, rounds, label) {
   board.set("a", [50, 50, 51, 51]); board.set("b", undefined); board.set("c", [0, 0, 1, 1]);
   assert.deepEqual([board.near([0, 0, 1, 1]), board.near([50, 50, 51, 51]), board.size(), board.box("b")], [["c"], ["a"], 2, undefined]);
   console.log("ok - a board's objects are found where they are after an edit");
+  // Their order follows the journal: an object added at the end takes the next rank and one that leaves gives its own
+  // up, without reading the board again (the same ranks, kept). It is read again where the journal's word is not enough:
+  // two objects under one id, before the edit or after it.
+  const doc = {items: ["a", "b", "c"].map(id => ({id}))}, order = WaffleSpatial.boardOrder(doc), ranks = order.ranks();
+  const list = () => [...order.ranks()].sort((p, q) => p[1] - q[1]).map(([id]) => id);
+  const follow = (items, changed, append) => { doc.items = items; order.follow(new Map(changed.map(id => { const live = items.find(i => i.id === id); return [id, {now: live || null, live}]; })), {append}); };
+  const [a, b, c] = doc.items, d = {id: "d"}, twin = {id: "a", twin: true};
+  follow([a, b, c, d], ["d"], [d]); assert.deepEqual(list(), ["a", "b", "c", "d"]);
+  follow([a, c, d], ["b"], []); assert.deepEqual(list(), ["a", "c", "d"]);
+  assert.equal(order.ranks(), ranks, "the board is not read again");
+  assert.deepEqual(order.pick(new Set(["d", "a", "b"])), [a, d]);
+  follow([a, c, d, twin], ["a"], []); assert.notEqual(order.ranks(), ranks, "a second object under one id");
+  assert.deepEqual(order.pick(new Set(["a", "d"])), [a, d, twin], "both objects under the id");
+  follow([a, c, d], ["a"], []); assert.deepEqual(list(), ["a", "c", "d"], "one of them left");
+  console.log("ok - the board's order follows the journal, and is read again where two objects share an id");
+  // An engine that could not read the objects' extents (no resolved geometry is loaded here) has none to give.
+  const p = Waffle.project("No extents"), pcb = p.documents.find(x => x.kind === "pcb"), E = WaffleDRCOnline.create({});
+  E.update(pcb, new Map(), WaffleRules.defaults(), {project: p, to: 7});
+  assert.deepEqual([E.at(), E.extents(), E.board(pcb, 7)], [7, null, null]);
 }
 {
   // The extras ask for the objects near an edit: the online engine's (its boxes are extents; a poured polygon's is
@@ -165,6 +184,18 @@ function run(doc, defs, project, rounds, label) {
     via.x += .01;
     assert.deepEqual(edit(via), ["long", "first", "second", "edited", "low", "right"]);
   }
+  // About the origin as anywhere: the cells (-2, 1), (0, 1) and (1, -2) in the order of x.
+  {
+    const d = Waffle.sheet("pcb", "Origin"), defs = new Map(), track = (id, x, y) => ({id, kind: "track", layer: "Top", width: .2, net: "A", points: [[x, y], [x * 3, y * 3]]});
+    d.outline = [[-300, -300], [300, -300], [300, 300], [-300, 300]];
+    const via = {id: "via", kind: "via", x: 0, y: 0, diameter: 6, drill: 5, layer: "Multi", net: "A"};
+    d.items.push(via, track("right", 2.6, -2.6), {...track("middle", 0, 3.05), points: [[1, 3.05], [1, 9]]}, track("left", -2.6, 2.6));
+    for (let k = 0; k < 70; k++) d.items.push({id: "f" + k, kind: "via", x: 5 + k * 4, y: 90, diameter: .6, drill: .3, layer: "Multi", net: "A"});
+    const project = {format: "atrium", name: "Origin", library: [], documents: [d]}, E = F.extras(), journal = {store: U, project};
+    U.reset(); U.touch(project); U.sync(project); E.update(d, defs, null); E.update(d, defs, journal);
+    via.x += .01; U.record(project, {doc: d, items: [via]});
+    assert.deepEqual(E.update(d, defs, journal).filter(v => v.end === -1 || v.id === "middle").map(v => v.id), ["left", "middle", "right"]);
+  }
   console.log("ok - the findings around an edit join the list in the order of the places they are found in");
 }
 {
@@ -209,6 +240,39 @@ function run(doc, defs, project, rounds, label) {
     assert.equal(E.state().loose.size, asked);
   }
   console.log("ok - copper that stands out of the board's box of its object is found");
+}
+{
+  // A board of many poured polygons: a query looks at the objects near it, not at every polygon or every object of the
+  // net. For an edit of a via, of a part wider than a pour's tile, and of every polygon (a Repour All).
+  const d = Waffle.sheet("pcb", "Tiles"), defs = new Map(), T = 20, tile = 10, net = k => k % 3 ? "S" + k % 7 : "GND";
+  defs.set("row", {id: "row", name: "row", pins: [], footprint: {pads: Array.from({length: 60}, (_, k) => ({number: String(k + 1), x: k * .4 - 12, y: 0, w: .2, h: .2, shape: "rect", layer: "Top"})), shapes: []}});
+  d.outline = [[0, 0], [T * tile, 0], [T * tile, T * tile], [0, T * tile]];
+  for (let k = 0; k < 10000; k++) {
+    const x = 1 + k % 100 * 2, y = 1 + Math.floor(k / 100) * 2;
+    d.items.push(k % 2 ? {id: "v" + k, kind: "via", x, y, diameter: .5, drill: .2, layer: "Multi", net: net(k)} : {id: "t" + k, kind: "track", layer: "Top", width: .15, net: net(k), points: [[x, y], [x + .6, y]]});
+  }
+  d.items.push({id: "part", kind: "part", def: "row", ref: "J1", x: 100, y: 100, angle: 0, layer: "Top", pinNets: Object.fromEntries(Array.from({length: 60}, (_, k) => [k + 1, net(k)]))});
+  for (let k = 0; k < T * T; k++) { const x = k % T * tile, y = Math.floor(k / T) * tile; d.items.push({id: "p" + k, kind: "polygon", layer: k % 2 ? "Top" : "Bottom", net: "GND", points: [[x + .2, y + .2], [x + 9.8, y + .2], [x + 9.8, y + 9.8], [x + .2, y + 9.8]]}); }
+  const project = {format: "atrium", name: "Tiles", library: [], documents: [d]}, E = F.extras();
+  U.reset(); U.touch(project); U.sync(project);
+  let looked = 0, asked = 0;
+  const update = items => {
+    U.record(project, {doc: d, items});
+    const order = WaffleSpatial.boardOrder(d), objects = WaffleSpatial.boardObjects({...order, get: id => { looked++; return order.get(id); }}, new Map(d.items.map(i => [i.id, WaffleDRCOnline.extent(i, d, defs)])));
+    looked = asked = 0;
+    const out = E.update(d, defs, {store: U, project, board: {...objects, near: b => { asked++; const l = objects.near(b); looked += l.length; return l; }}});
+    return {out, looked, asked};
+  };
+  update([]);
+  const move = (id, n) => { const i = d.items.find(i => i.id === id); i.x += n; return update([i]); }, polygons = d.items.filter(i => i.kind === "polygon");
+  for (const i of polygons) i.name = "x";
+  const via = move("v5001", .01), part = move("part", .01), all = update(polygons);
+  assert.deepEqual(sig(all.out), sig(F.checks(d, defs)));
+  // (A tile holds 25 objects of the board and a query about one end meets two or three, each looked at once or twice.)
+  assert.ok(via.asked && via.looked <= 10 * via.asked, "a via: " + via.looked + " objects looked at by " + via.asked + " queries");
+  assert.ok(part.asked && part.looked <= 25 * part.asked, "a part: " + part.looked + " by " + part.asked);
+  assert.ok(all.asked >= polygons.length && all.looked <= 30 * all.asked, "every polygon: " + all.looked + " by " + all.asked);
+  console.log("ok - on a board of 400 polygons a query looks at what is near it: " + [via, part, all].map(r => (r.looked / r.asked).toFixed(1)).join(", ") + " objects for a via, a part and every polygon");
 }
 {
   // A Repour All edits every pour polygon, and each holds much of the board: the tracks of its net are looked through
