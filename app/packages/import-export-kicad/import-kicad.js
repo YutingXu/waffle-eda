@@ -31,8 +31,11 @@ globalThis.WaffleKiCadImport = (() => {
   const strokeWidth = KR.strokeWidth, fillOn = KR.fillOn, textSize = KR.textSize, hidden = KR.hidden;
   // KiCad 7+ escapes characters in names and label text ({slash}, {colon}, …) via WaffleKiCadRecords.
   const unescape = KR.unescapeString, plain = KR.plain;
+  // The names and texts a record begins with: a word there that reads "locked" or "unlocked" is no mark.
+  const NAMES = {__proto__: null, footprint: 1, module: 1, pad: 1, gr_text: 1, gr_text_box: 1, fp_text_box: 1, fp_text: 2, property: 2};
+  const marksFrom = node => 1 + (NAMES[node[0]] ?? 0), marked = (node, word) => node.includes(word, marksFrom(node)) || val(node, word) === "yes";
   // A source lock, in each way KiCad writes one: bare word (KiCad 6-7), "(locked)" or "(locked yes)" (KiCad 8+).
-  const lockedOf = KR.lockedOf, lockFields = KR.lockFields;
+  const lockedOf = node => KR.lockedOf(node, marksFrom(node)), lockFields = node => lockedOf(node) ? {locked: true} : {};
   // KiCad 6-7 write a text's lock as a bare word straight after the token, before the text (and an
   // fp_text's before its type): (gr_text locked "Six" (at ...)). Read once here, so the text stays the
   // text and every reader below sees (locked yes). A text that reads "locked" has no word after it.
@@ -141,7 +144,7 @@ globalThis.WaffleKiCadImport = (() => {
   const UNUSED_LANDS = new Set(["remove_unused_layers", "keep_end_layers", "zone_layer_connections"]);
   // What a placed pad or footprint sets for its board: a library footprint has no zones or rules to hold it.
   const PLACED_ONLY = new Set(["zone_connect", "clearance"]);
-  const unreadFields = (k, library) => k.filter(n => isL(n) && (!PAD_FIELDS.has(n[0]) || library && PLACED_ONLY.has(n[0])) && !(UNUSED_LANDS.has(n[0]) && !flag(k, "remove_unused_layers")));
+  const unreadFields = (k, library) => k.filter(n => isL(n) && (!PAD_FIELDS.has(n[0]) || library && PLACED_ONLY.has(n[0])) && !(UNUSED_LANDS.has(n[0]) && !marked(k, "remove_unused_layers")));
   function padReason(k, pad, issues, library) {
     if (issues?.length) return issues.join(". ");
     if (!Object.hasOwn(PAD_SHAPES, k[3])) return "The unknown pad shape uses a rectangle.";
@@ -268,7 +271,7 @@ globalThis.WaffleKiCadImport = (() => {
       ...(spacing>0&&spacing<100?{lineSpacing:spacing*5/3}:{})
     };
   }
-  const textUnlocked = node => flag(node,"unlocked") || !!one(node,"at")?.includes("unlocked");
+  const textUnlocked = node => marked(node,"unlocked") || !!one(node,"at")?.includes("unlocked");
   function boardField(node, field, layers, partAngle) {
     const at=xy(node,"at"), layer=layers.layer(val(node,"layer"));
     if (!at || !layer) return null;
@@ -677,7 +680,7 @@ globalThis.WaffleKiCadImport = (() => {
       const turned = ka > 180 ? +(ka - 360).toFixed(9) : ka < -180 ? +(ka + 360).toFixed(9) : ka;
       const side = val(fp, "layer") === "B.Cu" ? "Bottom" : "Top", angle = -turned || 0;
       const item = {id: A.id(), kind: "part", def: "", ref: "", value: "", x, y, angle, layer: side, link: "", pinNets: {}};
-      if (lockedOf(fp, 2)) item.locked = true;
+      if (lockedOf(fp)) item.locked = true;
       const fpName = nameOf(fp[1]) || "Footprint", shapes = [], pads = [], fpMargins = localMargins(fp, version), fpConnect = zoneConnect(fp), ownClearances = F().dict();
       const toLocal = p => A.rotate([p[0] - x, p[1] - y], -angle);
       const pathV = val(fp, "path");
@@ -765,7 +768,7 @@ globalThis.WaffleKiCadImport = (() => {
         // A pad, drawing, text or field of the footprint keeps no lock (each record says so); a footprint zone
         // becomes a board item and keeps its own.
         const fieldNode = k[0] === "fp_text" || k[0] === "property";
-        if ((pads.length > padIndex || shapes.length > shapeIndex || fieldNode) && lockedOf(k, k[0] === "pad" ? 2 : fieldNode ? 3 : 1)) notes.add(CHILD_LOCK);
+        if ((pads.length > padIndex || shapes.length > shapeIndex || fieldNode) && lockedOf(k)) notes.add(CHILD_LOCK);
         if (audit) {
           if (edges.length > beforeEdge) edgeSources.push(...Array(edges.length - beforeEdge).fill(k));
           else if (k[0] === "pad") children.push({k, padIndex: pads.length > padIndex ? padIndex : -1, padIssues});
@@ -786,10 +789,10 @@ globalThis.WaffleKiCadImport = (() => {
                 label.font==="truetype"?"Field placement and font settings are retained. Glyph outlines depend on the available font.":
                 !/^[\t\r\n -}]*$/.test(String(k[2])) || /[_^]\{/.test(String(k[2]))?
                   "Field placement is retained. Characters or formatted text outside the bundled KiCad stroke glyphs use Waffle’s stroke font.":null;
-              const why=reasons(reason||"",lockedOf(k,3)?childLock:"");
+              const why=reasons(reason||"",lockedOf(k)?childLock:"");
               audit.record("component-field", why?"approximated":"kept", k, null, why);
             } else if (field && Object.hasOwn(params, field)) {
-              const why = reasons(hidden(k) && one(k, "at") ? "The value is kept as a parameter; a hidden field's placement and font are not kept." : "", lockedOf(k, 3) ? childLock : "");
+              const why = reasons(hidden(k) && one(k, "at") ? "The value is kept as a parameter; a hidden field's placement and font are not kept." : "", lockedOf(k) ? childLock : "");
               audit.record("component-field", why ? "approximated" : "kept", k, null, why);
             }
             else audit.record("component-field", "dropped", k, null, "This field has no retained footprint parameter or artwork.");
@@ -821,7 +824,7 @@ globalThis.WaffleKiCadImport = (() => {
               ") is not kept: Waffle takes it from the pads." : "",
             attrs.includes("exclude_from_pos_files") && !attrs.includes("exclude_from_bom") ? "The exclusion from position files is not kept: the footprint is in the pick-and-place file." : "",
             exemptions.length ? "KiCad DRC exemptions are not kept (" + exemptions.join(", ") + ")." : "",
-            flag(fp, "placed") ? "KiCad's placed mark is not kept." : "");
+            marked(fp, "placed") ? "KiCad's placed mark is not kept." : "");
           audit.record("part", why ? "approximated" : "kept", fp, item, why);
           audit.produced("pcb", fp, [item], 0);
         }
@@ -831,7 +834,7 @@ globalThis.WaffleKiCadImport = (() => {
           const {k} = child;
           if (k[0] === "pad") {
             const pad = shared.footprint.pads[child.padIndex];
-            const reason = pad ? [padReason(k, pad, child.padIssues, libraryFootprint), lockedOf(k, 2) ? childLock : ""].filter(Boolean).join(" ") || undefined : child.padIssues?.join(". ") || malformed;
+            const reason = pad ? [padReason(k, pad, child.padIssues, libraryFootprint), lockedOf(k) ? childLock : ""].filter(Boolean).join(" ") || undefined : child.padIssues?.join(". ") || malformed;
             audit.record("pad", !pad ? "dropped" : reason ? "approximated" : "kept", k, pad, reason);
             if (pad) {
               const extra = unreadFields(k, libraryFootprint);
@@ -842,7 +845,7 @@ globalThis.WaffleKiCadImport = (() => {
             }
           } else {
             const target = shared.footprint.shapes[child.shapeIndex];
-            const reason = reasons(curved(k) && !target.arc ? tessellated : "", styleLoss(k), roughOpenings.has(k) ? roughOpening : "", lockedOf(k, k[0] === "fp_text" || k[0] === "property" ? 3 : 1) ? childLock : "");
+            const reason = reasons(curved(k) && !target.arc ? tessellated : "", styleLoss(k), roughOpenings.has(k) ? roughOpening : "", lockedOf(k) ? childLock : "");
             const kind = target.kind === "text" ? "label" : "graphic";
             if (reason) audit.record(kind, "approximated", k, target, reason);
             else kept[kind].push(target);
@@ -900,7 +903,7 @@ globalThis.WaffleKiCadImport = (() => {
         const l = L.layer(val(k, "layer")), p = xy(k, "at");
         if (!l || !p) return;
         doc.items.push({id: A.id(), ...sourceIdentity(k), kind: "label", x: p[0], y: p[1], text: L.text(String(k[1]), val(k, "layer")), angle: -num(one(k, "at")?.[3]) || 0, size: textSize(k), layer: l,
-          ...shapeStyle(k), ...knockout(k), ...lockFields(k, 2)});
+          ...shapeStyle(k), ...knockout(k), ...lockFields(k)});
       } else if (head === "zone") readZone(k, doc, L, netOf, notes, storedFills);
       else if (["dimension", "gr_text_box", "image", "target", "table", "group", "generated"].includes(head)) notes.add("Board " + head.replace(/^gr_/, "") + " objects omitted");
     }

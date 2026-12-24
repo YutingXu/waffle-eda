@@ -1092,6 +1092,12 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   // The pieces of a drilled custom pad take no paste.
   const pieces = padsAt('(pad "2" thru_hole custom (at 0 0) (size 1.4 1.4) (drill 0.8) (layers "*.Cu" "*.Mask") (options (anchor circle)) (primitives (gr_poly (pts (xy 1.5 -0.5) (xy 2.5 -0.5) (xy 2.5 0.5) (xy 1.5 0.5)) (width 0) (fill yes))))').slice(1);
   assert.deepEqual(pieces.map(p => [p.layer, p.noPaste, p.pasteExpansion]), [["Top", true, -.5], ["Bottom", true, -.5]]);
+  // A text, field or footprint name that reads as one of KiCad's marks is no mark.
+  const words = read(20240108, `(footprint "placed" (layer "F.Cu") (at 5 5) (property "Reference" "unlocked" (at 0 0) (layer "F.SilkS")) (property "unlocked" "A" (at 0 1) (layer "F.SilkS"))
+    (fp_text user "locked" (at 0 2) (layer "F.SilkS")) (fp_text user "unlocked" (at 0 3) (layer "F.SilkS")) (fp_text user "B" (at 0 4 unlocked) (layer "F.SilkS")) (pad "locked" smd rect (at 0 0) (size 1 1) (layers "F.Cu"))) (gr_text "locked" (at 9 9) (layer "F.SilkS"))`);
+  assert.deepEqual(words.library[0].footprint.shapes.filter(s => s.text).map(s => [s.text, s.upright]), [["A", undefined], ["locked", undefined], ["unlocked", undefined], ["B", false]]);
+  assert.equal(words.doc.items.find(i => i.kind === "part").boardLabels[0].upright, true);
+  assert.ok(words.doc.items.every(i => !i.locked) && !/lock|placed mark/i.test(JSON.stringify([words.doc.notes, words.rows.map(r => r.reason)])), "none of them is a lock");
   // A filled drawing's mask opening is inset by a negative margin, past its stroke; what offsetPoly cannot inset is reported.
   const opened = (shape, margin = -.1) => {
     const r = read(20240108, `(gr_poly (pts ${shape}) (stroke (width 0.1) (type solid)) (fill yes) (layers "F.Cu" "F.Mask") (solder_mask_margin ${margin}))`), mask = r.doc.items.find(i => i.layer === "Top mask");
