@@ -95,7 +95,7 @@ globalThis.WaffleRouter = (() => {
   const SIDE_SLACK = 0.9;   // walkaround side hysteresis, in (track width + clearance)
 
   // ---------------------------------------------------------------- layers
-  const {index: layerIndex, copperInterval, padPlanes} = globalThis.WafflePCBAppearance;
+  const {index: layerIndex,copperInterval}=WaffleLayers, {padPlanes}=globalThis.WafflePCBAppearance;
   const layerName = i => i === 0 ? "Top" : i === 127 ? "Bottom" : "Inner " + i;
   const layerDenial = layer => "Layer " + layer + " is not allowed for routing.";
   function copperLayers(board, defs) {
@@ -1014,7 +1014,7 @@ globalThis.WaffleRouter = (() => {
       return finish();
     }
     if (it.kind === "via") {
-      const physicalSpan = WafflePCBAppearance.copperSpan(it, layerIndex);
+      const physicalSpan = WaffleLayers.copperSpan(it, layerIndex);
       let span = physicalSpan;
       if (!span) {
         // Collision protection for legacy edits keeps a known single layer or guards the whole stack.
@@ -1037,7 +1037,7 @@ globalThis.WaffleRouter = (() => {
       return finish();
     }
     if (it.kind === "pad") {
-      const declared = WafflePCBAppearance.padLayer(parent, it);
+      const declared = WaffleLayers.padLayer(parent, it);
       let lo, hi;
       if (declared === "Multi") { lo = 0; hi = 127; } else { const li = layerIndex(declared); if (li < 0) return finish(); lo = hi = li; }
       const L=WaffleResolvedLand, c=WafflePCBAppearance.padCenter(it,parent), nominal=L.geometry(it);
@@ -3882,7 +3882,7 @@ globalThis.WaffleRouter = (() => {
   // pin's present pad, or its free pad or via, while that is still on the track's layer. Otherwise the
   // track stays where it was (an open the ratsnest shows), never on another pin. Returns the undo of it.
   function atDragStart(board, defs, ids, [dx, dy], ends) {
-    const PCB = globalThis.WafflePCBAppearance, byId = new Map(board.items.map(i => [i.id, i])), saved = new Map();
+    const byId = new Map(board.items.map(i => [i.id, i])), saved = new Map();
     // Put back by the move itself, so whatever a move changes goes back, and kept whole for the return.
     const keep = it => { if (!saved.has(it)) saved.set(it, {...it}); };
     for (const id of ids) { const it = byId.get(id); if (it) { keep(it); Waffle.moveItem(it, -dx, -dy); } }
@@ -3890,7 +3890,7 @@ globalThis.WaffleRouter = (() => {
       const owner = pad && byId.get(pad.part), part = owner?.kind === "part" ? owner : null;
       const land = part ? Waffle.placedFootprint(defs, part, board)?.pads?.find(p => String(p.number) === String(pad.number)) : owner;
       if (!land) continue;
-      const on = PCB.padLayer(part, land), span = PCB.copperSpan(land), at = layerIndex(layer);
+      const on = WaffleLayers.padLayer(part, land), span = WaffleLayers.copperSpan(land), at = layerIndex(layer);
       if (on !== layer && !(on === "Multi" && span && span[0] <= at && at <= span[1])) continue;
       const it = byId.get(item.id) || item, pts = it.points.map(p => [p[0], p[1]]);
       pts[reversed ? pts.length - 1 : 0] = part ? Waffle.world([land.x, land.y], part) : [land.x, land.y];

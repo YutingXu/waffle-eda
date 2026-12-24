@@ -130,15 +130,14 @@ globalThis.WaffleConnectivity = (() => {
     return {root,join};
   }
   /** @returns {[number, number] | null} */
-  function copperSpan(i,parent,layer=globalThis.WafflePCBAppearance.padLayer(parent,i)){
-    const PCB=globalThis.WafflePCBAppearance;
+  function copperSpan(i,parent,layer=WaffleLayers.padLayer(parent,i)){
     if(i.kind==="via"){
-      if(!i.fromLayer&&!i.toLayer)return PCB.copperSpan(null);
-      if(i.fromLayer!==i.toLayer)return PCB.copperSpan(i);
+      if(!i.fromLayer&&!i.toLayer)return WaffleLayers.copperSpan(null);
+      if(i.fromLayer!==i.toLayer)return WaffleLayers.copperSpan(i);
       layer=i.fromLayer; // Same-endpoint vias retain their single contact plane.
     }
-    if(layer==="Multi")return i.kind==="pad"&&i.drill>0&&i.plated!==false?PCB.copperSpan(null):null;
-    const n=PCB.index(layer);return n<0?null:[n,n];
+    if(layer==="Multi")return i.kind==="pad"&&i.drill>0&&i.plated!==false?WaffleLayers.copperSpan(null):null;
+    const n=WaffleLayers.index(layer);return n<0?null:[n,n];
   }
   // A filled region's convex pieces, packed in one array: [count, start of each piece and the end of
   // the last (indices into the array), then each piece's corners as x, y]. A piece is read through a
@@ -516,7 +515,7 @@ globalThis.WaffleConnectivity = (() => {
   // Copper -> entities and features (feature.node indexes b.entities; feature.e is it).
   function builder(doc,defs,cut){
     const b={entities:[],features:[],excluded:0,unassigned:0};
-    const {index,padLayer,hasPadRows,padPlanes}=globalThis.WafflePCBAppearance;
+    const {index,padLayer}=WaffleLayers, {hasPadRows,padPlanes}=globalThis.WafflePCBAppearance;
     let copperKeys;
     const copper=()=>copperKeys??=globalThis.WaffleStackup?.copperLayers(doc,defs)||["Top","Bottom"];
     // Drill-only pads have no copper that could take part in the connectivity check.

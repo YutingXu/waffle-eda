@@ -311,7 +311,7 @@ globalThis.WafflePCBNetLabels = (() => {
   // ---------------------------------------------------------------- placement and drawing
   function visibleLayer(PCB, opts) {
     const layer = opts.layer || "Top";
-    return opts.netNames !== false && PCB.index(layer) >= 0 && PCB.visible(layer, null, opts) ? layer : null;
+    return opts.netNames !== false && WaffleLayers.index(layer) >= 0 && PCB.visible(layer, null, opts) ? layer : null;
   }
   const trackInput = (i, layer, scale) => i.kind === "track" && i.layer === layer && i.net &&
     i.points?.length > 1 && !(trackSize(i.width || 0, scale) < MIN_PX);

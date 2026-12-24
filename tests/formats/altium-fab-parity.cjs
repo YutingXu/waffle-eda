@@ -105,7 +105,7 @@ function textBoxes(model, layer, margin = .3) {
     if (i.kind === "label" && (i.layer || "Silk") === layer) add(T.projectItem(i,model.project),null);
     if (i.kind !== "part") continue;
     const fp = model.defs.get(i.def)?.footprint;
-    for (const s of fp?.shapes || []) if ((s.kind === "text" || s.kind === "label") && PCB.shapeLayer(i, s) === layer) add(A.special(s, i), i);
+    for (const s of fp?.shapes || []) if ((s.kind === "text" || s.kind === "label") && WaffleLayers.shapeLayer(i, s) === layer) add(A.special(s, i), i);
     for (const a of PCB.sourceLabels(model.doc, i) || []) if (a.layer === layer && i[a.field]) add(PCB.annotationText(i,a), i);
   }
   // Gerber coordinates: the writer's origin (lower-left of the outline), Y up.

@@ -7,6 +7,9 @@ globalThis.WaffleFormat2Model = (() => {
   if (!G.WaffleCopper && typeof importScripts === "function") importScripts("../../kernel/geometry/copper.js");
   if (!G.WaffleRevisionRecord && typeof require === "function") require("../records/revision-record.js");
   if (!G.WaffleRevisionRecord && typeof importScripts === "function") importScripts("../../kernel/records/revision-record.js");
+  if (!G.WaffleLayers && typeof require === "function") require("../model/layers.js");
+  if (!G.WaffleLayers && typeof importScripts === "function") importScripts("../../kernel/model/layers.js");
+  const Layers = G.WaffleLayers;
   const FORMAT = F.FORMAT, EDITOR_FORMAT = "1.5";
   const DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
   const ITEM_KINDS = new Set(["part", "wire", "track", "graphic", "label", "netlabel", "junction", "via", "pad",
@@ -35,7 +38,7 @@ globalThis.WaffleFormat2Model = (() => {
     "sourceRuleChecks", "sourceRuleLayers", "sourceClasses", "kicadUuid", "kicadInstances", "kicadInstanceList", "importPlaceholder"]);
   const SOURCE_ITEM = new Set(["sourceRecord", "sourcePourOver", "schSource", "altiumSourceId", "altiumSourcePath", "kicadSourceId", "kicadPath",
     "kicadPaths", "kicadUuid", "sourceDrillTool"]);
-  const LOCAL = new Set(["ui", "view", "history", "activeVariant", "variantApplied", "atriumCompat"]);
+  const LOCAL = new Set(["ui", "view", "history", "activeVariant", "variantApplied", "atriumCompat", "layerSpellings"]);
   const MEDIA = Object.freeze({snapshot: "application/vnd.waffle.snapshot+jsonl", text: "application/vnd.waffle.records+jsonl",
     step: "model/step", revisionChunks: "application/vnd.waffle.revision-chunks+gzip"});
   const IMAGE_MEDIA = new Set(["image/heic", "image/jpeg", "image/png", "image/webp", "image/svg+xml", "image/gif"]);
@@ -576,6 +579,8 @@ globalThis.WaffleFormat2Model = (() => {
             const {links, ...sourceRegion} = value;
             geometry = sourceRegion;
           }
+          // The addresses in saved imports are made over the name that earlier builds gave Mechanical 1.
+          geometry = Layers.withLayers(geometry, key => key === "Mechanical" ? Layers.name(key) : key);
           const digest = exactAddress(geometry, exact);
           const occurrence = duplicates.get(digest) ?? 0;
           duplicates.set(digest, occurrence + 1);
@@ -643,7 +648,7 @@ globalThis.WaffleFormat2Model = (() => {
   function documentSettings(doc) {
     if (doc.rules != null) fail("Board rules belong to the project rule book. Re-import this design.");
     const omit = new Set([...SOURCE_DOCUMENT, ...LOCAL, "id", "kind", "name", "items", "order"]);
-    const data = clone(fields(doc, omit));
+    const data = clone(fields(Layers.settingsAsWritten(doc), omit));
     if (doc.kind === "schematic") delete data.sheet;
     if (data.pcbDrawing) {
       delete data.pcbDrawing.pourSignatureVersion;
@@ -672,7 +677,7 @@ globalThis.WaffleFormat2Model = (() => {
       yield* outside;
       for (const [i,value] of doc.items.entries()) {
         if (options.state?.owned) doc.items[i] = null;
-        const item = value.id ? value : {...value,id:recordId()};
+        const item = value.id ? Layers.itemAsWritten(doc,value) : {...value,id:recordId()};
         const rank = validOrder(item.order) ? item.order : order[i];
         if (tableItem(item)) {
           const packed = tableFormat().pack(item,null,retainOrders);
@@ -697,7 +702,7 @@ globalThis.WaffleFormat2Model = (() => {
     if (!Object.hasOwn(F.documentSuffix, kind)) fail("Expected a document member.");
     let settings;
     const tableOwners=file.header.requires?.includes(F.tableFeature) ? tableFormat().children(file) : null;
-    const members = [], items = [];
+    const members = [], items = [], spellings = {}, board = kind === "pcb";
     for (const record of file.projectedRecords?.() ?? file.records()) {
       if (file.isOpaque(record.id)) continue;
       if (display) display.add(record);
@@ -705,7 +710,7 @@ globalThis.WaffleFormat2Model = (() => {
         options.onItem?.(record);
         items.push({id:record.id, order:record.order, value:record.kind === "notebookTable"
           ? tableFormat().project(itemProjection({...record,kind:"widget"},options),tableOwners.get(record.id),ordered)
-          : itemProjection(record,options)});
+          : board ? Layers.read(itemProjection(record,options),record.id,spellings) : itemProjection(record,options)});
       }
       else if (TABLE_ROWS.includes(record.kind)) continue;
       else if (record.kind === "documentSettings") {
@@ -718,6 +723,11 @@ globalThis.WaffleFormat2Model = (() => {
     const header = file.projectedHeader ?? file.header;
     if (kind === "schematic" && header.sheet) result.sheet = V.decode(header.sheet);
     if (members.length) restoreMembers(result, subdocuments, members, options);
+    delete result.layerSpellings;
+    if (board) {
+      Layers.readSettings(result);
+      Layers.keep(result, spellings);
+    }
     items.sort(ordered);
     if (file.readOnly) result.atriumCompat = compatibility(file);
     return {...documentDefaults(kind), ...result, id, kind,
@@ -830,6 +840,7 @@ globalThis.WaffleFormat2Model = (() => {
       updateCount(-1);
     }
     for (let item of put) {
+      item = Layers.itemAsWritten(doc, item);
       if(editedTables.has(item.id))throw staleTable();
       const prior = base.get(item.id), table = tableItem(item), previousTable = prior?.kind === "notebookTable";
       const order = validOrder(item.order) ? item.order : prior ? prior.order : (tail = between(tail));
@@ -1072,7 +1083,7 @@ globalThis.WaffleFormat2Model = (() => {
   function libraryRows(definition, {state, blobs, allocate = idPool([definition.id], "owner/" + definition.id), previous} = {}) {
     const id = definition.id;
     if (typeof id !== "string" || !id) fail("The component definition needs an ID.");
-    const data = clone(fields(definition, new Set(["id", "name", "sourceName", "source", "attribution"])));
+    const data = clone(fields(Layers.definitionAsWritten(definition), new Set(["id", "name", "sourceName", "source", "attribution", "layerSpellings"])));
     for (const key of ["source", "attribution"]) {
       const credit = key === "source" ? librarySource(definition[key]) : attribution(definition[key]);
       if (credit) data[key] = credit;
@@ -1118,7 +1129,8 @@ globalThis.WaffleFormat2Model = (() => {
       restoreModel(target?.model3d, options);
       if (Array.isArray(target?.bodyModels)) for (const m of target.bodyModels) restoreModel(m, options);
     }
-    return {...result, id: file.header.id, name: file.header.name};
+    delete result.layerSpellings;
+    return Layers.readDefinition({...result, id: file.header.id, name: file.header.name});
   }
   function createBlock(block, id, {state, blobs} = {}) {
     const allocate = idPool([id, ...block.items.map(item => item.id)], "owner/" + id), order = initialOrder(block.items.length);
@@ -1152,7 +1164,7 @@ globalThis.WaffleFormat2Model = (() => {
       ...(isV2 ? {format: "waffle-block", version: blockVersion || 2, id: file.header.id} : {format: "atrium-block", version: 1}),
       name: file.header.name,
       size: V.decode(settings.size, "points"),
-      items: entries.filter(row => ITEM_KINDS.has(row.kind)).sort(ordered).map(row => itemProjection(row, options)),
+      items: entries.filter(row => ITEM_KINDS.has(row.kind)).sort(ordered).map(row => Layers.withLayers(itemProjection(row, options), Layers.keyed)),
       library: entries.filter(row => row.kind === "blockLibrary").map(row => library(F.create(row.header, row.records), options)),
     };
   }
@@ -1309,6 +1321,7 @@ globalThis.WaffleFormat2Model = (() => {
     })};
   }
   function projectRows(project, manifestId, references, state, releases, previous, revisionPacks, withoutRevisions = false) {
+    project = Layers.projectAsWritten(project);
     const allocate = idPool([manifestId, ...references.map(ref => ref.id), ...releases.map(row => row.id)], "manifest/" + manifestId);
     // Fields stored as their own records, or not at all, are not project settings.
     const rows = [...references, ...releases], skip = new Set([...UNSTORED, ...PROJECT_LISTS.map(([name]) => name), ...LINK_MAPS.map(([name]) => name), "id", "name",
@@ -1438,6 +1451,8 @@ globalThis.WaffleFormat2Model = (() => {
     }
     if (lists.has("rule") && !object(settings.rules)) fail("Native rules need their project rule book.");
     if (settings.rules) settings.rules.list = list("rule");
+    delete settings.layerSpellings;
+    Layers.readRules(settings);
     if (settings.signals) { settings.signals.signals = list("signal"); settings.signals.tags = list("tag"); }
     if (settings.review) {
       settings.review.records = Object.fromEntries([...list("reviewThread"), ...list("reviewReply")].map(row => [row.id, row]));
@@ -1856,8 +1871,8 @@ globalThis.WaffleFormat2Model = (() => {
     const stamped = certified.filter(doc => doc.sourcePourSignature), boards = certified.filter(doc => doc.pcbDrawing?.pourSignatures);
     const defs = new Map(project.library.map(d => [d.id, d]));
     current.stamps = new Set(stamped.filter(doc => boardStamp().matchesSignature(doc, defs, project)).map(doc => doc.id));
-    current.artwork = new Set(stamped.filter(doc => doc.pcbDrawing?.importedPourSignature &&
-      boardStamp().artworkSignature(doc, defs, project) === doc.pcbDrawing.importedPourSignature).map(doc => doc.id));
+    current.artwork = new Set(stamped.filter(doc =>
+      boardStamp().heldArtwork(doc.pcbDrawing?.importedPourSignature, doc, defs, project)).map(doc => doc.id));
     const engine = boards.length ? copperEngine() : null;
     for (const board of boards) {
       const verified = new Set(engine.inspectCopper(board, defs, {project}).verified);

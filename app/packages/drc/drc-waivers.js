@@ -24,7 +24,6 @@
 globalThis.WaffleDRCWaivers = (() => {
   const W = () => globalThis.WaffleWaivers, NOTE = 500;
   const ids = v => [...new Set([v?.id, v?.otherId].filter(x => typeof x === "string" && x))].sort();
-  const signature = item => W().signature(item, "pcb");
   function canWaive(v) {return !!v && !!v.type && ids(v).length > 0;}
   const all = doc => Array.isArray(doc?.drcWaivers) ? doc.drcWaivers.filter(w => W().validBoard(w)) : [];
   const scope = doc => ({documents:[doc]});
@@ -41,7 +40,7 @@ globalThis.WaffleDRCWaivers = (() => {
   function list(doc, violations) {
     const P = scope(doc), m = W().match(P, violations || [], {doc}), recs = new Map(m.records.map(r => [r.id, r]));
     return all(doc).map(w => {
-      const r = recs.get(w.id), current = w.objects.every(id => doc.items.some(i => i.id === id && signature(i) === w.geometry[id]));
+      const r = recs.get(w.id), current = w.objects.every(id => doc.items.some(i => i.id === id && W().signatures(doc, i).includes(w.geometry[id])));
       // type and rule: what the MCP drc_waivers tool has always listed (the rule type, from the check id).
       return {...w, type:String(w.check || "").replace(/^layout\./, ""), rule:w.rule ?? "", current, holds:r?.holds || "until-changed", state:m.states.get(w.id) || "stale"};
     });
@@ -203,5 +202,5 @@ globalThis.WaffleDRCWaivers = (() => {
     return d;
   }
 
-  return Object.freeze({add, remove, list, split, apply, stale, prune, canWaive, reportSection, signature, touched, waiveDialog, manage, noteRow, WAIVED_FACTS});
+  return Object.freeze({add, remove, list, split, apply, stale, prune, canWaive, reportSection, touched, waiveDialog, manage, noteRow, WAIVED_FACTS});
 })();
