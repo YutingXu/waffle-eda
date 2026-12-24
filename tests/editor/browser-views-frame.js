@@ -432,7 +432,96 @@ module.exports = async function viewsFrame(browser) {
   } finally {
     await context.close();
   }
+  await failingViews(browser);
 };
+
+// What an edit owes the project comes before anything drawn (editor.js applyChange, flushChrome): one view that
+// fails leaves the project marked unsaved, its recovery snapshot asked for, the other views and listeners up to
+// date and the canvas painting. The failure reaches the page as an uncaught error does, once for each frame that draws.
+async function failingViews(browser) {
+  const context = await browser.newContext({viewport: {width: 1420, height: 940}, reducedMotion: "reduce"});
+  try {
+    await context.route(/^https?:/, route => route.abort());
+    const page = await context.newPage(), errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
+    await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
+    await page.locator("#doc-name", {hasText: "Sensor board"}).waitFor();
+    const seen = await page.evaluate(async () => {
+      await WaffleLazy.need(["WaffleUndoStore", "WaffleEditSummary", "WafflePCBEdit", "WafflePCBDrawUI"]);
+      const h = WaffleNavHost, G = globalThis, log = {asked: 0, order: [], paints: 0, edits: 0, framed: 0, host: []};
+      const frames = async n => { for (let k = 0; k < n; k++) await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0))); };
+      const swap = (name, members) => { const real = G[name]; G[name] = Object.create(real, members); return () => { G[name] = real; }; };
+      const fails = what => ({configurable: true, value() { throw Error("broken: " + what); }});
+      const A = G.WaffleAutosave, restore = swap("WaffleAutosave", {schedule: {value() { log.asked++; log.order.push("snapshot"); return A.schedule(); }}});
+      h.on("frame", () => { log.paints++; log.order.push("paint"); }); h.onEdit(() => log.edits++);
+      h.on("change", () => { log.framed++; log.order.push("views"); }, {frame: true});
+      const clean = async () => {
+        await h.openProject(Waffle.clone(h.project()), {copy: true, dirty: false, forceNewSlot: true});
+        h.selectDocument(h.project().documents.find(d => d.kind === "pcb").id); h.select([]); await frames(12);
+        Object.assign(log, {asked: 0, order: [], paints: 0, edits: 0, framed: 0, host: []});
+      };
+      const move = () => { const v = h.doc().items.find(i => i.kind === "via"); return h.edit(() => { v.x += .1; }, "Move", [v]); };
+      const rename = () => h.edit(() => { h.project().name += " 2"; }, "Rename", [{fields: ["name"]}]);
+      const cases = {
+        nothing: [() => () => {}, move],
+        "Properties": [() => swap("WafflePCBDrawUI", {inspected: {get() { throw Error("broken: Properties"); }}}), move],
+        "tool controls": [() => swap("WaffleKeymap", {needs: fails("tool controls")}), move],
+        "document tabs": [() => swap("WaffleWorkbench", {sync: fails("document tabs")}), rename],
+        "title": [() => { Object.defineProperty(document, "title", {configurable: true, get: () => "", set() { throw Error("broken: title"); }}); return () => delete document.title; }, move],
+        "library index": [() => swap("WaffleCanvas", {edited: fails("library index")}), move],
+      };
+      const out = {};
+      for (const [name, [breaks, edit]] of Object.entries(cases)) {
+        await clean();
+        const start = h.isDirty(), mend = breaks(), r = {start};
+        G.WaffleHost = {setDirty: v => log.host.push(v)};
+        try { r.edited = edit(); } catch (error) { r.edited = error.message; } finally { delete G.WaffleHost; }
+        Object.assign(r, {dirty: h.isDirty(), host: log.host.at(-1) ?? null, edits: log.edits});
+        await frames(2);
+        Object.assign(r, {asked: log.asked, framed: log.framed, paints: log.paints, first: log.order[0] ?? null});
+        // A pan paints while the view still fails.
+        await frames(3); log.paints = 0; h.view().pan(1, 0); h.redraw(); await frames(2); r.pan = log.paints;
+        mend(); out[name] = r;
+      }
+      // A command that fails after its change is taken back, and its mark with it.
+      await clean();
+      const units = h.project().units, phrase = G.WaffleKeymap.phrase;
+      const mend = swap("WaffleKeymap", {phrase: {value(t) { if (/^Units /.test(t)) throw Error("broken: command"); return phrase(t); }}});
+      try { h.act("toggle-units"); } catch { /* the command's failure reaches its caller */ } finally { mend(); }
+      out.command = {taken: h.project().units === units, dirty: h.isDirty()};
+      // Marked unsaved without an edit (a shared session): the next frame asks for the snapshot.
+      await clean();
+      h.markUnsaved(); await frames(1);
+      out.marked = {dirty: h.isDirty(), asked: log.asked};
+      // An edit, then another project before a frame: the snapshot asked for is the project's that was edited.
+      await clean();
+      const edited = h.activeProjectId(), other = h.sessions().find(s => s.id !== edited).id, asks = [];
+      restore();
+      const again = swap("WaffleAutosave", {schedule: {value() { asks.push(h.activeProjectId() === edited); return A.schedule(); }}});
+      const raf = G.requestAnimationFrame;
+      G.requestAnimationFrame = () => 0;
+      try { move(); await h.activateProject(other); } finally { G.requestAnimationFrame = raf; }
+      out.parked = {left: h.activeProjectId() === other, asks: asks.slice()};
+      again();
+      return out;
+    });
+    const {command, marked, parked, nothing, ...broken} = seen;
+    const healthy = {start: false, edited: true, dirty: true, host: true, edits: 1, asked: 1, framed: 1, first: "snapshot"};
+    const read = r => Object.fromEntries(Object.keys(healthy).map(k => [k, r[k]]));
+    assert.deepEqual(read(nothing), healthy, "an edit asks for one snapshot, before the views");
+    for (const [name, r] of Object.entries(broken)) {
+      assert.deepEqual(read(r), healthy, "with a failing view (" + name + ") an edit marks, asks and tells its listeners as ever");
+      assert.ok(r.paints >= 1 && r.pan >= 1, "and the canvas paints the edit and a pan (" + name + ", " + JSON.stringify(r) + ")");
+      const told = errors.filter(e => e.includes("broken: " + name)).length;
+      assert.ok(told >= 1 && told <= 4, "the failure is reported, and the view is not drawn again without cause (" + name + ", " + told + ")");
+    }
+    assert.deepEqual(command, {taken: true, dirty: false}, "a command taken back leaves the project as saved");
+    assert.deepEqual(marked, {dirty: true, asked: 1}, "a project marked unsaved has its snapshot asked for");
+    assert.deepEqual(parked, {left: true, asks: [true]}, "a project left before the frame has its own snapshot asked for");
+    assert.deepEqual(errors.filter(e => !e.includes("broken: ")), []);
+  } finally { await context.close(); }
+}
 
 if (require.main === module) {
   const {chromium} = require("../support/playwright.cjs");

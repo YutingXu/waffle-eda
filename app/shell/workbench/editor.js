@@ -204,7 +204,7 @@
     }
   }
   function parkActiveProject(){
-    settle();
+    settle();scheduleAutosave();
     rememberDocumentView();
     activeEntry.split=paneHost.captureSplitState();
     closeSplit(true,false);
@@ -578,14 +578,14 @@
   function isDirty(){if(folder())UNDO?.settleLater?.();return dirty;}
   // A call that leaves the state as it was (each edit of an unsaved project) leaves the title and the marker to
   // the frame, where they follow what else changed (the project's name, the other projects).
-  function dirtyState(v,forceShow=false){const changed=dirty!==v;if(changed)navEmit("dirty",v);/* doc-tabs: saved state */dirty=v;if(activeEntry)activeEntry.dirty=v;
+  // was: what it was, for an edit that set the state before its journal (applyChange).
+  function dirtyState(v,forceShow=false,was=dirty){const changed=was!==v;if(changed)navEmit("dirty",v);/* doc-tabs: saved state */dirty=v;if(activeEntry)activeEntry.dirty=v;
     if(!changed&&!forceShow){dirtyAsked=true;viewsLater();return;}
     showDirty(forceShow,changed);}
   function showDirty(forceShow=false,changed=false){dirtyAsked=false;
     const told=(dirty?"1":"0")+(hasAnyDirty()?"1":"0")+(starter?"s":"p")+workspaceProjects.length+current+"\n"+project.name,title=starter?"Waffle":(dirty?"• ":"")+project.name+" — Waffle";
     if(!forceShow&&told===dirtyTold&&document.title===title&&$("unsaved"))return;
-    dirtyTold=told;
-    syncHostDirty();document.title=title;
+    syncHostDirty();dirtyTold=told;document.title=title;
     // Status-bar marker for unsaved changes; click to save.
     let u=document.getElementById("unsaved");
     if(!u){const st=document.getElementById("status");if(st){
@@ -625,6 +625,12 @@
     }
     const trace=globalThis.__waffleFrameTrace,started=trace?performance.now():0,wasDirty=dirty;
     advanceRevision(source!=="pours"&&!sameRevision);if(!derived)starter=false;
+    // The unsaved mark and the recovery snapshot come before anything that can fail. A folder project's mark is its
+    // session's, which reads it from the journal. The "dirty" event, the title and the host follow the journal too.
+    const markDirty=!derived||wasDirty;
+    if(!folder()){dirty=markDirty;if(activeEntry)activeEntry.dirty=dirty;}
+    if(markDirty||persistDerived)autosaveAsked=true;
+    dirtyAsked=true;viewsLater();
     // Navigator highlights describe the compiled design on the revision that was selected.
     const clearNet=!!schematicNetHighlight&&source!=="pours";
     if(clearNet){highlight="";schematicNetHighlight=null;highlightSelectionVersion=-1;}
@@ -649,11 +655,11 @@
       }finally{folderDerived=false;}
     }
     const scopeStep = scopeCheckpoint ? history.at(-1) : null; scopeCheckpoint = false;
-    if (!source && globalThis.WaffleWorkbench?.reviewScope?.(project,revision,scopeStep)) {if(folder())UNDO?.record(project,{fields:["rules"]});else UNDO?.touch(project,{fields:["rules"]});}
-    refreshDefs(false,source!=="pours");followAsked=markAsked=true;
-    const markDirty=!derived||wasDirty;
-    if(markDirty||persistDerived)autosaveAsked=true;
-    refreshEdited(!source||source==="undo");dirtyState(folder()?folder().recordedDirty:markDirty);editPipeline?.resume();announceChange(shown?SHOWN:{source,touched});
+    if (!source && apart(()=>globalThis.WaffleWorkbench?.reviewScope?.(project,revision,scopeStep))) {if(folder())UNDO?.record(project,{fields:["rules"]});else UNDO?.touch(project,{fields:["rules"]});}
+    apart(refreshDefs,false,source!=="pours");followAsked=markAsked=true;
+    apart(refreshEdited,!source||source==="undo");
+    if(folder())apart(dirtyState,folder().recordedDirty);else apart(dirtyState,markDirty,false,wasDirty);
+    editPipeline?.resume();announceChange(shown?SHOWN:{source,touched});
     if(clearNet)navEmit("highlight");
     trace?.commit(started,performance.now());
   }
@@ -661,7 +667,7 @@
   // be stale". An edit's detail is {source,touched}. SHOWN marks one that edits nothing in this window: a project
   // shown (a workspace tab, an open, a window's refresh from its owner) or put back as it was (a refused edit, a
   // branch that was not there); a module that works only after edits subscribes with onEdit and never sees it.
-  function announceChange(detail){followLive();globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",detail);}
+  function announceChange(detail){apart(followLive);globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",detail);}
   // Keep JSON snapshots until the lazy undo store can lift them into shared history.
   let UNDO=globalThis.WaffleUndoStore;const revive=(s,h)=>UNDO?UNDO.rollback(s,h):JSON.parse(s.project);
   const snapshot=()=>{followJournal();A.locks.begin();const meta={current,selected,ids:[...selectedIds],fileSession,imports:globalThis.WaffleImportReports?.capture(),projectEpoch:activeEntry.projectEpoch,draft:WaffleRevisionRecord.draftState(project)};
@@ -1437,15 +1443,22 @@
     folder()?.focus(next);resetTools();current=next;single(null);restoreDocumentView();
     globalThis.WaffleExtensions?.notify("activeDocumentChanged");navEmit("document");
   }
-  function refresh(reuseOverview=false,structure=true){globalThis.WaffleSchAppearance?.setProject?.(project);validatePanes();ensureCurrent();const tabs=folder()?FUI().tabs(folder(),current):project.documents,cur=doc();globalThis.WaffleWorkbench?.sync(globalThis.WaffleProjectWindowClient?.visibleTabs(tabs)??tabs,current,selectDocument,cur.grid,unit(),cur.snapGridOn!==false);syncUnits();
-    if(structure)renderExplorer();
+  // Runs one view, or one step of an edit, by itself: a failure is reported as an uncaught one is (the console and
+  // Crash diagnostics), and what comes after it still runs.
+  function apart(run,...args){
+    try{return run(...args);}
+    catch(e){if(globalThis.reportError)globalThis.reportError(e);else globalThis.console?.error?.(e);}
+  }
+  function syncTabs(){const tabs=folder()?FUI().tabs(folder(),current):project.documents,cur=doc();globalThis.WaffleWorkbench?.sync(globalThis.WaffleProjectWindowClient?.visibleTabs(tabs)??tabs,current,selectDocument,cur.grid,unit(),cur.snapGridOn!==false);}
+  function refresh(reuseOverview=false,structure=true){apart(()=>globalThis.WaffleSchAppearance?.setProject?.(project));apart(validatePanes);apart(ensureCurrent);apart(syncTabs);apart(syncUnits);
+    if(structure)apart(renderExplorer);
     const projectName=$("project-name"),kind=$("doc-kind"),kindLabel=overview();
     // The project's name, in the header and the window title at once (showDirty says nothing when nothing changed).
     if(projectName&&projectName.textContent!==project.name)projectName.textContent=project.name;
-    showDirty();
+    apart(showDirty);
     if(kind&&kind.textContent!==kindLabel)kind.textContent=kindLabel;
-    renderComponents();inspect(reuseOverview);syncTools();if(structure)syncSplit();
-    syncChannelTabs();
+    apart(renderComponents);apart(inspect,reuseOverview);apart(syncTools);if(structure)apart(syncSplit);
+    apart(syncChannelTabs);
     draw();}
   // A sheet's channel tabs (one per instance of a repeated sheet), also after an edit of a sheet's objects
   // (showEdited), since a port or an off-sheet connector placed or removed can make or end the hierarchy.
@@ -1474,7 +1487,7 @@
   function showEdited(){
     if(!editedAsked)return;
     const reuse=editedReuse;editedAsked=false;editedReuse=true;
-    if(!editedObjectsOnly()){refresh(reuse);return;}
+    if(!apart(editedObjectsOnly)){refresh(reuse);return;}
     componentsAsked=true;chromeLater(reuse);if(!pcb())syncChannelTabs();
   }
   // Properties, the tool controls, the parts list and the frame listeners are views of the selection and the
@@ -1500,7 +1513,7 @@
   function viewsFrame(){
     viewFrame=0;
     const paints=frame===PAINT_AFTER_VIEWS&&viewportVisible&&!homeFit;
-    if(paints)measurePanes();
+    if(paints)apart(measurePanes);
     inViewsFrame=true;
     try{flushChrome();}finally{inViewsFrame=false;}
     if(frame===PAINT_AFTER_VIEWS)queueMicrotask(()=>{if(frame===PAINT_AFTER_VIEWS)paintFrame(false,paints);});
@@ -1516,15 +1529,17 @@
     if(flushing)return;
     flushing=true;viewsOwed=false;
     try{
-      followJournal();showEdited();
-      if(dirtyAsked)showDirty();
-      if(componentsAsked)renderComponents();
-      if(chromePanel)inspect(chromeReuse);if(chromeTools)syncTools(true);
+      // The recovery snapshot is asked for before anything is drawn (and at the end for what a view made due), and
+      // each view is drawn by itself: one that fails stops neither the next, the listeners nor the paint.
+      apart(scheduleAutosave);apart(followJournal);apart(showEdited);
+      if(dirtyAsked)apart(showDirty);
+      if(componentsAsked)apart(renderComponents);
+      if(chromePanel)apart(inspect,chromeReuse);if(chromeTools)apart(syncTools,true);
       if(framed.size){
         const events=[...framed];framed.clear();
         for(const [t,detail] of events)for(const f of frameListeners.get(t)||[])try{f(detail);}catch(e){globalThis.console?.error?.(e);}
       }
-      prepareMark();scheduleAutosave();
+      apart(prepareMark);apart(scheduleAutosave);
     }finally{flushing=false;}
     // What a view asked for while the views were drawn is drawn in the next frame.
     if(editedAsked||dirtyAsked||componentsAsked||chromePanel||chromeTools||framed.size)viewsLater();
@@ -2684,11 +2699,12 @@
     if(drag?.finishing&&!/^(?:save|save-all|save-as)$/.test(a))return afterDocumentGesture(()=>dispatchAction(a));
     if(folder()&&(a==="save"||a==="save-all"||a==="save-as"))return save({all:a==="save-all",as:a==="save-as"});
     if(acting||!(UNDO||=globalThis.WaffleUndoStore))return act0(a);
-    const before=snapshot(),n=history.length,top=history[n-1];
+    const before=snapshot(),n=history.length,top=history[n-1],wasDirty=dirty;
     acting=1;
     try{return act0(a);}
     catch(e){
-      if(history.length===n&&history[n-1]===top){project=revive(before);current=before.current;assignSelection(before.ids||[],before.selected);refreshDefs();refresh();}
+      // (What is taken back here takes its unsaved mark with it; a folder project's follows the journal.)
+      if(history.length===n&&history[n-1]===top){project=revive(before);current=before.current;assignSelection(before.ids||[],before.selected);refreshDefs();refresh();if(!folder())dirtyState(wasDirty);}
       globalThis.WaffleDiagnostics?.failed(e);
       throw e;
     }finally{acting=0;}
@@ -4131,7 +4147,7 @@
     fileSession:()=>fileSession,importSession,importSessionChanged,
     restoreImportSession:input=>fileUI().then(ui=>ui.restoreImported(input,navHost)),
     showImportReport(result,ids,names,options){const s=fileSession;return WaffleLazy.need("WaffleImportReports").then(r=>s===fileSession&&r.show(r.remember(s,result,ids,names,options)));},
-    isDirty,markUnsaved(){starter=false;autosaveAsked=true;dirtyState(true);},openFiles:importFiles,openFilePicker,finishedOpening,saveProject:save,
+    isDirty,markUnsaved(){starter=false;autosaveAsked=true;dirtyState(true);viewsLater();},openFiles:importFiles,openFilePicker,finishedOpening,saveProject:save,
     moduleLoaded(name){const lazy=!!name;refreshDefs(!lazy);inspectorHost.withBackground(lazy,()=>refresh(lazy,!lazy||name==="WaffleMultichannel"));},
     async openProject(p,o={}){
       if(workspaceProjects.length===1&&starter&&!o.forceNewSlot)return navHost.replaceProject(p,{force:true,...o});
