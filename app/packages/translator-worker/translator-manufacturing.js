@@ -321,6 +321,7 @@ globalThis.WaffleTranslatorManufacturing = (() => {
     for (const [field, kind] of [["parts","Component placement"], ["holes","Drilled hole"], ["keepouts","Mechanical keep-out"],
       ["removed","Removed object"], ["responses","Proposal response"]])
       (design[field] || []).forEach((row, i) => add(kind, row, field + "/" + (i + 1)));
+    (design.flex || []).forEach((row, i) => add({bend:"Bend", region:"Board region", stiffener:"Stiffener"}[row.kind], row, "flex/" + (i + 1)));
     notes(sink, design.notes);
   }
   function exchangeImport(id, files, opt, sink) {
@@ -373,6 +374,8 @@ globalThis.WaffleTranslatorManufacturing = (() => {
       }
       for (const bend of snap.bends) sink.add("Bend", id === "idf" ? "dropped" : "kept", ref(doc.name, bend.key),
         id === "idf" ? "The IDF writer omits bend zones." : undefined);
+      for (const area of [...snap.regions, ...snap.stiffeners]) sink.add(area.side ? "Stiffener" : "Board region", id === "idf" ? "dropped" : "kept", ref(doc.name, area.key),
+        id === "idf" ? "IDF 3.0 describes a board of one thickness." : undefined);
     } else if (mode === "changes") {
       const change = MC.changesSince(doc, snap);
       for (const key of ["added","changed","removed"]) for (const item of change[key]) sink.add("IDX " + key, "kept", ref(doc.name, item));
