@@ -14,7 +14,7 @@ globalThis.WaffleReleaseWorkerModules = Object.freeze((/** @type {[string, strin
   ["WaffleDRCPours", "../drc/drc-pours.js"], ["WaffleSignals", "../../kernel/model/signals.js"], ["WaffleConnectivity", "../connectivity/connectivity.js"],
   ["WafflePCBAppearance", "../pcb-editing/pcb-appearance.js"], ["WaffleLandContours", "../../kernel/geometry/land-contours.js"], ["WaffleStrokeFont", "../../shared/geometry-graphics/stroke-font.js"], ["WafflePCBText", "../pcb-editing/pcb-text.js"], ["WaffleVectorize", "../../shared/geometry-graphics/vectorize.js"],
   ["WafflePCBTextRich", "../pcb-editing/pcb-text-rich.js"], ["WafflePCBDraw", "../pcb-editing/pcb-draw.js"],
-  ["WaffleBoardShape", "../../kernel/geometry/board-shape-core.js"], ["WaffleBoardShapeAuthoring", "../pcb-editing/board-shape.js"],
+  ["WaffleBoardShape", "../../kernel/geometry/board-shape-core.js"], ["WaffleBoardShapeAuthoring", "../pcb-editing/board-shape.js"], ["WaffleBoardShapeSources", "../translator-worker/board-shape-sources.js"],
   ["WaffleRigidFlex", "../pcb-stackup/rigid-flex.js"], ["WaffleFlexFold", "../view3d/flex-fold.js"],
   ["WaffleHDI", "../pcb-stackup/hdi.js"], ["WaffleSchObjects", "../schematic-authoring/sch-objects.js"], ["WaffleHierarchy", "../../kernel/model/hierarchy.js"],
   ["WaffleMultichannel", "../schematic-authoring/multichannel.js"], ["WaffleVariants", "../editor-tools/variants.js"], ["WaffleDesignators", "../pcb-placement/designator-place.js"],
