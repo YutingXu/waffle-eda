@@ -16,7 +16,14 @@ if (!globalThis.WaffleBase64 && typeof require === "function") require("../encod
 globalThis.WaffleSexpr = (() => {
   const CONFLICT = "The file has unresolved merge conflict markers (<<<<<<<). Resolve the merge, then import it again.";
   const MAX_DEPTH = 256, MAX_TEXT = 512 * 1024 * 1024, MAX_LISTS = 20000000;
-  function parse(text, {comments = false} = {}) {
+  // The escapes KiCad's reader knows; any other backslash is itself.
+  const ESCAPES = {'"': '"', "\\": "\\", a: "\x07", b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v"}, CODE = /x[0-9a-fA-F]{1,2}|[0-7]{1,3}/y;
+  // KiCad reads a line whose first character is # as a comment, and a # elsewhere as text.
+  function startsLine(text, i) {
+    while (i > 0) { const c = text.charCodeAt(--i); if (c === 10) return true; if (c > 32) return false; }
+    return true;
+  }
+  function parse(text) {
     if (text.length > MAX_TEXT) throw Error("The file is too large to import.");
     const n = text.length, root = [], stack = [root];
     let i = 0, top = root, lists = 0;
@@ -28,8 +35,8 @@ globalThis.WaffleSexpr = (() => {
         const l = []; top.push(l); stack.push(l); top = l; i++;
       }
       else if (c === 41) { if (stack.length < 2) throw Error("Unbalanced ')' at character " + i + "."); stack.pop(); top = stack[stack.length - 1]; i++; }
-      else if (comments && c === 35) { const next = text.indexOf("\n", i); i = next < 0 ? n : next + 1; }
       else if (c <= 32) i++;
+      else if (c === 35 && startsLine(text, i)) { const next = text.indexOf("\n", i); i = next < 0 ? n : next + 1; }
       else if (c === 34) {
         let s = "", j = i + 1;
         for (;;) {
@@ -37,9 +44,13 @@ globalThis.WaffleSexpr = (() => {
           const d = text.charCodeAt(j);
           if (d === 34) break;
           if (d === 92) {
-            const e = text[j + 1];
-            s += e === "n" ? "\n" : e === "t" ? "\t" : e === "r" ? "\r" : e === undefined ? "" : e;
-            j += 2; continue;
+            const e = text[++j];
+            if (Object.hasOwn(ESCAPES, e)) { s += ESCAPES[e]; j++; continue; }
+            CODE.lastIndex = j;
+            const code = CODE.exec(text)?.[0];
+            if (code) { s += String.fromCharCode(code[0] === "x" ? parseInt(code.slice(1), 16) : parseInt(code, 8) & 255); j += code.length; }
+            else s += "\\";
+            continue;
           }
           let k = j;
           while (k < n) { const x = text.charCodeAt(k); if (x === 34 || x === 92) break; k++; }

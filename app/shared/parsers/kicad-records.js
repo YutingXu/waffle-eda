@@ -147,7 +147,11 @@ globalThis.WaffleKiCadRecords = (() => {
     return ["solid", "yes", "background", "outline", "color"].includes(t) && t !== "none";
   }
   const textSize = nd => numOf(oneOf(oneOf(oneOf(nd, "effects"), "font"), "size")?.[1], 1.27);
-  const hidden = nd => flagOf(nd, "hide") || flagOf(oneOf(nd, "effects"), "hide");
+  // A bare "hide" stands after the record's first list; before it "hide" is a name or a text.
+  function hidden(nd) {
+    const first = isL(nd) ? nd.findIndex(isL) : -1;
+    return first > 0 && (nd.includes("hide", first) || valOf(nd, "hide") === "yes" || flagOf(oneOf(nd, "effects"), "hide"));
+  }
 
   // ---------------------------------------------------------------- KiCad 7+ string escaping & overbar
   // KiCad 7+ escapes special characters as {token} in identifiers, net names, and label text.

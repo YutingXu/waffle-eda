@@ -619,6 +619,15 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   const t = WaffleSexpr.parse('(a "b \\"q\\" (x)" (c 1.5 -2) (d (hide yes)) hide)');
   assert.deepEqual(t, ["a", 'b "q" (x)', ["c", "1.5", "-2"], ["d", ["hide", "yes"]], "hide"]);
   assert.ok(WaffleSexpr.flag(t, "hide") && WaffleSexpr.flag(t[3], "hide"));
+  // Strings, comments and hidden fields as KiCad reads them (kicad-cli 10.0.9, netlist export).
+  const strings = WaffleSexpr.parse('(a "\\x41\\101\\b\\t\\\\" "C:\\Users\\q" b"c" #d\n  # a line (of comment\n "#e")');
+  assert.deepEqual(strings, ["a", "AA\b\t\\", "C:\\Users\\q", 'b"c"', "#d", "#e"]);
+  assert.throws(() => WaffleSexpr.parse('(a "b\\'), /truncated/);
+  const named = '(kicad_sch (version 20231120) (lib_symbols (symbol "x:R" (symbol "R_1_1" (text "hide" (at 0 0 0)) (pin input line (at 0 0 0) (length 1) (name "hide") (number "1") hide))))' +
+    '(symbol (lib_id "x:R") (at 10 10 0) (unit 1) (property "Reference" "R1" (at 0 0 0) (hide yes)) (property "Value" "hide" (at 0 0 0))))';
+  const [{documents: [sheet], library: [symbol]}] = I.readSet([file("hide.kicad_sch", named)]), placed = sheet.items.find(i => i.kind === "part");
+  assert.deepEqual([placed.value, placed.showValue, placed.showRef, symbol.symbol.pins[0].hidden, !!symbol.symbol.pins[0].hideName, symbol.symbol.shapes.filter(s => s.kind === "text").map(s => s.text)],
+    ["hide", true, false, true, false, ["hide"]], "a text that says hide is not hidden");
   console.log("PASS KiCad 6 symbol_instances, error reporting and the S-expression reader");
 }
 
