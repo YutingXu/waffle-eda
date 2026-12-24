@@ -16,9 +16,10 @@
 //   sync()          takes over what another window has stored by now
 // While a window is busy it hears nothing, and storage still shows it the old text. So a change is stored in a turn of its
 // own, after what the others stored meanwhile was heard, and it is made again on that. Two windows can then store on the same
-// old text only at the same moment, or when a busy one stores with 0. The last one stays, and that window hears of the other's text while its own is stored: it
-// makes its changes again on the other's. So it does, whatever is stored, with those of the last second (of two such changes
-// to one thing, the later one stays), and with those not stored yet, because storage is full or `ms` runs.
+// old text only at the same moment, or when a busy one stores with 0. The last one stays, and that window hears of the
+// other's text while its own is stored: it makes its changes again on the other's. So it does, whatever is stored, with those
+// of the last second (of two such changes to one thing, the later one stays), and with those not stored yet, because storage
+// is full or `ms` runs.
 // A stored text that cannot be read is kept under "<key>.unread" when it is replaced.
 globalThis.WaffleShared = (key, {read, text, changed, after, storage = () => globalThis.localStorage}) => {
   const TURN = globalThis.addEventListener ? 20 : 0; // a host without windows stores at once
