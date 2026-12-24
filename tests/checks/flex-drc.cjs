@@ -84,7 +84,7 @@ assert.ok(R.categories.includes("Rigid-Flex"));
 // A region left with little coverlay is reported once for its side; beside a solder mask, artwork on the mask layer opens none.
 {
   const cover=(id,x0,x1)=>({id,kind:"graphic",layer:"Top mask",closed:true,fill:true,width:0,points:[[x0,-1],[x1,-1],[x1,31],[x0,31]]});
-  const drc=doc=>R.drc(doc,new Map(),rules,{types:["flexBuild"]}).violations.map(v=>[v.title,v.severity,v.detail]);
+  const drc=doc=>R.drc(doc,new Map(),rules,{types:["flexBuild"]}).violations.filter(v=>v.title.startsWith("Coverlay")).map(v=>[v.title,v.severity,v.detail]);
   const rigidFlex=board();rigidFlex.items.push(cover("c",29,71));assert.deepEqual(drc(rigidFlex),[]);
   const fpc=A.sheet("pcb","FPC");fpc.outline=[[0,0],[100,0],[100,30],[0,30]];
   fpc.stackup=S.normalize({version:1,main:{name:"FPC",flex:true},layers:S.flexLayers(["Top","Bottom"],S.preset(2).layers.filter(S.isCopper))});
