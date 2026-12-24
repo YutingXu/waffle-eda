@@ -286,14 +286,43 @@ module.exports = async function liveCommands(browser) {
     await inPage(() => T.setup("pcb")); await slow("WafflePCBDrawUI"); await act("polygon-pour"); assert.equal(await status(), "Loading…", "control: it loads"); await act("measure");
     await loaded("WafflePCBDrawUI"); await wait(100); assert.deepEqual(await inPage(() => [WaffleNavHost.tool(), T.dialog()]), ["measure", false]);
   });
-  for (const [command, state] of [["unroute-connection", "route"], ["route-gloss", "move"], ["lasso-select", "move"]]) await table(command + " that loads leaves a " + state + " begun meanwhile" + (command === "lasso-select" ? "" : ", and says so"), async () => {
-    const names = await inPage(async a => { await T.setup("pcb"); return WaffleLazy.forAction(a, "pcb").filter(n => globalThis[n] == null); }, command);
-    assert.ok(names.length, "control: it has code to load"); await slow(...names); await act(command); assert.equal(await status(), "Loading…", "control: it loads");
-    if (state === "route") { await act("route"); await inPage(() => { T.click([40, 30]); T.click([44, 34]); }); } else { await move([10, 10]); await page.mouse.down(); await move([13, 13]); await move([14, 14]); }
-    const was = await inPage(() => T.live()); assert.match(was, new RegExp(state), "control: it is live");
-    for (const n of names) await loaded(n); await wait(150);
-    assert.equal(await inPage(() => T.live()), was); if (command === "lasso-select") assert.deepEqual(await inPage(() => T.modes()), []); else assert.match(await status(), new RegExp("^The command that was loading did not start: the " + state + " goes on\\."));
-    if (state === "move") { await page.mouse.up(); await wait(150); assert.notDeepEqual((await item("r1")).slice(0, 2), [10, 10], "it landed"); }
+  // Asks a command whose code is held back. arrive() lets the code in.
+  const loading = async command => {
+    // (Duplicate finds out what it needs as it runs.)
+    const names = await inPage(a => [a === "duplicate" ? "WafflePastePlan" : WaffleLazy.forAction(a, "pcb")].flat().filter(n => n && globalThis[n] == null), command);
+    assert.ok(names.length, "control: " + command + " has code to load"); await slow(...names); await act(command); assert.equal(await status(), "Loading…", "control: it loads");
+    return async () => { for (const n of names) await loaded(n); await wait(200); };
+  };
+  const pull = async (from, to) => { await move(from); await page.mouse.down(); await move([(from[0] + to[0]) / 2, (from[1] + to[1]) / 2]); await move(to); };
+  const routed = () => inPage(() => { T.click([40, 30]); T.click([44, 34]); }), lifted = () => inPage(() => { T.click([10, 10]); T.fire("pointermove", [14, 14]); });
+  // [the command, what is live when it arrives, the tool in hand when it is asked, what is begun meanwhile]
+  for (const [command, state, tool, begin] of [
+    ["unroute-connection", "route", "", async () => { await act("route"); await routed(); }], ["unroute-connection", "route", "route", routed],
+    ["route-gloss", "move", "", () => pull([10, 10], [14, 14])], ["route-gloss", "move", "move-object", lifted],
+    ["route-gloss", "shape edit", "", () => pull([30, 2], [34, 4])], ["lasso-select", "move", "", () => pull([10, 10], [14, 14])]
+  ]) await table(command + " that loads leaves a " + state + " begun meanwhile" + (tool && " with the tool in hand"), async () => {
+    await inPage(async ids => { await T.setup("pcb", {ids}); await WaffleLazy.need("WafflePCBDrawUI"); }, state === "shape edit" ? ["p"] : []);
+    if (tool) { await act(tool); await wait(300); }
+    const arrive = await loading(command); await begin();
+    const was = await inPage(() => T.live()); assert.equal(JSON.parse(was)[0], state, "control: it is live");
+    await arrive(); assert.deepEqual(await inPage(() => [T.live(), T.modes()]), [was, []]);
+    if (command !== "lasso-select") assert.equal(await status(), "The command that was loading did not start: the " + state + " goes on.");
+    if (state === "shape edit" || state === "move" && !tool) {
+      const points = () => inPage(() => JSON.stringify(WaffleNavHost.doc().items.map(i => i.points || [i.x, i.y]))), before = await points();
+      await page.mouse.up(); await wait(150); if (state === "move") assert.notDeepEqual((await item("r1")).slice(0, 2), [10, 10], "it landed"); else assert.notEqual(await points(), before, "it landed");
+    }
+  });
+  // (A drag that is over, or that was held when the command was asked, takes nothing from it.)
+  const STARTED = {"lasso-select":() => T.modes().includes("lasso"), "view-3d":() => WaffleNavHost.in3D(), duplicate:() => WaffleNavHost.tool() === "paste"};
+  for (const [command, started] of Object.entries(STARTED)) await table(command + " that loads starts after a drag made and dropped meanwhile", async () => {
+    await inPage(() => T.setup("pcb", {ids:["r1"]})); const arrive = await loading(command);
+    await pull([10, 10], [14, 14]); await page.mouse.up(); await wait(150); assert.notDeepEqual((await item("r1")).slice(0, 2), [10, 10], "control: it moved");
+    await arrive(); await page.waitForFunction(started, null, {timeout:4000}).catch(async () => { throw Error("it did not start: " + await status()); });
+  });
+  for (const command of ["lasso-select", "view-3d"]) await table(command + " that loads starts though the move it was asked in is lifted later", async () => {
+    await inPage(async () => { await T.setup("pcb", {ids:["r1"]}); WaffleNavHost.act("move-selection"); await T.until(() => WaffleNavHost.tool() === "pick-point", "picking"); T.click([10, 10]); await T.until(() => WaffleNavHost.drag(), "held"); });
+    const arrive = await loading(command); await move([12, 12]); await move([14, 14]); assert.ok(await inPage(() => !!WaffleNavHost.drag()?.before), "control: it is lifted");
+    await arrive(); await page.waitForFunction(STARTED[command], null, {timeout:4000}).catch(async () => { throw Error("it did not start: " + await status()); });
   });
   await check("Tune Bus Group with nothing to tune leaves the tool", async () => {
     await inPage(async () => { await T.setup("pcb"); await WaffleLazy.need(["WaffleMultiRoute", "WaffleLength"]); const H = WaffleNavHost; H.edit(() => { H.doc().items.push(...[0, 1].map(n => ({id:"b" + n, kind:"track", layer:"Top", width:.15, net:"D" + n, points:[[10, 30 + n * 3], [40, 30 + n * 3]]}))); }); H.select(["b0", "b1"]); });
