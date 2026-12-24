@@ -450,8 +450,6 @@ globalThis.WafflePDNView = (() => {
   }
 
   // ---------------------------------------------------------------- analysis
-  const PHASE = {raster: "Rasterising copper", mesh: "Meshing", assemble: "Assembling", factor: "Factorising", solve: "Solving", post: "Computing currents"};
-  const showProgress = ({label, detail: v}) => say(label + (v ? ": " + (PHASE[v.phase] || v.phase) + (v.done ? " · " + v.done + " iterations" : v.unknowns ? " · " + v.unknowns.toLocaleString() + " unknowns" : "") : ": starting") + "…");
   const setRunBusy = busy => { if (!ui) return; ui.run.disabled = busy; if (ui.runAll) ui.runAll.disabled = busy; };
   function finishSolve(statusText, hasViolations) {
     images.clear(); vectorCache.clear();
@@ -466,15 +464,16 @@ globalThis.WafflePDNView = (() => {
     save(true);
     const doc = board(), t0 = now(), handle = WaffleJobHost.run(kind, {doc, defs: H.defs(), setup: P().normalize(setup), ...input}, {key: "pdn", revision: H.revision()});
     job = handle;
+    const from = ui && [ui.run, ui.runAll].find(b => b === activeDoc().activeElement);
+    const back = ui && WaffleUIKit.jobProgress(ui.status, handle, WaffleCopperSolver.progressText, from);
     setRunBusy(true);
-    handle.subscribe(showProgress);
     try {
       const {value, revision} = await handle.done;
       const {text, findings: v} = done(value, {docId: doc.id, revision, stamp: ++stamp, ms: now() - t0});
-      finishSolve(text + " · " + (v ? v + " finding" + (v === 1 ? "" : "s") : "within limits"), v);
+      finishSolve((doc.id === docId ? "" : doc.name + ": ") + text + " · " + (v ? v + " finding" + (v === 1 ? "" : "s") : "within limits"), v);
     } catch (e) {
-      if (job === handle && !e.cancelled) say(e.message, "error");
-    } finally { if (job === handle) { job = null; setRunBusy(false); } }
+      if (job === handle) say(e.cancelled ? "Analysis cancelled." : e.message, e.cancelled ? "" : "error");
+    } finally { if (job === handle) { job = null; setRunBusy(false); back?.(from); } }
   }
   async function analyse() {
     const N = netSetup();

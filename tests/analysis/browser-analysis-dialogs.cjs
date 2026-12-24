@@ -82,8 +82,92 @@ module.exports = async function analysisDialogs(browser) {
     await page.waitForFunction(() => WafflePDNView.state().result, null, {timeout: 30000});
     assert.ok(await page.evaluate(() => WafflePDNView.state().result), "the open rail has a result");
 
+    // 5. A run that takes long: a spinner after a second, the progress row with Cancel after three, and Cancel ends it.
+    await page.evaluate(() => { window.realWorker = Worker; window.ended = 0; Worker = class { postMessage() {} terminate() { window.ended++; } }; });
+    const analyse = pdn.getByRole("button", {name: "Analyse", exact: true}), row = pdn.locator(".ui-progress-row"), said = pdn.locator(".ui-split-foot-start .ui-status-text");
+    const before = await said.textContent(), cancel = pdn.getByRole("button", {name: "Cancel", exact: true}), focused = () => page.evaluate(() => document.activeElement.textContent), live = pdn.locator(".visually-hidden[role=status]");
+    await analyse.focus(); await page.keyboard.press("Enter");
+    assert.equal(await analyse.isDisabled(), true);
+    assert.deepEqual([await said.textContent(), await pdn.locator(".ui-spinner").count(), await row.count()], [before, 0, 0], "nothing is shown at first");
+    await pdn.locator(".ui-status-line .ui-spinner").waitFor();
+    assert.equal(await row.count(), 0);
+    const foot = pdn.locator(".ui-tool-foot"), footer = f => f.evaluate(n => [n.offsetHeight, [...n.querySelectorAll("button")].filter(b => b.checkVisibility({visibilityProperty: true})).map(b => b.textContent)]), [height, actions] = await footer(foot);
+    await row.waitFor();
+    assert.deepEqual(await footer(foot), [height, ["Cancel"]], "the row and Cancel take the place of the footer's buttons, at its height");
+    assert.equal(await foot.evaluate(n => n.querySelector(".ui-progress-row").getBoundingClientRect().left - n.getBoundingClientRect().left - parseFloat(getComputedStyle(n).paddingLeft)), 0, "the row starts where the footer's content does");
+    assert.equal(await row.locator(".ui-progress-value").textContent(), "0 of 2");
+    assert.equal(await focused(), "Cancel", "the keyboard goes from the disabled Analyse to Cancel");
+    assert.equal(await live.textContent(), await row.locator(".ui-progress-label").textContent() + "…", "the row is announced once");
+    await page.keyboard.press("Enter");
+    await pdn.getByText("Analysis cancelled.", {exact: true}).waitFor();
+    assert.deepEqual([await row.count(), await pdn.locator(".ui-spinner").count(), await analyse.isDisabled(), await page.evaluate(() => window.ended)], [0, 0, false, 1], "Cancel ends the worker and puts the status line back");
+    assert.deepEqual([await footer(foot), actions.length], [[height, actions], 3], "and the footer's buttons");
+    assert.deepEqual([await focused(), await live.count()], ["Analyse", 0], "and gives the keyboard back to Analyse");
+    await analyse.focus(); await page.keyboard.press("Enter");
+    await pdn.locator(".ui-workspace-stage-hd").first().click(); // the user is elsewhere when the row appears
+    await row.waitFor(); assert.notEqual(await focused(), "Cancel", "Cancel does not take the keyboard from elsewhere");
+    await cancel.click(); await row.waitFor({state: "detached"}); assert.notEqual(await focused(), "Analyse");
+    await page.evaluate(() => { Worker = window.realWorker; });
+    await analyse.click();
+    await pdn.getByText(/solved in/).waitFor({timeout: 30000});
+
+    // 6. Another board whose rail has the same setup id does not show this board's result as its own.
+    const boards = await page.evaluate(async () => {
+      const H = WaffleNavHost, one = H.doc(), two = structuredClone(one); two.id = "second-board"; two.name = "Second";
+      H.edit(() => { H.project().documents.push(two); }, "Copy board", H.touchedAll); await H.selectDocument(two.id); return [one.id, two.id];
+    });
+    assert.deepEqual(await page.evaluate(() => [WafflePDNView.state().result, WafflePDNView.state().setup.nets[0].id === WaffleNavHost.project().documents.find(d => d.kind === "pcb").pdn.nets[0].id]), [null, true]);
+    await pdn.getByText("No DC solution yet").waitFor();
+    await page.evaluate(id => WaffleNavHost.selectDocument(id), boards[0]);
+    assert.ok(await page.evaluate(() => WafflePDNView.state().result), "the first board still has its result");
+
+    // 7. A rail that cannot be solved is said first, as a warning, with the map and with the capacity check. The map's one solve has a moving bar.
+    await page.evaluate(async () => {
+      const H = WaffleNavHost, doc = H.doc(), saved = WafflePDN.read(doc); saved.nets[0].source.ref = "J9";
+      H.edit(() => { WafflePDN.write(doc, saved); }, "PDN setup", H.touchedAll);
+      await WaffleLazy.need("WaffleThermalView"); H.act("thermal-map");
+    });
+    const thermal = page.locator('[data-tool-surface="thermal"]'), status = thermal.locator(".ui-split-foot-start .ui-status-line"), map = thermal.getByRole("button", {name: "Analyse temperatures", exact: true});
+    const net = await page.evaluate(() => WaffleNavHost.doc().pdn.nets[0].net);
+    await page.evaluate(() => { Worker = class { postMessage() {} terminate() {} }; });
+    await map.focus(); await page.keyboard.press("Enter"); await thermal.locator(".ui-progress-row").waitFor();
+    assert.deepEqual([await thermal.locator(".ui-progress[data-indeterminate]").count(), await thermal.locator(".ui-progress-value").textContent()], [1, ""], "one solve has no part done to show");
+    const thermalFoot = thermal.locator(".ui-tool-foot");
+    await thermal.getByRole("tab", {name: /Current capacity/}).click(); // draws the footer's buttons again
+    assert.deepEqual((await footer(thermalFoot))[1], ["Cancel"], "the row stays through a change of tab");
+    await thermal.getByRole("tab", {name: "Temperature rise map"}).click();
+    await thermalFoot.getByRole("button", {name: "Cancel", exact: true}).focus(); await page.keyboard.press("Enter"); await thermal.getByText("Analysis cancelled.", {exact: true}).waitFor();
+    await page.evaluate(() => { Worker = window.realWorker; });
+    const messages = group => page.evaluate(group => WaffleMessages.messages(group).map(m => m.class + ": " + m.text), group);
+    for (const [button, group] of [["Analyse temperatures", "Thermal"], ["Analyse current capacity", "Current Capacity"]]) {
+      if (group !== "Thermal") await thermal.getByRole("tab", {name: /Current capacity/}).click();
+      await thermal.getByRole("button", {name: button, exact: true}).focus(); await page.keyboard.press("Enter");
+      await status.getByText(RegExp("^1 rail not solved: " + net + " · ")).waitFor({timeout: 30000});
+      assert.equal(await status.getAttribute("data-tone"), "warning");
+      assert.ok((await messages(group)).includes("Warning: 1 rail not solved: " + net + ". No component J9 on the board. None of its current is counted."), group + " in Messages");
+      assert.equal(await focused(), button, "the keyboard is back on the button, which was drawn again");
+    }
+
+    // 8. A dialog uses the same row: its action's run awaits the job, and its footer is as it was afterwards.
+    for (const frame of ["plain", "banded"]) {
+      await page.evaluate(frame => {
+        const status = WaffleUIKit.statusLine("Ready to run");
+        WaffleShell.dialog({title: "Long job", frame, body: ["A job."], status, actions: [{label: "Close", role: "dismiss"}, {label: "Run", role: "primary", run: async () => {
+          let stop; const done = new Promise((_, no) => { stop = no; });
+          WaffleUIKit.jobProgress(status, {done, cancel: () => stop(Error("Cancelled.")), subscribe: fn => fn({done: 1, total: 4})}, () => "Checking");
+          await done.catch(() => { status.querySelector(".ui-status-text").textContent = "Stopped."; }); return false;
+        }}]});
+      }, frame);
+      const box = dialog("Long job"), own = box.locator(".ui-split-foot,.work-actions"), at = await footer(own);
+      await box.getByRole("button", {name: "Run", exact: true}).focus(); await page.keyboard.press("Enter"); await box.locator(".ui-progress-row").waitFor();
+      assert.deepEqual(await footer(own), [at[0], ["Cancel"]], frame + ": the row takes the dialog's footer at its height");
+      await box.getByRole("button", {name: "Cancel", exact: true}).click(); await box.getByText("Stopped.", {exact: true}).waitFor();
+      assert.deepEqual([await footer(own), await focused()], [at, "Run"], frame + ": the footer and the keyboard are back");
+      await box.getByRole("button", {name: "Close", exact: true}).click(); await box.waitFor({state: "detached"});
+    }
+
     assert.deepEqual(errors, [], "no page errors");
-    console.log("PASS analysis dialogs: keybinding import skips conflicts, stress filters issues, Simulate resumes extensions, PDN analyses all rails");
+    console.log("PASS analysis dialogs: keybinding import skips conflicts, stress filters issues, Simulate resumes extensions, PDN analyses all rails, a long run can be cancelled by keyboard and a rail that is not solved is said");
   } finally { await page.close(); }
 };
 

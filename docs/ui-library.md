@@ -545,7 +545,7 @@ The kit test measures each rule on the same specimen in a plain and a banded dia
 ![Progress](ui-library/progress.png)
 
 - **Use** a bar when progress can be measured, such as an export, a transfer or a check. Use a spinner for a short wait that cannot be measured, and `.ui-skeleton` in place of a page or thumbnail that is still rendering.
-- **Markup** `.ui-progress[role=progressbar]` with `--ui-progress` (0–1) or `data-indeterminate`, usually inside `.ui-progress-row` with a label and value. `K.progress({value, label})` returns a node with `.set(value, text)`. Use `.ui-spinner` (`K.spinner()`) and `.ui-skeleton`.
+- **Markup** `.ui-progress[role=progressbar]` with `--ui-progress` (0–1) or `data-indeterminate`, usually inside `.ui-progress-row` with a label and value. `K.progress({value, label})` returns a node with `.set(value, text)`. Use `.ui-spinner` (`K.spinner()`) and `.ui-skeleton`. For a background job, `K.jobProgress(statusLine, job, words, from)` shows the spinner and then the row with Cancel, at the times and in the place given under [Progress or a long-running job](#composition-guide). It moves the keyboard from `from`, the button that started the job, to Cancel, and the function it returns gives it back.
 - **Motion** loading indicators are the one exception to the [300 ms rule](motion.md): the spinner turns and the indeterminate bar sweeps until the wait ends. With Reduced motion they stay still (a still arc and a still third), and Off stops them. `tests/editor/motion.cjs` allows a loop only on these two. Show elapsed or remaining text when a wait is long.
 
 <a id="thumb"></a>
@@ -695,7 +695,7 @@ Hover keeps the resting border colour across the app. The UI library lint checks
 
 **Empty state.** Use one sentence for what is missing and why, and one action that fills it. Use a title only when the whole panel is empty. Keep "nothing authored" separate from "nothing matched" and from "not available" (offline, denied), which is a `.ui-notice`.
 
-**Progress or a long-running job.** Under 1 s, show nothing. From 1 to 3 s, show a `.ui-spinner` in the surface's status line. Longer or measurable work gets a `.ui-progress-row` with a label, a value and a Cancel button (quiet). The editor stays usable while the job runs. When the job finishes, replace the bar with the result, such as a receipt row, warnings as a `.ui-notice` or a toast if the surface has closed. Partial results keep the last good rows and mark what is missing.
+**Progress or a long-running job.** Under 1 s, show nothing. From 1 to 3 s, show a `.ui-spinner` in the surface's status line. Longer or measurable work gets a `.ui-progress-row` with a label, a value and a Cancel button (quiet). In a tool or dialog with a footer, the row and Cancel take the place of everything in the footer, which keeps its height, and the buttons come back when the job ends (`K.jobProgress`). A dialog gives its `status` as a `K.statusLine`, calls `K.jobProgress(statusLine, job, words)` in its action's `run` and awaits `job.done` there; its own Cancel or Close is covered meanwhile, so it cancels the job when it closes, as Escape does. The editor stays usable while the job runs. When the job finishes, replace the bar with the result, such as a receipt row, warnings as a `.ui-notice` or a toast if the surface has closed. Partial results keep the last good rows and mark what is missing.
 
 ## Migrating a family
 
