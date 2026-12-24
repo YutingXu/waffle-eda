@@ -22,7 +22,7 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
   }
   function accept(instance, module) {
     const e = instance.exports;
-    if (!(e.memory instanceof WebAssembly.Memory) || e.engine_version() !== 6) throw Error("Unsupported Waffle engine module");
+    if (!(e.memory instanceof WebAssembly.Memory) || e.engine_version() !== 7) throw Error("Unsupported Waffle engine module");
     api = e; memory = e.memory; compiled = module;
   }
   if (base64 && mode !== "js") {
@@ -193,8 +193,8 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
   // task.inside (0, absent: the pour's copper; 1, 2: the last overlay of Remove Necks, of Outlines
   // Only, with K 3) names the copper predicate. Modes 4 and 5 are island shaping's per-island steps
   // (pour.rs erode, dilate): the shapes name islands (class 0 an outer ring, class 1 a hole of it),
-  // task.morph the templates. Mode 4 returns per island {islands: [{ring, holes: [{ring}]}], convex:
-  // [hole index], areas: [number]}; mode 5 per island its grown rings.
+  // task.morph the templates. Mode 4 returns per island the islands of its erosion ([{ring, holes:
+  // [{closed, ring}]}]), mode 5 its grown rings.
   function pourSolve(task, mode = 0, componentData = EMPTY) {
     if (!api || mode && !api.pour_component) return null;
     stats.calls++;
@@ -276,14 +276,12 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false) {
       let at = 0;
       const ints = () => { const n = out[at++], r = out.slice(at, at + n); at += n; return r; };
       if (mode === 4 || mode === 5) {
-        const areas = mode === 4 ? f64(api.out_f64(0), api.out_f64_len(0)) : null, parts = [];
-        let a = 0;
+        const parts = [];
         while (at < out.length) {
           if (mode === 5) { const rings = []; for (let n = out[at++]; n > 0; n--) rings.push(ints()); parts.push(rings); continue; }
-          const islands = [], convex = [], area = [];
-          for (let n = out[at++]; n > 0; n--) { const ring = ints(), holes = []; for (let k = out[at++]; k > 0; k--) holes.push({ring: ints()}); islands.push({ring, holes}); }
-          for (let n = out[at++]; n > 0; n--) { convex.push(out[at++]); area.push(areas[a++]); }
-          parts.push({islands, convex, areas: area});
+          const islands = [];
+          for (let n = out[at++]; n > 0; n--) { const ring = ints(), holes = []; for (let k = out[at++]; k > 0; k--) holes.push({closed: out[at++] === 1, ring: ints()}); islands.push({ring, holes}); }
+          parts.push(islands);
         }
         return parts;
       }

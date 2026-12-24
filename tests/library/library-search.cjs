@@ -2,7 +2,8 @@
 // Exact parity of the prepared folder index and the independent catalogue query. The optional
 // cached official KiCad archives exercise the production 36k-component search budget.
 const assert = require("node:assert/strict"), fs = require("node:fs");
-for (const m of ["model", "parts", "component-families", "library-store", "library-panel", "sexpr", "import-kicad", "library-import-kicad", "catalogue", "library-sources", "kicad-models"]) require(require("../support/app-source-paths.cjs").appFile(m));
+const store = new Map(); globalThis.localStorage = {getItem: k => store.get(k) ?? null, setItem: (k, v) => { store.set(k, String(v)); }, removeItem: k => { store.delete(k); }};
+for (const m of ["model", "parts", "component-families", "library-store", "library-panel", "sexpr", "import-kicad", "library-import-kicad", "catalogue", "library-sources", "theme", "kicad-models"]) require(require("../support/app-source-paths.cjs").appFile(m));
 const C = WaffleCatalogue, S = WaffleLibrarySources;
 const cmp = (defs, index, text, options = {}) => {
   const expected = C.query(options.accept ? defs.filter(options.accept) : defs, text, options);
