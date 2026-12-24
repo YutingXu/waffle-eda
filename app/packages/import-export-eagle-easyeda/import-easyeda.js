@@ -14,6 +14,7 @@
 // The V3 and V4 editors write a record log instead (.epro2, .esch2, .epcb2), which
 // import-easyeda-log.js turns into the same rows.
 // Pro support covers the record types listed in readPro and is less complete.
+if (!globalThis.WaffleFlexTransfer && typeof require === "function") require("../pcb-stackup/flex-transfer.js");
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../../kernel/geometry/resolved-geometry-curves.js");
 globalThis.WaffleEasyEDAImport = (() => {
   const A = Waffle, F = () => WaffleImportFormats, G = () => WaffleImportFormats.geom;
@@ -393,6 +394,7 @@ globalThis.WaffleEasyEDAImport = (() => {
     // Keep the same rounding as the board objects so a via at the minimum passes DRC.
     return {clearance:r4(soft(rule.clearance,NaN)*U),trackWidth:r4(soft(rule.trackWidth,NaN)*U),viaDrill:r4(soft(rule.viaHoleD,NaN)*U)};
   }
+  const ASSUMED = "The file gives no thickness for the board's layers, so the standard layer stack is assumed. Set it in the Layer Stack Manager";
   function stdBoard(name, data, notes, defs, evidence, scope) {
     const doc = A.sheet("pcb", F().stem(name));
     doc.sourceName = name; doc.sourceEncoding = "easyeda-standard";
@@ -562,7 +564,9 @@ globalThis.WaffleEasyEDAImport = (() => {
     const rule = data.DRCRULE?.Default;
     if (rule && typeof rule==="object")F().setClassRules(doc,standardDimensions(rule),{},evidence);
     const layerCount = (data.layers || []).map(l => +String(l).split("~")[0]).filter(n => n >= 21 && n <= 52).length;
-    if (layerCount) notes.add("Inner layers are named Inner 1–" + layerCount + "; set the stack in Layer Stack Manager");
+    if (layerCount) notes.add("Inner layers are named Inner 1–" + layerCount);
+    notes.add(ASSUMED);
+    for (const n of WaffleFlexTransfer.importNotes(doc, defs.list, "EasyEDA")) notes.add(n);
     return doc;
   }
   const xy = p => ({x: p[0], y: p[1]});
@@ -623,18 +627,57 @@ globalThis.WaffleEasyEDAImport = (() => {
     F().spend(lines.reduce((n, l) => n + l.length, 0));
     return lines;
   }
-  function proBoard(name, rows, library, notes, defs, evidence) {
-    const doc = A.sheet("pcb", F().stem(name));
-    doc.sourceName = name; doc.sourceEncoding = "easyeda-pro";
-    const mm = p => [r4(p[0] * MIL), r4(-p[1] * MIL)], names = new Map(), edges = [], minor = minorNum(notes);
-    const outlineRecords = evidence && [];
+  // The LAYER_PHYS rows as a layer stack, in mil from top to bottom (a V3 row gives its place, a V2 row has
+  // it). null unless they name every copper layer in Waffle's order with a thickness, and what is between them.
+  function proStack(rows, names) {
+    const phys = rows.filter(r => r[0] === "LAYER_PHYS").sort((a, b) => (a[7] ?? 0) - (b[7] ?? 0)).map(r => ({r, layer: proLayer(r[1], names), mm: r4(soft(r[3]) * MIL)}));
+    const copper = phys.filter(p => isCopper(p.layer)), n = copper.length;
+    if (n < 2 || copper.some((p, i) => !(p.mm > 0 && p.mm < 10) || p.layer !== (i === 0 ? "Top" : i === n - 1 ? "Bottom" : "Inner " + i))) return null;
+    const stack = {...WaffleStackup.build(copper.map(() => "Signal")), source: "EasyEDA"}, dielectrics = stack.layers.filter(l => l.type === "Dielectric");
+    const put = (l, {r, mm}) => {
+      l.thickness = mm;
+      if (typeof r[2] === "string" && r[2].trim() && l.type !== "Signal") l.material = r[2].trim();
+      if (r[4] >= 1 && r[4] <= 20) l.dk = r[4];
+      if (r[5] > 0 && r[5] <= 1) l.df = r[5];
+    };
+    stack.layers.filter(WaffleStackup.isCopper).forEach((l, i) => put(l, copper[i]));
+    for (const [i, l] of dielectrics.entries()) {
+      const between = phys.slice(phys.indexOf(copper[i]) + 1, phys.indexOf(copper[i + 1])).filter(p => p.mm > 0);
+      if (between.length !== 1 || between[0].mm >= 10) return null;
+      put(l, between[0]);
+    }
+    const masks = stack.layers.filter(l => l.type === "Solder Mask");
+    for (const [i, side] of ["Top mask", "Bottom mask"].entries()) { const m = phys.find(p => p.layer === side && p.mm > 0); if (m) put(masks[i], m); }
+    for (const r of rows) if (r[0] === "LAYER_PHYS") used(r.fidelity, null, "Thickness, material and dielectric constant kept in the layer stack.");
+    return stack;
+  }
+  // A board's layer table: {names: id -> native layer, titles: id -> the file's name of a stiffener layer or one of
+  // the designer's own, flexLayers: a stiffener layer is in use}.
+  function proLayers(rows) {
+    const names = new Map(), titles = new Map();
+    let flexLayers = false;
     for (const r of rows) if (r[0] === "LAYER") {
       const id = +r[1], s = String(r[2] || r[3] || "").toUpperCase();
       const m = /INNER[_ ]?(\d+)/.exec(s);
       const l = s === "TOP" ? "Top" : s === "BOTTOM" ? "Bottom" : m ? "Inner " + +m[1] : /TOP_?SILK/.test(s) ? "Silk" : /BOT\w*_?SILK/.test(s) ? "Bottom silk" : /^(BOARD_?)?OUTLINE/.test(s) ? "Outline" : null;
       if (l) { names.set(id, l); used(r.fidelity, null, "Layer identity mapped to a native layer; source styling omitted."); }
+      // The two stiffener layers and the designer's own; the flag's first bit is "in use".
+      else if (/^(TOP|BOTTOM)_STIFFENER$|^CUSTOM$/.test(s)) {
+        titles.set(id, String(r[3] || s));
+        if (s !== "CUSTOM" && r[4] & 1) flexLayers = true;
+        used(r.fidelity, null, "Kept as a drawing layer under its name when something is drawn on it; source styling omitted.");
+      }
     }
-    const layerOf = id => proLayer(id, names);
+    return {names, titles, flexLayers};
+  }
+  function proBoard(name, rows, library, notes, defs, evidence) {
+    const doc = A.sheet("pcb", F().stem(name));
+    doc.sourceName = name; doc.sourceEncoding = "easyeda-pro";
+    const mm = p => [r4(p[0] * MIL), r4(-p[1] * MIL)], edges = [], minor = minorNum(notes);
+    const outlineRecords = evidence && [], stiffeners = new Map();
+    const {names, titles, flexLayers} = proLayers(rows);
+    const own = F().ownLayers(id => titles.get(id));
+    const layerOf = id => proLayer(id, names) || (titles.has(+id) ? own.key(+id) : null);
     const parts = new Map(), attrs = [], padNets = [];
     for (const r of rows) F().guard(notes, () => {
       const t = r[0], first = doc.items.length;
@@ -663,6 +706,11 @@ globalThis.WaffleEasyEDAImport = (() => {
         if (!l) return;
         const width = r4(minor(r[5]) * MIL);
         for (const s of shapes) doc.items.push({id: A.id(), kind: "graphic", points: s, layer: l, width, closed: t === "FILL", fill: t === "FILL", ...(t === "FILL" && r[3] ? {net: String(r[3])} : {})});
+      } else if (t === "FPC_FILL") {
+        const l = layerOf(r[3]), shapes = l ? proPath(r[6], mm) : [];
+        for (const s of shapes) doc.items.push({id: A.id(), kind: "graphic", points: s, layer: l, width: 0, closed: true, fill: true});
+        const what = (r[4] || "Stiffener") + " " + r4(soft(r[5])) + " mm on " + titles.get(+r[3]);
+        if (shapes.length) stiffeners.set(what, (stiffeners.get(what) || 0) + 1);
       } else if (t === "POUR") {
         const l = layerOf(r[4]), shapes = proPath(r[8], mm);
         if (!isCopper(l) || !shapes.length) return;
@@ -681,10 +729,10 @@ globalThis.WaffleEasyEDAImport = (() => {
       } else if (t === "ATTR") attrs.push(r);
       // Like ATTR, pad nets name their component by id: read them once every component is known.
       else if (t === "PADNET" || t === "PAD_NET") padNets.push(r);
-      if (doc.items.length === first+1 && ["LINE","ARC","VIA","PAD","POLY","FILL","POUR","STRING"].includes(t) && r.line != null) doc.items[first].sourceRecord = "easyeda/line/" + r.line;
+      if (doc.items.length === first+1 && ["LINE","ARC","VIA","PAD","POLY","FILL","POUR","STRING","FPC_FILL"].includes(t) && r.line != null) doc.items[first].sourceRecord = "easyeda/line/" + r.line;
       if (r.fidelity && doc.items[first]) {
         const reason = t === "ARC" ? "Curved track sampled into segments." : t === "POUR" ? "First pour boundary imported; native fill is regenerated." :
-          t === "POLY" || t === "FILL" ? "Path geometry converted to native graphics." : t === "PAD" ? proPadApprox(r) :
+          t === "POLY" || t === "FILL" ? "Path geometry converted to native graphics." : t === "FPC_FILL" ? "Stiffener kept as a drawing; its material and thickness are in the notes." : t === "PAD" ? proPadApprox(r) :
           t === "VIA" && !(soft(r[7]) > 0 && soft(r[7]) < soft(r[8])) ? "Missing or invalid drill replaced by half the via diameter." : undefined;
         used(r.fidelity, doc.items[first], reason);
         r.fidelity.produced(doc, first);
@@ -758,6 +806,12 @@ globalThis.WaffleEasyEDAImport = (() => {
       }
     }
     finishOutline(doc, edges, outlineRecords, notes);
+    const stack = proStack(rows, names);
+    if (stack) doc.stackup = stack; else notes.add(ASSUMED);
+    own.name(doc);
+    if (stiffeners.size) notes.add("Stiffeners of the file: " + [...stiffeners].map(([what, n]) => what + (n > 1 ? " (" + n + ")" : "")).join(", "));
+    if (flexLayers) notes.add("The board uses EasyEDA's stiffener layers, as a flexible board does, but the file does not say that it is flex. If it is, turn on Flex for the stack in the Layer Stack Manager and check the materials of its layers");
+    for (const n of WaffleFlexTransfer.importNotes(doc, defs.list, "EasyEDA")) notes.add(n);
     notes.add("EasyEDA Pro boards are read from the published line format; check layers and footprints");
     return doc;
   }

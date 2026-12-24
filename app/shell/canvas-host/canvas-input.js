@@ -94,7 +94,8 @@ globalThis.WaffleCanvasInput = (() => {
     return ()=>{globalThis.WaffleCamera?.stopWheel?.(pane.view);pane.input.dispose?.();surfaces.delete(pane.canvas);};
   }
   function documentHit(doc,point,scale) {
-    const editor=doc?.kind==="drawing"?globalThis.WaffleDrawingUI:doc?.kind==="panel"?globalThis.WafflePanelUI:null;
+    const editor=doc?.kind==="drawing"?globalThis.WaffleDrawingUI:doc?.kind==="panel"?globalThis.WafflePanelUI:
+      globalThis.WaffleStackup?.isPlanning?.()?globalThis.WafflePCBDrawUI:null;
     return editor?.inputAt?.(point,scale);
   }
   function library(canvas,stage,options={}) {

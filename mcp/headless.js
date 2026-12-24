@@ -703,11 +703,13 @@ globalThis.WaffleHeadless = (() => {
   // ---------------------------------------------------------------- layer stack
   function stackupGet(a) {
     const ST = need("WaffleStackup", "packages/pcb-stackup/stackup.js"), p = project(), doc = board(p, a.document_id), defs = defsOf(p);
-    const stack = ST.get(doc, defs);
+    const stack = ST.get(doc, defs), flex = need("WaffleCommandsHeadless", "shell/commands-keymap/commands-headless.js").run(p, "flex_setup", {document_id: doc.id});
+    // As stackup_propose takes them back: a copper layer is its main layer, named by its key.
+    const substackLayer = l => l.key ? {type: l.type, key: l.key} : l;
     let thickness = null;
     try { thickness = ST.thickness(doc, defs); } catch { /* derived stacks may not report one */ }
-    return {document_id: doc.id, stored: !!ST.stored(doc), derived: !!stack.derived, thickness: round(thickness),
-      copper_layers: ST.copperLayers(doc, defs), layers: stack.layers, drill_pairs: stack.drillPairs || [],
+    return {...flex, stored: !!ST.stored(doc), derived: !!stack.derived, ...(ST.unreadable(doc) && {unreadable: ST.unreadable(doc)}), thickness: round(thickness),
+      copper_layers: ST.copperLayers(doc, defs), layers: stack.layers, substacks: flex.substacks.map((s, i) => ({...s, layers: stack.substacks[i].layers.map(substackLayer)})), drill_pairs: stack.drillPairs || [],
       problems: ST.problems(stack.layers), presets: ST.PRESETS.map(x => ({id: x.id, label: x.label}))};
   }
   // impedance_plan (docs/design/impedance-directives.md §10): can this stack-up reach an impedance spec, layer
@@ -747,28 +749,75 @@ globalThis.WaffleHeadless = (() => {
     for (const r of out.layers) for (const s of r.suggestions || []) suggestions.push({action: s.kind, layer: r.key, substack: r.stack, ...s});
     return {...out, ...(source ? {source} : {}), suggestions: suggestions.slice(0, 12)};
   }
+  // Given layers with the fields they leave out, taken from the layer they were: for copper the one named by its key or
+  // source, else the next one of the same type and name. A layer of another material keeps nothing of the old one.
+  function keepOmitted(ST, given, old) {
+    const left = new Set(old);
+    return given.map(l => {
+      const was = [...left].find(o => ST.isCopper(l) ? ST.isCopper(o) && o.key === (l.source ?? l.key) : o.type === l.type && o.name === l.name);
+      if (!was || l.material != null && l.material !== was.material) return l;
+      left.delete(was);
+      return {...was, ...l};
+    });
+  }
   function stackupChange(a) {
     const ST = need("WaffleStackup", "packages/pcb-stackup/stackup.js"), p = a.plan_only ? scratch() : mutable();
     const doc = board(p, a.document_id), defs = defsOf(p), old = ST.copperLayers(doc, defs);
     let layers;
+    if (a.preset != null && a.layers) fail("Pass preset or layers, not both.");
     if (a.preset != null) {
       layers = JSON.parse(JSON.stringify(ST.preset(a.preset).layers));
       const cu = layers.filter(ST.isCopper);
       cu.forEach((l, i) => { const key = ST.keyAt(i, cu.length), was = i === 0 ? "Top" : i === cu.length - 1 ? "Bottom" : key; if (old.includes(was)) l.source = was; });
     } else {
-      layers = JSON.parse(JSON.stringify(a.layers || fail("Pass a preset or the new layer list.")));
+      const now = ST.get(doc, defs).layers;
+      layers = JSON.parse(JSON.stringify(a.layers ? keepOmitted(ST, a.layers, now) : now));
       for (const l of layers) if (ST.isCopper(l) && l.source == null && old.includes(l.key)) l.source = l.key;
     }
-    const result = ST.plan(doc, defs, layers, {moves: a.moves, drillPairs: a.drill_pairs, project: p});
-    if (!result.ok) fail(result.problems.join(" "));
+    const planned = extras => { const r = ST.plan(doc, defs, layers, {moves: a.moves, drillPairs: a.drill_pairs, project: p, extras}); return r.ok ? r : fail(r.problems.join(" ")); };
+    let result = planned();
+    // The marks and substacks go on top of what the board's own regions, bends and profiles become on the new layers.
+    if (a.flex != null || a.substacks) result = planned(flexStacks(ST, result.stackup, a));
+    const stacks = ST.substacks(result.stackup).map(s => ({id: s.id, name: s.name, flex: s.flex, copper: s.layers.filter(ST.isCopper).map(l => l.key)}));
     const copper = result.stackup.layers.filter(ST.isCopper).map(l => l.key);
     for (const {from, to} of a.drill_pairs || []) if (from === to || !copper.includes(from) || !copper.includes(to))
       fail("A drill pair needs two copper layers of the new stack (" + copper.join(", ") + "), not " + from + " to " + to + ".");
     const renumbered = [...result.map].filter(([x, y]) => x !== y).map(([from, to]) => ({from, to}));
-    if (a.plan_only) return {ok: true, renumbered, layers: result.stackup.layers.length, copper_layers: result.stackup.layers.filter(ST.isCopper).length};
+    if (a.plan_only) return {ok: true, renumbered, layers: result.stackup.layers.length, copper_layers: result.stackup.layers.filter(ST.isCopper).length, stacks};
     const moved = ST.apply(doc, defs, result);
     touched();
-    return {ok: true, renumbered, moved_objects: moved, copper_layers: ST.copperLayers(doc, defsOf(p)), thickness: round(ST.thickness(doc, defsOf(p)))};
+    return {ok: true, renumbered, moved_objects: moved, copper_layers: ST.copperLayers(doc, defsOf(p)), thickness: round(ST.thickness(doc, defsOf(p))), stacks};
+  }
+  // The stack with stackup_propose's flex mark and substack changes, for WaffleStackup.plan to check.
+  function flexStacks(ST, before, a) {
+    const stack = JSON.parse(JSON.stringify(before)), copper = stack.layers.filter(ST.isCopper);
+    if (a.flex != null) stack.main = {...stack.main, flex: a.flex};
+    stack.substacks ||= [];
+    (a.substacks || []).forEach((s, i) => {
+      const at = "substacks[" + i + "]", n = stack.substacks.findIndex(x => s.id != null && x.id === s.id), old = stack.substacks[n];
+      if (s.id === "main") fail(at + ".id main is the main stack: change it with flex and layers.");
+      if (s.remove) {
+        if (!old) fail(at + ".id " + JSON.stringify(s.id ?? null) + " is no substack of this board. It has " + (stack.substacks.map(x => x.id).join(", ") || "none") + "; stackup_get lists them.");
+        const used = [...(stack.regions || []).filter(r => r.stack === s.id).map(r => "board region " + r.id), ...(stack.impedanceProfiles || []).filter(r => r.stack === s.id).map(r => "impedance profile " + r.name)];
+        if (used.length) fail(at + ": substack " + s.id + " is used by " + used.join(", ") + ". Give " + (used.length === 1 ? "it" : "them") + " another substack first (flex_setup edit_region for a region).");
+        stack.substacks.splice(n, 1);
+        return;
+      }
+      if (s.layers && s.flex_copper) fail(at + " takes layers or flex_copper, not both.");
+      if (!old && !s.layers && !s.flex_copper) fail(at + (s.id != null ? ".id " + JSON.stringify(s.id) + " is no substack of this board; a new one" : "") + " needs layers, or flex_copper for the ready-made flex build-up.");
+      const shared = (key, where) => copper.find(c => c.key === key) || fail(where + (key == null ? " needs the key of the main copper layer it shares" : " " + JSON.stringify(key) + " is no copper layer of the main stack") + ": " + copper.map(c => c.key).join(", ") + ".");
+      s.flex_copper?.forEach((key, k) => shared(key, at + ".flex_copper[" + k + "]"));
+      const layers = s.flex_copper ? ST.flexLayers(s.flex_copper, copper) : s.layers ? keepOmitted(ST, s.layers, old?.layers.filter(l => !ST.isCopper(l)) || []).map((l, k) => {
+        if (!ST.isCopper(l)) return l;
+        const main = shared(l.key, at + ".layers[" + k + "].key");
+        const other = ["type", "name", "material", "thickness"].filter(f => l[f] != null && l[f] !== main[f]);
+        if (other.length) fail(at + ".layers[" + k + "]: copper layer " + l.key + " takes its " + other.join(", ") + " from the main stack. Leave that out here, or change it in the main stack's layers.");
+        return main;
+      }) : old.layers;
+      const next = {...old, ...(s.id != null && {id: s.id}), ...(s.name && {name: s.name}), flex: s.flex ?? (s.flex_copper ? true : !!old?.flex), layers};
+      if (old) stack.substacks[n] = next; else stack.substacks.push(next);
+    });
+    return stack;
   }
 
   // ---------------------------------------------------------------- lengths

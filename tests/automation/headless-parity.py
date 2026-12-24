@@ -47,11 +47,11 @@ def worker_contract():
         (() => {
             const worker = globalThis.WaffleCommandsHeadless;
             // These arguments select the edit path of the conditional commands.
-            const editArgs = {replacement:"", action:"remove", size:"A4"};
+            const editArgs = {replacement:"", action:"remove", size:"A4", changes:[]};
             return JSON.stringify({
                 kinds: Object.fromEntries(worker.names().map(name => [name, worker.kind(name, editArgs)])),
                 unknown: ["constructor", "insert-palette"].map(name => worker.kind(name, {})),
-                inspections: [worker.kind("find_replace", {}), worker.kind("via_fence", {action:"status"}), worker.kind("sheet_setup", {})],
+                inspections: [worker.kind("find_replace", {}), worker.kind("via_fence", {action:"status"}), worker.kind("sheet_setup", {}), worker.kind("flex_setup", {})],
                 sheetSizes: globalThis.WaffleSchAppearance.sheetSizes.map(size => size.name)
             });
         })()
@@ -235,7 +235,7 @@ class Inventory(unittest.TestCase):
         worker = worker_contract()
         self.assertEqual(worker["kinds"], {name: spec["kind"] for name, spec in C.COMMANDS.items()})
         self.assertEqual(worker["unknown"], [None, None])
-        self.assertEqual(worker["inspections"], ["read", "read", "read"])
+        self.assertEqual(worker["inspections"], ["read"] * 4)
         # The paper sizes sheet_setup and add_document offer are the ones the sheet appearance owns.
         self.assertEqual(C.SHEET_SIZES, worker["sheetSizes"])
 
@@ -367,6 +367,9 @@ class Smoke(unittest.TestCase):
             ("panel_report", {"document_id": P}, None, True),  # panelisation v2
             ("panel_setup", {"document_id": P, "preset": "frame-mousebite", "params": {"rows": 2, "cols": 2, "spacing_y": 3}}, "plan", True),
             ("hdi_setup", {"document_id": P, "build_up": "none"}, "plan", True),
+            ("flex_setup", {"document_id": P}, None, True),
+            ("flex_setup", {"document_id": P, "changes": [{"action": "split_region", "line": [[20, 0], [20, 22]]},
+                                                          {"action": "add_bend", "line": [[10, 0], [10, 22]]}]}, "plan", True),
             ("hdi_setup", {"document_id": P, "build_up": "2"}, "plan", False),  # the two-layer sample has no room for a build-up
             ("list_revisions", {}, None, True), ("variant_bom", {"variant": None}, None, True),
             ("compare_revisions", {"before": "A"}, None, False),  # the sample has no frozen revision

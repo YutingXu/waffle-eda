@@ -477,6 +477,14 @@ globalThis.WaffleGeometry = (() => {
     if (out.length === 1 && pts.length > 1) out.push(pts[pts.length - 1]);
     return out;
   }
+  // The convex hull of points, without points on its sides (Andrew's monotone chain, 1979). Fewer than three points are returned as they are.
+  function convexHull(points) {
+    const p = points.map(q => [q[0], q[1]]).sort((a, b) => a[0] - b[0] || a[1] - b[1]), lo = [], up = [];
+    if (p.length < 3) return p;
+    for (const q of p) { while (lo.length >= 2 && base.orient(lo.at(-2), lo.at(-1), q) <= 0) lo.pop(); lo.push(q); }
+    for (const q of p.reverse()) { while (up.length >= 2 && base.orient(up.at(-2), up.at(-1), q) <= 0) up.pop(); up.push(q); }
+    return lo.slice(0, -1).concat(up.slice(0, -1));
+  }
   function polylineLength(pts) {
     let s = 0;
     for (let i = 1; i < (pts?.length || 0); i++) s += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
@@ -563,7 +571,7 @@ globalThis.WaffleGeometry = (() => {
     }
     return {outline: [...parts[0].boxes.subarray(0, 4)], first: parts[0].first, count: parts.reduce((n, p) => n + p.count, 0), box: unionBox(parts.map(p => p.box)), where, each};
   }
-  return {...base, simplifyPolyline, polylineLength, polylineDistance, pouredCopper, create, createAffine3D, affine3D: createAffine3D()};
+  return {...base, simplifyPolyline, convexHull, polylineLength, polylineDistance, pouredCopper, create, createAffine3D, affine3D: createAffine3D()};
 })();
 
 if (typeof module === "object" && module.exports) module.exports = globalThis.WaffleGeometry;
