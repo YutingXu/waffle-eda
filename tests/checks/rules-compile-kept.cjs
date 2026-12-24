@@ -165,8 +165,8 @@ for (const asked of ["rules", "query"]) {
   // Its land is within 6 mm of R2 on an inner layer alone.
   Object.assign(via, {x: part.x, y: part.y + 7, stackMode: "tmb", padStack: {Top: {diameter: .6}, Mid: {diameter: 4}, Bottom: {diameter: .6}}});
   for (const i of doc.items) if (i.layer === "Inner 1") i.layer = "Top";
-  const region = (polygon, layer) => ({polygon, layer, outer: [[0, 0], [1, 0], [1, 1]]});
-  (doc.pcbDrawing ||= {}).pours = [region("p", "Top")];
+  const region = layer => ({layer, outer: [[0, 0], [1, 0], [1, 1]]});
+  (doc.pcbDrawing ||= {}).pours = [region("Top")];
   U.reset(); store(); U.touch(project); U.sync(project);
   let passes = 0;
   Object.defineProperty(doc.items, Symbol.iterator, {configurable: true, value() { passes++; return Array.prototype[Symbol.iterator].call(this); }});
@@ -176,7 +176,7 @@ for (const asked of ["rules", "query"]) {
     return {passes: passes - from, near: test({...via})};
   };
   assert.equal(near().near, false, "the stacked via is not near R2 on the outer layers");
-  for (const [pours, want] of [[[region("p", "Top"), region("q", "Inner 1")], true], [[region("p", "Top"), region("r", "Inner 1")], true], [[region("p", "Top")], false]]) {
+  for (const [pours, want] of [[[region("Top"), region("Inner 1")], true], [[region("Top"), region("Inner 1")], true], [[region("Top")], false]]) {
     const at = U.documentVersions(doc, project, true);
     doc.pcbDrawing.pours = pours; U.touch(project); U.sync(project);
     const now = U.documentVersions(doc, project, true), got = near();

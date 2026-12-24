@@ -31,7 +31,7 @@ const definition = p => p.library.find(d => d.id === "std-r"), at = p => p.libra
 {
   // A change of each kind of the frame a scope was measured on. "fails": the anchor, or the board, is no longer there.
   const past = [], future = [], edit = (p, fn) => { U.checkpoint(past, future, U.mark(p)); fn(); U.record(p); }, jump = (p, by) => assert.ok(U.jump(past, future, U.mark(p), by));
-  const pour = (doc, layer) => { doc.pcbDrawing = {...doc.pcbDrawing, pours: [{polygon: "x", layer, net: "N"}]}; };
+  const pour = (doc, layer) => { doc.pcbDrawing = {...doc.pcbDrawing, pours: [{layer, net: "N"}]}; };
   const followed = {
     "nothing": [() => {}, "100"],
     "another object edited": [({project, doc}) => edit(project, () => { doc.items[3].y = 1; }), "100"],
@@ -225,7 +225,7 @@ async function editedMeanwhile() {
     slice = 0;
     return Object.assign(c, {said});
   }
-  const right = ({doc, project, defs}, what) => assert.deepEqual(JSON.stringify(doc.pcbDrawing.pours), JSON.stringify(PP.repourAll(doc, defs, {project, reuse: false}).regions), what + ": the copper of the board as it is");
+  const right = ({doc, project, defs}, what) => assert.deepEqual(JSON.stringify(WaffleCopper.regions(doc)), JSON.stringify(PP.repourAll(doc, defs, {project, reuse: false}).regions), what + ": the copper of the board as it is");
   const failures = [], failed = e => failures.push(e);
   process.on("unhandledRejection", failed);
   try {
@@ -276,18 +276,18 @@ require("../support/async-suite.cjs")(async () => {
   // a refill before the index is made does not end the making.
   const doc = A.sheet("pcb", "B"), project = A.project("P");
   doc.items = [via("s", 0, 0, {stackMode: "tmb", padStack: {Top: {diameter: .6}, Mid: {diameter: 9}, Bottom: {diameter: .6}}}), via("v", 20)];
-  doc.pcbDrawing = {pours: [{polygon: "p", layer: "Top"}]}; project.documents = [doc];
+  doc.pcbDrawing = {pours: [{layer: "Top"}]}; project.documents = [doc];
   U.reset(); U.mark(project); U.record(project);
   const g = WaffleDesignQueryGeometry.context(project, doc), pours = l => { doc.pcbDrawing.pours = l; U.touch(project); U.sync(project); };
   assert.equal(g.distanceMm({id: "v"}, {id: "v"}), 0);
-  pours([{polygon: "p", layer: "Top"}, {polygon: "q", layer: "Top"}]);
+  pours([{layer: "Top"}, {layer: "Top"}]);
   assert.equal(await g.prepareSpatial(), true, "copper poured since changes nothing the index holds");
   assert.deepEqual(g.spatial([4, -1, 5, 1]), []);
-  pours([{polygon: "p", layer: "Top"}, {polygon: "q", layer: "Inner 1"}]);
+  pours([{layer: "Top"}, {layer: "Inner 1"}]);
   assert.deepEqual(g.spatial([4, -1, 5, 1]), ["s"], "its inner land reaches there");
-  pours([{polygon: "p", layer: "Top"}]);
+  pours([{layer: "Top"}]);
   assert.deepEqual(g.spatial([4, -1, 5, 1]), [], "and no longer does once the layer is out of use");
-  doc.items.splice(1, 1, via("w", 4.5)); pours([{polygon: "p", layer: "Inner 1"}]);
+  doc.items.splice(1, 1, via("w", 4.5)); pours([{layer: "Inner 1"}]);
   assert.deepEqual(g.spatial([4, -1, 5, 1]).sort(), ["s", "w"], "with an object that came in the same step");
   assert.deepEqual(g.spatial([19, -1, 21, 1]), [], "and without the one that went");
   U.reset();
