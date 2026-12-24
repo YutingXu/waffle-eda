@@ -197,3 +197,14 @@ const box=r=>r.bbox.map(v=>+v.toFixed(3));
   try{assert.match(S.model(p,doc,{fold:1}).notes.join(" "),new RegExp(P.bends[strip.strip].name+" stays flat in this file"));}
   finally{globalThis.WaffleFlexFold=own;}
 }
+
+// Drills in a region cost the same each, however many it has.
+{
+  const own=globalThis.WaffleGeometry,tests=n=>{
+    const {project:p,doc}=project([]);doc.items=Array.from({length:n},(_,i)=>({id:"v"+i,kind:"via",x:1.4+i%97,y:1+Math.floor(i/97)*.9,diameter:.5,drill:.2,net:"N"}));
+    let count=0;globalThis.WaffleGeometry={...own,inRingAt:(...a)=>{count++;return own.inRingAt(...a);}};
+    try{assert.equal(S.model(p,doc,{}).board.bodies.reduce((s,b)=>s+b.prism.loops.length-1,0),n);}finally{globalThis.WaffleGeometry=own;}
+    return count/n;
+  };
+  const few=tests(300),many=tests(2400);assert.ok(many<few*1.5,"point tests per drill: "+few+" with 300 drills, "+many+" with 2400");
+}

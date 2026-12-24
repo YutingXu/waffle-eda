@@ -268,8 +268,9 @@ globalThis.WaffleGeometryMaterial = (() => {
       const p = polygon(c);
       if (edges.query(extend(bounds(p), TOL)).length) area = split(area, [p])[1]; else clear.push([c, p[0]]);
     }
-    const out = area.map(i => ({outer: i.outer, holes: [...i.holes]}));
-    for (const [c, p] of clear) out.find(i => W.inRingAt(p[0], p[1], polygon(i.outer)) && !i.holes.some(h => W.inRingAt(p[0], p[1], polygon(h))))?.holes.push(c);
+    // The contours lie apart, so only a hole the area came with can hold one.
+    const out = area.map(i => ({outer: i.outer, holes: [...i.holes]})), own = area.map(i => G.WaffleSpatial.create(i.holes, h => bounds(polygon(h))));
+    for (const [c, p] of clear) out.find((i, k) => W.inRingAt(p[0], p[1], polygon(i.outer)) && !own[k].query([...p, ...p]).some(h => W.inRingAt(p[0], p[1], polygon(h))))?.holes.push(c);
     return out;
   }
   function containsCutter(loop, entry) {
