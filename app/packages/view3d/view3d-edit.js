@@ -719,23 +719,15 @@ globalThis.WaffleView3DEdit = (() => {
   }
 
   // ------------------------------------------------------------------ face-to-face snap / mate
-  // Compute component seating elevation matching step-export.js:603-608 (outer copper foil for SMD pads).
+  // Where a component seats, by the model's own rule (WaffleSTEP.seating).
   function computeSeatingZ(doc, defs, item, def, thickness = 1.6, sideOverride, geometryView) {
     const side = sideOverride || (item?.layer === "Bottom" ? "Bottom" : "Top");
-    const bare = side === "Top" ? (+thickness || 1.6) : 0;
-    const material = G.WaffleGeometryMaterial, land = G.WaffleResolvedLand, PCB = G.WafflePCBAppearance;
-    const fp = def?.footprint;
-    if (!material || !land || !PCB || !doc || !fp?.pads?.length) return bare;
-    if (doc.stackup?.bends?.length || doc.stackup?.regions?.length) return bare;
-    let datum = null;
+    const bare = side === "Top" ? (+thickness || 1.6) : 0, material = G.WaffleGeometryMaterial;
+    if (!material || !G.WaffleSTEP || !doc) return bare;
     try {
-      datum = geometryView ? material.datumFromLayers(geometryView.layers) : material.datum(doc, defs);
+      const datum = geometryView ? material.datumFromLayers(geometryView.layers) : material.datum(doc, defs);
+      return datum.substrate ? G.WaffleSTEP.seating(doc, defs, datum)(side, item, def?.footprint) : bare;
     } catch { return bare; }
-    const foil = datum?.copper?.get(side);
-    if (!foil) return bare;
-    const copperLayers = [...datum.copper.keys()];
-    if (!fp.pads.some(pad => WaffleLayers.onLayer(WaffleLayers.padLayer(item, pad), side, pad) && land.film(pad, side, copperLayers))) return bare;
-    return side === "Top" ? foil[1] : foil[0];
   }
 
   // Compute the outer placement frame matching step-export.js for a component item.
@@ -1267,23 +1259,31 @@ globalThis.WaffleView3DEdit = (() => {
     const poseOf = p => ({x: p.x, y: -p.y, angle: p.angle || 0, side: p.layer === "Bottom" ? "Bottom" : "Top"});
     // What carries a part from one pose to another: a turn about the board's normal and, when its side changed, half
     // a turn about a line along Y in the middle of the board (the mirror of boardTransform, seen in space).
+    // On a flex board the board's faces differ from place to place, so each pose knows the height it seats at.
     function carry(from, to, thickness, dz) {
       const flip = from.side !== to.side, sign = flip ? -1 : 1;
       const a = -(to.angle - sign * from.angle) * D2R, c = Math.cos(a), s = Math.sin(a);
       return [sign * c, sign * s, 0, 0, -s, c, 0, 0, 0, 0, sign, 0,
-        to.x - sign * c * from.x + s * from.y, to.y - sign * s * from.x - c * from.y, (flip ? thickness : 0) + dz, 1];
+        to.x - sign * c * from.x + s * from.y, to.y - sign * s * from.x - c * from.y, (from.seat != null ? to.seat - sign * from.seat : flip ? thickness : 0) + dz, 1];
+    }
+    function flexSeat() {
+      const doc = docOf(ctx), defs = defsOf(ctx), material = G.WaffleGeometryMaterial, datum = material?.datum(doc, defs), places = datum && material.places(G.WaffleRigidFlex?.regionsResolved(doc, defs), datum);
+      if (!places || !G.WaffleSTEP) return null;
+      const seat = G.WaffleSTEP.seating(doc, defs, datum, places);
+      return p => seat(p.layer === "Bottom" ? "Bottom" : "Top", p, G.Waffle.placedFootprint(defs, p, doc));
     }
     // lifts: whether the part has a body a standoff can raise; a generated box stays on the board.
     function collectDragged(scene, ids) {
-      const defs = defsOf(ctx), list = [];
-      const from = new Map(selectedParts(docOf(ctx), ids).map(p => [p.id, {...poseOf(p), lifts: hasAdjustable3DModel(p, defs.get(p.def))}]));
+      const defs = defsOf(ctx), list = [], seat = flexSeat();
+      const from = new Map(selectedParts(docOf(ctx), ids).map(p => [p.id, {...poseOf(p), seat: seat?.(p), lifts: hasAdjustable3DModel(p, defs.get(p.def))}]));
       for (const b of scene.batches) if (b.kind === "component")
         for (const inst of b.instances) if (from.has(inst.id)) list.push({inst, from: from.get(inst.id), matrix: inst.matrix, localBox: b.box});
       return list;
     }
     function showDragged() {
       const M3D = G.Waffle3D.math, A3D = G.WaffleGeometry.affine3D, {thickness} = viewer.scene();
-      const live = new Map(selectedParts(docOf(ctx), dragState.ids).map(p => [p.id, poseOf(p)]));
+      const seat = dragState.drawn.some(d => d.from.seat != null) ? flexSeat() : null;
+      const live = new Map(selectedParts(docOf(ctx), dragState.ids).map(p => [p.id, {...poseOf(p), seat: seat?.(p)}]));
       for (const {inst, from, matrix, localBox} of dragState.drawn) {
         const to = live.get(inst.id);
         if (!to) continue;

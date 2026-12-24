@@ -15,10 +15,11 @@ Everything lives in **File › Import**, **File › Export** and the **MCAD pane
    - every component as a placed body: designator, value, package, height, side, a locked flag and its 3D model's file name;
    - plated and non-plated holes: free holes, plus the non-plated holes of footprints (mounting pegs); a slot is its outline;
    - keep-outs and keep-ins with their heights;
-   - rigid-flex bend regions (angle, radius and the bend line);
+   - on a flex board, its bends (angle, radius and the bend line), its rigid and flexible regions and its stiffeners, each with its own height; a part sits on the region or stiffener under it;
    - mechanical constraints (maximum component height, top and bottom).
 2. MCAD moves, rotates or flips components, changes the outline, and adds holes and keep-outs. It sends a change file back.
 3. **File › Import › MCAD changes (IDX)…** reads it (IDF `.emn` files are accepted here too). The MCAD panel then lists one proposal per change:
+   - Bends, regions and stiffeners that MCAD changed, added or removed are listed as notes. Edit them in Waffle.
    - **Accept** applies it as one undo step. **Reject** leaves the board as it is.
    - Hovering a proposal previews it on the canvas. Clicking it zooms there.
    - **Review…** opens the visual diff of the board with every pending proposal applied.
@@ -46,6 +47,7 @@ Accepting a change also records it as MCAD's state, so it is not sent back as a 
   - drilled holes (PTH/NPTH, BOARD or the owning designator); IDF 3.0 holes are round, so a slot is a cutout loop on its outline;
   - place, route and via keep-outs and place regions, with heights;
   - placements (locked parts are ECAD-owned);
+  - no bends, regions or stiffeners: IDF 3.0 describes a board of one thickness, and the export report lists what was left out;
   - one `.ELECTRICAL` package per footprint and height; a mirrored part has its own, reflected package.
 - **Import.** Choose an `.emn` in File › Import › MCAD changes (IDX)…. IDF has no identifiers, so components match by designator and holes by position and diameter.
 
