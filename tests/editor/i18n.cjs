@@ -70,7 +70,7 @@ if (nav) Object.defineProperty(globalThis, "navigator", nav); else delete global
 const read = f => JSON.parse(fs.readFileSync(require("../support/app-source-paths.cjs").appFileFrom(app, "locales", f), "utf8"));
 const en = read("en.json"), xa = read("en-XA.json"), keys = Object.keys(en).filter(k => k[0] !== "@");
 assert.ok(keys.length > 900, "the shell is extracted: " + keys.length + " keys");
-const boardStatus = ["status.region_split_assign_substacks_in_layer_stack_man", "status.set_the_board_perimeter_first"];
+const boardStatus = ["status.set_the_board_perimeter_first"];
 for (const k of ["menu.file", "menu.new_project_more", "cmd.new", "cmd.history-object", "status.ready",
   "common.cancel", "prefs.general", "start.blank_project", "prefs.language", ...boardStatus])
   assert.ok(k in en, "en.json has " + k);

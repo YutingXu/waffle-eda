@@ -110,7 +110,7 @@ globalThis.WaffleFabProfiles = (() => {
   //   pnp: pick-and-place layout (fab-outputs pnpStyle) and file name
   //   bom: BOM column layout (output-jobs) and file name
   const LAYOUTS = Object.freeze({
-    JLCPCB:Object.freeze({vendor:"JLCPCB", gerberZip:"{stem}-Gerber.zip", gerberUnits:"mm", drillUnits:"mm", x2:false /* fab-presets: RS-274X per JLCPCB's Altium guide */, sources:Object.freeze(["https://jlcpcb.com/help/article/pcb-panelization", "https://jlcpcb.com/blog/v-cut-panelization-standards", "https://jlcpcb.com/blog/mouse-bite-panelization-guide", "https://jlcpcb.com/capabilities/pcb-capabilities", "https://jlcpcb.com/help/article/how-to-export-altium-pcb-to-gerber-files", "https://jlcpcb.com/help/article/bill-of-materials-for-pcb-assembly", "https://jlcpcb.com/help/article/pick-place-file-for-pcb-assembly"]), orderNotes:"{stem}-Order-Notes.txt",
+    JLCPCB:Object.freeze({vendor:"JLCPCB", gerberZip:"{stem}-Gerber.zip", gerberUnits:"mm", drillUnits:"mm", coverlayMask:true /* flexible boards: the solder mask files carry the coverlay openings, as for rigid boards */, x2:false /* fab-presets: RS-274X per JLCPCB's Altium guide */, sources:Object.freeze(["https://jlcpcb.com/help/article/pcb-panelization", "https://jlcpcb.com/blog/v-cut-panelization-standards", "https://jlcpcb.com/blog/mouse-bite-panelization-guide", "https://jlcpcb.com/capabilities/pcb-capabilities", "https://jlcpcb.com/help/article/how-to-export-altium-pcb-to-gerber-files", "https://jlcpcb.com/help/article/bill-of-materials-for-pcb-assembly", "https://jlcpcb.com/help/article/pick-place-file-for-pcb-assembly"]), orderNotes:"{stem}-Order-Notes.txt",
       pnp:Object.freeze({style:"jlc", name:"CPL-{stem}.csv"}), bom:Object.freeze({style:"jlc", format:"csv", name:"BOM-{stem}.csv"}),
       notes:Object.freeze(["Upload the Gerber zip for the PCB, then BOM-*.csv and CPL-*.csv for assembly.",
         "BOM columns: Comment, Designator, Footprint, LCSC Part # (from an LCSC/JLC part number parameter).",
@@ -302,7 +302,7 @@ globalThis.WaffleFabProfiles = (() => {
     project ??= globalThis.WaffleSignals?.projectOf(board);
     WaffleFabPresets.checkPlan(project, board, result);
     const rules = R();
-    rules.store(board, project, rules.materializePresetRules(result.rules, rules.stored(board, project)));
+    rules.store(board, project, rules.materializePresetRules(result.rules, rules.stored(board, project)), undefined, {alone:true}); // as fab-presets.js commit
     const VS = globalThis.WaffleViaStack;
     if (VS && result.templates.length) {
       const lib = VS.library(board, true);

@@ -2737,9 +2737,6 @@
     case "cut":designClipboard.copy(true);break;
     case "paste":designClipboard.paste();break;
     case "measure":setTool("measure");break;
-    case "split-region":case "add-bend-line":
-      if(!globalThis.WaffleRigidFlex){info("This feature is unavailable in this build.");break;}
-      WaffleRigidFlex.pickPlanningLine(a,{doc,defs:()=>defs,edit,draw,info,pickPoint});break;
     case "fit-objects":case "fit-document":executeKey(a);break;
     case "duplicate":beginPaste(WaffleEditSelection.capture(doc(),defs,selectedIds,false,project.blobs,project));break;
     case "select-all":assignSelection(doc().items.filter(item=>selectable(item)).map(i=>i.id));inspect();syncTools();draw();break;
@@ -3609,7 +3606,7 @@
         },{unit:unit(),kind:d.kind,target});return;}
       case "layer-controls":if(pcb()){WafflePCBLayerBar.controls();syncTools();}return;
       case "length-key":{if(!lengthSession)return;updateTuning(pointer);const r=lengthSession.key(param);if(r?.properties){lengthProperties(r.properties);return;}if(r?.gauge?.text)info(r.gauge.text);draw();return;}
-      case "view-2d":close3D();if(globalThis.WaffleStackup?.setPlanning)WaffleStackup.setPlanning(false);info("2D layout mode");draw();return;
+      case "view-2d":close3D();if(globalThis.WaffleStackup?.isPlanning()){WaffleStackup.setPlanning(false);inspect();}info("2D layout mode");draw();return;
       case "view-3d":if(!pcb())return;load3D(()=>{if(!pcb())return;endModes();setTool("select");Waffle3D.open(view3dCtx());});return;
       case "view-planning":if(!pcb())return;close3D();if(globalThis.WaffleStackup?.setPlanning){if(WaffleStackup.setPlanning(true)===false)info("Rigid-flex support is not loaded.");else{info("Board planning mode: regions and bend lines");draw();}}else info("Board planning mode arrives with rigid-flex support.");return;
       case "view-config":if(pcb()&&globalThis.WaffleViewConfig)WaffleViewConfig.toggle(viewConfigCtx);return;

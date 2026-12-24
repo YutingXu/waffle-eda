@@ -17,6 +17,8 @@ if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" &
 //   WaffleAltiumExport.exportProject(project) -> {name, files:[{name, content, bytes}], bytes (zip),
 //                                                 diagnostics, counts}
 //   WaffleAltiumExport.exportSchematic(project, doc) / exportBoard(project, doc) -> {name, content, bytes, diagnostics, counts}
+if (!globalThis.WaffleFlexTransfer && typeof require === "function") require("../pcb-stackup/flex-transfer.js");
+if (!globalThis.WaffleRigidFlex && typeof require === "function") require("../pcb-stackup/rigid-flex.js");
 globalThis.WaffleAltiumExport = (() => {
   const A = () => globalThis.Waffle;
   const AR = globalThis.WaffleAltiumRecords;
@@ -1376,6 +1378,14 @@ globalThis.WaffleAltiumExport = (() => {
           else if (!zoneRecords.has(i.id)) report("Polygon pours on unsupported layers or without a closed outline omitted.");
         } else report("Unsupported board item " + i.kind + " omitted.");
       });
+    }
+    // Altium's own keys for substacks and board regions are not documented, and a file it refuses is worse than a
+    // stated loss. The drawing uses the layer the fabrication outputs use (rigid-flex.js fabLayers).
+    const flexLoss = WaffleFlexTransfer.loss(doc, "Altium"), flexDrawing = flexLoss ? WaffleFlexTransfer.drawing(WaffleRigidFlex.regionsResolved(doc, defs), "Mechanical 15") : [];
+    for (const o of flexDrawing) graphic(o, null);
+    if (flexLoss) {
+      report(flexLoss + (flexDrawing.length ? " Their outlines and bend lines are drawn on Mechanical 15 for reference." : ""));
+      observer?.observed(doc, {id: "rigid-flex"}, "Rigid-flex data", "dropped", flexLoss);
     }
     const nextIsland = new Map();
     // A board saved by a previous Waffle version may mix numbered source

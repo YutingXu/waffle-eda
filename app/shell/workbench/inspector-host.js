@@ -333,7 +333,7 @@ globalThis.WaffleInspectorHost = (() => {
       if (backgroundInspect && draftInInspector(panel)) { holdInspector(panel); return; }
       held = false;
       const d = h.doc(), selectedIds = h.selectedIds(), project = h.project();
-      const overview = h.pcb() && h.tool() === "select" && !selectedIds.size && !G.WafflePCBDrawUI?.session;
+      const overview = h.pcb() && h.tool() === "select" && !selectedIds.size && !G.WafflePCBDrawUI?.inspected;
       const facts = overview && overviewFacts(d), shown = stamp, aside = !shown && overviewAside || null;
       stamp = facts && G.WaffleUndoStore?.trackOverview?.(d, project, aside ? aside.stamp : shown,
         [h.unit(), G.WaffleBoardShape, G.WaffleComponentClasses, G.WaffleRooms,
@@ -346,8 +346,7 @@ globalThis.WaffleInspectorHost = (() => {
       if (!overview && reuseOverview === true && selectionStands(panel, d)) return;
       if (!overview && showForm(panel, d, reuseOverview === "selection", shown)) return;
       const focused = document.activeElement, mine = panel.contains(focused);
-      const filter = mine && focused.getAttribute("data-selection-kind");
-      const restriction = mine && focused.getAttribute("data-keepout-restriction");
+      const kept = mine && ["data-selection-kind", "data-keepout-restriction", "data-planned"].find(a => focused.hasAttribute(a)), key = kept && focused.getAttribute(kept);
       if (formShown && !overview && selectedIds.size === 1 && formShown.built.items[0] === h.selectedItems()[0]) forget(formShown);
       setAside(panel, shown);
       if (overview) overviewAside = null;
@@ -364,8 +363,7 @@ globalThis.WaffleInspectorHost = (() => {
       }
       gitBlameLine();
       if (h.selected() && selectedIds.size === 1 && !h.pcb()) { G.WaffleConnectionPreview?.properties(panel, d, h.active()); G.WaffleSchChannels?.inspectItem?.(panel, d, h.active(), h.navHost()); }
-      if (filter && document.activeElement === document.body) panel.querySelector(`[data-selection-kind="${filter}"]`)?.focus({preventScroll: true});
-      if (restriction && document.activeElement === document.body) panel.querySelector(`[data-keepout-restriction="${restriction}"]`)?.focus({preventScroll: true});
+      if (kept && document.activeElement === document.body) panel.querySelector(`[${kept}="${key}"]`)?.focus({preventScroll: true});
     }
 
     function retire(panel) {

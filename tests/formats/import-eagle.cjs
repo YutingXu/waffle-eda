@@ -8,6 +8,28 @@ const fixture = n => fs.readFileSync(path.join(__dirname, "../fixtures/import", 
 const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
 const nearP = (p, q, tol = 1e-3) => !!p && near(p[0], q[0], tol) && near(p[1], q[1], tol);
 
+// ------------------------------------------------------------------ the layer stack and the designer's own layers
+{
+  // Copper and isolation are listed by layer number: here layers 1, 2, 15 and 16 are in use.
+  const list = (values, n) => Array.from({length: n}, (_, i) => values[i + 1] || "9mm").join(" ");
+  const board = (setup, isolate) => `<?xml version="1.0"?><eagle version="9.6.2"><drawing><layers><layer number="101" name="Stiffener_BOT" color="4" fill="1"/><layer number="150" name="Notes" color="4" fill="1"/></layers><board>
+    <plain><wire x1="0" y1="0" x2="5" y2="0" width="0.1" layer="101"/><wire x1="0" y1="1" x2="5" y2="1" width="0.1" layer="150"/><wire x1="0" y1="2" x2="5" y2="2" width="0.1" layer="101"/></plain>
+    <libraries/><designrules name="d"><param name="layerSetup" value="${setup}"/><param name="mtCopper" value="${list({1: "0.018mm", 2: "0.012mm", 15: "0.012mm", 16: "0.018mm"}, 16)}"/><param name="mtIsolate" value="${list(isolate, 15)}"/></designrules>
+    <elements/><signals/></board></drawing></eagle>`;
+  const read = (setup, isolate) => I.readSet([{name: "flex.brd", bytes: enc.encode(board(setup, isolate))}])[0].documents[0];
+  const build = doc => doc.stackup?.layers.filter(l => /Signal|Dielectric/.test(l.type)).map(l => [l.thickness, l.dielectric]);
+  const two = read("(1*16)", {1: "0.05mm"});
+  assert.deepEqual(build(two), [[.018, undefined], [.05, "Core"], [.018, undefined]]);
+  const four = read("(1+2*15+16)", {1: "2mil", 2: "0.1mm", 15: "0.06mm"});
+  assert.deepEqual(build(four), [[.018, undefined], [.0508, "Prepreg"], [.012, undefined], [.1, "Core"], [.012, undefined], [.06, "Prepreg"], [.018, undefined]]);
+  assert.deepEqual(WaffleStackup.copperLayers(four), ["Top", "Inner 1", "Inner 2", "Bottom"], "a layer of the setup counts before anything is drawn on it");
+  assert.equal(read("(1*16)", {1: "0mm"}).stackup, undefined, "no stack without every thickness");
+  assert.deepEqual(two.items.filter(i => i.kind === "graphic").map(i => i.layer), ["Mechanical 2", "Mechanical 3", "Mechanical 2"]);
+  assert.deepEqual(two.layerNames, {"Mechanical 2": "Stiffener_BOT", "Mechanical 3": "Notes"});
+  assert.match(two.notes.find(n => /stay drawings/.test(n)), /layer "Stiffener_BOT" \(Mechanical 2\) \(2\)\. .*Add stiffener/);
+  assert.ok(!two.notes.some(n => /omitted/.test(n)), "nothing on these layers is left out");
+}
+
 // ------------------------------------------------------------------ one arc from a chord, one from three points
 // Every importer builds its arcs with WaffleImportFormats.geom: a chord and an included angle (Eagle,
 // EasyEDA, IDF) gives the native arc whose ends are the chord's, and the three-point constructor

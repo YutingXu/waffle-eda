@@ -495,8 +495,8 @@ test("Insights vs DRC parity and checks.js merging & shadowing", () => {
   // Deduplication & merging in checks.js
   K.clear();
   try {
-    assert.ok(K.check("layout.acuteAngle") && K.check("layout.viasUnderSmd"));
-    K.publish(doc.id, "drc", drcRes.violations, v => K.fromDRC(v, doc));
+    assert.ok(WaffleFindings.check("layout.acuteAngle") && WaffleFindings.check("layout.viasUnderSmd"));
+    K.publish(doc.id, "drc", drcRes.violations, v => WaffleDRCFindings.fromDRC(v, doc));
     K.publish(doc.id, "dfm", [{check: "acid", level: "warning", title: "Acid trap", text: "Acute corner", id: "t1", at: [20, 10], actual: 45, required: 60, unit: "°"}], i => K.fromDFM(i, doc, "jlc"));
     K.publish(doc.id, "insights", insRes.insights.map(x => ({...x, doc: doc.id})), K.fromInsight);
 
@@ -703,7 +703,7 @@ test("multi-corner/multi-via shadowing & merging, bridging via, 89.996° formatt
   // Bridging via flags BOTH adjacent disallowing pads on U2 with distinct keys
   const bridgeHits = drcRes.violations.filter(v => v.id === "vBridge");
   assert.equal(bridgeHits.length, 2, "bridging via flags both adjacent SMD pads");
-  const bridgeKeys = bridgeHits.map(v => K.fromDRC(v, doc).key);
+  const bridgeKeys = bridgeHits.map(v => WaffleDRCFindings.fromDRC(v, doc).key);
   assert.equal(new Set(bridgeKeys).size, 2, "bridging via hits get distinct keys per pad");
 
   // Multi-corner shadowing & merging + distinct vias under same part
@@ -718,10 +718,10 @@ test("multi-corner/multi-via shadowing & merging, bridging via, 89.996° formatt
     assert.ok(c45 && c75);
 
     const drcAll = drcRes.violations;
-    const keys = drcAll.map(v => K.fromDRC(v, doc).key);
+    const keys = drcAll.map(v => WaffleDRCFindings.fromDRC(v, doc).key);
     assert.equal(new Set(keys).size, drcAll.length, "all DRC findings including multi-pad bridging via get distinct keys");
 
-    K.publish(doc.id, "drc", drcRes.violations, v => K.fromDRC(v, doc));
+    K.publish(doc.id, "drc", drcRes.violations, v => WaffleDRCFindings.fromDRC(v, doc));
     K.publish(doc.id, "insights", insRes.insights.map(x => ({...x, doc: doc.id})), K.fromInsight);
 
     assert.ok(K.shadowed(K.fromInsight({...c45, doc: doc.id})), "45° corner hint is shadowed by DRC");
