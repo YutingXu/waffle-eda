@@ -1874,20 +1874,24 @@ globalThis.WaffleFormat2Model = (() => {
     const engine = [...current.values()].some(ids => ids.length) ? copperEngine() : null;
     const {project: native, members} = manifest(result.manifest);
     const names = new Map(members.map(m => [m.id, m.name])), files = new Map();
+    const read = (member, id) => member.value ?? document(member.file, {name: names.get(id)});
     // A member that quantize keeps as its value is certified in that value, any other in its file.
     for (const member of result.files) {
       const header = member.header ?? member.file.header;
       if (header.kind === "library") native.library.push(member.value ?? library(member.file));
-      if (header.kind === "schematic") native.documents.push(member.value ?? document(member.file, {name: names.get(header.id)}));
-      if (header.kind === "pcb") files.set(header.id, member);
+      if (header.kind === "schematic") native.documents.push(read(member, header.id));
+      else if (F.documentSuffix[header.kind]) files.set(header.id, member);
     }
     const nativeDefs = new Map(native.library.map(d => [d.id, d]));
     const boards = new Map();
     for (const documentId of new Set([...current.keys(), ...(current.stamps || []), ...(current.artwork || [])])) {
-      const member = files.get(documentId), board = member.value ?? document(member.file, {name: names.get(documentId)});
+      const board = read(files.get(documentId), documentId);
       native.documents.push(board); // Inherited rules require the board to belong to this project.
       boards.set(documentId, board);
     }
+    // Text on copper can show a field of any document (=B2.Value of a part on another board).
+    if (engine && [...boards.values()].some(board => engine.showsFields(board, nativeDefs)))
+      for (const [id, member] of files) if (!boards.has(id)) native.documents.push(read(member, id));
     for (const documentId of new Set([...(current.stamps || []), ...(current.artwork || [])])) {
       const member = files.get(documentId), board = boards.get(documentId);
       const settings = member.value ?? [...member.file.records()].find(row => row.kind === "documentSettings");

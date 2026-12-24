@@ -544,20 +544,21 @@ globalThis.WafflePCBText = (() => {
   const hasProjectText = item => typeof item?.text === "string" && /(?:^|[\s'"(\[{,;:=])\.[A-Za-z_]/.test(item.text);
   const hasInlineField = item => typeof item?.text === "string" && item.text.includes(".") && /(?:[A-Za-z0-9_]|["'])\.[A-Za-z_]/.test(item.text);
   const hasDynamicText = item => hasProjectText(item) || hasInlineField(item);
+  // The modules here that read an inline field: 1 for an object's own fields, 2 for the design queries' (C1.Layer).
+  const FIELD_READERS = 3, fieldReaders = () => (globalThis.WaffleNoteFields?.resolveInlineText ? 1 : 0) + (globalThis.WaffleQueryFields ? 2 : 0);
   // Only the display value changes. An inherited source box still belongs to the
   // expression it was saved with, not to an edited parameter value.
   function projectItem(item, project, revision=null, doc=null) {
     if (!project) return item;
     const projText = !!project.parameters && hasProjectText(item);
-    const inlineField = !!globalThis.WaffleNoteFields?.resolveInlineText && hasInlineField(item);
+    const inlineField = !!globalThis.WaffleNoteFields?.resolveInlineText && hasInlineField(item), readers = fieldReaders();
     if (!projText && !inlineField) return item;
     // Inline fields (C1.Value) depend on part items, library, and other sheets, not just project.parameters.
-    const hasNF = !!globalThis.WaffleNoteFields?.resolveInlineText;
-    let cacheKey = revision != null ? `${revision}:${hasNF ? 1 : 0}` : null;
+    let cacheKey = revision != null ? `${revision}:${readers}` : null;
     if (inlineField) {
       // (a board opened from a folder and not yet edited: its clean folder's verified versions)
       const U = globalThis.WaffleUndoStore, v = U?.documentVersions?.(doc, project) ?? U?.verifiedDocumentVersions?.(doc, project);
-      cacheKey = v ? `${v.items}:${v.outer}:${v.others}:${v.library}:${v.parameters}:${v.project}:${hasNF ? 1 : 0}` : null;
+      cacheKey = v ? `${v.items}:${v.outer}:${v.others}:${v.library}:${v.parameters}:${v.project}:${readers}` : null;
     }
     const prior=projectViews.get(item);
     if (cacheKey!=null && prior?.project===project && prior.doc===doc && prior.revision===cacheKey && prior.expression===item.text) return prior.view;
@@ -568,9 +569,10 @@ globalThis.WafflePCBText = (() => {
     projectViews.set(item,{project,doc,revision:cacheKey,expression:item.text,view});
     return view;
   }
-  // A number for what changes the lettering of every text at once: the glyph source, and the module that draws it.
+  // A number for what changes the lettering of every text at once: the glyph source, and the modules that draw it and
+  // read its fields.
   let glyphChanges = 0;
-  const lettering = () => glyphChanges * 2 + (globalThis.WafflePCBTextRich ? 1 : 0);
+  const lettering = () => (glyphChanges * 2 + (globalThis.WafflePCBTextRich ? 1 : 0)) * (FIELD_READERS + 1) + fieldReaders();
   function clearCache() { glyphChanges++; layoutCache.clear(); itemCache = new WeakMap(); glyphExtents = new WeakMap(); }
   function layoutItem(item, layer) {
     const p = props(item, layer), text = String(item.text ?? ""), key = signature(text, p);
@@ -707,6 +709,7 @@ globalThis.WafflePCBText = (() => {
   // where the text prints nothing. For copper, so a module still to load is refused, not read as other ink.
   function placedBox(placed, doc, project) {
     const text=placedText(placed,doc,project), l=text && layoutItem(text,placed.layer);
+    if(l && fieldReaders()<FIELD_READERS && hasInlineField(text))throw Error("The modules that read the field \""+text.text+"\" shows are not loaded.");
     if(l?.pending)throw Error("The text module for TrueType, barcode and knockout text is not loaded.");
     if(!l || !l.strokes.length && !l.polygons.length)return null;
     const frame=frameOf(text);

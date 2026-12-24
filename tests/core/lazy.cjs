@@ -330,15 +330,21 @@ async function main() {
   globalThis.WaffleRouter = {eager: true};
   const [t, dp] = await L.need(["WaffleTeardrops", "WaffleDiffPair"]);
   assert.equal(t.from, "packages/pcb-editing/teardrops.js"); assert.equal(dp.from, "packages/pcb-routing/diffpair.js");
-  assert.deepEqual(appended, [curves, "kernel/geometry/land-contours.js", "packages/insights/net-intent.js", "packages/insights/net-intent-index.js", "kernel/transactions/edit-summary.js", "kernel/model/signals.js", "shared/parsers/altium-records.js", "packages/drc/altium-rules.js", "kernel/records/design-query-record.js", "packages/pcb-stackup/stackup-materials.js", "packages/impedance/impedance.js", "packages/pcb-stackup/stackup.js", "packages/pcb-stackup/viastack.js", "shared/geometry-graphics/vectorize.js", "shared/geometry-graphics/stroke-font.js", "packages/pcb-editing/pcb-text.js", "packages/pcb-editing/pcb-text-rich.js", "shared/encoding-crypto/base64.js", "packages/pcb-pours/pcb-pours.js", "packages/pcb-pours/polygon-pour.js", "packages/pcb-editing/component-classes.js", "packages/pcb-editing/rooms.js", "packages/drc/rules.js", "kernel/records/project-rules.js", "packages/drc/drc-pours.js", "packages/drc/creepage.js", "packages/pcb-routing/diffpair.js", "packages/pcb-routing/route-feel.js", "packages/pcb-routing/drag-reroute.js", "packages/pcb-routing/route-feel.css", "packages/pcb-editing/teardrops.js"],
+  assert.deepEqual(appended, [curves, "kernel/geometry/land-contours.js", "packages/insights/net-intent.js", "packages/insights/net-intent-index.js", "kernel/transactions/edit-summary.js", "kernel/model/signals.js", "shared/parsers/altium-records.js", "packages/drc/altium-rules.js", "kernel/records/design-query-record.js", "packages/pcb-stackup/stackup-materials.js", "packages/impedance/impedance.js", "packages/pcb-stackup/stackup.js", "packages/pcb-stackup/viastack.js", "shared/geometry-graphics/vectorize.js", "shared/geometry-graphics/stroke-font.js", "packages/pcb-editing/pcb-text.js", "packages/pcb-editing/pcb-text-rich.js", "packages/calculations/calculation-intent.js", "packages/calculations/calculation-core.js", "kernel/records/note-fields.js", "packages/query/query-fields.js", "shared/encoding-crypto/base64.js", "packages/pcb-pours/pcb-pours.js", "packages/pcb-pours/polygon-pour.js", "packages/pcb-editing/component-classes.js", "packages/pcb-editing/rooms.js", "packages/drc/rules.js", "kernel/records/project-rules.js", "packages/drc/drc-pours.js", "packages/drc/creepage.js", "packages/pcb-routing/diffpair.js", "packages/pcb-routing/route-feel.js", "packages/pcb-routing/drag-reroute.js", "packages/pcb-routing/route-feel.css", "packages/pcb-editing/teardrops.js"],
     "the board core loads first; router.js was present, so only diffpair.js and route-feel.js load");
+  // The page letters text on copper as the refill worker does, so it loads what the worker reads a text and its fields with.
+  new Function(fs.readFileSync(path.join(__dirname, "../../app/translator-worker-modules.js"), "utf8"))();
+  for (const file of ["packages/pcb-editing/pcb-text.js", "packages/pcb-editing/pcb-text-rich.js", "kernel/records/note-fields.js", "packages/query/query-fields.js"])
+    for (const [host, list] of [["the page", appended], ["the refill worker", WaffleTranslatorWorkerModules["polygon-pour"]]])
+      assert.ok(list.includes(file) && list.indexOf(file) < list.indexOf("packages/pcb-pours/polygon-pour.js"), host + " loads " + file + " before the pour engine");
   assert.equal(globalThis.WaffleRouter.eager, true);
   // The Rules and Constraints Editor brings its dialog, its stylesheet, its tab, the number fields and the Altium rule conversion; the board core is already loaded.
+  const core = new Set(appended);
   appended.length = 0;
   assert.equal((await L.need("WaffleRulesEditor")).from, "packages/drc/rules-editor.js");
   assert.deepEqual(appended, ["packages/query/query-exchange.js", "packages/drc/altium-rule-conversion.js",
     "shell/ui/motion.js", "shell/ui/spatial-motion.js", "shell/ui/spatial-motion.css", "shell/navigation/doc-views.js", "shell/navigation/doc-views.css",
-    ...L.files("WaffleNumericFields").filter(f => f !== "kernel/records/design-query-record.js"), "packages/drc/rules-editor.js", "packages/drc/rules-editor.css"]);
+    ...L.files("WaffleNumericFields").filter(f => !core.has(f)), "packages/drc/rules-editor.js", "packages/drc/rules-editor.css"]);
   // A failed load rejects, and a later need() retries.
   appended.length = 0; failNext = "packages/drc/drc.js"; // impedance.js already came in with stackup.js
   await assert.rejects(L.need("WaffleDRC"), /Couldn't load packages\/drc\/drc\.js/);

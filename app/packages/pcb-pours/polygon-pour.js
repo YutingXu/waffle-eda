@@ -38,11 +38,12 @@ globalThis.WafflePolygonPour=(()=>{
   // the DRC measures them (WafflePCBText). ink: the box of the plotted ink and its corners, null where nothing is plotted.
   // A pour keeps clear of that box and not of the letters' outlines: so Altium stores its fills, with square corners.
   const onCopper=layer=>COPPER.test(layer||"");
-  const annotatesCopper=(doc,row)=>!!appearance().sourceLabels(doc,row)?.some(a=>onCopper(a.layer));
-  const hasCopperText=(row,fp,doc)=>row.kind==="label"?onCopper(row.layer):
-    !!fp?.shapes?.some(s=>s.kind==="text"&&onCopper(appearance().shapeLayer(row,s)))||annotatesCopper(doc,row);
+  const hasCopperText=(row,doc,defs)=>row.kind==="label"?onCopper(row.layer):row.kind==="part"&&
+    (!!partFp(defs,row,doc)?.shapes?.some(s=>s.kind==="text"&&onCopper(appearance().shapeLayer(row,s)))||!!appearance().sourceLabels(doc,row)?.some(a=>onCopper(a.layer)));
+  // Whether text on the board's copper may show a field, which can be another document's.
+  const showsFields=(doc,defs)=>doc.items.some(row=>hasCopperText(row,doc,defs)&&!!globalThis.WafflePCBText?.inkKey(row,doc,null,defs,onCopper));
   function copperTexts(row,doc,defs,options,memo){
-    if(row.kind!=="label"&&row.kind!=="part"||!hasCopperText(row,row.kind==="part"?partFp(defs,row,doc):null,doc))return [];
+    if(!hasCopperText(row,doc,defs))return [];
     let texts=memo?.texts.get(row);
     if(!texts){
       const T=globalThis.WafflePCBText;
@@ -3540,7 +3541,7 @@ globalThis.WafflePolygonPour=(()=>{
     const T=globalThis.WafflePCBText,lettering=T?.lettering(),kept=shownTexts.get(table),known=changes?.ids&&kept?.doc===doc&&kept.lettering===lettering;
     const shown=known?kept:{doc,lettering,rows:new Map()},out=[];
     const read=(row,id)=>{
-      if(!row||!hasCopperText(row,row.kind==="part"?partFp(defs,row,doc):null,doc)){shown.rows.delete(id);return;}
+      if(!row||!hasCopperText(row,doc,defs)){shown.rows.delete(id);return;}
       const key=T?.inkKey(row,doc,project,defs,onCopper),old=shown.rows.get(id);
       if(old?.key!==key)shown.rows.set(id,{row,key});
       return !!old&&old.key!==key;
@@ -3548,7 +3549,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(known){
       for(const [id,{row,key}] of shown.rows)if(key&&!changes.ids.has(id)&&read(row,id))out.push(id);
       for(const id of changes.ids)read(changes.items?.get(id),id);
-    }else for(const row of doc.items||[])if(row.kind==="label"||row.kind==="part")read(row,row.id);
+    }else for(const row of doc.items||[])read(row,row.id);
     shownTexts.set(table,shown);
     if(!rows||!known&&shown.rows.size)return null;
     return out.length?[...new Set([...rows,...out])]:rows;
@@ -8081,7 +8082,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(needsScopeTrace(rules)&&!narrowScopes(doc,defs,options.project,options))seq=null;
     // So can the field a text on copper shows.
     const T=globalThis.WafflePCBText,shown=[];
-    for(const i of doc.items||[])if((i.kind==="label"||i.kind==="part")&&hasCopperText(i,i.kind==="part"?partFp(defs,i,doc):null,doc))shown.push(T?.inkKey(i,doc,copperProject(doc,options),defs,onCopper)??null);
+    for(const i of doc.items||[])if(hasCopperText(i,doc,defs))shown.push(T?.inkKey(i,doc,copperProject(doc,options),defs,onCopper)??null);
     if(shown.some(k=>k))h.value([T.lettering(),shown]);
     h.value(finite(options.clearance)?options.clearance:null);h.value(options.arcs===false);
     REUSE.stats.runs++;
@@ -12213,7 +12214,7 @@ globalThis.WafflePolygonPour=(()=>{
       reset(){specOnChange();SPEC.run=null;SPEC.stats={intents:{},started:0,completed:0,stopped:0,skippedPower:0,skippedFresh:0,poursSolved:0,used:0,wasted:0,cpuMs:0,usedMs:0,wastedMs:0};}}),
     connections,thermals,connectContext,currents:currentsOf,ipcWidth,
     signature: (doc,defs,project,rules) => WafflePCBPours.signature(doc,defs,project,false,rules),
-    copperBases,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,
+    copperBases,showsFields,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,
     boolean:booleanMm,union,difference,intersection,defaultNet,
     orientPositive,polylineSelfIntersects,pointInPoly,slicePolygonPoints,slicePolygons,combinePolygons,subtractPolygons,
     mainSolve,_internal:{keptState:()=>({REUSE,SPEC,live,tiles}),freedSessions:()=>freedSessions,logJob,boundSessions,follow,heldRules,signedKept,sameIslands,fastHasher,areaArcValues,areaSameArcs,areaInputs,areaSameInput,areaShapeTouches,areaWinding,stickySolveSource,repourParallel,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,overlaySignature,pool:solvePool,discTemplate,morphOf,rounded,ringScratch:RING_SCRATCH,arcList,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});

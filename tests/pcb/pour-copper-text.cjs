@@ -7,10 +7,11 @@
 //   * so does copper round a text whose ink moved on the board though its own outline did not change;
 //   * a field that shows something else makes the pour stale though the text was not edited: through undo, a saved
 //     project and the editor's kept signing, and a refill of the changed rows gives a full repour's copper;
-//   * an edit elsewhere works no ink out again, and a missing text module is refused.
+//   * a saved project's copper stays current where its text shows a field of another document;
+//   * an edit elsewhere works no ink out again, and a missing text or field module is refused.
 const assert = require("node:assert/strict"), {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["model", "parts", "spatial", "pcb-appearance", "pcb-pours", "pcb-text-rich", "pcb-text", "vectorize", "stackup", "net-intent", "signals", "query",
-  "hierarchy", "note-fields", "rules", "project-rules", "viastack", "board-shape", "polygon-pour", "undo-store"]) require(appFile(m + ".js"));
+  "hierarchy", "calculation-intent", "calculation-core", "note-fields", "query-fields", "rules", "project-rules", "viastack", "board-shape", "polygon-pour", "undo-store"]) require(appFile(m + ".js"));
 const {nativeRoundTrip} = require("../support/native-cad.cjs");
 const P = WafflePolygonPour, I = P._internal, T = WafflePCBText, U = WaffleUndoStore;
 const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
@@ -151,6 +152,19 @@ test("a field that shows something else makes the pour stale, and undo makes it 
   U.reset();
 });
 
+test("copper saved round a text that shows another board's or a drawing's field is current when opened again", () => {
+  for (const [text, shown] of [["=B2.Value", "=far value"], ["{Second::sheet.Title}", "Second"], ["{Notes::sheet.Title}", "Notes"], ["{B2.Layer}", "Bottom"]]) {
+    const b = board([label("shows", 6, 8, text)], [chip]), second = Waffle.project("Second").documents.find(d => d.kind === "pcb");
+    second.id = "second";second.name = "Second";second.items = [part("far", 5, 5, {ref: "B2", value: "far value", layer: "Bottom"})];
+    b.project.documents.push(second, {id: "notes", kind: "drawing", name: "Notes", items: [], page: {size: "A4"}});
+    fill(b);clears(b, "shows");
+    const saved = nativeRoundTrip(b.project), doc = saved.documents.find(d => d.id === b.doc.id), defs = new Map(saved.library.map(d => [d.id, d]));
+    WaffleSignals.attach(saved);
+    assert.equal(T.projectItem(doc.items.find(i => i.id === "shows"), saved, null, doc).text, shown);
+    assert.deepEqual(P.stale(doc, defs, {project: saved}), [], text);
+  }
+});
+
 // As the refill worker runs its jobs (live-pour-worker.js refill): the changed rows, those the change touched, a log.
 test("a refill of changed rows gives a full repour's copper, and an edit elsewhere works no ink out again", () => {
   const b = board([label("shows", 6, 8, "=C1.Value"), label("plain", 6, 20, "PLAIN"), part("cap", 50, 20, {ref: "C1", value: "1u"}), part("own", 12, 30),
@@ -201,5 +215,24 @@ test("a pour with text on its copper is refused without the text module, and one
     assert.throws(() => fill(with_), /text module is not loaded/);
     fill(without);assert.equal(without.doc.pcbDrawing.pours.length, 3);
   } finally { globalThis.WafflePCBText = T; }
+});
+
+test("a field shown on copper is refused without the modules that read it, and read again once they are there", () => {
+  const b = board([label("field", 10, 10, "{C1.Layer}"), part("cap", 50, 20, {ref: "C1"})], [chip]), plain = board([label("text", 10, 10, "3.3 V TEXT")]);
+  U.reset();U.mark(b.project); // (kept views of a text need the journal)
+  const read = () => T.projectItem(find(b, "field"), b.project, null, b.doc).text;
+  for (const name of ["WaffleNoteFields", "WaffleQueryFields"]) {
+    const module = globalThis[name], lettering = T.lettering();
+    globalThis[name] = undefined;
+    try {
+      assert.notEqual(T.lettering(), lettering);
+      assert.notEqual(read(), "Top");
+      assert.throws(() => fill(b), /modules that read the field .* are not loaded/, name);
+      fill(plain);clears(plain, "text");
+    } finally { globalThis[name] = module; }
+    assert.equal(read(), "Top", name);
+    fill(b);clears(b, "field");
+  }
+  U.reset();
 });
 console.log(passed + " pour-copper-text tests passed");
