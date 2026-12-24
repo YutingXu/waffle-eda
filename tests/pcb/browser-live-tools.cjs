@@ -584,7 +584,7 @@ module.exports = async function liveTools(browser) {
   });
   // A board split at x = 20 and 40; the middle region is flex on the inner layers, with a bend line and a stiffener.
   const flexBoard = async () => {
-    await setup([track("t", "A", [[5, 10], [12, 10]])]);
+    await setup([track("t", "A", [[5, 10], [12, 10]])]); await act("view-2d");
     await inPage(async () => {
       const h = WaffleNavHost, S = WaffleStackup; await WaffleLazy.need("WaffleRigidFlex");
       h.edit(() => {
@@ -596,11 +596,12 @@ module.exports = async function liveTools(browser) {
     });
   };
   const flex = () => page.evaluate(() => { const s = WaffleNavHost.doc().stackup; return {bends:s.bends.map(b => [b.a, b.b, b.angle]), stiffeners:s.stiffeners.map(x => x.points[0])}; });
+  const planning = async () => { await act("view-planning"); await page.waitForFunction(() => WaffleStackup.isPlanning() && globalThis.WaffleCanvasInput); await inPage(() => { WaffleWorkbench.revealPanel("properties"); }); await wait(50); };
   const shown = () => page.evaluate(() => document.querySelector("#inspector .pcbdraw-tool h3")?.textContent || "");
   const drag = async (a, b) => { await move(a); await page.mouse.down(); await move(b); await page.mouse.up(); await wait(100); };
   await check("board planning: a bend line is selected, moved, edited and deleted on the board, one undo step each", async () => {
     await flexBoard(); await click([30, 15]); assert.equal(await shown(), "", "outside board planning a bend line takes no clicks");
-    await act("view-planning", 400); const start = await steps();
+    await planning(); const start = await steps();
     await click([30, 15]); assert.equal(await shown(), "Bend line");
     await drag([30, 15], [33, 15]); assert.deepEqual((await flex()).bends, [[[33, 0], [33, 40], 90]]);
     await click([33, 15]); await page.locator('#inspector [data-planned="Angle (°)"]').fill("45"); await key("Tab");
@@ -612,16 +613,16 @@ module.exports = async function liveTools(browser) {
     for (const was of [[[[33, 0], [33, 40], 45]], [[[33, 0], [33, 40], 90]], [[[30, 0], [30, 40], 90]]]) { await undo(); assert.deepEqual((await flex()).bends, was); }
   });
   await check("board planning: a stiffener is reshaped and deleted, and other objects still take clicks", async () => {
-    await flexBoard(); await act("view-planning", 400);
+    await flexBoard(); await planning();
     await click([44, 20]); assert.equal(await shown(), "Stiffener");
     await drag([44, 5], [43, 4]); assert.deepEqual((await flex()).stiffeners, [[43, 4]]);
     await click([8, 10]); assert.deepEqual(await page.evaluate(() => WaffleNavHost.selection()), ["t"]); assert.equal(await shown(), "");
     await click([56, 20]); assert.equal(await shown(), "Stiffener"); await key("Escape"); assert.equal(await shown(), "");
     await click([56, 20]); await act("view-2d"); assert.equal(await shown(), "", "2D layout mode ends the selection");
-    await act("view-planning"); await click([56, 20]); await key("Backspace"); assert.deepEqual((await flex()).stiffeners, []);
+    await planning(); await click([56, 20]); await key("Backspace"); assert.deepEqual((await flex()).stiffeners, []);
   });
   await check("board planning: the right-click menu acts on the bend line under the mouse", async () => {
-    await flexBoard(); await act("view-planning", 400); await click([30, 15], {button:"right"});
+    await flexBoard(); await planning(); await click([30, 15], {button:"right"});
     const menu = page.locator(".nav-menu"); await menu.getByText("Layer stack manager…").waitFor({timeout:4000});
     assert.equal(await page.locator(".nav-menu-head").first().textContent(), "Bend 1");
     await menu.locator("button", {hasText:"Delete"}).click(); await wait(150); assert.equal((await flex()).bends.length, 0);
