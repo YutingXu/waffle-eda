@@ -1155,7 +1155,8 @@ globalThis.WafflePanel = (() => {
     return out;
   }
   // The stack of the flat board, for STEP: that of its board with the most copper layers, with the regions, bends and
-  // stiffeners of every instance in their own places. note: the boards that have another stack than that one.
+  // stiffeners of every instance in their own places. note: the boards that have another stack than that one. A panel of
+  // rigid boards alone has the stack of its first board.
   function placedStack(G, outer, defs) {
     const S = WaffleStackup, RF = globalThis.WaffleRigidFlex, boards = [...new Set(G.instances.map(i => i.board))];
     const resolved = new Map(RF && boards.map(b => [b, RF.regionsResolved(b, defs)])), all = [...resolved.values()];
@@ -1179,17 +1180,28 @@ globalThis.WafflePanel = (() => {
     return {stackup: {...main, substacks: [...stacks.values()].flatMap(m => [...m.values()]), bends, stiffeners,
       regions: all.some(R => R.split) ? [...regions, ...frameRegions(outer, G.profile.holes, regions)] : []}, note: notes.join(" ")};
   }
+  // Rings that each take the corners the others have on their edges: where two of them follow one line they then have
+  // the same edges, and cutting one by the other leaves no strip of rounding.
+  function sharedCorners(rings) {
+    const reach = 5e-6, corners = WaffleSpatial.create(rings.flat(), ([x, y]) => [x - reach, y - reach, x + reach, y + reach]);
+    return rings.map(ring => ring.flatMap((a, i) => {
+      const b = ring[(i + 1) % ring.length], dx = b[0] - a[0], dy = b[1] - a[1], length = Math.hypot(dx, dy), along = new Map();
+      for (const p of length ? corners.query(A().bounds([a, b])) : []) {
+        const x = p[0] - a[0], y = p[1] - a[1], t = (x * dx + y * dy) / length;
+        if (t > 0 && t < length && Math.abs(x * dy - y * dx) <= reach * length) along.set(t, p);
+      }
+      return [a, ...[...along].sort((p, q) => p[0] - q[0]).map(([, p]) => p)];
+    }));
+  }
   // The material that is no board (rails and tabs), on the main stack. A region has no holes, so it is cut through the
-  // middle of each. Pieces under a micrometre wide are rounding.
+  // middle of each.
   function frameRegions(outer, gaps, regions) {
-    const out = [];
-    // The first group without the second, inside the third if there is one.
-    const cut = (...groups) => WafflePolygonPour.boolean(groups, w => w[0] !== 0 && w[1] === 0 && w[2] !== 0, 1e7);
-    for (const {outline, holes} of cut([outer], [...regions.map(r => r.points), ...gaps])) {
-      const [x0, y0, x1, y1] = A().bounds(outline), xs = holes.map(h => { const b = A().bounds(h); return (b[0] + b[2]) / 2; }).sort((a, b) => a - b);
-      const parts = !xs.length ? [{outline}] : [x0, ...xs].flatMap((x, i) => cut([outline], holes, [[[x, y0], [xs[i] ?? x1, y0], [xs[i] ?? x1, y1], [x, y1]]]));
-      for (const {outline: ring} of parts) if (2 * Math.abs(WaffleBoardShape.polyArea(ring)) > 1e-3 * WaffleGeometry.polylineLength([...ring, ring[0]]))
-        out.push({id: "frame-" + out.length, name: "Panel frame", stack: "main", points: ring.map(p => p.map(r6))});
+    const M = globalThis.WaffleGeometryMaterial, ring = loop => loop.map(s => s.a), out = [];
+    const [edge, ...cuts] = sharedCorners([outer, ...gaps, ...regions.map(r => r.points)]);
+    for (const island of M.split([{outer: segsOf(edge), holes: []}], cuts)[1]) {
+      const [x0, y0, x1, y1] = A().bounds(ring(island.outer)), xs = island.holes.map(h => { const b = A().bounds(ring(h)); return (b[0] + b[2]) / 2; }).sort((a, b) => a - b);
+      const parts = !xs.length ? [island] : [x0, ...xs].flatMap((x, i) => M.split([island], [[[x, y0], [xs[i] ?? x1, y0], [xs[i] ?? x1, y1], [x, y1]]])[0]);
+      for (const part of parts) out.push({id: "frame-" + out.length, name: "Panel frame", stack: "main", points: ring(part.outer)});
     }
     return out;
   }

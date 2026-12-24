@@ -384,11 +384,27 @@ for (const [holds, one] of [[["Top", "Bottom"], 2016], [["Inner 1"], 936]]) {
     const notes = WafflePanel.step(p, panel, {copper: true, components: false}).notes;
     assert.equal(notes.some(n => (words || /different layer stacks|omitted there/).test(n)), !!words, what + ": " + notes.join(" "));
   }
-  // Slanted edges that meet the rails and tabs leave no crumbs of rounding.
-  const slant = flex({outline: [[0, 3.1], [40.7, 0], [37.3, 20.9], [1.7, 18.3]], lines: [[[14, 0], [18, 21]]]});
-  const four = WafflePanel.create(slant.p, {board: slant.d.id, rows: 2, cols: 2, cells: {"1,1": {mirror: true}}, rails: {top: false, bottom: false, left: true, right: true}});
-  slant.p.documents.push(four);
-  for (const g of WafflePanel.stepInput(slant.p, four, {}).doc.stackup.regions) assert.ok(flatArea(g.points.flat()) > .01, g.name);
+  // Slanted edges that meet the rails, tabs and slots leave no crumbs and no strips of rounding: a tenth of a micrometre to
+  // the two sides of every edge there is the body and there is none.
+  const holds = (loops, x, y) => loops.reduce((n, q) => WaffleGeometry.inFlatRing(x, y, q) ? !n : n, false);
+  const tapered = {outline: [[0, 0], [36.25, 1.9], [36.25, 24.41], [0, 27.5]], lines: [[[12.17, -1], [12.17, 29]], [[24.33, -1], [24.33, 29]]], flexAt: [[18, 14]]};
+  const skewed = {outline: [[0, 3.1], [40.7, 0], [37.3, 20.9], [1.7, 18.3]], lines: [[[14, 0], [18, 21]]]};
+  for (const tabs of [{hole: 0}, {}]) for (const [shape, params] of [[tapered], [skewed, {cells: {"1,1": {mirror: true}}, rails: {top: false, bottom: false, left: true, right: true}}], [skewed, {mill: {radius: 1}}]]) {
+    const {p, d} = board([], shape), panel = WafflePanel.create(p, {board: d.id, rows: 2, cols: 2, tabs, ...params}), what = JSON.stringify([shape.outline, tabs, params]);
+    p.documents.push(panel);
+    const {project, doc} = WafflePanel.stepInput(p, panel, {components: false}), {bodies} = WaffleSTEP.model(project, doc, {components: false}).board;
+    for (const {name, prism} of bodies) {
+      const loops = prism.loops.map(l => WaffleSTEP.flattenLoop(l, .002));
+      assert.ok(flatArea(loops[0]) > .01, name + " is a crumb: " + what);
+      for (const q of loops) for (let i = 0, j = q.length - 2; i < q.length; j = i, i += 2) {
+        const x = (q[i] + q[j]) / 2, y = (q[i + 1] + q[j + 1]) / 2, dx = q[i] - q[j], dy = q[i + 1] - q[j + 1], k = 1e-4 / Math.hypot(dx, dy);
+        if (k < .01) assert.ok(holds(loops, x - dy * k, y + dx * k) && !holds(loops, x + dy * k, y - dx * k), `${name} runs back over itself at ${x}, ${y}: ${what}`);
+      }
+    }
+    assert.ok(WafflePanel.step(p, panel, {components: false, format: "glb"}).data.length, what);
+    const read = WaffleSTEPImport.tessellate(WafflePanel.step(p, panel, {components: false}).data);
+    assert.ok(read.parts.length && !read.notes?.length, what + ": " + read.notes);
+  }
   // Bends and stiffeners go with their boards.
   const b = flex(), panel = WafflePanel.create(b.p, {board: b.d.id, rows: 1, cols: 2, cells: {"0,1": {mirror: true}}});
   RF.addStiffener(b.d, {side: "Top", thickness: .2, points: rect(20, 5, 25, 15)}); RF.addBend(b.d, {a: [36, 0], b: [36, 20], angle: 90, radius: 1}); b.p.documents.push(panel);
