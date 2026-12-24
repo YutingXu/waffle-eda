@@ -317,7 +317,7 @@ for (const name of ["parts","hierarchy","stackup","net-intent","signals","altium
   const textOf = result => result.out.files.find(f => f.name.endsWith(".kicad_pcb")).text;
   const emitted = [];
   for (let i = 1; i < poly.points.length; i++) {
-    const stamp = WaffleKiCad.uid(doc.id + "\u001fP1/segment/" + i);
+    const stamp = WaffleKiCadRecords.uid(doc.id + "\u001fP1/segment/" + i);
     assert.ok(textOf(board).includes(stamp) && textOf(project).includes(stamp));
     emitted.push({id:"T" + i, sourcePolyline:"P1"});
   }

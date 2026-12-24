@@ -11,7 +11,7 @@
 // Runs under Node and under the JSC shim (scripts/test-jsc.sh).
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "multichannel", "board-shape", "board-shape-sources", "stackup", "query", "viastack", "rooms", "component-classes", "pcb-pours", "polygon-pour",
-  "net-intent", "signals", "rules", "pcb-text-rich", "pcb-text", "pcb-draw", "teardrops", "zip", "kicad-export", "kicad-schematic", "import-link", "sexpr", "import-kicad"])
+  "net-intent", "signals", "rules", "pcb-text-rich", "pcb-text", "pcb-draw", "teardrops", "zip", "bom", "kicad-export", "kicad-schematic", "import-link", "sexpr", "import-kicad"])
   require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const A = Waffle, K = WaffleKiCad, I = WaffleImportFormats, PP = WafflePolygonPour, R = WaffleRules, D = WafflePCBDraw, enc = new TextEncoder();
 const file = (name, text) => ({name, bytes: enc.encode(text)});
@@ -428,7 +428,7 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
 // ------------------------------------------------------------------ 3. fracture and project export
 {
   const square = (x, y, s) => [[x, y], [x + s, y], [x + s, y + s], [x, y + s]];
-  const ring = K.fracture([square(0, 0, 10), square(2, 2, 2).reverse(), square(6, 6, 2), square(2, 6, 1)]);
+  const ring = WaffleKiCadFootprint.fracture([square(0, 0, 10), square(2, 2, 2).reverse(), square(6, 6, 2), square(2, 6, 1)]);
   assert.ok(near(Math.abs(area(ring)), 100 - 4 - 4 - 1, 1e-9), "fractured area");
   const zipOut = K.exportProject(project, board);
   const names = zipOut.files.map(f => f.name).sort();
@@ -918,13 +918,10 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   assert.equal(u3Pads.filter(pd => pd[1] === "" && kids(pd, "layers")[0].slice(1).join(",") === "B.Paste").length, 2, "C5: mirrored bottom part emits 2 B.Paste aperture pads");
   assert.ok(reimport(out).board, "C2+C5: board with alternate footprint & pasteApertures re-imports cleanly");
 
-  // C2: BOM export resolves placed alternate footprint
-  const pcbBom = K.exportBOM(p, pcb).content;
-  assert.match(pcbBom, /"U1","SW1","SOIC-8"/, "C2: PCB BOM resolves primary footprint");
-  assert.match(pcbBom, /"U2","SW1","QFN-16"/, "C2: PCB BOM resolves alternate footprint");
-  const schBom = K.exportBOM(p, sch).content;
-  assert.match(schBom, /"U2","SW1","QFN-16"/, "C2: Schematic BOM resolves item.footprintName");
-  console.log("PASS Round-2 C2/C5 KiCad board & BOM export regressions (switchable footprints + pasteApertures)");
+  // C2: the parts list resolves the placed alternate footprint
+  const listed = source => Object.fromEntries(WaffleBOM.collect(p, {source}).parts.map(r => [r.ref, r.footprint]));
+  assert.deepEqual([listed("pcb").U1, listed("pcb").U2, listed("schematic").U2], ["SOIC-8", "QFN-16", "QFN-16"]);
+  console.log("PASS Round-2 C2/C5 KiCad board export and parts list regressions (switchable footprints + pasteApertures)");
 }
 
 // ------------------------------------------------------------------ 4. real designs (optional)

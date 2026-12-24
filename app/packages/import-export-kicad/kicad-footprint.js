@@ -2,7 +2,7 @@
 if (!globalThis.WaffleKiCadRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/kicad-records.js"); else if (typeof require === "function") require("../../shared/parsers/kicad-records.js"); }
 if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 if (!globalThis.WafflePCBText && typeof require === "function") require("../pcb-editing/pcb-text.js");
-if (!globalThis.WaffleLandContours && typeof require === "function") require("../../kernel/geometry/land-contours.js");
+if (!globalThis.WaffleMaskOpenings && typeof require === "function") require("../../kernel/geometry/mask-openings.js");
 if (!globalThis.WafflePCBDraw && typeof require === "function") require("../pcb-editing/pcb-draw.js");
 if (!globalThis.WaffleNetTies && typeof require === "function") require("../../kernel/model/net-ties.js");
 // The one writer of what a KiCad footprint holds: pads, graphics, text, rule areas, 3D models and
@@ -29,6 +29,17 @@ globalThis.WaffleKiCadFootprint = (() => {
   const inRange = v => Number.isFinite(v) && Math.abs(v) <= KR.KICAD_MAX;
   const okPt = p => Array.isArray(p) && inRange(p[0]) && inRange(p[1]);
   const samePoint = (a, b) => point(a) === point(b);
+  // The lowest and highest y among the heights and the points and circles of the drawings, or null.
+  function heights(ys, drawings) {
+    let low = Infinity, high = -Infinity;
+    const add = y => { if (inRange(y)) { low = Math.min(low, y); high = Math.max(high, y); } };
+    ys.forEach(add);
+    for (const o of drawings) {
+      if (Array.isArray(o.points)) { for (const p of o.points) if (okPt(p)) add(p[1]); }
+      else if (o.kind === "circle" && okPt([o.x, o.y]) && inRange(o.r) && o.r > 0) { add(o.y - o.r); add(o.y + o.r); }
+    }
+    return low <= high ? [low, high] : null;
+  }
   // The ring is a linked list (next[], one node per output vertex) and the edges that can cross a
   // horizontal ray sit in y bands, so each hole looks at the edges of one band instead of the whole
   // ring, and nothing is copied per hole. The bridge edge is the one the plain scan picks: the
@@ -301,94 +312,67 @@ globalThis.WaffleKiCadFootprint = (() => {
     return lines;
   }
 
-  // A pad whose margin differs from the board's writes it; KiCad reads a pad's zero margin as the
-  // board's before KiCad 9. A library file has no board: it writes the margins its pads have.
-  function margin({library, modern, note}, v, board, name) {
-    if (!inRange(v) || !library && Math.abs(v - board) < 1e-9) return "";
-    if (v === 0 && !library && !modern) { note("Pads with no mask or paste margin on a board with one take the board's in KiCad before KiCad 9."); return ""; }
-    return " (" + name + " " + n(v) + ")";
-  }
+  // A pad whose margin differs from the board's writes it; KiCad before 9 reads a pad's zero margin as the board's,
+  // so its smallest length stands for it there. A library file has no board: it writes the margins its pads have.
+  const margin = ({library, modern}, v, board, name) => !inRange(v) || !library && Math.abs(v - board) < 1e-9 ? ""
+    : " (" + name + " " + n(v === 0 && !library && !modern ? 1e-6 : v) + ")";
 
-  // A drilled pad's or via's lands on the file's copper layers, the front one first, and the inner layers that keep
-  // theirs where some have none: KiCad leaves out the others ("unused layers"). Its outer layers, and a library
-  // file, always have a land: one of the drill's size, which the drill takes. An
-  // unplated hole has such a land on every layer without copper: pad() names the layers with it.
-  function padLands(file, o, npth = o.kind !== "via" && o.plated === false) {
-    const rows = o.padStack && o.stackMode && o.stackMode !== "simple";
-    if (!(o.drill > 0) || !rows && !file.planes?.size) return null;
-    const L = WaffleResolvedLand, inner = rows ? Object.keys(o.padStack).reduce((m, l) => Math.max(m, +/^Inner (\d+)$/.exec(l)?.[1] || 0), 1) : 0;
-    const names = file.library ? ["Top", ...Array.from({length: inner}, (_, i) => "Inner " + (i + 1)), "Bottom"] : file.copper.map(l => KR.kicadLayerToWaffle(l));
-    const spanned = names.map(l => o.kind !== "via" || globalThis.WaffleViaStack.inSpan(o, l)), first = spanned.indexOf(true), last = spanned.lastIndexOf(true);
-    const found = names.map(l => { const land = L.effective(o, l, names); return !file.planes?.has(l) && !land.holeOnly && land.w > 0 && land.h > 0 ? land : null; });
-    const hole = {...L.effective(o, "Top", names), w: o.drill, h: o.drill, shape: "round", x: o.x, y: o.y, angle: o.angle}, any = found.find(Boolean) || hole;
-    const lands = found.map((land, i) => land || (file.library || npth || i === first || i === last ? hole : any));
-    const kept = file.copper.filter((_, i) => i > first && i < last && found[i]);
-    return {lands, kept: !file.library && !npth && any !== hole && kept.length < last - first - 1 ? kept : null};
+  // A slot (slotLength along slotAngle from the pad's X axis) is KiCad's oval drill, sized along the written pad's axes.
+  // One at an angle to them turns the pad with it, by `turn`, and its lands stay where they were.
+  function drillOf(o) {
+    const d = o.drill || 0, slot = d > 0 && inRange(o.slotLength) && o.slotLength > d + 1e-6;
+    if (!slot) return {size: [d, d], turn: 0};
+    const quarters = (o.slotAngle || 0) / 90, oblique = Math.abs(quarters - Math.round(quarters)) > 1e-8;
+    return {slot, size: oblique || Math.round(quarters) % 2 === 0 ? [o.slotLength, d] : [d, o.slotLength], turn: oblique ? o.slotAngle : 0};
   }
-  // Whether a land is copper around its hole.
-  const hasLand = (land, d) => Math.min(land.w, land.h) > d + 1e-6;
-  // The record that leaves out a pad's or via's lands on inner layers, but for those listed. KiCad 6's documented
-  // format has the record without the list.
+  // The lands of a pad or via on the file's copper layers, the front one first. A drilled one gets a land where it has
+  // none (an empty row of its stack, a plane layer): the outer ends of a plated barrel one that the drill takes, the
+  // other layers any, for KiCad leaves them out. kept: a plated barrel's inner layers with a land, where some have none.
+  // named: an unplated hole's layers with copper, where some have none (KiCad plots no land of a stack that has one no
+  // larger than the hole). faces: the front and back lands as they are.
+  function padLands(file, o) {
+    const via = o.kind === "via", d = o.drill || 0, L = WaffleResolvedLand;
+    if (!(d > 0) || !WafflePCBAppearance.hasPadRows(o) && !file.planes?.size) { const land = via ? {...o, w: o.diameter, h: o.diameter} : o; return {lands: [land], faces: [land, land]}; }
+    const inner = Object.keys(o.padStack || {}).reduce((m, l) => Math.max(m, +/^Inner (\d+)$/.exec(l)?.[1] || 0), 1);
+    const keys = file.library ? ["Top", ...Array.from({length: inner}, (_, i) => "Inner " + (i + 1)), "Bottom"] : file.copper.map(l => KR.kicadLayerToWaffle(l));
+    const unplated = !via && !WafflePCBAppearance.padPlated(o), solid = land => !land.holeOnly && land.w > 0 && land.h > 0, own = keys.map(l => L.effective(o, l, keys));
+    const found = own.map((land, i) => solid(land) && !file.planes?.has(keys[i]) && (!unplated || Math.min(land.w, land.h) > d + 1e-6) ? land : null);
+    const {size: [w, h], turn} = drillOf(o), hole = {...o, w, h, shape: "round", angle: (o.angle || 0) + turn}, any = found.find(Boolean) || unplated && own.find(solid) || hole;
+    const spanned = keys.map(l => !via || globalThis.WaffleViaStack.inSpan(o, l)), ends = unplated ? [] : [spanned.indexOf(true), spanned.lastIndexOf(true)];
+    const free = i => spanned[i] && !ends.includes(i), left = any !== hole && found.some((land, i) => !land && free(i)) ? keys.filter((_, i) => found[i] && free(i)).map(l => KR.waffleLayerToKiCad(l)) : null;
+    return {lands: found.map((land, i) => land || (ends.includes(i) ? hole : any)), faces: [own[0], own.at(-1)], ...(!unplated ? {kept: left} : left?.length ? {named: left} : {})};
+  }
+  // The record that leaves out a barrel's lands on inner layers, but for those listed. KiCad 6's documented format has
+  // the record without the list.
   const unused = kept => !kept ? "" : " (remove_unused_layers) (keep_end_layers)" + (kept.length ? " (zone_layer_connections " + kept.map(q).join(" ") + ")" : "");
+  const landKey = ({w, h, shape, roundrectRadiusRatio, x, y, angle, poly}) => JSON.stringify([w, h, shape, roundrectRadiusRatio, x, y, angle || 0, poly]);
   // Whether the pad's copper differs between layers in a way that needs KiCad 9's version of the file.
   function stacked(file, o) {
-    const {lands, kept} = padLands(file, o) || {};
-    const own = lands?.filter(land => o.plated !== false || hasLand(land, o.drill));
-    return !!kept?.length || !!own && new Set(own.map(({w, h, shape, roundrectRadiusRatio, x, y, angle, poly}) => JSON.stringify([w, h, shape, roundrectRadiusRatio, x, y, angle || 0, poly]))).size > 1;
+    const {lands, kept} = padLands(file, o);
+    return !!kept?.length || new Set(lands.map(landKey)).size > 1;
   }
-  // A land as KiCad writes it, in the frame of a pad turned `turn` past its own angle: {shape, size, extra}, or null.
-  function landRecord(file, land, d, turn) {
-    const {note} = file, {w, h} = land, s = (land.shape || "round").toLowerCase();
-    const spin = v => turn ? A.rotate(v, -turn) : v;
-    const polygon = points => " (primitives (gr_poly " + pts(points.map(spin)) + " (width 0) (fill yes)))";
-    // The land engine names the shape (pcb-appearance.js padShape): a round pad with unequal sides is
-    // a capsule, which is KiCad's oval. A true ellipse and an octagon have no KiCad pad, and neither
-    // has a capsule whose slot is at an angle to it: that pad turns with its slot.
-    const kind = WaffleResolvedLand.shape(s, w, Math.abs(w - h) < 1e-6 ? w : h, true), outline = kind === "custom" && Array.isArray(land.poly) && land.poly.length > 2 && land.poly.every(okPt) ? land.poly : null;
-    // A custom outline that is exactly one of KiCad's parametric pads is written as that pad (the
-    // importer holds a trapezoid and a chamfered rectangle as their outlines): a centred rectangle,
-    // a trapezoid (size and rect_delta), or a rectangle with equal 45 degree chamfers on some corners.
-    const native = outline && !turn && !land.sourceAnchor ? KR.parametricPad(outline) : null;
-    if (kind === "rect") return {shape: "rect", size: [w, h], extra: ""};
-    if (kind === "roundrect") return {shape: "roundrect", size: [w, h], extra: " (roundrect_rratio " + n(A.padCornerRatio(land)) + ")"};
-    if (kind === "circle") return {shape: "circle", size: [w, h], extra: ""};
-    if (kind === "obround" && !turn) return {shape: "oval", size: [w, h], extra: ""};
-    if (native) return native;
-    if (outline) {
-      // Custom polygon pads (footprint editor, KiCad and EasyEDA imports): one polygon primitive, so
-      // the copper is exactly the stored outline, around the source's own anchor while that still
-      // lies within it (import-kicad.js sourceAnchor, model.js landWithin), else around a minimal one.
-      const a = land.sourceAnchor, round = a?.shape !== "rect", kept = a && inRange(a.w) && inRange(a.h) && a.w > 0 && a.h > 0 && Math.min(a.w, a.h) >= d && (round || !turn) && A.landWithin(round, a.w, a.h, outline);
-      const anchor = Math.max(d, .01);
-      return {shape: "custom", size: kept ? [a.w, a.h] : [anchor, anchor], extra: " (options (clearance outline) (anchor " + (kept && !round ? "rect" : "circle") + "))" + polygon(outline)};
-    }
-    // A polygon keeps the envelope of a shape KiCad has no pad for.
-    let vertices;
-    if (kind === "obround") {
-      // Two half circles of the short side's radius, on the ends of the long axis.
-      const r = Math.min(w, h) / 2, len = Math.max(w, h) / 2 - r, cap = i => (i % 33) * Math.PI / 32 + (i < 33 ? -1 : 1) * Math.PI / 2;
-      vertices = Array.from({length: 66}, (_, i) => A.rotate([(i < 33 ? len : -len) + r * Math.cos(cap(i)), r * Math.sin(cap(i))], w > h ? 0 : 90));
-      note("Capsule pads with a slot at an angle to their sides use 64-sided custom outlines.");
-    } else if (kind === "octagon") {
-      const t = Math.min(w, h) * .25, x = w / 2, y = h / 2;
-      vertices = [[-x + t, -y], [x - t, -y], [x, -y + t], [x, y - t], [x - t, y], [-x + t, y], [-x, y - t], [-x, -y + t]];
-    } else if (kind === "ellipse") {
-      vertices = Array.from({length: 64}, (_, i) => [w / 2 * Math.cos(i * Math.PI / 32), h / 2 * Math.sin(i * Math.PI / 32)]);
-      note("Elliptical pads with unequal axes use 64-sided custom outlines.");
-    } else { note("Unsupported pad shape " + s + " omitted."); return null; }
-    const anchor = Math.max(d, Math.min(w, h) * .25);
-    return {shape: "custom", size: [anchor, anchor], extra: " (options (clearance outline) (anchor circle))" + polygon(vertices)};
-  }
-  // The land of one layer of a pad stack within pad o. One turned against its pad, or a rectangle in a pad turned to
-  // fit its slot, is written as its outline.
-  function stackLand(file, o, land, d, turn) {
-    const kind = WaffleResolvedLand.shape(land.shape, land.w, land.h, true), turned = kind === "circle" ? 0 : ((land.angle || 0) - (o.angle || 0)) % 360;
-    if (turned || turn && ["rect", "roundrect"].includes(kind)) {
-      const poly = WaffleLandContours.outline(WaffleResolvedLand.geometry(land)).map(p => A.rotate(p, turned)), far = i => 2 * Math.max(...poly.map(p => Math.abs(p[i])));
-      land = {...land, shape: "custom", poly, w: far(0), h: far(1), sourceAnchor: null};
-    }
-    const record = landRecord(file, land, d, turn), off = land === o ? [0, 0] : A.rotate([land.x - o.x, land.y - o.y], -(o.angle || 0) - turn);
-    return record && {...record, offset: Math.hypot(...off) > 1e-6 ? " (offset " + point(off) + ")" : ""};
+  // A land as KiCad writes it within pad o, turned `turn` past its own angle: {shape, size, extra, offset}, or null.
+  // The land engine names the shape (pcb-appearance.js padShape): a round pad with unequal sides is a capsule, which is
+  // KiCad's oval. What has no KiCad pad (an ellipse, an octagon, a land at an angle to its pad) is written as its outline.
+  function landRecord(file, land, o, turn, d) {
+    const L = WaffleResolvedLand, even = Math.abs(land.w - land.h) < 1e-6, kind = L.shape(land.shape, land.w, even ? land.w : land.h, true);
+    if (!kind) { file.note("Unsupported pad shape " + String(land.shape).toLowerCase() + " omitted."); return null; }
+    const own = o.angle || 0, spin = kind === "circle" ? 0 : (land.angle || 0) - own - turn, quarters = spin / 90;
+    const size = Math.round(quarters) % 2 ? [land.h, land.w] : [land.w, land.h], off = A.rotate([land.x - o.x, land.y - o.y], -own - turn);
+    const offset = Math.hypot(...off) > 1e-6 ? " (offset " + point(off) + ")" : "", plain = {circle: "circle", obround: "oval", rect: "rect", roundrect: "roundrect"}[kind];
+    if (plain && Math.abs(quarters - Math.round(quarters)) < 1e-8) return {shape: plain, size, extra: kind === "roundrect" ? " (roundrect_rratio " + n(A.padCornerRatio(land)) + ")" : "", offset};
+    const custom = kind === "custom", outline = WaffleLandContours.outline(L.geometry(land)).map(p => spin ? A.rotate(p, spin) : p);
+    if (!outline.every(okPt)) { file.note("Pads with an outline out of range omitted."); return null; }
+    if (kind === "ellipse" || kind === "obround") file.note("Elliptical pads, and capsule pads at an angle to their slot or stack, use outlines of straight sides.");
+    // The importer holds a trapezoid and a chamfered rectangle as their outlines: they are KiCad's own pads again.
+    const native = custom && !land.sourceAnchor ? KR.parametricPad(outline) : null;
+    if (native) return {...native, offset};
+    // The copper is exactly the outline, around the source's own anchor while that still lies within it
+    // (import-kicad.js sourceAnchor, model.js landWithin), else around a small one.
+    const a = custom ? land.sourceAnchor : null, round = a?.shape !== "rect", kept = a && inRange(a.w) && inRange(a.h) && Math.min(a.w, a.h) >= Math.max(d, 1e-6) && (round || !spin) && A.landWithin(round, a.w, a.h, outline);
+    const least = Math.max(d, custom ? .01 : Math.min(land.w, land.h) * .25);
+    return {shape: "custom", size: kept ? [a.w, a.h] : [least, least], offset,
+      extra: " (options (clearance outline) (anchor " + (kept && !round ? "rect" : "circle") + ")) (primitives (gr_poly " + pts(outline) + " (width 0) (fill yes)))"};
   }
   // The records of the layers behind the front one: KiCad's front, inner and back lands, or one for each layer.
   function padstack(lands) {
@@ -401,68 +385,57 @@ globalThis.WaffleKiCadFootprint = (() => {
 
   // A via's front land, and the record of its other lands where they differ.
   function viaStack(file, o) {
-    const {lands = [{...o, w: o.diameter}], kept} = padLands(file, o) || {};
-    if (lands.some(l => WaffleResolvedLand.shape(l.shape || "round", l.w, l.w, true) !== "circle")) file.note("KiCad's vias are round: the lands of vias of another shape became circles of the same width.");
-    return {size: lands[0].w, stack: unused(kept) + (lands.some(l => l.w !== lands[0].w)
+    const {lands, kept} = padLands(file, o), size = lands[0].w;
+    if (lands.some(l => WaffleResolvedLand.shape(l.shape, l.w, l.w, true) !== "circle")) file.note("KiCad's vias are round: the lands of vias of another shape became circles of the same width.");
+    return {size, stack: unused(kept) + (lands.some(l => l.w !== size)
       ? " (padstack (mode custom)" + lands.map((land, i) => i ? " (layer " + q(file.copper[i]) + " (size " + n(land.w) + "))" : "").join("") + ")" : "")};
   }
 
-  // A pad's records: the pad at p in its footprint, then a paste pad for each of its stencil openings.
+  // A pad's records: the pad at p in its footprint, then a pad for each mask or paste opening it cannot hold itself.
   // zoneConnect: KiCad's code for how it joins the zones of its net, where that is not by the zone's own setting.
   function pad(file, o, parent, p, key, source, zoneConnect) {
     const {note, id} = file, name = [parent.ref, o.number].filter(Boolean).join(" pad ") || "unnamed";
     const d = o.drill || 0, layer = o.layer || (d > 0 ? "Multi" : parent.layer || "Top"), l = KR.waffleLayerToKiCad(layer, {technical: false, wildcards: false});
-    // A slot (slotLength along slotAngle from the pad's X axis) is KiCad's oval drill, sized along the
-    // pad's axes. Off-axis slots in a round or polygon pad turn the pad and counter-turn its outline.
-    const slot = d > 0 && inRange(o.slotLength) && o.slotLength > d + 1e-6, across = slot ? (((o.slotAngle || 0) % 180) + 180) % 180 : 0, along = across < 45 || across > 135;
-    let turn = slot && Math.abs(across - 90) > 1e-6 && across > 1e-6 && 180 - across > 1e-6 ? o.slotAngle : 0;
-    // A hole without a land is written with one of its own size, which the drill takes.
-    if (o.holeOnly === true && d > 0) o = {...o, shape: "round", w: slot && along ? o.slotLength : d, h: slot && !along ? o.slotLength : d};
+    const given = o, boardMask = file.film?.mask || 0;
+    // A hole without a land is written with one of its own size, along its slot. Its mask opening is measured from no land
+    // at all, as Altium plots it, and KiCad's from the written one.
+    if (o.holeOnly === true && d > 0) o = {...o, padStack: null, shape: "round", w: drillOf(o).slot ? o.slotLength : d, h: d, angle: (o.angle || 0) + (o.slotAngle || 0), slotAngle: 0,
+      maskExpansion: (Number.isFinite(o.maskExpansion) ? o.maskExpansion : boardMask) - d / 2};
     // A surface pad has the land of its own layer.
-    const own = d > 0 ? o : WaffleResolvedLand.effective(o, layer);
-    if (own !== o) { p = [p[0] + own.x - o.x, p[1] + own.y - o.y]; o = own; }
-    const {w, h} = o;
+    else if (!(d > 0)) { const own = WaffleResolvedLand.effective(o, layer); p = [p[0] + own.x - o.x, p[1] + own.y - o.y]; o = own; }
+    const {w, h} = o, {size: hole, slot, turn} = drillOf(o);
     if (!okPt(p) || !inRange(w) || !inRange(h) || !(w > 0 && h > 0) || o.drill != null && !inRange(o.drill) || d < 0) { note("Pads without a valid position, size or drill omitted.", name); return []; }
     // KiCad reads and plots a land smaller than its drill as it stands.
     const bare = d >= Math.min(w, h) - 1e-6, npth = d > 0 && !WafflePCBAppearance.padPlated(o, parent, layer), net = npth && bare ? "" : file.padNet?.(parent, o) || "";
     const film = !(d > 0) && ["F.Paste", "B.Paste", "F.Mask", "B.Mask"].includes(l);
     const type = npth ? "np_thru_hole" : d > 0 ? "thru_hole" : o.kicadPadType === "connect" ? "connect" : "smd";
     if (!(d > 0) && !film && (!isCu(l) || layer === "Multi")) { note("Surface pads on unresolved copper layers omitted.", name); return []; }
+    if (d > 0 && !npth && layer !== "Multi") note("Drilled pads use through plating on all copper layers. Confirm their source pad stacks.");
+    if (A.backdrillsOf(o).length) note("The back-drill of a pad is not transferred.", name);
     const surf = l?.startsWith("F.") ? "F." : l?.startsWith("B.") ? "B." : "";
     // A margin that shrinks an opening to nothing closes it (mask-openings.js).
     const closed = v => Number.isFinite(v) && Math.min(w, h) + 2 * v <= 1e-6, maskClosed = closed(o.maskExpansion), noPaste = o.noPaste === true || closed(o.pasteExpansion);
-    const maskOf = side => o.tent?.[side] !== true && !maskClosed && !file.covered?.(o, parent, side === "top" ? "Top" : "Bottom");
+    const opens = side => o.tent?.[side === "F." ? "top" : "bottom"] !== true && !maskClosed && !file.covered?.(given, parent, side === "F." ? "Top" : "Bottom");
     const apertures = !film && !(d > 0) && surf && !noPaste && Array.isArray(o.pasteApertures)
       ? o.pasteApertures.filter(a => a && okPt([a.x, a.y]) && inRange(a.w) && inRange(a.h) && a.w > 0 && a.h > 0) : [];
-    const layers = film ? [l] : d > 0 ? ["*.Cu", ...(maskOf("top") && maskOf("bottom") ? ["*.Mask"] : maskOf("top") ? ["F.Mask"] : maskOf("bottom") ? ["B.Mask"] : [])]
-      : surf ? [l, ...(noPaste || apertures.length ? [] : [surf + "Paste"]), ...(maskOf(surf === "F." ? "top" : "bottom") ? [surf + "Mask"] : [])] : [l];
-    if (d > 0 && !npth && layer !== "Multi") note("Drilled pads use through plating on all copper layers. Confirm their source pad stacks.");
-    if (A.backdrillsOf(o).length) note("The back-drill of a pad is not transferred.", name);
-    if (turn && ["rect", "roundrect"].includes(WaffleResolvedLand.shape(o.shape || "round", w, h, true))) { turn = 0; note("Slots at an angle to a rectangular pad's sides follow the nearest pad axis. Check their drill in KiCad."); }
-    const stack = padLands(file, o, npth), copper = stack?.lands || [o], openings = [];
-    let lands = copper.map(land => stackLand(file, o, land, d, turn));
-    if (!lands.every(Boolean)) return [];
-    // An unplated hole names the layers it has copper on: KiCad plots none of its lands when one in its pad stack is
-    // no larger than the hole. A side without copper has its mask opening beside it.
-    const landed = npth ? copper.map(land => hasLand(land, d)) : [];
-    if (landed.includes(true) && landed.includes(false)) {
-      const names = landed.map((_, i) => i ? i < landed.length - 1 ? "In" + i + ".Cu" : "B.Cu" : "F.Cu"), m = Number.isFinite(o.maskExpansion) ? o.maskExpansion : file.film?.mask || 0;
-      for (const [side, i] of [["F", 0], ["B", landed.length - 1]]) if (!landed[i] && maskOf(side === "F" ? "top" : "bottom")) {
-        const land = copper[i], open = land.w + 2 * m > 0 && land.h + 2 * m > 0 && stackLand(file, o, {...land, w: land.w + 2 * m, h: land.h + 2 * m}, 0, turn);
-        if (open) openings.push([side + ".Mask", open]);
-      }
-      layers.splice(0, layers.length, ...names.filter((_, i) => landed[i]), ...(landed[0] && maskOf("top") ? ["F.Mask"] : []), ...(landed.at(-1) && maskOf("bottom") ? ["B.Mask"] : []));
-      const plain = lands[landed.indexOf(true)];
-      lands = lands.map((land, i) => landed[i] ? land : plain);
+    const {lands, faces, named, kept} = padLands(file, o), records = lands.map(land => landRecord(file, land, o, turn, d)), openings = [];
+    if (!records.every(Boolean)) return [];
+    const layers = film ? [l] : d > 0 ? named || ["*.Cu"] : surf && !noPaste && !apertures.length ? [l, surf + "Paste"] : [l];
+    if (!film) for (const side of d > 0 ? ["F.", "B."] : surf ? [surf] : []) if (opens(side)) {
+      const front = side === "F.", land = faces[front ? 0 : 1];
+      if (!(d > 0) || landKey(land) === landKey(front ? lands[0] : lands.at(-1))) { layers.push(side + "Mask"); continue; }
+      // KiCad opens the mask around the land it is given: a side with another one has its opening beside the pad.
+      const M = WaffleMaskOpenings, open = M.expandPad(M.padLand(o, front ? "Top" : "Bottom"), Number.isFinite(o.maskExpansion) ? o.maskExpansion : boardMask);
+      if (open) openings.push([side + "Mask", [p[0] + open.x - o.x, p[1] + open.y - o.y], landRecord(file, {...open, roundrectRadiusRatio: open.r / open.min}, o, turn, 0)]);
     }
-    const [{shape, size, extra, offset}] = lands;
-    const drill = d ? " (drill " + (slot ? "oval " + point(turn || along ? [o.slotLength, d] : [d, o.slotLength]) : n(d)) + offset + ")" : "";
-    const turned = (parent.angle || 0) + (Number.isFinite(o.angle) ? o.angle : 0);
-    const out = ["(pad " + q(npth ? "" : o.number ?? "") + " " + type + " " + shape + " " + at(p, turned + turn, source && !turn ? file.precision?.angle(source) : undefined) + " (size " + point(size) + ")" + drill + " (layers " + layers.map(q).join(" ") + ")" +
+    if (layers.at(-2) === "F.Mask" && layers.at(-1) === "B.Mask") layers.splice(-2, 2, "*.Mask");
+    const [{shape, size, extra, offset}] = records, turned = (parent.angle || 0) + (Number.isFinite(o.angle) ? o.angle : 0);
+    const drill = d > 0 ? " (drill " + (slot ? "oval " + point(hole) : n(d)) + offset + ")" : "";
+    const out = ["(pad " + q(npth ? "" : o.number ?? "") + " " + type + " " + shape + " " + at(p, turned + turn, source && !turn && o.angle === source.angle ? file.precision?.angle(source) : undefined) + " (size " + point(size) + ")" + drill + " (layers " + layers.map(q).join(" ") + ")" +
       (net ? " (net " + netId(file, net) + " " + q(net) + ")" : "") +
       (film ? "" : (maskClosed ? "" : margin(file, o.maskExpansion, file.film?.mask, "solder_mask_margin")) + (d > 0 || noPaste || apertures.length ? "" : margin(file, o.pasteExpansion, file.film?.paste, "solder_paste_margin"))) +
-      (zoneConnect == null ? "" : " (zone_connect " + zoneConnect + ")") + unused(stack?.kept) + extra + (stack ? padstack(lands) : "") + " " + id(key) + ")"];
-    for (const [film, open] of openings) out.push('(pad "" smd ' + open.shape + " " + at(p, turned + turn) + " (size " + point(open.size) + ") (layers " + q(film) + ")" + open.extra + " " + id(key + "/" + film) + ")");
+      (zoneConnect == null ? "" : " (zone_connect " + zoneConnect + ")") + unused(kept) + extra + (records.length > 1 ? padstack(records) : "") + " " + id(key) + ")"];
+    for (const [film, place, open] of openings) out.push('(pad "" smd ' + open.shape + " " + at(place, turned + turn) + " (size " + point(open.size) + ") (layers " + q(film) + ")" + open.extra + " " + id(key + "/" + film) + ")");
     apertures.forEach((a, i) => {
       const off = A.rotate([a.x, a.y], Number.isFinite(o.angle) ? o.angle : 0), place = [p[0] + off[0], p[1] + off[1]];
       if (okPt(place)) out.push('(pad "" smd rect ' + at(place, turned) + " (size " + point([a.w, a.h]) + ") (layers " + q(surf + "Paste") + ") " + id(key + "/paste/" + i) + ")");
@@ -496,6 +469,6 @@ globalThis.WaffleKiCadFootprint = (() => {
   const xyz = v => "(xyz " + v.map(n).join(" ") + ")";
   const model = m => "(model " + q(m.file) + (m.hidden ? " (hide yes)" : "") + "\n    (offset " + xyz(m.offset) + ")\n    (scale " + xyz(m.scale) + ")\n    (rotate " + xyz(m.rotation) + ")\n  )";
   const writer = file => Object.fromEntries(Object.entries({pad, viaStack, graphic, text, zone, ruleArea, attributes, netTies}).map(([name, write]) => [name, (...args) => write(file, ...args)]));
-  return Object.freeze({fracture, writer, stacked, opening, onLayer, notebook, model, footprintModels, regionHoles, rectangle, arcThrough, lock, noBom});
+  return Object.freeze({fracture, writer, stacked, opening, onLayer, notebook, model, footprintModels, regionHoles, rectangle, arcThrough, lock, noBom, inRange, okPt, heights});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleKiCadFootprint;

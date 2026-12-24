@@ -266,8 +266,6 @@ const S = globalThis.WaffleSexpr;
   assert.equal(u1, u2, "UUIDv5 is deterministic");
   assert.notEqual(u1, u3, "distinct keys produce distinct UUIDs");
   assert.match(u1, /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/, "valid RFC 4122 UUIDv5");
-  assert.equal(globalThis.WaffleKiCad.uid, KR.uid, "WaffleKiCad shares WaffleKiCadRecords.uid");
-  assert.equal(globalThis.WaffleKiCad.quote, KR.q, "WaffleKiCad shares WaffleKiCadRecords.q");
 }
 
 // ------------------------------------------------------------------ 8. Footprint filters: "*" and "?", bounded time
