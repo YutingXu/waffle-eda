@@ -811,7 +811,7 @@ globalThis.WafflePCBPours=(()=>{
       for(const e of runCache.values())if(e.run&&e.rings){if(e.used<=old)e.rings=null;else more=true;}
       if(more)ringsLater();
     },RING_AGE);
-    ringTimer.unref?.();
+    ringTimer?.unref?.();
   }
   // The rings of a region held as runs, read where they are stored: nothing is decoded or kept but where each
   // ring is. Its vertices are numbered ring after ring, each ring's first once more after its last, so that edge
