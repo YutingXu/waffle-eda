@@ -320,9 +320,11 @@ globalThis.WaffleKiCadFootprint = (() => {
       return !land.holeOnly && land.w > 0 && land.h > 0 ? land : {...land, w: o.drill, h: o.drill, shape: "round", x: o.x, y: o.y, angle: o.angle};
     });
   }
+  // Whether a land is copper around its hole.
+  const hasLand = (land, d) => Math.min(land.w, land.h) > d + 1e-6;
   // Whether the pad's copper differs between layers, which KiCad holds from version 9 on.
   function stacked(file, o) {
-    const lands = o.drill > 0 ? padLands(file, o) : null;
+    const lands = o.drill > 0 ? padLands(file, o)?.filter(land => o.plated !== false || hasLand(land, o.drill)) : null;
     return !!lands && new Set(lands.map(({w, h, shape, roundrectRadiusRatio, x, y, angle, poly}) => JSON.stringify([w, h, shape, roundrectRadiusRatio, x, y, angle || 0, poly]))).size > 1;
   }
   // A land as KiCad writes it, in the frame of a pad turned `turn` past its own angle: {shape, size, extra}, or null.
@@ -425,8 +427,22 @@ globalThis.WaffleKiCadFootprint = (() => {
     if (d > 0 && !npth && layer !== "Multi") note("Drilled pads use through plating on all copper layers. Confirm their source pad stacks.");
     if (A.backdrillsOf(o).length) note("The back-drill of a pad is not transferred.", name);
     if (turn && ["rect", "roundrect"].includes(WaffleResolvedLand.shape(o.shape || "round", w, h, true))) { turn = 0; note("Slots at an angle to a rectangular pad's sides follow the nearest pad axis. Check their drill in KiCad."); }
-    const lands = ((d > 0 && padLands(file, o)) || [o]).map(land => stackLand(file, o, land, d, turn));
+    const copper = (d > 0 && padLands(file, o)) || [o], openings = [];
+    let lands = copper.map(land => stackLand(file, o, land, d, turn));
     if (!lands.every(Boolean)) return [];
+    // An unplated hole names the layers it has copper on: KiCad plots none of its lands when one in its pad stack is
+    // no larger than the hole. A side without copper has its mask opening beside it.
+    const landed = npth ? copper.map(land => hasLand(land, d)) : [];
+    if (landed.includes(true) && landed.includes(false)) {
+      const names = landed.map((_, i) => i ? i < landed.length - 1 ? "In" + i + ".Cu" : "B.Cu" : "F.Cu"), m = Number.isFinite(o.maskExpansion) ? o.maskExpansion : file.film?.mask || 0;
+      for (const [side, i] of [["F", 0], ["B", landed.length - 1]]) if (!landed[i] && maskOf(side === "F" ? "top" : "bottom")) {
+        const land = copper[i], open = land.w + 2 * m > 0 && land.h + 2 * m > 0 && stackLand(file, o, {...land, w: land.w + 2 * m, h: land.h + 2 * m}, 0, turn);
+        if (open) openings.push([side + ".Mask", open]);
+      }
+      layers.splice(0, layers.length, ...names.filter((_, i) => landed[i]), ...(landed[0] && maskOf("top") ? ["F.Mask"] : []), ...(landed.at(-1) && maskOf("bottom") ? ["B.Mask"] : []));
+      const plain = lands[landed.indexOf(true)];
+      lands = lands.map((land, i) => landed[i] ? land : plain);
+    }
     const [{shape, size, extra, offset}] = lands, stack = lands.length > 1 ? padstack(lands) : "";
     const drill = d ? " (drill " + (slot ? "oval " + point(turn || along ? [o.slotLength, d] : [d, o.slotLength]) : n(d)) + offset + ")" : "";
     const turned = (parent.angle || 0) + (Number.isFinite(o.angle) ? o.angle : 0);
@@ -434,6 +450,7 @@ globalThis.WaffleKiCadFootprint = (() => {
       (net ? " (net " + netId(file, net) + " " + q(net) + ")" : "") +
       (film ? "" : (maskClosed ? "" : margin(file, o.maskExpansion, file.film?.mask, "solder_mask_margin")) + (d > 0 || noPaste || apertures.length ? "" : margin(file, o.pasteExpansion, file.film?.paste, "solder_paste_margin"))) +
       (zoneConnect == null ? "" : " (zone_connect " + zoneConnect + ")") + extra + stack + " " + id(key) + ")"];
+    for (const [film, open] of openings) out.push('(pad "" smd ' + open.shape + " " + at(p, turned + turn) + " (size " + point(open.size) + ") (layers " + q(film) + ")" + open.extra + " " + id(key + "/" + film) + ")");
     apertures.forEach((a, i) => {
       const off = A.rotate([a.x, a.y], Number.isFinite(o.angle) ? o.angle : 0), place = [p[0] + off[0], p[1] + off[1]];
       if (okPt(place)) out.push('(pad "" smd rect ' + at(place, turned) + " (size " + point([a.w, a.h]) + ") (layers " + q(surf + "Paste") + ") " + id(key + "/paste/" + i) + ")");

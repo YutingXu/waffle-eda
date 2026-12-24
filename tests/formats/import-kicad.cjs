@@ -1077,16 +1077,39 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   assert.deepEqual([tent(20240108, "(pcbplotparams (viasonmask true))"), tent(20240108, "(pcbplotparams (viasonmask false))")], [{top: false, bottom: false}, undefined], "an unset opening is a tented via");
   const settings = read(20260206, via, "(tenting (front no) (back yes)) (filling no) (aux_axis_origin 1 1)");
   assert.deepEqual(settings.rows.filter(r => r.kind === "board-setting").map(r => r.status), ["kept", "kept", "kept", "dropped"], "the via settings that are applied are not reported as lost");
+  // An unplated hole has copper on the layers its pad names alone; a side without has the pad's mask opening still.
+  const padsAt = (body, layers) => read(20240108, `(footprint "T:H" (layer "F.Cu") (at 5 5) (property "Reference" "H1" (at 0 0) (layer "F.SilkS")) ${body})`).library[0].footprint.pads;
+  const land = (p, layer) => { const g = WaffleResolvedLand.film(p, layer, ["Top", "Bottom"]); return g ? [g.w, g.h] : null; };
+  const [oneSided, backMask, ...none] = padsAt('(pad "" np_thru_hole rect (at 0 0) (size 2 1.6) (drill 0.6) (layers "F.Cu" "*.Mask") (solder_mask_margin 0.1))');
+  assert.deepEqual([land(oneSided, "Top"), land(oneSided, "Bottom"), none.length], [[2, 1.6], null, 0]);
+  assert.deepEqual([backMask.layer, backMask.w, backMask.h, backMask.number], ["Bottom mask", 2.2, 1.8, ""]);
+  for (const pad of ['(size 2 2) (drill 0.6) (layers "*.Cu" "*.Mask")', '(size 0.6 0.6) (drill 0.6) (layers "F.Cu" "*.Mask")'])
+    assert.deepEqual(padsAt(`(pad "" np_thru_hole circle (at 0 0) ${pad})`).map(p => p.padStack), [undefined], pad);
+  // The pieces of a drilled custom pad take no paste.
+  const pieces = padsAt('(pad "2" thru_hole custom (at 0 0) (size 1.4 1.4) (drill 0.8) (layers "*.Cu" "*.Mask") (options (anchor circle)) (primitives (gr_poly (pts (xy 1.5 -0.5) (xy 2.5 -0.5) (xy 2.5 0.5) (xy 1.5 0.5)) (width 0) (fill yes))))').slice(1);
+  assert.deepEqual(pieces.map(p => [p.layer, p.noPaste, p.pasteExpansion]), [["Top", true, -.5], ["Bottom", true, -.5]]);
+  // A filled drawing's mask opening is inset by a negative margin, past its stroke; what offsetPoly cannot inset is reported.
+  const opened = (shape, margin = -.1) => {
+    const r = read(20240108, `(gr_poly (pts ${shape}) (stroke (width 0.1) (type solid)) (fill yes) (layers "F.Cu" "F.Mask") (solder_mask_margin ${margin}))`), mask = r.doc.items.find(i => i.layer === "Top mask");
+    return {mask, row: r.rows.find(x => x.kind === "graphic")};
+  };
+  const square = opened("(xy 0 0) (xy 2 0) (xy 2 2) (xy 0 2)");
+  assert.deepEqual([square.mask.points, square.mask.width, square.row.status], [[[.05, .05], [1.95, .05], [1.95, 1.95], [.05, 1.95], [.05, .05]], 0, "kept"]);
+  assert.equal(opened("(xy 0 0) (xy 2 0) (xy 2 0.08) (xy 0 0.08)").mask, undefined, "a margin that takes the whole shape leaves no opening");
+  const neck = opened("(xy 0 0) (xy 1 0) (xy 1 0.96) (xy 2 0.96) (xy 2 1.04) (xy 1 1.04) (xy 1 2) (xy 0 2)");
+  assert.ok(neck.row.status === "approximated" && /mask opening is larger/.test(neck.row.reason), JSON.stringify(neck.row));
+  const disc = read(20240108, `(footprint "T:D" (layer "F.Cu") (at 5 5) (property "Reference" "D1" (at 0 0) (layer "F.SilkS")) (fp_circle (center 0 0) (end 1 0) (stroke (width 0) (type solid)) (fill yes) (layers "F.Cu" "F.Mask") (solder_mask_margin -0.1)))`).library[0].footprint.shapes;
+  assert.deepEqual(disc.map(s => [s.layer, s.r]), [["Top", 1], ["Top mask", .9]]);
   // How a pad joins a zone: its own zone_connect, else its footprint's, else the zone's setting. Each pour names the
   // pads that differ from its own style, by place where pads of one number differ among themselves.
   const zone = (connect, z = "") => `(zone (net 1) (net_name "GND") (layer "F.Cu") (connect_pads ${connect} (clearance 0.2)) (min_thickness 0.2) (fill yes (thermal_gap 0.3) (thermal_bridge_width 0.3))
     (polygon (pts (xy 0 0) (xy 30 0) (xy 30 9) (xy 0 9))) ${z})`;
-  const land = (number, type, x, more = "") => `(pad "${number}" ${type} rect (at ${x} 0) (size 1 1) ${type === "smd" ? '(layers "F.Cu")' : '(drill 0.5) (layers "*.Cu")'} (net 1 "GND") ${more})`;
+  const lead = (number, type, x, more = "") => `(pad "${number}" ${type} rect (at ${x} 0) (size 1 1) ${type === "smd" ? '(layers "F.Cu")' : '(drill 0.5) (layers "*.Cu")'} (net 1 "GND") ${more})`;
   const placed = (ref, x, body, more = "") => `(footprint "T:${ref}" (layer "F.Cu") (at ${x} 5) ${more} (property "Reference" "${ref}" (at 0 0) (layer "F.SilkS")) ${body})`;
   const joins = (connect, z) => {
-    const r = read(20240108, '(net 0 "") (net 1 "GND")' + placed("U1", 3, land(1, "smd", 0) + land(2, "thru_hole", 2) + land("", "smd", 4)) +
-      placed("U2", 12, land(1, "smd", 0) + land(2, "smd", 2, "(zone_connect 0)") + land(3, "thru_hole", 4, "(zone_connect 3)") + land(4, "smd", 6, "(zone_connect 3)"), "(zone_connect 1)") +
-      placed("U3", 22, land(5, "smd", 0) + land(5, "smd", 2, "(zone_connect 0)")) + placed("U4", 27, '(pad "1" smd rect (at 0 0) (size 1 1) (layers "B.Cu") (net 1 "GND") (zone_connect 2))') + zone(connect, z));
+    const r = read(20240108, '(net 0 "") (net 1 "GND")' + placed("U1", 3, lead(1, "smd", 0) + lead(2, "thru_hole", 2) + lead("", "smd", 4)) +
+      placed("U2", 12, lead(1, "smd", 0) + lead(2, "smd", 2, "(zone_connect 0)") + lead(3, "thru_hole", 4, "(zone_connect 3)") + lead(4, "smd", 6, "(zone_connect 3)"), "(zone_connect 1)") +
+      placed("U3", 22, lead(5, "smd", 0) + lead(5, "smd", 2, "(zone_connect 0)")) + placed("U4", 27, '(pad "1" smd rect (at 0 0) (size 1 1) (layers "B.Cu") (net 1 "GND") (zone_connect 2))') + zone(connect, z));
     const refs = new Map(r.doc.items.filter(i => i.kind === "part").map(i => [i.id, i.ref])), pour = r.doc.items.find(i => i.kind === "polygon");
     return {...r, pour, named: Object.fromEntries(Object.entries(pour.connectOverrides || {}).map(([k, v]) => [refs.get(k.split(":")[0]) + ":" + k.split(":")[1], v]))};
   };

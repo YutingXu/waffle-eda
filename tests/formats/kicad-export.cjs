@@ -228,6 +228,12 @@ try{
     assert.deepEqual(JSON.parse(r.out.files.find(f=>/pro$/.test(f.name)).content).net_settings.netclass_patterns.find(p=>p.netclass==="PAIR").pattern,"D\\+","a net's name is no expression");
     if(process.env.KICAD_CLI)assert.deepEqual(r.drc().filter(t=>t==="clearance").length,1,"KiCad holds HI from SEL, 5 mm apart");
   }
+  { // An unplated hole with copper on some layers names them: KiCad plots none of it when a land in its pad stack is the hole.
+    const bare={w:.6,h:.6,shape:"round"},rows=land=>({Top:{w:2,h:2,shape:"round"},"Inner 1":land,"Inner 2":bare,Bottom:bare}),inner={kind:"track",layer:"Inner 1",width:.2,points:[[1,1],[2,1]]};
+    const hole=(land,more)=>probe([part(10,10),inner],[{pads:[{number:"",x:0,y:0,w:2,h:2,shape:"round",layer:"Multi",drill:.6,plated:false,maskExpansion:.1,stackMode:"full",padStack:rows(land),...more}]}]).all("pad").map(p=>[p[2],one(p,"layers").slice(1).join(),one(p,"size")[1],!!one(p,"padstack")]);
+    assert.deepEqual(hole(bare),[["np_thru_hole","F.Cu,F.Mask","2",false],["smd","B.Mask","0.8",false]]);
+    assert.deepEqual(hole({w:1,h:1,shape:"round"},{tent:{bottom:true}}),[["np_thru_hole","F.Cu,In1.Cu,F.Mask","2",true]]);
+  }
   { // Pads that join a pour in another way than it does: a zone with reliefs on through-hole pads only where that says it,
     // else the pad's own zone_connect, and a note where one setting cannot say it.
     const R=WaffleRules;for(const f of ["net-intent","component-classes","rooms","polygon-pour"])require(require("../support/app-source-paths.cjs").appFile(f+".js"));
