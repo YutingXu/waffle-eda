@@ -24,19 +24,19 @@ const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
 const defsOf = p => new Map(p.library.map(d => [d.id, d]));
 
 test("the registry covers every engine under namespaced ids", () => {
-  for (const type of R.checkedTypes) assert.ok(K.check("layout." + type), "DRC type " + type);
-  for (const type of Object.keys(R.types)) assert.ok(K.check("layout." + type), "rule type " + type);
-  for (const c of E.CHECKS) assert.ok(K.check("schematic." + c.id), "ERC check " + c.id);
-  assert.ok(K.check("schematic.pinMatrix"));
-  for (const c of WaffleDFM.CHECKS) assert.equal(K.check("layout.fab." + c.id)?.origin, "fab", "DFM check " + c.id);
+  for (const type of R.checkedTypes) assert.ok(WaffleFindings.check("layout." + type), "DRC type " + type);
+  for (const type of Object.keys(R.types)) assert.ok(WaffleFindings.check("layout." + type), "rule type " + type);
+  for (const c of E.CHECKS) assert.ok(WaffleFindings.check("schematic." + c.id), "ERC check " + c.id);
+  assert.ok(WaffleFindings.check("schematic.pinMatrix"));
+  for (const c of WaffleDFM.CHECKS) assert.equal(WaffleFindings.check("layout.fab." + c.id)?.origin, "fab", "DFM check " + c.id);
   for (const c of WaffleInsights.checks()) {
-    const e = K.check((c.kind === "pcb" ? "layout" : "schematic") + ".hint." + c.id);
+    const e = WaffleFindings.check((c.kind === "pcb" ? "layout" : "schematic") + ".hint." + c.id);
     assert.ok(e, "insight " + c.id); assert.deepEqual([...e.tiers], ["hint"]); assert.equal(e.incremental, c.scope);
   }
-  for (const k of Object.keys(WaffleDRCFixes.EXTRA)) assert.ok(K.check("layout." + k), "extra " + k);
-  assert.throws(() => K.register({id: "clearance"}), /namespaced/);
-  assert.equal(K.title("layout.clearance"), R.types.clearance.title);
-  assert.equal(K.title("schematic.floatingInputs"), "Floating input pins");
+  for (const k of Object.keys(WaffleDRCFixes.EXTRA)) assert.ok(WaffleFindings.check("layout." + k), "extra " + k);
+  assert.throws(() => WaffleFindings.provide({id: "x", finding: x => x, checks: [{id: "clearance"}]}), /namespaced/);
+  assert.equal(WaffleFindings.title("layout.clearance"), R.types.clearance.title);
+  assert.equal(WaffleFindings.title("schematic.floatingInputs"), "Floating input pins");
 });
 
 test("adapters keep every finding of every engine on the corpus, with stable position-free keys", () => {
@@ -46,46 +46,46 @@ test("adapters keep every finding of every engine on the corpus, with stable pos
     for (const d of p.documents.filter(x => x.kind === "pcb")) {
       if (d.pcbDrawing?.sourceFill) WafflePolygonPour.adopt(d, defs, {project: p});
       const r = R.drc(d, defs, R.stored(d, p) || R.defaults(), {limit: 100000, connections: () => WaffleConnectivity.inspect(d, defs)});
-      const vs = r.violations.map(v => K.fromDRC(v, d));
+      const vs = r.violations.map(v => WaffleDRCFindings.fromDRC(v, d));
       assert.equal(vs.length, r.violations.length, label + ": every DRC violation converts");
       for (const [i, v] of vs.entries()) {
         const x = r.violations[i];
         assert.equal(v.raw, x); assert.equal(v.check, "layout." + x.type); assert.equal(v.domain, "layout"); assert.ok(["error", "warning"].includes(v.severity));
-        const legacy = K.keyOf("layout." + x.type, x.ruleName || "", [x.id, x.otherId]);
+        const legacy = WaffleFindings.keyOf("layout." + x.type, x.ruleName || "", [x.id, x.otherId]);
         const net = x.net || /^Net (\S+)/.exec(x.title || "")?.[1]; // as fromDRC: the violation's net, else its title
         const padIndex = x.type === "annularRing" ? x.subject?.padIndex : null;
         if (padIndex != null) {
-          assert.equal(v.key, K.keyOf(v.check, x.ruleName || "", [x.id], x.subject.padKey));
+          assert.equal(v.key, WaffleFindings.keyOf(v.check, x.ruleName || "", [x.id], x.subject.padKey));
           assert.ok(v.keys.includes(legacy), "saved component-wide ring waivers retain the original key");
         } else if (x.type === "short") {
           // A short is one pair of nets (or the nets copper of no net joins): its nets are in its key, and a
           // waiver of its island's one short (keyed on that short's objects before shorts were per pair)
           // still finds it.
-          assert.equal(v.key, K.keyOf(v.check, x.ruleName || "", [x.id, x.otherId], "nets:" + x.subject.nets.join(",")));
-          assert.ok(v.keys.includes(K.keyOf(v.check, x.ruleName || "", x.subject.island || [x.id, x.otherId])), "an island's earlier waiver still finds its shorts");
+          assert.equal(v.key, WaffleFindings.keyOf(v.check, x.ruleName || "", [x.id, x.otherId], "nets:" + x.subject.nets.join(",")));
+          assert.ok(v.keys.includes(WaffleFindings.keyOf(v.check, x.ruleName || "", x.subject.island || [x.id, x.otherId])), "an island's earlier waiver still finds its shorts");
         } else if (x.subject?.legendPrimitive) {
-          assert.equal(v.key, K.keyOf(v.check, x.ruleName || "", [x.id,x.otherId], "legend:" + x.subject.legendPrimitive),
+          assert.equal(v.key, WaffleFindings.keyOf(v.check, x.ruleName || "", [x.id,x.otherId], "legend:" + x.subject.legendPrimitive),
             "physical legend primitives on the same component keep distinct identities");
-        } else assert.equal(v.key, ["unrouted", "length", "matchedLengths", "delay", "matchedDelays"].includes(x.type) && net ? K.keyOf(v.check, x.ruleName || "", [], "net:" + net) : legacy,
+        } else assert.equal(v.key, ["unrouted", "length", "matchedLengths", "delay", "matchedDelays"].includes(x.type) && net ? WaffleFindings.keyOf(v.check, x.ruleName || "", [], "net:" + net) : legacy,
           "the remaining keys use their objects, or the net for net-wide checks");
         assert.ok(!JSON.stringify(v).includes('"raw"'), "the engine's object is not serialised");
         if (x.actual != null) assert.equal(v.measure.actual, x.actual);
       }
       // A move keeps the key.
-      const moved = K.fromDRC({...r.violations[0], at: [999, 999]}, d);
+      const moved = WaffleDRCFindings.fromDRC({...r.violations[0], at: [999, 999]}, d);
       if (vs[0]) assert.equal(moved.key, vs[0].key);
       total += vs.length;
       const dfm = WaffleDFM.run(d, defs, WaffleFabPresets.limits("jlcpcb-2l"), {project: p});
       const fv = dfm.issues.map(i => K.fromDFM(i, d, "jlcpcb-2l"));
       assert.equal(fv.filter(Boolean).length, dfm.issues.length, label + ": every DFM issue converts");
-      for (const v of fv) { assert.ok(v.check.startsWith("layout.fab.")); assert.equal(v.origin.kind, "fab"); assert.ok(K.check(v.check), v.check); }
+      for (const v of fv) { assert.ok(v.check.startsWith("layout.fab.")); assert.equal(v.origin.kind, "fab"); assert.ok(WaffleFindings.check(v.check), v.check); }
       const ins = WaffleInsights.analyze(p, d, defs).insights.map(K.fromInsight);
-      for (const v of ins) { assert.equal(v.severity, "hint"); assert.ok(K.check(v.check), v.check); }
+      for (const v of ins) { assert.equal(v.severity, "hint"); assert.ok(WaffleFindings.check(v.check), v.check); }
     }
     const e = E.run(p), problems = e.messages.filter(m => ["Fatal", "Error", "Warning"].includes(m.class) && m.check);
     const ev = e.messages.map(m => K.fromERC(m)).filter(Boolean);
     assert.equal(ev.length, problems.length, label + ": every ERC problem converts, Info rows do not");
-    for (const v of ev) { assert.ok(K.check(v.check), v.check); assert.equal(v.domain, "schematic"); assert.ok(["fatal", "error", "warning"].includes(v.severity)); }
+    for (const v of ev) { assert.ok(WaffleFindings.check(v.check), v.check); assert.equal(v.domain, "schematic"); assert.ok(["fatal", "error", "warning"].includes(v.severity)); }
     total += ev.length;
   }
   assert.ok(total > 50, "the corpus has findings to convert (" + total + ")");
@@ -94,7 +94,7 @@ test("adapters keep every finding of every engine on the corpus, with stable pos
 test("the store publishes lazily and filters by document, source, domain and severity", () => {
   K.clear();
   let calls = 0;
-  const adapt = v => { calls++; return K.fromDRC(v, "b1"); };
+  const adapt = v => { calls++; return WaffleDRCFindings.fromDRC(v, "b1"); };
   const list = [{type: "clearance", ruleName: "Clearance", id: "a", otherId: "b", at: [1, 1], actual: .1, required: .2, limit: "min", title: "A ↔ B"},
     {type: "unrouted", ruleName: "Unrouted", id: "c", at: [2, 2], title: "Net N between A and B"}];
   K.publish("b1", "drc", list, adapt);
@@ -114,7 +114,7 @@ test("duplicate checks merge: one finding per object, the stricter limit, old id
   K.clear();
   const drc = [{type: "annularRing", ruleId: "r", ruleName: "MinimumAnnularRing", id: "v1", at: [0, 0], actual: .05, required: .1, limit: "min", title: "Via v1"},
     {type: "holeToHole", ruleId: "h", ruleName: "HoleToHole", id: "v3", otherId: "v4", at: [5, 5], actual: .2, required: .3, limit: "min", title: "Via ↔ Via"}];
-  K.publish("b", "drc", drc, v => K.fromDRC(v, "b"));
+  K.publish("b", "drc", drc, v => WaffleDRCFindings.fromDRC(v, "b"));
   K.publish("b", "dfm", [{check: "ring", level: "error", title: "Annular ring", text: "Via: annular ring 0.05 mm is below the 0.13 mm via minimum.", id: "v1", at: [0, 0], actual: .05, required: .13},
     {check: "holeToHole", level: "error", title: "Pad hole to hole", text: "holes 0.2 mm apart (minimum 0.25 mm).", id: "v3", otherId: "v4", at: [5, 5], actual: .2, required: .25}], i => K.fromDFM(i, "b", "jlcpcb-2l"));
   K.publish("b", "insights", [{check: "ringMin", kind: "pcb", severity: "tip", message: "Ring at the minimum", objects: ["v1"], at: [0, 0], doc: "b", key: "ringMin:aa"},
@@ -146,11 +146,11 @@ test("merge groups pair checks by both objects and never merges two findings of 
     {type: "silkToMask", ruleName: "SilkToMask", id: "S1", otherId: "P1", actual: 0, required: .1, limit: "min", at: [0, 0], title: "S1 ↔ P1"},
     {type: "silkToMask", ruleName: "SilkToMask", id: "S1", otherId: "P2", actual: .05, required: .1, limit: "min", at: [1, 0], title: "S1 ↔ P2"},
     {type: "holeToHole", ruleName: "H2H", id: "V9", otherId: "V1", actual: .2, required: .25, limit: "min", at: [5, 5], title: "V9 ↔ V1"},
-    {type: "holeToHole", ruleName: "H2H", id: "V9", otherId: "V2", actual: .2, required: .25, limit: "min", at: [6, 5], title: "V9 ↔ V2"}].map(x => K.fromDRC(x, "B"));
+    {type: "holeToHole", ruleName: "H2H", id: "V9", otherId: "V2", actual: .2, required: .25, limit: "min", at: [6, 5], title: "V9 ↔ V2"}].map(x => WaffleDRCFindings.fromDRC(x, "B"));
   const dfm = [K.fromDFM({check: "holeToHole", level: "error", title: "Hole to hole", text: "x", id: "V1", otherId: "V9", actual: .2, required: .3, at: [5, 5]}, "B", "jlc"),
     K.fromDFM({check: "acid", level: "warning", title: "Acid trap", text: "j1", id: "T1", at: [0, 0], actual: 30, required: 45, unit: "°"}, "B", "jlc"),
     K.fromDFM({check: "acid", level: "warning", title: "Acid trap", text: "j2", id: "T1", at: [9, 9], actual: 20, required: 45, unit: "°"}, "B", "jlc")];
-  const m = K.merge([...drc, ...dfm]);
+  const m = WaffleFindings.merge([...drc, ...dfm]);
   assert.equal(m.length, 6, "S1↔P1, S1↔P2, V9↔V1 (DRC and DFM, in either order), V9↔V2 and both acid traps");
   const h = m.filter(v => v.check === "layout.holeToHole");
   assert.equal(h.length, 2);
@@ -168,14 +168,14 @@ test("acuteAngle and viasUnderSmd key, merge and shadow per corner and per via/p
   ];
   const drc2 = {type: "acuteAngle", ruleName: "AA60", id: "T1", actual: 50, required: 60, limit: "min", unit: "°", at: [30, 10], title: "Track T1"};
   const vipSamePart = {type: "viasUnderSmd", ruleName: "VIP", id: "V2", otherId: "U1", subject: {pad: "2"}, at: [24, 10], otherAt: [24, 10], title: "Via ↔ Pad U1-2"};
-  assert.notEqual(K.fromDRC(drc[0], "B").key, K.fromDRC(drc2, "B").key, "distinct acute corners on one track have distinct DRC keys");
-  assert.notEqual(K.fromDRC(drc[1], "B").key, K.fromDRC(vipSamePart, "B").key, "distinct vias under one part have distinct DRC keys");
+  assert.notEqual(WaffleDRCFindings.fromDRC(drc[0], "B").key, WaffleDRCFindings.fromDRC(drc2, "B").key, "distinct acute corners on one track have distinct DRC keys");
+  assert.notEqual(WaffleDRCFindings.fromDRC(drc[1], "B").key, WaffleDRCFindings.fromDRC(vipSamePart, "B").key, "distinct vias under one part have distinct DRC keys");
   assert.notEqual(
-    K.fromDRC(drc[1], "B").key,
-    K.fromDRC({...drc[1], subject: {pad: "2"}, otherAt: [21, 10]}, "B").key,
+    WaffleDRCFindings.fromDRC(drc[1], "B").key,
+    WaffleDRCFindings.fromDRC({...drc[1], subject: {pad: "2"}, otherAt: [21, 10]}, "B").key,
     "one via bridging two pads of one part gets distinct keys per pad"
   );
-  K.publish("B", "drc", drc, v => K.fromDRC(v, "B"));
+  K.publish("B", "drc", drc, v => WaffleDRCFindings.fromDRC(v, "B"));
   K.publish("B", "insights", [
     {check: "acuteAngle", kind: "pcb", severity: "tip", objects: ["T1"], at: [10, 10], doc: "B", sig: "corner|1|9|Top"},
     {check: "acuteAngle", kind: "pcb", severity: "tip", objects: ["T1"], at: [30, 10], doc: "B", sig: "corner|2|15|Top"},
@@ -199,7 +199,7 @@ test("ERC keys: structured, not the message text; net-wide DRC keyed on the net"
   const sheet = {kind: "schematic", id: "s", name: "S", items: [{kind: "wire", id: "w", points: [[0, 0], [10, 0]]}]};
   const keys = E.run({format: "atrium", name: "P", library: [], documents: [sheet]}).messages.filter(m => m.check === "danglingWires").map(m => K.fromERC(m).key);
   assert.equal(new Set(keys).size, 2);
-  const len = (id, title) => K.fromDRC({type: "matchedLengths", ruleName: "DDR", id, actual: 48, required: 49, limit: "min", title}, "B");
+  const len = (id, title) => WaffleDRCFindings.fromDRC({type: "matchedLengths", ruleName: "DDR", id, actual: 48, required: 49, limit: "min", title}, "B");
   const a = len("T1", "Net A against longest 50 mm"), b = len("T7", "Net A against longest 52 mm");
   assert.equal(a.key, b.key, "a net-wide finding keeps its key when its representative track or target changes");
   assert.deepEqual(a.subject, {net: "A"});
@@ -207,7 +207,7 @@ test("ERC keys: structured, not the message text; net-wide DRC keyed on the net"
 
 test("waived board violations are neither problems nor counted, and are listed once on request", () => {
   K.clear();
-  const dv = {type: "clearance", ruleName: "Clearance", id: "t1", otherId: "t2", actual: .1, required: .2, limit: "min", at: [1, 1], title: "t1 ↔ t2"}, a = v => K.fromDRC(v, "b");
+  const dv = {type: "clearance", ruleName: "Clearance", id: "t1", otherId: "t2", actual: .1, required: .2, limit: "min", at: [1, 1], title: "t1 ↔ t2"}, a = v => WaffleDRCFindings.fromDRC(v, "b");
   K.publish("b", "drc", [], a);
   K.publish("b", "drc-waived", [{...dv, waived: {id: "w1", note: "ok"}}], a);
   assert.equal(K.violations({}).length, 0); assert.equal(K.summary({}).error, 0);
@@ -217,7 +217,7 @@ test("waived board violations are neither problems nor counted, and are listed o
 
 test("the status and Problems share an incremental report across documents, sources and waivers", () => {
   K.clear();
-  require("../../app/kernel/records/waivers.js");
+  require("../../app/kernel/findings/waivers.js");
   const W = WaffleWaivers, p = A.project("Two boards");
   const first = p.documents.find(doc => doc.kind === "pcb"), other = A.sheet("pcb", "Other board");
   p.documents.push(other);
@@ -228,7 +228,7 @@ test("the status and Problems share an incremental report across documents, sour
   for (const board of [first, other]) {
     K.publish(board.id, "drc", [ring(board.items[0].id,.1)], finding => {
       if (board === other) reads++;
-      return K.fromDRC(finding, board);
+      return WaffleDRCFindings.fromDRC(finding, board);
     });
     K.publish(board.id, "dfm", [fab(board.items[0].id)], finding => {
       if (board === other) reads++;
@@ -243,7 +243,7 @@ test("the status and Problems share an incremental report across documents, sour
   W.waive(p, initial.active.find(v => v.doc === first.id), {holds:"always"});
   assert.equal(K.problemReport(p).total, 1, "the project-level view honors a real board waiver immediately");
   const oldReads = reads;
-  K.publish(first.id, "drc", [ring(first.items[0].id,.15)], finding => K.fromDRC(finding, first));
+  K.publish(first.id, "drc", [ring(first.items[0].id,.15)], finding => WaffleDRCFindings.fromDRC(finding, first));
   const next = K.problemReport(p);
   assert.equal(reads, oldReads, "a publication does not adapt untouched raw records again");
   assert.strictEqual(next.active.find(v => v.doc === other.id), stable, "the unaffected merge result is reused");
@@ -549,7 +549,7 @@ test("after an edit the findings of a document that left go, and the layers are 
   const a = {kind: "pcb", id: "pa", name: "A", items: []}, b = {kind: "pcb", id: "pb", name: "B", items: []};
   const project = {value: {format: "atrium", name: "Prune", library: [], documents: [a, b]}}, panes = {value: [a]};
   const setTimer = globalThis.setTimeout, clearTimer = globalThis.clearTimeout;
-  const finding = (scope, id) => K.publish(scope, "drc", [{type: "annularRing", ruleName: "Ring", id, at: [1, 1], actual: .05, required: .1, limit: "min", title: "Via"}], f => K.fromDRC(f, scope));
+  const finding = (scope, id) => K.publish(scope, "drc", [{type: "annularRing", ruleName: "Ring", id, at: [1, 1], actual: .05, required: .1, limit: "min", title: "Via"}], f => WaffleDRCFindings.fromDRC(f, scope));
   const on = scope => K.violations({}).filter(v => v.doc === scope).length;
   try {
     U.reset(); K.scheduler.reset(); K.clear(); timers.clear(); jobs.clear(); listeners.clear();
@@ -709,15 +709,15 @@ test("shadows of hints are kept between publications and equal a fresh reading",
     let version = K.shadowVersion(), before = fresh(), moved = 0, stood = 0;
     for (let n = 0; n < steps; n++) {
       const step = pick(["rule", "rule", "fab", "waived", "hints", "hints", "hints", "same rule", "clear rule", "clear fab", "other board"]);
-      if (step === "rule") K.publish("b", "drc", many(rule), v => K.fromDRC(v, "b"));
+      if (step === "rule") K.publish("b", "drc", many(rule), v => WaffleDRCFindings.fromDRC(v, "b"));
       else if (step === "fab") K.publish("b", "dfm", many(fab), i => K.fromDFM(i, "b", "preset"));
-      else if (step === "waived") K.publish("b", "drc-waived", many(rule), v => K.fromDRC(v, "b"));
+      else if (step === "waived") K.publish("b", "drc-waived", many(rule), v => WaffleDRCFindings.fromDRC(v, "b"));
       else if (step === "hints") K.publish("b", "insights", many(hint), K.fromInsight);
       // The same findings in a new list, as a check that ran again and found nothing new.
-      else if (step === "same rule") { const was = K.violations({source: "drc", doc: "b"}).map(v => v.raw); K.publish("b", "drc", was.slice(), v => K.fromDRC(v, "b")); }
+      else if (step === "same rule") { const was = K.violations({source: "drc", doc: "b"}).map(v => v.raw); K.publish("b", "drc", was.slice(), v => WaffleDRCFindings.fromDRC(v, "b")); }
       else if (step === "clear rule") K.clear("b", "drc");
       else if (step === "clear fab") K.clear("b", "dfm");
-      else K.publish("c", "drc", many(rule), v => K.fromDRC(v, "c"));
+      else K.publish("c", "drc", many(rule), v => WaffleDRCFindings.fromDRC(v, "c"));
       const now = fresh(), next = K.shadowVersion();
       assert.equal(next !== version, now !== before, step + " (step " + n + "): the version changes exactly when the shadows do");
       if (next !== version) moved++; else stood++;
