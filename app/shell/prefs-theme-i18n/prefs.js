@@ -430,9 +430,10 @@ globalThis.WafflePrefs = (() => {
       [["Extensions", "extensions", "Install, enable and configure extensions."], ["AI integration", "mcp", "Connect an AI client through MCP or the built-in assistant."], ["Scripting console", "scripting-console"]]);
   }});
   registerPage({id: "search", title: "Quick Search", order: 4.5, keywords: "palette quick search aliases command shortcuts keyboard hotkeys quicklinks browser snippets clipboard templates",
-    resetKeys: ["search.commandAliases", "search.quicklinks"], render(c) {
+    follows: true, resetKeys: ["search.commandAliases", "search.quicklinks"], render(c) {
     const P = globalThis.WafflePalettePersonal;
-    if (P) {P.renderPreferences(c,api); return;}
+    if (P) return P.renderPreferences(c,api);
+    let stop;
     const note = el("p","prf-note","Loading search preferences…");
     c.append(note);
     queueMicrotask(() => {
@@ -440,11 +441,12 @@ globalThis.WafflePrefs = (() => {
       c.setAttribute("aria-busy","true");
       globalThis.WaffleLazy.need("WafflePalettePersonal").then(personal => {
         if (c.isConnected) {
-          personal.renderPreferences(c,api);
+          stop = personal.renderPreferences(c,api);
           prepareFields(c);
         }
       }, error => {note.textContent = error.message;}).finally(() => c.removeAttribute("aria-busy"));
     });
+    return () => stop?.();
   }});
   registerPage({id: "library", title: "Library", order: 6, keywords: "library sources atrlib starter parts components", render(c) {
     const g = group(c, "Starter library");
@@ -666,9 +668,12 @@ globalThis.WafflePrefs = (() => {
   }
   // A search renders each page its title does not match on every keystroke: rows read state outside
   // preferences. Only the shown page gets its title row and field controls (finish).
-  function pageBody(p) {
+  // `kept`: the body to replace, whose sections that keep themselves current (`follows`) move over with what is typed there.
+  function pageBody(p, kept) {
     const c = el("div", "prf-page-body");
-    mount(p, c); refreshSections(c, p, false);
+    mount(p, c);
+    if (kept) c.append(...[...kept.children].filter(n => childPages(p.id).some(s => s.follows && s.id === n.dataset.prfSection)));
+    refreshSections(c, p, false);
     return c;
   }
   // The page title row ends in its one page action, a quiet small button.
@@ -701,15 +706,16 @@ globalThis.WafflePrefs = (() => {
       addGroup(title, entries);
     }
   }
-  function render(refresh = false, fade = false) {
+  function render(refresh = false, fade = false, again = false) {
     const q = ui.search.value.trim().toLowerCase(), list = ui.list, main = ui.main;
     const navFocused = list.contains(doc.activeElement), shown = [], old = main.querySelector(".prf-page-body"), built = [];
+    const kept = p => again && main.dataset.shown === p.id && old;
     for (const p of catalog()) {
       const titleMatch = !q || titleText(p).includes(q);
       let c = refresh && main.dataset.shown === p.id ? old : null;
       if (c) refreshSections(c, p);
       if (!titleMatch) {
-        if (!c) built.push(c = pageBody(p));
+        if (!c) built.push(c = pageBody(p, kept(p)));
         if (![...c.querySelectorAll("[data-search]")].some(n => n.dataset.search.includes(q))) continue;
       }
       shown.push({p, c, titleMatch});
@@ -726,7 +732,7 @@ globalThis.WafflePrefs = (() => {
     if (navFocused) list.querySelector('[aria-current="page"]')?.focus();
     const page = shown.find(x => x.p.id === current);
     // The shown page keeps the body it matched in; the others are released.
-    const body = page && (page.c || pageBody(page.p));
+    const body = page && (page.c || pageBody(page.p, kept(page.p)));
     for (const c of [old, ...built]) if (c !== body) discard(c);
     if (!page) {
       main.removeAttribute("aria-label"); delete main.dataset.shown;

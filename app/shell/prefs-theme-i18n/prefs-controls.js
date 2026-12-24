@@ -108,17 +108,17 @@ globalThis.WafflePrefsControls = (() => {
     }
   }
   // The shown page is drawn again when the keys change, and when a setting it shows changes by other means than its own
-  // controls: in another window, by a key, a menu or code. What is being pressed or typed on it is finished first. A page
-  // that keeps itself current is registered with `follows`.
+  // controls: in another window, by a key, a menu or code. What is being pressed or typed on it is finished first, and so
+  // is a field that does not take what was typed. A page or section that keeps itself current is registered with `follows`.
   function follow(main, {on, shown, shows, redraw}) {
     const K = globalThis.WaffleKeymap, revision = () => K?.table().bindingRevision;
     let keys = revision(), acting = false, pressed = false, typed = null, stale = false, timer = 0;
     function draw() {
       if (!shown()) { stale = false; return; }
-      if (pressed || typed || globalThis.WaffleSelectPopup?.isOpen()) return;
+      if (pressed || typed || globalThis.WaffleSelectPopup?.isOpen() || main.querySelector("[aria-invalid=true]")) return;
       stale = false;
       const {scrollTop} = main;
-      WaffleUIKit.keepFocus(main, redraw);
+      WaffleUIKit.keepFocus(main, () => redraw(false, false, true)); // (render: the same page again)
       main.scrollTop = scrollTop;
     }
     const later = () => { stale = true; clearTimeout(timer); timer = setTimeout(draw, 30); };
