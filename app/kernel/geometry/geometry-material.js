@@ -76,11 +76,16 @@ globalThis.WaffleGeometryMaterial = (() => {
       const faces = stiffeners.filter(s => s.side === side && x >= s.box[0] && x <= s.box[2] && y >= s.box[1] && y <= s.box[3] && W.inRingAt(x, y, s.points)).map(s => s.z);
       return !faces.length ? null : side === "Top" ? Math.max(...faces.map(z => z[1])) : Math.min(...faces.map(z => z[0]));
     }
-    let edges = null;
+    let edges = null, asked = null, height = null, flat = false;
+    const same = (a, b) => a === b || a && b && a[0] === b[0] && a[1] === b[1];
     // An area cut where a layer changes height: [{area, z}] with z = heightOf(stack), null where that stack has no such layer.
     function cut(area, heightOf) {
-      const height = new Map(list.map(s => [s, heightOf(s) || null])), same = (a, b) => a === b || a && b && a[0] === b[0] && a[1] === b[1];
-      if (list.every(s => same(height.get(s), height.get(list[0])))) return [{area, z: height.get(list[0])}];
+      // A layer's shapes come one after the other with the same heightOf.
+      if (heightOf !== asked) {
+        height = new Map(list.map(s => [s, heightOf(s) || null])); asked = heightOf;
+        flat = list.every(s => same(height.get(s), height.get(list[0])));
+      }
+      if (flat) return [{area, z: height.get(list[0])}];
       edges ??= G.WaffleSpatial.create(R.regions.flatMap(r => r.points.map((a, i) => ({stack: stackOf.get(r), box: bounds([a, r.points[(i + 1) % r.points.length]])}))), e => e.box);
       const out = new Map(), add = (s, islands) => { if (islands.length) out.set(s, [...(out.get(s) || []), ...islands]); };
       for (const island of area) {
@@ -90,7 +95,7 @@ globalThis.WaffleGeometryMaterial = (() => {
           const [inside, outside] = split(rest, s.regions.map(r => r.points));
           add(s, inside); rest = outside;
         }
-        for (const piece of rest) add(at(polygon(piece.outer)[0]), [piece]);
+        for (const piece of rest) add(at(curves().project([piece.outer[0]], TOL, {maxSegments: 1})[0]), [piece]);
       }
       return [...out].map(([s, islands]) => ({area: islands, z: height.get(s)}));
     }
