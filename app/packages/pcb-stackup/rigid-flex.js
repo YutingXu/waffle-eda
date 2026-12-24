@@ -592,7 +592,7 @@ globalThis.WaffleRigidFlex = (() => {
       stiffeners.push({side:s.side, material:s.material, thickness:s.thickness, z0:top ? g.zTop - s.thickness : g.zBottom, z1:top ? g.zTop : g.zBottom + s.thickness,
         id:s.id, name:s.name, region:null, points:s.points, box:b});
     }
-    const split = regs.length > 1 || subs.length > 1, flex = regs.some(r => r.flex);
+    const split = regs.length > 1 || subs.length > 1, flex = regs.some(r => r.flex), used = new Set(regs.map(r => r.stack));
     // unreadable: why the saved stack is not the one resolved here (stackup.js), or "".
     // skipped: the stored regions, bends and stiffeners without a usable shape, which nothing here covers.
     const skipped = [["regions", "board region", kept], ["bends", "bend line", bends], ["stiffeners", "stiffener", shapes]].map(([key, noun, read]) => {
@@ -603,10 +603,25 @@ globalThis.WaffleRigidFlex = (() => {
       // unplaced: the regions resolved with the main stack because theirs is not on the board.
       unplaced:lost ? [] : unplaced([st?.regions ?? []].flat(), facts).map(r => r.name || r.id),
       coverage:{outlineArea:o ? cover.boardArea - holes(doc).reduce((s, h) => s + Math.abs(area(h)), 0) : 0, ...cover, gone:kept.filter(r => !list.some(g => g.id === r.id)).map(r => r.name || r.id)},
-      // split: the stack can differ from place to place. flexBoard: the flex rules, notes and fabrication layers apply.
-      flex, split, flexBoard:split || flex || bl.length > 0 || stiffeners.length > 0};
+      // split: the stack at a place has to be looked up. mixed: the board is made with more than one stack.
+      // flexBoard: the flex rules, notes and fabrication layers apply.
+      flex, split, mixed:used.size > 1, flexBoard:split || flex || bl.length > 0 || stiffeners.length > 0};
     cache.set(doc, {sig, outline:doc?.outline, value});
     return value;
+  }
+  // The stack a board is made with, for whoever plots, counts or orders it: `stack`, unless no region uses its main
+  // stack and one of the stacks in use has the copper of all the others. That one is then the main stack (main.id is
+  // its substack), with the copper keys it shares, and the others in use are its substacks. A one-layer flex is such a
+  // board: a substack on one copper layer of a main stack that is nowhere on the board.
+  function builtStack(doc, defs, stack = S().get(doc, defs)) {
+    if (!stack?.substacks?.length) return stack;
+    const ids = new Set(regionsResolved(doc, defs).regions.map(g => g.stack)), used = S().substacks(stack).filter(s => ids.has(s.id));
+    const keysOf = s => s.layers.filter(isCopper).map(l => l.key);
+    const whole = !ids.has("main") && used.find(s => {const own = new Set(keysOf(s)); return used.every(o => keysOf(o).every(k => own.has(k)));});
+    if (!whole) return stack;
+    const keys = new Set(keysOf(whole));
+    return {...stack, main:{name:whole.name, flex:!!whole.flex, id:whole.id}, layers:whole.layers, substacks:used.filter(s => s !== whole),
+      drillPairs:(stack.drillPairs || []).filter(p => keys.has(p.from) && keys.has(p.to)), backdrillPairs:(stack.backdrillPairs || []).filter(p => keys.has(p.toLayer))};
   }
   // A bend line that crossed its region from edge to edge still does after the outline moved: an end that no
   // longer lies on an edge runs on to the next one, or back to where the line now leaves the region.
@@ -1175,7 +1190,7 @@ globalThis.WaffleRigidFlex = (() => {
       if (list.length) out.push({...filmLayer(side + " stiffener"), features:list.map(s => ({t:"region", fn:null, points:s.points, stiffener:{name:s.name, material:s.material, thickness:s.thickness}}))});
     }
     if (R.skipped) warnings.push("Saved without a usable shape and not plotted: " + R.skipped + ".");
-    if (!R.flexBoard) return out.length || warnings.length ? {layers:out, regionAt:R.regionAt, split:false, notes:[], warnings, coverOpenings, resolved:R} : null;
+    if (!R.flexBoard) return out.length || warnings.length ? {layers:out, regionAt:R.regionAt, notes:[], warnings, coverOpenings, resolved:R} : null;
     const uncovered = coverageProblem(R), gone = R.coverage.gone;
     if (uncovered) warnings.push(uncovered);
     if (gone.length) warnings.push("Outside the board outline and not plotted: board region" + (gone.length === 1 ? " " : "s ") + gone.join(", ") + ".");
@@ -1191,7 +1206,7 @@ globalThis.WaffleRigidFlex = (() => {
       for (const edge of [[b.zone[0], b.zone[1]], [b.zone[3], b.zone[2]]]) lines.push({t:"stroke", points:edge, width:0.05, fn:null});
     }
     out.push({...filmLayer(REGION_DRAWING, opts.drawing), features:lines, labels:drawingLabels(R)});
-    return {layers:out, regionAt:R.regionAt, split:R.split, notes:fabNotes(doc, defs, R, opts.project, opts), warnings, coverOpenings, resolved:R};
+    return {layers:out, regionAt:R.regionAt, notes:fabNotes(doc, defs, R, opts.project, opts), warnings, coverOpenings, resolved:R};
   }
   // Rigid-flex fabrication notes (Readme, order notes and the region drawing): the build-up of each
   // substack in use, bend lines with radius, side, fold order and the minimum of the Bend Radius rule,
@@ -1286,7 +1301,7 @@ globalThis.WaffleRigidFlex = (() => {
   }
 
   return Object.freeze({regions, misfit, setRegions, splitRegion, mergeRegions, splitPolygon, assignStack, fixRegion, addBend, editBend, removeBend, addStiffener, editStiffener, removeStiffener,
-    regionsResolved, regionAt, stacksAlong, piecesAlong, minBendRadius, bendRatios, bansVias, unmarkedFlex, sharedEdges, RATIOS, check, REGION_DRAWING, filmLayer, fabLayers, coverlayOpenings, bareCoverlay, drawingLabels, fabNotes, setPlanning, planning:isPlanning, drawPlanning,
+    regionsResolved, builtStack, regionAt, stacksAlong, piecesAlong, minBendRadius, bendRatios, bansVias, unmarkedFlex, sharedEdges, RATIOS, check, REGION_DRAWING, filmLayer, fabLayers, coverlayOpenings, bareCoverlay, drawingLabels, fabNotes, setPlanning, planning:isPlanning, drawPlanning,
     cutouts:holes, copperPaths, indexed,
     geometry:Object.freeze({area, inside:inRing, box, segDist, segSegDist, convexOverlap, polyOverlap, areaOverlap, segInside, cuts, gap, boxesMeet}), has:own});
 })();

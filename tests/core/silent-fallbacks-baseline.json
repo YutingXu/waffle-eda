@@ -344,7 +344,7 @@
   "packages/panelize/panel-ui.js|catch": 12,
   "packages/panelize/panel-ui.js|dependency": 4,
   "packages/panelize/panel.js|.catch": 2,
-  "packages/panelize/panel.js|catch": 13,
+  "packages/panelize/panel.js|catch": 11,
   "packages/pcb-autorouter/autorouter-v2.js|catch": 15,
   "packages/pcb-autorouter/autorouter.js|.catch": 1,
   "packages/pcb-autorouter/autorouter.js|catch": 17,

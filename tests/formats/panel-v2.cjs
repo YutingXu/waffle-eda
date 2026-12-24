@@ -51,6 +51,25 @@ const codes = c => c.items.map(i => i.code);
   assert.throws(() => P.build(p, d, {date}), /layer stack differs from region to region/);
 }
 
+// ---- a one-layer flex: a substack on one copper layer of a two-layer stack that no region uses ----
+{
+  const S = WaffleStackup, p = A.project("One", []), b = boardOf(p) || p.documents[p.documents.push(A.sheet("pcb", "One")) - 1], cu = S.preset(2).layers.filter(S.isCopper), half = (x0, x1) => [[x0, 0], [x1, 0], [x1, 10], [x0, 10]];
+  b.outline = half(0, 30);
+  b.stackup = S.normalize({version: 1, main: {name: "FPC", flex: true}, layers: S.flexLayers(["Top", "Bottom"], cu), substacks: [{id: "one", name: "FPC 1L", flex: true, layers: S.flexLayers(["Top"], cu)}],
+    regions: [{id: "a", name: "A", stack: "one", points: half(0, 15)}, {id: "b", name: "B", stack: "one", points: half(15, 30)}]});
+  b.items.push({id: "p1", kind: "pad", number: "", layer: "Multi", x: 5, y: 5, w: 1.5, h: 1.5, shape: "circle", drill: .8, net: "A"}, {id: "t", kind: "track", layer: "Top", net: "A", width: .2, points: [[5, 5], [25, 5]]});
+  const F = WaffleFabOutputs, single = F.build(p, b, {date}), file = (r, ext) => r.files.find(f => f.name.endsWith(ext));
+  assert.ok(!file(single, ".GBL") && file(single, ".GTL")); assert.deepEqual(single.warnings, []);
+  assert.match(file(single, ".GTL").content, /FileFunction,Copper,L1,Top/); assert.match(file(single, "-Plated.TXT").content, /Plated,1,1,PTH/);
+  const notes = P.orderNotes(p, b.id, {vendor: "JLCPCB", date}).text;
+  assert.match(notes, /^Layers: +1\r$/m); assert.match(notes, /^Flex base material: +Polyimide coverlay\r$/m); assert.match(notes, /^Thickness: +0\.\d+ mm \(stack-up\)\r$/m); assert.doesNotMatch(notes, /rigid-flex/);
+  const d = P.create(p, {board: b.id, rows: 1, cols: 2}); p.documents.push(d);
+  assert.deepEqual(P.check(p, d).items.filter(i => i.level === "error"), [], "a panel takes a board of several regions with one stack");
+  const r = P.build(p, d, {date}); gerbersClean(r); assert.ok(!file(r, ".GBL")); assert.equal(r.model.layers.get("Top").filter(f => f.instance).length, 4);
+  d.panel.cells = {"0,1": {mirror: true}};
+  assert.throws(() => P.build(p, d, {date}), /copper on one side only.*Turn mirroring off/);
+}
+
 // ---- boards of different build-up: the panel is made, with a warning ----
 {
   const p = A.project("Mix", []), a = boardOf(p), S = WaffleStackup, set = (b, t) => { b.stackup = S.normalize(S.preset(2)); b.stackup.layers.find(l => l.type === "Dielectric").thickness = t; };

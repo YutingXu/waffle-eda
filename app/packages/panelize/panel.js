@@ -751,8 +751,8 @@ globalThis.WafflePanel = (() => {
   // without a stored layer stack says nothing about its materials, so only its thickness counts.
   // Mirrored boards have their stack the other way up.
   function stackDifference(base, other) {
-    const S = WaffleStackup, um = v => r4(v * 1000) + " um";
-    const rows = x => { const list = S.get(x.board, x.defs).layers.filter(l => l.thickness > 0 && l.type !== "Surface Finish"); return x.mirror ? list.reverse() : list; };
+    const S = WaffleStackup, stackOf = x => WaffleRigidFlex.builtStack(x.board, x.defs), um = v => r4(v * 1000) + " um";
+    const rows = x => { const list = stackOf(x).layers.filter(l => l.thickness > 0 && l.type !== "Surface Finish"); return x.mirror ? list.reverse() : list; };
     const a = rows(base), b = rows(other), total = list => list.reduce((s, l) => s + l.thickness, 0), text = l => l ? l.name + " " + (l.material ? l.material + " " : "") + um(l.thickness) : "nothing";
     if (Math.abs(total(a) - total(b)) > 5e-4) return r4(total(a)) + " mm against " + r4(total(b)) + " mm thick";
     if (!S.stored(base.board) || !S.stored(other.board)) return "";
@@ -769,10 +769,12 @@ globalThis.WafflePanel = (() => {
     const base = modelOf(G.instances[0].board);
     for (const b of [...new Set(G.instances.map(i => i.board))]) {
       const m = modelOf(b);
-      if (m.flex?.split) problems.push({code: "rigid-flex", message: b.name + " is rigid-flex: its layer stack differs from region to region, which a panel does not carry. Panelize boards with one layer stack only, or let the fab panelize."});
-      const flex = d => !!WaffleStackup.get(d, m.defs).main?.flex;
+      if (m.flex?.resolved.mixed) problems.push({code: "rigid-flex", message: b.name + " is rigid-flex: its layer stack differs from region to region, which a panel does not carry. Panelize boards with one layer stack only, or let the fab panelize."});
+      const flex = d => !!modelOf(d).physicalStack?.main?.flex;
       if (flex(b) !== flex(G.instances[0].board)) problems.push({code: "flex-mismatch", message: (flex(b) ? b.name + " is a flexible board and " + G.instances[0].board.name + " is rigid" : b.name + " is rigid and " + G.instances[0].board.name + " is a flexible board") + ": they are made from different materials. Give each its own panel."});
       if (m.stack.join("|") !== base.stack.join("|")) problems.push({code: "stack-mismatch", message: b.name + " (" + m.stack.length + " copper layers) cannot share a panel with " + G.instances[0].board.name + " (" + base.stack.length + "): every board in a panel needs the same copper stack."});
+      const turned = G.instances.find(i => i.board === b && i.mirror);
+      if (turned && m.stack.some(l => !m.stack.includes(turned.transform.layer(l)))) problems.push({code: "mirror-stack", message: b.name + " has copper on one side only, so a mirrored copy has it on a layer the panel does not have. Turn mirroring off for this board."});
     }
     // Boards of different build-up may share a panel, as in Altium Designer, which warns.
     const first = G.instances[0], from = {board:first.board, defs:base.defs, mirror:first.mirror}, seen = new Set();
@@ -1486,11 +1488,10 @@ globalThis.WafflePanel = (() => {
   function facts(project, board, model) {
     const defs = model.defs, f = {board: board.name, layers: model.stack.length};
     const ext = model.extents; f.size = [r4(ext[2] - ext[0]), r4(ext[3] - ext[1])];
-    let t = null; try { t = globalThis.WaffleStackup?.stored?.(board) ? WaffleStackup.thickness(board, defs) : null; } catch { t = null; }
+    const stack = model.stackStored ? model.physicalStack : null, t = stack ? WaffleStackup.thickness(board, defs, stack) : null;
     f.thickness = t > 0 ? r4(t) : null;
-    let copper = null;
-    try { const s = globalThis.WaffleStackup?.stored?.(board); const top = s?.layers?.find(l => l.key === "Top"); if (top?.thickness > 0) copper = r4(top.thickness / .035); } catch { copper = null; }
-    f.outerCopperOz = copper;
+    const outer = stack?.layers.find(l => l.key === model.stack[0]);
+    f.outerCopperOz = outer?.thickness > 0 ? r4(outer.thickness / .035) : null;
     const widths = board.items.filter(i => i.kind === "track" && i.width > 0 && model.stack.includes(i.layer)).map(i => i.width);
     f.minTrack = widths.length ? r4(Math.min(...widths)) : null;
     const sp = minSpace(model); f.minSpace = sp.min == null ? null : r4(sp.min); f.touching = sp.touching;
@@ -1521,7 +1522,9 @@ globalThis.WafflePanel = (() => {
     r4(s.box[2] - s.box[0]) + " x " + r4(s.box[3] - s.box[1]) + " mm (GST" + s.side[0] + ")");
   // What an order form asks about a flex or rigid-flex board, from its regions (rigid-flex.js).
   function flexFacts(R, model) {
-    const all = R.regions.every(g => g.flex), base = [...new Set(R.regions.filter(g => g.flex).flatMap(g => g.layers).filter(l => l.type === "Dielectric").map(l => l.material).filter(Boolean))];
+    // One copper layer has no dielectric between copper: its base is the film under the copper.
+    const films = g => g.copper.length > 1 ? g.layers.filter(l => l.type === "Dielectric") : g.layers.slice(g.layers.findIndex(l => l.key === g.copper[0]) + 1).filter(l => l.type === "Coverlay");
+    const all = R.regions.every(g => g.flex), base = [...new Set(R.regions.filter(g => g.flex).flatMap(films).map(l => l.material).filter(Boolean))];
     const cover = ["Top", "Bottom"].filter(s => R.regions.some(g => g.coverlay[s])), bare = Object.keys(model.flex.coverOpenings);
     return ["Board type:          " + (all ? "flexible (FPC), not rigid FR-4" : "rigid-flex"), "Flex base material:  " + (base.join(", ") || "not set in the stack-up"),
       "Coverlay:            " + (cover.length ? cover.join(" and ").toLowerCase() + " (" + cover.map(s => "GC" + s[0]).join(", ") + ")" : "none"),
@@ -1557,7 +1560,7 @@ globalThis.WafflePanel = (() => {
         (G.rails.length ? ", " + P.rails.width + " mm rails (" + G.rails.map(r => r.side).join(", ") + ")" : ", no rails") + (G.fiducials.length ? ", fiducials" : "") + (G.tooling.length ? ", tooling holes" : ""));
       if (G.mixed) L.push("V-scored gaps:       " + gapList(G, "vscore"), "Routed gaps:         " + gapList(G, "mousebite") + " (tabs with mouse bites)");
     } else L.push("Delivery:            single boards");
-    if (flex) L.push("Thickness:           " + [...new Map(R.regions.map(g => [g.stack, r4(g.thickness) + " mm" + (R.split ? " in " + g.stackName : "")])).values()].join(", ") + " (stack-up" + (R.stiffeners.length ? ", without stiffeners" : "") + ")");
+    if (flex) L.push("Thickness:           " + [...new Map(R.regions.map(g => [g.stack, r4(g.thickness) + " mm" + (R.mixed ? " in " + g.stackName : "")])).values()].join(", ") + " (stack-up" + (R.stiffeners.length ? ", without stiffeners" : "") + ")");
     else L.push("Thickness:           " + (f.thickness ? f.thickness + " mm (stack-up)" : "1.6 mm assumed (no stored stack-up)"));
     L.push("Outer copper:        " + (f.outerCopperOz ? f.outerCopperOz + " oz (stack-up)" : "1 oz assumed (no stored stack-up)"));
     L.push("Min track:           " + mm(f.minTrack));
@@ -1577,9 +1580,9 @@ globalThis.WafflePanel = (() => {
     if (prof) compare(prof);
     if (flex) {
       const limits = globalThis.WaffleFabPresets?.limits?.(board), made = limits?.material === "Polyimide";
-      if (made && !R.split) compare({name: limits.name, track: limits.track, space: limits.space, minHole: limits.minHole, layers: [limits.layers, limits.layers]});
+      if (made && !R.mixed) compare({name: limits.name, track: limits.track, space: limits.space, minHole: limits.minHole, layers: [limits.layers, limits.layers]});
       else L.push("", "Not compared with a fab profile: " + (made ? limits.name + " is for boards that are flexible throughout" : "no profile for a " + (R.regions.every(g => g.flex) ? "flexible" : "rigid-flex") + " board is chosen, and the limits for rigid boards do not apply") + ". Ask the fab for its limits.");
-      if (R.split && vendor === "JLCPCB") L.push("JLCPCB makes flexible boards but does not offer rigid-flex.");
+      if (R.mixed && vendor === "JLCPCB") L.push("JLCPCB makes flexible boards but does not offer rigid-flex.");
       L.push("Describe the stiffeners, the coverlay files and the bends in the order: a fab may ignore files it does not expect.");
       L.push("", ...(panel ? analyse(project, panel, options).flex : model.flex).notes);
     } else if (R?.stiffeners.length) L.push("", ...stiffenerFacts(R), "Describe the stiffeners in the order: a fab may ignore files it does not expect.");

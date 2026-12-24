@@ -199,9 +199,10 @@ globalThis.WaffleStackup = (() => {
   }
   // Problems with the order of layers, as sentences. Empty when valid.
   // A substack (minCopper 1) may be a single-sided flex.
+  const ONE_LAYER = "A board needs at least two copper layers. For a one-layer flex, give its board region a flex substack with one copper layer.";
   function problems(layers, minCopper = 2) {
     const out = [], idx = layers.map((l, i) => isCopper(l) ? i : -1).filter(i => i >= 0);
-    if (idx.length < minCopper) out.push(minCopper > 1 ? "A board needs at least two copper layers." : "A substack needs at least one copper layer.");
+    if (idx.length < minCopper) out.push(minCopper > 1 ? ONE_LAYER : "A substack needs at least one copper layer.");
     if (idx.length > MAX_COPPER) out.push("Waffle supports at most " + MAX_COPPER + " copper layers.");
     if (!idx.length) return out;
     const first = idx[0], last = idx.at(-1);
@@ -687,7 +688,7 @@ globalThis.WaffleStackup = (() => {
       const [from, to] = copperIndex(a) <= copperIndex(b) ? [a, b] : [b, a];
       const id = from + "|" + to;
       if (!pairs.has(id)) {
-        const i = keys.indexOf(from), j = keys.indexOf(to), valid = i >= 0 && j >= 0 && i !== j;
+        const i = keys.indexOf(from), j = keys.indexOf(to), valid = i >= 0 && j >= 0 && (i !== j || keys.length === 1);
         const kind = from === top && to === bottom ? "through" : from === top || to === bottom ? "blind" : "buried";
         pairs.set(id, {from, to, kind, name:pairName(stack, from, to), vias:0, pads:0, npth:0, defined:kind === "through", valid,
           fileFunction:valid ? "Plated," + (i + 1) + "," + (j + 1) + "," + (kind === "through" ? "PTH" : kind === "blind" ? "Blind" : "Buried") : "",
