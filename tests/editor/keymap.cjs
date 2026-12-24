@@ -251,7 +251,7 @@ KM.setPreset("altium");
     // Altium chords part 2: S T / S C / S P, E G …, U A M, Shift+Space and Tab while moving, pane focus (Mod+1…9 are selection memory).
     ["S T",P,"select-touching"],["S T",S,"select-touching"],["S C",P,"select-connection"],["S C",S,null],["S P",P,"select-physical"],["E S T",S,"select-touching"],["E S P",P,"select-physical"],
     ["E G",P,"prefix"],["E G A",S,"align-dialog"],["E G A",P,"align-dialog"],["E G L",P,"align-left"],["E G I",S,"distribute-v"],["E G G",P,"align-grid"],["U A M",P,"autoroute-room"],["U A M",S,null],
-    ["Shift+Space",{...P,dragging:true},"move-corner-mode"],["Shift+Space",{...P,carrying:true},"move-corner-mode"],["Tab",{...P,carrying:true},"move-properties"],["Tab",{...S,dragging:true},"move-properties"],
+    ["Shift+Space",{...P,dragging:true},"move-corner-mode"],["Shift+Space",{...P,carrying:true},"move-corner-mode"],["Tab",{...P,busy:true},"move-properties"],["Tab",{...S,busy:true},"move-properties"],["Tab",P,null],
     ["Shift+Space",placing,"rotate-cw"],["Tab",routing,"tool-properties"],
     ["F6",P,"focus-part-next"],["Shift+F6",S,"focus-part-prev"],["Mod+K Z",P,"zen-mode"],["Mod+K Right",P,"focus-pane-next"],["Mod+K Left",S,"focus-pane-prev"],["Mod+1",P,"selmem-store-1"],["Mod+2",S,"selmem-store-2"],["Alt+3",P,"selmem-recall-3"],["J 4",S,"camera-recall-4"],["1",P,"view-planning"],
     ["C C",S,"compile"],["C C",P,"compile"],
@@ -636,10 +636,11 @@ KM.setBindings("fit",[{key:"F"}]);assert.notEqual(KM.table(),t1);KM.resetAll();
 // (Shift+1 types 1 on a French keyboard, Ctrl+Shift+/ types Ctrl+?). The commands in `none` have no other key there.
 {
   const {LAYOUTS,presses,event}=require("../support/keyboard-layouts.cjs"),states=KM.contexts().filter(s=>s.canvas||s.view3d);
-  const us="Mod+Shift+/ Mod+Shift+' Mod+Shift+[ Mod+Shift+]",german="Shift+7 Mod+] Mod+} Mod+{",french="Shift+1 Shift+2 Shift+3 Shift+4 Shift+5 Shift+6 Shift+7 Shift+8 Shift+9 Mod+} Mod+{ Mod+3 Mod+4";
+  const us="Mod+Shift+/ Mod+Shift+' Mod+Shift+[ Mod+Shift+]",german="Shift+7 Mod+] Mod+} Mod+{",french="Shift+1 Shift+2 Shift+3 Shift+4 Shift+5 Shift+6 Shift+7 Shift+8 Shift+9 Mod+} Mod+{ Mod+\"";
   const UNREACHABLE={pc:{US:us,UK:"Mod+Shift+/ Mod+Shift+[ Mod+Shift+]",German:german,French:french+" Mod+6",Russian:"Shift+7 Mod+? Mod+} Mod+{ ~"},
     mac:{US:us,UK:us,German:german+" ~",French:french+" ~",Russian:"* Mod+Shift+/ Mod+} Mod+{ Ctrl+` ` ~"}};
-  const NONE={"pc French":"doc-tab-3 doc-tab-4 doc-tab-6 selmem-store-6","mac French":"doc-tab-3 doc-tab-4","mac Russian":"highlight-net layer-signal-next route-layer-next toggle-console"};
+  // (On a French keyboard the digit row keeps its digits with Ctrl, though it types " and ' there; only - zooms out.)
+  const NONE={"pc French":"doc-tab-6 selmem-store-6","mac Russian":"highlight-net layer-signal-next route-layer-next toggle-console"};
   let checked=0;
   for(const system of ["pc","mac"])for(const layout of Object.keys(LAYOUTS[system])){
     KM.setPlatform(system);
@@ -669,6 +670,31 @@ KM.setBindings("fit",[{key:"F"}]);assert.notEqual(KM.table(),t1);KM.resetAll();
     assert.deepEqual([...none].sort(),(NONE[where]||"").split(" ").filter(Boolean),"commands without a key on "+where);
   }
   assert.ok(checked>20000);KM.setPlatform(false);KM.setPreset("altium");
+}
+// ------------------------------------------------------------ one key that turns when tapped and pans when held; keys of what is held
+{
+  const word=id=>[id,KM.command(id).title,...KM.bindingsFor(id).map(b=>KM.describeWhen(b.when))].join(" "),clashes=(key,when,id)=>KM.checkKey(key,when,id).clashes.map(c=>c.command);
+  for(const {id} of KM.presets()){
+    KM.setPreset(id);assert.match(word("pan-hold"),/hold/i);assert.doesNotMatch(word("pan-hold"),/nothing to rotate/,id+": Space held pans whatever is selected");
+    const at=f=>KM.stateOf({kind:"pcb",canvas:true,count:1,rotatable:true,...f});
+    assert.equal(KM.resolve("Space",at()),id==="modern"?"pan-hold":"rotate-ccw",id);
+    assert.deepEqual(KM.conflicts(),[],id);
+    assert.equal(KM.pansToo(event(" ",{},"canvas"),at()),true,id+": Space with a selection also pans");
+    // Tab in a mode, during a box drag or with something in hand is the canvas's; at rest it moves on.
+    assert.equal(KM.resolve("Tab",KM.stateOf({kind:"schematic",canvas:true})),null,id);
+    for(const kind of ["schematic","pcb"])assert.equal(KM.resolve("Tab",KM.stateOf({kind,canvas:true,busy:true})),"move-properties",id+": Tab in Lasso on a "+kind);
+  }
+  KM.setPreset("altium");assert.deepEqual(clashes("Space","rotatable","save").sort(),["pan-hold","rotate-ccw"],"the user's own key on it still clashes");
+  // What Move Object holds on a sheet follows the pointer: two keys for that time clash.
+  const moved="schematic && sticky && tool == move-object";KM.setBindings("save",[{key:"X",when:moved}]);KM.setBindings("fit",[{key:"X",when:moved}]);
+  assert.ok(clashes("X",moved,"save").includes("fit"),"both run on X while Move Object holds a part on a sheet");KM.resetAll();
+  // Altium's own keys for Zen mode and a simulation; Allegro-like keeps its F9.
+  const run=(key,kind)=>KM.resolve(key,KM.stateOf({kind,canvas:true}));
+  for(const id of ["altium","vscode","rts"]){KM.setPreset(id);assert.deepEqual([run("Alt+F5","pcb"),run("Alt+F5","schematic"),run("F9","schematic"),run("F9","pcb")],["zen-mode","zen-mode","simulate",null],id);}
+  KM.setPreset("allegro");assert.equal(run("F9","schematic"),"escape-cancel");KM.setPreset("altium");
+  assert.equal(KM.hintKey("zen-mode"),"Mod+K Z","a desktop may keep Alt+F5, so the other key is the one named");
+  assert.deepEqual(WaffleKeymapPresets.altiumLeftOff.map(([key])=>key),["Home","Z","O","F3"]);
+  for(const [key] of WaffleKeymapPresets.altiumLeftOff)assert.equal(run(key,"schematic"),null,key+" on a sheet");
 }
 // ------------------------------------------------------------ a sentence names a command, and gets the key it has
 {

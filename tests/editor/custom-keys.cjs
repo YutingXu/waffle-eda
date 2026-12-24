@@ -63,7 +63,7 @@ const passed = (set, id, list) => (PASSED_ON[set]?.[id]?.split(" ") || []).flatM
 const LINE = ["routing", "routing || corners"], ARROWS = ["canvas && selection", "(canvas || view3d) && selection"];
 const GROWN = {"route-bend": LINE, "route-mode": LINE, "route-back": LINE, delete: ["!placing && selection", "!placing && selection || takesBack"], ...Object.fromEntries(NUDGE.map(id => [id, ARROWS])),
   ...Object.fromEntries(["mirror-x", "mirror-y"].map(id => [id, ["schematic && (selection || placing || dragging)", "schematic && (selection || placing || carrying)"]])),
-  "move-corner-mode": ["(dragging || sticky) && !routing && !rotatable", "(dragging || carrying) && !routing && !rotatable"], "move-properties": ["canvas && (dragging || sticky) && !canProperties && !tuning", "canvas && (carrying || dragging || placing) && !canProperties && !tuning"]};
+  "move-corner-mode": ["(dragging || sticky) && !routing && !rotatable", "(dragging || carrying) && !routing && !rotatable"], "move-properties": ["canvas && (dragging || sticky) && !canProperties && !tuning", "canvas && busy && !canProperties && !tuning"]};
 const grown = (set, id, r) => { const [was, is] = GROWN[id] || [], has = (list, when) => list.some(o => o.endsWith(" [" + when + "]")); return r === keyOf(r) + " [" + was + "]" && !ours[set][id].includes(r) && has(theirs[set][id], was) && has(ours[set][id], is) ? keyOf(r) + " [" + is + "]" : r; };
 const turned = (set, id, list) => [...list.flatMap(r => theirs[set][id].includes(r) && !ours[set][id].includes(r) ? ours[set][id].find(n => like(n) === like(r)) ?? [] : grown(set, id, r)), ...list.length ? passed(set, id, list) : []];
 
@@ -423,6 +423,24 @@ N.setPreset("modern"); for (const p of [["German Ctrl+Shift+#", "'", "Backslash"
 N.addBinding("measure", "/"); assert.equal(press(PRESS[0]), "measure"); assert.ok(N.conflicts().some(c => c.key === "/" && [c.a.command, c.b.command].includes("measure")));
 N.resetAll(); N.addBinding("measure", "Shift+/"); N.addBinding("grid", N.chordFromEvent(event(PRESS[0])), "", N.chordFromEvent(event(PRESS[0]), true));
 assert.ok(N.conflicts().some(c => [c.a.command, c.b.command].sort().join() === "grid,measure"));
+
+// What a French digit key types with Ctrl, recorded for a command, is that command's; the tab has the key where it cannot run.
+N.resetAll(); N.setPreset("modern"); for (const [typed, digit] of [["\"", 3], ["'", 4]]) {
+  const p = ["French Ctrl+" + digit, typed, "Digit" + digit, "ctrl"]; assert.equal(press(p), "doc-tab-" + digit);
+  N.addBinding("measure", "Mod+" + typed, "pcb", "Mod+" + digit); now.read(now.text()); assert.equal(press(p), "measure", p[0]); assert.equal(N.chordFromEvent(event(p)), "Mod+" + typed); assert.equal(press(p, sheet), "doc-tab-" + digit); N.resetAll(); N.setPreset("modern");
+}
+
+// Pan given one more key in 0.8.7: the whole list there is the user's, and Space still turns what is selected or held, waits for a
+// drag at rest, and pans with nothing to turn. The same for a key that turns, given to Pan here; that is no clash.
+for (const set of SETS) for (const kind of ["pcb", "schematic"]) {
+  O.resetAll(); O.setPreset(set); O.addBinding("pan-hold", "Q"); now.read(old.text());
+  const at = f => N.stateOf({kind, canvas: true, count: 1, rotatable: true, ...f}), space = event(["", " ", "Space"]), turns = set === "modern" ? "pan-hold" : "rotate-ccw", what = "Space in 0.8.7's " + set + " on a " + kind;
+  for (const f of [{}, {held: true}, {held: true, sticky: true}, {tool: "move-object", held: true}, {tool: "place", count: 0, held: true}, {view3d: kind === "pcb"}]) assert.equal(N.resolve("Space", at(f)), turns, what + " " + JSON.stringify(f));
+  assert.equal(N.pansToo(space, at()), true, what); assert.equal(N.resolve("Space", at({count: 0, rotatable: false})), "pan-hold", what);
+}
+N.resetAll(); N.setPreset("kicad"); same(N.checkKey("R", "", "pan-hold").clashes, []); N.addBinding("pan-hold", "R");
+for (const kind of ["pcb", "schematic"]) { const at = N.stateOf({kind, canvas: true, count: 1, rotatable: true}); assert.equal(N.resolve("R", at), "rotate-ccw"); assert.equal(N.pansToo(event(["", "r", "KeyR"]), at), true); }
+same(N.conflicts(), []); N.resetAll(); N.setPreset("altium");
 
 // ---- 7. Mistakes are named and nothing is dropped for them
 const said = d => N.importJSON({format: "atrium-keys", ...d}).join("\n");
