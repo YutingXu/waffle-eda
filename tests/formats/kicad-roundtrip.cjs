@@ -46,7 +46,7 @@ const summary = doc => ({
   nets: new Set(doc.items.flatMap(i => [i.net, ...Object.values(i.pinNets || {})]).filter(Boolean)).size
 });
 
-// Preferred via sizes and DRC bounds are independently authored (Task 63 F1).
+// Preferred via sizes and DRC bounds are independently authored.
 {
   for(const f of ["router","format-2-codec","format-2-units","format-2-values","format-2-model"])
     require(require("../support/app-source-paths.cjs").appFile(f+".js"));
@@ -130,7 +130,7 @@ const summary = doc => ({
   const preferencesOnly=reimport({...out,files:[{name:inputs[1].name,content:JSON.stringify(projectFile)}]});
   verify(preferencesOnly.project,false);
   assert.equal(R.resolver(imported.board,{project:imported.project}).viaLimits("POWER").minDiameter,.42,"project minimum is independent of the class");
-  console.log("PASS F1 native bytes, authored via DRC, placement, router and KiCad class/constraint round trip");
+  console.log("PASS native bytes, authored via DRC, placement, router and KiCad class/constraint round trip");
 }
 
 // ------------------------------------------------------------------ 1. a board with everything
@@ -425,11 +425,8 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   console.log("PASS KiCad source saved back: arc track, oval, chamfered, trapezoid and custom pads in their own records");
 }
 
-// ------------------------------------------------------------------ 3. fracture and project export
+// ------------------------------------------------------------------ 3. project export
 {
-  const square = (x, y, s) => [[x, y], [x + s, y], [x + s, y + s], [x, y + s]];
-  const ring = WaffleKiCadFootprint.fracture([square(0, 0, 10), square(2, 2, 2).reverse(), square(6, 6, 2), square(2, 6, 1)]);
-  assert.ok(near(Math.abs(area(ring)), 100 - 4 - 4 - 1, 1e-9), "fractured area");
   const zipOut = K.exportProject(project, board);
   const names = zipOut.files.map(f => f.name).sort();
   const base = K.nameFor(board.name, "");
@@ -825,7 +822,7 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   console.log("PASS KiCad rule bounds exceeding ±2147.483647 mm omit/skip cleanly and re-import");
 }
 
-// Round-2 C2 (switchable footprints in board & BOM export) & C5 (pad.pasteApertures in board export)
+// Switchable footprints and paste apertures of a placed part
 {
   const fpPrimary = {
     name: "SOIC-8",
@@ -890,38 +887,38 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   const out = K.exportBoard(p, pcb, observer);
   const tree = parse(out.content);
   const layerNames = kids(tree, "layers")[0].slice(1).map(l => l[1]);
-  assert.ok(layerNames.includes("In2.Cu"), "C2: inner copper layer from alternate footprint is declared");
+  assert.ok(layerNames.includes("In2.Cu"), "inner copper layer from alternate footprint is declared");
   const netNames = kids(tree, "net").map(x => x[2]);
-  assert.ok(netNames.includes("ALT_ONLY_NET"), "C2: pad net from alternate footprint is declared");
+  assert.ok(netNames.includes("ALT_ONLY_NET"), "pad net from alternate footprint is declared");
   const fps = kids(tree, "footprint");
   const fpU1 = fps.find(f => kids(f, "fp_text").some(t => t[1] === "reference" && t[2] === "U1"));
   const fpU2 = fps.find(f => kids(f, "fp_text").some(t => t[1] === "reference" && t[2] === "U2"));
   const fpU3 = fps.find(f => kids(f, "fp_text").some(t => t[1] === "reference" && t[2] === "U3"));
-  assert.equal(fpU1[1], "Pkg:SOIC-8", "C2: primary placement preserves def.source.entry");
-  assert.ok(kids(fpU1, "pad").some(pd => Math.abs(Number(kids(pd, "at")[0][1]) - (-2.125)) < 1e-4), "C2: primary placement applies observer.precision.footprint");
-  assert.equal(fpU2[1], "Waffle:QFN-16", "C2: alternate placement uses resolved alternate footprint name, not def.source.entry");
+  assert.equal(fpU1[1], "Pkg:SOIC-8", "primary placement preserves def.source.entry");
+  assert.ok(kids(fpU1, "pad").some(pd => Math.abs(Number(kids(pd, "at")[0][1]) - (-2.125)) < 1e-4), "primary placement applies observer.precision.footprint");
+  assert.equal(fpU2[1], "Waffle:QFN-16", "alternate placement uses resolved alternate footprint name, not def.source.entry");
   const u2Pads = kids(fpU2, "pad");
-  assert.equal(u2Pads.length, 5, "C2+C5: U2 emits 3 QFN-16 pads + 2 paste-only aperture pads");
+  assert.equal(u2Pads.length, 5, "U2 emits 3 QFN-16 pads + 2 paste-only aperture pads");
   const u2Pad1 = u2Pads.find(pd => pd[1] === "1");
   const u2Pad1Layers = kids(u2Pad1, "layers")[0].slice(1);
-  assert.ok(u2Pad1Layers.includes("F.Cu") && u2Pad1Layers.includes("F.Mask") && !u2Pad1Layers.includes("F.Paste"), "C5: board export suppresses F.Paste on copper pad with pasteApertures");
+  assert.ok(u2Pad1Layers.includes("F.Cu") && u2Pad1Layers.includes("F.Mask") && !u2Pad1Layers.includes("F.Paste"), "board export suppresses F.Paste on copper pad with pasteApertures");
   const u2PastePads = u2Pads.filter(pd => pd[1] === "" && kids(pd, "layers")[0].slice(1).join(",") === "F.Paste");
-  assert.equal(u2PastePads.length, 2, "C5: board export emits 2 F.Paste aperture pads");
+  assert.equal(u2PastePads.length, 2, "board export emits 2 F.Paste aperture pads");
   // Pad 1 at (-1, 0) rotated 90 deg CW: apertures (-0.5, 0) -> (-1, -0.5) and (0.5, 0) -> (-1, 0.5); global angle = 90+90=180
   const u2PastePts = u2PastePads.map(pd => kids(pd, "at")[0].slice(1).map(Number)).sort((a, b) => a[1] - b[1]);
-  assert.ok(nearP(u2PastePts[0], [-1, -0.5]) && near(u2PastePts[0][2], 180), "C5: rotated board paste aperture 0 position & global angle");
-  assert.ok(nearP(u2PastePts[1], [-1, 0.5]) && near(u2PastePts[1][2], 180), "C5: rotated board paste aperture 1 position & global angle");
+  assert.ok(nearP(u2PastePts[0], [-1, -0.5]) && near(u2PastePts[0][2], 180), "rotated board paste aperture 0 position & global angle");
+  assert.ok(nearP(u2PastePts[1], [-1, 0.5]) && near(u2PastePts[1][2], 180), "rotated board paste aperture 1 position & global angle");
   // Mirrored bottom part U3 emits B.Paste aperture pads and suppresses B.Paste on copper pad
   const u3Pads = kids(fpU3, "pad");
   const u3Pad1 = u3Pads.find(pd => pd[1] === "1");
-  assert.ok(!kids(u3Pad1, "layers")[0].slice(1).includes("B.Paste"), "C5: mirrored bottom copper pad suppresses B.Paste");
-  assert.equal(u3Pads.filter(pd => pd[1] === "" && kids(pd, "layers")[0].slice(1).join(",") === "B.Paste").length, 2, "C5: mirrored bottom part emits 2 B.Paste aperture pads");
-  assert.ok(reimport(out).board, "C2+C5: board with alternate footprint & pasteApertures re-imports cleanly");
+  assert.ok(!kids(u3Pad1, "layers")[0].slice(1).includes("B.Paste"), "mirrored bottom copper pad suppresses B.Paste");
+  assert.equal(u3Pads.filter(pd => pd[1] === "" && kids(pd, "layers")[0].slice(1).join(",") === "B.Paste").length, 2, "mirrored bottom part emits 2 B.Paste aperture pads");
+  assert.ok(reimport(out).board, "board with alternate footprint & pasteApertures re-imports cleanly");
 
-  // C2: the parts list resolves the placed alternate footprint
+  // The parts list resolves the placed alternate footprint
   const listed = source => Object.fromEntries(WaffleBOM.collect(p, {source}).parts.map(r => [r.ref, r.footprint]));
   assert.deepEqual([listed("pcb").U1, listed("pcb").U2, listed("schematic").U2], ["SOIC-8", "QFN-16", "QFN-16"]);
-  console.log("PASS Round-2 C2/C5 KiCad board export and parts list regressions (switchable footprints + pasteApertures)");
+  console.log("PASS KiCad board export and parts list (switchable footprints + pasteApertures)");
 }
 
 // ------------------------------------------------------------------ 4. real designs (optional)

@@ -21,16 +21,17 @@ for (const f of [
 
 const A = globalThis.Waffle;
 const S = globalThis.WaffleSexpr;
-const KR = globalThis.WaffleKiCadRecords;
 const LE = globalThis.WaffleKiCadLibraryExport;
 const LI = globalThis.WaffleLibraryImportKiCad;
 const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
 
 // ------------------------------------------------------------------ 1. Rich synthetic .kicad_sym export + round-trip
 {
-  const allElecPins = KR.PIN_ELECTRICAL_TYPES.map((kType, i) => {
-    const {electrical} = KR.kicadPinElectricalToWaffle(kType);
-    const style = KR.PIN_GRAPHIC_STYLES[i % KR.PIN_GRAPHIC_STYLES.length];
+  // KiCad's pin types with the code Waffle has for each, and its pin styles.
+  const TYPES = {input: 0, output: 2, bidirectional: 1, tri_state: 5, passive: 4, free: 4, unspecified: 4, power_in: 7, power_out: 7, open_collector: 3, open_emitter: 6, no_connect: 4};
+  const STYLES = ["line", "inverted", "clock", "inverted_clock", "input_low", "clock_low", "output_low", "edge_clock_high", "non_logic"];
+  const allElecPins = Object.entries(TYPES).map(([kType, electrical], i) => {
+    const style = STYLES[i % STYLES.length];
     return {
       x: -7.62, y: -12.7 + i * 2.54, number: String(i + 1), name: "P_" + kType.toUpperCase(),
       electrical, kicadElectrical: kType, kicadPinStyle: style,
@@ -140,7 +141,7 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
   assert.ok(dualSubs.includes("DUAL_LOGIC_1_0"), "shared pins unit 1 across both styles");
   assert.ok(dualSubs.includes("DUAL_LOGIC_0_0"), "shared power pins unit 0");
   const u1Normal = S.all(dualNode, "symbol").find(s => s[1] === "DUAL_LOGIC_1_1");
-  assert.ok(S.one(u1Normal, "rectangle"), "axis-aligned rect exported as (rectangle ...)");
+  assert.equal(S.val(S.one(S.one(u1Normal, "rectangle"), "fill"), "type"), "background", "axis-aligned filled rect exported as (rectangle ...)");
   assert.ok(S.one(u1Normal, "circle"), "circle exported as (circle ...)");
   assert.ok(S.one(u1Normal, "arc"), "arc exported as (arc ...)");
   assert.ok(S.one(u1Normal, "bezier"), "bezier exported as (bezier ...)");
@@ -150,9 +151,9 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
   const elecSub = S.all(syms[1], "symbol").find(s => s[1] === "ALL_PIN_TYPES_1_1");
   const pinNodes = S.all(elecSub, "pin");
   assert.equal(pinNodes.length, 12);
-  assert.deepEqual(pinNodes.map(p => p[1]), KR.PIN_ELECTRICAL_TYPES);
+  assert.deepEqual(pinNodes.map(p => p[1]), Object.keys(TYPES));
   for (let i = 0; i < 9; i++) {
-    assert.equal(pinNodes[i][2], KR.PIN_GRAPHIC_STYLES[i], "pin style " + KR.PIN_GRAPHIC_STYLES[i]);
+    assert.equal(pinNodes[i][2], STYLES[i], "pin style " + STYLES[i]);
   }
   assert.ok(S.flag(pinNodes[11], "hide"), "hidden flag preserved on no_connect pin");
   assert.equal(S.num(S.val(pinNodes[0], "length")), 2.54, "cardinal pin lead trimmed and length preserved");
@@ -172,10 +173,7 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
   assert.equal(dualBack.parameters["Footprint filters"], "SOIC*8*");
   const elecBack = imported.symbols.find(s => s.name === "ALL_PIN_TYPES").def;
   assert.equal(elecBack.symbol.pins.length, 12);
-  assert.equal(elecBack.symbol.pins.find(p => p.name === "P_POWER_OUT").kicadElectrical, "power_out");
-  assert.equal(elecBack.symbol.pins.find(p => p.name === "P_FREE").kicadElectrical, "free");
-  assert.equal(elecBack.symbol.pins.find(p => p.name === "P_UNSPECIFIED").kicadElectrical, "unspecified");
-  assert.equal(elecBack.symbol.pins.find(p => p.name === "P_NO_CONNECT").kicadElectrical, "no_connect");
+  assert.deepEqual(Object.fromEntries(elecBack.symbol.pins.map(p => [p.name.slice(2).toLowerCase(), p.electrical])), TYPES);
   assert.equal(elecBack.symbol.pins.find(p => p.name === "P_NO_CONNECT").hidden, true);
   // Second export of imported elecBack: all 12 electrical types and all 9 graphic styles must survive exportSymLib -> readSymbols -> exportSymLib
   const elecReExport = LE.exportSymLib([elecBack], {name: "ReExportElec"});
@@ -183,9 +181,9 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
   const elecReSub = S.all(S.one(elecReTree, "symbol"), "symbol").find(s => s[1] === "ALL_PIN_TYPES_1_1");
   const elecRePins = S.all(elecReSub, "pin");
   assert.equal(elecRePins.length, 12);
-  assert.deepEqual(elecRePins.map(p => p[1]), KR.PIN_ELECTRICAL_TYPES, "all 12 electrical types survive round-trip");
+  assert.deepEqual(elecRePins.map(p => p[1]), Object.keys(TYPES), "all 12 electrical types survive round-trip");
   for (let i = 0; i < 9; i++) {
-    assert.equal(elecRePins[i][2], KR.PIN_GRAPHIC_STYLES[i], "pin style " + KR.PIN_GRAPHIC_STYLES[i] + " survives round-trip");
+    assert.equal(elecRePins[i][2], STYLES[i], "pin style " + STYLES[i] + " survives round-trip");
   }
   console.log("PASS synthetic .kicad_sym export + round-trip (multi-unit, De Morgan, 12 electrical types, 9 styles, all graphic primitives)");
 }
@@ -255,6 +253,8 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
   assert.equal(tree[1], "RICH_PKG");
   assert.equal(S.val(tree, "version"), "20240108");
   assert.equal(S.val(tree, "generator"), "waffle");
+  assert.deepEqual(S.all(tree, "property").map(p => [p[1], S.val(p, "layer"), S.flag(p, "hide")]),
+    [["Reference", "F.SilkS", false], ["Value", "F.Fab", false], ["Datasheet", "F.Fab", true], ["Description", "F.Fab", true]]);
   assert.ok(S.one(tree, "fp_line"), "fp_line emitted");
   assert.ok(S.one(tree, "fp_rect"), "fp_rect emitted for courtyard rectangle");
   assert.ok(S.one(tree, "fp_poly"), "fp_poly emitted for fab pentagon");
@@ -499,9 +499,9 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
   console.log("PASS WaffleTranslators KiCad library export (kicad-sym, kicad-mod, libraries) + re-import pairing");
 }
 
-// ------------------------------------------------------------------ 5. Round-2 regressions: C3 (alternate footprints), C4 (displayModes), C5 (pasteApertures + bodies3d), C6 (partSwapGroup)
+// ------------------------------------------------------------------ 5. alternate footprints, display modes, paste apertures, 3D bodies and part-swap groups
 {
-  // C3: W1 alternate footprints in .kicad_mod library export & translator-exports.js
+  // W1 alternate footprints in .kicad_mod library export & translator-exports.js
   const fpSoic = {
     name: "SOIC-8",
     pads: [
@@ -541,19 +541,19 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
     symbol: {pins: [{x: 0, y: 0, number: "1", name: "A", electrical: 4}], shapes: []}
   };
   const modOut = LE.exportModLib([multiFpDef, altsOnlyDef], {name: "MultiFpLib"});
-  assert.deepEqual(modOut.files.map(f => f.pattern).sort(), ["DFN-6", "QFN-16", "SOIC-8"], "C3: exports primary and all alternate footprints");
-  assert.equal(modOut.patternMap.get("def-multifp"), "SOIC-8", "C3: defToPattern maps to active/primary footprint");
-  assert.equal(modOut.patternMap.get("def-alts-only"), "DFN-6", "C3: defToPattern handles footprints-only def");
+  assert.deepEqual(modOut.files.map(f => f.pattern).sort(), ["DFN-6", "QFN-16", "SOIC-8"], "exports primary and all alternate footprints");
+  assert.equal(modOut.patternMap.get("def-multifp"), "SOIC-8", "defToPattern maps to active/primary footprint");
+  assert.equal(modOut.patternMap.get("def-alts-only"), "DFN-6", "defToPattern handles footprints-only def");
   const symOut = LE.exportSymLib([multiFpDef, altsOnlyDef], {name: "MultiFpLib", patternMap: modOut.patternMap, footprintLibrary: "MultiFpLib"});
-  assert.match(symOut.content, /\(property "Footprint" "MultiFpLib:SOIC-8"/, "C3: exportSymLib uses primary footprint mapping");
+  assert.match(symOut.content, /\(property "Footprint" "MultiFpLib:SOIC-8"/, "exportSymLib uses primary footprint mapping");
   const singleAlt = LE.exportFootprint(multiFpDef, {footprint: fpQfn});
-  assert.equal(singleAlt.pattern, "QFN-16", "C3: exportFootprint supports options.footprint");
+  assert.equal(singleAlt.pattern, "QFN-16", "exportFootprint supports options.footprint");
   assert.equal(singleAlt.counts.pads, 3);
   const altsOnlyProj = A.project("AltsOnly", [altsOnlyDef]);
   const trLibs = WaffleTranslators.export("kicad", altsOnlyProj, {scope: "libraries", name: "AltsOnly"});
-  assert.ok(trLibs.files.some(f => f.name.endsWith("DFN-6.kicad_mod")), "C3: translator-exports detects d.footprints without d.footprint");
+  assert.ok(trLibs.files.some(f => f.name.endsWith("DFN-6.kicad_mod")), "translator-exports detects d.footprints without d.footprint");
 
-  // C4: W4 multi-display-mode symbols (>2 modes) in .kicad_sym + C6: pin.partSwapGroup diagnostic & fidelity
+  // W4 multi-display-mode symbols (>2 modes) in .kicad_sym, and pin.partSwapGroup diagnostic & fidelity
   const dmDef = {
     id: "def-dm",
     name: "MULTI_MODE_SYM",
@@ -576,21 +576,20 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
   };
   const dmFeatures = [];
   const dmRes = LE.exportSymLib([dmDef], {name: "DisplayModes", onFeature: (kind, status, object, reason) => dmFeatures.push({kind, status, object, reason})});
-  assert.ok(dmRes.content.includes('(symbol "MULTI_MODE_SYM_1_0"'), "C4: shared mode -> style 0");
-  assert.ok(dmRes.content.includes('(symbol "MULTI_MODE_SYM_1_1"'), "C4: displayMode 0 -> style 1");
-  assert.ok(dmRes.content.includes('(symbol "MULTI_MODE_SYM_1_2"'), "C4: displayMode 1 -> style 2");
-  assert.ok(!dmRes.content.includes("A_IEEE"), "C4: displayMode >= 2 pin omitted");
-  assert.ok(!dmRes.content.includes("(circle "), "C4: displayMode >= 2 shape omitted");
-  assert.equal(dmRes.counts.pins, 3, "C4: 3 exported pins (mode 0, mode 1, shared)");
-  assert.ok(dmRes.diagnostics.some(d => /at most 2 symbol body styles/i.test(d)), "C4: diagnostic for >2 display modes");
-  assert.ok(dmFeatures.some(f => f.kind === "Pin" && f.status === "dropped" && /at most 2 symbol body styles/i.test(f.reason || "")), "C4: dropped feature for mode >= 2 pin");
-  // C6 assertions
-  assert.ok(dmRes.diagnostics.some(d => /Pin part-swap groups have no KiCad schematic counterpart and were omitted\./.test(d)), "C6: partSwapGroup diagnostic emitted");
-  assert.equal(dmFeatures.find(f => f.object === "def-dm/Pin[0] 1")?.status, "approximated", "C6: non-zero partSwapGroup marked approximated");
-  assert.equal(dmFeatures.find(f => f.object === "def-dm/Pin[1] 1")?.status, "kept", "C6: partSwapGroup '0' stays kept");
-  assert.equal(dmFeatures.find(f => f.object === "def-dm/Pin[3] 2")?.status, "kept", "C6: unset partSwapGroup stays kept");
+  assert.ok(dmRes.content.includes('(symbol "MULTI_MODE_SYM_1_0"'), "shared mode -> style 0");
+  assert.ok(dmRes.content.includes('(symbol "MULTI_MODE_SYM_1_1"'), "displayMode 0 -> style 1");
+  assert.ok(dmRes.content.includes('(symbol "MULTI_MODE_SYM_1_2"'), "displayMode 1 -> style 2");
+  assert.ok(!dmRes.content.includes("A_IEEE"), "displayMode >= 2 pin omitted");
+  assert.ok(!dmRes.content.includes("(circle "), "displayMode >= 2 shape omitted");
+  assert.equal(dmRes.counts.pins, 3, "3 exported pins (mode 0, mode 1, shared)");
+  assert.ok(dmRes.diagnostics.some(d => /at most 2 symbol body styles/i.test(d)), "diagnostic for >2 display modes");
+  assert.ok(dmFeatures.some(f => f.kind === "Pin" && f.status === "dropped" && /at most 2 symbol body styles/i.test(f.reason || "")), "dropped feature for mode >= 2 pin");
+  assert.ok(dmRes.diagnostics.some(d => /Pin part-swap groups have no KiCad schematic counterpart and were omitted\./.test(d)), "partSwapGroup diagnostic emitted");
+  assert.equal(dmFeatures.find(f => f.object === "def-dm/Pin[0] 1")?.status, "approximated", "non-zero partSwapGroup marked approximated");
+  assert.equal(dmFeatures.find(f => f.object === "def-dm/Pin[1] 1")?.status, "kept", "partSwapGroup '0' stays kept");
+  assert.equal(dmFeatures.find(f => f.object === "def-dm/Pin[3] 2")?.status, "kept", "unset partSwapGroup stays kept");
 
-  // C5: W3 pad.pasteApertures and fp.bodies3d in .kicad_mod library export
+  // W3 pad.pasteApertures and fp.bodies3d in .kicad_mod library export
   const pasteAnd3dDef = {
     id: "def-w3",
     name: "QFN_EP_3D",
@@ -629,35 +628,35 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
   const w3Out = LE.exportFootprint(pasteAnd3dDef, {onFeature: (kind, status, object, reason) => w3Features.push({kind, status, object, reason})});
   const w3Parsed = S.parse(w3Out.content);
   const w3Pads = S.all(w3Parsed, "pad");
-  assert.equal(w3Pads.length, 5, "C5: 2 copper pads + 3 paste-only aperture pads");
+  assert.equal(w3Pads.length, 5, "2 copper pads + 3 paste-only aperture pads");
   const epCopper = w3Pads.find(p => p[1] === "EP");
   const epLayers = S.one(epCopper, "layers").slice(1);
-  assert.ok(epLayers.includes("F.Cu") && epLayers.includes("F.Mask") && !epLayers.includes("F.Paste"), "C5: F.Paste suppressed on copper pad with pasteApertures");
+  assert.ok(epLayers.includes("F.Cu") && epLayers.includes("F.Mask") && !epLayers.includes("F.Paste"), "F.Paste suppressed on copper pad with pasteApertures");
   const fPastePads = w3Pads.filter(p => p[1] === "" && S.one(p, "layers").slice(1).join(",") === "F.Paste");
-  assert.equal(fPastePads.length, 2, "C5: 2 F.Paste aperture pads emitted");
+  assert.equal(fPastePads.length, 2, "2 F.Paste aperture pads emitted");
   // Pad at (1, 2) rotated 90 deg CW: local (-1, 0) -> (0, -1) => (1, 1); local (1, 0) -> (0, 1) => (1, 3)
   const fPasteCoords = fPastePads.map(p => [Number(S.one(p, "at")[1]), Number(S.one(p, "at")[2])]).sort((a, b) => a[1] - b[1]);
-  assert.ok(near(fPasteCoords[0][0], 1) && near(fPasteCoords[0][1], 1), "C5: rotated paste aperture 0 position");
-  assert.ok(near(fPasteCoords[1][0], 1) && near(fPasteCoords[1][1], 3), "C5: rotated paste aperture 1 position");
+  assert.ok(near(fPasteCoords[0][0], 1) && near(fPasteCoords[0][1], 1), "rotated paste aperture 0 position");
+  assert.ok(near(fPasteCoords[1][0], 1) && near(fPasteCoords[1][1], 3), "rotated paste aperture 1 position");
   const bCopper = w3Pads.find(p => p[1] === "B1");
   const bLayers = S.one(bCopper, "layers").slice(1);
-  assert.ok(bLayers.includes("B.Cu") && bLayers.includes("B.Mask") && !bLayers.includes("B.Paste"), "C5: B.Paste suppressed on bottom copper pad with pasteApertures");
-  assert.equal(w3Pads.filter(p => p[1] === "" && S.one(p, "layers").slice(1).join(",") === "B.Paste").length, 1, "C5: 1 B.Paste aperture pad emitted");
+  assert.ok(bLayers.includes("B.Cu") && bLayers.includes("B.Mask") && !bLayers.includes("B.Paste"), "B.Paste suppressed on bottom copper pad with pasteApertures");
+  assert.equal(w3Pads.filter(p => p[1] === "" && S.one(p, "layers").slice(1).join(",") === "B.Paste").length, 1, "1 B.Paste aperture pad emitted");
 
   const w3Models = S.all(w3Parsed, "model");
-  assert.equal(w3Models.length, 2, "C5: deduped primary.step + second shield.step from bodies3d");
+  assert.equal(w3Models.length, 2, "deduped primary.step + second shield.step from bodies3d");
   const shieldModel = w3Models.find(m => m[1] === "shield.step");
-  assert.ok(shieldModel, "C5: followed asset.assetId in bodyModels");
+  assert.ok(shieldModel, "followed asset.assetId in bodyModels");
   const shieldOff = S.one(S.one(shieldModel, "offset"), "xyz").slice(1).map(Number);
-  assert.deepEqual(shieldOff, [3, 4, 0.25], "C5: negated b.at[1] and read minZ fallback");
-  assert.ok(w3Out.diagnostics.some(d => /Non-STEP 3D body/i.test(d)), "C5: diagnostic for omitted non-STEP bodies3d");
-  assert.ok(w3Features.some(f => f.kind === "3D body" && f.status === "dropped"), "C5: onFeature dropped for non-STEP body");
+  assert.deepEqual(shieldOff, [3, 4, 0.25], "negated b.at[1] and read minZ fallback");
+  assert.ok(w3Out.diagnostics.some(d => /Non-STEP 3D body/i.test(d)), "diagnostic for omitted non-STEP bodies3d");
+  assert.ok(w3Features.some(f => f.kind === "3D body" && f.status === "dropped"), "onFeature dropped for non-STEP body");
 
-  // C5: canonicalFootprintSig distinguishes differing bodies3d
+  // canonicalFootprintSig distinguishes differing bodies3d
   const bodyA = {id: "bA", name: "SAME_FP", footprint: {name: "SAME_FP", pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}], shapes: [], bodies3d: [{type: "step", file: "a.step", at: [0, 0], dz: 0}]}};
   const bodyB = {id: "bB", name: "SAME_FP", footprint: {name: "SAME_FP", pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}], shapes: [], bodies3d: [{type: "step", file: "b.step", at: [0, 0], dz: 1}]}};
-  assert.equal(LE.exportModLib([bodyA, bodyB]).counts.footprints, 2, "C5: footprints with different bodies3d are not collapsed");
-  console.log("PASS Round-2 C3/C4/C5/C6 KiCad library export regressions (alternate footprints, displayModes, pasteApertures, bodies3d, partSwapGroup)");
+  assert.equal(LE.exportModLib([bodyA, bodyB]).counts.footprints, 2, "footprints with different bodies3d are not collapsed");
+  console.log("PASS KiCad library export (alternate footprints, displayModes, pasteApertures, bodies3d, partSwapGroup)");
 }
 
 // Imported symbol arcs and Béziers and footprint arcs stay exact curves: the export writes the

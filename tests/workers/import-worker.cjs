@@ -312,7 +312,9 @@ if (!isMainThread) {
       assert.equal(api.mode,"worker");assert.deepEqual(stats.opened,[bundle?"embedded":"static"]);
       await assert.rejects(api.read("bad.PcbDoc",new Uint8Array([0])),/header/);
       assert.equal(stats.fallback,0,"parse errors do not retry on the UI thread");
-      const [, imported] = await api.readSet(kiCadFiles);
+      const progress = [], [, imported] = await api.readSet(kiCadFiles, {onProgress: p => progress.push(p.done)});
+      assert.deepEqual(progress, [0, 1, 2], "progress after each file");
+      await assert.rejects(api.readSet([{name:"bad.kicad_pcb",bytes:Buffer.from("(kicad_pcb")}]), /bad\.kicad_pcb.*truncated/);
       const [board] = imported.documents, defs = new Map(imported.library.map(def => [def.id, def]));
       assert.equal(board.pcbDrawing.pours.length, 1);
       assert.equal(board.sourcePourSignature, WafflePCBPours.signature(board, defs), "the worker preserves KiCad's fill after installing project rules");

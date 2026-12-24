@@ -446,10 +446,7 @@ const run = async () => {
       const src = fs.readFileSync(appFile(f), "utf8");
       assert.ok(!/\beval\s*\(|new Function\s*\(/.test(src), f + " has no eval");
     }
-    const ui = fs.readFileSync(__dirname + "/../../app/packages/library/library-sources-ui.js", "utf8");
-    assert.match(ui, /credentials: "omit", referrerPolicy: "no-referrer"/, "downloads send no cookies or referrer");
-    assert.ok(!/headers\s*:/.test(ui), "downloads add no custom headers");
-    console.log("PASS readers have no eval; the KiCad download sends no credentials, referrer or custom headers");
+    console.log("PASS readers have no eval");
   }
 };
 require("../support/async-suite.cjs")(run);

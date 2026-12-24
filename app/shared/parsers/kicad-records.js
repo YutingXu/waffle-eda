@@ -1,9 +1,7 @@
 "use strict";
-// Shared bidirectional KiCad S-expression codec, schema tables and deterministic UUIDv5.
-// Used by importers (import-kicad.js, library-import-kicad.js) and exporters
-// (kicad-export.js, kicad-schematic.js, kicad-library-export.js) so string escaping,
-// angle/coordinate transforms, layer tables, pad types/shapes, schematic pin electrical
-// types/styles, S-expr builders and UUIDv5 stay mirrored in one place.
+// The KiCad codec the importers (import-kicad.js, library-import-kicad.js) and the writers (kicad-export.js,
+// kicad-footprint.js, kicad-schematic.js, kicad-library-export.js) share: records, string escapes, angles,
+// layer names, parametric pads, pin types and styles, and the UUIDs of written objects.
 globalThis.WaffleKiCadRecords = (() => {
   const KICAD_MAX = 2147.483647; // 32-bit nanometre coordinate limit
   const enc = new TextEncoder();
@@ -12,7 +10,6 @@ globalThis.WaffleKiCadRecords = (() => {
 
   // ---------------------------------------------------------------- numbers & S-expr formatting
   const r4 = v => Math.round(v * 1e4) / 1e4 + 0;
-  const r6 = v => Math.round(v * 1e6) / 1e6 + 0;
   function n(x) {
     if (!Number.isFinite(x) || Math.abs(x) > KICAD_MAX)
       throw Error("A coordinate or dimension exceeds KiCad's ±2147.483647 mm range.");
@@ -21,115 +18,45 @@ globalThis.WaffleKiCadRecords = (() => {
   // A line feed, carriage return and tab are written escaped, as KiCad's reader and sexpr.js read them
   // back; the other control characters become spaces.
   const q = s => '"' + String(s ?? "").replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/[\u0000-\u001f]/g, c => c === "\n" ? "\\n" : c === "\r" ? "\\r" : c === "\t" ? "\\t" : " ") + '"';
-  function atom(v) {
-    if (typeof v === "number") return n(v);
-    const s = String(v ?? "");
-    return s && /^[^\s()"\\\x00-\x1f#]+$/.test(s) ? s : q(s);
-  }
-  function node(head, ...parts) {
-    const flat = [];
-    for (const p of parts) {
-      if (p === null || p === undefined || p === false || p === "") continue;
-      if (Array.isArray(p)) {
-        for (const c of p) if (c !== null && c !== undefined && c !== false && c !== "") flat.push(String(c));
-      } else flat.push(String(p));
-    }
-    return "(" + head + (flat.length ? " " + flat.join(" ") : "") + ")";
-  }
   const point = p => n(p[0]) + " " + n(p[1]);
   const point4 = p => r4(p[0]) + " " + r4(p[1]);
-  const xy = (p, opts) => "(xy " + (opts?.precision === 4 ? point4(p) : point(p)) + ")";
-  const pts = (points, opts) => "(pts " + points.map(p => xy(p, opts)).join(" ") + ")";
+  const pts = (points, opts) => "(pts " + points.map(p => "(xy " + (opts?.precision === 4 ? point4(p) : point(p)) + ")").join(" ") + ")";
 
   // ---------------------------------------------------------------- angles & coordinates
   const n360 = a => ((a % 360) + 360) % 360 + 0;
   const normAngle = a => { const v = n360(a); return (v > 180 ? v - 360 : v) + 0; };
   // KiCad angles turn counter-clockwise on screen; Waffle's turn clockwise.
-  const kicadAngleToWaffle = a => normAngle(-(Number(a) || 0));
-  const waffleAngleToKiCad = a => n360(-(Number(a) || 0));
-  const waffleAngleToKiCadStr = a => globalThis.WaffleTranslatorPrecision?.angle(a) ?? n(waffleAngleToKiCad(a));
+  const waffleAngleToKiCadStr = a => globalThis.WaffleTranslatorPrecision?.angle(a) ?? n(n360(-(Number(a) || 0)));
   // KiCad library symbols are Y-up; Waffle symbols are Y-down.
   const symPointFromKiCad = p => [r4(p[0]), r4(-p[1])];
   const symPointToKiCad = p => [r4(p[0]), r4(-p[1])];
 
-  function at(p, a = 0, opts) {
-    if (typeof opts === "string" || opts === undefined) {
-      const exact = opts;
-      return "(at " + point(p) + (a || (exact && exact !== "0") ? " " + (exact ?? waffleAngleToKiCadStr(a)) : "") + ")";
-    }
-    const coord = opts.precision === 4 ? point4(p) : point(p);
-    const angStr = opts.exact != null ? opts.exact : opts.rawAngle ? (typeof a === "string" ? a : String(opts.precision === 4 ? r4(a) : n(a))) : waffleAngleToKiCadStr(a);
-    const include = opts.alwaysAngle || (a !== 0 && angStr !== "0") || (opts.exact != null && opts.exact !== "0");
-    return "(at " + coord + (include ? " " + angStr : "") + ")";
+  // A position and its angle. exact: the angle's text as a string. {precision: 4}: a schematic's or a library
+  // symbol's, whose angle is always written and is already KiCad's.
+  function at(p, a = 0, exact) {
+    if (exact && typeof exact === "object") return "(at " + point4(p) + " " + (typeof a === "string" ? a : r4(a)) + ")";
+    return "(at " + point(p) + (a || (exact && exact !== "0") ? " " + (exact ?? waffleAngleToKiCadStr(a)) : "") + ")";
   }
   function stroke(width = 0, type = "default", opts) {
     const w = opts?.precision === 4 ? r4(width ?? 0) : n(width ?? 0);
     return "(stroke (width " + w + ") (type " + type + "))";
   }
-  function fill(type = "none", opts) {
-    if (opts?.color) return "(fill (color " + opts.color + "))";
-    if (opts?.flat) return "(fill " + type + ")";
-    return "(fill (type " + type + "))";
+  const fill = type => "(fill (type " + type + "))";
+  function effects({size = 1.27, fontWidth, thickness, face, bold, italic, lineSpacing, justify, hide, precision}) {
+    const fmt = precision === 4 ? r4 : n;
+    return "(effects (font" + (face ? " (face " + q(face) + ")" : "") + " (size " + fmt(size) + " " + fmt(fontWidth ?? size) + ")" +
+      (thickness > 0 ? " (thickness " + fmt(thickness) + ")" : "") + (bold ? " bold" : "") + (italic ? " italic" : "") +
+      (lineSpacing > 0 ? " (line_spacing " + fmt(lineSpacing) + ")" : "") + ")" + (justify ? " (justify " + justify + ")" : "") + (hide ? " hide" : "") + ")";
   }
-  function effects(sizeOrOpts = 1.27, align = "", hide = false, style) {
-    let size = 1.27, fontWidth, thickness, face, bold = false, italic = false, lineSpacing, justify = "", hidden = false, hideStyle = "bare", prec = 6;
-    if (sizeOrOpts && typeof sizeOrOpts === "object") {
-      size = sizeOrOpts.size ?? 1.27;
-      fontWidth = sizeOrOpts.fontWidth;
-      thickness = sizeOrOpts.thickness;
-      face = sizeOrOpts.face;
-      bold = !!sizeOrOpts.bold;
-      italic = !!sizeOrOpts.italic;
-      lineSpacing = sizeOrOpts.lineSpacing;
-      justify = sizeOrOpts.justify || "";
-      hidden = !!sizeOrOpts.hide;
-      hideStyle = sizeOrOpts.hideStyle || "bare";
-      prec = sizeOrOpts.precision ?? 6;
-    } else {
-      size = sizeOrOpts ?? 1.27;
-      justify = align || "";
-      hidden = !!hide;
-      if (style) {
-        fontWidth = style.fontWidth;
-        thickness = style.width > 0 ? style.width : undefined;
-        face = style.font === "truetype" && style.family ? style.family : undefined;
-        bold = !!style.bold;
-        italic = !!style.italic;
-        lineSpacing = style.lineSpacing ? style.lineSpacing * 3 / 5 : undefined;
-      }
-    }
-    const fmt = prec === 4 ? r4 : n;
-    const faceStr = face ? " (face " + q(face) + ")" : "";
-    const thickStr = thickness != null && thickness > 0 ? " (thickness " + fmt(thickness) + ")" : "";
-    const spaceStr = lineSpacing != null && lineSpacing > 0 ? " (line_spacing " + fmt(lineSpacing) + ")" : "";
-    const font = "(font" + faceStr + " (size " + fmt(size) + " " + fmt(fontWidth ?? size) + ")" + thickStr +
-      (bold ? " bold" : "") + (italic ? " italic" : "") + spaceStr + ")";
-    const hideStr = hidden ? (hideStyle === "yes" ? " (hide yes)" : " hide") : "";
-    return "(effects " + font + (justify ? " (justify " + justify + ")" : "") + hideStr + ")";
-  }
+  // A symbol's field, or with options a footprint's: {layer, size, thickness, hide, uuid}.
   function property(name, value, location, angleOrOpts = 0, size = 1.27, hide = false, align = "") {
-    if (angleOrOpts && typeof angleOrOpts === "object") {
-      const o = angleOrOpts;
-      const loc = at(location, o.angle ?? 0, {alwaysAngle: true, rawAngle: o.rawAngle !== false, precision: o.precision ?? 4});
-      const eff = effects({
-        size: o.size ?? 1.27, fontWidth: o.fontWidth, thickness: o.thickness,
-        face: o.face, bold: o.bold, italic: o.italic, lineSpacing: o.lineSpacing,
-        justify: o.justify || "", hide: o.hideStyle === "prop" ? false : !!o.hide,
-        hideStyle: o.hideStyle === "yes" ? "yes" : "bare", precision: o.precision ?? 4
-      });
-      return node("property", q(name), q(value ?? ""), loc,
-        o.layer ? "(layer " + q(o.layer) + ")" : null,
-        o.hide && o.hideStyle === "prop" ? "(hide yes)" : null,
-        o.uuid ? uuid(o.uuid) : null,
-        eff);
-    }
-    return "(property " + q(name) + " " + q(value ?? "") + " " +
-      at(location, angleOrOpts, {alwaysAngle: true, rawAngle: true, precision: 4}) + " " +
-      effects({size, justify: align, hide, precision: 4}) + ")";
+    const o = typeof angleOrOpts === "object" ? angleOrOpts : null, head = "(property " + q(name) + " " + q(value) + " " + at(location, o ? 0 : angleOrOpts, {precision: 4});
+    if (o) return head + " (layer " + q(o.layer) + ")" + (o.hide ? " (hide yes)" : "") + " " + uuid(o.uuid) + " " + effects({size: o.size, thickness: o.thickness, precision: 4}) + ")";
+    return head + " " + effects({size, justify: align, hide, precision: 4}) + ")";
   }
   const uuid = id => "(uuid " + id + ")";
   const tstamp = id => "(tstamp " + id + ")";
-  const locked = (flag, opts) => !flag ? "" : opts?.version >= 8 ? "(locked yes)" : "locked";
+  const locked = flag => flag ? "locked" : "";
 
   // ---------------------------------------------------------------- S-expr read helpers
   const oneOf = (nd, head) => isL(nd) ? nd.find(x => isL(x) && x[0] === head) : undefined;
@@ -144,25 +71,23 @@ globalThis.WaffleKiCadRecords = (() => {
     const f = oneOf(nd, "fill");
     if (!f) return false;
     const t = isL(f[1]) ? f[1][1] : f[1];
-    return ["solid", "yes", "background", "outline", "color"].includes(t) && t !== "none";
+    return ["solid", "yes", "background", "outline", "color"].includes(t);
   }
   const textSize = nd => numOf(oneOf(oneOf(oneOf(nd, "effects"), "font"), "size")?.[1], 1.27);
-  const hidden = nd => flagOf(nd, "hide") || flagOf(oneOf(nd, "effects"), "hide");
+  // A bare "hide" stands after the record's first list; before it "hide" is a name or a text.
+  function hidden(nd) {
+    const first = isL(nd) ? nd.findIndex(isL) : -1;
+    return first > 0 && (nd.includes("hide", first) || valOf(nd, "hide") === "yes" || flagOf(oneOf(nd, "effects"), "hide"));
+  }
 
-  // ---------------------------------------------------------------- KiCad 7+ string escaping & overbar
+  // ---------------------------------------------------------------- KiCad 7+ string escapes & overbar
   // KiCad 7+ escapes special characters as {token} in identifiers, net names, and label text.
   const ESCAPES = dict({
     dblquote: '"', quote: "'", lt: "<", gt: ">", backslash: "\\", slash: "/",
     bar: "|", comma: ",", colon: ":", space: " ", dollar: "$", tab: "\t", return: "\n", brace: "{"
   });
-  const ESCAPE_CHARS = dict({
-    '"': "{dblquote}", "'": "{quote}", "<": "{lt}", ">": "{gt}", "\\": "{backslash}", "/": "{slash}",
-    "|": "{bar}", ",": "{comma}", ":": "{colon}", " ": "{space}", "$": "{dollar}", "\t": "{tab}", "\n": "{return}", "{": "{brace}"
-  });
-  const escapeString = s => String(s ?? "").replace(/["'<>\\/|,: $\t\n{]/g, ch => ESCAPE_CHARS[ch]);
   const unescapeString = s => String(s ?? "").replace(/\{(dblquote|quote|lt|gt|backslash|slash|bar|comma|colon|space|dollar|tab|return|brace)\}/g, (m, k) => ESCAPES[k]);
   const stripOverbar = s => String(s ?? "").replace(/~\{([^}]*)\}/g, "$1");
-  const wrapOverbar = s => "~{" + String(s ?? "") + "}";
   const plain = s => stripOverbar(unescapeString(s));
 
   // ---------------------------------------------------------------- deterministic UUIDv5
@@ -247,13 +172,11 @@ globalThis.WaffleKiCadRecords = (() => {
   const isWaffleCopperLayer = l => l === "Top" || l === "Bottom" || /^Inner \d+$/.test(l || "");
   const isKiCadCopperLayer = l => typeof l === "string" && (l === "F.Cu" || l === "B.Cu" || /^In([1-9]|[12]\d|30)\.Cu$/.test(l));
 
-  function kicadLayerToWaffle(name, {edgeCuts = true, wildcards = true, copperMap = null} = {}) {
+  function kicadLayerToWaffle(name, {copperMap = null} = {}) {
     if (!name || typeof name !== "string") return null;
     if (copperMap?.has(name)) return copperMap.get(name);
     if (name === "F.Cu") return "Top";
     if (name === "B.Cu") return "Bottom";
-    if (wildcards && (name === "*.Cu" || name === "F&B.Cu")) return "Multi";
-    if (edgeCuts && name === "Edge.Cuts") return "Edge.Cuts";
     const inner = /^In(\d+)\.Cu$/.exec(name);
     if (inner) return "Inner " + inner[1];
     // User.2 to User.10 have the mechanical layer of their number. The next take the numbers no KiCad layer has.
@@ -261,9 +184,8 @@ globalThis.WaffleKiCadRecords = (() => {
     if (user) return "Mechanical " + (user === 1 ? USER_1 : user <= 10 ? user : Math.min(USER_1 - 1, user + 9));
     return Object.hasOwn(TECH_FROM_KICAD, name) ? TECH_FROM_KICAD[name] : null;
   }
-  function waffleLayerToKiCad(raw, {technical = true, wildcards = true} = {}) {
+  function waffleLayerToKiCad(raw, {technical = true} = {}) {
     if (!raw || typeof raw !== "string") return null;
-    if (wildcards && raw === "Multi") return "*.Cu";
     if (technical && Object.hasOwn(TECHNICAL_TO_KICAD, raw)) return TECHNICAL_TO_KICAD[raw];
     if (Object.hasOwn(STANDARD_TO_KICAD, raw)) return STANDARD_TO_KICAD[raw];
     const cu = /^(?:inner|mid(?:\s*layer)?)\s*(\d+)$/i.exec(raw);
@@ -286,45 +208,12 @@ globalThis.WaffleKiCadRecords = (() => {
     return [name];
   }
 
-  // ---------------------------------------------------------------- bidirectional pad types & shapes
-  const PAD_TYPES = Object.freeze(["smd", "thru_hole", "np_thru_hole", "connect"]);
-  const PAD_TYPE_FROM_KICAD = dict({
-    smd: Object.freeze({type: "smd", throughHole: false, plated: true}),
-    thru_hole: Object.freeze({type: "thru_hole", throughHole: true, plated: true}),
-    np_thru_hole: Object.freeze({type: "np_thru_hole", throughHole: true, plated: false}),
-    connect: Object.freeze({type: "connect", throughHole: false, plated: true})
-  });
-  function kicadPadTypeToWaffle(type) {
-    return Object.hasOwn(PAD_TYPE_FROM_KICAD, type) ? PAD_TYPE_FROM_KICAD[type] : PAD_TYPE_FROM_KICAD.smd;
-  }
-  function wafflePadTypeToKiCad(pad) {
-    if (!pad) return "smd";
-    const d = pad.drill || 0;
-    if (d > 0) return pad.plated === false || pad.layer === "Mechanical" ? "np_thru_hole" : "thru_hole";
-    return pad.kicadPadType === "connect" ? "connect" : "smd";
-  }
-
+  // ---------------------------------------------------------------- pad shapes
   const PAD_SHAPES_FROM_KICAD = dict({
     circle: "round", rect: "rect", oval: "oval", roundrect: "roundrect",
     trapezoid: "rect", custom: "rect",
     chamfered_rect: "rect" // never KiCad's: Waffle's own files up to 0.8.7 name a chamfered roundrect so
   });
-  const PAD_SHAPES_TO_KICAD = dict({
-    round: "circle", circle: "circle",
-    rect: "rect", rectangle: "rect",
-    oval: "oval", obround: "oval",
-    roundrect: "roundrect", rounded: "roundrect", roundedrect: "roundrect", roundedrectangle: "roundrect",
-    custom: "custom", trapezoid: "trapezoid"
-  });
-  function kicadPadShapeToWaffle(shape, {preserveSpecial = false} = {}) {
-    if (preserveSpecial && (shape === "custom" || shape === "trapezoid" || shape === "chamfered_rect")) return shape;
-    return Object.hasOwn(PAD_SHAPES_FROM_KICAD, shape) ? PAD_SHAPES_FROM_KICAD[shape] : "rect";
-  }
-  function wafflePadShapeToKiCad(shape, w, h) {
-    const s = String(shape || "round").toLowerCase();
-    if ((s === "round" || s === "circle") && Number.isFinite(w) && Number.isFinite(h) && Math.abs(w - h) >= 1e-6) return "oval";
-    return Object.hasOwn(PAD_SHAPES_TO_KICAD, s) ? PAD_SHAPES_TO_KICAD[s] : "rect";
-  }
 
   // Signed polygon area (Y-down positive = CW) and parametric pad recognition (trapezoid / chamfered roundrect / rect).
   function signedArea(r) {
@@ -366,10 +255,6 @@ globalThis.WaffleKiCadRecords = (() => {
 
   // ---------------------------------------------------------------- schematic pin electrical types & styles
   // All 12 KiCad electrical types <-> Waffle numeric electrical codes (0..7).
-  const PIN_ELECTRICAL_TYPES = Object.freeze([
-    "input", "output", "bidirectional", "tri_state", "passive", "free",
-    "unspecified", "power_in", "power_out", "open_collector", "open_emitter", "no_connect"
-  ]);
   const PIN_ELECTRICAL_FROM_KICAD = dict({
     input: 0, bidirectional: 1, output: 2, open_collector: 3, passive: 4, tri_state: 5, open_emitter: 6,
     power_in: 7, power_out: 7, unspecified: 4, free: 4, no_connect: 4
@@ -377,6 +262,7 @@ globalThis.WaffleKiCadRecords = (() => {
   const PIN_ELECTRICAL_TO_KICAD = Object.freeze([
     "input", "bidirectional", "output", "open_collector", "passive", "tri_state", "open_emitter", "power_in"
   ]);
+  // A project written by hand or by a script can name the type in words.
   const PIN_ELECTRICAL_ALIASES = dict({
     input: "input", in: "input",
     output: "output", out: "output",
@@ -398,53 +284,28 @@ globalThis.WaffleKiCadRecords = (() => {
       kicadElectrical: known ? type : null
     };
   }
-  function wafflePinElectricalToKiCad(pinOrCode, kicadHint) {
-    let code = pinOrCode, hint = kicadHint;
-    if (pinOrCode && typeof pinOrCode === "object") {
-      code = pinOrCode.electrical;
-      hint = hint ?? pinOrCode.kicadElectrical;
-    }
-    if (typeof hint === "string" && Object.hasOwn(PIN_ELECTRICAL_FROM_KICAD, hint)) {
-      if (code == null || PIN_ELECTRICAL_FROM_KICAD[hint] === code) return hint;
-    }
-    if (typeof code === "string") {
-      const s = code.trim();
-      if (/^\d+$/.test(s)) return PIN_ELECTRICAL_TO_KICAD[Number(s)] || "unspecified";
-      const mapped = PIN_ELECTRICAL_ALIASES[s.toLowerCase()];
-      if (mapped) return mapped;
-      return "unspecified";
-    }
-    if (typeof code === "number" && Number.isInteger(code) && code >= 0 && code < PIN_ELECTRICAL_TO_KICAD.length) {
-      return PIN_ELECTRICAL_TO_KICAD[code];
-    }
-    return "unspecified";
+  // KiCad's own type while it still says what the pin's code does, else the type of the code.
+  function wafflePinElectricalToKiCad({electrical: code, kicadElectrical: own}) {
+    if (typeof own === "string" && Object.hasOwn(PIN_ELECTRICAL_FROM_KICAD, own) && (code == null || PIN_ELECTRICAL_FROM_KICAD[own] === code)) return own;
+    const word = String(code ?? "").trim().toLowerCase();
+    return (/^\d+$/.test(word) ? PIN_ELECTRICAL_TO_KICAD[word] : PIN_ELECTRICAL_ALIASES[word]) || "unspecified";
   }
 
   // All 9 KiCad schematic pin graphic styles.
-  const PIN_GRAPHIC_STYLES = Object.freeze([
+  const PIN_STYLES = new Set([
     "line", "inverted", "clock", "inverted_clock", "input_low",
     "clock_low", "output_low", "edge_clock_high", "non_logic"
   ]);
-  const PIN_STYLE_SET = new Set(PIN_GRAPHIC_STYLES);
   function kicadPinStyleToWaffle(style) {
-    return typeof style === "string" && PIN_STYLE_SET.has(style) ? style : "line";
+    return PIN_STYLES.has(style) ? style : "line";
   }
-  function wafflePinStyleToKiCad(pinOrStyle) {
-    if (typeof pinOrStyle === "string") return PIN_STYLE_SET.has(pinOrStyle) ? pinOrStyle : "line";
-    if (!pinOrStyle || typeof pinOrStyle !== "object") return "line";
-    const explicit = pinOrStyle.kicadPinStyle || pinOrStyle.pinStyle || pinOrStyle.shape;
-    if (typeof explicit === "string" && PIN_STYLE_SET.has(explicit)) return explicit;
-    if (pinOrStyle.clock && pinOrStyle.inverted) return "inverted_clock";
-    if (pinOrStyle.clock) return "clock";
-    if (pinOrStyle.inverted) return "inverted";
-    return "line";
+  function wafflePinStyleToKiCad(pin) {
+    if (PIN_STYLES.has(pin.kicadPinStyle)) return pin.kicadPinStyle;
+    return pin.clock ? pin.inverted ? "inverted_clock" : "clock" : pin.inverted ? "inverted" : "line";
   }
 
   // Schematic global / hierarchical label shapes.
   const LABEL_IO_FROM_KICAD = dict({input: "input", output: "output", bidirectional: "bidirectional", tri_state: "bidirectional", passive: "unspecified"});
-  const LABEL_IO_TO_KICAD = dict({input: "input", output: "output", bidirectional: "bidirectional", tri_state: "tri_state", passive: "passive", unspecified: "passive"});
-  const kicadLabelShapeToWaffle = shape => Object.hasOwn(LABEL_IO_FROM_KICAD, shape) ? LABEL_IO_FROM_KICAD[shape] : "unspecified";
-  const waffleLabelShapeToKiCad = io => Object.hasOwn(LABEL_IO_TO_KICAD, io) ? LABEL_IO_TO_KICAD[io] : "passive";
 
   // ---------------------------------------------------------------- naming & metadata helpers
   function nameFor(s, ext = "") {
@@ -507,21 +368,16 @@ globalThis.WaffleKiCadRecords = (() => {
   }
 
   return Object.freeze({
-    KICAD_MAX, UUID_NAMESPACE,
-    r4, r6, n, q, quote: q, atom, node, point, point4, xy, pts, at, stroke, fill, effects, property, uuid, tstamp, locked,
-    lockedOf, lockFields, strokeWidth, fillOn, textSize, hidden,
-    ESCAPES, ESCAPE_CHARS, escapeString, unescapeString, stripOverbar, wrapOverbar, plain,
-    n360, normAngle, kicadAngleToWaffle, waffleAngleToKiCad, waffleAngleToKiCadStr, symPointFromKiCad, symPointToKiCad,
+    KICAD_MAX,
+    r4, n, q, point, point4, pts, at, stroke, fill, effects, property, uuid, tstamp, locked,
+    lockedOf, lockFields, strokeWidth, fillOn, textSize, hidden, unescapeString, plain,
+    n360, normAngle, waffleAngleToKiCadStr, symPointFromKiCad, symPointToKiCad,
     uid,
-    TECH_LAYERS, TECH_FROM_KICAD, STANDARD_TO_KICAD, TECHNICAL_TO_KICAD, PAD_FILMS_FROM_KICAD,
+    TECH_LAYERS, TECH_FROM_KICAD, PAD_FILMS_FROM_KICAD,
     isWaffleCopperLayer, isKiCadCopperLayer, kicadLayerToWaffle, waffleLayerToKiCad, expandLayerWildcard,
-    PAD_TYPES, PAD_TYPE_FROM_KICAD, kicadPadTypeToWaffle, wafflePadTypeToKiCad,
-    PAD_SHAPES_FROM_KICAD, PAD_SHAPES_TO_KICAD, kicadPadShapeToWaffle, wafflePadShapeToKiCad,
-    signedArea, parametricPad,
-    PIN_ELECTRICAL_TYPES, PIN_ELECTRICAL_FROM_KICAD, PIN_ELECTRICAL_TO_KICAD, PIN_ELECTRICAL_ALIASES,
-    kicadPinElectricalToWaffle, wafflePinElectricalToKiCad,
-    PIN_GRAPHIC_STYLES, kicadPinStyleToWaffle, wafflePinStyleToKiCad,
-    LABEL_IO_FROM_KICAD, LABEL_IO_TO_KICAD, kicadLabelShapeToWaffle, waffleLabelShapeToKiCad,
+    PAD_SHAPES_FROM_KICAD, signedArea, parametricPad,
+    PIN_ELECTRICAL_FROM_KICAD, PIN_ELECTRICAL_TO_KICAD, kicadPinElectricalToWaffle, wafflePinElectricalToKiCad,
+    kicadPinStyleToWaffle, wafflePinStyleToKiCad, LABEL_IO_FROM_KICAD,
     nameFor, safeName, footprintId, sourceUuid, repeatedSources, symbolUuid, sheetSymbolUuid, sheetUuid, keyOf, sourceKey, keyUuid, settledMid, datasheetOf
   });
 })();
