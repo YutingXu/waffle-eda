@@ -31,7 +31,8 @@ globalThis.WaffleDRCCerts = (() => {
   // Pair flags: exact (its distance stored), dead, and measured but no nearer than the band (its distance is not stored).
   const EXACT = 1, DEAD = 2, FAR = 4;
   // A column in pages of PAGE rows: it grows by a page and never copies its rows (a copied column stays
-  // in memory beside the new one until the next collection).
+  // in memory beside the new one until the next collection). The store keeps to four kinds of array: with a fifth
+  // V8 no longer inlines at(), and the pairs take a third longer to build.
   const BITS = 13, PAGE = 1 << BITS, IN = PAGE - 1;
   class Column {
     constructor(T) {this.T = T; this.pages = []; this.n = 0;}
@@ -84,7 +85,7 @@ globalThis.WaffleDRCCerts = (() => {
     let drcReach = reach, held = reach;
     // Per feature: its item's row, its place in the item, its object (pad, track: the batch DRC reports one
     // result per object pair), its net, copper span and box, its pairs, and whether it is current.
-    const featRow = [], featOrd = [], featObj = [], featNet = [], alive = [], SPAN0 = new Column(Int16Array), SPAN1 = new Column(Int16Array);
+    const featRow = [], featOrd = [], featObj = [], featNet = [], alive = [], SPAN0 = new Column(Uint16Array), SPAN1 = new Column(Uint16Array);
     const BX0 = new Column(Float64Array), BY0 = new Column(Float64Array), BX1 = new Column(Float64Array), BY1 = new Column(Float64Array);
     let own = [];
     // The items that print text on copper, by id. What a text prints is not its row's alone (another object's field, the
@@ -121,7 +122,7 @@ globalThis.WaffleDRCCerts = (() => {
       let v = of.get(gap);
       if (v === undefined) {
         of.set(gap, v = GAP.length); GAP.push(gap); RULE.push(rule);
-        if (v >= 2 ** (8 * PV.T.BYTES_PER_ELEMENT)) PV.widen(Uint32Array); // (until the store is built again)
+        if (v >= 2 ** (8 * PV.T.BYTES_PER_ELEMENT)) PV.widen(Int32Array); // (until the store is built again)
       }
       return v;
     }
