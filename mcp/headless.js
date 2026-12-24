@@ -705,10 +705,10 @@ globalThis.WaffleHeadless = (() => {
     const ST = need("WaffleStackup", "packages/pcb-stackup/stackup.js"), p = project(), doc = board(p, a.document_id), defs = defsOf(p);
     const stack = ST.get(doc, defs), flex = need("WaffleCommandsHeadless", "shell/commands-keymap/commands-headless.js").run(p, "flex_setup", {document_id: doc.id});
     // As stackup_propose takes them back: a copper layer is its main layer, named by its key.
-    const substackLayer = ({type, name, material, thickness, dielectric, dk, df, key}) => key ? {type, key} : {type, name, material, thickness, dielectric, dk, df};
+    const substackLayer = l => l.key ? {type: l.type, key: l.key} : l;
     let thickness = null;
     try { thickness = ST.thickness(doc, defs); } catch { /* derived stacks may not report one */ }
-    return {...flex, stored: !!ST.stored(doc), derived: !!stack.derived, thickness: round(thickness),
+    return {...flex, stored: !!ST.stored(doc), derived: !!stack.derived, ...(ST.unreadable(doc) && {unreadable: ST.unreadable(doc)}), thickness: round(thickness),
       copper_layers: ST.copperLayers(doc, defs), layers: stack.layers, substacks: flex.substacks.map((s, i) => ({...s, layers: stack.substacks[i].layers.map(substackLayer)})), drill_pairs: stack.drillPairs || [],
       problems: ST.problems(stack.layers), presets: ST.PRESETS.map(x => ({id: x.id, label: x.label}))};
   }
@@ -749,6 +749,17 @@ globalThis.WaffleHeadless = (() => {
     for (const r of out.layers) for (const s of r.suggestions || []) suggestions.push({action: s.kind, layer: r.key, substack: r.stack, ...s});
     return {...out, ...(source ? {source} : {}), suggestions: suggestions.slice(0, 12)};
   }
+  // Given layers with the fields they leave out, taken from the layer they were: for copper the one named by its key or
+  // source, else the next one of the same type and name. A layer of another material keeps nothing of the old one.
+  function keepOmitted(ST, given, old) {
+    const left = new Set(old);
+    return given.map(l => {
+      const was = [...left].find(o => ST.isCopper(l) ? ST.isCopper(o) && o.key === (l.source ?? l.key) : o.type === l.type && o.name === l.name);
+      if (!was || l.material != null && l.material !== was.material) return l;
+      left.delete(was);
+      return {...was, ...l};
+    });
+  }
   function stackupChange(a) {
     const ST = need("WaffleStackup", "packages/pcb-stackup/stackup.js"), p = a.plan_only ? scratch() : mutable();
     const doc = board(p, a.document_id), defs = defsOf(p), old = ST.copperLayers(doc, defs);
@@ -759,7 +770,8 @@ globalThis.WaffleHeadless = (() => {
       const cu = layers.filter(ST.isCopper);
       cu.forEach((l, i) => { const key = ST.keyAt(i, cu.length), was = i === 0 ? "Top" : i === cu.length - 1 ? "Bottom" : key; if (old.includes(was)) l.source = was; });
     } else {
-      layers = JSON.parse(JSON.stringify(a.layers || ST.get(doc, defs).layers));
+      const now = ST.get(doc, defs).layers;
+      layers = JSON.parse(JSON.stringify(a.layers ? keepOmitted(ST, a.layers, now) : now));
       for (const l of layers) if (ST.isCopper(l) && l.source == null && old.includes(l.key)) l.source = l.key;
     }
     const planned = extras => { const r = ST.plan(doc, defs, layers, {moves: a.moves, drillPairs: a.drill_pairs, project: p, extras}); return r.ok ? r : fail(r.problems.join(" ")); };
@@ -792,7 +804,7 @@ globalThis.WaffleHeadless = (() => {
       if (!old && !s.layers && !s.flex_copper) fail(at + (s.id != null ? ".id " + JSON.stringify(s.id) + " is no substack of this board; a new one" : "") + " needs layers, or flex_copper for the ready-made flex build-up.");
       const shared = (key, where) => copper.find(c => c.key === key) || fail(where + (key == null ? " needs the key of the main copper layer it shares" : " " + JSON.stringify(key) + " is no copper layer of the main stack") + ": " + copper.map(c => c.key).join(", ") + ".");
       s.flex_copper?.forEach((key, k) => shared(key, at + ".flex_copper[" + k + "]"));
-      const layers = s.flex_copper ? ST.flexLayers(s.flex_copper, copper) : s.layers ? s.layers.map((l, k) => {
+      const layers = s.flex_copper ? ST.flexLayers(s.flex_copper, copper) : s.layers ? keepOmitted(ST, s.layers, old?.layers.filter(l => !ST.isCopper(l)) || []).map((l, k) => {
         if (!ST.isCopper(l)) return l;
         const main = shared(l.key, at + ".layers[" + k + "].key");
         const other = ["type", "name", "material", "thickness"].filter(f => l[f] != null && l[f] !== main[f]);

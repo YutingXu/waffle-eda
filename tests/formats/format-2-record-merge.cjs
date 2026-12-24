@@ -12,6 +12,7 @@ require("../../app/kernel/format2/format-2-closure.js");
 require("../../app/kernel/format2/folder-project-engine.js");
 require("../../app/packages/history-diff-merge/format-2-git.js");
 require("../../app/packages/history-diff-merge/merge3.js");
+require("../../app/packages/pcb-stackup/stackup.js");
 const F = globalThis.WaffleFormat2;
 const {mergeRecords, run} = globalThis.WaffleFormat2Git;
 const M3 = globalThis.WaffleMerge3;
@@ -111,6 +112,53 @@ async function reviewStage(inputs, formatVersion, document = sheet) {
   return (await run({bundle:{objects, revisions}, reviewStages:[{path, stages:["base", "ours", "theirs"]}]})).value;
 }
 
+// A board's stack is a settings row and a row per layer, so two branches can each change it and conflict in no row. The
+// merge asks for the rigid-flex module, reads the stack whole and refuses one that does not fit.
+const M = globalThis.WaffleFormat2Model, S = globalThis.WaffleStackup;
+const textOf = file => new TextDecoder().decode(F.serialize(file));
+function flexBoard(copper = 4) {
+  const project = Waffle.project("Flex", []), doc = project.documents.find(d => d.kind === "pcb"), stack = S.preset(copper);
+  delete stack.derived;
+  Object.assign(doc, {id: "board", outline: [[0, 0], [60, 0], [60, 20], [0, 20]], stackup: JSON.parse(JSON.stringify(stack))});
+  project.documents = [doc];
+  return textOf(M.fromEditor(project).files.find(({file}) => file.header.kind === "pcb").file);
+}
+function branch(base, change) {
+  const file = M.parse(base), doc = M.document(file, {name: "Board"}), next = JSON.parse(JSON.stringify(doc));
+  change(next);
+  return textOf(F.edit(file, M.documentEdits(file, next, {settings: true, settingsBefore: doc})));
+}
+const layerStack = count => doc => {
+  const known = new Set(doc.stackup.layers.map(l => l.key)), rows = S.preset(count).layers;
+  const plan = S.plan(doc, new Map(), rows.map(l => l.key && known.has(l.key) ? {...l, source: l.key} : l), {});
+  assert.deepEqual(plan.problems, []);
+  S.apply(doc, new Map(), plan);
+};
+const innerFlex = doc => { doc.stackup.substacks = [{id: "in", name: "Inner flex", flex: true, layers: S.flexLayers(["Inner 1", "Inner 2"], doc.stackup.layers.filter(S.isCopper))}]; };
+const halves = x => doc => { doc.stackup.regions = [[0, x], [x, 60]].map(([a, b], i) => ({id: i ? "at-" + x : "board", name: "Half " + (i + 1), stack: "main", points: [[a, 0], [b, 0], [b, 20], [a, 20]]})); };
+const base4 = flexBoard(), base2 = flexBoard(2);
+const misfits = [["inner flex and 2 layers", base4, innerFlex, layerStack(2), /Inner flex: copper layer .* must share a copper layer of the main stack/],
+  ["2 layers and inner flex", base4, layerStack(2), innerFlex, /must share a copper layer/],
+  ["both add the same inner layers", base2, layerStack(4), layerStack(4), /need a dielectric between them/]]
+  .map(([what, base, ours, theirs, reason]) => ({what, inputs: [base, branch(base, ours), branch(base, theirs)], reason}));
+for (const {what, inputs} of misfits) assert.equal(mergeRecords(...inputs).needs, "rigid-flex", what);
+const thickness = (key, value) => doc => { doc.stackup.layers.find(l => l.key === key).thickness = value; };
+const fitting = [base4, branch(base4, thickness("Top", .07)), branch(base4, innerFlex)];
+assert.equal(mergeRecords(fitting[0], fitting[1], fitting[0]).needs, undefined, "one side's stack needs no check");
+const grid = branch(base4, doc => { doc.grid = .1; }), outline = branch(base4, doc => { doc.outline[1][0] = doc.outline[2][0] = 61; });
+for (const [ours, theirs] of [[grid, outline], [fitting[1], outline], [fitting[2], branch(base4, doc => { doc.notes = ["Note"]; })]])
+  assert.ok(ours !== base4 && theirs !== base4 && !("needs" in mergeRecords(base4, ours, theirs)), "settings beside the stack need no check");
+require("../../app/packages/pcb-stackup/rigid-flex.js");
+for (const {what, inputs, reason} of misfits) {
+  const merged = mergeRecords(...inputs);
+  assert.equal(merged.text, null, what);
+  assert.match(merged.conflicts[0].label, reason, what);
+}
+for (const [ours, theirs] of [[1, 2], [2, 1]]) {
+  const merged = mergeRecords(fitting[0], fitting[ours], fitting[theirs]), {stackup} = M.document(M.parse(merged.text), {name: "Board"});
+  assert.deepEqual([merged.conflicts, stackup.substacks.length, stackup.layers.find(l => l.key === "Top").thickness], [[], 1, .07]);
+}
+
 require("../support/async-suite.cjs")(async () => {
   const competing = contents(sheet, label("item", {angle:3}), label("remove"));
   const review = await reviewStage([baseline, left, competing], "2.0");
@@ -125,6 +173,20 @@ require("../support/async-suite.cjs")(async () => {
   const cleanPart = reviewMerge(separate);
   assert.equal(cleanPart.conflicts.length, 0);
   assert.deepEqual(cleanPart.project.documents[0].items.map(({layer, angle}) => [layer, angle]), [["Bottom", 90]]);
+  // The merge view decides a stack as a whole, so a conflict in nothing but the stack opens there with both sides to choose.
+  const both = [base4, branch(base4, halves(20)), branch(base4, halves(40))];
+  assert.deepEqual(mergeRecords(...both).conflicts.map(c => [c.kind, c.fields]), [["documentSettings", ["value"]]]);
+  for (const inputs of [both, ...misfits.map(m => m.inputs)]) {
+    const stack = await reviewStage(inputs, "2.0", {...board, id: "board"});
+    assert.deepEqual([stack.exact, stack.atomic], [false, []]);
+    const result = reviewMerge(stack);
+    for (const side of ["ours", "theirs"]) {
+      const doc = M3.resolve(result, Object.fromEntries(result.conflicts.map(c => [c.id, side]))).documents[0];
+      assert.equal(WaffleRigidFlex.misfit(doc), "");
+    }
+  }
+  assert.equal((await reviewStage([both[0], both[1], branch(both[2], doc => { doc.notes = ["Theirs"]; })], "2.0", board)).exact, true,
+    "another setting in conflict needs the exact records");
   const partReview = await reviewStage([resistor(), resistor({...bottom, ...rotated}), resistor({angle:180_000_000_000})], "2.0", board);
   assert.equal(partReview.exact, false);
   assert.deepEqual(partReview.atomic.map(({owner, id, fields}) => ({owner, id, fields})),

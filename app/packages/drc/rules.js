@@ -2739,6 +2739,7 @@ globalThis.WaffleRules = (() => {
     // Rigid-flex: regions, bends, stiffeners (rigid-flex.js).
     let flexModel=null;
     try{flexModel=globalThis.WaffleRigidFlex?.regionsResolved(doc,defs);}catch(e){notes.push("Rigid-flex checks skipped: "+e.message);}
+    if(flexModel?.unreadable)notes.push(flexModel.unreadable+" The board was checked with a stack derived from its objects.");
     const flexBoard=!!flexModel?.flexBoard,flexTitles=types=>types.filter(active).map(t=>TYPES[t].title).join(", ");
     if(flexModel&&[...RIGID_FLEX].some(active)){
       const loose=flexBoard?[]:WaffleRigidFlex.unmarkedFlex(doc,defs),bendRules=flexTitles(["bendKeepout","bendCrossing","bendRadius"]);
