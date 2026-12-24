@@ -135,7 +135,7 @@ globalThis.WaffleFootprintEditor = (() => {
   // The tool rail: the tools as the rows of a list, one to a line with its key at the end (the chosen one pressed),
   // then what the editor adds under them (layers, grid, gates).
   function buildToolbar(ui, el, tools, ariaLabel, setTool) {
-    const K = globalThis.WaffleUIKit, bar = el("div", null, "ui-workspace-controls"), toolButtons = new Map(), letters = [];
+    const K = globalThis.WaffleUIKit, bar = el("div", null, "ui-workspace-controls"), toolButtons = new Map(), letters = []; bar.dataset.drawingBar = "";
     const rows = tools.map(([id, label, key]) => {
       const meta = el("span", null, "ui-row-meta"), b = K.row({title: label, meta, selected: false, run: () => setTool(id)});
       letters.push([b, label, key, meta]); b.setAttribute("aria-label", label); b.dataset.tool = id; toolButtons.set(id, b);
@@ -231,6 +231,7 @@ globalThis.WaffleFootprintEditor = (() => {
         return;
       }
       if (typing) { o.onTypingKey?.(e, k); return; }
+      if (k === "Tab" && (o.dragging() || o.getDrawing())) { e.preventDefault(); return; } // the keyboard stays until it is done
       if (k === "Enter") { if (o.onEnter()) e.preventDefault(); return; }
       if (k.startsWith("Arrow")) { e.preventDefault(); o.onArrow(k, e.shiftKey); return; }
       if (o.onExtra?.(e, k.toLowerCase(), mod) || mod || e.altKey) return;
@@ -1509,7 +1510,7 @@ globalThis.WaffleFootprintEditor = (() => {
     // Centre stage: 2D canvas + live interactive 3D preview pane with 2D / Split / 3D switcher.
     const canvas = el("canvas", null, "fe-canvas"); canvas.tabIndex = 0; canvas.setAttribute("aria-label", "Footprint canvas");
     const canvas3d = el("canvas", null, "fe-canvas-3d"); canvas3d.tabIndex = 0; canvas3d.setAttribute("aria-label", "Footprint 3D preview");
-    const pane3dBar = el("div", null, "fe-3d-bar");
+    const pane3dBar = el("div", null, "fe-3d-bar"); pane3dBar.dataset.drawingBar = "";
     pane3dBar.append(el("span", "3D Preview", "fe-3d-title"));
     const presets3d = [
       ["Iso", () => { cam3d = {...defaultCamera3D(fp()), yaw: -38, pitch: 34}; paint3D(); }],
@@ -1552,7 +1553,7 @@ globalThis.WaffleFootprintEditor = (() => {
     side.setAttribute("aria-label", "Footprint properties and checks");
     side.append(props, checks);
     const statusLine = el("div", null, "fe-status"), coords = el("span", null, "fe-coords"), hint = el("span", null, "fe-hint");
-    statusLine.append(coords, hint, viewSwitch);
+    statusLine.dataset.drawingBar = ""; statusLine.append(coords, hint, viewSwitch);
     const centre = el("div", null, "fe-centre"); centre.append(stageWrap, statusLine);
     const body = el("div", null, "ui-split-workspace ed-frame"), layout = el("div", null, "ed-body"); layout.append(bar, centre, side); body.append(layout);
     frame.mount(body);

@@ -144,6 +144,28 @@ const FRAME = {board: ".appbar,.editor-tabbar,.dock-tabs,.active-bar,.layer-bar,
       await reset(); await add.evaluate(n => { n.style.display = "grid"; }); await press(add); await palette.waitFor(); await key("Escape"); await palette.waitFor({state: "detached"}); await drawing("+, Escape");
       await add.focus(); await key("Enter"); await palette.waitFor(); await key("Escape"); await palette.waitFor({state: "detached"}); assert.ok(await add.evaluate(n => n === document.activeElement), "with a key, + keeps it"); await add.evaluate(n => { n.style.display = ""; });
     });
+    // The bars of the library editors stand around a drawing too: after a click there the keys reach it.
+    await check("library editors", async () => {
+      for (const [kind, tool, other] of [["Footprint", "pad", ["Layers", "2D"]], ["Symbol", "pin", []]]) {
+        await reset(); await run(async ({def, kind}) => { const h = WaffleNavHost; await WaffleLazy.need("WaffleLibraryPanelUI"); globalThis.ed = WaffleLibraryPanelUI["open" + kind + "Editor"]({currentProject: h.project, edit: h.edit, info: h.info}, def); }, {def: DEF, kind});
+        const dialog = page.locator("dialog.shell-dialog[open]"), button = id => dialog.locator('[data-tool="' + id + '"]'), canvas = dialog.locator("canvas").first(); await button(tool).waitFor(); await wait(400);
+        const has = () => canvas.evaluate(n => n === document.activeElement), angles = () => run(kind => { return kind === "Footprint" ? ed.draft.footprint.pads.map(p => p.angle || 0) : ed.model.pins.map(p => p.orientation || "left"); }, kind);
+        const box = await canvas.boundingBox(), mid = [box.x + box.width * .5, box.y + box.height * .3];
+        await press(button(tool)); assert.ok(await has(), kind + ": a tool gives the keyboard to the drawing, not to " + await at());
+        await page.mouse.move(...mid); await key("Space"); await page.mouse.click(...mid); await wait(150); const placed = await angles(); assert.equal(placed.length, 3, kind); assert.notEqual(placed[2], placed[0], kind + ": Space turns what is in the hand"); await key("Escape");
+        for (const name of other) { await press(dialog.locator("[data-drawing-bar] :is(button,summary)").filter({hasText: new RegExp("^" + name + "$")})); assert.ok(await has(), name + ": the keyboard is at " + await at()); }
+        if (kind === "Footprint") {
+          await press(dialog.locator(".fe-layers-list label").first()); assert.ok(await has(), "a layer's box: the keyboard is at " + await at()); await press(dialog.locator(".fe-layers-list input").first()); assert.ok(await has(), "a layer's box");
+          await press(dialog.getByLabel("Grid", {exact: true})); await key("Escape"); assert.ok(await has(), "a list, closed: the keyboard is at " + await at());
+        }
+        // Held Pan after a click on Select moves the view and not the pads; Tab in a drag leaves the keyboard where it is.
+        await key("ControlOrMeta+a"); await press(button("select")); const drawn = () => run(() => JSON.stringify(ed.model || ed.draft.footprint)), before = await drawn(), pan = async (x, y, held) => { await page.mouse.move(x, y); if (held) await page.keyboard.down("Space"); await page.mouse.down(); await page.mouse.move(x + 40, y + 30, {steps: 5}); };
+        await pan(...mid, true); await page.mouse.up(); await page.keyboard.up("Space"); await wait(); assert.equal(await drawn(), before, kind + ": Space held pans");
+        await pan(mid[0] + 40, mid[1] + 30, false); await key("Tab"); assert.ok(await has(), kind + ": Tab in a drag gives the keyboard to " + await at()); await key("Escape"); await page.mouse.up(); assert.equal(await drawn(), before);
+        await key("Tab"); assert.equal(await has(), false, "at rest Tab moves on");
+        await button("select").focus(); await key("Enter"); assert.ok(await button("select").evaluate(n => n === document.activeElement), "a tool pressed with a key keeps the keyboard");
+      }
+    });
     // No click follows a press that ends somewhere else.
     await check("released off the control", async () => {
       const drag = async (locator, dx, dy) => { const b = await locator.boundingBox(), x = b.x + b.width / 2, y = b.y + b.height / 2; await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + dx, y + dy, {steps: 6}); await page.mouse.up(); await wait(200); };
