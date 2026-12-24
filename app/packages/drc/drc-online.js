@@ -16,6 +16,10 @@ globalThis.WaffleDRCOnline = (() => {
   // (creepage.js regionFeatures) measures poured regions too, so a pour that refills closer to a mains net
   // shows its marker without another edit.
   const COPPER_TYPES = new Set(["polygonConnect", "returnPath", "creepage"]);
+  // Checks that ask anywhere on the board which layers carry poured copper and of which nets (the plane nearest a track,
+  // the reference layers of a via): when that changes, they run once on the whole board.
+  const CARRIER_TYPES = new Set(["currentCapacity", "returnPathVia"]);
+  const carriersOf = doc => [...new Set(WaffleCopper.regions(doc).map(r => r.layer + ":" + (r.net || "")))].sort().join("\n");
   // Each pour polygon's regions, as the board lists them.
   function regionsBy(doc) {
     const by = new Map();
@@ -322,7 +326,7 @@ globalThis.WaffleDRCOnline = (() => {
     const keepouts = globalThis.WafflePCBDraw?.keepoutViolations;
     const readsCopper = rules?.list?.some(r => r.enabled !== false &&
       ((polygons && r.type === "polygonConnect") || (paths && r.type === "returnPath") || (creepage && r.type === "creepage") ||
-        (keepouts && r.type === "clearance")));
+        (keepouts && r.type === "clearance") || CARRIER_TYPES.has(r.type)));
     const copper = readsCopper ? (hint?.pours ?? JSON.stringify(doc.pcbDrawing?.pours)) : undefined;
     return {doc, project:hint?.project, defs:hint?.library ?? defs, geometry, copper, polygons, paths};
   }
@@ -650,7 +654,7 @@ globalThis.WaffleDRCOnline = (() => {
     const initState = (doc, defs, rules, rulesSig, deps, extra) => {
       const plane = planeKeeper(doc, defs);
       features?.layers(extra.stackKeys);
-      return state = {rulesSig, rulesObj: rules, lib: defs, ...deps, ...extra, certs: null, plane, planeSig: plane.text(), order: boardOrder(doc)};
+      return state = {rulesSig, rulesObj: rules, lib: defs, ...deps, ...extra, certs: null, plane, planeSig: plane.text(), carriers: carriersOf(doc), order: boardOrder(doc)};
     };
     // journal: the one this pass reads the board's edits from, for checks that cache on its versions
     // (Current Capacity's PDN currents).
@@ -803,6 +807,11 @@ globalThis.WaffleDRCOnline = (() => {
       // A refill refreshes the board-wide checks that read poured copper.
       // Local edit slices leave those findings to the final whole-board pass.
       const copperChanged = state.copper !== deps.copper;
+      const carriers = copperChanged ? carriersOf(doc) : state.carriers;
+      if (carriers !== state.carriers) {
+        state.carriers = carriers;
+        for (const t of types()) if (CARRIER_TYPES.has(t) && state.compiled.byType[t]?.length) state.capped.add(t);
+      }
       // Polygon Connect and Return Path read the copper and the items themselves, not the extracted board
       // features (only Creepage Distance does): an empty extraction spares a pass over the board.
       const copperGeo = () => types().includes("creepage") && state.compiled.byType.creepage?.length || !R().kit?.extract ? null : {geo: R().kit.extract(WaffleCopper.part(doc, []), defs)};

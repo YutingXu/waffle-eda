@@ -123,8 +123,9 @@ globalThis.WaffleCopper = (() => {
     if (marked) setUnverified(drawing, marked);
   }
   // Removes the copper of the pours `ids` with its evidence; without ids, of every pour that is deleted, shelved or a
-  // cutout. pcbDrawing becomes a new object: the undo journal still holds the one before. Returns what an edit
-  // declares for it ({items, fields}, WaffleUndoStore.record), or null when there was nothing to remove.
+  // cutout. pcbDrawing stays the object it is, so the undo journal counts a change of the copper and not of the
+  // board's settings, which every whole-board check would read again. Returns what an edit declares for it
+  // ({items, fields}, WaffleUndoStore.record), or null when there was nothing to remove.
   function drop(doc, ids) {
     const d = doc?.pcbDrawing, marked = unverified(d) || NONE;
     if (!d) return null;
@@ -135,13 +136,11 @@ globalThis.WaffleCopper = (() => {
     const all = Object.entries(d.pourSignatures || {}), signatures = all.filter(([id]) => !ids.has(id));
     if (!items.length && left.length === (d.pours?.length || 0) && signatures.length === all.length && !marked.some(id => ids.has(id))) return null;
     for (const i of items) delete i.copperBasis;
-    const next = {...d};
-    if (left.length) next.pours = left; else { delete next.pours; delete doc.sourcePourSignature; }
-    if (!left.some(r => r.polygon == null)) delete next.importedPourSignature;
-    if (signatures.length) next.pourSignatures = Object.fromEntries(signatures);
-    else { delete next.pourSignatures; delete next.pourSignatureVersion; }
-    if (marked.length) setUnverified(next, marked.filter(id => !ids.has(id)));
-    doc.pcbDrawing = next;
+    if (left.length) d.pours = left; else { delete d.pours; delete doc.sourcePourSignature; }
+    if (!left.some(r => r.polygon == null)) delete d.importedPourSignature;
+    if (signatures.length) d.pourSignatures = Object.fromEntries(signatures);
+    else { delete d.pourSignatures; delete d.pourSignatureVersion; }
+    if (marked.length) setUnverified(d, marked.filter(id => !ids.has(id)));
     return {items, fields: ["pcbDrawing", "sourcePourSignature"]};
   }
   // Whether a save has evidence of this board's copper to write again over the values it rounds.

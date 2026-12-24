@@ -3,11 +3,12 @@
 // make online DRC re-run every check on the board (its copper dependency is the whole pours list). Now
 // only Polygon Connect, Return Path and Creepage Distance run again, and the result equals a full check.
 // A check near an edit reads the poured copper of the whole board, also of a pour far from the edit.
+// A pour's delete or shelve is such an edit, though its copper goes with it.
 // Run: scripts/test-jsc.sh drc-pour-scope   (or node tests/checks/drc-pour-scope.cjs)
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "nav-common", "spatial", "board-shape", "stackup", "pcb-pours", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals",
-  "rules", "viastack", "polygon-pour", "connectivity", "drc", "checks", "drc-view", "undo-store", "ipc2152", "via-fence", "si", "return-path"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "rules", "viastack", "polygon-pour", "connectivity", "drc", "checks", "drc-view", "undo-store", "ipc2152", "via-fence", "si", "return-path", "board-edit", "edit-selection"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
 const V = WaffleDRCView, PP = WafflePolygonPour, R = WaffleRules;
 const defs = new Map(WaffleParts.catalogue.map(p => [p.id, p]));
@@ -75,6 +76,14 @@ try {
     assert.equal(near.mode, "incremental", what);
     assert.deepEqual(found(near), found(full), what + ": the check near the edit equals a full check");
     assert.equal(found(full).length, expected, what);
+    // Made a cutout, the pour takes its copper off the layer with the edit: no plane is left, far from it too.
+    const pour = board.items.at(-1);
+    pour.cutout = true;
+    const {copper} = WaffleBoardEdit.settle(board, project, lib, {touched: [{doc: board, items: [pour]}]});
+    U.touch(project, [{doc: board, items: [pour]}, {doc: board, ...copper}]); U.sync(project);
+    const without = found(E.update(board, lib, rules, hint(E.at())));
+    assert.deepEqual(without, found(V.online().update(board, lib, rules, hint(null))), what + ": the only pour of a layer far from it goes");
+    assert.equal(without.length, 1, what);
     U.reset();
   };
   // A 1 mm track carries 2.68 A over a plane and 2.00 A without one.
@@ -84,4 +93,44 @@ try {
     {id: "t", kind: "track", net: "A", layer: "Top", width: .2, points: [[5, 20], [10, 20]]}, {id: "u", kind: "track", net: "A", layer: "Bottom", width: .2, points: [[10, 20], [10, 30]]}];
   online("Return Path Via", "returnPathVia", "Inner 1", via, {distance: 2}, v => { v.y = 20.01; }, 0);
   console.log("ok - a check near an edit reads the copper of a pour far from it");
+}
+
+// Deleting or shelving a pour takes its copper off the board with the edit (board-edit.js settle). To the journal that
+// is a change of the copper and not of the board's settings, so the online check, Undo's too, stays near the edit.
+{
+  const U = WaffleUndoStore, project = Waffle.project("Gone"), board = Waffle.sheet("pcb", "Gone"), lib = new Map();
+  project.documents = [board]; project.library = [];
+  board.outline = rect(0, 0, 70, 40);
+  const gnd = (id, pourIndex, points) => ({...PP.make(points, {net: "GND", layer: "Top", pourIndex, removeDeadCopper: false}), id});
+  board.items = [gnd("a", 0, rect(2, 2, 12, 12)), gnd("b", 1, rect(30, 2, 60, 12)),
+    ...[20, 20.25].map((y, k) => ({id: "t" + k, kind: "track", layer: "Top", net: "N" + k, width: .2, points: [[5, y], [50, y]]}))];
+  PP.apply(board, lib, {project});
+  U.reset(); U.touch(project); U.sync(project);
+  const E = V.online(), rules = R.defaults(), hint = from => {
+    const v = U.documentVersions(board, project, true), ch = U.changed(board, from, 8192);
+    return {from, to: ch.seq, ids: from == null ? null : ch.ids, items: from == null ? null : ch.items, outer: [v.floor, v.outer, v.project, v.parameters, v.library].join("/"),
+      library: v.library, pours: v.pours, floor: v.floor, project, journal: U};
+  };
+  const found = r => r.violations.map(v => JSON.stringify([v.type, v.id, v.otherId, v.title])).sort();
+  const check = what => {
+    const near = E.update(board, lib, rules, hint(E.at())), full = found(V.online().update(board, lib, rules, hint(null)));
+    assert.equal(near.mode, "incremental", what);
+    assert.deepEqual(found(near), full, what + ": equals a full check");
+    assert.ok(full.length, what);
+  };
+  E.update(board, lib, rules, hint(null));
+  for (const [what, change] of [
+    ["delete", item => WaffleEditSelection.remove(project, board, lib, [item]).touched],
+    ["shelve", item => { item.shelved = true; return [{doc: board, items: [item]}]; }]]) {
+    const history = [], future = [], before = U.mark(project), touched = change(board.items[0]), r = WaffleBoardEdit.settle(board, project, lib, {touched});
+    assert.deepEqual(board.pcbDrawing.pours.map(g => g.polygon), ["b"], what);
+    U.checkpoint(history, future, before, what);
+    U.touch(project, [...touched, {doc: board, ...r.copper}]); U.sync(project);
+    check(what);
+    U.jump(history, future, U.mark(U.root()), -1);
+    assert.deepEqual(board.pcbDrawing.pours.map(g => g.polygon), ["a", "b"], "Undo " + what);
+    check("Undo " + what);
+  }
+  U.reset();
+  console.log("ok - deleting or shelving a pour, and its Undo, check the board near the edit");
 }

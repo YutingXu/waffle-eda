@@ -103,10 +103,11 @@ assert.ok(sm.strokes.length&&sm.fills.length,"schematic mask: wires and pins of 
 function A_net(d){return Waffle.connectivity(d,pdefs).nets.find(n=>n.name&&n.name!=="GND")?.name||"GND";}
 console.log("PASS Un-Route all/net/connection/component/room (pad-to-pad, vias, locked kept) and the net highlight mask.");
 
-{ // The mask is cut for the copper the board has: not for the stored copper of a pour that is deleted.
+{ // The mask is cut for the copper the board has: not for the stored copper of a pour that is deleted or shelved.
   require("../../app/packages/pcb-pours/pcb-pours.js");
   const R=WafflePCBPours,square=x=>[[x,0],[x+10,0],[x+10,10],[x,10]],own=(id,x)=>({...R.region([square(x)],"Top","GND"),polygon:id});
-  const doc={id:"m",kind:"pcb",items:[{id:"b",kind:"polygon",layer:"Top",net:"GND",points:square(20)}],pcbDrawing:{annotations:{},pours:[own("a",0),own("b",20),R.region([square(40)],"Top","GND")]}};
+  const doc={id:"m",kind:"pcb",items:[{id:"b",kind:"polygon",layer:"Top",net:"GND",points:square(20)},{id:"s",kind:"polygon",layer:"Top",net:"GND",shelved:true,points:square(60)}],
+    pcbDrawing:{annotations:{},pours:[own("a",0),own("b",20),own("s",60),R.region([square(40)],"Top","GND")]}};
   const fills=[],masks=[],saved={Path2D:globalThis.Path2D,document:globalThis.document,WafflePCBPours:R};
   const ctx=()=>new Proxy({},{get:(t,k)=>k==="getTransform"?()=>({a:1,b:0,c:0,d:1,e:0,f:0}):k==="clearRect"?()=>masks.push(1):t[k]??(()=>{}),set:(t,k,v)=>(t[k]=v,true)});
   const canvas=()=>({width:80,height:60,getContext:ctx});
@@ -119,7 +120,10 @@ console.log("PASS Un-Route all/net/connection/component/room (pad-to-pad, vias, 
     const draw=()=>{const c=ctx();renderer(doc,{}).overlay(new Proxy(c,{get:(t,k)=>k==="canvas"?canvas():t[k]}),{scale:1});};
     draw();assert.deepEqual(fills,["b","none"]);
     draw();assert.equal(masks.length,1,"the same copper makes no new mask");
-    assert.equal(K.maskShapes(doc,defs,"GND").fills.length,0,"a poured pour is cut by its copper, not its outline");
+    const outlines=()=>K.maskShapes(doc,defs,"GND").fills.map(f=>f.poly);
+    assert.deepEqual(outlines(),[square(60)],"a poured pour is cut by its copper, one without copper on the board by its outline");
+    WaffleCopper.drop(doc);
+    assert.deepEqual(outlines(),[square(60)],"the same once the next edit has removed the left copper");
   }finally{Object.assign(globalThis,saved);}
 }
 
