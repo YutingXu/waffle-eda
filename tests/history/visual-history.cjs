@@ -245,6 +245,30 @@ assert.deepEqual(branched,newTip);
   console.log("PASS compact table history previews, labels, exact peer guards and guarded Undo and forks");
 }
 
+{
+  // A pour's copperBasis says which copper was made from which inputs. Repour All after the preview made other copper of the
+  // same inputs: the restore leaves that basis whole, since the reviewed inputs beside the new copper would vouch for it.
+  const project=Waffle.project("Pour basis"), board=project.documents.find(d=>d.kind==="pcb");
+  const via={id:"via",kind:"via",layer:"Multi",net:"SIG",x:20,y:10,diameter:.65,drill:.3};
+  const pour={id:"pour",kind:"polygon",layer:"Top",net:"GND",points:[[1,1],[39,1],[39,29]],copperBasis:{inputs:"at 20",contours:"imported"}};
+  board.items=[via,pour];
+  U.reset(project);
+  const target=copy(project);
+  target.documents.find(d=>d.id===board.id).items=[{...via,x:25},{...pour,copperBasis:{inputs:"at 25",contours:"poured at 25"}}];
+  const plan=E.plan(project,target), baseline=U.reviewMark(project), before=U.mark(project);
+  pour.copperBasis={inputs:"at 20",contours:"poured at 20"};U.record(project);
+  const host={project:()=>project,docById:()=>board,edit(fn){fn();return true;}};
+  // The refill's own record is no edit: a step reads as what the user did.
+  const label=()=>WaffleHistoryPanel.summarize(U.changes(before,U.mark(project))).label;
+  assert.equal(label(),"No visible change");
+  assert.deepEqual(E.restore(host,plan,"Restore",U.sinceReview(baseline)),{applied:1,preserved:1});
+  assert.equal(via.x,25);
+  assert.deepEqual(pour.copperBasis,{inputs:"at 20",contours:"poured at 20"});
+  U.record(project);
+  assert.equal(label(),"Move via");
+  via.x=20;pour.points=pour.points.map(([x,y])=>[x+1,y]);U.record(project);
+  assert.equal(label(),"Move pour");
+}
 
 {
   // Older IDs and an occupied address must both block a stale write. A sibling
