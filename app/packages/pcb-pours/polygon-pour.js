@@ -5268,7 +5268,8 @@ globalThis.WafflePolygonPour=(()=>{
       }
       a=Math.imul(a^place,16777619);b=Math.imul(b^place,0x5bd1e995);b^=b>>>15;
     }
-    return {ids,pattern:ids.length?(a>>>0)*2097152+((b>>>0)>>>11):0};
+    // (a copy: the pushed array has room for 17)
+    return {ids:ids.slice(),pattern:ids.length?(a>>>0)*2097152+((b>>>0)>>>11):0};
   }
   // The inputs of a solve, grouped by content: an input's key is a number made from its ring, class,
   // sign, tag pattern and the values of its arcs (equal inputs have equal keys; areaDifference compares
@@ -5284,28 +5285,21 @@ globalThis.WafflePolygonPour=(()=>{
         for(let i=0;i<words;i++){const x=ring[i];a=Math.imul(a^x,16777619);b=Math.imul(b^x,0x5bd1e995);b^=b>>>15;}
         info.h1=a;info.h2=b;indexedPrimitives+=words/2;
       }
-      // The key is made again only when the class, sign, tags or the values of their arcs differ
-      // from the ones it was made with (a kept shape's tags are always its own).
-      const v=info.arcValues;
-      let same=!!v&&(kept||info.tags===shape.tags)&&info.cls===shape.cls&&info.sign===shape.sign&&v.length===3*arcIds.length;
-      for(let i=0;same&&i<arcIds.length;i++){const t=3*arcIds[i];same=v[3*i]===arcs[t]&&v[3*i+1]===arcs[t+1]&&v[3*i+2]===arcs[t+2];}
-      if(!same){
-        const values=new Array(3*arcIds.length);
-        let a=info.h1,b=info.h2;
-        const mix=x=>{a=Math.imul(a^x,16777619);b=Math.imul(b^x,0x5bd1e995);b^=b>>>15;};
-        mix(shape.cls|0);mix(shape.sign|0);mix(pattern/2097152|0);mix(pattern|0);
-        for(let i=0;i<arcIds.length;i++)for(let j=0;j<3;j++){
-          const x=arcs[3*arcIds[i]+j];values[3*i+j]=x;
-          areaBits[0]=x===0?0:x!==x?NaN:x;mix(areaWords[0]);mix(areaWords[1]);
-        }
-        info.shapeKey=(a>>>0)*2097152+((b>>>0)>>>11);
-        info.arcValues=values;if(!kept)info.tags=shape.tags;info.cls=shape.cls;info.sign=shape.sign;
+      // The key is mixed again at every solve, from what is remembered of the ring and the tag pattern. It is not
+      // remembered itself, not even for a kept shape, whose words never change: its tags are numbers in the
+      // solve's own arc table, and the same number can name another arc in the next one.
+      let a=info.h1,b=info.h2;
+      const mix=x=>{a=Math.imul(a^x,16777619);b=Math.imul(b^x,0x5bd1e995);b^=b>>>15;};
+      mix(shape.cls|0);mix(shape.sign|0);mix(pattern/2097152|0);mix(pattern|0);
+      for(let i=0;i<arcIds.length;i++)for(let j=0;j<3;j++){
+        const x=arcs[3*arcIds[i]+j];
+        areaBits[0]=x===0?0:x!==x?NaN:x;mix(areaWords[0]);mix(areaWords[1]);
       }
-      const key=info.shapeKey;
-      const record={shape,arcIds,box:info.box,k:records.length};
-      let group=groups.get(key);
-      if(!group)groups.set(key,group=[]);
-      group.push(record);records.push(record);primitives+=words/2;
+      const key=(a>>>0)*2097152+((b>>>0)>>>11),record={shape,arcIds,box:info.box,k:records.length};
+      // (most groups are of one record: an array made with it has room for one, a pushed one for 17)
+      const group=groups.get(key);
+      if(group)group.push(record);else groups.set(key,[record]);
+      records.push(record);primitives+=words/2;
     }
     return {groups,records,primitives,indexedPrimitives,arcs};
   }
