@@ -279,6 +279,14 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
   assert.ok(!out.warnings.some(w => /stroke font/.test(w)));
   const named = JSON.parse(JSON.stringify(doc)); named.stackup.regions[0].name = "\u67d4\u6027";
   assert.ok(F.build({...p, documents: [named]}, named, {date}).warnings.some(w => /^Characters missing from the stroke font/.test(w)));
+  // A stack that can't be read says so and keeps the regions that can be; a shape that can't be used is counted.
+  const newer = JSON.parse(JSON.stringify(doc)); newer.stackup.version = 99;
+  const derived = F.build({...p, documents: [newer]}, newer, {date});
+  assert.ok(derived.warnings.some(w => /saved by a newer version of Waffle\. These outputs use a stack derived from the board\.$/.test(w)), derived.warnings.join("\n"));
+  assert.ok(file(derived, ".GM15"));
+  const odd = JSON.parse(JSON.stringify(doc)); odd.stackup.bends = [...odd.stackup.bends || [], {id: "bx", name: "BX", a: [1, 1], angle: 90, radius: 1}];
+  assert.ok(F.build({...p, documents: [odd]}, odd, {date}).warnings.includes("Saved without a usable shape and not plotted: 1 bend line."));
+  assert.ok(!out.warnings.some(w => /derived from the board|usable shape/.test(w)));
   // The notes stand under the board, flush left and no wider than it.
   const block = out.model.layers.get("Rigid-flex regions").filter(f => f.text && f.points[0][1] > 21).flatMap(f => f.points);
   assert.ok(block.length > 1000 && Math.min(...block.map(q => q[0])) >= -.1 && Math.max(...block.map(q => q[0])) <= 60);

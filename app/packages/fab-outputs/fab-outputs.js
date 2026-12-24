@@ -789,8 +789,8 @@ globalThis.WaffleFabOutputs = (() => {
     const extents = outline.length ? A.bounds(outline) : A.docBounds(doc, defs);
     // Rigid-flex (rigid-flex.js): coverlay and stiffener layers and the region drawing.
     let flex = null;
-    const {unreadable: reason} = globalThis.WaffleStackup || {}, unreadable = reason?.(doc);
-    if (unreadable) note("The layer stack could not be read, so nothing in these outputs shows its flex regions, coverlay or stiffeners: " + unreadable);
+    const unreadable = globalThis.WaffleStackup?.unreadable(doc);
+    if (unreadable) note(unreadable + " These outputs use a stack derived from the board.");
     try { flex = globalThis.WaffleRigidFlex?.fabLayers?.(doc, defs, {project, drawing: regionDrawingNumber(layers, optInMechanical)}) || null; } catch (e) { note("Rigid-flex layers were omitted: " + e.message); }
     if (flex) {
       for (const L of flex.layers) layers.set(L.key, L.labels ? [...L.features, ...drawingText(L.labels, flex.notes, extents || [0, 0, 0, 0], note)] : L.features);

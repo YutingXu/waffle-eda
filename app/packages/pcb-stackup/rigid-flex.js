@@ -1053,7 +1053,8 @@ globalThis.WaffleRigidFlex = (() => {
       const list = R.stiffeners.filter(s => s.side === side);
       if (list.length) out.push({...filmLayer(side + " stiffener"), features:list.map(s => ({t:"region", fn:null, points:s.points, stiffener:{name:s.name, material:s.material, thickness:s.thickness}}))});
     }
-    if (!R.flexBoard) return out.length ? {layers:out, regionAt:R.regionAt, split:false, notes:[], warnings, coverOpenings, resolved:R} : null;
+    if (R.skipped) warnings.push("Saved without a usable shape and not plotted: " + R.skipped + ".");
+    if (!R.flexBoard) return out.length || warnings.length ? {layers:out, regionAt:R.regionAt, split:false, notes:[], warnings, coverOpenings, resolved:R} : null;
     const uncovered = coverageProblem(R), gone = R.coverage.gone;
     if (uncovered) warnings.push(uncovered);
     if (gone.length) warnings.push("Outside the board outline and not plotted: board region" + (gone.length === 1 ? " " : "s ") + gone.join(", ") + ".");
