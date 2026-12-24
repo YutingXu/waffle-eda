@@ -3,7 +3,7 @@
 // stacked traces, track ends in bend zones, bend-to-rigid transition, stiffener gap,
 // overlapping bend zones, bend lines that cannot fold, and coverlay webs.
 const assert=require("node:assert/strict");
-for(const m of ["model","vectorize","pcb-text-rich","pcb-text","board-shape","rules","impedance","stackup","rigid-flex","flex-drc","mask-openings"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+for(const m of ["model","vectorize","pcb-text-rich","pcb-text","board-shape","rules","impedance","stackup","rigid-flex","flex-drc","mask-openings","polygon-pour"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const S=WaffleStackup,RF=WaffleRigidFlex,R=WaffleRules,A=Waffle;
 const TYPES=["flexRouting","flexBuild"];
 
@@ -77,6 +77,17 @@ assert.ok(R.categories.includes("Rigid-Flex"));
   const out=R.drc(doc,new Map([["fp",fp]]),rules,{types:["flexBuild"]});
   assert.deepEqual(out.violations.map(v=>[v.id,v.severity]),[["J1","warning"]]);
   assert.match(out.violations[0].detail,/0\.150 mm of coverlay/);
+}
+// A region left with little coverlay is reported once for its side; beside a solder mask, artwork on the mask layer opens none.
+{
+  const cover=(id,x0,x1)=>({id,kind:"graphic",layer:"Top mask",closed:true,fill:true,width:0,points:[[x0,-1],[x1,-1],[x1,31],[x0,31]]});
+  const drc=doc=>R.drc(doc,new Map(),rules,{types:["flexBuild"]}).violations.map(v=>[v.title,v.severity,v.detail]);
+  const rigidFlex=board();rigidFlex.items.push(cover("c",29,71));assert.deepEqual(drc(rigidFlex),[]);
+  const fpc=A.sheet("pcb","FPC");fpc.outline=[[0,0],[100,0],[100,30],[0,30]];
+  fpc.stackup=S.normalize({version:1,main:{name:"FPC",flex:true},layers:S.flexLayers(["Top","Bottom"],S.preset(2).layers.filter(S.isCopper))});
+  fpc.items.push(cover("c",0,74));assert.deepEqual(drc(fpc),[]);
+  fpc.items[0]=cover("c",0,80);const [found,...more]=drc(fpc);
+  assert.deepEqual(more,[]);assert.deepEqual(found.slice(0,2),["Coverlay on Board (Top)","warning"]);assert.match(found[2],/leave 20% of the coverlay/);
 }
 // A track passing a back-drilled via on its back-drilled layer does not need a teardrop there.
 {

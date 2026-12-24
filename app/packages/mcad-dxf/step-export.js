@@ -802,7 +802,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const places = refresh ? placesOf(doc, inputs.defs, datum) : inputs.places;
     const bores = o.copper && refresh ? [...view.bores()] : inputs.bores;
     const artwork = prepareArtwork(project, doc, o, () => {});
-    const result = yield* artworkLayers(datum, places, bores, o, artwork, () => {}, pause);
+    const result = yield* artworkLayers(datum, places, bores, o, artwork, () => {}, pause, side => WaffleRigidFlex.coverlayOpenings(doc, inputs.defs, side, {project}));
     artwork?.view.assertCurrent();
     return result;
   }
@@ -824,7 +824,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     } catch (error) { note("Copper and silkscreen could not be analysed: " + error.message); }
     return null;
   }
-  function* artworkLayers(datum, places, bores, o, artwork, note, pause) {
+  function* artworkLayers(datum, places, bores, o, artwork, note, pause, coverlayOpenings) {
     const layers = [], layerWarnings = [];
     if (!artwork) return {layers, layerWarnings};
     const {view, copper} = artwork;
@@ -834,8 +834,9 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
 
     // zOf gives the layer's height in one stack: a feature across regions of different stacks is cut at their seam.
     const main = {copper: datum.copper, body: datum.substrate, foil: {Top: "Top", Bottom: "Bottom"}}, stacks = places?.list || [main];
-    function* add(name, key, kind, side, color, zOf, everywhere = true) {
-      if (!stacks.some(zOf) || requested && !requested.has(key)) return;
+    // extra: () => prisms that lie beside the film's own shapes.
+    function* add(name, key, kind, side, color, zOf, everywhere = true, extra = null) {
+      if (!stacks.some(zOf) && !extra || requested && !requested.has(key)) return;
       const lost = new Set();
       const solids = (feature, area, cut, artwork) => places ? places.cut(area, zOf).flatMap(({area, z}) => {
         if (!z) lost.add(feature);
@@ -870,6 +871,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         }
         if (pause?.()) { yield; view.assertCurrent(); }
       }
+      if (extra) prisms.push(...extra());
       if (prisms.length) layers.push({name, key, kind, side, color, prisms});
       if (lost.size && everywhere) {
         // The land of a drill is on every layer the board has where it is; any other shape is missing something.
@@ -887,9 +889,12 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       for (const [i, [side, key]] of bare.entries()) if (!bare.slice(0, i).some(b => b[1] === key))
         yield* add(key + " copper", key, "copper", side, COLORS.copper, s => s.foil.Top === key || s.foil.Bottom === key ? s.copper.get(key) : null, false);
       // The viewport's mask stencil uses the opening film on the same face.
-      if (o.maskOpenings) {
-        yield* add("Top mask openings", "Top mask", "opening", "Top", COLORS.copper, foil("Top"));
-        yield* add("Bottom mask openings", "Bottom mask", "opening", "Bottom", COLORS.copper, foil("Bottom"));
+      if (o.maskOpenings) for (const side of ["Top", "Bottom"]) {
+        // Where a coverlay covers the copper its own openings show it (rigid-flex.js), not the solder mask film's.
+        const height = foil(side), covered = s => !!s.regions?.[0].coverlay[side], under = s => covered(s) ? height(s) : null;
+        const openings = coverlayOpenings && stacks.some(covered) ? () => coverlayOpenings(side).flatMap(({poly}) =>
+          places.cut(resolvedArea([polyLoop(poly)]), under).flatMap(({area, z}) => z ? areaPrisms(area, null, z, undefined, true) : [])) : null;
+        yield* add(side + " mask openings", side + " mask", "opening", side, COLORS.copper, openings ? s => covered(s) ? null : height(s) : height, !openings, openings);
       }
       if (datum.copper.size > 2) note(bare.length ? "Inner copper layers are exported only where they are the outside of a flex region." : "Inner copper layers are not exported.");
       if (copper?.state === "filled") note("Copper pours out of date in the design were filled again for this export; the design file still holds the older copper.");

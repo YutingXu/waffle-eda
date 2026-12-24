@@ -377,16 +377,16 @@ globalThis.WaffleFabOutputs = (() => {
       (c.imported.fresh ? " (the board is unchanged since import)." : " (the board has changed since import)."));
     return out;
   }
-  // Physical copper stack, top to bottom. The stored layer stack lists every
-  // copper layer, used or not; without one the stack is Top, Inner 1 to the
-  // deepest inner layer used, and Bottom (WaffleStackup.derive).
+  // Physical copper stack, top to bottom: the layers of the stack the board is made with
+  // (rigid-flex.js builtStack), with copper on them or not; without a stored stack Top, Inner 1
+  // to the deepest inner layer used, and Bottom (WaffleStackup.derive).
   function copperStack(doc, defs, used) {
     const S = globalThis.WaffleStackup;
     if (S?.copperLayers) {
       try {
-        const saved = S.stored(doc), resolved = saved || S.derive(doc, defs);
+        const saved = S.stored(doc), resolved = saved ? globalThis.WaffleRigidFlex?.builtStack(doc, defs, saved) ?? saved : S.derive(doc, defs);
         const keys = resolved.layers.filter(S.isCopper).map(l => l.key);
-        if (keys.length >= 2 && keys.every(copper)) return {keys, stored: !!saved, resolved};
+        if (keys.length && keys.every(copper)) return {keys, stored: !!saved, resolved};
       } catch { /* fall through to the derived stack */ }
     }
     const deepest = Math.max(0, ...[...used].map(l => /^Inner (\d+)$/.exec(l)).filter(Boolean).map(m => +m[1]));
@@ -492,8 +492,7 @@ globalThis.WaffleFabOutputs = (() => {
     copperFor(doc, defs, project, options?.pourFill === "stored" ? "stored" : options?.pourFill === "defer");
   function admitCopper(doc, defs, cu) {
     // Copper layers referenced by the design (checked against the stack below).
-    const names = new Set(["Top", "Bottom"]);
-    const refs = new Map(), mark = o => { for (const l of [o?.layer, o?.fromLayer, o?.toLayer]) if (copper(l)) { names.add(l); refs.set(l, (refs.get(l) || 0) + 1); } };
+    const refs = new Map(), mark = o => { for (const l of [o?.layer, o?.fromLayer, o?.toLayer]) if (copper(l)) { refs.set(l, (refs.get(l) || 0) + 1); } };
     const seen = new Set();
     for (const i of doc.items) {
       mark(i);
@@ -501,9 +500,9 @@ globalThis.WaffleFabOutputs = (() => {
     }
     const pours = cu.state === "pending" ? "pending" : cu.regions.length ? "current" : "none";
     if (pours === "current") for (const r of cu.regions) mark(r);
-    const physical = copperStack(doc, defs, names), stack = physical.keys;
-    const missing = [...names].filter(l => !stack.includes(l));
-    return {physical, stack, pours, missing, layerIssues:missing.map(l => ({kind:"layer", layer:l, count:refs.get(l) || 0, action:"omitted"}))};
+    const physical = copperStack(doc, defs, refs.keys()), stack = physical.keys;
+    const missing = [...refs.keys()].filter(l => !stack.includes(l));
+    return {physical, stack, pours, missing, layerIssues:missing.map(l => ({kind:"layer", layer:l, count:refs.get(l), action:"omitted"}))};
   }
   function enforceLayers(layerIssues) {
     if (layerIssues.length) {
@@ -914,10 +913,12 @@ globalThis.WaffleFabOutputs = (() => {
   // top = L1, so rigid-flex substacks that share master copper keep the
   // master numbering. Fixed values are the fallback without stackup.js.
   const layerInfoOf = (model, key) => { try { return globalThis.WaffleStackup?.layerInfo?.(model.doc, key, model.defs, model.physicalStack) || null; } catch { return null; } };
+  // The substack that is the board's main stack where the saved one is not in use (rigid-flex.js builtStack).
+  const mainStackOf = model => model.physicalStack?.main?.id || "main";
   function gerberLayers(model) {
     const list = [];
     model.stack.forEach((l, i) => {
-      const ext = l === "Top" ? "GTL" : l === "Bottom" ? "GBL" : "G" + WaffleLayers.index(l);
+      const ext = WaffleLayers.copperExtension(l);
       const pos = l === "Top" ? "Top" : l === "Bottom" ? "Bot" : "Inr";
       // Physical layer number. A stored stack adds the Plane/Signal type; a
       // derived stack does not know it, so the optional field is left out.
@@ -1604,7 +1605,7 @@ globalThis.WaffleFabOutputs = (() => {
     const last = model.stack.length - 1, groups = new Map();
     // Holes in a region of another substack (flex) go to their own file: they
     // are drilled through that substack's layers only.
-    const regionOf = h => { const g = model.flex?.regionAt?.(h.at); return g && g.stack !== "main" ? g : null; };
+    const main = mainStackOf(model), regionOf = h => { const g = model.flex?.regionAt?.(h.at); return g && g.stack !== main ? g : null; };
     for (const h of model.drills) {
       const through = h.span[0] === 0 && h.span[1] === last, g = regionOf(h);
       const key = (h.backdrill ? "BackDrill-" + h.backdrill + "-" + h.span.join("-") : h.laser ? "Microvia-" + h.span.join("-") : !h.plated ? "NonPlated" : through ? "Plated" : "Plated-" + h.span.join("-")) + (g ? "@" + g.stack : "");
@@ -1921,7 +1922,7 @@ globalThis.WaffleFabOutputs = (() => {
       "Units: " + (unit === "mm" ? "millimetres" : "inches") + ". Coordinates: " + originText(model, drillFrame(o), 2) + ", viewed from the top, Y up.",
       "Copper layers (top to bottom): " + model.stack.map((l, i) => "L" + (i + 1) + " " + WaffleLayers.name(l)).join(", ") + ".",
       ...(thickness > 0 ? ["Board thickness: " + trim(thickness, 3) + " mm (layer stack)."] : []),
-      ...[...new Map((model.flex?.resolved?.regions || []).filter(g => g.stack !== "main").map(g => [g.stack, "Thickness in " + g.stackName + ": " + trim(g.thickness, 3) + " mm."])).values()], ""];
+      ...[...new Map((model.flex?.resolved?.regions || []).filter(g => g.stack !== mainStackOf(model)).map(g => [g.stack, "Thickness in " + g.stackName + ": " + trim(g.thickness, 3) + " mm."])).values()], ""];
     const groups = [...new Set(rows.map(r => r.group))];
     const sourceDrill = p.sourceDrill === undefined ? sourceDrillLayout(model) : p.sourceDrill;
     const drawingSymbol = r => {
@@ -2152,9 +2153,10 @@ globalThis.WaffleFabOutputs = (() => {
     return {options: o, files, sourceDrill, ...(o.pnp ? {extraWarnings: [...WafflePickAndPlace.resolveProjectSettings(model, o).notes]} : {})};
   }
   const warnings = model => [...model.notes].map(([m, n]) => m + (n > 1 ? " (" + n + " instances)" : ""));
-  // Copper and solder mask are always plotted by default: an empty mask file
-  // still tells the fabricator that side is fully covered.
-  const plotByDefault = l => !l.optIn && (l.count > 0 || l.group === "Copper" || l.group === "Solder mask");
+  // Copper, solder mask and coverlay are always plotted by default: an empty mask
+  // file still tells the fabricator that side is fully covered, and an empty
+  // coverlay file that the stack's coverlay has nothing left.
+  const plotByDefault = l => !l.optIn && (l.count > 0 || l.group === "Copper" || l.group === "Solder mask" || / coverlay$/.test(l.key));
   function readme(model, p) {
     const o = p.options, shared = o.drillOrigin === "shared", bare = Object.keys(model.flex?.coverOpenings || {});
     const pnpCfg = WafflePickAndPlace.resolveProjectSettings(model, o);

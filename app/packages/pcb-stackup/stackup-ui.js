@@ -954,7 +954,7 @@ globalThis.WaffleStackupUI = (() => {
         if (row.ref && view.rows.filter(r => r.ref).length <= 1) {say("A substack needs at least one copper layer.", "error"); return;}
         drop(row); say(l.name + " removed from " + view.name + ".", ""); return;
       }
-      if (isCopper(l) && copperRows().length <= 2) {say("A board needs at least two copper layers.", "error"); return;}
+      if (isCopper(l) && copperRows().length <= 2) {say("A board needs at least two copper layers. For a one-layer flex, remove the layer from a flex substack and assign that to the board region.", "error"); return;}
       const count = isCopper(l) ? objectsOn(row) : 0;
       if (!count) {
         if (row.orig) moves.delete(row.orig);

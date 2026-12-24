@@ -82,7 +82,7 @@ globalThis.WaffleIPC2581 = (() => {
     const copperName = key => key === "Top" ? "TOP" : key === "Bottom" ? "BOTTOM" : "INNER_" + (/\d+/.exec(key)?.[0] || key);
     const ST = globalThis.WaffleStackup;
     let stack = null;
-    try { stack = (!model.panel && model.physicalStack) || (ST ? ST.get(doc, defs) : null); } catch { stack = null; }
+    try { stack = (!model.panel && model.physicalStack) || (ST ? WaffleRigidFlex.builtStack(doc, defs) : null); } catch { stack = null; }
     const stackCopper = stack ? stack.layers.filter(l => l.type === "Signal" || l.type === "Plane") : [];
     const copperType = key => stackCopper.find(l => l.key === key)?.type === "Plane" ? "PLANE" : "SIGNAL";
     const rf = (!model.panel && globalThis.WaffleRigidFlex?.regionsResolved) ? (() => { try { return WaffleRigidFlex.regionsResolved(doc, defs); } catch { return null; } })() : null;

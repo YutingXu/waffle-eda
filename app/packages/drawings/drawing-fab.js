@@ -413,8 +413,10 @@ globalThis.WaffleDrawingFab = (() => {
   }
 
   // ------------------------------------------------------------------ graphical stackup legend
+  // A copper layer keeps its number of the whole board in the legend of a substack, as in the drill table.
+  const boardNum = (G, keys, i) => { const at = G.model?.stack?.indexOf(keys[i]) ?? -1; return layerNum(at >= 0 ? at : i); };
   function collectStackupSpans(G, cuKeys) {
-    const n = cuKeys.length, last = Math.max(0, n - 1);
+    const num = i => boardNum(G, cuKeys, i), n = cuKeys.length, last = Math.max(0, n - 1);
     const masterStack = Array.isArray(G.model?.stack) && G.model.stack.length ? G.model.stack : cuKeys;
     const isSubstack = masterStack.length !== cuKeys.length || masterStack.some((k, i) => k !== cuKeys[i]);
     const mapMasterIdx = idx => {
@@ -441,7 +443,7 @@ globalThis.WaffleDrawingFab = (() => {
       if (a >= 0 && b >= 0 && a !== b) {
         const lo = Math.min(a, b), hi = Math.max(a, b);
         const kind = g.laser ? "microvia" : (!isSubstack && g.spanKind) ? g.spanKind : (lo === 0 && hi === last ? "through" : (lo === 0 || hi === last) ? "blind" : "buried");
-        add({kind, from: lo, to: hi, label: layerNum(lo) + "-" + layerNum(hi) + (g.laser ? " uV" : ""), title: kind});
+        add({kind, from: lo, to: hi, label: num(lo) + "-" + num(hi) + (g.laser ? " uV" : ""), title: kind});
       }
     }
     // 2. Defined drill pairs from stackup (skip any span already covered by actual vias/microvias)
@@ -453,7 +455,7 @@ globalThis.WaffleDrawingFab = (() => {
         const lo = Math.min(a, b), hi = Math.max(a, b);
         if (coveredPairs.has(lo + "|" + hi)) continue;
         const kind = lo === 0 && hi === last ? "through" : (lo === 0 || hi === last) ? "blind" : "buried";
-        add({kind, from: lo, to: hi, label: layerNum(lo) + "-" + layerNum(hi), title: p.name || kind});
+        add({kind, from: lo, to: hi, label: num(lo) + "-" + num(hi), title: p.name || kind});
       }
     }
     // 3. Backdrill spans
@@ -466,8 +468,8 @@ globalThis.WaffleDrawingFab = (() => {
         const mappedStop = bd.stop ? cuKeys.indexOf(bd.stop) : (bd.stopIdx >= 0 ? mapMasterIdx(bd.stopIdx) : -1);
         if (isSubstack && mappedStop < 0) continue;
         const stopIdx = mappedStop >= 0 ? mappedStop : (side === "bottom" ? Math.max(0, lo - 1) : Math.min(last, hi + 1));
-        const spanLabel = isSubstack ? spanLabelOf([lo, hi], side === "bottom") : bd.spanLabel;
-        const stopLabel = isSubstack ? layerNum(stopIdx) : bd.stopLabel;
+        const spanLabel = isSubstack ? side === "bottom" ? num(hi) + "-" + num(lo) : num(lo) + "-" + num(hi) : bd.spanLabel;
+        const stopLabel = isSubstack ? num(stopIdx) : bd.stopLabel;
         add({
           kind: "backdrill", side, from: side === "bottom" ? last : 0, to: stopIdx,
           removed: [lo, hi], stopIdx, stub: bd.stub, depth: bd.depth,
@@ -477,7 +479,7 @@ globalThis.WaffleDrawingFab = (() => {
     }
     // Always show at least the Through span if copper layers exist
     if (!spans.length && n >= 2) {
-      add({kind: "through", from: 0, to: last, label: "L1-" + layerNum(last), title: "Through"});
+      add({kind: "through", from: 0, to: last, label: num(0) + "-" + num(last), title: "Through"});
     }
     const rank = s => s.kind === "through" ? 0 : s.kind === "blind" ? 1 : s.kind === "microvia" ? 2 : s.kind === "buried" ? 3 : 4;
     spans.sort((a, b) => rank(a) - rank(b) || a.from - b.from || a.to - b.to);
@@ -489,12 +491,13 @@ globalThis.WaffleDrawingFab = (() => {
     const size = 2.2 * k, pad = 1.2 * k, textWidth = helpers.textWidth;
     const S = globalThis.WaffleStackup;
     const allSubs = S?.substacks && G.stack ? S.substacks(G.stack) : [];
+    const built = view.options?.substack && G.stacks?.find(s => s.id === view.options.substack || s.name === view.options.substack);
     const wantSub = view.options?.substack
       ? allSubs.find(sub => sub.id === view.options.substack || sub.name === view.options.substack)
       : null;
     const activeLayers = wantSub?.layers || G.stack?.layers || [];
     const rawLayers = activeLayers.filter(l => l.type !== "Overlay" || view.options?.overlay);
-    const totalThickness = wantSub
+    const totalThickness = built ? built.thickness : wantSub
       ? rawLayers.reduce((s, l) => s + (fin(l.thickness) ? l.thickness : 0), 0)
       : (G.thickness != null ? G.thickness : rawLayers.reduce((s, l) => s + (fin(l.thickness) ? l.thickness : 0), 0));
     const cuKeys = [];
@@ -505,9 +508,9 @@ globalThis.WaffleDrawingFab = (() => {
       const t = fin(l.thickness) && l.thickness > 0 ? l.thickness : 0;
       let num = "", key = l.key || "";
       if (isCu) {
-        num = layerNum(cuIdx);
         key = key || (cuIdx === 0 ? "Top" : cuIdx === totalCu - 1 ? "Bottom" : "Inner " + cuIdx);
         cuKeys.push(key);
+        num = boardNum(G, cuKeys, cuIdx);
         cuIdx++;
       }
       const kind = l.type === "Dielectric" ? (l.dielectric || "Core") : (l.type || "");
@@ -542,7 +545,7 @@ globalThis.WaffleDrawingFab = (() => {
 
     // Rigid-flex substack summary when model.flex or multiple substacks exist
     const hasFlex = !!G.model?.flex || allSubs.length > 1;
-    const flexSubstacks = hasFlex ? allSubs.map(sub => {
+    const flexSubstacks = G.stacks ? G.stacks.map(s => ({id: s.id, name: s.name, flex: s.flex, copperCount: s.copper.length, thickness: r3(s.thickness)})) : hasFlex ? allSubs.map(sub => {
       const subCu = (sub.layers || []).filter(l => COPPER.has(l.type)).length;
       const subT = (sub.layers || []).reduce((s, l) => s + (fin(l.thickness) ? l.thickness : 0), 0);
       return {id: sub.id, name: sub.name || sub.id, flex: !!sub.flex, copperCount: subCu, thickness: r3(subT)};
