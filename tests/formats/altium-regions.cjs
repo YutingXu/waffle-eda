@@ -676,6 +676,9 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
     assert(cover.ok&&!say.length,`slot ${seed}, ${past} past the line: ${JSON.stringify(cover)} ${say}`);
     assert.deepEqual(R.regions(doc).map(g=>g.points),doc.stackup.regions.map(g=>g.points));
   }
+  // One region that fills the board is the outline, also where the outline runs back over itself for a hair.
+  const back=[[0,0],[20,0],[20,10],[20.0000025,9.9984],[20,10],[0,10]],lone={kind:"pcb",items:[],outline:back,stackup:{regions:[{id:"a",stack:"main",points:[...back.slice(1),back[0]]}]}};
+  assert.deepEqual([F(lone),lone.stackup.regions[0].points],[[],back]);
   // Regions that leave part of the board out stay as they are drawn, and that is said.
   const part={kind:"pcb",items:[],outline:rect(0,0,20,10),stackup:{regions:[{id:"a",stack:"main",points:rect(0,0,8,10)},{id:"b",stack:"main",points:rect(12,0,8,10)}]}};
   assert.match(F(part).join(),/do not fill the board outline: they cover 160\.00 of 200\.00 mm\u00b2/);

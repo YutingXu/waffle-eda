@@ -749,6 +749,7 @@ globalThis.WaffleAltiumStackup = (() => {
     const covered = real.reduce((sum, g) => sum + areaOf(g.points), 0), whole = areaOf(outline);
     if (odd || Math.abs(covered - whole) > 1e-6 * Math.max(1, whole))
       notes.push("The board regions do not fill the board outline: they cover " + covered.toFixed(2) + " of " + whole.toFixed(2) + " mm\u00b2. Check them in Board planning.");
+    else if (real.length === 1) real[0].points = outline.map(p => [...p]);
 
     endBends(stackup);
     return notes;
