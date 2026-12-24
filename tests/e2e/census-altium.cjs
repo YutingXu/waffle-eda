@@ -234,6 +234,8 @@ function dim(s) {
 }
 const chars = s => (/^\d{1,5}(,\d{1,5})*$/.test(String(s)) ? String.fromCharCode(...String(s).split(",").map(Number)) : String(s ?? ""));
 
+// (Mechanical 1 is the name of the layer whose key is Mechanical.)
+const mechKey = k => +k === 1 ? "Mechanical" : "Mechanical " + k;
 // Oracle layer names and Altium's text layer names -> Waffle layer keys.
 function waffleLayer(name) {
   const n = String(name || "").toLowerCase().replace(/[ _-]/g, "");
@@ -242,7 +244,7 @@ function waffleLayer(name) {
     keepout:"Keepout", keepoutlayer:"Keepout", drilldrawing:"Drill drawing", multi:"Multi", multilayer:"Multi"};
   if (fixed[n]) return fixed[n];
   let m = /^mid(?:layer)?(\d+)$/.exec(n); if (m) return "Inner " + m[1];
-  m = /^mech(?:anical)?(\d+)$/.exec(n); if (m) return "Mechanical " + m[1];
+  m = /^mech(?:anical)?(\d+)$/.exec(n); if (m) return mechKey(m[1]);
   return name;
 }
 
@@ -719,7 +721,7 @@ const inStack = (M, v) => {
 };
 const FIXED_LAYER_NAMES = new Set(["Top Layer", "Bottom Layer", "Top Overlay", "Bottom Overlay", "Top Paste", "Bottom Paste", "Top Solder", "Bottom Solder",
   "Multi-Layer", "Keep-Out Layer", "Drill Guide", "Drill Drawing"]);
-const mechUsed = (M, k) => M.usedLayers.has("Mechanical " + k);
+const mechUsed = (M, k) => M.usedLayers.has(mechKey(k));
 const BOARD_RULES = [
   [/^(SELECTION)$/, OUT(WHY.selection)], [/^UNIQUEID$/, OUT(WHY.identity)],
   [/^(LAYER|LOCKED|POLYGONOUTLINE|USERROUTED|KEEPOUT|UNIONINDEX|PRIMITIVELOCK)$/, OUT(WHY.base)],
@@ -836,11 +838,11 @@ const BOARD_RULES = [
   [/^TEARDROPPARAM_/, OUT(WHY.teardropDialog)],
 ];
 // Mechanical layer k (1-32): its name, its enabled switch and its kind.
-const mechName = (M, k, v, enabled) => (M.doc.layerNames?.["Mechanical " + k] ?? "Mechanical " + k) === v ||
-  (!truthy(enabled) ? {outside:WHY.unused} : !M.sourceLayers.has("Mechanical " + k) ? {outside:WHY.emptyMech}
+const mechName = (M, k, v, enabled) => (M.doc.layerNames?.[mechKey(k)] ?? "Mechanical " + k) === v ||
+  (!truthy(enabled) ? {outside:WHY.unused} : !M.sourceLayers.has(mechKey(k)) ? {outside:WHY.emptyMech}
     : k > 16 ? highMechNoted(M, "MECHANICAL" + k, v) ? {reported:true} : "name " + JSON.stringify(v) + " of MECHANICAL" + k + " not kept, and no import note says so"
     : noted(M, "bodyLayer", s => s.split(", ").includes("Mechanical " + k + " " + v)) ? {reported:true} : "mechanical layer name " + JSON.stringify(v) + " not kept");
-const mechEnabled = (M, k, v) => !truthy(v) || mechUsed(M, k) || (!M.sourceLayers.has("Mechanical " + k) ? {outside:WHY.emptyMech} : "enabled mechanical layer " + k + " not kept");
+const mechEnabled = (M, k, v) => !truthy(v) || mechUsed(M, k) || (!M.sourceLayers.has(mechKey(k)) ? {outside:WHY.emptyMech} : "enabled mechanical layer " + k + " not kept");
 const mechKind = (M, k, v, enabled) => (!(k >= 1 && k <= 32) || !truthy(enabled) ? {outside:WHY.unused}
   : noted(M, "mechKind", s => s.split(", ").includes("Mechanical " + k + " " + v)) ? {reported:true} : "mechanical layer kind " + v + " not kept, and no import note says so");
 

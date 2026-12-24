@@ -20,6 +20,10 @@
    "count": 11,
    "why": "Not yet moved: only the refill and design rule workers load it, and their rows are still plain."
   },
+  "kernel/model/layers.js": {
+   "count": 4,
+   "why": "Rows read from a file or written to one, and a board as its file was read against its own later rows. The design worker calls none of those: it asks for keys, spans and the layer of a pad."
+  },
   "kernel/model/model.js": {
    "count": 31,
    "why": "Arcs, definitions, parameters, stored documents under validation, and edits of the page's own rows (transformItem, place, sameFields). The design worker calls none of those with a board's row: its readers use world, gate, pins and itemPoints."

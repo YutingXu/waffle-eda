@@ -136,6 +136,10 @@ V.applyTemplate(again,V.find(other,back.id));
 for(const k of ["diameter","drill","stackMode","padStack","ipc4761","ipcSides","backdrill"])assert.deepEqual(again[k],target[k],k);
 assert.equal(V.library(other).defaults.via,back.id);
 assert.equal(JSON.parse(V.exportLibrary(other)).list[0].name,"Round trip");
+// A file of another program can have its own names for the layers.
+const rowed={id:"n",name:"Rows",diameter:.6,drill:.3,stackMode:"full"},file=(from,to)=>JSON.stringify({format:"atrium-via-templates",version:1,list:[{...rowed,fromLayer:from,toLayer:to,padStack:{[from]:{diameter:.7},[to]:{diameter:.5}}}]});
+assert.deepEqual(V.readLibrary(file("Top Layer","In1.Cu")),V.readLibrary(file("Top","Inner 1")));
+assert.deepEqual(Object.keys(V.readLibrary(file("F.Cu","Mid-Layer 1")).list[0].padStack),["Top","Inner 1"]);
 // Defaults: board default, diff pair and net class.
 const pairRules=WaffleRules.create();pairRules.diffPairs=[{name:"USB",positive:"D+",negative:"D-"}];pairRules.netClasses={Power:["VCC"]};
 doc.rules=WaffleRules.normalize(pairRules);

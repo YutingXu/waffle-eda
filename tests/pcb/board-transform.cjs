@@ -281,7 +281,7 @@ const near = (a, b, what) => assert.deepEqual(JSON.parse(JSON.stringify(a, (_, v
 test("a move gives every kind the fields the shared transform gives it", () => {
   const T = A.boardTransform([0, 0], STEP);
   for (const [kind, items] of Object.entries(KINDS)) for (const item of clone(items)) {
-    const want = A.transformItem(item, T, WafflePCBAppearance.boardLayer), from = clone(item);
+    const want = A.transformItem(item, T, WaffleLayers.boardLayer), from = clone(item);
     A.moveItem(item, ...STEP); near(item, want, kind);
     const held = clone(from); A.moveItem(held, ...STEP, from); near(held, want, kind + ", from its mark");
   }

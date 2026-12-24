@@ -621,7 +621,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     function seatingZ(side, item, footprint) {
       const bare = side === "Top" ? t : 0, foil = datum.copper.get(side);
       if (!foil || !land || !PCB || regions || doc.stackup?.bends?.length || !footprint?.pads?.some(pad =>
-        PCB.onLayer(PCB.padLayer(item, pad), side, pad) && land.film(pad, side, copperLayers))) return bare;
+        WaffleLayers.onLayer(WaffleLayers.padLayer(item, pad), side, pad) && land.film(pad, side, copperLayers))) return bare;
       return side === "Top" ? foil[1] : foil[0];
     }
     const catalogues = new Map(), canonicalAssets = new Map();

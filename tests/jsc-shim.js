@@ -428,7 +428,7 @@ var __shimArgs=typeof scriptArgs!=="undefined"?Array.from(scriptArgs):typeof arg
   }
   const testFile=argv[0];
   let exitCode=0,lastError="";
-  G.process={argv:["node",testFile,...argv.slice(1)],env:{},platform:"darwin",versions:{},on(){},exit(c){throw Error("process.exit("+c+")");},stdout:{write:s=>print(String(s).replace(/\n$/,""))},
+  G.process={argv:["node",testFile,...argv.slice(1)],env:{},platform:"darwin",versions:{},on(){},off(){},exit(c){throw Error("process.exit("+c+")");},stdout:{write:s=>print(String(s).replace(/\n$/,""))},
     get exitCode(){return exitCode;},
     // A test may change or clear its exit code after the synchronous body returned. The runner
     // reads the last status once JSC has drained its timers and promises, as Node does on exit.

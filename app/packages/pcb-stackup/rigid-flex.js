@@ -573,9 +573,9 @@ globalThis.WaffleRigidFlex = (() => {
     if (!R.split && !opts.coverlayOnly) return null;
     const grow = opts.coverlayExpansion ?? 0.1, out = [];
     const pads = {Top:[], Bottom:[]};
-    const L=WaffleResolvedLand,PCB=WafflePCBAppearance;
+    const L=WaffleResolvedLand;
     const addPad = (p, parent) => {
-      const layer=PCB.padLayer(parent,p);
+      const layer=WaffleLayers.padLayer(parent,p);
       for(const side of ["Top","Bottom"]){
         if(layer!=="Multi"&&layer!==side)continue;
         const source=L.geometry(p,side)??{...L.profile("circle",0,0,p.angle),x:p.x,y:p.y};

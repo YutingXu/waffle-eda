@@ -375,7 +375,7 @@ globalThis.WaffleLibraryStore = (() => {
   // The def as compared: provenance left out, each 3D model as its SHA-256.
   function normalised(def) {
     const out = {};
-    for (const [k, v] of Object.entries(def || {})) if (!SKIP.has(k)) out[k] = v;
+    for (const [k, v] of Object.entries(WaffleLayers.definitionAsWritten(def) || {})) if (!SKIP.has(k)) out[k] = v;
     const model = m3 => { const s = modelSha(m3); const r = rekey(m3, "stepText", "sha256", s); if (!s) delete r.sha256; return r; };
     const normFp = fp => {
       if (!obj(fp)) return fp;

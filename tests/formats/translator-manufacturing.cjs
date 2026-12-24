@@ -91,7 +91,7 @@ assert.ok(drawing.provenance.mechanical.drawing.layers.length);
 const gm = T.import([dxFile], {translator:"dxf", mode:"graphics", layers:["HOLES"]});
 assert.ok(gm.model.documents[0].items.length > 0);
 assert.ok(gm.report.kinds.some(r => r.dropped));
-assert.ok(gm.model.documents[0].items.every(i => i.kind === "graphic" && i.layer === "Mechanical 1"));
+assert.ok(gm.model.documents[0].items.every(i => i.kind === "graphic" && i.layer === "Mechanical"));
 const profile = T.import([dxFile], {translator:"dxf", mode:"outline", layers:["BOARD_OUTLINE"]});
 assert.ok(WaffleBoardShape.fresh(profile.model.documents[0]));
 for (const id of ["gerber","excellon","ipc2581","odb"]) assert.equal(WaffleTranslatorRegistry.get(id).import, false);

@@ -68,7 +68,7 @@ globalThis.WaffleFabOutputs = (() => {
     const boards = project.documents.filter(d => d.kind === "pcb").length;
     return [slug(project.name) || "Board", boards > 1 ? slug(doc.name) : ""].filter(Boolean).join("-");
   }
-  const copper = l => PCB.index(l) >= 0;
+  const copper = l => WaffleLayers.index(l) >= 0;
   const sameXY = (a, b) => Math.abs(a[0] - b[0]) < 1e-9 && Math.abs(a[1] - b[1]) < 1e-9;
   // Whether an arc from p to q around c, all on the output grid, can be written as an arc: no
   // zero radius, and coincident ends only for at least a half turn (which is then split).
@@ -291,7 +291,7 @@ globalThis.WaffleFabOutputs = (() => {
       }));
     }
     if (removed) note("Omitted " + removed + " isolated inner-layer pad and via lands from the copper films.");
-    if (unchecked.length) note("Inner-layer lands were retained on " + unchecked.map(PCB.name).join(", ") + " because copper contact could not be verified.");
+    if (unchecked.length) note("Inner-layer lands were retained on " + unchecked.map(WaffleLayers.name).join(", ") + " because copper contact could not be verified.");
   }
 
   // ---------------------------------------------------------------------------
@@ -475,8 +475,8 @@ globalThis.WaffleFabOutputs = (() => {
   }
   function enforceLayers(layerIssues) {
     if (layerIssues.length) {
-      throw Error("The layer stack does not allow " + layerIssues.map(i => i.kind === "layer" ? i.count + " object" + (i.count === 1 ? "" : "s") + " on " + PCB.name(i.layer)
-        : i.count + " hole" + (i.count === 1 ? "" : "s") + " from " + PCB.name(i.from) + " to " + PCB.name(i.to)).join(", ") + ".");
+      throw Error("The layer stack does not allow " + layerIssues.map(i => i.kind === "layer" ? i.count + " object" + (i.count === 1 ? "" : "s") + " on " + WaffleLayers.name(i.layer)
+        : i.count + " hole" + (i.count === 1 ? "" : "s") + " from " + WaffleLayers.name(i.from) + " to " + WaffleLayers.name(i.to)).join(", ") + ".");
     }
   }
   function stepArtwork(project, requested, options) {
@@ -501,12 +501,14 @@ globalThis.WaffleFabOutputs = (() => {
     let boreCopper;
     let pairInfo;
     const getDrillPairs = () => pairInfo ??= drillPairsFor(doc, defs, physical.resolved);
-    if (missing.length) note("Objects on copper layers missing from the layer stack (" + missing.sort((a, b) => PCB.index(a) - PCB.index(b)).join(", ") + ") were omitted. Check the layer stack.");
+    if (missing.length) note("Objects on copper layers missing from the layer stack (" + missing.sort((a, b) => WaffleLayers.index(a) - WaffleLayers.index(b)).join(", ") + ") were omitted. Check the layer stack.");
     const layers = new Map(stack.map(l => [l, []]));
     for (const l of PLOT_ORDER) if (!layers.has(l)) layers.set(l, []);
     const isMechanicalFilm = l => /^Mechanical \d+$/.test(l || "") && +l.slice(11) >= 2;
     for (const i of doc.items) if (isMechanicalFilm(i.layer) && !layers.has(i.layer)) layers.set(i.layer, []);
     const optInMechanical = new Set();
+    const unplotted = layer => missing.includes(layer) || note("Objects on " + WaffleLayers.name(layer) + " are in no Gerber file and were not plotted." +
+      (layer === "Mechanical" ? " Use Mechanical 2 or later, or an overlay." : ""));
     const append = (layer, f) => { const list = layers.get(layer); if (list) { list.push(f); return true; } return false; };
     const drills = [], parts = [], outline = [];
     // Optional attribution during translation. Normal analysis retains the original append path.
@@ -566,7 +568,8 @@ globalThis.WaffleFabOutputs = (() => {
     }
     function graphic(layer, s, frame, fallbackWidth, placement, clear) {
       if (!layers.has(layer)) {
-        if (!isMechanicalFilm(layer)) return;
+        // (A footprint's own drawings on a layer without a file are its assembly outline: only a name that is no layer is told.)
+        if (!isMechanicalFilm(layer)) { if (!frame || !WaffleLayers.key(layer)) unplotted(layer); return; }
         layers.set(layer, []);
         // Artwork on a new footprint-only layer is available by explicit selection.
         optInMechanical.add(layer);
@@ -686,10 +689,11 @@ globalThis.WaffleFabOutputs = (() => {
       if (!(w > 0 && h > 0) && !(d > 0)) { note("Pads without a size were omitted."); return; }
       if (w > 0 && h > 0 && !padShape(p.shape, w, h)) note("Pads with an unsupported shape were plotted as rectangles.");
       const nominal = L.geometry(p);
-      const layer = PCB.padLayer(parent,p), net = PCB.padNet(p,parent);
+      const layer = WaffleLayers.padLayer(parent,p), net = PCB.padNet(p,parent);
       const npth = d > 0 && !PCB.padPlated(p,parent,layer);
       const sp = layer === "Multi" ? span(p) : null;
       const cu = sp ? spanLayers(sp) : copper(layer) ? (stackIndex.has(layer) ? [layer] : []) : [];
+      if (!d && !cu.length && !layers.has(layer)) unplotted(layer);
       const plain = optionalLands && d > 0 && !npth && sp && isPlainThrough(p,sp);
       const fid = ++featureSeq;
       // An unnumbered pad (a mechanical or shield tab) has no pin: X2 .P needs one, so it gets only .C.
@@ -750,7 +754,7 @@ globalThis.WaffleFabOutputs = (() => {
         const def = PCB.readDefinition(defs,i.def,doc,i), fp = def?.footprint;
         if (!fp) { note("Components without a footprint were omitted."); continue; }
         const side = i.layer === "Bottom" ? "Bottom" : "Top";
-        for (const s of fp.shapes || []) { if (trace) member = s; authoredGraphic(PCB.shapeLayer(i, s), s, i, .15); }
+        for (const s of fp.shapes || []) { if (trace) member = s; authoredGraphic(WaffleLayers.shapeLayer(i, s), s, i, .15); }
         for (const p of fp.pads || []) { if (trace) member = p; pad(p, i); }
         if (trace) member = null;
         for(const {text} of PCB.partText(doc,i,def,film?.item(doc,i)||i))
@@ -768,7 +772,7 @@ globalThis.WaffleFabOutputs = (() => {
         if (i.keepout === true || i.cutout || /^keep-?out/i.test(i.layer || "")) continue;
         if (i.dimension) {
           if (i.dimension.export === false) continue;
-          if (!layers.has(i.layer)) { note("Dimensions on " + PCB.name(i.layer) + " have no Gerber layer and were not plotted. Use Mechanical 2 or later, or an overlay."); continue; }
+          if (!layers.has(i.layer)) { note("Dimensions on " + WaffleLayers.name(i.layer) + " have no Gerber layer and were not plotted. Use Mechanical 2 or later, or an overlay."); continue; }
           if (globalThis.WafflePCBDraw) for (const g of WafflePCBDraw.dimensionPrimitives(i, {units: project.units})) authoredGraphic(g.layer, {...g, kind: "path"}, null, .18);
           continue;
         }
@@ -839,7 +843,7 @@ globalThis.WaffleFabOutputs = (() => {
       for (const [k, n] of off) {
         const [from, to] = k.split("|");
         layerIssues.push({kind: "drillPair", from, to, count: n, action: "flagged"});
-        note("Holes from " + PCB.name(from) + " to " + PCB.name(to) + " are not on a drill pair of the layer stack (Layer Stack Manager > Drill Pairs). They have their own drill file; define the pair or change the vias.", n);
+        note("Holes from " + WaffleLayers.name(from) + " to " + WaffleLayers.name(to) + " are not on a drill pair of the layer stack (Layer Stack Manager > Drill Pairs). They have their own drill file; define the pair or change the vias.", n);
       }
     }
     if (options?.strictLayers) enforceLayers(layerIssues);
@@ -881,7 +885,7 @@ globalThis.WaffleFabOutputs = (() => {
   function gerberLayers(model) {
     const list = [];
     model.stack.forEach((l, i) => {
-      const ext = l === "Top" ? "GTL" : l === "Bottom" ? "GBL" : "G" + PCB.index(l);
+      const ext = l === "Top" ? "GTL" : l === "Bottom" ? "GBL" : "G" + WaffleLayers.index(l);
       const pos = l === "Top" ? "Top" : l === "Bottom" ? "Bot" : "Inr";
       // Physical layer number. A stored stack adds the Plane/Signal type; a
       // derived stack does not know it, so the optional field is left out.
@@ -890,7 +894,7 @@ globalThis.WaffleFabOutputs = (() => {
         const info = layerInfoOf(model, l);
         if (info?.copper && info.number === i + 1 && info.fileFunction.startsWith(fileFunction + ",")) fileFunction = info.fileFunction;
       }
-      list.push({key: l, ext, title: PCB.name(l), group: "Copper", fileFunction, polarity: "Positive"});
+      list.push({key: l, ext, title: WaffleLayers.name(l), group: "Copper", fileFunction, polarity: "Positive"});
     });
     list.push({key: "Silk", ext: "GTO", title: "Top Overlay", group: "Overlay", fileFunction: "Legend,Top", polarity: "Positive"},
       {key: "Bottom silk", ext: "GBO", title: "Bottom Overlay", group: "Overlay", fileFunction: "Legend,Bot", polarity: "Positive"},
@@ -1573,7 +1577,7 @@ globalThis.WaffleFabOutputs = (() => {
     for (const g of groups.values()) {
       const from = model.stack[g.span[0]], to = model.stack[g.span[1]], e = pairs.get(from + "|" + to);
       const kind = g.span[0] === 0 && g.span[1] === last ? "through" : g.span[0] === 0 || g.span[1] === last ? "blind" : "buried";
-      g.pair = {from, to, kind, name: e?.name || PCB.name(from) + " - " + PCB.name(to), defined: e ? !!e.defined : kind === "through"};
+      g.pair = {from, to, kind, name: e?.name || WaffleLayers.name(from) + " - " + WaffleLayers.name(to), defined: e ? !!e.defined : kind === "through"};
     }
     // A substack's files sort with their kind: the key carries "@stack" after it.
     const order = k => (k = k.split("@")[0]) === "Plated" ? 0 : k === "NonPlated" ? 3 : k.startsWith("BackDrill") ? 2 : 1;
@@ -1591,7 +1595,7 @@ globalThis.WaffleFabOutputs = (() => {
     }
     return out;
   }
-  const shortLayer = l => l === "Top" ? "TOP" : l === "Bottom" ? "BOT" : "IN" + PCB.index(l);
+  const shortLayer = l => l === "Top" ? "TOP" : l === "Bottom" ? "BOT" : "IN" + WaffleLayers.index(l);
   // X2 file function of a drill file. Back-drills are non-plated blind drills
   // from the outer layer they start at.
   function drillFunction(model, group) {
@@ -1858,7 +1862,7 @@ globalThis.WaffleFabOutputs = (() => {
     };
     const L = ["Drill report for " + model.doc.name, "Generated by Waffle " + VERSION + " on " + isoDate(o.date), "",
       "Units: " + (unit === "mm" ? "millimetres" : "inches") + ". Coordinates: " + originText(model, drillFrame(o), 2) + ", viewed from the top, Y up.",
-      "Copper layers (top to bottom): " + model.stack.map((l, i) => "L" + (i + 1) + " " + PCB.name(l)).join(", ") + ".",
+      "Copper layers (top to bottom): " + model.stack.map((l, i) => "L" + (i + 1) + " " + WaffleLayers.name(l)).join(", ") + ".",
       ...(thickness > 0 ? ["Board thickness: " + trim(thickness, 3) + " mm (layer stack)."] : []), ""];
     const groups = [...new Set(rows.map(r => r.group))];
     const sourceDrill = p.sourceDrill === undefined ? sourceDrillLayout(model) : p.sourceDrill;
@@ -1888,7 +1892,7 @@ globalThis.WaffleFabOutputs = (() => {
     L.push("Total: " + groups.length + " drill file" + (groups.length === 1 ? "" : "s") + ", " + totalTools + " tool" + (totalTools === 1 ? "" : "s") + ", " + total + " hole" + (total === 1 ? "" : "s") + ".");
     if (model.hdi?.length) L.push("", "HDI and via construction:", ...model.hdi.map(n => "  - " + n));
     const issues = (model.layerIssues || []).filter(i => i.kind === "drillPair");
-    if (issues.length) { L.push("", "Drill pairs to check:"); for (const i of issues) L.push("  - " + i.count + " hole" + (i.count === 1 ? "" : "s") + " from " + PCB.name(i.from) + " to " + PCB.name(i.to) + " (not a drill pair of the layer stack)"); }
+    if (issues.length) { L.push("", "Drill pairs to check:"); for (const i of issues) L.push("  - " + i.count + " hole" + (i.count === 1 ? "" : "s") + " from " + WaffleLayers.name(i.from) + " to " + WaffleLayers.name(i.to) + " (not a drill pair of the layer stack)"); }
     return L.join("\r\n") + "\r\n";
   }
 
@@ -1944,9 +1948,9 @@ globalThis.WaffleFabOutputs = (() => {
       count++;
       const shapes = [], {at,turn,mirror} = WaffleGeometryCurves.artworkFrame(item);
       for (const sh of fp.shapes || []) {
-        const l = PCB.shapeLayer(item, sh);
+        const l = WaffleLayers.shapeLayer(item, sh);
         if (sh.kind === "text" || sh.kind === "label") continue;
-        if (!/^Mechanical/.test(l) && l !== PCB.overlay(item)) continue;
+        if (!/^Mechanical/.test(l) && l !== WaffleLayers.overlay(item)) continue;
         const ink = /^Mechanical/.test(l) ? "#000000" : "#6b6b6b", width = /^Mechanical/.test(l) ? .15 : .1;
         if (sh.kind === "circle") {
           const [x,y] = place(at([sh.x, sh.y]));
@@ -1967,9 +1971,9 @@ globalThis.WaffleFabOutputs = (() => {
         padPts.push(...outline);
         pads.push(poly(outline, true) + "/>");
       }
-      const body = (fp.shapes || []).filter(sh => /^Mechanical/.test(PCB.shapeLayer(item, sh)) && sh.kind !== "text");
+      const body = (fp.shapes || []).filter(sh => /^Mechanical/.test(WaffleLayers.shapeLayer(item, sh)) && sh.kind !== "text");
       const bodyPts = [];
-      for (const sh of body.length ? body : (fp.shapes || []).filter(sh => PCB.shapeLayer(item, sh) === PCB.overlay(item) && sh.kind !== "text")) {
+      for (const sh of body.length ? body : (fp.shapes || []).filter(sh => WaffleLayers.shapeLayer(item, sh) === WaffleLayers.overlay(item) && sh.kind !== "text")) {
         if (sh.kind === "circle") bodyPts.push(at([sh.x - sh.r, sh.y - sh.r]), at([sh.x + sh.r, sh.y + sh.r]));
         else for (const p of sh.points || []) bodyPts.push(at(p));
       }
@@ -2135,7 +2139,7 @@ globalThis.WaffleFabOutputs = (() => {
       (model.expansionRules && !o.overrideExpansions
         ? "Solder mask and paste expansion: per pad from the design rules and pad overrides. Vias " + (o.tentVias ? "tented" : "opened") + " unless the via sets its own tenting or IPC-4761 type."
         : "Solder mask expansion: " + trim(o.maskExpansion, 4) + " mm" + (model.expansionRules ? " (overrides the design rules)" : "") + ". Vias " + (o.tentVias ? "tented" : "opened") + " unless the via sets its own tenting or IPC-4761 type. Paste expansion: " + trim(o.pasteExpansion, 4) + " mm."),
-      "Copper layers (top to bottom): " + model.stack.map(l => PCB.name(l)).join(", ") + ".", ...copperText(model), "", "Files:"];
+      "Copper layers (top to bottom): " + model.stack.map(l => WaffleLayers.name(l)).join(", ") + ".", ...copperText(model), "", "Files:"];
     for (const f of p.files) if (f.kind !== "readme") lines.push("  " + f.name.padEnd(40) + " " + f.title);
     if (model.flex?.notes?.length) lines.push("", ...model.flex.notes);
     if (model.hdi?.length) lines.push("", "HDI and via construction:", ...model.hdi.map(n => "  - " + n));

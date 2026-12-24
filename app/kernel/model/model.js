@@ -2,6 +2,7 @@
 globalThis.Waffle = (() => {
   if (!globalThis.WaffleUUID && typeof require === "function") require("../../shared/encoding-crypto/uuid-v7.js");
   if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("../records/revision-record.js");
+  if (!globalThis.WaffleLayers && typeof require === "function") require("./layers.js");
   if (!globalThis.WaffleCopper && typeof require === "function") require("../geometry/copper.js");
   if (!globalThis.WafflePackedBoard && typeof require === "function") require("./packed-board.js");
   let allocateId = globalThis.WaffleUUID.next;
@@ -351,7 +352,7 @@ globalThis.Waffle = (() => {
   // A board item placed by a boardTransform: its points, arcs, curved region outline, x/y, angle and
   // dimension and, when mirrored, its layers, spans, lettering, part text and every field that names a
   // side. Only a part's definition stays with the caller. boardLayer(item) names the layer an item
-  // without one is on (pcb-appearance.js boardLayer).
+  // without one is on (layers.js boardLayer).
   function transformItem(item, T, boardLayer = i => i.layer) {
     const {at, turn, mirror, layer, angle, inner} = T;
     const S = globalThis.WaffleBoardShape, pad = item.kind === "pad" || item.kind === "via";
@@ -1027,6 +1028,7 @@ globalThis.Waffle = (() => {
     return geometry;
   }
   function definitionGeometry(definition) {
+    if (definition?.layerSpellings) { const {layerSpellings, ...rest} = definition; definition = rest; }
     const symbol = definition?.symbol, footprint = definition?.footprint, footprints = definition?.footprints;
     const pins = symbol?.pins, pads = footprint?.pads;
     const hasIdentity = terminal => terminal && Object.hasOwn(terminal, "nativeId");
@@ -1040,7 +1042,7 @@ globalThis.Waffle = (() => {
   }
   const pcbMirror = (() => {
     const opposite={Top:"Bottom",Bottom:"Top",Silk:"Bottom silk","Bottom silk":"Silk","Top mask":"Bottom mask","Bottom mask":"Top mask",
-      "Top paste":"Bottom paste","Bottom paste":"Top paste","Top Overlay":"Bottom Overlay","Bottom Overlay":"Top Overlay"};
+      "Top paste":"Bottom paste","Bottom paste":"Top paste"};
     const angle=a=>((Math.round((a||0)*1e6)/1e6)%360+360)%360 || 0;
     const reflect=p=>[-p[0],p[1]];
     function layer(name,inner=0){
@@ -2246,6 +2248,7 @@ globalThis.Waffle = (() => {
     const lenient=!!(p&&typeof p==="object"&&p.atriumCompat&&(p.atriumCompat.newer||p.atriumCompat.readOnly));
     const invalid=()=>{throw Error("Invalid Waffle editor model.");};
     if(!obj(p)||p.format!=="atrium"||p.version!==1||!str(p.name)||!Array.isArray(p.library)||!Array.isArray(p.documents)||!p.documents.length)invalid();
+    if(normalize)WaffleLayers.readProject(p);
     if(p.importNotes!=null&&(!Array.isArray(p.importNotes)||!p.importNotes.every(str)))invalid();
     if(p.rules!=null){if(!obj(p.rules))invalid();globalThis.WaffleProjectRules?.validate(p.rules,invalid,lenient);}if(p.ruleSets!=null&&globalThis.WaffleRuleSets)WaffleRuleSets.validateStore(p.ruleSets);
     if(p.signals!=null){if(!obj(p.signals))invalid();globalThis.WaffleSignals?.validate(p.signals,invalid,lenient);}if(normalize)globalThis.WaffleSignals?.attach(p);
