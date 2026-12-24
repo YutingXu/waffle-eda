@@ -130,7 +130,8 @@ require("../support/async-suite.cjs")(async () => {
     "a schematic line": draw("sheet", "sch-line", [20, 20], [40, 20], [40, 30]),
     "a drawing line": {on: "drawing", owns: ["drawing.lines"], lays: true, async start() { await act("drawing-line"); click([ox + 30, oy + 100]); click([ox + 80, oy + 100]); hover([ox + 80, oy + 140]); }},
     "a move": drag("board", ["v"], [60, 60], [64, 66], change("board", "v", {net: "X"})),
-    "a turned move with its track": drag("board", ["j4"], [60, 40], [54, 46], change("board", "j4", {value: "X"}), {owns: ["j4", "tail", "new"], async start() { await choose("j4"); press([60, 40], [54, 46]); key(" ", "Space"); }}),
+    // (A move holds what it began with, whatever is selected meanwhile.)
+    "a turned move with its track, everything selected meanwhile": drag("board", ["j4"], [60, 40], [54, 46], change("board", "j4", {value: "X"}), {owns: ["j4", "tail", "new"], async start() { await choose("j4"); press([60, 40], [54, 46]); await act("select-all"); key(" ", "Space"); }}),
     "a turned move in 3D, from below and without its track": {view: true, on: "board", owns: ["j4"], held: change("board", "j4", {value: "X"}), end: () => fire(canvas3D, "pointerup", [66, 46]), async start() {
       H.executeKey("flip-board"); await choose("j4"); await act("view-3d"); view3D.command("move-object"); fire(canvas3D, "pointerdown", [60, 40]); fire(canvas3D, "pointermove", [66, 46]); view3D.command("rotate-cw"); }},
     "a track end's move": drag("board", ["long"], [45, 5], [50, 8], change("board", "long", {net: "X"})),
@@ -138,7 +139,8 @@ require("../support/async-suite.cjs")(async () => {
     "a sheet label's turned move": {on: "sheet", owns: ["a"], held: change("sheet", "a", {value: "X"}), async start() {
       const {at} = WaffleSchFields.find(H.doc(), H.defs(), {id: "a", key: "ref"}); press(at, [at[0] + 8, at[1] - 6]); key(" ", "Space"); assert.equal(H.drag()?.kind, "text"); }},
     "a note's size": drag("sheet", ["note"], [120, 90], [130, 100], change("sheet", "note", {text: "X"})),
-    "a sheet part's move": drag("sheet", ["a"], [65.08, 42], [75.24, 52.16], change("sheet", "a", {value: "X"})),
+    "a sheet part's turned move, everything selected meanwhile": drag("sheet", ["a"], [65.08, 42], [75.24, 52.16], change("sheet", "a", {value: "X"}), {async start() {
+      await choose("a"); press([65.08, 42], [75.24, 52.16]); await act("select-all"); key(" ", "Space"); }}),
     "a turned move from below, without its track": {on: "board", owns: ["j4"], held: change("board", "j4", {value: "X"}), end: () => click([64, 46]), async start() {
       H.executeKey("flip-board"); await choose("j4"); await act("move-selection"); if (H.tool() === "pick-point") click([60, 40]); await wait(2); hover([64, 46]); key(" ", "Space"); }},
     "a drop that waits for the router": drag("board", ["j4"], [60, 40], [64, 34], change("board", "j4", {value: "X"}), {owns: ["j4", "tail"], async start() {
@@ -211,6 +213,7 @@ require("../support/async-suite.cjs")(async () => {
     "another window's edit of what it holds": written(byWindow, kind => kind.held),
     "a change on disk of what it holds": {...written(byDisk, kind => kind.held), folder: true},
     "an edit of another object": {...written(byEdit, () => far), needs: null, keeps: true},
+    "a grid step and back": {steps: true, keeps: true, run: () => { H.executeKey("grid-next"); assert.ok(H.drag()?.finishing || H.doc().grid !== atRest.documents.find(d => d.id === H.currentId()).grid, "control: another grid"); H.executeKey("grid-next", -1); }},
     "a refill of copper": {keeps: true, copper: true, run: () => H.derive(() => {}, {source: "pours", touched: [{doc: doc("board"), items: []}]})},
     "a derived change of another object": {...written(byDerive, () => far), needs: null, keeps: true},
     "another window's edit of another object": {...written(byWindow, () => far), needs: null},
