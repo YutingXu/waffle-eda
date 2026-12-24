@@ -334,7 +334,7 @@ globalThis.WaffleConnectionPreview = (() => {
     document.addEventListener("pointerdown", e => {
       if (card?.root.contains(e.target)) return;
       close();
-      if (e.button === 0 && paneAt(e) && h.tool() === "select") {
+      if (e.button === 0 && paneAt(e) && h.tool() === "select" && !h.panHeld?.()) {
         const t = sourceOf(h.hit(e.target, e.clientX, e.clientY));
         if (t?.entry) { focusEntry = {docId: t.doc.id, itemId: t.item.id, entryId: t.entry.id}; queueMicrotask(() => { if (pinned?.t.item === t.item && pinned.t.entry !== t.entry) refreshProperties(); }); }
       }

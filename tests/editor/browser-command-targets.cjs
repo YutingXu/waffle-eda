@@ -345,7 +345,7 @@ async function moving(h) {
     const H = WaffleNavHost; for (let x = 18; x < 34; x += .4) for (let y = 4; y < 22; y += .4) if (WaffleSchFields.pick(H.view(), H.doc(), H.defs(), [x, y], {})?.key) return [x, y];
   });
   await click(spot); await page.waitForTimeout(80); assert.match(await status(), /of R1\. Drag to move it/);
-  assert.equal(await enabled("rotate"), true); assert.equal(await enabled("delete"), false);
+  assert.equal(await enabled("rotate-cw"), true); assert.equal(await enabled("delete"), false);
   await page.keyboard.press("Delete"); assert.match(await status(), /^This text belongs to R1\./);
   await h.setup("pcb", PCB); await h.select([]); assert.equal(await enabled("delete-net-copper"), false);
   await page.evaluate(() => WaffleNavHost.setHighlight("A")); assert.equal(await enabled("delete-net-copper"), true, "a highlighted net");
@@ -374,7 +374,7 @@ async function in3D(h) {
   const ready = () => page.evaluate(() => {
     const H = WaffleNavHost; H.setTool("route"); H.select(["part2"], "part2"); H.flushChrome();
     [...document.querySelectorAll("canvas")].find(c => c !== H.canvas() && c.offsetParent && c.getBoundingClientRect().width > 300).focus();
-    return [H.tool(), !document.querySelector('.menubar [data-action="rotate"]').disabled];
+    return [H.tool(), !document.querySelector('.menubar [data-action="rotate-cw"]').disabled];
   });
   const turns = async (what, run) => {
     const before = await pose(); await run();

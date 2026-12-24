@@ -67,8 +67,8 @@ globalThis.WaffleMCAD = (() => {
   }
 
   // ---------------------------------------------------------------- the board as MCAD sees it
-  const keepoutOf = i => i.kind === "graphic" && (i.keepout === true || i.layer === "Keepout" || /^keep-?out/i.test(i.layer || "")) && Array.isArray(i.points) && i.points.length >= 3 && (i.fill || i.closed || i.mcadKind);
-  const COPPER = l => /^(Top|Bottom|Inner \d+|Mid-?Layer \d+)$/i.test(l || "");
+  const keepoutOf = i => i.kind === "graphic" && WaffleLayers.isKeepout(i) && Array.isArray(i.points) && i.points.length >= 3 && (i.fill || i.closed || i.mcadKind);
+  const COPPER = l => WaffleLayers.index(l) >= 0;
   function keepoutKind(i) {
     if (["component", "route", "via", "keepin", "other"].includes(i.mcadKind)) return i.mcadKind;
     return i.keepout === true && COPPER(i.layer) ? "route" : "component";
@@ -519,7 +519,7 @@ globalThis.WaffleMCAD = (() => {
         return {changed: pad.id};
       }
       case "keepout-add": {
-        const a = p.after, layer = a.layer && COPPER(a.layer) ? a.layer : "Keepout";
+        const a = p.after, layer = COPPER(a.layer) ? a.layer : "Keepout";
         const it = {id: newId(), kind: "graphic", layer, points: a.points.map(q => [q[0], q[1]]), fill: true, closed: true, width: 0, mcadKind: a.kind || "component"};
         if (layer !== "Keepout") it.keepout = true;
         if (a.z1 != null) it.mcadZ = [a.z0 || 0, a.z1];

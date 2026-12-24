@@ -3,31 +3,26 @@
 globalThis.WafflePrefsControls = (() => {
   const doc = globalThis.document;
   const t = WaffleI18n.define({
-    "prefs.units_key_help": "Press {shortcut} on the canvas to switch units.",
-    "prefs.ratsnest_key_help": "Press {shortcut} on the board to show or hide them.",
+    "prefs.units_key_help": "[Press {toggle-units} on the canvas to switch units.]",
+    "prefs.ratsnest_key_help": "[Press {unrouted} on the board to show or hide them.]",
+    "prefs.routing.conflict_help": "Last used remembers conflict mode changes for this session.[ {route-conflict} changes the mode.]",
+    "prefs.routing.key_help": "[While routing, {route-bend} flips the corner.][ {route-mode} cycles its style.]",
     "prefs.imported_settings": "Imported settings",
     "prefs.keep_off": "Keep off",
     "prefs.the_imported_file_also_asks_to_turn_on_these_set": "The imported file also asks to turn on these settings. They stay off unless you tick them.",
     "prefs.turn_on": "Turn on",
     "prefs.turn_these_on": "Turn these on?"
   });
-  // Help that names a key reads "Press [key] …" with the inline keycap. The plain sentence stays when no key is bound.
-  const KEY_HELP = [
-    ["#prf-general-units-help", "toggle-units", null, "prefs.units_key_help"],
-    ["#prf-pcb-showRatsnest-help", "unrouted", "pcb", "prefs.ratsnest_key_help"],
-  ];
-  function keyHelp(help, action, kind, id) {
-    if (!help) return;
-    const binding = globalThis.WaffleKeymap?.hintKey(action, kind ?? globalThis.WaffleNavHost?.doc?.()?.kind);
-    help.dataset.plain ??= help.textContent;
-    if (!binding) { help.textContent = help.dataset.plain; return; }
-    help.classList.add("no-i18n");
-    const marker = "\uFFFC";
-    const [before, after] = t(id, {shortcut:marker}).split(marker);
-    help.replaceChildren(before, WaffleShortcut.render(binding, {variant:"inline-keycap"}), after ?? "");
-  }
+  // Help that names a key, drawn again when the keys or the language change. Without a key the plain help stays.
+  const ROUTING = {kind:"pcb", facts:{tool:"route"}};
+  const KEY_HELP = [["#prf-general-units-help", "prefs.units_key_help"], ["#prf-pcb-showRatsnest-help", "prefs.ratsnest_key_help", {kind:"pcb"}],
+    ["#prf-routing-conflictMode-help", "prefs.routing.conflict_help", ROUTING], ["#prf-routing-spaceCyclesCorner-help", "prefs.routing.key_help", ROUTING]];
   const refreshKeyHelp = (root = doc.querySelector(".prf-dialog[open]")) => {
-    if (root) for (const [selector, ...rest] of KEY_HELP) keyHelp(root.querySelector(selector), ...rest);
+    if (root) for (const [selector, id, at] of KEY_HELP) {
+      const help = root.querySelector(selector); if (!help) continue;
+      const plain = help.dataset.plain ??= help.textContent, parts = WaffleNavCommon.shortcutParts(t(id), {}, {variant:"inline-keycap", ...at});
+      help.classList.toggle("no-i18n", !!parts.length); help.replaceChildren(...parts.length ? parts : [plain]);
+    }
   };
   globalThis.WaffleKeymap?.onChange(() => refreshKeyHelp());
   new MutationObserver(() => refreshKeyHelp()).observe(doc.documentElement, {attributes:true, attributeFilter:["lang"]});

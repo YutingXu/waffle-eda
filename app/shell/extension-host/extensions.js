@@ -2001,12 +2001,12 @@ globalThis.WaffleExtensions = (() => {
         if (menu === "activeBar") {
           b = button(null, () => run(item.command), "tool ext-tool");
           if (item.icon && /^[a-z-]+$/.test(item.icon)) b.append(iconNode(item.icon)); else b.append(el("span", title, "tool-text")); // the Active Bar's text face (nav.css)
-          b.title = title; b.setAttribute("aria-label", title); b.dataset.command = item.command; // an Active Bar item (bars.js)
+          b.title = title; b.setAttribute("aria-label", title);
         } else {
           b = button(title, () => { closeMenus(); run(item.command); }, "ext-menuitem");
           b.setAttribute("role", "menuitem");
         }
-        b.dataset.extension = e.id;
+        b.dataset.extension = e.id; b.dataset.command = item.command; // for bars.js, and for the menu's key
         if (entry.when) { b.dataset.when = entry.when; whens.push(entry.when); if (menu === "activeBar") b.hidden = !when(entry.when); }
         const into = menu === "activeBar" || !contributed ? null : groupMenu(parent, item.group || NATIVE_GROUP[item.command]);
         if (into && item.group && title.toLowerCase().startsWith(item.group.toLowerCase() + ": ")) b.textContent = title.slice(item.group.length + 2);
@@ -2840,7 +2840,11 @@ globalThis.WaffleExtensions = (() => {
       const contributions = [
         ...(c.commands || []).map(x => ["Command", x.title + "  (" + x.command + (x.when ? ", when " + x.when : "") + ")"]),
         ...Object.entries(c.menus || {}).flatMap(([menu, items]) => items.map(x => ["Menu · " + menu, x.title || registry?.commands.get(x.command)?.title || x.command])),
-        ...(c.keybindings || []).map(x => { const v = el("span", null, "ui-prop-value"); v.append(WaffleShortcut.render(x.key, {variant:"inline"}), " → ", x.command); return ["Key", v]; }),
+        // The keys as the user has them; while the extension is off, those that it asks for.
+        ...[...new Set((c.keybindings || []).map(x => x.command))].map(id => {
+          const v = el("span", null, "ui-prop-value"), keys = WaffleKeymap.command(id) ? WaffleKeymap.bindingsFor(id) : c.keybindings.filter(x => x.command === id);
+          v.append(...keys.length ? keys.flatMap((x, i) => [i ? " / " : "", WaffleShortcut.render(x.key, {variant:"inline"})]) : ["None"], " → ", id); return ["Key", v];
+        }),
         ...(c.panels || []).map(x => ["Panel", x.title + (x.location === "dialog" ? " (floating)" : " (right dock)")])
       ];
       if (contributions.length) detail.append(K.section("Contributions", {}, ...contributions.map(([key, value]) => K.propRow(key, value))));

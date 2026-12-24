@@ -21,12 +21,12 @@ if (!globalThis.WafflePCBAppearance && typeof require === "function") require(".
 //                           conflict highlight (faded), settle flash on anchored segments, via
 //                           drop and ring, snap marker and label, corner-style glyph at the head.
 //   committed(plan, pre)    the editor committed a route (plan) whose last preview was `pre`.
-//   spaceAction(action)     key policy: Space and Shift+Space while routing; see below.
+//   spaceTapped(action, e)  a corner command came from this key while a board is routed; see below.
 //
 // Key policy. The default follows Altium: Space flips which end the corner goes on (route-bend)
 // and Shift+Space cycles the corner style (route-mode). Preferences › Routing › "Space cycles
-// corner style" swaps the two. The first Space while routing offers that swap in a status-bar
-// hint (never a modal); the hint is shown once.
+// corner style" exchanges the two (keymap.js). The third Space within three seconds offers that
+// in a status-bar hint (never a modal); the hint is shown once.
 //
 // Motion follows Preferences › Appearance › Animations (data-motion on <html>; WaffleMotion.level()
 // when motion.js is loaded) and the system's prefers-reduced-motion. Full: everything. Reduced:
@@ -365,9 +365,9 @@ globalThis.WaffleRouteFeel = (() => {
 
   // ---------------------------------------------------------------- snapping
   // Copper side of a pad: drilled pads are on every layer; SMD pads follow the part's side.
-  const layerIdx = l => WafflePCBAppearance.index(l);
-  const viaSpan = v => WafflePCBAppearance.copperSpan(v);
-  const padLayer = (pad, part) => WafflePCBAppearance.padLayer(part, pad);
+  const layerIdx = l => WaffleLayers.index(l);
+  const viaSpan = v => WaffleLayers.copperSpan(v);
+  const padLayer = (pad, part) => WaffleLayers.padLayer(part, pad);
   // Pads near p (within r + 6 mm): {at, w, h, angle, id, net, layer, label}.
   function pads(p, r) {
     const h = host(), A = globalThis.Waffle; if (!h || !A) return [];
@@ -609,7 +609,7 @@ globalThis.WaffleRouteFeel = (() => {
   // dir -1 smaller, +1 larger: steps from the radius in use, bounded to [track width, 10 mm]. Returns the message.
   function arcKey(session, dir) {
     const st = session?.state; if (!st || !session.setArcRadius) return "";
-    if (!/arc$/.test(st.corner || "")) return "Arc radius applies to arc corners (Shift+Space to choose one).";
+    if (!/arc$/.test(st.corner || "")) return "Arc radius applies to arc corners[ ({route-mode} to choose one)].";
     const r0 = arcRadius(st), lo = Math.max(.05, st.width || .1), want = dir < 0 ? r0 / 1.25 : r0 * 1.25, r = Math.min(ARC_MAX, Math.max(lo, want));
     session.setArcRadius(r);
     S.glyph = {corner: st.corner, t0: clock()};
@@ -648,7 +648,7 @@ globalThis.WaffleRouteFeel = (() => {
   // 5 while routing (Altium's Follow Mouse Trail): the head follows the path the cursor took rather than the
   // shortest way to it. Per route; it starts off.
   function followKey(session) {
-    if (!session?.toggleFollow) return session ? "Following the cursor applies to single-track routing." : "Start a route, then press 5 to follow the cursor.";
+    if (!session?.toggleFollow) return session ? "Following the cursor applies to single-track routing." : "Start a route[, then press {route-follow}| first] to follow the cursor.";
     return session.toggleFollow() ? "Follow the cursor: on. The route follows the path you move along." : "Follow the cursor: off. The route takes the shortest way to the cursor.";
   }
   // Timing Vision's live numbers while routing (timing-vision.js hands them over instead of a pop-up).
@@ -723,14 +723,16 @@ globalThis.WaffleRouteFeel = (() => {
       target, S.timing, S.returnPath?.chip || ""].filter(Boolean).join(" · ");
     if (!el) {
       const anchor = D.getElementById("tool-value") || D.getElementById("status"); if (!anchor) return;
-      el = D.createElement("span"); el.id = "route-feel-chip"; el.className = "route-feel-chip";
-      el.title = "Corner style (arc radius), conflict mode, snap target and timing. Shift+Space cycles the corner style (Space with Preferences › Routing › Space cycles corner style), , and . change the arc radius, Shift+R cycles the mode.";
+      el = D.createElement("span"); el.id = "route-feel-chip"; el.className = "route-feel-chip"; el.hidden = true;
       const g = D.createElementNS?.("http://www.w3.org/2000/svg", "svg");
       if (g) { g.setAttribute("viewBox", "0 0 16 12"); g.setAttribute("aria-hidden", "true"); g.classList.add("route-feel-glyph"); const p = D.createElementNS("http://www.w3.org/2000/svg", "path"); g.append(p); el.append(g); }
       const s = D.createElement("span"); s.className = "route-feel-text"; el.append(s);
       anchor.after(el);
     }
-    if (el.hidden) el.hidden = false;
+    if (el.hidden) {
+      el.hidden = false;
+      el.title = WaffleKeymap.phrase("Corner style (arc radius), conflict mode, snap target and timing.[ {route-mode} cycles the corner style.][ {route-arc-smaller} and {route-arc-larger} change the arc radius.][ {route-conflict} cycles the conflict mode.]", {kind:"pcb", facts:{tool:"route", count:0}});
+    }
     if (text !== S.chipText) {
       S.chipText = text;
       el.querySelector(".route-feel-text").textContent = text;
@@ -794,15 +796,13 @@ globalThis.WaffleRouteFeel = (() => {
   const GLYPH_PATH = {"45": "M1 10H8L13 5V1", "45arc": "M1 10H7Q9 10 10.5 8.5L13 6Q14 5 14 3V1", "90": "M1 10H13V1", "90arc": "M1 10H9Q13 10 13 6V1", any: "M1 10L13 1"};
 
   let hintShown = false;
-  // The editor passes every key action dispatched while the PCB router tool is active, with its keydown.
-  function spaceAction(action, e) {
-    if (action !== "route-bend" && action !== "route-mode" || e && e.code !== "Space" && e.key !== " ") return action;
-    const swap = !!pref("routing.spaceCyclesCorner");
-    if (!swap && action === "route-bend") {
-      const t = clock(); S.spaces = S.spaces.filter(x => t - x < 3000); S.spaces.push(t);
-      if (S.spaces.length >= 3) offerHint();
-    }
-    return swap ? (action === "route-bend" ? "route-mode" : action === "route-mode" ? "route-bend" : action) : action;
+  // The editor passes every key action dispatched while the PCB router tool is active, with its keydown. The offer is made
+  // where the key map has the two commands on the two keys, so that the preference would exchange them.
+  function spaceTapped(action, e) {
+    if (action !== "route-bend" || e.shiftKey || e.code !== "Space" && e.key !== " " || pref("routing.spaceCyclesCorner")) return;
+    if (WaffleKeymap.resolve("Shift+Space", WaffleKeymap.stateOf({kind:"pcb", tool:"route", canvas:true})) !== "route-mode") return;
+    const t = clock(); S.spaces = S.spaces.filter(x => t - x < 3000); S.spaces.push(t);
+    if (S.spaces.length >= 3) offerHint();
   }
   function offerHint() {
     if (hintShown) return; hintShown = true;
@@ -817,10 +817,10 @@ globalThis.WaffleRouteFeel = (() => {
       x.onclick = e => { e.stopPropagation(); fn(); };
       return x;
     };
-    const hint = binding => WaffleShortcut.render(binding, {variant:"inline"});
-    box.append(hint("Space"), " flips the corner. ", hint("Shift+Space"), " cycles the corner style. Use ", hint("Space"), " to cycle styles instead?",
-      b("Use Space", () => { enableSpaceCycles(); close(); host()?.info?.("Space now cycles the corner style; Shift+Space flips the corner. Preferences › Routing changes it."); }, "primary"),
-      b("Keep Altium keys", close));
+    const keys = {space:"Space", shifted:"Shift+Space"}, say = text => WaffleKeymap.phrase(text, {keys});
+    box.append(...WaffleNavCommon.shortcutParts("{space} flips the corner. {shifted} cycles the corner style. Use {space} to cycle styles instead?", keys),
+      b(say("Use {space}"), () => { enableSpaceCycles(); close(); host()?.info?.(say("{space} now cycles the corner style; {shifted} flips the corner. Preferences › Routing changes it.")); }, "primary"),
+      b("Keep these keys", close));
     anchor.after(box);
     setTimeout(close, 12000);
   }
@@ -1101,6 +1101,6 @@ globalThis.WaffleRouteFeel = (() => {
   // For tests and probes.
   function debug() { return {anims: S.anims.size, flashes: S.flashes.length, rings: S.rings.length, gloss: !!S.gloss, halo: S.halo.a, conflict: S.conflict.a, snap: {...S.snap}, glyph: {...S.glyph}, routing: S.routing, tip: S.tip && {...S.tip}, returnPath: S.returnPath && {...S.returnPath}, chipText: S.chipText}; }
 
-  return Object.freeze({snap, frame, paint, committed, spaceAction, status, start, restartable, routeOptions, editTracks, arcKey, glossKey, followKey, corridorOf, arcRadius, timing, returnPath, motionOK, fadesOK, level, tokens, debug, pref, pairOffer: offer, declarePair,
+  return Object.freeze({snap, frame, paint, committed, spaceTapped, status, start, restartable, routeOptions, editTracks, arcKey, glossKey, followKey, corridorOf, arcRadius, timing, returnPath, motionOK, fadesOK, level, tokens, debug, pref, pairOffer: offer, declarePair,
     interpolate: (from, to, k) => mixPts(pairs(from, to), easeOut(k)), CORNER_NAMES, GLYPH_PATH});
 })();

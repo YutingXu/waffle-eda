@@ -734,7 +734,7 @@ globalThis.WaffleView3DEdit = (() => {
     const foil = datum?.copper?.get(side);
     if (!foil) return bare;
     const copperLayers = [...datum.copper.keys()];
-    if (!fp.pads.some(pad => PCB.onLayer(PCB.padLayer(item, pad), side, pad) && land.film(pad, side, copperLayers))) return bare;
+    if (!fp.pads.some(pad => WaffleLayers.onLayer(WaffleLayers.padLayer(item, pad), side, pad) && land.film(pad, side, copperLayers))) return bare;
     return side === "Top" ? foil[1] : foil[0];
   }
 

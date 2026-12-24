@@ -130,7 +130,7 @@ globalThis.WaffleInsightsPCB = (() => {
   });
   const N = v => String(Math.round(v * 100) / 100);
   const N3 = v => String(Math.round(v * 1000) / 1000);
-  const layerName = l => { try { return G.WafflePCBAppearance?.name?.(l) || l; } catch { return l; } };
+  const layerName = WaffleLayers.name;
   const COPPER = /^(Top|Bottom|Inner \d+)$/;
   const SILK = /silk|overlay/i;
   // The kinds of object an area check asks the engine's index about (ctx.itemsIn).

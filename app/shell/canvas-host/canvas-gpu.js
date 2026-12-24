@@ -785,7 +785,7 @@ void main(){
   // those have loaded.
   const twoD = i => i.kind === "label" || i.kind === "netlabel" || i.kind === "part" || i.dimension || (i.keepout === true && i.points);
   const marked = i => i.kind === "via" && (i.ipc4761 || i.backdrill);
-  const {boardLayer, layerRank} = PCB;
+  const {boardLayer}=WaffleLayers, {layerRank}=PCB;
   const EDGE = Object.freeze({id: null});
   function stacked(p) { return PCB.hasPadRows(p) || p.kind === "via" && !!p.stackMode && p.stackMode !== "simple"; }
   const committedGeometry = c => mode === "journal" ? (c.panel ? c.panel.geometry : G.WaffleNavHost?.boardGeometry?.(c.doc)) : null;
@@ -834,13 +834,13 @@ void main(){
       captions: !!glyphCell(600, "0"), captionNets};
   }
   // A layer bucket; Multi objects with a layer span (blind and buried vias) get a bucket per span, so their
-  // visibility and dim ink follow the span (PCB.onLayer with the object) and their ring shows both colours.
+  // visibility and dim ink follow the span (WaffleLayers.onLayer with the object) and their ring shows both colours.
   function L(S, layer, item) {
     const span = layer === "Multi" && item && (item.fromLayer || item.toLayer) ? layer + "\u0001" + (item.fromLayer || "") + "\u0001" + (item.toLayer || "") : layer;
     let l = S.layers.get(span);
     if (!l) {
       const rep = span === layer ? null : {fromLayer: item.fromLayer, toLayer: item.toLayer};
-      l = {layer, rep, blind: !!rep && PCB.partialSpan(rep),
+      l = {layer, rep, blind: !!rep && WaffleLayers.partialSpan(rep),
         tri: buffer("tri"), seg: buffer("seg", 1), blob: buffer("blob"), viaMarks: buffer("blob"), ptri: buffer("tri"), pseg: buffer("seg"), pblob: buffer("blob"),
         xtri: buffer("tri"), xseg: buffer("seg"), cap: buffer("blob"), kfill: buffer("tri"), kband: buffer("seg"), kdash: buffer("blob")};
       for (const name of [...ITEMS, ...PARTS, ...TEXT, ...CAPTIONS, ...GUIDES]) l[name].geometry = true;
@@ -2358,7 +2358,7 @@ void main(){
       bytes += upload(st, b);
       const u = use(P.blob);
       v3(u.u_color, color); gl.uniform1f(u.u_alpha, alpha);
-      const blind = l?.blind && (opts.layerMode !== "dim" || PCB.onLayer(l.layer, opts.layer || "Top", l.rep));
+      const blind = l?.blind && (opts.layerMode !== "dim" || WaffleLayers.onLayer(l.layer, opts.layer || "Top", l.rep));
       gl.uniform1f(u.u_blind, blind && !fault("holes") ? 1 : 0);
       gl.uniform1f(u.u_viaOn, l ? 1 : 0); if (l) v3(u.u_via, PCB.viaInk(l.rep || {}, opts, false));
       if (blind) { v3(u.u_holeA, PCB.color(l.rep.fromLayer)); v3(u.u_holeB, PCB.color(l.rep.toLayer)); }
@@ -2571,13 +2571,13 @@ void main(){
       const chosen = handleAt.get(layer);
       if (!l) { handles(chosen, base); return; }
       // Net colours only where the 2D view shows them: not on dimmed layers.
-      const tintOn = !(lm === "dim" && !PCB.onLayer(layer, active, l.rep));
+      const tintOn = !(lm === "dim" && !WaffleLayers.onLayer(layer, active, l.rep));
       // The layer's fills and lines. What draws between runs of its segments, by the segment slot it precedes:
       // a selected track's handles after that track and, where net-coloured tracks share a copper layer with
       // filled graphics, each fill in document order (Canvas paints one object at a time, so a fill covers the
       // tracks before it and lies under the ones after).
       const translucent = base * Math.min(1, kinds.track) < 1, between = [];
-      const fills = tint.byNet && tintOn && l.tri.n && l.seg.n && PCB.index(layer) >= 0 ? fillOrder(S, l) : null;
+      const fills = tint.byNet && tintOn && l.tri.n && l.seg.n && WaffleLayers.index(layer) >= 0 ? fillOrder(S, l) : null;
       // A union pass covers the whole view: a translucent layer orders at most a few fills.
       if (fills && !(translucent && fills.length > 8)) for (const f of fills) between.push({at: f.at, draw: () => tris(l.tri, ink, base, f.first, f.end)});
       else tris(l.tri, ink, base);

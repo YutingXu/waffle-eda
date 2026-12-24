@@ -118,7 +118,7 @@ globalThis.WaffleConnectorGen = (() => {
       const w = r6(p * .6), h = 4;
       for (const q of pts) pads.push({...W.smd(q.number, q.y, 0, w, h, "rect"), ...(s.rows === 2 && q.row === 1 ? {layer: "Bottom"} : {})});
       for (const pad of pads) pad.x = r6(pad.x);
-      shapes.push({kind: "path", layer: "Mechanical 1", width: .1, points: [[r6(ext.y0 - p), r6(h / 2)], [r6(ext.y1 + p), r6(h / 2)]], style: "edge"});
+      shapes.push({kind: "path", layer: "Mechanical", width: .1, points: [[r6(ext.y0 - p), r6(h / 2)], [r6(ext.y1 + p), r6(h / 2)]], style: "edge"});
       const fp = {name: "", pads, shapes};
       W.dress(fp, null, {courtyard: .25});
       fp.shapes.push(W.silk([[r6(ext.y0 - w / 2 - .4), r6(-h / 2 - .3)], [r6(ext.y0 - w / 2 - .4), r6(-h / 2 + .7)]]));

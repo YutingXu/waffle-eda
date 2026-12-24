@@ -15,7 +15,7 @@ T.useStorage(storage);
 const keyCalls = [];
 let preset = "altium";
 globalThis.WaffleKeymap = {preset: () => preset, setPreset: id => { keyCalls.push(id); preset = id; }, presets: () => ["altium", "classic", "kicad", "vscode", "allegro", "modern"].map(id => ({id, title: id})),
-  hintFor: () => "", onChange: () => () => {}, mac: false};
+  onChange: () => () => {}, mac: false};
 
 const snapshot = () => JSON.stringify([...store]);
 const themeBefore = JSON.stringify(T.get()), prefsBefore = JSON.stringify(P.get()), storeBefore = snapshot();
