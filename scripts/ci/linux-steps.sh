@@ -106,6 +106,7 @@ case $step in
     run "generated app assets" python3 scripts/prepare-assets.py --check
     run "clean worker build" python3 tests/maintenance/generated-assets.py
     run "i18n-extract tests" python3 tests/maintenance/i18n-extract.py
+    run "counted nouns" node tests/support/ratchet.cjs tests/maintenance/counted-nouns.cjs
     run "startup-budget --static" zsh scripts/startup-budget.sh --static
     run "compat-guard --check" python3 scripts/compat-guard.py --check
     run "independent native format reader" python3 tests/formats/format-2-independent-reader.py

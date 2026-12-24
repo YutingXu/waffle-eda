@@ -471,8 +471,8 @@ globalThis.WaffleMessages = (() => {
     close.setAttribute("aria-label", "Close Messages");
     const extra = el("span", null, "msg-extra ui-toolbar-actions"); extra.dataset.featureActions = "";
     // Where the header has no room for its actions (a side dock), they move into this menu.
-    const more = button("", () => moreMenu(more), "msg-more ui-button", "More actions");
-    more.dataset.variant = "quiet"; more.dataset.size = "sm"; more.setAttribute("aria-label", "More actions"); more.setAttribute("aria-haspopup", "menu"); more.setAttribute("aria-expanded", "false");
+    const more = button("", () => moreMenu(more), "msg-more ui-button", "More message actions");
+    more.dataset.variant = "quiet"; more.dataset.size = "sm"; more.setAttribute("aria-label", "More message actions"); more.setAttribute("aria-haspopup", "menu"); more.setAttribute("aria-expanded", "false");
     const dots = svg("svg", {class:"icon", viewBox:"0 0 24 24", "aria-hidden":"true"}), g = svg("g", {fill:"currentColor", stroke:"none"});
     for (const cx of [5, 12, 19]) g.append(svg("circle", {cx, cy:12, r:1.7}));
     dots.append(g); more.append(dots);

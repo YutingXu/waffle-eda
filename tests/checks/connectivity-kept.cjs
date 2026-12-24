@@ -189,13 +189,21 @@ function sameKeys() {
   U.reset();
   console.log("ok - two entities of one key on a shorted island");
 }
-// What a pass keeps is compact: an object's print is a number, not its text; a filled region's convex
-// pieces are packed in one array of numbers; a contact is the two features listing each other, with no
-// object of its own; an anchor makes its key text when it is first read. In Node, the heap the kept
-// board holds stays under a bound per feature (the texts and objects above held about a third more).
+// What a pass keeps is compact: an object's print is a number, not its text; a feature is its box, layers
+// and contacts, with none of the geometry the passes test (but for regions of many corners, slow to cut
+// in pieces again), whose reading outside a pass is an error; a net of one island has no airwire tree; a
+// contact is the two features listing each other, with no object of its own; an anchor makes its key text
+// when it is first read. In Node, the heap the kept board holds stays under a bound per feature (the
+// geometry and the trees held about a seventh more), and goes with the board.
 function compact() {
   const {d, defs: catalogue} = makeWaffleBenchmarkBoard(64);
-  for (let k = 0; k < 40; k++) { const x = (k % 8) * 18, y = Math.floor(k / 8) * 20; d.items.push({id: "fill" + k, kind: "graphic", layer: "Top", net: "F" + (k % 3), fill: true, closed: true, width: 0, points: [[x, y], [x + 6, y], [x + 6, y + 1], [x + 1, y + 1], [x + 1, y + 6], [x + 6, y + 6], [x + 6, y + 7], [x, y + 7]]}); }
+  for (let k = 0; k < 40; k++) { const x = (k % 8) * 18, y = Math.floor(k / 8) * 20; d.items.push({id: "fill" + k, kind: "graphic", layer: "Top", net: "F" + (k ? k % 3 : "alone"), fill: true, closed: true, width: 0, points: [[x, y], [x + 6, y], [x + 6, y + 1], [x + 1, y + 1], [x + 1, y + 6], [x + 6, y + 6], [x + 6, y + 7], [x, y + 7]]}); }
+  const star = (n, x, y, a, b) => Array.from({length: n}, (_, k) => { const t = 2 * Math.PI * k / n, r = k % 2 ? a : b; return [x + r * Math.cos(t), y + r * Math.sin(t)]; });
+  d.items.push({id: "logo", kind: "graphic", layer: "Top", net: "F0", fill: true, closed: true, width: 0, points: star(120, -40, 0, 8, 9)});
+  // (one that crosses itself is its edges; a pad's outline is cut in pieces too)
+  const crossed = star(120, -80, 0, 8, 9); [crossed[5], crossed[60]] = [crossed[60], crossed[5]];
+  d.items.push({...d.items.at(-1), id: "crossed", points: crossed}, {id: "outlined", kind: "pad", number: "1", layer: "Top", net: "F0", shape: "custom", poly: star(120, 0, 0, 1, 2), x: -60, y: 0, w: 4, h: 4, angle: 0, drill: 0});
+  const slow = ["logo", "crossed", "outlined"];
   const library = [...new Set(d.items.filter(i => i.kind === "part").map(i => i.def))].map(id => A.clone(catalogue.get(id))), defs = new Map(library.map(x => [x.id, x])), project = {documents: [d], library};
   U.reset(); U.mark(project);
   const cache = new WeakMap(), pass = () => { const w = L.stages(d, defs, U, cache); let s = w.next(); while (!s.done) s = w.next(); return s.value; };
@@ -207,20 +215,34 @@ function compact() {
   const copy = A.clone(d); copy.id += "-copy";
   assert.deepEqual(fields(result), fields(C.inspectFull(copy, new Map(library.map(x => [x.id, A.clone(x)])))), "compact: the answer is the full inspection's");
   const c = cache.get(d);
-  let regions = 0, links = 0, anchors = 0, texts = 0;
+  let links = 0, anchors = 0, texts = 0;
+  assert.equal(c.hot.length, 0, "compact: no record is left with its geometry");
+  assert.ok(c.builder === null, "compact: nothing builds geometry after a pass");
   for (const [i, r] of c.items) {
     assert.equal(typeof r.print, "number", "compact: the print of " + i.id + " is a number");
+    assert.ok(slow.includes(i.id) ? r.shapes : r.shapes === null, "compact: the geometry of " + i.id + " went with the pass, or stays when it is slow to make");
     for (const f of r.feats) {
-      assert.ok(!f.pieces || f.e.kind === "pad", "compact: a region's pieces are packed");
-      if (f.flat) { regions++; assert.ok(f.flat instanceof Float64Array && f.flat[0] >= 2, "compact: a concave region is several packed pieces"); }
+      assert.deepEqual(Object.keys(f), ["box", "layers", "e", "ord", "links", "q", "placed"], "compact: what a feature keeps");
       for (const g of f.links || []) { links++; assert.ok(g.e && g.box && g.links.includes(f), "compact: a contact is two features listing each other"); }
     }
     for (const e of r.ents) for (const a of e.anchors) { anchors++; assert.ok(!Object.hasOwn(a, "key"), "compact: an anchor's key is made when read"); if (a.text !== undefined) texts++; }
   }
-  assert.equal(regions, 40, "compact: every fill is one feature of packed pieces");
+  for (const i of [d.items[0], d.items.at(-1)]) assert.throws(() => c.items.get(i).feats[0].shape, /outside a connectivity pass/, "compact: geometry read after the pass is an error (" + i.id + ")");
+  let joined = 0;
+  for (const N of c.kept.nets.values()) { if (N.groups.size < 2) joined++; assert.equal(!!N.wires, N.groups.size > 1, "compact: net " + N.name + " of " + N.groups.size + " islands has a tree only when it has airwires"); }
+  assert.ok(joined, "compact: the board has nets of one island");
+  // (a filled region is one feature of packed pieces, as the builder makes it)
+  const B = C.kit.builder(d, defs, false);
+  for (const i of d.items) if (i.id.startsWith("fill")) B.item(i);
+  assert.equal(B.features.length, 40, "compact: every fill is one feature");
+  for (const f of B.features) assert.ok(f.flat instanceof Float64Array && f.flat[0] >= 2, "compact: a concave region is several packed pieces");
   assert.equal(links, 2 * result.stats.contacts, "compact: each contact is listed by both its features");
   assert.ok(texts < anchors / 2, "compact: most anchors never made their key text (" + texts + " of " + anchors + ")");
-  if (gc) assert.ok(held / result.stats.features < 1400, "compact: the kept board holds " + Math.round(held / result.stats.features) + " bytes per feature (at most 1400)");
+  if (gc) {
+    assert.ok(held / result.stats.features < 1150, "compact: the kept board holds " + Math.round(held / result.stats.features) + " bytes per feature (at most 1150)");
+    // (the board let go before was still counted if something held it)
+    assert.ok(held / result.stats.features > 500, "compact: a board let go is held by nothing (" + Math.round(held / result.stats.features) + " bytes per feature came with the next)");
+  }
   // A concave fill with a stroke reaches half its width past its outline, through every packed piece.
   const reach = A.sheet("pcb", "Reach");
   reach.items.push({id: "fill", kind: "graphic", layer: "Top", net: "F", fill: true, closed: true, width: .4, points: [[0, 0], [6, 0], [6, 1], [1, 1], [1, 6], [0, 6]]},
@@ -354,7 +376,169 @@ function tieCases() {
   U.reset();
   console.log("ok - tie cases: copper on a bridge, ties apart, a definition re-read, the module away and back, a bridge apart");
 }
+// Objects changed in place that the journal does not name yet (a drag), beside an edit it does: the edit's
+// pass builds the neighbours' geometry again, and must not read a changed one as it is now against
+// neighbours as they were. Every answer is the full inspection's of the board as it is, or as recorded,
+// never of a mixture; and once the change is recorded, or put back unrecorded, of the board as it is.
+// Some changes leave every box as it was (a diagonal turned over, a square pad made round).
+function drags(size, steps, seed) {
+  const r = rng(seed), pick = list => list[Math.floor(r() * list.length)], NETS = 4;
+  const d = A.sheet("pcb", "Drags"), w = size * 2, project = {documents: [d], library: []}, defs = new Map();
+  const net = () => pick(["", "N0", "N1", "N2", "N3"]);
+  for (let n = 0; n < size * size; n++) {
+    const x = (n % size) * 2, y = Math.floor(n / size) * 2;
+    d.items.push(n % 3 === 0 ? {id: "t" + n, kind: "track", layer: "Top", width: .2, net: "N" + n % NETS, points: [[x, y], [x + 1.6, y + 1.6]]}
+      : n % 3 === 1 ? {id: "p" + n, kind: "pad", number: "1", layer: "Top", shape: "rect", x: x + .8, y: y + .8, w: 1.6, h: 1.6, angle: 0, drill: 0, net: "N" + n % NETS}
+      // (one fill in four has the corners that keep its geometry after a pass)
+      : {id: "g" + n, kind: "graphic", layer: "Top", net: "N" + n % NETS, fill: true, closed: true, width: 0, points: [[x, y], [x + 1.6, y], ...n % 4 ? [] : Array.from({length: 90}, (_, k) => [x + 1.6 - k / 1000, y + .1 + k / 500 + k % 2 / 100]), [x + 1.6, y + .3], [x + .3, y + .3], [x + .3, y + 1.6], [x, y + 1.6]]});
+  }
+  for (let n = 0; n < size; n++) d.items.push({id: "v" + n, kind: "via", x: r() * w, y: r() * w, net: net(), diameter: 1.2, drill: .2, layer: "Multi"});
+  U.reset(); U.mark(project);
+  const cache = new WeakMap(), full = doc => { const copy = A.clone(doc); copy.id += "-copy"; return fields(C.inspectFull(copy, defs)); };
+  const pass = () => { const work = L.stages(d, defs, U, cache); let s = work.next(); while (!s.done) s = work.next(); return s.value; };
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  // (the contacts too: a pass that met an unrecorded change left none of a feature it had not placed)
+  const settled = label => {
+    const got = pass(), copy = A.clone(d); copy.id += "-copy";
+    assert.ok(same(fields(got), full(d)), label); assert.equal(got.stats.contacts, L.inspect(copy, defs).stats.contacts, label + ": contacts");
+    for (const x of cache.get(d).items.values()) if (x.item.points?.length !== 96) assert.ok(x.shapes === null, label + ": geometry built again went with the pass");
+  };
+  settled("drags: first");
+  const c = cache.get(d), vias = d.items.filter(i => i.kind === "via"), still = d.items.filter(i => i.kind !== "via");
+  let asRecorded = 0, asNow = 0;
+  for (let n = 0; n < steps; n++) {
+    const t = pick(still), v = pick(vias), was = A.clone(t), box = r() < .6;
+    const [x, y] = t.points ? [Math.min(...t.points.map(p => p[0])), Math.min(...t.points.map(p => p[1]))] : [t.x - .8, t.y - .8];
+    const recorded = A.clone(d);
+    if (!box) { if (t.points) t.points = t.points.map(p => [p[0] + .7, p[1]]); else t.x += .7; }
+    else if (t.kind === "pad") t.shape = t.shape === "rect" ? "circle" : "rect";
+    else t.points = t.points.map(p => [2 * x + 1.6 - p[0], p[1]]);
+    v.x = x + pick([0, .15, .8, 1.45, 1.6]); v.y = y + pick([0, .15, .8, 1.45, 1.6]);
+    Object.assign(recorded.items.find(i => i.id === v.id), {x: v.x, y: v.y});
+    U.record(project, {doc: d, items: [v]});
+    if (r() < .3) { const work = L.stages(d, defs, U, cache); work.next(); work.return(); }
+    const got = fields(pass()), before = full(recorded), now = full(d);
+    if (same(got, now)) { if (!same(before, now)) asNow++; }
+    else { assert.ok(same(got, before), "drags, step " + n + ": an unrecorded change of " + t.id + " beside an edit of " + v.id + " is read whole or not at all"); asRecorded++; }
+    if (r() < .5) Object.assign(t, was); else U.record(project, {doc: d, items: [t]});
+    settled("drags, step " + n + ": the change of " + t.id + " put back or recorded");
+    assert.ok(cache.get(d) === c, "drags, step " + n + ": the graph outlives the unrecorded change");
+  }
+  U.reset();
+  assert.ok(asNow > steps * .5 && asRecorded > 0, "drags: most unrecorded changes send the pass to the full inspection (" + asNow + " of " + steps + "), those of kept geometry do not (" + asRecorded + ")");
+  console.log("ok - drags: " + steps + " unrecorded changes beside an edit, " + asNow + " answered by the full inspection, " + asRecorded + " as recorded");
+}
+// A part U1 (a pad of net A at 0, one of net C at 5) and a via of net B at 9, their passes against the full inspection.
+function partAndVia() {
+  const d = A.sheet("pcb", "Definition"), pad = (n, x) => ({number: String(n), kind: "pad", shape: "rect", x, y: 0, w: 1, h: 1, layer: "Top"}), def = {id: "def", name: "def", footprint: {pads: [pad(1, 0), pad(2, 5)], shapes: []}};
+  const defs = new Map([["def", def]]), project = {documents: [d], library: [def]}, cache = new WeakMap();
+  const u = {id: "u", kind: "part", def: "def", ref: "U1", x: 0, y: 0, angle: 0, layer: "Top", pinNets: {"1": "A", "2": "C", "3": "D"}}, v = {id: "v", kind: "via", x: 9, y: 0, net: "B", diameter: .6, drill: .3, layer: "Multi"};
+  d.items.push(u, v); U.reset(); U.mark(project);
+  const check = label => {
+    const work = L.stages(d, defs, U, cache); let s = work.next(), slices = 0;
+    while (!s.done) { slices++; s = work.next(); }
+    const copy = A.clone(d); copy.id += "-copy";
+    assert.deepEqual(fields(s.value), fields(C.inspectFull(copy, new Map([["def", A.clone(def)]]))), "definition, " + label);
+    return [s.value.shorts.length, slices];
+  };
+  check("first");
+  return {d, u, v, def, defs, project, cache, pad, check, open: () => L.stages(d, defs, U, cache)};
+}
+// A definition changed in place and not recorded: its parts' prints stand and their copper does not. The
+// pass that meets one is answered whole, and the outdated graph goes: the passes after it are kept again.
+function changedDefinition() {
+  const {d, v, def, project, cache, check} = partAndVia(), c = cache.get(d);
+  def.footprint.pads[0].x = .4; v.x = -.7; U.record(project, {doc: d, items: [v]});
+  assert.equal(check("its pad moved off the via, unrecorded")[0], 0);
+  assert.ok(cache.get(d) !== c, "definition: the outdated graph went");
+  U.record(project); check("recorded");
+  v.x = .2; U.record(project, {doc: d, items: [v]});
+  assert.deepEqual(check("the via on the pad"), [1, 1], "definition: kept again");
+  // (a change that leaves the box of every pad there was; the via comes onto the pads of nets A and D)
+  for (const [label, change, shorts] of [["a pad more", (pads, pad) => pads.push(pad(3, 1.05)), 2], ["a pad fewer", pads => pads.pop(), 1], ["a pad on the other side", pads => { pads[0].layer = "Bottom"; }, 0]]) {
+    const s = partAndVia();
+    if (label === "a pad on the other side") Object.assign(s.v, {kind: "track", layer: "Top", width: .2, points: [[9, 0], [12, 0]]}), U.record(s.project), s.check("a track");
+    change(s.def.footprint.pads, s.pad);
+    if (s.v.points) s.v.points = [[.4, 0], [.4, 3]]; else s.v.x = .4;
+    U.record(s.project, {doc: s.d, items: [s.v]});
+    assert.equal(s.check(label + ", unrecorded")[0], shorts, "definition: " + label);
+  }
+  // Recorded, and its part gone before the next pass: the part's copper is not read again.
+  let s = partAndVia();
+  s.v.x = 0; U.record(s.project); assert.equal(s.check("the via on the part")[0], 1);
+  s.def.footprint.pads[0].w = 1.1; U.record(s.project); s.d.items.shift(); U.record(s.project);
+  assert.equal(s.check("the definition changed and the part gone")[0], 0);
+  // Recorded, read by a pass cut short, and put back: the parts that pass read are read again.
+  s = partAndVia();
+  s.v.x = 1.2; U.record(s.project); assert.equal(s.check("the via beside the part")[0], 0);
+  s.def.footprint.pads[0].w = 2; U.record(s.project); const work = s.open(); work.next(); work.return();
+  s.def.footprint.pads[0].w = 1; U.record(s.project);
+  assert.equal(s.check("the definition put back after a pass cut short")[0], 0);
+  U.reset();
+  console.log("ok - a definition changed in place beside an edit, with its part gone, and put back after a pass cut short");
+}
+// A pass left open while the board is edited and then run on (its answer is of no board, and may be missing):
+// it never ends with an error, and the passes after it are the full inspection's.
+function lateRun() {
+  const twin = (v, id, x) => ({...v, id, x}), edits = {
+    comes: ({d, v}) => { const n = twin(v, "n", 9.1); d.items.push(n); return [n]; },
+    goes: ({d}) => d.items.splice(1, 1),
+    "goes and another comes": ({d, v}) => { const n = twin(v, "n", 5); d.items.splice(1, 1); d.items.push(n); return [v, n]; },
+    "is replaced": ({d, v}) => { const n = twin(v, "v", .1); d.items[1] = n; return [v, n]; },
+    moves: ({v}) => { v.x = 5; return [v]; }};
+  for (const [name, change] of Object.entries(edits)) {
+    const s = partAndVia(), {d, u, v, project} = s, record = items => U.record(project, {doc: d, items});
+    v.x = .2; record([v]); let work = s.open(); work.next(); work.return();   // (nothing is kept: the next pass assembles the board)
+    work = s.open(); work.next();
+    record(change(s));
+    while (!work.next().done);
+    s.check("a via " + name + " during a pass"); u.x += .01; record([u]); s.check("the edit after a via " + name);
+  }
+  U.reset();
+  console.log("ok - a pass run on after an edit made while it waited");
+}
+// Only the two endings of a pass that met a change give way to the full inspection: any other error surfaces.
+function errorsSurface() {
+  const {d, v, project, open, check} = partAndVia();
+  v.x = 8; U.record(project, {doc: d, items: [v]});
+  v.toJSON = () => { throw Error("not to be read"); };   // (the pass prints an object it reads; the full inspection does not)
+  assert.throws(() => { const work = open(); while (!work.next().done); }, /not to be read/, "an error in a pass surfaces");
+  delete v.toJSON; check("after the error");
+  U.reset();
+  console.log("ok - an error in a pass surfaces");
+}
+// A joined net of thousands of anchors has no airwire tree; the edit that splits it makes the tree and is
+// answered from what was kept, as are the edits after it, Undo and Redo among them.
+function joinedNet(count) {
+  const d = A.sheet("pcb", "Joined net"), defs = new Map(), project = {documents: [d], library: []}, cache = new WeakMap(), history = [], future = [];
+  for (let n = 0; n < count; n++) { const x = n % 60, y = Math.floor(n / 60); d.items.push({id: "v" + n, kind: "via", x, y, net: "J", diameter: .4, drill: .2, layer: "Multi"}); if (n) d.items.push({id: "t" + n, kind: "track", layer: "Top", width: .2, net: "J", points: [[(n - 1) % 60, Math.floor((n - 1) / 60)], [x, y]]}); }
+  U.reset(); U.mark(project);
+  const check = (label, islands, tree) => {
+    const work = L.stages(d, defs, U, cache); let s = work.next(), slices = 0;
+    while (!s.done) { slices++; s = work.next(); }
+    const copy = A.clone(d); copy.id += "-copy";
+    assert.deepEqual(fields(s.value), fields(C.inspectFull(copy, defs)), "joined net, " + label);
+    assert.equal(s.value.nets[0].islands, islands, "joined net, " + label + ": islands");
+    assert.equal(!!cache.get(d).kept.nets.get("J").wires, tree, "joined net, " + label + ": " + (tree ? "a tree" : "no tree"));
+    if (label !== "first") assert.equal(slices, 1, "joined net, " + label + ": answered from what was kept");
+  };
+  const edit = (label, items, islands, tree, change) => { const before = U.mark(project); change(); U.checkpoint(history, future, before, label); U.record(project, {doc: d, items}); check(label, islands, tree); };
+  const jump = (label, way, islands) => { assert.ok(U.jump(history, future, U.mark(project), way)); check(label, islands, true); };
+  const at = id => d.items.findIndex(i => i.id === id), mid = d.items[at("t" + (count >> 1))], v = d.items[at("v7")];
+  check("first", 1, false);
+  edit("a via nudged on its tracks", [v], 1, false, () => { v.x += .05; });
+  edit("the edit that splits it", [mid], 2, true, () => { d.items.splice(d.items.indexOf(mid), 1); });
+  edit("a via moved away", [v], 3, true, () => { v.y -= 5; });
+  jump("undo", -1, 2); jump("undo the split", -1, 1); jump("redo the split", 1, 2);
+  U.reset();
+  console.log("ok - a joined net of " + d.items.length + " objects: the edit that splits it makes its airwire tree");
+}
 compact();
+joinedNet(3000);
+drags(12, quick ? 150 : 400, 21);
+changedDefinition();
+lateRun();
+errorsSurface();
 tieCases();
 tieGroups(6, quick ? 200 : 600, 31, "a row of ties");
 tieGroups(300, quick ? 120 : 300, 32, "hundreds of ties");

@@ -1,4 +1,6 @@
 /* IPC-7351B footprint wizard and Batch footprints (footprint-wizard-ui.js): only layout the library does not give. */
+/* Room for the widest dimension of a preset in each of the three fields. */
+.fw-dialog {--ui-workspace-side:464px}
 /* Min, nom and max share the value column in three equal fields, 4 px apart as related controls are; their head is a
    row of muted words over them (waiting on the library: a group of equal fields). */
 .fw-tol {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:var(--s-4)}
