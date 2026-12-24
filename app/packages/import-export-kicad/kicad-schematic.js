@@ -15,7 +15,7 @@ globalThis.WaffleKiCadSchematic = (() => {
 
   // KiCad refuses a sheet whose symbol names hold these characters.
   const symbolName = s => String(s).replace(/[\x00-\x20:\/\\"<>]/g, "_");
-  // A hidden power pin's name is the net it joins, and KiCad reads a space in it as an underscore unless written so.
+  // KiCad reads a space in the name of a power symbol's pin as an underscore unless written so.
   const powerPinName = s => String(s).replaceAll(" ", "{space}");
 
   // passive: indices of hidden power pins written as passive (see the part export below).
@@ -81,7 +81,7 @@ globalThis.WaffleKiCadSchematic = (() => {
       const style = KR.wafflePinStyleToKiCad(pin), shown = pinText.get(pin);
       if (!pin.hidden) written.push({named: shown.name && !!pin.name, unnamed: !shown.name && !!pin.name, numbered: shown.number, unnumbered: !shown.number});
       put(sec(pin), "(pin " + type + " " + style + " " + pos(p, lead?.angle || 0) + " (length " + rounded(lead?.length || 0) +
-        ")" + (pin.hidden ? " hide" : "") + " (name " + q(pin.hidden && type === "power_in" ? powerPinName(pin.name || "~") : pin.name || "~") + " " + effects(1.27, "", !!pin.name && !shown.name) + ") (number " + q(pin.number) + " " + effects(1.27, "", !shown.number) + "))");
+        ")" + (pin.hidden ? " hide" : "") + " (name " + q(pin.name || "~") + " " + effects(1.27, "", !!pin.name && !shown.name) + ") (number " + q(pin.number) + " " + effects(1.27, "", !shown.number) + "))");
     }
     for (const [index,s] of symbol.shapes.entries()) {
       if (!activeMode(s)) continue;
@@ -149,43 +149,98 @@ globalThis.WaffleKiCadSchematic = (() => {
       "(symbol "+q(entry+"_1_1"),"(pin power_in line (at 0 0 "+(down?270:90)+") (length 0) hide (name "+q(powerPinName(net))+" "+effects()+") (number \"1\" "+effects()+"))",")",
       ")"].join("\n      ");
   }
-  // How KiCad keeps the connection a sheet's net name makes under Waffle's net identifier scope. KiCad's labels
-  // join on their own sheet, its global labels and power symbols by name across the project, and its hierarchical
-  // labels to the sheet symbol's pin of that name.
-  function connectionKinds(project, doc, isChild, repeated, report) {
-    const H = globalThis.WaffleHierarchy, scope = H.effectiveScope(project, H.scopeSetting(project));
-    const sheets = project.documents.filter(d => d.kind === "schematic");
-    const placements = sheet => sheets.flatMap(d => d.items.filter(i => i.kind === "sheetsymbol" && A.childSheet(project, d, i) === sheet).map(symbol => ({parent: d, symbol})));
-    const placedBy = placements(doc);
-    // Under the global scope a net label joins its name on every sheet, except inside a channel.
-    const elsewhere = new Set(scope !== "global" || repeated ? [] : sheets.filter(d => d !== doc)
-      .flatMap(d => d.items.map(i => H.sourceType(i) === "label" ? i.text : i.kind === "wire" ? i.net : "")));
-    const entries = new Set(scope === "global" ? placedBy.flatMap(({symbol}) => (symbol.entries || []).map(e => e.name)) : []);
-    // Under a hierarchical scope an off-sheet connector joins the sheets below one parent. KiCad has only the
-    // project-wide label for that, so one with nothing to join there stays on its own sheet.
-    function offsheet(name) {
-      if (scope === "global" || scope === "flat" || H.projectWide(doc, "offsheet", scope)) return ["global_label"];
-      const parents = sheets.filter(d => d.items.some(i => H.sourceType(i) === "offsheet" && i.text === name))
-        .flatMap(d => { const list = placements(d); return list.length ? list.map(p => p.parent) : [null]; });
-      const own = placedBy.length ? placedBy.map(p => p.parent) : [null];
-      if (parents.every(p => own.includes(p))) return ["global_label"];
-      if (parents.filter(p => own.includes(p)).length < 2) return ["label"];
-      report("Off-sheet connector " + name + " joins only the sheets below one parent sheet in Waffle. KiCad joins it across the project, so check that net.");
-      return ["global_label"];
+  // How KiCad keeps the connections Waffle's compiler makes under the project's net identifier scope, planned once
+  // for all sheets of an export. KiCad's labels join on their own sheet, its global labels and power symbols by name
+  // across the project, and its hierarchical labels to the sheet symbol's pin of that name.
+  function connectionPlan(project) {
+    const H = globalThis.WaffleHierarchy, compiled = H.compile(project), scope = compiled.effective;
+    const strict = scope === "strict-hierarchical", hier = strict || scope === "hierarchical";
+    const at = (map, k, make) => map.get(k) ?? map.set(k, make()).get(k);
+    // Each sheet's names, with the kinds of tag that write them and their nets; the nets each name is on, with the
+    // number of placed sheets where it is; the sheets with a net label of a name; the sheet net of each pin.
+    const sheets = new Map(), users = new Map(), labelled = new Map(), pins = new Map();
+    for (const {doc, symbol} of compiled.instances) {
+      const sheet = at(sheets, doc.id, () => ({doc, placed: 0, entries: new Set(), names: new Map(), written: new Map()}));
+      sheet.placed++;
+      for (const e of symbol?.entries || []) sheet.entries.add(e.name);
     }
-    return (type, name) => {
-      if (type === "power") return [scope === "strict-hierarchical" ? "label" : "power"];
-      if (type === "label") return [elsewhere.has(name) && !WaffleSchObjects.isBus(name) ? "global_label" : "label"];
-      if (type === "offsheet") return offsheet(name);
-      if (!isChild && scope === "global" || scope === "flat") return ["global_label"];
-      return scope !== "global" ? ["hierarchical_label"] : entries.has(name) ? ["global_label", "hierarchical_label"] : ["global_label"];
-    };
+    function use({id, doc}, name, type, net, bus) {
+      at(at(users, name, () => new Map()), net, () => new Set()).add(id);
+      const tag = at(sheets.get(doc.id).names, name, () => ({types: new Set(), nets: new Set()}));
+      tag.types.add(type); tag.nets.add(net); tag.bus ||= bus;
+      if (type === "label" && !bus) at(labelled, name, () => new Set()).add(doc.id);
+    }
+    for (const n of compiled.nets) for (const {inst, net} of n.local) {
+      for (const s of net.sources) use(inst, s.name, s.type, n, false);
+      for (const {i, pin} of net.pins) pins.set(inst.doc.id + "/" + i.id + "/" + pin.number, net);
+    }
+    const byKey = new Map(compiled.nets.map(n => [n.key, n]));
+    for (const {inst, item, entry, keys} of compiled.busLinks) if (!entry) {
+      const members = WaffleSchObjects.busMembers(item.text);
+      if (members.length === keys.length) members.forEach((m, k) => byKey.has(keys[k]) && use(inst, m, H.sourceType(item), byKey.get(keys[k]), true));
+    }
+    // Whether KiCad joins such a tag by its name across the project. Under the global scope a net label joins its
+    // name on every sheet, except inside a channel.
+    const wide = (sheet, name, type) => type === "power" ? !strict : type === "offsheet" ? true : type === "port" ? !hier
+      : scope === "global" && sheet.placed < 2 && labelled.get(name)?.size > 1;
+    // The nets that need more than one project-wide name to hold together.
+    const mixed = new Set();
+    for (const n of compiled.nets) {
+      const sets = n.local.map(({inst, net}) => net.sources.filter(s => wide(sheets.get(inst.doc.id), s.name, s.type)).map(s => s.name)).filter(l => l.length), joined = H.dsu();
+      for (const l of sets) for (const name of l) joined.join(l[0], name);
+      if (sets.some(l => joined.root(l[0]) !== joined.root(sets[0][0]))) mixed.add(n);
+    }
+    const across = (sheet, name) => [...sheet.names.get(name)?.types || []].some(type => wide(sheet, name, type));
+    // A net's name, numbered when another net has it across the project or on one of the net's sheets.
+    function ownName(n) {
+      const taken = name => [...sheets.values()].some(sheet => [...sheet.names.get(name)?.nets || []].some(o => o !== n) &&
+        (across(sheet, name) || n.local.some(l => l.inst.doc === sheet.doc)));
+      let name = n.name;
+      for (let k = 2; taken(name); k++) name = n.name + "_" + k;
+      return name;
+    }
+    // What a sheet's tags of one name are written as: the name, unless KiCad would join it otherwise than Waffle.
+    // Then the name its net goes by here alone is a label (local), and other tags have the net's own name. KiCad may
+    // join two nets that have the name even where a better name names each, so a second name counts too.
+    // A sheet read from KiCad keeps its names, as they were compiled by KiCad's rules.
+    function written(sheet, name) {
+      const tag = sheet.names.get(name), nets = [...tag?.nets || []];
+      if (sheet.doc.netNaming === "kicad" || !across(sheet, name) ||
+        !nets.some(n => mixed.has(n) || users.get(name).size > 1 && n.name !== name)) return {text: name};
+      if (!tag.bus && (nets.length > 1 || nets[0].sourceName === name) && nets.every(n => users.get(name).get(n).size === 1)) return {text: name, local: true};
+      return tag.bus || nets.length > 1 ? {text: name, differs: true} : {text: ownName(nets[0])};
+    }
+    // The KiCad tags [{kind, text}] that write a sheet's tag; kind "power" is a power symbol.
+    function tags(id, type, name, report) {
+      const sheet = sheets.get(id), isBus = WaffleSchObjects.isBus(name), {text, local, differs} = at(sheet.written, name, () => written(sheet, name));
+      if (differs || isBus && WaffleSchObjects.busMembers(name).some(m => written(sheet, m).differs))
+        report("KiCad joins the name " + name + " across the project, which Waffle keeps on separate nets here. Check that net in KiCad.");
+      const label = {kind: "label", text}, across = local ? label : {kind: "global_label", text}, pin = {kind: "hierarchical_label", text: name};
+      if (type === "power") return [strict || local ? label : {kind: "power", text}];
+      if (type === "label") return [!isBus && wide(sheet, name, type) ? across : label];
+      if (type === "offsheet") return [across];
+      if (hier) return text === name ? [pin] : [pin, label];
+      return scope === "global" && sheet.entries.has(name) ? [across, pin] : [across];
+    }
+    // KiCad joins a hidden power_in pin to the global net of its name. Returns whether that is the pin's net and, for
+    // another pin that Waffle joins to a net by itself, the tag that does so.
+    function hiddenPin(id, part, pin, report) {
+      const sources = pins.get(id + "/" + part.id + "/" + pin.number)?.sources || [], joins = A.implicitPowerNet(pin);
+      if (sources.some(s => s.item.id === part.id && s.name === joins)) {
+        const [tag] = tags(id, "power", joins, report), power = tag.kind === "power";
+        return power && tag.text === pin.name && !/\s/.test(pin.name) ? {named: true} : {tag: power ? {...tag, kind: "global_label"} : tag};
+      }
+      return {named: !/\s/.test(pin.name) && sources.some(s => s.name === pin.name && (users.get(pin.name).size === 1 || s.type === "power" && tags(id, "power", pin.name, report)[0].text === pin.name))};
+    }
+    return {tags, hiddenPin};
   }
   const labelShape = io => ({input:"input", output:"output", bidirectional:"bidirectional"})[io] || "passive";
 
-  // masks: the export's compile-mask plan (WaffleSchObjects.maskedExport with sheets), shared by the
-  // sheets of one project export; a sheet exported on its own makes its own.
-  function exportSheet(project, requested, observer, hierarchy, snapshot, masks) {
+  // What the sheets of one export share: the compile-mask plan (WaffleSchObjects.maskedExport) and the connections.
+  const exportPlan = project => ({masks: WaffleSchObjects.maskedExport(project.documents, new Map(project.library.map(d => [d.id, d])), {sheets: true}), connections: connectionPlan(project)});
+
+  // shared: the project export's exportPlan. A sheet exported on its own makes its own.
+  function exportSheet(project, requested, observer, hierarchy, snapshot, shared = exportPlan(project)) {
     const doc = typeof requested === "string" ? project.documents.find(d=>d.id===requested) : requested;
     if (doc?.kind !== "schematic") throw Error("Choose a schematic sheet to export.");
     const defs = new Map(project.library.map(d=>[d.id,d])), diagnostics = new Set(doc.notes || []);
@@ -199,12 +254,9 @@ globalThis.WaffleKiCadSchematic = (() => {
     if (project.documents.filter(d=>d.kind==="schematic"&&d.items.length).length>1)
       report(hierarchical?"Only the selected sheet is exported. Export each child sheet too; sheet symbols name them as <sheet>.kicad_sch.":
         "Only the selected sheet is exported. Sheet hierarchy and cross-sheet connections require reconstruction.");
-    const isChild = !!project.documents.some(d=>d.kind==="schematic"&&d.items.some(i=>i.kind==="sheetsymbol"&&A.childSheet(project,d,i)?.id===doc.id));
     // Power symbols are numbered across the project's sheets, once per placement: KiCad reads a #PWR
     // reference repeated anywhere in the hierarchy as an annotation error.
     const power = hierarchy?.power || {count:0};
-    let nets;
-    const pinNet = (part,pin) => (nets ??= A.connectivity(doc,defs)).byPin.get(part.id+"/"+pin.number);
     const inView = (def,part,unit,pin) => {
       if ((A.unitCount(def) || 1) > 1 && pin.part > 0 && pin.part !== unit) return false;
       const pm = A.itemDisplayMode(pin);
@@ -244,17 +296,17 @@ globalThis.WaffleKiCadSchematic = (() => {
     const paths = hierarchy?.paths || ["/"+root];
     const instances = (ref,unit,part,refs) => "(instances (project "+q(hierarchy?.name || baseName)+" "+
       paths.map((path,k)=>"(path "+q(path)+" (reference "+q(refs?.[k]||(part&&hierarchy?.instances?.[k]?.designator?.(part))||ref)+") (unit "+unit+"))").join(" ")+"))";
-    const kindsOf = connectionKinds(project,doc,isChild,paths.length>1,report), tagOf = globalThis.WaffleHierarchy.sourceType;
+    const tagsOf = (type,name)=>shared.connections.tags(doc.id,type,name,report), tagOf = globalThis.WaffleHierarchy.sourceType;
     const anchor = p=>{anchors.set(point(p),p);return p;};
-    const addLabel=(name,p,uuid,angle=0)=>{
+    const addLabel=(name,p,uuid,angle=0,tag=name&&tagsOf("label",name)[0])=>{
       if (!name) return;
       const key=JSON.stringify([point(p),name]);
       if(labels.has(key))return;
       labels.add(key);anchor(p);
       // A wire's net name is one label where it starts, whichever wire there writes it: its UUID follows
       // from the sheet, the place and the name, so a sheet read back writes the same.
-      const [kind]=kindsOf("label",name);
-      objects.push("("+kind+" "+q(name)+(kind==="label"?" ":" (shape passive) ")+pos(p,angle)+" "+effects(1.27,kind==="label"?"left bottom":"left")+" "+(uuid||KR.uuid(KR.uid(root+"\u001f"+key)))+")");counts.labels++;
+      const {kind,text}=tag;
+      objects.push("("+kind+" "+q(text)+(kind==="label"?" ":" (shape passive) ")+pos(p,angle)+" "+effects(1.27,kind==="label"?"left bottom":"left")+" "+(uuid||KR.uuid(KR.uid(root+"\u001f"+key)))+")");counts.labels++;
     };
     // A wire's or label's net class directive (import-kicad.js netClassDirectives) is a KiCad netclass_flag
     // where it connects: on a label at the label, on a wire at the middle of its first segment. They are
@@ -273,7 +325,7 @@ globalThis.WaffleKiCadSchematic = (() => {
     const refs=new Set();
     // KiCad has no compile mask: what one covers is written as WaffleSchObjects.maskedExport plans it,
     // so KiCad compiles the nets Waffle does. A part with no live unit is also left off the BOM, board and simulation.
-    const mask=(masks||WaffleSchObjects.maskedExport(project.documents,defs,{sheets:true})).of(doc),masked=mask.ids;
+    const mask=shared.masks.of(doc),masked=mask.ids;
     const buses=doc.items.filter(i=>i.kind==="bus"&&!masked.has(i.id));
     const drawn=g=>{
       if(g.kind==="label")objects.push("(text "+q(g.text)+" "+pos(page([g.x,g.y]),0)+" "+effects(1.27,"left bottom")+" "+stamp(g.id)+")");
@@ -314,7 +366,7 @@ globalThis.WaffleKiCadSchematic = (() => {
         if(k>0)classFlag(i,vertices[k-1].map((v,d)=>rounded((v+vertices[k][d])/2)));
       }else if(i.kind==="junction"){
         const p=anchor(page([i.x,i.y]));joints.set(point(p),{p,id:i.id,item:i});
-      }else if(tagOf(i)==="label"||tagOf(i)==="power"&&kindsOf("power")[0]==="label"){
+      }else if(tagOf(i)==="label"||tagOf(i)==="power"&&tagsOf("power",i.text)[0].kind==="label"){
         if(tagOf(i)==="power")report("Under the Strict Hierarchical net scope a power port joins only its own sheet. KiCad's power symbols are global, so power ports were written as net labels.");
         if(i.autoName)report("Pin-based automatic net names export as literal net labels. Review the net names in repeated channels.");
         const angle=positiveAngle(-(i.angle||0));
@@ -349,10 +401,14 @@ globalThis.WaffleKiCadSchematic = (() => {
           const r=A.rotate([p[0]-origin[0],p[1]-origin[1]],-cardinal);
           return [rounded(r[0]),rounded(-r[1])];
         });
-        // KiCad joins a hidden power_in pin to the global net named after the pin. When the pin is wired
-        // to a different net (or uses connectTo), write it as passive so KiCad preserves its actual net.
+        // A hidden power_in pin that is not on the net KiCad would join it to is written as passive, with a label
+        // for the net Waffle joins it to by itself.
         const passive=new Set();
-        for(const [j,p] of symbolDef.symbol.pins.entries())if(p.hidden&&p.electrical===7&&p.kicadElectrical!=="power_out"&&inView(def,i,unit,p)&&pinNet(i,p)!==p.name)passive.add(j);
+        for(const [j,p] of symbolDef.symbol.pins.entries())if(p.hidden&&p.number&&inView(def,i,unit,p)){
+          const {named,tag}=shared.connections.hiddenPin(doc.id,i,p,report);
+          if(!named&&KR.wafflePinElectricalToKiCad(p)==="power_in")passive.add(j);
+          if(tag)addLabel(tag.text,page(A.world([p.x,p.y],i)),undefined,0,tag);
+        }
         if(passive.size)report("Hidden power pins not on the net named after the pin were written as KiCad passive pins, so KiCad does not join them to that global net.");
         const multiMode=A.displayModesOf(def.symbol).length>1,partMode=multiMode?A.partDisplayMode(i):0,forcedMode=partMode>=2?partMode:null;
         if(forcedMode!=null)report("The KiCad format written has at most 2 symbol body styles (Normal and De Morgan); display mode "+(forcedMode+1)+" was exported as a mode-specific embedded library symbol.");
@@ -393,15 +449,15 @@ globalThis.WaffleKiCadSchematic = (() => {
           ...fields,...pinIds,instances(i.ref,unit,i)+")"].join("\n    "));
         counts.symbols++;counts.pins+=pinIds.length;
       }else if(tagOf(i)==="power"){
-        const style=powerStyle(i),base=symbolName(i.text)+"_"+style;
+        const [{text}]=tagsOf("power",i.text),style=powerStyle(i),base=symbolName(text)+"_"+style;
         // Two names that spell the same entry ("+5V A" and "+5V_A") are two symbols: the symbol's pin names the net.
-        let entry=base,art=powerLibrary(entry,i.text,style);
-        for(let n=2;lib.has("power/"+entry)&&lib.get("power/"+entry)!==art;n++)art=powerLibrary(entry=base+"_"+n,i.text,style);
+        let entry=base,art=powerLibrary(entry,text,style);
+        for(let n=2;lib.has("power/"+entry)&&lib.get("power/"+entry)!==art;n++)art=powerLibrary(entry=base+"_"+n,text,style);
         lib.set("power/"+entry,art);
         const p=anchor(page([i.x,i.y])),refs=paths.map(()=>"#PWR"+String(++power.count).padStart(3,"0")),ref=refs[0];
         const angle=positiveAngle((powerDirection(i)-(DOWN_STYLES.has(style)?3:1))*90);
         objects.push(["(symbol (lib_id "+q("Atrium_Power:"+entry)+") "+pos(p,angle)+" (unit 1) (in_bom no) (on_board no) "+self(i),
-          property("Reference",ref,p,0,1.27,true),property("Value",i.text,p,0,1.27,(i.kind==="power"?i:i.schPaint).showName===false),
+          property("Reference",ref,p,0,1.27,true),property("Value",text,p,0,1.27,(i.kind==="power"?i:i.schPaint).showName===false),
           "(pin \"1\" "+stamp(KR.keyOf(i,repeated)+"/pin")+")",instances(ref,1,null,refs)+")"].join("\n    "));
         counts.labels++;
       }else if(tagOf(i)==="port"||tagOf(i)==="offsheet"){
@@ -409,8 +465,8 @@ globalThis.WaffleKiCadSchematic = (() => {
         const shape=labelShape(i.io);
         if(A.isOffsheet(i)&&shape==="passive"&&i.io!=null&&i.io!=="unspecified")report("Unknown off-sheet connector direction was written as a passive KiCad global label.");
         if(turn%90)report("Connector rotation was rounded to the nearest KiCad cardinal angle.");
-        for(const [n,kind] of kindsOf(tagOf(i),i.text).entries())
-          objects.push("("+kind+" "+q(i.text)+(kind==="label"?" ":" (shape "+shape+") ")+pos(p,angle)+" "+effects(1.27,angle===180||angle===270?"right":"left")+" "+(n?stamp(KR.keyOf(i,repeated)+"/"+kind):self(i))+")");
+        for(const [n,{kind,text}] of tagsOf(tagOf(i),i.text).entries())
+          objects.push("("+kind+" "+q(text)+(kind==="label"?" ":" (shape "+shape+") ")+pos(p,angle)+" "+effects(1.27,angle===180||angle===270?"right":"left")+" "+(n?stamp(KR.keyOf(i,repeated)+"/"+kind):self(i))+")");
         classFlag(i,p);
         counts.labels++;
       }else if(i.kind==="sheetsymbol"){
@@ -505,11 +561,11 @@ globalThis.WaffleKiCadSchematic = (() => {
       objects.push("(junction (at "+point(p)+") (diameter 0) (color 0 0 0 0) "+(item?self(item):stamp(id))+")");counts.junctions++;
     }
     objects.push(...flags.sort());
-    if((nets ??= A.connectivity(doc,defs)).nets.some(n=>n.conflict))report("A connected net has conflicting source labels. Resolve its name in KiCad.");
+    if(A.connectivity(doc,defs).nets.some(n=>n.conflict))report("A connected net has conflicting source labels. Resolve its name in KiCad.");
     counts.librarySymbols=lib.size;
     const content=["(kicad_sch (version 20230121) (generator waffle)","  (uuid "+root+")","  (paper "+paper+")","  (title_block (title "+q(doc.name)+"))",
       "  (lib_symbols",...[...lib.values()].map(s=>"    "+s),"  )",...objects.map(s=>"  "+s),'  (sheet_instances (path "/" (page "1")))',")",""].join("\n");
     return {name:baseName+".kicad_sch",content,diagnostics:[...diagnostics],counts,offset,...(layout ? {page:layout} : {}),...(fidelity.length ? {fidelity} : {})};
   }
-  return {exportSheet};
+  return {exportSheet, exportPlan};
 })();

@@ -739,16 +739,15 @@ globalThis.WaffleKiCad = (() => {
     if(sheets.length&&!S)diagnostics.push("Schematic sheets were not exported: the KiCad schematic writer is not loaded.");
     counts.sheets=0;
     const evaluated=globalThis.WaffleCalculationRecords?.frozenProject(project),fidelity=[];
-    // One compile-mask plan for every sheet of the export (WaffleSchObjects.maskedExport).
-    const masks=S&&sheets.length?WaffleSchObjects.maskedExport(placed.documents,new Map(project.library.map(d=>[d.id,d])),{sheets:true}):null;
+    const shared=S&&sheets.length?S.exportPlan(placed):null;
     for(const sheet of S?sheets:[]){
       const name=sheetFiles.get(sheet.id);
       if(sheet===top){
-        files.push({name,content:S.exportSheet(placed,top,undefined,hierarchy.get(top.id),evaluated,masks).content});counts.sheets++;
+        files.push({name,content:S.exportSheet(placed,top,undefined,hierarchy.get(top.id),evaluated,shared).content});counts.sheets++;
         diagnostics.push("KiCad opens one root sheet, so "+name+" was added to hold the "+top.items.length+" top sheets.");
         continue;
       }
-      const r=S.exportSheet(project,sheet,observer,hierarchy.get(sheet.id),evaluated,masks);
+      const r=S.exportSheet(project,sheet,observer,hierarchy.get(sheet.id),evaluated,shared);
       if (r.fidelity) fidelity.push(...r.fidelity.map(f=>({documentId:sheet.id,...f})));
       observer?.written(sheet,name,r);files.push({name,content:r.content});counts.sheets++;
       diagnostics.push(...r.diagnostics.filter(m=>!/^Only the selected sheet is exported/.test(m)).map(m=>sheet.name+": "+m));
