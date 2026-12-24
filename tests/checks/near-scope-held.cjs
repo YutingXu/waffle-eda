@@ -78,6 +78,7 @@ const definition = p => p.library.find(d => d.id === "std-r"), at = p => p.libra
     change(c);
     assert.equal(ask(held), want, name);
     assert.equal(ask(held), want, name + ", asked twice");
+    if (want === "???") assert.equal(held.indexTerms.find(t => t.type === "spatial").bounds, undefined, name + ": no area to search is known");
     if (want === "fails") assert.throws(() => held.indexTerms.find(t => t.type === "spatial").bounds, /anchor is unavailable/, name);
     else if (want !== "???") {
       const p = clone(c.project), d = p.documents.find(x => x.id === c.doc.id), other = Q.compile(SOURCE, {project: p, doc: d, domain: "pcb"}).plan, area = q => q.indexTerms.find(t => t.type === "spatial").bounds;
@@ -113,6 +114,14 @@ const definition = p => p.library.find(d => d.id === "std-r"), at = p => p.libra
     assert.deepEqual(reads, ["a"]);
   } finally { globalThis.WaffleDFA = D; }
   U.reset();
+  // It looks its object up once a frame, however many are asked.
+  let revision = 1; reads = [];
+  const g = WaffleDesignQueryGeometry.create({doc, defs: new Map(project.library.map(d => [d.id, d])), revision: () => revision, lookup: id => { reads.push(id); return doc.items.find(i => i.id === id); }});
+  const near = g.prepareNear({anchor: {id: "a"}, mode: "origin", radius: 6}), subject = R.kit.feature({}, [[50, 0]], .3);
+  doc.items[0].x = 0; reads = [];
+  assert.deepEqual([near.matches(subject), near.matches(subject), reads.length], [true, true, 0]);
+  revision++;
+  assert.deepEqual([near.matches(subject), near.matches(subject), near.matches(subject), reads], [false, false, false, ["a"]]);
   console.log("ok - asked on another frame, a scope reads its anchor alone, once");
 }
 

@@ -55,25 +55,25 @@ globalThis.WaffleDesignQueryGeometry = (() => {
         frame.state = next;
         return frame;
       }
-      const changes = sameSource && previous && next && previous.outer === next.outer && previous.library === next.library &&
-        store.recordedChanges?.(doc, previous.seq);
+      const changes = sameSource && sameLayers && previous && next && previous.outer === next.outer && previous.library === next.library &&
+        store.recordedChanges(doc, previous.seq);
       const stackUntouched = () => !!owners && !!changes?.ids &&
         [...changes.ids].every(id => !owners.get(id)?.shapesStack && !(changes.items.has(id) && shapesStack(changes.items.get(id))));
       const sameStack = !changes?.ids?.size || !stackKeys.layers ||
         store.onlyRecordedItemUpdates?.(doc, previous.seq, (a, b) => a.layer === b.layer && a.fromLayer === b.fromLayer &&
           a.toLayer === b.toLayer && a.def === b.def) ||
         stackUntouched();
-      // (Another copper layer gives a stacked land another shape. The objects and their names stay.)
-      if (!changes?.ids || !sameStack || !sameLayers) {
-        projected.clear(); definitions.clear(); stackKeys = {}; index = undefined;
-        if (!changes?.ids) owners = names = undefined;
-      }
-      if (changes?.ids) for (const id of changes.ids) {
-        projected.delete(id);
-        if (owners) {
-          removeOwner(id);
-          if (changes.items.has(id)) addOwner(changes.items.get(id));
+      if (changes?.ids && sameStack) {
+        for (const id of changes.ids) {
+          projected.delete(id);
+          if (owners) {
+            removeOwner(id);
+            if (changes.items.has(id)) addOwner(changes.items.get(id));
+          }
         }
+      } else {
+        projected.clear(); definitions.clear(); stackKeys = {};
+        owners = names = index = undefined;
       }
       return frame = current;
     }
