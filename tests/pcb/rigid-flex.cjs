@@ -551,7 +551,7 @@ const ids=(d,types=flexTypes,lib=new Map())=>R.drc(d,lib,R.create(),{types}).vio
 // Routers refuse what the design rule check reports: copper on a layer its region lacks, and vias the Flex Via
 // Keepout rule forbids. The board is rigid with a flex notch (Top and Bottom) at its lower edge, so the straight
 // route on Inner 1 from one side to the other crosses the notch and has to go round it.
-for(const m of ["connectivity","router","diffpair","drag-reroute","bus-route","multi-route","route-suggest-engine","autorouter","fanout","autorouter-v2","length-tuning","via-fence"])
+for(const m of ["connectivity","router","diffpair","drag-reroute","route-feel","bus-route","multi-route","route-suggest-engine","autorouter","fanout","autorouter-v2","length-tuning","via-fence"])
   require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 {
   const Rt=WaffleRouter,none=new Map(),limited=["flexLayers","flexVias"];
@@ -688,6 +688,44 @@ for(const m of ["connectivity","router","diffpair","drag-reroute","bus-route","m
     assert.equal(change.out.report.routed,1,engine);legal(change.d,change.out,engine+" with a via");
     const lost=run(["Top","Inner 1"],pad("a",30,5,"S"),pad("b",50,5,"S"));
     assert.equal(lost.out.report.routed,0,engine);assert.ok(lost.out.report.notes.includes("S: Layer Inner 1 does not exist in board region Flex."),engine);
+  }
+  // A bend crossed at a wrong angle: every router says it, in the terms of the rule, as the full check does.
+  {
+    const flex=(...items)=>{
+      const d=A.sheet("pcb","Tail");d.outline=[[0,0],[60,0],[60,20],[0,20]];
+      d.stackup=S.normalize({version:1,main:{name:"FPC",flex:true},layers:S.flexLayers(["Top","Bottom"],S.preset(2).layers.filter(S.isCopper))});
+      RF.addBend(d,{id:"b",name:"Bend 1",a:[30,0],b:[30,20],angle:90,radius:2},none);d.items=items;return d;
+    };
+    const errors=(d,add)=>R.drc({...d,items:add},none,R.create(),{types:["bendCrossing"]}).violations.filter(v=>!v.warning).length;
+    const ends=(dy,layer="Top")=>Array.from({length:6},(_,i)=>[pad("a"+i,24,2+i*1.2,"S"+i,layer),pad("c"+i,36,2+dy+i*1.2,"S"+i,layer)]).flat();
+    for(const [engine,M] of [["v1",WaffleAutorouter],["v2",WaffleAutorouterV2]]) {
+      const d=flex(...ends(6)),out=M.routeBoard(d,none,{layers:["Top","Bottom"]}),n=errors(d,out.add);
+      assert.ok(n>0,engine);assert.equal(out.report.flexErrors,n,engine);
+      assert.ok(out.report.notes.some(t=>t.startsWith("The new copper has "+n+" flex rule error")&&t.includes("Bend Line Crossing "+n)),engine);
+      const good=M.routeBoard(flex(...ends(0)),none,{layers:["Top","Bottom"]});
+      assert.equal(good.report.routed,6,engine);assert.equal(good.report.flexErrors,undefined,engine);
+    }
+    // The status line of every interactive router, and what a finished route or drag reports.
+    const L=WaffleRegionLimits,F=WaffleRouteFeel,host=globalThis.WaffleNavHost,say=/ at a wrong angle, (?:up to )?[\d.]+° from perpendicular \(limit 10°\)/;
+    const pair={pair:{name:"D",positive:"D_P",negative:"D_N"},gap:.2,width:.2},nets=["N0","N1","N2"];
+    const begin={
+      track:[()=>flex(pad("p",22,4,"S","Top")),d=>WaffleRouter.begin(d,none,{net:"S",start:[22,4],layer:"Top"}),/^S runs through Bend 1/],
+      pair:[()=>flex(pad("p",22,4.4,"D_P","Top"),pad("n",22,4,"D_N","Top")),d=>WaffleDiffPair.begin(d,none,{...pair,layer:"Top",start:[22,4.4]}),/^2 nets run through Bend 1/],
+      bus:[()=>flex(...nets.map((n,i)=>pad(n,22,3+i,n,"Top"))),d=>WaffleBusRoute.begin(d,none,{nets,near:[22,4],layer:"Top"}),/^3 nets run through Bend 1/]};
+    for(const [name,[make,start,who]] of Object.entries(begin)) for(const [to,wrong] of [[[45,12],true],[[45,4],false]]) {
+      const d=make(),s=start(d);globalThis.WaffleNavHost={doc:()=>d,defs:()=>none,project:()=>undefined,pointer:()=>null};
+      const status=F.status(s.move(to),x=>x+" mm");s.click();const plan=s.commit(),note=L.bendNote(d,none,undefined,plan.add);
+      globalThis.WaffleNavHost=host;
+      assert.equal(errors(d,plan.add)>0,wrong,name);assert.equal(say.test(status),wrong,name+": "+status);
+      assert.equal(!!note,wrong,name);if(wrong){assert.match(note,who,name);assert.match(note,say,name);}
+    }
+    {
+      const lib=new Map([["one",{id:"one",footprint:{pads:[{number:"1",x:0,y:0,w:.6,h:.6,shape:"round",layer:"Top"}]}}]]),part=(id,x,y)=>({id,kind:"part",ref:id,def:"one",x,y,angle:0,layer:"Top",pinNets:{1:"S"}});
+      const d=flex(part("U1",26,4),part("U2",34,4),track("t",[[26,4],[34,4]],"Top")),s=WaffleDragReroute.dragSession(d,lib,["U1"],{});
+      s.move([0,8]);const plan=s.commit(),touched=[];WaffleRouter.apply(d,plan,touched);
+      const laid=[...plan.add,...touched];assert.ok(errors(d,laid)>0);assert.match(L.bendNote(d,lib,undefined,laid),/^S runs through Bend 1/);
+    }
+    const off=flex();off.stackup.bends=[];S.touch(off);assert.equal(L.bendNote(off,none,undefined,[track("t",[[20,2],[40,18]],"Top")]),"","no bends, nothing to say");
   }
   // Fanout: no via in flex, with the reason for each pad; a part across the edge fans out on its rigid side.
   {

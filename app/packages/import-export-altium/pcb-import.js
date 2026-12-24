@@ -420,7 +420,7 @@ globalThis.WafflePCB = (() => {
     const v=view(bytes),start=base+22+v.getUint32(base+18,true);
     if(start+4>end)throw Error("Truncated region properties.");
     const p=R.propertyRecord(bytes.subarray(base+22,start),true,true);
-    return {p,start,layer:layer(p.V7_LAYER||bytes[base]),keep:!!(bytes[base+2]&2)||truth(p.KEEPOUT),locked:primitiveLocked(bytes,base),
+    return {p,start,layer:layer(p.V7_LAYER||bytes[base]),keep:!!(bytes[base+2]&2)||truth(p.KEEPOUT),locked:primitiveLocked(bytes,base),teardrop:!!(bytes[base+1]&16),
       net:v.getUint16(base+3,true),poly:v.getUint16(base+5,true),owner:v.getUint16(base+7,true),holes:v.getUint16(base+14,true)};
   }
   function regionRecords(bytes,extended,report,onInvalid){
@@ -2389,7 +2389,12 @@ globalThis.WafflePCB = (() => {
               }
             }
             const obj=regionItem(kind,r.layer,g,p);
-            const target=put({obj,owner,net,locked:r.locked,union:unionIndex(p)},null,ref);evidence?.(overlay?"Artwork polygon region":"Region",ref,warning?"approximated":"kept",target,warning);
+            const target=put({obj,owner,net,locked:r.locked,union:unionIndex(p)},null,ref);
+            // Altium marks its teardrops by bit 4 of the header's second byte. The file does not name their tracks, so
+            // they only join the teardrop groups (teardrops.js isTeardrop): they are not checked against a track, nor
+            // made again after an edit, as Waffle's own (teardrop: true) are. The place makes each its own group.
+            if(r.teardrop&&owner===noOwner&&kind==="region"&&target)target.groupId="teardrop:"+target.layer+"@"+target.points[0].map(x=>x.toFixed(4)).join(",");
+            evidence?.(overlay?"Artwork polygon region":"Region",ref,warning?"approximated":"kept",target,warning);
             if(kind==="polygon cutout")cutouts++;
             else if(kind==="keepout")keepouts++;
             else if(overlay)artwork.regions++;

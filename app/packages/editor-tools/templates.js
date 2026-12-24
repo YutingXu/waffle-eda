@@ -121,7 +121,7 @@ globalThis.WaffleTemplates = (() => {
       return project;
     }});
   register({id: "rigid-flex", order: 4, title: "Rigid-flex example", summary: "Two rigid ends joined by a two-layer flex tail with a 90° bend.",
-    detail: "Four-layer rigid stack, a polyimide flex substack on the outer copper, board regions and one bend line.", outline: rect(100, 30), needs: [...BOARD, "WaffleRigidFlex"],
+    detail: "Four-layer rigid stack, a polyimide flex on the two inner layers that runs through the rigid ends, board regions and one bend line.", outline: rect(100, 30), needs: [...BOARD, "WaffleRigidFlex"],
     thumbnail: {layers: 4, profiles: 2, bends: [[[50, 0], [50, 30]]], regions: [
       {points: [[65, 0], [100, 0], [100, 30], [65, 30]], flex: false},
       {points: [[65, 30], [35, 30], [35, 0], [65, 0]], flex: true},
@@ -131,11 +131,15 @@ globalThis.WaffleTemplates = (() => {
       pcb.name = "Rigid-flex"; pcb.outline = rect(100, 30);
       const st = stack(pcb, 4);
       if (st && S?.flexLayers && RF) {
-        const cu = S.stored ? S.stored(pcb).layers.filter(S.isCopper) : st.layers.filter(S.isCopper);
+        const cu = st.layers.filter(S.isCopper), inner = cu.slice(1, 3);
+        // The flex is the middle of the board: its two copper layers are neighbours in the rigid ends too, on the
+        // same polyimide core. They carry signals, not planes, across the bend.
+        inner.forEach((l, i) => { l.type = "Signal"; l.name = "Inner Layer " + (i + 1); delete l.net; });
         // A 100 µm polyimide core (not the 50 µm default) keeps the solved 50 Ω and 90 Ω widths on
         // the flex above the fab's minimum track width.
-        const flex = S.flexLayers(["Top", "Bottom"], cu);
-        for (const l of flex) if (l.type === "Dielectric") l.thickness = .1;
+        const flex = S.flexLayers(inner.map(l => l.key), cu), core = flex.find(l => l.type === "Dielectric");
+        core.thickness = .1;
+        Object.assign(st.layers.find((l, i) => l.type === "Dielectric" && st.layers[i - 1] === inner[0]), core, {name: "Flex core"});
         st.substacks = [{id: "flex", name: "Flex", flex: true, layers: flex}];
         S.splitRegion(pcb, {a: [35, -1], b: [35, 31]}); S.splitRegion(pcb, {a: [65, -1], b: [65, 31]});
         const mid = RF.regions(pcb).find(g => RF.geometry.inside([50, 15], g.points));
@@ -145,9 +149,11 @@ globalThis.WaffleTemplates = (() => {
         // IPC-2223 static bend: radius at least 10x the finished flex (2 layers, 0.195 mm here,
         // so 1.95 mm). 3 mm leaves margin for a thicker coverlay or a stiffener later.
         RF.addBend(pcb, {a: [50, 0], b: [50, 30], angle: 90, radius: 3, name: "Bend 1"});
-        // One set of profiles for the whole board: each region solves it on its own substack
-        // (outer layers over the inner planes on the rigid ends, over each other on the flex).
+        // The profiles have widths on the outer layers over the inner ones, and on the inner layers over each other.
         st.impedanceProfiles = profiles(st, [["se50", "50 Ω single-ended", "single", 50], ["diff90", "90 Ω differential (USB)", "diff", 90, .2]]);
+        for (const p of st.impedanceProfiles) inner.forEach((l, i) => {
+          p.layers[l.key] = {...p.layers.Top, reference: i ? [inner[0].key, null] : [null, inner[1].key]};
+        });
         globalThis.WaffleStackup?.touch?.(pcb); // in place, after the bend edits read the stack
       }
       fab(project, pcb, "jlcpcb-4l");

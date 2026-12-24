@@ -4,7 +4,8 @@ if (!globalThis.WaffleLandContours && typeof require === "function") require("..
 // lack copper layers of the main stack (WaffleRigidFlex.regionsResolved), and the Flex Via Keepout rule
 // keeps vias out of flex regions and away from bends. The routers put these shapes beside their other
 // fixed obstacles; the measures are those of the design rule check (rigid-flex.js), so what a router
-// accepts passes the Region Layer Availability and Flex Via Keepout checks.
+// accepts passes the Region Layer Availability and Flex Via Keepout checks. The direction of a track at a bend is
+// not a limit: bendNote says when a finished route breaks the Bend Line Crossing rule.
 globalThis.WaffleRegionLimits = (() => {
   // A track's centre line may end on or run along a region's edge, not enter the region. Areas are shrunk
   // by GAP (mm), so a line on the edge is GAP away from them and one that enters is at 0. A centre line
@@ -63,6 +64,29 @@ globalThis.WaffleRegionLimits = (() => {
       }
       return "";
     }
+    // Tracks {net, layer, width, points, arc} that run through a bend zone at an angle the Bend Line Crossing rule does not
+    // allow, in words, or "". The routers do not turn a track for a bend, so they say it.
+    function bendNote(ask, tracks) {
+      const nets = new Set(), bendsOf = new Set();
+      let worst = null;
+      for (const t of tracks) {
+        const points = t.arc ? globalThis.WaffleGeometryCurves.pathPoints(t, .001) : t.points;
+        let rule;
+        for (const b of bends) {
+          if (!(points?.length > 1) || !globalThis.WaffleRigidFlex.misdirected(points, b, 0)) continue;
+          const item = {kind:"track", net:t.net || "", layer:t.layer, width:t.width, points};
+          rule ??= ask("bendCrossing", globalThis.WaffleRules?.kit?.copperSubject(item, null, "track") ?? item);
+          const at = rule && globalThis.WaffleRigidFlex.misdirected(points, b, rule.tolerance);
+          if (!at) continue;
+          nets.add(item.net); bendsOf.add(b.name);
+          if (!(worst?.off >= at.off)) worst = {off:at.off, limit:rule.tolerance};
+        }
+      }
+      if (!worst) return "";
+      const one = nets.size === 1;
+      return (one ? [...nets][0] || "The track" : nets.size + " nets") + (one ? " runs" : " run") + " through " + (bendsOf.size === 1 ? globalThis.WaffleRigidFlex.bendLabel([...bendsOf][0]) : bendsOf.size + " bends") +
+        " at a wrong angle, " + (one ? "" : "up to ") + worst.off.toFixed(0) + "° from perpendicular (limit " + worst.limit + "°)";
+    }
     // Where a via of `net` ending on copper indices lo and hi may not stand: [{points, r, hole, why}]. Its
     // land (hole: its hole) keeps r from points. ask(type, subject) gives the design rule for a subject.
     const sets = new Map();
@@ -97,7 +121,12 @@ globalThis.WaffleRegionLimits = (() => {
           if (mask[j * nx + i] !== value && distance(z.points, x0 + i * pitch, y0 + j * pitch) < reach) mask[j * nx + i] = value;
       }
     }
-    return Object.freeze({tracks, denial, denialAlong, vias, viaDenial, stamp});
+    return Object.freeze({tracks, denial, denialAlong, bendNote, vias, viaDenial, stamp});
   }
-  return Object.freeze({GAP, CLEAR, of});
+  // bendNote for the tracks among a board's objects.
+  function bendNote(board, defs, project, items) {
+    const limits = board?.stackup?.bends?.length ? of(board, defs) : null, tracks = limits && items.filter(i => i?.kind === "track" || i?.kind === undefined && i?.points);
+    return tracks?.length ? limits.bendNote(globalThis.WaffleRules.resolver(board, {project, defs}), tracks) : "";
+  }
+  return Object.freeze({GAP, CLEAR, of, bendNote});
 })();
