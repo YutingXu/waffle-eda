@@ -279,9 +279,8 @@ globalThis.WaffleDFA = (() => {
     if (!parts.length) notes?.push?.("DFA spacing: the board has no components.");
   }
   function activeRule(doc, project) {
-    const R = globalThis.WaffleRules;
     const set = globalThis.WaffleRules?.stored?.(doc, project);
-    if (!set || !R) return null;
+    if (!set) return null;
     const list = set.version === 2 ? set.list : [];
     return list.filter(r => r.type === "dfaSpacing" && r.enabled).sort((a, b) => a.priority - b.priority)[0] || null;
   }
