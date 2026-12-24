@@ -72,8 +72,8 @@ globalThis.WaffleDRCPours = (() => {
       grid.walk(b[1], b[0], b[3], b[2], once);
       visit = null;
     }
-    // Lets the region go, and says how many entries the longest of its lists has room for.
-    function release() { grid.clear(); count = 0; source = null; return Math.max(ringOf.length, grid.held, points.held); }
+    // Lets the region go, and says how many entries the longest of its lists has room for (an edge is in a cell at least).
+    function release() { grid.clear(); count = 0; source = null; return Math.max(grid.held, points.held); }
     return {cell, read, query, points, prepare: () => points.answer(source), inside: points.has, release};
   }
   // The region's edges in a uniform grid, for neighbour queries, and its bands for containment at any point.
