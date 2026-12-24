@@ -135,4 +135,24 @@ for (const size of [.5, 3]) {
   const point = {box: [1e17, 1, 1e17, 1]}, index = WaffleSpatial.create([point], item => item.box, 4);
   assert.deepEqual(index.query([1e17 - 1, 0, 1e17 + 1, 2]), [point], "hot: a far box is stored at a coarser size");
 }
+// An emptied grid answers as a new one, also after boxes were removed, and keeps no id or cell.
+{
+  const kept = boxGrid(1);
+  let held = 0;
+  for (let round = 0; round < 400; round++) {
+    kept.clear();
+    assert.equal(kept.cells, 0);
+    const fresh = boxGrid(1), boxes = Array.from({length: Math.floor(random() * 80)}, () => { const x = random() * 30 - 15, y = random() * 30 - 15; return [x, y, x + random() * 4, y + random() * 4]; });
+    for (const grid of [kept, fresh]) boxes.forEach((b, i) => grid.insert(i, ...b));
+    if (round % 3 === 0) for (const grid of [kept, fresh]) boxes.forEach((b, i) => { if (i % 2) grid.remove(i, ...b); });
+    const all = grid => { const ids = []; grid.walk(-20, -20, 20, 20, i => { ids.push(i); }); return ids; };
+    assert.deepEqual(all(kept), all(fresh), "round " + round);
+    assert.equal(kept.cells, fresh.cells);
+    held = Math.max(held, fresh.held);
+  }
+  assert.ok(kept.held <= held, "no larger than the largest of them needs: " + kept.held);
+  {
+  }
+}
+
 console.log("ok   box grid self-join, queries and WaffleSpatial lookups");

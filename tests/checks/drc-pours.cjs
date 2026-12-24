@@ -270,14 +270,15 @@ test("outputs verify poured copper before they are made", () => {
 
 function observePourWork(d, rules, options = {}) {
   const source = WafflePCBPours;
-  const counts = {extract:0,contours:0,edgeBands:0};
+  const counts = {extract:0,contours:0,boxGrid:0}, geometry = globalThis.WaffleGeometry;
   globalThis.WaffleRules = {...R,kit:{...R.kit,extract(...args){
     counts.extract++;return R.kit.extract(...args);
   }}};
   globalThis.WafflePCBPours = {...source,contours(...args){
     counts.contours++;return source.contours(...args);
-  },edgeBands(...args){
-    counts.edgeBands++;return source.edgeBands(...args);
+  }};
+  globalThis.WaffleGeometry = {...geometry,boxGrid(...args){
+    counts.boxGrid++;return geometry.boxGrid(...args);
   }};
   try {
     const it = P.steps(d, new Map(), rules, options), checked = [];
@@ -286,7 +287,7 @@ function observePourWork(d, rules, options = {}) {
       if (result.value.region && !result.value.part) checked.push(result.value.region);
     }
     return {counts,checked,result:result.value};
-  } finally {globalThis.WafflePCBPours=source;globalThis.WaffleRules=R;}
+  } finally {globalThis.WafflePCBPours=source;globalThis.WaffleRules=R;globalThis.WaffleGeometry=geometry;}
 }
 
 test("zero clearance skips spatial work while counting only readable scoped copper regions", () => {
@@ -297,13 +298,13 @@ test("zero clearance skips spatial work while counting only readable scoped copp
   assert.deepEqual(q.checked,[r]);
   assert.equal(q.result.checked,1);
   assert.deepEqual(q.result.violations,[]);
-  assert.deepEqual(q.counts,{extract:0,contours:2,edgeBands:0},"proved zero must skip copper extraction and both spatial indexes");
+  assert.deepEqual(q.counts,{extract:0,contours:2,boxGrid:0},"proved zero must skip copper extraction and the spatial index");
   const prior = PP.queryPending;
   globalThis.WafflePolygonPour={...PP,queryPending:()=>true};
   try {
     const pending=observePourWork(d,rules(0),options);
     assert.deepEqual(pending.result,{violations:[],checked:0,ms:0,pending:true});
-    assert.deepEqual(pending.counts,{extract:0,contours:0,edgeBands:0});
+    assert.deepEqual(pending.counts,{extract:0,contours:0,boxGrid:0});
   } finally {globalThis.WafflePolygonPour=PP;}
   assert.equal(WafflePolygonPour.queryPending,prior);
 });
@@ -338,7 +339,7 @@ test("positive object cells and scoped polygon rules still use the normal cleara
     const d=pour(board(.1),0);
     const q=observePourWork(d,set);
     assert.equal(q.counts.extract,1);
-    assert.ok(q.counts.edgeBands>0);
+    assert.ok(q.counts.boxGrid>0);
     assert.ok(q.result.violations.some(v=>v.what==="Polygon clearance" && v.required===.2));
     assert.ok(q.result.violations.some(v=>v.what==="Pour clearance" && v.otherId==="sig" && v.required===.2));
   }
@@ -397,6 +398,14 @@ test("an internal plane checks its barrel clearance beyond a zero or smaller glo
     [["contact","Hole clearance"],["near-edge","Hole clearance"]]);
 });
 
+test("a query of a region's edges gives each edge near a box once, by columns", () => {
+  const ring = Float64Array.from([0, 0, 10, 0, 10, 10, 0, 10]), grid = P.edgeGrid([ring, Float64Array.from([4, 4, 6, 4, 6, 6, 4, 6])], 1), seen = [];
+  grid.query([-1, -1, 11, 11], (r, i) => { seen.push(r + ":" + i); });
+  assert.deepEqual(seen, ["0:0", "0:3", "0:2", "1:0", "1:3", "1:2", "1:1", "0:1"]);
+  grid.query([3, 3, 4.5, 4.5], (r, i) => { seen.push(r + ":" + i); });
+  assert.deepEqual(seen.slice(8), ["1:0", "1:3"]);
+});
+
 test("invalid matrix entries and measured zero scopes stay on the existing pair path", () => {
   const d=pour(board(),0), book=rules(0), defs=new Map();
   delete d.items[0].clearance;
@@ -436,7 +445,7 @@ test("the banded inside test gives the full scan's answer, on vertices and edges
   let seed = 7; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
   let checked = 0;
   for (const rings of sets) for (const h of [.5, 1, .37]) {
-    const fast = P.bands(rings, h), pts = [];
+    const fast = P.edgeGrid(rings, h).inside, pts = [];
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const ring of rings) for (let i = 0; i + 1 < ring.length; i += 2) { const x = ring[i], y = ring[i + 1]; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); if (i % 6 === 0) pts.push([x, y]); }
     for (const ring of rings) for (let i = 0; i + 3 < ring.length; i += 10) pts.push([(ring[i] + ring[i + 2]) / 2, (ring[i + 1] + ring[i + 3]) / 2]);

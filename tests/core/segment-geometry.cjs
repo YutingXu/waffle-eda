@@ -105,3 +105,14 @@ const beyond = [triangles[0],...distant,triangles[1]];
 assert.deepEqual(Waffle.mergeConvex(beyond,strictConvex),beyond,"Only the eight most recent pieces are considered");
 
 console.log("Segment witnesses, scalar gaps, PCB Measure, DRC and convex merge contracts passed.");
+
+// closestEnd: the same answer on numbers. Which end is closest (p, q, r, s; 5 a crossing; 0 none nearer than asked).
+const {closestEnd, nearest: found} = WaffleGeometry;
+assert.equal(closestEnd(0,0,4,0, 1,-2,1,3, Infinity),5);
+assert.deepEqual([...found],[0,1,0]);
+assert.equal(closestEnd(1,0,3,0, 0,2,4,2, Infinity),1);
+assert.deepEqual([...found],[2,1,2]);
+assert.equal(closestEnd(0,0,4,0, 2,1,2,2, Infinity),3);
+assert.deepEqual([...found],[1,2,0]);
+assert.equal(closestEnd(0,0,4,0, 2,1,2,2, 1),0,"no nearer than what is known");
+assert.equal(closestEnd(0,0,4,0, 2,1,2,2, 1.1),3);
