@@ -27,14 +27,14 @@ const bootstrap = `
   const {readFileSync} = require("node:fs");
   const {resolve} = require("node:path");
   if (solvers) {
-    const sources = new Map();
+    const sources = new Map(), loud = require(resolve(app, "../tests/support/loud-rings.cjs"));
     globalThis.Blob = class { constructor(parts) { this.text = parts.join(""); } };
     URL.createObjectURL = blob => { const id = "blob:test/" + sources.size; sources.set(id, blob.text); return id; };
     globalThis.Worker = class {
       constructor(url) {
         const shim = 'const {parentPort} = require("node:worker_threads"); globalThis.postMessage = (data, transfer) => parentPort.postMessage(data, transfer); globalThis.onmessage = null;';
         const w = this.w = new Thread(shim + sources.get(url) + ';parentPort.on("message", data => globalThis.onmessage({data}));', {eval:true});
-        w.on("message", data => this.onmessage?.({data}));
+        w.on("message", data => this.onmessage?.({data:{...data, result:loud(data.result)}}));
         w.on("error", e => this.onerror?.(e));
         parentPort.postMessage({type:"test-solver-started"});
       }
