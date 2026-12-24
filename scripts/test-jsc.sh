@@ -42,13 +42,14 @@ for test_path in $test_paths; do
     apricot-native-pidp-scopes) reason="writes and reopens physical project, model and retained-source files in a Node temporary directory" ;;
     ai) reason="requires Node filesystem writes and a child process" ;;
     import-worker|live-pour-worker|live-pour-solvers|live-pour-messages|live-pour-packed|pour-scoped-random) reason="requires Node worker threads" ;;
-    altium-flex-boards) reason="reads downloaded boards from the home directory (the Node inventory runs it)" ;;
+    altium-flex-boards) reason="reads downloaded boards from the home directory (the Node inventory runs it where they are present)" ;;
+    counted-nouns) reason="lists mcp/ with fs.readdirSync (the Node suites and the static step run it)" ;;
     copper-truth) reason="reads downloaded boards from the home directory and waits for scripts with Node timers (the Node inventory runs it)" ;;
     pour-partition-pool|pour-worker-source) reason="requires Node structuredClone transfers and node:vm (the Node inventory runs it)" ;;
     diff-worker) reason="requires URL to place diff-worker.js beside diff.js (the Node inventory runs it)" ;;
     cursor-ownership) reason="walks app/ with fs.readdirSync to scan the sources (the Node inventory runs it)" ;;
     revision-fidelity) reason="walks the Format 2 fixtures with fs.readdirSync (the Node inventory runs it)" ;;
-    module-closure|silent-fallbacks|guarded-edits|code-size|headless-code|counted-nouns) reason="lists mcp/ and tests/ with fs.readdirSync (the Node suites and the static step run it)" ;;
+    module-closure|silent-fallbacks|guarded-edits|code-size|headless-code) reason="lists mcp/ and tests/ with fs.readdirSync (the Node suites and the static step run it)" ;;
     layer-direction) reason="parses all of app/ (the Node suites and the static step run it)" ;;
     links) reason="requires Node's v8 and vm to expose gc (the Node inventory runs it)" ;;
     drop-receiver) reason="requires Web Crypto, which the JavaScriptCore shell lacks (the Node inventory runs it)" ;;

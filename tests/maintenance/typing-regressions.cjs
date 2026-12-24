@@ -112,7 +112,7 @@ const realTimers = {set: globalThis.setTimeout, clear: globalThis.clearTimeout};
       table: () => ({byCommand: new Map([["save", bindings]])}),
       commands: () => [{id: "save", title: "Save", category: "File", when: ""}],
       kinds: () => ({schematic: true, pcb: true}), describeWhen: w => w || "",
-      replaceBinding: (id, i, text) => added.push(text),
+      replaceBinding: (id, row, text) => { assert.deepEqual(row, bindings[0].row, "the edit names the stored binding"); return added.push(text); },
       addBinding: (id, text) => added.push(text), removeBinding() {}, setWhen() {}, resetCommand() {}, onChange: () => () => {},
       importJSON: () => [], exportJSON: () => "{}"};
     const I = {setOpen() {}, presetName: () => "atrium", presetTitle: () => "Waffle", userCount: () => 0,
