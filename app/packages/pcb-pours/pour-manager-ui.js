@@ -198,6 +198,7 @@ globalThis.WafflePourManagerUI = (() => {
     // A library list row: the pour's line and meta stack in the row's text column.
     const text = el("div", null, "ui-row-text"); text.append(line, meta); node.append(text);
     if (r.state === "failed") text.append(el("p", t("pours.failed", {reason: r.reason}), "pm-why"));
+    if (r.warning) text.append(el("p", r.warning, "pm-why"));
     node.onclick = e => {
       if (e.target.closest("button")) return;
       let ids = [r.id];

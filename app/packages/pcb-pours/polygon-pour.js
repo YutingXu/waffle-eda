@@ -3985,46 +3985,66 @@ globalThis.WafflePolygonPour=(()=>{
   // outline and the cutouts end it for every layer. splitBoard: the stored stack may hold such regions.
   const filled=v=>v!=null&&!(Array.isArray(v)&&!v.length),splitBoard=doc=>filled(doc?.stackup?.substacks)&&filled(doc.stackup.regions);
   const signedEnds=ends=>ends&&(ends.error||ends.signed);
-  // layerEnds(doc, defs, P): null where the layer of the pour P (settings) is there all over it, else
-  //   {islands, signed, warning}: the areas without the layer that reach the pour ([{outline, holes}], mm),
-  //     what of the regions they were read from, and what is wrong with the regions, if anything;
-  //   {error}: the regions cannot be read, so nobody knows where the layer is.
-  function layerEnds(doc,defs,P){
-    if(!splitBoard(doc)||P.cutout||P.shelved||!COPPER.test(P.layer))return null;
+  // The regions of a split board: null (one stack), {error} (they cannot be read) or {regions, whole}. lost: a region
+  // of a stack the board does not have. whole: the regions cover the board exactly once, by stacks it has.
+  function boardRegions(doc,defs){
+    if(!splitBoard(doc))return null;
     const G=globalThis,st=doc.stackup;
     let R;
     try{
       if(!G.WaffleRigidFlex)throw Error("the rigid-flex module is not loaded");
       R=G.WaffleRigidFlex.regionsResolved(doc,defs);
       if(!Array.isArray(st.regions)||R.stacks.length<2)throw Error("the layer stack is not readable");
-    }catch(e){// silent: probe (prepareSteps throws the error it returns, and the signature holds it)
-      return {error:"The board regions cannot be read ("+e.message+"), so the pour cannot tell where "+P.layer+" exists."};
+    }catch(e){// silent: probe (layerEnds words the error it returns, prepareSteps throws it, and the signature holds it)
+      return {error:e.message};
     }
     if(!R.split)return null;
-    const {poly,board,work}=workBox(doc,P.outline),c=P.boardClearance;
+    const unknown=new Set(st.regions.filter(r=>r?.stack!=null&&!R.stacks.includes(r.stack)).map(r=>r.id));
+    const regions=R.regions.filter(r=>r.points.every(p=>finite(p?.[0])&&finite(p?.[1]))).map(r=>({points:r.points,copperIndex:r.copperIndex,lost:unknown.has(r.id)}));
+    return {regions,whole:Array.isArray(doc.outline)&&doc.outline.length>=3&&R.coverage.ok&&!unknown.size&&regions.length===R.regions.length};
+  }
+  // layerEnds(doc, defs, P): null where the layer of the pour P (settings) is there all over it, else
+  //   {islands, signed, uncertain}: the areas without the layer that reach the pour ([{outline, holes}], mm), what of
+  //     the regions they were read from, and whether the regions leave open that the layer is there in one of them;
+  //   {error}: the regions cannot be read, so nobody knows where the layer is.
+  function layerEnds(doc,defs,P){
+    if(P.cutout||P.shelved||!COPPER.test(P.layer))return null;
+    const B=boardRegions(doc,defs);
+    if(!B)return null;
+    if(B.error)return {error:"The board regions cannot be read ("+B.error+"), so the pour cannot tell where "+P.layer+" exists."};
+    const {poly,board,work}=workBox(doc,P.outline),c=P.boardClearance,index=globalThis.WaffleStackup.copperIndex(P.layer);
     if(!(work[0]<work[2]&&work[1]<work[3]))return null;
-    const index=G.WaffleStackup.copperIndex(P.layer),lost=new Set(st.regions.filter(r=>r?.stack!=null&&!R.stacks.includes(r.stack)).map(r=>r.id));
-    const regions=R.regions.filter(r=>r.points.every(p=>finite(p?.[0])&&finite(p?.[1]))),has=r=>!lost.has(r.id)&&r.copperIndex.has(index);
-    const whole=!!board&&R.coverage.ok&&!lost.size&&regions.length===R.regions.length;
+    const has=r=>!r.lost&&r.copperIndex.has(index),lacking=B.regions.filter(r=>!has(r));
     const grown=(ring,d)=>{const f=ring.flat();return offsetRing(signedArea(f)<0?reversed(f):f,d,P.arcApproximation);};
-    let islands=regions.filter(r=>!has(r)).map(r=>({outline:r.points,holes:[]}));
-    // Regions that do not tile the board: what none of them covers has no layer either. Each region is
-    // taken SAFE larger, so that two whose shared border was rounded apart leave no slit.
-    if(!whole){
-      const [x0,y0,x1,y1]=clipBox(work,c+1),box=[x0,y0,x1,y0,x1,y1,x0,y1];
-      islands.push(...booleanMm([[box],[board||box],regions.map(r=>grown(r.points,SAFE)).filter(Boolean)],w=>w[0]!==0&&w[1]!==0&&w[2]===0));
-    }
-    // Only an area the pour runs into, or comes nearer than its board clearance: not one it ends at.
     const wide=({outline:q})=>Math.abs(ringArea2(q))>SAFE*q.reduce((s,p,i)=>s+Math.hypot(p[0]-q[(i+1)%q.length][0],p[1]-q[(i+1)%q.length][1]),0);
-    islands=islands.filter(({outline})=>{
+    // Only an area the pour runs into, or comes nearer than its board clearance: not one it ends at.
+    const meets=({outline})=>{
       const ring=grown(outline,c);
-      return ring&&areaOverlaps(boxOf(ring),work)&&booleanMm([[poly],[board||poly],[ring]],w=>w[0]!==0&&w[1]!==0&&w[2]!==0).some(wide);
-    });
+      return !!ring&&areaOverlaps(boxOf(ring),work)&&booleanMm([[poly],[board||poly],[ring]],w=>w[0]!==0&&w[1]!==0&&w[2]!==0).some(wide);
+    };
+    let islands=lacking.map(r=>({outline:r.points,holes:[]})),doubt=[];
+    // Regions that do not tile the board: what none of them covers has no layer either. Each region is
+    // taken SAFE larger, so that two whose shared border was rounded apart leave no slit. The regions
+    // without the layer are joined: an edge that runs out and back over itself is no end of the layer.
+    if(!B.whole){
+      const [x0,y0,x1,y1]=clipBox(work,c+1),box=[x0,y0,x1,y0,x1,y1,x0,y1],rings=(rs,d)=>rs.map(r=>grown(r.points,d)).filter(Boolean),without=rings(lacking,0);
+      const gaps=booleanMm([[box],[board||box],rings(B.regions,SAFE)],w=>w[0]!==0&&w[1]!==0&&w[2]===0).filter(wide);
+      islands=[...union(without),...gaps];
+      doubt=[...gaps,...booleanMm([without,rings(B.regions.filter(has),0),[board||box]],w=>w[0]!==0&&w[1]!==0&&w[2]!==0).filter(wide),...B.regions.filter(r=>r.lost).map(r=>({outline:r.points}))];
+    }
+    islands=islands.filter(meets);
     if(!islands.length)return null;
-    if(whole)return {islands,signed:islands.map(i=>i.outline)};
     const reach=clipBox(work,c+1);
-    return {islands,signed:regions.filter(r=>areaOverlaps(boxOf(r.points.flat()),reach)).map(r=>[has(r),r.points]),
-      warning:"The board regions do not cover the board exactly once, or name a stack it does not have: no copper was poured where "+P.layer+" is not certain. Correct the regions in the Layer Stack Manager."};
+    return {islands,uncertain:doubt.some(meets),signed:B.whole?islands.map(i=>i.outline):
+      B.regions.filter(r=>areaOverlaps(boxOf(r.points.flat()),reach)).map(r=>[has(r),r.points])};
+  }
+  const uncertainText=layers=>layers.length?"The board regions do not cover the board exactly once, or name a stack it does not have: no copper is poured where "+
+    layers.join(" or ")+" is not certain. Correct the regions in the Layer Stack Manager.":"";
+  // What a person must know of the copper of these pours, filled now or stored: "" unless the regions leave open where a layer is.
+  function regionsWarning(doc,defs,list=polygons(doc)){
+    const B=boardRegions(doc,defs);
+    if(!B||B.error||B.whole)return "";
+    return uncertainText([...new Set(list.map(p=>settings(p)).filter(P=>layerEnds(doc,defs,P)?.uncertain).map(P=>P.layer))]);
   }
   // Journaled item deltas can also reuse the preparation of unaffected
   // objects in an unchanged integer frame. Scoped clearance rules can read other
@@ -4796,7 +4816,7 @@ globalThis.WafflePolygonPour=(()=>{
     // Where the pour's layer ends inside the board, the pour ends too, with the same clearance.
     const ends=globals?layerEnds(doc,defs,P):null;
     if(ends?.error)throw Error(ends.error);
-    if(ends?.warning)stats.warning=[stats.warning,ends.warning].filter(Boolean).join(" ");
+    if(ends?.uncertain)stats.warning=[stats.warning,uncertainText([P.layer])].filter(Boolean).join(" ");
     for(const {outline,holes} of ends?.islands||[]){
       add(CLS.O,outline.flat());
       for(const h of holes){const flat=h.flat();put({cls:CLS.O,flat:signedArea(flat)>0?reversed(flat):flat,oriented:true});}
@@ -8447,13 +8467,13 @@ globalThis.WafflePolygonPour=(()=>{
     if(Object.keys(book).length)FAILED.set(doc,book);else FAILED.delete(doc);
   }
   // The editor's message after a run that committed with failed pours (else the given text).
-  function repouredText(result,text){
-    const f=result?.failed||[];
-    if(!f.length)return result?.blocked?.length?"Dependent pours kept their previous copper while an earlier pour needs a refill.":text;
+  function repouredText(result,text,doc,defs){
+    const f=result?.failed||[],warning=regionsWarning(doc,defs),more=warning&&" · Warning: "+warning;
+    if(!f.length)return (result?.blocked?.length?"Dependent pours kept their previous copper while an earlier pour needs a refill.":text)+more;
     const name=x=>x.name||((x.net||"no net")+" on "+x.layer);
     return (f.length===1?"The "+name(f[0])+" pour":f.length+" pours ("+f.slice(0,3).map(name).join(", ")+(f.length>3?", …":"")+")")+
       " kept "+(f.length===1?"its":"their")+" previous copper and stay"+(f.length===1?"s":"")+" stale: "+f[0].reason+
-      (result.blocked?.length?". Dependent pours kept their previous copper too.":". The other pours were repoured.");
+      (result.blocked?.length?". Dependent pours kept their previous copper too.":". The other pours were repoured.")+more;
   }
   const seconds=ms=>ms>=1000?Math.round(ms/1000)+" s":Math.round(ms)+" ms";
   const failureText=e=>e?.predicted?"no background worker is available and its solve would take about "+seconds(e.predicted)+" on the editor's thread (the limit is "+seconds(e.budget)+")"
@@ -9128,7 +9148,7 @@ globalThis.WafflePolygonPour=(()=>{
         REUSE.last={doc:doc.id,ms,main,commit,restarts,worker:(pool?.stats?.().workerMs||0)-w0,solved:REUSE.stats.solved-s0.solved,
           inputHits:REUSE.stats.inputHits-s0.inputHits,taskHits:REUSE.stats.taskHits-s0.taskHits,stage1Hits:REUSE.stats.stage1Hits-s0.stage1Hits,joined:REUSE.stats.joined-s0.joined,at:Date.now()};
         try{A?.end?.(token,{committed:true});}catch{/* display only */}
-        info(repouredText(applied,"Polygon pours repoured"));
+        info(repouredText(applied,"Polygon pours repoured",doc,currentDefs));
         return applied;
       }
     }catch(e){
@@ -9443,12 +9463,12 @@ globalThis.WafflePolygonPour=(()=>{
       }
       return start();
     }
-    if(current(doc,defs,options))return info("Polygon pours are up to date");
+    if(current(doc,defs,options))return info(repouredText(null,"Polygon pours are up to date",doc,defs));
     specOnChange();
     const t0=now(),s0={...REUSE.stats};let res=null;
     edit(()=>{res=apply(doc,defs,options);});restamp(doc,res?.stats?.reuseSeq);
     const ms=now()-t0;REUSE.last={ms,main:ms,worker:0,solved:REUSE.stats.solved-s0.solved,inputHits:REUSE.stats.inputHits-s0.inputHits,taskHits:REUSE.stats.taskHits-s0.taskHits,joined:0,at:Date.now()};
-    info(repouredText(res,"Polygon pours repoured"));
+    info(repouredText(res,"Polygon pours repoured",doc,defs));
     return res;
   }
   // The physical verdict is a read. It never starts a load, adopts source
@@ -10376,10 +10396,15 @@ globalThis.WafflePolygonPour=(()=>{
     tileSettled(doc,rev);
     return true;
   }
+  // A refill nobody asked for says what the regions leave open once, not after every edit (the Pours panel keeps it).
+  const saidOfRegions=new WeakMap();
   function publishLiveCopper(host,doc,commit){
     const span=globalThis.WaffleDiagnostics?.performance?.begin("pours","publish");
     try{host.derive(commit,{source:"pours",touched:hintFor(doc)});span?.end("completed");}
     catch(error){span?.end("failed");throw error;}
+    const warning=regionsWarning(doc,host.defs());
+    if(warning&&warning!==saidOfRegions.get(doc))host.info?.(warning);
+    saidOfRegions.set(doc,warning);
   }
   // A DRC pass reads one revision of the stored copper. Let an automatic
   // refill resume its current work after the last reader releases that board.
@@ -10807,7 +10832,7 @@ globalThis.WafflePolygonPour=(()=>{
     try{r=await repour(d,defs,{project:host.project?.(),only},fn=>host.edit(fn,undefined,()=>repourHint(d,only)),m=>host.info?.(m));}catch(e){host.info?.(e.message);return;}
     if(!r)return;
     const name=p=>p.name||((p.net||"No Net")+" on "+p.layer),more=only.length-picked.length;
-    host.info?.("Repoured "+(picked.length===1?name(picked[0]):picked.length+" pours")+(more>0?" and "+more+" later pour"+(more===1?"":"s")+" on the same layer":"")+".");
+    host.info?.(repouredText(r,"Repoured "+(picked.length===1?name(picked[0]):picked.length+" pours")+(more>0?" and "+more+" later pour"+(more===1?"":"s")+" on the same layer":"")+".",d,defs));
   }
   function attachLive(host){
     if(!host)return;
@@ -10970,6 +10995,7 @@ globalThis.WafflePolygonPour=(()=>{
   //              `unpoured` the never-poured ones) were filled on a copy, exactly as Repour All
   //              would: the document is unchanged.
   //   "pending"  (solve false) `pending` lists the pours that need the fill; regions is null.
+  //   warning:   what must be said of the copper, filled or stored (regionsWarning).
   //   imported:  regions imported without an editable pour (noneditable artwork). They are always
   //              plotted as stored, never solved: {count, fresh} (fresh false: the board changed since).
   // Output preparation runs on a private drawing. A no-solve probe never
@@ -10980,7 +11006,8 @@ globalThis.WafflePolygonPour=(()=>{
     const report=inspectCopper(doc,defs,context);
     const importedOf=regions=>{const count=artworkOf(regions).length;return count?{count,fresh:report.imported?.fresh??false}:null;};
     const imported=importedOf(report.regions);
-    const ready=regions=>({state:regions.length?"current":"none",regions,filled:[],pending:[],imported});
+    const warning=regionsWarning(doc,defs),said=warning?{warning}:null;
+    const ready=regions=>({state:regions.length?"current":"none",regions,filled:[],pending:[],imported,...said});
     if(!report.source&&!report.stale.length&&!report.unpoured.length&&!report.reason)return ready(report.regions);
     const active=polygons(doc);
     const evaluated=evaluatedPours(doc);
@@ -11012,17 +11039,18 @@ globalThis.WafflePolygonPour=(()=>{
     }
     // Eagle has outlines only. Solve once here, within the exact output loop.
     if(report.source==="fill")delete drawing.sourceFill;
-    const filled=new Set();
+    const filled=new Set();let failure="";
     for(let guard=active.length+1;ids.length;guard--){
-      if(guard<0)throw Error("The copper pours did not settle to one fill, so no outputs were made. Run Repour all and check the pours.");
-      const {signatures}=apply(view,defs,{...viewOptions,only:ids,detached:true,reuse:false});
+      if(guard<0)throw Error("The copper pours did not settle to one fill, so no outputs were made. Run Repour all and check the pours."+failure);
+      const {signatures,failed}=apply(view,defs,{...viewOptions,only:ids,detached:true,reuse:false});
+      failure=failed?.length?" Reason: "+failed[0].reason+".":"";
       for(const id of ids)filled.add(id);
       ids=requested(staleFromSignatures(view,signatures));
     }
     const regions=[...WaffleCopper.regions(view)];
     const order=active.map(p=>p.id).filter(id=>filled.has(id));
     const unpoured=new Set(report.unpoured);
-    return {state:"filled",regions,filled:order,unpoured:order.filter(id=>unpoured.has(id)),pending:[],imported:importedOf(regions)};
+    return {state:"filled",regions,filled:order,unpoured:order.filter(id=>unpoured.has(id)),pending:[],imported:importedOf(regions),...said};
   }
   function importedFresh(doc,defs,context,boardMatch){
     // The board's own stamp, until a repour writes that one again and keeps the artwork's apart (importedStamp).
@@ -12030,7 +12058,7 @@ globalThis.WafflePolygonPour=(()=>{
     return best;
   }
 
-  return Object.freeze({DEFAULTS,COPPER,PLANE_ID,partFp,boxOf,planesFull,make,validate,planeLayer,planeSource,planeOnLayer,settings,outline:outlineOf,failures,refills,pour,copperBefore,repourAll,repourParallel,pourDependencies,repour,repourHint,apply,stale,current,state,inspectCopper,copperModules,ownerState,contactRegions,place,affected,pourOrder,checkOrder,stateOf,displayState,verifying,queryPending,queryReady,outputCopper,settle,
+  return Object.freeze({DEFAULTS,COPPER,PLANE_ID,partFp,boxOf,planesFull,make,validate,planeLayer,planeSource,planeOnLayer,settings,outline:outlineOf,failures,refills,regionsWarning,pour,copperBefore,repourAll,repourParallel,pourDependencies,repour,repourHint,apply,stale,current,state,inspectCopper,copperModules,ownerState,contactRegions,place,affected,pourOrder,checkOrder,stateOf,displayState,verifying,queryPending,queryReady,outputCopper,settle,
     tiles:Object.freeze({engine:(core)=>PourTiles(core||CORE,offsetRing),spec:tileSpec,pack:packJob,build:(doc,defs,o={})=>{const g=tileBuildSteps(doc,defs,o);let r=g.next();while(!r.done)r=g.next();return r.value;},
       diff:tileDiff,message:tileMessage,displayPours,dragVisible,paint:paintPatch,rebuild:tileRebuild,schedule:tileSchedule,
       get version(){return tiles.version;},get corrections(){return tiles.corrections||0;},get state(){return tiles.state;},get last(){return tiles.last;},get history(){return tiles.history||[];},get patches(){return tiles.patches;},get busy(){return tiles.busy||!!tiles.building||!!tiles.quick||!!tiles.full;},get pending(){return tiles.busy||!!tiles.quick||!!tiles.only;},

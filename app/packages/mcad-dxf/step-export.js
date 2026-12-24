@@ -867,6 +867,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       }
       if (datum.copper.size > 2) note("Inner copper layers are not exported.");
       if (copper?.state === "filled") note("Copper pours out of date in the design were filled again for this export; the design file still holds the older copper.");
+      if (copper?.warning) note(copper.warning);
       if (copper?.imported && !copper.imported.fresh) note("Imported copper without an editable pour is exported as stored, although the board has changed since import.");
     }
     if (o.silk) {

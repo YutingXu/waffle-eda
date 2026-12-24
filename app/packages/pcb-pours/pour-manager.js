@@ -3,7 +3,7 @@
 // inline edits, pour order, shelving and repour. The panel is pour-manager-ui.js (WafflePourManagerUI).
 //
 // DOM-free API (panel, tests, MCP headless.js):
-//   WafflePourManager.rows(doc, defs)               -> [{id, name, net, layer, priority, ..., area, islands, dead, state, reason, refill}]
+//   WafflePourManager.rows(doc, defs)               -> [{id, name, net, layer, priority, ..., area, islands, dead, state, reason, warning, refill}]
 //   WafflePourManager.setField(doc, id, key, value) -> mutates one polygon (validated); call inside edit()
 //   WafflePourManager.reorder(doc, ids)             -> pour order follows ids (priority 1 first)
 //   WafflePourManager.move(doc, ids, step)          -> moves those pours up (-1) or down (+1) in pour order
@@ -54,7 +54,7 @@ globalThis.WafflePourManager = (() => {
         connectStyle: s.connectStyle, clearance: s.clearance, minWidth: s.minPrimLength, fill: s.fillMode, removeIslands: s.removeDeadCopper,
         islandArea: s.islandAreaThreshold, neckWidth: s.neckWidth || 0, arcApproximation: s.arcApproximation, locked: p.locked === true,
         enabled: !p.shelved, cutout: !!p.cutout, regions: regions.length, islands: regions.length, dead, area: regions.length ? area(regions) : 0, state,
-        reason: failed[p.id]?.reason || null, refill: refills[p.id] || null};
+        reason: failed[p.id]?.reason || null, warning: p.cutout || p.shelved ? "" : P.regionsWarning(doc, defs, [p]), refill: refills[p.id] || null};
     });
   }
   const find = (doc, id) => (doc.items || []).find(i => i.id === id && i.kind === "polygon") || fail("No polygon pour has the ID " + id + ".");

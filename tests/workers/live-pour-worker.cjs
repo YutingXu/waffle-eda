@@ -641,6 +641,13 @@ async function main() {
     assert.ok(!holds(20));
     host.redo();
     await settle("redo of it", true);
+    // A region of a stack the board does not have: said by the refill, once.
+    host.edit(() => { board.stackup.regions.find(g => g.points.some(q => q[0] === 40)).stack = "gone"; S.touch(board); });
+    await settle("a region of an unknown stack", true);
+    move(12);
+    await settle("an edit after it", true);
+    assert.equal(messages.length, 1);
+    assert.match(messages.pop(), /do not cover the board exactly once.*where Top or Bottom is not certain/);
     assert.ok(requests > asked && workers === 1, "the worker made the refills");
     while (previous.length > before) host.undo();
     await settle("the board without regions", true);

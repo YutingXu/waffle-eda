@@ -4,13 +4,15 @@
 //   * the films, vias at the border and every fill mode, in the JS core and the Rust/WebAssembly core;
 //   * a layer that goes on into the next region pours across the border without a slit;
 //   * only a pour that meets such a region signs it: its copper from before reads stale, every other stands;
-//   * regions that do not tile the board or cannot be read, and a missing rigid-flex module, are said.
+//   * regions that do not tile the board or cannot be read, and a missing rigid-flex module, are said by the
+//     repour, the Pours panel, MCP and every output, for copper filled now and for stored copper;
+//   * a panel's STEP file holds the copper of its boards, poured or not.
 // Run: node tests/pcb/pour-regions.cjs, or scripts/test-jsc.sh pour-regions
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const {appFile} = require("../support/app-source-paths.cjs"), {nativeRoundTrip} = require("../support/native-cad.cjs");
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "pcb-text-rich", "pcb-text", "vectorize", "stackup", "net-intent", "signals", "rules", "viastack", "board-shape",
-  "rigid-flex", "polygon-pour", "zip", "fab-outputs"]) require(appFile(m + ".js"));
+  "rigid-flex", "polygon-pour", "pour-manager", "zip", "fab-outputs", "bom", "variants", "resolved-geometry", "step-export", "step-import", "panel"]) require(appFile(m + ".js"));
 try { require("../../app/engine-core.js"); } catch { /* the JS core */ }
 const A = Waffle, P = WafflePolygonPour, S = WaffleStackup, RF = WaffleRigidFlex, engine = globalThis.WaffleEngine?.available ? globalThis.WaffleEngine : null;
 const cores = engine ? [["JS", undefined], ["WebAssembly", engine]] : [["JS", undefined]];
@@ -19,11 +21,11 @@ const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]], copy = v => JSON.
 const pour = (id, layer, fields = {}, points = rect(2, 2, 58, 38)) => P.make(points, {id, layer, net: "GND", clearance: .2, removeDeadCopper: false, ...fields});
 const via = (id, x, y, net = "GND") => ({id, kind: "via", layer: "Multi", x, y, net, drill: .3, diameter: .6});
 // 60 x 40 mm, four copper layers, cut at x = 15 and x = 45 (or along `lines`); the middle holds Inner 1 and Inner 2 alone.
-function board(items, {lines = [[[15, 0], [15, 40]], [[45, 0], [45, 40]]], flexAt = [[30, 10]], holds = ["Inner 1", "Inner 2"]} = {}) {
+function board(items, {outline = rect(0, 0, 60, 40), lines = [[[15, 0], [15, 40]], [[45, 0], [45, 40]]], flexAt = [[30, 10]], holds = ["Inner 1", "Inner 2"]} = {}) {
   const p = A.project("Rigid-flex"), d = p.documents.find(x => x.kind === "pcb"), s = S.preset(4);
   delete s.derived;
   for (const l of s.layers) if (l.type === "Plane") l.type = "Signal";
-  d.outline = rect(0, 0, 60, 40); d.items = items;
+  d.outline = outline; d.items = items;
   s.substacks = [{id: "flex", name: "Flex", flex: true, layers: S.flexLayers(holds, s.layers.filter(S.isCopper))}];
   d.stackup = copy(s);
   for (const [a, b] of lines) assert.ok(RF.splitRegion(d, {a, b}).ok);
@@ -72,6 +74,15 @@ for (const [name, core] of cores) withCore(core, () => {
     }
     assert.deepEqual([of(b, "in").length, of(b, "in")[0].count], [1, 1]);
     near(area(of(b, "in")), 56 * 36, 1e-6, "Inner 1 over six regions");
+  }
+  // ---- a cut across a notch leaves an edge that runs out and back over itself: no end of the layer
+  for (const outline of [[[0, 0], [25, 0], [25, 6], [33, 6], [33, 0], [60, 0], [60, 40], [0, 40]], [[0, 40], [60, 40], [60, 0], [33, 0], [33, 6], [25, 6], [25, 0], [0, 0]]]) {
+    const b = board([pour("top", "Top", {boardClearance: 1}, rect(-1, -1, 61, 41))], {outline, lines: [[[0, 3], [60, 3]]], flexAt: [[50, 1]]});
+    assert.equal(fill(b).stats.polygons.top.warning, undefined, "regions that hold every part of the board once leave nothing open");
+    // The board without its right foot, 1 mm from every edge: the notch's corners are the only round ones.
+    const left = {p: b.p, defs: b.defs, d: {...b.d, stackup: undefined, pcbDrawing: undefined, outline: [[0, 0], [25, 0], [25, 6], [33, 6], [33, 3], [60, 3], [60, 40], [0, 40]]}};
+    fill(left);
+    near(area(of(b, "top")), area(of(left, "top")), .01, name + ": the copper beside the notch stays");
   }
   // ---- thermals and vias at a border: the rigid part's copper and links are those of a board that ends there
   {
@@ -159,8 +170,28 @@ console.log("ok - a pour ends where its layer ends, and passes a border its laye
   assert.match(unknown.warning, whole); near(area(of(unknown.b, "in")), 26 * 36, .02, "nor in a region of a stack the board does not have");
   assert.deepEqual(stale(unknown.b), []);
 
+  // An outline made longer after the split: the added part is in no region.
+  const date = new Date("2025-01-01T00:00:00Z"), long = board([pour("in", "Inner 1", {}, rect(2, 2, 78, 38)), pour("left", "Top", {}, rect(2, 2, 12, 38))]), told = [];
+  const says = () => WaffleFabOutputs.build(long.p, long.d, {date}).warnings.filter(w => whole.test(w)), rows = () => WafflePourManager.rows(long.d, long.defs, {project: long.p});
+  const repour = () => P.repour(long.d, long.defs, {project: long.p}, fn => fn(), m => told.push(m));
+  assert.deepEqual(says(), []);
+  repour(); assert.deepEqual(told.splice(0), ["Polygon pours repoured"]);
+  long.d.outline = rect(0, 0, 80, 40);
+  const words = says();
+  assert.equal(words.length, 1, "the films filled for the outputs say it");
+  assert.match(words[0], /where Inner 1 is not certain/);
+  repour(); assert.match(told[0], /^Polygon pours repoured · Warning: .*exactly once/);
+  near(area(of(long, "in")), 58 * 36, .02, "no copper past the regions");
+  repour(); assert.match(told[1], /^Polygon pours are up to date · Warning: .*exactly once/);
+  assert.deepEqual(says(), words, "and the films of the stored copper");
+  const readme = WaffleFabOutputs.build(long.p, long.d, {date}).files.find(f => /read ?me/i.test(f.name));
+  assert.match(readme.content.replace(/\s+/g, " "), whole);
+  assert.ok(WaffleSTEP.build(long.p, long.d, {copper: true, date}).notes.some(n => whole.test(n)), "and the STEP file");
+  assert.deepEqual(rows().map(r => [r.id, r.warning === words[0]]), [["in", true], ["left", false]], "the Pours panel names the pour it is about");
+
   const b = board([pour("top", "Top")]), keep = globalThis.WaffleRigidFlex;
   fill(b); b.d.stackup.regions = {}; S.touch(b.d);
+  assert.throws(() => WaffleFabOutputs.build(b.p, b.d, {date}), /no outputs were made.*board regions cannot be read/);
   assert.deepEqual(stale(b), ["top"], "regions that cannot be read vouch for no copper");
   const r = P.repourAll(b.d, b.defs, {project: b.p, reuse: false});
   assert.match(r.failed?.[0]?.reason || "", /board regions cannot be read/);
@@ -176,6 +207,28 @@ console.log("ok - a pour ends where its layer ends, and passes a border its laye
   assert.deepEqual(stale(c), []);
   console.log("ok - regions that do not tile the board, unreadable regions and a missing module are said");
 }
+
+// ---- a panel holds the copper of its boards: no pour is filled against the regions of one board in the panel's frame
+for (const [holds, one] of [[["Top", "Bottom"], 2016], [["Inner 1"], 936]]) {
+  const b = board([pour("top", "Top")], {holds}), panel = WafflePanel.create(b.p, {board: b.d.id, rows: 2, cols: 2}), options = {copper: true, components: false, timestamp: "2025-01-01T00:00:00"};
+  b.p.documents.push(panel);
+  const plotted = () => { const {project, doc} = WafflePanel.stepInput(b.p, panel, options); return WaffleFabOutputs.stepArtwork(project, doc).copper; };
+  const step = () => WafflePanel.step(b.p, panel, options), again = /filled again for this export/;
+  const never = plotted(), first = step();
+  near(area(never.regions), 4 * one, .1, "a panel of boards never poured"); assert.equal(never.state, "filled");
+  assert.ok(first.notes.some(n => again.test(n)));
+  assert.equal(b.d.pcbDrawing?.pours, undefined, "the board is not changed");
+  fill(b);
+  const stored = plotted(), second = step();
+  near(area(stored.regions), 4 * one, .1, "a panel of poured boards"); assert.equal(stored.state, "current");
+  assert.ok(!second.notes.some(n => again.test(n)));
+  assert.deepEqual(second.data, first.data, "the STEP file is the same");
+  b.d.stackup.regions[0].stack = "gone"; S.touch(b.d);
+  assert.ok(step().notes.some(n => /do not cover the board exactly once/.test(n)), "and it says what a board's regions leave open");
+  b.d.stackup.regions = {}; S.touch(b.d);
+  assert.ok(step().notes.some(n => /Copper and silkscreen could not be analysed.*board regions cannot be read/.test(n)));
+}
+console.log("ok - a panel's STEP file holds the copper of its boards");
 
 // ---- the page loads the module on demand: until it is there nothing vouches for the copper, then it reads as it is
 require("../support/async-suite.cjs")(async () => {
@@ -198,6 +251,7 @@ require("../support/async-suite.cjs")(async () => {
   near(area(of(good, "top")), 936, .02, "MCP pours the rigid parts alone");
   assert.ok(good.result.poured.every(r => !r.warning));
   flex.stack = "gone"; S.touch(c.d);
-  assert.match(run().result.poured.find(r => r.id === "in").warning, /do not cover the board exactly once/);
+  const {result} = run();
+  for (const list of [result.poured, result.pours]) assert.match(list.find(r => r.id === "in").warning, /do not cover the board exactly once/);
   console.log("ok - an MCP client gets the same copper, and the warning");
 });

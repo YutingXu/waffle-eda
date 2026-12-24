@@ -812,7 +812,7 @@ globalThis.WaffleHeadless = (() => {
     if (a.polygon_ids) for (const id of a.polygon_ids) if (!polygons.some(x => x.id === id)) fail("No polygon has the ID " + id + ".");
     const ids = a.polygon_ids || null;
     const summary = () => M.rows(doc, defs, {project: p}).map(r => ({id: r.id, name: r.name, net: r.net, layer: r.layer, pour_order: r.priority, state: r.state === "poured" ? "current" : r.state,
-      ...(r.reason ? {reason: r.reason} : {}), fill: r.fill, connect_style: r.connectStyle, clearance: r.clearance, remove_dead_copper: r.removeIslands, island_area: r.islandArea,
+      ...(r.reason ? {reason: r.reason} : {}), ...(r.warning ? {warning: r.warning} : {}), fill: r.fill, connect_style: r.connectStyle, clearance: r.clearance, remove_dead_copper: r.removeIslands, island_area: r.islandArea,
       neck_width: r.neckWidth || null, arc_approximation: r.arcApproximation, min_prim_length: r.minWidth, locked: r.locked, shelved: !r.enabled && !r.cutout,
       islands: r.islands, dead_islands: r.dead, area: round(r.area, 4)}));
     let changed = 0;

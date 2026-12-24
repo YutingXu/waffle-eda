@@ -772,6 +772,12 @@ globalThis.WafflePanel = (() => {
     if (blockers.length) fail("The panel cannot be fabricated: " + blockers.map(e => e.message).join(" "));
     return {doc, layout: G, modelOf};
   }
+  // What the outputs say of the copper of every instance (fab-outputs.js copperFor), combined; placed: its regions.
+  function joinedCopper(all, placed) {
+    const cs = all.filter(Boolean), imp = cs.filter(c => c.imported), warning = [...new Set(cs.map(c => c.warning).filter(Boolean))].join(" ");
+    return cs.length ? {state: ["pending", "filled"].find(s => cs.some(c => c.state === s)) || (placed ? "current" : "none"), regions: [], pending: [...new Set(cs.flatMap(c => c.pending))],
+      filled: [...new Set(cs.flatMap(c => c.filled))], imported: imp.length ? {count: imp.reduce((n, c) => n + c.imported.count, 0), fresh: imp.every(c => c.imported.fresh)} : null, ...(warning && {warning})} : null;
+  }
   // A model WaffleFabOutputs.plan/generate/gerber/drill/pickPlace accept, for the whole panel.
   function analyse(project, ref, options = {}, prepared) {
     const {doc, layout: G, modelOf} = prepared || prepare(project, ref, options), Fo = F();
@@ -872,9 +878,7 @@ globalThis.WafflePanel = (() => {
     const pdoc = {...base.doc, id: doc.id, name: doc.name};
     delete pdoc.origin;
     // Which copper the boards plot (fab-outputs.js copperText): every instance's, combined.
-    const cs = G.instances.map(i => modelOf(i.board).copper).filter(Boolean), imp = cs.filter(c => c.imported);
-    const copper = cs.length ? {state: cs.some(c => c.state === "filled") ? "filled" : pourRegions ? "current" : "none", regions: [], pending: [],
-      filled: [...new Set(cs.flatMap(c => c.filled))], imported: imp.length ? {count: imp.reduce((n, c) => n + c.imported.count, 0), fresh: imp.every(c => c.imported.fresh)} : null} : null;
+    const copper = joinedCopper(G.instances.map(i => modelOf(i.board).copper), pourRegions);
     return Fo.prepareDrills({doc: pdoc, defs: base.defs, project, stack: base.stack, stackStored: base.stackStored,
       physicalStack:base.physicalStack, getDrillPairs:base.getDrillPairs, expansionRules: base.expansionRules, dnp, layers, optInMechanical, drills, parts,
       outline: outer, boardShape: shape, extents: [0, 0, G.W, G.H], pours: base.pours, copper, pourRegions, notes, flex: null, extraLayers, panel: G,
@@ -1096,12 +1100,16 @@ globalThis.WafflePanel = (() => {
     }
     return out;
   }
-  // The panel as an ordinary board document (kind "pcb"): what the canvas draws and STEP exports.
+  // The panel as an ordinary board document (kind "pcb"): what the canvas draws and STEP exports. options.copper
+  // or silk (STEP): with the copper each board's own outputs plot, filled on that board where it is out of date. The panel
+  // is never poured as one board: it has another outline, and the stack and regions of its first board alone.
   function flatten(project, doc, defs, options = {}) {
     defs ||= new Map((project.library || []).map(d => [d.id, d]));
     const G = layout(project, doc, defs, options), items = [], pours = [], first = G.instances[0]?.board;
-    const currentPours = new Map(), records = options.canvas ? new Map() : null, instances = options.canvas ? new Map() : null;
+    const placedPours = new Map(), copperOf = new Map(), records = options.canvas ? new Map() : null, instances = options.canvas ? new Map() : null;
     const projectedDefs = G.instances.some(inst => inst.mirror) ? new Map(defs) : defs;
+    const artwork = !options.canvas && (options.copper || options.silk);
+    let copperError;
     for (const inst of G.instances) {
       instances?.set(inst.instancePath[0], inst);
       for (const source of inst.board.items) {
@@ -1111,12 +1119,15 @@ globalThis.WafflePanel = (() => {
         records?.set(item.id,{item,owner:{kind:"item",documentId:inst.board.id,instancePath:inst.instancePath,id:source.id}});
         items.push(item);
       }
-      if (!currentPours.has(inst.board)) {
-        let current = false;
-        try { current = F()?.pourStatus?.(inst.board, defs, project) === "current"; } catch { /* unavailable copper */ }
-        currentPours.set(inst.board, current);
+      if (!placedPours.has(inst.board)) {
+        let regions = [];
+        try {
+          if (artwork) { const c = (F() || fail("Fabrication outputs (fab-outputs.js) are not loaded.")).boardCopper(project, inst.board.id, options.fab); copperOf.set(inst.board, c); regions = c.regions || []; }
+          else if (F()?.pourStatus?.(inst.board, defs, project) === "current") regions = WaffleCopper.regions(inst.board);
+        } catch (error) { copperError ||= error.message; /* said with the copper (fab-outputs.js copperFor) */ }
+        placedPours.set(inst.board, regions);
       }
-      if (currentPours.get(inst.board) && globalThis.WafflePCBPours) for (const r of WaffleCopper.regions(inst.board)) { try { pours.push(movePour(r, inst.transform)); } catch { /* undecodable region */ } }
+      if (globalThis.WafflePCBPours) for (const r of placedPours.get(inst.board)) { try { pours.push(movePour(r, inst.transform)); } catch { /* undecodable region */ } }
     }
     items.push(...panelItems(G));
     const outer = G.profile.outer[0] || [[0, 0], [G.W, 0], [G.W, G.H], [0, G.H]];
@@ -1130,6 +1141,7 @@ globalThis.WafflePanel = (() => {
       flat.pcbDrawing = {annotations:{},pours};
       flat.sourcePourSignature = globalThis.WafflePCBPours.signature(flat, projectedDefs);
     }
+    if (artwork) flat.panelCopper = copperError ? {error:copperError} : joinedCopper(G.instances.map(i => copperOf.get(i.board)), pours.length);
     const result={doc:flat,layout:G,defs:projectedDefs};
     projections.set(flat,{doc:flat,defs:projectedDefs,root:doc,records,instances,mirrored:projectedDefs!==defs});
     return result;
