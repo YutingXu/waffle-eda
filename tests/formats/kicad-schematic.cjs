@@ -598,6 +598,31 @@ console.log("PASS editable KiCad sheets, cross-file identities, ordinary and bak
   console.log("PASS KiCad sheet symbols show pin names and numbers as the Waffle sheet does");
 }
 {
+  // One writer for the symbols of a library and of a sheet: read and written again, both hold what the source holds.
+  // A pin with a shape or a line of its own in each body style, a stacked pin, arcs, a fill without a line (KiCad's
+  // negative width), a turned text and a name with a bar.
+  const LE = WaffleKiCadLibraryExport, font = "(effects (font (size 1.27 1.27)))", line = "(stroke (width 0.254) (type default))", none = "(fill (type none))";
+  const pin = (shape, x, y, angle, length, name, number) => `(pin input ${shape} (at ${x} ${y} ${angle}) (length ${length}) (name "${name}" ${font}) (number "${number}" ${font}))`;
+  const source = `(kicad_symbol_lib (version 20231120) (generator test) (symbol "GATE" (pin_names (offset 0.508)) (in_bom yes) (on_board yes) (property "Reference" "U" (at 0 0 0) ${font})
+    (symbol "GATE_1_1" (arc (start -3.81 3.81) (mid -2.589 0) (end -3.81 -3.81) ${line} ${none}) (bezier (pts (xy 0 0) (xy 1 2) (xy 3 2) (xy 4 0)) ${line} ${none})
+      (polyline (pts (xy -3.81 3.81) (xy 3 1) (xy -3.81 -3.81)) (stroke (width -25.4) (type default)) (fill (type background))) (text "Hi" (at 1 2 900) (effects (font (size 1 1)) (justify left bottom)))
+      ${pin("line", -7.62, 2.54, 0, 4.318, "~{A}", 1)} ${pin("inverted", 7.62, 0, 180, 3.81, "Y", 2)} ${pin("clock", 0, -7.62, 90, 2.54, "CK", 3)} ${pin("line", 0, 7.62, 270, 2.54, "V", 4)} ${pin("line", 0, 7.62, 270, 2.54, "V", 5)})
+    (symbol "GATE_1_2" (rectangle (start -3.81 3.81) (end 3.81 -3.81) ${line} (fill (type background)))
+      ${pin("inverted", -7.62, 2.54, 0, 3.81, "~{A}", 1)} ${pin("line", 7.62, 0, 180, 3.81, "Y", 2)} ${pin("clock", 0, -7.62, 90, 2.54, "CK", 3)} ${pin("line", 0, 7.62, 270, 2.54, "V", 4)} ${pin("line", 0, 7.62, 270, 2.54, "V", 5)})))`;
+  // What each body style draws: a unit's or a style's number 0 is every one.
+  const drawn = symbol => [1, 2].map(style => children(symbol, "symbol").filter(u => /_[01]_0$/.test(u[1]) || u[1].endsWith("_" + style)).flatMap(u => u.slice(2).filter(Array.isArray)).map(k => {
+    const at = child(k, "at")?.slice(1), pts = child(k, "pts");
+    return k[0] === "pin" ? ["pin", k[2], ...at, child(k, "length")[1], child(k, "name")[1], child(k, "number")[1]].join(" ") :
+      [k[0], ...pts ? children(pts, "xy").map(p => p.slice(1)) : ["start", "mid", "end"].map(key => child(k, key)?.slice(1)), at, k[0] === "text" ? [k[1], child(child(k, "effects"), "justify")] : child(child(k, "fill"), "type")[1]].flat(3).join(" ");
+  }).sort());
+  const read = WaffleLibraryImportKiCad.pair([{name: "g.kicad_sym", text: source}]).library, project = A.project("Gate", read), sheet = project.documents.find(d => d.kind === "schematic");
+  sheet.items.push({id: "g", kind: "part", def: read[0].id, ref: "U1", value: "v", x: 50.8, y: 50.8, angle: 0, pinNets: {}});
+  const want = drawn(child(parse(source), "symbol")).map(list => list.map(s => s.replace(/^polyline (-3.81 3.81 3 1 -3.81 -3.81)  /, "polyline $1 -3.81 3.81  ")));
+  assert.deepEqual(drawn(child(parse(LE.exportSymLib(read).content), "symbol")), want, "library");
+  assert.deepEqual(drawn(child(child(parse(K.exportSheet(project, sheet).content), "lib_symbols"), "symbol")), want, "sheet");
+  console.log("PASS a library and a sheet write a KiCad symbol as it was read: arcs, pin shapes and lines of each body style, fills and text");
+}
+{
   // KiCad 10 writes pins stacked at one point as one pin with a list of numbers, and moves pins between body styles.
   // The nets below are kicad-cli's (10.0.9); KICAD_CLI runs it again.
   const {pinNumbers} = WaffleKiCadImport;

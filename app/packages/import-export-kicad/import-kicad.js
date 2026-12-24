@@ -1422,7 +1422,7 @@ globalThis.WaffleKiCadImport = (() => {
     const observePin = ({k, pins}) => {
       if (!audit) return;
       const pin = pins[0];
-      const reason = reasons(!Object.hasOwn(ELECTRICAL, k[1]) || ["power_in", "power_out", "free", "no_connect"].includes(k[1]) || k[2] !== "line" ?
+      const reason = reasons(!Object.hasOwn(ELECTRICAL, k[1]) || ["power_in", "power_out", "free", "no_connect"].includes(k[1]) || pin.kicadPinStyle ?
         "KiCad pin type or pin-end artwork is simplified in the native symbol." : "", pin.alternates ? "Alternate functions keep their names, not their pin types." : "");
       audit.record("pin", reason ? "approximated" : "kept", k, pin, reason);
     };
@@ -1430,7 +1430,8 @@ globalThis.WaffleKiCadImport = (() => {
       if (!isL(k)) continue;
       const shapeIndex = audit && shapes.length;
       const tag = {...(parts > 1 && unit > 0 ? {part: unit} : {}), ...(styles > 1 && style > 0 ? {...(style <= 2 ? {alt: style === 2} : {}), ...(styles > 2 ? {displayMode: style - 1} : {})} : {})};
-      const head = k[0], width = strokeWidth(k), fill = fillOn(k);
+      const head = k[0], fill = fillOn(k), width = Math.max(0, strokeWidth(k)); // below 0 KiCad draws the fill alone
+      if (strokeWidth(k) < 0 && !fill) { audit?.record("graphic", "dropped", k, null, "KiCad does not draw a shape without a line and a fill."); continue; }
       if (isPrivate(k)) { audit?.record(head === "text" ? "label" : "graphic", "dropped", k, null, "KiCad shows private artwork only in its symbol editor."); continue; }
       if (head === "polyline" || head === "bezier") {
         const p = head === "bezier" ? bezierPath(pts(k).map(map)) : {points: pts(k).map(map)};
@@ -1471,18 +1472,20 @@ globalThis.WaffleKiCadImport = (() => {
         const hideName = namesHidden || hidden(one(k, "name")), hideNumber = numbersHidden || hidden(one(k, "number"));
         const [hx, hy] = map(c), inner = map(body), alternates = [...new Set(all(k, "alternate").map(x => unescape(x[1] ?? "")).filter(Boolean))];
         const {electrical, kicadElectrical} = KR.kicadPinElectricalToWaffle(k[1]);
-        const kicadPinStyle = KR.kicadPinStyleToWaffle(k[2]);
+        const direction = map([-Math.cos(ang), -Math.sin(ang)]).map(v => Math.round(v) + 0), kicadPinStyle = KR.kicadPinStyleToWaffle(k[2]);
+        // A bubble and a clock wedge are the shared pin art (Waffle.pinArt), as the Symbol Editor draws them.
+        const marks = /^(inverted)?_?(clock)?$/.exec(kicadPinStyle);
         const pins = pinNumbers(number).map(number => ({
           x: hx, y: hy, number, name, hidden: isHidden, electrical,
           ...(kicadElectrical && KR.PIN_ELECTRICAL_TO_KICAD[electrical] !== kicadElectrical ? {kicadElectrical} : {}),
-          ...(kicadPinStyle !== "line" ? {kicadPinStyle} : {}),
+          ...(marks ? {...(marks[1] ? {inverted: true} : {}), ...(marks[2] ? {clock: true} : {}), length: len, orientation: Object.keys(A.PIN_DIR).find(key => A.same(A.PIN_DIR[key], direction))} : kicadPinStyle !== "line" ? {kicadPinStyle} : {}),
           ...(hideName ? {hideName} : {}), ...(hideNumber ? {hideNumber} : {}), ...(alternates.length ? {alternates} : {}),
           ...tag
         }));
         const shown = {name: hideName ? "" : overlined(name), number: hideNumber ? "" : pins.length > 1 ? stackLabel(number, pins) : number};
         const drawn = {k, unit, style, pins,
-          lead: !isHidden && len > 0 && {kind: "path", style: "body", points: [[hx, hy], inner], closed: false, fill: false, width: 0, ...tag},
-          text: !isHidden && (shown.name || shown.number) && {start: inner, end: [hx, hy], direction: map([-Math.cos(ang), -Math.sin(ang)]).map(v => Math.round(v) + 0), ...shown, ...tag}};
+          lead: isHidden || !(len > 0) ? null : marks ? A.pinArt(pins[0], direction, len, tag) : [{kind: "path", style: "body", points: [[hx, hy], inner], closed: false, fill: false, width: 0, ...tag}],
+          text: !isHidden && (shown.name || shown.number) && [{start: inner, end: [hx, hy], direction, ...shown, ...tag}]};
         drawnPins.push(drawn);
         if (style <= 1) observePin(drawn);
       }
@@ -1495,8 +1498,8 @@ globalThis.WaffleKiCadImport = (() => {
     if (styles > 1) { shareStylePins(drawnPins, styles); for (const d of drawnPins) if (d.style > 1) observePin(d); }
     const text = [];
     for (const d of drawnPins) {
-      if (d.lead) shapes.push(d.lead);
-      if (d.text) text.push(d.text);
+      shapes.push(...d.lead || []);
+      text.push(...d.text || []);
     }
     const symbol = {shapes, pins: drawnPins.flatMap(d => d.shared ? [] : d.pins)};
     if (parts > 1) symbol.parts = parts;
@@ -1513,17 +1516,17 @@ globalThis.WaffleKiCadImport = (() => {
   function shareStylePins(drawnPins, styles) {
     const groups = new Map();
     for (const d of [...drawnPins].sort((a, b) => a.style - b.style)) if (d.style > 0) {
-      const p = d.pins[0], key = JSON.stringify([d.unit, p.x, p.y, d.pins.map(q => q.number), p.name, p.electrical, p.hidden]);
+      const p = d.pins[0], key = JSON.stringify([d.unit, p.x, p.y, d.pins.map(q => q.number), p.name, p.electrical, p.hidden, p.inverted, p.clock, p.kicadPinStyle]);
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(d);
     }
     const untag = x => { delete x.alt; delete x.displayMode; };
-    const drawing = x => JSON.stringify([x?.points, x?.start, x?.name, x?.number]);
+    const drawing = list => JSON.stringify(list?.map(x => [x.points, x.x, x.y, x.start, x.name, x.number]));
     for (const [first, ...others] of groups.values()) {
       if (others.length !== styles - 1 || new Set([first, ...others].map(d => d.style)).size !== styles) continue;
       first.pins.forEach(untag);
       for (const part of ["lead", "text"]) if (first[part] && others.every(d => drawing(d[part]) === drawing(first[part]))) {
-        untag(first[part]);
+        first[part].forEach(untag);
         for (const d of others) d[part] = null;
       }
       for (const d of others) { d.shared = true; d.pins = first.pins; }
