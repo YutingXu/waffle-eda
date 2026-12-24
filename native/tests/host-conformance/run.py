@@ -30,6 +30,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -184,6 +185,8 @@ def run_case(case, cmd, names, scratch):
                 (case_dir / rel).mkdir(exist_ok=True)
             else:
                 (case_dir / rel).write_text(text, encoding="utf-8")
+        for private in case_dir.glob("*/.waffle/**/"):  # a journal is its user's alone, as the hosts create it
+            private.chmod(0o700)
         for step in case["steps"]:
             failure = run_step(cmd, names, case_dir, step)
             if failure:
@@ -284,17 +287,21 @@ def main():
                 (failed.append if name in args.require else print)(f"SKIP  {name}: {why}" if name not in args.require
                                                                     else f"{name} is required but cannot run: {why}")
                 continue
+            chosen = []
             for case in cases:
                 needs = {s["command"] for s in case["steps"] if s["command"] != "write"} | ({"kill"} if any(
                     "WAFFLE_FOLDER_KILL" in s.get("env", {}) for s in case["steps"]) else set())
-                listed = known.get(case["id"], {}).get(name)
                 if name in case.get("not", {}):
                     counts["not"] += 1
-                    continue
-                if not needs <= can or not set(case.get("requires", [])) <= volume:
+                elif not needs <= can or not set(case.get("requires", [])) <= volume:
                     counts["n/a"] += 1
-                    continue
-                failure = run_case(case, cmd, names, scratch)
+                else:
+                    chosen.append(case)
+            # Each case has its own folder and processes, so they run side by side.
+            with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
+                failures = list(pool.map(lambda case: run_case(case, cmd, names, scratch), chosen))
+            for case, failure in zip(chosen, failures):
+                listed = known.get(case["id"], {}).get(name)
                 if failure and listed and failure[0] is not None and subset(listed["got"], failure[0]):
                     counts["known"] += 1
                     print(f"KNOWN {name:8} {case['id']}: {listed['why']}")

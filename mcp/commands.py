@@ -73,7 +73,7 @@ WHERE = S(2000, minLength=1, description="Design query selecting the objects ins
           "track where width < 0.2 mm, part where value = \"10k\" or via in net GND. It must select at least one whole object in the document "
           "named by document_id, which it requires; the result lists resolved_ids. Run with mode plan first to see what it selects.")
 EXPECT = {"type": "integer", "minimum": 1, "maximum": 5000, "description": "With where: refuse unless it selects exactly this many objects."}
-WHERE_MODULES = ("query", "dfa", "viastack")  # as the query command: the Filter's measurement providers
+WHERE_MODULES = ("query", "rules", "viastack")  # as the query command: the Filter's measurement providers
 # What an authoring tool needs besides sch-author: a moved or deleted object takes its teardrops, wires and channel copies along.
 AUTHOR_MODULES = {"set_board_outline": ("board-shape", "board-shape-editing"), "move_component": ("teardrops",), "delete_items": ("edit-selection", "channels", "teardrops")}
 SEL = {"document_id": DOC, "ids": IDS, "designators": REFS, "where": WHERE, "expect_count": EXPECT}

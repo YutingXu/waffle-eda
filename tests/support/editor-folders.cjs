@@ -1,5 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
+const {nextFiles} = require("./folder-host-rules.cjs");
 
 // Native picker/transport stand-in for LinkeDOM. The editor, folder worker, atomic change plans,
 // member hashes and verified saved projections are the same code used by the application.
@@ -52,6 +53,9 @@ module.exports = function editorFolders(native) {
       return disk.localState;
     },
     async folderCommit(data) {
+      const {host,grant}=diskOf(data.grant).volume,{lease}=host.folderReadLease({grant});
+      nextFiles({...data,read:path=>{const [row]=host.folderRead({grant,lease,paths:[path]}).files;return row?Buffer.from(row.bytes):null;}});
+      host.folderRelease({grant,lease});
       const result=request("folderCommit",data);
       commits.push({manifest:data.manifest,paths:data.plan.map(row=>row.path)});
       return result;

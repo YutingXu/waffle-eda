@@ -134,19 +134,41 @@ manifest untouched.
 An existing optional 2.1 project can add the table requirement. Its table
 manifest holds `tableBaseVersion: "2.1"` so that removing the last table restores
 the original version even if the optional collection later becomes empty.
-The native writers compare the physical promotion and demotion rows. They
-authorize only the required-feature header fields and matching schematic
-references, leaving saved queries and other rows byte-for-byte intact. A
-table-only project that started at 2.0 can restore its original 2.0 header.
+A project that started at 2.0 records no `tableBaseVersion`: without its last
+table it returns to 2.0, or to 2.1 if it then holds an optional record.
 
 [Mixed table and saved-query fixture](../tests/fixtures/format-2/butter-table-query)
 
-Native writers compare the physical manifest before and after an optional
-metadata transaction. Changes are restricted to registered record kinds.
-Unknown rows and fields retain their bytes. A new required token, an
-unsupported stamp or changes outside that metadata transaction need a
-compatible writer. Required document capabilities follow their own
-owner and manifest rules.
+Each save is either ordinary or guarded, decided once for its manifest and
+members. It is ordinary when this version knows the kind of every row and the
+type of every document, both in the saved manifest and in the new one; the header
+declares no `compatibleWith` and no requirement other than the table's; and no
+file the save changes is itself a 2.1 member without a table. An ordinary save of
+a 2.1 project works as in a 2.0 one: settings, sheets, library parts, revisions
+and attachments of any type can change, alone or together with the first optional
+record, the first table or the removal of the last table.
+
+Any other save of a 2.1 project without a table is guarded. In the manifest only
+the seven optional record kinds may change, a 2.1 member keeps its header and the
+fields this version does not know, and the only new attachment is a datasheet PDF
+the manifest names. So a setting cannot change in the same save as a 2.1 member.
+The first table can still be added and the last one removed, with no other change
+to the manifest.
+
+A row of an unknown kind keeps its bytes in every 2.1 project. In a project with
+a table that is the only limit such a row sets: its known rows and its members
+change as usual.
+
+Without a table to remove, a return from 2.1 to 2.0 is always refused. So are an
+unsupported version, a new required token other than the table's and, outside a
+project that already has a table, an unknown field in a changed optional record.
+Recovery decides again from the files it finds, and also finishes a save that an
+earlier version acknowledged. In a conflict review, keeping the file on disk for
+every path is accepted while this version can write the project, because it
+overwrites nothing. Required document capabilities follow their own owner and manifest
+rules. One list of cases holds
+the three native writers and the browser tests' stand-in hosts to this:
+`native/tests/host-conformance/cases.json`.
 [Saved query records and consumer APIs](query-language.md#native-record-and-exchange)
 
 ## Compatibility fixtures
