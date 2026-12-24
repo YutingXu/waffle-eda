@@ -180,6 +180,9 @@ const doc=board(),defs=new Map();
   const notes=fab.notes.join("\n");
   assert.match(notes,/^RIGID-FLEX FABRICATION NOTES/);assert.match(notes,/Flex build-up "Flex"/);assert.match(notes,/Bend B1: 90 deg toward the top side, inside radius 0.5 mm, static \(minimum 1.95 mm = 10x/);
   assert.match(notes,/Coverlay on top and bottom/);assert.match(notes,/Stiffeners: S1 .* on the bottom side, FR-4, 0.3 mm/);
+  // Each copper layer names its file, on a board that lies bottom side up the one of the panel's other side; a coverlay film shows coverlay.
+  assert.match(notes,/Top Layer \(GTL\) Copper .*Bottom Layer \(GBL\) Copper/);assert.match(notes,/per GCT\/GCB\. What is drawn there is coverlay and what is blank is an opening/);
+  assert.match(RF.fabNotes(doc,lib,undefined,null,{mirror:true}).join("\n"),/Bottom Layer \(GTL\) Copper .*Top Layer \(GBL\) Copper/);
   assert.deepEqual(RF.fabNotes(A.sheet("pcb","none"),lib),[]);
   console.log("rigid-flex DRC "+ms.toFixed(1)+" ms");
 }

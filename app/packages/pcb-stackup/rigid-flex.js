@@ -1218,13 +1218,16 @@ globalThis.WaffleRigidFlex = (() => {
     const f = number3, lines = [(R.regions.every(g => g.flex) ? "FLEX" : "RIGID-FLEX") + " FABRICATION NOTES" + (board && " - " + board)], used = new Set(R.regions.map(g => g.stack)), ratios = bendRatios(doc, project);
     const sides = test => ["Top", "Bottom"].filter(s => R.regions.some(g => test(g, flipped(s, mirror)))), named = list => list.join(" and ").toLowerCase();
     const files = (list, ext) => list.map(s => ext + s[0]).join("/");
+    // The file of each copper layer; on a board that lies bottom side up, the panel's layer it is plotted on.
+    const keys = builtStack(doc, defs).layers.filter(isCopper).map(l => l.key);
+    const file = l => isCopper(l) ? " (" + globalThis.WaffleLayers.copperExtension(keys[mirror ? keys.length - 1 - keys.indexOf(l.key) : keys.indexOf(l.key)]) + ")" : "";
     let n = 1;
     if (mirror) lines.push(n++ + ". This board lies bottom side up in the panel. The sides below are the sides of the panel.");
     for (const id of R.stacks) {
       if (!used.has(id)) continue;
       const g = R.regions.find(x => x.stack === id), names = R.regions.filter(x => x.stack === id).map(x => x.name).join(", ");
       lines.push(n++ + ". " + (g.flex ? "Flex" : "Rigid") + " build-up \"" + g.stackName + "\" (" + names + "): " + g.copper.length + " copper layer" + (g.copper.length === 1 ? "" : "s") + ", " + f(g.thickness) + " mm finished" + (g.stiffeners.length || R.stiffeners.some(s => s.region == null) ? " without stiffeners" : "") + ".");
-      lines.push("   Top side first" + (mirror ? ", with the board's own layer names" : "") + ": " + (mirror ? g.layers.slice().reverse() : g.layers).filter(l => l.thickness > 0).map(l => l.name + (l.material ? " " + l.material : "") + " " + f(l.thickness * 1000) + " um").join(" / "));
+      lines.push("   Top side first" + (mirror ? ", with the board's own layer names" : "") + ": " + (mirror ? g.layers.slice().reverse() : g.layers).filter(l => l.thickness > 0).map(l => l.name + file(l) + (l.material ? " " + l.material : "") + " " + f(l.thickness * 1000) + " um").join(" / "));
     }
     for (const b of R.bends) {
       const reg = R.regions.find(g => g.id === b.region), need = reg?.flex ? minBendRadius(reg.thickness, reg.copper.length, b.dynamic, ratios) : null;
@@ -1232,7 +1235,7 @@ globalThis.WaffleRigidFlex = (() => {
         (need ? " (minimum " + f(need.radius) + " mm = " + need.ratio + "x " + f(reg.thickness) + " mm)" : "") + "; bend zone " + f(b.width) + " mm.");
     }
     const cov = sides((g, s) => g.coverlay[s]), bare = ["Top", "Bottom"].filter(s => !R.regions.some(g => masked(g, flipped(s, mirror))));
-    if (cov.length) lines.push(n++ + ". Coverlay on " + named(cov) + " of the flex regions; openings per the coverlay Gerbers (" + files(cov, "GC") + "), pads grown " + f(coverlayGrowth(doc, project)) + " mm.");
+    if (cov.length) lines.push(n++ + ". Coverlay on " + named(cov) + " of the flex regions, per " + files(cov, "GC") + ". What is drawn there is coverlay and what is blank is an opening, the reverse of a solder mask file. Openings are the pads grown " + f(coverlayGrowth(doc, project)) + " mm.");
     const covered = bare.filter(s => cov.includes(s)), open = bare.filter(s => !cov.includes(s));
     if (covered.length) lines.push(n++ + ". No solder mask on " + named(covered) + "; a " + covered.map(s => s === "Top" ? "GTS" : "GBS").join(" or ") + " file, where one is supplied, repeats the coverlay openings.");
     if (open.length) lines.push(n++ + ". No coverlay or solder mask on " + named(open) + ".");

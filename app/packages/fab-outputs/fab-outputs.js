@@ -918,7 +918,7 @@ globalThis.WaffleFabOutputs = (() => {
   function gerberLayers(model) {
     const list = [];
     model.stack.forEach((l, i) => {
-      const ext = l === "Top" ? "GTL" : l === "Bottom" ? "GBL" : "G" + WaffleLayers.index(l);
+      const ext = WaffleLayers.copperExtension(l);
       const pos = l === "Top" ? "Top" : l === "Bottom" ? "Bot" : "Inr";
       // Physical layer number. A stored stack adds the Plane/Signal type; a
       // derived stack does not know it, so the optional field is left out.

@@ -1493,18 +1493,19 @@ globalThis.WafflePanel = (() => {
   function minSpace(model) {
     const shapes = copperShapes(model).filter(s => s.net), cell = 1, grid = new Map();
     if (shapes.length > 200000) return {min: null, touching: 0};
+    const from = new Float64Array(shapes.length * 2);
     shapes.forEach((s, i) => {
       const x0 = Math.floor((Math.min(s.a[0], s.b[0]) - s.r) / cell), x1 = Math.floor((Math.max(s.a[0], s.b[0]) + s.r) / cell);
       const y0 = Math.floor((Math.min(s.a[1], s.b[1]) - s.r) / cell), y1 = Math.floor((Math.max(s.a[1], s.b[1]) + s.r) / cell);
-      for (let x = x0 - 1; x <= x1; x++) for (let y = y0 - 1; y <= y1; y++) { const k = s.layer + "|" + x + "," + y; if (!grid.has(k)) grid.set(k, []); grid.get(k).push(i); }
+      from[2 * i] = x0 - 1; from[2 * i + 1] = y0 - 1;
+      for (let x = x0 - 1; x <= x1; x++) for (let y = y0 - 1; y <= y1; y++) { const k = s.layer + "|" + x + "," + y; if (!grid.has(k)) grid.set(k, {x, y, list: []}); grid.get(k).list.push(i); }
     });
     let best = Infinity, touching = 0;
-    const seen = new Set();
-    for (const list of grid.values()) for (let p = 0; p < list.length; p++) for (let q = p + 1; q < list.length; q++) {
+    // Two shapes can share many cells. The first of them, in both directions, measures the pair.
+    for (const {x, y, list} of grid.values()) for (let p = 0; p < list.length; p++) for (let q = p + 1; q < list.length; q++) {
       const i = list[p], j = list[q], a = shapes[i], b = shapes[j];
       if (a.net === b.net || a.sid === b.sid) continue;
-      const k = i < j ? i * 4294967296 + j : j * 4294967296 + i;
-      if (seen.has(k)) continue; seen.add(k);
+      if (Math.max(from[2 * i], from[2 * j]) !== x || Math.max(from[2 * i + 1], from[2 * j + 1]) !== y) continue;
       const d = WaffleGeometry.segmentDistance(a.a, a.b, b.a, b.b) - a.r - b.r;
       if (d <= 1e-6) touching++; else if (d < best) best = d;
     }
@@ -1543,18 +1544,23 @@ globalThis.WafflePanel = (() => {
     f.parts = WafflePickAndPlace.fittedPlacements(model).length;
     return f;
   }
-  const stiffenerFacts = R => R.stiffeners.map((s, i) => ("Stiffener S" + (i + 1) + ":").padEnd(21) + s.name + ", " + s.side.toLowerCase() + " side, " + (s.material || "material not set") + ", " + r4(s.thickness) + " mm thick, " +
-    r4(s.box[2] - s.box[0]) + " x " + r4(s.box[3] - s.box[1]) + " mm (GST" + s.side[0] + ")");
+  // With the name the fab asks for the layer, where it has names (fab-profiles.js) and makes that thickness.
+  const stiffenerName = (s, made) => {
+    const m = made?.find(x => x.material.test(s.material || ""));
+    return !m ? "" : m.mm.some(t => Math.abs(t - s.thickness) < 5e-4) ? ", layer name " + m.code + s.side[0].toLowerCase() + "_" + s.thickness.toFixed(3).replace(/0{1,2}$/, "") : ", not a thickness the fab lists (" + m.mm.join(", ") + " mm)";
+  };
+  const stiffenerFacts = (R, made) => R.stiffeners.map((s, i) => ("Stiffener S" + (i + 1) + ":").padEnd(21) + s.name + ", " + s.side.toLowerCase() + " side, " + (s.material || "material not set") + ", " + r4(s.thickness) + " mm thick, " +
+    r4(s.box[2] - s.box[0]) + " x " + r4(s.box[3] - s.box[1]) + " mm (GST" + s.side[0] + ")" + stiffenerName(s, made));
   // What an order form asks about a flex or rigid-flex board, from its regions (rigid-flex.js).
-  function flexFacts(R, model) {
+  function flexFacts(R, model, made) {
     // One copper layer has no dielectric between copper: its base is the film under the copper.
     const films = g => g.copper.length > 1 ? g.layers.filter(l => l.type === "Dielectric") : g.layers.slice(g.layers.findIndex(l => l.key === g.copper[0]) + 1).filter(l => l.type === "Coverlay");
     const all = R.regions.every(g => g.flex), base = [...new Set(R.regions.filter(g => g.flex).flatMap(films).map(l => l.material).filter(Boolean))];
     const cover = ["Top", "Bottom"].filter(s => R.regions.some(g => g.coverlay[s])), bare = Object.keys(model.flex.coverOpenings);
     return ["Board type:          " + (all ? "flexible (FPC), not rigid FR-4" : "rigid-flex"), "Flex base material:  " + (base.join(", ") || "not set in the stack-up"),
-      "Coverlay:            " + (cover.length ? cover.join(" and ").toLowerCase() + " (" + cover.map(s => "GC" + s[0]).join(", ") + ")" : "none"),
+      "Coverlay:            " + (cover.length ? cover.join(" and ").toLowerCase() + " (" + cover.map(s => "GC" + s[0]).join(", ") + "), drawn where the coverlay is" : "none"),
       "Solder mask:         " + (bare.length === 2 ? "none" : bare.length ? (bare[0] === "Top" ? "bottom" : "top") + " only" : "top and bottom"),
-      "Stiffeners:          " + (R.stiffeners.length || "none"), ...stiffenerFacts(R),
+      "Stiffeners:          " + (R.stiffeners.length || "none"), ...stiffenerFacts(R, made),
       "Bends:               " + (R.bends.length ? R.bends.length + (R.bends.some(b => b.dynamic) ? ", flexed in use (dynamic)" : ", static") : "none")];
   }
   function orderNotes(project, ref, options = {}) {
@@ -1576,7 +1582,8 @@ globalThis.WafflePanel = (() => {
     let prof = null; if (!flex) try { prof = FP?.get?.(options.fabProfile || board.fabProfile?.id || (vendor === "PCBWay" ? "pcbway-standard" : vendor === "JLCPCB" ? (f.layers > 2 ? "jlcpcb-4-6l" : "jlcpcb-2l") : "")) || null; } catch { prof = null; }
     const mm = v => v == null ? "n/a" : r4(v).toFixed(3) + " mm";
     const L = ["Order notes: " + board.name + (vendor ? " (" + vendor + ")" : ""), "Derived from the design by Waffle" + (options.date instanceof Date ? " on " + options.date.toISOString().slice(0, 10) : "") + ". Approximate: check every value against the order form.", ""];
-    if (flex) L.push(...flexFacts(R, model));
+    const named = FP?.outputLayout?.(vendor)?.stiffeners;
+    if (flex) L.push(...flexFacts(R, model, named));
     L.push("Layers:              " + f.layers);
     L.push("Board size:          " + f.size[0] + " x " + f.size[1] + " mm");
     if (panel) {
@@ -1611,7 +1618,7 @@ globalThis.WafflePanel = (() => {
       if (R.mixed && vendor === "JLCPCB") L.push("JLCPCB makes flexible boards but does not offer rigid-flex.");
       L.push("Describe the stiffeners, the coverlay files and the bends in the order: a fab may ignore files it does not expect.");
       L.push("", ...(panel ? analyse(project, panel, options).flex : model.flex).notes);
-    } else if (R?.stiffeners.length) L.push("", ...stiffenerFacts(R), "Describe the stiffeners in the order: a fab may ignore files it does not expect.");
+    } else if (R?.stiffeners.length) L.push("", ...stiffenerFacts(R, named), "Describe the stiffeners in the order: a fab may ignore files it does not expect.");
     // For a flex board, the pages on panels of rigid boards give way to the one on flex panels.
     const src = [...(FP?.outputLayout?.(vendor)?.sources || []).filter(s => !flex || !/panelization/.test(s)), ...(flex ? panel && FP?.panelRules?.("Flex").sources || [] : FP?.panelRules?.(prof || vendor)?.sources || [])];
     if (src.length) L.push("", "Sources:", ...[...new Set(src)].map(s => "  " + s));
