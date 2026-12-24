@@ -149,6 +149,19 @@ function previewCopper(regions, polygon, x, y) {
     return covers([...patch.tiles.values()].flat(), x, y);
   return onPour.some(r => !r.patch && covers(P.rings(r), x, y));
 }
+// The board in three regions, the middle one of a flex stack that holds Bottom alone.
+const RF = WaffleRigidFlex, S = WaffleStackup;
+const assignMiddle = stack => RF.assignStack(board, RF.regionsResolved(board).regionAt([20,15]).id, stack);
+function splitRegions() {
+  const s = S.preset(2), copper = s.layers.filter(S.isCopper);
+  delete s.derived;
+  s.substacks = [{id:"flex", name:"Flex", flex:true, layers:S.flexLayers(["Bottom"], copper)}];
+  board.stackup = JSON.parse(JSON.stringify(s));
+  for (const x of [15,25]) assert.ok(RF.splitRegion(board, {a:[x,0],b:[x,30]}).ok);
+  assignMiddle("flex");
+}
+// The stored copper of the pour "top" holds the point (x, 28).
+const holds = x => board.pcbDrawing.pours.some(r => r.polygon === "top" && covers(P.rings(r), x, 28));
 function exact(label, fabrication) {
   const copy = JSON.parse(JSON.stringify(project)), expected = copy.documents.find(d => d.kind === "pcb");
   WaffleSignals.attach(copy);
@@ -615,17 +628,9 @@ async function main() {
   // Board regions: the middle one lacks Top, so the pours on Top end at its borders. The worker follows the split,
   // a border moved in place, the region's stack, Undo and Redo, and an edit beside a border.
   {
-    const RF = WaffleRigidFlex, S = WaffleStackup, asked = requests, before = previous.length;
-    const top = () => board.pcbDrawing.pours.filter(r => r.polygon === "top"), holds = x => top().some(r => covers(P.rings(r), x, 28));
+    const asked = requests, before = previous.length;
     assert.ok(holds(10) && holds(20) && holds(35));
-    host.edit(() => {
-      const s = S.preset(2), copper = s.layers.filter(S.isCopper);
-      delete s.derived;
-      s.substacks = [{id:"flex", name:"Flex", flex:true, layers:S.flexLayers(["Bottom"], copper)}];
-      board.stackup = JSON.parse(JSON.stringify(s));
-      for (const x of [15,25]) assert.ok(RF.splitRegion(board, {a:[x,0],b:[x,30]}).ok);
-      RF.assignStack(board, RF.regionsResolved(board).regionAt([20,15]).id, "flex");
-    });
+    host.edit(splitRegions);
     await settle("a region without the layer", true);
     assert.ok(!holds(20) && holds(10));
     host.edit(() => { for (const g of board.stackup.regions) for (const q of g.points) if (q[0] === 25) q[0] = 30; S.touch(board); });
@@ -633,7 +638,7 @@ async function main() {
     await settle("a border moved in place", true);
     move(11);
     await settle("a track moved across the borders", true);
-    host.edit(() => RF.assignStack(board, RF.regionsResolved(board).regionAt([20,15]).id, "main"));
+    host.edit(() => assignMiddle("main"));
     await settle("the region given the full stack", true);
     assert.ok(holds(20));
     host.undo();
@@ -687,6 +692,32 @@ async function main() {
   assert.equal(counts("publish").completed, commits, "only actual derived copper publications are recorded");
   assert.equal(counts("fallback").completed, 1, "the real fallback completes after the worker crash");
   assert.equal(counts("build").completed, 2, "a deliberately disabled worker uses the ordinary local path (the edit and the Repour All after it)");
+  // Repour All reuses the copper of a pour whose inputs stand (polygon-pour.js reuseKey). A region that gets
+  // another stack in the same edit leaves only Bottom, which both stacks hold, as it was.
+  P.live.useWorker(false);
+  host.edit(splitRegions);
+  const reused = change => {
+    const before = P.reuse.stats.inputHits;
+    host.edit(() => { change?.(); P.apply(board, defs, {project}); });
+    return P.reuse.stats.inputHits - before;
+  };
+  for (const stack of ["main","flex"]) {
+    reused();
+    assert.equal(reused(), 3, "with nothing changed every pour is reused");
+    assert.equal(holds(20), stack === "flex");
+    const hits = reused(() => assignMiddle(stack));
+    assert.equal(holds(20), stack === "main", "the middle region has the stack " + stack);
+    exact("Repour All after the region got the stack " + stack, true);
+    assert.equal(hits, 1, "Bottom alone is reused");
+  }
+  // The preview tiles hold what the regions left of each pour: a region's other stack drops them.
+  await until(() => P.tiles.state && !P.tiles.busy, "the tiles are ready");
+  const tiles = P.tiles.state;
+  host.edit(() => assignMiddle("main"));
+  await settle("the page's own refill after the region got the full stack", true);
+  await until(() => P.tiles.state && !P.tiles.busy, "the tiles are ready again");
+  assert.notEqual(P.tiles.state, tiles, "the tiles are built for the regions as they are");
+  P.live.useWorker(true);
   console.log("live pour mirror: cold and one-row refill, cancelled reply, undo/redo, scoped save, crash recovery, fresh output and native copper");
 }
 async function dormantScope() {

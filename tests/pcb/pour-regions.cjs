@@ -147,11 +147,6 @@ console.log("ok - a pour ends where its layer ends, and passes a border its laye
   RF.assignStack(b.d, RF.regionsResolved(b.d).regionAt([30, 10]).id, "main");
   assert.deepEqual(stale(b), ["apart", "left", "top"], "the region gets the full stack");
   fill(b); near(area(of(b, "top")), 56 * 36, 1e-6, "and its copper");
-  // Exact reuse between two runs of Repour All goes by the regions too.
-  RF.assignStack(b.d, RF.regionsResolved(b.d).regionAt([30, 10]).id, "flex");
-  P.apply(b.d, b.defs, {project: b.p}); near(area(of(b, "top")), 21 * 36, .02, "Repour All with reuse");
-  RF.assignStack(b.d, RF.regionsResolved(b.d).regionAt([30, 10]).id, "main");
-  P.apply(b.d, b.defs, {project: b.p}); near(area(of(b, "top")), 56 * 36, 1e-6, "and back");
   console.log("ok - copper reads stale where the regions change it, and nowhere else");
 }
 
