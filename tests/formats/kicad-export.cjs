@@ -209,6 +209,15 @@ try{
     assert.deepEqual(types({drill:3.4,net:"A"}),["thru_hole",3,3.4,"A",false]);
     assert.deepEqual(types({plated:false,net:"A"}),["np_thru_hole",3,1,"A",false]);
     assert.deepEqual(types({plated:false,holeOnly:true}),["np_thru_hole",1,1,"",false],"no land: the drill's size");
+    // Its mask opening is measured from no land at all, as Altium's films have it, and turns with its slot.
+    const bare=o=>padsOf([{...hole,plated:false,holeOnly:true,...o}]).all("pad").map(p=>[p[3],+one(p,"at")[3]||0,one(p,"size").slice(1).join(),one(p,"layers").slice(1).join(),one(p,"solder_mask_margin")?.[1]]);
+    assert.deepEqual(bare({maskExpansion:.8}),[["circle",0,"1,1","*.Cu,*.Mask","0.3"]]);
+    assert.deepEqual(bare({}),[["circle",0,"1,1","*.Cu",undefined]]);
+    assert.deepEqual(bare({w:1,h:1,slotLength:3,slotAngle:60,maskExpansion:.8}),[["oval",300,"3,1","*.Cu,*.Mask","0.3"]]);
+    const ended=padsOf([{...hole,maskExpansion:.1,stackMode:"tmb",padStack:{Top:{w:3,h:3,shape:"round"},Mid:{w:3,h:3,shape:"round"},Bottom:{w:0,h:0,shape:"round"}}}]).all("pad").map(p=>[p[2],one(p,"layers").slice(1).join(),one(p,"size")[1]]);
+    assert.deepEqual(ended,[["thru_hole","*.Cu,F.Mask","3"],["smd","B.Mask","0.2"]],"an outer layer without a land opens as wide as Waffle's film does");
+    const [turned]=padsOf([{...hole,shape:"rect",w:4,h:3,drill:.8,slotLength:2,slotAngle:30}]).all("pad"),corner=corners(one(one(turned,"primitives"),"gr_poly")).map(([x,y])=>{const t=-(+one(turned,"at")[3])*Math.PI/180;return [x*Math.cos(t)-y*Math.sin(t),x*Math.sin(t)+y*Math.cos(t)].map(v=>+Math.abs(v).toFixed(4));});
+    assert.deepEqual([one(turned,"drill").slice(1),corner],[["oval","2","0.8"],[[2,1.5],[2,1.5],[2,1.5],[2,1.5]]],"a slot at an angle to its rectangle keeps it");
   }
   { // A margin that closes an opening leaves its layer out; one that only shrinks it is written.
     const flat=o=>{const [pad]=padsOf([{...hole,drill:0,w:1,h:1,layer:"Top",...o}]).all("pad");return [one(pad,"layers").slice(1).join(" "),one(pad,"solder_paste_margin")?.[1],one(pad,"solder_mask_margin")?.[1]];};
@@ -273,6 +282,9 @@ try{
     // A mask rule covers pads as it covers vias.
     const covers=ruled([rule("mask","solderMask",1,"object",null,{expansion:.1,tentTop:true,tentBottom:false})],{},[{kind:"pad",number:"1",x:5,y:5,w:2,h:2,drill:1,shape:"round",layer:"Multi",net:"A"},{kind:"pad",number:"1",x:9,y:5,w:2,h:2,shape:"rect",layer:"Top",net:"A"}]);
     assert.deepEqual(covers.all("pad").map(p=>one(p,"layers").slice(1)),[["*.Cu","B.Mask"],["F.Cu","F.Paste"]]);
+    // A pad's own zero margin holds in every KiCad.
+    const mask=(expansion,item)=>ruled([rule("mask","solderMask",1,"object",null,{expansion})],{},[{x:5,y:5,net:"A",...item}]);
+    assert.equal(one(mask(.1,{kind:"pad",number:"1",w:2,h:2,shape:"rect",layer:"Top",maskExpansion:0}).all("pad")[0],"solder_mask_margin")[1],"0.000001");
   }
   { // An unplated hole with copper on some layers names them: KiCad plots none of it when a land in its pad stack is the hole.
     const bare={w:.6,h:.6,shape:"round"},rows=land=>({Top:{w:2,h:2,shape:"round"},"Inner 1":land,"Inner 2":bare,Bottom:bare}),inner={kind:"track",layer:"Inner 1",width:.2,points:[[1,1],[2,1]]};
