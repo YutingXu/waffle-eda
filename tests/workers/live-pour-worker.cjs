@@ -612,6 +612,40 @@ async function main() {
   assert.equal(board.pcbDrawing.pours[0], artwork, "the artwork is the region it was");
   host.edit(() => { board.pcbDrawing = {...board.pcbDrawing, pours:board.pcbDrawing.pours.slice(1)}; });
   await settle("a refill without it");
+  // Board regions: the middle one lacks Top, so the pours on Top end at its borders. The worker follows the split,
+  // a border moved in place, the region's stack, Undo and Redo, and an edit beside a border.
+  {
+    const RF = WaffleRigidFlex, S = WaffleStackup, asked = requests, before = previous.length;
+    const top = () => board.pcbDrawing.pours.filter(r => r.polygon === "top"), holds = x => top().some(r => covers(P.rings(r), x, 28));
+    assert.ok(holds(10) && holds(20) && holds(35));
+    host.edit(() => {
+      const s = S.preset(2), copper = s.layers.filter(S.isCopper);
+      delete s.derived;
+      s.substacks = [{id:"flex", name:"Flex", flex:true, layers:S.flexLayers(["Bottom"], copper)}];
+      board.stackup = JSON.parse(JSON.stringify(s));
+      for (const x of [15,25]) assert.ok(RF.splitRegion(board, {a:[x,0],b:[x,30]}).ok);
+      RF.assignStack(board, RF.regionsResolved(board).regionAt([20,15]).id, "flex");
+    });
+    await settle("a region without the layer", true);
+    assert.ok(!holds(20) && holds(10));
+    host.edit(() => { for (const g of board.stackup.regions) for (const q of g.points) if (q[0] === 25) q[0] = 30; S.touch(board); });
+    assert.ok(P.stale(board,defs,{project}).includes("top"), "a moved border makes the pour stale");
+    await settle("a border moved in place", true);
+    move(11);
+    await settle("a track moved across the borders", true);
+    host.edit(() => RF.assignStack(board, RF.regionsResolved(board).regionAt([20,15]).id, "main"));
+    await settle("the region given the full stack", true);
+    assert.ok(holds(20));
+    host.undo();
+    await settle("undo of the region's stack", true);
+    assert.ok(!holds(20));
+    host.redo();
+    await settle("redo of it", true);
+    assert.ok(requests > asked && workers === 1, "the worker made the refills");
+    while (previous.length > before) host.undo();
+    await settle("the board without regions", true);
+    assert.equal(board.stackup?.regions, undefined);
+  }
   P.live.useWorker(false);
   const last = commits;
   move(12);

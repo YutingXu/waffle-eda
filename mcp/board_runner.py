@@ -186,7 +186,7 @@ MODULES = ModuleTable({
     "annotate": _app("packages/annotate/annotate", "model", "eco"),
     "erc": _app("packages/erc/erc", "model", "messages", "hierarchy", "net-ties", "rules"),  # settings: the project rule book
     "rule-scope-demand": _app("kernel/records/rule-scope-demand"),
-    "polygon-pour": _app("packages/pcb-pours/polygon-pour", "project-session", "rule-scope-demand", "geometry", "model", "pcb-appearance", "pcb-pours", "board-shape", "stackup", "rules", "engine-core", "rooms", "dfa", "viastack"),
+    "polygon-pour": _app("packages/pcb-pours/polygon-pour", "project-session", "rule-scope-demand", "geometry", "model", "pcb-appearance", "pcb-pours", "board-shape", "stackup", "rigid-flex", "rules", "engine-core", "rooms", "dfa", "viastack"),
     "pour-manager": _app("packages/pcb-pours/pour-manager", "polygon-pour", "pcb-edit"),
     "kicad-export": _app("packages/import-export-kicad/kicad-export", "kicad-records", "model", "stackup", "pcb-draw", "rules", "pcb-pours", "pcb-appearance",
                         "pcb-text", "designator-place", "board-shape", "zip", "variants", "sexpr"),

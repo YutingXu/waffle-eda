@@ -13,7 +13,7 @@
 //   - the same islands kept (count).
 // Run: scripts/test-jsc.sh pour-tiles   (ATRIUM_ENGINE=wasm|js picks the core).
 const assert=require("node:assert/strict");
-for(const m of ["model","parts","spatial","pcb-appearance","pcb-pours","board-shape","polygon-pour"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+for(const m of ["model","parts","spatial","pcb-appearance","pcb-pours","board-shape","stackup","rigid-flex","polygon-pour"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 try{require("../../app/engine-core.js");}catch{/* JS core */}
 if(!globalThis.performance)globalThis.performance={now:()=>Date.now()};
 const PP=WafflePolygonPour,A=Waffle,I=PP._internal,CORE=I.core,EPS=1;
@@ -41,6 +41,14 @@ function board(variant){
   const p3=PP.make(rect(3,3,9,8),{net:"S1",layer:"Top",pourIndex:3,removeDeadCopper:false});
   d.items.push(p0,p1,p2,p3);
   if(variant===2)d.items.push(PP.make(rect(20,5,23,9),{layer:"Top",cutout:true}));
+  // A part of the board without Top, over a pour's border and across one of its sides.
+  if(variant===3){
+    const s=WaffleStackup.preset(2);delete s.derived;
+    s.substacks=[{id:"flex",name:"Flex",flex:true,layers:WaffleStackup.flexLayers(["Bottom"],s.layers.filter(WaffleStackup.isCopper))}];
+    d.stackup=JSON.parse(JSON.stringify(s));
+    assert.ok(WaffleRigidFlex.splitRegion(d,{a:[14,0],b:[22,20]}).ok);
+    WaffleRigidFlex.assignStack(d,WaffleRigidFlex.regionsResolved(d).regionAt([28,10]).id,"flex");
+  }
   return d;
 }
 function edit(d){
@@ -122,7 +130,7 @@ function compare(doc,state,E,box,label){
 }
 
 let worst=0,edits=0,tilesSolved=0,fullMs=0,tileMs=0;
-for(const variant of [0,1,2]){
+for(const variant of [0,1,2,3]){
   const doc=board(variant);
   const st=PP.tiles.build(doc,defs,{});
   const E=PP.tiles.engine();
@@ -140,6 +148,8 @@ for(const variant of [0,1,2]){
     worst=Math.max(worst,compare(doc,st,E,box,"v"+variant+" edit "+k).worst);fullMs+=performance.now()-t1;
     edits++;
   }
+  if(variant===3)for(const s of st.specs)if(doc.items.find(i=>i.id===s.id).layer==="Top")for(const {ring} of E.kept(s.id))for(let i=0;i<ring.length;i+=2)
+    assert.ok(ring[i]/s.S+s.ox<=14+8*(ring[i+1]/s.S+s.oy)/20+1e-4,"no tile has copper where the board has no Top");
   // A full rebuild of the same board gives the same pieces as the incremental sessions.
   const again=PP.tiles.build(doc,defs,{}),E2=PP.tiles.engine();E2.init(again.specs,again.ord);E2.run();
   for(const s of again.specs){
@@ -227,7 +237,7 @@ for(const removeDead of [false,true]){
     assert.equal(received.size,tiles.size);
   }
 }
-console.log("pour-tiles: "+edits+" edits on 3 boards, worst XOR sliver "+worst.toFixed(3)+" unit(s), "+tilesSolved+" tiles re-solved in "+tileMs.toFixed(0)+" ms (full repour + compare "+fullMs.toFixed(0)+" ms)");
+console.log("pour-tiles: "+edits+" edits on 4 boards, worst XOR sliver "+worst.toFixed(3)+" unit(s), "+tilesSolved+" tiles re-solved in "+tileMs.toFixed(0)+" ms (full repour + compare "+fullMs.toFixed(0)+" ms)");
 // Per-item signature cache: after in-place changes (a point of a track, a pin net), the signatures
 // equal those of a deep copy (new objects: no cache), so the cache never hides an edit.
 {

@@ -846,7 +846,7 @@ globalThis.WaffleHeadless = (() => {
     const r = only ? PP.repourOne(doc, defs, only, {project:p}) : PP.apply(doc, defs, {project:p});
     touched();
     const per = Object.entries(r.stats.polygons || {}).map(([id, s]) => ({id, regions: r.regions.filter(x => x.polygon === id).length, ...Object.fromEntries(Object.entries(s).filter(([, v]) => typeof v === "number").map(([k, v]) => [k, round(v, 1)])),
-      ...(s.failed ? {failed: s.failed} : {})}));
+      ...(s.failed ? {failed: s.failed} : {}), ...(s.warning ? {warning: s.warning} : {})}));
     return {document_id: doc.id, polygons: polygons.length, regions: r.regions.length, dropped_imported: r.droppedImported || 0, ms: Math.round(r.stats.ms), poured: per,
       ...(r.repoured ? {repoured: r.repoured} : {}), ...(action === "restore" ? {restored: only} : {}), ...(r.failed?.length ? {failed: r.failed} : {}), pours: summary()};
   }
