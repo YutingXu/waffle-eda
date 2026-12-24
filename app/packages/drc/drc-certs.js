@@ -18,8 +18,8 @@
 //
 // Results are WaffleRules.drc's Clearance results for copper pairs, one for one: the same rule per
 // pair (clearanceRule), the same gap (clearanceGap), the same distance and location (pieceGap, measured in
-// the orientation the batch DRC visits the pair: board order), one result per object pair (the
-// closest), net ties skipped. Not covered (the caller runs them): keep-outs, stale teardrops and the
+// the batch DRC's order: by object id, rules.js pairGap), one result per object pair (rules.js closer),
+// net ties skipped. Not covered (the caller runs them): keep-outs, stale teardrops and the
 // hole cells of the clearance matrix (supports() is false for rule sets with hole cells).
 //
 // The store is built from one extraction of the board (WaffleRules.kit), then edits re-extract only
@@ -27,9 +27,8 @@
 globalThis.WaffleDRCCerts = (() => {
   const VERSION = 1;
   const K = () => globalThis.WaffleRules.kit, AR = () => globalThis.WaffleRules;
-  // Pair flags: exact (its distance stored), dead, and its closest point held (AT), measured with the pair's
-  // features the other way round (SWAP), or none found (NO_POINT).
-  const EXACT = 1, DEAD = 2, AT = 4, SWAP = 8, NO_POINT = 16;
+  // Pair flags: exact (its distance stored), dead, and its closest point held (AT), or none found (NO_POINT).
+  const EXACT = 1, DEAD = 2, AT = 4, NO_POINT = 16;
   // A column in pages of PAGE rows: it grows by a page and never copies its rows (a copied column stays
   // in memory beside the new one until the next collection).
   const BITS = 13, PAGE = 1 << BITS, IN = PAGE - 1;
@@ -146,12 +145,12 @@ globalThis.WaffleDRCCerts = (() => {
       link(p, i); link(p, j);
       return p;
     }
-    function holdAt(p, m, swapped) {
+    function holdAt(p, m) {
       let q = PQ.at(p);
       if (q < 0) {PQ.set(p, q = QX.push(0)); QY.push(0); QD.push(0);}
       if (m.at) {QX.set(q, m.at[0]); QY.set(q, m.at[1]);}
       QD.set(q, m.d);
-      PF.set(p, PF.at(p) & ~(SWAP | NO_POINT) | AT | (swapped ? SWAP : 0) | (m.at ? 0 : NO_POINT));
+      PF.set(p, PF.at(p) & ~NO_POINT | AT | (m.at ? 0 : NO_POINT));
     }
     let ruleIndex = new Map(CR.map((r, k) => [r, k]));
     const stats = {narrow: 0, boxOnly: 0, requeries: 0, arithmetic: 0, resolved: 0, candidates: 0};
@@ -222,15 +221,14 @@ globalThis.WaffleDRCCerts = (() => {
     const gridStale = () => MORE.size + moved > Math.max(4096, KEYS.length >> 2);
     // ---- certificates
     const relevant = (i, j) => featNet[i] !== featNet[j] && !(SPAN1.at(i) < SPAN0.at(j) || SPAN1.at(j) < SPAN0.at(i));
-    // Board order as far as the store knows it (seq of the item, then the feature's place in it);
-    // violations() checks the real order and re-measures a pair whose order changed.
-    const before = (i, j) => {const si = seq.get(featRow[i].id), sj = seq.get(featRow[j].id); return si < sj || si === sj && featOrd[i] < featOrd[j];};
+    // The order a pair is held and measured in (rules.js pairGap): no edit of the board's order changes it.
+    const before = (i, j) => {const a = featRow[i].id, b = featRow[j].id; return a < b || a === b && featOrd[i] < featOrd[j];};
     const bad = p => !(PF.at(p) & DEAD) && PL.at(p) + X.EPS < GAP[PV.at(p)];
-    // The exact distance (and closest point, in the stored orientation) of pair p.
+    // The exact distance (and closest point) of pair p.
     function exact(p, a, b) {
       const m = X.pieceGap(a, b, band);
       PL.set(p, Math.min(m.d, band)); PF.set(p, m.d < band ? EXACT : 0);
-      if (m.d < band) holdAt(p, m, false);
+      if (m.d < band) holdAt(p, m);
     }
     // The rule and gap of pair p under rules c again (index: each Clearance rule's place in them). It is measured, and
     // true returned, when its bound does not keep the gap.
@@ -424,20 +422,6 @@ globalThis.WaffleDRCCerts = (() => {
       for (let k = 0; k < list.length; k++) if (ids.has(list[k].id)) pos.set(list[k].id, k);
       return pos;
     }
-    // The batch DRC's broad phase visits "big" features (boxes over 4096 grid cells) first in their pairs;
-    // its grid size follows the board's feature sizes, so it is worked out only when a violation could hold one.
-    function bigTest(list) {
-      const s0 = Math.max(drcReach, .05), cells = (f, s) => (Math.floor(BX1.at(f) / s) - Math.floor(BX0.at(f) / s) + 1) * (Math.floor(BY1.at(f) / s) - Math.floor(BY0.at(f) / s) + 1);
-      if (!list.some(p => cells(PA.at(p), s0) > 4096 || cells(PB.at(p), s0) > 4096)) return () => false;
-      const order = [], pos = positions(new Set(byItem.keys()));
-      for (const [id, fs] of byItem) order.push([pos.get(id) ?? Infinity, fs]);
-      order.sort((a, b) => a[0] - b[0]);
-      const F = order.flatMap(x => x[1]), n = F.length, sample = [], stride = Math.max(1, Math.floor(n / 1024));
-      for (let i = 0; i < n; i += stride) sample.push(size0(F[i]));
-      sample.sort((a, b) => a - b);
-      const s = Math.max(sample[Math.floor(sample.length * .75)] || 0, drcReach, .05);
-      return f => cells(f, s) > 4096;
-    }
     // Violations in WaffleRules.drc's shape: pairs whose exact distance is below the gap, the closest per
     // object pair, measured in board order.
     function violations() {
@@ -460,32 +444,29 @@ globalThis.WaffleDRCCerts = (() => {
     function format(hits) {
       const ids = new Set();
       for (const p of hits) {ids.add(featRow[PA.at(p)].id); ids.add(featRow[PB.at(p)].id);}
-      const pos = positions(ids), big = hits.length ? bigTest(hits) : null;
-      // Board order of a feature as one number (item position, then its place in the item).
-      const order = f => pos.get(featRow[f].id) * 65536 + featOrd[f];
+      const pos = positions(ids);
+      // Board order of a feature's object as one number (item position, then the object's place in the item): not
+      // of the feature, for which stroke of a text is the closest does not place its result.
+      const order = f => pos.get(featRow[f].id) * 67108864 + featObj[f];
       const best = new Map();
       for (const p of hits) {
-        let i = PA.at(p), j = PB.at(p);
-        const bi = big(i), bj = big(j);
-        // The batch DRC's visit: a big feature first when only one is big, else board order.
-        const swap = bi !== bj ? bj : order(j) < order(i);
-        if (swap) [i, j] = [j, i];
-        if (!(PF.at(p) & AT) || !(PF.at(p) & SWAP) !== !swap) {
-          // Measured in the other orientation: measure again as the batch DRC does (location, last bits).
-          holdAt(p, X.pieceGap(feat(i), feat(j), GAP[PV.at(p)]), swap);
-        }
-        const q = PQ.at(p), d = QD.at(q);
+        if (!(PF.at(p) & AT)) holdAt(p, X.pieceGap(feat(PA.at(p)), feat(PB.at(p)), GAP[PV.at(p)]));
+        const q = PQ.at(p), d = QD.at(q), at = PF.at(p) & NO_POINT ? null : [QX.at(q), QY.at(q)];
         if (!(d + X.EPS < GAP[PV.at(p)])) continue;
-        // One result per object pair (a pad, a whole track): the closest, the first visited on a tie.
-        const oa = featObj[i], ob = featObj[j], k = Math.min(oa, ob) * 67108864 + Math.max(oa, ob);
-        const v1 = (bi || bj ? 1 : 0), v2 = order(i), v3 = order(j), v = best.get(k);
-        if (!v || d < v.d || d === v.d && (v1 < v.v1 || v1 === v.v1 && (v2 < v.v2 || v2 === v.v2 && v3 < v.v3))) best.set(k, {p, i, j, d, v1, v2, v3});
+        // One result per object pair (a pad, a whole track), as the batch DRC takes it. It names them in board order.
+        const oa = featObj[PA.at(p)], ob = featObj[PB.at(p)], k = Math.min(oa, ob) * 67108864 + Math.max(oa, ob), v = best.get(k);
+        if (!v || X.closer(d, at, v.d, v.at)) best.set(k, {p, d, at});
       }
-      const list = [...best.values()].sort((x, y) => x.v1 - y.v1 || x.v2 - y.v2 || x.v3 - y.v3);
+      const list = [...best.values()];
+      for (const v of list) {
+        const i = PA.at(v.p), j = PB.at(v.p), oi = order(i), oj = order(j);
+        [v.i, v.j, v.first, v.second] = oj < oi ? [j, i, oj, oi] : [i, j, oi, oj];
+      }
+      list.sort((x, y) => x.first - y.first || x.second - y.second);
       const ruleSets = !!set.ruleSets, ruleSetOf = AR().ruleSetOf;
       const out = new Array(list.length);
       for (let n = 0; n < list.length; n++) {
-        const {p, i, j, d} = list[n], a = feat(i), b = feat(j), r = CR[RULE[PV.at(p)]], q = PQ.at(p), at = PF.at(p) & NO_POINT ? null : [QX.at(q), QY.at(q)];
+        const {p, i, j, d, at} = list[n], a = feat(i), b = feat(j), r = CR[RULE[PV.at(p)]];
         // WaffleRules.drc's fields, in its order.
         const o = {type: r.type, ruleId: r.id, ruleName: r.name, source: r.label || r.name};
         if (ruleSets) o.ruleSet = ruleSetOf(r);

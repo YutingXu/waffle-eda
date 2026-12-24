@@ -91,11 +91,11 @@ globalThis.WaffleDRCOnline = (() => {
     }
     return R().featuresOf(doc, defs, items);
   }
-  function evaluateLocalRegion({doc, defs, rules, compiled, project, nearBoxes, partIds, items, runTypes, stackKeys, hasDeletion = false, features = null, limit = Infinity}) {
+  function evaluateLocalRegion({doc, defs, rules, compiled, project, nearBoxes, partIds, items, runTypes, reach, stackKeys, hasDeletion = false, features = null, limit = Infinity}) {
     if (!partIds.size || !runTypes.length) return {fresh: [], runSet: new Set(), touches: () => false};
     const kinds = !hasDeletion && R().rulesReadingKinds && items.length ? new Set(items.map(i => i?.kind).filter(Boolean)) : null;
     const effective = R().rulesReadingKinds && (kinds?.size || features) ? R().rulesReadingKinds(runTypes, kinds?.size ? kinds : null, features) : runTypes;
-    const drop = regionBoxes(nearBoxes, reachOf(rules)), inDrop = p => !!p && drop.some(b => C.inside(p, b));
+    const drop = regionBoxes(nearBoxes, reach), inDrop = p => !!p && drop.some(b => C.inside(p, b));
     const r = effective.length ? R().drc({...doc, items}, defs, rules, {compiled, scopeDoc: doc, project, types: effective, checkMode: "online", limit, stackKeys}) : {violations: []};
     const touches = v => partIds.has(v.id) || partIds.has(v.otherId) || inDrop(v.at) || inDrop(v.otherAt);
     return {fresh: r.violations.filter(v => touches(v) && !pairWideFinding(v)), runSet: new Set(effective), touches};
@@ -195,14 +195,15 @@ globalThis.WaffleDRCOnline = (() => {
       if (oldBox) nearBoxes.push(oldBox);
       if (live) { const cur = itemExtent(live, doc, defs); if (cur) nearBoxes.push(cur); }
     }
-    const items = previewNeighbors(doc, defs, regionBoxes(nearBoxes, 2 * reachOf(rulesObj)), partIds, overlayMap, hiddenSet, {
+    const reach = reachOf(rulesObj, () => Math.max(opts.ownMask ?? ownMask(doc, defs, doc.items), ownMask(doc, defs, overlayMap.values())));
+    const items = previewNeighbors(doc, defs, regionBoxes(nearBoxes, 2 * reach), partIds, overlayMap, hiddenSet, {
       boxes: opts.boxes, order: opts.order, query: opts.query, oldBoxes: dragInfo.oldBoxes, boxIndex: dragInfo.boxIndex, boxIndexSink: opts.boxIndexSink
     });
     let byId = null;
     const placed = id => opts.order?.get?.(id) ?? (byId ??= new Map(doc.items.map(i => [i.id, i]))).get(id);
     const features = editFeatures(doc, defs, partIds, id => [placed(id) ?? null, overlayMap.get(id) ?? null]);
     const ev = evaluateLocalRegion({doc, defs, rules: rulesObj, compiled, project, nearBoxes, partIds, items, runTypes: allTypes.filter(t => t !== PAIRS),
-      hasDeletion: !!(hiddenSet && [...hiddenSet].some(id => !overlayMap.has(id))), features, limit: opts.limit ?? Infinity});
+      reach, stackKeys: opts.stackKeys ?? lazyStack(doc, defs), hasDeletion: !!(hiddenSet && [...hiddenSet].some(id => !overlayMap.has(id))), features, limit: opts.limit ?? Infinity});
     let pairViolations = [], touchedPairs = null, netIdx = opts.netIndex || null;
     if (allTypes.includes(PAIRS) && !opts.capped?.has?.(PAIRS) && compiled.pairs?.size) {
       touchedPairs = new Set();
@@ -294,9 +295,25 @@ globalThis.WaffleDRCOnline = (() => {
       documentVersions: doc => doc === board ? {seq, floor, outer, pours: 0, project: 0, parameters: 0, library: 0, others: ""} : null
     };
   }
-  function reachOf(rules) {
-    let gap = 0, maskExpansion = 0, list = rules?.list || [];
+  // The largest solder mask expansion an object's pads carry of their own (it overrides the rules').
+  function ownMasks(doc, defs) {
+    const by = new Map(), of = pad => Number.isFinite(pad?.maskExpansion) ? Math.max(0, pad.maskExpansion) : 0;
+    return item => {
+      if (item?.kind !== "part") return of(item);
+      const def = globalThis.Waffle?.placedDefinition?.(defs, item, doc);
+      if (!by.has(def)) by.set(def, (def?.footprint?.pads || []).reduce((most, pad) => Math.max(most, of(pad)), 0));
+      return by.get(def);
+    };
+  }
+  const ownMask = (doc, defs, items) => { const own = ownMasks(doc, defs); let most = 0; for (const i of items) most = Math.max(most, own(i)); return most; };
+  // The board's copper layers for a check of a part of it, listed when a land with a stack of its own asks.
+  const lazyStack = (doc, defs) => { let layers; return {get layers() { return layers ??= R().boardLayers(doc, defs); }, set layers(v) { layers = v; }}; };
+  // How far from an edit a finding can change. own: gives the largest expansion a pad of the board carries of its
+  // own (ownMask), asked for only when a check reads mask openings.
+  function reachOf(rules, own = null) {
+    let gap = 0, list = rules?.list || [];
     const maskReach = list.some(r => (r.type === "silkToMask" || r.type === "solderMaskSliver") && r.enabled !== false);
+    let maskExpansion = maskReach && own ? own() * 2 : 0;
     for (const r of list) if (r.enabled !== false) {
       for (const k of ["gap", "clearance", "distance", "defaultGap", "keepout", "bendKeepout", "minStagger"])
         if (Number.isFinite(r[k])) gap = Math.max(gap, r[k]);
@@ -651,7 +668,7 @@ globalThis.WaffleDRCOnline = (() => {
     const initState = (doc, defs, rules, rulesSig, deps, extra) => {
       const plane = planeKeeper(doc, defs);
       features?.layers(extra.stackKeys);
-      return state = {rulesSig, rulesObj: rules, lib: defs, ...deps, ...extra, certs: null, plane, planeSig: plane.text(), order: boardOrder(doc)};
+      return state = {rulesSig, rulesObj: rules, lib: defs, ...deps, ...extra, certs: null, plane, planeSig: plane.text(), order: boardOrder(doc), ownMask: ownMask(doc, defs, doc.items)};
     };
     // journal: the one this pass reads the board's edits from, for checks that cache on its versions
     // (Current Capacity's PDN currents).
@@ -991,7 +1008,9 @@ globalThis.WaffleDRCOnline = (() => {
       if (!tracked && dirty.size > Math.max(maxDirty, doc.items.length * .25)) return rebuild("large edit");
       // This edit's parts first, then those still pending from earlier ones (kept as they were split, so
       // each stays compact).
-      const reach = reachOf(rules), parts = (!dirty.size ? [] : dirty.size > CHUNK ? partsOf(regions) : [[...regions].map(([id, bs]) => ({id, bs}))]).concat(pending || []);
+      // (Not lowered by an edit: a finding the pad had before it may have to go.)
+      if (changedItems) state.ownMask = Math.max(state.ownMask, ownMask(doc, defs, changedItems.values()));
+      const reach = reachOf(rules, () => state.ownMask), parts = (!dirty.size ? [] : dirty.size > CHUNK ? partsOf(regions) : [[...regions].map(([id, bs]) => ({id, bs}))]).concat(pending || []);
       let violations = state.violations, checked = 0, k = 0;
       // The certificate store reads scopes through the rules as they bind the board now.
       if (state.certs && dirty.size && !state.certs.bind(state.compiled)) state.certs = null;
@@ -1025,7 +1044,7 @@ globalThis.WaffleDRCOnline = (() => {
         });
         const ev = evaluateLocalRegion({
           doc, defs, rules, compiled: state.compiled, project: hint?.project, nearBoxes: near, partIds: part, items,
-          runTypes: skip ? noClear : local, stackKeys: state.stackKeys, hasDeletion: [...part].some(id => !changedItems?.get?.(id)), features, limit: LIMIT
+          runTypes: skip ? noClear : local, reach, stackKeys: state.stackKeys, hasDeletion: [...part].some(id => !changedItems?.get?.(id)), features, limit: LIMIT
         });
         // A scope that lacked a measurement here leaves the check incomplete.
         if (state.compiled.measurementIssues.size) return rebuild("rule scope incomplete");
@@ -1130,7 +1149,7 @@ globalThis.WaffleDRCOnline = (() => {
       return st.certs = store;
     }
     const preview = (doc, defs, rules, dragInfo, pvOpts = {}) => evaluatePreview(doc, defs, rules, dragInfo, {
-      ...(state?.doc === doc ? {baseViolations: state.violations, boxes: state.boxes, order: state.order, compiled: state.compiled, capped: state.capped, pairTracks: state.pairs, netIndex: state.netIndex, project: state.project} : null),
+      ...(state?.doc === doc ? {baseViolations: state.violations, boxes: state.boxes, order: state.order, compiled: state.compiled, capped: state.capped, pairTracks: state.pairs, netIndex: state.netIndex, project: state.project, ownMask: state.ownMask, stackKeys: state.stackKeys} : null),
       ...pvOpts
     });
     function checkNets(doc, defs, rules, nets, nwOpts = {}) {
@@ -1235,7 +1254,9 @@ globalThis.WaffleDRCOnline = (() => {
     const rawRules = rules?.set && rules?.byType ? rules.set : (rules ?? sourceRules ?? rulesApi.defaults());
     let candidateTypes = localTypes(doc, true, false);
     if (!candidateTypes.length) return empty([...changedSet]);
-    const reach = reachOf(rawRules);
+    // A pad's own mask expansion widens its own box: the changed pads' the search, a neighbour's its place in it.
+    let own = null;
+    const reach = reachOf(rawRules, () => { own = ownMasks(doc, defs); return 0; });
 
     // Locate changed items and build their expanded spatial search boxes without mutating `doc`.
     const changedBoxes = [], foundChangedIds = [];
@@ -1244,7 +1265,7 @@ globalThis.WaffleDRCOnline = (() => {
       if (!it || !changedSet.has(it.id)) continue;
       foundChangedIds.push(it.id);
       const b = tentativeItemBox(doc, defs, it);
-      if (b) changedBoxes.push(b);
+      if (b) changedBoxes.push(own ? C.grow(b, 2 * own(it)) : b);
       if (foundChangedIds.length === changedSet.size) break;
     }
     if (!foundChangedIds.length) return empty([]);
@@ -1261,16 +1282,17 @@ globalThis.WaffleDRCOnline = (() => {
       if (!it) continue;
       if (changedSet.has(it.id)) { subItems.push(it); itemById.set(it.id, it); continue; }
       if (!unionSearch) continue;
+      const mask = own ? 2 * own(it) : 0;
       // Fast conservative quick-reject for simple pads/vias/2-point tracks before full itemBox.
       if ((it.kind === "via" || it.kind === "pad") && !it.offset && !it.holeOffset && !it.padStack && !it.poly && !it.slotLength && !it.backdrill && Number.isFinite(it.x) && Number.isFinite(it.y)) {
-        const r = Math.max(((it.w || it.diameter || 0) + (it.h || it.diameter || 0)) * 0.5, (it.drill || 0) * 0.5);
+        const r = Math.max(((it.w || it.diameter || 0) + (it.h || it.diameter || 0)) * 0.5, (it.drill || 0) * 0.5) + mask;
         if (it.x + r < ux0 || it.x - r > ux1 || it.y + r < uy0 || it.y - r > uy1) continue;
       } else if (it.kind === "track" && !it.dimension && !it.arc && Array.isArray(it.points) && it.points.length === 2) {
         const [p0, p1] = it.points, hw = Number.isFinite(it.width) && it.width > 0 ? it.width * 0.5 : 0;
         if (p0 && p1 && Number.isFinite(p0[0]) && Number.isFinite(p0[1]) && Number.isFinite(p1[0]) && Number.isFinite(p1[1]) &&
             (Math.max(p0[0], p1[0]) + hw < ux0 || Math.min(p0[0], p1[0]) - hw > ux1 || Math.max(p0[1], p1[1]) + hw < uy0 || Math.min(p0[1], p1[1]) - hw > uy1)) continue;
       }
-      const b = tentativeItemBox(doc, defs, it);
+      const at = tentativeItemBox(doc, defs, it), b = at && mask ? C.grow(at, mask) : at;
       if (!b || !C.overlaps(b, unionSearch)) continue;
       if (searchBoxes.length === 1 || searchBoxes.some(q => C.overlaps(b, q))) { subItems.push(it); itemById.set(it.id, it); }
     }
@@ -1289,7 +1311,7 @@ globalThis.WaffleDRCOnline = (() => {
     if (now() - t0 > budgetMs) return empty(foundChangedIds, true);
     const sub = doc.pcbDrawing?.pours?.length ? {...doc, items: subItems, pcbDrawing: {...doc.pcbDrawing, pours: []}} : {...doc, items: subItems};
     const silk = orderedTypes.some(type => rulesApi.RULE_READS?.[type]?.includes("silk") ?? true);
-    const geo = rulesApi.kit?.extract ? rulesApi.kit.extract(sub, defs, {project, ...(orderedTypes.includes("sameNetClearance") && {padSlots: true}), ...(!silk && {silk: false})}) : undefined;
+    const geo = rulesApi.kit?.extract ? rulesApi.kit.extract(sub, defs, {project, stackKeys: lazyStack(doc, defs), ...(orderedTypes.includes("sameNetClearance") && {padSlots: true}), ...(!silk && {silk: false})}) : undefined;
     const inSearch = p => !!p && searchBoxes.some(b => C.inside(p, b));
     const unit = opts?.unit || "mm", limit = Number.isFinite(opts?.limit) && opts.limit > 0 ? opts.limit : 64;
 
