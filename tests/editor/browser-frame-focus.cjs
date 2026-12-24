@@ -150,6 +150,7 @@ const FRAME = {board: ".appbar,.editor-tabbar,.dock-tabs,.active-bar,.layer-bar,
       await reset(); await drag(dockTab("properties"), 110, 0); await drawing("a panel's tab, dragged along its strip");
       await reset(); await drag(page.locator('#tools [data-action="route"]'), 0, 200); assert.equal(await run(() => WaffleNavHost.tool()), "select"); await drawing("a tool");
       await reset(); await drag(page.locator('.statusbar [data-action="zoom-in"]'), 0, -200); await drawing("a status button");
+      await reset(); await drag(page.locator("#document-tabs [role=tab][aria-selected=true]").first(), 7, 0); await drawing("a document's tab, slipped on");
     });
     await check("Follow, with a key", async () => {
       await reset("split"); await run(() => { const h = WaffleNavHost; h.panes()[1].canvas.focus(); h.selectDocument(h.project().documents.find(d => d.kind === "schematic").id); h.panes()[0].canvas.focus(); }); const follow = page.locator(".pane-follow:visible"); await follow.waitFor(); const was = await follow.getAttribute("aria-pressed");

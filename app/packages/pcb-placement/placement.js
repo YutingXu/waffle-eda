@@ -35,7 +35,7 @@ globalThis.WafflePlacement = (() => {
   }
 
   function definitionKey(definition) {
-    const {id, ...content} = definition;
+    const {id, layerSpellings, ...content} = definition;
     // Definition records use JSON values. Sort object keys at each depth and keep array order.
     return JSON.stringify(content, (_key, value) => {
       if (!value || typeof value !== "object" || Array.isArray(value)) return value;

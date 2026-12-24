@@ -111,7 +111,7 @@ assert.equal(repaints,0,"an old board cannot request a replacement frame after a
 assert.equal(switched.I.frame()[0],tiny);
 {
   const fs=require("node:fs"), vm=require("node:vm"), {appFile}=require("../support/app-source-paths.cjs");
-  const source=fs.readFileSync(appFile("canvas-gpu.js"),"utf8"), fixture=vm.createContext({WafflePCBAppearance});
+  const source=fs.readFileSync(appFile("canvas-gpu.js"),"utf8"), fixture=vm.createContext({WaffleLayers, WafflePCBAppearance});
   vm.runInContext(source.replace("Object.freeze({render, damage,","Object.freeze({render, damage, views,"),fixture);
   const gpu=fixture.WaffleCanvasGPU, retained=renderer(), previous=globalThis.WaffleCanvasGPU;
   retained.view.fit(tiny,defs);retained.view.render(tiny,defs,opts);

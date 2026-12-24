@@ -245,8 +245,11 @@ globalThis.WaffleKiCadImport = (() => {
     const map = new Map([["F.Cu", "Top"], ["B.Cu", "Bottom"]]);
     inner.forEach((n, i) => map.set(n, "Inner " + (i + 1)));
     const planes = new Set(copper.filter(l => l[2] === "power").map(l => map.get(l[1])));
-    const layer = name => KR.kicadLayerToWaffle(name, {edgeCuts: false, wildcards: false, copperMap: map});
-    return {layer, copperNames: ["F.Cu", ...inner, "B.Cu"], planes};
+    const key = name => KR.kicadLayerToWaffle(name, {edgeCuts: false, wildcards: false, copperMap: map});
+    // The layers whose objects land on each key: two of them can share one (User.1 and Dwgs.User on Mechanical 1).
+    const used = new Map();
+    const layer = name => { const k = key(name); if (k) used.set(k, (used.get(k) || new Set()).add(name)); return k; };
+    return {key, layer, used, copperNames: ["F.Cu", ...inner, "B.Cu"], planes};
   }
   const isCopper = KR.isWaffleCopperLayer;
   function stackupOf(t, L) {
@@ -652,6 +655,7 @@ globalThis.WaffleKiCadImport = (() => {
       if (applyBoardExpansions(doc, margins)) boardExpansions.set(doc, margins);
       if (audit) observeBoardSettings(audit, t, L, doc, marginFields);
     }
+    for (const [key, names] of L.used) if (names.size > 1) notes.add("Objects on " + [...names].sort().join(" and ") + " import on one layer, " + WaffleLayers.name(key));
     const knownPads = doc.items.filter(i => i.kind === "part").length;
     notes.add("Imported " + knownPads + " footprints, " + doc.items.filter(i => i.kind === "track").length + " tracks, " +
       doc.items.filter(i => i.kind === "via").length + " vias and " + doc.items.filter(i => i.kind === "polygon").length + " zones");
@@ -683,7 +687,7 @@ globalThis.WaffleKiCadImport = (() => {
     if (table) {
       audit.children(table, "layers");
       for (const l of table.filter(isL)) {
-        const mapped = L.layer(l[1]) || l[1] === "Edge.Cuts";
+        const mapped = L.key(l[1]) || l[1] === "Edge.Cuts";
         audit.record("layer", mapped ? "approximated" : "dropped", l, null, mapped ? "Objects use a native layer. Custom layer names and display settings are omitted." +
           (l[2] === "mixed" ? " A mixed layer imports as a signal layer." : "") : "This KiCad layer has no native mapping.");
       }
@@ -699,7 +703,7 @@ globalThis.WaffleKiCadImport = (() => {
       audit.children(stack, "setup/stackup");
       for (const l of all(stack, "layer")) {
         const type = String(val(l, "type") || "").toLowerCase();
-        const kept = !!doc.stackup && (/silk|solder mask/.test(type) || ["core", "prepreg"].includes(type) || type === "copper" && isCopper(L.layer(l[1])));
+        const kept = !!doc.stackup && (/silk|solder mask/.test(type) || ["core", "prepreg"].includes(type) || type === "copper" && isCopper(L.key(l[1])));
         const colour = kept && one(l, "color") ? "The layer colour is not kept." : undefined;
         audit.record("stackup-layer", kept ? colour ? "approximated" : "kept" : "dropped", l, null, kept ? colour : "This layer was omitted from the imported stackup.");
       }

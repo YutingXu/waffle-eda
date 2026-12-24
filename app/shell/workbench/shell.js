@@ -86,7 +86,7 @@ globalThis.WaffleShell = (() => {
       const name = selected.ref || selected.name || selected.text;
       const net = selected.net || (selected.kind === "wire"
         ? [...inspector.querySelectorAll(".ui-prop-row")].find(n => n.firstElementChild?.textContent === "Connected net")?.lastElementChild?.textContent : "");
-      const layer = selected.layer && (globalThis.WafflePCBAppearance?.name?.(selected.layer) || selected.layer);
+      const layer = selected.layer && (WaffleLayers.name(selected.layer) || selected.layer);
       summary = title + (name ? " " + name : "") + " selected." +
         (selected.value ? " " + selected.value + "." : "") + (net ? " Net " + net + "." : "") + (layer ? " Layer " + layer + "." : "");
     }
@@ -167,11 +167,12 @@ globalThis.WaffleShell = (() => {
     if (event.type === "pointerdown") { pressed = controlAt(event.target); if (event.target.tagName === "SELECT" && inFrame(event.target)) focusEditor(); return; }
     const real = event.type === "contextmenu" ? event.button === 2 || event.ctrlKey || event.pointerType === "touch"
       : event.detail && (event.type === "click" || event.button === 1);
-    // Released off the control (a tab that was dragged), the press ends without a click.
-    const control = event.type !== "pointerup" ? real && controlAt(event.target) : pressed === doc.activeElement && pressed !== controlAt(event.target) && pressed;
+    // Released off the control, or as a drag (also a slip on a document tab), the press ends without a click.
+    const off = event.type === "dragend" || event.type === "pointerup" && pressed !== controlAt(event.target);
+    const control = off ? pressed === doc.activeElement && pressed : real && controlAt(event.target);
     if (control && !control.matches("[aria-haspopup][aria-expanded=true]")) focusEditor();
   }
-  for (const type of ["pointerdown", "pointerup", "click", "auxclick", "contextmenu"]) winOf(doc).addEventListener?.(type, onFramePress, true);
+  for (const type of ["pointerdown", "pointerup", "click", "auxclick", "contextmenu", "dragend"]) winOf(doc).addEventListener?.(type, onFramePress, true);
   // Who has the keyboard back when the menu of a control closes: the control, or the drawing if a click left it there.
   function opener(control) {
     if (!inFrame(control)) return control;

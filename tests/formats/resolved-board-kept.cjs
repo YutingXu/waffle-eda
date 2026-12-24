@@ -102,8 +102,8 @@ function run(extra, steps, seed, label) {
     // The first object met on each layer of its own, kept from edit to edit, where it stood when last brought up to date.
     const kept = G.keptFirsts(project, doc);
     if (kept && kept.seq === U.recordedChanges(doc, null).seq) {
-      const M = WaffleGeometryMaterial, PCB = WafflePCBAppearance, first = new Map();
-      const own = name => !!name && name !== "Multi" && PCB.index(name) < 0 && !["Outline", "Top mask", "Bottom mask", "Top paste", "Bottom paste", "Silk", "Bottom silk"].includes(name);
+      const M = WaffleGeometryMaterial, first = new Map();
+      const own = name => !!name && name !== "Multi" && WaffleLayers.index(name) < 0 && !["Outline", "Top mask", "Bottom mask", "Top paste", "Bottom paste", "Silk", "Bottom silk"].includes(name);
       doc.items.forEach((item, k) => M.itemLayers(doc, defs, item, name => { if (own(name) && !first.has(name)) first.set(name, [name, item.id, k]); }));
       assert.deepEqual(kept.rows.sort(), [...first.values()].sort(), label + ", " + name + ": the first object on each layer of its own");
       firsts++;

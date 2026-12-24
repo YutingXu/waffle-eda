@@ -365,9 +365,9 @@ globalThis.WaffleRouteFeel = (() => {
 
   // ---------------------------------------------------------------- snapping
   // Copper side of a pad: drilled pads are on every layer; SMD pads follow the part's side.
-  const layerIdx = l => WafflePCBAppearance.index(l);
-  const viaSpan = v => WafflePCBAppearance.copperSpan(v);
-  const padLayer = (pad, part) => WafflePCBAppearance.padLayer(part, pad);
+  const layerIdx = l => WaffleLayers.index(l);
+  const viaSpan = v => WaffleLayers.copperSpan(v);
+  const padLayer = (pad, part) => WaffleLayers.padLayer(part, pad);
   // Pads near p (within r + 6 mm): {at, w, h, angle, id, net, layer, label}.
   function pads(p, r) {
     const h = host(), A = globalThis.Waffle; if (!h || !A) return [];

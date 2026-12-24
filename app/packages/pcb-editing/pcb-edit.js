@@ -45,7 +45,7 @@ globalThis.WafflePCBEdit = (() => {
   const SCH_KINDS = [["parts", "Components"], ["wires", "Wires"], ["buses", "Buses"], ["labels", "Net Labels"], ["ports", "Ports"],
     ["power", "Power Ports"], ["sheets", "Sheet Symbols"], ["text", "Texts"], ["graphics", "Drawing"], ["other", "Other"]];
   const copperName = l => l === "Top" || l === "Bottom" || /^Inner \d+$/.test(l || "");
-  const isKeepout = i => globalThis.WafflePCBAppearance.isKeepout(i);
+  const isKeepout = i => WaffleLayers.isKeepout(i);
   function kindOf(i, docKind = "pcb") {
     if (docKind === "schematic") switch (i?.kind) {
       case "part": return "parts"; case "wire": return "wires"; case "bus": case "busentry": return "buses";
@@ -152,7 +152,7 @@ globalThis.WafflePCBEdit = (() => {
   }
   const bucketKind = (doc, i) => doc?.kind === "schematic" ? (globalThis.WaffleSchObjects?.isFrame?.(i) ? "frame" : A()?.isNoteTextFrame?.(i) ? "note" : i.kind) : i.kind;
   // Why a board object has no such property: no Net off copper, no Width on a fill, no slot without a hole.
-  const isCopper = l => globalThis.WafflePCBAppearance.index(l) >= 0;
+  const isCopper = l => WaffleLayers.index(l) >= 0;
   function lacks(i, key) {
     if (key === "net") return i.kind === "part" || i.kind === "label" || i.cutout || isKeepout(i) || i.kind === "graphic" && !isCopper(i.layer) ? "Only copper has a net." : "";
     if (key === "width") return i.fill ? "A filled shape has no line width." : "";
@@ -237,7 +237,7 @@ globalThis.WafflePCBEdit = (() => {
       const f = i.kind === "part" ? A().placedFootprint(defs, i, doc) : null;
       return [i, ...f?.shapes || [], ...f?.pads || []].map(x => x.layer).filter(l => !isCopper(l));
     }));
-    const find = name => globalThis.WafflePCBAppearance.canonicalLayer(name, read()) ?? (others().has(name) ? name : null);
+    const find = name => WaffleLayers.boardKey(name, read()) ?? (others().has(name) ? name : null);
     return {get copper() { return read(); }, key(name) { if (!keys.has(name)) keys.set(name, find(name)); return keys.get(name); }};
   }
   // A via's smallest land.
@@ -519,7 +519,7 @@ globalThis.WafflePCBEdit = (() => {
   let ccMemo = null; // component classes of one Find Similar run (component-classes.js)
   function ccText(doc, i) { const C = globalThis.WaffleComponentClasses; if (!C || i.kind !== "part") return undefined; if (!ccMemo || ccMemo.doc !== doc) ccMemo = {doc, m: C.map(doc, globalThis.WaffleNavHost?.project?.() || null)}; const out = []; for (const [n, s] of ccMemo.m) if (s.has(i.ref)) out.push(n); return out.sort().join(", "); }
   const field = (key, label, get = (item, _doc, _defs) => read(item, key)) => ({key, label, get});
-  const layerField = field("layer", "Layer", item => globalThis.WafflePCBAppearance.boardLayer(item));
+  const layerField = field("layer", "Layer", item => WaffleLayers.boardLayer(item));
   const netField = field("net", "Net");
   const lockedField = field("locked", "Locked");
   const otherFields = [layerField, field("width", "Width", item => item.width ?? undefined), netField];

@@ -115,8 +115,7 @@ globalThis.WafflePCBPatch = (() => {
   const isRoundRectShape=R.isRoundRectShape,padCornerPct=R.padCornerPercent;
   function normalizePadLayer(layerName,drill,label){
     if(drill>0)return 74;
-    const raw=layerName==="Multi-Layer"?"Multi":(layerName||"Top");
-    const b=R.pcbLayerToByte(raw);
+    const b=R.pcbLayerToByte(layerName||"Top");
     if(!b)fail(label,"Unsupported pad layer: "+layerName);
     return b;
   }
@@ -2036,7 +2035,7 @@ globalThis.WafflePCBPatch = (() => {
           const ring=customPoly.map(q=>place(Waffle.world(q,padFrame)));
           const targetLayers=drill>0?["Top","Bottom"]:[p.layer||"Top"];
           for(const tl of targetLayers){
-            const lb=R.pcbLayerToByte(tl)||1,ln=R.pcbLayerToName(tl)||"TOP";
+            const lb=R.pcbLayerToByte(tl),ln=R.pcbLayerToName(tl);
             const rProps=R.record([
               ["V7_LAYER",ln],["KIND",0],["SUBPOLYINDEX",-1],["ISBOARDCUTOUT","FALSE"],
               ["WAFFLE.CUSTOMPAD",tag],["WAFFLE.CUSTOMPADINDEX",localPadIdx],

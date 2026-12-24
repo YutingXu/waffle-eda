@@ -114,8 +114,8 @@ const SNAPSHOT = {
     "pours": 2,
     "storedPours": 5,
     "outlineVertices": 5,
-    "layers": ["Bottom", "Bottom silk", "Mechanical 1", "Multi", "Silk", "Top"],
-    "layerNames": {"Mechanical 1":"Board Shape", "Mechanical 2":"Top Assembly", "Mechanical 4":"Top Courtyard"},
+    "layers": ["Bottom", "Bottom silk", "Mechanical", "Multi", "Silk", "Top"],
+    "layerNames": {"Mechanical":"Board Shape", "Mechanical 2":"Top Assembly", "Mechanical 4":"Top Courtyard"},
     "sourceRules": 41,
     "sha256": "1ff7234670ec5e20092d23ecf0cd5e7380e842ef7efff2b5cb992f53f84c9c69"
   },

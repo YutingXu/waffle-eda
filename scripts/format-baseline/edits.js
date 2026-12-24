@@ -15,10 +15,10 @@ globalThis.WaffleBaselineEdits = (() => {
   }
 
   function trackToAdd(project, boards) {
-    const {Waffle, WafflePCBAppearance} = globalThis;
+    const {Waffle, WaffleLayers} = globalThis;
     const anchor = firstItem(boards, "pcb", item => {
       if (item.kind !== "track" || item.arc || item.teardrop) return false;
-      if (WafflePCBAppearance.index(item.layer ?? "Top") < 0 || !(item.width > 0)) return false;
+      if (WaffleLayers.index(item.layer ?? "Top") < 0 || !(item.width > 0)) return false;
       return !Waffle.same(item.points.at(-2), item.points.at(-1));
     });
     const doc = anchor?.doc ?? boards[0];

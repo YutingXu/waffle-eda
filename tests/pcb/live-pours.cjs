@@ -570,17 +570,20 @@ async function pooled() {
   }
   // The first Repour Selected on a saved import verifies sibling artwork and publishes
   // exactly the signatures of the synchronous edit, even when the source stamp is stale.
-  for (const verified of [true, false]) {
+  // So does one stamped over a layer name its file has in place of the key.
+  for (const [verified, layer] of [[true, "Mechanical"], [false, "Mechanical"], [true, "Mechanical 1"]]) {
     const project = A.project("Imported polygons"), doc = project.documents.find(d => d.kind === "pcb");
     const defs = new Map(), selected = PP.make(rect(1,1,9,9), {net:"GND",layer:"Top"}),
       sibling = PP.make(rect(11,1,19,9), {net:"VCC",layer:"Bottom"});
     doc.outline = rect(0,0,20,10);
-    doc.items = [selected, sibling, via("v1", 5, 5, "SIG"), via("v2", 15, 5, "VCC")];
+    doc.items = [selected, sibling, via("v1", 5, 5, "SIG"), via("v2", 15, 5, "VCC"),
+      {id:"note", kind:"graphic", layer, width:.1, points:[[5,1],[6,1]]}];
     const pours = PP.repourAll(doc, defs, {project, reuse:false}).regions;
     assert.ok(pours.some(r => r.polygon === sibling.id));
     doc.pcbDrawing = {annotations:{}, sourceFill:true, pours:pours.map(r => ({...r, links:[]}))};
     WafflePCBPours.storeSignature(doc, defs, project);
     if (!verified) doc.items[2].x += .5;
+    WaffleLayers.readProject(project);
     const ref = JSON.parse(JSON.stringify(project)), other = ref.documents.find(d => d.kind === "pcb");
     PP.apply(other, defs, {project:ref, only:[selected.id], reuse:false});
     const host = editor(project, defs, {emitChanges:false}), actions = new Map();
@@ -595,6 +598,16 @@ async function pooled() {
     assert.equal(doc.sourcePourSignature, other.sourcePourSignature);
     assert.deepEqual(selected.copperBasis, other.items[0].copperBasis);
     assert.equal(Object.hasOwn(doc.pcbDrawing.pourSignatures, sibling.id), verified);
+  }
+  // Repour All on a board whose copper was signed over such a name has nothing to pour.
+  {
+    const b = board(), host = editor(b.p, b.defs, {emitChanges:false});
+    b.d.items.push({id:"note", kind:"graphic", layer:"Mechanical 1", width:.1, points:[[5,1],[6,1]]});
+    PP.apply(b.d, b.defs, {project:b.p, reuse:false});
+    WaffleLayers.readProject(b.p);
+    PP.live.reset(); PP.live.setMode("manual"); PP.live.attach(host);
+    await PP.repour(b.d, b.defs, {project:b.p}, host.edit, host.info);
+    assert.deepEqual([host.history, host.infos], [0, ["Polygon pours are up to date"]]);
   }
   // Undo can replace the project while Repour All yields before its first signature check.
   {

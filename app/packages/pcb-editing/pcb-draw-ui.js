@@ -90,7 +90,7 @@ globalThis.WafflePCBDrawUI = (() => {
     }
     return "";
   }
-  const layerName = l => l === KEEPOUT ? "Keep-Out Layer" : globalThis.WafflePCBAppearance?.name?.(l) || l;
+  const layerName = l => l === KEEPOUT ? "Keep-Out Layer" : WaffleLayers.name(l);
   const copperLayers = () => { try { return H.copperLayers() || ["Top", "Bottom"]; } catch { return ["Top", "Bottom"]; } };
   const activeCopper = () => { const l = H.activeLayer?.(); return isCopper(l) ? l : copperLayers()[0] || "Top"; };
   const OTHER_LAYERS = ["Silk", "Bottom silk", "Mechanical", "Mechanical 2", "Mechanical 3", "Mechanical 4", "Top mask", "Bottom mask", "Top paste", "Bottom paste", "Drill drawing", "Drill guide", KEEPOUT];

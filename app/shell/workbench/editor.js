@@ -1847,7 +1847,7 @@
       syncSplitTitles(true);syncToolTitles(true);syncUnits();syncUnsavedTitle();pcbEdit?.sync?.();inspectInBackground();
     });
   });
-  const isCopperLayer=k=>WafflePCBAppearance.index(k)>=0;
+  const isCopperLayer=k=>WaffleLayers.index(k)>=0;
   const firstCopper=()=>currentLayers().find(k=>!hidden.has(k))||"";
   function ensureCopperLayer(){
     if(only2D())return false;
@@ -1864,7 +1864,7 @@
     if(isCopperLayer(v)||!["route","route-diffpair","via"].includes(tool))return "";
     const line=tool==="route"&&v&&v!=="Multi",via=tool==="via";
     setTool("select");
-    if(via)info("Via placement ended: "+WafflePCBAppearance.name(v)+" is not a copper layer.");
+    if(via)info("Via placement ended: "+WaffleLayers.name(v)+" is not a copper layer.");
     return line?"pcb-line":"";
   }
   function setActiveLayer(v){
@@ -2008,7 +2008,7 @@
           const made={id:uid(),kind:board?"label":"netlabel",x:p[0],y:p[1],text,...(board?{layer:textLayer,size:1}:{})};
           if(project!==owner||doc()!==target||!edit(()=>target.items.push(made),undefined,[made])||!board)return;
           if(hidden.delete(textLayer))globalThis.dispatchEvent(new Event("atrium-pcb-appearance"));
-          info("Text placed on "+WafflePCBAppearance.name(textLayer)+".");
+          info("Text placed on "+WaffleLayers.name(textLayer)+".");
         });
       };
       if(!board||!lazyRetry("place-board-text","WafflePCBText",prompt))prompt();
@@ -2322,6 +2322,13 @@
       if(openLib){libraryTarget=target;const d=A.preferredDocument(project,target,current);if(d&&d.id!==current)selectDocument(d.id);}
     }
   }
+  // Layer names that no layer has, told once when a project opens.
+  const layersTold=new WeakSet();
+  function tellLayers(){
+    const owner=project,notes=layersTold.has(owner)?[]:WaffleLayers.unknownNotes(owner);
+    layersTold.add(owner);
+    if(notes.length)WaffleLazy.need("WaffleMessages").then(M=>{if(project===owner)M.show(navHost,{title:"Layers",group:"Layers",messages:notes.map(text=>({class:"Warning",source:"Layers",text}))});},e=>info(e.message));
+  }
   // same: the same project again (a workspace window's mirror refresh, a save reopening its folder); open
   // document views stay (doc-views.js). clean: a folder's saved project. quiet: a project that opens without
   // unsaved changes (the Starter, a copy opened clean). Each is announced as shown (SHOWN), not as an edit.
@@ -2339,6 +2346,7 @@
     if(clean||quiet)dirtyState(false,starter);
     globalThis.WaffleBoardEdit?.followDimensions(p);
     navEmit("replace",replaced);documentViews.clear();globalThis.WaffleMessages?.clear?.(null,{replacement});single(null);
+    if(replacement&&!same)tellLayers();
     hidden=new Set();highlight="";schematicNetHighlight=null;resetTools(id===oldCurrent?replaced:undefined);
     if(clean){revision++;refreshDefs(true);refresh();announceChange(SHOWN);}
     else change({derived:quiet,shown:true,sameRevision});
@@ -2758,7 +2766,7 @@
       if(!ensureCopperLayer()||setTool(a)===false)break;
       info("Click a pad or track of a differential pair to start routing it.");armRouter();break;case "via":{
       const was=layer;
-      if(ensureCopperLayer()&&setTool(a)!==false&&layer!==was)info("Vias go on copper: the layer is now "+WafflePCBAppearance.name(layer)+". Escape returns to Select.");
+      if(ensureCopperLayer()&&setTool(a)!==false&&layer!==was)info("Vias go on copper: the layer is now "+WaffleLayers.name(layer)+". Escape returns to Select.");
       break;}
     case "rotate":executeKey("rotate-cw");break;
     case "align-left":case "align-right":case "align-top":case "align-bottom":case "align-hcenter":case "align-vcenter":
@@ -3184,11 +3192,8 @@
   function sameCopperLayer(term,trackLayer){
     if(term.via){
       if(!term.via.fromLayer&&!term.via.toLayer)return true;
-      if(globalThis.WafflePCBAppearance?.copperSpan){
-        const span=WafflePCBAppearance.copperSpan(term.via),li=WafflePCBAppearance.index(trackLayer);
-        return !!(span&&li>=span[0]&&li<=span[1]);
-      }
-      return term.via.fromLayer===trackLayer||term.via.toLayer===trackLayer;
+      const span=WaffleLayers.copperSpan(term.via),li=WaffleLayers.index(trackLayer);
+      return !!(span&&li>=span[0]&&li<=span[1]);
     }
     return term.layer==="Multi"||term.layer===trackLayer;
   }
@@ -3831,7 +3836,7 @@
     selection:()=>selectedIds,selectedItems,primary:()=>selected,selectionVersion:()=>selectionVersion,
     select:(ids,primary)=>{assignSelection(ids,primary);inspect();syncTools();draw();},selectable,pruneSelection:()=>{pruneSelection();syncTools();draw();},
     edit,settle:()=>settle(),field,info,lastInfo:()=>said,draw,syncChecks,inspect:()=>inspect(),refreshDefs:()=>refreshDefs(true),unit,len:mm=>len(mm),parseLength:t=>U.parse(t,unit()),unitValue:mm=>U.value(mm,unit()),
-    layers:()=>currentLayers(),hiddenLayers:()=>hidden,layerName:l=>WafflePCBAppearance.name(l),revision:()=>revision,drag:()=>drag||pan,held:()=>selectedItems(drag.ids),hit:p=>view.hit(doc(),defs,p,lineOpts()),
+    layers:()=>currentLayers(),hiddenLayers:()=>hidden,layerName:l=>WaffleLayers.name(l),revision:()=>revision,drag:()=>drag||pan,held:()=>selectedItems(drag.ids),hit:p=>view.hit(doc(),defs,p,lineOpts()),
     // (A dropped drag that waits for the router is still one: a turn pressed before the drop waits with it.)
     mode:()=>carrying()&&drag?.kind!=="move"?"hand":drag?.kind==="move"&&!drag.segment?"drag":"select",
     inHand,followDesignators,boardTurn,

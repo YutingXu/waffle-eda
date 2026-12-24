@@ -132,7 +132,7 @@ function waffleCopper(model) {
       const def = defs.get(item.def);
       parts.push({ref:item.ref, x:item.x, y:item.y, angle:item.angle || 0, side:item.layer === "Bottom" ? "bottom" : "top"});
       for (const s of def?.footprint?.shapes || []) {
-        const l = neutralLayer(WafflePCBAppearance.shapeLayer(item, s));
+        const l = neutralLayer(WaffleLayers.shapeLayer(item, s));
         if (COPPER(l) && !s.fill && !s.closed && !s.keepout && (s.kind === "path" || s.kind === "track" || s.points || s.arc))
           path(l, s, q => A.world(q, item), "", item.ref);
       }
@@ -140,7 +140,7 @@ function waffleCopper(model) {
         // A footprint-owned via (Altium: a via whose component is set) is a via, not a pad.
         if (p.kind === "via") { via(p, p.at, p.net); continue; }
         const angle = (item.mirror ? -(p.angle || 0) : (p.angle || 0)) + (item.angle || 0);
-        pad(p, p.at, angle, neutralLayer(WafflePCBAppearance.padLayer(item, p)), item.ref + "." + p.number, item.mirror);
+        pad(p, p.at, angle, neutralLayer(WaffleLayers.padLayer(item, p)), item.ref + "." + p.number, item.mirror);
       }
     }
   }
@@ -1016,9 +1016,9 @@ function waffleGraphics(model) {
     if (item.kind === "pad") pad(item, [item.x, item.y], item.angle || 0, neutralLayer(item.layer || "Multi"), "free pad " + (item.number || ""));
     if (item.kind !== "part") continue;
     const def = defs.get(item.def);
-    for (const s of def?.footprint?.shapes || []) add(neutralLayer(WafflePCBAppearance.shapeLayer(item, s)), s, q => Waffle.world(q, item), item.ref);
+    for (const s of def?.footprint?.shapes || []) add(neutralLayer(WaffleLayers.shapeLayer(item, s)), s, q => Waffle.world(q, item), item.ref);
     for (const p of Waffle.pins(item, def, "pcb")) if (p.kind !== "via")
-      pad(p, p.at, (item.mirror ? -(p.angle || 0) : (p.angle || 0)) + (item.angle || 0), neutralLayer(WafflePCBAppearance.padLayer(item, p)), item.ref + "." + p.number);
+      pad(p, p.at, (item.mirror ? -(p.angle || 0) : (p.angle || 0)) + (item.angle || 0), neutralLayer(WaffleLayers.padLayer(item, p)), item.ref + "." + p.number);
   }
   return rows;
 }

@@ -394,7 +394,7 @@ globalThis.WafflePCBList = (() => {
   }
   function layerChoices(item) {
     const copper = globalThis.WaffleCanvas?.routingLayers?.(host.doc(), host.defs()) || ["Top", "Bottom"];
-    if (globalThis.WafflePCBAppearance?.isKeepout(item)) return ["Keepout", ...copper];
+    if (WaffleLayers.isKeepout(item)) return ["Keepout", ...copper];
     if (item.kind === "track" || (item.kind === "polygon" && !item.cutout)) return copper;
     if (item.kind === "pad" || (item.kind === "polygon" && item.cutout)) return [...copper, "Multi"];
     return [...new Set([...copper, "Silk", "Bottom silk", "Mechanical", item.layer].filter(Boolean))];
