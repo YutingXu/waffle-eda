@@ -3,6 +3,7 @@
 // - a session's own arc table is the start of the table its offsets keep, through edits that add arcs, past the room
 //   before the earlier copper's arcs, and when that copper goes;
 // - the signature's kept texts lie in pages of one size: another page when they grow, and no copy.
+// - a shape is 16-bit numbers in a page its preparation's shapes share, written once: an edit brings another shape.
 const assert = require("node:assert/strict");
 for (const f of ["model", "parts", "spatial", "board-shape", "stackup", "pcb-pours", "pcb-appearance", "net-intent", "signals", "query", "rules",
   "project-rules", "viastack", "polygon-pour", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
@@ -31,9 +32,20 @@ function once(label) {
   assert.ok(s.stage1.inputs.arcs.buffer === own.buffer && s.stage2.inputs.arcs === T.arcs, label + ": its solutions' inputs read the same table");
   return T;
 }
+// The kept shapes of the upper pour, in their pages: fewer bytes than words of 32 bits took, a coordinate and an
+// edge's arc each.
+function shapes(label) {
+  const kept = session("upper").prepared.kept.task.shapes, pages = new Map();
+  assert.ok(kept.length > 800 && kept.every(e => e.d instanceof Int16Array), label + ": the shapes are packed");
+  for (const e of kept) if (!pages.has(e.d)) pages.set(e.d, e.d.slice());
+  const bytes = [...pages.keys()].reduce((n, d) => n + d.buffer.byteLength, 0), words = kept.reduce((n, e) => n + 4 * (e.n + (e.tagged ? e.n / 2 : 0)), 0);
+  assert.ok(bytes < .7 * words, label + ": " + bytes + " bytes hold " + words + " of words");
+  return {kept, pages, words: kept.map(e => [...e.ring, ...e.tags || []].join())};
+}
 const move = (id, dx) => () => { const k = doc.items.findIndex(i => i.id === id); doc.items[k] = {...doc.items[k], x: doc.items[k].x + dx}; };
 refill("first");
 let T = once("first");
+const first = shapes("first");
 // An edit away from the lower pour appends its arcs in the room there is: the same table, and not a value of the
 // earlier copper's arcs written over.
 for (let n = 0; n < 4; n++) {
@@ -42,6 +54,13 @@ for (let n = 0; n < 4; n++) {
   assert.ok(stats.preparedOffsets.table && now.arcs === T.arcs, "an edit " + n + ": the table stands");
   assert.ok(session("upper").prepared.arcs.length > own, "an edit " + n + ": the arcs it brought were appended");
   assert.deepEqual(now.arcs.slice(now.start), tail, "an edit " + n + ": the earlier copper's arcs stand");
+}
+{
+  const now = shapes("four edits"), gone = first.kept.filter(e => !now.kept.includes(e));
+  // (the outlines, of the pour and of the board, are made at every preparation)
+  assert.deepEqual(gone.map(e => e.cls), [0, 1, 2], "the edited via has another shape, and the other obstacles are those they were");
+  for (const [page, was] of first.pages) assert.deepEqual(page, was, "a page is written once");
+  assert.deepEqual(first.kept.map(e => [...e.ring, ...e.tags || []].join()), first.words);
 }
 // More new arcs than the room holds: the table is another, and the old one is not written past its room.
 {
