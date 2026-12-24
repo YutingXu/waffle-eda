@@ -388,6 +388,11 @@ globalThis.WaffleStackup = (() => {
     return rows;
   }
   const cleanFlex = (key, raw) => flexRows(key, [raw])[0];
+  // rows, to be stored in place of saved, with the saved rows this version cannot read, each in its place.
+  function keepUnread(key, saved, rows) {
+    flexRows(key, saved).forEach((r, i) => {if (!r && saved[i] != null) rows.splice(i, 0, JSON.parse(JSON.stringify(saved[i])));});
+    return rows;
+  }
   function cleanRegion(r, i) {
     if (!Array.isArray(r.points) || r.points.length < 3 || !r.points.every(pt)) return null;
     return keepUnknown({id:str(r.id, 64) || "region-" + (i + 1), name:str(r.name) || "", stack:str(r.stack, 64) || "main", ...(r.fixed ? {fixed:true} : null), points:r.points.map(q => [+q[0], +q[1]])},
@@ -434,6 +439,20 @@ globalThis.WaffleStackup = (() => {
       if (mats.length) out.materials = mats;
     }
     return out;
+  }
+  // Puts back into stack, planned for a board whose saved stack is raw, what a reader leaves out of it: the rows this version
+  // cannot read, and the substack a region or profile names although the board does not have it (rigid-flex.js unplaced).
+  function keepSaved(stack, raw) {
+    const named = [raw, stack].flatMap(s => ["main", ...(Array.isArray(s?.substacks) ? s.substacks : []).map(x => x?.id)]);
+    for (const key of ["regions", "impedanceProfiles"]) for (const r of Array.isArray(raw?.[key]) ? raw[key] : []) {
+      const row = r?.stack && !named.includes(r.stack) && stack[key]?.find(x => x.id === r.id);
+      if (row && (row.stack || "main") === "main") row.stack = r.stack;
+    }
+    for (const key of Object.keys(FLEX_ROWS)) {
+      const rows = keepUnread(key, raw?.[key], stack[key] || []);
+      if (rows.length) stack[key] = rows;
+    }
+    return stack;
   }
   const EXTRAS = ["main", "substacks", "regions", "bends", "stiffeners", "impedanceProfiles", "materials"];
   const STACK_KEYS = ["version", "layers", "drillPairs", "backdrillPairs", "source", "derived", ...EXTRAS];
@@ -872,6 +891,7 @@ globalThis.WaffleStackup = (() => {
     try {Object.assign(stack, cleanExtras(opts.extras ?? remapExtras(before, target), stack));}
     catch (error) {issues.push(error.message);}
     keepUnknown(stack, before, STACK_KEYS);
+    keepSaved(stack, doc?.stackup);
     for (const [k, v] of map) if (v === null) map.delete(k);
     return issues.length ? {ok:false, problems:issues} : {ok:true, problems:[], stackup:stack, map};
   }
@@ -1377,7 +1397,7 @@ globalThis.WaffleStackup = (() => {
 
   return Object.freeze({VERSION, OZ, TYPES, PRESETS, UNASSIGNED_PLANE, unreadable, guard, copperIndex, keyAt, weight, isCopper, isReferenceNet, copperFill, referenceCopper, references, boardNets, planeNet, build, preset, blank, normalize, problems,
     stored, derive, get, flexMaterials, copperLayers, layerNames, thickness, layerDepths, layerInfo, drillPairs, backdrillPairs, mirrorProblem, usage, describe, plan, apply, kicad,
-    substacks, flexLayers, flexRows, cleanFlex, impedanceProfiles, profileValues, profileAlong, stackAt, signature, revision, touch, resolveProfileLayer, fieldSignature, packFieldResult, delay, pairDelay,
+    substacks, flexLayers, flexRows, keepUnread, keepSaved, cleanFlex, impedanceProfiles, profileValues, profileAlong, stackAt, signature, revision, touch, resolveProfileLayer, fieldSignature, packFieldResult, delay, pairDelay,
     fabLimits, SOLVER_POLICY, LEGACY_POLICY, DEFAULT_FAB,
     // Shared with the Layer Stack Manager dialog (stackup-ui.js).
     MAX_COPPER, DIELECTRICS, INSULATING:Object.freeze({has:type => INSULATING.has(type)}), SOLVER_QUALITIES, hasDkType, hasDfType, round, sum, total, copperOf, r4,

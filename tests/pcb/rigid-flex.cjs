@@ -2,7 +2,7 @@
 // Rigid-flex: substacks, board regions, bend lines, rigid-flex DRC, fab layers,
 // impedance profiles through the rules resolver, and key remapping.
 const assert=require("node:assert/strict");
-for(const m of ["model","rules","impedance","stackup","rigid-flex","flex-drc","polygon-pour","mask-openings"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+for(const m of ["model","rules","impedance","stackup","rigid-flex","flex-drc","viastack","polygon-pour","mask-openings"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const S=WaffleStackup,RF=WaffleRigidFlex,R=WaffleRules,A=Waffle;
 const close=(a,b,eps=1e-9,m)=>assert.ok(Math.abs(a-b)<=eps,(m?m+": ":"")+a+" vs "+b);
 const now=()=>globalThis.performance?.now?performance.now():Date.now();
@@ -799,6 +799,33 @@ for(const m of ["connectivity","router","diffpair","drag-reroute","bus-route","m
     assert.ok(took<2500,"4000 points: "+took.toFixed(0)+" ms");
     const m=RF.mergeRegions(d,R.regions.slice(0,2).map(g=>g.id));assert.ok(m.ok||/share an edge/.test(m.problem));
   }
+}
+// Every edit of the stack keeps the bends, stiffeners and regions this version cannot read, each as it was saved and in its
+// place, and the substack a region or an impedance profile names although the board does not have it.
+{
+  const defs=new Map(),box=(x,y,w,h)=>[[x,y],[x+w,y],[x+w,y+h],[x,y+h]],copy=v=>JSON.parse(JSON.stringify(v));
+  const doc=board();RF.splitRegion(doc,{a:[20,0],b:[20,20]});
+  const [left,right]=doc.stackup.regions.map(g=>g.id),round={id:"round",name:"Round",stack:"flex",circle:{c:[5,5],r:3}};
+  const odd={bends:{id:"curve",name:"Curved",path:[[40,0],[41,10],[40,20]],angle:45},stiffeners:{id:"both",name:"Both sides",side:"Both",points:box(1,1,5,5)},regions:round};
+  Object.assign(doc.stackup,{bends:[{id:"b1",a:[30,0],b:[30,20]},odd.bends],stiffeners:[odd.stiffeners,{id:"s1",side:"Top",thickness:.2,points:box(2,2,5,5)}],
+    impedanceProfiles:[{id:"z",name:"Z",target:50,stack:"lost",layers:{}}]});
+  doc.stackup.regions.push(round);doc.stackup.regions.find(g=>g.id===right).stack="lost";
+  const manager=(d,change=()=>{},extras)=>{const layers=S.get(d,defs).layers.map(l=>({...l,...(S.isCopper(l)&&{source:l.key})}));change(layers);
+    const plan=S.plan(d,defs,layers,{extras});assert.ok(plan.ok,plan.problems[0]);S.apply(d,defs,plan);};
+  const edits={thickness:d=>manager(d,l=>{l.find(x=>x.type==="Dielectric").thickness=.8;}),"the manager's own rows":d=>manager(d,undefined,S.get(d,defs)),
+    split:d=>assert.ok(RF.splitRegion(d,{a:[10,0],b:[10,20]},{defs}).ok),assign:d=>RF.assignStack(d,left,"flex",defs),bend:d=>RF.addBend(d,{a:[50,0],b:[50,20]},defs),
+    "remove the last bend and stiffener":d=>{RF.removeBend(d,"b1");RF.removeStiffener(d,"s1");manager(d);},"drill pairs":d=>WaffleViaStack.hdi.applyPairs(d,defs)};
+  for(const [name,edit] of Object.entries(edits)){
+    const d=copy(doc);edit(d);
+    for(const [key,row] of Object.entries(odd))assert.deepEqual(d.stackup[key].filter(r=>r.id===row.id),[row],name+" keeps the "+key+" row");
+    assert.equal(d.stackup.bends.length>1&&d.stackup.bends[1].id!=="curve",false,name+" keeps its place");
+    assert.equal(d.stackup.regions.find(g=>g.id===right).stack,"lost",name+" keeps the region's substack");
+    assert.equal(d.stackup.impedanceProfiles[0].stack,"lost",name+" keeps the profile's substack");
+    const twice=copy(d);manager(twice);assert.deepEqual(copy(twice.stackup),copy({...d.stackup,...S.keepSaved(S.stored(d),d.stackup)}),name+": a second save changes nothing");
+  }
+  // A region given a substack, and one whose substack the edit takes away, are on what the edit says.
+  const d=copy(doc);RF.assignStack(d,right,"flex",defs);manager(d);assert.equal(d.stackup.regions.find(g=>g.id===right).stack,"flex");
+  manager(d,undefined,{...S.get(d,defs),substacks:[]});assert.equal(d.stackup.regions.find(g=>g.id===right).stack,"main");
 }
 // Stored rows: ids stay apart, one region stays flat, what a newer version wrote is kept, and a row without a shape stays where it is.
 {

@@ -428,7 +428,7 @@ globalThis.WaffleRigidFlex = (() => {
   function setRegions(doc, list, defs) {
     const st = storedStack(doc, defs);
     if (st.bends?.length) {const now = new Map(regionsResolved(doc, defs).bends.map(b => [b.id, b])); st.bends = rewrite(st, "bends", b => ({...b, a:now.get(b.id).a, b:now.get(b.id).b}));}
-    st.regions = S().flexRows("regions", list.map(({implicit, ...r}) => r)).filter(Boolean);
+    st.regions = S().keepUnread("regions", st.regions, S().flexRows("regions", list.map(({implicit, ...r}) => r)).filter(Boolean));
     S().touch(doc);
   }
   // Join neighbouring regions into the first of them, which keeps its name and
