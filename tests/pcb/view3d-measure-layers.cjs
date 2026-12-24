@@ -699,17 +699,17 @@ function make4LayerProject() {
   // Resolve flex region's exact [z0, z1] matching step-export.js
   const R = RF.regionsResolved(doc, new Map());
   const flexInfo = R.regions.find(r => r.flex);
-  const flexZ0 = model.board.thickness - flexInfo.zBottom;
-  const flexZ1 = flexZ0 + flexInfo.thickness;
+  const {z0: flexZ0, z1: flexZ1} = model.board.bodies.find(b => b.flex).prism;
   assert.ok(flexInfo.thickness < 0.3, "flex tail is thin (~0.2 mm)");
 
-  // Through-hole via in thin flex tail must be clamped to [flexZ0, flexZ1] (not protruding 1.4 mm!)
+  // A through via in the thin tail joins the tail's own copper (not protruding 1.4 mm), which lies on both faces of its body.
   const barrelRes = ML.buildPlatedBarrelMeshes(proj, doc, {thickness: model.board.thickness});
   const bFlex = barrelRes.features.barrels.find(b => b.id === "v-flex");
   const bRigid = barrelRes.features.barrels.find(b => b.id === "v-rigid");
   assert.ok(bFlex && bRigid);
-  assert.ok(bFlex.z0 >= flexZ0 - 1e-5 && bFlex.z1 <= flexZ1 + 1e-5,
-    `flex tail barrel [${bFlex.z0}, ${bFlex.z1}] clamped inside flex region [${flexZ0}, ${flexZ1}]`);
+  vnear([bFlex.z0, bFlex.z1], [flexZ0 - 0.035, flexZ1 + 0.035], 1e-6, "flex tail barrel from copper to copper");
+  const pads = S.model(proj, doc, {vias: true, copper: true}).layers.find(l => l.key === "Bottom").prisms.map(p => p.z0);
+  vnear([Math.max(...pads), Math.min(...pads)], [bFlex.z0, bRigid.z0], 1e-6, "barrels end at the exported lands");
   assert.ok((bFlex.z1 - bFlex.z0) <= flexInfo.thickness + 1e-5, "flex tail barrel does not protrude into thin air");
   assert.ok((bRigid.z1 - bRigid.z0) > 1.2, "rigid region barrel keeps full rigid thickness");
 
@@ -718,6 +718,11 @@ function make4LayerProject() {
   const flexCornerPts = flatTargets.points.filter(p => p.kind === "board-vertex" && Math.abs(p.point[0] - 35) < 1e-4 && Math.abs(p.point[1] - 0) < 1e-4);
   assert.ok(flexCornerPts.some(p => Math.abs(p.point[2] - flexZ0) < 1e-4), "flex region bottom corner snaps at flexZ0");
   assert.ok(flexCornerPts.some(p => Math.abs(p.point[2] - flexZ1) < 1e-4), "flex region top corner snaps at flexZ1");
+
+  // A land under the tail snaps on the tail.
+  doc.items.push({id: "p-under", kind: "pad", x: 60, y: 20, w: 1, h: 1, layer: "Bottom", shape: "rect", number: "1"});
+  vnear(ML.extractSnapTargets(proj, doc, {scene, foldT: 0}).points.find(p => p.id === "p-under").point, [60, -20, flexZ0 - 0.035], 1e-6, "a land under the flex");
+  doc.items.pop();
 
   // Blind via & partial-span drilled pad outside thin flex region Z span must NOT emit phantom inverted-Z snaps!
   const blindFlexVia = {id: "v-flex-blind-oob", kind: "via", x: 45, y: 15, diameter: 0.6, drill: 0.3, fromLayer: "Inner 2", toLayer: "Bottom"};
@@ -734,7 +739,7 @@ function make4LayerProject() {
   const foldedTargets = ML.extractSnapTargets(proj, doc, {scene, foldT: 1});
   const plan = F.plan(doc, new Map(), {thickness: model.board.thickness});
   const elev = ML.computeLayerElevations(doc);
-  const farTopExpected = F.pointAt(plan, [85, -15, Math.min(elev.copper.get("Top").z1, model.board.thickness)], 1).p;
+  const farTopExpected = F.pointAt(plan, [85, -15, elev.copper.get("Top").z1], 1).p;
   const farSnap = foldedTargets.points.find(p => p.id === "v-far" && p.layer === "Top");
   assert.ok(farSnap, "folded far via Top snap exists");
   vnear(farSnap.point, farTopExpected, 1e-4, "folded snap point matches rendered mesh fold neutral axis identically");
