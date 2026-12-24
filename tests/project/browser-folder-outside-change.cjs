@@ -317,6 +317,145 @@ async function removedOutside(browser) {
     assert.deepEqual(errors,[]);
   } finally { await context.close(); }
 }
+// A board edit leaves its journal record to the next frame (undo-store.js recordLater). Nothing in between takes the
+// project for saved: another window's save, the handover to another window, a page that closes or is hidden (which runs
+// no frame), a discard, a switch to another project.
+async function waitingRecord(browser) {
+  const bench=text=>{
+    const p=Waffle.project("Bench supply",[]), [root,board]=p.documents;
+    p.id="bench";root.id="root";root.name="Supply";board.id="board";board.name="Board";
+    board.items.push({kind:"netlabel",id:"t1",x:1,y:1,text});
+    return WaffleFormat2Model.fromEditor(p,{entryDocument:"root"}).files.map(({path,file})=>{
+      const bytes=WaffleFormat2.serialize(file);
+      return {path:path.endsWith(".waffle") ? "Bench supply.waffle" : path,base64:Buffer.from(bytes).toString("base64"),sha256:WaffleFormat2.sha256(bytes)};
+    });
+  };
+  const context=await browser.newContext({viewport:{width:1400,height:900}}), page=await context.newPage(), errors=[];
+  page.on("pageerror",e=>errors.push(e.message));
+  page.setDefaultTimeout(10000);
+  try {
+    await context.addInitScript(folderHost,bench("SAVED"));
+    await context.addInitScript(()=>{
+      // (Verification records every edit at once.)
+      globalThis.ATRIUM_UNDO_VERIFY=undefined;
+      const open=WaffleHost.open;
+      WaffleHost.open=async()=>{const files=await open();files[0].folderProject.draftScope="bench";return files;};
+      WaffleHost.setDirty=value=>{globalThis.hostTold=value;};
+    });
+    await page.goto(pathToFileURL(path.join(app,"index.html")).href);
+    await page.getByRole("button",{name:"Continue to editor",exact:true}).click();
+    await page.evaluate(()=>{WafflePower.setMode("always");WaffleNavHost.act("open");});
+    await page.waitForFunction(()=>WaffleNavHost.folderProject()?.hasPresented("root"),null,{timeout:15000});
+    await page.evaluate(()=>WaffleNavHost.selectDocument("board"));
+    await page.waitForFunction(()=>WaffleNavHost.folderProject().hasPresented("board"));
+    await page.evaluate(()=>{
+      const h=WaffleNavHost, folder=h.folderProject(), frame=window.requestAnimationFrame, timeout=window.setTimeout;
+      globalThis.label=()=>h.docById("board").items[0].text;
+      globalThis.edit=text=>{const item=h.docById("board").items[0];h.edit(()=>{item.text=text;},"Edit",[item.id]);};
+      // No frame and no later timer (a draft's own delay) runs from now on, until frames(true).
+      globalThis.frames=on=>{
+        window.requestAnimationFrame=on ? frame : ()=>1;
+        window.setTimeout=on ? timeout : (fn,ms,...rest)=>ms>=1000 ? 0 : timeout(fn,ms,...rest);
+        if(on)h.flushChrome();
+      };
+      globalThis.drafted=async text=>{
+        const S=WaffleFolderDrafts.storage;
+        for(const head of await S.list(JSON.stringify(["bench","bench"]))) if(JSON.stringify(await S.read(head)).includes(text)) return true;
+        return false;
+      };
+      globalThis.kept=async text=>{
+        for(let n=0;n<80 && !await drafted(text);n++) await new Promise(done=>setTimeout(done,50));
+        return drafted(text);
+      };
+      globalThis.saved=async()=>{await h.saveAll();return [folder.dirty,label()];};
+    });
+    assert.deepEqual(await page.evaluate(async()=>{
+      const folder=WaffleNavHost.folderProject(), records=[], off=WaffleUndoStore.onAuthored(()=>records.push(1));
+      edit("ONE");
+      const waits=[records.length,folder.recordedDirty];
+      await new Promise(done=>requestAnimationFrame(()=>setTimeout(done)));
+      off();
+      return [waits,records.length,folder.recordedDirty];
+    }),[[0,false],1,true],"an ordinary edit leaves its record to the frame");
+    assert.deepEqual(await page.evaluate(()=>saved()),[false,"ONE"]);
+    assert.deepEqual(await page.evaluate(async()=>{
+      frames(false);edit("TWO");
+      const told=[WaffleNavHost.hasAnyDirty(),WaffleNavHost.folderProject().modified("board")];
+      edit("THREE");
+      const {files}=await WaffleNavHost.designFiles({}), board=files.find(file=>file.path==="Board.wpcb");
+      frames(true);
+      return [told,new TextDecoder().decode(board.bytes).includes("THREE"),await saved()];
+    }),[[true,true],true,[false,"THREE"]],"the unsaved state and a release have the edit at once");
+    // The edit lands between the worker's last reply and the disk version's entry.
+    const disk=bench("DISK").filter(f=>f.path==="Board.wpcb");
+    assert.deepEqual(await page.evaluate(async disk=>{
+      const folder=WaffleNavHost.folderProject(), post=Worker.prototype.postMessage;
+      let edited=false;
+      Worker.prototype.postMessage=function(message,...rest) {
+        if(!edited && message?.op==="finishRead") {
+          const reply=this.onmessage;
+          this.onmessage=event=>{if(event.data.requestId===message.requestId){this.onmessage=reply;edited=true;edit("MINE");}return reply.call(this,event);};
+        }
+        return post.call(this,message,...rest);
+      };
+      try {outside(["Board.wpcb"],null,disk);await new Promise(done=>setTimeout(done));await folder.synchronize([]);}
+      finally {Worker.prototype.postMessage=post;}
+      return [edited,label()];
+    },disk),[true,"MINE"],"an edit made as the disk version enters is kept and asked about");
+    await page.getByRole("dialog",{name:"Document changed on disk"}).getByRole("button",{name:"Keep my changes",exact:true}).click();
+    await page.waitForFunction(()=>!WaffleNavHost.folderProject().conflicts.size);
+    assert.deepEqual(await page.evaluate(()=>saved()),[false,"MINE"]);
+    console.log("PASS an edit whose record waits is not overwritten by another window's save");
+    assert.deepEqual(await page.evaluate(async()=>{
+      frames(false);edit("HANDED OVER");
+      await WaffleNavHost.folderProject().flushDrafts({required:true});
+      const held=await drafted("HANDED OVER");
+      frames(true);
+      return [held,await saved()];
+    }),[true,[false,"HANDED OVER"]],"the draft another window waits for holds its edit");
+    assert.deepEqual(await page.evaluate(async()=>{
+      frames(false);edit("PAGE CLOSED");dispatchEvent(new PageTransitionEvent("pagehide"));
+      const held=await kept("PAGE CLOSED");
+      frames(true);
+      return [held,await saved()];
+    }),[true,[false,"PAGE CLOSED"]],"a page that closes keeps the edit in a draft");
+    assert.deepEqual(await page.evaluate(async()=>{
+      const before=hostTold;
+      frames(false);edit("HIDDEN");
+      Object.defineProperty(document,"visibilityState",{configurable:true,value:"hidden"});
+      document.dispatchEvent(new Event("visibilitychange"));
+      const told=[before,hostTold], held=await kept("HIDDEN");
+      delete document.visibilityState;document.dispatchEvent(new Event("visibilitychange"));frames(true);
+      return [told,held,await saved()];
+    }),[[false,true],true,[false,"HIDDEN"]],"a hidden page tells the host of the edit and keeps it in a draft");
+    console.log("PASS the handover, a page that closes and a hidden page keep an edit whose record waits");
+    assert.deepEqual(await page.evaluate(async()=>{
+      const h=WaffleNavHost, folder=h.folderProject();
+      frames(false);edit("DISCARDED");
+      const done=await WaffleFolderProjectUI.revertOwner(folder,"board",h);
+      frames(true);
+      return [done,label(),folder.dirty];
+    }),[true,"HIDDEN",false],"Don't Save takes back the edit just made");
+    assert.deepEqual(await page.evaluate(async()=>{
+      const h=WaffleNavHost, session=h.activeSession(), folder=h.folderProject();
+      frames(false);edit("PARKED");
+      await h.openProject(Waffle.project("Other",[]),{dirty:false});
+      const parked=[h.activeSession()!==session,session.isDirty(),h.hasAnyDirty(),folder.modified("board")];
+      frames(true);
+      await h.activateProject(session.id);
+      return [parked,h.isDirty(),await saved()];
+    }),[[true,true,true,true],true,[false,"PARKED"]],"a project left right after an edit is unsaved");
+    // (Closing a project first ends what the pointer holds, which can be an edit after the last question.)
+    assert.equal(await page.evaluate(async()=>{
+      const h=WaffleNavHost;
+      frames(false);edit("PROJECT CLOSED");
+      h.closeProjectEntry(h.activeProjectId());
+      return kept("PROJECT CLOSED");
+    }),true,"a project closed right after an edit keeps it in a draft");
+    console.log("PASS a discard, a switch to another project and a closed project right after an edit know of it");
+    assert.deepEqual(errors,[]);
+  } finally { await context.close(); }
+}
 const pick=(stage,keys)=>keys.map(key=>({...stage.get(key),path:key}));
 const changed=pick(after,["Bench supply.waffle","Supply.wsch","libraries/Test point.wlib"]);
 const changedLater=pick(later,["Bench supply.waffle","Supply.wsch","libraries/Capacitor.wlib"]);
@@ -453,6 +592,7 @@ for(const [key,file] of before) file.path=key;
   console.log("PASS resolving a conflicting project name preserves the local sheet edit");
   assert.deepEqual(errors,[]);
   await removedOutside(browser);
+  await waitingRecord(browser);
   for(const revised of [false,true]) await undoAcross(browser,revised);
  } catch(error) {
   const state=await page.evaluate(()=>({status:document.querySelector("#status")?.textContent,

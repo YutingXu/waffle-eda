@@ -286,7 +286,7 @@ globalThis.WaffleFolderProjectUI = (() => {
     }
     const timing = globalThis.WaffleDiagnostics?.performance?.begin("project","load");
     const U = globalThis.WaffleUndoStore;
-    let session, fileSession, off, subscribed, outcome = "failed", lost = 0;
+    let session, fileSession, journal, off, subscribed, outcome = "failed", lost = 0;
     // What the folder puts into the project the editor shows enters its undo store as an outside change, behind the
     // step of a drag under way.
     function enter(project, apply, changed) {
@@ -316,6 +316,8 @@ globalThis.WaffleFolderProjectUI = (() => {
         return false;
       }
       session = await globalThis.WaffleFolderProject.open(folder,{host:H,install,prepareOwner,signal,
+        // This project's own journal records the edit it left for later, whichever project is in front.
+        settle:() => journal?.settleLater(),
         holding:() => ctx.session() === session && globalThis.WaffleLeaveProject.holding(ctx.host(),{reason:"activate",settled:true}),
         pendingDownload:fromSave && ctx.host().isDirty(),
         restoreDraft:options => restoreDraft(ctx,options),
@@ -442,7 +444,9 @@ globalThis.WaffleFolderProjectUI = (() => {
         if (!restoredSplit) { restoredSplit = true; restoreSplit(session,ctx.host()); }
         checkRecovery();
       };
-      ctx.adopt(session, () => { off(); subscribed(); return session.close().catch(() => {}); }, {fromSave, nativeHost:H === globalThis.WaffleHost});
+      // (Closing the project can end a drag: that edit is recorded, for the draft, before the session stops listening.)
+      ctx.adopt(session, () => { journal.settleLater(); off(); subscribed(); return session.close().catch(() => {}); }, {fromSave, nativeHost:H === globalThis.WaffleHost});
+      journal = U.currentInstance();
       if (session.dirty) ctx.dirty(true);
       fileSession = editor.fileSession();
       leave.commit();
