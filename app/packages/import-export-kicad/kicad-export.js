@@ -699,39 +699,6 @@ globalThis.WaffleKiCad = (() => {
     diagnostics.push(...notes.list());
     return {name:base+".kicad_pcb",content,diagnostics,counts,files:design.files.map(f=>({name:base+f.ext,content:f.content}))};
   }
-  function exportBOM(project,requested){
-    const variants=globalThis.WaffleVariants;
-    const view=A.variants.forOutput(project);
-    const d=docFor(view,view===project ? requested : requested?.id || requested);
-    if(!d)throw Error("Choose a schematic or board to export.");
-    project=view;
-    const defs=new Map(project.library.map(d=>[d.id,d]));
-    const appliedParams=variants?.appliedParameters(project,defs);
-    const {parameters,fieldOf,fallbackParameters}=A.partParameters;
-    const read=appliedParams || parameters;
-    function csv(value){
-      // Keep spreadsheets from evaluating text as a formula, but leave plain numbers such as -5 alone (as bom.js csvCell).
-      let s=String(value??"");if(/^[=+@\-\t\r]/.test(s)&&!/^[+-]?\d+(\.\d+)?$/.test(s))s="'"+s;
-      return '"'+s.replace(/"/g,'""')+'"';
-    }
-    const counterparts=new Map();
-    for(const other of project.documents.filter(doc=>doc.kind!==d.kind)){
-      for(const item of other.items.filter(i=>i.kind==="part"&&i.link)){
-        counterparts.set(item.link,counterparts.has(item.link)?null:item);
-      }
-    }
-    const parts=d.items.filter(i=>i.kind==="part").sort((a,b)=>a.ref.localeCompare(b.ref,"en",{numeric:true}));
-    const cells=[["Designator","Value","Footprint","Manufacturer","Manufacturer part number"]];
-    for(const i of parts){
-      const def=defs.get(i.def),mate=counterparts.get(i.link),other=mate && defs.get(mate.def);
-      const fallback=mate && read(mate,other);
-      const pars=appliedParams ? appliedParams(i,def,fallback) : fallbackParameters(parameters(i,def),fallback);
-      const fields=fieldOf(pars);
-      const fpName=A.placedFootprint(defs,i)?.name||i.footprintName||def?.footprintName||(mate&&A.resolveFootprint(other,mate)?.name)||mate?.footprintName||other?.footprint?.name||"";
-      cells.push([i.ref,i.value,fpName,fields.manufacturer,fields.mpn||pars["PART NUMBER"]||""]);
-    }
-    return {name:nameFor(d.name,"-BOM.csv"),content:cells.map(row=>row.map(csv).join(",")).join("\r\n")+"\r\n",diagnostics:["Lists placed components on the selected document, including do-not-populate placements."],counts:{components:parts.length}};
-  }
   // A whole KiCad project: the board (or the first board) with its .kicad_pro and .kicad_dru,
   // and every schematic sheet. The root sheet is named after the project, as KiCad expects.
   // Returns {name, files:[{name,content}], diagnostics, counts, bytes?} (bytes: a store-only zip
@@ -815,15 +782,5 @@ globalThis.WaffleKiCad = (() => {
     if (fidelity.length) out.fidelity=fidelity;
     return out;
   }
-  function exportSymLib(input,options){
-    if(!globalThis.WaffleKiCadLibraryExport && typeof require==="function")require("./kicad-library-export.js");
-    if(!globalThis.WaffleKiCadLibraryExport)throw Error("The KiCad library exporter is unavailable.");
-    return globalThis.WaffleKiCadLibraryExport.exportSymLib(input,options);
-  }
-  function exportModLib(input,options){
-    if(!globalThis.WaffleKiCadLibraryExport && typeof require==="function")require("./kicad-library-export.js");
-    if(!globalThis.WaffleKiCadLibraryExport)throw Error("The KiCad library exporter is unavailable.");
-    return globalThis.WaffleKiCadLibraryExport.exportModLib(input,options);
-  }
-  return {exportBoard,exportBOM,exportProject,exportSymLib,exportModLib,designRules,fracture,uid,quote:q,nameFor,symbolUuid,footprintId};
+  return {exportBoard,exportProject,designRules,nameFor,symbolUuid};
 })();

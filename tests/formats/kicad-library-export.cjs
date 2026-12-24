@@ -496,9 +496,6 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
   assert.ok(paired.report.paired > 0, "WaffleTranslators libraries output pairs cleanly");
   assert.equal(paired.report.unmatched.length, 0, "zero unmatched footprints in WaffleTranslators libraries output");
 
-  // Convenience delegation via WaffleKiCad.exportSymLib / exportModLib
-  assert.equal(WaffleKiCad.exportSymLib(example, {name: "ExampleLib"}).content, symRes.files[0].text);
-  assert.equal(WaffleKiCad.exportModLib(example, {name: "ExampleLib"}).files.length, modRes.files.length);
   console.log("PASS WaffleTranslators KiCad library export (kicad-sym, kicad-mod, libraries) + re-import pairing");
 }
 
