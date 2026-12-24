@@ -412,6 +412,9 @@ let real = 0;
     same("two global names on one wire are one net", {"root.kicad_sch": top([R("R1", 20), text("global_label", "VDD", 20), text("global_label", "+3V3", 20), R("R2", 40), text("global_label", "VDD", 40), R("R3", 60), text("global_label", "+3V3", 60)])}, ["R1.1 R2.1 R3.1"]);
     same("a sheet pin without a label joins the wires whose second name is the pin's", {"root.kicad_sch": top([child(1, "a.kicad_sch", ["EN"]), R("R1", 20), text("label", "EN", 20), text("global_label", "PWR_EN", 20)]),
       "a.kicad_sch": file([R("R2", 50, S(1)), text("hierarchical_label", "EN", 50)])}, ["R1.1 R2.1"]);
+    same("a local label names a net before a hierarchical one, also when it comes later in the alphabet", {"root.kicad_sch": top([child(1, "a.kicad_sch")]),
+      "a.kicad_sch": file([child(2, "b.kicad_sch", ["EN"]), R("R1", 20, S(1)), text("label", "RUN", 20), text("hierarchical_label", "EN", 20)]),
+      "b.kicad_sch": file([R("R2", 50, S(1), S(2)), text("hierarchical_label", "EN", 50)])}, ["R1.1 R2.1"]);
 
     // A sheet added to a KiCad project joins its nets by the same rules.
     {

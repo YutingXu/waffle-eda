@@ -15,17 +15,19 @@ globalThis.WaffleHierarchy = (() => {
   const symbolsOf = doc => doc.items.filter(i => i.kind === "sheetsymbol");
   const pushMap = (m, k, v) => { let l = m.get(k); if (!l) m.set(k, l = []); l.push(v); };
   // A sheet read from KiCad keeps KiCad's net rules: off-sheet connectors (its global labels) and hidden
-  // power pins join by name across the project, as power ports do, and KICAD_RANK orders a net's names.
+  // power pins join by name across the project, as power ports do, and kicadOrder orders a net's names.
   const kicadNets = doc => doc.netNaming === "kicad";
   // A tag of this kind on this sheet names a net of the whole project.
   const projectWide = (doc, kind, scope) => scope !== "strict-hierarchical" && (kind === "power" || kind === "offsheet" && kicadNets(doc));
-  const KICAD_RANK = {offsheet: 0, power: 1, label: 2, port: 2};
-  // KiCad's manual: global labels, then power symbols, then the local or hierarchical label highest in the
-  // hierarchy (local first), then alphabetical, with the sheet path in front of a name that is not global.
-  // On one level the name a labelled bus gives its member comes first (kicad-cli 10).
+  // KiCad's manual ranks a net's names: global labels, then power symbols, then local labels, hierarchical ones
+  // and sheet pins; then alphabetical. Across sheets a local and a hierarchical label rank alike: the highest
+  // in the hierarchy names the net, on one level the name a labelled bus gives its member (kicad-cli 10), and
+  // a name that is not global has its sheet path in front.
+  const KICAD_ORDER = ["offsheet", "power", "label", "port", "entry"], kicadRank = c => KICAD_ORDER.indexOf(c.type);
+  const kicadSheetOrder = (a, b) => kicadRank(a) - kicadRank(b) || compareText(a.name, b.name);
   function kicadOrder(a, b) {
-    const rank = (a.overruled || false) - (b.overruled || false) || KICAD_RANK[a.type] - KICAD_RANK[b.type];
-    if (rank || KICAD_RANK[a.type] < 2) return rank || compareText(a.name, b.name);
+    const own = Math.min(kicadRank(a), 2), rank = (a.overruled || false) - (b.overruled || false) || own - Math.min(kicadRank(b), 2);
+    if (rank || own < 2) return rank || compareText(a.name, b.name);
     return a.depth - b.depth || a.rank - b.rank || compareText(sheetPath(a.inst) + a.name, sheetPath(b.inst) + b.name);
   }
   const compareText = (a, b) => a < b ? -1 : a > b ? 1 : 0;
@@ -64,10 +66,8 @@ globalThis.WaffleHierarchy = (() => {
   // The names a sheet entry's bus members have on the parent sheet. A KiCad sheet pin names nothing there but
   // its own bus (kicadBusAliases), so its members have names no label can have.
   const entryMembers = (doc, symbol, entry) => kicadNets(doc) ? members(entry.name).map(m => JSON.stringify([symbol.id, entry.id, m])) : members(entry.name);
-  // The member names that are one net on a KiCad sheet. Buses drawn together join the one that names them by
-  // place: a global label before a local one, a hierarchical one and a sheet pin, then alphabetically. Only
-  // a bus that a sheet pin names joins the wires of its members' names (kicad-cli 10).
-  const KICAD_BUS_ORDER = ["offsheet", "power", "label", "port", "entry"];
+  // The member names that are one net on a KiCad sheet. Buses drawn together join the one that names them
+  // (kicadSheetOrder). Only a bus that a sheet pin names joins the wires of its members' names (kicad-cli 10).
   function kicadBusAliases(doc, buses, netNamed) {
     const at = new Map(buses.map(b => [b.entry || b.item, b])), drawn = dsu(), together = new Map(), aliases = [];
     for (const net of SO()?.busNetworks?.(doc) || []) {
@@ -76,7 +76,7 @@ globalThis.WaffleHierarchy = (() => {
     }
     for (const b of buses) pushMap(together, drawn.root(b.key), b);
     const labelled = new Set(buses.flatMap(b => b.type === "entry" ? [] : b.members));
-    for (const [first, ...others] of [...together.values()].map(l => l.sort((a, b) => KICAD_BUS_ORDER.indexOf(a.type) - KICAD_BUS_ORDER.indexOf(b.type) || compareText(a.name, b.name)))) {
+    for (const [first, ...others] of [...together.values()].map(l => l.sort(kicadSheetOrder))) {
       const slots = new Map(SO().busSlots(first.name).map((slot, n) => [slot, first.members[n]]));
       for (const b of others) SO().busSlots(b.name).forEach((slot, n) => { if (slots.has(slot)) aliases.push([slots.get(slot), b.members[n]]); });
       if (first.type === "entry") members(first.name).forEach((m, n) => { if (netNamed.has(m) || labelled.has(m)) aliases.push([first.members[n], m]); });
@@ -91,7 +91,7 @@ globalThis.WaffleHierarchy = (() => {
     for (const s of sources) pushMap(named, root(s.key), s);
     for (const e of entries) if (!named.has(root(e.key))) pushMap(pins, e.entry.name, e.key);
     if (!pins.size) return;
-    const own = new Set([...named.values()].map(l => l.reduce((a, b) => (KICAD_RANK[a.type] - KICAD_RANK[b.type] || compareText(a.name, b.name)) > 0 ? b : a).name));
+    const own = new Set([...named.values()].map(l => l.reduce((a, b) => kicadSheetOrder(a, b) > 0 ? b : a).name));
     for (const s of sources) if (!own.has(s.name)) for (const k of pins.get(s.name) || []) join(k, s.key);
   }
 
