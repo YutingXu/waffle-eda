@@ -198,7 +198,7 @@ globalThis.WaffleFabOutputs = (() => {
   // of a net with different reliefs or clearances) is written before it instead, or the hole would erase
   // that copper. Regions that each have a hole over the next one's copper, in a ring, have no such order:
   // where the fewest holes are in the way, their ring numbers go in the region's `cut`, and the writers leave
-  // those holes out of its outline, which takes time that grows with the square of their number.
+  // those holes out of its outline.
   function pourOrder(pours) {
     const boxes = new Map(pours.map(f => [f, ringBox(f.rings[0] || [])])), near = WaffleSpatial.create(pours, f => boxes.get(f));
     const rest = new Set(pours), out = [], shapes = new Map(), known = new Map();
@@ -206,7 +206,7 @@ globalThis.WaffleFabOutputs = (() => {
       if (!shapes.has(f)) {
         const rings = (f.arcs ? WafflePCBPours.contourSegments(f, f.rings).map(ring => WaffleBoardShape.flattenContour(ring, ERASED_WIDTH / 2).flat()) : f.rings)
           .map((ring, number) => ({ring, number, box: ringBox(ring)}));
-        shapes.set(f, {rings, index: WaffleSpatial.create(rings, r => r.box)});
+        shapes.set(f, {rings, index: WaffleSpatial.create(rings, r => r.box), bands: WafflePCBPours.edgeBands(rings.map(r => r.ring), null, rings[0].box)});
       }
       return shapes.get(f);
     };
@@ -231,19 +231,23 @@ globalThis.WaffleFabOutputs = (() => {
     }
     return out;
   }
+  // Whether an edge in `bands` (WafflePCBPours.edgeBands) meets a box.
+  function edgeInBox({band, edges, lists}, [x0, y0, x1, y1]) {
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, hx = x1 - cx, hy = y1 - cy;
+    for (let k = band(y0); k <= band(y1); k++) for (const e of lists.get(k) || []) {
+      const x = edges[e], y = edges[e + 1], X = edges[e + 2], Y = edges[e + 3];
+      if (Math.min(x, X) <= x1 && Math.max(x, X) >= x0 && Math.min(y, Y) <= y1 && Math.max(y, Y) >= y0 &&
+          Math.abs((X - x) * (cy - y) - (Y - y) * (cx - x)) <= Math.abs(X - x) * hy + Math.abs(Y - y) * hx) return true;
+    }
+    return false;
+  }
   // The ring numbers of the holes of region `a` that lie over copper of region `b`. A hole with no edge of
-  // `b` near it is decided by one of its points, the others together by one overlay.
+  // `b` in its box is decided by one of its points, the others together by one overlay.
   function holesOver(a, b) {
-    const {inFlatRing} = WaffleGeometry, outline = b.rings[0], over = new Set(), crossed = new Set(), cut = new Set();
+    const outline = b.rings[0], over = new Set(), crossed = new Set(), cut = new Set();
     for (const hole of a.rings.slice(1)) {
-      const {ring: points, box} = hole, near = b.index.query(box);
-      if (near.some(({ring}) => {
-        for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2)
-          if (Math.min(ring[i], ring[j]) <= box[2] && Math.max(ring[i], ring[j]) >= box[0] &&
-              Math.min(ring[i + 1], ring[j + 1]) <= box[3] && Math.max(ring[i + 1], ring[j + 1]) >= box[1]) return true;
-        return false;
-      })) { crossed.add(hole); for (const r of near) if (r !== outline) cut.add(r); }
-      else if (near.reduce((odd, r) => odd !== inFlatRing(points[0], points[1], r.ring), false)) over.add(hole.number);
+      if (edgeInBox(b.bands, hole.box)) { crossed.add(hole); for (const r of b.index.query(hole.box)) if (r !== outline) cut.add(r); }
+      else if (b.bands.inside(hole.ring[0], hole.ring[1])) over.add(hole.number);
     }
     if (!crossed.size) return [...over];
     const boolean = overlay();
@@ -992,52 +996,47 @@ globalThis.WaffleFabOutputs = (() => {
     const area = r => { let a = 0; for (let i = 0, n = r.length; i < n; i++) { const p = r[i], q = r[(i + 1) % n]; a += p[0] * q[1] - q[0] * p[1]; } return a; };
     const key = p => p[0] + "," + p[1];
     const closed = r => r.length > 1 && r[0][0] === r.at(-1)[0] && r[0][1] === r.at(-1)[1] ? r.slice(0, -1) : r;
-    let ring = closed(outer);
-    if (area(ring) < 0) ring = ring.slice().reverse();
-    const ends = new Set(), failed = [], contained = [], onRing = new Set(ring.map(key));
+    const from = closed(outer), ring = area(from) < 0 ? from.slice().reverse() : from;
+    const ends = new Set(), failed = [], contained = [], visits = new Map(), visit = p => visits.set(key(p), (visits.get(key(p)) || 0) + 1);
     const list = holes.map(closed).filter(h => h.length >= 3).map(h => {
       if (area(h) > 0) h = h.slice().reverse();
       let m = 0;
       for (let i = 1; i < h.length; i++) if (h[i][0] > h[m][0] || (h[i][0] === h[m][0] && h[i][1] < h[m][1])) m = i;
       return {h, m, x: h[m][0]};
     }).sort((a, b) => b.x - a.x);
+    ring.forEach(visit);
+    const edges = r => r.map((a, i) => [a, r[(i + 1) % r.length]]);
+    const path = WaffleGeometry.joinPath(edges(ring), list.map(({h}) => edges(h)), ([a, b]) => [Math.min(a[1], b[1]), Math.max(a[1], b[1])]);
     for (const {h, m} of list) {
       // A hole that shares a vertex with the contour so far would leave that point visited twice.
-      if (h.some(p => onRing.has(key(p)))) { failed.push(h); continue; }
-      const M = h[m], n = ring.length;
-      let best = Infinity, edge = -1, vertex = -1, bad = false;
-      for (let i = 0; i < n; i++) {
-        const a = ring[i], b = ring[(i + 1) % n];
+      if (h.some(p => visits.has(key(p)))) { failed.push(h); continue; }
+      const M = h[m];
+      let best = Infinity, edge, at = -1, corner = false, bad = false;
+      const nearest = (x, s, i, vertex) => { if (x > M[0] && x < best) { best = x; edge = s; at = i; corner = vertex; } };
+      path.level(M[1], (s, i) => {
+        const [a, b] = s;
         if (a[1] === M[1]) {
           if (a[0] === M[0] || (b[1] === M[1] && Math.min(a[0], b[0]) <= M[0] && Math.max(a[0], b[0]) >= M[0])) bad = true;
-          else if (a[0] > M[0] && a[0] < best) { best = a[0]; vertex = i; edge = -1; }
+          else nearest(a[0], s, i, true);
         } else if (b[1] !== M[1] && (a[1] - M[1]) * (b[1] - M[1]) < 0) {
           const x = a[0] + (M[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
           if (x >= M[0] && x < M[0] + 1) bad = true;
-          else if (x > M[0] && x < best) { best = x; edge = i; vertex = -1; }
+          else nearest(x, s, i, false);
         }
+      });
+      const H = corner ? edge[0] : [Math.round(best), M[1]];
+      if (!bad && at >= 0 && !corner) {
+        if (key(H) === key(edge[1])) [edge, at] = path.after(at);
+        corner = key(H) === key(edge[0]);
       }
-      let H, at;
-      if (!bad && edge >= 0) {
-        H = [Math.round(best), M[1]];
-        const a = ring[edge], b = ring[(edge + 1) % n];
-        if (key(H) === key(a)) { vertex = edge; edge = -1; } else if (key(H) === key(b)) { vertex = (edge + 1) % n; edge = -1; }
-      }
-      if (!bad && vertex >= 0) {
-        H = ring[vertex];
-        if (ends.has(key(H)) || ring.filter(p => p[0] === H[0] && p[1] === H[1]).length > 1) bad = true;
-      }
-      if (bad || (edge < 0 && vertex < 0) || ends.has(key(M)) || !(H[0] > M[0])) { failed.push(h); continue; }
-      const loop = [];
-      for (let k = 0; k <= h.length; k++) loop.push(h[(m + k) % h.length]);
-      at = edge >= 0 ? edge : vertex;
-      ring = edge >= 0 ? [...ring.slice(0, at + 1), H, ...loop, H, ...ring.slice(at + 1)]
-        : [...ring.slice(0, at + 1), ...loop, H, ...ring.slice(at + 1)];
+      if (bad || at < 0 || ends.has(key(M)) || !(H[0] > M[0]) || corner && (ends.has(key(H)) || visits.get(key(H)) > 1)) { failed.push(h); continue; }
+      const loop = [H, ...h.slice(m), ...h.slice(0, m + 1), H], cut = loop.slice(1).map((p, i) => [loop[i], p]);
+      path.split(at, corner ? [...cut, edge] : [[edge[0], H], ...cut, [H, edge[1]]]);
       ends.add(key(M)); ends.add(key(H));
-      for (const p of h) onRing.add(key(p));
+      h.forEach(visit);
       contained.push(h);
     }
-    return {ring, failed, contained};
+    return {ring: path.edges().map(e => e[0]), failed, contained};
   }
 
   // A contour as Gerber §4.10.3 wants it (integer output coordinates, cyclic): a vertex lying inside

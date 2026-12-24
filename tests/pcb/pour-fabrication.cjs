@@ -294,6 +294,32 @@ function manyRegions() {
   assert.ok(indexed < 1000, indexed + " boxes indexed for 301 rings");
 }
 
+// Joining many holes to an outline, and finding the holes over other copper, read each edge a few times and not once a hole.
+function manyHoles() {
+  let reads = 0;
+  const counted = list => new Proxy(list, {get: (target, key) => { if (typeof key === "string" && key >= "0" && key < ":") reads++; return Reflect.get(target, key); }});
+  const N = 30, holes = Array.from({length: N * N}, (_, i) => { const x = 1 + i % N, y = 1 + Math.floor(i / N); return rect(x - .3, y - .2, x + .3, y + .2).reverse(); });
+  const outline = rect(0, 0, N + 1, N + 1), edges = ring => ring.map((a, i) => ({kind: "line", a: counted(a), b: counted(ring[(i + 1) % ring.length])}));
+  const count = run => { reads = 0; const result = run(); return [result, reads]; };
+  const [path, exact] = count(() => WaffleBoardShapeSources.cutInContours(edges(outline), holes.map(edges)));
+  assert.equal(path.length, 4 + 6 * N * N + N, "each hole adds its edges and two cut-in lines, and the last of a row splits the outline");
+  const grid = ring => ring.map(p => counted(p.map(v => v * 1e4)));
+  const [joined, whole] = count(() => F.cutIns(grid(outline), holes.map(grid)));
+  assert.equal(joined.contained.length, N * N);
+  // Regions side by side along a slanted edge: no hole is over other copper, and no overlay is needed to see that.
+  const p = project([]), slant = [[0, 0], ...Array.from({length: 2001}, (_, i) => [40 + i * .01, 40 + i * .01])];
+  pcb(p).pcbDrawing = {annotations: {}, pours: [R.region([[...slant, [0, 60]]], "Top", "GND"),
+    R.region([[[2, 0], [60, 0], [60, 58]], ...Array.from({length: 400}, (_, i) => { const x = 28 + i % 20, y = 2 + Math.floor(i / 20); return rect(x - .2, y - .2, x + .2, y + .2).reverse(); })], "Top", "VCC")]};
+  let overlays = 0;
+  globalThis.WafflePCBPours = {...R, contours: r => R.contours(r).map(ring => counted(Array.from(ring)))};
+  globalThis.WafflePolygonPour = {...P, boolean: (...args) => { overlays++; return P.boolean(...args); }};
+  let order;
+  try { [, order] = count(() => F.analyse(p, pcb(p), {})); }
+  finally { globalThis.WafflePCBPours = R; globalThis.WafflePolygonPour = P; }
+  assert.equal(overlays, 0);
+  for (const [name, reads, limit] of [["cutInContours", exact, 1e6], ["cutIns", whole, 1.5e6], ["the pour order", order, 1e5]]) assert.ok(reads < limit, name + " read " + reads + " coordinates");
+}
+
 function shelvedPlane() {
   const track = {id: "t", kind: "track", layer: "Inner 1", net: "SIG", width: .2, points: [[10, 10], [20, 10]]};
   const lands = fields => {
@@ -304,7 +330,7 @@ function shelvedPlane() {
 }
 
 require("../support/async-suite.cjs")(async () => {
-  overlappingPours(); edgeOverlaps(); manyRegions(); shelvedPlane();
+  overlappingPours(); edgeOverlaps(); manyRegions(); manyHoles(); shelvedPlane();
   await checkEdits(); importedFilms(); olderStamps(); changedRegion();
   console.log("pour-fabrication: staged edits, smart thermals, undo/redo, save/reopen, older stamps, mutable rings, overlapping pours, shelved planes and PiDP-11 reference copper passed");
 });

@@ -1166,7 +1166,7 @@ require("../support/async-suite.cjs")(async () => {
   }
 
   // The worker as a browser starts it, with nothing but the modules of its own list: two pours of a net,
-  // each with a hole over the other's copper, one of them round.
+  // each with holes over the other's copper. The round hole is the one joined to its outline.
   {
     const vm = require("node:vm"), p = Waffle.project("Overlapping pours"), board = p.documents.find(d => d.kind === "pcb");
     const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
@@ -1174,7 +1174,7 @@ require("../support/async-suite.cjs")(async () => {
     board.outline = rect(0, 0, 30, 30);
     board.pcbDrawing = {annotations: {}, pours: [
       WafflePCBPours.region([rect(2, 2, 20, 20), circle], "Top", "GND", {arcs: [1, 0, 8, 12, 12, 1, 8, 16, 12, 12]}),
-      WafflePCBPours.region([rect(10, 10, 28, 28), rect(16, 16, 18, 18).reverse()], "Top", "GND")]};
+      WafflePCBPours.region([rect(10, 10, 28, 28), rect(16, 16, 18, 18).reverse(), rect(11, 17, 12, 18).reverse()], "Top", "GND")]};
     const scope = vm.createContext({ArrayBuffer, Uint8Array, DataView, TextEncoder, TextDecoder, atob, btoa, crypto: globalThis.crypto, performance});
     const entry = require.resolve("../../app/packages/fab-outputs/release-worker.js"), posted = [];
     const load = file => vm.runInContext(fs.readFileSync(file, "utf8"), scope, {filename: file});
@@ -1188,7 +1188,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(error, undefined);
     const {parseGerber, rasterize} = require("./gerber-compare.cjs"), {shapes} = parseGerber(text(output(result, /\.GTL$/).data));
     const lit = (x, y) => rasterize(shapes, {x0: x - .005, y0: -y - .005, w: 1, h: 1, s: .01})[0];
-    assert.deepEqual([lit(12, 12), lit(17, 17), lit(5, 5), lit(25, 5)], [1, 1, 1, 0], "neither pour's hole erases the other's copper");
+    assert.deepEqual([lit(12, 12), lit(17, 17), lit(11.5, 17.5), lit(5, 5), lit(25, 5)], [1, 1, 1, 1, 0], "neither pour's hole erases the other's copper");
   }
 
   // ---- The DFM gate uses the selected Gerber outputs' mask openings ------------------
