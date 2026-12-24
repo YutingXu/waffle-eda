@@ -226,7 +226,7 @@ require("../support/async-suite.cjs")(async () => {
         read(entry);
       }
       assert.equal(messages.shift()?.type, "ready", url + " boots without CommonJS");
-      scope.onmessage({data: {type: "solve", id: 7, job: {layers: []}}});
+      scope.onmessage({data: {type: "solve", id: 7, work: error === "No copper layers." ? "pdn.solve" : "thermal.solve", job: {layers: []}}});
       assert.deepEqual(messages.map(message => [message.type, message.id, message.message]), [["error", 7, error]]);
     }
     async function rejected(page, load, start, fileHref, error) {
@@ -254,15 +254,16 @@ require("../support/async-suite.cjs")(async () => {
       loaded.add(filename);
       vm.runInThisContext(fs.readFileSync(filename, "utf8"), {filename});
     };
+    for (const file of ["trace/trace.js", "jobs/jobs.js"]) load("../../app/kernel/" + file);
     load("../../app/shared/engineering-constants/electrical-material.js");
     load("../../app/shared/geometry-graphics/copper-solver.js");
-    await rejected("https://synthetic.invalid/app/packages/pdn/pdn.js", () => load("../../app/packages/pdn/pdn.js"), () => WafflePDN.run({meta: {}}), "https://synthetic.invalid/app/packages/pdn/pdn-worker.js", "No copper layers.");
+    load("../../app/packages/pdn/pdn.js");
     await rejected("https://synthetic.invalid/app/packages/thermal/thermal.js", () => load("../../app/packages/thermal/thermal.js"), () => WaffleThermal.run({meta: {}}), "https://synthetic.invalid/app/packages/thermal/thermal-worker.js", "Nothing to solve.");
     await rejected("https://synthetic.invalid/app/packages/impedance/field-solver.js", () => load("../../app/packages/impedance/field-solver.js"), () => WaffleFieldSolver.async({structure: "microstrip", w: .3, h: .2, er: 4.3}), "https://synthetic.invalid/app/packages/impedance/field-solver-worker.js");
     resetLifetime(); installWorker(false);
     const ok = WafflePDN.run({meta: {}});
     assert.ok(launched.at(-1).url.startsWith("blob:solver/"), "successful construction returns the blob worker");
-    assert.match(created.at(-1).text, /WaffleSolverServe\(self, WafflePDNCore\(WaffleCopperRasterCore\(\)\)\)/);
+    assert.match(created.at(-1).text, /WaffleSolverServe\(self, \{"pdn\.solve": WafflePDNCore\(WaffleCopperRasterCore\(\)\)\}\)/);
     bootSolver(launched.at(-1).url, created.at(-1).text, "No copper layers.");
     assert.equal(live.size, 1); flush(30000); assert.equal(live.size, 0, "success releases the same blob URL");
     const stopped = ok.promise.then(() => false, () => true); ok.cancel(); assert.equal(await stopped, true);

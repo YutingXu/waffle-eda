@@ -326,7 +326,7 @@ MODULES = ModuleTable({
     "trace": _app("kernel/trace/trace"),
     "jobs": _app("kernel/jobs/jobs", "trace"),
     "copper-solver": _app("shared/geometry-graphics/copper-solver", "electrical-material", "land-contours", optional=True),
-    "pdn": _app("packages/pdn/pdn", "model", "copper-solver", "stackup", "pcb-pours", optional=True),
+    "pdn": _app("packages/pdn/pdn", "model", "jobs", "copper-solver", "stackup", "pcb-pours", optional=True),
     # Thermal: IPC-2152 current capacity (also the Current Capacity DRC rule) and the temperature rise map.
     "ipc2152": _app("packages/thermal/ipc2152", "rules", "stackup", "copper-solver", "pdn", optional=True),
     "thermal": _app("packages/thermal/thermal", "model", "stackup", "pcb-pours", "copper-solver", "pdn", "variants", "board-shape", optional=True),

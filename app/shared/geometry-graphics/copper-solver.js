@@ -170,14 +170,15 @@ function WaffleCopperRasterCore() {
   return {I32, F64, push, raster, inside, ringBox, ringArea, capsuleRing, micFactor, pcg, platedBarrelArea, sampleTempField};
 }
 
-// Worker entry: answers {type:"solve", id, job} with progress and one result. Serialised into a
-// Blob together with the solver core, so it must not close over anything outside itself.
-function WaffleSolverServe(scope, core) {
+// Worker entry: answers {type:"solve", id, work, job} with progress and one result; cores holds a solver core
+// per work. Serialised into a Blob together with the cores, so it must not close over anything outside itself.
+function WaffleSolverServe(scope, cores) {
   "use strict";
   scope.onmessage = event => {
     const msg = event.data || {};
     if (msg.type !== "solve") return;
     try {
+      const core = cores[msg.work];
       let last = 0;
       const value = core.compute(msg.job, v => { const t = Date.now(); if (t - last > 80) { last = t; scope.postMessage({type: "progress", id: msg.id, value: v}); } });
       scope.postMessage({type: "result", id: msg.id, value}, core.transfers(value));
@@ -256,7 +257,7 @@ function WaffleSolverClient(job, {onProgress, foreground = false} = {}, adapt) {
         ready = true;
         clearTimeout(timer);
         span?.start();
-        const {meta: _meta, ...plain} = job, message = {type: "solve", id: 1, job: plain};
+        const {meta: _meta, ...plain} = job, message = {type: "solve", id: 1, work: adapt.work, job: plain};
         try {
           const transfers = adapt.transfers?.(plain);
           if (transfers) active.postMessage(message, transfers); else active.postMessage(message);
@@ -273,6 +274,9 @@ function WaffleSolverClient(job, {onProgress, foreground = false} = {}, adapt) {
   });
   return {promise, cancel};
 }
+
+// One solve of a job body (WaffleJobs). job.meta is for the page: it stays here and goes back on the result.
+function* WaffleSolverStep(work, {meta, ...input}) { return Object.assign(yield {work, input}, {meta}); }
 
 globalThis.WaffleCopperSolver = (() => {
   const {RHO20, ALPHA, rhoAt} = globalThis.WaffleElectricalMaterial;
@@ -312,5 +316,5 @@ globalThis.WaffleCopperSolver = (() => {
   }
 
   return Object.freeze({RHO20, ALPHA, rhoAt, ipc2221K, ipc2221Current, copperStack, paletteRamp, sampleTempField: core.sampleTempField, core,
-    coreFactory: WaffleCopperRasterCore, serve: WaffleSolverServe, runSolver: WaffleSolverClient});
+    coreFactory: WaffleCopperRasterCore, serve: WaffleSolverServe, step: WaffleSolverStep, runSolver: WaffleSolverClient});
 })();

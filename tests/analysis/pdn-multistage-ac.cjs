@@ -464,7 +464,7 @@ const T = 25, RHO = P.rhoAt(T), tTop = S.get(board([])).layers.find(l => l.key =
   const suppliesRes = new Map(), returnsRes = new Map();
   for (const [id, sObj] of plan.supplyJobs) suppliesRes.set(id, Object.assign(P.solve(sObj.job), {meta: sObj.job.meta}));
   for (const rItem of plan.returnJobs) returnsRes.set(rItem.rNet, {res: Object.assign(P.solve(rItem.job), {meta: rItem.job.meta})});
-  const finSys = P.finalizeSystem(sysDoc, defsPS, plan, suppliesRes, returnsRes, {includeAC: true});
+  const finSys = P.finalizeSystem(plan, suppliesRes, returnsRes);
   const syncSys = P.analyzeSystem(sysDoc, defsPS, sysCfg, {includeAC: true});
   near(finSys.rails[0].report.loads[0].drop, syncSys.rails[0].report.loads[0].drop, 1e-9, "prepareSystem + finalizeSystem matches analyzeSystem");
 }
