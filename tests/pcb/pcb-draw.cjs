@@ -513,7 +513,7 @@ if (pending.length) console.log("PENDING shared-file patches (draw-review-fixes.
     return node;
   };
   globalThis.WaffleNavCommon = {
-    el: (tag, text, cls) => makeNode(tag, text, cls),
+    el: (tag, text, cls) => makeNode(tag, text, cls), shortcutParts: text => [makeNode("text", text)],
     elWithAttributes: (tag, text, cls, attrs) => { const n = makeNode(tag, text, cls); for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, v); return n; },
     measure: (inp, unit) => { const m = makeNode("span"); m.append(inp, makeNode("span", unit)); return m; }
   };
@@ -757,7 +757,7 @@ require("../support/async-suite.cjs")(async () => {
           this.classList = {add: (...cs) => { this.className = [...new Set([...this.className.split(/\s+/).filter(Boolean), ...cs])].join(" "); }};
         }
         get isConnected() { let n = this; while (n) { if (n === this.ownerDocument.body) return true; n = n.parentNode; } return false; }
-        append(...xs) { for (const x of xs) if (x) { x.parentNode = this; this.children.push(x); } }
+        append(...xs) { for (const x of xs) if (x) { if (x.tagName) x.parentNode = this; this.children.push(x); } } // a text stays a string
         replaceChildren(...xs) { for (const c of this.children) c.parentNode = null; this.children = []; this.append(...xs); }
         add(opt) { this.children.push(opt); }
         setAttribute(k, v) { this.attrs[k] = String(v); }

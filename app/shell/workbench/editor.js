@@ -7,10 +7,10 @@
   const uid=A.id;
   const {el} = WaffleNavCommon;
   let said="",refusedFor="";
-  function info(text) {text=refusedFor||text;said=text;const node=$("status");if(node&&node.textContent!==text)node.textContent=text;return text;}
+  function info(text) {text=refusedFor||WaffleKeymap.phrase(text);said=text;const node=$("status");if(node&&node.textContent!==text)node.textContent=text;return text;}
   // Why an edit was refused. It stands until the command that made the edit has finished, or the next key or press:
   // most commands report what they did without asking whether it was accepted.
-  function refuse(text){refusedFor=text;info(text);setTimeout(()=>{refusedFor="";});return false;}
+  function refuse(text){refusedFor=WaffleKeymap.phrase(text);info(text);setTimeout(()=>{refusedFor="";});return false;}
   // i18n: the status text may be shown translated (i18n-dom.js); compare with both.
   const loadingStatus=()=>{const t=$("status")?.textContent;return t==="Loading…"||t===globalThis.WaffleI18n?.text?.("Loading…","status");};
   let project, current, defs, selected=null,tool="select",pending=null,ghostAngle=0,drag=null,pan=null,chain=[],routeNet="",routeWidth=globalThis.WafflePref?.get("pcb.trackWidth",.25)||.25,layer="Top",grid=true,highlight="",hidden=new Set(),refScale=1,showUnrouted=globalThis.WafflePref?.get("pcb.showRatsnest",true)!==false,focusedPart=null,swapFootprint=null;
@@ -1073,7 +1073,7 @@
   }
   // The 3D view covers the canvas a tool, a paste or a placement would work on: says so, and true, when it is open.
   const covered3D=()=>pcb()&&in3D(activePane);
-  function only2D(){if(!covered3D())return false;info("Press 2 to return to the 2D layout for that command.");return true;}
+  function only2D(){if(!covered3D())return false;info("[Press {view-2d} to return|Return] to the 2D layout for that command.");return true;}
   // Whether the document takes no edit (said why). What an edit would only refuse at its end then does not begin. In a
   // second window the owner answers for the files.
   function readOnly(){if(revisionBlocked())return true;const why=showing()?SHOWING:mirrorWorkspace()?"":whyClosed([current]);return !!why&&!refuse(why);}
@@ -1083,15 +1083,9 @@
   const READING=new Set(["pan","measure"]);
   // False when the document or its view refuses the tool; the caller then starts nothing and adds no prompt. (reads: a
   // module's tool that measures, or a point picked for a command that changes nothing.)
-  function setTool(t,{reads=false}={}){if(doc().kind==="drawing"&&t!=="select"&&t!=="pan"){info("A drawing shows views of the board. Use Place › Drawing view… and the dimension tools, or the Properties panel.");return false;}if(doc().kind==="panel"&&t!=="select"&&t!=="pan"){info("A panel shows its boards. Edit them in their own layout, or change the panel with Tools › Panelize….");return false;}if(t!=="select"&&!mayStart(!reads&&!READING.has(t)))return false;const at=pointer;resetTools();pointer=at;useTool(t);globalThis.WaffleAdaptiveSensors?.noteTool?.(t,doc().kind);if(t!=="select"&&t!=="pick-point")single(null);info(t==="route"?(pcb()?"Click to start routing. Space changes the corner direction.":"Click a pin to start a wire."+keyHint("route-bend","changes the corner direction")):t==="move-object"?"Click the object to move.":t==="measure"?"Click the first measurement point.":t==="select"?"Ready":"Escape returns to Select.");syncTools();inspect();draw();}
-  // " Space rotates.", with the key the chosen key set gives the action; nothing when it has none.
-  function keyHint(action,does){const key=globalThis.WaffleKeymap?.hintFor(action,doc().kind);return key?" "+key+" "+does+".":"";}
-  // " 1/2 amplitude, 3/4 gap, … Tab properties.": the keys the chosen set has while tuning.
-  function tuningKeys(amplitude,gap,miter){
-    const key=id=>WaffleKeymap.hintFor("length-"+id,"pcb",{tool:"length-tune",tuning:true});
-    const list=[["amplitude",amplitude],["gap",gap],["miter",miter],["rounding","rounding"]].map(([id,word])=>word&&key(id+"-up")&&key(id+"-down")+"/"+key(id+"-up")+" "+word);
-    const tab=key("properties");return [...list,tab&&tab+" properties"].filter(Boolean).join(", ").replace(/^(.+)$/," $1.");
-  }
+  function setTool(t,{reads=false}={}){if(doc().kind==="drawing"&&t!=="select"&&t!=="pan"){info("A drawing shows views of the board. Use Place › Drawing view… and the dimension tools, or the Properties panel.");return false;}if(doc().kind==="panel"&&t!=="select"&&t!=="pan"){info("A panel shows its boards. Edit them in their own layout, or change the panel with Tools › Panelize….");return false;}if(t!=="select"&&!mayStart(!reads&&!READING.has(t)))return false;const at=pointer;resetTools();pointer=at;useTool(t);globalThis.WaffleAdaptiveSensors?.noteTool?.(t,doc().kind);if(t!=="select"&&t!=="pick-point")single(null);info(t==="route"?(pcb()?"Click to start routing.[ {route-bend} changes the corner direction.]":"Click a pin to start a wire.[ {route-bend} changes the corner direction.]"):t==="move-object"?"Click the object to move.":t==="measure"?"Click the first measurement point.":t==="select"?"Ready":"Escape returns to Select.");syncTools();inspect();draw();}
+  // What length tuning says of its keys, under the names that the pattern has for them.
+  const tuningKeys=(amplitude,gap,mitre)=>[["amplitude",amplitude],["gap",gap],["miter",mitre],["rounding","rounding"]].map(([id,word])=>word?"[ {length-"+id+"-down}/{length-"+id+"-up}: "+word+".]":"").join("")+"[ {length-properties} opens the properties.]";
   let lastToolTitleKind,lastToolTitle;
   function syncToolTitles(force=false){
     const kind=doc().kind,C=globalThis.WaffleNavCommon;
@@ -1568,7 +1562,7 @@
         ready.then(resume,resume);
       }
     }
-    useTool("place");canvas.focus();pending=def;focusedPart=other;single(null);syncTools();inspect();info("Click to place "+(other?.ref||def.name)+"."+keyHint("rotate-ccw","rotates"));draw();
+    useTool("place");canvas.focus();pending=def;focusedPart=other;single(null);syncTools();inspect();info("Click to place "+(other?.ref||def.name)+".[ {rotate-ccw} rotates.]");draw();
   }
   function placeDefinition(def,kind=doc().kind,close=false){
     if(!def&&!close)return false;
@@ -1850,7 +1844,7 @@
     shortcutTitlesPending=true;
     queueMicrotask(()=>{
       shortcutTitlesPending=false;
-      syncSplitTitles(true);syncToolTitles(true);syncUnits();syncUnsavedTitle();pcbEdit?.sync?.();
+      syncSplitTitles(true);syncToolTitles(true);syncUnits();syncUnsavedTitle();pcbEdit?.sync?.();inspectInBackground();
     });
   });
   const isCopperLayer=k=>WaffleLayers.index(k)>=0;
@@ -1990,7 +1984,7 @@
     if(pcb()&&(routing()||tool==="via")&&!layer){info("Show a copper layer to route or place a via.");return;}
     if(tool==="place"&&pending){if(schPlacementClicks){schPlacementClicks.push({at:p,angle:ghostAngle,amend:!!opts?.amend});return;}if(focusedPart&&doc().items.some(i=>i.kind==="part"&&i.ref===focusedPart.ref)){info(focusedPart.ref+" already exists on this board.");return;}if(!pcb())globalThis.WaffleSchChannels?.captureBaselines?.(doc());const before=snapshot(),part=A.instantiate(project,pending,p,ghostAngle,focusedPart),repeat=repeatsPlacing();if(repeat)repeat.decorate(part,pending,project,doc());else if(!pcb()&&!focusedPart&&(A.unitCount(pending)||1)>1)part.unit=1;
       if(pcb()&&focusedPart){const sd=project.documents.find(d=>d.items.includes(focusedPart));if(sd){const n=globalThis.WaffleHierarchy?WaffleHierarchy.sheetNets(project,sd,defs):A.connectivity(sd,defs);for(const pad of A.pins(part,pending,"pcb"))part.pinNets[pad.number]=n.byPin.get(focusedPart.id+"/"+pad.number)||"";}}
-      doc().items.push(part);const wired=schWireFinish(doc(),[part],true),placed={doc:doc(),items:[part,...wired],library:pcb()&&pcbEdit?.commitHeld([part.id])[0]?.library||false};if(rejectLocked(before,placed))return;checkpoint(before,undefined,undefined,!!opts?.amend);chSettle();if(repeat){change({touched:placed});const placedLabel=A.gateLabel?A.gateLabel(part,pending).ref:part.ref,nextGhost=repeat.ghostPart(pending,project,doc()),nextLabel=A.gateLabel?A.gateLabel({...nextGhost,def:pending.id},pending).ref:nextGhost.ref;info(placedLabel+" placed. Click to place "+nextLabel+"; Tab edits, Escape or right-click ends.");return;}resetTools();single(part.id);change({touched:placed});info((!pcb()&&A.gateLabel?A.gateLabel(part,pending).ref:part.ref)+" placed");}
+      doc().items.push(part);const wired=schWireFinish(doc(),[part],true),placed={doc:doc(),items:[part,...wired],library:pcb()&&pcbEdit?.commitHeld([part.id])[0]?.library||false};if(rejectLocked(before,placed))return;checkpoint(before,undefined,undefined,!!opts?.amend);chSettle();if(repeat){change({touched:placed});const placedLabel=A.gateLabel?A.gateLabel(part,pending).ref:part.ref,nextGhost=repeat.ghostPart(pending,project,doc()),nextLabel=A.gateLabel?A.gateLabel({...nextGhost,def:pending.id},pending).ref:nextGhost.ref;info(placedLabel+" placed. Click to place "+nextLabel+".[ {tool-properties} edits it.] Escape or right-click ends.");return;}resetTools();single(part.id);change({touched:placed});info((!pcb()&&A.gateLabel?A.gateLabel(part,pending).ref:part.ref)+" placed");}
     else if(routeArm)routeArm.anchor??={point:pointer||p,revision,layer};
     else if(useRouter())routerClick(p);
     else if(tool==="route"){const n=netAt(p);if(chain.length){if(pcb()&&n.net&&routeNet&&routeNet!==n.net){info("This terminal belongs to "+n.net+".");return;}if(!routeNet&&pcb())routeNet=n.net;
@@ -2152,7 +2146,7 @@
     resetTools();
     useTool(kind==="pair"?"length-tune-pair":kind==="skew"?"length-tune-skew":"length-tune");
     lengthSession=sess;lengthPointer=null;takeUp(liveTool());syncTools();inspect();draw();
-    info("Move cursor to retune meander; click to commit, Tab for properties, Escape to cancel.");
+    info("Move cursor to retune meander; click to commit[, {length-properties} for properties], Escape to cancel.");
   }
   function lengthClick(p){
     if(lengthSession){
@@ -2366,7 +2360,7 @@
     const field=document.activeElement, session=fileSession, documentId=current;
     const pending=session.imported;
     if(pending)o={...o,anchor:o.anchor||field};
-    field?.blur?.();
+    if(field?.tagName!=="CANVAS")field?.blur?.(); // a field commits; the drawing keeps the keyboard
     const numeric=globalThis.WaffleNumericFields;
     const commit=field?.waffleNumericWaiting ? WaffleLazy.need("WaffleNumericFields").then(ui=>ui.commitField(field)) :
       numeric?.draft?.(field) ? numeric.commitField(field) : null;
@@ -2540,7 +2534,7 @@
   function schCtx(change=edit){
     const target=PS.command(navHost,{edit:change,live:true});
     return {project:()=>project,doc,defs:()=>defs,edit:target.edit,isCurrent:target.isCurrent,info,draw,setTool:target.whileCurrent(setTool,false),
-      selectDocument:target.whileCurrent(selectDocument),canvas,view,unit,refresh,keyHint,
+      selectDocument:target.whileCurrent(selectDocument),canvas,view,unit,refresh,
       activeProjectId:navHost.activeProjectId,projectEpoch:navHost.projectEpoch,authoredRevision:navHost.authoredRevision,folderProject:folder,
       choose:target.whileCurrent((id,center)=>choose(id,center)),selected:()=>active(),pickFile:WaffleIO.pickFile};
   }
@@ -2783,7 +2777,7 @@
     case "arrange-room":case "arrange-board":case "arrange-rect":
       boardCommand(a,"WaffleArrange",(arrange,ctx)=>arrange.command(a,ctx).catch(e=>info(e.message)));break;
     case "designators-follow":designatorFollow=!designatorFollow;prefOut("pcb.designatorsFollow",designatorFollow);info(designatorFollow?"Designators follow moved and rotated parts.":"Designators stay where they are.");break;
-    case "mirror-x":case "mirror-y":if(pcb())info("Mirror X/Y is for schematics."+keyHint("flip-side","flips a component to the other side"));else transformSheet(a);break;
+    case "mirror-x":case "mirror-y":if(pcb())info("Mirror X/Y is for schematics.[ {flip-side} flips a component to the other side while you move it.]");else transformSheet(a);break;
     case "smart-guides":smartGuides=!smartGuides;prefOut("pcb.smartGuides",smartGuides);info(smartGuides?"Smart guides on. Hold Ctrl (⌘) while dragging to suspend them.":"Smart guides off.");break;
     case "sch-hop-overs":schObjects(a);prefOut("schematic.hopOvers",!!doc()?.hopOvers);break;
     case "sch-cross-refs":case "sch-update-cross-refs":case "sch-clear-cross-refs":globalThis.WaffleChannelTabs?.act?.(a,navHost);break;
@@ -2804,9 +2798,7 @@
     default:if(navActions.has(a))navActions.get(a)();else if(globalThis.WaffleSchObjects?.handles?.(a))schObjects(a);
   }}
   document.addEventListener("click",e=>{const b=e.target.closest("[data-action]");if(b&&!b.disabled&&b.dataset.action&&!e.target.closest("[data-extension]")){
-    act(b.dataset.action);syncChecks();
-    // A pointer click on a tool or status button leaves the keys with the drawing; reached by keyboard, the button keeps them.
-    if(e.detail&&document.activeElement===b&&b.closest("#tools, .statusbar"))canvas.focus();}});
+    act(b.dataset.action);syncChecks();}});
   $("file-input").onchange=onFileInput;
   // Net highlight (Ctrl/⌘+click on board copper, Alt+click, context menu, Nets panel). altium-keys.js
   // (lazy) dims everything else, names the net in the status bar and owns the Altium pick tools.
@@ -2973,7 +2965,7 @@
     // (unless the part is one of several selected objects, which then move together).
     const t=!onGrip&&!e.shiftKey&&e.pointerType!=="touch"?textAt(p):null;
     if(t&&!(selectedIds.size>1&&selectedIds.has(t.item.id))){
-      if(t.key){assignSelection([]);fieldSel={id:t.item.id,key:t.key};syncTools();inspect();draw();info(SF().label(t.key)+" of "+(t.item.ref||"the part")+". Drag to move it."+keyHint("rotate-ccw","rotates it"));}
+      if(t.key){assignSelection([]);fieldSel={id:t.item.id,key:t.key};syncTools();inspect();draw();info(SF().label(t.key)+" of "+(t.item.ref||"the part")+". Drag to move it.[ {rotate-ccw} rotates it.]");}
       else choose(t.item.id);
       drag={kind:"text",id:e.pointerId,t,item:t.item,start:s,origin:p,before:null};return;
     }
@@ -3577,7 +3569,7 @@
   let keyEvent=null;
   function executeKey(action,param=undefined,nextChord=null){
     if(drag?.finishing&&action!=="escape")return afterDocumentGesture(()=>executeKey(action,param,nextChord));
-    if(keyEvent&&globalThis.WaffleRouteFeel&&useRouter())action=WaffleRouteFeel.spaceAction(action,keyEvent);
+    if(keyEvent&&globalThis.WaffleRouteFeel&&useRouter())WaffleRouteFeel.spaceTapped(action,keyEvent);
     const own=param===undefined&&toolCommand(action);
     if(own){own();return;}
     if(action==="escape"&&escapeLoading()||in3D(activePane)&&Waffle3D.command(action,activePane.stage,param)||refused(action))return;

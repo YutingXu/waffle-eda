@@ -75,7 +75,7 @@ globalThis.WaffleTutorial = (() => {
     "step.led.title": "Place an LED",
     "step.led.body": "Open the component library, search for “LED” and place one on the schematic. Press {escape} when it is down.",
     "step.led.wait": "Waiting for an LED on the schematic.",
-    "step.led.altium": "Same as Altium's Place › Part. Tab edits the part while it floats; Space rotates it.",
+    "step.led.altium": "Same as Altium's Place › Part.[ {tool-properties} edits the part while it floats.][ {rotate-ccw} rotates it.]",
     "step.led.kicad": "KiCad's Add Symbol (A). Waffle parts already carry their footprint, so there is no separate footprint assignment.",
     "step.resistor.title": "Place a resistor",
     "step.resistor.body": "Place a resistor to limit the LED's current. Put it to the left of the LED.",
@@ -90,12 +90,12 @@ globalThis.WaffleTutorial = (() => {
     "step.wire.title": "Wire the resistor to the LED",
     "step.wire.body": "Draw a wire from a resistor pin to the LED's anode (the pin on its left). Click to start, click to end, {escape} to finish.",
     "step.wire.wait": "Waiting for a wire between the resistor and the LED.",
-    "step.wire.altium": "Space changes the corner direction and Backspace removes the last vertex, as in Altium.",
-    "step.wire.kicad": "KiCad's Draw Wire (W). With the KiCad-like keys, W draws wires here too.",
+    "step.wire.altium": "The wire tool works as in Altium.[ {route-bend} changes the corner direction.][ {route-back} removes the last vertex.]",
+    "step.wire.kicad": "KiCad's Draw Wire (W).[ Here {route} draws wires.]",
     "step.power.title": "Add GND and VCC",
     "step.power.body": "Place VCC on the resistor's free pin and on connector pin 1, and GND on the LED's cathode and on connector pin 2. Power ports with the same name are connected.",
     "step.power.wait": "Waiting for VCC and GND nets with at least two pins each.",
-    "step.power.altium": "Power ports work as in Altium; Tab names any other net while one floats.",
+    "step.power.altium": "Power ports work as in Altium.[ {tool-properties} names any other net while one floats.]",
     "step.power.kicad": "KiCad's power symbols (P). A power port is a global net name, like a KiCad power symbol.",
     "step.annotate.title": "Annotate",
     "step.annotate.body": "Annotate numbers the designators in order. Open it, look at the proposed order and choose Update change list, then Annotate.",
@@ -119,22 +119,22 @@ globalThis.WaffleTutorial = (() => {
     "step.shape.altium": "Board Shape works as in Altium: draw lines and use Define from Selected Objects, or let the wizard draw it.",
     "step.shape.kicad": "KiCad draws the outline on Edge.Cuts. Here the board shape is its own object, and the wizard draws it for you.",
     "step.place.title": "Place the parts on the board",
-    "step.place.body": "Drag each part inside the outline ({rotate} rotates). Arrange within board puts them all inside in one go.",
+    "step.place.body": "Drag each part inside the outline[ ({rotate-ccw} rotates)]. Arrange within board puts them all inside in one go.",
     "step.place.wait": "Waiting for every part to be inside the board outline.",
-    "step.place.altium": "Smart guides snap to neighbours' edges and pad rows; L flips a part to the bottom while you move it.",
+    "step.place.altium": "Smart guides snap to neighbours' edges and pad rows.[ {flip-side} flips a part to the bottom while you move it.]",
     "step.place.kicad": "Like KiCad's Move (M); thin lines (airwires) show the connections still to route.",
     "step.route.title": "Route one net",
     "step.route.body": "Start interactive routing, click a pad, then click the pad its airwire leads to. {escape} ends the track.",
     "step.route.wait": "Waiting for a routed track.",
-    "step.route.altium": "{routingMode} cycles walkaround, push and hug. {layer} changes layer. Ctrl+click completes the connection.",
-    "step.route.kicad": "KiCad's Route Single Track ({kicadRoute}). {routingMode} cycles the router modes, like KiCad's walkaround and shove.",
+    "step.route.altium": "[{route-conflict} cycles walkaround, push and hug. ][{layer} changes layer. ]Ctrl+click completes the connection.",
+    "step.route.kicad": "KiCad's Route Single Track ({kicadRoute}).[ {route-conflict} cycles the router modes, like KiCad's walkaround and shove.]",
     "step.autoroute.title": "Auto-route the rest",
     "step.autoroute.body": "Auto route › All routes the remaining connections. Choose Route all in the dialog.",
     "step.autoroute.wait": "Waiting for every connection to be routed ({count} left).",
     "step.autoroute.altium": "Like Altium's Situs: Route › Auto route › All, with strategies in the dialog.",
     "step.autoroute.kicad": "KiCad has no built-in autorouter; here it is one menu item and leaves your manual tracks alone.",
     "step.pour.title": "Add a GND pour",
-    "step.pour.body": "For a polygon pour, click the corners of the board, press {enter}, check that the net is GND and choose Pour.",
+    "step.pour.body": "For a polygon pour, click the corners of the board, [press {place-at-pointer}|double-click], check that the net is GND and choose Pour.",
     "step.pour.wait": "Waiting for a polygon pour on the GND net.",
     "step.pour.altium": "Same as Altium's Polygon Pour; Tools › Polygon pours › Repour all refills it.",
     "step.pour.kicad": "A polygon pour is KiCad's filled zone (Add Filled Zone). A new pour connects to GND.",
@@ -604,7 +604,13 @@ globalThis.WaffleTutorial = (() => {
     }
     c.schedule();
   }
-  const stepText = c => t("card.announce", {n: c.index + 1, total: STEPS.length, title: t("step." + c.step().id + ".title"), body: t("step." + c.step().id + ".body")});
+  // What the editor is doing at the point of a step where its text names keys, and the keys that are not one command's.
+  const DOING = {led: {tool: "place", held: true, rotatable: true}, power: {tool: "sch-place", rotatable: true}, wire: {tool: "route"}, place: {held: true, dragging: true, rotatable: true, count: 1}, route: {tool: "route"}, pour: {tool: "pcb-draw", corners: true}};
+  function keysOf(s) {
+    const K = KM(), kind = s.kind, facts = DOING[s.id] && {count: 0, ...DOING[s.id]};
+    return {kind, facts, keys: {escape: "Escape", kicadRoute: "X", layer: ["layer-signal-next", "route-layer-next"].map(id => K?.hintKey(id, "pcb", facts)).find(Boolean) || ""}};
+  }
+  const stepText = c => { const s = c.step(); return KM().phrase(t("card.announce", {n: c.index + 1, total: STEPS.length, title: t("step." + s.id + ".title"), body: t("step." + s.id + ".body")}), {...keysOf(s), spoken: true}); };
   function announce(text) { if (!ui) return; ui.live.textContent = ""; setTimeout(() => { if (ui) ui.live.textContent = text; }, 30); }
   function light(list) {
     if (!ui) return;
@@ -686,11 +692,8 @@ globalThis.WaffleTutorial = (() => {
     body.append(el("p", "tut-count", t("card.step", {n, total})), meter, el("h3", "tut-title", t("step." + s.id + ".title")));
     if (ui.collapsed) { light(targets(s, host)); return; }
     const message = (part, cls) => {
-      const node = el("p", cls), K = KM();
-      node.append(...WaffleNavCommon.shortcutParts(t("step." + s.id + "." + part), {
-        escape:"Escape", enter:"Enter", rotate:K?.hintKey("rotate-ccw", kind) || "Space",
-        routingMode:K?.hintKey("route-conflict", "pcb") || "Shift+R", layer:"*", kicadRoute:"X"
-      }));
+      const node = el("p", cls), {keys, ...at} = keysOf(s);
+      node.append(...WaffleNavCommon.shortcutParts(t("step." + s.id + "." + part), keys, at));
       return node;
     };
     body.append(message("body", "tut-text"));

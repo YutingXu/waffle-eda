@@ -414,7 +414,7 @@ LABELS = {
     "rooms-show": ["Rooms: Show rooms", "Show rooms"],
     "rotate": ["Rotate selection"],
     "rotate-ccw": ["Rotate anticlockwise"],
-    "rotate-cw": ["Rotate clockwise"],
+    "rotate-cw": ["Rotate selection", "Rotate clockwise"],
     "route": ["Wire", "Track", "Interactive routing", "Route track", "Route"],
     "route-arc": ["Larger arc radius", "Smaller arc radius"],
     "route-autoshrink": ["Toggle diff pair auto-shrink"],

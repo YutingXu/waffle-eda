@@ -203,7 +203,7 @@ globalThis.WaffleAltiumTools = (() => {
   async function selectConnection(physical) {
     if (host.only2D?.()) return;
     const d = host.doc(), what = physical ? "Select Physical Connection" : "Select Connection";
-    if (d.kind !== "pcb") {info(what + " works on a board layout. On a sheet, S N selects a net."); return;}
+    if (d.kind !== "pcb") {info(what + " works on a board layout.[ On a sheet, {select-net} selects a net.]"); return;}
     const usable = i => copperItem(i) || i.kind === "pad" || i.kind === "part";
     let seeds = host.selection().filter(id => usable(d.items.find(i => i.id === id) || {}));
     if (!seeds.length) {
@@ -336,10 +336,10 @@ globalThis.WaffleAltiumTools = (() => {
   // Shift+Space and Tab while moving (M S, M D or a held drag).
   function cornerMode() {
     const g = host.drag?.();
-    if (!g || g.kind !== "move") {info("Shift+Space changes the corner mode while moving objects (M S or M D)."); return;}
+    if (!g || g.kind !== "move") {info("Start moving objects first[ ({drag-object})], then change the corner mode."); return;}
     if (g.segment) {info("Wire segments keep their own corners."); return;}
     g.corner = CORNERS[(CORNERS.indexOf(g.corner ?? null) + 1) % CORNERS.length];
-    info("Move corner mode: " + CORNER_NAMES[g.corner] + ". Shift+Space cycles.");
+    info("Move corner mode: " + CORNER_NAMES[g.corner] + ".[ {move-corner-mode} cycles.]");
   }
   function moveProperties() {
     const g = host.drag?.();
