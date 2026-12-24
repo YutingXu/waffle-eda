@@ -406,6 +406,9 @@ let real = 0;
       const {project} = same("global names meet through a sheet pin " + names[0], supply(...names.map(n => ["global_label", n])), ["R1.1 R3.1 R4.1"]);
       assert.deepEqual(H.compile(project, {scope: "hierarchical"}).nets.filter(n => n.names.length).map(n => n.name).sort(), names.slice().sort());
     }
+    same("a global name gives way when its net has a hierarchical label that no sheet pin meets", {"root.kicad_sch": top([child(1, "a.kicad_sch"), R("R1", 20), text("global_label", "VDD", 20), R("R2", 40), text("global_label", "+3V3", 40)]),
+      "a.kicad_sch": file([child(2, "b.kicad_sch", ["P"]), text("label", "VDD", 140, 55), R("R3", 50, S(1)), text("hierarchical_label", "VDD", 50), R("R4", 80, S(1)), text("global_label", "VDD", 80)]),
+      "b.kicad_sch": file([R("R5", 50, S(1), S(2)), text("hierarchical_label", "P", 50), text("global_label", "+3V3", 50)])}, ["R2.1 R3.1 R4.1 R5.1"]);
     same("two global names on one wire are one net", {"root.kicad_sch": top([R("R1", 20), text("global_label", "VDD", 20), text("global_label", "+3V3", 20), R("R2", 40), text("global_label", "VDD", 40), R("R3", 60), text("global_label", "+3V3", 60)])}, ["R1.1 R2.1 R3.1"]);
     same("a sheet pin without a label joins the wires whose second name is the pin's", {"root.kicad_sch": top([child(1, "a.kicad_sch", ["EN"]), R("R1", 20), text("label", "EN", 20), text("global_label", "PWR_EN", 20)]),
       "a.kicad_sch": file([R("R2", 50, S(1)), text("hierarchical_label", "EN", 50)])}, ["R1.1 R2.1"]);

@@ -323,13 +323,14 @@ globalThis.WaffleHierarchy = (() => {
   }
 
   // KiCad joins the global names that share a net of one sheet. Where such nets meet through sheet pins, the
-  // name highest in the hierarchy holds and the others stay with their own nets elsewhere (kicad-cli 10).
+  // name highest in the hierarchy holds and the others stay with their own nets elsewhere. A net with a
+  // hierarchical label that no pin of its sheet symbol meets (open) gives way to the others (kicad-cli 10).
   // nets: the sheet nets with global names, by key. Returns the keys of those that lost theirs.
   function joinKicadWide(nets, {root, J}) {
     const met = new Map(), overruled = new Set();
     for (const [k, net] of nets) { for (const n of net.names) J("P:" + net.names[0], "P:" + n); pushMap(met, root(k), [k, net]); }
     for (const l of met.values()) {
-      const [[, first]] = l.sort(([, a], [, b]) => a.inst.depth - b.inst.depth || a.inst.order - b.inst.order), holds = root("P:" + first.names[0]);
+      const [[, first]] = l.sort(([, a], [, b]) => a.open - b.open || a.inst.depth - b.inst.depth || a.inst.order - b.inst.order), holds = root("P:" + first.names[0]);
       for (const [k, net] of l) if (root("P:" + net.names[0]) === holds) J(holds, k); else overruled.add(k);
     }
     return overruled;
@@ -354,8 +355,8 @@ globalThis.WaffleHierarchy = (() => {
     const kicadWide = new Map();
     const wide = (inst, k, name) => {
       if (!kicadNets(inst.doc)) return J(k, "P:" + name);
-      const net = kicadWide.get(k);
-      if (net) net.names.push(name); else kicadWide.set(k, {inst, names: [name]});
+      if (!kicadWide.has(k)) kicadWide.set(k, {inst, names: [], open: false});
+      kicadWide.get(k).names.push(name);
     };
     const childInstances = new Map();
     for (const inst of insts) if (inst.parent) pushMap(childInstances, inst.parent.id + "|" + inst.symbol.id, inst);
@@ -378,6 +379,7 @@ globalThis.WaffleHierarchy = (() => {
           else if (s.type === "port") for (const p of portKeys(inst, s.name)) J(k, p);
           else if (s.type === "offsheet") J(k, offKey(inst, s.name));
         }
+        if (kicadWide.has(k)) kicadWide.get(k).open = g.sources.some(s => s.type === "port" && !inst.symbol?.entries?.some(e => e.name === s.name));
         if (!flat) for (const e of g.entries) for (const c of children(inst, e.symbol)) J(k, "H:" + c.id + ":" + e.entry.name);
       }
       for (const b of loc.buses) {
