@@ -218,6 +218,10 @@ globalThis.WaffleCopperSolver = (() => {
     return list.map((key, i) => ({key, t: .035, zMid: 1.6 * i / Math.max(1, list.length - 1), type: "Signal"}));
   }
 
+  // What a job's progress says: its label and the phase of the solve under way.
+  const PHASE = {raster: "rasterising copper", mesh: "meshing", assemble: "assembling", factor: "factorising", solve: "solving", post: "finishing"};
+  const progressText = ({label, detail: v}) => label + (v ? ": " + (PHASE[v.phase] || v.phase) + (v.done ? " · iteration " + v.done : v.unknowns ? " · unknowns: " + v.unknowns.toLocaleString() : "") : "");
+
   function paletteRamp(stops) {
     const ramp = t => {
       t = !(t > 0) ? 0 : t >= 1 ? 1 : t;
@@ -229,6 +233,6 @@ globalThis.WaffleCopperSolver = (() => {
     return {ramp, rgb, gradient};
   }
 
-  return Object.freeze({RHO20, ALPHA, rhoAt, ipc2221K, ipc2221Current, copperStack, paletteRamp, sampleTempField: core.sampleTempField, core,
+  return Object.freeze({RHO20, ALPHA, rhoAt, ipc2221K, ipc2221Current, copperStack, paletteRamp, progressText, sampleTempField: core.sampleTempField, core,
     coreFactory: WaffleCopperRasterCore, serve: WaffleSolverServe, step: WaffleSolverStep});
 })();

@@ -152,7 +152,7 @@ globalThis.WaffleThermalView = (() => {
     // The body is rebuilt on every paint; a result tab or overlay segment chosen by keyboard keeps the focus.
     const active = activeDoc().activeElement;
     const resultTabs = ui.body.contains(active?.closest(".thm-res-tabs"));
-    const overlay = ui.body.contains(active?.closest(".ui-segmented"));
+    const overlay = ui.body.contains(active?.closest(".ui-segmented")), run = active === ui.run;
     ui.tabs.select(view.tab);
     ui.body.replaceChildren();
     ui.footEnd.replaceChildren();
@@ -160,6 +160,7 @@ globalThis.WaffleThermalView = (() => {
     if (view.tab === "current") paintCurrent(); else paintMap();
     if (resultTabs) ui.body.querySelector('.thm-res-tabs [aria-selected="true"]')?.focus({preventScroll: true});
     if (overlay) ui.body.querySelector('.ui-segmented [aria-checked="true"]')?.focus({preventScroll: true});
+    if (run) ui.run.focus({preventScroll: true});
   }
   // A caption and its field; a number shows its unit inside the field's box.
   function propRow(label, input, unit) {
@@ -413,9 +414,10 @@ globalThis.WaffleThermalView = (() => {
 
     ui.body.append(left, right);
     ui.msgBtn.disabled = !R;
-    const checkBtn = button("Analyse current capacity", () => runCheck(), "ui-button", "Check every track, pad and via of nets with a current");
-    checkBtn.dataset.variant = "primary";
-    ui.footEnd.append(checkBtn);
+    ui.run = button("Analyse current capacity", () => runCheck(), "ui-button", "Check every track, pad and via of nets with a current");
+    ui.run.dataset.variant = "primary";
+    if (job) ui.run.disabled = true;
+    ui.footEnd.append(ui.run);
   }
   async function runCheck() {
     const doc = board();
@@ -637,18 +639,16 @@ globalThis.WaffleThermalView = (() => {
     const doc = board(), R = state.map;
     return doc && R && R.docId === doc.id ? R : null;
   }
-  const PHASE = {raster: "Rasterising copper", mesh: "Meshing", assemble: "Assembling", factor: "Factorising", solve: "Solving", post: "Finishing"};
-  const showProgress = ({label, detail: v}) => say(label + (v ? ": " + (PHASE[v.phase] || v.phase) + (v.done ? " · " + v.done + " iterations" : v.unknowns ? " · " + v.unknowns.toLocaleString() + " unknowns" : "") : "") + "…");
   // Solves in a worker (WaffleJobHost), one analysis at a time. The answer is of the board as it is now, whatever is
   // edited meanwhile. Null when it was cancelled or failed; a failure has been said.
   async function analyse(kind, input) {
     const handle = WaffleJobHost.run(kind, {defs: H.defs(), ...input}, {key: "thermal", revision: H.revision()});
     job = handle;
+    const back = ui && WaffleUIKit.jobProgress(ui.status, handle, WaffleCopperSolver.progressText, ui.run === activeDoc().activeElement ? ui.run : null);
     if (ui?.run) ui.run.disabled = true;
-    handle.subscribe(showProgress);
     try { return await handle.done; }
-    catch (e) { if (job === handle && !e.cancelled) say(e.message, "error"); return null; }
-    finally { if (job === handle) { job = null; if (ui?.run) ui.run.disabled = false; } }
+    catch (e) { if (job === handle) say(e.cancelled ? "Analysis cancelled." : e.message, e.cancelled ? "" : "error"); return null; }
+    finally { if (job === handle) { job = null; if (ui?.run) { ui.run.disabled = false; back?.(ui.run); } } }
   }
   async function solveMap() {
     const doc = board();
