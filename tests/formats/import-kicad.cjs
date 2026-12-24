@@ -948,7 +948,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   const part = (ref, x, y, pads, extra = "") => `(footprint "T:${ref}" (layer "F.Cu") ${id()} (at ${x} ${y}) (property "Reference" "${ref}" (at 0 -3 0) (layer "F.Fab") ${id()}) ${extra}
     ${pads.map(p => `(pad ${p} ${id()})`).join("\n    ")})`;
   const line = 'stroke (width 0.2) (type solid)';
-  const zone = (layer, net, outlines, fills, extra = "") => `(zone (net ${net}) (net_name "${["", "A", "B"][net]}") (layer "${layer}") ${id()} (hatch edge 0.5) ${extra} (connect_pads (clearance 0.2)) (min_thickness 0.2)
+  const zone = (layer, net, outlines, fills, extra = "") => `(zone (net ${net}) (net_name "${["", "A", "B"][net]}") (layer "${layer}") ${id()} (hatch edge 0.5) ${extra} (connect_pads ${net === 2 ? "no " : ""}(clearance 0.2)) (min_thickness 0.2)
     (filled_areas_thickness no) (fill yes (thermal_gap 0.3) (thermal_bridge_width 0.3) (island_removal_mode 1)) ${outlines.map(o => `(polygon (pts ${o}))`).join(" ")} ${fills.map(o => `(filled_polygon (layer "${layer}") (pts ${o}))`).join(" ")})`;
   const box = (a, b, c, d) => `(xy ${a} ${b}) (xy ${c} ${b}) (xy ${c} ${d}) (xy ${a} ${d})`;
   const text = `(kicad_pcb (version 20241229) (generator "pcbnew") (general (thickness 1.6)) (paper "A4")
@@ -1023,12 +1023,16 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   assert.deepEqual([open.tent, blind.tent], [{top: false, bottom: true}, {top: true, bottom: true}]);
   assert.deepEqual([stack.padStack.Bottom.diameter, stack.padStack["Inner 1"].diameter, stack.backdrill.diameter, !!stack.ipc4761], [1.2, .5, .5, true]);
   // No stackup in the file: KiCad's own, with every copper layer of the board.
-  assert.deepEqual(board.stackup.layers.filter(l => l.key).map(l => [l.key, l.type]), [["Top", "Signal"], ["Inner 1", "Signal"], ["Inner 2", "Plane"], ["Bottom", "Signal"]]);
+  assert.deepEqual(board.stackup.layers.filter(l => l.key).map(l => [l.key, l.type]), [["Top", "Signal"], ["Inner 1", "Signal"], ["Inner 2", "Signal"], ["Bottom", "Signal"]],
+    "a power layer that nothing is on is no plane: that would plot as solid copper");
+  const power = text.replace(/(\(zone \(net 0\) \(net_name ""\) \(layer )"F\.SilkS"/, '$1"In2.Cu"');
+  assert.notEqual(power, text);
+  assert.equal(I.readSet([file("power.kicad_pcb", power)])[0].documents[0].stackup.layers.find(l => l.key === "Inner 2").type, "Plane");
   assert.ok(near(board.stackup.layers.reduce((sum, l) => sum + l.thickness, 0), 1.6, 1e-5));
   // A cutout is its zone's alone: the pour of the other zone fills it.
   const pours = board.items.filter(i => i.kind === "polygon"), copper = WafflePolygonPour.repourAll(board, defs, {reuse: false, project}).regions;
   const covers = (net, p) => copper.some(r => r.net === net && WafflePCBPours.contours(r).reduce((odd, xy) => WaffleGeometry.inRing(p, Array.from({length: xy.length / 2}, (_, i) => [xy[2 * i], xy[2 * i + 1]])) ? !odd : odd, false));
-  assert.deepEqual(pours.map(i => [i.net, i.viaConnectStyle]), [["A", "direct"], ["B", "direct"]]);
+  assert.deepEqual(pours.map(i => [i.net, i.connectStyle, i.viaConnectStyle]), [["A", "relief", "direct"], ["B", "none", "direct"]], "KiCad joins vias to a zone whose pads stay apart");
   assert.deepEqual([covers("A", [7, 30.5]), covers("B", [7, 30.5]), covers("A", [12, 30.5]), covers("B", [12, 30.5])], [false, true, true, false]);
   // Zones off copper are their stored fill, as artwork.
   assert.deepEqual([drawn("graphic", "Silk").length, drawn("graphic", "Top mask").filter(i => !i.strokeOutline).length], [1, 2]);
@@ -1038,7 +1042,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), "waffle-kicad-films-")), source = path.join(temp, "films.kicad_pcb");
     try {
       fs.writeFileSync(source, text);
-      const films = {"F.Cu": "GTL", "In1.Cu": "G1", "B.Cu": "GBL", "F.Mask": "GTS", "B.Mask": "GBS", "F.Paste": "GTP", "B.Paste": "GBP"};
+      const films = {"F.Cu": "GTL", "In1.Cu": "G1", "In2.Cu": "G2", "B.Cu": "GBL", "F.Mask": "GTS", "B.Mask": "GBS", "F.Paste": "GTP", "B.Paste": "GBP"};
       const run = cp.spawnSync(process.env.KICAD_CLI, ["pcb", "export", "gerbers", "--no-protel-ext", "-l", Object.keys(films).join(","), "-o", temp + "/", source], {encoding: "utf8"});
       assert.equal(run.status, 0, run.stderr);
       const fab = WaffleFabOutputs.build(project, board.id, {date: new Date("2025-01-01T00:00:00Z"), origin: "absolute"}), px = .02;
@@ -1048,12 +1052,50 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
         const grid = C.gridFor([a.bbox, b.bbox], px), kicad = C.rasterize(a.shapes, grid), waffle = C.rasterize(b.shapes, grid);
         let missing = 0, added = 0;
         for (let i = 0; i < kicad.length; i++) if (kicad[i] !== waffle[i]) kicad[i] ? missing++ : added++;
-        // The bottom film lacks the ring of the 1.2 mm land that KiCad plots beside a backdrill.
-        assert.ok(missing * px * px < (layer === "B.Cu" ? 1.2 : .1) && added * px * px < .1, layer + " as KiCad plots it: missing " + missing * px * px + " mm², added " + added * px * px + " mm²");
+        // KiCad plots the lands that a backdrill removes, 1.2 mm on the bottom and 0.5 mm on In2; Waffle leaves them out.
+        const removed = {"In2.Cu": Math.PI * .25 ** 2, "B.Cu": Math.PI * .6 ** 2}[layer] ?? 0;
+        assert.ok(Math.abs(missing * px * px - removed) < .1 && added * px * px < .1, layer + " as KiCad plots it: missing " + missing * px * px + " mm², added " + added * px * px + " mm²");
       }
     } finally { fs.rmSync(temp, {recursive: true, force: true}); }
   }
   console.log("PASS KiCad lands, openings, custom pads, stacks, vias, zone cutouts and zones off copper" + (process.env.KICAD_CLI ? ", as KiCad plots them" : ""));
+}
+
+// ------------------------------------------------------------------ 5d. smaller board records, and what the report names
+{
+  const layers = '(layers (0 "F.Cu" signal) (31 "B.Cu" signal) (37 "F.SilkS" user) (44 "Edge.Cuts" user))';
+  const read = (version, body, setup = "") => {
+    const rows = [], [result] = I.readSet([file("small.kicad_pcb", `(kicad_pcb (version ${version}) (general (thickness 1.6)) ${layers} (setup (pad_to_mask_clearance 0) ${setup}) ${body})`)],
+      {fidelity: {add: (kind, status, source, reason) => rows.push({kind, status, reason}), track: (kind, status, source, target, reason) => rows.push({kind, status, reason}), produced() {}, note() {}}});
+    return {doc: result.documents[0], library: result.library, rows};
+  };
+  const nets = doc => doc.items.filter(i => i.kind === "track").map(i => i.net);
+  const box5 = "(xy 0 0) (xy 5 0) (xy 5 5) (xy 0 5)";
+  // A file with a net table names nets by number; one without names them outright, and a net can be called 5.
+  const track = net => `(segment (start 0 0) (end 5 0) (width 0.2) (layer "F.Cu") (net ${net}))`;
+  assert.deepEqual(nets(read(20240108, '(net 0 "") (net 5 "VCC")' + track(5)).doc), ["VCC"]);
+  assert.deepEqual(nets(read(20260206, track('"5"') + track('"VCC"')).doc), ["5", "VCC"]);
+  // Before KiCad 9 the plot settings open every via, or none.
+  const via = '(via (at 1 1) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu"))', tent = (version, setup) => read(version, via, setup).doc.items.find(i => i.kind === "via").tent;
+  assert.deepEqual([tent(20240108, "(pcbplotparams (viasonmask true))"), tent(20240108, "(pcbplotparams (viasonmask false))")], [{top: false, bottom: false}, undefined], "an unset opening is a tented via");
+  const settings = read(20260206, via, "(tenting (front no) (back yes)) (filling no) (aux_axis_origin 1 1)");
+  assert.deepEqual(settings.rows.filter(r => r.kind === "board-setting").map(r => r.status), ["kept", "kept", "kept", "dropped"], "the via settings that are applied are not reported as lost");
+  // One pad number, two nets: the placement holds one, and the report names the pad.
+  const shared = read(20240108, `(net 0 "") (net 1 "A") (net 2 "B") (footprint "T:X" (layer "F.Cu") (at 5 5) (property "Reference" "X1" (at 0 0) (layer "F.SilkS"))
+    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "A")) (pad "1" smd rect (at 2 0) (size 1 1) (layers "F.Cu") (net 2 "B")))`);
+  assert.ok(shared.doc.notes.some(n => /different nets.*X1 pad 1/.test(n)), shared.doc.notes.join("\n"));
+  const field = read(20240108, `(footprint "T:K" (layer "F.Cu") (at 5 5) (property "Reference" "K1" (at 0 0) (layer "F.SilkS" knockout) (effects (font (size 1 1) (thickness 0.15)))))`);
+  assert.equal(JSON.stringify([field.doc.items, field.library]).match(/"inverted":true/g)?.length, 1, "a knockout designator");
+  // Back to KiCad: a user layer past the ninth is declared, and a via connect style KiCad lacks is named.
+  const back = read(20240108, '(gr_line (start 0 0) (end 5 0) (stroke (width 0.2) (type solid)) (layer "User.12"))' + `(zone (net 0) (net_name "") (layer "F.Cu") (hatch edge 0.5) (connect_pads (clearance 0.2)) (min_thickness 0.25) (fill yes) (polygon (pts ${box5})))`);
+  const written = pour => { const doc = {...back.doc, items: back.doc.items.map(i => i.kind === "polygon" ? {...i, ...pour} : i)}; return WaffleKiCad.exportBoard({...projectOf([{documents: [doc], library: []}]), documents: [doc]}, doc.id); };
+  assert.match(written({}).content, /\(\d+ "User\.12" user\)/);
+  assert.deepEqual([{}, {viaConnectStyle: "relief"}].map(p => written(p).diagnostics.some(n => /another via connect style was not transferred/.test(n))), [false, true]);
+  const reasons = rows => rows.map(r => r.kind + ": " + (r.reason || "")).join("\n");
+  assert.match(reasons(read(20250114, `(zone (net 0) (net_name "") (layer "F.Cu") (hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.25)
+    (keepout (tracks allowed) (vias allowed) (pads allowed) (copperpour allowed) (footprints allowed)) (placement (enabled yes) (sheetname "/power/")) (polygon (pts (xy 0 0) (xy 5 0) (xy 5 5))))`).rows), /placement link is not kept \(sheetname \/power\/\)/);
+  assert.match(reasons(read(20260206, '(gr_rect (start 0 0) (end 5 5) (stroke (width 0.1) (type solid)) (fill hatch) (layer "F.SilkS"))').rows), /hatched fill is left out/);
+  console.log("PASS KiCad net names, via openings of older boards, shared pad numbers and reported losses");
 }
 
 // ------------------------------------------------------------------ 6. KiCad import regressions (one block per finding)
