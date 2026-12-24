@@ -295,9 +295,15 @@ module.exports = async function liveCommands(browser) {
       assert.match(await status(), ROUTE, before + ", " + last + " arrives last"); await inPage(() => { for (const d of document.querySelectorAll("dialog[open]")) d.close(); });
     }
   });
-  await check("the prompt of a tool stands again after two reports that load one after the other", async () => {
-    await inPage(() => T.setup("pcb")); await act("measure"); await slow("WaffleBOMUI", "WaffleStackupUI"); await act("bom"); await act("stackup"); await loaded("WaffleBOMUI"); await loaded("WaffleStackupUI"); await wait(200);
-    assert.equal(await status(), "Click the first measurement point."); await inPage(() => T.setup("pcb"));
+  await check("a command that ends the tool takes its prompt away, loaded or loading", async () => {
+    const said = async why => { assert.deepEqual(await inPage(() => [WaffleNavHost.tool(), T.status()]), ["select", "Ready"], why); await inPage(() => T.setup("pcb")); };
+    for (const tool of ["route", "measure", "pcb-line"]) for (const command of ["bom", "stackup", "output-jobs", "eco"]) { await inPage(() => T.setup("pcb")); await act(tool, 250); const prompt = await status(); assert.notEqual(prompt, "Ready", "control"); await act(command, 400); assert.equal(await inPage(() => WaffleNavHost.tool()), "select"); assert.notEqual(await status(), prompt, tool + ", " + command); }
+    await inPage(() => T.setup("pcb"));
+    // Its code comes in one step or two, or after that of another report.
+    for (const names of [["WaffleBOMUI"], ["WaffleEditorWorkflows"], ["WaffleEditorWorkflows", "WaffleBOMUI"]]) { await act("measure"); await slow(...names); await act("bom"); for (const n of names) await loaded(n); await wait(200); await said("measure, " + names); }
+    await act("measure"); await slow("WaffleBOMUI", "WaffleStackupUI"); await act("bom"); await act("stackup"); await loaded("WaffleBOMUI"); await loaded("WaffleStackupUI"); await wait(200); await said("two reports");
+    // The router is still loading when the tool is ended.
+    await slow("WaffleRouter"); await act("route"); assert.equal(await status(), "Loading…", "control: it loads"); await act("bom", 300); await loaded("WaffleRouter"); await wait(200); await said("route while it loads");
   });
   for (const [mode, name] of [["lasso-select", "lasso"], ["pin-swap", "swap"], ["comment-mode", "annotation"]]) await check("Select and Deselect end " + name, async () => {
     for (const command of ["select", "deselect"]) {

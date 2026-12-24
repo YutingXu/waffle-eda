@@ -1035,7 +1035,7 @@
   // views and tool surfaces are (followTools), and the channel picker and cards follow (channels.js cancel). The two
   // signals answer two questions: "replace" says whether the project shown is still this one (what belongs to it
   // stays); the "change" after it says whether this window edited it (SHOWN when it did not).
-  function resetTools(replaced){if(replaced?.sameProject){refreshDefs(false,true,false);if(followTools()){globalThis.WaffleSchChannels?.cancel?.(replaced);return;}}globalThis.WaffleCamera?.stopWheel?.();if(replaced)dropLive(replaced.why);else settle();routeNet="";paste?.cancel?.();globalThis.WaffleSchPlace?.closePopover();schPlacementClicks=null;pickFrom=null;if(pickResolve){const r=pickResolve;pickResolve=null;r(null);}routeArm=null;routeFromNet=null;routeCornerOverride=null;routeModeOverride=null;measureStart=null;measureEnd=null;globalThis.WaffleBlocks?.cancel();globalThis.WaffleSchObjects?.cancel();globalThis.WaffleSchChannels?.cancel?.(replaced);useTool("select");paste=null;movingObject=null;keyboardPoint=false;pending=null;routeMode="";reverseBend=wireAtCursor=false;focusedPart=null;pointer=null;ghostAngle=0;drag=null;clearHoverCursors();pcbEdit?.reset();}
+  function resetTools(replaced){if(replaced?.sameProject){refreshDefs(false,true,false);if(followTools()){globalThis.WaffleSchChannels?.cancel?.(replaced);return;}}globalThis.WaffleCamera?.stopWheel?.();if(replaced)dropLive(replaced.why);else settle();routeNet="";paste?.cancel?.();globalThis.WaffleSchPlace?.closePopover();schPlacementClicks=null;pickFrom=null;if(pickResolve){const r=pickResolve;pickResolve=null;r(null);}dropRouteArm();routeFromNet=null;routeCornerOverride=null;routeModeOverride=null;measureStart=null;measureEnd=null;globalThis.WaffleBlocks?.cancel();globalThis.WaffleSchObjects?.cancel();globalThis.WaffleSchChannels?.cancel?.(replaced);useTool("select");paste=null;movingObject=null;keyboardPoint=false;pending=null;routeMode="";reverseBend=wireAtCursor=false;focusedPart=null;pointer=null;ghostAngle=0;drag=null;clearHoverCursors();pcbEdit?.reset();}
   // What a same-project replace keeps: positions (a wire's corners, measure points, the pointer, the ghost's angle),
   // names and options (the route net, an object being placed). What the tool reads from the document is read again
   // by id, and it ends when that is gone: the definition being placed, the linked part, a rubber stamp's next copy.
@@ -2215,6 +2215,8 @@
       drawPointer();
     },error=>{if(routeArm!==request)return;setTool("select");info(error.message);});
   }
+  // The tool ended while the router was still loading: nothing else will replace "Loading…".
+  function dropRouteArm(){if(!routeArm)return;routeArm=null;if(!lazyWaiting.size&&loadingStatus())info("Ready");}
   function cycleConflict(step){
     if(!useRouter())return;
     const ms=WaffleRouter.modes;
@@ -2465,7 +2467,15 @@
   }
   function selectItems(ids){assignSelection(ids);inspect();syncTools();draw();}
   // For a command that reads the finished design. One that comes late leaves the tool taken up since.
-  function endTool(){if(!late()){resetTools();syncTools();}}
+  // The prompt of what ended goes with it, also where it was to stand again after a load (waitForAction).
+  function endTool(){
+    if(late())return;
+    const live=tool!=="select"||!!liveTool(),prompt=$("status")?.textContent;
+    resetTools();syncTools();
+    if(!live)return;
+    for(const wait of lazyWaiting.values())wait.was="Ready";
+    if($("status")?.textContent===prompt&&!(lazyWaiting.size&&loadingStatus()))info("Ready");
+  }
   function boardCommand(action,name,run){
     const feature=globalThis[name];
     if(!feature){
