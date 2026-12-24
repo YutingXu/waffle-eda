@@ -105,7 +105,7 @@ globalThis.WaffleFlexDRC = (() => {
   // What to do about a missing teardrop: the tool draws none on an arc, beside the middle of a land, or on a piece
   // of track that ends right after it (teardrops.js shape).
   function remedy(t, land, points) {
-    const LC = globalThis.WaffleLandContours, axis = land.kind === "via" ? {axis:[land.at, land.at], r:land.radius} : LC.spine(land.item, land.parent);
+    const LC = globalThis.WaffleLandContours, axis = land.kind === "via" ? {axis:[land.at, land.at], r:land.radius} : WaffleResolvedLand.spine(land.item, land.parent);
     if (globalThis.Waffle.pathArc?.(t.item)) return "leave it by a straight piece, then add one (Tools › Teardrops…)";
     const j = axis && LC.taper(axis, points);
     if (!j || t.width >= TAPER * 2 * j.r) return "leave it nearer its middle, then add one (Tools › Teardrops…)";

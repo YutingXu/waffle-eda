@@ -1749,11 +1749,11 @@ globalThis.WaffleRules = (() => {
     if(!it)return "its pad or via was removed";
     if(k<0){
       if(it.kind!=="via"&&it.kind!=="pad")return "its pad or via was removed";
-      const at=[it.x,it.y];axis=[at,at];r=it.kind==="via"?(it.diameter||0)/2:Math.min(it.w||0,it.h||0)/2;if(it.kind==="pad")axis=WaffleLandContours.spine(it)?.axis||axis;padNet=it.net||"";span=layerSpan(it,null);
+      const at=[it.x,it.y];axis=[at,at];r=it.kind==="via"?(it.diameter||0)/2:Math.min(it.w||0,it.h||0)/2;if(it.kind==="pad")axis=WaffleResolvedLand.spine(it)?.axis||axis;padNet=it.net||"";span=layerSpan(it,null);
     }else{
       const number=anchor.slice(k+1),pad=it.kind==="part"&&A.placedFootprint(defs,it)?.pads?.find(p=>String(p.number)===number);
       if(!pad)return "its pad was removed";
-      const at=A.world([pad.x,pad.y],it);axis=WaffleLandContours.spine(pad,it)?.axis||[at,at];r=Math.min(pad.w||0,pad.h||0)/2;
+      const at=A.world([pad.x,pad.y],it);axis=WaffleResolvedLand.spine(pad,it)?.axis||[at,at];r=Math.min(pad.w||0,pad.h||0)/2;
       padNet=(it.pinNets&&own(it.pinNets,pad.number)?it.pinNets[pad.number]:pad.net)||"";span=layerSpan({...pad,kind:"pad"},it);
     }
     if(padNet!==net)return "its pad or via changed net";
