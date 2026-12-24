@@ -4139,12 +4139,12 @@ globalThis.WafflePolygonPour=(()=>{
   // A pour's arc table [cx, cy, R, ...] as the job and its kept preparation hold it: a view of an array
   // with room after it, where the next preparation appends its arcs instead of copying the table. The
   // values a table has are never written again, so whoever holds it reads what it read before. The room
-  // is given once (arcRoom: the tables whose room is free): a second preparation that starts from the
-  // same table, after one that was abandoned or beside it, copies the table.
-  const arcRoom=new WeakSet();
+  // is given once (arcRoom: a table whose room is free, to the table with its room): a second preparation
+  // that starts from the same table, after one that was abandoned or beside it, copies the table.
+  const arcRoom=new WeakMap();
   function arcList(previous){
-    let used=previous?previous.length:0,values;
-    if(previous&&arcRoom.delete(previous))values=new Float64Array(previous.buffer);
+    let used=previous?previous.length:0,values=previous&&arcRoom.get(previous);
+    if(values)arcRoom.delete(previous);
     else{values=new Float64Array(arcSpace(used));if(used)values.set(previous);}
     return {
       get length(){return used;},
@@ -4153,11 +4153,25 @@ globalThis.WafflePolygonPour=(()=>{
         values[used++]=x;values[used++]=y;values[used++]=R;
       },
       // The table as it is now. The list is not written after it.
-      table(){const t=values.subarray(0,used);arcRoom.add(t);return t;}
+      table(){const t=values.subarray(0,used);arcRoom.set(t,values);return t;}
     };
   }
   // The length of an array that holds n values of an arc table and grows: a quarter more.
   const ARC_ROOM=192,arcSpace=n=>Math.ceil(1.25*n)+ARC_ROOM;
+  // The offsets' table (earlierSteps) starts with the pour's own arcs, so a session keeps that one: the
+  // preparation, and stage 1's inputs with it, get their arcs as a view of its start, whose room ends where the
+  // earlier copper's arcs begin. With no such table (no earlier copper any more) a view of the last one is
+  // copied, so that it does not hold all of it.
+  function shareArcs(prepared,stage1,offsets){
+    const own=prepared?.arcs,table=offsets?.table;
+    if(!own||own.buffer===table?.arcs.buffer)return;
+    let room;
+    if(table)room=table.arcs.subarray(0,table.start);
+    else if(arcRoom.get(own)?.byteLength===own.buffer.byteLength)return;
+    else{room=new Float64Array(arcSpace(own.length));room.set(own);}
+    prepared.arcs=room.subarray(0,own.length);arcRoom.set(prepared.arcs,room);
+    if(stage1?.inputs?.arcs===own)stage1.inputs.arcs=prepared.arcs;
+  }
   // Scratch for the integer ring and tags of a shape that keepShape copies into its page: the two
   // arrays intShape asks for, written again for the next shape.
   const intScratch=(()=>{
@@ -8352,6 +8366,7 @@ globalThis.WafflePolygonPour=(()=>{
       // last: what the pour was finished from, for a refill in which nothing it reads changed (standingPour).
       const J2=s2.job,last={earlier,solved,stage2:!!s2.task,regions:regions.slice(),arcs:J2.stats.arcs,
         job:{P:J2.P,layer:J2.layer,net:J2.net,S:J2.S,ox:J2.ox,oy:J2.oy,links:J2.links,areaExact:true,nShapes:job.nShapes}};
+      shareArcs(job.areaPrepared,area1,offsets);
       const session={stage1:held(area1),stage2:held(area2),stage3,prepared:job.areaPrepared,offsets,kept:kept.cache,cost:job.nShapes||0,final,last};
       session.bytes=sessionBytes(session,session.cost);
       area.sessions.set(p.id,session);
@@ -9024,16 +9039,16 @@ globalThis.WafflePolygonPour=(()=>{
     try{
       // The stale check also prepares the commit's board inputs for this revision.
       await yieldTurn();if(!owned())return;
-      const rev0=H.revision();let basis=null;
-      const up=await driveSlices(currentSteps(doc,defs,options,value=>{basis=value;}),owned);
-      if(!up||!owned())return;
-      if(up.value&&rev0===H.revision()){info("Polygon pours are up to date");return;}
+      rev=H.revision();let basis=null;
+      const rev0=rev,up=await driveSlices(currentSteps(doc,defs,options,value=>{basis=value;}),still);
+      if(!owned())return;
+      if(up?.value&&rev0===H.revision()){info("Polygon pours are up to date");return;}
       // This run fills every pour. A live refill beside it would fill them all twice, and its commit
       // would start this run again: the live refill is stopped, none starts until this run is over
       // (run(); a Save waits for this one: pendingSave), and the refill worker lets go of what it kept
       // from the copper replaced here.
       if(!options.only){token.whole=doc;stopRun(live.running?.control);live.client?.cancel();live.client?.release();}
-      main+=up.main;rev=H.revision();if(rev!==rev0||H.drag?.()?.before)basis=null;
+      if(up)main+=up.main;rev=H.revision();if(rev!==rev0||H.drag?.()?.before)basis=null;
       info("Repouring polygon pours…");
       let showing=false;try{showing=!!pool&&!!A?.begin?.({doc,ids:options.only||polygons(doc).map(p=>p.id),estimateMs:expectMs(doc),token});}catch{/* display only */}
       for(;;){
@@ -11603,7 +11618,8 @@ globalThis.WafflePolygonPour=(()=>{
       const t=now();do r=g.next();while(!r.done&&now()-t<SLICE_MS);
       if(r.done)break;
       await new Promise(f=>slot(f));
-      if(!usable()){abandon();return;}
+      // (An edit made meanwhile: the rules these steps hold are of the board before it.)
+      if(!usable()||H.revision()!==rev){abandon();return;}
     }
     const {specs,ord,prints,variable,auto,connect,byPolygon}=r.value;
     const tr=[];for(const s of specs)tr.push(s.pack.data.buffer);

@@ -1190,6 +1190,7 @@ globalThis.WaffleRules = (() => {
   const signalsOf=(board,project,o)=>{try{return globalThis.WaffleSignals?.scopeEnv?.(board,project,o)||null;}catch{return null;}};
   const classesOf=(board,project,o)=>{try{return globalThis.WaffleComponentClasses?.map?.(board,project,o)||null;}catch{return null;}};
   const partFacts=p=>p?.kind==="part"?JSON.stringify([p.ref,p.pinNets,p.parameters,p.def,p.link]):"";
+  const knownBy=i=>i?JSON.stringify([i.ref,i.name]):"";
   function frozenChanged(R,S,hasPart){
     for(const k of R.dependencies||[]){
       if(k.startsWith("geometry:")||k.startsWith("measurement:"))return true;
@@ -1215,6 +1216,10 @@ globalThis.WaffleRules = (() => {
     if(!S?.outside||S.outside.any)return false;
     const R=old.compiled,read=R.recheckBoardItems;
     if(read.length&&S.objects.size)return false;
+    // A scope that could not be bound may bind now, when an object came, went or changed what it is known by, or,
+    // where its anchor had no geometry, was edited at all.
+    if(R.diagnostics.length)for(const x of S.objects.values())
+      if(R.diagnostics.some(d=>d.code==="geometry")||knownBy(x.was?.item)!==knownBy(x.now?.item))return false;
     // A part that came, went, or changed its designator, definition or pins rebinds what names it
     // (component classes, signals, a designator two parts shared).
     let hasPart=false;
@@ -1224,8 +1229,9 @@ globalThis.WaffleRules = (() => {
       hasPart=true;
       if(!was||!now||was.ref!==now.ref||was.def!==now.def||JSON.stringify(was.pinNets||null)!==JSON.stringify(now.pinNets||null))return false;
     }
-    // A scope that reads geometry, another object or a measurement took them as they stood when compiled.
-    if(S.objects.size&&frozenChanged(R,S,hasPart))return false;
+    // A scope that reads geometry, another object or a measurement took them as they stood when compiled, or
+    // when it was first asked: an edit and its undo leave no object changed, and may have stood in between.
+    if(frozenChanged(R,S,hasPart))return false;
     if(hasPart){
       if(signalsOf(board,project,options)!==(R.signals||null))return false;
       if(read.usesParts){
