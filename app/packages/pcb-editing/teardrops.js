@@ -27,11 +27,11 @@ globalThis.WaffleTeardrops = (() => {
   const viaSpan = v => { const a = layerNo(v.fromLayer), b = layerNo(v.toLayer); return a != null && b != null ? [Math.min(a, b), Math.max(a, b)] : [0, 127]; };
   const inside = globalThis.WaffleGeometry.inRing;
 
-  // Copper anchors (pads and vias) with their centre, spine (WaffleLandContours.spine), net and layer.
+  // Copper anchors (pads and vias) with their centre, spine (WaffleResolvedLand.spine), net and layer.
   function anchors(doc, defs, o) {
-    const out = [], LC = globalThis.WaffleLandContours;
+    const out = [];
     // One landing off its centre (padstack offset) keeps its circle about the pad's own centre.
-    const spine = (p, part, at) => { const s = LC.spine(p, part); return s && dist(mid(...s.axis), at) < 1e-6 ? s : {axis: [at, at], r: Math.min(p.w, p.h) / 2}; };
+    const spine = (p, part, at) => { const s = WaffleResolvedLand.spine(p, part); return s && dist(mid(...s.axis), at) < 1e-6 ? s : {axis: [at, at], r: Math.min(p.w, p.h) / 2}; };
     for (const i of doc.items) {
       if (i.kind === "via" && o.vias) out.push({id: i.id, at: [i.x, i.y], axis: [[i.x, i.y], [i.x, i.y]], r: (i.diameter || 0) / 2, net: i.net || "", layer: "Multi", span: viaSpan(i), kind: "via"});
       else if (i.kind === "pad" && o.pads) {

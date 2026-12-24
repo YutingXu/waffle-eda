@@ -79,14 +79,6 @@ globalThis.WaffleLandContours=(()=>{
     }
     return out;
   }
-  // The spine of a pad, in its part's frame or its own: the largest circles inside the land have their centres on it. A
-  // point for a round, square or free-form land, else a line along the longer side. {axis: [a, b], r}, or null without a land.
-  function spine(p, part) {
-    const L = WaffleResolvedLand, land = L.geometry(p);
-    if (!land) return null;
-    const {at, angle, mirror} = L.place(land, part), {core, r} = L.core({...land, shape: land.w === land.h || land.shape === "custom" ? "circle" : "obround", r: Math.min(land.w, land.h) / 2}, at, angle, mirror);
-    return {axis: [core[0], core.at(-1)], r};
-  }
   // The circle a teardrop is drawn from, where the path of a track that starts on a land leaves it (teardrops.js draws
   // it, the flex rules ask whether one fits): the largest inside the land with its centre c on the straight piece the
   // track leaves by, no farther than 2 r from the land's edge. {c, u: the direction, r, room: the length of that piece
@@ -554,5 +546,5 @@ globalThis.WaffleLandContours=(()=>{
     }
     return hits;
   }
-  return Object.freeze({aperture,outline,film:WaffleResolvedLand.film,expand:expandPad,offsetPoly,placedCopper,spine,taper,contactBox,copperLookup,segmentDistance,strokeContact,isFilledVia,padContains,angleAt,acuteAnglesGen,acuteAngles,viasUnderSmd});
+  return Object.freeze({aperture,outline,film:WaffleResolvedLand.film,expand:expandPad,offsetPoly,placedCopper,taper,contactBox,copperLookup,segmentDistance,strokeContact,isFilledVia,padContains,angleAt,acuteAnglesGen,acuteAngles,viasUnderSmd});
 })();
