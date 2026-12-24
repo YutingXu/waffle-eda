@@ -134,10 +134,11 @@ globalThis.WaffleResolvedGeometry = (() => {
     return bounds;
   }
   const noDrilling = immutable({bores: [], diagnostics: []});
-  function resolveDrilling(row, read = null) {
+  function resolveDrilling(row, read = null, owner = null) {
     if (row.drilling) return row.drilling;
     if (!["pad", "via", "part"].includes(row.item?.kind)) return noDrilling;
-    const {owner, geometry} = row, item = read || itemOf(row);
+    const {geometry} = row, item = read || itemOf(row);
+    owner ??= row.owner;
     const {doc, defs, defaults, layers, transform, boreCopper} = geometry;
     const M = material(), bores = [], diagnostics = [];
     M.collect({doc, defs, item, layers, defaults, copper: boreCopper,
@@ -208,7 +209,7 @@ globalThis.WaffleResolvedGeometry = (() => {
       module("WaffleMaskOpenings").collect(ctx);
       module("WafflePCBText").collect(ctx);
     }
-    const {bores, diagnostics: drilling} = artworkOnly ? noDrilling : resolveDrilling(row, item);
+    const {bores, diagnostics: drilling} = artworkOnly ? noDrilling : resolveDrilling(row, item, owner);
     if (bores.length) {
       const M = material();
       for (const {bore, bounds} of bores) {
@@ -401,10 +402,17 @@ globalThis.WaffleResolvedGeometry = (() => {
   //            the result keeps (and freezes) is the copy's, and a later edit in place leaves it as it
   //            was. Before such a row is replaced, advance() gives it the value its object had at the
   //            row's revision from the journal (holdRecorded): the board is not held twice over.
-  function rowFor(geometry, item, hold = "copy") {
-    const {documentId, instancePath} = geometry;
-    const owner = item ? {documentId, instancePath, kind: "item", id: item.id} : {documentId, instancePath, kind: "board"};
-    return {owner: Object.freeze(owner), item: item && hold === "copy" ? clone(item) : item, geometry, result: null, extent: null, shared: !!item && hold === "share"};
+  const rowFor = (geometry, item, hold = "copy") => new Row(geometry, item, hold);
+  class Row {
+    constructor(geometry, item, hold) {
+      this.id = item?.id; this.item = item && hold === "copy" ? clone(item) : item; this.geometry = geometry;
+      this.result = null; this.extent = null; this.shared = !!item && hold === "share";
+    }
+    // Made when it is asked for, and kept by what asks, not by the row. (id: the object's when the row was made.)
+    get owner() {
+      const {documentId, instancePath} = this.geometry;
+      return Object.freeze(this.item ? {documentId, instancePath, kind: "item", id: this.id} : {documentId, instancePath, kind: "board"});
+    }
   }
   const itemOf = row => row.shared ? clone(row.item) : row.item;
   // A shared row's result is not kept while a drag moves live objects outside the journal: it may

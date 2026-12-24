@@ -55,7 +55,8 @@ globalThis.WaffleLayers = (() => {
   // outer two: a row of the stack, no layer.)
   function withLayers(row,to){
     let out=row;
-    const set=(k,value)=>{if(value===row[k])return;if(out===row)out={...row};out[k]=value;};
+    // (A packed row gives its fields through plain. Where the module is not loaded, as in a folder's worker, no row is packed.)
+    const set=(k,value)=>{if(value===row[k])return;if(out===row)out={...(globalThis.WafflePackedBoard?.plain(row)||row)};out[k]=value;};
     for(const k of ["layer","fromLayer","toLayer"])if(row[k]!=null)set(k,to(row[k]));
     const inner=r=>r&&typeof r==="object"?withLayers(r,to):r;
     if(row.padStack)set("padStack",readFields(row.padStack,k=>k==="Mid"?k:to(k)));
