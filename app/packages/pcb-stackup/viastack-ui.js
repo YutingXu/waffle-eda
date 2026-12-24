@@ -106,7 +106,7 @@ globalThis.WaffleViaStackUI = (() => {
     function table() {
       const mode = modeOf(state), span = layersIn(state, keys);
       if (mode === "simple") {tbl.replaceChildren(); return;}
-      const rows = mode === "tmb" ? [["Top" + (span[0] !== "Top" ? " · " + span[0] : ""), "Top"], ["Middle", "Mid"], ["Bottom" + (span.at(-1) !== "Bottom" ? " · " + span.at(-1) : ""), "Bottom"]] : span.map(k => [k, k]);
+      const rows = mode === "tmb" ? [[span[0], "Top"], ["Middle", "Mid"], [span.at(-1), "Bottom"]] : span.map(k => [k, k]);
       tbl.replaceChildren();
       const h = el("tr");
       for (const t of ["Layer", "Diameter", "Shape", "Ring"]) h.append(el("th", t, null, {scope:"col"}));
