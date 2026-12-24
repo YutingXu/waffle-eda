@@ -920,7 +920,7 @@
   };
   const laid=()=>liveTools.find(t=>!t.mode&&t.live()),showing=()=>liveTools.some(t=>t.viewOnly&&t.live());
   // What the newest tool or mode that offers it does for a command, if any does. No other command can be offered.
-  const TOOL_COMMANDS=new Set(["rotate-ccw","rotate-cw","mirror-x","mirror-y","route-bend","route-mode","route-back","delete","tool-properties","place-at-pointer","nudge","select-all"]);
+  const TOOL_COMMANDS=new Set(["rotate-ccw","rotate-cw","mirror-x","mirror-y","route-bend","route-mode","route-back","delete","tool-properties","place-at-pointer","nudge","select-all","select-at-pointer"]);
   function toolCommand(action){
     if(action==="rotate")action="rotate-cw";
     if(!TOOL_COMMANDS.has(action)||in3D(activePane)||showing())return undefined;

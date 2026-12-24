@@ -658,6 +658,8 @@ module.exports = async function liveTools(browser) {
     await drag([42, 2], [58, 38]); assert.equal(await shown(), "Stiffener");
     await key("ControlOrMeta+a"); assert.equal(await shown(), "4 planning objects"); await key("ControlOrMeta+ArrowRight"); assert.deepEqual((await board()).splits, [[[20 + grid, 0], [20 + grid, 40]], [[40 + grid, 0], [40 + grid, 40]]]); await undo();
     await key("ControlOrMeta+a"); await key("Delete"); assert.deepEqual(await board().then(b => [b.bends, b.stiffeners, b.splits, b.regions.length]), [[], [], [], 1]); assert.equal(await steps(), start + 1); await undo(); assert.deepEqual(await board(), was);
+    // With something selected the arrow keys step the cursor, and Enter takes what lies there.
+    await key("ControlOrMeta+a"); await move([30, 15]); await key("ArrowRight"); await key("ArrowLeft"); await key("Enter"); assert.equal(await shown(), "Bend line"); await key("Escape");
     // The board's objects are still taken where there are no others, and in the 2D view all commands act on them.
     await drag([3, 8], [14, 12]); assert.deepEqual(await page.evaluate(() => WaffleNavHost.selection()), ["t"]);
     await act("view-2d"); await key("ControlOrMeta+a"); assert.deepEqual(await page.evaluate(() => WaffleNavHost.selection()), ["t"]); await key("ControlOrMeta+ArrowRight"); assert.deepEqual(await board(), was);

@@ -1394,7 +1394,7 @@ globalThis.WaffleRigidFlex = (() => {
     }
     for (const s of first(R.stiffeners)) if (s.region == null) {
       const [x, y] = middle(s.box), h = 14 / view.scale;
-      tag(s.id, [s.name + " · " + s.side + " · " + number3(s.thickness) + " mm", s.name + " · " + s.side], [[x, s.box[3] - h], [x, s.box[1] + h], [x, y], [x, s.box[3] + h], [x, s.box[1] - h]], wide(s.box) + 160, "#d4d4d4");
+      tag(s.id, [s.name + " · " + s.side + " · " + number3(s.thickness) + " mm", s.name + " · " + s.side, s.side], [[x, s.box[3] - h], [x, s.box[1] + h], [x, y], [x, s.box[3] + h], [x, s.box[1] - h]], wide(s.box) + 160, "#d4d4d4");
     }
     ctx.restore();
   }

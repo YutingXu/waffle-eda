@@ -579,8 +579,9 @@ globalThis.WafflePCBDrawUI = (() => {
         const it = hover?.type === "vertex" && outlineNow(), list = plannedList(), own = {};
         if (list.length) { own.delete = () => removePlanned(list); own.nudge = by => movePlanned(list, H.boardStep(by).map(v => v * H.doc().grid)); }
         if (it && hover.id === it.id && !(it.open && it.points.length < 3)) own.delete = () => removeVertex(it);
-        const all = movable(plannedObjects());
+        const any = plannedObjects(), all = movable(any), at = any.length && H.pointer?.(), under = at && (plannedAt(at, 6 / H.view().scale()) || plannedAround(at));
         if (all.length) own["select-all"] = () => pickPlanned(all);
+        if (under) own["select-at-pointer"] = () => pickPlanned([under]);
         return own;
       }
       const turn = turning(s), kind = s.def.kind, own = {"tool-properties": openProperties};
