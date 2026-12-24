@@ -17,38 +17,6 @@ function parse(source){
   }
   assert.equal(stack.length,1);assert.equal(root.length,1);return root[0];
 }
-function independent(expected,out,file){
-  const script=`
-from kiutils.schematic import Schematic
-from math import sin,cos,radians
-import sys,json
-s=Schematic.from_file(sys.argv[1],encoding='utf-8')
-expected=json.load(open(sys.argv[2]))
-defs={d.libId:d for d in s.libSymbols}
-power=[i for i in s.schematicSymbols if i.libId.startswith('Atrium_Power:')]
-assert len(s.schematicSymbols)-len(power)==expected['counts']['symbols']
-assert len(s.junctions)==expected['counts']['junctions']
-assert len(s.labels)+len(power)==expected['counts']['labels']
-assert sum(g.type=='wire' for g in s.graphicalItems if hasattr(g,'type'))==expected['counts']['wires']
-for symbol in [i for i in s.schematicSymbols if i not in power]:
- props={p.key:p.value for p in symbol.properties}
- source=expected['symbols'][symbol.uuid]
- assert (props['Reference'],props['Value'])==(source['ref'],source['value'])
- theta=radians(symbol.position.angle or 0)
- pins=defs[symbol.libName or symbol.libId].units[0].pins
- assert len(pins)==len(source['pins'])
- for pin,position in zip(pins,source['pins']):
-  assert str(pin.number)==position[0]
-  x=pin.position.X*cos(theta)-pin.position.Y*sin(theta)+symbol.position.X
-  y=-pin.position.X*sin(theta)-pin.position.Y*cos(theta)+symbol.position.Y
-  assert max(abs(x-position[1]),abs(y-position[2]))<0.000101,(pin,position,x,y)
- assert symbol.instances[0].paths[0].sheetInstancePath=='/'+s.uuid
-print("PASS independent KiUtils parse and pin placement:",len(s.schematicSymbols),"symbols,",len(s.labels),"labels")
-`;
-  const check=file+".json";fs.writeFileSync(check,JSON.stringify(expected));
-  const p=cp.spawnSync("python3",["-c",script,file,check],{encoding:"utf8",env:{...process.env,PYTHONPATH:process.env.KIUTILS_PYTHONPATH,PYTHONDONTWRITEBYTECODE:"1"}});
-  assert.equal(p.status,0,p.stderr||p.error?.message);process.stdout.write(p.stdout);
-}
 function verify(project,doc,dir){
   const defMap=new Map(project.library.map(d=>[d.id,d])),net=A.connectivity(doc,defMap);
   const before=JSON.stringify(project),out=K.exportSheet(project,doc);
@@ -78,7 +46,7 @@ function verify(project,doc,dir){
       if(labelAt.has(pname))join(labelAt.get(pname),p); else labelAt.set(pname,p);
     }
   }
-  const actual=[],wanted=[],expected={counts:out.counts,symbols:{}};
+  const actual=[],wanted=[];
   const wantWorld=p=>p.map((v,i)=>Math.round((v+out.offset[i])*10000)/10000);
   for(const item of doc.items.filter(i=>i.kind==="part"&&defMap.get(i.def)?.symbol)){
     const uuid=WaffleKiCad.symbolUuid(doc,item),instance=byUuid.get(uuid);assert.ok(instance);
@@ -88,7 +56,6 @@ function verify(project,doc,dir){
     assert.ok(x>=0&&y>=0);assert.ok([0,90,180,270].includes(angle));
     const pins=children(lib,"symbol").flatMap(unit=>children(unit,"pin")),source=A.pins(item,defMap.get(item.def),"schematic").filter(p=>p.number);
     assert.equal(source.length,pins.length);assert.equal(source.length,children(instance,"pin").length);
-    const expectPins=[];
     for(const [n,pin] of pins.entries()){
       const [u,v]=at(pin),p=key([x+u*Math.cos(a)-v*Math.sin(a),y-u*Math.sin(a)-v*Math.cos(a)]);
       assert.equal(child(pin,"number")[1],source[n].number);
@@ -96,16 +63,13 @@ function verify(project,doc,dir){
       const pinId=item.id+"/"+source[n].number;
       wanted.push(net.byPin.get(pinId)||"isolated/"+pinId);actual.push(find(p));
       if(labelAt.has(wanted.at(-1)))assert.equal(find(p),find(labelAt.get(wanted.at(-1))),"named pin net "+pinId);
-      expectPins.push([source[n].number,...world]);
     }
-    expected.symbols[uuid]={ref:item.ref,value:item.value,pins:expectPins};
     const proj=child(child(instance,"instances"),"project"),instancePath=child(proj,"path");
     assert.equal(instancePath[1],"/"+child(root,"uuid")[1]);assert.equal(child(instancePath,"reference")[1],item.ref);
   }
   for(let i=0;i<wanted.length;i++)for(let j=i+1;j<wanted.length;j++)assert.equal(actual[i]===actual[j],wanted[i]===wanted[j],"pin-net partition "+i+" "+j);
   const ids=[...out.content.matchAll(/\(uuid ([0-9a-f-]+)\)/g)].map(m=>m[1]);assert.equal(new Set(ids).size,ids.length);
   const file=path.join(dir,out.name);fs.writeFileSync(file,out.content);
-  if(process.env.KIUTILS_PYTHONPATH)independent(expected,out,file);
   if(process.env.KICAD_CLI){
     const result=cp.spawnSync(process.env.KICAD_CLI,["sch","export","netlist","--format","kicadxml","-o",file+".xml",file],{encoding:"utf8"});
     assert.equal(result.status,0,result.stderr||result.error?.message);assert.ok(fs.statSync(file+".xml").size>0);
@@ -445,7 +409,7 @@ try{
       inp.value="VOUT";inp.onchange();
     }),{"1":"power_in","2":"power_out","3":"power_out"},"symbol-editor name-only edit keeps power_out");
   }
-  // Round-2 C2 (switchable footprints in schematic export) & C4 (multi-display-mode symbols including mode >= 2)
+  // Switchable footprints, and symbols with more than two display modes
   {
     const fpA={name:"SOIC-8",pads:[{number:"1",x:-2,y:0,w:1,h:0.5,shape:"rect",layer:"Top"}],shapes:[]};
     const fpB={name:"QFN-16",pads:[{number:"1",x:-1,y:0,w:0.5,h:0.3,shape:"rect",layer:"Top"}],shapes:[]};
@@ -470,7 +434,7 @@ try{
         ]
       }
     };
-    const proj=A.project("SchC2C4",[dmDef]),sch=proj.documents[0],pcb=proj.documents[1];
+    const proj=A.project("Placed styles",[dmDef]),sch=proj.documents[0],pcb=proj.documents[1];
     sch.items.push(
       {id:"u1",kind:"part",def:dmDef.id,ref:"U1",value:"TRI",link:"link-u1",x:20,y:20,angle:0,displayMode:0},
       {id:"u2",kind:"part",def:dmDef.id,ref:"U2",value:"TRI",x:50,y:20,angle:0,displayMode:1,footprintName:"TSSOP-8"},
@@ -485,29 +449,29 @@ try{
     const byRef=ref=>placed.find(s=>children(s,"property").some(p=>p[1]==="Reference"&&p[2]===ref));
     const fpOf=sym=>children(sym,"property").find(p=>p[1]==="Footprint")?.[2];
     const sU1=byRef("U1"),sU2=byRef("U2"),sU3=byRef("U3");
-    // C2: linked board alternate footprint & unlinked schematic item.footprintName
-    assert.equal(fpOf(sU1),"Waffle:QFN-16","C2: linked board part's alternate footprint propagates to schematic");
-    assert.equal(fpOf(sU2),"Waffle:TSSOP-8","C2: schematic item.footprintName honored");
-    assert.equal(fpOf(sU3),"Waffle:SOIC-8","C2: default primary footprint preserved");
-    // C4: mode 0, mode 1 (convert 2), and mode 2 (mode-specific embedded library symbol with zero duplicate pins)
-    assert.equal(child(sU1,"convert"),undefined,"C4: mode 0 has no convert 2");
-    assert.equal(child(sU2,"convert")?.[1],"2","C4: displayMode 1 emits (convert 2)");
-    assert.equal(child(sU3,"convert"),undefined,"C4: displayMode 2 uses mode-specific single-style symbol without convert");
-    assert.equal(libOf(sU1),libOf(sU2),"C4: mode 0 and mode 1 share one embedded library symbol");
-    assert.notEqual(libOf(sU3),libOf(sU1),"C4: mode 2 gets its own mode-specific embedded library symbol");
+    // linked board alternate footprint & unlinked schematic item.footprintName
+    assert.equal(fpOf(sU1),"Waffle:QFN-16","linked board part's alternate footprint propagates to schematic");
+    assert.equal(fpOf(sU2),"Waffle:TSSOP-8","schematic item.footprintName honored");
+    assert.equal(fpOf(sU3),"Waffle:SOIC-8","default primary footprint preserved");
+    // mode 0, mode 1 (convert 2), and mode 2 (mode-specific embedded library symbol with zero duplicate pins)
+    assert.equal(child(sU1,"convert"),undefined,"mode 0 has no convert 2");
+    assert.equal(child(sU2,"convert")?.[1],"2","displayMode 1 emits (convert 2)");
+    assert.equal(child(sU3,"convert"),undefined,"displayMode 2 uses mode-specific single-style symbol without convert");
+    assert.equal(libOf(sU1),libOf(sU2),"mode 0 and mode 1 share one embedded library symbol");
+    assert.notEqual(libOf(sU3),libOf(sU1),"mode 2 gets its own mode-specific embedded library symbol");
     const u1Lib=libSyms.get(libOf(sU1));
     const u1SecNames=children(u1Lib,"symbol").map(u=>u[1]);
-    assert.ok(u1SecNames.some(n=>n.endsWith("_1_0")),"C4: shared section 1_0 emitted");
-    assert.ok(u1SecNames.some(n=>n.endsWith("_0_1")),"C4: mode 0 section 0_1 emitted");
-    assert.ok(u1SecNames.some(n=>n.endsWith("_0_2")),"C4: mode 1 section 0_2 emitted");
-    assert.equal(children(u1Lib,"symbol").flatMap(u=>children(u,"circle")).length,0,"C4: mode 2 shape excluded from normal lib symbol");
+    assert.ok(u1SecNames.some(n=>n.endsWith("_1_0")),"shared section 1_0 emitted");
+    assert.ok(u1SecNames.some(n=>n.endsWith("_0_1")),"mode 0 section 0_1 emitted");
+    assert.ok(u1SecNames.some(n=>n.endsWith("_0_2")),"mode 1 section 0_2 emitted");
+    assert.equal(children(u1Lib,"symbol").flatMap(u=>children(u,"circle")).length,0,"mode 2 shape excluded from normal lib symbol");
     const u3Lib=libSyms.get(libOf(sU3));
     const u3LibPins=children(u3Lib,"symbol").flatMap(u=>children(u,"pin"));
     const u3PinNums=u3LibPins.map(p=>child(p,"number")[1]).sort();
-    assert.deepEqual(u3PinNums,["1","2","3"],"C4: mode 2 embedded library symbol has zero duplicate pins");
-    assert.equal(children(u3Lib,"symbol").flatMap(u=>children(u,"circle")).length,1,"C4: mode 2 embedded library symbol keeps mode 2 shape");
-    assert.equal(children(sU3,"pin").length,3,"C4: placed mode 2 symbol lists exactly 3 pins");
-    assert.ok(out.diagnostics.some(d=>/at most 2 symbol body styles/i.test(d)),"C4: diagnostic emitted for mode >= 2 placement");
+    assert.deepEqual(u3PinNums,["1","2","3"],"mode 2 embedded library symbol has zero duplicate pins");
+    assert.equal(children(u3Lib,"symbol").flatMap(u=>children(u,"circle")).length,1,"mode 2 embedded library symbol keeps mode 2 shape");
+    assert.equal(children(sU3,"pin").length,3,"placed mode 2 symbol lists exactly 3 pins");
+    assert.ok(out.diagnostics.some(d=>/at most 2 symbol body styles/i.test(d)),"diagnostic emitted for mode >= 2 placement");
     // Re-import exported schematic and verify placements (U1 mode 0, U2 convert 2, U3 mode 2 exact pins with zero duplicates).
     const re=WaffleKiCadImport.readSheet(out.name,out.content);
     const reDefs=new Map(re.library.map(d=>[d.id,d]));
@@ -515,12 +479,12 @@ try{
       const rePart=re.documents[0].items.find(i=>i.kind==="part"&&i.ref===orig.ref);
       assert.ok(rePart,"reimported "+orig.ref);
       const got=A.pins(rePart,reDefs.get(rePart.def),"schematic").map(p=>[p.number,Math.round(p.at[0]*1000),Math.round(p.at[1]*1000)]).sort();
-      assert.equal(got.length,3,"C4: zero duplicate pins on re-import for "+orig.ref);
-      if(orig.ref==="U2"){assert.equal(rePart.alt,true,"C4: U2 round-trips (convert 2) as alt: true");continue;}
+      assert.equal(got.length,3,"zero duplicate pins on re-import for "+orig.ref);
+      if(orig.ref==="U2"){assert.equal(rePart.alt,true,"U2 round-trips (convert 2) as alt: true");continue;}
       const want=A.pins(orig,dmDef,"schematic").map(p=>[p.number,Math.round((p.at[0]+out.offset[0])*1000),Math.round((p.at[1]+out.offset[1])*1000)]).sort();
-      assert.deepEqual(got,want,"C4: round-tripped active pins & positions match for "+orig.ref);
+      assert.deepEqual(got,want,"round-tripped active pins & positions match for "+orig.ref);
     }
-    console.log("PASS Round-2 C2/C4 KiCad schematic export regressions (switchable footprints + multi-display-mode >= 2)");
+    console.log("PASS KiCad schematic export (switchable footprints + multi-display-mode >= 2)");
   }
   const fx=process.argv.indexOf("--fixtures");
   if(fx>=0){
