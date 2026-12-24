@@ -392,10 +392,19 @@ async function test(browser) {
     // A stack from a file keeps what is drawn on the board, and says so.
     const drawn = await stack();
     await page.evaluate(() => { const h = WaffleNavHost, {layers} = WaffleStackup.preset(2);
-      WaffleStackupUI.open({doc: h.doc(), project: h.project(), defs: h.defs(), edit: h.edit, info: h.info, importStackup: {stackup: {version: 1, layers}, warnings: []}}); });
-    await dialog.waitFor(); assert.match(await status(dialog), /regions, bend lines and stiffeners stay/); await save();
+      WaffleStackupUI.open({doc: h.doc(), project: h.project(), defs: h.defs(), edit: h.edit, info: h.info, importStackup: {stackup: {version: 1, layers}, warnings: ["First note.", "Second note."]}}); });
+    await dialog.waitFor(); assert.match(await status(dialog), /regions, bend lines and stiffeners stay/);
+    await dialog.getByText("First note. Second note.").waitFor(); await save();
     const kept = await stack();
     assert.deepEqual([kept.regions, kept.bends, kept.stiffeners], [drawn.regions, drawn.bends, drawn.stiffeners]); assert.ok(!kept.layers.some(l => l.type === "Coverlay"));
+    // Merged into one region the bend still follows the outline, and a save keeps what a newer version wrote.
+    await page.evaluate(() => { const st = WaffleNavHost.doc().stackup; Object.assign(st.main ||= {name: "Main", flex: false}, {tone: 1}); st.bends[0].tone = 2; WaffleStackup.touch(WaffleNavHost.doc()); });
+    await open("Board regions"); assert.ok(await dialog.getByRole("columnheader", {name: "Minimum radius", exact: true}).isVisible());
+    await press("Return to one region on the main stack"); await regionCount(1); await save();
+    const merged = await stack();
+    assert.deepEqual([merged.regions.length, merged.main.tone, merged.bends[0].tone], [1, 1, 2]);
+    assert.equal(await page.evaluate(() => { const h = WaffleNavHost, d = structuredClone(h.doc()), top = Math.max(...d.outline.map(p => p[1])); d.outline = d.outline.map(([x, y]) => [x, y === top ? y + 3 : y]);
+      const b = WaffleRigidFlex.regionsResolved(d, h.defs()).bends[0]; return Math.max(b.a[1], b.b[1]) - top; }), 3);
   });
 
   await section(browser, "Place support components", async page => {
