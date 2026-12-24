@@ -2142,6 +2142,46 @@ globalThis.WafflePolygonPour=(()=>{
       }
       return at;
     }
+    // ---- A kept group of one shape. Its records are nearly always its ring's edges in order, each as it is
+    // or each turned round, or none (the copper is the same on both sides), and the shape comes with every
+    // solve. So a small number is kept, not records: which of the three (form 1 none, 2 as it is, 3 turned)
+    // and the place of its metrics in loneMetrics, in 15 bits for the ordinary split and 15 above them for
+    // the snap round, 0 where that was not solved (30 bits: a Map holds it without an object). It is made
+    // only where the rows loneRows gives are the records word for word; any other group keeps its records.
+    const loneMetrics=[null],loneMetricsAt=new Map(),LONE_BITS=15;
+    function loneRows(shape,turned,index,out,at){
+      const {ring,tags}=shape,n=ring.length;
+      for(let a=0;a<n;a+=2){
+        const b=a+2===n?0:a+2,u=turned?b:a,v=turned?a:b;
+        out[at]=index;out[at+1]=ring[u];out[at+2]=ring[u+1];out[at+3]=ring[v];out[at+4]=ring[v+1];out[at+5]=tags?tags[a>>1]:-1;at+=6;
+      }
+      return at;
+    }
+    // `code` with the result r of this round in it, or 0 where r is to be kept as records.
+    function loneCode(r,shape,snap,code){
+      const E=r.edges,n=E.length;let form=n?0:1;
+      // (a ring that crosses itself: its entry says that the snap round is needed)
+      if(!snap&&r.metrics[0]===13)return 0;
+      if(n&&n===3*ringWords(shape)){
+        if(packScratch.length<n)packScratch=new Int32Array(n);
+        for(let turned=0;turned<2&&!form;turned++){
+          loneRows(shape,turned,0,packScratch,0);
+          let i=0;while(i<n&&packScratch[i]===E[i])i++;
+          if(i===n)form=2+turned;
+        }
+      }
+      if(!form)return 0;
+      const name=r.metrics.join();let m=loneMetricsAt.get(name);
+      if(m===undefined){
+        if(loneMetrics.length===1<<LONE_BITS-2)return 0;
+        loneMetricsAt.set(name,m=loneMetrics.length);loneMetrics.push(r.metrics);
+      }
+      return code|(form|m<<2)<<(snap?LONE_BITS:0);
+    }
+    function loneResult(code,shape,snap){
+      const c=snap?code>>>LONE_BITS:code&(1<<LONE_BITS)-1,form=c&3;
+      return form?{lone:shape,turned:form===3,words:form===1?0:3*ringWords(shape),metrics:loneMetrics[c>>2]}:null;
+    }
     const keptWords=r=>r.edges?r.edges.length:r.words;
     const rowsOf=r=>r.edges||(()=>{const out=new Int32Array(r.words);unpackRows(r.packed,out,0,null);return out;})();
     // A batch first tests the ordinary split. Once any group witnesses a
@@ -2188,6 +2228,12 @@ globalThis.WafflePolygonPour=(()=>{
         // order while its own inputs and surrounding winding stay identical.
         const shapes=part.shapes,key=content?keys[i]:shapes[0];
         let entry=cache.next.get(key)||cache.previous.get(key);
+        // A group of one shape goes by a number (loneCode).
+        const lone=content&&shapes.length===1?shapes[0]:null,code=typeof entry==="number"?entry:0;
+        if(code){
+          const r=loneResult(code,lone,snap);if(r){cache.next.set(key,code);return r;}
+          entry=undefined;
+        }
         // Digests and boxes serve windows alone: a window's component has WIN_MIN shapes and its donor
         // half of them (donorOf), so a smaller component keeps neither.
         const windowed=content&&shapes.length>=WIN_MIN/2;
@@ -2212,6 +2258,9 @@ globalThis.WafflePolygonPour=(()=>{
             if(!snap)entry.natural=true;
           }else{
             result=solve();if(!result)return null;
+            if(lone&&!entry.ordinary&&!entry.snapped){
+              const c=loneCode(result,lone,snap,code);if(c){cache.next.set(key,c);return loneResult(c,lone,snap);}
+            }
             const stuck=result.stuck;
             result=keptRows(result);
             // A forced snap cannot establish whether the ordinary split worked.
@@ -2270,7 +2319,8 @@ globalThis.WafflePolygonPour=(()=>{
       }
       const out=new Int32Array(length);let at=0;
       for(let i=0;i<results.length;i++){
-        const {edges,packed}=results[i],{indices}=groups[i];
+        const {edges,packed,lone,turned,words}=results[i],{indices}=groups[i];
+        if(lone){if(words)at=loneRows(lone,turned,indices[0],out,at);continue;}
         if(packed){at=unpackRows(packed,out,at,indices);continue;}
         out.set(edges,at);
         for(let j=0;j<edges.length;j+=6)out[at+j]=indices[edges[j]];
@@ -5224,7 +5274,8 @@ globalThis.WafflePolygonPour=(()=>{
       }
       a=Math.imul(a^place,16777619);b=Math.imul(b^place,0x5bd1e995);b^=b>>>15;
     }
-    return {ids,pattern:ids.length?(a>>>0)*2097152+((b>>>0)>>>11):0};
+    // (a copy: the pushed array has room for 17)
+    return {ids:ids.slice(),pattern:ids.length?(a>>>0)*2097152+((b>>>0)>>>11):0};
   }
   // The inputs of a solve, grouped by content: an input's key is a number made from its ring, class,
   // sign, tag pattern and the values of its arcs (equal inputs have equal keys; areaDifference compares
@@ -5240,28 +5291,21 @@ globalThis.WafflePolygonPour=(()=>{
         for(let i=0;i<words;i++){const x=ring[i];a=Math.imul(a^x,16777619);b=Math.imul(b^x,0x5bd1e995);b^=b>>>15;}
         info.h1=a;info.h2=b;indexedPrimitives+=words/2;
       }
-      // The key is made again only when the class, sign, tags or the values of their arcs differ
-      // from the ones it was made with (a kept shape's tags are always its own).
-      const v=info.arcValues;
-      let same=!!v&&(kept||info.tags===shape.tags)&&info.cls===shape.cls&&info.sign===shape.sign&&v.length===3*arcIds.length;
-      for(let i=0;same&&i<arcIds.length;i++){const t=3*arcIds[i];same=v[3*i]===arcs[t]&&v[3*i+1]===arcs[t+1]&&v[3*i+2]===arcs[t+2];}
-      if(!same){
-        const values=new Array(3*arcIds.length);
-        let a=info.h1,b=info.h2;
-        const mix=x=>{a=Math.imul(a^x,16777619);b=Math.imul(b^x,0x5bd1e995);b^=b>>>15;};
-        mix(shape.cls|0);mix(shape.sign|0);mix(pattern/2097152|0);mix(pattern|0);
-        for(let i=0;i<arcIds.length;i++)for(let j=0;j<3;j++){
-          const x=arcs[3*arcIds[i]+j];values[3*i+j]=x;
-          areaBits[0]=x===0?0:x!==x?NaN:x;mix(areaWords[0]);mix(areaWords[1]);
-        }
-        info.shapeKey=(a>>>0)*2097152+((b>>>0)>>>11);
-        info.arcValues=values;if(!kept)info.tags=shape.tags;info.cls=shape.cls;info.sign=shape.sign;
+      // The key is mixed again at every solve, from what is remembered of the ring and the tag pattern. It is not
+      // remembered itself, not even for a kept shape, whose words never change: its tags are numbers in the
+      // solve's own arc table, and the same number can name another arc in the next one.
+      let a=info.h1,b=info.h2;
+      const mix=x=>{a=Math.imul(a^x,16777619);b=Math.imul(b^x,0x5bd1e995);b^=b>>>15;};
+      mix(shape.cls|0);mix(shape.sign|0);mix(pattern/2097152|0);mix(pattern|0);
+      for(let i=0;i<arcIds.length;i++)for(let j=0;j<3;j++){
+        const x=arcs[3*arcIds[i]+j];
+        areaBits[0]=x===0?0:x!==x?NaN:x;mix(areaWords[0]);mix(areaWords[1]);
       }
-      const key=info.shapeKey;
-      const record={shape,arcIds,box:info.box,k:records.length};
-      let group=groups.get(key);
-      if(!group)groups.set(key,group=[]);
-      group.push(record);records.push(record);primitives+=words/2;
+      const key=(a>>>0)*2097152+((b>>>0)>>>11),record={shape,arcIds,box:info.box,k:records.length};
+      // (most groups are of one record: an array made with it has room for one, a pushed one for 17)
+      const group=groups.get(key);
+      if(group)group.push(record);else groups.set(key,[record]);
+      records.push(record);primitives+=words/2;
     }
     return {groups,records,primitives,indexedPrimitives,arcs};
   }
