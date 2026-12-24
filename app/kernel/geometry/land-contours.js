@@ -79,6 +79,35 @@ globalThis.WaffleLandContours=(()=>{
     }
     return out;
   }
+  // The spine of a pad, in its part's frame or its own: the largest circles inside the land have their centres on it. A
+  // point for a round, square or free-form land, else a line along the longer side. {axis: [a, b], r}, or null without a land.
+  function spine(p, part) {
+    const L = WaffleResolvedLand, land = L.geometry(p);
+    if (!land) return null;
+    const {at, angle, mirror} = L.place(land, part), {core, r} = L.core({...land, shape: land.w === land.h || land.shape === "custom" ? "circle" : "obround", r: Math.min(land.w, land.h) / 2}, at, angle, mirror);
+    return {axis: [core[0], core.at(-1)], r};
+  }
+  // The circle a teardrop is drawn from, where the path of a track that starts on a land leaves it (teardrops.js draws
+  // it, the flex rules ask whether one fits): the largest inside the land with its centre c on the straight piece the
+  // track leaves by, no farther than 2 r from the land's edge. {c, u: the direction, r, room: the length of that piece
+  // from c, edge: how far from c it leaves the land}, or null when the path does not start on the land or never leaves it.
+  function taper({axis: [a, b], r}, points) {
+    const G = WaffleGeometry, off = p => G.pointSegmentDistance(p, a, b);
+    if (!(off(points[0]) < r)) return null;
+    const n = points.findIndex(p => off(p) >= r);
+    if (n < 1) return null;
+    const p = points[n - 1], q = points[n], len = Math.hypot(q[0] - p[0], q[1] - p[1]), u = [(q[0] - p[0]) / len, (q[1] - p[1]) / len];
+    const at = s => [p[0] + u[0] * s, p[1] + u[1] * s], along = e => (e[0] - p[0]) * u[0] + (e[1] - p[1]) * u[1], beside = e => (e[0] - p[0]) * u[1] - (e[1] - p[1]) * u[0];
+    if (a[0] === b[0] && a[1] === b[1]) return {c: at(along(a)), u, r: r - Math.abs(beside(a)), room: len - along(a), edge: r - Math.abs(beside(a))};
+    // Nearest to the spine is where the line crosses it, or beside one of its ends; of equals, the one nearer the edge.
+    const da = beside(a), db = beside(b), spots = [along(a), along(b)];
+    if (da * db < 0) spots.push(along(a) + (along(b) - along(a)) * da / (da - db));
+    let near = 0, far = len, s = -Infinity, best = Infinity;
+    for (const k of spots) { const d = off(at(k)); if (d < best - 1e-9 || d < best + 1e-9 && k > s) { s = k; best = Math.min(best, d); } }
+    while (far - near > 1e-6) { const m = (near + far) / 2; if (off(at(m)) < r) near = m; else far = m; }
+    s = Math.max(s, far - 2 * r);
+    return {c: at(s), u, r: r - off(at(s)), room: len - s, edge: far - s};
+  }
   function ellipseSegment({land,at,angle,mirror}, a, b) {
     const A = Waffle, L = WaffleResolvedLand, G = WaffleGeometry;
     const rx = land.w / 2, ry = land.h / 2;
@@ -525,5 +554,5 @@ globalThis.WaffleLandContours=(()=>{
     }
     return hits;
   }
-  return Object.freeze({aperture,outline,film:WaffleResolvedLand.film,expand:expandPad,offsetPoly,placedCopper,contactBox,copperLookup,segmentDistance,strokeContact,isFilledVia,padContains,angleAt,acuteAnglesGen,acuteAngles,viasUnderSmd});
+  return Object.freeze({aperture,outline,film:WaffleResolvedLand.film,expand:expandPad,offsetPoly,placedCopper,spine,taper,contactBox,copperLookup,segmentDistance,strokeContact,isFilledVia,padContains,angleAt,acuteAnglesGen,acuteAngles,viasUnderSmd});
 })();

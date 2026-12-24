@@ -76,7 +76,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `flex_setup` | edit | document_id, changes | Flex and rigid-flex boards: split the board into regions and give each a substack, and add, edit or delete bend lines and stiffeners. Without changes it lists the substacks, regions, bends (zone width, minimum radius) and stiffeners. The changes run in order as one edit; if one is refused, none is made. stackup_propose makes the flex substack (polyimide, coverlay, adhesive). |
 | `export_dxf` | read | document_id, layers, units, outline, holes, origin, output_dir, report_page | Export the board outline, cutouts and chosen layers as DXF into <project>-outputs/dxf. |
 | `panel_report` | read | panel_id, document_id, preset, fab_profile, date | Read-only panel report: size, boards and their positions, tabs, mouse bites, V-score lines, the approximate panel check (tabs on components or edge connectors, V-score through components, overhangs, gaps, fab limits) and the output files. Without a panel it reports what panel_setup would make. |
-| `panel_setup` | edit | panel_id, document_id, preset, params, name, new, fill, date | Create or change a panel that stays linked to its boards: a preset (jlc-vscore-2x2, mousebite-5mm-rails, frame-mousebite, assembly-frame, proto-pair), parameters (separate X/Y gaps, alternating rotation, dragged tab positions, copper thieving, routing-bit fillets, mixed-board cells) and fill (most boards within a panel size). Finishes as a proposal like every edit. |
+| `panel_setup` | edit | panel_id, document_id, preset, params, name, new, fill, date | Create or change a panel that stays linked to its boards: a preset (jlc-vscore-2x2, mousebite-5mm-rails, frame-mousebite, assembly-frame, proto-pair, flex-frame), parameters (separate X/Y gaps, alternating rotation, dragged tab positions, copper thieving, routing-bit fillets, mixed-board cells) and fill (most boards within a panel size). Finishes as a proposal like every edit. |
 | `repour` | alias | arguments of `pour_polygons` | Runs the `pour_polygons` tool. |
 | `annotate` | alias | arguments of `annotate` | Runs the `annotate` tool. |
 | `drc` | alias | arguments of `run_drc` | Runs the `run_drc` tool. |
@@ -461,7 +461,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `open` | Open… | file, toolbar | `open_project` |
 | `output-jobs` | Release… | file | `run_output_job` |
 | `pan` | Pan | toolbar | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `pan-hold` | Pan while held | shell/commands-keymap/keymap.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
+| `pan-hold` | Pan (hold and drag) | shell/commands-keymap/keymap.js | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
 | `panelize` | Panelize… | tools | `panelize` |
 | `paste` | Paste | edit | interactive only: system clipboard; covered by duplicate and add_items. |
 | `paste-array` | Paste array… | edit | `run_command` `duplicate` |

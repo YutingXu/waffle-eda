@@ -3,13 +3,16 @@
 // stacked traces, track ends in bend zones, bend-to-rigid transition, stiffener gap,
 // overlapping bend zones, bend lines that cannot fold, and coverlay webs.
 const assert=require("node:assert/strict");
-for(const m of ["model","vectorize","pcb-text-rich","pcb-text","board-shape","rules","impedance","stackup","rigid-flex","flex-drc","mask-openings"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+for(const m of ["model","vectorize","pcb-text-rich","pcb-text","board-shape","rules","impedance","stackup","rigid-flex","flex-drc","mask-openings","polygon-pour"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const S=WaffleStackup,RF=WaffleRigidFlex,R=WaffleRules,A=Waffle;
 const TYPES=["flexRouting","flexBuild"];
 
-function board(){
+// Rigid ends and a flex tail on Top and Bottom. With two layers the flex core runs on through the rigid ends; with
+// four the flex layers are not neighbours there, which is a finding of its own.
+function board(layers=4){
   const doc=A.sheet("pcb","Flex");doc.outline=[[0,0],[100,0],[100,30],[0,30]];
-  const st=S.preset(4);delete st.derived;
+  const st=S.preset(layers);delete st.derived;
+  if(layers===2)st.layers.find(l=>l.type==="Dielectric").thickness=.05;
   const cu=st.layers.filter(S.isCopper);
   st.substacks=[{id:"flex",name:"Flex",flex:true,layers:S.flexLayers(["Top","Bottom"],cu)},
     {id:"flex-stiff",name:"Flex + stiffener",flex:true,layers:[...S.flexLayers(["Top","Bottom"],cu),{type:"Stiffener",name:"Bottom Stiffener",material:"FR-4",thickness:.3}]}];
@@ -26,7 +29,7 @@ assert.ok(R.categories.includes("Rigid-Flex"));
 
 // A clean flex tail: perpendicular continuous tracks, teardrops, bend far from rigid.
 {
-  const doc=board();RF.addBend(doc,{a:[45,0],b:[45,30],angle:90,radius:2,name:"B1"});
+  const doc=board(2);RF.addBend(doc,{a:[45,0],b:[45,30],angle:90,radius:2,name:"B1"});
   doc.items.push({id:"t1",kind:"track",net:"A",points:[[20,10],[55,10]],width:.2,layer:"Top"},
     {id:"t2",kind:"track",net:"B",points:[[20,12],[55,12]],width:.2,layer:"Bottom"});
   const out=R.drc(doc,new Map(),rules,{types:TYPES});
@@ -45,7 +48,7 @@ assert.ok(R.categories.includes("Rigid-Flex"));
     {id:"td",kind:"graphic",layer:"Top",net:"W",points:[[40.6,26.8],[39.5,26.9],[39.5,27.1],[40.6,27.2]],closed:true,fill:true,width:0,teardrop:true,teardropTrack:"toVia2",teardropAnchor:"v2",groupId:"teardrop:v2"},
     T("wide",[[38,29],[41,29]],"Top","X",.8),{id:"v3",kind:"via",x:41,y:29,diameter:.8,drill:.4,net:"X"}); // as wide as the land
   const out=R.drc(doc,new Map(),rules,{types:["flexRouting"]}),by=out.violations.map(v=>[v.id,v.severity||"error"]).sort();
-  assert.deepEqual(by,[["stackTop","warning"],["stub","warning"],["toVia","error"]]);
+  assert.deepEqual(by,[["stackTop","warning"],["stub","warning"],["toVia","warning"]]);
   assert.match(out.violations.find(v=>v.id==="stackTop").detail,/I-beam/);
   // Turning the options off clears them.
   const off=JSON.parse(JSON.stringify(rules)),r=off.list.find(x=>x.type==="flexRouting");r.requireTeardrops=false;r.staggerLayers=false;r.bendTermination=false;
@@ -71,12 +74,23 @@ assert.ok(R.categories.includes("Rigid-Flex"));
 }
 // Coverlay webs: two pads 0.15 mm apart after the 0.1 mm opening growth.
 {
-  const doc=board();
+  const doc=board(2);
   const fp={id:"fp",name:"FPC",footprint:{shapes:[],pads:[{x:0,y:0,w:.6,h:1.5,number:"1",shape:"rect",layer:"Top"},{x:.95,y:0,w:.6,h:1.5,number:"2",shape:"rect",layer:"Top"},{x:3,y:0,w:.6,h:1.5,number:"3",shape:"rect",layer:"Top"}]}};
   doc.items.push({id:"J1",kind:"part",def:"fp",ref:"J1",value:"",x:45,y:15,angle:0,pinNets:{}});
   const out=R.drc(doc,new Map([["fp",fp]]),rules,{types:["flexBuild"]});
   assert.deepEqual(out.violations.map(v=>[v.id,v.severity]),[["J1","warning"]]);
   assert.match(out.violations[0].detail,/0\.150 mm of coverlay/);
+}
+// A region left with little coverlay is reported once for its side; beside a solder mask, artwork on the mask layer opens none.
+{
+  const cover=(id,x0,x1)=>({id,kind:"graphic",layer:"Top mask",closed:true,fill:true,width:0,points:[[x0,-1],[x1,-1],[x1,31],[x0,31]]});
+  const drc=doc=>R.drc(doc,new Map(),rules,{types:["flexBuild"]}).violations.filter(v=>v.title.startsWith("Coverlay")).map(v=>[v.title,v.severity,v.detail]);
+  const rigidFlex=board();rigidFlex.items.push(cover("c",29,71));assert.deepEqual(drc(rigidFlex),[]);
+  const fpc=A.sheet("pcb","FPC");fpc.outline=[[0,0],[100,0],[100,30],[0,30]];
+  fpc.stackup=S.normalize({version:1,main:{name:"FPC",flex:true},layers:S.flexLayers(["Top","Bottom"],S.preset(2).layers.filter(S.isCopper))});
+  fpc.items.push(cover("c",0,74));assert.deepEqual(drc(fpc),[]);
+  fpc.items[0]=cover("c",0,80);const [found,...more]=drc(fpc);
+  assert.deepEqual(more,[]);assert.deepEqual(found.slice(0,2),["Coverlay on Board (Top)","warning"]);assert.match(found[2],/leave 20% of the coverlay/);
 }
 // A track passing a back-drilled via on its back-drilled layer does not need a teardrop there.
 {
@@ -213,5 +227,67 @@ const ids=list=>[...new Set(list.map(v=>v.id))].sort();
   const time=n=>{const doc=board();for(let i=0;i<n;i++){const y=1+(i%70)*.4,x=31+Math.floor(i/70)*.4;doc.items.push(track("p"+i,[[x,y],[x+.4,y]],i%2?"Top":"Bottom","N"+i%70,.1));}const t=process.cpuUsage();R.drc(doc,new Map(),rules,{types:["flexRouting"]});const u=process.cpuUsage(t);return (u.user+u.system)/1000;};
   time(500);const small=Math.min(time(1500),time(1500)),large=Math.min(time(6000),time(6000));
   assert.ok(large<small*10+50,"6000 tracks "+large.toFixed(0)+" ms against "+small.toFixed(0)+" ms for 1500");
+}
+{
+  // Copper layers that follow each other in the flex are neighbours in the rigid part, as far apart as there.
+  const stacks=doc=>run(doc,["flexBuild"]).filter(v=>v.check==="stackup");
+  assert.deepEqual(stacks(board(2)),[]);
+  const apart=stacks(board(4));assert.equal(apart.length,1);assert.match(apart[0].detail,/not neighbours in the rigid part; it has 2 copper layers between them/);
+  const thick=board(2);thick.stackup.layers.find(l=>l.type==="Dielectric").thickness=1.04;
+  assert.match(stacks(thick)[0].detail,/the flex has 50 µm between these layers and the rigid part 1040 µm/);
+}
+{
+  // A part across the border of a rigid and a flex region; beside it, and over two flex regions, none.
+  const fp={id:"r",name:"R",footprint:{shapes:[],pads:[-1,1].map((x,k)=>({x,y:0,w:.5,h:.5,number:String(k+1),shape:"rect",layer:"Top"}))}};
+  const doc=board(2);for(const [id,x] of [["on",30.2],["rigid",27],["flex",33],["flexes",60]])doc.items.push({id,kind:"part",def:"r",ref:id,value:"",x,y:15,angle:0,pinNets:{}});
+  const got=run(doc,["stiffener"],new Map([["r",fp]])).filter(v=>v.check==="border");
+  assert.deepEqual(got.map(v=>[v.id,v.severity]),[["on","warning"]]);assert.match(got[0].title,/^Component on across /);
+}
+{
+  // Track ends in a bend zone: only copper that stops there, or changes width, is told.
+  const doc=board();RF.addBend(doc,{a:[45,0],b:[45,30],angle:90,radius:2,name:"Bend 1"});
+  const pieces=(id,y,gap,width=.2)=>doc.items.push(track(id+"1",[[35,y],[45,y]],"Top",id),track(id+"2",[[45+gap,y],[55,y]],"Top",id,width));
+  pieces("same",3,0);pieces("micron",6,.004);pieces("wider",9,0,.4);pieces("apart",12,.5);
+  doc.items.push(track("main",[[35,15],[55,15]],"Top","T"),track("tee",[[45,15.003],[45,18]],"Top","T"),track("deadEnd",[[35,21],[45,21]],"Top","D"),
+    track("pour",[[35,25],[45,25]],"Top","G"),region("area",44,24,3,2));
+  const got=run(doc,["flexRouting"]).filter(v=>v.check==="end"||v.check==="width").map(v=>v.id+" "+v.check).sort();
+  assert.deepEqual(got,["apart1 end","apart2 end","deadEnd end","tee end","wider1 width"]);
+  assert.match(run(doc,["flexRouting"]).find(v=>v.id==="deadEnd").title,/ in Bend 1$/);
+}
+// Teardrops against a reference that walks each track in small steps and asks the drawn shapes for copper beside it.
+// After Tools > Teardrops, what is left has a reason.
+{
+  for(const m of ["router","teardrops"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+  let seed=11;const rnd=()=>(seed=(seed*1103515245+12345)&0x7fffffff)/0x7fffffff;let real=0,left=0,made=0;
+  const inPad=(p,q)=>{const a=-(p.angle||0)*Math.PI/180,x=q[0]-p.x,y=q[1]-p.y,X=Math.abs(x*Math.cos(a)-y*Math.sin(a)),Y=Math.abs(x*Math.sin(a)+y*Math.cos(a));
+    if(p.shape==="rect")return X<=p.w/2&&Y<=p.h/2;const r=Math.min(p.w,p.h)/2;return Math.hypot(Math.max(0,X-p.w/2+r),Math.max(0,Y-p.h/2+r))<=r;};
+  for(let n=0;n<40;n++){
+    const doc=board(),pads=[];
+    for(let k=0;k<4;k++){
+      const long=rnd()<.6,pad={id:"p"+k,kind:"pad",number:String(k),x:38+k*5,y:15,w:long?2.4:.8,h:.8,shape:rnd()<.5?"rect":"round",angle:[0,90,30][Math.floor(rnd()*3)],layer:"Top",net:"N"+k};
+      const off=(rnd()-.5)*(long?1.4:.2),t=(pad.angle||0)*Math.PI/180,edge=rnd()<.2,a=edge?t:rnd()*2*Math.PI,side=edge?.34:0,len=rnd()<.15?.1:2;
+      const from=[pad.x+Math.cos(t)*off-Math.sin(t)*side,pad.y+Math.sin(t)*off+Math.cos(t)*side];
+      pads.push(pad);doc.items.push(pad,track("t"+k,[from,[from[0]+Math.cos(a)*len,from[1]+Math.sin(a)*len]],"Top",pad.net,.1+rnd()*.2));
+    }
+    const told=()=>run(doc,["flexRouting"]).filter(v=>v.check==="teardrop"),want=[];
+    pads.forEach((pad,k)=>{const {points:[a,b]}=doc.items.find(i=>i.id==="t"+k);for(let s=0;s<=1;s+=.001)if(!inPad(pad,[a[0]+(b[0]-a[0])*s,a[1]+(b[1]-a[1])*s])){want.push(["t"+k,[a[0]+(b[0]-a[0])*s,a[1]+(b[1]-a[1])*s]]);break;}});
+    const got=told();assert.deepEqual(got.map(v=>v.id).sort(),want.map(w=>w[0]).sort(),"board "+n);
+    for(const [id,at] of want){const v=got.find(v=>v.id===id);assert.ok(Math.hypot(v.at[0]-at[0],v.at[1]-at[1])<.01,"board "+n+": "+id+" is marked where the track leaves the pad");}
+    real+=want.length;
+    const plan=WaffleTeardrops.plan(doc,new Map(),{clearance:false});doc.items.push(...plan.add);made+=plan.add.length;
+    assert.deepEqual(R.staleTeardrops(doc,new Map()),[],"board "+n+": no fresh teardrop is stale");
+    // Each one made widens its track outside the pad.
+    for(const d of plan.add){const pad=pads.find(p=>p.id===d.teardropAnchor);assert.ok(d.points.some(q=>!inPad(pad,q)),"board "+n+": the teardrop reaches past its pad");}
+    for(const v of told()){left++;assert.match(v.detail,/nearer its middle|bends too soon/,"board "+n+": "+v.detail);}
+  }
+  assert.ok(real>100&&made>70&&left>0,JSON.stringify({real,made,left}));
+  // Copper of the net that covers the joint widens it, whatever drew it; copper of another net does not.
+  const doc=board(),via=y=>({id:"v"+y,kind:"via",x:41,y,diameter:.8,drill:.4,net:"G"});
+  doc.items.push(via(5),track("free",[[41,5],[46,5]],"Top","G"),via(10),track("covered",[[41,10],[46,10]],"Top","G"),region("area",40.8,9,2,2),
+    via(15),track("inside",[[41,15],[41.2,15]],"Top","G"),via(20),track("other",[[41,20],[46,20]],"Top","G"),{...region("foreign",41.3,19,2,2),net:"X"});
+  assert.deepEqual(run(doc,["flexRouting"]).filter(v=>v.check==="teardrop").map(v=>v.id).sort(),["free","other"]);
+  // A teardrop is not solid copper, one from an imported file included.
+  doc.items.push({...region("imported",25,20,1,1),groupId:"teardrop:imported"});
+  assert.deepEqual(ids(run(doc,["flexCopper"])),["area","foreign"]);
 }
 console.log("flex-drc ok");

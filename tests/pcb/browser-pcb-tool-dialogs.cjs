@@ -427,7 +427,7 @@ async function test(browser) {
     assert.equal(await dialog.locator(".stk-via-svg rect").count() > 0, true, "the via spans are drawn beside them");
     // A flex substack takes the neighbouring copper in the middle.
     await dialog.getByRole("button", {name: "Add a flex substack sharing the two copper layers in the middle of the stack", exact: true}).click();
-    assert.match(await status(dialog), /^Flex 1 added on GND and PWR\. Assign it to a region/);
+    assert.match(await status(dialog), /^Flex 1 added on GND and PWR\. It has 50 µm between them and the main stack \d{3,4} µm; make them equal\. Assign it to a region/);
     await menu("Presets", "Flex · 1 layer (Inner 1)"); assert.equal((await names()).filter(n => /GND|PWR/.test(n)).length, 1);
     await menu("Presets", "Flex · 2 layers (Inner 1, Inner 2)"); assert.equal((await names()).filter(n => /GND|PWR/.test(n)).length, 2);
   });
@@ -441,7 +441,7 @@ async function test(browser) {
     // Nothing is flexible yet, so the way there is named and offered; two layers have none outside the flex.
     assert.match(await status(dialog), /choose New flex… below/);
     await dialog.getByRole("button", {name: "New flex…", exact: true}).focus(); await page.keyboard.press("Enter"); await settle();
-    assert.match(await status(dialog), /^Flex 1 added on Top Layer and Bottom Layer\. The rigid parts then have no copper of their own; for that, start from 4 layers\./);
+    assert.match(await status(dialog), /^Flex 1 added on Top Layer and Bottom Layer\. It has 50 µm between them and the main stack \d{3,4} µm; make them equal\. The rigid parts then have no copper of their own; for that, start from 4 layers\./);
     await field("Substack of Board 2").selectOption("flex-1"); await settle();
     // Adding two bends in one go: the keyboard returns to the first field each time, not into the new row.
     await field("Bend line X1 in mm").focus();

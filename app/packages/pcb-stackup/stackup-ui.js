@@ -281,7 +281,10 @@ globalThis.WaffleStackupUI = (() => {
       let n = subs.length + 1; while (ids.has("flex-" + n)) n++;
       const s = {id:"flex-" + n, name:"Flex " + n, flex:true, rows:flexBuild(refs)};
       subs.push(s); view = s; editingCell = null; selected = s.rows.find(r => r.ref); changed(); paintSubBar(); paintRows();
-      say(s.name + " added on " + refs.map(r => r.layer.name).join(" and ") + ". " + (copperRows().length > 2 ? "" : "The rigid parts then have no copper of their own; for that, start from 4 layers. ") + (tab === "regions" ? "Choose it as a region's substack below." : "Assign it to a region on the Board regions tab."), "");
+      // The flex runs on through the rigid parts, so the main stack needs the same dielectric between these layers (design check flexBuild).
+      const between = (list, own) => {const [i, j] = refs.map(r => list.findIndex(l => own(l) === r)); return Math.round(list.slice(i + 1, j).reduce((sum, l) => sum + l.layer.thickness, 0) * 1000);};
+      const flexCore = between(s.rows, l => l.ref), mainCore = between(rows, l => l);
+      say(s.name + " added on " + refs.map(r => r.layer.name).join(" and ") + ". " + (flexCore === mainCore ? "" : "It has " + flexCore + " µm between them and the main stack " + mainCore + " µm; make them equal. ") + (copperRows().length > 2 ? "" : "The rigid parts then have no copper of their own; for that, start from 4 layers. ") + (tab === "regions" ? "Choose it as a region's substack below." : "Assign it to a region on the Board regions tab."), "");
       if (tab === "regions") paintRegions();
     }
     function deleteSub() {
@@ -962,7 +965,7 @@ globalThis.WaffleStackupUI = (() => {
         if (row.ref && view.rows.filter(r => r.ref).length <= 1) {say("A substack needs at least one copper layer.", "error"); return;}
         drop(row); say(l.name + " removed from " + view.name + ".", ""); return;
       }
-      if (isCopper(l) && copperRows().length <= 2) {say("A board needs at least two copper layers.", "error"); return;}
+      if (isCopper(l) && copperRows().length <= 2) {say("A board needs at least two copper layers. For a one-layer flex, remove the layer from a flex substack and assign that to the board region.", "error"); return;}
       const count = isCopper(l) ? objectsOn(row) : 0;
       if (!count) {
         if (row.orig) moves.delete(row.orig);
@@ -2004,7 +2007,7 @@ globalThis.WaffleStackupUI = (() => {
     d.addEventListener("cancel", closeRequest, true);
     paintViaColumn();
     const why = unreadable(doc), {skipped} = RF.regionsResolved(doc, defs);
-    if (skipped) say("Saved without a usable shape, and dropped when you save: " + skipped + ".", "error");
+    if (skipped) say("Not shown here, and kept when you save, because this version of Waffle cannot read the shape: " + skipped + ".", "error");
     if (why) say(why + " The stack shown is derived from the board, and the saved one can't be changed here.", "error");
     return d;
   }

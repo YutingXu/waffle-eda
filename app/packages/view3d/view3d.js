@@ -14,7 +14,7 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 // built and uploaded on demand while visible and deleted on close.
 // Pressing 3 draws the board and component bodies at once; copper, silk and mask openings follow
 // in time-sliced tasks (layerJob) and STEP bodies from a worker, both cancelled when the view hides.
-// Covered copper takes the mask colour; bare copper shows only at mask openings (stencil).
+// Covered copper takes the mask or coverlay colour; bare copper shows only at mask openings (stencil).
 // The first camera looks straight down over the 2D framing; the last one is kept per document
 // (storeCamera: in memory, and in a folder project's local workspace state).
 //
@@ -203,7 +203,7 @@ globalThis.Waffle3D = (() => {
         byArray.set(p.positions, b); batches.push(b);
         cpuBytes += p.positions.byteLength + p.normals.byteLength + p.indices.byteLength + (p.walls?.byteLength || 0);
       }
-      const M = p.matrix, inst = {kind: p.kind, bodyRecord: p.bodyRecord, id: p.id || null, ref: p.ref || p.name, side: p.side || null, layerKey: p.layerKey || null, color: p.color, opacity: p.opacity, matrix: M,
+      const M = p.matrix, inst = {kind: p.kind, bodyRecord: p.bodyRecord, id: p.id || null, ref: p.ref || p.name, side: p.side || null, layerKey: p.layerKey || null, color: p.color, cover: p.cover, opacity: p.opacity, matrix: M,
         inv: invert(M), box: globalThis.WaffleGeometry.affine3D.bounds(M, b.box), batch: b, boundsOnly: !!p.boundsOnly};
       b.instances.push(inst); triangles += p.indices.length / 3;
       if (p.kind === "component" && !p.sub) parts.push(inst);
@@ -1049,12 +1049,12 @@ void main(){
       catch (e) { coll.text = "Collision check failed: " + e.message; hudText(); return; }
       coll.findings = res.findings; coll.ids = new Set(res.findings.flatMap(f => [f.a.id, f.b?.id].filter(Boolean)));
       const n = res.findings.length;
-      const hasClearance = res.findings.some(f => f.kind !== "collision" && f.kind !== "board" && f.kind !== "enclosure-collision");
+      const touches = f => ["collision", "board", "self", "enclosure-collision"].includes(f.kind), hasClearance = !res.findings.every(touches);
       const encGap = C.hasEnclosure?.(d) ? (d.mcad?.enclosure?.gap ?? 1) : 0;
       const what = r ? "closer than " + r.gap + " / " + r.vertical + " mm" : encGap > 0 ? "touching / " + encGap + " mm enclosure" : "touching";
       const noun = hasClearance ? (n === 1 ? "clearance issue" : "clearance issues") : (n === 1 ? "collision" : "collisions");
       coll.text = (n ? n + " " + noun + " (" + what + ")" + (res.folded ? " folded " + Math.round(fold.t * 100) + " %" : "") + ": " +
-        res.findings.slice(0, 4).map(f => f.a.ref + " ↔ " + (f.b?.ref || f.enclosure || "board") + (f.kind === "collision" || f.kind === "board" || f.kind === "enclosure-collision" ? "" : " " + f.actual.toFixed(2) + " mm")).join(", ") + (n > 4 ? " …" : "")
+        res.findings.slice(0, 4).map(f => f.a.ref + " ↔ " + (f.b?.ref || f.enclosure || "board") + (touches(f) ? "" : " " + f.actual.toFixed(2) + " mm")).join(", ") + (n > 4 ? " …" : "")
         : "No collisions (" + what + ")" + (res.folded ? " folded " + Math.round(fold.t * 100) + " %" : "")) + " · " + res.stats.ms.toFixed(0) + " ms";
       colorsDirty = true; hudText(); invalidate();
     }
@@ -1359,7 +1359,7 @@ void main(){
       }, error => {
         if (current()) {
           endOpening("failed");
-          hud.textContent = "3D geometry could not be prepared: " + error.message;
+          failure = "3D geometry could not be prepared: " + error.message; hudText();
         }
       });
       return null;
@@ -1402,12 +1402,12 @@ void main(){
         span?.end(e.code === "STALE_GEOMETRY" ? "cancelled" : "failed");
         if (e.code === "STALE_GEOMETRY") { if (!fallback) waitForJournal(); return; }
         endOpening("failed");
-        hud.textContent = "3D build failed: " + e.message; return;
+        failure = "3D build failed: " + e.message; hudText(); return;
       }
       try {
         const layers = wantLayers() ? c.layers || c.staleLayers : c.layers;
         const unchanged = built.mesh === c && built.layers === layers && built.bodyRevision === c.bodyRevision;
-        built = {doc: d, revision, project, mesh: c, layers, bodyRevision: c.bodyRevision};
+        built = {doc: d, revision, project, mesh: c, layers, bodyRevision: c.bodyRevision}; failure = "";
         if (wantLayers() && !layersCurrent(c)) layersSoon(c, d, project);
         if (d.stackup && toldStack !== d.stackup) {
           toldStack = d.stackup;
@@ -1480,14 +1480,14 @@ void main(){
       return opt.components && (opt.sides === "all" || x.side === opt.sides);
     }
     function colors() {
-      const mask = rgb(opt.mask, [0.05, 0.33, 0.15]), covered = coveredCopper(mask), selC = rgb(cssVar("--v3d-selection") || "#3d8bff", [0.24, 0.55, 1]), errC = rgb(cssVar("--error") || "#f0706a", [0.94, 0.44, 0.42]);
+      const mask = rgb(opt.mask, [0.05, 0.33, 0.15]), over = x => x.cover ? rgb(x.cover, mask) : mask, selC = rgb(cssVar("--v3d-selection") || "#3d8bff", [0.24, 0.55, 1]), errC = rgb(cssVar("--error") || "#f0706a", [0.94, 0.44, 0.42]);
       scene.flagged = globalThis.WaffleMCADPanel?.clearance?.(built.doc)?.flagged;
       const boardAlpha = opt.xray ? Math.min(opt.boardOpacity, 0.22) : opt.boardOpacity;
       for (const b of scene.batches) {
         const list = [];
         for (const x of b.instances) {
           if (!visibleInst(x)) continue;
-          let c = x.kind === "board" ? mask : x.kind === "copper" && opt.board ? covered : x.color || [0.5, 0.5, 0.5], a = x.kind === "board" || (x.kind === "stiffener" && opt.xray) ? boardAlpha : x.kind === "enclosure" ? 0.3 : x.opacity ?? 1;
+          let c = x.kind === "board" ? over(x) : x.kind === "copper" && opt.board ? coveredCopper(over(x)) : x.color || [0.5, 0.5, 0.5], a = x.kind === "board" || (x.kind === "stiffener" && opt.xray) ? boardAlpha : x.kind === "enclosure" ? 0.3 : x.opacity ?? 1;
           if (x.id && (coll.ids.has(x.id) || scene.flagged?.has(x.id))) c = c.map((v, i) => v * 0.2 + errC[i] * 0.8);
           if (x.id && selected.has(x.id)) c = c.map((v, i) => v * 0.35 + selC[i] * 0.65);
           if (x === hover) c = c.map(v => v + (1 - v) * 0.28);
@@ -1684,6 +1684,7 @@ void main(){
     }
     function updateHover() {
       hoverPending = false;
+      if (!scene) return;
       if (measure) {
         measure.hover = pointer && !drag ? snapAt(pointer[0], pointer[1], {freePick: measureAlt}) : null;
         hudText();
@@ -1696,7 +1697,9 @@ void main(){
         hudText();
       }
     }
+    let failure = ""; // Why the board as it is now has no model: shown until one is built.
     function hudText() {
+      if (failure) { hud.textContent = failure; return; }
       const editHud = editCtrl?.hudText?.();
       if (editHud) { hud.textContent = editHud; return; }
       if (measure) {
@@ -1891,6 +1894,7 @@ void main(){
       } else if (!drag.held) moveDrag(p);
     }
     canvas.addEventListener("pointermove", e => {
+      if (!scene) return;
       const p = pos(e);
       if (e.pointerType === "touch") {
         if (touches.has(e.pointerId)) { e.preventDefault(); moveTouch(e.pointerId, p); }
@@ -2039,7 +2043,7 @@ void main(){
     const EDIT = /^(move-object|rotate|rotate-ccw|rotate-cw|flip-side|view3d-move|view3d-snap-face|view3d-rotate)$/;
     // True when the 3D view answers for the command, also when it refuses it: the 2D editor must not then run it.
     function command(a, param) {
-      if (!scene) return (EDIT.test(a) || BLOCKED.test(a)) && (ctx.info?.("The 3D view is still opening."), true);
+      if (!scene) return (EDIT.test(a) || BLOCKED.test(a)) && (ctx.info?.(failure || "The 3D view is still opening."), true);
       if (EDIT.test(a)) {
         if (ctx.refused(a)) return true;
         const ctrl = attachEdit(globalThis.WaffleView3DEdit);

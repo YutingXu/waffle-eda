@@ -402,9 +402,10 @@ globalThis.WafflePanelUI = (() => {
         PN().sourceBoards(project, x, {allowIncomplete:true}).includes(board));
       if (!doc) {
         doc = PN().create(project, {board: board.id});
-        doc.panel = PN().applyPreset(doc.panel, "mousebite-5mm-rails");
+        const preset = PN().PRESETS.find(x => x.id === PN().startPreset(board, new Map((project.library || []).map(d => [d.id, d]))));
+        doc.panel = PN().applyPreset(doc.panel, preset.id);
         if (host.edit(() => { project.documents.push(doc); }, undefined, [{doc, items: [], fields: true}]) === false) return null;
-        host.info("Panel " + doc.name + " created from the “Mouse-bite tabs, 5 mm rails” preset. Its boards stay linked: board edits show here.");
+        host.info("Panel " + doc.name + " created from the “" + preset.name + "” preset. Its boards stay linked: board edits show here.");
       }
     }
     if (host.doc() !== doc) host.selectDocument(doc.id);
