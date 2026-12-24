@@ -285,16 +285,13 @@ globalThis.WaffleKiCadImport = (() => {
   const isCopper = KR.isWaffleCopperLayer;
   // The stackup KiCad gives a board without a saved one: copper and mask at their default thickness, and the
   // rest of the board thickness shared equally by the dielectrics. Two signal layers do without; on more, a
-  // layer that nothing is on would be lost (WaffleStackup derives the copper from the objects). A power layer
-  // is a plane here only with a zone or track on it: Waffle plots an empty plane as solid copper.
-  function defaultStackup(t, L, thickness) {
+  // layer that nothing is on would be lost (WaffleStackup derives the copper from the objects).
+  function defaultStackup(L, thickness) {
     const names = L.copperNames, gaps = names.length - 1, dielectric = G().r6((thickness - .02 - .035 * names.length) / gaps);
     if (!(dielectric > 0) || names.length === 2 && !L.planes.size) return null;
-    const carried = new Set(t.filter(k => isL(k) && (/^(segment|arc)$/.test(k[0]) || k[0] === "zone" && !one(k, "keepout")))
-      .flatMap(k => [val(k, "layer"), ...(one(k, "layers") || []).slice(1)]).flatMap(l => KR.expandLayerWildcard(l, names)));
     const mask = side => ({type: "Solder Mask", name: side + " Solder", material: "Solder Resist", thickness: .01});
     const layers = names.flatMap((name, i) => [
-      {type: L.planes.has(L.key(name)) && carried.has(name) ? "Plane" : "Signal", name, material: "Copper", thickness: .035, key: L.key(name)},
+      {type: L.planes.has(L.key(name)) ? "Plane" : "Signal", name, material: "Copper", thickness: .035, key: L.key(name)},
       ...(i < gaps ? [{type: "Dielectric", name: "dielectric " + (i + 1), material: "FR4", thickness: dielectric, dielectric: gaps === 1 || i % 2 ? "Core" : "Prepreg"}] : [])]);
     return {version: 1, source: "KiCad", layers: [mask("Top"), ...layers, mask("Bottom")], drillPairs: []};
   }
@@ -517,7 +514,7 @@ globalThis.WaffleKiCadImport = (() => {
     const edgeSources = audit && [], storedFills = audit && new WeakMap();
     const thickness = num(val(one(t, "general"), "thickness"), NaN);
     if (thickness > 0 && thickness < 20) doc.thickness = thickness;
-    const saved = stackupOf(t, L, notes), stack = saved || !libraryFootprint && defaultStackup(t, L, doc.thickness);
+    const saved = stackupOf(t, L, notes), stack = saved || !libraryFootprint && defaultStackup(L, doc.thickness);
     if (stack) doc.stackup = stack;
     if (!saved && doc.thickness) notes.add("The file gives the board thickness (" + thickness + " mm) but no layer stack, so the thickness of each layer is assumed. Set them in the Layer Stack Manager");
     const nets = new Set(), {margins, fields: marginFields} = setupMargins(t), viaDefaults = boardViaProtection(t);

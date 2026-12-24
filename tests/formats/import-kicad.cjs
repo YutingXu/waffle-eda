@@ -1023,11 +1023,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   assert.deepEqual([open.tent, blind.tent], [{top: false, bottom: true}, {top: true, bottom: true}]);
   assert.deepEqual([stack.padStack.Bottom.diameter, stack.padStack["Inner 1"].diameter, stack.backdrill.diameter, !!stack.ipc4761], [1.2, .5, .5, true]);
   // No stackup in the file: KiCad's own, with every copper layer of the board.
-  assert.deepEqual(board.stackup.layers.filter(l => l.key).map(l => [l.key, l.type]), [["Top", "Signal"], ["Inner 1", "Signal"], ["Inner 2", "Signal"], ["Bottom", "Signal"]],
-    "a power layer that nothing is on is no plane: that would plot as solid copper");
-  const power = text.replace(/(\(zone \(net 0\) \(net_name ""\) \(layer )"F\.SilkS"/, '$1"In2.Cu"');
-  assert.notEqual(power, text);
-  assert.equal(I.readSet([file("power.kicad_pcb", power)])[0].documents[0].stackup.layers.find(l => l.key === "Inner 2").type, "Plane");
+  assert.deepEqual(board.stackup.layers.filter(l => l.key).map(l => [l.key, l.type]), [["Top", "Signal"], ["Inner 1", "Signal"], ["Inner 2", "Plane"], ["Bottom", "Signal"]]);
   assert.ok(near(board.stackup.layers.reduce((sum, l) => sum + l.thickness, 0), 1.6, 1e-5));
   // A cutout is its zone's alone: the pour of the other zone fills it.
   const pours = board.items.filter(i => i.kind === "polygon"), copper = WafflePolygonPour.repourAll(board, defs, {reuse: false, project}).regions;
@@ -1048,6 +1044,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
       const fab = WaffleFabOutputs.build(project, board.id, {date: new Date("2025-01-01T00:00:00Z"), origin: "absolute"}), px = .02;
       for (const [layer, suffix] of Object.entries(films)) {
         const ours = fab.files.find(f => f.name.endsWith("." + suffix));
+        assert.ok(ours || layer === "B.Paste", "a film for " + layer);
         const [a, b] = [fs.readFileSync(path.join(temp, "films-" + layer.replace(".", "_") + ".gbr"), "latin1"), ours?.content ?? ""].map(C.parseGerber);
         const grid = C.gridFor([a.bbox, b.bbox], px), kicad = C.rasterize(a.shapes, grid), waffle = C.rasterize(b.shapes, grid);
         let missing = 0, added = 0;
