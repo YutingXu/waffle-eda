@@ -119,6 +119,8 @@ for (const stored of [false, true]) for (const [limits, way, was] of [
     ["the bending track goes", "c", null, null],
     ["it goes straight on", "c", track("c", "A", [end, 0], [end + 9, 0]), null],
     ["a via comes beside the corner", "v", {id: "v", kind: "via", layer: "Multi", net: "Z", x: end, y: -1, diameter: .6, drill: .3}, was],
+    // (the pad is a mark too: the rest of the way lies at the corner)
+    ["a via comes beside the pad", "v", {id: "v", kind: "via", layer: "Multi", net: "Z", x: 0, y: -1.2, diameter: .6, drill: .3}, was],
     ...(way[1] ? [["the way there is made shorter", "m", track("m", "A", [10, 0], [18, 0]), null]] : [])
   ]) {
     const b = board(), own = cornerRules(limits), name = JSON.stringify(limits) + ", " + what + (stored ? ", with the store" : "");
@@ -133,6 +135,28 @@ for (const stored of [false, true]) for (const [limits, way, was] of [
     assert.deepEqual(corners(r.violations), now ? [now] : [], name);
     assert.deepEqual(corners(R.drc(b.doc, b.defs, own, {project: b.p, types: ["smtToCorner"], limit: Infinity, checkMode: "online"}).violations), now ? [now] : [], name + ": a fresh check");
   }
+}
+// A large edit is checked in parts. The first finds the corner (its first track is edited), the last lies beside it and
+// out of the pad's sight.
+{
+  const b = board(), own = cornerRules({min: .1, max: 5}), E = O.create(), h = hint(b.p), first = track("a", "Z", [0, 0], [70, 0]);
+  const vias = Array.from({length: 530}, (_, k) => ({id: "v" + k, kind: "via", layer: "Multi", net: "V", x: k < 240 ? -55 + k * .1 : 62 + (k - 240) * .08, y: 1.2, diameter: .5, drill: .25}));
+  b.doc.items.push(land("p", "A", 0, 0), first, track("c", "A", [70, 0], [71, -3]), ...vias);
+  E.update(b.doc, b.defs, own, {...h, from: null, to: 1, ids: null, items: null});
+  assert.deepEqual(corners(E.violations()), []);
+  b.doc.items = b.doc.items.map(i => i.kind === "via" ? {...i, y: 1.21} : i.id === "a" ? {...i, net: "A"} : i);
+  const now = b.doc.items.filter(i => i.kind === "via" || i.id === "a"); given = [];
+  assert.equal(E.update(b.doc, b.defs, own, {...h, from: 1, to: 2, ids: new Set(now.map(i => i.id)), items: new Map(now.map(i => [i.id, i]))}).mode, "incremental");
+  const parts = given.filter(list => list.length < b.doc.items.length);
+  assert.deepEqual([parts.length, corners(E.violations())], [2, ["a p 69.5 70 0"]]);
+}
+// A preview without the engine makes one index of the board's boxes, and hands it over for the next.
+{
+  const b = board(), own = cornerRules({min: 6}), made = [];
+  b.doc.items.push(land("p", "A", 0, 0), track("a", "A", [0, 0], [5.5, 0]), track("c", "A", [5.5, 0], [6.5, 3]));
+  const listed = R.drc(b.doc, b.defs, own, {project: b.p, types: ["smtToCorner"], checkMode: "online"}).violations;
+  const res = O.preview(b.doc, b.defs, own, {items: [track("c", "A", [5.5, 0], [6.5, 2])]}, {project: b.p, baseViolations: listed, boxIndexSink: index => made.push(index)});
+  assert.deepEqual([corners(res.violations), made.length, made[0].doc === b.doc], [["a p 5 5.5 0"], 1, true]);
 }
 console.log("ok - a corner is measured again when the track that makes it is edited");
 
@@ -194,7 +218,7 @@ console.log("ok - a corner is measured again when the track that makes it is edi
       if (lost.length) start();
     }
   }
-  assert.ok(tally.changed > 500 && tally.corners > 500 && tally.lost <= 2, JSON.stringify(tally));
+  assert.ok(only || tally.changed > 500 && tally.corners > 500 && tally.lost <= 2, JSON.stringify(tally));
   console.log("ok - edits of objects that a finding does not name: " + JSON.stringify(tally));
 }
 
