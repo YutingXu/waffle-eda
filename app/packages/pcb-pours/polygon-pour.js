@@ -2295,10 +2295,9 @@ globalThis.WafflePolygonPour=(()=>{
     //     copper P as islands (the engine's assemble; the monolithic solve traces the same records);
     //  2. each island's erosion by T (the engine's erode): it reads that island alone, so it is
     //     kept by the island's content (shaped.byIsland);
-    //  3. which holes of the erosion are a convex hole of P grown by T (holeOf, as shapeIslands
-    //     decides it, over all islands: an island inside another's hole counts there);
+    //  3. which of the erosion's closed holes (known by step 2) have an island inside (bareHole);
     //  4. each island of the erosion grown by U (the engine's dilate), kept on that island while the
-    //     holes step 3 skips are the same;
+    //     holes left out of it are the same;
     //  5. the last overlay (P, the grown or eroded rings, keep) by groups in a cache of its own
     //     (cache.next.fin), and the island tests (assemble with the task's anchors and limits).
     // Every step is the monolithic solve's own (engine/src/pour.rs shape_islands calls the same
@@ -2315,27 +2314,19 @@ globalThis.WafflePolygonPour=(()=>{
     const ERODE_GROUPED=1<<15;
     const islandWords=isl=>{let n=isl.ring.length;for(const h of isl.holes)n+=h.ring.length;return n;};
     function erodeGrouped(isl,m,prev,next,stats){
-      const engine=globalThis.WaffleEngine,marginT=2*reachOf(m.t)+4,shapes=[{cls:0,sign:1,ring:isl.ring,tags:null}];
-      for(const h of isl.holes)shapes.push({cls:0,sign:1,ring:h.ring,tags:null});
-      shapes.push({cls:1,sign:1,ring:convolution(boxSlit(reversedRing(isl.ring),marginT),m.t,false),tags:null});
-      const convex=[],areas=[];
-      isl.holes.forEach((h,k)=>{
-        const c=convolution(h.ring,m.t,true);shapes.push({cls:1,sign:1,ring:c,tags:null});
-        if(convexRing(h.ring)){convex.push(k);areas.push(area2(c));}
-      });
+      const engine=globalThis.WaffleEngine,{shapes,closed}=erosion(isl,m.t);
       const task={shapes,K:3,inside:2,hasBoard:false,anchors:[],removeDead:false,minArea:0,minSize:0};
       const sub={previous:prev?.groups||NO_GROUPS,next:new Map(),content:true,stats,witness:false};
       const rows=groupedRows(task,sub);if(!rows)return null;
       const out=engine.pourSolve({...task,shapes:[]},3,rows.scatter());if(!out)return null;
       next.groups=sub.next;next.pieces=new Map();
-      const islands=out.islands.map(S=>{
-        const key=groupKey(shapeDigests([{cls:0,sign:1,ring:S.ring,tags:null},...S.holes.map(h=>({cls:1,sign:1,ring:h.ring,tags:null}))]),[],S.holes.length,false);
+      return closed(out.islands).map(S=>{
+        const key=S.holes.map(h=>+h.closed).join("")+groupKey(shapeDigests([{cls:0,sign:1,ring:S.ring,tags:null},...S.holes.map(h=>({cls:1,sign:1,ring:h.ring,tags:null}))]),[],S.holes.length,false);
         let piece=prev?.pieces?.get(key);
-        if(!piece)piece={ring:S.ring,holes:S.holes.map(h=>({ring:h.ring,box:boxOf(h.ring)}))};
+        if(!piece)piece={ring:S.ring,holes:S.holes.map(h=>({ring:h.ring,closed:h.closed}))};
         next.pieces.set(key,piece);
         return piece;
       });
-      return {islands,convex,areas};
     }
     function shapedSolve(task,cache){
       const engine=globalThis.WaffleEngine,m=task.morph,start=now();
@@ -2372,28 +2363,19 @@ globalThis.WafflePolygonPour=(()=>{
         for(const i of todo){shapes.push(outer(found[i].ring));for(const h of found[i].holes)shapes.push(inner(h.ring));}
         const parts=engine.pourSolve({...shell,shapes},4);
         if(!parts||parts.length!==todo.length)return null;
-        todo.forEach((i,q)=>{
-          for(const S of parts[q].islands)for(const h of S.holes)h.box=boxOf(h.ring);
-          byIsland.set(entries[i],parts[q]);entries[i]=parts[q];
-        });
+        todo.forEach((i,q)=>{byIsland.set(entries[i],parts[q]);entries[i]=parts[q];});
       }
       cache.next.shaped={template,byIsland};
-      const E=[],px=[],py=[],areas=[];
-      entries.forEach((e,i)=>{
-        for(const S of e.islands)E.push(S);
-        e.convex.forEach((k,q)=>{const h=found[i].holes[k].ring;px.push(h[0]);py.push(h[1]);areas.push(e.areas[q]);});
-      });
+      const E=entries.flat();
       if(cache.stats){const T=cache.stats;T.shapedIslands=(T.shapedIslands||0)+found.length;T.eroded=(T.eroded||0)+todo.length;T.erodedIslands=(T.erodedIslands||0)+E.length;}
       // 3 and 4. The grown rings (Remove Necks), or the erosion itself (Outlines Only).
       const added=[];
       if(m.mode===2){for(const S of E){added.push(S.ring);for(const h of S.holes)added.push(h.ring);}}
       else{
-        const {out:at,holes}=holeOf(E,px,py),count=new Int32Array(holes.length),area=new Float64Array(holes.length);
-        for(let i=0;i<px.length;i++)if(at[i]>=0){count[at[i]]++;area[at[i]]=areas[i];}
-        const again=[];let id=0;
+        const again=[],bare=bareHole(found);
         for(const S of E){
           let bits="";const keep=[];
-          for(const h of S.holes){const skip=count[id]===1&&-area2(h.ring)===area[id];id++;bits+=skip?"1":"0";if(!skip)keep.push(h.ring);}
+          for(const h of S.holes){const skip=bare(h);bits+=skip?"1":"0";if(!skip)keep.push(h.ring);}
           if(!S.grown||S.bits!==bits)again.push({S,bits,keep});
         }
         if(again.length){
@@ -2548,9 +2530,11 @@ globalThis.WafflePolygonPour=(()=>{
     //     vertex count), so where the opening gives back an edge of P it reaches past it and P's own
     //     edge (and its arc tag) is the boundary. Each island S of E dilates on its own: S ⊕ U is its
     //     outer ring's convolution cycle with U less, inside each hole H' of S, what lies farther than
-    //     U from H' (H' less the capsules of its edges). A hole of E that is exactly one convex hole of
-    //     P grown by T (it holds that hole's first vertex and no other, and has its area) is skipped:
-    //     closing a convex hole gives it back, so the opening there is P. Opening a half plane gives it
+    //     U from H' (H' less the capsules of its edges). A closed hole of S (exactly one convex hole of
+    //     S's own island grown by T: erosion) is left out: closing a convex hole gives it back, so the
+    //     opening there is P. That grows S over the whole hole, so it is done only where no other
+    //     island of P lies in the hole (bareHole): that island keeps what its own erosion gives back,
+    //     not the necks S's growth would cover. Opening a half plane gives it
     //     back exactly; only necks and peninsulas narrower than T and the tips of convex corners
     //     (rounded to T) go. The result lies inside P, so it never comes nearer anything P clears;
     //     `keep` (the relief spokes, counter-clockwise) is never removed, so thermals stay.
@@ -2599,40 +2583,52 @@ globalThis.WafflePolygonPour=(()=>{
       return Int32Array.from(out);
     }
     const reversedRing=r=>{const n=r.length>>1,o=new Int32Array(r.length);for(let i=0;i<n;i++){o[2*i]=r[2*(n-1-i)];o[2*i+1]=r[2*(n-1-i)+1];}return o;};
-    // Which hole of E holds each point (px, py): E's holes in a uniform grid of their boxes, then exact point in ring.
-    function holeOf(E,px,py){
-      const holes=[];
-      E.forEach((isl,s)=>isl.holes.forEach((h,j)=>holes.push({s,j,ring:h.ring,box:h.box||boxOf(h.ring)})));
-      const out=new Int32Array(px.length).fill(-1);
-      if(!holes.length)return {out,holes};
-      let w=1;for(const h of holes)w=Math.max(w,h.box[2]-h.box[0],h.box[3]-h.box[1]);
-      const c=Math.max(16,Math.min(w,4194304)),cells=new Map(),key=(x,y)=>(x+4194304)*8388608+(y+4194304);
-      holes.forEach((h,id)=>{for(let cx=Math.floor(h.box[0]/c),ex=Math.floor(h.box[2]/c);cx<=ex;cx++)for(let cy=Math.floor(h.box[1]/c),ey=Math.floor(h.box[3]/c);cy<=ey;cy++){const k=key(cx,cy);let l=cells.get(k);if(!l)cells.set(k,l=[]);l.push(id);}});
-      for(let i=0;i<px.length;i++){
-        const l=cells.get(key(Math.floor(px[i]/c),Math.floor(py[i]/c)));if(!l)continue;
-        for(const id of l){const b=holes[id].box;if(px[i]>=b[0]&&px[i]<=b[2]&&py[i]>=b[1]&&py[i]<=b[3]&&pointInRing(px[i],py[i],holes[id].ring)>0){out[i]=id;break;}}
+    // An island's erosion by T as an overlay: copper where class 0 (its rings) winds and class 1 (its
+    // complement grown by T: the box-and-slit ring round its outer ring, then each hole) does not.
+    // closed(islands) marks each hole of the islands that come out: closed when it is exactly one
+    // convex hole H of this island grown by T. H's grown ring is connected, so a hole that holds H's
+    // first vertex and has the grown ring's area is that ring; the two then share their lowest vertex.
+    function erosion(isl,T){
+      const lowest=r=>{let v=0;for(let i=2;i<r.length;i+=2)if(r[i]<r[v]||(r[i]===r[v]&&r[i+1]<r[v+1]))v=i;return r[v]*67108864+r[v+1];};
+      const ring=(cls,r)=>({cls,ring:r,sign:1,tags:null}),shapes=[ring(0,isl.ring)],grown=new Map();
+      for(const h of isl.holes)shapes.push(ring(0,h.ring));
+      shapes.push(ring(1,convolution(boxSlit(reversedRing(isl.ring),2*reachOf(T)+4),T,false)));
+      for(const h of isl.holes){
+        const c=convolution(h.ring,T,true);shapes.push(ring(1,c));
+        if(!convexRing(h.ring))continue;
+        const at=lowest(c),g={x:h.ring[0],y:h.ring[1],area:area2(c)},l=grown.get(at);
+        if(l)l.push(g);else grown.set(at,[g]);
       }
-      return {out,holes};
+      return {shapes,closed(islands){
+        for(const S of islands)for(const h of S.holes)h.closed=!!grown.get(lowest(h.ring))?.some(g=>-area2(h.ring)===g.area&&pointInRing(g.x,g.y,h.ring)>0);
+        return islands;
+      }};
+    }
+    // Whether a hole of the erosion is closed with no island of the copper (found) inside it. The
+    // islands' first vertices are in a grid of about one cell each, so the holes, which do not
+    // overlap but where islands nest, ask about as many cells as there are holes and islands.
+    function bareHole(found){
+      const n=found.length,b=[Infinity,Infinity,-Infinity,-Infinity];
+      for(const {ring:r} of found){b[0]=Math.min(b[0],r[0]);b[1]=Math.min(b[1],r[1]);b[2]=Math.max(b[2],r[0]);b[3]=Math.max(b[3],r[1]);}
+      const side=Math.min(512,Math.ceil(Math.sqrt(n))),w=(b[2]-b[0])/side||1,t=(b[3]-b[1])/side||1,cells=new Map();
+      const col=x=>Math.max(0,Math.min(side-1,Math.floor((x-b[0])/w))),row=y=>Math.max(0,Math.min(side-1,Math.floor((y-b[1])/t)));
+      for(const {ring:r} of found){const k=row(r[1])*side+col(r[0]),l=cells.get(k);if(l)l.push(r);else cells.set(k,[r]);}
+      return h=>{
+        if(!h.closed||n<2)return h.closed;
+        const q=boxOf(h.ring);
+        for(let y=row(q[1]),Y=row(q[3]);y<=Y;y++)for(let x=col(q[0]),X=col(q[2]);x<=X;x++)
+          for(const r of cells.get(y*side+x)||[])if(r[0]>q[0]&&r[0]<q[2]&&r[1]>q[1]&&r[1]<q[3]&&pointInRing(r[0],r[1],h.ring)>0)return false;
+        return true;
+      };
     }
     const reachOf=T=>{let x=0;for(let i=0;i<T.length;i++){const v=Math.abs(T[i]);if(v>x)x=v;}return x;};
     function shapeIslands(found,task,stats){
       const m=task.morph;
       if(!m||!(m.mode===1||m.mode===2)||!found.length)return found;
-      const t0=now(),P=[],E=[],reps=[],marginT=2*reachOf(m.t)+4;
+      const t0=now(),P=[],E=[];
       for(const isl of found){P.push({cls:0,ring:isl.ring,sign:1,tags:isl.tags||null});for(const h of isl.holes)P.push({cls:0,ring:h.ring,sign:1,tags:h.tags||null});}
-      // Erosion, island by island (T cannot fit across two islands): the island less its complement
-      // grown by T, i.e. the box-and-slit ring round its outer ring and each of its holes, grown by T.
-      for(const isl of found){
-        const sh=[{cls:0,ring:isl.ring,sign:1,tags:null}];
-        for(const h of isl.holes)sh.push({cls:0,ring:h.ring,sign:1,tags:null});
-        sh.push({cls:1,ring:convolution(boxSlit(reversedRing(isl.ring),marginT),m.t,false),sign:1,tags:null});
-        for(const h of isl.holes){
-          const c=convolution(h.ring,m.t,true);sh.push({cls:1,ring:c,sign:1,tags:null});
-          if(convexRing(h.ring))reps.push({x:h.ring[0],y:h.ring[1],area:area2(c)});
-        }
-        for(const e of overlayInt(sh,2,w=>w[0]>0&&w[1]===0,{}))E.push(e);
-      }
-      
+      // Erosion, island by island (T cannot fit across two islands).
+      for(const isl of found){const {shapes,closed}=erosion(isl,m.t);for(const e of closed(overlayInt(shapes,2,w=>w[0]>0&&w[1]===0,{})))E.push(e);}
       const fin=P.slice();
       if(m.mode===2){
         for(const r of ringsOf(E))fin.push({cls:1,ring:r,sign:1,tags:null});
@@ -2641,14 +2637,9 @@ globalThis.WafflePolygonPour=(()=>{
         stats.tShape=now()-t0;
         return out;
       }
-      // A hole of E that holds exactly one convex hole of P, with that hole grown by T's area, is that hole grown by T.
-      const {out:at,holes}=holeOf(E,reps.map(r=>r.x),reps.map(r=>r.y)),count=new Int32Array(holes.length),area=new Float64Array(holes.length);
-      for(let i=0;i<reps.length;i++)if(at[i]>=0){count[at[i]]++;area[at[i]]=reps[i].area;}
-      const skip=holes.map((h,id)=>count[id]===1&&-area2(h.ring)===area[id]);
-      const margin=2*reachOf(m.u)+4;let hid=0;
+      const margin=2*reachOf(m.u)+4,bare=bareHole(found);
       for(const isl of E){
-        const outer=convolution(isl.ring,m.u,false),keepHoles=[];
-        for(const h of isl.holes){if(!skip[hid])keepHoles.push(h.ring);hid++;}
+        const outer=convolution(isl.ring,m.u,false),keepHoles=isl.holes.filter(h=>!bare(h)).map(h=>h.ring);
         if(!keepHoles.length){fin.push({cls:1,ring:outer,sign:1,tags:null});continue;}
         // Each kept hole on its own: what of it lies farther than U from its boundary (H' ⊖ U).
         const D=[{cls:0,ring:outer,sign:1,tags:null}];
@@ -4878,9 +4869,9 @@ globalThis.WafflePolygonPour=(()=>{
     return {t,k};
   }
   // NECK_MIN: narrower neck widths (mm) are ignored. The relief spokes are kept (counter-clockwise).
-  const NECK_MIN=.01,NECK_MAX=5;
+  const NECK_MIN=.01,NECK_MAX=5,removesNecks=s=>s.fillMode==="solid"&&s.neckWidth>=NECK_MIN;
   function morphOf(P,S,input){
-    const outline=P.fillMode==="outline",neck=P.fillMode==="solid"&&P.neckWidth>=NECK_MIN;
+    const outline=P.fillMode==="outline",neck=removesNecks(P);
     if(!outline&&!neck)return null;
     const r=(outline?P.hatchWidth:P.neckWidth/2)*S,tol=Math.max(1,P.arcApproximation*S);
     if(!(r>=4))return null;
@@ -7788,6 +7779,39 @@ globalThis.WafflePolygonPour=(()=>{
     }
     return basis;
   }
+  // Remove Necks used to leave the necks of an island that lies in a convex hole of another island of
+  // its pour. A pour that removes necks and has such an island says so in its signature, so its copper
+  // from before reads stale; every other pour signs as it did. Copper that came with the board (source)
+  // was not poured here. The answer is kept by the copper it was read from.
+  const nestedCopper=new WeakMap();
+  function nestedIslands(regions){
+    const own=(regions||[]).filter(r=>r.source===undefined);if(own.length<2)return false;
+    const keys=own.map(dataKey),seen=nestedCopper.get(own[0]);
+    if(seen?.keys.length===keys.length&&keys.every((k,i)=>k===seen.keys[i]))return seen.nested;
+    let nested=false;
+    try{
+      const grid=areaBoxGrid(own.map(r=>r.bounds));
+      for(const r of own)eachRing(r,(k,b,held,j,read)=>{
+        if(k&&!nested)areaVisit(grid,b,q=>{
+          const c=own[q].bounds;if(nested||c[0]<b[0]||c[1]<b[1]||c[2]>b[2]||c[3]>b[3])return;
+          const hole=read(),[x,y]=rings(own[q])[0];nested=convexHole(hole)&&CORE.pointInRing(x,y,hole)>0;
+        });
+      });
+    }catch{nested=true;} // silent: probe. Copper that cannot be read is not vouched for: it reads stale.
+    nestedCopper.set(own[0],{keys,nested});
+    return nested;
+  }
+  // Whether a stored ring turns one way, but for corners up to about 10 nm deep (rounding).
+  function convexHole(r){
+    let way=0;
+    for(let n=r.length,i=0,h=n-2;i<n;h=i,i+=2){
+      const j=(i+2)%n,ax=r[i]-r[h],ay=r[i+1]-r[h+1],bx=r[j]-r[i],by=r[j+1]-r[i+1],turn=ax*by-ay*bx;
+      if(Math.abs(turn)<=1e-5*(Math.hypot(ax,ay)+Math.hypot(bx,by)))continue;
+      if(way*turn<0)return false;
+      way=turn;
+    }
+    return true;
+  }
   function* regionSignatureSteps(basis,regions,chunk=Infinity){
     const byPolygon=new Map(),earlier=new Map(),out={};
     const artwork=artworkOf(regions);
@@ -7806,6 +7830,7 @@ globalThis.WafflePolygonPour=(()=>{
         if(!regions){if(regionGap)h.value(regionGap(q.net||"","poly",q));continue;}
         for(const r of byPolygon.get(q.id)||[])if(reachesArea(r,area))clears(r,q);
       }
+      if(removesNecks(settings(p))&&nestedIslands(byPolygon.get(p.id)))h.value("necks of nested islands");
       out[p.id]=(basis.version||SIGNATURE_VERSION)+":"+h.hex();
       if(!regions||byPolygon.has(p.id)){
         if(layer)layer.push(p);else earlier.set(p.layer,[p]);
@@ -11301,7 +11326,7 @@ globalThis.WafflePolygonPour=(()=>{
     // no wider than the pour's spokes (KiCad's zone minimum width, imported as one) cuts only
     // slivers narrower than a spoke: the tiles show them until the exact repour lands, as they show
     // the spokes before the island tests.
-    const whole=new Set(list.filter(p=>{const s=settings(p);return s.fillMode==="outline"||s.fillMode==="solid"&&s.neckWidth>=NECK_MIN&&s.neckWidth>s.reliefConductorWidth+1e-9;}).map(p=>p.layer));
+    const whole=new Set(list.filter(p=>{const s=settings(p);return s.fillMode==="outline"||removesNecks(s)&&s.neckWidth>s.reliefConductorWidth+1e-9;}).map(p=>p.layer));
     for(const p of list){
       if(whole.has(p.layer))continue;
       const job=yield* prepareSteps(doc,defs,p,{...options,connect,keyed:true,arcs:false,poured:[],earlier:earlier.slice(),slices:options.slices,byLayer});

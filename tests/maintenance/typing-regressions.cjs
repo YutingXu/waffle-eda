@@ -127,13 +127,13 @@ const realTimers = {set: globalThis.setTimeout, clear: globalThis.clearTimeout};
     keys.click();
     const recording = d.find(n => n.className === "ui-shortcut-recorder");
     assert.ok(recording, "clicking the chip starts recording");
-    d.dispatch("keydown", {key: "k", code: "KeyK", ctrlKey: !mac, metaKey: mac});
+    recording.dispatch("keydown", {key: "k", code: "KeyK", ctrlKey: !mac, metaKey: mac});
     const chord = recording.children[0].children[0];
     assert.equal(chord.tagName, "KBD");
     assert.deepEqual(chord.querySelectorAll(".ui-shortcut-visual").map(node=>node.textContent), [mac ? "⌘" : "Ctrl", "K"],
       "the recorded chord uses the platform renderer");
     assert.equal(chord.querySelector(".shortcut-spoken").textContent, mac ? "Command+K" : "Control+K");
-    d.dispatch("keydown", {key: "Enter", code: "Enter"});
+    recording.dispatch("keydown", {key: "Enter", code: "Enter"});
     assert.deepEqual(added, ["Mod+K"], "Enter saves the recorded chord");
     d.close();
   }
