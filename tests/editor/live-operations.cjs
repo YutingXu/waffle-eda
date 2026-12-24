@@ -15,7 +15,8 @@
 //  - on every board of a draft that is open, a dimension another program left behind is where its vias are;
 //  - Undo takes back each step (strict: an undeclared write throws).
 //  - what is only read late from its folder does not put a drag back;
-// ONLY=<text> runs the pairs whose "kind / way" contains it, and prints them.
+// ONLY=<text> runs the pairs whose "kind / way" contains it, and prints them. PART=2/4 runs the second quarter
+// of what can happen.
 // Run: node tests/editor/live-operations.cjs
 const assert = require("node:assert/strict");
 const {setup} = require("../integration/integration.cjs");
@@ -115,6 +116,7 @@ require("../support/async-suite.cjs")(async () => {
   const screen = (world, dx, dy) => { const s = H.view().worldToScreen(world); return H.view().screenToWorld([s[0] + dx, s[1] + dy]); };
   const draw = (on, tool, ...points) => ({on, owns: ["new"], lays: true, async start() { await act(tool); points.forEach((p, k) => k < points.length - 1 ? click(p) : hover(p)); }});
   const drag = (on, ids, from, to, held, {keys, ...more} = {}) => ({on, owns: [ids[0]], held, async start() { await choose(...ids); press(from, to, keys); }, ...more});
+  const pressed = (id, from, to, held) => ({on: "sheet", owns: [id], held, unmoved: true, end: () => { hover(to); send("pointerup", to); }, async start() { await choose(id); send("pointerdown", from); }});
   const corner = (points, at) => JSON.stringify(points).includes(JSON.stringify(at));
   const pushing = begin => ({on: "board", owns: ["new", "wall"], lays: true, held: change("board", "wall", {points: [[25, 69.8], [58, 69.8]]}, i => corner(i.points, [58, 69.8])), async start() {
     await begin();
@@ -146,6 +148,9 @@ require("../support/async-suite.cjs")(async () => {
     "a sheet label's turned move": {on: "sheet", owns: ["a"], held: change("sheet", "a", {value: "X"}), async start() {
       const {at} = WaffleSchFields.find(H.doc(), H.defs(), {id: "a", key: "ref"}); press(at, [at[0] + 8, at[1] - 6]); key(" ", "Space"); assert.equal(H.drag()?.kind, "text"); }},
     "a note's size": drag("sheet", ["note"], [120, 90], [130, 100], change("sheet", "note", {text: "X"})),
+    // (Pressed: the pointer has not moved yet, and what it took hold of can change before it does.)
+    "a wire's segment, pressed": pressed("w", [30, 60], [35, 66], change("sheet", "w", {points: [[20, 60], [44, 60]]}, i => corner(i.points, [44, 60]))),
+    "a note's size, pressed": pressed("note", [120, 90], [130, 100], change("sheet", "note", {h: 26}, i => i.h >= 26)),
     "a frame's move with what is in it, Ctrl pressed on the way": {on: "sheet", owns: ["frame", "inside"], held: change("sheet", "frame", {text: "X"}), end: () => click([28, 80]), async start() {
       await choose("frame"); await act("move-selection"); if (H.tool() === "pick-point") click([20, 85]); await wait(2); hover([24, 82]); send("pointermove", [28, 80], {buttons: 0, ctrlKey: true}); }},
     "a sheet part's turned move, everything selected meanwhile": drag("sheet", ["a"], [65.08, 42], [75.24, 52.16], change("sheet", "a", {value: "X"}), {async start() {
@@ -279,6 +284,8 @@ require("../support/async-suite.cjs")(async () => {
   const drafts = () => { const p = H.project(); return new Map([...p.revisions.map(r => [r.id, R.designOf(p, r)]), [p.revision.id, p]].map(([id, d]) => [id, objects(d)])); };
   const differs = (a, b) => [...new Set([...a.keys(), ...b.keys()])].filter(k => a.get(k) !== b.get(k));
   const live = () => !!H.liveTool() || !!H.drag();
+  // What the hand holds, and how: each field of the drag by its name, with its value where that is a plain one.
+  const hand = () => H.drag() && Object.fromEntries(Object.entries(H.drag()).filter(([k, v]) => v != null && k !== "turns").map(([k, v]) => [k, typeof v === "object" || typeof v === "function" ? "set" : v]));
 
   const idle = WaffleIdle;
   async function run(kind, way, begin) {
@@ -301,7 +308,7 @@ require("../support/async-suite.cjs")(async () => {
     const start = async () => { if (!begin) return; await kind.start(); assert.ok(live(), "control: it is live; " + statusNode.textContent); };
     said = []; atRest = Waffle.clone(H.project());
     if (way.late) await slowly(async () => { const opened = RUI.switchDraft({}, A); await start(); await opened; }, 60)();
-    else { await start(); said = []; await way.run?.(kind); }
+    else { await start(); said = []; const held = hand(); await way.run?.(kind); if (way.keeps && held && !held.finishing) assert.deepEqual({...hand(), ...held}, hand(), "nothing of how it is held is lost"); }
     const kept = live(), route = H.routeSessionNow(), restart = route?.restart;
     let again = false;
     if (restart) route.restart = () => { again = true; return restart(); };
@@ -316,10 +323,10 @@ require("../support/async-suite.cjs")(async () => {
     }
     return out;
   }
-  const only = process.env.ONLY, failures = [];
+  const only = process.env.ONLY, [nth, parts] = (process.env.PART || "1/1").split("/").map(Number), failures = [];
   const undisturbed = new Map();
   let pairs = 0;
-  for (const [wayName, way] of Object.entries(WAYS)) {
+  for (const [wayName, way] of Object.entries(WAYS).filter((_, k) => k % parts === nth - 1)) {
     const controls = new Map();
     for (const [kindName, kind] of Object.entries(KINDS)) {
       const name = kindName + " / " + wayName;
@@ -339,7 +346,7 @@ require("../support/async-suite.cjs")(async () => {
         if (way.draft || !/release/.test(wayName)) for (const {items = []} of got.project.documents) for (const {points} of items.filter(i => i.dimension?.refs))
           assert.deepEqual(points, ["far", "farther"].map(id => items.find(i => i.id === id)).map(v => [v.x, v.y]), "the dimension is where its vias are");
         if (way.needs === "held") assert.ok(kind.held.seen(got.project), "the edit of what it holds is there; " + got.said);
-        if (!mine.length && !got.kept && !way.quiet && (way.draft || kindName !== "a placement")) assert.match(got.said, /cancelled|discarded|read-only/i, "it left nothing, and the status says so");
+        if (!mine.length && !got.kept && !way.quiet && !kind.unmoved && (way.draft || kindName !== "a placement")) assert.match(got.said, /cancelled|discarded|read-only/i, "it left nothing, and the status says so");
         const ends = way.needs === "place" || way.folder && way.needs === "held" && kind.place && !/router/.test(kindName);
         if (ends) assert.deepEqual([mine, got.kept], [[], false], "what the file has stays; " + got.said);
         if (/router/.test(kindName) && !way.quiet && !ends && !/window/.test(wayName)) assert.ok(mine.length, "a drop that was made lands; " + got.said);

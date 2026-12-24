@@ -979,11 +979,11 @@
     clearing=true;
     try{
       if(d?.finishing&&!disk)releaseDrag();
-      else if(d?.before){
+      else if(d?.before||d?.segment||d?.resize){   // (The last two hold a copy of the place from the press on.)
         // In a panel the user may have typed the angle or the side itself: a turn made in the hand is then not added to
         // it, unless the edit is a setting and reaches no object.
         const turns=d.turns||[],keep=setting||disk||!panelAct,owned=PS.holdDraft(navHost);
-        putBack=d;dropDrag();
+        putBack=d;endDrag(true);
         const was=disk&&holding(d);
         resume=()=>{
           const closed=putBack!==d;putBack=null;
@@ -2917,7 +2917,7 @@
     else if(kind==="resize"){const grip=gripAt(item,resize.grip.at,1e-6);if(grip)beginResize(item,grip,id,start);}
     else beginHeld(item,origin,{id,ids,detach,frameOnly,corner,pick,sticky,shift,alt,done});
     for(const turn of turns)if(drag)turn();
-    if(finishing){if(drag&&(drag.before||liftDrag()))shiftDrag(drag,lastDelta);}   // (It lies where it was dropped.)
+    if(finishing){if(lastDelta&&drag&&(drag.before||liftDrag()))shiftDrag(drag,lastDelta);}   // (It lies where it was dropped.)
     else if(id==="3d"){if(drag&&(drag.before||liftDrag())&&at)drag3D.move(...at);}
     else if(drag&&pointer)followPointer(pointer,view.worldToScreen(pointer),by||{shiftKey:shift});
   }
