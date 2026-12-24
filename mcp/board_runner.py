@@ -350,6 +350,7 @@ MODULES = ModuleTable({
     "findings": _app("kernel/findings/findings", "geometry"),
     "waivers": _app("kernel/findings/waivers", "findings", "model", optional=True),
     "drc-findings": _app("packages/drc/drc-findings", "findings"),
+    "erc-findings": _app("packages/erc/erc-findings", "findings"),
     "drc-waivers": _app("packages/drc/drc-waivers", "model", "waivers", "drc-findings", optional=True),
     # Design diff (diff_designs and the run_command diff commands); signals: model-level signal and tag diffs (format 1.4).
     "diff": _app("packages/history-diff-merge/diff", "base64", "geometry", "model", "sch-objects", "hierarchy", "multichannel", "component-match", "board-shape", "signals", "waivers", "net-intent", "notebook"),
@@ -1073,16 +1074,16 @@ class BoardRunner:
             raise ValueError("Invalid project JSON.")
         text = self.call("WaffleHeadless", ("headless", "core") + tuple(modules), payload, *parts, timeout=timeout, retry=True, memory=memory)
         head, raw = _split(text)
-        if isinstance(head, dict) and (requested := head.pop("updateNumericFields", None)):
+        if isinstance(head, dict) and (requested := head.pop("settlementModules", None)):
             deadline = time.monotonic() + (timeout or 60)
             while True:
-                result, _ = self.headless("numeric_settlement", modules=requested, timeout=timeout, memory=memory)
+                result, _ = self.headless("settlement", modules=requested, timeout=timeout, memory=memory)
                 if result.get("error"):
                     raise ValueError(result["error"])
                 if not result.get("pendingNumeric"):
                     break
                 if time.monotonic() >= deadline:
-                    self.headless("numeric_settlement", {"cancel": True}, timeout=timeout, memory=memory)
+                    self.headless("settlement", {"cancel": True}, timeout=timeout, memory=memory)
                     raise TimeoutError("Numeric field updates exceeded the operation time limit.")
                 time.sleep(0.001)
         return head, raw
