@@ -10,7 +10,7 @@ globalThis.performance ??= {now: () => Date.now()};
 require("../support/native-cad.cjs");
 require(path.join(app, "translator-worker-modules.js"));
 for (const name of WaffleTranslatorWorkerModules["polygon-pour"]) require(appFileFrom(app, name));
-for (const name of ["format-2-closure", "import-sidecars", "project-archive", "browser-project", "folder-project-engine", "folder-project", "parts", "spatial",
+for (const name of ["format-2-closure", "import-sidecars", "project-archive", "browser-project", "folder-project-engine", "folder-project", "parts", "spatial", "undo-store",
   "sch-objects", "wire-edit", "edit-selection", "sch-place", "pcb-edit", "zip", "vectorize", "pcb-text-rich", "pcb-text", "bom", "fab-outputs", "connectivity", "drc",
   "waivers", "drc-waivers", "legacy-command-contract", "variants", "output-jobs", "release", "proposal", "atrium-api", "commands-headless", "collab-crdt", "library-store", "library-panel", "signals", "path-record", "pdf", "sch-appearance", "canvas", "print", "gerber-parse", "kicad-records",
   "altium-records", "altium-export", "altium-library-export", "altium-tools", "query-exchange", "query", "net-intent", "impedance",
@@ -340,6 +340,24 @@ async function main() {
     assert.deepEqual(width("a"), ["pour"]);
     assert.equal(passes(() => assert.deepEqual(width("inner"), [])), 1, "asked again");
     assert.equal(passes(() => assert.deepEqual(width("inner"), [])), 0);
+  });
+  check("and so does one made in the editor, which keeps its verdict on the board between edits", () => {
+    const p = opened(earlier(.31)), d = boardOf(p), defs = defsOf(p), options = {project: p}, U = WaffleUndoStore, mode = P.live.mode();
+    let revision = 1;
+    const host = {project: () => p, doc: () => d, defs: () => defs, revision: () => revision, derive: fn => fn()};
+    const width = (id, value) => {
+      const before = U.mark(p), n = d.items.findIndex(i => i.id === id), item = d.items[n] = {...d.items[n], width: value};
+      U.touch(p, [{doc: d, items: [item]}]); U.checkpoint([], [], before, "Edit"); U.sync(p); revision++;
+    };
+    const stale = () => P.inspectCopper(d, defs, options).stale;
+    U.reset(); U.mark(p); P.live.setMode("manual"); P.live.attach(host); globalThis.WaffleNavHost = host;
+    try {
+      const own = d.items.find(i => i.id === "a").width;
+      width("a", own + .1); assert.deepEqual(stale(), ["pour"]);
+      width("inner", .3); width("a", own); assert.deepEqual(stale(), ["pour"], "not asked again");
+      const {state, pending} = P.outputCopper(d, defs, {...options, solve: false});
+      assert.deepEqual([state, pending], ["current", []]); assert.deepEqual(stale(), []);
+    } finally { P.live.reset(); P.live.setMode(mode); delete globalThis.WaffleNavHost; U.reset(); }
   });
   check("the names are signed once", () => {
     const p = opened(earlier(.14)), d = boardOf(p), defs = defsOf(p), sign = WafflePCBPours.signatureSteps; let signed = 0;

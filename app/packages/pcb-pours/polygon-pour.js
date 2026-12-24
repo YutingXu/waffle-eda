@@ -10971,7 +10971,9 @@ globalThis.WafflePolygonPour=(()=>{
   function outputCopper(doc,defs,options={}){
     const context=options.rules===undefined?{project:copperProject(doc,options)}:
       {project:copperProject(doc,options),rules:options.rules};
+    // On a board with other layer names a verdict kept for this revision rests on what was asked before.
     WaffleLayers.signed.again();
+    if(WaffleLayers.named(doc,defs,context.project)){stateMemo.delete(doc);if(live.cache?.doc===doc)live.cache=null;}
     const report=inspectCopper(doc,defs,context);
     const importedOf=regions=>{const count=artworkOf(regions).length;return count?{count,fresh:report.imported?.fresh??false}:null;};
     const imported=importedOf(report.regions);
