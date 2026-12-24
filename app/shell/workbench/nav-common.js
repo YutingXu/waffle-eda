@@ -247,7 +247,7 @@ globalThis.WaffleNavCommon = (() => {
       const h = globalThis.WaffleNavHost, surface = button.closest("dialog")?.paletteSurface;
       const canvas = surface?.canvas || h?.canvas?.(), rect = canvas?.getBoundingClientRect();
       const point = e.detail && rect ? surface ? surface.toWorld(e.clientX,e.clientY) : h.view().screenToWorld([e.clientX-rect.left,e.clientY-rect.top]) : null;
-      openPaletteAction("insert-palette",null,{target:button,trigger:button,point,pointerType:e.pointerType || (e.detail ? "mouse" : "keyboard"),source:"button"});
+      openPaletteAction("insert-palette",null,{target:button,trigger:surface || !e.detail ? button : null,point,pointerType:e.pointerType || (e.detail ? "mouse" : "keyboard"),source:"button"});
     });
     document.addEventListener("waffle-insert-request", e => {
       if (e.defaultPrevented) return;

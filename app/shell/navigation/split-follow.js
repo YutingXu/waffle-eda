@@ -406,8 +406,7 @@ globalThis.WaffleSplitFollow = (() => {
     if (!b) {
       b = G.document.createElement("button"); b.type = "button"; b.className = "pane-follow ui-chrome-action ui-chrome-action-compact"; b.dataset.hover = "bright"; b.dataset.action = "split-follow";
       b.append(eye());
-      b.addEventListener("click", e => {e.stopPropagation(); setFollow(!follow); P0()?.canvas?.focus?.();});
-      b.addEventListener("pointerdown", e => e.preventDefault());   // the active pane keeps focus
+      b.addEventListener("click", e => {e.stopPropagation(); setFollow(!follow);});
     }
     const close = strip.querySelector(".pane-arrange, .pane-close");
     if (close && b.nextSibling !== close) close.before(b); else if (!close && b.parentElement !== strip) strip.append(b);

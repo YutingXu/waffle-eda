@@ -154,19 +154,24 @@ globalThis.WaffleShell = (() => {
     const surface = available(viewer) ? viewer : canvas;
     if (available(surface)) surface.focus({preventScroll:true});
   }
-  setupDialogs(focusEditor);
-  // The frame stands around the drawing: a click on one of its controls gives the keyboard to the drawing before the
+  setupDialogs(focusEditor, opener);
+  // The frame stands around the drawing (and + on it): a click on one of its controls gives the keyboard to the drawing before the
   // control does its work, so what that opens (a menu, a dialog, a search field) can take it and gives it back there.
   // A control reached with the keyboard or pressed by a screen reader (detail 0) keeps it, and so does an open menu.
-  const FRAME = ".appbar,.editor-tabbar,.pane-tabs,.dock-tabs,.active-bar,.v3d-bar,.layer-bar,.statusbar";
+  const FRAME = ".appbar,.editor-tabbar,.pane-tabs,.dock-tabs,.active-bar,.v3d-bar,.channel-tab-bar,.layer-bar,.statusbar,.palette-insert-launch";
   const inFrame = node => !!node?.closest?.(FRAME) && !node.closest("dialog,[role=dialog],[role=menu]");
-  function onFrameClick(event) {
+  const controlAt = node => { const control = node?.closest?.("button,summary,[role=tab]"); return inFrame(control) ? control : null; };
+  let pressed = null;
+  function onFramePress(event) {
+    // A list box opens at the press (WaffleSelectPopup), so the drawing has the keyboard before that.
+    if (event.type === "pointerdown") { pressed = controlAt(event.target); if (event.target.tagName === "SELECT" && inFrame(event.target)) focusEditor(); return; }
     const real = event.type === "contextmenu" ? event.button === 2 || event.ctrlKey || event.pointerType === "touch"
       : event.detail && (event.type === "click" || event.button === 1);
-    const control = real && event.target.closest?.("button,summary,[role=tab]");
-    if (inFrame(control) && !control.matches("[aria-haspopup][aria-expanded=true]")) focusEditor();
+    // Released off the control (a tab that was dragged), the press ends without a click.
+    const control = event.type !== "pointerup" ? real && controlAt(event.target) : pressed === doc.activeElement && pressed !== controlAt(event.target) && pressed;
+    if (control && !control.matches("[aria-haspopup][aria-expanded=true]")) focusEditor();
   }
-  for (const type of ["click", "auxclick", "contextmenu"]) winOf(doc).addEventListener?.(type, onFrameClick, true);
+  for (const type of ["pointerdown", "pointerup", "click", "auxclick", "contextmenu"]) winOf(doc).addEventListener?.(type, onFramePress, true);
   // Who has the keyboard back when the menu of a control closes: the control, or the drawing if a click left it there.
   function opener(control) {
     if (!inFrame(control)) return control;

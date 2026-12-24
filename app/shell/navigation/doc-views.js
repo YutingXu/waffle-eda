@@ -138,7 +138,7 @@ globalThis.WaffleDocViews = (() => {
     const v = [...views.values()].find(view => !view.el.hidden && view.el.parentElement === canvas.parentElement);
     if (!v) {canvas.focus({preventScroll:true}); return;}
     if (v.pane !== activeIndex()) show(v.id);
-    const target = ['canvas[tabindex="0"],pre[tabindex="0"],[role=treeitem][tabindex="0"],[role=grid][tabindex="0"]', '[tabindex="0"]:not(button)', "button:enabled"]
+    const target = ['canvas[tabindex="0"],pre[tabindex="0"],[role=treeitem][tabindex="0"],[role=grid][tabindex="0"]', '[tabindex="0"]:not(button,[role=separator])', "button:enabled"]
       .map(list => [...v.el.querySelectorAll(list)].find(G.WaffleUI.available)).find(Boolean);
     if (target) target.focus({preventScroll:true}); else v.tab?.focus();
   }

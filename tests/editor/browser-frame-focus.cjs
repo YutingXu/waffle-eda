@@ -40,8 +40,10 @@ const FRAME = {board: ".appbar,.editor-tabbar,.dock-tabs,.active-bar,.layer-bar,
     const at = () => run(() => { const n = document.activeElement; if (!n || n === document.body) return "nothing"; if (n.matches(".v3d-canvas,.split-pane > canvas")) return "drawing"; return (n.closest("[role=menu]") ? "menu " : n.closest("dialog,[role=dialog]") ? "dialog " : "") + n.tagName + " " + (n.getAttribute("aria-label") || n.textContent.trim()).slice(0, 30); });
     // What a key pressed on the frame would change: open documents, panels and views.
     const around = () => run(() => { const seen = s => [...document.querySelectorAll(s)].filter(n => n.getClientRects().length).map(n => n.textContent.trim()).join(); return [seen(".document-tab"), seen(".dock-tab"), seen(".nav-menu,.work-menu[open],dialog[open],[role=dialog]"), keyClicks.join()]; });
+    // A tab that was closed may still be on its way out.
+    const settled = async () => { for (let was = await around(), same = 0; ; was = await around()) { await wait(50); same = String(await around()) === String(was) ? same + 1 : 0; if (same === 3) return was; } };
     const drawing = async where => {
-      assert.equal(await at(), "drawing", where); const was = await around();
+      assert.equal(await at(), "drawing", where); const was = await settled();
       await key("Space"); await key("Delete"); const now = await around(); assert.deepEqual(now, was, where + ": Space and Delete changed " + was.join(" / ") + " to " + now.join(" / ")); assert.equal(await at(), "drawing", where + ", after the keys");
     };
     const parts = () => run(() => WaffleNavHost.doc().items.length);
@@ -114,7 +116,45 @@ const FRAME = {board: ".appbar,.editor-tabbar,.dock-tabs,.active-bar,.layer-bar,
       await reset(); await run(() => WaffleNavHost.act("project-history")); const tab = page.locator('.view-tab[data-view="history"]'); await tab.waitFor();
       const inView = () => run(() => !!document.activeElement.closest("#doc-view-history")); while (!await inView()) await wait(); await wait(300);
       await press(tab, {left: 40}); assert.ok(await inView(), "the shown view, not " + await at()); await press(docTab("pcb"), {left: 40}); assert.equal(await at(), "drawing"); await press(tab, {left: 40}); assert.ok(await inView(), "the view shown again, not " + await at());
-      await key("Delete"); assert.equal(await tab.count(), 1, "Delete leaves the view open"); await press(tab.locator(".view-tab-close")); await drawing("× of a view");
+      await key("Delete"); assert.equal(await tab.count(), 1, "Delete leaves the view open"); await press(tab.locator(".view-tab-close")); await tab.waitFor({state: "detached"}); await drawing("× of a view");
+    });
+    await check("the Library's tab", async () => {
+      await reset(); await run(() => WaffleNavHost.act("library-workspace")); const tab = page.locator('.view-tab[data-view="library"]'), split = page.locator('.doc-view:visible [role=separator]').first(); await split.waitFor(); await wait(300);
+      const width = await split.getAttribute("aria-valuenow"); await press(tab, {left: 40});
+      assert.ok(await run(() => { const n = document.activeElement; return !!n.closest(".doc-view") && !n.matches("[role=separator]"); }), "the keyboard is at " + await at()); await key("ArrowRight"); await key("ArrowRight");
+      assert.equal(await split.getAttribute("aria-valuenow"), width, "the arrows leave the panes as they are"); await press(tab.locator(".view-tab-close")); await tab.waitFor({state: "detached"});
+    });
+    await check("channel tabs", async () => {
+      await reset("", "schematic"); await run(async () => {
+        const h = WaffleNavHost, p = structuredClone(h.project()), child = p.documents.find(d => d.kind === "schematic"), top = Waffle.sheet("schematic", "Top"); await WaffleLazy.need("WaffleChannelTabs"); p.documents.unshift(top);
+        top.items.push(WaffleSchObjects.make("sheetsymbol", [40, 0], {name: "Repeat(CH,1,2)", sheet: child.id})); await h.replaceProject(p, {force: true, copy: true, dirty: false}); h.selectDocument(child.id); h.select(["schematic"], "schematic");
+      });
+      const tab = page.locator("#channel-tab-bar [role=tab]", {hasText: "CH1"}); await tab.waitFor(); await press(tab); assert.ok(await run(() => { const h = WaffleNavHost; return WaffleChannelTabs.activeInstance(h, h.doc().id); }), "the tab was pressed"); await drawing("channel tab");
+    });
+    await check("the list of variants", async () => {
+      await reset(); await run(async () => { const h = WaffleNavHost, p = structuredClone(h.project()); p.variants = [{id: "lite", name: "Lite", parts: {}}]; await WaffleLazy.need("WaffleVariants"); await h.replaceProject(p, {force: true, copy: true, dirty: false}); h.selectDocument(h.project().documents.find(d => d.kind === "pcb").id); h.select(["pcb"], "pcb"); h.canvas().focus(); });
+      const select = page.locator(".variant-switch select"), list = page.locator(".ui-select-list"); await select.waitFor();
+      const open = async how => { await how(); await list.waitFor(); assert.match(await at(), /Active assembly variant/, "the open list has the keyboard"); };
+      await open(() => press(select)); await key("Escape"); await drawing("the list, Escape");
+      await open(() => press(select)); await press(list.locator("[role=option]", {hasText: "Lite"})); assert.equal(await select.inputValue(), "lite"); await drawing("the list, chosen");
+      await select.focus(); await open(() => key("Space")); await key("Enter"); assert.equal(await run(() => document.activeElement.tagName), "SELECT", "opened with a key, the field keeps it");
+    });
+    await check("the + on the drawing", async () => {
+      const add = page.locator("#editor-panes > .palette-insert-launch"), palette = page.locator("#palette[open]");
+      await reset(); await add.evaluate(n => { n.style.display = "grid"; }); await press(add); await palette.waitFor(); await key("Escape"); await palette.waitFor({state: "detached"}); await drawing("+, Escape");
+      await add.focus(); await key("Enter"); await palette.waitFor(); await key("Escape"); await palette.waitFor({state: "detached"}); assert.ok(await add.evaluate(n => n === document.activeElement), "with a key, + keeps it"); await add.evaluate(n => { n.style.display = ""; });
+    });
+    // No click follows a press that ends somewhere else.
+    await check("released off the control", async () => {
+      const drag = async (locator, dx, dy) => { const b = await locator.boundingBox(), x = b.x + b.width / 2, y = b.y + b.height / 2; await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + dx, y + dy, {steps: 6}); await page.mouse.up(); await wait(200); };
+      await reset(); await drag(dockTab("properties"), 110, 0); await drawing("a panel's tab, dragged along its strip");
+      await reset(); await drag(page.locator('#tools [data-action="route"]'), 0, 200); assert.equal(await run(() => WaffleNavHost.tool()), "select"); await drawing("a tool");
+      await reset(); await drag(page.locator('.statusbar [data-action="zoom-in"]'), 0, -200); await drawing("a status button");
+    });
+    await check("Follow, with a key", async () => {
+      await reset("split"); await run(() => { const h = WaffleNavHost; h.panes()[1].canvas.focus(); h.selectDocument(h.project().documents.find(d => d.kind === "schematic").id); h.panes()[0].canvas.focus(); }); const follow = page.locator(".pane-follow:visible"); await follow.waitFor(); const was = await follow.getAttribute("aria-pressed");
+      await follow.focus(); await key("Enter"); assert.notEqual(await follow.getAttribute("aria-pressed"), was); assert.ok(await follow.evaluate(n => n === document.activeElement), "it keeps the keyboard");
+      const pane = () => run(() => WaffleNavHost.panes().findIndex(p => p.active)), active = await pane(); await press(follow); assert.equal(await follow.getAttribute("aria-pressed"), was); assert.equal(await pane(), active); assert.equal(await at(), "drawing");
     });
     await check("prompt", async () => {
       for (const [action, field] of [["sch-text", "Text"], ["sch-sheet-symbol", "Designator"]]) {
