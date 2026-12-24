@@ -152,18 +152,32 @@ globalThis.WaffleKiCadSchematic = (() => {
   // How KiCad keeps the connection a sheet's net name makes under Waffle's net identifier scope. KiCad's labels
   // join on their own sheet, its global labels and power symbols by name across the project, and its hierarchical
   // labels to the sheet symbol's pin of that name.
-  function connectionKinds(project, doc, isChild, repeated) {
+  function connectionKinds(project, doc, isChild, repeated, report) {
     const H = globalThis.WaffleHierarchy, scope = H.effectiveScope(project, H.scopeSetting(project));
     const sheets = project.documents.filter(d => d.kind === "schematic");
-    const placedBy = sheets.flatMap(d => d.items.filter(i => i.kind === "sheetsymbol" && A.childSheet(project, d, i) === doc));
+    const placements = sheet => sheets.flatMap(d => d.items.filter(i => i.kind === "sheetsymbol" && A.childSheet(project, d, i) === sheet).map(symbol => ({parent: d, symbol})));
+    const placedBy = placements(doc);
     // Under the global scope a net label joins its name on every sheet, except inside a channel.
     const elsewhere = new Set(scope !== "global" || repeated ? [] : sheets.filter(d => d !== doc)
       .flatMap(d => d.items.map(i => H.sourceType(i) === "label" ? i.text : i.kind === "wire" ? i.net : "")));
-    const entries = new Set(scope === "global" ? placedBy.flatMap(s => (s.entries || []).map(e => e.name)) : []);
+    const entries = new Set(scope === "global" ? placedBy.flatMap(({symbol}) => (symbol.entries || []).map(e => e.name)) : []);
+    // Under a hierarchical scope an off-sheet connector joins the sheets below one parent. KiCad has only the
+    // project-wide label for that, so one with nothing to join there stays on its own sheet.
+    function offsheet(name) {
+      if (scope === "global" || scope === "flat" || H.projectWide(doc, "offsheet", scope)) return ["global_label"];
+      const parents = sheets.filter(d => d.items.some(i => H.sourceType(i) === "offsheet" && i.text === name))
+        .flatMap(d => { const list = placements(d); return list.length ? list.map(p => p.parent) : [null]; });
+      const own = placedBy.length ? placedBy.map(p => p.parent) : [null];
+      if (parents.every(p => own.includes(p))) return ["global_label"];
+      if (parents.filter(p => own.includes(p)).length < 2) return ["label"];
+      report("Off-sheet connector " + name + " joins only the sheets below one parent sheet in Waffle. KiCad joins it across the project, so check that net.");
+      return ["global_label"];
+    }
     return (type, name) => {
       if (type === "power") return [scope === "strict-hierarchical" ? "label" : "power"];
       if (type === "label") return [elsewhere.has(name) && !WaffleSchObjects.isBus(name) ? "global_label" : "label"];
-      if (type === "offsheet" || !isChild && scope === "global" || scope === "flat") return ["global_label"];
+      if (type === "offsheet") return offsheet(name);
+      if (!isChild && scope === "global" || scope === "flat") return ["global_label"];
       return scope !== "global" ? ["hierarchical_label"] : entries.has(name) ? ["global_label", "hierarchical_label"] : ["global_label"];
     };
   }
@@ -230,7 +244,7 @@ globalThis.WaffleKiCadSchematic = (() => {
     const paths = hierarchy?.paths || ["/"+root];
     const instances = (ref,unit,part,refs) => "(instances (project "+q(hierarchy?.name || baseName)+" "+
       paths.map((path,k)=>"(path "+q(path)+" (reference "+q(refs?.[k]||(part&&hierarchy?.instances?.[k]?.designator?.(part))||ref)+") (unit "+unit+"))").join(" ")+"))";
-    const kindsOf = connectionKinds(project,doc,isChild,paths.length>1), tagOf = globalThis.WaffleHierarchy.sourceType;
+    const kindsOf = connectionKinds(project,doc,isChild,paths.length>1,report), tagOf = globalThis.WaffleHierarchy.sourceType;
     const anchor = p=>{anchors.set(point(p),p);return p;};
     const addLabel=(name,p,uuid,angle=0)=>{
       if (!name) return;
@@ -341,7 +355,7 @@ globalThis.WaffleKiCadSchematic = (() => {
         for(const [j,p] of symbolDef.symbol.pins.entries())if(p.hidden&&p.electrical===7&&p.kicadElectrical!=="power_out"&&inView(def,i,unit,p)&&pinNet(i,p)!==p.name)passive.add(j);
         if(passive.size)report("Hidden power pins not on the net named after the pin were written as KiCad passive pins, so KiCad does not join them to that global net.");
         const multiMode=A.displayModesOf(def.symbol).length>1,partMode=multiMode?A.partDisplayMode(i):0,forcedMode=partMode>=2?partMode:null;
-        if(forcedMode!=null)report("KiCad supports at most 2 symbol body styles (Normal and De Morgan); display mode "+(forcedMode+1)+" was exported as a mode-specific embedded library symbol.");
+        if(forcedMode!=null)report("The KiCad format written has at most 2 symbol body styles (Normal and De Morgan); display mode "+(forcedMode+1)+" was exported as a mode-specific embedded library symbol.");
         const key=JSON.stringify([symbolDef.id,bake,pinPoints,!!i.mirror&&!flip,...(forcedMode!=null?["mode",forcedMode]:[]),...(passive.size?[[...passive]]:[])]);
         let entry=entries.get(key);
         if(!entry){
@@ -396,7 +410,7 @@ globalThis.WaffleKiCadSchematic = (() => {
         if(A.isOffsheet(i)&&shape==="passive"&&i.io!=null&&i.io!=="unspecified")report("Unknown off-sheet connector direction was written as a passive KiCad global label.");
         if(turn%90)report("Connector rotation was rounded to the nearest KiCad cardinal angle.");
         for(const [n,kind] of kindsOf(tagOf(i),i.text).entries())
-          objects.push("("+kind+" "+q(i.text)+" (shape "+shape+") "+pos(p,angle)+" "+effects(1.27,angle===180||angle===270?"right":"left")+" "+(n?stamp(KR.keyOf(i,repeated)+"/"+kind):self(i))+")");
+          objects.push("("+kind+" "+q(i.text)+(kind==="label"?" ":" (shape "+shape+") ")+pos(p,angle)+" "+effects(1.27,angle===180||angle===270?"right":"left")+" "+(n?stamp(KR.keyOf(i,repeated)+"/"+kind):self(i))+")");
         classFlag(i,p);
         counts.labels++;
       }else if(i.kind==="sheetsymbol"){

@@ -1405,10 +1405,15 @@ globalThis.WaffleKiCadImport = (() => {
   }
   // KiCad joins a hidden power-input pin to the global net of its name. A zero-length named wire on the
   // pin makes that connection explicit.
-  const hiddenPowerWires = (part, def) => A.pins(part, def, "schematic").flatMap(pin => {
-    const net = A.implicitPowerNet(pin), at = net && pin.at.map(r4);
-    return net ? [{id: A.id(), kind: "wire", points: [at, at.slice()], net, implicitNet: true}] : [];
-  });
+  function hiddenPowerWires(part, def) {
+    const wires = new Map();
+    for (const pin of A.pins(part, def, "schematic")) {
+      const net = A.implicitPowerNet(pin), at = net && pin.at.map(r4);
+      // Pins stacked at one point need one wire.
+      if (net) wires.set(A.pointKey(at) + "/" + net, {id: A.id(), kind: "wire", points: [at, at.slice()], net, implicitNet: true});
+    }
+    return [...wires.values()];
+  }
 
   // KiCad net classes by name (the rules above only keep their limits per net): class records in the
   // form signals.js and rules.js read (doc.sourceClasses; altium-rules.js classes()), so the classes

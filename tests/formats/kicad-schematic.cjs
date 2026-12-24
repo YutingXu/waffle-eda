@@ -591,3 +591,128 @@ console.log("PASS editable KiCad sheets, cross-file identities, ordinary and bak
   assert.deepEqual(next, first, "an unnamed pin is written alike before and after a round trip");
   console.log("PASS KiCad sheet symbols show pin names and numbers as the Waffle sheet does");
 }
+{
+  // A project export joins what Waffle joins, on every sheet: each project below is written, read back by KiCad's
+  // rules and, where KICAD_CLI names it, compiled by KiCad.
+  const H = WaffleHierarchy, temp = fs.mkdtempSync(path.join(os.tmpdir(), "waffle-kicad-export-"));
+  let count = 0;
+  const id = () => "x" + ++count, defs = p => new Map(p.library.map(d => [d.id, d]));
+  const groups = lists => lists.map(l => [...new Set(l)].sort().join(" ")).filter(g => g.includes(" ")).sort();
+  const project = (scope, ...names) => {
+    const p = A.project("Export", A.clone(WaffleParts.catalogue));
+    p.documents = names.map(n => A.sheet("schematic", n));
+    p.rules = {version: 3, list: [{id: "ns", type: "ercNetScope", enabled: true, scope: {languageVersion: 1, source: "object"}, netScope: scope}]};
+    return p;
+  };
+  const place = (p, sheet, ref, x, y = 40, more = {}) => {
+    const part = {id: id(), kind: "part", def: "std-r", ref, value: "1k", link: "link-" + ref, x, y, angle: 0, pinNets: {}, ...more};
+    sheet.items.push(part);
+    return A.pins(part, defs(p).get(part.def), "schematic").map(pin => pin.at);
+  };
+  const tag = (sheet, [x, y], kind, text, more = {}) => sheet.items.push({id: id(), kind, x, y, text, ...(kind === "power" ? {style: "bar", direction: 1} : {}), ...more});
+  const symbol = (sheet, child, x, y, entries = [], more = {}) => {
+    const s = {id: id(), kind: "sheetsymbol", x, y, w: 30, h: 20, name: "U_" + (child?.name || "none"), sheet: child?.id, entries: entries.map((name, k) => ({id: id(), name, side: "left", offset: 5.08 * (k + 1), io: "input"})), ...more};
+    sheet.items.push(s);
+    return s;
+  };
+  const written = p => {
+    const out = WaffleKiCad.exportProject(p), files = new Map(out.files.filter(f => /\.kicad_sch$/.test(f.name)).map(f => [f.name, parse(f.content)]));
+    return {out, files, root: files.get(out.name.replace("-kicad.zip", ".kicad_sch"))};
+  };
+  const sheets = tree => children(tree, "sheet").map(s => children(s, "property").find(q => q[1] === "Sheetfile")[2]);
+  const same = (name, p) => {
+    const result = written(p), folder = path.join(temp, name.replace(/\W+/g, "-")), base = result.out.name.replace("-kicad.zip", "");
+    const want = groups(H.compile(p, {defs: defs(p)}).nets.map(n => n.pins.map(q => q.ref + "." + q.pin.number)));
+    if (process.env.KICAD_CLI) {
+      fs.mkdirSync(folder);
+      for (const f of result.out.files) fs.writeFileSync(path.join(folder, f.name), f.content);
+      const run = cp.spawnSync(process.env.KICAD_CLI, ["sch", "export", "netlist", "-o", path.join(folder, "out.net"), path.join(folder, base + ".kicad_sch")], {encoding: "utf8"});
+      assert.equal(run.status, 0, name + ": " + run.stderr);
+      const {one, all, val} = WaffleSexpr, nets = all(one(WaffleSexpr.parse(fs.readFileSync(path.join(folder, "out.net"), "utf8")), "nets"), "net");
+      assert.deepEqual(groups(nets.map(n => all(n, "node").map(v => val(v, "ref") + "." + val(v, "pin")))), want, name + " in KiCad");
+    }
+    const read = WaffleImportFormats.readSet(result.out.files.filter(f => /\.kicad_(sch|pro)$/.test(f.name)).map(f => ({name: f.name, path: f.name, bytes: new TextEncoder().encode(f.content)})));
+    const back = {...A.project("Back", read.flatMap(r => r.library)), documents: read.flatMap(r => r.documents)};
+    WaffleImportLink.reconcile(back, back.documents);
+    assert.deepEqual(groups(H.compile(back, {defs: defs(back), scope: "hierarchical"}).nets.map(n => n.pins.map(q => q.ref + "." + q.pin.number))), want, name + ", read back");
+    return result;
+  };
+  try {
+    const paint = (type, more) => ({schPaint: {type, ...more}});
+    for (const scope of ["global", "flat", "hierarchical", "strict-hierarchical"]) {
+      const p = project(scope, "Top", "Child", "Other", "other"), [top, child1, ...others] = p.documents;
+      for (const [k, sheet] of p.documents.entries()) {
+        const at = n => place(p, sheet, "R" + (k * 10 + n), 20 + n * 20)[0];
+        tag(sheet, at(1), "netlabel", "LBL"); tag(sheet, at(2), "port", "PRT", {io: "input"}); tag(sheet, at(3), "power", "+5V A");
+        tag(sheet, at(4), "netlabel", "PRT2", paint("port", {style: 3, width: 10})); tag(sheet, at(5), "netlabel", "+5V_A", paint("power", {style: 2, direction: 1}));
+      }
+      const s = symbol(top, child1, 60, 100, ["PRT"]), end = place(p, top, "R99", 40, 105.08)[1];
+      top.items.push({id: id(), kind: "wire", points: [end, WaffleSchObjects.entryPoint(s, s.entries[0])]});
+      const {out, files, root} = same(scope + " net scope", p);
+      // Three sheets no symbol places, two of one name: all are opened from the root, each from its own file.
+      assert.equal(files.size, 5, scope + ": every sheet and the root that holds them");
+      assert.deepEqual(sheets(root).sort(), ["Other.kicad_sch", "Top.kicad_sch", "other-2.kicad_sch"]);
+      assert.ok(out.diagnostics.some(d => /one root sheet, so .* the 3 top sheets/.test(d)));
+      assert.equal(others.length, 2);
+      if (scope !== "strict-hierarchical") assert.match(out.files.find(f => f.name === "Top.kicad_sch").content, /\(name "\+5V\{space\}A"/, "KiCad reads a space in the net of a power pin as an underscore");
+    }
+    {
+      // An off-sheet connector joins the sheets below one parent.
+      const p = project("hierarchical", "Top", "A", "B"), [top, a, b] = p.documents;
+      symbol(top, a, 60, 100); symbol(a, b, 60, 100);
+      for (const [k, sheet] of p.documents.entries()) tag(sheet, place(p, sheet, "R" + (k + 1), 20)[0], "offsheet", "OFF", {io: "input"});
+      for (const [k, sheet] of p.documents.entries()) tag(sheet, place(p, sheet, "R" + (k + 11), 40)[0], "offsheet", "OFF", {io: "input"});
+      same("off-sheet connectors under other parents", p);
+    }
+    {
+      // KiCad moves a sheet pin beyond the sheet's edge onto it, where two of them join.
+      const p = project("hierarchical", "Top", "Child"), [top, low] = p.documents, s = symbol(top, low, 60, 100, ["A", "B", "C"], {h: 7.62});
+      for (const [k, e] of s.entries.entries()) {
+        tag(low, place(p, low, "R" + (k + 1), 20 + 20 * k)[0], "port", e.name, {io: "input"});
+        const at = WaffleSchObjects.entryPoint(s, e), pin = place(p, top, "R" + (k + 11), 20 + 10 * k, 60)[1];
+        top.items.push({id: id(), kind: "netlabel", x: at[0], y: at[1], text: "N" + k}, {id: id(), kind: "netlabel", x: pin[0], y: pin[1], text: "N" + k});
+      }
+      // A symbol that opens no sheet does not open the sheet its file name matches.
+      symbol(top, null, 120, 100, [], {file: "Child.SchDoc"});
+      const {root, out} = same("entries beyond the sheet symbol", p);
+      assert.deepEqual(sheets(root), ["Child.kicad_sch", "Child-2.kicad_sch"]);
+      const drawn = children(root, "sheet")[0];
+      assert.ok(children(drawn, "pin").every(q => at(q)[1] <= at(drawn)[1] + Number(child(drawn, "size")[2])), "the sheet holds its pins");
+      assert.ok(out.diagnostics.some(d => /U_none opens no sheet/.test(d)));
+    }
+    {
+      // A bus that ends on another joins it, and an Altium bus port may connect at its far end.
+      const p = project("hierarchical", "Top", "Child"), [top, low] = p.documents, s = symbol(top, low, 100, 100, ["D[0..1]"]);
+      top.items.push({id: id(), kind: "bus", points: [[100, 105.08], [80, 105.08]]}, {id: id(), kind: "bus", points: [[80, 90], [80, 120]]}, {id: id(), kind: "netlabel", x: 80, y: 90, text: "D[0..1]"});
+      low.items.push({id: id(), kind: "bus", points: [[70, 100], [90, 100]]}, {id: id(), kind: "netlabel", x: 80, y: 100, text: "D[0..1]"},
+        {id: id(), kind: "netlabel", x: 60, y: 100, text: "D[0..1]", ...paint("port", {style: 3, width: 10})});
+      for (const [k, sheet] of [top, low].entries()) for (const n of [0, 1]) tag(sheet, place(p, sheet, "R" + (k * 10 + n + 1), 20 + 20 * n)[0], "netlabel", "D" + n);
+      assert.equal(s.entries.length, 1);
+      const {root, files} = same("bus branches", p), sub = files.get("Child.kicad_sch");
+      assert.equal(children(root, "junction").length, 1, "KiCad joins a bus that ends on another at a junction");
+      const label = key(at(children(sub, "hierarchical_label")[0]).slice(0, 2));
+      assert.ok(children(child(children(sub, "bus")[0], "pts"), "xy").some(q => key(q.slice(1).map(Number)) === label), "the port connects where the bus ends");
+    }
+    {
+      // KiCad refuses a sheet whose symbol names hold < or >.
+      const p = project("global", "Top"), [top] = p.documents;
+      p.library.push({...A.clone(defs(p).get("std-r")), id: "odd", name: "R<1%>"});
+      const at = place(p, top, "R1", 20, 40, {def: "odd"}), to = place(p, top, "R2", 60);
+      tag(top, at[0], "power", "V<1>"); tag(top, to[0], "netlabel", "V<1>");
+      const {root} = same("symbol and power names", p);
+      assert.ok(children(root, "symbol").every(s => !/[<>]/.test(child(s, "lib_id")[1])));
+    }
+    {
+      // A part's flags and fields: its own, its definition's, and Altium's no-BOM kinds and fitted parameters.
+      const p = project("global", "Top"), [top] = p.documents;
+      p.library.push({...A.clone(defs(p).get("std-r")), id: "kinds", name: "Kinds", componentKind: "standardNoBom", parameters: {Tolerance: "1%", MPN: "LIB"}});
+      place(p, top, "R1", 20, 40, {excludeFromBOM: true}); place(p, top, "R2", 40, 40, {def: "kinds", parameters: {mpn: "OWN"}});
+      place(p, top, "R3", 60, 40, {parameters: {Fitted: "No"}}); place(p, top, "R4", 80);
+      const parts = new Map(children(written(p).root, "symbol").map(s => [children(s, "property").find(q => q[1] === "Reference")[2], s]));
+      const flags = ref => ["in_bom", "on_board", "dnp"].map(k => child(parts.get(ref), k)?.[1] || "no").join(" ");
+      assert.deepEqual(["R1", "R2", "R3", "R4"].map(flags), ["no yes no", "no yes no", "yes yes yes", "yes yes no"]);
+      assert.deepEqual(children(parts.get("R2"), "property").filter(q => /^(tolerance|mpn)$/i.test(q[1])).map(q => q[1] + "=" + q[2]).sort(), ["Tolerance=1%", "mpn=OWN"]);
+    }
+  } finally { fs.rmSync(temp, {recursive: true, force: true}); }
+  console.log("PASS KiCad project export: every sheet reachable, nets by scope, buses, sheet pins, names, flags and fields");
+}
