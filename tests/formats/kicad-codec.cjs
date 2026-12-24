@@ -163,7 +163,6 @@ const S = globalThis.WaffleSexpr;
   assert.equal(KR.kicadLayerToWaffle("B.Courtyard"), "Mechanical 16");
   assert.equal(KR.kicadLayerToWaffle("User.Drawings"), "Mechanical");
   assert.equal(KR.kicadLayerToWaffle("F.Fabrication"), "Mechanical 13");
-  assert.equal(KR.waffleLayerToKiCad("Mechanical 1"), "User.1", "a board of another source");
   assert.equal(KR.kicadLayerToWaffle("User.Comments"), "Drill drawing");
   assert.equal(KR.kicadLayerToWaffle("F&B.Cu"), "Multi");
   // Option flags

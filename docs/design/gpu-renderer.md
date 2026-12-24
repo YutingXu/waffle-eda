@@ -375,7 +375,7 @@ The earlier comparison measured 1.9–2.2 ms for a synchronous journal scan and 
 - **Custom pads** (`shape: "custom"`, `p.poly`) are ear-clipped into the triangle buffer (kind pad, so pad
   opacity applies); their drill is a blob with shape 5 (hole only).
 - **Blind and buried vias.** Multi objects with a layer span get a bucket per span: visibility and dim ink follow
-  `PCB.onLayer` with the object, and the drill is drawn in the span's two copper colours (second colour on the
+  `WaffleLayers.onLayer` with the object, and the drill is drawn in the span's two copper colours (second colour on the
   local +y half, from 3 px, not on dimmed spans), as `drawPad`.
 - **Net colours.** A palette texture of `opts.netColors`; each slot's state carries a colour index, recomputed when
   the colours change. Tracks and polygons take them (not on dimmed layers), connection lines too (1.5 px, 2 px when
@@ -734,7 +734,7 @@ Every case is within its budget in both, two runs in a row; robustness checks pa
 | Blind and buried two-colour holes | Done (span buckets) |
 | Net colours | Done (tracks, polygons, connection lines) |
 | Pour patches while dragging | Done. The 2026-11-20 native and Chrome runs both rendered an active drag with tile patches against Canvas2D (§5) |
-| Per-object visibility in dim and single-layer modes | Done (span buckets use `PCB.visible` / `PCB.onLayer` with the object) |
+| Per-object visibility in dim and single-layer modes | Done (span buckets use `PCB.visible` / `WaffleLayers.onLayer` with the object) |
 | Board-shape edit handles | Done (GPU, under copper as in canvas.js); Board Planning no longer falls back |
 | Origin marker above copper | Done (GPU, under copper) |
 | Track joint double-blend below opacity 1 | Done (union pass); overlapping tracks differ, §5.4 |

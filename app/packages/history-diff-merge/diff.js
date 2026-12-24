@@ -106,7 +106,7 @@ globalThis.WaffleDiff = (() => {
   const layerOf = i => i.layer || (i.kind === "via" ? (i.fromLayer && i.toLayer ? i.fromLayer + "–" + i.toLayer : "Multi") : "");
   const options = o => {
     const out = {...DEFAULTS, ...(o || {})};
-    out.ignore = new Set(["id", ...(out.ignoreFields || []), ...(out.ignoreMetadata ? META_ITEM : [])]);
+    out.ignore = new Set(["id", "layerSpellings", ...(out.ignoreFields || []), ...(out.ignoreMetadata ? META_ITEM : [])]);
     out.skipKinds = new Set(out.ignoreKinds || []);
     out.stages = new Set(out.match || DEFAULTS.match);
     return out;
@@ -1950,7 +1950,7 @@ globalThis.WaffleDiff = (() => {
     // reports their byte changes independently of the modeled electrical diff. The board revisions and their chunks
     // are the design's history, not the design (WaffleRevisionRecord.history): a revision compared with the working project
     // shows what the design changed.
-    const projectSkip = new Set(["documents", "library", "rules", "variants", "activeVariant", "variantApplied", "layoutBlocks", "ruleSets", ...(globalThis.WaffleSignals ? ["signals"] : []), ...(globalThis.WaffleWaivers ? ["waivers", "insights"] : []), "format", "version", "review", "blobs", "atriumCompat", ...WaffleRevisionRecord.history, ...(o.ignoreMetadata ? ["importNotes"] : [])]);
+    const projectSkip = new Set(["documents", "library", "rules", "variants", "activeVariant", "variantApplied", "layoutBlocks", "ruleSets", ...(globalThis.WaffleSignals ? ["signals"] : []), ...(globalThis.WaffleWaivers ? ["waivers", "insights"] : []), "format", "version", "review", "blobs", "atriumCompat", "layerSpellings", ...WaffleRevisionRecord.history, ...(o.ignoreMetadata ? ["importNotes"] : [])]);
     // 3D models stored once (project.blobs, keyed by SHA-256): one line per model, never the STEP text.
     {
       const ba = plain(before.blobs) ? before.blobs : {}, bb = plain(after.blobs) ? after.blobs : {};

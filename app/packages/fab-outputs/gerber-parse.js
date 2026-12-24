@@ -1228,10 +1228,11 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       "Legend,Top": "Silk", "Legend,Bot": "Bottom silk",
       "Soldermask,Top": "Top mask", "Soldermask,Bot": "Bottom mask",
       "Paste,Top": "Top paste", "Paste,Bot": "Bottom paste",
-      "Profile": "Mechanical 1", "Profile,NP": "Mechanical 1", "Profile,P": "Mechanical 1",
+      "Profile": "Mechanical", "Profile,NP": "Mechanical", "Profile,P": "Mechanical",
       "Keep-out,Top": "Keepout", "Keep-out,Bot": "Keepout", "Keep-out": "Keepout",
       "Drillmap": "Drill drawing"
     };
+    const mechanical = n => +n === 1 ? "Mechanical" : "Mechanical " + n;
     function classifyLayer(name, parsed, kind) {
       const base = String(name || "").split("/").pop();
       const ext = (/\.([A-Za-z0-9]+)$/.exec(base)?.[1] || "").toUpperCase();
@@ -1252,7 +1253,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         if (mLeg) return {layer: "Legend," + mLeg[1], pcbLayer: mLeg[1] === "Top" ? "Silk" : "Bottom silk", group: "Legend", polarity: filePol || "Positive"};
         const mPaste = /^Paste,(Top|Bot)/.exec(ff);
         if (mPaste) return {layer: "Paste," + mPaste[1], pcbLayer: mPaste[1] === "Top" ? "Top paste" : "Bottom paste", group: "Paste", polarity: filePol || "Positive"};
-        if (/^Profile(?:,|$)/.test(ff)) return {layer: "Profile", pcbLayer: "Mechanical 1", group: "Profile", polarity: filePol || "Positive"};
+        if (/^Profile(?:,|$)/.test(ff)) return {layer: "Profile", pcbLayer: "Mechanical", group: "Profile", polarity: filePol || "Positive"};
       }
       if (kind === "excellon" || /\.(?:drl|xln|ncd)$/i.test(base) || (kind !== "gerber" && /\.txt$/i.test(base))) {
         const nonPlated = /non[-_]?plated|npth/i.test(base);
@@ -1261,7 +1262,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       const l = layerOf(base, parsed);
       if (PCB_LAYER_MAP[l]) return {layer: l, pcbLayer: PCB_LAYER_MAP[l], group: l.split(",")[0], polarity: filePol || (l.startsWith("Soldermask,") ? "Negative" : "Positive")};
       if (/^Copper,Inner(\d+)$/.test(l)) return {layer: l, pcbLayer: "Inner " + l.slice(12), group: "Copper", polarity: filePol || (negPlaneExt ? "Negative" : "Positive")};
-      if (/^Mechanical(\d+)$/.test(l)) return {layer: l, pcbLayer: "Mechanical " + l.slice(10), group: "Mechanical", polarity: filePol || "Positive"};
+      if (/^Mechanical(\d+)$/.test(l)) return {layer: l, pcbLayer: mechanical(l.slice(10)), group: "Mechanical", polarity: filePol || "Positive"};
       // KiCad / Altium GerberX2 / generic filename heuristics when FileFunction isn't standard
       if (/F[_.-]?Cu|Copper_Signal_Top|Top[_.-]?Copper/i.test(base)) return {layer: "Copper,Top", pcbLayer: "Top", group: "Copper", polarity: filePol || "Positive"};
       if (/B[_.-]?Cu|Copper_Signal_Bot|Bottom[_.-]?Copper/i.test(base)) return {layer: "Copper,Bot", pcbLayer: "Bottom", group: "Copper", polarity: filePol || "Positive"};
@@ -1276,13 +1277,13 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       if (/B[_.-]?Mask|Soldermask_Bot|Bottom[_.-]?Mask/i.test(base)) return {layer: "Soldermask,Bot", pcbLayer: "Bottom mask", group: "Soldermask", polarity: filePol || "Negative"};
       if (/F[_.-]?Paste|Paste_Top|Top[_.-]?Paste/i.test(base)) return {layer: "Paste,Top", pcbLayer: "Top paste", group: "Paste", polarity: filePol || "Positive"};
       if (/B[_.-]?Paste|Paste_Bot|Bottom[_.-]?Paste/i.test(base)) return {layer: "Paste,Bot", pcbLayer: "Bottom paste", group: "Paste", polarity: filePol || "Positive"};
-      if (/Edge[_.-]?Cuts|Profile|Board[_.-]?Outline|(?:^|[_.-])Outline(?:[_.-]|\.)/i.test(base)) return {layer: "Profile", pcbLayer: "Mechanical 1", group: "Profile", polarity: filePol || "Positive"};
+      if (/Edge[_.-]?Cuts|Profile|Board[_.-]?Outline|(?:^|[_.-])Outline(?:[_.-]|\.)/i.test(base)) return {layer: "Profile", pcbLayer: "Mechanical", group: "Profile", polarity: filePol || "Positive"};
       if (/Keep-?out/i.test(base)) return {layer: "Keepout", pcbLayer: "Keepout", group: "Other", polarity: filePol || "Positive"};
       if (/NPTH[_.-]?Drill|Non[-_]?Plated/i.test(base)) return {layer: "NonPlated", pcbLayer: "Drill drawing", group: "Drill", polarity: "Positive"};
       if (/PTH[_.-]?Drill|Drill/i.test(base)) return {layer: "Plated", pcbLayer: "Drill guide", group: "Drill", polarity: "Positive"};
       const mech = /Mechanical_?(\d+)/i.exec(base);
-      if (mech) return {layer: "Mechanical" + mech[1], pcbLayer: "Mechanical " + mech[1], group: "Mechanical", polarity: filePol || "Positive"};
-      return {layer: l, pcbLayer: "Mechanical 1", group: "Other", polarity: filePol || "Positive"};
+      if (mech) return {layer: "Mechanical" + mech[1], pcbLayer: mechanical(mech[1]), group: "Mechanical", polarity: filePol || "Positive"};
+      return {layer: l, pcbLayer: "Mechanical", group: "Other", polarity: filePol || "Positive"};
     }
 
     // -----------------------------------------------------------------------

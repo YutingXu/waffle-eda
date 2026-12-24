@@ -610,6 +610,20 @@ globalThis.WaffleStackup = (() => {
   // Names of the layers only a flexible circuit has: coverlay, and dielectric whose material or colour is polyimide.
   const flexMaterials = stack => stack.layers.filter(l => l.type === "Coverlay" || l.type === "Dielectric" && /polyimide|kapton/i.test(l.material + " " + (l.color || ""))).map(l => l.name);
   const copperLayers = (doc, defs, index) => copperOf(get(doc, defs, index)).map(l => l.key);
+  // The layers a caller may name on a board. key(name): the board's key, null for no layer of it; a layer an object of the
+  // board already carries is its own key, so an object read from the board goes back on its layer. read(name, what): the
+  // key, or an error that lists the layers.
+  function layerNames(doc, defs) {
+    const copper = copperLayers(doc, defs);
+    let carried = null;
+    const key = name => WaffleLayers.boardKey(name, copper) ?? ((carried ??= new Set(doc.items.map(i => i.layer))).has(name) ? name : null);
+    return {key, read(name, what = "layer") {
+      const k = key(name);
+      if (!k) throw Error(what + " " + JSON.stringify(name) + " is no layer of " + doc.name + ". Its layers: " +
+        WaffleLayers.keys(copper).filter(k => !/^Mechanical \d+$/.test(k)).join(", ") + ", Mechanical 2 to Mechanical 32.");
+      return k;
+    }};
+  }
   const total = stack => round(sum(stack.layers.map(l => l.thickness)));
   const thickness = (doc, defs, stack = get(doc, defs)) => total(stack);
   function layerDepths(stack) {
@@ -1362,7 +1376,7 @@ globalThis.WaffleStackup = (() => {
   }
 
   return Object.freeze({VERSION, OZ, TYPES, PRESETS, UNASSIGNED_PLANE, unreadable, guard, copperIndex, keyAt, weight, isCopper, isReferenceNet, copperFill, referenceCopper, references, boardNets, planeNet, build, preset, blank, normalize, problems,
-    stored, derive, get, flexMaterials, copperLayers, thickness, layerDepths, layerInfo, drillPairs, backdrillPairs, mirrorProblem, usage, describe, plan, apply, kicad,
+    stored, derive, get, flexMaterials, copperLayers, layerNames, thickness, layerDepths, layerInfo, drillPairs, backdrillPairs, mirrorProblem, usage, describe, plan, apply, kicad,
     substacks, flexLayers, flexRows, cleanFlex, impedanceProfiles, profileValues, profileAlong, stackAt, signature, revision, touch, resolveProfileLayer, fieldSignature, packFieldResult, delay, pairDelay,
     fabLimits, SOLVER_POLICY, LEGACY_POLICY, DEFAULT_FAB,
     // Shared with the Layer Stack Manager dialog (stackup-ui.js).

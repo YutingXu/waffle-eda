@@ -182,8 +182,8 @@ globalThis.WaffleEagleExport = (() => {
     ]));
   }
   const padLayer = (pad,bottom) => {
-    const l = copper(pad.layer) || (bottom ? 16 : 1);
-    return bottom ? swapped(l) : l;
+    const l = pad.layer == null ? (bottom ? 16 : 1) : copper(pad.layer);
+    return bottom && l ? swapped(l) : l;
   };
   // Keep-outs: tRestrict and bRestrict keep everything off one side (as the import reads them),
   // vRestrict keeps vias off the board. What the keep-out blocks is the model's (Waffle.keepoutBlocks).
@@ -220,6 +220,7 @@ globalThis.WaffleEagleExport = (() => {
       if (!w || !h || drill && Math.min(w,h) <= drill) {
         quality("dropped","The pad diameter or dimensions do not admit the drill."); continue;
       }
+      if (!drill && !padLayer(pad,bottom)) { quality("dropped","EAGLE surface pads are on the top or bottom copper."); continue; }
       if (!padNames.has(rawName)) padNames.set(rawName,[]);
       padNames.get(rawName).push(padName);
       const common = {name:padName,...attrs,rot:rotation(angleFactor*(pad.angle || 0))};

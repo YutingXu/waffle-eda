@@ -295,7 +295,7 @@ function buildWorldScene(project, doc) {
   assert.notEqual(u1.def, origDef, "mirrored counterpart footprint definition assigned");
   const flippedDef = ctx.defsOf().get(u1.def);
   assert.equal(flippedDef.mirrorOf, origDef, "mirrored definition points back to original");
-  assert.ok(flippedDef.footprint.pads.some(p => WafflePCBAppearance.padLayer(u1, p) === "Bottom"), "SMD pads mirrored to Bottom");
+  assert.ok(flippedDef.footprint.pads.some(p => WaffleLayers.padLayer(u1, p) === "Bottom"), "SMD pads mirrored to Bottom");
 
   const botScene = buildWorldScene(project, doc);
   const u1Bot = botScene.scene.parts.find(p => p.id === u1.id);

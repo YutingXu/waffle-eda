@@ -298,6 +298,7 @@ globalThis.WaffleToolbarsPage = (() => {
         if (!want || label.toLowerCase().includes(want)) keep(id, label, "Place › Power port");
       }
       for (const c of G.WaffleKeymap?.commands() || []) {
+        if (c.palette === false) continue;
         const label = c.titles?.[kind] || c.title;
         if (want && (label + " " + c.id + " " + c.category).toLowerCase().includes(want)) keep(c.id, label, c.category);
       }

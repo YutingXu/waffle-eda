@@ -535,9 +535,9 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `rooms-fit` | Rooms: Fit rooms to components | design | `run_command` `rooms_fit` |
 | `rooms-lock` | Rooms: Lock / unlock rooms | design | `run_command` `rooms_lock` |
 | `rooms-show` | Rooms: Show rooms | design | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). |
-| `rotate` | Rotate selection | edit | `run_command` `rotate` |
+| `rotate` | Rotate selection | shell/commands-keymap/keymap.js | `run_command` `rotate` |
 | `rotate-ccw` | Rotate anticlockwise | shell/commands-keymap/keymap.js | `run_command` `rotate` |
-| `rotate-cw` | Rotate clockwise | shell/commands-keymap/keymap.js | `run_command` `rotate` |
+| `rotate-cw` | Rotate selection | edit | `run_command` `rotate` |
 | `route` | Wire | place, route, toolbar | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
 | `route-arc` | Larger arc radius | shell/commands-keymap/keymap.js | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |
 | `route-autoshrink` | Toggle diff pair auto-shrink | shell/commands-keymap/keymap.js | interactive only: live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands. |

@@ -269,7 +269,7 @@ globalThis.WaffleKiCadRecords = (() => {
     if (cu && +cu[1] > 0 && +cu[1] <= 30) return "In" + (+cu[1]) + ".Cu";
     const ml = /^mechanical\s*(\d+)$/i.exec(raw);
     if (ml && +ml[1] === USER_1) return "User.1";
-    if (ml && +ml[1] >= 1 && +ml[1] <= 9) return "User." + (+ml[1]);
+    if (ml && +ml[1] >= 2 && +ml[1] <= 9) return "User." + (+ml[1]);
     return null;
   }
   function expandLayerWildcard(name, copperNames = ["F.Cu", "B.Cu"]) {

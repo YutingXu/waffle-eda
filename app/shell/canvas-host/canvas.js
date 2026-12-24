@@ -22,11 +22,11 @@ globalThis.WaffleCanvas = (() => {
   const monoFont = (webKitGTK() ? dejavu + ", " + systemMono : systemMono + ", " + dejavu) + ", monospace";
   const bounded = (x, low, high) => Math.max(low, Math.min(high, x));
   const getDef = (defs, item, doc) => doc?.kind==="pcb" ? PCB.readDefinition(defs,item.def,doc,item) : defs.get(item.def);
-  const layerOf = PCB.padLayer;
+  const layerOf = WaffleLayers.padLayer;
   const visible = (item, hidden) => item.kind === "part" || (!A.isImplicitWire?.(item) && !hidden?.has(item.layer || ""));
-  const silkLayer = PCB.overlay, shapeLayer=PCB.shapeLayer, copperIndex=PCB.index;
+  const silkLayer = WaffleLayers.overlay, shapeLayer=WaffleLayers.shapeLayer, copperIndex=WaffleLayers.index;
   const chosen=(item,opts)=>item.id===opts.selected || opts.selectedIds?.has(item.id);
-  const {boardLayer,layerRank}=PCB;
+  const {boardLayer}=WaffleLayers, {layerRank}=PCB;
   function projectedPanel(doc,defs){
     const flat=WafflePanel.view(doc,defs)||doc;
     return [flat,WafflePanel.definitionsFor(flat,defs)];
@@ -92,7 +92,7 @@ globalThis.WaffleCanvas = (() => {
     if(active<0 || opts.hidden?.has(opts.layer))return false;
     if(item.kind==="via"){
       if(!item.fromLayer&&!item.toLayer)return true;
-      const [from,to]=PCB.copperInterval(item.fromLayer,item.toLayer);
+      const [from,to]=WaffleLayers.copperInterval(item.fromLayer,item.toLayer);
       return from>=0 && active>=from && active<=to;
     }
     if(item.drill>0 && (item.plated===false || item.drill>=Math.min(item.w,item.h)))return false;
@@ -193,7 +193,7 @@ globalThis.WaffleCanvas = (() => {
     // A via is its copper ring and one dark drill. A blind or buried via, once it is 8 px across, splits
     // its ring into the two copper colours of its span (the first layer's on top), its one extra cue;
     // tenting, fill and back-drill stay in the inspector (viastack.js paintMarks draws fill and back-drill at zoom).
-    if (via && !isHole && PCB.partialSpan(p) && geometry.min*scale>=8 && !selected && land!==PCB.system.dim) {
+    if (via && !isHole && WaffleLayers.partialSpan(p) && geometry.min*scale>=8 && !selected && land!==PCB.system.dim) {
       ctx.fillStyle=copper(p.fromLayer);ctx.fill();
       ctx.beginPath();ctx.ellipse(0,0,w/2,h/2,0,0,Math.PI);ctx.closePath();ctx.fillStyle=copper(p.toLayer);ctx.fill();
     }
@@ -575,7 +575,7 @@ globalThis.WaffleCanvas = (() => {
       for(const s of labels||[]){
         if(s.kind!=="text")continue;
         const shape=pcb?footprintText(s,i,doc,def):A.special(s,i,def),at=A.world([s.x,s.y],i);
-        b=union(b,pcb&&T?T.paintBox(shape,{frame:i,layer:PCB.shapeLayer(i,s)}):discBox(...at,textHalo(shape.text,shape.schPaint?.size||shape.size||1.5)));
+        b=union(b,pcb&&T?T.paintBox(shape,{frame:i,layer:WaffleLayers.shapeLayer(i,s)}):discBox(...at,textHalo(shape.text,shape.schPaint?.size||shape.size||1.5)));
       }
       if(pcb){
         for(const row of PCB.partText(doc,i,def))b=union(b,partTextBounds(row,doc));
@@ -635,7 +635,7 @@ globalThis.WaffleCanvas = (() => {
   function netInk(i,opts){
     if(!opts.netColors||!i.net||(i.kind!=="track"&&i.kind!=="polygon"))return null;
     const c=opts.netColors.get(i.net);if(!c)return null;
-    return opts.layerMode==="dim"&&!PCB.onLayer(boardLayer(i),opts.layer||"Top",i)?null:c;
+    return opts.layerMode==="dim"&&!WaffleLayers.onLayer(boardLayer(i),opts.layer||"Top",i)?null:c;
   }
   const schematicStrokeWidth=i=>i.width||i.schPaint?.width||(i.kind==="wire"?.254:.2);
   function drawItem(ctx,i,doc,defs,scale,opts,substrate) {
@@ -1020,7 +1020,7 @@ globalThis.WaffleCanvas = (() => {
         // An inscription can extend far past every pad and shape anchor.
         // The flipped PCB definition already carries side and mirror properties.
         for(const shape of filtered.shapes)if(shape.kind==="text"){
-          const distance=T.hitDistance(footprintText(shape,i,doc,def),p,{frame:i,layer:PCB.shapeLayer(i,shape)});
+          const distance=T.hitDistance(footprintText(shape,i,doc,def),p,{frame:i,layer:WaffleLayers.shapeLayer(i,shape)});
           if(distance<=tol)return distance;
         }
       }

@@ -23,7 +23,7 @@ globalThis.WaffleRegionLimits = (() => {
 
   function build(resolved, board, defs) {
     const copper = globalThis.WaffleStackup.copperLayers(board, defs);
-    const index = globalThis.WafflePCBAppearance.index, {inRing, pointSegmentDistanceSquared} = globalThis.WaffleGeometry;
+    const index = globalThis.WaffleLayers.index, {inRing, pointSegmentDistanceSquared} = globalThis.WaffleGeometry;
     const {regions, bends} = resolved;
     const lacking = regions.map(r => copper.filter(layer => !r.copperIndex.has(index(layer))));
     // Where no track may run: {layers, region, points}. Two points are the seam between two regions that

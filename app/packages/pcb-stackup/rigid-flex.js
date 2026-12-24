@@ -1034,9 +1034,9 @@ globalThis.WaffleRigidFlex = (() => {
       if (s.text != null) options.skipped?.(id); else addInk(s, frame, id, label);
     };
     const addPad = (p, parent) => {
-      const layer = PCB.padLayer(parent, p), id = parent?.id || p.id, via = p.kind === "via", label = (via ? "Via " : "Pad ") + (parent ? (parent.ref || parent.id) + "-" : "") + (p.number || p.id);
+      const layer = WaffleLayers.padLayer(parent, p), id = parent?.id || p.id, via = p.kind === "via", label = (via ? "Via " : "Pad ") + (parent ? (parent.ref || parent.id) + "-" : "") + (p.number || p.id);
       if (layer === film && !p.drill) return addLand(L.geometry(p), parent, id, label, true);
-      if (!via && !M.padFaces(layer, p.drill, PCB.index(layer) >= 0).includes(side)) return;
+      if (!via && !M.padFaces(layer, p.drill, WaffleLayers.index(layer) >= 0).includes(side)) return;
       for (const {mask, land} of M.maskSeeds(p, parent, [side], rules)) if ((land.min || p.drill > 0) && !M.decide(mask, M.DEFAULTS).covered) addLand(WaffleLandContours.expand(land, grow), parent, id, label);
     };
     for (const i of doc.items) {
@@ -1044,7 +1044,7 @@ globalThis.WaffleRigidFlex = (() => {
       else if (i.kind === "part") {
         const fp = Waffle.placedFootprint(defs, i, doc);
         for (const p of fp?.pads || []) addPad(p, i);
-        for (const s of fp?.shapes || []) addShape(s, PCB.shapeLayer(i, s), i, i.id, "Opening in " + (i.ref || i.id));
+        for (const s of fp?.shapes || []) addShape(s, WaffleLayers.shapeLayer(i, s), i, i.id, "Opening in " + (i.ref || i.id));
       } else if (i.kind === "graphic" || i.kind === "track" || i.kind === "label") addShape(i, i.layer, null, i.id, "Opening " + (i.name || i.id));
     }
     return out;

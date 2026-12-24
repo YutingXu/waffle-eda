@@ -96,6 +96,8 @@ const CASES = [
   ["kicad-demo", "kicad_pro/net_settings/netclass_assignments.GND", m => { m.signals.nets.GND.tags = []; }],
   ["kicad-census", "kicad_pro/board/design_settings/rules.min_via_diameter", m => { for (const r of m.rules.list) if (r.type === "viaStyle") r.diameterMin += 0.2; }],
   ["kicad-census", "kicad_pro/board/design_settings/rules.min_copper_edge_clearance", m => { for (const i of pcb(m).items) if (i.kind === "polygon") i.boardClearance += 0.1; }],
+  // User.1 keeps a layer of its own, beside the Dwgs.User objects on Mechanical 1.
+  ["kicad-census", "gr_arc.layer", m => { for (const i of pcb(m).items) if (i.layer === "Mechanical 32") i.layer = "Mechanical"; }],
   // reported: the row passes only while the Import Report names the property or note
   ["kicad-census", "footprint.placed", (m, r) => rewriteReport(r, /placed mark is not kept/i)],
   ["kicad-census", "footprint.attr.exclude_from_pos_files", (m, r) => rewriteReport(r, /exclusion from position files is not kept/i)],

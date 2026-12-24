@@ -139,7 +139,7 @@ async function collect(kind){
   const KM=globalThis.WaffleKeymap,P=globalThis.WafflePalette;
   const palette=(P?.entries?.(">")||[]).map(e=>({action:e.action||e.key,label:e.label,detail:e.detail||"",hint:e.hint||""}));
   const commands=KM?.commands?.()||[];
-  const keys={};for(const c of commands){const h=KM.hintFor(c.id,kind);if(h)(keys[c.action]||(keys[c.action]=[])).push(h);}
+  const keys={};for(const c of commands){const h=KM.display(KM.hintKey(c.id,kind));if(h)(keys[c.action]||(keys[c.action]=[])).push(h);}
   const bars=[...document.querySelectorAll(".statusbar [data-action],#tools [data-action],.view-palette [data-action],.layer-bar [data-action],.quick-access [data-action],.editor-tabbar [data-action],.appbar > button[data-action]")].filter(n=>!n.closest(".menu-items")&&!n.closest("[hidden]")).map(n=>n.dataset.action);
   bars.push(...commands.filter(c=>/^doc-tab-[1-9]$/.test(c.action)).map(c=>c.action));
   const contextMenu=globalThis.WaffleContextMenu;

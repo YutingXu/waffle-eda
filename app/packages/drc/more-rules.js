@@ -19,7 +19,7 @@ globalThis.WaffleMoreRules = (() => {
   // ------------------------------------------------------------------ Shared Testpoint Collection & Eligibility
   function padSides(item, parent) {
     if (item?.holeOnly === true) return [];
-    const layer = G.WafflePCBAppearance?.padLayer?.(parent, item) ?? (item.layer || (item.drill > 0 ? "Multi" : parent?.layer || "Top"));
+    const layer = WaffleLayers.padLayer(parent, item) ?? (item.layer || (item.drill > 0 ? "Multi" : parent?.layer || "Top"));
     return layer === "Multi" || item.drill > 0 ? ["Top", "Bottom"] : (layer === "Top" || layer === "Bottom" ? [layer] : []);
   }
 

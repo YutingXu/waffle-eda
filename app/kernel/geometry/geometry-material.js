@@ -102,10 +102,10 @@ globalThis.WaffleGeometryMaterial = (() => {
     return {split: R.split, list, at, stiffened, cut};
   }
   function layers(doc, project) {
-    const PCB = pcb(), defs = defsOf(project), result = datum(doc, defs).layers;
+    const defs = defsOf(project), result = datum(doc, defs).layers;
     const seen = new Set(result.map(layer => layer.name));
     function add(name) {
-      if (!name || name === "Multi" || PCB.index(name) >= 0 || seen.has(name)) return;
+      if (!name || name === "Multi" || WaffleLayers.index(name) >= 0 || seen.has(name)) return;
       const kind = / paste$/.test(name) ? "paste" : / mask$/.test(name) ? "mask" : /silk$/i.test(name) ? "legend"
         : /(^Drill |^Annotation)/.test(name) ? "annotation" : "mechanical";
       result.push({name, kind, z: null});
@@ -119,10 +119,10 @@ globalThis.WaffleGeometryMaterial = (() => {
   // once, and names layers() leaves out: Multi, copper, the fixed ones).
   function itemLayers(doc, defs, item, add) {
     const PCB = pcb();
-    if (item.kind !== "part") { add(PCB.boardLayer(item)); return; }
+    if (item.kind !== "part") { add(WaffleLayers.boardLayer(item)); return; }
     const footprint = PCB.readDefinition(defs, item.def, doc, item)?.footprint;
-    for (const pad of footprint?.pads || []) add(PCB.padLayer(item, pad));
-    for (const shape of footprint?.shapes || []) add(PCB.shapeLayer(item, shape));
+    for (const pad of footprint?.pads || []) add(WaffleLayers.padLayer(item, pad));
+    for (const shape of footprint?.shapes || []) add(WaffleLayers.shapeLayer(item, shape));
     for (const label of PCB.sourceLabels(doc, item) || []) add(label.layer);
   }
   const copperLayers = rows => rows.filter(row => row.kind === "copper").map(row => row.name);
@@ -131,7 +131,7 @@ globalThis.WaffleGeometryMaterial = (() => {
     : span[0] + EPS < z[1] && span[1] - EPS > z[0]);
 
   function spanOf(item, keys) {
-    return pcb().copperSpan(item, key => keys.indexOf(key), keys.length - 1)?.map(i => keys[i]) ?? null;
+    return WaffleLayers.copperSpan(item, key => keys.indexOf(key), keys.length - 1)?.map(i => keys[i]) ?? null;
   }
 
   // Source board coordinates. The resolver rebases the owner and transforms the cutter for each panel occurrence.
@@ -142,7 +142,7 @@ globalThis.WaffleGeometryMaterial = (() => {
     const PCB = pcb(), VS = G.WaffleViaStack, at = PCB.padCenter(pad, parent);
     const plated = via || PCB.padPlated(pad, parent);
     const through = [keys[0], keys.at(-1)];
-    const authored = via || plated && PCB.padLayer(parent, pad) === "Multi" ? spanOf(pad, keys) : through;
+    const authored = via || plated && WaffleLayers.padLayer(parent, pad) === "Multi" ? spanOf(pad, keys) : through;
     const [from, to] = authored || [pad.fromLayer ?? through[0], pad.toLayer ?? through[1]];
     const A = copper.get(from), B = copper.get(to);
     const z = authored && A && B ? [B[0], A[1]] : null;

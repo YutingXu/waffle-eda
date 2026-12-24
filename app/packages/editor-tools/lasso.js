@@ -55,7 +55,10 @@ globalThis.WaffleLasso = (() => {
 
   // ------------------------------------------------------------------ interactive tool
   let host = null, session = null;
-  const mode = {name: "lasso", mode: true, live: () => !!session, get drag() { return !!session?.down; }, cancel: () => stop(false)}; // editor.js liveTools
+  // editor.js liveTools. Delete takes back the last point, and with none does nothing: the selection is left alone.
+  const mode = {name: "lasso", mode: true, live: () => !!session, get drag() { return !!session?.down; }, cancel: () => stop(false),
+    get commands() { return session ? {delete: takeBack} : null; }};
+  function takeBack() { if (!session.down && session.points.length) { session.points.pop(); refresh(); } }
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   function modeOf(e) { return e.ctrlKey || e.metaKey ? "remove" : e.shiftKey ? "add" : "replace"; }
   function activePane() { return host.panes().find(p => p.active) || null; }
@@ -103,7 +106,7 @@ globalThis.WaffleLasso = (() => {
     const pane = activePane();
     if (!pane || e.target !== pane.canvas) return;
     if (e.button === 2) { e.preventDefault(); e.stopPropagation(); stop(false); return; }
-    if (e.button !== 0) return;
+    if (e.button !== 0 || host.panHeld?.()) return;
     e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.();
     pane.canvas.focus?.({preventScroll: true}); // its keys come from there, not from a field used meanwhile
     const p = worldAt(pane, e), px = 1 / (pane.view.scale?.() || 1);
@@ -142,7 +145,6 @@ globalThis.WaffleLasso = (() => {
   function onKey(e) {
     if (!session || e.target !== document.body && e.target !== activePane()?.canvas) return;
     if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); close(); }
-    else if (e.key === "Backspace" && session.points.length > 1) { e.preventDefault(); e.stopPropagation(); session.points.pop(); refresh(); }
   }
   function overlay(ctx, {scale}) {
     const s = session; if (!s || !s.points.length) return;

@@ -13,7 +13,7 @@
 globalThis.WaffleAltiumKeys = (() => {
   const A = () => globalThis.Waffle;
   const EPS = 1e-4;
-  const isCopperLayer = l => !globalThis.WafflePCBAppearance?.index || WafflePCBAppearance.index(l) >= 0;
+  const isCopperLayer = l => WaffleLayers.index(l) >= 0;
   // Routed copper: tracks on copper layers and vias, on a net, not keep-outs.
   const routed = i => !!i.net && !i.keepout && (i.kind === "via" || i.kind === "track" && Array.isArray(i.points) && i.points.length > 1 && isCopperLayer(i.layer));
   function distToPath(p, pts) {
@@ -285,8 +285,7 @@ globalThis.WaffleAltiumKeys = (() => {
   function netClick() {
     const p = host.pointer(), d = host.doc(), hit = p && host.hitAt(p), net = hit ? X()?.targetAt(d, host.defs(), hit, p)?.net || "" : "";
     if (net) {
-      const clear = globalThis.WaffleKeymap?.hintFor("query-clear", d.kind);
-      host.setHighlight(net); host.info("Net " + net + " highlighted. " + (clear ? clear + " or a click" : "A click") + " on empty canvas clears it.");
+      host.setHighlight(net); host.info("Net " + net + " highlighted. [{query-clear} or a click|A click] on empty canvas clears it.");
     }
     else if (hit) host.info("This object is not on a net.");
     else if (host.clearHighlight()) host.info("Net highlight cleared.");
@@ -352,7 +351,7 @@ globalThis.WaffleAltiumKeys = (() => {
   function nextSignalLayer() {
     const d = host.doc(); if (d.kind !== "pcb") return;
     if (host.liveRoute()) {host.executeKey("route-layer-next"); return;}
-    const hidden = host.hiddenLayers(), name = l => globalThis.WafflePCBAppearance?.name?.(l) || l;
+    const hidden = host.hiddenLayers(), name = l => WaffleLayers.name(l);
     let ls = host.copperLayers().filter(l => !hidden.has(l));
     const planes = new Set((globalThis.WaffleStackup?.stored?.(d)?.layers || []).filter(l => l.type === "Plane").map(l => l.key));
     const sig = ls.filter(l => !planes.has(l)); if (sig.length) ls = sig;

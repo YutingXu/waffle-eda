@@ -102,7 +102,7 @@ globalThis.WaffleResolvedGeometry = (() => {
     if (item.kind === "track") {
       const centerline = curves().pathEdges(item);
       if (!centerline.length) return;
-      const layer = PCB.boardLayer(item), width = PCB.boardStrokeWidth(item);
+      const layer = WaffleLayers.boardLayer(item), width = PCB.boardStrokeWidth(item);
       if (width !== null) ctx.emit([], "track", layer, {kind: "stroke", centerline, width}, {net: item.net || null});
       else ctx.diagnose([], "zero-width-track");
       for (const opening of PCB.traceOpenings(item, layer))
@@ -124,7 +124,7 @@ globalThis.WaffleResolvedGeometry = (() => {
       const footprint = Waffle.placedFootprint(ctx.defs, item, ctx.doc);
       for (const [index, shape] of (footprint?.shapes || []).entries()) {
         if (shape.kind === "text" || shape.kind === "label") continue;
-        graphic(ctx, {...shape, layer: PCB.shapeLayer(item, shape)}, ["artwork", String(index)], transform);
+        graphic(ctx, {...shape, layer: WaffleLayers.shapeLayer(item, shape)}, ["artwork", String(index)], transform);
       }
     }
   }
@@ -562,11 +562,10 @@ globalThis.WaffleResolvedGeometry = (() => {
   const FIXED_LAYERS = new Set(["Outline", "Top mask", "Bottom mask", "Top paste", "Bottom paste", "Silk", "Bottom silk"]);
   function sameLayers(group, a, b, appended) {
     if (a?.kind === "part" || b?.kind === "part") return false;
-    const PCB = module("WafflePCBAppearance");
-    const none = name => !name || name === "Multi" || PCB.index(name) >= 0 || FIXED_LAYERS.has(name);
-    if (a && !none(PCB.boardLayer(a))) return false;
+    const none = name => !name || name === "Multi" || WaffleLayers.index(name) >= 0 || FIXED_LAYERS.has(name);
+    if (a && !none(WaffleLayers.boardLayer(a))) return false;
     if (!b) return true;
-    const layer = PCB.boardLayer(b);
+    const layer = WaffleLayers.boardLayer(b);
     return none(layer) || !a && appended.includes(b) && group.geometry.layers.some(row => row.name === layer);
   }
   // Where the board's layers of their own come from: the object first met on each (material.layers
@@ -576,9 +575,9 @@ globalThis.WaffleResolvedGeometry = (() => {
   // brings a layer the board does not have. The places follow the list through the journal
   // (WaffleUndoStore.placedItems).
   function firstsStand(group, doc, delta, since, seq) {
-    const U = G.WaffleUndoStore, M = material(), PCB = module("WafflePCBAppearance"), defs = group.geometry.defs ?? M.defsOf(group.input?.project);
+    const U = G.WaffleUndoStore, M = material(), defs = group.geometry.defs ?? M.defsOf(group.input?.project);
     if (!U?.placedItems || !M.itemLayers || seq == null) return false;
-    const own = name => !!name && name !== "Multi" && PCB.index(name) < 0 && !FIXED_LAYERS.has(name);
+    const own = name => !!name && name !== "Multi" && WaffleLayers.index(name) < 0 && !FIXED_LAYERS.has(name);
     const layersOf = item => { const out = new Set(); if (item) M.itemLayers(doc, defs, item, name => { if (own(name)) out.add(name); }); return out; };
     let F = group.firsts;
     const tracked = F?.doc === doc ? new Map([...F.first.values()].map(f => [f.item, f.at])) : null;
@@ -890,7 +889,7 @@ globalThis.WaffleResolvedGeometry = (() => {
       return placed(face) === layer || module("WafflePCBAppearance").traceOpenings(item, face)
         .some(film => placed(film.layer) === layer);
     }
-    if (item.kind === "label") return placed(module("WafflePCBAppearance").boardLayer(item)) === layer;
+    if (item.kind === "label") return placed(WaffleLayers.boardLayer(item)) === layer;
     return true;
   }
 

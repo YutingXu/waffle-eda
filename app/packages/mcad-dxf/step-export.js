@@ -294,7 +294,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       const place = at && places?.at(at), body = place?.body ?? datum.substrate, foil = (place || datum).copper.get(place ? place.foil[side] : side);
       const bare = side === "Top" ? body?.[1] ?? 0 : body?.[0] ?? 0;
       if (!foil || !land || !PCB || !footprint?.pads?.some(pad =>
-        PCB.onLayer(PCB.padLayer(item, pad), side, pad) && land.film(pad, side, copperLayers))) return bare;
+        WaffleLayers.onLayer(WaffleLayers.padLayer(item, pad), side, pad) && land.film(pad, side, copperLayers))) return bare;
       return side === "Top" ? foil[1] : foil[0];
     };
   }

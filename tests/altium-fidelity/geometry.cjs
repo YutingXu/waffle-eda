@@ -57,7 +57,7 @@ function board(doc, defs) {
     if (item.kind === "part") {
       const fp = defs.get(item.def)?.footprint;
       for (const s of fp?.shapes || []) {
-        const layer = WafflePCBAppearance.shapeLayer(item, s);
+        const layer = WaffleLayers.shapeLayer(item, s);
         contour(s, layer, footprintArcs);
       }
       footprintVias += (fp?.pads || []).filter(p => p.kind === "via").length;

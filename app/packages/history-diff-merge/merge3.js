@@ -50,7 +50,7 @@ globalThis.WaffleMerge3 = (() => {
   const canon = v => v === undefined ? "\u0000undefined" : JSON.stringify(sorted(v));
   const same = (a, b) => a === b || canon(a) === canon(b);
   const clone = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
-  const BOOKKEEPING = new Set(["sourceRecord", "schSource", "sourceSha256", "sourcePourSignature"]);
+  const BOOKKEEPING = new Set(["sourceRecord", "schSource", "sourceSha256", "sourcePourSignature", "layerSpellings"]);
   const bookkeeping = path => BOOKKEEPING.has(path[path.length - 1]);
   // Arrays whose entries are all objects with distinct string ids merge per entry.
   function keyed(arr) {

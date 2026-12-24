@@ -415,7 +415,7 @@ globalThis.WaffleTranslatorManufacturing = (() => {
       board.items = lines.filter(p => p.points.length >= 2).map(p => {
         const id = G.Waffle.id();
         sink.produced("pcb", "graphic", ref(pathOf(f), p.reference), id);
-        return {id, kind:"graphic", layer:opt.target || "Mechanical 1", width, points:p.points,
+        return {id, kind:"graphic", layer:WaffleLayers.keyed(opt.target || "Mechanical"), width, points:p.points,
           ...(p.arc ? {arc:p.arc} : {}), ...(p.closed ? {closed:true} : {})};
       });
     } else throw Error("Choose DXF inspection, board outline or mechanical graphics.");

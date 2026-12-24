@@ -506,7 +506,7 @@ globalThis.WaffleIDX = (() => {
           if (!s) { opts.trace?.omitted("Mechanical keep-out", source, "The keep-out has no readable boundary."); continue; }
           const kk = /^KEEPIN/.test(t) ? "keepin" : t.endsWith("_ROUTE") ? "route" : t.endsWith("_COMPONENT") ? "component" : t.endsWith("_VIA") ? "via" : "other";
           const z1 = s.z1 >= 999 ? null : s.z1;
-          const layer = pl.props.LAYER && pl.props.LAYER !== "All" ? pl.props.LAYER : null;
+          const layer = pl.props.LAYER && pl.props.LAYER !== "All" ? WaffleLayers.keyed(pl.props.LAYER) : null;
           const item = {ident:id0, kind:kk, points:down(world(s)), z0:s.z0, z1:kk === "route" || kk === "via" ? (s.z1 > 0 && s.z1 < 999 ? s.z1 : null) : z1, layer};
           design.keepouts.push(item);
           if (s.circle || s.arcs.length) opts.trace?.approximate(item, "The keep-out's curved edges were sampled into a polygon.");

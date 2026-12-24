@@ -37,6 +37,7 @@
 .kcs-group dl {margin:0}
 .kcs-row {display:flex;align-items:baseline;justify-content:space-between;gap:var(--s-8);padding:var(--s-2) 0;font-size:var(--fs-12);break-inside:avoid}
 .kcs-row dt {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kcs-where {display:block;white-space:normal;color:var(--muted);font-size:var(--fs-11)}
 .kcs-row dd {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:var(--s-4);margin:0;flex:none}
 .kcs-keys {display:inline-flex;gap:var(--s-2)}
 .kcs-keys + .kcs-keys::before {content:"/";color:var(--faint);margin-right:var(--s-2)}

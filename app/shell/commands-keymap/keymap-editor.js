@@ -198,7 +198,7 @@ globalThis.WaffleKeymapEditor = (() => {
     // One row per command: its name over its id, each binding a library .ui-shortcut-chip (click to re-record, × to
     // remove), each context one quiet button that edits it (muted static text when unbound), then its actions.
     function row(cmd,shown,title,modified,flagged){
-      const recs=shown.map(({key,when})=>({key,when})); // what the row's controls change: it follows an edit made here
+      const recs=shown.map(({key,when,row})=>({key,when,row:{key:row.key,when:row.when||""}})); // `row`: what the controls change. It follows an edit made here
       const tr=el("tr");tr.dataset.command=cmd.id;
       const name=el("td",null,"km-name"),nameText=el("span",null,"ui-row-text");
       nameText.append(el("span",title,"ui-row-title"),el("span",cmd.id,"ui-row-detail"));
@@ -214,7 +214,7 @@ globalThis.WaffleKeymapEditor = (() => {
         keys.setAttribute("aria-label","Change "+spoken+" for "+title+(words?", "+words:""));
         keys.title=summary+(words||"Always")+(expr?" ("+expr+")":"")+"\nClick to record a new key.";
         keys.onclick=()=>record(tr,keyCell,cmd,rec,keys);
-        chip.append(keys,button("×",()=>status(api.removeBinding(cmd.id,rec)?"Removed "+spoken+" from "+title+".":GONE),"ui-chip-remove","Remove "+spoken+" for "+title));
+        chip.append(keys,button("×",()=>status(api.removeBinding(cmd.id,rec.row)?"Removed "+spoken+" from "+title+".":GONE),"ui-chip-remove","Remove "+spoken+" for "+title));
         if(flagged[n]){const why=api.checkKey(rec.key,rec.when,cmd.id).problems.join(" ");chip.dataset.invalid="true";keys.title=why+"\n"+keys.title;keys.setAttribute("aria-description",why);tr.dataset.state="conflict";}
         chips.append(chip);
       });
@@ -258,8 +258,8 @@ globalThis.WaffleKeymapEditor = (() => {
         try{
           if(!chords.length)return;
           const text=chords.join(" "),press=presses.join(" ");
-          if(!rec)api.addBinding(cmd.id,text,"",press);else if(!api.replaceBinding(cmd.id,rec,text,rec.when,press)){status(GONE);return;}
-          const {problems}=api.checkKey(text,rec?.when,cmd.id);
+          if(!rec)api.addBinding(cmd.id,text,"",press);else if(!api.replaceBinding(cmd.id,rec.row,text,rec.row.when,press)){status(GONE);return;}
+          const {problems}=api.checkKey(text,rec?.row.when,cmd.id);
           status((problems.length?"⚠ ":"")+[title+": "+api.display(text,true)+".",...problems].join(" "));
         }catch(e){status(e.message);}
       };
@@ -283,13 +283,13 @@ globalThis.WaffleKeymapEditor = (() => {
     function stopEditing(){if(editing){const {stop}=editing;editing=null;stop();if(stale)later();}}
     function editWhen(cell,cmd,rec,opener){
       stopEditing();
-      const input=el("input",null,"ui-field");input.value=rec.when;input.placeholder="e.g. pcb && !placing";input.setAttribute("aria-label","Context for "+cmd.title);
+      const input=el("input",null,"ui-field");input.value=rec.row.when;input.placeholder="e.g. pcb && !placing";input.setAttribute("aria-label","Context for "+cmd.title);
       const shown=[...cell.childNodes];cell.replaceChildren(input);input.focus();
       const own=editing={stop(){cell.replaceChildren(...shown);}};
       // Leaving the field saves it, as Enter does. One that cannot be read stays open, with the reason.
       const save=()=>{
         const when=input.value.trim();
-        try{if(when!==rec.when){const done=api.setWhen(cmd.id,rec,when);if(done)rec.when=when;status(done?"Context updated.":GONE);}stopEditing();}
+        try{if(when!==rec.row.when){const done=api.setWhen(cmd.id,rec.row,when);if(done)rec.row.when=when;status(done?"Context updated.":GONE);}stopEditing();}
         catch(err){input.setAttribute("aria-invalid","true");status(err.message);}
       };
       input.onkeydown=e=>{

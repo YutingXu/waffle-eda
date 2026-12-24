@@ -9,7 +9,7 @@ globalThis.WafflePCBTextInspector = (() => {
   const DEFAULT_LAYERS = [["Silk", "Top Overlay"], ["Bottom silk", "Bottom Overlay"], ["Top", "Top Layer"], ["Bottom", "Bottom Layer"],
     ["Top mask", "Top Solder"], ["Bottom mask", "Bottom Solder"], ["Mechanical", "Mechanical 1"]];
   let familyList = null;
-  const layersOf = o => o.layers || DEFAULT_LAYERS.map(([v, t]) => [v, globalThis.WafflePCBAppearance?.name?.(v) || t]);
+  const layersOf = o => o.layers || DEFAULT_LAYERS.map(([v, t]) => [v, WaffleLayers.name(v) || t]);
   // Which controls a text has (its make-up): they follow its font, its lines, its frame, its barcode and a
   // layer the list does not offer. Two texts of one make-up have the same controls; only their values differ.
   function makeUp(item, o = {}) {
@@ -100,7 +100,7 @@ globalThis.WafflePCBTextInspector = (() => {
     }
     row("Font type", kinds, "", "div");
     if (o.layers !== false) {
-      const layerName = v => globalThis.WafflePCBAppearance?.name?.(v) || v;
+      const layerName = v => WaffleLayers.name(v);
       const base = layersOf(o);
       const cur = item.layer || "Silk";
       const list = base.some(([v]) => v === cur) ? base : [...base, [cur, layerName(cur)]];

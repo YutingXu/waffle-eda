@@ -8,7 +8,7 @@ const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "zip", "vectorize", "pcb-text-rich", "pcb-text", "stackup", "impedance", "altium-rules", "rules", "viastack",
   "board-shape", "rigid-flex", "polygon-pour", "bom", "fab-outputs", "ipc2581", "net-ties", "connectivity", "pcb-draw", "kicad-export", "sch-appearance", "canvas"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Waffle, ST = WaffleStackup, R = WaffleRules, F = WaffleFabOutputs, X = WaffleIPC2581, PCB = WafflePCBAppearance;
+const A = Waffle, ST = WaffleStackup, R = WaffleRules, F = WaffleFabOutputs, X = WaffleIPC2581;
 const date = new Date(2026, 10, 18, 10, 30, 0);
 
 // ---- the stack ----------------------------------------------------------------------------
@@ -22,7 +22,7 @@ const keys = ST.copperLayers(board, new Map());
 assert.equal(keys.length, 128);
 assert.deepEqual([keys[0], keys[1], keys[126], keys[127]], ["Top", "Inner 1", "Inner 126", "Bottom"]);
 assert.equal(ST.copperIndex("Inner 126"), 126); assert.equal(ST.copperIndex("Bottom"), 127); assert.equal(ST.copperIndex("Inner 127"), -1);
-assert.equal(PCB.index("Inner 126"), 126); assert.equal(PCB.name("Inner 99"), "Mid-Layer 99");
+assert.equal(WaffleLayers.index("Inner 126"), 126); assert.equal(WaffleLayers.name("Inner 99"), "Mid-Layer 99");
 assert.deepEqual(ST.drillPairs(board, new Map()).filter(d => d.defined).map(d => d.from + "-" + d.to).sort(), ["Inner 120-Bottom", "Top-Bottom"]);
 
 // ---- net A: L1 → L128, one track per layer, a through via between layers ----------------------

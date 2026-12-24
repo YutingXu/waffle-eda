@@ -64,10 +64,10 @@ globalThis.WaffleLandContours=(()=>{
   }
   // Contact records keep the copper layer, placed contour, and a conservative search radius.
   function placedCopper(p, part, copper) {
-    const L = WaffleResolvedLand, PCB = WafflePCBAppearance, layer = PCB.padLayer(part, p);
+    const L = WaffleResolvedLand, PCB = WafflePCBAppearance, layer = WaffleLayers.padLayer(part, p);
     const via = p.kind === "via", all = layer === "Multi";
-    if (!all && PCB.index(layer) < 0) return [];
-    if (via && !PCB.copperSpan(p)) return [];
+    if (!all && WaffleLayers.index(layer) < 0) return [];
+    if (via && !WaffleLayers.copperSpan(p)) return [];
     // An unplated hole's land is copper of its pad's net too (connectivity.js, the DRC), so tracks reach
     // it and silk meets it like any land; none where the drill takes the whole land.
     const unplated = !via && p.drill > 0 && p.plated === false;
@@ -137,7 +137,7 @@ globalThis.WaffleLandContours=(()=>{
   function copperLookup(doc, defs) {
     let keys;
     return () => keys ??= globalThis.WaffleStackup?.copperLayers?.(doc, defs) ||
-      doc.stackup?.layers?.map(l => l.key).filter(k => WafflePCBAppearance.index(k) >= 0) || ["Top", "Bottom"];
+      doc.stackup?.layers?.map(l => l.key).filter(k => WaffleLayers.index(k) >= 0) || ["Top", "Bottom"];
   }
   const contactBox = ({at:[x,y],radius:r}) => [x-r,y-r,x+r,y+r];
   const FILLED_VIA_TYPES = Object.freeze(new Set(["V", "VI", "VII"]));
@@ -203,7 +203,7 @@ globalThis.WaffleLandContours=(()=>{
   };
   // Track self-corners, closed loops, same-net/layer junctions (T/X/multi-way/self), and curved pathArc tangents.
   function* acuteAnglesGen(tracks, opts = {}) {
-    const A = globalThis.Waffle, G = globalThis.WaffleGeometry, PCB = WafflePCBAppearance;
+    const A = globalThis.Waffle, G = globalThis.WaffleGeometry;
     const {boxes, dirty, due} = opts;
     const limit = opts.limit ?? 90, limitOf = opts.limitOf || null;
     const inBox = opts.inBox || ((p, b) => p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3]);
@@ -212,7 +212,7 @@ globalThis.WaffleLandContours=(()=>{
     const groups = new Map();
     const notKeepout = (tr, layer) => {
       const item = tr.item || tr;
-      return !((item.keepout || (item.layer && item.layer !== layer)) && PCB.isKeepout(item));
+      return !((item.keepout || (item.layer && item.layer !== layer)) && WaffleLayers.isKeepout(item));
     };
     const groupOf = (layer, net) => {
       const gk = layer + "\u0001" + net;
@@ -222,7 +222,7 @@ globalThis.WaffleLandContours=(()=>{
     };
     for (const tr of tracks || []) {
       const layer = Array.isArray(tr?.points) && tr.points.length > 1 ? (tr.layer || "Top") : "";
-      if (!layer || PCB.index(layer) < 0 || !notKeepout(tr, layer)) continue;
+      if (!layer || WaffleLayers.index(layer) < 0 || !notKeepout(tr, layer)) continue;
       if (targetSet) {
         if (targetSet.has(tr)) continue;
         targetSet.add(tr);
@@ -233,7 +233,7 @@ globalThis.WaffleLandContours=(()=>{
     if (hasNear) {
       for (const tr of opts.near) {
         const layer = Array.isArray(tr?.points) && tr.points.length > 1 ? (tr.layer || "Top") : "";
-        const g = layer && PCB.index(layer) >= 0 ? groups.get(layer + "\u0001" + (tr.net || "")) : null;
+        const g = layer && WaffleLayers.index(layer) >= 0 ? groups.get(layer + "\u0001" + (tr.net || "")) : null;
         if (g && !targetSet.has(tr) && notKeepout(tr, layer)) (g.near ||= []).push(tr);
       }
     }
@@ -500,7 +500,7 @@ globalThis.WaffleLandContours=(()=>{
   }
   const acuteAngles = (tracks, opts = {}) => acuteAnglesGen(tracks, opts).next().value;
   function viasUnderSmd(vias, queryPads, opts = {}, onHit) {
-    const PCB = WafflePCBAppearance, hits = onHit ? null : [];
+    const hits = onHit ? null : [];
     const inBounds = opts.inBounds || null, skipVia = opts.skipVia || null;
     const requirePart = !!opts.requirePart, contains = opts.contains || padContains;
     for (const v of vias || []) {
@@ -510,12 +510,12 @@ globalThis.WaffleLandContours=(()=>{
       if (inBounds && !inBounds(at)) continue;
       const filled = isFilledVia(item);
       if (skipVia?.(item, filled)) continue;
-      const span = v.span || PCB.copperSpan(item) || [0, 127];
+      const span = v.span || WaffleLayers.copperSpan(item) || [0, 127];
       let stop = false;
       queryPads(v, p => {
         const drill = p.drill ?? p.land?.drill ?? p.pad?.drill ?? 0;
         if (stop || drill > 0 || (requirePart && !p.part)) return;
-        const pIdx = p.span ? (p.span[0] === p.span[1] ? p.span[0] : -1) : PCB.index(p.layer);
+        const pIdx = p.span ? (p.span[0] === p.span[1] ? p.span[0] : -1) : WaffleLayers.index(p.layer);
         if (pIdx < 0 || pIdx < span[0] || pIdx > span[1]) return;
         if (!contains(p, at)) return;
         const entry = {via: v, pad: p, filled};

@@ -521,7 +521,7 @@ globalThis.WaffleRouteSuggestEngine = (() => {
   // the two tracks, join the pads, then audit each track exactly (the partner is its own net).
   function pairSuggest(W, rules, G, q, layers, widths, corner, startLs, goalLs, C) {
     const p = q.pair, common = startLs.filter(l => goalLs.includes(l));
-    if (!common.length) return {reason: "This pair changes layer; use the pair router (U I)."};
+    if (!common.length) return {reason: "This pair changes layer; use the pair router."};
     const l = common[0], mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
     const s = mid(q.from, p.from2), e = mid(q.to, p.to2);
     const cellOf = pt => Math.max(0, Math.min(G.ny - 1, Math.round((pt[1] - G.y0) / G.pitch))) * G.nx + Math.max(0, Math.min(G.nx - 1, Math.round((pt[0] - G.x0) / G.pitch)));
@@ -546,10 +546,10 @@ globalThis.WaffleRouteSuggestEngine = (() => {
     const netId = G.netId, partId = W.netIds.has(p.partner) ? W.netIds.get(p.partner) : 1e9;
     const ctxA = C.makeContext(W, rules, {layer: layers[l], hw: p.width / 2, net: netId, netName: q.net, net2: partId, net2Name: p.partner});
     const ctxB = C.makeContext(W, rules, {layer: layers[l], hw: p.width / 2, net: partId, netName: p.partner, net2: netId, net2Name: q.net});
-    if (!legClear(W, ctxA, G, pathA) || !legClear(W, ctxB, G, pathB)) return {reason: "The coupled pair does not clear here; use the pair router (U I)."};
+    if (!legClear(W, ctxA, G, pathA) || !legClear(W, ctxB, G, pathB)) return {reason: "The coupled pair does not clear here; use the pair router."};
     // The two tracks keep the gap (each segment pair checked).
     if (polylineDistance(pathA, pathB) - p.width < Math.min(p.gap, rules.clearance(q.net, p.partner, layers[l])) - 1e-6)
-      return {reason: "The pair gap cannot be kept at the pads; use the pair router (U I)."};
+      return {reason: "The pair gap cannot be kept at the pads; use the pair router."};
     return {alt: {kind: "pair", label: "Coupled pair", legs: [{layer: layers[l], width: p.width, points: pathA}, {layer: layers[l], width: p.width, points: pathB, net: p.partner}], vias: [], modify: [], corner}};
   }
 

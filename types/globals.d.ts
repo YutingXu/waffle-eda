@@ -703,6 +703,7 @@ declare var WaffleTestpointManager: WaffleGen<"WaffleTestpointManager">; // app/
 declare var WaffleToolbarsPage: WaffleGen<"WaffleToolbarsPage">; // app/shell/workbench/toolbars-page.js
 declare var WaffleUIGallery: WaffleGen<"WaffleUIGallery">; // app/shell/ui/gallery.js
 declare var WaffleUIKit: WaffleGen<"WaffleUIKit">; // app/shell/ui/kit.js
+declare var WaffleLayers: WaffleGen<"WaffleLayers">; // app/kernel/model/layers.js
 declare var WaffleUUID: WaffleGen<"WaffleUUID">; // app/uuid-v7.js
 // CommonJS is available when a classic module is loaded directly by a Node or JSC fixture.
 declare var require: ((path: string) => unknown) | undefined;
@@ -1204,6 +1205,7 @@ declare var WaffleWholePixels: WaffleGen<"WaffleWholePixels">; // app/shell/ui/w
 declare var WaffleShell: Pick<WaffleGen<"WaffleUI">, "dialog" | "confirm" | "adoptDialog" | "openDialog"> & {
   decorateInspector(): void;
   focusEditor(): void;
+  opener<T>(control: T): T | {focus(): void};
   openTool(spec: any): Promise<any>;
   browserShortcut(event: KeyboardEvent): boolean;
 };

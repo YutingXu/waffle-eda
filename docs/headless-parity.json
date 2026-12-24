@@ -7445,11 +7445,8 @@
    "labels": [
     "Rotate selection"
    ],
-   "menus": [
-    "edit"
-   ],
+   "menus": [],
    "sources": [
-    "index.html",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
@@ -7477,10 +7474,14 @@
     "rotate-cw"
    ],
    "labels": [
+    "Rotate selection",
     "Rotate clockwise"
    ],
-   "menus": [],
+   "menus": [
+    "edit"
+   ],
    "sources": [
+    "index.html",
     "shell/commands-keymap/keymap.js",
     "shell/workbench/editor.js executeKey"
    ],

@@ -22,7 +22,7 @@ globalThis.WafflePCBDrawUI = (() => {
   const stackHint = doc => [{doc, items: [], fields: ["stackup"]}];
 
   // ================================================================== editor integration (DOM)
-  let H = null, session = null, result = null, hover = null, vdrag = null, dialog = null, spaceHeld = false, pendingContextTarget = null;
+  let H = null, session = null, result = null, hover = null, vdrag = null, dialog = null, pendingContextTarget = null;
   const prefs = {
     pad: {number: "1", shape: "round", w: 1.5, h: 1.5, drill: .8, slotLength: 0, slotAngle: 0, layer: "Multi", plated: true, net: "", angle: 0},
     copper: {layer: null, net: ""}, cutout: {layer: null}, slice: {gap: 0}, keepout: {layer: KEEPOUT, width: .25, restrictions: KEEPOUT_ALL},
@@ -65,37 +65,40 @@ globalThis.WafflePCBDrawUI = (() => {
   };
   const ACTIONS = [...Object.keys(TOOLS), "measure-selected", "polygon-pour", "polygon-combine", "polygon-subtract"];
 
+  // Whether a shape is drawn corner by corner, with a direction and a mode for the next one.
+  const bends = s => s.def.kind === "poly" || s.def.kind === "line" && !s.def.ends;
   function prompt(s) {
     const n = s.pts.length, k = s.def.kind;
+    const corners = "[ {route-back} removes the last vertex.] " + CORNER_NAMES[prefs.corner] + ".[ {route-bend} flips the corner.][ {route-mode} changes the mode.]";
     if (s.def.group === "polygon-slice") {
       const scope = s.sliceIds?.length ? " (" + s.sliceIds.length + " selected)" : "";
       const gapNote = prefs.slice.gap > 0 ? " · gap " + fmt(prefs.slice.gap) : "";
-      return (n ? "Click to add a slice corner. Right-click, double-click or Enter slices." : "Click to start the slice line" + scope + ".") + gapNote + " Tab gap width, Backspace removes vertex, " + CORNER_NAMES[prefs.corner] + ": Space flips, Shift+Space mode, Esc cancels.";
+      return (n ? "Click to add a slice corner. Right-click, double-click[ or {place-at-pointer}] slices." : "Click to start the slice line" + scope + ".") + gapNote + "[ {tool-properties} sets the gap width.]" + corners + " Esc cancels.";
     }
-    const tail = " Tab properties, Esc ends.";
+    const tail = "[ {tool-properties} opens the properties.] Esc ends.";
     if (s.def.ends) return (n ? "Click the end of the line." : "Click the start of the line.") + " Esc ends.";
-    if (s.id === "split-region") return (n ? "Click to add a corner. Double-click, right-click or Enter splits the region." : "Click the start of the split line, on the board edge or outside it.") + " " + CORNER_NAMES[prefs.corner] + ": Space flips the corner, Shift+Space changes the mode, Esc cancels.";
+    if (s.id === "split-region") return (n ? "Click to add a corner. Double-click, right-click[ or {place-at-pointer}] splits the region." : "Click the start of the split line, on the board edge or outside it.") + corners + " Esc cancels.";
     switch (k) {
-      case "point": return "Click to place a pad. Space rotates." + tail;
+      case "point": return "Click to place a pad.[ {rotate-ccw} rotates.]" + tail;
       case "rect": return (n ? "Click the opposite corner." : "Click the first corner.") + (s.def.group === "board-cutout" ? " Esc ends." : tail);
-      case "poly": return (n < 3 ? "Click to add vertices." : "Click the first vertex, double-click, Enter or Esc to close.") + " Backspace removes the last vertex. " + CORNER_NAMES[prefs.corner] + ": Space flips the corner, Shift+Space changes the mode.";
-      case "line": return (n ? "Click to add a corner. Right-click, Enter or Esc finishes." : "Click the start of the line.") + " " + CORNER_NAMES[prefs.corner] + ": Space flips the corner, Shift+Space changes the mode.";
-      case "arc-center": return ["Click the arc centre.", "Click the start point (radius).", "Click the end point. Space reverses the direction."][n] + tail;
-      case "arc-edge": return (n ? "Click the end point. Space flips the side." : "Click the start point.") + tail;
+      case "poly": return (n < 3 ? "Click to add vertices." : "Click the first vertex, double-click[, {place-at-pointer}] or Esc to close.") + corners;
+      case "line": return (n ? "Click to add a corner. Right-click[, {place-at-pointer}] or Esc finishes." : "Click the start of the line.") + corners;
+      case "arc-center": return ["Click the arc centre.", "Click the start point (radius).", "Click the end point.[ {rotate-ccw} reverses the direction.]"][n] + tail;
+      case "arc-edge": return (n ? "Click the end point.[ {rotate-ccw} flips the side.]" : "Click the start point.") + tail;
       case "arc-3pt": return ["Click the start point.", "Click the end point.", "Click a point on the arc."][n] + tail;
       case "dim": {
         const t = s.def.dim;
         if (t === "radial") return (n ? "Click to place the leader." : "Click an arc, via or round pad, or the centre.") + tail;
-        if (t === "angular") return ["Click the vertex.", "Click a point on the first leg.", "Click a point on the second leg.", "Click to place the arc. Space picks the outer angle."][n] + tail;
-        return ["Click the first point.", "Click the second point.", "Click to place the dimension line." + (t === "linear" ? " Space toggles horizontal / vertical." : "")][n] + tail;
+        if (t === "angular") return ["Click the vertex.", "Click a point on the first leg.", "Click a point on the second leg.", "Click to place the arc.[ {rotate-ccw} picks the outer angle.]"][n] + tail;
+        return ["Click the first point.", "Click the second point.", "Click to place the dimension line." + (t === "linear" ? "[ {rotate-ccw} toggles horizontal / vertical.]" : "")][n] + tail;
       }
       case "measure": return n ? "Click the second object." : "Click the first object to measure clearance from. Esc clears.";
-      case "board": return "Drag vertices to reshape, midpoints to add a vertex (Alt: arc), edges to move them. Delete removes the hovered vertex. Esc ends.";
-      case "room": return s.room ? "Drag vertices to reshape, midpoints to add a vertex, edges to move them. Delete removes the hovered vertex. Click another room to switch, Esc ends." : "Click inside a room to edit its shape. Esc ends.";
+      case "board": return "Drag vertices to reshape, midpoints to add a vertex (Alt: arc), edges to move them.[ {delete} removes the hovered vertex.] Esc ends.";
+      case "room": return s.room ? "Drag vertices to reshape, midpoints to add a vertex, edges to move them.[ {delete} removes the hovered vertex.] Click another room to switch, Esc ends." : "Click inside a room to edit its shape. Esc ends.";
     }
     return "";
   }
-  const layerName = l => l === KEEPOUT ? "Keep-Out Layer" : globalThis.WafflePCBAppearance?.name?.(l) || l;
+  const layerName = l => l === KEEPOUT ? "Keep-Out Layer" : WaffleLayers.name(l);
   const copperLayers = () => { try { return H.copperLayers() || ["Top", "Bottom"]; } catch { return ["Top", "Bottom"]; } };
   const activeCopper = () => { const l = H.activeLayer?.(); return isCopper(l) ? l : copperLayers()[0] || "Top"; };
   const OTHER_LAYERS = ["Silk", "Bottom silk", "Mechanical", "Mechanical 2", "Mechanical 3", "Mechanical 4", "Top mask", "Bottom mask", "Top paste", "Bottom paste", "Drill drawing", "Drill guide", KEEPOUT];
@@ -238,7 +241,7 @@ globalThis.WafflePCBDrawUI = (() => {
   function closePoly(s, leaving) {
     const pts = cleanPoints(s.pts);
     if (pts.length < 3) { refuse(s, "A polygon needs at least three distinct vertices."); return; }
-    if (selfIntersects(pts)) { refuse(s, "The outline crosses itself.", " Backspace removes vertices; Esc twice discards it."); return; }
+    if (selfIntersects(pts)) { refuse(s, "The outline crosses itself.", "[ {route-back} removes vertices.] Esc twice discards it."); return; }
     if (Math.abs(area(pts)) < 1e-9) { refuse(s, "The outline encloses no area."); return; }
     s.pts = []; s.refs = [];
     if (s.def.group === "pour") {
@@ -253,7 +256,7 @@ globalThis.WafflePCBDrawUI = (() => {
       }
       const dlg = PU.open({...base, doc: d, defs: H.defs(), outline: pts});
       // Cancel keeps the drawn outline so it can be closed again or edited.
-      dlg?.addEventListener?.("close", () => { if (count() === before && active() === s && !s.pts.length) { s.pts = pts; s.kept = true; H.info("Pour cancelled; the outline is kept. Enter reopens the properties, Esc discards it."); H.redraw(); } }, {once: true});
+      dlg?.addEventListener?.("close", () => { if (count() === before && active() === s && !s.pts.length) { s.pts = pts; s.kept = true; H.info("Pour cancelled; the outline is kept.[ {place-at-pointer} reopens the properties.] Esc discards it."); H.redraw(); } }, {once: true});
       H.info("Polygon outline drawn: set its properties. Then click to draw another, or Esc."); H.redraw(); return;
     }
     if (s.def.group === "cutout") {
@@ -568,6 +571,27 @@ globalThis.WafflePCBDrawUI = (() => {
       H.info("Cancelled. " + prompt(s)); H.redraw();
       return shape ? "The unfinished shape was discarded." : "";
     },
+    // What this module does for a command at this moment (editor.js toolCommand).
+    get commands() {
+      if (vdrag) return {delete: live.cancel};
+      const s = active();
+      if (!s) {
+        const it = hover?.type === "vertex" && outlineNow(), o = plannedNow();
+        if (it && hover.id === it.id && it.kind !== "bends") return {delete: () => removeVertex(it)};
+        return o ? {delete: () => removePlanned(o)} : null;
+      }
+      const turn = turning(s), kind = s.def.kind, own = {"tool-properties": openProperties};
+      if (turn) { own["rotate-ccw"] = () => { turn(-90); H.redraw(); }; own["rotate-cw"] = () => { turn(90); H.redraw(); }; }
+      if (bends(s)) {
+        own["route-bend"] = () => { s.knee = !s.knee; H.info("Corner flipped · " + CORNER_NAMES[prefs.corner]); H.redraw(); };
+        own["route-mode"] = () => { prefs.corner = CORNERS[(CORNERS.indexOf(prefs.corner) + 1) % CORNERS.length]; H.info(CORNER_NAMES[prefs.corner]); H.redraw(); };
+        own["route-back"] = () => { if (live.live()) live.back(); };
+        if (closable(s)) own["place-at-pointer"] = () => complete(s);
+      } else if (kind === "board") own.delete = boardDelete;
+      else if (kind === "room") own.delete = () => roomDelete(s);
+      else if (live.live()) own.delete = live.back;
+      return own;
+    },
     enter(p) {
       const s = active();
       if (!s || s.def.kind === "board" || s.def.kind === "room") { H.info("Edit the shape with the pointer; this tool takes no typed points."); return false; }
@@ -576,49 +600,19 @@ globalThis.WafflePCBDrawUI = (() => {
     }
   };
 
-  // ---------- keys while a tool runs (Altium: Tab, Space, Shift+Space, Backspace, Enter). Escape is the editor's.
-  function key(e) {
-    const s = active();
-    if (e.key === "Escape") { if (result) { result = null; H.redraw(); } return false; }
-    if (vdrag && (e.key === "Backspace" || e.key === "Delete")) { live.cancel(); return true; }
-    if (!s) return selectKey(e);
-    if (e.key === "Tab") { openProperties(); return true; }
-    if (e.key === "Backspace" || e.key === "Delete") {
-      if (s.def.kind === "board") { boardDelete(); return true; }
-      if (s.def.kind === "room") { roomDelete(s); return true; }
-      if (live.live()) live.back();
-      return true;
-    }
-    if (e.key === "Enter") {
-      if (closable(s)) complete(s);
-      else { const q = cursor(); if (q) click(q, H.pointer()); }
-      return true;
-    }
-    if (e.key === " " || e.code === "Space") {
-      if (e.repeat) return true;
-      const k = s.def.kind;
-      if (k === "point") { s.angle = mod(s.angle + H.boardTurn(e.shiftKey ? -90 : 90), 360); H.info("Rotation " + s.angle + "°"); }
-      else if ((k === "poly" || k === "line") && !e.shiftKey) { s.knee = !s.knee; H.info("Corner flipped · " + CORNER_NAMES[prefs.corner]); }
-      else if (k === "poly" || k === "line") { prefs.corner = CORNERS[(CORNERS.indexOf(prefs.corner) + 1) % CORNERS.length]; H.info(CORNER_NAMES[prefs.corner]); }
-      else if (k === "arc-center") { s.cw = !s.cw; H.info(s.cw ? "Clockwise" : "Counter-clockwise"); }
-      else if (k === "arc-edge") { s.flip = !s.flip; H.info("Arc flipped to the other side"); }
-      else if (k === "dim" && s.def.dim === "linear") { const q = cursor(); s.dir = (s.dir || (q && s.pts.length >= 2 ? linearDir(s.pts[0], s.pts[1], q) : "h")) === "h" ? "v" : "h"; H.info(s.dir === "h" ? "Horizontal" : "Vertical"); }
-      else if (k === "dim" && s.def.dim === "angular") { s.reflex = !s.reflex; H.info(s.reflex ? "Outer angle" : "Inner angle"); }
-      H.redraw(); return true;
-    }
-    return false;
+  // What Rotate does in a tool, by degrees; undefined where nothing turns.
+  function turning(s) {
+    const k = s.def.kind, dim = s.def.dim;
+    if (k === "point") return deg => { s.angle = mod(s.angle + H.boardTurn(deg), 360); H.info("Rotation " + s.angle + "°"); };
+    if (k === "arc-center") return () => { s.cw = !s.cw; H.info(s.cw ? "Clockwise" : "Counter-clockwise"); };
+    if (k === "arc-edge") return () => { s.flip = !s.flip; H.info("Arc flipped to the other side"); };
+    if (dim === "linear") return () => { const q = cursor(); s.dir = (s.dir || (q && s.pts.length >= 2 ? linearDir(s.pts[0], s.pts[1], q) : "h")) === "h" ? "v" : "h"; H.info(s.dir === "h" ? "Horizontal" : "Vertical"); };
+    if (dim === "angular") return () => { s.reflex = !s.reflex; H.info(s.reflex ? "Outer angle" : "Inner angle"); };
   }
-  function selectKey(e) {
-    if ((e.key === "Delete" || e.key === "Backspace") && hover?.type === "vertex" && H.tool() === "select") {
-      const it = outlineNow();
-      if (it && hover.id === it.id && it.kind !== "bends") {
-        try { const pts = deleteVertex(it.points, hover.index); applyPoints(it, pts, "Vertex removed"); }
-        catch (err) { H.info(err.message); }
-        hover = null; clearHandleCursor(); return true;
-      }
-    }
-    const o = plannedNow(); if (!o || e.key !== "Delete" && e.key !== "Backspace") return false;
-    removePlanned(o); return true;
+  function removeVertex(it) {
+    try { applyPoints(it, deleteVertex(it.points, hover.index), "Vertex removed"); }
+    catch (err) { H.info(err.message); }
+    hover = null; clearHandleCursor();
   }
 
   // ---------- vertex editing on the selected polygon / region / keep-out
@@ -655,7 +649,7 @@ globalThis.WafflePCBDrawUI = (() => {
     planned = o; hover = null; H.inspect?.(); H.redraw();
     H.info(o.row.name + " selected. " + plannedHint(o));
   }
-  const plannedHint = o => (o.kind === "bends" ? "Drag the line or an end to move it." : "Drag a vertex or an edge to reshape it.") + " Delete removes it.";
+  const plannedHint = o => (o.kind === "bends" ? "Drag the line or an end to move it." : "Drag a vertex or an edge to reshape it.") + "[ {delete} removes it.]";
   function removePlanned(o) {
     if (flexEdit((RF, d) => RF[o.kind === "bends" ? "removeBend" : "removeStiffener"](d, o.id))) { H.select([]); H.info(o.row.name + " deleted"); }
   }
@@ -799,7 +793,7 @@ globalThis.WafflePCBDrawUI = (() => {
   }
   function clearHandleCursor() { H?.clearCursor?.("pcb-draw"); }
   function setHandleCursor(h, e) {
-    if (spaceHeld || H.drag?.() || (e && (e.buttons & 6))) return;
+    if (H.panHeld?.() || H.drag?.() || (e && (e.buttons & 6))) return;
     if (h) H.setCursor?.("pcb-draw", h.type === "vertex" ? "move" : h.type === "mid" ? "copy" : "ns-resize", {canvas: H.canvas()});
     else clearHandleCursor();
   }
@@ -813,7 +807,7 @@ globalThis.WafflePCBDrawUI = (() => {
   function worldOf(e) { const c = H.canvas(), b = c.getBoundingClientRect(); return H.view().screenToWorld([e.clientX - b.left, e.clientY - b.top]); }
   const ours = e => H && e.target === H.canvas?.() && isPcb();
   function onPointerDown(e) {
-    if (!ours(e) || e.button !== 0 || spaceHeld) return;
+    if (!ours(e) || e.button !== 0 || H.panHeld?.()) return;
     const touch=e.pointerType==="touch", alt=e.altKey && !touch;
     if (touch && (e.ctrlKey || e.shiftKey)) return;
     const s = active(), p = worldOf(e);
@@ -898,18 +892,6 @@ globalThis.WafflePCBDrawUI = (() => {
     H.select([hit.id], hit.id);
     WafflePolygonPourUI.open({...pourBase(), polygon: hit});
   }
-  function onKey(e) {
-    if (!H || !isPcb()) return;
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
-    // Without a drawing under way only Escape, Delete and Backspace mean anything here (key, selectKey).
-    if (!session && e.key !== "Escape" && e.key !== "Delete" && e.key !== "Backspace") return;
-    const t = e.target, tag = t?.tagName;
-    if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || t?.isContentEditable || document.querySelector("dialog[open]:not(.doc-view dialog)")) return;
-    // A document view (an editor tab) covers the canvas inside its stage: its keys are its own.
-    if (!(t === document.body || t === H.canvas?.() || t === document.documentElement || t?.closest?.("#canvas-stage, .split-pane")) || t?.closest?.(".doc-view")) return;
-    if (key(e)) swallow(e);
-  }
-
   // ---------- rendering (navigation host renderer: world-space overlay + board handles)
   function ink(layer) { return globalThis.WafflePCBAppearance?.color?.(layer) || "#ffd400"; }
   function path(ctx, pts, closed) { ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k][0], pts[k][1]); if (closed) ctx.closePath(); }
@@ -1311,9 +1293,10 @@ globalThis.WafflePCBDrawUI = (() => {
   const renderKeepoutRestrictions = (parent, itemsOrRead, onToggle, opts) => WaffleNavCommon.renderKeepoutRestrictions(parent, itemsOrRead, onToggle, opts);
   /** Properties panel while a draw tool runs or a planning object is selected (editor inspect() hook). Returns true when shown. */
   function inspectTool(panel) {
+    const hintOf = text => { const hint = el("p", null, "pcbdraw-hint"); hint.append(...WaffleNavCommon.shortcutParts(text)); return hint; };
     const s = active(), o = !s && plannedNow(); if (!s && !o) return false;
     const sec = el("section", null, "inspect-section pcbdraw-tool"); sec.append(el("h3", o ? o.kind === "bends" ? "Bend line" : "Stiffener" : s.def.title.replace(/^Place /, "")));
-    if (o) { for (const f of plannedFields(o)) field(sec, f).dataset.planned = f.label; sec.append(el("p", plannedHint(o), "pcbdraw-hint")); panel.append(sec); return true; }
+    if (o) { for (const f of plannedFields(o)) field(sec, f).dataset.planned = f.label; sec.append(hintOf(plannedHint(o))); panel.append(sec); return true; }
     for (const f of toolFields(s)) field(sec, f);
     if (s.def.group === "keepout") {
       renderKeepoutRestrictions(sec, prefs.keepout.restrictions ?? KEEPOUT_ALL, (key, on) => {
@@ -1329,7 +1312,7 @@ globalThis.WafflePCBDrawUI = (() => {
       b.onclick = () => { const d = H.doc(); if (!d.outline?.length) { H.info("Set the board perimeter first."); return; } globalThis.WafflePolygonPourUI?.open({...pourBase(), doc: d, outline: d.outline.map(p => [...p])}); };
       sec.append(b);
     }
-    sec.append(el("p", prompt(s), "pcbdraw-hint"));
+    sec.append(hintOf(prompt(s)));
     panel.append(sec); return true;
   }
   function openProperties() {
@@ -1695,9 +1678,8 @@ globalThis.WafflePCBDrawUI = (() => {
       window.addEventListener("lostpointercapture", cancelDraw, true);
       window.addEventListener("contextmenu", onContext, true);
       window.addEventListener("dblclick", onDblClick, true);
-      window.addEventListener("keydown", e => { if (e.code === "Space" && !active()) { spaceHeld = true; } onKey(e); }, true);
-      window.addEventListener("keyup", e => { if (e.code === "Space") spaceHeld = false; }, true);
-      window.addEventListener("blur", () => { spaceHeld = false; });
+      // A shown measurement goes with Escape, whatever else the editor ends with it.
+      window.addEventListener("keydown", e => { if (e.key === "Escape" && result && (e.target === H.canvas?.() || e.target === document.body)) { result = null; H.redraw(); } }, true);
     }
     return api;
   }

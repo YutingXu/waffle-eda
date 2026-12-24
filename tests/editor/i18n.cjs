@@ -143,6 +143,7 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(D.translate("Cancel", ["prefs"]), xa["common.cancel"], "every scope has the common buttons");
   assert.equal(D.translate("Sensor board", ["shell"]), "Sensor board", "data is left alone");
   assert.equal(D.translate("12.5 mm", ["status"]), "12.5 mm");
+  assert.equal(D.translate(xa["prefs.units_key_help"]), xa["prefs.units_key_help"], "a translated template stays translated outside its namespace");
   assert.equal(I.text("Ready", "status"), xa["status.ready"], "text() uses the DOM module's lookup");
   // Every menu item in index.html that is not data has a translation.
   const html = fs.readFileSync(path.join(app, "index.html"), "utf8");

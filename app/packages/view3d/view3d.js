@@ -1133,15 +1133,17 @@ void main(){
       requestFrame();
       return to;
     }
+    let popBack = optBtn;
     function togglePop(force, restoreFocus = false) {
       const open = force ?? pop.hidden, surface = globalThis.WaffleSurfaceMotion;
       // The popover is built from the UI kit (lazy); it opens once the kit is there.
       if (open && !globalThis.WaffleUIKit) { globalThis.WaffleLazy?.need?.("WaffleUIKit").then(() => togglePop(force, restoreFocus)); return; }
+      if (open) popBack = globalThis.WaffleShell?.opener?.(optBtn) || optBtn;
       if (surface) surface.popover(pop, open);
       else pop.hidden = !open;
       optBtn.setAttribute("aria-expanded", String(open));
       if (!pop.hidden) { renderPop(); pop.querySelector(".ui-section :is(input,select,button)")?.focus({preventScroll: true}); }
-      else if (restoreFocus) optBtn.focus({preventScroll: true});
+      else if (restoreFocus) popBack.focus({preventScroll: true});
     }
     function back2D() {
       ctx.activate?.();

@@ -460,7 +460,7 @@ globalThis.WaffleQueryLint = (() => {
         familyCache.set(key, fam);
       }
       if (!fam.set.size) return;
-      if (fam.set.has(val)) return;
+      if (fam.set.has(val) || key === "layers" && fam.set.has(WaffleLayers.key(val))) return;
       const exactCase = fam.byLower.get(lower(val));
       if (exactCase) {
         push(

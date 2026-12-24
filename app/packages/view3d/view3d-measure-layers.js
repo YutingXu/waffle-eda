@@ -100,14 +100,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
     return true;
   }
   function padEffectiveLayer(pad, parent) {
-    const PCB = globalThis.WafflePCBAppearance;
-    if (PCB?.padLayer) return PCB.padLayer(parent, pad);
-    if (pad.drill > 0 && (!pad.layer || pad.layer === "Multi")) return "Multi";
-    const raw = pad.layer || "Top";
-    if (!parent || parent.layer !== "Bottom") return raw;
-    if (raw === "Top") return "Bottom";
-    if (raw === "Bottom") return "Top";
-    return raw;
+    return WaffleLayers.padLayer(parent, pad);
   }
   function readFootprint(defs, part, doc) {
     const PCB = globalThis.WafflePCBAppearance;
@@ -688,7 +681,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
       } else {
         // Direct document geometry builder fallback (works standalone without ResolvedGeometry).
         const VS = globalThis.WaffleViaStack;
-        const PCB = globalThis.WafflePCBAppearance, LAND = globalThis.WaffleResolvedLand; // pcb-appearance.js defines both
+        const LAND = globalThis.WaffleResolvedLand;
         const keys = elevations.ordered.map(e => e.key);
         const layerPours = WaffleCopper.regions(doc).filter(p => p.layer === entry.key);
         const inViaSpan = via => {

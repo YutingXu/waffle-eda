@@ -246,20 +246,22 @@ globalThis.WaffleKiCadImport = (() => {
     const map = new Map([["F.Cu", "Top"], ["B.Cu", "Bottom"]]);
     inner.forEach((n, i) => map.set(n, "Inner " + (i + 1)));
     const planes = new Set(copper.filter(l => l[2] === "power").map(l => map.get(l[1])));
-    const keyOf = name => KR.kicadLayerToWaffle(name, {edgeCuts: false, wildcards: false, copperMap: map}), read = new Map();
+    const key = name => KR.kicadLayerToWaffle(name, {edgeCuts: false, wildcards: false, copperMap: map}), read = new Map();
+    // The layers whose objects land on each key: two of them can share one (Dwgs.User and Eco1.User).
+    const used = new Map();
     const layer = name => {
-      let key = read.get(name);
-      if (key === undefined) read.set(name, key = keyOf(name));
-      return key;
+      let k = read.get(name);
+      if (k === undefined) { read.set(name, k = key(name)); if (k) used.set(k, (used.get(k) || new Set()).add(name)); }
+      return k;
     };
     // The designer's names of the drawing layers, by native layer: {key: name}. Where the board reads several
     // KiCad layers onto one native layer, all of them are named. ("hide" is an older file's hidden mark.)
     function drawingNames() {
-      const own = new Map((one(t, "layers") || []).filter(l => isL(l) && l[2] === "user" && l[3] && l[3] !== "hide" && keyOf(l[3]) !== keyOf(l[1])).map(l => [l[1], String(l[3])])), byKey = {};
-      for (const [n, key] of read) if (/^(Mechanical|Drill drawing)/.test(key || "")) (byKey[key] ||= []).push(n);
-      return Object.fromEntries(Object.entries(byKey).filter(([, from]) => from.some(n => own.has(n))).map(([key, from]) => [key, from.map(n => own.get(n) || n).join(" + ")]).filter(([key, name]) => name !== key));
+      const own = new Map((one(t, "layers") || []).filter(l => isL(l) && l[2] === "user" && l[3] && l[3] !== "hide" && key(l[3]) !== key(l[1])).map(l => [l[1], String(l[3])]));
+      return Object.fromEntries([...used].filter(([k, from]) => /^(Mechanical|Drill drawing)/.test(k) && [...from].some(n => own.has(n)))
+        .map(([k, from]) => [k, [...from].map(n => own.get(n) || n).join(" + ")]).filter(([k, name]) => name !== k));
     }
-    return {layer, keyOf, drawingNames, copperNames: ["F.Cu", ...inner, "B.Cu"], planes};
+    return {key, layer, used, drawingNames, copperNames: ["F.Cu", ...inner, "B.Cu"], planes};
   }
   const isCopper = KR.isWaffleCopperLayer;
   function stackupOf(t, L, notes) {
@@ -674,6 +676,7 @@ globalThis.WaffleKiCadImport = (() => {
       if (applyBoardExpansions(doc, margins)) boardExpansions.set(doc, margins);
       if (audit) observeBoardSettings(audit, t, L, doc, marginFields);
     }
+    for (const [key, names] of L.used) if (names.size > 1) notes.add("Objects on " + [...names].sort().join(" and ") + " import on one layer, " + WaffleLayers.name(key));
     const knownPads = doc.items.filter(i => i.kind === "part").length;
     notes.add("Imported " + knownPads + " footprints, " + doc.items.filter(i => i.kind === "track").length + " tracks, " +
       doc.items.filter(i => i.kind === "via").length + " vias and " + doc.items.filter(i => i.kind === "polygon").length + " zones");
@@ -708,7 +711,7 @@ globalThis.WaffleKiCadImport = (() => {
     if (table) {
       audit.children(table, "layers");
       for (const l of table.filter(isL)) {
-        const mapped = L.keyOf(l[1]) || l[1] === "Edge.Cuts";
+        const mapped = L.key(l[1]) || l[1] === "Edge.Cuts";
         audit.record("layer", mapped ? "approximated" : "dropped", l, null, mapped ? "Objects use a native layer. Custom layer names are kept for drawing layers in use; display settings are omitted." +
           (l[2] === "mixed" ? " A mixed layer imports as a signal layer." : "") : "This KiCad layer has no native mapping.");
       }
@@ -724,7 +727,7 @@ globalThis.WaffleKiCadImport = (() => {
       audit.children(stack, "setup/stackup");
       for (const l of all(stack, "layer")) {
         const type = String(val(l, "type") || "").toLowerCase();
-        const kept = !!doc.stackup && (/silk|solder mask/.test(type) || ["core", "prepreg"].includes(type) || type === "copper" && isCopper(L.layer(l[1])));
+        const kept = !!doc.stackup && (/silk|solder mask/.test(type) || ["core", "prepreg"].includes(type) || type === "copper" && isCopper(L.key(l[1])));
         const colour = kept && one(l, "color") && !["core", "prepreg"].includes(type) ? "The layer colour is not kept." : undefined;
         audit.record("stackup-layer", kept ? colour ? "approximated" : "kept" : "dropped", l, null, kept ? colour : "This layer was omitted from the imported stackup.");
       }

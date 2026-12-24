@@ -601,6 +601,8 @@ globalThis.WaffleRules = (() => {
     for(const type of ORDER)if(!LEGACY.some(([t])=>t===type))list.push(...standard(type));
     return normalize({list});
   }
+  // A rule file someone picked, its layers read by any name they go by.
+  const fromFile=data=>WaffleLayers.readRules({rules:migrate(data)}).rules;
   const create=()=>migrate(defaults());
   // Older presets used their template key as the saved ID.
   const presetRuleKey=r=>r.presetKey??(/^(?:fab|fp)-/.test(r.id)?r.id:undefined);
@@ -642,9 +644,9 @@ globalThis.WaffleRules = (() => {
 
   // ---------------------------------------------------------------- layers, scopes and compiled rules
   const copperIndex=name=>{
-    const i=globalThis.WafflePCBAppearance.index(name);return i<0?null:i;
+    const i=WaffleLayers.index(name);return i<0?null:i;
   };
-  const layerLabel=l=>globalThis.WafflePCBAppearance?.name?.(l)||l;
+  const layerLabel=l=>WaffleLayers.name(l);
   function sideSpan(layer,physicalOnly=false){
     if(layer==null||layer==="Multi")return [0,127];
     const n=copperIndex(layer);if(n!=null)return [n,n];
@@ -1761,8 +1763,7 @@ globalThis.WaffleRules = (() => {
     return null;
   }
   function layerSpan(i,parent) {
-    const PCB=globalThis.WafflePCBAppearance;
-    return i.kind==="via" ? PCB.copperSpan(i) || [0,127] : sideSpan(PCB.padLayer(parent,i),true);
+    return i.kind==="via" ? WaffleLayers.copperSpan(i) || [0,127] : sideSpan(WaffleLayers.padLayer(parent,i),true);
   }
   const copperNet=(i,parent)=>parent&&i.kind==="pad"&&parent.pinNets&&own(parent.pinNets,i.number)?parent.pinNets[i.number]:i.net||"";
   // Common rule-query subject for a physical copper feature, independent of the checker or pour solver.
@@ -1822,10 +1823,10 @@ globalThis.WaffleRules = (() => {
     const stackedPad=i=>i.padStack&&(i.stackMode==="tmb"||i.stackMode==="full");
     function copper(i,parent,slot,padCount){
       if(holesOnly&&!(i.drill>0))return;
-      // A drilled pad on a layer the board does not have (an import's "Multi-Layer") is a hole through it; one
+      // A drilled pad on a layer the board does not have (a name no layer has) is a hole through it; one
       // put on a non-copper layer of the board (a mechanical layer) is not copper.
       const PCB=globalThis.WafflePCBAppearance,named=layerSpan(i,parent);
-      const sp=named||(i.kind==="pad"&&i.drill>0&&!PCB.layerKeys([]).includes(PCB.padLayer(parent,i))?[0,127]:null);if(!sp)return;
+      const sp=named||(i.kind==="pad"&&i.drill>0&&!WaffleLayers.keys([]).includes(WaffleLayers.padLayer(parent,i))?[0,127]:null);if(!sp)return;
       const obj=geo.objects++;
       const subject=copperSubject(i,parent),{id,net}=subject;
       if(!named)subject.span=sp;
@@ -1955,7 +1956,7 @@ globalThis.WaffleRules = (() => {
     }
     function shape(s,parent,index){
       if(s.keepout||s.cutout)return;
-      const layer=WafflePCBAppearance.shapeLayer(parent,s);
+      const layer=WaffleLayers.shapeLayer(parent,s);
       if(SILK.has(layer)){
         if(s.kind==="text"){geo.silkText++;return;}
         silk(s,layer,parent.id,parent,"Overlay "+parent.ref+" ("+layerLabel(layer)+")");
@@ -2096,10 +2097,10 @@ globalThis.WaffleRules = (() => {
       const def=defs.get(item.def),fp=A.placedFootprint(defs,item,doc);
       if(!fp)continue;
       (fp.shapes||[]).forEach((s,n)=>{
-        const layer=PCB?.shapeLayer(item,s)??s.layer??(s.style==="silk"?(item.layer==="Bottom"?"Bottom silk":"Silk"):null);
+        const layer=WaffleLayers.shapeLayer(item,s)??s.layer??(s.style==="silk"?(item.layer==="Bottom"?"Bottom silk":"Silk"):null);
         collect(s,layer,item,item,"shape:"+n);
       });
-      if(!textOnly)(fp.pads||[]).forEach((pad,n)=>collect(pad,PCB?.padLayer(item,pad)??pad.layer,item,item,"pad:"+n));
+      if(!textOnly)(fp.pads||[]).forEach((pad,n)=>collect(pad,WaffleLayers.padLayer(item,pad)??pad.layer,item,item,"pad:"+n));
       if(!PCB)continue;
       for(const row of PCB.partText(doc,item,def))
         collect(row.text,row.text.layer,item,null,row.kind==="annotation"?"label:"+row.index:"reference");
@@ -2120,8 +2121,8 @@ globalThis.WaffleRules = (() => {
     }
     function collect(pad,parent,padIndex){
       if(!(pad.w>0&&pad.h>0))return;
-      const layer=PCB.padLayer(parent,pad),drill=pad.drill||0;
-      for(const face of M.padFaces(layer,drill,PCB.index(layer)>=0)){
+      const layer=WaffleLayers.padLayer(parent,pad),drill=pad.drill||0;
+      for(const face of M.padFaces(layer,drill,WaffleLayers.index(layer)>=0)){
         const side=face==="Top"?0:127;
         const effective=M.padLand(pad,face), land=M.placedProfile(effective,parent), place=WaffleResolvedLand.place(effective,parent);
         const subject={...copperSubject(pad,parent,"pad",place.at),item:pad,part:parent,
@@ -2766,7 +2767,7 @@ globalThis.WaffleRules = (() => {
     if(active("diffPairsRouting")&&R.pairs.size)diffPairCheck(geo,R,flag,doc,zText,netSet);
     if(active("width")||active("diffPairsRouting")){const IC=globalThis.WaffleImpedanceChecks;if(IC)IC.drc(doc,defs,{geo,R,flag,notes,sideSpan,project:options.project,boardNetsDoc:options.scopeDoc||doc});}/* impedance checks: window, neck-down, reference (impedance-checks.js) */
     // Rigid-flex: regions, bends, stiffeners (rigid-flex.js).
-    const flexModel=boardRegions(scopeDoc,defs,notes);
+    const flexFrom=notes.length,flexModel=boardRegions(scopeDoc,defs,notes);
     if(flexModel?.unreadable)notes.push(flexModel.unreadable+" The board was checked with a stack derived from its objects.");
     if(flexModel?.unplaced.length)notes.push("Checked with the main stack, because the substack they name is not on the board: board region"+(flexModel.unplaced.length===1?" ":"s ")+flexModel.unplaced.join(", ")+".");
     const flexBoard=!!flexModel?.flexBoard,flexTitles=types=>types.filter(active).map(t=>TYPES[t].title).join(", ");
@@ -2778,6 +2779,7 @@ globalThis.WaffleRules = (() => {
     const paths=flexBoard&&(active("bendCrossing")||active("flexRouting"))?WaffleRigidFlex.copperPaths(geo):null;
     if(flexBoard&&[...RIGID_FLEX].some(active))WaffleRigidFlex.check(doc,defs,{model:flexModel,geo,paths,active:t=>active(t)&&RIGID_FLEX.has(t),first:(t,o)=>R.first(t,o),flag,notes});
     if(flexBoard&&(active("flexRouting")||active("flexBuild"))){const FD=globalThis.WaffleFlexDRC;if(FD)FD.drc(doc,defs,{model:flexModel,geo,paths,active,first:(t,o)=>R.first(t,o),flag,pairs,stackNets:options.stackNets});else notes.push("Flex routing and construction checks need the flex DRC module (flex-drc.js).");}
+    const flexNotes=notes.slice(flexFrom);
     // Starved thermals: obstacles that cut relief spokes below the rule minimum.
     if(active("polygonConnect")&&R.byType.polygonConnect.some(r=>r.minEntries>0)&&WaffleCopper.regions(doc).some(r=>r.polygon!=null)){
       const P=globalThis.WafflePolygonPour;
@@ -2855,7 +2857,7 @@ globalThis.WaffleRules = (() => {
       if(encRow)summary.push(encRow);
     }
     const total=summary.reduce((n,r)=>n+r.count,0);
-    return {violations,rules:summary,total,complete:!diagnostics.length,diagnostics,unassigned:geo.unassigned,excluded:geo.excluded,notes,emptyScopes:empty,
+    return {violations,rules:summary,total,complete:!diagnostics.length,diagnostics,unassigned:geo.unassigned,excluded:geo.excluded,notes,flexNotes,emptyScopes:empty,
       ...(netSet?{checkedNets:[...netSet]}:null),
       stats:{...stats,objects:geo.objects,copper:geo.copper.length,silk:geo.silk.length,holes:geo.holes.length,ms:Math.round(now()-started)}};
   }
@@ -3482,7 +3484,7 @@ globalThis.WaffleRules = (() => {
   }
   const kit=Object.freeze({featureTable,boardInputs,inputMoved,membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,rank,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,thermalTargets,EPS});
   return {kit,defaults,validate,setAside,check,make,placeRule,precedence,scopeCopy,presetRuleKey,materializePresetRules,
-    create,migrate,normalize,effective,drc,shortFindings,unroutedFindings,netLengths,staleTeardrops,fillPieces,
+    create,migrate,fromFile,normalize,effective,drc,shortFindings,unroutedFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,
     compiled:compiledRules,outsideReads,sameOutsideReads,reportInput,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
     expansion,expansionResolver,maskRuleResolver,checkSelected,checkMode,OPT_IN,NET_WIDE,NET_SCOPED_TYPES,BATCH_ONLY,itemNetIndex,updateNetIndex,violationNets,flexModel:boardRegions,expandNetClosure,netSubDocument,describe,constraintText,constraintLabel,sentence,scopeQuery,layerLabel,scopeCoverage,

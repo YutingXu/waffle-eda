@@ -1430,7 +1430,7 @@ globalThis.WaffleAutorouter = (() => {
   }
 
   // ---------------------------------------------------------------- layers
-  const copperIndex = name => globalThis.WafflePCBAppearance.index(name);
+  const copperIndex = name => WaffleLayers.index(name);
   function boardLayers(doc, defs) {
     let list = null;
     try { list = globalThis.WaffleStackup?.copperLayers?.(doc, defs); } catch { list = null; }
@@ -1468,7 +1468,7 @@ globalThis.WaffleAutorouter = (() => {
   // Copper and keep-out of a board as plain shapes. Callback per object:
   // fn({shape, layers:"all"|[names]|{from,to}, net, kind, id, item, parent, pad, hole})
   function eachCopper(doc, defs, fn) {
-    const At = A(), {padLayer,padPlanes} = globalThis.WafflePCBAppearance;
+    const At = A(), {padLayer}=WaffleLayers, {padPlanes}=globalThis.WafflePCBAppearance;
     let cuCache = null;
     const copper = () => cuCache ??= globalThis.WaffleStackup?.copperLayers(doc,defs) || ["Top","Bottom"];
     const isCopper = k => copperIndex(k) >= 0;
@@ -1597,7 +1597,7 @@ globalThis.WaffleAutorouter = (() => {
     if (span === "all") return allMask;
     if (Array.isArray(span)) return span.reduce((m, layer) => m | (layerBit.get(layer) || 0), 0);
     // Keep the conservative routing obstacle for incomplete, equal or unknown endpoints.
-    const [lo, hi] = globalThis.WafflePCBAppearance.copperInterval(span.from, span.to);
+    const [lo, hi] = WaffleLayers.copperInterval(span.from, span.to);
     return layers.reduce((mask, layer, i) => {
       const n = copperIndex(layer);
       return n >= lo && n <= hi ? mask | (1 << i) : mask;
@@ -2063,7 +2063,7 @@ globalThis.WaffleAutorouter = (() => {
     const dirRows = el("div"), dirSel = [];
     const showDirections = (value = i => signal.includes(layers[i]) ? String(dirs[i]) : "off") => {
       dirSel.length = 0;
-      dirRows.replaceChildren(...layers.map((l, i) => { const s = K.select(DIRECTIONS, {value: value(i)}); dirSel.push(s); return K.propRow(globalThis.WafflePCBAppearance?.name?.(l) || l, s); }));
+      dirRows.replaceChildren(...layers.map((l, i) => { const s = K.select(DIRECTIONS, {value: value(i)}); dirSel.push(s); return K.propRow(WaffleLayers.name(l), s); }));
       addInner.hidden = layers.length > 2;
     };
     const dirs = defaultDirections(layers);
@@ -2333,7 +2333,7 @@ globalThis.WaffleAutorouter = (() => {
       const q = r.quality;
       const rows = [["Connections", r.routed + " of " + r.total + " (" + pct + "%)"], ["Vias added", String(r.vias + (r.fanout?.vias || 0)) + (r.fanout?.vias ? " (" + r.fanout.vias + " fanout)" : "")], ["Track length", (Math.round(r.length * 10) / 10) + " mm"]];
       if (q) rows.push(["Quality", (Math.round(q.bendsPerConnection * 100) / 100) + " bends per connection · " + Math.round(q.oct45 * 100) + "% at 0/45/90° · " + q.acute + " acute corners"],
-        ["Per layer", Object.entries(q.layers).map(([k, v]) => (globalThis.WafflePCBAppearance?.name?.(k) || k) + " " + v + " mm").join(" · ") || "–"]);
+        ["Per layer", Object.entries(q.layers).map(([k, v]) => (WaffleLayers.name(k)) + " " + v + " mm").join(" · ") || "–"]);
       if (r.pairs?.length) rows.push(["Differential pairs", r.pairs.map(p => p.positive.replace(/_?P$/i, "") + " " + Math.round(p.coupled * 100) + "% coupled").join(" · ")]);
       if (r.tuning) rows.push(["Length tuning", r.tuning.nets + " nets tuned in " + r.tuning.groups + " group" + (r.tuning.groups === 1 ? "" : "s") + (r.tuning.failed ? ", " + r.tuning.failed + " not matched" : "")]);
       if (r.viaMinimize) rows.push(["Via minimisation", r.viaMinimize.saved + " vias removed"]);
