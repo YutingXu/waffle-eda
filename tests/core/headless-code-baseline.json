@@ -458,6 +458,7 @@
   "shell/canvas-host/canvas-input.js|WaffleMotion": 2,
   "shell/canvas-host/canvas-input.js|WaffleNavCommon": 2,
   "shell/canvas-host/canvas-input.js|WaffleNavHost": 1,
+  "shell/canvas-host/canvas-input.js|WafflePCBDrawUI": 1,
   "shell/canvas-host/canvas-input.js|WafflePanelUI": 1,
   "shell/canvas-host/canvas-input.js|document": 1,
   "shell/canvas-host/canvas.js|WaffleCanvasBoardBatches": 1,
