@@ -8,6 +8,7 @@
 //  - an edit of the held object is still there;
 //  - a drop that was made lands, except on another window's design;
 //  - what an edit put back and took up again lands as it does undisturbed: the place, the turns, the text, the size;
+//  - a drag of what a file changed is cancelled, and what the file has stays, also when Undo takes back the drop;
 //  - copper that lands by itself has no route laid again;
 //  - an operation that left nothing was cancelled, and the status line said so;
 //  - what a tool has laid is in its own draft once a revision command or the release checks have run;
@@ -143,6 +144,9 @@ require("../support/async-suite.cjs")(async () => {
       await choose("a"); press([65.08, 42], [75.24, 52.16]); await act("select-all"); key(" ", "Space"); }}),
     "a turned move from below, without its track": {on: "board", owns: ["j4"], held: change("board", "j4", {value: "X"}), end: () => click([64, 46]), async start() {
       H.executeKey("flip-board"); await choose("j4"); await act("move-selection"); if (H.tool() === "pick-point") click([60, 40]); await wait(2); hover([64, 46]); key(" ", "Space"); }},
+    // (Each time it is taken up again, its module is still loading.)
+    "a turned move while a module loads": drag("board", ["j4"], [60, 40], [54, 46], change("board", "j4", {value: "X"}), {owns: ["j4", "tail", "new"], async start() {
+      holdRouter(); await choose("j4"); press([60, 40], [54, 46]); key(" ", "Space"); }}),
     "a drop that waits for the router": drag("board", ["j4"], [60, 40], [64, 34], change("board", "j4", {value: "X"}), {owns: ["j4", "tail"], async start() {
       holdRouter(); await choose("j4"); press([60, 40], [64, 34]); send("pointerup", [64, 34]); assert.ok(H.drag()?.finishing, "the drop waits"); }}),
     "a placement": {on: "board", owns: ["new"], end: () => click([64, 30]), async start() { await choose("v"); await act("duplicate"); hover([64, 30]); }},
@@ -165,7 +169,7 @@ require("../support/async-suite.cjs")(async () => {
   // ------------------------------------------------------------ what can happen meanwhile
   // draft: another draft is open after it (copies: made from this one). steps: Undo can take it all back, but for what
   // another program changed (outside). command: it ends what is live first. keeps: what is live stays in the
-  // hand and lands as it does undisturbed (loses: but for these, whose turn or last motion is lost: an older fault).
+  // hand and lands as it does undisturbed. folder: in a project folder, where Undo leaves what came from the disk.
   // quiet: the user took it back, or its document with it.
   const requireClosure = H.requireProjectClosure;
   const slowly = (run, ms = 15) => async kind => { H.requireProjectClosure = async o => { await wait(ms); return requireClosure(o); }; try { await run(kind); } finally { H.requireProjectClosure = requireClosure; } };
@@ -179,16 +183,27 @@ require("../support/async-suite.cjs")(async () => {
   // Another window's edit, as its refresh brings it: made on the design without what is live here.
   let atRest;
   const byWindow = async c => { const p = Waffle.clone(atRest); c.write(p); await H.replaceProject(p, {force: true, dirty: false, workspaceMirror: true, document: H.currentId()}); };
-  // Another program's, in the project's folder.
+  // Another program's, in the project's folder: one commit for each change, with no wait for the window to read it.
   const manifest = "Live.waffle";
-  const byDisk = async c => {
-    const session = H.folderProject(), {grant} = session, p = Waffle.clone(atRest), {path} = session.getDocumentRef(c.touched()[0].doc.id);
-    c.write(p);
-    const {file} = WaffleFormat2Model.fromEditor(p, {manifestPath: manifest}).files.find(f => f.path === path), {lease} = await WaffleHost.folderReadLease({grant});
-    const [{sha256}] = (await WaffleHost.folderRead({grant, lease, paths: [path]})).files;
-    await WaffleHost.folderCommit({grant, manifest, plan: [{path, expected: sha256, data: Buffer.from(WaffleFormat2.serialize(file)).toString("base64")}]});
-    await session.synchronize([], true);
+  const byDisk = async (...changes) => {
+    const session = H.folderProject(), {grant} = session, p = Waffle.clone(atRest), reads = [];
+    const files = () => {
+      const made = WaffleFormat2Model.fromEditor(p, {manifestPath: manifest});
+      return new Map([...made.files, ...made.assets].map(f => [f.path, Buffer.from(f.bytes || WaffleFormat2.serialize(f.file)).toString("base64")]));
+    };
+    let was = files();
+    for (const c of changes) {
+      c.write(p);
+      const now = files(), plan = [...now].filter(([path, data]) => was.get(path) !== data).map(([path, data]) => ({path, data})), {lease} = await WaffleHost.folderReadLease({grant});
+      for (const row of plan) row.expected = was.has(row.path) ? (await WaffleHost.folderRead({grant, lease, paths: [row.path]})).files[0].sha256 : null;
+      await WaffleHost.folderCommit({grant, manifest, plan});
+      reads.push(session.synchronize([], true));
+      was = now;
+    }
+    await Promise.all(reads);
   };
+  const around = [far, {write: p => { p.name = "Renamed"; }}, {write: p => { p.library[0].value = "D"; }}, {write: p => { p.documents.push(Object.assign(Waffle.sheet("schematic", "More"), {id: "more"})); }},
+    change("board", "farther", {net: "FAR"}), {write: p => { p.documents.pop(); change("board", "far", {net: "FAR2"}).write(p); }}];
   // (The window goes back to one half, which closes the 3D view in the other.)
   const split = {needs: "view", steps: true, before: async () => { H.selectDocument("sheet"); await act("split-right"); }};
   const WAYS = {
@@ -201,6 +216,7 @@ require("../support/async-suite.cjs")(async () => {
     "the release checks": {command: true, steps: true, run: async () => { await RUI.release({}); await wait(20); document.querySelector("dialog[open]").close(); }},
     "an edit that opens a draft": {draft: true, steps: true, run: () => allow(() => H.edit(openA, "Open", H.touchedAll))},
     "a draft opened elsewhere": {draft: true, run: () => allow(() => H.derive(openA, {touched: H.touchedAll()}))},
+    "another window's draft, opened on disk": {draft: true, folder: true, run: () => byDisk({write: p => WaffleRevisionRecord.allow(() => { R.switchTo(p, A); }, p)})},
     "Undo to another draft": {draft: true, quiet: true, before: () => RUI.switchDraft({}, A), run: async () => { for (let k = 0; k < 9 && H.project().revision.id !== B; k++) { H.act("undo"); await wait(5); } }},
     "another document": {steps: true, run: kind => { H.selectDocument(kind.on === "board" ? "sheet" : "board"); }},
     "its document deleted": {quiet: true, run: kind => remove(kind.on)},
@@ -212,13 +228,21 @@ require("../support/async-suite.cjs")(async () => {
     "a derived change of what it holds": written(byDerive, kind => kind.held),
     "another window's edit of what it holds": written(byWindow, kind => kind.held),
     "a change on disk of what it holds": {...written(byDisk, kind => kind.held), folder: true},
+    "a change on disk of the place of what it holds": {needs: "place", folder: true, run: kind => byDisk(kind.place)},
+    "what it holds deleted on disk": {needs: "place", folder: true, run: kind => byDisk({write: p => { const d = p.documents.find(x => x.id === kind.on); d.items = d.items.filter(i => i.id !== kind.owns[0]); }})},
     "an edit of another object": {...written(byEdit, () => far), needs: null, keeps: true},
     "a grid step and back": {steps: true, keeps: true, run: () => { H.executeKey("grid-next"); assert.ok(H.drag()?.finishing || H.doc().grid !== atRest.documents.find(d => d.id === H.currentId()).grid, "control: another grid"); H.executeKey("grid-next", -1); }},
     "a refill of copper": {keeps: true, copper: true, run: () => H.derive(() => {}, {source: "pours", touched: [{doc: doc("board"), items: []}]})},
     "a derived change of another object": {...written(byDerive, () => far), needs: null, keeps: true},
     "another window's edit of another object": {...written(byWindow, () => far), needs: null},
-    "a change on disk of another object": {...written(byDisk, () => far), needs: null, folder: true, keeps: true, loses: /turned move|track end|designator/}
+    "a change on disk of another object": {...written(byDisk, () => far), needs: null, folder: true, steps: true, keeps: true},
+    "changes on disk all around it, one after another": {run: () => byDisk(...around), folder: true, steps: true, keeps: true}
   };
+  // place: another program moves what the editor's own drag holds. (A part group is moved at its drop, from where it is.)
+  for (const kind of Object.values(KINDS)) {
+    const at = !kind.owns.includes("sync") && project.documents.find(d => d.id === kind.on).items?.find(i => i.id === kind.owns[0]);
+    if (at && "x" in at) kind.place = change(kind.on, at.id, {x: at.x + 1});
+  }
 
   // ------------------------------------------------------------ the matrix
   // A design as its objects: "document/object" to its text. An object that the fixture lacks is "document/new".
@@ -263,7 +287,7 @@ require("../support/async-suite.cjs")(async () => {
     const out = {begunIn, before, now: drafts(), project: Waffle.clone(H.project()), open: H.project().revision.id, kept, again, said: said.join(" | ")};
     if (way.steps) {
       for (let k = 0; k < 9 && H.undoSteps().history.length > depth; k++) { H.act("undo"); await wait(2); }
-      out.undone = differs(before, drafts().get(begunIn) || new Map());
+      out.undone = drafts().get(begunIn) || new Map();
     }
     return out;
   }
@@ -277,7 +301,7 @@ require("../support/async-suite.cjs")(async () => {
       if (only && !name.includes(only) || way.needs && !kind[way.needs]) continue;
       pairs++;
       try {
-        const same = way.needs === "held" ? kindName : kind.on;
+        const same = /held|place/.test(way.needs) ? kindName : kind.on;
         if (!controls.has(same)) controls.set(same, await run(kind, way, false));
         const control = controls.get(same), got = await run(kind, way, true), own = new Set(kind.owns.map(o => kind.on + "/" + o));
         const at = [...got.now].filter(([id]) => id !== got.begunIn), was = [...control.now].filter(([id]) => id !== control.begunIn);
@@ -291,16 +315,19 @@ require("../support/async-suite.cjs")(async () => {
           assert.deepEqual(points, ["far", "farther"].map(id => items.find(i => i.id === id)).map(v => [v.x, v.y]), "the dimension is where its vias are");
         if (way.needs === "held") assert.ok(kind.held.seen(got.project), "the edit of what it holds is there; " + got.said);
         if (!mine.length && !got.kept && !way.quiet && (way.draft || kindName !== "a placement")) assert.match(got.said, /cancelled|discarded|read-only/i, "it left nothing, and the status says so");
-        if (/router/.test(kindName) && !way.quiet && !/window/.test(wayName)) assert.ok(mine.length, "a drop that was made lands; " + got.said);
-        if (way.keeps && !/router/.test(kindName)) assert.ok(got.kept, "it stays in the hand; " + got.said);
-        if (way.keeps && !/router/.test(kindName) && !way.loses?.test(kindName)) {
+        const ends = way.needs === "place" || way.folder && way.needs === "held" && kind.place && !/router/.test(kindName);
+        if (ends) assert.deepEqual([mine, got.kept], [[], false], "what the file has stays; " + got.said);
+        if (/router/.test(kindName) && !way.quiet && !ends && !/window/.test(wayName)) assert.ok(mine.length, "a drop that was made lands; " + got.said);
+        const goesOn = way.keeps && (way.folder || !/router/.test(kindName));
+        if (goesOn) assert.ok(got.kept, "it stays in the hand; " + got.said);
+        if (goesOn) {
           if (!undisturbed.has(kindName)) undisturbed.set(kindName, await run(kind, {}, true));
           const {now, before} = undisturbed.get(kindName), landed = now.get(B), here = got.now.get(B), at = design => [...own].map(k => design.get(k));
           assert.notDeepEqual(at(landed), at(before), "control: it lands");
           assert.deepEqual(at(here), at(landed), "it lands as it does undisturbed");
         }
         if (way.copper) assert.ok(!got.again, "copper alone has no route laid again");
-        assert.deepEqual((got.undone || []).filter(k => !way.outside?.includes(k)), [], "Undo takes back every step");
+        if (way.steps) assert.deepEqual(differs(way.folder ? control.now.get(control.begunIn) : got.before, got.undone).filter(k => !way.outside?.includes(k)), [], "Undo takes back every step");
       } catch (e) { failures.push(name + ": " + e.message.split("\n").slice(0, 12).join(" ")); if (only) console.log(e.stack); }
     }
   }

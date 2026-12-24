@@ -450,6 +450,8 @@ globalThis.WaffleFolderProject = (() => {
       }
       return low;
     }
+    // What comes from disk together enters the project shown in one go.
+    const outside = run => o.outside ? o.outside(project,run) : run();
     function install(result, isExternal = false, batch = false) {
       const began = stamp();
       const list = result.kind === "library" ? project.library : result.kind === "block" ? project.layoutBlocks || [] : project.documents;
@@ -2339,11 +2341,13 @@ globalThis.WaffleFolderProject = (() => {
                 conflictAt(outcome, ref, ref.name+" changed on disk while you have unsaved changes.", disk, record);
                 return true;
               }
-              for (const result of incoming.values()) install(result,true);
-              conflicts.delete(ref.id);
-              delete ref.missing;
-              outcome.sealing ||= sealRead(outcome.followed);
-              for (const {id,kind} of incoming.values()) notify("loaded",{id,kind,purpose:"disk"});
+              outside(() => {
+                for (const result of incoming.values()) install(result,true);
+                conflicts.delete(ref.id);
+                delete ref.missing;
+                outcome.sealing ||= sealRead(outcome.followed);
+                for (const {id,kind} of incoming.values()) notify("loaded",{id,kind,purpose:"disk"});
+              });
               return true;
             });
           });

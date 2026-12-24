@@ -513,6 +513,11 @@
       flush:()=>UNDO?.sync(project),
       pending:setFolderPending,
       saving:setFolderSaving,
+      // What is read from disk into the project shown (run), and all of it that comes together, as an outside change.
+      outside(run){
+        const {resume}=clearForEdit(undefined,{derived:true,disk:true});
+        try{return run();}finally{if(resume){refreshDefs();refresh();resume();}}
+      },
       // Disk edits invalidate the same pending commands and release checks as local edits.
       updated(detail){if(detail?.purpose==="disk")advanceRevision();followLive();refreshDefs();refresh();
         const schematic=detail?.kind==="schematic"||detail?.kind==="project"||detail?.kind==="library";
@@ -962,25 +967,31 @@
   // panel, what is laid goes in first, as a step of its own (ended), as for a command (ready). A document setting,
   // such as the grid (with what was typed for it), touches none of it, and in a second window the route goes on after
   // the refresh (followTools).
+  // disk: the change was read from the project's files. It must meet no unsaved work of this window's, so a drop that
+  // waits for the router is taken up again too, and what it changed of the objects held stands: the move is cancelled.
   let clearing=false,putBack=null; // putBack: the move an edit put back, until resume(); no view has let go of it
-  function clearForEdit(touched,derived=false){
+  // What a move holds, as the design has it now. (A drop has been made: it gives way only to another place or side.)
+  const holding=d=>{const here=new Set(doc().items);return JSON.stringify((d.items||[d.item]).map(i=>here.has(i)&&(d.finishing?[i.x,i.y,i.angle,i.layer,i.points,i.arc,i.regionShape]:i)));};
+  function clearForEdit(touched,{derived=false,disk=false}={}){
     const d=drag,setting=Array.isArray(touched)&&touched.length&&touched.every(t=>t.items?!t.items.length:""+t.fields==="numericExpressions");
     let ended=false,resume=null;
     if(clearing)return {ended,resume};
     clearing=true;
     try{
-      if(d?.finishing)releaseDrag();
+      if(d?.finishing&&!disk)releaseDrag();
       else if(d?.before){
         // In a panel the user may have typed the angle or the side itself: a turn made in the hand is then not added to
         // it, unless the edit is a setting and reaches no object.
-        const turns=d.turns||[],keep=setting||!panelAct,owned=PS.holdDraft(navHost);
+        const turns=d.turns||[],keep=setting||disk||!panelAct,owned=PS.holdDraft(navHost);
         putBack=d;dropDrag();
+        const was=disk&&holding(d);
         resume=()=>{
           const closed=putBack!==d;putBack=null;
           if(drag)return;
-          const why=closed?"its 3D view was closed":!owned()?DRAFT_LEFT:!doc().items.includes(d.item)&&"what it holds is gone";
+          const why=closed?"its 3D view was closed":!owned()?DRAFT_LEFT:!doc().items.includes(d.item)?"what it holds is gone":disk&&holding(d)!==was&&"what it holds was changed meanwhile";
           if(!why)holdAgain(d,keep?turns:[]);
-          if(!drag){drag3DEnded?.();noteEnded("The move was cancelled: "+(why||"what it holds was changed meanwhile")+".");}
+          if(drag&&d.finishing)endDrag(false);
+          else if(!drag){drag3DEnded?.();noteEnded("The move was cancelled: "+(why||"what it holds was changed meanwhile")+".");}
           else if(!keep&&turns.length)noteEnded("The turn or flip made during the move was put back.");
         };
       }
@@ -2904,12 +2915,13 @@
   const gripAt=(item,p,tolerance=7/view.scale())=>globalThis.WaffleSchObjects?.resizeAt?.(item,p,tolerance,doc(),defs);
   // Takes up a move, a text or a grip that an edit interrupted (clearForEdit), at the pointer that steers it (at: where the
   // 3D view last had it). turns: turns and flips to make again. (The grip can be gone from its place.)
-  function holdAgain({kind,t,resize,item,origin,start,id,at,ids,detach,frameOnly,corner,pick,sticky,shift},turns){
+  function holdAgain({kind,t,resize,item,origin,start,id,at,ids,detach,frameOnly,corner,pick,sticky,shift,finishing,lastDelta},turns){
     if(kind==="text"){drag={kind,id,t,item,start,origin,before:null};liftText();}
     else if(kind==="resize"){const grip=gripAt(item,resize.grip.at,1e-6);if(grip)beginResize(item,grip,id,start);}
     else beginHeld(item,origin,{id,ids,detach,frameOnly,corner,pick,sticky,shift});
     for(const turn of turns)if(drag)turn();
-    if(id==="3d"){if(drag&&(drag.before||liftDrag())&&at)drag3D.move(...at);}
+    if(finishing){if(drag&&(drag.before||liftDrag()))shiftDrag(drag,lastDelta);}   // (It lies where it was dropped.)
+    else if(id==="3d"){if(drag&&(drag.before||liftDrag())&&at)drag3D.move(...at);}
     else if(drag&&pointer)followPointer(pointer,view.worldToScreen(pointer),{shiftKey:shift});
   }
   function dropSticky(){
@@ -4067,7 +4079,7 @@
     // Returns the hints of the dimensions that followed it (WaffleBoardEdit.followDimensions).
     derive(fn,{source,touched,persistDerived}={}){
       // (Copper touches nothing a move holds, so it lands under it.)
-      const pours=source==="pours",resume=pours?null:clearForEdit(touched,true).resume;
+      const pours=source==="pours",resume=pours?null:clearForEdit(touched,{derived:true}).resume;
       if(folder())(UNDO||=globalThis.WaffleUndoStore)?.sync?.(project);
       try{
         fn();
