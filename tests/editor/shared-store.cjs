@@ -104,7 +104,8 @@ for (const first of [true, false]) for (const ms of [undefined, 400, 0]) for (co
 
 // Any order of changes and waits, in two or three windows: they are busy at times for up to four seconds, or a write is on its
 // way for up to 0.1 s. They end with one text that has every change, and of the changes to one thing the last one, where they
-// are seconds apart. (Two windows that store at the same moment and are both busy right after it can lose one: not tried.)
+// are seconds apart. (Two windows that store at the same moment and are both busy right after it can lose one, and so
+// can a window that stores at once, with 0, in the middle of being busy: not tried.)
 let state = 7; const random = n => (state = state * 48271 % 2147483647) % n;
 for (let round = 0; round < 4000; round++) {
   const slow = random(2), P = profile(random(2) ? '{"o":0}' : null, () => 1 + random(slow ? 100 : 20), () => random(2) === 0), all = [P.open(), P.open(), ...(random(3) ? [] : [P.open()])], want = {};

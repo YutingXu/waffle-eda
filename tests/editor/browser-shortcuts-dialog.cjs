@@ -22,7 +22,7 @@ const {pathToFileURL} = require("node:url");
     // Each case starts from the set's own keys, in a dialog that has just been opened.
     const test = async (name, run, mac = false) => {
       try {
-        await page.evaluate(() => document.querySelectorAll("dialog[open]").forEach(d => d.close())); await page.waitForTimeout(60);
+        await page.evaluate(() => document.querySelectorAll("dialog[open]").forEach(d => d.close())); await page.waitForFunction(() => !document.querySelector(".keymap-dialog"));
         await page.evaluate(mac => { WaffleKeymap.setPlatform(mac ? "mac" : ""); WaffleKeymap.resetAll(); WaffleKeymap.setPreset("altium"); WaffleKeymap.open({}); }, mac);
         await search.waitFor(); await run();
       } catch (e) { failed.push(name); console.log("FAIL " + name + ": " + e.message.split("\n").slice(0, 12).join("\n  ")); }
