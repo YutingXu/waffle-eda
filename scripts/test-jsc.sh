@@ -65,6 +65,7 @@ for test_path in $test_paths; do
     native-palette-extension-detail) reason="requires Node to build and drive the macOS AppKit/WKWebView harness" ;;
     window-workspace) reason="requires Web Crypto's crypto.randomUUID, which WKWebView has and the JavaScriptCore shell lacks (the Node inventory runs it)" ;;
     pour-prep-release) reason="requires Node's v8 and vm to expose gc for its release checks (the Node inventory runs it)" ;;
+    pour-compact-copper) reason="requires Node's v8 and vm to expose gc (the Node inventory runs it)" ;;
     pour-freed-rings|pour-area-solvers) reason="names each kept map from the app's files with Node's fs to report what still reaches a freed ring (the Node inventory runs it)" ;;
     design-worker-near) reason="requires Node's v8 and vm to expose gc and process.memoryUsage for its memory checks (the Node inventory runs it)" ;;
     design-worker-packed) reason="requires Node's v8 and vm to run the worker in its own global and to expose gc (the Node inventory runs it)" ;;

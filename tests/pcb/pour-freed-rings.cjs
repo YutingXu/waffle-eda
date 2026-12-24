@@ -11,7 +11,6 @@ for (const f of ["model", "parts", "spatial", "board-shape", "stackup", "pcb-pou
   "project-rules", "viastack", "polygon-pour", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 walk.loaded();
 const P = WafflePolygonPour, I = P._internal, A = Waffle, free = A.freeBuffer, loud = require("../support/loud-rings.cjs"), solvePool = require("../support/solve-pool.cjs");
-const reports = []; globalThis.WaffleDiagnostics = {record: (kind, what) => reports.push(kind + " " + what)};
 const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]], notch = d => [[1, 1], [30, 1], [30, 29], [24, 29], [24, 29 - d], [20, 29 - d], [20, 29], [1, 29]];
 const EMPTY = "read as empty", MODES = {"nothing freed": {free: () => {}}, [EMPTY]: {free}, "throw": {free, view: loud}};
 // alive: the cutout goes while its island stays.
@@ -94,6 +93,6 @@ require("../support/async-suite.cjs")(async () => {
   }
   const n = +(process.env.SEEDS || 100);
   for (let seed = 1; seed <= n; seed++) await compare(seed);
-  assert.deepEqual(reports, [], "no session held a freed ring");
+  assert.equal(I.freedSessions(), 0, "no session held a freed ring");
   console.log("pour-freed-rings: " + n + " scenes: the copper is the one with nothing freed; freed rings are held only by " + [...walk.met.keys()].join("; "));
 });

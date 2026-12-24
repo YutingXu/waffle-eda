@@ -8056,11 +8056,13 @@ globalThis.WafflePolygonPour=(()=>{
   // arc scan (trueArcSteps: the rings that went) and a region's remembered rings (earlierRingsOf).
   const freed=a=>a?.buffer?.byteLength===0;
   // A pour's session, or none where a ring it would read again is gone: the pour is then solved in full.
-  // sessionArrays names every ring a session keeps, so this is not expected to happen, and is reported.
+  // sessionArrays names every ring a session keeps, so this is not expected to happen: freedSessions counts it, for
+  // the tests alone (_internal).
+  let freedSessions=0;
   function wholeSession(session){
     let whole=true;
     if(session)sessionArrays(session,a=>{if(freed(a))whole=false;});
-    if(!whole)globalThis.WaffleDiagnostics?.record?.("pour-session-freed","A kept solution was freed; the pour is solved in full.");
+    if(!whole)freedSessions++;
     return whole?session:undefined;
   }
   // The pour is finished, and `session` is what its next refill builds on, in place of `previous`: frees the
@@ -11957,5 +11959,5 @@ globalThis.WafflePolygonPour=(()=>{
     copperBases,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,
     boolean:booleanMm,union,difference,intersection,defaultNet,
     orientPositive,polylineSelfIntersects,pointInPoly,slicePolygonPoints,slicePolygons,combinePolygons,subtractPolygons,
-    mainSolve,_internal:{keptState:()=>({REUSE,SPEC,live,tiles}),logJob,boundSessions,follow,heldRules,signedKept,sameIslands,fastHasher,areaArcValues,areaSameArcs,stickySolveSource,repourParallel,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,overlaySignature,pool:solvePool,discTemplate,morphOf,rounded,ringScratch:RING_SCRATCH,arcList,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
+    mainSolve,_internal:{keptState:()=>({REUSE,SPEC,live,tiles}),freedSessions:()=>freedSessions,logJob,boundSessions,follow,heldRules,signedKept,sameIslands,fastHasher,areaArcValues,areaSameArcs,stickySolveSource,repourParallel,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,overlaySignature,pool:solvePool,discTemplate,morphOf,rounded,ringScratch:RING_SCRATCH,arcList,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
 })();

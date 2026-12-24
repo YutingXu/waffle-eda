@@ -47,6 +47,8 @@ const all = async (ids, boxes, atSolve) => { let v = await run(steps(ids, boxes)
 const copper = () => JSON.stringify(doc.pcbDrawing.pours);
 const exact = label => assert.equal(copper(), JSON.stringify(P.repourAll(doc, defs, {project, reuse: false}).regions), label + ": the copper equals a full repour");
 const collect = async () => { for (let k = 0; k < 3; k++) { await tick(); gc(); } };
+// Collects until nothing is left, as often as a busy machine may need; what is still held is left however often.
+const leftOf = async list => { let left; for (let k = 0; k < 20; k++) { await collect(); left = list(); if (!left.length) break; } return left; };
 const boxOf = id => [I.itemBox(doc.items.find(i => i.id === id), defs)];
 
 // Solve workers as the live refill has them; reading a ring after its buffer is freed throws.
@@ -63,6 +65,62 @@ function reached(root) {
     else for (const [key, x] of Object.entries(v)) if (key !== "refs") stack.push(x); // (stage 3's: compared, never read)
   }
   return found;
+}
+// A kept solution with a ring gone (which nothing should bring about: polygon-pour.js wholeSession) is not built on:
+// the pour is solved in full, once, and the next refill is a local one again. Here every ring has a buffer of its own.
+async function goneRings() {
+  const at = doc.items.findIndex(i => i.id === "v137"), was137 = doc.items[at], edit = async () => {
+    const before = boxOf("v137"); doc.items[at] = {...doc.items[at], x: doc.items[at].x + .05};
+    const v = await all(["v137"], [...before, ...boxOf("v137")]);
+    exact("a ring gone");
+    return v.stats.polygons.p.area.stage1.mode;
+  };
+  await all(null, null); assert.equal(await edit(), "local");
+  for (const [what, of] of Object.entries({"an outline": o => o.ring, "an outline's edge tags": o => o.tags, "a hole": o => o.holes[7].ring, "a hole's edge tags": o => o.holes[7].tags})) {
+    const was = I.freedSessions(), array = of(area.sessions.get("p").stage1.solved.islands[0]);
+    A.freeBuffer(array.buffer); assert.equal(array.length, 0, what);
+    assert.equal(await edit(), "full", what + " gone: solved in full"); assert.equal(I.freedSessions(), was + 1, what + ": once");
+    assert.equal(await edit(), "local", what + ": then as ever"); assert.equal(I.freedSessions(), was + 1);
+  }
+  doc.items[at] = was137; await all(null, null);
+}
+// What a local solve replaced is let go: an island's record for the next keep (areaDerived) holds neither the island
+// it came from nor the rings of the holes it lost. After each edit nothing but what the sessions hold may be left of
+// the islands and holes seen so far. A track cuts the pour in two. An edit in the left part opens the outline (a new
+// outline, with holes lost to it), moves a hole, takes out a via or puts it back, or changes a net. The last numbers
+// the arcs of q anew, also on islands of q it does not touch.
+async function replacedIslands() {
+  const old = [], seen = new WeakSet(); let moved = 0;
+  const v1 = doc.items.find(i => i.id === "v1"), v3 = doc.items.find(i => i.id === "v3"), v137 = doc.items.find(i => i.id === "v137");
+  // Everything the sessions hold, WeakMaps apart.
+  const held = () => {
+    const found = new Set(), stack = [...area.sessions.values()];
+    while (stack.length) { const v = stack.pop(); if (v === null || typeof v !== "object" || found.has(v)) continue; found.add(v); if (!ArrayBuffer.isView(v)) stack.push(...(v instanceof Map || v instanceof Set ? v.values() : Object.values(v))); }
+    return found;
+  };
+  const left = async label => {
+    assert.deepEqual(await leftOf(() => { const kept = held(); return old.filter(([, w]) => w.deref() && !kept.has(w.deref())).map(([what]) => what); }), [], label + ": a replaced island, or a hole it lost, is still there");
+    for (const s of area.sessions.values()) for (const isl of [s.stage1, s.stage2].flatMap(a => a?.solved.islands || [])) for (const [what, x] of [["island", isl], ...isl.holes.map(h => ["hole", h.ring])])
+      if (!seen.has(x)) { seen.add(x); old.push([what, new WeakRef(x)]); }
+  };
+  const edit = async (label, id, next) => {
+    const before = doc.items.some(i => i.id === id) ? boxOf(id) : [], k = doc.items.findIndex(i => i.id === id);
+    if (!next) doc.items.splice(k, 1); else if (k < 0) doc.items.splice(3, 0, {...next}); else doc.items[k] = {...next};
+    const v = await all([id], [...before, ...next ? boxOf(id) : []]);
+    assert.match(v.stats.polygons.p.area.stage1.mode, /^local/, label); if (v.stats.polygons.q?.area.stage2?.arcsMoved) moved++;
+    await left(label);
+  };
+  doc.items.push({id: "cut", kind: "track", layer: "Top", net: "S1", width: .4, points: [[50.4, 0], [50.4, 40]]});
+  await all(null, null); await left("first");
+  assert.equal(area.sessions.get("p").stage1.solved.islands.length, 2);
+  for (let n = 0; n < 3; n++) {
+    await edit("the outline opened", "v3", {...v3, y: v3.y - 1}); await edit("the outline closed", "v3", v3);
+    await edit("a via gone", "v1", null); await edit("a via back", "v1", v1);
+    await edit("a hole moved", "v137", {...v137, x: v137.x + .3}); await edit("a hole moved back", "v137", v137);
+    await edit("a net changed", "v137", {...v137, net: "GND"}); await edit("a net changed back", "v137", v137);
+  }
+  exact("replaced islands"); assert.ok(old.length > 400 && moved > 0, "islands were replaced, arcs numbered anew");
+  await edit("the cut gone", "cut", null);
 }
 async function sentSolutions() {
   // stop: cancelled at that answer. keep: false where the result never reaches the board.
@@ -175,9 +233,8 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(again, arcs(moved, structuredClone(solved.islands)), "rings scanned before and rings never scanned give the same arcs");
     assert.deepEqual(arcs(job.arcs, solved.islands), first);
     job = null; kept.sessions.clear();
-    await collect();
+    assert.deepEqual(await leftOf(() => table.deref() ? ["the arc table"] : []), [], "held by nothing");
     assert.ok(solved.islands.length);
-    assert.equal(table.deref(), undefined, "the arc table is held by nothing");
   }
   // Abandoned after the replaced preparation was let go.
   doc.items[0].clearance = .4;
@@ -197,6 +254,8 @@ require("../support/async-suite.cjs")(async () => {
   assert.ok((x.value.drawing?.pours || doc.pcbDrawing.pours).some(r => r.polygon === "p"), "a failed solve keeps the pour's copper");
   doc.items[0].minPrimLength = .5;
   await all(["p"], boxOf("p")); exact("the refill after a failed one");
+  await goneRings();
+  await replacedIslands();
   await sentSolutions();
   console.log("pour-prep-release: a replaced preparation is let go at the first solve; abandoned and failed refills leave the copper and mend");
 });
