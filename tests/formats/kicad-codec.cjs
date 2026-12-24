@@ -212,8 +212,13 @@ const S = globalThis.WaffleSexpr;
   assert.equal(trap.shape, "trapezoid");
   assert.match(trap.extra, /rect_delta 0\.4 0/);
   const chamf = KR.parametricPad([[-1, -0.7], [-0.7, -1], [1, -1], [1, 1], [-1, 1]]);
-  assert.equal(chamf.shape, "chamfered_rect");
+  assert.equal(chamf.shape, "roundrect");
   assert.match(chamf.extra, /\(chamfer top_left\)/);
+  // KiCad's chamfered pad is a roundrect with a chamfer; its other corners keep their radius.
+  const chamferPad = extra => WaffleLibraryImportKiCad.readFootprint('(footprint "P" (version 20240108) (layer "F.Cu") (pad "1" smd roundrect (at 0 0) (size 2 1) (layers "F.Cu") ' + extra + "))", {file: "P.kicad_mod"}).def.footprint.pads[0];
+  assert.deepEqual(chamferPad("(roundrect_rratio 0) (chamfer_ratio 0.25) (chamfer top_left)").poly, [[-1, -.25], [-.75, -.5], [1, -.5], [1, .5], [-1, .5]]);
+  const rounded = chamferPad("(roundrect_rratio 0.2) (chamfer_ratio 0.25) (chamfer top_left)").poly;
+  assert.ok(rounded.some(p => p[0] === -1 && p[1] === -.25) && !rounded.some(p => p[0] === 1 && p[1] === .5), "one corner cut, three rounded");
 }
 
 // ------------------------------------------------------------------ 6. Bidirectional pin electrical types (12) & graphic styles (9)

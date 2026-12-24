@@ -359,7 +359,7 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   const oval = pad(t, "J1", "2");
   assert.deepEqual([oval[3], nums(oval, "size"), kids(oval, "drill")[0].slice(1)], ["oval", [1.7, 2.2], ["oval", "1", "1.4"]], "a capsule is KiCad's oval");
   const chamfer = pad(t, "U2", "1");
-  assert.deepEqual([chamfer[3], nums(chamfer, "size"), nums(chamfer, "chamfer_ratio"), kids(chamfer, "chamfer")[0].slice(1)], ["chamfered_rect", [1.2, 1.2], [.25], ["top_left"]]);
+  assert.deepEqual([chamfer[3], nums(chamfer, "size"), nums(chamfer, "chamfer_ratio"), kids(chamfer, "chamfer")[0].slice(1)], ["roundrect", [1.2, 1.2], [.25], ["top_left"]]);
   const trapezoid = pad(t, "U2", "2");
   assert.deepEqual([trapezoid[3], nums(trapezoid, "size"), nums(trapezoid, "rect_delta")], ["trapezoid", [1, 1.4], [0, .4]]);
   const custom = pad(t, "U2", "3"), poly = kids(kids(custom, "primitives")[0], "gr_poly")[0];
@@ -373,8 +373,8 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   const board2 = `(kicad_pcb (version 20221018) (generator test) (layers (0 "F.Cu" signal) (31 "B.Cu" signal)) (net 0 "")
     (footprint "Forms" (layer "F.Cu") (at 10 10 30) (property "Reference" "U9" (at 0 -3) (layer "F.SilkS"))
       (pad "1" smd trapezoid (at 0 0) (size 1.4 1) (rect_delta 0.3 0) (layers "F.Cu"))
-      (pad "2" smd chamfered_rect (at 3 0 90) (size 2 1) (chamfer_ratio 0.2) (chamfer top_left top_right bottom_left bottom_right) (layers "F.Cu"))
-      (pad "3" smd chamfered_rect (at 6 0) (size 2 1) (roundrect_rratio 0.2) (chamfer_ratio 0.2) (chamfer bottom_right) (layers "F.Cu"))
+      (pad "2" smd roundrect (at 3 0 90) (size 2 1) (roundrect_rratio 0) (chamfer_ratio 0.2) (chamfer top_left top_right bottom_left bottom_right) (layers "F.Cu"))
+      (pad "3" smd roundrect (at 6 0) (size 2 1) (roundrect_rratio 0.2) (chamfer_ratio 0.2) (chamfer bottom_right) (layers "F.Cu"))
       (pad "4" smd custom (at 9 0) (size 0.4 0.4) (layers "F.Cu") (options (clearance outline) (anchor circle))
         (primitives (gr_poly (pts (xy -1 -1) (xy 1 -1) (xy 0 1)) (width 0) (fill yes))))
       (pad "5" smd oval (at 12 0) (size 2 1) (layers "F.Cu"))
@@ -382,14 +382,14 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
         (primitives (gr_poly (pts (xy -1 -1) (xy 1 -1) (xy 1 1) (xy 0 1.2) (xy -1 1)) (width 0) (fill yes))))
       (pad "7" smd custom (at 18 0) (size 0.5 0.5) (layers "F.Cu") (options (clearance outline) (anchor rect))
         (primitives (gr_poly (pts ${"NOTCH"}) (width 0) (fill yes))))
-      (pad "8" smd chamfered_rect (at 21 0) (size 2 1) (chamfer_ratio 0.5) (chamfer top_left top_right) (layers "F.Cu"))
-      (pad "9" smd chamfered_rect (at 24 0) (size 2 1) (chamfer_ratio 0.5) (chamfer top_left bottom_left) (layers "F.Cu"))))`
+      (pad "8" smd roundrect (at 21 0) (size 2 1) (roundrect_rratio 0) (chamfer_ratio 0.5) (chamfer top_left top_right) (layers "F.Cu"))
+      (pad "9" smd roundrect (at 24 0) (size 2 1) (roundrect_rratio 0) (chamfer_ratio 0.5) (chamfer top_left bottom_left) (layers "F.Cu"))))`
     .replace("NOTCH", notch.map(v => "(xy " + v.join(" ") + ")").join(" "));
   const forms = reimport({name: "forms.kicad_pcb", content: board2}), t2 = parse(K.exportBoard(forms.project, forms.board).content);
   const f = number => pad(t2, "U9", number);
   assert.deepEqual([f("1")[3], nums(f("1"), "size"), nums(f("1"), "rect_delta")], ["trapezoid", [1.4, 1], [.3, 0]]);
   assert.deepEqual([f("2")[3], nums(f("2"), "size"), nums(f("2"), "chamfer_ratio"), kids(f("2"), "chamfer")[0].slice(1)],
-    ["chamfered_rect", [2, 1], [.2], ["top_left", "top_right", "bottom_left", "bottom_right"]]);
+    ["roundrect", [2, 1], [.2], ["top_left", "top_right", "bottom_left", "bottom_right"]]);
   assert.equal(f("3")[3], "custom", "sampled round corners stay an outline");
   assert.deepEqual([f("4")[3], nums(f("4"), "size"), kids(kids(f("4"), "options")[0], "anchor")[0][1]], ["custom", [.4, .4], "circle"]);
   assert.deepEqual([f("5")[3], nums(f("5"), "size")], ["oval", [2, 1]]);
@@ -407,7 +407,7 @@ console.log("PASS KiCad round trip: " + [s2.parts + " footprints", s2.tracks + "
   assert.equal(fpPad("7").poly.length, 4, "the same pad read from a file is the anchor and the outline together");
   // A chamfer of half the short side reaches the middle of that side.
   for (const [number, corners] of [["8", ["top_left", "top_right"]], ["9", ["top_left", "bottom_left"]]])
-    assert.deepEqual([f(number)[3], nums(f(number), "size"), nums(f(number), "chamfer_ratio"), kids(f(number), "chamfer")[0].slice(1)], ["chamfered_rect", [2, 1], [.5], corners]);
+    assert.deepEqual([f(number)[3], nums(f(number), "size"), nums(f(number), "chamfer_ratio"), kids(f(number), "chamfer")[0].slice(1)], ["roundrect", [2, 1], [.5], corners]);
   // Three points at the file's precision do not hold a sliver of an arc: 0.05 degrees of a 5 mm
   // radius reads back as 13.9 mm. Those keep their chords, and every arc written reads back as itself.
   const arcTrack = src.board.items.find(i => i.kind === "track" && A.pathArc(i));
