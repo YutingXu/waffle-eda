@@ -7,7 +7,7 @@
 // sheet symbols sized to their entries.
 const assert = require("node:assert/strict");
 for (const m of ["model", "connectivity", "parts", "library-panel", "footprint-wizard", "starter-library", "impedance", "stackup", "viastack", "polygon-pour", "rules",
-  "rigid-flex", "flex-drc", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "messages", "erc", "sch-objects", "sch-place", "labs", "prefs", "templates"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "rigid-flex", "flex-drc", "mask-openings", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "messages", "erc", "sch-objects", "sch-place", "labs", "prefs", "templates"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const T = WaffleTemplates, R = WaffleRules, E = WaffleERC, S = WaffleStackup, RF = WaffleRigidFlex, SP = WaffleSchPlace, SO = WaffleSchObjects, A = Waffle;
 const defsOf = p => new Map(p.library.map(d => [d.id, d]));
 const problems = p => E.run(p).messages.filter(m => m.class !== "Info");
