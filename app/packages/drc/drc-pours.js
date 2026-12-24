@@ -89,6 +89,10 @@ globalThis.WaffleDRCPours = (() => {
     const localInside = (x, y) => inside(x, y, copper.where((x0, y0, x1, y1) => y0 <= y && y1 > y && x1 >= x));
     return {rings, grid: {inside: localInside, prepare() {}, query: gridQuery(m, cell, key, rings)}};
   }
+  // Which of two places is reported (rules.js rank): the nearer, and of equally near ones never the first one found,
+  // which would depend on the grid.
+  const FAR = Object.freeze({d: Infinity, at: null, first: 0, second: 0});
+  const nearer = (best, d, at) => { const place = {d, at, first: 0, second: 0}; return R().kit.rank(place, best) < 0 ? place : best; };
   // The gap between a DRC feature (convex pieces grown by a radius) and the poured region.
   function gapTo(f, rings, grid, need) {
     const project = (q, u, v) => {
@@ -122,7 +126,7 @@ globalThis.WaffleDRCPours = (() => {
       if (f.regions.some(({outer, holes}) => inRing(q, outer) && !holes.some(h => inRing(q, h)))) return {d: 0, at: q};
     }
     const pieces = f.pieces || [f], bound = {d: Infinity};
-    let best = {d: Infinity, at: null};
+    let best = FAR;
     for (const p of pieces) {
       const K = R().kit, cp = copperPoint(p);
       // Copper of the feature inside the poured area, or the area inside the feature.
@@ -148,10 +152,10 @@ globalThis.WaffleDRCPours = (() => {
           const da = boreDist(p, a), db = boreDist(p, b);
           if (da.d < p.bore && db.d < p.bore) {
             const far = da.d >= db.d ? {pt: a, ...da} : {pt: b, ...db}, d = Math.max(0, p.bore - far.d);
-            if (d < best.d) {
+            if (d <= best.d) {
               const dir = far.d > 1e-9 ? [(far.pt[0] - far.f[0]) / far.d, (far.pt[1] - far.f[1]) / far.d] : boreNormal(p);
               const off = (p.bore + far.d) / 2;
-              best = {d, at: [far.f[0] + off * dir[0], far.f[1] + off * dir[1]]};
+              best = nearer(best, d, [far.f[0] + off * dir[0], far.f[1] + off * dir[1]]);
             }
             return;
           }
@@ -169,7 +173,7 @@ globalThis.WaffleDRCPours = (() => {
           const c = best.d < Infinity ? G.WaffleGeometry.closestSegments(sa, sb, a, b, bound) : G.WaffleGeometry.closestSegments(sa, sb, a, b);
           if (c === bound) continue;
           const d = Math.max(0, c.d - p.radius);
-          if (d < best.d) best = {d, at: [(c.pa[0] + c.pb[0]) / 2, (c.pa[1] + c.pb[1]) / 2]};
+          if (d <= best.d) best = nearer(best, d, [(c.pa[0] + c.pb[0]) / 2, (c.pa[1] + c.pb[1]) / 2]);
         }
       });
       void reach;
@@ -185,18 +189,19 @@ globalThis.WaffleDRCPours = (() => {
     if (grid.inside(first[0], first[1])) return {d: 0, at: [first[0], first[1]]};
     if (inside(x, y, copper.where((x0, y0, x1, y1) => y0 <= y && y1 > y && x1 >= x))) return {d: 0, at: [x, y]};
     const meets = (x0, y0, x1, y1) => area.some(b => x0 <= b[2] && x1 >= b[0] && y0 <= b[3] && y1 >= b[1]);
-    let best = {d: need, pa: null, pb: null};
-    for (const ring of copper.where(meets)) for (let i = 0, n = ring.length >> 1; i < n && best.d; i++) {
+    let best = {...FAR, d: need};
+    for (const ring of copper.where(meets)) for (let i = 0, n = ring.length >> 1; i < n; i++) {
       const j = (i + 1) % n, a = [ring[2 * i], ring[2 * i + 1]], b = [ring[2 * j], ring[2 * j + 1]];
       const x0 = Math.min(a[0], b[0]), y0 = Math.min(a[1], b[1]), x1 = Math.max(a[0], b[0]), y1 = Math.max(a[1], b[1]);
       if (!meets(x0, y0, x1, y1)) continue;
       grid.query([x0 - best.d, y0 - best.d, x1 + best.d, y1 + best.d], (r, k) => {
         const e = rings[r], l = (k + 1) % (e.length >> 1), cx = e[2 * k], cy = e[2 * k + 1], dx = e[2 * l], dy = e[2 * l + 1], far = best.d;
         if (Math.min(cx, dx) - x1 > far || x0 - Math.max(cx, dx) > far || Math.min(cy, dy) - y1 > far || y0 - Math.max(cy, dy) > far) return;
-        best = closestSegments(a, b, [cx, cy], [dx, dy], best);
+        const bound = {d: far + 1e-9}, c = closestSegments(a, b, [cx, cy], [dx, dy], bound);
+        if (c !== bound && c.d <= far) best = nearer(best, c.d, [(c.pa[0] + c.pb[0]) / 2, (c.pa[1] + c.pb[1]) / 2]);
       });
     }
-    return {d: best.d, at: best.pa && [(best.pa[0] + best.pb[0]) / 2, (best.pa[1] + best.pb[1]) / 2]};
+    return best;
   }
 
   // What a pour clears (rules.js extract): copper of every net, and the drills it clears as holes (an
@@ -360,7 +365,7 @@ globalThis.WaffleDRCPours = (() => {
   // apart, each joining what is on its layer, as connectivity joins them. trace(touches, source, kept): touches,
   // contacts of regions with objects of no net; source, records: {of(ref), near(box)}; kept, what a trace before found
   // (links) that still holds. Gives {runOf: a contact's run, links: by object, {id, box, meets: what it touches}}.
-  function tracer(K, doc, defs, ties, index) {
+  function tracer(K, doc, defs, ties) {
     const near = b => [b[0] - 2 * CONTACT, b[1] - 2 * CONTACT, b[2] + 2 * CONTACT, b[3] + 2 * CONTACT], within = (l, {span}) => l >= span[0] && l <= span[1];
     const isCopper = rec => !rec.edge && !rec.f.keepout && rec.f.ck !== "hole", nodeOf = (rec, idx) => rec.unplated ? rec.ref + "@" + idx : rec.ref;
     const nodeAt = ({region, rec}) => nodeOf(rec, K.copperIndex(region.layer));
@@ -372,9 +377,9 @@ globalThis.WaffleDRCPours = (() => {
         if (b.ref === ref || !isCopper(b) || ties && ties.skip(a.f, b.f)) continue;
         const on = layers.filter(l => within(l, a) && within(l, b) && (!a.unplated || l === idx));
         if (!on.length || K.pieceGap(a.f, b.f, 2 * CONTACT).d > CONTACT) continue;
-        for (const l of b.net || !b.unplated ? [on[0]] : on) meets.set(nodeOf(b, l), {node: nodeOf(b, l), ref: b.ref, idx: l, id: b.id, net: b.net, label: b.f.label, seq: b.seq});
+        for (const l of b.net || !b.unplated ? [on[0]] : on) meets.set(nodeOf(b, l), {node: nodeOf(b, l), ref: b.ref, idx: l, id: b.id, net: b.net, label: b.f.label});
       }
-      return {id: own[0]?.id, box: near(around(own)), meets: [...meets.values()].sort((a, b) => index(a.id) - index(b.id) || a.seq - b.seq || a.idx - b.idx)};
+      return {id: own[0]?.id, box: near(around(own)), meets: [...meets.values()].sort((a, b) => a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : a.idx - b.idx)};
     }
     return function* (touches, source, kept = new Map()) {
       const runs = new Map(), links = new Map();
@@ -409,11 +414,13 @@ globalThis.WaffleDRCPours = (() => {
     const ties = G.WaffleNetTies?.drcTies?.(doc, defs) || null, places = new Map(regions.map((r, k) => [r, k]));
     const {pourOf, planeOf, planeGap, label, about} = naming(K, polygons);
     const edgeRecords = (edges?.features || []).map((f, k) => ({id: null, ref: EDGE + "#" + k, seq: k, f, edge: true, net: null, span: [0, 127], box: f.box}));
-    // Regions are compared once a pair, the larger by bounds (of two alike, the first) measured with its edge grid.
-    const size = r => (r.bounds[2] - r.bounds[0]) * (r.bounds[3] - r.bounds[1]), larger = (a, b) => size(a) - size(b) || places.get(b) - places.get(a);
+    // Regions are compared once a pair, the larger by bounds (of two alike, the first by name: a refill may list them
+    // the other way round) measured with its edge grid.
+    const size = r => (r.bounds[2] - r.bounds[0]) * (r.bounds[3] - r.bounds[1]), first = (a, b) => { const x = whose(a), y = whose(b); return x < y ? 1 : x > y ? -1 : places.get(b) - places.get(a); };
+    const larger = (a, b) => size(a) - size(b) || first(a, b);
     let byBox = null;
     const near = box => (byBox ??= G.WaffleSpatial.create(regions, r => r.bounds, cell)).query(box);
-    const partners = r => on.clearance || on.short ? near(grown(r.bounds)).filter(o => o !== r && K.copperIndex(o.layer) === K.copperIndex(r.layer) &&
+    const partners = r => (on.clearance || on.short) && readable(r) ? near(grown(r.bounds)).filter(o => o !== r && K.copperIndex(o.layer) === K.copperIndex(r.layer) &&
       (o.polygon == null || o.polygon !== r.polygon) && ((o.net || "") !== (r.net || "") || on.short && !o.net) && readable(o)) : NONE;
 
     // A poured region against one object: found(fact) for a gap below the Clearance rule and for a contact with
@@ -517,10 +524,13 @@ globalThis.WaffleDRCPours = (() => {
     }
     const scanOrder = (a, b) => a.cx - b.cx || a.cy - b.cy ||
       (a.rec.other ? places.get(a.rec.other) - places.get(b.rec.other) : (a.rec.id === b.rec.id ? 0 : index(a.rec.id) - index(b.rec.id)) || a.rec.seq - b.rec.seq);
+    // The place of a fact, for rank (rules.js); and the contacts among the facts, by place.
+    const placeOf = ({region, rec, v, touch}) => ({d: v ? v.actual : 0, at: v ? v.at : touch, first: places.get(region), second: rec.other ? places.get(rec.other) : rec.seq});
+    const contacts = facts => facts.filter(e => e.touch).map(e => ({e, place: placeOf(e)})).sort((a, b) => K.rank(a.place, b.place)).map(({e}) => e);
     // Sorts the facts, and follows the objects of no net that touch poured copper (tracer()).
     function joined(facts, source, kept) {
       facts.sort((a, b) => places.get(a.region) - places.get(b.region) || scanOrder(a, b));
-      return tracer(K, doc, defs, ties, index)(facts.filter(e => e.touch && !e.rec.other && !e.rec.net), source, kept);
+      return tracer(K, doc, defs, ties)(contacts(facts).filter(e => !e.rec.other && !e.rec.net), source, kept);
     }
     // Every region against every record: gives the regions read, and joined()'s answer.
     function* all(recs, facts) {
@@ -534,18 +544,17 @@ globalThis.WaffleDRCPours = (() => {
       }
       return {checked, ...yield* joined(facts, {of: ref => recs.get(itemOf(ref)).filter(rec => rec.ref === ref), near: spatial.query})};
     }
-    // One finding per pour (per region, of copper without one) and object, the nearest, in the order of the regions and their
-    // scans (joined() has sorted them); then the Short-Circuit findings of the contacts.
+    // One finding per pour (per region, of copper without one) and object, at the place that ranks first, in the order of the
+    // regions and their scans (joined() has sorted them); then the Short-Circuit findings of the contacts, by place.
     function findings(facts, runOf) {
-      const best = new Map(), touches = [];
-      for (const e of facts) {
-        if (!e.v) { touches.push(e); continue; }
-        const key = keyOf(e), prev = best.get(key);
-        if (!prev || e.v.actual < prev.actual) best.set(key, e.v);
+      const best = new Map(), touches = contacts(facts);
+      for (const e of facts) if (e.v) {
+        const key = keyOf(e), place = placeOf(e), prev = best.get(key);
+        if (!prev || K.rank(place, prev.place) < 0) best.set(key, {place, v: e.v});
       }
       const shorts = shortsOf(touches, label, runOf).flatMap(({loose, layer, ...s}) => R().shortFindings(doc, defs, null, {shorts: [s]}, {compiled: C, project})
         .map(v => ({...v, poured: true, layer, ...(loose.length && {copper: [...new Set(loose)].join(" ")})})));
-      return [...on.clearance ? ownClearances(K, C, polygons) : [], ...best.values(), ...shorts];
+      return [...on.clearance ? ownClearances(K, C, polygons) : [], ...[...best.values()].map(({v}) => v), ...shorts];
     }
     return {reach, cell, gcell, edgeRecords, grown, near, partners, larger, region, outside, all, joined, findings, places};
   }

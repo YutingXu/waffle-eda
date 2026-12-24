@@ -285,6 +285,29 @@ test("a refill keeps the Board Outline Clearance rule where a pour's own distanc
   assert.ok(Math.abs(fill(make([edge(.5)], {layer: "Inner 1", boardClearance: .2, powerPlane: {sourceLayer: "PLANE1"}})).d.pcbDrawing.pours[0].bounds[0] - .2) < .01, "a plane's pullback stands");
 });
 
+test("of equally close places the one of the least x, then y, is reported, whatever the lists, an outline's first corner and the other rules", () => {
+  const turn = (ring, n) => ring.slice(n).concat(ring.slice(0, n));
+  // Two teeth end at one distance from the copper below them, the first at x 4 to 5.
+  const comb = [[4, 6], [5, 6], [5, 9], [20, 9], [20, 6], [21, 6], [21, 12], [4, 12]], below = [track("t", "A", [[2, 5.75], [24, 5.75]])];
+  const seen = (items, rings, reach) => {
+    const b = board(items, rings.map(([net, ring]) => C.region([ring], "Top", net, {})), [edge(reach)], {outline: rect(-20, -20, 60, 50)});
+    return poured(b).map(v => [v.type, v.actual == null ? "" : +v.actual.toFixed(6), v.at.map(x => +x.toFixed(6)), v.id ?? null, v.otherId ?? null]);
+  };
+  const same = (what, expected, make) => {
+    for (const reach of [.1, .6, 3]) for (let n = 0; n < 8; n++) for (const flip of [false, true]) assert.deepEqual(make(n, flip, reach), expected, what + " " + [n, flip, reach]);
+  };
+  const plate = (y, n) => turn(rect(2, 1, 24, y), n % 4), order = (list, flip) => flip ? list.slice().reverse() : list;
+  same("a track", [["pourClearance", .15, [4, 5.875], null, "t"]], (n, flip, reach) => seen(below, [["B", turn(comb, n)]], reach));
+  same("a region", [["pourClearance", .1, [4, 5.95], null, null]], (n, flip, reach) => seen([], order([["A", plate(5.9, n)], ["B", turn(comb, n)]], flip), reach));
+  const both = seen([], [["A", plate(6.5, 0)], ["B", comb]], .1);
+  assert.deepEqual(both.map(v => v.slice(0, 2)), [["pourClearance", 0], ["short", ""]]);
+  // Copper of no net under two tracks: the finding is at the first of the contacts, whichever object is listed first.
+  const bridge = [track("a", "A", [[15, 1], [15, 5]]), track("b", "B", [[5, 1], [5, 5]])];
+  const joined = (n, flip, reach) => seen(order(bridge, flip), [["", turn(rect(4, 4, 16, 6), n % 4)]], reach).filter(v => v[0] === "short");
+  assert.ok(Math.abs(joined(0, false, .1)[0][2][0] - 5) < .2);
+  same("copper of no net", joined(0, false, .1), joined);
+});
+
 // The board's online check after an edit: the engine's findings and the pour session's.
 function online(b) {
   const engine = WaffleDRCView.online({budget: 30}), session = WaffleDRCPours.session();
@@ -328,7 +351,7 @@ test("online, a run of no net follows an edit far from any poured copper, and a 
 
 test("online equals the batch over random edits and refills of pours, regions, keep-outs, edges and copper of no net", () => {
   const modes = {full: 0, incremental: 0}, types = {};
-  for (let seed = 1; seed <= 9; seed++) {
+  for (let seed = 1; seed <= 14; seed++) {
     let s = seed * 7919;
     const rnd = n => (s = (s * 48271) % 2147483647) / 2147483647 * n, pick = l => l[Math.floor(rnd(l.length))], NETS = ["", "A", "B", "C"], LAYERS = ["Top", "Bottom"];
     const box = (w, h) => { const x = rnd(40 - w) - 1, y = rnd(30 - h) - 1; return [x, y, x + w, y + h].map(v => +v.toFixed(2)); };
@@ -354,6 +377,9 @@ test("online equals the batch over random edits and refills of pours, regions, k
         loose[k] = region(net, side ? [x0 - rnd(1), y0, x1, y1] : [x0, y0, x1 + rnd(1), y1], {layer});
       }
       else if (i.points) i.points = i.points.map(q => [q[0] + dx, q[1] + dy]); else { i.x += dx; i.y += dy; }
+      // (the lists in another order: the regions, and an object brought to the front)
+      if (rnd(1) < .15 && loose.length) loose.push(loose.shift());
+      if (rnd(1) < .15) b.d.items.push(b.d.items.splice(Math.floor(rnd(b.d.items.length)), 1)[0]);
       if (rnd(1) < .7) refill();
       const now = check(), full = batch(b, {types: ["clearance", "short", "boardOutlineClearance"], limit: 1e6});
       modes[now.pours.mode]++;
