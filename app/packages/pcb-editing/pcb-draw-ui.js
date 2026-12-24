@@ -297,7 +297,7 @@ globalThis.WafflePCBDrawUI = (() => {
   function flexEdit(run) {
     const d = H.doc(), kept = planned;
     try { return H.edit(() => run(globalThis.WaffleRigidFlex, d, H.defs()), undefined, stackHint(d)) !== false; }
-    catch (e) { planned = kept; if (session) session.said = e.message; H.info(e.message); return false; }
+    catch (e) { planned = kept; if (kept.length) H.inspect?.(); if (session) session.said = e.message; H.info(e.message); return false; }
   }
   function placeFlex(s, pts) {
     let made;
@@ -669,7 +669,7 @@ globalThis.WafflePCBDrawUI = (() => {
   function pickPlanned(list) {
     H.select([]);
     planned = list.map(({kind, id}) => ({kind, id})); hover = null; H.inspect?.(); H.redraw();
-    if (list.length) H.info(list.length > 1 ? plannedName(list) + " selected. " + plannedHint(list) : list[0].row.name + " selected. " + plannedHint(list));
+    if (list.length) H.info(plannedName(list) + " selected. " + plannedHint(list));
   }
   const togglePlanned = o => { const list = plannedList(); pickPlanned(list.some(p => same(p, o)) ? list.filter(p => !same(p, o)) : [...list, o]); };
   const plannedName = list => list.length === 1 ? list[0].row.name : list.length + " planning objects";
