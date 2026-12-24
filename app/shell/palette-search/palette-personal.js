@@ -371,8 +371,9 @@ globalThis.WafflePalettePersonal = (() => {
       const command = catalog.get(target.value);
       if (command) {prefs().close(); editShortcut(command.key,command.id);}
     });
+    let shown = "";
     const read = () => {
-      aliasesInput.value = aliases(target.value).join(", ");
+      aliasesInput.value = shown = aliases(target.value).join(", ");
       shortcut.disabled = !catalog.get(target.value)?.id && !menuButtons(target.value).length;
     };
     target.addEventListener("change",read);
@@ -381,7 +382,7 @@ globalThis.WafflePalettePersonal = (() => {
     sync(); read();
     field(commands,t("personal.command"),target,{act:shortcut});
     field(commands,t("personal.aliases"),aliasesInput,{act:action(t("personal.saveAliases"),fail(() => {
-      aliasesInput.value = saveAliases(target.value,aliasesInput.value).join(", "); announce(t("personal.saved"));
+      aliasesInput.value = shown = saveAliases(target.value,aliasesInput.value).join(", "); announce(t("personal.saved"));
     }))});
 
     const quicklinks = group(groups,t("personal.quicklinks")), name = el("input"), template = el("input"), formEl = el("form","palette-personal-link-form");
@@ -399,7 +400,7 @@ globalThis.WafflePalettePersonal = (() => {
         const remove = rowAction(t("personal.remove"),() => {
           removeLink(link.id);
           if (editing === link.id) {editing = null; formEl.reset();}
-          paintLinks(); name.focus(); announce(t("personal.removed"));
+          name.focus(); announce(t("personal.removed"));
         });
         edit.setAttribute("aria-label",t("personal.edit")+" "+link.name);
         remove.setAttribute("aria-label",t("personal.remove")+" "+link.name);
@@ -408,7 +409,7 @@ globalThis.WafflePalettePersonal = (() => {
     };
     formEl.addEventListener("submit",e => {e.preventDefault(); fail(() => {
       saveLink({id:editing,name:name.value,template:template.value});
-      editing = null; formEl.reset(); paintLinks(); announce(t("personal.saved"));
+      editing = null; formEl.reset(); announce(t("personal.saved"));
     })();});
     field(formEl,t("personal.linkName"),name);
     field(formEl,t("personal.template"),template,{help:t("personal.linkHint",{example:token}),act:saveButton});
@@ -432,6 +433,8 @@ globalThis.WafflePalettePersonal = (() => {
     snippets.append(help,items); paintSnippets();
     needClipboard().then(() => {if (container.isConnected) paintSnippets();},() => {});
     container.replaceChildren(groups,feedback);
+    // Saved elsewhere, such as in another window: the lists show it, and what is being typed stays.
+    return prefs().on("search.",() => {if (aliasesInput.value === shown) read(); P.kit().keepFocus(list,paintLinks);});
   }
 
   let registered = false, watched = false, watchingClips = false, clipboardLoading;

@@ -155,29 +155,34 @@ globalThis.WaffleShell = (() => {
     if (available(surface)) surface.focus({preventScroll:true});
   }
   setupDialogs(focusEditor, opener);
-  // The frame stands around the drawing (and + on it): a click on one of its controls gives the keyboard to the drawing before the
+  // The frame stands around the drawing (and + on it), and so do the bars of a library editor around its own
+  // (data-drawing-bar): a click on one of its controls gives the keyboard to the drawing before the
   // control does its work, so what that opens (a menu, a dialog, a search field) can take it and gives it back there.
   // A control reached with the keyboard or pressed by a screen reader (detail 0) keeps it, and so does an open menu.
   const FRAME = ".appbar,.editor-tabbar,.pane-tabs,.dock-tabs,.active-bar,.v3d-bar,.channel-tab-bar,.layer-bar,.statusbar,.palette-insert-launch";
-  const inFrame = node => !!node?.closest?.(FRAME) && !node.closest("dialog,[role=dialog],[role=menu]");
-  const controlAt = node => { const control = node?.closest?.("button,summary,[role=tab]"); return inFrame(control) ? control : null; };
+  // What gives the keyboard to the drawing of a bar, or null for a node that is in none.
+  function drawingAt(node) {
+    const bar = node?.closest?.("[data-drawing-bar]"), canvas = bar && [...bar.closest("dialog").querySelectorAll("canvas")].find(available);
+    if (canvas) return () => canvas.focus({preventScroll:true});
+    return node?.closest?.(FRAME) && !node.closest("dialog,[role=dialog],[role=menu]") ? focusEditor : null;
+  }
+  const controlAt = node => { const control = node?.closest?.("button,summary,[role=tab],[type=checkbox]"); return drawingAt(control) ? control : null; };
   let pressed = null;
   function onFramePress(event) {
     // A list box opens at the press (WaffleSelectPopup), so the drawing has the keyboard before that.
-    if (event.type === "pointerdown") { pressed = controlAt(event.target); if (event.target.tagName === "SELECT" && inFrame(event.target)) focusEditor(); return; }
+    if (event.type === "pointerdown") { pressed = controlAt(event.target); if (event.target.tagName === "SELECT") drawingAt(event.target)?.(); return; }
     const real = event.type === "contextmenu" ? event.button === 2 || event.ctrlKey || event.pointerType === "touch"
       : event.detail && (event.type === "click" || event.button === 1);
     // Released off the control, or as a drag (also a slip on a document tab), the press ends without a click.
     const off = event.type === "dragend" || event.type === "pointerup" && pressed !== controlAt(event.target);
     const control = off ? pressed === doc.activeElement && pressed : real && controlAt(event.target);
-    if (control && !control.matches("[aria-haspopup][aria-expanded=true]")) focusEditor();
+    if (control && !control.matches("[aria-haspopup][aria-expanded=true]")) drawingAt(control)();
   }
   for (const type of ["pointerdown", "pointerup", "click", "auxclick", "contextmenu", "dragend"]) winOf(doc).addEventListener?.(type, onFramePress, true);
   // Who has the keyboard back when the menu of a control closes: the control, or the drawing if a click left it there.
   function opener(control) {
-    if (!inFrame(control)) return control;
-    const at = docOf(control).activeElement;
-    return at && at !== doc.body && at !== control ? {focus: focusEditor} : control;
+    const focus = drawingAt(control), at = docOf(control).activeElement;
+    return focus && at && at !== doc.body && at !== control ? {focus} : control;
   }
 
   // ------------------------------------------------- Roving focus (toolbars, Projects)
