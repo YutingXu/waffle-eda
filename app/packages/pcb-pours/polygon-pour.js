@@ -4522,11 +4522,11 @@ globalThis.WafflePolygonPour=(()=>{
         if(trace&&filled)continue; // A filled path made its one clearance decision above.
         for(let i=1;i<pts.length+Number(close);i++){
           const s=[pts[i-1],pts[i%pts.length]];
-          if(same&&w>0)anchor(s,w/2,link);
+          if(same&&link&&w>0)anchor(s,w/2,link);
           if(avoid&&(w>0||filled))obstacle(s,radius,filled?c:gap(s),cls);
         }
         if(!filled)continue;
-        let flat=pts.flat();if(same)anchor(null,0,link,flat);
+        let flat=pts.flat();if(same&&link)anchor(null,0,link,flat);
         if(!avoid)continue;
         if(signedArea(flat)<0)flat=reversed(flat);
         const ring=offsetRing(flat,radius+c+safe,tol,arcSink,RING_SCRATCH);
@@ -4659,6 +4659,7 @@ globalThis.WafflePolygonPour=(()=>{
         case "part":{
           const fp=partFp(defs,i,doc);if(!fp)break;
           runPads(options.byLayer?.memo,i,fp).forEach((p,j)=>pad(p,i,[id,"pad"+j],j));
+          const joined=WaffleLandContours.joinedToNet(i,defs,doc);
           (asBefore?fp.shapes||[]:WaffleLandContours.partShapes(i,defs,doc)).forEach((s,j)=>{
             const l=WaffleLayers.shapeLayer(i,s),allKeep=isKeepout(l),keep=allKeep||s.keepout===true;
             if(!allKeep&&!(asBefore&&!s.cutout?l===layer:WaffleLayers.onLayer(l,layer)))return;
@@ -4667,12 +4668,13 @@ globalThis.WafflePolygonPour=(()=>{
               return;
             }
             if(keep&&!Waffle.keepoutBlocks(s,"copper"))return;
-            const link=[id,"shape"+j],sNet=keep?"":s.net||"";
+            // Copper that is not joined to its net on this layer keeps no island: the pour runs over it, and gives no link.
+            const sNet=keep?"":s.net||"",link=samePolygonNet(sNet)&&joined(s,j,layer)?[id,"shape"+j]:null;
             if(s.kind==="path")path(s,sNet,link,keep,i);
             else if(s.kind==="circle"){
               const c=world(s.x,s.y,i),r=(+s.r||0)+(+s.width||0)/2;
               const same=samePolygonNet(sNet);
-              if(same){anchor([c],r,link);if(P.pourOverSameNet)return;}
+              if(same){if(link)anchor([c],r,link);if(P.pourOverSameNet)return;}
               obstacle([c],r,keep?clearance(""):clearance(sNet,s.fill?"region":"track",s,i,c),same?CLS.N:CLS.O);
             }else if(asBefore&&s.kind==="text"&&!keep)textBefore(s,i,sNet);
           });
@@ -10053,8 +10055,8 @@ globalThis.WafflePolygonPour=(()=>{
         if(pc&&pc.drill<Math.min(pc.w,pc.h)-1e-9)visit(g,pc.core,pc.radius,pc.center,link);
       }
     };
-    const path=(item,net,link,parent)=>{
-      const list=net&&(parent&&item.layer==="Multi"?[...groups.values()].filter(g=>g[0].net===net).flat():groups.get(item.layer+"\u0000"+net));if(!list?.length)return;
+    const path=(item,net,link,parent,joined)=>{
+      const list=net&&(parent?[...groups.values()].filter(g=>g[0].net===net&&onLayer(item.layer,g[0].layer)&&joined(g[0].layer)).flat():groups.get(item.layer+"\u0000"+net));if(!list?.length)return;
       const arc=pathArc(item),r=Math.max(0,+item.width||0)/2;
       for(const group of arc?list.map(r=>[r]):[list])for(const pts of pathRuns(item,parent,arc,clipBox(group[0].bounds,r+TOUCH+TRACK_CHORD_ERROR))){
         if(item.fill&&(item.closed||!parent&&item.kind==="graphic")&&pts.length>2)visit(group,pts,r,pts[0],link);
@@ -10068,7 +10070,8 @@ globalThis.WafflePolygonPour=(()=>{
       else if(i.kind==="part"){
         const fp=partFp(defs,i,doc);if(!fp)continue;
         (fp.pads||[]).forEach((p,j)=>pad({...p,kind:p.kind==="via"?"via":"pad",w:p.w||p.diameter,h:p.h||p.diameter},i,[i.id,"pad"+j]));
-        WaffleLandContours.partShapes(i,defs,doc).forEach((s,j)=>{if(s.kind==="path"&&!s.cutout&&!s.keepout)path(s,s.net,[i.id,"shape"+j],i);});
+        const joined=WaffleLandContours.joinedToNet(i,defs,doc);
+        WaffleLandContours.partShapes(i,defs,doc).forEach((s,j)=>{if(s.kind==="path"&&!s.cutout&&!s.keepout)path(s,s.net,[i.id,"shape"+j],i,layer=>joined(s,j,layer));});
       }
     }
     for(const [r,found] of links)r.links=[...found.values()];

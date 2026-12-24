@@ -6,6 +6,8 @@
 //   * copper that reaches no pad, another layer's pad or only the drill has no net, and both pours clear it;
 //   * copper and keep-outs on Multi are on every copper layer: each layer's pour reads them;
 //   * a net tie's copper has the tie's first net;
+//   * Remove Dead Copper keeps an island for such copper only where it reaches a pad of its net on the pour's layer:
+//     nothing joins the layers of a line on Multi;
 //   * copper poured round a pad's own tab, or over Multi copper, reads stale, and a pour it does not change keeps its
 //     signature; so does copper that came with the board, whatever its rules, and films are made of that copper.
 const assert = require("node:assert/strict"), {appFile} = require("../support/app-source-paths.cjs");
@@ -20,21 +22,26 @@ const test = (name, run) => { if (only && !name.includes(only)) return; run(); p
 const pad = (number, x, y, more) => ({number, x, y, w: 1, h: 1, shape: "rect", layer: "Top", ...more});
 const line = (points, more) => ({kind: "path", layer: "Top", width: .3, points, ...more});
 const region = (points, more) => ({kind: "path", layer: "Top", width: 0, fill: true, closed: true, points, ...more});
-// [the part's shapes, points of their copper, the net it has (null: none), more of the footprint]
+// [the part's shapes, points of their copper, the net it has (null: none), more of the footprint; joined: the layers where
+// that copper reaches a pad of its net, all of layers unless given]
 const PARTS = {
   tab: {shapes: [region(rect(0, -.4, 3, .4))], at: [[2.5, 0]], net: "A"},
   chain: {shapes: [line([[0, 0], [0, 3]]), line([[0, 3], [3, 3]]), region(rect(2.8, 2.5, 4, 3.5))], at: [[0, 2], [2, 3], [3.8, 3]], net: "A"},
   circle: {shapes: [{kind: "circle", layer: "Top", x: 1, y: 0, r: .8, width: .3}], at: [[1.8, 0]], net: "A", noFeature: true}, // (a footprint's circle is no feature of the rules)
   apart: {shapes: [region(rect(2, -.4, 3, .4))], at: [[2.5, 0]], net: null},
   behind: {shapes: [region(rect(0, -.4, 3, .4), {layer: "Bottom"})], at: [[2.5, 0]], net: null, layers: ["Bottom"]},
-  multi: {shapes: [line([[0, 0], [0, 4]], {layer: "Multi"})], at: [[0, 3]], net: "A", layers: ["Top", "Bottom"]},
-  multiArea: {shapes: [region(rect(0, -.4, 3, .4), {layer: "Multi"})], at: [[2.5, 0]], net: "A", layers: ["Top", "Bottom"]},
+  multi: {shapes: [line([[0, 0], [0, 4]], {layer: "Multi"})], at: [[0, 3]], net: "A", layers: ["Top", "Bottom"], joined: ["Top"]},
+  multiArea: {shapes: [region(rect(0, -.4, 3, .4), {layer: "Multi"})], at: [[2.5, 0]], net: "A", layers: ["Top", "Bottom"], joined: ["Top"]},
   multiApart: {shapes: [line([[3, 0], [3, 4]], {layer: "Multi"})], at: [[3, 3]], net: null, layers: ["Top", "Bottom"]},
-  multiNamed: {shapes: [line([[3, 0], [3, 4]], {layer: "Multi", net: "B"})], at: [[3, 3]], net: "B", layers: ["Top", "Bottom"]},
+  multiNamed: {shapes: [line([[3, 0], [3, 4]], {layer: "Multi", net: "B"})], at: [[3, 3]], net: "B", layers: ["Top", "Bottom"], joined: []},
+  multiDrilled: {pads: [pad("1", 0, 0, {layer: "Multi", shape: "round", drill: .5})], shapes: [line([[0, 0], [0, 4]], {layer: "Multi"})], at: [[0, 3]], net: "A", layers: ["Top", "Bottom"]},
+  throughMulti: {shapes: [line([[0, 0], [0, 4]], {layer: "Bottom"}), line([[0, 0], [2, 0]], {layer: "Multi"})], at: [[0, 3]], net: "A", layers: ["Bottom"], joined: []},
   multiCircle: {shapes: [{kind: "circle", layer: "Multi", x: 3, y: 0, r: .8, width: .3}], at: [[3, 0]], net: null, layers: ["Top", "Bottom"], noFeature: true},
   multiKeepout: {shapes: [region(rect(2, -.4, 3, .4), {layer: "Multi", keepout: true})], at: [[2.5, 0]], net: null, layers: ["Top", "Bottom"], noFeature: true},
   drilled: {pads: [pad("1", 0, 0, {layer: "Multi", shape: "round", w: 3, h: 3, drill: 2})], shapes: [region(rect(-.2, -.2, .2, .2))], at: [[0, 0]], net: null},
   tie: {footprint: {netTie: true, netTieGroups: [["1", "2"]]}, pads: [pad("1", 0, 0), pad("2", 4, 0)], shapes: [line([[0, 0], [4, 0]])], at: [[2, 0]], net: "A", nets: {1: "A", 2: "B"}, tie: true},
+  tieBehind: {footprint: {netTie: true, netTieGroups: [["1", "2"]]}, pads: [pad("1", 0, 0), pad("2", 4, 0)], shapes: [line([[0, 0], [4, 0]], {layer: "Bottom"})], at: [[2, 0]], net: "A", nets: {1: "A", 2: "B"}, tie: true, layers: ["Bottom"], joined: []},
+  named: {shapes: [line([[3, 0], [3, 4]], {layer: "Bottom", net: "B"})], at: [[3, 3]], net: "B", layers: ["Bottom"]},
 };
 function board(kind, net, angle = 0, layer = PARTS[kind].layers?.[0] || "Top") {
   const project = Waffle.project("Footprint copper"), doc = project.documents.find(d => d.kind === "pcb"), k = PARTS[kind];
@@ -67,13 +74,29 @@ test("a pour of a pad's net joins the pad's own tab, a pour of another net clear
       // An import's own copper is joined to the same shapes.
       if (net === k.net && !k.noFeature) {
         const {pours} = b.doc.pcbDrawing, links = () => JSON.stringify(pours.map(r => r.links.map(String).sort())), poured = links();
-        assert.ok(poured.includes("part,shape0"), what);
+        assert.equal(poured.includes("part,shape0"), (k.joined || [layer]).includes(layer), what);
         P.linkStored(b.doc, b.defs, pours);assert.equal(links(), poured, what + ": links");
       }
       const found = WaffleDRCPours.verify(b.doc, b.defs, WaffleRules.defaults(), {project: b.project}).violations;
       assert.deepEqual(found.map(v => v.title), [], what + ", poured with " + net);
       assert.deepEqual(P.stale(b.doc, b.defs, {project: b.project}), []);
     }
+  }
+});
+
+test("Remove Dead Copper keeps a pour for a part's copper only where that copper reaches a pad of its net", () => {
+  for (const kind of Object.keys(PARTS)) for (const layer of PARTS[kind].layers || ["Top"]) {
+    const k = PARTS[kind], b = board(kind, k.net || "A", 0, layer), what = kind + " " + layer;
+    if (kind === "drilled") continue; // (its copper lies in the pad)
+    b.doc.items[0].removeDeadCopper = true;
+    // The pads lie outside the pour: the shape alone can keep the copper.
+    const [x, y] = b.points.at(-1);b.doc.items[0].points = rect(x - .4, y - .4, x + 9, y + 9);
+    fill(b);
+    const kept = !!k.net && (k.joined || [layer]).includes(layer), {pours = []} = b.doc.pcbDrawing;
+    assert.equal(pours.length > 0, kept, what);
+    if (kept) assert.ok(covered(b, b.points.at(-1)), what);
+    assert.equal(P.outputCopper(b.doc, b.defs, {project: b.project}).regions.length > 0, kept, what + ": the films' copper");
+    assert.deepEqual(P.stale(b.doc, b.defs, {project: b.project}), [], what);
   }
 });
 
