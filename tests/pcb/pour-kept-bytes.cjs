@@ -72,7 +72,7 @@ for (let n = 0; n < 4; n++) {
 // ---- the signature's kept texts
 {
   const S = WafflePCBPours, memo = {}, seen = [];
-  const stamp = kept => { const g = S.signatureSteps(board, defs, 1000, null, false, undefined, undefined, kept); let r = g.next(); while (!r.done) r = g.next(); return r.value; };
+  const stamp = (kept, of = board) => { const g = S.signatureSteps(of, defs, 1000, null, false, undefined, undefined, kept); let r = g.next(); while (!r.done) r = g.next(); return r.value; };
   const track = (id, n) => ({id, kind: "track", layer: "Top", net: "N", width: .2, points: Array.from({length: n}, (_, k) => [k / 1000, id / 1000])});
   const board = {id: "b", kind: "pcb", outline: rect(0, 0, 50, 10), items: []};
   for (let step = 0; step < 12; step++) {
@@ -89,5 +89,37 @@ for (let n = 0; n < 4; n++) {
   // Rows replaced, so that texts are read from every page beside new ones.
   for (let k = 0; k < board.items.length; k += 7) board.items[k] = {...board.items[k], width: .3};
   assert.equal(stamp(memo), stamp(null), "rows replaced");
+  // A text of a chosen length: a track's net is written once into its text, after the count of its letters.
+  const size = seen[0].length, edge = {id: "e", kind: "pcb", outline: rect(0, 0, 50, 10), items: []}, kept = {};
+  let made = 0;
+  const add = net => {
+    edge.items.push({id: "t" + (100000 + made++), kind: "track", layer: "Top", net, width: .2, points: [[0, 0], [1, 0]]});
+    const before = kept.pool ? kept.pool.used : 0;
+    assert.equal(stamp(kept, edge), stamp(null, edge), "a net of " + net.length + " letters, track " + made);
+    return [before, kept.pool.used];
+  };
+  add("N"); // (whatever the board itself brings is kept by now)
+  const [b1, u1] = add("N".repeat(10)), [b2, u2] = add("N".repeat(11)), [b3, u3] = add("N".repeat(100)), base = u1 - b1 - 12;
+  assert.ok(u2 - b2 === base + 13 && u3 - b3 === base + 103, "a letter of the net is a byte of the text, and so is a digit of its count");
+  const net = bytes => { for (let d = 1; d < 7; d++) if (String(bytes - base - d).length === d) return "N".repeat(bytes - base - d); };
+  // Where a page ends: a text that ends a byte short of the page's end or at it lies in that page, and one a byte
+  // longer begins the next; each is read back whole.
+  for (const past of [-1, 0, 1]) {
+    while (size - kept.pool.used % size > 60000 || size - kept.pool.used % size < base + 2000) add("N".repeat(20000));
+    const at = kept.pool.used, room = size - at % size, length = room + past, [, used] = add(net(length));
+    assert.equal(used, past > 0 ? at + room + length : at + length, "a text that ends " + past + " past its page's end");
+  }
+  // The longest text that is kept as bytes, and one letter more, which stays a string.
+  {
+    const [at, used] = add(net(65535)), skipped = (size - at % size) < 65535 ? size - at % size : 0;
+    assert.equal(used, at + skipped + 65535, "65,535 bytes are kept");
+    const [was, now] = add(net(65536));
+    assert.equal(now, was, "65,536 are not");
+  }
+  // A letter past 255 keeps the text a string.
+  {
+    const [was, now] = add("N".repeat(40) + "\u03a9");
+    assert.equal(now, was, "a text with a letter past 255 is not kept as bytes");
+  }
 }
 console.log("PASS pour-kept-bytes: a session holds its arcs once, and signature texts grow by a page");
