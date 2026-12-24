@@ -277,8 +277,10 @@ globalThis.WaffleVSKeys = (() => {
       d.classList.add("is-filtered"); // columns shown again by the filter do not replay their entrance
       filterRows();
     });
-    // A change of the keys elsewhere shows at once.
-    d.addEventListener("close", K.onChange(() => { d.classList.add("is-filtered"); render(); }));
+    // A change of the keys elsewhere shows, and a run of them (commands that register while the app loads) draws once.
+    let redraw = 0;
+    const off = K.onChange(() => { clearTimeout(redraw); redraw = setTimeout(() => { d.classList.add("is-filtered"); render(); }, 60); });
+    d.addEventListener("close", () => { off(); clearTimeout(redraw); });
     d.addEventListener("cancel", e => { e.preventDefault(); closeSheet(); });
     d.addEventListener("click", e => { if (e.target === d) closeSheet(); });
     d.addEventListener("keydown", e => {

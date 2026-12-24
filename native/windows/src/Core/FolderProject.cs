@@ -182,6 +182,9 @@ namespace Waffle.Windows
                     }
                 }
                 disk.SyncParent(disk.Active);
+                // An outside change is a conflict to review, whatever a check of the now mixed files would say.
+                foreach (var e in active.Plan)
+                    if (Current(e, active) is var hash && hash != e.Expected && hash != e.Desired) throw new FolderConflict(e.Path);
                 Apply(active); projectId = active.ProjectId;
             }
             catch (Exception e) { Failure(e); throw; }
@@ -559,7 +562,7 @@ namespace Waffle.Windows
                         if (FolderFormat.ImmutableDigest(e.Path) is string pinned && (e.Expected != null || e.Desired != pinned)) throw FolderFormat.Invalid("immutable asset");
                         bytes.Add(e.Path, b); d.Plan.Add(e);
                     }
-                    d.CheckNames(Manifest); Preflight(d); Membership(d, bytes, nativeCopyHashes); ValidateAssetOwners(plan, d, bytes);
+                    d.CheckNames(Manifest); d.CheckAttachmentOrder(Manifest); Preflight(d); Membership(d, bytes, nativeCopyHashes); ValidateAssetOwners(plan, d, bytes);
                     var result = Publish(d, (e, output) =>
                     {
                         if (streams.TryGetValue(e.Path, out var input))
@@ -635,8 +638,9 @@ namespace Waffle.Windows
             var name = disk.Spelling(e.Path);
             if (name != null && name != FolderStorage.Name(e.Path))
             {
-                if (e.Desired == null && d.Plan.Any(n => n.Expected == null && n.Desired != null && n.Path.Equals(e.Path, StringComparison.OrdinalIgnoreCase) &&
-                    FolderStorage.Name(n.Path) == name)) return null;
+                // The two rows of a rename in letter case only: each finds the other's file before or after the install.
+                if (d.Plan.Any(n => (e.Desired == null ? n.Expected == null && n.Desired != null : e.Expected == null && n.Desired == null) &&
+                    n.Path.Equals(e.Path, StringComparison.OrdinalIgnoreCase) && FolderStorage.Name(n.Path) == name)) return null;
                 throw new FolderConflict(e.Path);
             }
             return disk.Hash(e.Path, out _);
@@ -645,7 +649,7 @@ namespace Waffle.Windows
         {
             state = "applying";
             for (int i = 0; i < d.Plan.Count; i++) VerifyStaged(d, d.Plan[i]);
-            if (standalone) CheckStandalone(d); else CheckInstallCompatibility(d);
+            if (standalone) CheckStandalone(d); else CheckInstallCompatibility(d, true);
             for (int i = 0; i < d.Plan.Count; i++)
             {
                 var e = d.Plan[i]; checkpoint("before-install:" + i);

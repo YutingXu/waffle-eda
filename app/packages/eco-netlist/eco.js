@@ -680,13 +680,12 @@ globalThis.WaffleECO = (() => {
   const RULE_META_KEYS=new Set(["id","priority","boards","exceptBoards","origin","where","severity"]);
   const directiveRuleSummary=r=>globalThis.WaffleRules?.describe?.(r,"mm")||r.type;
   const directiveRulePayload=r=>Object.fromEntries(Object.keys(r).filter(k=>!RULE_META_KEYS.has(k)).sort().map(k=>[k,r[k]]));
-  function buildDirectiveRule(spec,scopeObj,ctxInfo,board,multiBoard){
+  function buildDirectiveRule(spec,scopeObj,ctxInfo){
     const Q=globalThis.WaffleDesignQueryRecord,typeSpec=globalThis.WaffleRules.types[spec.type];
     const rule={id:A.id(),type:spec.type,name:String(spec.name||"").trim()||(typeSpec.title+" ("+ctxInfo.targetLabel+")"),
       comment:String(spec.comment||"").trim()||("From schematic directive on "+ctxInfo.sheetName),
       enabled:spec.enabled!==false,priority:1,scope:scopeObj,where:"layout",origin:ctxInfo.origin};
     if(typeSpec.two)rule.scope2=spec.scope2&&Q.valid(spec.scope2)?Q.copy(spec.scope2):Q.selector("all");
-    if(multiBoard)rule.boards=[board.id];
     for(const f of typeSpec.fields||[]){
       const v=own(spec,f.key)&&spec[f.key]!==undefined?spec[f.key]:f.def;
       if(v!==undefined&&!(v===null&&f.omitNull))rule[f.key]=A.clone(v);
@@ -755,7 +754,6 @@ globalThis.WaffleECO = (() => {
     // PCB Design Rules from placed directives
     const PR=globalThis.WaffleProjectRules,R=globalThis.WaffleRules,Q=globalThis.WaffleDesignQueryRecord;
     if(!PR||!R||!Q)return;
-    const multiBoard=cx.project.documents.filter(d=>d.kind==="pcb").length>1;
     const boardRules=(PR.book(cx.project).list||[]).filter(PR.layoutRule(cx.board));
     const existingDirRules=new Map(boardRules.filter(r=>r.origin?.kind==="directive"&&r.origin.key).map(r=>[r.origin.key,r]));
     const desiredKeys=new Set(),plannedNames=new Set();
@@ -785,7 +783,7 @@ globalThis.WaffleECO = (() => {
         }
         const key=g.sheet+":"+g.item+":"+idx;
         desiredKeys.add(key);
-        const built=buildDirectiveRule(spec,scopeObj,{sheetName:g.sheetName,targetLabel,origin:{kind:"directive",doc:g.sheet,item:g.item,index:idx,key}},cx.board,multiBoard);
+        const built=buildDirectiveRule(spec,scopeObj,{sheetName:g.sheetName,targetLabel,origin:{kind:"directive",doc:g.sheet,item:g.item,index:idx,key}});
         const cur=existingDirRules.get(key);
         built.name=uniqueRuleName(built.name,boardRules,cur?.id,plannedNames);
         if(cur&&same(directiveRulePayload(cur),directiveRulePayload(built)))return;
@@ -1148,25 +1146,22 @@ globalThis.WaffleECO = (() => {
       t.save();
     },
     pcbRule(env,c){
-      const PR=globalThis.WaffleProjectRules||fail("Project rules are not available in this build.");
-      PR.edit(env.project,book=>{
-        const applies=PR.layoutRule(env.board);
-        const idx=c.op==="add"?-1:book.list.findIndex(r=>r.id===c.ruleId&&applies(r));
-        if(c.op==="remove"){if(idx>=0)book.list.splice(idx,1);return;}
-        const rule=A.clone(c.rule);
+      const PR=globalThis.WaffleProjectRules||fail("Project rules are not available in this build."),R=globalThis.WaffleRules||fail("Design rules are not available in this build.");
+      // The update is this board's: one it shares a rule with takes the change from its own update.
+      const set=A.clone(PR.forBoard(env.project,env.board)),idx=set.list.findIndex(r=>r.id===c.ruleId);
+      if(c.op==="remove"){if(idx<0)return "Rule removed";set.list.splice(idx,1);}
+      else{
+        const rule=PR.strip(c.rule);
+        rule.name=uniqueRuleName(rule.name,set.list,c.ruleId);
         if(c.op==="update"){
           expect(idx>=0,"The directive rule is no longer in the project rules.");
-          rule.name=uniqueRuleName(rule.name,book.list.filter(applies),c.ruleId);
-          book.list[idx]=rule;
-          return;
+          set.list[idx]={...rule,priority:set.list[idx].priority};
+        }else{
+          if(!rule.id||set.list.some(r=>r.id===rule.id))rule.id=A.id();
+          R.placeRule(set.list,rule); // a new directive rule takes the highest priority of its type
         }
-        // add: bump existing same-type rules on this board so the directive rule takes highest priority.
-        if(!rule.id||book.list.some(r=>r.id===rule.id))rule.id=A.id();
-        rule.name=uniqueRuleName(rule.name,book.list.filter(applies));
-        for(const r of book.list)if(applies(r)&&r.type===rule.type)r.priority=(r.priority||1)+1;
-        rule.priority=1;
-        book.list.unshift(rule);
-      });
+      }
+      PR.store(env.project,env.board,set,c.rule&&new Map([[c.rule.id,{origin:c.rule.origin,where:c.rule.where}]]),{alone:true});
       return {remove:"Rule removed",update:"Rule updated"}[c.op]||"Rule added";
     },
     room(env,c){

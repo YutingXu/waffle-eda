@@ -325,7 +325,7 @@ globalThis.WaffleKeymapEditor = (() => {
     search.oninput=()=>{stopEditing();later();};scope.onchange=render;
     for(const type of ["pointerdown","pointerup","pointercancel"])
       doc.addEventListener(type,()=>{pressed=type==="pointerdown";if(!pressed&&stale)later();},{capture:true,signal:live.signal});
-    off=api.onChange(refresh);
+    off=api.onChange(later);
     if(ctx.kind==="pcb"||ctx.kind==="schematic")scope.value=ctx.kind;
     if(ctx.query)search.value=ctx.query;
     render();

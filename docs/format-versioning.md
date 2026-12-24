@@ -96,6 +96,14 @@ reader without them keeps them as ordinary values, shows stored poses alike and 
 parts half a turn off, as it always did.
 [Physical project](../tests/fixtures/format-2/flipped-models) · [Models on flipped parts](../app/kernel/model/model.js)
 
+The immutable `folded-bends` project carries the optional field `bendAngle` on a bend of `stackup.bends`. A bend's
+`angle` is a fold from -180° to 180°, up when positive, and is stored as every clockwise angle is, in [0, 360): 270° for a
+fold of 90°, 90° for one of -90°. That says the direction of every fold but a half turn, so a half turn down is stored with
+`bendAngle: -180000000000` beside it. The field counts only beside an `angle` of half a turn. Releases 0.8.0 to 0.8.8 open
+and re-save the project with the field intact; they show a fold down as a half turn up, as they always did, and an edit of
+the stack in them saves that. A half turn saved without the field reads as a fold up.
+[Physical project](../tests/fixtures/format-2/folded-bends) · [Folds](../app/kernel/format2/format-2-values.js)
+
 ## Board revisions
 
 Each board revision is one project setting, `boardRevision.<id>`, tagged `waffle-revision-2`, which names the deterministic-gzip chunk packs it reads ([Board revisions](format-2.md#board-revisions)). No 0.8.x reader is keyed to these names. They need no new record kind and leave the manifest at 2.0, so every released reader and native host writes the project. Releases 0.8.0 to 0.8.7 keep the settings as they are through their own edits and carry the packs in a ZIP; they show no frozen revision. A later Waffle that changes a revision's shape uses a new tag: this one then shows that revision as unavailable, keeps its letter and its setting, and opens the project. A revision's snapshot is the native files of its design, read as a project of the format version they were written in: the native upgrades ([Save-only minor upgrades](#save-only-minor-upgrades)) raise an older snapshot as they raise an older project. A release those versions saved is a `release` row with a snapshot asset: readers keep it byte for byte, read its letter only, never convert it, and no new revision takes its letter.
@@ -126,19 +134,41 @@ manifest untouched.
 An existing optional 2.1 project can add the table requirement. Its table
 manifest holds `tableBaseVersion: "2.1"` so that removing the last table restores
 the original version even if the optional collection later becomes empty.
-The native writers compare the physical promotion and demotion rows. They
-authorize only the required-feature header fields and matching schematic
-references, leaving saved queries and other rows byte-for-byte intact. A
-table-only project that started at 2.0 can restore its original 2.0 header.
+A project that started at 2.0 records no `tableBaseVersion`: without its last
+table it returns to 2.0, or to 2.1 if it then holds an optional record.
 
 [Mixed table and saved-query fixture](../tests/fixtures/format-2/butter-table-query)
 
-Native writers compare the physical manifest before and after an optional
-metadata transaction. Changes are restricted to registered record kinds.
-Unknown rows and fields retain their bytes. A new required token, an
-unsupported stamp or changes outside that metadata transaction need a
-compatible writer. Required document capabilities follow their own
-owner and manifest rules.
+Each save is either ordinary or guarded, decided once for its manifest and
+members. It is ordinary when this version knows the kind of every row and the
+type of every document, both in the saved manifest and in the new one; the header
+declares no `compatibleWith` and no requirement other than the table's; and no
+file the save changes is itself a 2.1 member without a table. An ordinary save of
+a 2.1 project works as in a 2.0 one: settings, sheets, library parts, revisions
+and attachments of any type can change, alone or together with the first optional
+record, the first table or the removal of the last table.
+
+Any other save of a 2.1 project without a table is guarded. In the manifest only
+the seven optional record kinds may change, a 2.1 member keeps its header and the
+fields this version does not know, and the only new attachment is a datasheet PDF
+the manifest names. So a setting cannot change in the same save as a 2.1 member.
+The first table can still be added and the last one removed, with no other change
+to the manifest.
+
+A row of an unknown kind keeps its bytes in every 2.1 project. In a project with
+a table that is the only limit such a row sets: its known rows and its members
+change as usual.
+
+Without a table to remove, a return from 2.1 to 2.0 is always refused. So are an
+unsupported version, a new required token other than the table's and, outside a
+project that already has a table, an unknown field in a changed optional record.
+Recovery decides again from the files it finds, and also finishes a save that an
+earlier version acknowledged. In a conflict review, keeping the file on disk for
+every path is accepted while this version can write the project, because it
+overwrites nothing. Required document capabilities follow their own owner and manifest
+rules. One list of cases holds
+the three native writers and the browser tests' stand-in hosts to this:
+`native/tests/host-conformance/cases.json`.
 [Saved query records and consumer APIs](query-language.md#native-record-and-exchange)
 
 ## Compatibility fixtures

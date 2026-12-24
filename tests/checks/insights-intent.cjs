@@ -219,10 +219,10 @@ test("nameSuggestion: a pair and a bus the names suggest; declaring clears it; a
 
 // ---------------------------------------------------------------- registry, messages, incremental
 test("the checks join the one check registry at the hint tier, schematic and layout", () => {
-  const ids = WaffleChecks.checks({source: "insights"}).map(e => e.id);
+  const ids = WaffleFindings.checks({source: "insights"}).map(e => e.id);
   for (const id of ["pairSwap", "pairOrphan", "railConflict", "railPinMismatch", "capRating", "busGap", "isolationBridge", "nameSuggestion"]) assert.ok(ids.includes("schematic.hint." + id), id);
   assert.ok(ids.includes("layout.hint.isolationBridgeBoard"));
-  assert.ok(WaffleChecks.checks({source: "insights"}).every(e => e.tiers.length === 1 && e.tiers[0] === "hint"));
+  assert.ok(WaffleFindings.checks({source: "insights"}).every(e => e.tiers.length === 1 && e.tiers[0] === "hint"));
 });
 test("every message names its basis (by its name, by their names, by the pin name)", () => {
   for (const c of I.checks().filter(c => ["pairSwap", "pairOrphan", "railConflict", "railPinMismatch", "capRating", "busGap", "isolationBridge", "isolationBridgeBoard", "nameSuggestion"].includes(c.id)))

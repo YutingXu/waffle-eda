@@ -513,6 +513,11 @@
       flush:()=>UNDO?.sync(project),
       pending:setFolderPending,
       saving:setFolderSaving,
+      // What is read from disk into the project shown (run), and all of it that comes together, as an outside change.
+      outside(run){
+        const {resume}=clearForEdit(undefined,{derived:true,disk:true});
+        try{return run();}finally{if(resume){refreshDefs();refresh();resume();}}
+      },
       // Disk edits invalidate the same pending commands and release checks as local edits.
       updated(detail){if(detail?.purpose==="disk")advanceRevision();followLive();refreshDefs();refresh();
         const schematic=detail?.kind==="schematic"||detail?.kind==="project"||detail?.kind==="library";
@@ -964,25 +969,31 @@
   // panel, what is laid goes in first, as a step of its own (ended), as for a command (ready). A document setting,
   // such as the grid (with what was typed for it), touches none of it, and in a second window the route goes on after
   // the refresh (followTools).
+  // disk: the change was read from the project's files. It must meet no unsaved work of this window's, so a drop that
+  // waits for the router is taken up again too, and what it changed of the objects held stands: the move is cancelled.
   let clearing=false,putBack=null; // putBack: the move an edit put back, until resume(); no view has let go of it
-  function clearForEdit(touched,derived=false){
+  // What a move holds, as the design has it now. (A drop has been made: it gives way only to another place or side.)
+  const holding=d=>{const here=new Set(doc().items);return JSON.stringify((d.items||[d.item]).map(i=>here.has(i)&&(d.finishing?[i.x,i.y,i.angle,i.layer,i.points,i.arc,i.regionShape]:i)));};
+  function clearForEdit(touched,{derived=false,disk=false}={}){
     const d=drag,setting=Array.isArray(touched)&&touched.length&&touched.every(t=>t.items?!t.items.length:""+t.fields==="numericExpressions");
     let ended=false,resume=null;
     if(clearing)return {ended,resume};
     clearing=true;
     try{
-      if(d?.finishing)releaseDrag();
-      else if(d?.before){
+      if(d?.finishing&&!disk)releaseDrag();
+      else if(d?.before||d?.segment||d?.resize){   // (The last two hold a copy of the place from the press on.)
         // In a panel the user may have typed the angle or the side itself: a turn made in the hand is then not added to
         // it, unless the edit is a setting and reaches no object.
-        const turns=d.turns||[],keep=setting||!panelAct,owned=PS.holdDraft(navHost);
-        putBack=d;dropDrag();
+        const turns=d.turns||[],keep=setting||disk||!panelAct,owned=PS.holdDraft(navHost);
+        putBack=d;endDrag(true);
+        const was=disk&&holding(d);
         resume=()=>{
           const closed=putBack!==d;putBack=null;
           if(drag)return;
-          const why=closed?"its 3D view was closed":!owned()?DRAFT_LEFT:!doc().items.includes(d.item)&&"what it holds is gone";
+          const why=closed?"its 3D view was closed":!owned()?DRAFT_LEFT:!doc().items.includes(d.item)?"what it holds is gone":disk&&holding(d)!==was&&"what it holds was changed meanwhile";
           if(!why)holdAgain(d,keep?turns:[]);
-          if(!drag){drag3DEnded?.();noteEnded("The move was cancelled: "+(why||"what it holds was changed meanwhile")+".");}
+          if(drag&&d.finishing)endDrag(false);
+          else if(!drag){drag3DEnded?.();noteEnded("The move was cancelled: "+(why||"what it holds was changed meanwhile")+".");}
           else if(!keep&&turns.length)noteEnded("The turn or flip made during the move was put back.");
         };
       }
@@ -2591,7 +2602,7 @@
       drag.reroute=null;dragPreview=null;
       const detach=drag.detach ?? (!pcb() && (e.ctrlKey||e.metaKey) && !globalThis.WaffleSchObjects?.isFrame(drag.item));
       drag.detach=detach;
-      drag.translation=makeTranslation(drag.frameOnly ?? (e.ctrlKey||e.metaKey),detach,drag.items);drag.alt=!!e.altKey;
+      drag.translation=makeTranslation(drag.frameOnly??=!!(e.ctrlKey||e.metaKey),detach,drag.items);drag.alt??=!!e.altKey;
       drag.beforePolys=schSnapshot(doc(),drag.translation.affected);
       attachReroute(drag,true);
       // The router is still loading: the track waits where it is (the drop waits too) and slides once it arrives.
@@ -2751,9 +2762,6 @@
     case "cut":designClipboard.copy(true);break;
     case "paste":designClipboard.paste();break;
     case "measure":setTool("measure");break;
-    case "split-region":case "add-bend-line":
-      if(!globalThis.WaffleRigidFlex){info("This feature is unavailable in this build.");break;}
-      WaffleRigidFlex.pickPlanningLine(a,{doc,defs:()=>defs,edit,draw,info,pickPoint});break;
     case "fit-objects":case "fit-document":executeKey(a);break;
     case "duplicate":beginPaste(WaffleEditSelection.capture(doc(),defs,selectedIds,false,project.blobs,project));break;
     case "select-all":assignSelection(doc().items.filter(item=>selectable(item)).map(i=>i.id));inspect();syncTools();draw();break;
@@ -2918,13 +2926,14 @@
   const gripAt=(item,p,tolerance=7/view.scale())=>globalThis.WaffleSchObjects?.resizeAt?.(item,p,tolerance,doc(),defs);
   // Takes up a move, a text or a grip that an edit interrupted (clearForEdit), at the pointer that steers it (at: where the
   // 3D view last had it). turns: turns and flips to make again. (The grip can be gone from its place.)
-  function holdAgain({kind,t,resize,item,origin,start,id,at,ids,detach,frameOnly,corner,pick,sticky,shift},turns){
+  function holdAgain({kind,t,resize,item,origin,start,id,at,ids,detach,frameOnly,corner,pick,sticky,shift,alt,by,done,finishing,lastDelta},turns){
     if(kind==="text"){drag={kind,id,t,item,start,origin,before:null};liftText();}
     else if(kind==="resize"){const grip=gripAt(item,resize.grip.at,1e-6);if(grip)beginResize(item,grip,id,start);}
-    else beginHeld(item,origin,{id,ids,detach,frameOnly,corner,pick,sticky,shift});
+    else beginHeld(item,origin,{id,ids,detach,frameOnly,corner,pick,sticky,shift,alt,done});
     for(const turn of turns)if(drag)turn();
-    if(id==="3d"){if(drag&&(drag.before||liftDrag())&&at)drag3D.move(...at);}
-    else if(drag&&pointer)followPointer(pointer,view.worldToScreen(pointer),{shiftKey:shift});
+    if(finishing){if(lastDelta&&drag&&(drag.before||liftDrag()))shiftDrag(drag,lastDelta);}   // (It lies where it was dropped.)
+    else if(id==="3d"){if(drag&&(drag.before||liftDrag())&&at)drag3D.move(...at);}
+    else if(drag&&pointer)followPointer(pointer,view.worldToScreen(pointer),by||{shiftKey:shift});
   }
   function dropSticky(){
     const d=drag,picked=tool==="move-object";endDrag(false);
@@ -3094,7 +3103,7 @@
     lift(){if(liftDrag())return drag.items.map(i=>i.id);drag3DEnded?.();return null;},
     move(p,free){drag.at=[p,free];shiftDrag(drag,gridDelta(drag,p,free?0:moveStep()));},
     turn(op){installPCBEdit();pcbEdit.transform(op);},
-    change:run=>pcbEditContext.turnDrag(run),
+    change:run=>pcbEditContext.turnDrag(run,()=>drag3D.change(run)),
     // Runs now, or once the router the tracks need has loaded, if the drag still stands then.
     ready(run){
       const own=drag3DEnded,go=()=>{if(drag3DEnded!==own||drag.finishing)return;if(drag.reroutePending)drag.rerouteLoad.then(go);else run();};
@@ -3137,6 +3146,7 @@
   }
   // What a drag that changes the document as it goes does for the pointer at p. It can end there: nothing to take hold of.
   function followPointer(p,s,e){
+    drag.by=e;   // with the keys held, for a drag put back to go on as it was (holdAgain)
     if(drag.kind==="move")moveDrag(p,s,e);
     else if(!drag.before&&Math.hypot(s[0]-drag.start[0],s[1]-drag.start[1])<=3)return;
     else if(drag.kind==="resize")resizeDrag(p,e);
@@ -3623,7 +3633,7 @@
         },{unit:unit(),kind:d.kind,target});return;}
       case "layer-controls":if(pcb()){WafflePCBLayerBar.controls();syncTools();}return;
       case "length-key":{if(!lengthSession)return;updateTuning(pointer);const r=lengthSession.key(param);if(r?.properties){lengthProperties(r.properties);return;}if(r?.gauge?.text)info(r.gauge.text);draw();return;}
-      case "view-2d":close3D();if(globalThis.WaffleStackup?.setPlanning)WaffleStackup.setPlanning(false);info("2D layout mode");draw();return;
+      case "view-2d":close3D();if(globalThis.WaffleStackup?.isPlanning()){WaffleStackup.setPlanning(false);inspect();}info("2D layout mode");draw();return;
       case "view-3d":if(!pcb())return;load3D(()=>{if(!pcb())return;rest();Waffle3D.open(view3dCtx());});return;
       case "view-planning":if(!pcb())return;close3D();if(globalThis.WaffleStackup?.setPlanning){if(WaffleStackup.setPlanning(true)===false)info("Rigid-flex support is not loaded.");else{info("Board planning mode: regions and bend lines");draw();}}else info("Board planning mode arrives with rigid-flex support.");return;
       case "view-config":if(pcb()&&globalThis.WaffleViewConfig)WaffleViewConfig.toggle(viewConfigCtx);return;
@@ -4081,7 +4091,7 @@
     // Returns the hints of the dimensions that followed it (WaffleBoardEdit.followDimensions).
     derive(fn,{source,touched,persistDerived}={}){
       // (Copper touches nothing a move holds, so it lands under it.)
-      const pours=source==="pours",resume=pours?null:clearForEdit(touched,true).resume;
+      const pours=source==="pours",resume=pours?null:clearForEdit(touched,{derived:true}).resume;
       if(folder())(UNDO||=globalThis.WaffleUndoStore)?.sync?.(project);
       try{
         fn();

@@ -87,7 +87,7 @@ case $step in
     run "plain Git and Waffle document merges" python3 tests/formats/format-2-document-merge.py
     run "tests/project/mcp-source-save.py" python3 tests/project/mcp-source-save.py
     run "native/tests/import_save_exports.py" python3 native/tests/import_save_exports.py
-    for test_path in tests/history/mcp_diff.py tests/history/mcp_review.py tests/formats/mcad-mcp.py tests/automation/mcp-authoring.py tests/automation/mcp-locks.py tests/checks/query-where-mcp.py tests/checks/query-tool-mcp.py tests/automation/mcp-ab.py tests/automation/mcp-signals.py tests/pcb/mcp-bus-route.py tests/library/mcp-generic-parts.py tests/library/mcp-symbol-wizard.py tests/formats/altium-fab-parity-mcp.py tests/project/collab-relay.py tests/project/security-git.py tests/automation/security-proposals.py tests/maintenance/types-model.py tests/analysis/si-ngspice.py; do run "tests/${test_path##*/}" python3 "$test_path"; done ;;
+    for test_path in tests/history/mcp_diff.py tests/history/mcp_review.py tests/formats/mcad-mcp.py tests/automation/mcp-authoring.py tests/automation/mcp-locks.py tests/checks/query-where-mcp.py tests/checks/query-tool-mcp.py tests/automation/mcp-ab.py tests/automation/mcp-signals.py tests/automation/mcp-flex.py tests/pcb/mcp-bus-route.py tests/library/mcp-generic-parts.py tests/library/mcp-symbol-wizard.py tests/formats/altium-fab-parity-mcp.py tests/project/collab-relay.py tests/project/security-git.py tests/automation/security-proposals.py tests/maintenance/types-model.py tests/analysis/si-ngspice.py; do run "tests/${test_path##*/}" python3 "$test_path"; done ;;
   static)
     if [ -d .git ]; then
       run "tracked source roots" python3 -B scripts/check-source-roots.py
@@ -98,7 +98,7 @@ case $step in
     run "single geometry owner" python3 -B tests/maintenance/single-owner.py
     run "async suites end in the shared helper" python3 -B tests/maintenance/async-suites.py
     run "every suite runs in CI or is listed as manual" python3 -B tests/maintenance/ci-suites.py
-    run "module closure, silent fallbacks, guarded edits, code size and layer direction (tests/support/ratchet.cjs)" node tests/support/ratchet.cjs tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs tests/core/guarded-edits.cjs tests/core/code-size.cjs tests/core/layer-direction.cjs
+    run "module closure, silent fallbacks, guarded edits, code size, layer direction and headless code (tests/support/ratchet.cjs)" node tests/support/ratchet.cjs tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs tests/core/guarded-edits.cjs tests/core/code-size.cjs tests/core/layer-direction.cjs tests/core/headless-code.cjs
     run "tests/editor/dialog-inventory.py" python3 tests/editor/dialog-inventory.py
     run "release version mirrors" python3 -B scripts/release-version.py --check
     run "gen-shortcuts --check" python3 scripts/gen-shortcuts.py --check

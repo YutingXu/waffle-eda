@@ -190,8 +190,9 @@ one at `git merge-base HEAD origin/main`, and a key that is new or a count that 
 a baseline unseen. Without a merge base, as in a shallow clone, the step fails: fetch `origin/main` with its history
 (the macOS job checks out with `fetch-depth: 0`). The JavaScriptCore run skips these checks.
 
-The other checks with a baseline are `guarded-edits.cjs`, `code-size.cjs` and `layer-direction.cjs` in `tests/core/`: shared and
-kernel code may not gain uses of the shell or a package. Each file's header states its rules.
+The other checks with a baseline are in `tests/core/`; each file's header states its rules. They are `guarded-edits.cjs`,
+`code-size.cjs`, `layer-direction.cjs` (shared and kernel code may not gain uses of the shell or a package) and
+`headless-code.cjs` (a script that MCP or a worker loads may not gain uses of page code).
 
 ### Every suite runs in CI
 
