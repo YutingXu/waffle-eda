@@ -208,28 +208,30 @@ globalThis.WaffleBoardShapeSources = (() => {
   // Gerber cut-ins must be horizontal or vertical. Join each hole to the first
   // edge to its right, splitting a circular edge at the exact ray intersection.
   function cutInContours(outer, holes) {
-    let path = orient(outer, false).slice();
     const openings = holes.map(c => {
       const ring = orient(c, true), start = ring.reduce((k,s,i) => {
         const p = head(s), q = head(ring[k]); return p[0] > q[0] || p[0] === q[0] && p[1] < q[1] ? i : k;
       },0);
       return [...ring.slice(start), ...ring.slice(0,start)];
     }).sort((a,b) => head(b[0])[0]-head(a[0])[0]);
+    const path = WaffleGeometry.joinPath(orient(outer, false), openings,
+      s => s.kind === "arc" ? [s.c[1]-s.r,s.c[1]+s.r] : [Math.min(s.a[1],s.b[1]),Math.max(s.a[1],s.b[1])]);
     for (const ring of openings) {
-      const m = head(ring[0]); let edge = -1, x = Infinity;
-      const hit = (i,v) => { if (v > m[0]+1e-9 && v < x) { edge = i; x = v; } };
-      path.forEach((g,i) => {
-        const a = head(g), b = tail(g);
-        if (g.kind === "line") {
-          if ((a[1] <= m[1]) !== (b[1] <= m[1])) hit(i, a[0]+(m[1]-a[1])*(b[0]-a[0])/(b[1]-a[1]));
+      const m = head(ring[0]); let g, edge = -1, x = Infinity;
+      // At a point where two edges meet, the first in the path is split.
+      const hit = (s,i,v) => { if (v > m[0]+1e-9 && (v < x || v === x && edge && path.after(i)[1] === edge)) { g = s; edge = i; x = v; } };
+      path.level(m[1], (s,i) => {
+        const a = head(s), b = tail(s);
+        if (s.kind === "line") {
+          if ((a[1] <= m[1]) !== (b[1] <= m[1])) hit(s, i, a[0]+(m[1]-a[1])*(b[0]-a[0])/(b[1]-a[1]));
           return;
         }
-        const dy = m[1]-g.c[1], dx2 = g.r*g.r-dy*dy;
+        const dy = m[1]-s.c[1], dx2 = s.r*s.r-dy*dy;
         if (dx2 <= 0) return;
-        for (const v of [g.c[0]-Math.sqrt(dx2),g.c[0]+Math.sqrt(dx2)]) if (within(g,angleOf(g.c,[v,m[1]]))) hit(i,v);
+        for (const v of [s.c[0]-Math.sqrt(dx2),s.c[0]+Math.sqrt(dx2)]) if (within(s,angleOf(s.c,[v,m[1]]))) hit(s, i, v);
       });
       if (edge < 0) return null;
-      const g = path[edge], at = [x,m[1]], a = head(g), b = tail(g), angle = g.kind === "arc" ? angleOf(g.c,at) : 0;
+      const at = [x,m[1]], a = head(g), b = tail(g), angle = g.kind === "arc" ? angleOf(g.c,at) : 0;
       const split = [];
       if (dist(a,at) > 1e-9) split.push(g.kind === "arc" ? {...g,end:angle} : {kind:"line",a,b:at});
       split.push({kind:"line",a:at,b:m});
@@ -237,9 +239,9 @@ globalThis.WaffleBoardShapeSources = (() => {
       split.push({kind:"line",a:m,b:at});
       if (dist(at,b) > 1e-9) split.push(g.kind === "arc" ? {...g,start:angle} : {kind:"line",a:at,b});
       else if (g.kind === "arc" && dist(a,at) <= 1e-9 && Math.abs(sweep(g)) === 360) split.push(g);
-      path = [...path.slice(0,edge),...split,...path.slice(edge+1)];
+      path.split(edge, split);
     }
-    return path;
+    return path.edges();
   }
   return Object.assign(shape, {chain, shapeFromLoops, fromSegments, fromItems, fromComponent, itemSegments, cutInContours});
 })();

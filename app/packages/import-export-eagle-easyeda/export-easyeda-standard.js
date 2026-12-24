@@ -146,6 +146,8 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
       if(i.kind==="part")return footprint(i,def);
       if(i.kind==="via")return row("VIA",...pt(loc(i)),n(i.diameter),clean(i.net),n(i.drill/2),id(),0);
       if(i.kind==="pad"){const l=layer(i.layer || (i.drill?"Multi":"Top"));return l?pad(i,loc(i),i.angle || 0,l,i.net):null;}
+      // A pour cutout and a keepout are both a region without copper on their layer.
+      if(i.kind==="polygon" && i.cutout)return layer(i.layer)?boardGraphic({...i,closed:true,keepout:true},p=>p,null):null;
       if(i.kind==="polygon") {const l=layer(i.layer);return l && i.points?.length>=3 ? row("COPPERAREA",1,l,clean(i.net),path(i.points)+" Z",n(i.clearance || 0),"solid",id(),i.connectStyle==="direct"?"direct":"spoke",i.removeDeadCopper===false?"yes":"none","",0,"",0,1,1,0,"yes"):null;}
       if(i.kind==="keepout")return boardGraphic({...i,closed:true,keepout:true},p=>p,null);
       if(["track","graphic","circle","label","text"].includes(i.kind))return boardGraphic(i,p=>p,null);
