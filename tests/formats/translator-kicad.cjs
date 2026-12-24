@@ -91,14 +91,13 @@ const project = file("main.kicad_pro", JSON.stringify({net_settings: {classes: [
   assert.deepEqual(statuses(sink, "sheet-entry"), ["approximated"]);
   assert.deepEqual(statuses(sink, "bus-alias"), ["approximated"], "an alias is written out as its members");
   assert.deepEqual(statuses(sink, "track"), ["kept", "dropped", "dropped", "kept"], "arc tracks stay true arcs");
-  assert.deepEqual(statuses(sink, "pad"), ["kept", "approximated", "approximated"]);
+  assert.deepEqual(statuses(sink, "pad"), ["kept", "kept", "approximated"], "a pin name copied to a pad is not a loss");
   const offsetPad = ofKind(sink, "pad")[1];
   assert.equal(offsetPad.target.slotLength, 2);
-  assert.match(offsetPad.reason, /Pad copper offsets were ignored/);
-  assert.doesNotMatch(offsetPad.reason, /ellipse/, "a KiCad oval is the same capsule in the editor");
-  assert.doesNotMatch(offsetPad.reason, /slotted holes import as round/i);
+  assert.deepEqual([offsetPad.target.x, offsetPad.target.y, offsetPad.target.padStack.Mid.x, offsetPad.target.padStack.Mid.y], [1, 3, 1.1, 3], "the hole stays and the copper moves");
+  assert.equal(offsetPad.reason, undefined, "an oval, its slot and its offset are the same in the editor");
   assert.deepEqual(statuses(sink, "pad-field"), ["dropped"]);
-  assert.deepEqual(statuses(sink, "via"), ["approximated"]);
+  assert.deepEqual(statuses(sink, "via"), ["kept"], "a microvia");
   assert.deepEqual(statuses(sink, "pour-fill"), ["kept", "dropped"]);
   assert.deepEqual(statuses(sink, "netclass"), ["kept", "kept", "dropped"]);
   assert.deepEqual(statuses(sink, "netclass-assignment"), ["approximated"]);

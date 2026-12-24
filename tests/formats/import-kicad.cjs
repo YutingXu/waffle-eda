@@ -864,15 +864,17 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   assert.ok(nearP(arc.arc.c, [3, 5]) && near(arc.arc.r, 3) && arc.arc.ccw === false && near(A.arcSweep(arc.arc), -180), "start, mid, end through the top");
   assert.ok(nearP(arc.points[0], [0, 5]) && nearP(arc.points.at(-1), [6, 5]) && arc.points.some(p => nearP(p, [3, 2])));
   // E: a paste-only pad is an aperture on the paste film, not a copper pad or a pin.
-  const aperture = pads("U1").find(p => p.layer === "Top paste");
+  // Pad 1's paste, grown by a share of each side, is an aperture too: 1 + 2(0.01 + 0.025) by 2 + 2(0.01 + 0.05).
+  const [grown, aperture] = pads("U1").filter(p => p.layer === "Top paste");
+  assert.deepEqual([grown.number, grown.shape, grown.w, grown.h, grown.roundrectRadiusRatio, u1("1").noPaste], ["", "roundrect", 1.07, 2.12, .3, true]);
   assert.deepEqual([aperture.number, aperture.shape, aperture.w, aperture.h, aperture.maskExpansion, aperture.pasteExpansion], ["", "roundrect", .5, .8, undefined, undefined]);
   assert.equal(pads("U1").filter(p => p.layer === "Top").length, 4, "pads 1, 2, 3 and 5 are top copper");
   // Layers: no F.Mask tents the opening; no F.Paste shrinks the paste to nothing.
-  assert.deepEqual([u1("2").tent, u1("2").noPaste, u1("3").tent, u1("3").noPaste, u1("1").tent, u1("1").noPaste], [undefined, true, {top: true}, true, undefined, undefined]);
+  assert.deepEqual([u1("2").tent, u1("2").noPaste, u1("3").tent, u1("3").noPaste, u1("1").tent, u1("1").noPaste], [undefined, true, {top: true}, true, undefined, true]);
   // F: Resolve both the absolute margin and the paste ratio independently at each tier.
-  // The ratio is scaled by the pad's short side (0.05 - 0.1 x 1 = -0.05 for pad 5).
+  // On a square pad the ratio of each side is one margin (0.05 - 0.1 x 1 = -0.05 for pad 5).
   assert.deepEqual(["1", "2", "3", "4", "5"].map(n => u1(n).maskExpansion), [.1, .2, .1, .1, .1]);
-  assert.deepEqual([u1("1").pasteExpansion, u1("5").pasteExpansion, pads("U2")[0].maskExpansion, pads("U2")[0].pasteExpansion], [.035, -.05, .05, .005]);
+  assert.deepEqual([u1("5").pasteExpansion, pads("U2")[0].maskExpansion, pads("U2")[0].pasteExpansion], [-.05, .05, .005]);
   // Before KiCad 9 a local 0 inherits; from KiCad 9 it is an override.
   assert.equal(load(20240108, 0).u1("1").maskExpansion, .05);
   assert.equal(load(20241229, 0).u1("1").maskExpansion, 0);

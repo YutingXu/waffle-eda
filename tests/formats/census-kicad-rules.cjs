@@ -57,6 +57,9 @@ const CASES = [
   ["kicad-census", "footprint.layer", m => { part(m, "U1").layer = "Bottom"; }],
   ["kicad-census", "footprint.descr", m => { m.library.find(d => d.id === part(m, "U1").def).description = "changed"; }],
   ["kicad-census", "footprint.tags", m => { delete m.library.find(d => d.id === part(m, "U1").def).parameters.Keywords; }],
+  ["kicad-census", "footprint/pad.drill.offset", m => { padOf(m, "U1", "7").padStack.Mid.y += 0.05; }],
+  ["kicad-census", "footprint/pad.primitives", m => { const pad = padOf(m, "U1", "5"); pad.poly = [[-.2, -.2], [.2, -.2], [.2, .2], [-.2, .2]]; }],
+  ["kicad-census", "footprint/pad.solder_paste_margin_ratio", m => { footprint(m, "U1").pads.find(p => p.layer === "Top paste" && p.shape === "roundrect").h += 0.02; }],
   ["kicad-census", "footprint.attr.dnp", m => { for (const p of pcb(m).items) delete p.dnp; }],
   ["kicad-census", "footprint.attr.exclude_from_bom", m => { for (const p of pcb(m).items) delete p.excludeFromBOM; }],
   ["kicad-census", "footprint/property.value", m => { part(m, "U1").value = "CHANGED"; }],
@@ -101,7 +104,6 @@ const CASES = [
   // reported: the row passes only while the Import Report names the property or note
   ["kicad-census", "footprint.placed", (m, r) => rewriteReport(r, /placed mark is not kept/i)],
   ["kicad-census", "footprint.attr.exclude_from_pos_files", (m, r) => rewriteReport(r, /exclusion from position files is not kept/i)],
-  ["kicad-census", "footprint/pad.drill.offset", (m, r) => rewriteReport(r, /copper offsets/i)],
   ["kicad-census", "zone.fill.island_area_min", (m, r) => rewriteReport(r, /island area limit is not kept/i)],
   ["kicad-census", "zone.fill.smoothing", (m, r) => rewriteReport(r, /corner smoothing/i)],
   ["kicad-census", "zone.name", (m, r) => rewriteReport(r, /rule area's name is not kept/i)],

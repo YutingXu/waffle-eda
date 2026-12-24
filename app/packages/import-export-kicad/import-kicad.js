@@ -973,6 +973,8 @@ globalThis.WaffleKiCadImport = (() => {
     const w = num(size[1]), h = num(size[2], w), layers = (one(k, "layers") || []).slice(1).flatMap(l => KR.expandLayerWildcard(String(l), table.copperNames));
     const [x, y] = requiredPoint(at), angle = r4(norm(fpAngle - num(at[3])));
     const {rest = [], ...land} = landOf(k, shape, w, h);
+    if (land.shape === "custom" && val(one(k, "options"), "clearance") === "convexhull" && Math.abs(G().area(G().hull(land.poly))) - Math.abs(G().area(land.poly)) > 1e-4)
+      notes.add("Polygon pours keep clear of a custom pad's own outline, not of its convex hull");
     const drill = one(k, "drill"), throughHole = type === "thru_hole" || type === "np_thru_hole", unplated = type === "np_thru_hole";
     // KiCad puts copper on every layer of a plated hole, whichever its pad names.
     const names = layers.filter(l => /\.Cu$/.test(l)), copper = names.length > 0 || type === "thru_hole";
@@ -999,8 +1001,9 @@ globalThis.WaffleKiCadImport = (() => {
     const placed = {...land, ...centre(drill)};
     const own = localMargins(k, version), margin = key => own[key] ?? fpMargins[key] ?? boardMargins[key];
     const paste = margin("paste"), ratio = margin("ratio") ?? 0;
-    // The paste ratio is of each side; a custom or trapezoid pad's is of the anchor's short side.
-    const uneven = ratio !== 0 && land.shape !== "custom" && w !== h, grow = side => (paste ?? 0) + ratio * side;
+    // The paste ratio is of each side. A shape KiCad offsets all round takes it of one: a custom pad of its anchor's short side.
+    const offsets = shape === "custom" || shape === "trapezoid", uneven = ratio !== 0 && !offsets && w !== h;
+    const grow = side => (paste ?? 0) + ratio * side, even = grow(shape === "trapezoid" ? w : Math.min(w, h));
     // The pieces of a custom pad away from its anchor are pads of the same number about their own centres.
     const pieces = pad => rest.map(outline => {
       const box = A.bounds(outline), c = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2], [dx, dy] = A.rotate(c, angle);
@@ -1009,9 +1012,9 @@ globalThis.WaffleKiCadImport = (() => {
     });
     const aperture = (film, land = placed) => { const pad = {...land, number: "", drill: 0, angle, layer: PAD_FILMS.get(film)}; return [pad, ...pieces(pad)]; };
     const pasted = film => {
-      const size = [w, h].map(side => G().r6(side + 2 * grow(uneven ? side : Math.min(w, h))));
-      if (land.shape === "custom" && size[0] !== w) notes.add("Paste margins of drilled custom pads were not applied");
-      return size.every(side => side > 0) ? aperture(film, land.shape === "custom" ? placed : {...placed, w: size[0], h: size[1]}) : [];
+      const size = [w, h].map(side => G().r6(side + 2 * (uneven ? grow(side) : even)));
+      if (offsets && even) notes.add("Paste margins of drilled custom pads were not applied");
+      return size.every(side => side > 0) ? aperture(film, offsets ? placed : {...landOf(k, shape, ...size), ...centre(drill)}) : [];
     };
     // Without copper each film is an aperture with its own geometry, no margin and no net, beside a bare hole.
     if (!copper) {
@@ -1023,9 +1026,9 @@ globalThis.WaffleKiCadImport = (() => {
       const across = hole.slotAngle ? [hole.drill, hole.slotLength] : [hole.slotLength || hole.drill, hole.drill];
       const bare = {number: "", x, y, w: across[0], h: across[1], ...hole, shape: "round", angle, layer: "Multi", plated: false};
       // An opening the hole's own shape, grown evenly, is the hole's mask margin.
-      const even = G().r6((w - bare.w) / 2), opened = side => layers.includes(side + ".Mask"), simple = ["round", "oval"].includes(land.shape) && !xy(drill, "offset") && Math.abs(h - bare.h - 2 * even) < 1e-6;
+      const ring = G().r6((w - bare.w) / 2), opened = side => layers.includes(side + ".Mask"), simple = ["round", "oval"].includes(land.shape) && !xy(drill, "offset") && Math.abs(h - bare.h - 2 * ring) < 1e-6;
       const tent = {...(!simple || !opened("F") ? {top: true} : {}), ...(!simple || !opened("B") ? {bottom: true} : {})};
-      return [{...bare, ...(simple ? {maskExpansion: even} : {}), ...(Object.keys(tent).length ? {tent} : {})},
+      return [{...bare, ...(simple ? {maskExpansion: ring} : {}), ...(Object.keys(tent).length ? {tent} : {})},
         ...apertures.filter(p => !(simple && / mask$/.test(p.layer)))];
     }
     const net = unplated ? "" : netOf(one(k, "net")), common = {angle, ...(net ? {net} : {})}, mask = margin("mask");
@@ -1060,7 +1063,7 @@ globalThis.WaffleKiCadImport = (() => {
       const flat = side && layers.includes(film);
       // No paste: a stencil opening shrunk to nothing, for readers that know the margin alone.
       if (side && (!flat || uneven)) Object.assign(pad, {noPaste: true, pasteExpansion: G().r6(-Math.min(pad.w, pad.h) / 2)});
-      else if (paste !== undefined || ratio) pad.pasteExpansion = G().r6(grow(Math.min(w, h)));
+      else if (paste !== undefined || ratio) pad.pasteExpansion = G().r6(even);
       return [pad, ...pieces(pad), ...(flat && uneven ? pasted(film) : [])];
     });
   }
