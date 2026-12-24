@@ -697,6 +697,13 @@ globalThis.WaffleRouteFeel = (() => {
   }
 
   // ---------------------------------------------------------------- status text (editor.js routeStatus)
+  // The board region without the head's layer that lies on the way to the cursor: a sentence, or "".
+  function regionDenial(r) {
+    const h = host(), limits = h && globalThis.WaffleRegionLimits.of(h.doc(), h.defs()), at = h?.pointer();
+    if (!limits || !at) return "";
+    const line = r.preview.findLast(l => l.head) || r.preview.at(-1);
+    return limits.denialAlong(r.layer, [...line?.points || [], at]);
+  }
   // r: the router or diff-pair preview; len(mm) formats a length in the document's units.
   function status(r, len) {
     const arc = /arc$/.test(r.corner || "") ? arcRadius() : null;
@@ -705,7 +712,9 @@ globalThis.WaffleRouteFeel = (() => {
     if (r.follow) parts.push("Following the cursor");
     if (r.corridor) parts.push(r.corridor === "outside" ? "Outside the corridor" : "In corridor");
     if (r.glossCapped) parts.push("Strong gloss stays weak on followed legs");
-    if (r.status === "blocked") parts.push("Blocked"); else if (r.status === "violation") parts.push("Violation");
+    const state = r.status === "blocked" ? "Blocked" : r.status === "violation" ? "Violation" : "", why = state && regionDenial(r);
+    // First, as the status bar cuts a long line at its end.
+    if (why) parts.unshift(state, why.replace(/\.$/, "")); else if (state) parts.push(state);
     if (r.timeout) parts.push(r.statusText);
     if (r.notes?.length) parts.push(...r.notes);
     if (r.transition && r.transition !== "mitered") parts.push(r.transitionName || r.transition);

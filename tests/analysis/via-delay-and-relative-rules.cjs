@@ -357,17 +357,17 @@ function makeBoard() {
     title:"Net A1: relative delay -60.0 ps (< -15.0 ps)",
     delay:{actual:-60, required:-15, limit:"min"}
   };
-  const unified = WaffleChecks.fromDRC(v0, doc);
+  const unified = WaffleDRCFindings.fromDRC(v0, doc);
   assert.equal(unified.measure?.unit, "ps");
-  const w = WaffleWaivers.waive(proj, v0, {doc, note:"accepted skew", holds:"while-not-worse"});
+  const w = WaffleWaivers.waive(proj, WaffleDRCFindings.fromDRC(v0, doc), {doc, note:"accepted skew", holds:"while-not-worse"});
   assert.equal(w.measure?.unit, "ps");
   // Lengthen A1 track (mutating its geometry): improved (-60 -> -30 ps) must stay "holds", not turn stale due to geometry change!
   doc.items.find(i => i.id === "at").points = [[0, 10], [15, 10]];
   const vImproved = {...v0, delay:{actual:-30, required:-15, limit:"min"}};
-  const matchImproved = WaffleWaivers.match(proj, [vImproved], {doc});
+  const matchImproved = WaffleWaivers.match(proj, [WaffleDRCFindings.fromDRC(vImproved, doc)], {doc});
   assert.equal(matchImproved.states.get(w.id), "holds", "signed negative ps waiver improved (-60 -> -30) stays holds despite track edit");
   const vWorse = {...v0, delay:{actual:-70, required:-15, limit:"min"}};
-  const matchWorse = WaffleWaivers.match(proj, [vWorse], {doc});
+  const matchWorse = WaffleWaivers.match(proj, [WaffleDRCFindings.fromDRC(vWorse, doc)], {doc});
   assert.equal(matchWorse.states.get(w.id), "stale", "signed negative ps waiver worsened (-60 -> -70) becomes stale");
 }
 

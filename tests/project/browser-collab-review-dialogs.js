@@ -51,9 +51,11 @@ async function collaboration(page) {
   assert.equal(await rows.count(), docs.length, "Collaboration: a row per document");
   assert.equal(await rows.nth(0).locator("button").textContent(), "Release");
   assert.equal(await rows.nth(1).locator("button").textContent(), "Ask to edit");
-  assert.equal(await rows.nth(1).locator("button").isVisible(), false, "Collaboration: a row's action hides at rest");
+  // A table row's action is transparent at rest, not gone, so Tab reaches it.
+  const shown = () => rows.nth(1).locator(".ui-row-actions").evaluate(n => getComputedStyle(n).opacity);
+  assert.equal(await shown(), "0", "Collaboration: a row's action hides at rest");
   await rows.nth(1).focus();
-  assert.equal(await rows.nth(1).locator("button").isVisible(), true, "Collaboration: a focused row shows its action");
+  assert.equal(await shown(), "1", "Collaboration: a focused row shows its action");
   await page.keyboard.press("Enter");
   await closed(page);
   assert.deepEqual(await page.evaluate(() => lockCalls), ["ask " + docs[1]], "Collaboration: Enter on a row runs its own action");

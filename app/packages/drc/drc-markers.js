@@ -972,11 +972,11 @@ globalThis.WaffleDRCMarkers = (() => {
     const plan = markerPlan(doc, host.defs(), list || NONE, {host, rev: revOf(host), waived, publication, focused, hover}, frame);
     const mark = P.pick(plan, clientX - b.left, clientY - b.top);
     if (!mark) return null;
-    const {index} = plan, K = globalThis.WaffleChecks, rows = index ? [...mark.members].filter(i => index.state(i) === LIVE) : mark.members.filter(r => r.live);
+    const {index} = plan, rows = index ? [...mark.members].filter(i => index.state(i) === LIVE) : mark.members.filter(r => r.live);
     const members = rows.map(index ? index.v : r => r.v);
     return {v: mark.v, members, at: mark.at, reach: mark.reach,
       get boxes() { return rows.map(index ? index.box : r => r.row.box).filter(Boolean); },
-      get findings() { return K ? members.map(v => K.fromDRC(v, doc.id)) : []; }};
+      get findings() { return members.map(v => WaffleDRCFindings.fromDRC(v, doc.id)); }};
   }
   // Tooltip text: {title, measured, objects[], where}.
   function describe(v, unit = "mm") {

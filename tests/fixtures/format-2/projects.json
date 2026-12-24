@@ -88,5 +88,10 @@
     "directory": "revision-without-status",
     "manifest": "Revision Without Status.waffle",
     "sha256": "8302d66d98f90d0616946f637f21277ded72e80b38f2463c41a17ec7cc5c6bc0"
+  },
+  {
+    "directory": "folded-bends",
+    "manifest": "Folded Bends.waffle",
+    "sha256": "9b3c9cd9cfd2cc785c9b9b07138dd669bda2604b4ef6318cfa88b3dfefe8aff7"
   }
 ]

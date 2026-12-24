@@ -35,9 +35,9 @@ module.exports = async function liveTools(browser) {
   const at = p => page.evaluate(p => { const h = WaffleNavHost, b = h.canvas().getBoundingClientRect(), s = h.view().worldToScreen(p); return [b.left + s[0], b.top + s[1]]; }, p);
   const move = async p => { await page.mouse.move(...await at(p), {steps:2}); await wait(30); };
   const click = async (p, o = {}) => { await move(p); await page.mouse.down(o); await page.mouse.up(o); await wait(50); };
-  // What the first documents hold: the board's and the sheet's items, and the board's own shape, cutouts and rooms.
-  const held = () => page.evaluate(() => JSON.stringify(WaffleNavHost.project().documents.map(d => [d.items, d.outline, d.boardShape?.cutouts?.length || 0, d.rooms?.length || 0, d.drawing?.lines || 0])));
-  const size = () => page.evaluate(() => WaffleNavHost.project().documents.reduce((n, d) => n + d.items.length + (d.boardShape?.cutouts?.length || 0) + (d.rooms?.length || 0) + (d.drawing?.lines?.length || 0), 0));
+  // What the first documents hold: the board's and the sheet's items, and the board's own shape, cutouts, rooms and layer stack.
+  const held = () => page.evaluate(() => JSON.stringify(WaffleNavHost.project().documents.map(d => [d.items, d.outline, d.boardShape?.cutouts?.length || 0, d.rooms?.length || 0, d.stackup || 0, d.drawing?.lines || 0])));
+  const size = () => page.evaluate(() => WaffleNavHost.project().documents.reduce((n, d) => n + d.items.length + (d.boardShape?.cutouts?.length || 0) + (d.rooms?.length || 0) + (d.stackup?.stiffeners?.length || 0) + (d.stackup?.bends?.length || 0) + Math.max(0, (d.stackup?.regions?.length || 0) - 1) + (d.drawing?.lines?.length || 0), 0));
   const steps = () => page.evaluate(() => WaffleNavHost.undoSteps().history.length);
   const point = id => page.evaluate(id => { const i = WaffleNavHost.doc().items.find(i => i.id === id); return JSON.stringify(i.points || [i.x, i.y]); }, id);
   const live = () => page.evaluate(() => !!WaffleNavHost.editInProgress());
@@ -79,7 +79,7 @@ module.exports = async function liveTools(browser) {
   await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
   await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
   await page.evaluate(() => WaffleLazy.need(["WafflePolygonPour", "WafflePCBDrawUI", "WafflePCBEdit", "WaffleRouter", "WaffleLength", "WaffleMultiRoute", "WaffleAltiumKeys",
-    "WaffleKeymapPresets", "WaffleDrawing", "WaffleRooms", "WafflePastePlan", "Waffle3D"].filter(n => WaffleLazy.modules().includes(n))).then(() => WaffleLazy.need("WaffleCommandBar")));
+    "WaffleKeymapPresets", "WaffleDrawing", "WaffleRooms", "WaffleRigidFlex", "WafflePastePlan", "Waffle3D"].filter(n => WaffleLazy.modules().includes(n))).then(() => WaffleLazy.need("WaffleCommandBar")));
 
   // ------------------------------------------------------------ a live operation, and each way of leaving it
   const coldLoad = async () => {
@@ -104,6 +104,9 @@ module.exports = async function liveTools(browser) {
     fill:{start:draw("pcb-fill", [[5, 20]]), kept:0, says:/unfinished shape was discarded|Cancelled/},
     "crossed region":{start:draw("pcb-region", [[5, 20], [15, 30], [15, 20], [5, 30]]), kept:0, says:/outline crosses itself/, stays:true},
     arc:{start:draw("pcb-arc-center", L2), kept:0, says:/unfinished shape was discarded|Cancelled/},
+    stiffener:{start:draw("add-stiffener", L3), kept:1, says:/^Stiffener 1 added on the bottom side/},
+    "bend line":{start:draw("add-bend-line", [[5, 20]]), kept:0, says:/unfinished shape was discarded|Cancelled/},
+    "region split":{start:draw("split-region", [[30, -2], [30, 42]]), kept:0, says:/unfinished shape was discarded|Cancelled/, rightClick:1},
     slice:{start:draw("polygon-slice", [[1, 25], [25, 25]], [POUR]), kept:0, says:/unfinished shape was discarded|Cancelled/, rightClick:1}
   };
   await check("a command that loads its module after ending a route leaves no Loading message", async () => { await OPS.single.start(true); await coldLoad(); });
@@ -570,7 +573,7 @@ module.exports = async function liveTools(browser) {
   const typed = async points => { for (const [x, y] of points) { await page.evaluate(([x, y]) => WaffleCommandBar.run("x " + x + " " + y), [x, y]); await wait(40); } };
   const TYPED = {"pcb-pad":[L2.slice(0, 1), 1], "pcb-line":[L2, 1, "Enter"], "pcb-region":[L3, 1, "Enter"], "pcb-fill":[L2.with(1, [15, 30]), 1], "pcb-keepout-track":[L2, 1, "Enter"], "pcb-keepout-fill":[L2.with(1, [15, 30]), 1],
     "pcb-keepout-region":[L3, 1, "Enter"], "pcb-arc-center":[L3, 1], "pcb-arc-edge":[L2, 1], "pcb-dim-linear":[L3, 1], "board-cutout-rect":[L2.with(1, [15, 30]), 1], "board-cutout-poly":[L3, 1, "Enter"],
-    "room-rect":[L2.with(1, [15, 30]), 1], "pcb-pour-cutout":[L3, 1, "Enter"], via:[L2.slice(0, 1), 1]};
+    "add-bend-line":[L2, 1], "add-stiffener":[L3, 1, "Enter"], "split-region":[[[30, -2], [30, 42]], 1, "Enter"], "room-rect":[L2.with(1, [15, 30]), 1], "pcb-pour-cutout":[L3, 1, "Enter"], via:[L2.slice(0, 1), 1]};
   for (const [a, [points, made, end]] of Object.entries(TYPED)) await check("typed coordinates: " + a, async () => {
     await setup([VIA]); await act(a, 150); await move([40, 5]);
     await typed(points); if (end) { await page.evaluate(() => WaffleNavHost.canvas().focus()); await key(end, 150); }
@@ -578,6 +581,66 @@ module.exports = async function liveTools(browser) {
   });
   await check("typed coordinates: a route", async () => {
     await setup(BOARD); await act("route", 150); await typed([[10, 10], [20, 10], [24, 16]]); assert.ok(await live()); await act("select"); assert.equal(await size(), BOARD.length + 1);
+  });
+  // A board split at x = 20 and 40; the middle region is flex on the inner layers, with a bend line and a stiffener.
+  const flexBoard = async () => {
+    await setup([track("t", "A", [[5, 10], [12, 10]])]); await act("view-2d");
+    await inPage(async () => {
+      const h = WaffleNavHost, S = WaffleStackup; await WaffleLazy.need("WaffleRigidFlex");
+      h.edit(() => {
+        const d = h.doc(), s = S.preset(4), RF = WaffleRigidFlex; delete s.derived; for (const l of s.layers) if (l.type === "Plane") l.type = "Signal";
+        s.substacks = [{id:"flex", name:"Flex", flex:true, layers:S.flexLayers(["Inner 1", "Inner 2"], s.layers.filter(S.isCopper))}]; d.stackup = JSON.parse(JSON.stringify(s));
+        RF.splitRegion(d, {a:[20, 0], b:[20, 40]}); RF.splitRegion(d, {a:[40, 0], b:[40, 40]}); RF.assignStack(d, RF.regionAt(d, [30, 10]).id, "flex");
+        RF.addBend(d, {a:[30, 0], b:[30, 40]}); RF.addStiffener(d, {side:"Bottom", material:"FR-4", thickness:.2, points:[[44, 5], [56, 5], [56, 35], [44, 35]]});
+      });
+    });
+  };
+  const flex = () => page.evaluate(() => { const s = WaffleNavHost.doc().stackup; return {bends:s.bends.map(b => [b.a, b.b, b.angle]), stiffeners:s.stiffeners.map(x => x.points[0])}; });
+  const planning = async () => { await act("view-planning"); await page.waitForFunction(() => WaffleStackup.isPlanning() && globalThis.WaffleCanvasInput); await inPage(() => { WaffleWorkbench.revealPanel("properties"); }); await wait(50); };
+  const shown = () => page.evaluate(() => document.querySelector("#inspector .pcbdraw-tool h3")?.textContent || "");
+  const drag = async (a, b) => { await move(a); await page.mouse.down(); await move(b); await page.mouse.up(); await wait(100); };
+  await check("board planning: a bend line is selected, moved, edited and deleted on the board, one undo step each", async () => {
+    await flexBoard(); await click([30, 15]); assert.equal(await shown(), "", "outside board planning a bend line takes no clicks");
+    await planning(); const start = await steps();
+    await click([30, 15]); assert.equal(await shown(), "Bend line");
+    await drag([30, 15], [33, 15]); assert.deepEqual((await flex()).bends, [[[33, 0], [33, 40], 90]]);
+    await click([33, 15]); await page.locator('#inspector [data-planned="Angle (°)"]').fill("45"); await key("Tab");
+    assert.equal((await flex()).bends[0][2], 45); assert.equal(await page.evaluate(() => document.activeElement.dataset.planned), "Inside radius", "Tab goes to the next field");
+    await page.locator('#inspector [data-planned="Angle (°)"]').fill("400"); await key("Enter");
+    assert.equal((await flex()).bends[0][2], 45); assert.match(await status(), /angle 400 is out of range/);
+    assert.equal(await page.locator('#inspector [data-planned="Angle (°)"]').inputValue(), "45", "a refused value goes back");
+    await click([33, 15]); await key("Delete"); assert.equal((await flex()).bends.length, 0); assert.equal(await shown(), ""); assert.equal(await steps(), start + 3);
+    for (const was of [[[[33, 0], [33, 40], 45]], [[[33, 0], [33, 40], 90]], [[[30, 0], [30, 40], 90]]]) { await undo(); assert.deepEqual((await flex()).bends, was); }
+  });
+  await check("board planning: a stiffener is reshaped and deleted, and other objects still take clicks", async () => {
+    await flexBoard(); await planning();
+    await click([44, 20]); assert.equal(await shown(), "Stiffener");
+    await drag([44, 5], [43, 4]); assert.deepEqual((await flex()).stiffeners, [[43, 4]]);
+    await click([8, 10]); assert.deepEqual(await page.evaluate(() => WaffleNavHost.selection()), ["t"]); assert.equal(await shown(), "");
+    await click([56, 20]); assert.equal(await shown(), "Stiffener"); await key("Escape"); assert.equal(await shown(), "");
+    await click([56, 20]); await act("view-2d"); assert.equal(await shown(), "", "2D layout mode ends the selection");
+    await planning(); await click([56, 20]); await key("Backspace"); assert.deepEqual((await flex()).stiffeners, []);
+  });
+  await check("board planning: the right-click menu acts on the bend line under the mouse", async () => {
+    await flexBoard(); await planning(); await click([30, 15], {button:"right"});
+    const menu = page.locator(".nav-menu"); await menu.getByText("Layer stack manager…").waitFor({timeout:4000});
+    assert.equal(await page.locator(".nav-menu-head").first().textContent(), "Bend 1");
+    await menu.locator("button", {hasText:"Delete"}).click(); await wait(150); assert.equal((await flex()).bends.length, 0);
+  });
+  await check("the right-click menu acts on the drawing object under the mouse, before any touch or pen", async () => {
+    await setup([VIA]);
+    await inPage(async () => {
+      await WaffleLazy.need("WaffleDrawingUI"); const h = WaffleNavHost, d = WaffleDrawing.create(h.project(), {board:h.currentId(), name:"Sheet"});
+      if (!h.project().documents.includes(d)) h.edit(() => h.project().documents.push(d)); h.selectDocument(d.id); h.view().fit(h.doc(), h.defs(), "document"); h.redraw();
+    });
+    await wait(600);
+    const p = await inPage(() => { const v = WaffleNavHost.view(), c = WaffleNavHost.canvas(); for (let y = 20; y < c.clientHeight; y += 15) for (let x = 20; x < c.clientWidth; x += 15) { const w = v.screenToWorld([x, y]); if (WaffleDrawingUI.inputAt(w, v.scale())?.pick) return w; } });
+    await click(p, {button:"right"}); await page.locator(".nav-menu button", {hasText:"Zoom to selected object"}).waitFor({timeout:4000}); await key("Escape");
+  });
+  await check("a route stopped by a board region names the region and the layer it lacks", async () => {
+    await flexBoard(); await act("route", 300); await click([12, 10]); await move([35, 10]); await wait(200);
+    assert.match(await status(), /^Blocked · Layer Top does not exist in board region [^ ]+ · /);
+    await move([15, 12]); await wait(100); assert.doesNotMatch(await status(), /does not exist/);
   });
   await check("typed coordinates land on the point", async () => {
     await setup([VIA]); await act("pcb-pad", 150); await typed([[12.5, 7]]);

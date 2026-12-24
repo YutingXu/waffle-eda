@@ -95,12 +95,14 @@ The same native PCB check preserved PiDP-11’s two polygons, five stored copper
 ## EAGLE
 
 - Eagle 6+ XML `.sch` and `.brd`. Each sheet becomes a schematic document, and nets join across sheets by name.
+- The copper and isolation thicknesses of the design rules become the layer stack. Your own layers (100 and up) become mechanical layers and keep their names.
 - Binary Eagle files (before version 6) and `.lbr` libraries are not imported.
 
 ## EasyEDA
 
 - EasyEDA Standard `.json` documents and EasyEDA Pro `.epro` projects (best-effort; check layers, footprints and labels).
 - EasyEDA Pro V3 and V4 projects: an `.epro2` archive, or an `.eprj3` project folder. For a folder, select the `.eprj3` together with the `.esch2` files in `sch` and the `.epcb2` files in `pcb`. The MCP server finds those files itself. A single `.esch2` or `.epcb2` also opens on its own.
+- The layer thicknesses of an EasyEDA Pro board become its layer stack. Stiffeners and custom layers come in as drawings on mechanical layers and keep their names.
 - Panels, simulation pages, design rules, keep-out regions and pictures are not imported from EasyEDA Pro. The import report lists what was left out.
 - EasyEDA Pro `.eprj` and `.eprj2` files are SQLite databases and are not read. In EasyEDA Pro, use File → Save As (or Export) to write an `.epro` or `.epro2` project.
 

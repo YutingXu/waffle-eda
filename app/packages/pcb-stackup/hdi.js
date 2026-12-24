@@ -74,7 +74,7 @@ globalThis.WaffleHDI = (() => {
         set.list.push({...newRule(R, type, name), scope, priority:0, ...props}); added.push(name);
       }
     }
-    if (added.length) R.store(doc, project, set);
+    if (added.length) R.store(doc, project, set, undefined, {alone:true}); // the build-up is this board's
     return added;
   }
   // Headless apply: {top, bottom, anyLayer, skip, stacking, microvia, pairs:true, rules:true}.

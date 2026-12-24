@@ -109,7 +109,7 @@ globalThis.WaffleDRCInspector = (() => {
     }
     const sev = v.severity === "fatal" ? "error" : v.severity === "hint" ? "waived" : v.severity, chip = badge(TIER[v.severity] || v.severity, sev);
     root.dataset.sev = sev;
-    title.append(chip, el("span", C?.title?.(v.check) || v.check));
+    title.append(chip, el("span", WaffleFindings.title(v.check)));
     head.append(title, count, prev, next, close);
     const body = [head, el("p", v.text, "drc-insp-detail")];
     if (v.severity === "hint" && v.hint) body.push(el("p", "Found while editing; Compile reports it as " + (v.hint === "error" ? "an " : "a ") + v.hint + ".", "drc-insp-rule"));
@@ -147,7 +147,7 @@ globalThis.WaffleDRCInspector = (() => {
       if (!current()) return false;
       try { Waffle.editOrThrow(host, () => W.waive(host.project(), v, {note}), undefined, W.touched(host.project())); } catch (e) { host.info?.(e.message); return false; }
       host.invalidate?.(); after();
-      host.info?.("Waived: " + (K()?.title?.(v.check) || v.check) + ". Saved with the project; it is listed for review if its objects change.");
+      host.info?.("Waived: " + WaffleFindings.title(v.check) + ". Saved with the project; it is listed for review if its objects change.");
       return true;
     };
     if (!S?.dialog || !N || typeof document === "undefined") { commit(""); return; }
@@ -156,7 +156,7 @@ globalThis.WaffleDRCInspector = (() => {
     const [UI, DW] = await N;
     if (!current()) return;
     const {row, note} = DW.noteRow(UI, "Why it is acceptable, for example a test point left open on purpose.");
-    S.dialog({title: "Waive problem", className: "drc-waive-dialog", labelWidth: 120, body: [el("p", (K()?.title?.(v.check) || v.check) + " · " + v.text),
+    S.dialog({title: "Waive problem", className: "drc-waive-dialog", labelWidth: 120, body: [el("p", WaffleFindings.title(v.check) + " · " + v.text),
       el("p", DW.WAIVED_FACTS), row],
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Waive", role: "primary", run: () => commit(note.value.trim())}]});
   }

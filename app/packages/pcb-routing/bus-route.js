@@ -412,7 +412,7 @@ globalThis.WaffleBusRoute = (() => {
     const W = R.world(board, defs, {revision:o.revision,project:o.project,rules:o.rules}), rules = C.rulesFor(board, o.rules, o.project, defs);
     W.scene.reset();
     let layer = o.layer && C.layerIndex(o.layer) >= 0 ? o.layer : members.find(m => m.layer)?.layer || "Top";
-    for (const m of members) if (!rules.allowsLayer(m.net, layer, m.at)) fail("Layer " + layer + " is not allowed for routing (" + m.net + ").");
+    for (const m of members) { const denied = C.denial(W, rules, m.net, layer, m.at); if (denied) fail(denied.slice(0, -1) + " (" + m.net + ")."); }
     const NET0 = (() => { const c = C.makeContext(W, rules, {layer, hw: 0.1, net: -1, netName: ""}); return c.clr.length - W.netNames.length; })();
     const netId = net => W.netIds.has(net) ? W.netIds.get(net) : 1e9;
     const pairs = pairsOf(board, nets, {project: o.project, rules: o.rules});
@@ -520,10 +520,10 @@ globalThis.WaffleBusRoute = (() => {
     // Contexts: the wide spine (member nets exempt) and one per member, cached per layer.
     const ctxCache = new Map();
     function spineCtx(lay, cfg) {
-      const hw = cfg.half, key = "s|" + lay + "|" + hw.toFixed(6) + "|" + C.baseCorner(st.corner);
+      const hw = cfg.half, lane = Math.max(...cfg.offsets.map(Math.abs)), key = "s|" + lay + "|" + hw.toFixed(6) + "|" + lane.toFixed(6) + "|" + C.baseCorner(st.corner);
       let c = ctxCache.get(key);
       if (!c || c.epoch !== W.hullEpoch) {
-        c = C.makeContext(W, rules, {layer: lay, hw, net: netId(nets[0]), netName: nets[0], base: C.baseCorner(st.corner), dirs: {"45": 8, "90": 4, any: 16}[C.baseCorner(st.corner)]});
+        c = C.makeContext(W, rules, {layer: lay, hw, lane, net: netId(nets[0]), netName: nets[0], base: C.baseCorner(st.corner), dirs: {"45": 8, "90": 4, any: 16}[C.baseCorner(st.corner)]});
         for (const n of nets) { const id = netId(n); if (id < 1e9 && id + NET0 < c.clr.length) c.clr[id + NET0] = -hw - 1; }
         c.epoch = W.hullEpoch; ctxCache.set(key, c);
       }
@@ -1292,7 +1292,7 @@ globalThis.WaffleBusRoute = (() => {
         };
         const prevLegs = st.legs.slice(0, -1).filter(lg => lg.lines?.length);
         const D0 = trial(0).g.D;
-        let shift = D0, placed = null;
+        let shift = D0, placed = null, viaDenied = "";
         const netIdOf = k => netId(nets[k]);
         const viaHitsLines = (sAt, k, pt, linesList) => {
           const r = pt.diameter / 2;
@@ -1320,7 +1320,7 @@ globalThis.WaffleBusRoute = (() => {
           const mp = nets.map((net, k) => C.placeSpan(W, rules, netIdOf(k), net, v, t.starts[k].at, spans[k], u, {
             ignore: st.mode === "ignore", width: cfg.widths[k], widthOverride: st.width != null, corner: st.corner, existingVias: st.vias, nextLayer: next
           }));
-          if (mp.some(p => !p.ok)) continue;
+          if (mp.some(p => !p.ok)) { viaDenied ||= mp.find(p => p.denial)?.denial; continue; }
           if (!C.spansClear(rules, nets.map((net, k) => ({net, span: spans[k], placed: mp[k]})), v, {ignore: st.mode === "ignore"})) continue;
           const resolvedParts = mp.map((p, k) => C.viaParts(p.parts ? {...spans[k], parts: p.parts} : spans[k], v));
           if (st.mode !== "ignore") {
@@ -1357,7 +1357,7 @@ globalThis.WaffleBusRoute = (() => {
           }
           placed = {t, tails, spliced, mp};
         }
-        if (!placed) return rollback("No room for a " + (st.pattern === "staggered" ? "staggered" : "in-line") + " via array here.");
+        if (!placed) return rollback(viaDenied || "No room for a " + (st.pattern === "staggered" ? "staggered" : "in-line") + " via array here.");
         st.undo.push(snapshot());
         L.tails = placed.tails;
         L.lines = placed.spliced;

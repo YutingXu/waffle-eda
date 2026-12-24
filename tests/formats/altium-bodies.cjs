@@ -77,7 +77,48 @@ async function checkBodyWorker() {
   }
 }
 
+// A damaged body costs that body, and the notes name it. The board and its other bodies stay.
+function checkDamagedBodies() {
+  const ring = points => points.map(([x, y], k) => "|VX" + k + "=" + x + "mm|VY" + k + "=" + y + "mm").join("");
+  const square = [[2, 2], [6, 2], [6, 5], [2, 5]], body = (id, points, extra = "") => "RECORD=ComponentBody|LAYER=MECHANICAL1|IDENTIFIER=" + id +
+    "|MODEL.MODELTYPE=0|MODEL.EXTRUDED.MINZ=0mm|MODEL.EXTRUDED.MAXZ=2mm" + extra + ring(points);
+  const read = (...rows) => WaffleIO.read("p.PcbDoc", enc.encode(["RECORD=Board" + ring([[0, 0], [20, 0], [20, 20], [0, 20]]), ...rows].join("\r\n")));
+  const whole = read(body("One", square)).documents[0];
+  for (const [bad, note] of [[body("Dot", [[3, 3]]), /3D body contour could not be read/], [body("Turned", square, "|MODEL.2D.ROTATION=none"), /3D body could not be imported/]]) {
+    const r = read(bad, body("One", square)), d = r.documents[0];
+    assert.deepEqual(d.outline, whole.outline);
+    // The body is named by its place among the records, which is one later here.
+    assert.deepEqual({...records(d).at(-1), sourceRecord: null, modelId: null}, {...records(whole)[0], sourceRecord: null, modelId: null});
+    assert.equal(r.notes.filter(n => note.test(n)).length, 1, r.notes.join("\n"));
+  }
+}
+
+// Newer files end a flat body with its authored contour. It is the same body, drawn once.
+function checkAuthoredContour() {
+  const tick = mm => Math.round(mm / .00000254), points = [[2, 2], [6, 2], [6, 5], [2, 5]];
+  const props = Buffer.from("|V7_LAYER=MECHANICAL1|IDENTIFIER=One|MODEL.MODELTYPE=0|MODEL.EXTRUDED.MINZ=0mm|MODEL.EXTRUDED.MAXZ=2mm\0", "latin1");
+  const flat = Buffer.alloc(4 + 16 * points.length), shape = Buffer.alloc(4 + 37 * (points.length + 1));
+  flat.writeUInt32LE(points.length); shape.writeUInt32LE(points.length);
+  points.forEach(([x, y], i) => { flat.writeDoubleLE(tick(x), 4 + 16 * i); flat.writeDoubleLE(tick(y), 12 + 16 * i); });
+  [...points, points[0]].forEach(([x, y], i) => { shape.writeInt32LE(tick(x), 5 + 37 * i); shape.writeInt32LE(tick(y), 9 + 37 * i); });
+  const record = (...edges) => {
+    const head = Buffer.alloc(27), data = Buffer.concat([props, ...edges]);
+    head[0] = 12; head.writeUInt32LE(22 + data.length, 1); head[5] = 57; head.writeUInt16LE(65535, 12); head.writeUInt32LE(props.length, 23);
+    return Buffer.concat([head, data]);
+  };
+  const board = Buffer.from("|VX0=0mm|VY0=0mm|VX1=20mm|VY1=0mm|VX2=20mm|VY2=20mm|VX3=0mm|VY3=20mm\0", "latin1"), size = Buffer.alloc(4);
+  size.writeUInt32LE(board.length);
+  const read = row => WafflePCB.read("p.PcbDoc", new Map([["board6/data", Buffer.concat([size, board])], ["componentbodies6/data", row],
+    ["shapebasedcomponentbodies6/data", record(shape)]]), null);
+  const before = read(record(flat)), after = read(record(flat, shape));
+  assert.equal(records(before.documents[0]).length, 1);
+  assert.deepEqual(records(after.documents[0]), records(before.documents[0]));
+  assert.deepEqual(after.notes, before.notes);
+}
+
 async function run() {
+  checkDamagedBodies();
+  checkAuthoredContour();
   let inflations = 0;
   globalThis.WaffleImportFormats = {...fmt, stepText(asset) { inflations++; return fmt.stepText(asset); }};
   const parsed = WaffleIO.read(name, original), project = projectFor(parsed), doc = parsed.documents[0];

@@ -3,7 +3,7 @@
 // accepted, in both editors. Lazy (app/lazy.js "WaffleWaivers"); drc-waivers.js keeps its API as an
 // alias over this one.
 //
-// Identity. A waiver is keyed by the violation key (checks.js keyOf: check, rule name, object IDs and
+// Identity. A waiver is keyed by the violation key (findings.js keyOf: check, rule name, object IDs and
 // a meaning signature, never a position), so it survives moves. How it holds:
 //   while-not-worse  (default for a measured violation) holds while the measured value is no worse
 //                    than the waived one (plus a small tolerance): a 0.186 mm clearance waived against
@@ -24,18 +24,17 @@
 //   hints           project.insights (insights.js dismissals and muted checks), read through records().
 // Readers take well-formed records only.
 //
-// API (pure; no DOM):
+// API (pure; no DOM); a violation is a finding (findings.js), drc-waivers.js takes DRC's own:
 //   records(project, doc?)                   every waiver as {id, store, doc, key, check, holds, note, ...}
 //   waive(project, violation, {note, holds, author, date})   one record (call inside edit() for undo)
 //   remove(project, ids)  keep(project, id, violation?)  removeStale(project, violations?)
 //   match(project, violations)               {active, waived: [{violation, waiver}], stale: [record], states}
 //   state(record, project, violation?)       "holds" | "stale" | "unused"
-//   canWaive(violation)  signature(item)  signatures(doc, item)  diff(before, after)
-if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
+//   signature(item)  signatures(doc, item)  diff(before, after)
+if (!globalThis.WaffleFindings && typeof require === "function") require("./findings.js");
 globalThis.WaffleWaivers = (() => {
-  const G = globalThis, K = () => G.WaffleChecks;
+  const G = globalThis, {hash, engine} = G.WaffleFindings;
   const HOLDS = Object.freeze(["while-not-worse", "until-changed", "always"]), STORE_VERSION = 1, MAX = 5000, NOTE = 500;
-  const FALLBACK_NET_KEYED = new Set(["length", "matchedLengths", "delay", "matchedDelays", "relativeDelay", "unrouted", "viaCount", "fabricationTestpointUsage", "assemblyTestpointUsage"]);
   const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const str = v => typeof v === "string";
   const stamp = () => new Date().toISOString().slice(0, 19) + "Z";
@@ -46,7 +45,6 @@ globalThis.WaffleWaivers = (() => {
     "side", "mirror", "closed", "fill", "keepout", "keepoutRestrictions", "plated", "stackMode", "padStack", "template", "backdrill", "text", "size"];
   const SCH_FIELDS = ["kind", "def", "ref", "unit", "part", "text", "net", "pinNets", "noConnect", "hidden"];
   // Waiver signatures are saved: the digest must not change.
-  const hash = s => WaffleGeometry.fnvDjb2(s).map(lane => lane.toString(16).padStart(8, "0")).join("");
   function signature(item, kind = "pcb") { return item ? hash(JSON.stringify((kind === "schematic" ? SCH_FIELDS : PCB_FIELDS).map(k => item[k] ?? null))) : null; }
   // The signatures an object's waiver may hold: its own, and that of its layer names as the file has them, for a waiver
   // made before they were read as keys.
@@ -54,36 +52,7 @@ globalThis.WaffleWaivers = (() => {
     const kind = doc.kind === "schematic" ? "schematic" : "pcb", written = WaffleLayers.itemAsWritten(doc, item);
     return [signature(item, kind), ...(written !== item ? [signature(written, kind)] : [])];
   }
-  // checks.js keyOf, for a DRC violation when checks.js is not loaded (headless runners).
-  const keyOf = (check, rule, ids, sig) => K()?.keyOf ? K().keyOf(check, rule, ids, sig) : check + ":" + hash(String(rule ?? "") + "|" + [...new Set(ids)].sort().join(",") + "|" + String(sig ?? ""));
-  // A violation in the unified shape (checks.js), from a DRC violation when given one.
-  function unified(v, doc) {
-    if (!v) return null;
-    if (v.key && v.check && Array.isArray(v.objects)) return v;
-    if (K()?.fromDRC) return K().fromDRC(v, doc);
-    // Without checks.js (headless runners that load only this and drc-waivers.js): the same key and fields.
-    if (!v.type) return null;
-    const d = typeof doc === "string" ? doc : doc?.id ?? null, ids = [...new Set([v.id, v.otherId].filter(x => str(x) && x))].sort(), check = "layout." + v.type;
-    // As checks.js fromDRC: net-wide checks are keyed on their net.
-    const netKeyed = K()?.NET_KEYED || FALLBACK_NET_KEYED;
-    const net = netKeyed.has(v.type) ? v.net || /^Net (.+?)(?: between | against | relative to | \(\d+ vias\)| missing | has |$)/.exec(v.title || "")?.[1] : null;
-    const pad = v.type === "annularRing" ? v.subject?.padKey : null, shortNets = v.type === "short" && Array.isArray(v.subject?.nets) ? v.subject.nets : null;
-    const primitive = v.subject?.legendPrimitive, clearance = v.subject?.clearanceKey;
-    const sig = pad ?? (primitive ? "legend:" + primitive : clearance ? "3d:" + clearance : shortNets ? "nets:" + shortNets.join(",") : v.xSignal ? "xsignal:" + v.xSignal : "");
-    const out = {key: net ? keyOf(check, v.ruleName || "", [], "net:" + net) : keyOf(check, v.ruleName || "", ids, sig), check, source: "drc", domain: "layout", doc: d, objects: ids.map(id => ({doc: d, id})), text: String(v.title || ""),
-      measure: v.delay ? {actual: v.delay.actual, required: v.delay.required ?? null, limit: v.delay.limit || "min", unit: "ps"} :
-        v.actual != null ? {actual: v.actual, required: v.required ?? null, limit: v.limit || "min", unit: "mm"} : null};
-    if (pad) {
-      const rule = v.ruleName || "", fallback = v.subject.padFallback;
-      Object.defineProperty(out, "keys", {value: [...(fallback ? [keyOf(check, rule, ids, fallback)] : []), keyOf(check, rule, ids)], enumerable: false});
-    }
-    // (as checks.js fromDRC: a short's key before shorts were per pair of nets, from its island's ids)
-    if (shortNets) Object.defineProperty(out, "keys", {value: [keyOf(check, v.ruleName || "", v.subject.island || ids)], enumerable: false});
-    Object.defineProperty(out, "raw", {value: v, enumerable: false});
-    return out;
-  }
   const idsOf = v => [...new Set((v.objects || []).map(o => o.id).filter(str))].sort();
-  function canWaive(v) { const u = unified(v); return !!u && idsOf(u).length > 0 && u.source !== "insights" ? true : !!u && u.source === "insights"; }
   const holdsFor = v => v?.measure && Number.isFinite(v.measure.actual) && Number.isFinite(v.measure.required) ? "while-not-worse" : "until-changed";
 
   // ---------------------------------------------------------------- stores
@@ -179,15 +148,14 @@ globalThis.WaffleWaivers = (() => {
     if (holds === "while-not-worse" && !noWorse(rec, v)) return "stale";
     return "holds";
   }
-  // Waivers applied to violations (unified shape, or DRC violations of one board with o.doc).
+  // Waivers applied to findings; o.doc: only those of one document.
   function match(project, violations, o = {}) {
     const recs = o.records || records(project, o.doc || null), byKey = new Map();
     for (const r of recs) if (r.store !== "insights" && !byKey.has(r.key)) byKey.set(r.key, r);
     const muted = plain(project?.insights?.muted) ? project.insights.muted : {};
     const insightKeys = new Map(recs.filter(r => r.store === "insights").map(r => [r.insightKey, r]));
     const active = [], waived = [], seen = new Map();
-    for (const x of violations) {
-      const v = unified(x, o.doc);
+    for (const v of violations) {
       let rec = v ? byKey.get(v.key) : null;
       if (!rec && v?.keys) for (const k of v.keys) if ((rec = byKey.get(k))) break;
       if (!rec && v?.source === "insights") {
@@ -198,8 +166,8 @@ globalThis.WaffleWaivers = (() => {
       const st = rec ? (rec.muted ? "holds" : state(rec, project, v)) : null;
       // A saved component-wide waiver can cover several drills. Any stale match takes precedence.
       if (rec && seen.get(rec.id) !== "stale") seen.set(rec.id, st);
-      if (st === "holds") waived.push({violation: x, waiver: rec.record || rec, record: rec});
-      else active.push(x);
+      if (st === "holds") waived.push({violation: v, waiver: rec.record || rec, record: rec});
+      else active.push(v);
     }
     // o.complete(docId): true when `violations` holds every problem of that document (Problems, MCP check).
     const states = new Map();
@@ -208,16 +176,13 @@ globalThis.WaffleWaivers = (() => {
   }
 
   // ---------------------------------------------------------------- editing (inside edit() for undo)
-  function waive(project, x, o = {}) {
-    // A merged problem (checks.js merge) is waived as the engine's own finding: its check, type and key.
-    const u = unified(x, o.doc), v = u?.member && u.member !== u ? u.member : u;
-    if (!v) throw Error("This problem cannot be waived.");
+  function waive(project, finding, o = {}) {
+    // A merged problem (findings.js merge) is waived as the engine's own finding: its check, type and key.
+    const v = finding?.member || finding;
+    if (!v?.key) throw Error("This problem cannot be waived.");
     const holds = HOLDS.includes(o.holds) ? o.holds : holdsFor(v), note = String(o.note || "").slice(0, NOTE), date = o.date || stamp();
-    if (v.source === "insights") {
-      const I = G.WaffleInsights;
-      if (!I?.dismiss) throw Error("Design Insights are not loaded.");
-      return {id: I.dismiss(project, v.raw, {note, date: date.slice(0, 10)}), store: "insights"};
-    }
+    const own = engine(v.source)?.waive;
+    if (own) return {id: own(project, v, {note, date}), store: v.source};
     const ids = idsOf(v);
     if (!ids.length) throw Error("This violation names no object, so it cannot be waived. Ignore until next check hides it for this session.");
     const measure = v.measure && Number.isFinite(v.measure.actual) ? {actual: v.measure.actual, required: v.measure.required ?? null, limit: v.measure.limit || "min", unit: v.measure.unit || "mm"} : null;
@@ -278,10 +243,10 @@ globalThis.WaffleWaivers = (() => {
     return n;
   }
   // Keep a stale waiver: re-baseline it at today's objects (and today's value when the violation is given).
-  function keep(project, id, x) {
+  function keep(project, id, v) {
     const rec = records(project).find(r => r.id === id);
     if (!rec || rec.store === "insights") return null;
-    const w = rec.record, v = x ? unified(x, rec.doc) : null;
+    const w = rec.record;
     const geometry = {};
     for (const o of rec.objects) { const d = docOf(project, o.doc), item = d && byId(d).get(o.id); if (item) geometry[o.id] = signature(item, d.kind === "schematic" ? "schematic" : "pcb"); }
     if (rec.objects.some(o => geometry[o.id] == null)) throw Error("Some of this waiver's objects were deleted. Remove the waiver, or waive the problem again.");
@@ -321,5 +286,5 @@ globalThis.WaffleWaivers = (() => {
   // and the dismissed insights. No object's content. doc: the one board a board-side call is scoped to.
   const touched = (project, doc) => [...(doc ? [] : [{fields: ["waivers", "insights"]}]), ...boards(project, doc).map(d => ({doc: d, items: [], fields: ["drcWaivers"]}))];
 
-  return Object.freeze({HOLDS, STORE_VERSION, records, waive, remove, keep, removeStale, match, state, canWaive, signature, signatures, diff, validBoard, touched});
+  return Object.freeze({HOLDS, STORE_VERSION, records, waive, remove, keep, removeStale, match, state, signature, signatures, diff, validBoard, touched});
 })();

@@ -215,6 +215,19 @@ class IndependentReader(unittest.TestCase):
         junctions = [(record, raw) for record, raw in records.values() if record["kind"] == "junction"]
         self.assertEqual([record.get("auto") for record, _ in junctions], [True, None])
 
+    def test_folded_bends(self):
+        # A bend's angle is stored as every clockwise angle, 360 less the fold; bendAngle marks a half turn down.
+        folder = ROOT / "folded-bends"
+        _, _, project, issues = read_file(folder / "Folded Bends.waffle")
+        self.assertFalse(issues)
+        ref = next(record for record, _ in project.values() if record["kind"] == "document")
+        header, _, records, diagnostics = read_file(folder / ref["path"])
+        self.assertEqual((header["formatVersion"], header["requires"], diagnostics), ("2.0", [], {}))
+        settings = next(record for record, _ in records.values() if record["kind"] == "documentSettings")
+        self.assertEqual([(bend["name"], bend["angle"], bend.get("bendAngle")) for bend in settings["value"]["stackup"]["bends"]],
+                         [("Up", 270 * 10**9, None), ("Down", 90 * 10**9, None), ("Half turn up", 180 * 10**9, None),
+                          ("Half turn down", 180 * 10**9, -180 * 10**9)])
+
     def test_board_revisions(self):
         # Board revisions: each revision is its own setting, boardRevision.<id>, a value {format: "waffle-revision-2",
         # order, entry, packs}: the entry with its snapshot's root and the assets it names, and the chunk packs it reads.

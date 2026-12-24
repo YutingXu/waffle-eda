@@ -103,7 +103,7 @@ const track = (id, net, ...points) => ({id, kind: "track", layer: "Top", net, wi
   assert.match(result.violations.find(v=>v.id==="cutout").title, /Board cutout/);
   const slots = result.violations.filter(v=>v.id==="owner");
   assert.deepEqual(slots.map(v=>v.subject.legendPrimitive).sort(), ["shape:0","shape:1"]);
-  assert.equal(new Set(slots.map(v=>WaffleChecks.fromDRC(v,doc).key)).size, 2);
+  assert.equal(new Set(slots.map(v=>WaffleDRCFindings.fromDRC(v,doc).key)).size, 2);
   WaffleDRCWaivers.add(doc,slots[0]);
   assert.equal(WaffleDRCWaivers.split(doc,slots).waived.length, 1);
   assert.deepEqual(run(importRule("IsTrack And OnLayer('Top Overlay')")).violations.map(v=>v.id).sort(), ["cutout","top"]);

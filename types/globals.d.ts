@@ -610,6 +610,7 @@ declare var WaffleChannelTabs: WaffleGen<"WaffleChannelTabs">; // app/packages/s
 declare var WaffleCommitGraph: WaffleGen<"WaffleCommitGraph">; // app/shell/ui/commit-graph.js
 declare var WaffleComponentClassesUI: WaffleGen<"WaffleComponentClassesUI">; // app/packages/pcb-editing/component-classes-ui.js
 declare var WaffleConstraintsView: WaffleGen<"WaffleConstraintsView">; // app/packages/drc/constraints-view.js
+declare var WaffleDRCFindings: WaffleGen<"WaffleDRCFindings">; // app/packages/drc/drc-findings.js
 declare var WaffleDatasheetReader: WaffleGen<"WaffleDatasheetReader">; // app/packages/datasheets/datasheet-reader.js
 declare var WaffleDatasheetRecord: WaffleGen<"WaffleDatasheetRecord">; // app/datasheet-record.js
 declare var WaffleDatasheets: WaffleGen<"WaffleDatasheets">; // app/datasheets.js
@@ -631,6 +632,7 @@ declare var WaffleElectricalMaterial: WaffleGen<"WaffleElectricalMaterial">; // 
 declare var WaffleERCUI: WaffleGen<"WaffleERCUI">; // app/packages/erc/erc-ui.js
 declare var WaffleFindSimilarDialog: WaffleGen<"WaffleFindSimilarDialog">; // app/packages/editor-tools/find-similar-dialog.js
 declare var WaffleFindWorker: WaffleGen<"WaffleFindWorker">; // app/packages/editor-tools/find-worker.js
+declare var WaffleFindings: WaffleGen<"WaffleFindings">; // app/kernel/findings/findings.js
 declare var WaffleFrameMonitor: WaffleGen<"WaffleFrameMonitor">; // app/shell/canvas-host/frame-monitor.js
 declare var WaffleGenericDefinitions: WaffleGen<"WaffleGenericDefinitions">; // app/packages/library/generic-definitions.js
 declare var WaffleGeometryCurves: WaffleGen<"WaffleGeometryCurves">; // app/kernel/geometry/resolved-geometry-curves.js
@@ -884,6 +886,7 @@ declare var WaffleFileHistory: WaffleGen<"WaffleFileHistory">; // app/file-histo
 declare var WaffleFindReplace: WaffleGen<"WaffleFindReplace">; // app/find-replace.js
 declare var WaffleFlexDRC: WaffleGen<"WaffleFlexDRC">; // app/flex-drc.js
 declare var WaffleFlexFold: WaffleGen<"WaffleFlexFold">; // app/flex-fold.js
+declare var WaffleFlexTransfer: WaffleGen<"WaffleFlexTransfer">; // app/packages/pcb-stackup/flex-transfer.js
 declare var WaffleFolderCopperWorkerSource: WaffleGen<"WaffleFolderCopperWorkerSource">; // app/folder-copper-worker-source.js
 declare var WaffleFolderDrafts: WaffleGen<"WaffleFolderDrafts">; // app/folder-drafts.js
 declare var WaffleFolderProject: WaffleGen<"WaffleFolderProject">; // app/folder-project.js
@@ -1144,6 +1147,7 @@ declare var WaffleRevisionsUI: WaffleGen<"WaffleRevisionsUI">; // app/revisions-
 declare var WaffleRichText: WaffleGen<"WaffleRichText">; // app/rich-text.js
 declare var WaffleRichTextEditor: WaffleGen<"WaffleRichTextEditor">; // app/rich-text-editor.js
 declare var WaffleRichTextView: WaffleGen<"WaffleRichTextView">; // app/rich-text-view.js
+declare var WaffleRegionLimits: WaffleGen<"WaffleRegionLimits">; // app/packages/pcb-routing/region-limits.js
 declare var WaffleRigidFlex: WaffleGen<"WaffleRigidFlex">; // app/rigid-flex.js
 declare var WaffleRooms: WaffleGen<"WaffleRooms">; // app/rooms.js
 declare var WaffleRouteFeel: WaffleGen<"WaffleRouteFeel">; // app/route-feel.js

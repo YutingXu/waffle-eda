@@ -253,7 +253,7 @@ globalThis.WaffleCalculatorContext = (() => {
       if (item && Math.abs(item.width-width) >= .00005) {
         ops.push(field(item.id,"width",item.width,width)); text = "Track width " + len(item.width) + " → " + len(width);
       } else if (!item && id === "impedance" && f.profile.fixed && Math.abs(width-f.profile.preferred) >= .00005) {
-        if (G.WaffleStackup.newerStack(board.stackup)) return null;
+        if (G.WaffleStackup.unreadable(board)) return null;
         const before = board.stackup.impedanceProfiles, layer = f.profile.fields.layer;
         const profile = before.find(p => p.id === f.profile.id || p.name === f.profile.name);
         if (!profile?.layers[layer]) return null;

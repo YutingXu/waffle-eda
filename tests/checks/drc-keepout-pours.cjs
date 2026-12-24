@@ -90,7 +90,7 @@ assert.ok(poured > 0, "the moved keep-out covers poured copper at least once");
 
   // Waivers: until-changed waiver signature changes when ONLY keepoutRestrictions changes.
   const sigBefore = WaffleWaivers.signature(koGraphic, "pcb");
-  const viol = WaffleChecks.fromDRC({type: "keepout", id: trX.id, otherId: koGraphic.id, title: "Track in keep-out", ruleName: "Keep-out"}, d2);
+  const viol = WaffleDRCFindings.fromDRC({type: "keepout", id: trX.id, otherId: koGraphic.id, title: "Track in keep-out", ruleName: "Keep-out"}, d2);
   WaffleWaivers.waive(p2, viol, {note: "ok", holds: "until-changed", doc: d2});
   assert.equal(WaffleWaivers.match(p2, [viol]).waived.length, 1);
   koGraphic.keepoutRestrictions = 27;
@@ -105,7 +105,7 @@ assert.ok(poured > 0, "the moved keep-out covers poured copper at least once");
   const stPad = P.tiles.build(d2, defs2, {project: p2});
   assert.deepEqual(P.tiles.diff(d2, defs2, stPad, {project: p2}).changed, []);
   const sig0 = WaffleWaivers.signature(padSlot, "pcb");
-  const padViol = WaffleChecks.fromDRC({type: "keepout", id: padSlot.id, otherId: koGraphic.id, title: "Pad in keep-out", ruleName: "Keep-out"}, d2);
+  const padViol = WaffleDRCFindings.fromDRC({type: "keepout", id: padSlot.id, otherId: koGraphic.id, title: "Pad in keep-out", ruleName: "Keep-out"}, d2);
   WaffleWaivers.waive(p2, padViol, {note: "ok", holds: "until-changed", doc: d2});
   assert.equal(WaffleWaivers.match(p2, [padViol]).waived.length, 1);
 

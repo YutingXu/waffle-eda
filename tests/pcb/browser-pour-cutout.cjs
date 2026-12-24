@@ -241,7 +241,7 @@ module.exports = async function run(browser) {
     // 9. A copper rule measured from a part whose name two parts have cannot be applied: every command that pours
     // within its edit says which pour kept its copper and why, and none says it repoured.
     await page.evaluate(async () => {
-      await WaffleLazy.need(["WaffleRules", "WaffleDFA", "WaffleDesignQuery", "WafflePolygonPourUI"]);
+      await WaffleLazy.need(["WaffleRules", "WaffleDesignQuery", "WafflePolygonPourUI"]);
       const H = WaffleNavHost, d = H.doc(), info = H.info, set = WaffleRules.stored(d, H.project()) || WaffleRules.create();
       WafflePolygonPour.live.setMode("manual");
       globalThis.__said = []; H.info = (m, ...more) => { __said.push(m); return info.call(H, m, ...more); };

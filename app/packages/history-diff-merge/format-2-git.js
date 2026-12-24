@@ -167,6 +167,27 @@ globalThis.WaffleFormat2Git = (() => {
     return {fields, conflicts};
   }
 
+  // A board's stack is its settings row (substacks, regions, bends) and one row per layer. Merged row by row, each can be
+  // right and the stack not fit together. rows: these records of the merge and of each side, as text.
+  const STACK_ROWS = new Set(["documentSettings", "layer"]), rowText = (rows, side) => rows.map(row => row[side] ?? "").join("");
+  // The stack alone: another setting beside it (an outline, a grid) needs no check.
+  const stackText = (rows, side) => rows.map(({record, [side]: text}) =>
+    record.kind === "layer" || !text ? text ?? "" : F.canonical(JSON.parse(text).value?.stackup ?? null)).join("");
+  // Whether the merged stack is neither side's own.
+  const stackMixed = rows => [rowText, stackText].every(text => {
+    const merged = text(rows, "merged");
+    return text(rows, "ours") !== merged && text(rows, "theirs") !== merged;
+  });
+  // Why the merged stack does not fit where a side's does, or "".
+  function stackMisfit(header, rows) {
+    const why = side => {
+      const doc = M.document(M.parse(header + rowText(rows, side), {kind: "pcb"}));
+      return doc.stackup ? G.WaffleRigidFlex.misfit(doc) : "";
+    };
+    const misfit = why("merged");
+    return misfit && (!why("ours") || !why("theirs")) ? misfit : "";
+  }
+
   function mergeOwners(sources, files) {
     const owner = files.find(Boolean)?.header;
     if (!owner) throw Error("The merge has no native Waffle file.");
@@ -214,10 +235,13 @@ globalThis.WaffleFormat2Git = (() => {
       return row;
     });
     lines.push(mergeRow(take(owner.id), true));
+    const stackRows = [];
     while (next.some(Boolean)) {
       const id = next.reduce((lowest, row) => row && (lowest === null || F.compare(row.record.id, lowest) < 0) ? row.record.id : lowest, null);
-      const merged = mergeRow(take(id));
+      const rows = take(id), merged = mergeRow(rows), {record} = rows.find(Boolean);
       if (merged !== undefined) lines.push(merged);
+      if (owner.kind === "pcb" && STACK_ROWS.has(record.kind))
+        stackRows.push({record, merged, ours: rows[1]?.bytes, theirs: rows[2]?.bytes});
     }
     if (conflicts.length) return {text: null, conflicts};
     const text = lines.join("");
@@ -228,6 +252,11 @@ globalThis.WaffleFormat2Git = (() => {
       if (owner.kind === "project") F.manifestMembers(merged);
     }
     catch (error) { return conflict(owner, error.message); }
+    if (!stackMixed(stackRows)) return {text, conflicts};
+    // The merge review does not load the module that reads a stack: merge3.js finds the misfit there and offers both sides.
+    if (!G.WaffleRigidFlex) return {text, conflicts, needs: "rigid-flex"};
+    const misfit = stackMisfit(lines[0], stackRows);
+    if (misfit) return conflict((stackRows.find(row => row.record.kind === "documentSettings") || stackRows[0]).record, "layer stack: " + misfit);
     return {text, conflicts};
   }
 
@@ -281,6 +310,12 @@ globalThis.WaffleFormat2Git = (() => {
       Object.keys(value).some(key => key.startsWith("x-") || extensionFields(value[key]));
   }
 
+  // merge3.js merges a board's stack as a whole and offers each side's, so a conflict in nothing else needs no exact records.
+  function onlyStack([, ours, theirs], {kind, id}) {
+    const beside = file => { const {stackup, ...rest} = file?.get(id)?.value || {}; void stackup; return F.canonical(rest); };
+    return kind === "layer" || kind === "documentSettings" && beside(ours) === beside(theirs);
+  }
+
   function reviewConflicts(objects, stages, conflicts) {
     const atomic = [];
     const supported = [".waffle", ...Object.values(F.documentSuffix), ".wlib", ".wblock"];
@@ -298,6 +333,7 @@ globalThis.WaffleFormat2Git = (() => {
           Array.from(file.records()).some(extensionFields)))) return {exact: true};
       const owner = files.find(Boolean).header;
       for (const conflict of mergeOwners(sources, files).conflicts) {
+        if (owner.kind === "pcb" && files.every(Boolean) && onlyStack(files, conflict)) continue;
         // The canvas can show native item conflicts. Other record types have transformed or
         // hidden fields, which require choosing among the original stages.
         if (!documents.has(owner.kind) || conflict.id === owner.id ||
@@ -313,8 +349,9 @@ globalThis.WaffleFormat2Git = (() => {
 })();
 
 // The native driver passes the three UTF-8 inputs separately, without a worktree read or Git query.
+// The result's `needs` names a module the merge has to be made again with (native/git_head.py).
 globalThis.WaffleFormat2MergeDriver = (options, input) => {
   const [base, ours, theirs] = input.split("\u001e");
-  const {text, conflicts} = globalThis.WaffleFormat2Git.mergeRecords(base, ours, theirs, JSON.parse(options).kind);
-  return JSON.stringify({conflicts}) + "\n" + (text ?? "");
+  const {text, ...result} = globalThis.WaffleFormat2Git.mergeRecords(base, ours, theirs, JSON.parse(options).kind);
+  return JSON.stringify(result) + "\n" + (text ?? "");
 };

@@ -56,7 +56,9 @@ async function pourDamage({efficiency, gpu, quick, debug}) {
   const quiet = async (ms = 20000) => { const t = performance.now(); await wait(400); while (performance.now() - t < ms && busy()) await wait(100); await wait(900); };
   await quiet(30000);
   // The live tile preview (Efficiency off) from the first edit on: its patches shown and cleared are damage too.
+  // This board is over the vertex cap of a followed drag, so only "always" keeps its tile sessions.
   if (!WafflePower.efficient?.()) {
+    WafflePolygonPour.tiles.setPref("always");
     for (let n = 0; n < 40 && !WafflePolygonPour.tiles.state; n++) { await WafflePolygonPour.tiles.rebuild?.(); await quiet(); }
   }
   await wait(2500);

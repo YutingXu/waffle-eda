@@ -1,6 +1,8 @@
 "use strict";
 if (!globalThis.WaffleBase64 && typeof require === "function") require("../../shared/encoding-crypto/base64.js");
 if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("../../kernel/records/revision-record.js");
+if (!globalThis.WaffleFormat2Units && typeof require === "function") require("../../kernel/format2/format-2-units.js");
+if (!globalThis.WaffleFormat2Values && typeof require === "function") require("../../kernel/format2/format-2-values.js");
 // The live editor owns visited document projections. The worker owns canonical saved cursors.
 // Native hosts own permissions, coherent read leases and durable multi-file transactions.
 globalThis.WaffleFolderProject = (() => {
@@ -22,6 +24,12 @@ globalThis.WaffleFolderProject = (() => {
     if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x,i) => same(x,b[i]));
     return !Array.isArray(b) && Object.keys({...a,...b}).every(key => same(a[key],b[key]));
   }
+  // A field as the file gives it back. Its writer alone knows the lengths, the angles (rounded, within one turn) and how
+  // an arc is kept.
+  function kept(key, value) {
+    const V = globalThis.WaffleFormat2Values;
+    try { return V.decode(V.encode({[key]:value}))[key]; } catch { return value; }   // silent: probe (no file holds such a value)
+  }
   // Puts the fields read from disk into the live object. What is equal stays, and what differs is written where the
   // undo store records it (a field, an object of a list with IDs, a field of a container down to depth), so a step
   // meets only the changes the file really has.
@@ -29,7 +37,7 @@ globalThis.WaffleFolderProject = (() => {
     for (const [key,value] of Object.entries(fields)) {
       const now = live[key];
       if (same(now,value)) continue;
-      if (!depth || !now || !value || typeof now !== "object" || typeof value !== "object" || Array.isArray(now) !== Array.isArray(value)) live[key] = value;
+      if (!depth || !now || !value || typeof now !== "object" || typeof value !== "object" || Array.isArray(now) !== Array.isArray(value)) { if (!same(kept(key,now),value)) live[key] = value; }
       else if (!Array.isArray(value)) update(now,value,depth-1);
       else {
         const held = new Map(now.map(item => [item?.id,item]));
@@ -2060,6 +2068,24 @@ globalThis.WaffleFolderProject = (() => {
     // The watcher often delivers one changed document. Its bytes came in with
     // the manifest under this same lease, including for a draft switch.
     const readMember = (reader,path) => reader.paired?.path === path ? reader.paired : reader.read([path]).then(rows => rows[0]);
+    // Each member with its bytes, in order. Library files are small and can number in the thousands: they are read in
+    // groups, for a host answers one read of many far sooner than many reads. A document is read alone, as it can be large.
+    async function* readMembers(reader, refs) {
+      let group = [];
+      const flush = async () => {
+        const part = group;
+        group = [];
+        const records = part.length > 1 ? await reader.readBatch(part.map(ref => ref.path)) :
+          part.length ? [await readMember(reader,part[0].path)] : [];
+        return part.map((ref,i) => [ref,records[i]]);
+      };
+      for (const ref of refs) {
+        if (ref.kind === "library") { group.push(ref); if (group.length === 64) yield* await flush(); continue; }
+        yield* await flush();
+        yield [ref,await readMember(reader,ref.path)];
+      }
+      yield* await flush();
+    }
     // The draft this window last saw open in the folder, as saved there, when it is parked here.
     async function savedOpen(R, local) {
       if (R.isDraft(savedWorking) && local.some(r => r.id === savedWorking.id))
@@ -2072,9 +2098,9 @@ globalThis.WaffleFolderProject = (() => {
       const incoming = new Map(plan.restoring.map(result => [result.id,result]));
       const members = new Map(next.members.map(ref => [ref.id,ref]));
       const stagedReader = {...reader,members,incoming}, found = new Set();
-      for (const ref of members.values()) {
-        if (!owners.has(ref.id) || ref.unlisted || (!docs.has(ref.kind) && ref.kind !== "library")) continue;
-        const row = await readMember(reader,ref.path), base = saved.get(ref.id);
+      const held = [...members.values()].filter(ref => owners.has(ref.id) && !ref.unlisted && (docs.has(ref.kind) || ref.kind === "library"));
+      for await (const [ref,row] of readMembers(reader,held)) {
+        const base = saved.get(ref.id);
         // An unchanged file can also have returned. Retire its missing-file
         // conflict only if this entire follow commits.
         if (conflicts.has(ref.id)) found.add(ref.id);
@@ -2102,14 +2128,14 @@ globalThis.WaffleFolderProject = (() => {
     }
     // Whether a document this window reads differs on disk from its saved copy (an outside change of the design).
     async function documentsMoved(reader, wanted, uncertain) {
-      for (const ref of membership.values()) {
-        if ((!uncertain && !wanted.has(ref.path)) || (!docs.has(ref.kind) && ref.kind !== "library") || ref.unlisted || !owners.has(ref.id)) continue;
-        const base = saved.get(ref.id);
-        let record;
-        try { record = await readMember(reader,ref.path); }
-        catch (error) { if (closed || error?.name === "AbortError") throw error; return true; } // (missing: the loop below says so)
-        if (record && (record.sha256 !== base?.sha256 || ref.path !== base?.path)) return true;
-      }
+      const refs = [...membership.values()].filter(ref => (uncertain || wanted.has(ref.path)) &&
+        (docs.has(ref.kind) || ref.kind === "library") && !ref.unlisted && owners.has(ref.id));
+      try {
+        for await (const [ref,record] of readMembers(reader,refs)) {
+          const base = saved.get(ref.id);
+          if (record && (record.sha256 !== base?.sha256 || ref.path !== base?.path)) return true;
+        }
+      } catch (error) { if (closed || error?.name === "AbortError") throw error; return true; } // (missing: the reload's own loop says so)
       return false;
     }
     // A choice answers only the conflict that was shown, on both sides. A new

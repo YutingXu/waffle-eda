@@ -47,11 +47,11 @@ def worker_contract():
         (() => {
             const worker = globalThis.WaffleCommandsHeadless;
             // These arguments select the edit path of the conditional commands.
-            const editArgs = {replacement:"", action:"remove", size:"A4"};
+            const editArgs = {replacement:"", action:"remove", size:"A4", changes:[]};
             return JSON.stringify({
                 kinds: Object.fromEntries(worker.names().map(name => [name, worker.kind(name, editArgs)])),
                 unknown: ["constructor", "insert-palette"].map(name => worker.kind(name, {})),
-                inspections: [worker.kind("find_replace", {}), worker.kind("via_fence", {action:"status"}), worker.kind("sheet_setup", {})],
+                inspections: [worker.kind("find_replace", {}), worker.kind("via_fence", {action:"status"}), worker.kind("sheet_setup", {}), worker.kind("flex_setup", {})],
                 sheetSizes: globalThis.WaffleSchAppearance.sheetSizes.map(size => size.name)
             });
         })()
@@ -235,7 +235,7 @@ class Inventory(unittest.TestCase):
         worker = worker_contract()
         self.assertEqual(worker["kinds"], {name: spec["kind"] for name, spec in C.COMMANDS.items()})
         self.assertEqual(worker["unknown"], [None, None])
-        self.assertEqual(worker["inspections"], ["read", "read", "read"])
+        self.assertEqual(worker["inspections"], ["read"] * 4)
         # The paper sizes sheet_setup and add_document offer are the ones the sheet appearance owns.
         self.assertEqual(C.SHEET_SIZES, worker["sheetSizes"])
 
@@ -367,6 +367,9 @@ class Smoke(unittest.TestCase):
             ("panel_report", {"document_id": P}, None, True),  # panelisation v2
             ("panel_setup", {"document_id": P, "preset": "frame-mousebite", "params": {"rows": 2, "cols": 2, "spacing_y": 3}}, "plan", True),
             ("hdi_setup", {"document_id": P, "build_up": "none"}, "plan", True),
+            ("flex_setup", {"document_id": P}, None, True),
+            ("flex_setup", {"document_id": P, "changes": [{"action": "split_region", "line": [[20, 0], [20, 22]]},
+                                                          {"action": "add_bend", "line": [[10, 0], [10, 22]]}]}, "plan", True),
             ("hdi_setup", {"document_id": P, "build_up": "2"}, "plan", False),  # the two-layer sample has no room for a build-up
             ("list_revisions", {}, None, True), ("variant_bom", {"variant": None}, None, True),
             ("compare_revisions", {"before": "A"}, None, False),  # the sample has no frozen revision
@@ -536,7 +539,7 @@ class Smoke(unittest.TestCase):
         for move in result["untrusted_design_text"]["moves"]:  # design-derived text is fenced by the server
             self.assertTrue(6 <= move["to"][0] <= 16 and 4 <= move["to"][1] <= 18, move)
 
-    def test_a_dimension_follows_the_parts_a_placement_tool_moves(self):
+    def test_a_dimension_follows_whatever_a_write_tool_moves(self):
         idf = """.HEADER
 BOARD_FILE 3.0 "Mechanical" 2026/12/20.00:00:00 1
 Board MM
@@ -554,22 +557,63 @@ Resistor "10k" R1
         board["items"].append({"id": "span", "kind": "graphic", "layer": "Mechanical", "width": 0.1, "points": before,
                                "dimension": {"type": "aligned", "offset": 2, "refs": [{"id": "b-R1"}, {"id": "b-C2"}]}})
         write_design(self.path, design)
-        for tool, args in (("run_command", {"command": "room", "args": {"document_id": self.pcb, "action": "arrange", "room_id": "Smoke"}}),
-                           ("propose_placement", {"document_id": self.pcb, "scope": "all", "constraints": {"rip_up": True}, "seed": 3}),
+
+        def write(tool, args):
+            """Write one edit to the design: its dimension ends on its parts. Returns where they are."""
+            r = self.cli(tool, dict(args, mode="write"), "--allow-write", "--enable-butter", "numericFields")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            items = {i["id"]: i for i in next(d for d in read_design(self.path)["documents"] if d["id"] == self.pcb)["items"]}
+            self.assertEqual(items["span"]["points"], ends(items))
+            return ends(items)
+        move = {"document_id": self.pcb, "component": "R1", "dx": 3, "dy": 1}
+        number = {"command": "butter.numericFields.set", "args": {"source": "3 mm", "target": {
+            "scope": "item", "documentId": self.pcb, "itemId": "b-R1", "path": ["x"]}}}
+        for tool, args in (("propose_placement", {"document_id": self.pcb, "scope": "all", "constraints": {"rip_up": True}, "seed": 3}),
                            ("place_support_components", {"document_id": self.pcb, "scope": "all"}),
-                           ("import_mcad_changes", {"document_id": self.pcb, "text": idf, "format": "idf", "accept": "all"})):
+                           ("import_mcad_changes", {"document_id": self.pcb, "text": idf, "format": "idf", "accept": "all"}),
+                           ("move_component", move), ("pipeline", {"steps": [{"tool": "move_component", "args": move}, {"tool": "annotate", "args": {}}]}),
+                           ("run_script", {"code": "await api.transaction('Move', tx => tx.update('b-R1', {x: 3, y: 4}));"}),
+                           ("run_command", number)):
             with self.subTest(tool):
                 write_design(self.path, design)
-                r = self.cli(tool, dict(args, mode="write"), "--allow-write")
-                self.assertEqual(r.returncode, 0, r.stderr)
-                items = {i["id"]: i for i in next(d for d in read_design(self.path)["documents"] if d["id"] == self.pcb)["items"]}
-                self.assertNotEqual(ends(items), before, "control: a part it stands on moved")
-                self.assertEqual(items["span"]["points"], ends(items))
+                self.assertNotEqual(write(tool, args), before, "control: a part it stands on moved")
+        # In a pipeline each step edits what the one before it left, whatever tool that was, and no step's move is lost.
+        then = {"tool": "move_component", "args": {"document_id": self.pcb, "component": "C2", "dx": 2, "dy": 2}}
+        for tool, args in (("run_command", number), ("move_component", {**move, "dy": 0}),
+                           ("run_script", {"code": "await api.transaction('Move', tx => tx.update('b-R1', {x: 3}));"})):
+            with self.subTest("pipeline", first=tool):
+                write_design(self.path, design)
+                r1, c2 = write("pipeline", {"steps": [{"tool": tool, "args": args}, then]})
+                self.assertNotEqual(r1, before[0])
+                self.assertEqual([round(v, 6) for v in c2], [round(v + 2, 6) for v in before[1]])
+        with self.subTest("apply_proposal"):
+            write_design(self.path, design)
+            r = self.cli("propose_component_edits", {"changes": [{"component_id": "b-R1", "field": "x", "value": 3}]})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            file = {"file": Path(json.loads(r.stdout)["proposal_file"]).name}
+            review = json.loads(self.cli("apply_proposal", file).stdout)
+            self.assertNotEqual(write("apply_proposal", {**file, **{k: review[k] for k in ("proposal_sha256", "source_sha256")}}), before)
+        moved = set()
+        for name, args, mode, must in self.cases():
+            on_track = {"ids", "track"} & set(args)  # this board has no tracks
+            if must and mode in ("plan", "proposal") and args.get("document_id") == self.pcb and name in C.COMMANDS and not on_track:
+                with self.subTest(command=name, args=args):
+                    write_design(self.path, design)
+                    if write("run_command", {"command": name, "args": args}) != before:
+                        moved.add(name)
+        self.assertGreaterEqual(moved, {"room", "align_to_grid", "swap_components"})
         write_design(self.path, design)
         was = next(d for d in read_design(self.path)["documents"] if d["id"] == self.pcb)["items"]
         r = self.cli("import_mcad_changes", {"document_id": self.pcb, "text": idf, "format": "idf", "mode": "write"}, "--allow-write")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(next(d for d in read_design(self.path)["documents"] if d["id"] == self.pcb)["items"], was, "filing proposals changes no object")
+        next(i for i in was if i["id"] == "span")["points"] = [[0, 0], [1, 1]]  # as another program left it
+        write_design(self.path, design | {"documents": [dict(d, items=was) if d["id"] == self.pcb else d for d in design["documents"]]})
+        saved = authored_files(self.dir)
+        r = self.cli("run_command", {"command": "set_hop_overs", "args": {"document_id": self.sch, "on": True}, "mode": "write"}, "--allow-write")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual({name for name, raw in authored_files(self.dir).items() if raw != saved.get(name) and name.endswith(".wpcb")}, set(),
+                         "an edit elsewhere leaves the board's file alone")
 
     def test_write_needs_allow_write_and_is_atomic(self):
         args = {"command": "set_grid", "mode": "write", "args": {"document_id": self.pcb, "grid": 0.5}}

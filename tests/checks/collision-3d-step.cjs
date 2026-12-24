@@ -675,28 +675,27 @@ function makeRigidFlexBoard(angle, items, lib, bendX = 50, radius = 2) {
   assert.ok(boardViol && u3Viol, "both Board and U3 enclosure violations present");
   assert.equal(boardViol.id, null, "Board-vs-Enclosure emits id: null");
   assert.equal(boardViol.otherId, null, "Board-vs-Enclosure emits otherId: null");
-  assert.equal(WaffleWaivers.canWaive(boardViol), false, "Board-vs-Enclosure is not waivable");
-  assert.equal(WaffleDRCWaivers.canWaive(boardViol), false, "DRCWaivers agrees Board-vs-Enclosure is not waivable");
-  assert.throws(() => WaffleWaivers.waive(project, boardViol, {doc}), /names no object/,
+  assert.equal(WaffleDRCWaivers.canWaive(boardViol), false, "Board-vs-Enclosure is not waivable");
+  assert.throws(() => WaffleWaivers.waive(project, WaffleDRCFindings.fromDRC(boardViol, doc), {doc}), /names no object/,
     "waiving Board-vs-Enclosure does not crash with 'no longer on the board'");
 
   // Distinct keys for flat vs folded vs board vs enclosure violations on the same component U3!
-  const kFoldEnc = WaffleChecks.fromDRC(u3Viol, doc.id).key;
-  const kFlatEnc = WaffleChecks.fromDRC({...u3Viol, folded: false, subject: {enclosure: "waiver-housing.step", clearanceKey: "enc:waiver-housing.step|flat"}}, doc.id).key;
-  const kFoldBoard = WaffleChecks.fromDRC({...u3Viol, enclosure: undefined, subject: {target: "board", folded: true, clearanceKey: "board|folded"}}, doc.id).key;
-  const kOtherEnc = WaffleChecks.fromDRC({...u3Viol, enclosure: "other.step", subject: {enclosure: "other.step", folded: true, clearanceKey: "enc:other.step|folded"}}, doc.id).key;
+  const kFoldEnc = WaffleDRCFindings.fromDRC(u3Viol, doc.id).key;
+  const kFlatEnc = WaffleDRCFindings.fromDRC({...u3Viol, folded: false, subject: {enclosure: "waiver-housing.step", clearanceKey: "enc:waiver-housing.step|flat"}}, doc.id).key;
+  const kFoldBoard = WaffleDRCFindings.fromDRC({...u3Viol, enclosure: undefined, subject: {target: "board", folded: true, clearanceKey: "board|folded"}}, doc.id).key;
+  const kOtherEnc = WaffleDRCFindings.fromDRC({...u3Viol, enclosure: "other.step", subject: {enclosure: "other.step", folded: true, clearanceKey: "enc:other.step|folded"}}, doc.id).key;
   assert.equal(new Set([kFoldEnc, kFlatEnc, kFoldBoard, kOtherEnc]).size, 4,
     "flat/folded/board/enclosure violations on the same component produce 4 distinct waiver keys");
 
   // Waiving U3 vs waiver-housing.step (folded) must NOT waive U3 vs folded board!
-  WaffleWaivers.waive(project, u3Viol, {doc, note: "checked"});
+  WaffleWaivers.waive(project, WaffleDRCFindings.fromDRC(u3Viol, doc), {doc, note: "checked"});
   const boardFake = {...u3Viol, enclosure: undefined, title: "U3 ↔ board (folded)", subject: {target: "board", folded: true, clearanceKey: "board|folded"}};
-  const matched = WaffleWaivers.match(project, [u3Viol, boardFake], {doc});
+  const matched = WaffleWaivers.match(project, [u3Viol, boardFake].map(v => WaffleDRCFindings.fromDRC(v, doc)), {doc});
   assert.equal(matched.waived.length, 1, "only the waived enclosure finding is waived");
   assert.equal(matched.active.length, 1, "component-vs-folded-board stays active");
-  // WaffleChecks.merge must keep component-vs-enclosure and component-vs-folded-board separate!
-  const merged = WaffleChecks.merge([WaffleChecks.fromDRC(u3Viol, doc.id), WaffleChecks.fromDRC(boardFake, doc.id)]);
-  assert.equal(merged.length, 2, "WaffleChecks.merge keeps distinct 3D clearance findings on the same component separate");
+  // WaffleFindings.merge must keep component-vs-enclosure and component-vs-folded-board separate!
+  const merged = WaffleFindings.merge([WaffleDRCFindings.fromDRC(u3Viol, doc.id), WaffleDRCFindings.fromDRC(boardFake, doc.id)]);
+  assert.equal(merged.length, 2, "WaffleFindings.merge keeps distinct 3D clearance findings on the same component separate");
 
   // drc-inspector displays BOTH U3 and enclosure name!
   const inspObjs = WaffleDRCInspector.objects(u3Viol);
@@ -794,7 +793,7 @@ function makeRigidFlexBoard(angle, items, lib, bendX = 50, radius = 2) {
 
 // 7.11 Pass-2 Finding #2: layout.componentClearance waivers stay non-stale on Online DRC!
 {
-  assert.equal(WaffleChecks.check("layout.componentClearance")?.incremental, "net",
+  assert.equal(WaffleFindings.check("layout.componentClearance")?.incremental, "net",
     "layout.componentClearance is registered as net-wide (batch-only)");
   const LID_ENC = makeStepSolids("OnlineWaiverEnc", [
     {name: "Lid", loops: [rectLoop(-5, -35, 105, 5)], z0: 2, z1: 4}
@@ -805,10 +804,10 @@ function makeRigidFlexBoard(angle, items, lib, bendX = 50, radius = 2) {
   const batchRes = DRC.batch(doc, defs, R.create(), {types: ["componentClearance"], project});
   const viol = batchRes.violations.find(v => v.type === "componentClearance" && v.id);
   assert.ok(viol, "batch DRC reports componentClearance violation on U1");
-  WaffleWaivers.waive(project, viol, {doc, note: "verified mechanically"});
+  WaffleWaivers.waive(project, WaffleDRCFindings.fromDRC(viol, doc), {doc, note: "verified mechanically"});
 
   WaffleChecks.clear();
-  const adapt = v => WaffleChecks.fromDRC(v, doc.id);
+  const adapt = v => WaffleDRCFindings.fromDRC(v, doc.id);
   // Online DRC pass publishes drc (pending:false) and drc-net (batch:false): waiver must NOT turn stale!
   WaffleChecks.publish(doc.id, "drc", [], adapt, {pending: false});
   WaffleChecks.publish(doc.id, "drc-net", [], adapt, {batch: false});

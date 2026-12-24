@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleFlexTransfer && typeof require === "function") require("../pcb-stackup/flex-transfer.js");
 // Eagle 6–9 importer: XML .sch schematics and .brd boards, read from the
 // publicly documented eagle.dtd. Eagle works in millimetres with Y up and
 // counter-clockwise angles; Waffle is Y down with clockwise angles, so a point
@@ -885,6 +886,18 @@ globalThis.WaffleEagleImport = (() => {
     }
     return {footprint: {name: pkg.attrs.name, pads, shapes}, pads, shapes, ties, label};
   }
+  // The build-up of the design rules: mtCopper and mtIsolate give each copper layer's thickness and the
+  // isolation below it by EAGLE layer number, and layerSetup joins two layers with "*" (a core) or "+" (a
+  // prepreg). null when the rules leave a thickness of these copper layers out.
+  function stackOf(dr, copper) {
+    const list = key => String(dr[key] || "").trim().split(/\s+/).map(length), cu = list("mtCopper"), iso = list("mtIsolate"), ok = v => v > 0 && v < 10;
+    const setup = /** @type {string[]} */ (String(dr.layerSetup || "").replace(/\[\d+:|:\d+\]/g, "").match(/\d+|[*+]/g) || []);
+    if (!copper.every((n, i) => setup.includes(String(n)) && ok(cu[n - 1]) && (i === copper.length - 1 || ok(iso[n - 1])))) return null;
+    const stack = {...WaffleStackup.build(copper.map(() => "Signal")), source: "Eagle"}, gaps = stack.layers.filter(l => l.type === "Dielectric");
+    stack.layers.filter(WaffleStackup.isCopper).forEach((l, i) => { l.thickness = cu[copper[i] - 1]; });
+    gaps.forEach((l, i) => Object.assign(l, WaffleStackup.blank(setup[setup.indexOf(String(copper[i])) + 1] === "+" ? "Prepreg" : "Core", l.name), {thickness: iso[copper[i] - 1]}));
+    return stack;
+  }
   function readBoard(name, root, evidence) {
     const notes = F().notebook(), defs = F().definitions(), drawing = path(root, "eagle", "drawing"), brd = kid(drawing, "board");
     if (!brd) throw Error("This Eagle file contains no board.");
@@ -912,10 +925,13 @@ globalThis.WaffleEagleImport = (() => {
     // Inner copper layers keep their stack order.
     const used = new Set();
     const note = l => { if (l >= 2 && l <= 15) used.add(l); };
+    for (const l of String(dr.layerSetup || "").match(/\d+/g) || []) note(+l);
     for (const e of [...kids(kid(brd, "plain"), "wire"), ...kids(kid(brd, "signals"), "signal").flatMap(s => [...kids(s, "wire"), ...kids(s, "polygon")])]) note(+e.attrs.layer);
     for (const v of kids(kid(brd, "signals"), "signal").flatMap(s => kids(s, "via"))) for (const l of String(v.attrs.extent || "1-16").split("-")) note(+l);
     const inner = [...used].sort((a, b) => a - b);
-    const layerOf = n => n === 1 ? "Top" : n === 16 ? "Bottom" : n >= 2 && n <= 15 ? "Inner " + (inner.indexOf(n) + 1) : Object.hasOwn(TECH, n) ? TECH[n] : null;
+    // The designer's own layers are 100 and up.
+    const own = F().ownLayers(n => kids(kid(drawing, "layers"), "layer").find(l => +l.attrs.number === n)?.attrs.name || "Eagle layer " + n);
+    const layerOf = n => n === 1 ? "Top" : n === 16 ? "Bottom" : n >= 2 && n <= 15 ? "Inner " + (inner.indexOf(n) + 1) : Object.hasOwn(TECH, n) ? TECH[n] : n >= 100 ? own.key(n) : null;
     // Pads that carry a signal, per element (a closed jumper's bridge pad carries none).
     const contacts = new Map();
     for (const s of kids(kid(brd, "signals"), "signal")) for (const c of kids(s, "contactref")) {
@@ -1107,7 +1123,14 @@ globalThis.WaffleEagleImport = (() => {
     const ruleSet = kid(brd, "designrules")?.attrs.name;
     if (ruleSet) notes.add("The Eagle design rule set name " + JSON.stringify(ruleSet.slice(0, 80)) + " is not kept");
     const layers = String(dr.layerSetup || "");
-    if (layers) notes.add("Eagle layer setup " + layers + " imported as " + (2 + inner.length) + " copper layers; set the stack thicknesses in Layer Stack Manager");
+    const stack = stackOf(dr, [1, ...inner, 16]);
+    if (stack) {
+      doc.stackup = stack;
+      notes.add("Eagle layer setup " + layers + " imported as " + (2 + inner.length) + " copper layers with the copper and isolation thicknesses of the design rules. Eagle files name no dielectric material, so FR-4 is assumed; set it in the Layer Stack Manager");
+      if (evidence) for (const key of ["mtCopper", "mtIsolate"]) evidence.use(ruleSources.get(key), null, "The thicknesses of the copper layers in use are kept in the layer stack.");
+    } else if (layers) notes.add("Eagle layer setup " + layers + " imported as " + (2 + inner.length) + " copper layers; set the stack thicknesses in Layer Stack Manager");
+    own.name(doc);
+    for (const n of WaffleFlexTransfer.importNotes(doc, defs.list, "Eagle")) notes.add(n);
     // Pour the signal polygons on first inspection (WafflePolygonPour.adopt), so they count for connectivity.
     if (doc.items.some(i => i.kind === "polygon" && i.net)) doc.pcbDrawing = {annotations: {}, ...doc.pcbDrawing, sourceFill: "pour"};
     doc.notes = notes.list();
