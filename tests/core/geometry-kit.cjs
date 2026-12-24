@@ -9,7 +9,7 @@ require("../../app/packages/drc/rules.js");
 require("../../app/kernel/model/signals.js");
 require("../../app/kernel/geometry/board-shape-core.js");
 require("../../app/shared/geometry-graphics/vectorize.js");
-require("../../app/kernel/records/waivers.js");
+require("../../app/kernel/findings/waivers.js");
 require("../../app/shared/parsers/altium-records.js");
 const K = WaffleGeometry;
 let seed = 0x6b17;

@@ -1,12 +1,14 @@
 "use strict";
 
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../../kernel/geometry/resolved-geometry-curves.js");
+if (!globalThis.WaffleLayers && typeof require === "function") require("../../kernel/model/layers.js");
 
 // The 2D board view uses copper, overlay and drill colors by layer. These
 // display preferences never alter the design geometry or the source document.
 // Defaults follow Altium Designer's 2D color scheme; a user's overrides from
 // View Configuration (Ctrl+L) are kept per browser in localStorage.
 globalThis.WafflePCBAppearance = (() => {
+  const {index,onLayer,padLayer,shapeLayer,overlay}=globalThis.WaffleLayers;
   const STORE="atrium.pcbView.v1";
   // Altium Designer default 2D layer colors.
   const defaultColors=Object.freeze({
@@ -43,12 +45,6 @@ globalThis.WafflePCBAppearance = (() => {
   // import and reset carry both. Layers at 1 are absent.
   const layerOpacity={};
   const LAYER="layer:",layerKey=k=>typeof k==="string"&&k.startsWith(LAYER)&&k.length>LAYER.length&&k.length<80;
-  const names={Top:"Top Layer",Bottom:"Bottom Layer",Silk:"Top Overlay","Bottom silk":"Bottom Overlay",Multi:"Multi-Layer",
-    "Top mask":"Top Solder","Bottom mask":"Bottom Solder","Top paste":"Top Paste","Bottom paste":"Bottom Paste",
-    Keepout:"Keep-Out Layer",Mechanical:"Mechanical 1","Drill guide":"Drill Guide","Drill drawing":"Drill Drawing"};
-  const copperIndices=new Map([["Top",0],["Bottom",127]]);
-  for(let i=1;i<=126;i++)copperIndices.set("Inner "+i,i);
-  const index=layer=>copperIndices.get(layer)??-1;
   const hex=/^#[0-9a-f]{6}$/;
   function defaultColor(layer){
     if(Object.hasOwn(themeLayers,layer))return themeLayers[layer];
@@ -65,98 +61,71 @@ globalThis.WafflePCBAppearance = (() => {
     const own=overrides.colors[layer];
     return own || defaultColor(layer);
   }
-  function name(layer){
-    if(names[layer])return names[layer];
-    const mid=index(layer);
-    if(mid>0)return "Mid-Layer "+mid;
-    return layer;
-  }
-  // The layer keys a board's objects may use, given its copper (WaffleStackup.copperLayers): the copper, the fixed keys
-  // above and Mechanical 2 to 32 (Mechanical is Mechanical 1). canonicalLayer maps a key in any case, its display name
-  // (Top Paste, Top Overlay, Mid-Layer 2) or that name without spaces and hyphens (MultiLayer) to the key, else null.
-  // Altium's MECHANICAL17 to MECHANICAL32, which its import keeps under that source name (pcb-import.js highMechanical),
-  // stay as they are: Mechanical 17 to 19 are other formats' adhesive, margin and glue layers.
-  const layerKeys=copper=>[...copper,...Object.keys(names).filter(k=>index(k)<0),...Array.from({length:31},(_,i)=>"Mechanical "+(i+2))];
-  function canonicalLayer(value,copper){
-    if(/^MECHANICAL(1[7-9]|2\d|3[0-2])$/.test(value))return value;
-    const flat=s=>String(s).replace(/[\s_-]/g,"").toLowerCase(),want=flat(value);
-    return layerKeys(copper).find(k=>flat(k)===want||flat(name(k))===want)??null;
-  }
-  // Persistence and change notification.
+  // Persistence and change notification. A worker has no store: it is sent the colours it needs.
   const listeners=new Set();
-  function save(){
-    try{globalThis.localStorage?.setItem(STORE,JSON.stringify(overrides));}catch{}
-  }
-  function load(){
-    let raw=null;
-    try{raw=globalThis.localStorage?.getItem(STORE);}catch{}
-    if(!raw)return;
-    let data;try{data=JSON.parse(raw);}catch{return;}
-    if(!data || typeof data!=="object")return;
+  const shared=globalThis.WaffleShared?.(STORE,{changed:()=>notify("reset"),text:()=>JSON.stringify(overrides),read(text){
+    const data=JSON.parse(text||"{}");if(!data || typeof data!=="object")throw Error("These are not layer colours.");
+    clear();
     for(const [k,v] of Object.entries(data.colors||{}))if(typeof v==="string"&&hex.test(v))overrides.colors[k]=v;
-    for(const [k,v] of Object.entries(data.system||{}))if(Object.hasOwn(defaultSystem,k)&&typeof v==="string"&&hex.test(v)){overrides.system[k]=v;system[k]=v;}
-    themeSync(false);
+    for(const [k,v] of Object.entries(data.system||{}))if(Object.hasOwn(defaultSystem,k)&&typeof v==="string"&&hex.test(v))overrides.system[k]=v;
     for(const [k,v] of Object.entries(data.opacity||{})){
-      if(!Number.isFinite(v))continue;
-      const o=Math.max(0,Math.min(1,v));
-      if(Object.hasOwn(defaultOpacity,k)){overrides.opacity[k]=o;opacity[k]=o;}
-      else if(layerKey(k)&&o<1){overrides.opacity[k]=o;layerOpacity[k.slice(LAYER.length)]=o;}
+      const o=Number.isFinite(v)?Math.max(0,Math.min(1,v)):1;
+      if(Object.hasOwn(defaultOpacity,k)?Number.isFinite(v):layerKey(k)&&o<1)overrides.opacity[k]=o;
     }
+    derive();
+  }});
+  function clear(){for(const own of Object.values(overrides))for(const k of Object.keys(own))delete own[k];}
+  // What shows: the user's own values over the theme's and the defaults.
+  function derive(){
+    themeSync(false);
+    for(const k of Object.keys(defaultOpacity))opacity[k]=overrides.opacity[k]??defaultOpacity[k];
+    for(const k of Object.keys(layerOpacity))delete layerOpacity[k];
+    for(const [k,o] of Object.entries(overrides.opacity))if(layerKey(k))layerOpacity[k.slice(LAYER.length)]=o;
   }
-  function changed(kind){
-    save();
+  function notify(kind){
     for(const fn of listeners){try{fn(kind);}catch{}}
     try{
       if(typeof globalThis.dispatchEvent==="function"&&typeof CustomEvent==="function")
         globalThis.dispatchEvent(new CustomEvent("atrium-pcb-appearance",{detail:{kind}}));
     }catch{}
   }
+  function change(kind,edit){
+    const run=()=>{edit();derive();};
+    if(shared)shared.change(run);else run();
+    notify(kind);return true;
+  }
+  const setOwn=(own,key,value,usual)=>{if(value===usual)delete own[key];else own[key]=value;};
   function setColor(layer,value){
     value=String(value||"").toLowerCase();
     if(!hex.test(value))return false;
-    if(value===defaultColor(layer))delete overrides.colors[layer];else overrides.colors[layer]=value;
-    changed("color");return true;
+    return change("color",()=>setOwn(overrides.colors,layer,value,defaultColor(layer)));
   }
   function setSystem(key,value){
     value=String(value||"").toLowerCase();
     if(!Object.hasOwn(defaultSystem,key)||!hex.test(value))return false;
-    system[key]=value;
-    if(value===baseSystem(key))delete overrides.system[key];else overrides.system[key]=value;
-    changed("system");return true;
+    return change("system",()=>setOwn(overrides.system,key,value,baseSystem(key)));
   }
   function setOpacity(key,value){
     if(layerKey(key))return setLayerOpacity(key.slice(LAYER.length),value);
     if(!Object.hasOwn(defaultOpacity,key)||!Number.isFinite(+value))return false;
-    const v=Math.max(0,Math.min(1,+value));opacity[key]=v;
-    if(v===defaultOpacity[key])delete overrides.opacity[key];else overrides.opacity[key]=v;
-    changed("opacity");return true;
+    return change("opacity",()=>setOwn(overrides.opacity,key,Math.max(0,Math.min(1,+value)),defaultOpacity[key]));
   }
   function setLayerOpacity(layer,value){
     if(typeof layer!=="string"||!layer||layer.length>=80-LAYER.length||!Number.isFinite(+value))return false;
-    const v=Math.max(0,Math.min(1,+value));
-    if(v===1){delete layerOpacity[layer];delete overrides.opacity[LAYER+layer];}
-    else{layerOpacity[layer]=v;overrides.opacity[LAYER+layer]=v;}
-    changed("opacity");return true;
+    return change("opacity",()=>setOwn(overrides.opacity,LAYER+layer,Math.max(0,Math.min(1,+value)),1));
   }
   const layerAlpha=layer=>layerOpacity[layer]??1;
-  function reset(){
-    for(const k of Object.keys(overrides.colors))delete overrides.colors[k];
-    for(const k of Object.keys(overrides.system))delete overrides.system[k];
-    for(const k of Object.keys(overrides.opacity))delete overrides.opacity[k];
-    for(const k of Object.keys(layerOpacity))delete layerOpacity[k];
-    for(const k of Object.keys(defaultSystem))system[k]=baseSystem(k);Object.assign(opacity,defaultOpacity);
-    changed("reset");
-  }
+  function reset(){change("reset",clear);}
   function onChange(fn){listeners.add(fn);return ()=>listeners.delete(fn);}
   // Replace the theme's system colours; unknown keys and non-hex values are ignored.
   // Notifies ("theme") only when an effective colour changed.
-  function themeSync(notify){
+  function themeSync(tell){
     let moved=false;
     for(const k of Object.keys(defaultSystem)){
       const v=overrides.system[k]??baseSystem(k);
       if(system[k]!==v){system[k]=v;moved=true;}
     }
-    if(moved&&notify)changed("theme");
+    if(moved&&tell)notify("theme");
     return moved;
   }
   function setThemeBase(palette){
@@ -168,7 +137,7 @@ globalThis.WafflePCBAppearance = (() => {
       const c=String(v||"").toLowerCase();
       if(Object.hasOwn(defaultSystem,k)&&hex.test(c))themeBase[k]=c;
     }
-    const moved=themeSync(true);if(layersMoved&&!moved)changed("theme");return moved||layersMoved;
+    const moved=themeSync(true);if(layersMoved&&!moved)notify("theme");return moved||layersMoved;
   }
   // Render with another theme's colours (theme thumbnails): no events, nothing saved, user overrides ignored.
   function withPalette(palette,fn){
@@ -185,7 +154,7 @@ globalThis.WafflePCBAppearance = (() => {
   const isCustomSystem=key=>Object.hasOwn(overrides.system,key);
   const isCustom=layer=>Object.hasOwn(overrides.colors,layer);
   try{setThemeBase(globalThis.WaffleTheme?.canvasPalette?.("pcb"));}catch{}
-  load();
+  shared?.sync();
 
   // A row selects geometry fields; the authored pad and its drill remain unchanged.
   const hasPadRows=p=>!!(p.padStack && p.stackMode && p.stackMode!=="simple");
@@ -226,31 +195,6 @@ globalThis.WafflePCBAppearance = (() => {
     if(!(p.drill>0))return land;
     return {...globalThis.WafflePackedBoard.plain(p),w:p.drill,h:p.drill,shape:"round",holeOnly:true};
   }
-  const padLayer=(item,p)=>p.layer || (p.kind==="via"||p.drill>0?"Multi":item?.layer||"Top");
-  const boardLayer=i=>i.layer || (i.kind==="via" || i.kind==="pad"?padLayer(null,i):i.kind==="label"?"Silk":"Top");
-  const overlay=item=>item.layer==="Bottom"?"Bottom silk":"Silk";
-  const shapeLayer=(item,s)=>s.layer || (s.style==="package"?"Mechanical":s.style==="silk"?overlay(item):item.layer||"Top");
-  function copperInterval(from,to,lookup=index){
-    const a=lookup(from),b=lookup(to);
-    return [Math.min(a,b),Math.max(a,b)];
-  }
-  function copperSpan(item, lookup=index, last=127){
-    if(item?.fromLayer==null && item?.toLayer==null)return [0,last];
-    const span=copperInterval(item.fromLayer,item.toLayer,lookup);
-    return span[0]>=0 && span[0]!==span[1] ? span : null;
-  }
-  function onLayer(layer,active,item){
-    if(layer===active)return true;
-    const c=index(active);
-    if(layer!=="Multi" || c<0)return false;
-    const span=copperSpan(item);
-    return span!==null && span[0]<=c && c<=span[1];
-  }
-  function throughSpan(p){
-    const span=copperSpan(p);
-    return span?.[0]===0 && span[1]===127;
-  }
-  const partialSpan=p=>index(p.fromLayer)>=0 && index(p.toLayer)>=0 && !throughSpan(p);
   function visible(layer,item,opts){
     if (opts.visibleLayers && (!opts.visibleLayers.includes(layer) || layer==="Multi" && item && !onLayer(layer,opts.layer,item))) return false;
     return !opts.hidden?.has(layer) && (opts.layerMode!=="single" || onLayer(layer,opts.layer||"Top",item));
@@ -612,8 +556,6 @@ globalThis.WafflePCBAppearance = (() => {
   const KEEPOUT_RESTRICTIONS=Object.freeze([
     ["track","Tracks"],["via","Vias"],["copper","Copper pours"],["smdPad","SMD pads"],["throughPad","Through-hole pads"]
   ]);
-  // (Text on the Keep-Out Layer is text: it keeps nothing out.)
-  const isKeepout=item=>!!item&&(item.keepout===true||item.layer==="Keepout"||/^keep-?out/i.test(item.layer||""))&&item.kind!=="part"&&item.kind!=="label";
   const keepoutMask=item=>{const v=item?.keepoutRestrictions;return Number.isInteger(v)&&v>=0&&v<=31?v:31;};
   function toggleKeepoutBit(items,key,on){
     const bit=Waffle.keepoutBits[key];
@@ -631,8 +573,8 @@ globalThis.WafflePCBAppearance = (() => {
     const v=span-.2>d?Math.min(d*2,span-.2):d*2;
     return Math.round(v*1e6)/1e6+0;
   }
-  return Object.freeze({sourceLabelRows,sourceLabels,annotationText,annotationVisible,partText,partTextLayers,partBounds,paintPads,localBounds,placeText,textAnchors,textJustification,textMirrored,color,name,layerKeys,canonicalLayer,system,index,order,layerRank,topRank:TOP_RANK,displayPad,padGeometry,padPolygon,padCenter,footprintPlacement,padTurn,padDrillCore,padNet,padPlated,padCaption,padCaptionMinPx,readDefinition,copperInterval,copperSpan,throughSpan,partialSpan,padLayer,hasPadRows,padPlanes,boardLayer,shapeLayer,overlay,traceOpenings,curvedRegion,shapeStrokeWidth,boardStrokeWidth,onLayer,visible,ink,viaInk,footprintLayers,
-    KEEPOUT_RESTRICTIONS,isKeepout,keepoutMask,toggleKeepoutBit,PAD_DIM_FIELDS,defaultSlotLength,
+  return Object.freeze({sourceLabelRows,sourceLabels,annotationText,annotationVisible,partText,partTextLayers,partBounds,paintPads,localBounds,placeText,textAnchors,textJustification,textMirrored,color,system,order,layerRank,topRank:TOP_RANK,displayPad,padGeometry,padPolygon,padCenter,footprintPlacement,padTurn,padDrillCore,padNet,padPlated,padCaption,padCaptionMinPx,readDefinition,hasPadRows,padPlanes,traceOpenings,curvedRegion,shapeStrokeWidth,boardStrokeWidth,visible,ink,viaInk,footprintLayers,
+    KEEPOUT_RESTRICTIONS,keepoutMask,toggleKeepoutBit,PAD_DIM_FIELDS,defaultSlotLength,
     defaultColor,defaultSystem,defaultOpacity,opacity,layerOpacity,layerAlpha,setLayerOpacity,setColor,setSystem,setOpacity,reset,onChange,isCustom,
     setThemeBase,withPalette,themeLayerColors,baseSystem,isCustomSystem,themeBase:()=>({...themeBase}),group,systemNames,storageKey:STORE});
 })();

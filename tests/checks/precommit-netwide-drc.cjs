@@ -359,7 +359,7 @@ test("WaffleDRC.checkNets matches WaffleDRC.batch across all net-wide rules and 
 
 test("incremental net-wide DRC via S.nets, WaffleDRCWorker, WaffleDRCView, and drc-net publication (plus waiver safety & checkNet)", async () => withClean(async () => {
   const {project, doc, defs, rules} = buildNetWideBoard();
-  doc.drcWaivers = [{id: "w_cc", key: K.keyOf("layout.componentClearance", "Enc", ["p_smt"], "enc:box|flat"), check: "layout.componentClearance", holds: "always"}];
+  doc.drcWaivers = [{id: "w_cc", key: WaffleFindings.keyOf("layout.componentClearance", "Enc", ["p_smt"], "enc:box|flat"), check: "layout.componentClearance", holds: "always"}];
   U.touch(project); U.sync(project);
   const host = makeHost({project, doc, defs, selection: new Set(["t_lb"])});
   const fullBatch = () => D.batch(doc, defs, rules, {project, types: R.NET_SCOPED_TYPES}).violations;
@@ -689,22 +689,11 @@ test("schematic-only edit invalidation, NET_SCOPED_TYPES recompile, netSubDocume
   const unroutedRes = D.batch(sub, bridgeProj.defs, bridgeProj.rules, {project: bridgeProj.project, types: ["unrouted"]});
   assert.equal(unroutedRes.violations.filter(v => v.type === "unrouted").length, 0, "unassigned track touching N_BR pads bridges unrouted cleanly inside netSubDocument");
 
-  if (globalThis.WaffleWaivers) {
-    const wProj = makeBoardProject("WaiverSpaces", [twoPadDef], {
-      items: [part("wu1", "d_two", "U1", 0, 0, {"1": "CLK 25M", "2": "CLK 25M"}), via("wv1", "CLK 25M", 5, 0)]
-    }, R.defaults());
-    const vVia = {type: "viaCount", id: "wv1", title: "Net CLK 25M has 4 vias (max 2)", at: [5, 0]};
-    const vFab = {type: "fabricationTestpointUsage", id: "wu1", title: "Net CLK 25M missing fabrication testpoint", at: [0, 0]};
-    const origChecks = globalThis.WaffleChecks;
-    try {
-      const viaKeyChecks = K.fromDRC(vVia, wProj.doc).key, fabKeyChecks = K.fromDRC(vFab, wProj.doc).key;
-      globalThis.WaffleChecks = undefined;
-      WaffleWaivers.waive(wProj.project, vVia, {doc: wProj.doc, holds: "always"});
-      WaffleWaivers.waive(wProj.project, vFab, {doc: wProj.doc, holds: "always"});
-      assert.equal(wProj.doc.drcWaivers[0].key, viaKeyChecks, "waivers.js fallback key aligns with checks.js for viaCount with spaces");
-      assert.equal(wProj.doc.drcWaivers[1].key, fabKeyChecks, "waivers.js fallback key aligns with checks.js for fabricationTestpointUsage with spaces");
-    } finally { globalThis.WaffleChecks = origChecks; }
-  }
+  // A net's own words are its key: one with spaces is read whole from the title.
+  const spaced = title => WaffleDRCFindings.fromDRC({type: "viaCount", id: "wv1", title, at: [5, 0]}, "b").key;
+  assert.equal(spaced("Net CLK 25M has 4 vias (max 2)"), WaffleFindings.keyOf("layout.viaCount", "", [], "net:CLK 25M"));
+  assert.equal(WaffleDRCFindings.fromDRC({type: "fabricationTestpointUsage", ruleName: "R", id: "z", title: "Net CLK 25M missing fabrication testpoint"}, "b").key,
+    "layout.fabricationTestpointUsage:23a65fb6c9a7a17c", "saved with waivers");
 
   const pEmit = R.create();
   pEmit.diffPairs = [{name: "DP", positive: "DP_P", negative: "DP_N"}];
@@ -752,6 +741,29 @@ test("schematic-only edit invalidation, NET_SCOPED_TYPES recompile, netSubDocume
 }));
 
 // ------------------------------------------------------------------ Part 3: Perf & correctness regressions (Array selection, query lookup, waiver churn, netIndex)
+
+test("a waived finding marked beside the drag stays waived, however far its objects lie", () => withClean(() => {
+  if (!globalThis.WaffleDRCWaivers) require(appFile("drc-waivers.js"));
+  const {project, doc, defs} = makeBoardProject("WaivedDrag", [], {items: [
+    {id: "line", kind: "graphic", layer: "Silk", width: .15, points: [[20.1, -1], [20.1, 1]]}, {id: "wide", kind: "pad", layer: "Top", number: "1", net: "N", x: 0, y: 0, w: 40, h: 4, shape: "rect"}, {id: "by", kind: "pad", layer: "Top", number: "2", net: "N", x: 0, y: 9, w: .4, h: .4, shape: "rect"}
+  ]}, R.create({clearance: .2}));
+  U.touch(project); U.sync(project);
+  const host = makeHost({project, doc, defs, selection: new Set(["by"])}), found = startOnline(host, doc).violations.find(v => v.type === "silkToMask");
+  assert.deepEqual([found.id, found.otherId, found.otherAt], ["line", "wide", [0, 0]]);
+  WaffleDRCWaivers.add(doc, found); V.refresh();
+  // (what the canvas is given to draw)
+  const waived = () => {
+    const M = globalThis.WaffleDRCMarkers; let drawn = [];
+    globalThis.WaffleDRCMarkers = {...M, renderFor: (host, d, active, more) => { drawn = more.waived || []; return null; }};
+    try { for (const fn of host.renderers) fn(doc); } finally { globalThis.WaffleDRCMarkers = M; }
+    return drawn.map(v => [v.type, v.id, v.otherId]);
+  };
+  assert.deepEqual(waived(), [["silkToMask", "line", "wide"]]);
+  const by = doc.items[2], drag = {kind: "move", translation: {affected: [by]}};
+  beginDrag(host, drag); by.y = .5; host.emit("move-preview", drag); V.previewDrag({doc});
+  assert.deepEqual(waived(), [["silkToMask", "line", "wide"]], "during the drag");
+  assert.ok(!V.violations(doc.id).some(v => v.type === "silkToMask"));
+}));
 
 test("Array host.selection() works for pre-translation multi-item dragItems and Run DRC on Net", async () => withClean(async () => {
   const r = R.create({clearance: 0.2});
@@ -825,7 +837,7 @@ test("preview uses opts.query without scanning doc.items, reuses field:layer com
   const host = makeHost({project, doc, defs, selection: ["t_dp_p"], view: fakeView});
   startOnline(host, doc);
   if (globalThis.WaffleWaivers) {
-    WaffleWaivers.waive(project, {type: "width", id: "t_far", actual: 0.1, required: 0.2}, {doc, holds: "always"});
+    WaffleWaivers.waive(project, WaffleDRCFindings.fromDRC({type: "width", id: "t_far", actual: 0.1, required: 0.2}, doc), {doc, holds: "always"});
     U.sync(project); checkNow(doc);
     const splitLengths = [], origWaivers = globalThis.WaffleDRCWaivers;
     globalThis.WaffleDRCWaivers = {...origWaivers, split: (d, list) => { splitLengths.push(list.length); return origWaivers.split(d, list); }};

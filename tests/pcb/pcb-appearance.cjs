@@ -4,7 +4,7 @@ globalThis.CFB=require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 // View Configuration overrides persist in localStorage; isolate the test from any real store.
 const store=new Map(),storage={getItem:k=>store.has(k)?store.get(k):null,setItem:(k,v)=>store.set(k,String(v)),removeItem:k=>store.delete(k)};
 Object.defineProperty(globalThis,"localStorage",{value:storage,configurable:true,writable:true});
-for(const m of ["model","source-file","pcb-import","altium-rules","io","spatial","connectivity","pcb-appearance","canvas"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+for(const m of ["theme","model","source-file","pcb-import","altium-rules","io","spatial","connectivity","pcb-appearance","canvas"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const PCB=WafflePCBAppearance;
 function recorder(){
   const marks=[],stack=[];let path=[];
@@ -62,7 +62,7 @@ render({hidden:new Set(["Multi","Silk"])});assert.equal(holeAt(),-1);assert.equa
   const string={id:"text",kind:"label",text:"Artwork",x:1,y:1,size:.6};
   const via={...through,layer:undefined};
   const smd={...pad,kind:"pad",layer:undefined},drilled={...smd,drill:.3};
-  assert.deepEqual([string,via,smd,drilled,{...via,layer:"Inner 1"}].map(PCB.boardLayer),["Silk","Multi","Top","Multi","Inner 1"]);
+  assert.deepEqual([string,via,smd,drilled,{...via,layer:"Inner 1"}].map(WaffleLayers.boardLayer),["Silk","Multi","Top","Multi","Inner 1"]);
   assert.ok(PCB.layerRank("Inner 1",{layer:"Top"})>PCB.layerRank("Inner 126",{layer:"Top"}));
   assert.ok(PCB.layerRank("Inner 1",{layer:"Top",flipped:true})<PCB.layerRank("Inner 126",{layer:"Top",flipped:true}));
   mixed.items=[placed,trace("mechanical",.5,"Mechanical 2"),string,trace("mask-b",0,"Bottom mask"),trace("mask-t",0,"Top mask"),top,bottom,via];
@@ -118,7 +118,7 @@ assert.equal(PCB.system.board,"#000000");assert.equal(PCB.system.selection,"#fff
 const inks=[...Object.keys(altium),"Keepout","Mechanical","Mechanical 2","Drill guide","Drill drawing",...Array.from({length:6},(_,i)=>"Inner "+(i+1))].map(PCB.color);
 for(const key of ["selection","dim","hole","padHole","board","workspace","connection","boardGrid","boardGridCoarse"])assert.ok(!inks.includes(PCB.system[key]),key);
 assert.equal(new Set(Object.values(PCB.system)).size,Object.keys(PCB.system).length,"system colors are distinct");
-assert.equal(PCB.name("Inner 2"),"Mid-Layer 2");assert.equal(PCB.group("Inner 2"),"Signal Layers");
+assert.equal(WaffleLayers.name("Inner 2"),"Mid-Layer 2");assert.equal(PCB.group("Inner 2"),"Signal Layers");
 assert.equal(PCB.group("Mechanical 13"),"Mechanical Layers");assert.equal(PCB.group("Top mask"),"Other Layers");
 // Ratsnest is Altium's thin solid connection line.
 const unrouted=Waffle.sheet("pcb","Unrouted");

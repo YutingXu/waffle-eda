@@ -53,7 +53,7 @@ globalThis.WaffleThemeEditor = (() => {
   function open(id = T.effectivePreset()) {
     if (!doc?.body) return null;
     if (ui?.d.open) { render(); preview(); return ui.d; }
-    state = {snapshot: T.get(), ...startFrom(id === Lib().PREVIEW_ID ? "dark" : id), dirty: false};
+    state = {...startFrom(id === Lib().PREVIEW_ID ? "dark" : id), dirty: false};
     build(); render(); preview();
     return ui.d;
   }
@@ -127,7 +127,7 @@ globalThis.WaffleThemeEditor = (() => {
     sections.push(section("PCB canvas", L.SYSTEM.map(k => row(sysNames[k] || k, "pcb." + k, () => d.canvas.pcb.system[k], v => { if (v) d.canvas.pcb.system[k] = v; else delete d.canvas.pcb.system[k]; }, () => baseR().canvas.pcb.system[k], k))));
     const layers = ["Top", "Bottom", ...Array.from({length: 12}, (_, i) => "Inner " + (i + 1)), "Silk", "Bottom silk", "Multi", "Top mask", "Bottom mask", "Top paste", "Bottom paste", "Keepout", "Mechanical"]; // i18n-ignore: layer names
     const P = globalThis.WafflePCBAppearance;
-    sections.push(section("PCB layers", layers.map(k => row(P?.name?.(k) || k, "layer." + k, () => d.canvas.pcb.layers[k], v => { if (v) d.canvas.pcb.layers[k] = v; else delete d.canvas.pcb.layers[k]; },
+    sections.push(section("PCB layers", layers.map(k => row(WaffleLayers.name(k), "layer." + k, () => d.canvas.pcb.layers[k], v => { if (v) d.canvas.pcb.layers[k] = v; else delete d.canvas.pcb.layers[k]; },
       () => baseR().canvas.pcb.layers[k] || P?.defaultColor?.(k) || "#808080", k))));
     sections.push(section("Schematic canvas", ["workspace", "paper", "grid"].map(k => row(t({workspace: "Workspace", paper: "Sheet", grid: "Sheet grid"}[k]), "sch." + k, () => d.canvas.sch[k], v => { if (v) d.canvas.sch[k] = v; else delete d.canvas.sch[k]; }, () => baseR().canvas.sch[k]))));
     sections.push(section("Scripting console syntax", L.SYNTAX.map(k => row(k, "syntax." + k, () => d.syntax[k], v => { if (v) d.syntax[k] = v; else delete d.syntax[k]; }, () => baseR().syntax[k]))));
@@ -191,7 +191,7 @@ globalThis.WaffleThemeEditor = (() => {
       try { host()?.info?.(t("themes.theme_saved_name", {name: state.doc.name})); } catch {}
     } catch (e) { status(e.message, true); return false; }
   }
-  function cancel() { try { T.set(state.snapshot, {reason: "revert"}); } catch {} }
+  function cancel() { T.revert(); }
   function exportTheme() {
     try {
       const text = JSON.stringify(Lib().flatten(tidy(state.doc)), null, 2) + "\n", name = (state.doc.name || "theme").toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".waffle-theme.json";

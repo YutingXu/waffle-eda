@@ -42,10 +42,10 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Mod+A` | Select all | Always | macOS: Select All. |
 | `Mod+Shift+A` | Deselect all | Always | Deselect (Illustrator, Affinity). |
 | `Mod+D` | Duplicate | Always | Figma, Sketch: Duplicate. |
-| `Backspace` | Delete selection | Not placing, something selected | Delete the selection; while routing, retract the last click. |
-| `Delete` | Delete selection | Not placing, something selected | As Backspace. |
-| `Backspace` | Retract last routing click | While routing | Delete the selection; while routing, retract the last click. |
-| `Delete` | Retract last routing click | While routing | As Backspace. |
+| `Backspace` | Retract last routing click | While routing or while drawing corners | Delete the selection; while routing, retract the last click. |
+| `Delete` | Retract last routing click | While routing or while drawing corners | As Backspace. |
+| `Backspace` | Delete selection | Not placing, something selected or with a point to take back | Delete the selection; while routing, retract the last click. |
+| `Delete` | Delete selection | Not placing, something selected or with a point to take back | As Backspace. |
 | `Escape` | Cancel / end current stage | Always | Cancel or end the current stage; again returns to Select. |
 | `Mod+F` | Find in project… | Always | macOS: Find. Finds in the project: designators, nets, pins, labels and text. |
 | `Mod+Shift+F` | Find and replace text… | Always | VS Code, Xcode: find in project (find and replace across documents). |
@@ -66,14 +66,14 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Alt+Shift+H` | Distribute horizontally | Something selected | Distribute horizontally (Figma's ⌃⌥H would be AltGr on European PC layouts). |
 | `Alt+Shift+V` | Distribute vertically | Something selected | Distribute vertically. |
 | `Alt+G` | Align to grid | Something selected | Align to grid. |
-| `R` | Rotate anticlockwise | Selection can rotate, not routing, while moving or placing objects | Route (Figma-style tool letter). While placing or moving something that rotates, R rotates it. |
-| `Shift+R` | Rotate clockwise | Selection can rotate, not routing, while moving or placing objects | Rotate the other way while placing; routing conflict mode while routing. |
+| `R` | Rotate anticlockwise | Selection can rotate, not routing, either while moving or placing objects or while placing | Route (Figma-style tool letter). While placing or moving something that rotates, R rotates it. |
+| `Shift+R` | Rotate clockwise | Selection can rotate, not routing, either while moving or placing objects or while placing | Rotate the other way while placing; routing conflict mode while routing. |
 | `Mod+R` | Rotate anticlockwise | Selection can rotate, not routing | Rotate the selection without picking it up. |
 | `Mod+Shift+R` | Rotate clockwise | Selection can rotate, not routing | Rotate the selection clockwise. |
 | `F` | Flip to other side | On boards, outside 3D view, either something selected or while moving or placing objects | KiCad: F flips a part to the other side. In 3D, flip the view (L flips the part). |
 | `L` | Flip to other side | On boards, in 3D view, either something selected or while moving or placing objects | Layers (View Configuration). In 3D with something selected, L flips it to the other side, as in the Altium-style set, because F flips the view there. |
-| `Shift+H` | Mirror horizontally | On schematics, either something selected or while placing or while dragging | Figma: flip horizontal (schematic mirror X). |
-| `Shift+V` | Mirror vertically | On schematics, either something selected or while placing or while dragging | Figma: flip vertical (schematic mirror Y); on boards, the via tool; while routing, the via size chooser. |
+| `Shift+H` | Mirror horizontally | On schematics, either something selected or while placing or while moving or placing objects | Figma: flip horizontal (schematic mirror X). |
+| `Shift+V` | Mirror vertically | On schematics, either something selected or while placing or while moving or placing objects | Figma: flip vertical (schematic mirror Y); on boards, the via tool; while routing, the via size chooser. |
 | `V` | Select tool | Not routing | Figma: V is the move/select tool. While routing, V adds a via (KiCad). |
 | `H` | Pan tool | Always | Figma: H is the hand tool. |
 | `R` | Route | Not placing, not moving or placing objects | Route (Figma-style tool letter). While placing or moving something that rotates, R rotates it. |
@@ -109,6 +109,8 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `PageDown` | Zoom out at cursor | Always | Zoom out at the cursor. |
 | `Mod+[` | Previous view | Always | Safari, Finder, Xcode: Back (view history). |
 | `Mod+]` | Next view | Always | Forward (view history). |
+| `Alt+Left` | Previous view | Outside 3D view | Previous view, where the layout has no [ key (German, French). |
+| `Alt+Right` | Next view | Outside 3D view | Next view, as ⌥←. |
 | `]` | Next layer | On boards, not tuning | Figma: ] and [ move through layers. Next copper layer (also while routing). |
 | `[` | Previous layer | On boards, not tuning | Previous copper layer. |
 | `*` | Next signal layer | On boards | Next signal layer (Altium's numpad *). |
@@ -124,7 +126,7 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Mod+J` | Messages panel | Always | VS Code: toggle the bottom panel (Messages). |
 | `Mod+\` | Split editor / close split | Always | VS Code: split the editor. |
 | `Mod+Alt+\` | Split with counterpart (board or schematic) | Always | Split with the counterpart (board beside its schematic). |
-| `Ctrl+`` | Toggle the scripting console | Always | VS Code: the terminal (scripting console). ⌘` is macOS window cycling, so this stays on Control. |
+| `` Ctrl+` `` | Toggle the scripting console | Always | VS Code: the terminal (scripting console). ⌘` is macOS window cycling, so this stays on Control. |
 | `Mod+Shift+E` | Focus the projects panel | Always | VS Code: Explorer (Projects). |
 | `Mod+Shift+X` | Show extensions | Always | VS Code: Extensions. |
 | `Ctrl+Tab` | Next document (quick switcher) | Always | Safari: next tab. |
@@ -165,29 +167,29 @@ A profile for people who live in modern Mac apps (Figma, Linear, Xcode, Safari, 
 | `Mod+K` `Mod+W` | Close split | Always | VS Code: ⌘K W closes the split. |
 | `Mod+K` `Mod+]` | Focus next pane | Always | Focus the next pane (VS Code uses ⌘K → , but ⌘ arrows would be Ctrl arrows on a PC, which macOS keeps for Spaces). |
 | `Mod+K` `Mod+[` | Focus previous pane | Always | Focus the previous pane. |
-| `Shift+Space` | Turn the next corner | While routing | While routing: which end the corner goes on (Altium's Space; Space pans here). While dragging: corner mode. |
-| `M` | Cycle 90°, 45° and free-angle modes | While routing | Measure. While routing, M cycles the corner mode (90°, 45°, free). |
+| `Shift+Space` | Turn the next corner | While routing or while drawing corners | While routing: which end the corner goes on (Altium's Space; Space pans here). While dragging: corner mode. |
+| `M` | Cycle 90°, 45° and free-angle modes | While routing or while drawing corners | Measure. While routing, M cycles the corner mode (90°, 45°, free). |
 | `V` | Add via while routing | On boards, while routing | Figma: V is the move/select tool. While routing, V adds a via (KiCad). |
+| `Shift+R` | Cycle routing conflict mode | On boards, while routing | Rotate the other way while placing; routing conflict mode while routing. |
 | `2` | Add via while routing | On boards, while routing | 2D layout. While routing, add a via (Altium 2). |
 | `3` | Next track width | On boards, while routing | 3D view. While routing, next track width. |
 | `4` | Next via size | On boards, while routing | While routing, next via size. |
-| `W` | Choose track width… | On boards, while routing | Wire (both editors run the route tool). While routing, W chooses the track width. |
-| `Shift+V` | Choose via size… | On boards, while routing | Figma: flip vertical (schematic mirror Y); on boards, the via tool; while routing, the via size chooser. |
-| `Shift+R` | Cycle routing conflict mode | On boards, while routing | Rotate the other way while placing; routing conflict mode while routing. |
 | `.` | Larger arc radius | On boards, while routing | Larger arc radius while routing; miter while tuning. |
 | `,` | Smaller arc radius | On boards, while routing | Smaller arc radius while routing; miter while tuning. |
+| `W` | Choose track width… | On boards, while routing | Wire (both editors run the route tool). While routing, W chooses the track width. |
+| `Shift+V` | Choose via size… | On boards, while routing | Figma: flip vertical (schematic mirror Y); on boards, the via tool; while routing, the via size chooser. |
 | `Tab` | Edit tool properties | Canvas focused, tool has properties | Properties of the active tool or the object being placed (routing width, via, component, net label, port); while length tuning, tuning properties. |
 | `1` | Length tuning: amplitude − | While length tuning | Board planning mode. |
 | `2` | Length tuning: amplitude + | While length tuning | 2D layout. While routing, add a via (Altium 2). |
-| `3` | Length tuning: gap − | While length tuning | 3D view. While routing, next track width. |
-| `4` | Length tuning: gap + | While length tuning | While routing, next via size. |
 | `,` | Length tuning: mitre − | While length tuning | Smaller arc radius while routing; miter while tuning. |
 | `.` | Length tuning: mitre + | While length tuning | Larger arc radius while routing; miter while tuning. |
+| `3` | Length tuning: gap − | While length tuning | 3D view. While routing, next track width. |
+| `4` | Length tuning: gap + | While length tuning | While routing, next via size. |
 | `Tab` | Length tuning: properties | While length tuning | Properties of the active tool or the object being placed (routing width, via, component, net label, port); while length tuning, tuning properties. |
 | `[` | Length tuning: sawtooth rounding − | While length tuning | Previous copper layer. |
 | `]` | Length tuning: sawtooth rounding + | While length tuning | Figma: ] and [ move through layers. Next copper layer (also while routing). |
-| `Shift+Space` | Corner mode while moving | Either while dragging or while objects follow the pointer, not routing, nothing to rotate | While routing: which end the corner goes on (Altium's Space; Space pans here). While dragging: corner mode. |
-| `Tab` | Properties of the moving object | Canvas focused, either while dragging or while objects follow the pointer or while placing, tool has no properties, not tuning | Properties of the active tool or the object being placed (routing width, via, component, net label, port); while length tuning, tuning properties. |
+| `Shift+Space` | Corner mode while moving | Either while dragging or while moving or placing objects, not routing, nothing to rotate | While routing: which end the corner goes on (Altium's Space; Space pans here). While dragging: corner mode. |
+| `Tab` | Properties of the moving object | Canvas focused, either while moving or placing objects or while dragging or while placing, tool has no properties, not tuning | Properties of the active tool or the object being placed (routing width, via, component, net label, port); while length tuning, tuning properties. |
 | `Left` | Nudge selection left | Canvas focused, something selected, not placing | Figma: arrows nudge the selection. While placing: step the cursor. Nothing selected: pan. |
 | `Shift+Left` | Nudge selection left ×10 | Canvas focused, something selected, not placing | ×10. |
 | `Left` | Step cursor left | Canvas focused, while placing | Figma: arrows nudge the selection. While placing: step the cursor. Nothing selected: pan. |
@@ -240,6 +242,7 @@ Module commands keep their own keys, except that Interactive bus routing moves f
 | ⌘G Find Next | Waffle's find opens a list; there is no incremental find to repeat, so ⌘G groups as in Figma. |
 | ⇧⌘1 / ⇧1 zoom to fit (Figma) | Shift+digit types a different character on each layout; ⌘0 fits. |
 | F2 rename | Return renames, as in Finder. |
+| Move object, Move selection and Drag (M M, M S, M D) | No free letter fits: M measures and V selects. Drag with the mouse to move. The commands stay in Quick Search, and Move object on the Active bar. |
 | Ctrl+W route, Ctrl+M measure, Ctrl+H select net | Altium-isms on Control; R, M and the palette replace them. |
 
-Never bound (checked by tests/editor/keymap.cjs): `Meta+H`, `Alt+Meta+H`, `Meta+M`, `Alt+Meta+M`, `Meta+Q`, `Shift+Meta+Q`, `Ctrl+Meta+Q`, `Meta+Tab`, `Shift+Meta+Tab`, `Meta+Space`, `Ctrl+Meta+Space`, `Alt+Meta+Space`, `Ctrl+Meta+F`, `Alt+Meta+Escape`, `Shift+Meta+Escape`, `Meta+``, `Shift+Meta+``, `Shift+Meta+3`, `Shift+Meta+4`, `Shift+Meta+5`, `Alt+Meta+D`, `Ctrl+Left`, `Ctrl+Right`, `Ctrl+Up`, `Ctrl+Down`, `F11`.
+Never bound (checked by tests/editor/keymap.cjs): `Meta+H`, `Alt+Meta+H`, `Meta+M`, `Alt+Meta+M`, `Meta+Q`, `Shift+Meta+Q`, `Ctrl+Meta+Q`, `Meta+Tab`, `Shift+Meta+Tab`, `Meta+Space`, `Ctrl+Meta+Space`, `Alt+Meta+Space`, `Ctrl+Meta+F`, `Alt+Meta+Escape`, `Shift+Meta+Escape`, `` Meta+` ``, `` Shift+Meta+` ``, `Shift+Meta+3`, `Shift+Meta+4`, `Shift+Meta+5`, `Alt+Meta+D`, `Ctrl+Left`, `Ctrl+Right`, `Ctrl+Up`, `Ctrl+Down`, `F11`.

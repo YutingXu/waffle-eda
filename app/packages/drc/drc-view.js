@@ -225,12 +225,12 @@ globalThis.WaffleDRCView = (() => {
       // Most findings are only counted (tally), and get that form when they are listed.
       const held = new WeakMap();
       a = v => {
-        if (!v || typeof v !== "object") return K.fromDRC(v, d.id);
+        if (!v || typeof v !== "object") return WaffleDRCFindings.fromDRC(v, d.id);
         let x = held.get(v);
-        if (x === undefined) held.set(v, x = K.fromDRC(v, d.id));
+        if (x === undefined) held.set(v, x = WaffleDRCFindings.fromDRC(v, d.id));
         return x;
       };
-      adapters.set(d.id, Object.assign(a, {doc: d.id, tally: K.drcTally}));
+      adapters.set(d.id, Object.assign(a, {doc: d.id, tally: WaffleDRCFindings.tally}));
     }
     return a;
   }
@@ -1262,7 +1262,7 @@ globalThis.WaffleDRCView = (() => {
     const pvOpts = {project, ...(query ? {query} : {boxIndexSink: idx => { pc.boxIndex = idx; }}),
       ...(!state.engine && pc.compiled ? {compiled: pc.compiled} : null), getNetIndex: () => netIndexFor(board, state, key)};
     const given = opts.baseViolations, base = given ? null : dragBase(board, state);
-    const res = (state.engine?.preview || WaffleDRCOnline.preview)(board, defs, rules, dragInfo, {...pvOpts, baseViolations: given || base.active});
+    const res = (state.engine?.preview || WaffleDRCOnline.preview)(board, defs, rules, dragInfo, {...pvOpts, baseViolations: given || base.active, waived: base?.waived});
     if (dragState) {
       dragState.dragIds = new Set([...dragState.baseDragIds, ...(res.touchedIds || [])]);
       if (opts.render !== false) {
@@ -1617,7 +1617,7 @@ globalThis.WaffleDRCView = (() => {
     }, {passive: true});
     document.addEventListener("pointerleave", () => M()?.hovered?.(host, null), true);
     document.addEventListener("pointerdown", e => {
-      if (e.defaultPrevented || e.target?.tagName !== "CANVAS" || e.button !== 0 || e.altKey || e.shiftKey) return;
+      if (e.defaultPrevented || e.target?.tagName !== "CANVAS" || e.button !== 0 || e.altKey || e.shiftKey || host.panHeld?.()) return;
       // While something is held the click places it, also where the preview shows a violation.
       const p = paneOf(e.target), v = p && !host.drag?.() && markerAt(p, e.clientX, e.clientY);
       if (!v || host.tool() !== "select") { if (host.tool() === "select") M()?.clickedEmpty?.(host); return; }

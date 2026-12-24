@@ -108,7 +108,8 @@ STATEFUL = {
     "sch-repeat-channels": "Repeat as Channels dialog, with objects selected or once a region is picked (channels.js starts the region picker when nothing is selected)",
 }
 # Actions whose other control is drawn on the canvas, which the scan cannot see. Checked by hand.
-CANVAS_CONTROLS = {"sch-toggle-channel-collapse": "the Stack / Expand pill on a channel group's frame (channels.js)"}
+CANVAS_CONTROLS = {"sch-toggle-channel-collapse": "the Stack / Expand pill on a channel group's frame (channels.js)",
+                   "board-properties": "a double-click on the object (editor.js)"}
 # Context-menu entries that run their own function rather than the action (custom:true from
 # WaffleContextMenu.labels); the label describes that function. Checked by hand.
 CUSTOM_DIALOG = {"Pour properties…": "the pour's properties dialog"}
@@ -138,7 +139,7 @@ async function collect(kind){
   const KM=globalThis.WaffleKeymap,P=globalThis.WafflePalette;
   const palette=(P?.entries?.(">")||[]).map(e=>({action:e.action||e.key,label:e.label,detail:e.detail||"",hint:e.hint||""}));
   const commands=KM?.commands?.()||[];
-  const keys={};for(const c of commands){const h=KM.hintFor(c.id,kind);if(h)(keys[c.action]||(keys[c.action]=[])).push(h);}
+  const keys={};for(const c of commands){const h=KM.display(KM.hintKey(c.id,kind));if(h)(keys[c.action]||(keys[c.action]=[])).push(h);}
   const bars=[...document.querySelectorAll(".statusbar [data-action],#tools [data-action],.view-palette [data-action],.layer-bar [data-action],.quick-access [data-action],.editor-tabbar [data-action],.appbar > button[data-action]")].filter(n=>!n.closest(".menu-items")&&!n.closest("[hidden]")).map(n=>n.dataset.action);
   bars.push(...commands.filter(c=>/^doc-tab-[1-9]$/.test(c.action)).map(c=>c.action));
   const contextMenu=globalThis.WaffleContextMenu;

@@ -134,13 +134,9 @@ globalThis.WaffleNavCommon = (() => {
     badge.dataset.binding = binding;
     if (!current) container.append(badge);
   }
-  // Translate the sentence with named placeholders before inserting rendered keys.
-  function shortcutParts(sentence, bindings, {variant = "inline"} = {}) {
-    return sentence.split(/(\{\w+\})/).flatMap(part => {
-      if (!part.startsWith("{") || !Object.hasOwn(bindings, part.slice(1, -1))) return part;
-      const keys = [].concat(bindings[part.slice(1, -1)]);
-      return keys.flatMap((key, i) => [...(i ? [" / "] : []), WaffleShortcut.render(key, {variant})]);
-    });
+  // A sentence with its keys drawn: the texts and nodes of WaffleKeymap.parts. `keys` are its fixed keys, by name.
+  function shortcutParts(sentence, keys = {}, {variant = "inline", ...at} = {}) {
+    return WaffleKeymap.parts(sentence, {...at, keys}).map(part => part.key ? WaffleShortcut.render(part.key, {variant}) : part);
   }
   function paletteInstance(host,docId) {
     const tabInst = globalThis.WaffleChannelTabs?.activeInstance?.(host, docId);
@@ -251,7 +247,7 @@ globalThis.WaffleNavCommon = (() => {
       const h = globalThis.WaffleNavHost, surface = button.closest("dialog")?.paletteSurface;
       const canvas = surface?.canvas || h?.canvas?.(), rect = canvas?.getBoundingClientRect();
       const point = e.detail && rect ? surface ? surface.toWorld(e.clientX,e.clientY) : h.view().screenToWorld([e.clientX-rect.left,e.clientY-rect.top]) : null;
-      openPaletteAction("insert-palette",null,{target:button,trigger:button,point,pointerType:e.pointerType || (e.detail ? "mouse" : "keyboard"),source:"button"});
+      openPaletteAction("insert-palette",null,{target:button,trigger:surface || !e.detail ? button : null,point,pointerType:e.pointerType || (e.detail ? "mouse" : "keyboard"),source:"button"});
     });
     document.addEventListener("waffle-insert-request", e => {
       if (e.defaultPrevented) return;

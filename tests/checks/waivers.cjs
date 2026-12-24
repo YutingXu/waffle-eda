@@ -1,5 +1,5 @@
 "use strict";
-// Waivers v2 (app/kernel/records/waivers.js):
+// Waivers v2 (app/kernel/findings/waivers.js):
 //   - while-not-worse: a measured waiver holds after a nudge that is no worse and turns stale when worse;
 //   - until-changed (every waiver made before v2) turns stale when an object changes; always holds while
 //     the objects exist; deleted objects make any waiver stale; nothing is removed except on request;
@@ -22,7 +22,7 @@ function fixture() {
   p.library = [{id: "x", name: "X", prefix: "U", symbol: {shapes: [], pins: [{number: "1", name: "1", x: 0, y: 0}]}}, {id: "y", name: "Y", prefix: "U", symbol: {shapes: [], pins: []}}];
   return {p, board, sheet};
 }
-const clearance = (actual, board, required = .2) => K.fromDRC({type: "clearance", ruleId: "r1", ruleName: "Clearance", id: "t1", otherId: "v1", title: "Track ↔ Via", at: [5, 0], actual, required, limit: "min"}, board);
+const clearance = (actual, board, required = .2) => WaffleDRCFindings.fromDRC({type: "clearance", ruleId: "r1", ruleName: "Clearance", id: "t1", otherId: "v1", title: "Track ↔ Via", at: [5, 0], actual, required, limit: "min"}, board);
 
 test("while-not-worse holds after a nudge that is no worse and turns stale when worse", () => {
   const {p, board} = fixture();
@@ -45,7 +45,7 @@ test("while-not-worse holds after a nudge that is no worse and turns stale when 
 
 test("while-not-worse goes stale when the requirement tightens; a clipped value also needs unchanged objects", () => {
   const {p, board} = fixture();
-  const ml = (required, actual = 48) => K.fromDRC({type: "matchedLengths", ruleName: "DDR", id: "t1", actual, required, limit: "min", title: "Net A against longest"}, board);
+  const ml = (required, actual = 48) => WaffleDRCFindings.fromDRC({type: "matchedLengths", ruleName: "DDR", id: "t1", actual, required, limit: "min", title: "Net A against longest"}, board);
   W.waive(p, ml(49), {note: "ok"});
   assert.equal(W.match(p, [ml(49)]).waived.length, 1);
   assert.equal(W.match(p, [ml(59)]).waived.length, 0, "the longest net grew: 11 mm short instead of 1");
@@ -53,7 +53,7 @@ test("while-not-worse goes stale when the requirement tightens; a clipped value 
   const c = r => clearance(.186, board, r);
   W.waive(p, c(.2), {});
   assert.equal(W.match(p, [c(.3)]).waived.length, 0, "a clearance rule tightened from 0.2 to 0.3 mm");
-  const ring = K.fromDRC({type: "annularRing", ruleName: "Ring", id: "v1", actual: 0, required: .1, limit: "min", title: "Via"}, board);
+  const ring = WaffleDRCFindings.fromDRC({type: "annularRing", ruleName: "Ring", id: "v1", actual: 0, required: .1, limit: "min", title: "Via"}, board);
   W.waive(p, ring, {});
   assert.equal(W.match(p, [ring]).waived.length, 1);
   board.items[1].drill = .5; // the ring is gone further, but DRC still says 0
@@ -113,13 +113,13 @@ test("waivers survive validation and save; malformed records are ignored", () =>
 
 test("merged problems are waived as the engine's own finding", () => {
   const {p, board} = fixture();
-  const drc = K.fromDRC({type: "annularRing", ruleName: "Ring", id: "v1", actual: .05, required: .1, limit: "min", title: "Via"}, board);
+  const drc = WaffleDRCFindings.fromDRC({type: "annularRing", ruleName: "Ring", id: "v1", actual: .05, required: .1, limit: "min", title: "Via"}, board);
   const dfm = K.fromDFM({check: "ring", level: "error", title: "Annular ring", text: "below 0.13", id: "v1", actual: .05, required: .13}, board, "jlc");
-  const [merged] = K.merge([drc, dfm]);
+  const [merged] = WaffleFindings.merge([drc, dfm]);
   const w = W.waive(p, merged, {note: "fab ok"});
   assert.deepEqual([w.check, w.key], ["layout.fab.ring", dfm.key], "the fab's finding won: it is waived as the fab's own finding");
-  assert.equal(W.match(p, K.merge([drc, dfm])).waived.length, 1);
-  assert.equal(W.match(p, K.merge([drc, {...dfm, measure: {...dfm.measure, required: .09}}].map(x => x.key ? x : x))).waived.length, 1, "it holds while the rule is stricter too (the other member's key)");
+  assert.equal(W.match(p, WaffleFindings.merge([drc, dfm])).waived.length, 1);
+  assert.equal(W.match(p, WaffleFindings.merge([drc, {...dfm, measure: {...dfm.measure, required: .09}}].map(x => x.key ? x : x))).waived.length, 1, "it holds while the rule is stricter too (the other member's key)");
 });
 
 test("diffs: muting a hint check is a waiver change", () => {

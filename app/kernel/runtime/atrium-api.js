@@ -483,6 +483,12 @@ globalThis.WaffleAPI = (() => {
       }
       d.items = d.items.filter(i => !ids.has(i.id));
     }
+    // Layers are stored by key. A name no layer has is refused, unless the board's objects already carry it (an import's).
+    const inKeys = (d, row, label) => d.kind !== "pcb" ? row : WaffleLayers.withLayers(row, name => {
+      const key = WaffleLayers.key(name) ?? (d.items.some(i => i.layer === name) ? name : null);
+      if (!key) throw Error(label + JSON.stringify(name) + " is not a layer.");
+      return key;
+    });
     // A one-item project validates a single object with the real rules, cheaply.
     const checkItem = (d, item, n) => {
       const def = item.def != null ? defs.get(item.def) : null;
@@ -502,8 +508,9 @@ globalThis.WaffleAPI = (() => {
           if (!plain(item) || !jsonSafe(item)) throw Error(label + "the object must be plain JSON data.");
           if (!ITEM_KINDS.has(item.kind)) throw Error(label + "unknown object kind " + item.kind + ".");
           if (typeof item.id !== "string" || !item.id || where.has(item.id)) throw Error(label + "the id " + item.id + " is missing or already used.");
-          const copy = JSON.parse(JSON.stringify(item));
+          const copy = inKeys(d, JSON.parse(JSON.stringify(item)), label);
           if (copy.kind === "part") {
+            if (d.kind === "pcb" && !["Top", "Bottom"].includes(copy.layer ?? "Top")) throw Error(label + "a component is on Top or Bottom.");
             const rawDef = defs.get(copy.def);
             const def = rawDef?.mirrorOf ? defs.get(rawDef.mirrorOf) || rawDef : rawDef;
             const obsolete = def && (globalThis.WaffleLibraryStore?.isPlaceable ? !WaffleLibraryStore.isPlaceable(def) : String(def.state || "").trim().toLowerCase() === "obsolete");
@@ -530,7 +537,7 @@ globalThis.WaffleAPI = (() => {
           }
           const hit = where.get(op.id), to = {}, part = item.kind === "part", sheet = d.kind === "schematic" && !hit.fresh && Number.isFinite(item.x);
           const placed = part && d.kind === "pcb" ? ["x", "y", "angle", "mirror", "layer"] : !sheet ? [] : part ? ["x", "y", "angle", "mirror"] : ["x", "y", "angle"];
-          const set = Object.entries(op.set), rest = set.filter(([k]) => !placed.includes(k));
+          const set = Object.entries(inKeys(d, op.set, label)), rest = set.filter(([k]) => !placed.includes(k));
           // Points are a drawing, as they are at the end; any other field holds from the start.
           const draws = d.kind === "schematic" && "points" in op.set && !hit.fresh, was = draws ? null : sheets.get(d)?.base.get(op.id);
           if (draws) { sheetOf(d).drawn.add(op.id); poses.get(d)?.delete(op.id); }
@@ -849,11 +856,12 @@ globalThis.WaffleAPI = (() => {
         const e = indexOf(d), q = f.bounds, hit = b => b && b[0] <= q[2] && b[2] >= q[0] && b[1] <= q[3] && b[3] >= q[1];
         list = e.spatial ? e.spatial.query(q) : list.filter(i => hit(e.boxes.get(i)));
       }
+      const layer = d.kind === "pcb" ? WaffleLayers.keyed(f.layer) : f.layer;
       const kinds = f.kinds ? new Set([].concat(f.kinds)) : f.kind ? new Set([f.kind]) : null;
       const ids = f.ids ? new Set(f.ids) : null;
       const where = plain(f.where) ? Object.entries(f.where) : [];
       const filtered = kinds || ids || f.layer != null || f.net != null || where.length;
-      const matches = i => (!kinds || kinds.has(i.kind)) && (!ids || ids.has(i.id)) && (f.layer == null || i.layer === f.layer) &&
+      const matches = i => (!kinds || kinds.has(i.kind)) && (!ids || ids.has(i.id)) && (layer == null || i.layer === layer) &&
         (f.net == null || i.net === f.net || (i.pinNets && Object.values(i.pinNets).includes(f.net))) && where.every(([k, v]) => i[k] === v);
       const offset = Math.max(0, f.offset | 0), limit = f.limit > 0 ? f.limit : Infinity;
       if (paged) {
@@ -880,7 +888,7 @@ globalThis.WaffleAPI = (() => {
       if (!item || item.kind !== "part") throw Error("Expected a component id.");
       const def = defs().get(item.def);
       return A.pins(item, def, d.kind).map(p => ({number: p.number, name: p.name, x: p.at[0], y: p.at[1], w: p.w, h: p.h,
-        shape: p.shape, layer: p.layer, angle: (p.angle || 0) + (item.angle || 0), ...(typeof p.fn === "string" && p.fn ? {fn: p.fn} : {}), net: d.kind === "pcb" ? item.pinNets?.[p.number] ?? p.net ?? "" : undefined}));
+        shape: p.shape, layer: d.kind === "pcb" ? WaffleLayers.padLayer(item, p) : p.layer, angle: (p.angle || 0) + (item.angle || 0), ...(typeof p.fn === "string" && p.fn ? {fn: p.fn} : {}), net: d.kind === "pcb" ? item.pinNets?.[p.number] ?? p.net ?? "" : undefined}));
     }
     function pcbNets(d) {
       const counts = new Map(), add = n => { if (n) counts.set(n, (counts.get(n) || 0) + 1); };
@@ -1262,7 +1270,7 @@ globalThis.WaffleAPI = (() => {
       if (ST) {
         if (!NI) throw Error("simulation.channel needs the net intent module (net-intent.js) for the reference layers.");
         // (each layer's references: the layers that carry return copper on either side, as si_analysis reads them)
-        const st = ST.get(d, D), layers = st.layers || [], copper = ST.referenceCopper(d.pcbDrawing?.pours, d.items, NI.isSupply, d.outline);
+        const st = ST.get(d, D), layers = st.layers || [], copper = ST.referenceCopper(WaffleCopper.regions(d), d.items, NI.isSupply, d.outline);
         let z = 0, er = 0, h = 0;
         const out = [];
         for (const l of layers) {
@@ -1336,10 +1344,10 @@ globalThis.WaffleAPI = (() => {
         const pairs = SG.channelPairs(i, A.placedDefinition(D, i, d), project().signals);
         const volts = n => (NI?.isGround?.(n) ? 0 : NI?.voltage?.(n) ?? null);
         parts.push({id: i.id, ref: i.ref, value: i.value || "", def: i.def, defName: def?.name || "", parameters: plain(i.parameters) ? toPlain(i.parameters) : {},
-          pins: pins.map(p => ({pin: String(p.number), name: p.name || "", net: p.net || "", x: p.x, y: p.y, layer: p.layer || "Top", w: p.w, h: p.h})),
+          pins: pins.map(p => ({pin: String(p.number), name: p.name || "", net: p.net || "", x: p.x, y: p.y, layer: p.layer, w: p.w, h: p.h})),
           series: pairs.series.map(([a, b]) => [String(a), String(b)]),
           rails: pairs.rails.map(([a, b]) => ({signal: String(a), rail: String(b), volts: volts(i.pinNets?.[b])}))});
-        for (const p of pins) if (p.net === name) pads.push({part: i.id, ref: i.ref, pin: String(p.number), name: p.name || "", x: p.x, y: p.y, w: p.w, h: p.h, layer: p.layer || "Top", shape: p.shape});
+        for (const p of pins) if (p.net === name) pads.push({part: i.id, ref: i.ref, pin: String(p.number), name: p.name || "", x: p.x, y: p.y, w: p.w, h: p.h, layer: p.layer, shape: p.shape});
       }
       const neighbours = [];
       let work = 0, truncated = false;
@@ -1709,9 +1717,9 @@ globalThis.WaffleAPI = (() => {
       "storage.get": [N, key => store.get(String(key)) ?? null],
       "storage.set": [N, (key, value) => {
         if (!jsonSafe(value) || JSON.stringify(value).length > 262144) throw Error("Storage values must be JSON data under 256 KB.");
-        store.set(String(key), clone(value)); store.flush?.(); return true;
+        store.set(String(key), clone(value)); return true;
       }],
-      "storage.delete": [N, key => { store.delete(String(key)); store.flush?.(); return true; }],
+      "storage.delete": [N, key => { store.delete(String(key)); return true; }],
       "storage.keys": [N, () => [...store.keys()]],
       "settings.get": [N, key => { const s = options.settings?.() || {}; return key == null ? s : s[key] ?? null; }],
       "files.export": [F, (name, text) => {

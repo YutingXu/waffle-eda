@@ -46,7 +46,6 @@ globalThis.WaffleThemePicker = (() => {
   function button(text, fn, cls, title) { const b = el("button", cls, text); b.type = "button"; b.onclick = fn; if (title) b.title = title; return b; }
   const host = () => globalThis.WaffleNavHost;
   const info = m => { try { host()?.info?.(m); } catch {} };
-  const keyHint = id => { try { return globalThis.WaffleKeymap?.hintFor?.(id, doc.body?.dataset.kind || "pcb") || ""; } catch { return ""; } };
 
   // ------------------------------------------------------------------ swatches and thumbnails
   // Five colours that identify a theme: app, panel, ink, accent, selection.
@@ -232,8 +231,7 @@ globalThis.WaffleThemePicker = (() => {
   }
   function revert() {
     if (!qp?.snapshot || qp.committed) return;
-    const s = qp.snapshot; qp.snapshot = null;
-    try { T.set(s, {reason: "revert"}); } catch {}
+    qp.snapshot = null; T.revert();
   }
   const act = a => { try { host()?.act?.(a); } catch {} };
 
@@ -272,7 +270,7 @@ globalThis.WaffleThemePicker = (() => {
   }
   function setSafe(partial, persist = true) { try { T.set(partial, {persist}); status(""); } catch (e) { status(e.message, true); } }
   function field(label, control, hint) {
-    const row = el("div", "thp-field"); row.append(el("span", "thp-label", label), control); if (hint) row.append(el("small", "thp-hint", hint)); return row;
+    const row = el("div", "thp-field"); row.append(el("span", "thp-label", label), control); if (hint) { const small = el("small", "thp-hint"); small.append(...[].concat(hint)); row.append(small); } return row;
   }
   function radioGroup(name, label, options) {
     const group = el("div", "thp-segment ui-segmented"); group.setAttribute("role", "radiogroup"); group.setAttribute("aria-label", label);
@@ -365,7 +363,7 @@ globalThis.WaffleThemePicker = (() => {
     };
     canvasSet.append(fc, field(t("PCB background"), colorControl(t("PCB background"), "pcbBackground")),
       field(t("Schematic workspace"), colorControl(t("Schematic workspace"), "schBackground")),
-      field(t("Schematic sheet"), colorControl(t("Schematic sheet"), "schSheet"), t("Layer colours come from the theme; View Configuration (L) overrides them per layer.")));
+      field(t("Schematic sheet"), colorControl(t("Schematic sheet"), "schSheet"), WaffleNavCommon.shortcutParts(t("Layer colours come from the theme; View Configuration[ ({view-config})] overrides them per layer."), {}, {kind:"pcb"})));
     const st = el("p", "ui-status-line thp-status"); st.setAttribute("role", "status");
     page.append(...[themes, osSet, accentSet, layout, canvasSet].map(card => card.parentElement), st);
     for (const f of page.querySelectorAll(".thp-group")) f.dataset.search = f.textContent.toLowerCase();

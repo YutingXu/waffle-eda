@@ -618,7 +618,7 @@ globalThis.WaffleNumericFields = (() => {
     if(!project.numericExpressions?.length || !operations.length)return false;
     let changed=false,revision=0;
     const host={project:()=>project,revision:()=>revision,signal,
-      derive(fn){fn();changed=true;revision++;}};
+      derive(fn,{touched}){fn();G.WaffleBoardEdit?.followDimensions(project,touched);changed=true;revision++;}};
     const state=attachHost(host,{headless:true});
     state.invalidate(operationWatches(operations));
     await state.drain();

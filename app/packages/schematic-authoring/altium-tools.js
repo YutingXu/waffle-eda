@@ -65,7 +65,7 @@ globalThis.WaffleAltiumTools = (() => {
   }
 
   // ------------------------------------------------------------------ connection / physical connection
-  const isCopper = l => !globalThis.WafflePCBAppearance?.index || WafflePCBAppearance.index(l) >= 0;
+  const isCopper = l => WaffleLayers.index(l) >= 0;
   const copperItem = i => !i.keepout && (i.kind === "via" || i.kind === "track" && Array.isArray(i.points) && i.points.length > 1 && isCopper(i.layer));
   const ends = i => i.kind === "via" ? [[i.x, i.y]] : [i.points[0], i.points[i.points.length - 1]];
   const pathOf = i => i.kind === "via" ? [[i.x, i.y]] : i.points;
@@ -86,9 +86,9 @@ globalThis.WaffleAltiumTools = (() => {
   function padsOf(doc, defs) {
     const out = [];
     for (const i of doc.items) {
-      if (i.kind === "pad") out.push({id:i.id, at:[i.x, i.y], r:Math.max(i.w || i.diameter || .5, i.h || i.diameter || .5) / 2, layer:i.layer || "Multi", net:i.net || ""});
+      if (i.kind === "pad") out.push({id:i.id, at:[i.x, i.y], r:Math.max(i.w || i.diameter || .5, i.h || i.diameter || .5) / 2, layer:WaffleLayers.padLayer(null, i), net:i.net || ""});
       else if (i.kind === "part") for (const p of A().pins(i, defs.get(i.def), "pcb"))
-        out.push({id:null, part:i.id, at:p.at, r:Math.max(p.w || p.diameter || .5, p.h || p.diameter || .5) / 2, layer:p.layer || (p.drill ? "Multi" : i.side === "bottom" ? "Bottom" : "Top"), net:i.pinNets?.[p.number] ?? p.net ?? ""});
+        out.push({id:null, part:i.id, at:p.at, r:Math.max(p.w || p.diameter || .5, p.h || p.diameter || .5) / 2, layer:WaffleLayers.padLayer(i, p), net:i.pinNets?.[p.number] ?? p.net ?? ""});
     }
     return out;
   }
@@ -190,23 +190,24 @@ globalThis.WaffleAltiumTools = (() => {
 
   async function selectTouching() {
     const d = host.doc(); if (d.kind === "panel") return;
-    const a = await host.pickPoint("Select Touching Line: click the start of the line. Escape cancels."); if (!a) return;
+    const a = await host.pickPoint("Select Touching Line: click the start of the line. Escape cancels.", {reads:true}); if (!a) return;
     linePick = a; const c = host.canvas(), move = () => host.redraw();
     c.addEventListener("pointermove", move);
     let b;
-    try {b = await host.pickPoint("Click the end of the line: everything it touches is selected.");}
+    try {b = await host.pickPoint("Click the end of the line: everything it touches is selected.", {reads:true});}
     finally {c.removeEventListener("pointermove", move); linePick = null; host.redraw();}
     if (!b) return;
     const hits = new Set(touching(host.doc(), host.defs(), a, b, {tol:tolerance()})), ids = host.picked(host.doc().items.filter(i => hits.has(i.id)));
     host.select(ids); info(plural(ids.length, "object") + " touching the line selected.");
   }
   async function selectConnection(physical) {
+    if (host.only2D?.()) return;
     const d = host.doc(), what = physical ? "Select Physical Connection" : "Select Connection";
-    if (d.kind !== "pcb") {info(what + " works on a board layout. On a sheet, S N selects a net."); return;}
+    if (d.kind !== "pcb") {info(what + " works on a board layout.[ On a sheet, {select-net} selects a net.]"); return;}
     const usable = i => copperItem(i) || i.kind === "pad" || i.kind === "part";
     let seeds = host.selection().filter(id => usable(d.items.find(i => i.id === id) || {}));
     if (!seeds.length) {
-      const p = await host.pickPoint(what + ": click a track, via or pad. Escape cancels."); if (!p) return;
+      const p = await host.pickPoint(what + ": click a track, via or pad. Escape cancels.", {reads:true}); if (!p) return;
       const hit = host.hitAt(raw(p));
       if (!hit || !usable(hit)) {info("Click a track, via or pad."); return;}
       seeds = [hit.id];
@@ -320,7 +321,7 @@ globalThis.WaffleAltiumTools = (() => {
   function stepLayer(action) {
     const d = host.doc(); if (d.kind !== "pcb") return;
     if (host.liveRoute()) {host.executeKey("route-" + action); return;}
-    const hidden = host.hiddenLayers(), name = l => globalThis.WafflePCBAppearance?.name?.(l) || l;
+    const hidden = host.hiddenLayers(), name = l => WaffleLayers.name(l);
     const copper = host.copperLayers().filter(l => !hidden.has(l)), others = shownOthers().filter(l => !hidden.has(l));
     const cur = host.activeLayer();
     const next = layerCycle(copper, others, cur, action === "layer-prev" ? -1 : 1);
@@ -335,10 +336,10 @@ globalThis.WaffleAltiumTools = (() => {
   // Shift+Space and Tab while moving (M S, M D or a held drag).
   function cornerMode() {
     const g = host.drag?.();
-    if (!g || g.kind !== "move") {info("Shift+Space changes the corner mode while moving objects (M S or M D)."); return;}
+    if (!g || g.kind !== "move") {info("Start moving objects first[ ({drag-object})], then change the corner mode."); return;}
     if (g.segment) {info("Wire segments keep their own corners."); return;}
     g.corner = CORNERS[(CORNERS.indexOf(g.corner ?? null) + 1) % CORNERS.length];
-    info("Move corner mode: " + CORNER_NAMES[g.corner] + ". Shift+Space cycles.");
+    info("Move corner mode: " + CORNER_NAMES[g.corner] + ".[ {move-corner-mode} cycles.]");
   }
   function moveProperties() {
     const g = host.drag?.();

@@ -13,6 +13,7 @@ p.rules={format:"atrium-rules",version:3,units:"mm",list:[
   width("SigOrAux",2,Q.create('object where net.name = "SIG" or net.name = "AUX"'),.72),
   width("BoundBattery",3,Q.create(quoted,[{id:"battery",name:"BATT",span:[start,quoted.length],target:{scope:"signal",signalId:"bat"}}]),.63),
   width("LowerLayer",4,Q.selector("layer","Bottom"),.54),
+  width("LowerByName",4,Q.selector("layer","Bottom Layer"),.55),
   width("ExactNet",5,Q.selector("net","VIO"),.45),
   width("Default",6,Q.selector("all"),.25),
   {...gaps,id:"PairOnly",name:"PairOnly",priority:1,scope:Q.selector("net","GND"),scope2:Q.selector("net","GND"),gap:.88},
@@ -26,7 +27,7 @@ for(const id of ["WithoutPower","SigOrAux","BoundBattery"]){
   assert.equal(rules.includes('(rule "'+id+'"'),false);
   assert.ok(seen.some(([rule,status])=>rule===id&&status==="dropped"),id);
 }
-for(const id of ["ExactNet","LowerLayer","PairOnly"])assert.ok(rules.includes('(rule "'+id+'"'),id);
+for(const id of ["ExactNet","LowerLayer","LowerByName","PairOnly"])assert.ok(rules.includes('(rule "'+id+'"'),id);
 const classes=pro.net_settings.classes;
 assert.equal(classes.find(c=>c.name==="Default").track_width,.25);
 assert.equal(classes.find(c=>c.name==="Default").clearance,.2);

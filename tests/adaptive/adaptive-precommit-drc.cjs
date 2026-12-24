@@ -12,7 +12,7 @@ const {appFile} = require("../support/app-source-paths.cjs");
 
 for (const m of [
   "project-session", "model", "parts", "nav-common", "spatial", "connectivity", "design-query-record", "design-query-parser", "design-query", "design-query-geometry", "dfa",
-  "undo-store", "stackup", "board-edit", "rules", "drc", "pcb-draw", "pcb-edit", "problem-marks", "drc-markers", "drc-online", "drc-view"
+  "undo-store", "stackup", "board-edit", "rules", "drc", "pcb-draw", "pcb-edit", "problem-marks", "drc-markers", "drc-online", "drc-findings", "drc-view"
 ]) {
   require(appFile(m + ".js"));
 }
@@ -333,7 +333,6 @@ async function withIntegrationEnv(fn) {
       publishedToChecks.push({docId, source, count: list?.length || 0, opts});
     },
     clear() {},
-    fromDRC: (v, docId) => ({...v, docId}),
     scheduler: {
       client() {},
       plan() {},
@@ -576,7 +575,7 @@ test("8. lazy binding on waffle-adaptive-sensors-ready works when sensors load a
   globalThis.removeEventListener = (t, fn) => globalEmitter.removeEventListener(t, fn);
   globalThis.WafflePower = {idle: () => false, efficient: () => false, onChange: () => () => {}};
   globalThis.WaffleChecks = {
-    attach() {}, publish() {}, clear() {}, fromDRC: (v, d) => ({...v, docId: d}),
+    attach() {}, publish() {}, clear() {},
     scheduler: {client() {}, plan() {}, cancel() {}, queue() {}, pending: () => false, running: () => false}
   };
 
@@ -1150,7 +1149,7 @@ test("19. move-end firing BEFORE adaptive-sensors (Escape cancel order) records 
   Sensors.setClock(clock);
   globalThis.WafflePower = {idle: () => false, efficient: () => false, onChange: () => () => {}};
   globalThis.WaffleChecks = {
-    attach() {}, publish() {}, clear() {}, fromDRC: (v, d) => ({...v, docId: d}),
+    attach() {}, publish() {}, clear() {},
     scheduler: {client() {}, plan() {}, cancel() {}, queue() {}, pending: () => false, running: () => false}
   };
 
@@ -1279,7 +1278,7 @@ test("21. the preview shows the board after the drop: what follows the drag is i
     const dimension = {...globalThis.WafflePCBDraw.dimensionItem("aligned", [[0, 0], [9, 4]], {offset: 3, refs: [{id: "via-a"}, {id: "part-a", local: [0, 0]}]}), id: "dim", layer: "Top"};
     doc.items.push(foreign, dimension, {kind: "track", id: "trk-via", net: "NET_A", width: 0.1, layer: "Top", points: [[5, 0], [8, 0]]},
       {kind: "graphic", teardrop: true, id: "drop", net: "NET_A", layer: "Top", shape: "polygon", fill: true, width: 0, teardropTrack: "trk-via", teardropAnchor: "via-a", points: [[5.2, 0.35], [6, 0.05], [6, -0.05], [5.2, -0.35]]});
-    B.followDimensions(doc, project);
+    B.followDimensions(project, [{doc}]);
     domDoc.dispatch("pointerdown", {target: host._canvas, button: 0, pointerId: 70, pointerType: "mouse", clientX: 10, clientY: 10});
     via.x = -3; foreign.points = [[5.4, 0.35], [5.4, 3]];
     const drag = {kind: "move", before: {}, reroute, translation: {affected: [via, foreign]}};

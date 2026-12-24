@@ -20,7 +20,7 @@ globalThis.WaffleGerberViewer = (() => {
   const syncStandaloneChrome = () => U().syncStandaloneChrome();
 
   const STACK_ORDER = [
-    "Mechanical", "Mechanical 1", "Profile", "Other",
+    "Mechanical", "Profile", "Other",
     "Bottom paste", "Bottom mask", "Bottom silk", "Bottom",
     "Inner 9", "Inner 8", "Inner 7", "Inner 6", "Inner 5", "Inner 4", "Inner 3", "Inner 2", "Inner 1",
     "Top", "Top mask", "Top paste", "Silk", "Keepout", "Drill drawing", "Drill guide"

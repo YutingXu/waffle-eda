@@ -395,15 +395,14 @@ globalThis.WaffleCamera = (() => {
     // Keep the store small: at most 64 documents, the most recently saved last.
     const ids = Object.keys(all); if (ids.length > 64) for (const k of ids.slice(0, ids.length - 64)) delete all[k];
     delete all[id]; all[id] = mine; writeViews(all);
-    H.info?.("Saved view " + n + ". J, " + n + " comes back to it.");
+    H.info?.("Saved view " + n + ".[ {camera-recall-" + n + "} comes back to it.]");
   }
   function recallView(n) {
     const H = host(); if (!H?.view) return;
     const cam = readViews()[H.currentId()]?.[n];
-    if (!finite(cam)) { H.info?.("No saved view " + n + " on this document. " + keyText("camera-store-" + n, "J, M, " + n) + " saves the current view."); return; }
+    if (!finite(cam)) { H.info?.("No saved view " + n + " on this document.[ {camera-store-" + n + "} saves the current view.]"); return; }
     settle(); flyTo(cam); H.info?.("Saved view " + n + ".");
   }
-  function keyText(id, fallback) { try { return globalThis.WaffleKeymap?.hintFor?.(id, host()?.doc?.()?.kind) || fallback; } catch { return fallback; } }
 
   // ---------------------------------------------------------------- last alert
   // The newest DRC/ERC message with a place, or the last edit, whichever came later.
@@ -451,7 +450,7 @@ globalThis.WaffleCamera = (() => {
   function jumpAlert() {
     const H = host(); if (!H?.view) return;
     const t = alertTarget();
-    if (!t) { H.info?.("No alerts yet. Run a design rule check (T, D) or validate the project (C, C)."); return; }
+    if (!t) { H.info?.("No alerts yet. Run a design rule check[ ({drc})] or validate the project[ ({compile})]."); return; }
     if (t.doc && t.doc !== H.currentId() && H.docById?.(t.doc)) H.selectDocument(t.doc);
     settle();
     const v = H.view(), c = H.canvas(), cam = v.camera();
@@ -509,21 +508,22 @@ globalThis.WaffleCamera = (() => {
   }
 
   // ---------------------------------------------------------------- preferences page
-  // The buttons table: [input, action]; {keys} in an input are keycaps.
+  // The buttons table: [input, action], with their keys as WaffleKeymap.parts reads them. {tap} is the key for Pan where it
+  // also turns the selection.
   const KEYS = [
     ["Right button", "Hold and drag to pan; a still click (under 4 px and 250 ms) opens the context menu"],
-    ["Middle button, {alt}+drag, {space}+drag", "Pan"], ["{alt}+click", "Highlight the net under the pointer"],
+    ["Middle button, {alt}+drag[, {pan-hold} held with a drag]", "Pan[. {tap} tapped turns the selection]"], ["{alt}+click", "Highlight the net under the pointer"],
     ["Back / forward thumb buttons", "Previous and next view"],
     ["Tilt wheel, thumb side wheel", "Scroll sideways (every preset)"]
   ];
   const CAMERA_KEYS = [["view-back", "Previous view"], ["view-forward", "Next view"],
     ["camera-pan-left", "Pan when idle with nothing selected. Hold {fast} to pan faster."],
-    ["camera-recall-1", "Go to saved views ({recallFirst} … {recallLast} in the Altium preset)"],
-    ["camera-store-1", "Save views ({storeFirst} … {storeLast} in the Altium preset)"], ["jump-alert", "Jump to the last alert or edit"],
+    ["camera-recall-1", "Go to saved views[ ({camera-recall-1} … {camera-recall-9})]"],
+    ["camera-store-1", "Save views[ ({camera-store-1} … {camera-store-9})]"], ["jump-alert", "Jump to the last alert or edit"],
     ["selmem-store-1", "Store selection memory 1 (… 9)"], ["selmem-add-1", "Add to selection memory 1"], ["selmem-recall-1", "Recall selection memory 1; twice flies to it"]];
   function prefsPage(c, api) {
     const {el} = api, group = title => api.group(c, title);
-    const caps = (text, keys) => WaffleNavCommon.shortcutParts(text, keys, {variant:"inline-keycap"});
+    const K = globalThis.WaffleKeymap, kind = host()?.doc()?.kind, caps = (text, keys) => WaffleNavCommon.shortcutParts(text, keys, {variant:"inline-keycap", kind});
     let uid = 0;
     const wrap = (g, label, help, keys) => { const w = el("div", "prf-row"); w.dataset.search = (label + " " + (help || "") + " " + (keys || "")).toLowerCase(); g.append(w); return w; };
     const helpText = (w, input, help) => {
@@ -567,7 +567,8 @@ globalThis.WaffleCamera = (() => {
     range(wg, "mouse.zoomSpeed", "Wheel zoom speed");
     check(wg, "mouse.invertZoom", "Invert the wheel zoom direction", "Off: rolling the wheel away from you zooms in.");
     select(wg, "mouse.zoomAt", "Zoom towards", [["pointer", "The pointer"], ["centre", "The centre of the view"]], "Trackpad pinch always zooms at the fingers.");
-    table(group("Buttons"), ["Input", "Action"], KEYS.map(([input, action]) => [caps(input, {alt:"Alt", space:"Space"}), action]));
+    const pan = K?.hintKey("pan-hold", kind), tap = pan && ["rotate-ccw", "rotate-cw"].some(id => K.hintKey(id, kind) === pan) ? pan : "";
+    table(group("Buttons"), ["Input", "Action"], KEYS.map(row => row.map(text => caps(text, {alt:"Alt", tap}))));
     const cg = group("Camera");
     check(cg, "camera.animate", "Animate camera moves", "Smooth moves follow your reduced-motion setting.");
     check(cg, "camera.momentum", "Continue panning after a two-finger swipe", "Touch again to stop. Reduced motion also turns this off.");
@@ -575,7 +576,7 @@ globalThis.WaffleCamera = (() => {
     range(cg, "camera.panSpeed", "Keyboard and edge pan speed");
     select(cg, "camera.edgeScroll", "Edge scrolling", [["auto", "With the RTS camera key preset"], ["on", "On"], ["off", "Off"]],
       "Pan when the pointer rests at a canvas edge.");
-    const K = globalThis.WaffleKeymap, rts = wrap(cg, "RTS camera keys WASD preset", "W A S D pan; Altium's W and A, S, D sequences move aside (E, G and E, S keep align and select)");
+    const rts = wrap(cg, "RTS camera keys WASD preset", "W A S D pan; Altium's W and A, S, D sequences move aside (E, G and E, S keep align and select)");
     const rb = el("button", "ui-button"); rb.type = "button";
     const label = () => { rb.textContent = K?.preset?.() === "rts" ? "Use the Altium-style keys" : "Use the RTS camera keys (WASD)"; };
     rb.onclick = () => { try { K.setPreset(K.preset() === "rts" ? "altium" : "rts"); } catch {} label(); edgeSync(); };
@@ -586,11 +587,10 @@ globalThis.WaffleCamera = (() => {
     // Inline keys here: a help line that starts with a keycap would start left of its caption.
     helpText(rts, rb, WaffleNavCommon.shortcutParts("{pan} pans. {align} aligns. {select} selects.", {pan:["W","A","S","D"], align:"E G", select:"E S"}));
     const kg = group("Camera keys");
-    const kind = host()?.doc()?.kind;
     table(kg, ["Key", "Action"], CAMERA_KEYS.map(([id, text]) => {
       const binding = K?.hintKey(id, kind);
       return [binding && globalThis.WaffleShortcut ? WaffleShortcut.render(binding) : "—",
-        WaffleNavCommon.shortcutParts(text, {fast:"Shift",recallFirst:"J 1",recallLast:"J 9",storeFirst:"J M 1",storeLast:"J M 9"}, {variant:"inline-keycap"})];
+        caps(text, {fast:"Shift"})];
     })).dataset.search += " keys shortcuts saved views selection memory history";
     const r = wrap(kg, "Keyboard shortcuts", "rebind"); r.classList.add("prf-link");
     const kb = el("button", "ui-button prf-button", "Keyboard shortcuts…"); kb.type = "button"; kb.onclick = () => { try { K?.open?.({kind: host()?.doc?.()?.kind}); } catch {} };

@@ -37,18 +37,18 @@ globalThis.WaffleViewConfig=(()=>{
           const seenKey=i.def+"\0"+(i.footprintName||"");
           if(!seen.has(seenKey)){
             seen.add(seenKey);const g=Waffle.placedFootprint(defs,i);
-            for(const s of g?.shapes||[])add(PCB.shapeLayer(i,s));
-            for(const p of g?.pads||[])add(PCB.padLayer(i,p));
+            for(const s of g?.shapes||[])add(WaffleLayers.shapeLayer(i,s));
+            for(const p of g?.pads||[])add(WaffleLayers.padLayer(i,p));
           }
         }
       }
-      for(const r of doc.pcbDrawing?.pours||[])add(r.layer);
+      for(const r of WaffleCopper.regions(doc))add(r.layer);
     }
     names.add("Top");names.add("Bottom");names.add("Mechanical");
     for(const k of standardOther)names.add(k);
     const groups={"Signal Layers":[],"Mechanical Layers":[],"Other Layers":[]};
     for(const k of names)(groups[PCB.group(k)]||groups["Other Layers"]).push(k);
-    groups["Signal Layers"].sort((a,b)=>PCB.index(a)-PCB.index(b));
+    groups["Signal Layers"].sort((a,b)=>WaffleLayers.index(a)-WaffleLayers.index(b));
     const mech=k=>k==="Mechanical"?1:+(/\d+$/.exec(k)?.[0]||99);
     groups["Mechanical Layers"]=[...new Set(groups["Mechanical Layers"])].sort((a,b)=>mech(a)-mech(b));
     groups["Other Layers"].sort((a,b)=>(otherRank.get(a)??99)-(otherRank.get(b)??99)||a.localeCompare(b));
@@ -110,15 +110,15 @@ globalThis.WaffleViewConfig=(()=>{
   }
   function lead(...nodes){const n=el("span","ui-row-icons vc-lead");n.append(...nodes);return n;}
   function layerRow(K,k,current){
-    const row=K.row({title:PCB.name(k),depth:1,role:"treeitem",current:k===current,state:hiddenSet().has(k)?"off":undefined,reveal:false,
-      icon:lead(eye([k],PCB.name(k)),swatch(PCB.color(k),v=>{if(PCB.setColor(k,v))notify("color");},PCB.name(k),PCB.isCustom(k))),
+    const row=K.row({title:WaffleLayers.name(k),depth:1,role:"treeitem",current:k===current,state:hiddenSet().has(k)?"off":undefined,reveal:false,
+      icon:lead(eye([k],WaffleLayers.name(k)),swatch(PCB.color(k),v=>{if(PCB.setColor(k,v))notify("color");},WaffleLayers.name(k),PCB.isCustom(k))),
       meta:k===current?K.badge("Current"):undefined,actions:[layerAlpha(k)]});
     row.dataset.layer=k;
     return row;
   }
   // Layer opacity, multiplied by the object-kind transparency (View options). Stored with the colours.
   function layerAlpha(k){
-    const v=Math.round((PCB.layerAlpha?PCB.layerAlpha(k):1)*100),label=PCB.name(k)+" opacity";
+    const v=Math.round((PCB.layerAlpha?PCB.layerAlpha(k):1)*100),label=WaffleLayers.name(k)+" opacity";
     const input=el("input","ui-slider vc-alpha");input.type="range";input.min="0";input.max="100";input.step="5";input.value=String(v);
     input.setAttribute("aria-label",label);input.title=label+": "+v+" %";
     input.oninput=()=>{if(PCB.setLayerOpacity?.(k,+input.value/100)){input.title=label+": "+input.value+" %";notify("opacity");}};

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../geometry/copper.js");
 // WaffleUndoStore: undo for editor.js as per-object deltas. A step costs what it changed, and undo
 // or redo patches the live project in place, so caches keyed by object identity (the canvas
 // index, connectivity) only see the objects the step touched.
@@ -77,7 +78,7 @@
 // history.verifyHints) every declared sync is followed by a full one; what it finds is recorded and
 // reported (stats().missed; "throw" throws), which is how the suites check the declarations. An undo
 // or redo is then followed by a full comparison too (stats().restored), which must find nothing.
-// recordLater(project, hint) is record() for an edit that names objects and nothing else: the hint is
+// recordLater(project, hint, held) is record() for an edit that names objects and nothing else: the hint is
 // noted at once, and the sync is made by the next call of this API (or settleLater(), which the
 // editor calls in its frame), so a reader always finds the edit recorded and the edit's own task
 // does not visit the project.
@@ -1334,11 +1335,11 @@ globalThis.WaffleUndoStore = (() => {
     if (!I) { timer = setTimeout(run, 30); return; }
     touchIdle = I.idle(run, {timeout: 400}); timer = setTimeout(() => { if (touchIdle) { I.cancel(touchIdle); touchIdle = 0; } run(); }, 400);
   }
-  // A visible PCB commit uses its exact journal for the next paint.
-  function record(project, hint) {
+  // A visible PCB commit uses its exact journal for the next paint. held: as in reconcile().
+  function record(project, hint, held) {
     settled = false;
     hinted(hint);
-    sync(project);
+    sync(project, held);
   }
 
   // ---- applying records to the live project ------------------------------------------------------------
@@ -1422,7 +1423,6 @@ globalThis.WaffleUndoStore = (() => {
   const docVersions = new WeakMap(), definitionVersions = new WeakMap();
   const definitionVersion = def => definitionVersions.get(def) || 0;
   let familyVersion = epochBase;
-  const POUR_KEYS = new Set(["pours", "pourSignatures", "pourSignatureVersion", "importedPourSignature", "sourceHatchSignature"]); // pcbDrawing keys a repour writes (canvas.js too)
   const jend = () => jbase + jlog.length;
   // The definitions each library record changed, one entry per library version: dlog[k] holds the ids
   // of the definitions (added, removed or changed in place) of the record that made version dbase + k + 1.
@@ -1535,7 +1535,7 @@ globalThis.WaffleUndoStore = (() => {
     if (r.t === "r" || r.t === "s" && r.node.t === "l" || r.t === "k" && (!r.node.doc || r.node.doc === r.node && r.key === "items")) return gap();
     const n = r.node, d = n.doc?.ref;
     if (!d || n.path !== "items" || r.t === "k") {
-      const pour = n.sh || r.t === "k" && (n.path === "pcbDrawing" ? (POUR_KEYS.has(r.key)||globalThis.WafflePourMarker?.isKey(r.key)) : n.path === "" && r.key === "sourcePourSignature");
+      const pour = n.sh || r.t === "k" && (n.path === "pcbDrawing" ? WaffleCopper.isDerived(r.key) : n.path === "" && r.key === "sourcePourSignature");
       if (!pour) outer++;
       if (d) {
         bumpDocument(d, pour ? "pours" : "outer", pour ? null : n.path === "" ? r.key : n.path.split(".", 1)[0]);
@@ -2952,9 +2952,9 @@ globalThis.WaffleUndoStore = (() => {
   // record(project, hint), left for later: a hint that names objects of documents and nothing else (no field,
   // no library) is noted at once and recorded by the next read. Anything else, a project the journal does not
   // hold, or verification on, is recorded at once.
-  api.recordLater = (project, hint) => {
+  api.recordLater = (project, hint, held) => {
     if (later) settleLater();
-    if (!root || root.ref !== project || dirty || strict()) { record(project, hint); return; }
+    if (!root || root.ref !== project || dirty || strict()) { record(project, hint, held); return; }
     settled = false; pending = project; hinted(hint);
     if (dirty || !scope || scope.rest || scope.library || scope.fields.size || cellProofs(scope)) { sync(); return; }
     later = true;

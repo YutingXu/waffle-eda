@@ -188,7 +188,7 @@ globalThis.WaffleSchPlace = (() => {
     ctx.edit(() => ctx.doc().items.push(item), undefined, [item]);
     const was = label;
     if (prefs().autoIncrement) label = increment(label, prefs().step);
-    ctx.info(was + " placed. Click to place " + label + ". Tab edits the name; Escape or right-click ends.");
+    ctx.info(was + " placed. Click to place " + label + ".[ {tool-properties} edits the name.] Escape or right-click ends.");
     return item;
   }
 
@@ -562,9 +562,8 @@ globalThis.WaffleSchPlace = (() => {
     const go = K.button("Resume", {variant: "primary", size: "sm"}); go.type = "submit";
     row("", go);
     // The keys while placing, in inline keycaps: Enter resumes as the button does.
-    const hint = el("p", null, "ui-section-note"), key = k => WaffleShortcut.render(k, {variant: "inline-keycap", node: el("span")});
-    const rotate = globalThis.WaffleKeymap?.hintKey("rotate-ccw", "schematic"), flips = !["label", "text"].includes(kind);
-    hint.append(key("Enter"), " resumes", ...(rotate ? [" · ", key(rotate), " rotates"] : []), ...(flips ? [" · ", key("X"), " / ", key("Y"), " mirror"] : []));
+    const hint = el("p", null, "ui-section-note"), flips = !["label", "text"].includes(kind);
+    hint.append(...WaffleNavCommon.shortcutParts("{enter} resumes[ · {rotate-ccw} rotates]" + (flips ? "[ · {mirror-x} / {mirror-y} mirror]" : ""), {enter:"Enter"}, {variant: "inline-keycap"}));
     section.append(hint);
     form.onsubmit = e => {e.preventDefault(); closePopover(ctx); ctx.info("Click to place. Escape or right-click ends.");};
     box.addEventListener("keydown", e => {if (e.key === "Escape") {e.preventDefault(); e.stopPropagation(); closePopover(ctx);}});
@@ -593,7 +592,7 @@ globalThis.WaffleSchPlace = (() => {
   }
 
   const ACTIONS = {"rotate-cw":90, "rotate-ccw":-90, "mirror-x":"x", "mirror-y":"y"};
-  function transformCommand(action, {doc, defs, tool, pending, paste, drag, field, selection, ghostAngle, setGhostAngle, liftDrag, unlocked, query,
+  function transformCommand(action, {doc, defs, tool, pending, paste, drag, field, ghostAngle, setGhostAngle, liftDrag, unlocked, query,
     edit, invalidateViews, draw, info}) {
     const by = ACTIONS[action], turn = typeof by === "number", done = report({items:[], kept:new Set()}, by).replace(/^.* is /, "").replace(".", "");
     const say = changed => {info(changed ? sentence(done) : "This object looks the same mirrored."); draw();};
@@ -618,7 +617,7 @@ globalThis.WaffleSchPlace = (() => {
     if (drag) {
       if (drag.kind !== "move" || drag.segment) {info("Finish the drag first."); return;}
       if (!drag.before && !liftDrag()) return;
-      const items = drag.translation.affected.filter(i => selection.has(i.id)), before = new Map(items.map(i => [i, {...i}])), kept = new Set();
+      const items = drag.translation.affected.filter(i => drag.ids.has(i.id)), before = new Map(items.map(i => [i, {...i}])), kept = new Set();
       // Its centre before the move, which the move then adds.
       const to = pointMap(by, centreOf(doc(), items, by).map((v, k) => r6(v - (drag.lastDelta?.[k] || 0))));
       drag.translation.turn(i => {const why = transformItem(i, by, to); if (why) kept.add(why);}, to);

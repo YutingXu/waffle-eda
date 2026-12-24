@@ -51,15 +51,15 @@ const done=(async()=>{
   for(const [patch,re] of [[{id:"nodot"},/publisher\.name/],[{apiVersion:2},/not supported/],[{version:"1"},/semantic/],
     [{activationEvents:["onLoad"]},/activationEvents/],[{permissions:["root"]},/permissions/],[{permissions:["read"]},/permissions/],
     [{permissions:["network:*.example.com"]},/permissions/],[{permissions:["network:http://x.com"]},/permissions/],
-    [{permissions:["ui:command"],contributes:{keybindings:[{command:"x",key:"k"}]}},/keybinding/],
-    [{permissions:["ui:command"],contributes:{keybindings:[{command:"x",key:"ctrl+s"}]}},/keybinding/],
+    [{permissions:["ui:command"],contributes:{keybindings:[{command:"x",key:"k"}]}},/keybinding k needs Ctrl, Alt or Cmd/],
+    [{permissions:["ui:command"],contributes:{keybindings:[{command:"x",key:"shift+r"}]}},/keybinding shift\+r needs/],[{permissions:["ui:command"],contributes:{keybindings:[{command:"x",key:"k ctrl+s"}]}},/needs Ctrl/],
+    [{permissions:["ui:command"],contributes:{keybindings:[{command:"x",key:"ctrl+bogus"}]}},/keybinding ctrl\+bogus: Unknown key “bogus”/],[{permissions:["ui:command"],contributes:{keybindings:[{command:"x",key:"F5",when:"pcb &&"}]}},/ends early/],
     [{permissions:["ui:command"],contributes:{menus:{nowhere:[{command:"x"}]}}},/unknown menu/],[{timeoutMs:999999},/timeoutMs/],
     [{contributes:{commands:[{command:"x",title:"X"}]}},/ui:command/],[{contributes:{panels:[{id:"p",title:"P"}]}},/ui:panel/]])
     assert.throws(()=>X.validateManifest({...ok,...patch},{"main.js":""}),re);
   assert.ok(X.validateManifest({...ok,permissions:["read:project","network:api.example.com","network:eu.example.org:8443"]},{"main.js":""}));
   assert.throws(()=>X.validateManifest(ok,{}),/missing/);
-  assert.ok(X.parseKey("ctrl+alt+r"));assert.ok(X.parseKey("F5"));assert.equal(X.parseKey("shift+r"),null);
-  assert.ok(X._when("pcb && !selection",{pcb:true,selection:false}));assert.ok(!X._when("schematic",{pcb:true}));
+  for(const key of ["ctrl+alt+r","F5","shift+f5","shift+cmd+k","option+x","ctrl+k ctrl+s"])assert.ok(X.validateManifest({...ok,permissions:["ui:command"],contributes:{keybindings:[{command:"x",key}]}},{"main.js":""}),key);
 
   // ------------------------------------------------- zero cost until activation
   // network:<host> requests are made by the host: a recorded fake network stands in.
@@ -85,6 +85,19 @@ const done=(async()=>{
   assert.deepEqual(X.workers,[],"installing does not load extension code");
   assert.ok(X.commands().some(c=>c.id==="renumber.byX"&&c.owner==="atrium-samples.renumber-by-x"),"contributed commands exist before activation");
   assert.deepEqual(WaffleKeymap.bindingsFor("renumber.byX").map(b=>b.key),["Ctrl+Alt+R"],"keybindings join the editor keymap");
+  assert.equal(WaffleKeymap.command("renumber.byX").keysFrom,"extension","and a key set does not silently take them");
+  // Wrong or taken keys and contexts are said when the extension is installed; a menu item reads a context as its key does.
+  {
+    const said=async(id,contributes,re)=>{await X.install(pkg({id,permissions:["ui:command"],contributes},""));await wait(1);const lines=X.logs(id).filter(l=>l.level==="warn").map(l=>l.text);if(re)assert.match(lines.join("\n"),re);else assert.deepEqual(lines,[]);};
+    const go=(command,rest={})=>({commands:[{command,title:command,...rest}]}),key=(command,key,when)=>({keybindings:[{command,key,...(when&&{when})}]});
+    await said("test.free",{...go("free.go"),...key("free.go","ctrl+alt+shift+f20","pcb || schematic")});
+    await said("test.taken",{...go("taken.go"),...key("taken.go","ctrl+s")},/^Control\+S also runs Save/);
+    await said("test.words",{...go("words.go",{when:"selectoin"}),...key("words.go","F20","pbc"),menus:{tools:[{command:"words.go",when:"schematik"}]}},/schematik[^]*selectoin[^]*pbc/);
+    await said("test.thief",{...go("free.go")},undefined);assert.equal(WaffleKeymap.command("free.go").owner,"test.free","an extension cannot take the command of another");
+    const module=WaffleKeymap.registerCommand({id:"module.go",title:"Module"});await said("test.robber",go("module.go"),/module\.go belongs to Waffle/);assert.equal(WaffleKeymap.command("module.go").title,"Module");module.dispose();
+    for(const id of ["test.free","test.taken","test.words","test.thief","test.robber"])await X.uninstall(id);
+    assert.equal(WaffleKeymap.command("free.go"),null);prompts.length=1;
+  }
   answers.install=null;
   await assert.rejects(X.install(pkg({id:"test.declined",permissions:["read:project"]},"")),/cancelled/,"declining the install prompt installs nothing");
   assert.ok(!X.list().some(e=>e.id==="test.declined"));

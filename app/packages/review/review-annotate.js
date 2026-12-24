@@ -475,7 +475,7 @@ globalThis.WaffleReviewAnnotate = (() => {
   function onDown(e) {
     if (!on || e.button !== 0) return;
     const pane = activePane(e.target);
-    if (!pane) return;
+    if (!pane || host.panHeld?.()) return;
     // A comment pin under the pointer opens its thread (review-comments-ui.js handles the click).
     if (RCUI().pinAt?.(pane, e.clientX, e.clientY)) return;
     e.preventDefault(); e.stopImmediatePropagation();
@@ -544,11 +544,11 @@ globalThis.WaffleReviewAnnotate = (() => {
   function centre() { const c = host.canvas?.(), v = host.view?.(); return c && v ? v.screenToWorld([c.clientWidth / 2, c.clientHeight / 2]) : [0, 0]; }
   function dropArea() { if (!S.drag) return; S.drag = null; if (S.locked) setText(S.locked.label, []); again(); }
   // Escape (editor.js liveTools): the area being dragged, then the composer, then the mode.
-  const mode = {name: "annotation", mode: true, live: () => on, get drag() { return !!S.drag; }, cancel() {
+  const mode = {name: "annotation", mode: true, edits: true, live: () => on, get drag() { return !!S.drag; }, cancel() {
     if (S.drag) dropArea();
     else if (S.locked) { closeComposer(); unlock(); }
     else exit();
-  }};
+  }, get commands() { return on ? {delete: () => host.info("Nothing is deleted while you annotate. Escape ends Annotate mode.")} : null; }};
   function onKey(e) {
     const t = e.target;
     if (!on || t !== document.body && t?.tagName !== "CANVAS" && t !== document.documentElement) return;
@@ -698,9 +698,8 @@ globalThis.WaffleReviewAnnotate = (() => {
     if (on || !host) return;
     const d = host.doc();
     if (d.kind !== "pcb" && d.kind !== "schematic") { host.info("Open a schematic sheet or board layout to annotate it."); return; }
-    if (host.tool?.() !== "select") host.setTool?.("select");
+    if (host.addLiveTool?.(mode) === false) return;
     on = true;
-    host.addLiveTool?.(mode);
     palette(); ensureUi();
     S.flipped = !!host.view?.()?.flipped?.();
     offRenderer = host.addRenderer(render);

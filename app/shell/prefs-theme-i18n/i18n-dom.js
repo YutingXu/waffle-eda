@@ -55,12 +55,12 @@ globalThis.WaffleI18nDOM = (() => {
   const back = new Map(), warned = new Set();
 
   function scopes() { return I.scopes().concat(SCOPES); }
-  // namespace -> Map(English text -> key), from the extracted catalogue (plain strings only).
+  // namespace -> Map(English text -> key), from the extracted catalogue. A template with keys to fill in is looked up before it is filled.
   function build() {
     if (maps) return maps;
     maps = new Map();
     for (const [k, v] of Object.entries(I.catalogue("en") || {})) {
-      if (k[0] === "@" || typeof v !== "string" || v.includes("{")) continue;
+      if (k[0] === "@" || typeof v !== "string") continue;
       const ns = k.slice(0, k.indexOf("."));
       if (!maps.has(ns)) maps.set(ns, new Map());
       if (!maps.get(ns).has(v)) maps.get(ns).set(v, k);
@@ -119,7 +119,8 @@ globalThis.WaffleI18nDOM = (() => {
       if (k) {
         if (cat && k in cat) out = cat[k];
         else if (I.dev && !warned.has(target + k)) { warned.add(target + k); g.console?.warn?.("[i18n] " + target + " has no " + k); }
-      } else { const p = byPattern(en, namespaces); if (p != null) { out = p; if (!back.has(p)) back.set(p, en); } }
+      } else if (en !== core && [...maps.values()].some(m => cat?.[m.get(en)] === core)) return s; // in this language already, from a namespace not tried
+      else { const p = byPattern(en, namespaces); if (p != null) { out = p; if (!back.has(p)) back.set(p, en); } }
     }
     return out === core ? s : s.replace(core, () => out);
   }
@@ -208,7 +209,7 @@ globalThis.WaffleI18nDOM = (() => {
       if (en.short != null) c.short = pick("cmd." + c.id + ".short", en.short);
       if (en.titles) c.titles = Object.fromEntries(Object.entries(en.titles).map(([k, v]) => [k, pick("cmd." + c.id + "." + k, v)]));
     }
-    try { K.setPlatform(K.mac); } catch {} // drops the compiled table's cached sequence hints
+    try { K.setPlatform(); } catch {} // drops the compiled table's cached sequence hints
   }
 
   // ------------------------------------------------------------------ switching

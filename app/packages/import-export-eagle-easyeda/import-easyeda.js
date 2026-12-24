@@ -631,7 +631,7 @@ globalThis.WaffleEasyEDAImport = (() => {
     for (const r of rows) if (r[0] === "LAYER") {
       const id = +r[1], s = String(r[2] || r[3] || "").toUpperCase();
       const m = /INNER[_ ]?(\d+)/.exec(s);
-      const l = s === "TOP" ? "Top" : s === "BOTTOM" ? "Bottom" : m ? "Inner " + m[1] : /TOP_?SILK/.test(s) ? "Silk" : /BOT\w*_?SILK/.test(s) ? "Bottom silk" : /^(BOARD_?)?OUTLINE/.test(s) ? "Outline" : null;
+      const l = s === "TOP" ? "Top" : s === "BOTTOM" ? "Bottom" : m ? "Inner " + +m[1] : /TOP_?SILK/.test(s) ? "Silk" : /BOT\w*_?SILK/.test(s) ? "Bottom silk" : /^(BOARD_?)?OUTLINE/.test(s) ? "Outline" : null;
       if (l) { names.set(id, l); used(r.fidelity, null, "Layer identity mapped to a native layer; source styling omitted."); }
     }
     const layerOf = id => proLayer(id, names);
@@ -646,7 +646,8 @@ globalThis.WaffleEasyEDAImport = (() => {
         const width = r4(minor(t === "ARC" ? r[10] : r[9]) * MIL);
         doc.items.push({id: A.id(), kind: isCopper(l) ? "track" : "graphic", points: pts, layer: l, width, ...(isCopper(l) ? {net: String(r[3] || "")} : {})});
       } else if (t === "STRING") {
-        const layer = layerOf(r[3]);
+        // (Text on the outline layer is a note on the drawing, not part of the board's edge.)
+        const l = layerOf(r[3]), layer = l === "Outline" ? "Mechanical" : l;
         if (layer) { const p = mm([num(r[4]), num(r[5])]); doc.items.push({id:A.id(),kind:"label",x:p[0],y:p[1],layer,text:String(r[6] ?? ""),size:r4(minor(r[8],50)*MIL),angle:r4(norm(-minor(r[13])))}); }
       } else if (t === "VIA") {
         const p = mm([num(r[5]), num(r[6])]), drill = r4(minor(r[7]) * MIL), d = r4(num(r[8]) * MIL);

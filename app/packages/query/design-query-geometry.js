@@ -33,6 +33,9 @@ globalThis.WaffleDesignQueryGeometry = (() => {
     const currentDefs = () => (typeof defs === "function" ? defs() : defs) || noDefinitions;
     let owners, names, frame, index, stackKeys = {};
 
+    const stackKinds = new Set(["via", "part", "pad", "polygon"]), outerLayers = new Set([undefined, null, "", "Top", "Bottom", "Multi"]);
+    const shapesStack = item => stackKinds.has(item.kind) || !outerLayers.has(item.layer);
+
     function sync() {
       if (!doc || doc.kind !== "pcb" || !K() || canRead?.() === false) return null;
       const store = typeof journal === "function" ? journal() : journal;
@@ -46,36 +49,31 @@ globalThis.WaffleDesignQueryGeometry = (() => {
       const sameSource = frame && current.items === frame.items && current.defs === frame.defs && store === frame.store && cold === frame.cold;
       const sameLayers = !stackKeys.layers || previous?.pours === next?.pours;
       if (sameSource && current.count === frame.count && current.revision === frame.revision &&
-          previous?.seq === next?.seq && previous?.floor === next?.floor && previous?.outer === next?.outer &&
-          previous?.library === next?.library && sameLayers) return frame;
-      const changes = sameSource && sameLayers && previous && next && previous.outer === next.outer && previous.library === next.library &&
-        store.recordedChanges(doc, previous.seq);
-      const stackSafeLayer = l => !l || l === "Top" || l === "Bottom" || l === "Multi";
-      const stackUntouched = () => {
-        if (!owners || !changes?.ids) return false;
-        for (const id of changes.ids) {
-          const old = owners.get(id)?.item, nextItem = changes.items.get(id);
-          if (old && (old.kind === "via" || old.kind === "part" || old.kind === "pad" || old.kind === "polygon")) return false;
-          if (nextItem && (nextItem.kind === "via" || nextItem.kind === "part" || nextItem.kind === "pad" || nextItem.kind === "polygon")) return false;
-          if ((old && !stackSafeLayer(old.layer)) || (nextItem && !stackSafeLayer(nextItem.layer))) return false;
-        }
-        return true;
-      };
+          previous?.seq === next?.seq && previous?.outer === next?.outer &&
+          previous?.library === next?.library && sameLayers) {
+        // (Copper poured since is noted: with no stacked land measured, it changes nothing that was.)
+        frame.state = next;
+        return frame;
+      }
+      const changes = sameSource && previous && next && previous.outer === next.outer && previous.library === next.library &&
+        store.recordedChanges?.(doc, previous.seq);
+      const stackUntouched = () => !!owners && !!changes?.ids &&
+        [...changes.ids].every(id => !owners.get(id)?.shapesStack && !(changes.items.has(id) && shapesStack(changes.items.get(id))));
       const sameStack = !changes?.ids?.size || !stackKeys.layers ||
         store.onlyRecordedItemUpdates?.(doc, previous.seq, (a, b) => a.layer === b.layer && a.fromLayer === b.fromLayer &&
           a.toLayer === b.toLayer && a.def === b.def) ||
         stackUntouched();
-      if (changes?.ids && sameStack) {
-        for (const id of changes.ids) {
-          projected.delete(id);
-          if (owners) {
-            removeOwner(id);
-            if (changes.items.has(id)) addOwner(changes.items.get(id));
-          }
+      // Another copper layer gives a stacked land another shape. The objects and their names stay as they are.
+      if (!changes?.ids || !sameStack || !sameLayers) {
+        projected.clear(); definitions.clear(); stackKeys = {}; index = undefined;
+        if (!changes?.ids) owners = names = undefined;
+      }
+      if (changes?.ids) for (const id of changes.ids) {
+        projected.delete(id);
+        if (owners) {
+          removeOwner(id);
+          if (changes.items.has(id)) addOwner(changes.items.get(id));
         }
-      } else {
-        projected.clear(); definitions.clear(); stackKeys = {};
-        owners = names = index = undefined;
       }
       return frame = current;
     }
@@ -89,7 +87,8 @@ globalThis.WaffleDesignQueryGeometry = (() => {
     function addOwner(item) {
       if (typeof item.id !== "string" || !inScope({id:item.id, docId:doc.id, occurrenceId:occurrence})) return;
       const keys = aliasesFor(item);
-      owners.set(item.id, {item, keys});
+      // An edited object is already as it is now when its edit is read: whether it named a layer is kept with it.
+      owners.set(item.id, {item, keys, shapesStack:shapesStack(item)});
       for (const name of keys) {
         if (!names.has(name)) names.set(name, new Set());
         names.get(name).add(item.id);
@@ -473,18 +472,29 @@ globalThis.WaffleDesignQueryGeometry = (() => {
       return sync() ? distance(subject, resolveAnchor(target, mode)) : null;
     }
 
-    function prepareNear({anchor:target, mode = "body", radius}) {
-      const snapshot = sync();
-      const anchor = snapshot && resolveAnchor(target, mode);
+    function prepareNear({anchor:target, mode = "body", radius, resolve = () => target}) {
+      let at = sync(), anchor = at && resolveAnchor(target, mode);
       if (!anchor) return {ok:false, diagnostic:{code:"geometry", message:"The bound object has no available geometry in this view."}};
       if (!Number.isFinite(radius) || radius < 0)
         return {ok:false, diagnostic:{code:"geometry", message:"A nearby distance must be finite and nonnegative."}};
-      const raw = featureBounds(anchor.features);
       const cap = radius + radius * 2e-12 + 1e-12;
-      return {ok:true, bounds:spatialBounds(raw, radius), basis:anchor.basis,
+      // The anchor as the board is now. A scope is held past edits, undos and refills (compiled rules, a pour under
+      // way): asked on another frame than the one it measured, it finds the object again (resolve: what a name names
+      // may be another one by then) and measures it. Where there is none, or the board has gone, asking fails, for
+      // "no match" would be read as an answer. In the middle of an edit, and for who may not read the board, the
+      // answer is unknown (null).
+      const measured = () => {
+        const now = sync(), store = typeof journal === "function" ? journal() : journal;
+        if (!now && (canRead?.() === false || store?.root?.()?.documents?.includes(doc))) return null;
+        if (now !== at) { const found = now && resolve(); anchor = found && resolveAnchor(found, mode); at = now; }
+        if (!anchor) throw Error("The nearby anchor is unavailable in this view.");
+        return anchor;
+      };
+      return {ok:true, basis:anchor.basis,
+        get bounds() { const now = measured(); return now ? spatialBounds(featureBounds(now.features), radius) : undefined; },
         dependencies:["item:" + doc.id + "/" + anchor.item.id, ...(anchor.item.def ? ["definition:" + anchor.item.def] : [])],
         matches(subject) {
-          const d = sync() === snapshot ? distance(subject, anchor, cap) : null;
+          const d = distance(subject, measured(), cap);
           if (d == null) return null;
           if (d === Infinity) return false;
           return d <= radius || d - radius <= 1e-12 * Math.max(d, radius);

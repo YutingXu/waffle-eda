@@ -22,11 +22,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = os.path.join(ROOT, "app")
 OUT = os.path.join(ROOT, "docs", "shortcuts.md")
 OUT_MODERN = os.path.join(ROOT, "docs", "keymap-modern-mac.md")
-EXTRA_MODULES = ["shell/commands-keymap/keymap-presets.js", "lazy.js", "shell/prefs-theme-i18n/theme.js", "shell/prefs-theme-i18n/prefs.js", "packages/schematic-authoring/multichannel.js", "packages/schematic-authoring/multichannel-ui.js", "packages/pcb-editing/rooms.js", "packages/library/library-panel.js", "packages/pcb-routing/bus-route.js", "packages/pcb-routing/route-suggest.js"]
+EXTRA_MODULES = ["shell/commands-keymap/keymap-presets.js", "lazy.js", "shell/prefs-theme-i18n/prefs.js", "packages/schematic-authoring/multichannel.js", "packages/schematic-authoring/multichannel-ui.js", "packages/pcb-editing/rooms.js", "packages/library/library-panel.js", "packages/pcb-routing/bus-route.js", "packages/pcb-routing/route-suggest.js"]
 
 HARNESS = r"""
 var APP = %(app)s, EXTRA = %(extra)s, FIXTURE = %(fixture)s;
-globalThis.navigator = {platform: "Linux"};
+globalThis.navigator = {platform: "Win32"};
 var NOOP = new Proxy(function () {}, {
   get: function (t, k) { return k === Symbol.toPrimitive ? function () { return ""; } : k === "then" ? undefined : NOOP; },
   apply: function () { return NOOP; }
@@ -44,6 +44,7 @@ function note(source, registration) {
     kindOf[c.id] = c.builtin ? "builtin" : registration;
   });
 }
+LOAD(APP + "/shell/prefs-theme-i18n/theme.js");
 LOAD(APP + "/shell/commands-keymap/keymap.js");
 K = globalThis.WaffleKeymap;
 note("shell/commands-keymap/keymap.js", "builtin");
@@ -92,11 +93,11 @@ out.allegro = KP.allegroDecisions || [];
 out.modern = (KP.modern || []).map(function (r) {
   var command = K.command(r[1]) || {}, ctx = K.contextOf(command.when, r[2]);
   return {key: K.normalize(r[0]), id: r[1], when: ctx, words: K.describeWhen(ctx),
-    title: command.title || r[1], lead: !!(r[5] && r[5].lead)};
+    title: command.title || r[1], lead: r.some(function (x) { return x && x.lead; })};
 });
 out.modernWhy = KP.modernWhy || {};
 out.modernLeftOff = KP.modernLeftOff || [];
-out.macReserved = KP.macReserved || [];
+out.macReserved = K.RESERVED.mac || [];
 PRINT(JSON.stringify(out));
 """
 
@@ -164,9 +165,9 @@ def command_rows(fixture=None):
 
 
 def fmt_key(key):
-    # "Mod+Shift+P" -> `Mod+Shift+P`; "P W" (sequence) -> `P` `W`
+    # "Mod+Shift+P" -> `Mod+Shift+P`; "P W" (sequence) -> `P` `W`; a backtick needs two around it
     parts = key.split(" ")
-    return " ".join("`%s`" % p.replace("|", "\\|") for p in parts)
+    return " ".join(("`` %s ``" if "`" in p else "`%s`") % p.replace("|", "\\|") for p in parts)
 
 
 def esc(text):
@@ -203,12 +204,13 @@ def render(data):
       "over a single key. Keyboard Shortcuts flags both clashes and keys hidden by a sequence.")
     w("- Shortcuts contributed by bundled extensions apply while those extensions are enabled.")
     w("- Commands without a key are still reachable from the menus and Quick Search "
-      "(`Mod+Shift+P` or F1).")
+      "(`Mod+Shift+P`, or F1 except in KiCad-like).")
     w("")
     w("Presets: " + ", ".join("[%s](#%s)" % (p["title"], anchor(p["title"])) for p in data["presets"]) + ".")
     w("")
     w("*Waffle Classic* keeps the defaults from before the Altium chord pass (R rotates, + and − zoom, Ctrl+D opens "
-      "layer controls, no E, A, C or U prefixes). *KiCad-like* builds on Waffle Classic. *Allegro-like* builds on the "
+      "layer controls, no E, A, C or U prefixes). *KiCad-like* builds on Waffle Classic with the "
+      "keys of KiCad 10 for the commands that Waffle has; on boards D still starts the Altium sequences, and G drags. *Allegro-like* builds on the "
       "default; *Modern (Mac)* has its own table (see [keymap-modern-mac.md](keymap-modern-mac.md)). Choose a preset in "
       "Preferences › Keyboard › Key preset or under Learn on the start page.")
     w("")
@@ -358,7 +360,7 @@ def render_modern(data):
     for k, reason in data.get("modernLeftOff") or []:
         w("| %s | %s |" % (esc(k), esc(reason)))
     w("")
-    w("Never bound (checked by tests/editor/keymap.cjs): " + ", ".join("`%s`" % k for k in data.get("macReserved") or []) + ".")
+    w("Never bound (checked by tests/editor/keymap.cjs): " + ", ".join(fmt_key(k) for k in data.get("macReserved") or []) + ".")
     w("")
     return "\n".join(out)
 

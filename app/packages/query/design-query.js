@@ -125,15 +125,18 @@ globalThis.WaffleDesignQuery = (() => {
         if(typeof target[key]==="string")ref[key]=target[key];
       return Object.freeze(ref);
     };
+    function resolved(family,name,span) {
+      const binding = record.bindings?.find(b => b.span[0] === span[0] && b.span[1] === span[1]);
+      const result = ctx.resolveRef({family,name,span,binding});
+      if (!result?.target || result.diagnostic) return {diagnostic:{code:"broken-reference",message:"The reference is unavailable.",...result?.diagnostic}};
+      return ctx.canReadDoc(result.target.docId) && ctx.canReadItem(targetItemId(family,result.target),result.target.docId ?? ctx.doc?.id) &&
+        (!result.target.field || ctx.canReadField(result.target.field)) ? result : {diagnostic:{code:"denied",message:"The requested reference is unavailable."}};
+    }
     function bind(family,name,span) {
       const at=family+"@"+span[0];
       if(boundOccurrences.has(at))return boundOccurrences.get(at);
-      const binding = record.bindings?.find(b => b.span[0] === span[0] && b.span[1] === span[1]);
-      const result = ctx.resolveRef({family,name,span,binding});
-      if (!result?.target || result.diagnostic) fail(result?.diagnostic?.code || "broken-reference",result?.diagnostic?.message || "The reference is unavailable.",span);
-      if(!ctx.canReadDoc(result.target.docId) || !ctx.canReadItem(targetItemId(family,result.target),result.target.docId ?? ctx.doc?.id) ||
-          result.target.field && !ctx.canReadField(result.target.field))
-        fail("denied","The requested reference is unavailable.",span);
+      const result = resolved(family,name,span);
+      if (result.diagnostic) fail(result.diagnostic.code,result.diagnostic.message,span);
       const targetId = result.target.id || result.target.entityId || result.target.itemId || result.target.docId || result.target.signalId;
       if (targetId) {
         references.push({family,name,span,target:safeTarget(result.target)});
@@ -280,11 +283,11 @@ globalThis.WaffleDesignQuery = (() => {
         let mm;
         try { mm = core().as(radius.constant,"mm"); } catch { fail("dimension","The radius needs a length.",n.radius.span); }
         if (mm < 0) fail("geometry","The search radius must be nonnegative.",n.radius.span);
-        const near = ctx.geometry?.prepareNear?.({anchor,mode:n.mode,radius:mm,kind});
+        const near = ctx.geometry?.prepareNear?.({anchor,mode:n.mode,radius:mm,kind,resolve:() => resolved("anchor",n.name,n.nameSpan).target});
         if (!near?.ok) fail(near?.diagnostic?.code || "geometry",near?.diagnostic?.message || "The required geometry is unavailable.",n.nameSpan);
         deps.add("geometry:" + n.mode);
         for (const key of near.dependencies || []) deps.add(key);
-        if (positive && near.bounds) terms.push({type:"spatial",bounds:near.bounds});
+        if (positive && near.bounds) terms.push({type:"spatial",get bounds(){return near.bounds;}});
         const absent=missing("physical geometry",n.span);
         const layers=[...new Set([...inherited].map(node=>bind("layer",node.name,node.nameSpan).name))];
         measurements.push(Object.freeze({mode:n.mode,basis:near.basis || null,span:n.span,radiusMm:mm,layers:Object.freeze(layers),
@@ -339,6 +342,8 @@ globalThis.WaffleDesignQuery = (() => {
           if (!/^(true|false)$/i.test(value) || !["=","!="].includes(n.op)) fail("type","Compare a boolean with true or false.",n.right.span);
           value = value.toLowerCase() === "true";
         } else if (n.right.type !== "text") fail("text","Quote the text value.",n.right.span);
+        // The name of a layer is the key it means, as in "on layer".
+        if (d.id === "layer" || d.id === "layer.name") value = bind("layer",value,n.right.span).name;
         if (positive && n.op === "=") terms.push({type:"exact",key:n.field,value});
         comparisons.push({span:n.span,key:d.id || n.field,sourceKey:n.field,op:n.op,fieldType:d.type,value,rightSpan:n.right.span});
         const apply=operations[n.op];

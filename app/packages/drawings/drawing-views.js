@@ -102,11 +102,11 @@ globalThis.WaffleDrawingViews = (() => {
     if (!FAB?.analyzeDrills) throw Error("Drawings need the fabrication drawing module (drawing-fab.js).");
     const {holes, backdrills, drill, backdrillGroups, stacked} = FAB.analyzeDrills(model, board, stack);
     // Components: bodies from mechanical or overlay shapes, pads, designator and value.
-    const PCB = globalThis.WafflePCBAppearance, parts = [];
+    const parts = [];
     for (const {item, fp, side} of model.parts) {
       const body = [], pads = [], circles = [];
-      const layerOf = sh => PCB?.shapeLayer ? PCB.shapeLayer(item, sh) : sh.layer || "";
-      const overlay = PCB?.overlay ? PCB.overlay(item) : side === "Bottom" ? "Bottom silk" : "Silk";
+      const layerOf = sh => WaffleLayers.shapeLayer(item, sh);
+      const overlay = WaffleLayers.overlay(item);
       const mech = (fp.shapes || []).filter(sh => sh.kind !== "text" && sh.kind !== "label" && /^Mechanical/.test(layerOf(sh)));
       for (const sh of mech.length ? mech : (fp.shapes || []).filter(sh => sh.kind !== "text" && sh.kind !== "label" && layerOf(sh) === overlay)) {
         if (sh.kind === "circle" && sh.r > 0) { circles.push({c: Ah.world([sh.x, sh.y], item), r: sh.r}); continue; }

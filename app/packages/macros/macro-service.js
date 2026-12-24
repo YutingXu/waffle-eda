@@ -356,6 +356,9 @@ globalThis.WaffleMacros = (() => {
     return true;
   }
 
+  // The command of a macro, and where its shortcut works.
+  const commandOf = macro => prefix + "alias." + macro.alias, scopeOf = macro => macro.selectionOnly ? "selection" : "";
+  const told = new Set();
   function clearKeys() {
     for (const {handle} of keys.values()) handle.dispose();
     keys.clear();
@@ -369,9 +372,9 @@ globalThis.WaffleMacros = (() => {
     if (version !== editorChange || !enabled() || workspace !== workspaceOf(host)) return;
     clearKeys();
     for (const macro of result.records) {
-      const id = prefix + "alias." + macro.alias;
+      const id = commandOf(macro);
       const handle = G.WaffleKeymap.registerCommand({id, title:macro.name, category:"Macros",
-        when:macro.selectionOnly ? "selection" : "", defaultKeys:macro.shortcut,
+        when:scopeOf(macro), defaultKeys:macro.shortcut, keysFrom:"user", owner:"butter.macros",
         async run(parameters) {
           if (!enabled() || workspace !== workspaceOf(host)) return;
           const current = G.WaffleProjectSession.capture(host, {document:true});
@@ -387,6 +390,18 @@ globalThis.WaffleMacros = (() => {
         }});
       keys.set(id, {handle, macro});
     }
+    if (!keys.size) return;
+    await G.WaffleKeymap.pendingPreset();
+    for (const {handle, macro} of keys.values()) for (const text of handle.problems) {
+      const line = "Macro " + macro.name + ": " + text;
+      if (!told.has(line)) {told.add(line); G.console?.warn?.(line);}
+    }
+  }
+
+  // Whose keys the shortcut of a saved macro meets, once its command has it and the one of its former alias is gone.
+  async function keyProblems(macro) {
+    await syncEditor();
+    return keys.get(commandOf(macro))?.handle.problems ?? [];
   }
 
   function recordCurrent(id, args, result, mode, select = false) {
@@ -467,5 +482,5 @@ globalThis.WaffleMacros = (() => {
   } else B.observe(event => {if (event.replayable) capture(event);});
   // The saved macro behind a registered command (the Active Bar opens Run… for one with parameters).
   const forCommand = id => keys.get(id)?.macro ?? null;
-  return Object.freeze({record, recordCurrent, runStepwise, reveal, selectionCommands, forCommand});
+  return Object.freeze({record, keyProblems, recordCurrent, runStepwise, reveal, selectionCommands, forCommand});
 })();

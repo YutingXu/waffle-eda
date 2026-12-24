@@ -3,7 +3,8 @@
 // its own V8 context with a minimal DOM, and a scripted network joins them.
 const vm = require("node:vm"), fs = require("node:fs"), path = require("node:path");
 const root = path.resolve(__dirname, "../..");
-const FILES = ["app/shared/geometry-graphics/geometry.js", "app/shared/encoding-crypto/uuid-v7.js", "app/kernel/records/revision-record.js", "app/kernel/model/model.js", "app/kernel/format2/format-2-codec.js", "app/kernel/collab/collab-crdt.js", "app/shell/workbench/nav-common.js"];
+const FILES = ["app/shared/geometry-graphics/geometry.js", "app/shared/encoding-crypto/uuid-v7.js", "app/kernel/records/revision-record.js", "app/kernel/model/layers.js", "app/kernel/geometry/copper.js", "app/kernel/model/model.js", "app/kernel/format2/format-2-codec.js", "app/kernel/collab/collab-crdt.js", "app/shell/workbench/nav-common.js",
+  "app/kernel/geometry/resolved-geometry-curves.js", "app/packages/pcb-editing/pcb-appearance.js", "app/packages/pcb-editing/pcb-draw.js", "app/kernel/model/board-edit.js"];
 const code = Object.fromEntries([...FILES, "app/kernel/transactions/undo-store.js", "app/packages/collab-ui/collab-presence.js"].map(f => [f, fs.readFileSync(path.join(root, f), "utf8")]));
 const tick = () => new Promise(r => setImmediate(r));
 const paint = () => new Promise(r => setTimeout(r, 60));   // the bar repaints 30 ms after a change
@@ -96,7 +97,15 @@ function editor(net, name, project, o = {}) {
     project: () => current, revision: () => 1, isDirty: () => false, drag: () => null, tool: () => "select", selection: () => [], defs: () => new Map(),
     docById: id => current.documents.find(d => d.id === id), currentId: () => current.documents[0].id, selectDocument() {}, panes: () => [],
     view: () => ({camera: () => ({cx: 0, cy: 0, scale: 1, flipped: false}), worldToScreen: p => p, screenToWorld: p => p}), canvas: () => null, pointer: () => null,
-    derive(fn) { if (o.derived) o.derived(fn); else fn(); U?.record(current); }, folderProject: () => folder, markUnsaved() { e.unsaved = true; }, info(text) { notes.push(String(text)); }, undoSteps: () => ({history: [], future: []}), redraw() {},
+    // (As editor.js derive: attached dimensions follow, and the session hears which.)
+    derive(fn, {touched} = {}) {
+      let followed;
+      const change = () => { fn(); followed = ctx.WaffleBoardEdit.followDimensions(current, touched); };
+      if (o.derived) o.derived(change); else change();
+      U?.record(current);
+      return followed;
+    },
+    folderProject: () => folder, markUnsaved() { e.unsaved = true; }, info(text) { notes.push(String(text)); }, undoSteps: () => ({history: [], future: []}), redraw() {},
     async replaceProject(p, o) { if (o.current && !o.current()) return false; current = p; if (U) { U.reset(); U.mark(p); } return true; },
     on(type, fn) { if (!listeners.has(type)) listeners.set(type, new Set()); listeners.get(type).add(fn); return () => listeners.get(type).delete(fn); },
     registerAction() {}, addRenderer: () => () => {}, act(a) { acts.push(a); }
@@ -122,7 +131,7 @@ function editor(net, name, project, o = {}) {
   const e = {name, id, ctx, up: true, unsaved: false, notes, acts, counts, area, Live: ctx.WaffleCollabLive, parse: vm.runInContext("JSON.parse", ctx),
     get project() { return current; }, set project(p) { current = p; },
     session: () => ctx.WaffleCollabLive.session(),
-    edit(fn, {flush = true} = {}) { U?.mark(current); fn(current); U?.record(current); for (const f of listeners.get("change") || []) f(); if (flush) ctx.WaffleCollabLive.flush(); },
+    edit(fn, {flush = true} = {}) { U?.mark(current); fn(current); ctx.WaffleBoardEdit.followDimensions(current); U?.record(current); for (const f of listeners.get("change") || []) f(); if (flush) ctx.WaffleCollabLive.flush(); },
     outside(p, fn, doc) { if (p === current) U.reconcile(p, fn, {doc, structureChanged: true, library: true, fields: true}); else fn(); },
     fire(type, ...args) { for (const f of listeners.get(type) || []) f(...args); },
     saved() { for (const f of folderListeners) f("saved"); },

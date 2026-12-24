@@ -57,11 +57,11 @@ MODULES = ModuleTable({
     "diagnostic-failures": _app("shell/problems-diagnostics/diagnostics"),
     "diagnostics": _app("shell/problems-diagnostics/performance-diagnostics", "diagnostic-failures"),
     "motion": _app("shell/workbench/editor-motion"),
-    "proposal": (APP / "kernel/transactions/proposal.js", ("revision-store",), False),
+    "proposal": (APP / "kernel/transactions/proposal.js", ("revision-store", "layers"), False),
     "format-2-codec": _app("kernel/format2/format-2-codec", "source-file"),
     "format-2-units": _app("kernel/format2/format-2-units", "base64", "geometry"),
     "format-2-values": _app("kernel/format2/format-2-values", "format-2-units"),
-    "design-query-record": _app("kernel/records/design-query-record"),
+    "design-query-record": _app("kernel/records/design-query-record", "layers"),
     "link-record": _app("kernel/records/link-record", "uuid-v7"),
     "datasheet-record": _app("kernel/records/datasheet-record"),
     "links": _app("packages/slides-views/links", "link-record", "model", "hierarchy", "datasheet-record", "design-query-record", "calculation-records"),
@@ -69,7 +69,7 @@ MODULES = ModuleTable({
     "revision-store": _app("kernel/model/revision-store", "model", "sha256", "format-2-model", "format-2-upgrades"),  # proposals judge revision edits with it
     "project-session": _app("kernel/runtime/project-session", "uuid-v7", "revision-record"),
     "revision-record": _app("kernel/records/revision-record"),
-    "format-2-model": _app("kernel/format2/format-2-model", "revision-record", "base64", "uuid-v7", "pour-marker", "format-2-codec", "format-2-values", "notebook-image-format", "design-query-record", "link-record", "datasheet-record"),
+    "format-2-model": _app("kernel/format2/format-2-model", "layers", "revision-record", "base64", "uuid-v7", "copper", "format-2-codec", "format-2-values", "notebook-image-format", "design-query-record", "link-record", "datasheet-record"),
     "format-2-git": _app("packages/history-diff-merge/format-2-git", "format-2-model"),
     "saved-views": _app("packages/slides-views/saved-views", "format-2-model"),
     "slides": _app("packages/slides-views/slides", "saved-views", "sch-objects"),
@@ -78,7 +78,7 @@ MODULES = ModuleTable({
     "import-sidecars": _app("packages/translator-worker/import-sidecars", "source-file", "format-2-units"),
     "format-2-closure": _app("kernel/format2/format-2-closure", "format-2-model", "import-sidecars"),
     "folder-project-mcp": (HERE / "folder-project.js", ("headless", "table-format", "format-2-closure", "format-2-models"), False),
-    "collab-crdt": _app("kernel/collab/collab-crdt", "geometry", "revision-record"),
+    "collab-crdt": _app("kernel/collab/collab-crdt", "geometry", "layers", "revision-record"),
     "folder-save-mcp": (HERE / "folder-save.js", ("folder-project-mcp", "proposal", "collab-crdt", "format-2-models", "revision-store"), False),
     # Project templates (open_project create) with every module the built-in templates need; net ties before
     # parts, as the editor loads them, so the parts catalogue a new project starts from has its net tie.
@@ -86,8 +86,9 @@ MODULES = ModuleTable({
                       "rigid-flex", "starter-library", "sch-place", "erc"),
     # The format registry and native editor validation are shared with the desktop.
     "uuid-v7": _app("shared/encoding-crypto/uuid-v7"),
-    "pour-marker": _app("kernel/geometry/pour-marker"),
-    "model": _app("kernel/model/model", "uuid-v7", "revision-record", "packed-board"),
+    "copper": _app("kernel/geometry/copper"),
+    "layers": _app("kernel/model/layers"),
+    "model": _app("kernel/model/model", "uuid-v7", "revision-record", "layers", "copper", "packed-board"),
     "packed-board": _app("kernel/model/packed-board"),
     "sch-objects": _app("packages/schematic-authoring/sch-objects", "model"),
     "placement": _app("packages/pcb-placement/placement", "model"),
@@ -107,7 +108,7 @@ MODULES = ModuleTable({
     "query-fields": _app("packages/query/query-fields", "model", "calculation-core", "note-fields"),
     "design-query-parser": _app("packages/query/design-query-parser", "design-query-record", "calculation-intent"),
     "design-query-geometry": _app("packages/query/design-query-geometry", "spatial", "board-shape"),
-    "design-query-context": _app("packages/query/design-query-context", "query-fields", "design-query-geometry"),
+    "design-query-context": _app("packages/query/design-query-context", "layers", "query-fields", "design-query-geometry"),
     "design-query-index": _app("packages/query/design-query-index", "design-query-context", "edit-summary"),
     "design-query": _app("packages/query/design-query", "design-query-parser", "design-query-index"),
     "query-lint": _app("packages/query/query-lint", "design-query", "query-exchange", "query-fields", "note-fields"),
@@ -125,7 +126,7 @@ MODULES = ModuleTable({
     "altium-records": _app("shared/parsers/altium-records", "geometry"),
     "kicad-records": _app("shared/parsers/kicad-records"),
     "altium-rules": _app("packages/drc/altium-rules", "altium-records"),
-    "pcb-appearance": _app("packages/pcb-editing/pcb-appearance", "geometry-curves"),
+    "pcb-appearance": _app("packages/pcb-editing/pcb-appearance", "geometry-curves", "layers"),
     "geometry": _app("shared/geometry-graphics/geometry"),
     "land-contours": _app("kernel/geometry/land-contours", "geometry", "pcb-appearance", "geometry-curves"),
     # What the edits between two journal positions changed, and the one definition of an object's nets and boxes.
@@ -186,7 +187,7 @@ MODULES = ModuleTable({
     "annotate": _app("packages/annotate/annotate", "model", "eco"),
     "erc": _app("packages/erc/erc", "model", "messages", "hierarchy", "net-ties", "rules"),  # settings: the project rule book
     "rule-scope-demand": _app("kernel/records/rule-scope-demand"),
-    "polygon-pour": _app("packages/pcb-pours/polygon-pour", "project-session", "rule-scope-demand", "geometry", "model", "pour-marker", "pcb-appearance", "pcb-pours", "board-shape", "stackup", "rules", "engine-core", "rooms", "dfa", "viastack"),
+    "polygon-pour": _app("packages/pcb-pours/polygon-pour", "project-session", "rule-scope-demand", "geometry", "model", "pcb-appearance", "pcb-pours", "board-shape", "stackup", "rules", "engine-core", "rooms", "dfa", "viastack"),
     "pour-manager": _app("packages/pcb-pours/pour-manager", "polygon-pour", "pcb-edit"),
     "kicad-export": _app("packages/import-export-kicad/kicad-export", "kicad-records", "model", "stackup", "pcb-draw", "rules", "pcb-pours", "pcb-appearance",
                         "pcb-text", "designator-place", "board-shape", "zip", "variants", "sexpr"),
@@ -239,7 +240,9 @@ MODULES = ModuleTable({
     "extension-host-worker": _app("kernel/runtime/extension-host-worker"),
     "extension-palette-declarations": _app("shell/extension-host/extension-palette-declarations"),
     "extension-notebook-host": _app("shell/extension-host/extension-notebook-host", "extension-palette-declarations", "extension-widget-declarations"),
-    "extensions": _app("shell/extension-host/extensions", "sha256", "base64", "api", "extension-host-worker", "extension-palette-declarations", "extension-widget-declarations", "extension-notebook-host"),
+    "theme": _app("shell/prefs-theme-i18n/theme"),
+    "keymap": _app("shell/commands-keymap/keymap", "theme"),
+    "extensions": _app("shell/extension-host/extensions", "keymap", "sha256", "base64", "api", "extension-host-worker", "extension-palette-declarations", "extension-widget-declarations", "extension-notebook-host"),
     "extension-manifests": _app("extensions/manifests", optional=True),
     "extension-bundled": _app("extensions/bundled", optional=True),
     "table-data": _app("kernel/records/table-data", "source-file"),
@@ -293,7 +296,7 @@ MODULES = ModuleTable({
     "library-import-dblib": _app("packages/library/library-import-dblib", "library", "altium-io", "import-eagle", "release-preview", "mcad-xml", "source-file"),
     "sch-patch": _app("packages/import-export-altium/sch-patch", "source-file", "altium-records"),
     "pcb-patch": _app("packages/import-export-altium/pcb-patch", "source-file", "altium-records"),
-    "source-copy": _app("packages/translator-worker/source-copy", "altium-io", "sch-patch", "pcb-patch", "pour-marker"),
+    "source-copy": _app("packages/translator-worker/source-copy", "altium-io", "sch-patch", "pcb-patch"),
     # Imported board rules (import_design source_rules "use"): Altium source rules -> doc.rules, stale pours repoured.
     "import-rules": _app("packages/translator-worker/import-rules", "rules", "altium-rule-conversion", "polygon-pour", optional=True),
     "import-formats": (None, ("sexpr", "import-kicad", "library-import-kicad", "import-eagle", "import-easyeda", "import-link", "board-shape-sources", "stackup", "hierarchy", "altium-io", "format-2-model"), False),
@@ -341,10 +344,12 @@ MODULES = ModuleTable({
     "drc": _app("packages/drc/drc", "rules", "connectivity", "length", "via-fence", "via-stubs", "ipc2152", "z-clearance", "same-net-clearance", "more-rules", "flex-drc", "collision-3d", "query", "xsignals", "topology", "parallel-segment", "return-path", "impedance-checks", "creepage",
                 "pcb-appearance", "pcb-text", "designator-place", "mask-openings", optional=True),
     "drc-fixes": _app("packages/drc/drc-fixes", "rules", "edit-summary"),
-    "waivers": _app("kernel/records/waivers", "geometry", "model", optional=True),
-    "drc-waivers": _app("packages/drc/drc-waivers", "model", "waivers", optional=True),
+    "findings": _app("kernel/findings/findings", "geometry"),
+    "waivers": _app("kernel/findings/waivers", "findings", "model", optional=True),
+    "drc-findings": _app("packages/drc/drc-findings", "findings"),
+    "drc-waivers": _app("packages/drc/drc-waivers", "model", "waivers", "drc-findings", optional=True),
     # Design diff (diff_designs and the run_command diff commands); signals: model-level signal and tag diffs (format 1.4).
-    "diff": _app("packages/history-diff-merge/diff", "base64", "geometry", "model", "pour-marker", "sch-objects", "hierarchy", "multichannel", "component-match", "board-shape", "signals", "waivers", "net-intent", "notebook"),
+    "diff": _app("packages/history-diff-merge/diff", "base64", "geometry", "model", "sch-objects", "hierarchy", "multichannel", "component-match", "board-shape", "signals", "waivers", "net-intent", "notebook"),
     "fab-profiles": _app("packages/fab-outputs/fab-profiles", "rules", "fab-presets-jlcpcb", optional=True),  # JLC profiles are the sourced presets
     "panel": _app("packages/panelize/panel", "fab-outputs", "board-shape", "fab-profiles", "stackup", "rules", optional=True),
     "ipc2581": _app("packages/fab-outputs/ipc2581", "mcad-xml", "fab-outputs", "stackup", "board-shape", "rigid-flex", "rules", optional=True),
@@ -353,7 +358,7 @@ MODULES = ModuleTable({
     "odb": _app("packages/fab-outputs/odb", "odb-eda", "fab-outputs", "stackup", "board-shape", "variants", "bom", "rigid-flex", "viastack", "panel", "zipjs-deflate"),
     "output-jobs": _app("shell/project-io-staging/output-jobs", "sha256", "fab-outputs", "ipc2581", "ipc356", "bom", "zip", "stackup", "board-shape", "rigid-flex", "step-export", "kicad-export",
                         "kicad-schematic", "erc", "drc", "connectivity", "pcb-appearance", "fab-profiles", "panel", "drawing", optional=True),
-    "release": _app("shell/project-io-staging/release", "output-jobs", "variants", optional=True),  # output-jobs-v2: release / list_releases
+    "release": _app("shell/project-io-staging/release", "layers", "output-jobs", "variants", optional=True),  # output-jobs-v2: release / list_releases
     # fab-presets: Fab Capability Presets (data in app/fab-presets/) and the DFM check
     "fab-presets": _app("packages/fab-outputs/fab-presets", "rules", "query", "stackup", "impedance", optional=True),
     "fab-presets-jlcpcb": _app("packages/fab-outputs/presets/jlcpcb", "fab-presets", optional=True),
@@ -369,7 +374,7 @@ MODULES = ModuleTable({
     "timing": _app("packages/pcb-routing/timing-vision", "rules", "stackup", "impedance", optional=True),
     "length": _app("packages/pcb-routing/length-tuning", "geometry", "rules", "stackup", "timing", "xsignals", optional=True),
     # High-speed suite: rule query scopes (InxSignal...), xSignals, topology, parallel segments, return path, field solver.
-    "query-exchange": _app("packages/query/query-exchange"),
+    "query-exchange": _app("packages/query/query-exchange", "layers"),
     "query": _app("packages/query/query", "geometry", "model", "design-query", "query-exchange", optional=True),
     "xsignals": _app("packages/pcb-routing/xsignals", "rules", "query", optional=True),
     "signals-panel": _app("packages/editor-tools/signals-panel", "rules", "signals", "net-intent", "net-intent-index", optional=True),
@@ -396,7 +401,7 @@ MODULES = ModuleTable({
     # Library tools (create_footprint, create_symbol, validate_library_def, update_parts_from_library).
     "component-families": _app("packages/library/component-families", "model"),
     "library-pairing": _app("packages/library/library-pairing"),
-    "library-store": _app("packages/library/library-store", "sha256", "library-pairing"),  # content hashes, 3D blob table, health checks (library-management)
+    "library-store": _app("packages/library/library-store", "layers", "sha256", "library-pairing"),  # content hashes, 3D blob table, health checks (library-management)
     "library": _app("packages/library/library-panel", "model", "parts", "component-families", "library-store", "wire-edit", "pcb-appearance"),
     # Package families for the wizard (footprint-packages.js installs into whichever loads second).
     "footprint-packages": _app("packages/library/footprint-packages", "spatial", optional=True),

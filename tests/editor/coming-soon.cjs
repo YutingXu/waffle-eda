@@ -164,7 +164,8 @@ const clearanceOf = out => out.violations.filter(v => v.type === "clearance");
   const b = rules => ({kind: "pcb", name: "Z", stackup: st, rules, notes: [], outline: [[-5, -5], [25, -5], [25, 15], [-5, 15]],
     pcbDrawing: {pours: [pour]},
     items: [track("over", "S1", [[1, 2], [3, 2]], "Top", .1), track("near", "S2", [[10.08, 2], [12, 2]], "Top", .1), track("far", "S3", [[15, 2], [18, 2]], "Top", .1),
-      track("hole", "S4", [[4.8, 5], [5.2, 5]], "Top", .1), track("gnd", "GND", [[1, 8], [3, 8]], "Top", .1)]});
+      track("hole", "S4", [[4.8, 5], [5.2, 5]], "Top", .1), track("gnd", "GND", [[1, 8], [3, 8]], "Top", .1),
+      {id: "poly1", kind: "polygon", net: "GND", layer: "Inner 1", points: [[0, 0], [10, 0], [10, 10], [0, 10]]}]});
   const zOf = out => out.violations.filter(v => v.type === "zClearance");
   const off = rulesWith(zr());
   assert.deepEqual(zOf(R.drc(b(off), new Map(), off)), [], "pours are not checked unless the rule says so (older boards unchanged)");

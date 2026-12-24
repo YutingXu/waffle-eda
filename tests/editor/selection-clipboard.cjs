@@ -10,7 +10,7 @@ function desktop(){
 function editor(host){
   const listeners={},doc={querySelector:()=>null,addEventListener:(name,fn)=>listeners[name]=fn};
   const env=vm.createContext({document:doc,window:{getSelection:()=>""},crypto:webcrypto,__waffleUUIDSeed:globalThis.__waffleUUIDSeed,structuredClone,navigator:{},WaffleHost:host});
-  for(const name of ["uuid-v7","model","parts","placement","paste-plan","edit-selection","selection-clipboard"])vm.runInContext(fs.readFileSync(require("../support/app-source-paths.cjs").appFile(name+".js"),"utf8"),env);
+  for(const name of ["uuid-v7","layers","model","parts","placement","paste-plan","edit-selection","selection-clipboard"])vm.runInContext(fs.readFileSync(require("../support/app-source-paths.cjs").appFile(name+".js"),"utf8"),env);
   const {Waffle:A,WaffleEditSelection:E,WaffleSelectionClipboard:C}=env;
   let project=env.WaffleParts.example(),current=project.documents[1],clip=null,rev=0;
   const item=current.items.find(i=>i.kind==="part"),wire=current.items.find(i=>i.kind==="track");

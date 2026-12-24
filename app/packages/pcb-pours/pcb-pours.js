@@ -180,22 +180,23 @@ globalThis.WafflePCBPours=(()=>{
     for(let i=0;i<n;i++){const c=s.charCodeAt(i);a=Math.imul(a^c,16777619);b=Math.imul(b,33)^c;}
     hashWords[0]=a;hashWords[1]=b;
   }
-  // The memo's texts are kept as bytes in one buffer (pool.bytes; a kept text is the number
-  // start*TEXT_SPAN+length), not as strings: a board of 70,000 items has some 28 MB of them, which
-  // as strings is 28 MB of the JavaScript heap. A text with a character past 255, or too long for
-  // the number, stays a string.
-  const TEXT_SPAN=65536;
+  // The memo's texts are kept as bytes in pages of one size (pool.pages; a kept text is the number
+  // start*TEXT_SPAN+length, and lies in one page), not as strings: a board of 70,000 items has some
+  // 28 MB of them, which as strings is 28 MB of the JavaScript heap. A full page is followed by another,
+  // and nothing is copied. A text with a character past 255, or too long for the number, stays a string.
+  const TEXT_SPAN=65536,TEXT_PAGE=1<<18;
   function keepText(memo,t){
     const n=t.length;if(n>=TEXT_SPAN)return t;
-    const pool=memo.pool||(memo.pool={bytes:new Uint8Array(1<<16),used:0});
-    if(pool.used+n>pool.bytes.length){const more=new Uint8Array(Math.max(2*pool.bytes.length,pool.used+n));more.set(pool.bytes.subarray(0,pool.used));pool.bytes=more;}
-    const u=pool.bytes,o=pool.used;
+    const pool=memo.pool||(memo.pool={pages:[],used:0});
+    let o=pool.used%TEXT_PAGE,page=(pool.used-o)/TEXT_PAGE;
+    if(o+n>TEXT_PAGE){page++;o=0;}
+    const u=pool.pages[page]||(pool.pages[page]=new Uint8Array(TEXT_PAGE)),start=page*TEXT_PAGE+o;
     for(let i=0;i<n;i++){const c=t.charCodeAt(i);if(c>255)return t;u[o+i]=c;}
-    pool.used=o+n;
-    return o*TEXT_SPAN+n;
+    pool.used=start+n;
+    return start*TEXT_SPAN+n;
   }
-  function hashKeptBytes(u,at){
-    const n=at%TEXT_SPAN,o=(at-n)/TEXT_SPAN,end=o+n;let a=hashWords[0],b=hashWords[1];
+  function hashKeptBytes(pool,at){
+    const n=at%TEXT_SPAN,start=(at-n)/TEXT_SPAN,o=start%TEXT_PAGE,u=pool.pages[(start-o)/TEXT_PAGE],end=o+n;let a=hashWords[0],b=hashWords[1];
     for(let i=o;i<end;i++){const c=u[i];a=Math.imul(a^c,16777619);b=Math.imul(b,33)^c;}
     hashWords[0]=a;hashWords[1]=b;
     return n;
@@ -216,6 +217,16 @@ globalThis.WafflePCBPours=(()=>{
     if(x<0)out[--at]=45;
     return out.length-at;
   }
+  // The names other than keys that copper rules give the layer they are for (on layer "Top Layer"). An earlier build found
+  // nothing on a layer named so, and poured without the rule: a signature takes these names in, so that copper is not
+  // current. Rules that name their layers by key are signed as they were.
+  const COPPER_RULES=new Set(["clearance","polygonConnect","width"]);
+  function signScopeLayers(value,rules){
+    const names=(rules?.list||[]).filter(r=>r.enabled!==false&&COPPER_RULES.has(r.type)).flatMap(r=>[r.scope,r.scope2])
+      .flatMap(s=>s?globalThis.WaffleDesignQueryRecord?.layerNames(s)||[]:[]).filter(n=>WaffleLayers.keyed(n)!==n);
+    if(names.length)value(["scope layers",...names]);
+  }
+  const projectOf=doc=>[globalThis.WaffleSignals?.projectOf?.(doc),globalThis.WaffleNavHost?.project?.()].find(x=>x?.documents?.includes(doc));
   function signature(doc,defs,project,verify=false,ruleBook,publication){const g=signatureSteps(doc,defs,Infinity,project,verify,ruleBook,publication);let r=g.next();while(!r.done)r=g.next();return r.value;}
   function* signatureSteps(doc,defs,chunk=Infinity,project,verify=false,ruleBook,publication,memo=null){
     // The stamp's two running words, in a typed array: as variables of this function, read by the
@@ -257,8 +268,8 @@ globalThis.WafflePCBPours=(()=>{
     }
     const simpleScope=s=>["all","net","layer"].includes(globalThis.WaffleDesignQueryRecord?.toSelector(s)?.kind);
     const used=new Map();
-    const G=globalThis,p=doc.rules&&!ruleBook?null:project??[G.WaffleSignals?.projectOf?.(doc),G.WaffleNavHost?.project?.()].find(x=>x?.documents?.includes(doc)),b=p?.rules,rules=ruleBook??doc.rules??(b&&{...b,list:b.list.filter(r=>!/^erc[A-Z]/.test(r.type)&&(!r.boards||r.boards.includes(doc.id)))})??null;
-    value(doc.outline);value(rules);if(rules?.list?.some(r=>[r.scope,r.scope2].some(s=>s&&!simpleScope(s))))value(signalScope(doc,p));
+    const G=globalThis,p=doc.rules&&!ruleBook?null:project??projectOf(doc),b=p?.rules,rules=ruleBook??doc.rules??(b&&{...b,list:b.list.filter(r=>!/^erc[A-Z]/.test(r.type)&&(!r.boards||r.boards.includes(doc.id)))})??null;
+    value(doc.outline);value(rules);signScopeLayers(value,rules);if(rules?.list?.some(r=>[r.scope,r.scope2].some(s=>s&&!simpleScope(s))))value(signalScope(doc,p));
     const variable=((doc.items||[]).some(i=>i.kind==="polygon"&&(i.connectStyle==="auto"||i.viaConnectStyle==="auto"))||
       rules?.list?.some(r=>r.type==="polygonConnect"&&r.enabled!==false&&(r.style&&r.style!=="polygon"||Object.values(r.kinds||{}).some(k=>k.style&&k.style!=="polygon"))));
     if(doc.boardShape?.cutouts?.length){text("cutouts");value(doc.boardShape.cutouts);}
@@ -309,9 +320,9 @@ globalThis.WafflePCBPours=(()=>{
       const object=key!==null&&typeof key==="object";
       let s=object?map.get(key):undefined;
       if(s===undefined){sink=[];write(key);s=sink.join("");sink=null;if(object){s=keepText(memo,s);map.set(key,s);}}
-      const bytes=typeof s==="number"?memo.pool.bytes:null;
-      hashWords[0]=H[0];hashWords[1]=H[1];if(bytes)live+=hashKeptBytes(bytes,s);else hashKept(s);H[0]=hashWords[0];H[1]=hashWords[1];
-      if(published){hashWords[0]=published[0];hashWords[1]=published[1];if(bytes)hashKeptBytes(bytes,s);else hashKept(s);published[0]=hashWords[0];published[1]=hashWords[1];}
+      const pool=typeof s==="number"?memo.pool:null;
+      hashWords[0]=H[0];hashWords[1]=H[1];if(pool)live+=hashKeptBytes(pool,s);else hashKept(s);H[0]=hashWords[0];H[1]=hashWords[1];
+      if(published){hashWords[0]=published[0];hashWords[1]=published[1];if(pool)hashKeptBytes(pool,s);else hashKept(s);published[0]=hashWords[0];published[1]=hashWords[1];}
     };
     for(const i of doc.items){
       if(++n>=chunk){n=0;yield;}
@@ -329,10 +340,25 @@ globalThis.WafflePCBPours=(()=>{
     if(publication)publication.sig=published?digest(...published):stamp;
     return stamp;
   }
+  // The signature of the board without its pours, which the artwork of an import is held against once a repour has
+  // written the board's own (pcbDrawing.importedPourSignature); heldArtwork: that signature if `stamp` is one of it (heldStamp).
+  const withoutPours=doc=>({...doc,items:doc.items.filter(i=>i.kind!=="polygon")});
+  const artworkSignature=(doc,defs,project,rules)=>api.signature(withoutPours(doc),defs,project,false,rules);
+  const heldArtwork=(stamp,doc,defs,project,rules)=>stamp?heldStamp(stamp,withoutPours(doc),defs,project,false,rules):null;
   // The board's stored copper was poured on exactly this board (its signature still holds).
   function matchesSignature(doc,defs,project,rules,publication){
-    const saved=doc.sourcePourSignature??doc.pcbDrawing?.sourceHatchSignature;
-    return !!saved&&saved===api.signature(doc,defs,project,true,rules,publication);
+    return !!heldStamp(doc.sourcePourSignature??doc.pcbDrawing?.sourceHatchSignature,doc,defs,project,true,rules,publication);
+  }
+  // The board's signature if `stamp` is one of the same board: this one, or the one its objects gave with the layer names
+  // they had before they were read as keys. null for a stamp of another board.
+  function heldStamp(...a){const g=heldStampSteps(...a);let r=g.next();while(!r.done)r=g.next();return r.value;}
+  function* heldStampSteps(stamp,doc,defs,project,verify,rules,publication,chunk=Infinity){
+    if(!stamp)return null;
+    const signed=WaffleLayers.signed,now=yield* api.signatureSteps(doc,defs,chunk,project,verify,rules,publication);
+    const board=[doc,defs,project||projectOf(doc)];
+    const written=now&&WaffleLayers.named(...board)&&signed.open(stamp,now,doc)?WaffleLayers.asWritten(...board):null;
+    if(written)signed.settle(stamp,now,stamp===(yield* api.signatureSteps(written.doc,written.defs,chunk,written.project,verify,rules&&written.rules(rules))));
+    return signed.holds(stamp,now)?now:null;
   }
   function storeSignature(doc,defs,project){
     const drawing=doc.pcbDrawing,stamp=api.signature(doc,defs,project);
@@ -790,7 +816,7 @@ globalThis.WafflePCBPours=(()=>{
       for(const e of runCache.values())if(e.run&&e.rings){if(e.used<=old)e.rings=null;else more=true;}
       if(more)ringsLater();
     },RING_AGE);
-    ringTimer.unref?.();
+    ringTimer?.unref?.();
   }
   // The rings of a region held as runs, read where they are stored: nothing is decoded or kept but where each
   // ring is. Its vertices are numbered ring after ring, each ring's first once more after its last, so that edge
@@ -1394,7 +1420,7 @@ globalThis.WafflePCBPours=(()=>{
   }
   // The rings of a region and their boxes are cached (at most decoded again from their runs to be read).
   const cached=region=>{const e=decoded.get(region);return !!e&&sameGeometry(e,region)||cachedShare(region)===1;};
-  const api={read,numberDigits,signalScope,signature,signatureSteps,textDigest,matchesSignature,storeSignature,contours,storedRings,edgeBands,contourEdges,contourSegments,nativeContours,paint,paintWith,warm,release,region,regionLike,regionAgain,paintHook:null,displayHook:null,lod:LOD,lodRings,lodRingsAt,simplify,copperChange,
+  const api={read,numberDigits,signalScope,signScopeLayers,signature,signatureSteps,textDigest,artworkSignature,heldArtwork,matchesSignature,heldStamp,heldStampSteps,storeSignature,contours,storedRings,edgeBands,contourEdges,contourSegments,nativeContours,paint,paintWith,warm,release,region,regionLike,regionAgain,paintHook:null,displayHook:null,lod:LOD,lodRings,lodRingsAt,simplify,copperChange,
     table,runsOf,ringBoxes,eachRing,cached,view,viewDamage,
     copperOf,withCopper,isCopper,heldField,heldFields,dataKey,sameData,dataLength,hasData,fieldsOf,runLookup,runIds,fromRuns,runMessage,runRecord,copperRuns,copperArcs,copperBytes,copperRunSizes,copperDelta,copperText,arcsText,runStats:()=>({runs:runCache.size,vertices:runVertices,pathVertices:runPathVertices,lodVertices,regionPaths:paths.size})};
   return api;

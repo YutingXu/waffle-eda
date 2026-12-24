@@ -103,14 +103,14 @@ globalThis.WaffleDRCWorker = (() => {
       return {result, netWide: result.netWide ?? engine.netWide?.(), nets: result.nets, checkedNets: result.checkedNets};
     }
     if (operation === "online") {
-      const result = engine.update(doc,defs,rules,hint);
+      const result = engine.update(doc,defs,rules,hint), board = engine.board(doc,version?.seq);
       const list = Object.keys(WaffleDRCFixes.EXTRA).some(online) ?
-        WaffleDRCFixes.online(doc,defs,result.violations,extras,{store:changes?.reader,project,settle:false})
+        WaffleDRCFixes.online(doc,defs,result.violations,extras,{store:changes?.reader,project,settle:false,board})
           .filter(v => online(v.type)) : result.violations;
       let copper;
       if (request.checkPours && online("clearance")) {
         const session = state.copper ??= WaffleDRCPours.session();
-        const steps = WaffleDRCOnline.pourSteps(session,doc,defs,rules,project,version,changes.reader,features,engine.order(doc,version?.seq));
+        const steps = WaffleDRCOnline.pourSteps(session,doc,defs,rules,project,version,changes.reader,features,board);
         let step = steps.next();
         while (!step.done) step = steps.next();
         copper = step.value;

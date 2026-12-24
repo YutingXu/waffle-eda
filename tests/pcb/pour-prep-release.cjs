@@ -6,9 +6,10 @@
 // a full repour.
 const assert = require("node:assert/strict");
 require("node:v8").setFlagsFromString("--expose-gc");
-const gc = require("node:vm").runInNewContext("gc");
+const gc = require("node:vm").runInNewContext("gc"), walk = require("../support/freed-rings.cjs");
 for (const f of ["model", "parts", "spatial", "board-shape", "stackup", "pcb-pours", "pcb-appearance", "net-intent", "signals", "query", "rules",
   "project-rules", "viastack", "polygon-pour", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
+walk.loaded();
 const P = WafflePolygonPour, I = P._internal, A = Waffle;
 const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]], tick = () => new Promise(r => setImmediate(r));
 const project = A.project("Release"), doc = project.documents.find(d => d.kind === "pcb"), defs = new Map();
@@ -46,22 +47,12 @@ const all = async (ids, boxes, atSolve) => { let v = await run(steps(ids, boxes)
 const copper = () => JSON.stringify(doc.pcbDrawing.pours);
 const exact = label => assert.equal(copper(), JSON.stringify(P.repourAll(doc, defs, {project, reuse: false}).regions), label + ": the copper equals a full repour");
 const collect = async () => { for (let k = 0; k < 3; k++) { await tick(); gc(); } };
+// Collects until nothing is left, as often as a busy machine may need; what is still held is left however often.
+const leftOf = async list => { let left; for (let k = 0; k < 20; k++) { await collect(); left = list(); if (!left.length) break; } return left; };
 const boxOf = id => [I.itemBox(doc.items.find(i => i.id === id), defs)];
 
-// Solve workers as the live refill has them (live-pour-worker.js solverPool): an answer comes as a message does,
-// every ring and edge tag of it a view of one buffer, as the engine gives them; reading one after its buffer
-// is freed throws. Answers of one turn come together.
-const sent = [], loud = require("../support/loud-rings.cjs");
-// rounded(stage): whether an answer is said to have needed snap rounding, so the next refill cannot build on it (areaPatch).
-let rounded = () => false;
-const pool = {size: 4, available: true, busy: true, slotFor: () => -1, free: () => true, left: () => 0, cost: () => null,
-  run: (task, transfer, progress, retry, route) => Promise.resolve().then(() => {
-    const {islands, stats} = I.core.solve(task), rings = islands.flatMap(i => [i, ...i.holes]), all = new Int32Array(rings.reduce((n, r) => n + r.ring.length + (r.tags?.length || 0), 0));
-    let end = 0;
-    const put = a => { if (!a) return a; all.set(a, end); return all.subarray(end, end += a.length); }, view = r => ({...r, ring: put(r.ring), tags: put(r.tags)});
-    if (all.length) sent.push(all.buffer);
-    return loud({stats: rounded(route?.stage) ? {...stats, passes: 3} : stats, islands: islands.map(i => ({...view(i), holes: i.holes.map(view)}))});
-  })};
+// Solve workers as the live refill has them; reading a ring after its buffer is freed throws.
+const pool = require("../support/solve-pool.cjs")(I, require("../support/loud-rings.cjs")), {sent} = pool;
 // Every buffer that what is kept of the board between refills has a view in.
 function reached(root) {
   const seen = new Set(), found = new Set(), stack = [root];
@@ -75,22 +66,74 @@ function reached(root) {
   }
   return found;
 }
+// A kept solution with a ring gone (which nothing should bring about: polygon-pour.js wholeSession) is not built on:
+// the pour is solved in full, once, and the next refill is a local one again. Here every ring has a buffer of its own.
+async function goneRings() {
+  const at = doc.items.findIndex(i => i.id === "v137"), was137 = doc.items[at], edit = async () => {
+    const before = boxOf("v137"); doc.items[at] = {...doc.items[at], x: doc.items[at].x + .05};
+    const v = await all(["v137"], [...before, ...boxOf("v137")]);
+    exact("a ring gone");
+    return v.stats.polygons.p.area.stage1.mode;
+  };
+  await all(null, null); assert.equal(await edit(), "local");
+  for (const [what, of] of Object.entries({"an outline": o => o.ring, "an outline's edge tags": o => o.tags, "a hole": o => o.holes[7].ring, "a hole's edge tags": o => o.holes[7].tags})) {
+    const was = I.freedSessions(), array = of(area.sessions.get("p").stage1.solved.islands[0]);
+    A.freeBuffer(array.buffer); assert.equal(array.length, 0, what);
+    assert.equal(await edit(), "full", what + " gone: solved in full"); assert.equal(I.freedSessions(), was + 1, what + ": once");
+    assert.equal(await edit(), "local", what + ": then as ever"); assert.equal(I.freedSessions(), was + 1);
+  }
+  doc.items[at] = was137; await all(null, null);
+}
+// What a local solve replaced is let go: an island's record for the next keep (areaDerived) holds neither the island
+// it came from nor the rings of the holes it lost. After each edit nothing but what the sessions hold may be left of
+// the islands and holes seen so far. A track cuts the pour in two. An edit in the left part opens the outline (a new
+// outline, with holes lost to it), moves a hole, takes out a via or puts it back, or changes a net. The last numbers
+// the arcs of q anew, also on islands of q it does not touch.
+async function replacedIslands() {
+  const old = [], seen = new WeakSet(); let moved = 0;
+  const v1 = doc.items.find(i => i.id === "v1"), v3 = doc.items.find(i => i.id === "v3"), v137 = doc.items.find(i => i.id === "v137");
+  // Everything the sessions hold, WeakMaps apart.
+  const held = () => {
+    const found = new Set(), stack = [...area.sessions.values()];
+    while (stack.length) { const v = stack.pop(); if (v === null || typeof v !== "object" || found.has(v)) continue; found.add(v); if (!ArrayBuffer.isView(v)) stack.push(...(v instanceof Map || v instanceof Set ? v.values() : Object.values(v))); }
+    return found;
+  };
+  const left = async label => {
+    assert.deepEqual(await leftOf(() => { const kept = held(); return old.filter(([, w]) => w.deref() && !kept.has(w.deref())).map(([what]) => what); }), [], label + ": a replaced island, or a hole it lost, is still there");
+    for (const s of area.sessions.values()) for (const isl of [s.stage1, s.stage2].flatMap(a => a?.solved.islands || [])) for (const [what, x] of [["island", isl], ...isl.holes.map(h => ["hole", h.ring])])
+      if (!seen.has(x)) { seen.add(x); old.push([what, new WeakRef(x)]); }
+  };
+  const edit = async (label, id, next) => {
+    const before = doc.items.some(i => i.id === id) ? boxOf(id) : [], k = doc.items.findIndex(i => i.id === id);
+    if (!next) doc.items.splice(k, 1); else if (k < 0) doc.items.splice(3, 0, {...next}); else doc.items[k] = {...next};
+    const v = await all([id], [...before, ...next ? boxOf(id) : []]);
+    assert.match(v.stats.polygons.p.area.stage1.mode, /^local/, label); if (v.stats.polygons.q?.area.stage2?.arcsMoved) moved++;
+    await left(label);
+  };
+  doc.items.push({id: "cut", kind: "track", layer: "Top", net: "S1", width: .4, points: [[50.4, 0], [50.4, 40]]});
+  await all(null, null); await left("first");
+  assert.equal(area.sessions.get("p").stage1.solved.islands.length, 2);
+  for (let n = 0; n < 3; n++) {
+    await edit("the outline opened", "v3", {...v3, y: v3.y - 1}); await edit("the outline closed", "v3", v3);
+    await edit("a via gone", "v1", null); await edit("a via back", "v1", v1);
+    await edit("a hole moved", "v137", {...v137, x: v137.x + .3}); await edit("a hole moved back", "v137", v137);
+    await edit("a net changed", "v137", {...v137, net: "GND"}); await edit("a net changed back", "v137", v137);
+  }
+  exact("replaced islands"); assert.ok(old.length > 400 && moved > 0, "islands were replaced, arcs numbered anew");
+  await edit("the cut gone", "cut", null);
+}
 async function sentSolutions() {
   // stop: cancelled at that answer. keep: false where the result never reaches the board.
   const refill = async (ids, boxes, {stop = Infinity, keep = true} = {}) => {
-    const g = steps(ids, boxes, true), asked = sent.length;
-    let x = g.next();
-    while (!x.done) {
-      const value = x.value?.repour ? await P._internal.repourParallel(doc, defs, {...x.value.repour, active: () => sent.length - asked < stop}, pool) : undefined;
-      // (live-pour-worker.js forget)
-      if (value === null) { area.sessions.clear(); area.basis?.clear(); return false; }
-      x = g.next(value);
-    }
-    const {drawing, stamp, failed} = x.value;
+    const value = await pool.refill(steps(ids, boxes, true), doc, defs, stop);
+    // (live-pour-worker.js forget)
+    if (value === null) { area.sessions.clear(); area.basis?.clear(); return false; }
+    walk.check({area, doc, mirror, kept: I.keptState()}, "a refill");
+    const {drawing, stamp, failed} = value;
     assert.deepEqual(Object.values(failed || {}), [], "no solve failed");
     if (!keep) return true;
     if (drawing) { for (const k of ["pourSignatures", "pourSignatureVersion", "pours"]) if (drawing[k]) doc.pcbDrawing[k] = drawing[k]; if (stamp) doc.sourcePourSignature = stamp; }
-    if (x.value.next?.length) await refill([], []);
+    if (value.next?.length) await refill([], []);
     return true;
   };
   // A changed row is another object, as in the worker's mirror.
@@ -109,7 +152,7 @@ async function sentSolutions() {
     ["v137", () => ({drill: .29})], ["v137", () => ({drill: .31})], ["q", () => ({neckWidth: .4})], ["v137", () => ({drill: .32})], ["v137", () => ({drill: .33})], ["q", () => ({neckWidth: 0})], ["q", () => ({neckWidth: .4})]];
   const rounds = [() => false, () => true, stage => stage === 1, stage => stage === 2], undone = [];
   for (const [k, round] of rounds.entries()) {
-    rounded = round;
+    pool.rounded = round;
     const was = {kept: 0, freed: 0};
     for (const [n, change1] of edits.entries()) {
       // Every pour solved for the first time.
@@ -158,9 +201,10 @@ async function sentSolutions() {
     reached(area.sessions);
   }
   // Answers of a pool that may keep them for another pour are left alone.
-  sent.length = 0; rounded = () => true; delete pool.slotFor;
+  sent.length = 0; pool.rounded = () => true; delete pool.slotFor;
   for (let k = 0; k < 3; k++) { await edit("v137", v => ({x: v.x + .3})); exact("another pool"); }
   assert.ok(sent.length && sent.every(b => !b.detached), "a solution that others may read is not freed");
+  assert.equal([...walk.met.keys()].filter(w => / asks\)/.test(w)).length, 2, "freed rings are met in each place that asks: " + [...walk.met.keys()].join("; "));
 }
 
 require("../support/async-suite.cjs")(async () => {
@@ -169,7 +213,7 @@ require("../support/async-suite.cjs")(async () => {
     const replaced = new WeakRef(area.sessions.get("p").prepared);
     doc.items[0].clearance = .31;
     let held = null;
-    await all(["p"], boxOf("p"), async n => { if (n === 0 && held === null) { await collect(); held = !!replaced.deref(); } });
+    await all(["p"], boxOf("p"), async n => { if (n === 0 && held === null) held = !!(await leftOf(() => replaced.deref() ? ["it"] : [])).length; });
     assert.equal(held, false, "at the first solve after a clearance change the replaced preparation is held by nothing");
     exact("a clearance change");
   }
@@ -189,9 +233,8 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(again, arcs(moved, structuredClone(solved.islands)), "rings scanned before and rings never scanned give the same arcs");
     assert.deepEqual(arcs(job.arcs, solved.islands), first);
     job = null; kept.sessions.clear();
-    await collect();
+    assert.deepEqual(await leftOf(() => table.deref() ? ["the arc table"] : []), [], "held by nothing");
     assert.ok(solved.islands.length);
-    assert.equal(table.deref(), undefined, "the arc table is held by nothing");
   }
   // Abandoned after the replaced preparation was let go.
   doc.items[0].clearance = .4;
@@ -211,6 +254,8 @@ require("../support/async-suite.cjs")(async () => {
   assert.ok((x.value.drawing?.pours || doc.pcbDrawing.pours).some(r => r.polygon === "p"), "a failed solve keeps the pour's copper");
   doc.items[0].minPrimLength = .5;
   await all(["p"], boxOf("p")); exact("the refill after a failed one");
+  await goneRings();
+  await replacedIslands();
   await sentSolutions();
   console.log("pour-prep-release: a replaced preparation is let go at the first solve; abandoned and failed refills leave the copper and mend");
 });

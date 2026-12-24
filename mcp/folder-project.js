@@ -137,10 +137,11 @@ globalThis.WaffleMCPFolder = (() => {
     }
     if (blocks.length) result.layoutBlocks = blocks;
     const assets = M.revisionAssetPaths(manifest.project.revisions);
+    const notes = [...(opened.unreadable || []).map(lost => globalThis.WaffleImportSidecars.unreadableNote(lost).text), ...globalThis.WaffleLayers.unknownNotes(result)];
     return [{source_rule_counts: counts, source_sha256: version, project_id: opened.root.header.id, project_format: opened.root.header.formatVersion,
       ...(modelDiagnostics.size && {model_diagnostics: [...modelDiagnostics]}),
       ...(formatDiagnostics.length && {format_diagnostics:formatDiagnostics}),
-      ...(opened.unreadable?.length && {import_notes:opened.unreadable.map(lost => globalThis.WaffleImportSidecars.unreadableNote(lost).text)}),
+      ...(notes.length && {import_notes:notes}),
       opaque_documents: manifest.members.filter(ref => ref.kind === "opaque").map(({id, fileKind, name}) => ({id, kind: fileKind, name, read_only: true})),
       ...(manifest.revisionPacks.length && {revision_packs: manifest.revisionPacks.map(ref => ({...ref, path: M.assetPath(ref)}))}),
       ...(assets.length && {revision_assets: assets.sort()}),

@@ -13,7 +13,7 @@
 globalThis.WaffleAltiumKeys = (() => {
   const A = () => globalThis.Waffle;
   const EPS = 1e-4;
-  const isCopperLayer = l => !globalThis.WafflePCBAppearance?.index || WafflePCBAppearance.index(l) >= 0;
+  const isCopperLayer = l => WaffleLayers.index(l) >= 0;
   // Routed copper: tracks on copper layers and vias, on a net, not keep-outs.
   const routed = i => !!i.net && !i.keepout && (i.kind === "via" || i.kind === "track" && Array.isArray(i.points) && i.points.length > 1 && isCopperLayer(i.layer));
   function distToPath(p, pts) {
@@ -123,6 +123,7 @@ globalThis.WaffleAltiumKeys = (() => {
     const rect = (b, pad = 0) => fills.push({rect:[b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad]});
     const corners = (w, h, at) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => at([sx * w / 2, sy * h / 2]));
     if (doc.kind === "pcb") {
+      const poured = new Set(WaffleCopper.regions(doc).map(r => r.polygon));
       for (const i of doc.items) {
         if (i.kind === "part") {
           const g = A().gate?.(A().geometries(defs.get(i.def), "pcb"), i);
@@ -138,7 +139,7 @@ globalThis.WaffleAltiumKeys = (() => {
         else if (i.kind === "via") fills.push({circle:[i.x, i.y, (i.diameter || .6) / 2]});
         else if (i.kind === "pad") fills.push({poly:corners(i.w || i.diameter || .5, i.h || i.diameter || .5, q => A().world(q, i))});
         // A pour's outline only when it has no poured copper yet (poured regions are cut in overlay()).
-        else if (i.kind === "polygon" && i.points?.length > 2 && !(doc.pcbDrawing?.pours || []).some(r => r.polygon === i.id)) fills.push({poly:i.points});
+        else if (i.kind === "polygon" && i.points?.length > 2 && !poured.has(i.id)) fills.push({poly:i.points});
       }
     } else {
       if (members && !members.ids.size && !members.pins.length) return {fills, strokes:[]};
@@ -206,7 +207,7 @@ globalThis.WaffleAltiumKeys = (() => {
       if (!maskCanvas) maskCanvas = document.createElement("canvas");
       if (maskCanvas.width !== cv.width || maskCanvas.height !== cv.height) {maskCanvas.width = cv.width; maskCanvas.height = cv.height; maskKey = null;}
       // Rebuilt only when the view, the canvas size, the net's shapes or its pours change.
-      const t = ctx.getTransform(), pours = doc.kind === "pcb" ? doc.pcbDrawing?.pours || null : null;
+      const t = ctx.getTransform(), pours = doc.kind === "pcb" ? WaffleCopper.regions(doc) : null;
       const key = [cv.width, cv.height, t.a, t.b, t.c, t.d, t.e, t.f, paths, pours, pours?.length, net, c.alpha, c.dim, scale, !!globalThis.WafflePCBPours];
       if (!maskKey || key.some((v, k) => v !== maskKey[k])) {
         const m = maskCanvas.getContext("2d");
@@ -241,9 +242,9 @@ globalThis.WaffleAltiumKeys = (() => {
     }
   }
   async function areaSelect(outside) {
-    const a = await host.pickPoint((outside ? "Select Outside Area" : "Select Inside Area") + ": click the first corner.");
+    const a = await host.pickPoint((outside ? "Select Outside Area" : "Select Inside Area") + ": click the first corner.", {reads:true});
     if (!a) return;
-    const b = await host.pickPoint("Click the opposite corner.", {from:a});
+    const b = await host.pickPoint("Click the opposite corner.", {from:a, reads:true});
     if (!b) return;
     const box = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
     const d = host.doc(), defs = host.defs();
@@ -284,8 +285,7 @@ globalThis.WaffleAltiumKeys = (() => {
   function netClick() {
     const p = host.pointer(), d = host.doc(), hit = p && host.hitAt(p), net = hit ? X()?.targetAt(d, host.defs(), hit, p)?.net || "" : "";
     if (net) {
-      const clear = globalThis.WaffleKeymap?.hintFor("query-clear", d.kind);
-      host.setHighlight(net); host.info("Net " + net + " highlighted. " + (clear ? clear + " or a click" : "A click") + " on empty canvas clears it.");
+      host.setHighlight(net); host.info("Net " + net + " highlighted. [{query-clear} or a click|A click] on empty canvas clears it.");
     }
     else if (hit) host.info("This object is not on a net.");
     else if (host.clearHighlight()) host.info("Net highlight cleared.");
@@ -310,7 +310,7 @@ globalThis.WaffleAltiumKeys = (() => {
   async function selectNetPick() {
     const nets = netsNow();
     if (nets.length) return selectNet(...nets);
-    const p = await host.pickPoint("Select Net: click an object on the net. Escape cancels."); if (!p) return;
+    const p = await host.pickPoint("Select Net: click an object on the net. Escape cancels.", {reads:true}); if (!p) return;
     const at = raw(p), hit = host.hitAt(at), net = hit && X()?.targetAt(host.doc(), host.defs(), hit, at)?.net;
     if (!net) {host.info("That object is not on a net."); return;}
     selectNet(net);
@@ -332,24 +332,26 @@ globalThis.WaffleAltiumKeys = (() => {
     host.beginStickyMove(item, p, {detach: sel});
     host.info((sel ? move : "Drag " + (item.ref || item.kind)) + ", then click to place. Escape or right-click cancels.");
   }
-  // Double-click a board object: select it and edit it in the Properties panel.
+  // Edit the selection in the Properties panel, or with nothing selected the object under the pointer (a double-click on a
+  // board, E in the KiCad-like keys).
   function boardProperties() {
-    const p = host.pointer(), hit = p && host.pickAt(p);
-    if (!hit) return;
+    const p = host.pointer(), ids = host.selection();
+    const hit = ids.length ? host.doc().items.find(i => i.id === ids[0]) : p && !host.in3D() && host.pickAt(p);
+    if (!hit) {host.info("Select an object first."); return;}
     globalThis.WaffleWorkbench?.revealPanel?.("properties");
-    host.select([hit.id], hit.id);
+    if (!ids.length) host.select([hit.id], hit.id);
     // (Properties follows a selection in the frame: brought up to date now, to take the focus.)
     host.flushChrome?.();
     const field = [...document.querySelectorAll("#inspector input:not([type=hidden]):not([type=checkbox]):not([disabled]):not([readonly]),#inspector select:not([disabled]),#inspector textarea:not([disabled])")]
       .find(n => !n.closest(".pcb-edit-filter-section"));
     field?.focus(); field?.select?.();
-    host.info("Properties: " + (hit.ref || hit.kind) + ". Enter applies, Escape returns to the canvas.");
+    host.info("Properties: " + (ids.length > 1 ? ids.length + " objects" : hit.ref || hit.kind) + ". Enter applies, Escape returns to the canvas.");
   }
   // * steps through the signal layers (planes skipped); + and − are altium-tools.js stepLayer.
   function nextSignalLayer() {
     const d = host.doc(); if (d.kind !== "pcb") return;
     if (host.liveRoute()) {host.executeKey("route-layer-next"); return;}
-    const hidden = host.hiddenLayers(), name = l => globalThis.WafflePCBAppearance?.name?.(l) || l;
+    const hidden = host.hiddenLayers(), name = l => WaffleLayers.name(l);
     let ls = host.copperLayers().filter(l => !hidden.has(l));
     const planes = new Set((globalThis.WaffleStackup?.stored?.(d)?.layers || []).filter(l => l.type === "Plane").map(l => l.key));
     const sig = ls.filter(l => !planes.has(l)); if (sig.length) ls = sig;

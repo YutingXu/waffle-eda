@@ -401,6 +401,7 @@ globalThis.WaffleRevisionsUI = (() => {
     async function runChecks() {
       rel.review = null; rel.busy = true; report("Running the checks…"); paint();
       try {
+        await host?.settle?.(); // what is laid is checked and released too
         const unchanged = c.guard(), {job, variants, draft} = rel;
         const check = () => {
           if (!d.open || job !== rel.job || variants !== rel.variants) throw Error("The release settings changed. Run the checks again.");
@@ -491,7 +492,7 @@ globalThis.WaffleRevisionsUI = (() => {
   // What writing a snapshot needs: the copper verifier for a board with certified pours (the folder writer certifies
   // them, format-2-model.js), and the saved bytes of the documents with no unsaved edit (reused, not written again).
   async function snapshotReady(p, check) {
-    if ((p?.documents || []).some(d => d.pcbDrawing?.pourSignatures || d.pcbDrawing?.sourceFill === true)) await G.WaffleLazy.need("WafflePolygonPour");
+    if ((p?.documents || []).some(WaffleCopper.savedByEngine)) await G.WaffleLazy.need("WafflePolygonPour");
     check();
     const files = await host?.designFiles?.();
     if (files) return {files}; // A complete file plan already contains the saved owners.
@@ -519,6 +520,7 @@ globalThis.WaffleRevisionsUI = (() => {
       check();
       const unchanged = G.WaffleProjectSession.capture(host, {revision: true});
       const snapshot = parks ? await snapshotReady(c.live(), check) : {};
+      await host.settle?.(); // what is live on the canvas goes into the draft it was begun in
       check();
       if (!unchanged()) continue;
       return make(snapshot);

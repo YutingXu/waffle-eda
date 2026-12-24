@@ -32,17 +32,20 @@ function nativeRecords(name) {
 function encodeEditor(input) {
   for(const name of ["sexpr","zip","shared/encoding-crypto/vendor/zipjs-deflate","format-2-models"]) require(require("./app-source-paths.cjs").appFile(name+".js"));
   const project=input.model ?? input;
-  if(!globalThis.WafflePolygonPour && project.documents.some(d=>d.pcbDrawing?.sourceFill || d.pcbDrawing?.pourSignatures)) {
+  if(!globalThis.WafflePolygonPour && project.documents.some(WaffleCopper.savedByEngine)) {
     require("../../app/translator-worker-modules.js");
     for(const file of WaffleTranslatorWorkerModules["polygon-pour"]) require(require("./app-source-paths.cjs").appFile(file));
   }
   return M.fromEditor(input);
 }
-function nativeRoundTrip(project, revision, readRetained) {
-  return storedRoundTrip(encodeEditor(project),revision,readRetained);
+// rewrite(record, path): changes a stored record before the files are read, as another writer of the format could.
+function nativeRoundTrip(project, revision, readRetained, rewrite) {
+  return storedRoundTrip(encodeEditor(project),revision,readRetained,rewrite);
 }
-function storedRoundTrip(storage,revision,readRetained) {
+function storedRoundTrip(storage,revision,readRetained,rewrite) {
   const files = new Map(storage.files.map(row => [row.path, F.serialize(row.file)]));
+  if(rewrite) for(const [file,bytes] of files) files.set(file,new TextEncoder().encode(
+    new TextDecoder().decode(bytes).split("\n").map(line=>line && JSON.stringify(rewrite(JSON.parse(line),file))).join("\n")));
   for (const asset of [...storage.models, ...storage.assets]) files.set(asset.path, asset.bytes);
   const read = file => files.get(file) ?? readRetained?.(file);
   return readDesign(M.parse(read(storage.manifestPath)), read, revision);

@@ -164,7 +164,7 @@ module.exports = async function run(browser) {
         for (const k of keys) await key(k);
         await move([24, 25]); await page.mouse.up(); await page.waitForFunction(() => !WaffleNavHost.drag());
         const ends = await page.evaluate(() => {
-          const h = WaffleNavHost, d = h.doc(), part = d.items.find(i => i.id === "r"), def = h.defs().get(part.def), layer = n => WafflePCBAppearance.padLayer(part, def.footprint.pads.find(p => p.number === n));
+          const h = WaffleNavHost, d = h.doc(), part = d.items.find(i => i.id === "r"), def = h.defs().get(part.def), layer = n => WaffleLayers.padLayer(part, def.footprint.pads.find(p => p.number === n));
           return Waffle.pins(part, def, "pcb").map(p => ({at: p.at, layer: layer(p.number), tracks: d.items.filter(i => i.kind === "track" && i.net === part.pinNets[p.number])}));
         });
         const label = keys.join(" "), s = await state(), held = s.items.find(i => i.id === "r");
@@ -183,7 +183,7 @@ module.exports = async function run(browser) {
       const joined = () => page.evaluate(() => {
         const h = WaffleNavHost, d = h.doc(), out = {};
         for (const part of d.items.filter(i => i.kind === "part")) { const def = h.defs().get(part.def);
-          for (const pin of Waffle.pins(part, def, "pcb")) { const layer = WafflePCBAppearance.padLayer(part, def.footprint.pads.find(p => p.number === pin.number)), net = part.pinNets[pin.number];
+          for (const pin of Waffle.pins(part, def, "pcb")) { const layer = WaffleLayers.padLayer(part, def.footprint.pads.find(p => p.number === pin.number)), net = part.pinNets[pin.number];
             (out[net] ||= []).push(d.items.some(t => t.kind === "track" && t.net === net && t.layer === layer && [t.points[0], t.points.at(-1)].some(q => Math.hypot(q[0] - pin.at[0], q[1] - pin.at[1]) < 1e-6))); } }
         return out;
       });
@@ -395,7 +395,7 @@ module.exports = async function run(browser) {
       } finally { await above(); }
     });
     await check("from below, a pad being drawn turns as on the screen", async () => {
-      try { for (const [flip, turn] of [[above, 90], [below, 270]]) {
+      try { for (const [flip, turn] of [[above, 270], [below, 90]]) { // anticlockwise, as a part turns
         await open([]); await flip(); await act("pcb-pad"); await move([40, 10]); await key("Space"); await page.mouse.click(...await at([40, 10])); await frame(); await key("Escape");
         assert.equal((await state()).items.length, 1); assert.equal(await angle(), turn);
       } } finally { await above(); }

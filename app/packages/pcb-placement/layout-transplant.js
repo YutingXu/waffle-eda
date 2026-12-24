@@ -172,7 +172,7 @@ globalThis.WaffleLayoutTransplant = (() => {
       const val = unquote(lit);
       if (ctx === "component" && compMap && Object.hasOwn(compMap, val)) return quoteAs(compMap[val], lit[0]);
       if (ctx === "net" && netMap && netMap.has(val)) return quoteAs(netMap.get(val), lit[0]);
-      if (ctx === "layer" && layerMap && Object.hasOwn(layerMap, val)) return quoteAs(layerMap[val], lit[0]);
+      if (ctx === "layer" && layerMap && Object.hasOwn(layerMap, WaffleLayers.keyed(val))) return quoteAs(layerMap[WaffleLayers.keyed(val)], lit[0]);
       return lit;
     });
     // Also remap unquoted native Design Query clauses like `in net SW` or `in component U1`.
@@ -186,8 +186,8 @@ globalThis.WaffleLayoutTransplant = (() => {
         const next = compMap[ident];
         return kw + " " + (/^[A-Za-z_][A-Za-z0-9_]*$/.test(next) ? next : quoteAs(next, '"'));
       }
-      if (k === "on layer" && layerMap && Object.hasOwn(layerMap, ident)) {
-        const next = layerMap[ident];
+      if (k === "on layer" && layerMap && Object.hasOwn(layerMap, WaffleLayers.keyed(ident))) {
+        const next = layerMap[WaffleLayers.keyed(ident)];
         return kw + " " + (/^[A-Za-z_][A-Za-z0-9_]*$/.test(next) ? next : quoteAs(next, '"'));
       }
       return whole;
@@ -599,7 +599,7 @@ globalThis.WaffleLayoutTransplant = (() => {
     const stitchNets = new Set();
     if (includeStitching) {
       for (const item of doc.items) if (item.kind === "polygon" && !item.cutout && !item.teardrop && item.net) stitchNets.add(item.net);
-      for (const r of doc.pcbDrawing?.pours || []) if (r.net) stitchNets.add(r.net);
+      for (const r of WaffleCopper.regions(doc)) if (r.net) stitchNets.add(r.net);
       const S = ST();
       for (const l of S ? S.get(doc, defs).layers : []) {
         if (l.type !== "Plane") continue;
@@ -1722,7 +1722,7 @@ globalThis.WaffleLayoutTransplant = (() => {
       const origLayer = copy.layer;
       // First apply source->target copper layer mapping (pre-mirror), then delegate full geometry + mirror transform to Waffle.transformItem.
       remapItemLayersPreMirror(copy, layerInfo.rawMapping);
-      copy = A().transformItem(copy, xform, WafflePCBAppearance.boardLayer);
+      copy = A().transformItem(copy, xform, WaffleLayers.boardLayer);
       if (copy.kind === "via") {
         if (normalizeViaSpan(copy)) counts.collapsed_vias++;
         counts.vias++;

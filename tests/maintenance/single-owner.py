@@ -12,6 +12,7 @@ MODEL = "app/kernel/model/model.js"
 FAB = "app/packages/fab-outputs/fab-outputs.js"
 KICAD = "app/packages/import-export-kicad/import-kicad.js"
 APPEARANCE = "app/packages/pcb-editing/pcb-appearance.js"
+LAYERS = "app/kernel/model/layers.js"
 CONNECTIVITY = "app/packages/connectivity/connectivity.js"
 G02 = {
     "app/kernel/geometry/resolved-geometry.js": [(("graphic",), "region(toLines(shape.points,true))")],
@@ -99,7 +100,7 @@ ROWS = {
     "G09": dict.fromkeys((FILM, *DELEGATES["G09"]), ""),
     "G17": {**{f"app/packages/{pkg}.js": "segSeg2 segSeg" for pkg in ("pcb-routing/router", "pcb-autorouter/autorouter", "pcb-routing/length-tuning", "pcb-pours/polygon-pour")},
             "app/shell/canvas-host/canvas.js": "inside", "app/packages/drc/rules.js": "insidePolygon"},
-    "G08": {APPEARANCE: "", CONNECTIVITY: "layerIndex", "app/packages/pcb-routing/length-tuning.js": "layerIndex"},
+    "G08": {LAYERS: "", CONNECTIVITY: "layerIndex", "app/packages/pcb-routing/length-tuning.js": "layerIndex"},
     "T01": T01, "T02": T02,
     "T03": {"tests/formats/fab-outputs.cjs": "gerber excellon"},
     "T04": {f"tests/formats/{path}.cjs": "check" for path in ("step-export", "step-fold")},
@@ -130,6 +131,7 @@ PDN = "app/packages/pdn/pdn.js"
 ADAPTER_OWNERS = {("BR01", COPPER_SOLVER): ("WaffleSolverServe", "WaffleSolverClient")}
 ADAPTER_OWNERS["LA04", "app/packages/tables/table-visual.js"] = ("projectedCell",)
 
+KEYMAP = "app/shell/commands-keymap/keymap.js"
 LIBRARY_PANEL = "app/packages/library/library-panel.js"
 LIBRARY_PANEL_UI = "app/packages/library/library-panel-ui.js"
 RELEASE = "app/shell/project-io-staging/release.js"
@@ -191,7 +193,8 @@ ADAPTERS = {
         "app/packages/drc/drc-markers.js app/packages/schematic-authoring/sch-markers.js"),
     "BR03": adapter_sites("pipe-frames.js", r'\b(?:readSync|writeSync|writevSync)\s*\(',
         """mcp/board-runner.js mcp/headless.js"""),
-    "CQ01": adapter_sites("sharedGroups", r"""\[\s*["']P W["']\s*,\s*["']route["']""", "app/shell/commands-keymap/keymap-presets.js"),
+    "CQ01": {**adapter_sites("sharedGroups", r"""\[\s*["']P W["']\s*,\s*["']route["']""", "app/shell/commands-keymap/keymap-presets.js"),
+             **adapter_sites("sharedGroups:G", r"\bDEFAULTS\s*\.\s*slice\b", KEYMAP)},
     "HS06": adapter_sites("labelTranslator", r'\bfunction\s+t\s*\(', "app/shell/prefs-theme-i18n/theme-editor.js"),
     "QA01": adapter_sites("chrome_cdp", r'Sec-WebSocket-Key|\b0x81\b',
         """scripts/collab-demo.py scripts/gpu-pixels.sh scripts/perf-canvas.sh scripts/perf-gpu.sh
@@ -537,7 +540,6 @@ KIT_FAMILIES = {
         "packages/pcb-pours/pcb-pours.js": 12, "packages/pcb-pours/polygon-pour.js": 31, "packages/pcb-routing/length-tuning.js": 2,
         "packages/si/return-path.js": 1, "packages/si/si.js": 4, "packages/thermal/ipc2152.js": 2, "shared/geometry-graphics/geometry.js": 7,
         "shared/parsers/altium-records.js": 1, "shared/pdf-fonts/pdf.js": 3, "shell/canvas-host/canvas.js": 5, "shell/navigation/sync-status.js": 7,
-        "shell/problems-diagnostics/checks.js": 2,
     }),
     "KIT05": ("CRC-32 polynomial", "WaffleZip.crc32", re.compile(r'(?i)\b0xedb88320\b'), {
         "packages/datasheets/datasheet-document.mjs": 1, "packages/import-export-altium/altium-library-export.js": 1, "shared/encoding-crypto/zip.js":
@@ -699,12 +701,12 @@ def ink_owner(path, source):
 
 
 def span_owner(path, source):
-    if path == APPEARANCE:
+    if path == LAYERS:
         function_scope(source, ("copperSpan",))
     if path != CONNECTIVITY: return
     at, body = function_scope(source, ("copperSpan",))
-    if not re.search(r"\bPCB\s*\.\s*copperSpan\s*\(", body):
-        yield at, "connectivity physical span must delegate to PCBAppearance"
+    if not re.search(r"\bWaffleLayers\s*\.\s*copperSpan\s*\(", body):
+        yield at, "connectivity physical span must delegate to WaffleLayers"
     compact = space.sub("", body)
     if "return[0,127]" in compact or "[Math.min(a,b),Math.max(a,b)]" in compact:
         yield at, "restored local connectivity physical span"
@@ -1174,6 +1176,115 @@ def document_name_findings(path, raw):
             yield at, "a document looked up by name; ask Waffle.findDocument(project, ref, kind)"
 
 
+CHORD = re.compile(r"(?:\*\s*16|<<\s*4)\s*[+|]")
+
+
+def key_reader_findings(path, raw):
+    """A key press finds its command through WaffleKeymap.nodeFor, which knows the readings of a layout."""
+    if path == KEYMAP or "eventKey" not in raw:
+        return
+    for match in CHORD.finditer(IGNORED.sub(lambda m: blank(m[0]), raw)):
+        yield match.start(), "a chord made from eventKey(); find the command with WaffleKeymap.nodeFor"
+
+
+# The key map reads a key and a context for everyone. The importer turns VS Code's key names into Waffle's, and a macro
+# record keeps the rule of its file format, which older versions check.
+KEY_TEXT = (
+    (re.compile(r"""split\(\s*(?:["']\+["']|/\\\+/\w*)\s*\)"""), "a key read by hand; ask WaffleKeymap.checkKey, or normalize",
+     ("app/packages/onboarding-compat/vscode-theme.js",)),
+    (re.compile(r"""split\(\s*(?:["'](?:&&|\|\|)["']|/[^/\n]*(?:&&|\\\|\\\|)[^/\n]*/\w*)\s*\)"""), "a context read by hand; ask WaffleKeymap.compileWhen",
+     ("app/packages/import-export-kicad/import-kicad.js",)),  # the conditions of KiCad's own rule files
+    (re.compile(r"\[[A-Za-z\\]{8,}\]\$/"), "a list of reserved keys; WaffleKeymap.RESERVED and checkKey know the keys that are taken",
+     ("app/packages/macros/macro-service.js",)),
+)
+
+
+def key_text_findings(path, raw):
+    if path == KEYMAP or ".min." in path:
+        return
+    for pattern, reason, allowed in KEY_TEXT:
+        if path not in allowed:
+            for match in pattern.finditer(raw):
+                yield match.start(), reason
+
+
+# A key pressed on the page or a canvas is a command, and the key map finds it: the key sets and the user change the keys.
+# These listeners read a letter, a digit, Space, Delete or Backspace themselves, so many in each file. The list may only
+# get shorter.
+OWN_KEYS = {
+    "app/packages/library/symbol-wizard-ui.js": (1, "F fits the wizard's preview, which has no other command"),
+    "app/packages/onboarding-compat/welcome.js": (1, "Enter and Space press the picture as a button"),
+    "app/packages/pcb-pours/polygon-pour.js": (1, "T, G warms the pour engine up and runs nothing"),
+    "app/shell/navigation/docs-family.js": (1, "the slide keys, while a presentation runs"),
+    "app/shell/workbench/dock.js": (1, "Delete closes the panel whose tab has the focus"),
+}
+KEY_LISTENER = re.compile(r"""\b(?:addEventListener\??\.?\(\s*(?:["']key(?:down|up|press)["']|(\w+))\s*,|onkey(?:down|up|press)\s*=(?!=))""")
+KEY_PAGE = re.compile(r"(?:^|[^\w$.])(?:(?:[\w$]+\??\.)*(?:document|window|globalThis|win|childWin|doc|curDoc|D|G|\w*[cC]anvas\d?\w*(?:\(\))?)\)?\??\.)?$")
+KEY_TYPES = re.compile(r"""\[[^\]]*["']key(?:down|up|press)["'][^\]]*\]\s*\)[^;]*$""")
+FIXED_KEY = re.compile(r"""(?:[!=]==?\s*|\bcase\s*|[\[,]\s*)(["'`])(?:[A-Za-z\d ]|Space|Delete|Backspace|Key[A-Z]|Digit\d)\1"""
+                       r"""|\[(?:a-z|A-Z|0-9|\\d|[A-Za-z\d]{2,})[^\]\n]*\][^\n/]*/\w*\.test\(""")
+
+
+# While the key for Pan is held, or a presentation runs, a press on a canvas pans. A listener on the page takes the press
+# before the editor does, so one that looks at a canvas asks the editor first.
+WATCHES_PRESS = {
+    "app/packages/widgets/sheet-widget-runtime.js": "notes where the press was; the click that follows asks",
+    "app/shell/navigation/split-follow.js": "notes where the press was, for the pane beside it",
+    "app/shell/workbench/touch-precision.js": "tells a finger from a mouse",
+}
+PRESS_LISTENER = re.compile(r"(?<![\w$.])(?:(?:document|window|globalThis|doc|D|G)\.)?addEventListener\(\s*[\"']pointerdown[\"']\s*,")
+ON_CANVAS = re.compile(r"CANVAS|[cC]anvas\b|\bpane(?:Of|At)\(")
+
+
+def press_listener_findings(path, raw):
+    if ".min." in path or path in WATCHES_PRESS or "pointerdown" not in raw:
+        return
+    code = IGNORED.sub(lambda m: blank(m[0]), raw)
+    for match in PRESS_LISTENER.finditer(raw):
+        handler = handler_text(raw, code, match.end()) if code[match.start()] != " " else None
+        if handler and ON_CANVAS.search(handler) and not re.search(r"\b(?:panHeld|allowsHover)\b", handler):
+            yield match.start(), "takes a press on a canvas that may be for Pan; ask the host's panHeld() first"
+
+
+# The text of a listener that begins at `at`, in place or as a function of the file named there; None where it is not found.
+def handler_text(raw, code, at):
+    name = re.match(r"\s*(\w+)\s*[,;)]", raw[at:])
+    if name:
+        handler = re.search(r"\bfunction\s+%s\s*\(|\b%s\s*=\s*(?:async\s*)?(?=\(|\w+\s*=>|function)" % (name[1], name[1]), code)
+        if not handler:
+            return None
+        at = handler.end()
+    brace, stop = code.find("{", at), code.find(";", at)
+    if brace >= 0 and not 0 <= stop < brace:
+        stop = end_of(code, brace, "}")
+    return raw[at:stop if stop >= 0 else None]
+
+
+def key_listener_findings(path, raw):
+    if ".min." in path:
+        return
+    for match in re.finditer(r"\bspace(?:Held|Down)\b", raw):
+        yield match.start(), "the key for Pan followed by hand; ask WaffleNavHost.panHeld()"
+    if not re.search(r"key(?:down|up|press)", raw):
+        return
+    code, found = IGNORED.sub(lambda m: blank(m[0]), raw), []
+    for match in KEY_LISTENER.finditer(raw):
+        line = raw.rfind("\n", 0, match.start()) + 1
+        if code[match.start()] == " " or not KEY_PAGE.search(raw[max(line, match.start() - 80):match.start()]):
+            continue
+        # for (const type of ["keydown", …]) addEventListener(type, …)
+        if match[1] and not KEY_TYPES.search(raw[max(0, match.start() - 300):match.start()]):
+            continue
+        key = FIXED_KEY.search(handler_text(raw, code, match.end()) or "")
+        if key:
+            found.append((match.start(), "a key read by hand (" + key[0].strip() + "); name the command in the key map, or among a tool's commands (editor.js liveTools)"))
+    allowed = OWN_KEYS.get(path, (0, ""))[0]
+    if len(found) > allowed:
+        yield from found
+    elif len(found) < allowed:
+        yield 0, f"reads {len(found)} keys by hand; OWN_KEYS still allows {allowed}"
+
+
 def repository_scan(root):
     """The rules that hold in every script of app/ and mcp/, not at listed sites."""
     failed = False
@@ -1183,7 +1294,7 @@ def repository_scan(root):
             if "/vendor/" in rel or rel.startswith("app/extensions/packages/") or rel.endswith("source.js"):
                 continue
             source = file.read_text(encoding="utf-8", errors="replace")
-            for index, reason in (*placed_footprint_findings(rel, source), *document_name_findings(rel, source)):
+            for index, reason in (*placed_footprint_findings(rel, source), *document_name_findings(rel, source), *key_reader_findings(rel, source), *key_text_findings(rel, source), *key_listener_findings(rel, source), *press_listener_findings(rel, source)):
                 print(f"{rel}:{source.count(chr(10), 0, index) + 1}: {reason}")
                 failed = True
     return failed
@@ -1229,7 +1340,7 @@ def controls():
             raise SystemExit(f"single-owner control failed: {source}")
     print("single-owner controls: rejected restored name and anonymous loop/array samplers; accepted native arcs and import grammar")
     fab = "app/packages/fab-outputs/fab-outputs.js"
-    span = "function copperSpan(i) { if (i.single) return [n,n]; return PCB.copperSpan(i); }"
+    span = "function copperSpan(i) { if (i.single) return [n,n]; return WaffleLayers.copperSpan(i); }"
     builder = "function builder() { function addEntity(i, parent) { const declared = padLayer(parent,i); } }"
     owners = (
         ("G05", CONNECTIVITY, "function builder() { padPlanes(p); }", False),
@@ -1306,6 +1417,7 @@ def controls():
         ("LA04", "app/packages/tables/table-visual.js",
          "function projectedCell(s,rows,r,c){return T.merged(s,rows[r].id,s.columns[c].id);} function draw(){return projectedCell(s,rows,r,c);}",
          "const merge=T.merged(s,shown.rows[r].id,s.columns[c].id);"),
+        ("CQ01", KEYMAP, "return {sharedGroups:G};", "const place = DEFAULTS.slice(0, 25);"),
         ("CQ02", "app/shell/workbench/context-menu.js", "WaffleKeymap.documentFitEntry()",
          '["Fit document", "fit-document"]'),
         ("CQ02", "native/macos/main.swift", 'webView.evaluateJavaScript("window.WaffleKeymap.documentFitRegistration()")',
@@ -1399,6 +1511,28 @@ def controls():
                  "for (const d of docs) byName[d.name] = d;"):
         if list(document_name_findings(EDITOR, asked)) or not list(document_name_findings(EDITOR, asked + "\n" + copy)):
             raise SystemExit("single-owner document name control failed: " + copy)
+    keys = "app/shell/workbench/start-page.js"
+    asked = "const n = keymap.nodeFor(keymap.table().root, e, s, true); if (keymap.eventKey(e) < 0) return;"
+    for copy in ("const n = root.get(key * 16 + keymap.eventMask(e, key));", "const chord = keymap.eventKey(e) << 4 | mods;"):
+        if list(key_reader_findings(keys, asked)) or not list(key_reader_findings(keys, asked + "\n" + copy)):
+            raise SystemExit("single-owner key reader control failed: " + copy)
+    split = 'const words = text.split(" "), key = WaffleKeymap.checkKey(text, when).key; WaffleKeymap.compileWhen(when)(state, true);'
+    for copy in ("const parts = String(text).toLowerCase().split('+').map(s => s.trim());", 'return String(expr).split("&&").every(term => ctx[term]);',
+                 r"if (!alt && !shift && /^[sozyxcvadmwgl\\]$/.test(key)) return null;", r"const reservedKey = /^(?:(?:Ctrl|Cmd|Mod)\+)+[SOZYXCVADMWGL]$/;"):
+        if list(key_text_findings(keys, split)) or not list(key_text_findings(keys, split + "\n" + copy)):
+            raise SystemExit("single-owner key text control failed: " + copy)
+    listens = """addEventListener("keydown", e => { if (e.key === "Escape") close(); }); field.addEventListener("keydown", e => { if (e.key === "a") add(); });"""
+    for copy in ("""document.addEventListener("keydown", e => { if (e.key === "Delete") remove(); }, true);""", """window.addEventListener("keydown", onKey, true); function onKey(e) { switch (e.key) { case "r": turn(); } }""",
+                 """H.canvas().addEventListener("keydown", e => { if (["w", "a"].includes(e.key)) go(); });""", """for (const type of ["keydown", "keyup"]) addEventListener(type, e => { if (e.code === "Space") hold(e.type); });""",
+                 """canvas.onkeydown = e => { if (/^[wasd]$/.test(e.key)) go(); };""", "let spaceHeld = false;"):
+        if list(key_listener_findings(EDITOR, listens)) or not list(key_listener_findings(EDITOR, listens + "\n" + copy)):
+            raise SystemExit("single-owner key listener control failed: " + copy)
+    asks = """document.addEventListener("pointerdown", e => { if (e.target.tagName !== "CANVAS" || host.panHeld()) return; open(e); }, true); window.addEventListener("pointerdown", e => { if (!card.contains(e.target)) close(); });"""
+    for copy in ("""document.addEventListener("pointerdown", e => { if (e.target.tagName === "CANVAS") open(e); }, true);""", """window.addEventListener("pointerdown", onDown, true); const onDown = e => { if (e.target === H.canvas()) open(e); };"""):
+        if list(press_listener_findings(EDITOR, asks)) or not list(press_listener_findings(EDITOR, asks + "\n" + copy)):
+            raise SystemExit("single-owner press listener control failed: " + copy)
+    if not list(key_listener_findings("app/shell/workbench/dock.js", listens)):
+        raise SystemExit("single-owner key listener control failed: a list entry with nothing behind it")
     kit = {
         "KIT01": ("if ((ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) odd = !odd;", "if (K.crosses(x, y, ax, ay, bx, by)) odd = !odd;"),
         "KIT02": ("while (parent[i] !== i) i = parent[i] = parent[parent[i]];", "const r = sets.find(i);"),

@@ -7,12 +7,12 @@ globalThis.WaffleSourceCopy = (() => {
   // Net identifier scope comes from the project manifest, outside the binary sheet or board.
   // The lock stamp says the source was read with its locks; the locks themselves are compared on every item,
   // and a copy whose locks were all removed reopens without the stamp.
-  const editorFields = new Set(["id", "name", "grid", "notes", "netScope", "sourceName", "sourceProject", "sourceSha256", "schRestored", "sourcePourSignature",
+  const editorFields = new Set(["id", "name", "grid", "notes", "netScope", "sourceName", "sourceProject", "sourceSha256", "schRestored", "sourcePourSignature", "layerSpellings",
     "items", "rules", "appliedSourceRuleRecords", "ruleCheckSelection", "sourceRuleChecks", "sourceLockVersion"]);
   // Copper certification records Waffle's current fill inputs. The source geometry and
   // every editable polygon field remain independently checked against the original.
   const itemFields = new Set(["id", "link", "def", "sourceRecord", "schSource", "copperBasis"]);
-  const definitionFields = new Set(["id", "mirrorOf", "mirrorSig", "modelTurned", "state"]);
+  const definitionFields = new Set(["id", "mirrorOf", "mirrorSig", "modelTurned", "state", "layerSpellings"]);
 
   function equal(a, b, tolerance=0) {
     if (a===b) return true;
@@ -263,7 +263,6 @@ globalThis.WaffleSourceCopy = (() => {
       if(out.shape==="round"&&(peer.shape==="circle"||peer.shape==="oval"))mut().shape=peer.shape;
       if(out.shape==="roundrect"&&peer.shape==="roundrect"&&!Object.hasOwn(peer,"roundrectRadiusRatio")&&
           Math.abs((out.roundrectRadiusRatio??0.18)-Waffle.padCornerRatio(peer))<0.003)delete mut().roundrectRadiusRatio;
-      if(out.layer==="Multi"&&peer.layer==="Multi-Layer")mut().layer="Multi-Layer";
       if(!Object.hasOwn(out,"stackMode")&&peer.stackMode==="simple")mut().stackMode="simple";
       if(!Object.hasOwn(out,"slotAngle")&&peer.slotAngle===0)mut().slotAngle=0;
       if(!Object.hasOwn(out,"plated")&&peer.plated===true)mut().plated=true;
@@ -515,14 +514,15 @@ globalThis.WaffleSourceCopy = (() => {
     const doc=project?.documents.find(d=>d.id===id), drawing=doc?.pcbDrawing, engine=globalThis.WafflePolygonPour;
     if (!drawing || drawing.sourceFill || drawing.pourSignatures || !engine) return new Set();
     const retained=new Set((drawing.pours || []).filter(r=>Object.hasOwn(r,"source")).map(r=>r.polygon));
-    const unverified=new Set(globalThis.WafflePourMarker?.read(drawing));
+    const unverified=new Set(WaffleCopper.unverified(drawing));
     const owners=doc.items.filter(p=>p.kind==="polygon" && !p.cutout && !p.shelved && p.copperBasis && !retained.has(p.id) && !unverified.has(p.id));
     if (!owners.length) return new Set();
+    WaffleLayers.signed.again();
     const inputs=engine.polygonSignatures(doc,refs(project.library),{project});
     const bases=engine.copperBases(doc,inputs,owners.map(p=>p.id));
     return new Set(owners.filter(p=>{
       const b=bases.get(p.id);
-      return b && b.inputs===p.copperBasis.inputs && b.contours===p.copperBasis.contours;
+      return b && engine.signatureHolds(p.copperBasis.inputs,b.inputs) && b.contours===p.copperBasis.contours;
     }).map(p=>p.id));
   }
   const sourcePourKey = r => [r.polygon || "", r.layer || "", r.net || "", r.count || 0, r.data || ""].join("\u0000");
@@ -567,7 +567,7 @@ globalThis.WaffleSourceCopy = (() => {
       Object.hasOwn(signatures,i.id) && typeof signatures[i.id]==="string" && !retained.has(i.id)).map(i=>i.id));
   }
   function sourceDrawing(drawing, hatch, repoured) {
-    const marker=globalThis.WafflePourMarker?.key(drawing);
+    const marker=WaffleCopper.markKey(drawing);
     if(marker)drawing=without(drawing,new Set([marker]));
     const islands=drawing?.pours?.some(r=>r.polygon!=null && r.source==="altium");
     if(!drawing||!hatch&&!islands&&!repoured.size)return drawing;
@@ -1105,6 +1105,9 @@ globalThis.WaffleSourceCopy = (() => {
     if(!engine || !archive)return {...none,stale:["the pour engine is not loaded"]};
     // Without the project the engine cannot read the board's rules, so its fill would not be the outputs' fill.
     if(!project)return {...none,stale:["the project's design rules were not given"]};
+    // The stored fill was signed over the layer names of the file, which these definitions no longer have beside their keys.
+    const names=new Map(project.library.map(d=>[d.id,d.layerSpellings]));
+    defs=new Map([...defs].map(([id,d])=>[id,names.get(id)?{...d,layerSpellings:names.get(id)}:d]));
     let current;
     try{current=engine.outputCopper(poured,defs,{project,evaluatedOnly:true});}
     catch(error){return {...none,stale:[error.message]};}

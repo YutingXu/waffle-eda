@@ -181,8 +181,8 @@ globalThis.WaffleEagleExport = (() => {
     ]));
   }
   const padLayer = (pad,bottom) => {
-    const l = copper(pad.layer) || (bottom ? 16 : 1);
-    return bottom ? swapped(l) : l;
+    const l = pad.layer == null ? (bottom ? 16 : 1) : copper(pad.layer);
+    return bottom && l ? swapped(l) : l;
   };
   // Keep-outs: tRestrict and bRestrict keep everything off one side (as the import reads them),
   // vRestrict keeps vias off the board. What the keep-out blocks is the model's (Waffle.keepoutBlocks).
@@ -219,6 +219,7 @@ globalThis.WaffleEagleExport = (() => {
       if (!w || !h || drill && Math.min(w,h) <= drill) {
         quality("dropped","The pad diameter or dimensions do not admit the drill."); continue;
       }
+      if (!drill && !padLayer(pad,bottom)) { quality("dropped","EAGLE surface pads are on the top or bottom copper."); continue; }
       if (!padNames.has(rawName)) padNames.set(rawName,[]);
       padNames.get(rawName).push(padName);
       const common = {name:padName,...attrs,rot:rotation(angleFactor*(pad.angle || 0))};
@@ -520,6 +521,8 @@ globalThis.WaffleEagleExport = (() => {
           status = "approximated"; reason = "EAGLE retains the via span and drill without native via-stack details.";
         }
         if (!net) {status = "approximated"; reason = (reason ? reason+" " : "")+"The unconnected via is written in a signal of its own.";}
+      } else if (item.kind === "polygon" && item.shelved && !item.cutout) {
+        say(sink,doc,item,"dropped","A shelved pour has no copper. EAGLE has no shelving and would fill it."); continue;
       } else if (item.kind === "polygon" && item.cutout && copper(item.layer)) {
         // A polygon cutout cuts a hole in the pours on its layer.
         const p = polygon(item.points,{width:"0",layer,pour:"cutout"});
@@ -553,6 +556,8 @@ globalThis.WaffleEagleExport = (() => {
     for (const p of catalogue.packages) for (const pad of p.children) {
       if (pad.name === "smd" && pad.attrs.layer >= 1 && pad.attrs.layer <= 16) layers.add(+pad.attrs.layer);
     }
+    const unowned = (doc.pcbDrawing?.pours || []).filter(r=>r.polygon == null).length;
+    if (unowned) sink.add("Filled copper region","dropped",src(doc),"EAGLE polygons are poured again, so filled copper that no polygon pour makes is not written.",unowned);
     for (const [net,list] of contacts) signal(net).contacts.push(...list);
     const usedLayers = [...layers].sort((a,b)=>a-b);
     const {classes,parameters,assigned} = rules(doc,project,signals.keys(),usedLayers,sink,restring);

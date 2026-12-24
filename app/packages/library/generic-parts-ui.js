@@ -166,7 +166,7 @@ globalThis.WaffleGenericPartsUI = (() => {
     if (globalThis.WaffleSchPlace) template();
     else { try { Promise.resolve(globalThis.WaffleLazy?.need?.("WaffleSchPlace")).then(template, () => {}); } catch { /* not a lazy module in this build */ } }
     rememberSpec({...spec, family: def.generic.family, package: def.generic.package, style: def.generic.style, subtype: def.generic.subtype, value});
-    host.info("Click to place a " + (GP().FAMILIES[def.generic.family]?.short || GP().FAMILIES[def.generic.family]?.title.toLowerCase() || (def.generic.role === "placeholder" ? def.name : "connector")) + " (" + value + ", " + (def.generic.package || def.footprint?.name) + "). Tab edits the value; Escape ends.");
+    host.info("Click to place a " + (GP().FAMILIES[def.generic.family]?.short || GP().FAMILIES[def.generic.family]?.title.toLowerCase() || (def.generic.role === "placeholder" ? def.name : "connector")) + " (" + value + ", " + (def.generic.package || def.footprint?.name) + ").[ {tool-properties} edits the value.] Escape ends.");
   }
   const quickPlace = (host, family) => startPlace(host, lastSpec(family));
 

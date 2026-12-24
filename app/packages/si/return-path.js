@@ -29,7 +29,7 @@ globalThis.WaffleReturnPath = (() => {
   const isPower = n => !!globalThis.WaffleSI?.POWER?.test(n);
   const isCopper = k => globalThis.WaffleStackup?.copperIndex ? globalThis.WaffleStackup.copperIndex(k) >= 0 : !!globalThis.WaffleSI?.COPPER?.test(k || "");
   const isRef = n => globalThis.WaffleStackup?.isReferenceNet ? globalThis.WaffleStackup.isReferenceNet(n) : (typeof n === "string" && n.length > 0 && n !== "(plane)");
-  const isKeepout = it => globalThis.WafflePCBAppearance.isKeepout(it);
+  const isKeepout = it => WaffleLayers.isKeepout(it);
   const blocksViaKeepout = it => globalThis.Waffle.keepoutBlocks(it, "via");
   const segDist = globalThis.WaffleGeometry.pointSegmentDistance;
   const inside = globalThis.WaffleGeometry.inRing;
@@ -261,8 +261,8 @@ globalThis.WaffleReturnPath = (() => {
   // active routing layer (via WaffleSI.copperIndex), keeping per-frame pointer evaluation sub-millisecond.
   const liveCaches = new WeakMap();
   const pourSigOf = doc => {
-    const p = doc?.pcbDrawing?.pours;
-    if (!p?.length) return "0";
+    const p = WaffleCopper.regions(doc);
+    if (!p.length) return "0";
     let h = p.length;
     for (let i = 0; i < p.length; i++) h = Math.imul(h ^ ((p[i].count || 0) + i * 31), 16777619);
     return p.length + ":" + (h >>> 0);

@@ -17,21 +17,21 @@ async function freed(how) {
     Waffle.freeBuffer(rings.buffer); // again: nothing to do
   }
 }
-(async () => {
-let ways = 0;
-if (native) { await freed("transfer"); ways++; }
-try {
-  delete proto.transfer;
-  if (Channel) { await freed("a closed port"); ways++; }
-  globalThis.MessageChannel = undefined;
-  const rings = new Int32Array(4).fill(7);
-  Waffle.freeBuffer(rings.buffer);
-  // (the port made above, where there was one, still serves)
-  assert.equal(rings.length, 4, "a host with neither");
-} finally {
-  if (native) Object.defineProperty(proto, "transfer", native);
-  globalThis.MessageChannel = Channel;
-}
-assert.ok(ways, "this host frees");
-console.log("free-buffer: " + ways + " way(s) of giving a buffer back, each at once");
-})().catch(e => { console.error(e); process.exit(1); });
+require("../support/async-suite.cjs")(async () => {
+  let ways = 0;
+  if (native) { await freed("transfer"); ways++; }
+  try {
+    delete proto.transfer;
+    if (Channel) { await freed("a closed port"); ways++; }
+    globalThis.MessageChannel = undefined;
+    const rings = new Int32Array(4).fill(7);
+    Waffle.freeBuffer(rings.buffer);
+    // (the port made above, where there was one, still serves)
+    assert.equal(rings.length, 4, "a host with neither");
+  } finally {
+    if (native) Object.defineProperty(proto, "transfer", native);
+    globalThis.MessageChannel = Channel;
+  }
+  assert.ok(ways, "this host frees");
+  console.log("free-buffer: " + ways + " way(s) of giving a buffer back, each at once");
+});

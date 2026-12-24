@@ -336,7 +336,7 @@ globalThis.WaffleTooltip = (() => {
     const kind = G.WaffleI18n?.text?.(rawKind) || rawKind;
     const label = item.ref || item.text || net || kind;
     const detail = [item.ref && (item.value || definition?.name), pin && (pin.name || pin.number),
-      item.layer && board && G.WafflePCBAppearance.name(item.layer),
+      item.layer && board && WaffleLayers.name(item.layer),
       net && net !== label && net].filter(Boolean).join(" · ");
     // A card that would only repeat text already drawn in full (a note, a text frame, a label) adds
     // nothing: no card. A minimized note hides its text, so it keeps one.

@@ -41,8 +41,10 @@
 // replicas and a register keeps the newest LIMITS.writers contributions (a deterministic cut, so
 // every replica keeps the same ones).
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
+if (!globalThis.WaffleLayers && typeof require === "function") require("../model/layers.js");
 if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("../records/revision-record.js");
 globalThis.WaffleCollabCRDT = (() => {
+  const Layers = globalThis.WaffleLayers;
   const LIB = "#library", DOCS = "#documents", COMPAT = "atriumCompat", FORMAT_KEYS = new Set(["format", "formatVersion", "version", "compatibleWith"]);
   // The project fields that are not registers of the session: the lists of objects, and the board revisions with their
   // chunks, which each window reads from its own folder. Those can pass the 1 MB a value may carry, and a session refuses
@@ -694,7 +696,10 @@ globalThis.WaffleCollabCRDT = (() => {
         }
         if (fullTable(out)) projectTable(out.id, out.widget.state);
       }
-      return out;
+      // The operations keep a layer's name as it was sent; every replica reads it as the model's key.
+      if (x.parent === LIB) return Layers.readDefinition(out);
+      if (x.parent === DOCS) return out.kind === "pcb" ? Layers.readSettings(out) : out;
+      return objs.get(x.parent)?.f.get("kind")?.v === "pcb" ? Layers.withLayers(out, Layers.keyed) : out;
     }
     function emptyAxis(owner, key, name) {
       const prefix = listParent(owner, key) + sep, base = "table-empty-" + name;
@@ -754,7 +759,7 @@ globalThis.WaffleCollabCRDT = (() => {
         p.review ??= {version: 1, records: {}};
         for (const x of rows) { const r = nativeReviewRow(fields(x)); p.review.records[r.id] = r; }
       }
-      return p;
+      return Layers.readRules(p);
     }
     function raw(tableOwner) {
       const p = topLevel();
@@ -1367,8 +1372,11 @@ globalThis.WaffleCollabCRDT = (() => {
     // verify: the last commit could not confirm that the replica holds the editor's project, so
     // the next one compares the whole project (diff) before relying on a journal range again.
     let verify = false;
-    /** @param {any} next @param {{recordUndo?: boolean, updates?: Array<{doc:string, before:any, after:any, tableEdit?:{id:string, before:any, after:any, beforeJSON:string, afterJSON:string, beforeVersion?:object, afterVersion?:object}}>, structure?: Array<{doc:string, items:any[], added:any[], removed:string[]}>, reconcile?: (ops:any[]) => Set<string>, full?: boolean, after?: {batch:any, project:any}}} [options] */
-    function commit(next, {recordUndo = true, updates, structure, reconcile, full = false, after} = {}) {
+    /** @param {any} next @param {{recordUndo?: boolean, followed?: Array<{doc:any, items:any[]}>, updates?: Array<{doc:string, before:any, after:any, tableEdit?:{id:string, before:any, after:any, beforeJSON:string, afterJSON:string, beforeVersion?:object, afterVersion?:object}}>, structure?: Array<{doc:string, items:any[], added:any[], removed:string[]}>, reconcile?: (ops:any[]) => Set<string>, full?: boolean, after?: {batch:any, project:any}}} [options] */
+    function commit(next, {recordUndo = true, followed, updates, structure, reconcile, full = false, after} = {}) {
+      // followed: what a peer's change took along here, all that differs right after its patch. No Undo step has it, and
+      // those there stay.
+      if (followed) updates = followed.flatMap(({doc, items}) => items.map(after => ({doc: doc.id, before: objs.has(after.id) ? fields(objs.get(after.id)) : null, after})));
       // after: the batch committed just before and the project it was made from, with no patch since. What its author's
       // Undo took back and that batch left without use is still in next: listing it unchanged is no edit.
       const left = new Set(after?.batch?.related?.filter(id => !visible(objs.get(id))));
@@ -1383,7 +1391,7 @@ globalThis.WaffleCollabCRDT = (() => {
       // The editor's lists this commit reshaped and that matched the view before it (see synced).
       const lists = shape && view && stale && !stale.size && viewDocs ? structure.map(e => [e.items, viewDocs.get(e.doc)])
         .filter(([list, d]) => d && synced.get(list) === (shapes.get(d) || 0)) : [];
-      const related = local(ops, recordUndo);
+      const related = local(ops, recordUndo && !followed);
       // A structural or legacy edit can be unrepresentable (for example an owner-only format
       // field): confirm on what this commit touched that the replica now holds the editor's
       // project; when it does not, the next commit compares the whole project.

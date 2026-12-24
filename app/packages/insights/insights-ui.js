@@ -284,7 +284,7 @@ globalThis.WaffleInsightsUI = (() => {
   function hidden(K, x) {
     if (!K?.shadowed) return false;
     let shared = sharedQuestion.get(x.check);
-    if (shared === undefined) { const id = K.checkId?.insights?.(x); sharedQuestion.set(x.check, shared = !id || !K.mergedId || K.mergedId(id) !== id); }
+    if (shared === undefined) { const id = adapt(x).check; sharedQuestion.set(x.check, shared = WaffleFindings.mergedId(id) !== id); }
     return shared && K.shadowed(adapt(x));
   }
   // Each finding is adapted for the check store once (a pass keeps the findings it did not replace).
@@ -471,7 +471,7 @@ globalThis.WaffleInsightsUI = (() => {
   function onDown(e) {
     if (!host || !enabled || e.defaultPrevented) return;
     if (card && !card.hidden && card.contains(e.target)) return;
-    if (e.target?.tagName !== "CANVAS" || e.button !== 0 || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey) { return; }
+    if (e.target?.tagName !== "CANVAS" || e.button !== 0 || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey || host.panHeld?.()) return;
     const p = paneOf(e.target), ins = p && !busy() ? markerAt(p, e.clientX, e.clientY) : null;
     if (!ins) { if (cardFor) closeCard({later: true}); return; }
     e.preventDefault(); e.stopPropagation();

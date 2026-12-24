@@ -159,7 +159,7 @@ globalThis.WaffleSchMarkers = (() => {
   const markerAt = (pane, x, y) => groupAt(pane, x, y)?.rep || null;
   // One status-bar line while a marker is hovered (no pop-up).
   const setLine = text => P().hoverStatus("erc", text);
-  const statusText = v => (v.severity === "hint" ? "Hint (" + (v.hint || "problem") + " after Compile)" : v.severity[0].toUpperCase() + v.severity.slice(1)) + " · " + K().title(v.check) + ": " + v.text;
+  const statusText = v => (v.severity === "hint" ? "Hint (" + (v.hint || "problem") + " after Compile)" : v.severity[0].toUpperCase() + v.severity.slice(1)) + " · " + G.WaffleFindings.title(v.check) + ": " + v.text;
   const busy = () => { try { return host.tool() !== "select" || !!host.drag?.(); } catch { return false; } };
   const paneOf = c => host?.panes?.().find(p => p.canvas === c) || null;
   function attach(h) {
@@ -181,7 +181,7 @@ globalThis.WaffleSchMarkers = (() => {
       if (v !== hover || b !== hoverBadge) { hover = v; hoverBadge = b; host.invalidate?.(); setLine(v ? statusText(v) : b ? b.text : null); }
     }, {passive: true});
     document.addEventListener("pointerdown", e => {
-      if (e.target?.tagName !== "CANVAS" || e.button !== 0 || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey || G.WaffleCanvasInput?.isGrip?.(e)) return;
+      if (e.target?.tagName !== "CANVAS" || e.button !== 0 || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey || G.WaffleCanvasInput?.isGrip?.(e) || host.panHeld?.()) return;
       const p = paneOf(e.target), v = p && !busy() ? markerAt(p, e.clientX, e.clientY) : null;
       if (!v) return;
       e.preventDefault(); e.stopPropagation();

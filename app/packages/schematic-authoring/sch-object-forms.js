@@ -48,6 +48,7 @@ globalThis.WaffleSchObjectForms = (() => {
       const initialFocus = Object.values(inputs)[0] || d.querySelector("button");
       globalThis.WaffleShell?.adoptDialog?.(d, {title:form.firstElementChild, body:form, actions, initialFocus});
       d.showModal(); initialFocus?.focus();
+      if (initialFocus?.tagName === "INPUT") initialFocus.select(); // typing replaces the suggested text
     });
   }
   async function sheetSymbol(c, begin) {

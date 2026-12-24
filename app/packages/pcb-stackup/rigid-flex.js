@@ -521,8 +521,7 @@ globalThis.WaffleRigidFlex = (() => {
     if (active("flexCopper") && flexRegs.length) {
       // A hatched pour that was poured solid (too many hatch openings) is
       // solid copper: check the poured regions, not only the setting.
-      const pours = Array.isArray(doc.pcbDrawing?.pours) ? doc.pcbDrawing.pours : [];
-      const fellBack = new Set(pours.filter(p => p?.hatchSkipped && p.polygon != null).map(p => p.polygon));
+      const fellBack = new Set(WaffleCopper.regions(doc).filter(p => p?.hatchSkipped && p.polygon != null).map(p => p.polygon));
       for (const poly of doc.items) {
         if (poly.kind !== "polygon" || poly.cutout || !Array.isArray(poly.points) || poly.points.length < 3 || !(Math.abs(area(poly.points)) > EPS)) continue;
         const solidFill = poly.fillMode !== "hatched" || fellBack.has(poly.id);
@@ -574,9 +573,9 @@ globalThis.WaffleRigidFlex = (() => {
     if (!R.split && !opts.coverlayOnly) return null;
     const grow = opts.coverlayExpansion ?? 0.1, out = [];
     const pads = {Top:[], Bottom:[]};
-    const L=WaffleResolvedLand,PCB=WafflePCBAppearance;
+    const L=WaffleResolvedLand;
     const addPad = (p, parent) => {
-      const layer=PCB.padLayer(parent,p);
+      const layer=WaffleLayers.padLayer(parent,p);
       for(const side of ["Top","Bottom"]){
         if(layer!=="Multi"&&layer!==side)continue;
         const source=L.geometry(p,side)??{...L.profile("circle",0,0,p.angle),x:p.x,y:p.y};

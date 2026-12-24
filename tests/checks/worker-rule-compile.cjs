@@ -366,7 +366,7 @@ function mutationSteps(S, applyEdit) {
       name: "delete added polygon",
       run: () => applyEdit(() => {
         const idx = board.items.findIndex(i => i.id === "poly-added");
-        if (idx >= 0) { board.items.splice(idx, 1); P.strip(board, ["poly-added"]); }
+        if (idx >= 0) { board.items.splice(idx, 1); WaffleCopper.drop(board, ["poly-added"]); }
       })
     },
     {

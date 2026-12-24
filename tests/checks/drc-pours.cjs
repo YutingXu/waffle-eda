@@ -7,7 +7,7 @@
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "net-ties", "parts", "spatial", "board-shape", "stackup", "pcb-pours", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals",
-  "design-query-record", "rules", "project-rules", "viastack", "polygon-pour", "zip", "vectorize", "pcb-text-rich", "pcb-text", "designator-place", "fab-outputs", "diagnostics", "drc-pours", "drc"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "design-query-record", "rules", "project-rules", "viastack", "polygon-pour", "zip", "vectorize", "pcb-text-rich", "pcb-text", "designator-place", "fab-outputs", "diagnostics", "drc-pours", "drc-online", "drc"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, P = WaffleDRCPours, PP = WafflePolygonPour, R = WaffleRules;
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
@@ -38,6 +38,104 @@ test("a polygon poured with its own clearance below the rule is reported, settin
   assert.ok(near.length >= 1 && near.every(v => v.otherId === "sig" && v.id === "pour"), "its fill comes too close to the SIG track");
   assert.ok(Math.abs(near[0].actual - .1) < .02, "about 0.1 mm: " + near[0].actual);
   assert.equal(near[0].type, "pourClearance");
+});
+
+test("a refill beside one pad of a part measures the pads near it, not the part's others", () => {
+  const D = WaffleDRCOnline, pads = Array.from({length: 23}, (_, k) => ({number: String(k + 1), x: k, y: 0, w: .3, h: .3, shape: "rect", layer: "Top"}));
+  const defs = new Map([["j", {id: "j", name: "j", pins: [], footprint: {pads, shapes: []}}]]), doc = board(.2), session = P.session(), book = R.migrate(rules(.2));
+  doc.items.push({id: "j1", kind: "part", def: "j", ref: "J1", x: 3, y: 8, angle: 0, layer: "Top", pinNets: Object.fromEntries(pads.map(p => [p.number, "SIG"]))}, {id: "v", kind: "via", net: "SIG", layer: "Multi", x: 24.5, y: 8.7, diameter: .6, drill: .3});
+  const fill = () => { doc.rules = rules(.2); doc.pcbDrawing = {...doc.pcbDrawing, pours: PP.repourAll(doc, defs, {reuse: false}).regions}; };
+  // (an arc's own clearance, on a board without one: how far a session looks around a change, and no finding here)
+  book.list.find(r => r.type === "clearance").objects = {"poly-arc": .6};
+  let seq = 0;
+  const check = ids => {
+    const boxes = new Map(doc.items.map(i => [i.id, D.extent(i, doc, defs)]));
+    const it = session.steps(doc, defs, book, {key: "board", seq: seq++, changes: {ids: new Set(ids), items: new Map(doc.items.filter(i => ids.includes(i.id)).map(i => [i.id, i]))}, board: WaffleSpatial.boardObjects(WaffleSpatial.boardOrder(doc), boxes)});
+    let step = it.next(); while (!step.done) step = it.next();
+    assert.deepEqual(step.value.violations, P.verify(doc, defs, book).violations);
+    return step.value;
+  };
+  fill(); check([]); check([]);
+  doc.items = doc.items.map(i => i.id === "v" ? {...i, y: 8.8} : i); fill();
+  const r = check(["v"]);
+  assert.equal(r.mode, "incremental");
+  assert.ok(r.objects > 1 && r.objects < 8, "objects measured: " + r.objects);
+});
+
+test("after a refill an object is asked for once, however many of the changed boxes it is near", () => {
+  const D = WaffleDRCOnline, defs = new Map(), doc = board(.2), book = R.migrate(rules(.2)), session = P.session(), vias = 40;
+  for (let k = 0; k < vias; k++) doc.items.push({id: "v" + k, kind: "via", net: "SIG", layer: "Multi", x: 6 + k % 10 * 1.6, y: 4 + Math.floor(k / 10) * 1.6, diameter: .6, drill: .3});
+  const fill = own => { doc.items = doc.items.map(i => i.id === "pour" ? {...i, clearance: own} : i); return pour(doc, .2).pcbDrawing.pours; };
+  const tight = fill(.1), wide = fill(.2);
+  let seq = 0, asked = 0, near = 0;
+  const check = pours => {
+    doc.pcbDrawing = {...doc.pcbDrawing, pours};
+    const order = WaffleSpatial.boardOrder(doc), objects = WaffleSpatial.boardObjects({...order, get: id => { asked++; return order.get(id); }}, new Map(doc.items.map(i => [i.id, D.extent(i, doc, defs)])));
+    asked = near = 0;
+    const it = session.steps(doc, defs, book, {key: "board", seq: seq++, changes: {ids: new Set(), items: new Map()}, board: {...objects, near: b => { const l = objects.near(b); near += l.length; return l; }}});
+    let step = it.next(); while (!step.done) step = it.next();
+    return step.value;
+  };
+  check(wide); check(wide); assert.equal(check(tight).mode, "incremental");
+  assert.ok(near > 3 * vias && asked < near, "asked for " + asked + " times, near the changed boxes " + near + " times");
+});
+
+test("a refill's new copper is compared with every object near it, wherever its box is known from", () => {
+  // The pour comes closer to a via that has no finding yet: one never edited, or moved by an edit before the refill.
+  // The session asks the board's objects it is given (some without a box) or its own, or one source after the other.
+  const D = WaffleDRCOnline, defs = new Map(), far = [29.2, 1], here = [15, 14];
+  for (const moved of [false, true]) for (const [sources, boxed] of [["given", true], ["given", false], ["given", "until the move"], ["own"], ["given own", true], ["own given", true]]) {
+    const what = sources + (boxed === true ? "" : ", box: " + boxed) + (moved ? ", after a move" : ""), via = {id: "v", kind: "via", net: "SIG", layer: "Multi", x: here[0], y: here[1], diameter: .6, drill: .3};
+    const doc = board(.2), at = (own, x) => { doc.items = doc.items.map(i => i.id === "pour" ? {...i, clearance: own} : i.id === "v" ? {...i, x: x[0], y: x[1]} : i); return pour(doc, .2).pcbDrawing.pours; };
+    doc.items.push(via);
+    const tight = at(.1, here), wide = at(.2, here), polygon = doc.items.find(i => i.id === "pour"), session = P.session(), book = R.migrate(rules(.2));
+    const place = x => { doc.items = doc.items.map(i => i.id === "v" ? {...i, x: x[0], y: x[1]} : i); };
+    if (moved) place(far);
+    let seq = 0;
+    const check = (source, ids) => {
+      const boxes = new Map(doc.items.map(i => [i.id, i.id !== "v" ? D.extent(i, doc, defs) : (boxed === "until the move" ? !moved || seq < 2 : boxed) && [i.x - .3, i.y - .3, i.x + .3, i.y + .3] || null]));
+      const it = session.steps(doc, defs, book, {key: "board", seq, changes: {ids: new Set(ids), items: new Map(doc.items.filter(i => ids.includes(i.id)).map(i => [i.id, i]))},
+        ...(source === "given" && {board: WaffleSpatial.boardObjects(WaffleSpatial.boardOrder(doc), boxes)})});
+      let step = it.next(); while (!step.done) step = it.next();
+      seq++;
+      assert.deepEqual(step.value.violations, P.verify(doc, defs, book).violations, what);
+      return step.value;
+    };
+    const [first, last = first] = sources.split(" ");
+    doc.pcbDrawing = {...doc.pcbDrawing, pours: wide};
+    check(first, []); check(first, []);
+    if (moved) { place(here); assert.equal(check(first, ["v"]).mode, "incremental", what); }
+    doc.pcbDrawing = {...doc.pcbDrawing, pours: tight};
+    assert.equal(doc.items.find(i => i.id === "pour"), polygon);
+    const r = check(last, []);
+    assert.equal(r.mode, first === last ? "incremental" : "full", what);
+    assert.ok(r.violations.some(v => v.otherId === "v"), what + ": the via's finding");
+    // An object that leaves has no box among the session's own.
+    doc.items = doc.items.filter(i => i.id !== "v");
+    assert.equal(check(last, ["v"]).mode, "incremental", what);
+    assert.equal(session.size().items, last === "own" ? 1 : 0, what);
+  }
+});
+
+test("copper that comes within the rule of an object it does not reach is found", () => {
+  // The poured copper's edge moves by 0.1 mm toward a via, which stays outside the box of what changed.
+  const D = WaffleDRCOnline, defs = new Map(), doc = board(.2), book = R.migrate(rules(.2)), item = doc.items.find(i => i.id === "pour"), session = P.session();
+  const edge = x => PP.repourAll({...doc, items: [{...PP.make([[2, 2], [x, 2], [x, 12], [2, 12]], {net: item.net, layer: item.layer, clearance: .2, removeDeadCopper: false}), id: "pour"}]}, defs, {reuse: false}).regions;
+  doc.items = [item, {id: "v", kind: "via", net: "SIG", layer: "Multi", x: 10.55, y: 7, diameter: .6, drill: .3}];
+  let seq = 0;
+  const check = pours => {
+    doc.pcbDrawing = {...doc.pcbDrawing, pours};
+    const it = session.steps(doc, defs, book, {key: "board", seq: seq++, changes: {ids: new Set(), items: new Map()}, board: WaffleSpatial.boardObjects(WaffleSpatial.boardOrder(doc), new Map(doc.items.map(i => [i.id, D.extent(i, doc, defs)])))});
+    let step = it.next(); while (!step.done) step = it.next();
+    assert.deepEqual(step.value.violations, P.verify(doc, defs, book).violations);
+    return step.value;
+  };
+  const away = edge(10), close = edge(10.1);
+  assert.ok(away.length && close.length);
+  check(away); assert.equal(check(away).violations.length, 0);
+  for (const {boxes} of WafflePCBPours.copperChange(away, close).changes) for (const b of boxes) assert.ok(b[2] < 10.25, "the change is short of the via: " + b);
+  const r = check(close);
+  assert.deepEqual([r.mode, r.violations.map(v => v.otherId)], ["incremental", ["v"]]);
 });
 
 test("only rule scopes read by pour clearance invalidate its incremental index", () => {
@@ -172,14 +270,13 @@ test("outputs verify poured copper before they are made", () => {
 
 function observePourWork(d, rules, options = {}) {
   const source = WafflePCBPours;
-  const counts = {extract:0,contours:0,edgeBands:0};
+  const counts = {extract:0,contours:0,grids:0}, geometry = WaffleGeometry;
+  globalThis.WaffleGeometry = {...geometry,boxGrid(...args){if(new Error().stack.includes("edgeTable"))counts.grids++;return geometry.boxGrid(...args);}};
   globalThis.WaffleRules = {...R,kit:{...R.kit,extract(...args){
     counts.extract++;return R.kit.extract(...args);
   }}};
   globalThis.WafflePCBPours = {...source,contours(...args){
     counts.contours++;return source.contours(...args);
-  },edgeBands(...args){
-    counts.edgeBands++;return source.edgeBands(...args);
   }};
   try {
     const it = P.steps(d, new Map(), rules, options), checked = [];
@@ -188,7 +285,7 @@ function observePourWork(d, rules, options = {}) {
       if (result.value.region && !result.value.part) checked.push(result.value.region);
     }
     return {counts,checked,result:result.value};
-  } finally {globalThis.WafflePCBPours=source;globalThis.WaffleRules=R;}
+  } finally {globalThis.WafflePCBPours=source;globalThis.WaffleRules=R;globalThis.WaffleGeometry=geometry;}
 }
 
 test("zero clearance skips spatial work while counting only readable scoped copper regions", () => {
@@ -199,13 +296,13 @@ test("zero clearance skips spatial work while counting only readable scoped copp
   assert.deepEqual(q.checked,[r]);
   assert.equal(q.result.checked,1);
   assert.deepEqual(q.result.violations,[]);
-  assert.deepEqual(q.counts,{extract:0,contours:2,edgeBands:0},"proved zero must skip copper extraction and both spatial indexes");
+  assert.deepEqual(q.counts,{extract:0,contours:2,grids:0},"proved zero must skip copper extraction and the spatial index");
   const prior = PP.queryPending;
   globalThis.WafflePolygonPour={...PP,queryPending:()=>true};
   try {
     const pending=observePourWork(d,rules(0),options);
     assert.deepEqual(pending.result,{violations:[],checked:0,ms:0,pending:true});
-    assert.deepEqual(pending.counts,{extract:0,contours:0,edgeBands:0});
+    assert.deepEqual(pending.counts,{extract:0,contours:0,grids:0});
   } finally {globalThis.WafflePolygonPour=PP;}
   assert.equal(WafflePolygonPour.queryPending,prior);
 });
@@ -240,7 +337,7 @@ test("positive object cells and scoped polygon rules still use the normal cleara
     const d=pour(board(.1),0);
     const q=observePourWork(d,set);
     assert.equal(q.counts.extract,1);
-    assert.ok(q.counts.edgeBands>0);
+    assert.ok(q.counts.grids>0);
     assert.ok(q.result.violations.some(v=>v.what==="Polygon clearance" && v.required===.2));
     assert.ok(q.result.violations.some(v=>v.what==="Pour clearance" && v.otherId==="sig" && v.required===.2));
   }
@@ -299,6 +396,17 @@ test("an internal plane checks its barrel clearance beyond a zero or smaller glo
     [["contact","Hole clearance"],["near-edge","Hole clearance"]]);
 });
 
+test("a query of a region's edges gives each edge near a box once, by columns", () => {
+  const ring = Float64Array.from([0, 0, 10, 0, 10, 10, 0, 10]), grid = P.edgeGrid([ring, Float64Array.from([4, 4, 6, 4, 6, 6, 4, 6])], 1), seen = [];
+  grid.query([-1, -1, 11, 11], (r, i) => { seen.push(r + ":" + i); });
+  assert.deepEqual(seen, ["0:0", "0:3", "0:2", "1:0", "1:3", "1:2", "1:1", "0:1"]);
+  grid.query([3, 3, 4.5, 4.5], (r, i) => { seen.push(r + ":" + i); });
+  assert.deepEqual(seen.slice(8), ["1:0", "1:3"]);
+  const many = Float64Array.from(Array.from({length: 700}, (_, k) => [k < 350 ? k * .02 : 7 - (k - 350) * .02, k < 350 ? 0 : 5]).flat()), all = [];
+  P.edgeGrid([many], 1).query([-1, -1, 8, 6], (r, i) => { all.push(i); });
+  assert.deepEqual(all.sort((a, b) => a - b), Array.from({length: 700}, (_, k) => k), "however many there are");
+});
+
 test("invalid matrix entries and measured zero scopes stay on the existing pair path", () => {
   const d=pour(board(),0), book=rules(0), defs=new Map();
   delete d.items[0].clearance;
@@ -338,7 +446,7 @@ test("the banded inside test gives the full scan's answer, on vertices and edges
   let seed = 7; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
   let checked = 0;
   for (const rings of sets) for (const h of [.5, 1, .37]) {
-    const fast = P.bands(rings, h), pts = [];
+    const fast = P.edgeGrid(rings, h).inside, pts = [];
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const ring of rings) for (let i = 0; i + 1 < ring.length; i += 2) { const x = ring[i], y = ring[i + 1]; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); if (i % 6 === 0) pts.push([x, y]); }
     for (const ring of rings) for (let i = 0; i + 3 < ring.length; i += 10) pts.push([(ring[i] + ring[i + 2]) / 2, (ring[i + 1] + ring[i + 3]) / 2]);
@@ -358,6 +466,24 @@ test("verification runs in small steps (a large region is many idle slices)", ()
   const once = P.verify(d, new Map(), rules(.2));
   assert.ok(n > 6, "steps: " + n);
   assert.deepEqual(r.value.violations, once.violations);
+});
+
+test("a track with no usable place takes no other finding of the pours with it", () => {
+  const via = k => ({id: "v" + k, kind: "via", net: "SIG", layer: "Multi", x: 2 + k % 9 * 2, y: 2 + Math.floor(k / 9) * 1.5, diameter: .6, drill: .3});
+  const copper = [[1, 1], [21, 1], [21, 17], [1, 17]], R0 = rules(.2);
+  for (const count of [1, 80]) for (const first of [[NaN, 5], [5, NaN], [5]]) {
+    const d = Waffle.sheet("pcb", "damaged"), session = P.session();
+    d.items = [{...PP.make(copper, {net: "GND", layer: "Top"}), id: "poly"}, ...Array.from({length: count}, (_, k) => via(k))];
+    d.pcbDrawing = {...d.pcbDrawing, pours: [WafflePCBPours.regionLike(null, [copper], "Top", "GND", {polygon: "poly"})]};
+    const sound = P.verify(d, new Map(), R0).violations;
+    assert.equal(sound.length, count);
+    const track = {id: "t", kind: "track", net: "SIG", layer: "Top", width: .2, points: [first, [5, 8]]};
+    d.items.push(track);
+    const check = seq => { const it = session.steps(d, new Map(), R0, {key: "k", seq, changes: {ids: new Set(["t"]), items: new Map([["t", track]])}}); let r = it.next(); while (!r.done) r = it.next(); return r.value; };
+    const online = [0, 1, 2].map(check);
+    assert.deepEqual(online.map(r => r.mode), ["full", "full", "incremental"]);
+    for (const r of [P.verify(d, new Map(), R0), ...online]) assert.deepEqual(r.violations, sound, count + " vias, a track from " + first);
+  }
 });
 
 test("pour gaps treat drill holes as voids rather than solid copper", () => {

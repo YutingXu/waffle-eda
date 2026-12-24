@@ -761,6 +761,9 @@ globalThis.WaffleHeadless = (() => {
     }
     const result = ST.plan(doc, defs, layers, {moves: a.moves, drillPairs: a.drill_pairs, project: p});
     if (!result.ok) fail(result.problems.join(" "));
+    const copper = result.stackup.layers.filter(ST.isCopper).map(l => l.key);
+    for (const {from, to} of a.drill_pairs || []) if (from === to || !copper.includes(from) || !copper.includes(to))
+      fail("A drill pair needs two copper layers of the new stack (" + copper.join(", ") + "), not " + from + " to " + to + ".");
     const renumbered = [...result.map].filter(([x, y]) => x !== y).map(([from, to]) => ({from, to}));
     if (a.plan_only) return {ok: true, renumbered, layers: result.stackup.layers.length, copper_layers: result.stackup.layers.filter(ST.isCopper).length};
     const moved = ST.apply(doc, defs, result);
@@ -822,6 +825,7 @@ globalThis.WaffleHeadless = (() => {
         const key = POUR_SETTINGS[k] || fail("Unknown pour setting " + k + ". Settings: " + Object.keys(POUR_SETTINGS).join(", ") + ".");
         for (const id of ids) { M.setField(doc, id, key, key === "enabled" ? !v : v, undefined, defs); changed++; }
       }
+      settled(p, doc);
     }
     if (action === "list") return {document_id: doc.id, polygons: polygons.length, pours: summary()};
     if (action === "move_up" || action === "move_down") {
@@ -834,12 +838,12 @@ globalThis.WaffleHeadless = (() => {
     if (action === "shelve" || action === "restore") {
       const done = M.shelve(doc, ids, action === "shelve");
       changed += done.length;
-      if (action === "shelve" || !done.length) { if (changed) touched(); return {document_id: doc.id, polygons: polygons.length, changed, [action === "shelve" ? "shelved" : "restored"]: done, pours: summary()}; }
+      if (action === "shelve" || !done.length) { if (changed) settled(p, doc); return {document_id: doc.id, polygons: polygons.length, changed, [action === "shelve" ? "shelved" : "restored"]: done, pours: summary()}; }
       only = done;
     } else if (action === "repour_stale") {
       const f = PP.failures(doc), st = new Set(PP.stale(doc, defs, {project: p}));
       only = polygons.filter(x => !x.cutout && !x.shelved && (st.has(x.id) || f[x.id])).map(x => x.id);
-      if (!only.length) return {document_id: doc.id, polygons: polygons.length, regions: (doc.pcbDrawing?.pours || []).length, poured: [], pours: summary(), up_to_date: true};
+      if (!only.length) return {document_id: doc.id, polygons: polygons.length, regions: WaffleCopper.regions(doc).length, poured: [], pours: summary(), up_to_date: true};
     } else if (action !== "repour") fail("Unknown pour action " + action + ".");
     // Given IDs: those pours and the poured pours after them on their layers (Repour Selected).
     const r = only ? PP.repourOne(doc, defs, only, {project:p}) : PP.apply(doc, defs, {project:p});
@@ -947,18 +951,20 @@ globalThis.WaffleHeadless = (() => {
   // ---------------------------------------------------------------- routing
   // Each router returns an edit plan {add, remove, modify?} that is applied to
   // the working copy, so the proposal lists exactly the new tracks and vias.
+  const layerNames = (doc, defs) => need("WaffleStackup", "packages/pcb-stackup/stackup.js").layerNames(doc, defs);
   function endpoint(doc, defs, end, name) {
     if (!end) fail("Give the connection's " + name + " point.");
+    const named = end.layer ? layerNames(doc, defs).read(end.layer) : null;
     if (end.component != null) {
       const part = Waffle.findPart(doc, end.component);
       const pads = Waffle.placedFootprint(defs, part, doc)?.pads || [];
       const pad = end.pad != null ? pads.find(x => String(x.number) === String(end.pad)) : pads.length === 1 ? pads[0] : null;
       if (!pad) fail(end.pad != null ? part.ref + " has no pad " + end.pad + "." : "Name the pad of " + part.ref + ".");
-      const layer = globalThis.WafflePCBAppearance?.padLayer?.(part, pad);
-      return {at: Waffle.world([pad.x, pad.y], part), net: part.pinNets?.[pad.number] || "", layer: end.layer || (/^(Top|Bottom|Inner \d+)$/.test(layer || "") ? layer : null)};
+      const layer = WaffleLayers.padLayer(part, pad);
+      return {at: Waffle.world([pad.x, pad.y], part), net: part.pinNets?.[pad.number] || "", layer: named || (/^(Top|Bottom|Inner \d+)$/.test(layer || "") ? layer : null)};
     }
     if (typeof end.x !== "number" || typeof end.y !== "number") fail("Give the " + name + " point as a component pad or x and y in mm.");
-    return {at: [end.x, end.y], net: "", layer: end.layer || null};
+    return {at: [end.x, end.y], net: "", layer: named};
   }
   function applyPlan(doc, plan) {
     const add = plan.add || [];
@@ -983,7 +989,7 @@ globalThis.WaffleHeadless = (() => {
     const R = need("WaffleRouter", "packages/pcb-routing/router.js"), p = mutable(), doc = board(p, a.document_id), defs = defsOf(p);
     const from = endpoint(doc, defs, a.from, "start"), to = endpoint(doc, defs, a.to, "end");
     if (from.net && to.net && from.net !== to.net && a.net == null) fail("The two pads are on different nets (" + from.net + ", " + to.net + ").");
-    const net = a.net ?? (from.net || to.net), layer = a.layer || from.layer || to.layer || "Top";
+    const net = a.net ?? (from.net || to.net), layer = a.layer ? layerNames(doc, defs).read(a.layer) : from.layer || to.layer || "Top";
     const o = {from: from.at, to: to.at, net, layer, budgetMs: a.time_limit_ms ?? 2000};
     if (a.width != null) o.width = a.width;
     // Route corridor (Route in Corridor): a polygon, or a room's shape (rooms live on doc.rooms, rooms.js).
@@ -1001,15 +1007,16 @@ globalThis.WaffleHeadless = (() => {
   }
   function autoroute(a) {
     const AR = need("WaffleAutorouter", "packages/pcb-autorouter/autorouter.js"), p = mutable(), doc = board(p, a.document_id), defs = defsOf(p);
+    const layers = a.layers?.map(name => layerNames(doc, defs).read(name));
     const strategy = AR.STRATEGIES.find(x => x.id === (a.strategy || (AR.boardLayers(doc, defs).length > 2 ? "multi" : "default2"))) || fail("Unknown strategy " + a.strategy + ".");
     const scope = {};
     if (a.nets) scope.nets = a.nets;
     if (a.components) scope.components = a.components.map(c => Waffle.findPart(doc, c).id);
     /* autorouter-v2 */ const engine = a.engine === "v2" ? "v2" : "v1";
     const plan = engine === "v2"
-      ? need("WaffleAutorouterV2", "packages/pcb-autorouter/autorouter-v2.js").routeBoard(doc, defs, {project: p, scope, layers: a.layers, fanout: strategy.fanout ? undefined : false,
+      ? need("WaffleAutorouterV2", "packages/pcb-autorouter/autorouter-v2.js").routeBoard(doc, defs, {project: p, scope, layers, fanout: strategy.fanout ? undefined : false,
         router: {timeLimit: a.time_limit_ms ?? 30000, ...(strategy.router.gridDiv ? {gridDiv: strategy.router.gridDiv} : {}), ...(strategy.router.vias === false ? {vias: false} : {})}})
-      : AR.routeBoard(doc, defs, {project: p, scope, layers: a.layers, fanout: !!strategy.fanout,
+      : AR.routeBoard(doc, defs, {project: p, scope, layers, fanout: !!strategy.fanout,
         router: {...strategy.router, timeLimit: a.time_limit_ms ?? 30000}});
     const counts = applyPlan(doc, plan);
     touched();
@@ -1227,7 +1234,9 @@ globalThis.WaffleHeadless = (() => {
     }
     const view = C.create(rec.canvas), scale = Math.min(width / w, height / h);
     view.restoreCamera({cx: (b[0] + b[2]) / 2, cy: (b[1] + b[3]) / 2, scale, referenceScale: scale, flipped: doc.kind === "pcb" && a.side === "Bottom"});
-    const hidden = new Set(a.hidden_layers || []);
+    // ("Board" and "Source pours" are what the canvas can hide beside the layers.)
+    const names = doc.kind === "pcb" && a.hidden_layers?.length ? layerNames(doc, defs) : null;
+    const hidden = new Set((a.hidden_layers || []).map(l => names && l !== "Board" && l !== "Source pours" ? names.read(l, "hidden_layers") : l));
     const V = globalThis.WaffleVariants, nf = V ? V.notFittedBoxes(p, doc) : [];
     const calculations = notebook && globalThis.WaffleCalculationRecords?.forOutput(p);
     const notebookProjection = notebook ? {purpose:"print",print:true,assets:new Map(),calculationRecords:calculations?.sheet(doc) || new Map(),
@@ -1421,7 +1430,7 @@ globalThis.WaffleHeadless = (() => {
       return result.read_only_revision ? result : wrap(out, result);
     }
     Waffle.validate(copy);
-    S.work = copy; touched();
+    adoptWork(copy);
     return wrap(out);
   }
 
@@ -1652,9 +1661,11 @@ globalThis.WaffleHeadless = (() => {
   function adopt(a, body) {
     const next = Waffle.validate(JSON.parse(body));
     if (!S.base) fail("Load the saved project first.");
-    S.work = next; touched();
+    adoptWork(next);
     return {};
   }
+  // A whole project becomes the working copy: the copper of pours it no longer holds goes, as after an edit (WaffleCopper).
+  function adoptWork(p) { for (const doc of p.documents) if (doc.kind === "pcb") WaffleCopper.drop(doc); S.work = p; touched(); }
   function applyProposal(a, body) {
     const proposal = JSON.parse(body), P = WaffleProposal, p = design();
     if (proposal.source_sha256 !== S.digest) fail("The saved project changed since this proposal was drafted. Generate a fresh proposal.");
@@ -1671,7 +1682,7 @@ globalThis.WaffleHeadless = (() => {
         if (WaffleRevisionRecord.refused(e)) return readOnly(p);
         throw e;
       }
-      S.work = copy; touched(); return {};
+      adoptWork(copy); return {};
     }
     let total, items;
     if (proposal.version === 1) {
@@ -2104,7 +2115,7 @@ globalThis.WaffleHeadless = (() => {
     const net = a.net ?? (from.net || to.net), Hb = globalThis.WaffleRouteHabits;
     let bias = {};
     if (Hb && a.habits !== false) { const rules = WaffleRouter.core.rulesFor(doc, {}, p), layers = E.routingLayers(doc, defs, rules, net), prof = Hb.fromBoard(doc, defs, {project: p}); if (prof.routes >= 3) bias = Hb.bias(prof, Hb.classOf(doc, net, p), layers); }
-    const r = effort(WaffleRouter, a, 1500, () => E.suggest(doc, defs, {net, from: from.at, to: to.at, fromLayer: a.layer || from.layer || to.layer || "Top", bias, budgetMs: a.time_limit_ms ?? 1500, alternatives: a.alternatives !== 0, shove: a.shove !== false}, {project: p}));
+    const r = effort(WaffleRouter, a, 1500, () => E.suggest(doc, defs, {net, from: from.at, to: to.at, fromLayer: a.layer ? layerNames(doc, defs).read(a.layer) : from.layer || to.layer || "Top", bias, budgetMs: a.time_limit_ms ?? 1500, alternatives: a.alternatives !== 0, shove: a.shove !== false}, {project: p}));
     if (!r.ok) fail("No legal suggestion (" + (r.reason || "blocked") + ").");
     const list = r.alternatives.slice(0, Math.max(1, a.alternatives ?? 4));
     return {document_id: doc.id, net, read_only: true, ms: Math.round(r.ms), alternatives: list.map((x, i) => {
@@ -2114,15 +2125,18 @@ globalThis.WaffleHeadless = (() => {
     })};
   };
   OPS.topology = a => need("WaffleTopology", "packages/pcb-routing/topology.js").headless(a, {project, mutable, board, defsOf, touched, page});
+  // (No board: list_items reads the saved rows itself. inLayerKeys has read the name.)
+  OPS.layer_key = a => ({layer: WaffleLayers.key(a.layer) ?? fail('"' + a.layer + '" is no layer. Name one by its key, such as Top, Inner 1, Multi, Silk or Mechanical 2.')});
   OPS.field_solve = a => {
     const FS = need("WaffleFieldSolver", "packages/impedance/field-solver.js"), I = globalThis.WaffleImpedance;
     let geom = {...(a.geometry || {})};
     if (a.document_id != null && !a.layer) board(project(), a.document_id); // refused when it names no board, though only layer reads it
     if (a.layer) {
       const p = project(), doc = board(p, a.document_id), ST = need("WaffleStackup", "packages/pcb-stackup/stackup.js"), layers = ST.get(doc, defsOf(p)).layers;
+      const layer = ST.layerNames(doc, defsOf(p)).read(a.layer);
       // (the references are the layers that carry return copper on either side, as si_analysis reads them)
-      const copper = ST.referenceCopper(doc.pcbDrawing?.pours, doc.items, need("WaffleNetIntent", "packages/insights/net-intent.js").isSupply, doc.outline);
-      const g = need("WaffleImpedance", "packages/impedance/impedance.js").geometry(layers, a.layer, ST.references(layers, a.layer, copper));
+      const copper = ST.referenceCopper(WaffleCopper.regions(doc), doc.items, need("WaffleNetIntent", "packages/insights/net-intent.js").isSupply, doc.outline);
+      const g = need("WaffleImpedance", "packages/impedance/impedance.js").geometry(layers, layer, ST.references(layers, layer, copper));
       if (!g) fail("Layer " + a.layer + " has no impedance geometry in the stack-up.");
       geom = {...g, ...geom};
     }
@@ -2289,6 +2303,25 @@ globalThis.WaffleHeadless = (() => {
     const {error}=numericJob;numericJob=null;
     return error ? {error} : {};
   };
+  // A tool's layers, by any name they go by, as the keys the model holds. A name that is no layer stays for the tool to refuse.
+  // (add_items reads its items itself, and tells which names it read.)
+  const LAYER_FIELDS = new Set(["layer", "layers", "fromLayer", "toLayer", "hidden_layers", "excluded"]);
+  // Tables by layer: the values of a width or pair rule, and the nets of propose_planes.
+  const LAYER_TABLES = new Set(["layers", "stackup"]);
+  // Tables from one layer to another, and the fields that are layers in the rows of a list.
+  const LAYER_MAPS = new Set(["moves", "layer_map"]);
+  const LAYER_ROWS = {layers: new Set(["key", "source"]), drill_pairs: new Set(["from", "to"])};
+  function inLayerKeys(args, fields = LAYER_FIELDS) {
+    const {keyed, readFields} = WaffleLayers;
+    for (const [k, v] of Object.entries(args)) {
+      if (typeof v === "string") { if (fields.has(k)) args[k] = keyed(v); }
+      else if (k === "items" || !v || typeof v !== "object") continue;
+      else if (Array.isArray(v)) args[k] = fields.has(k) && v.every(l => typeof l === "string") ? [...new Set(v.map(keyed))] : inLayerKeys(v, LAYER_ROWS[k] || fields);
+      else if (LAYER_MAPS.has(k)) args[k] = Object.fromEntries(Object.entries(readFields(v, keyed)).map(([from, to]) => [from, keyed(to)]));
+      else args[k] = inLayerKeys(LAYER_TABLES.has(k) ? readFields(v, keyed) : v, fields);
+    }
+    return args;
+  }
   // Runs one operation and judges what it did to the design, whatever its name: when it changed a locked object
   // (Waffle.locks) or a released design (WaffleProposal.editsRelease), the working copy is put back and the edit refused.
   // What an edit declares automatic is forgotten after it is judged: one that lands between two operations declares it there.
@@ -2308,7 +2341,7 @@ globalThis.WaffleHeadless = (() => {
   }
   function WaffleHeadless(headerText, body, companion) {
     const h = JSON.parse(headerText), fn = OPS[h.op] || fail("Unknown headless operation " + h.op + ".");
-    const before=left.version, out = dispatch(fn, h.args || {}, body, companion);
+    const before=left.version, out = dispatch(fn, inLayerKeys(h.args || {}), body, companion);
     left = {work: S.work, version: S.version};
     const [head, raw] = Array.isArray(out) ? out : [out];
     const entries=S.work?.numericExpressions;

@@ -108,7 +108,7 @@ const loop = (l,b,r,t) => [[l,b],[r,b],[r,t],[l,t]];
   const before = U.mark(project);
   anchor.x += 10; anchor.ref = "U8";
   U.checkpoint(history,future,before,"Move and rename"); U.record(project,{doc,items:[anchor]});
-  assert.equal(first.matches(read("old")),null,"a plan from another revision cannot publish geometry");
+  assert.deepEqual([first.matches(read("old")),first.matches(read("new"))],[false,true],"a plan from another revision measures its anchor again");
   assert.deepEqual(indexed(),["new"]);
   assert.equal(inspect().matches(read("new")),true);
   assert.equal(g.resolveRef({family:"anchor",name:"U3"}).diagnostic.code,"broken-reference");
@@ -139,7 +139,7 @@ const loop = (l,b,r,t) => [[l,b],[r,b],[r,t],[l,t]];
   const old = near(), subject = {id:"via"};
   assert.equal(old.matches(subject),false);
   doc.pcbDrawing.pours.push({layer:"Inner 1"}); pours++;
-  assert.equal(old.matches(subject),null);
+  assert.equal(old.matches(subject),true,"a scope held past it measures again");
   assert.equal(near().matches(subject),true,"derived copper layer changes refresh cached via lands");
 }
 
@@ -166,14 +166,14 @@ const loop = (l,b,r,t) => [[l,b],[r,b],[r,t],[l,t]];
       item.x += 5;
       assert.equal(old.matches(initial),null,"the new disk view must finish adoption first");
     },{doc});
-    assert.equal(old.matches(initial),null);
+    assert.equal(old.matches(initial),false,"then the anchor is measured where it is");
     const current = g.prepareNear({anchor:item,radius:0});
     assert.equal(current.matches(replacement),true);
     assert.equal(U.documentVersions(doc,project,true),null);
     assert.equal(U.stats().shadow,0);
     U.mark(project);
     assert.ok(U.documentVersions(doc,project,true));
-    assert.equal(current.matches(replacement),null);
+    assert.equal(current.matches(replacement),true);
     assert.equal(g.prepareNear({anchor:item,radius:0}).matches(replacement),true);
   } finally { U.reset(); }
 }
@@ -194,6 +194,68 @@ const loop = (l,b,r,t) => [[l,b],[r,b],[r,t],[l,t]];
   assert.equal(g.resolveRef({family:"anchor",name:"U3",binding:{target:{itemId:right.id,docId:flat.id}}}).target.id,right.id);
 }
 
+{
+  // Without a journal the revision, the list, its length and the library say whether the board is still the one read.
+  const body = (reach,id = "body") => ({id,footprint:{pads:[basePad],courtyard:[-reach,-1,reach,1]}});
+  const doc = {id:"loose",kind:"pcb",items:[part("u","U3","body",0,0),pad("a",5.5,0)]};
+  const project = {id:"loose-project",documents:[doc],library:[body(1)]}, store = {};
+  const g = G.context(project,doc,{store,revision:1}), near = () => g.prepareNear({anchor:{id:"u"},radius:1});
+  const found = () => g.spatial(near().bounds).filter(id => near().matches({id})).sort();
+  assert.deepEqual(found(),["u"]);
+  doc.items.push(pad("b",1.5,0));
+  assert.deepEqual(found(),["b","u"],"an object more");
+  doc.items = [...doc.items.slice(0,2),pad("c",1.5,0)];
+  assert.deepEqual(found(),["c","u"],"another list of the same length");
+  project.library = [body(5)];
+  assert.deepEqual(found(),["a","c","u"],"another library");
+  assert.notEqual(G.context(project,doc,{store:{},revision:1}),g,"another journal reads the board for itself");
+  assert.notEqual(G.context(project,doc,{store,revision:1,defs:new Map()}),G.context(project,doc,{store,revision:1,defs:new Map()}),
+    "as does a reader with a map of definitions of its own");
+}
+
+{
+  // What brings a copper layer changes the lands of the stacked vias on it, though they are not edited.
+  const inner = {id:"inner",footprint:{pads:[{...basePad,layer:"Inner 3"}]}}, outer = {id:"outer",footprint:{pads:[basePad]}};
+  const stack = {...via("stack",0,0,.2),stackMode:"full",padStack:{Top:{diameter:.2},"Inner 1":{diameter:2},"Inner 2":{diameter:4},"Inner 3":{diameter:6},Bottom:{diameter:.2}}};
+  const other = part("other","U5",outer.id,50,0), blind = {...via("blind",60,0),fromLayer:"Top",toLayer:"Bottom"};
+  const doc = {id:"layers",kind:"pcb",items:[part("u","U3",outer.id,8,0),stack,other,blind,
+    {id:"wire",kind:"track",layer:"Top",width:.2,points:[[65,0],[66,0]]},{id:"flat",kind:"polygon",layer:"Top",points:[[70,0],[71,0]]}]};
+  const project = {id:"layers-project",documents:[doc],library:[inner,outer]}, stackup = WaffleStackup.build(["Signal","Signal","Signal","Signal"]);
+  U.reset(project); U.mark(project);
+  try {
+    const g = G.context(project,doc,{store:U}), reach = () => 8-g.distanceMm({id:"stack"},{id:"u"},"origin");
+    const edit = (items,fn,fields) => { U.mark(project); fn(); U.record(project,[{doc,items},...(fields ? [{doc,fields}] : [])]); };
+    const box = [45,-5,75,5], spatial = () => g.spatial(box).sort();
+    almost(reach(),.1);
+    assert.deepEqual(spatial(),["blind","flat","other","wire"]);
+    const wire = doc.items.at(-2);
+    for (const [item,key] of [[blind,"toLayer"],[blind,"fromLayer"],[wire,"layer"]]) {
+      const was = item[key];
+      edit([item],() => { item[key] = "Inner 1"; });
+      almost(reach(),1);
+      edit([item],() => { item[key] = was; });
+      almost(reach(),.1);
+    }
+    edit([other],() => { other.def = inner.id; });
+    almost(reach(),3);
+    edit([other],() => { other.def = outer.id; });
+    almost(reach(),.1);
+    edit([],() => { doc.stackup = JSON.parse(JSON.stringify(stackup)); },["stackup"]);
+    almost(reach(),2);
+    edit([blind],() => { delete doc.stackup; blind.x++; },["stackup"]);
+    almost(reach(),.1);
+
+    // An object that leaves an area, or the board, is no candidate there any more, measured before or not.
+    edit([other],() => { other.x = 20; });
+    assert.deepEqual(spatial(),["blind","flat","wire"]);
+    const flat = doc.items.at(-1);
+    edit([flat],() => { flat.points = [[30,0],[31,0],[31,1]]; });
+    assert.deepEqual(spatial(),["blind","wire"]);
+    edit([wire],() => { doc.items.splice(doc.items.indexOf(wire),1); });
+    assert.deepEqual(spatial(),["blind"]);
+  } finally { U.reset(); }
+}
+
 require("../support/async-suite.cjs")(async () => {
   const definition = {id:"part", footprint:{pads:[basePad], courtyard:[1,-.5,2,.5]}};
   const anchor = part("anchor","U3",definition.id,0,0), firstPad = pad("first",1.5,0);
@@ -206,12 +268,13 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(first.matches({id:firstPad.id}),true);
   firstPad.x = 3;
   assert.equal(G.context(project,doc,{...options,revision:2}),g);
-  assert.equal(first.matches({id:firstPad.id}),null,"an old numeric revision stays stale after a headless edit");
+  assert.equal(first.matches({id:firstPad.id}),false,"an old numeric revision is measured again after a headless edit");
   assert.equal(g.prepareNear({anchor:bound,radius:0}).matches({id:firstPad.id}),false);
 
   const allowed = {documentIds:new Set([doc.id])};
   const scoped = G.context(project,doc,{...options,authority:allowed,instanceId:"panel/A"});
   assert.notEqual(scoped,g);
+  assert.notEqual(G.context(project,doc,{...options,authority:allowed}),g);
   assert.notEqual(scoped,G.context(project,doc,{...options,authority:allowed,instanceId:"panel/B"}));
   const scopedPlan = scoped.prepareNear({anchor:bound,radius:2});
   allowed.revoked = true;
@@ -252,6 +315,28 @@ require("../support/async-suite.cjs")(async () => {
     else delete globalThis.performance;
   }
   assert.deepEqual(g.spatial(first.bounds),[anchor.id]);
+
+  // Another reader brings the geometry up to date while a build is paused: the build is not kept, for it read the
+  // objects as they were before.
+  {
+    const late = {id:"late",kind:"pcb",items:[anchor,...items.slice(1).map(item => ({...item}))]}, owner = {id:"late-project",documents:[late],library:[definition]};
+    U.reset(owner); U.mark(owner);
+    const read = G.context(owner,late,{store:U}), moved = late.items[1], performance = Object.getOwnPropertyDescriptor(globalThis,"performance");
+    let clock = 0, turns = 0;
+    Object.defineProperty(globalThis,"performance",{configurable:true,value:{now:() => (clock += 5)}});
+    try {
+      assert.equal(await read.prepareSpatial({yieldTask() {
+        if (++turns > 1) return;
+        U.mark(owner); moved.x = 1.5; U.record(owner,{doc:late,items:[moved]});
+        read.prepareNear({anchor:{id:anchor.id},radius:0});
+      }}),false);
+    } finally {
+      if (performance) Object.defineProperty(globalThis,"performance",performance);
+      else delete globalThis.performance;
+    }
+    assert.deepEqual(read.spatial([1,-.5,2,.5]).sort(),[anchor.id,moved.id].sort());
+    U.reset();
+  }
 
   // P0-5 & P1-4: padStack extremes fallback, arc/fill/region/polygon/keepout physical geometry, non-Map geoCache.
   const stackDef = {id:"stack-only", footprint:{pads:[{number:"1", x:0, y:0, w:.4, h:.4, shape:"rect", layer:"Multi",
