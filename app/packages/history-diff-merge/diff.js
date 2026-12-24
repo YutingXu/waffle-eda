@@ -123,7 +123,8 @@ globalThis.WaffleDiff = (() => {
     if (a === b) return true;
     if (empty(a, key) && empty(b, key)) return true;
     if (num(a) && num(b)) {
-      if (angleKeys.has(key)) { const d = Math.abs(angleOf(a) - angleOf(b)); return Math.min(d, 360 - d) <= o.angleTolerance; }
+      // A bend's angle is a fold: half a turn up and half a turn down differ, though they are one orientation.
+      if (angleKeys.has(key) && !o.folds) { const d = Math.abs(angleOf(a) - angleOf(b)); return Math.min(d, 360 - d) <= o.angleTolerance; }
       return Math.abs(a - b) <= o.tolerance;
     }
     if (Array.isArray(a)) {
@@ -2232,12 +2233,8 @@ globalThis.WaffleDiff = (() => {
         text: "Net " + n + where + " tags " + list([...gained.map(t => "+" + t), ...lost.map(t => "−" + t)], 8)});
     }
   }
-  function stackupDiff(a, b, o, push, m) {
-    const sa = a.stackup, sb = b.stackup;
-    // A bend's angle is a fold: half a turn up and half a turn down differ, though they are one orientation.
-    const folds = st => Array.isArray(st?.bends) ? st.bends.map(b => b?.angle) : [];
-    if (same(sa, sb, o) && same(folds(sa), folds(sb), o)) return;
-    const la = Array.isArray(sa?.layers) ? sa.layers : [], lb = Array.isArray(sb?.layers) ? sb.layers : [];
+  // What differs between two lists of stack layers, in words.
+  function layerBits(la, lb, o) {
     const copper = l => l.filter(x => /copper|signal|plane/i.test(x.type || x.kind || "") || /^(Top|Bottom|Inner)/.test(x.name || "")).length;
     const bits = [];
     if (la.length !== lb.length) bits.push(la.length + " → " + lb.length + " layers");
@@ -2248,8 +2245,48 @@ globalThis.WaffleDiff = (() => {
       const n = Math.max(la.length, lb.length);
       for (let i = 0; i < n; i++) if (!same(la[i], lb[i], o)) bits.push((lb[i]?.name || la[i]?.name || "layer " + (i + 1)) + " " + fieldDiff(la[i], lb[i], o).join("/"));
     }
-    push({kind: "board.stackup", category: "pcb", severity: "mechanical", target: {type: "stackup", id: b.id, beforeId: a.id, afterId: b.id, doc: b.id, docName: b.name},
-      before: sa ?? null, after: sb ?? null, text: "Stack-up of " + b.name + " changed" + (bits.length ? ": " + list(bits, 4) : ""), geometry: null, match: m, fields: ["stackup"]});
+    return bits;
+  }
+  // The rows of a rigid-flex stack that are changes of their own: [list, type, label, outline of a row].
+  /** @type {Array<[string, string, string, ((r:any) => any)?]>} */
+  const FLEX = [["substacks", "substack", "Substack"], ["regions", "boardRegion", "Board region", r => r.points], ["bends", "bend", "Bend line", r => [r.a, r.b]], ["stiffeners", "stiffener", "Stiffener", r => r.points]];
+  const FLEX_WORD = {radius: "inside radius", width: "zone width", order: "fold order", stack: "substack"};
+  function flexDetail(p, r, fields, o) {
+    const mm = v => num(v) ? round(v, 4) + " mm" : "none", value = {angle: v => fmt(v) + "°", radius: mm, thickness: mm, width: v => v > 0 ? mm(v) : "automatic", order: v => v ?? "first"};
+    const bits = fields.map(f => f === "name" ? "renamed from " + p.name : f === "points" ? "new outline" : f === "a" || f === "b" ? "moved"
+      : f === "layers" ? list(layerBits(records(p.layers), records(r.layers), o), 4) : f === "dynamic" ? r.dynamic ? "dynamic" : "static" : f === "flex" ? r.flex ? "flexible" : "rigid"
+      : f === "fixed" ? r.fixed ? "stays flat" : "no longer stays flat" : (FLEX_WORD[f] || f) + " " + (value[f] || fmt)(p[f]) + " → " + (value[f] || fmt)(r[f]));
+    return [...new Set(bits)].join("; ");
+  }
+  // One row for the board's own stack, and one for each substack, board region, bend line and stiffener.
+  function stackupDiff(a, b, o, push, m) {
+    const sa = a.stackup, sb = b.stackup, target = {type: "stackup", id: b.id, beforeId: a.id, afterId: b.id, doc: b.id, docName: b.name};
+    o = {...o, folds: true};
+    if (same(sa, sb, o)) return;
+    const flex = sa && sb ? FLEX : [], own = st => plain(st) && flex.length ? Object.fromEntries(Object.entries(st).filter(([k]) => !flex.some(([key]) => key === k))) : st ?? null;
+    let rows = 0;
+    const board = () => {
+      const x = own(sa), y = own(sb), bits = layerBits(Array.isArray(sa?.layers) ? sa.layers : [], Array.isArray(sb?.layers) ? sb.layers : [], o);
+      if (!!sa?.main?.flex !== !!sb?.main?.flex) bits.push(sb?.main?.flex ? "flexible" : "rigid");
+      for (const [k, word] of [["drillPairs", "drill pairs"], ["backdrillPairs", "back-drill pairs"], ["impedanceProfiles", "impedance profiles"], ["materials", "custom materials"]])
+        if (!same(sa?.[k], sb?.[k], o, k)) bits.push(word);
+      rows++;
+      push({kind: "board.stackup", category: "pcb", severity: "mechanical", target, before: x, after: y,
+        text: "Stack-up of " + b.name + " changed" + (bits.length ? ": " + list(bits, 4) : ""), geometry: null, match: m, fields: ["stackup"]});
+    };
+    if (!flex.length || !same(own(sa), own(sb), o)) board();
+    // A region names its substack by id; the change shows the name.
+    const named = (st, r) => r?.stack ? {...r, stack: r.stack === "main" ? st.main?.name || "main stack" : records(st.substacks).find(x => x.id === r.stack)?.name || r.stack} : r;
+    for (const [key, type, label, outline] of flex) keyedDiff(sa[key], sb[key], type, label, "pcb", "mechanical", b, c => {
+      const x = named(sa, c.before), y = named(sb, c.after), shape = r => {
+        const path = r && outline?.(r), box = Array.isArray(path) && path.every(q => Array.isArray(q) && q.every(num)) ? boundsOf(path) : null;
+        return box && {box, path, closed: type !== "bend", width: 0, round: false};
+      }, before = shape(x), after = shape(y);
+      rows++;
+      push({...c, before: x, after: y, idSuffix: b.id + ":" + c.idSuffix, match: m, ...(x && y && {text: label + " " + (y.name || y.id) + ": " + flexDetail(x, y, c.fields, o)}),
+        geometry: before || after ? {doc: b.id, box: unionBox(before?.box, after?.box), before, after} : null});
+    }, o);
+    if (!rows) board();
   }
   function summarise(changes, IA, IB, M, suppressed, byNet) {
     const bySeverity = {electrical: 0, mechanical: 0, cosmetic: 0}, byCategory = {}, byKind = {};

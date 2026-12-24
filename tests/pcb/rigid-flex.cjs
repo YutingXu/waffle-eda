@@ -48,7 +48,7 @@ function board(){
   // Plain values an earlier version wrote after reading -90 as 270.
   assert.deepEqual([270,317.7,359,181,360,-200,"x"].map(angle=>S.cleanFlex("bends",{a:[0,0],b:[0,1],angle}).angle),[-90,-42.3,-1,-179,180,-180,90]);
   const up=JSON.parse(JSON.stringify(project)),down=JSON.parse(JSON.stringify(project));up.documents[0].stackup.bends[0].angle=180;down.documents[0].stackup.bends[0].angle=-180;
-  assert.ok(WaffleDiff.compare(up,down).changes.some(c=>c.kind==="board.stackup"));
+  assert.ok(WaffleDiff.compare(up,down).changes.some(c=>c.text==="Bend line Bend 1: angle 180° → -180°"));
   // The folds of the fixture every later version has to read alike.
   const at=require("node:path").join(__dirname,"../fixtures/format-2/folded-bends/Tail.wpcb");
   assert.deepEqual(M.document(M.parse(require("node:fs").readFileSync(at,"utf8")),{name:"Tail"}).stackup.bends.map(b=>[b.name,b.angle]),
