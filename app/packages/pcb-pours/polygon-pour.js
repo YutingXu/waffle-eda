@@ -10907,6 +10907,7 @@ globalThis.WafflePolygonPour=(()=>{
   function outputCopper(doc,defs,options={}){
     const context=options.rules===undefined?{project:copperProject(doc,options)}:
       {project:copperProject(doc,options),rules:options.rules};
+    WaffleLayers.signed.again();
     const report=inspectCopper(doc,defs,context);
     let imported=report.imported;
     const ready=regions=>({state:regions.length?"current":"none",regions,filled:[],pending:[],imported});

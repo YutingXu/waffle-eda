@@ -147,7 +147,14 @@ async function pairedRepour() {
     const p=b.items.find(i=>i.id===polygon.id), inputs=WafflePolygonPour.polygonSignatures(b,new Map(older.library.map(d=>[d.id,d])),{project:older})[p.id];
     assert.notEqual(inputs,p.copperBasis.inputs);
     p.copperBasis={...p.copperBasis,inputs};
-    assert.deepEqual((await copy(Waffle.validate(older),saved.retained)).files[0].bytes,warm.files[0].bytes);
+    Waffle.validate(older);
+    // One session is first asked for a copy after an edit beside that repour, then after another edit in place of it.
+    const wider=(model,layer)=>{const m=structuredClone(model);board(m).items.find(i=>i.kind==="track"&&i.layer===layer&&!i.sourcePour&&i.id!==trace.id).width+=.0254;return copy(m,saved.retained);};
+    const refused=/pcbDrawing field changed/, other=polygon.layer==="Top"?"Bottom":"Top";
+    await assert.rejects(()=>wider(saved.model,polygon.layer),refused);
+    await assert.rejects(()=>wider(older,polygon.layer),refused);
+    assert.deepEqual((await wider(older,other)).files[0].bytes,(await wider(saved.model,other)).files[0].bytes);
+    assert.deepEqual((await copy(older,saved.retained)).files[0].bytes,warm.files[0].bytes);
   }
   for (const key of ["inputs","contours"]) {
     const changed=structuredClone(saved.model), p=board(changed).items.find(i=>i.id===polygon.id);
@@ -228,8 +235,9 @@ async function importOfAnEarlierBuild() {
   Waffle.validate(older);
   const copy=model=>C.export("altium-source-copy",model,{documentId:b.id,provenance:[saved.retained],original:source});
   assert.deepEqual((await copy(older)).files[0].bytes,source.bytes,"the board that nobody edited");
-  // (The first edit changes one of the two pours: the other keeps the fill Altium stored.)
-  for(const edit of [items=>{items.find(i=>i.kind==="track"&&i.layer==="Top"&&!i.sourcePour).width+=.0254;},
+  // (Of the two pours, each of the first two edits changes its own: the other keeps the fill Altium stored.)
+  const wider=layer=>items=>{items.find(i=>i.kind==="track"&&i.layer===layer&&!i.sourcePour).width+=.0254;};
+  for(const edit of [wider("Top"),wider("Bottom"),
     items=>{const part=items.find(i=>i.kind==="part"&&i.ref==="U1");assert.ok(part.bodies3d.length);part.x+=2.54;}]) {
     const edited=model=>{const m=structuredClone(model);edit(boardOf(m).items);return copy(m);};
     const {files,details}=await edited(older),now=await edited(saved.model);

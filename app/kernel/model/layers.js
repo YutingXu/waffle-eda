@@ -268,9 +268,11 @@ globalThis.WaffleLayers = (() => {
   // the same board in keys, or was seen to stand for it. open: whether to sign the board as written and compare (then
   // settle says what came of it). That costs as much as signing the board, so a signature is asked for once, and those
   // made over keys (made: what this session signs on such a board) never. Only one that did not hold on an edited board
-  // is asked again, when the board has the rows it was read with again (asRead): the edit was undone. Ask for a board
-  // that has names only: on another, a signature says nothing of what it was made over.
+  // is asked again: when the board has the rows it was read with again (asRead: the edit was undone), and once for each
+  // file made of the board (again), whose edits may not be the ones it was asked with. Ask for a board that has names
+  // only: on another, a signature says nothing of what it was made over.
   const standsFor=new Map(),asked=new Map(),OVER_KEYS=Symbol("keys"),rowsRead=new WeakMap();
+  let round=0;
   const remember=(signature,answer)=>{if(asked.size>8192)asked.clear();asked.set(signature,answer);};
   const signed=Object.freeze({
     holds:(signature,now)=>signature!=null&&(signature===now||standsFor.get(signature)===now),
@@ -279,9 +281,10 @@ globalThis.WaffleLayers = (() => {
       if(signature===now){remember(signature,OVER_KEYS);return false;}
       if(standsFor.has(signature))return false;
       const last=asked.get(signature);
-      return last===undefined||last!==OVER_KEYS&&last!==now&&asRead(doc);
+      return last===undefined||last!==OVER_KEYS&&last.now!==now&&(last.round!==round||asRead(doc));
     },
-    settle(signature,now,held){if(held)standsFor.set(signature,now);else remember(signature,now);},
+    settle(signature,now,held){if(held)standsFor.set(signature,now);else remember(signature,{now,round});},
+    again(){round++;},
     // The rows of a board with stored copper, as its project with other names is read, until every signature is settled
     // (release). By the board's drawing, which a view of the board shares.
     reads(doc,project){const d=doc.pcbDrawing;if(d&&(d.pourSignatures||stamps(doc).length)&&named(doc,project.library,project))rowsRead.set(d,doc.items.slice());},

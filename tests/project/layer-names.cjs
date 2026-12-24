@@ -331,6 +331,16 @@ async function main() {
       assert.deepEqual([P.stale(d, defs, {project: p}), WafflePCBPours.matchesSignature(d, defs, p)], [[], true]);
     }
   });
+  check("an output after another edit keeps the copper that edit leaves alone", () => {
+    const p = opened(earlier(.3)), width = id => {
+      const m = copy(p), d = boardOf(m); // (A worker gets a copy of the project for each output.)
+      d.items.find(i => i.id === id).width += .1;
+      return P.outputCopper(d, defsOf(m), {project: m}).filled;
+    };
+    assert.deepEqual(width("a"), ["pour"]);
+    assert.equal(passes(() => assert.deepEqual(width("inner"), [])), 1, "asked again");
+    assert.equal(passes(() => assert.deepEqual(width("inner"), [])), 0);
+  });
   check("the names are signed once", () => {
     const p = opened(earlier(.14)), d = boardOf(p), defs = defsOf(p), sign = WafflePCBPours.signatureSteps; let signed = 0;
     WafflePCBPours.signatureSteps = (...a) => { signed++; return sign(...a); };

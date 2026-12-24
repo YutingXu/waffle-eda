@@ -517,6 +517,7 @@ globalThis.WaffleSourceCopy = (() => {
     const unverified=new Set(globalThis.WafflePourMarker?.read(drawing));
     const owners=doc.items.filter(p=>p.kind==="polygon" && !p.cutout && !p.shelved && p.copperBasis && !retained.has(p.id) && !unverified.has(p.id));
     if (!owners.length) return new Set();
+    WaffleLayers.signed.again();
     const inputs=engine.polygonSignatures(doc,refs(project.library),{project});
     const bases=engine.copperBases(doc,inputs,owners.map(p=>p.id));
     return new Set(owners.filter(p=>{
