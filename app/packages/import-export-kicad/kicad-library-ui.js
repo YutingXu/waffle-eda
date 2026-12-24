@@ -23,17 +23,9 @@ globalThis.WaffleKiCadLibraryUI = (() => {
     if (await (host.exportFile || WaffleIO.exportFile)(outName, outData)) {
       host.info?.("Exported " + outName);
       const notes = result.details?.diagnostics || [];
-      if (notes.length) showNotes(outName, notes);
+      if (notes.length) (await globalThis.WaffleLazy.need("WaffleEditorFiles")).report(notes, "Export notes");
     }
     return result;
-  }
-  // What the format could not carry, as Export design lists it for a board.
-  function showNotes(name, notes) {
-    WaffleShell.dialog({title: "Export notes", body: [WaffleUIKit.section(name, {}, ...notes.map(note => {
-      const line = document.createElement("p");
-      line.className = "ui-section-note"; line.textContent = note;
-      return line;
-    }))], actions: [{label: "Close", role: "primary"}]});
   }
   const runLibraryAction = (h, scope) => exportLibrary(h, scope).catch(error => {
     if (error?.name !== "AbortError") (h.error || h.info)?.(error?.message || "KiCad library export failed.");

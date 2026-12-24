@@ -522,7 +522,7 @@ globalThis.WaffleLazy = (() => {
   register("WaffleAltiumBridge", {scripts: ["packages/import-export-altium/altium-bridge.js"], deps:["WaffleTranslatorRegistry"]}, ["import-altium"]);
   register("WaffleAltiumExport", {scripts: ["shared/parsers/sexpr.js", "shared/encoding-crypto/vendor/cfb.min.js", "shared/encoding-crypto/vendor/zipjs-deflate.js", "packages/import-export-altium/altium-library-export.js", "packages/import-export-altium/altium-export.js"], deps: ["WaffleFlexTransfer", "WaffleRigidFlex", "WaffleBase64", "WaffleSourceFile", "WaffleAltiumRecords", "WaffleSchematicOutput", "WaffleSchCurves", "WaffleZip", "WaffleRules", "WaffleAltiumRuleConversion", "WafflePCBDraw"]});
   register("WaffleAltiumProjectExport", {scripts: ["packages/import-export-altium/altium-project-export.js"], deps: ["WaffleTranslatorClient", "WaffleZip", "WaffleSchematicOutput"]}, ["export-altium", "export-schlib", "export-pcblib"]);
-  register("WaffleKiCadLibraryUI", {scripts: ["packages/import-export-kicad/kicad-library-ui.js"], deps: ["WaffleTranslatorClient", "WaffleZip", "WaffleUIKit"]}, ["export-kicad-sym", "export-kicad-mod"]);
+  register("WaffleKiCadLibraryUI", {scripts: ["packages/import-export-kicad/kicad-library-ui.js"], deps: ["WaffleTranslatorClient", "WaffleZip"]}, ["export-kicad-sym", "export-kicad-mod"]);
   // Design review comments (review-comments.js, and its panel and composer review-comments-ui.js).
   register("WaffleSchNoteInk", {scripts:["packages/notebook-authoring/sch-note-ink.js"]});
   register("WaffleSchNoteLeader", {scripts:["packages/notebook-authoring/sch-note-leader.js"]});

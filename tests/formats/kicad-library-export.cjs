@@ -903,7 +903,7 @@ const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;
 // The notes of a library export reach the user.
 require("../support/async-suite.cjs")(async () => {
   const saved = {}, stub = {WaffleTranslatorClient: {export: async () => ({files: [{name: "L.kicad_sym", text: "(x)"}], details: {name: "L.kicad_sym", diagnostics: ["Something was left out."]}})},
-    WaffleShell: {dialog: o => { shown.push(o); }}, WaffleUIKit: {section: (title, options, ...body) => [title, ...body.map(p => p.textContent)]}, document: {createElement: () => ({})}};
+    WaffleLazy: {need: async name => ({WaffleEditorFiles: {report: (...sheet) => { shown.push(sheet); }}})[name]}};
   const shown = [], told = [];
   for (const [k, v] of Object.entries(stub)) { saved[k] = globalThis[k]; globalThis[k] = v; }
   try {
@@ -911,6 +911,6 @@ require("../support/async-suite.cjs")(async () => {
     await globalThis.WaffleKiCadLibraryUI.exportLibrary({project: () => stub, revision: () => 1, exportFile: async () => true, info: m => told.push(m)});
   } finally { for (const k of Object.keys(stub)) if (saved[k] === undefined) delete globalThis[k]; else globalThis[k] = saved[k]; }
   assert.deepEqual(told, ["Exported L.kicad_sym"]);
-  assert.deepEqual(shown.map(d => d.body), [[["L.kicad_sym", "Something was left out."]]]);
+  assert.deepEqual(shown, [[["Something was left out."], "Export notes"]]);
   console.log("PASS library export notes are shown");
 });
