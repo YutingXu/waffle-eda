@@ -159,11 +159,14 @@ globalThis.WaffleFolderProject = (() => {
   // Word of what the window has done. A worker that replaces the one it was sent to starts from there: nothing to repeat.
   const told = ({op,value}) => op === "finishRead" ? !value.review :
     ["accepted","aborted","settleRead","endFollow","forget","dropExternal","invalidateAsset"].includes(op);
-  const plans = ({op}) => op === "plan" || op === "designFiles" || op === "draftOwners";
+  // What cannot be planned as it was captured once these members changed on disk: a save that writes one, and a snapshot or
+  // a draft, which begins again with the whole of them.
+  const outrun = ({op,value}, changed) => changed.size > 0 && (op === "designFiles" || op === "draftOwners" ||
+    op === "plan" && [value.upgradeOwnerId,...value.changes.map(change => change.id)].some(id => changed.has(id)));
   // The one project worker of a session, for as long as it is open. One that is lost (it crashed, or its answer could not
   // be read) is replaced once something needs it: restore(io, held) gives the new one what the window holds, and what the
   // lost one left unanswered is asked again. Each request then goes alone, so one that loses the worker again is known, and
-  // fails; the others go on. restore answers false when a file changed meanwhile: what was to be planned from it is refused.
+  // fails; the others go on. restore answers the members whose files changed meanwhile: what was planned from one is refused.
   // A busy worker is never replaced: one step of a large save can take as long as a hang would.
   function lastingWorker(start, restore) {
     const jobs = new Set();
@@ -202,7 +205,8 @@ globalThis.WaffleFolderProject = (() => {
       try {
         if (!next) { next = io = start(); starts++; }
         // (Its plans are numbered apart from those of the workers before it.)
-        if (!await restore(next,{tokens:starts * 2 ** 32,newIds})) for (const job of jobs) if (plans(job))
+        const changed = await restore(next,{tokens:starts * 2 ** 32,newIds});
+        for (const job of jobs) if (outrun(job,changed))
           fail(job,Object.assign(Error("The project changed on disk while the project worker restarted. This window reads it now: try again."),{code:"worker-restarted"}));
       } catch (error) {
         next?.close(); io = null;
@@ -248,7 +252,7 @@ globalThis.WaffleFolderProject = (() => {
     let manifestPath = folder.manifest, project, membership, local = {}, firstPresented = false, closed = false;
     let generation = 0, presentedGeneration = -1, readOnly = !!folder.readOnly, writeQueue = Promise.resolve(), pendingSave = 0, lastSave = null;
     let idle, background, foreground, activeDoc, sharedEdit, offPower = null, lastEvent = -1, latestRead = Promise.resolve(), closureRequests = 0;
-    // manifestFile: the project file this window goes by, as read (or as the worker gave it back) and the saves since.
+    // manifestFile: the project file this window goes by, as read, and the saves since.
     let manifestHash, manifestFile = [], newer = false, refreshQueued = false, overflow = false, sidecarsDirty = 0, idleCallbacks = 0;
     // A temporary checkpoint (including one prepared for a PDF) is only in memory.
     // Its edits stay dirty until a standalone ZIP reaches the user.
@@ -518,37 +522,34 @@ globalThis.WaffleFolderProject = (() => {
     // again as any outside change, and until then a draft or a snapshot has them whole.
     let baseless = new Set();
     const asHeld = id => ({...member(id),path:saved.get(id)?.path ?? member(id).path,sha256:hashOf(id)});
-    // Gives the worker the members whose files are as this window has them (asHeld). Returns the IDs of the others.
+    // Gives the worker the members whose files are as this window has them (asHeld). Returns the IDs of the others, with
+    // those that cannot be read now.
     async function restoreMembers(io, reader, refs) {
-      const changed = new Set();
-      for await (const [ref,read] of readMembers(reader,refs,{optional:true})) {
+      const changed = new Set(), read = async paths => {
+        try { return await reader.readBatch(paths,{optional:true}); }
+        catch (error) { if (closed || error?.name === "AbortError") throw error; return []; } // silent: probe (its work is refused, and a reload reads it again and says why)
+      };
+      for await (const [ref,found] of readMembers({read,readBatch:read},refs)) {
         // (A host answers for a group of files with nothing when one of them is missing.)
-        const record = read ?? (await reader.read([ref.path],{optional:true}))[0];
+        const record = found ?? (await read([ref.path]))[0];
         if (record?.sha256 === ref.sha256) await io.run("restore",{record,ref}); else changed.add(ref.id);
       }
       return changed;
     }
     // What a project worker starts from when it replaces a lost one (lastingWorker): the project file as this window goes by
-    // it, and each member whose file is still the one this window read or wrote. Returns whether every one was.
+    // it, and each member whose file is still the one this window read or wrote. Returns the others. (What the window takes
+    // in meanwhile ends in word to the worker of what it never had, and it starts from the window again.)
     async function restoreWorker(io, held) {
-      if (!manifestFile.length) return true;   // (Lost while the folder opened: nothing was read yet.)
-      const expected = () => [...new Set([...saved.keys(),...acknowledgedHashes.keys()])].filter(member).map(asHeld);
-      const mark = () => JSON.stringify([manifestHash,expected().map(ref => [ref.id,ref.path,ref.sha256])]);
-      let before, changed;
-      do {
-        while (landing) await landing;
-        before = mark();
-        await withLease({purpose:"worker restart",duringWrite:true}, async reader => {
-          await io.run("restore",{...held,manifest:manifestFile,sha256:manifestHash});
-          changed = await restoreMembers(io,reader,expected());
-          for (const {id,path,disk,record} of [...conflicts.values()]) if (disk && member(id))
-            await io.run("restore",{record,ref:{...member(id),path},install:false});
-        });
-      } while (before !== mark());
-      baseless = changed;
-      if (!changed.size) return true;
-      synchronizeUnattended([],true);
-      return false;
+      if (!manifestFile.length) return new Set();   // (Lost while the folder opened: nothing was read yet.)
+      while (landing) await landing;
+      await withLease({purpose:"worker restart",duringWrite:true}, async reader => {
+        await io.run("restore",{...held,manifest:manifestFile,sha256:manifestHash});
+        baseless = await restoreMembers(io,reader,[...new Set([...saved.keys(),...acknowledgedHashes.keys()])].filter(member).map(asHeld));
+        for (const {id,path,disk,record} of [...conflicts.values()]) if (disk && member(id))
+          await io.run("restore",{record,ref:{...member(id),path},install:false});
+      });
+      if (baseless.size) synchronizeUnattended([],true);
+      return baseless;
     }
     const whole = row => baseless.has(row.id) && !row.deleted && !row.owner && owners.has(row.id) ?
       {...row,...newOwner(owners.get(row.id),row.kind),seq:row.seq,tableCells:undefined} : row;
@@ -1615,11 +1616,16 @@ globalThis.WaffleFolderProject = (() => {
       return true;
     }
     // A member a save has written for the first time counts as read: another window's change to it is followed or reviewed.
-    // (One not read by now is read after the next save.)
+    // (That holds from the write on: the record of it can be lost with a worker.)
+    function ownWritten(id) {
+      const owner = [...project.documents,...project.library].find(d => d.id === id);
+      if (owner) owners.set(id,owner);
+    }
+    // (One whose record is not read by now is read after the next save.)
     const readWritten = () => Promise.all([...acknowledgedHashes.keys()].filter(id => member(id) && !saved.has(id)).map(async id => {
       const result = await worker.run("savedOwner",{id});
       if (!result) return;
-      owners.set(id,[...project.documents,...project.library].find(d => d.id === id) || result.owner);
+      if (!owners.has(id)) owners.set(id,result.owner);
       saved.set(id,result);
     }));
     // The definitions a save of these rows reads before it writes. A deleted one that is still used stays in the folder and
@@ -1792,7 +1798,8 @@ globalThis.WaffleFolderProject = (() => {
           for (const {doc,stamp} of rows.map(row => copper.get(row.id)).filter(Boolean)) savedCopper.set(doc,stamp);
           if (reply.hashes?.[manifestPath]) {
             manifestHash = reply.hashes[manifestPath];
-            manifestFile = [...manifestFile,pending.plan.find(row => row.path === manifestPath)];
+            const written = pending.plan.find(row => row.path === manifestPath);
+            manifestFile = written.splice ? [...manifestFile,written] : [written];
           }
           if (revisionAssets) for (const path of Object.keys(revisionAssets)) delete project.revisionAssets?.[path];
           if (project.revisionAssets && !Object.keys(project.revisionAssets).length) delete project.revisionAssets;
@@ -1834,20 +1841,20 @@ globalThis.WaffleFolderProject = (() => {
             else if (reply.hashes?.[next.path]) {
               acknowledgedHashes.set(id,reply.hashes[next.path]);
               if (record) saved.set(id, {...record,path:next.path,sha256:reply.hashes[next.path]});
+              else ownWritten(id);
             }
           }
           lastSave = {started,planReady,posted,acknowledged,...pending.metrics,transaction:reply.transaction,paths:plan.map(p => p.path),
             ownerIds: [...written], splices: pending.plan.reduce((n, p) => n + (p.splice?.edits.length || 0), 0)};
           const timings = lastSave;
-          const accepting = worker.run("accepted", {token: pending.token, hashes: reply.hashes || {}, held: true});
+          const accepting = worker.run("accepted", {token: pending.token, hashes: reply.hashes || {}});
           landed();
           if (folder.temporary) pendingDownload = true;
           notify("saved", lastSave);
           notify("write-stop");
           lastSave.editorMs = editorMs + stamp() - acknowledged;
           settle(null,reply);
-          const {manifest:file} = await accepting;
-          if (file?.sha256 === manifestHash) manifestFile = [file];
+          await accepting;
           await readWritten().catch(error => notify("diagnostic",{message:located(error)}));
           timings.cursorSettled = stamp();
         } catch (error) {
@@ -1983,7 +1990,9 @@ globalThis.WaffleFolderProject = (() => {
     function conflictAt(outcome, ref, note, disk, record) {
       const prior = conflicts.get(ref.id);
       if (prior?.path === ref.path && prior.message === note && prior.record?.sha256 === record?.sha256 && prior.disk?.seq === disk?.seq) return;
-      const detail = {id:ref.id, name:ref.name, path:ref.path, message:note, disk, record, base:saved.get(ref.id)};
+      const detail = {id:ref.id, name:ref.name, path:ref.path, message:note, disk, record,
+        // (Asked when the prompt is shown: a saved copy can be lost with a worker.)
+        get base() { return baseless.has(ref.id) ? undefined : saved.get(ref.id); }};
       conflicts.set(ref.id, detail);
       outcome.conflicts.push(detail);
     }
@@ -2099,13 +2108,13 @@ globalThis.WaffleFolderProject = (() => {
     let synchronizing = false, pendingSync = 0;
     async function reload(paths, uncertain, review) {
       if (closed) return;
-      const outcome = {removed:[], edited:[], conflicts:[], sealing:false, followed:false, notes:[]};
+      const outcome = {removed:[], edited:[], conflicts:[], sealing:false, followed:false, notes:[]}, wanted = new Set(paths);
       synchronizing = true;
       try {
         // A lazy read commits its saved cursor when it releases the lease.
         // Finish installation and commit before staging a different revision.
         if (hydrating.size) await Promise.all(hydrating);
-        await throughRestart(() => reloadInto(outcome, paths, uncertain, review));
+        await throughRestart(() => reloadInto(outcome, paths, wanted, uncertain, review));
       } finally { synchronizing = false; tell(outcome); }
     }
     // The open draft is a fact of the folder. When the folder's open revision is no longer the one this window has open
@@ -2200,22 +2209,22 @@ globalThis.WaffleFolderProject = (() => {
     }
     // The watcher often delivers one changed document. Its bytes came in with
     // the manifest under this same lease, including for a draft switch.
-    const readMember = (reader,path,options) => reader.paired?.path === path ? reader.paired : reader.read([path],options).then(rows => rows[0]);
+    const readMember = (reader,path) => reader.paired?.path === path ? reader.paired : reader.read([path]).then(rows => rows[0]);
     // Each member with its bytes, in order. Library files are small and can number in the thousands: they are read in
     // groups, for a host answers one read of many far sooner than many reads. A document is read alone, as it can be large.
-    async function* readMembers(reader, refs, options) {
+    async function* readMembers(reader, refs) {
       let group = [];
       const flush = async () => {
         const part = group;
         group = [];
-        const records = part.length > 1 ? await reader.readBatch(part.map(ref => ref.path),options) :
-          part.length ? [await readMember(reader,part[0].path,options)] : [];
+        const records = part.length > 1 ? await reader.readBatch(part.map(ref => ref.path)) :
+          part.length ? [await readMember(reader,part[0].path)] : [];
         return part.map((ref,i) => [ref,records[i]]);
       };
       for (const ref of refs) {
         if (ref.kind === "library") { group.push(ref); if (group.length === 64) yield* await flush(); continue; }
         yield* await flush();
-        yield [ref,await readMember(reader,ref.path,options)];
+        yield [ref,await readMember(reader,ref.path)];
       }
       yield* await flush();
     }
@@ -2289,14 +2298,15 @@ globalThis.WaffleFolderProject = (() => {
       next.working = draft?.working;
       return true;
     }
-    async function reloadInto(outcome, paths, uncertain, review) {
+    // wanted: the paths to read, with those a new project file adds (kept when this begins again).
+    async function reloadInto(outcome, paths, wanted, uncertain, review) {
       if (switchedAway?.pending) uncertain = true;
-      const wanted = new Set(paths);
       let switched = null;
       const commits = [];
       await withLease({purpose:"disk"}, async reader => {
         // (A file that was changed while the worker was lost can be back as it was.)
-        if (baseless.size) baseless = await restoreMembers(worker,reader,[...baseless].filter(member).map(asHeld));
+        const away = [...baseless].filter(member), still = away.length && await restoreMembers(worker,reader,away.map(asHeld));
+        for (const id of away) if (!still.has(id)) baseless.delete(id);
         // A document event can precede a replacement manifest or the first revision.
         // Pin the manifest on every reload, batching a lone changed owner with it.
         const paired = !uncertain && wanted.size === 1 && byPath(paths[0]);
@@ -2459,7 +2469,7 @@ globalThis.WaffleFolderProject = (() => {
             if (closed || unsavedHere()) return;
             ref.missing = true;
             // The prompt's words (folder-project-ui.js askMissing): Restore with a saved copy, Locate, and Cancel.
-            conflictAt(outcome, ref, ref.name + " is missing on disk. " + (base ? "Restore the saved copy, or locate the document if it moved." :
+            conflictAt(outcome, ref, ref.name + " is missing on disk. " + (base && !baseless.has(ref.id) ? "Restore the saved copy, or locate the document if it moved." :
               "Locate the document if it moved.") + " Cancel keeps this copy open.");
             continue;
           }
@@ -2467,7 +2477,7 @@ globalThis.WaffleFolderProject = (() => {
           // The file is back (a Git checkout, a copy put back): its missing conflict is over.
           if (prior && !prior.disk) { conflicts.delete(ref.id); delete ref.missing; }
           if (!record || unsavedHere()) continue;
-          if (record.sha256 === base?.sha256 && ref.path === base.path) {
+          if (record.sha256 === hashOf(ref.id) && ref.path === (base?.path ?? ref.path)) {
             // Another save can undo the change while its prompt is still open.
             if (prior?.disk) {
               conflicts.delete(ref.id);

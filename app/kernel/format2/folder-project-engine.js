@@ -205,25 +205,25 @@ globalThis.WaffleFolderProjectEngine = (() => {
       return result;
     }
     function resolveExternal({id, choice, change}) {
-      const incoming = external.get(id), base = saved.get(id);
+      const incoming = external.get(id), held = saved.get(id);
       if (!incoming) throw Error("Read the changed file again.");
       const {ref,item} = incoming;
+      // (With no saved copy, lost with a worker, nothing tells whose change is whose: there is no merge.)
+      if (choice === "merge" && !held) throw Error("The saved copy both versions of " + ref.name + " came from is no longer held. Choose which version to keep.");
       const inline = new Map(), refused = "Resolve this structural change by accepting the disk version.";
       let file = item.upgrade ?? item.file;
       if (choice !== "disk" && change) {
         if (ref.kind === "library" || change.deleted || change.name && change.name !== ref.name)
           throw Error(refused);
         const own = change.put.map(editItem), whole = change.owner && wholeDocument(change,own), put = whole?.items ?? own, state = {payloads:new Map(),models:new Map()};
-        // With no saved copy (restore) nothing tells who changed a record that differs here and on disk: it is a conflict.
-        // Nor who added or took out one that only the disk has: it stays.
-        const text = JSON.stringify, disk = id => item.file.get(id);
-        const moved = base ? id => text(base.file.get(id)) !== text(disk(id)) : (id,row) => disk(id) && text(row) !== text(disk(id));
-        const patch = base ? editDocument(base, change, state, put) :
-          editDocument(item, {...change,...(whole && {owner:undefined,settings:{...whole,items:undefined}})}, state, put);
+        const previous = held ?? item;
+        // (Nor who took out what only the disk has: it stays.)
+        const patch = editDocument(previous, held || !whole ? change : {...change,owner:undefined,settings:{...whole,items:undefined}}, state, put);
         if (state.models.size) throw Error(refused);
         for (const row of put) if (row.kind === "image" && !row.asset) inline.set(row.id,row);
-        const conflicts = [...patch.put.filter(row => moved(row.id,row)).map(row => row.id), ...patch.remove.filter(id => moved(id))];
-        if (patch.header && text(base ? base.file.header : patch.header) !== text(item.file.header))
+        const conflicts = [...patch.put.map(r => r.id), ...patch.remove].filter(id =>
+          JSON.stringify(previous.file.get(id)) !== JSON.stringify(item.file.get(id)));
+        if (patch.header && JSON.stringify(previous.file.header) !== JSON.stringify(item.file.header))
           conflicts.push(item.file.header.id);
         if (choice === "merge" && conflicts.length) return {conflicts};
         file = codec.applyDelta(item.file, patch).file;
@@ -448,7 +448,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
           const entry = write(path, base && !renamed ? base.sha256 : null, file, renamed ? null : result?.splices);
           if (entry) targets.push(entry);
         }
-        if (renamed) targets.push({path: ref.path, expected: base.sha256, remove: true});
+        // (A snapshot or a draft can rename a document with no saved copy: folder-project.js baseless.)
+        if (renamed) targets.push({path: ref.path, expected: base?.sha256 ?? null, remove: true});
         if (file !== base?.file || renamed) stagedBytes += file.byteLength;
         const assetPatch=schematicEdits && tableAssetPatch(base.file,file,schematicEdits);
         updates.set(change.id, {file, path, assetPatch});
@@ -899,11 +900,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
           return codec.applyDelta(base.file, editDocument(base, change)).file === base.file;
         }
         case "accepted": {
-          const known = accepted(m.token, m.hashes || {});
-          if (!m.held) return known;
-          // What a worker that replaces this one starts from (restore): the project file as this save left it.
-          if (!known) throw outdate();
-          return {newIds:[...newIds],manifest:m.hashes?.[manifest.path] && {path:manifest.path,sha256:manifest.sha256,bytes:physical(manifest.file)}};
+          if (!accepted(m.token, m.hashes || {})) throw outdate();
+          return true;
         }
         case "aborted": return drafts.delete(m.token);
         case "closure": return readClosure(m);

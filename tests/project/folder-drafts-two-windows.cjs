@@ -211,7 +211,7 @@ async function window_(storage, name, {lazy = false, away} = {}) {
   for (const name of ["save", "synchronize", "designFiles", "resolveConflict"]) {
     const ask = session[name];
     session[name] = async (...args) => {
-      for (let left = 5;; left--) try { return await ask(...args); } catch (error) { if (error.code !== "worker-restarted" || !left) throw error; }
+      for (let left = 5;; left--) try { return await ask(...args); } catch (error) { if (!loss.count || error.code !== "worker-restarted" || !left) throw error; }
     };
   }
   Object.assign(w, {session}); Object.defineProperty(w, "engine", {get: () => engine});
@@ -882,7 +882,7 @@ async function review(w) {
       // draft. Only a decision about the prompt we saw may be retried, or one a guest's edit came into.
       if (/changed during review/.test(error.message) && (w.session.conflicts.get(id) !== prompt || w.waiting !== waiting)) continue;
       if (/settings conflict first/.test(error.message) && w.session.conflicts.has(settings)) continue;
-      if (!/Both versions changed the same records/.test(error.message)) throw error;
+      if (!/Choose which version to keep/.test(error.message)) throw error;
       same.add(id); continue;
     }
     seen.add(prompt);
@@ -1041,7 +1041,7 @@ async function run(ops, {log = false, after, from = "open"} = {}) {
       const after = union(await heldBy(w)), now = new Set([...w.session.project.documents, ...(step.op === "crash" ? unread(w) : [])].map(d => d.id));
       assert.deepEqual(documents.filter(id => !now.has(id)), [], "window " + w.name + " lost a document on " + label);
       while (w.session.pendingSync) await new Promise(resolve => setImmediate(resolve)); // (a guest's sheet can meet one the guest does not see yet)
-      await w.session.revisionStore(); // (What it read can have been the project file, and the revisions are read again when needed.)
+      if (loss.count) await w.session.revisionStore(); // (What a new worker read can have been the project file, and the revisions are read again when needed.)
       if (!["undo", "redo"].includes(step.op)) {
         const p = w.session.project, designs = [p, ...RV.list(p).filter(r => !RV.unavailable(p).some(x => x.id === r.id)).map(r => RV.designOf(p, r.id))];
         const names = new Map(designs.flatMap(p => p.documents.map(d => [d.id, d.name])).reverse());

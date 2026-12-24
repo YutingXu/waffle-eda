@@ -55,25 +55,27 @@ const MANIFEST = "Loss.waffle", track = (id, y = 1) => ({id, kind: "track", poin
 // files: path -> bytes, as another program sees the folder.
 async function open(start, {drafts = shelf(), lazy} = {}) {
   const folder = {files: new Map(start), plans: [], drafts};
-  let leases = 0;
+  let leases = 0, writing = false;
   const storage = WaffleBrowserProject.create(MANIFEST, start, {temporary: false, async commit(files, next, plan) {
     assert.equal(leases, 0, "the folder is written with no read open");
     const checked = nextFiles({manifest: MANIFEST, plan, read: path => { const row = files.get(path); return row ? Buffer.from(row.bytes) : null; }});
     for (const [path, bytes] of checked) assert.equal(bytes && sha(bytes), next.get(path)?.sha256 ?? null, path);
-    await folder.committing?.();
+    writing = true;
+    try { await folder.committing?.(); } finally { writing = false; }
     folder.plans.push(plan);
     folder.files = new Map([...next].map(([path, row]) => [path, row.bytes]));
   }});
   const {host} = storage;
   folder.host = {...host,
-    folderReadLease(q) { const lease = host.folderReadLease(q); leases++; return lease; },
+    folderReadLease(q) { assert.ok(!writing, "no read opens while the folder is written"); const lease = host.folderReadLease(q); leases++; return lease; },
     folderRelease(q) { leases--; return host.folderRelease(q); }};
-  // Another program writes these files.
+  // Another program writes these files (null removes one).
   folder.write = async files => {
     const outside = leases;
     leases = 0;
     const done = host.folderCommit({grant: storage.grant, manifest: MANIFEST, plan: Object.entries(files).map(([path, bytes]) =>
-      ({path, expected: folder.files.has(path) ? sha(Buffer.from(folder.files.get(path))) : null, data: Buffer.from(bytes).toString("base64")}))});
+      ({path, expected: folder.files.has(path) ? sha(Buffer.from(folder.files.get(path))) : null, ...(bytes ? {data: Buffer.from(bytes).toString("base64")} : {remove: true})}))
+        .sort((a, b) => (a.path === MANIFEST) - (b.path === MANIFEST))});
     leases = outside;
     await done;
     folder.plans.pop();
@@ -181,6 +183,24 @@ alike("lost during the write", async (session, lose, folder) => {
   assert.ok((await asked).files.some(f => /"id":"one"/.test(text(f.bytes))));
 }, ["designFiles"]);
 
+// The new worker still reads the folder when the save is ready to write: the write waits for it (the host here refuses).
+alike("lost before the write, which waits for the new worker", async (session, lose, folder) => {
+  await readSheet(session); draw(session, track("one"));
+  answered.length = 0;
+  const locks = globalThis.WaffleCollabLock, {folderRead} = folder.host;
+  let asked, reading;
+  globalThis.WaffleCollabLock = {active: () => true, async beforeSave() {
+    globalThis.WaffleCollabLock = locks;
+    while (!answered.includes("plan")) await new Promise(resolve => setTimeout(resolve, 1));
+    lose();
+    const open = losses.length && new Promise(resolve => { reading = resolve; });
+    if (open) folder.host.folderRead = async q => { reading(); await new Promise(resolve => setTimeout(resolve, 20)); return folderRead(q); };
+    asked = session.designFiles();
+    await (open || asked);
+  }};
+  try { await saved(session); await asked; } finally { globalThis.WaffleCollabLock = locks; folder.host.folderRead = folderRead; }
+}, ["designFiles"]);
+
 // Lost after the plan is made and before it is written, with a new worker by then: the plan is the lost one's, and the
 // write is still what the folder expects.
 alike("lost between the plan and the write", async (session, lose) => {
@@ -276,7 +296,8 @@ checks["another program's change, found by the new worker, is followed"] = async
   assert.deepEqual(tracks(folder.files), ["first", "one", "theirs"]);
   await session.close();
 };
-for (const [choice, expected] of [["keep", ["first", "one"]], ["disk", ["first", "theirs"]], ["merge", ["first", "one", "theirs"]]])
+// (Nothing tells who added "theirs" once the saved copy is lost: it stays in a version kept, and there is no merge.)
+for (const [choice, expected] of [["keep", ["first", "one", "theirs"]], ["disk", ["first", "theirs"]]])
   checks["another program's change of a document edited here is reviewed: " + choice] = async start => {
     const folder = await open(start), {session} = folder, theirs = redrawn(folder.files, track("theirs", 3)), {id} = board(session);
     draw(session, track("one"));
@@ -289,18 +310,17 @@ for (const [choice, expected] of [["keep", ["first", "one"]], ["disk", ["first",
     assert.ok(board(session).items.some(i => i.id === "one"), "the edit is still here");
     await session.resolveConflict(id, choice);
     if (session.dirty) await saved(session);
-    // (Nothing says who took "theirs" out of a version kept whole: it stays, as in the choice's review.)
-    const now = tracks(folder.files);
-    if (choice === "keep") assert.ok(now.includes("one") && now.includes("first")); else assert.deepEqual(now, expected);
+    assert.deepEqual(tracks(folder.files), expected);
     await session.close();
   };
-checks["a record changed here and by another program is never merged without its saved copy"] = async start => {
+checks["a merge is not offered without the saved copy, and never made"] = async start => {
   const folder = await open(start), {session} = folder, theirs = redrawn(folder.files, track("first", 7)), {id} = board(session);
   draw(session, track("first", 5));
   lose("plan", "asked", {then: () => folder.write({"Board layout.wpcb": theirs})});
   await assert.rejects(session.save({all: true}));
   await settled(session);
-  await assert.rejects(session.resolveConflict(id, "merge"), /same records/);
+  assert.equal(session.conflicts.get(id).base, undefined, "the prompt offers no merge (folder-project-ui.js askChanged)");
+  await assert.rejects(session.resolveConflict(id, "merge"), /Choose which version to keep/);
   await session.resolveConflict(id, "keep"); await saved(session);
   assert.match(text(folder.files.get("Board layout.wpcb")), /"id":"first".*\[0,5000000\]/);
   await session.close();
@@ -329,12 +349,132 @@ checks["a file removed meanwhile is not saved over"] = async start => {
   await assert.rejects(session.save({all: true}));
   assert.ok(session.dirty && !folder.plans.length && board(session).items.some(i => i.id === "one"));
   await settled(session);
+  assert.equal(session.conflicts.get(id).base, undefined, "no saved copy is offered back");
+  assert.match(session.conflicts.get(id).message, /missing on disk\. Locate/);
   folder.away = false;
   await session.synchronize([], true);
   if (session.conflicts.has(id)) await session.resolveConflict(id, "keep");
   assert.equal(text(kept), text(folder.files.get("Board layout.wpcb")));
   await saved(session);
   assert.deepEqual(tracks(folder.files), ["first", "one"]);
+  await session.close();
+};
+
+// A sheet saved for the first time, and changed by another program before the window has its worker's record of it.
+const wire = (id, y) => ({id, kind: "wire", points: [[0, y], [5, y]]});
+const rewired = (files, ...items) => { const file = M.parse(files.get("Extra.wsch")); return F.serialize(F.applyDelta(file, M.documentEdits(file, M.document(file, {name: "Extra"}), {put: items})).file); };
+for (const [op, times, next] of [["accepted", 1, "save"], ["accepted", 1, "activate"], ["savedOwner", 1, "save"], ["savedOwner", 2, "save"]])
+  checks["a new sheet changed by another program as the worker is lost at " + op + (times > 1 ? " twice" : "") + ", then " + next] = async start => {
+    const folder = await open(start), {session} = folder, here = () => session.project.documents.find(d => d.id === "extra");
+    add(session, {...Waffle.sheet("schematic", "Extra"), id: "extra", items: [wire("shared", 1)]});
+    for (let n = 1; n < times; n++) lose(op);
+    lose(op, "asked", {then: () => folder.write({"Extra.wsch": rewired(folder.files, wire("shared", 7), wire("theirs", 3))})});
+    await session.save({all: true});
+    while (losses.length) await settled(session); // (The second is found once a new worker is asked.)
+    await settled(session);
+    draw(session, wire("shared", 5), here()); draw(session, wire("mine", 9), here());
+    if (next === "activate") await session.activate("extra"); else await assert.rejects(session.save({all: true}), /save again|try again/);
+    await settled(session);
+    if (!session.conflicts.size) await session.synchronize([], true);
+    assert.ok(session.conflicts.has("extra"), "the change is offered for review");
+    assert.match(text(folder.files.get("Extra.wsch")), /"shared".*7000000/, "nothing was written over it");
+    await session.flushDrafts({required: true});
+    await session.resolveConflict("extra", "keep"); await saved(session);
+    const disk = text(folder.files.get("Extra.wsch"));
+    for (const found of [/"shared".*5000000/, /"mine"/, /"theirs"/]) assert.match(disk, found);
+    assert.deepEqual(here().items.map(i => i.id).sort(), ["mine", "shared", "theirs"]);
+    await session.close();
+  };
+checks["a renamed document whose file changed meanwhile goes into a draft and a revision whole"] = async start => {
+  const folder = await open(start), {session} = folder, doc = board(session), theirs = redrawn(folder.files, track("theirs", 3));
+  doc.name = "New name"; session.record([{id: doc.id, kind: "pcb", name: doc.name}]); draw(session, track("one"));
+  lose("designFiles", "asked", {then: () => folder.write({"Board layout.wpcb": theirs})});
+  const {files} = await session.designFiles();
+  assert.deepEqual(files.map(f => f.path).filter(path => /wpcb/.test(path)), ["New name.wpcb"]);
+  assert.match(text(files.find(f => f.path === "New name.wpcb").bytes), /"id":"one"/);
+  await session.flushDrafts({required: true});
+  await settled(session);
+  assert.ok(session.conflicts.has(doc.id));
+  await session.close();
+};
+checks["a member that cannot be read holds up only its own work"] = async start => {
+  const folder = await open(start), {session} = folder, {folderRead} = folder.host;
+  draw(session, track("one"));
+  let denied = true;
+  lose("plan", "asked", {then: () => { folder.host.folderRead = q => { if (denied && q.paths.includes("Schematic.wsch")) throw Error("Permission denied"); return folderRead(q); }; }});
+  await saved(session);
+  assert.deepEqual(tracks(folder.files), ["first", "one"]);
+  await session.flushDrafts({required: true}); await session.designFiles();
+  draw(session, wire("wire", 1), sheet(session));
+  await assert.rejects(session.save({all: true}));
+  assert.ok(session.dirty && !/"wire"/.test(text(folder.files.get("Schematic.wsch"))));
+  denied = false;
+  await settled(session); await session.synchronize([], true); await saved(session);
+  assert.match(text(folder.files.get("Schematic.wsch")), /"id":"wire"/);
+  await session.close();
+};
+checks["a review open for one document leaves the save of another alone"] = async start => {
+  const folder = await open(start), {session} = folder, {id} = board(session), other = sheet(session);
+  draw(session, track("one"));
+  await folder.write({"Board layout.wpcb": redrawn(folder.files, track("theirs", 3))}); await session.synchronize([], true);
+  assert.ok(session.conflicts.has(id));
+  draw(session, wire("wire", 1), other); lose("plan");
+  assert.equal((await session.save({documentId: other.id, only: [other.id]})).saved, true);
+  assert.match(text(folder.files.get("Schematic.wsch")), /"id":"wire"/);
+  await settled(session);
+  await session.resolveConflict(id, "keep"); await saved(session);
+  assert.deepEqual(tracks(folder.files), ["first", "one", "theirs"]);
+  await session.close();
+};
+checks["a reload that begins again reads what its first try had to"] = async start => {
+  const folder = await open(start), {session} = folder, other = await open(start), land = {name: "R", shapes: [], pads: []};
+  const def = {id: "def-r", name: "R", symbol: {shapes: [], pins: []}, footprint: land};
+  for (const s of [session, other.session]) {
+    s.project.library.push(structuredClone(def)); s.record([{id: def.id, kind: "library", name: def.name, owner: def}]);
+    draw(s, {id: "part", kind: "part", ref: "R1", value: "", def: def.id, x: 0, y: 0, angle: 0, layer: "Top", pinNets: {}});
+  }
+  await saved(session);
+  const listed = folder.files.get(MANIFEST), path = [...folder.files.keys()].find(p => p.endsWith(".wlib")), bytes = folder.files.get(path);
+  // Another program takes the definition off the list, and puts it back changed.
+  await folder.write({[MANIFEST]: Buffer.from(text(listed).split("\n").filter(line => !line.includes('"id":"def-r"')).join("\n")), [path]: null});
+  await session.synchronize([MANIFEST]);
+  assert.ok(session.getDocumentRef("def-r").unlisted);
+  await folder.write({[path]: Buffer.from(text(bytes).replace('"name":"R"', '"name":"R changed"')), [MANIFEST]: listed});
+  lose("finishRead");
+  await session.synchronize([MANIFEST]); await settled(session);
+  assert.ok(!losses.length);
+  assert.equal(session.project.library.find(d => d.id === "def-r").name, "R changed");
+  await other.session.close(); await session.close();
+};
+
+checks["a new sheet nobody changed is not taken for changed, its record lost twice"] = async start => {
+  const folder = await open(start), {session} = folder, here = () => session.project.documents.find(d => d.id === "extra");
+  add(session, {...Waffle.sheet("schematic", "Extra"), id: "extra", items: [wire("shared", 1)]});
+  lose("savedOwner"); lose("savedOwner");
+  await session.save({all: true});
+  while (losses.length) await settled(session);
+  draw(session, wire("mine", 9), here());
+  await session.synchronize([], true);
+  assert.equal(session.conflicts.size, 0);
+  await saved(session);
+  assert.match(text(folder.files.get("Extra.wsch")), /"mine"/);
+  await session.close();
+};
+checks["a project of a newer format is read on when its project file changed meanwhile"] = async start => {
+  const newer = bytes => Buffer.from(text(bytes).replace(/"formatVersion":"2\.\d+"/, '"formatVersion":"2.9","compatibleWith":"2.0"'));
+  const folder = await open(new Map([...start].map(([path, bytes]) => [path, /\.w(affle|pcb|sch)$/.test(path) ? newer(bytes) : bytes])), {lazy: true});
+  const {session} = folder, {folderRead} = folder.host, renamed = new Uint8Array(newer(Buffer.from(text(start.get(MANIFEST)).replace('"Loss"', '"Renamed"'))));
+  // (The host writes no project of a newer format: the change is in what it reads.)
+  lose("owner", "asked", {then: () => { folder.host.folderRead = async q => {
+    const read = await folderRead(q);
+    return {...read, files: read.files.map(f => f.path === MANIFEST ? {...f, bytes: renamed, length: renamed.length, sha256: sha(Buffer.from(renamed))} : f)};
+  }; }});
+  const {id} = session.documents().find(d => d.kind === "schematic");
+  await session.ensureDocument(id).catch(error => assert.match(error.message, /manifest changed|try again/));
+  assert.ok(!losses.length);
+  await settled(session); await session.synchronize([], true);
+  assert.equal(session.project.name, "Renamed");
+  assert.equal((await session.ensureDocument(id)).id, id);
   await session.close();
 };
 
