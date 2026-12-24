@@ -624,7 +624,7 @@ globalThis.WafflePrefs = (() => {
   async function confirmRestore(p) {
     const controls = ui.controls || await WaffleLazy.need("WafflePrefsControls");
     if (!dialog.open || current !== p.id) return;
-    const message = await controls.confirmDefaults(p.title);
+    const message = await controls.confirmDefaults(p);
     if (!message) return;
     resetPage(p); render(); status(message);
     ui.main.querySelector(".prf-restore-link")?.focus({preventScroll:true});
