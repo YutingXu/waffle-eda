@@ -70,6 +70,8 @@ const show = process.argv.includes("--show");
         if (c.kind.startsWith("select")) await page.keyboard.press("ArrowDown");
         else if (/^input:(text|search)?$/.test(c.kind)) { await page.keyboard.press("End"); await page.keyboard.type("1"); await page.keyboard.press("Enter"); }
         else await page.keyboard.press(/checkbox|radio/.test(c.kind) || c.kind === "div" ? "Space" : "Enter");
+        // (A dialog holds its buttons while an action runs, a file being picked for one, and gives the focus back after.)
+        await page.waitForFunction(() => !document.querySelector('dialog[open] [aria-busy="true"]'));
         const at = [];
         for (const ms of [30, 220]) { await page.waitForTimeout(ms); at.push(await page.evaluate(() => { const a = document.activeElement; return a && a !== document.body ? a.localName + " " + (a.getAttribute("aria-label") || a.textContent).trim().slice(0, 40) : null; })); }
         if (show) console.log(root + " | " + c.kind + " " + c.label.slice(0, 50) + " -> " + at.join(" | "));
