@@ -328,6 +328,20 @@ async function afterwards() {
   assert.equal(sign(), full()); swap("t", {points: [[19, 18], [23, 18]]}); assert.equal(sign(["t"]), full());
   swap("u2", {ref: "U1"}); swap("t", {points: [[19, 19], [23, 19]]}); assert.equal(sign(["t", "u2"]) ?? null, null);
   swap("u2", {ref: "U2"}); assert.ok(full()); assert.equal(sign(["u2"]), full());
+  // Nor does the table of what the scopes hold, which a mirror keeps, go on from before the rules could not be compiled.
+  const x = board([{...GAPS[0], scope: {kind: "componentclass", value: "X"}}, GAPS[1]]), rules = globalThis.WaffleRules, scopes = PP._internal.scopeTable();
+  x.doc.items.push({...x.doc.items[0], id: "u2", ref: "U2", x: 35, y: 25}); x.doc.componentClasses = {X: ["U2", "U3"]}; follow(x);
+  const kept = {sessions: new Map(), basis: new Map(), order: 1, rowBoxes: true, position: id => x.doc.items.findIndex(i => i.id === id)}, mirror = {project: x.project, mirrorSignatures: new WeakMap(), position: kept.position};
+  const read = id => {
+    const at = id && kept.position(id), ids = id && new Set([id]), o = {...mirror, ruleSet: PP._internal.heldRules(x.doc, {project: x.project}).ruleSet};
+    const touched = PP._internal.scopeTouched(scopes, x.doc, x.defs, x.project, id ? {ids, items: new Map([[id, x.doc.items[at]]])} : null, o);
+    for (const other of touched || []) ids.add(other);
+    return PP.polygonSignatures(x.doc, x.defs, {...o, area: Object.assign(kept, {narrowed: !!touched, changedItems: ids, dirtyBoxes: []})}).top;
+  };
+  const change = (id, fields) => { const n = kept.position(id); x.doc.items[n] = {...x.doc.items[n], ...fields}; U.touch(x.project); U.record(x.project); return read(id); };
+  read(); globalThis.WaffleRules = {...rules, compiled() { throw Error("broken"); }};
+  try { assert.equal(change("u2", {ref: "U3"}), null); } finally { globalThis.WaffleRules = rules; }
+  for (const y of [18, 19]) assert.equal(change("t", {points: [[19, y], [23, y]]}), PP.polygonSignatures(x.doc, x.defs, {project: x.project}).top);
   // A board stamped while the rule could not be asked matches no stamp, that one included.
   const s = board(), d = s.doc.pcbDrawing ||= {annotations: {}};
   refill(s); for (const region of WaffleCopper.regions(s.doc)) delete region.source;

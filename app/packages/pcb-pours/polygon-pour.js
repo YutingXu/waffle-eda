@@ -3606,7 +3606,8 @@ globalThis.WafflePolygonPour=(()=>{
   function scopeTouched(table,doc,defs,project,changes,options){
     if(!table)return null;
     let answer;
-    try{answer=table.update(doc,scopeRules(doc,defs,project,options),changes);}catch{return null;}
+    try{answer=table.update(doc,scopeRules(doc,defs,project,options),changes);}
+    catch{table.update(doc,null);return null;} // It has missed this change: the next one is read as its first.
     const held=rulesHeld(doc,options);
     if(held){held.scopeTable=table;held.scopeDigest=null;held.scopeSets=null;}
     if(answer.all||!changes?.ids)return null;
