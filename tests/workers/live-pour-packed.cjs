@@ -1,18 +1,19 @@
 "use strict";
 // The refill worker with its board's rows packed (app/kernel/model/packed-board.js) answers every refill
 // as with plain rows: a live session edits a board (moves, additions, removals, undo, redo, nets, layers,
-// rules, the whole board replaced, a row longer than a message), and what the client sent is sent again to
-// workers that hold the rows plain, that keep a journal of two steps, and, with --against, to another
-// tree's worker. Every message they answer is the same: each region's fields and run keys, every run's
-// bytes, the stamps and signatures. The rows are guarded (packed-mirror.cjs), and with the short journal a
-// row that left it and is still read fails the suite.
-// Run: node tests/workers/live-pour-packed.cjs [--quick] [--against <tree>]   (--quick: no imported boards)
+// rules, Repour All, pours taken away, the whole board replaced, a row longer than a message), and what the
+// client sent is sent again to workers that hold the rows plain, that keep a journal of two steps, and, with
+// --against, to another tree's worker. Every message they answer is the same: each region's fields and run
+// keys, every run's bytes, the stamps and signatures. The rows are guarded (packed-mirror.cjs), and with the
+// short journal a row that left it and is still read fails the suite.
+// Run: node tests/workers/live-pour-packed.cjs [--quick] [--only <board>] [--against <tree>]   (--quick: no downloaded boards)
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path");
 const oracle = require("../support/pour-oracle.cjs");
 const {appFile} = require("../support/app-source-paths.cjs");
 const {thread} = require("../support/packed-mirror.cjs");
 const app = path.join(__dirname, "../../app"), quick = process.argv.includes("--quick");
+const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : null;
 const against = process.argv.includes("--against") ? path.resolve(process.argv[process.argv.indexOf("--against") + 1], "app") : null;
 for (const f of ["rooms", "dfa", "query-exchange", "undo-store", "finding-table", "live-pour-client", "diagnostics"]) require(appFile(f + ".js"));
 require("../pcb/dense-board.js");
@@ -93,7 +94,23 @@ const load = file => oracle.load([{name: path.basename(file), bytes: new Uint8Ar
 // edits replace each row once.
 const census = () => { const {project, board} = require("../support/census-board.cjs").census(); board.items.push(...["Top", "Inner 1", "Bottom"].map((layer, k) => P.make(rect(1, 1, 94, 129), {id: "all-" + k, net: "SIG", layer, pourIndex: 9 + k})));
   project.documents = [board, ...project.documents.filter(d => d !== board)]; return project; };
-const boards = [["generated", () => dense(24), 34], ["census", census, 32], ["example", () => WaffleParts.example(), 14],
+const signed = project => { P.apply(project.documents.find(d => d.kind === "pcb"), new Map(project.library.map(d => [d.id, d])), {project, reuse: false}); return project; };
+// A board whose file named some layers another way: its copper is signed over the names, so the first refill signs the
+// board with them (WaffleLayers.asWritten).
+function named() {
+  const project = dense(16), [board] = project.documents;
+  board.items.filter(i => i.kind === "track").slice(20, 24).forEach((i, k) => { i.layer = k % 2 ? "Mechanical 1" : "Top Overlay"; });
+  board.items.push(P.make(rect(1, 1, 5, 5), {id: "corner", net: "B", layer: "Bottom", pourIndex: 9}));
+  return WaffleLayers.readProject(signed(project));
+}
+// A board with an import's copper, which has no pour: pours with a net and without one clear it. One pour cuts its necks.
+function imported() {
+  const project = dense(16), [board] = project.documents, artwork = (layer, net, ...box) => WafflePCBPours.region([rect(...box).flat()], layer, net);
+  board.items.push(P.make(rect(2, 2, 12, 9), {id: "no net", layer: "Top", pourIndex: 4}), P.make(rect(14, 2, 26, 9), {id: "necks", net: "GND", layer: "Top", pourIndex: 5, neckWidth: .3, removeDeadCopper: false}));
+  board.pcbDrawing = {annotations: {}, pours: [artwork("Top", "", 3, 3, 4, 4), artwork("Top", "", 10, 7, 14, 11), artwork("Bottom", "FREE", 20, 5, 22, 7)]};
+  return signed(project);
+}
+const boards = [["generated", () => dense(24), 34], ["census", census, 32], ["named", named, 20], ["imported", imported, 24], ["example", () => WaffleParts.example(), 14],
   ...["import/demo.kicad_pcb", "census/kicad/census.kicad_pcb"].map(f => [f, () => load(path.join(__dirname, "../fixtures", f)), 14]),
   ...(quick ? [] : ["oak-bw1097/PCB/BW1097.PcbDoc", "imx8m-mini-som/iMX8M_CPU.PcbDoc", "odrive-v3/PCB.PcbDoc"].map(f => path.join(corpus, f)).filter(f => fs.existsSync(f)).map(f => [path.basename(f), () => load(f), 8]))];
 
@@ -102,7 +119,7 @@ async function session(name, project, steps) {
   const board = project.documents.find(d => d.kind === "pcb"), defs = new Map(project.library.map(d => [d.id, d])), r = random(steps + board.items.length);
   WaffleSignals.attach(project);
   if (!board.items.some(i => i.kind === "polygon" && !i.cutout)) board.items.push(P.make((board.outline?.length > 2 ? board.outline : rect(0, 0, 60, 40)).map(p => [...p]), {id: "gnd", net: "GND", layer: "Top"}));
-  P.apply(board, defs, {project, reuse: false});
+  if (!board.pcbDrawing?.pourSignatures) P.apply(board, defs, {project, reuse: false});
   let revision = 0, fresh = 0;
   let turn = 0;
   const listeners = new Set(), previous = [], future = [], emit = source => { revision++; for (const fn of listeners) fn({source}); };
@@ -121,9 +138,15 @@ async function session(name, project, steps) {
     undo: () => previous.length ? go(-1) : edits.move(), redo: () => future.length ? go(1) : edits.move(),
     net: () => host.edit(() => { one(["track", "via", "pad"].filter(k => board.items.some(i => i.kind === k))).net = nets[Math.floor(r() * nets.length)]; }),
     layer: () => host.edit(() => { const i = one(["track"]) ?? one(["part"]); i.layer = i.layer === "Top" ? "Bottom" : "Top"; }),
+    repour: () => host.edit(() => P.apply(board, defs, {project, reuse: false})),
     outline: () => host.edit(() => { const p = one(["polygon"]); p.points = p.points.map(([x, y], k) => k ? [x, y] : [x + .3, y + .3]); }),
     // A row longer than a message, whose points follow in pieces.
     long: () => host.edit(() => { const p = one(["polygon"]), [x, y] = p.points[0]; p.points = [...p.points, ...Array.from({length: 9000}, (_, k) => [x + .5 * Math.sin(k / 3000), y + .5 * k / 9000])]; }),
+    // A pour's copper that is left on the board when its pour is gone, shelved or a cutout is no reader's.
+    ...Object.fromEntries([["gone", (p, k) => board.items.splice(k, 1)], ["shelved", p => { p.shelved = true; }], ["cutout", p => { p.cutout = true; }]].map(([what, change]) => [what, () => {
+      const pours = board.items.filter(i => i.kind === "polygon" && !i.cutout && !i.shelved); if (pours.length < 3) return edits.move();
+      const p = pours[Math.floor(r() * pours.length)]; host.edit(() => change(p, board.items.indexOf(p)));
+    }])),
     each: () => host.edit(() => { for (let k = 0; k < 10; k++) shift(board.items[turn++ % board.items.length]); }),
     rule: () => host.edit(() => { board.rules = {format: "atrium-rules", version: 1, units: "mm", defaults: {clearance: .15 + Math.floor(r() * 4) / 20, trackWidth: .2, viaDrill: .3}, nets: {}}; }),
     replace: () => host.edit(() => { board.items = structuredClone(board.items); project.library = [...project.library]; })
@@ -131,13 +154,13 @@ async function session(name, project, steps) {
   sent = []; answers = [];
   P.live.setMode("live"); P.live.attach(host); P.live.useWorker(true);
   const names = Object.keys(edits), told = [];
-  for (let k = 0; k < steps; k++) {
-    const what = k < names.length ? names[k] : name === "census" ? "each" : names[Math.floor(r() * (names.length - 3))];
+  for (let k = 0; k < Math.max(steps, names.length); k++) {
+    const what = k < names.length ? names[k] : name === "census" ? "each" : names[Math.floor(r() * (names.length - 6))];
     edits[what]();
     const out = await P.settle(board, defs, {project});
     assert.equal(out.state, "current", name + ": " + what);
     told.push(what);
-    if (name === "generated" && k % 5 === 0) {
+    if (["generated", "imported"].includes(name) && k % 5 === 0) {
       const copy = structuredClone(project), whole = copy.documents.find(d => d.kind === "pcb");
       WaffleSignals.attach(copy); P.apply(whole, new Map(copy.library.map(d => [d.id, d])), {project: copy, reuse: false});
       assert.deepEqual(JSON.parse(JSON.stringify(board.pcbDrawing.pours)), JSON.parse(JSON.stringify(whole.pcbDrawing.pours)), name + ", " + what + ": the copper of a full repour");
@@ -155,6 +178,7 @@ async function session(name, project, steps) {
 
 require("../support/async-suite.cjs")(async () => {
   for (const [name, read, steps] of boards) {
+    if (only && name !== only) continue;
     const {sent, answers, rows} = await session(name, read(), steps), refills = sent.filter(m => m.type === "refill").length, results = answers.filter(m => m.type === "result");
     assert.ok(refills > steps / 3 && results.length === refills && results.every(m => !m.error), name + ": " + refills + " refills, " + results.length + " answers " + results.map(m => m.error || "").join(""));
     const copper = answers.filter(m => m.type === "regions").length, types = new Set(sent.map(m => m.type));
@@ -163,6 +187,7 @@ require("../support/async-suite.cjs")(async () => {
     const compare = async (label, options, tree, how = true) => { const {got, bytes} = await again(sent, options, tree); assert.deepStrictEqual(settled(got, how), settled(answers, how), name + ": " + label); return bytes; };
     assert.equal(await compare("the rows held plain", {plain: true}), null, "no table is made for them");
     const held = await compare("a journal of two steps", {journal: 1}, app, false);
+    if (name === "named") assert.ok(!results[0].result.ids.includes("corner"), "copper signed over the names of the file is current");
     if (name === "census") await compare("the rare shapes loose, as shipped", {many: "undefined"});
     if (name === "generated") await compare("the rows held plain, a journal of two steps", {plain: true, journal: 1}, app, false);
     assert.ok(held.rows >= rows && held.rows <= rows + 2, name + ": the tables hold the board's rows and the journal's: " + held.rows + " for " + rows);
