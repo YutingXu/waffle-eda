@@ -38,7 +38,7 @@ globalThis.WaffleLandContours=(()=>{
     return curves.flatten(edges,tolerance).slice(0,-1);
   }
   // Outward (e > 0) or inward offset of a simple polygon with mitred corners; null when a
-  // shrink inverts it. Used for mask and paste expansion of custom polygon pads.
+  // shrink inverts it. Used for mask and paste expansion of custom polygon pads, and by region-limits.js.
   function offsetPoly(pts, e) {
     const n = pts.length;
     if (n < 3) return null;
@@ -525,5 +525,5 @@ globalThis.WaffleLandContours=(()=>{
     }
     return hits;
   }
-  return Object.freeze({aperture,outline,film:WaffleResolvedLand.film,expand:expandPad,placedCopper,contactBox,copperLookup,segmentDistance,strokeContact,isFilledVia,padContains,angleAt,acuteAnglesGen,acuteAngles,viasUnderSmd});
+  return Object.freeze({aperture,outline,film:WaffleResolvedLand.film,expand:expandPad,offsetPoly,placedCopper,contactBox,copperLookup,segmentDistance,strokeContact,isFilledVia,padContains,angleAt,acuteAnglesGen,acuteAngles,viasUnderSmd});
 })();

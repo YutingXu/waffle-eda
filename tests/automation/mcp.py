@@ -1716,6 +1716,43 @@ class HeadlessToolTests(HeadlessFixture):
             self.assertEqual(routed["steps"][1]["result"]["total"], unrouted - 1)
         self.assertEqual(revision(self.path), self.digest)
 
+    def test_routing_tools_keep_to_the_layers_of_board_regions(self):
+        """A region between two pads has no Top copper, and a flex region allows no vias: the tools route round it or say why."""
+        project = read_design(self.path)
+        board = next(d for d in project["documents"] if d["id"] == self.pcb)
+        part = lambda ref: next(i for i in board["items"] if i["kind"] == "part" and i["ref"] == ref)
+        for ref, x in (("R1", 5), ("C1", 45)):
+            part(ref).update(x=x, y=5, angle=0)
+        board["items"] = [part("R1"), part("C1")]
+        board["outline"] = [[0, 0], [50, 0], [50, 30], [0, 30]]
+        copper = lambda key: {"type": "Signal", "name": key + " Layer", "material": "Copper", "thickness": .035, "key": key}
+        film = lambda name: {"type": "Coverlay", "name": name, "material": "Polyimide coverlay", "thickness": .0125, "dk": 3.4, "df": .004}
+        core = {"type": "Dielectric", "name": "Core", "material": "FR-4", "thickness": 1.5, "dk": 4.2, "df": .02}
+        board["stackup"] = {
+            "layers": [copper("Top"), core, copper("Bottom")],
+            "substacks": [{"id": "tail", "name": "Tail", "flex": True, "layers": [film("Top Coverlay"), copper("Bottom"), film("Bottom Coverlay")]}],
+            "regions": [{"id": "body", "name": "Body", "stack": "main", "points": [[0, 0], [20, 0], [20, 15], [30, 15], [30, 0], [50, 0], [50, 30], [0, 30]]},
+                        {"id": "tail", "name": "Tail", "stack": "tail", "points": [[20, 0], [30, 0], [30, 15], [20, 15]]}]}
+        write_design(self.path, project)
+        self.start()
+        args = {"from": {"component": "R1", "pad": "2"}, "to": {"component": "C1", "pad": "1"}}
+        for tool, call in (("route_connection", args), ("autoroute", {"nets": ["FILTER"]}), ("autoroute", {"nets": ["FILTER"], "engine": "v2"})):
+            result = self.tool(tool, call, timeout=30)
+            routed = apply_proposal(read_design(self.path), json.loads(Path(result["proposal_file"]).read_text()))
+            items = next(d for d in routed["documents"] if d["id"] == self.pcb)["items"]
+            tops = [i for i in items if i["kind"] == "track" and i["layer"] == "Top"]
+            self.assertTrue(tops, tool)
+            for track in tops:
+                for (ax, ay), (bx, by) in zip(track["points"], track["points"][1:]):
+                    for k in range(101):
+                        x, y = ax + (bx - ax) * k / 100, ay + (by - ay) * k / 100
+                        self.assertFalse(20.001 < x < 29.999 and y < 14.999, (tool, track["points"]))
+            for via in (i for i in items if i["kind"] == "via"):
+                r = via["diameter"] / 2
+                self.assertFalse(20 - r < via["x"] < 30 + r and via["y"] < 15 + r - .15, (tool, via))
+        self.assertIn("Layer Top does not exist in board region Tail.",
+                      self.tool("route_connection", {"from": {"x": 25, "y": 5}, "to": args["to"], "net": "FILTER", "layer": "Top"}, error=True))
+
     def applied_by_write(self, tool, args):
         """Save the same edit in place in a scratch copy and reopen its authored model."""
         copy = self.dir / "copy"
@@ -2819,6 +2856,8 @@ class HeadlessToolTests(HeadlessFixture):
         prop = self.tool("apply_fab_preset", {"preset": "jlcpcb-2l"})
         self.assertTrue(prop["proposal_file"], prop)
         self.assertEqual(revision(self.path), before, "a proposal leaves the saved project alone")
+        flex = self.tool("apply_fab_preset", {"preset": "jlcpcb-2l-fpc", "mode": "plan"})
+        self.assertIn("the board becomes flexible", flex["summary"])
         dfm = self.tool("dfm_check", {"preset": "jlcpcb-2l"})
         self.assertEqual(dfm["preset"], "jlcpcb-2l")
         self.assertIn("issues", dfm)
@@ -3283,10 +3322,11 @@ class HeadlessToolTests(HeadlessFixture):
         for project in (self.dir / "demo-eagle.brd", saved):
             self.path = project
             self.start()
-            self.assertGreater(self.tool("run_drc", {}, timeout=30)["total"], 0, project.name)
+            drc = self.tool("run_drc", {}, timeout=30)
+            self.assertGreater(drc["total"], 0, project.name)
             self.start()
             check = self.tool("check", {"domains": ["layout"]}, timeout=30)
-            self.assertEqual(check["notes"], [], project.name)
+            self.assertEqual(check["notes"], ["demo-eagle: " + note for note in drc["notes"]], project.name)
             self.assertIn("layout.unrouted", check["by_check"], project.name)
 
     def test_outputs_cannot_overwrite_the_project_or_git(self):

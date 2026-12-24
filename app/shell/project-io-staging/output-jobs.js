@@ -399,7 +399,7 @@ globalThis.WaffleOutputJobs = (() => {
   // ---------------------------------------------------------------- generators
   // Each returns {files: [{name, data}], warnings, summary, status?, message?}.
   const need = (name, what) => globalThis[name] || fail(what + " is not available in this build.");
-  const FAB_KEYS = ["units", "format", "origin", "layers", "profileWidth", "maskExpansion", "pasteExpansion", "tentVias", "overrideExpansions", "drillUnits", "drillFormat", "drillOrigin", "omitUnconnectedMidLayerPads"];
+  const FAB_KEYS = ["units", "format", "origin", "layers", "profileWidth", "maskExpansion", "pasteExpansion", "tentVias", "overrideExpansions", "drillUnits", "drillFormat", "drillOrigin", "omitUnconnectedMidLayerPads", "coverlayMask"];
   function fabOptions(ctx, opt, extra) {
     const out = {date: ctx.date, fileStem: ctx.vars.stem, ...extra};
     for (const k of FAB_KEYS) if (opt[k] !== undefined && opt[k] !== null && opt[k] !== "") out[k] = opt[k];
@@ -816,7 +816,7 @@ globalThis.WaffleOutputJobs = (() => {
     if (set.package?.mode !== "vendor") return set;
     const L = layout(set.package.vendor);
     if (!L) return set;
-    const fill = {gerber: {pack: L.gerberZip, readme: false, units: L.gerberUnits, drillUnits: L.drillUnits, x2: L.x2 /* fab-presets */}, bom: {style: L.bom.style, format: L.bom.format, source: "pcb", name: L.bom.name},
+    const fill = {gerber: {pack: L.gerberZip, readme: false, units: L.gerberUnits, drillUnits: L.drillUnits, coverlayMask: L.coverlayMask, x2: L.x2 /* fab-presets */}, bom: {style: L.bom.style, format: L.bom.format, source: "pcb", name: L.bom.name},
       pnp: {style: L.pnp.style, name: L.pnp.name}, notes: {vendor: set.package.vendor}, odb:{name:L.odbName||"{stem}-ODB.tgz",units:L.gerberUnits}};
     return {...set, fabProfile: set.fabProfile || ({JLCPCB: "jlcpcb-2l", PCBWay: "pcbway-standard"})[set.package.vendor], outputs: set.outputs.map(out => {
       const f = fill[out.kind];

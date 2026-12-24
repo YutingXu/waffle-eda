@@ -2976,7 +2976,7 @@ void main(){
     // instead of stroking every wire again.
     const reveal = exactWires && G.WafflePourAnim?.active?.(doc) && !fault("wireGeometry") && !fault("wireTintOrder") ?
       {doc, wires: exactWires, at: [st.scene.cache.rev, ...cam, I.canvas.width, I.canvas.height, key, opts.highlight ?? "",
-        st.tint.key, PCB.system.selection, PCB.system.connection, opts.planning?.region ?? ""].join("|")} : null;
+        st.tint.key, PCB.system.selection, PCB.system.connection, opts.planning?.selected ?? ""].join("|")} : null;
     const kept = st.revealCopy;
     if (reveal && kept && kept.doc === doc && kept.wires === exactWires && kept.at === reveal.at && st.overlayKey === key) {
       const g = I.ctx;
@@ -3014,8 +3014,8 @@ void main(){
   // A wide copy painted for another key is stale.
   function overlayKey(opts) {
     const ids = opts.selectedIds, planning = G.WaffleStackup?.isPlanning?.() && G.WaffleRigidFlex ? opts.planning || {} : null;
-    return [opts.selected ?? "", ids?.size ? [...ids].join("\u0001") : "", planning ? "planning" : "", planning?.region ?? "",
-      planning?.line ? JSON.stringify(planning.line) : "", opts.layer || "", opts.layerMode || "",
+    return [opts.selected ?? "", ids?.size ? [...ids].join("\u0001") : "", planning ? "planning" : "", planning?.selected ?? "",
+      opts.layer || "", opts.layerMode || "",
       opts.hidden?.size ? [...opts.hidden].join("\u0001") : ""].join("|");
   }
   const wideKey = st => st.overlayWorld ? st.overlayKey ?? "" : null;
@@ -3060,7 +3060,7 @@ void main(){
     // connection lines, as canvas.js paints them.
     if (G.WaffleStackup?.isPlanning?.() && G.WaffleRigidFlex && !fault("planning")) {
       drew = true;
-      G.WaffleRigidFlex.drawPlanning(ctx, doc, {scale, dpr: cam[6], worldToScreen: I.worldToScreen, selected: opts.planning?.region, line: opts.planning?.line}, defs);
+      G.WaffleRigidFlex.drawPlanning(ctx, doc, {scale, dpr: cam[6], worldToScreen: I.worldToScreen, selected: opts.planning?.selected}, defs);
     }
     // A zoom gesture scales this world-sized part; the screen-sized top layer is drawn again for each camera.
     if (strip) return;
