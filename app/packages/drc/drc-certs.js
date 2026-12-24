@@ -455,7 +455,7 @@ globalThis.WaffleDRCCerts = (() => {
         if (!(d + X.EPS < GAP[PV.at(p)])) continue;
         // One result per object pair (a pad, a whole track), as the batch DRC takes it. It names them in board order.
         const i = PA.at(p), j = PB.at(p), oa = featObj[i], ob = featObj[j], k = Math.min(oa, ob) * 67108864 + Math.max(oa, ob), was = best.get(k);
-        const v = {p, d, at, layer: Math.max(SPAN0.at(i), SPAN0.at(j)), first: featOrd[i], second: featOrd[j], rule: CR[RULE[PV.at(p)]].id};
+        const v = {p, d, at, first: featOrd[i], second: featOrd[j]};
         if (!was || X.rank(v, was) < 0) best.set(k, v);
       }
       const list = [...best.values()];

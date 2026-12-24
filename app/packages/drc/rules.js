@@ -1594,12 +1594,12 @@ globalThis.WaffleRules = (() => {
   const pairGap=(a,b,limit)=>inOrder(a,b)?pieceGap(a,b,limit):pieceGap(b,a,limit);
   // Which place of a pair of objects is reported, for the check and the certificate store: the closest, and of
   // equally close ones (the strokes of a text that a track crosses are all at 0 mm) the least x, then the least y;
-  // at one point (two vias with a land on every layer) the topmost layer, then the features first in their objects,
-  // then the rule. Never the first one visited: that depends on the grid, and so on which part of the board is
-  // checked. No two places of a pair rank the same.
-  // x, y: {d, at, layer, first, second, rule}; first, second: the features' places, in the order of inOrder.
+  // at one point (two vias with a land on every layer) the features listed first in their objects, which list their
+  // lands from the top. Never the first one visited: that depends on the grid, and so on which part of the board is
+  // checked. No two places of a pair rank the same, so neither do two rules.
+  // x, y: {d, at, first, second}; first, second: the features' places, in the order of inOrder.
   const rank=(x,y)=>x.d-y.d||(x.at?0:1)-(y.at?0:1)||(x.at?x.at[0]-y.at[0]||x.at[1]-y.at[1]:0)||
-    x.layer-y.layer||x.first-y.first||x.second-y.second||(x.rule<y.rule?-1:x.rule>y.rule?1:0);
+    x.first-y.first||x.second-y.second;
   // Copper features that meet: on a shared layer, at no gap (what Clearance reports as 0 mm).
   const touching=(a,b)=>a.span[0]<=b.span[1]&&b.span[0]<=a.span[1]&&
     a.box[0]<=b.box[2]+EPS&&b.box[0]<=a.box[2]+EPS&&a.box[1]<=b.box[3]+EPS&&b.box[1]<=a.box[3]+EPS&&pieceGap(a,b,EPS).d<=EPS;
@@ -2518,7 +2518,7 @@ globalThis.WaffleRules = (() => {
     for(const e of empty)notes.push(coverageNote(e));
     // i, j: where a and b stand in the list searched.
     const best=(map,key,v,a,b,i,j)=>{
-      const p=map.get(key),swap=!inOrder(a,b),place={d:v.actual,at:v.at,layer:a.side??Math.max(a.span[0],b.span[0]),first:swap?j:i,second:swap?i:j,rule:v.r.id};
+      const p=map.get(key),swap=!inOrder(a,b),place={d:v.actual,at:v.at,first:swap?j:i,second:swap?i:j};
       if(!p||rank(place,p.place)<0)map.set(key,{...v,place});
     };
     const flagBest=found=>{for(const {r,place,...v} of found)flag(r,v);};

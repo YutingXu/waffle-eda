@@ -87,6 +87,18 @@ for (const w of [7, 40]) for (const stored of [false, true]) {
 }
 console.log("ok - a finding marked at a pad's centre stays through an edit there");
 
+// Whichever of its objects lies out of the edit's sight; one that names no object, or none of the board's, is
+// measured with whatever lies near its mark.
+{
+  const b = board(), pad = (id, x) => ({id, kind: "pad", layer: "Top", number: "1", net: "N", x, y: 0, w: .4, h: .4, shape: "rect"});
+  b.doc.items.push(pad("a", 1), pad("b", 1.5), pad("far", 40));
+  const at = [0, 0], finding = (id, otherId) => ({type: "clearance", ruleId: "clearance-1", id, otherId, actual: 0, required: .2, at, otherAt: at});
+  const held = [["far", "a"], ["a", "far"], ["far", undefined], ["a", "b"], [undefined, undefined], ["a", "no object"], ["moved", "far"]].map(x => finding(...x));
+  const left = O.preview(b.doc, b.defs, rules, {items: [pad("moved", 0)]}, {project: b.p, baseViolations: held}).violations;
+  assert.deepEqual(held.map(v => left.includes(v)), [true, true, true, false, false, false, false]);
+  console.log("ok - a finding stays when either of its objects is out of the edit's sight");
+}
+
 // One pad with a wide opening costs an edit elsewhere nothing, and an edit of it what lies within the opening.
 {
   const grid = expansion => {

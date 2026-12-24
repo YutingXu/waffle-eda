@@ -83,7 +83,7 @@ for (const seed of only || [1, 2, 3, 4]) {
 }
 console.log("ok - a finding and its place are the same in any order of the board, among any others, in the check and in the store");
 
-// Two objects with a land on every layer tie on each at one point, under another rule on each. The topmost layer's is
+// Two objects with a land on every layer tie on each at one point, under another rule on each. The topmost one's is
 // reported, by the check in any order and by the store after any edit, so that a waiver of it holds.
 const layered = seed => {
   const r = rng(seed * 31), {p, doc, defs} = board(), set = R.migrate(R.defaults()), at = () => Math.floor(r() * 5) * .8;
@@ -139,7 +139,7 @@ for (const seed of only || [1, 2, 3]) {
       const [a, b, first, second] = x.id < y.id ? [x, y, i, j] : [y, x, j, i], rule = C2.clearanceRule(x, y), required = K.clearanceGap(rule, x.ck, y.ck), g = K.pieceGap(a, b, required);
       if (!(g.d + K.EPS < required)) return;
       const key = a.obj + "|" + b.obj; if (!pairs.has(key)) pairs.set(key, []);
-      pairs.get(key).push({d: g.d, at: g.at, layer: Math.max(a.span[0], b.span[0]), first, second, rule: rule.id, required, ids: [a.id, b.id].sort()});
+      pairs.get(key).push({d: g.d, at: g.at, first, second, rule: rule.id, required, ids: [a.id, b.id].sort()});
     }));
     for (const list of pairs.values()) for (const x of list) for (const y of list) {
       const n = K.rank(x, y);
@@ -147,11 +147,13 @@ for (const seed of only || [1, 2, 3]) {
       if (x !== y && x.d === y.d && String(x.at) === String(y.at) && x.rule !== y.rule) ties++;
     }
     const least = [...pairs.values()].map(list => list.sort(K.rank)[0]).map(c => JSON.stringify([c.ids, c.rule, c.d, c.required, c.at])).sort();
+    // (An object lists its lands from the top, so the topmost of equal ones is the first.)
+    const top = new Map(); for (const f of F) { assert.ok(f.span[0] >= (top.get(f.obj) ?? 0), f.label); top.set(f.obj, f.span[0]); }
     assert.deepEqual(least, ruledList(R.drc(doc, defs, set, {project: p, types: ["clearance"], limit: Infinity, checkMode: "online"}).violations));
   }
   assert.ok(ties > 20, "places that differ in the rule alone");
-  const base = {d: 0, at: [1, 1], layer: 5, first: 5, second: 5, rule: "m"};
-  for (const less of [{d: -1, at: [9, 9]}, {at: [0, 9]}, {at: [1, 0], layer: 9}, {layer: 0, first: 9}, {first: 0, second: 9}, {second: 0, rule: "z"}, {rule: "a"}])
+  const base = {d: 0, at: [1, 1], first: 5, second: 5};
+  for (const less of [{d: -1, at: [9, 9]}, {at: [0, 9]}, {at: [1, 0], first: 9}, {first: 0, second: 9}, {second: 0}])
     assert.ok(K.rank({...base, ...less}, base) < 0 && K.rank(base, {...base, ...less}) > 0, JSON.stringify(less));
   assert.ok(K.rank(base, {...base, at: null}) < 0 && K.rank({...base, at: null}, base) > 0, "a place before none");
 }
@@ -162,7 +164,7 @@ for (const points of [[[0, 0], [1, 2], [2, 0], [3, 2]], [[3, 2], [2, 0], [1, 2],
   const [v] = check(doc, defs).filter(v => v.type === "clearance");
   assert.equal(v.actual, 0); assert.ok(v.at[0] < .7, "at " + v.at);
 }
-console.log("ok - of equally close places one is reported, by layer, place and rule: in the check, in the store, and in the waiver of it");
+console.log("ok - of equally close places one is reported, the topmost: in the check, in the store, and in the waiver of it");
 
 // After each edit the online engine holds what a fresh check finds, with the certificate store and without.
 for (const seed of only || [1, 2]) for (const stored of [true, false]) {
@@ -205,7 +207,7 @@ console.log("ok - after each move the online findings are a fresh check's, none 
   }
   // The same opening on a part's pad: found by an edit of the text, of the part, and of its neighbour.
   {
-    const def = {id: "d", name: "d", pins: [], footprint: {pads: [{number: "1", x: 1, y: 0, w: 1, h: 1, shape: "rect", layer: "Top", ...wide}], shapes: []}}, part = {id: "pad", kind: "part", def: "d", ref: "U1", x: far - 1, y: 0, angle: 0, layer: "Top", pinNets: {1: "N"}};
+    const def = {id: "d", name: "d", pins: [], footprint: {pads: [{number: "1", x: 1, y: 0, w: 1, h: 1, shape: "rect", layer: "Top", ...wide}, {number: "2", x: 3, y: 0, w: 1, h: 1, shape: "rect", layer: "Top", maskExpansion: .05}], shapes: []}}, part = {id: "pad", kind: "part", def: "d", ref: "U1", x: far - 1, y: 0, angle: 0, layer: "Top", pinNets: {1: "N", 2: "N"}};
     const {p, doc, defs} = board(), E = O.create(); defs.set("d", def); doc.items.push({...text, x: -5 * far}, part);
     E.update(doc, defs, rules, {project: p, outer: "o", pours: 0, from: null, to: 1, ids: null, items: null});
     const b = {p, doc, defs, E};
