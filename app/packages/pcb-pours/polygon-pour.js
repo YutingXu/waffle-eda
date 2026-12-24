@@ -9056,16 +9056,16 @@ globalThis.WafflePolygonPour=(()=>{
     try{
       // The stale check also prepares the commit's board inputs for this revision.
       await yieldTurn();if(!owned())return;
-      const rev0=H.revision();let basis=null;
-      const up=await driveSlices(currentSteps(doc,defs,options,value=>{basis=value;}),owned);
-      if(!up||!owned())return;
-      if(up.value&&rev0===H.revision()){info("Polygon pours are up to date");return;}
+      rev=H.revision();let basis=null;
+      const rev0=rev,up=await driveSlices(currentSteps(doc,defs,options,value=>{basis=value;}),still);
+      if(!owned())return;
+      if(up?.value&&rev0===H.revision()){info("Polygon pours are up to date");return;}
       // This run fills every pour. A live refill beside it would fill them all twice, and its commit
       // would start this run again: the live refill is stopped, none starts until this run is over
       // (run(); a Save waits for this one: pendingSave), and the refill worker lets go of what it kept
       // from the copper replaced here.
       if(!options.only){token.whole=doc;stopRun(live.running?.control);live.client?.cancel();live.client?.release();}
-      main+=up.main;rev=H.revision();if(rev!==rev0||H.drag?.()?.before)basis=null;
+      if(up)main+=up.main;rev=H.revision();if(rev!==rev0||H.drag?.()?.before)basis=null;
       info("Repouring polygon pours…");
       let showing=false;try{showing=!!pool&&!!A?.begin?.({doc,ids:options.only||polygons(doc).map(p=>p.id),estimateMs:expectMs(doc),token});}catch{/* display only */}
       for(;;){
@@ -11635,7 +11635,8 @@ globalThis.WafflePolygonPour=(()=>{
       const t=now();do r=g.next();while(!r.done&&now()-t<SLICE_MS);
       if(r.done)break;
       await new Promise(f=>slot(f));
-      if(!usable()){abandon();return;}
+      // (An edit made meanwhile: the rules these steps hold are of the board before it.)
+      if(!usable()||H.revision()!==rev){abandon();return;}
     }
     const {specs,ord,prints,variable,auto,connect,byPolygon}=r.value;
     const tr=[];for(const s of specs)tr.push(s.pack.data.buffer);
