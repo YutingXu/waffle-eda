@@ -267,7 +267,7 @@ globalThis.WaffleLazy = (() => {
     // (Project › Add drawing…: fabrication and assembly drawings, drawing-views.js + drawing.js, the editor in drawing-ui.js).
     WafflePDFFonts: {scripts: ["shared/pdf-fonts/vendor/dejavu-sans.js", "shared/pdf-fonts/truetype.js", "shared/pdf-fonts/pdf-fonts.js"], deps: ["WaffleBase64", "WafflePDF"]},
     WaffleDrawing: {scripts: ["packages/drawings/drawing-fab.js", "packages/drawings/drawing-templates.js", "packages/drawings/drawing-views.js", "packages/drawings/drawing.js"], deps: ["WafflePrint", "WaffleStackup", "WaffleViaStack", "WaffleImpedance", "WaffleZip"]},
-    WaffleDrawingUI: {scripts: ["packages/drawings/drawing-titleblock-ui.js", "packages/drawings/drawing-ui.js"], css: ["packages/drawings/drawing.css"], deps: ["WaffleDrawing"]},
+    WaffleDrawingUI: {scripts: ["packages/drawings/drawing-titleblock-ui.js", "packages/drawings/drawing-ui.js"], css: ["packages/drawings/drawing.css"], deps: ["WaffleDrawing", "WaffleCanvasInput"]},
     // Component classes (Design › Classes…, InComponentClass rule scopes) and dynamic connectors.
     WaffleComponentClasses: {scripts: ["packages/pcb-editing/component-classes.js"]},
     WaffleComponentClassesUI: {scripts: ["packages/pcb-editing/component-classes-ui.js"], deps: ["WaffleComponentClasses"]},
@@ -401,7 +401,7 @@ globalThis.WaffleLazy = (() => {
     // Panelization (Tools › Panelize…): panel documents, panel outputs and order notes.
     WafflePanel: {scripts: ["packages/panelize/panel.js"], css: ["packages/panelize/panel.css"], deps: ["WaffleFabOutputs", "WaffleFabProfiles"]},
     // Panelize dialog, canvas handles and the panel Properties panel (panel.js loads it on first use).
-    WafflePanelUI: {scripts: ["packages/panelize/panel-ui.js"], css: ["packages/panelize/panel.css"], deps: ["WafflePanel"]}
+    WafflePanelUI: {scripts: ["packages/panelize/panel-ui.js"], css: ["packages/panelize/panel.css"], deps: ["WafflePanel", "WaffleCanvasInput"]}
   };
   // Other globals defined by a module's files.
   const ALIAS = {WaffleDiffPair: "WaffleRouter", WaffleRouteFeel: "WaffleRouter", WaffleDragReroute: "WaffleRouter", WaffleFanout: "WaffleAutorouter", WaffleAPI: "WaffleExtensions", WaffleScripting: "WaffleExtensions",
@@ -721,8 +721,7 @@ globalThis.WaffleLazy = (() => {
   on({pcb: ["WafflePCBLayerBar"]}, "layer-controls");
   on({pcb: ["WafflePCBLayerBar", "WaffleViewConfig"]}, "view-config");
   register("WaffleRouteSuggest", {scripts: ["packages/pcb-routing/route-suggest-engine.js", "packages/pcb-routing/route-habits.js", "packages/pcb-routing/route-suggest.js"], css: ["packages/pcb-routing/route-suggest.css"], deps: ["WaffleRouter", "WaffleWorkerPool"]}, ["accept", "next", "prev", "word", "dismiss", "toggle"].map(a => "route-suggest-" + a).concat("route-habits")); // route suggestions
-  on(["WaffleRigidFlex"], "view-planning");
-  on(["WafflePCBDrawUI"], "split-region", "add-bend-line", "add-stiffener");
+  on(["WafflePCBDrawUI", "WaffleCanvasInput"], "view-planning", "split-region", "add-bend-line", "add-stiffener");
   // Schematic roadmap section 6 (#239 / #331): authoring, hierarchy, channels, annotation and signal harnesses.
   register("WaffleSchHarness", {scripts: ["packages/schematic-authoring/sch-harness.js"]});
   register("WaffleSheetSync", {scripts: ["packages/schematic-authoring/sheet-sync.js"], deps: ["WaffleUIKit","WaffleWireEdit"]});

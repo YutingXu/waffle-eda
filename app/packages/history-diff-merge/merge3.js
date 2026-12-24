@@ -31,7 +31,13 @@
 // Designators: both sides adding a part as R7 (different ids, so no conflict by id) would leave two
 // R7s. Their part is renumbered to the next free designator of the same prefix, on every document
 // it was added to (schematic and board stay in step), and listed in `renumbered` and `changes`.
-// Gates of one part (U5 A and U5 B) and annotations still to do (R?) are left alone.
+// Gates of one part (U5 A and U5 B) and annotations still to do (R?) are left alone. A substack, region, bend or
+// stiffener theirs added under a name ours uses takes the next free number the same way.
+//
+// Rigid-flex boards: a stack both sides changed merges field by field as any object does, and is then checked as a whole
+// (WaffleRigidFlex.misfit, which the caller loads when flexStack() is true of a board). One that does not fit together is a
+// single conflict on `stackup`, with the misfit in `reason`; each choice is a stack that fits, with as much of the other
+// side's work as it can take.
 globalThis.WaffleMerge3 = (() => {
   const isObj = v => v !== null && typeof v === "object" && !Array.isArray(v);
   function sorted(v) {
@@ -61,7 +67,8 @@ globalThis.WaffleMerge3 = (() => {
   const container = o => Object.values(o).some(v => Array.isArray(v) && v.length && keyed(v));
   // What an object is called: its kind (or its collection, "library") and its name.
   function naming(obj, path) {
-    if (!isObj(obj)) return {noun: "", name: path.map(p => typeof p === "object" ? p.id : p).join(" › ")};
+    // A field that holds an object without an id (a board's stackup) is called by its place, as other values are.
+    if (!isObj(obj) || typeof path.at(-1) === "string" && !obj.id) return {noun: "", name: path.map(p => typeof p === "object" ? p.id : p).join(" › ")};
     const noun = obj.kind ? String(obj.kind) : path.length && typeof path[path.length - 2] === "string" ? String(path[path.length - 2]).replace(/s$/, "") : "object";
     return {noun, name: String(obj.ref || obj.name || obj.text || obj.net || obj.id).slice(0, 80)};
   }
@@ -192,8 +199,32 @@ globalThis.WaffleMerge3 = (() => {
     return fields;
   }
 
+  // ------------------------------------------------------------------ a rigid-flex board's stack
+  const flexStack = stack => isObj(stack) && !!(stack.regions?.length || stack.substacks?.length);
+  // What regions and substacks rest on: a conflict in one of these is decided with the others.
+  const STRUCTURE = ["layers", "main", "substacks", "regions"];
+  const NAMED = {substacks: "substack", regions: "region", bends: "bend", stiffeners: "stiffener"};
+  // Renames, in place, what theirs added under a name ours uses. Returns [{key, noun, id, from, to}].
+  function distinctNames(stack, base, ours) {
+    const out = [];
+    for (const [key, noun] of Object.entries(NAMED)) {
+      const rows = Array.isArray(stack[key]) ? stack[key].filter(isObj) : [];
+      const known = new Set([base, ours].flatMap(s => Array.isArray(s?.[key]) ? s[key].map(x => x?.id) : []));
+      const taken = new Set(rows.filter(x => known.has(x.id)).map(x => x.name)), used = new Set(rows.map(x => x.name));
+      for (const row of rows) {
+        if (known.has(row.id) || typeof row.name !== "string" || !taken.has(row.name)) continue;
+        const [, stem, gap, digits] = /^(.*?)(\s*)(\d*)$/s.exec(row.name), from = row.name;
+        let k = Number(digits || 1) + 1;
+        while (used.has(stem + (digits ? gap : " ") + k)) k++;
+        used.add(row.name = stem + (digits ? gap : " ") + k);
+        out.push({key, noun, id: row.id, from, to: row.name});
+      }
+    }
+    return out;
+  }
+
   function merge(base, ours, theirs, opts = {}) {
-    const conflicts = [], changes = [];
+    const conflicts = [], changes = [], renamed = [];
     const atomic = new Map();
     for (const entry of opts.nativeConflicts || []) {
       if (!atomic.has(entry.owner)) atomic.set(entry.owner, new Map());
@@ -206,7 +237,7 @@ globalThis.WaffleMerge3 = (() => {
       if (same(b, o)) { if (record) note(path, "theirs", b, t); return clone(t); }
       if (same(b, t)) { if (record) note(path, "ours", b, o); return clone(o); }
       if (bookkeeping(path)) return clone(prefer === "theirs" ? t : o);
-      if (isObj(o) && isObj(t)) return object(isObj(b) ? b : {}, o, t, path, prefer, record);
+      if (isObj(o) && isObj(t)) return (record && path.length === 3 && path[2] === "stackup" ? boardStack : object)(isObj(b) ? b : {}, o, t, path, prefer, record);
       if ((Array.isArray(o) || o === undefined) && (Array.isArray(t) || t === undefined) && keyed(b) && keyed(o) && keyed(t) && (o || t))
         return collection(b || [], o || [], t || [], path, prefer, record);
       if (record) conflict(path, b, o, t, null);
@@ -220,6 +251,35 @@ globalThis.WaffleMerge3 = (() => {
         if (v !== undefined) out[k] = v;
       }
       return out;
+    }
+    function boardStack(b, o, t, path, prefer) {
+      const firstConflict = conflicts.length, firstChange = changes.length, {docId, docName} = owner(path);
+      const named = stack => {
+        renamed.push(...distinctNames(stack, b, o).map(({key, noun, id, from, to}) =>
+          ({from, to, noun, ids: [id], docs: [{id: docId, name: docName}], path: path.concat(key, {id})})));
+        return stack;
+      };
+      const merged = object(b, o, t, path, prefer, true);
+      if (![b, o, t].some(flexStack)) return named(merged);
+      const RF = globalThis.WaffleRigidFlex;
+      if (!RF) throw Error("Merging a rigid-flex board needs the rigid-flex module.");
+      const boards = [base, ours, theirs].map(P => P?.documents?.find(d => d?.id === docId)?.outline);
+      const outline = {ours: value(...boards, path, "ours", false), theirs: value(...boards, path, "theirs", false)};
+      const misfit = (stack, side) => RF.misfit({outline: outline[side], stackup: stack});
+      const reason = misfit(merged, prefer), split = conflicts.slice(firstConflict).some(c => STRUCTURE.includes(c.path[path.length]));
+      // Nothing to choose between when neither side's own stack fits.
+      if (!reason && !split || misfit(o, "ours") && misfit(t, "theirs")) return named(merged);
+      conflicts.length = firstConflict; changes.length = firstChange;
+      // The chosen side's stack with all of the other side's edits, else with all but its regions, else alone.
+      function keep(side) {
+        const own = side === "ours" ? o : t, all = object(b, o, t, path, side, false);
+        return clone([all, {...all, regions: own.regions}].find(stack => !misfit(stack, side)) || own);
+      }
+      const left = named(keep("ours")), right = keep("theirs"), fields = fieldConflicts(b, o, t);
+      distinctNames(right, b, o);
+      conflict(path, b, o, t, fields.length ? fields : STRUCTURE.filter(k => !same(o[k], t[k])), left, right);
+      Object.assign(conflicts[firstConflict], {label: "Layer stack", name: "Layer stack"}, reason ? {reason} : {});
+      return clone(prefer === "theirs" ? right : left);
     }
     function collection(b, o, t, path, prefer, record) {
       const B = new Map(b.map(x => [x.id, x])), O = new Map(o.map(x => [x.id, x])), T = new Map(t.map(x => [x.id, x]));
@@ -398,9 +458,9 @@ globalThis.WaffleMerge3 = (() => {
         doc.items = insertAll(Array.isArray(doc.items) ? doc.items : [], list);
       }
     }
-    const renumbered = opts.renumber === false ? [] : renumber(project, B, O, T);
-    for (const r of renumbered) changes.push({path: ["documents", {id: r.docs[0]?.id}, "items", {id: r.ids[0]}], side: "theirs", status: "renumbered",
-      label: "part " + r.from + " → " + r.to, docId: r.docs[0]?.id || null, docName: r.docs[0]?.name || null, objectId: r.ids[0], from: r.from, to: r.to});
+    const renumbered = [...opts.renumber === false ? [] : renumber(project, B, O, T), ...renamed];
+    for (const r of renumbered) changes.push({path: r.path || ["documents", {id: r.docs[0]?.id}, "items", {id: r.ids[0]}], side: "theirs", status: "renumbered",
+      label: (r.noun || "part") + " " + r.from + " → " + r.to, docId: r.docs[0]?.id || null, docName: r.docs[0]?.name || null, objectId: r.ids[0], from: r.from, to: r.to});
     return {project, conflicts, changes, renames: R, renumbered, stats: {conflicts: conflicts.length, changes: changes.length, renumbered: renumbered.length,
       ours: changes.filter(c => c.side === "ours").length, theirs: changes.filter(c => c.side === "theirs").length}};
   }
@@ -569,7 +629,7 @@ globalThis.WaffleMerge3 = (() => {
     if (!isObj(p) || p.format !== "atrium" || !Array.isArray(p.documents)) throw Error("The " + side + " version is not a Waffle project.");
     return p;
   }
-  return Object.freeze({merge, resolve, serialize, parse, renames, same, canon, keyed});
+  return Object.freeze({merge, resolve, serialize, parse, renames, same, canon, keyed, flexStack});
 })();
 
 // Entry point of the Git merge driver (native/git_head.py --merge-driver through mcp/board_runner.py).

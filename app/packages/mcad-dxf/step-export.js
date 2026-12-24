@@ -272,6 +272,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     let places, R;
     try { R = globalThis.WaffleRigidFlex?.regionsResolved(doc, defs); places = placesOf(doc, defs, datum); }
     catch (e) { notes.push("Rigid-flex regions could not be resolved: " + e.message); return none; }
+    if (R?.unreadable) notes.push(R.unreadable + " The model uses a stack derived from the board.");
     if (!places) return none;
     const solid = s => ({name: s.name, side: s.side, z0: datum.top - s.z1, z1: datum.top - s.z0}), loopOf = points => orient(polyLoop(points.map(up)), true);
     const stiffeners = R.stiffeners.filter(s => s.region == null).map(s => ({...solid(s), loop: loopOf(s.points)}));

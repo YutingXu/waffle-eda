@@ -381,7 +381,7 @@ globalThis.WaffleTranslatorManufacturing = (() => {
       for (const key of ["added","changed","removed"]) for (const item of change[key]) sink.add("IDX " + key, "kept", ref(doc.name, item));
     } else for (const p of MC.peek(doc)?.inbox || []) if (p.batch === result.stats.batch && p.ident?.number && ["accepted","rejected"].includes(p.status))
       sink.add("Proposal response", "kept", ref(doc.name, p.id));
-    notes(sink, (result.problems || []).map(p => p.message));
+    notes(sink, id === "idf" && snap.unreadable ? [snap.unreadable + " The file uses a stack derived from the board."] : (result.problems || []).map(p => p.message));
     const baseline = id === "idx" && snap && opt.captureBaseline ? MC.recordSent(doc, snap, {at:opt.date, reset:mode === "baseline"}) : null;
     return {files, details:{stats:result.stats, problems:result.problems || [], ...(baseline ? {baseline} : {})}};
   }

@@ -92,6 +92,10 @@ LAYER = {"type": "object", "additionalProperties": False, "required": ["type"], 
     "name": {"type": "string", "maxLength": 80}, "material": {"type": "string", "maxLength": 80},
     "thickness": {"type": "number", "minimum": 0, "maximum": 10}, "dielectric": {"enum": ["Core", "Prepreg"]},
     "dk": {"type": "number", "minimum": 1, "maximum": 20}, "df": {"type": "number", "minimum": 0, "maximum": 1},
+    "materialId": {"type": "string", "maxLength": 64}, "dkFreq": NUMBER, "dispersion": {"type": "string", "maxLength": 32},
+    "dkTable": {"type": "array", "maxItems": 1000, "items": {"type": "object"}}, "glassStyle": {"type": "string", "maxLength": 32}, "resinPct": NUMBER,
+    "color": {"type": "string", "maxLength": 32}, "conductivity": NUMBER, "rfLossFactor": NUMBER, "foil": {"type": "string", "maxLength": 32},
+    "roughness": {"type": "object"},
     "key": {"type": "string", "maxLength": 32}, "source": {"type": "string", "maxLength": 32,
         "description": "Current copper key (Top, Inner 1, Bottom) of an existing copper layer."}}}
 COPPER_KEY = {"type": "string", "maxLength": 32}
@@ -835,7 +839,7 @@ class Automation:
                   source_sha256=SHA), (), "edit")
         tool("stackup_get", "Read a board's layer stack: layers top to bottom, copper keys, thickness, drill pairs and presets. For flex and rigid-flex boards "
              "also the substacks (coverlay, adhesive, stiffener layers), board regions, bend lines with zone width and minimum bend radius, and stiffeners.", {"document_id": DOC})
-        tool("stackup_propose", "Change a board's layer stack: a preset or a full layer list, flex for an all-flex board, and substacks for rigid-flex (flex layers with "
+        tool("stackup_propose", "Change a board's layer stack: a preset or a full layer list (a layer that stays keeps the fields you leave out), flex for an all-flex board, and substacks for rigid-flex (flex layers with "
              "coverlay, adhesive, polyimide, stiffener). Objects on renumbered copper layers move with them. run_command flex_setup then sets the regions, bend lines and stiffeners.",
              dict(document_id=DOC, preset={"enum": ["2", "4", "6", "8"]}, layers={"type": "array", "items": LAYER, "minItems": 3, "maxItems": 200},
                   moves={"type": "object", "additionalProperties": {"type": "string", "maxLength": 32}, "maxProperties": 64,

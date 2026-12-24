@@ -271,9 +271,9 @@ globalThis.WaffleIDX = (() => {
     return [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
   }
   const fileBase = (project, doc) => String(doc.name && doc.name !== "Board layout" ? doc.name : project.name || "Board").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").trim() || "Board";
-  function finishFile(tree, name, stats) {
+  function finishFile(tree, name, stats, unreadable = "") {
     const text = X().write(tree, {namespaces: NS});
-    return {name, text, stats: {...stats, bytes: text.length}, problems: X().validate(X().asParsed(tree), SCHEMA)};
+    return {name, text, stats: {...stats, bytes: text.length}, problems: [...(unreadable ? [{message: unreadable + " The file uses a stack derived from the board."}] : []), ...X().validate(X().asParsed(tree), SCHEMA)]};
   }
   function snapFor(project, doc, o) {
     const snap = M().exportSnapshot(project, doc, o);
@@ -287,11 +287,13 @@ globalThis.WaffleIDX = (() => {
     const tree = dataset(b, {...o, description: o.description || "Waffle IDX baseline: " + snap.board.name},
       X().el("foundation:ProcessInstruction", {"xsi:type": "computational:EDMDProcessInstructionSendInformation"}));
     if (o.record !== false) M().recordSent(doc, snap, {reset: true, at: isoDate(o.date)});
-    return finishFile(tree, fileBase(project, doc) + "-baseline.idx", {items: written.size, parts: snap.parts.length, holes: snap.holes.length, keepouts: snap.keepouts.length, bends: snap.bends.length});
+    return finishFile(tree, fileBase(project, doc) + "-baseline.idx", {items: written.size, parts: snap.parts.length, holes: snap.holes.length, keepouts: snap.keepouts.length, bends: snap.bends.length}, snap.unreadable);
   }
   function changes(project, doc, o = {}) {
     const MC = M(), snap = snapFor(project, doc, MC.baselineOptions(project, doc, o)), ch = MC.changesSince(doc, snap);
     if (!ch) throw Error("Export an IDX baseline first: changes are sent relative to it.");
+    // Against a derived stack the board's own regions and heights would go out as changed.
+    if (snap.unreadable) throw Error(snap.unreadable + " Its changes can't be sent to MCAD.");
     const base = MC.peek(doc).baseline, seq = base.seq + 1, versions = {...base.versions};
     for (const k of ch.changed) versions[k] = (versions[k] || 1) + 1;
     const b = builder({...o, baseline: false, sequence: seq}), want = new Set([...ch.added, ...ch.changed]);

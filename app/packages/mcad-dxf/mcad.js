@@ -238,7 +238,8 @@ globalThis.WaffleMCAD = (() => {
         stiffeners.push({key: "stiffener:" + (s.region != null ? s.region + "/" + (n + 1) : s.id), id: s.region != null ? null : s.id, name: String(s.name || "Stiffener"), side: s.side, material: String(s.material || ""), area: points(s.points), z: up(s.z0, s.z1)});
       }
     }
-    const snap = {board, parts, holes, keepouts, bends, regions, stiffeners, variant, index: new Map()};
+    // unreadable: why the heights and regions here are not those of the saved stack (stackup.js), or "".
+    const snap = {board, parts, holes, keepouts, bends, regions, stiffeners, variant, unreadable: flex?.unreadable || "", index: new Map()};
     snap.index.set("board", board);
     for (const list of [parts, holes, keepouts, bends, regions, stiffeners]) for (const o of list) snap.index.set(o.key, o);
     return snap;

@@ -212,6 +212,42 @@ class Flex(Client, unittest.TestCase):
         self.call("stackup_propose", {"substacks": [{"id": "flex", "remove": True}], "mode": "write"})
         self.assertEqual(self.call("stackup_get")["substacks"], [])
 
+    def test_a_stack_read_goes_back_as_it_was(self):
+        self.call("stackup_propose", dict(SUBSTACK, mode="write"))
+        self.setup_flex([{"action": "edit_region", "id": "board", "substack": "flex"},
+                         {"action": "add_bend", "name": "One", "line": [[20, 0], [20, 20]], "radius": 3}, {"action": "add_bend", "name": "Two", "line": [[40, 0], [40, 20]], "radius": 3}], "write")
+        self.stop_server()
+        design = read_design(self.path)
+        stack = next(d for d in design["documents"] if d["id"] == "pcb")["stackup"]
+        stack["layers"][next(i for i, l in enumerate(stack["layers"]) if l["type"] == "Dielectric")].update(materialId="fr4-a", glassStyle="2116", resinPct=55)
+        next(l for l in stack["layers"] if l["type"] == "Solder Mask")["color"] = "#112233"
+        stack["substacks"][0]["layers"][0].update(materialId="cl-a", dkFreq=2, supplier="kept")
+        # Two bends with one id, and one without a shape between them.
+        one, two = stack["bends"]
+        stack["bends"] = [one, {"name": "Broken"}, dict(two, id=one["id"])]
+        write_design(self.path, design)
+        self.start()
+        before, got = self.stackup(), self.call("stackup_get")
+        self.assertEqual([b["name"] for b in got["bends"]], ["One", "Two"])
+        self.assertEqual(len({b["id"] for b in got["bends"]}), 2)
+        self.assertEqual(got["unusable"], "1 bend line saved without a usable shape")
+        out = self.setup_flex([{"action": "edit_bend", "id": "Two", "angle": 30}], "write")
+        self.assertEqual([(b["name"], b["angle"]) for b in out["bends"]], [("One", 90), ("Two", 30)])
+        known = lambda l: {k: v for k, v in l.items() if k != "supplier"}  # noqa: E731
+        whole = {"layers": [known(l) for l in got["layers"]], "substacks": [{"id": "flex", "layers": [known(l) for l in got["substacks"][0]["layers"]]}]}
+        # With every field, and with only what names the layer.
+        brief = {"layers": [{k: l[k] for k in ("type", "name", "key") if k in l} for l in got["layers"]],
+                 "substacks": [{"id": "flex", "layers": [{k: l[k] for k in ("type", "name", "key") if k in l} for l in got["substacks"][0]["layers"]]}]}
+        for change in (whole, brief):
+            self.call("stackup_propose", dict(change, mode="write"))
+            after = self.stackup()
+            self.assertEqual(after["layers"], before["layers"])
+            self.assertEqual(after["substacks"], before["substacks"])
+        # Another material brings nothing over from the old one.
+        self.call("stackup_propose", {"substacks": [{"id": "flex", "layers": [dict(brief["substacks"][0]["layers"][0], material="LCP", thickness=0.02)] + brief["substacks"][0]["layers"][1:]}], "mode": "write"})
+        top = self.stackup()["substacks"][0]["layers"][0]
+        self.assertEqual((top["material"], top.get("materialId"), top.get("supplier")), ("LCP", None, None))
+
 
 if __name__ == "__main__":
     unittest.main()

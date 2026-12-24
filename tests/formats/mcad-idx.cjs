@@ -62,6 +62,10 @@ const near = (a, b, e, m) => assert.ok(Math.abs(a - b) <= e, (m ? m + ": " : "")
   const delta = I.changes(p, d, {date: DATE}), sent = I.read(delta.text);
   assert.deepEqual(delta.problems, []); assert.equal(delta.stats.changed, 2);
   assert.deepEqual([sent.flex.map(f => f.angle), sent.parts.map(q => q.ref)], [[45], ["XB"]]);
+  // A stack this build cannot read: the baseline says so, and no change set is made of the difference.
+  d.stackup = {...JSON.parse(before), version: 99};
+  assert.match(I.baseline(p, d, {date: DATE, record: false}).problems[0].message, /newer version of Waffle.*derived from the board/);
+  assert.throws(() => I.changes(p, d, {date: DATE}), /newer version of Waffle.*can't be sent/);
 }
 
 // ---- the baseline: golden, structure, determinism -------------------------------------------
