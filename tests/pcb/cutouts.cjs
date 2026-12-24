@@ -64,7 +64,7 @@ const track = (id, net, ...points) => ({id, kind: "track", layer: "Top", net, wi
 
 // ---- Altium edge rules include the physical overlay, with one row per primitive ----
 {
-  for(const name of ["stroke-font", "vectorize", "pcb-text-rich", "pcb-text", "checks", "waivers", "drc-waivers"])
+  for(const name of ["stroke-font", "vectorize", "pcb-text-rich", "pcb-text", "drc-findings", "checks", "waivers", "drc-waivers"])
     require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
   const edgeType = "boardOutlineClearance";
   const record = (scope = "All", extra = "") =>

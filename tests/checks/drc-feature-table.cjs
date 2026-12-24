@@ -239,7 +239,7 @@ require("../support/async-suite.cjs")(async () => {
   assert.ok(refs.length > doc.items.length && mine.pairs() > 0 && session.size().items > 0, "the store and the session stay");
   assert.deepEqual(refs.map(r => r.deref()).filter(Boolean).map(f => f.id), R.kit.extract(doc, defs, {project: p}).copper.filter(f => f.id === "txt").map(f => f.id), "features held between checks, of " + refs.length + " given");
   console.log("ok - the certificate store and the pour clearance session hold no feature between checks but the copper text's");
-  for (const m of ["checks", "drc", "drc-online", "drc-fixes"]) require(appFile(m + ".js"));
+  for (const m of ["drc-findings", "checks", "drc", "drc-online", "drc-fixes"]) require(appFile(m + ".js"));
   const Fixes = WaffleDRCFixes;
   let held, pourSession, extras;
   globalThis.WaffleDRCPours = {...DP, session: () => pourSession = DP.session()};

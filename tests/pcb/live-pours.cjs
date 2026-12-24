@@ -976,7 +976,7 @@ const CASES = {
   "pour-tiles-cap": {run: tileCap, modules:tileModules, engine:true},
   "repour-pooled": {run: pooled, modules:tileModules, engine:true},
   "pour-task-lifetime": {run: taskLifetime, modules:["copper"]},
-  "pour-idle-solve": {run: idleSolve, modules:[...tileModules, "worker-pool", "checks"], engine:true}
+  "pour-idle-solve": {run: idleSolve, modules:[...tileModules, "worker-pool", "drc-findings", "checks"], engine:true}
 };
 
 async function run(cases = Object.keys(CASES)) {
