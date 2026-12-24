@@ -336,6 +336,8 @@ interface WaffleModelAPI {
   sameDocumentMetadata(documents: readonly DocumentMetadata[], previous?: readonly DocumentMetadata[] | null): boolean;
   /** A new project with one schematic and one board. (Literal fields are widened: model.js builds it untyped.) */
   project(name: string, library?: Definition[]): Built<Project, "format" | "version">;
+  /** A new schematic sheet that joins its nets as the sheet beside it does (its parent, else the project's first). */
+  projectSheet(project: Project, name: string, beside?: DocumentBase): DocumentBase & {kind: "schematic"};
   findDocument<D extends DocumentMetadata>(project: {documents: readonly D[]}, ref: D | string | null | undefined, kind?: DocumentKind): D | null;
   boardSelection(project: Project, set: {board?: string; panel?: string},
     panelSources?: (project: Project, panel: PanelDocument) => PcbDocument[],
