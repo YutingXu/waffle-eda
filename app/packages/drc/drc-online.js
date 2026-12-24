@@ -1104,9 +1104,11 @@ globalThis.WaffleDRCOnline = (() => {
       return state.violations;
     }
     // The certificate store: wanted once a board is checked (idle work, buildStore), not for rule sets
-    // it does not cover (clearance matrix hole cells) or a board where it disagreed with the check.
+    // it does not cover (clearance matrix hole cells) or a board where it disagreed with the check. A built one is
+    // wanted again when the pairs its edits let go are to be swept, which waits for the same idle time.
     function wantsStore() {
-      return !!state && !state.certs && state.noCerts !== state.rulesSig && !!CERTS() && !!R()?.kit && !state.pending?.length && types().includes("clearance");
+      if (state?.certs) return state.certs.sweepDue();
+      return !!state && state.noCerts !== state.rulesSig && !!CERTS() && !!R()?.kit && !state.pending?.length && types().includes("clearance");
     }
     // Builds the store in steps (an iterator; each next() one step of drc-certs.js building()). It is
     // dropped when the board, its rules or the engine's state changed meanwhile (stamp(): the board's
@@ -1115,6 +1117,7 @@ globalThis.WaffleDRCOnline = (() => {
     function* buildStore(stamp) {
       const st = state, sig = st?.rulesSig, v0 = stamp?.();
       if (!wantsStore()) return null;
+      if (st.certs) {yield* st.certs.sweep(); return st.certs;}
       const C = CERTS(), gone = () => state !== st || st.rulesSig !== sig || JSON.stringify(st.rulesObj) !== sig || (stamp && stamp() !== v0);
       if (!C.supports(st.doc, st.rulesObj, st.project, st.lib)) { st.noCerts = sig; return null; }
       const it = C.building(st.doc, st.lib, st.rulesObj, {project: st.project, features, stackKeys: st.stackKeys});

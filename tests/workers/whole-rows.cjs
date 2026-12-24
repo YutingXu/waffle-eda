@@ -11,8 +11,8 @@
 //   a count that rose    pass the row through WafflePackedBoard.plain(row), or test a key with has(row, key).
 //                        When the operand is never a mirrored board's row, raise the count and say why.
 //   a count that fell    lower it (node tests/workers/whole-rows.cjs --update lowers counts, never raises one).
-// whole-rows.json: {mirrors: {design: "packed", ...}, files: {file: {count, why}}}. The refill and design
-// rule workers' files are counted before their mirrors are packed, so that step starts from a known number.
+// whole-rows.json: {mirrors: {design: "packed", ...}, files: {file: {count, why}}}. The design rule worker's
+// files are counted before its mirror is packed, so that step starts from a known number.
 // Node: node tests/workers/whole-rows.cjs [--update] [--list]
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 const {execFileSync} = require("node:child_process");
@@ -70,7 +70,7 @@ function wholeRows(src) {
 
 const BASELINE = path.join(__dirname, "whole-rows.json"), root = path.join(__dirname, "../.."), {source} = appScripts();
 const lists = JSON.parse(execFileSync("python3", ["-B", "-c",
-  "import json, runpy, sys; sys.path.insert(0, 'scripts'); b = runpy.run_path('scripts/bundle-worker.py'); print(json.dumps({'design': b['design_files']() + ['shell/loader-workers/design-worker.js'], 'refill and design rules': b['drc_files']()}))"], {cwd: root, encoding: "utf8"}));
+  "import json, runpy, sys; sys.path.insert(0, 'scripts'); b = runpy.run_path('scripts/bundle-worker.py'); print(json.dumps({'design': b['design_files']() + ['shell/loader-workers/design-worker.js'], 'refill': b['refill_files'](), 'design rules': b['drc_files']()}))"], {cwd: root, encoding: "utf8"}));
 const files = [...new Set(Object.values(lists).flat())].filter(f => !f.includes("/vendor/")).sort(), found = new Map(files.map(f => [f, wholeRows(source(f))]).filter(([, list]) => list.length));
 if (process.argv.includes("--list")) for (const [f, list] of found) for (const x of list) console.log(f + ":" + x.line + ": " + x.what);
 // Readers of rows ask the module without asking whether it is there: whoever lists model.js lists it before.
